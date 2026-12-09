@@ -1,0 +1,152 @@
+/**
+ * The protection floor: the gate registry and the negative-control probe table may not shrink
+ * (or grow) silently.
+ *
+ * Why this file exists: the probe table is the strongest verdict asset in this repo — it is the
+ * only thing that proves a gate can still go RED, and DSH has no equivalent. But nothing guarded
+ * its own existence. Deleting one probe, or retiring a gate by removing its core + its
+ * `verify-checks.ts` export + its `run.ts` check + its `docs/policy.md` row in one commit, left the
+ * whole repo green: `wiring` only proves "every exported core is invoked", never "every gate that
+ * used to exist still exists".
+ *
+ * That is the same defect class as BUG-120 (`git ls-files` skipped untracked files) and BUG-121
+ * (a sampler that only looked at `.mjs`): a check whose corpus narrowed without anyone noticing.
+ * `nonEmptyCorpusProblems` guards a gate's *samples*; this file guards the gates' and probes'
+ * *existence*.
+ *
+ * Judgement: comparing sets, not counts, and reading the two registries as source text on purpose.
+ * Both files are directly-executed entry points (top-level `process.exit`), so importing them would
+ * run them; and refactoring the probe table into a data module would touch the very asset this test
+ * is meant to protect. A format drift therefore turns the extractor empty, which fails CLOSED with
+ * an explicit "unreadable" message instead of passing over zero targets — the same rule §七 of the
+ * testing charter states for every other corpus.
+ */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { describe, expect, it } from 'vitest'
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
+
+function read(relativePath: string): string {
+  return readFileSync(join(repoRoot, relativePath), 'utf8')
+}
+
+interface GuardBaseline {
+  readonly gates: readonly number[]
+  readonly meta: readonly string[]
+  readonly total: number
+}
+
+interface ProbeBaseline {
+  readonly probes: readonly string[]
+}
+
+const GATE_NAME_RE = /^check\('gate (\d{2}):/gmu
+const META_NAME_RE = /^check\('(wiring):/gmu
+const PROBE_ID_RE = /^\s{2,6}id: '([^']+)',$/gmu
+const PROBE_GATE_PREFIX_RE = /^gate-(\d{2})-/u
+
+/** Pull the declared gate numbers and meta-gate names out of the runner's `check(...)` calls. */
+function extractRegistry(source: string): GuardBaseline {
+  const gates = [...source.matchAll(GATE_NAME_RE)].map(match => Number(match[1])).sort((a, b) => a - b)
+  const meta = [...source.matchAll(META_NAME_RE)].map(match => match[1] ?? '').filter(Boolean).sort()
+  return { gates, meta, total: gates.length + meta.length }
+}
+
+/** Pull the probe table's declared ids out of `tools/maintenance/probe-gates.ts`. */
+function extractProbeIds(source: string): string[] {
+  return [...source.matchAll(PROBE_ID_RE)].map(match => match[1] ?? '').filter(Boolean)
+}
+
+/**
+ * Set comparison in both directions. A missing entry means something was deleted without its
+ * baseline; an extra entry means something was added without registering it. Either way the diff
+ * has to touch the baseline file, which is the whole point.
+ */
+function setProblems(label: string, actual: readonly string[], expected: readonly string[]): string[] {
+  if (actual.length === 0) {
+    return [
+      `${label}: extracted 0 target(s) — the extractor or the source layout drifted and the floor cannot be proven; `
+        + 'fix the extractor or restore the registry before trusting a green run',
+    ]
+  }
+  const problems: string[] = []
+  const missing = expected.filter(entry => !actual.includes(entry))
+  const added = actual.filter(entry => !expected.includes(entry))
+  const duplicated = actual.filter((entry, index) => actual.indexOf(entry) !== index)
+  if (missing.length > 0) problems.push(`${label}: baseline entries missing from the source (deleted?): ${missing.join(', ')}`)
+  if (added.length > 0) problems.push(`${label}: entries not registered in the baseline (added?): ${added.join(', ')}`)
+  if (duplicated.length > 0) problems.push(`${label}: duplicated entries: ${[...new Set(duplicated)].join(', ')}`)
+  return problems
+}
+
+/** Parse a baseline as opaque data; each call site asserts the shape it needs. */
+function readBaseline(relativePath: string): unknown {
+  return JSON.parse(read(relativePath))
+}
+
+describe('protection floor: gate registry', () => {
+  it('keeps every gate and the wiring meta-gate accounted for in gates.baseline.json', () => {
+    const baseline = readBaseline('checks/verify/gates.baseline.json') as GuardBaseline
+    const registry = extractRegistry(read('checks/verify/run.ts'))
+
+    expect(setProblems('gates', registry.gates.map(String), baseline.gates.map(String))).toEqual([])
+    expect(setProblems('meta gates', registry.meta, baseline.meta)).toEqual([])
+    expect(registry.total).toBe(baseline.total)
+    // The floor is a closed set of numbers: gate 16 is the last one. A new gate is a deliberate
+    // decision (docs/policy.md §二.5 asks for a reproducible defect class first), so it must show up
+    // here as a baseline edit rather than slip in.
+    expect(registry.gates).toEqual(Array.from({ length: baseline.gates.length }, (_, index) => index + 1))
+  })
+
+  it('fails closed when the runner registry becomes unreadable instead of proving nothing', () => {
+    const drifted = extractRegistry('check("gate 01: single quotes changed")\n')
+    expect(drifted.total).toBe(0)
+    const problems = setProblems('gates', drifted.gates.map(String), ['1'])
+    expect(problems[0]).toContain('extracted 0 target(s)')
+  })
+
+  it('catches a retired gate and an unregistered gate in both directions', () => {
+    expect(setProblems('gates', ['1', '2'], ['1', '2', '3'])).toEqual([
+      'gates: baseline entries missing from the source (deleted?): 3',
+    ])
+    expect(setProblems('gates', ['1', '2', '3'], ['1', '2'])).toEqual([
+      'gates: entries not registered in the baseline (added?): 3',
+    ])
+  })
+})
+
+describe('protection floor: negative-control probes', () => {
+  it('keeps every probe accounted for in gate-probes.baseline.json', () => {
+    const baseline = readBaseline('tools/maintenance/gate-probes.baseline.json') as ProbeBaseline
+    const ids = extractProbeIds(read('tools/maintenance/probe-gates.ts'))
+
+    expect(ids.length).toBeGreaterThan(0)
+    expect(setProblems('probes', ids, baseline.probes)).toEqual([])
+    expect(ids.length).toBe(baseline.probes.length)
+  })
+
+  it('names every probe after the gate it targets and never targets a retired gate', () => {
+    const ids = extractProbeIds(read('tools/maintenance/probe-gates.ts'))
+    // Gate numbers are unpadded in `run.ts` (`gate 1`) and zero-padded in probe ids (`gate-08-…`);
+    // compare numbers so the convention is about the target, not the spelling.
+    const gates = new Set(extractRegistry(read('checks/verify/run.ts')).gates)
+
+    const offenders = ids.filter((id) => {
+      const match = PROBE_GATE_PREFIX_RE.exec(id)
+      return match?.[1] === undefined || !gates.has(Number(match[1]))
+    })
+    expect(offenders).toEqual([])
+  })
+
+  it('catches a deleted probe and an unregistered probe in both directions', () => {
+    expect(setProblems('probes', ['a', 'b'], ['a', 'b', 'c'])).toEqual([
+      'probes: baseline entries missing from the source (deleted?): c',
+    ])
+    expect(setProblems('probes', ['a', 'b', 'c'], ['a', 'b'])).toEqual([
+      'probes: entries not registered in the baseline (added?): c',
+    ])
+  })
+})

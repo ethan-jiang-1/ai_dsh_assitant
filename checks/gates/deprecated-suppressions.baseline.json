@@ -1,0 +1,28 @@
+{
+  "packages/dsh-smart-assistant/src/host/brain-hooks.ts": {
+    "3fe0babb11dc62e35a77797fe9c1fd836f7fdf7d8b22cbf9c99cb112ad3a3e1c": 1,
+    "bb462ee95f88bd2a232485e295b97f3e0014b56733457b222908c7dd40e873e2": 1,
+    "ce1935178dd855fbae589c0a8e4f915a2b61abee481ee16a89272ad01b0d98ab": 1,
+    "dc6250a8e0f15b553ac8ff4e1a1c8372eb3039e7d9b09cc0597de4dd4e052f53": 1
+  },
+  "packages/dsh-smart-assistant/src/host/growth-coordinator.ts": {
+    "1df791068c894be49f811516dcf3f4cf27ab6f11671b05da4bc2b365e88303fc": 2,
+    "a839466379ee770eb54e33eec019727d7e86e99c1f36f690a6c55c585975a02a": 1
+  },
+  "packages/dsh-smart-assistant/src/host/roster-bridge.ts": {
+    "1df791068c894be49f811516dcf3f4cf27ab6f11671b05da4bc2b365e88303fc": 2
+  },
+  "packages/dsh-smart-assistant/src/host/routes/brain-routes.ts": {
+    "4a52958d4b0f4c26ca93920367a58d253654d2a6a92f4cee1385bf953507eccd": 1,
+    "fa615ad304ce82800b065af9efd344f452ccd362be460eef863bb2b80b6e5c8e": 1
+  },
+  "packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts": {
+    "1df791068c894be49f811516dcf3f4cf27ab6f11671b05da4bc2b365e88303fc": 1
+  },
+  "packages/dsh-smart-assistant/src/host/seat-lifecycle.ts": {
+    "48abeec1b34af43c9ba6ada65101f933841a2f40b1535f0356a2872aa0a5f3c5": 1
+  },
+  "packages/dsh-smart-assistant/src/host/service.ts": {
+    "1df791068c894be49f811516dcf3f4cf27ab6f11671b05da4bc2b365e88303fc": 2
+  }
+}

@@ -7,6 +7,7 @@
 | 卡 | 状态 | 一句话 |
 |---|---|---|
 | [261209-matter-revision-continuity](261209-matter-revision-continuity.md) | 待落地 | 同一件事改口不再拆成多张卡：立项前对照已有事项，`matterId` 续接，拿不准用原生选项题问一次，对不上才新开 |
+| [261209-gate-weakening-visibility](261209-gate-weakening-visibility.md) | 待落地 | 门禁变弱不再免费：探针/门集合地板、`no-deprecated` 抑制棘轮、Lint 配置指纹三处「改基线才放行」 |
 
 ## 写一张卡
 

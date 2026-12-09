@@ -882,6 +882,35 @@ function findUnknownCastsInFiles(files: readonly SourceFileInput[]): { file: str
 }
 
 /**
+ * Validate a `file → { fingerprint: count }` baseline and return a mutable working copy.
+ * Both ratchets in gate 2 share this shape, so the validation (and its error wording) lives once.
+ */
+function parseFingerprintBaseline(
+  label: string,
+  baseline: Record<string, Record<string, number>>,
+  problems: string[],
+): Record<string, Record<string, number>> {
+  const remaining: Record<string, Record<string, number>> = {}
+  for (const [file, counts] of Object.entries(baseline)) {
+    if (file.startsWith('/') || file.includes('\\') || file.split('/').includes('..')
+      || !isRecord(counts) || Object.keys(counts).length === 0) {
+      problems.push(`${label}: invalid entry for "${file}"`)
+      continue
+    }
+    const bucket: Record<string, number> = {}
+    for (const [fingerprint, count] of Object.entries(counts)) {
+      if (!/^[a-f0-9]{64}$/u.test(fingerprint) || typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0) {
+        problems.push(`${label}: invalid count for ${file}:${fingerprint}`)
+      } else {
+        bucket[fingerprint] = count
+      }
+    }
+    remaining[file] = bucket
+  }
+  return remaining
+}
+
+/**
  * Gate 2 (DSH `verify-no-unknown-casts` parity): ratchets direct casts to `unknown` against baseline.
  */
 export function unknownCastRatchetProblems(input: {
@@ -893,23 +922,7 @@ export function unknownCastRatchetProblems(input: {
   if (!isRecord(baseline)) {
     return ['unknown-casts.baseline.json must be a file-to-counts object']
   }
-  const remaining: Record<string, Record<string, number>> = {}
-  for (const [file, counts] of Object.entries(baseline)) {
-    if (file.startsWith('/') || file.includes('\\') || file.split('/').includes('..')
-      || !isRecord(counts) || Object.keys(counts).length === 0) {
-      problems.push(`unknown-casts.baseline.json: invalid entry for "${file}"`)
-      continue
-    }
-    const bucket: Record<string, number> = {}
-    for (const [fp, count] of Object.entries(counts)) {
-      if (!/^[a-f0-9]{64}$/u.test(fp) || typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0) {
-        problems.push(`unknown-casts.baseline.json: invalid count for ${file}:${fp}`)
-      } else {
-        bucket[fp] = count
-      }
-    }
-    remaining[file] = bucket
-  }
+  const remaining = parseFingerprintBaseline('unknown-casts.baseline.json', baseline, problems)
 
   const casts = findUnknownCastsInFiles(files)
   for (const cast of casts) {
@@ -925,6 +938,104 @@ export function unknownCastRatchetProblems(input: {
     for (const [fp, left] of Object.entries(counts)) {
       if (left > 0) {
         problems.push(`${file} (${fp}): retired unknown cast still in checks/gates/unknown-casts.baseline.json (count ${left}) — prune stale entry`)
+      }
+    }
+  }
+  return problems
+}
+
+/**
+ * The directive that tells Oxlint to swallow a `typescript/no-deprecated` error on the next line.
+ * Kept as a pattern (not a literal) so this module never matches itself when the working-tree
+ * corpus is scanned.
+ */
+const DEPRECATED_SUPPRESSION_RE = /oxlint-disable-next-line\s+typescript\/no-deprecated\b/u
+
+/** Collapse whitespace so indentation and spacing changes do not move a fingerprint. */
+function normalizeSuppressedCode(code: string): string {
+  return code.replace(/\s+/gu, ' ').trim()
+}
+
+/**
+ * The first line after a suppression directive that could be the suppressed expression: skips
+ * blanks, and skips comment lines (a second directive or a note is not the call we are ratcheting).
+ */
+function nextSuppressedCodeLine(lines: readonly string[], from: number): { text: string; line: number } | undefined {
+  for (let index = from; index < lines.length; index += 1) {
+    const raw = lines[index] ?? ''
+    const trimmed = raw.trim()
+    if (trimmed === '') continue
+    if (trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) continue
+    return { text: raw, line: index + 1 }
+  }
+  return undefined
+}
+
+/**
+ * Enumerate every swallowed deprecation: file, 1-based directive line, and the fingerprint of the
+ * call it hides. Exported so the baseline generator and the negative tests share one definition of
+ * "which call is being suppressed" instead of re-deriving it.
+ */
+export function deprecatedSuppressionFingerprints(
+  files: readonly SourceFileInput[],
+): { file: string; line: number; fingerprint: string }[] {
+  const found: { file: string; line: number; fingerprint: string }[] = []
+  for (const f of files) {
+    const file = f.path.replaceAll('\\', '/').replace(/^\.\//, '')
+    const lines = f.text.split(/\r?\n/u)
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index] ?? ''
+      if (!DEPRECATED_SUPPRESSION_RE.test(line)) continue
+      const target = nextSuppressedCodeLine(lines, index + 1)
+      if (target === undefined) continue
+      found.push({
+        file,
+        line: index + 1,
+        fingerprint: createHash('sha256').update(normalizeSuppressedCode(target.text)).digest('hex'),
+      })
+    }
+  }
+  return found
+}
+
+/**
+ * Gate 2 (deprecation ratchet): the pinned upstream allows *existing* unmigrated readers but states
+ * "new calls are prohibited" — a contract only prose could enforce, because the escape hatch is a
+ * copy-pasteable suppression comment. Every suppressed deprecation therefore carries a baseline
+ * fingerprint: a sixteenth copy turns red, and pruning the baseline is required once the code is
+ * migrated. Fingerprints, not line numbers, so moving or reformatting the call stays quiet; counts
+ * per fingerprint, so "delete two, add two" cannot cancel out.
+ */
+export function deprecatedSuppressionProblems(input: {
+  files: readonly SourceFileInput[]
+  baseline: Record<string, Record<string, number>>
+}): string[] {
+  const { files, baseline } = input
+  const problems: string[] = []
+  if (!isRecord(baseline)) {
+    return ['deprecated-suppressions.baseline.json must be a file-to-counts object']
+  }
+  const remaining = parseFingerprintBaseline('deprecated-suppressions.baseline.json', baseline, problems)
+
+  for (const suppressed of deprecatedSuppressionFingerprints(files)) {
+    const counts = remaining[suppressed.file]
+    const allowance = counts?.[suppressed.fingerprint] ?? 0
+    if (counts !== undefined && allowance > 0) {
+      counts[suppressed.fingerprint] = allowance - 1
+    } else {
+      problems.push(
+        `${suppressed.file}:${suppressed.line}: new suppressed deprecated call (${suppressed.fingerprint.slice(0, 12)}…) — `
+          + 'the pinned upstream prohibits new calls to @deprecated APIs; migrate to the supported reader instead of adding a suppression',
+      )
+    }
+  }
+  for (const [file, counts] of Object.entries(remaining)) {
+    for (const [fingerprint, left] of Object.entries(counts)) {
+      if (left > 0) {
+        problems.push(
+          `${file} (${fingerprint.slice(0, 12)}…): retired deprecated-suppression still listed in `
+            + `checks/gates/deprecated-suppressions.baseline.json (count ${left}) — prune the stale entry`,
+        )
       }
     }
   }

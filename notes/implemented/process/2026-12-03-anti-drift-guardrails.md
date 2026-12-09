@@ -28,6 +28,9 @@ Status: implemented
 | 先改后立卡与高爆面漏验证 | 过程纪律 + 可选本地 hook（[`AGENTS.md`](../../../AGENTS.md)、[`.agents/skills/pre-push-evidence/SKILL.md`](../../../.agents/skills/pre-push-evidence/SKILL.md)、[`tools/maintenance/install-hooks.ts`](../../../tools/maintenance/install-hooks.ts)） | 跨层/多文件治理工作硬性要求先立卡后改第一行源码；`pnpm install-hooks -- --install` 提供可选 `.git/hooks/pre-push` 自动拦停 `typecheck && verify:fast` 并按改动面给出补充验证/严格执行 |
 | 绿灯余量见底却无预警与归档前漏查 | 门禁 7b 构建自检 + 收口快检（[`checks/gates/build-freshness.ts`](../../../checks/gates/build-freshness.ts)、[`.agents/skills/semantic-drift-audit/SKILL.md`](../../../.agents/skills/semantic-drift-audit/SKILL.md)） | Gate 7b 通过 `new Function` 与产物 AST 校核 `lib/client/index.js` 单一 `window.__ModuleLoader__.load` 形态与 `require(...)` 闭集；阶段收口前强制走完 60 秒语义漂移自检清单 |
 | 维护脚本缺失方法/隐式 `any` 逃过静态检查 | 统一全严格 `tsconfig.scripts.json` + [`probes/cdp/frozen-journeys-core.ts`](../../../probes/cdp/frozen-journeys-core.ts) `FrozenCdpPage` | `checks/`、`tools/`、`probes/` 全部收敛严格 `.ts`，[`tsconfig.scripts.json`](../../../tsconfig.scripts.json) 继承 `tsconfig.base.json` 全部 `strict` 选项并以 `checkJs` 纳管 `bootstrap.mjs`，随 `pnpm typecheck` 统一校验（过渡期子集已退役） |
+| 门禁变弱不留痕（探针消失 / 整门退役） | 保护地板（[`tests/checks/protection-floor.test.ts`](../../../tests/checks/protection-floor.test.ts) + [`checks/verify/gates.baseline.json`](../../../checks/verify/gates.baseline.json) + [`tools/maintenance/gate-probes.baseline.json`](../../../tools/maintenance/gate-probes.baseline.json)） | `checks/verify/run.ts` 的门注册表与 `tools/maintenance/probe-gates.ts` 的探针表按**集合相等**与基线比对：删一条探针、加一条探针、整门退役都必须同改动改基线；抽取到 0 个目标即 fail-closed（P1 空语料律） |
+| 弃用 API 抑制被复制传播 | 门禁 2 `deprecatedSuppressionProblems`（[`checks/gates/architecture-boundary.ts`](../../../checks/gates/architecture-boundary.ts) + [`checks/gates/deprecated-suppressions.baseline.json`](../../../checks/gates/deprecated-suppressions.baseline.json)） | 上游「存量可留、新增禁止」落成指纹棘轮：每处 `typescript/no-deprecated` 抑制按被抑制调用指纹记账，新增即红、迁移后须删陈旧条目，挪行与格式化不误报 |
+| Lint 规则集被暗改 | 入口焊死（[`tests/checks/lint-config-fingerprint.test.ts`](../../../tests/checks/lint-config-fingerprint.test.ts)） | `.oxlintrc.json` 规范化（规则排序 + 严重度归一）后 SHA-256 钉死；`options.typeAware` 必须为真、`reportUnusedDisableDirectives` 不得 `off`；`.oxlintrc.staged.json` 必须 `extends` 根配置且不得自带 `rules` |
 
 配套把 `tests/host/cabinet-host-and-roster.spec.ts` 与路由测试全量迁到 DSH 原生 `createRealCabinetHarness` / `mountAgentLoopTestDependencies` + 真实 `Agent`，清零全部遗留私 mock（部分取代 [`2026-11-30-dsh-test-ladder-adoption.md`](../testing/2026-11-30-dsh-test-ladder-adoption.md) 当时收窄保留 `FakeAgent` 的权宜取舍）；CI（[`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)）补齐 `pnpm release-smoke`；`packages/dsh-smart-assistant/bootstrap.mjs` 识别工作区 `workspace:` 协议并切走 `pnpm pack`，消除直接对源码目录运行自举脚本时的隐形坏包。
 
@@ -38,7 +41,7 @@ Status: implemented
 
 ## Consequences
 
-任何开发者或维护 Agent 在后续提交中只要重新引入 `FakeAgent`、写 `ctx.provide('tools', ...)`、在 `tsconfig.scripts.json` 加 `exclude`、只改 `cordis.patch.yml` 不改 `product.md`（或反之）、绕过 `CLIENT_PLATFORM_MODULES` / CSS Modules 卫生边界、在发版 README 写内部台账指针、或在切片仍为「待推进」时提前写可关闭，都会在 `pnpm verify` 阶段当场红灯阻断，不再依赖人工体检才暴露。代价是每项防漂移检查都需在 `tests/checks/v2-gates.test.ts` 维持对应负例，后续重构台账表头或客户端错误规范时需同步更新对应门禁表达式。
+任何开发者或维护 Agent 在后续提交中只要重新引入 `FakeAgent`、写 `ctx.provide('tools', ...)`、在 `tsconfig.scripts.json` 加 `exclude`、只改 `cordis.patch.yml` 不改 `product.md`（或反之）、绕过 `CLIENT_PLATFORM_MODULES` / CSS Modules 卫生边界、在发版 README 写内部台账指针、或在切片仍为「待推进」时提前写可关闭，都会在 `pnpm verify` 阶段当场红灯阻断，不再依赖人工体检才暴露。代价是每项防漂移检查都需在 `tests/checks/v2-gates.test.ts` 维持对应负例，后续重构台账表头或客户端错误规范时需同步更新对应门禁表达式。更根本的一条代价是：**门禁与其负控现在只能被显式删除**——删探针、退整门、关规则、加一处弃用抑制，都必须同改动修改对应基线文件，落进 diff 由人过目；「先关掉再说」从最省力的动作变成最扎眼的动作。唯一新增的日常摩擦是调 Lint 规则：任何规则增删改严重度都要同改 `tests/checks/lint-config-fingerprint.test.ts` 的指纹常量。
 
 ## Testing
 
@@ -46,4 +49,7 @@ Status: implemented
 - [`tests/checks/install-hooks.test.ts`](../../../tests/checks/install-hooks.test.ts) 验证 `pnpm install-hooks` 的安装/检查/卸载、非托管 hook 保护、worktree `.git` 解析及沙箱执行 fail-closed 与严格模式；
 - [`tests/host/cabinet-host-and-roster.spec.ts`](../../../tests/host/cabinet-host-and-roster.spec.ts) 等宿主机测试全量在真实 `Context` / `Agent` / `ToolRuntime` 上通过；
 - [`tests/checks/bootstrap-and-release.test.ts`](../../../tests/checks/bootstrap-and-release.test.ts) 验证 `hasWorkspaceProtocol`；
+- [`tests/checks/protection-floor.test.ts`](../../../tests/checks/protection-floor.test.ts) 用集合比对钉住 16 道门 + `wiring` 与 23 条负控探针，并自带「解析不到目标即红」与双向新增/删除的负例（实测：删一条探针 → 红并点名；退役门 15 → 红并点名）；
+- [`tests/checks/lint-config-fingerprint.test.ts`](../../../tests/checks/lint-config-fingerprint.test.ts) 钉住 `.oxlintrc.json` 指纹与 staged 配置的 `extends` 关系（实测：把一条规则改 `off` → 红；删 `extends` → 红）；
+- `deprecatedSuppressionProblems` 的负例住 [`tests/checks/v2-gates.test.ts`](../../../tests/checks/v2-gates.test.ts)（新增抑制、重复计数、迁移留陈旧条目、挪行不误报、他规则不越界），实测新增一处抑制即由门 2 点名；
 - 全量执行 `pnpm check`（含严格脚本 `typecheck`）、`pnpm cdp:journeys`、`pnpm probe:gates`、`pnpm pack-parity` 与 `pnpm release-smoke` 验证。

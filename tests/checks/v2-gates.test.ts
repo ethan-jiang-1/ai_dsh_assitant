@@ -8,6 +8,9 @@ import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { encodeBucketDir, loadBucketSessions } from '../../probes/diagnose/diagnose-core.ts'
 import { runChecks, type GateCheckSpec } from '../../checks/verify/run-gates.ts'
+// Not in the verify-checks barrel on purpose: the barrel is the `wiring` registry, and this is a
+// helper (the ratchet core itself stays in the barrel and is invoked by gate 2).
+import { deprecatedSuppressionFingerprints } from '../../checks/gates/architecture-boundary.ts'
 import {
   corePurityAndSeatHardcodingProblems,
   dshCrossVersionGuardrailProblems,
@@ -21,6 +24,7 @@ import {
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
+  deprecatedSuppressionProblems,
   clientDomainGraphProblems,
   contractMirrorProblems,
   pinProblems,
@@ -2085,6 +2089,50 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
       baseline: matchingBaseline,
     })
     expect(staleBaseline.some(p => p.includes('retired unknown cast still in checks/gates/unknown-casts.baseline.json'))).toBe(true)
+  })
+
+  it('deprecatedSuppressionProblems ratchets swallowed deprecations and prunes stale baseline entries', () => {
+    // Assembled at runtime on purpose: a literal directive line in this file would be picked up by
+    // gate 2's working-tree corpus and would need a baseline entry of its own — the ratchet must not
+    // exempt the tests that prove it works.
+    const directive = ['// oxlint-disable-next-line', 'typescript/no-deprecated', '-- upstream reader deferred'].join(' ')
+    const call = 'const own: readonly string[] = session.ownEvents()'
+    const fixture = (body: string) => [{ path: 'packages/dsh-smart-assistant/src/host/sample.ts', text: body }]
+
+    const fresh = deprecatedSuppressionProblems({ files: fixture(`${directive}\n${call}\n`), baseline: {} })
+    expect(fresh.length).toBe(1)
+    expect(fresh[0]).toContain('src/host/sample.ts:1: new suppressed deprecated call')
+
+    const fingerprints = deprecatedSuppressionFingerprints(fixture(`${directive}\n${call}\n`))
+    expect(fingerprints.length).toBe(1)
+    const fingerprint = fingerprints[0]?.fingerprint ?? ''
+    expect(fingerprint).toMatch(/^[a-f0-9]{64}$/)
+
+    const baseline = { 'packages/dsh-smart-assistant/src/host/sample.ts': { [fingerprint]: 1 } }
+    expect(deprecatedSuppressionProblems({ files: fixture(`${directive}\n${call}\n`), baseline })).toEqual([])
+
+    // Whitespace, indentation, line movement and an interposed note must not move the fingerprint:
+    // only the suppressed call itself is the identity.
+    expect(deprecatedSuppressionProblems({
+      files: fixture(`\n\n${directive}\n// the reader stays deferred until the replacement lands\n\n    ${call}\n`),
+      baseline,
+    })).toEqual([])
+
+    // A second copy in the same file is new debt even though the fingerprint repeats.
+    const duplicated = deprecatedSuppressionProblems({
+      files: fixture(`${directive}\n${call}\n${directive}\n${call}\n`),
+      baseline,
+    })
+    expect(duplicated.length).toBe(1)
+    expect(duplicated[0]).toContain('new suppressed deprecated call')
+
+    // Migrating away without pruning the baseline leaves a stale allowance behind.
+    const stale = deprecatedSuppressionProblems({ files: fixture('const own: readonly string[] = []\n'), baseline })
+    expect(stale.some(problem => problem.includes('retired deprecated-suppression'))).toBe(true)
+
+    // Suppressions for other rules are out of scope.
+    const otherRule = ['// oxlint-disable-next-line', 'typescript/no-explicit-any', '-- unrelated'].join(' ')
+    expect(deprecatedSuppressionProblems({ files: fixture(`${otherRule}\nconst anyValue = 1\n`), baseline: {} })).toEqual([])
   })
 
   it('clientDomainGraphProblems enforces Layer 0 contract/-only sharing and forbids chrome/ & sibling domain imports', () => {

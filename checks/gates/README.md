@@ -4,7 +4,7 @@
 
 | 文件 | 守卫主题 |
 |---|---|
-| `architecture-boundary.ts` | 门禁 1–4：`cabinet-core` 零 `@deepseek-ai/*` 依赖与核心零硬编码示范席位 ID、5 条 DSH 跨版本护栏（含 `pluginEntryExtraExportProblems` 入口导出闭集且禁 `export default`）、`unknownCastRatchetProblems`（配合 `unknown-casts.baseline.json` 禁增 `as unknown`）、`clientDomainGraphProblems`（客户端域分层依赖守卫）、协议常量防漂移、客户端反模式、测试区禁私域脆 Mock、保留原生 `ui-sidebar` 与三档能力预设物理隔离 |
+| `architecture-boundary.ts` | 门禁 1–4：`cabinet-core` 零 `@deepseek-ai/*` 依赖与核心零硬编码示范席位 ID、5 条 DSH 跨版本护栏（含 `pluginEntryExtraExportProblems` 入口导出闭集且禁 `export default`）、`unknownCastRatchetProblems`（配合 `unknown-casts.baseline.json` 禁增 `as unknown`）、`deprecatedSuppressionProblems`（配合 `deprecated-suppressions.baseline.json`：上游弃用 reader「存量可留、新增禁止」，抑制按被抑制调用指纹只减不增）、`clientDomainGraphProblems`（客户端域分层依赖守卫）、协议常量防漂移、客户端反模式、测试区禁私域脆 Mock、保留原生 `ui-sidebar` 与三档能力预设物理隔离 |
 | `vendor-release.ts` | 门禁 5 & 6a：`vendor/dsh` 只读洁净与 pin 簿记一致、semver tag 版本对齐（豁免 `archive/*`）、`@deepseek-ai/*` peer 姿态、`cabinet-core` 不进依赖、`--noEmit` / `prepack` / `engines` 与 `release-verification.json` 校验 |
 | `resolution.ts` | 门禁 6b & `wiring` 元检查：`@deepseek-ai/*` import 与 `tsconfig.base.json` 双向解析、`tsconfig.tsx.json` 新鲜度、`tsconfig.scripts.json` 零 `exclude` 盲区、`languageDisciplineProblems`（锁死 `PERMANENT_NON_TS_ALLOWLIST` 3 组永久 Class B/C 非 TS 闭集，阻断任意新 `.mjs`/`.cjs`/`.js`/`.sh`/`.py`/`.d.mts`）、`exportJsdocProblems`（严格公开导出包 JSDoc 校核）与 `verify-checks.ts` 接线零漏接 |
 | `build-freshness.ts` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度、浏览器 CJS 装载器安全、`PLATFORM_MODULES` AST 纯净度与 CSS Modules 样式卫生（Gate 7b） |

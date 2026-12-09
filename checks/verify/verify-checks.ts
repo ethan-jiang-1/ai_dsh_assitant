@@ -15,6 +15,7 @@ export {
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
+  deprecatedSuppressionProblems,
   clientDomainGraphProblems,
   contractMirrorProblems,
   CONTRACT_MIRROR_UPSTREAM,

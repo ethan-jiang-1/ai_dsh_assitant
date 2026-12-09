@@ -43,6 +43,7 @@ import {
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
+  deprecatedSuppressionProblems,
   clientDomainGraphProblems,
   contractMirrorProblems,
   CONTRACT_MIRROR_UPSTREAM,
@@ -201,6 +202,7 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
       && /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(p))
     .map(p => ({ path: p, text: read(join(repoRoot, p)) }))
   const unknownCastBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'unknown-casts.baseline.json'))) as Record<string, Record<string, number>>
+  const deprecatedSuppressionBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'deprecated-suppressions.baseline.json'))) as Record<string, Record<string, number>>
   return [
     ...nonEmptyCorpusProblems('gate 02 clientSources', clientSources),
     ...nonEmptyCorpusProblems('gate 02 hostSources', hostSources),
@@ -216,6 +218,7 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ...functionPluginExportShapeProblems({ entries: pluginEntries }),
     ...pluginEntryExtraExportProblems({ repoRoot, entries: pluginEntries, ...(clientEntry !== undefined ? { clientEntry } : {}) }),
     ...unknownCastRatchetProblems({ files: castScanFiles, baseline: unknownCastBaseline }),
+    ...deprecatedSuppressionProblems({ files: castScanFiles, baseline: deprecatedSuppressionBaseline }),
     ...clientDomainGraphProblems({ clientSources }),
     ...contractMirrorProblems({
       mirrorText: read(join(packageDir, 'src', 'client', 'contract', 'contracts.ts')),

@@ -5,4 +5,5 @@
 | `run.ts` | 主门禁跑器（`pnpm verify` 全量 16 条门禁；`--fast` 跳过双端 scratch 构建比对） |
 | `run-gates.ts` | 逐条执行检查、捕获异常并汇总退出码的轻量执行内核 |
 | `verify-checks.ts` | 纯门禁函数单一汇总出口（受 `gateWiringProblems` 接线守护） |
+| `gates.baseline.json` | 门注册表地板（16 门 + `wiring`）：删/加门必须同改动改基线，由 [`tests/checks/protection-floor.test.ts`](../../tests/checks/protection-floor.test.ts) 集合比对 |
 | `seal-notes-archive.ts` | `notes/archived/manifest.json` 归档封条只追加写入（`--write`）与只读校验（`pnpm verify-notes-archive`） |
