@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
@@ -30,7 +30,7 @@ import {
   type MatterStatus,
   type SeatSpec,
 } from 'cabinet-core'
-import { recordCabinetTrace, type SubsystemLogger } from './observability.ts'
+import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import {
   APPROVAL_REJECTED_STEP,
   DEFAULT_WAIT_TIMEOUT_MS,
@@ -58,6 +58,18 @@ interface DispatchToolOutcome {
   readonly reply?: string
   readonly reason?: string
   readonly guidance?: string
+}
+
+/** The one `sessionTitle` operation dispatch needs; the service package is not a dependency here. */
+interface SessionTitleRenamer {
+  rename(session: Session, title: string): unknown
+}
+
+function sessionTitleRenamer(service: unknown): SessionTitleRenamer | undefined {
+  if (typeof service !== 'object' || service === null || !('rename' in service)) return undefined
+  const rename: unknown = service.rename
+  if (typeof rename !== 'function') return undefined
+  return { rename: (session, title): unknown => rename.call(service, session, title) }
 }
 
 function createRootSessionDispatchRecord(params: {
@@ -603,6 +615,25 @@ export class DispatchCoordinator {
     return this.disposed
   }
 
+  /**
+   * BUG-613: name a freshly spawned specialist session after its seat and task. Without this DSH's
+   * built-in fallback titles it from the first line of the envelope (`[[CABINET_CONSULT:…]] Fro…`).
+   * Goes through the `sessionTitle` service on the live child Session: `sessionController.rename`
+   * is ordinary-session routing and refuses a subagent-owned identity (`session/agent-busy`).
+   * Best-effort: a title is cosmetic, so a failed rename must never fail or roll back the dispatch.
+   */
+  private titleSpecialistSession(sessionId: SessionId, title: string): void {
+    try {
+      const session = this.ctx.agents.get(sessionId)?.session
+      if (session === undefined) throw new Error('specialist session is not live in the agent store')
+      const titles = sessionTitleRenamer(getOptionalCtxService(this.ctx, 'sessionTitle'))
+      if (titles === undefined) throw new Error('the session-title service is not provided')
+      titles.rename(session, title)
+    } catch (err) {
+      this.dispatchLog.warn(`could not title specialist session ${String(sessionId)}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   private async runFlushSettlements(fromSessionId: string): Promise<void> {
     if (this.disposed) return
     const matterBefore = this.ctx.cabinetHost.getMatterBySessionId(fromSessionId)
@@ -1018,6 +1049,7 @@ export class DispatchCoordinator {
               signal: shouldWait ? exec.signal : new AbortController().signal,
               delivery: 'caller',
             })
+            this.titleSpecialistSession(childId, `${targetSeat.displayName} · ${taskTitle}`.slice(0, 64))
             this.syncMatterFromDispatch(record)
 
             recordCabinetTrace(agent.session, 'plugin:cabinet/dispatch', {

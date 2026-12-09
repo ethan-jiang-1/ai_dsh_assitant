@@ -11,7 +11,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import {
   loadDispatchRecords,
   loadRoutines,
@@ -19,6 +19,7 @@ import {
   type RoutineSpec,
 } from 'cabinet-core'
 import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
+import { readRecentHostLogFile } from '../../packages/dsh-smart-assistant/src/host/observability.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
@@ -266,6 +267,105 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     expect(persisted.kind).toBe('ok')
     if (persisted.kind === 'ok') {
       expect(persisted.value.some(d => d.matterId === opened.matter.matterId && d.status === 'interrupted')).toBe(true)
+    }
+  })
+
+  it('BUG-613: cabinet_ask titles the spawned specialist session "<seat> · <task>" (never the CABINET_CONSULT envelope), and a rename failure never fails the dispatch', async () => {
+    const { h, roster } = await bootRealRoster()
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    const opened = await roster.openMatter({ title: '子会话标题', brief: '专席子会话命名', originSessionId: primarySid })
+    const matterResolved = await h.ctx.sessionController.resolveAgent(SessionId(opened.matter.sessionId))
+    if ('error' in matterResolved) throw new Error(matterResolved.error.message)
+    const researchName = h.host.getSeatById('research')!.displayName
+
+    const renames: Array<{ sessionId: string; title: string }> = []
+    let failRename = false
+    // BUG-613: the title goes through `sessionTitle`, NOT `sessionController.rename` — ordinary
+    // routing refuses a subagent-owned identity. This stand-in keeps the real service's liveness
+    // contract (the Session must be the live one in the store), which is what the old blind
+    // `sessionController.rename` recording stub hid.
+    const unprovideTitles = h.ctx.provide('sessionTitle' as never, {
+      rename: (session: Session, title: string) => {
+        if (h.ctx.agents.get(SessionId(String(session.id)))?.session !== session) {
+          throw new Error(`session "${String(session.id)} is not live in this store"`)
+        }
+        if (failRename) throw new Error('injected_title_failure')
+        renames.push({ sessionId: String(session.id), title })
+        return { title }
+      },
+    } as never)
+    // The spawn stub creates the real subagent-owned child Session the way the spawn provider does,
+    // so the coordinator finds a live Session to title.
+    let childResult: () => Promise<{ stopReason: string; output: [{ type: 'text'; text: string }] }> = () => new Promise(() => {})
+    const spawnChild = async (spec: { childId?: unknown; agentPreset?: string }): Promise<{
+      childId: SessionId
+      messageId: string
+      result: Promise<{ stopReason: string; output: [{ type: 'text'; text: string }] }>
+      dispose: () => Promise<void>
+    }> => {
+      const cid = SessionId(String(spec.childId))
+      const preset = typeof spec.agentPreset === 'string' ? spec.agentPreset : 'cabinet-external'
+      await h.ctx.agents.create({
+        sessionId: cid,
+        meta: { cwd: h.deskDir, agentPreset: preset, origin: 'subagent', parentSession: SessionId(opened.matter.sessionId) },
+        agentOptions: { provider: 'mock', model: 'mock' },
+        setup: async (agentCtx) => { await h.ctx.agentPresets.mount(agentCtx, preset) },
+      })
+      return { childId: cid, messageId: `msg-${String(cid)}`, result: childResult(), dispose: async () => {} }
+    }
+    const origStart: unknown = Reflect.get(h.ctx.subagents, 'startActivation')
+    Reflect.set(h.ctx.subagents, 'startActivation', spawnChild)
+    const titleWarns = (): readonly string[] => readRecentHostLogFile(h.dshHome, 80)
+      .map(entry => entry.message)
+      .filter(message => message.includes('could not title specialist session'))
+    try {
+      // Async path: the child session is renamed to the descriptor label, not the envelope's first line.
+      const ok = await executeSingleTool(h.ctx, {
+        callId: ToolCallId('call-title-ok'),
+        name: 'cabinet_ask',
+        arguments: { to: 'research', title: '舆情追踪', brief: '持续追踪公开报道', wait: false },
+        agent: matterResolved.agent,
+        signal: new AbortController().signal,
+      })
+      const okValue = ok.value as { status: string; sessionId: string }
+      expect(okValue.status).toBe('dispatched')
+      expect(renames).toEqual([{ sessionId: okValue.sessionId, title: `${researchName} · 舆情追踪` }])
+      expect(renames.every(r => !r.title.includes('CABINET_CONSULT'))).toBe(true)
+      // A successful title leaves no warning behind (the best-effort catch did not swallow anything).
+      expect(titleWarns()).toEqual([])
+
+      // Rename failure is best-effort: the dispatch still starts.
+      failRename = true
+      const failed = await executeSingleTool(h.ctx, {
+        callId: ToolCallId('call-title-fail'),
+        name: 'cabinet_ask',
+        arguments: { to: 'finance', title: '台账复核', brief: '复核台账', wait: false },
+        agent: matterResolved.agent,
+        signal: new AbortController().signal,
+      })
+      expect((failed.value as { status: string }).status).toBe('dispatched')
+      // The swallowed rename failure is still visible in the host log.
+      expect(titleWarns().some(message => message.includes('injected_title_failure'))).toBe(true)
+
+      // Sync path (wait:true): rename still lands before the wait branch resolves.
+      renames.length = 0
+      failRename = false
+      const financeName = h.host.getSeatById('finance')!.displayName
+      childResult = () => Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '台账已复核' }] })
+      const synced = await executeSingleTool(h.ctx, {
+        callId: ToolCallId('call-title-sync'),
+        name: 'cabinet_ask',
+        arguments: { to: 'finance', title: '同步复核', brief: '等待完成', wait: true },
+        agent: matterResolved.agent,
+        signal: new AbortController().signal,
+      })
+      const syncValue = synced.value as { status: string; sessionId: string }
+      expect(syncValue.status).toBe('completed')
+      expect(renames).toEqual([{ sessionId: syncValue.sessionId, title: `${financeName} · 同步复核` }])
+      expect(renames.every(r => !r.title.includes('CABINET_CONSULT'))).toBe(true)
+    } finally {
+      Reflect.set(h.ctx.subagents, 'startActivation', origStart)
+      unprovideTitles()
     }
   })
 

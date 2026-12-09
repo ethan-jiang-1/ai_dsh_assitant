@@ -593,6 +593,11 @@ export async function createRealCabinetHarness(
     ctx.provide('sessionController' as never, {
       create: createViaController,
       rename: async (req: { sessionId: SessionId; title: string }) => {
+        // Mirror the real ApiSessionController (BUG-613): ordinary routing refuses a subagent-owned
+        // identity, so a test can never pass by renaming a specialist child through this path.
+        if (ctx.agents.get(req.sessionId)?.session.header.origin === 'subagent') {
+          throw new Error(`session "${String(req.sessionId)}" is owned by subagent routing`)
+        }
         sessionTitles.set(String(req.sessionId), req.title)
         return { title: req.title, seq: 0 }
       },
