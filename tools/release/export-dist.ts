@@ -268,7 +268,7 @@ const manual = `# dsh-smart-assistant V2 手动安装手册
 所有 \`@deepseek-ai/*\` 由宿主 DSH 按 \`peerDependencies\` 提供。独立安装器资产 \`bootstrap.mjs\`（含 \`.sha256\`）位于本手册同目录，不打入 tarball。
 
 > 本目录由 \`pnpm export-dist\` 现场生成：干净 clone 只有本手册、没有 tarball，请先运行 \`pnpm export-dist\`，再用 \`pnpm dist-freshness\` 核对随包输入与 tarball 字节未变。
-> \`源码 commit\` 是构建时的代码提交；仅刷新本手册的 docs-only 提交不计入，因此可能比当前 \`HEAD\` 早一个提交。
+> \`源码 commit\` 是构建时的代码提交；仅刷新本手册或改门禁/测试的 docs-only 提交不计入，因此可能早于当前 \`HEAD\`。
 > 不要用 \`npm pack\` 分发：npm 不会把 \`workspace:*\` peer 范围改写为具体 semver，产物装不进干净 profile
 > （\`pnpm pack-parity\` 只把 npm 产物当文件清单探头）。
 
