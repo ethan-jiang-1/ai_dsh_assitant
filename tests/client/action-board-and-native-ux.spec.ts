@@ -387,6 +387,67 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     mTool.unmount()
   })
 
+  it('A8a/A8b/A8c: needs_choice never renders a ghost Matter card; normal and reused receipts stay unchanged', async () => {
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload()))
+    await store.refresh()
+    const opened: string[] = []
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
+    }
+
+    const needsChoiceText = '[cabinet_open_matter needs_choice | candidates=2]\n- mtr-wait | 周末家庭烧烤 | active | 2026-12-03T02:00:00Z\n- mtr-run | Q4 海外调研 | active | 2026-12-03T02:00:00Z'
+    const reusedText = '[cabinet_open_matter ok | reused=true | matterId=mtr-wait | sessionId=sess-wait | title=周末家庭烧烤（川菜）]'
+
+    // A8a: a turn containing needs_choice + a reused receipt renders only the reused card.
+    const Tail = createMatterTurnTail(ctx, store)
+    const turnChat = (sel: (snap: unknown) => unknown) => sel({
+      locations: { getTurn: () => ['k-gate', 'k-reused'] },
+      nodes: new Map([
+        ['k-gate', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: needsChoiceText }] } } }],
+        ['k-reused', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: reusedText }] } } }],
+      ]),
+    })
+    const tail = mount(React.createElement(Tail, { turn: 1, seq: 1, useChat: turnChat as never }))
+    const cards = tail.el.querySelectorAll('[data-dsha-matter-card]')
+    expect(cards).toHaveLength(1)
+    expect(tail.el.textContent).toContain('周末家庭烧烤')
+    expect(tail.el.textContent).toContain('已同步更新')
+    expect(tail.el.textContent).not.toContain('核对已有事项')
+    tail.unmount()
+
+    // A8b: the toolview renders one ledger-check line, no card and no expand affordance.
+    const ToolView = createOpenMatterToolView(ctx, store)
+    const tool = mount(React.createElement(ToolView, {
+      callId: 'c-gate', toolName: 'cabinet_open_matter', phase: 'result',
+      block: { kind: 'tool-result', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: needsChoiceText }] },
+    }))
+    expect(tool.el.querySelector('[data-testid="dsha-matter-tool-needs-choice"]')).not.toBeNull()
+    expect(tool.el.textContent).toContain('核对已有事项')
+    expect(tool.el.textContent).toContain('2')
+    expect(tool.el.querySelector('[data-dsha-matter-card]')).toBeNull()
+    expect(tool.el.querySelector('[data-testid^="dsha-matter-tool-open-"]')).toBeNull()
+    tool.unmount()
+
+    // A8c: normal creation and reused receipts keep today's one-line toolview.
+    const normal = mount(React.createElement(ToolView, {
+      callId: 'c-new', toolName: 'cabinet_open_matter', phase: 'result',
+      block: { kind: 'tool-result', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-run | sessionId=sess-run | title=Q4 海外调研]' }] },
+    }))
+    expect(normal.el.textContent).toContain('Q4 海外调研')
+    expect(normal.el.querySelector('[data-testid="dsha-matter-tool-open-mtr-run"]')).not.toBeNull()
+    normal.unmount()
+
+    const reused = mount(React.createElement(ToolView, {
+      callId: 'c-reused', toolName: 'cabinet_open_matter', phase: 'result',
+      block: { kind: 'tool-result', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: reusedText }] },
+    }))
+    expect(reused.el.textContent).toContain('已同步更新')
+    expect(reused.el.textContent).toContain('周末家庭烧烤')
+    reused.unmount()
+  })
+
   it('BUG-210/213/214/217: deduplicates matter header & archive button, exposes +N rail overflow, collapsed matter alert, and non-occluding badge CSS', async () => {
     const manyMatters = Array.from({ length: 8 }, (_, idx) => ({
       matterId: `mtr-${String(idx + 1)}`,

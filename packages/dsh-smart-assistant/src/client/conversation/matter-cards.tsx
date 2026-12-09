@@ -107,6 +107,13 @@ const resultText = (b: ToolViewBlock | undefined): string => {
     .trim()
 }
 
+const NEEDS_CHOICE_PREFIX = '[cabinet_open_matter needs_choice'
+
+/** A `needs_choice` result is a ledger comparison request, not a Matter card. */
+function isNeedsChoiceResult(block: ToolViewBlock | undefined): boolean {
+  return block !== undefined && resultText(block).startsWith(NEEDS_CHOICE_PREFIX)
+}
+
 function parseKV(text: string): Readonly<Record<string, string>> {
   const head = /^\[[^\]]+\]/u.exec(text)?.[0] ?? ''
   const out: Record<string, string> = {}
@@ -329,6 +336,16 @@ export function createOpenMatterToolView(ctx: ClientContext, store: CabinetClien
   return function CabinetOpenMatterCard({ phase, block }) {
     const [lang, t] = useT()
     const state = useCabinetState(store)
+    if (isNeedsChoiceResult(block)) {
+      const count = Number(/candidates=(\d+)/u.exec(resultText(block))?.[1] ?? Number.NaN)
+      return (
+        <div className={styles.matterToolRow} data-testid="dsha-matter-tool-needs-choice" data-status="opening">
+          <span className={sharedStyles.matterDot}>{t('事', 'M')}</span>
+          <span className={styles.matterTitle}>{t('核对已有事项…', 'Checking existing matters…')}</span>
+          {Number.isFinite(count) && count > 0 ? cabTag(t(`可比对 ${count} 件`, `${count} similar`), 'run') : null}
+        </div>
+      )
+    }
     const { matterId, matter, title, targetSid, isErr, baseSt } = resolveMatterBase(state, phase, block, lang)
     return (
       <div className={styles.matterToolRow} data-testid={`dsha-matter-tool-${matterId ?? 'pending'}`} data-status={matter?.status ?? (isErr ? 'error' : 'opening')}>
@@ -364,6 +381,7 @@ function MatterTurnTailWithChat({
       const node = snap.nodes?.get?.(k)
       const root = (node?.kind === 'tool-call' || node?.kind === 'tool') ? node.data?.root : undefined
       if (root != null && (root.name === 'cabinet_open_matter' || root.call?.name === 'cabinet_open_matter')) {
+        if (isNeedsChoiceResult(root)) continue
         out.push(root)
         sigParts.push(`${k}:${root.kind ?? root.phase ?? ''}:${resultText(root).length}`)
       }
