@@ -126,7 +126,7 @@ export function sha256Hex(content: string | Buffer): string {
   return createHash('sha256').update(content).digest('hex')
 }
 
-const PACK_KEYS = new Set(['schemaVersion', 'id', 'name', 'description', 'organization', 'seats', 'knowledge'])
+const PACK_KEYS = new Set(['schemaVersion', 'id', 'name', 'description', 'organization', 'seats', 'knowledge', '$schema'])
 const ORG_KEYS = new Set(['topology', 'primarySeatId', 'autoConnectNewSeatsToPrimary', 'groups'])
 const GROUP_KEYS = new Set(['id', 'label', 'seats'])
 

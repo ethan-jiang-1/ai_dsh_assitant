@@ -37,8 +37,9 @@ import {
 export const CABINET_MANIFEST_FILE = 'cabinet.yaml'
 
 export const SEAT_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/u
-const MANIFEST_KEYS = new Set(['schemaVersion', 'revision', 'activePack', 'deskDir', 'seats'])
+const MANIFEST_KEYS = new Set(['schemaVersion', 'revision', 'activePack', 'deskDir', 'seats', '$schema'])
 const SEAT_KEYS = new Set([
+  '$schema',
   'id',
   'displayName',
   'roleSummary',

@@ -35,6 +35,7 @@ export const KNOWLEDGE_INDEX_FILE = 'index.yaml'
 export const KNOWLEDGE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/u
 
 const COLLECTION_KEYS = new Set([
+  '$schema',
   'id',
   'title',
   'description',

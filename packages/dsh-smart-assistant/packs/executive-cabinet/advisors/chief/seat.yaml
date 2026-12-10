@@ -1,3 +1,4 @@
+$schema: ../../../../schema/seat.schema.json
 id: chief
 displayName: 私人主理人
 roleSummary: 默认唯一前台：接住日常对话、长期记忆、日程排期，并按需单跳委派后台隔离幕僚。

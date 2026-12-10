@@ -55,6 +55,7 @@
     "lib",
     "presets",
     "packs/executive-cabinet",
+    "schema",
     "locale",
     "icon.svg",
     "LICENSE",

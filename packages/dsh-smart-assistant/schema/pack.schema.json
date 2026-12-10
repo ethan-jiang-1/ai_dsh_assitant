@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-smart-assistant/schema/pack.schema.json",
+  "title": "Cabinet blueprint pack.yaml",
+  "description": "Editor/Agent aid for declarative blueprint packs. The core validator (src/core/roster/pack.ts PACK_KEYS/ORG_KEYS/GROUP_KEYS) is the SOLE runtime authority; kept in sync by tests/core/schema-sync.spec.ts. Editing packs/ only affects new seeds; existing <cabinetHome> is protected by .pack-lock.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "name", "organization", "seats"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "description": "kebab-case pack id." },
+    "name": { "type": "string" },
+    "description": { "type": "string" },
+    "organization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topology", "primarySeatId", "autoConnectNewSeatsToPrimary"],
+      "properties": {
+        "topology": { "const": "hub-and-spoke" },
+        "primarySeatId": { "type": "string" },
+        "autoConnectNewSeatsToPrimary": { "type": "boolean" },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "seats"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "seats": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "seats": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "knowledge": { "type": "array", "items": { "type": "object" }, "description": "Optional pack-level shared collections; see knowledge-index.schema.json." }
+  }
+}

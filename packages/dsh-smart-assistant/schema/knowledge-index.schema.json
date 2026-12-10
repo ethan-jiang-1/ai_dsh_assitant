@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-smart-assistant/schema/knowledge-index.schema.json",
+  "title": "Cabinet knowledge index.yaml",
+  "description": "Editor/Agent aid for read-only knowledge collections. The core validator (src/core/knowledge/catalog.ts COLLECTION_KEYS) is the SOLE runtime authority; kept in sync by tests/core/schema-sync.spec.ts. Two forms: a single collection, or { collections: [...] }. classification/trust drive Lite-IFC taint; cabinet-external never receives confidential collections.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title"],
+      "properties": {
+        "$schema": { "type": "string" },
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "scope": { "enum": ["shared", "seat", "mount"] },
+        "path": { "type": "string" },
+        "classification": { "enum": ["public", "internal", "confidential"] },
+        "trust": { "enum": ["curated", "external-untrusted"] },
+        "readOnly": { "type": "boolean" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["collections"],
+      "properties": {
+        "$schema": { "type": "string" },
+        "collections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title"],
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "description": { "type": "string" },
+              "path": { "type": "string" },
+              "classification": { "enum": ["public", "internal", "confidential"] },
+              "trust": { "enum": ["curated", "external-untrusted"] }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

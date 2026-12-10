@@ -1,4 +1,5 @@
 # Executive Cabinet Blueprint Pack (explicit organization, routing, and per-seat contracts)
+$schema: ../../schema/pack.schema.json
 schemaVersion: 1
 id: executive-cabinet
 name: 高管桌面幕僚团（Executive Cabinet）

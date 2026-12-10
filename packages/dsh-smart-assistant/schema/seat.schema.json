@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-smart-assistant/schema/seat.schema.json",
+  "title": "Cabinet advisor seat.yaml",
+  "description": "Editor/Agent aid for declarative seat customization. The core validator (src/core/roster/store.ts SEAT_KEYS + pack.ts SEAT_YAML_EXTRA_KEYS) is the SOLE runtime authority; this schema mirrors its allowed keys for autocomplete/structure discovery and is kept in sync by tests/core/schema-sync.spec.ts. Prose values (roleSummary, routing.*) are model-visible behavior surface — rewriting them needs a card + behavior evidence (AGENTS.md rule 6).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "displayName", "roleSummary", "preset", "clearance"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "type": "string", "description": "Must equal the advisors/<id> directory name; kebab-case." },
+    "displayName": { "type": "string" },
+    "roleSummary": { "type": "string", "description": "Model-visible (injected into frozen prompt header). Behavior surface." },
+    "preset": { "enum": ["cabinet-general", "cabinet-external", "cabinet-sealed"], "description": "Physical capability ceiling; cannot be exceeded by capabilities." },
+    "clearance": { "enum": ["internal", "confidential"] },
+    "canDispatch": { "type": "boolean" },
+    "canConsult": { "type": "array", "items": { "type": "string" } },
+    "authorizedDirs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "mode": { "type": "string" },
+          "classification": { "enum": ["public", "internal", "confidential"] },
+          "trust": { "enum": ["curated", "external-untrusted"] }
+        }
+      }
+    },
+    "skills": { "type": "array", "items": { "type": "string" } },
+    "badge": { "type": "string" },
+    "color": { "type": "string" },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Model-visible routing contract (injected into primary frozen header). Behavior surface.",
+      "properties": {
+        "whenToConsult": { "type": "string" },
+        "cannotHandle": { "type": "string" },
+        "typicalOutputs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "description": "Downward-only trimming under the preset ceiling. See docs/contracts/presets.md.",
+      "properties": {
+        "tools": { "type": "object" },
+        "skills": { "type": "object" },
+        "modelProfile": { "type": "object" }
+      }
+    },
+    "knowledge": { "type": "array", "items": { "type": "object" }, "description": "Knowledge collection mounts; see knowledge-index.schema.json." },
+    "suggestedRhythm": { "type": "string" },
+    "currentSessionId": { "type": "string", "description": "Runtime field; stripped on export/clone." },
+    "retiredSessionIds": { "type": "array", "items": { "type": "string" }, "description": "Runtime field." },
+    "primary": { "type": "boolean", "description": "At most one seat; must be cabinet-general." },
+    "disabled": { "type": "boolean" },
+    "routines": { "type": "array", "items": { "type": "object" }, "description": "Cohesive declarative routines (trigger schedule/desk-inbox + prompt). See docs/guides/customization.md." }
+  }
+}
