@@ -509,4 +509,46 @@ describe('matter revision continuity: gate before opening a duplicate', () => {
       replay.dispose()
     }
   })
+
+  it('S3: followup handoff banner uses primary seat displayName (byte-identical default and dynamic rename)', async () => {
+    const { harness, chief } = await setup()
+    const replay = harness.installReplay({
+      entries: [
+        { kind: 'chunks', chunks: textStreamChunks('已立项。') },
+        { kind: 'chunks', chunks: textStreamChunks('收到默认主理人补充。') },
+        { kind: 'chunks', chunks: textStreamChunks('收到改名主理人补充。') },
+      ],
+    })
+    try {
+      const seeded = await seedMatter(harness, chief, '项目复盘', '汇总阶段成果')
+
+      await openTool(harness, chief, {
+        matterId: seeded.matterId,
+        title: '项目复盘',
+        brief: '补充第一条指标',
+      }, 's3-default-followup')
+      await settle(harness, seeded.sessionId)
+      const persistedDefault = await harness.readPersistedSessionJsonl(seeded.sessionId)
+      expect(persistedDefault).toContain('【从私人主理人转来的补充要求】\\n补充第一条指标')
+
+      const manifest = harness.host.getManifest()
+      harness.host.commitManifest({
+        ...manifest,
+        seats: manifest.seats.map(s => (s.primary ? { ...s, displayName: '总参谋长' } : s)),
+      }, manifest.revision)
+
+      await openTool(harness, chief, {
+        matterId: seeded.matterId,
+        title: '项目复盘',
+        brief: '补充第二条指标',
+      }, 's3-renamed-followup')
+      await settle(harness, seeded.sessionId)
+      const persistedRenamed = await harness.readPersistedSessionJsonl(seeded.sessionId)
+      expect(persistedRenamed).toContain('【从总参谋长转来的补充要求】\\n补充第二条指标')
+
+      replay.assertConsumed()
+    } finally {
+      replay.dispose()
+    }
+  })
 })

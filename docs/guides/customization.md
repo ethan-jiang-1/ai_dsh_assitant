@@ -68,7 +68,7 @@ capabilities:
 2. 编辑 `advisors/legal/seat.yaml`：
    - 填写 `id`（须与目录名一致）、`displayName`、`roleSummary`、`badge`、`color`；
    - 选择物理安全天花板 `preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）与 `clearance`（`external` 强制 `internal`）；
-   - 写清 `routing.whenToConsult` / `routing.cannotHandle` / `routing.typicalOutputs`——宿主会将其自动编译进主理人冻结头的 `Delegatable Peer Roster`，主理人无需修改自身 `SOUL.md` 即可准确委派；
+   - 写清 `routing.whenToConsult`（前 28 字会编译进主理人冻结头的 `Delegatable Peer Roster`，主理人无需改自身 `SOUL.md` 即可委派）；`routing.cannotHandle` / `routing.typicalOutputs` 与 `organization.groups` / `modelProfile.modelHint` / `suggestedRhythm` 仅作 Schema 与 `cabinet:inspect` / `cabinet:preview-prompt` 元数据（**不**注入系统提示词；需模型遵守的行为边界请写进该席 `SOUL.md` 或 `capabilities`，真实消费口径见 [`docs/reference/cognitive-procedural-map.md`](../reference/cognitive-procedural-map.md)）；
    - 按需挂载 `skills`（对应 `presets/assistant/skills/` 或 `<cabinetHome>/skills/` 中的 DSH 标准 `SKILL.md`）与专属 `routines`；
 3. 编辑 `advisors/legal/SOUL.md` 描述该幕僚的沟通风格与工作纪律；
 4. 若修改的是蓝图包，在 `pack.yaml` 的 `seats:` 与 `organization.groups:` 中登记 `legal`，并把 `legal` 加入主理人 `seat.yaml` 的 `canConsult`；若在运行态通过 Web UI/API 新增或克隆，`autoConnectNewSeatsToPrimary: true` 会自动接入主理人 `canConsult`。

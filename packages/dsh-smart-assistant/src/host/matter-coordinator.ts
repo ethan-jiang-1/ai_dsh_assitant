@@ -945,8 +945,9 @@ export class MatterCoordinator {
       : ''
     this.pendingMatterTurnSids.add(target.sessionId)
     this.latestMatterReply.delete(target.sessionId)
+    const primaryLabel = resolvePrimarySeat(host.getManifest())?.displayName ?? '私人主理人'
     resolved.agent.followup(createUserMessage({
-      content: [{ type: 'text', text: `【从私人主理人转来的补充要求】\n${cleanBrief}${filesBlock}` }],
+      content: [{ type: 'text', text: `【从${primaryLabel}转来的补充要求】\n${cleanBrief}${filesBlock}` }],
       source: { kind: 'user' },
     }))
     const latestExisting = host.getMatterById(target.matterId) ?? target
