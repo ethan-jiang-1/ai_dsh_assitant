@@ -92,6 +92,11 @@ describe('customization JSON Schema ⇄ core validator sync', () => {
 
     expect(propNode(seatSchema, 'knowledge')?.items?.$ref).toBe('./knowledge-index.schema.json#/$defs/collectionSpec')
 
+    const starterItem = propNode(seatSchema, 'starters')?.items
+    expect(propKeys(starterItem)).toEqual(coreKeys('roster/store.ts', 'STARTER_KEYS'))
+    expect(starterItem?.additionalProperties).toBe(false)
+    expect(new Set(starterItem?.required ?? [])).toEqual(new Set(['kicker', 'title', 'detail', 'prompt']))
+
     const routineItem = propNode(seatSchema, 'routines')?.items
     expect(routineItem?.additionalProperties).toBe(false)
     expect(new Set(routineItem?.required ?? [])).toEqual(new Set(['id', 'title', 'trigger', 'prompt']))

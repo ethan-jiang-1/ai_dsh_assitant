@@ -85,6 +85,24 @@
       "items": { "$ref": "./knowledge-index.schema.json#/$defs/collectionSpec" },
       "description": "Knowledge collection mounts; see knowledge-index.schema.json."
     },
+    "starters": {
+      "type": "array",
+      "maxItems": 6,
+      "description": "Optional per-seat Day-0/blank starter cards overriding client built-in starter defaults.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kicker", "title", "detail", "prompt"],
+        "properties": {
+          "kicker": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "detail": { "type": "string", "minLength": 1 },
+          "prompt": { "type": "string", "minLength": 1 },
+          "autoSend": { "type": "boolean" },
+          "deep": { "type": "boolean" }
+        }
+      }
+    },
     "suggestedRhythm": { "type": "string", "description": "Human-facing suggestion & clone template metadata only (does NOT create live schedules; use routines[] for live schedules)." },
     "currentSessionId": { "type": "string", "minLength": 1, "description": "Runtime field; stripped on export/clone." },
     "retiredSessionIds": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Runtime field." },

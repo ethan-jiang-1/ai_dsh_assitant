@@ -341,7 +341,7 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
     }),
     ...blueprintPackIntegrityProblems({
       repoRoot,
-      packDir: join(packageDir, 'packs', 'executive-cabinet'),
+      packsRoot: join(packageDir, 'packs'),
     }),
     ...clientSlotTargetProblems({ clientSources, vendorSlotSources }),
     ...clientStyleTokenProblems({ clientSources: clientStyleSources, vendorThemeSources }),

@@ -3608,4 +3608,147 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(saves[0]?.content).toContain('长期保留偏好')
     m.unmount()
   })
+
+  it('S4: shows read-only activePack in CabinetPanel and renders optional seat.starters with full built-in fallback', async () => {
+    const baseState = {
+      ok: true,
+      dataDir: '/tmp/cab',
+      deskDir: '/tmp/cab/desk',
+      primarySeatId: 'lead',
+      manifest: {
+        schemaVersion: 1,
+        revision: 1,
+        activePack: 'legal-ops',
+        deskDir: '/tmp/cab/desk',
+        seats: [
+          {
+            id: 'lead',
+            displayName: '主理协调人',
+            roleSummary: '统筹',
+            preset: 'cabinet-general',
+            clearance: 'confidential',
+            primary: true,
+            canDispatch: true,
+            canConsult: ['specialist-custom', 'specialist-default'],
+            authorizedDirs: [],
+            skills: [],
+            badge: '主',
+            color: '#2563eb',
+            currentSessionId: 'sess-lead',
+            starters: [
+              { kicker: '定制首卡', title: '法务审核', detail: '快速发起条款审核', prompt: '请审核采购合同：', autoSend: false, deep: true },
+              { kicker: '快送卡片', title: '状态巡检', detail: '立即发送例行巡检', prompt: '/routine', autoSend: true },
+            ],
+          },
+          {
+            id: 'specialist-custom',
+            displayName: '合规官',
+            roleSummary: '合规审查',
+            preset: 'cabinet-sealed',
+            clearance: 'confidential',
+            canDispatch: false,
+            canConsult: [],
+            authorizedDirs: [],
+            skills: [],
+            badge: '合',
+            color: '#0f766e',
+            currentSessionId: 'sess-spec-custom',
+            starters: [
+              { kicker: '专席首卡', title: '审计清单', detail: '按清单核对证据链', prompt: '请核对这组合规证据：' },
+            ],
+          },
+          {
+            id: 'specialist-default',
+            displayName: '默认调研员',
+            roleSummary: '外部调研',
+            preset: 'cabinet-external',
+            clearance: 'internal',
+            canDispatch: false,
+            canConsult: [],
+            authorizedDirs: [],
+            skills: [],
+            badge: '研',
+            color: '#0369a1',
+            currentSessionId: 'sess-spec-default',
+          },
+        ],
+      },
+      conflicts: [],
+      auditTail: [],
+      deliverables: [],
+      schedulesBySeat: {},
+      seatBlankById: { lead: true, 'specialist-custom': true, 'specialist-default': true },
+      activeDispatches: [],
+      inboxArrivals: [],
+      memoryProposals: [],
+    }
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) return Response.json(baseState)
+      return Response.json({ ok: true })
+    })
+    await store.refresh()
+
+    const reg = new Map<string, (props: never) => React.ReactElement | null>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c as never); return () => {} } },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      sidebarRight: { mounted: { getSnapshot: () => 'sess-lead' }, openTab: () => {} },
+    }
+    registerSidebarSlots(ctx, store)
+    registerCabinetPanel(ctx, store)
+
+    const Panel = reg.get(`main:${CABINET_PANEL_ID}`)!
+    const mPanel = mount(React.createElement(Panel as () => React.ReactElement))
+    expect(mPanel.el.querySelector('[data-testid="dsha-active-pack"]')?.textContent).toContain('legal-ops')
+    mPanel.unmount()
+
+    const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat')! as (p: {
+      sessionId?: string
+      useInput?: <T>(sel: (s: { readonly draft: string }) => T) => T
+      inputActions?: { setDraft?: (text: string) => void; submit?: () => void }
+    }) => React.ReactElement
+    const drafted: string[] = []
+    let currentDraft = ''
+    let submits = 0
+
+    // Primary renders custom starters
+    const mPrimary = mount(React.createElement(Hero, {
+      sessionId: 'sess-lead',
+      useInput: sel => sel({ draft: currentDraft }),
+      inputActions: { setDraft: (text) => { currentDraft = text; drafted.push(text) }, submit: () => { submits += 1 } },
+    }))
+    expect(mPrimary.el.querySelectorAll('[data-dsha-hero-starter]')).toHaveLength(2)
+    expect(mPrimary.el.querySelector('[data-testid="dsha-hero-starter-0"]')?.textContent).toContain('法务审核')
+    await act(async () => {
+      (mPrimary.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement).click()
+      await Promise.resolve()
+    })
+    expect(drafted.at(-1)).toBe('请审核采购合同：')
+    expect(submits).toBe(0)
+    await act(async () => {
+      (mPrimary.el.querySelector('[data-testid="dsha-hero-starter-1"]') as HTMLButtonElement).click()
+      await Promise.resolve()
+    })
+    expect(drafted.at(-1)).toBe('/routine')
+    expect(submits).toBe(1)
+    mPrimary.unmount()
+
+    // Specialist with custom starters renders custom card
+    const mSpecCustom = mount(React.createElement(Hero, {
+      sessionId: 'sess-spec-custom',
+      useInput: sel => sel({ draft: '' }),
+      inputActions: { setDraft: (text) => { drafted.push(text) } },
+    }))
+    expect(mSpecCustom.el.querySelector('[data-testid="dsha-specialist-starter-0"]')?.textContent).toContain('审计清单')
+    expect(mSpecCustom.el.querySelector('[data-testid="dsha-specialist-starter-1"]')).toBeNull()
+    mSpecCustom.unmount()
+
+    // Specialist without declared starters falls back cleanly to built-in SPECIALIST_STARTERS for cabinet-external
+    const mSpecDefault = mount(React.createElement(Hero, { sessionId: 'sess-spec-default' }))
+    expect(mSpecDefault.el.querySelector('[data-testid="dsha-specialist-starter-0"]')?.textContent).toContain('公开调研')
+    expect(mSpecDefault.el.querySelector('[data-testid="dsha-specialist-starter-2"]')?.textContent).toContain('事实核对')
+    mSpecDefault.unmount()
+  })
 })

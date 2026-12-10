@@ -1,0 +1,291 @@
+/**
+ * Declarative blueprint pack and advisor seat scaffolder (`init-pack` / `init-seat`).
+ *
+ * Generates schema-valid, zero-warning skeleton files so humans and Coding Agents can
+ * bootstrap custom packs or seats and iterate immediately with `cabinet:validate` and
+ * `cabinet:preview-prompt`. Zero `@deepseek-ai/*` dependencies; zero showcase seat IDs.
+ *
+ * @module src/core/roster/scaffold
+ */
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import { PACK_MANIFEST_FILE, SEAT_MANIFEST_FILE, serializeSeatYaml } from './pack.ts'
+import { SEAT_ID_RE } from './store.ts'
+import {
+  CABINET_PRESET_IDS,
+  CLEARANCE_LEVELS,
+  type CabinetPresetId,
+  type ClearanceLevel,
+  type SeatSpec,
+} from './types.ts'
+
+/** Default primary seat identifier used when scaffolding a brand-new blueprint pack. */
+export const DEFAULT_SCAFFOLD_PRIMARY_SEAT_ID = 'lead'
+
+/** Options for scaffolding an advisor seat directory (`advisors/<id>/`). */
+export interface ScaffoldSeatOptions {
+  /** Target pack or `<cabinetHome>` directory containing `advisors/`. */
+  readonly packDir: string
+  /** New seat kebab-case identifier (`^[a-z0-9][a-z0-9-]{0,47}$`). */
+  readonly id: string
+  /** Human-readable seat display title (defaults to `id`). */
+  readonly displayName?: string
+  /** Physical isolation tier preset (defaults to `cabinet-general`). */
+  readonly preset?: CabinetPresetId
+  /** Lite-IFC clearance ceiling (defaults to `confidential` for sealed, `internal` otherwise). */
+  readonly clearance?: ClearanceLevel
+  /** Concise one-line duty summary shown in cards and frozen snapshots. */
+  readonly roleSummary?: string
+  /** Single-character badge for the native sidebar leading slot. */
+  readonly badge?: string
+  /** Hex accent color (`#RRGGBB`, defaults to `#0f766e`). */
+  readonly color?: string
+  /** Marks this seat as the pack's primary hub seat (only valid for `cabinet-general`). */
+  readonly primary?: boolean
+  /** Allow overwriting existing `seat.yaml` / `SOUL.md` / `MEMORY.md` files. */
+  readonly force?: boolean
+}
+
+/** Result returned by {@link scaffoldSeatFiles}. */
+export interface ScaffoldSeatResult {
+  readonly packDir: string
+  readonly seat: SeatSpec
+  readonly createdFiles: readonly string[]
+  readonly updatedFiles: readonly string[]
+}
+
+/** Options for scaffolding a self-contained blueprint pack directory (`pack.yaml` + primary seat). */
+export interface ScaffoldPackOptions {
+  /** Target directory where the pack will be created. */
+  readonly targetDir: string
+  /** Pack kebab-case identifier (`^[a-z0-9][a-z0-9-]{0,47}$`). */
+  readonly id: string
+  /** Human-readable pack display name (defaults to `id`). */
+  readonly name?: string
+  /** Optional concise pack description. */
+  readonly description?: string
+  /** Initial primary seat kebab-case identifier (defaults to `lead`). */
+  readonly primarySeatId?: string
+  /** Optional display title for the initial primary seat. */
+  readonly primaryDisplayName?: string
+  /** Allow overwriting existing scaffold files in `targetDir`. */
+  readonly force?: boolean
+}
+
+/** Result returned by {@link scaffoldPackDirectory}. */
+export interface ScaffoldPackResult {
+  readonly packDir: string
+  readonly id: string
+  readonly primarySeatId: string
+  readonly createdFiles: readonly string[]
+  readonly updatedFiles: readonly string[]
+}
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/u
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function defaultSoulTemplate(displayName: string, preset: CabinetPresetId, primary: boolean): string {
+  const roleNote = primary
+    ? 'Coordinate incoming tasks, delegate specialized work via `cabinet_ask`, and open dedicated Matters via `cabinet_open_matter` when multi-step follow-up helps.'
+    : `Serve as the dedicated specialist advisor (${preset}) focused on your declared domain boundaries.`
+  return `# ${displayName}\n\n${roleNote}\n\n## Operating Discipline\n- State assumptions and verification scope explicitly.\n- Never fabricate figures, files, or tool results.\n- Respect tier clearance and approved directory limits.\n`
+}
+
+function appendSeatToPackYamlIfPresent(packDir: string, seatId: string): string | undefined {
+  const packYamlPath = join(packDir, PACK_MANIFEST_FILE)
+  if (!existsSync(packYamlPath)) return undefined
+  const rawText = readFileSync(packYamlPath, 'utf8')
+  const parsed: unknown = parseYaml(rawText)
+  if (!isRecord(parsed) || !Array.isArray(parsed.seats)) return undefined
+  const existing = parsed.seats.filter((item): item is string => typeof item === 'string')
+  if (existing.includes(seatId)) return undefined
+  const nextPack: Record<string, unknown> = {
+    ...parsed,
+    seats: [...existing, seatId],
+  }
+  atomicWriteFileSync(packYamlPath, stringifyYaml(nextPack))
+  return packYamlPath
+}
+
+/**
+ * Scaffold one declarative advisor seat (`advisors/<id>/{seat.yaml,SOUL.md,MEMORY.md}`)
+ * inside `packDir` and register its ID in `pack.yaml` when present.
+ */
+export function scaffoldSeatFiles(options: ScaffoldSeatOptions): ReadResult<ScaffoldSeatResult> {
+  const packDir = resolve(options.packDir)
+  const seatId = options.id.trim()
+  if (!SEAT_ID_RE.test(seatId)) {
+    return corrupt(`scaffoldSeatFiles: invalid seat id "${seatId}" (must match ${String(SEAT_ID_RE)})`)
+  }
+  const preset: CabinetPresetId = options.preset ?? 'cabinet-general'
+  if (!CABINET_PRESET_IDS.includes(preset)) {
+    return corrupt(`scaffoldSeatFiles: invalid preset "${preset}"`)
+  }
+  const primary = options.primary === true
+  if (primary && preset !== 'cabinet-general') {
+    return corrupt(`scaffoldSeatFiles: primary seat must use preset "cabinet-general" (got "${preset}")`)
+  }
+  const clearance: ClearanceLevel = options.clearance
+    ?? (preset === 'cabinet-sealed' ? 'confidential' : 'internal')
+  if (!CLEARANCE_LEVELS.includes(clearance)) {
+    return corrupt(`scaffoldSeatFiles: invalid clearance "${clearance}"`)
+  }
+  if (preset === 'cabinet-external' && clearance === 'confidential') {
+    return corrupt('scaffoldSeatFiles: cabinet-external preset cannot hold confidential clearance')
+  }
+
+  const displayName = (options.displayName ?? seatId).trim() || seatId
+  const roleSummary = (options.roleSummary ?? (primary
+    ? '统筹全局任务分派、专事立项与跨席协调'
+    : '负责本专席授权范围内的专业分析与交付')).trim()
+  const firstGrapheme = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(displayName)][0]?.segment
+  const badge = (options.badge ?? (firstGrapheme ?? '席')).trim() || '席'
+  const color = (options.color ?? '#0f766e').trim()
+  if (!HEX_COLOR_RE.test(color)) {
+    return corrupt(`scaffoldSeatFiles: invalid hex color "${color}"`)
+  }
+
+  const advisorDir = join(packDir, 'advisors', seatId)
+  const seatYamlPath = join(advisorDir, SEAT_MANIFEST_FILE)
+  const soulPath = join(advisorDir, 'SOUL.md')
+  const memoryPath = join(advisorDir, 'MEMORY.md')
+  if (existsSync(seatYamlPath) && options.force !== true) {
+    return corrupt(`scaffoldSeatFiles: "${seatYamlPath}" already exists (pass force=true to overwrite)`)
+  }
+
+  const seat: SeatSpec = {
+    id: seatId,
+    displayName,
+    roleSummary,
+    preset,
+    clearance,
+    canDispatch: primary,
+    canConsult: [],
+    authorizedDirs: [],
+    skills: [],
+    badge,
+    color,
+    ...(primary ? { primary: true } : {}),
+    routing: {
+      whenToConsult: roleSummary,
+      cannotHandle: preset === 'cabinet-sealed'
+        ? '公网实时检索、外部网页抓取与 Shell 命令执行'
+        : preset === 'cabinet-external'
+          ? '机密文件读取、离线确定性复算与 Shell 命令执行'
+          : '超出本专席授权目录范围的未核实断言',
+      typicalOutputs: ['结构化分析结论与可核验依据'],
+    },
+    ...(preset === 'cabinet-sealed' ? { capabilities: { tools: { calc: true } } } : {}),
+  }
+
+  mkdirSync(advisorDir, { recursive: true })
+  const schemaPath = resolve(packDir, '..', '..', 'schema', 'seat.schema.json')
+  const yamlBody = serializeSeatYaml(seat)
+  const serializedSeat = existsSync(schemaPath)
+    ? `$schema: ../../../schema/seat.schema.json\n${yamlBody}`
+    : yamlBody
+
+  const createdFiles: string[] = []
+  atomicWriteFileSync(seatYamlPath, serializedSeat)
+  createdFiles.push(seatYamlPath)
+  atomicWriteFileSync(soulPath, defaultSoulTemplate(displayName, preset, primary))
+  createdFiles.push(soulPath)
+  atomicWriteFileSync(memoryPath, `# ${displayName} Memory\n`)
+  createdFiles.push(memoryPath)
+
+  const updatedFiles: string[] = []
+  const updatedPack = appendSeatToPackYamlIfPresent(packDir, seatId)
+  if (updatedPack !== undefined) updatedFiles.push(updatedPack)
+
+  return ok({ packDir, seat, createdFiles, updatedFiles })
+}
+
+/**
+ * Scaffold a self-contained blueprint pack directory (`pack.yaml`, shared templates, clean desk
+ * readme, and an initial primary seat) ready for `cabinet:validate` and `cabinet:preview-prompt`.
+ */
+export function scaffoldPackDirectory(options: ScaffoldPackOptions): ReadResult<ScaffoldPackResult> {
+  const packDir = resolve(options.targetDir)
+  const id = options.id.trim()
+  if (!SEAT_ID_RE.test(id)) {
+    return corrupt(`scaffoldPackDirectory: invalid pack id "${id}" (must match ${String(SEAT_ID_RE)})`)
+  }
+  const primarySeatId = (options.primarySeatId ?? DEFAULT_SCAFFOLD_PRIMARY_SEAT_ID).trim()
+  if (!SEAT_ID_RE.test(primarySeatId)) {
+    return corrupt(`scaffoldPackDirectory: invalid primarySeatId "${primarySeatId}" (must match ${String(SEAT_ID_RE)})`)
+  }
+
+  const packYamlPath = join(packDir, PACK_MANIFEST_FILE)
+  if (existsSync(packYamlPath) && options.force !== true) {
+    return corrupt(`scaffoldPackDirectory: "${packYamlPath}" already exists (pass force=true to overwrite)`)
+  }
+
+  const name = (options.name ?? id).trim() || id
+  const description = (options.description ?? `${name} desktop advisor cabinet blueprint pack.`).trim()
+  const schemaPath = resolve(packDir, '..', '..', 'schema', 'pack.schema.json')
+  const packManifest: Record<string, unknown> = {
+    ...(existsSync(schemaPath) ? { $schema: '../../schema/pack.schema.json' } : {}),
+    schemaVersion: 1,
+    id,
+    name,
+    description,
+    organization: {
+      topology: 'hub-and-spoke',
+      primarySeatId,
+      autoConnectNewSeatsToPrimary: true,
+      groups: [
+        {
+          id: 'front-door',
+          label: 'Front Door & Coordination',
+          seats: [primarySeatId],
+        },
+      ],
+    },
+    seats: [primarySeatId],
+  }
+
+  mkdirSync(join(packDir, 'desk'), { recursive: true })
+  mkdirSync(join(packDir, 'shared'), { recursive: true })
+
+  const createdFiles: string[] = []
+  const write = (rel: string, content: string): void => {
+    const abs = join(packDir, rel)
+    atomicWriteFileSync(abs, content)
+    createdFiles.push(abs)
+  }
+
+  write(PACK_MANIFEST_FILE, stringifyYaml(packManifest))
+  write('USER.md', '# Principal Profile\n')
+  write('desk/README.md', `# ${name} Desk\n\nWorking deliverables and input files for ${name}.\n`)
+  write('shared/MEMORY.md', '# Shared Cabinet Memory\n')
+  write('shared/commitments.md', '# Standing Commitments\n')
+  write('shared/conflicts.json', '[]\n')
+
+  const primaryRes = scaffoldSeatFiles({
+    packDir,
+    id: primarySeatId,
+    displayName: options.primaryDisplayName ?? '主理人',
+    preset: 'cabinet-general',
+    clearance: 'confidential',
+    roleSummary: '全局总协调与首接主入口，统筹分派专席与独立专事推进',
+    badge: '主',
+    color: '#2563eb',
+    primary: true,
+    ...(options.force !== undefined ? { force: options.force } : {}),
+  })
+  if (primaryRes.kind !== 'ok') return primaryRes
+
+  return ok({
+    packDir,
+    id,
+    primarySeatId,
+    createdFiles: [...createdFiles, ...primaryRes.value.createdFiles],
+    updatedFiles: primaryRes.value.updatedFiles,
+  })
+}

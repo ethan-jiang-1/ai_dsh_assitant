@@ -3,7 +3,7 @@
  * Release artifact freshness (`pnpm dist-freshness`).
  *
  * `pnpm export-dist` records, next to the tarball, the sha256 of every shipped input file
- * (`lib/`, `presets/`, `packs/executive-cabinet/`, `locale/`, patch files, README, package.json)
+ * (`lib/`, `presets/`, `packs/`, `schema/`, `locale/`, patch files, README, package.json)
  * and the tarball digest. A local release tarball is only trustworthy while those inputs still
  * hash to the recorded value and the bytes still match; this check recomputes both and fails
  * loudly. A clean clone / CI has no `_dist` tarball at all, so the check skips with an explicit
@@ -19,7 +19,8 @@ import { fileURLToPath } from 'node:url'
 const SHIPPED_INPUTS = [
   'lib',
   'presets',
-  'packs/executive-cabinet',
+  'packs',
+  'schema',
   'locale',
   'icon.svg',
   'LICENSE',

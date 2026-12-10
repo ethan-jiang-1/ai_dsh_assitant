@@ -22,7 +22,7 @@ whenToUse: 定制幕僚组织/个体能力/知识/例程/技能时。纯声明�
 
 ## 声明面速查（seat.yaml）
 
-`id`（须与目录名一致）· `displayName` · `roleSummary` · `preset`（三档物理天花板）· `clearance`（internal/confidential）· `primary` · `canDispatch` · `canConsult` · `routing`（whenToConsult/cannotHandle/typicalOutputs）· `capabilities`（tools/skills/modelProfile，向下裁剪）· `knowledge` · `authorizedDirs` · `skills` · `routines` · `suggestedRhythm` · `disabled` · `badge`/`color`。机器可读字段见随包 JSON Schema（seat.yaml 顶 `$schema`）。
+`id`（须与目录名一致）· `displayName` · `roleSummary` · `preset`（三档物理天花板）· `clearance`（internal/confidential）· `primary` · `canDispatch` · `canConsult` · `routing`（whenToConsult/cannotHandle/typicalOutputs）· `capabilities`（tools/skills/modelProfile，向下裁剪）· `knowledge` · `authorizedDirs` · `skills` · `routines` · `starters` · `suggestedRhythm` · `disabled` · `badge`/`color`。机器可读字段见随包 JSON Schema（seat.yaml 顶 `$schema`）。
 
 ## 五个典型任务（全声明式）
 
@@ -36,7 +36,7 @@ whenToUse: 定制幕僚组织/个体能力/知识/例程/技能时。纯声明�
 
 ## 校验闭环（零成本）
 
-`pnpm cabinet:validate` / `pnpm cabinet:inspect` / `pnpm cabinet:preview-prompt <seatId>` / `pnpm cabinet:validate <pack-or-home>`
+`pnpm cabinet:validate` / `pnpm cabinet:inspect` / `pnpm cabinet:preview-prompt <seatId>` / `pnpm cabinet:init-pack` / `pnpm cabinet:init-seat` / `pnpm cabinet:validate <pack-or-home>`
 
 ## 最容易踩错的判断
 

@@ -53,6 +53,8 @@
 | `pnpm cabinet:validate [path]` | 静态校验幕僚蓝图包（默认 `packs/executive-cabinet`）或运行态 `<cabinetHome>` 的组织、能力、知识库与路由契约完整性 |
 | `pnpm cabinet:inspect [path]` | 透视打印幕僚编队分组、席位档位、能力、知识库、技能、例程与路由摘要（加 `--json` 输出结构化 JSON） |
 | `pnpm cabinet:preview-prompt <seatId> [path]` | 零成本预览指定席位最终组装的 Tier Persona、冻结热记忆头（`cabinet:brain`）、有效工具、过滤后技能、知识集合、元数据口径与确定性钩子（支持 `--role` 与 `--json`） |
+| `pnpm cabinet:init-pack -- --id <packId> [dir]` | 生成自包含自定义蓝图包骨架（`pack.yaml` + `USER.md` + `desk/README.md` + `shared/*` + 初始主理人席位） |
+| `pnpm cabinet:init-seat -- --id <seatId> [--pack dir]` | 在指定蓝图包内生成新席位骨架（`advisors/<id>/{seat.yaml,SOUL.md,MEMORY.md}`）并自动追加进 `pack.yaml.seats` |
 | `pnpm cabinet:export-seat <home> <seatId> <outDir>` | 安全导出可移植席位包（剥离 `MEMORY.md`、会话 ID、本机挂载与机密知识库） |
 | `pnpm cabinet:import-seat <home> <pkgDir> [--id X]` | 校验并导入可移植席位包（拒绝软链/私有记忆泄漏，自动接入主理人名册） |
 | `pnpm cabinet:upgrade-preview <home> [packDir]` | 基于 `.pack-lock.json` 预览 3-way 蓝图包升级差异（不覆盖用户定制、不复生已删席位） |

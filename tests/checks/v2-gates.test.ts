@@ -2,7 +2,7 @@
  * Negative-control (prove-it-red) tests for ALL 16 V2 mechanical gates + `wiring`.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -40,6 +40,7 @@ import {
   languageDisciplineProblems,
   exportJsdocProblems,
   compositionHygieneProblems,
+  blueprintPackIntegrityProblems,
   clientSlotTargetProblems,
   clientStyleTokenProblems,
   dshHomeInheritanceProblems,
@@ -1405,6 +1406,18 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(sparseProblems.some(p => p.includes('personaPrefix'))).toBe(true)
     expect(sparseProblems.some(p => p.includes('agent-instructions.config'))).toBe(true)
     expect(sparseProblems.some(p => p.includes('skill-filesystem.config'))).toBe(true)
+
+    // 4b. Gate 8b: multi-pack scan validates every pack directory under packsRoot while requiring executive-cabinet
+    const multiPacksRoot = join(root, 'packs-multi')
+    mkdirSync(multiPacksRoot, { recursive: true })
+    const repoRoot = resolve(import.meta.dirname, '..', '..')
+    cpSync(join(repoRoot, 'packages/dsh-smart-assistant/packs/executive-cabinet'), join(multiPacksRoot, 'executive-cabinet'), { recursive: true })
+    expect(blueprintPackIntegrityProblems({ repoRoot, packsRoot: multiPacksRoot })).toEqual([])
+    const brokenPackDir = join(multiPacksRoot, 'broken-pack')
+    mkdirSync(brokenPackDir, { recursive: true })
+    writeFileSync(join(brokenPackDir, 'pack.yaml'), 'schemaVersion: 1\nid: broken-pack\n', 'utf8')
+    const multiPackProblems = blueprintPackIntegrityProblems({ repoRoot, packsRoot: multiPacksRoot })
+    expect(multiPackProblems.some(p => p.includes('blueprint pack (') && p.includes('broken-pack'))).toBe(true)
 
     // 5. Gate 14 + 15: shipped package README _backlog/notes/ & package-escape ban + premature/unarchived issue closure ban
     const pkgSubdir = join(root, 'packages', 'demo')

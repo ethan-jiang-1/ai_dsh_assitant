@@ -32,6 +32,7 @@ import {
   type KnowledgeTrust,
   type SeatRoutingContract,
   type SeatSpec,
+  type SeatStarterSpec,
 } from './types.ts'
 
 export const CABINET_MANIFEST_FILE = 'cabinet.yaml'
@@ -54,6 +55,7 @@ const SEAT_KEYS = new Set([
   'routing',
   'capabilities',
   'knowledge',
+  'starters',
   'suggestedRhythm',
   'currentSessionId',
   'retiredSessionIds',
@@ -61,6 +63,7 @@ const SEAT_KEYS = new Set([
   'disabled',
 ])
 const ROUTING_KEYS = new Set(['whenToConsult', 'cannotHandle', 'typicalOutputs'])
+const STARTER_KEYS = new Set(['kicker', 'title', 'detail', 'prompt', 'autoSend', 'deep'])
 const AUTH_DIR_KEYS = new Set(['path', 'mode', 'classification', 'trust'])
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -210,6 +213,52 @@ function validateRouting(raw: unknown, label: string): ReadResult<SeatRoutingCon
   })
 }
 
+const MAX_SEAT_STARTERS = 6
+
+function validateStarters(raw: unknown, label: string): ReadResult<readonly SeatStarterSpec[] | undefined> {
+  if (raw === undefined) return ok(undefined)
+  if (!Array.isArray(raw)) return corrupt(`${label}.starters must be an array`)
+  if (raw.length > MAX_SEAT_STARTERS) {
+    return corrupt(`${label}.starters cannot contain more than ${String(MAX_SEAT_STARTERS)} items`)
+  }
+  const items: SeatStarterSpec[] = []
+  const entries: readonly unknown[] = raw
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]
+    const itemLabel = `${label}.starters[${i}]`
+    if (!isPlainRecord(entry)) return corrupt(`${itemLabel} must be a mapping`)
+    const extra = unknownKeys(entry, STARTER_KEYS)
+    if (extra.length > 0) return corrupt(`${itemLabel} has unknown key(s): ${extra.join(', ')}`)
+    if (typeof entry.kicker !== 'string' || entry.kicker.trim() === '') {
+      return corrupt(`${itemLabel}.kicker must be a non-empty string`)
+    }
+    if (typeof entry.title !== 'string' || entry.title.trim() === '') {
+      return corrupt(`${itemLabel}.title must be a non-empty string`)
+    }
+    if (typeof entry.detail !== 'string' || entry.detail.trim() === '') {
+      return corrupt(`${itemLabel}.detail must be a non-empty string`)
+    }
+    if (typeof entry.prompt !== 'string' || entry.prompt.trim() === '') {
+      return corrupt(`${itemLabel}.prompt must be a non-empty string`)
+    }
+    if (entry.autoSend !== undefined && typeof entry.autoSend !== 'boolean') {
+      return corrupt(`${itemLabel}.autoSend must be a boolean when present`)
+    }
+    if (entry.deep !== undefined && typeof entry.deep !== 'boolean') {
+      return corrupt(`${itemLabel}.deep must be a boolean when present`)
+    }
+    items.push({
+      kicker: entry.kicker.trim(),
+      title: entry.title.trim(),
+      detail: entry.detail.trim(),
+      prompt: entry.prompt,
+      ...(entry.autoSend !== undefined ? { autoSend: entry.autoSend } : {}),
+      ...(entry.deep !== undefined ? { deep: entry.deep } : {}),
+    })
+  }
+  return ok(items.length > 0 ? items : undefined)
+}
+
 /** Validate one declarative seat mapping against `SeatSpec` schema rules. */
 export function validateSeatEntry(
   row: unknown,
@@ -291,6 +340,9 @@ export function validateSeatEntry(
   const capabilities = validateSeatCapabilities(row.capabilities, row.preset as CabinetPresetId, label)
   if (capabilities.kind !== 'ok') return capabilities
 
+  const starters = validateStarters(row.starters, label)
+  if (starters.kind !== 'ok') return starters
+
   const knowledge = validateSeatKnowledge(
     row.knowledge,
     row.preset as CabinetPresetId,
@@ -324,6 +376,7 @@ export function validateSeatEntry(
     ...(routing.value !== undefined ? { routing: routing.value } : {}),
     ...(capabilities.value !== undefined ? { capabilities: capabilities.value } : {}),
     ...(knowledge.value !== undefined && knowledge.value.length > 0 ? { knowledge: knowledge.value } : {}),
+    ...(starters.value !== undefined && starters.value.length > 0 ? { starters: starters.value } : {}),
     ...(row.suggestedRhythm !== undefined ? { suggestedRhythm: row.suggestedRhythm } : {}),
     ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
     ...(Array.isArray(row.retiredSessionIds)
@@ -510,6 +563,9 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
       : (source.routing !== undefined ? { routing: source.routing } : {})),
     ...(clonedCaps !== undefined ? { capabilities: clonedCaps } : {}),
     ...(clonedKnowledge !== undefined && clonedKnowledge.length > 0 ? { knowledge: clonedKnowledge } : {}),
+    ...(source.starters !== undefined && source.starters.length > 0
+      ? { starters: source.starters.map(starter => ({ ...starter })) }
+      : {}),
     ...(source.suggestedRhythm !== undefined ? { suggestedRhythm: source.suggestedRhythm } : {}),
   }
 }

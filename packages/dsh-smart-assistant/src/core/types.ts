@@ -32,6 +32,7 @@ export type {
   SeatRoutingContract,
   SeatSkillsCapabilitySpec,
   SeatSpec,
+  SeatStarterSpec,
   SeatToolsCapabilitySpec,
 } from './roster/types.ts'
 

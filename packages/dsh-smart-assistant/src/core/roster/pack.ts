@@ -48,6 +48,67 @@ import type {
 export const PACK_MANIFEST_FILE = 'pack.yaml'
 export const SEAT_MANIFEST_FILE = 'seat.yaml'
 export const PACK_LOCK_FILE = '.pack-lock.json'
+/** Default bundled blueprint pack identifier when no custom `activePack` is configured. */
+export const DEFAULT_BLUEPRINT_PACK_ID = 'executive-cabinet'
+
+/** Result of resolving which blueprint pack directory to seed or inspect. */
+export interface ResolvedBlueprintPackLocation {
+  readonly requestedId: string
+  readonly resolvedId?: string
+  readonly packDir?: string
+  readonly source?: 'user-home' | 'bundled' | 'fallback-default'
+  readonly warning?: string
+}
+
+/**
+ * Resolve `activePack` across `<dshHome>/packs/<id>` (user-installed packs first) and
+ * `<packageDir>/packs/<id>` (shipped packs), falling back cleanly to the default pack with
+ * an explicit warning when a non-default or invalid pack ID is missing.
+ */
+export function resolveBlueprintPackLocation(options: {
+  readonly packageDir: string
+  readonly dshHome?: string | undefined
+  readonly activePack?: string | undefined
+}): ResolvedBlueprintPackLocation {
+  const { packageDir, dshHome, activePack } = options
+  const trimmed = activePack?.trim() ?? ''
+  const requestedId = trimmed !== '' ? trimmed : DEFAULT_BLUEPRINT_PACK_ID
+  const bundledDefault = join(packageDir, 'packs', DEFAULT_BLUEPRINT_PACK_ID)
+
+  if (!SEAT_ID_RE.test(requestedId)) {
+    const hasDefault = existsSync(bundledDefault)
+    return {
+      requestedId,
+      ...(hasDefault ? { resolvedId: DEFAULT_BLUEPRINT_PACK_ID, packDir: bundledDefault, source: 'fallback-default' as const } : {}),
+      warning: `invalid activePack "${requestedId}" (must be kebab-case identifier); ${hasDefault ? `falling back to "${DEFAULT_BLUEPRINT_PACK_ID}"` : 'no default pack available'}`,
+    }
+  }
+
+  const userCandidate = dshHome !== undefined ? join(dshHome, 'packs', requestedId) : undefined
+  if (userCandidate !== undefined && existsSync(userCandidate)) {
+    return { requestedId, resolvedId: requestedId, packDir: userCandidate, source: 'user-home' }
+  }
+
+  const bundledCandidate = join(packageDir, 'packs', requestedId)
+  if (existsSync(bundledCandidate)) {
+    return { requestedId, resolvedId: requestedId, packDir: bundledCandidate, source: 'bundled' }
+  }
+
+  if (requestedId !== DEFAULT_BLUEPRINT_PACK_ID && existsSync(bundledDefault)) {
+    return {
+      requestedId,
+      resolvedId: DEFAULT_BLUEPRINT_PACK_ID,
+      packDir: bundledDefault,
+      source: 'fallback-default',
+      warning: `activePack "${requestedId}" not found under ${userCandidate !== undefined ? `${userCandidate} or ` : ''}${bundledCandidate}; falling back to default pack "${DEFAULT_BLUEPRINT_PACK_ID}"`,
+    }
+  }
+
+  return {
+    requestedId,
+    warning: `activePack "${requestedId}" could not be resolved (checked ${userCandidate !== undefined ? `${userCandidate} and ` : ''}${bundledCandidate})`,
+  }
+}
 
 export interface PackGroupSpec {
   readonly id: string

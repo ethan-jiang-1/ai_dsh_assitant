@@ -35,7 +35,7 @@ import { findLiveHomeHolders, verifyPidIsDshInstance, type PidContext } from './
 const ARTIFACT_ROOTS = [
   'packages/dsh-smart-assistant/lib',
   'packages/dsh-smart-assistant/cordis.patch.yml',
-  'packages/dsh-smart-assistant/packs/executive-cabinet',
+  'packages/dsh-smart-assistant/packs',
   'tools/dev/dev-tab-diag',
 ]
 

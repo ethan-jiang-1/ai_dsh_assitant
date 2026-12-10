@@ -166,4 +166,60 @@ describe('cabinet service contracts on the real stack', () => {
       await subCtx.fiber.dispose().catch(() => {})
     }
   })
+
+  it('S4: boots activePack from <dshHome>/packs/<id> and logs explicit warning when fallback-to-default occurs', async () => {
+    const harness = await createRealCabinetHarness({ mountRoster: false })
+    activeHarnesses.push(harness)
+    const { scaffoldPackDirectory, scaffoldSeatFiles } = await import('../../packages/dsh-smart-assistant/src/core/index.ts')
+
+    const prevDshHome = process.env.DSH_HOME
+    const customHome = join(harness.tempRoot, 's4-user-pack-home')
+    const customPackDir = join(customHome, 'packs', 'custom-audit')
+    expect(scaffoldPackDirectory({
+      targetDir: customPackDir,
+      id: 'custom-audit',
+      name: 'Custom Audit Cabinet',
+      primarySeatId: 'lead',
+      primaryDisplayName: '审计牵头人',
+    }).kind).toBe('ok')
+    expect(scaffoldSeatFiles({
+      packDir: customPackDir,
+      id: 'numbers-check',
+      displayName: '数字复核员',
+      preset: 'cabinet-sealed',
+      clearance: 'confidential',
+    }).kind).toBe('ok')
+
+    const customCtx = new Context()
+    const fallbackCtx = new Context()
+    try {
+      process.env.DSH_HOME = customHome
+      await mountAgentLoopTestDependencies(customCtx, { workingDirectory: true })
+      await customCtx.plugin(cabinetHost, { activePack: 'custom-audit' })
+      const hostA = customCtx.get('cabinetHost') as {
+        getManifest: () => { readonly activePack?: string; readonly seats: readonly { readonly id: string }[] }
+      }
+      expect(hostA.getManifest().activePack).toBe('custom-audit')
+      expect(hostA.getManifest().seats.map(s => s.id)).toEqual(['lead', 'numbers-check'])
+
+      const fallbackHome = join(harness.tempRoot, 's4-missing-pack-home')
+      mkdirSync(fallbackHome, { recursive: true })
+      process.env.DSH_HOME = fallbackHome
+      await mountAgentLoopTestDependencies(fallbackCtx, { workingDirectory: true })
+      await fallbackCtx.plugin(cabinetHost, { activePack: 'nonexistent-pack' })
+      const hostB = fallbackCtx.get('cabinetHost') as {
+        getManifest: () => { readonly activePack?: string }
+        observability: { recent: (limit?: number) => readonly { readonly level: string; readonly message: string }[] }
+      }
+      expect(hostB.getManifest().activePack).toBe('executive-cabinet')
+      expect(hostB.observability.recent(20).some(
+        entry => entry.level === 'warn' && entry.message.includes('nonexistent-pack'),
+      )).toBe(true)
+    } finally {
+      if (prevDshHome === undefined) Reflect.deleteProperty(process.env, 'DSH_HOME')
+      else process.env.DSH_HOME = prevDshHome
+      await customCtx.fiber.dispose().catch(() => {})
+      await fallbackCtx.fiber.dispose().catch(() => {})
+    }
+  })
 })

@@ -54,7 +54,7 @@
   "files": [
     "lib",
     "presets",
-    "packs/executive-cabinet",
+    "packs",
     "schema",
     "locale",
     "icon.svg",

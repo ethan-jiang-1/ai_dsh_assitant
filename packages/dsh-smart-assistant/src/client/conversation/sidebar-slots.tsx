@@ -1,4 +1,5 @@
 /** Native `ui-workspace` & `ui-conversation` slots: leading avatar, hover card, rotate menu item, hero chip, and header utility pill. */
+import type { SeatStarterSpec } from '../../core/types.ts'
 import { seatInk } from '../contract/cards'
 import { useEffect, type ReactElement, type ReactNode } from 'react'
 import {
@@ -364,11 +365,12 @@ export function createHeroSeatChip(
         </button>
       )
     }
+    const seatStarterPrompts = new Set(seat?.starters?.map(s => s.prompt.trim()) ?? [])
     const trigger = (prompt: string, autoSend: boolean, deepMode = false): void => {
       const dom = props?.useInput != null || typeof document === 'undefined' ? ''
         : (document.querySelector('[contenteditable="true"]')?.textContent ?? (document.querySelector('textarea'))?.value ?? '')
       const cur = (props?.useInput != null ? liveDraft : dom).trim()
-      if (cur !== '' && !PRESET_PROMPTS.has(cur) && !cur.startsWith('帮我拆解桌台 inbox') && !cur.startsWith('Analyze new desk inbox')) { focusComposerEnd(); return }
+      if (cur !== '' && !PRESET_PROMPTS.has(cur) && !seatStarterPrompts.has(cur) && !cur.startsWith('帮我拆解桌台 inbox') && !cur.startsWith('Analyze new desk inbox')) { focusComposerEnd(); return }
       if (deepMode && activeSid != null) void applyTurnIntentWithSync(store, activeSid, { depthMode: 'deep' }, lang)
       props?.inputActions?.setDraft?.(prompt)
       if (autoSend && typeof props?.inputActions?.submit === 'function') { queueMicrotask(() => { props.inputActions?.submit?.() }); return }
@@ -408,6 +410,20 @@ export function createHeroSeatChip(
         {tail}
       </div>
     )
+    const renderDeclaredStarter = (starter: SeatStarterSpec, index: number, prefix: string): ReactElement => {
+      const autoSend = starter.autoSend ?? false
+      const deep = starter.deep ?? false
+      return heroCard(
+        String(index),
+        `${prefix}-${String(index)}`,
+        autoSend,
+        autoSend ? t('点击立即发送开场白', 'Click to send immediately') : t('点击填入并聚焦输入框', 'Click to prefill and focus'),
+        starter.kicker,
+        starter.title,
+        starter.detail,
+        () => { trigger(starter.prompt, autoSend, deep) },
+      )
+    }
 
     const matter = findMatterBySession(state, activeSid)
     const isTopic = isPrimaryTopicSession(state, activeSid)
@@ -482,29 +498,34 @@ export function createHeroSeatChip(
                 )}
               </div>
             </div>
-            {(SPECIALIST_STARTERS[seat.preset] ?? SPECIALIST_STARTERS['cabinet-general'] ?? []).map(([zk, ek, zT, eT, zD, eD, zP, eP], index) =>
-              heroCard(String(index), `dsha-specialist-starter-${index}`, false, t('点击填入并聚焦输入框', 'Click to prefill and focus'), t(zk, ek), t(zT, eT), t(zD, eD), () => { trigger(t(zP, eP), false) }))}
+            {(seat.starters !== undefined && seat.starters.length > 0
+              ? seat.starters.map((starter, index) => renderDeclaredStarter(starter, index, 'dsha-specialist-starter'))
+              : (SPECIALIST_STARTERS[seat.preset] ?? SPECIALIST_STARTERS['cabinet-general'] ?? []).map(([zk, ek, zT, eT, zD, eD, zP, eP], index) =>
+                heroCard(String(index), `dsha-specialist-starter-${index}`, false, t('点击填入并聚焦输入框', 'Click to prefill and focus'), t(zk, ek), t(zT, eT), t(zD, eD), () => { trigger(t(zP, eP), false) })))}
           </div>
         ) : null,
       )
     }
 
-    const starters = arr != null ? HERO_STARTERS.slice(0, 2) : HERO_STARTERS
+    const declaredStarters = seat.starters !== undefined && seat.starters.length > 0 ? seat.starters : undefined
+    const primaryStarterNodes = declaredStarters !== undefined
+      ? (arr != null ? declaredStarters.slice(0, 2) : declaredStarters).map((starter, i) => renderDeclaredStarter(starter, i, 'dsha-hero-starter'))
+      : (arr != null ? HERO_STARTERS.slice(0, 2) : HERO_STARTERS).map(([zk, ek, zL, eL, zD, eD, zP, eP, send = false, deep = false], i) =>
+        heroCard(
+          String(i),
+          `dsha-hero-starter-${i}`,
+          send,
+          send ? t('点击立即发送开场白', 'Click to send immediately') : t('点击填入并聚焦输入框', 'Click to prefill and focus'),
+          t(zk, ek),
+          t(zL, eL),
+          t(zD, eD),
+          () => { trigger(t(zP, eP), send, deep) },
+        ))
     return (
       <div className={styles.heroWrap} data-dsha-hero-wrap="1" data-testid="dsha-hero-wrap">
         <div className={styles.heroRow}>{chip}{cabBtn}</div>
         <div className={styles.heroCards} data-testid="dsha-hero-starters-row">
-          {starters.map(([zk, ek, zL, eL, zD, eD, zP, eP, send = false, deep = false], i) =>
-            heroCard(
-              String(i),
-              `dsha-hero-starter-${i}`,
-              send,
-              send ? t('点击立即发送开场白', 'Click to send immediately') : t('点击填入并聚焦输入框', 'Click to prefill and focus'),
-              t(zk, ek),
-              t(zL, eL),
-              t(zD, eD),
-              () => { trigger(t(zP, eP), send, deep) },
-            ))}
+          {primaryStarterNodes}
           {arr == null ? null : heroCard(
             'inb',
             'dsha-hero-inbox',

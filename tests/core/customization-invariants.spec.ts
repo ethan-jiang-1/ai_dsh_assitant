@@ -19,14 +19,17 @@ import {
   CABINET_PRESET_IDS,
   CabinetKnowledgeIndex,
   CLEARANCE_LEVELS,
+  cloneSeatSafe,
   exportSeatPackage,
   importSeatPackage,
   KNOWLEDGE_CLASSIFICATIONS,
   loadEffectiveCabinetManifest,
+  parseAndValidateSeatYaml,
   planPackUpgrade,
   resolveEffectiveCapabilities,
   resolveSeatKnowledgeCollections,
   saveCabinetManifest,
+  serializeSeatYaml,
   validateCabinetManifest,
   validateSeatEntry,
   type KnowledgeTrust,
@@ -360,5 +363,60 @@ describe('RE-01 Invariant 4: Differential Equivalence (SQLite FTS5 vs Pure-JS Le
 
     // Validate compiled manifest passes strict validator
     expect(validateCabinetManifest(loaded.value).kind).toBe('ok')
+  })
+})
+
+describe('S4 Optional Declarative Seat Starters Contract', () => {
+  it('validates starters[], rejects unknown keys and >6 entries, preserves across cloneSeatSafe, and round-trips seat.yaml', async () => {
+    const { parse } = await import('yaml')
+    const baseSeat = {
+      id: 'legal-counsel',
+      displayName: '法务参谋',
+      roleSummary: '合同审核与条款风控',
+      preset: 'cabinet-general',
+      clearance: 'internal',
+      canDispatch: false,
+      canConsult: [],
+      authorizedDirs: [],
+      skills: [],
+      badge: '法',
+      color: '#0f766e',
+      starters: [
+        { kicker: '合同审阅', title: '审查关键条款', detail: '标注违约责任与争议条款', prompt: '请审阅这份合同：', autoSend: false, deep: true },
+        { kicker: '快速体检', title: '扫一遍合规风险', detail: '一键发起合规快检', prompt: '/routine', autoSend: true },
+      ],
+    }
+
+    const valid = validateSeatEntry(baseSeat, 'test-seat')
+    expect(valid.kind).toBe('ok')
+    if (valid.kind !== 'ok') return
+    expect(valid.value.starters).toHaveLength(2)
+
+    const yamlText = serializeSeatYaml(valid.value)
+    const roundTrip = parseAndValidateSeatYaml(parse(yamlText), 'legal-counsel')
+    expect(roundTrip.kind).toBe('ok')
+    if (roundTrip.kind === 'ok') {
+      expect(roundTrip.value.seat.starters).toEqual(valid.value.starters)
+    }
+
+    const cloned = cloneSeatSafe(valid.value, { id: 'legal-copy', displayName: '法务副本' })
+    expect(cloned.starters).toEqual(valid.value.starters)
+
+    const badKey = validateSeatEntry({
+      ...baseSeat,
+      starters: [{ kicker: 'a', title: 'b', detail: 'c', prompt: 'd', extraBad: true }],
+    }, 'bad-key')
+    expect(badKey.kind).toBe('corrupt')
+
+    const tooMany = validateSeatEntry({
+      ...baseSeat,
+      starters: Array.from({ length: 7 }, (_, i) => ({
+        kicker: `k${i}`,
+        title: `t${i}`,
+        detail: `d${i}`,
+        prompt: `p${i}`,
+      })),
+    }, 'too-many')
+    expect(tooMany.kind).toBe('corrupt')
   })
 })

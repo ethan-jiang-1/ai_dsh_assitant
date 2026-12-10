@@ -49,11 +49,13 @@
 | `seat.knowledge[]` / `pack.knowledge[]` / `index.yaml` | **是**（紧凑 L0 目录编入冻结头） | `kb_search` 检索、Lite-IFC 染色（`confidentialRead` / `untrustedInput`）与全域只读硬拒 | — |
 | `seat.authorizedDirs[]` | **是**（路径与读写模式列于冻结头） | `checkHardGuardSync` + `WriteApprover` 5 条件审批 + 密级/可信度染色 | `mode: read-write` 的实际写入仍受 `WriteApprover` 与步数预算约束 |
 | `pack.organization.groups` | **否** | **仅 `cabinet:inspect` 与蓝图校验** | 不影响模型路由与提示词 |
+| `seat.starters[]` | **否**（点击后作为输入框草稿或自动发送用户消息） | 前端 `sidebar-slots.tsx` 优先渲染声明卡片 | 未声明时 100% 回退内置通用/分档开场白卡片 |
 
 ## 四、改什么 → 动哪里 → 怎么验（速查）
 
 | 想改的目标 | 改哪里 | 零成本预览 / 验证命令 |
 |---|---|---|
+| 新建自定义蓝图包或新增席位骨架 | `packs/<id>/` 或 `<dshHome>/packs/<id>/` | `pnpm cabinet:init-pack -- --id <id>` · `pnpm cabinet:init-seat -- --id <seat> --pack <dir>` |
 | 增改席位分工、技能、例程、知识库或禁用某原生工具 | `packs/<id>/advisors/<seat>/seat.yaml`、`SOUL.md`、`pack.yaml` | `pnpm cabinet:validate` · `pnpm cabinet:preview-prompt <seatId>` |
 | 看清某席位最终看到的完整 Persona + 冻结头 + 工具 + 技能 + 元数据口径 | 只读透视（不启动 LLM / 浏览器） | `pnpm cabinet:preview-prompt <seatId> [--role matter] [--json]` |
 | 调整预设层公共人设或三档物理工具边界 | [`packages/dsh-smart-assistant/cordis.patch.yml`](../../packages/dsh-smart-assistant/cordis.patch.yml) + 契约文档 | `pnpm build && pnpm typecheck && pnpm test:spec tests/host/cabinet-composition.spec.ts` |

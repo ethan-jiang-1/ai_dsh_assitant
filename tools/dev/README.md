@@ -13,7 +13,7 @@
 | `setup.sh` | 在目标 `DSH_HOME` 建立 `dev` / `dev-task` profile、清理淘汰 V1 默认预设并挂载 `--patch` overlay |
 | `ensure-build.ts` | 启动前复核包构建新鲜度并按需补 build |
 | `home.ts` | 解析隔离 dev home 路径（`runtime/harness-home`） |
-| `instance.ts` | `pnpm start` 实例账本（`runtime/state/start/`）、沙箱安全判活、同 home 幽灵锁清理与 `ARTIFACT_ROOTS`（`lib` / `cordis.patch.yml` / `packs/executive-cabinet` / `dev-tab-diag`）失效判据 |
+| `instance.ts` | `pnpm start` 实例账本（`runtime/state/start/`）、沙箱安全判活、同 home 幽灵锁清理与 `ARTIFACT_ROOTS`（`lib` / `cordis.patch.yml` / `packs` / `dev-tab-diag`）失效判据 |
 | `dev-probe-core.ts` | 跨 DSH 插件仓通用的活态实例/锁/黑匣子及可选 `DSHInspector.getCordisTree` 树形探测核（无业务耦合） |
 | `dev-tab-probe.ts` | 通用活态探测独立 CLI（`pnpm dev:probe`） |
 | `dev-probe-adapter.ts` | 本仓可选语义适配钩子（为 `sessionId` 附加席位/专事标签） |

@@ -6,6 +6,8 @@
  *   pnpm cabinet:validate [packDir|cabinetHome]
  *   pnpm cabinet:inspect [packDir|cabinetHome] [--json]
  *   pnpm cabinet:preview-prompt <seatId> [packDir|cabinetHome] [--role bound-seat|primary-topic|matter|ephemeral] [--json]
+ *   pnpm cabinet:init-pack --id <packId> [targetDir] [--name <name>] [--primary-seat <seatId>] [--force] [--json]
+ *   pnpm cabinet:init-seat --id <seatId> [--pack <packDir>] [--preset <tier>] [--clearance <lvl>] [--primary] [--force] [--json]
  *   pnpm cabinet:export-seat <cabinetHome> <seatId> <outDir>
  *   pnpm cabinet:import-seat <cabinetHome> <packageDir> [--id <newSeatId>]
  *   pnpm cabinet:upgrade-preview <cabinetHome> [packDir] [--json]
@@ -15,6 +17,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   buildPromptPreviewReport,
+  CABINET_PRESET_IDS,
+  CLEARANCE_LEVELS,
   exportSeatPackage,
   formatCabinetInspection,
   formatPackUpgradePlan,
@@ -23,17 +27,31 @@ import {
   inspectCabinetWorkspace,
   PACK_MANIFEST_FILE,
   planPackUpgrade,
+  scaffoldPackDirectory,
+  scaffoldSeatFiles,
+  type CabinetPresetId,
   type CabinetSessionRole,
+  type ClearanceLevel,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..', '..')
 const defaultPackDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'packs', 'executive-cabinet')
+const packsRootDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'packs')
 const curatedSkillsDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'presets', 'assistant', 'skills')
 const cordisPatchPath = join(repoRoot, 'packages', 'dsh-smart-assistant', 'cordis.patch.yml')
 
 const rawArgs = process.argv.slice(2)
-const COMMANDS = new Set(['validate', 'inspect', 'preview-prompt', 'export-seat', 'import-seat', 'upgrade-preview'])
+const COMMANDS = new Set([
+  'validate',
+  'inspect',
+  'preview-prompt',
+  'init-pack',
+  'init-seat',
+  'export-seat',
+  'import-seat',
+  'upgrade-preview',
+])
 const firstArg = rawArgs[0]
 const modeArg = firstArg !== undefined && COMMANDS.has(firstArg) ? firstArg : 'inspect'
 const rest = firstArg !== undefined && COMMANDS.has(firstArg) ? rawArgs.slice(1) : rawArgs
@@ -45,11 +63,25 @@ function readFlagValue(args: readonly string[], flag: string): string | undefine
   return idx >= 0 ? args[idx + 1] : undefined
 }
 
+const VALUE_FLAGS = new Set([
+  '--id',
+  '--role',
+  '--pack',
+  '--name',
+  '--preset',
+  '--clearance',
+  '--role-summary',
+  '--primary-seat',
+  '--primary-name',
+  '--description',
+  '--badge',
+  '--color',
+])
 const positional: string[] = []
 for (let i = 0; i < rest.length; i += 1) {
   const arg = rest[i]
   if (arg === undefined) continue
-  if (arg === '--id' || arg === '--role') {
+  if (VALUE_FLAGS.has(arg)) {
     i += 1
     continue
   }
@@ -80,6 +112,86 @@ if (modeArg === 'preview-prompt') {
   })
   console.log(asJson ? JSON.stringify(report, null, 2) : formatPromptPreviewReport(report))
   process.exit(report.ok ? 0 : 1)
+}
+
+if (modeArg === 'init-pack') {
+  const id = readFlagValue(rest, '--id') ?? positional[0]
+  const dirArg = readFlagValue(rest, '--pack') ?? (readFlagValue(rest, '--id') !== undefined ? positional[0] : positional[1])
+  if (id === undefined) {
+    console.error(
+      'Usage: cabinet-cli init-pack --id <packId> [targetDir] [--name <name>] '
+      + '[--description <desc>] [--primary-seat <seatId>] [--primary-name <title>] [--force] [--json]',
+    )
+    process.exit(1)
+  }
+  const targetDir = resolve(dirArg ?? join(packsRootDir, id))
+  const name = readFlagValue(rest, '--name')
+  const description = readFlagValue(rest, '--description')
+  const primarySeatId = readFlagValue(rest, '--primary-seat')
+  const primaryDisplayName = readFlagValue(rest, '--primary-name')
+  const res = scaffoldPackDirectory({
+    targetDir,
+    id,
+    ...(name !== undefined ? { name } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(primarySeatId !== undefined ? { primarySeatId } : {}),
+    ...(primaryDisplayName !== undefined ? { primaryDisplayName } : {}),
+    ...(rest.includes('--force') ? { force: true } : {}),
+  })
+  if (res.kind !== 'ok') {
+    console.error(`init-pack failed: ${res.kind === 'corrupt' ? res.reason : res.kind}`)
+    process.exit(1)
+  }
+  console.log(asJson
+    ? JSON.stringify(res.value, null, 2)
+    : `Scaffolded pack "${res.value.id}" at ${res.value.packDir} (primarySeat=${res.value.primarySeatId}, files=${String(res.value.createdFiles.length)})`)
+  process.exit(0)
+}
+
+if (modeArg === 'init-seat') {
+  const seatId = readFlagValue(rest, '--id') ?? positional[0]
+  const packArg = readFlagValue(rest, '--pack') ?? (readFlagValue(rest, '--id') !== undefined ? positional[0] : positional[1])
+  if (seatId === undefined) {
+    console.error(
+      'Usage: cabinet-cli init-seat --id <seatId> [--pack <packDir>] [--preset <tier>] '
+      + '[--clearance <lvl>] [--name <title>] [--role-summary <text>] [--primary] [--force] [--json]',
+    )
+    process.exit(1)
+  }
+  const rawPreset = readFlagValue(rest, '--preset')
+  if (rawPreset !== undefined && !CABINET_PRESET_IDS.includes(rawPreset as CabinetPresetId)) {
+    console.error(`init-seat failed: invalid --preset "${rawPreset}" (expected ${CABINET_PRESET_IDS.join(', ')})`)
+    process.exit(1)
+  }
+  const rawClearance = readFlagValue(rest, '--clearance')
+  if (rawClearance !== undefined && !CLEARANCE_LEVELS.includes(rawClearance as ClearanceLevel)) {
+    console.error(`init-seat failed: invalid --clearance "${rawClearance}" (expected ${CLEARANCE_LEVELS.join(', ')})`)
+    process.exit(1)
+  }
+  const displayName = readFlagValue(rest, '--name')
+  const roleSummary = readFlagValue(rest, '--role-summary')
+  const badge = readFlagValue(rest, '--badge')
+  const color = readFlagValue(rest, '--color')
+  const res = scaffoldSeatFiles({
+    packDir: resolve(packArg ?? defaultPackDir),
+    id: seatId,
+    ...(displayName !== undefined ? { displayName } : {}),
+    ...(rawPreset !== undefined ? { preset: rawPreset as CabinetPresetId } : {}),
+    ...(rawClearance !== undefined ? { clearance: rawClearance as ClearanceLevel } : {}),
+    ...(roleSummary !== undefined ? { roleSummary } : {}),
+    ...(badge !== undefined ? { badge } : {}),
+    ...(color !== undefined ? { color } : {}),
+    ...(rest.includes('--primary') ? { primary: true } : {}),
+    ...(rest.includes('--force') ? { force: true } : {}),
+  })
+  if (res.kind !== 'ok') {
+    console.error(`init-seat failed: ${res.kind === 'corrupt' ? res.reason : res.kind}`)
+    process.exit(1)
+  }
+  console.log(asJson
+    ? JSON.stringify(res.value, null, 2)
+    : `Scaffolded seat "${res.value.seat.id}" (${res.value.seat.preset}/${res.value.seat.clearance}) under ${res.value.packDir} (created=${String(res.value.createdFiles.length)}, updated=${String(res.value.updatedFiles.length)})`)
+  process.exit(0)
 }
 
 if (modeArg === 'export-seat') {

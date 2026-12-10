@@ -35,6 +35,7 @@ import {
   loadHomePackManifest,
   loadMatters,
   matchKnowledgeCollectionPath,
+  resolveBlueprintPackLocation,
   resolveCanonicalSync,
   resolvePrimarySeat,
   isForbiddenAuthorizedDir,
@@ -52,7 +53,7 @@ import {
   type ResolvedKnowledgeCollection,
   type SeatSpec,
 } from '../core/index.ts'
-import { getOptionalCtxService, installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
+import { cabinetLogger, getOptionalCtxService, installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -71,8 +72,6 @@ export interface CabinetHostConfig {
   ssrfLookup?: (hostname: string) => Promise<readonly string[]>
 }
 
-const DEFAULT_BLUEPRINT_PACK_ID = 'executive-cabinet'
-
 export type TurnDepthMode = 'quick' | 'deep'
 
 export interface SessionTurnIntent {
@@ -89,18 +88,6 @@ function resolvePackageRoot(): string {
     }
   }
   return resolve(here, '..')
-}
-
-function resolveBlueprintPackDir(packageDir: string, activePack?: string): string | undefined {
-  const packId = activePack?.trim() || DEFAULT_BLUEPRINT_PACK_ID
-  const candidates = [
-    join(packageDir, 'packs', packId),
-    join(packageDir, 'packs', DEFAULT_BLUEPRINT_PACK_ID),
-  ]
-  for (const dir of candidates) {
-    if (existsSync(dir)) return dir
-  }
-  return undefined
 }
 
 function isCabinetPreset(value: string | undefined): value is CabinetPresetId {
@@ -216,11 +203,15 @@ export class CabinetHostService extends Service {
     // otherwise a panel relocation is silently reverted on the next launch/commit.
     const deskHint = resolve((typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : undefined)
       ?? config.deskDir ?? envDesk ?? join(this.dataDir, 'desk'))
-    const seedDir = resolveBlueprintPackDir(this.packageDir, config.activePack)
+    const resolvedPack = resolveBlueprintPackLocation({
+      packageDir: this.packageDir,
+      dshHome: this.dshHome,
+      ...(config.activePack !== undefined ? { activePack: config.activePack } : {}),
+    })
     bootstrapCabinetHome({
       dataDir: this.dataDir,
       deskDir: deskHint,
-      ...(seedDir !== undefined ? { showcaseSeedDir: seedDir } : {}),
+      ...(resolvedPack.packDir !== undefined ? { showcaseSeedDir: resolvedPack.packDir } : {}),
     })
     if (loaded.kind === 'absent') loaded = load()
     if (loaded.kind === 'ok') {
@@ -233,6 +224,9 @@ export class CabinetHostService extends Service {
 
     this.activeDeskDir = resolve(this.manifest.deskDir ?? config.deskDir ?? envDesk ?? deskHint)
     this.observability = installCabinetHostLogger(ctx, this.dshHome, { deskDir: this.activeDeskDir })
+    if (resolvedPack.warning !== undefined) {
+      cabinetLogger(ctx, 'host').warn(resolvedPack.warning)
+    }
     this.reindexManifestSessions()
     this.reloadMattersAndBindings()
 

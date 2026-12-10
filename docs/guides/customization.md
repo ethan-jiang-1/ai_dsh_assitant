@@ -22,7 +22,7 @@ packages/dsh-smart-assistant/packs/executive-cabinet/
         └── MEMORY.md           # 初始席位记忆模板
 ```
 
-- **首次引导与防复生**：首次启动按 `cabinet-host.activePack`（默认 `executive-cabinet`）编译并种出 `<cabinetHome>/`；同步写入 `<cabinetHome>/.pack-lock.json` 记录初始文件 `sha256`，**包升级永不覆盖用户修改，已删除的示范席位重启永不复生**。
+- **首次引导与防复生**：首次启动按 `cabinet-host.activePack`（默认 `executive-cabinet`）按优先级查找 `<dshHome>/packs/<id>` 与随包 `packs/<id>/`（找不到指定包时显式记录 warning 并回退默认包），编译并种出 `<cabinetHome>/`；同步写入 `<cabinetHome>/.pack-lock.json` 记录初始文件 `sha256`，**包升级永不覆盖用户修改，已删除的示范席位重启永不复生**。
 - **向下兼容**：历史运行态实例（无 `advisors/<id>/seat.yaml`，字段全在 `cabinet.yaml`）无损继续运行；若存在 `advisors/<id>/seat.yaml`，宿主启动时以 `seat.yaml` 声明覆写静态字段，保留 `cabinet.yaml` 的运行态 `currentSessionId` / `revision` / `deskDir`。
 
 ## 二、两层能力模型：三档物理天花板 + 原生细粒度裁剪
@@ -64,12 +64,12 @@ capabilities:
 
 ### 方式 A：在蓝图包或 `<cabinetHome>` 中声明式定制（推荐，可 Git 版本管理）
 
-1. 在 `advisors/` 下新建或复制一个子目录 `advisors/<new-id>/`（如 `advisors/legal/`）；
+1. 在 `advisors/` 下使用 `pnpm cabinet:init-seat -- --id legal --pack <packDir> --preset cabinet-sealed` 生成骨架（或新建子目录 `advisors/<new-id>/`；如需全新行业蓝图包可用 `pnpm cabinet:init-pack -- --id <packId>`）；
 2. 编辑 `advisors/legal/seat.yaml`：
    - 填写 `id`（须与目录名一致）、`displayName`、`roleSummary`、`badge`、`color`；
    - 选择物理安全天花板 `preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）与 `clearance`（`external` 强制 `internal`）；
    - 写清 `routing.whenToConsult`（前 28 字会编译进主理人冻结头的 `Delegatable Peer Roster`，主理人无需改自身 `SOUL.md` 即可委派）；`routing.cannotHandle` / `routing.typicalOutputs` 与 `organization.groups` / `modelProfile.modelHint` / `suggestedRhythm` 仅作 Schema 与 `cabinet:inspect` / `cabinet:preview-prompt` 元数据（**不**注入系统提示词；需模型遵守的行为边界请写进该席 `SOUL.md` 或 `capabilities`，真实消费口径见 [`docs/reference/cognitive-procedural-map.md`](../reference/cognitive-procedural-map.md)）；
-   - 按需挂载 `skills`（对应 `presets/assistant/skills/` 或 `<cabinetHome>/skills/` 中的 DSH 标准 `SKILL.md`）与专属 `routines`；
+   - 按需挂载 `skills`（对应 `presets/assistant/skills/` 或 `<cabinetHome>/skills/` 中的 DSH 标准 `SKILL.md`）、专属 `routines` 与可选开场白卡片 `starters`（未声明时自动保留内置通用/专席开场卡）；
 3. 编辑 `advisors/legal/SOUL.md` 描述该幕僚的沟通风格与工作纪律；
 4. 若修改的是蓝图包，在 `pack.yaml` 的 `seats:` 与 `organization.groups:` 中登记 `legal`，并把 `legal` 加入主理人 `seat.yaml` 的 `canConsult`；若在运行态通过 Web UI/API 新增或克隆，`autoConnectNewSeatsToPrimary: true` 会自动接入主理人 `canConsult`。
 
@@ -86,6 +86,8 @@ capabilities:
 pnpm cabinet:validate                                    # 校验默认蓝图包（packs/executive-cabinet）
 pnpm cabinet:inspect                                     # 打印完整组织分组、席位档位、能力、知识库、技能、例程与路由摘要
 pnpm cabinet:preview-prompt chief                        # 零成本组装并预览该席位最终可见的 Persona + 冻结头 + 工具 + 技能 + 元数据口径
+pnpm cabinet:init-pack -- --id legal-cabinet             # 生成完整自定义蓝图包骨架（pack.yaml + 初始主理人席位）
+pnpm cabinet:init-seat -- --id legal --preset cabinet-sealed  # 在目标蓝图包中生成新席位骨架并登记到 pack.yaml
 pnpm cabinet:validate /path/to/pack-or-cabinet-home      # 校验自定义蓝图包或运行态 <cabinetHome>
 pnpm cabinet:inspect --json                              # 输出机器可读 JSON 报告
 pnpm cabinet:export-seat <cabinetHome> <seatId> <outDir> # 安全导出可移植席位包（强制剥离 MEMORY.md、会话 ID、本机挂载与机密知识库）

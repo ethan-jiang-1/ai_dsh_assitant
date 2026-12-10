@@ -103,6 +103,22 @@ export interface SeatCapabilitiesSpec {
   readonly modelProfile?: SeatModelProfileSpec
 }
 
+/** Optional per-seat Day-0/blank-chat starter card overriding built-in client starter defaults. */
+export interface SeatStarterSpec {
+  /** Short category eyebrow shown above the card title. */
+  readonly kicker: string
+  /** Concise card headline. */
+  readonly title: string
+  /** Supporting one-line description. */
+  readonly detail: string
+  /** Prompt text inserted into composer (or auto-submitted when `autoSend` is true). */
+  readonly prompt: string
+  /** Immediately submit `prompt` on click when true. */
+  readonly autoSend?: boolean
+  /** Switch turn depth mode to `deep` before prefilling/submitting when true. */
+  readonly deep?: boolean
+}
+
 /** One declarative advisor seat in `cabinet.yaml`. */
 export interface SeatSpec {
   /** Stable kebab-case seat identifier (e.g. directory name under `advisors/<id>/`). */
@@ -133,6 +149,8 @@ export interface SeatSpec {
   readonly capabilities?: SeatCapabilitiesSpec
   /** Optional declarative knowledge collections explicitly bound to this seat (P3). */
   readonly knowledge?: readonly KnowledgeCollectionSpec[]
+  /** Optional custom starter cards rendered on hero/blank onboarding (defaults preserved when absent). */
+  readonly starters?: readonly SeatStarterSpec[]
   /** Optional human-readable rhythm suggestion copied on safe clone (never live schedules). */
   readonly suggestedRhythm?: string
   /** Bound native DSH root session ID, updated atomically on creation and 6-step rotation. */

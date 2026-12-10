@@ -4,7 +4,7 @@
  * parity, and headless `cabinet-roster` disablement.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Script } from 'node:vm'
 import ts from 'typescript'
@@ -385,23 +385,10 @@ export function compositionHygieneProblems(input: {
   return problems
 }
 
-/**
- * Gate 8b (RE-02 Fitness Function): Validate shipped blueprint packs (`packs/executive-cabinet/`)
- * via the single-source-of-truth `cabinet-core` validator (`tools/maintenance/cabinet-cli.ts`) —
- * zero shadow schema.
- */
-export function blueprintPackIntegrityProblems(input: { repoRoot: string; packDir: string }): string[] {
-  const { repoRoot, packDir } = input
-  if (!existsSync(packDir)) {
-    return [`blueprint pack missing at ${packDir} — restore packages/dsh-smart-assistant/packs/executive-cabinet/`]
-  }
-  const cliPath = join(repoRoot, 'tools', 'maintenance', 'cabinet-cli.ts')
-  if (!existsSync(cliPath)) {
-    return [`blueprint pack validator CLI missing at ${cliPath}`]
-  }
+function validateSinglePackDir(repoRoot: string, cliPath: string, dir: string): string[] {
   const res = spawnSync(
     process.execPath,
-    ['--import', 'tsx/esm', cliPath, 'validate', '--json', packDir],
+    ['--import', 'tsx/esm', cliPath, 'validate', '--json', dir],
     {
       cwd: repoRoot,
       env: { ...process.env, TSX_TSCONFIG_PATH: 'tsconfig.tsx.json' },
@@ -411,7 +398,7 @@ export function blueprintPackIntegrityProblems(input: { repoRoot: string; packDi
   const raw = (res.stdout ?? '').trim()
   if (raw === '') {
     const errOut = (res.stderr ?? '').trim() || `exit ${String(res.status)}`
-    return [`blueprint pack validator failed to run (${errOut}) — run \`pnpm cabinet:validate\` to diagnose`]
+    return [`blueprint pack validator failed to run for ${dir} (${errOut}) — run \`pnpm cabinet:validate\` to diagnose`]
   }
   try {
     const report = JSON.parse(raw) as { ok?: boolean; errors?: string[] }
@@ -419,10 +406,52 @@ export function blueprintPackIntegrityProblems(input: { repoRoot: string; packDi
     const errs = Array.isArray(report.errors) && report.errors.length > 0
       ? report.errors
       : [`blueprint pack validation returned ok=false (exit ${String(res.status)})`]
-    return errs.map(e => `blueprint pack (${packDir}): ${e} — fix in pack.yaml / advisors/<id>/seat.yaml and verify with \`pnpm cabinet:validate\``)
+    return errs.map(e => `blueprint pack (${dir}): ${e} — fix in pack.yaml / advisors/<id>/seat.yaml and verify with \`pnpm cabinet:validate\``)
   } catch {
-    return ['blueprint pack validator produced non-JSON output — run `pnpm cabinet:validate` to inspect']
+    return [`blueprint pack validator produced non-JSON output for ${dir} — run \`pnpm cabinet:validate\` to inspect`]
   }
+}
+
+/**
+ * Gate 8b (RE-02 Fitness Function): Validate all shipped blueprint packs under `packs/`
+ * (requiring `executive-cabinet` at minimum) via the single-source-of-truth `cabinet-core`
+ * validator (`tools/maintenance/cabinet-cli.ts`) — zero shadow schema.
+ */
+export function blueprintPackIntegrityProblems(input: {
+  repoRoot: string
+  packDir?: string
+  packsRoot?: string
+}): string[] {
+  const { repoRoot, packDir, packsRoot } = input
+  const cliPath = join(repoRoot, 'tools', 'maintenance', 'cabinet-cli.ts')
+  if (!existsSync(cliPath)) {
+    return [`blueprint pack validator CLI missing at ${cliPath}`]
+  }
+  if (packDir !== undefined) {
+    if (!existsSync(packDir)) {
+      return [`blueprint pack missing at ${packDir} — restore packages/dsh-smart-assistant/packs/executive-cabinet/`]
+    }
+    return validateSinglePackDir(repoRoot, cliPath, packDir)
+  }
+  if (packsRoot === undefined || !existsSync(packsRoot)) {
+    return [`blueprint packs root missing at ${String(packsRoot)} — restore packages/dsh-smart-assistant/packs/executive-cabinet/`]
+  }
+  const defaultPack = join(packsRoot, 'executive-cabinet')
+  if (!existsSync(defaultPack)) {
+    return [`default blueprint pack missing at ${defaultPack} — restore packages/dsh-smart-assistant/packs/executive-cabinet/`]
+  }
+  const packDirs = readdirSync(packsRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => join(packsRoot, entry.name))
+    .sort()
+  if (packDirs.length === 0) {
+    return [`no blueprint pack directories found under ${packsRoot}`]
+  }
+  const problems: string[] = []
+  for (const dir of packDirs) {
+    problems.push(...validateSinglePackDir(repoRoot, cliPath, dir))
+  }
+  return problems
 }
 
 const SLOTS_MODULE_SPECIFIER = '@deepseek-ai/dsh-client-ui-slots'
