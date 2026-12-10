@@ -175,6 +175,30 @@ opened: 2026-12-10
 
 **Commend（新 note 保留为正面经验）**：结构-only 批次纪律 / 删除测试两层级精确施用 / 诚实标注 / 负知识主动引用 / M3 前提更正 / §1.4 不护短。
 
+## 阶段收口全量 Note 体检（2026-12-10）
+
+口径：[`agent-note-judgment`](../../../.agents/skills/agent-note-judgment/SKILL.md) §6 corpus audit（campaign 最后一张卡归档触发）。范围：全部活跃 `notes/implemented/`（22 篇，含本轮新增 1 篇）+ `notes/rejected/`（5 篇）+ `notes/proposed/`（0 篇 Note）。
+
+**四类动作**
+
+| 动作 | 结果 |
+|---|---|
+| 新增 | 1 · [2026-12-10-single-package-directory-seam.md](../../../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md)（`architecture`：可观察行为不变、只改已发布源码的组织与 barrel 纪律） |
+| 保留活跃 | 26（implemented 22 + rejected 5，含新增）；无一篇仅记录改名/搬位或像素文案改动 |
+| 删除 | 0 |
+| 归档 | 0 |
+| rejected 删/收窄 | 0（5 篇的裁决与重启条件均仍成立：V1 外置服务/自绘外壳、第三方重包拼装、平行 UI 壳、note 数量与词数门禁、重型 Eval 与 VLM 门禁、测试车道拆分） |
+
+**取代巡检（§3）**：新 note 部分取代 [V2 切代](../../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) 的「双包物理分层」aspect → 两篇保留活跃、双向互链，并把 V2 note 里被实测取代的「自研源码缩到千行级」就地改准（约 1.3 万行）。其余活跃 note 无同一决定的重复拥有者。
+
+**边界判定（记录判断，不留新文件）**
+
+- V2 切代 note **保留不归档**：门禁 1–4/7/12 的语义仍以它为背景，且它是「为什么不复活重工单内核」的唯一记录。
+- `2026-11-30-committed-scenario-transcripts` 保留（技能样例已判 borderline-kept：三条重录规则会再被重提）。
+- `rejected/testing/2026-12-09-test-lane-split` 保留：重启条件可观察且本轮再次证明其价值（未因墙钟抖动去拆车道）。
+
+**机械证据**：`pnpm verify` 17/17（Gate 16 note 树/格式/入链/归档封印全绿）。
+
 ## 关闭条件
 
 全量 check + 发包地板真跑绿；金样零 diff + 负控红已记；implemented note 与去向载体成立；审查（agent 语义自审 + 用户业务验收）记录齐全；`可关闭：是` 与归档同变更。
