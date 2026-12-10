@@ -22,7 +22,7 @@ function coreKeys(file: string, constName: string): Set<string> {
   const src = readFileSync(resolve(coreDir, file), 'utf8')
   const m = new RegExp(`const ${constName} = new Set\\(\\[([\\s\\S]*?)\\]\\)`).exec(src)
   if (m === null) throw new Error(`core key set ${constName} not found in ${file}`)
-  return new Set([...m[1].matchAll(/'([^']+)'/g)].map(x => x[1]))
+  return new Set([...(m[1] ?? '').matchAll(/'([^']+)'/g)].map(x => x[1] ?? ''))
 }
 
 function schemaProps(file: string): Set<string> {
@@ -52,7 +52,9 @@ describe('customization JSON Schema ⇄ core validator sync', () => {
 
   it('knowledge-index.schema single-collection properties == COLLECTION_KEYS', () => {
     const schema = JSON.parse(readFileSync(resolve(schemaDir, 'knowledge-index.schema.json'), 'utf8')) as { oneOf: Array<{ properties: Record<string, unknown> }> }
-    expect(new Set(Object.keys(schema.oneOf[0].properties))).toEqual(coreKeys('knowledge/catalog.ts', 'COLLECTION_KEYS'))
+    const first = schema.oneOf[0]
+    if (first === undefined) throw new Error('knowledge-index schema must declare oneOf[0]')
+    expect(new Set(Object.keys(first.properties))).toEqual(coreKeys('knowledge/catalog.ts', 'COLLECTION_KEYS'))
   })
 
   it('demo pack.yaml round-trips: core accepts and keys ⊆ schema', () => {
