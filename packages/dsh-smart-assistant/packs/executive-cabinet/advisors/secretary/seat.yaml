@@ -1,3 +1,4 @@
+$schema: ../../../../schema/seat.schema.json
 id: secretary
 displayName: 机要秘书
 roleSummary: 承诺与待办追踪、每日晨报与晚间收口、会前准备及档案维护提醒。

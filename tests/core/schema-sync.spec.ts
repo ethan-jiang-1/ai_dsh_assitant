@@ -3,20 +3,33 @@
  *
  * The schema files (packages/dsh-smart-assistant/schema/*.json) are editor/Agent aids; the core
  * validators are the SOLE runtime authority. This test extracts the core key whitelists from source
- * and asserts the schema properties stay in lock-step (no shadow-validator drift, per the explicit
- * blueprint note's rejection of double sources of truth), round-trips the demo pack/seat through both,
- * and proves `$schema` is allowed yet stripped (never enters the typed seat/manifest → never the prompt).
+ * and asserts the schema properties (top-level + nested + required + enums + $ref) stay in lock-step
+ * (no shadow-validator drift, per the explicit blueprint note's rejection of double sources of truth),
+ * round-trips the entire demo pack (all 4 seats + both knowledge index files), proves `$schema` paths
+ * resolve on disk yet strip cleanly, and checks negative controls.
  */
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { parseAndValidatePackManifest, parseAndValidateSeatYaml } from '../../packages/dsh-smart-assistant/src/core/roster/pack.ts'
+import { validateSeatEntry } from '../../packages/dsh-smart-assistant/src/core/roster/store.ts'
 
 const repoRoot = resolve(import.meta.dirname, '..', '..')
 const coreDir = resolve(repoRoot, 'packages/dsh-smart-assistant/src/core')
 const schemaDir = resolve(repoRoot, 'packages/dsh-smart-assistant/schema')
 const packDir = resolve(repoRoot, 'packages/dsh-smart-assistant/packs/executive-cabinet')
+
+interface JsonSchemaObject {
+  readonly properties?: Record<string, unknown>
+  readonly required?: readonly string[]
+  readonly additionalProperties?: boolean
+  readonly enum?: readonly string[]
+  readonly $ref?: string
+  readonly items?: JsonSchemaObject
+  readonly $defs?: Record<string, JsonSchemaObject>
+  readonly oneOf?: readonly JsonSchemaObject[]
+}
 
 function coreKeys(file: string, constName: string): Set<string> {
   const src = readFileSync(resolve(coreDir, file), 'utf8')
@@ -25,50 +38,201 @@ function coreKeys(file: string, constName: string): Set<string> {
   return new Set([...(m[1] ?? '').matchAll(/'([^']+)'/g)].map(x => x[1] ?? ''))
 }
 
-function schemaProps(file: string): Set<string> {
-  const schema = JSON.parse(readFileSync(resolve(schemaDir, file), 'utf8')) as { properties: Record<string, unknown> }
-  return new Set(Object.keys(schema.properties))
+function readSchema(file: string): JsonSchemaObject {
+  return JSON.parse(readFileSync(resolve(schemaDir, file), 'utf8')) as JsonSchemaObject
 }
 
-function schemaNode(file: string, ...path: string[]): Record<string, unknown> {
-  let node = JSON.parse(readFileSync(resolve(schemaDir, file), 'utf8')) as Record<string, unknown>
-  for (const seg of path) node = node[seg] as Record<string, unknown>
-  return node
+function propKeys(node: JsonSchemaObject | undefined): Set<string> {
+  return new Set(Object.keys(node?.properties ?? {}))
+}
+
+function propNode(node: JsonSchemaObject | undefined, key: string): JsonSchemaObject | undefined {
+  return node?.properties?.[key] as JsonSchemaObject | undefined
 }
 
 describe('customization JSON Schema ⇄ core validator sync', () => {
-  it('seat.schema properties == SEAT_KEYS ∪ SEAT_YAML_EXTRA_KEYS', () => {
-    const expected = new Set([...coreKeys('roster/store.ts', 'SEAT_KEYS'), ...coreKeys('roster/pack.ts', 'SEAT_YAML_EXTRA_KEYS')])
-    expect(schemaProps('seat.schema.json')).toEqual(expected)
+  it('seat.schema properties, required fields, enums, and nested whitelists match core validators', () => {
+    const seatSchema = readSchema('seat.schema.json')
+    const expectedTop = new Set([
+      ...coreKeys('roster/store.ts', 'SEAT_KEYS'),
+      ...coreKeys('roster/pack.ts', 'SEAT_YAML_EXTRA_KEYS'),
+    ])
+    expect(propKeys(seatSchema)).toEqual(expectedTop)
+    expect(seatSchema.additionalProperties).toBe(false)
+    expect(new Set(seatSchema.required ?? [])).toEqual(
+      new Set(['id', 'displayName', 'roleSummary', 'preset', 'clearance', 'canDispatch', 'badge', 'color']),
+    )
+
+    const routing = propNode(seatSchema, 'routing')
+    expect(propKeys(routing)).toEqual(coreKeys('roster/store.ts', 'ROUTING_KEYS'))
+    expect(routing?.additionalProperties).toBe(false)
+
+    const authDirItem = propNode(seatSchema, 'authorizedDirs')?.items
+    expect(propKeys(authDirItem)).toEqual(coreKeys('roster/store.ts', 'AUTH_DIR_KEYS'))
+    expect(authDirItem?.additionalProperties).toBe(false)
+    expect(new Set(authDirItem?.required ?? [])).toEqual(new Set(['path', 'mode']))
+    expect(propNode(authDirItem, 'mode')?.enum).toEqual(['read', 'read-write'])
+
+    const caps = propNode(seatSchema, 'capabilities')
+    expect(propKeys(caps)).toEqual(coreKeys('roster/capabilities.ts', 'CAPABILITY_KEYS'))
+    expect(caps?.additionalProperties).toBe(false)
+
+    const tools = propNode(caps, 'tools')
+    expect(propKeys(tools)).toEqual(coreKeys('roster/capabilities.ts', 'TOOLS_CAP_KEYS'))
+    expect(tools?.additionalProperties).toBe(false)
+
+    const skills = propNode(caps, 'skills')
+    expect(propKeys(skills)).toEqual(coreKeys('roster/capabilities.ts', 'SKILLS_CAP_KEYS'))
+    expect(skills?.additionalProperties).toBe(false)
+    expect(propNode(skills, 'mode')?.enum).toEqual(['scoped', 'all'])
+
+    const modelProfile = propNode(caps, 'modelProfile')
+    expect(propKeys(modelProfile)).toEqual(coreKeys('roster/capabilities.ts', 'MODEL_CAP_KEYS'))
+    expect(modelProfile?.additionalProperties).toBe(false)
+
+    expect(propNode(seatSchema, 'knowledge')?.items?.$ref).toBe('./knowledge-index.schema.json#/$defs/collectionSpec')
+
+    const routineItem = propNode(seatSchema, 'routines')?.items
+    expect(routineItem?.additionalProperties).toBe(false)
+    expect(new Set(routineItem?.required ?? [])).toEqual(new Set(['id', 'title', 'trigger', 'prompt']))
+    expect(propKeys(routineItem)).toEqual(
+      new Set(['id', 'title', 'description', 'trigger', 'triggerLabel', 'schedule', 'seatId', 'prompt', 'enabled']),
+    )
+    expect(propNode(routineItem, 'trigger')?.enum).toEqual(['schedule', 'desk-inbox', 'manual'])
   })
 
-  it('pack.schema properties == PACK_KEYS; organization == ORG_KEYS; group == GROUP_KEYS', () => {
-    expect(schemaProps('pack.schema.json')).toEqual(coreKeys('roster/pack.ts', 'PACK_KEYS'))
-    const org = schemaNode('pack.schema.json', 'properties', 'organization') as { properties: Record<string, unknown> }
-    expect(new Set(Object.keys(org.properties))).toEqual(coreKeys('roster/pack.ts', 'ORG_KEYS'))
-    const group = schemaNode('pack.schema.json', 'properties', 'organization', 'properties', 'groups', 'items') as { properties: Record<string, unknown> }
-    expect(new Set(Object.keys(group.properties))).toEqual(coreKeys('roster/pack.ts', 'GROUP_KEYS'))
+  it('pack.schema properties, organization, group, and knowledge $ref match core validators', () => {
+    const packSchema = readSchema('pack.schema.json')
+    expect(propKeys(packSchema)).toEqual(coreKeys('roster/pack.ts', 'PACK_KEYS'))
+    expect(packSchema.additionalProperties).toBe(false)
+
+    const org = propNode(packSchema, 'organization')
+    expect(propKeys(org)).toEqual(coreKeys('roster/pack.ts', 'ORG_KEYS'))
+    expect(org?.additionalProperties).toBe(false)
+
+    const group = propNode(org, 'groups')?.items
+    expect(propKeys(group)).toEqual(coreKeys('roster/pack.ts', 'GROUP_KEYS'))
+    expect(group?.additionalProperties).toBe(false)
+
+    expect(propNode(packSchema, 'knowledge')?.items?.$ref).toBe('./knowledge-index.schema.json#/$defs/collectionSpec')
   })
 
-  it('knowledge-index.schema single-collection properties == COLLECTION_KEYS', () => {
-    const schema = JSON.parse(readFileSync(resolve(schemaDir, 'knowledge-index.schema.json'), 'utf8')) as { oneOf: Array<{ properties: Record<string, unknown> }> }
-    const first = schema.oneOf[0]
-    if (first === undefined) throw new Error('knowledge-index schema must declare oneOf[0]')
-    expect(new Set(Object.keys(first.properties))).toEqual(coreKeys('knowledge/catalog.ts', 'COLLECTION_KEYS'))
+  it('knowledge-index.schema $defs.collectionSpec and single-collection branch == COLLECTION_KEYS', () => {
+    const schema = readSchema('knowledge-index.schema.json')
+    const collectionKeys = coreKeys('knowledge/catalog.ts', 'COLLECTION_KEYS')
+    const single = schema.oneOf?.[0]
+    if (single === undefined) throw new Error('knowledge-index schema must declare oneOf[0]')
+    expect(propKeys(single)).toEqual(collectionKeys)
+    expect(single.additionalProperties).toBe(false)
+
+    const defSpec = schema.$defs?.collectionSpec
+    if (defSpec === undefined) throw new Error('knowledge-index schema must declare $defs.collectionSpec')
+    expect(propKeys(defSpec)).toEqual(collectionKeys)
+    expect(defSpec.additionalProperties).toBe(false)
+    expect(new Set(defSpec.required ?? [])).toEqual(new Set(['id', 'title', 'scope', 'path', 'classification']))
   })
 
-  it('demo pack.yaml round-trips: core accepts and keys ⊆ schema', () => {
-    const raw = parse(readFileSync(resolve(packDir, 'pack.yaml'), 'utf8')) as Record<string, unknown>
-    expect(parseAndValidatePackManifest(raw).kind).toBe('ok')
-    const allowed = schemaProps('pack.schema.json')
-    for (const key of Object.keys(raw)) expect(allowed.has(key)).toBe(true)
+  it('demo pack.yaml, all 4 seat.yaml files, and both knowledge index.yaml files declare valid $schema and round-trip cleanly', () => {
+    const packFile = resolve(packDir, 'pack.yaml')
+    const packRaw = parse(readFileSync(packFile, 'utf8')) as Record<string, unknown>
+    expect(typeof packRaw.$schema).toBe('string')
+    expect(resolve(dirname(packFile), String(packRaw.$schema))).toBe(resolve(schemaDir, 'pack.schema.json'))
+    expect(existsSync(resolve(dirname(packFile), String(packRaw.$schema)))).toBe(true)
+
+    const packRes = parseAndValidatePackManifest(packRaw)
+    expect(packRes.kind).toBe('ok')
+    const allowedPack = propKeys(readSchema('pack.schema.json'))
+    for (const key of Object.keys(packRaw)) expect(allowedPack.has(key)).toBe(true)
+
+    const seatSchema = readSchema('seat.schema.json')
+    const allowedSeat = propKeys(seatSchema)
+    const allowedCaps = propKeys(propNode(seatSchema, 'capabilities'))
+    const allowedTools = propKeys(propNode(propNode(seatSchema, 'capabilities'), 'tools'))
+    const allowedSkills = propKeys(propNode(propNode(seatSchema, 'capabilities'), 'skills'))
+    const allowedModel = propKeys(propNode(propNode(seatSchema, 'capabilities'), 'modelProfile'))
+    const allowedRouting = propKeys(propNode(seatSchema, 'routing'))
+
+    const seatIds = packRes.kind === 'ok' ? packRes.value.seats : []
+    expect(seatIds).toEqual(['chief', 'secretary', 'research', 'finance'])
+
+    for (const seatId of seatIds) {
+      const seatFile = resolve(packDir, `advisors/${seatId}/seat.yaml`)
+      const raw = parse(readFileSync(seatFile, 'utf8')) as Record<string, unknown>
+      expect(typeof raw.$schema, `${seatId} missing $schema`).toBe('string')
+      expect(resolve(dirname(seatFile), String(raw.$schema))).toBe(resolve(schemaDir, 'seat.schema.json'))
+      expect(existsSync(resolve(dirname(seatFile), String(raw.$schema)))).toBe(true)
+      expect(parseAndValidateSeatYaml(raw, seatId).kind, `${seatId} failed core validation`).toBe('ok')
+
+      for (const req of seatSchema.required ?? []) {
+        expect(req in raw, `${seatId} missing schema-required key ${req}`).toBe(true)
+      }
+      for (const key of Object.keys(raw)) expect(allowedSeat.has(key)).toBe(true)
+
+      const rawCaps = raw.capabilities as Record<string, unknown> | undefined
+      if (rawCaps !== undefined) {
+        for (const k of Object.keys(rawCaps)) expect(allowedCaps.has(k)).toBe(true)
+        if (rawCaps.tools !== undefined) {
+          for (const k of Object.keys(rawCaps.tools as Record<string, unknown>)) expect(allowedTools.has(k)).toBe(true)
+        }
+        if (rawCaps.skills !== undefined) {
+          for (const k of Object.keys(rawCaps.skills as Record<string, unknown>)) expect(allowedSkills.has(k)).toBe(true)
+        }
+        if (rawCaps.modelProfile !== undefined) {
+          for (const k of Object.keys(rawCaps.modelProfile as Record<string, unknown>)) expect(allowedModel.has(k)).toBe(true)
+        }
+      }
+      if (raw.routing !== undefined) {
+        for (const k of Object.keys(raw.routing as Record<string, unknown>)) expect(allowedRouting.has(k)).toBe(true)
+      }
+    }
+
+    const kbSchemaKeys = propKeys(readSchema('knowledge-index.schema.json').oneOf?.[0])
+    for (const rel of ['shared/knowledge/index.yaml', 'advisors/finance/knowledge/index.yaml']) {
+      const kbFile = resolve(packDir, rel)
+      const kbRaw = parse(readFileSync(kbFile, 'utf8')) as Record<string, unknown>
+      expect(typeof kbRaw.$schema, `${rel} missing $schema`).toBe('string')
+      expect(resolve(dirname(kbFile), String(kbRaw.$schema))).toBe(resolve(schemaDir, 'knowledge-index.schema.json'))
+      expect(existsSync(resolve(dirname(kbFile), String(kbRaw.$schema)))).toBe(true)
+      for (const key of Object.keys(kbRaw)) expect(kbSchemaKeys.has(key)).toBe(true)
+    }
   })
 
-  it('demo chief seat.yaml round-trips: core accepts and keys ⊆ schema', () => {
-    const raw = parse(readFileSync(resolve(packDir, 'advisors/chief/seat.yaml'), 'utf8')) as Record<string, unknown>
-    expect(parseAndValidateSeatYaml(raw, 'chief').kind).toBe('ok')
-    const allowed = schemaProps('seat.schema.json')
-    for (const key of Object.keys(raw)) expect(allowed.has(key)).toBe(true)
+  it('negative controls: core validator and schema both reject missing required fields, unknown nested keys, and invalid enums', () => {
+    const seatSchema = readSchema('seat.schema.json')
+    const baseSeat: Record<string, unknown> = {
+      id: 'analyst',
+      displayName: 'Analyst',
+      roleSummary: 'Analyzes data.',
+      preset: 'cabinet-general',
+      clearance: 'internal',
+      canDispatch: false,
+      badge: '析',
+      color: '#0f766e',
+    }
+    expect(validateSeatEntry(baseSeat, 'analyst').kind).toBe('ok')
+
+    for (const reqField of ['canDispatch', 'badge', 'color'] as const) {
+      const copy = Object.fromEntries(Object.entries(baseSeat).filter(([k]) => k !== reqField))
+      expect(validateSeatEntry(copy, 'analyst').kind, `missing ${reqField} must be rejected`).toBe('corrupt')
+      expect(seatSchema.required).toContain(reqField)
+    }
+
+    const withBadNested = {
+      ...baseSeat,
+      capabilities: { tools: { fsMode: 'read-only', bogusFlag: true } },
+    }
+    expect(validateSeatEntry(withBadNested, 'analyst').kind).toBe('corrupt')
+    const toolsSchema = propNode(propNode(seatSchema, 'capabilities'), 'tools')
+    expect(toolsSchema?.additionalProperties).toBe(false)
+    expect(propKeys(toolsSchema).has('bogusFlag')).toBe(false)
+
+    const withBadMode = {
+      ...baseSeat,
+      authorizedDirs: [{ path: '/tmp/work', mode: 'write-only' }],
+    }
+    expect(validateSeatEntry(withBadMode, 'analyst').kind).toBe('corrupt')
+    const authModeEnum = propNode(propNode(seatSchema, 'authorizedDirs')?.items, 'mode')?.enum ?? []
+    expect(authModeEnum).not.toContain('write-only')
   })
 
   it('$schema is allowed yet stripped from typed seat and manifest (never enters prompt)', () => {

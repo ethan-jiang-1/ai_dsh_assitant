@@ -5,30 +5,35 @@
  * Usage:
  *   pnpm cabinet:validate [packDir|cabinetHome]
  *   pnpm cabinet:inspect [packDir|cabinetHome] [--json]
+ *   pnpm cabinet:preview-prompt <seatId> [packDir|cabinetHome] [--role bound-seat|primary-topic|matter|ephemeral] [--json]
  *   pnpm cabinet:export-seat <cabinetHome> <seatId> <outDir>
  *   pnpm cabinet:import-seat <cabinetHome> <packageDir> [--id <newSeatId>]
  *   pnpm cabinet:upgrade-preview <cabinetHome> [packDir] [--json]
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  buildPromptPreviewReport,
   exportSeatPackage,
   formatCabinetInspection,
   formatPackUpgradePlan,
+  formatPromptPreviewReport,
   importSeatPackage,
   inspectCabinetWorkspace,
   PACK_MANIFEST_FILE,
   planPackUpgrade,
+  type CabinetSessionRole,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..', '..')
 const defaultPackDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'packs', 'executive-cabinet')
 const curatedSkillsDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'presets', 'assistant', 'skills')
+const cordisPatchPath = join(repoRoot, 'packages', 'dsh-smart-assistant', 'cordis.patch.yml')
 
 const rawArgs = process.argv.slice(2)
-const COMMANDS = new Set(['validate', 'inspect', 'export-seat', 'import-seat', 'upgrade-preview'])
+const COMMANDS = new Set(['validate', 'inspect', 'preview-prompt', 'export-seat', 'import-seat', 'upgrade-preview'])
 const firstArg = rawArgs[0]
 const modeArg = firstArg !== undefined && COMMANDS.has(firstArg) ? firstArg : 'inspect'
 const rest = firstArg !== undefined && COMMANDS.has(firstArg) ? rawArgs.slice(1) : rawArgs
@@ -44,12 +49,37 @@ const positional: string[] = []
 for (let i = 0; i < rest.length; i += 1) {
   const arg = rest[i]
   if (arg === undefined) continue
-  if (arg === '--id') {
+  if (arg === '--id' || arg === '--role') {
     i += 1
     continue
   }
   if (arg.startsWith('-')) continue
   positional.push(arg)
+}
+
+if (modeArg === 'preview-prompt') {
+  const [seatId, dirArg] = positional
+  if (seatId === undefined) {
+    console.error('Usage: cabinet-cli preview-prompt <seatId> [packDir|cabinetHome] [--role bound-seat|primary-topic|matter|ephemeral] [--json]')
+    process.exit(1)
+  }
+  const VALID_ROLES = new Set<CabinetSessionRole>(['bound-seat', 'primary-topic', 'matter', 'ephemeral'])
+  const rawRole = readFlagValue(rest, '--role')
+  if (rawRole !== undefined && !VALID_ROLES.has(rawRole as CabinetSessionRole)) {
+    console.error(`preview-prompt failed: invalid --role "${rawRole}" (expected bound-seat, primary-topic, matter, or ephemeral)`)
+    process.exit(1)
+  }
+  const targetDir = resolve(dirArg ?? defaultPackDir)
+  const cordisPatchText = existsSync(cordisPatchPath) ? readFileSync(cordisPatchPath, 'utf8') : undefined
+  const report = buildPromptPreviewReport({
+    rootDir: targetDir,
+    seatId,
+    ...(rawRole !== undefined ? { sessionRole: rawRole as CabinetSessionRole } : {}),
+    curatedSkillsDir,
+    ...(cordisPatchText !== undefined ? { cordisPatchText } : {}),
+  })
+  console.log(asJson ? JSON.stringify(report, null, 2) : formatPromptPreviewReport(report))
+  process.exit(report.ok ? 0 : 1)
 }
 
 if (modeArg === 'export-seat') {

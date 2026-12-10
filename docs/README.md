@@ -34,6 +34,7 @@
 | [guides/dev-loop.md](guides/dev-loop.md) | 日常构建（双端 `tsdown` + `--noEmit`）、dev overlay 与入库边界 |
 | [guides/run-ops.md](guides/run-ops.md) | 日常运行排障与释放实例说明 |
 | [reference/commands.md](reference/commands.md) | 全仓 `pnpm` 命令完整参考表 |
+| [reference/cognitive-procedural-map.md](reference/cognitive-procedural-map.md) | 智能体内容层 × 确定性流程层因果地图（8 个模型可见面与字段消费口径） |
 
 ## 四、代际标签对照（读文档前先对上）
 

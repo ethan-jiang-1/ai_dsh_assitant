@@ -1,3 +1,4 @@
+$schema: ../../../../schema/seat.schema.json
 id: research
 displayName: 调研与情报官
 roleSummary: 公网外部情报、竞品与政策调研、研报精读及带页码/行号溯源的证据包交付。

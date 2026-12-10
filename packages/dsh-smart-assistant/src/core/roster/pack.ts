@@ -7,16 +7,21 @@
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { stringify as stringifyYaml } from 'yaml'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { buildFrozenPromptSnapshot, type CabinetSessionRole } from '../brain/snapshot.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import {
+  effectiveToolSetForSeat,
   resolveEffectiveCapabilities,
+  resolveVisibleSkillsForSeat,
   validateSeatSkillsAgainstCatalog,
   type EffectiveSeatCapabilities,
+  type FilteredSkillEntry,
+  type SkillPreviewEntry,
 } from './capabilities.ts'
 import {
   resolveSeatKnowledgeCollections,
@@ -25,6 +30,7 @@ import {
 } from '../knowledge/catalog.ts'
 import { loadRoutines, parseRoutineSpec, type RoutineSpec } from './routines.ts'
 import {
+  CABINET_MANIFEST_FILE,
   loadCabinetManifest,
   resolvePrimarySeat,
   SEAT_ID_RE,
@@ -644,5 +650,270 @@ export function formatCabinetInspection(report: CabinetInspectionReport): string
     lines.push('Errors:')
     for (const e of report.errors) lines.push(`  x ${e}`)
   }
+  return lines.join('\n')
+}
+
+const FROZEN_SNAPSHOT_DEFAULT_BUDGET = 14_000
+const CORDIS_JS_TAG = {
+  tag: 'tag:yaml.org,2002:js',
+  identify: (): boolean => false,
+  resolve: (value: string): string => value,
+}
+
+/** Assembled model-visible & procedural preview report for one advisor seat (`cabinet:preview-prompt`). */
+export interface PromptPreviewReport {
+  readonly ok: boolean
+  readonly mode: 'pack' | 'home'
+  readonly rootDir: string
+  readonly deskDir: string
+  readonly seatId: string
+  readonly displayName: string
+  readonly preset: CabinetPresetId
+  readonly clearance: SeatSpec['clearance']
+  readonly sessionRole: CabinetSessionRole
+  readonly presetPersonaPrefix?: string
+  readonly frozenSnapshot: string
+  readonly frozenSnapshotChars: number
+  readonly frozenSnapshotBudget: number
+  readonly effectiveTools: readonly string[]
+  readonly deniedNativeTools: readonly string[]
+  readonly visibleSkills: readonly SkillPreviewEntry[]
+  readonly filteredSkills: readonly FilteredSkillEntry[]
+  readonly knowledgeCollections: readonly ResolvedKnowledgeCollection[]
+  readonly routines: readonly RoutineSpec[]
+  readonly metadataOnlyFields: {
+    readonly routingCannotHandle?: string
+    readonly routingTypicalOutputs?: readonly string[]
+    readonly modelHint?: string
+    readonly suggestedRhythm?: string
+  }
+  readonly proceduralHooks: readonly string[]
+  readonly errors: readonly string[]
+}
+
+/** Extract the DSH preset `persona.config.prefix` for `preset` from `cordis.patch.yml`. */
+export function extractPresetPersonaPrefix(cordisPatchYaml: string, preset: CabinetPresetId): string | undefined {
+  let doc: unknown
+  try {
+    doc = parseYaml(cordisPatchYaml, { customTags: [CORDIS_JS_TAG] })
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(doc)) return undefined
+  const rows: Record<string, unknown>[] = []
+  for (const item of doc) {
+    if (!isPlainRecord(item)) continue
+    if (Array.isArray(item.insert)) {
+      for (const child of item.insert) {
+        if (isPlainRecord(child)) rows.push(child)
+      }
+    } else {
+      rows.push(item)
+    }
+  }
+  const presetRow = rows.find((row) => {
+    const cfg = isPlainRecord(row.config) ? row.config : undefined
+    return cfg?.id === preset || row.id === `preset-${preset}`
+  })
+  const presetCfg = isPlainRecord(presetRow?.config) ? presetRow.config : undefined
+  const plugins = Array.isArray(presetCfg?.plugins) ? presetCfg.plugins : []
+  for (const plugin of plugins) {
+    if (!isPlainRecord(plugin) || plugin.id !== 'persona') continue
+    const cfg = isPlainRecord(plugin.config) ? plugin.config : undefined
+    if (typeof cfg?.prefix === 'string' && cfg.prefix.trim() !== '') {
+      return cfg.prefix.trim()
+    }
+  }
+  return undefined
+}
+
+/**
+ * Assemble a complete, zero-side-effect preview of what a seat's model sees (preset persona,
+ * real `buildFrozenPromptSnapshot`, effective tools, scoped skills, knowledge collections) and
+ * what procedural hooks/metadata govern it.
+ */
+export function buildPromptPreviewReport(options: {
+  readonly rootDir: string
+  readonly seatId: string
+  readonly sessionRole?: CabinetSessionRole
+  readonly curatedSkillsDir?: string
+  readonly cordisPatchText?: string
+  readonly deskDir?: string
+}): PromptPreviewReport {
+  const rootDir = resolve(options.rootDir)
+  const sessionRole = options.sessionRole ?? 'bound-seat'
+  const isPack = existsSync(join(rootDir, PACK_MANIFEST_FILE)) && !existsSync(join(rootDir, CABINET_MANIFEST_FILE))
+  const mode: 'pack' | 'home' = isPack ? 'pack' : 'home'
+
+  const makeErrorReport = (err: string): PromptPreviewReport => ({
+    ok: false,
+    mode,
+    rootDir,
+    deskDir: resolve(options.deskDir ?? join(rootDir, 'desk')),
+    seatId: options.seatId,
+    displayName: options.seatId,
+    preset: 'cabinet-general',
+    clearance: 'internal',
+    sessionRole,
+    frozenSnapshot: '',
+    frozenSnapshotChars: 0,
+    frozenSnapshotBudget: FROZEN_SNAPSHOT_DEFAULT_BUDGET,
+    effectiveTools: [],
+    deniedNativeTools: [],
+    visibleSkills: [],
+    filteredSkills: [],
+    knowledgeCollections: [],
+    routines: [],
+    metadataOnlyFields: {},
+    proceduralHooks: [],
+    errors: [err],
+  })
+
+  let manifest: CabinetManifest
+  let routines: readonly RoutineSpec[] = []
+  let sharedKnowledge: readonly KnowledgeCollectionSpec[] | undefined
+
+  if (isPack) {
+    const compiled = compilePackDirectory(rootDir)
+    if (compiled.kind !== 'ok') {
+      return makeErrorReport(compiled.kind === 'corrupt' ? compiled.reason : `${compiled.kind} (${rootDir})`)
+    }
+    manifest = compiled.value.manifest
+    routines = compiled.value.routines
+    sharedKnowledge = compiled.value.pack.knowledge
+  } else {
+    const loaded = loadEffectiveCabinetManifest(rootDir)
+    if (loaded.kind !== 'ok') {
+      return makeErrorReport(loaded.kind === 'corrupt' ? loaded.reason : `${loaded.kind} (${rootDir})`)
+    }
+    manifest = loaded.value
+    const homePack = loadHomePackManifest(rootDir)
+    if (homePack.kind === 'ok') sharedKnowledge = homePack.value.knowledge
+    const routinesRes = loadRoutines(rootDir)
+    if (routinesRes.kind === 'ok') routines = routinesRes.value
+  }
+
+  const seat = manifest.seats.find(s => s.id === options.seatId)
+  if (seat === undefined) {
+    const available = manifest.seats.map(s => s.id).join(', ') || 'none'
+    return makeErrorReport(`unknown seat "${options.seatId}" in "${rootDir}" (available: ${available})`)
+  }
+
+  const deskDir = resolve(options.deskDir ?? manifest.deskDir ?? join(rootDir, 'desk'))
+  const knowledgeCollections = resolveSeatKnowledgeCollections({
+    dataDir: rootDir,
+    seat,
+    ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
+  })
+  const frozenSnapshot = buildFrozenPromptSnapshot({
+    dataDir: rootDir,
+    deskDir,
+    seat,
+    sessionRole,
+    peers: manifest.seats,
+    knowledgeCollections,
+  })
+
+  const caps = resolveEffectiveCapabilities(seat)
+  const toolSet = new Set(effectiveToolSetForSeat(seat))
+  if (sessionRole === 'matter') {
+    toolSet.delete('cabinet_open_matter')
+  } else if (sessionRole === 'ephemeral') {
+    for (const boundOnly of ['cabinet_ask', 'cabinet_open_matter', 'remember_preference', 'propose_skill', 'ingest_knowledge']) {
+      toolSet.delete(boundOnly)
+    }
+  }
+  const effectiveTools = [...toolSet].sort()
+  const skillsRes = resolveVisibleSkillsForSeat({
+    rootDir,
+    seat,
+    ...(options.curatedSkillsDir !== undefined ? { curatedSkillsDir: options.curatedSkillsDir } : {}),
+  })
+  const seatRoutines = routines.filter(r => r.seatId === seat.id)
+  const presetPersonaPrefix = options.cordisPatchText !== undefined
+    ? extractPresetPersonaPrefix(options.cordisPatchText, seat.preset)
+    : undefined
+
+  const proceduralHooks: string[] = [
+    'checkHardGuardSync (tools/pre-execute + ctx.tools.guard)',
+    'WriteApprover + TurnWriteBudget',
+    'TaintTracker (confidentialRead / untrustedInput)',
+    ...(caps.denyNativeTools.length > 0
+      ? [`agent.ctx.tools.restrict + system-prompt/assemble (deny=${caps.denyNativeTools.join(',')})`]
+      : []),
+    `agent.ctx.skills.registerProvider (mode=${caps.skillMode})`,
+    `agent.model.select (reasoningEffort=${caps.reasoningEffort})`,
+    ...(caps.maxTokens !== undefined ? [`agent/request prepend (maxTokens=${String(caps.maxTokens)})`] : []),
+    ...(sessionRole !== 'ephemeral' ? ['agent/pre-step (B8 incremental memory delta)'] : []),
+    ...(seatRoutines.length > 0 ? [`ctx.schedule / DeskInboxWatcher (${String(seatRoutines.length)} routine(s))`] : []),
+  ]
+
+  const metadataOnlyFields = {
+    ...(seat.routing?.cannotHandle !== undefined ? { routingCannotHandle: seat.routing.cannotHandle } : {}),
+    ...(seat.routing?.typicalOutputs !== undefined ? { routingTypicalOutputs: seat.routing.typicalOutputs } : {}),
+    ...(caps.modelHint !== undefined ? { modelHint: caps.modelHint } : {}),
+    ...(seat.suggestedRhythm !== undefined ? { suggestedRhythm: seat.suggestedRhythm } : {}),
+  }
+
+  return {
+    ok: true,
+    mode,
+    rootDir,
+    deskDir,
+    seatId: seat.id,
+    displayName: seat.displayName,
+    preset: seat.preset,
+    clearance: seat.clearance,
+    sessionRole,
+    ...(presetPersonaPrefix !== undefined ? { presetPersonaPrefix } : {}),
+    frozenSnapshot,
+    frozenSnapshotChars: frozenSnapshot.length,
+    frozenSnapshotBudget: FROZEN_SNAPSHOT_DEFAULT_BUDGET,
+    effectiveTools,
+    deniedNativeTools: caps.denyNativeTools,
+    visibleSkills: skillsRes.active,
+    filteredSkills: skillsRes.filteredOut,
+    knowledgeCollections,
+    routines: seatRoutines,
+    metadataOnlyFields,
+    proceduralHooks,
+    errors: [],
+  }
+}
+
+/** Format a {@link PromptPreviewReport} into a human/Agent-readable report. */
+export function formatPromptPreviewReport(report: PromptPreviewReport): string {
+  if (!report.ok) {
+    return `Prompt Preview FAILED (${report.rootDir} | seat=${report.seatId}):\n${report.errors.map(e => `  x ${e}`).join('\n')}`
+  }
+  const lines: string[] = [
+    `Prompt Preview (${report.mode}): ${report.rootDir}`,
+    `Seat: ${report.seatId} (${report.displayName}) | Preset: ${report.preset} | Clearance: ${report.clearance} | Role: ${report.sessionRole}`,
+    `Snapshot Chars: ${String(report.frozenSnapshotChars)} / ${String(report.frozenSnapshotBudget)}`,
+    `Effective Tools (${String(report.effectiveTools.length)}): ${report.effectiveTools.join(', ') || 'none'}`,
+    `Denied Native Tools (${String(report.deniedNativeTools.length)}): ${report.deniedNativeTools.join(', ') || 'none'}`,
+    `Visible Skills (${String(report.visibleSkills.length)}): ${report.visibleSkills.map(s => `${s.name}[${s.rootKind}]`).join(', ') || 'none'}`,
+  ]
+  if (report.filteredSkills.length > 0) {
+    lines.push(`Filtered Skills (${String(report.filteredSkills.length)}):`)
+    for (const f of report.filteredSkills) {
+      lines.push(`  - ${f.name} (${f.rootKind}): ${f.reason}`)
+    }
+  }
+  lines.push(
+    `Knowledge Collections (${String(report.knowledgeCollections.length)}): ${report.knowledgeCollections.map(k => `${k.id}(${k.classification}/${k.trust},${String(k.docCount)} docs)`).join(', ') || 'none'}`,
+    `Routines (${String(report.routines.length)}): ${report.routines.map(r => `${r.id}[${r.trigger},enabled=${String(r.enabled)}]`).join(', ') || 'none'}`,
+    `Procedural Hooks: ${report.proceduralHooks.join(' | ')}`,
+  )
+  const metaBits: string[] = []
+  if (report.metadataOnlyFields.routingCannotHandle !== undefined) metaBits.push(`routing.cannotHandle=${report.metadataOnlyFields.routingCannotHandle}`)
+  if (report.metadataOnlyFields.routingTypicalOutputs !== undefined) metaBits.push(`routing.typicalOutputs=[${report.metadataOnlyFields.routingTypicalOutputs.join(' · ')}]`)
+  if (report.metadataOnlyFields.modelHint !== undefined) metaBits.push(`modelHint=${report.metadataOnlyFields.modelHint}`)
+  if (report.metadataOnlyFields.suggestedRhythm !== undefined) metaBits.push(`suggestedRhythm=${report.metadataOnlyFields.suggestedRhythm}`)
+  lines.push(`Metadata-Only Fields (NOT in prompt): ${metaBits.join(' | ') || 'none'}`)
+  if (report.presetPersonaPrefix !== undefined) {
+    lines.push('', '--- Layer 1: DSH Preset Persona Prefix (cordis.patch.yml) ---', report.presetPersonaPrefix)
+  }
+  lines.push('', '--- Layer 2: Frozen Prompt Snapshot (cabinet:brain) ---', report.frozenSnapshot)
   return lines.join('\n')
 }

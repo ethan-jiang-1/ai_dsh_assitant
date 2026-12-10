@@ -1,3 +1,4 @@
+$schema: ../../../../schema/seat.schema.json
 id: finance
 displayName: 财务与数据官
 roleSummary: 经营测算、利润/现金流/预算/ROI 建模、本地报表核对与确定性算术验证。

@@ -11,7 +11,7 @@
  * @module src/core/roster/capabilities
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import {
@@ -370,6 +370,220 @@ export function loadSkillMetadataCatalog(skillDirs: readonly string[]): Readonly
     }
   }
   return catalog
+}
+
+/** Baseline workspace skill always available to scoped seats for reliable file probing (BUG-101/104). */
+export const UNIVERSAL_BASELINE_SKILLS: ReadonlySet<string> = new Set(['workspace-discovery'])
+
+/** Origin root category for a skill entry scanned by {@link scanSkillDirectoryEntries}. */
+export type SkillRootKind = 'seat' | 'shared' | 'bundled'
+
+/** One skill entry that passed tier, tool-prerequisite, and seat-scope filtering. */
+export interface ScannedSkillEntry {
+  readonly filePath: string
+  readonly dirPath: string
+  readonly normalizedFile: string
+  readonly normalizedDir: string
+  readonly meta: SkillFrontmatterMeta
+  readonly source: 'bundled' | 'custom'
+  readonly rootKind: SkillRootKind
+  readonly rank: number
+}
+
+/** One skill entry skipped during scanning with an explicit human-readable reason. */
+export interface FilteredSkillEntry {
+  readonly name: string
+  readonly rootKind: SkillRootKind
+  readonly filePath: string
+  readonly reason: string
+}
+
+/** Result of scanning one skill directory for a specific seat. */
+export interface SkillDirectoryScanResult {
+  readonly active: readonly ScannedSkillEntry[]
+  readonly filteredOut: readonly FilteredSkillEntry[]
+}
+
+/** Concise skill preview item exposed by `cabinet:preview-prompt`. */
+export interface SkillPreviewEntry {
+  readonly name: string
+  readonly description: string
+  readonly rootKind: SkillRootKind
+  readonly rank: number
+  readonly path: string
+}
+
+/** Full three-root skill visibility resolution for a seat (`advisors/<id>/skills/`, `<home>/skills/`, curated). */
+export interface VisibleSkillsResolution {
+  readonly active: readonly SkillPreviewEntry[]
+  readonly filteredOut: readonly FilteredSkillEntry[]
+}
+
+const BUNDLED_SKILL_RANK = 600
+const CABINET_SHARED_SKILL_RANK = 300
+const SEAT_LOCAL_SKILL_RANK = 260
+
+/**
+ * Scan one skill root directory for `seat`, returning both admitted entries and filtered-out reasons.
+ * Mirrors the exact filter rules used by `src/host/skill-provider.ts` (`tiers`, `requiresTools`,
+ * `metadata.seats`, and `capabilities.skills.mode`).
+ */
+export function scanSkillDirectoryEntries(
+  rootDir: string,
+  opts: {
+    readonly rootKind: SkillRootKind
+    readonly source: 'bundled' | 'custom'
+    readonly rank: number
+    readonly seat: SeatSpec
+    readonly allowNames?: ReadonlySet<string>
+    readonly checkSeatAllowlist?: boolean
+    readonly onInvalidSkill?: (filePath: string) => void
+  },
+): SkillDirectoryScanResult {
+  if (!existsSync(rootDir)) return { active: [], filteredOut: [] }
+  const availableTools = effectiveToolSetForSeat(opts.seat)
+  const active: ScannedSkillEntry[] = []
+  const filteredOut: FilteredSkillEntry[] = []
+
+  for (const entry of readdirSync(rootDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.name.startsWith('.')) continue
+    let filePath: string | undefined
+    let dirPath: string
+    if (entry.isDirectory()) {
+      const candidatePath = join(rootDir, entry.name, 'SKILL.md')
+      if (existsSync(candidatePath)) {
+        filePath = candidatePath
+        dirPath = join(rootDir, entry.name)
+      } else {
+        continue
+      }
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      filePath = join(rootDir, entry.name)
+      dirPath = rootDir
+    } else {
+      continue
+    }
+
+    let raw: string
+    try {
+      raw = readFileSync(filePath, 'utf8')
+    } catch {
+      continue
+    }
+    const meta = parseSkillFrontmatterMeta(raw)
+    if (meta === undefined) {
+      opts.onInvalidSkill?.(filePath)
+      filteredOut.push({
+        name: entry.name.replace(/\.md$/u, ''),
+        rootKind: opts.rootKind,
+        filePath,
+        reason: 'invalid SKILL.md frontmatter (missing/non-kebab name or description)',
+      })
+      continue
+    }
+    if (opts.allowNames !== undefined && !opts.allowNames.has(meta.name)) {
+      filteredOut.push({
+        name: meta.name,
+        rootKind: opts.rootKind,
+        filePath,
+        reason: 'excluded by capabilities.skills.mode=scoped (not listed in seat.skills)',
+      })
+      continue
+    }
+    if (opts.checkSeatAllowlist === true && meta.seats !== undefined && !meta.seats.includes(opts.seat.id)) {
+      filteredOut.push({
+        name: meta.name,
+        rootKind: opts.rootKind,
+        filePath,
+        reason: `excluded by metadata.seats allowlist (${meta.seats.join(', ')})`,
+      })
+      continue
+    }
+    if (meta.tiers !== undefined && !meta.tiers.includes(opts.seat.preset)) {
+      filteredOut.push({
+        name: meta.name,
+        rootKind: opts.rootKind,
+        filePath,
+        reason: `excluded by metadata.tiers (${meta.tiers.join(', ')})`,
+      })
+      continue
+    }
+    if (meta.requiresTools !== undefined) {
+      const missing = meta.requiresTools.filter(t => !availableTools.has(t))
+      if (missing.length > 0) {
+        filteredOut.push({
+          name: meta.name,
+          rootKind: opts.rootKind,
+          filePath,
+          reason: `missing required tool(s): ${missing.join(', ')}`,
+        })
+        continue
+      }
+    }
+
+    active.push({
+      filePath,
+      dirPath,
+      normalizedFile: filePath.split(sep).join('/'),
+      normalizedDir: dirPath.split(sep).join('/'),
+      meta,
+      source: opts.source,
+      rootKind: opts.rootKind,
+      rank: opts.rank,
+    })
+  }
+  return { active, filteredOut }
+}
+
+/**
+ * Resolve every visible and filtered-out skill for `seat` across the three ordered skill roots
+ * (`advisors/<id>/skills/` -> `<rootDir>/skills/` -> curated `presets/assistant/skills/`).
+ */
+export function resolveVisibleSkillsForSeat(options: {
+  readonly rootDir: string
+  readonly seat: SeatSpec
+  readonly curatedSkillsDir?: string
+}): VisibleSkillsResolution {
+  const { rootDir, seat, curatedSkillsDir } = options
+  const caps = resolveEffectiveCapabilities(seat)
+  const allowNames = caps.skillMode === 'scoped'
+    ? new Set<string>([...seat.skills, ...UNIVERSAL_BASELINE_SKILLS])
+    : undefined
+
+  const localRes = scanSkillDirectoryEntries(join(rootDir, 'advisors', seat.id, 'skills'), {
+    rootKind: 'seat',
+    source: 'custom',
+    rank: SEAT_LOCAL_SKILL_RANK,
+    seat,
+  })
+  const sharedRes = scanSkillDirectoryEntries(join(rootDir, 'skills'), {
+    rootKind: 'shared',
+    source: 'custom',
+    rank: CABINET_SHARED_SKILL_RANK,
+    seat,
+    checkSeatAllowlist: true,
+  })
+  const bundledRes = curatedSkillsDir !== undefined
+    ? scanSkillDirectoryEntries(curatedSkillsDir, {
+      rootKind: 'bundled',
+      source: 'bundled',
+      rank: BUNDLED_SKILL_RANK,
+      seat,
+      ...(allowNames !== undefined ? { allowNames } : {}),
+    })
+    : { active: [], filteredOut: [] }
+
+  const activeEntries = [...localRes.active, ...sharedRes.active, ...bundledRes.active]
+  return {
+    active: activeEntries.map(e => ({
+      name: e.meta.name,
+      description: e.meta.description,
+      rootKind: e.rootKind,
+      rank: e.rank,
+      path: e.normalizedFile,
+    })),
+    filteredOut: [...localRes.filteredOut, ...sharedRes.filteredOut, ...bundledRes.filteredOut],
+  }
 }
 
 /** Validate that every skill declared on `seat` exists in `skillDirs` and matches the seat's tier & tools. */

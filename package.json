@@ -58,6 +58,7 @@
     "sync-dsh": "node tools/maintenance/sync-dsh.ts",
     "cabinet:validate": "TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm tools/maintenance/cabinet-cli.ts validate",
     "cabinet:inspect": "TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm tools/maintenance/cabinet-cli.ts inspect",
+    "cabinet:preview-prompt": "TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm tools/maintenance/cabinet-cli.ts preview-prompt",
     "cabinet:export-seat": "TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm tools/maintenance/cabinet-cli.ts export-seat",
     "cabinet:import-seat": "TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm tools/maintenance/cabinet-cli.ts import-seat",
     "cabinet:upgrade-preview": "TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm tools/maintenance/cabinet-cli.ts upgrade-preview",

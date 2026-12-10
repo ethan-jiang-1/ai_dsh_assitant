@@ -13,6 +13,7 @@ whenToUse: 定制幕僚组织/个体能力/知识/例程/技能时。纯声明�
 ## 先读权威，本技能不复述契约
 
 - 定制手册（目录契约 / 两层能力 / 知识四层 / 30 秒新增 / 校验命令 / 红线）：[`docs/guides/customization.md`](../../../docs/guides/customization.md)
+- 智能体内容 × 确定性流程因果地图（8 个模型可见面 / 字段真实消费口径 / 速查表）：[`docs/reference/cognitive-procedural-map.md`](../../../docs/reference/cognitive-procedural-map.md)
 - 三档物理隔离矩阵：[`docs/contracts/presets.md`](../../../docs/contracts/presets.md)
 - 数据布局 / 席位字段 / 安全克隆 / 轮转：[`docs/contracts/data-model.md`](../../../docs/contracts/data-model.md)
 - 实例模板：[`packs/executive-cabinet/`](../../../packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml)
@@ -35,7 +36,7 @@ whenToUse: 定制幕僚组织/个体能力/知识/例程/技能时。纯声明�
 
 ## 校验闭环（零成本）
 
-`pnpm cabinet:validate` / `pnpm cabinet:inspect` / `pnpm cabinet:validate <pack-or-home>`
+`pnpm cabinet:validate` / `pnpm cabinet:inspect` / `pnpm cabinet:preview-prompt <seatId>` / `pnpm cabinet:validate <pack-or-home>`
 
 ## 最容易踩错的判断
 

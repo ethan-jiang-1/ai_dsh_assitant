@@ -2,7 +2,25 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://dsh-smart-assistant/schema/knowledge-index.schema.json",
   "title": "Cabinet knowledge index.yaml",
-  "description": "Editor/Agent aid for read-only knowledge collections. The core validator (src/core/knowledge/catalog.ts COLLECTION_KEYS) is the SOLE runtime authority; kept in sync by tests/core/schema-sync.spec.ts. Two forms: a single collection, or { collections: [...] }. classification/trust drive Lite-IFC taint; cabinet-external never receives confidential collections.",
+  "description": "Editor/Agent aid for read-only knowledge collections. The core validator (src/core/knowledge/catalog.ts COLLECTION_KEYS) is the SOLE runtime authority; kept in sync by tests/core/schema-sync.spec.ts. Two forms for directory index.yaml: a single collection, or { collections: [...] }. Seat/pack mounts use $defs.collectionSpec. classification/trust drive Lite-IFC taint; cabinet-external never receives confidential collections.",
+  "$defs": {
+    "collectionSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "scope", "path", "classification"],
+      "properties": {
+        "$schema": { "type": "string" },
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "scope": { "enum": ["shared", "seat", "mount"] },
+        "path": { "type": "string", "minLength": 1, "description": "Relative path under <cabinetHome> for shared/seat, or absolute / ~/ path for mount." },
+        "classification": { "enum": ["public", "internal", "confidential"] },
+        "trust": { "enum": ["curated", "external-untrusted"], "default": "curated" },
+        "readOnly": { "const": true }
+      }
+    }
+  },
   "oneOf": [
     {
       "type": "object",
@@ -10,14 +28,14 @@
       "required": ["id", "title"],
       "properties": {
         "$schema": { "type": "string" },
-        "id": { "type": "string" },
-        "title": { "type": "string" },
-        "description": { "type": "string" },
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
         "scope": { "enum": ["shared", "seat", "mount"] },
         "path": { "type": "string" },
         "classification": { "enum": ["public", "internal", "confidential"] },
         "trust": { "enum": ["curated", "external-untrusted"] },
-        "readOnly": { "type": "boolean" }
+        "readOnly": { "const": true }
       }
     },
     {
@@ -30,10 +48,11 @@
           "type": "array",
           "items": {
             "type": "object",
+            "additionalProperties": false,
             "required": ["id", "title"],
             "properties": {
-              "id": { "type": "string" },
-              "title": { "type": "string" },
+              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$" },
+              "title": { "type": "string", "minLength": 1 },
               "description": { "type": "string" },
               "path": { "type": "string" },
               "classification": { "enum": ["public", "internal", "confidential"] },
