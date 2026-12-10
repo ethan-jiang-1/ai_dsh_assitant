@@ -6,13 +6,13 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-615，Next BUG ID = 616。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-616，Next BUG ID = 617。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
 
 ## 活跃清单
 
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
-| （当前无活跃缺陷） | — | — | — |
+| [BUG-616](BUG-616-ux-walk-dirty-companion-view-footer-and-hidden-composer.md) | P2 | 排查中 | `pnpm walk:dirty` 在只读伴生页命中 `BUG-614` 隐藏输入框净空误报与粘性 `ViewFooter` 遮挡 |
 
 ## 缺陷卡模板
 
