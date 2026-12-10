@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { listAllSchedules, scheduleTargetSessionId } from '../schedule-helpers.ts'
 import {
+  HOST_OWN_TOOLS,
   KNOWLEDGE_CLASSIFICATIONS,
   KNOWLEDGE_TRUST_LEVELS,
   RevisionConflictError,
@@ -25,6 +26,7 @@ import {
   readIfcAuditEntries,
   resolveCanonicalSync,
   resolvePrimarySeat,
+  restrictableNativeToolsForPreset,
   serializeSeatYaml,
   validateCabinetManifest,
   validateDeskDir,
@@ -174,9 +176,20 @@ function clampCapabilitiesForPreset(
   if (caps === undefined) return undefined
   let nextTools = caps.tools
   if (nextTools !== undefined) {
-    const cleaned = { ...nextTools }
-    if (preset === 'cabinet-external' && cleaned.calc === true) delete cleaned.calc
-    if (preset !== 'cabinet-general' && cleaned.sessionRecall === true) delete cleaned.sessionRecall
+    const allowedNative = restrictableNativeToolsForPreset(preset)
+    const filteredDisable = nextTools.disableNativeTools?.filter(name => allowedNative.has(name))
+    const cleaned = {
+      ...(nextTools.fsMode !== undefined ? { fsMode: nextTools.fsMode } : {}),
+      ...(nextTools.calc !== undefined && (preset !== 'cabinet-external' || !nextTools.calc)
+        ? { calc: nextTools.calc }
+        : {}),
+      ...(nextTools.sessionRecall !== undefined && (preset === 'cabinet-general' || !nextTools.sessionRecall)
+        ? { sessionRecall: nextTools.sessionRecall }
+        : {}),
+      ...(filteredDisable !== undefined && filteredDisable.length > 0
+        ? { disableNativeTools: [...filteredDisable] }
+        : {}),
+    }
     nextTools = Object.keys(cleaned).length > 0 ? cleaned : undefined
   }
   const out: SeatCapabilitiesSpec = {
@@ -501,13 +514,21 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   })
 }
 
-function unsupportedNativeToolNames(ctx: Context, caps: SeatCapabilitiesSpec | undefined): readonly string[] {
+function unsupportedNativeToolNames(
+  ctx: Context,
+  preset: CabinetPresetId,
+  caps: SeatCapabilitiesSpec | undefined,
+): readonly string[] {
   const names = caps?.tools?.disableNativeTools ?? []
   if (names.length === 0) return []
+  const allowed = new Set<string>(restrictableNativeToolsForPreset(preset))
   const tools = ctx.get('tools') as { schemas?: () => readonly { name: string }[] } | undefined
-  if (typeof tools?.schemas !== 'function') return []
-  const known = new Set(tools.schemas().map(s => s.name))
-  return names.filter(name => !known.has(name))
+  if (typeof tools?.schemas === 'function') {
+    for (const schema of tools.schemas()) allowed.add(schema.name)
+  }
+  for (const ownTool of HOST_OWN_TOOLS) allowed.delete(ownTool)
+  allowed.delete('run_code')
+  return names.filter(name => !allowed.has(name))
 }
 
 export async function handlePostSeat(
@@ -594,9 +615,9 @@ export async function handlePostSeat(
         }
         nextCaps = capRes.value
       }
-      const unsupportedAdd = unsupportedNativeToolNames(ctx, nextCaps)
+      const unsupportedAdd = unsupportedNativeToolNames(ctx, preset, nextCaps)
       if (unsupportedAdd.length > 0) {
-        return jsonRes({ ok: false, error: `disableNativeTools cannot remove preset-layer tool(s): ${unsupportedAdd.join(', ')}; only globally restrictable tools are supported.` }, 400)
+        return jsonRes({ ok: false, error: `disableNativeTools cannot restrict non-inherited or unavailable tool(s) on ${preset}: ${unsupportedAdd.join(', ')}; use dedicated capability switches for host tools or select tools inherited by this tier.` }, 400)
       }
       let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
       if (body.knowledge !== undefined) {
@@ -690,9 +711,9 @@ export async function handlePostSeat(
             ? clampCapabilitiesForPreset(existingCaps, nextPreset)
             : existingCaps
         }
-        const unsupported = unsupportedNativeToolNames(ctx, nextCaps)
+        const unsupported = unsupportedNativeToolNames(ctx, nextPreset, nextCaps)
         if (unsupported.length > 0) {
-          return jsonRes({ ok: false, error: `disableNativeTools cannot remove preset-layer tool(s): ${unsupported.join(', ')}; only globally restrictable tools are supported.` }, 400)
+          return jsonRes({ ok: false, error: `disableNativeTools cannot restrict non-inherited or unavailable tool(s) on ${nextPreset}: ${unsupported.join(', ')}; use dedicated capability switches for host tools or select tools inherited by this tier.` }, 400)
         }
         const capField = (caps: SeatCapabilitiesSpec | undefined, key: string): unknown => {
           if (key === 'modelProfile') return `${caps?.modelProfile?.reasoningEffort ?? ''}|${caps?.modelProfile?.modelHint ?? ''}`

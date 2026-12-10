@@ -40,6 +40,72 @@ const SKILLS_CAP_KEYS = new Set(['mode'])
 const MODEL_CAP_KEYS = new Set(['reasoningEffort', 'modelHint', 'maxTokens'])
 const TOOL_NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/u
 
+/**
+ * Host-owned tools registered directly in each agent's own scope (`agent.ctx.tools.register`).
+ * DSH `tools.restrict()` only restricts inherited (global + preset ancestor) tools and exempts
+ * own-layer registrations; host tools are controlled via dedicated switches (`calc`, `sessionRecall`,
+ * `canDispatch`, `primary`) instead of `disableNativeTools`.
+ */
+export const HOST_OWN_TOOLS: ReadonlySet<string> = new Set([
+  'read_document',
+  'kb_search',
+  'verify_deliverable',
+  'cabinet_calc',
+  'session_recall',
+  'propose_skill',
+  'ingest_knowledge',
+  'remember_preference',
+  'cabinet_ask',
+  'cabinet_open_matter',
+])
+
+const COMMON_RESTRICTABLE_NATIVE_TOOLS = [
+  'read',
+  'write',
+  'edit',
+  'read_image',
+  'apply_patch',
+  'skill',
+  'glob',
+  'grep',
+  'todo_write',
+  'present',
+  'subagent',
+  'list_subagent_models',
+  'send_message',
+  'interrupt_agent',
+  'list_agents',
+  'wait_agent',
+] as const
+
+/**
+ * Single source of truth for inherited native DSH tools (global ∪ preset ancestor layers) that
+ * `capabilities.tools.disableNativeTools` may downward-prune via `agent.ctx.tools.restrict()`.
+ */
+export const RESTRICTABLE_NATIVE_TOOLS_BY_TIER: Readonly<Record<CabinetPresetId, ReadonlySet<string>>> = {
+  'cabinet-general': new Set([
+    ...COMMON_RESTRICTABLE_NATIVE_TOOLS,
+    'schedule_create',
+    'schedule_list',
+    'schedule_view',
+    'schedule_edit',
+    'ask_user_question',
+  ]),
+  'cabinet-external': new Set([
+    ...COMMON_RESTRICTABLE_NATIVE_TOOLS,
+    'web_search',
+    'web_fetch',
+  ]),
+  'cabinet-sealed': new Set([
+    ...COMMON_RESTRICTABLE_NATIVE_TOOLS,
+  ]),
+}
+
+/** Return the set of inherited native DSH tool names restrictable via `disableNativeTools` on `preset`. */
+export function restrictableNativeToolsForPreset(preset: CabinetPresetId): ReadonlySet<string> {
+  return RESTRICTABLE_NATIVE_TOOLS_BY_TIER[preset]
+}
+
 /** Resolved, ceiling-enforced capability profile consumed by host bindings & guardrails. */
 export interface EffectiveSeatCapabilities {
   readonly tier: CabinetPresetId

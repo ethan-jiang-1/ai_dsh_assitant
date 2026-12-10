@@ -25,9 +25,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { bundlePatchPaths, boot, composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '../../packages/dsh-smart-assistant/src/host/service.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import { buildReplaySessionJsonl, textStreamChunks } from './helpers/real-cabinet-harness.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -174,6 +176,123 @@ describe('shipped composition boots through the real Loader (REAL composition)',
     expect(ctx.get('cabinetRoster')).toBeUndefined()
   })
 
+  it('S2 Rung 4: disableNativeTools prunes preset-ancestor tools (tool-schedule) via DSH 0.2.2 tools.restrict(), hides prompt section, keeps peer intact, and unwinds on dispose', async () => {
+    const home = makeHome('preset-restrict')
+    const savedAgentsHome = process.env.DSH_AGENTS_HOME
+    process.env.DSH_AGENTS_HOME = join(home, 'agents-home')
+    mkdirSync(join(home, 'agents-home'), { recursive: true })
+    installProfileClosure(home)
+    try {
+      const schedulePlane: ReadonlyArray<PlaneRow> = [
+        ...HOST_PLANE,
+        ['session-persistence-jsonl', '@deepseek-ai/dsh-session-persistence-jsonl', `  config:\n    root: '${join(home, 'sessions')}'`],
+        ['storage', '@deepseek-ai/dsh-storage'],
+        ['storage-json', '@deepseek-ai/dsh-storage-json', `  config:\n    root: '${join(home, 'storages')}'`],
+        ['storage-domain', '@deepseek-ai/dsh-storage-domain', '  config:\n    backend: json'],
+        ['subprocess', '@deepseek-ai/dsh-subprocess-local'],
+        ['user-questions', '@deepseek-ai/dsh-user-questions'],
+        ['subagent', '@deepseek-ai/dsh-subagent'],
+        ['subagent-spawn-in-process', '@deepseek-ai/dsh-subagent-spawn-in-process'],
+        ['token-meter', '@deepseek-ai/dsh-token-meter'],
+        ['schedule', '@deepseek-ai/dsh-schedule'],
+      ]
+      const { ctx } = await bootPlaneAt(home, loadOverlayPatches('cabinet-composition', PATCH_PATH), schedulePlane)
+      const presets = await ctx.agentPresets.list()
+      const generalMeta = presets.find(p => p.id === 'cabinet-general')
+      expect(generalMeta).toBeDefined()
+      expect(generalMeta?.broken).toBeUndefined()
+
+      const host = ctx.get('cabinetHost')!
+      const manifest = host.getManifest()
+      const baseSeat = manifest.seats.find(s => s.preset === 'cabinet-general' && s.primary !== true)!
+      const restrictedSid = 'r4-restricted-1'
+      const peerSid = 'r4-peer-1'
+      const restrictedSeat = {
+        ...baseSeat,
+        id: 'restricted-planner',
+        displayName: '受限日程幕僚',
+        primary: false,
+        canDispatch: false,
+        canConsult: [],
+        currentSessionId: restrictedSid,
+        capabilities: {
+          tools: { fsMode: 'read-write' as const, disableNativeTools: ['schedule_create', 'schedule_edit'] },
+        },
+      }
+      const peerSeat = {
+        ...baseSeat,
+        id: 'unrestricted-peer',
+        displayName: '完整日程幕僚',
+        primary: false,
+        canDispatch: false,
+        canConsult: [],
+        currentSessionId: peerSid,
+        capabilities: { tools: { fsMode: 'read-write' as const } },
+      }
+      host.commitManifest({ ...manifest, seats: [...manifest.seats, restrictedSeat, peerSeat] }, manifest.revision)
+
+      const restricted = await ctx.agents.create({
+        sessionId: SessionId(restrictedSid),
+        meta: { cwd: host.deskDir },
+        setup: async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, 'cabinet-general') },
+        agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      const peer = await ctx.agents.create({
+        sessionId: SessionId(peerSid),
+        meta: { cwd: host.deskDir },
+        setup: async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, 'cabinet-general') },
+        agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        // 1. Restricted seat drops schedule_create & schedule_edit at wire schema level while keeping schedule_list
+        const restrictedSchemas = ctx.tools.schemas(restricted.agent).map(s => s.name)
+        expect(restrictedSchemas).not.toContain('schedule_create')
+        expect(restrictedSchemas).not.toContain('schedule_edit')
+        expect(restrictedSchemas).toContain('schedule_list')
+        expect(restrictedSchemas).toContain('read')
+
+        // 2. Native tool:schedule prompt section auto-hides when schedule_create & schedule_edit are restricted
+        const restrictedPrompt = await ctx.systemPrompt.assemble(assembleContextFor(restricted.agent))
+        const nonEmptyRestrictedSchedule = restrictedPrompt.sections.filter(
+          s => s.name === 'tool:schedule' && typeof s.text === 'string' && s.text.trim() !== '',
+        )
+        expect(nonEmptyRestrictedSchedule).toHaveLength(0)
+
+        // 3. Direct tool execution on restricted seat fails
+        const denied = await executeSingleTool(ctx, {
+          callId: ToolCallId('r4-deny-schedule-create'),
+          name: 'schedule_create',
+          arguments: { title: 'x', prompt: 'y', rrule: 'FREQ=DAILY', target: 'session' },
+          agent: restricted.agent,
+          signal: new AbortController().signal,
+        })
+        expect(denied.isError).toBe(true)
+
+        // 4. Peer seat on the same cabinet-general tier keeps schedule_create, schedule_edit, and tool:schedule
+        const peerSchemas = ctx.tools.schemas(peer.agent).map(s => s.name)
+        expect(peerSchemas).toEqual(expect.arrayContaining(['schedule_create', 'schedule_edit', 'schedule_list']))
+        const peerPrompt = await ctx.systemPrompt.assemble(assembleContextFor(peer.agent))
+        const nonEmptyPeerSchedule = peerPrompt.sections.filter(
+          s => s.name === 'tool:schedule' && typeof s.text === 'string' && s.text.trim() !== '',
+        )
+        expect(nonEmptyPeerSchedule.length).toBeGreaterThan(0)
+
+        // 5. HMR safety: disposing cabinet-host restores the preset-ancestor tools cleanly
+        const hostEntry = [...ctx.loader.entries()].find(entry => entry.options.id === 'cabinet-host')
+        expect(hostEntry?.fiber).toBeDefined()
+        await hostEntry?.fiber?.dispose()
+        const unwoundSchemas = ctx.tools.schemas(restricted.agent).map(s => s.name)
+        expect(unwoundSchemas).toEqual(expect.arrayContaining(['schedule_create', 'schedule_edit']))
+      } finally {
+        await restricted.dispose()
+        await peer.dispose()
+      }
+    } finally {
+      if (savedAgentsHome === undefined) Reflect.deleteProperty(process.env, 'DSH_AGENTS_HOME')
+      else process.env.DSH_AGENTS_HOME = savedAgentsHome
+    }
+  })
+
   it('attaches the cabinet tools to a live agent through the registered entry points', async () => {
     const { ctx } = await bootHostPlane('tools', true)
     const handle = await ctx.agents.create({
@@ -284,6 +403,7 @@ function installProfileClosure(home: string): void {
   const resolveFromBundle = createRequire(pathToFileURL(join(BUNDLE_DIR, 'package.json')))
   linkProfilePackage(home, 'dsh-smart-assistant', BUNDLE_DIR)
   linkProfilePackage(home, '@deepseek-ai/dsh-home-paths', dirname(resolveFromBundle.resolve('@deepseek-ai/dsh-home-paths/package.json')))
+  linkProfilePackage(home, '@deepseek-ai/dsh-skill-filesystem', dirname(resolveFromBundle.resolve('@deepseek-ai/dsh-skill-filesystem/package.json')))
 }
 
 describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)', () => {

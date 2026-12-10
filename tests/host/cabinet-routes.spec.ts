@@ -331,6 +331,58 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(clonedSeat.authorizedDirs).toEqual([])
       expect(clonedSeat.currentSessionId).not.toBe(h.host.getSeatById('legal-counsel')?.currentSessionId)
 
+      // S2: disableNativeTools accepts preset-layer inherited tools on matching tier (200) and rejects cross-tier / host-own tools (400)
+      const denyCreateOk = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'create',
+        id: 'deny-general-seat',
+        displayName: '无日程协理',
+        roleSummary: '仅处理文档与分析，不创建定时日程',
+        preset: 'cabinet-general',
+        clearance: 'internal',
+        badge: '协',
+        color: '#0f766e',
+        capabilities: { tools: { disableNativeTools: ['schedule_create'] } },
+      })
+      expect(denyCreateOk.status).toBe(200)
+      expect(h.host.getSeatById('deny-general-seat')?.capabilities?.tools?.disableNativeTools).toEqual(['schedule_create'])
+
+      const denyUpdateOk = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: 'deny-general-seat',
+        capabilities: { tools: { disableNativeTools: ['schedule_create', 'schedule_edit'] } },
+      })
+      expect(denyUpdateOk.status).toBe(200)
+      expect(h.host.getSeatById('deny-general-seat')?.capabilities?.tools?.disableNativeTools).toEqual(['schedule_create', 'schedule_edit'])
+
+      // Switching tier clamps away native tools that belong only to the previous tier
+      const clampTierOk = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: 'deny-general-seat',
+        preset: 'cabinet-sealed',
+      })
+      expect(clampTierOk.status).toBe(200)
+      expect(h.host.getSeatById('deny-general-seat')?.capabilities?.tools?.disableNativeTools).toBeUndefined()
+
+      const denyCrossTier = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'create',
+        id: 'deny-sealed-bad-web',
+        displayName: '越档禁用测试',
+        preset: 'cabinet-sealed',
+        clearance: 'confidential',
+        capabilities: { tools: { disableNativeTools: ['web_search'] } },
+      })
+      expect(denyCrossTier.status).toBe(400)
+
+      const denyHostOwn = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'create',
+        id: 'deny-sealed-bad-host',
+        displayName: '宿主工具禁用测试',
+        preset: 'cabinet-sealed',
+        clearance: 'confidential',
+        capabilities: { tools: { disableNativeTools: ['cabinet_calc'] } },
+      })
+      expect(denyHostOwn.status).toBe(400)
+
       // Rotate seat migrates schedule
       const rotated = await h.call('/api/cabinet.seat', 'POST', { action: 'rotate', seatId: firstSeat.id })
       expect(rotated.status).toBe(200)

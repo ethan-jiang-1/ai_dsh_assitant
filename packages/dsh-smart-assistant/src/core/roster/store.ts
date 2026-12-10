@@ -15,7 +15,7 @@ import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
-import { validateSeatCapabilities } from './capabilities.ts'
+import { restrictableNativeToolsForPreset, validateSeatCapabilities } from './capabilities.ts'
 import { validateSeatKnowledge } from '../knowledge/catalog.ts'
 import {
   CABINET_PRESET_IDS,
@@ -469,14 +469,16 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
   const clonedCaps = (() => {
     const srcCaps = source.capabilities
     if (srcCaps === undefined) return undefined
+    const allowedNative = restrictableNativeToolsForPreset(preset)
+    const clonedDisableNative = srcCaps.tools?.disableNativeTools?.filter(name => allowedNative.has(name))
     const tools = srcCaps.tools === undefined
       ? undefined
       : {
         ...(srcCaps.tools.fsMode !== undefined ? { fsMode: srcCaps.tools.fsMode } : {}),
         ...(srcCaps.tools.calc !== undefined && preset !== 'cabinet-external' ? { calc: srcCaps.tools.calc } : {}),
         ...(srcCaps.tools.sessionRecall !== undefined && preset === 'cabinet-general' ? { sessionRecall: srcCaps.tools.sessionRecall } : {}),
-        ...(srcCaps.tools.disableNativeTools !== undefined && srcCaps.tools.disableNativeTools.length > 0
-          ? { disableNativeTools: [...srcCaps.tools.disableNativeTools] }
+        ...(clonedDisableNative !== undefined && clonedDisableNative.length > 0
+          ? { disableNativeTools: [...clonedDisableNative] }
           : {}),
       }
     const next = {

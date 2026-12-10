@@ -20,6 +20,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
+  HOST_OWN_TOOLS,
   MEMO_SECTIONS,
   checkArithmetic,
   checkCitations,
@@ -93,37 +94,53 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     const cwd = host.resolveSessionCwd(agent)
 
     // 0. DSH-native downward tool pruning (P2):
-    //    - `agent.ctx.tools.restrict({ deny })` masks global/inherited tools (`tool-fs` write/edit,
-    //      `skill`, or parent preset tools on subagents) at both `tools.schemas()` and `tools.execute()`.
-    //      Only globally registered names are passed so `tools.restrict()` never throws on unknown names.
-    //    - `system-prompt/assemble` removes `tool:<name>` prompt sections for any denied own-layer tools;
-    //      `checkHardGuardSync` + `ctx.tools.guard` enforce monotonic execution refusal on all denied tools.
-    //    Both disposers live in `agentDisposers` and unwind cleanly on HMR fiber dispose.
+    //    - `agent.ctx.tools.restrict({ deny })` natively masks inherited tools across BOTH the global
+    //      plane (`tool-fs` read/write/edit, `skill`) AND the mounted Preset ancestor layer
+    //      (`tool-schedule`, `tool-web`, `tool-fs-search`, `tool-todo`, `tool-present`, `tool-ask-user`,
+    //      `tool-subagent`). Only inherited (non-own-layer) visible names are passed so
+    //      `tools.restrict()` never rejects `HOST_OWN_TOOLS` registered directly in the agent scope.
+    //    - Native DSH tool prompt sections (`tool:schedule`, `tool:web_search`, `tool:glob`, `tool:write`,
+    //      etc.) hide themselves automatically via `ctx.tools.get(name, scope)`; `system-prompt/assemble`
+    //      additionally drops any `tool:<name>` section matching `appliedRestricted`, and
+    //      `checkHardGuardSync` + `ctx.tools.guard` enforce synchronous execution refusal.
+    //    All disposers live in `agentDisposers` and unwind cleanly on HMR fiber dispose.
     if (caps.denyNativeTools.length > 0) {
       const denySet = new Set(caps.denyNativeTools.filter(name => name !== 'run_code'))
       if (denySet.size > 0) {
-        const globalNames = new Set(
-          (typeof ctx.tools.schemas === 'function' ? ctx.tools.schemas() : []).map(s => s.name),
+        const visibleNames = new Set(
+          (typeof agent.ctx.tools.schemas === 'function'
+            ? agent.ctx.tools.schemas(agent)
+            : (typeof ctx.tools.schemas === 'function' ? ctx.tools.schemas() : [])
+          ).map(s => s.name),
         )
-        const restrictCandidates = [...denySet].filter(name => globalNames.has(name))
+        const restrictCandidates = [...denySet].filter(name => visibleNames.has(name) && !HOST_OWN_TOOLS.has(name))
+        const appliedRestricted: string[] = []
         if (typeof agent.ctx.tools.restrict === 'function' && restrictCandidates.length > 0) {
           try {
             disposers.push(agent.ctx.tools.restrict({ deny: restrictCandidates }))
+            appliedRestricted.push(...restrictCandidates)
           } catch (err) {
-            log.warn(`tools.restrict failed seat=${seat.id} deny=[${restrictCandidates.join(',')}]: ${err instanceof Error ? err.message : String(err)}`)
+            log.warn(`batch tools.restrict fallback seat=${seat.id}: ${err instanceof Error ? err.message : String(err)}`)
+            for (const name of restrictCandidates) {
+              try {
+                disposers.push(agent.ctx.tools.restrict({ deny: [name] }))
+                appliedRestricted.push(name)
+              } catch (singleErr) {
+                log.warn(`tools.restrict skipped non-inherited tool=${name} seat=${seat.id}: ${singleErr instanceof Error ? singleErr.message : String(singleErr)}`)
+              }
+            }
           }
         }
-        // Own-layer/preset tools cannot be removed by `tools.restrict` (the viewing scope's own
-        // registrations are exempt). Keep their prompt description so the model is not told a
-        // callable tool is absent; the seat-save route rejects those names instead of pretending.
-        const deniedSectionNames = new Set(restrictCandidates.map(name => `tool:${name}`))
-        disposers.push(agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
-          const resolved = await next()
-          return {
-            ...resolved,
-            sections: resolved.sections.filter(sec => !deniedSectionNames.has(sec.name)),
-          }
-        }))
+        if (appliedRestricted.length > 0) {
+          const deniedSectionNames = new Set(appliedRestricted.map(name => `tool:${name}`))
+          disposers.push(agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+            const resolved = await next()
+            return {
+              ...resolved,
+              sections: resolved.sections.filter(sec => !deniedSectionNames.has(sec.name)),
+            }
+          }))
+        }
       }
     }
 

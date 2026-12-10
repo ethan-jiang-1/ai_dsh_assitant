@@ -35,7 +35,7 @@ capabilities:
     fsMode: read-only             # 可选：read-only | read-write（read-only 经 system-prompt/assemble 隐藏 write/edit 并由 checkHardGuardSync 硬拒）
     calc: true                    # 可选：开启离线 cabinet_calc（cabinet-external 物理禁开）
     sessionRecall: false          # 可选：开关 session_recall（仅 cabinet-general 允许开启）
-    disableNativeTools:           # 可选：向下禁用单个原生工具（全局/继承工具走 agent.ctx.tools.restrict，预设自有工具走 assemble + hard guard）
+    disableNativeTools:           # 可选：向下禁用继承层原生工具（全局 + Preset 祖先层，如 schedule_create / web_search / todo_write / glob / grep，由 agent.ctx.tools.restrict 原生裁剪并自动隐藏提示段，checkHardGuardSync 同步兜底）
       - schedule_create
   skills:
     mode: scoped                  # 可选：scoped（仅可见 seat.skills + workspace-discovery + 席位私有 skills/） | all（同档位兼容策展技能）
