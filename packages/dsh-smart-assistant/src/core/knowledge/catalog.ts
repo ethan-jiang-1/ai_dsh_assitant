@@ -8,7 +8,7 @@
  *
  * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
  *
- * @module cabinet-core/knowledge/catalog
+ * @module src/core/knowledge/catalog
  */
 import { existsSync, lstatSync, readdirSync, readFileSync, type Stats } from 'node:fs'
 import { homedir } from 'node:os'

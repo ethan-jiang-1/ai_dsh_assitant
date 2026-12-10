@@ -1,11 +1,11 @@
 /**
- * Zero-Node shared domain types barrel (`cabinet-core/types`).
+ * Zero-Node shared domain types barrel (`src/core/types`).
  *
- * Single source of truth consumed by browser `src/client/` (`import type ... from 'cabinet-core/types'`)
+ * Single source of truth consumed by browser `src/client/` (`import type ... from 'src/core/types'`)
  * under `tsconfig.client.json` (`types: []`, zero `@types/node`) as well as Node modules in
- * `cabinet-core` and `dsh-smart-assistant`.
+ * `src/core` and `dsh-smart-assistant`.
  *
- * @module cabinet-core/types
+ * @module src/core/types
  */
 import type {
   CabinetPresetId,

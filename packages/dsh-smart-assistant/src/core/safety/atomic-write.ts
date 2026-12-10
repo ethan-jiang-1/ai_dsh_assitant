@@ -1,7 +1,7 @@
 /**
  * Atomic replacement for machine-owned files: unique sibling temp file, fsync, then rename.
  *
- * @module cabinet-core/safety/atomic-write
+ * @module src/core/safety/atomic-write
  */
 
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs'

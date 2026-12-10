@@ -4,7 +4,7 @@
  * Host calls `buildFrozenPromptSnapshot` ONCE per root session and freezes the resulting text so
  * subsequent turns reuse the identical prefix and maximize LLM Prompt Cache hit rate.
  *
- * @module cabinet-core/brain/snapshot
+ * @module src/core/brain/snapshot
  */
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'

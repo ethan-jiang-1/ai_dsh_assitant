@@ -1,5 +1,5 @@
 /**
- * Unified Growth Proposal pure kernel (`cabinet-core/growth/proposals`, V6 Slice 2):
+ * Unified Growth Proposal pure kernel (`src/core/growth/proposals`, V6 Slice 2):
  *
  * Manages durable instruction-tier and knowledge-ingestion growth proposals under
  * `<cabinetHome>/shared/growth-proposals.json`:
@@ -15,7 +15,7 @@
  *
  * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
  *
- * @module cabinet-core/growth/proposals
+ * @module src/core/growth/proposals
  */
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'

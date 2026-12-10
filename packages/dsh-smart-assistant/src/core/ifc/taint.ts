@@ -3,7 +3,7 @@
  * cross-seat transfer approval evaluation, and external untrusted content boundary helpers
  * (B11 + B14 + BUG-145).
  *
- * @module cabinet-core/ifc/taint
+ * @module src/core/ifc/taint
  */
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'

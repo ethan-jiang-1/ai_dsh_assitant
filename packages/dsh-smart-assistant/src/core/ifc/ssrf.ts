@@ -12,7 +12,7 @@
  *   against `isPrivateOrReservedIp(...)`, closing DNS rebinding without breaking Clash/Surge
  *   fake-IP proxy setups.
  *
- * @module cabinet-core/ifc/ssrf
+ * @module src/core/ifc/ssrf
  */
 
 const URL_INVISIBLE_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/gu

@@ -4,7 +4,7 @@
  * Uses `realpathSync.native` walking up to the deepest existing ancestor so symlinks pointing
  * outside allowed roots are ALWAYS caught synchronously before tool execution or approval prompts.
  *
- * @module cabinet-core/ifc/paths
+ * @module src/core/ifc/paths
  */
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'

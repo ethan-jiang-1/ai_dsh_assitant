@@ -13,7 +13,7 @@
  * FlateDecode bomb cannot balloon memory, and the numbered output never exceeds `maxChars`
  * (over-long lines are clipped and reported through `truncated`).
  *
- * @module cabinet-core/verify/document-reader
+ * @module src/core/verify/document-reader
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname } from 'node:path'

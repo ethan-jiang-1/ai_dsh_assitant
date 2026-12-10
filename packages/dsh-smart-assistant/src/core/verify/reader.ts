@@ -4,7 +4,7 @@
  * Powers the Source-Linked Reader without exposing raw filesystem paths or allowing directory
  * traversal / symlink escapes outside the bound workspace.
  *
- * @module cabinet-core/verify/reader
+ * @module src/core/verify/reader
  */
 import { extname } from 'node:path'
 import { SafeBoundaryFs } from '../safety/fs.ts'

@@ -1,5 +1,5 @@
 /**
- * Event-driven Sleep-Time Capability Synthesis pure kernel (`cabinet-core/growth/sleep`, V6 Slice 3a):
+ * Event-driven Sleep-Time Capability Synthesis pure kernel (`src/core/growth/sleep`, V6 Slice 3a):
  *
  * Strictly event-driven (triggered on matter close/archive or `compaction/summary` via `ownEvents()`,
  * NEVER via `ctx.schedule` polling), deterministic, zero-noise when nothing durable qualifies:
@@ -14,7 +14,7 @@
  *
  * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
  *
- * @module cabinet-core/growth/sleep
+ * @module src/core/growth/sleep
  */
 import type { MemoryProposalRecord } from '../brain/proposals.ts'
 import { tokenizeLexical } from '../brain/recall.ts'

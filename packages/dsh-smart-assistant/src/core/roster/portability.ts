@@ -12,7 +12,7 @@
  *
  * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
  *
- * @module cabinet-core/roster/portability
+ * @module src/core/roster/portability
  */
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'

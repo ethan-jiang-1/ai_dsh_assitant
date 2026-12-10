@@ -5,7 +5,7 @@
  * Pure text parsing over the bundle's own self-declaration plus pure path normalization for
  * tool-event paths — zero DSH imports, zero filesystem access.
  *
- * @module cabinet-core/roster/deliverable-contract
+ * @module src/core/roster/deliverable-contract
  */
 import { DELIVERABLES_ROOT } from '../verify/reader.ts'
 import type { DeliverableContractState } from '../types.ts'

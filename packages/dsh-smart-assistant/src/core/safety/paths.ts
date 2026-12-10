@@ -7,7 +7,7 @@
  * happens once at the boundary (see {@link asRelativePath}), and every function below that
  * boundary can state which ground it expects.
  *
- * @module cabinet-core/safety/paths
+ * @module src/core/safety/paths
  */
 
 declare const brand: unique symbol

@@ -13,7 +13,7 @@
  * - Sensitive actions (deletes, credential paths, external sends, system paths) NEVER get
  *   budget-discounted and NEVER deduplicate repeated or malformed escalations.
  *
- * @module cabinet-core/ifc/budget
+ * @module src/core/ifc/budget
  */
 
 export interface TurnWriteBudgetConfig {

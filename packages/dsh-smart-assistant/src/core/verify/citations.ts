@@ -11,7 +11,7 @@
  * that only understood English `## Evidence` reported「citations=0 verified」on every Chinese
  * deliverable (BUG-166).
  *
- * @module cabinet-core/verify/citations
+ * @module src/core/verify/citations
  */
 import { extname, isAbsolute, join, relative } from 'node:path'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'

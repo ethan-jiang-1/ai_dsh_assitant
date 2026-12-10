@@ -1,5 +1,5 @@
 /**
- * Authoritative Host Growth Telemetry (`cabinet-core/growth/telemetry`, V6 Slice 2 / P0-4):
+ * Authoritative Host Growth Telemetry (`src/core/growth/telemetry`, V6 Slice 2 / P0-4):
  *
  * Persists real skill/KB hit counts, negative feedback ("这次不该用"), golden benchmark markers,
  * and knowledge-gap signals in `<cabinetHome>/shared/growth-telemetry.json` — strictly outside
@@ -7,7 +7,7 @@
  *
  * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
  *
- * @module cabinet-core/growth/telemetry
+ * @module src/core/growth/telemetry
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

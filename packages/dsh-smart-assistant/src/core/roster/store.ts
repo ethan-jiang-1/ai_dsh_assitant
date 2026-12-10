@@ -5,7 +5,7 @@
  * Fail-loud discipline: a corrupt or schema-invalid `cabinet.yaml` ALWAYS returns `corrupt` and
  * is NEVER silently overwritten with an empty table.
  *
- * @module cabinet-core/roster/store
+ * @module src/core/roster/store
  */
 import { existsSync } from 'node:fs'
 import { isAbsolute, join, parse, resolve, sep } from 'node:path'

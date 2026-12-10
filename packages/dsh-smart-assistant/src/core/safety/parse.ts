@@ -6,7 +6,7 @@
  * (valid syntax that does not match the caller's contract). Both surface as `corrupt` with a
  * reason naming which one it was.
  *
- * @module cabinet-core/safety/parse
+ * @module src/core/safety/parse
  */
 
 import { parse as parseYaml } from 'yaml'

@@ -7,7 +7,7 @@
  * protocol identifiers (BUG-105). Renaming them changes durable session-log identifiers:
  * every in-repo consumer must read these constants, never re-spell the literal.
  *
- * @module cabinet-core/roster/sources
+ * @module src/core/roster/sources
  */
 
 /** Turn-visible budget / memory notice injections (`form: 'notice'`, never turn-initiating). */

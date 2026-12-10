@@ -4,7 +4,7 @@
  * Captures `{ path, mtimeMs, sha256 }` fingerprints when an analysis cites source files, and later
  * verifies whether any underlying evidence file was modified or deleted ("依据已过期").
  *
- * @module cabinet-core/verify/freshness
+ * @module src/core/verify/freshness
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'

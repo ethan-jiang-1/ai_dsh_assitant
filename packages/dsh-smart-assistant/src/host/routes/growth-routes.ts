@@ -2,7 +2,7 @@
  * Growth & capability lifecycle HTTP routes (`/api/cabinet.growth`, V6 Slice 2 & 3a).
  *
  * Delegates all state mutations and disk IO to `ctx.cabinetGrowth` (`CabinetGrowthCoordinator`),
- * `cabinet-core`, and `host-fs-gateway.ts` (zero raw fs writes here, Gate 2 compliant).
+ * `src/core`, and `host-fs-gateway.ts` (zero raw fs writes here, Gate 2 compliant).
  *
  * @module dsh-smart-assistant/host/routes/growth-routes
  */

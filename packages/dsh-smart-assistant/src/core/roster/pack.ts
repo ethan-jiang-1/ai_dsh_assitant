@@ -2,7 +2,7 @@
  * Explicit cabinet blueprint pack compiler, per-seat `seat.yaml` store, `.pack-lock.json` schema,
  * and read-only validation/inspection kernel (zero `@deepseek-ai/*` deps, zero hardcoded seat IDs).
  *
- * @module cabinet-core/roster/pack
+ * @module src/core/roster/pack
  */
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'

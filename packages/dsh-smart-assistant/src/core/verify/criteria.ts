@@ -1,7 +1,7 @@
 /**
  * Pure deliverable review criteria decoupled from any specific runtime or seat taxonomy.
  *
- * @module cabinet-core/verify/criteria
+ * @module src/core/verify/criteria
  */
 
 /** A deterministic deliverable quality gate identifier. */

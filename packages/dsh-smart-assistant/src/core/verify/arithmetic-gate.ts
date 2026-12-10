@@ -11,7 +11,7 @@
  * Anything else — prose such as `3.5kg x 168` — is refused as `not-computable` instead of being
  * counted as a script.
  *
- * @module cabinet-core/verify/arithmetic-gate
+ * @module src/core/verify/arithmetic-gate
  */
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import type { Figure, FigureTotal } from '../types.ts'

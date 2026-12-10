@@ -7,7 +7,7 @@
  *
  * Covers root sessions AND delegated subagents (via parentSession clearance/seat inheritance).
  *
- * @module cabinet-core/ifc/guard
+ * @module src/core/ifc/guard
  */
 import { basename, join } from 'node:path'
 import { checkMemoryToolMutationSync } from '../brain/memory-guard.ts'

@@ -5,7 +5,7 @@
  * Host `cabinet-roster` projects enabled `schedule` routines onto native `ctx.schedule`, maps
  * `desk-inbox` routines onto `DeskInboxWatcher`, and exposes `/routine` via native `ctx.commands`.
  *
- * @module cabinet-core/roster/routines
+ * @module src/core/roster/routines
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

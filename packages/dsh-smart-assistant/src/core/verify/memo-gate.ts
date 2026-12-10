@@ -8,7 +8,7 @@
  * and compound-heading variants. Placeholders are graded: a bare `TBD`/`待补` is still a violation,
  * while a backfill that says what is missing and who fills it is allowed and reported separately.
  *
- * @module cabinet-core/verify/memo-gate
+ * @module src/core/verify/memo-gate
  */
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { scanMarkdownLines } from './markdown-scan.ts'

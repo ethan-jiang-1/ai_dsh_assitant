@@ -5,7 +5,7 @@
  * starter seeds ONLY when the destination does not exist and is not recorded as user-removed in
  * `.pack-lock.json`. Package upgrades NEVER overwrite user edits or resurrect deleted seats.
  *
- * @module cabinet-core/brain/seed
+ * @module src/core/brain/seed
  */
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'

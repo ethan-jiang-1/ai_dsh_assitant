@@ -4,7 +4,7 @@
  * Runtime rules key exclusively on these structural fields (`preset`, `clearance`, `canDispatch`,
  * `canConsult`, `authorizedDirs`) — zero hardcoded showcase seat IDs ever enter runtime code.
  *
- * @module cabinet-core/roster/types
+ * @module src/core/roster/types
  */
 
 /** The three fixed physical capability presets declared in `cordis.patch.yml`. */

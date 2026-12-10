@@ -1,5 +1,5 @@
 /**
- * Public barrel of `cabinet-core`: zero-DSH-dependency pure domain kernel.
+ * Public barrel of `src/core`: zero-DSH-dependency pure domain kernel.
  *
  * Modules:
  * - `safety/`: SafeBoundaryFs, branded paths, atomic writes, 5-state ReadResult
@@ -10,7 +10,7 @@
  * - `ifc/`: Pure sync checkHardGuardSync, taint & cross-seat Lite-IFC, 5-condition WriteApprover, turn write budget, audit, offline calc
  * - `verify/`: Safe deliverable reader, arithmetic/memo/citations gates, source freshness, read-only document extractor
  *
- * @module cabinet-core
+ * @module src/core
  */
 export * from './safety/result.ts'
 export * from './safety/paths.ts'

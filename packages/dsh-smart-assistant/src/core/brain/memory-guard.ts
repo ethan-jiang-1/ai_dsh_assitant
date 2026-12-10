@@ -5,7 +5,7 @@
  * Net contraction (reducing both line count and byte length) is ALWAYS allowed so advisors can
  * prune an already-over-limit memory file back under budget.
  *
- * @module cabinet-core/brain/memory-guard
+ * @module src/core/brain/memory-guard
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'

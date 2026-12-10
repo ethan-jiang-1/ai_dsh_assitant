@@ -1,7 +1,7 @@
 /**
  * Pure review criterion for decision memos: facts separated from assumptions, zero placeholders.
  *
- * @module cabinet-core/verify/decision-memo
+ * @module src/core/verify/decision-memo
  */
 import type { ReviewCriterion } from './criteria.ts'
 

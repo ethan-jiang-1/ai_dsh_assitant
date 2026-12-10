@@ -10,7 +10,7 @@
  * - Contradicting rewrites/facts freeze into `conflicts` rather than silently overwriting.
  * - Malformed individual operations are skipped with `degraded: true` without aborting valid ops.
  *
- * @module cabinet-core/brain/consolidate
+ * @module src/core/brain/consolidate
  */
 import { checkMemoryCap } from './memory-guard.ts'
 import type { NewConflictInput } from './conflicts.ts'

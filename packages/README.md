@@ -34,7 +34,7 @@ packages/dsh-smart-assistant/lib/ (自闭 ESM + .d.ts，Gate 12 守发布闭合)
 | [`verify/`](dsh-smart-assistant/src/core/verify/) — 交付物读取、算术/引用/备忘录核验、文档提取 | [`verify-tool.ts`](dsh-smart-assistant/src/host/verify-tool.ts) — 注册 `read_document`、`verify_deliverable`、`cabinet_calc`、`session_recall` |
 | [`brain/`](dsh-smart-assistant/src/core/brain/) — 文件脑种子、中文 2-gram 召回、200 行守卫、记忆提案与巩固 | [`brain-hooks.ts`](dsh-smart-assistant/src/host/brain-hooks.ts) — 注入 DSH `systemPrompt` 与后台巩固 |
 | [`roster/`](dsh-smart-assistant/src/core/roster/) — 声明式名册、蓝图包锁、专事/派单/例程数据结构与状态机 | [`roster-bridge.ts`](dsh-smart-assistant/src/host/roster-bridge.ts) + 4 个 `*-coordinator.ts` — 绑定真实 DSH Session、`ScheduleService` 与 `/api/cabinet.*` |
-| [`knowledge/`](dsh-smart-assistant/src/core/knowledge/) — 一等知识集合目录、SQLite FTS5 / JS 回落索引 | [`verify-tool.ts`](dsh-smart-assistant/src/host/verify-tool.ts)（`kb_search`）与 [`cabinet-routes.ts`](dsh-smart-assistant/src/host/cabinet-routes.ts) |
+| [`knowledge/`](dsh-smart-assistant/src/core/knowledge/) — 一等知识集合目录、SQLite FTS5 / JS 回落索引 | [`verify-tool.ts`](dsh-smart-assistant/src/host/verify-tool.ts)（`kb_search`）与 [`service.ts`](dsh-smart-assistant/src/host/service.ts) / [`routes/state-and-seat.ts`](dsh-smart-assistant/src/host/routes/state-and-seat.ts) |
 | [`growth/`](dsh-smart-assistant/src/core/growth/) — 统一能力成长提案状态机、技能安全与避坑补丁、遥测账本与事件驱动睡眠综合 | [`growth-coordinator.ts`](dsh-smart-assistant/src/host/growth-coordinator.ts)（`propose_skill` / `ingest_knowledge`）与 [`routes/growth-routes.ts`](dsh-smart-assistant/src/host/routes/growth-routes.ts) |
 
 ## 相关入口

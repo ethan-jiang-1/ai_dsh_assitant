@@ -1,7 +1,7 @@
 /**
  * Pure review criterion for evidence-backed synthesis over local files and web sources.
  *
- * @module cabinet-core/verify/research-synthesis
+ * @module src/core/verify/research-synthesis
  */
 import type { ReviewCriterion } from './criteria.ts'
 

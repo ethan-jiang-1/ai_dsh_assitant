@@ -4,7 +4,7 @@
  * When a new observation contradicts an existing memory claim, we NEVER silently overwrite the old
  * fact — instead we freeze the pair into `shared/conflicts.json` so the principal chooses explicitly.
  *
- * @module cabinet-core/brain/conflicts
+ * @module src/core/brain/conflicts
  */
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'

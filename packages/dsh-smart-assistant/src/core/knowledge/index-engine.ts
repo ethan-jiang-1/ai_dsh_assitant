@@ -13,7 +13,7 @@
  *
  * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
  *
- * @module cabinet-core/knowledge/index-engine
+ * @module src/core/knowledge/index-engine
  */
 import { existsSync, mkdirSync, openSync, closeSync, rmSync } from 'node:fs'
 import { dirname, extname, relative, resolve } from 'node:path'

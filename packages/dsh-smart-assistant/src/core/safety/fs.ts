@@ -6,7 +6,7 @@
  * 2. Every write is atomic (`atomicWriteFile` unique sibling temp + fsync + rename).
  * 3. Every failure is a typed {@link ReadResult} value, never an uncaught exception.
  *
- * @module cabinet-core/safety/fs
+ * @module src/core/safety/fs
  */
 
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'

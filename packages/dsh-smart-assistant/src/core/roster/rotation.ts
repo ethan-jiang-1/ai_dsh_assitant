@@ -2,10 +2,10 @@
  * 6-step idempotent session rotation & deskDir migration protocol + camelCase→snake_case schedule
  * conversion (with near-past `+5s` clamping to prevent `not_future` rejections).
  *
- * Pure port-based state machine so the entire 6-step protocol is unit-tested in `cabinet-core`
+ * Pure port-based state machine so the entire 6-step protocol is unit-tested in `src/core`
  * without any `@deepseek-ai/*` import and invoked directly by `host/roster-bridge.ts`.
  *
- * @module cabinet-core/roster/rotation
+ * @module src/core/roster/rotation
  */
 import { RevisionConflictError, resolvePrimarySeat } from './store.ts'
 import type { CabinetManifest, SeatSpec } from './types.ts'

@@ -5,7 +5,7 @@
  * `label (×4) / summary (×2) / content (×1)`, and renders SUMMARY LINES ONLY — never dumps
  * full topic file bodies into the system prompt.
  *
- * @module cabinet-core/brain/recall
+ * @module src/core/brain/recall
  */
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'

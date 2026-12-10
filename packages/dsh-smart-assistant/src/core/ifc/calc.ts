@@ -30,7 +30,7 @@
  *    `unhandledRejection` listener downgrades any unhandled rejection to `ok: false` before the
  *    Worker is terminated — the host `process` never sees it.
  *
- * @module cabinet-core/ifc/calc
+ * @module src/core/ifc/calc
  */
 import { lstatSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'

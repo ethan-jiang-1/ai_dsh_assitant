@@ -51,7 +51,7 @@ opened: 2026-12-10
 |---|---|---|---|
 | S0 | 环境就绪 + 基线绿（typecheck/build + 台阶5金样 + composition + release-smoke/built-esm 基线） | 已完成 | 625 测试/74 文件 + 17 门禁全绿（2026-12-10） |
 | S1 | 单包合并：**首步变体 spike**（Owner 倾向相对导入，见执行判断 H1/H1'）→ `cabinet-core`→`src/core/` + host/client 29 处导入改相对 + Gate 01 目录化（coreDir 与收集器表达式一并改）+ 新增 barrel 目录守卫（负例覆盖相对/别名子路径深插）+ 退役 Gate 12 空转条款/tsdown 内联/版本锁步/workspace 簿记（机械面约 30+ 文件） | 已完成 | 全量地板绿 + 金样逐字节零 diff + 23 负控仍红 + M2' 负例重新证义 + M1 基线纯前缀替换 + core typecheck 道存续 + release-smoke/built-esm 绿（见 `### S1 落地证据`） |
-| S2 | 显性化资产（**待生产**，草稿见 [材料](../research/261210-customization-and-package-seam/261210-explicitness-assets-draft.md)）：① `cabinet-customization` 一跳技能 + 规则6数据编辑豁免；② seat/pack/index JSON Schema（core 单一真源 + 同步契约测试）+ `$schema` 解析放行 | 待生产 | 落地后 tests/core + verify + 技能可加载 |
+| S2 | 显性化资产：① cabinet-customization 技能 + 规则6行为面豁免（S2a `8d9dbc2`）；② seat/pack/index JSON Schema + 同步契约测试 + $schema 剥离（S2b `d68ab81`） | 已完成 | test 632/75 绿、金样零 diff、17 门禁绿；schema-sync 6 测试；schema 进 files[] |
 | S3 | 文档现态化：architecture/packages README/AGENTS 单包叙述 + 修漂移（`packages/README.md:37` knowledge 行、`presets.md:30` rank 400→260）+ **core 源文件 `@module cabinet-core/*` JSDoc + host/client import 注释清扫（L3'，comment-only ~50+ 文件）** + 新 implemented note 取代 V2 双包 aspect + 互链 + Gate 16 挂链 | 待做 | verify Gate 13/16 + note 活拥有者入链 |
 | S4 | 全量收口：`pnpm check` + 发包地板（pack-parity/export-dist/dist-freshness/release-smoke/install-parity）+ 卡归档 | 待做 | 全绿真跑 |
 

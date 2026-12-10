@@ -6,7 +6,7 @@
  * data. Callers must switch on `kind`; TypeScript then refuses to let a `corrupt` or `escaped`
  * value reach code that only handles the happy path.
  *
- * @module cabinet-core/safety/result
+ * @module src/core/safety/result
  */
 
 /** A successful read or write. */

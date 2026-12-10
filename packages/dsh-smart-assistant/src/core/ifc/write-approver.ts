@@ -10,7 +10,7 @@
  *   4. Approval `reason` carries an expected outside-workspace filesystem escalation prefix;
  *   5. Canonical target path (`realpathSync.native`) falls strictly inside an explicit `read-write` root.
  *
- * @module cabinet-core/ifc/write-approver
+ * @module src/core/ifc/write-approver
  */
 import type { AuthorizedDir } from '../roster/types.ts'
 import { isInsideDir, resolveCanonicalSync } from './paths.ts'

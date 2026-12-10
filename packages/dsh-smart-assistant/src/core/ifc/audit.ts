@@ -4,7 +4,7 @@
  * Lives strictly in cabinet's own sidecar JSONL — NEVER writes custom event types into DSH
  * session JSONL logs (Gate 2 anti-session-corruption rule).
  *
- * @module cabinet-core/ifc/audit
+ * @module src/core/ifc/audit
  */
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, renameSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'

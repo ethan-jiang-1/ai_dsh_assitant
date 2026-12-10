@@ -4,7 +4,7 @@
  * Handles CRLF line endings and backtick/tilde fences of length >= 3 (e.g., 4-backtick outer
  * fences containing 3-backtick inner examples never close prematurely).
  *
- * @module cabinet-core/verify/markdown-scan
+ * @module src/core/verify/markdown-scan
  */
 
 export interface ScannedMarkdownLine {

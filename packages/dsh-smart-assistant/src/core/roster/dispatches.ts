@@ -3,7 +3,7 @@
  * Zero external queue or SQLite dependency: survives process restart cleanly by marking any
  * previously in-flight records as `interrupted` so the principal can retry or dismiss them.
  *
- * @module cabinet-core/roster/dispatches
+ * @module src/core/roster/dispatches
  */
 import { join, resolve } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'

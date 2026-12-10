@@ -6,7 +6,7 @@
  * per-seat continuable subagent child sessions (`specialistChildren[seatId] = childSessionId`)
  * so cross-matter specialist work runs in true parallel with zero context/taint contamination.
  *
- * @module cabinet-core/roster/matters
+ * @module src/core/roster/matters
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

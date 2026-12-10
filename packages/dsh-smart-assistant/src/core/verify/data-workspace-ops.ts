@@ -2,7 +2,7 @@
  * Pure review criterion for numeric and tabular deliverables: every figure backed by a replayable
  * calculation and reconciled totals.
  *
- * @module cabinet-core/verify/data-workspace-ops
+ * @module src/core/verify/data-workspace-ops
  */
 import type { ReviewCriterion } from './criteria.ts'
 

@@ -2,7 +2,7 @@
  * Explicit commitments ledger (`shared/commitments.md`) with evidence anchors, noise filtering,
  * same-turn idempotent deduplication, and soft cancellation (B4).
  *
- * @module cabinet-core/brain/commitments
+ * @module src/core/brain/commitments
  */
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'

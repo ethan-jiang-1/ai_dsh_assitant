@@ -9,7 +9,7 @@
  * `06`) only WARNS: merging two planned files is legitimate as long as the merge
  * is recorded in the directory README, and the warning keeps the gap visible.
  *
- * @module cabinet-core/verify/links
+ * @module src/core/verify/links
  */
 import { existsSync, statSync } from 'node:fs'
 import { isInsideDir, resolveCanonicalSync } from '../ifc/paths.ts'

@@ -2,7 +2,7 @@
  * Provenance-aware memory proposals & one-click confirm/revert helpers for `USER.md` and
  * `shared/MEMORY.md` (V3 live memory without silent poisoning).
  *
- * @module cabinet-core/brain/proposals
+ * @module src/core/brain/proposals
  */
 import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'

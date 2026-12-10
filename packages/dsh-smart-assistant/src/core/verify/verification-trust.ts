@@ -6,7 +6,7 @@
  *
  * Pure and filesystem-free so both the host routes and the browser bundle can share it.
  *
- * @module cabinet-core/verify/verification-trust
+ * @module src/core/verify/verification-trust
  */
 
 /** One number a delivery claims, as read from its own verification record. */
