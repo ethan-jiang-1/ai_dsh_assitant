@@ -87,7 +87,7 @@ intent: 服务 261210 双包接缝与定制显性化推敲卡的方向拍板；�
 
 ## 五、待拍板
 
-> **拍板结果（2026-12-10）**：维护者选定**方案乙**，原生条件项委托 Owner 裁决（settings volatile / team / workflow / Creator 不采纳，fs-observation / image-offload 延后）。实施收口卡见 [261210](../../issues/261210-package-seam-and-customization-surface.md)（待落地，含评审记录）。下文为拍板前候选记录。
+> **拍板结果（2026-12-10）**：维护者选定**方案乙**，原生条件项委托 Owner 裁决（settings volatile / team / workflow / Creator 不采纳，fs-observation / image-offload 延后）。实施收口卡见 [261210](../settled_issues/261210-package-seam-and-customization-surface.md)（待落地，含评审记录）。下文为拍板前候选记录。
 
 - **方向**：甲（零结构风险）/ 乙（合并，推荐）/ 丙（合并 + 镜像净化）/ 仅收研究结论暂不实施。
 - **条件项**：settings volatile 与零混淆 UX 取舍；team / workflow / Creator 路线级是否评估。

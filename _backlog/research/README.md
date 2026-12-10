@@ -77,7 +77,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [定制显性化与双包接缝](261210-customization-and-package-seam/README.md) | 双包是否过度设计、定制如何对 AI Agent 显性、原生能力如何利用 | [261210 收口卡](../issues/261210-package-seam-and-customization-surface.md) | [原生能力对照](261210-customization-and-package-seam/261210-dsh-native-capability-map.md) · [双包接缝审计](261210-customization-and-package-seam/261210-two-package-seam-audit.md) · [综合与方案](261210-customization-and-package-seam/261210-synthesis-and-options.md) · [显性化资产草稿](261210-customization-and-package-seam/261210-explicitness-assets-draft.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

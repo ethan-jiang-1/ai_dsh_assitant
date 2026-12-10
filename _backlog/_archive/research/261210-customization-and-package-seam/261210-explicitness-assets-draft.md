@@ -5,7 +5,7 @@ intent: 研究/推敲阶段只动 _backlog，活仓库改动留待实施期生�
 
 # 显性化资产待生产草稿（S2）
 
-> 状态：草稿，**未落地活仓库**。维护者指示研究阶段变动只住 `_backlog`，技能与规则6改动回头实施时再生产。本材料是 [收口卡](../../issues/261210-package-seam-and-customization-surface.md) S2 的生产规格。落地时按 [`writing-for-agents`](../../../.agents/skills/writing-for-agents/SKILL.md) 复核技能，按 docs 宪法复核规则6措辞。
+> 状态：草稿，**未落地活仓库**。维护者指示研究阶段变动只住 `_backlog`，技能与规则6改动回头实施时再生产。本材料是 [收口卡](../settled_issues/261210-package-seam-and-customization-surface.md) S2 的生产规格。落地时按 [`writing-for-agents`](../../../.agents/skills/writing-for-agents/SKILL.md) 复核技能，按 docs 宪法复核规则6措辞。
 
 ## 一、AGENTS.md 规则6 数据编辑豁免（待生产 diff）
 

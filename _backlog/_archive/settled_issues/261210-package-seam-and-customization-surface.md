@@ -5,7 +5,7 @@ opened: 2026-12-10
 
 # 收口：packages/ 单包合并 + 定制显性化补强（方案乙）
 
-> 立卡：2026-12-10 ｜ 状态：待落地 ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否 ｜ 审查：agent — 两轮评审（质量评审 + 维护者独立 Review Agent 批准生产），findings 全采纳修订，见 `## 评审记录`
+> 立卡：2026-12-10 ｜ 状态：已结 ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：是 ｜ 审查：agent — 两轮评审（质量评审 + 维护者独立 Review Agent 批准生产，findings 全采纳）+ S1–S4 全量地板与发包地板真跑绿；另留 [BUG-615](../../bugs/BUG-615-e2e-j9-citation-highlight-flake.md)（e2e J9 抖动，未在本卡修）
 
 **问题与期望结果：** 双包物理接缝是假想接缝（唯一运行时消费者），「极薄/千行级/不认识 DSH」叙述过时，代码导航重、声明面无机器可读 schema。期望：收敛为单包 + 目录接缝（保留真且深的 core 模块接口），定制面对 AI Coding Agent 显性、少触面、机器可读，且重构以金样零 diff 兜底回归。
 
@@ -52,8 +52,8 @@ opened: 2026-12-10
 | S0 | 环境就绪 + 基线绿（typecheck/build + 台阶5金样 + composition + release-smoke/built-esm 基线） | 已完成 | 625 测试/74 文件 + 17 门禁全绿（2026-12-10） |
 | S1 | 单包合并：**首步变体 spike**（Owner 倾向相对导入，见执行判断 H1/H1'）→ `cabinet-core`→`src/core/` + host/client 29 处导入改相对 + Gate 01 目录化（coreDir 与收集器表达式一并改）+ 新增 barrel 目录守卫（负例覆盖相对/别名子路径深插）+ 退役 Gate 12 空转条款/tsdown 内联/版本锁步/workspace 簿记（机械面约 30+ 文件） | 已完成 | 全量地板绿 + 金样逐字节零 diff + 23 负控仍红 + M2' 负例重新证义 + M1 基线纯前缀替换 + core typecheck 道存续 + release-smoke/built-esm 绿（见 `### S1 落地证据`） |
 | S2 | 显性化资产：① cabinet-customization 技能 + 规则6行为面豁免（S2a `8d9dbc2`）；② seat/pack/index JSON Schema + 同步契约测试 + $schema 剥离（S2b `d68ab81`） | 已完成 | test 632/75 绿、金样零 diff、17 门禁绿；schema-sync 6 测试；schema 进 files[] |
-| S3 | 文档现态化：architecture/packages README/AGENTS 单包叙述 + 修漂移（`packages/README.md:37` knowledge 行、`presets.md:30` rank 400→260）+ **core 源文件 `@module cabinet-core/*` JSDoc + host/client import 注释清扫（L3'，comment-only ~50+ 文件）** + 新 implemented note 取代 V2 双包 aspect + 互链 + Gate 16 挂链 | 待做 | verify Gate 13/16 + note 活拥有者入链 |
-| S4 | 全量收口：`pnpm check` + 发包地板（pack-parity/export-dist/dist-freshness/release-smoke/install-parity）+ 卡归档 | 待做 | 全绿真跑 |
+| S3 | 文档现态化：① S3a `b081f39` core @module 注释清扫（52 文件 60/60 对称）+ 漂移修正（`packages/README.md` knowledge 行、`presets.md` rank 400→260）+ host 注释；② S3b `1dc5403` 新 implemented note [单包目录接缝](../../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md) + V2 note 互链 + architecture §五 owner 入链 | 已完成 | 632/75 + 17 门禁绿；金样零 diff；Gate 13/16 绿 |
+| S4 | 全量收口：`pnpm check` + 发包地板（pack-parity/export-dist/dist-freshness/release-smoke/install-parity）+ `pnpm e2e` + 卡归档 | 已完成 | 见 `### S4 落地证据` |
 
 ### S1 落地证据（2026-12-10，结构-only · 金样零 diff）
 
@@ -71,6 +71,14 @@ opened: 2026-12-10
 - **退役包壳**：删 `packages/cabinet-core/{package.json,tsconfig.json,README.md}`；host devDeps 去 `cabinet-core:workspace:*`；`pnpm install` 重链（lockfile 移除 cabinet-core importer）；`vitest.config.ts` coverage include 重指 `src/core`。
 - **死路修法（无回退）**：未触发 `git reset --hard`。唯一中途红：Gate 13 把 docs 裸反引号 `tsconfig.core.json` 当仓根路径校验报红（该文件实在包内）→ 改全路径 `packages/dsh-smart-assistant/tsconfig.core.json` 修复，非死路。
 - **S3 留痕（本批不做）**：core 源文件 `@module cabinet-core/*` JSDoc + host/client import 注释清扫（comment-only ~50+）、新 implemented note 取代 V2 双包 aspect + 互链、architecture/packages README 单包叙述深化与 `presets.md` rank 漂移，仍归 S3。
+
+### S4 落地证据（2026-12-10）
+
+- `pnpm check` 全绿：typecheck（host/client + `tsconfig.core.json` 纯核独立程序 + tests/scripts）→ lint → dup 0 克隆 → test **632/75** → verify **17/17**。
+- 发包地板：`pnpm release-smoke` passed（50 文件 tarball、零幻影说明符、live web ACTIVE `/api/cabinet.state ok=true seats=4`）· `pack-parity` 53 文件一致 · `export-dist` 重生成 → `dist-freshness` ok · `install-parity` passed（tarball 单件点灯、不写 profile 用户层）。
+- 端到端：`pnpm e2e` **12/12 绿**（首跑 J9 抖动一次，复跑全绿；已按仓规立 [BUG-615](../../bugs/BUG-615-e2e-j9-citation-highlight-flake.md) 留痕，未在本卡修）。
+- 结构-only 证明：core 52 文件纯 `git mv`；`DSH_SNAPSHOT=replay` 金样（单轮 8 + 多轮 5）逐字节零 diff。
+- 锚点：S1 `d05e861` · S2a `8d9dbc2` · S2b `d68ab81`（+ 类型地板修复 `71338cc`）· S3a `b081f39` · S3b `1dc5403`。
 
 ## 仍未取
 
