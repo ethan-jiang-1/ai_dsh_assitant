@@ -15,8 +15,8 @@
     "noFallthroughCasesInSwitch": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "rootDir": "src",
+    "rootDir": "src/core",
     "types": ["node"]
   },
-  "include": ["src"]
+  "include": ["src/core"]
 }

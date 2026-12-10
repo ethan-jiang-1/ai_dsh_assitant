@@ -26,7 +26,7 @@ import {
   updateCommitmentsMarkdown,
   type MemoryProposalRecord,
   type SafeBoundaryFs,
-} from 'cabinet-core'
+} from '../../core/index.ts'
 import type { CabinetHostService } from '../service.ts'
 import {
   BRAIN_NON_MEMORY_MAX_BYTES,

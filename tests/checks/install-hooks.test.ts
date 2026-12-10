@@ -306,7 +306,7 @@ describe('pre-commit hook lifecycle, CLI & sandbox execution', () => {
     symlinkSync(join(REPO_ROOT, 'node_modules'), join(fakeRepo, 'node_modules'))
     symlinkSync(join(REPO_ROOT, '.oxlintrc.json'), join(fakeRepo, '.oxlintrc.json'))
     symlinkSync(join(REPO_ROOT, '.oxlintrc.staged.json'), join(fakeRepo, '.oxlintrc.staged.json'))
-    mkdirSync(join(fakeRepo, 'packages', 'cabinet-core', 'src'), { recursive: true })
+    mkdirSync(join(fakeRepo, 'packages', 'dsh-smart-assistant', 'src', 'core'), { recursive: true })
     writeFileSync(join(fakeRepo, 'README.md'), 'init\n')
     execFileSync('git', ['add', 'README.md'], { cwd: fakeRepo, stdio: 'pipe' })
     execFileSync('git', ['commit', '-m', 'init'], { cwd: fakeRepo, stdio: 'pipe' })
@@ -314,7 +314,7 @@ describe('pre-commit hook lifecycle, CLI & sandbox execution', () => {
     const { path: hookPath } = installPreCommitHook({ root: fakeRepo })
 
     // 1. Staged TS with fixable stylistic issues gets auto-fixed & re-staged
-    const targetRel = 'packages/cabinet-core/src/sample.ts'
+    const targetRel = 'packages/dsh-smart-assistant/src/core/sample.ts'
     const targetAbs = join(fakeRepo, targetRel)
     writeFileSync(targetAbs, 'export const greeting = "hello";\n')
     execFileSync('git', ['add', targetRel], { cwd: fakeRepo, stdio: 'pipe' })

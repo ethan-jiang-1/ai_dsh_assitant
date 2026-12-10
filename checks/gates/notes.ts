@@ -224,7 +224,7 @@ function offLimitLayer(filePath: string): string | undefined {
 export function noteBodyProblems(input: { notesRoot: string; repoRoot: string }): string[] {
   const { notesRoot, repoRoot } = input
   const errors: string[] = []
-  const packageRoots = ['dsh-smart-assistant', 'cabinet-core'].map(name => join(repoRoot, 'packages', name))
+  const packageRoots = ['dsh-smart-assistant'].map(name => join(repoRoot, 'packages', name))
   const resolves = (cited: string): boolean => [join(repoRoot, cited), ...packageRoots.map(root => join(root, cited))].some(existsSync)
 
   for (const note of walkLifecycle(notesRoot, 'implemented', [])) {

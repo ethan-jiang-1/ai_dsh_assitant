@@ -29,7 +29,7 @@ import {
   parseSkillFrontmatterMeta,
   resolveEffectiveCapabilities,
   type SeatSpec,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import { cabinetLogger, getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 

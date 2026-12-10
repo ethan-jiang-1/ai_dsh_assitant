@@ -48,7 +48,7 @@ import {
   type MemoryProposalOrigin,
   type MemoryProposalTarget,
   type SeatSpec,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import { appendQuarantineDrafts } from './host-fs-gateway.ts'
 import { cabinetLogger, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'

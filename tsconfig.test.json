@@ -10,8 +10,8 @@
     "jsx": "react-jsx",
     "rootDir": ".",
     "paths": {
-      "cabinet-core": ["./packages/cabinet-core/src/index.ts"],
-      "cabinet-core/types": ["./packages/cabinet-core/src/types.ts"],
+      "cabinet-core": ["./packages/dsh-smart-assistant/src/core/index.ts"],
+      "cabinet-core/types": ["./packages/dsh-smart-assistant/src/core/types.ts"],
       "@deepseek-ai/*": [
         "./packages/dsh-smart-assistant/node_modules/@deepseek-ai/*",
         "./node_modules/@deepseek-ai/*"
@@ -24,7 +24,7 @@
     }
   },
   "include": [
-    "packages/cabinet-core/src",
+    "packages/dsh-smart-assistant/src/core",
     "packages/dsh-smart-assistant/src",
     "tests"
   ]

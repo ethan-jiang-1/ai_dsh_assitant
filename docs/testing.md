@@ -9,7 +9,7 @@
 
 1. **DSH-First 测试底座律（绝不重复造轮子，也不装外部重型 Eval 包）**
    - 优先复用钉住的 `vendor/dsh/` 公开发布测试与观测原语（`@deepseek-ai/dsh-agent-loop-testkit`、`@deepseek-ai/dsh-llm-replay`、`@deepseek-ai/dsh-llm-mock-server`、`@deepseek-ai/dsh-session-snapshot`、`@deepseek-ai/dsh-session-log-export`、`@deepseek-ai/dsh-sdk-client`、`@deepseek-ai/dsh-host-webserver`、`@deepseek-ai/dsh-client-connection`、`@deepseek-ai/dsh-launch-environment`、`@deepseek-ai/dsh-client-test-runtime`、`@deepseek-ai/dsh-client-modules`、`@deepseek-ai/dsh-remote-mock`、`@deepseek-ai/dsh-repeat-tool-reminder`、`@deepseek-ai/dsh-session-checkpoint-policy`、`@deepseek-ai/dsh-tool-call-timeout-policy`、`@deepseek-ai/dsh-session-stats`、`@deepseek-ai/dsh-token-meter`、`@deepseek-ai/dsh-session-query`、`@deepseek-ai/dsh-session-telemetry`）；`@deepseek-ai/dsh-loader-smoke` 面向 example bin 子进程冒烟，本仓无 bin 故不接入（子进程面由 `release-smoke` 与 `cdp:journeys` 承担，见 §八）。
-   - **只 Mock 昂贵或非确定性边界（LLM、外网、时钟），其下游一律走真实实现**：真实 `AgentLoop`、真实 `ToolRuntime`、真实 `SessionStore`、真实 `WebServer` / `ClientConnection` / `ScheduleService`、真实 `SlotRegistry` 与真实构建产物 `lib/`；仅将测试专用 `@deepseek-ai/*` 包写入根 `devDependencies`，绝不污染 `packages/cabinet-core/` 或分发包 `dependencies`/`peerDependencies`，且绝不改动 `vendor/dsh/`（Gate 5）；`checks/test/preload.ts` 统一清理宿主机代理环境变量并阻断非 `live` 车道误触官方 `/models`，`checks/test/run.ts` 在 Vitest Worker 异常崩退时输出退出码与信号诊断。
+   - **只 Mock 昂贵或非确定性边界（LLM、外网、时钟），其下游一律走真实实现**：真实 `AgentLoop`、真实 `ToolRuntime`、真实 `SessionStore`、真实 `WebServer` / `ClientConnection` / `ScheduleService`、真实 `SlotRegistry` 与真实构建产物 `lib/`；仅将测试专用 `@deepseek-ai/*` 包写入根 `devDependencies`，绝不污染分发包（含纯核 `src/core`）的 `dependencies`/`peerDependencies`，且绝不改动 `vendor/dsh/`（Gate 5）；`checks/test/preload.ts` 统一清理宿主机代理环境变量并阻断非 `live` 车道误触官方 `/models`，`checks/test/run.ts` 在 Vitest Worker 异常崩退时输出退出码与信号诊断。
    - 严禁引入重型外部 Eval 框架（如 `promptfoo`、`deepeval`、`ragas`、`inspect_ai`）：一方面遵守硬规则 8，另一方面规避其默认缓存、静默自评、宿主机直跑与吞错重试陷阱。
     - **插件按五级台阶交付**（§五）：导出形态守卫 → 行为 spec → 注册生命周期（HMR-safety）→ REAL composition → 组装转录；hand-built `ctx.plugin()` 不算组装证据，function 插件入口禁 `export default`（门禁 2 硬守）。
 
@@ -62,7 +62,7 @@
 
 | 改动面 | 最小必跑命令 | 补充实证要求 |
 |---|---|---|
-| `packages/cabinet-core/**` | `pnpm typecheck && pnpm build && pnpm test:spec` | 补对应边界/互补反例单测 |
+| `packages/dsh-smart-assistant/src/core/**` | `pnpm typecheck && pnpm build && pnpm test:spec` | 补对应边界/互补反例单测 |
 | `packages/dsh-smart-assistant/src/host/**` | `pnpm typecheck && pnpm build && pnpm test && pnpm verify` | 触及 Prompt/工具/路由/IFC 时补真实 DSH 闭环回放或黄金快照 |
 | `packages/dsh-smart-assistant/src/client/**` | `pnpm check:ui`（含 `build` + `tests/client` + `verify:fast` + `cdp:journeys` + `walk:dirty`） | 同步过 `.agents/skills/client-ui-contribution/SKILL.md` 六刀 UI 收口检查清单 |
 | `cordis.patch.yml` / `presets/assistant/skills/**` / `packs/**` | `pnpm verify` + Prompt/Tool 快照 + `pnpm eval -- --mode replay --metamorphic` | 改模型可见行为契约且具备可用 Key 时，补跑 `pnpm eval -- --mode live` 多轮验证（无 Key 如实记 `BLOCKED`） |
@@ -101,7 +101,7 @@
 | `cabinet-roster`（`src/roster.ts`） | service（认证路由 / 根会话桥），用户可见 | 1 + 2 + 3 + 4 | 1：门禁 2；2：`cabinet-routes.spec` + `tests/host/cabinet-routes-real-http.spec.ts`（真 HTTP + RMW `409`）；3：`cabinet-host-hmr-safety.spec`（宿主机半边）+ `slot-runtime-integration`（客户端半边）；4：`cabinet-composition.spec` + `cdp:journeys`（含 `/dsh/` 反代） |
 | 客户端半边（`src/client/`） | client UI | 2 + 3 + 4（产物壳 + 浏览器面） | `cabinet-ui-slots` / `reader-and-markdown` / `ux-invariants-contracts`（happy-dom）；`slot-runtime-integration`（built `lib/client/index.js` + 真 `SlotTestRuntime` + `RemoteMock` + `en` 纯净度）；`assembled-web-boot`（产物态全客户端真壳组装 + 表面雷达 + 8 国语言 + `/dsh/` + `dispose()`）；浏览器面 `cdp:journeys`（J1–J12）+ `walk:dirty`（5 桌面/窄轨视口 + `390×844` 移动端 + 暗色英文 + 跨面板角标 + 拖拽遮挡 + 主动焦点环遍历）+ `probes/cdp/explore-kit.ts`（含 `withPageStyle` 负控）与 `pnpm dev:probe` 跨源对账 |
 | `cordis.patch.yml` 组合层 | bundle | 4 + 静态门 | 门禁 3 / 4 / 8；浏览器面 `cdp:journeys`；子进程产物面 `release-smoke` |
-| `packages/cabinet-core` | 零依赖纯核 | 2 | `tests/core/*.spec.ts` |
+| `packages/dsh-smart-assistant/src/core` | 零依赖纯核 | 2 | `tests/core/*.spec.ts` |
 
 ## 七、跳过、负控与世界验证语义
 
@@ -117,7 +117,7 @@
 
 | DSH 做法 | 本仓立场 | 理由 |
 |---|---|---|
-| per-file 100% 覆盖率门（死代码探测器） | 拒覆盖率 KPI；`pnpm test:coverage` 只出报告不设阈值 | 宪法第 2 条；`packages/cabinet-core/src` 纯核可单独评估 per-file 阈值（未拍板） |
+| per-file 100% 覆盖率门（死代码探测器） | 拒覆盖率 KPI；`pnpm test:coverage` 只出报告不设阈值 | 宪法第 2 条；`packages/dsh-smart-assistant/src/core` 纯核可单独评估 per-file 阈值（未拍板） |
 | e2e 层 `retry 2` | 全层禁 retry | 反假绿；抖动靠 `repeat >= 3` 并列报 `pass@k` / `pass^k`，不靠重试遮蔽 |
 | `describe.skipIf(!key)` 自跳保持 CI 绿 | 跑器对非 `live` 车道 `skipped > 0` 即 fail；with-key 冒烟归入单独 `live` 车道（默认随 `pnpm test` 运行，无 Key 时显式打印 `SKIP` 明细，不混进绿名单） | 跳过必须可见，不能混进绿名单 |
 | `dsh-loader-smoke` 子进程冒烟 | 不接入 | 面向 example bin；本仓无 bin，子进程面由 `release-smoke` / `cdp:journeys` 承担 |

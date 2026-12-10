@@ -39,7 +39,7 @@
 
 | 标签 | 指什么 | 正本 |
 |---|---|---|
-| **V2** | 当前发行纪元：双包物理分层（`cabinet-core` 纯核 + 极薄 DSH 包）与声明式席位 | [architecture.md](architecture.md) |
+| **V2** | 当前发行纪元：单包目录接缝（`src/core` 纯核 + 极薄 DSH 宿主壳）与声明式席位 | [architecture.md](architecture.md) |
 | **V3** | 动态 Lite-IFC、来源分轨活记忆与双防线硬拒（安全面） | [contracts/security.md](contracts/security.md) |
 | **V5** | 多事项隔离专事 + DSH 原生隔离子代理 + 桌面驾驶舱 UI | [architecture.md](architecture.md) |
 | **V5.5** | Zero-confusion UX：收起开发者/冲突原生面，保留原生 `ui-sidebar` | [contracts/product.md](contracts/product.md) |

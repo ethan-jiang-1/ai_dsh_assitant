@@ -25,7 +25,7 @@ import {
   loadConflicts,
   saveConflicts,
   saveMemoryProposals,
-} from '../../packages/cabinet-core/src/index.ts'
+} from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service.ts'

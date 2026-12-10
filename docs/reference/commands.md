@@ -5,12 +5,12 @@
 | `pnpm start` | 一键准备、构建自证、启动隔离 dev Web 并跑 preflight |
 | `pnpm dsh <args>` | 在隔离 `runtime/harness-home` 下运行钉住的 DSH CLI |
 | `pnpm gen-paths` | 从 `vendor/dsh` 重新生成运行期 `tsconfig.tsx.json` |
-| `pnpm typecheck` | 纯 `--noEmit` 类型检查（`cabinet-core` + `dsh-smart-assistant` + `tests` + `scripts`） |
+| `pnpm typecheck` | 纯 `--noEmit` 类型检查（纯核独立程序 `packages/dsh-smart-assistant/tsconfig.core.json` + `dsh-smart-assistant` + `tests` + `scripts`） |
 | `pnpm lint` | 全仓类型感知静态检查（`oxlint --type-aware --disable-nested-config .`，含 `sonarjs` 与 `@stylistic`） |
 | `pnpm lint:fix` | 自动修复全仓可修格式与静态规则问题（`oxlint --type-aware --disable-nested-config --fix .`） |
 | `pnpm lint:staged` | 对显式文件运行无类型推导极速 Lint（`oxlint --config .oxlintrc.staged.json --disable-nested-config`，供 `pre-commit` Hook 复用） |
 | `pnpm dup` | 检测 `packages` `checks` `tools` `probes` 的 TypeScript 精确克隆（`jscpd --config .jscpd.json packages checks tools probes`）；`tests/` 按 `.jscpd.json` 的 `ignore` 显式排除（夹具样板，实测纳入会产生 80 处克隆） |
-| `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 内联 `cabinet-core` + Browser CJS 模块工厂 `__ModuleLoader__.load`） |
+| `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 打包 `src/core` + Browser CJS 模块工厂 `__ModuleLoader__.load`） |
 | `pnpm clean` | 清除 `packages/dsh-smart-assistant/lib` |
 | `pnpm test` | `pnpm build` + Vitest 全量运行 |
 | `pnpm test:coverage` | `pnpm build` + Vitest 全量覆盖率报告 |

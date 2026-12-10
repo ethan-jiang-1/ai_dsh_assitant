@@ -1,9 +1,14 @@
 /**
  * Gate 12: Published package self-containment & bare-ESM export integrity (upgraded for V2):
- *   1. `src/`, `presets/`, and `cordis.patch.yml` never import outside `packageDir` or reference `vendor/`.
- *   2. Built `lib/` JS and `.d.ts` files contain ZERO leftover `cabinet-core` import/export/require specifiers.
- *   3. Every named `@deepseek-ai/*` import in built Node `lib/` JS files exists in that package's
+ *   1. `src/`, `presets/`, and `cordis.patch.yml` never import outside `packageDir` and never depend
+ *      on `vendor/` (prose mentions of `vendor/` in model-visible strings are not dependencies).
+ *   2. Every named `@deepseek-ai/*` import in built Node `lib/` JS files exists in that package's
  *      actual runtime ESM exports (catches erased TypeScript `const enum` imports like `FiberState`).
+ *
+ * Single-package merge: the old `lib/` zero-`cabinet-core`-specifier scan is retired — the merged
+ * bundle has no such specifier, so the clause was vacuous. Tarball self-containment stays guarded by
+ * `publishedClosureProblems` / `builtEsmExportProblems` below and the release-smoke / export-dist
+ * artifact scans.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -11,8 +16,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { guardDirectExecution, stripCodeComments, type SourceFileInput } from './shared.ts'
 
-const CORE_SPECIFIER = /(?:from\s+|import\s*\(|require\s*\(|import\s+)['"]cabinet-core(?:\/[^'"]*)?['"]/
 const RELATIVE_SPECIFIER = /(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)['"](\.[^'"]+)['"]/g
+const VENDOR_MENTION_RE = /\bvendor\//
 export const DSH_NAMED_IMPORT = /\b(?:import|export)\s+(?:[A-Za-z_$][\w$]*\s*,\s*)?\{([^}]+)\}\s+from\s+['"](@deepseek-ai\/[^'"]+)['"]/g
 
 export interface PackageManifestShape {
@@ -23,15 +28,72 @@ export interface PackageManifestShape {
 }
 
 /**
- * Verify sources stay inside `packageDir` and built `lib/` leaves zero `cabinet-core` specifiers.
+ * A `vendor/` mention is a real submodule dependency only in a dependency position: a module
+ * specifier (import / export-from / `import()` / `require()`) or a string literal consumed as a call
+ * argument (fs reads, path joins, spawn targets). Model-visible prose — e.g. the `snapshot.ts`
+ * boundary rule telling the model never to read `vendor/dsh` — lives in string literals outside those
+ * positions and is legitimate, not a dependency. This replaces the old blanket `\bvendor/` regex that
+ * false-positived on that prose (the prompt is golden-snapshot frozen and cannot be reworded).
+ */
+function vendorDependencyProblems(where: string, text: string): string[] {
+  const problems: string[] = []
+  const sf = ts.createSourceFile(where, text, ts.ScriptTarget.Latest, true, where.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  const flagged = new Set<ts.Node>()
+  const report = (node: ts.Node, fragment: string): void => {
+    if (flagged.has(node)) return
+    flagged.add(node)
+    const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+    problems.push(`${where}:${line} depends on vendor/ (${JSON.stringify(fragment)}) — the published package must not depend on the submodule`)
+  }
+  const literalFragments = (node: ts.Node): { node: ts.Node; text: string }[] => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [{ node, text: node.text }]
+    if (ts.isTemplateExpression(node)) {
+      return [
+        { node: node.head, text: node.head.text },
+        ...node.templateSpans.map(span => ({ node: span.literal, text: span.literal.text })),
+      ]
+    }
+    return []
+  }
+  const scanArgument = (node: ts.Node): void => {
+    for (const frag of literalFragments(node)) {
+      if (VENDOR_MENTION_RE.test(frag.text)) report(frag.node, frag.text)
+    }
+    ts.forEachChild(node, scanArgument)
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      const spec = node.moduleSpecifier
+      if (spec !== undefined && ts.isStringLiteral(spec) && VENDOR_MENTION_RE.test(spec.text)) report(spec, spec.text)
+    } else if (ts.isCallExpression(node)) {
+      const isModuleCall = node.expression.kind === ts.SyntaxKind.ImportKeyword
+        || (ts.isIdentifier(node.expression) && node.expression.text === 'require')
+      if (isModuleCall) {
+        const arg = node.arguments[0]
+        if (arg !== undefined) scanArgument(arg)
+      } else {
+        for (const arg of node.arguments) scanArgument(arg)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return problems
+}
+
+/**
+ * Verify sources stay inside `packageDir` and never depend on `vendor/dsh`.
+ *
+ * Single-package merge: `src/core/` now lives inside `packageDir`, so a host/client relative import
+ * such as `../core/index.ts` resolves inside the package and is legal (the old package seam forbade
+ * it). The escape clause below still catches any relative import that leaves the package root.
  */
 export function selfContainmentProblems(inputs: {
   repoRoot: string
   packageDir: string
   files: readonly SourceFileInput[]
-  libFiles?: readonly SourceFileInput[]
 }): string[] {
-  const { repoRoot, packageDir, files, libFiles = [] } = inputs
+  const { repoRoot, packageDir, files } = inputs
   const problems: string[] = []
   for (const file of files) {
     const where = relative(repoRoot, file.path)
@@ -43,15 +105,7 @@ export function selfContainmentProblems(inputs: {
         problems.push(`${where} imports ${spec}, which escapes the package`)
       }
     }
-    if (/\bvendor\//.test(code)) {
-      problems.push(`${where} mentions vendor/ — the published package must not depend on the submodule`)
-    }
-  }
-  for (const file of libFiles) {
-    const where = relative(repoRoot, file.path)
-    if (CORE_SPECIFIER.test(file.text)) {
-      problems.push(`${where} still contains a leftover \`cabinet-core\` specifier — tsdown must inline cabinet-core completely`)
-    }
+    problems.push(...vendorDependencyProblems(where, file.text))
   }
   return problems
 }

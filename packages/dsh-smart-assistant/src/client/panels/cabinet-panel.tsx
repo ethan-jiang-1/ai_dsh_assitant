@@ -3,7 +3,7 @@
  * DSH 960px page, native Menu, StateDot/TextShimmer, Modal confirm).
  */
 import { seatInk } from '../contract/cards'
-import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, KnowledgeClassification, SeatReasoningEffort, SeatSpec } from 'cabinet-core/types'
+import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, KnowledgeClassification, SeatReasoningEffort, SeatSpec } from '../../core/types.ts'
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { CabinetApiError, findPrimarySeat, isSeatRunning, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { autoSlug, clearanceLabel, openUntrustedConflict, registerNavPanel, renderConflictDiffCard, seatBadge, tierLabel } from '../contract/cards'

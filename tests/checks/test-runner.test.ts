@@ -234,7 +234,7 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
   it('rejects missing or stale lib/client/index.js & lib/roster.js when running built-dependent suites', () => {
     const ws = makeWorkspace()
     const pkgDir = join(ws, 'packages', 'dsh-smart-assistant')
-    const coreSrc = join(ws, 'packages', 'cabinet-core', 'src')
+    const coreSrc = join(pkgDir, 'src', 'core')
     const clientSrc = join(pkgDir, 'src', 'client')
     const libDir = join(pkgDir, 'lib')
     mkdirSync(join(libDir, 'client'), { recursive: true })

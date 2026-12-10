@@ -17,23 +17,23 @@ Status: implemented
 围绕「极薄本仓领域纯核 + DSH 原生作用域机制承重」，确立四轴显性定制架构与对应耐久验证资产（与 [V2 纪元切代与双包分层](2026-11-28-v2-cabinet-epoch-cutover.md)、[薄宿主单责协调与真接缝验证](2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) 及 [四平面 DSH-First 测试工程](../testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) 协同生效）：
 
 1. **随包自闭显性蓝图包与 `.pack-lock.json` 溯源**：
-   - 默认高管编队统一收口为随包自闭目录 `packages/dsh-smart-assistant/packs/executive-cabinet/`，包含组织蓝图 `pack.yaml`、共享知识与模板 `shared/`、以及自包含席位目录 `advisors/<id>/{seat.yaml,SOUL.md,MEMORY.md,knowledge/}`；`packages/cabinet-core/src/roster/pack.ts` 负责蓝图加载、向下兼容无 `seat.yaml` 的旧版 `cabinet.yaml`、以及 `<cabinetHome>/.pack-lock.json`（记录文件 SHA-256 与用户已删除席位，阻断包升级覆写与已删席位复生）。
-   - `packages/cabinet-core/src/brain/snapshot.ts` 向可委派席位冻结头注入紧凑结构化 `Delegatable Peer Roster`（涵盖角色、预设、密级、`whenToConsult` 与知识集合摘要），新建席位无需改代码即自动接入主理人拓扑。
+   - 默认高管编队统一收口为随包自闭目录 `packages/dsh-smart-assistant/packs/executive-cabinet/`，包含组织蓝图 `pack.yaml`、共享知识与模板 `shared/`、以及自包含席位目录 `advisors/<id>/{seat.yaml,SOUL.md,MEMORY.md,knowledge/}`；`packages/dsh-smart-assistant/src/core/roster/pack.ts` 负责蓝图加载、向下兼容无 `seat.yaml` 的旧版 `cabinet.yaml`、以及 `<cabinetHome>/.pack-lock.json`（记录文件 SHA-256 与用户已删除席位，阻断包升级覆写与已删席位复生）。
+   - `packages/dsh-smart-assistant/src/core/brain/snapshot.ts` 向可委派席位冻结头注入紧凑结构化 `Delegatable Peer Roster`（涵盖角色、预设、密级、`whenToConsult` 与知识集合摘要），新建席位无需改代码即自动接入主理人拓扑。
    - 全局蓝图选择通过 `cabinet-host` 的 Cordis `Config` Schema（`activePack`）声明；日常校验、透视、导包与 3-way 升级预览由 `tools/maintenance/cabinet-cli.ts` 提供确定性 CLI。
 
 2. **两层能力模型（三档物理天花板 + DSH 原生单席向下裁剪）**：
-   - 三档静态 Preset（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）继续作为不可突破的物理能力天花板（Gate 4 机械守卫）；`packages/cabinet-core/src/roster/capabilities.ts` 定义单席 `capabilities`（`tools`、`skills`、`modelProfile`）及其严格天花板校验与切档自动收窄（`clampCapabilitiesForPreset`）。
+   - 三档静态 Preset（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）继续作为不可突破的物理能力天花板（Gate 4 机械守卫）；`packages/dsh-smart-assistant/src/core/roster/capabilities.ts` 定义单席 `capabilities`（`tools`、`skills`、`modelProfile`）及其严格天花板校验与切档自动收窄（`clampCapabilitiesForPreset`）。
    - 向下工具裁剪采用三层协同：随着 [DSH 0.2.2 迁移与架构边界](2026-12-06-dsh-022-migration-and-boundaries.md) 将 `tool-fs`（`applyPatch: false`）上移全局平面，在 `agent/created` 经原生 `agent.ctx.tools.restrict({ deny })` 与全局工具集求交直接在线协议层隐藏只读席位写工具，经 `agent.ctx.on('system-prompt/assemble', ...)` 同步摘除对应 `tool:<name>` 提示段，并由 `checkHardGuardSync` 在运行期强制拒执行（fiber 卸载自动撤销）。
    - 技能真隔离由 `packages/dsh-smart-assistant/src/host/skill-provider.ts` 在 `agent/created` 通过原生 `agent.ctx.skills.registerProvider(...)` 按席注册过滤后的共享策展技能（核对 `SKILL.md` `metadata.tiers` 与 `metadata.requires-tools`）及席位私有 `advisors/<id>/skills/`；Preset 级 `skill-filesystem` 仅扫描用户扩展目录，避开 `ScopedLayers` 无法向下删技能的限制，并同步驱动模型 `<available_skills>` 与 Web `/skill`。
    - `capabilities.modelProfile`（`reasoningEffort` / `maxTokens`）在 DSH 0.2.2+ 中分别通过 `agent.model.select()`（推理档位）与宿主 `agent/request`（`maxTokens`）及子代理 `agentOptions` 泛化生效（见 [DSH 0.2.2 迁移与架构边界](2026-12-06-dsh-022-migration-and-boundaries.md)），去除对特定示范席位 ID 的硬编码。
 
 3. **一等知识集合、精细 Lite-IFC 与惰性 `kb_search`**：
-   - `packages/cabinet-core/src/knowledge/catalog.ts` 显式区分动态记忆（`MEMORY.md`）与客观只读知识集合（`shared/knowledge/`、`advisors/<id>/knowledge/` 及声明式 `knowledge:` 挂载），每个集合携带 `classification`（`public | internal | confidential`）与 `trust`（`curated | external-untrusted`），并向冻结头输出紧凑 L0 目录索引。
-   - `packages/cabinet-core/src/knowledge/index-engine.ts` 提供 `CabinetKnowledgeIndex`：复用 `document-reader.ts` 办公文档提取与 `tokenizeLexical` 中文 2-gram 分词，参照 DSH `session-query-sqlite` 的 `openAt: first-search` 模式惰性 `await import('node:sqlite')` 建 FTS5 派生缓存于 `dshCachePath({ dshHome }, 'cabinet', 'kb-index.db')`（含损坏删库自愈与纯 JS 词法等价回落，零第三方包）。宿主在全三档注册 `kb_search` 工具并收编席位 `topics/` 目录。
+   - `packages/dsh-smart-assistant/src/core/knowledge/catalog.ts` 显式区分动态记忆（`MEMORY.md`）与客观只读知识集合（`shared/knowledge/`、`advisors/<id>/knowledge/` 及声明式 `knowledge:` 挂载），每个集合携带 `classification`（`public | internal | confidential`）与 `trust`（`curated | external-untrusted`），并向冻结头输出紧凑 L0 目录索引。
+   - `packages/dsh-smart-assistant/src/core/knowledge/index-engine.ts` 提供 `CabinetKnowledgeIndex`：复用 `document-reader.ts` 办公文档提取与 `tokenizeLexical` 中文 2-gram 分词，参照 DSH `session-query-sqlite` 的 `openAt: first-search` 模式惰性 `await import('node:sqlite')` 建 FTS5 派生缓存于 `dshCachePath({ dshHome }, 'cabinet', 'kb-index.db')`（含损坏删库自愈与纯 JS 词法等价回落，零第三方包）。宿主在全三档注册 `kb_search` 工具并收编席位 `topics/` 目录。
    - Lite-IFC（`service.ts`、`ifc-hooks.ts`、`guard.ts`）按集合与授权目录声明的 `classification` / `trust` 精准染色：`public` / `internal` 读与检索不触发 `confidentialRead`；`confidential` 读与检索立即置位 `confidentialRead` 且在 `cabinet-external` / `internal` 席位双层硬拒；`external-untrusted` 立即置位 `untrustedInput` 并包裹 `<untrusted_external_data>`；只读知识目录全域禁写。
 
 4. **安全移植、薄 UI 增量与四类耐久验证资产**：
-   - `packages/cabinet-core/src/roster/portability.ts` 实现席位导出/导入与 6 态 3-way 蓝图升级规划：导出强制复用 `cloneSeatSafe` 剥离 `MEMORY.md`、`topics/`、`currentSessionId`、`authorizedDirs`、`mount` 与 `confidential` 知识；导入拒绝软链、路径穿越、私密泄漏与跨档越权。
+   - `packages/dsh-smart-assistant/src/core/roster/portability.ts` 实现席位导出/导入与 6 态 3-way 蓝图升级规划：导出强制复用 `cloneSeatSafe` 剥离 `MEMORY.md`、`topics/`、`currentSessionId`、`authorizedDirs`、`mount` 与 `confidential` 知识；导入拒绝软链、路径穿越、私密泄漏与跨档越权。
    - `packages/dsh-smart-assistant/src/client/panels/cabinet-panel.tsx` 与 `packages/dsh-smart-assistant/src/client/panels/routines-panel.tsx` 仅做薄表单与抽屉增量（支持编辑 `whenToConsult`、技能模式、只读模式、推理档、授权目录密级与例程增删），并通过 Gate 2 域分层依赖与 Gate 7b 结构纯净度校验。
    - 配套沉淀四类耐久测试与门禁资产：纯核不变量与差分测试 `tests/core/customization-invariants.spec.ts`（覆盖天花板全矩阵、导入零泄漏、3-way 合并真值表与 SQLite/纯 JS 检索等价）、Gate 8 蓝图包单源契约门禁（`checks/gates/composition.ts` 直接复用 `cabinet-cli.ts validate --json`，配 `tools/maintenance/probe-gates.ts` 负控探针）、客户端 DOM + API 双 Oracle 断言（`tests/client/cabinet-ui-slots.spec.ts`）以及第 7 簇行为评测 `checks/eval/cases/cluster_cabinet_customization.yaml`。
 

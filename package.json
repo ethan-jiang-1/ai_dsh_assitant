@@ -13,7 +13,7 @@
     "start": "bash tools/dev/start.sh",
     "dsh": "node tools/dev/dsh.ts",
     "gen-paths": "node tools/build/gen-paths.ts",
-    "typecheck": "node tools/dev/check-vendor-ready.ts && pnpm --filter cabinet-core run typecheck && pnpm --filter dsh-smart-assistant run typecheck && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
+    "typecheck": "node tools/dev/check-vendor-ready.ts && tsc -p packages/dsh-smart-assistant/tsconfig.core.json && pnpm --filter dsh-smart-assistant run typecheck && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
     "lint": "oxlint --type-aware --disable-nested-config --deny-warnings .",
     "lint:fix": "oxlint --type-aware --disable-nested-config --deny-warnings --fix .",
     "lint:staged": "oxlint --config .oxlintrc.staged.json --disable-nested-config --deny-warnings --no-error-on-unmatched-pattern",

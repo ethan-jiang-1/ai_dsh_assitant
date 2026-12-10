@@ -110,15 +110,18 @@ export function tagVersionProblems(inputs: { tags: readonly { name: string; vers
 }
 
 /**
- * Gate 6a: Harness packages stay in `peerDependencies`, `cabinet-core` is never a runtime dependency,
- * `typecheck` uses `--noEmit`, root `typecheck` includes `cabinet-core`, and `engines` + pin ledger agree
- * with `vendor/dsh` compatibility rules (`plugin-engines-dsh` + Node 24 floor + cross-package version parity).
+ * Gate 6a: Harness packages stay in `peerDependencies`, `typecheck` uses `--noEmit`, root `typecheck`
+ * runs the core standalone program (`tsconfig.core.json`), and `engines` + pin ledger agree with
+ * `vendor/dsh` compatibility rules (`plugin-engines-dsh` + Node 24 floor + root/package version parity).
+ *
+ * Single-package merge: the `cabinet-core` dependency ban and dual-package version-lockstep clauses are
+ * retired — core has no separate manifest, and the merged manifest legitimately carries `@deepseek-ai/*`
+ * peer deps for the host. Core purity is guarded by Gate 1's import scan instead.
  */
 export function dependencyPoseProblems(input: {
   packageJsonPath: string
   upstreamPath: string
   rootPackageJsonPath?: string
-  corePackageJsonPath?: string
   vendorPackageJsonPath?: string
   verificationPath?: string
 }): string[] {
@@ -126,7 +129,6 @@ export function dependencyPoseProblems(input: {
     packageJsonPath,
     upstreamPath,
     rootPackageJsonPath,
-    corePackageJsonPath,
     vendorPackageJsonPath,
     verificationPath = join(dirname(packageJsonPath), 'release-verification.json'),
   } = input
@@ -136,9 +138,6 @@ export function dependencyPoseProblems(input: {
     for (const name of Object.keys(pkg[field] ?? {})) {
       if (name.startsWith('@deepseek-ai/')) {
         problems.push(`${field}.${name} — harness packages stay in peerDependencies`)
-      }
-      if (name === 'cabinet-core') {
-        problems.push(`${field}.cabinet-core — private cabinet-core must be inlined via tsdown, never in ${field}`)
       }
     }
   }
@@ -160,18 +159,11 @@ export function dependencyPoseProblems(input: {
   let rootPkg: PackageJsonShape | undefined
   if (rootPackageJsonPath !== undefined && existsSync(rootPackageJsonPath)) {
     rootPkg = JSON.parse(read(rootPackageJsonPath)) as PackageJsonShape
-    if (typeof rootPkg.scripts?.typecheck !== 'string' || !rootPkg.scripts.typecheck.includes('cabinet-core')) {
-      problems.push('root package.json typecheck script must include `cabinet-core`')
+    if (typeof rootPkg.scripts?.typecheck !== 'string' || !rootPkg.scripts.typecheck.includes('tsconfig.core.json')) {
+      problems.push('root package.json typecheck script must run the core standalone program (tsconfig.core.json)')
     }
     if (typeof pkg.version === 'string' && typeof rootPkg.version === 'string' && rootPkg.version !== pkg.version) {
       problems.push(`root package.json version (${rootPkg.version}) does not match packages/dsh-smart-assistant (${pkg.version})`)
-    }
-  }
-  let corePkg: PackageJsonShape | undefined
-  if (corePackageJsonPath !== undefined && existsSync(corePackageJsonPath)) {
-    corePkg = JSON.parse(read(corePackageJsonPath)) as PackageJsonShape
-    if (typeof pkg.version === 'string' && typeof corePkg.version === 'string' && corePkg.version !== pkg.version) {
-      problems.push(`packages/cabinet-core version (${corePkg.version}) does not match packages/dsh-smart-assistant (${pkg.version})`)
     }
   }
   for (const engine of ['dsh', 'node', 'pnpm'] as const) {
@@ -211,7 +203,6 @@ export function dependencyPoseProblems(input: {
       }
       checkNodeFloor('packages/dsh-smart-assistant', pkg.engines?.node)
       if (rootPkg !== undefined) checkNodeFloor('root package.json', rootPkg.engines?.node)
-      if (corePkg !== undefined) checkNodeFloor('packages/cabinet-core', corePkg.engines?.node)
     }
   }
   const parsedVerification = existsSync(verificationPath)

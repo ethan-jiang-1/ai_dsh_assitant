@@ -51,7 +51,7 @@ import {
   type PackOrganizationSpec,
   type ResolvedKnowledgeCollection,
   type SeatSpec,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import { getOptionalCtxService, installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
 
 declare module '@deepseek-ai/cordis' {

@@ -11,7 +11,7 @@ import {
   describeFailure,
   loadMemoryProposals,
   type MemoryProposalRecord,
-} from 'cabinet-core'
+} from '../../core/index.ts'
 import { CabinetDomainError } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 

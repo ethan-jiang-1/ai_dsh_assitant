@@ -19,7 +19,7 @@ import {
   validateDeskDir,
   type SeatRotationOutcome,
   type SeatSpec,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import { RELOCATE_CONSOLIDATE_TIMEOUT_MS } from './roster-shared.ts'

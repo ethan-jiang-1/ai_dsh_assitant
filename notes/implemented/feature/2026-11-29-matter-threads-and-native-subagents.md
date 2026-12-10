@@ -13,7 +13,7 @@ V4 实机试用中，用户在主理人对话里一次连续嘱咐 3 件完全�
 
 ## Decision
 
-**事项域模型与预绑定子代理席位解析。** `cabinet-core/src/roster/matters.ts` 定义 `MatterRecord`、`specialistChildren` 与 `<cabinetHome>/shared/matters.json` 的原子存取（零 DSH 依赖、零示范席位硬编码），`dispatches.ts` 扩展 `matterId` / `executionMode` / `childSessionId`。`CabinetHostService` 提供 `bindSubagentSeat(childId, seatId, matterId)`、`commitMatter` 与冷重启恢复；`classifySessionRole` 与 `resolveEffectiveSeat` 优先识别预绑定专席子代理与 `matter` 专事根会话。`brain-hooks.ts` 保留「通用模型自派生子代理跳过顾问人格与长期记忆」，同时允许宿主受控预绑定专席子代理完整注入对应席位的 `SOUL.md` / `MEMORY.md` / `USER.md`，并经 `verify-tool.ts` 与 `ifc-hooks.ts` 继承 `cabinet_calc`（断网档）与同步路径读围栏。
+**事项域模型与预绑定子代理席位解析。** `packages/dsh-smart-assistant/src/core/roster/matters.ts` 定义 `MatterRecord`、`specialistChildren` 与 `<cabinetHome>/shared/matters.json` 的原子存取（零 DSH 依赖、零示范席位硬编码），`dispatches.ts` 扩展 `matterId` / `executionMode` / `childSessionId`。`CabinetHostService` 提供 `bindSubagentSeat(childId, seatId, matterId)`、`commitMatter` 与冷重启恢复；`classifySessionRole` 与 `resolveEffectiveSeat` 优先识别预绑定专席子代理与 `matter` 专事根会话。`brain-hooks.ts` 保留「通用模型自派生子代理跳过顾问人格与长期记忆」，同时允许宿主受控预绑定专席子代理完整注入对应席位的 `SOUL.md` / `MEMORY.md` / `USER.md`，并经 `verify-tool.ts` 与 `ifc-hooks.ts` 继承 `cabinet_calc`（断网档）与同步路径读围栏。
 
 **客厅分诊、Clean Handoff 与静音回流。** `roster-bridge.ts` 提供 `openMatter` / `closeAndArchiveMatter`，并在主理人与分话题（严禁挂在 `matter` 会话内，防无限套娃）注册 `cabinet_open_matter`：为每件独立事务新建 `cabinet-general` 原生根会话（不置顶，客厅保持唯一置顶），只发送该事项提炼后的干净简报，绝不 `fork` 客厅历史。专事内的委派结果与 `present` 只回流对应专事，客厅不倒灌长文，仅同步 `matters.json` 状态与 1 行结论。`GET /api/cabinet.state` 暴露 `matters[]`，`POST /api/cabinet.matter` 提供 `create` / `close-and-archive` / `reopen` / `answer-pending` / `seen`。
 

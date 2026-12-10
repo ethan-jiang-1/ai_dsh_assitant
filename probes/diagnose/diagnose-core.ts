@@ -201,9 +201,9 @@ const DELIVERABLES_PATH_RE = /(?:^|[/\\])deliverables[/\\]/i
 
 /**
  * Durable dispatch-result `source.kind` values. The live value mirrors
- * `DISPATCH_RESULT_SOURCE_KIND` in `packages/cabinet-core/src/roster/sources.ts` (`'派单回传'`);
+ * `DISPATCH_RESULT_SOURCE_KIND` in `packages/dsh-smart-assistant/src/core/roster/sources.ts` (`'派单回传'`);
  * this probe stays a standalone Node script, so the literal is mirrored here instead of
- * imported from cabinet-core, and `tests/host/session-diagnose.spec.ts` pins it against the real
+ * imported from src/core, and `tests/host/session-diagnose.spec.ts` pins it against the real
  * constant so the two can never drift again (BUG-162). `'cabinet-dispatch-result'` is the
  * pre-BUG-105 value still present in archived session logs.
  */

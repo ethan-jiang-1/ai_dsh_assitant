@@ -1,6 +1,7 @@
 /**
  * V2 Group A — Architecture Boundary Gates (Gates 1–4):
- *   1. `cabinet-core` zero `@deepseek-ai/*` dependency + zero hardcoded showcase seat IDs in runtime code.
+ *   1. `src/core` zero `@deepseek-ai/*` imports + zero hardcoded showcase seat IDs in runtime code
+ *      + host/client reach core only through its `index.ts` / `types.ts` barrels.
  *   2. 4 DSH cross-version guardrails + anti-session-corruption + v4 `MessageSourceMap & ContextFormed`
  *      + 5th guardrail: function plugin entries named-export `name`/`inject`/`apply` and never `export default`.
  *   3. Native `ui-sidebar` preservation (never `disabled: true`).
@@ -8,7 +9,7 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { posix, resolve } from 'node:path'
+import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { guardDirectExecution, parseCordisYaml, stripCodeComments, type SourceFileInput } from './shared.ts'
 
@@ -17,34 +18,23 @@ const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typ
 const SHOWCASE_SEAT_LITERAL = /['"](?:chief|secretary|research|finance)['"]/g
 
 /**
- * Gate 1: `cabinet-core` has zero `@deepseek-ai/*` deps/imports, and runtime core code has zero
- * hardcoded showcase seat IDs (`chief`/`secretary`/`research`/`finance` belong only in `packs/executive-cabinet/`).
+ * Gate 1: `src/core` has zero `@deepseek-ai/*` imports, and runtime code has zero hardcoded
+ * showcase seat IDs (`chief`/`secretary`/`research`/`finance` belong only in `packs/executive-cabinet/`).
+ *
+ * Single-package merge: core no longer has its own `package.json`, so the old four-dependency-section
+ * declaration scan is retired (the merged manifest legitimately carries `@deepseek-ai/*` peer deps for
+ * the host). The import scan below is the load-bearing purity guard — core must stay 100% DSH-independent.
  */
 export function corePurityAndSeatHardcodingProblems(input: {
-  corePkgText: string
   coreSources: readonly SourceFileInput[]
   runtimeSources: readonly SourceFileInput[]
 }): string[] {
-  const { corePkgText, coreSources, runtimeSources } = input
+  const { coreSources, runtimeSources } = input
   const problems: string[] = []
-  try {
-    const pkg = JSON.parse(corePkgText) as Record<string, unknown>
-    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies', 'devDependencies'] as const) {
-      const section = pkg[field]
-      if (!isRecord(section)) continue
-      for (const name of Object.keys(section)) {
-        if (name.startsWith('@deepseek-ai/')) {
-          problems.push(`packages/cabinet-core/package.json: forbidden ${field}.${name} (cabinet-core must have zero @deepseek-ai/* dependencies)`)
-        }
-      }
-    }
-  } catch (error) {
-    problems.push(`packages/cabinet-core/package.json: invalid JSON (${String(error)})`)
-  }
   for (const file of coreSources) {
     const code = stripCodeComments(file.text)
     if (/['"]@deepseek-ai\/[^'"]+['"]/.test(code)) {
-      problems.push(`${file.path}: imports @deepseek-ai/* — cabinet-core must remain 100% DSH-independent`)
+      problems.push(`${file.path}: imports @deepseek-ai/* — src/core must remain 100% DSH-independent`)
     }
   }
   for (const file of runtimeSources) {
@@ -52,6 +42,49 @@ export function corePurityAndSeatHardcodingProblems(input: {
     const hits = [...new Set([...code.matchAll(SHOWCASE_SEAT_LITERAL)].map(m => m[0]))]
     if (hits.length > 0) {
       problems.push(`${file.path}: hardcodes showcase seat ID(s) ${hits.join(', ')} — showcase names belong only in packs/executive-cabinet/`)
+    }
+  }
+  return problems
+}
+
+const CORE_BARREL_ALIASES = new Set(['cabinet-core', 'cabinet-core/types'])
+const CORE_TS_EXTENSION_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
+
+/**
+ * Gate 1 (barrel discipline, single-package merge): host/client may reach `src/core` only through its
+ * two barrels (`index.ts` / `types.ts`). Deep relative imports (`../core/roster/store.ts`) and alias
+ * subpath imports (`cabinet-core/roster/store`) bypass the deep-module interface the directory seam
+ * preserves. The retired package `exports` map used to enforce this mechanically at the resolution
+ * layer; this directory-level guard replaces it (lint-only — see the S1 note for the residual window).
+ */
+export function coreBarrelAccessProblems(input: {
+  repoRoot: string
+  coreDir: string
+  sources: readonly SourceFileInput[]
+}): string[] {
+  const { repoRoot, coreDir, sources } = input
+  const problems: string[] = []
+  const coreRel = relative(repoRoot, coreDir).split(sep).join('/')
+  const barrelIndex = `${coreRel}/index`
+  const barrelTypes = `${coreRel}/types`
+  for (const file of sources) {
+    const fileRel = (isAbsolute(file.path) ? relative(repoRoot, file.path) : file.path).split(sep).join('/')
+    const pre = ts.preProcessFile(file.text, true, true)
+    for (const imp of pre.importedFiles) {
+      const spec = imp.fileName
+      if (CORE_BARREL_ALIASES.has(spec)) continue
+      if (spec.startsWith('cabinet-core/')) {
+        problems.push(`${file.path} -> ${spec}: alias subpath deep-import into src/core — reach core only via the index.ts/types.ts barrels (or the cabinet-core / cabinet-core/types aliases)`)
+        continue
+      }
+      if (!spec.startsWith('.')) continue
+      const target = posix.normalize(posix.join(posix.dirname(fileRel), spec))
+      if (target !== coreRel && !target.startsWith(`${coreRel}/`)) continue
+      const stripped = target.replace(CORE_TS_EXTENSION_RE, '')
+      const normalized = stripped === coreRel ? barrelIndex : stripped
+      if (normalized !== barrelIndex && normalized !== barrelTypes) {
+        problems.push(`${file.path} -> ${spec}: deep import into src/core — host/client must reach core only through the index.ts/types.ts barrels`)
+      }
     }
   }
   return problems
@@ -242,7 +275,7 @@ export function presetIsolationProblems(input: { patchText: string }): string[] 
 /**
  * Gate 2 (protocol single-source guard, BUG-162): standalone probes that mirror durable
  * `MessageSourceMap` kind literals (such as `probes/diagnose/diagnose-core`) must include the
- * live `DISPATCH_RESULT_SOURCE_KIND` value declared in `packages/cabinet-core/src/roster/sources.ts`.
+ * live `DISPATCH_RESULT_SOURCE_KIND` value declared in `packages/dsh-smart-assistant/src/core/roster/sources.ts`.
  */
 export function protocolConstantSyncProblems(input: {
   sourcesTsText: string
@@ -252,14 +285,14 @@ export function protocolConstantSyncProblems(input: {
   const problems: string[] = []
   const match = /export\s+const\s+DISPATCH_RESULT_SOURCE_KIND\s*=\s*['"]([^'"]+)['"]/.exec(stripCodeComments(sourcesTsText))
   if (match === null) {
-    return ['packages/cabinet-core/src/roster/sources.ts: missing exported string literal DISPATCH_RESULT_SOURCE_KIND']
+    return ['packages/dsh-smart-assistant/src/core/roster/sources.ts: missing exported string literal DISPATCH_RESULT_SOURCE_KIND']
   }
   const canonicalKind = match[1] ?? ''
   for (const file of probeFiles) {
     const code = stripCodeComments(file.text)
     if (!/DISPATCH_RESULT_SOURCE_KINDS?|cabinet-dispatch-result/.test(code)) continue
     if (!code.includes(`'${canonicalKind}'`) && !code.includes(`"${canonicalKind}"`)) {
-      problems.push(`${file.path}: mirrors dispatch-result source.kind without live canonical '${canonicalKind}' from packages/cabinet-core/src/roster/sources.ts (BUG-162)`)
+      problems.push(`${file.path}: mirrors dispatch-result source.kind without live canonical '${canonicalKind}' from packages/dsh-smart-assistant/src/core/roster/sources.ts (BUG-162)`)
     }
   }
   return problems
@@ -519,7 +552,7 @@ export function hostFsGatewayProblems(input: { hostSources: readonly SourceFileI
     }
     const allowedRawWriters = norm.endsWith('/host/host-fs-gateway.ts') || norm.endsWith('/host/observability.ts')
     if (!allowedRawWriters && /\b(?:writeFileSync|appendFileSync)\b/.test(code)) {
-      problems.push(`${file.path}: forbids raw writeFileSync/appendFileSync outside host-fs-gateway.ts / observability.ts — route durable writes through cabinet-core or host-fs-gateway.ts`)
+      problems.push(`${file.path}: forbids raw writeFileSync/appendFileSync outside host-fs-gateway.ts / observability.ts — route durable writes through src/core or host-fs-gateway.ts`)
     }
   }
   return problems

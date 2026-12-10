@@ -25,7 +25,7 @@ import {
   type GrowthTelemetryStore,
   type MemoryProposalRecord,
   type SleepExistingSkill,
-} from '../../packages/cabinet-core/src/index.ts'
+} from '../../packages/dsh-smart-assistant/src/core/index.ts'
 
 const temps: string[] = []
 afterEach(() => {

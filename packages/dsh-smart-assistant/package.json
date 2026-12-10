@@ -94,7 +94,6 @@
     "yaml": "^2.8.1"
   },
   "devDependencies": {
-    "cabinet-core": "workspace:*",
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/dsh-agent": "workspace:^",
     "@deepseek-ai/dsh-agent-preset": "workspace:^",

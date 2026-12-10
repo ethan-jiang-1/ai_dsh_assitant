@@ -157,7 +157,7 @@ export default defineConfig({
       reporter: ['text', 'json-summary'],
       reportsDirectory: fileURLToPath(new URL('runtime/reports/coverage', repositoryRoot)),
       include: [
-        'packages/cabinet-core/src/**/*.ts',
+        'packages/dsh-smart-assistant/src/core/**/*.ts',
         'packages/dsh-smart-assistant/src/**/*.ts',
         'packages/dsh-smart-assistant/src/**/*.tsx',
       ],
@@ -177,8 +177,8 @@ export default defineConfig({
   },
   resolve: {
     alias: [
-      { specifier: 'cabinet-core', entry: fileURLToPath(new URL('packages/cabinet-core/src/index.ts', repositoryRoot)), exact: true },
-      { specifier: 'cabinet-core/types', entry: fileURLToPath(new URL('packages/cabinet-core/src/types.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/types', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/types.ts', repositoryRoot)), exact: true },
       ...subpathAliases(),
       ...runtimeAliases(),
       ...nestedVendorAliases(),

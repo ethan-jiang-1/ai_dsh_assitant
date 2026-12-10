@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { isInsideDir, resolveCanonicalSync } from 'cabinet-core'
+import { isInsideDir, resolveCanonicalSync } from '../core/index.ts'
 
 export interface FencedDeliverableReadInput {
   readonly filePath: string

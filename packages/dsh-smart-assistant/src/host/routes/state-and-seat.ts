@@ -42,7 +42,7 @@ import {
   type SeatCapabilitiesSpec,
   type SeatRoutingContract,
   type SeatSpec,
-} from 'cabinet-core'
+} from '../../core/index.ts'
 import { cabinetLogger } from '../observability.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'

@@ -1,11 +1,11 @@
 /**
- * Gate 7: Dual-end `tsdown` build freshness (Node ESM + `.d.ts` inlining `cabinet-core`, and
+ * Gate 7: Dual-end `tsdown` build freshness (Node ESM + `.d.ts` bundling `src/core`, and
  * Browser classic-script module factory) compared byte-for-byte via `runtime/tmp/` scratch rebuilds,
  * plus classic-script browser bundle safety and structural purity.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { Script } from 'node:vm'
 import ts from 'typescript'
 import { guardDirectExecution, stripCodeComments, walk } from './shared.ts'
@@ -121,37 +121,34 @@ export function packageBuildFreshnessProblems(input: {
   return problems
 }
 
-interface ClientNonRelativeImport {
+interface ClientImport {
   readonly specifier: string
   readonly typeOnly: boolean
   readonly line: number
 }
 
-function collectClientNonRelativeImports(filePath: string, sourceText: string): ClientNonRelativeImport[] {
+/** Collect every import/export/dynamic-import specifier (relative included) for the Gate 7b scan. */
+function collectClientImports(filePath: string, sourceText: string): ClientImport[] {
   const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true)
-  const out: ClientNonRelativeImport[] = []
+  const out: ClientImport[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const spec = node.moduleSpecifier.text
-      if (!spec.startsWith('.')) {
-        const clause = node.importClause
-        const typeOnly = clause !== undefined && (
-          clause.phaseModifier === ts.SyntaxKind.TypeKeyword
-          || (clause.name === undefined
-            && clause.namedBindings !== undefined
-            && ts.isNamedImports(clause.namedBindings)
-            && clause.namedBindings.elements.length > 0
-            && clause.namedBindings.elements.every(el => el.isTypeOnly))
-        )
-        const line = sf.getLineAndCharacterOfPosition(node.moduleSpecifier.getStart(sf)).line + 1
-        out.push({ specifier: spec, typeOnly, line })
-      }
+      const clause = node.importClause
+      const typeOnly = clause !== undefined && (
+        clause.phaseModifier === ts.SyntaxKind.TypeKeyword
+        || (clause.name === undefined
+          && clause.namedBindings !== undefined
+          && ts.isNamedImports(clause.namedBindings)
+          && clause.namedBindings.elements.length > 0
+          && clause.namedBindings.elements.every(el => el.isTypeOnly))
+      )
+      const line = sf.getLineAndCharacterOfPosition(node.moduleSpecifier.getStart(sf)).line + 1
+      out.push({ specifier: spec, typeOnly, line })
     } else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
       const spec = node.moduleSpecifier.text
-      if (!spec.startsWith('.')) {
-        const line = sf.getLineAndCharacterOfPosition(node.moduleSpecifier.getStart(sf)).line + 1
-        out.push({ specifier: spec, typeOnly: node.isTypeOnly, line })
-      }
+      const line = sf.getLineAndCharacterOfPosition(node.moduleSpecifier.getStart(sf)).line + 1
+      out.push({ specifier: spec, typeOnly: node.isTypeOnly, line })
     } else if (
       ts.isCallExpression(node)
       && node.expression.kind === ts.SyntaxKind.ImportKeyword
@@ -160,10 +157,8 @@ function collectClientNonRelativeImports(filePath: string, sourceText: string): 
       && ts.isStringLiteral(node.arguments[0])
     ) {
       const spec = node.arguments[0].text
-      if (!spec.startsWith('.')) {
-        const line = sf.getLineAndCharacterOfPosition(node.arguments[0].getStart(sf)).line + 1
-        out.push({ specifier: spec, typeOnly: false, line })
-      }
+      const line = sf.getLineAndCharacterOfPosition(node.arguments[0].getStart(sf)).line + 1
+      out.push({ specifier: spec, typeOnly: false, line })
     }
     ts.forEachChild(node, visit)
   }
@@ -232,6 +227,11 @@ export function clientScriptSafetyProblems(input: {
   const problems: string[] = []
   const tsSources = walk(clientDir, ['.ts', '.tsx'])
   const cssSources = walk(clientDir, ['.css'])
+  // Single-package merge: core is the sibling directory `src/core`, not a workspace package. The old
+  // `cabinet-core/types` specifier whitelist becomes a directory-level rule — ANY import reaching core
+  // (relative `../../core/...` or the `cabinet-core` alias) must be type-only, so the browser bundle
+  // never pulls Node-only core runtime code. Deep-import discipline is Gate 1's barrel guard.
+  const coreDir = resolve(clientDir, '..', 'core')
   let importantTotal = 0
   let hostAttrTotal = 0
 
@@ -241,18 +241,28 @@ export function clientScriptSafetyProblems(input: {
       problems.push(`${file}: legacy TS stylesheet module is forbidden — move rules into *.module.css or theme-surface.css`)
     }
     const raw = readFileSync(file, 'utf8')
-    for (const imp of collectClientNonRelativeImports(file, raw)) {
+    for (const imp of collectClientImports(file, raw)) {
       if (imp.specifier.startsWith('node:')) {
         problems.push(`${file}:${imp.line}: Node builtin import "${imp.specifier}" is forbidden in browser client`)
         continue
       }
-      const allowed = imp.typeOnly
-        ? (imp.specifier === 'cabinet-core/types' || CLIENT_PLATFORM_MODULES.has(imp.specifier))
-        : CLIENT_PLATFORM_MODULES.has(imp.specifier)
-      if (!allowed) {
+      const intoCore = imp.specifier.startsWith('.')
+        ? (() => {
+          const target = resolve(dirname(file), imp.specifier)
+          return target === coreDir || target.startsWith(`${coreDir}/`)
+        })()
+        : (imp.specifier === 'cabinet-core' || imp.specifier.startsWith('cabinet-core/'))
+      if (intoCore) {
+        if (!imp.typeOnly) {
+          problems.push(`${file}:${imp.line}: client runtime import "${imp.specifier}" from src/core — browser client may only import type-only from core`)
+        }
+        continue
+      }
+      if (imp.specifier.startsWith('.')) continue
+      if (!CLIENT_PLATFORM_MODULES.has(imp.specifier)) {
         const kind = imp.typeOnly ? 'type-only' : 'runtime'
         problems.push(
-          `${file}:${imp.line}: disallowed ${kind} import "${imp.specifier}" (must stay within PLATFORM_MODULES${imp.typeOnly ? ' or cabinet-core/types' : ''})`,
+          `${file}:${imp.line}: disallowed ${kind} import "${imp.specifier}" (must stay within PLATFORM_MODULES)`,
         )
       }
     }

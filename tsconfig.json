@@ -4,7 +4,7 @@
   "extends": "./tsconfig.base.json",
   "files": [],
   "references": [
-    { "path": "./packages/cabinet-core/tsconfig.json" },
+    { "path": "./packages/dsh-smart-assistant/tsconfig.core.json" },
     { "path": "./packages/dsh-smart-assistant/tsconfig.json" },
     { "path": "./tsconfig.test.json" },
     { "path": "./tsconfig.scripts.json" }

@@ -5,7 +5,7 @@
  * falls back cleanly to native `WorkspaceBrowser`.
  * @module dsh-smart-assistant/client/board/action-board
  */
-import type { MatterRecord } from 'cabinet-core/types'
+import type { MatterRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { CabinetClientStore, CabinetStateSnapshot } from '../contract/api'
 import { countAlertDispatches, findPrimarySeat, findSeatBySession, isDispatchRunning, isMatterUnread, pendingOf, useCabinetState } from '../contract/api'

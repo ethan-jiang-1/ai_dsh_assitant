@@ -34,7 +34,7 @@ import {
   resolveCanonicalSync,
   DISPATCH_RESULT_SOURCE_KIND,
   MEMORY_NOTICE_SOURCE_KIND,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import { cabinetLogger, getOptionalCtxService, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 

@@ -2,38 +2,36 @@
 
 ## 一、物理分层（Q1）
 
-仓库采用双包物理分层，严格分离纯业务逻辑与 DSH 宿主适配：
+仓库采用单包目录接缝，严格分离纯业务逻辑与 DSH 宿主适配：纯核住 `src/core/`，宿主/客户端只经其 `index.ts` / `types.ts` barrel 触达（Gate 01 守纯度与 barrel 纪律）。
 
 ```text
 packages/
-├── cabinet-core/                  # private: true；0 @deepseek-ai/* 依赖；0 示范席位硬编码
-│   └── src/
-│       ├── safety/                # SafeBoundaryFs、branded paths、严格 JSON/YAML 解析、原子写
-│       ├── verify/                # 交付物读取（readDeliverableBundle / readDeliverableFile）、算术/引用/备忘录核验、脏源追踪与只读文档提取
-│       ├── roster/                # 声明式名册与 primary 解析、显性蓝图包与 .pack-lock.json（pack.ts）、两层能力模型（capabilities.ts）、安全导包与 3-way 升级（portability.ts）、乐观锁原子写、安全克隆、6 步轮转、matters.json、dispatches.json 与 routines.json
-│       ├── knowledge/             # 一等知识集合目录与 L0 摘要（catalog.ts）、惰性 node:sqlite FTS5 章节分块与 0-Token L1 骨架索引（index-engine.ts）
-│       ├── growth/                # 统一能力成长提案状态机、技能安全/预算 Linter 与避坑补丁（proposals.ts）、宿主权威遥测与标杆账本（telemetry.ts）、事件驱动睡眠综合与脱敏导出（sleep.ts）
-│       ├── brain/                 # 幂等种子（.cabinet-desk）、文件脑、结构化 Delegatable Peer Roster、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
-│       └── ifc/                   # 纯同步 checkHardGuard、动态 confidentialRead + 精细知识密级/可信度与载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
-│
-└── dsh-smart-assistant/           # 对外唯一分发包名（0.3.1）；构建期 tsdown 内联 cabinet-core
+└── dsh-smart-assistant/           # 对外唯一分发包名（0.3.1）；构建期 tsdown 自闭打包 src/core
     ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设（含 .cabinet-desk 隔离、ui-chat compact 视图与原生 ui-skill 隐藏）
-    ├── tsdown.node.config.ts      # Node ESM + .d.ts 内联 cabinet-core（dts.resolve）
+    ├── tsdown.node.config.ts      # Node ESM + .d.ts 打包 src/core（相对导入，共享程序 dts）
     ├── tsdown.config.ts           # Browser CJS 模块工厂封装包（__ModuleLoader__.load + CSS Modules → lib/client/index.js）
     ├── presets/assistant/skills/  # 高管通用英文策展技能（权威目录）
     ├── packs/executive-cabinet/   # 开箱 4 席高管显性蓝图包（pack.yaml + shared/knowledge + advisors/<id>/{seat.yaml,SOUL.md,MEMORY.md,knowledge/} + 专属例程；.pack-lock.json 防覆盖与防删席复生）
     └── src/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活；含 pre-bound 子代理席位解析）
         ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用；含 cabinet_open_matter / spawn(agentPreset) cabinet_ask / `/routine`）
+        ├── core/                  # 0 @deepseek-ai/* 依赖；0 示范席位硬编码（目录接缝纯核）
+        │   ├── safety/            # SafeBoundaryFs、branded paths、严格 JSON/YAML 解析、原子写
+        │   ├── verify/            # 交付物读取（readDeliverableBundle / readDeliverableFile）、算术/引用/备忘录核验、脏源追踪与只读文档提取
+        │   ├── roster/            # 声明式名册与 primary 解析、显性蓝图包与 .pack-lock.json（pack.ts）、两层能力模型（capabilities.ts）、安全导包与 3-way 升级（portability.ts）、乐观锁原子写、安全克隆、6 步轮转、matters.json、dispatches.json 与 routines.json
+        │   ├── knowledge/         # 一等知识集合目录与 L0 摘要（catalog.ts）、惰性 node:sqlite FTS5 章节分块与 0-Token L1 骨架索引（index-engine.ts）
+        │   ├── growth/            # 统一能力成长提案状态机、技能安全/预算 Linter 与避坑补丁（proposals.ts）、宿主权威遥测与标杆账本（telemetry.ts）、事件驱动睡眠综合与脱敏导出（sleep.ts）
+        │   ├── brain/             # 幂等种子（.cabinet-desk）、文件脑、结构化 Delegatable Peer Roster、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
+        │   └── ifc/               # 纯同步 checkHardGuard、动态 confidentialRead + 精细知识密级/可信度与载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
         ├── host/                  # 薄宿主适配（service / host-fs-gateway / skill-provider / ifc-hooks / brain-hooks / verify-tool / growth-coordinator / roster-bridge 门面 + 4 单责协调器 [routine-coordinator · seat-lifecycle · matter-coordinator · dispatch-coordinator] 与共享模块 [roster-shared] / inbox-watcher / cabinet-routes + routes/ 子路由 / diagnostics-command / observability）
         └── client/                # 三层 TSX + CSS Modules 原生槽位客户端（Layer 0 contract/ + Layer 1 board/·reader/·panels/·conversation/ + Layer 2 纯 ESM index.ts；Gate 7b 纯净度、PLATFORM_MODULES 白名单与样式卫生见 docs/policy.md：Light/Dark ctx.theme.overrideTokens 与 theme-surface.css、sidebar.workspaces priority:-10 行动看板与 sidebar.footer.action 底部入口、conversation/sidebar-slots.tsx 根级单主权 data-dsha-surface 暖纸双境、tool.call.toolview 事项跳转卡与交接卡、conversation.chat.turnTail 与 deliverables.file.actions 能力成长槽位、原生 ui-user-questions 芯片拍板与 ui-subagent/ui-deliverables 协同、input.dock 轻确认浮条与右栏溯源阅读器）
 ```
 
 **发包自闭契约**：
-- `packages/cabinet-core/` 标记 `private: true`，仅作为 `packages/dsh-smart-assistant/` 的 `devDependencies: { "cabinet-core": "workspace:*" }`；
-- `pnpm build` 通过 `tsdown.node.config.ts`（`dts: { resolve: ['cabinet-core'] }` + `deps.alwaysBundle: ['cabinet-core']`）将纯核代码与类型声明完整内联进 `packages/dsh-smart-assistant/lib/`；
-- `pnpm typecheck` 仅做纯 `--noEmit` 类型检查，绝不覆盖污染 `lib/`；
-- Gate 7 以双端 `tsdown` scratch 字节比对保证 `lib/` 与 `src/` 一致，Gate 12 扫描 `lib/**/*.{js,mjs,d.ts,d.mts}` 确保零残留 `cabinet-core` 导入说明符。
+- 纯核 `packages/dsh-smart-assistant/src/core/` 与宿主同包，无独立 manifest；宿主/客户端经相对导入（`../core/index.ts` / `../core/types.ts`）触达，零 `@deepseek-ai/*` 导入由 Gate 01 硬守；
+- `pnpm build` 通过 `tsdown.node.config.ts` 将纯核代码与类型声明经相对导入完整打包进 `packages/dsh-smart-assistant/lib/`；
+- `pnpm typecheck` 仅做纯 `--noEmit` 类型检查（含 `packages/dsh-smart-assistant/tsconfig.core.json` 纯核独立程序），绝不覆盖污染 `lib/`；
+- Gate 7 以双端 `tsdown` scratch 字节比对保证 `lib/` 与 `src/` 一致，Gate 12 `publishedClosureProblems` 与 release-smoke / export-dist 产物扫描守住发包自闭。
 
 ## 二、DSH 组合面与三档隔离
 

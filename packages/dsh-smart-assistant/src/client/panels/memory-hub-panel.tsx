@@ -1,5 +1,5 @@
 /** AI-native `记忆与成果` (Memory & Vault) panel, opened from the sidebar footer utilities. */
-import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from 'cabinet-core/types'
+import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { CabinetApiError, findPrimarySeat, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import {

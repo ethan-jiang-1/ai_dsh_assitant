@@ -4,7 +4,7 @@
  *
  * @module dsh-smart-assistant/host/roster-shared
  */
-import { TURN_INITIATING_SOURCE_KINDS, type RoutineSpec } from 'cabinet-core'
+import { TURN_INITIATING_SOURCE_KINDS, type RoutineSpec } from '../core/index.ts'
 
 export interface RunRoutineResult {
   readonly routine: RoutineSpec

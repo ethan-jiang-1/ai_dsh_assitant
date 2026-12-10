@@ -16,7 +16,7 @@ Status: implemented
 
 **跑器反假绿。** `checks/test/lanes.ts` 用 `stripNonCode` + `testDirectiveProblems` 解析真实代码并拦截 `.skip` / `.only` / 文件级抑制；`checks/test/run.ts` 以 `--reporter=json` 的 `evaluateVitestReport` 强制真实执行数 `> 0`、拒绝单文件空跑，并用 `--quiet` 静音背压。`release-smoke` 与测试跑器对齐同一套口径。
 
-**真实运行时原语。** 仅在根 `devDependencies` 与 `tsconfig.test.json` 接入上游 `agent-loop-testkit`、`dsh-llm-replay`、`dsh-llm-mock-server`、`dsh-session-snapshot`、`dsh-client-test-runtime`、`dsh-remote-mock`——`cabinet-core` 与发布包的 `dependencies`/`peerDependencies` 保持零测试依赖泄漏（门禁 12）。`tests/host/helpers/real-cabinet-harness.ts` 提供真实栈装配；`tests/host/prompt-and-schema-snapshot.spec.ts` 用三档 + `matter` + `ephemeral` 的黄金快照钉住冻结提示面（含长度预算与 decoy `AGENTS.md` 负例）；`tests/host/real-loop-replay-and-chaos.spec.ts` 用真实 `AgentLoop` 回放与 24 模式 HTTP/SSE 故障注入钉住投递与恢复；`tests/client/slot-runtime-integration.spec.ts` 用真实 `SlotRegistry` 钉住挂卸与 HMR 安全。
+**真实运行时原语。** 仅在根 `devDependencies` 与 `tsconfig.test.json` 接入上游 `agent-loop-testkit`、`dsh-llm-replay`、`dsh-llm-mock-server`、`dsh-session-snapshot`、`dsh-client-test-runtime`、`dsh-remote-mock`——发布包（含 `src/core`）的 `dependencies`/`peerDependencies` 保持零测试依赖泄漏（门禁 12）。`tests/host/helpers/real-cabinet-harness.ts` 提供真实栈装配；`tests/host/prompt-and-schema-snapshot.spec.ts` 用三档 + `matter` + `ephemeral` 的黄金快照钉住冻结提示面（含长度预算与 decoy `AGENTS.md` 负例）；`tests/host/real-loop-replay-and-chaos.spec.ts` 用真实 `AgentLoop` 回放与 24 模式 HTTP/SSE 故障注入钉住投递与恢复；`tests/client/slot-runtime-integration.spec.ts` 用真实 `SlotRegistry` 钉住挂卸与 HMR 安全。
 
 **冻结 CDP 旅程。** [`probes/cdp/webui-frozen-journeys.ts`](../../../probes/cdp/webui-frozen-journeys.ts)（`pnpm cdp:journeys`）固化无 Key 可回放的多步骤旅程，每条同时校验 UI DOM 与后端磁盘落盘。它借鉴的是上游 `apps/web/tests/scaffold.ts` 的驱动模式，而不是自造浏览器底座。
 

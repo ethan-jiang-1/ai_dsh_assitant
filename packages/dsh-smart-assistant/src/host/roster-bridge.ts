@@ -25,7 +25,7 @@ import {
   type RoutineSpec,
   type RoutineTriggerKind,
   type SeatRotationOutcome,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import { DispatchCoordinator } from './dispatch-coordinator.ts'
 import { DeskInboxWatcher, type InboxArrival } from './inbox-watcher.ts'

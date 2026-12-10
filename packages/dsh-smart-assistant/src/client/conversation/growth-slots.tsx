@@ -1,5 +1,5 @@
 /** V6 Slice 2 native client growth slots (`conversation.chat.turnTail` + `deliverables.file.actions`). */
-import type { GrowthProposalRecord } from 'cabinet-core/types'
+import type { GrowthProposalRecord } from '../../core/types.ts'
 import { useRef, useState, type ReactElement } from 'react'
 import { useCabinetState, type CabinetClientStore, type CabinetStateSnapshot } from '../contract/api'
 import { injectSlots } from '../contract/cards'

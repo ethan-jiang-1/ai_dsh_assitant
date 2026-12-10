@@ -16,7 +16,7 @@ import {
   SKILL_NAME_RE,
   type KnowledgeClassification,
   type SeatSpec,
-} from 'cabinet-core'
+} from '../../core/index.ts'
 import type { CabinetGrowthCoordinator } from '../growth-coordinator.ts'
 import type { CabinetHostService } from '../service.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'

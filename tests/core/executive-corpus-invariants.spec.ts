@@ -26,7 +26,7 @@ import {
   recordCommitment,
   renderCommitmentsMarkdown,
   runOfflineCalc,
-} from '../../packages/cabinet-core/src/index.ts'
+} from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import {
   EXECUTIVE_MEMO_CORPUS,
   FINANCIAL_NUMBER_CASES,

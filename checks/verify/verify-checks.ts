@@ -4,6 +4,7 @@
  */
 export {
   corePurityAndSeatHardcodingProblems,
+  coreBarrelAccessProblems,
   dshCrossVersionGuardrailProblems,
   functionPluginExportShapeProblems,
   sidebarPreservationProblems,

@@ -25,7 +25,7 @@ afterEach(() => {
 describe('BUG-176: host process with fail-loud unhandledRejection guard survives cabinet_calc rejections', () => {
   it('survives unhandled rejections and infinite-getter rejection payloads with exit code 0', () => {
     const dir = workspace()
-    const coreEntry = resolve(process.cwd(), 'packages/cabinet-core/src/index.ts')
+    const coreEntry = resolve(process.cwd(), 'packages/dsh-smart-assistant/src/core/index.ts')
     const script = `
       import { runOfflineCalc } from ${JSON.stringify(coreEntry)};
       process.on('unhandledRejection', (err) => {

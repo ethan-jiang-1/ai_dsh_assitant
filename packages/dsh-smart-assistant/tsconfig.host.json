@@ -8,8 +8,8 @@
     "noEmit": true,
     "types": ["node"],
     "paths": {
-      "cabinet-core": ["../cabinet-core/src/index.ts"],
-      "cabinet-core/types": ["../cabinet-core/src/types.ts"],
+      "cabinet-core": ["./src/core/index.ts"],
+      "cabinet-core/types": ["./src/core/types.ts"],
       "@deepseek-ai/*": ["./node_modules/@deepseek-ai/*"]
     }
   },

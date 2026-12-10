@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Real-install smoke (`pnpm release-smoke`):
- * Packs the V2 bundle via `pnpm pack`, verifies tarball inventory & zero `cabinet-core` leaks,
+ * Packs the V2 bundle via `pnpm pack`, verifies tarball inventory & zero phantom `cabinet-core` specifiers,
  * runs handoff scan, tests `engines.dsh` rejection, installs into clean headless + web profiles,
  * verifies bare-Node ESM loading on installed `lib/*.js`, verifies V2 composition, and boots
  * a clean Web profile to prove `cabinet-host` + `cabinet-roster` become genuinely ACTIVE.
@@ -65,7 +65,7 @@ async function main(): Promise<void> {
     for (const libFile of libFiles) {
       const content = runExec('tar', ['-xzOf', tarball, libFile])
       if (/(?:from|import|require)\s*\(?\s*['"]cabinet-core(?:\/[^'"]*)?['"]/.test(content)) {
-        reporter.fail(`${libFile} still references cabinet-core — tsdown must inline it completely`)
+        reporter.fail(`${libFile} references a phantom cabinet-core specifier — the merged single package must not revive the retired workspace package`)
       }
     }
 
@@ -75,9 +75,9 @@ async function main(): Promise<void> {
       if (!/^[\^~]?\d/.test(range)) reporter.fail(`peerDependencies.${name} is "${range}", not a concrete semver range`)
     }
     if (Object.keys(manifest.dependencies ?? {}).includes('cabinet-core')) {
-      reporter.fail('packed dependencies must not list private cabinet-core')
+      reporter.fail('packed dependencies must not list the retired cabinet-core workspace package')
     }
-    reporter.ok(`${listing.length} files; peer ranges concrete; zero cabinet-core leaks`)
+    reporter.ok(`${listing.length} files; peer ranges concrete; zero phantom cabinet-core specifiers`)
 
     reporter.step('handoff scan')
     const handoff = runSpawn(process.execPath, [join(repoRoot, 'checks', 'release', 'handoff-scan.ts'), tarball])

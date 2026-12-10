@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { apply as applyConnection, inject as connectionInject } from '@deepseek-ai/dsh-client-connection'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
-import { loadCabinetManifest, loadMatters } from '../../packages/cabinet-core/src/index.ts'
+import { loadCabinetManifest, loadMatters } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import * as cabinetRoster from '../../packages/dsh-smart-assistant/src/roster.ts'
 import {
   createRealCabinetHarness,

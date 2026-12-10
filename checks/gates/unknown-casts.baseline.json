@@ -1,11 +1,11 @@
 {
-  "packages/cabinet-core/src/growth/proposals.ts": {
+  "packages/dsh-smart-assistant/src/core/growth/proposals.ts": {
     "874d549811775b0e7d5a55a075e84fe333a5d982a5bed446ae635056396c3034": 1
   },
-  "packages/cabinet-core/src/roster/matters.ts": {
+  "packages/dsh-smart-assistant/src/core/roster/matters.ts": {
     "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
   },
-  "packages/cabinet-core/src/roster/routines.ts": {
+  "packages/dsh-smart-assistant/src/core/roster/routines.ts": {
     "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
   },
   "packages/dsh-smart-assistant/src/host/diagnostics-command.ts": {

@@ -33,7 +33,7 @@ import {
   type MatterRecord,
   type MatterStatus,
   type SeatSpec,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import { getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 import { CabinetDomainError, RELOCATE_CONSOLIDATE_TIMEOUT_MS, nowIso } from './roster-shared.ts'

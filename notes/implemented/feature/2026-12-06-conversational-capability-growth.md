@@ -13,13 +13,13 @@ Status: implemented
 采用**「85% 轨道 A 对话即养成 + 15% 轨道 B 极薄资产抽屉兜底」的 DSH-Native 双轨架构**，全部能力成长逻辑按物理分层落位：
 
 1. **纯核与独立单责协调器**：
-   - 纯规则、提案状态机、安全 lint、权威遥测与睡眠综合引擎住 `packages/cabinet-core/src/growth/proposals.ts`、`packages/cabinet-core/src/growth/telemetry.ts` 与 `packages/cabinet-core/src/growth/sleep.ts`（零 `@deepseek-ai/*` 依赖、零席位 ID 硬编码）；
+   - 纯规则、提案状态机、安全 lint、权威遥测与睡眠综合引擎住 `packages/dsh-smart-assistant/src/core/growth/proposals.ts`、`packages/dsh-smart-assistant/src/core/growth/telemetry.ts` 与 `packages/dsh-smart-assistant/src/core/growth/sleep.ts`（零 `@deepseek-ai/*` 依赖、零席位 ID 硬编码）；
    - 宿主侧由通用 `cabinet-host` 独立安装 `packages/dsh-smart-assistant/src/host/growth-coordinator.ts`（提供 `cabinetGrowth` 服务并在 `dispose()` 时完整清理，不向 `roster-bridge.ts` 增加易失状态），Web 与 Headless（含 `checks/eval/`）共享同一套工具与校验。
 2. **轨道 A 对话即养成（托管工具 + 不折叠提案卡 + 确定性溯源）**：
    - 对全部非 `ephemeral` 根会话（覆盖主理人与 1v1 专席）挂载 `propose_skill`（强制待确认 `pending` 卡片、ASCII kebab-case `name`、`description <= 500` 含触发条件、`metadata.title` 中文显示名、支持新建与 `+ Known Failure Mode` 补丁 Diff 及 `<= 120` 行预算）与 `ingest_knowledge`（接管会话 `FileBlock` 附件 / `inbox/` / `deliverables/`，经 `inspectKnowledgeDocumentReadability` 诚实拒收不可提取扫描 PDF，同题旧版自动归档至 `.archive/`）；
    - `packages/dsh-smart-assistant/src/host/skill-provider.ts` 接入 `control.invalidate()` 动态解析最新席位并统一托管 `<dataDir>/skills/` 与 `advisors/<id>/skills/` 的三档/席位过滤，技能批准或微调后下一轮经 `agent/pre-step` 热刷新而不击穿 System Prompt KV Cache；
    - `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx` 通过 `conversation.chat.turnTail` 渲染不折叠提案卡与当前轮 `skill`/`kb_search` 确定性溯源脚标（零 `appendPluginRecord`，命中与负反馈落 `<cabinetHome>/shared/growth-telemetry.json`），并通过 `deliverables.file.actions` 仅传 `actionUrl` 坐标由宿主安全反查；
-   - `packages/cabinet-core/src/knowledge/index-engine.ts` 升级至 SQLite FTS5 schema v2，保留词频（TF）、基于完整 `extractDocumentLines` 做章节分块与 0-Token L1 骨架。
+   - `packages/dsh-smart-assistant/src/core/knowledge/index-engine.ts` 升级至 SQLite FTS5 schema v2，保留词频（TF）、基于完整 `extractDocumentLines` 做章节分块与 0-Token L1 骨架。
 3. **事件驱动睡眠综合（零轮询、零噪声）**：
    - 仅由专事归档（`packages/dsh-smart-assistant/src/host/matter-coordinator.ts`）与 `compaction/summary`（经公开 `ownEvents()`）触发 `runSleepCycle`，执行跨事项纠偏晋升、负反馈避坑补丁、过时/高频负反馈技能瘦身，以及 0% 误报门控的跨席同限定语数值口径冲突检测与知识盲区汇总；无干货时零写入、零弹窗，有提案时合入客厅 `ambient-dock` 批处理胶囊。
 4. **轨道 B 极薄资产抽屉（守住 Gate 2/7b 纯净度与双语契约）**：
@@ -28,7 +28,7 @@ Status: implemented
 ## 线缆与原生机制约束（负知识）
 
 - **Cordis 严格注入边界**：`cabinet-roster` 路由（`packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts`、`packages/dsh-smart-assistant/src/host/routes/growth-routes.ts`）与 `packages/dsh-smart-assistant/src/host/matter-coordinator.ts` 读取可选服务 `cabinetGrowth` 必须统一使用 `ctx.get('cabinetGrowth')`，绝不可直接点读 `ctx.cabinetGrowth`——单测普通对象 mock 不会报错，但真实 DSH Cordis 运行时会抛出 `cannot get property "cabinetGrowth" without inject` 导致 `/api/cabinet.state` 500。
-- **底层写围栏与附件读围栏**：`packages/cabinet-core/src/ifc/guard.ts` 必须同步硬拒对 `skills/` 与保留 `knowledge/` 目录（含空目录）的底层 `write`/`edit`，迫使所有能力变更经过托管工具与人工确认；外源附件只放行当前会话 `ownEvents()` 中真实出现的 `FileBlock` 路径并标记 `untrustedInput`。
+- **底层写围栏与附件读围栏**：`packages/dsh-smart-assistant/src/core/ifc/guard.ts` 必须同步硬拒对 `skills/` 与保留 `knowledge/` 目录（含空目录）的底层 `write`/`edit`，迫使所有能力变更经过托管工具与人工确认；外源附件只放行当前会话 `ownEvents()` 中真实出现的 `FileBlock` 路径并标记 `untrustedInput`。
 - **禁止 `ctx.schedule` 睡眠轮询与 `appendPluginRecord` 状态存储**：定时轮询在空转期制造无意义噪音与并发写锁竞争；`ignorable: true` 插件记录会被上游迁移丢弃，权威状态统一归 `<cabinetHome>/shared/growth-proposals.json` 与 `<cabinetHome>/shared/growth-telemetry.json`。
 
 ## Alternatives considered

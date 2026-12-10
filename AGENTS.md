@@ -6,7 +6,7 @@
 ## 这是什么 & 3 步开工路径
 
 本仓是 DSH **V2 发行版** `dsh-smart-assistant`（`Option 5 + 3` 可配桌面幕僚团）：
-- **零 DSH 依赖纯核** [`packages/cabinet-core/`](packages/cabinet-core/README.md)（`private: true`，零 `@deepseek-ai/*` 导入、运行时零示范席位硬编码），构建期由 Node `tsdown` 自闭内联进外层分发包；
+- **零 DSH 依赖纯核** [`packages/dsh-smart-assistant/src/core/`](packages/dsh-smart-assistant/src/core/)（零 `@deepseek-ai/*` 导入、运行时零示范席位硬编码，目录接缝 + barrel 纪律），构建期由 Node `tsdown` 自闭打包进 `lib/`；
 - **极薄 DSH 适配层** [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md)（包名不变，`0.3.1`）：拆为通用 `cabinet-host` + Web 专有 `cabinet-roster`，保留原生 `ui-sidebar` / `ui-workspace`，提供三档物理隔离能力预设（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）；
 - **规矩硬守、席位声明式可配**：1 席 = 1 原生根会话，默认 4 席高管编队蓝图仅住 `packs/executive-cabinet/`（定制手册见 [`docs/guides/customization.md`](docs/guides/customization.md)）；数据目录默认 `<dshHome>/cabinet/`，干净工作台默认 `<cabinetHome>/desk/`，路径与内容全程可调。
 
@@ -14,7 +14,7 @@
 
 **维护仓库 3 步最小路径**：
 1. 读 [`docs/architecture.md`](docs/architecture.md)（V2 分层与组合）与 [`docs/README.md`](docs/README.md)（全仓文档路由地图）；
-2. 改代码先看 [`packages/README.md`](packages/README.md)（双包分工与落点）与 [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md)，并读 4 份薄合同（[`product.md`](docs/contracts/product.md) · [`presets.md`](docs/contracts/presets.md) · [`security.md`](docs/contracts/security.md) · [`data-model.md`](docs/contracts/data-model.md)）；
+2. 改代码先看 [`packages/README.md`](packages/README.md)（单包分工与落点）与 [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md)，并读 4 份薄合同（[`product.md`](docs/contracts/product.md) · [`presets.md`](docs/contracts/presets.md) · [`security.md`](docs/contracts/security.md) · [`data-model.md`](docs/contracts/data-model.md)）；
 3. 改完按 [`docs/testing.md`](docs/testing.md)（测试、Harness 与 Agent 评测宪法）跑最小证据，收尾按 [`docs/policy.md`](docs/policy.md) 跑 `pnpm check`。
 
 **不要读 / 探索排除边界**：
@@ -26,8 +26,8 @@
 
 | 路径 | 是什么 | 谁能改 |
 |---|---|---|
-| [`packages/cabinet-core/`](packages/cabinet-core/README.md) | 零 `@deepseek-ai/*` 依赖纯核（`safety/` · `verify/` · `roster/` · `knowledge/` · `growth/` · `brain/` · `ifc/`） | 不碰 `@deepseek-ai/*` 的纯规则/格式/算法动这里 |
-| [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | 极薄 DSH 分发包（`cabinet-host` · `cabinet-roster` · `src/host/` · `src/client/` · `packs/` · `cordis.patch.yml` · `presets/`） | 碰 DSH 钩子/工具/路由/UI/蓝图/技能动这里（双包对照见 [`packages/README.md`](packages/README.md)） |
+| [`packages/dsh-smart-assistant/src/core/`](packages/dsh-smart-assistant/src/core/) | 零 `@deepseek-ai/*` 依赖纯核（`safety/` · `verify/` · `roster/` · `knowledge/` · `growth/` · `brain/` · `ifc/`） | 不碰 `@deepseek-ai/*` 的纯规则/格式/算法动这里 |
+| [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | 极薄 DSH 分发包（`cabinet-host` · `cabinet-roster` · `src/core/` · `src/host/` · `src/client/` · `packs/` · `cordis.patch.yml` · `presets/`） | 碰 DSH 钩子/工具/路由/UI/蓝图/技能动这里（目录接缝对照见 [`packages/README.md`](packages/README.md)） |
 | [`docs/`](docs/README.md) | 人机共读现态主干（`contracts/` · `guides/` · `reference/` · `policy.md` · `testing.md`） | 现行契约与指南进这里（禁回链 `_backlog/`，禁写决策理由） |
 | [`notes/`](notes/README.md) | Agent Note：持久决策理由、备选与负知识（`{lifecycle}/{class}/`：`proposed/` · `implemented/` · `rejected/`；冻结归档在 `archived/`） | 提案、决定理由与负知识复盘进这里 |
 | [`_backlog/`](_backlog/AGENTS.md) | 推敲与切片台账（`issues/` · `bugs/` · `research/` · `methods/` · `_archive/`） | 活跃收口卡、缺陷与调研进这里；**发现缺陷 → 按 [`report-bug`](.agents/skills/report-bug/SKILL.md) 建 `BUG-NNN` 卡**（对话总结与 `runtime/tmp/` 报告都不算报 bug） |
@@ -61,7 +61,7 @@ pnpm dsh --profile dev --port 0 --no-open   # ④ Web（headless 用 --profile d
 日常四条与收尾地板：
 
 ```sh
-pnpm build      # 双端 tsdown（Node 内联 cabinet-core + Browser classic-script）
+pnpm build      # 双端 tsdown（Node 打包 src/core + Browser classic-script）
 pnpm typecheck  # 纯 --noEmit（先校 vendor/dsh 产物就绪，绝不污染 lib/）
 pnpm test       # build + Vitest 全量（checks + spec + e2e + live，live 缺 Key 显式自跳）
 pnpm verify     # V2 精兵机械门禁（详见 docs/policy.md）
@@ -77,7 +77,7 @@ pnpm check      # typecheck → lint → dup → test → verify
 2. **双 home**：`pnpm dsh`（`tools/dev/dsh.ts`）永远强制 `DSH_HOME=<repo>/runtime/harness-home`（显式出口 `ASSISTANT_DSH_HOME`），绝不碰日用 `~/.dsh`。
 3. **探索路由与 ADR 三步找法**：平台事实读钉住的 `vendor/dsh` 源码；查组合用 `pnpm dsh --profile dev --dump-config`；搜代码用 `git grep`（排除 `runtime/`、`lib/`）。查历史决策理由与已否决禁区走三步（详见 [`docs/README.md`](docs/README.md)）：① 读受影响域的 `docs/` 合同/主干页直链的 `notes/implemented/` 与 `notes/rejected/`；② 扫 [`notes/rejected/`](notes/rejected/AGENTS.md) 与 [`_backlog/triggers.md`](_backlog/triggers.md) 重启条件；③ 默认范围检索活跃 `notes/`（仓根 `.rgignore` 自动排除 `notes/archived/` 与 `_backlog/_archive/`）。
 4. **窄证据、DSH-First 测试与反假绿**：垂直切片交付（代码 + 测试 + 合同同 diff）；遵循 [`docs/testing.md`](docs/testing.md) 宪法——测试优先复用 `vendor/dsh` 官方测试/回放/快照原语（只 mock LLM/外网/时钟），验真实落盘与真实执行数，拒绝覆盖率 KPI、单跑均分与未校准 Judge 阻断；**插件测试按宪法 §五五级台阶交付**（导出守卫 → 行为 spec → HMR-safety → REAL composition → 组装转录；写测试前加载 [`test-asset-ladder`](.agents/skills/test-asset-ladder/SKILL.md) 技能），hand-built `ctx.plugin()` 不算组装证据，function 插件入口禁 `export default`（门禁 2）；报告只列真跑过的命令；提交只 `git add` 本次改动路径（严禁 `git add -A`）。
-5. **物理分层与零硬编码**：`cabinet-core` 零 `@deepseek-ai/*` 依赖；核心运行时零示范席位 ID 硬编码；严禁禁用原生 `ui-sidebar`；遵守 5 条 DSH 跨版本护栏（门禁 2）。
+5. **物理分层与零硬编码**：`src/core` 零 `@deepseek-ai/*` 依赖、宿主/客户端只经 barrel 触达；核心运行时零示范席位 ID 硬编码；严禁禁用原生 `ui-sidebar`；遵守 5 条 DSH 跨版本护栏（门禁 2）。
 6. **先立卡显性化与轮内任务面**：复杂任务先呈批再动手，实施期维护活 checklist；凡涉及跨面、治理/体检收口或预计修改 `>= 3` 个文件的工作，**动第一行源码前必须先在 [`_backlog/issues/`](_backlog/issues/README.md) 建卡（或锁定已有 `BUG-` / issue 卡）**并维护 `## 切片台账`（单文件局部微调豁免）。
 7. **步步为营，死路回退**：每阶段达标即落提交锚点；死路回退并留负知识 note，不留半成品。
 8. **生态只借思路，不装重包**：核心 4 支柱零第三方包、零非闭包实验包硬依赖；评测与回放底座直接复用 `vendor/dsh` 原生能力，不引入外部重型 Eval 框架。

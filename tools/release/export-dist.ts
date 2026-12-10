@@ -149,7 +149,8 @@ report('tarball inventory', listed.status === 0 && missing.length === 0 && skill
   + (missing.length ? `; missing: ${missing.join(', ')}` : '')
   + (forbidden.length ? `; forbidden: ${forbidden.slice(0, 5).join(', ')}` : ''))
 
-// Self-containment: built JS / .d.ts inside tarball must have zero remaining `cabinet-core` specifiers.
+// Self-containment: built JS / .d.ts inside tarball must have zero revived phantom `cabinet-core`
+// specifiers (the workspace package is retired; core is bundled from src/core via relative imports).
 const libTextEntries = entries.filter(e => /^package\/lib\/.*\.(?:m?js|d\.m?ts)$/.test(e))
 const coreLeaks: string[] = []
 for (const entry of libTextEntries) {
@@ -158,7 +159,7 @@ for (const entry of libTextEntries) {
     coreLeaks.push(entry)
   }
 }
-report('lib/ has zero leftover cabinet-core imports', coreLeaks.length === 0,
+report('lib/ has zero phantom cabinet-core imports', coreLeaks.length === 0,
   coreLeaks.length === 0 ? `${libTextEntries.length} lib file(s) clean` : coreLeaks.join(', '))
 
 const mapEntries = entries.filter(entry => entry.endsWith('.map')).slice(0, 50)

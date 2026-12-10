@@ -1,5 +1,5 @@
 /** Shared DSH-native UI helpers: memory bullet editing, DiffBlock conflicts, deliverable cards, labels, and panel registration. */
-import type { DispatchRecord, MatterPendingItem, MatterRecord, MemoryConflict, MemoryProposalRecord, RoutineSpec } from 'cabinet-core/types'
+import type { DispatchRecord, MatterPendingItem, MatterRecord, MemoryConflict, MemoryProposalRecord, RoutineSpec } from '../../core/types.ts'
 import type { ReactElement, ReactNode, SVGProps } from 'react'
 import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapshot } from './api'
 import { findPrimarySeat, isMatterUnread } from './api'

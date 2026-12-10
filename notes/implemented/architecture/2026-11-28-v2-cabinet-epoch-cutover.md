@@ -15,7 +15,7 @@ V1 围绕三块重资产演化到约 13.6 万行代码、测试与过程文档�
 
 **路线 B · 同仓硬切代。** 原地抢救并去耦可复用的确定性核（`SafeBoundaryFs`、`readDeliverableBundle` 的交付物读取、算术/引用/备忘录核验、`SourceLinkedReader`、`MarkdownSafe` 与高管方法论技能），一次性移除错配的第三方底座、工单运行时、自绘外壳、旧测试快照与历史过程文档，把 V1 门禁瘦身为精兵门禁（清单以 [`docs/policy.md`](../../../docs/policy.md) 为唯一真源）。旧纪元以附注 Tag 封存，不另开仓库。
 
-**Q1 · 物理分层与发包自闭。** 内部零 `@deepseek-ai/*` 依赖纯核 [`packages/cabinet-core/`](../../../packages/cabinet-core/package.json)（`private: true`，含 `safety/` · `roster/` · `brain/` · `ifc/` · `verify/`），外层分发包名保持 [`packages/dsh-smart-assistant/`](../../../packages/dsh-smart-assistant/package.json)，构建期由 `tsdown` 把纯核 JS 与 `.d.ts` 完整内联进 `lib/`，浏览器端打出 CJS 模块工厂包（`__ModuleLoader__.load`，classic-script 可执行）。`pnpm typecheck` 走纯 `--noEmit`，绝不污染 `lib/`。
+**Q1 · 物理分层与发包自闭。** 内部零 `@deepseek-ai/*` 依赖纯核 [`packages/dsh-smart-assistant/src/core/`](../../../packages/dsh-smart-assistant/src/core/)（含 `safety/` · `roster/` · `brain/` · `ifc/` · `verify/`），分发包名保持 [`packages/dsh-smart-assistant/`](../../../packages/dsh-smart-assistant/package.json)，构建期由 `tsdown` 把纯核 JS 与 `.d.ts` 完整打包进 `lib/`，浏览器端打出 CJS 模块工厂包（`__ModuleLoader__.load`，classic-script 可执行）。`pnpm typecheck` 走纯 `--noEmit`，绝不污染 `lib/`。
 
 **Q1 · 宿主拆分。** `cabinet-host` 在 Web 与 Headless 均激活，Web 专有的 `cabinet-roster` 在 Headless overlay 显式 `disabled: true`。全仓遵守 DSH 跨版本护栏（以门禁 2 为唯一真源），自定义消息源一律交叉 `& ContextFormed`，绝不手写会话 JSONL。
 
@@ -47,7 +47,7 @@ V1 围绕三块重资产演化到约 13.6 万行代码、测试与过程文档�
 
 ## Negative knowledge
 
-**`tsdown` 不要在大类型图之后保留 `dts: { eager: true }`。** `eager: true` 会为每个源文件起独立 TS 程序，导入 `sessionController`/`typert` 后触发 4 GB 堆 OOM；改成共享程序的 `dts: { resolve: ['cabinet-core'] }` 后构建稳居秒级。`lib/**/*.{js,mjs,d.ts,d.mts}` 零 `cabinet-core` 泄漏由门禁 12 兜底。
+**`tsdown` 不要在大类型图之后保留 `dts: { eager: true }`。** `eager: true` 会为每个源文件起独立 TS 程序，导入 `sessionController`/`typert` 后触发 4 GB 堆 OOM；改成共享程序模式（`dts: {}`，纯核经相对导入打包）后构建稳居秒级。发包自闭由 `publishedClosureProblems` 与 release-smoke / export-dist 产物扫描兜底。
 
 **上游 DSH 的三个能力假设不能当既有事实。** `fs-sandbox` 不拦读、`sandbox-local` 全平台不断网、`dsh-tool-session-query` 不在发布闭包内——这三条是选型时的实机证伪结果；任何「原生已经帮我们挡住了」的假设都要先跑一遍再信。
 

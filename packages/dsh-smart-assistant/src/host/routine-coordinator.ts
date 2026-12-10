@@ -22,7 +22,7 @@ import {
   toRoutineSchedulePayload,
   type RoutineSpec,
   type RoutineTriggerKind,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import { inspectValidInboxFile } from './inbox-watcher.ts'
 import type { SubsystemLogger } from './observability.ts'
 import { CabinetDomainError, nowIso, type RunRoutineResult } from './roster-shared.ts'

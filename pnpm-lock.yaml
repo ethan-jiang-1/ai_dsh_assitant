@@ -349,19 +349,6 @@ importers:
         specifier: ^2.8.1
         version: 2.9.1
 
-  packages/cabinet-core:
-    dependencies:
-      yaml:
-        specifier: ^2.8.1
-        version: 2.9.1
-    devDependencies:
-      '@types/node':
-        specifier: ^22.20.0
-        version: 22.20.4
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-
   packages/dsh-smart-assistant:
     dependencies:
       '@deepseek-ai/schemastery':
@@ -434,9 +421,6 @@ importers:
       '@vitest/coverage-v8':
         specifier: 4.1.11
         version: 4.1.11(vitest@4.1.11)
-      cabinet-core:
-        specifier: workspace:*
-        version: link:../cabinet-core
       happy-dom:
         specifier: 20.14.5
         version: 20.14.5

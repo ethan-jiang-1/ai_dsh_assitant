@@ -19,7 +19,7 @@ import {
   saveConflicts,
   saveMemoryProposals,
   saveRoutines,
-} from '../../packages/cabinet-core/src/index'
+} from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { recordHostVerificationReceipt } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge'

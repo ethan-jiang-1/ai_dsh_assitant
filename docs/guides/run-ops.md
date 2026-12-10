@@ -44,7 +44,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 | 现象 | 原因与处理 |
 |---|---|
 | `pnpm verify` 报 Gate 7 `lib/` 陈旧 | 改了 `src/` 未重建：执行 `pnpm build` |
-| `pnpm verify` 报 Gate 12 `cabinet-core` 泄漏 | 检查 `tsdown.node.config.ts` 的 `deps.alwaysBundle` 与 `dts.resolve` 是否含 `'cabinet-core'` |
+| `pnpm verify` 报 Gate 12 发布闭合失败 | 检查 `lib/` 相对导入目标是否真实存在且落入 `package.json` `files[]` 发布闭合；`src/` 越出包界或依赖 `vendor/` 同样报红 |
 | `dev-task` 报 pending 服务 | 检查 `packages/dsh-smart-assistant/headless.patch.yml` 是否将 `cabinet-roster` 置为 `disabled: true` |
 | 旧 V1 profile 升级后报 `agent-preset/not-found` | 运行 `bash tools/dev/setup.sh`（dev）或 `node packages/dsh-smart-assistant/bootstrap.mjs --cleanup-legacy` 清理旧 `selectedDefault: assistant` |
 | 界面不跟随浏览器深浅色（深色浏览器里仍是浅色） | 该 profile 的 `cordis.patch.yml` 存了一条显式外观偏好（`ui-theme` 的 `preference: light`/`dark`），它会一比一压过 `prefers-color-scheme`；交接块「外观：」与 preflight 的 `theme:` 行会说明这一点。在 Settings → 外观 选「跟随系统」即回到跟随——这是持久化选择，不是启动参数 |

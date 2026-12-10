@@ -3,7 +3,7 @@
  * V2 Mechanical Verification Runner (`pnpm verify`): 16 precision gates across 4 groups.
  *
  * Group A (Architecture Boundary):
- *   1. cabinet-core zero @deepseek-ai/* + zero hardcoded showcase seat IDs
+ *   1. src/core zero @deepseek-ai/* imports + zero hardcoded showcase seat IDs + barrel-only core access
  *   2. 5 DSH cross-version guardrails + anti-session-corruption
  *      (including function plugin entries named-export name/inject/apply with no `export default`, DSH postmortem 0001)
  *   3. Native ui-sidebar preservation (never disabled)
@@ -17,7 +17,7 @@
  *   9. Dual-home iron rule (no ambient DSH_HOME / ~/.dsh inheritance)
  *  10. Temporary artifacts confined to runtime/tmp/
  *  11. Commit safety, tracked residue, repo root closed set & zero machine-local absolute paths
- *  12. Published package self-containment (src/ + lib/ zero leftover cabinet-core specifiers)
+ *  12. Published package self-containment (src/ stays inside the package, zero vendor/ dependency)
  * Group D (Docs & Collaboration):
  *  13. Current docs relative links & backticked repo paths exist
  *  14. docs/ never links back into _backlog/, and shipped package README never escapes package root or leaks _backlog/ or notes/
@@ -32,6 +32,7 @@ import { runChecks, type GateCheckSpec } from './run-gates.ts'
 import * as gateCores from './verify-checks.ts'
 import {
   corePurityAndSeatHardcodingProblems,
+  coreBarrelAccessProblems,
   dshCrossVersionGuardrailProblems,
   functionPluginExportShapeProblems,
   sidebarPreservationProblems,
@@ -97,7 +98,7 @@ interface PackageManifestJson {
 }
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const coreDir = join(repoRoot, 'packages', 'cabinet-core')
+const coreDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'src', 'core')
 const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
 const fast = process.argv.includes('--fast')
 
@@ -151,20 +152,19 @@ check('wiring: all exported V2 gate cores are wired', () =>
 
 // ── Group A: Architecture Boundary (Gates 1–4) ──────────────────────────────────────────────
 
-check('gate 01: cabinet-core zero @deepseek-ai/* deps & zero hardcoded showcase seat IDs', () => {
-  const coreSources = readFileObjs(walk(join(coreDir, 'src'), ['.ts']))
-  const runtimeSources = readFileObjs([
-    ...walk(join(coreDir, 'src'), ['.ts']),
-    ...walk(join(packageDir, 'src'), ['.ts', '.tsx']),
-  ])
+check('gate 01: src/core zero @deepseek-ai/* imports, zero hardcoded showcase seat IDs & barrel-only core access', () => {
+  const coreSources = readFileObjs(walk(coreDir, ['.ts']))
+  // Single-package merge: core now lives under packageDir/src, so the runtime corpus is one
+  // package-src walk (the old separate core walk would double-count every core file).
+  const packageSources = walk(join(packageDir, 'src'), ['.ts', '.tsx'])
+  const runtimeSources = readFileObjs(packageSources)
+  const nonCoreSources = readFileObjs(packageSources.filter(p => !p.startsWith(`${coreDir}/`)))
   return [
     ...nonEmptyCorpusProblems('gate 01 coreSources', coreSources),
     ...nonEmptyCorpusProblems('gate 01 runtimeSources', runtimeSources),
-    ...corePurityAndSeatHardcodingProblems({
-      corePkgText: read(join(coreDir, 'package.json')),
-      coreSources,
-      runtimeSources,
-    }),
+    ...nonEmptyCorpusProblems('gate 01 nonCoreSources', nonCoreSources),
+    ...corePurityAndSeatHardcodingProblems({ coreSources, runtimeSources }),
+    ...coreBarrelAccessProblems({ repoRoot, coreDir, sources: nonCoreSources }),
   ]
 })
 
@@ -182,10 +182,7 @@ function functionPluginEntryFiles(): string[] {
 }
 
 check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/JSONL writes; function plugin entries: named name/inject/apply, no export default; protocol constant sync, top-level await & client anti-patterns)', () => {
-  const pkgAndCoreSources = readFileObjs([
-    ...walk(join(coreDir, 'src'), ['.ts']),
-    ...walk(join(packageDir, 'src'), ['.ts', '.tsx']),
-  ])
+  const pkgAndCoreSources = readFileObjs(walk(join(packageDir, 'src'), ['.ts', '.tsx']))
   const clientSources = readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts', '.tsx']))
   const testSources = readFileObjs(walk(join(repoRoot, 'tests'), ['.ts', '.tsx', '.mts']))
   const hostSources = readFileObjs(walk(join(packageDir, 'src', 'host'), ['.ts']))
@@ -229,7 +226,7 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
       },
     }),
     ...protocolConstantSyncProblems({
-      sourcesTsText: read(join(coreDir, 'src', 'roster', 'sources.ts')),
+      sourcesTsText: read(join(coreDir, 'roster', 'sources.ts')),
       probeFiles: readFileObjs(walk(join(repoRoot, 'probes'), ['.ts'])),
     }),
     ...clientAntiPatternProblems({ clientSources }),
@@ -276,7 +273,6 @@ check('gate 06: tsconfig resolution, peer dependency pose, running Node floor, -
     packageJsonPath: join(packageDir, 'package.json'),
     upstreamPath: join(repoRoot, 'vendor', 'UPSTREAM.md'),
     rootPackageJsonPath: join(repoRoot, 'package.json'),
-    corePackageJsonPath: join(repoRoot, 'packages', 'cabinet-core', 'package.json'),
     vendorPackageJsonPath: join(repoRoot, 'vendor', 'dsh', 'package.json'),
   }),
   ...importResolutionProblems({
@@ -427,7 +423,6 @@ check('gate 12: published package self-containment, publication closure & bare N
         ...walk(join(packageDir, 'presets'), ['.yml', '.md']),
         join(packageDir, 'cordis.patch.yml'),
       ].filter(existsSync).map(p => ({ path: p, text: read(p) })),
-      libFiles: libFileObjs,
     }),
     ...publishedClosureProblems({
       packageDir,
@@ -470,7 +465,6 @@ check('gate 13: docs & entrypoint relative links & backticked repo paths exist',
     'AGENTS.md',
     'README.md',
     'packages/README.md',
-    'packages/cabinet-core/README.md',
     'packages/dsh-smart-assistant/README.md',
     'packages/dsh-smart-assistant/AGENTS.md',
     'notes/README.md',
@@ -573,7 +567,6 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
     },
   ]
   const nonMarkdownNotePointerFiles = readFileObjs([
-    ...walk(join(coreDir, 'src'), ['.ts']),
     ...walk(join(packageDir, 'src'), ['.ts', '.tsx']),
     ...walk(join(packageDir, 'presets'), ['.yml', '.yaml']),
     ...walk(join(packageDir, 'packs'), ['.yml', '.yaml']),

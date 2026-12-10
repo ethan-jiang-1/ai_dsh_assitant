@@ -29,7 +29,7 @@ import {
   type MatterRecord,
   type MatterStatus,
   type SeatSpec,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import {
   APPROVAL_REJECTED_STEP,

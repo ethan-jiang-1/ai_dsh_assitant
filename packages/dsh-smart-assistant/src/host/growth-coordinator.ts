@@ -63,7 +63,7 @@ import {
   type MatterRecord,
   type SeatSpec,
   type SleepCorrectionSample,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import {
   ingestFileIntoKnowledgeDir,
   resolveAndReadFencedDeliverableTarget,

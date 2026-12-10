@@ -17,7 +17,7 @@ import {
   loadMemoryProposals,
   resolvePrimarySeat,
   type DispatchRecord,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import { readRecentHostLogFile, type CabinetHostLogEntry } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 

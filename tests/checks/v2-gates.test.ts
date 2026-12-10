@@ -13,6 +13,7 @@ import { runChecks, type GateCheckSpec } from '../../checks/verify/run-gates.ts'
 import { deprecatedSuppressionFingerprints } from '../../checks/gates/architecture-boundary.ts'
 import {
   corePurityAndSeatHardcodingProblems,
+  coreBarrelAccessProblems,
   dshCrossVersionGuardrailProblems,
   functionPluginExportShapeProblems,
   sidebarPreservationProblems,
@@ -118,19 +119,52 @@ What.
 `
 
 describe('V2 Group A gates (1–4): architecture boundaries', () => {
-  it('gate 1 catches @deepseek-ai/* in cabinet-core and hardcoded showcase seat IDs while allowing criterion IDs', () => {
+  // M2' re-attestation (single-package merge): core has no separate manifest, so the old
+  // four-dependency-section declaration scan is retired and its negative removed. The import scan
+  // below is now the LOAD-BEARING purity guard (Gate 01 regex is the only thing keeping core DSH-free,
+  // since root node_modules hoists @deepseek-ai). This negative still proves the real property — a core
+  // file that grows one @deepseek-ai/* import goes red — and the seat-hardcoding scan stays exercised.
+  it('gate 1 catches @deepseek-ai/* imports in src/core and hardcoded showcase seat IDs while allowing criterion IDs', () => {
     const problems = corePurityAndSeatHardcodingProblems({
-      corePkgText: JSON.stringify({ name: 'cabinet-core', dependencies: { '@deepseek-ai/cordis': '^1.0.0' } }),
-      coreSources: [{ path: 'packages/cabinet-core/src/bad.ts', text: "import { Context } from '@deepseek-ai/cordis'\n" }],
+      coreSources: [{ path: 'packages/dsh-smart-assistant/src/core/bad.ts', text: "import { Context } from '@deepseek-ai/cordis'\n" }],
       runtimeSources: [
-        { path: 'packages/cabinet-core/src/ok.ts', text: "export const ID = 'research-synthesis'\n" },
-        { path: 'packages/dsh-smart-assistant/src/bad.ts', text: "const seat = 'chief'; const f = 'finance'\n" },
+        { path: 'packages/dsh-smart-assistant/src/core/ok.ts', text: "export const ID = 'research-synthesis'\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/bad.ts', text: "const seat = 'chief'; const f = 'finance'\n" },
       ],
     })
-    expect(problems.some(p => p.includes('forbidden dependencies.@deepseek-ai/cordis'))).toBe(true)
     expect(problems.some(p => p.includes('imports @deepseek-ai/*'))).toBe(true)
     expect(problems.some(p => p.includes("'chief'") && p.includes("'finance'"))).toBe(true)
     expect(problems.some(p => p.includes('ok.ts'))).toBe(false)
+  })
+
+  // New directory-seam barrel guard (replaces the retired package `exports` resolution-layer discipline).
+  // prove-it-red: deep relative imports AND alias subpath deep imports must both go red; the two barrels
+  // (relative or alias) stay green. Covers both deep-insertion forms the Owner required (H1').
+  it('gate 1 barrel guard rejects relative & alias subpath deep-imports into src/core while allowing the index.ts/types.ts barrels', () => {
+    const repoRoot = '/repo'
+    const coreDir = '/repo/packages/dsh-smart-assistant/src/core'
+    const host = (spec: string): { path: string; text: string } => ({
+      path: 'packages/dsh-smart-assistant/src/host/probe.ts',
+      text: `import { x } from '${spec}'\nvoid x\n`,
+    })
+    const deepRelative = coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host('../core/roster/store.ts')] })
+    expect(deepRelative.some(p => p.includes('deep import into src/core'))).toBe(true)
+    const deepAlias = coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host('cabinet-core/roster/store')] })
+    expect(deepAlias.some(p => p.includes('alias subpath deep-import'))).toBe(true)
+    const deepTypes = coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host('../core/roster/types.ts')] })
+    expect(deepTypes.some(p => p.includes('deep import into src/core'))).toBe(true)
+    // Barrels (with/without .ts extension, directory form, and the two aliases) are legal.
+    for (const spec of ['../core/index.ts', '../core/types.ts', '../core', '../core/index', 'cabinet-core', 'cabinet-core/types']) {
+      expect(coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host(spec)] }), spec).toEqual([])
+    }
+    // A client file deep-importing core is caught the same way; non-core relative imports are ignored.
+    const clientDeep = coreBarrelAccessProblems({
+      repoRoot,
+      coreDir,
+      sources: [{ path: 'packages/dsh-smart-assistant/src/client/panels/probe.tsx', text: "import type { T } from '../../core/brain/snapshot.ts'\nvoid T\n" }],
+    })
+    expect(clientDeep.some(p => p.includes('deep import into src/core'))).toBe(true)
+    expect(coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host('./roster-shared.ts')] })).toEqual([])
   })
 
   it('gate 2 catches roots(), resume(), settings.register(), session JSONL writes, and non-ContextFormed MessageSourceMap', () => {
@@ -452,7 +486,7 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     const upstreamPath = join(root, 'UPSTREAM.md')
     const verifyPath = join(root, 'release-verification.json')
     writeFileSync(pkgPath, JSON.stringify({
-      dependencies: { '@deepseek-ai/cordis': '^4.0.0', 'cabinet-core': 'workspace:*' },
+      dependencies: { '@deepseek-ai/cordis': '^4.0.0' },
       scripts: { typecheck: 'tsc' },
       engines: { node: '>=22' },
     }), 'utf8')
@@ -467,7 +501,6 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
       verificationPath: verifyPath,
     })
     expect(depProblems.some(p => p.includes('dependencies.@deepseek-ai/cordis'))).toBe(true)
-    expect(depProblems.some(p => p.includes('dependencies.cabinet-core'))).toBe(true)
     expect(depProblems.some(p => p.includes('--noEmit'))).toBe(true)
     expect(depProblems.some(p => p.includes('prepack'))).toBe(true)
     expect(depProblems.some(p => p.includes('prepublishOnly'))).toBe(true)
@@ -482,7 +515,6 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
       verificationPath: verifyPath,
     })
     expect(shallowDepProblems.some(p => p.includes('prepublishOnly') && p.includes('optionalDependencies'))).toBe(true)
-    expect(depProblems.some(p => p.includes('cabinet-core'))).toBe(true)
     expect(depProblems.some(p => p.includes('engines.dsh is missing'))).toBe(true)
     expect(depProblems.some(p => p.includes('0.2.1-rc.5'))).toBe(true)
 
@@ -520,23 +552,22 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(nodeRuntimeProblems({ required: '', actual: '24.9.0' })).toHaveLength(1)
   })
 
-  it('gate 6a rejects workspace: engines.dsh, incompatible engines.dsh for pinned DSH, Node 22 drift vs vendor/dsh, and cross-package version drift', () => {
+  it('gate 6a rejects workspace: engines.dsh, incompatible engines.dsh for pinned DSH, Node 22 drift vs vendor/dsh, and a root typecheck that skips the core program', () => {
     const root = mkdtempSync(join(tmpdir(), 'v2-gate6-compat-'))
     dirs.push(root)
     const upstreamPath = join(root, 'UPSTREAM.md')
     const verifyPath = join(root, 'release-verification.json')
     const vendorPkgPath = join(root, 'vendor-package.json')
     const rootPkgPath = join(root, 'root-package.json')
-    const corePkgPath = join(root, 'core-package.json')
     const pkgPath = join(root, 'pkg.json')
+    const coreTypecheck = 'tsc -p packages/dsh-smart-assistant/tsconfig.core.json'
 
     writeFileSync(upstreamPath, '| 钉住的 tag | `dsh-v0.2.2-rc.5` |\n', 'utf8')
     writeFileSync(verifyPath, JSON.stringify({ dshReleases: { '0.2.2-rc.5': 'verified' } }), 'utf8')
     writeFileSync(vendorPkgPath, JSON.stringify({ version: '0.2.2-rc.5', engines: { node: '>=24.9.0' } }), 'utf8')
-    writeFileSync(rootPkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=22.19.0' }, scripts: { typecheck: 'pnpm --filter cabinet-core run typecheck' } }), 'utf8')
-    writeFileSync(corePkgPath, JSON.stringify({ version: '0.2.0', engines: { node: '>=22.19.0' } }), 'utf8')
+    writeFileSync(rootPkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=22.19.0' }, scripts: { typecheck: coreTypecheck } }), 'utf8')
 
-    // 1. workspace: engines.dsh + Node 22 floor + version drift across root/core
+    // 1. workspace: engines.dsh + Node 22 floor
     writeFileSync(pkgPath, JSON.stringify({
       version: '0.3.0',
       scripts: { typecheck: 'tsc --noEmit', prepack: 'echo ok', prepublishOnly: 'echo workspace: optionalDependencies' },
@@ -546,13 +577,24 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
       packageJsonPath: pkgPath,
       upstreamPath,
       rootPackageJsonPath: rootPkgPath,
-      corePackageJsonPath: corePkgPath,
       vendorPackageJsonPath: vendorPkgPath,
       verificationPath: verifyPath,
     })
     expect(wsProblems.some(p => p.includes('engines.dsh') && p.includes('workspace:'))).toBe(true)
     expect(wsProblems.some(p => p.includes('engines.node') && p.includes('24.9.0'))).toBe(true)
-    expect(wsProblems.some(p => p.includes('cabinet-core') && p.includes('0.2.0'))).toBe(true)
+
+    // 1b. M2' re-attestation: the retired cabinet-core version-lockstep clause is succeeded by a
+    // root-typecheck clause requiring the core standalone program. A root typecheck that skips it goes red.
+    writeFileSync(rootPkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=24.9.0' }, scripts: { typecheck: 'tsc -p tsconfig.test.json' } }), 'utf8')
+    const skipCoreProblems = dependencyPoseProblems({
+      packageJsonPath: pkgPath,
+      upstreamPath,
+      rootPackageJsonPath: rootPkgPath,
+      vendorPackageJsonPath: vendorPkgPath,
+      verificationPath: verifyPath,
+    })
+    expect(skipCoreProblems.some(p => p.includes('tsconfig.core.json'))).toBe(true)
+    writeFileSync(rootPkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=24.9.0' }, scripts: { typecheck: coreTypecheck } }), 'utf8')
 
     // 2. Valid SemVer engines.dsh that excludes the pinned DSH version
     writeFileSync(pkgPath, JSON.stringify({
@@ -560,13 +602,10 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
       scripts: { typecheck: 'tsc --noEmit', prepack: 'echo ok', prepublishOnly: 'echo workspace: optionalDependencies' },
       engines: { dsh: '>=0.2.1-rc.5 <0.2.2-0', node: '>=24.9.0', pnpm: '>=10.6.0' },
     }), 'utf8')
-    writeFileSync(rootPkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=24.9.0' }, scripts: { typecheck: 'pnpm --filter cabinet-core run typecheck' } }), 'utf8')
-    writeFileSync(corePkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=24.9.0' } }), 'utf8')
     const rangeProblems = dependencyPoseProblems({
       packageJsonPath: pkgPath,
       upstreamPath,
       rootPackageJsonPath: rootPkgPath,
-      corePackageJsonPath: corePkgPath,
       vendorPackageJsonPath: vendorPkgPath,
       verificationPath: verifyPath,
     })
@@ -582,7 +621,6 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
       packageJsonPath: pkgPath,
       upstreamPath,
       rootPackageJsonPath: rootPkgPath,
-      corePackageJsonPath: corePkgPath,
       vendorPackageJsonPath: vendorPkgPath,
       verificationPath: verifyPath,
     })).toEqual([])
@@ -763,15 +801,36 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
     // Prototype keys are not registrations: the lookup must be own-property based.
     expect(rootLayoutProblems({ paths: ['docs/a.md', 'constructor/x.ts'], owners: { docs: 'docs' } }).some(p => p.includes('constructor/'))).toBe(true)
 
-    // Gate 12: leftover cabinet-core + dynamic/require escape + re-export + erased const enum import (BUG-315)
+    // Gate 12: src escape clause (dynamic/require/import escaping the package). M2' re-attestation:
+    // the retired cabinet-core lib-specifier scan was vacuous after the merge, so its negative is removed;
+    // tarball self-containment stays guarded by publishedClosureProblems / builtEsmExportProblems below
+    // and the release-smoke / export-dist artifact scans. The escape clause still tests the real property.
     expect(selfContainmentProblems({
       repoRoot: '/repo',
       packageDir: '/repo/packages/dsh-smart-assistant',
       files: [
         { path: '/repo/packages/dsh-smart-assistant/src/dyn.ts', text: "await import('../../../tools/dev/tmp.mjs')\nrequire('../../../tools/a.mjs')\nimport '../../../outside.mjs'\n" },
       ],
-      libFiles: [{ path: '/repo/packages/dsh-smart-assistant/lib/index.d.ts', text: "export * from 'cabinet-core'\n" }],
-    })).toHaveLength(4)
+    })).toHaveLength(3)
+    // Single-package merge: a host relative import into src/core is now LEGAL (resolves inside packageDir).
+    expect(selfContainmentProblems({
+      repoRoot: '/repo',
+      packageDir: '/repo/packages/dsh-smart-assistant',
+      files: [{ path: '/repo/packages/dsh-smart-assistant/src/host/ok.ts', text: "import { x } from '../core/index.ts'\nvoid x\n" }],
+    })).toEqual([])
+    // vendor/ in dependency positions (module specifier + fs/path call argument) still goes red.
+    const vendorDep = selfContainmentProblems({
+      repoRoot: '/repo',
+      packageDir: '/repo/packages/dsh-smart-assistant',
+      files: [{ path: '/repo/packages/dsh-smart-assistant/src/bad.ts', text: "import { y } from '../../../vendor/dsh/packages/core/tools/src/index.ts'\nconst z = readFileSync('vendor/dsh/x.ts')\nvoid y; void z\n" }],
+    })
+    expect(vendorDep.some(p => p.includes('depends on vendor/'))).toBe(true)
+    // Model-visible prose mentioning vendor/ (the golden-frozen snapshot.ts boundary rule) is NOT a dependency.
+    expect(selfContainmentProblems({
+      repoRoot: '/repo',
+      packageDir: '/repo/packages/dsh-smart-assistant',
+      files: [{ path: '/repo/packages/dsh-smart-assistant/src/core/brain/snapshot.ts', text: "const lines = [\n  '- Boundary Rule: Never search or read host software/repository source files (e.g. vendor/dsh or dev scripts).',\n]\nexport const prompt = lines.join('\\n')\n" }],
+    })).toEqual([])
     expect(builtEsmExportProblems({
       libFiles: [],
       resolvePackageExports: () => [],
@@ -1974,7 +2033,7 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
         'tools/dev/prepare.sh',
         'tools/dev/setup.sh',
         'tools/dev/start.sh',
-        'packages/cabinet-core/src/index.ts',
+        'packages/dsh-smart-assistant/src/core/index.ts',
         'checks/verify/run.ts',
         'vendor/dsh/ignored.mjs',
         'packages/dsh-smart-assistant/lib/index.js',
@@ -1989,7 +2048,7 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
         'tools/dev/extra-helper.js',
         'probes/cdp/new-probe.mjs',
         'tests/checks/new-check.test.mjs',
-        'packages/cabinet-core/src/shim.d.mts',
+        'packages/dsh-smart-assistant/src/core/shim.d.mts',
       ],
       allowlist: [
         'checks/verify/retired.mjs', // stale / missing from disk
@@ -2000,7 +2059,7 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
     expect(dirty.some(p => p.includes('tools/dev/extra-helper.js') && p.includes('new non-TypeScript code file'))).toBe(true)
     expect(dirty.some(p => p.includes('probes/cdp/new-probe.mjs') && p.includes('new non-TypeScript code file'))).toBe(true)
     expect(dirty.some(p => p.includes('tests/checks/new-check.test.mjs') && p.includes('new non-TypeScript code file'))).toBe(true)
-    expect(dirty.some(p => p.includes('packages/cabinet-core/src/shim.d.mts') && p.includes('new non-TypeScript code file'))).toBe(true)
+    expect(dirty.some(p => p.includes('packages/dsh-smart-assistant/src/core/shim.d.mts') && p.includes('new non-TypeScript code file'))).toBe(true)
     expect(dirty.some(p => p.includes('checks/verify/retired.mjs') && p.includes('retired or missing'))).toBe(true)
     expect(dirty.some(p => p.includes('tools/dev/start.sh') && p.includes('permanent Class B/C set'))).toBe(true)
   })

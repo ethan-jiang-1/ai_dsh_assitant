@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 装什么、装到哪
 
-- 这是一个标准 **DSH bundle**（声明 `dsh.bundle.patch: ./cordis.patch.yml`），构建期已由 `tsdown` 自闭内联内部领域纯核 `cabinet-core`。
+- 这是一个标准 **DSH bundle**（声明 `dsh.bundle.patch: ./cordis.patch.yml`），构建期已由 `tsdown` 自闭打包内部领域纯核 `src/core`。
 - 主要组合行：`cabinet-host`（通用宿主 + 浏览器客户端半场）、`cabinet-roster`（Web 专有名册与根会话桥）、三档隔离预设 `preset-cabinet-general` / `preset-cabinet-external` / `preset-cabinet-sealed`，以及禁用全局 `tool-working-directory` 与内置编程预设的覆盖行。
 - 版本要求：DSH `>=0.2.2-rc.5 <0.3.0-0`（在 `package.json` 的 `engines.dsh` 显式声明；DSH 安装与启动优先按 `engines.dsh` 判定兼容性，不兼容宿主自动拒绝并保持 profile 不变）、Node `>=24.9.0`（DSH 0.2.2 已不再支持 Node 22）、pnpm `>=10.6.0`。
 - 运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`。
@@ -79,4 +79,4 @@ node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assi
 - **`tests/host/cabinet-host-and-roster.spec.ts` 是真服务单元级契约回归。** 它使用 DSH 原生测试底座（`createRealCabinetHarness` / `mountAgentLoopTestDependencies`、真实 `Agent`/`Session`、`ToolRuntime` 与 `SystemPrompt`）钉住服务与派遣边界契约，不依赖私域 `FakeAgent`；端到端真实模型循环见 `real-loop-replay-and-chaos.spec.ts`（rung 2）、换目录与预设切换另见 `cabinet-service-contracts.spec.ts`、其余真栈证据在 `cabinet-host-hmr-safety.spec.ts`（rung 3）、`cabinet-composition.spec.ts`（rung 4，真 Loader + 真 patch）与 `pnpm release-smoke`（安装产物）。
 - **`cabinet-composition.spec.ts` 只证明 host 面。** 它用 test-only `cordis.yml` + 真 patch 证明发布出口解析、默认 config 推导与三档注册；**逐档工具枚举**需要 launcher 提供的 `dshHome`/`agentsHome` 闭包（当前 `skill-filesystem` 在 test-only 组合里 never started），仍由 rung 2/5 与发版地板承担。
 - **`cabinet-sealed` 的"零网络"由结构保证，非运行时封堵。** `node:vm` 沙箱去掉 `fetch`，但整机断网依赖 DSH 原生 sandbox 能力；本包的测试只断言工具面不挂 `web_*`。
-- 延后项：per-file 覆盖率阈值（`cabinet-core/src`）、持久化格式变更登记（tombstone 等价物）、性能预算门（本地可选 `pre-push` 防线已通过源码仓 `pnpm install-hooks` 提供）。
+- 延后项：per-file 覆盖率阈值（`src/core`）、持久化格式变更登记（tombstone 等价物）、性能预算门（本地可选 `pre-push` 防线已通过源码仓 `pnpm install-hooks` 提供）。

@@ -41,7 +41,7 @@ import {
   type Figure,
   type FigureTotal,
   type SourceFingerprint,
-} from 'cabinet-core'
+} from '../core/index.ts'
 import {
   isSafeRegularFileInDir,
   recordHostVerificationReceipt,

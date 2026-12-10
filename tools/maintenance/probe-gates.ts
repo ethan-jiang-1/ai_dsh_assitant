@@ -447,7 +447,7 @@ const PROBES: readonly GateProbeSpec[] = [
     },
   },
   {
-    // Gate 1 is the load-bearing physical-layer rule (cabinet-core stays 100% DSH-independent), and
+    // Gate 1 is the load-bearing physical-layer rule (src/core stays 100% DSH-independent), and
     // until this probe existed nothing proved it could still go red: a core that grew one
     // `@deepseek-ai/*` import would have been reported by a gate whose failure path was never exercised.
     id: 'gate-01-核心包引入上游依赖',
@@ -457,7 +457,7 @@ const PROBES: readonly GateProbeSpec[] = [
     expectPattern: /imports @deepseek-ai\//,
     inject: (dir) => {
       writeFileSync(
-        join(dir, 'packages/cabinet-core/src/probe-dsh-import.ts'),
+        join(dir, 'packages/dsh-smart-assistant/src/core/probe-dsh-import.ts'),
         "import type { Context } from '@deepseek-ai/cordis'\n\nexport const probeContext = (ctx: Context): Context => ctx\n",
       )
     },

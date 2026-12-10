@@ -22,7 +22,7 @@ import {
   type FigureTotal,
   type SeatSpec,
   type VerificationTrust,
-} from 'cabinet-core'
+} from '../../core/index.ts'
 import { isSafeRegularFileInDir, readMatchingHostVerificationReceipt } from '../host-fs-gateway.ts'
 import { cabinetLogger } from '../observability.ts'
 import type { CabinetHostService } from '../service.ts'

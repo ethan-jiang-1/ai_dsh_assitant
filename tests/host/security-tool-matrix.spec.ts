@@ -23,7 +23,7 @@ import {
   extractToolPathArgs,
   type HardGuardContext,
   type SeatSpec,
-} from '../../packages/cabinet-core/src/index.ts'
+} from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import {
   createRealCabinetHarness,
   serializeRawSessionLog,

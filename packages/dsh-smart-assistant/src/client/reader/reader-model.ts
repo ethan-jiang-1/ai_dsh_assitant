@@ -1,5 +1,5 @@
 /** Pure data transformations for `SourceLinkedReader`. */
-import type { DeliverableBundleView, DeliverableFileView, Figure, FigureTotal } from 'cabinet-core/types'
+import type { DeliverableBundleView, DeliverableFileView, Figure, FigureTotal } from '../../core/types.ts'
 import { currentProductLang, tr } from '../contract/i18n'
 import type {
   V4DraftTableRow,

@@ -14,7 +14,7 @@ import type {
   ResolvedKnowledgeCollection,
   RoutineSpec,
   SeatSpec,
-} from 'cabinet-core/types'
+} from '../../core/types.ts'
 import { useSyncExternalStore } from 'react'
 
 export interface CabinetScheduleSummary {

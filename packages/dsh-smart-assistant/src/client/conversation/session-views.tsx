@@ -1,5 +1,5 @@
 /** V3.5 Green Box 2 (`conversation.view`): per-session companion tabs `进展与成果` and `TA 记得的`. */
-import type { SeatSpec } from 'cabinet-core/types'
+import type { SeatSpec } from '../../core/types.ts'
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
   findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, pendingOf,

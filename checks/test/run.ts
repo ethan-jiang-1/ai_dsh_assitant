@@ -290,7 +290,6 @@ const BUILT_INPUT_FILES = [
 ]
 
 const BUILT_INPUT_DIRS = [
-  'packages/cabinet-core/src',
   'packages/dsh-smart-assistant/src',
 ]
 

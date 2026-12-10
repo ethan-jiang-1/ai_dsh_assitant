@@ -2,7 +2,7 @@
  * Browser-safe reader route encoding, workspace session focus, and P1-2 right-sidebar navigation helpers.
  * @module dsh-smart-assistant/client/contract/navigation
  */
-import type { DispatchRecord } from 'cabinet-core/types'
+import type { DispatchRecord } from '../../core/types.ts'
 import { findPrimarySeat, type CabinetClientStore } from './api'
 import type { ClientContext } from './contracts'
 import { currentProductLang, fmtErr, tr } from './i18n'

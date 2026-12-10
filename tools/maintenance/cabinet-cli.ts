@@ -20,7 +20,7 @@ import {
   inspectCabinetWorkspace,
   PACK_MANIFEST_FILE,
   planPackUpgrade,
-} from '../../packages/cabinet-core/src/index.ts'
+} from '../../packages/dsh-smart-assistant/src/core/index.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..', '..')

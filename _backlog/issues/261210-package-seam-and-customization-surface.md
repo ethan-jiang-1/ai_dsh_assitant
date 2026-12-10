@@ -50,10 +50,27 @@ opened: 2026-12-10
 | 片 | 内容 | 状态 | 证据 |
 |---|---|---|---|
 | S0 | 环境就绪 + 基线绿（typecheck/build + 台阶5金样 + composition + release-smoke/built-esm 基线） | 已完成 | 625 测试/74 文件 + 17 门禁全绿（2026-12-10） |
-| S1 | 单包合并：**首步变体 spike**（Owner 倾向相对导入，见执行判断 H1/H1'）→ `cabinet-core`→`src/core/` + host/client 29 处导入改相对 + Gate 01 目录化（coreDir 与收集器表达式一并改）+ 新增 barrel 目录守卫（负例覆盖相对/别名子路径深插）+ 退役 Gate 12 空转条款/tsdown 内联/版本锁步/workspace 簿记（机械面约 30+ 文件） | 待执行 | 金样逐字节零 diff + 负控仍红 + **语义变更门禁负例重新证义（M2'）** + 棘轮基线纯前缀替换 + core typecheck 道存续 + release-smoke/built-esm 绿 |
+| S1 | 单包合并：**首步变体 spike**（Owner 倾向相对导入，见执行判断 H1/H1'）→ `cabinet-core`→`src/core/` + host/client 29 处导入改相对 + Gate 01 目录化（coreDir 与收集器表达式一并改）+ 新增 barrel 目录守卫（负例覆盖相对/别名子路径深插）+ 退役 Gate 12 空转条款/tsdown 内联/版本锁步/workspace 簿记（机械面约 30+ 文件） | 已完成 | 全量地板绿 + 金样逐字节零 diff + 23 负控仍红 + M2' 负例重新证义 + M1 基线纯前缀替换 + core typecheck 道存续 + release-smoke/built-esm 绿（见 `### S1 落地证据`） |
 | S2 | 显性化资产（**待生产**，草稿见 [材料](../research/261210-customization-and-package-seam/261210-explicitness-assets-draft.md)）：① `cabinet-customization` 一跳技能 + 规则6数据编辑豁免；② seat/pack/index JSON Schema（core 单一真源 + 同步契约测试）+ `$schema` 解析放行 | 待生产 | 落地后 tests/core + verify + 技能可加载 |
 | S3 | 文档现态化：architecture/packages README/AGENTS 单包叙述 + 修漂移（`packages/README.md:37` knowledge 行、`presets.md:30` rank 400→260）+ **core 源文件 `@module cabinet-core/*` JSDoc + host/client import 注释清扫（L3'，comment-only ~50+ 文件）** + 新 implemented note 取代 V2 双包 aspect + 互链 + Gate 16 挂链 | 待做 | verify Gate 13/16 + note 活拥有者入链 |
 | S4 | 全量收口：`pnpm check` + 发包地板（pack-parity/export-dist/dist-freshness/release-smoke/install-parity）+ 卡归档 | 待做 | 全绿真跑 |
+
+### S1 落地证据（2026-12-10，结构-only · 金样零 diff）
+
+- **全量地板真跑绿**：`pnpm typecheck`（含纯核独立程序 `tsconfig.core.json`）· `pnpm build`（双端 tsdown）· `pnpm test` **626 测试 / 74 文件**（625 基线 + 1 新 barrel 负例；checks=19 spec=52 e2e=2 live=1）· `pnpm verify` **17/17** · `pnpm lint` · `pnpm dup`（0 克隆）。
+- **金样逐字节零 diff**：`DSH_SNAPSHOT=replay` 下 `prompt-and-schema-snapshot`（8）+ `scenario-transcript`（5，四条多轮世界断言「byte-identical」）共 13/13 绿；core 52 文件纯 `git mv`（0 增 0 删），host/client 仅导入说明符改相对，装配提示面不变。
+- **23 负控探针仍红**：`pnpm probe:gates` 23/23 符合预期（gate-01 核心引入上游依赖探针改指 `src/core/probe-dsh-import.ts` 仍 CATCH）。
+- **发包地板**：`release-smoke`（50 文件 tarball、零幻影 `cabinet-core` 说明符、handoff clean、`engines.dsh` 拒绝、headless 组合、live web ACTIVE `/api/cabinet.state ok=true seats=4`、installed lib 与 built bundle 逐字一致零 FiberState）· `built-esm.e2e`（3/3）· `pack-parity`（50 文件一致）· `bootstrap-guards-smoke` 全绿。`vendor/dsh` 只读洁净（`git status --porcelain` 空）。
+- **M1 棘轮基线纯前缀替换等价**：`unknown-casts.baseline.json` 20 键 / 35 指纹，3 键纯前缀替换（`packages/cabinet-core/src/`→`packages/dsh-smart-assistant/src/core/`），remap 后 deep-equal=true、指纹多重集模前缀不变=true；`deprecated-suppressions.baseline.json` 7 键 / 12 指纹零改动（无 core 键）。
+- **M1 core 独立 typecheck 道存续**：`packages/cabinet-core/tsconfig.json`→`packages/dsh-smart-assistant/tsconfig.core.json`，严格旗标逐字不变（仅 `rootDir`/`include` 随迁 `src/core`）；根 `package.json` typecheck 跑该独立程序，根 `tsconfig.json` 引用同步；Gate 6a 改要求根 typecheck 含 `tsconfig.core.json`。
+- **M2' 语义变更门禁负例重新证义**（退役条款旧负例同步退役，不留空转红测）：
+  - Gate 01：core 独立 manifest 四依赖段 dep-scan 退役（旧 `forbidden dependencies` 负例移除）；**import-scan 是唯一纯度守卫**，其负例保留并证红；新增 `coreBarrelAccessProblems` barrel 守卫负例（相对深插 `../core/roster/store.ts` + 别名子路径深插 `cabinet-core/roster/store` 双红，两 barrel 相对/别名/目录形皆绿）；**prove-it-red**：临时空转 barrel 守卫→负例红→恢复→绿。
+  - Gate 06a：`cabinet-core` 禁入依赖 + 双包版本锁步条款退役（旧负例移除）；root-typecheck 须跑 `tsconfig.core.json` 新负例证红。
+  - Gate 07b：`cabinet-core/types` 说明符白名单→目录级 type-only（触达 `src/core` 的相对/别名导入仅允 `import type`）；别名 type-only 负例仍绿。
+  - Gate 12：`lib/` 零 `cabinet-core` 说明符扫描退役（空转，旧负例移除；发包自闭改由 `publishedClosureProblems`/`builtEsmExportProblems` + release-smoke/export-dist 产物扫描守）；src 越界负例保留（3 红）+ `../core/` 合并后合法绿 + vendor 依赖位置（模块说明符/调用实参）红、模型可见 prose（snapshot.ts 边界规则）绿。
+- **退役包壳**：删 `packages/cabinet-core/{package.json,tsconfig.json,README.md}`；host devDeps 去 `cabinet-core:workspace:*`；`pnpm install` 重链（lockfile 移除 cabinet-core importer）；`vitest.config.ts` coverage include 重指 `src/core`。
+- **死路修法（无回退）**：未触发 `git reset --hard`。唯一中途红：Gate 13 把 docs 裸反引号 `tsconfig.core.json` 当仓根路径校验报红（该文件实在包内）→ 改全路径 `packages/dsh-smart-assistant/tsconfig.core.json` 修复，非死路。
+- **S3 留痕（本批不做）**：core 源文件 `@module cabinet-core/*` JSDoc + host/client import 注释清扫（comment-only ~50+）、新 implemented note 取代 V2 双包 aspect + 互链、architecture/packages README 单包叙述深化与 `presets.md` rank 漂移，仍归 S3。
 
 ## 仍未取
 
