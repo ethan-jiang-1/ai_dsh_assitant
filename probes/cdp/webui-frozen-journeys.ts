@@ -571,9 +571,15 @@ try {
     await page.waitFor('return Boolean(document.querySelector(\'[data-testid^="dsha-memhub-deliv-"] button\'))', 'J9 deliverable card', 10_000)
     await page.click('[data-testid^="dsha-memhub-deliv-"] button', 'J9 open deliverable in Reader')
     await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-source-linked-reader"]\'))', 'J9 SourceLinkedReader open', 15_000)
-    const j9HasFact = await page.evaluate('Boolean(document.querySelector(\'[data-testid^="dsha-reader-fact-"]\'))', false)
+    // BUG-615: only a fact that carries a citation renders as a <button> that issues the
+    // `cabinet.source` read; a citation-less fact is a non-interactive <div>. Matching the bare
+    // `[data-testid^="dsha-reader-fact-"]` selector could click a <div> (no-op) and then time out
+    // with no source panel at all. Select the interactive form and fail loudly if the fixture
+    // stops producing one.
+    const j9CitingFact = 'button[data-testid^="dsha-reader-fact-"]'
+    const j9HasFact = await page.evaluate(`Boolean(document.querySelector(${JSON.stringify(j9CitingFact)}))`, false)
     if (j9HasFact) {
-      await page.click('[data-testid^="dsha-reader-fact-"]', 'J9 click citation')
+      await page.click(j9CitingFact, 'J9 click citation')
       await delay(250)
       const j9SrcReady = await page.evaluate(`
         Boolean(document.querySelector('[data-testid="dsha-reader-src-code"]'))
@@ -582,7 +588,7 @@ try {
         await page.evaluate(`(() => {
           const tab = document.querySelector('[data-testid="dsha-reader-tab-evidence"]')
           if (tab instanceof HTMLElement) tab.click()
-          const fact = document.querySelector('[data-testid^="dsha-reader-fact-"]')
+          const fact = document.querySelector(${JSON.stringify(j9CitingFact)})
           if (fact instanceof HTMLElement) fact.click()
           return true
         })()`, false)

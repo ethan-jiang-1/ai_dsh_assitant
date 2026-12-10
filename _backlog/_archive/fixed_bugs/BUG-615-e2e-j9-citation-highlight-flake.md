@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-10
 ---
 
 # BUG-615：`pnpm e2e` 的 J9 引文高亮旅程间歇性 30s 超时（首跑红、次跑全绿）
 
-> 严重级别：P2（CI 阻塞门的确定性抖动，不改产品行为但会误红）｜发现：2026-12-10（261210 收口过程）｜状态：排查中
+> 严重级别：P2（CI 阻塞门的确定性抖动，不改产品行为但会误红）｜发现：2026-12-10（261210 收口过程）｜状态：已修 ｜审查：agent — 探针改动跑 `pnpm check`（632/75 + 17/17）+ `pnpm e2e` 连跑 3/3 全绿 ｜去向：none（缺陷 why 住本卡；probe 属测试基础设施，无持久权衡需另立 Note）
 
 ## 现象与现场证据
 
@@ -26,6 +26,21 @@ opened: 2026-12-10
 **假设 B**：J9 的 30s 等待本身过紧（首跑时机器更热/更冷）。但现场是「面板根本没挂载」而非「内容未渲染」，B 只能解释部分。
 
 **假设 C（已排除）**：本次单包合并/显性化资产改动引入回归。反证：core 52 文件纯 `git mv` 零内容改动、`DSH_SNAPSHOT=replay` 金样逐字节零 diff、`reader-and-markdown.spec.ts` 与 `verify-deliverable-diagnostics.spec.ts` 全绿，且同 commit 次跑 12/12 绿。
+
+### 根因（已确认，2026-12-10）
+
+**近因已由现场反证固定：J9 点中的元素不是可交互事实。**
+
+- 失败现场保留的 home（`runtime/tmp/cdp/frozen/home-2Yu0s2`）完好：`cabinet/desk/inbox/q4-budget-ledger.csv` 在，`report.md` 引文坐标正确 ⇒ 不是文件丢失或 inbox 搬家竞态（`DeskInboxWatcher` 只检测不搬文件，也不做落盘搬迁）。
+- 用现场内容直跑 `parseDeliverableSections`：`report.md` 产出 **1 条带引文** 事实（`citation: inbox/q4-budget-ledger.csv:L2-L3`）；`README.md` 产出 **0 条**。
+- 关键反证：`reader-tab.tsx` 的 `loadSource` 无论成功还是失败都会写入 `sourceLines`（失败写一行「未找到引用的原文文件」），而面板由 `sourceLines.length > 0` 门控。失败现场**既无 `dsha-reader-src-code` 也无错误行** ⇒ `loadSource` 从未被调用 ⇒ 点击命中的是**无引文事实**（`source-linked-reader.tsx:152` 带引文渲染 `<button>` 并 `onClick`；`:169` 无引文渲染不可点 `<div>`），而探针用的是裸 `[data-testid^="dsha-reader-fact-"]`，会命中 `<div>` 后空等 30s。
+- 未能完全归因的一点（如实留存）：为何该轮首个匹配元素是非交互形态（候选：首屏渲染/内容切换时序）未单独取证；但修复以「只选交互形态」消灭该失败类，不做猜测性结论。
+
+## 修复（2026-12-10 已落地）
+
+`probes/cdp/webui-frozen-journeys.ts` J9：选择器从 `[data-testid^="dsha-reader-fact-"]` 收窄为 `button[data-testid^="dsha-reader-fact-"]`（只有带引文的事实可点击并触发 `cabinet.source` 读取），回退分支同步使用同一选择器；注释记录 BUG-615 原因。夹具若不再产出可点击事实，J9 会显式跳过而不再盲点。
+
+验证：`pnpm e2e` 连跑 3 次 **12/12 全绿**（含 J9）；`pnpm check` 632/75 + 17/17 绿。
 
 ## 复现
 

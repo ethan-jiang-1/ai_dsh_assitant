@@ -12,7 +12,7 @@
 
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
-| [BUG-615](BUG-615-e2e-j9-citation-highlight-flake.md) | P2 | 排查中 | `pnpm e2e` J9 引文高亮间歇 30s 超时（首跑红次跑绿，疑 inbox 防抖搬家竞态） |
+| （当前无活跃缺陷） | — | — | — |
 
 ## 缺陷卡模板
 
@@ -89,4 +89,3 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| [BUG-615](BUG-615-e2e-j9-citation-highlight-flake.md) | `pnpm e2e` J9 引文高亮间歇 30s 超时（首跑红次跑绿，疑 inbox 防抖搬家竞态） | P2 | 2026-12-10 |
