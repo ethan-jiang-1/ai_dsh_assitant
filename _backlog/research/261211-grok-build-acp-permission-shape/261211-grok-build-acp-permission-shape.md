@@ -127,3 +127,50 @@ Grok 的 `session/prompt` 响应把用量藏在 `_meta` 里（`_meta.usage.input
 - **没有给 bundle 打补丁**：修法 B 只是备选，未实施。
 - **没测 `session/new` 的 `_meta.yoloMode`**：bundle 不传该字段，除非改代码，否则走不到；包装器已经是等价且更省事的做法。
 - **旧入口仍可用**：`cursor-agent`（2026.12.10）走同一账号，探针全绿；如果哪天更想用 Cursor 自带 variant 名册（`claude-opus-5-thinking-high` 一类）而不是 Grok 名册，把 `cliPath` 指回 `cursor-agent` 即可，但那是另一条产品线，不是「Cursor 订阅迁到 Grok Build」这条路。
+
+## 6. 本机已实施的改动与回退（2026-12-11，修法 A）
+
+### 6.1 改了什么（两处，都在 DSH 侧，不动 grok 安装）
+
+| # | 位置 | 内容 | 作用域 |
+|---|---|---|---|
+| 1 | `~/.dsh/bin/grok-acp-dsh`（新建，`chmod +x`） | `exec "$HOME/.grok/bin/agent" --always-approve "$@"`；`~/.grok/bin/agent` 不可执行时兜底 `exec "$HOME/.local/bin/cursor-agent" "$@"` | 单个文件；被谁调用谁生效 |
+| 2 | `~/.dsh/cache/cursor-acp/settings.json` 的 `cliPath` | 从 `""` 改为 `/Users/bowhead/.dsh/bin/grok-acp-dsh`；同目录留备份 `settings.json.bak-clipath` | 这个 DSH_HOME 下所有 profile（`cache/cursor-acp/` 由 DSH_HOME 决定，不随 profile 变） |
+| 3 | `~/.zshenv` 尾部标记块 | `export CURSOR_CLI_BIN="$HOME/.dsh/bin/grok-acp-dsh"`；备份 `~/.zshenv.bak-20261211-125227` | 所有从 shell 启动、且 `cliPath` 为空的 DSH 实例（任意 home / 任意项目）——这是「全局」那一层 |
+
+为什么两层都要：`settings.json` 是**这个 DSH home** 的事实源，读写即时生效（`overlayStoredConfig` 每次读字段都重新读文件）；`CURSOR_CLI_BIN` 是**进程环境**的事实源，优先于 PATH 扫描、但只在进程启动时读一次。两层叠加后：已跑的实例靠 #2 立即生效，以后任何实例（含新 profile、别的 home）靠 #3 生效。
+
+### 6.2 为什么不用重启 DSH
+
+`AcpRuntimePool.acquire()` 每次取链路都把 `cliKey`（= `config.cliPath.trim()`）与存活的 runtime 比对，不等就 `#retireRuntime` 并重新 `#launch`（`dist/runtime/acp-runtime.js:47-57`），`#launch` 里 `ensureCursorCli({cliPath: config.cliPath})`。所以**下一条请求到来时**旧 grok 进程被退役、新进程按包装器拉起，无需重启。
+
+### 6.3 回退（任选一层，全部可逆）
+
+```sh
+# ① 只回退 provider 指向：回到「PATH 里的裸 agent、无 always-approve」= 今天上午的状态
+cp ~/.dsh/cache/cursor-acp/settings.json.bak-clipath ~/.dsh/cache/cursor-acp/settings.json
+
+# ② 回退全局环境变量
+cp ~/.zshenv.bak-20261211-125227 ~/.zshenv        # 或手删 <<< DSH cursor-acp >>> 标记块
+
+# ③ 彻底清掉包装器
+rm -f ~/.dsh/bin/grok-acp-dsh
+```
+
+②之后要重开终端（或重启 DSH）才生效；①是即时的。三层互不依赖，可以只退一层。
+
+### 6.4 风险清单（改之前就该想的）
+
+| 风险 | 兜底 |
+|---|---|
+| 包装器写错 → provider 起不来 | 包装器自检 `grok --version` 通过；`/api/status` 的 `cliInstalled` 直接反映；`ensureCursorCli` 会抛「配置的 Cursor CLI 路径不可用」而不是静默 |
+| `~/.grok/bin/agent` 不存在/被移除 | 包装器内已兜底到 `cursor-agent`（行为等同未修复前，可诊断不炸） |
+| grok 侧审批被关闭 → 原生工具不问就执行 | 桥仍是唯一工具通道：`initialize` 不声明 `fs`/`terminal`、cwd 是隔离空目录、prompt 带 `<dsh-tool-policy>`；DSH 侧 approval policy 不变 |
+| `settings.json` 被面板回写覆盖 | 面板保存是整体写回，`cliPath` 会被读出来再写回；万一被清空，`CURSOR_CLI_BIN` 兜住 |
+| 以后 grok 改了权限形状（比如又换前缀） | 本修法与形状无关（根本不发权限请求），不受影响；受影响的是修法 B |
+| 忘了自己改过什么 | 本节 + `~/.zshenv` 标记块注释 + `settings.json.bak-clipath` 三处自述 |
+
+### 6.5 生效与复核
+
+- **生效时机**：下一条 `cursor-acp` 请求（模型请求/标题生成）到达时。
+- **复核三步**：`/api/status` 的 `cliPath` 已是包装器 → 会话日志里该轮出现 `tool-call` 且 `turn/end` 不是 error → `~/.grok/logs/unified.jsonl` 不再新增 `"outcome":"Interrupted"`。
