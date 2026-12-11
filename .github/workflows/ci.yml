@@ -37,35 +37,18 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Prepare vendor/dsh artifacts (idempotent)
-        run: bash tools/dev/prepare.sh
-
-      - name: Run full check floor (typecheck + lint + dup + build + Vitest + 16 verify gates + wiring)
-        run: pnpm check
-
-      - name: Run gate negative-control probes (prove-it-red)
-        run: pnpm probe:gates
-
-      # Blocking gate. The frozen journeys used to sit behind continue-on-error while BUG-094 (a race in
-      # the probe's composer submit helper) was open; closing it promotes the lane, per the rule that a
-      # manual lane only becomes required once it is actually green.
       - name: Setup Chrome for the CDP journeys
         uses: browser-actions/setup-chrome@v1
 
-      - name: Prepare the isolated dev profile
-        run: bash tools/dev/setup.sh
-
-      - name: Run the frozen browser journeys (DOM + disk, keyless replay)
-        run: pnpm cdp:journeys
-
-      - name: Run dirty UX walk geometry & physics invariants across all screens and 5 viewports
-        run: pnpm walk:dirty
-
-      - name: Verify pnpm/npm tarball & manifest parity
-        run: pnpm pack-parity
-
-      - name: Verify clean-profile package install & boot smoke
-        run: pnpm release-smoke
+      # The blocking floor is one command so local and CI cannot drift: `pnpm ci` prepares
+      # vendor/dsh artifacts, runs the full check (typecheck + lint + dup + build + Vitest + 16
+      # gates + wiring), proves the gates can go red (`probe:gates`), sets up the isolated dev
+      # profile, runs the frozen journeys and dirty UX walk, then verifies tarball parity and a
+      # clean-profile install/boot. The frozen journeys used to sit behind continue-on-error while
+      # BUG-094 (a race in the probe's composer submit helper) was open; closing it promoted the
+      # lane, per the rule that a manual lane only becomes required once it is actually green.
+      - name: Run the CI floor
+        run: pnpm ci
 
       - name: Verify vendor/dsh remained strictly read-only
         run: test -z "$(git -C vendor/dsh status --porcelain)"
