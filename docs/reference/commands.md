@@ -22,7 +22,7 @@
 | `pnpm verify:fast` | 跳过慢速重建门禁的快速校验 |
 | `pnpm verify-notes-archive` | 只读校验 `notes/archived/manifest.json` 封条；加 `--write` 先证明旧封条仍匹配再追加新文件哈希 |
 | `pnpm check` | 收尾地板：`typecheck` → `lint` → `dup` → `test` → `verify` |
-| `pnpm check:ci` | CI 阻塞地板（勿名 `ci`：`pnpm ci` 是 pnpm 内建的 clean-install）（与 `.github/workflows/ci.yml` 同一份清单，CI 只调它）：`prepare` → `check` → `probe:gates` → `setup` → `cdp:journeys` → `walk:dirty` → `pack-parity` → `release-smoke` |
+| `pnpm check:ci` | CI 阻塞地板（与 `.github/workflows/ci.yml` 同一份清单，CI 只调它）：`prepare` → `check` → `probe:gates` → `setup` → `cdp:journeys` → `walk:dirty` → `pack-parity` → `release-smoke`。**不要把它命名为 `ci`**：`pnpm ci` 是 pnpm 内建的 `clean-install`，会静默跑成一次安装 |
 | `pnpm check:ui` | 前端改动的单条最小验证地板：`build` → `tests/client` spec → `verify:fast` → `cdp:journeys` → `walk:dirty` |
 | `pnpm e2e` | **最快 E2E 地板（~27s）**：`build` + `cdp:journeys` 的 12 条真浏览器冻结旅程（DOM + 磁盘 + 会话账本）。改动客户端后先跑这条 |
 | `pnpm e2e:full` | `pnpm check:ui` 的别名（~100s）：+ client spec 车道 + `verify:fast` + `walk:dirty` 6 视口几何。改布局/样式时跑 |
