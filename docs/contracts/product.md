@@ -57,6 +57,8 @@
 | `ui-agent-team` | `disabled: true` | 隐藏 DSH 0.2.2 输入栏 `TeamModeToggle` 开关，避免与幕僚台「事项 + 原生隔离专席子代理」心智冲突；开发者可由 profile patch 恢复 |
 | `skill-office` | `disabled: true` | 关闭 DSH 0.2.2 全局办公脚本技能（避免向无 Shell 的幕僚档位注入依赖 Python/Shell 的办公脚本提示；宿主右栏 `office-kit` 文档预览继续启用） |
 
+> **覆盖语义（2026-12-12 实测）**：DSH 0.2.2 的裸 `- id:` 对 `config` 是**整块替换**，不是深合并——只写一个键会把上游同名行的其余键一起抹掉（用临时 profile 写 `- id: webserver` + 单键，`--dump-config` 后原 `host`/`port`/`tls`/`compression` 全消失）。因此本表每一条**带 `config` 的覆盖必须自带上游同名行的全部键**（当前 `session-query-sqlite` 即 path+openAt 同覆盖）；升级 `vendor/dsh` 时若上游给这些行加了键，必须同步补进来，否则会静默丢失。
+
 > **红线**：`ui-sidebar` **永不**加入覆盖禁用列表（由 Gate 3 硬守）。
 
 ## 四、关键决策与已否决路线（唯一正本在 `notes/`）

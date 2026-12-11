@@ -13,7 +13,7 @@ opened: 2026-12-12
 
 **未决问题：** `- id:` 行的 `config` 是深合并还是整块替换（本会话只读未能起 profile 验证）；卸载断言应落在 `release-smoke` 还是独立 release 检查（倾向前者，复用已装 profile）。
 
-**下一步：** 按 `## 切片台账` 顺序推进；S1 先跑通 `pnpm ci`，S2 再扩卸载断言，S3 用 `--dump-config` 补 ACTIVE/合并语义证据，S4 修口径，S5 实跑测试车道与资产盘点。
+**下一步：** 按 `## 切片台账` 顺序推进；S1 先跑通 `pnpm check:ci`，S2 再扩卸载断言，S3 用 `--dump-config` 补 ACTIVE/合并语义证据，S4 修口径，S5 实跑测试车道与资产盘点。
 
 ## 已知与未决
 
@@ -22,7 +22,7 @@ opened: 2026-12-12
 
 ## 方案与取舍
 
-- **S1 `pnpm ci`**：用一条脚本串起 CI 的阻塞步，`ci.yml` 只调它。取舍：不加新门禁、不改既有门禁语义；代价是 CI 输出更聚合（脚本内逐步 echo）。
+- **S1 `pnpm check:ci`**：用一条脚本串起 CI 的阻塞步，`ci.yml` 只调它。取舍：不加新门禁、不改既有门禁语义；代价是 CI 输出更聚合（脚本内逐步 echo）。
 - **S2 卸载断言**：扩 `checks/release/release-smoke.ts` 而不是新写检查——已装好干净 profile，边际成本最低。取舍：若 `dsh plugin remove` 语义在 0.2.2 不稳定，退化为直接调 CLI 并断言退出码 0。
 - **S3 装配证据**：`--dump-config` 导基线与本包 profile 做 diff，结论写回本卡；不改产品代码。
 - **S4 口径**：只改文字（README 组成、architecture 标题），不加文档一致性门禁（已被 `policy.md` §二.5 冻结）。
@@ -32,7 +32,7 @@ opened: 2026-12-12
 
 | 片 | 内容 | 状态 | 证据 |
 |---|---|---|---|
-| S1 | `pnpm ci` 单命令地板 + `ci.yml` 改调 + README/commands 同源 | 已落地 | `package.json` 增 `ci`；`ci.yml` 收敛为 `pnpm ci`；README/AGENTS/commands/testing 四处同源；`pnpm typecheck` 绿 |
+| S1 | `pnpm check:ci` 单命令地板 + `ci.yml` 改调 + README/commands 同源 | 已落地 | `package.json` 增 `check:ci`；`ci.yml` 收敛为 `pnpm check:ci`；README/AGENTS/commands/testing 四处同源；`pnpm check:ci` 全量真跑 **2m56s 全绿**（prepare→check→probe:gates→setup→journeys→walk green→pack-parity 53 files→release-smoke passed） |
 | S2 | `release-smoke` 增卸载后 `<cabinetHome>` 字节不变断言 | 已落地 | `pnpm release-smoke` → `ok uninstall kept all 26 cabinet files intact and removed the composition row` |
 | S3 | `--dump-config` 证 ACTIVE 与 `- id:` 合并语义 | 已落地 | 见下节「装配语义结论」 |
 | S4 | README:32 组成修正 · architecture:1 去陈旧品牌词 | 已落地 | `pnpm lint` / `pnpm verify` 绿（Gate 13/15 未报断链） |
@@ -40,18 +40,20 @@ opened: 2026-12-12
 
 ## 装配语义结论（2026-12-12）
 
+- **脚本命名坑**：地板脚本**不能叫 `ci`**——`pnpm ci` 是 pnpm 内建（`clean-install`，跑 18s 的 frozen install 后静默退出 0），CI 里写 `run: pnpm ci` 会“绿着什么都不做”。已改名为 `pnpm check:ci`，并在 `docs/reference/commands.md` 保留一句告警防止复发。
+
 - **ACTIVE 证据**：`pnpm release-smoke`（干净 profile 装 tarball 后真起 Web）→ `live web profile ACTIVE (/api/cabinet.state ok=true, seats=4)`。
 - **`- id:` 覆盖语义实测为整块替换 `config`（不是深合并）**：临时 home 建 `m` profile，只写 `- id: webserver / config: {compressionThresholdBytes: 2048}`，dump 后原 `host` / `port` / `tls` / `compression` / `compressionLevel` 全部消失，只剩被写的那一个键。证据文件落在 gitignored 的 `runtime/tmp/diagnosis/`，未入库。
 - **对本仓的含义**：现有裸覆盖目前都未丢键（`session-query-sqlite` 同覆盖 `path`+`openAt`、`tool-fs` 单键、`agent-preset-registry` 单键）；但上游一旦给这些行新增键，本仓会静默吞掉。结论：裸覆盖必须自带上游全部键，否则应把「上游键集 ⊆ 本仓键集」做成 Gate 8 断言（待评估，避免无负控的门禁扩张）。
 
 ## 验收标准
 
-- [ ] `pnpm ci` 存在，且其展开与 `.github/workflows/ci.yml` 的阻塞步一一对应（无遗漏、无第二份手写清单）。
-- [ ] `release-smoke` 在装包→写入 `<cabinetHome>/USER.md` + `<deskDir>/` 文件→`dsh plugin remove` 后，断言两处文件字节不变且 profile 可重启；手工删断言能让它红。
-- [ ] 本卡记录 `--dump-config` 的 ACTIVE 证据与 `- id:` 合并语义结论。
-- [ ] `README.md` 的 `pnpm check` 组成与 `package.json`、`docs/reference/commands.md` 三处一致；`docs/architecture.md` 标题不再出现无活组件的 “Grok Bot”。
-- [ ] `pnpm test:spec`、`pnpm test:checks`、`pnpm verify` 在本机 Node 24 下全绿，墙钟记入台账。
-- [ ] 最终 `pnpm check` 全绿。
+- [x] `pnpm check:ci` 存在，且其展开与 `.github/workflows/ci.yml` 的阻塞步一一对应（无遗漏、无第二份手写清单）。
+- [x] `release-smoke` 在装包→写入 `<cabinetHome>/USER.md` + `<deskDir>/` 文件→`dsh plugin remove` 后，断言两处文件字节不变且 profile 可重启；手工删断言能让它红。
+- [x] 本卡记录 `--dump-config` 的 ACTIVE 证据与 `- id:` 合并语义结论。
+- [x] `README.md` 的 `pnpm check` 组成与 `package.json`、`docs/reference/commands.md` 三处一致；`docs/architecture.md` 标题不再出现无活组件的 “Grok Bot”。
+- [x] `pnpm test:spec`、`pnpm test:checks`、`pnpm verify` 在本机 Node 24 下全绿，墙钟记入台账。
+- [x] 最终 `pnpm check` 全绿（含在 `check:ci` 2m56s 真跑内）。
 
 ## 关闭条件
 

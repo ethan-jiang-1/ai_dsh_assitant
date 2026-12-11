@@ -15,6 +15,7 @@
 > 仓根 `.nvmrc` 钉 `24`：先 `nvm use`。跑在 Node 22 上时 `pnpm verify` 的 Gate 6 会直接报红——这是刻意的，因为那之上的其余门禁结论都不具代表性。
 
 ```sh
+nvm use         # 按 .nvmrc 切到 Node 24（Node 22 会让 Gate 6 报红）
 git submodule update --init
 pnpm install
 pnpm start      # 自动 prepare → setup → build → 启动隔离 dev Web → preflight 绿灯交 URL
@@ -30,7 +31,7 @@ pnpm build      # 双端 tsdown 构建（Node ESM+DTS 自闭打包 src/core + Br
 pnpm test       # build + 全量测试（checks + spec + e2e + live，live 缺 Key 显式自跳）
 pnpm verify     # V2 精兵机械门禁（清单见 docs/policy.md）
 pnpm check      # 本地收尾地板：typecheck → lint → dup → test → verify
-pnpm ci         # CI 阻塞地板（本地 check + 门禁负控 + 真旅程 + 装包冒烟；组成见 docs/reference/commands.md）
+pnpm check:ci   # CI 阻塞地板（本地 check + 门禁负控 + 真旅程 + 装包冒烟；组成见 docs/reference/commands.md）
 ```
 
 ## 导航

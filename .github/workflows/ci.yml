@@ -40,7 +40,7 @@ jobs:
       - name: Setup Chrome for the CDP journeys
         uses: browser-actions/setup-chrome@v1
 
-      # The blocking floor is one command so local and CI cannot drift: `pnpm ci` prepares
+      # The blocking floor is one command so local and CI cannot drift: `pnpm check:ci` prepares
       # vendor/dsh artifacts, runs the full check (typecheck + lint + dup + build + Vitest + 16
       # gates + wiring), proves the gates can go red (`probe:gates`), sets up the isolated dev
       # profile, runs the frozen journeys and dirty UX walk, then verifies tarball parity and a
@@ -48,7 +48,7 @@ jobs:
       # BUG-094 (a race in the probe's composer submit helper) was open; closing it promoted the
       # lane, per the rule that a manual lane only becomes required once it is actually green.
       - name: Run the CI floor
-        run: pnpm ci
+        run: pnpm check:ci
 
       - name: Verify vendor/dsh remained strictly read-only
         run: test -z "$(git -C vendor/dsh status --porcelain)"

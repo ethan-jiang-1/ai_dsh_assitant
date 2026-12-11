@@ -67,7 +67,7 @@ pnpm test       # build + Vitest 全量（checks + spec + e2e + live，live 缺 
 pnpm verify     # V2 精兵机械门禁（详见 docs/policy.md）
 pnpm e2e        # build + 12 条真浏览器冻结旅程（~27s，最快的端到端地板）
 pnpm check      # typecheck → lint → dup → test → verify
-pnpm ci         # CI 阻塞地板：与 .github/workflows/ci.yml 同一份清单（组成见 docs/reference/commands.md）
+pnpm check:ci   # CI 阻塞地板：与 .github/workflows/ci.yml 同一份清单（组成见 docs/reference/commands.md）
 ```
 
 完整命令清单见 [`docs/reference/commands.md`](docs/reference/commands.md)。
