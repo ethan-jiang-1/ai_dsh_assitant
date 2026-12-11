@@ -6,9 +6,8 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261212 接手体检黄项整改](261212-l1-diagnosis-yellow-remediation.md) | 待落地 | 把 L1 诊断的 7 项黄项落到门禁、单一事实源与实跑证据 |
 
-已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
+（暂无活跃问题卡；已结卡见[已结问题归档](../_archive/settled_issues/README.md)。）
 
 ## 写一张卡
 
