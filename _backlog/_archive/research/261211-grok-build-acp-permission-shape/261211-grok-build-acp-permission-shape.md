@@ -7,11 +7,13 @@ intent: 给出可复现的形状对照（Cursor 时代 vs Grok Build）、三条
 
 ## 0. 背景事实（外部来源）
 
-- Cursor 于 2026-08 被收购、2026-11-30 更名 Grok Build，桌面端与终端统一；老 Cursor 账号与订阅延续，终端 TUI 命令是 `grok`（[animaapp 说明](https://animaapp.com/blog/zh-tw/agentic-zh-tw/what-is-grok-build-zh-tw/)、[devhints cheatsheet](https://devhints.io/grok-build)）。
-- Cursor CLI 迁移到统一 CLI 的官方动作就是 `cursor-agent update --channel grok`（[cheatsheet](https://devhints.io/grok-build)）。
-- 计费上 Cursor 与 Grok 归到同一张 X Subscription 账单/共享池（[docs.x.ai](https://docs.x.ai/x-subscription/grok-bot)）。
+复核口径（2026-12-11 二次复核）：下面三条里，只有标题级事实被二次取到；**本篇的技术结论不依赖它们**，依赖的是本机 grok 的实测载荷（§1）与三臂实验（§7）。
 
-也就是说：本机 `~/.local/bin/agent -> ~/.grok/bin/agent`（grok 2.0.15）**不是装错，是正确终点**；`cursor-agent`（2026.12.10）是仍在的旧入口。
+- 「Cursor 现在是 Grok Build」：[animaapp 文章](https://animaapp.com/blog/zh-tw/agentic-zh-tw/what-is-grok-build-zh-tw/)的页面标题即「Cursor 現在 Grok Build」（**仅核到标题**，正文被截断）；具体日期（2026-08 收购、2026-11-30 更名）与「老账号/订阅延续」来自首轮检索的二手摘要，**未二次核实**。
+- ~~「官方迁移动作是 `cursor-agent update --channel grok`」~~：**已不采信**。[devhints 速查](https://devhints.io/grok-build)二次只取到标题；而本机 `cursor-agent 2026.12.10 update --help` 的 `--channel` 只列 `cursor | prod | lab`，**没有 `grok`**。本机 `~/.local/bin/agent -> ~/.grok/bin/agent` 是怎么来的（Grok Build 安装器 / 用户手动）未取证，也不需要取证。
+- 计费并轨（docs.x.ai X Subscription）：未二次核实，与技术结论无关。
+
+可以放心依赖的事实只有两条：① 本机 `agent` 就是 Grok Build（`grok 2.0.15 [unified]`，`/api/status` 自证）；② 用户是 Cursor 订阅用户、**要用 Grok Build 这条线**（用户明示）。所以把 `agent` 当成「装错了的二进制」是错的方向；`cursor-agent`（2026.12.10）是仍在的旧入口，只作回退。
 
 ## 1. 根因：同一个「问权限」，两家给的东西不一样
 
@@ -23,7 +25,7 @@ bundle 的判定入口是 `dist/session/permission.js` 的 `parseCursorPermissio
 | 2 | `title = "<server>: <tool>"` | `title.startsWith(`${serverName}:`)` |
 | 3 | `rawInput.providerIdentifier === serverName && rawInput.toolName ∈ tools` | 逐字段相等 |
 | 4 | `_meta.mcp.server === serverName && _meta.mcp.tool ∈ tools` 或 `name` 以 `mcp_<server>_` 开头 | 逐字段相等 / 前缀 |
-| 附 | `title` 命中 `<routerTool>`（`BRIDGE_ROUTER_TOOL_NAME`）时直接放行 | 路由工具专用 |
+| 附 | 上面各形状里解析出的工具名若等于 `BRIDGE_ROUTER_TOOL_NAME`，`hasAllowedTool()` 无条件放行 | 只放宽「工具名」白名单，不放宽形状 |
 
 Grok Build 2026.12.10 实测（本机探针，`dsh-tools_probe` 作 server、`echo` 作工具）发来的是：
 
@@ -56,7 +58,7 @@ Grok Build 2026.12.10 实测（本机探针，`dsh-tools_probe` 作 server、`ec
 - `_meta` 是 `x.ai/tool`，没有 `mcp`；
 - 载荷里根本没有 `toolCall.name` 字段，`mcp_<server>_<tool>` 前缀判据也无从命起。
 
-于是 `parseCursorPermissionHandoff()` 返回 `undefined` → 走「原生工具」分支 → 挑 `reject_once` 回给 Grok。而 Grok 的设计是：**权限请求被拒 = 整回合 `cancelled`**（同症外部记录：[openagents#10092](https://github.com/OpenAgentsInc/openagents/issues/10092)，原话是 host 用 reject_once 回答后 turn 以 ACP `stop_reason:"cancelled"` 结束）。这就精确解释了「模型刚把话说完、正要调工具，整回合就死」的现象。
+于是 `parseCursorPermissionHandoff()` 返回 `undefined` → 走「原生工具」分支 → 挑 `reject_once` 回给 Grok。而 Grok 的设计是：**权限请求被拒 = 整回合 `cancelled`**（同症外部记录：[openagents#10092](https://github.com/OpenAgentsInc/openagents/issues/10092)，二次复核取到的标题即「Grok Build turns end "cancelled" at the default local access (host rejects its tool asks)」；正文被截断，细节以本机 §7 A 臂为准）。这就精确解释了「模型刚把话说完、正要调工具，整回合就死」的现象。
 
 三条补充证据：
 
@@ -68,7 +70,7 @@ Grok Build 2026.12.10 实测（本机探针，`dsh-tools_probe` 作 server、`ec
 
 ### 2.1 修法 A（推荐，纯配置）：`--always-approve` 包装器
 
-Grok 官方对 SDK/自动化场景的建议就是「起会话就 always-approve」（[agent-mode 文档](https://github.com/xAI-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/15-agent-mode.md)：`grok agent --always-approve stdio`，或 `session/new` 带 `_meta: { yoloMode: true }`）。bundle 没有传 `_meta` 的口子，但它的 `cliPath` 可以是任意可执行文件，所以用一个包装器把 flag 塞进去：
+Grok 官方对 SDK/自动化场景的建议就是「起会话就 always-approve」（[agent-mode 文档](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/15-agent-mode.md)：`grok agent --always-approve stdio`，或 `session/new` 带 `_meta: { yoloMode: true }`；二次复核该页存在，正文被截断，`--always-approve` 本身以本机 §7 B 臂实跑为准，`yoloMode` 未实测）。bundle 没有传 `_meta` 的口子，但它的 `cliPath` 可以是任意可执行文件，所以用一个包装器把 flag 塞进去：
 
 ```sh
 #!/bin/sh
@@ -86,18 +88,18 @@ exec "$HOME/.grok/bin/agent" --always-approve "$@"
 
 ### 2.2 修法 B（最精准，但要守升级）：给匹配器补一条形状
 
-在 `dist/session/permission.js` 的 `matchCursorTitle()` 前面加一条：
+在 `dist/session/permission.js` 的 `matchCursorTitle()` 末尾（`return undefined` 之前）加一条形态 3：
 
 ```js
-// Grok Build: `<serverName>__<toolName>`
+// 形态 3：Grok Build 的 `<serverName>__<toolName>`
 const grokPrefix = `${serverName}__`;
 if (trimmed.startsWith(grokPrefix)) {
   const tool = trimmed.slice(grokPrefix.length);
-  if (hasAllowedTool(tool, tools)) return tool;
+  if (tool && hasAllowedTool(tool, tools)) return tool;
 }
 ```
 
-再在 `parseCursorPermissionHandoff()` 里补一条 `rawInput.tool_name` 前缀判据即可（`rawInput.tool_name === `${context.serverName}__${rawInput.variant === 'MCPTool' ? name : ''}`` 一类的等价写法）。
+`hasAllowedTool` / `matchCursorTitle` 是该文件里真实存在的函数名（2026-12-11 对 0.1.1 复核）；本段是**设计草图，未落盘、未实测**。注意 §1 的载荷里 `title` 与 `rawInput.tool_name` 都是同一形状，所以只补 title 分支即足够命中。
 
 优点：审批闸门原样保留，只放行本会话桥工具；缺点：改的是 `~/.dsh/profiles/web/node_modules/` 里的第三方 dist，bundle 一升级就没了，必须配一个「升级后重打」的脚本。**不建议作为长期方案**。
 
@@ -123,14 +125,16 @@ Grok 的 `session/prompt` 响应把用量藏在 `_meta` 里（`_meta.usage.input
 
 ## 5. 未做 / 边界
 
-- **没有改用户环境**：包装器没有落盘（`~/.dsh`、`~/.local/bin` 都在本会话可写范围之外），`settings.json` 未动；本篇只交出可复制的命令与内容。
-- **没有给 bundle 打补丁**：修法 B 只是备选，未实施。
+（§1–§4 写成时的边界；其中「没改用户环境」一条已被 §6 取代，下面保留原话并标注。）
+
+- ~~**没有改用户环境**~~（**已被 §6 取代**：用户随后明确授权，包装器、`settings.json`、`~/.zshenv` 已改，且均有备份与回退）。
+- **没有给 bundle 打补丁**：修法 B 只是备选，未实施（至今仍未实施）。
 - **没测 `session/new` 的 `_meta.yoloMode`**：bundle 不传该字段，除非改代码，否则走不到；包装器已经是等价且更省事的做法。
 - **旧入口仍可用**：`cursor-agent`（2026.12.10）走同一账号，探针全绿；如果哪天更想用 Cursor 自带 variant 名册（`claude-opus-5-thinking-high` 一类）而不是 Grok 名册，把 `cliPath` 指回 `cursor-agent` 即可，但那是另一条产品线，不是「Cursor 订阅迁到 Grok Build」这条路。
 
 ## 6. 本机已实施的改动与回退（2026-12-11，修法 A）
 
-### 6.1 改了什么（两处，都在 DSH 侧，不动 grok 安装）
+### 6.1 改了什么（三处，都在 DSH 侧，不动 grok 安装、不动 `~/.local/bin/agent` 软链）
 
 | # | 位置 | 内容 | 作用域 |
 |---|---|---|---|
@@ -138,11 +142,11 @@ Grok 的 `session/prompt` 响应把用量藏在 `_meta` 里（`_meta.usage.input
 | 2 | `~/.dsh/cache/cursor-acp/settings.json` 的 `cliPath` | 从 `""` 改为 `/Users/bowhead/.dsh/bin/grok-acp-dsh`；同目录留备份 `settings.json.bak-clipath` | 这个 DSH_HOME 下所有 profile（`cache/cursor-acp/` 由 DSH_HOME 决定，不随 profile 变） |
 | 3 | `~/.zshenv` 尾部标记块 | `export CURSOR_CLI_BIN="$HOME/.dsh/bin/grok-acp-dsh"`；备份 `~/.zshenv.bak-20261211-125227` | 所有从 shell 启动、且 `cliPath` 为空的 DSH 实例（任意 home / 任意项目）——这是「全局」那一层 |
 
-为什么两层都要：`settings.json` 是**这个 DSH home** 的事实源，读写即时生效（`overlayStoredConfig` 每次读字段都重新读文件）；`CURSOR_CLI_BIN` 是**进程环境**的事实源，优先于 PATH 扫描、但只在进程启动时读一次。两层叠加后：已跑的实例靠 #2 立即生效，以后任何实例（含新 profile、别的 home）靠 #3 生效。
+为什么两层都要：`settings.json` 是**这个 DSH home** 的事实源，读写即时生效（`overlayStoredConfig` 每次读字段都重新读文件）；`CURSOR_CLI_BIN` 是**进程环境**的事实源，优先级在 `cliPath` 之后、PATH 扫描之前；已运行的 DSH 进程环境不会因改 `~/.zshenv` 而变，只有之后从 zsh 启动的进程才带上它。两层叠加后：已跑的实例靠 #2 立即生效，以后任何实例（含新 profile、别的 home）靠 #3 生效。GUI 方式（非 zsh）启动的 DSH 吃不到 #3，只能靠 #2。`CURSOR_CLI_BIN` 在 DSH 安装目录与 `~/.dsh/profiles` 里**只有本 bundle 读取**（2026-12-11 全量 grep 复核），不会波及别的插件；不排除 DSH 之外的第三方工具恰好也读同名变量。
 
 ### 6.2 为什么不用重启 DSH
 
-`AcpRuntimePool.acquire()` 每次取链路都把 `cliKey`（= `config.cliPath.trim()`）与存活的 runtime 比对，不等就 `#retireRuntime` 并重新 `#launch`（`dist/runtime/acp-runtime.js:47-57`），`#launch` 里 `ensureCursorCli({cliPath: config.cliPath})`。所以**下一条请求到来时**旧 grok 进程被退役、新进程按包装器拉起，无需重启。
+`AcpRuntimePool.acquire()` 每次取链路都把 `cliKey`（= `config.cliPath.trim()`）与存活的 runtime 比对，不等就 `#retireRuntime` 并重新 `#launch`（`dist/runtime/acp-runtime.js:40-63`，`cliKey` 在 40 行、比对在 45 行、`#launch` 在 63 行），`#launch` 里 `ensureCursorCli({cliPath: config.cliPath})`。所以**下一条请求到来时**旧 grok 进程被退役、新进程按包装器拉起，无需重启。
 
 ### 6.3 回退（任选一层，全部可逆）
 
@@ -151,7 +155,7 @@ Grok 的 `session/prompt` 响应把用量藏在 `_meta` 里（`_meta.usage.input
 cp ~/.dsh/cache/cursor-acp/settings.json.bak-clipath ~/.dsh/cache/cursor-acp/settings.json
 
 # ② 回退全局环境变量
-cp ~/.zshenv.bak-20261211-125227 ~/.zshenv        # 或手删 <<< DSH cursor-acp >>> 标记块
+cp ~/.zshenv.bak-20261211-125227 ~/.zshenv        # 或手删 `# >>> DSH cursor-acp` … `# <<< DSH cursor-acp` 之间的标记块
 
 # ③ 彻底清掉包装器
 rm -f ~/.dsh/bin/grok-acp-dsh
@@ -187,16 +191,28 @@ rm -f ~/.dsh/bin/grok-acp-dsh
 
 结论：A 臂拿到的 `stopReason:"cancelled"` 与线上会话日志里的 `CURSOR_ABORTED` 是同一事件的上下游；C 臂证明拒绝发生在 bundle 自己的判定里（不是桥、不是协议）；B 臂用的是**落到 `~/.dsh/bin/` 的那份包装器本体**，证明修复可用。
 
-仍未由本实验覆盖的唯一环节：**正在运行的 DSH 实例把下一条请求派给新进程**。代码层已核（`AcpRuntimePool.acquire()` 比对 `cliKey` → `#retireRuntime` → `#launch` → `ensureCursorCli({cliPath})`），但需要一条真实的 `cursor-acp` 会话来落最后一步证据。
+本实验当时未覆盖的环节「正在运行的 DSH 实例把下一条请求派给新进程」，已由 §8 的线上验收补上。
 
 ### 复跑方式
 
-```sh
-cd runtime/tmp/scratch/cursor-acp-probe
-# A 反证
-BIN="$HOME/.grok/bin/agent" GROK_HOME="$PWD/grok-home-a" MODE=cancel node probe5.mjs
-# B 修复
-BIN="$HOME/.dsh/bin/grok-acp-dsh" GROK_HOME="$PWD/grok-home-b" MODE=allow node probe5.mjs
-# C 匹配器
-node matcher-check.mjs
-```
+探针源码见同题材料 [261211-grok-permission-probes.md](261211-grok-permission-probes.md)（含 A/B/C 三条命令）。
+
+## 8. 线上验收（2026-12-11 13:00–13:07，真实 DSH 会话）
+
+用户在已运行、**未重启**的 DSH 里把模型切到 `cursor-acp/claude-sonnet-5-5` 发了一条消息（grok 会话 `82c2784b-…`，pid 16131）。
+
+| 检查 | 结果 |
+|---|---|
+| `/api/status` | `cliPath = ~/.dsh/bin/grok-acp-dsh`，`cliVersion = grok 2.0.15 … [unified]`，`ready = true` |
+| 该轮 `unified.jsonl` 收尾 | 04:59:55Z `outcome: "Completed"`（修复前同类回合 10/10 为 `Interrupted`） |
+| 工具桥是否真通 | 同一回合里经 MCP 桥连续成功执行了 5 次 `bash` 工具调用（修复前这正是回合被取消的点） |
+| 不重启是否成立 | 是：改 `cliPath` 后的第一条请求即被新进程接走（印证 §6.2 的 `cliKey` 比对） |
+
+两条口径要诚实：
+
+- **「grok 日志里没有 `request_permission`」不是证据**：`unified.jsonl` 本来就不记这类消息（修复前的失败回合里同样搜不到），所以那一条不计入验收，只认上表的「回合 `Completed` + 工具真执行」。
+- 同一会话的 05:07:17Z 还有一条 `Interrupted`：它发生在用户 05:07:06Z 发出新消息之后 11 秒，是**用户新消息抢占上一回合**（本轮 `bash` 调用也因此报过 `Aborted`），不是权限拒绝。判别依据：时间紧跟用户输入，且该回合此前的工具调用都已成功。若今后再见 `Interrupted`，先对时间线看是不是人为打断。
+
+### 复跑方式
+
+同上：[261211-grok-permission-probes.md](261211-grok-permission-probes.md)。其中 `matcher-check` 在 bundle 升级后重跑即可知道上游是否已认 Grok 形状（见 `_backlog/triggers.md` 对应行）。

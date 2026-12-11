@@ -5,8 +5,14 @@ intent: 用可复现的证据把「谁取消了回合」钉死，并给出改配
 
 # Cursor ACP 回合被取消：根因取证
 
-> **后续更正（同日）**：本篇的「二进制槽位被 grok 占用」只解释了「为什么它不是在跟 Cursor 说话」，没有解释「为什么回合会被取消」。Grok Build 是 Cursor 订阅的正路，真因是 `session/request_permission` 载荷形状变化；见 [`../261211-grok-build-acp-permission-shape/`](../261211-grok-build-acp-permission-shape/README.md)。
-> 本篇 §2 的修法改为「可选回退路径」，不再是首选。
+> **后续更正（同日，已证伪部分见下）**：§1 的证据（1.1–1.6）仍然成立——它们证明「驱动的是 Grok Build、取消来自 agent 端」。
+> 但本篇**据此推出的病因与修法是错的**，真因见 [`../261211-grok-build-acp-permission-shape/`](../261211-grok-build-acp-permission-shape/README.md)：`session/request_permission` 载荷形状变化。
+> 逐条作废清单（正文保留原话，加删除线或标注，不擦历史）：
+> 1. 「槽位被 grok 占用 = 病因」→ 错。Grok Build 是 Cursor 订阅用户的正路；
+> 2. §1.7 末句「问题不在 bundle 的协议实现」→ 错。问题恰在 bundle 的权限匹配器；
+> 3. §2「五步修法」→ 降级为**可选回退**；其中「重启 DSH」不需要；
+> 4. §3 第一条「结构性隐患 = 两个同名 CLI」→ 只剩「先看 `/api/status`」这条诊断习惯成立；
+> 5. §5「无论如何都不该让它接管 Cursor 的槽位」→ 错。
 
 ## 0. 现象
 
@@ -112,17 +118,17 @@ claude-fable-5-thinking-high - Claude Fable 5 1M Thinking (NO ZDR)
 | 同进程两个 session 并发各发一条 prompt | 两条都 `{"stopReason":"end_turn"}` |
 | `session/new` 带 loopback StreamableHTTP MCP（`dsh-tools_probe`）+ 要求调用 echo 工具 | 收到 `session/request_permission`，`toolCall.title = "dsh-tools_probe-echo: echo"`、`options` 含 `allow-once/allow-always/reject-once`；回 `allow_once` 后立刻 `tools/call` → 回填 → `{"stopReason":"end_turn"}` |
 
-也就是说：**协议握手、模型名册、MCP 工具桥、权限交接格式、`allow_once` 放行**在真 Cursor 上全部正常。问题不在 bundle 的协议实现，而在「它被指向了另一个 agent」。
+也就是说：**协议握手、模型名册、MCP 工具桥、权限交接格式、`allow_once` 放行**在真 Cursor 上全部正常。~~问题不在 bundle 的协议实现，而在「它被指向了另一个 agent」。~~ **【已证伪】** 这只说明 bundle 与 *Cursor 时代* 的载荷对得上；它与 *Grok Build* 的载荷对不上（匹配器只认四种 Cursor 时代形状），这才是病因。
 
 > 附带发现（暂未触发，但值得记）：Cursor CLI 2026.12.10 下 `toolCall.toolCallId` 里含**字面换行**：
 > `"call-17e8b960-...-1\nfc_5bf393a0-...-0"`。bundle 的 `docs/claims.md` 只对 `title` 格式立过断言（第 4 条，基线 2026.12.02），没记这条；若将来 DSH 侧按 callId 对账，换行可能是个坑。
 
-## 2. 修法（五步，都是配置层，不动代码）
+## 2. 修法（五步，都是配置层，不动代码）——【已降级为可选回退，不再是首选；首选见新题】
 
 1. **把 CLI 指回 Cursor**：设置 → Cursor ACP → CLI 路径填 `/Users/bowhead/.local/bin/cursor-agent`（落盘为 `~/.dsh/cache/cursor-acp/settings.json` 的 `cliPath`）。
    替代方案：启动 DSH 的环境里设 `CURSOR_CLI_BIN=/Users/bowhead/.local/bin/cursor-agent`。
    **不要**为了这个去删 `~/.local/bin/agent` 软链——grok / agy 相关工具链可能靠它。
-2. **重启 DSH**：bundle 的进程池（`maxLiveRuntimes: 4`）里现在全是 grok 子进程，改配置不会热替换已经起来的进程。
+2. ~~**重启 DSH**：bundle 的进程池里现在全是 grok 子进程，改配置不会热替换已经起来的进程。~~ **【已证伪】** `AcpRuntimePool.acquire()` 每次都比对 `cliKey`，不等就退役旧进程重拉；改 `cliPath` 后下一条请求即生效，无需重启（线上验证见新题 §8）。
 3. **清一次会话映射**：`~/.dsh/cache/cursor-acp/sessions.json` 里 `::chat` / `::session-title` 存的 `sessionId` 都是 grok 的会话 id。不清也能跑（`session/load` 失败会降级为冷重放，`dist/session/adapter.js` 的 `#tryLoadSession` 有 catch），但会白等一次失败往返。
 4. **从真名册重选模型**：切到 `claude-opus-5-thinking-high` 这类 Cursor variant id；`muse-wonder-1.0` 在 Cursor 里不存在。
 5. **复核口径**（三步都过才算修好）：
@@ -132,8 +138,8 @@ claude-fable-5-thinking-high - Claude Fable 5 1M Thinking (NO ZDR)
 
 ## 3. 为什么这条值得留档（负知识）
 
-- **「装了两个名字一样的 CLI」是这台机器的结构性隐患**：Cursor 官方 CLI 与 Grok Build 都把入口叫 `agent`，而第三方 ACP provider 普遍按 `agent` 优先探测。任何「ACP provider 行为诡异、模型名对不上、turn 被莫名取消」的症状，第一件事应该是 `GET /api/status` 看 `cliPath`/`cliVersion`，而不是怀疑 prompt 或工具桥。
-- **症状与病因方向相反**：「回合在工具调用前被取消」看起来像权限/桥的问题，实际是 agent 端自己在 settle；bundle 的文案（`Cursor ACP 回合已取消`）诚实地指向 agent 端，这一条当时被忽略了。
+- **「装了两个名字一样的 CLI」**（仅作诊断习惯保留；**不再视为病因**，见顶部更正）：Cursor 官方 CLI 与 Grok Build 都把入口叫 `agent`，而第三方 ACP provider 普遍按 `agent` 优先探测。任何「ACP provider 行为诡异、模型名对不上、turn 被莫名取消」的症状，第一件事应该是 `GET /api/status` 看 `cliPath`/`cliVersion`，而不是怀疑 prompt 或工具桥。
+- **症状与病因方向相反**（对其一半）：「回合在工具调用前被取消」看起来像权限/桥的问题，实际是 agent 端自己在 settle；bundle 的文案（`Cursor ACP 回合已取消`）诚实地指向 agent 端，这一条当时被忽略了。
 - **别用改 bundle 源码的方式绕**：bundle 是 `~/.dsh/profiles/web/node_modules` 里的第三方 dist，打补丁 = 下次升级静默丢失，且会污染「是不是环境问题」的判断。
 
 ## 4. 证据脚本（本仓 `runtime/tmp/`，非交付物）
@@ -150,6 +156,6 @@ claude-fable-5-thinking-high - Claude Fable 5 1M Thinking (NO ZDR)
 
 ## 5. 本次未做 / 边界
 
-- **没有改用户环境**：`~/.dsh/cache/cursor-acp/settings.json`、`sessions.json`、`~/.local/bin/*` 全部只读；修复动作留给用户或后续授权。
-- **没有复现 grok 的 Interrupted 细节**：probe-grok 被文件沙箱挡住（grok 要建后台服务 socket），所以「grok 为什么 interrupt」只到「它自己记了 Interrupted」这一层，没有再往里挖（对结论无影响：无论如何都不该让它接管 Cursor 的槽位）。
+- **没有改用户环境**（写本篇时；后续已按新题 §6 改动并留备份）：`~/.dsh/cache/cursor-acp/settings.json`、`sessions.json`、`~/.local/bin/*` 全部只读；修复动作留给用户或后续授权。
+- **没有复现 grok 的 Interrupted 细节**：probe-grok 被文件沙箱挡住（grok 要建后台服务 socket），所以「grok 为什么 interrupt」只到「它自己记了 Interrupted」这一层，没有再往里挖。~~（对结论无影响：无论如何都不该让它接管 Cursor 的槽位）~~ **【已证伪】** 恰恰是这一层没挖，才漏掉了真因——后续在新题里用 `GROK_HOME` 隔离绕开了该沙箱限制并抓到了 Grok 的权限载荷。
 - **没有升级/降级任何组件**：bundle 仍是 0.1.1，Cursor CLI 仍是 2026.12.10，DSH 仍是 0.2.2-rc.5。bundle 的 `docs/claims.md` 基线是 Cursor CLI 2026.12.02，存在 8 天漂移——修复后若又出怪象，先看这个漂移。
