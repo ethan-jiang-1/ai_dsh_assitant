@@ -65,13 +65,13 @@ intent: 给「开发态能用、发布不依赖」这个诉求一份可执行的
 要点（全部来自上面这 12 行，不猜测）：
 
 - **双保险的 darwin 门**：bundle 级 `platforms: ["darwin"]` + 行级 `disabled: !!js process.platform !== 'darwin'`；
-- **PTC 绑定**：`cua` 行 `config.agentPreset: ptc`——CUA 只对 PTC 会话生效（`@deepseek-ai/dsh-tool-executor-ptc` 那条链），所以「切到 PTC 模式」不是可选步骤而是前提；
+- **预设门**：`cua` 行 `config.agentPreset: ptc`。工具是否注册看 `composedPreset === agentPreset`，不是看 `@deepseek-ai/dsh-tool-executor-ptc` 有没有装上。本仓禁用了 `preset-ptc` 与 `ui-agent-preset`，官方三行原样贴上去工具不会挂到任何 agent。机制与两条可行路见 [第二份材料](261211-experimental-vs-homegrown.md)。
 - **三件套**：provider registry（`dsh-computer-use`）+ macOS 实现（`dsh-experimental-cua-macos`）+ Web 客户端半边（`dsh-cua`，与 `ui-cua` 行 id 对应）。
 
 ### 1.3 vendor 侧源码位置（只读，仅供查符号）
 
 - `vendor/dsh/packages/experimental/inspector-profile/`、`/inspector/`、`/session-inspector/`
-- `vendor/dsh/packages/client/ui-stats`（`dsh-experimental-client-ui-stats` 的实包名以 vendor 内 `package.json` 为准）
+- `vendor/dsh/packages/experimental/client-ui-stats/`（包名 `@deepseek-ai/dsh-experimental-client-ui-stats`）
 - `vendor/dsh/packages/experimental/cua-bundle/`、`/cua/`、`/cua-macos/`
 - `vendor/dsh/packages/computer-use/`（`dsh-computer-use`）
 
@@ -113,10 +113,11 @@ intent: 给「开发态能用、发布不依赖」这个诉求一份可执行的
       name: '@deepseek-ai/dsh-cua'
 ```
 
-注意事项（都来自官方 patch 本身或平台事实）：
+注意事项：
 
-- `!!js` 表达式在 Gate 8 里是**允许**的（`NON_INTERPOLATED_METADATA_FIELDS` 只禁 `id`/`name`/`group`/`inject`/`intercept`/`isolate` 上的 `!!js`，`disabled` 属允许且会被 `new Script()` 语法校验）；
-- 只挂 `cua` 不挂 `ui-cua` 会出现在 PTC 会话里「能用但没面板」的半截状态；
+- 上面这三行是官方 patch 的原文，**不是**在本仓现行核心 patch 上能用的最小集。`agentPreset: ptc` 遇到已禁用的 `preset-ptc`，工具不会注册。要么同一份 overlay 里重新启用 `preset-ptc` 并给出选择入口，要么把 `agentPreset` 设成 `false`。详见第二份材料。
+- `!!js` 表达式在 Gate 8 里是允许的（`NON_INTERPOLATED_METADATA_FIELDS` 只禁 `id`/`name`/`group`/`inject`/`intercept`/`isolate` 上的 `!!js`，`disabled` 属允许且会被 `new Script()` 语法校验）；
+- 只挂 `cua` 不挂 `ui-cua`：工具来自 `cua-macos` → `installCua`，面板来自 `@deepseek-ai/dsh-cua` 的客户端面。缺面板不等于缺工具，反之亦然。
 - Linux/CI 上必须靠 `disabled: !!js process.platform !== 'darwin'` 兜住；只写 bundle 级 `platforms` 对 overlay 行无效（overlay 绕过 bundle 清单）。
 
 ### 3.2 缺口二：Developer tools 默认不可用（要 `--debug`）
@@ -133,7 +134,7 @@ intent: 给「开发态能用、发布不依赖」这个诉求一份可执行的
 建议二选一（或都做）：
 
 1. 把六个包追加进 `FORBIDDEN_CORE_PACKAGES`：`@deepseek-ai/dsh-experimental-inspector`、`@deepseek-ai/dsh-experimental-session-inspector`、`@deepseek-ai/dsh-experimental-client-ui-stats`、`@deepseek-ai/dsh-computer-use`、`@deepseek-ai/dsh-experimental-cua-macos`、`@deepseek-ai/dsh-cua`；
-2. 更省事的通杀版：在 Gate 8 里加一条「`cordis.patch.yml` / `headless.patch.yml` 文本中不得出现 `@deepseek-ai/dsh-experimental-` 前缀」，把这门关成规则而不是清单（清单永远追不上上游新增的 `-experimental-` 包）。
+2. 前缀网只能当额外的网：`@deepseek-ai/dsh-computer-use` 与 `@deepseek-ai/dsh-cua` 没有 `-experimental-` 前缀，单靠前缀会漏掉 Computer use 的注册表和面板包。扫描面要盖住无头面，得把 `headless.patch.yml` 一并算进去（今天 denylist 只扫 `cordis.patch.yml`）。
 
 同时给 `checks/release/` 的验包加一条：导出 tarball 的 patch 行集合里不含上述包（防止有人绕过 patch、改 manifest 的方式把它们带出去）。
 
@@ -141,11 +142,12 @@ intent: 给「开发态能用、发布不依赖」这个诉求一份可执行的
 
 - **接口不承诺稳定**：`@deepseek-ai/dsh-experimental-*` 是实验面，DSH 小版本内可以改名/改 Config。只进 overlay、不进核心 = 升级 DSH 时爆炸半径被隔离在一份 20 行 YAML 内。
 - **`--patch` 相对路径按会话 cwd 解析**（本次实测）：在非仓根 cwd 下 `--patch tools/dev/overlays/debug.overlay.yml` 会被解析成 `<cabinet desk>/tools/dev/overlays/debug.overlay.yml` 而报 `ENOENT`。脚本里一律用绝对路径（`start.sh` 已用 `$repo_root`）。
-- **CUA 的权限是一次性外部前置**：macOS 辅助功能 + 屏幕录制必须在系统设置里授予，且只能在 PTC 会话里生效。dev 档位默认不是 PTC——开了 CUA 也不会立刻有工具，要显式切 PTC。
+- **CUA 的系统权限是外部前置**：macOS 辅助功能 + 屏幕录制要在系统设置里授予。这与核心 patch 里禁用的 `permission` / `ui-permission` 不是同一套：CUA 用自己的 `CuaPermissionStore`。工具会不会出现，取决于 `agentPreset` 门，不取决于这两行。在 `preset-ptc` 仍禁用时，用户也切不到 PTC。
 - **别把它当「发布能力」**：如果哪天某个能力必须靠 CUA 才能演示，结论应该是「演示档用 dev overlay」，而不是「把 CUA 塞进发行 patch」。
 
 ## 5. 本次未验证 / 未做的事
 
-- **没有实跑** `pnpm dsh --profile dev --dump-config --patch <overlay>`：本次会话的 Node 是 `v22.23.5`（仓要求 `>=24.9`，需 `nvm use`），且 `pnpm dsh` 触发了一次 `confirmModulesPurge` 中止（无 TTY）。所以「三行 CUA 在 dev profile 里能解析」目前是**静态推断**（包都在 vendor 与安装目录里、id 与官方 patch 一致），不是跑过的证据。
-- **没有改任何 profile**：本机 `~/.dsh`（日用）与 `runtime/harness-home`（dev）都未被本次改动触及；研究只读。
+- **Developer tools 三行已经在 Node 24 下跑过 `--dump-config` 并短暂启动**：默认 `node` 是 v22.23.5，不满足 `>=24.9`；把 PATH 指到 nvm 的 v24.23.0 后，绝对路径 `--patch` 能解析出 inspector 三行。同一次启动在打印 web 地址之前输出了 `dsh inspector: devtools://…`，宿主插件的 `apply` 已经跑过。浏览器里的侧栏面板没有点开确认。这三个包不在 `vendor/dsh/node_modules`；当前源码启动靠 `tsconfig.tsx.json` 的 paths。改从已构建的 `lib/` 启动后，同一份 overlay 会在加载阶段找不到它们。
+- **CUA 三行跑过 `--dump-config`，没有写进任何 overlay**。官方三行能进组合配置，同时 `preset-ptc`、`permission`、`ui-plugin-manager` 仍是 `disabled: true`。「工具不会挂到席位」仍是 `installCua` 的源码结论：没有建会话去看工具列表。`agentPreset: false` 加绝对 `helperPath` 的一次短暂启动没有报加载错误，只证明包能起来。设置页那两块槽只由已禁用的 `ui-plugin-manager` 声明，`slots.inject` 会一直等，面板不出现；这一次也没有在浏览器里点开。
+- **没有改任何 profile 文件**：本机 `~/.dsh` 未动。对 `runtime/harness-home` 只做了抛弃式启动与 `--dump-config`，没有改它的 patch。
 - **没有建实施卡**：按 `_backlog/AGENTS.md` 铁律 2，卡片清单不自行开工；这三处落点（CUA 行、默认挂载、门禁断言）等点名后按 issue 卡推进。
