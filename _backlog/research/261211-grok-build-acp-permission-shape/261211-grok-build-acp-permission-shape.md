@@ -174,3 +174,29 @@ rm -f ~/.dsh/bin/grok-acp-dsh
 
 - **生效时机**：下一条 `cursor-acp` 请求（模型请求/标题生成）到达时。
 - **复核三步**：`/api/status` 的 `cliPath` 已是包装器 → 会话日志里该轮出现 `tool-call` 且 `turn/end` 不是 error → `~/.grok/logs/unified.jsonl` 不再新增 `"outcome":"Interrupted"`。
+
+## 7. 实验（2026-12-11，三臂对照，全部本机真机）
+
+目的：把「拒绝权限 → cancelled」这条因果链在本机跑出来，并证明**已安装的包装器**能打断它。
+
+| 臂 | 条件 | 结果 |
+|---|---|---|
+| A 反证 | `~/.grok/bin/agent acp`（无 flag）+ 私有 MCP 桥 + 对 `session/request_permission` 回 `reject-once` | 权限请求 `title = "dsh-tools_probe__echo"` → 回 `{"outcome":"selected","optionId":"reject-once"}` → `{"stopReason":"cancelled"}`，且 Grok 自己给出 `"cancellationCategory":"PermissionRejected"`、`"cancellationContext":{"tool_name":"mcp:dsh-tools_probe__echo","reason":"User rejected the execution"}` |
+| B 修复 | `~/.dsh/bin/grok-acp-dsh`（**已安装的那个包装器**）+ 同一桥、同一 prompt | **没有任何 `session/request_permission`**；`use_tool` 直达 MCP `tools/call`，探针回填 `echo:{"text":"ping"}` 后 `{"stopReason":"end_turn"}` |
+| C 匹配器 | 直接 import `dist/session/permission.js` 的 `parseCursorPermissionHandoff()`，喂两家的真实载荷 | Grok 载荷（`title:"<server>__<tool>"`、`rawInput.variant/tool_name`、`_meta["x.ai/tool"]`）→ `undefined`；Cursor 时代载荷（`title:"<server>-<tool>: <tool>"`）→ `{toolName:"echo"}` |
+
+结论：A 臂拿到的 `stopReason:"cancelled"` 与线上会话日志里的 `CURSOR_ABORTED` 是同一事件的上下游；C 臂证明拒绝发生在 bundle 自己的判定里（不是桥、不是协议）；B 臂用的是**落到 `~/.dsh/bin/` 的那份包装器本体**，证明修复可用。
+
+仍未由本实验覆盖的唯一环节：**正在运行的 DSH 实例把下一条请求派给新进程**。代码层已核（`AcpRuntimePool.acquire()` 比对 `cliKey` → `#retireRuntime` → `#launch` → `ensureCursorCli({cliPath})`），但需要一条真实的 `cursor-acp` 会话来落最后一步证据。
+
+### 复跑方式
+
+```sh
+cd runtime/tmp/scratch/cursor-acp-probe
+# A 反证
+BIN="$HOME/.grok/bin/agent" GROK_HOME="$PWD/grok-home-a" MODE=cancel node probe5.mjs
+# B 修复
+BIN="$HOME/.dsh/bin/grok-acp-dsh" GROK_HOME="$PWD/grok-home-b" MODE=allow node probe5.mjs
+# C 匹配器
+node matcher-check.mjs
+```
