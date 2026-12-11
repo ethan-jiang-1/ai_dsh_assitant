@@ -7,7 +7,7 @@
   - `cabinet-general`（综合协调）：受控 `session_recall`、原生定时日程、按声明单跳请托；
   - `cabinet-external`（情报外联）：物理无 Shell、无跨会话检索，纯同步读围栏隔离机密目录与凭据；
   - `cabinet-sealed`（内密核算）：物理无外网工具、默认无通用 Shell，本地确定性算术核验。
-- **物理分层与发包自闭**：内部零 DSH 依赖纯核 `packages/cabinet-core/` 在构建期由 `tsdown` 完整自闭内联进外层包 `packages/dsh-smart-assistant/`，除 `yaml` 外零运行时 npm 依赖。
+- **物理分层与发包自闭**：零 DSH 依赖纯核住 `packages/dsh-smart-assistant/src/core/`（目录接缝），构建期由 `tsdown` 完整自闭打包进同包的 `lib/`；对外仍是唯一分发包 `packages/dsh-smart-assistant/`，除 `yaml` 外零运行时 npm 依赖。
 
 ## 快速开始（仓内隔离开发）
 
@@ -25,8 +25,8 @@ pnpm start      # 自动 prepare → setup → build → 启动隔离 dev Web �
 > 首次克隆跑 `pnpm typecheck` / `pnpm check` 前，请先执行一次 `bash tools/dev/prepare.sh`（或直接跑一次 `pnpm start` 自动准备 `vendor/dsh` 声明与运行产物）。
 
 ```sh
-pnpm typecheck  # 纯 --noEmit（cabinet-core + dsh-smart-assistant + tests + scripts）
-pnpm build      # 双端 tsdown 构建（Node ESM+DTS 内联 cabinet-core + Browser CJS 模块工厂）
+pnpm typecheck  # 纯 --noEmit（core + 包 host/client + tests + scripts）
+pnpm build      # 双端 tsdown 构建（Node ESM+DTS 自闭打包 src/core + Browser classic-script 模块工厂）
 pnpm test       # build + 全量测试（checks + spec + e2e + live，live 缺 Key 显式自跳）
 pnpm verify     # V2 精兵机械门禁（清单见 docs/policy.md）
 pnpm check      # typecheck + test + verify 收尾地板

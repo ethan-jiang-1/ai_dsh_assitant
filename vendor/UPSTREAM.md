@@ -21,4 +21,4 @@
 - **绝对不改 `vendor/dsh/` 里的任何文件与 git 状态**（含源码、配置、测试、未跟踪文件与本地分支），也不私动子模块 `HEAD`；上游限制只能在本仓适配层绕行（Gate 5 在 `pnpm verify` 与 `pnpm verify:fast` 中机械阻断）；
 - **不经人类确定性、显性化要求绝不调整钉位**；即便是经人类明确要求的调整，也**只能**通过 `pnpm sync-dsh -- --tag <new-tag> --confirm-human-sync` 与上游同步，禁止任何手工拉取或第二渠道；
 - **不把 `@deepseek-ai/*` 写进 `packages/dsh-smart-assistant/package.json` 的 `dependencies`**（一律走 `peerDependencies`）；
-- **不在 `packages/cabinet-core/` 引入任何 `@deepseek-ai/*` 依赖**。
+- **不在 `packages/dsh-smart-assistant/src/core/` 引入任何 `@deepseek-ai/*` 依赖**。

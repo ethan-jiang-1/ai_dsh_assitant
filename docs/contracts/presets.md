@@ -9,7 +9,8 @@
 | `tool-fs` + `tool-fs-search` | 有（受 `checkHardGuardSync` 约束） | 有（严锁授权与非机密路径） | 有（仅授权目录与交付区） |
 | `tool-web`（公网检索/抓取） | 无 | **有** | **物理无** |
 | `tool-bash` / `tool-pwsh` | 无 | **物理无** | **默认物理无**（仅离线 `cabinet_calc`） |
-| `tool-schedule`（含 `tool-ask-user` / `tool-todo` / `tool-present`） | **有**（定时与交互工具；V5.5 已收起 `command-goal` / `tool-goal` / `command-compact`） | 无（禁 goal/schedule） | 无（禁 goal/schedule） |
+| `tool-schedule` / `tool-ask-user` | **有**（定时与交互确认；V5.5 已收起 `command-goal` / `tool-goal` / `command-compact`） | 无（禁 goal/schedule） | 无（禁 goal/schedule） |
+| `tool-todo` / `tool-present` | **有**（待办与呈现） | **有**（待办与呈现） | **有**（待办与呈现） |
 | `session_recall`（基于内置 `ctx.sessionQuery`） | **有**（宿主注册，外源自动打污点） | **物理无** | **物理无** |
 | `cabinet_ask` / `cabinet_open_matter` | `cabinet_ask` 按 `canDispatch` 挂载；`cabinet_open_matter` 仅主理人/分话题挂载 | 无 | 无 |
 | `tool-subagent` | `spawn`（禁配 `agentPreset`） | `spawn`（禁配 `agentPreset`） | `spawn`（禁配 `agentPreset`） |
