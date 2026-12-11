@@ -11,6 +11,7 @@ import { runChecks, type GateCheckSpec } from '../../checks/verify/run-gates.ts'
 // Not in the verify-checks barrel on purpose: the barrel is the `wiring` registry, and this is a
 // helper (the ratchet core itself stays in the barrel and is invoked by gate 2).
 import { deprecatedSuppressionFingerprints } from '../../checks/gates/architecture-boundary.ts'
+import { collectVendorExperimentalPackages } from '../../checks/gates/shared.ts'
 import {
   corePurityAndSeatHardcodingProblems,
   coreBarrelAccessProblems,
@@ -2420,5 +2421,130 @@ describe('client contract mirror drift guard', () => {
       .some(p => p.includes('upstream declaration not found'))).toBe(true)
     expect(contractMirrorProblems({ mirrorText: 'export interface Other { a: string }', readUpstream: readUpstreamWith({}) })
       .some(p => p.includes('no longer declares SidebarRightTabActions'))).toBe(true)
+  })
+})
+
+describe('dynamic vendor experimental-package release guards (gates 6a / 8 / 12)', () => {
+  it('collects prefixed and non-prefixed packages from vendor/dsh/packages/experimental', () => {
+    const repoRoot = resolve(dirname(new URL(import.meta.url).pathname), '../..')
+    const found = collectVendorExperimentalPackages(join(repoRoot, 'vendor', 'dsh', 'packages', 'experimental'))
+    expect(found).toContain('@deepseek-ai/dsh-experimental-inspector')
+    expect(found).toContain('@deepseek-ai/dsh-experimental-inspector-profile')
+    expect(found).toContain('@deepseek-ai/dsh-experimental-session-inspector')
+    expect(found).toContain('@deepseek-ai/dsh-experimental-client-ui-stats')
+    // Non-prefixed experimental packages must also be discovered from disk (no shadow prefix list).
+    expect(found).toContain('@deepseek-ai/dsh-cua')
+    expect(found).toContain('@deepseek-ai/dsh-tool-ralph')
+  })
+
+  it('gate 8 blocks experimental packages in cordis.patch.yml and headless.patch.yml (including group: true) without false-positiving on comments', () => {
+    const experimentalPackages = [
+      '@deepseek-ai/dsh-experimental-inspector',
+      '@deepseek-ai/dsh-experimental-session-inspector',
+      '@deepseek-ai/dsh-experimental-client-ui-stats',
+      '@deepseek-ai/dsh-cua',
+    ]
+    // Comments mentioning experimental packages must NOT trigger Gate 8.
+    const commentOnly = compositionHygieneProblems({
+      yamlFiles: [],
+      experimentalPackages,
+      patchText: '# Never include @deepseek-ai/dsh-experimental-inspector or @deepseek-ai/dsh-cua here.\n- id: cabinet-host\n  name: dsh-smart-assistant\n',
+      headlessText: '# Never include @deepseek-ai/dsh-experimental-client-ui-stats here.\n- id: cabinet-roster\n  disabled: true\n',
+      packageManifest: { exports: {} },
+      productDocText: '',
+      packageDir: '/nonexistent',
+    })
+    expect(commentOnly.filter(p => p.includes('must not hardcode'))).toEqual([])
+
+    // Actual YAML entries in cordis.patch.yml (nested under group: true) and headless.patch.yml go red.
+    const leaked = compositionHygieneProblems({
+      yamlFiles: [],
+      experimentalPackages,
+      patchText: [
+        '- id: grp',
+        '  group: true',
+        '  config:',
+        '    - id: experimental-inspector',
+        '      name: "@deepseek-ai/dsh-experimental-inspector"',
+        '    - id: cua-entry',
+        '      name: "@deepseek-ai/dsh-cua"',
+      ].join('\n'),
+      headlessText: [
+        '- id: cabinet-roster',
+        '  disabled: true',
+        '- insert:',
+        '    - id: client-ui-stats',
+        '      name: "@deepseek-ai/dsh-experimental-client-ui-stats"',
+      ].join('\n'),
+      packageManifest: { exports: {} },
+      productDocText: '',
+      packageDir: '/nonexistent',
+    })
+    expect(leaked.some(p => p.includes('cordis.patch.yml') && p.includes('dsh-experimental-inspector'))).toBe(true)
+    expect(leaked.some(p => p.includes('cordis.patch.yml') && p.includes('dsh-cua'))).toBe(true)
+    expect(leaked.some(p => p.includes('headless.patch.yml') && p.includes('dsh-experimental-client-ui-stats'))).toBe(true)
+  })
+
+  it('gate 6a blocks experimental packages in package.json peerDependencies', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gate6a-exp-'))
+    dirs.push(dir)
+    const pkgPath = join(dir, 'package.json')
+    const upstreamPath = join(dir, 'UPSTREAM.md')
+    writeFileSync(upstreamPath, '| 钉住 tag | `dsh-v0.2.2-rc.5` |\n', 'utf8')
+    writeFileSync(pkgPath, JSON.stringify({
+      name: 'dsh-smart-assistant',
+      version: '0.3.2',
+      engines: { dsh: '>=0.2.2-rc.5 <0.3.0-0', node: '>=24.9.0', pnpm: '>=10.6.0' },
+      scripts: {
+        typecheck: 'tsc --noEmit',
+        prepack: 'node -e ""',
+        prepublishOnly: 'node -e "/* workspace: optionalDependencies */"',
+      },
+      peerDependencies: {
+        '@deepseek-ai/cordis': 'workspace:^',
+        '@deepseek-ai/dsh-experimental-inspector': 'workspace:^',
+        '@deepseek-ai/dsh-cua': 'workspace:^',
+      },
+    }), 'utf8')
+    const problems = dependencyPoseProblems({
+      packageJsonPath: pkgPath,
+      upstreamPath,
+      experimentalPackages: ['@deepseek-ai/dsh-experimental-inspector', '@deepseek-ai/dsh-cua'],
+    })
+    expect(problems.some(p => p.includes('peerDependencies.@deepseek-ai/dsh-experimental-inspector'))).toBe(true)
+    expect(problems.some(p => p.includes('peerDependencies.@deepseek-ai/dsh-cua'))).toBe(true)
+  })
+
+  it('gate 12 blocks static, subpath, dynamic import(), and require() of experimental packages in src/ without flagging prose', () => {
+    const experimentalPackages = ['@deepseek-ai/dsh-experimental-inspector', '@deepseek-ai/dsh-cua']
+    const bad = selfContainmentProblems({
+      repoRoot: '/repo',
+      packageDir: '/repo/packages/dsh-smart-assistant',
+      experimentalPackages,
+      files: [{
+        path: '/repo/packages/dsh-smart-assistant/src/host/leak.ts',
+        text: [
+          "import type { InspectorOptions } from '@deepseek-ai/dsh-experimental-inspector'",
+          "import '@deepseek-ai/dsh-experimental-inspector/client'",
+          "export const loader = () => import('@deepseek-ai/dsh-cua')",
+          "export const req = () => require('@deepseek-ai/dsh-cua/sub')",
+          'void (null as unknown as InspectorOptions)',
+        ].join('\n'),
+      }],
+    })
+    expect(bad).toHaveLength(4)
+    expect(bad.every(p => p.includes('imports experimental DSH package'))).toBe(true)
+
+    // Prose or comments mentioning an experimental package name in src/ are NOT imports.
+    const clean = selfContainmentProblems({
+      repoRoot: '/repo',
+      packageDir: '/repo/packages/dsh-smart-assistant',
+      experimentalPackages,
+      files: [{
+        path: '/repo/packages/dsh-smart-assistant/src/host/ok.ts',
+        text: "// @deepseek-ai/dsh-experimental-inspector is dev-only\nexport const msg = '@deepseek-ai/dsh-cua is disabled'\n",
+      }],
+    })
+    expect(clean).toEqual([])
   })
 })

@@ -81,8 +81,45 @@ function vendorDependencyProblems(where: string, text: string): string[] {
   return problems
 }
 
+function packageNameFromSpecifier(spec: string): string {
+  if (spec.startsWith('@')) {
+    const parts = spec.split('/')
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : spec
+  }
+  return spec.split('/')[0] ?? spec
+}
+
+function experimentalImportProblems(where: string, text: string, experimentalSet: ReadonlySet<string>): string[] {
+  if (experimentalSet.size === 0 || !/\.(?:[cm]?[tj]sx?)$/.test(where)) return []
+  const problems: string[] = []
+  const sf = ts.createSourceFile(where, text, ts.ScriptTarget.Latest, true, where.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  const checkSpecifier = (node: ts.Node, spec: string): void => {
+    const pkgName = packageNameFromSpecifier(spec)
+    if (!experimentalSet.has(pkgName)) return
+    const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+    problems.push(`${where}:${line} imports experimental DSH package "${spec}" — experimental packages are dev-only and forbidden in the published package`)
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      const spec = node.moduleSpecifier
+      if (spec !== undefined && ts.isStringLiteral(spec)) checkSpecifier(spec, spec.text)
+    } else if (ts.isCallExpression(node)) {
+      const isModuleCall = node.expression.kind === ts.SyntaxKind.ImportKeyword
+        || (ts.isIdentifier(node.expression) && node.expression.text === 'require')
+      const arg = isModuleCall ? node.arguments[0] : undefined
+      if (arg !== undefined && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg))) {
+        checkSpecifier(arg, arg.text)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return problems
+}
+
 /**
- * Verify sources stay inside `packageDir` and never depend on `vendor/dsh`.
+ * Verify sources stay inside `packageDir`, never depend on `vendor/dsh`, and never import
+ * experimental DSH packages (which are dev-only and never part of the release closure).
  *
  * Single-package merge: `src/core/` now lives inside `packageDir`, so a host/client relative import
  * such as `../core/index.ts` resolves inside the package and is legal (the old package seam forbade
@@ -92,8 +129,10 @@ export function selfContainmentProblems(inputs: {
   repoRoot: string
   packageDir: string
   files: readonly SourceFileInput[]
+  experimentalPackages?: readonly string[]
 }): string[] {
-  const { repoRoot, packageDir, files } = inputs
+  const { repoRoot, packageDir, files, experimentalPackages } = inputs
+  const experimentalSet = new Set(experimentalPackages ?? [])
   const problems: string[] = []
   for (const file of files) {
     const where = relative(repoRoot, file.path)
@@ -106,6 +145,7 @@ export function selfContainmentProblems(inputs: {
       }
     }
     problems.push(...vendorDependencyProblems(where, file.text))
+    problems.push(...experimentalImportProblems(where, file.text, experimentalSet))
   }
   return problems
 }

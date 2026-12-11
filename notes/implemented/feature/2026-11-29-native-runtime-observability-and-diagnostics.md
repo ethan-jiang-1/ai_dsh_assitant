@@ -17,7 +17,7 @@ Status: implemented
 
 **命令层。** 经可选 `ctx.inject(['commands'], ...)` 注册原生斜杠命令 `/cabinet-diagnostics [status | dispatches | taint | logs [n]]`（`command/run` 与 `command/done` 由 `dsh-commands` 自动落盘）。Headless 缺 `commands` 服务时零 pending 激活；内存环为空时回退读盘上日志。
 
-**Dev 观测直通车。** 新增 dev-only overlay [`tools/dev/overlays/debug.overlay.yml`](../../../tools/dev/overlays/debug.overlay.yml)，启用原生 `ui-trajectory`、`dsh-experimental-inspector`（`captureFetch: true`）与 `dsh-experimental-session-inspector`；核心 `cordis.patch.yml` 保持零实验包（门禁 8 机械守卫）。排障分三档写在 [`docs/guides/run-ops.md`](../../../docs/guides/run-ops.md)：5 秒 `/cabinet-diagnostics` → dev overlay 实时深潜 → 10 秒 `pnpm diagnose --cabinet` 离线复盘。
+**Dev 观测直通车。** 新增 dev-only overlay [`tools/dev/overlays/debug.overlay.yml`](../../../tools/dev/overlays/debug.overlay.yml)（经 `pnpm start -- --debug` 注入，不复用给常规 `pnpm start`），解禁原生 `ui-trajectory`、开启 `diagnosticsCommand`，并借用上游开发者工具三件套 `dsh-experimental-inspector`（`captureFetch: true`）、`dsh-experimental-session-inspector` 与 `dsh-experimental-client-ui-stats`；发行包对上游 `vendor/dsh/packages/experimental/` 全量实验包保持零依赖（由门禁 6a / 8 / 12 动态读取上游目录机械守卫 `cordis.patch.yml`、`headless.patch.yml`、`package.json` 含 `peerDependencies` 与 `src/**` 导入）。排障分档写在 [`docs/guides/run-ops.md`](../../../docs/guides/run-ops.md)。
 
 **离线多席还原探针。** [`probes/diagnose/`](../../../probes/diagnose/README.md) 从会话日志重建跨席联邦拓扑：主理人根会话 + 被委派隔离专席（经 `plugin:cabinet/dispatch` / `dispatches.json` / `cabinet-consult`）+ 子代理树（`parentSession`），对齐 `dsh-session-stats` 指标口径，并按 `session/end-seed { inherited: true }` 跳过 fork 继承前缀防重复计费。事后只读检测初始 5 类 V3 反模式（`b8-header-drift`、`context-leak`、`l0-overwrite-or-effort-miss`、`memory-raw-fs-attempt`、`dispatch-anomaly`；后续随 V5 多事项演进扩充至 V3+V5 共 13 类，现行清单见 [`probes/diagnose/README.md`](../../../probes/diagnose/README.md)），并按时间窗关联宿主日志与 `audit/ifc-approvals.jsonl`。
 
@@ -27,7 +27,7 @@ Status: implemented
 
 **把诊断记录写成普通会话事件**——否决。会进入 `deriveMessages()`，既改模型可见上下文又打碎 Prompt Cache；上游 `appendPluginRecord({ ignorable: true })` 正是为这类旁路记录准备的。
 
-**把 inspector 类实验包放进核心 `cordis.patch.yml`**——否决。实验包会污染发布闭包；dev overlay 让「开发者能看」与「用户装了」分离。核心 patch 今天没有这些包。`FORBIDDEN_CORE_PACKAGES` 守的是另一组名字，还不包含检查器三件。
+**把 inspector 类实验包放进核心 `cordis.patch.yml`**——否决。实验包会污染发布闭包（且 `captureFetch: true` 会明文抓取请求头）；dev overlay 让「开发者能看」与「用户装了」物理分离，门禁 6a / 8 / 12 从 `vendor/dsh/packages/experimental/` 动态收集全量实验包名并在四条泄漏口机械阻断。
 
 **把 Computer Use 和检查器放进同一份 dev overlay**——否决。检查器只读运行态；Computer Use 让模型操作整台 Mac。这条路见 [Computer Use 不是幕僚台能力](../../rejected/feature/2026-12-11-computer-use-not-a-cabinet-capability.md)。
 

@@ -63,7 +63,9 @@ function collectCordisRows(rows: unknown): Record<string, unknown>[] {
     }
     out.push(row)
     if (Array.isArray(row.plugins)) out.push(...collectCordisRows(row.plugins))
-    if (isRecord(row.config) && Array.isArray(row.config.plugins)) {
+    if (row.group === true && Array.isArray(row.config)) {
+      out.push(...collectCordisRows(row.config))
+    } else if (isRecord(row.config) && Array.isArray(row.config.plugins)) {
       out.push(...collectCordisRows(row.config.plugins))
     }
   }
@@ -148,6 +150,7 @@ export interface CompositionManifestShape {
 export function compositionHygieneProblems(input: {
   yamlFiles: readonly SourceFileInput[]
   vendorBundleYamlFiles?: readonly SourceFileInput[]
+  experimentalPackages?: readonly string[]
   patchText: string
   headlessText: string
   shippedHeadlessText?: string
@@ -159,6 +162,7 @@ export function compositionHygieneProblems(input: {
   const {
     yamlFiles,
     vendorBundleYamlFiles,
+    experimentalPackages,
     patchText,
     headlessText,
     shippedHeadlessText,
@@ -177,11 +181,19 @@ export function compositionHygieneProblems(input: {
     }
   }
 
-  for (const forbidden of FORBIDDEN_CORE_PACKAGES) {
-    if (patchText.includes(forbidden)) {
-      problems.push(`cordis.patch.yml: must not hardcode non-closure or host-managed package "${forbidden}"`)
+  const forbiddenPackages = new Set([...FORBIDDEN_CORE_PACKAGES, ...(experimentalPackages ?? [])])
+  const checkForbiddenRows = (label: string, rows: unknown): void => {
+    const reported = new Set<string>()
+    for (const row of collectCordisRows(rows)) {
+      if (typeof row.name === 'string' && forbiddenPackages.has(row.name) && !reported.has(row.name)) {
+        reported.add(row.name)
+        problems.push(`${label}: must not hardcode non-closure or host-managed package "${row.name}"`)
+      }
     }
   }
+  try {
+    checkForbiddenRows('cordis.patch.yml', parseCordisYaml(patchText))
+  } catch { /* YAML parse errors are surfaced by the yamlFiles loop */ }
 
   let vendorIds: Set<string> | undefined
   if (vendorBundleYamlFiles !== undefined && vendorBundleYamlFiles.length > 0) {
@@ -198,6 +210,7 @@ export function compositionHygieneProblems(input: {
   let headlessRows: unknown
   try {
     headlessRows = parseCordisYaml(headlessText)
+    checkForbiddenRows('headless.patch.yml', headlessRows)
     const disablesRoster = Array.isArray(headlessRows)
       && headlessRows.some(r => isRecord(r) && r.id === 'cabinet-roster' && r.disabled === true)
     if (!disablesRoster) {

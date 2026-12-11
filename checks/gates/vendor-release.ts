@@ -25,6 +25,7 @@ interface PackageJsonShape {
   readonly version?: string
   readonly dependencies?: Record<string, unknown>
   readonly optionalDependencies?: Record<string, unknown>
+  readonly peerDependencies?: Record<string, unknown>
   readonly scripts?: Record<string, unknown>
   readonly engines?: Record<string, unknown>
 }
@@ -124,6 +125,7 @@ export function dependencyPoseProblems(input: {
   rootPackageJsonPath?: string
   vendorPackageJsonPath?: string
   verificationPath?: string
+  experimentalPackages?: readonly string[]
 }): string[] {
   const {
     packageJsonPath,
@@ -131,13 +133,24 @@ export function dependencyPoseProblems(input: {
     rootPackageJsonPath,
     vendorPackageJsonPath,
     verificationPath = join(dirname(packageJsonPath), 'release-verification.json'),
+    experimentalPackages,
   } = input
   const problems: string[] = []
   const pkg = JSON.parse(read(packageJsonPath)) as PackageJsonShape
+  const experimentalSet = new Set(experimentalPackages ?? [])
   for (const field of ['dependencies', 'optionalDependencies'] as const) {
     for (const name of Object.keys(pkg[field] ?? {})) {
       if (name.startsWith('@deepseek-ai/')) {
         problems.push(`${field}.${name} — harness packages stay in peerDependencies`)
+      }
+    }
+  }
+  if (experimentalSet.size > 0) {
+    for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies'] as const) {
+      for (const name of Object.keys(pkg[field] ?? {})) {
+        if (experimentalSet.has(name)) {
+          problems.push(`${field}.${name} — experimental DSH packages must never enter the published package manifest`)
+        }
       }
     }
   }

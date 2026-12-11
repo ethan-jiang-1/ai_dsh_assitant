@@ -93,6 +93,30 @@ export function walk(directory: string, extensions: readonly string[]): string[]
 }
 
 /**
+ * Collect all package names under `vendor/dsh/packages/experimental/<dir>/package.json`.
+ * Serves as the single source of truth for experimental DSH packages — including ones whose
+ * npm name omits the `dsh-experimental-` prefix (e.g. `dsh-cua`, `dsh-tool-ralph`).
+ */
+export function collectVendorExperimentalPackages(experimentalRoot: string): string[] {
+  if (!existsSync(experimentalRoot)) return []
+  const names = new Set<string>()
+  for (const entry of readdirSync(experimentalRoot)) {
+    if (entry === 'node_modules' || entry === '.git') continue
+    const pkgPath = join(experimentalRoot, entry, 'package.json')
+    if (!existsSync(pkgPath) || !statSync(pkgPath).isFile()) continue
+    try {
+      const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { readonly name?: unknown }
+      if (typeof parsed.name === 'string' && parsed.name.trim() !== '') {
+        names.add(parsed.name.trim())
+      }
+    } catch {
+      /* unreadable vendor manifest is ignored here; nonEmptyCorpusProblems guards total failure */
+    }
+  }
+  return [...names].sort()
+}
+
+/**
  * Extract the YAML frontmatter block between leading `---` delimiters, or undefined if absent.
  */
 export function frontmatterBlock(text: string): string | undefined {

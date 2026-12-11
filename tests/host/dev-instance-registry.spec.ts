@@ -34,4 +34,41 @@ describe('BUG-156 & BUG-266 dev instance isolation', () => {
     expect(pidAlive(0)).toBe(false)
     expect(pidAlive(-1)).toBe(false)
   })
+
+  it('refuses to reuse a --debug or custom --patch instance for a default launch while staying compatible with legacy entries', () => {
+    const debugPatch = join(repoRoot, 'tools', 'dev', 'overlays', 'debug.overlay.yml')
+    const debugEntry = {
+      profile: 'dev',
+      home: '/home/a',
+      url: 'http://127.0.0.1:1234/?token=x',
+      pid: 1,
+      dshArgs: ['--patch', debugPatch],
+      debug: true,
+      startedAt: Date.now(),
+    }
+    const defaultCheck = instanceReusable({ repoRoot, profile: 'dev', home: '/home/a', entry: debugEntry })
+    expect(defaultCheck.reusable).toBe(false)
+    expect(defaultCheck.reasons.join(' ')).toContain('launch args')
+
+    // Complementary case: requesting the exact same args does not fail the launch-args check,
+    // and legacy entries without `dshArgs` stay compatible with default (`[]`) checks.
+    const sameArgsCheck = instanceReusable({
+      repoRoot,
+      profile: 'dev',
+      home: '/home/a',
+      entry: debugEntry,
+      expectedArgs: ['--patch', debugPatch],
+    })
+    expect(sameArgsCheck.reasons.some(r => r.includes('launch args'))).toBe(false)
+
+    const legacyEntry = {
+      profile: 'dev',
+      home: '/home/a',
+      url: 'http://127.0.0.1:1234/?token=x',
+      pid: 1,
+      startedAt: Date.now(),
+    }
+    const legacyCheck = instanceReusable({ repoRoot, profile: 'dev', home: '/home/a', entry: legacyEntry })
+    expect(legacyCheck.reasons.some(r => r.includes('launch args'))).toBe(false)
+  })
 })

@@ -193,6 +193,7 @@ if ! preflight_out="$(pnpm preflight "$url" 2>&1)"; then
 fi
 printf '%s\n' "$preflight_out"
 
-# 记进账本：下一次 `pnpm start` 凭它直接复用（判据 = tools/dev/instance.ts）。
-instance --record "$repo_root" "$profile" "$url" "${service_pid:-$server_pid}"
+# 记进账本：下一次 `pnpm start` 凭它直接复用（判据 = tools/dev/instance.ts）；
+# 透传 dsh_args，确保 `--debug` / 自定义 `--patch` 起出来的实例绝不会被无参 `pnpm start` 静默复用。
+instance --record "$repo_root" "$profile" "$url" "${service_pid:-$server_pid}" -- ${dsh_args[@]+"${dsh_args[@]}"}
 handover "$url" "$service_pid" "新起" "$(appearance_line "$preflight_out")"

@@ -13,8 +13,8 @@
  *
  * 账本住仓库内 `runtime/state/start/instance-<profile>-<tag>.json`（硬规则 9；`runtime/` 不入库）。
  * CLI（供 start.sh 调用，不给人敲）：
- *   node tools/dev/instance.ts --check  <repoRoot> <profile>   # 可复用→stdout 打 URL、exit 0
- *   node tools/dev/instance.ts --record <repoRoot> <profile> <url> <pid>
+ *   node tools/dev/instance.ts --check  <repoRoot> <profile> [-- <dshArgs...>]   # 可复用→stdout 打 URL、exit 0
+ *   node tools/dev/instance.ts --record <repoRoot> <profile> <url> <pid> [-- <dshArgs...>]
  *   node tools/dev/instance.ts --stop   <repoRoot>             # 收掉账本里的实例（连带进程组）
  *   node tools/dev/instance.ts --clear  <repoRoot>
  */
@@ -54,6 +54,36 @@ export interface InstanceLedgerEntry {
   readonly url?: unknown
   readonly pid?: unknown
   readonly startedAt?: unknown
+  readonly dshArgs?: unknown
+  readonly debug?: unknown
+}
+
+function normalizeRecordedArgs(raw: unknown): readonly string[] | undefined {
+  if (raw === undefined) return []
+  if (Array.isArray(raw) && raw.every(item => typeof item === 'string')) return raw
+  return undefined
+}
+
+function extractPatchPaths(args: readonly string[]): string[] {
+  const paths: string[] = []
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i]
+    if (token === '--patch') {
+      const next = args[i + 1]
+      if (next !== undefined && next !== '') {
+        paths.push(next)
+        i += 1
+      }
+    } else if (token !== undefined && token.startsWith('--patch=')) {
+      const val = token.slice('--patch='.length)
+      if (val !== '') paths.push(val)
+    }
+  }
+  return paths
+}
+
+function stripLeadingDoubleDash(args: readonly string[]): readonly string[] {
+  return args[0] === '--' ? args.slice(1) : args
 }
 
 /**
@@ -143,16 +173,29 @@ export function instanceReusable({
   profile,
   home = devHome(repoRoot),
   entry,
+  expectedArgs = [],
 }: {
   readonly repoRoot: string
   readonly profile: string
   readonly home?: string
   readonly entry: InstanceLedgerEntry | null | undefined
+  readonly expectedArgs?: readonly string[]
 }): { readonly reusable: boolean; readonly reasons: string[] } {
   if (!entry || typeof entry !== 'object') return { reusable: false, reasons: ['no instance recorded'] }
   const reasons: string[] = []
   if (entry.profile !== profile) reasons.push(`recorded profile is ${String(entry.profile)}, expected ${profile}`)
   if (entry.home !== home) reasons.push(`recorded home is ${String(entry.home)}, expected ${home}`)
+  const recordedArgs = normalizeRecordedArgs(entry.dshArgs)
+  if (recordedArgs === undefined) {
+    reasons.push('recorded dshArgs is not a string array')
+  } else if (
+    recordedArgs.length !== expectedArgs.length
+    || recordedArgs.some((arg, index) => arg !== expectedArgs[index])
+  ) {
+    const recLabel = recordedArgs.length === 0 ? 'default' : recordedArgs.join(' ')
+    const expLabel = expectedArgs.length === 0 ? 'default' : expectedArgs.join(' ')
+    reasons.push(`recorded launch args (${recLabel}) differ from requested (${expLabel})`)
+  }
   const url = typeof entry.url === 'string' && /^http:\/\/127\.0\.0\.1:\d+\/\?token=/.test(entry.url)
     ? entry.url
     : undefined
@@ -169,6 +212,7 @@ export function instanceReusable({
     const artifacts = [
       ...ARTIFACT_ROOTS.map(root => join(repoRoot, root)),
       ...PIN_FILES.map(file => join(repoRoot, file)),
+      ...(recordedArgs !== undefined ? extractPatchPaths(recordedArgs) : []),
       join(home, `dev-overlay-${profile}.yml`),
       join(home, 'profiles', profile, 'cordis.patch.yml'),
       join(home, 'profiles', profile, 'package.json'),
@@ -181,7 +225,7 @@ export function instanceReusable({
   return { reusable: reasons.length === 0, reasons }
 }
 
-function record(repoRoot: string, profile: string, url: string, pid: string): void {
+function record(repoRoot: string, profile: string, url: string, pid: string, dshArgs: readonly string[] = []): void {
   const home = devHome(repoRoot)
   const file = registryPath(repoRoot, profile, home)
   mkdirSync(dirname(file), { recursive: true })
@@ -190,6 +234,7 @@ function record(repoRoot: string, profile: string, url: string, pid: string): vo
     const parsedPort = Number.parseInt(new URL(url).port, 10)
     if (Number.isInteger(parsedPort) && parsedPort > 0) port = parsedPort
   } catch { /* ignore */ }
+  const debug = dshArgs.some(arg => arg.includes('debug.overlay.yml'))
   const payload = {
     profile,
     home,
@@ -198,6 +243,8 @@ function record(repoRoot: string, profile: string, url: string, pid: string): vo
     ...(port !== null ? { port } : {}),
     url,
     pid: Number(pid),
+    dshArgs: [...dshArgs],
+    debug,
     startedAt: Date.now(),
   }
   writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`)
@@ -275,14 +322,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const arg3 = rest[3]
     if (command === '--check' && arg0 !== undefined && arg1 !== undefined) {
       const entry = readRegistry(arg0, arg1)
-      const { reusable, reasons } = instanceReusable({ repoRoot: arg0, profile: arg1, entry })
+      const expectedArgs = stripLeadingDoubleDash(rest.slice(2))
+      const { reusable, reasons } = instanceReusable({ repoRoot: arg0, profile: arg1, entry, expectedArgs })
       if (!reusable) {
         console.error(reasons[0] ?? 'instance is not reusable')
         process.exit(1)
       }
       console.log(typeof entry?.url === 'string' ? entry.url : '')
     } else if (command === '--record' && arg0 !== undefined && arg1 !== undefined && arg2 !== undefined && arg3 !== undefined) {
-      record(arg0, arg1, arg2, arg3)
+      const recordedArgs = stripLeadingDoubleDash(rest.slice(4))
+      record(arg0, arg1, arg2, arg3, recordedArgs)
     } else if (command === '--stop' && arg0 !== undefined) {
       stop(arg0, arg1 ?? 'dev')
     } else if (command === '--stop-home-holders' && arg0 !== undefined) {

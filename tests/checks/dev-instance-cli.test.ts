@@ -47,10 +47,47 @@ describe('BUG-266 tools/dev/instance.ts CLI PID guards', () => {
         readonly port: number
         readonly pluginName: string
         readonly repoRoot: string
+        readonly dshArgs: readonly string[]
+        readonly debug: boolean
       }
       expect(recorded.port).toBe(43210)
       expect(recorded.pluginName).toBe('dsh-smart-assistant')
       expect(recorded.repoRoot).toBe(repoRoot)
+      expect(recorded.dshArgs).toEqual([])
+      expect(recorded.debug).toBe(false)
+
+      const debugOverlay = join(repoRoot, 'tools', 'dev', 'overlays', 'debug.overlay.yml')
+      const recordDebugRes = spawnSync(
+        process.execPath,
+        [
+          join(repoRoot, 'tools', 'dev', 'instance.ts'),
+          '--record',
+          repoRoot,
+          'dev',
+          'http://127.0.0.1:43211/?token=testtok',
+          String(process.pid),
+          '--',
+          '--patch',
+          debugOverlay,
+        ],
+        { env: { ...process.env, ASSISTANT_DSH_HOME: fakeHome }, encoding: 'utf8' },
+      )
+      expect(recordDebugRes.status).toBe(0)
+      const recordedDebug = JSON.parse(readFileSync(regFile, 'utf8')) as {
+        readonly dshArgs: readonly string[]
+        readonly debug: boolean
+      }
+      expect(recordedDebug.dshArgs).toEqual(['--patch', debugOverlay])
+      expect(recordedDebug.debug).toBe(true)
+
+      // Default --check (no extra args) must reject the recorded --debug ledger entry with a clear reason.
+      const checkDefaultRes = spawnSync(
+        process.execPath,
+        [join(repoRoot, 'tools', 'dev', 'instance.ts'), '--check', repoRoot, 'dev'],
+        { env: { ...process.env, ASSISTANT_DSH_HOME: fakeHome }, encoding: 'utf8' },
+      )
+      expect(checkDefaultRes.status).not.toBe(0)
+      expect(checkDefaultRes.stderr).toContain('launch args')
     } finally {
       rmSync(regFile, { force: true })
       rmSync(fakeHome, { recursive: true, force: true })

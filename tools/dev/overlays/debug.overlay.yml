@@ -1,7 +1,8 @@
 # Dev-only native DSH observability overlay (NEVER included in core `cordis.patch.yml`).
-# Usage:
-#   pnpm dsh --profile dev --patch tools/dev/overlays/debug.overlay.yml --port 0
-#   pnpm start --fresh -- --patch tools/dev/overlays/debug.overlay.yml
+# Usage (recommended; resolves absolute path & isolates instance reuse ledger):
+#   pnpm start -- --debug
+#   # Manual CLI invocation must pass an absolute path (relative `--patch` resolves against session cwd):
+#   pnpm dsh --profile dev --patch "$PWD/tools/dev/overlays/debug.overlay.yml" --port 0
 #
 # Mounts official DSH Developer Tools (`experimental-inspector` with fetch capture,
 # `session-inspector` for filtering `plugin:cabinet/*` and `command/*` events, and

@@ -85,7 +85,7 @@ import {
   liveNotePointerProblems,
   noteArchiveProblems,
 } from './verify-checks.ts'
-import { MAINTENANCE_SCAN_ROOTS, nonEmptyCorpusProblems, read, walk, type SourceFileInput } from '../gates/shared.ts'
+import { collectVendorExperimentalPackages, MAINTENANCE_SCAN_ROOTS, nonEmptyCorpusProblems, read, walk, type SourceFileInput } from '../gates/shared.ts'
 import { pathsFreshnessProblems } from '../../tools/build/gen-paths.ts'
 import { tmpDir } from '../../tools/dev/tmp.ts'
 
@@ -100,6 +100,7 @@ interface PackageManifestJson {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const coreDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'src', 'core')
 const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
+const vendorExperimentalPackages = collectVendorExperimentalPackages(join(repoRoot, 'vendor', 'dsh', 'packages', 'experimental'))
 const fast = process.argv.includes('--fast')
 
 /**
@@ -269,11 +270,13 @@ check('gate 06: tsconfig resolution, peer dependency pose, running Node floor, -
     required: (JSON.parse(read(join(repoRoot, 'package.json'))) as PackageManifestJson & { readonly engines?: Record<string, string> }).engines?.node ?? '',
     actual: process.versions.node,
   }),
+  ...nonEmptyCorpusProblems('gate 06 vendorExperimentalPackages', vendorExperimentalPackages),
   ...dependencyPoseProblems({
     packageJsonPath: join(packageDir, 'package.json'),
     upstreamPath: join(repoRoot, 'vendor', 'UPSTREAM.md'),
     rootPackageJsonPath: join(repoRoot, 'package.json'),
     vendorPackageJsonPath: join(repoRoot, 'vendor', 'dsh', 'package.json'),
+    experimentalPackages: vendorExperimentalPackages,
   }),
   ...importResolutionProblems({
     repoRoot,
@@ -329,9 +332,11 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
     ...nonEmptyCorpusProblems('gate 08 yamlFiles', yamlFiles),
     ...nonEmptyCorpusProblems('gate 08 vendorBundleYamlFiles', vendorBundleYamlFiles),
     ...nonEmptyCorpusProblems('gate 08 vendorSlotSources', vendorSlotSources),
+    ...nonEmptyCorpusProblems('gate 08 vendorExperimentalPackages', vendorExperimentalPackages),
     ...compositionHygieneProblems({
       yamlFiles,
       vendorBundleYamlFiles,
+      experimentalPackages: vendorExperimentalPackages,
       patchText: read(join(packageDir, 'cordis.patch.yml')),
       headlessText: read(join(packageDir, 'headless.patch.yml')),
       packageManifest: JSON.parse(read(join(packageDir, 'package.json'))) as PackageManifestJson,
@@ -415,9 +420,11 @@ check('gate 12: published package self-containment, publication closure & bare N
   const packageManifest = JSON.parse(read(join(packageDir, 'package.json'))) as PackageManifestJson
   return [
     ...nonEmptyCorpusProblems('gate 12 libFiles', libFileObjs),
+    ...nonEmptyCorpusProblems('gate 12 vendorExperimentalPackages', vendorExperimentalPackages),
     ...selfContainmentProblems({
       repoRoot,
       packageDir,
+      experimentalPackages: vendorExperimentalPackages,
       files: [
         ...walk(join(packageDir, 'src'), ['.ts', '.tsx']),
         ...walk(join(packageDir, 'presets'), ['.yml', '.md']),
