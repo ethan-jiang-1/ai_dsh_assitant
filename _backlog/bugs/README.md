@@ -12,7 +12,8 @@
 
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
-| [BUG-616](BUG-616-ux-walk-dirty-companion-view-footer-and-hidden-composer.md) | P2 | 排查中 | `pnpm walk:dirty` 在只读伴生页命中 `BUG-614` 隐藏输入框净空误报与粘性 `ViewFooter` 遮挡 |
+
+（暂无活跃缺陷卡；已修卡见[已修缺陷归档](../_archive/fixed_bugs/README.md)。）
 
 ## 缺陷卡模板
 

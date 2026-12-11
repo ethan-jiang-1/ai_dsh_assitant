@@ -726,6 +726,7 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
       .flatMap(root => [...root.querySelectorAll('button, [role="tab"], input')])
       .filter(isVisible)
     const uniqueCtrls = [...new Set(insideCabinetSurface)].filter(el => !el.hasAttribute('data-dsha-file-hit'))
+    const viewFooter = [...document.querySelectorAll('[data-testid="dsha-view-footer"]')].find(isVisible)
     for (const el of uniqueCtrls) {
       const r = el.getBoundingClientRect()
       const cx = r.left + r.width / 2
@@ -742,6 +743,13 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
             if (seat !== null && isVisible(seat)) {
               effBottom = Math.min(effBottom, seat.getBoundingClientRect().top)
             }
+          }
+          // BUG-616: the read-only companion footer is a sticky in-flow band. While its scroll
+          // container can still move, content under it is reachable by scrolling; only a control
+          // still covered when the container is pinned to the floor is a real occlusion.
+          if (viewFooter !== undefined && p.contains(viewFooter) && el.closest('[data-testid="dsha-view-footer"]') === null) {
+            const canScrollMore = p.scrollTop < p.scrollHeight - p.clientHeight - 1
+            if (canScrollMore) effBottom = Math.min(effBottom, viewFooter.getBoundingClientRect().top)
           }
           if (cx < pr.left + 1 || cx > pr.right - 1 || cy < pr.top + 1 || cy > effBottom - 1) {
             clippedOffScroll = true

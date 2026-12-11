@@ -263,8 +263,9 @@ const composerClearanceProbe = (selector: string): string => `(() => {
     if (box === null || el.scrollHeight - el.clientHeight > box.scrollHeight - box.clientHeight) box = el
   }
   if (box !== null) box.scrollTop = box.scrollHeight
-  const input = document.querySelector('[contenteditable="true"], textarea, [role="textbox"]')
-  if (input === null) return { ok: true, note: 'no composer input on this screen' }
+  const input = [...document.querySelectorAll('[contenteditable="true"], textarea, [role="textbox"]')]
+    .find(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 })
+  if (input === undefined) return { ok: true, note: 'no visible composer input on this screen' }
   // Climb from the editable to the floating composer card: the first ancestor whose bottom is
   // pinned to the viewport and that is still a card, not the whole conversation column.
   let card = input
