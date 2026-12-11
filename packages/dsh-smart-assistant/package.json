@@ -1,6 +1,6 @@
 {
   "name": "dsh-smart-assistant",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "A DSH bundle providing a configurable desktop cabinet of long-lived executive advisors with three-tier physical capability isolation, local file-brain memory, and deterministic verification.",
   "icon": "./icon.svg",
   "keywords": [
