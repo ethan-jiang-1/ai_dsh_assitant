@@ -6,7 +6,7 @@ opened: 2026-12-10
 
 # BUG-616：`pnpm walk:dirty` 在只读伴生页命中 `BUG-614` 隐藏输入框误报与粘性 `ViewFooter` 遮挡
 
-> 严重级别：P2（仅影响 dirty-seed UX 巡检与只读伴生页粘性底栏遮挡/探针失配，不阻断 `pnpm check` 与 12 条冻结 E2E 旅程）｜发现：2026-12-10（[261210 问题卡](../issues/261210-flash-agent-customization-surface.md) S5 `pnpm walk:dirty` 验证）｜状态：排查中
+> 严重级别：P2（仅影响 dirty-seed UX 巡检与只读伴生页粘性底栏遮挡/探针失配，不阻断 `pnpm check` 与 12 条冻结 E2E 旅程）｜发现：2026-12-10（[261210 问题卡](../_archive/settled_issues/261210-flash-agent-customization-surface.md) S5 `pnpm walk:dirty` 验证）｜状态：排查中
 
 ## 现象与现场证据
 

@@ -6,7 +6,8 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261210-flash-agent-customization-surface.md](261210-flash-agent-customization-surface.md) | 待落地 | 100% 行为等价重构：补齐面向 Flash Agent 的显性定制面（完整 Schema / `preview-prompt` / 因果地图 / DSH 0.2.2 原生 Preset 工具裁剪 / 诚实口径与多 Pack 闭环） |
+
+（暂无活跃问题卡；已结卡见[已结问题归档](../_archive/settled_issues/README.md)。）
 
 ## 写一张卡
 

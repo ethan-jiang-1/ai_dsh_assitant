@@ -77,7 +77,8 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261210-flash-agent-customization-and-cognitive-seam](261210-flash-agent-customization-and-cognitive-seam/README.md) | 261210 后剩余定制面 Gap、DSH 0.2.2 原生机制核验与认知/流程分层设计 | [261210 收口卡](../issues/261210-flash-agent-customization-surface.md) | 2 份（DSH 原生与 Gap 核验 · 认知与流程分层设计） |
+
+（暂无活跃研究题。）
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

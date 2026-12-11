@@ -26,7 +26,7 @@
 
 ## 二、声明式席位、主入口与安全克隆（Q2 / V3）
 
-- 每个席位由声明字段驱动：`id`、`displayName`、`roleSummary`、`routing`（`{ whenToConsult, cannotHandle, typicalOutputs }`）、`preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）、`clearance`（`internal` / `confidential`）、`primary`（可选布尔，最多 1 席且须为 `cabinet-general`）、`canDispatch`、`canConsult`、`capabilities`（`tools` / `skills` / `modelProfile`）、`knowledge`、`authorizedDirs`（支持 `classification` / `trust`）、`skills`、`currentSessionId`。
+- 每个席位由声明字段驱动：`id`、`displayName`、`roleSummary`、`routing`（`{ whenToConsult, cannotHandle, typicalOutputs }`）、`preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）、`clearance`（`internal` / `confidential`）、`primary`（可选布尔，最多 1 席且须为 `cabinet-general`）、`canDispatch`、`canConsult`、`capabilities`（`tools` / `skills` / `modelProfile`）、`knowledge`、`authorizedDirs`（支持 `classification` / `trust`）、`skills`、`starters`（可选引导卡覆盖）、`currentSessionId`；完整字段与校验以 [`schema/seat.schema.json`](../../packages/dsh-smart-assistant/schema/seat.schema.json) 为准。
 - **主入口解析与 V2 兼容**：`resolvePrimarySeat(manifest)` 优先取显式 `primary: true` 席位；对无 `primary` 字段的 V2 旧 `cabinet.yaml` 自动回退首个启用的 `canDispatch: true` 席位（再回退首个启用席位）。默认仅 `primary` 席置顶，其余专席按需懒创建不霸占左栏置顶位。
 - **安全克隆红线**：克隆席位只复制 `SOUL.md`、`preset`、`skills`、`roleSummary` 与建议节律，**强制剥离** `primary`、`canDispatch`、`canConsult`、`currentSessionId`、私有 `MEMORY.md`/`topics/`、`authorizedDirs`、凭据与活跃日程。
 - **幂等蓝图与防复生安全**：首次缺席时从 `packs/executive-cabinet/`（可由 `cabinet-host.activePack` 选择）编出起步结构并写入 `.pack-lock.json`，**包升级永不覆盖已有用户文件，用户删除的示范席位重启永不复生**。
