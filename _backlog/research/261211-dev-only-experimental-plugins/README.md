@@ -3,17 +3,19 @@ status: 已定性
 opened: 2026-12-11
 ---
 
-# 只在开发态挂载 DSH 原生实验插件（Developer tools / Computer use）：两条目真身与 dev-only 接法
+# 开发态借用 DSH 实验插件：开发者工具只在 `--debug`
 
 > 状态：已定性 ｜ 立题：2026-12-11
-> 问题：设置页「实验」里的 Developer tools 与 Computer use 能不能只进本仓开发/测试态用起来，而发布物对它们零依赖？本仓现有的 dev overlay 接缝够不够用、缺什么、怎么守。
+> 问题：开发者工具能不能只进本仓开发态，发行物对它零依赖？现有 dev overlay 够不够用、缺什么、怎么守。
 > 消费者：[`docs/guides/dev-loop.md`](../../../docs/guides/dev-loop.md)（dev 装配说明的待补章节）· [`docs/guides/run-ops.md`](../../../docs/guides/run-ops.md)（`--debug` 排障档）· [`tools/dev/README.md`](../../../tools/dev/README.md)
 > 产出的卡：—
-> 结论：两个条目分别是官方 bundle `@deepseek-ai/dsh-experimental-inspector-profile` 与 `@deepseek-ai/dsh-cua-bundle`。Developer tools 三行已经在 `tools/dev/overlays/debug.overlay.yml`，`pnpm start -- --debug` 注入；CUA 三行未挂。把官方三行原样贴进 overlay、同时保持 `preset-ptc` 禁用，CUA 工具不会挂到任何 agent：`installCua` 只在 `composedPreset === config.agentPreset`（默认 `ptc`）或 `agentPreset: false` 时注册。发布侧核心与 headless patch 都没有这些包，但 Gate 8 的 denylist 只扫 `cordis.patch.yml`，且不含这六个包名；单靠 `@deepseek-ai/dsh-experimental-` 前缀也漏掉 `@deepseek-ai/dsh-computer-use` 与 `@deepseek-ai/dsh-cua`。机制对照见第二份材料。
+> 结论：开发者工具已经只在 `pnpm start -- --debug` 挂上，发行包里没有。还差排障手册改成这条命令，以及门禁名单真的拒绝检查器这三件进入发行 patch。同一页上其余实验插件这题不碰。展开见 [261211-what-we-are-doing.md](261211-what-we-are-doing.md)。冷读这题先读 [261211-context-for-review.md](261211-context-for-review.md)。
 
 ## 材料
 
 | 文件 | 作用 | 日期 |
 |---|---|---|
-| [261211-dev-only-experimental-plugins.md](261211-dev-only-experimental-plugins.md) | 真身定位、现有接缝盘点、缺口与建议落法、风险 | 2026-12-11 |
-| [261211-experimental-vs-homegrown.md](261211-experimental-vs-homegrown.md) | 源码机制：CUA 的 agentPreset 门、检查器槽位、自研诊断面对照、Gate 8 扫描范围 | 2026-12-11 |
+| [261211-context-for-review.md](261211-context-for-review.md) | 冷读入口：已锁决定、现行接缝、手册原句、请审阅者回答的问题 | 2026-12-11 |
+| [261211-what-we-are-doing.md](261211-what-we-are-doing.md) | 要干什么、插件页全表、我们原来的排障档 | 2026-12-11 |
+| [261211-dev-only-experimental-plugins.md](261211-dev-only-experimental-plugins.md) | 开发者工具的真身、现有接缝、缺口与门禁 | 2026-12-11 |
+| [261211-experimental-vs-homegrown.md](261211-experimental-vs-homegrown.md) | 检查器槽位、自研诊断面对照、Gate 8 扫描范围 | 2026-12-11 |

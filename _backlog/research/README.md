@@ -77,7 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [dev-only 实验插件挂载](261211-dev-only-experimental-plugins/README.md) | Developer tools / Computer use 能否只进开发态、发布零依赖 | `docs/guides/dev-loop.md` · `docs/guides/run-ops.md` · `tools/dev/README.md` | [两份材料](261211-dev-only-experimental-plugins/README.md) |
+| [开发态实验插件：只借开发者工具](261211-dev-only-experimental-plugins/README.md) | 开发者工具能否只进开发态、发行包如何继续不带它 | `docs/guides/dev-loop.md` · `docs/guides/run-ops.md` · `tools/dev/README.md` | [四份材料](261211-dev-only-experimental-plugins/README.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

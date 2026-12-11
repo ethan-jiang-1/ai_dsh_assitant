@@ -27,7 +27,9 @@ Status: implemented
 
 **把诊断记录写成普通会话事件**——否决。会进入 `deriveMessages()`，既改模型可见上下文又打碎 Prompt Cache；上游 `appendPluginRecord({ ignorable: true })` 正是为这类旁路记录准备的。
 
-**把 inspector 类实验包放进核心 `cordis.patch.yml`**——否决。实验包会污染发布闭包；dev overlay 让「开发者能看」与「用户装了」分离，门禁 8 守住核心零实验包。
+**把 inspector 类实验包放进核心 `cordis.patch.yml`**——否决。实验包会污染发布闭包；dev overlay 让「开发者能看」与「用户装了」分离。核心 patch 今天没有这些包。`FORBIDDEN_CORE_PACKAGES` 守的是另一组名字，还不包含检查器三件。
+
+**把 Computer Use 和检查器放进同一份 dev overlay**——否决。检查器只读运行态；Computer Use 让模型操作整台 Mac。这条路见 [Computer Use 不是幕僚台能力](../../rejected/feature/2026-12-11-computer-use-not-a-cabinet-capability.md)。
 
 **探针默认读用户日常 `~/.dsh`**——否决。双 home 铁律（门禁 9）下，排障工具读日用 home 会让人误以为 dev 环境出问题，也让 CI 与本地结果不可比；默认只读 `runtime/harness-home`，显式 `--home <dir>` 才允许换。
 
