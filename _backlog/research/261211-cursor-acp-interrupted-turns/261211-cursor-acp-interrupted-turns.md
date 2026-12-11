@@ -5,6 +5,9 @@ intent: 用可复现的证据把「谁取消了回合」钉死，并给出改配
 
 # Cursor ACP 回合被取消：根因取证
 
+> **后续更正（同日）**：本篇的「二进制槽位被 grok 占用」只解释了「为什么它不是在跟 Cursor 说话」，没有解释「为什么回合会被取消」。Grok Build 是 Cursor 订阅的正路，真因是 `session/request_permission` 载荷形状变化；见 [`../261211-grok-build-acp-permission-shape/`](../261211-grok-build-acp-permission-shape/README.md)。
+> 本篇 §2 的修法改为「可选回退路径」，不再是首选。
+
 ## 0. 现象
 
 DSH 会话里选 `cursor-acp/<任何模型>`，每个 turn 的表现都是：先吐出一点思考或文本，随即整回合终止，会话日志写
