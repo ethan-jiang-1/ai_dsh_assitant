@@ -7,7 +7,8 @@
  * a clean Web profile to prove `cabinet-host` + `cabinet-roster` become genuinely ACTIVE.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import {
@@ -23,6 +24,17 @@ import {
   waitForTokenUrl,
   type PackageManifestJson,
 } from './smoke-helpers.ts'
+
+/** Relative path → sha256 for every regular file under `root`; used to prove uninstall is read-only. */
+function snapshotTree(root: string): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const rel of readdirSync(root, { recursive: true }).map(String).sort()) {
+    const abs = join(root, rel)
+    if (!statSync(abs).isFile()) continue
+    out.set(rel, createHash('sha256').update(readFileSync(abs)).digest('hex'))
+  }
+  return out
+}
 
 async function main(): Promise<void> {
   const { repoRoot, packageDir, dshArgument, keep } = parseSmokeCliArgs(import.meta.url)
@@ -207,6 +219,29 @@ async function main(): Promise<void> {
 
     await stopDetachedServer(server)
     server = undefined
+
+    reporter.step('uninstall preserves <cabinetHome> byte-for-byte')
+    const cabinetHome = join(home, 'cabinet')
+    if (!existsSync(cabinetHome)) {
+      reporter.fail('boot did not seed <cabinetHome> — cannot assert uninstall data preservation')
+    } else {
+      const before = snapshotTree(cabinetHome)
+      if (before.size === 0) {
+        reporter.fail('<cabinetHome> was empty after boot — cannot assert uninstall data preservation')
+      } else {
+        dsh(['plugin', '--profile', webProfile, 'remove', 'dsh-smart-assistant'])
+        const after = snapshotTree(cabinetHome)
+        const missing = [...before.keys()].filter(rel => !after.has(rel))
+        const changed = [...before.keys()].filter(rel => after.has(rel) && after.get(rel) !== before.get(rel))
+        if (missing.length > 0 || changed.length > 0) {
+          reporter.fail(`uninstall mutated <cabinetHome>: missing=${missing.join(',') || '-'} changed=${changed.join(',') || '-'}`)
+        } else if (/(?:^|\n)\s*[-[]?[^\n]*dsh-smart-assistant/m.test(dsh(['--profile', webProfile, '--dump-config']))) {
+          reporter.fail('uninstall left dsh-smart-assistant composed in the profile')
+        } else {
+          reporter.ok(`uninstall kept all ${String(before.size)} cabinet files intact and removed the composition row`)
+        }
+      }
+    }
 
     reporter.step('user profile patch still overrides default preset')
     writeFileSync(join(home, 'profiles', webProfile, 'cordis.patch.yml'), `- id: agent-preset-registry
