@@ -77,8 +77,8 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-
-（暂无活跃研究题。）
+| [dev-only 实验插件挂载](261211-dev-only-experimental-plugins/README.md) | Developer tools / Computer use 能否只进开发态、发布零依赖 | `docs/guides/dev-loop.md` · `docs/guides/run-ops.md` · `tools/dev/README.md` | [材料](261211-dev-only-experimental-plugins/261211-dev-only-experimental-plugins.md) |
+| [cursor-acp 回合被取消](261211-cursor-acp-interrupted-turns/README.md) | `CURSOR_ABORTED` 到底是谁取消的、怎么修 | 本机日用 profile 的 `cursor-acp` 配置 · dev 观测研究 | [材料](261211-cursor-acp-interrupted-turns/261211-cursor-acp-interrupted-turns.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
