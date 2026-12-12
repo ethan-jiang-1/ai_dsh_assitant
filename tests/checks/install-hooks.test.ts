@@ -190,8 +190,9 @@ exit 0
 
     // 4. Bypass flag skips cleanly
     writeFileSync(logFile, '')
+    // The skip branch exits before the hook reads stdin (`cat`), so feeding refs here races the
+    // pipe: on Linux the child is gone before the parent writes and execFileSync raises EPIPE.
     const skipOut = execFileSync('sh', [hookPath], {
-      input: pushStdin,
       env: { ...env, CABINET_SKIP_PRE_PUSH_HOOK: '1' },
       encoding: 'utf8',
     })
