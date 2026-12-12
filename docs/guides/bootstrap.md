@@ -18,4 +18,4 @@ bash tools/dev/setup.sh       # 建 dev (web) + dev-task (headless) profile 并�
 ## 三、发行部署路径
 
 - **Plugins 页 / CLI（推荐）**：基于 `web` 模板创建 dedicated `assistant` profile（`dsh --profile assistant --from-default-profile web --dump-config`），装入 `pnpm export-dist` 产出的 tarball 后重启 profile；
-- **独立安装器（可选）**：使用 `_dist/bootstrap.mjs`（不在 tarball 内）；从 V1 升级时自动剥离已退役的 `selectedDefault: assistant`，卸载时用 `--cleanup-legacy` 清理 `assistant` 与 `cabinet-*` 预设选择。
+- **独立安装器（可选）**：使用发布目录里的独立安装器 `bootstrap.mjs`（`pnpm export-dist` 一并导出，不在 tarball 内）；从 V1 升级时自动剥离已退役的 `selectedDefault: assistant`，卸载时用 `--cleanup-legacy` 清理 `assistant` 与 `cabinet-*` 预设选择。

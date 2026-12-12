@@ -52,13 +52,13 @@ dsh --profile assistant --dump-config
 dsh plugin --profile assistant add /path/to/<新版本>.tgz
 ```
 
-重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从 `0.2.x`（DSH `0.2.1`）升级至 `0.3.x` 时，须先将宿主 `dsh` 升至 `>=0.2.2-rc.5` 且将 Node.js 升至 `>=24.9.0`（不再支持 Node 22）；旧版 DSH 会按 `engines.dsh` 自动拒绝安装而不破坏原 profile。从 V1 升级时可用随发布目录提供的独立安装器 `_dist/bootstrap.mjs`（不在 tarball 内）自动剥离已退役的 `selectedDefault: assistant`。
+重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从 `0.2.x`（DSH `0.2.1`）升级至 `0.3.x` 时，须先将宿主 `dsh` 升至 `>=0.2.2-rc.5` 且将 Node.js 升至 `>=24.9.0`（不再支持 Node 22）；旧版 DSH 会按 `engines.dsh` 自动拒绝安装而不破坏原 profile。从 V1 升级时可用随发布目录提供的独立安装器 `bootstrap.mjs`（不在 tarball 内）自动剥离已退役的 `selectedDefault: assistant`。
 
 ## 卸载与数据
 
 ```sh
 dsh plugin --profile assistant remove dsh-smart-assistant
-# 可选：若从发布目录保留了独立安装器 `_dist/bootstrap.mjs`（不在 tarball 内），可清理旧 V1/V2 预设残留：
+# 可选：若从发布目录保留了独立安装器 `bootstrap.mjs`（不在 tarball 内），可清理旧 V1/V2 预设残留：
 node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assistant
 ```
 

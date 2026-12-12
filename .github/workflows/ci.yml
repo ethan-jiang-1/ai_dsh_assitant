@@ -37,6 +37,11 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
+      # `actions/checkout` checks the submodule out at its pinned commit but does not fetch its
+      # tags; Gate 5 verifies the pin is an exact release tag, so fetch them before the floor.
+      - name: Fetch vendor/dsh release tags
+        run: git -C vendor/dsh fetch --tags --force
+
       - name: Setup Chrome for the CDP journeys
         id: chrome
         uses: browser-actions/setup-chrome@v1
