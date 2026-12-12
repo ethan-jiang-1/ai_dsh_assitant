@@ -176,16 +176,7 @@ export default defineConfig({
     },
   },
   resolve: {
-    // The upstream client sources are aliased into `vendor/dsh`, whose own install can carry a second
-    // React copy; ReactDOM (root) + React (vendor) in one tree nulls the hooks dispatcher
-    // (`Cannot read properties of null (reading 'useRef')`). `dedupe` alone did not stop a vendored
-    // importer from resolving its own copy on Linux, so `react` is pinned to the root instance by
-    // alias (proven: the same commit goes red only on CI, where `vendor/dsh/node_modules/react` exists).
-    dedupe: ['react', 'react-dom'],
     alias: [
-      { specifier: 'react', entry: fileURLToPath(new URL('node_modules/react', repositoryRoot)), exact: true },
-      { specifier: 'react/jsx-runtime', entry: fileURLToPath(new URL('node_modules/react/jsx-runtime', repositoryRoot)), exact: true },
-      { specifier: 'react/jsx-dev-runtime', entry: fileURLToPath(new URL('node_modules/react/jsx-dev-runtime', repositoryRoot)), exact: true },
       { specifier: 'cabinet-core', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/index.ts', repositoryRoot)), exact: true },
       { specifier: 'cabinet-core/types', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/types.ts', repositoryRoot)), exact: true },
       ...subpathAliases(),
