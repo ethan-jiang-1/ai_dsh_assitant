@@ -148,6 +148,16 @@ export default defineConfig({
      * versions; `tests/checks/test-runner.test.ts` pins it.
      */
     pool: 'forks',
+    /**
+     * `use-sync-external-store` ships CJS and is externalized by default, so its `require('react')`
+     * bypasses Vite's resolver and picks the vendored copy. Inlining it routes that require through
+     * the alias above, keeping one React instance for both the renderer and the vendored sources.
+     */
+    server: {
+      deps: {
+        inline: [/use-sync-external-store/],
+      },
+    },
     isolate: true,
     fileParallelism: true,
     execArgv: process.allowedNodeEnvironmentFlags.has('--webstorage') ? ['--no-webstorage'] : [],
@@ -177,6 +187,12 @@ export default defineConfig({
   },
   resolve: {
     alias: [
+      // A clean Linux install hoists a second React into `vendor/dsh/node_modules`, and the upstream
+      // client sources are aliased into `vendor/dsh`: ReactDOM (root) + React (vendor) in one tree
+      // nulls the hooks dispatcher (`Cannot read properties of null (reading 'useRef')` on CI only).
+      { specifier: 'react', entry: fileURLToPath(new URL('node_modules/react', repositoryRoot)), exact: true },
+      { specifier: 'react/jsx-runtime', entry: fileURLToPath(new URL('node_modules/react/jsx-runtime', repositoryRoot)), exact: true },
+      { specifier: 'react/jsx-dev-runtime', entry: fileURLToPath(new URL('node_modules/react/jsx-dev-runtime', repositoryRoot)), exact: true },
       { specifier: 'cabinet-core', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/index.ts', repositoryRoot)), exact: true },
       { specifier: 'cabinet-core/types', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/types.ts', repositoryRoot)), exact: true },
       ...subpathAliases(),
