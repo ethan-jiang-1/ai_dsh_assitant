@@ -6,6 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
+| [261212 CI 干净 clone 红灯](261212-ci-red-on-clean-clone.md) | 待落地 | 幻影 zod + lib 未构建，修 CI 常红 |
 （暂无活跃问题卡；已结卡见[已结问题归档](../_archive/settled_issues/README.md)。）
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
