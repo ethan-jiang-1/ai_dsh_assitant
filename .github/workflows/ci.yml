@@ -38,6 +38,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Setup Chrome for the CDP journeys
+        id: chrome
         uses: browser-actions/setup-chrome@v1
 
       # The blocking floor is one command so local and CI cannot drift: `pnpm check:ci` prepares
@@ -47,8 +48,22 @@ jobs:
       # data preservation. The frozen journeys used to sit behind continue-on-error while
       # BUG-094 (a race in the probe's composer submit helper) was open; closing it promoted the
       # lane, per the rule that a manual lane only becomes required once it is actually green.
+      # On failure the last 40 log lines are re-emitted as one check-run annotation: run logs need
+      # admin rights, annotations are readable, so a red CI is diagnosable without anyone exporting
+      # a log. CHROME_BIN is pinned to the Chrome this job installed, so the CDP lanes do not depend
+      # on a distro-specific path.
       - name: Run the CI floor
-        run: pnpm check:ci
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/ci-floor.log"
+          if pnpm check:ci 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          summary="$(tail -n 40 "$log" | sed -e 's/%/%25/g' | awk 'NF||1{printf "%s%%0A", $0}')"
+          echo "::error title=CI floor failed::${summary}"
+          exit 1
 
       - name: Verify vendor/dsh remained strictly read-only
         run: test -z "$(git -C vendor/dsh status --porcelain)"
