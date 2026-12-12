@@ -4,6 +4,7 @@ V2 纪元已结案问题与收口卡归档索引。
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261212-ci-red-on-clean-clone.md](261212-ci-red-on-clean-clone.md) | 做现在 · 修好连续失败两周的 CI：幻影 `zod` 显式声明、`check` 前置 `build`（干净 clone 才有 `lib/`）、单 React 解析器（vendor 副本 + 外部化 CJS）、CI 取 vendor tag、文档不再指向生成物、pre-push skip 分支不再喂 stdin；`682b1ac` **CI success**（run 49017694301），本地 `pnpm check` + 17 门禁 + dist-freshness 全绿 · 去向：none | 2026-12-13 |
 | [261212-node-floor-guard.md](261212-node-floor-guard.md) | 做现在 · Node 22 清场：`preinstall` 与 `tools/dev/env.sh` 在安装/启动入口拒绝低于 `engines.node` 的运行时（真 v22.23.5 实测 exit=1 并打印 `nvm use`），`tests/checks/node-floor.test.ts` 锁死 `.nvmrc` / 双 engines / 两条 workflow 四类声明一致性（负控 22 三槽逐条报红）；真 v24 上 install/start/typecheck/lint/17 门禁/176 checks 全绿 · 去向：none | 2026-12-12 |
 | [261212-l1-second-pass-residuals.md](261212-l1-second-pass-residuals.md) | 做现在 · 二次体检残留清零：`check:ci` 追加 `upgrade-smoke`（升级/卸载/重装/Settings 数据保全并入阻塞地板，整条地板 3m11s 全绿）；README 披露 Chrome/Edge 前置与 `DSH_PROBE_CHROME` 逃生口（此前入口文档零记载）；CI job 名与职责对齐 · 去向：none | 2026-12-12 |
 | [261212-l1-diagnosis-yellow-remediation.md](261212-l1-diagnosis-yellow-remediation.md) | 做现在 · L1 体检七黄清零：`pnpm check:ci` 单命令 CI 地板（脚本名避开 pnpm 内建 `ci`，否则 `pnpm ci` 只会跑 18s frozen install）+ `ci.yml`/README/AGENTS/commands/testing 同源；`release-smoke` 增卸载后 `<cabinetHome>` 逐字节不变断言（26 files intact）；`--dump-config` 实测 `- id:` 整块替换 config 并写入 `product.md` 覆盖语义；README 补 `nvm use`、architecture 去 Grok Bot；`test:spec` 470/470 42.5s、`test:checks` 172/172 42.8s、`pnpm check:ci` 2m56s 全绿 · 去向：none | 2026-12-12 |
