@@ -8,6 +8,7 @@
  * developer's default `~/.dsh` or persistent `runtime/harness-home`.
  */
 import fs from 'node:fs'
+import Module, { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach } from 'vitest'
@@ -143,6 +144,43 @@ function safeText(value: unknown): string {
 }
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+
+/**
+ * One React per test process.
+ *
+ * A clean Linux install hoists a second React into `vendor/dsh/node_modules`. Vite aliases only
+ * cover ESM imports; externalized CJS (`use-sync-external-store`, `react-dom`) resolves `react`
+ * with Node's resolver, so vendored sources and the renderer end up on different copies and the
+ * hooks dispatcher is null (`Cannot read properties of null (reading 'useRef')` — CI only, because
+ * a warm macOS checkout happens to have no vendored copy).
+ *
+ * Redirect bare `react` / `react-dom` requires to the repo-root copy. Targets are resolved once,
+ * BEFORE the resolver is patched — resolving inside the patched resolver would recurse.
+ */
+function installSingleReactResolver(root: string): () => void {
+  const requireFromRoot = createRequire(path.join(root, 'package.json'))
+  const targets = new Map<string, string>()
+  for (const request of [
+    'react', 'react/jsx-runtime', 'react/jsx-dev-runtime',
+    'react-dom', 'react-dom/client', 'react-dom/server', 'react-dom/test-utils',
+  ]) {
+    try {
+      targets.set(request, requireFromRoot.resolve(request))
+    } catch { /* not installed in this workspace */ }
+  }
+  if (targets.size === 0) return () => {}
+  type ResolveFilename = (request: string, ...rest: unknown[]) => string
+  const original = Reflect.get(Module, '_resolveFilename') as ResolveFilename
+  Reflect.set(Module, '_resolveFilename', (request: string, ...rest: unknown[]): string => {
+    const target = targets.get(request)
+    if (target !== undefined) return target
+    return original.call(Module, request, ...rest)
+  })
+  return () => { Reflect.set(Module, '_resolveFilename', original) }
+}
+
+installSingleReactResolver(repoRoot)
+
 const tmpRoot = path.join(repoRoot, 'runtime', 'tmp', 'vitest')
 const workerBase = process.env.ASSISTANT_VITEST_RUN_DIR || tmpRoot
 fs.mkdirSync(workerBase, { recursive: true })

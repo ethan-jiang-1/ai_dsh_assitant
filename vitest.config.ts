@@ -148,16 +148,6 @@ export default defineConfig({
      * versions; `tests/checks/test-runner.test.ts` pins it.
      */
     pool: 'forks',
-    /**
-     * `use-sync-external-store` ships CJS and is externalized by default, so its `require('react')`
-     * bypasses Vite's resolver and picks the vendored copy. Inlining it routes that require through
-     * the alias above, keeping one React instance for both the renderer and the vendored sources.
-     */
-    server: {
-      deps: {
-        inline: [/use-sync-external-store/],
-      },
-    },
     isolate: true,
     fileParallelism: true,
     execArgv: process.allowedNodeEnvironmentFlags.has('--webstorage') ? ['--no-webstorage'] : [],
