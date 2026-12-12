@@ -176,6 +176,11 @@ export default defineConfig({
     },
   },
   resolve: {
+    // The upstream client sources are aliased into `vendor/dsh`, whose install can carry its own
+    // React copy; ReactDOM (root) + React (vendor) in one render tree nulls the hooks dispatcher
+    // (`Cannot read properties of null (reading 'useRef')`), which is exactly what a clean Linux CI
+    // install produced. Dedupe pins the single root instance for both halves.
+    dedupe: ['react', 'react-dom'],
     alias: [
       { specifier: 'cabinet-core', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/index.ts', repositoryRoot)), exact: true },
       { specifier: 'cabinet-core/types', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/types.ts', repositoryRoot)), exact: true },
