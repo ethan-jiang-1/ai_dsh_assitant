@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   check:
-    name: Typecheck, Tests, Verify & Pack Parity
+    name: CI floor (check + gate probes + journeys + pack parity + release/upgrade smoke)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -43,8 +43,8 @@ jobs:
       # The blocking floor is one command so local and CI cannot drift: `pnpm check:ci` prepares
       # vendor/dsh artifacts, runs the full check (typecheck + lint + dup + build + Vitest + 16
       # gates + wiring), proves the gates can go red (`probe:gates`), sets up the isolated dev
-      # profile, runs the frozen journeys and dirty UX walk, then verifies tarball parity and a
-      # clean-profile install/boot. The frozen journeys used to sit behind continue-on-error while
+      # profile, runs the frozen journeys and dirty UX walk, then verifies tarball parity plus clean-profile install/boot and upgrade/uninstall
+      # data preservation. The frozen journeys used to sit behind continue-on-error while
       # BUG-094 (a race in the probe's composer submit helper) was open; closing it promoted the
       # lane, per the rule that a manual lane only becomes required once it is actually green.
       - name: Run the CI floor

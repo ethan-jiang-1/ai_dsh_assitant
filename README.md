@@ -13,6 +13,7 @@
 
 > 运行前提：Node `>=24.9.0`（对齐当前钉位 `vendor/dsh` `dsh-v0.2.2-rc.5`，不再支持 Node 22）、pnpm `>=10.6.0`。
 > 仓根 `.nvmrc` 钉 `24`：先 `nvm use`。跑在 Node 22 上时 `pnpm verify` 的 Gate 6 会直接报红——这是刻意的，因为那之上的其余门禁结论都不具代表性。
+> CDP 预检与 `pnpm check:ci` 的冻结旅程需要本机 Chrome 或 Edge；装在非默认路径时用 `DSH_PROBE_CHROME=/path/to/chrome` 指定（缓存与报告落 `runtime/tmp/cdp/`）。
 
 ```sh
 nvm use         # 按 .nvmrc 切到 Node 24（Node 22 会让 Gate 6 报红）
