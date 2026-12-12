@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261212 Node 22 清场](261212-node-floor-guard.md) | 待落地 | 安装/启动即拒绝旧 Node，声明一致性锁死 |
+（暂无活跃问题卡；已结卡见[已结问题归档](../_archive/settled_issues/README.md)。）
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
