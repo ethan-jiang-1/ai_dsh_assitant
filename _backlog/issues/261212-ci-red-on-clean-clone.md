@@ -24,9 +24,9 @@ opened: 2026-12-12
 
 | 片 | 内容 | 状态 | 证据 |
 |---|---|---|---|
-| C1 | 根 devDependencies 显式声明 `zod@^4.6.6`（lockfile 同步） | 待做 | — |
-| C2 | `pnpm check` 增加 `build` 前置；README 说明 typecheck 需要 `lib/` | 待做 | — |
-| C3 | 移走 `lib/` 模拟干净 clone，`pnpm check` 复跑 | 待做 | — |
+| C1 | 根 devDependencies 显式声明 `zod@^4.6.6`（lockfile 同步） | 已落地 | `pnpm add -w -D zod@^4.6.6` → 4.6.6，lockfile +3 行 |
+| C2 | `pnpm check` 增加 `build` 前置；README 说明 typecheck 需要 `lib/` | 已落地 | `check` 现为 `build && typecheck && lint && dup && test && verify` |
+| C3 | 移走 `lib/` 模拟干净 clone，`pnpm check` 复跑 | 已落地 | `mv lib` 后 `pnpm check` 1m25s 全绿（17 门禁 passed） |
 | C4 | 推送后核对新提交的 CI 结论 | 待做 | — |
 
 ## 验收标准

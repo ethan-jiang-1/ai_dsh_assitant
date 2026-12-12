@@ -24,7 +24,7 @@ pnpm start      # 自动 prepare → setup → build → 启动隔离 dev Web �
 
 ## 常用验证命令
 
-> 首次克隆跑 `pnpm typecheck` / `pnpm check` 前，请先执行一次 `bash tools/dev/prepare.sh`（或直接跑一次 `pnpm start` 自动准备 `vendor/dsh` 声明与运行产物）。
+> 首次克隆跑 `pnpm typecheck` / `pnpm check` 前，请先执行一次 `bash tools/dev/prepare.sh`（或直接跑一次 `pnpm start` 自动准备 `vendor/dsh` 声明与运行产物）。`pnpm typecheck` 需要已构建的 `lib/`（`checks/eval` 的类型来自产物），干净 clone 请先 `pnpm build` 一次；`pnpm check` 已自带 `build` 前置，无需手跑。
 
 ```sh
 pnpm typecheck  # 纯 --noEmit（core + 包 host/client + tests + scripts）

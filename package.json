@@ -29,7 +29,7 @@
     "verify": "tsx checks/verify/run.ts",
     "verify:fast": "tsx checks/verify/run.ts --fast",
     "verify-notes-archive": "tsx checks/verify/seal-notes-archive.ts",
-    "check": "pnpm typecheck && pnpm lint && pnpm dup && pnpm test && pnpm verify",
+    "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm dup && pnpm test && pnpm verify",
     "check:ci": "bash tools/dev/prepare.sh && pnpm check && pnpm probe:gates && bash tools/dev/setup.sh && pnpm cdp:journeys && pnpm walk:dirty && pnpm pack-parity && pnpm release-smoke && pnpm upgrade-smoke",
     "check:ui": "pnpm build && tsx checks/test/run.ts --lane spec tests/client && pnpm verify:fast && pnpm cdp:journeys && pnpm walk:dirty",
     "e2e": "pnpm build && pnpm cdp:journeys",
@@ -179,6 +179,7 @@
     "typescript": "^6.0.3",
     "vite-tsconfig-paths": "^6.1.1",
     "vitest": "^4.1.11",
-    "yaml": "^2.8.1"
+    "yaml": "^2.8.1",
+    "zod": "^4.6.6"
   }
 }
