@@ -68,7 +68,7 @@
 | `cordis.patch.yml` / `presets/assistant/skills/**` / `packs/**` | `pnpm verify` + Prompt/Tool 快照 + `pnpm eval -- --mode replay --metamorphic` | 改模型可见行为契约且具备可用 Key 时，补跑 `pnpm eval -- --mode live` 多轮验证（无 Key 如实记 `BLOCKED`） |
 | `checks/**` / `tools/**` / `probes/**` | `pnpm typecheck && pnpm test:checks && pnpm verify` | 新增门禁须在 `tests/checks/` 配负例红测 |
 | `docs/**` / `notes/**` | `pnpm verify`（干净 clone 首跑先 `pnpm build`：Gate 7 以 scratch 构建对 `lib/` 做新鲜度校验） | 保持链接、路径与生命周期一致 |
-| 发包前验收地板 | `pnpm check:ci`（= 本地地板 + 门禁负控 + 真旅程 + 装包冒烟，与 CI 共用一份清单）→ 再 `pnpm export-dist && pnpm dist-freshness && pnpm install-parity` | 全部真实跑绿，阻塞项如实报告 |
+| 发包前验收地板 | `pnpm check:ci` → `pnpm export-dist` → `pnpm e2e:release`（发布面 9 条检查的唯一清单，见 [`reference/commands.md`](reference/commands.md)） | 全部真实跑绿，阻塞项如实报告 |
 
 ---
 
