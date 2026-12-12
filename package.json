@@ -10,6 +10,7 @@
     "pnpm": ">=10.6.0"
   },
   "scripts": {
+    "preinstall": "node -e \"const p=require('./package.json'),need=p.engines.node.replace(/^[^0-9]*/,'').split('.').map(Number),have=process.versions.node.split('.').map(Number),ok=have[0]>need[0]||(have[0]===need[0]&&(have[1]>need[1]||(have[1]===need[1]&&have[2]>=(need[2]||0))));if(!ok){console.error('Node '+process.versions.node+' is below this repo floor ('+p.engines.node+'). Run nvm use first.');process.exit(1)}\"",
     "start": "bash tools/dev/start.sh",
     "dsh": "node tools/dev/dsh.ts",
     "gen-paths": "node tools/build/gen-paths.ts",

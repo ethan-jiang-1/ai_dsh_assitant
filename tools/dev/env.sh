@@ -15,6 +15,29 @@
 : "${ASSISTANT_REPO:=$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 export ASSISTANT_REPO
 
+# ── Node floor（单一事实源 = package.json 的 engines.node）───────────────────────
+# 旧 Node 上跑出来的结论不具代表性（Gate 6 会红，构建与原生模块更早失真）。在任何工具链动作
+# （mkdir / install / build）之前就拒绝，把「先 nvm use」从散文变成机械约束。
+node_floor_check() {
+  node -e '
+    const fs = require("node:fs")
+    const floor = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).engines.node
+    const need = floor.replace(/^[^0-9]*/, "").split(".").map(Number)
+    const have = process.versions.node.split(".").map(Number)
+    const ok = have[0] > need[0]
+      || (have[0] === need[0] && (have[1] > need[1] || (have[1] === need[1] && have[2] >= (need[2] || 0))))
+    if (!ok) {
+      console.error(`✗ Node ${process.versions.node} is below this repo floor (${floor}).`)
+      console.error("  Run `nvm use` (repo .nvmrc pins 24) or put Node 24 first on PATH, then retry.")
+      process.exit(1)
+    }
+  ' "$ASSISTANT_REPO/package.json"
+}
+if ! node_floor_check; then
+  # Sourced from a script: return non-zero so `set -e` aborts. Executed directly: exit.
+  if [ "${BASH_SOURCE[0]}" = "$0" ]; then exit 1; else return 1; fi
+fi
+
 export DSH_HOME="${ASSISTANT_DSH_HOME:-$ASSISTANT_REPO/runtime/harness-home}"
 export ASSISTANT_PRESETS_DIR="$ASSISTANT_REPO/packages/dsh-smart-assistant/presets"
 

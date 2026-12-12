@@ -50,7 +50,7 @@ pnpm start   # 隔离 dev home 起 Web，preflight 绿才交 URL（--fresh 强�
 手工五步（首次克隆；`pnpm typecheck` / `pnpm check` / `pnpm start` 均以步骤 ② 为前提）：
 
 ```sh
-nvm use                                      # ⓪a 按仓根 .nvmrc 切到 Node 24（Node 22 会让 Gate 6 报红）
+nvm use                                      # ⓪a 按仓根 .nvmrc 切到 Node 24（低于下界时 install/start 直接拒绝，Gate 6 亦红）
 git submodule update --init                 # ⓪ 拉起 vendor/dsh
 pnpm install                                # ① 依赖
 bash tools/dev/prepare.sh                   # ② 补 vendor/dsh 产物（typecheck 与启动前必跑一次）
