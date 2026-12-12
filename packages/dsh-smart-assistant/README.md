@@ -20,7 +20,7 @@ kind: "package-bundle"
 
 ```sh
 dsh --profile assistant --from-default-profile web --dump-config
-dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.3.2.tgz
+dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.3.3.tgz
 dsh --profile assistant --port 0
 ```
 

@@ -7,7 +7,7 @@
 
 本仓是 DSH **V2 发行版** `dsh-smart-assistant`（`Option 5 + 3` 可配桌面幕僚团）：
 - **零 DSH 依赖纯核** [`packages/dsh-smart-assistant/src/core/`](packages/dsh-smart-assistant/src/core/)（零 `@deepseek-ai/*` 导入、运行时零示范席位硬编码，目录接缝 + barrel 纪律），构建期由 Node `tsdown` 自闭打包进 `lib/`；
-- **极薄 DSH 适配层** [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md)（包名不变，`0.3.2`）：拆为通用 `cabinet-host` + Web 专有 `cabinet-roster`，保留原生 `ui-sidebar` / `ui-workspace`，提供三档物理隔离能力预设（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）；
+- **极薄 DSH 适配层** [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md)（包名不变，`0.3.3`）：拆为通用 `cabinet-host` + Web 专有 `cabinet-roster`，保留原生 `ui-sidebar` / `ui-workspace`，提供三档物理隔离能力预设（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）；
 - **规矩硬守、席位声明式可配**：1 席 = 1 原生根会话，默认 4 席高管编队蓝图仅住 `packs/executive-cabinet/`（定制手册见 [`docs/guides/customization.md`](docs/guides/customization.md)）；数据目录默认 `<dshHome>/cabinet/`，干净工作台默认 `<cabinetHome>/desk/`，路径与内容全程可调。
 
 **用户说“启动 / 打开看看 / 给我看看这个插件”时**：直接跑 `pnpm start`，它交接一行 `URL: …`；加载细节与已知死路见 skill [`dev-startup`](.agents/skills/dev-startup/SKILL.md)。

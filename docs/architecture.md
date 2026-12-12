@@ -6,7 +6,7 @@
 
 ```text
 packages/
-└── dsh-smart-assistant/           # 对外唯一分发包名（0.3.2）；构建期 tsdown 自闭打包 src/core
+└── dsh-smart-assistant/           # 对外唯一分发包名（0.3.3）；构建期 tsdown 自闭打包 src/core
     ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设（含 .cabinet-desk 隔离、ui-chat compact 视图与原生 ui-skill 隐藏）
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 打包 src/core（相对导入，共享程序 dts）
     ├── tsdown.config.ts           # Browser CJS 模块工厂封装包（__ModuleLoader__.load + CSS Modules → lib/client/index.js）
