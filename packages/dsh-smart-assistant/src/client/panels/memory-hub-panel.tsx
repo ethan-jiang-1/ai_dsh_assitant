@@ -1,4 +1,5 @@
 /** AI-native `记忆与成果` (Memory & Vault) panel, opened from the sidebar footer utilities. */
+import { allowedGrowthActions } from '../../core/growth/proposals.ts'
 import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { CabinetApiError, findPrimarySeat, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
@@ -407,7 +408,8 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     // BUG-662: the server keeps `applied` records for a 10-minute receipt window so the principal can
     // undo them. Render them as receipts — never as a dismissable/approvable proposal.
     const appliedGrowth = (state.growthProposals ?? []).filter(p => p.status === 'applied')
-    const canRevertGrowth = (p: GrowthProposalRecord): boolean => p.kind !== 'knowledge'
+    // BUG-667: eligibility comes from the core FSM, never from a local copy of it.
+    const canRevertGrowth = (p: GrowthProposalRecord): boolean => allowedGrowthActions(p).includes('revert')
     const q = query.trim().toLowerCase()
     const matchText = (s: string): boolean => q === '' || s.toLowerCase().includes(q)
     const openNativeSchedules = (): void => { openSchedulesPanel(ctx) }
@@ -726,6 +728,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           secHead('Think', t(`待你批准的进修提案（${filteredGrowth.length}）`, `Pending Growth Proposals (${filteredGrowth.length})`)),
           stack(filteredGrowth.map((gp) => {
             const gDraft = growthDrafts[gp.id] ?? gp.skillBody ?? ''
+            const gActions = allowedGrowthActions(gp)
             return card([
               between([
                 <strong key="t">{gp.kind === 'skill' ? t(`✨ 打法提案：${gp.title}`, `✨ Skill draft: ${gp.title}`)
@@ -750,12 +753,14 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                 />
               ) : null,
               row([
-                smBtn('ghost', tDismiss, () => { resolveGrowthProposal(gp, 'dismiss') }, mId(`growth-dismiss-${gp.id}`, { key: 'd', disabled: busy })),
-                smBtn('primary', (gp.untrustedContext || gp.confidentialContext === true) ? t('核对并批准', 'Review & approve')
+                gActions.includes('dismiss')
+                  ? smBtn('ghost', tDismiss, () => { resolveGrowthProposal(gp, 'dismiss') }, mId(`growth-dismiss-${gp.id}`, { key: 'd', disabled: busy }))
+                  : null,
+                gActions.includes('confirm') ? smBtn('primary', (gp.untrustedContext || gp.confidentialContext === true) ? t('核对并批准', 'Review & approve')
                   : gp.kind === 'skill' ? t('批准并生效', 'Approve & apply')
                     : gp.kind === 'prune' ? (pruneArm === gp.id ? t('再次点击确认删除', 'Click again to delete') : t('退役并删除', 'Retire & delete'))
                       : gp.kind === 'rule' ? t('确认合并', 'Confirm merge') : t('确认存入', 'Confirm ingest'),
-                () => { onApproveGrowth(gp) }, mId(`growth-approve-${gp.id}`, { key: 'a', disabled: busy })),
+                () => { onApproveGrowth(gp) }, mId(`growth-approve-${gp.id}`, { key: 'a', disabled: busy })) : null,
               ], { key: 'r', className: sharedStyles.end }),
             ], mId(`growth-${gp.id}`, { key: gp.id }))
           })),

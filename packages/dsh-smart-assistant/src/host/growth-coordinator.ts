@@ -53,6 +53,7 @@ import {
   revertSkillProposalOnDisk,
   runSleepSynthesis,
   saveGrowthProposals,
+  allowedGrowthActions,
   selectActiveGrowthProposals,
   slugifySkillName,
   toggleGoldenDeliverable,
@@ -778,19 +779,14 @@ export class CabinetGrowthCoordinator {
       if (target === undefined) {
         return { ok: false as const, statusCode: 404, error: `Growth proposal "${id}" not found.` }
       }
-      // BUG-651: enforce monotonic lifecycle state machine (`confirm`/`dismiss` require `pending`; `revert` requires `applied`).
-      if ((decision === 'confirm' || decision === 'dismiss') && target.status !== 'pending') {
+      // BUG-651 + BUG-667: the monotonic lifecycle gate IS `allowedGrowthActions`. Both the clients and
+      // this server read the same function, so a rendered button can never be one the FSM rejects.
+      const allowedActions = allowedGrowthActions(target)
+      if (!allowedActions.includes(decision)) {
         return {
           ok: false as const,
           statusCode: 409,
-          error: `Growth proposal "${id}" is not pending (status: ${target.status}).`,
-        }
-      }
-      if (decision === 'revert' && target.status !== 'applied') {
-        return {
-          ok: false as const,
-          statusCode: 409,
-          error: `Growth proposal "${id}" is not applied (status: ${target.status}).`,
+          error: `Growth proposal "${id}" cannot be ${decision} while ${target.status} (kind: ${target.kind}); allowed: ${allowedActions.join(', ') || 'none'}.`,
         }
       }
 
