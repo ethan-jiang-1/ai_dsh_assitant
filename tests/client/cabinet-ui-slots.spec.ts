@@ -3878,7 +3878,10 @@ describe('Phase 3 native desktop UI slots', () => {
     }
     expect(secSave.preset).toBe('cabinet-sealed')
     expect(secSave.capabilities?.tools?.sessionRecall).toBeUndefined()
-    expect(secSave.capabilities?.tools?.disableNativeTools).toEqual(['read'])
+    // BUG-659: which `disableNativeTools` entries a tier inherits is the SERVER's single source of
+    // truth (`restrictableNativeToolsForPreset`); the client forwards what the principal declared and
+    // the server converges it on the tier switch, so `ask_user_question` is no longer dropped here.
+    expect(secSave.capabilities?.tools?.disableNativeTools).toEqual(['ask_user_question', 'read'])
     m.unmount()
   })
 })

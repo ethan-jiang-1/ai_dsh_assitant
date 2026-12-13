@@ -103,6 +103,8 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-654](BUG-654-companion-declared-remote-route-bypasses-fs-fences.md) | 伴生插件自行声明 `pathSemantics: 'remote-route'` 即关闭 5c/5d 全部本地路径围栏；改为只有主人 `tool-policies.yaml` 能放宽，guard 另加 `!isWrite && risk==='read'` 兜底 | 2026-12-14 |
 | [BUG-655](BUG-655-mcp-mutating-verb-list-gaps-bypass-write-fences.md) | MCP 写语义动词表缺 `commit/push/run/apply/...`，写能力 MCP 逃过只读席位与写围栏；反转为读动词白名单（未知动词按写），放宽出口为主人层 `readOnlyIntent` 且只对未知动词生效 | 2026-12-14 |
 | [BUG-656](BUG-656-xlsx-silent-cell-truncation-and-corrupt-mislabel.md) | 宽表 `.xlsx` 静默截断到 4,096 单元格且列号越界被误报为 ZIP 损坏；上限提到 OOXML 真上限 + 整簿单元格预算，越界单独文案，截断经 `omittedCells`/哨兵自报 | 2026-12-14 |
+| [BUG-659](BUG-659-preset-switch-clamp-misses-tier-only-disable-native-tools.md) | 档位切换裁剪不完整（客户端手写两份 `*_ONLY_NATIVE_TOOLS` 与服务端 `restrictableNativeToolsForPreset` 漂移，`session_recall` 致切档稳定 400）；改为服务端切档幂等收敛 + 客户端删掉第二份真相 | 2026-12-14 |
+| [BUG-662](BUG-662-memory-panel-dismiss-on-applied-proposal-409.md) | 记忆面板对已生效进修提案的 10 分钟回执窗口不可见（且放宽即会渲染必得 409 的「忽略」）；按 `status` 分支 + 新增可撤回回执区，`knowledge` 种类不给必然 409 的撤回 | 2026-12-14 |
 | [BUG-657](BUG-657-external-deliverable-ingest-curated-trust.md) | `cabinet-external` 席位交付物入库被标 `trust: curated`；信任推导加「作者档位」维度（`deriveIngestTrust`，只能升高） | 2026-12-14 |
 | [BUG-658](BUG-658-kb-ingest-readme-filename-collision.md) | 知识入库按原文件名落盘，交付包惯例 `README.md` 导致反复覆盖；改为「内容哈希 + 来源登记表」三态判定（幂等 / 同源替代 / 异源限定名） | 2026-12-14 |
 | [BUG-660](BUG-660-collection-level-trust-ratchet-degrades-curated-handbook.md) | 单篇外源文档入库把整个集合降级为 `external-untrusted`；改为文档级 `untrustedFiles` 登记，集合保持 `curated` | 2026-12-14 |

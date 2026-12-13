@@ -137,6 +137,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [skillDiscard, setSkillDiscard] = useState<{ kind: 'close' } | { kind: 'tab'; tab: HubTab } | { kind: 'skill'; next: EditSkillState }>()
     const [growthDrafts, setGrowthDrafts] = useState<Readonly<Record<string, string>>>({})
     const [pruneArm, setPruneArm] = useState<string>()
+    const [revertArm, setRevertArm] = useState<string>()
     const [draftShas, setDraftShas] = useState<Readonly<Record<string, string>>>({})
     const [exportMd, setExportMd] = useState<string>()
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -309,11 +310,13 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       run(() => store.resolveConflict(c.id, 'accept_proposed', true), t('已采纳新规矩', 'Accepted new rule'))
     }
 
-    const resolveGrowthProposal = (p: GrowthProposalRecord, decision: 'confirm' | 'dismiss', bodyDraft?: string): void => {
+    const resolveGrowthProposal = (p: GrowthProposalRecord, decision: 'confirm' | 'dismiss' | 'revert', bodyDraft?: string): void => {
       const edits = p.kind === 'skill' && decision === 'confirm' && bodyDraft != null && bodyDraft !== (p.skillBody ?? '') ? { body: bodyDraft } : undefined
       run(() => store.growthOp({ action: 'resolve', id: p.id, decision, ...(edits ? { edits } : {}) }).then(() => {
         if (tab === 'skills') loadSkills()
-      }), decision === 'confirm' ? t('已批准并生效', 'Approved and applied') : t('已忽略提案', 'Dismissed proposal'))
+      }), decision === 'confirm'
+        ? t('已批准并生效', 'Approved and applied')
+        : decision === 'revert' ? t('已撤回', 'Reverted') : t('已忽略提案', 'Dismissed proposal'))
     }
     const onApproveGrowth = (p: GrowthProposalRecord): void => {
       const draft = p.kind === 'skill' ? (growthDrafts[p.id] ?? p.skillBody ?? '') : undefined
@@ -401,6 +404,10 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const pendingConflicts = pendingOf(state.conflicts)
     const pendingProposals = pendingOf(state.memoryProposals)
     const pendingGrowth = pendingOf(state.growthProposals)
+    // BUG-662: the server keeps `applied` records for a 10-minute receipt window so the principal can
+    // undo them. Render them as receipts — never as a dismissable/approvable proposal.
+    const appliedGrowth = (state.growthProposals ?? []).filter(p => p.status === 'applied')
+    const canRevertGrowth = (p: GrowthProposalRecord): boolean => p.kind !== 'knowledge'
     const q = query.trim().toLowerCase()
     const matchText = (s: string): boolean => q === '' || s.toLowerCase().includes(q)
     const openNativeSchedules = (): void => { openSchedulesPanel(ctx) }
@@ -409,8 +416,10 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const filteredConflicts = pendingConflicts.filter(c => matchText(`${c.targetFile} ${c.existingClaim} ${c.proposedClaim}`))
     const filteredProposals = pendingProposals.filter(p => matchText(p.bullet))
     const filteredOverdue = overdue.filter(o => matchText(`${o.text} ${o.quote}`))
-    const filteredGrowth = pendingGrowth.filter(p => matchText(`${p.title} ${p.summary}`)
-      && (tab === 'all' || (tab === 'skills' && p.kind === 'skill') || (tab === 'kb' && p.kind === 'knowledge')))
+    const matchesGrowthTab = (p: GrowthProposalRecord): boolean =>
+      tab === 'all' || (tab === 'skills' && p.kind === 'skill') || (tab === 'kb' && p.kind === 'knowledge')
+    const filteredGrowth = pendingGrowth.filter(p => matchText(`${p.title} ${p.summary}`) && matchesGrowthTab(p))
+    const filteredGrowthReceipts = appliedGrowth.filter(p => matchText(`${p.title} ${p.summary}`) && matchesGrowthTab(p))
     const filteredSkills = skills.filter(s => matchText(`${s.title} ${s.description}`))
     const goldenDirs = new Set((state.growthTelemetry?.goldenDeliverables ?? []).map(g => g.dir))
     const kbCollections = [...new Map(Object.values(state.knowledgeBySeat ?? {}).flat().map(c => [c.id, c])).values()]
@@ -750,6 +759,33 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               ], { key: 'r', className: sharedStyles.end }),
             ], mId(`growth-${gp.id}`, { key: gp.id }))
           })),
+        ) : null,
+        filteredGrowthReceipts.length > 0 ? sec(
+          'dsha-memhub-growth-receipts',
+          secHead('Think', t(`已生效（可撤回，${filteredGrowthReceipts.length}）`, `Applied (revertable, ${filteredGrowthReceipts.length})`)),
+          stack(filteredGrowthReceipts.map(gp => card([
+            between([
+              <strong key="t">{gp.title}</strong>,
+              <span key="tg">{nTag('success', t('已生效', 'Applied'))}</span>,
+            ], { key: 'h' }),
+            <div key="m" className={sharedStyles.viewMuted}>{gp.summary}</div>,
+            row([
+              canRevertGrowth(gp)
+                ? smBtn('ghost',
+                  revertArm === gp.id ? t('再次点击确认撤回', 'Click again to undo') : t('撤回', 'Undo'),
+                  () => {
+                    if (revertArm !== gp.id) {
+                      setRevertArm(gp.id)
+                      toastWarn(t('撤回会撤销刚刚生效的改动；再次点击确认。', 'Undoing reverses the change just applied; click again to confirm.'), { holdMs: 4200 })
+                      return
+                    }
+                    setRevertArm(undefined)
+                    resolveGrowthProposal(gp, 'revert')
+                  },
+                  mId(`growth-revert-${gp.id}`, { key: 'r', disabled: busy }))
+                : <span key="nr" className={sharedStyles.viewMuted}>{t('资料已入库，撤回请到资料库处理。', 'Filed into the library; undo it there.')}</span>,
+            ], { key: 'r', className: sharedStyles.end }),
+          ], mId(`growth-receipt-${gp.id}`, { key: gp.id })))),
         ) : null,
         (tab === 'all' || tab === 'memory') ? <span key="u">{renderMemoryCard('dsha-memhub-user', t('我的画像与偏好', 'About Me & Preferences'), 'USER.md',
           t('尚未记录个人偏好；可在上方输入一句回车即记，或在对话里说「记住：…」。', 'No preferences yet. Use the bar above or say "Remember: ..." in chat.'))}</span> : null,

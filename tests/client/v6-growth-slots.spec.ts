@@ -302,4 +302,79 @@ describe('V6 Slice 2 growth client slots', () => {
       unbind()
     }
   })
+  it('BUG-662: an applied growth proposal is offered as a revertable receipt, never as dismiss/approve', async () => {
+    const calls: Array<{ url: string; body?: Record<string, unknown> | undefined }> = []
+    const fetchMock = async (input: string, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined
+      calls.push({ url: input, body })
+      if (input.startsWith('api/cabinet.state')) {
+        return makeJsonResponse({
+          ok: true,
+          dataDir: '/tmp/cab',
+          deskDir: '/tmp/cab/desk',
+          manifest: {
+            schemaVersion: 1,
+            revision: 1,
+            seats: [{ id: 'chief', primary: true, displayName: 'Chief', roleSummary: 'Lead', preset: 'cabinet-general', clearance: 'confidential', badge: 'C', color: '#0f766e', canDispatch: true, canConsult: [], skills: [], authorizedDirs: [], currentSessionId: 's-1' }],
+          },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+          growthProposals: [
+            {
+              id: 'gp-applied-skill',
+              kind: 'skill',
+              origin: 'deliverable-distill',
+              status: 'applied',
+              createdAt: '2026-12-13T00:00:00.000Z',
+              resolvedAt: new Date().toISOString(),
+              targetScope: 'shared',
+              title: '月度复盘打法',
+              summary: '已存入全员共享库（4 个章节块）',
+              untrustedContext: false,
+              skillSlug: 'monthly-review',
+            },
+            {
+              id: 'gp-applied-kb',
+              kind: 'knowledge',
+              origin: 'deliverable-distill',
+              status: 'applied',
+              createdAt: '2026-12-13T00:00:00.000Z',
+              resolvedAt: new Date().toISOString(),
+              targetScope: 'shared',
+              title: 'README.md',
+              summary: '已存入全员共享库（2 个章节块）',
+              untrustedContext: false,
+            },
+          ],
+        })
+      }
+      if (input === 'api/cabinet.growth') return makeJsonResponse({ ok: true, growthProposals: [] })
+      return makeJsonResponse({ ok: true })
+    }
+
+    const store = new CabinetClientStore(fetchMock)
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const hubView = render(React.createElement(Hub))
+
+    await waitFor(() => { expect(hubView.queryByTestId('dsha-memhub-growth-receipt-gp-applied-skill')).toBeTruthy() })
+    // No dismiss/approve action may exist for an applied record (the server answers 409 for both).
+    expect(hubView.queryByTestId('dsha-memhub-growth-dismiss-gp-applied-skill')).toBeNull()
+    expect(hubView.queryByTestId('dsha-memhub-growth-approve-gp-applied-skill')).toBeNull()
+    expect(hubView.queryByTestId('dsha-memhub-growth-dismiss-gp-applied-kb')).toBeNull()
+
+    // A revertable receipt offers undo (armed on first click) and reverts on the second.
+    const revert = hubView.getByTestId('dsha-memhub-growth-revert-gp-applied-skill')
+    fireEvent.click(revert)
+    expect(calls.some(c => c.body?.action === 'resolve' && c.body?.decision === 'revert')).toBe(false)
+    fireEvent.click(hubView.getByTestId('dsha-memhub-growth-revert-gp-applied-skill'))
+    await waitFor(() => {
+      expect(calls.some(c => c.body?.action === 'resolve' && c.body?.id === 'gp-applied-skill' && c.body?.decision === 'revert')).toBe(true)
+    })
+    // A knowledge receipt cannot be reverted server-side, so it offers no undo button.
+    expect(hubView.queryByTestId('dsha-memhub-growth-revert-gp-applied-kb')).toBeNull()
+    hubView.unmount()
+  })
 })

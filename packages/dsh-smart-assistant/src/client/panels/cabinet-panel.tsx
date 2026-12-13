@@ -170,9 +170,6 @@ const clampDirsForPreset = (dirs: readonly AuthorizedDir[], preset: CabinetPrese
     ? dirs.map(d => (d.classification == null || d.classification === 'confidential' ? { ...d, classification: 'internal' as const } : d))
     : [...dirs]
 
-const GENERAL_ONLY_NATIVE_TOOLS = new Set(['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit', 'ask_user_question'])
-const EXTERNAL_ONLY_NATIVE_TOOLS = new Set(['web_search', 'web_fetch'])
-
 function buildSeatToolsCapabilities(
   existingTools: NonNullable<SeatSpec['capabilities']>['tools'] | undefined,
   existingPreset: CabinetPresetId | undefined,
@@ -183,15 +180,10 @@ function buildSeatToolsCapabilities(
   if (existingPreset !== undefined && nextPreset !== existingPreset) {
     if (nextPreset === 'cabinet-external') delete tools.calc
     if (nextPreset !== 'cabinet-general') delete tools.sessionRecall
-    if (Array.isArray(tools.disableNativeTools)) {
-      const filtered = tools.disableNativeTools.filter((name): name is string =>
-        typeof name === 'string'
-        && (nextPreset === 'cabinet-general' || !GENERAL_ONLY_NATIVE_TOOLS.has(name))
-        && (nextPreset === 'cabinet-external' || !EXTERNAL_ONLY_NATIVE_TOOLS.has(name)),
-      )
-      if (filtered.length > 0) tools.disableNativeTools = filtered
-      else delete tools.disableNativeTools
-    }
+    // BUG-659: which `disableNativeTools` entries a target tier can inherit is owned by the server
+    // (`restrictableNativeToolsForPreset`); a second hand-written copy here drifted and 400'd every
+    // tier switch that mentioned `session_recall`. The server converges the list on a preset change,
+    // so the client forwards what the principal declared and never guesses.
   }
   tools.fsMode = fsMode
   return tools

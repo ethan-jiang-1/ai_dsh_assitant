@@ -318,6 +318,36 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(newLegalSid).not.toBe(oldLegalSid)
       expect((presetUpdate.json.outcome as { oldSessionId?: string } | undefined)?.oldSessionId).toBe(oldLegalSid)
 
+      // BUG-659: a tier switch CONVERGES `disableNativeTools` instead of 400'ing. `session_recall` is
+      // declared and legal on cabinet-general, and meaningless on cabinet-sealed — the server drops it.
+      const opsSeat = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'create',
+        id: 'ops-desk',
+        displayName: '运营台',
+        roleSummary: '运营例行跟进',
+        preset: 'cabinet-general',
+        clearance: 'internal',
+        badge: '运',
+        color: '#0891b2',
+      })
+      expect(opsSeat.status).toBe(200)
+      const opsPreset = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: 'ops-desk',
+        preset: 'cabinet-sealed',
+        capabilities: { tools: { fsMode: 'read-write', disableNativeTools: ['session_recall'] } },
+      })
+      expect(opsPreset.status).toBe(200)
+      expect(opsPreset.json.convergedDisableNativeTools).toEqual(['session_recall'])
+      expect(h.host.getSeatById('ops-desk')?.capabilities?.tools?.disableNativeTools).toBeUndefined()
+      // Same-tier strictness is preserved: an explicit illegal entry on the CURRENT tier is still a 400.
+      const strict = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: 'ops-desk',
+        capabilities: { tools: { disableNativeTools: ['web_search'] } },
+      })
+      expect(strict.status).toBe(400)
+
       const cloned = await h.call('/api/cabinet.seat', 'POST', {
         action: 'clone',
         sourceSeatId: 'legal-counsel',

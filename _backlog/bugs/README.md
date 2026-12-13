@@ -12,8 +12,6 @@
 
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
-| [BUG-659](BUG-659-preset-switch-clamp-misses-tier-only-disable-native-tools.md) | P1 | 排查中 | `BUG-649` 的档位切换裁剪不完整：`disableNativeTools` 里「源档合法、目标档不继承」的工具（如 `session_recall`）未被裁掉，UI 切档仍稳定 400 |
-| [BUG-662](BUG-662-memory-panel-dismiss-on-applied-proposal-409.md) | P2 | 排查中 | 记忆面板对「已生效（`applied`）」的进修提案仍渲染「忽略」按钮，点击必得 409「is not pending」错误提示 |
 
 ## 缺陷卡模板
 

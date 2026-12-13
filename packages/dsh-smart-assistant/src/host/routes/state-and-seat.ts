@@ -667,6 +667,8 @@ export async function handlePostSeat(
       const existing = host.getSeatById(seatId)
       if (existing === undefined) return jsonRes({ ok: false, error: `Unknown seat: ${seatId}` }, 404)
       let updated: SeatSpec = existing
+      /** Names dropped by the tier-switch convergence below (BUG-659), echoed to the UI. */
+      let convergedAway: readonly string[] = []
       if (action === 'toggle-disabled') {
         if (existing.primary === true && existing.disabled !== true) {
           return jsonRes({ ok: false, error: '主入口席位不可停用。' }, 409)
@@ -712,6 +714,21 @@ export async function handlePostSeat(
           nextCaps = nextPreset !== existing.preset
             ? clampCapabilitiesForPreset(existingCaps, nextPreset)
             : existingCaps
+        }
+        // BUG-659: a tier switch CONVERGES the deny list instead of failing. A name the source tier
+        // accepts but the target tier never inherits is meaningless on the target, so it is dropped
+        // (idempotent, removal only). Same-tier edits stay strict: an explicit conflict is still 400.
+        if (nextPreset !== existing.preset && nextCaps?.tools?.disableNativeTools !== undefined) {
+          const stale = unsupportedNativeToolNames(ctx, nextPreset, nextCaps)
+          if (stale.length > 0) {
+            const kept = nextCaps.tools.disableNativeTools.filter(name => !stale.includes(name))
+            const { disableNativeTools: _dropped, ...restTools } = nextCaps.tools
+            nextCaps = {
+              ...nextCaps,
+              tools: { ...restTools, ...(kept.length > 0 ? { disableNativeTools: kept } : {}) },
+            }
+            convergedAway = stale
+          }
         }
         const unsupported = unsupportedNativeToolNames(ctx, nextPreset, nextCaps)
         if (unsupported.length > 0) {
@@ -836,6 +853,7 @@ export async function handlePostSeat(
         ok: true,
         seat: host.getSeatById(seatId),
         manifest: host.getManifest(),
+        ...(convergedAway.length > 0 ? { convergedDisableNativeTools: convergedAway } : {}),
         ...(presetSync?.rotated ? { rotated: true, outcome: presetSync.outcome } : {}),
       })
     }

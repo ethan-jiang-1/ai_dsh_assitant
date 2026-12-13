@@ -114,7 +114,7 @@ opened: 2026-12-14
 | S2 | 刀 2：BUG-653 / 654 / 655 分类接缝与来源分级 | 完成 | `classifyMcpToolName` 单一真源 + `remote-route` 仅 user 层 + 读动词白名单 + `readOnlyIntent`；`tests/core/ifc-mcp-classification.spec.ts` 16/16；`probe-a` 36/36（此前 8 FAIL）；core+host+client 58 文件 528/528；`pnpm verify` 17/17；三卡归档 |
 | S3 | 刀 3：BUG-661 / 657 / 660 / 658 入库接缝 | 完成 | `resolveKnowledgeIngestTarget` + `deriveIngestTrust` + 文档级 `untrustedFiles` + `fileSources` 三态命名；`tests/host/knowledge-ingest-seams.spec.ts` 9/9；59 文件 537/537；`pnpm verify` 17/17；四卡归档；note 落 `notes/implemented/architecture/2026-12-14-knowledge-collection-trust-and-ingest-seams.md` |
 | S4 | 刀 4：BUG-656 提取诚实化 | 完成 | `omittedCells` / `columnOverflow` 通道 + 整簿单元格预算 + 间隙标记；`document-reader-limits.spec.ts` 17/17；59 文件 541/541；`pnpm verify` 17/17；卡归档 |
-| S5 | 刀 5：BUG-659 / 662 同源与状态机渲染 | 待推进 | — |
+| S5 | 刀 5：BUG-659 / 662 同源与状态机渲染 | 完成 | 服务端切档幂等收敛 + `convergedDisableNativeTools`；客户端删两套常量并按 `status` 渲染回执；`tests/host/cabinet-routes.spec.ts` 与 `tests/client/v6-growth-slots.spec.ts` 各加回归；59 文件 542/542；`pnpm verify` 17/17；两卡归档 |
 | S6 | 收口：docs 合同 + notes + 11 卡归档 + `pnpm check` | 待推进 | — |
 
 ## 已知与未决
