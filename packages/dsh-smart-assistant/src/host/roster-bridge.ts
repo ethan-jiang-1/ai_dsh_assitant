@@ -20,7 +20,6 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import {
   resolveEffectiveCapabilities,
-  resolvePrimarySeat,
   type DispatchRecord,
   type MatterRecord,
   type RoutineSpec,
@@ -347,15 +346,13 @@ export class CabinetRosterService extends Service {
         const host = this.ctx.cabinetHost
         const log = this.log
         async function guardedSelect(this: unknown, agent: Agent, agentPreset: string): Promise<string> {
-          if (agent.session.header.origin !== 'subagent') {
-            const sid = String(agent.id)
-            const manifest = host.getManifest()
-            const boundSeat = manifest.seats.find(s => s.currentSessionId === sid && s.disabled !== true)
-              ?? (host.getMatterBySessionId(sid) !== undefined ? resolvePrimarySeat(manifest) : undefined)
-            if (boundSeat !== undefined && agentPreset !== boundSeat.preset) {
-              log.warn(`blocked native preset switch on bound seat=${boundSeat.id} (${boundSeat.preset} -> ${agentPreset})`)
+          const role = host.classifySessionRole(agent)
+          if (role !== 'ephemeral') {
+            const effectiveSeat = host.resolveEffectiveSeat(agent)
+            if (agentPreset !== effectiveSeat.preset) {
+              log.warn(`blocked native preset switch on ${role} seat=${effectiveSeat.id} (${effectiveSeat.preset} -> ${agentPreset})`)
               throw new Error(
-                `席位「${boundSeat.displayName}」已锁定为 ${boundSeat.preset}，不能通过顶栏原生选择器切换为 ${agentPreset}；如需调整能力档位，请前往「幕僚管理」编辑该席位。`,
+                `席位「${effectiveSeat.displayName}」已锁定为 ${effectiveSeat.preset}，不能通过顶栏原生选择器切换为 ${agentPreset}；如需调整能力档位，请前往「幕僚管理」编辑该席位。`,
               )
             }
           }

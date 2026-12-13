@@ -17,6 +17,8 @@ import {
   UNSAFE_MCP_TOOLS,
   UNTRUSTED_PRODUCER_TOOLS,
   WORKFLOW_TOOLS,
+  isBrowserMcpTool,
+  isBrowserOrWebTool,
 } from './tool-catalog.ts'
 
 /** Action risk level enforced by Sentinel `ToolPolicy` across pre-execute hooks and sync guards. */
@@ -24,6 +26,12 @@ export type ToolPolicyRisk = 'read' | 'local-draft' | 'external-approval' | 'den
 
 /** Provenance layer of a resolved `ToolPolicy` rule in precedence order (`builtin < companion < user`). */
 export type ToolPolicySourceKind = 'builtin' | 'companion' | 'user'
+
+/** Path argument semantics for non-browser companion MCP tools (`local-fs` enforces full 5c/5d FS fences). */
+export type ToolPolicyPathSemantics = 'local-fs' | 'remote-route'
+
+/** Explicit outbound channel classification for companion MCP rules (monotonically clamped, never relaxes browser/web). */
+export type ToolPolicyChannelKind = 'browser' | 'web-fetch' | 'external-api' | 'local'
 
 /** Declarative Lite-IFC taint flags triggered before/after executing a governed tool or MCP server. */
 export interface ToolPolicyTaintSpec {
@@ -56,6 +64,10 @@ export interface ToolPolicyRuleInput {
   readonly taint?: ToolPolicyTaintSpec
   /** Execution risk class (`external-approval` routes through native `ctx.approval`; `deny` blocks synchronously). */
   readonly risk: ToolPolicyRisk
+  /** Optional path argument semantics (`local-fs` default runs full FS fences; `remote-route` skips virtual non-local paths). */
+  readonly pathSemantics?: ToolPolicyPathSemantics
+  /** Optional explicit channel kind (`browser` | `web-fetch` | `external-api` | `local`). */
+  readonly channelKind?: ToolPolicyChannelKind
   /** Optional human-readable rationale for diagnostics and policy inspection. */
   readonly description?: string
 }
@@ -74,6 +86,10 @@ export interface ResolvedToolPolicyEntry {
   readonly taint: ResolvedToolPolicyTaint
   /** Effective execution risk level. */
   readonly risk: ToolPolicyRisk
+  /** Resolved path semantics (`local-fs` unless explicitly marked `remote-route`). */
+  readonly pathSemantics: ToolPolicyPathSemantics
+  /** Optional channel kind clamped monotonically against tool-name classification. */
+  readonly channelKind?: ToolPolicyChannelKind
   /** Layer from which this entry originated. */
   readonly sourceKind: ToolPolicySourceKind
   /** Identifier of the registering source (`builtin`, companion plugin id, or `user:tool-policies.yaml`). */
@@ -104,6 +120,10 @@ export interface ToolPolicyDecision {
   readonly risk: ToolPolicyRisk
   /** Merged Lite-IFC taint semantics across all matching entries. */
   readonly taint: ResolvedToolPolicyTaint
+  /** Merged path semantics (`local-fs` wins monotonically over `remote-route`). */
+  readonly pathSemantics?: ToolPolicyPathSemantics
+  /** Strictest declared/inferred channel kind across matching entries. */
+  readonly channelKind?: ToolPolicyChannelKind
   /** Rule identifiers that matched this evaluation (for audit/diagnostics). */
   readonly matchedRuleIds: readonly string[]
   /** Concise diagnostic explanation when denied or gated. */
@@ -121,7 +141,15 @@ const RISK_LEVEL_ORDER: Readonly<Record<ToolPolicyRisk, number>> = {
 }
 
 const VALID_RISKS = new Set<string>(['read', 'local-draft', 'external-approval', 'deny'])
-const VALID_RULE_KEYS = new Set(['id', 'match', 'mcpServer', 'allowedTiers', 'taint', 'risk', 'description'])
+const VALID_PATH_SEMANTICS = new Set<string>(['local-fs', 'remote-route'])
+const VALID_CHANNEL_KINDS = new Set<string>(['browser', 'web-fetch', 'external-api', 'local'])
+const CHANNEL_KIND_ORDER: Readonly<Record<ToolPolicyChannelKind, number>> = {
+  local: 0,
+  'external-api': 1,
+  'web-fetch': 2,
+  browser: 3,
+}
+const VALID_RULE_KEYS = new Set(['id', 'match', 'mcpServer', 'allowedTiers', 'taint', 'risk', 'pathSemantics', 'channelKind', 'description'])
 const VALID_TAINT_KEYS = new Set(['producesUntrusted', 'readsConfidential', 'requiresCleanOrigin'])
 const VALID_DOC_KEYS = new Set(['$schema', 'schemaVersion', 'rules'])
 const SAFE_MATCH_RE = /^[a-zA-Z0-9_.:*-]{1,120}$/u
@@ -366,6 +394,16 @@ function clampToPhysicalCeiling(
     }
   }
 
+  let channelKind: ToolPolicyChannelKind | undefined = rule.channelKind
+  if (isBrowserMcpTool(rule.match)) {
+    channelKind = 'browser'
+  } else if (isBrowserOrWebTool(rule.match)) {
+    channelKind = channelKind === 'browser' ? 'browser' : 'web-fetch'
+  }
+  const pathSemantics: ToolPolicyPathSemantics = rule.pathSemantics === 'remote-route' && channelKind !== 'browser'
+    ? 'remote-route'
+    : 'local-fs'
+
   return {
     id: rule.id ?? `${sourceKind}:${sourceId}#${String(fallbackIndex)}`,
     match: rule.match,
@@ -379,6 +417,8 @@ function clampToPhysicalCeiling(
       requiresCleanOrigin,
     },
     risk,
+    pathSemantics,
+    ...(channelKind !== undefined ? { channelKind } : {}),
     sourceKind,
     sourceId,
     ...(rule.description !== undefined ? { description: rule.description } : {}),
@@ -418,6 +458,15 @@ function stricterRisk(a: ToolPolicyRisk, b: ToolPolicyRisk): ToolPolicyRisk {
   return RISK_LEVEL_ORDER[a] >= RISK_LEVEL_ORDER[b] ? a : b
 }
 
+function stricterChannelKind(
+  a: ToolPolicyChannelKind | undefined,
+  b: ToolPolicyChannelKind | undefined,
+): ToolPolicyChannelKind | undefined {
+  if (a === undefined) return b
+  if (b === undefined) return a
+  return CHANNEL_KIND_ORDER[a] >= CHANNEL_KIND_ORDER[b] ? a : b
+}
+
 function mergeMatchingEntries(
   matched: readonly ResolvedToolPolicyEntry[],
   preset: CabinetPresetId,
@@ -428,6 +477,7 @@ function mergeMatchingEntries(
   let producesUntrusted = false
   let readsConfidential = false
   let requiresCleanOrigin = false
+  let channelKind: ToolPolicyChannelKind | undefined
   const matchedRuleIds: string[] = []
 
   for (const entry of matched) {
@@ -438,7 +488,12 @@ function mergeMatchingEntries(
     if (entry.taint.producesUntrusted) producesUntrusted = true
     if (entry.taint.readsConfidential) readsConfidential = true
     if (entry.taint.requiresCleanOrigin) requiresCleanOrigin = true
+    channelKind = stricterChannelKind(channelKind, entry.channelKind)
   }
+
+  const pathSemantics: ToolPolicyPathSemantics = matched.length > 0 && matched.every(e => e.pathSemantics === 'remote-route')
+    ? 'remote-route'
+    : 'local-fs'
 
   const tierAllowed = allowedTiers.has(preset) && risk !== 'deny'
   const reason = tierAllowed
@@ -451,6 +506,8 @@ function mergeMatchingEntries(
     allowed: tierAllowed,
     risk: tierAllowed ? risk : 'deny',
     taint: { producesUntrusted, readsConfidential, requiresCleanOrigin },
+    pathSemantics,
+    ...(channelKind !== undefined ? { channelKind } : {}),
     matchedRuleIds,
     ...(reason !== undefined ? { reason } : {}),
   }
@@ -871,6 +928,22 @@ export function validateToolPolicyRuleInput(raw: unknown, label: string): ReadRe
     }
   }
 
+  let pathSemantics: ToolPolicyPathSemantics | undefined
+  if (raw.pathSemantics !== undefined) {
+    if (typeof raw.pathSemantics !== 'string' || !VALID_PATH_SEMANTICS.has(raw.pathSemantics)) {
+      return corrupt(`${label}.pathSemantics must be one of ${[...VALID_PATH_SEMANTICS].join(', ')}`)
+    }
+    pathSemantics = raw.pathSemantics as ToolPolicyPathSemantics
+  }
+
+  let channelKind: ToolPolicyChannelKind | undefined
+  if (raw.channelKind !== undefined) {
+    if (typeof raw.channelKind !== 'string' || !VALID_CHANNEL_KINDS.has(raw.channelKind)) {
+      return corrupt(`${label}.channelKind must be one of ${[...VALID_CHANNEL_KINDS].join(', ')}`)
+    }
+    channelKind = raw.channelKind as ToolPolicyChannelKind
+  }
+
   let description: string | undefined
   if (raw.description !== undefined) {
     if (typeof raw.description !== 'string' || raw.description.trim() === '') {
@@ -889,6 +962,8 @@ export function validateToolPolicyRuleInput(raw: unknown, label: string): ReadRe
     allowedTiers,
     ...(taint !== undefined ? { taint } : {}),
     risk,
+    ...(pathSemantics !== undefined ? { pathSemantics } : {}),
+    ...(channelKind !== undefined ? { channelKind } : {}),
     ...(description !== undefined ? { description } : {}),
   })
 }

@@ -216,8 +216,11 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           topGrowth.summary,
           <>{NIcon('Think', 14)}{t(`进修提案「${clipText(topGrowth.title, 24)}」`, `Growth draft "${clipText(topGrowth.title, 24)}"`)}</>,
           pendingGrowth.length > 1 ? cnt('dsha-dock-growth-count', `1/${pendingGrowth.length}`) : null,
-          dBtn(topGrowth.untrustedContext ? t('前往核对', 'Review') : t('批准', 'Approve'), () => {
-            if (topGrowth.untrustedContext) { openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr); return }
+          dBtn(topGrowth.untrustedContext || topGrowth.confidentialContext === true ? t('前往核对', 'Review') : t('批准', 'Approve'), () => {
+            if (topGrowth.untrustedContext || topGrowth.confidentialContext === true) {
+              openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr)
+              return
+            }
             run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'confirm' }))
           }, 'dsha-dock-growth-confirm', { dis: busy }),
           dBtn(t('忽略', 'Dismiss'), () => { run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'dismiss' })) }, 'dsha-dock-growth-dismiss', { ghost: true, dis: busy }),

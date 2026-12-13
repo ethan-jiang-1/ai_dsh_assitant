@@ -10,8 +10,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { saveGrowthProposals, type GrowthProposalRecord } from 'cabinet-core'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-tool-present/types'
+import { saveGrowthProposals, saveMemoryProposals, type GrowthProposalRecord, type MemoryProposalRecord } from 'cabinet-core'
 import { handleGrowth } from '../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
@@ -301,5 +302,372 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     const resZh = await handleGrowth(harness.ctx, harness.host, roster, mkDistillReq(1))
     expect(resZh.status).toBe(200)
     expect(((await resZh.json()) as { proposal?: { title?: string } }).proposal?.title).toBe('季度汇报 打法')
+  })
+
+  it('BUG-640 & BUG-645: blocks confidentialRead ingest to external seats, requires pending confirm on clearance downgrade, and ratchets KB trust on untrusted ingest', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true) ?? manifest.seats[0]!
+    const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const internalSeat = manifest.seats.find(s => s.id !== primarySeat.id && s.clearance === 'internal' && s.preset !== 'cabinet-external')
+    const growth = harness.ctx.cabinetGrowth!
+
+    const primaryAgent = await harness.createAgent({
+      sessionId: 'b640-primary',
+      cwd: harness.deskDir,
+      presetId: primarySeat.preset,
+      seatId: primarySeat.id,
+    })
+    const sid = String(primaryAgent.id)
+    const inboxDir = join(harness.deskDir, 'inbox')
+    const delivDir = join(harness.deskDir, 'deliverables', '2026-12-13-b645')
+    const sharedKbDir = join(harness.dataDir, 'shared', 'knowledge')
+    mkdirSync(inboxDir, { recursive: true })
+    mkdirSync(delivDir, { recursive: true })
+    mkdirSync(sharedKbDir, { recursive: true })
+
+    writeFileSync(join(sharedKbDir, 'index.yaml'), [
+      'id: cabinet-handbook',
+      'title: "协同规范"',
+      'description: "交付与证据规范"',
+      'classification: internal',
+      'trust: curated',
+      '',
+    ].join('\n'), 'utf8')
+
+    // 1. BUG-640: confidentialRead session cannot ingest into cabinet-external or auto-apply downgrade to shared/internal
+    const confDoc = join(inboxDir, 'board-payroll.md')
+    writeFileSync(confDoc, '# Board Payroll\nCONFIDENTIAL_PAYROLL_12345\n', 'utf8')
+    harness.host.taint.markConfidential(sid, 'shared/confidential/payroll.md')
+
+    const toExternal = await growth.ingestKnowledgeFile({
+      sourceAbsPath: confDoc,
+      fileName: 'board-payroll.md',
+      sourceKind: 'inbox',
+      sourceRef: 'inbox/board-payroll.md',
+      callerSeat: primarySeat,
+      sessionId: sid,
+      scope: 'seat',
+      targetSeatId: externalSeat.id,
+      confirm: true,
+    })
+    expect(toExternal.ok).toBe(false)
+    if (!toExternal.ok) expect(toExternal.statusCode).toBe(403)
+    expect(existsSync(join(harness.dataDir, 'advisors', externalSeat.id, 'knowledge', 'board-payroll.md'))).toBe(false)
+
+    const toSharedDowngrade = await growth.ingestKnowledgeFile({
+      sourceAbsPath: confDoc,
+      fileName: 'board-payroll.md',
+      sourceKind: 'inbox',
+      sourceRef: 'inbox/board-payroll.md',
+      callerSeat: primarySeat,
+      sessionId: sid,
+      scope: 'shared',
+      classification: 'internal',
+      confirm: true,
+    })
+    expect(toSharedDowngrade.ok).toBe(true)
+    if (toSharedDowngrade.ok) {
+      expect(toSharedDowngrade.status).toBe('pending')
+      expect(toSharedDowngrade.proposal.confidentialContext).toBe(true)
+      expect(existsSync(join(sharedKbDir, 'board-payroll.md'))).toBe(false)
+    }
+
+    if (internalSeat !== undefined) {
+      const toInternalSeat = await growth.ingestKnowledgeFile({
+        sourceAbsPath: confDoc,
+        fileName: 'board-payroll.md',
+        sourceKind: 'inbox',
+        sourceRef: 'inbox/board-payroll.md',
+        callerSeat: primarySeat,
+        sessionId: sid,
+        scope: 'seat',
+        targetSeatId: internalSeat.id,
+        classification: 'internal',
+        confirm: true,
+      })
+      expect(toInternalSeat.ok).toBe(true)
+      if (toInternalSeat.ok) {
+        expect(toInternalSeat.status).toBe('pending')
+        expect(toInternalSeat.proposal.confidentialContext).toBe(true)
+      }
+    }
+
+    // 2. BUG-645: untrusted-tainted deliverable ingests with external-untrusted trust and ratchets shared index.yaml
+    const untrustedAgent = await harness.createAgent({
+      sessionId: 'b645-untrusted',
+      cwd: harness.deskDir,
+      presetId: primarySeat.preset,
+      seatId: primarySeat.id,
+    })
+    const untrustedSid = String(untrustedAgent.id)
+    harness.host.taint.markUntrusted(untrustedSid, 'web_fetch')
+    const extDeliv = join(delivDir, 'web-summary.md')
+    writeFileSync(extDeliv, '# Web Summary\nEXTERNAL_UNTRUSTED_MEMO_9911\n', 'utf8')
+
+    const ingestedUntrusted = await growth.ingestKnowledgeFile({
+      sourceAbsPath: extDeliv,
+      fileName: 'web-summary.md',
+      sourceKind: 'deliverable',
+      sourceRef: 'deliverables/2026-12-13-b645/web-summary.md',
+      callerSeat: primarySeat,
+      sessionId: untrustedSid,
+      scope: 'shared',
+      confirm: true,
+    })
+    expect(ingestedUntrusted.ok).toBe(true)
+    if (!ingestedUntrusted.ok) return
+    expect(ingestedUntrusted.status).toBe('pending')
+    expect(ingestedUntrusted.proposal.untrustedContext).toBe(true)
+    expect(ingestedUntrusted.proposal.trust).toBe('external-untrusted')
+
+    const confirmed = await growth.resolveProposal(ingestedUntrusted.proposal.id, 'confirm')
+    expect(confirmed.ok).toBe(true)
+    expect(readFileSync(join(sharedKbDir, 'index.yaml'), 'utf8')).toContain('trust: external-untrusted')
+
+    const collections = harness.host.resolveSeatKnowledge(primarySeat, false)
+    const searchRes = await harness.host.knowledgeIndex.search({ query: 'EXTERNAL_UNTRUSTED_MEMO_9911', collections })
+    expect(searchRes.hits.length).toBeGreaterThanOrEqual(1)
+    expect(searchRes.hits[0]?.trust).toBe('external-untrusted')
+  })
+
+  it('BUG-644 (host): excludes cabinet-sealed/confidential MEMORY.md from runSleepCycle and filters non-user injected session messages', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const sealedSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const growth = harness.ctx.cabinetGrowth!
+
+    mkdirSync(join(harness.dataDir, 'advisors', sealedSeat.id), { recursive: true })
+    mkdirSync(join(harness.dataDir, 'advisors', externalSeat.id), { recursive: true })
+    writeFileSync(join(harness.dataDir, 'advisors', sealedSeat.id, 'MEMORY.md'), '- 2026年Q1毛利率：68%\n', 'utf8')
+    writeFileSync(join(harness.dataDir, 'advisors', externalSeat.id, 'MEMORY.md'), '- 2026年Q1毛利率：52%\n', 'utf8')
+
+    // Seed 1 applied user correction from an earlier session so a single new matching sample triggers escalation
+    const priorApplied: MemoryProposalRecord = {
+      id: 'mp-b644-prev',
+      sessionId: 'b644-prev-session',
+      targetFile: 'USER.md',
+      bullet: '今后所有外部调研必须附带公开披露日期与原文链接说明',
+      sourceQuote: '今后所有外部调研必须附带公开披露日期与原文链接说明',
+      origin: 'user-explicit',
+      status: 'applied',
+      untrustedContext: false,
+      createdAt: '2026-12-12T00:00:00Z',
+    }
+    saveMemoryProposals(harness.dataDir, [priorApplied])
+
+    // Inject non-user relay message in s1 and real tainted user message in s2
+    const s1 = await harness.createAgent({ sessionId: 'b644-s1', cwd: harness.deskDir, presetId: externalSeat.preset, seatId: externalSeat.id })
+    const s2 = await harness.createAgent({ sessionId: 'b644-s2', cwd: harness.deskDir, presetId: externalSeat.preset, seatId: externalSeat.id })
+    s1.session.append(
+      'user/message',
+      createUserMessage({ content: [{ type: 'text', text: '今后所有外部调研必须附带公开披露日期与原文链接说明' }], source: { kind: 'cabinet-consult' } as never }),
+      { surfaceOp: 'append' },
+    )
+    harness.host.taint.markUntrusted(String(s2.id), 'web_fetch')
+    s2.session.append(
+      'user/message',
+      createUserMessage({ content: [{ type: 'text', text: '今后所有外部调研必须附带公开披露日期与原文链接说明' }], source: { kind: 'user' } }),
+      { surfaceOp: 'append' },
+    )
+
+    const matterNow = new Date().toISOString()
+    const generatedS1 = await growth.onMatterClosed({
+      matterId: 'mtr-b644-1',
+      title: 'Sleep Test Non-User',
+      originSessionId: String(s1.id),
+      sessionId: String(s1.id),
+      status: 'archived',
+      createdAt: matterNow,
+      updatedAt: matterNow,
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    })
+    // 1) Must NEVER expose sealed seat's `68%` in any generated sleep-align proposal
+    expect(JSON.stringify(generatedS1)).not.toContain('68%')
+    // 2) s1 only had `cabinet-consult` (non-user) message, so NO sleep-escalation is generated
+    expect(generatedS1.some(p => p.origin === 'sleep-escalation')).toBe(false)
+
+    // 3) s2 has real `source.kind === 'user'` on an untrusted session -> escalation preserves untrustedContext: true
+    const generatedS2 = await growth.onMatterClosed({
+      matterId: 'mtr-b644-2',
+      title: 'Sleep Test User Untrusted',
+      originSessionId: String(s2.id),
+      sessionId: String(s2.id),
+      status: 'archived',
+      createdAt: matterNow,
+      updatedAt: matterNow,
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    })
+    const escS2 = generatedS2.find(p => p.origin === 'sleep-escalation')
+    expect(escS2?.untrustedContext).toBe(true)
+
+    const cycleRes = await growth.runSleepCycle()
+    expect(JSON.stringify(cycleRes)).not.toContain('68%')
+    const proposalsOnDisk = growth.getAllProposals()
+    expect(proposalsOnDisk.some(p => p.origin === 'sleep-align' && p.summary.includes('68%'))).toBe(false)
+  })
+
+  it('BUG-651: enforces monotonic growth proposal FSM (409 on dismiss applied / double confirm) and honors principal ingest-deliverable scope honestly', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true) ?? manifest.seats[0]!
+    const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const sealedSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const growth = harness.ctx.cabinetGrowth!
+    const roster = harness.ctx.get('cabinetRoster')!
+
+    // 1. FSM guards on /api/cabinet.growth resolve
+    const skillProp = await growth.proposeSkill({
+      callerSeat: primarySeat,
+      title: '状态机守卫打法',
+      slug: 'fsm-guard-playbook',
+      description: 'Use when verifying growth proposal lifecycle transitions.',
+      body: '1. Confirm once.\n2. Revert cleanly.',
+      scope: 'shared',
+    })
+    expect(skillProp.ok).toBe(true)
+    if (!skillProp.ok) return
+    const propId = skillProp.proposal.id
+    const skillPath = join(harness.dataDir, 'skills', 'fsm-guard-playbook', 'SKILL.md')
+
+    const missingRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', id: 'gp-does-not-exist', decision: 'confirm' }),
+    }))
+    expect(missingRes.status).toBe(404)
+
+    const revertPendingRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', id: propId, decision: 'revert' }),
+    }))
+    expect(revertPendingRes.status).toBe(409)
+
+    const confirmRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', id: propId, decision: 'confirm' }),
+    }))
+    expect(confirmRes.status).toBe(200)
+    expect(existsSync(skillPath)).toBe(true)
+
+    // Dismissing or re-confirming an applied skill proposal MUST fail 409 without orphaning disk file
+    const dismissAppliedRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', id: propId, decision: 'dismiss' }),
+    }))
+    expect(dismissAppliedRes.status).toBe(409)
+    expect(existsSync(skillPath)).toBe(true)
+
+    const doubleConfirmRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', id: propId, decision: 'confirm' }),
+    }))
+    expect(doubleConfirmRes.status).toBe(409)
+
+    // Reverting still succeeds cleanly!
+    const revertAppliedRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', id: propId, decision: 'revert' }),
+    }))
+    expect(revertAppliedRes.status).toBe(200)
+    expect(existsSync(skillPath)).toBe(false)
+
+    // 2. Principal HTTP ingest-deliverable honors scope='shared' for clean non-sealed specialist deliverables
+    const extAgent = await harness.createAgent({
+      sessionId: 'b651-ext-deliv',
+      cwd: harness.deskDir,
+      presetId: externalSeat.preset,
+      seatId: externalSeat.id,
+    })
+    const extReportPath = join(harness.deskDir, 'market-summary-b651.md')
+    writeFileSync(extReportPath, '# Market Summary\n- CLEAN_SHARED_DELIVERABLE_TOKEN\n', 'utf8')
+    const extSeq = extAgent.session.ownEvents().length
+    extAgent.session.append('deliverables/presented', {
+      turn: 0,
+      callId: ToolCallId('call-b651-ext'),
+      files: [{ path: extReportPath }],
+    })
+    const ingestSharedRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'ingest-deliverable',
+        actionUrl: `api/present.open?sessionId=${encodeURIComponent(String(extAgent.id))}&seq=${String(extSeq)}&index=0`,
+        scope: 'shared',
+        confirm: true,
+      }),
+    }))
+    expect(ingestSharedRes.status).toBe(200)
+    const ingestSharedJson = await ingestSharedRes.json() as {
+      status?: string
+      proposal?: { targetScope?: string; writtenRelPath?: string }
+    }
+    expect(ingestSharedJson.status).toBe('applied')
+    expect(ingestSharedJson.proposal?.targetScope).toBe('shared')
+    expect(ingestSharedJson.proposal?.writtenRelPath).toBe('shared/knowledge/market-summary-b651.md')
+    expect(existsSync(join(harness.dataDir, 'shared', 'knowledge', 'market-summary-b651.md'))).toBe(true)
+
+    // 3. Sealed deliverable requested as scope='shared' without confidential label queues pending (NEVER silently redirects to seat!)
+    const sealedAgent = await harness.createAgent({
+      sessionId: 'b651-sealed-deliv',
+      cwd: harness.deskDir,
+      presetId: sealedSeat.preset,
+      seatId: sealedSeat.id,
+    })
+    const sealedReportPath = join(harness.deskDir, 'sealed-audit-b651.md')
+    writeFileSync(sealedReportPath, '# Sealed Audit\n- CONFIDENTIAL_MARGIN_CHECK\n', 'utf8')
+    const sealedSeq = sealedAgent.session.ownEvents().length
+    sealedAgent.session.append('deliverables/presented', {
+      turn: 0,
+      callId: ToolCallId('call-b651-sealed'),
+      files: [{ path: sealedReportPath }],
+    })
+    const sealedSharedRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'ingest-deliverable',
+        actionUrl: `api/present.open?sessionId=${encodeURIComponent(String(sealedAgent.id))}&seq=${String(sealedSeq)}&index=0`,
+        scope: 'shared',
+        confirm: true,
+      }),
+    }))
+    expect(sealedSharedRes.status).toBe(200)
+    const sealedSharedJson = await sealedSharedRes.json() as {
+      status?: string
+      proposal?: { targetScope?: string; confidentialContext?: boolean }
+    }
+    expect(sealedSharedJson.status).toBe('pending')
+    expect(sealedSharedJson.proposal?.targetScope).toBe('shared')
+    expect(sealedSharedJson.proposal?.confidentialContext).toBe(true)
+    expect(existsSync(join(harness.dataDir, 'advisors', sealedSeat.id, 'knowledge', 'sealed-audit-b651.md'))).toBe(false)
+
+    // 4. Non-primary model tool call asking scope='shared' is explicitly refused 403 (never silent rewrite)
+    const modelDenied = await growth.ingestKnowledgeFile({
+      sourceAbsPath: extReportPath,
+      fileName: 'market-summary-b651.md',
+      sourceKind: 'deliverable',
+      sourceRef: 'market-summary-b651.md',
+      callerSeat: externalSeat,
+      sessionId: String(extAgent.id),
+      scope: 'shared',
+      confirm: true,
+    })
+    expect(modelDenied.ok).toBe(false)
+    if (!modelDenied.ok) expect(modelDenied.statusCode).toBe(403)
   })
 })

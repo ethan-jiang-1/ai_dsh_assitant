@@ -395,5 +395,41 @@ describe('Sentinel ToolPolicy engine, tool-policies.yaml & companion portability
     })
     expect(symlinkUserRes.source).toBe('fallback-default')
     expect(symlinkUserRes.warning).toContain('refused unsafe user pack directory')
+
+    // BUG-637 / BUG-638: pathSemantics & channelKind validation + monotonic narrowing
+    expect(validateToolPolicyRuleInput({
+      match: 'mcp__crm__*',
+      allowedTiers: ['cabinet-general', 'cabinet-external'],
+      risk: 'read',
+      pathSemantics: 'remote-route',
+      channelKind: 'external-api',
+    }, 'valid-ext').kind).toBe('ok')
+    expect(validateToolPolicyRuleInput({
+      match: 'mcp__crm__*',
+      allowedTiers: ['cabinet-general'],
+      risk: 'read',
+      pathSemantics: 'invalid-mode',
+    }, 'bad-sem').kind).toBe('corrupt')
+    expect(validateToolPolicyRuleInput({
+      match: 'mcp__crm__*',
+      allowedTiers: ['cabinet-general'],
+      risk: 'read',
+      channelKind: 'invalid-channel',
+    }, 'bad-chan').kind).toBe('corrupt')
+
+    // Monotonic narrowing: companion remote-route narrowed by local-fs default user rule -> local-fs wins;
+    // browser/web tools cannot be downgraded via channelKind: 'local'.
+    const semMerged = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 'crm-remote',
+        rules: [{ match: 'mcp__crm__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read', pathSemantics: 'remote-route' }],
+      }],
+      userRules: [
+        { match: 'mcp__crm__*', allowedTiers: ['cabinet-general'], risk: 'read' },
+        { match: 'mcp__chrome__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read', channelKind: 'local' },
+      ],
+    })
+    expect(evaluateToolPolicy(semMerged, genSeat, 'mcp__crm__get').pathSemantics).toBe('local-fs')
+    expect(evaluateToolPolicy(semMerged, genSeat, 'mcp__chrome__navigate').channelKind).toBe('browser')
   })
 })

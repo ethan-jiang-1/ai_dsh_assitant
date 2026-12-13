@@ -282,7 +282,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           userHome: host.userHome,
           dataDir: host.dataDir,
           allowConfidential: seat.clearance === 'confidential',
-          checkPath: canonical => checkHardGuardSync(guardCtx, 'read', { file_path: canonical }),
+          checkPath: canonical => checkHardGuardSync(guardCtx, 'cabinet_calc', { file_path: canonical }),
         })
         let touchedUntrusted = false
         for (const readFile of res.filesRead) {

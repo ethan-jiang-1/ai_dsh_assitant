@@ -10,15 +10,15 @@
   - `shared/commitments.md`：显式承诺账本（带原话与来源锚点）；
   - `shared/conflicts.json`：记忆矛盾冻结队列（待人二选一）；
   - `shared/memory-proposals.json`：V3 来源分轨记忆提案与 1-click 确认/撤回记录。每条记录携带 `origin`（`user-explicit` 仅用于主人逐字原话；主理人引申与后台归纳分别为 `model-synthesis` / `reflection`）与 `sourceQuote` / `synthesis` / `scope` / `confidence` / `reviewTrigger` 溯源字段；该文件是来源的**长期**载体，面板的「为什么记这个」不受回执 TTL 影响；
-  - `shared/growth-proposals.json` & `shared/growth-telemetry.json`：V6 指令层（`skill` / 避坑补丁 / `rule` / `prune`）与资料入库（`knowledge`）待审提案及宿主权威遥测账本（记录标准 `skill`/`kb_search` 工具真实命中、负反馈与离线标杆案例，绝不写入 `ignorable: true` 会话插件事件）；
-  - `shared/session-taint.json` & `shared/verification-receipts.json`：Lite-IFC 会话污点持久化侧文件与宿主复算验证收据（物理位于 `<deskDir>` 之外，阻断席位伪造或改后残留绿标）；
+  - `shared/growth-proposals.json` & `shared/growth-telemetry.json`：V6 指令层（`skill` / 避坑补丁 / `rule` / `prune`）与资料入库（`knowledge`）待审提案及宿主权威遥测账本（记录标准 `skill`/`kb_search` 工具真实命中、负反馈与离线标杆案例，绝不写入 `ignorable: true` 会话插件事件）。提案状态机强制单调约束（`confirm`/`dismiss` 仅允许从 `pending` 迁移，`revert` 仅允许从 `applied` 迁移，非法迁移返回 HTTP 409）；更新定制技能时通过 YAML 合并保留 `title`/`tiers`/`seats` 等扩展元数据，规则提案应用与撤回统一委托 `applyMemoryBullet` / `revertMemoryBullet` 维护 200 行 / 25 KB 上限与精确单行撤回；HTTP 控制面 `ingest-deliverable` / `ingest-inbox` 携带 `principalInitiated: true`，非主入口模型直调 `ingest_knowledge` 传 `scope: 'shared'` 显式返回 HTTP 403；
+  - `shared/session-taint.json` & `shared/verification-receipts.json`：Lite-IFC 会话污点持久化侧文件与宿主复算验证收据（物理位于 `<deskDir>` 之外，阻断席位伪造或改后残留绿标；`deliverable-routes.ts` 列表缓存随回执签名及席位版本变化实时失效）；
   - `shared/confidential/`：仅高密级席位可读的机密资料区；
-  - `shared/knowledge/`：跨席位共享只读知识集合目录（按 `index.yaml` 声明 `classification` / `trust`，可由 `kb_search` 检索；被新版替代的旧文档归档至点开头目录 `.archive/`，自动排除在索引之外）；
+  - `shared/knowledge/`：跨席位共享只读知识集合目录（按 `index.yaml` 声明 `classification` / `trust`，可由 `kb_search` 检索；`ingestFileIntoKnowledgeDir` 对已有单集合或多集合 `index.yaml` 执行 `classification` 与 `trust` 双单调上升棘轮；被新版替代的旧文档归档至点开头目录 `.archive/`，自动排除在索引之外）；
   - `dispatches.json`：V3 异步跨席委派持久化队列（进程重启时自动将未完在途单标为 `interrupted`；`deliverableDir` 只在该派单自身的 `childSessionId` / `toSessionId` 上由 `present` / `verify_deliverable` 工具事件与 `deliverables/presented` 落定，不从回复散文正则抠，`steps[]` 记录执行期真实里程碑）；
   - `shared/matters.json`：独立专事台账。`status` 六档 `active → waiting_approval → pending_confirm → turned → delivered → archived`：**`delivered` 只在交付文件存在且文件自述已定稿/已交付/已关档作废时成立**（文件显式 `draft`/`for review` 一律落 `pending_confirm`，`deliverableState` 记录该判定，此时仅在存在待决项或原生提问时才进入「等你拍板」提醒；空闲 `turned` 不入「办理中」）；`pendingItems[]` 保存结构化待拍板/待回填项（`id` 按标签稳定哈希、`label` 保留完整决策文本、`source` 记录来源），在未重读交付物时按标签并集保留未答兄弟项，重读活交付物时按最新文件收敛并剔除已删除/截断重复/已关档/已拍板/元信息与说明行，保证 `id` 唯一；`deliverableDirs[]` 只收 desk 内真实存在且归属本事项的交付目录（派单产出归属优先于被动引用，通配符、明显早于专事创建日的历史目录及已归属他事的目录一律剔除）；
   - `shared/routines.json`：常规流程声明。除触发方式与上次结果外，记录 `sourceSessionId` / `sourceQuote`（这条例程出自哪次对话哪句话）与 `lastTrigger`（`{kind, reason, at, files?}`，结构化触发原因）；`desk-inbox` 类例程在 `inbox/` 为空时不唤醒专席，只落「手动试跑（收件箱当前为空）」；
   - `skills/`：用户本地自定义扩展技能目录（按需建立，包升级永不覆盖）；
-  - `advisors/<seatId>/{seat.yaml, SOUL.md, MEMORY.md, pending-drafts.md, topics/, skills/, knowledge/}`：各席自包含目录（含外源不可信会话巩固降级产生的隔离草稿 `pending-drafts.md`、席位私有技能 `skills/` 与专属只读知识集合 `knowledge/`）；
+  - `advisors/<seatId>/{seat.yaml, SOUL.md, MEMORY.md, pending-drafts.md, topics/, skills/, knowledge/}`：各席自包含目录（含外源不可信会话巩固降级产生的隔离草稿 `pending-drafts.md`、席位私有技能 `skills/` 与专属只读知识集合 `knowledge/`；各席 `topics/` 以 `${seat.id}-topics` 命名并在 SQLite v3 索引按 `(collection_id, root_path)` 及 `abs_path` 隔离）；
   - `audit/ifc-approvals.jsonl`：跨密级审批审计流水（含 `allowed-clean-query`、`asked`、`allowed-once`、`denied`、`frozen`）。
 - **干净工作台 `<deskDir>`**（默认 `<cabinetHome>/desk/`，无工程 `AGENTS.md`，可通过配置或面板随时更换）：
   - `.cabinet-desk`（工作台指令边界标记，阻断向上爬搜仓库 `AGENTS.md`）、`README.md`、`deliverables/<YYYY-MM-DD>-<slug>/`、`inbox/`（由 `DeskInboxWatcher` 实时监听 500ms 防抖，搬家迁移文件并重绑句柄）。
@@ -28,12 +28,12 @@
 
 - 每个席位由声明字段驱动：`id`、`displayName`、`roleSummary`、`routing`（`{ whenToConsult, cannotHandle, typicalOutputs }`）、`preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）、`clearance`（`internal` / `confidential`）、`primary`（可选布尔，最多 1 席且须为 `cabinet-general`）、`canDispatch`、`canConsult`、`capabilities`（`tools` / `skills` / `modelProfile`）、`knowledge`、`authorizedDirs`（支持 `classification` / `trust`）、`skills`、`starters`（可选引导卡覆盖）、`currentSessionId`；完整字段与校验以 [`schema/seat.schema.json`](../../packages/dsh-smart-assistant/schema/seat.schema.json) 为准。
 - **主入口解析与 V2 兼容**：`resolvePrimarySeat(manifest)` 优先取显式 `primary: true` 席位；对无 `primary` 字段的 V2 旧 `cabinet.yaml` 自动回退首个启用的 `canDispatch: true` 席位（再回退首个启用席位）。默认仅 `primary` 席置顶，其余专席按需懒创建不霸占左栏置顶位。
-- **安全克隆、导入与原生选择器锁定红线**：克隆席位只复制 `SOUL.md`、`preset`、`skills`、`roleSummary` 与建议节律，**强制剥离** `primary`、`canDispatch`、`canConsult`、`currentSessionId`、私有 `MEMORY.md`/`topics/`、`authorizedDirs`、凭据与活跃日程；`importSeat` 自动连接主席时经 `writeSeatYaml` 保留主席内嵌 `routines`；已绑定活跃席位或专事会话通过 `cabinet-roster` 守卫阻断顶栏原生 `agentPresets.select` 越权切档（保留原型反射签名并随 HMR 完整还原）。
+- **安全克隆、导入与原生选择器锁定红线**：克隆席位只复制 `SOUL.md`、`preset`、`skills`、`roleSummary` 与建议节律，**强制剥离** `primary`、`canDispatch`、`canConsult`、`currentSessionId`、私有 `MEMORY.md`/`topics/`、`authorizedDirs`、凭据与活跃日程；`importSeat` 自动连接主席时经 `writeSeatYaml` 保留主席内嵌 `routines`；席位编辑器切换隔离档位时自动按目标档位物理天花板裁剪不兼容 `capabilities.tools`（如 `calc`、`sessionRecall` 及非目标档位专属 `disableNativeTools`）；已绑定活跃席位、专事、`primary-topic` 会话及宿主绑定的专席子代理通过 `cabinet-roster` 守卫阻断顶栏原生 `agentPresets.select` 越权跨档切换（仅放行 `ephemeral` 临时会话及同预设同步，保留原型反射签名并随 HMR 完整还原）。
 - **幂等蓝图与防复生安全**：首次缺席时从 `packs/executive-cabinet/`（可由 `cabinet-host.activePack` 选择）编出起步结构并写入 `.pack-lock.json`，**包升级永不覆盖已有用户文件，用户删除的示范席位重启永不复生**。
 
 ## 三、6 步幂等会话轮转与换目录协议
 
-用于「开启新篇章」或更换 `<deskDir>` 时无损迁移活跃根会话与定时日程：
+用于「开启新篇章」或更换 `<deskDir>` 时无损迁移活跃根会话与定时日程（工作台搬家前同步协调并校验 `matters.json` 全部未归档在办专事，包括进程重启后尚未加载进内存的冷态活跃专事，存在未归档专事时拒绝搬家）：
 1. `workspaceRegistry.create(targetDeskDir)` 获取 `workspaceId` → `sessionController.create({ workspaceId, agentPreset })` → 立即 `sessionController.rename({ sessionId: newId, title: seat.displayName })`；
 2. `workspaceRegistry.pinSession(newId)` 置顶；
 3. `ctx.schedule.list({ sessionId: oldId })` 读取活跃日程，camelCase → snake_case 转换（透传非空 `title`，临界过期一次性提醒夹逼至 `now + 5s`）并重建到 `newId`（此时保留旧会话日程不动）；

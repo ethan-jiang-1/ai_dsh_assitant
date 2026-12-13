@@ -83,6 +83,21 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-634](BUG-634-deliverable-verifier-throw-crashes-verify-tool.md) | `verify-tool.ts` 对所有非内置 `DeliverableVerifier`（`match` 与 `verify`）加独立 `try/catch` + 5s 超时隔离，异常或超时按 fail-closed 记入阻塞性 `issues` 并阻断误发绿标 | 2026-12-13 |
 | [BUG-635](BUG-635-bootstrap-second-pack-corrupts-pack-lock.md) | `bootstrapCabinetHome` 检测到 `<cabinetHome>` 已由不同 `packId` 初始化时完全跳过播种、绝不改写 `.pack-lock.json` 并返回明确 `warning`（由宿主记录 warn 日志） | 2026-12-13 |
 | [BUG-636](BUG-636-power-user-preset-picker-silent-revert.md) | `roster-bridge.ts` 经 `ctx.inject(['agentPresets'])` + `ctx.effect` 守卫已绑定活跃席位/专事的原生 `agentPresets.select`（保留原型反射签名并随 HMR 还原），以明确中文提示引导至「幕僚管理」 | 2026-12-13 |
+| [BUG-637](BUG-637-mcp-non-browser-path-fence-bypass.md) | 移除 `!isBrowserMcp` 一刀切跳过；`ToolPolicyRuleInput` 增单调可选 `pathSemantics`（默认 `'local-fs'`），非浏览器 MCP 全量执行 5a/5a-2 控制面硬拒、`isMcpMutatingToolName` 写语义拦截与 5c/5d 围栏 | 2026-12-13 |
+| [BUG-638](BUG-638-mcp-fetch-chrome-exfil-and-url-bypass.md) | 扩充 `isBrowserMcpTool`/`isBrowserOrWebTool` 匹配规则并支持 `channelKind`；`confidentialRead` 同步硬拒扩展网页/浏览器与带 `http(s)://` URL 的 `mcp__*` 工具，Layer 2 DNS SSRF 同步覆盖 | 2026-12-13 |
+| [BUG-639](BUG-639-knowledge-seat-topics-shared-id-leak.md) | `catalog.ts` 改为 `${seat.id}-topics`；`index-engine.ts` SQLite Schema 升至 v3（记录 `root_path`、`doc_key` 含根哈希、双向校验 `(collection_id, root_path)` 与 `abs_path`），彻底消除跨席命中泄漏 | 2026-12-13 |
+| [BUG-640](BUG-640-ingest-knowledge-confidential-to-external.md) | `confidentialRead` 模型工具 `ingest_knowledge` 指向 `cabinet-external` 同步 403 硬拒；向非机密共享/`internal`/他席写入或 `cabinet-sealed` 交付物强制 `pending` + `confidentialContext: true` 且须记忆中心复核 | 2026-12-13 |
+| [BUG-641](BUG-641-calc-checkpath-broken-when-read-disabled.md) | `HardGuardContext` 新增 `ignoreToolDenyList?: boolean` 供 `cabinet_calc` `checkPath` 独立过路径密级与凭据围栏，不再被 `disableNativeTools: ['read']` 误杀 | 2026-12-13 |
+| [BUG-642](BUG-642-agentpresets-guard-skips-topic-and-subagent.md) | `roster-bridge.ts` `agentPresets.select` 守卫基于 `classifySessionRole` 与 `resolveEffectiveSeat` 扩展拦截 `primary-topic` 会话与宿主绑定的专席子代理，仅放行 `ephemeral` 与同预设同步 | 2026-12-13 |
+| [BUG-643](BUG-643-xlsx-cell-column-rangeerror-dos.md) | `document-reader.ts` 为 `.xlsx` 解析引入 OOXML XFD 上限（`16_383`）与稀疏 `Map` / `MAX_XLSX_COL_GAP = 64` 组装及异常兜底，阻断 `RangeError` DoS 与索引清空 | 2026-12-13 |
+| [BUG-644](BUG-644-sleep-synthesis-taint-and-confidential-leak.md) | 休眠综合仅消费 `status === 'applied'` 记忆、保留 `untrustedContext`/`confidentialContext` 并禁涉密晋升进共享，跨席口径对齐双重排除 `cabinet-sealed`/`confidential` 席位且跳过非用户发言 | 2026-12-13 |
+| [BUG-645](BUG-645-knowledge-ingest-trust-laundering.md) | `taint.untrustedInput` 入库默认标记 `external-untrusted`，`ingestFileIntoKnowledgeDir` 对既有单/多集合 `index.yaml` 实施 `classification` 与 `trust` 双单调上升棘轮 | 2026-12-13 |
+| [BUG-646](BUG-646-untrusted-remember-replaces-bypasses-conflict.md) | 新增 `findReplacementTargetLine`；外源受污染会话带 `replaces` 调 `remember_preference` 或 HTTP 确认且命中不同既有行时强制冻结进 `conflicts.json`（保留干净会话原地替换） | 2026-12-13 |
+| [BUG-647](BUG-647-deliverable-bundle-cache-ignores-host-receipts.md) | `host-fs-gateway.ts` 导出 `getVerificationReceiptsSignature`（epoch+stat），`deliverable-routes.ts` 将其与 `canonical(dataDir)`、`seatsSig` 纳入 `bundleCache` 命中判断消除回执滞后 | 2026-12-13 |
+| [BUG-648](BUG-648-desk-relocate-misses-unloaded-active-matters.md) | `seat-lifecycle.ts` `runRelocateDeskDir` 搬家前调用 `reconcileActiveMatters()` 并阻断全部未归档在办专事（含冷态未加载进 `ctx.agents` 的专事） | 2026-12-13 |
+| [BUG-649](BUG-649-seat-editor-preset-switch-400-stale-capabilities.md) | `cabinet-panel.tsx` 新增客户端局部 `buildSeatToolsCapabilities` 在切档保存时按目标档物理边界裁剪 `calc`/`sessionRecall`/`disableNativeTools`（零 `src/core` 运行时导入） | 2026-12-13 |
+| [BUG-650](BUG-650-growth-skill-frontmatter-and-rule-cap-revert.md) | `mergeSkillFrontmatter` 改用 YAML 结构化合并保留扩展元数据；`GrowthProposalRecord` 补 `appliedBullet`/`previousLine` 且规则应用与撤回统一委托 `applyMemoryBullet`/`revertMemoryBullet` | 2026-12-13 |
+| [BUG-651](BUG-651-growth-lifecycle-dismiss-applied-and-scope-override.md) | `resolveProposal` 强制单调状态机守卫（404/409）；HTTP 控制面 `ingest-deliverable`/`ingest-inbox` 传递 `principalInitiated: true`（模型侧非主入口 `scope: 'shared'` 显式 403 不降级） | 2026-12-13 |
 
 ## 冷史归档（L1 / L2）
 

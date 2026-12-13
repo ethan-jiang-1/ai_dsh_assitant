@@ -321,6 +321,8 @@ const normalizeForMatch = (text: string): string => text
   .replace(/\s+/gu, '')
   .toLowerCase()
 
+const stripMemoryProvenance = (text: string): string => (text.split(/｜\s*(?:原话|引申)/u)[0] ?? '').replace(/\s+/gu, '')
+
 /**
  * Find an existing bullet that would be silently overwritten (BUG-112): the same bold/plain heading
  * already carries a materially different standing rule. Callers must freeze a conflict instead of
@@ -331,8 +333,7 @@ export function findConflictingLine(currentText: string, rawBullet: string): str
   if (!norm.ok) return undefined
   const newHeading = extractBulletHeading(norm.bullet)?.toLowerCase()
   if (newHeading === undefined) return undefined
-  const stripProvenance = (text: string): string => (text.split(/｜\s*(?:原话|引申)/u)[0] ?? '').replace(/\s+/gu, '')
-  const target = stripProvenance(norm.bullet)
+  const target = stripMemoryProvenance(norm.bullet)
   for (const line of currentText.split(/\r?\n/)) {
     if (!/^\s*[-*•]\s+/u.test(line)) continue
     const body = line.replace(/^\s*[-*•]\s+/u, '')
@@ -341,10 +342,37 @@ export function findConflictingLine(currentText: string, rawBullet: string): str
     // Strip whichever provenance marker was appended (`原话` or `引申`) from both sides, then treat
     // ANY differing body under the same heading as a conflict: «new contains old» used to slip
     // through and applyMemoryBullet silently overwrote the standing rule (BUG-158, BUG-193).
-    const comparable = stripProvenance(body)
-    if (comparable !== target) return body.trim()
+    if (stripMemoryProvenance(body) !== target) return body.trim()
   }
   return undefined
+}
+
+/**
+ * Resolve the existing standing rule line targeted by an overwrite attempt (`replaces` hint or
+ * matching heading) when validating untrusted replacement proposals (BUG-646).
+ * @param currentText - Current Markdown file content on disk.
+ * @param rawBullet - Candidate replacement bullet text.
+ * @param replaces - Optional `replaces` substring hint supplied by the caller.
+ * @returns Trimmed existing bullet body if replacement differs from disk, otherwise `undefined`.
+ */
+export function findReplacementTargetLine(
+  currentText: string,
+  rawBullet: string,
+  replaces?: string,
+): string | undefined {
+  const norm = normalizeMemoryBullet(rawBullet)
+  if (!norm.ok) return undefined
+  const needle = replaces?.trim().toLowerCase()
+  if (needle !== undefined && needle.length > 0) {
+    const target = stripMemoryProvenance(norm.bullet)
+    for (const line of currentText.split(/\r?\n/)) {
+      if (!/^\s*[-*•]\s+/u.test(line)) continue
+      if (!line.toLowerCase().includes(needle)) continue
+      const body = line.replace(/^\s*[-*•]\s+/u, '').trim()
+      return stripMemoryProvenance(body) !== target ? body : undefined
+    }
+  }
+  return findConflictingLine(currentText, rawBullet)
 }
 
 /**

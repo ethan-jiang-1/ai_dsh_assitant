@@ -351,7 +351,7 @@ export interface ResolveSeatKnowledgeOptions {
   readonly seat: SeatSpec
   /** Optional shared collections from `pack.yaml`. */
   readonly sharedKnowledge?: readonly KnowledgeCollectionSpec[]
-  /** When true, also includes writable `advisors/<seatId>/topics/` as `seat-topics` for unified `kb_search`. */
+  /** When true, also includes writable `advisors/<seatId>/topics/` as `${seat.id}-topics` for unified `kb_search`. */
   readonly includeTopics?: boolean
 }
 
@@ -434,7 +434,7 @@ export function resolveSeatKnowledgeCollections(
       const docCount = countKnowledgeDocuments(topicsAbs)
       if (docCount > 0) {
         addIfPermitted({
-          id: 'seat-topics',
+          id: `${seat.id}-topics`,
           title: `${seat.displayName}主题档案`,
           description: '席位长期主题笔记（topics/*.md）。',
           scope: 'seat',

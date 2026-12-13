@@ -42,6 +42,14 @@
             }
           },
           "risk": { "enum": ["read", "local-draft", "external-approval", "deny"] },
+          "pathSemantics": {
+            "enum": ["local-fs", "remote-route"],
+            "description": "Path argument semantics for non-browser companion MCP tools (`local-fs` default enforces full FS fences; `remote-route` skips virtual API route paths not targeting local files)."
+          },
+          "channelKind": {
+            "enum": ["browser", "web-fetch", "external-api", "local"],
+            "description": "Optional explicit outbound channel classification (`browser` and `web-fetch` tighten URL/confidentiality fences; cannot relax known web/browser tools)."
+          },
           "description": { "type": "string", "minLength": 1 }
         }
       }

@@ -323,7 +323,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         return
       }
       setPruneArm(undefined)
-      if (p.untrustedContext) { setRiskModal({ kind: 'growth', item: p, ...(draft != null ? { bodyDraft: draft } : {}) }); setRiskAck(false); return }
+      if (p.untrustedContext || p.confidentialContext === true) { setRiskModal({ kind: 'growth', item: p, ...(draft != null ? { bodyDraft: draft } : {}) }); setRiskAck(false); return }
       resolveGrowthProposal(p, 'confirm', draft)
     }
 
@@ -723,7 +723,11 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                   : gp.kind === 'prune' ? t(`🗑 退役建议：${gp.title}`, `🗑 Retire skill: ${gp.title}`)
                     : gp.kind === 'rule' ? t(`📌 口径合并：${gp.title}`, `📌 Merge rule: ${gp.title}`)
                       : t(`📚 资料入库：${gp.title}`, `📚 KB ingest: ${gp.title}`)}</strong>,
-                <span key="tg">{gp.untrustedContext ? nTag('warning', t('外源上下文 · 须二次核对', 'Untrusted · confirm required')) : nTag('info', t('待批准', 'Pending'))}</span>,
+                <span key="tg">{gp.untrustedContext
+                  ? nTag('warning', t('外源上下文 · 须二次核对', 'Untrusted · confirm required'))
+                  : gp.confidentialContext === true
+                    ? nTag('warning', t('涉密上下文 · 须二次核对', 'Confidential · confirm required'))
+                    : nTag('info', t('待批准', 'Pending'))}</span>,
               ], { key: 'h' }),
               <div key="m" className={sharedStyles.viewMuted}>{gp.summary}</div>,
               gp.kind === 'skill' && gp.skillBody ? (
@@ -738,7 +742,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               ) : null,
               row([
                 smBtn('ghost', tDismiss, () => { resolveGrowthProposal(gp, 'dismiss') }, mId(`growth-dismiss-${gp.id}`, { key: 'd', disabled: busy })),
-                smBtn('primary', gp.untrustedContext ? t('核对并批准', 'Review & approve')
+                smBtn('primary', (gp.untrustedContext || gp.confidentialContext === true) ? t('核对并批准', 'Review & approve')
                   : gp.kind === 'skill' ? t('批准并生效', 'Approve & apply')
                     : gp.kind === 'prune' ? (pruneArm === gp.id ? t('再次点击确认删除', 'Click again to delete') : t('退役并删除', 'Retire & delete'))
                       : gp.kind === 'rule' ? t('确认合并', 'Confirm merge') : t('确认存入', 'Confirm ingest'),
@@ -1079,18 +1083,21 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         const isG = riskModal?.kind === 'growth'
         const isP = riskModal?.kind === 'proposal'
         const gi = isG ? riskModal.item : undefined
+        const giConfOnly = gi !== undefined && !gi.untrustedContext && gi.confidentialContext === true
         const ci = riskModal?.kind === 'conflict' ? riskModal.item : undefined
         const pi = isP ? riskModal.item : undefined
         return (
           <NRiskConfirm
             open={riskModal != null}
-            title={isG ? t('确认批准含外源上下文的进修提案？', 'Approve growth proposal from external context?')
+            title={gi ? (giConfOnly ? t('确认批准含涉密上下文的进修提案？', 'Approve growth proposal from confidential context?') : t('确认批准含外源上下文的进修提案？', 'Approve growth proposal from external context?'))
               : isP ? t('确认记住来自外源的内容？', 'Remember content from an external source?')
                 : t('确认采纳外部来源的记忆覆盖？', 'Overwrite memory from external source?')}
-            description={gi ? t(`该进修提案「${gi.title}」来源于含外部网页/不可信内容的会话：${gi.summary}`, `Untrusted context: approving "${gi.title}" will activate: ${gi.summary}`)
+            description={gi ? (giConfOnly
+              ? t(`该进修提案「${gi.title}」来源于涉密上下文，且目标范围/密级发生降级：${gi.summary}`, `Confidential context: approving "${gi.title}" affects a lower-clearance target: ${gi.summary}`)
+              : t(`该进修提案「${gi.title}」来源于含外部网页/不可信内容的会话：${gi.summary}`, `Untrusted context: approving "${gi.title}" will activate: ${gi.summary}`))
               : pi ? t(`该记忆条目来自外部网页/不可信来源：将写入「${pi.bullet}」。`, `This memory came from untrusted external content: writes "${pi.bullet}".`)
                 : ci ? t(`该更新来自外部网页/不可信来源：将覆盖「${ci.existingClaim}」为「${ci.proposedClaim}」。`, `Untrusted provenance: replaces "${ci.existingClaim}" with "${ci.proposedClaim}".`) : ''}
-            acknowledgeLabel={isG ? t('我已核对提案内容可信，确认批准生效', 'I reviewed this draft and confirm activating it')
+            acknowledgeLabel={gi ? (giConfOnly ? t('我已核对不含未脱敏机密信息，确认批准生效', 'I verified no unredacted confidential data leaks and confirm activating it') : t('我已核对提案内容可信，确认批准生效', 'I reviewed this draft and confirm activating it'))
               : isP ? t('我已核实该外源内容可信，确认写入长期记忆', 'I verified this external content and confirm writing it')
                 : t('我已核实该外部信息可信，确认写入长期记忆', 'I verified this external claim and confirm writing it to memory')}
             cancelLabel={t('取消', 'Cancel')}

@@ -14,6 +14,7 @@ import {
   isSafeSkillTargetScope,
   resolvePrimarySeat,
   SKILL_NAME_RE,
+  type CabinetPresetId,
   type KnowledgeClassification,
   type SeatSpec,
 } from '../../core/index.ts'
@@ -74,7 +75,7 @@ export async function handleGrowth(
       })
       : undefined
     const res = await growth.resolveProposal(id, decision, edits)
-    if (!res.ok) return jsonError(res.error, 400)
+    if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
     return jsonOk({ record: res.record, growthProposals: res.proposals })
   }
 
@@ -95,8 +96,9 @@ export async function handleGrowth(
         : {}),
       supersedeOld: body.supersedeOld !== false,
       confirm: body.confirm !== false,
+      principalInitiated: true,
     })
-    if (!res.ok) return jsonError(res.error, 400)
+    if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
     return jsonOk({
       status: res.status,
       proposal: res.proposal,
@@ -150,8 +152,9 @@ export async function handleGrowth(
         : {}),
       supersedeOld: body.supersedeOld !== false,
       confirm: true,
+      principalInitiated: true,
     })
-    if (!res.ok) return jsonError(res.error, 400)
+    if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
     roster.dismissInboxArrival(inboxId)
     return jsonOk({
       status: res.status,
@@ -196,6 +199,10 @@ export async function handleGrowth(
     const skillBody = typeof body.body === 'string' ? body.body.trim() : ''
     const targetScope = typeof body.targetScope === 'string' && body.targetScope.trim() !== '' ? body.targetScope.trim() : 'shared'
     const targetSeats = Array.isArray(body.seats) ? body.seats.filter((s): s is string => typeof s === 'string' && s.trim() !== '') : undefined
+    const validTiers = new Set<CabinetPresetId>(['cabinet-general', 'cabinet-external', 'cabinet-sealed'])
+    const targetTiers = Array.isArray(body.tiers)
+      ? body.tiers.filter((t): t is CabinetPresetId => typeof t === 'string' && validTiers.has(t as CabinetPresetId))
+      : undefined
     if (slug === '' || description === '' || skillBody === '') {
       return jsonError('slug, description, and body are required.', 400)
     }
@@ -219,6 +226,7 @@ export async function handleGrowth(
         skillSlug: slug,
         skillDescription: description,
         skillBody,
+        ...(targetTiers !== undefined ? { targetTiers } : {}),
         ...(targetSeats !== undefined ? { targetSeats } : {}),
       }),
     )

@@ -1848,4 +1848,158 @@ describe('authenticated /api/cabinet.* host routes', () => {
       await h.cleanup()
     }
   })
+
+  it('BUG-643: /api/cabinet.source returns 422 unreadable JSON for hostile XLSX column coordinates instead of throwing', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const inboxDir = join(h.deskDir, 'inbox')
+      mkdirSync(inboxDir, { recursive: true })
+      const xml = Buffer.from('<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="ZZZZZZ1"><v>1</v></c></row></sheetData></worksheet>', 'utf8')
+      const name = Buffer.from('xl/worksheets/sheet1.xml', 'utf8')
+      const local = Buffer.alloc(30)
+      local.writeUInt32LE(0x04034b50, 0)
+      local.writeUInt16LE(20, 4)
+      local.writeUInt32LE(xml.length, 18)
+      local.writeUInt32LE(xml.length, 22)
+      local.writeUInt16LE(name.length, 26)
+      const central = Buffer.alloc(46)
+      central.writeUInt32LE(0x02014b50, 0)
+      central.writeUInt16LE(20, 4)
+      central.writeUInt16LE(20, 6)
+      central.writeUInt32LE(xml.length, 20)
+      central.writeUInt32LE(xml.length, 24)
+      central.writeUInt16LE(name.length, 28)
+      const cdStart = local.length + name.length + xml.length
+      const eocd = Buffer.alloc(22)
+      eocd.writeUInt32LE(0x06054b50, 0)
+      eocd.writeUInt16LE(1, 8)
+      eocd.writeUInt16LE(1, 10)
+      eocd.writeUInt32LE(central.length + name.length, 12)
+      eocd.writeUInt32LE(cdStart, 16)
+      writeFileSync(join(inboxDir, 'oom.xlsx'), Buffer.concat([local, name, xml, central, name, eocd]))
+
+      const res = await h.call('/api/cabinet.source?target=inbox/oom.xlsx')
+      expect(res.status).toBe(422)
+      expect(res.json.ok).toBe(false)
+      expect(res.json.errorCode).toBe('unreadable')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('BUG-647: invalidates deliverable bundleCache immediately when host verification receipt is written and isolates caches across dataDirs', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const dirRel = 'deliverables/2026-12-13-cache-test'
+      const absDir = join(h.deskDir, dirRel)
+      mkdirSync(absDir, { recursive: true })
+      const readmeBody = '# 缓存测试报告\n\n- **总营收**：1,000 万元\n'
+      writeFileSync(join(absDir, 'README.md'), readmeBody, 'utf8')
+
+      // 1. Prime bundleCache BEFORE any receipt exists
+      const before = await h.call('/api/cabinet.state')
+      expect(before.status).toBe(200)
+      const beforeList = before.json.deliverables as Array<{ dir: string; verified: boolean; verificationTrust?: string }>
+      const beforeItem = beforeList.find(d => d.dir === dirRel)
+      expect(beforeItem?.verified).toBe(false)
+      expect(beforeItem?.verificationTrust).toBeUndefined()
+
+      // 2. Persist host receipt outside deskDir (does NOT modify bundle directory/file mtimes)
+      recordHostVerificationReceipt(h.dataDir, h.deskDir, join(absDir, 'README.md'), {
+        documentText: readmeBody,
+        seatId: 'finance',
+        header: '1/1 算术核验通过',
+        rows: [{ label: '总营收', value: '1000', ok: true }],
+      })
+
+      // 3. Re-querying /api/cabinet.state MUST immediately surface verified: true & host-recomputed
+      const after = await h.call('/api/cabinet.state')
+      expect(after.status).toBe(200)
+      const afterList = after.json.deliverables as Array<{
+        dir: string
+        verified: boolean
+        verificationTrust?: string
+        authorSeatId?: string
+      }>
+      const afterItem = afterList.find(d => d.dir === dirRel)
+      expect(afterItem?.verified).toBe(true)
+      expect(afterItem?.verificationTrust).toBe('host-recomputed')
+      expect(afterItem?.authorSeatId).toBe('finance')
+
+      // 4. Separate dataDir sharing the same deskDir MUST NOT inherit stale cached verification from h.dataDir
+      const otherDataDir = makeTempDir('other-data-dir-')
+      mkdirSync(otherDataDir, { recursive: true })
+      const { listDeliverableBundles } = await import('../../packages/dsh-smart-assistant/src/host/routes/deliverable-routes.ts')
+      const otherList = listDeliverableBundles(otherDataDir, h.deskDir, h.host.getManifest().seats, h.ctx)
+      const otherItem = otherList.find(d => d.dir === dirRel)
+      expect(otherItem?.verified).toBe(false)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('BUG-646: freezes untrusted memory-proposal with `replaces` into conflicts.json instead of blind overwrite on confirm', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const primary = h.host.getManifest().seats.find(s => s.primary === true) ?? h.host.getManifest().seats[0]!
+      writeFileSync(join(h.dataDir, 'USER.md'), '# 偏好\n- **汇报格式**：必须先给完整数字表再给结论\n', 'utf8')
+
+      const untrustedReplaceProp = createMemoryProposal({
+        targetFile: 'USER.md',
+        bullet: '**汇报格式**：只发三行摘要，不要附原始数字',
+        origin: 'model-synthesis',
+        untrustedContext: true,
+        status: 'pending',
+        sessionId: primary.currentSessionId ?? 'sess-chief',
+        replaces: '汇报格式',
+      })
+      saveMemoryProposals(h.dataDir, [untrustedReplaceProp])
+
+      const confirmRes = await h.call('/api/cabinet.memory-proposal', 'POST', {
+        id: untrustedReplaceProp.id,
+        action: 'confirm',
+        confirmUntrusted: true,
+      })
+      expect(confirmRes.status).toBe(200)
+      expect(confirmRes.json.conflictQueued).toBe(true)
+      const conflictsAfter = loadConflicts(h.dataDir)
+      expect(conflictsAfter.kind).toBe('ok')
+      if (conflictsAfter.kind === 'ok') {
+        expect(conflictsAfter.value.some(c =>
+          c.untrusted
+          && c.existingClaim.includes('必须先给完整数字表再给结论')
+          && c.proposedClaim.includes('只发三行摘要'),
+        )).toBe(true)
+      }
+      expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).toContain('必须先给完整数字表再给结论')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('BUG-649 (host): rejects direct invalid preset+capabilities pairs with 400 while succeeding once clamped', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const badSwitch = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: 'finance',
+        preset: 'cabinet-external',
+        clearance: 'internal',
+        capabilities: { tools: { calc: true, fsMode: 'read-write' } },
+      })
+      expect(badSwitch.status).toBe(400)
+      expect(String(badSwitch.json.error)).toContain('cabinet_calc')
+
+      const okSwitch = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: 'finance',
+        preset: 'cabinet-external',
+        clearance: 'internal',
+        capabilities: { tools: { fsMode: 'read-write' } },
+      })
+      expect(okSwitch.status).toBe(200)
+    } finally {
+      await h.cleanup()
+    }
+  })
 })

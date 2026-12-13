@@ -223,4 +223,121 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     expect(revertedRule.ok).toBe(true)
     expect(readFileSync(sharedMem, 'utf8')).not.toContain('Q4 调整后毛利率口径统一为 28%')
   })
+
+  it('BUG-650: preserves custom skill frontmatter while updating seats/tiers/title, enforces rule memory 200-line cap, and reverts rules without clobbering concurrent edits', () => {
+    const root = makeTempDir('v6-b650-')
+
+    // 1. Seed a learned skill with custom frontmatter fields (`user-invocable`, `metadata.requires-tools`)
+    const skillDir = join(root, 'skills', 'audit-playbook')
+    mkdirSync(skillDir, { recursive: true })
+    const skillPath = join(skillDir, 'SKILL.md')
+    writeFileSync(skillPath, [
+      '---',
+      'name: audit-playbook',
+      'description: "Initial audit playbook."',
+      'user-invocable: false',
+      'metadata:',
+      '  title: "审计手册初版"',
+      '  requires-tools:',
+      '    - cabinet_calc',
+      '  seats:',
+      '    - finance',
+      '---',
+      '',
+      '# Initial body',
+      '',
+    ].join('\n'), 'utf8')
+
+    // Update seats/tiers/title via applySkillProposalOnDisk -> updates seats/tiers/title AND keeps custom fields
+    const updated = applySkillProposalOnDisk(root, {
+      id: 'gp-skill-upd',
+      kind: 'skill',
+      origin: 'user-explicit',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      targetScope: 'shared',
+      title: '审计手册新版',
+      summary: 'Updated',
+      untrustedContext: false,
+      skillSlug: 'audit-playbook',
+      skillDescription: 'Updated audit playbook trigger.',
+      skillBody: '# Updated body\n\n1. Check margin.',
+      targetSeats: ['finance', 'chief'],
+      targetTiers: ['cabinet-sealed', 'cabinet-general'],
+    })
+    expect(updated.ok).toBe(true)
+    const meta1 = parseSkillFrontmatterMeta(readFileSync(skillPath, 'utf8'))
+    expect(meta1?.title).toBe('审计手册新版')
+    expect(meta1?.seats).toEqual(['finance', 'chief'])
+    expect(meta1?.tiers).toEqual(['cabinet-sealed', 'cabinet-general'])
+    expect(meta1?.userInvocable).toBe(false)
+    expect(meta1?.requiresTools).toEqual(['cabinet_calc'])
+
+    // Clearing seats (`[]`) removes `metadata.seats` cleanly
+    const cleared = applySkillProposalOnDisk(root, {
+      id: 'gp-skill-clr',
+      kind: 'skill',
+      origin: 'user-explicit',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      targetScope: 'shared',
+      title: '审计手册新版',
+      summary: 'Clear seats',
+      untrustedContext: false,
+      skillSlug: 'audit-playbook',
+      skillDescription: 'Updated audit playbook trigger.',
+      skillBody: '# Updated body\n\n1. Check margin.',
+      targetSeats: [],
+    })
+    expect(cleared.ok).toBe(true)
+    const meta2 = parseSkillFrontmatterMeta(readFileSync(skillPath, 'utf8'))
+    expect(meta2?.seats).toBeUndefined()
+    expect(meta2?.tiers).toEqual(['cabinet-sealed', 'cabinet-general'])
+
+    // 2. Rule proposal enforces 200-line MEMORY.md cap
+    const sharedDir = join(root, 'shared')
+    mkdirSync(sharedDir, { recursive: true })
+    const memPath = join(sharedDir, 'MEMORY.md')
+    const full200 = Array.from({ length: 200 }, (_, i) => `- existing-line-${String(i + 1)}`).join('\n') + '\n'
+    writeFileSync(memPath, full200, 'utf8')
+    const capBlocked = applyRuleProposalOnDisk(root, {
+      id: 'gp-rule-cap',
+      kind: 'rule',
+      origin: 'sleep-align',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      targetScope: 'shared',
+      title: '超限规则',
+      summary: 'Should fail cap',
+      untrustedContext: false,
+      targetFile: 'shared/MEMORY.md',
+      lineText: '第 201 行不得写入',
+    })
+    expect(capBlocked.ok).toBe(false)
+    expect(readFileSync(memPath, 'utf8').trimEnd().split('\n')).toHaveLength(200)
+
+    // 3. Rule revert deletes only its bullet and preserves subsequent principal edits
+    writeFileSync(memPath, '# Shared Memory\n- existing baseline\n', 'utf8')
+    const ruleOk = applyRuleProposalOnDisk(root, {
+      id: 'gp-rule-undo',
+      kind: 'rule',
+      origin: 'sleep-align',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      targetScope: 'shared',
+      title: '可撤回口径',
+      summary: 'Rule summary',
+      untrustedContext: false,
+      targetFile: 'shared/MEMORY.md',
+      lineText: 'RULE_ALIGN_BULLET_2026',
+    })
+    expect(ruleOk.ok).toBe(true)
+    if (!ruleOk.ok) return
+    writeFileSync(memPath, `${readFileSync(memPath, 'utf8')}- PRINCIPAL_LATER_EDIT: preserve me\n`, 'utf8')
+    const undone = revertRuleProposalOnDisk(root, ruleOk.record)
+    expect(undone.ok).toBe(true)
+    const afterUndo = readFileSync(memPath, 'utf8')
+    expect(afterUndo).not.toContain('RULE_ALIGN_BULLET_2026')
+    expect(afterUndo).toContain('PRINCIPAL_LATER_EDIT: preserve me')
+  })
 })

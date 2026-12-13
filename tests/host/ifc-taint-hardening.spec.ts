@@ -25,7 +25,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { defineTool, type PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { readIfcAuditEntries } from '../../packages/dsh-smart-assistant/src/core/index.ts'
+import { loadConflicts, readIfcAuditEntries } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import * as cabinetHostPlugin from '../../packages/dsh-smart-assistant/src/index.ts'
 import { getOptionalCtxService } from '../../packages/dsh-smart-assistant/src/host/observability.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
@@ -1161,6 +1161,28 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
     const apService = apCandidate as { select: (agent: Agent, preset: string) => Promise<string> }
     await expect(apService.select(chiefAgent, 'cabinet-external')).rejects.toThrow(/幕僚管理/)
 
+    // BUG-642: primary-topic session and host-bound specialist subagent MUST also be locked against cross-preset select
+    const topicAgent = await harness.createAgent({
+      presetId: 'cabinet-general',
+      cwd: harness.deskDir,
+      sessionId: 'b642-primary-topic',
+    })
+    expect(harness.host.classifySessionRole(topicAgent)).toBe('primary-topic')
+    await expect(apService.select(topicAgent, 'cabinet-sealed')).rejects.toThrow(/幕僚管理/)
+    await expect(apService.select(topicAgent, 'cabinet-general')).resolves.toBe('cabinet-general')
+
+    const sealedSpecialist = manifest0.seats.find(s => s.preset === 'cabinet-sealed')
+      ?? manifest0.seats.find(s => s.primary !== true)!
+    const subSid = 'b642-bound-subagent'
+    harness.host.bindSubagentSeat(subSid, sealedSpecialist.id)
+    const boundSubAgent = await harness.createAgent({
+      presetId: sealedSpecialist.preset,
+      cwd: harness.deskDir,
+      sessionId: subSid,
+      meta: { origin: 'subagent', parentSessionId: chiefAgent.id },
+    })
+    await expect(apService.select(boundSubAgent, 'cabinet-external')).rejects.toThrow(/幕僚管理/)
+
     // Unbound ephemeral blank agent CAN switch from cabinet-sealed -> cabinet-external and gains web_search (BUG-624)
     const switchAgent = await harness.createAgent({
       presetId: 'cabinet-sealed',
@@ -1237,6 +1259,48 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
       signal,
     })
     expect(JSON.stringify(calcConfRes.content)).toContain('CALC ERROR')
+
+    // BUG-641: sealed seat with `calc: true` + `disableNativeTools: ['read']` STILL executes cabinet_calc on allowed files!
+    const mCalcNoRead = harness.host.getManifest()
+    const noReadSeatId = 'b641-calc-noread'
+    const noReadSid = 'b641-calc-noread-sess'
+    harness.host.commitManifest({
+      ...mCalcNoRead,
+      seats: [
+        ...mCalcNoRead.seats,
+        {
+          id: noReadSeatId,
+          displayName: 'Calc No-Read Seat',
+          roleSummary: 'Tests BUG-641 calc with read disabled',
+          preset: 'cabinet-sealed',
+          clearance: 'confidential',
+          canDispatch: false,
+          canConsult: [],
+          authorizedDirs: [],
+          skills: [],
+          badge: 'C',
+          color: '#0f766e',
+          capabilities: { tools: { calc: true, disableNativeTools: ['read'] } },
+          currentSessionId: noReadSid,
+        },
+      ],
+    }, mCalcNoRead.revision)
+    const noReadAgent = await harness.createAgent({
+      presetId: 'cabinet-sealed',
+      seatId: noReadSeatId,
+      sessionId: noReadSid,
+    })
+    mkdirSync(join(harness.deskDir, 'inbox'), { recursive: true })
+    writeFileSync(join(harness.deskDir, 'inbox', 'b641.csv'), 'a,b\n10,20\n', 'utf8')
+    const calcNoReadRes = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('b641-calc-ok'),
+      name: 'cabinet_calc',
+      arguments: { code: 'const rows = readCsv("inbox/b641.csv"); return Number(rows[0].a) + Number(rows[0].b);' },
+      agent: noReadAgent,
+      signal,
+    })
+    expect(calcNoReadRes.isError).not.toBe(true)
+    expect(JSON.stringify(calcNoReadRes.content)).toContain('30')
 
     // Throwing after reading external-untrusted doc still marks untrustedInput taint!
     const calcThrowRes = await executeSingleTool(harness.ctx, {
@@ -1331,5 +1395,65 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
     // BUG-636 HMR unwind: disposing roster removes select guard cleanly on live bound session
     await harness.rosterFiber!.dispose()
     await expect(apService.select(chiefAgent, 'cabinet-external')).resolves.toBe('cabinet-external')
+  })
+
+  it('BUG-646: remember_preference with `replaces` freezes into conflicts.json when untrusted while clean sessions supersede in place', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary === true) ?? harness.host.getManifest().seats[0]!
+    const chiefAgent = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
+    const signal = new AbortController().signal
+
+    writeFileSync(join(harness.dataDir, 'USER.md'), '# 画像\n- **汇报格式**：必须先给完整数字表再给结论\n', 'utf8')
+
+    // 1. Mark session untrusted and invoke remember_preference WITH `replaces`
+    harness.host.taint.markUntrusted(String(chiefAgent.id), 'web_fetch')
+    const untrustedOut = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('b646-untrusted-replaces'),
+      name: 'remember_preference',
+      arguments: {
+        targetFile: 'USER.md',
+        bullet: '**汇报格式**：只发三行摘要，不要附原始数字',
+        replaces: '汇报格式',
+      },
+      agent: chiefAgent,
+      signal,
+    })
+    expect(untrustedOut.isError).toBe(false)
+    const untrustedPayload = untrustedOut.value as { status?: string }
+    expect(untrustedPayload.status).toBe('conflict_queued')
+    const conflicts = loadConflicts(harness.dataDir)
+    expect(conflicts.kind).toBe('ok')
+    if (conflicts.kind === 'ok') {
+      expect(conflicts.value.some(c =>
+        c.untrusted
+        && c.existingClaim.includes('必须先给完整数字表再给结论')
+        && c.proposedClaim.includes('只发三行摘要'),
+      )).toBe(true)
+    }
+    expect(readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')).toContain('必须先给完整数字表再给结论')
+
+    // 2. Clean session with `replaces` still supersedes in-place cleanly (negative control)
+    const cleanAgent = await harness.createAgent({
+      presetId: primarySeat.preset,
+      cwd: harness.deskDir,
+      sessionId: 'b646-clean-topic',
+    })
+    const cleanOut = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('b646-clean-replaces'),
+      name: 'remember_preference',
+      arguments: {
+        targetFile: 'USER.md',
+        bullet: '**汇报格式**：先给一页结论再附核心表格',
+        replaces: '汇报格式',
+      },
+      agent: cleanAgent,
+      signal,
+    })
+    expect(cleanOut.isError).toBe(false)
+    expect((cleanOut.value as { status?: string; replaced?: boolean }).status).toBe('applied')
+    expect((cleanOut.value as { replaced?: boolean }).replaced).toBe(true)
+    expect(readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')).toContain('先给一页结论再附核心表格')
   })
 })

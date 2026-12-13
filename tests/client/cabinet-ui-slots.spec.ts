@@ -16,7 +16,7 @@ import { clipText, registerAmbientDock } from '../../packages/dsh-smart-assistan
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import { registerAssistantActions } from '../../packages/dsh-smart-assistant/src/client/conversation/assistant-actions'
 import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
-import { CABINET_PANEL_ID, createCabinetPanel, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
+import { CABINET_PANEL_ID, createCabinetPanel, maybeFocusPrimaryOnDay0, registerCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
 import { registerCabinetCommands, registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/conversation/composer-controls'
 import { registerMatterCards } from '../../packages/dsh-smart-assistant/src/client/conversation/matter-cards'
 import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
@@ -3750,5 +3750,135 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(mSpecDefault.el.querySelector('[data-testid="dsha-specialist-starter-0"]')?.textContent).toContain('公开调研')
     expect(mSpecDefault.el.querySelector('[data-testid="dsha-specialist-starter-2"]')?.textContent).toContain('事实核对')
     mSpecDefault.unmount()
+  })
+
+  it('BUG-649: Seat Editor clamps incompatible tier capabilities (`calc`, `sessionRecall`, tier-specific `disableNativeTools`) on preset switch', async () => {
+    resetCabinetPanelDrafts()
+    const calls: Array<{ url: string; method: string; body?: Record<string, unknown> | undefined }> = []
+    const fetchFn: FetchLike = async (input, init) => {
+      const method = init?.method ?? 'GET'
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined
+      calls.push({ url: input, method, body })
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true,
+          dataDir: '/tmp/cab',
+          deskDir: '/tmp/cab/desk',
+          manifest: {
+            schemaVersion: 1,
+            revision: 1,
+            seats: [
+              {
+                id: 'chief',
+                primary: true,
+                displayName: 'Chief',
+                roleSummary: 'Primary',
+                preset: 'cabinet-general',
+                clearance: 'confidential',
+                canDispatch: true,
+                canConsult: [],
+                authorizedDirs: [],
+                skills: [],
+                badge: 'C',
+                color: '#0f766e',
+              },
+              {
+                id: 'finance',
+                displayName: 'Finance',
+                roleSummary: 'Offline calc',
+                preset: 'cabinet-sealed',
+                clearance: 'confidential',
+                canDispatch: false,
+                canConsult: [],
+                authorizedDirs: [],
+                skills: [],
+                badge: 'F',
+                color: '#d97706',
+                capabilities: { tools: { calc: true, fsMode: 'read-write', disableNativeTools: ['read'] } },
+              },
+              {
+                id: 'secretary',
+                displayName: 'Secretary',
+                roleSummary: 'Follow-ups',
+                preset: 'cabinet-general',
+                clearance: 'internal',
+                canDispatch: false,
+                canConsult: [],
+                authorizedDirs: [],
+                skills: [],
+                badge: 'S',
+                color: '#2563eb',
+                capabilities: { tools: { sessionRecall: true, fsMode: 'read-write', disableNativeTools: ['ask_user_question', 'read'] } },
+              },
+            ],
+          },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+        })
+      }
+      if (input.startsWith('api/cabinet.seat')) return Response.json({ ok: true, rotated: true })
+      return Response.json({ ok: true })
+    }
+
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    const reg = new Map<string, () => React.ReactElement>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: install => install(),
+      slots: {
+        inject: (_name, contribute) => contribute(),
+        register: (decl, comp) => {
+          reg.set(slotKey(decl), comp as () => React.ReactElement)
+          return () => {}
+        },
+      },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} },
+        selectPanel: () => {},
+      },
+    }
+    registerCabinetPanel(ctx, store)
+    const Panel = reg.get(`main:${CABINET_PANEL_ID}`)!
+    const m = mount(React.createElement(Panel))
+
+    // 1. finance (cabinet-sealed with calc: true) switched to cabinet-external drops `calc` while keeping `read` in disableNativeTools
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-more-finance"] button') as HTMLButtonElement).click(); await Promise.resolve() })
+    const editFin = [...m.el.querySelectorAll('[data-testid="dsha-seat-card-finance"] [role="menuitem"]')].find(b => b.textContent?.includes('编辑')) as HTMLButtonElement
+    await act(async () => { editFin.click(); await Promise.resolve() })
+    const presetFin = m.el.querySelector('[data-testid="dsha-seat-preset"]') as HTMLSelectElement
+    await act(async () => {
+      setNativeControlValue(presetFin, 'cabinet-external')
+      presetFin.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    const finSave = calls.filter(c => c.url.startsWith('api/cabinet.seat')).at(-1)?.body as {
+      preset?: string
+      capabilities?: { tools?: { calc?: boolean; disableNativeTools?: string[] } }
+    }
+    expect(finSave.preset).toBe('cabinet-external')
+    expect(finSave.capabilities?.tools?.calc).toBeUndefined()
+    expect(finSave.capabilities?.tools?.disableNativeTools).toEqual(['read'])
+
+    // 2. secretary (cabinet-general with sessionRecall: true & ask_user_question disabled) switched to cabinet-sealed drops both
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-more-secretary"] button') as HTMLButtonElement).click(); await Promise.resolve() })
+    const editSec = [...m.el.querySelectorAll('[data-testid="dsha-seat-card-secretary"] [role="menuitem"]')].find(b => b.textContent?.includes('编辑')) as HTMLButtonElement
+    await act(async () => { editSec.click(); await Promise.resolve() })
+    const presetSec = m.el.querySelector('[data-testid="dsha-seat-preset"]') as HTMLSelectElement
+    await act(async () => {
+      setNativeControlValue(presetSec, 'cabinet-sealed')
+      presetSec.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    const secSave = calls.filter(c => c.url.startsWith('api/cabinet.seat')).at(-1)?.body as {
+      preset?: string
+      capabilities?: { tools?: { sessionRecall?: boolean; disableNativeTools?: string[] } }
+    }
+    expect(secSave.preset).toBe('cabinet-sealed')
+    expect(secSave.capabilities?.tools?.sessionRecall).toBeUndefined()
+    expect(secSave.capabilities?.tools?.disableNativeTools).toEqual(['read'])
+    m.unmount()
   })
 })

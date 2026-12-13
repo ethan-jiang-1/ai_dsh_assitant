@@ -170,6 +170,33 @@ const clampDirsForPreset = (dirs: readonly AuthorizedDir[], preset: CabinetPrese
     ? dirs.map(d => (d.classification == null || d.classification === 'confidential' ? { ...d, classification: 'internal' as const } : d))
     : [...dirs]
 
+const GENERAL_ONLY_NATIVE_TOOLS = new Set(['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit', 'ask_user_question'])
+const EXTERNAL_ONLY_NATIVE_TOOLS = new Set(['web_search', 'web_fetch'])
+
+function buildSeatToolsCapabilities(
+  existingTools: NonNullable<SeatSpec['capabilities']>['tools'] | undefined,
+  existingPreset: CabinetPresetId | undefined,
+  nextPreset: CabinetPresetId,
+  fsMode: 'read-only' | 'read-write',
+): Record<string, unknown> {
+  const tools: Record<string, unknown> = { ...(existingTools ?? {}) }
+  if (existingPreset !== undefined && nextPreset !== existingPreset) {
+    if (nextPreset === 'cabinet-external') delete tools.calc
+    if (nextPreset !== 'cabinet-general') delete tools.sessionRecall
+    if (Array.isArray(tools.disableNativeTools)) {
+      const filtered = tools.disableNativeTools.filter((name): name is string =>
+        typeof name === 'string'
+        && (nextPreset === 'cabinet-general' || !GENERAL_ONLY_NATIVE_TOOLS.has(name))
+        && (nextPreset === 'cabinet-external' || !EXTERNAL_ONLY_NATIVE_TOOLS.has(name)),
+      )
+      if (filtered.length > 0) tools.disableNativeTools = filtered
+      else delete tools.disableNativeTools
+    }
+  }
+  tools.fsMode = fsMode
+  return tools
+}
+
 const inp = (
   value: string,
   onChange: (v: string) => void,
@@ -453,11 +480,10 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       const existingSeat = draft.mode === 'edit' ? state.manifest.seats.find(s => s.id === draft.id) : undefined
       const existingCaps = existingSeat?.capabilities
       // The edit form only renders fsMode, skills and reasoningEffort. Preserve every other
-      // declarative capability (calc, sessionRecall, disableNativeTools, modelHint, maxTokens);
-      // the host replaces the capabilities object wholesale, so dropping a key silently
-      // re-enables the tier default.
+      // declarative capability (calc, sessionRecall, disableNativeTools, modelHint, maxTokens) that
+      // remains valid on `draft.preset`, while clamping tier-incompatible fields on preset switch (BUG-649).
       const capabilities = {
-        tools: { ...(existingCaps?.tools ?? {}), fsMode: draft.fsMode },
+        tools: buildSeatToolsCapabilities(existingCaps?.tools, existingSeat?.preset, draft.preset, draft.fsMode),
         ...(existingCaps?.skills != null ? { skills: existingCaps.skills } : {}),
         ...(draft.reasoningEffort !== 'inherit'
           ? { modelProfile: { ...(existingCaps?.modelProfile ?? {}), reasoningEffort: draft.reasoningEffort } }

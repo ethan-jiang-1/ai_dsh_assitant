@@ -20,6 +20,8 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { extname, join, basename, resolve, sep } from 'node:path'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { applyMemoryBullet, revertMemoryBullet } from '../brain/proposals.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
 import type { CabinetPresetId } from '../roster/types.ts'
@@ -298,20 +300,56 @@ export function resolveSkillProposalRelPath(targetScope: string, skillSlug: stri
     : `advisors/${targetScope}/skills/${skillSlug}/SKILL.md`
 }
 
-/** Apply an approved `skill` proposal atomically inside `<dataDir>` and return updated record. */
-function mergeSkillFrontmatter(oldRaw: string, newRaw: string, meta: { slug: string; title: string; description: string }): string {
+/** Merge updated skill metadata into existing YAML frontmatter without losing custom extension keys (`BUG-650`). */
+function mergeSkillFrontmatter(
+  oldRaw: string,
+  newRaw: string,
+  meta: {
+    readonly slug: string
+    readonly title: string
+    readonly description: string
+    readonly tiers?: readonly CabinetPresetId[]
+    readonly seats?: readonly string[]
+    readonly hasTiers: boolean
+    readonly hasSeats: boolean
+  },
+): string {
   const block = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/u
   const oldMatch = block.exec(oldRaw)
   const newMatch = block.exec(newRaw)
   if (oldMatch?.[1] === undefined || newMatch?.[1] === undefined) return newRaw
-  const oldLines = oldMatch[1].split(/\r?\n/u)
-  const merged = oldLines.map((line) => {
-    if (/^name:/u.test(line)) return `name: ${meta.slug}`
-    if (/^description:/u.test(line)) return `description: ${yamlQuote(meta.description)}`
-    if (/^  title:/u.test(line) && meta.title !== '') return `  title: ${yamlQuote(meta.title)}`
-    return line
-  })
-  return `---\n${merged.join('\n')}\n---\n\n${newRaw.slice(newMatch[0].length).trim()}\n`
+  let parsed: unknown
+  try {
+    parsed = parseYaml(oldMatch[1])
+  } catch {
+    return newRaw
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return newRaw
+  const doc = { ...(parsed as Record<string, unknown>) }
+  doc.name = meta.slug
+  doc.description = meta.description.replace(/[\r\n]+/gu, ' ').trim()
+  const prevMeta = doc.metadata
+  const metaObj: Record<string, unknown> = prevMeta !== null && typeof prevMeta === 'object' && !Array.isArray(prevMeta)
+    ? { ...(prevMeta as Record<string, unknown>) }
+    : {}
+  if (meta.title !== '') {
+    metaObj.title = meta.title.replace(/[\r\n]+/gu, ' ').trim()
+  }
+  if (meta.hasTiers) {
+    if (meta.tiers !== undefined && meta.tiers.length > 0) metaObj.tiers = [...meta.tiers]
+    else delete metaObj.tiers
+    delete doc.tiers
+  }
+  if (meta.hasSeats) {
+    if (meta.seats !== undefined && meta.seats.length > 0) metaObj.seats = [...meta.seats]
+    else delete metaObj.seats
+    delete doc.seats
+  }
+  if (Object.keys(metaObj).length > 0) doc.metadata = metaObj
+  else delete doc.metadata
+
+  const yamlText = stringifyYaml(doc, { lineWidth: 0 }).trimEnd()
+  return `---\n${yamlText}\n---\n\n${newRaw.slice(newMatch[0].length).trim()}\n`
 }
 
 export function applySkillProposalOnDisk(
@@ -357,9 +395,18 @@ export function applySkillProposalOnDisk(
       ...(proposal.targetTiers !== undefined ? { tiers: proposal.targetTiers } : {}),
       ...(proposal.targetSeats !== undefined ? { seats: proposal.targetSeats } : {}),
     })
+    if (prevContent !== undefined) {
+      finalMarkdown = mergeSkillFrontmatter(prevContent, finalMarkdown, {
+        slug,
+        title,
+        description,
+        ...(proposal.targetTiers !== undefined ? { tiers: proposal.targetTiers } : {}),
+        ...(proposal.targetSeats !== undefined ? { seats: proposal.targetSeats } : {}),
+        hasTiers: proposal.targetTiers !== undefined,
+        hasSeats: proposal.targetSeats !== undefined,
+      })
+    }
   }
-
-  if (prevContent !== undefined) finalMarkdown = mergeSkillFrontmatter(prevContent, finalMarkdown, { slug, title, description })
   mkdirSync(resolve(absPath, '..'), { recursive: true })
   atomicWriteFileSync(absPath, finalMarkdown)
 
@@ -448,7 +495,7 @@ export function pruneLearnedSkillOnDisk(
   }
 }
 
-/** Persist an approved `rule` (`sleep-align`) proposal into `shared/MEMORY.md` with undo snapshot. */
+/** Persist an approved `rule` (`sleep-align`) proposal into `shared/MEMORY.md` with 200-line cap & line-level undo (`BUG-650`). */
 export function applyRuleProposalOnDisk(
   dataDir: string,
   proposal: GrowthProposalRecord,
@@ -459,17 +506,19 @@ export function applyRuleProposalOnDisk(
   }
   const absPath = resolveContainedPath(dataDir, relPath, ['shared/', 'USER.md'])
   if (absPath === undefined) return { ok: false, reason: `Rule target path escapes cabinet home: "${relPath}".` }
-  const line = stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s*/u, '').trim()
-  if (line === '') return { ok: false, reason: 'Rule proposal lineText is empty.' }
-  if (INJECTION_RE.test(line)) return { ok: false, reason: 'Rule proposal rejected by static anti-injection guard.' }
+  const rawLine = stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s*/u, '').trim()
+  if (rawLine === '') return { ok: false, reason: 'Rule proposal lineText is empty.' }
+  if (INJECTION_RE.test(rawLine)) return { ok: false, reason: 'Rule proposal rejected by static anti-injection guard.' }
 
   const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : ''
-  const bullet = `- ${line}`
-  const nextContent = prevContent.includes(line)
-    ? prevContent
-    : `${prevContent.trimEnd()}${prevContent.trimEnd() === '' ? '' : '\n'}${bullet}\n`
-  mkdirSync(resolve(absPath, '..'), { recursive: true })
-  atomicWriteFileSync(absPath, nextContent)
+  const applied = applyMemoryBullet(prevContent, rawLine, relPath, {
+    untrustedContext: proposal.untrustedContext,
+  })
+  if (!applied.ok) return { ok: false, reason: applied.error }
+  if (!applied.alreadyPresent) {
+    mkdirSync(resolve(absPath, '..'), { recursive: true })
+    atomicWriteFileSync(absPath, applied.nextText)
+  }
   return {
     ok: true,
     record: {
@@ -477,12 +526,14 @@ export function applyRuleProposalOnDisk(
       status: 'applied',
       resolvedAt: new Date().toISOString(),
       writtenRelPath: relPath,
+      appliedBullet: applied.normalizedBullet,
+      ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
       previousContent: prevContent,
     },
   }
 }
 
-/** Losslessly revert an applied `rule` proposal on disk. */
+/** Losslessly revert an applied `rule` proposal line-by-line without overwriting concurrent edits (`BUG-650`). */
 export function revertRuleProposalOnDisk(
   dataDir: string,
   proposal: GrowthProposalRecord,
@@ -493,11 +544,17 @@ export function revertRuleProposalOnDisk(
   }
   const absPath = resolveContainedPath(dataDir, relPath, ['shared/', 'USER.md'])
   if (absPath === undefined) return { ok: false, reason: `Rule revert path escapes cabinet home: "${relPath}".` }
-  if (proposal.previousContent === undefined) {
-    return { ok: false, reason: 'Rule proposal lacks previousContent snapshot for revert.' }
+  const bullet = proposal.appliedBullet ?? stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s*/u, '').trim()
+  if (bullet === '') {
+    return { ok: false, reason: 'Rule proposal lacks appliedBullet text for revert.' }
+  }
+  const currentContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : ''
+  const reverted = revertMemoryBullet(currentContent, bullet, proposal.previousLine)
+  if (!reverted.removed) {
+    return { ok: false, reason: `Rule bullet is no longer present in ${relPath}; nothing to revert.` }
   }
   mkdirSync(resolve(absPath, '..'), { recursive: true })
-  atomicWriteFileSync(absPath, proposal.previousContent)
+  atomicWriteFileSync(absPath, reverted.nextText)
   return {
     ok: true,
     record: {

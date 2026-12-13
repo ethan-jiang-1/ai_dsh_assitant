@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
-import { checkCitations, extractDocumentText, readCitedSource } from 'cabinet-core'
+import { checkCitations, extractDocumentLines, extractDocumentText, readCitedSource } from 'cabinet-core'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -418,5 +418,52 @@ describe('document reader XML entity decoding (BUG-150)', () => {
       expect(citedP1.truncated).toBe(true)
       expect(citedP1.highlightLines).toEqual([1, 1])
     }
+  })
+
+  it('BUG-643: rejects out-of-bounds XLSX column refs (ZZZZZZ1) without RangeError and bounds sparse wide rows (A1..XFD1)', () => {
+    const dir = tempDir()
+    const oomPath = join(dir, 'oom.xlsx')
+    writeFileSync(oomPath, buildZip([{
+      name: 'xl/worksheets/sheet1.xml',
+      bytes: Buffer.from('<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="ZZZZZZ1"><v>1</v></c></row></sheetData></worksheet>', 'utf8'),
+    }]))
+
+    const linesRes = extractDocumentLines(oomPath)
+    expect(linesRes.ok).toBe(false)
+    expect(linesRes.format).toBe('xlsx')
+    const textRes = extractDocumentText(oomPath)
+    expect(textRes.ok).toBe(false)
+    expect(textRes.format).toBe('xlsx')
+
+    // Sparse wide valid OOXML row A1 + XFD1 stays bounded while preserving both values
+    const widePath = join(dir, 'wide-xfd.xlsx')
+    writeFileSync(widePath, buildZip([{
+      name: 'xl/worksheets/sheet1.xml',
+      bytes: Buffer.from(
+        '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>alpha</t></is></c><c r="XFD1" t="inlineStr"><is><t>omega</t></is></c></row></sheetData></worksheet>',
+        'utf8',
+      ),
+    }]))
+    const wideRes = extractDocumentLines(widePath)
+    expect(wideRes.ok).toBe(true)
+    if (wideRes.ok) {
+      const row = wideRes.lines[1] ?? ''
+      expect(row).toContain('alpha')
+      expect(row).toContain('omega')
+      expect(row.length).toBeLessThan(200)
+    }
+
+    // Normal gap A1, empty B1, C1 still preserves `\t\t`
+    const normalGapPath = join(dir, 'normal-gap.xlsx')
+    writeFileSync(normalGapPath, buildZip([{
+      name: 'xl/worksheets/sheet1.xml',
+      bytes: Buffer.from(
+        '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"/><c r="C1"><v>3</v></c></row></sheetData></worksheet>',
+        'utf8',
+      ),
+    }]))
+    const normalRes = extractDocumentLines(normalGapPath)
+    expect(normalRes.ok).toBe(true)
+    if (normalRes.ok) expect(normalRes.lines[1]).toBe('1\t\t3')
   })
 })

@@ -7,13 +7,13 @@
  *   SHA-256 mismatch (never leaves a stale green tick);
  * - Symlinked `verification.json` or symlinked deliverable paths are deterministically refused.
  */
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts'
-import { isSafeRegularFileInDir } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
+import { ingestFileIntoKnowledgeDir, isSafeRegularFileInDir } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
@@ -95,5 +95,73 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     const res3 = await getDeliverable(new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(relDir)}`))
     const body3 = await res3.json() as { verification?: { trust?: string } }
     expect(body3.verification).toBeUndefined()
+  })
+
+  it('BUG-645: ratchets BOTH classification and trust monotonically on existing single & multi-collection index.yaml without downgrading', async () => {
+    const h = await createRealCabinetHarness()
+    harnesses.push(h)
+
+    const srcUntrusted = join(h.tempRoot, 'untrusted.md')
+    const srcCurated = join(h.tempRoot, 'curated.md')
+    writeFileSync(srcUntrusted, '# Untrusted note\n', 'utf8')
+    writeFileSync(srcCurated, '# Curated note\n', 'utf8')
+
+    // 1. Single-collection index.yaml: (internal, curated) -> (confidential, external-untrusted), never downgraded afterward
+    const singleDir = join(h.tempRoot, 'kb-single')
+    mkdirSync(singleDir, { recursive: true })
+    writeFileSync(join(singleDir, 'index.yaml'), [
+      'id: handbook',
+      'title: Handbook',
+      'description: Notes',
+      'classification: internal',
+      'trust: curated',
+      '',
+    ].join('\n'), 'utf8')
+    ingestFileIntoKnowledgeDir({
+      sourceCanonicalPath: srcUntrusted,
+      targetDir: singleDir,
+      fileName: 'untrusted.md',
+      indexMeta: { id: 'handbook', title: 'Handbook', description: 'Notes', classification: 'confidential', trust: 'external-untrusted' },
+    })
+    const singleAfterUp = readFileSync(join(singleDir, 'index.yaml'), 'utf8')
+    expect(singleAfterUp).toContain('classification: confidential')
+    expect(singleAfterUp).toContain('trust: external-untrusted')
+
+    ingestFileIntoKnowledgeDir({
+      sourceCanonicalPath: srcCurated,
+      targetDir: singleDir,
+      fileName: 'curated.md',
+      indexMeta: { id: 'handbook', title: 'Handbook', description: 'Notes', classification: 'public', trust: 'curated' },
+    })
+    const singleAfterDownAttempt = readFileSync(join(singleDir, 'index.yaml'), 'utf8')
+    expect(singleAfterDownAttempt).toContain('classification: confidential')
+    expect(singleAfterDownAttempt).toContain('trust: external-untrusted')
+
+    // 2. Multi-collection index.yaml: ratchets entries mounted at path `.` while leaving sibling subdirs untouched
+    const multiDir = join(h.tempRoot, 'kb-multi')
+    mkdirSync(multiDir, { recursive: true })
+    writeFileSync(join(multiDir, 'index.yaml'), [
+      'collections:',
+      '  - id: root-col',
+      '    title: Root',
+      '    path: .',
+      '    classification: internal',
+      '    trust: curated',
+      '  - id: sub-col',
+      '    title: Sub',
+      '    path: sub',
+      '    classification: public',
+      '    trust: curated',
+      '',
+    ].join('\n'), 'utf8')
+    ingestFileIntoKnowledgeDir({
+      sourceCanonicalPath: srcUntrusted,
+      targetDir: multiDir,
+      fileName: 'untrusted.md',
+      indexMeta: { id: 'root-col', title: 'Root', description: 'Root', classification: 'internal', trust: 'external-untrusted' },
+    })
+    const multiAfter = readFileSync(join(multiDir, 'index.yaml'), 'utf8')
+    expect(multiAfter).toMatch(/id: root-col[\s\S]*?trust: external-untrusted/)
+    expect(multiAfter).toMatch(/id: sub-col[\s\S]*?trust: curated/)
   })
 })

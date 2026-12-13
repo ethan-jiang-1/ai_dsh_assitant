@@ -14,6 +14,7 @@ import {
   checkMemoryCap,
   enqueueConflict,
   findConflictingLine,
+  findReplacementTargetLine,
   loadConflicts,
   loadMemoryProposals,
   normalizeMemoryBullet,
@@ -206,31 +207,31 @@ export async function handleMemoryProposal(host: CabinetHostService, request: Re
       const targetDoc = openEditableBrainTarget(host, canonicalKey)
       if (!targetDoc.ok) return targetDoc.response
       const { boundary, currentText: current } = targetDoc
-      // BUG-421: confirming an untrusted/pinned proposal must still stop at same-heading conflicts
-      // inside the write lock instead of silently overwriting a standing rule without Diff + risk ack.
-      if (target.replaces === undefined) {
-        const conflicting = findConflictingLine(current, target.bullet)
-        if (conflicting !== undefined) {
-          const loadedConflicts = loadConflicts(host.dataDir)
-          const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
-          const queued = enqueueConflict(conflictList, {
-            targetFile: canonicalKey,
-            existingClaim: conflicting,
-            proposedClaim: target.bullet,
-            sourceSessionId: target.sessionId,
-            untrusted: target.untrustedContext,
-          })
-          saveConflicts(host.dataDir, queued)
-          updated = { ...target, status: 'dismissed' }
-          saveMemoryProposals(host.dataDir, loaded.value.map((p, i) => (i === idx ? updated : p)))
-          return jsonRes({
-            ok: true,
-            conflictQueued: true,
-            proposal: updated,
-            conflict: queued[queued.length - 1],
-            memoryProposals: selectActiveMemoryProposals(host.dataDir),
-          })
-        }
+      // BUG-421 / BUG-646: confirming an untrusted/pinned proposal must still stop at existing conflicts
+      // (including explicit `replaces` targets) inside the write lock instead of silently overwriting.
+      const conflicting = target.replaces === undefined
+        ? findConflictingLine(current, target.bullet)
+        : (target.untrustedContext ? findReplacementTargetLine(current, target.bullet, target.replaces) : undefined)
+      if (conflicting !== undefined) {
+        const loadedConflicts = loadConflicts(host.dataDir)
+        const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+        const queued = enqueueConflict(conflictList, {
+          targetFile: canonicalKey,
+          existingClaim: conflicting,
+          proposedClaim: target.bullet,
+          sourceSessionId: target.sessionId,
+          untrusted: target.untrustedContext,
+        })
+        saveConflicts(host.dataDir, queued)
+        updated = { ...target, status: 'dismissed' }
+        saveMemoryProposals(host.dataDir, loaded.value.map((p, i) => (i === idx ? updated : p)))
+        return jsonRes({
+          ok: true,
+          conflictQueued: true,
+          proposal: updated,
+          conflict: queued[queued.length - 1],
+          memoryProposals: selectActiveMemoryProposals(host.dataDir),
+        })
       }
       const applied = applyMemoryBullet(current, target.bullet, canonicalKey, {
         ...(target.replaces !== undefined ? { replaces: target.replaces } : {}),

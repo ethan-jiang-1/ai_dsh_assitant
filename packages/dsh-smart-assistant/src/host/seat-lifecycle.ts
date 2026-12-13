@@ -589,8 +589,15 @@ export class SeatLifecycleCoordinator {
       dataDir: host.dataDir,
     })
     if (currentDesk.ok && currentDesk.canonicalPath === canonicalPath) return []
-    const liveMatters = host.getMatters().filter(m => m.status !== 'archived'
-      && this.ctx.agents.get(SessionId(m.sessionId)) !== undefined)
+    try {
+      this.reconcileActiveMatters()
+    } catch (err) {
+      this.log.warn(`reconcileActiveMatters failed before desk relocate: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    const archivedSessionIds = new Set((this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
+    const liveMatters = host.getMatters().filter(m =>
+      m.status !== 'archived' && !archivedSessionIds.has(m.sessionId),
+    )
     if (liveMatters.length > 0) {
       throw new Error(`还有 ${liveMatters.length} 件在办事项仍绑定当前工作台（${liveMatters.map(m => m.title).slice(0, 3).join('、')}）。请先办完归档或等待完成后再搬家。`)
     }

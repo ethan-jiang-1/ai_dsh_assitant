@@ -9,6 +9,7 @@
  *
  * @module src/core/ifc/guard
  */
+import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { checkMemoryToolMutationSync } from '../brain/memory-guard.ts'
 import {
@@ -32,6 +33,7 @@ import {
   WRITE_TOOLS,
   isBrowserMcpTool,
   isBrowserOrWebTool,
+  isMcpMutatingToolName,
 } from './tool-catalog.ts'
 import type { SessionTaintState } from './taint.ts'
 import {
@@ -264,12 +266,13 @@ export function checkHardGuardSync(
     })
   }
   const caps = resolveEffectiveCapabilities(ctx.seat)
+  const readOnlyRefusal = (): string => formatThreePartRefusal({
+    reason: `席位 "${ctx.seat.id}" 已声明只读文件能力（capabilities.tools.fsMode: read-only），禁止执行写入工具 ${toolName}。`,
+    impact: '本次文件写入已被同步硬拒，磁盘未修改。',
+    howToFix: '请仅输出评审/分析意见，或由主人在席位配置中将 fsMode 调整为 read-write。',
+  })
   if (caps.fsMode === 'read-only' && WRITE_TOOLS.has(toolName)) {
-    return formatThreePartRefusal({
-      reason: `席位 "${ctx.seat.id}" 已声明只读文件能力（capabilities.tools.fsMode: read-only），禁止执行写入工具 ${toolName}。`,
-      impact: '本次文件写入已被同步硬拒，磁盘未修改。',
-      howToFix: '请仅输出评审/分析意见，或由主人在席位配置中将 fsMode 调整为 read-write。',
-    })
+    return readOnlyRefusal()
   }
   if (caps.denyNativeTools.includes(toolName)) {
     return formatThreePartRefusal({
@@ -286,8 +289,24 @@ export function checkHardGuardSync(
       howToFix: '请仅使用当前隔离档位授权的工具或 MCP 服务，或在伴生/本地 tool-policies.yaml 中明确授权安全档位。',
     })
   }
+  const isMcpTool = toolName.startsWith('mcp__')
+  const hasMcpWriteArg = isMcpTool
+    && ['content', 'edits', 'patch', 'new_string', 'newText', 'bytes'].some(k => args[k] !== undefined)
+  const isMcpLocalFsWrite = isMcpTool
+    && policyDecision.pathSemantics !== 'remote-route'
+    && (isMcpMutatingToolName(toolName) || hasMcpWriteArg)
+  if (caps.fsMode === 'read-only' && isMcpLocalFsWrite) {
+    return readOnlyRefusal()
+  }
 
-  // 3b. Dual-mounted Lite-IFC session taint enforcement (BUG-620 + requiresCleanOrigin backstop)
+  const isBrowserMcp = isBrowserMcpTool(toolName) || policyDecision.channelKind === 'browser'
+  const isPublicWebOrBrowser = isBrowserOrWebTool(toolName)
+    || policyDecision.channelKind === 'browser'
+    || policyDecision.channelKind === 'web-fetch'
+  const hasHttpUrlArg = toolName.startsWith('mcp__')
+    && extractUrlArgs(args).some(u => /^https?:\/\//iu.test(normalizeUrlCandidate(u)))
+
+  // 3b. Dual-mounted Lite-IFC session taint enforcement (BUG-620 + BUG-638 + requiresCleanOrigin backstop)
   if (ctx.sessionTaint !== undefined) {
     if (policyDecision.taint.requiresCleanOrigin && ctx.sessionTaint.untrustedInput) {
       return formatThreePartRefusal({
@@ -296,12 +315,11 @@ export function checkHardGuardSync(
         howToFix: '请开启未读外源数据的新会话，或由干净主理人核对后再执行该动作。',
       })
     }
-    const isPublicWebOrBrowser = isBrowserOrWebTool(toolName)
     const isOutboundMcpOrResource = toolName.startsWith('mcp__') || MCP_RESOURCE_TOOLS.has(toolName)
-    if (ctx.sessionTaint.confidentialRead && isPublicWebOrBrowser) {
+    if (ctx.sessionTaint.confidentialRead && (isPublicWebOrBrowser || hasHttpUrlArg)) {
       return formatThreePartRefusal({
-        reason: `当前会话已持有 confidentialRead 机密污点，严禁继续调用公网或浏览器外联工具 ${toolName}。`,
-        impact: '已同步阻断潜在的机密数据经公网检索、网页抓取或浏览器导航外泄。',
+        reason: `当前会话已持有 confidentialRead 机密污点，严禁继续调用公网、浏览器或含 HTTP(S) 外链参数的工具 ${toolName}。`,
+        impact: '已同步阻断潜在的机密数据经公网检索、网页抓取、浏览器导航或外联 URL 参数外泄。',
         howToFix: '如需基于公开信息调研，请开启无密级污点的新会话，或经 `cabinet_ask` 审批后脱敏转交。',
       })
     }
@@ -355,8 +373,8 @@ export function checkHardGuardSync(
   }
 
   // 4. URL checks: strict web/browser allowlist for web/browser tools, custom resource URI rules for
-  // `read_mcp_resource`, and scheme/SSRF-only checks for ordinary non-browser companion MCP tools (BUG-627).
-  const isWebOrBrowser = isBrowserOrWebTool(toolName)
+  // `read_mcp_resource`, and scheme/SSRF-only checks for ordinary non-browser companion MCP tools (BUG-627 + BUG-638).
+  const isWebOrBrowser = isPublicWebOrBrowser
   const isMcpResource = toolName === 'read_mcp_resource'
   for (const url of extractUrlArgs(args)) {
     const normalizedUrl = normalizeUrlCandidate(url)
@@ -423,12 +441,30 @@ export function checkHardGuardSync(
 
   // 5. Path checks for path-bearing tools (with omitted path defaulting to sessionCwd!)
   const pathArgs = extractToolPathArgs(toolName, args, ctx.sessionCwd)
-  const isWrite = WRITE_TOOLS.has(toolName)
+  const isMcpMutating = isMcpTool && (
+    isMcpMutatingToolName(toolName)
+    || policyDecision.risk === 'local-draft'
+    || policyDecision.risk === 'external-approval'
+    || hasMcpWriteArg
+  )
+  const isWrite = WRITE_TOOLS.has(toolName) || isMcpMutating
   const isRecursiveSearch = RECURSIVE_SEARCH_TOOLS.has(toolName)
   const isVerifyTool = VERIFY_TOOLS.has(toolName)
-  const isSubtreeTool = isRecursiveSearch || isVerifyTool
-  const isBrowserMcp = isBrowserMcpTool(toolName)
-  const isNonBrowserMcp = toolName.startsWith('mcp__') && !isBrowserMcp
+  const isNonBrowserMcp = isMcpTool && !isBrowserMcp
+  const isSubtreeTool = isRecursiveSearch || isVerifyTool || (isNonBrowserMcp && policyDecision.pathSemantics !== 'remote-route')
+  const isControlPlaneTarget = (canonical: string, foldedCanonical: string): boolean => {
+    const sharedRoot = join(dataDirCanonical, 'shared')
+    return sameFile(canonical, join(dataDirCanonical, 'cabinet.yaml'))
+      || sameFile(canonical, join(dataDirCanonical, 'pack.yaml'))
+      || sameFile(canonical, join(dataDirCanonical, TOOL_POLICIES_FILE))
+      || sameFile(canonical, join(dataDirCanonical, '.pack-lock.json'))
+      || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
+      || inside(canonical, join(dataDirCanonical, 'audit'))
+      || (inside(canonical, sharedRoot) && foldedCanonical.endsWith('.json'))
+      || (inside(canonical, join(dataDirCanonical, 'advisors')) && (caseFold
+        ? /[/\\]seat\.yaml$/u.test(foldedCanonical)
+        : /[/\\]seat\.yaml$/u.test(canonical)))
+  }
 
   for (const rawPath of pathArgs) {
     const canonical = resolveCanonicalSync(rawPath, ctx.sessionCwd)
@@ -462,8 +498,26 @@ export function checkHardGuardSync(
       })
     }
 
-    // Non-browser companion MCP tools receive API routes/IDs in `path`/`target` rather than local FS paths (BUG-627).
-    if (isNonBrowserMcp) {
+    // 5a-2. Unconditionally block any MCP tool (including read-only MCP) from touching Cabinet control plane (BUG-637)
+    if (isMcpTool && isControlPlaneTarget(canonical, foldedCanonical)) {
+      return formatThreePartRefusal({
+        reason: `外部 MCP 工具 ${toolName} 禁止访问幕僚团控制面文件（${rawPath}）。`,
+        impact: '已阻断通过伴生 MCP 读取或篡改名册、策略、污点或派单账本。',
+        howToFix: '控制面状态仅由宿主 API 与内置协调器管理，勿向 MCP 工具传入控制面路径。',
+      })
+    }
+
+    // Only companion MCP tools explicitly declared with `pathSemantics: 'remote-route'` skip local 5c/5d
+    // fences, and ONLY when the target does NOT touch dshHome/dataDir/deskDir/authorizedDirs or an existing local file (BUG-637).
+    if (
+      isNonBrowserMcp
+      && policyDecision.pathSemantics === 'remote-route'
+      && !inside(canonical, dshHomeCanonical)
+      && !inside(canonical, dataDirCanonical)
+      && !inside(canonical, deskDirCanonical)
+      && matchedAuth === undefined
+      && !existsSync(canonical)
+    ) {
       continue
     }
 
@@ -522,11 +576,7 @@ export function checkHardGuardSync(
           howToFix: '请在允许的集合路径内检索，或请主人提升密级/转移资料。',
         })
       }
-      const controlPlane =
-        sameFile(canonical, join(dataDirCanonical, 'cabinet.yaml'))
-        || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
-        || inside(canonical, join(dataDirCanonical, 'audit'))
-        || (inside(canonical, sharedRoot) && foldedCanonical.endsWith('.json'))
+      const controlPlane = isControlPlaneTarget(canonical, foldedCanonical)
       const allowedExternal = controlPlane
         ? false
         : inside(canonical, deskDirCanonical)
@@ -554,18 +604,12 @@ export function checkHardGuardSync(
       // Host-owned state and personas are not agent-writable surfaces: the UI/API owns them, and a
       // file-tool write here bypasses validation, audit and the memory guard (BUG-143).
       const hostOwned =
-        sameFile(canonical, join(dataDirCanonical, 'cabinet.yaml'))
-        || sameFile(canonical, join(dataDirCanonical, 'pack.yaml'))
-        || sameFile(canonical, join(dataDirCanonical, TOOL_POLICIES_FILE))
-        || sameFile(canonical, join(dataDirCanonical, '.pack-lock.json'))
-        || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
-        || inside(canonical, join(dataDirCanonical, 'audit'))
+        isControlPlaneTarget(canonical, foldedCanonical)
         || inside(canonical, join(dataDirCanonical, 'skills'))
         || isHostOwnedAdvisorSkillDir(canonical)
-        || (inside(canonical, join(dataDirCanonical, 'shared')) && foldedCanonical.endsWith('.json'))
         || (inside(canonical, join(dataDirCanonical, 'advisors')) && (caseFold
-          ? /(?:(?:soul|memory)\.md|seat\.yaml)$/u.test(foldedCanonical)
-          : /(?:(?:SOUL|MEMORY)\.md|seat\.yaml)$/u.test(canonical)))
+          ? /(?:soul|memory)\.md$/u.test(foldedCanonical)
+          : /(?:SOUL|MEMORY)\.md$/u.test(canonical)))
       if (hostOwned) {
         return formatThreePartRefusal({
           reason: `宿主拥有的控制面/人设文件（${toolName} → ${rawPath}）禁止通过底层文件工具改写。`,

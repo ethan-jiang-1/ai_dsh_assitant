@@ -23,7 +23,7 @@ import {
   type SeatSpec,
   type VerificationTrust,
 } from '../../core/index.ts'
-import { isSafeRegularFileInDir, readMatchingHostVerificationReceipt } from '../host-fs-gateway.ts'
+import { getVerificationReceiptsSignature, isSafeRegularFileInDir, readMatchingHostVerificationReceipt } from '../host-fs-gateway.ts'
 import { cabinetLogger } from '../observability.ts'
 import type { CabinetHostService } from '../service.ts'
 import { errorMessage, jsonRes } from './shared.ts'
@@ -60,7 +60,7 @@ interface ListedDeliverable {
   readonly authorSeatId?: string
   readonly authorLabel?: string
 }
-const bundleCache = new Map<string, { mtimeMs: number; fileSig: string; item: ListedDeliverable }>()
+const bundleCache = new Map<string, { mtimeMs: number; fileSig: string; receiptsSig: string; seatsSig: string; item: ListedDeliverable }>()
 
 export function listDeliverableBundles(
   dataDir: string,
@@ -70,18 +70,28 @@ export function listDeliverableBundles(
 ): readonly ListedDeliverable[] {
   const root = join(deskDir, DELIVERABLES_ROOT)
   if (!existsSync(root)) return []
+  const dataDirKey = resolveCanonicalSync(dataDir, '/')
+  const receiptsSig = getVerificationReceiptsSignature(dataDir)
+  const seatsSig = seats.map(s => `${s.id}:${s.displayName}`).join('|')
   const items: (ListedDeliverable & { readonly mtimeMs: number })[] = []
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue
       const dirRel = `${DELIVERABLES_ROOT}/${entry.name}`
       const full = join(root, entry.name)
+      const cacheKey = `${dataDirKey}\0${full}`
       const st = statSync(full)
-      const cached = bundleCache.get(full)
+      const cached = bundleCache.get(cacheKey)
       const sigOf = (files: readonly string[]): string => files.map((f) => {
         try { return `${f}:${statSync(join(full, f)).mtimeMs}` } catch { return `${f}:missing` }
       }).join('|')
-      if (cached !== undefined && cached.mtimeMs === st.mtimeMs && cached.fileSig === sigOf(cached.item.files)) {
+      if (
+        cached !== undefined
+        && cached.mtimeMs === st.mtimeMs
+        && cached.fileSig === sigOf(cached.item.files)
+        && cached.receiptsSig === receiptsSig
+        && cached.seatsSig === seatsSig
+      ) {
         items.push({ ...cached.item, mtimeMs: st.mtimeMs })
         continue
       }
@@ -104,7 +114,7 @@ export function listDeliverableBundles(
         ...(authorSeatId ? { authorSeatId } : {}),
         ...(authorLabel ? { authorLabel } : {}),
       }
-      bundleCache.set(full, { mtimeMs: st.mtimeMs, fileSig: sigOf(item.files), item })
+      bundleCache.set(cacheKey, { mtimeMs: st.mtimeMs, fileSig: sigOf(item.files), receiptsSig, seatsSig, item })
       items.push({ ...item, mtimeMs: st.mtimeMs })
       if (bundleCache.size > 500) bundleCache.clear()
     }

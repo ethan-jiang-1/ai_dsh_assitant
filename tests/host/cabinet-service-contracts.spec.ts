@@ -222,4 +222,42 @@ describe('cabinet service contracts on the real stack', () => {
       await fallbackCtx.fiber.dispose().catch(() => {})
     }
   })
+
+  it('BUG-648: relocateDeskDir blocks unloaded cold active matters persisted on disk and unblocks once archived', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary === true) ?? harness.host.getManifest().seats[0]!
+    const coldSid = 'mtr-cold-session-648'
+    expect(harness.ctx.agents.get(SessionId(coldSid))).toBeUndefined()
+
+    const now = new Date().toISOString()
+    const coldMatter = harness.host.commitMatter({
+      matterId: 'mtr-cold-648',
+      title: '冷态在办专事',
+      originSessionId: primarySeat.currentSessionId ?? 'origin-1',
+      sessionId: coldSid,
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    })
+
+    const oldDesk = harness.host.deskDir
+    const blockedDesk = join(harness.tempRoot, 'blocked-relocate-desk')
+    mkdirSync(blockedDesk, { recursive: true })
+    await expect(harness.roster!.relocateDeskDir(blockedDesk)).rejects.toThrow(/在办事项/)
+    expect(harness.host.deskDir).toBe(oldDesk)
+
+    // Once archived (or reconciled as archived), relocation succeeds cleanly
+    harness.host.commitMatter({
+      ...coldMatter,
+      status: 'archived',
+      archivedFromStatus: 'active',
+      updatedAt: new Date().toISOString(),
+    })
+    await harness.roster!.relocateDeskDir(blockedDesk)
+    expect(harness.host.deskDir).toBe(blockedDesk)
+  }, 30_000)
 })

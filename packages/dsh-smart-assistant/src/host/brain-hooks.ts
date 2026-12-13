@@ -35,6 +35,7 @@ import {
   createMemoryProposal,
   DISPATCH_RESULT_SOURCE_KIND,
   findConflictingLine,
+  findReplacementTargetLine,
   enqueueConflict,
   loadConflicts,
   loadMemoryProposals,
@@ -314,34 +315,34 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
           const fullPath = join(host.dataDir, target)
           const currentText = readSafeUtf8(fullPath)
-          // BUG-112 / BUG-421: check same-heading conflict BEFORE untrusted queuing so web-tainted
-          // proposals or pins can never silently overwrite a standing rule via 1-click confirmation.
-          if (replaceHint === undefined) {
-            const conflicting = findConflictingLine(currentText, norm.bullet)
-            if (conflicting !== undefined) {
-              const loadedConflicts = loadConflicts(host.dataDir)
-              const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
-              const queued = enqueueConflict(conflictList, {
-                targetFile: target,
-                existingClaim: conflicting,
-                proposedClaim: norm.bullet,
-                sourceSessionId: sid,
-                untrusted: taint.untrustedInput,
-              })
-              saveConflicts(host.dataDir, queued)
-              const conflictId = queued[queued.length - 1]?.id
-              recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-                op: 'conflict',
-                targetFile: target,
-                reason: taint.untrustedInput ? 'untrusted_same_heading_conflict' : 'same_heading_conflict',
-              }, { logger: log })
-              return {
-                status: 'conflict_queued',
-                targetFile: target,
-                bullet: norm.bullet,
-                ...(conflictId !== undefined ? { proposalId: conflictId } : {}),
-                reason: 'An existing standing rule with the same label differs; frozen for your decision in the memory panel instead of overwriting it.',
-              }
+          // BUG-112 / BUG-421 / BUG-646: check same-heading conflict BEFORE untrusted queuing so web-tainted
+          // proposals or pins can never silently overwrite a standing rule via 1-click confirmation (even with `replaces`).
+          const conflicting = replaceHint === undefined
+            ? findConflictingLine(currentText, norm.bullet)
+            : (taint.untrustedInput ? findReplacementTargetLine(currentText, norm.bullet, replaceHint) : undefined)
+          if (conflicting !== undefined) {
+            const loadedConflicts = loadConflicts(host.dataDir)
+            const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+            const queued = enqueueConflict(conflictList, {
+              targetFile: target,
+              existingClaim: conflicting,
+              proposedClaim: norm.bullet,
+              sourceSessionId: sid,
+              untrusted: taint.untrustedInput,
+            })
+            saveConflicts(host.dataDir, queued)
+            const conflictId = queued[queued.length - 1]?.id
+            recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+              op: 'conflict',
+              targetFile: target,
+              reason: taint.untrustedInput ? 'untrusted_same_heading_conflict' : 'same_heading_conflict',
+            }, { logger: log })
+            return {
+              status: 'conflict_queued',
+              targetFile: target,
+              bullet: norm.bullet,
+              ...(conflictId !== undefined ? { proposalId: conflictId } : {}),
+              reason: 'An existing standing rule with the same label differs; frozen for your decision in the memory panel instead of overwriting it.',
             }
           }
 

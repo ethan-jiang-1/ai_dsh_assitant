@@ -15,6 +15,7 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { isInsideDir, resolveCanonicalSync } from '../core/index.ts'
 
 export interface FencedDeliverableReadInput {
@@ -211,6 +212,24 @@ function receiptsLedgerPath(dataDir: string): string {
   return join(dataDir, 'shared', 'verification-receipts.json')
 }
 
+let verificationReceiptsEpoch = 0
+
+/**
+ * Return a cheap cache-invalidation signature combining the in-process receipt write epoch with
+ * `<cabinetHome>/shared/verification-receipts.json` `mtimeMs` and byte size (BUG-647).
+ * @param dataDir - Cabinet home directory (`<cabinetHome>`).
+ * @returns Opaque monotonic signature string for deliverable listing cache checks.
+ */
+export function getVerificationReceiptsSignature(dataDir: string): string {
+  const path = receiptsLedgerPath(dataDir)
+  try {
+    const st = statSync(path)
+    return `${String(verificationReceiptsEpoch)}:${String(st.mtimeMs)}:${String(st.size)}`
+  } catch {
+    return `${String(verificationReceiptsEpoch)}:missing`
+  }
+}
+
 function normalizeReceiptDir(dir: string): string {
   return dir.replaceAll('\\', '/').replace(/^\.\/+/u, '').replace(/\/+$/u, '')
 }
@@ -274,6 +293,7 @@ export function recordHostVerificationReceipt(
   const tmp = `${path}.${process.pid}.tmp`
   writeFileSync(tmp, `${JSON.stringify(bounded, null, 2)}\n`, 'utf8')
   renameSync(tmp, path)
+  verificationReceiptsEpoch += 1
 }
 
 /** Read a host-owned receipt for `dir` ONLY when its SHA-256 matches the verified file's current text byte-for-byte. */
@@ -356,15 +376,16 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
     throw err
   }
 
-  if (input.indexMeta !== undefined) {
+  const meta = input.indexMeta
+  if (meta !== undefined) {
     const indexPath = join(input.targetDir, 'index.yaml')
     if (!existsSync(indexPath)) {
       const yaml = [
-        `id: ${input.indexMeta.id}`,
-        `title: ${JSON.stringify(input.indexMeta.title)}`,
-        `description: ${JSON.stringify(input.indexMeta.description)}`,
-        `classification: ${input.indexMeta.classification}`,
-        `trust: ${input.indexMeta.trust}`,
+        `id: ${meta.id}`,
+        `title: ${JSON.stringify(meta.title)}`,
+        `description: ${JSON.stringify(meta.description)}`,
+        `classification: ${meta.classification}`,
+        `trust: ${meta.trust}`,
         '',
       ].join('\n')
       const idxTmp = `${indexPath}.${uniqueSuffix}.tmp`
@@ -376,14 +397,68 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
         throw err
       }
     } else {
-      // Never silently downgrade a collection's classification when an index already exists.
-      const rank: Record<string, number> = { public: 0, internal: 1, confidential: 2 }
+      // Never silently downgrade a collection's classification OR launder external-untrusted back to curated (BUG-645).
+      const classRank: Record<string, number> = { public: 0, internal: 1, confidential: 2 }
+      const trustRank: Record<string, number> = { curated: 0, 'external-untrusted': 1 }
       const current = readFileSync(indexPath, 'utf8')
-      const currentClass = /^classification:\s*(public|internal|confidential)\s*$/mu.exec(current)?.[1] ?? 'internal'
-      if ((rank[input.indexMeta.classification] ?? 0) > (rank[currentClass] ?? 0)) {
-        const next = current.replace(/^classification:\s*(?:public|internal|confidential)\s*$/mu, `classification: ${input.indexMeta.classification}`)
+      let nextYaml: string | undefined
+      const ratchetEntry = (entry: Record<string, unknown>): boolean => {
+        let entryChanged = false
+        const curCls = typeof entry.classification === 'string' ? entry.classification : 'internal'
+        if ((classRank[meta.classification] ?? 0) > (classRank[curCls] ?? 1)) {
+          entry.classification = meta.classification
+          entryChanged = true
+        }
+        const curTrust = typeof entry.trust === 'string' ? entry.trust : 'curated'
+        if ((trustRank[meta.trust] ?? 0) > (trustRank[curTrust] ?? 0)) {
+          entry.trust = meta.trust
+          entryChanged = true
+        }
+        return entryChanged
+      }
+      try {
+        const parsed: unknown = parseYaml(current)
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const doc = parsed as Record<string, unknown>
+          let changed = false
+          if (Array.isArray(doc.collections)) {
+            for (const item of doc.collections) {
+              if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+              const itemRec = item as Record<string, unknown>
+              const itemPath = typeof itemRec.path === 'string' ? itemRec.path.trim() : '.'
+              if (itemPath === '.' || itemPath === './') {
+                if (ratchetEntry(itemRec)) changed = true
+              }
+            }
+          } else {
+            changed = ratchetEntry(doc)
+          }
+          if (changed) nextYaml = stringifyYaml(doc, { lineWidth: 0 })
+        }
+      } catch {
+        let fallbackNext = current
+        let changed = false
+        const currentClass = /^classification:\s*(public|internal|confidential)\s*$/mu.exec(fallbackNext)?.[1] ?? 'internal'
+        if ((classRank[meta.classification] ?? 0) > (classRank[currentClass] ?? 1)) {
+          const classRe = /^classification:\s*(?:public|internal|confidential)\s*$/mu
+          fallbackNext = classRe.test(fallbackNext)
+            ? fallbackNext.replace(classRe, `classification: ${meta.classification}`)
+            : `${fallbackNext.trimEnd()}\nclassification: ${meta.classification}\n`
+          changed = true
+        }
+        const currentTrust = /^trust:\s*(curated|external-untrusted)\s*$/mu.exec(fallbackNext)?.[1] ?? 'curated'
+        if ((trustRank[meta.trust] ?? 0) > (trustRank[currentTrust] ?? 0)) {
+          const trustRe = /^trust:\s*(?:curated|external-untrusted)\s*$/mu
+          fallbackNext = trustRe.test(fallbackNext)
+            ? fallbackNext.replace(trustRe, `trust: ${meta.trust}`)
+            : `${fallbackNext.trimEnd()}\ntrust: ${meta.trust}\n`
+          changed = true
+        }
+        if (changed) nextYaml = fallbackNext
+      }
+      if (nextYaml !== undefined) {
         const idxTmp = `${indexPath}.${uniqueSuffix}.tmp`
-        try { writeFileSync(idxTmp, next, 'utf8'); renameSync(idxTmp, indexPath) }
+        try { writeFileSync(idxTmp, nextYaml, 'utf8'); renameSync(idxTmp, indexPath) }
         catch (err) { try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }; throw err }
       }
     }

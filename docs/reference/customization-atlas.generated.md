@@ -137,7 +137,7 @@
 | `conversation.chat.turnTail` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:227`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:485` |
 | `conversation.hero.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:165` |
 | `conversation.hero.options` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:744` |
-| `conversation.input.dock` | `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:232`, `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:233` |
+| `conversation.input.dock` | `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:235`, `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:236` |
 | `conversation.session.header.actions` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:745` |
 | `conversation.session.header.utilities` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:746` |
 | `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:454`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:455`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:456`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:457` |

@@ -30,6 +30,7 @@ import {
   extractUrlArgs,
   formatThreePartRefusal,
   hasOutboundHttpProxy,
+  isBrowserOrWebTool,
   isInsideDir,
   isPrivateOrReservedIp,
   resolveCanonicalSync,
@@ -254,9 +255,13 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       return { kind: 'deny', reason: hardDeny }
     }
 
-    // 1a-2. Layer 2 async SSRF DNS rebinding guard for `web_fetch` in direct-connect mode
+    // 1a-2. Layer 2 async SSRF DNS rebinding guard for public web/browser tools in direct-connect mode
     // (skipped when outbound HTTP(S)/ALL proxy env vars are set so Clash/Surge fake-IP users keep working).
-    if (exec.name === 'web_fetch' && !hasOutboundHttpProxy(process.env)) {
+    const policyDecision = host.evaluateToolPolicy(seat, exec.name, args)
+    if (
+      (isBrowserOrWebTool(exec.name) || policyDecision.channelKind === 'browser' || policyDecision.channelKind === 'web-fetch')
+      && !hasOutboundHttpProxy(process.env)
+    ) {
       const resolveAddresses = host.ssrfLookup
         ?? (async (hostname: string): Promise<readonly string[]> => {
           const rows = await dnsLookup(hostname, { all: true, order: 'verbatim' })
@@ -307,7 +312,6 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     }
 
     // 1a-3. Sentinel ToolPolicy + confidentialRead outbound MCP approval dialog
-    const policyDecision = host.evaluateToolPolicy(seat, exec.name, args)
     const callerTaint = host.taint.effective(sid, host.parentChainOf(sid))
     const isConfidentialOutboundMcp = callerTaint.confidentialRead
       && (exec.name.startsWith('mcp__') || MCP_RESOURCE_TOOLS.has(exec.name))

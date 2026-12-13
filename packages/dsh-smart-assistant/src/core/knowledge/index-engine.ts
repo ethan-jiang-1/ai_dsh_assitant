@@ -15,11 +15,13 @@
  *
  * @module src/core/knowledge/index-engine
  */
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, openSync, closeSync, rmSync } from 'node:fs'
 import { dirname, extname, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { tokenizeLexical, tokenizeLexicalStream } from '../brain/recall.ts'
-import { extractDocumentLines } from '../verify/document-reader.ts'
+import { isInsideDir } from '../ifc/paths.ts'
+import { extractDocumentLines, type DocumentLinesResult } from '../verify/document-reader.ts'
 import { walkKnowledgeDirectoryTree, type ResolvedKnowledgeCollection } from './catalog.ts'
 import type { KnowledgeSearchHit } from '../types.ts'
 
@@ -27,7 +29,26 @@ export type { KnowledgeSearchHit } from '../types.ts'
 
 /** SQLite application id ('CABK') identifying disposable Cabinet KB derived caches. */
 export const CABINET_KB_SQLITE_APPLICATION_ID = 0x4341424B
-export const CABINET_KB_SQLITE_SCHEMA_VERSION = 2
+export const CABINET_KB_SQLITE_SCHEMA_VERSION = 3
+
+const CASE_FOLDING_PLATFORMS = new Set<NodeJS.Platform>(['darwin', 'win32'])
+
+function safeExtractDocumentLines(absolutePath: string): DocumentLinesResult {
+  try {
+    return extractDocumentLines(absolutePath)
+  } catch (err) {
+    return {
+      ok: false,
+      path: absolutePath,
+      format: 'unsupported',
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+function collectionRootHash(rootPath: string): string {
+  return createHash('sha256').update(rootPath, 'utf8').digest('hex').slice(0, 12)
+}
 
 const INDEXABLE_EXTS = new Set([
   '.md', '.markdown', '.txt', '.csv', '.tsv', '.json', '.jsonl', '.yml', '.yaml',
@@ -229,7 +250,7 @@ export function chunkDocumentLines(
  * Used both by `CabinetKnowledgeIndex` and conversational `ingest_knowledge` readability checks.
  */
 export function inspectKnowledgeDocumentReadability(absolutePath: string): KnowledgeDocumentReadability {
-  const extracted = extractDocumentLines(absolutePath)
+  const extracted = safeExtractDocumentLines(absolutePath)
   if (!extracted.ok) {
     return {
       ok: false,
@@ -410,6 +431,7 @@ export class CabinetKnowledgeIndex {
           CREATE TABLE IF NOT EXISTS kb_docs (
             doc_key TEXT PRIMARY KEY,
             collection_id TEXT NOT NULL,
+            root_path TEXT NOT NULL,
             rel_path TEXT NOT NULL,
             abs_path TEXT NOT NULL,
             format TEXT NOT NULL,
@@ -422,6 +444,7 @@ export class CabinetKnowledgeIndex {
             chunk_key TEXT PRIMARY KEY,
             doc_key TEXT NOT NULL,
             collection_id TEXT NOT NULL,
+            root_path TEXT NOT NULL,
             rel_path TEXT NOT NULL,
             abs_path TEXT NOT NULL,
             format TEXT NOT NULL,
@@ -464,37 +487,55 @@ export class CabinetKnowledgeIndex {
     }
   }
 
-  /** Sync discovered files for the target collections into SQLite (incremental by mtime/size). */
-  private syncFiles(db: DatabaseSync, files: readonly DiscoveredFile[], collectionIds: ReadonlySet<string>): void {
-    const existingStmt = db.prepare('SELECT doc_key, mtime_ms, size_bytes FROM kb_docs WHERE collection_id = ?')
+  /** Sync discovered files for the target collections into SQLite (scoped by collection_id + root_path). */
+  private syncFiles(
+    db: DatabaseSync,
+    files: readonly DiscoveredFile[],
+    targetCollections: readonly ResolvedKnowledgeCollection[],
+  ): void {
+    const existingStmt = db.prepare('SELECT doc_key, abs_path, mtime_ms, size_bytes FROM kb_docs WHERE collection_id = ? AND root_path = ?')
     const deleteDocStmt = db.prepare('DELETE FROM kb_docs WHERE doc_key = ?')
     const deleteChunksStmt = db.prepare('DELETE FROM kb_chunks WHERE doc_key = ?')
     const deleteFtsStmt = db.prepare('DELETE FROM kb_chunks_fts WHERE doc_key = ?')
     const upsertDocStmt = db.prepare(`
-      INSERT OR REPLACE INTO kb_docs (doc_key, collection_id, rel_path, abs_path, format, mtime_ms, size_bytes, extractable, toc_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT OR REPLACE INTO kb_docs (doc_key, collection_id, root_path, rel_path, abs_path, format, mtime_ms, size_bytes, extractable, toc_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     const insertChunkStmt = db.prepare(`
-      INSERT OR REPLACE INTO kb_chunks (chunk_key, doc_key, collection_id, rel_path, abs_path, format, section_path, line_start, line_end, chunk_text)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT OR REPLACE INTO kb_chunks (chunk_key, doc_key, collection_id, root_path, rel_path, abs_path, format, section_path, line_start, line_end, chunk_text)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     const insertFtsStmt = db.prepare('INSERT INTO kb_chunks_fts (chunk_key, doc_key, collection_id, tokens) VALUES (?, ?, ?, ?)')
 
-    const existing = new Map<string, { mtimeMs: number; size: number }>()
-    for (const colId of collectionIds) {
-      const rows = existingStmt.all(colId) as Array<{ doc_key: string; mtime_ms: number; size_bytes: number }>
-      for (const r of rows) existing.set(r.doc_key, { mtimeMs: r.mtime_ms, size: r.size_bytes })
+    const existing = new Map<string, { absPath: string; mtimeMs: number; size: number }>()
+    const seenScope = new Set<string>()
+    for (const col of targetCollections) {
+      const scopeKey = `${col.id}\0${col.rootPath}`
+      if (seenScope.has(scopeKey)) continue
+      seenScope.add(scopeKey)
+      const rows = existingStmt.all(col.id, col.rootPath) as Array<{
+        doc_key: string
+        abs_path: string
+        mtime_ms: number
+        size_bytes: number
+      }>
+      for (const r of rows) existing.set(r.doc_key, { absPath: r.abs_path, mtimeMs: r.mtime_ms, size: r.size_bytes })
     }
 
     const currentKeys = new Set<string>()
     for (const file of files) {
-      const docKey = `${file.collection.id}:${file.relativePath}`
+      const docKey = `${file.collection.id}:${collectionRootHash(file.collection.rootPath)}:${file.relativePath}`
       currentKeys.add(docKey)
       const prev = existing.get(docKey)
-      if (prev !== undefined && prev.mtimeMs === file.mtimeMs && prev.size === file.size) {
+      if (
+        prev !== undefined
+        && prev.absPath === file.absolutePath
+        && prev.mtimeMs === file.mtimeMs
+        && prev.size === file.size
+      ) {
         continue
       }
-      const extracted = extractDocumentLines(file.absolutePath)
+      const extracted = safeExtractDocumentLines(file.absolutePath)
       deleteChunksStmt.run(docKey)
       deleteFtsStmt.run(docKey)
 
@@ -502,6 +543,7 @@ export class CabinetKnowledgeIndex {
         upsertDocStmt.run(
           docKey,
           file.collection.id,
+          file.collection.rootPath,
           file.relativePath,
           file.absolutePath,
           extracted.format,
@@ -517,6 +559,7 @@ export class CabinetKnowledgeIndex {
       upsertDocStmt.run(
         docKey,
         file.collection.id,
+        file.collection.rootPath,
         file.relativePath,
         file.absolutePath,
         extracted.format,
@@ -533,6 +576,7 @@ export class CabinetKnowledgeIndex {
           chunkKey,
           docKey,
           file.collection.id,
+          file.collection.rootPath,
           file.relativePath,
           file.absolutePath,
           extracted.format,
@@ -573,9 +617,10 @@ export class CabinetKnowledgeIndex {
       return { backend: this.sqliteUnavailable ? 'lexical-fallback' : 'sqlite-fts5', indexedFiles: 0, hits: [] }
     }
 
-    const collectionById = new Map(targetCollections.map(c => [c.id, c]))
+    const collectionByScope = new Map(targetCollections.map(c => [`${c.id}\0${c.rootPath}`, c]))
+    const scopedCols = [...collectionByScope.values()]
     const files: DiscoveredFile[] = []
-    for (const col of targetCollections) {
+    for (const col of scopedCols) {
       files.push(...collectFilesForCollection(col))
     }
     if (files.length === 0) {
@@ -585,18 +630,20 @@ export class CabinetKnowledgeIndex {
     const db = await this.openDb()
     if (db !== undefined) {
       try {
-        this.syncFiles(db, files, new Set(collectionById.keys()))
+        this.syncFiles(db, files, scopedCols)
         const ftsQuery = buildFtsMatchQuery(query)
-        const placeholders = [...collectionById.keys()].map(() => '?').join(', ')
+        const scopeClauses = scopedCols.map(() => '(c.collection_id = ? AND c.root_path = ?)').join(' OR ')
+        const scopeParams = scopedCols.flatMap(c => [c.id, c.rootPath])
         const rows = db.prepare(`
-          SELECT c.collection_id, c.rel_path, c.abs_path, c.format, c.section_path, c.line_start, c.chunk_text, bm25(kb_chunks_fts) AS rank_score
+          SELECT c.collection_id, c.root_path, c.rel_path, c.abs_path, c.format, c.section_path, c.line_start, c.chunk_text, bm25(kb_chunks_fts) AS rank_score
           FROM kb_chunks_fts
           JOIN kb_chunks c ON c.chunk_key = kb_chunks_fts.chunk_key
-          WHERE kb_chunks_fts MATCH ? AND c.collection_id IN (${placeholders})
+          WHERE kb_chunks_fts MATCH ? AND (${scopeClauses})
           ORDER BY rank_score ASC
           LIMIT ?
-        `).all(ftsQuery, ...collectionById.keys(), limit) as Array<{
+        `).all(ftsQuery, ...scopeParams, limit) as Array<{
           collection_id: string
+          root_path: string
           rel_path: string
           abs_path: string
           format: string
@@ -606,10 +653,13 @@ export class CabinetKnowledgeIndex {
           rank_score: number
         }>
 
+        const caseFold = CASE_FOLDING_PLATFORMS.has(process.platform)
+        const fold = (v: string): string => (caseFold ? v.toLowerCase() : v)
         const hits: KnowledgeSearchHit[] = []
         for (const row of rows) {
-          const col = collectionById.get(row.collection_id)
+          const col = collectionByScope.get(`${row.collection_id}\0${row.root_path}`)
           if (col === undefined) continue
+          if (!isInsideDir(fold(row.abs_path), fold(col.rootPath))) continue
           const loc = locateBestSnippet(row.chunk_text, terms, maxSnippetChars, row.line_start)
           hits.push({
             collectionId: col.id,
@@ -637,7 +687,7 @@ export class CabinetKnowledgeIndex {
     const termSet = new Set(terms)
     const fallbackHits: KnowledgeSearchHit[] = []
     for (const file of files) {
-      const extracted = extractDocumentLines(file.absolutePath)
+      const extracted = safeExtractDocumentLines(file.absolutePath)
       if (!extracted.ok || isUnextractablePdfLines(extracted.format, extracted.lines)) continue
       const { chunks } = chunkDocumentLines(extracted.lines, extracted.format)
       for (const chunk of chunks) {

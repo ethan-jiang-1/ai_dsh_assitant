@@ -154,6 +154,10 @@ export interface GrowthProposalRecord {
   // Rule / Prune fields
   readonly targetFile?: string
   readonly lineText?: string
+  /** Normalized bullet persisted by an applied rule proposal for line-level revert (`BUG-650`). */
+  readonly appliedBullet?: string
+  /** Original bullet line replaced in-place when applying a rule proposal (`BUG-650`). */
+  readonly previousLine?: string
 }
 
 export interface TelemetryCounter {

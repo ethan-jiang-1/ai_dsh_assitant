@@ -579,6 +579,17 @@ export const UNSAFE_MCP_TOOLS: ReadonlySet<string> = setByTag('unsafe-mcp')
 /** Shared DSH MCP resource tools (`@deepseek-ai/dsh-mcp-resources`) gated per target server by ToolPolicy. */
 export const MCP_RESOURCE_TOOLS: ReadonlySet<string> = setByLayer('mcp-shared')
 
+const BROWSER_MCP_NAME_RE =
+  /(?:^|[_-])(?:browser|playwright|puppeteer|selenium|chrome|chromium|cdp|devtools|edge|firefox|webkit|safari)(?:$|[_-])/iu
+const WEB_MCP_NAME_RE =
+  /(?:^|[_-])(?:fetch|web|http|https|url|curl|scrape|scraper|crawl|crawler|search|brave|tavily|exa|firecrawl|perplexity)(?:$|[_-])/iu
+const MCP_MUTATING_ACTIONS = [
+  'write', 'edit', 'patch', 'create', 'update', 'delete', 'remove', 'unlink',
+  'rmdir', 'mkdir', 'move', 'rename', 'copy', 'append', 'put', 'set', 'save',
+  'upsert', 'modify', 'truncate', 'chmod', 'chown', 'replace',
+]
+const MCP_MUTATING_ACTION_RE = new RegExp(`(?:^|[_-])(?:${MCP_MUTATING_ACTIONS.join('|')})(?:$|[_-])`, 'iu')
+
 /**
  * Return whether `toolName` is a browser automation MCP tool subject to browser upload/URL fences.
  * @param toolName - Tool identifier to classify.
@@ -586,12 +597,12 @@ export const MCP_RESOURCE_TOOLS: ReadonlySet<string> = setByLayer('mcp-shared')
  */
 export function isBrowserMcpTool(toolName: string): boolean {
   if (toolName.startsWith('mcp__playwright-mcp__')) return true
-  return toolName.startsWith('mcp__') && /(?:browser|playwright|puppeteer|selenium)/iu.test(toolName)
+  return toolName.startsWith('mcp__') && BROWSER_MCP_NAME_RE.test(toolName)
 }
 
 /**
  * Return whether `toolName` is a public web/browser tool whose URL-like parameters must be strictly
- * web-URL and SSRF fenced (`web_fetch`, `browser_*`, Playwright/browser/fetch MCP tools).
+ * web-URL and SSRF fenced (`web_fetch`, `browser_*`, Playwright/Chrome/fetch MCP tools).
  * @param toolName - Tool identifier to classify.
  * @returns True when `toolName` opens web pages or fetches HTTP(S) URLs.
  */
@@ -599,7 +610,20 @@ export function isBrowserOrWebTool(toolName: string): boolean {
   if (EXTERNAL_WEB_TOOLS.has(toolName) || toolName.startsWith('browser_') || isBrowserMcpTool(toolName)) {
     return true
   }
-  return toolName.startsWith('mcp__') && /(?:web_fetch|fetch_url|http_fetch)/iu.test(toolName)
+  return toolName.startsWith('mcp__') && WEB_MCP_NAME_RE.test(toolName)
+}
+
+/**
+ * Return whether an `mcp__<server>__<action>` tool name indicates mutating/write filesystem or state semantics.
+ * @param toolName - MCP tool identifier to inspect.
+ * @returns True when the MCP action segment denotes write/edit/delete/mkdir/move/set mutation.
+ */
+export function isMcpMutatingToolName(toolName: string): boolean {
+  if (!toolName.startsWith('mcp__')) return false
+  const rest = toolName.slice('mcp__'.length)
+  const sepIdx = rest.indexOf('__')
+  const action = sepIdx >= 0 ? rest.slice(sepIdx + 2) : rest
+  return MCP_MUTATING_ACTION_RE.test(action)
 }
 
 const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [

@@ -18,6 +18,7 @@
  */
 import type { MemoryProposalRecord } from '../brain/proposals.ts'
 import { tokenizeLexical } from '../brain/recall.ts'
+import type { CabinetPresetId, ClearanceLevel } from '../roster/types.ts'
 import {
   createGrowthProposalId,
   lintSkillProposal,
@@ -44,12 +45,20 @@ export interface SleepCorrectionSample {
   readonly scope?: string
   readonly createdAt?: string
   readonly label?: string
+  /** True when originating session carries external/untrusted taint (`BUG-644`). */
+  readonly untrustedContext?: boolean
+  /** True when originating session or seat holds confidential clearance/taint (`BUG-644`). */
+  readonly confidentialContext?: boolean
 }
 
 export interface SleepSeatMemorySnapshot {
   readonly seatId: string
   readonly displayName: string
   readonly memoryMarkdown: string
+  /** Seat isolation tier used to exclude `cabinet-sealed` from shared memory alignment (`BUG-644`). */
+  readonly preset?: CabinetPresetId
+  /** Seat clearance used to exclude `confidential` memories from shared memory alignment (`BUG-644`). */
+  readonly clearance?: ClearanceLevel
 }
 
 export interface SleepSynthesisInput {
@@ -93,7 +102,7 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
   const nowIso = input.nowIso ?? new Date().toISOString()
   const samples: SleepCorrectionSample[] = []
   for (const mp of input.memoryProposals) {
-    if (mp.status === 'dismissed' || mp.status === 'reverted') continue
+    if (mp.status !== 'applied') continue
     const text = (mp.sourceQuote ?? mp.bullet).trim()
     if (text.length < 10 || !PROCEDURAL_HINT_RE.test(text)) continue
     samples.push({
@@ -102,6 +111,7 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
       scope: (mp.targetFile.startsWith('advisors/') ? mp.targetFile.split('/')[1] : undefined) ?? 'shared',
       createdAt: mp.createdAt,
       label: mp.bullet.slice(0, 60),
+      untrustedContext: mp.untrustedContext,
     })
   }
   for (const extra of input.extraCorrections ?? []) {
@@ -142,6 +152,11 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
     const targetScope = firstScope && firstScope !== 'shared' && cluster.every(c => c.scope === firstScope)
       ? firstScope
       : 'shared'
+    const clusterUntrusted = cluster.some(c => c.untrustedContext === true)
+    const clusterConfidential = cluster.some(c => c.confidentialContext === true)
+    if (clusterConfidential && targetScope === 'shared') {
+      continue
+    }
     const title = canonicalRule.replace(/^[•\-*\d.\s]+/u, '').slice(0, 26)
     const description = `Apply this recurring principal rule observed across ${String(distinctSessions.size)} sessions: ${canonicalRule}`.slice(0, MAX_SKILL_DESCRIPTION_CHARS)
     const body = [
@@ -155,7 +170,7 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
       '',
       ...cluster.slice(0, 4).map(c => `- [${c.sessionId}] ${c.text}`),
     ].join('\n')
-    const lint = lintSkillProposal({ name: slug, title, description, body, untrustedContext: false })
+    const lint = lintSkillProposal({ name: slug, title, description, body, untrustedContext: clusterUntrusted })
     if (!lint.ok) continue
 
     out.push({
@@ -167,7 +182,8 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
       targetScope,
       title,
       summary: `跨 ${String(distinctSessions.size)} 个会话重复出现的纠偏，建议固化为自动打法`,
-      untrustedContext: false,
+      untrustedContext: clusterUntrusted,
+      ...(clusterConfidential ? { confidentialContext: true } : {}),
       evidence: cluster.slice(0, 4).map(c => `${c.sessionId}: ${c.text.slice(0, 80)}`),
       skillSlug: slug,
       skillDescription: description,
@@ -321,9 +337,10 @@ export function detectCrossSeatAlignmentIssues(
   existingProposals: readonly GrowthProposalRecord[],
   nowIso = new Date().toISOString(),
 ): readonly GrowthProposalRecord[] {
-  if (seatMemories.length < 2) return []
+  const eligible = seatMemories.filter(snap => snap.preset !== 'cabinet-sealed' && snap.clearance !== 'confidential')
+  if (eligible.length < 2) return []
   const byKey = new Map<string, ParsedMetricClaim[]>()
-  for (const snap of seatMemories) {
+  for (const snap of eligible) {
     for (const claim of parseSeatMetricClaims(snap)) {
       const k = `${claim.subject}::${claim.qualifiers}::${claim.unit}`
       const bucket = byKey.get(k) ?? []

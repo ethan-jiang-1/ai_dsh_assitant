@@ -236,9 +236,13 @@ export class CabinetGrowthCoordinator {
     const own = agent.session.ownEvents()
     const out: SleepCorrectionSample[] = []
     const seat = this.host.resolveEffectiveSeat(agent)
+    const taint = this.host.taint.effective(sid, this.host.parentChainOf(sid))
+    const confidentialContext = taint.confidentialRead || seat.preset === 'cabinet-sealed' || seat.clearance === 'confidential'
     for (const rawEv of own) {
       const ev = asEventRecord(rawEv)
       if (ev.type !== 'user/message') continue
+      const sourceKind = (ev.data as { readonly source?: { readonly kind?: unknown } } | undefined)?.source?.kind
+      if (sourceKind !== undefined && sourceKind !== 'user') continue
       const content = (ev.data as { readonly content?: unknown } | undefined)?.content
       const text = typeof content === 'string'
         ? content
@@ -251,7 +255,13 @@ export class CabinetGrowthCoordinator {
           : ''
       const trimmed = text.trim()
       if (trimmed.length >= 12 && trimmed.length <= 240) {
-        out.push({ sessionId: sid, text: trimmed, scope: seat.id })
+        out.push({
+          sessionId: sid,
+          text: trimmed,
+          scope: seat.id,
+          untrustedContext: taint.untrustedInput,
+          ...(confidentialContext ? { confidentialContext: true } : {}),
+        })
       }
     }
     return out.slice(-12)
@@ -284,12 +294,12 @@ export class CabinetGrowthCoordinator {
       const existingProposals = loadGrowthProposals(this.host.dataDir)
       const mpRes = loadMemoryProposals(this.host.dataDir)
       const seatMemories = this.host.getManifest().seats
-        .filter(s => s.disabled !== true)
+        .filter(s => s.disabled !== true && s.preset !== 'cabinet-sealed' && s.clearance !== 'confidential')
         .map((s) => {
           const p = join(this.host.dataDir, 'advisors', s.id, 'MEMORY.md')
           let memoryMarkdown = ''
           try { if (existsSync(p)) memoryMarkdown = readFileSync(p, 'utf8') } catch { memoryMarkdown = '' }
-          return { seatId: s.id, displayName: s.displayName, memoryMarkdown }
+          return { seatId: s.id, displayName: s.displayName, memoryMarkdown, preset: s.preset, clearance: s.clearance }
         })
       const generated = runSleepSynthesis({
         ...(opts?.nowIso !== undefined ? { nowIso: opts.nowIso } : {}),
@@ -545,17 +555,29 @@ export class CabinetGrowthCoordinator {
     readonly trust?: KnowledgeTrust
     readonly supersedeOld?: boolean
     readonly confirm?: boolean
+    readonly principalInitiated?: boolean
   }): Promise<
-    | { readonly ok: true; readonly status: 'applied' | 'pending'; readonly proposal: GrowthProposalRecord; readonly readability: ReturnType<typeof inspectKnowledgeDocumentReadability> }
-    | { readonly ok: false; readonly error: string; readonly readability?: ReturnType<typeof inspectKnowledgeDocumentReadability> }
+    | {
+      readonly ok: true
+      readonly status: 'applied' | 'pending'
+      readonly proposal: GrowthProposalRecord
+      readonly readability: ReturnType<typeof inspectKnowledgeDocumentReadability>
+    }
+    | {
+      readonly ok: false
+      readonly statusCode?: number
+      readonly error: string
+      readonly readability?: ReturnType<typeof inspectKnowledgeDocumentReadability>
+    }
   > {
     if (!existsSync(input.sourceAbsPath)) {
-      return { ok: false, error: `Source file not found: ${input.fileName}` }
+      return { ok: false, statusCode: 404, error: `Source file not found: ${input.fileName}` }
     }
     const readability = inspectKnowledgeDocumentReadability(input.sourceAbsPath)
     if (!readability.ok || !readability.extractable) {
       return {
         ok: false,
+        statusCode: 422,
         error: readability.warning ?? `Document "${input.fileName}" has no extractable text for knowledge indexing.`,
         readability,
       }
@@ -563,10 +585,18 @@ export class CabinetGrowthCoordinator {
 
     const primary = resolvePrimarySeat(this.host.getManifest())
     const isPrimary = primary !== undefined && input.callerSeat.id === primary.id
-    const scope: 'shared' | 'seat' = input.scope === 'shared' && isPrimary ? 'shared' : 'seat'
+    if (input.scope === 'shared' && !isPrimary && input.principalInitiated !== true) {
+      return {
+        ok: false,
+        statusCode: 403,
+        error: 'Only the primary seat or the principal control plane may ingest directly into shared knowledge.',
+      }
+    }
+    const scope: 'shared' | 'seat' = input.scope === 'shared' ? 'shared' : 'seat'
+    const canCrossTarget = isPrimary || input.principalInitiated === true
     const targetScope = scope === 'shared'
       ? 'shared'
-      : (isPrimary && input.targetSeatId !== undefined && this.host.getSeatById(input.targetSeatId) !== undefined
+      : (canCrossTarget && input.targetSeatId !== undefined && this.host.getSeatById(input.targetSeatId) !== undefined
         ? input.targetSeatId
         : input.callerSeat.id)
     const targetSeat = targetScope === 'shared' ? input.callerSeat : (this.host.getSeatById(targetScope) ?? input.callerSeat)
@@ -578,13 +608,28 @@ export class CabinetGrowthCoordinator {
     const requestedClass: KnowledgeClassification = input.classification
       ?? (targetScope !== 'shared' && targetSeat.clearance === 'confidential' ? 'confidential' : 'internal')
     if (targetSeat.preset === 'cabinet-external' && requestedClass === 'confidential') {
-      return { ok: false, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
+      return { ok: false, statusCode: 400, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
     }
-    // Lite-IFC guard: never allow a confidential-tainted session to silently publish into
-    // shared public/internal KB without explicit human confirm.
-    const confidentialLeakRisk = taint.confidentialRead && targetScope === 'shared' && requestedClass !== 'confidential'
+    const targetIsExternal = targetScope !== 'shared' && targetSeat.preset === 'cabinet-external'
+    if (taint.confidentialRead && targetIsExternal && input.principalInitiated !== true) {
+      return {
+        ok: false,
+        statusCode: 403,
+        error: 'Confidential-tainted sessions cannot ingest knowledge into a cabinet-external seat.',
+      }
+    }
+    // Lite-IFC guard (BUG-640): never allow a confidential-tainted session (or sealed deliverable) to
+    // auto-apply into shared non-confidential KB, an external/internal seat, or another seat's KB without explicit human confirm.
+    const sourceMayCarryConfidential = taint.confidentialRead
+      || (input.sourceKind === 'deliverable' && input.callerSeat.preset === 'cabinet-sealed')
+    const confidentialLeakRisk = sourceMayCarryConfidential && (
+      requestedClass !== 'confidential'
+      || targetIsExternal
+      || (targetScope !== 'shared' && (targetSeat.clearance !== 'confidential' || targetScope !== input.callerSeat.id))
+    )
+    // BUG-645: untrusted-tainted sessions always mark ingested docs external-untrusted regardless of sourceKind.
     const effectiveTrust: KnowledgeTrust = input.trust
-      ?? (taint.untrustedInput && input.sourceKind !== 'deliverable' ? 'external-untrusted' : 'curated')
+      ?? (taint.untrustedInput ? 'external-untrusted' : 'curated')
 
     const targetDir = targetScope === 'shared'
       ? join(this.host.dataDir, 'shared', 'knowledge')
@@ -674,13 +719,30 @@ export class CabinetGrowthCoordinator {
     },
   ): Promise<
     | { readonly ok: true; readonly record: GrowthProposalRecord; readonly proposals: readonly GrowthProposalRecord[] }
-    | { readonly ok: false; readonly error: string }
+    | { readonly ok: false; readonly statusCode?: number; readonly error: string }
   > {
     return this.host.withBrainWriteLock('brain:all', () => {
       const list = loadGrowthProposals(this.host.dataDir)
       const idx = list.findIndex(p => p.id === id)
       const target = idx !== -1 ? list[idx] : undefined
-      if (target === undefined) return { ok: false as const, error: `Growth proposal "${id}" not found.` }
+      if (target === undefined) {
+        return { ok: false as const, statusCode: 404, error: `Growth proposal "${id}" not found.` }
+      }
+      // BUG-651: enforce monotonic lifecycle state machine (`confirm`/`dismiss` require `pending`; `revert` requires `applied`).
+      if ((decision === 'confirm' || decision === 'dismiss') && target.status !== 'pending') {
+        return {
+          ok: false as const,
+          statusCode: 409,
+          error: `Growth proposal "${id}" is not pending (status: ${target.status}).`,
+        }
+      }
+      if (decision === 'revert' && target.status !== 'applied') {
+        return {
+          ok: false as const,
+          statusCode: 409,
+          error: `Growth proposal "${id}" is not applied (status: ${target.status}).`,
+        }
+      }
 
       if (decision === 'dismiss') {
         const nextRec: GrowthProposalRecord = { ...target, status: 'dismissed', resolvedAt: new Date().toISOString() }
@@ -692,7 +754,7 @@ export class CabinetGrowthCoordinator {
       if (target.kind === 'skill') {
         if (decision === 'confirm') {
           const applied = applySkillProposalOnDisk(this.host.dataDir, target, edits)
-          if (!applied.ok) return { ok: false as const, error: applied.reason }
+          if (!applied.ok) return { ok: false as const, statusCode: 400, error: applied.reason }
           const nextList = list.map((r, i) => (i === idx ? applied.record : r))
           saveGrowthProposals(this.host.dataDir, nextList)
           this.host.invalidateSkillCatalog(target.targetScope === 'shared' ? undefined : target.targetScope)
@@ -703,7 +765,7 @@ export class CabinetGrowthCoordinator {
           return { ok: true as const, record: applied.record, proposals: selectActiveGrowthProposals(nextList) }
         }
         const reverted = revertSkillProposalOnDisk(this.host.dataDir, target)
-        if (!reverted.ok) return { ok: false as const, error: reverted.reason }
+        if (!reverted.ok) return { ok: false as const, statusCode: 409, error: reverted.reason }
         const nextList = list.map((r, i) => (i === idx ? reverted.record : r))
         saveGrowthProposals(this.host.dataDir, nextList)
         this.host.invalidateSkillCatalog(target.targetScope === 'shared' ? undefined : target.targetScope)
@@ -714,7 +776,7 @@ export class CabinetGrowthCoordinator {
         const src = target.sourceRef
         const fileName = target.sourceFileName ?? target.title
         if (src === undefined || !existsSync(src)) {
-          return { ok: false as const, error: `Source file for "${fileName}" is no longer available.` }
+          return { ok: false as const, statusCode: 404, error: `Source file for "${fileName}" is no longer available.` }
         }
         const targetDir = target.targetScope === 'shared'
           ? join(this.host.dataDir, 'shared', 'knowledge')
@@ -722,7 +784,7 @@ export class CabinetGrowthCoordinator {
         const targetSeat = target.targetScope === 'shared' ? undefined : this.host.getSeatById(target.targetScope)
         const cls = edits?.classification ?? target.classification ?? 'internal'
         if (targetSeat?.preset === 'cabinet-external' && cls === 'confidential') {
-          return { ok: false as const, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
+          return { ok: false as const, statusCode: 400, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
         }
         const res = ingestFileIntoKnowledgeDir({
           sourceCanonicalPath: src,
@@ -760,7 +822,7 @@ export class CabinetGrowthCoordinator {
         const res = decision === 'confirm'
           ? pruneLearnedSkillOnDisk(this.host.dataDir, target)
           : revertSkillProposalOnDisk(this.host.dataDir, target)
-        if (!res.ok) return { ok: false as const, error: res.reason }
+        if (!res.ok) return { ok: false as const, statusCode: 409, error: res.reason }
         const nextList = list.map((r, i) => (i === idx ? res.record : r))
         saveGrowthProposals(this.host.dataDir, nextList)
         this.host.invalidateSkillCatalog(target.targetScope === 'shared' ? undefined : target.targetScope)
@@ -771,7 +833,7 @@ export class CabinetGrowthCoordinator {
         const res = decision === 'confirm'
           ? applyRuleProposalOnDisk(this.host.dataDir, target)
           : revertRuleProposalOnDisk(this.host.dataDir, target)
-        if (!res.ok) return { ok: false as const, error: res.reason }
+        if (!res.ok) return { ok: false as const, statusCode: 409, error: res.reason }
         const nextList = list.map((r, i) => (i === idx ? res.record : r))
         saveGrowthProposals(this.host.dataDir, nextList)
         this.host.refreshSeatSnapshot(
@@ -781,7 +843,7 @@ export class CabinetGrowthCoordinator {
         return { ok: true as const, record: res.record, proposals: selectActiveGrowthProposals(nextList) }
       }
 
-      return { ok: false as const, error: `Action "${decision}" is not supported for proposal kind "${target.kind}".` }
+      return { ok: false as const, statusCode: 409, error: `Action "${decision}" is not supported for proposal kind "${target.kind}".` }
     })
   }
 

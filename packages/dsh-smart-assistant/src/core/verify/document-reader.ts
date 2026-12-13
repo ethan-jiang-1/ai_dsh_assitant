@@ -307,12 +307,20 @@ function extractPptxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
   return { lines, corrupt: false }
 }
 
+const MAX_XLSX_COL_INDEX = 16_383 // OOXML Excel maximum column XFD (16,384 columns, 0-based)
+const MAX_XLSX_COL_GAP = 64 // Bound tab-padding across sparse wide rows to prevent memory/output blowup
+const MAX_XLSX_CELLS_PER_ROW = 4_096
+
 function columnLettersToIndex(letters: string): number {
+  if (letters.length === 0 || letters.length > 3) return -1
   let idx = 0
   for (let i = 0; i < letters.length; i += 1) {
-    idx = idx * 26 + (letters.charCodeAt(i) - 64)
+    const code = letters.charCodeAt(i)
+    if (code < 65 || code > 90) return -1
+    idx = idx * 26 + (code - 64)
   }
-  return idx - 1
+  const zeroBased = idx - 1
+  return zeroBased >= 0 && zeroBased <= MAX_XLSX_COL_INDEX ? zeroBased : -1
 }
 
 function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult {
@@ -332,19 +340,23 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
     .filter(e => /^xl\/worksheets\/sheet\d+\.xml$/i.test(e.name))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
   const lines: string[] = []
-  sheets.forEach((sheet, idx) => {
+  for (const [idx, sheet] of sheets.entries()) {
     lines.push(`[Sheet ${idx + 1}]`)
     const xml = sheet.data.toString('utf8')
     for (const row of extractXmlElements(xml, 'row')) {
-      const cells: string[] = []
-      // BUG-368: retain self-closing/empty `<c>` cells and align by `r="COL<row>"` coordinate.
+      const rowCells = new Map<number, string>()
+      let nextSeqIdx = 0
+      // BUG-368 + BUG-643: sparse column map bounded to OOXML XFD (16,383) to prevent RangeError/OOM bombs.
       for (const cell of extractXmlElements(row.body, 'c', { includeSelfClosing: true })) {
         const attrs = cell.attrs
         const body = cell.body
         const refMatch = /\br=(?:"([a-z]+)\d+"|'([a-z]+)\d+')/i.exec(attrs)
         const colLetters = (refMatch?.[1] ?? refMatch?.[2])?.toUpperCase()
-        const targetIdx = colLetters !== undefined ? columnLettersToIndex(colLetters) : cells.length
-        while (cells.length < targetIdx) cells.push('')
+        const targetIdx = colLetters !== undefined ? columnLettersToIndex(colLetters) : nextSeqIdx
+        if (targetIdx < 0 || targetIdx > MAX_XLSX_COL_INDEX) {
+          return { lines: [], corrupt: true }
+        }
+        nextSeqIdx = targetIdx + 1
         const isShared = /\bt=(?:"s"|'s')/.test(attrs)
         const vMatch = body === '' ? undefined : extractXmlElements(body, 'v')[0]
         const inlineRuns = body === '' ? [] : extractXmlElements(stripPhoneticRuns(body), 't')
@@ -355,12 +367,26 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
         } else if (inlineRuns.length > 0) {
           val = inlineRuns.map(t => decodeXmlEntities(t.body)).join('')
         }
-        cells[targetIdx] = val
+        if (val !== '' && rowCells.size < MAX_XLSX_CELLS_PER_ROW) {
+          rowCells.set(targetIdx, val)
+        }
       }
-      while (cells.length > 0 && cells[cells.length - 1] === '') cells.pop()
-      if (cells.length > 0) lines.push(cells.join('\t'))
+      if (rowCells.size > 0) {
+        const sorted = [...rowCells.entries()].sort((a, b) => a[0] - b[0])
+        let rowText = ''
+        let prevCol = 0
+        for (const [i, entry] of sorted.entries()) {
+          const [col, val] = entry
+          const pad = i === 0
+            ? Math.min(col, MAX_XLSX_COL_GAP)
+            : Math.min(Math.max(1, col - prevCol), MAX_XLSX_COL_GAP)
+          rowText += `${'\t'.repeat(pad)}${val}`
+          prevCol = col
+        }
+        lines.push(rowText)
+      }
     }
-  })
+  }
   return { lines, corrupt: false }
 }
 
@@ -473,24 +499,42 @@ export function extractDocumentLines(canonicalPath: string): DocumentLinesResult
     }
   }
   if (ext === '.docx' || ext === '.xlsx' || ext === '.pptx') {
-    const buf = readFileSync(canonicalPath)
     const format: 'docx' | 'xlsx' | 'pptx' = ext === '.docx' ? 'docx' : ext === '.xlsx' ? 'xlsx' : 'pptx'
-    const zipRes = ext === '.docx'
-      ? extractDocxLines(buf, budget)
-      : ext === '.xlsx'
-        ? extractXlsxLines(buf, budget)
-        : extractPptxLines(buf, budget)
-    if (zipRes.corrupt) {
-      return { ok: false, path: canonicalPath, format, error: `Corrupt or invalid ${format.toUpperCase()} ZIP archive` }
+    try {
+      const buf = readFileSync(canonicalPath)
+      const zipRes = ext === '.docx'
+        ? extractDocxLines(buf, budget)
+        : ext === '.xlsx'
+          ? extractXlsxLines(buf, budget)
+          : extractPptxLines(buf, budget)
+      if (zipRes.corrupt) {
+        return { ok: false, path: canonicalPath, format, error: `Corrupt or invalid ${format.toUpperCase()} ZIP archive` }
+      }
+      return { ok: true, path: canonicalPath, format, lines: zipRes.lines, budgetExceeded: budget.exceeded }
+    } catch (err) {
+      return {
+        ok: false,
+        path: canonicalPath,
+        format,
+        error: `Failed to parse ${format.toUpperCase()}: ${err instanceof Error ? err.message : String(err)}`,
+      }
     }
-    return { ok: true, path: canonicalPath, format, lines: zipRes.lines, budgetExceeded: budget.exceeded }
   }
   if (ext === '.pdf') {
-    let lines = extractPdfLines(readFileSync(canonicalPath), budget)
-    if (lines.length === 0 && !budget.exceeded) {
-      lines = ['[PDF contains no extractable plain text streams — may be scanned image or encrypted; ask principal to open in right-sidebar preview.]']
+    try {
+      let lines = extractPdfLines(readFileSync(canonicalPath), budget)
+      if (lines.length === 0 && !budget.exceeded) {
+        lines = ['[PDF contains no extractable plain text streams — may be scanned image or encrypted; ask principal to open in right-sidebar preview.]']
+      }
+      return { ok: true, path: canonicalPath, format: 'pdf', lines, budgetExceeded: budget.exceeded }
+    } catch (err) {
+      return {
+        ok: false,
+        path: canonicalPath,
+        format: 'pdf',
+        error: `Failed to parse PDF: ${err instanceof Error ? err.message : String(err)}`,
+      }
     }
-    return { ok: true, path: canonicalPath, format: 'pdf', lines, budgetExceeded: budget.exceeded }
   }
   return { ok: false, path: canonicalPath, format: 'unsupported', error: `Unsupported document extension "${ext}"` }
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -159,7 +159,7 @@ describe('P3 Knowledge Collections & Refined Lite-IFC (core)', () => {
     }
 
     const financeCols = resolveSeatKnowledgeCollections({ dataDir, seat: SEALED_SEAT, includeTopics: true })
-    expect(financeCols.map(c => c.id)).toEqual(['handbook', 'finance-rules', 'seat-topics'])
+    expect(financeCols.map(c => c.id)).toEqual(['handbook', 'finance-rules', 'finance-topics'])
 
     const researchCols = resolveSeatKnowledgeCollections({ dataDir, seat: researchWithMount, includeTopics: true })
     expect(researchCols.map(c => c.id)).toEqual(['handbook', 'bench'])
@@ -233,9 +233,9 @@ describe('P3 Knowledge Collections & Refined Lite-IFC (core)', () => {
     expect(marginRes.hits[0]!.snippet).toContain('42%')
     expect(marginRes.hits[0]!.lineStart).toBeGreaterThanOrEqual(1)
 
-    // Folded seat topics/ also recalls seamlessly
+    // Folded seat topics/ also recalls seamlessly under seat-scoped collection id
     const topicRes = await idx.search({ query: '大客户账期', collections: financeCols })
-    expect(topicRes.hits.some(h => h.collectionId === 'seat-topics' && h.relativePath === 'cashflow.md')).toBe(true)
+    expect(topicRes.hits.some(h => h.collectionId === 'finance-topics' && h.relativePath === 'cashflow.md')).toBe(true)
 
     // Corrupt the derived DB on disk and verify a fresh index self-heals automatically
     idx.close()
@@ -245,5 +245,131 @@ describe('P3 Knowledge Collections & Refined Lite-IFC (core)', () => {
     const afterCorrupt = await recovered.search({ query: 'verify_deliverable', collections: financeCols })
     expect(afterCorrupt.backend).toBe('sqlite-fts5')
     expect(afterCorrupt.hits.some(h => h.collectionId === 'handbook')).toBe(true)
+  })
+
+  it('BUG-639: isolates seat topics and colliding custom collection IDs in shared SQLite index by root_path & abs_path', async () => {
+    const root = mkTemp('cabinet-b639-iso-')
+    const dataDir = join(root, 'cabinet')
+    const dbPath = join(root, 'cache', 'kb-index.db')
+    const finTopics = join(dataDir, 'advisors', 'finance', 'topics')
+    const resTopics = join(dataDir, 'advisors', 'research', 'topics')
+    const finCustom = join(dataDir, 'advisors', 'finance', 'custom-kb')
+    const resCustom = join(dataDir, 'advisors', 'research', 'custom-kb')
+    for (const d of [finTopics, resTopics, finCustom, resCustom]) mkdirSync(d, { recursive: true })
+
+    // Identical filenames, byte lengths, and mtimes across sealed finance vs external research
+    const finContent = '# Secrets\nBOARD_PRIVATE_MARGIN_778899\n'
+    const resPublic = '# Public\nMARKET_BENCHMARK_OPEN_112233\n'
+    expect(Buffer.byteLength(finContent)).toBe(Buffer.byteLength(resPublic))
+    const sameTime = new Date('2026-12-13T00:00:00Z')
+    const pairs = [
+      [finTopics, finContent],
+      [resTopics, resPublic],
+      [finCustom, finContent],
+      [resCustom, resPublic],
+    ] as const
+    for (const [dir, content] of pairs) {
+      const p = join(dir, 'note.md')
+      writeFileSync(p, content, 'utf8')
+      utimesSync(p, sameTime, sameTime)
+    }
+
+    const finCols = resolveSeatKnowledgeCollections({
+      dataDir,
+      seat: {
+        ...SEALED_SEAT,
+        knowledge: [{
+          id: 'shared-collision',
+          title: 'Finance Custom',
+          scope: 'mount',
+          path: finCustom,
+          classification: 'confidential',
+          trust: 'curated',
+          readOnly: true,
+        }],
+      },
+      includeTopics: true,
+    })
+    const resCols = resolveSeatKnowledgeCollections({
+      dataDir,
+      seat: {
+        ...EXTERNAL_SEAT,
+        knowledge: [{
+          id: 'shared-collision',
+          title: 'Research Custom',
+          scope: 'mount',
+          path: resCustom,
+          classification: 'public',
+          trust: 'curated',
+          readOnly: true,
+        }],
+      },
+      includeTopics: true,
+    })
+
+    const idx = new CabinetKnowledgeIndex(dbPath)
+    indexes.push(idx)
+
+    // 1. Sealed seat indexes its topics & colliding custom ID first
+    const finHit = await idx.search({ query: 'BOARD_PRIVATE_MARGIN_778899', collections: finCols })
+    expect(finHit.backend).toBe('sqlite-fts5')
+    expect(finHit.hits.length).toBeGreaterThanOrEqual(2)
+
+    // 2. External seat querying the sealed token MUST get 0 hits; querying its own returns ONLY research-scoped hits
+    const leakAttempt = await idx.search({ query: 'BOARD_PRIVATE_MARGIN_778899', collections: resCols })
+    expect(leakAttempt.hits).toHaveLength(0)
+
+    const resOwn = await idx.search({ query: 'MARKET_BENCHMARK_OPEN_112233', collections: resCols })
+    expect(resOwn.hits.some(h => h.collectionId === 'research-topics' && h.absolutePath === join(resTopics, 'note.md'))).toBe(true)
+    expect(resOwn.hits.some(h => h.collectionId === 'shared-collision' && h.absolutePath === join(resCustom, 'note.md'))).toBe(true)
+    expect(resOwn.hits.every(h => !h.absolutePath.includes('advisors/finance'))).toBe(true)
+
+    // 3. Alternating back to finance still preserves finance's indexed docs without thrashing
+    const finAfter = await idx.search({ query: 'BOARD_PRIVATE_MARGIN_778899', collections: finCols })
+    expect(finAfter.hits.some(h => h.collectionId === 'finance-topics' && h.absolutePath === join(finTopics, 'note.md'))).toBe(true)
+    expect(finAfter.hits.some(h => h.collectionId === 'shared-collision' && h.absolutePath === join(finCustom, 'note.md'))).toBe(true)
+  })
+
+  it('BUG-643: corrupt or hostile XLSX in a KB collection does not wipe kb-index.db or break healthy sibling search', async () => {
+    const root = mkTemp('cabinet-b643-kb-')
+    const dataDir = join(root, 'cabinet')
+    const dbPath = join(root, 'cache', 'kb-index.db')
+    const kbDir = join(dataDir, 'shared', 'knowledge')
+    mkdirSync(kbDir, { recursive: true })
+    writeFileSync(join(kbDir, 'index.yaml'), 'id: handbook\ntitle: 规范\nclassification: internal\ntrust: curated\n', 'utf8')
+    writeFileSync(join(kbDir, 'healthy.md'), '# Healthy Policy\nHEALTHY_SIBLING_TOKEN_42\n', 'utf8')
+
+    // Build minimal stored-ZIP oom.xlsx with hostile r="ZZZZZZ1"
+    const xml = Buffer.from('<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="ZZZZZZ1"><v>1</v></c></row></sheetData></worksheet>', 'utf8')
+    const name = Buffer.from('xl/worksheets/sheet1.xml', 'utf8')
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt32LE(xml.length, 18)
+    local.writeUInt32LE(xml.length, 22)
+    local.writeUInt16LE(name.length, 26)
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt32LE(xml.length, 20)
+    central.writeUInt32LE(xml.length, 24)
+    central.writeUInt16LE(name.length, 28)
+    const cdStart = local.length + name.length + xml.length
+    const eocd = Buffer.alloc(22)
+    eocd.writeUInt32LE(0x06054b50, 0)
+    eocd.writeUInt16LE(1, 8)
+    eocd.writeUInt16LE(1, 10)
+    eocd.writeUInt32LE(central.length + name.length, 12)
+    eocd.writeUInt32LE(cdStart, 16)
+    writeFileSync(join(kbDir, 'oom.xlsx'), Buffer.concat([local, name, xml, central, name, eocd]))
+
+    const idx = new CabinetKnowledgeIndex(dbPath)
+    indexes.push(idx)
+    const cols = resolveSeatKnowledgeCollections({ dataDir, seat: SEALED_SEAT, includeTopics: false })
+    const res = await idx.search({ query: 'HEALTHY_SIBLING_TOKEN_42', collections: cols })
+    expect(res.backend).toBe('sqlite-fts5')
+    expect(existsSync(dbPath)).toBe(true)
+    expect(res.hits.some(h => h.relativePath === 'healthy.md')).toBe(true)
   })
 })

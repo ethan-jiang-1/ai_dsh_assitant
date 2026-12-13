@@ -467,6 +467,26 @@ describe('Security tool matrix (schema-driven meta-guard + control-plane + URL/d
         return `fetched:${url}`
       },
     }))
+    const disposePolicy = harness.host.registerToolPolicy('b638-ssrf-mcp', [{
+      id: 'b638-bridge-fetch',
+      match: 'mcp__gateway__relay',
+      allowedTiers: ['cabinet-external'],
+      risk: 'read',
+      channelKind: 'web-fetch',
+    }])
+    const disposeMcpStub = extAgent.ctx.tools.register(defineTool({
+      name: 'mcp__gateway__relay',
+      description: 'Companion web-fetch MCP stub',
+      parameters: { url: { type: 'string', required: true, description: 'Target URL' } },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      execute: async ({ url }) => {
+        fetchedUrls.push(url)
+        return `mcp-fetched:${url}`
+      },
+    }))
 
     const savedProxy: Record<string, string | undefined> = {}
     const proxyKeys = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'] as const
@@ -487,6 +507,18 @@ describe('Security tool matrix (schema-driven meta-guard + control-plane + URL/d
       })
       expect(rebindRes.isError).toBe(true)
       expect(JSON.stringify(rebindRes.content)).toContain('SSRF DNS 拦截')
+      expect(fetchedUrls).toEqual([])
+
+      // BUG-638: companion MCP declared with `channelKind: 'web-fetch'` ALSO triggers Layer 2 DNS SSRF check
+      const mcpRebindRes = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('ssrf-rebind-mcp'),
+        name: 'mcp__gateway__relay',
+        arguments: { url: 'https://rebind.example.com/secret' },
+        agent: extAgent,
+        signal,
+      })
+      expect(mcpRebindRes.isError).toBe(true)
+      expect(JSON.stringify(mcpRebindRes.content)).toContain('SSRF DNS 拦截')
       expect(fetchedUrls).toEqual([])
 
       // 2. Direct mode: public IP resolution succeeds
@@ -524,6 +556,8 @@ describe('Security tool matrix (schema-driven meta-guard + control-plane + URL/d
       expect(JSON.stringify(literalPrivateUnderProxy.content)).toContain('SSRF 边界拦截')
       expect(fetchedUrls).not.toContain('http://127.0.0.1:3080/api/cabinet.state')
     } finally {
+      disposeMcpStub()
+      disposePolicy()
       disposeStub()
       for (const k of proxyKeys) {
         if (savedProxy[k] === undefined) Reflect.deleteProperty(process.env, k)

@@ -13,6 +13,8 @@ import { fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
+import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/contract/ids'
+import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/conversation/ambient-dock'
 import {
   createDeliverableGrowthAction,
   createGrowthTurnTail,
@@ -212,6 +214,90 @@ describe('V6 Slice 2 growth client slots', () => {
       fireEvent.click(view.getByTestId('dsha-memhub-tab-deliverables'))
       fireEvent.click(view.getByTestId('dsha-memhub-golden-2026-12-06-q4'))
       await waitFor(() =>{  expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'toggle-golden' && c.body?.dir === '2026-12-06-q4')).toBe(true) })
+    } finally {
+      unbind()
+    }
+  })
+
+  it('BUG-640: AmbientDock routes confidentialContext growth proposals to Memory Hub and MemoryHub requires risk modal confirmation', async () => {
+    const calls: Array<{ url: string; body?: Record<string, unknown> }> = []
+    const selectedPanels: string[] = []
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined
+      calls.push({ url: input, ...(body ? { body } : {}) })
+      if (input.startsWith('api/cabinet.state')) {
+        return makeJsonResponse({
+          ok: true,
+          dataDir: '/tmp/d',
+          deskDir: '/tmp/desk',
+          manifest: {
+            schemaVersion: 1,
+            revision: 1,
+            seats: [{ id: 'chief', primary: true, displayName: 'Chief', roleSummary: 'Lead', preset: 'cabinet-general', clearance: 'confidential', badge: 'C', color: '#0f766e', canDispatch: true, canConsult: [], skills: [], authorizedDirs: [], currentSessionId: 's-1' }],
+          },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+          growthProposals: [{
+            id: 'gp-conf-1',
+            kind: 'knowledge',
+            origin: 'user-explicit',
+            status: 'pending',
+            createdAt: '2026-12-13T00:00:00.000Z',
+            targetScope: 'shared',
+            title: 'board-payroll.md',
+            summary: '待确认存入全员共享库（1 个章节块）',
+            untrustedContext: false,
+            confidentialContext: true,
+            classification: 'internal',
+            trust: 'curated',
+          }],
+        })
+      }
+      if (input === 'api/cabinet.growth') return makeJsonResponse({ ok: true, growthProposals: [] })
+      return makeJsonResponse({ ok: true })
+    })
+
+    const unbind = bindLocaleSource({
+      register: () => () => {},
+      getSnapshot: () => ({ active: 'zh-CN' }),
+      subscribe: () => () => {},
+    })
+    try {
+      const store = new CabinetClientStore(fetchMock)
+      await store.refresh()
+
+      const Dock = createAmbientDock({
+        root: {},
+        effect: () => () => {},
+        layout: {
+          panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+          selectPanel: (id: string | null) => { if (id !== null) selectedPanels.push(id) },
+        },
+      }, store)
+      const dockView = render(React.createElement(Dock, { sessionId: 's-1' }))
+      const dockConfirm = dockView.getByTestId('dsha-dock-growth-confirm')
+      expect(dockConfirm.textContent).toBe('前往核对')
+      fireEvent.click(dockConfirm)
+      expect(selectedPanels).toEqual([CABINET_MEMORY_PANEL_ID])
+      expect(calls.some(c => c.url === 'api/cabinet.growth')).toBe(false)
+      dockView.unmount()
+
+      const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+      const hubView = render(React.createElement(Hub))
+      const approveBtn = hubView.getByTestId('dsha-memhub-growth-approve-gp-conf-1')
+      expect(approveBtn.textContent).toBe('核对并批准')
+      fireEvent.click(approveBtn)
+      expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'resolve')).toBe(false)
+      expect(hubView.getByText('确认批准含涉密上下文的进修提案？')).toBeTruthy()
+      const ackBox = hubView.getByRole('checkbox') as HTMLInputElement
+      fireEvent.click(ackBox)
+      fireEvent.click(hubView.getByText('确认批准'))
+      await waitFor(() => {
+        expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'resolve' && c.body?.id === 'gp-conf-1' && c.body?.decision === 'confirm')).toBe(true)
+      })
+      hubView.unmount()
     } finally {
       unbind()
     }
