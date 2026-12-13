@@ -42,6 +42,7 @@ import { homedir } from 'node:os'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { connect } from 'node:net'
 import { chooseLaunchMode, isPluginSubcommand, resolveSessionCwd } from './launch-mode.ts'
+import { readVendorStamp } from './vendor-stamp.ts'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const devHome = join(repoRoot, 'runtime', 'harness-home')
@@ -204,6 +205,7 @@ const launch = chooseLaunchMode({
   recordMtime,
   recordedSha,
   headSha,
+  stampSha: readVendorStamp(repoRoot)?.vendorSha,
 })
 if (launch.mode === 'built') {
   console.error('[dsh] launching from built vendor lib/ (source launch: ASSISTANT_DSH_FROM_SOURCE=1)')

@@ -52,6 +52,7 @@
 | `probes/cdp/webui-frozen-journeys.ts` | `cdp`（Opt-in / CI） | 4 · 5（浏览器面） | 真 `bin` + 真 profile + `--patch` 回放 + `/dsh/` `prefix-proxy.ts` 驱动的 **J1–J12** 冻结 Web 旅程（首步深想/指派、原生 `timed` `ask_user_question` 芯片拍板、多事项卡、右栏溯源、AmbientDock、Routine、归档恢复、快捷键平权、专席表面态、`Page.reload()` 恢复、Brand/主理人护栏与后台轮询、V6 资料库 FTS5 试搜/打法库脱敏导出、冷启 RPC 预算 + 3× WS 断流恢复 + 并发双击单飞，前后端双核验） | `pnpm cdp:journeys` |
 | `probes/cdp/webui-ux-walk.ts`（`--dirty-seed`） | `cdp`（Opt-in / CI） | 4（浏览器脏态面） | 隔离临时 home 预埋脏态（含 Lite-IFC 审计流水）并实测 UI↔落盘闭环 + 全屏全页签（含 `--lang en --scheme dark` 暗色英文与跨面板角标核对）与 5 视口（`1440×900`/`1280×800`/`1024×768`/`1024×560`/`720×450`）确定性物理（含窗口拖拽遮挡 `evaluateWindowDragRegions`、主动键盘焦点环 `ringCutBy`、移动输入框防压扁）与 `en` 纯净度不变量（[`probes/cdp/geometry-invariants.ts`](../probes/cdp/geometry-invariants.ts)） | `pnpm walk:dirty` |
 | `tests/live/*.live.e2e.ts` | `live`（默认随 `pnpm test` 执行；直读 DSH 原生 `.credentials.yaml` 或 `DEEPSEEK_API_KEY`，未配置或 `ASSISTANT_SKIP_LIVE=1` 时显式自跳） | 4·5（真模型面） | 经 `@deepseek-ai/dsh-credentials-local` 隔离投影驱动真 `deepseek-official` / `deepseek-account` 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `pnpm test` / `node checks/test/run.ts --lane live` |
+| `.github/workflows/e2e.yml` | 真模型证据的 CI 载体（`schedule` + `workflow_dispatch`，**不随 push/PR 触发**） | 4·5 | 定时或手动跑 `--lane live`；缺 `DEEPSEEK_API_KEY` 时 preflight **失败**（不报「全跳过还绿」）。不随提交触发的原因：密钥是否配置是配置事实，与任一提交无关，push 触发只会让每次提交都带一条零信号红 | Actions 手动触发 / 每日 18:00 UTC |
 | `checks/release/release-smoke.ts` | 发版地板 | 4（子进程产物面） | `pnpm pack` → 干净 profile 真安装 → 证明 `cabinet-host` + `cabinet-roster` 经裸包名解析后 ACTIVE | `pnpm release-smoke` |
 | `checks/release/dist-freshness.ts` | 发版地板 | — | 重算 `_dist` tarball 侧车的 `sourceHash`/`sha256`：旧包或随包输入已变即红；无本地 tarball（干净 clone / CI）显式 skip | `pnpm dist-freshness` |
 | `checks/eval/run.ts` | `eval`（Opt-in） | — | 8 簇 31 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
@@ -74,8 +75,8 @@
 
 ## 四、开发运行态分叉说明（`tsx` 回落 vs `built` 模式）
 
-- `tools/dev/dsh.ts`（[`tools/dev/launch-mode.ts`](../tools/dev/launch-mode.ts)）默认优先走已构建的 `vendor/dsh/apps/cli/lib/bin.js`（`built` 模式）；若 `vendor/UPSTREAM.md` 比构建产物新或尚未构建，会静默回落 `tsx` 源码模式（通过 `tsconfig.tsx.json` 映射 `@deepseek-ai/*` 到 `src/`，会掩盖 `const enum` 擦除类构建缺陷）。
-- 强制验证真实 `built` 运行态时，请确认未设置 `ASSISTANT_DSH_FROM_SOURCE=1` 且先跑一次 `bash tools/dev/prepare.sh` 使 `vendor/dsh/apps/cli/lib/bin.js` 新于 `vendor/UPSTREAM.md`（随后运行 `pnpm dsh --profile dev --dump-config` 即可确认进入 `built` 模式），或直接运行 `pnpm test:e2e` / `pnpm release-smoke`。
+- `tools/dev/dsh.ts`（[`tools/dev/launch-mode.ts`](../tools/dev/launch-mode.ts)）默认优先走已构建的 `vendor/dsh/apps/cli/lib/bin.js`（`built` 模式）；优先比对 [`tools/dev/vendor-stamp.ts`](../tools/dev/vendor-stamp.ts) 写出的内容寻址印记（`runtime/state/vendor-artifacts.stamp.json` 的 `vendorSha === HEAD`），仅在尚未生成印记的旧本地树上回退 `vendor/UPSTREAM.md` mtime 比较；一旦缺建、SHA 不符、无有效印记且产物过旧或显式设置 `ASSISTANT_DSH_FROM_SOURCE=1`，即静默回落 `tsx` 源码模式（通过 `tsconfig.tsx.json` 映射 `@deepseek-ai/*` 到 `src/`，会掩盖 `const enum` 擦除类构建缺陷）。
+- 强制验证真实 `built` 运行态时，请确认未设置 `ASSISTANT_DSH_FROM_SOURCE=1` 且先跑一次 `bash tools/dev/prepare.sh` 补齐全部 `vendor/dsh` 产物并落盘印记（随后运行 `pnpm dsh --profile dev --dump-config` 即可确认进入 `built` 模式），或直接运行 `pnpm test:e2e` / `pnpm release-smoke`。
 
 ---
 
@@ -126,5 +127,5 @@
 
 ## 九、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **测试与评测决策正本**：[四平面 DSH-First 测试工程与 Opt-in 评测](../notes/implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) · [插件测试五级台阶内化](../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md) · [提交的多轮会话转录归一化不动点](../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md)
+- **测试与评测决策正本**：[四平面 DSH-First 测试工程与 Opt-in 评测](../notes/implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) · [插件测试五级台阶内化](../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md) · [提交的多轮会话转录归一化不动点](../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [CI 环境前置断言、按钉位缓存与收尾去重](../notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md)
 - **已否决禁区（重提前先读重启条件）**：[重型外部 Eval 框架 / 行覆盖 KPI 与 CI retry / 在线浏览器与未校准 VLM 进 PR 阻断门](../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) · [为缩短套件墙钟拆出探针表车道](../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md)（A/B 证明收益落在负载噪声内；重启条件是「连续 3 次暖跑中位数里该文件 ≥50% 且 ≥15s」）。

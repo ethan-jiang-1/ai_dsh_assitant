@@ -5,7 +5,7 @@
 | `pnpm start` | 一键准备、构建自证、启动隔离 dev Web 并跑 preflight |
 | `pnpm dsh <args>` | 在隔离 `runtime/harness-home` 下运行钉住的 DSH CLI |
 | `pnpm gen-paths` | 从 `vendor/dsh` 重新生成运行期 `tsconfig.tsx.json` |
-| `pnpm typecheck` | 纯 `--noEmit` 类型检查（纯核独立程序 `packages/dsh-smart-assistant/tsconfig.core.json` + `dsh-smart-assistant` + `tests` + `scripts`） |
+| `pnpm typecheck` | 纯 `--noEmit` 并行类型检查（先运行 `vendor-artifacts` 全树就绪前置，再并发跑 `packages/dsh-smart-assistant/tsconfig.core.json` + `host` + `client` + `tests` + `scripts`） |
 | `pnpm lint` | 全仓类型感知静态检查（`oxlint --type-aware --disable-nested-config .`，含 `sonarjs` 与 `@stylistic`） |
 | `pnpm lint:fix` | 自动修复全仓可修格式与静态规则问题（`oxlint --type-aware --disable-nested-config --fix .`） |
 | `pnpm lint:staged` | 对显式文件运行无类型推导极速 Lint（`oxlint --config .oxlintrc.staged.json --disable-nested-config`，供 `pre-commit` Hook 复用） |
@@ -21,8 +21,8 @@
 | `pnpm verify` | 跑全量 V2 精兵门禁（总表见 `docs/policy.md`） |
 | `pnpm verify:fast` | 跳过慢速重建门禁的快速校验 |
 | `pnpm verify-notes-archive` | 只读校验 `notes/archived/manifest.json` 封条；加 `--write` 先证明旧封条仍匹配再追加新文件哈希 |
-| `pnpm check` | 收尾地板：`typecheck` → `lint` → `dup` → `test` → `verify` |
-| `pnpm check:ci` | CI 阻塞地板（与 `.github/workflows/ci.yml` 同一份清单，CI 只调它）：`prepare` → `check` → `probe:gates` → `setup` → `cdp:journeys` → `walk:dirty` → `pack-parity` → `release-smoke` → `upgrade-smoke`。**不要把它命名为 `ci`**：`pnpm ci` 是 pnpm 内建的 `clean-install`，会静默跑成一次安装 |
+| `pnpm check` | 收尾地板：`build` → `typecheck` → `lint` → `dup` → 全量 Vitest（含 `gate-sampling.test.ts`） → `verify` |
+| `pnpm check:ci` | CI 阻塞地板（与 `.github/workflows/ci.yml` 同一份清单，CI 只调它）：`prepare` → `vendor-artifacts` → `check` → `setup` → `cdp:journeys` → `walk:dirty` → `pack-parity` → `release-smoke` → `upgrade-smoke`。**不要把它命名为 `ci`**：`pnpm ci` 是 pnpm 内建的 `clean-install`，会静默跑成一次安装 |
 | `pnpm check:ui` | 前端改动的单条最小验证地板：`build` → `tests/client` spec → `verify:fast` → `cdp:journeys` → `walk:dirty` |
 | `pnpm e2e` | **最快 E2E 地板（~27s）**：`build` + `cdp:journeys` 的 12 条真浏览器冻结旅程（DOM + 磁盘 + 会话账本）。改动客户端后先跑这条 |
 | `pnpm e2e:full` | `pnpm check:ui` 的别名（~100s）：+ client spec 车道 + `verify:fast` + `walk:dirty` 6 视口几何。改布局/样式时跑 |
@@ -37,6 +37,7 @@
 | `pnpm dev:probe` | 跨 DSH 插件仓通用的活态 dev Tab 现场一瞬查（`tools/dev/dev-tab-probe.ts`，支持 `--repo`/`--home`/`--json`） |
 | `pnpm export-dist` | `pnpm pack` 导出 `_dist/` tarball、校验和、独立 `bootstrap.mjs`、《安装手册》与 `.build.json` 新鲜度侧车 |
 | `pnpm dist-freshness` | 校验 `_dist` tarball 的 build record `sourceHash` 与当前随包输入一致且 `sha256` 匹配；`commit`/`dirty` 仅作人读追溯；无本地 tarball（干净 clone / CI）时显式 skip |
+| `pnpm vendor-artifacts` | 环境前置单一正本判定：读 `vendor/dsh/pnpm-workspace.yaml` 校验 `deps` / `main` / `types` / `bin` / 非通配条件 `exports` / `web-dist` 与本机 `node-api` 二进制；缺失具名报「环境缺口，不是代码回归」 |
 | `pnpm publish-release` | 发版预检（加 `--publish` 执行真发布到 npm） |
 | `pnpm market` | 从已发布包生成市场索引元数据 |
 | `pnpm release-smoke` | 干净临时 home 打包与 headless/web 安装组合与真启动冒烟 |

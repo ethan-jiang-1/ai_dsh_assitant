@@ -29,6 +29,7 @@ export interface LaunchModeInput {
   readonly recordMtime?: number | undefined
   readonly recordedSha?: string | undefined
   readonly headSha?: string | undefined
+  readonly stampSha?: string | undefined
 }
 
 export interface LaunchModeDecision {
@@ -46,6 +47,7 @@ export function chooseLaunchMode({
   recordMtime,
   recordedSha,
   headSha,
+  stampSha,
 }: LaunchModeInput): LaunchModeDecision {
   if (fromSource === true) return { mode: 'source', reason: 'ASSISTANT_DSH_FROM_SOURCE=1' }
   if (built !== true) return { mode: 'source', reason: 'vendor lib/ is not built (run tools/dev/prepare.sh)' }
@@ -59,6 +61,13 @@ export function chooseLaunchMode({
     if (recorded !== head) {
       return { mode: 'source', reason: 'vendor/dsh HEAD does not match the SHA recorded in vendor/UPSTREAM.md' }
     }
+  }
+  const stamped = normaliseSha(stampSha)
+  if (stamped !== undefined) {
+    if (head === undefined || stamped !== head) {
+      return { mode: 'source', reason: 'vendor lib/ stamp does not match vendor/dsh HEAD — rebuild the vendor tree' }
+    }
+    return { mode: 'built', reason: '' }
   }
   if (typeof builtMtime === 'number' && builtMtime < recordMtime) {
     return { mode: 'source', reason: 'vendor lib/ is older than the pin record — rebuild the vendor tree' }

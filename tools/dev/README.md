@@ -8,8 +8,9 @@
 | `env.sh` | shell 环境双 home 兜底 |
 | `dsh.ts` | 唯一 CLI 启动器（注入 `runtime/harness-home`、`runtime/tmp/host/`、proxy 与 overlay `--patch`） |
 | `start.sh` | `pnpm start` 一键 Web 启动（健康实例复用、产物自证、preflight 交接；`--debug` 挂载 `overlays/debug.overlay.yml`） |
-| `prepare.sh` | 构建/补齐 `vendor/dsh` 运行与 client 产物 |
-| `check-vendor-ready.ts` | `pnpm typecheck` 前校验 `vendor/dsh` 声明与运行产物是否已由 `prepare.sh` 就绪 |
+| `prepare.sh` | 构建/补齐 `vendor/dsh` 产物，消费 `vendor-artifacts.ts --stage` 判定阶段完整性并用 `vendor-stamp.ts` 管理钉位内容寻址印记 |
+| `vendor-stamp.ts` | 在 `runtime/state/vendor-artifacts.stamp.json` 读写/校验 `vendor/dsh` 钉位、锁文件摘要与平台/Node 内容寻址印记 |
+| `check-vendor-ready.ts` | `pnpm typecheck` 前调用单一正本 `checks/release/vendor-artifacts.ts` 校验 `vendor/dsh` 全树就绪 |
 | `setup.sh` | 在目标 `DSH_HOME` 建立 `dev` / `dev-task` profile、清理淘汰 V1 默认预设并挂载 `--patch` overlay |
 | `ensure-build.ts` | 启动前复核包构建新鲜度并按需补 build |
 | `home.ts` | 解析隔离 dev home 路径（`runtime/harness-home`） |
@@ -18,7 +19,7 @@
 | `dev-tab-probe.ts` | 通用活态探测独立 CLI（`pnpm dev:probe`） |
 | `dev-probe-adapter.ts` | 本仓可选语义适配钩子（为 `sessionId` 附加席位/专事标签） |
 | `dev-tab-diag/` | 跨仓可复用 dev-only 黑匣子插件 `@dsh-dev/tab-diag`（除 UI alert 与 fetch 错误外同步采集 `console.error`/`console.warn` 及 `/api/remote.mux` WS/RPC 故障；仅经 `setup.sh` + `profile-patch-dev.yml` 挂入 Web dev） |
-| `launch-mode.ts` | vendor CLI 预编译 vs 源码启动判据 |
+| `launch-mode.ts` | vendor CLI 预编译 vs 源码启动判据（优先比对 `vendor-stamp.ts` 印记，缺印记时回退 mtime） |
 | `plugin-link.ts` | plugin symlink / 依赖指纹对比辅助 |
 | `tmp.ts` | `runtime/tmp/<用途>` 与 `scratch/<topic>` 仓内临时路径单一入口 |
 | `overlays/` | 仅通过 `--patch` 注入的开发期 overlay YAML（`profile-patch-dev.yml`、`debug.overlay.yml`；`dev-task` 直接消费随包唯一正本 `packages/dsh-smart-assistant/headless.patch.yml`） |

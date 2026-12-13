@@ -35,5 +35,5 @@
 
 ## 三、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **治理与门禁决策正本**：[防漂移机械门禁固化](../notes/implemented/process/2026-12-03-anti-drift-guardrails.md) · [Agent Note 体系采纳与单一事实源](../notes/implemented/process/2026-11-30-agent-note-system-adoption.md) · [纯二层 ADR 脉络、统一找法与负知识闭环](../notes/implemented/process/2026-12-04-adr-lineage-dsh-native-ssot.md)
+- **治理与门禁决策正本**：[防漂移机械门禁固化](../notes/implemented/process/2026-12-03-anti-drift-guardrails.md) · [Agent Note 体系采纳与单一事实源](../notes/implemented/process/2026-11-30-agent-note-system-adoption.md) · [纯二层 ADR 脉络、统一找法与负知识闭环](../notes/implemented/process/2026-12-04-adr-lineage-dsh-native-ssot.md) · [CI 环境前置断言、按钉位缓存与收尾去重](../notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md)
 - **已否决禁区（重提前先读重启条件）**：[散文数字正则门禁 / Note 存在性门禁 / 配额归档 / 逐文档词数硬门禁](../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md)

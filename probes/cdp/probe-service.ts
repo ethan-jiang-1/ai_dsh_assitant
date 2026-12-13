@@ -14,6 +14,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { chooseLaunchMode } from '../../tools/dev/launch-mode.ts'
+import { readVendorStamp } from '../../tools/dev/vendor-stamp.ts'
 import { sleep } from './probe-utils.ts'
 
 export interface StartProbeServiceOptions {
@@ -118,6 +119,7 @@ function resolveVendorCliSpawnArgs(repoRoot: string, cliArgs: readonly string[])
     recordMtime,
     recordedSha,
     headSha,
+    stampSha: readVendorStamp(repoRoot)?.vendorSha,
   })
   if (decision.mode === 'built') {
     return [builtBin, ...cliArgs]

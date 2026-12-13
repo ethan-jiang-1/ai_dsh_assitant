@@ -2,7 +2,7 @@
 
 ## 一、构建与类型检查彻底解耦
 
-- **`pnpm typecheck`（纯 `--noEmit`）**：依次检查纯核独立程序 `packages/dsh-smart-assistant/tsconfig.core.json`、`packages/dsh-smart-assistant`（host + client）、`tsconfig.test.json` 与统一全严格的 `tsconfig.scripts.json`（含 `bootstrap.mjs` 的 `checkJs`），**绝不向 `lib/` 发射或覆盖文件**。
+- **`pnpm typecheck`（纯 `--noEmit`）**：先过 `vendor-artifacts` 全树前置校验，再由 [`checks/verify/typecheck.ts`](../../checks/verify/typecheck.ts) 并行检查纯核独立程序 `packages/dsh-smart-assistant/tsconfig.core.json`、`packages/dsh-smart-assistant`（host + client）、`tsconfig.test.json` 与统一全严格的 `tsconfig.scripts.json`（含 `bootstrap.mjs` 的 `checkJs`），**绝不向 `lib/` 发射或覆盖文件**。
 - **`pnpm build`（双端 `tsdown`）**：
   1. Node 端（[`packages/dsh-smart-assistant/tsdown.node.config.ts`](../../packages/dsh-smart-assistant/tsdown.node.config.ts)）：打包 `src/index.ts` 与 `src/roster.ts`，纯核 `src/core` 经相对导入被 `tsdown` 默认打包，代码与 `.d.ts` 完整自闭进 `lib/`；
   2. Browser 端（[`packages/dsh-smart-assistant/tsdown.config.ts`](../../packages/dsh-smart-assistant/tsdown.config.ts)）：将纯 ESM `src/client/index.ts` 与 `*.module.css` / `theme-surface.css?inline` 经 `lightningcss` 编译并以 `window.__ModuleLoader__.load(...)` CJS 工厂打包为单文件 `lib/client/index.js`（零 sourcemap）。

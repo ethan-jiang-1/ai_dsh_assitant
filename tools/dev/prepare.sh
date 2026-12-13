@@ -7,11 +7,13 @@
 # fail loud，但它只报"没建"，不替你把构建跑一遍）。搬进脚本后，新 clone 到能起服务只剩
 # `pnpm install` + 本脚本 + `tools/dev/setup.sh` 三件，且每一件都能重跑。
 #
-# 三个已知约束都固化成代码，而不是靠读手册记住：
+# 四个约束固化成代码，而不是靠读手册记住：
 #   1. vendor 树的根 postinstall（lefthook）在 submodule 里必然失败 —— 包已就位；
 #      但它会卡住 pnpm 的 verify-deps-before-run 自动 install，故所有 pnpm 调用统一禁用它。
 #   2. 完整 boot 需要 host + client 双 face 的 lib/、native addon、以及跑 Web UI 才用的 web dist。
-#   3. `--dump-config` / `--help` 不加载 lib/ —— 它们不能当作"已经建好"的证据，故这里按文件探。
+#   3. 阶段完整度只消费单一正本 `checks/release/vendor-artifacts.ts`，不再用易假绿的 bash glob。
+#   4. 钉位新鲜度只看内容寻址印记 `runtime/state/vendor-artifacts.stamp.json`（BUG-619），
+#      不受 CI `actions/checkout` 与 `actions/cache` 的 mtime 倒挂影响。
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
@@ -35,23 +37,14 @@ fi
 
 # 包装 pnpm：vendor 树里没人「publish 前」跑一遍 lefthook，自动 install 只会白跑一趟（约束 1）。
 pnpm_vendor() { pnpm --config.verify-deps-before-run=false --dir vendor/dsh "$@"; }
+vendor_stage_ok() { node "$repo_root/checks/release/vendor-artifacts.ts" --stage "$1" --quiet; }
+stamp_file="$repo_root/runtime/state/vendor-artifacts.stamp.json"
 
 built=0
-# 探测"产物集合"而不是单个文件：`build:lib` 的产物是整批 client 包的 lib/client.js，
-# 只探其中一个（历史上探的正是 `client/modules/lib/client.js`）在全新检出上会**假绿**——
-# 那个文件并不存在，而别的包也可能缺；运行时才炸成几十条 "client bundle not found"。
-present() { # path-or-glob
-  # `compgen -G` is the only portable glob probe here: this script runs under macOS's bash 3.2,
-  # where `[[ -e some/glob/*.js ]]` does NOT expand the glob (that is a bash 4+ behaviour) and
-  # `[ -e ]` never expands it at all — the latter made this probe answer "present" for **every**
-  # input, so the script silently skipped every build step it owns.
-  compgen -G "$1" > /dev/null 2>&1
-}
-
-if present 'vendor/dsh/node_modules'; then
+if vendor_stage_ok deps && node "$repo_root/tools/dev/vendor-stamp.ts" --check-lock; then
   echo "▸ vendor deps: present"
 else
-  echo "▸ vendor deps: missing — installing"
+  echo "▸ vendor deps: missing or lockfile changed — installing"
   built=1
   # The vendor root postinstall (lefthook) cannot install worktree-local hooks from a submodule
   # and dies there; the upstream script itself takes the CI no-op path, so tell it we are CI.
@@ -59,26 +52,42 @@ else
   CI=true pnpm_vendor install
 fi
 
-if present 'vendor/dsh/native/system/packages/*/bin/system.node'; then
+pin_fresh=0
+if node "$repo_root/tools/dev/vendor-stamp.ts" --check; then
+  pin_fresh=1
+elif [ ! -f "$stamp_file" ] && [ -f 'vendor/dsh/apps/cli/lib/bin.js' ] && [ ! 'vendor/UPSTREAM.md' -nt 'vendor/dsh/apps/cli/lib/bin.js' ]; then
+  # One-time legacy migration for local trees already prepared before stamps existed.
+  pin_fresh=1
+fi
+
+if [ "$pin_fresh" = 1 ] && vendor_stage_ok native; then
   echo "▸ native addon: present"
 else
-  echo "▸ native addon: missing — building"
+  echo "▸ native addon: missing or stale — building"
   built=1
   pnpm_vendor run build:native-system
 fi
-if present 'vendor/dsh/packages/client/*/lib/client.js' && [ -f 'vendor/dsh/apps/cli/lib/bin.js' ] && [ ! 'vendor/UPSTREAM.md' -nt 'vendor/dsh/apps/cli/lib/bin.js' ]; then
-  echo "▸ host/client libs (build:lib): present & fresh"
+
+if [ "$pin_fresh" = 1 ] && vendor_stage_ok lib; then
+  echo "▸ host/client libs (build:lib): present & pin-matched"
 else
-  echo "▸ host/client libs (build:lib): missing or older than vendor/UPSTREAM.md — building"
+  echo "▸ host/client libs (build:lib): missing or stale for current pin — building"
   built=1
   pnpm_vendor run build:lib
 fi
-if present 'vendor/dsh/apps/web/dist/index.html'; then
+
+if [ "$pin_fresh" = 1 ] && vendor_stage_ok web; then
   echo "▸ web dist (Web UI): present"
 else
-  echo "▸ web dist (Web UI): missing — building"
+  echo "▸ web dist (Web UI): missing or stale — building"
   built=1
   pnpm_vendor run build:web
+fi
+
+# Always validate full completeness from the single-source judge before writing or trusting a stamp.
+node "$repo_root/checks/release/vendor-artifacts.ts"
+if [ "$built" = 1 ] || [ ! -f "$stamp_file" ]; then
+  node "$repo_root/tools/dev/vendor-stamp.ts" --write
 fi
 
 if [ "$built" = 0 ]; then

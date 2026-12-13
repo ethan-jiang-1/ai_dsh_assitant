@@ -20,4 +20,5 @@
 | `release-smoke.ts` | CI 必跑门 / 发版地板 | 完整发布验收：tarball 装包与自闭性、`engines` 拒绝、headless/web V2 组合、真实 Web 起服与 `/api/cabinet.state` 探活（零 LLM 回合） |
 | `standalone-smoke.ts` | 按需专题 | 无 `.git` 提取包独立安装启动与恢复校验 |
 | `upgrade-smoke.ts` | 按需专题 | 旧包→新包升级（含淘汰 V1 默认预设自动清理）与卸载边界测试 |
+| `vendor-artifacts.ts` | CI 与本地环境前置（`pnpm vendor-artifacts`） | 读 `vendor/dsh/pnpm-workspace.yaml` 枚举 workspace 包，断言 `deps` / `main` / `types` / `bin` / 全部非通配条件 `exports` / `apps/web` `dist` 与本机 `node-api` 二进制全部落地（支持 `--stage`）；缺件具名报「环境缺口，不是代码回归」，空扫描判失败 |
 | `web-install-smoke.ts` | 按需专题 | 标准 Web profile 安装、真浏览器 client boot、V2 预设与运行中升级 |

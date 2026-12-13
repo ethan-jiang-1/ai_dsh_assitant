@@ -1,12 +1,13 @@
 name: E2E (with-key)
 
-# Real-model evidence lives in its own workflow: it needs a credential, costs tokens, and must never be
-# able to skip silently on a trusted event. Fork and Dependabot PRs get no secret — they skip the job at
-# the job-condition level, which is honest; a trusted event without the secret fails the preflight.
+# Real-model evidence lives in its own workflow: it needs a credential and costs tokens. It is
+# deliberately NOT a per-commit lane. Without a configured `DEEPSEEK_API_KEY` the preflight below
+# fails loud, and a push-triggered lane would therefore be red on every commit while carrying no
+# information — the credential gap is a configuration fact, not a property of any commit. Scheduled
+# and manual runs keep the honest signal (a run without the key is still a failure) without pricing
+# every push with a red check. `pnpm test` still runs the `live` lane locally, where it self-skips
+# visibly without a key (docs/testing.md §二).
 on:
-  push:
-    branches: [master, main]
-  pull_request:
   schedule:
     - cron: '0 18 * * *'
   workflow_dispatch:
@@ -20,21 +21,16 @@ jobs:
     name: Live advisor smoke (DEEPSEEK_API_KEY)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Untrusted PRs cannot read secrets; run only where the credential is actually available.
-    if: >-
-      github.event_name != 'pull_request'
-      || (github.event.pull_request.head.repo.full_name == github.repository
-          && github.actor != 'dependabot[bot]')
     env:
       DSH_TELEMETRY_DISABLED: '1'
       DSH_SNAPSHOT: 'replay'
     steps:
-      - name: Preflight — a trusted event without the key is a configuration failure, not a skip
+      - name: Preflight — a run without the key is a configuration failure, not a skip
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           if [ -z "${DEEPSEEK_API_KEY}" ]; then
-            echo "::error::DEEPSEEK_API_KEY is not configured for a trusted event; refusing to report a green all-skip run."
+            echo "::error::DEEPSEEK_API_KEY is not configured; refusing to report a green all-skip run. Add the repository secret, or disable this workflow until real-model evidence is wanted again."
             exit 1
           fi
 
@@ -50,12 +46,37 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            vendor/dsh/pnpm-lock.yaml
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Resolve the vendor/dsh pin
+        id: vendor
+        run: echo "sha=$(git -C vendor/dsh rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Reuse the exact same pin-addressed artifact cache warmed by `ci.yml`.
+      - name: Restore the vendored build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            vendor/dsh/vendor/*/lib
+            vendor/dsh/packages/*/*/lib
+            vendor/dsh/apps/*/lib
+            vendor/dsh/apps/web/dist
+            vendor/dsh/native/system/packages/*/lib
+            vendor/dsh/native/system/packages/*/bin
+            vendor/dsh/*.tsbuildinfo
+            runtime/state/vendor-artifacts.stamp.json
+          key: vendor-build-v1-${{ runner.os }}-${{ runner.arch }}-node24-${{ steps.vendor.outputs.sha }}-${{ hashFiles('vendor/dsh/pnpm-lock.yaml') }}
+
       - name: Prepare vendor/dsh artifacts
         run: bash tools/dev/prepare.sh
+
+      - name: Assert the vendored build artifacts landed
+        run: node checks/release/vendor-artifacts.ts
 
       - name: Build the published package
         run: pnpm build
@@ -64,3 +85,6 @@ jobs:
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: node checks/test/run.ts --lane live
+
+      - name: Verify vendor/dsh remained strictly read-only
+        run: test -z "$(git -C vendor/dsh status --porcelain)"

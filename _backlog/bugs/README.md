@@ -6,14 +6,15 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-616，Next BUG ID = 617。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-619，Next BUG ID = 620。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
 
 ## 活跃清单
 
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
-
-（暂无活跃缺陷卡；已修卡见[已修缺陷归档](../_archive/fixed_bugs/README.md)。）
+| [BUG-617](BUG-617-e2e-with-key-workflow-permanently-red.md) | P1 | 修复落地 | `E2E (with-key)` 28/28 全红 → 触发面收窄为 `schedule` + `workflow_dispatch`，preflight 保留 fail-loud |
+| [BUG-618](BUG-618-ci-has-no-environment-precondition-assertion.md) | P1 | 修复落地 | 单源 `vendor-artifacts.ts`（1456 条声明入口、Linux `node-api` 收窄），`check-vendor-ready`/`prepare.sh`/`ci.yml`/`e2e.yml` 共用 |
+| [BUG-619](BUG-619-ci-rebuilds-vendor-artifacts-every-run.md) | P2 | 修复落地 | `vendor-stamp.ts` 内容寻址印记 + `ci.yml`/`e2e.yml` 完整路径缓存（含 `vendor/*/lib` 与双 lockfile store），收益待 CI 实测 |
 
 ## 缺陷卡模板
 
@@ -85,8 +86,3 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 **沉默不翻转；出口值只在归档的那次改动里翻。** 共享翻转法在[入口 README](../README.md#卡的生命周期)。
 
 修完就 `git mv` 到 [`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md)，文件名不变，frontmatter 的 `status` 改成 `已修`，状态行补修复结论与 `审查：`。查明了、还没修的，进 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md)，`status` 改 `待修`——挂起不是修好。卡与去向载体（note/trigger）同变更；写入时机见 [`notes/AGENTS.md`](../../notes/AGENTS.md)。
-
-## 活跃清单
-
-| Bug | 标题 | 严重级 | 发现 |
-|---|---|---|---|

@@ -6,8 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-
-（暂无活跃问题卡；已结卡见[已结问题归档](../_archive/settled_issues/README.md)。）
+| [261213 收尾成本与 CI 假红对账](261213-closing-cost-and-ci-red-cross-repo-reconciliation.md) | 待落地 | 外部仓六张流程卡逐条对账：三条成立（BUG-617/618/619）已立卡落地中，同步治本消除影子契约与收尾冗余税 |
 
 ## 写一张卡
 
