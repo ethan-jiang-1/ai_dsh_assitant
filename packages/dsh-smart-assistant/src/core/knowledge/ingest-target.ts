@@ -21,7 +21,7 @@
  * @module src/core/knowledge/ingest-target
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { parseYamlDocument } from '../safety/parse.ts'
 import type { CabinetPresetId, KnowledgeTrust } from '../roster/types.ts'
 import { KNOWLEDGE_INDEX_FILE, isSafeRelativeSubpath } from './catalog.ts'
@@ -165,6 +165,22 @@ export function resolveKnowledgeIngestTarget(input: {
   }
 }
 
+/**
+ * Classify where an ingested document came from, using the RESOLVED coordinate (BUG-665).
+ *
+ * The inbox is a real directory under the clean desk; a delivered bundle lives under `deliverables/`.
+ * Deciding this from a substring of the caller-supplied spelling made `deliverables/inbox/report.md`
+ * read as an inbox drop, which sent it down the wrong trust branch.
+ *
+ * @param deskDir - Canonical clean-desk root.
+ * @param resolvedTarget - Canonical path of the document being ingested.
+ * @returns `'inbox'` for a drop directly under `<desk>/inbox/`, otherwise `'deliverable'`.
+ */
+export function classifyIngestSourceKind(deskDir: string, resolvedTarget: string): 'inbox' | 'deliverable' {
+  const rel = relative(deskDir, resolvedTarget).replaceAll('\\', '/')
+  return rel === 'inbox' || rel.startsWith('inbox/') ? 'inbox' : 'deliverable'
+}
+
 /** Normalize a source coordinate (deliverable directory, inbox file, URL) into a filename slug. */
 export function slugifyIngestSource(sourceRef: string | undefined, fallback = ''): string {
   const raw = (sourceRef ?? '').trim()
@@ -181,12 +197,15 @@ export function slugifyIngestSource(sourceRef: string | undefined, fallback = ''
 }
 
 /**
- * Derive the trust level an ingested document must carry, monotonically (BUG-645 + 657).
+ * Derive the trust level an ingested document must carry, monotonically (BUG-645 + 657 + 665).
  *
  * A caller may RAISE trust but never lower it: the result is `external-untrusted` whenever the
  * originating session is tainted, whenever the author seat lives on the external tier (its session is
  * web-capable by construction, so its output cannot be vouched for), or whenever the caller asked for
- * it. Everything else keeps the requested level.
+ * it. The author-tier rule is deliberately independent of `sourceKind`: a `cabinet-external` seat can
+ * reach the public web in every session, so routing the same bytes through `inbox/` or an attachment
+ * instead of a delivered bundle cannot make them vouched-for. Scoping the rule to `deliverable` left
+ * exactly that laundering path open.
  *
  * @param input - Requested trust, session taint, author preset and ingest source kind.
  * @returns The effective `KnowledgeTrust`.
@@ -199,6 +218,6 @@ export function deriveIngestTrust(input: {
 }): KnowledgeTrust {
   if (input.requested === 'external-untrusted') return 'external-untrusted'
   if (input.sessionUntrusted) return 'external-untrusted'
-  if (input.sourceKind === 'deliverable' && input.authorPreset === 'cabinet-external') return 'external-untrusted'
+  if (input.authorPreset === 'cabinet-external') return 'external-untrusted'
   return 'curated'
 }

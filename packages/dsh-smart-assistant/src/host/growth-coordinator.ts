@@ -33,6 +33,7 @@ import {
   createGrowthProposalId,
   exportDesensitizedSkillsBundle,
   extractKnowledgeGapCandidates,
+  classifyIngestSourceKind,
   deriveIngestTrust,
   findSupersededKnowledgeFile,
   inspectKnowledgeDocumentReadability,
@@ -600,11 +601,30 @@ export class CabinetGrowthCoordinator {
     }
     const scope: 'shared' | 'seat' = input.scope === 'shared' ? 'shared' : 'seat'
     const canCrossTarget = isPrimary || input.principalInitiated === true
+    // BUG-665: a `targetSeatId` the caller may not use is a REFUSAL, never a silent fallback to the
+    // caller's own library. The old shape reported `targetScope: <caller>` in the response but the
+    // model had asked for another seat, so a wrong target read as success and the document landed in
+    // the wrong collection (the same class as BUG-631's silent pack fallback).
+    const requestedTarget = input.targetSeatId?.trim()
+    if (scope === 'seat' && requestedTarget !== undefined && requestedTarget !== '') {
+      if (this.host.getSeatById(requestedTarget) === undefined) {
+        return {
+          ok: false,
+          statusCode: 404,
+          error: `Unknown target seat "${requestedTarget}" for knowledge ingest.`,
+        }
+      }
+      if (requestedTarget !== input.callerSeat.id && !canCrossTarget) {
+        return {
+          ok: false,
+          statusCode: 403,
+          error: 'Only the primary seat or the principal control plane may ingest knowledge into another seat\'s library.',
+        }
+      }
+    }
     const targetScope = scope === 'shared'
       ? 'shared'
-      : (canCrossTarget && input.targetSeatId !== undefined && this.host.getSeatById(input.targetSeatId) !== undefined
-        ? input.targetSeatId
-        : input.callerSeat.id)
+      : (requestedTarget !== undefined && requestedTarget !== '' ? requestedTarget : input.callerSeat.id)
     const targetSeat = targetScope === 'shared' ? input.callerSeat : (this.host.getSeatById(targetScope) ?? input.callerSeat)
 
     const taint = input.sessionId !== undefined
@@ -638,7 +658,8 @@ export class CabinetGrowthCoordinator {
     const effectiveTrust: KnowledgeTrust = deriveIngestTrust({
       ...(input.trust !== undefined ? { requested: input.trust } : {}),
       sessionUntrusted: taint.untrustedInput,
-      ...(input.sourceKind === 'deliverable' ? { authorPreset: input.callerSeat.preset } : {}),
+      // BUG-665: the author's tier applies to every source kind, not only `deliverable`.
+      authorPreset: input.callerSeat.preset,
       sourceKind: input.sourceKind,
     })
     const authoriallyUntrusted = effectiveTrust === 'external-untrusted' && !taint.untrustedInput
@@ -1121,7 +1142,7 @@ export class CabinetGrowthCoordinator {
           resolvedSource = {
             absPath: verified.resolvedTarget,
             fileName: basename(verified.resolvedTarget),
-            kind: sourcePath.replaceAll('\\', '/').includes('inbox/') ? 'inbox' : 'deliverable',
+            kind: classifyIngestSourceKind(this.host.deskDir, verified.resolvedTarget),
           }
         } else {
           return { ok: false, error: 'Provide either `attachmentId` or `sourcePath`.' }
