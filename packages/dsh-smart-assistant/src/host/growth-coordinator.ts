@@ -976,17 +976,13 @@ export class CabinetGrowthCoordinator {
         } | undefined
 
         if (attachmentId !== '') {
-          // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-          const own = agent.session.ownEvents()
+          const derived = typeof agent.session.deriveMessages === 'function' ? agent.session.deriveMessages() : []
           const attachmentsSvc = getOptionalCtxService(this.ctx, 'attachments') as {
             readonly fileHostPath?: (ref: unknown) => string
           } | undefined
-          for (const ev of own) {
-            if (ev.type !== 'user/message') continue
-            const blocks = (ev.data as { readonly content?: readonly unknown[] }).content
-            if (!Array.isArray(blocks)) continue
-            for (const b of blocks) {
-              if (b === null || typeof b !== 'object') continue
+          for (const msg of derived) {
+            if (msg.role !== 'user') continue
+            for (const b of msg.content) {
               const fb = b as {
                 readonly type?: unknown
                 readonly attachment?: { readonly attachmentId?: unknown; readonly name?: unknown }

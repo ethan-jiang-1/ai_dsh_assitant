@@ -5,7 +5,7 @@
 | `pnpm start` | 一键准备、构建自证、启动隔离 dev Web 并跑 preflight |
 | `pnpm dsh <args>` | 在隔离 `runtime/harness-home` 下运行钉住的 DSH CLI |
 | `pnpm gen-paths` | 从 `vendor/dsh` 重新生成运行期 `tsconfig.tsx.json` |
-| `pnpm typecheck` | 纯 `--noEmit` 并行类型检查（先运行 `vendor-artifacts` 全树就绪前置，再并发跑 `packages/dsh-smart-assistant/tsconfig.core.json` + `host` + `client` + `tests` + `scripts`） |
+| `pnpm typecheck` | 纯 `--noEmit` 并行类型检查（先运行 `vendor-artifacts` 全树就绪前置，再并发跑 `packages/dsh-smart-assistant/tsconfig.core.json` + `host` + `client` + `tests` + `scripts`；干净 clone 须先 `pnpm build` 以供 `checks/eval` 解析 `lib/` 类型） |
 | `pnpm lint` | 全仓类型感知静态检查（`oxlint --type-aware --disable-nested-config .`，含 `sonarjs` 与 `@stylistic`） |
 | `pnpm lint:fix` | 自动修复全仓可修格式与静态规则问题（`oxlint --type-aware --disable-nested-config --fix .`） |
 | `pnpm lint:staged` | 对显式文件运行无类型推导极速 Lint（`oxlint --config .oxlintrc.staged.json --disable-nested-config`，供 `pre-commit` Hook 复用） |

@@ -966,9 +966,8 @@ export class CabinetHostService extends Service {
     const nonBlankSids = new Set<string>()
     for (const agent of liveAgents) {
       const sid = String(agent.id)
-      // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-      const own = agent.session.ownEvents()
-      if (own.some(ev => ev.type === 'user/message' || ev.type === 'assistant/message')) {
+      const derived = typeof agent.session.deriveMessages === 'function' ? agent.session.deriveMessages() : []
+      if (derived.some(m => m.role === 'user' || m.role === 'assistant')) {
         nonBlankSids.add(sid)
       }
     }

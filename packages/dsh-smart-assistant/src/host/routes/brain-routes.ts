@@ -282,19 +282,69 @@ export async function handleMemoryProposal(host: CabinetHostService, request: Re
   })
 }
 
-async function readSessionEventsForPin(ctx: Context, sessionId: string): Promise<readonly unknown[]> {
+interface PinAssistantEntry {
+  readonly ids: readonly string[]
+  readonly text: string
+}
+
+function extractTextFromBlocks(content: readonly { readonly type?: string; readonly text?: string }[]): string {
+  return content.map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join(' ').trim()
+}
+
+async function readAssistantMessagesForPin(
+  ctx: Context,
+  sessionId: string,
+  messageId: string,
+): Promise<readonly PinAssistantEntry[]> {
   const live = ctx.get('agents')?.list().find(a => String(a.id) === sessionId)
-  if (live !== undefined) {
-    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-    if (typeof live.session.snapshotEvents === 'function') return live.session.snapshotEvents()
-    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-    if (typeof live.session.ownEvents === 'function') return live.session.ownEvents()
+  if (live !== undefined && typeof live.session.deriveMessages === 'function') {
+    const derivedEntries: PinAssistantEntry[] = []
+    for (const msg of live.session.deriveMessages()) {
+      if (msg.role !== 'assistant') continue
+      const text = extractTextFromBlocks(msg.content)
+      if (text !== '') derivedEntries.push({ ids: [String(msg.id)], text })
+    }
+    if (messageId === '' || derivedEntries.some(entry => entry.ids.includes(messageId))) {
+      return derivedEntries
+    }
+    if (ctx.get('sessionQuery') === undefined) return derivedEntries
   }
   const sq = ctx.get('sessionQuery')
   if (sq !== undefined && typeof sq.observeSession === 'function') {
     try {
       const obs = await sq.observeSession(SessionId(sessionId), { projectionMode: 'none' })
-      try { return [...obs.events] } finally { obs[Symbol.dispose]() }
+      try {
+        const entries: PinAssistantEntry[] = []
+        for (const ev of obs.events) {
+          const rec = ev as {
+            readonly type?: string
+            readonly id?: unknown
+            readonly seq?: unknown
+            readonly data?: {
+              readonly id?: unknown
+              readonly messageId?: unknown
+              readonly message?: {
+                readonly id?: unknown
+                readonly content?: readonly { readonly type?: string; readonly text?: string }[]
+              }
+            }
+          }
+          if (rec.type !== 'assistant/message') continue
+          const text = extractTextFromBlocks(rec.data?.message?.content ?? [])
+          if (text === '') continue
+          const candidateIds = [
+            rec.id,
+            rec.data?.id,
+            rec.data?.messageId,
+            rec.data?.message?.id,
+            rec.seq,
+          ].filter(v => v !== undefined).map(String)
+          entries.push({ ids: candidateIds, text })
+        }
+        return entries
+      } finally {
+        obs[Symbol.dispose]()
+      }
     } catch {
       return []
     }
@@ -312,37 +362,9 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
 
   let rawText = explicitText
   if (rawText === '') {
-    const events = await readSessionEventsForPin(ctx, sessionId)
-    const assistantTexts: Array<{ readonly id: string; readonly text: string }> = []
-    for (const ev of events) {
-      const rec = ev as {
-        readonly type?: string
-        readonly id?: unknown
-        readonly seq?: unknown
-        readonly data?: {
-          readonly id?: unknown
-          readonly messageId?: unknown
-          readonly message?: {
-            readonly id?: unknown
-            readonly content?: readonly { readonly type?: string; readonly text?: string }[]
-          }
-        }
-      }
-      if (rec.type !== 'assistant/message') continue
-      const content = rec.data?.message?.content ?? []
-      const text = content.map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join(' ').trim()
-      if (text === '') continue
-      const candidateIds = [
-        rec.id,
-        rec.data?.id,
-        rec.data?.messageId,
-        rec.data?.message?.id,
-        rec.seq,
-      ].filter(v => v !== undefined).map(String)
-      assistantTexts.push({ id: candidateIds.join('|'), text })
-    }
+    const assistantTexts = await readAssistantMessagesForPin(ctx, sessionId, messageId)
     if (messageId !== '') {
-      const matched = assistantTexts.find(item => item.id.split('|').includes(messageId))
+      const matched = assistantTexts.find(item => item.ids.includes(messageId))
       if (matched === undefined) {
         return jsonRes({ ok: false, errorCode: 'message_not_found', error: `Assistant message not found: ${messageId}` }, 404)
       }

@@ -31,6 +31,27 @@ export function buildTscArgs(project: string, tscBin = DEFAULT_TSC_BIN): string[
   return [tscBin, '--noEmit', '-p', project, '--pretty', 'false']
 }
 
+const BUILT_DTS_OUTPUTS = [
+  'packages/dsh-smart-assistant/lib/index.d.ts',
+  'packages/dsh-smart-assistant/lib/roster.d.ts',
+] as const
+
+/**
+ * Return an actionable clean-clone hint when `tsconfig.scripts.json` fails because `checks/eval`
+ * imports built declaration outputs that have not been emitted by `pnpm build` yet.
+ */
+export function missingBuiltLibHint(
+  failedProjects: readonly TypecheckProjectResult[],
+  repoRoot = DEFAULT_REPO_ROOT,
+  pathExists: (path: string) => boolean = existsSync,
+): string | undefined {
+  const touchedScripts = failedProjects.some(result => result.project.endsWith('tsconfig.scripts.json'))
+  if (!touchedScripts) return undefined
+  const missing = BUILT_DTS_OUTPUTS.filter(rel => !pathExists(join(repoRoot, rel)))
+  if (missing.length === 0) return undefined
+  return `typecheck: missing built declaration outputs (${missing.join(', ')}) required by checks/eval — run \`pnpm build\` once on a clean clone, then retry.`
+}
+
 /**
  * Check all `projects` concurrently and fail closed when `projects` is empty or any project fails.
  * Results always preserve the caller's declaration order regardless of completion order.
@@ -114,6 +135,8 @@ async function main(): Promise<void> {
       if (trimmed !== '') console.error(trimmed)
     }
     console.error(`\ntypecheck: ${failed.length} of ${summary.results.length} project(s) failed in ${(wallMs / 1000).toFixed(2)}s`)
+    const libHint = missingBuiltLibHint(failed)
+    if (libHint !== undefined) console.error(libHint)
     process.exit(1)
   }
 

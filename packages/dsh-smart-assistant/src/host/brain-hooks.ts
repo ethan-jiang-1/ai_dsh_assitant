@@ -187,15 +187,8 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             return typeof id === 'string' ? id : ''
           })
           .filter(Boolean)
-        // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-        const own = typeof agent.session.ownEvents === 'function' ? agent.session.ownEvents() : []
-        let ownUserCount = 0
-        for (const ev of own) {
-          const typed = ev as { readonly type?: string; readonly data?: { readonly source?: { readonly kind?: string } } }
-          if (typed.type === 'user/message' && (typed.data?.source?.kind === undefined || typed.data.source.kind === 'user')) {
-            ownUserCount += 1
-          }
-        }
+        const derived = typeof agent.session.deriveMessages === 'function' ? agent.session.deriveMessages() : []
+        const ownUserCount = derived.filter(m => m.role === 'user' && m.source.kind === 'user').length
         const turnKey = msgIds.length > 0
           ? `user-msg:${msgIds.join(',')}`
           : `user-turn:${String(ownUserCount + pendingHuman.length)}`
@@ -203,11 +196,8 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           signal: payload.signal,
           isCommitted: () => {
             if (msgIds.length === 0) return false
-            // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-            return agent.session.ownEvents().some((ev) => {
-              const typed = ev as { readonly type?: string; readonly data?: { readonly id?: unknown } }
-              return typed.type === 'user/message' && typeof typed.data?.id === 'string' && msgIds.includes(typed.data.id)
-            })
+            const current = typeof agent.session.deriveMessages === 'function' ? agent.session.deriveMessages() : []
+            return current.some(m => m.role === 'user' && msgIds.includes(String(m.id)))
           },
         })
         if (guidance !== undefined) {
@@ -653,8 +643,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     if (!isActive()) return
     if (agent.session.header.origin === 'subagent') return
 
-    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-    const evCount = typeof agent.session.ownEvents === 'function' ? agent.session.ownEvents().length : 0
+    const evCount = typeof agent.session.seq === 'number' ? agent.session.seq : 0
     const prevCount = lastReflectedCount.get(sid) ?? 0
     if (evCount - prevCount < MIN_EVENTS_FOR_REFLECTION) return
 

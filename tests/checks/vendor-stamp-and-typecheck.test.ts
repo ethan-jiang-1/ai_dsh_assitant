@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { buildTscArgs, runTypecheckProjects, type TypecheckProjectResult } from '../../checks/verify/typecheck.ts'
+import { buildTscArgs, missingBuiltLibHint, runTypecheckProjects, type TypecheckProjectResult } from '../../checks/verify/typecheck.ts'
 import { chooseLaunchMode } from '../../tools/dev/launch-mode.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import {
@@ -133,6 +133,12 @@ describe('checks/verify/typecheck.ts: parallel --noEmit runner', () => {
     expect(summary.ok).toBe(false)
     expect(summary.results.map(r => r.project)).toEqual(['a', 'b', 'c'])
     expect(summary.results.map(r => r.ok)).toEqual([true, false, true])
+
+    const scriptsFailure: TypecheckProjectResult[] = [{
+      project: 'tsconfig.scripts.json', ok: false, status: 2, output: 'TS2307', durationMs: 1,
+    }]
+    expect(missingBuiltLibHint(scriptsFailure, '/repo', () => false)).toContain('pnpm build')
+    expect(missingBuiltLibHint(scriptsFailure, '/repo', () => true)).toBeUndefined()
   })
 
   it('bare Node 24 CLI rejects unknown flags and missing projects loudly', () => {
