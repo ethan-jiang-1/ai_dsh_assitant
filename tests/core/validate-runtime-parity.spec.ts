@@ -115,7 +115,7 @@ describe('BUG-666 validator / inspector / runtime agree on declared data roots',
       sessionCwd: env.deskDir,
       knowledgeCollections: collections,
       toolPolicy: compileToolPolicySnapshot(),
-    } as Parameters<typeof checkHardGuardSync>[0])
+    })
 
     // With the blind set the collection opens the file (that is what a mis-scoped caller would ship).
     expect(checkHardGuardSync(makeCtx(blind), 'read_document', {
@@ -134,7 +134,7 @@ describe('BUG-666 validator / inspector / runtime agree on declared data roots',
     expect(checkHardGuardSync({
       ...makeCtx(allowed),
       seat: allowedSeat,
-    } as Parameters<typeof checkHardGuardSync>[0], 'read_document', {
+    }, 'read_document', {
       file_path: join(env.outside, 'handbook.md'),
     })).toBeUndefined()
   })

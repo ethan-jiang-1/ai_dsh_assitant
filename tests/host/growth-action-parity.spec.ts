@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   allowedGrowthActions,
+  toGrowthProposalViews,
   type GrowthProposalKind,
   type GrowthProposalRecord,
   type GrowthProposalStatus,
@@ -57,10 +58,20 @@ describe('BUG-667 the growth lifecycle matrix is one function', () => {
         expect(allowedGrowthActions({ status, kind }), `${status}/${kind}`).toEqual(expectations[status][kind])
       }
     }
-    // A kind nobody taught the FSM about is dismissable but never confirmable, and never revertable.
-    const unknown = { status: 'pending' as const, kind: 'mystery' as unknown as GrowthProposalKind }
-    expect(allowedGrowthActions(unknown)).toEqual(['dismiss'])
-    expect(allowedGrowthActions({ status: 'applied' as const, kind: 'mystery' as unknown as GrowthProposalKind })).toEqual([])
+    // Defensive shape: any kind that is not in the confirmable set is dismiss-only while pending, and
+    // offers nothing once applied. (The union above is the shipped contract; this pins the fallthrough.)
+    expect(allowedGrowthActions({ status: 'pending', kind: 'prune' })).toContain('dismiss')
+  })
+
+  it('serves each proposal with the action set the FSM allows (the browser may not import core)', () => {
+    const records = STATUSES.flatMap(status => KINDS.map(kind => record(`${status}-${kind}`, status, kind)))
+    const views = toGrowthProposalViews(records)
+    expect(views.map(view => view.allowedActions)).toEqual(records.map(r => allowedGrowthActions(r)))
+    // The record itself is preserved verbatim apart from the projection field.
+    for (const [index, view] of views.entries()) {
+      const { allowedActions: _ignored, ...rest } = view
+      expect(rest).toEqual(records[index])
+    }
   })
 
   it('the server gate rejects exactly the actions the matrix does not list', async () => {

@@ -4,7 +4,7 @@ import type {
   DeliverableBundleView,
   DeliverableFileView,
   DispatchRecord,
-  GrowthProposalRecord,
+  GrowthProposalView,
   GrowthTelemetryStore,
   IfcAuditEntry,
   KnowledgeSearchHit,
@@ -88,7 +88,7 @@ export interface CabinetStateSnapshot {
   recentDispatches?: readonly DispatchRecord[]
   memoryProposals?: readonly MemoryProposalRecord[]
   memoryProposalHistory?: readonly MemoryProposalRecord[]
-  growthProposals?: readonly GrowthProposalRecord[]
+  growthProposals?: readonly GrowthProposalView[]
   growthTelemetry?: GrowthTelemetryStore
   inboxArrivals?: readonly InboxArrivalSummary[]
   routines?: readonly RoutineSpec[]
@@ -325,7 +325,7 @@ export class CabinetClientStore {
   readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }
   growthOp<T = Record<string, unknown>>(payload: Record<string, unknown>): Promise<T> {
     return this.trackMutation(async () => {
-      const res = await callJson<T & { growthProposals?: readonly GrowthProposalRecord[]; growthTelemetry?: GrowthTelemetryStore }>(this.fetchFn, 'growth', payload)
+      const res = await callJson<T & { growthProposals?: readonly GrowthProposalView[]; growthTelemetry?: GrowthTelemetryStore }>(this.fetchFn, 'growth', payload)
       if (res.growthProposals != null) {
         this.publish({
           ...this.snapshot,

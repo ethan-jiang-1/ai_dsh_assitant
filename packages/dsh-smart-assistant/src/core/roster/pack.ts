@@ -811,7 +811,7 @@ export function inspectCabinetWorkspace(options: {
   }
 
   const rootDir = resolve(options.dataDir ?? '.')
-  const loaded = loadEffectiveCabinetManifest(rootDir)
+  const loaded = loadEffectiveCabinetManifest(rootDir, options.boundaries)
   if (loaded.kind !== 'ok') {
     return {
       ok: false,

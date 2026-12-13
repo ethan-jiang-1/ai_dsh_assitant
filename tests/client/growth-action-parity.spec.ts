@@ -27,6 +27,8 @@ function proposals(): Array<Record<string, unknown>> {
   for (const status of STATUSES) {
     for (const kind of KINDS) {
       out.push({
+        // The host serves the action set; the panel renders it verbatim (it may not import core runtime).
+        allowedActions: allowedGrowthActions({ status, kind }),
         id: `gp-${status}-${kind}`,
         kind,
         origin: 'user-explicit',

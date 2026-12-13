@@ -115,6 +115,23 @@ export type GrowthProposalOrigin =
 
 export type GrowthProposalStatus = 'pending' | 'applied' | 'dismissed' | 'reverted'
 
+/** A lifecycle action the server FSM can execute on a proposal (`allowedGrowthActions` owns the rule). */
+export type GrowthAction = 'confirm' | 'dismiss' | 'revert'
+
+/**
+ * A proposal as served to the client: the persisted record plus the lifecycle actions the server will
+ * actually accept. The browser renders buttons from this (it may not import core runtime code), so a
+ * `409`-only action can never be shown — the same reason `allowedGrowthActions` exists.
+ */
+export interface GrowthProposalView extends GrowthProposalRecord {
+  /**
+   * Actions the server will accept. Optional only so a browser can tolerate a payload produced by a
+   * host that predates the field (the panel then renders no lifecycle button); the current host
+   * always fills it via `toGrowthProposalViews`.
+   */
+  readonly allowedActions?: readonly GrowthAction[]
+}
+
 export interface GrowthProposalRecord {
   readonly id: string
   readonly kind: GrowthProposalKind

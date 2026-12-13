@@ -5,17 +5,17 @@ opened: 2026-12-14
 
 # 收口：把复盘找出的残留缺口与两族派生测试资产一次做完
 
-> 立卡：2026-12-14 ｜ 状态：待落地 ｜ 类型：未定 ｜ 毕业：做现在 ｜ 去向：none（判据落在 `docs/contracts/security.md`、`docs/testing.md` 与各片测试资产）｜ 可关闭：否
+> 立卡：2026-12-14 ｜ 状态：已结 ｜ 类型：未定 ｜ 毕业：做现在 ｜ 去向：none（判据落在 `docs/contracts/security.md`、`docs/contracts/data-model.md`、`docs/testing.md` 与各片测试资产）｜ 可关闭：是 ｜ 审查：agent — 六片全落地，四组负控各见红，`pnpm check` 786/786 + 17/17 门禁、`pnpm e2e` 12/12
 
 ## 外部结果三要素
 
-- **触发**：复盘卡 [261214 围栏泄漏复盘](../_archive/settled_issues/261214-fence-leak-postmortem-and-adversarial-test-assets.md) 归出五类泄漏面与五个结构性成因；其中 BUG-663/664 已修，但同一批「半截围栏 / 静默降级 / 判据来自实现」形状仍有已知残留，且复盘点名的两族派生资产（状态派生、入口派生）尚未落地。
+- **触发**：复盘卡 [261214 围栏泄漏复盘](../settled_issues/261214-fence-leak-postmortem-and-adversarial-test-assets.md) 归出五类泄漏面与五个结构性成因；其中 BUG-663/664 已修，但同一批「半截围栏 / 静默降级 / 判据来自实现」形状仍有已知残留，且复盘点名的两族派生资产（状态派生、入口派生）尚未落地。
 - **用户得到**：安全与信任接缝不再有一个「换入口/换拼写/换来源就漏」的已知缺口；测试资产里多出两族能自动变红的派生矩阵；每修一处都在 `pnpm check` + `pnpm e2e` 有据可查。
 - **完成条件**：本卡「验收标准」全绿；`pnpm check`（含 17 门禁）与 `pnpm e2e` 通过；每片一个提交；不碰 `vendor/dsh`。
 
 ## 当前情况
 
-- 已修并归档：[BUG-663](../_archive/fixed_bugs/BUG-663-mcp-path-fence-arg-key-blindspot.md)（MCP 路径围栏按键名 → 按值）、[BUG-664](../_archive/fixed_bugs/BUG-664-authorized-dirs-load-seam-no-boundaries.md)（`authorizedDirs` 加载接缝边界）。
+- 已修并归档：[BUG-663](../fixed_bugs/BUG-663-mcp-path-fence-arg-key-blindspot.md)（MCP 路径围栏按键名 → 按值）、[BUG-664](../fixed_bugs/BUG-664-authorized-dirs-load-seam-no-boundaries.md)（`authorizedDirs` 加载接缝边界）。
 - 本卡范围内已确认的残留（读码 + 探针，详见各片证据）：
 
 | # | 残留 | 形状 | 影响 |
@@ -54,15 +54,15 @@ opened: 2026-12-14
 | S2 边界单一来源 + 写标签 | 已落地（顺带发现并修 **BUG-666**） | `inspectCabinetWorkspace` / `buildPromptPreviewReport` 吃 `boundaries` 并由宿主诊断传全三边界；`brain/snapshot` 兜底补 `{dataDir}`；**新发现**：`isForbiddenAuthorizedDir` 原先只禁 `<dshHome>/sessions`，`<dshHome>/attachments`、`agents` 可整棵挂成知识集合（外席可读别会话附件）→ 改为「`<dshHome>` 下除 cabinet 数据目录外一律不是数据根」；`apply_patch` 补 `write` 标签。测试 `tests/core/validate-runtime-parity.spec.ts` 4/4 + `tool-catalog` 闭集更新；负控 4 红 |
 | S3 状态派生资产 | 已落地（**BUG-667**） | 新增纯核 `allowedGrowthActions(status, kind)`；服务端 `resolveProposal` 的门直接用它（删掉两段手写状态判断 + kind 兜底），记忆面板的 `canRevertGrowth`/批准/忽略三处按钮全部由它派生。测试：`tests/host/growth-action-parity.spec.ts`（status×kind×decision 全矩阵，断言 409 当且仅当矩阵不含该动作且错误来自 FSM 门）+ `tests/client/growth-action-parity.spec.ts`（渲染出的按钮集合 == 矩阵）；负控：客户端恒真 → `applied/knowledge` 红。回归 18/18 |
 | S4 入口派生资产 | 已落地 | `tests/host/ingest-entry-point-parity.spec.ts`：真实 `present` 工具产出交付坐标 → 真实 HTTP `handleGrowth`（`ingest-deliverable`）→ 真实模型工具 `ingest_knowledge`，断言 `targetScope` / `classification` / `writtenRelPath` / `collectionId` / `sourceKind` / `trust` 六项逐项相等（唯一差异 `principalInitiated` 不参与比较），并读盘确认落点存在。负控：HTTP 侧把 provenance 改成 inbox → 红；恢复后绿 |
-| S5 对抗扫面第二轮 | 待做 | — |
-| S6 收口与全地板 | 待做 | — |
+| S5 对抗扫面第二轮 | 已落地（发现并修 **BUG-669**） | 扫了四面：① `cabinet_calc` 的 `checks[].script` / `files[]` 路径围栏（凭据与 `~/.ssh` 全 BLOCKED，机密库对 general/sealed 放行——符合合同）；② `verify_deliverable` 外部档仅 desk/授权目录（既有断言覆盖，无回归）；③ 工具目录 vs 真实可见面：**新发现** 5 个 agent-team 工具（`send_message`/`list_agents`/`wait_agent`/`interrupt_agent`/`list_subagent_models`）在三个预设里都由 `tool-subagent-control`/`tool-subagent` 无条件挂载，却声明 `baselineEffective: false` → 预览少报、技能门按「工具不可用」误过滤；改为 baseline-effective 并对齐 availability 文案；④ document reader 上限（既有 `validate-runtime-parity` 之外）无新发现。测试：`tests/host/surface-declaration-parity.spec.ts`（声明集覆盖真实可见面，单向不变量）；负控 2 红 |
+| S6 收口与全地板 | 已落地 | 契约同步（`security.md` 信任/边界、`data-model.md` FSM）、`pnpm docs:atlas` 重生成（34,337 chars）、`cabinet:validate`/`cabinet:preview-prompt` 新增 `--dsh-home` 边界旗标（Gate 9 禁止继承环境变量，故只能显式给）；**全地板**：`pnpm check` 786/786 测试 + 17/17 门禁、`pnpm e2e` 12/12 CDP 旅程全绿 |
 
 ## 验收标准
 
 1. `deriveIngestTrust` 对 `cabinet-external` 作者在 `deliverable`/`inbox`/`attachment` 三种来源下都返回 `external-untrusted`；洁净主理人入库仍为 `curated`。
 2. `ingest_knowledge({ sourcePath: 'deliverables/inbox/x.md' })` 被判为 `deliverable` 而非 `inbox`；`inbox/x.md` 判为 `inbox`；两者都不依赖子串匹配。
 3. 非跨席授权者传 `targetSeatId` → 403 且**零写入**；不存在的席位 → 403（不再回落）。
-4. `validateSeatKnowledge` 接受的每个 mount 都能被运行期 `resolveSeatKnowledgeCollections`（带全三边界）解析出来；反之被运行期拒绝的 mount 在 `pnpm cabinet:validate` 面报错。
+4. `validateSeatKnowledge` 接受的每个 mount 都能被运行期 `resolveSeatKnowledgeCollections`（带全三边界）解析出来；且宿主诊断面/`pnpm cabinet:validate --dsh-home <home>` 与运行期同判（默认不传 `--dsh-home` 时保持诚实：`<dshHome>` 边界不可判，其余边界照常生效）。
 5. `TOOL_CATALOG` 中任何可改盘的原生工具必须在 `WRITE_TOOLS`（当前 `apply_patch` 修复后为真）；负控：临时删标签 → 测试红。
 6. 增长提案：对每个 `(status, kind)`，客户端可渲染动作集合 ⊆ `allowedGrowthActions`，且该集合内动作经 `resolveProposal` 不产生 409；负控：临时放宽客户端集合 → 红。
 7. 三条入库入口在「同源文件 / 同 scope / 同 confirm」下 trust、classification、`writtenRelPath`、`kb_search` 可见性一致；唯一差异点被显式断言为 `principalInitiated` 一项。

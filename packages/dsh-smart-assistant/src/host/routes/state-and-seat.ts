@@ -28,6 +28,7 @@ import {
   resolvePrimarySeat,
   restrictableNativeToolsForPreset,
   serializeSeatYaml,
+  toGrowthProposalViews,
   validateCabinetManifest,
   validateDeskDir,
   validateSeatCapabilities,
@@ -481,7 +482,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
 
   const reconcileError = roster.getReconcileError()
   const growth = ctx.get('cabinetGrowth')
-  const growthProposals = growth?.getActiveProposals() ?? []
+  const growthProposals = toGrowthProposalViews(growth?.getActiveProposals() ?? [])
   const growthTelemetry = growth?.getTelemetry()
   return jsonRes({
     ok: true,

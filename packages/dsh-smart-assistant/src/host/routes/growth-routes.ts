@@ -14,6 +14,7 @@ import {
   isSafeSkillTargetScope,
   resolvePrimarySeat,
   SKILL_NAME_RE,
+  toGrowthProposalViews,
   type CabinetPresetId,
   type KnowledgeClassification,
   type SeatSpec,
@@ -120,7 +121,7 @@ export async function handleGrowth(
     return jsonOk({
       status: res.status,
       proposal: res.proposal,
-      growthProposals: growth.getActiveProposals(),
+      growthProposals: toGrowthProposalViews(growth.getActiveProposals()),
     })
   }
 
@@ -176,7 +177,7 @@ export async function handleGrowth(
     return jsonOk({
       status: res.status,
       proposal: res.proposal,
-      growthProposals: growth.getActiveProposals(),
+      growthProposals: toGrowthProposalViews(growth.getActiveProposals()),
       inboxArrivals: roster.getInboxArrivals(),
     })
   }

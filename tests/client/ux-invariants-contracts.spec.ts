@@ -391,11 +391,13 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
       growthProposals: [
         {
           id: 'gp-trusted', kind: 'skill', origin: 'deliverable-distill', status: 'pending', targetScope: 'shared', title: '周报模板打法',
+          allowedActions: ['confirm', 'dismiss'],
           summary: '固化周报结构', draftBody: '# Weekly\n- Step 1', skillSlug: 'weekly-tmpl',
           untrustedContext: false, createdAt: '2026-12-06T00:00:00Z',
         },
         {
           id: 'gp-untrusted', kind: 'rule', origin: 'agent-tool', status: 'pending', targetScope: 'shared', title: '外部来源规则',
+          allowedActions: ['confirm', 'dismiss'],
           summary: '需二次确认', lineText: 'Check FX rate',
           untrustedContext: true, createdAt: '2026-12-06T01:00:00Z',
         },

@@ -43,6 +43,7 @@ describe('V6 Slice 2 growth client slots', () => {
           schedulesBySeat: {},
           growthProposals: [{
             id: 'gp-100',
+            allowedActions: ['confirm', 'dismiss'],
             kind: 'skill',
             origin: 'user-explicit',
             status: 'pending',
@@ -241,6 +242,7 @@ describe('V6 Slice 2 growth client slots', () => {
           schedulesBySeat: {},
           growthProposals: [{
             id: 'gp-conf-1',
+            allowedActions: ['confirm', 'dismiss'],
             kind: 'knowledge',
             origin: 'user-explicit',
             status: 'pending',
@@ -324,6 +326,7 @@ describe('V6 Slice 2 growth client slots', () => {
           growthProposals: [
             {
               id: 'gp-applied-skill',
+              allowedActions: ['revert'],
               kind: 'skill',
               origin: 'deliverable-distill',
               status: 'applied',

@@ -19,21 +19,21 @@
 | `remember_preference` | `host-own` | `general` | no | `bound-only` | Primary cabinet-general seat only (omitted in ephemeral). Stages durable preference proposal against USER.md / shared/MEMORY.md |
 | `session_recall` | `host-own` | `general` | no | — | cabinet-general when tools.sessionRecall !== false; forbidden on external/sealed. Queries derived FTS5 session index; sealed & external cannot enable |
 | `verify_deliverable` | `host-own` | `general` / `external` / `sealed` | no | `verify` | All tiers (bound + ephemeral). Deterministic figure/total/citation verification fenced to desk/deliverables |
-| `apply_patch` | `native-common` | `general` / `external` / `sealed` | yes | — | Disabled globally by tool-fs.config.applyPatch=false; restrictable at runtime. Disabled in cabinet host composition in favor of fenced write/edit |
+| `apply_patch` | `native-common` | `general` / `external` / `sealed` | yes | `write` | Disabled globally by tool-fs.config.applyPatch=false; restrictable at runtime. Disabled in cabinet host composition in favor of fenced write/edit |
 | `edit` | `native-common` | `general` / `external` / `sealed` | yes | `write` | All tiers when fsMode=read-write (hidden when fsMode=read-only). Fenced by checkHardGuardSync + 5-condition WriteApprover + TurnWriteBudget |
 | `glob` | `native-common` | `general` / `external` / `sealed` | yes | `read`, `recursive-search` | All tiers (inherited from tool-fs-search). Reverse-containment checked against confidential roots and secret subtrees |
 | `grep` | `native-common` | `general` / `external` / `sealed` | yes | `read`, `recursive-search` | All tiers (inherited from tool-fs-search). Reverse-containment checked against confidential roots and secret subtrees |
-| `interrupt_agent` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (when subagent control enabled). Interrupts active child subagent |
-| `list_agents` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (when subagent control enabled). Lists spawned child agents |
-| `list_subagent_models` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (optional subagent control helper). Read-only metadata helper |
+| `interrupt_agent` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (mounted by tool-subagent-control in every preset). Interrupts active child subagent |
+| `list_agents` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (mounted by tool-subagent-control in every preset). Lists spawned child agents |
+| `list_subagent_models` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (mounted by tool-subagent in every preset). Read-only metadata helper |
 | `present` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (inherited from tool-present). Deliverable presentation helper (respects file path checks) |
 | `read` | `native-common` | `general` / `external` / `sealed` | yes | `read` | All tiers (inherited from global tool-fs). Blocked from credential/home/control-plane secrets; marks confidential/untrusted taint |
 | `read_image` | `native-common` | `general` / `external` / `sealed` | yes | `read` | All tiers (when provider supports vision & tool not denied). Subject to path containment and confidential/untrusted read taint tracking |
-| `send_message` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (when subagent control enabled). Continues existing subagent within same session hierarchy |
+| `send_message` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (mounted by tool-subagent-control in every preset). Continues existing subagent within same session hierarchy |
 | `skill` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (scoped by per-seat SkillProvider). Loads curated/seat skills matching tiers, requires-tools, and seat allowlist |
 | `subagent` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (maxDepth-limited; no agentPreset/allowedAgentPresets escalation). Inherits parent tier & session taint; cannot cross physical isolation tiers |
 | `todo_write` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (inherited from tool-todo). Per-session scratch checklist only |
-| `wait_agent` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (when subagent control enabled). Waits for spawned child agent completion |
+| `wait_agent` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (mounted by tool-subagent-control in every preset). Waits for spawned child agent completion |
 | `write` | `native-common` | `general` / `external` / `sealed` | yes | `write` | All tiers when fsMode=read-write (hidden when fsMode=read-only). Fenced by checkHardGuardSync + 5-condition WriteApprover + TurnWriteBudget |
 | `ask_user_question` | `native-tier` | `general` | yes | — | cabinet-general only (preset plugin tool-ask-user). Native structured clarification chip card for principal decision |
 | `schedule_create` | `native-tier` | `general` | yes | — | cabinet-general only (preset plugin tool-schedule). Creates DSH schedule job on cabinet-general |

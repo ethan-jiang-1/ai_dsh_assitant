@@ -1,5 +1,5 @@
 /** V6 Slice 2 native client growth slots (`conversation.chat.turnTail` + `deliverables.file.actions`). */
-import type { GrowthProposalRecord } from '../../core/types.ts'
+import type { GrowthProposalView } from '../../core/types.ts'
 import { useRef, useState, type ReactElement } from 'react'
 import { useCabinetState, type CabinetClientStore, type CabinetStateSnapshot } from '../contract/api'
 import { injectSlots } from '../contract/cards'
@@ -59,7 +59,7 @@ function scanTurnGrowth(snap: unknown, turnNum: number): TurnGrowthScan {
   return { proposalIds, skills: [...skills], kbDocs: [...kbDocs] }
 }
 
-function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; proposal: GrowthProposalRecord }): ReactElement {
+function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; proposal: GrowthProposalView }): ReactElement {
   const [lang, t] = useT()
   const [bodyDraft, setBodyDraft] = useState(proposal.skillBody ?? '')
   const [revertArm, setRevertArm] = useState(false)
@@ -138,7 +138,7 @@ function GrowthTurnTailWithChat({
   const map = new Map((state.growthProposals ?? []).map(p => [p.id, p]))
   const cards = scan.proposalIds
     .map(id => map.get(id))
-    .filter((p): p is GrowthProposalRecord => p != null && (p.status === 'pending' || p.status === 'applied'))
+    .filter((p): p is GrowthProposalView => p != null && (p.status === 'pending' || p.status === 'applied'))
   if (!cards.length && !scan.skills.length && !scan.kbDocs.length) return null
   const sendNeg = (kind: 'skills' | 'knowledge', key: string): void => {
     void store.growthOp({ action: 'feedback', kind, key }).then(

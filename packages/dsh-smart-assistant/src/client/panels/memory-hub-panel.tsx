@@ -1,6 +1,5 @@
 /** AI-native `记忆与成果` (Memory & Vault) panel, opened from the sidebar footer utilities. */
-import { allowedGrowthActions } from '../../core/growth/proposals.ts'
-import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
+import type { GrowthProposalRecord, GrowthProposalView, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { CabinetApiError, findPrimarySeat, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import {
@@ -408,8 +407,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     // BUG-662: the server keeps `applied` records for a 10-minute receipt window so the principal can
     // undo them. Render them as receipts — never as a dismissable/approvable proposal.
     const appliedGrowth = (state.growthProposals ?? []).filter(p => p.status === 'applied')
-    // BUG-667: eligibility comes from the core FSM, never from a local copy of it.
-    const canRevertGrowth = (p: GrowthProposalRecord): boolean => allowedGrowthActions(p).includes('revert')
+    // BUG-667: eligibility is SERVED by the host (`allowedActions` from the core FSM); the browser
+    // may not import core runtime code, so it renders the host's answer instead of a local copy.
+    const canRevertGrowth = (p: GrowthProposalView): boolean => (p.allowedActions ?? []).includes('revert')
     const q = query.trim().toLowerCase()
     const matchText = (s: string): boolean => q === '' || s.toLowerCase().includes(q)
     const openNativeSchedules = (): void => { openSchedulesPanel(ctx) }
@@ -728,7 +728,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           secHead('Think', t(`待你批准的进修提案（${filteredGrowth.length}）`, `Pending Growth Proposals (${filteredGrowth.length})`)),
           stack(filteredGrowth.map((gp) => {
             const gDraft = growthDrafts[gp.id] ?? gp.skillBody ?? ''
-            const gActions = allowedGrowthActions(gp)
+            const gActions: readonly string[] = gp.allowedActions ?? []
             return card([
               between([
                 <strong key="t">{gp.kind === 'skill' ? t(`✨ 打法提案：${gp.title}`, `✨ Skill draft: ${gp.title}`)

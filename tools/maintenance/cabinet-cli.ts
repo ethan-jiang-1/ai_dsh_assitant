@@ -90,6 +90,7 @@ const VALUE_FLAGS = new Set([
   '--description',
   '--badge',
   '--color',
+  '--dsh-home',
 ])
 const positional: string[] = []
 for (let i = 0; i < rest.length; i += 1) {
@@ -117,12 +118,15 @@ if (modeArg === 'preview-prompt') {
   }
   const targetDir = resolve(dirArg ?? defaultPackDir)
   const cordisPatchText = readBundlePatchTexts()
+  const dshHomeArg = readFlagValue(rest, '--dsh-home')
+  const previewBoundaries = dshHomeArg === undefined ? undefined : { dataDir: targetDir, dshHome: resolve(dshHomeArg) }
   const report = buildPromptPreviewReport({
     rootDir: targetDir,
     seatId,
     ...(rawRole !== undefined ? { sessionRole: rawRole as CabinetSessionRole } : {}),
     curatedSkillsDir,
     ...(cordisPatchText !== undefined ? { cordisPatchText } : {}),
+    ...(previewBoundaries !== undefined ? { boundaries: previewBoundaries } : {}),
   })
   console.log(asJson ? JSON.stringify(report, null, 2) : formatPromptPreviewReport(report))
   process.exit(report.ok ? 0 : 1)
@@ -263,9 +267,15 @@ if (modeArg === 'upgrade-preview') {
 
 const targetDir = resolve(positional[0] ?? defaultPackDir)
 const isPack = existsSync(join(targetDir, PACK_MANIFEST_FILE)) && !existsSync(join(targetDir, 'cabinet.yaml'))
+// BUG-666: the <dshHome> fence is only decidable when the caller names it (the dual-home rule forbids
+// inheriting an ambient DSH_HOME here), so validation accepts it explicitly and stays honest either way.
+const dshHomeArg = readFlagValue(rest, '--dsh-home')
+const boundaries = dshHomeArg === undefined
+  ? undefined
+  : { dataDir: targetDir, dshHome: resolve(dshHomeArg) }
 const report = isPack
   ? inspectCabinetWorkspace({ packDir: targetDir, curatedSkillsDir })
-  : inspectCabinetWorkspace({ dataDir: targetDir, curatedSkillsDir })
+  : inspectCabinetWorkspace({ dataDir: targetDir, curatedSkillsDir, ...(boundaries !== undefined ? { boundaries } : {}) })
 
 if (asJson) {
   console.log(JSON.stringify(report, null, 2))

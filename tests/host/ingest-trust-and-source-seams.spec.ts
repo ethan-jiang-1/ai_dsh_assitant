@@ -37,7 +37,11 @@ describe('BUG-665 trust derivation is author-tier driven for every source kind',
   it('never vouches for a cabinet-external author, whatever the source shape', () => {
     for (const sourceKind of ['deliverable', 'inbox', 'attachment', undefined] as const) {
       expect(
-        deriveIngestTrust({ sessionUntrusted: false, authorPreset: 'cabinet-external', sourceKind }),
+        deriveIngestTrust({
+          sessionUntrusted: false,
+          authorPreset: 'cabinet-external',
+          ...(sourceKind === undefined ? {} : { sourceKind }),
+        }),
         `sourceKind=${String(sourceKind)}`,
       ).toBe('external-untrusted')
     }
