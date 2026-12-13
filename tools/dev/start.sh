@@ -34,6 +34,11 @@ set -m   # job control：每个后台作业自己一个进程组，失败时能�
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
+# Node floor 自愈：agent 的非交互 shell 里没有 nvm，先把 Node 24 挑出来并把 PATH 传给孩子进程，
+# 再往下走（prepare/setup 自己 source env.sh，但它们跑在子 shell 里，挑好的 PATH 传不回来）。
+# shellcheck source=tools/dev/env.sh
+. "$repo_root/tools/dev/env.sh"
+
 # 计时：macOS 的 BSD date 不认 %N，perl 的 HiRes 是两边都在的最小面。
 now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000' 2>/dev/null || printf '%d' "$(($(date +%s) * 1000))"; }
 fmt_ms() { perl -e 'printf "%.1fs", $ARGV[0] / 1000' "$1"; }

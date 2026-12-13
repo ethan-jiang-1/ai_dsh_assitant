@@ -1,0 +1,134 @@
+/**
+ * `tools/dev/env.sh`'s Node-floor self-heal, as an executed fact.
+ *
+ * Why this test exists: the L1 health check found that the documented first step (`nvm use`) is a
+ * shell *function*, so in a non-interactive shell (`bash -c`, CI run steps, agent one-shots) it does
+ * not exist and the "Node too old" remedy itself fails. The fix moves the decision into a script, and
+ * a script that only runs on the author's machine is not a fix — so every branch is exercised here
+ * against fake `node` shims:
+ *
+ * - **adopt**: fake Node 22 on PATH + a Node 24 candidate → PATH is prepended, the process sees 24;
+ * - **refuse**: fake Node 22 and no candidate → non-zero, and the printed command is copy-pasteable;
+ * - **no-op**: Node 24 already on PATH → nothing is touched (hot path must stay free);
+ * - **range floor**: `engines.node` is `>=24.9.0`, not `24.9.0`. Reading it without stripping the
+ *   prefix made awk compare `24` against `0` and let Node 22 through — the refuse case is that
+ *   negative control, so it must stay red-for-22 forever.
+ *
+ * The structural assertions pin the wiring (both entry scripts source the layer) and the `preinstall`
+ * text, because a correct script nobody sources is the same failure with better code.
+ */
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+import { describe, expect, it } from 'vitest'
+
+import { mkTmpDir, repoRoot } from '../../tools/dev/tmp.ts'
+
+/** The interpreter running this suite (Node 24+, enforced by Gate 6 / `node-floor.test.ts`). */
+const realNode = process.execPath
+const realNodeBin = dirname(realNode)
+
+/**
+ * A `node` shim: `--version` lies, everything else delegates to the real binary.
+ *
+ * The lie is the point — the floor check must read the *binary's* version, and `node -e` still has to
+ * work for the `package.json` read.
+ */
+function nodeShim(parent: string, version: string): string {
+  const bin = join(parent, `v${version}`, 'bin')
+  mkdirSync(bin, { recursive: true })
+  const shim = join(bin, 'node')
+  writeFileSync(
+    shim,
+    `#!/bin/sh\ncase "$1" in -v|--version) echo v${version};; *) exec "${realNode}" "$@";; esac\n`,
+    'utf8',
+  )
+  chmodSync(shim, 0o755)
+  return bin
+}
+
+interface RunResult {
+  readonly status: number | null
+  readonly stdout: string
+  readonly stderr: string
+}
+
+/** Source the layer in a clean shell and report what the next `node` call would see. */
+function sourceLayer(env: Record<string, string>): RunResult {
+  const result = spawnSync(
+    '/bin/bash',
+    ['-c', 'set -e; source tools/dev/env.sh; printf "NODE=%s\\n" "$(node -v)"; printf "ADOPTED=%s\\n" "${ASSISTANT_NODE_ADOPTED:-none}"'],
+    { cwd: repoRoot, encoding: 'utf8', env },
+  )
+  return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
+}
+
+describe('Node floor self-heal layer', () => {
+  it('adopts a Node 24 candidate when PATH only has Node 22', () => {
+    const root = mkTmpDir('vitest', 'node-env-adopt-')
+    const old = nodeShim(root, '22.23.5')
+    const modern = nodeShim(root, '24.10.0')
+
+    const result = sourceLayer({
+      HOME: root,
+      PATH: `${old}:/usr/bin:/bin`,
+      ASSISTANT_REPO: repoRoot,
+      ASSISTANT_NODE_NO_NVM: '1',
+      ASSISTANT_NODE_SEARCH_DIRS: modern,
+    })
+
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('NODE=v24.10.0')
+    expect(result.stdout).toContain(`ADOPTED=${modern}`)
+    expect(result.stderr).toContain('adopted from')
+  })
+
+  it('refuses Node 22 with no Node 24 anywhere, and prints an executable command', () => {
+    const root = mkTmpDir('vitest', 'node-env-refuse-')
+    const old = nodeShim(root, '22.23.5')
+    const emptyNvm = join(root, 'nvm')
+    mkdirSync(emptyNvm, { recursive: true })
+
+    const result = sourceLayer({
+      HOME: root,
+      NVM_DIR: emptyNvm,
+      PATH: `${old}:/usr/bin:/bin`,
+      ASSISTANT_REPO: repoRoot,
+    })
+
+    expect(result.status).not.toBe(0)
+    // `>=24.9.0` must be read as a floor, not compared as the string ">=24" → Node 22 passes.
+    expect(result.stderr).toContain('is below this repo floor')
+    expect(result.stderr).toContain('nvm use 24')
+    expect(result.stdout).not.toContain('NODE=')
+  })
+
+  it('touches nothing when the running Node already satisfies the floor', () => {
+    const result = sourceLayer({
+      HOME: process.env.HOME ?? '',
+      PATH: `${realNodeBin}:/usr/bin:/bin`,
+      ASSISTANT_REPO: repoRoot,
+    })
+
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain(`NODE=v${process.versions.node}`)
+    expect(result.stdout).toContain('ADOPTED=none')
+    expect(result.stderr).toBe('')
+  })
+
+  it('is wired into both entry scripts and the install guard', () => {
+    const envSh = readFileSync(join(repoRoot, 'tools/dev/env.sh'), 'utf8')
+    const startSh = readFileSync(join(repoRoot, 'tools/dev/start.sh'), 'utf8')
+    const preinstall = (JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      scripts?: Record<string, string>
+    }).scripts?.preinstall ?? ''
+
+    expect(envSh).toContain('nvm use')
+    expect(startSh).toContain('tools/dev/env.sh')
+    // The old wording told the reader to run a command that does not exist in a non-interactive shell.
+    expect(preinstall).toContain('nvm.sh')
+    expect(preinstall).toContain('nvm use')
+    expect(preinstall).not.toContain('Run nvm use first')
+  })
+})
