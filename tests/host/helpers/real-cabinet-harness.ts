@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
@@ -8,7 +8,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AgentPresets, { type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
-import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import { bundlePatchPaths, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
@@ -89,7 +89,10 @@ import {
 
 export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 export const BUNDLE_PKG_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
-export const CORDIS_PATCH_PATH = join(BUNDLE_PKG_DIR, 'cordis.patch.yml')
+const BUNDLE_PKG_MANIFEST = JSON.parse(readFileSync(join(BUNDLE_PKG_DIR, 'package.json'), 'utf8')) as {
+  dsh: { bundle: { patch: string | string[] } }
+}
+export const BUNDLE_PATCH_PATHS = bundlePatchPaths(BUNDLE_PKG_DIR, BUNDLE_PKG_MANIFEST.dsh.bundle)
 
 export interface SeededSessionHit {
   readonly sessionId: string
@@ -102,9 +105,9 @@ export interface SeededSessionHit {
 }
 
 export interface RealCabinetHarnessOptions {
-  /** Apply custom transform to parsed cordis.patch.yml rows (for negative-control mutations). */
+  /** Apply custom transform to parsed bundle patch rows (for negative-control mutations). */
   readonly patchTransform?: (patches: OverlayPatch[]) => OverlayPatch[]
-  /** Override raw YAML text instead of reading packages/dsh-smart-assistant/cordis.patch.yml. */
+  /** Override raw YAML text instead of reading declared bundle patches. */
   readonly patchYamlOverride?: string
   /** Remove `<deskDir>/.cabinet-desk` after host bootstrap (tests ancestor AGENTS.md leak isolation). */
   readonly removeDeskMarker?: boolean
@@ -371,12 +374,13 @@ export function parseCordisPresetDefinitions(options: {
   readonly patchYamlOverride?: string
   readonly tempPatchPath?: string
 } = {}): PresetDefinition[] {
-  let targetPath = CORDIS_PATCH_PATH
+  let patches: OverlayPatch[]
   if (options.patchYamlOverride !== undefined && options.tempPatchPath !== undefined) {
     writeFileSync(options.tempPatchPath, options.patchYamlOverride, 'utf8')
-    targetPath = options.tempPatchPath
+    patches = loadOverlayPatches('cabinet-test', options.tempPatchPath)
+  } else {
+    patches = BUNDLE_PATCH_PATHS.flatMap(file => loadOverlayPatches('cabinet-test', file))
   }
-  let patches = loadOverlayPatches('cabinet-test', targetPath)
   if (options.patchTransform !== undefined) {
     patches = options.patchTransform(patches)
   }

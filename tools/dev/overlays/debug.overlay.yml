@@ -1,4 +1,4 @@
-# Dev-only native DSH observability overlay (NEVER included in core `cordis.patch.yml`).
+# Dev-only native DSH observability overlay (NEVER included in `patches/cabinet-core.patch.yml`).
 # Usage (recommended; resolves absolute path & isolates instance reuse ledger):
 #   pnpm start -- --debug
 #   # Manual CLI invocation must pass an absolute path (relative `--patch` resolves against session cwd):

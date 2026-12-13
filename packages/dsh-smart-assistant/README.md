@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 装什么、装到哪
 
-- 这是一个标准 **DSH bundle**（声明 `dsh.bundle.patch: ./cordis.patch.yml`），构建期已由 `tsdown` 自闭打包内部领域纯核 `src/core`。
+- 这是一个标准 **DSH bundle**（声明有序 `dsh.bundle.patch`: `["./patches/cabinet-core.patch.yml", "./patches/executive-shell.patch.yml"]`），构建期已由 `tsdown` 自闭打包内部领域纯核 `src/core`。
 - 主要组合行：`cabinet-host`（通用宿主 + 浏览器客户端半场）、`cabinet-roster`（Web 专有名册与根会话桥）、三档隔离预设 `preset-cabinet-general` / `preset-cabinet-external` / `preset-cabinet-sealed`，以及禁用全局 `tool-working-directory` 与内置编程预设的覆盖行。
 - 版本要求：DSH `>=0.2.2-rc.5 <0.3.0-0`（在 `package.json` 的 `engines.dsh` 显式声明；DSH 安装与启动优先按 `engines.dsh` 判定兼容性，不兼容宿主自动拒绝并保持 profile 不变）、Node `>=24.9.0`（DSH 0.2.2 已不再支持 Node 22）、pnpm `>=10.6.0`。
 - 运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`。

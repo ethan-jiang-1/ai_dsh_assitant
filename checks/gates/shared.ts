@@ -93,6 +93,25 @@ export function walk(directory: string, extensions: readonly string[]): string[]
 }
 
 /**
+ * Resolve the ordered list of DSH bundle patch files declared in `package.json` `dsh.bundle.patch`.
+ */
+export function resolveBundlePatchFiles(
+  packageDir: string,
+  packageManifest: { readonly dsh?: { readonly bundle?: { readonly patch?: unknown } } },
+): string[] {
+  const decl = packageManifest.dsh?.bundle?.patch
+  if (typeof decl === 'string') {
+    return decl.trim() === '' ? [] : [resolve(packageDir, decl.trim())]
+  }
+  if (Array.isArray(decl)) {
+    return decl
+      .filter((entry): entry is string => typeof entry === 'string' && entry.trim() !== '')
+      .map(entry => resolve(packageDir, entry.trim()))
+  }
+  return []
+}
+
+/**
  * Collect all package names under `vendor/dsh/packages/experimental/<dir>/package.json`.
  * Serves as the single source of truth for experimental DSH packages — including ones whose
  * npm name omits the `dsh-experimental-` prefix (e.g. `dsh-cua`, `dsh-tool-ralph`).

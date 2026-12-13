@@ -1,7 +1,7 @@
 # 智能体内容层 × 确定性流程层因果地图
 
 > 本页面向接手定制、排障或扩展的维护 Agent，一页讲清：**哪些部分靠声明式数据与提示词驱动（Cognitive），哪些部分靠确定性代码与 DSH 原生机制强制执行（Procedural），两者在哪些接缝点对接，以及「改什么 → 动哪里 → 怎么验」**。
-> 完整定制步骤见 [`docs/guides/customization.md`](../guides/customization.md)，三档物理隔离与上下文预算权威契约见 [`docs/contracts/presets.md`](../contracts/presets.md) 与 [`docs/contracts/security.md`](../contracts/security.md)，架构决策理由见 [显性蓝图与原生裁剪 Note](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md)。
+> 完整定制步骤见 [`docs/guides/customization.md`](../guides/customization.md)，L0–L4 五阶扩展与伴生插件实操见 [`docs/guides/companion-extension-cookbook.md`](../guides/companion-extension-cookbook.md)，源码派生全量表面查表见 [`docs/reference/customization-atlas.generated.md`](customization-atlas.generated.md)，三档物理隔离与上下文预算权威契约见 [`docs/contracts/presets.md`](../contracts/presets.md) 与 [`docs/contracts/security.md`](../contracts/security.md)，架构决策理由见 [显性蓝图与原生裁剪 Note](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md)。
 
 ## 一、双平面分工：谁决定「想什么」，谁决定「能做什么」
 
@@ -21,7 +21,7 @@
 
 | # | 模型可见面 | 数据真源 | 组装/运行时归属 | 说明 |
 |---|---|---|---|---|
-| 1 | 档位底座 Persona 与隔离规则 | `cordis.patch.yml` 三档 `persona.config.prefix` | [`packages/dsh-smart-assistant/cordis.patch.yml`](../../packages/dsh-smart-assistant/cordis.patch.yml)（Headless 对齐 `headless.patch.yml`） | 按会话 bound preset 注入系统提示词最前部；由 Gate 8 守护共享 honesty 段一致性 |
+| 1 | 档位底座 Persona 与隔离规则 | `patches/cabinet-core.patch.yml` 三档 `persona.config.prefix` | [`packages/dsh-smart-assistant/patches/cabinet-core.patch.yml`](../../packages/dsh-smart-assistant/patches/cabinet-core.patch.yml)（UI 降噪拆至 [`executive-shell.patch.yml`](../../packages/dsh-smart-assistant/patches/executive-shell.patch.yml)；Headless 对齐 `headless.patch.yml`） | 按会话 bound preset 注入系统提示词最前部；由 Gate 8 守护共享 honesty 段一致性 |
 | 2 | 冻结热记忆头（`cabinet:brain`） | `seat.yaml`、`SOUL.md`、`USER.md`、`shared/MEMORY.md`、`advisors/<id>/MEMORY.md`、`shared/commitments.md`、`shared/conflicts.json`、`advisors/<id>/topics/`、知识目录 | [`packages/dsh-smart-assistant/src/core/brain/snapshot.ts`](../../packages/dsh-smart-assistant/src/core/brain/snapshot.ts) + [`packages/dsh-smart-assistant/src/host/brain-hooks.ts`](../../packages/dsh-smart-assistant/src/host/brain-hooks.ts) | 每根会话首轮冻结一次（14,000 字符上限）保 Prompt Cache；`ephemeral` 会话走独立临时提醒；通用子代理（非 `cabinet_ask`）跳过 |
 | 3 | 作用域化技能目录（`<available_skills>`） | `presets/assistant/skills/`、`<cabinetHome>/skills/`、`advisors/<id>/skills/` | [`packages/dsh-smart-assistant/src/host/skill-provider.ts`](../../packages/dsh-smart-assistant/src/host/skill-provider.ts) + `scanSkillDirectoryEntries` | 经 DSH 原生 `agent.ctx.skills.registerProvider` 按 `capabilities.skills.mode`、`tiers`、`seats`、`requires-tools` 过滤并在热刷新时通知 |
 | 4 | 宿主工具与向下裁剪后的原生工具 Schema | 预设原生工具 + 宿主工具 + `seat.capabilities.tools` | [`packages/dsh-smart-assistant/src/host/verify-tool.ts`](../../packages/dsh-smart-assistant/src/host/verify-tool.ts) | `verify_deliverable`/`read_document`/`kb_search`/`cabinet_calc`/`session_recall` 等按能力注册；`disableNativeTools` 与 `fsMode: read-only` 经 DSH 原生 `agent.ctx.tools.restrict()` 裁剪全局与预设祖先层工具，原生工具提示段随可见性自动隐藏 |
@@ -48,7 +48,8 @@
 | `seat.routines[]` | **否**（触发时将 `prompt` 作为用户消息投递） | `RoutineCoordinator` 映射到 `ctx.schedule` / `DeskInboxWatcher` | `enabled: false` 不激活定时；`desk-inbox` 监听工作台 `inbox/` |
 | `seat.knowledge[]` / `pack.knowledge[]` / `index.yaml` | **是**（紧凑 L0 目录编入冻结头） | `kb_search` 检索、Lite-IFC 染色（`confidentialRead` / `untrustedInput`）与全域只读硬拒 | — |
 | `seat.authorizedDirs[]` | **是**（路径与读写模式列于冻结头） | `checkHardGuardSync` + `WriteApprover` 5 条件审批 + 密级/可信度染色 | `mode: read-write` 的实际写入仍受 `WriteApprover` 与步数预算约束 |
-| `pack.organization.groups` | **否** | **仅 `cabinet:inspect` 与蓝图校验** | 不影响模型路由与提示词 |
+| `pack.organization.groups` | **否** | **仅 `cabinet:inspect` / `preview-prompt` `[metadata-only / not injected]` 元数据** | 不影响模型路由与提示词 |
+| `pack.organization.lobbyTriageGuidance` | **是**（替换主理人/分话题冻结头 `Lobby Multi-Matter Triage` 段） | `pack.ts` 校验上限 2000 字符；未设时逐字节回落 `DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE` | **属模型可见行为面**：默认留空保持 Rung 5 金样逐字节一致 |
 | `seat.starters[]` | **否**（点击后作为输入框草稿或自动发送用户消息） | 前端 `sidebar-slots.tsx` 优先渲染声明卡片 | 未声明时 100% 回退内置通用/分档开场白卡片 |
 
 ## 四、改什么 → 动哪里 → 怎么验（速查）
@@ -58,5 +59,5 @@
 | 新建自定义蓝图包或新增席位骨架 | `packs/<id>/` 或 `<dshHome>/packs/<id>/` | `pnpm cabinet:init-pack -- --id <id>` · `pnpm cabinet:init-seat -- --id <seat> --pack <dir>` |
 | 增改席位分工、技能、例程、知识库或禁用某原生工具 | `packs/<id>/advisors/<seat>/seat.yaml`、`SOUL.md`、`pack.yaml` | `pnpm cabinet:validate` · `pnpm cabinet:preview-prompt <seatId>` |
 | 看清某席位最终看到的完整 Persona + 冻结头 + 工具 + 技能 + 元数据口径 | 只读透视（不启动 LLM / 浏览器） | `pnpm cabinet:preview-prompt <seatId> [--role matter] [--json]` |
-| 调整预设层公共人设或三档物理工具边界 | [`packages/dsh-smart-assistant/cordis.patch.yml`](../../packages/dsh-smart-assistant/cordis.patch.yml) + 契约文档 | `pnpm build && pnpm typecheck && pnpm test:spec tests/host/cabinet-composition.spec.ts` |
+| 调整预设层公共人设、安全红线或三档物理工具边界 | [`packages/dsh-smart-assistant/patches/cabinet-core.patch.yml`](../../packages/dsh-smart-assistant/patches/cabinet-core.patch.yml)（纯 UI 降噪改 [`executive-shell.patch.yml`](../../packages/dsh-smart-assistant/patches/executive-shell.patch.yml)）+ 契约文档 | `pnpm docs:atlas && pnpm build && pnpm typecheck && pnpm test:spec tests/host/cabinet-composition.spec.ts` |
 | 修改宿主确定性拦截、污点传播、派单或专事状态机 | [`packages/dsh-smart-assistant/src/core/`](../../packages/dsh-smart-assistant/src/core/index.ts) 与 [`packages/dsh-smart-assistant/src/host/`](../../packages/dsh-smart-assistant/AGENTS.md) | 立卡后按 [`docs/testing.md`](../testing.md) 跑对应 Rung 2–5 测试 + `pnpm check` |

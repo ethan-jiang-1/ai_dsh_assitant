@@ -114,7 +114,8 @@ const listed = spawnSync('tar', ['-tzf', tarball], { encoding: 'utf8' })
 const entries = (listed.stdout ?? '').split('\n').filter(Boolean)
 const must = [
   'package/package.json',
-  'package/cordis.patch.yml',
+  'package/patches/cabinet-core.patch.yml',
+  'package/patches/executive-shell.patch.yml',
   'package/headless.patch.yml',
   'package/lib/index.js',
   'package/lib/index.d.ts',

@@ -1,0 +1,82 @@
+# V2 Executive Desktop Shell Chrome Overrides (`dsh-smart-assistant` 0.3.3)
+#
+# Layer 2 of `dsh.bundle.patch` (`["./patches/cabinet-core.patch.yml", "./patches/executive-shell.patch.yml"]`):
+# - Contains ONLY the 23 zero-config native UI / command / developer-entry hides applied on top of
+#   `cabinet-core.patch.yml` so non-technical principals get a calm desktop cockpit.
+# - Security/config red-lines (`tool-working-directory`, `permission`, `message-feedback`, `skill-office`)
+#   live in `cabinet-core.patch.yml` and MUST NEVER be moved here.
+# - Coding Agents or power users may pass `tools/dev/overlays/power-user.overlay.yml` via `--patch` to
+#   safely re-enable selected developer UI surfaces without touching core security invariants.
+# - Every row below is registered in `docs/contracts/product.md`.
+
+# Hide developer/meta chrome from the desktop principal shell (native `ui-schedule` and `ui-sidebar` stay enabled).
+- id: ui-plugin-manager
+  disabled: true
+
+- id: entry-customization
+  disabled: true
+
+- id: ui-sidebar-terminal
+  disabled: true
+
+- id: ui-trajectory
+  disabled: true
+
+- id: ui-brand-official
+  disabled: true
+
+- id: ui-open-in-app
+  disabled: true
+
+# V5.5 Zero-confusion UX: hide developer/conflicting native UI controls & non-business slash commands.
+- id: ui-permission
+  disabled: true
+
+- id: ui-agent-preset
+  disabled: true
+
+- id: ui-plan
+  disabled: true
+
+- id: ui-skill
+  disabled: true
+
+- id: ui-goal
+  disabled: true
+
+- id: ui-settings-plugins
+  disabled: true
+
+- id: ui-settings-plugin-inventory
+  disabled: true
+
+- id: ui-settings-shell
+  disabled: true
+
+- id: ui-settings-agent-loop
+  disabled: true
+
+- id: ui-settings-subagent
+  disabled: true
+
+- id: ui-settings-web-search
+  disabled: true
+
+- id: ui-shortcuts
+  disabled: true
+
+- id: ui-settings-session-log
+  disabled: true
+
+- id: session-log-download
+  disabled: true
+
+- id: command-feedback
+  disabled: true
+
+- id: ui-message-feedback
+  disabled: true
+
+# DSH 0.2.2 Agent Team input-bar toggle (hidden by default to avoid confusion with Matters/advisors).
+- id: ui-agent-team
+  disabled: true

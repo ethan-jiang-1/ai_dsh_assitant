@@ -49,6 +49,7 @@ export * from './brain/snapshot.ts'
 
 export * from './ifc/paths.ts'
 export * from './ifc/ssrf.ts'
+export * from './ifc/tool-catalog.ts'
 export * from './ifc/guard.ts'
 export * from './ifc/taint.ts'
 export * from './ifc/write-approver.ts'

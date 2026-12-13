@@ -5,7 +5,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { Script } from 'node:vm'
 import ts from 'typescript'
 import {
@@ -141,7 +141,33 @@ function cordisYamlMetadataProblems(doc: unknown, filePath: string): string[] {
 export interface CompositionManifestShape {
   readonly files?: unknown
   readonly exports?: Record<string, unknown>
-  readonly dsh?: { readonly client?: unknown }
+  readonly dsh?: {
+    readonly bundle?: { readonly patch?: unknown }
+    readonly client?: unknown
+  }
+}
+
+/** Security & config red-line bare overrides that must stay locked in `cabinet-core.patch.yml`. */
+export const CORE_SECURITY_REDLINE_OVERRIDE_IDS: readonly string[] = [
+  'tool-working-directory',
+  'permission',
+  'message-feedback',
+  'skill-office',
+]
+
+function normalizePatchDecl(patchDecl: unknown): string[] | undefined {
+  if (typeof patchDecl === 'string') {
+    return patchDecl.trim() === '' ? [] : [patchDecl.trim().replace(/^\.\//, '')]
+  }
+  if (Array.isArray(patchDecl)) {
+    const out: string[] = []
+    for (const item of patchDecl) {
+      if (typeof item !== 'string' || item.trim() === '') return undefined
+      out.push(item.trim().replace(/^\.\//, ''))
+    }
+    return out
+  }
+  return undefined
 }
 
 /**
@@ -151,7 +177,8 @@ export function compositionHygieneProblems(input: {
   yamlFiles: readonly SourceFileInput[]
   vendorBundleYamlFiles?: readonly SourceFileInput[]
   experimentalPackages?: readonly string[]
-  patchText: string
+  patchText?: string
+  patchFiles?: readonly SourceFileInput[]
   headlessText: string
   shippedHeadlessText?: string
   packageManifest: CompositionManifestShape
@@ -164,6 +191,7 @@ export function compositionHygieneProblems(input: {
     vendorBundleYamlFiles,
     experimentalPackages,
     patchText,
+    patchFiles,
     headlessText,
     shippedHeadlessText,
     packageManifest,
@@ -171,6 +199,8 @@ export function compositionHygieneProblems(input: {
     packageDir,
     upstreamDocText,
   } = input
+  const effectivePatchFiles: readonly SourceFileInput[] = patchFiles
+    ?? (patchText !== undefined ? [{ path: 'cordis.patch.yml', text: patchText }] : [])
   const problems: string[] = []
   for (const file of yamlFiles) {
     try {
@@ -191,9 +221,40 @@ export function compositionHygieneProblems(input: {
       }
     }
   }
-  try {
-    checkForbiddenRows('cordis.patch.yml', parseCordisYaml(patchText))
-  } catch { /* YAML parse errors are surfaced by the yamlFiles loop */ }
+  const parsedPatchDocs: { readonly path: string; readonly rows: unknown[] }[] = []
+  for (const pf of effectivePatchFiles) {
+    try {
+      const parsed = parseCordisYaml(pf.text)
+      checkForbiddenRows(pf.path, parsed)
+      if (Array.isArray(parsed)) parsedPatchDocs.push({ path: pf.path, rows: parsed as unknown[] })
+    } catch { /* YAML parse errors are surfaced by the yamlFiles loop */ }
+  }
+
+  if (patchFiles !== undefined || packageManifest.dsh?.bundle !== undefined) {
+    const decls = normalizePatchDecl(packageManifest.dsh?.bundle?.patch)
+    if (decls === undefined || decls.length === 0) {
+      problems.push('package.json: dsh.bundle.patch must be a non-empty string or non-empty string[]')
+    } else {
+      const declaredFiles = Array.isArray(packageManifest.files)
+        ? packageManifest.files.filter((f): f is string => typeof f === 'string').map(f => f.replace(/^\.\//, '').replace(/\/+$/, ''))
+        : undefined
+      const exportsMap = packageManifest.exports ?? {}
+      for (const rel of decls) {
+        if (!existsSync(join(packageDir, rel))) {
+          problems.push(`package.json dsh.bundle.patch target "${rel}" is missing under ${packageDir}`)
+        }
+        if (declaredFiles !== undefined) {
+          const covered = declaredFiles.some(root => rel === root || rel.startsWith(`${root}/`))
+          if (!covered) {
+            problems.push(`package.json files[] must include bundle patch "${rel}"`)
+          }
+        }
+        if (!(`./${rel}` in exportsMap)) {
+          problems.push(`package.json exports must expose "./${rel}"`)
+        }
+      }
+    }
+  }
 
   let vendorIds: Set<string> | undefined
   if (vendorBundleYamlFiles !== undefined && vendorBundleYamlFiles.length > 0) {
@@ -231,30 +292,42 @@ export function compositionHygieneProblems(input: {
   } catch { /* reported above */ }
 
   try {
-    const patchRows = parseCordisYaml(patchText)
-    if (Array.isArray(patchRows)) {
+    if (parsedPatchDocs.length > 0) {
+      const patchRows: unknown[] = []
       const bareIds = new Set<string>()
-      for (const row of patchRows) {
-        if (isRecord(row) && typeof row.id === 'string' && !('insert' in row)) {
-          bareIds.add(row.id)
-          if (!productDocText.includes(`\`${row.id}\``)) {
-            problems.push(`cordis.patch.yml: bare vendor override "${row.id}" is missing from docs/contracts/product.md override ledger`)
-          }
-          if (vendorIds !== undefined && !vendorIds.has(row.id)) {
-            problems.push(`cordis.patch.yml: bare vendor override "${row.id}" does not exist in vendor/dsh bundles — upstream rename or typo would silently fail to apply`)
+      const bareOwner = new Map<string, string>()
+      for (const doc of parsedPatchDocs) {
+        for (const row of doc.rows) {
+          patchRows.push(row)
+          if (isRecord(row) && typeof row.id === 'string' && !('insert' in row)) {
+            if (bareOwner.has(row.id)) {
+              problems.push(`${doc.path}: duplicate bare vendor override "${row.id}" already declared in ${bareOwner.get(row.id)}`)
+              continue
+            }
+            bareOwner.set(row.id, doc.path)
+            bareIds.add(row.id)
+            if (!productDocText.includes(`\`${row.id}\``)) {
+              problems.push(`${doc.path}: bare vendor override "${row.id}" is missing from docs/contracts/product.md override ledger`)
+            }
+            if (vendorIds !== undefined && !vendorIds.has(row.id)) {
+              problems.push(`${doc.path}: bare vendor override "${row.id}" does not exist in vendor/dsh bundles — upstream rename or typo would silently fail to apply`)
+            }
           }
         }
       }
       for (const match of productDocText.matchAll(/^\|\s*`([a-z0-9-]+)`\s*\|/gm)) {
         const ledgerId = match[1]
         if (ledgerId !== undefined && !bareIds.has(ledgerId)) {
-          problems.push(`docs/contracts/product.md: override ledger row "${ledgerId}" does not match any bare override in cordis.patch.yml`)
+          problems.push(`docs/contracts/product.md: override ledger row "${ledgerId}" does not match any bare override in bundle patches`)
         }
       }
       if (upstreamDocText !== undefined) {
         const countMatch = /(\d+)\s*条裸\s*`?- id:`?/.exec(upstreamDocText)
+        const patchLabel = effectivePatchFiles.length === 1
+          ? basename(effectivePatchFiles[0]?.path ?? 'cordis.patch.yml')
+          : 'bundle patches (patches/*.patch.yml)'
         if (countMatch !== null && Number(countMatch[1]) !== bareIds.size) {
-          problems.push(`vendor/UPSTREAM.md: declares ${countMatch[1]} bare overrides, but cordis.patch.yml has ${bareIds.size}`)
+          problems.push(`vendor/UPSTREAM.md: declares ${countMatch[1]} bare overrides, but ${patchLabel} has ${bareIds.size}`)
         }
       }
       const inserted = patchRows.flatMap(r => (isRecord(r) && Array.isArray(r.insert) ? (r.insert as unknown[]) : []))
@@ -263,7 +336,7 @@ export function compositionHygieneProblems(input: {
         if (isRecord(row) && typeof row.name === 'string' && row.name.startsWith('dsh-smart-assistant/')) {
           const key = `./${row.name.slice('dsh-smart-assistant/'.length)}`
           if (!(key in exportsMap)) {
-            problems.push(`cordis.patch.yml: references "${row.name}" which is missing from package.json exports["${key}"]`)
+            problems.push(`bundle patches: references "${row.name}" which is missing from package.json exports["${key}"]`)
           }
         }
       }
@@ -366,7 +439,7 @@ export function compositionHygieneProblems(input: {
           const cfg = isRecord(row.config) ? row.config : undefined
           for (const pluginRow of collectCordisRows(cfg?.plugins)) {
             if (typeof pluginRow.id === 'string' && typeof pluginRow.name === 'string' && hostPlaneActiveIds.has(pluginRow.id)) {
-              problems.push(`cordis.patch.yml#${row.id}: preset plugin row "${pluginRow.id}" collides with active host-plane row`)
+              problems.push(`bundle patches#${row.id}: preset plugin row "${pluginRow.id}" collides with active host-plane row`)
             }
           }
         }
@@ -508,7 +581,7 @@ interface ClientSlotTarget {
   readonly line: number
 }
 
-function extractClientSlotTargets(filePath: string, text: string): ClientSlotTarget[] {
+export function extractClientSlotTargets(filePath: string, text: string): ClientSlotTarget[] {
   if (!/\.(?:register|registerFactory|inject)\s*\(/.test(text)) return []
   const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
   const targets: ClientSlotTarget[] = []
@@ -618,14 +691,9 @@ const ALLOWED_BRITTLE_CSS_SELECTORS = new Map<string, ReadonlySet<string>>([
 ])
 
 /**
- * Gate 8d: Reconcile all `--dsw-*` theme tokens referenced in `src/client/` against vendor DSH
- * CSS/Theme definitions (`BUG-463`/`BUG-487`), and ban new fragile `[class*="..."]` CSS-module selectors.
+ * Extract all `--dsw-*` CSS variables declared in vendor DSH styles/themes.
  */
-export function clientStyleTokenProblems(input: {
-  clientSources: readonly SourceFileInput[]
-  vendorThemeSources: readonly SourceFileInput[]
-}): string[] {
-  const { clientSources, vendorThemeSources } = input
+export function extractDefinedDswTokens(vendorThemeSources: readonly SourceFileInput[]): Set<string> {
   const definedTokens = new Set<string>()
   for (const file of vendorThemeSources) {
     for (const m of file.text.matchAll(/(--dsw-[a-z0-9-]+)\s*:/g)) {
@@ -635,6 +703,40 @@ export function clientStyleTokenProblems(input: {
       if (m[1]) definedTokens.add(m[1])
     }
   }
+  return definedTokens
+}
+
+/**
+ * Extract all `--dsw-*` CSS variables referenced across client `.ts` / `.tsx` / `.css` sources.
+ */
+export function extractReferencedDswTokens(clientSources: readonly SourceFileInput[]): Map<string, string[]> {
+  const byToken = new Map<string, Set<string>>()
+  for (const file of clientSources) {
+    const code = stripCodeComments(file.text, file.path)
+    const norm = file.path.replaceAll('\\', '/')
+    for (const m of code.matchAll(/--dsw-[a-z0-9-]+/g)) {
+      const tok = m[0]
+      let files = byToken.get(tok)
+      if (files === undefined) {
+        files = new Set<string>()
+        byToken.set(tok, files)
+      }
+      files.add(norm)
+    }
+  }
+  return new Map([...byToken.entries()].map(([k, v]) => [k, [...v].sort()]))
+}
+
+/**
+ * Gate 8d: Reconcile all `--dsw-*` theme tokens referenced in `src/client/` against vendor DSH
+ * CSS/Theme definitions (`BUG-463`/`BUG-487`), and ban new fragile `[class*="..."]` CSS-module selectors.
+ */
+export function clientStyleTokenProblems(input: {
+  clientSources: readonly SourceFileInput[]
+  vendorThemeSources: readonly SourceFileInput[]
+}): string[] {
+  const { clientSources, vendorThemeSources } = input
+  const definedTokens = extractDefinedDswTokens(vendorThemeSources)
   if (definedTokens.size === 0) {
     return ['Gate 8d: zero --dsw-* theme tokens discovered in vendor/dsh — verify vendor/dsh submodule is initialized']
   }
@@ -656,6 +758,115 @@ export function clientStyleTokenProblems(input: {
     }
   }
   return problems
+}
+
+/**
+ * Gate 8e: Enforce core/shell override separation and keep `power-user.overlay.yml` strictly confined
+ * to toggling zero-config UI rows declared in `executive-shell.patch.yml` (never weakening security
+ * red-lines or wiping upstream `config:` blocks).
+ */
+export function powerUserOverlaySafetyProblems(input: {
+  readonly overlayFile: SourceFileInput
+  readonly corePatchText: string
+  readonly shellPatchText: string
+}): string[] {
+  const { overlayFile, corePatchText, shellPatchText } = input
+  const problems: string[] = []
+  let coreRows: unknown
+  let shellRows: unknown
+  let overlayRows: unknown
+  try { coreRows = parseCordisYaml(corePatchText) } catch (err) {
+    return [`cabinet-core.patch.yml: YAML parse error (${String(err)})`]
+  }
+  try { shellRows = parseCordisYaml(shellPatchText) } catch (err) {
+    return [`executive-shell.patch.yml: YAML parse error (${String(err)})`]
+  }
+  try { overlayRows = parseCordisYaml(overlayFile.text) } catch (err) {
+    return [`${overlayFile.path}: YAML parse error (${String(err)})`]
+  }
+  if (!Array.isArray(coreRows)) return ['cabinet-core.patch.yml: root document must be a YAML sequence']
+  if (!Array.isArray(shellRows)) return ['executive-shell.patch.yml: root document must be a YAML sequence']
+  if (!Array.isArray(overlayRows)) return [`${overlayFile.path}: root document must be a YAML sequence`]
+
+  const redlineSet = new Set(CORE_SECURITY_REDLINE_OVERRIDE_IDS)
+  const coreBareMap = new Map<string, Record<string, unknown>>()
+  for (const row of coreRows) {
+    if (isRecord(row) && typeof row.id === 'string' && !('insert' in row)) {
+      coreBareMap.set(row.id, row)
+    }
+  }
+  for (const redId of CORE_SECURITY_REDLINE_OVERRIDE_IDS) {
+    const coreRow = coreBareMap.get(redId)
+    if (coreRow === undefined || coreRow.disabled !== true) {
+      problems.push(`cabinet-core.patch.yml: missing mandatory disabled security red-line override "${redId}"`)
+    }
+  }
+
+  const shellIds = new Set<string>()
+  for (const row of shellRows) {
+    if (!isRecord(row)) continue
+    if ('insert' in row) {
+      problems.push('executive-shell.patch.yml: must not insert plugins (only bare UI overrides belong here)')
+      continue
+    }
+    if (typeof row.id === 'string') {
+      if (redlineSet.has(row.id)) {
+        problems.push(`executive-shell.patch.yml: must not declare core security red-line "${row.id}"`)
+      }
+      if ('config' in row) {
+        problems.push(`executive-shell.patch.yml: bare override "${row.id}" must stay zero-config`)
+      }
+      shellIds.add(row.id)
+    }
+  }
+
+  for (const row of overlayRows) {
+    if (!isRecord(row)) {
+      problems.push(`${overlayFile.path}: every entry must be a YAML mapping`)
+      continue
+    }
+    if ('insert' in row) {
+      problems.push(`${overlayFile.path}: must not declare - insert: blocks (only re-enable executive-shell rows)`)
+      continue
+    }
+    if (typeof row.id !== 'string' || row.id.trim() === '') {
+      problems.push(`${overlayFile.path}: every row must declare a string id`)
+      continue
+    }
+    if (row.id === 'ui-sidebar') {
+      problems.push(`${overlayFile.path}: must never override ui-sidebar`)
+    } else if (redlineSet.has(row.id)) {
+      problems.push(`${overlayFile.path}: cannot override core security red-line "${row.id}"`)
+    } else if (!shellIds.has(row.id)) {
+      problems.push(`${overlayFile.path}: target "${row.id}" is not declared in executive-shell.patch.yml`)
+    }
+    if ('config' in row) {
+      problems.push(`${overlayFile.path}: row "${row.id}" must not declare config: (bare config replaces entire upstream block)`)
+    }
+    if (row.disabled !== false) {
+      problems.push(`${overlayFile.path}: row "${row.id}" must set disabled: false`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Gate 8f: Ensure `docs/reference/customization-atlas.generated.md` exists and matches the exact
+ * deterministic output of `renderCustomizationAtlas(repoRoot)` (`pnpm docs:atlas`).
+ */
+export function customizationAtlasFreshnessProblems(input: {
+  readonly actualText: string | undefined
+  readonly expectedText: string
+  readonly atlasRelPath?: string
+}): string[] {
+  const { actualText, expectedText, atlasRelPath = 'docs/reference/customization-atlas.generated.md' } = input
+  if (actualText === undefined) {
+    return [`${atlasRelPath}: missing generated Customization Atlas — run \`pnpm docs:atlas\``]
+  }
+  if (actualText !== expectedText) {
+    return [`${atlasRelPath}: drifted from source/schema/patch truth — run \`pnpm docs:atlas\` to regenerate`]
+  }
+  return []
 }
 
 // 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。

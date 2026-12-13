@@ -1,6 +1,6 @@
 ---
 name: test-asset-ladder
-description: How to add or change a test asset in this DSH-plugin repo so it lands on the right rung of the five-step plugin test ladder (export guard → behaviour spec → HMR-safety → REAL composition → assembled transcript) — which lane and file it belongs in, which in-repo or vendor/dsh skeleton to copy, and what the PR evidence ledger must prove. Use when writing or moving anything under tests/, creating or editing a function-plugin entry (src/index.ts, src/roster.ts), changing cordis.patch.yml, or when a review asks "which rung is this?" or "is a hand-built ctx.plugin() mount enough?".
+description: How to add or change a test asset in this DSH-plugin repo so it lands on the right rung of the five-step plugin test ladder (export guard → behaviour spec → HMR-safety → REAL composition → assembled transcript) — which lane and file it belongs in, which in-repo or vendor/dsh skeleton to copy, and what the PR evidence ledger must prove. Use when writing or moving anything under tests/, creating or editing a function-plugin entry (src/index.ts, src/roster.ts), changing bundle patches (patches/*.patch.yml), or when a review asks "which rung is this?" or "is a hand-built ctx.plugin() mount enough?".
 whenToUse: Before writing a new spec/e2e/golden file, before choosing a lane, before refreshing a golden, when a plugin's model-visible surface changes, and at slice end when assembling the evidence ledger. Not a substitute for docs/testing.md, which owns the policy.
 ---
 
@@ -67,7 +67,7 @@ mount plugin → assert contribution present (ctx.tools.schemas(), commands.find
 
 In-process `boot()` with the real bundle patches; disable `webserver` / `hmr` / telemetry rows, pin
 `storage-json` / `session-persistence-jsonl` roots to the temp profile; assert fiber `ACTIVE`, registry
-state, durable output. The 16 vendor override rows of `cordis.patch.yml` (disables, `locale` / `ui-chat` /
+state, durable output. The vendor override rows across `patches/{cabinet-core,executive-shell}.patch.yml` (disables, `locale` / `ui-chat` /
 `session-query-sqlite` / `agent-preset-registry` config) need runtime evidence here — gate 8 only scans them statically. Hand-built `ctx.plugin()` is
 fine for rung 2 and never the only rung-4 evidence.
 

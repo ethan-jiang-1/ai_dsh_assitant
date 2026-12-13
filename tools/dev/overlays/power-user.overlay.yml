@@ -1,0 +1,48 @@
+# Power-User & Developer Extension Overlay (optional layer applied AFTER `executive-shell.patch.yml`).
+#
+# Usage:
+#   pnpm dsh --profile dev --patch "$PWD/tools/dev/overlays/power-user.overlay.yml" --port 0
+#   # Or append selected rows to a user's `<DSH_HOME>/profiles/<name>/cordis.patch.yml`.
+#
+# Safety contract (enforced by Gate 8 `powerUserOverlaySafetyProblems`):
+# - May ONLY set `disabled: false` on zero-config developer UI / ecosystem rows already declared in
+#   `packages/dsh-smart-assistant/patches/executive-shell.patch.yml`.
+# - NEVER includes `config:` blocks (bare `config:` replaces the entire upstream row block).
+# - NEVER touches `ui-sidebar` (Gate 3) or the 4 security/config red-lines in `cabinet-core.patch.yml`:
+#   `tool-working-directory`, `permission`, `message-feedback`, `skill-office`.
+
+- id: ui-plugin-manager
+  disabled: false
+
+- id: entry-customization
+  disabled: false
+
+- id: ui-settings-plugins
+  disabled: false
+
+- id: ui-settings-plugin-inventory
+  disabled: false
+
+- id: ui-trajectory
+  disabled: false
+
+- id: ui-agent-team
+  disabled: false
+
+- id: ui-agent-preset
+  disabled: false
+
+- id: ui-skill
+  disabled: false
+
+- id: ui-sidebar-terminal
+  disabled: false
+
+- id: ui-open-in-app
+  disabled: false
+
+- id: ui-settings-session-log
+  disabled: false
+
+- id: session-log-download
+  disabled: false

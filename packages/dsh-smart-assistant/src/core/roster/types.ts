@@ -7,7 +7,7 @@
  * @module src/core/roster/types
  */
 
-/** The three fixed physical capability presets declared in `cordis.patch.yml`. */
+/** The three fixed physical capability presets declared in `patches/cabinet-core.patch.yml`. */
 export type CabinetPresetId = 'cabinet-general' | 'cabinet-external' | 'cabinet-sealed'
 
 export const CABINET_PRESET_IDS: readonly CabinetPresetId[] = [

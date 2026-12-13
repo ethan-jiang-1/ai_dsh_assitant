@@ -2,17 +2,21 @@
  * Rung 2 — zero-cost prompt/tool/skill/knowledge preview (`buildPromptPreviewReport`) and
  * `cordis.patch.yml` preset persona extraction.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   bootstrapCabinetHome,
+  buildFrozenPromptSnapshot,
   buildPromptPreviewReport,
   compilePackDirectory,
+  DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE,
   extractPresetPersonaPrefix,
+  formatCabinetInspection,
   formatPromptPreviewReport,
   inspectCabinetWorkspace,
+  PEER_ROUTING_CUE_MAX_CHARS,
   resolveBlueprintPackLocation,
   scaffoldPackDirectory,
   scaffoldSeatFiles,
@@ -22,7 +26,11 @@ const repoRoot = resolve(import.meta.dirname, '..', '..')
 const pkgRoot = resolve(repoRoot, 'packages/dsh-smart-assistant')
 const packDir = resolve(pkgRoot, 'packs/executive-cabinet')
 const curatedSkillsDir = resolve(pkgRoot, 'presets/assistant/skills')
-const cordisPatchText = readFileSync(resolve(pkgRoot, 'cordis.patch.yml'), 'utf8')
+const pkgManifest = JSON.parse(readFileSync(resolve(pkgRoot, 'package.json'), 'utf8')) as {
+  dsh: { bundle: { patch: string | string[] } }
+}
+const cordisPatchText = (Array.isArray(pkgManifest.dsh.bundle.patch) ? pkgManifest.dsh.bundle.patch : [pkgManifest.dsh.bundle.patch])
+  .map(rel => readFileSync(resolve(pkgRoot, rel), 'utf8'))
 
 const tempDirs: string[] = []
 afterEach(() => {
@@ -231,6 +239,60 @@ describe('cabinet prompt preview kernel', () => {
     expect(preview.ok).toBe(true)
     expect(preview.effectiveTools).toContain('cabinet_calc')
     expect(preview.effectiveTools).not.toContain('web_search')
+
+    // Verify S2 metadata-only labels & Lobby Multi-Matter Triage externalization with byte-identical default.
+    const defaultLeadPreview = buildPromptPreviewReport({
+      rootDir: customPackDir,
+      seatId: 'lead',
+      curatedSkillsDir,
+      cordisPatchText,
+    })
+    expect(defaultLeadPreview.ok).toBe(true)
+    expect(defaultLeadPreview.peerRoutingCueMaxChars).toBe(PEER_ROUTING_CUE_MAX_CHARS)
+    expect(defaultLeadPreview.frozenSnapshot).toContain(`- Lobby Multi-Matter Triage: ${DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE}`)
+
+    const formattedPreview = formatPromptPreviewReport(defaultLeadPreview)
+    expect(formattedPreview).toContain('Metadata-Only Fields [metadata-only / not injected]:')
+    expect(formattedPreview).toContain(`Peer Routing Cue Clamp: ${String(PEER_ROUTING_CUE_MAX_CHARS)} chars`)
+
+    const inspText = formatCabinetInspection(inspectCabinetWorkspace({ packDir, curatedSkillsDir }))
+    expect(inspText).toContain('Groups [metadata-only / not injected]:')
+    expect(inspText).toContain('[metadata-only / not injected]:')
+
+    // Override pack.yaml organization.lobbyTriageGuidance cleanly without touching code.
+    const customPackYaml = readFileSync(join(customPackDir, 'pack.yaml'), 'utf8')
+    const customTriage = 'Custom org triage rule: route legal filings directly to dedicated counsel matters.'
+    writeFileSync(
+      join(customPackDir, 'pack.yaml'),
+      customPackYaml.replace('autoConnectNewSeatsToPrimary: true', `autoConnectNewSeatsToPrimary: true\n  lobbyTriageGuidance: "${customTriage}"`),
+      'utf8',
+    )
+    const customLeadPreview = buildPromptPreviewReport({
+      rootDir: customPackDir,
+      seatId: 'lead',
+      curatedSkillsDir,
+      cordisPatchText,
+    })
+    expect(customLeadPreview.ok).toBe(true)
+    expect(customLeadPreview.frozenSnapshot).toContain(`- Lobby Multi-Matter Triage: ${customTriage}`)
+    expect(customLeadPreview.frozenSnapshot).not.toContain(DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE)
+
+    // Ephemeral / matter snapshots are unaffected by custom lobbyTriageGuidance.
+    const customCompiled = compilePackDirectory(customPackDir)
+    expect(customCompiled.kind).toBe('ok')
+    if (customCompiled.kind === 'ok') {
+      const triage = customCompiled.value.pack.organization.lobbyTriageGuidance
+      expect(triage).toBe(customTriage)
+      const matterSnap = buildFrozenPromptSnapshot({
+        dataDir: customPackDir,
+        deskDir: join(customPackDir, 'desk'),
+        seat: customCompiled.value.manifest.seats[0]!,
+        sessionRole: 'matter',
+        peers: customCompiled.value.manifest.seats,
+        ...(triage !== undefined ? { lobbyTriageGuidance: triage } : {}),
+      })
+      expect(matterSnap).not.toContain('Lobby Multi-Matter Triage')
+    }
 
     // Refuses overwrite without force=true and rejects invalid identifiers
     const dupPack = scaffoldPackDirectory({ targetDir: customPackDir, id: 'legal-ops' })

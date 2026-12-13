@@ -25,7 +25,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
     expect(app.pluginIds).toContain('dsh-smart-assistant')
     expect(app.pluginIds).toContain('@deepseek-ai/dsh-client-ui-sidebar')
     expect(app.pluginIds).toContain('@deepseek-ai/dsh-client-ui-layout')
-    // Disabled by packages/dsh-smart-assistant/cordis.patch.yml
+    // Disabled by packages/dsh-smart-assistant/patches/executive-shell.patch.yml
     expect(app.pluginIds).not.toContain('@deepseek-ai/dsh-client-ui-brand-official')
     expect(app.pluginIds).not.toContain('@deepseek-ai/dsh-client-ui-plugin-manager')
 

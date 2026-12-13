@@ -1,6 +1,6 @@
 # 幕僚定制与蓝图包指南（Cabinet Customization）
 
-> 本指南说明如何一眼看清本仓幕僚的**组织结构、个体能力边界、技能与例程**，以及如何安全定制新幕僚或整套行业编队，同时 100% 守住 DSH 原生契约与物理三档隔离红线。
+> 本指南说明如何一眼看清本仓幕僚的**组织结构、个体能力边界、技能与例程**，以及如何安全定制新幕僚或整套行业编队，同时 100% 守住 DSH 原生契约与物理三档隔离红线。全景矩阵查表见 [`docs/reference/customization-atlas.generated.md`](../reference/customization-atlas.generated.md)，L0–L4 分阶扩展与伴生插件指北见 [`docs/guides/companion-extension-cookbook.md`](companion-extension-cookbook.md)，架构决策理由见 [显性单源图谱与壳核拆层 Note](../../notes/implemented/architecture/2026-12-13-customization-legibility-and-shell-split.md)。
 
 ## 一、显性目录契约：一个目录看清一套编队，一个子目录看清一名幕僚
 
@@ -68,7 +68,7 @@ capabilities:
 2. 编辑 `advisors/legal/seat.yaml`：
    - 填写 `id`（须与目录名一致）、`displayName`、`roleSummary`、`badge`、`color`；
    - 选择物理安全天花板 `preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）与 `clearance`（`external` 强制 `internal`）；
-   - 写清 `routing.whenToConsult`（前 28 字会编译进主理人冻结头的 `Delegatable Peer Roster`，主理人无需改自身 `SOUL.md` 即可委派）；`routing.cannotHandle` / `routing.typicalOutputs` 与 `organization.groups` / `modelProfile.modelHint` / `suggestedRhythm` 仅作 Schema 与 `cabinet:inspect` / `cabinet:preview-prompt` 元数据（**不**注入系统提示词；需模型遵守的行为边界请写进该席 `SOUL.md` 或 `capabilities`，真实消费口径见 [`docs/reference/cognitive-procedural-map.md`](../reference/cognitive-procedural-map.md)）；
+   - 写清 `routing.whenToConsult`（前 28 字会编译进主理人冻结头的 `Delegatable Peer Roster`，主理人无需改自身 `SOUL.md` 即可委派）；`routing.cannotHandle` / `routing.typicalOutputs` 与 `organization.groups` / `modelProfile.modelHint` / `suggestedRhythm` 均标为 `[metadata-only / not injected]`，仅作 Schema 与 `cabinet:inspect` / `cabinet:preview-prompt` 元数据（**不**注入系统提示词；需模型遵守的行为边界请写进该席 `SOUL.md` 或 `capabilities`；如需调整客厅多事项分流话术，可在 `pack.yaml` 的 `organization.lobbyTriageGuidance` 可选覆盖，详见 [`docs/reference/cognitive-procedural-map.md`](../reference/cognitive-procedural-map.md)）；
    - 按需挂载 `skills`（对应 `presets/assistant/skills/` 或 `<cabinetHome>/skills/` 中的 DSH 标准 `SKILL.md`）、专属 `routines` 与可选开场白卡片 `starters`（未声明时自动保留内置通用/专席开场卡）；
 3. 编辑 `advisors/legal/SOUL.md` 描述该幕僚的沟通风格与工作纪律；
 4. 若修改的是蓝图包，在 `pack.yaml` 的 `seats:` 与 `organization.groups:` 中登记 `legal`，并把 `legal` 加入主理人 `seat.yaml` 的 `canConsult`；若在运行态通过 Web UI/API 新增或克隆，`autoConnectNewSeatsToPrimary: true` 会自动接入主理人 `canConsult`。

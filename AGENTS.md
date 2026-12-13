@@ -27,7 +27,7 @@
 | 路径 | 是什么 | 谁能改 |
 |---|---|---|
 | [`packages/dsh-smart-assistant/src/core/`](packages/dsh-smart-assistant/src/core/) | 零 `@deepseek-ai/*` 依赖纯核（`safety/` · `verify/` · `roster/` · `knowledge/` · `growth/` · `brain/` · `ifc/`） | 不碰 `@deepseek-ai/*` 的纯规则/格式/算法动这里 |
-| [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | 极薄 DSH 分发包（`cabinet-host` · `cabinet-roster` · `src/core/` · `src/host/` · `src/client/` · `packs/` · `cordis.patch.yml` · `presets/`） | 碰 DSH 钩子/工具/路由/UI/蓝图/技能动这里（目录接缝对照见 [`packages/README.md`](packages/README.md)） |
+| [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | 极薄 DSH 分发包（`cabinet-host` · `cabinet-roster` · `src/core/` · `src/host/` · `src/client/` · `packs/` · `patches/` · `presets/`） | 碰 DSH 钩子/工具/路由/UI/蓝图/技能动这里（目录接缝对照见 [`packages/README.md`](packages/README.md)） |
 | [`docs/`](docs/README.md) | 人机共读现态主干（`contracts/` · `guides/` · `reference/` · `policy.md` · `testing.md`） | 现行契约与指南进这里（禁回链 `_backlog/`，禁写决策理由） |
 | [`notes/`](notes/README.md) | Agent Note：持久决策理由、备选与负知识（`{lifecycle}/{class}/`：`proposed/` · `implemented/` · `rejected/`；冻结归档在 `archived/`） | 提案、决定理由与负知识复盘进这里 |
 | [`_backlog/`](_backlog/AGENTS.md) | 推敲与切片台账（`issues/` · `bugs/` · `research/` · `methods/` · `_archive/`） | 活跃收口卡、缺陷与调研进这里；**发现缺陷 → 按 [`report-bug`](.agents/skills/report-bug/SKILL.md) 建 `BUG-NNN` 卡**（对话总结与 `runtime/tmp/` 报告都不算报 bug） |

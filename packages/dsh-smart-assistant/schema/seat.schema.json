@@ -36,11 +36,11 @@
     "routing": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Delegation hints. Note: ONLY whenToConsult is injected into the primary seat's frozen Delegatable Peer Roster (clamped to 28 chars); cannotHandle & typicalOutputs are schema/inspect metadata only (NOT injected into prompt).",
+      "description": "Delegation hints. Note: ONLY whenToConsult is injected into the primary seat's frozen Delegatable Peer Roster (clamped to 28 chars via PEER_ROUTING_CUE_MAX_CHARS); cannotHandle & typicalOutputs are schema/inspect metadata only (NOT injected into prompt).",
       "properties": {
-        "whenToConsult": { "type": "string", "description": "Model-visible (compiled into primary's frozen Delegatable Peer Roster, clamped to 28 chars). Behavior surface." },
-        "cannotHandle": { "type": "string", "description": "Inspect/schema metadata only (NOT injected into system prompt; use SOUL.md or capabilities for model/runtime constraints)." },
-        "typicalOutputs": { "type": "array", "items": { "type": "string" }, "description": "Inspect/schema metadata only (NOT injected into system prompt)." }
+        "whenToConsult": { "type": "string", "description": "Model-visible (compiled into primary's frozen Delegatable Peer Roster, clamped to 28 chars via PEER_ROUTING_CUE_MAX_CHARS). Behavior surface." },
+        "cannotHandle": { "type": "string", "description": "[metadata-only / not injected] Inspect/schema metadata only (NOT injected into system prompt; use SOUL.md or capabilities for model/runtime constraints)." },
+        "typicalOutputs": { "type": "array", "items": { "type": "string" }, "description": "[metadata-only / not injected] Inspect/schema metadata only (NOT injected into system prompt)." }
       }
     },
     "capabilities": {
@@ -74,7 +74,7 @@
           "additionalProperties": false,
           "properties": {
             "reasoningEffort": { "enum": ["off", "low", "medium", "high", "max", "inherit"], "description": "Applied natively via agent.model.select() and subagent agentOptions." },
-            "modelHint": { "type": "string", "minLength": 1, "description": "Advisory metadata / inspect field only (NOT wired into agent/request model selection)." },
+            "modelHint": { "type": "string", "minLength": 1, "description": "[metadata-only / not injected] Advisory metadata / inspect field only (NOT wired into agent/request model selection)." },
             "maxTokens": { "type": "integer", "minimum": 64, "maximum": 262144, "description": "Applied natively via agent/request prepend hook and subagent agentOptions." }
           }
         }
@@ -103,7 +103,7 @@
         }
       }
     },
-    "suggestedRhythm": { "type": "string", "description": "Human-facing suggestion & clone template metadata only (does NOT create live schedules; use routines[] for live schedules)." },
+    "suggestedRhythm": { "type": "string", "description": "[metadata-only / not injected] Human-facing suggestion & clone template metadata only (does NOT create live schedules; use routines[] for live schedules)." },
     "currentSessionId": { "type": "string", "minLength": 1, "description": "Runtime field; stripped on export/clone." },
     "retiredSessionIds": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Runtime field." },
     "primary": { "type": "boolean", "description": "At most one seat; must be cabinet-general." },

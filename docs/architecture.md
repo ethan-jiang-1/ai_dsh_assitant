@@ -7,7 +7,8 @@
 ```text
 packages/
 └── dsh-smart-assistant/           # 对外唯一分发包名（0.3.3）；构建期 tsdown 自闭打包 src/core
-    ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设（含 .cabinet-desk 隔离、ui-chat compact 视图与原生 ui-skill 隐藏）
+    ├── patches/                   # dsh.bundle.patch 有序拆层：cabinet-core.patch.yml（host/roster/3 档/4 条安全红线）+ executive-shell.patch.yml（23 条纯 UI 降噪）
+    ├── headless.patch.yml         # Headless 根平面隔离与 cabinet-roster 禁用覆写
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 打包 src/core（相对导入，共享程序 dts）
     ├── tsdown.config.ts           # Browser CJS 模块工厂封装包（__ModuleLoader__.load + CSS Modules → lib/client/index.js）
     ├── presets/assistant/skills/  # 高管通用英文策展技能（权威目录）
@@ -21,8 +22,8 @@ packages/
         │   ├── roster/            # 声明式名册与 primary 解析、显性蓝图包与 .pack-lock.json（pack.ts）、两层能力模型（capabilities.ts）、安全导包与 3-way 升级（portability.ts）、乐观锁原子写、安全克隆、6 步轮转、matters.json、dispatches.json 与 routines.json
         │   ├── knowledge/         # 一等知识集合目录与 L0 摘要（catalog.ts）、惰性 node:sqlite FTS5 章节分块与 0-Token L1 骨架索引（index-engine.ts）
         │   ├── growth/            # 统一能力成长提案状态机、技能安全/预算 Linter 与避坑补丁（proposals.ts）、宿主权威遥测与标杆账本（telemetry.ts）、事件驱动睡眠综合与脱敏导出（sleep.ts）
-        │   ├── brain/             # 幂等种子（.cabinet-desk）、文件脑、结构化 Delegatable Peer Roster、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
-        │   └── ifc/               # 纯同步 checkHardGuard、动态 confidentialRead + 精细知识密级/可信度与载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
+        │   ├── brain/             # 幂等种子（.cabinet-desk）、文件脑、结构化 Delegatable Peer Roster（snapshot-defaults.ts 外置常量）、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
+        │   └── ifc/               # 单源工具目录（tool-catalog.ts）、纯同步 checkHardGuard、动态 confidentialRead + 精细知识密级/可信度与载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
         ├── host/                  # 薄宿主适配（service / host-fs-gateway / skill-provider / ifc-hooks / brain-hooks / verify-tool / growth-coordinator / roster-bridge 门面 + 4 单责协调器 [routine-coordinator · seat-lifecycle · matter-coordinator · dispatch-coordinator] 与共享模块 [roster-shared] / inbox-watcher / cabinet-routes + routes/ 子路由 / diagnostics-command / observability）
         └── client/                # 三层 TSX + CSS Modules 原生槽位客户端（Layer 0 contract/ + Layer 1 board/·reader/·panels/·conversation/ + Layer 2 纯 ESM index.ts；Gate 7b 纯净度、PLATFORM_MODULES 白名单与样式卫生见 docs/policy.md：Light/Dark ctx.theme.overrideTokens 与 theme-surface.css、sidebar.workspaces priority:-10 行动看板与 sidebar.footer.action 底部入口、conversation/sidebar-slots.tsx 根级单主权 data-dsha-surface 暖纸双境、tool.call.toolview 事项跳转卡与交接卡、conversation.chat.turnTail 与 deliverables.file.actions 能力成长槽位、原生 ui-user-questions 芯片拍板与 ui-subagent/ui-deliverables 协同、input.dock 轻确认浮条与右栏溯源阅读器）
 ```
@@ -35,7 +36,7 @@ packages/
 
 ## 二、DSH 组合面与三档隔离
 
-组合由 [`packages/dsh-smart-assistant/cordis.patch.yml`](../packages/dsh-smart-assistant/cordis.patch.yml) 声明：
+组合由 [`packages/dsh-smart-assistant/package.json`](../packages/dsh-smart-assistant/package.json) 的有序 `dsh.bundle.patch` 声明（[`cabinet-core.patch.yml`](../packages/dsh-smart-assistant/patches/cabinet-core.patch.yml) → [`executive-shell.patch.yml`](../packages/dsh-smart-assistant/patches/executive-shell.patch.yml)）：
 
 1. **宿主拆行保活 Headless**：
    - `cabinet-host`（裸包名 `dsh-smart-assistant`，同时承载浏览器客户端半场）：Web 与 Headless 均独立激活；
@@ -64,9 +65,10 @@ packages/
 
 - 唯一钉住外部源码：[`vendor/dsh/`](../vendor/UPSTREAM.md)（`dsh-v0.2.2-rc.5`，只读 detached-tag submodule；仅可由人类维护者明确、确定性、显性化要求后经 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步调整）；
 - 核心运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`；
-- 浏览器扩展、语音、可视化与提示音等一律作为独立可选插件外挂，绝不写入核心 `cordis.patch.yml`（Gate 8 硬守）。
+- 浏览器扩展、语音、可视化与提示音等一律作为独立可选插件外挂，绝不写入核心 `patches/cabinet-core.patch.yml`（Gate 8 硬守）。
+- 开发者可通过 [`tools/dev/overlays/power-user.overlay.yml`](../tools/dev/overlays/power-user.overlay.yml) 安全恢复 `executive-shell.patch.yml` 隐藏的开发者 UI，扩展阶梯与源码图谱见 [`docs/guides/companion-extension-cookbook.md`](guides/companion-extension-cookbook.md) 与 [`docs/reference/customization-atlas.generated.md`](reference/customization-atlas.generated.md)。
 
 ## 五、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [单包目录接缝：收回双包物理分层](../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [client 契约层手写 type-only 镜像边界](../notes/implemented/architecture/2026-12-08-client-contract-mirror-boundary.md)
+- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [单包目录接缝：收回双包物理分层](../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [Fresh Coding Agent 显性单源图谱与单包内壳核 Patch 拆层](../notes/implemented/architecture/2026-12-13-customization-legibility-and-shell-split.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [client 契约层手写 type-only 镜像边界](../notes/implemented/architecture/2026-12-08-client-contract-mirror-boundary.md)
 - **已否决禁区（重提前先读重启条件）**：[V1 外置语义服务 / 工单内核 / 自绘外壳](../notes/rejected/architecture/2026-11-27-v1-pivot.md) · [直接拼装高星第三方生态插件](../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md)

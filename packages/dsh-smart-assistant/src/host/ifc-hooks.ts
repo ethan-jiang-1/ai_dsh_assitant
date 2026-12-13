@@ -34,14 +34,12 @@ import {
   resolveCanonicalSync,
   DISPATCH_RESULT_SOURCE_KIND,
   MEMORY_NOTICE_SOURCE_KIND,
+  READ_TOOLS,
+  RECURSIVE_SEARCH_TOOLS,
+  UNTRUSTED_PRODUCER_TOOLS,
 } from '../core/index.ts'
 import { cabinetLogger, getOptionalCtxService, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
-
-const UNTRUSTED_PRODUCER_TOOLS = new Set(['web_search', 'web_fetch'])
-const READ_TOOLS = new Set(['read', 'read_image', 'read_document', 'glob', 'grep'])
-/** Tools that walk every file UNDER their target directory (reverse containment matters, BUG-144a). */
-const RECURSIVE_SEARCH_TOOLS = new Set(['grep', 'glob'])
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

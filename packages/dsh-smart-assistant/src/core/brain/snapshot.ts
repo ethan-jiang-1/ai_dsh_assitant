@@ -18,6 +18,15 @@ import { loadCommitments } from './commitments.ts'
 import { loadConflicts } from './conflicts.ts'
 import { memoryCapacityWarning } from './memory-guard.ts'
 import { readAdvisorTopics, recallTopics, renderTopicRecall } from './recall.ts'
+import {
+  DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE,
+  PEER_ROUTING_CUE_MAX_CHARS,
+} from './snapshot-defaults.ts'
+
+export {
+  DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE,
+  PEER_ROUTING_CUE_MAX_CHARS,
+}
 
 export type CabinetSessionRole = 'bound-seat' | 'primary-topic' | 'matter' | 'ephemeral'
 
@@ -35,6 +44,8 @@ export interface PromptSnapshotInput {
   readonly peers?: readonly SeatSpec[]
   /** Optional pre-resolved knowledge collections visible to this seat (P3). */
   readonly knowledgeCollections?: readonly ResolvedKnowledgeCollection[]
+  /** Optional custom Lobby triage guidance replacing `DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE`. */
+  readonly lobbyTriageGuidance?: string
 }
 
 function tierShortTag(preset: SeatSpec['preset']): string {
@@ -48,7 +59,9 @@ function formatPeerDirectoryLine(peerId: string, peerMap: ReadonlyMap<string, Se
   if (peer === undefined) return `  - ${peerId}`
   const cue = peer.routing?.whenToConsult?.trim() || peer.roleSummary
   const cueChars = Array.from(cue)
-  const clampedCue = cueChars.length > 28 ? `${cueChars.slice(0, 27).join('')}…` : cue
+  const clampedCue = cueChars.length > PEER_ROUTING_CUE_MAX_CHARS
+    ? `${cueChars.slice(0, PEER_ROUTING_CUE_MAX_CHARS - 1).join('')}…`
+    : cue
   const clearanceTag = peer.clearance === 'confidential' ? 'conf' : 'int'
   return `  - \`${peer.id}\` (${peer.displayName}|${tierShortTag(peer.preset)}|${clearanceTag}): ${clampedCue}`
 }
@@ -119,7 +132,8 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
     parts.push('- Session Mode: Dedicated isolated Matter thread (一事一专会话). Stay laser-focused on this single matter, dispatch isolated specialists via `cabinet_ask` (default `wait: false`), and never mix unrelated matters into this thread.')
   }
   if ((role === 'bound-seat' || role === 'primary-topic') && input.seat.canDispatch) {
-    parts.push('- Lobby Multi-Matter Triage: Keep L0 chat, self-intro, reminders, and preference capture in the Lobby. When the principal hands off 2+ unrelated topics/tasks OR starts a substantive delegated matter, call `cabinet_open_matter` once per matter with a clean single-matter brief (draft + defaults) and the right `initialSeat`; reply with 1 crisp line per matter pointing to its Matter Card below (never dump long reports in the Lobby, never expose internal IDs `mtr-...`/`dsp-...`/`session-...`). When revising an already-open matter, continue it with `cabinet_open_matter` (`matterId` or its exact title) instead of a duplicate; if the candidates leave you unsure, ask once with `ask_user_question` first. Capture standing rules via `remember_preference` and guide the principal to that Matter card instead of calling `cabinet_ask` from the Lobby.')
+    const triage = input.lobbyTriageGuidance?.trim() || DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE
+    parts.push(`- Lobby Multi-Matter Triage: ${triage}`)
   }
   if (input.seat.authorizedDirs.length > 0) {
     parts.push(`- Authorized External Directories: ${input.seat.authorizedDirs.map(d => `${d.path} (${d.mode})`).join(', ')}`)

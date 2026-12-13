@@ -78,7 +78,7 @@ harness commands. This skill selects this repo's commands.
 
 | If your diff touches… | Mandatory extra verification before commit/push |
 |---|---|
-| `packages/dsh-smart-assistant/package.json`, `bootstrap.mjs`, `cordis.patch.yml`, `README.md` | `pnpm pack-parity && pnpm release-smoke && pnpm bootstrap-guards-smoke` |
+| `packages/dsh-smart-assistant/package.json`, `bootstrap.mjs`, `patches/**`, `README.md` | `pnpm pack-parity && pnpm release-smoke && pnpm bootstrap-guards-smoke` |
 | `packages/dsh-smart-assistant/src/client/`, `probes/cdp/` | `pnpm cdp:journeys` (plus `pnpm start` when inspecting visuals) |
 | `checks/`, `tools/`, `tsconfig*.json` | `pnpm typecheck && pnpm probe:gates` |
 | Any multi-file / remediation goal (`>= 3` files) | Confirm an active `_backlog/` card tracks every slice before closing (`pnpm verify`) |

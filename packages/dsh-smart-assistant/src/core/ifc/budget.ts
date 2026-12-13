@@ -16,6 +16,8 @@
  * @module src/core/ifc/budget
  */
 
+import { WRITE_TOOLS } from './tool-catalog.ts'
+
 export interface TurnWriteBudgetConfig {
   readonly freeLimit?: number
   readonly hardLimit?: number
@@ -32,8 +34,6 @@ export interface WriteBudgetEvaluation {
   readonly reason?: string
   readonly displayReason?: { readonly en: string; readonly zh: string }
 }
-
-const PERSISTENT_WRITE_TOOLS = new Set(['write', 'edit'])
 
 export class TurnWriteBudget {
   readonly freeLimit: number
@@ -88,7 +88,7 @@ export class TurnWriteBudget {
       }
     }
 
-    if (!PERSISTENT_WRITE_TOOLS.has(toolName)) {
+    if (!WRITE_TOOLS.has(toolName)) {
       return { stage: 'silent', nextCount: current }
     }
 
@@ -128,7 +128,7 @@ export class TurnWriteBudget {
 
   /** Record a committed write after tool execution succeeds. */
   recordCommittedWrite(sessionId: string, toolName: string): number {
-    if (!PERSISTENT_WRITE_TOOLS.has(toolName)) return this.currentCount(sessionId)
+    if (!WRITE_TOOLS.has(toolName)) return this.currentCount(sessionId)
     const next = this.currentCount(sessionId) + 1
     this.counts.set(sessionId, next)
     return next

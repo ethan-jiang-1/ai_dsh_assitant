@@ -2,7 +2,8 @@
  * Built classic-script assembled Web boot harness for `tests/client/` (Rung 4 Client).
  *
  * Adapted from `vendor/dsh/apps/web/tests/assembled-boot.ts`:
- * - Composes the REAL three-layer bundle patch stack (`dsh-base` -> `dsh-web-app` -> `dsh-smart-assistant/cordis.patch.yml`);
+ * - Composes the REAL bundle patch stack (`dsh-base` -> `dsh-web-app` ->
+ *   `dsh-smart-assistant/patches/{cabinet-core,executive-shell}.patch.yml`);
  * - Loads every enabled client plugin's REAL built `lib/client.js` (and our built `packages/dsh-smart-assistant/lib/client/index.js`)
  *   through production `AppWebEntry` + `orderByModuleGraph` + `bootInjections`;
  * - Routes all Typert Remote traffic through `window.__DSH_TRANSPORT__ = { rpc: mock.rpc }` (`@deepseek-ai/dsh-remote-mock`)

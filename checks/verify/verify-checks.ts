@@ -43,6 +43,8 @@ export {
   blueprintPackIntegrityProblems,
   clientSlotTargetProblems,
   clientStyleTokenProblems,
+  powerUserOverlaySafetyProblems,
+  customizationAtlasFreshnessProblems,
 } from '../gates/composition.ts'
 export {
   dshHomeInheritanceProblems,

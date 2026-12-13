@@ -1,10 +1,13 @@
-# V2 Cabinet Composition Patch (`dsh-smart-assistant` 0.3.3)
+# V2 Cabinet Core Composition & Security Baseline (`dsh-smart-assistant` 0.3.3)
 #
-# Architecture:
+# Layer 1 of `dsh.bundle.patch` (`["./patches/cabinet-core.patch.yml", "./patches/executive-shell.patch.yml"]`):
 # - Host split: universal `cabinet-host` (bare package name, carries browser client half; Web + Headless)
 #   and Web-only `cabinet-roster` (disabled in `packages/dsh-smart-assistant/headless.patch.yml`).
 # - Three physically isolated capability tiers (`cabinet-general`, `cabinet-external`, `cabinet-sealed`)
 #   using ONLY packages inside DSH base/web-app release closure (zero experimental hard dependencies).
+# - Core product overrides AND security/config red-line overrides (`tool-working-directory`, `permission`,
+#   `message-feedback`, `skill-office`) that MUST remain locked even when developer UI overlays
+#   (`tools/dev/overlays/power-user.overlay.yml`) re-enable native UI chrome from `executive-shell.patch.yml`.
 # - Native `ui-sidebar` and `ui-workspace` stay ENABLED; never disable `ui-sidebar`.
 # - Every bare vendor override below is registered in `docs/contracts/product.md`.
 
@@ -275,9 +278,9 @@
                   headChars: 4096
                   tailChars: 1024
 
-# ── Bare vendor overrides (ledger: docs/contracts/product.md) ────────────────────
+# ── Core bare vendor overrides & security/config red-lines (ledger: docs/contracts/product.md) ──
 
-# Disable global `tool-working-directory` so no advisor can mutate cwd to escape path fences.
+# [SECURITY RED-LINE] Disable global `tool-working-directory` so no advisor can mutate cwd to escape path fences.
 - id: tool-working-directory
   disabled: true
 
@@ -332,85 +335,18 @@
     transcriptView: compact
     performanceUsage: compact
 
-# Hide developer/meta chrome from the desktop principal shell (native `ui-schedule` stays enabled).
-- id: ui-plugin-manager
-  disabled: true
-
-- id: entry-customization
-  disabled: true
-
-- id: ui-sidebar-terminal
-  disabled: true
-
-- id: ui-trajectory
-  disabled: true
-
-- id: ui-brand-official
-  disabled: true
-
-- id: ui-open-in-app
-  disabled: true
-
-# V5.5 Zero-confusion UX: hide developer/conflicting native UI controls & non-business slash commands.
-- id: ui-permission
-  disabled: true
-
+# [SECURITY/CONFIG RED-LINE] Close DSH 0.2.2 `permission-presets` (`/permission` command) so sessions cannot
+# switch sandboxes outside the 3 physical tiers (BUG-447); upstream carries `config.presets`, so never
+# toggle this row carelessly via a bare overlay.
 - id: permission
   disabled: true
 
-- id: ui-agent-preset
-  disabled: true
-
-- id: ui-plan
-  disabled: true
-
-- id: ui-skill
-  disabled: true
-
-- id: ui-goal
-  disabled: true
-
-- id: ui-settings-plugins
-  disabled: true
-
-- id: ui-settings-plugin-inventory
-  disabled: true
-
-- id: ui-settings-shell
-  disabled: true
-
-- id: ui-settings-agent-loop
-  disabled: true
-
-- id: ui-settings-subagent
-  disabled: true
-
-- id: ui-settings-web-search
-  disabled: true
-
-- id: ui-shortcuts
-  disabled: true
-
-- id: ui-settings-session-log
-  disabled: true
-
-- id: session-log-download
-  disabled: true
-
-- id: command-feedback
-  disabled: true
-
+# [SECURITY/CONFIG RED-LINE] Disable message feedback host endpoint to prevent `session-telemetry-otel`
+# from uploading confidential/offline transcript prefixes (BUG-459).
 - id: message-feedback
   disabled: true
 
-- id: ui-message-feedback
-  disabled: true
-
-# DSH 0.2.2 new surfaces: hide Agent Team input-bar toggle (conflicts with cabinet Matters/advisors)
-# and disable global skill-office (teaches Python/shell Office scripts on shell-less advisor tiers;
-# native `office-kit` right-sidebar document preview remains enabled).
-- id: ui-agent-team
-  disabled: true
-
+# [SECURITY/CONFIG RED-LINE] Disable global `skill-office` (teaches Python/shell Office scripts on shell-less
+# advisor tiers and carries `!!js` pythonEnvironment config in upstream; native `office-kit` preview stays active).
 - id: skill-office
   disabled: true

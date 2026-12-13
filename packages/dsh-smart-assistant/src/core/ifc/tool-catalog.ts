@@ -1,0 +1,560 @@
+/**
+ * Single source of truth for Cabinet tool inventory, three-tier availability, restrictability,
+ * Lite-IFC security/taint classifications, and Gate 4 forbidden plugin packages.
+ *
+ * Consumed by:
+ * - `src/core/roster/capabilities.ts` (`HOST_OWN_TOOLS`, `RESTRICTABLE_NATIVE_TOOLS_BY_TIER`, `effectiveToolSetForSeat`)
+ * - `src/core/roster/pack.ts` (`BOUND_ONLY_HOST_TOOLS`)
+ * - `src/core/ifc/{guard,budget,write-approver}.ts` (hard-guard / budget / approver tool sets)
+ * - `src/host/ifc-hooks.ts` (via `src/core/index.ts` barrel: `UNTRUSTED_PRODUCER_TOOLS`, `READ_TOOLS`, `RECURSIVE_SEARCH_TOOLS`)
+ * - `checks/gates/architecture-boundary.ts` (Gate 4 `TIER_FORBIDDEN_PLUGIN_PACKAGES`)
+ * - `tools/build/gen-customization-atlas.ts` (generated Customization Atlas matrix)
+ *
+ * Zero `@deepseek-ai/*`, zero `node:*`, and zero hardcoded showcase seat IDs.
+ *
+ * @module src/core/ifc/tool-catalog
+ */
+import type { CabinetPresetId } from '../roster/types.ts'
+
+export type ToolLayerKind =
+  | 'host-own'
+  | 'native-common'
+  | 'native-tier'
+  | 'forbidden-runtime'
+  | 'unsafe-mcp'
+
+export type ToolPolicyTag =
+  | 'write'
+  | 'read'
+  | 'recursive-search'
+  | 'verify'
+  | 'external-web'
+  | 'shell'
+  | 'workflow'
+  | 'untrusted-producer'
+  | 'unsafe-mcp'
+  | 'bound-only'
+  | 'matter-hidden'
+
+export interface ToolCatalogEntry {
+  readonly name: string
+  readonly layer: ToolLayerKind
+  readonly tiers: readonly CabinetPresetId[] | 'all' | 'none'
+  readonly restrictable: boolean
+  readonly baselineEffective: boolean
+  readonly tags: readonly ToolPolicyTag[]
+  readonly availabilityRule: string
+  readonly guardSummary: string
+}
+
+/**
+ * Canonical inventory of every host-owned, inherited native DSH, and guarded runtime/MCP tool.
+ * Derived sets below are computed strictly from this table so policies never drift across layers.
+ */
+export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
+  // ── 1. Host-owned tools registered in agent.ctx scope (exempt from DSH tools.restrict()) ──
+  {
+    name: 'read_document',
+    layer: 'host-own',
+    tiers: 'all',
+    restrictable: false,
+    baselineEffective: true,
+    tags: ['read'],
+    availabilityRule: 'All tiers (bound + ephemeral)',
+    guardSummary: 'Read-only PDF/Office extractor fenced by checkHardGuardSync & taint-tracked',
+  },
+  {
+    name: 'kb_search',
+    layer: 'host-own',
+    tiers: 'all',
+    restrictable: false,
+    baselineEffective: true,
+    tags: [],
+    availabilityRule: 'All tiers (bound + ephemeral)',
+    guardSummary: 'Lazy FTS5/lexical search scoped by seat knowledge clearance & trust',
+  },
+  {
+    name: 'verify_deliverable',
+    layer: 'host-own',
+    tiers: 'all',
+    restrictable: false,
+    baselineEffective: true,
+    tags: ['verify'],
+    availabilityRule: 'All tiers (bound + ephemeral)',
+    guardSummary: 'Deterministic figure/total/citation verification fenced to desk/deliverables',
+  },
+  {
+    name: 'propose_skill',
+    layer: 'host-own',
+    tiers: 'all',
+    restrictable: false,
+    baselineEffective: true,
+    tags: ['bound-only'],
+    availabilityRule: 'Bound / primary-topic sessions on all tiers (omitted in ephemeral)',
+    guardSummary: 'Writes pending skill growth proposal (requires explicit principal confirmation)',
+  },
+  {
+    name: 'ingest_knowledge',
+    layer: 'host-own',
+    tiers: 'all',
+    restrictable: false,
+    baselineEffective: true,
+    tags: ['bound-only'],
+    availabilityRule: 'Bound / primary-topic sessions on all tiers (omitted in ephemeral)',
+    guardSummary: 'Stages source file ingestion proposal; source path validated before write',
+  },
+  {
+    name: 'cabinet_calc',
+    layer: 'host-own',
+    tiers: ['cabinet-general', 'cabinet-sealed'],
+    restrictable: false,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'cabinet-sealed (default on); cabinet-general (opt-in tools.calc); forbidden on cabinet-external',
+    guardSummary: 'Offline node:vm sandbox evaluator; physically banned on cabinet-external',
+  },
+  {
+    name: 'session_recall',
+    layer: 'host-own',
+    tiers: ['cabinet-general'],
+    restrictable: false,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'cabinet-general when tools.sessionRecall !== false; forbidden on external/sealed',
+    guardSummary: 'Queries derived FTS5 session index; sealed & external cannot enable',
+  },
+  {
+    name: 'cabinet_ask',
+    layer: 'host-own',
+    tiers: ['cabinet-general'],
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['bound-only'],
+    availabilityRule: 'cabinet-general seats with canDispatch=true (Web cabinet-roster; omitted in ephemeral)',
+    guardSummary: 'Single-hop specialist dispatch gated by cross-seat Lite-IFC ask & taint propagation',
+  },
+  {
+    name: 'remember_preference',
+    layer: 'host-own',
+    tiers: ['cabinet-general'],
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['bound-only'],
+    availabilityRule: 'Primary cabinet-general seat only (omitted in ephemeral)',
+    guardSummary: 'Stages durable preference proposal against USER.md / shared/MEMORY.md',
+  },
+  {
+    name: 'cabinet_open_matter',
+    layer: 'host-own',
+    tiers: ['cabinet-general'],
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['bound-only', 'matter-hidden'],
+    availabilityRule: 'Primary cabinet-general seat in Lobby/primary-topic (hidden in matter/ephemeral)',
+    guardSummary: 'Opens/continues Matter thread; initial specialist dispatch passes Lite-IFC transfer gate',
+  },
+
+  // ── 2. Common inherited native DSH tools restrictable via capabilities.tools.disableNativeTools ──
+  {
+    name: 'read',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: true,
+    tags: ['read'],
+    availabilityRule: 'All tiers (inherited from global tool-fs)',
+    guardSummary: 'Blocked from credential/home/control-plane secrets; marks confidential/untrusted taint',
+  },
+  {
+    name: 'write',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: true,
+    tags: ['write'],
+    availabilityRule: 'All tiers when fsMode=read-write (hidden when fsMode=read-only)',
+    guardSummary: 'Fenced by checkHardGuardSync + 5-condition WriteApprover + TurnWriteBudget',
+  },
+  {
+    name: 'edit',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: true,
+    tags: ['write'],
+    availabilityRule: 'All tiers when fsMode=read-write (hidden when fsMode=read-only)',
+    guardSummary: 'Fenced by checkHardGuardSync + 5-condition WriteApprover + TurnWriteBudget',
+  },
+  {
+    name: 'read_image',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: false,
+    tags: ['read'],
+    availabilityRule: 'All tiers (when provider supports vision & tool not denied)',
+    guardSummary: 'Subject to path containment and confidential/untrusted read taint tracking',
+  },
+  {
+    name: 'apply_patch',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'Disabled globally by tool-fs.config.applyPatch=false; restrictable at runtime',
+    guardSummary: 'Disabled in cabinet host composition in favor of fenced write/edit',
+  },
+  {
+    name: 'skill',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: true,
+    tags: [],
+    availabilityRule: 'All tiers (scoped by per-seat SkillProvider)',
+    guardSummary: 'Loads curated/seat skills matching tiers, requires-tools, and seat allowlist',
+  },
+  {
+    name: 'glob',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: true,
+    tags: ['read', 'recursive-search'],
+    availabilityRule: 'All tiers (inherited from tool-fs-search)',
+    guardSummary: 'Reverse-containment checked against confidential roots and secret subtrees',
+  },
+  {
+    name: 'grep',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: true,
+    tags: ['read', 'recursive-search'],
+    availabilityRule: 'All tiers (inherited from tool-fs-search)',
+    guardSummary: 'Reverse-containment checked against confidential roots and secret subtrees',
+  },
+  {
+    name: 'todo_write',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: true,
+    tags: [],
+    availabilityRule: 'All tiers (inherited from tool-todo)',
+    guardSummary: 'Per-session scratch checklist only',
+  },
+  {
+    name: 'present',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: true,
+    tags: [],
+    availabilityRule: 'All tiers (inherited from tool-present)',
+    guardSummary: 'Deliverable presentation helper (respects file path checks)',
+  },
+  {
+    name: 'subagent',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: true,
+    tags: [],
+    availabilityRule: 'All tiers (maxDepth-limited; no agentPreset/allowedAgentPresets escalation)',
+    guardSummary: 'Inherits parent tier & session taint; cannot cross physical isolation tiers',
+  },
+  {
+    name: 'list_subagent_models',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'All tiers (optional subagent control helper)',
+    guardSummary: 'Read-only metadata helper',
+  },
+  {
+    name: 'send_message',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'All tiers (when subagent control enabled)',
+    guardSummary: 'Continues existing subagent within same session hierarchy',
+  },
+  {
+    name: 'interrupt_agent',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'All tiers (when subagent control enabled)',
+    guardSummary: 'Interrupts active child subagent',
+  },
+  {
+    name: 'list_agents',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'All tiers (when subagent control enabled)',
+    guardSummary: 'Lists spawned child agents',
+  },
+  {
+    name: 'wait_agent',
+    layer: 'native-common',
+    tiers: 'all',
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'All tiers (when subagent control enabled)',
+    guardSummary: 'Waits for spawned child agent completion',
+  },
+
+  // ── 3. Tier-specific restrictable native DSH tools ────────────────────────────────────────
+  {
+    name: 'schedule_create',
+    layer: 'native-tier',
+    tiers: ['cabinet-general'],
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'cabinet-general only (preset plugin tool-schedule)',
+    guardSummary: 'Creates DSH schedule job on cabinet-general',
+  },
+  {
+    name: 'schedule_list',
+    layer: 'native-tier',
+    tiers: ['cabinet-general'],
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'cabinet-general only (preset plugin tool-schedule)',
+    guardSummary: 'Lists DSH schedule jobs',
+  },
+  {
+    name: 'schedule_view',
+    layer: 'native-tier',
+    tiers: ['cabinet-general'],
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'cabinet-general only (preset plugin tool-schedule)',
+    guardSummary: 'Inspects one DSH schedule job',
+  },
+  {
+    name: 'schedule_edit',
+    layer: 'native-tier',
+    tiers: ['cabinet-general'],
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'cabinet-general only (preset plugin tool-schedule)',
+    guardSummary: 'Edits/toggles DSH schedule job',
+  },
+  {
+    name: 'ask_user_question',
+    layer: 'native-tier',
+    tiers: ['cabinet-general'],
+    restrictable: true,
+    baselineEffective: false,
+    tags: [],
+    availabilityRule: 'cabinet-general only (preset plugin tool-ask-user)',
+    guardSummary: 'Native structured clarification chip card for principal decision',
+  },
+  {
+    name: 'web_search',
+    layer: 'native-tier',
+    tiers: ['cabinet-external'],
+    restrictable: true,
+    baselineEffective: false,
+    tags: ['external-web', 'untrusted-producer'],
+    availabilityRule: 'cabinet-external only (preset plugin tool-web)',
+    guardSummary: 'Blocked if session holds confidentialRead taint; marks untrustedInput on return',
+  },
+  {
+    name: 'web_fetch',
+    layer: 'native-tier',
+    tiers: ['cabinet-external'],
+    restrictable: true,
+    baselineEffective: false,
+    tags: ['external-web', 'untrusted-producer'],
+    availabilityRule: 'cabinet-external only (preset plugin tool-web)',
+    guardSummary: 'SSRF/private-IP/non-HTTPS blocked + confidentialRead blocked; marks untrustedInput',
+  },
+
+  // ── 4. Guarded / forbidden runtime & unsafe MCP tools ─────────────────────────────────────
+  {
+    name: 'browser_navigate',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['external-web'],
+    availabilityRule: 'Disabled across shipped presets (optional Web browser plugin)',
+    guardSummary: 'Only https/http/about:blank allowed; blocks file:/javascript:/view-source & private IPs',
+  },
+  {
+    name: 'browser_click',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['external-web'],
+    availabilityRule: 'Disabled across shipped presets (optional Web browser plugin)',
+    guardSummary: 'Blocked on confidentialRead or disallowed URL/outbound target',
+  },
+  {
+    name: 'bash',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['shell'],
+    availabilityRule: 'Forbidden on cabinet presets (shell stripped by all 3 tiers & headless)',
+    guardSummary: 'Hard-denied by checkHardGuardSync if injected via ambient overlay/plugin',
+  },
+  {
+    name: 'pwsh',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['shell'],
+    availabilityRule: 'Forbidden on cabinet presets (shell stripped by all 3 tiers & headless)',
+    guardSummary: 'Hard-denied by checkHardGuardSync if injected via ambient overlay/plugin',
+  },
+  {
+    name: 'shell',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['shell'],
+    availabilityRule: 'Forbidden on cabinet presets',
+    guardSummary: 'Hard-denied by checkHardGuardSync on confidentialRead or unsafe state',
+  },
+  {
+    name: 'workflow',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['workflow'],
+    availabilityRule: 'Forbidden across cabinet tiers (tool-workflow disabled)',
+    guardSummary: 'Hard-denied on external/sealed or confidentialRead/untrusted combinations',
+  },
+  {
+    name: 'run_workflow',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['workflow'],
+    availabilityRule: 'Forbidden across cabinet tiers (tool-workflow disabled)',
+    guardSummary: 'Hard-denied on external/sealed or confidentialRead/untrusted combinations',
+  },
+  {
+    name: 'mcp__playwright-mcp__browser_run_code_unsafe',
+    layer: 'unsafe-mcp',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['unsafe-mcp'],
+    availabilityRule: 'Unconditionally forbidden (arbitrary host code execution)',
+    guardSummary: 'Unconditionally blocked by checkHardGuardSync',
+  },
+]
+
+function setByLayer(layer: ToolLayerKind): ReadonlySet<string> {
+  return new Set(TOOL_CATALOG.filter(t => t.layer === layer).map(t => t.name))
+}
+
+function setByTag(tag: ToolPolicyTag): ReadonlySet<string> {
+  return new Set(TOOL_CATALOG.filter(t => t.tags.includes(tag)).map(t => t.name))
+}
+
+function tierIncludes(entry: ToolCatalogEntry, preset: CabinetPresetId): boolean {
+  return entry.tiers === 'all' || (Array.isArray(entry.tiers) && entry.tiers.includes(preset))
+}
+
+function restrictableForTier(preset: CabinetPresetId): ReadonlySet<string> {
+  return new Set(TOOL_CATALOG.filter(t => t.restrictable && tierIncludes(t, preset)).map(t => t.name))
+}
+
+function tierExtraForPreset(preset: CabinetPresetId): readonly string[] {
+  return TOOL_CATALOG
+    .filter(t => t.layer === 'native-tier' && Array.isArray(t.tiers) && t.tiers.includes(preset))
+    .map(t => t.name)
+}
+
+/**
+ * Host-owned tools registered directly in each agent's own scope (`agent.ctx.tools.register`).
+ * DSH `tools.restrict()` only restricts inherited (global + preset ancestor) tools and exempts
+ * own-layer registrations; host tools are controlled via dedicated switches (`calc`, `sessionRecall`,
+ * `canDispatch`, `primary`) instead of `disableNativeTools`.
+ */
+export const HOST_OWN_TOOLS: ReadonlySet<string> = setByLayer('host-own')
+
+/** Common inherited native DSH tools restrictable across all three cabinet tiers. */
+export const COMMON_RESTRICTABLE_NATIVE_TOOLS: readonly string[] = TOOL_CATALOG
+  .filter(t => t.layer === 'native-common')
+  .map(t => t.name)
+
+/**
+ * Single source of truth for inherited native DSH tools (global ∪ preset ancestor layers) that
+ * `capabilities.tools.disableNativeTools` may downward-prune via `agent.ctx.tools.restrict()`.
+ */
+export const RESTRICTABLE_NATIVE_TOOLS_BY_TIER: Readonly<Record<CabinetPresetId, ReadonlySet<string>>> = {
+  'cabinet-general': restrictableForTier('cabinet-general'),
+  'cabinet-external': restrictableForTier('cabinet-external'),
+  'cabinet-sealed': restrictableForTier('cabinet-sealed'),
+}
+
+/** Baseline effective tools present on every cabinet seat before tier/capability switches & denies. */
+export const BASE_EFFECTIVE_TOOLS_ALL_TIERS: readonly string[] = TOOL_CATALOG
+  .filter(t => t.baselineEffective)
+  .map(t => t.name)
+
+/** Tier-specific native DSH tools automatically added for a seat's preset before denies. */
+export const TIER_EXTRA_NATIVE_TOOLS: Readonly<Record<CabinetPresetId, readonly string[]>> = {
+  'cabinet-general': tierExtraForPreset('cabinet-general'),
+  'cabinet-external': tierExtraForPreset('cabinet-external'),
+  'cabinet-sealed': tierExtraForPreset('cabinet-sealed'),
+}
+
+/** Host tools hidden from ephemeral ad-hoc sessions outside the managed desk. */
+export const BOUND_ONLY_HOST_TOOLS: readonly string[] = TOOL_CATALOG
+  .filter(t => t.tags.includes('bound-only'))
+  .map(t => t.name)
+
+export const WRITE_TOOLS: ReadonlySet<string> = setByTag('write')
+export const READ_TOOLS: ReadonlySet<string> = setByTag('read')
+export const RECURSIVE_SEARCH_TOOLS: ReadonlySet<string> = setByTag('recursive-search')
+export const VERIFY_TOOLS: ReadonlySet<string> = setByTag('verify')
+export const EXTERNAL_WEB_TOOLS: ReadonlySet<string> = setByTag('external-web')
+export const SHELL_TOOLS: ReadonlySet<string> = setByTag('shell')
+export const WORKFLOW_TOOLS: ReadonlySet<string> = setByTag('workflow')
+export const UNTRUSTED_PRODUCER_TOOLS: ReadonlySet<string> = setByTag('untrusted-producer')
+export const UNSAFE_MCP_TOOLS: ReadonlySet<string> = setByTag('unsafe-mcp')
+
+const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [
+  'dsh-tool-bash',
+  'dsh-tool-pwsh',
+  'dsh-tool-session-query',
+  'dsh-browser-use',
+  'dsh-tool-goal',
+  'dsh-command-goal',
+  'dsh-tool-schedule',
+] as const
+
+/** Native DSH plugin slugs (under the host vendor scope) forbidden on isolated presets (enforced by Gate 4). */
+export const TIER_FORBIDDEN_PLUGIN_SLUGS: Readonly<Record<'cabinet-external' | 'cabinet-sealed', ReadonlySet<string>>> = {
+  'cabinet-external': new Set(EXTERNAL_FORBIDDEN_PLUGIN_SLUGS),
+  'cabinet-sealed': new Set(['dsh-tool-web', ...EXTERNAL_FORBIDDEN_PLUGIN_SLUGS]),
+}

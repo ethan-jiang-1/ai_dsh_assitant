@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { createConfigProjector, isNativeConfigSchema } from '@deepseek-ai/dsh-app-boot'
+import { bundlePatchPaths, createConfigProjector, isNativeConfigSchema } from '@deepseek-ai/dsh-app-boot'
 import { describe, expect, it } from 'vitest'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -78,8 +78,21 @@ describe('V2 built bundle self-containment & exports', () => {
     expect(bundle).toMatch(/id:\s*['"]dsh-smart-assistant['"]/)
   })
 
-  it('isolates all three presets from ancestor repo AGENTS.md and .agents/skills leaks (S0)', () => {
-    const patch = readFileSync(join(pkgDir, 'cordis.patch.yml'), 'utf8')
+  it('isolates all three presets from ancestor repo AGENTS.md and .agents/skills leaks (S0) and splits core/shell bundle patches', () => {
+    const manifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as {
+      dsh: { bundle: { patch: string | string[] } }
+      exports?: Record<string, unknown>
+      files?: string[]
+    }
+    const patchPaths = bundlePatchPaths(pkgDir, manifest.dsh.bundle)
+    expect(patchPaths.map(p => p.replaceAll('\\', '/'))).toEqual([
+      join(pkgDir, 'patches', 'cabinet-core.patch.yml').replaceAll('\\', '/'),
+      join(pkgDir, 'patches', 'executive-shell.patch.yml').replaceAll('\\', '/'),
+    ])
+    expect(manifest.files).toContain('patches')
+    expect(manifest.exports?.['./patches/cabinet-core.patch.yml']).toBe('./patches/cabinet-core.patch.yml')
+    expect(manifest.exports?.['./patches/executive-shell.patch.yml']).toBe('./patches/executive-shell.patch.yml')
+    const patch = patchPaths.map(p => readFileSync(p, 'utf8')).join('\n')
     expect((patch.match(/includeDefaultRoots:\s*false/g) ?? []).length).toBe(3)
     expect((patch.match(/-\s*\.cabinet-desk/g) ?? []).length).toBe(3)
     expect(patch).toMatch(/do NOT have `schedule_create`/)

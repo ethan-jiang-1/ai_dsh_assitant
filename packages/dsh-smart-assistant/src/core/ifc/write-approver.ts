@@ -14,6 +14,7 @@
  */
 import type { AuthorizedDir } from '../roster/types.ts'
 import { isInsideDir, resolveCanonicalSync } from './paths.ts'
+import { WRITE_TOOLS } from './tool-catalog.ts'
 
 export interface TrackedWriteCall {
   readonly callId: string
@@ -32,7 +33,6 @@ export interface AutoApproveCheckInput {
   readonly authorizedDirs: readonly AuthorizedDir[]
 }
 
-const ALLOWED_WRITE_TOOLS = new Set(['write', 'edit'])
 const FS_SANDBOX_REASON_RE = /(?:outside|sandbox|workspace|write|edit|path)/iu
 
 export class WriteApproverState {
@@ -46,7 +46,7 @@ export class WriteApproverState {
     readonly args: Record<string, unknown>
     readonly sessionCwd: string
   }): void {
-    if (!ALLOWED_WRITE_TOOLS.has(call.toolName)) return
+    if (!WRITE_TOOLS.has(call.toolName)) return
     const targetPath = typeof call.args.file_path === 'string'
       ? call.args.file_path
       : (typeof call.args.path === 'string' ? call.args.path : undefined)
@@ -79,7 +79,7 @@ export class WriteApproverState {
     if (tracked.agentId !== input.agentId) return false
 
     // Condition 3: toolName MUST strictly be write or edit (bash NEVER auto-approved!)
-    if (!ALLOWED_WRITE_TOOLS.has(input.toolName) || tracked.toolName !== input.toolName) return false
+    if (!WRITE_TOOLS.has(input.toolName) || tracked.toolName !== input.toolName) return false
 
     // Condition 4: reason must match expected fs-sandbox write escalation framing (not arbitrary/IFC asks)
     if (input.reason === undefined || !FS_SANDBOX_REASON_RE.test(input.reason)) return false

@@ -1,6 +1,6 @@
 # 三档能力预设与外挂边界契约（V2）
 
-> 组合真源：[`packages/dsh-smart-assistant/cordis.patch.yml`](../../packages/dsh-smart-assistant/cordis.patch.yml)，由 Gate 4 与 Gate 8 机械强制。
+> 组合真源：[`packages/dsh-smart-assistant/patches/cabinet-core.patch.yml`](../../packages/dsh-smart-assistant/patches/cabinet-core.patch.yml) 与 [`packages/dsh-smart-assistant/patches/executive-shell.patch.yml`](../../packages/dsh-smart-assistant/patches/executive-shell.patch.yml)，由 Gate 4 与 Gate 8 机械强制。
 
 ## 一、三档物理隔离矩阵
 
@@ -19,7 +19,7 @@
 
 ## 二、核心闭包与可选外挂红线
 
-1. **核心零非闭包实验包**：`cordis.patch.yml` 仅允许引用 `vendor/dsh` `base` / `web-app` 发布闭包内自带插件，严禁写入 `@deepseek-ai/dsh-tool-session-query`、`browser-use`、`voice-input-bundle`、`directory-picker` 或把 `office-kit` / `skill-office` 冒充工具写进预设 `plugins:`（Gate 8 硬守）。
+1. **核心零非闭包实验包**：bundle patch 仅允许引用 `vendor/dsh` `base` / `web-app` 发布闭包内自带插件，严禁写入 `@deepseek-ai/dsh-tool-session-query`、`browser-use`、`voice-input-bundle`、`directory-picker` 或把 `office-kit` / `skill-office` 冒充工具写进预设 `plugins:`（Gate 8 硬守）。
 2. **可选浏览器扩展**：独立 overlay 成对挂载 `@deepseek-ai/dsh-browser-use` + `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp` 于 `isolate: { browserUse: true }` 组内，硬锁 `mode: 'launch'`（`--isolated` 空白实例），严禁 `attach` 日用 Chrome。
 3. **Host 拆行与 Headless 兼容**：Web 专有行 `cabinet-roster` 由 [`packages/dsh-smart-assistant/headless.patch.yml`](../../packages/dsh-smart-assistant/headless.patch.yml) 显式 `disabled: true`，保证 `dev-task` 无 pending 启动。
 

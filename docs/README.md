@@ -31,10 +31,12 @@
 |---|---|
 | [guides/bootstrap.md](guides/bootstrap.md) | 双 home 隔离模型、首次克隆准备与干净部署路径 |
 | [guides/customization.md](guides/customization.md) | 幕僚显性化蓝图包（`packs/`）、30 秒增改幕僚、路由契约与 `cabinet:validate` / `inspect` 定制手册 |
+| [guides/companion-extension-cookbook.md](guides/companion-extension-cookbook.md) | L0–L4 五阶定制阶梯、`power-user.overlay.yml` 安全边界与伴生 Cordis 插件指北 |
 | [guides/dev-loop.md](guides/dev-loop.md) | 日常构建（双端 `tsdown` + `--noEmit`）、dev overlay 与入库边界 |
 | [guides/run-ops.md](guides/run-ops.md) | 日常运行排障与释放实例说明 |
 | [reference/commands.md](reference/commands.md) | 全仓 `pnpm` 命令完整参考表 |
 | [reference/cognitive-procedural-map.md](reference/cognitive-procedural-map.md) | 智能体内容层 × 确定性流程层因果地图（8 个模型可见面与字段消费口径） |
+| [reference/customization-atlas.generated.md](reference/customization-atlas.generated.md) | 源码自动派生《定制全景图谱》（工具×三档矩阵、Schema 口径、Patch 拆层、`SlotMap` 与 `--dsw-*` Token） |
 
 ## 四、代际标签对照（读文档前先对上）
 

@@ -78,7 +78,20 @@ export function manifestShapeProblems(manifest: PublishManifestShape): string[] 
   const problems: string[] = []
   if (manifest.private === true) problems.push('package.json: "private": true — `npm publish` refuses with EPRIVATE')
   const dsh = manifest.dsh
-  if (dsh?.bundle?.patch === undefined) problems.push('package.json: declares no dsh.bundle.patch — the host would treat it as a plain dependency')
+  const patchDecl = dsh?.bundle?.patch
+  if (patchDecl === undefined) {
+    problems.push('package.json: declares no dsh.bundle.patch — the host would treat it as a plain dependency')
+  } else if (typeof patchDecl === 'string') {
+    if (patchDecl.trim() === '') {
+      problems.push('package.json: dsh.bundle.patch string must be non-empty')
+    }
+  } else if (Array.isArray(patchDecl)) {
+    if (patchDecl.length === 0 || patchDecl.some(item => typeof item !== 'string' || item.trim() === '')) {
+      problems.push('package.json: dsh.bundle.patch array must contain one or more non-empty paths')
+    }
+  } else {
+    problems.push('package.json: dsh.bundle.patch must be a string or non-empty string[]')
+  }
   const engines = manifest.engines
   if (engines !== undefined && !isRecord(engines)) {
     problems.push('package.json: engines must be an object — DSH refuses non-object engines as malformed')

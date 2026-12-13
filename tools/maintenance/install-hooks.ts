@@ -62,7 +62,9 @@ const SURFACE_RULES: readonly SurfaceRule[] = [
     match: p =>
       p === 'package.json'
       || p === 'packages/dsh-smart-assistant/package.json'
-      || p === 'packages/dsh-smart-assistant/cordis.patch.yml'
+      || p.startsWith('packages/dsh-smart-assistant/patches/')
+      || p === 'packages/dsh-smart-assistant/headless.patch.yml'
+      || p === 'tools/dev/overlays/power-user.overlay.yml'
       || p === 'packages/dsh-smart-assistant/bootstrap.mjs'
       || p === 'packages/dsh-smart-assistant/src/index.ts'
       || p === 'packages/dsh-smart-assistant/src/roster.ts'

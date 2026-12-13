@@ -8,7 +8,7 @@
 | `vendor-release.ts` | 门禁 5 & 6a：`vendor/dsh` 只读洁净与 pin 簿记一致、semver tag 版本对齐（豁免 `archive/*`）、`@deepseek-ai/*` peer 姿态、根 typecheck 跑纯核独立程序 `packages/dsh-smart-assistant/tsconfig.core.json`、`--noEmit` / `prepack` / `engines` 与 `release-verification.json` 校验 |
 | `resolution.ts` | 门禁 6b & `wiring` 元检查：`@deepseek-ai/*` import 与 `tsconfig.base.json` 双向解析、`tsconfig.tsx.json` 新鲜度、`tsconfig.scripts.json` 零 `exclude` 盲区、`languageDisciplineProblems`（锁死 `PERMANENT_NON_TS_ALLOWLIST` 3 组永久 Class B/C 非 TS 闭集，阻断任意新 `.mjs`/`.cjs`/`.js`/`.sh`/`.py`/`.d.mts`）、`exportJsdocProblems`（严格公开导出包 JSDoc 校核）与 `verify-checks.ts` 接线零漏接 |
 | `build-freshness.ts` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度、浏览器 CJS 装载器安全、`PLATFORM_MODULES` AST 纯净度与 CSS Modules 样式卫生（Gate 7b） |
-| `composition.ts` | 门禁 8：`cordis.patch.yml` YAML 合法、核心零非闭包实验包、vendor 覆写台账、导出子路径目标存在性、Headless 禁用 `cabinet-roster` 与 Gate 8c/8d `SlotMap`/CSS 变量 Token 校验 |
+| `composition.ts` | 门禁 8：bundle patch 数组与 `power-user.overlay.yml` YAML 合法与红线守卫、核心零非闭包实验包、vendor 覆写台账、导出子路径目标存在性、Headless 禁用 `cabinet-roster`、图谱新鲜度与 Gate 8c/8d `SlotMap`/CSS 变量 Token 校验 |
 | `safety-isolation.ts` | 门禁 9–10 & 11b：双 home 不碰 `~/.dsh`、临时目录经 `tools/dev/tmp.ts` 落 `runtime/tmp/`、工作树文本与配置零宿主机绝对用户路径 |
 | `commit-safety.ts` | 门禁 11a & 11c：`.gitignore`、工作树构建/运行残留与单文件体积上限（`1 MiB`，`pnpm-lock.yaml` 豁免）；仓根目录闭集 `ROOT_DIRECTORY_OWNERS` + `rootLayoutProblems`（取样自 `git ls-files --cached --others --exclude-standard`，未登记的入库仓根目录即红并点名，已登记但无入库文件同样报红） |
 | `self-containment.ts` | 门禁 12：发布包源码自闭合（零越出包界、零 `vendor/` 依赖，AST 区分模块说明符/调用实参与模型可见 prose）与 `lib/**/*.{js,d.ts}` 发布闭合、Node 产物 `@deepseek-ai/*` 具名导入运行时存在性，以及 `nodeNextTypesProblems`（`lib/` `.d.ts` 扩展名与外部 `NodeNext` 消费型检） |

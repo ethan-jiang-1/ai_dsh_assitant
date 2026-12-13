@@ -26,7 +26,10 @@
   "dsh": {
     "manifestVersion": 1,
     "bundle": {
-      "patch": "./cordis.patch.yml"
+      "patch": [
+        "./patches/cabinet-core.patch.yml",
+        "./patches/executive-shell.patch.yml"
+      ]
     },
     "client": {
       "platform": "web"
@@ -46,7 +49,8 @@
     "./client": {
       "default": "./lib/client/index.js"
     },
-    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./patches/cabinet-core.patch.yml": "./patches/cabinet-core.patch.yml",
+    "./patches/executive-shell.patch.yml": "./patches/executive-shell.patch.yml",
     "./headless.patch.yml": "./headless.patch.yml",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
@@ -59,7 +63,7 @@
     "locale",
     "icon.svg",
     "LICENSE",
-    "cordis.patch.yml",
+    "patches",
     "headless.patch.yml",
     "README.md",
     "!lib/**/*.map"

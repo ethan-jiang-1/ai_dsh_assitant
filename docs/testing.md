@@ -66,7 +66,7 @@
 | `packages/dsh-smart-assistant/src/core/**` | `pnpm typecheck && pnpm build && pnpm test:spec` | 补对应边界/互补反例单测 |
 | `packages/dsh-smart-assistant/src/host/**` | `pnpm typecheck && pnpm build && pnpm test && pnpm verify` | 触及 Prompt/工具/路由/IFC 时补真实 DSH 闭环回放或黄金快照 |
 | `packages/dsh-smart-assistant/src/client/**` | `pnpm check:ui`（含 `build` + `tests/client` + `verify:fast` + `cdp:journeys` + `walk:dirty`） | 同步过 `.agents/skills/client-ui-contribution/SKILL.md` 六刀 UI 收口检查清单 |
-| `cordis.patch.yml` / `presets/assistant/skills/**` / `packs/**` | `pnpm verify` + Prompt/Tool 快照 + `pnpm eval -- --mode replay --metamorphic` | 改模型可见行为契约且具备可用 Key 时，补跑 `pnpm eval -- --mode live` 多轮验证（无 Key 如实记 `BLOCKED`） |
+| `patches/*.patch.yml` / `presets/assistant/skills/**` / `packs/**` | `pnpm verify` + Prompt/Tool 快照 + `pnpm eval -- --mode replay --metamorphic` | 改模型可见行为契约且具备可用 Key 时，补跑 `pnpm eval -- --mode live` 多轮验证（无 Key 如实记 `BLOCKED`） |
 | `checks/**` / `tools/**` / `probes/**` | `pnpm typecheck && pnpm test:checks && pnpm verify` | 新增门禁须在 `tests/checks/` 配负例红测 |
 | `docs/**` / `notes/**` | `pnpm verify`（干净 clone 首跑先 `pnpm build`：Gate 7 以 scratch 构建对 `lib/` 做新鲜度校验） | 保持链接、路径与生命周期一致 |
 | 发包前验收地板 | `pnpm check:ci` → `pnpm export-dist` → `pnpm e2e:release`（发布面 9 条检查的唯一清单，见 [`reference/commands.md`](reference/commands.md)） | 全部真实跑绿，阻塞项如实报告 |
@@ -89,7 +89,7 @@
 | **1 导出形态守卫** | Loader 丢弃命名空间；`default` 与 named 两份定义漂移；`inject` 丢失 | 门禁 2 机械拒 `export default`（含 `export { x as default }`）并要求具名 `name` / `inject` / `apply`；[`v2-bundle.spec.ts`](../tests/composition/v2-bundle.spec.ts) 对 built `lib/` 做 `Loader.unwrapExports` round-trip | 只测 `apply` 的行为 |
 | **2 行为 spec** | 逻辑、边界、错误路径、事件顺序、竞态 | 真依赖（`mountAgentLoopTestDependencies`），只 stand-in 模型 / 网络 / 时钟；从注册后的**真入口**调（`ctx.tools.execute()`、`agent.followup()`）；`installLlmReplay` 必 `assertConsumed()`；断言落 session log 与磁盘 | `ctx.provide('tools', 假对象)` + 手搓 `FakeAgent`——只证明"桥能过字节" |
 | **3 注册生命周期** | dispose 后贡献残留；原生 built-in 被误删 | 注册 → 断言存在 → `fiber.dispose()` → 断言移除，且 `read` / `glob` / `ui-sidebar` 等原生 built-in 不受影响 | 只测 register，不测 dispose |
-| **4 REAL composition** | 插件在真实 Loader / 组合下不工作；`cordis.patch.yml` 行不生效 | 进程内 `boot()` 读真 profile + bundle patches（照 `vendor/dsh/apps/cli/tests/web-agent-presets.e2e.ts` 的 `bootWeb`），禁 webserver / hmr / telemetry、钉 storage 根；断言 fiber ACTIVE、registry 内部状态、持久化与模型可见面。子进程产物面由 `release-smoke`（发版地板）承担，浏览器面由 `cdp:journeys` 承担 | hand-built `ctx.plugin()` 当作**唯一**组装证据 |
+| **4 REAL composition** | 插件在真实 Loader / 组合下不工作；bundle patch 行不生效 | 进程内 `boot()` 读真 profile + bundle patches（照 `vendor/dsh/apps/cli/tests/web-agent-presets.e2e.ts` 的 `bootWeb`），禁 webserver / hmr / telemetry、钉 storage 根；断言 fiber ACTIVE、registry 内部状态、持久化与模型可见面。子进程产物面由 `release-smoke`（发版地板）承担，浏览器面由 `cdp:journeys` 承担 | hand-built `ctx.plugin()` 当作**唯一**组装证据 |
 | **5 组装转录** | 模型可见 schema / prompt / 日志漂移；多轮旅程里工具**结果**漂移（世界断言只证"算成功"，金样证"算出的是这个数"） | 单轮金样：`prompt-and-schema-snapshot` 冻结每面 prompt / tool-schemas / initial-context / session-log；多轮金样：`scenario-transcript` 冻结整条旅程的父子会话日志（[`tests/fixtures/scenarios/`](../tests/fixtures/scenarios/)，一份 JSONL 既是回放输入又是期望输出）；均用 `dsh-session-snapshot` 规范化器 + 本仓类型化 token（`{{dshHome}}` / `{{tempRoot}}` / `{{timestamp}}` / `{{mtr:N}}` / `{{dsp:N}}`）；`DSH_SNAPSHOT=replay` 只读进 CI，`refresh` 后每个 diff 人工过目 | 用单测断言字符串常量；refresh 不看 diff；只断言"工具被调用"而不看它的 `tool/result`（曾放过 `cabinet_calc` 参数形状错误） |
 
 **每个新测试文件必须能回答**：它守哪一级台阶；引入目标回归时哪条断言会红（§七「负控」）。
@@ -101,7 +101,7 @@
 | `cabinet-host`（`src/index.ts`） | tool + service 混合，进模型可见面 | 1 + 2 + 3 + 4 + 5 | 1：门禁 2 + `v2-bundle.spec`；2：`real-loop-replay-and-chaos`（`.jsonl.zstd` 冷恢复）/ `cabinet-host-and-roster` / `cabinet-service-contracts` / `scenario-transcript`（4 条世界断言剧本）；3：`cabinet-host-hmr-safety.spec`；4：`cabinet-composition.spec`（`bundlePatchPaths` 闭集）/ `built-esm.e2e.ts` / `release-smoke`；5：`prompt-and-schema-snapshot`（单轮）+ `scenario-transcript`（多轮） |
 | `cabinet-roster`（`src/roster.ts`） | service（认证路由 / 根会话桥），用户可见 | 1 + 2 + 3 + 4 | 1：门禁 2；2：`cabinet-routes.spec` + `tests/host/cabinet-routes-real-http.spec.ts`（真 HTTP + RMW `409`）；3：`cabinet-host-hmr-safety.spec`（宿主机半边）+ `slot-runtime-integration`（客户端半边）；4：`cabinet-composition.spec` + `cdp:journeys`（含 `/dsh/` 反代） |
 | 客户端半边（`src/client/`） | client UI | 2 + 3 + 4（产物壳 + 浏览器面） | `cabinet-ui-slots` / `reader-and-markdown` / `ux-invariants-contracts`（happy-dom）；`slot-runtime-integration`（built `lib/client/index.js` + 真 `SlotTestRuntime` + `RemoteMock` + `en` 纯净度）；`assembled-web-boot`（产物态全客户端真壳组装 + 表面雷达 + 8 国语言 + `/dsh/` + `dispose()`）；浏览器面 `cdp:journeys`（J1–J12）+ `walk:dirty`（5 桌面/窄轨视口 + `390×844` 移动端 + 暗色英文 + 跨面板角标 + 拖拽遮挡 + 主动焦点环遍历）+ `probes/cdp/explore-kit.ts`（含 `withPageStyle` 负控）与 `pnpm dev:probe` 跨源对账 |
-| `cordis.patch.yml` 组合层 | bundle | 4 + 静态门 | 门禁 3 / 4 / 8；浏览器面 `cdp:journeys`；子进程产物面 `release-smoke` |
+| `patches/*.patch.yml` 组合层 | bundle | 4 + 静态门 | 门禁 3 / 4 / 8；浏览器面 `cdp:journeys`；子进程产物面 `release-smoke` |
 | `packages/dsh-smart-assistant/src/core` | 零依赖纯核 | 2 | `tests/core/*.spec.ts` |
 
 ## 七、跳过、负控与世界验证语义

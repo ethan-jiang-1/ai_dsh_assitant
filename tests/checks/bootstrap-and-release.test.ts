@@ -70,6 +70,24 @@ describe('checks/release pure judges', () => {
       description: 'desc',
     }).some(p => p.includes('workspace:'))).toBe(true)
     expect(manifestShapeProblems({
+      dsh: { bundle: { patch: ['./patches/cabinet-core.patch.yml', './patches/executive-shell.patch.yml'] } },
+      engines: { dsh: '>=0.2.2-rc.5 <0.3.0-0', node: '>=24.9.0' },
+      icon: './icon.svg',
+      description: 'desc',
+    })).toEqual([])
+    expect(manifestShapeProblems({
+      dsh: { bundle: { patch: [] } },
+      engines: { dsh: '>=0.2.2-rc.5 <0.3.0-0', node: '>=24.9.0' },
+      icon: './icon.svg',
+      description: 'desc',
+    }).some(p => p.includes('non-empty'))).toBe(true)
+    expect(manifestShapeProblems({
+      dsh: { bundle: { patch: ['  '] } },
+      engines: { dsh: '>=0.2.2-rc.5 <0.3.0-0', node: '>=24.9.0' },
+      icon: './icon.svg',
+      description: 'desc',
+    }).some(p => p.includes('non-empty'))).toBe(true)
+    expect(manifestShapeProblems({
       dsh: { bundle: { patch: './cordis.patch.yml' } },
       engines: { dsh: '>=0.2.2-rc.5 <0.3.0-0' },
       icon: './icon.svg',

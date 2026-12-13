@@ -63,6 +63,8 @@ import {
   blueprintPackIntegrityProblems,
   clientSlotTargetProblems,
   clientStyleTokenProblems,
+  powerUserOverlaySafetyProblems,
+  customizationAtlasFreshnessProblems,
   dshHomeInheritanceProblems,
   scratchPathProblems,
   machineLocalPathProblems,
@@ -85,8 +87,17 @@ import {
   liveNotePointerProblems,
   noteArchiveProblems,
 } from './verify-checks.ts'
-import { collectVendorExperimentalPackages, MAINTENANCE_SCAN_ROOTS, nonEmptyCorpusProblems, read, walk, type SourceFileInput } from '../gates/shared.ts'
+import {
+  collectVendorExperimentalPackages,
+  MAINTENANCE_SCAN_ROOTS,
+  nonEmptyCorpusProblems,
+  read,
+  resolveBundlePatchFiles,
+  walk,
+  type SourceFileInput,
+} from '../gates/shared.ts'
 import { pathsFreshnessProblems } from '../../tools/build/gen-paths.ts'
+import { ATLAS_REL_PATH, renderCustomizationAtlas } from '../../tools/build/gen-customization-atlas.ts'
 import { tmpDir } from '../../tools/dev/tmp.ts'
 
 interface PackageManifestJson {
@@ -236,18 +247,29 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
   ]
 })
 
-check('gate 03: native ui-sidebar is never disabled', () =>
-  sidebarPreservationProblems({
+check('gate 03: native ui-sidebar is never disabled', () => {
+  const packageManifest = JSON.parse(read(join(packageDir, 'package.json'))) as PackageManifestJson & {
+    readonly dsh?: { readonly bundle?: { readonly patch?: unknown } }
+  }
+  return sidebarPreservationProblems({
     yamlFiles: readFileObjs([
-      join(packageDir, 'cordis.patch.yml'),
+      ...resolveBundlePatchFiles(packageDir, packageManifest),
+      join(packageDir, 'headless.patch.yml'),
       ...walk(join(repoRoot, 'tools', 'dev', 'overlays'), ['.yml']),
     ]),
-  }))
+  })
+})
 
-check('gate 04: three-tier capability presets maintain physical isolation', () =>
-  presetIsolationProblems({
-    patchText: read(join(packageDir, 'cordis.patch.yml')),
+check('gate 04: three-tier capability presets maintain physical isolation', () => {
+  const packageManifest = JSON.parse(read(join(packageDir, 'package.json'))) as PackageManifestJson & {
+    readonly dsh?: { readonly bundle?: { readonly patch?: unknown } }
+  }
+  const patchFiles = resolveBundlePatchFiles(packageDir, packageManifest).map(p => ({
+    path: relative(packageDir, p),
+    text: read(p),
   }))
+  return presetIsolationProblems({ patchFiles })
+})
 
 // ── Group B: Host & Build Consistency (Gates 5–8) ───────────────────────────────────────────
 
@@ -311,9 +333,14 @@ check('gate 07: dual-end tsdown build freshness (Node + Browser) & classic-scrip
   }),
 ], { slow: true })
 
-check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rules, override ledger, SlotMap & style tokens', () => {
+check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rules, override ledger, power-user overlay, SlotMap & style tokens', () => {
+  const packageManifest = JSON.parse(read(join(packageDir, 'package.json'))) as PackageManifestJson & {
+    readonly dsh?: { readonly bundle?: { readonly patch?: unknown } }
+  }
+  const bundlePatchAbs = resolveBundlePatchFiles(packageDir, packageManifest)
+  const bundlePatchObjs = bundlePatchAbs.map(p => ({ path: relative(packageDir, p), text: read(p) }))
   const yamlFiles = readFileObjs([
-    join(packageDir, 'cordis.patch.yml'),
+    ...bundlePatchAbs,
     join(packageDir, 'headless.patch.yml'),
     ...walk(join(repoRoot, 'tools', 'dev', 'overlays'), ['.yml']),
   ])
@@ -328,6 +355,10 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
     walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'client'), ['.css', '.ts', '.tsx'])
       .filter(p => !p.includes('/tests/') && !p.includes('\\tests\\')),
   )
+  const powerUserOverlayPath = join(repoRoot, 'tools', 'dev', 'overlays', 'power-user.overlay.yml')
+  const corePatchPath = join(packageDir, 'patches', 'cabinet-core.patch.yml')
+  const shellPatchPath = join(packageDir, 'patches', 'executive-shell.patch.yml')
+  const atlasPath = join(repoRoot, ATLAS_REL_PATH)
   return [
     ...nonEmptyCorpusProblems('gate 08 yamlFiles', yamlFiles),
     ...nonEmptyCorpusProblems('gate 08 vendorBundleYamlFiles', vendorBundleYamlFiles),
@@ -337,12 +368,22 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
       yamlFiles,
       vendorBundleYamlFiles,
       experimentalPackages: vendorExperimentalPackages,
-      patchText: read(join(packageDir, 'cordis.patch.yml')),
+      patchFiles: bundlePatchObjs,
       headlessText: read(join(packageDir, 'headless.patch.yml')),
-      packageManifest: JSON.parse(read(join(packageDir, 'package.json'))) as PackageManifestJson,
+      packageManifest,
       productDocText: read(join(repoRoot, 'docs', 'contracts', 'product.md')),
       packageDir,
       upstreamDocText: read(join(repoRoot, 'vendor', 'UPSTREAM.md')),
+    }),
+    ...powerUserOverlaySafetyProblems({
+      overlayFile: { path: relative(repoRoot, powerUserOverlayPath), text: read(powerUserOverlayPath) },
+      corePatchText: read(corePatchPath),
+      shellPatchText: read(shellPatchPath),
+    }),
+    ...customizationAtlasFreshnessProblems({
+      actualText: existsSync(atlasPath) ? read(atlasPath) : undefined,
+      expectedText: renderCustomizationAtlas(repoRoot),
+      atlasRelPath: ATLAS_REL_PATH,
     }),
     ...blueprintPackIntegrityProblems({
       repoRoot,
@@ -383,7 +424,13 @@ check('gate 11: commit safety, tracked residue, repo root closed set & zero mach
   return [
     ...commitSafetyProblems({
       mustIgnore: ['runtime/harness-home/x', 'runtime/state/x', 'runtime/reports/x', 'runtime/tmp/x', 'node_modules/x', 'packages/dsh-smart-assistant/lib/index.js', '.env.local', '_dist/dsh-smart-assistant-0.3.0.tgz'],
-      mustTrack: ['AGENTS.md', 'vendor/UPSTREAM.md', 'packages/dsh-smart-assistant/cordis.patch.yml', '_dist/安装手册.md'],
+      mustTrack: [
+        'AGENTS.md',
+        'vendor/UPSTREAM.md',
+        'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml',
+        'packages/dsh-smart-assistant/patches/executive-shell.patch.yml',
+        '_dist/安装手册.md',
+      ],
       isIgnored,
     }),
     ...trackedContentProblems({ files: trackedFiles, allow: ['pnpm-lock.yaml'] }),
@@ -428,7 +475,7 @@ check('gate 12: published package self-containment, publication closure & bare N
       files: [
         ...walk(join(packageDir, 'src'), ['.ts', '.tsx']),
         ...walk(join(packageDir, 'presets'), ['.yml', '.md']),
-        join(packageDir, 'cordis.patch.yml'),
+        ...walk(join(packageDir, 'patches'), ['.yml']),
       ].filter(existsSync).map(p => ({ path: p, text: read(p) })),
     }),
     ...publishedClosureProblems({
@@ -579,7 +626,8 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
     ...walk(join(packageDir, 'src'), ['.ts', '.tsx']),
     ...walk(join(packageDir, 'presets'), ['.yml', '.yaml']),
     ...walk(join(packageDir, 'packs'), ['.yml', '.yaml']),
-    join(packageDir, 'cordis.patch.yml'),
+    ...walk(join(packageDir, 'patches'), ['.yml']),
+    join(packageDir, 'headless.patch.yml'),
     join(packageDir, 'package.json'),
     join(packageDir, 'bootstrap.mjs'),
     join(packageDir, 'tsdown.config.ts'),

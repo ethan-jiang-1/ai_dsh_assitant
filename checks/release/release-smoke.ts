@@ -59,7 +59,9 @@ async function main(): Promise<void> {
     const listing = runExec('tar', ['-tzf', tarball]).split('\n').filter(Boolean)
     for (const required of [
       'package/package.json',
-      'package/cordis.patch.yml',
+      'package/patches/cabinet-core.patch.yml',
+      'package/patches/executive-shell.patch.yml',
+      'package/headless.patch.yml',
       'package/lib/index.js',
       'package/lib/index.d.ts',
       'package/lib/roster.js',

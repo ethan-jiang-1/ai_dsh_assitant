@@ -758,13 +758,15 @@ describe('261205 generic dev-tab-probe & @dsh-dev/tab-diag', () => {
     const fakeRepo = makeTempDir('instance-roots')
     const fakeHome = join(fakeRepo, 'home')
     mkdirSync(join(fakeRepo, 'packages/dsh-smart-assistant/lib'), { recursive: true })
+    mkdirSync(join(fakeRepo, 'packages/dsh-smart-assistant/patches'), { recursive: true })
     mkdirSync(join(fakeRepo, 'packages/dsh-smart-assistant/packs/executive-cabinet'), { recursive: true })
     mkdirSync(join(fakeRepo, 'tools/dev/dev-tab-diag'), { recursive: true })
     mkdirSync(join(fakeRepo, 'vendor'), { recursive: true })
     mkdirSync(fakeHome, { recursive: true })
     writeFileSync(join(fakeRepo, 'vendor/UPSTREAM.md'), 'pin\n', 'utf8')
     writeFileSync(join(fakeRepo, 'packages/dsh-smart-assistant/lib/index.js'), '// built\n', 'utf8')
-    writeFileSync(join(fakeRepo, 'packages/dsh-smart-assistant/cordis.patch.yml'), '[]\n', 'utf8')
+    writeFileSync(join(fakeRepo, 'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml'), '[]\n', 'utf8')
+    writeFileSync(join(fakeRepo, 'packages/dsh-smart-assistant/patches/executive-shell.patch.yml'), '[]\n', 'utf8')
     writeFileSync(join(fakeRepo, 'packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml'), 'id: exec\n', 'utf8')
     writeFileSync(join(fakeRepo, 'tools/dev/dev-tab-diag/client.js'), '// diag\n', 'utf8')
 
@@ -772,7 +774,8 @@ describe('261205 generic dev-tab-probe & @dsh-dev/tab-diag', () => {
     for (const rel of [
       'vendor/UPSTREAM.md',
       'packages/dsh-smart-assistant/lib/index.js',
-      'packages/dsh-smart-assistant/cordis.patch.yml',
+      'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml',
+      'packages/dsh-smart-assistant/patches/executive-shell.patch.yml',
       'packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml',
       'tools/dev/dev-tab-diag/client.js',
     ]) {
@@ -787,7 +790,8 @@ describe('261205 generic dev-tab-probe & @dsh-dev/tab-diag', () => {
     }
 
     for (const mutatedRel of [
-      'packages/dsh-smart-assistant/cordis.patch.yml',
+      'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml',
+      'packages/dsh-smart-assistant/patches/executive-shell.patch.yml',
       'packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml',
       'tools/dev/dev-tab-diag/client.js',
     ]) {

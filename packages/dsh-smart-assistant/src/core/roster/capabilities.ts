@@ -15,6 +15,11 @@ import { join, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import {
+  BASE_EFFECTIVE_TOOLS_ALL_TIERS,
+  RESTRICTABLE_NATIVE_TOOLS_BY_TIER,
+  TIER_EXTRA_NATIVE_TOOLS,
+} from '../ifc/tool-catalog.ts'
+import {
   CABINET_PRESET_IDS,
   type CabinetPresetId,
   type SeatCapabilitiesSpec,
@@ -39,67 +44,6 @@ const TOOLS_CAP_KEYS = new Set(['fsMode', 'calc', 'sessionRecall', 'disableNativ
 const SKILLS_CAP_KEYS = new Set(['mode'])
 const MODEL_CAP_KEYS = new Set(['reasoningEffort', 'modelHint', 'maxTokens'])
 const TOOL_NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/u
-
-/**
- * Host-owned tools registered directly in each agent's own scope (`agent.ctx.tools.register`).
- * DSH `tools.restrict()` only restricts inherited (global + preset ancestor) tools and exempts
- * own-layer registrations; host tools are controlled via dedicated switches (`calc`, `sessionRecall`,
- * `canDispatch`, `primary`) instead of `disableNativeTools`.
- */
-export const HOST_OWN_TOOLS: ReadonlySet<string> = new Set([
-  'read_document',
-  'kb_search',
-  'verify_deliverable',
-  'cabinet_calc',
-  'session_recall',
-  'propose_skill',
-  'ingest_knowledge',
-  'remember_preference',
-  'cabinet_ask',
-  'cabinet_open_matter',
-])
-
-const COMMON_RESTRICTABLE_NATIVE_TOOLS = [
-  'read',
-  'write',
-  'edit',
-  'read_image',
-  'apply_patch',
-  'skill',
-  'glob',
-  'grep',
-  'todo_write',
-  'present',
-  'subagent',
-  'list_subagent_models',
-  'send_message',
-  'interrupt_agent',
-  'list_agents',
-  'wait_agent',
-] as const
-
-/**
- * Single source of truth for inherited native DSH tools (global ∪ preset ancestor layers) that
- * `capabilities.tools.disableNativeTools` may downward-prune via `agent.ctx.tools.restrict()`.
- */
-export const RESTRICTABLE_NATIVE_TOOLS_BY_TIER: Readonly<Record<CabinetPresetId, ReadonlySet<string>>> = {
-  'cabinet-general': new Set([
-    ...COMMON_RESTRICTABLE_NATIVE_TOOLS,
-    'schedule_create',
-    'schedule_list',
-    'schedule_view',
-    'schedule_edit',
-    'ask_user_question',
-  ]),
-  'cabinet-external': new Set([
-    ...COMMON_RESTRICTABLE_NATIVE_TOOLS,
-    'web_search',
-    'web_fetch',
-  ]),
-  'cabinet-sealed': new Set([
-    ...COMMON_RESTRICTABLE_NATIVE_TOOLS,
-  ]),
-}
 
 /** Return the set of inherited native DSH tool names restrictable via `disableNativeTools` on `preset`. */
 export function restrictableNativeToolsForPreset(preset: CabinetPresetId): ReadonlySet<string> {
@@ -311,32 +255,9 @@ export function resolveEffectiveCapabilities(seat: SeatSpec): EffectiveSeatCapab
 export function effectiveToolSetForSeat(seat: SeatSpec): ReadonlySet<string> {
   const caps = resolveEffectiveCapabilities(seat)
   const tools = new Set<string>([
-    'read',
-    'write',
-    'edit',
-    'glob',
-    'grep',
-    'todo_write',
-    'present',
-    'skill',
-    'subagent',
-    'read_document',
-    'verify_deliverable',
-    'kb_search',
-    'propose_skill',
-    'ingest_knowledge',
+    ...BASE_EFFECTIVE_TOOLS_ALL_TIERS,
+    ...TIER_EXTRA_NATIVE_TOOLS[seat.preset],
   ])
-  if (seat.preset === 'cabinet-general') {
-    tools.add('schedule_create')
-    tools.add('schedule_list')
-    tools.add('schedule_view')
-    tools.add('schedule_edit')
-    tools.add('ask_user_question')
-  }
-  if (seat.preset === 'cabinet-external') {
-    tools.add('web_search')
-    tools.add('web_fetch')
-  }
   if (caps.calc) tools.add('cabinet_calc')
   if (caps.sessionRecall) tools.add('session_recall')
   if (seat.canDispatch && seat.preset === 'cabinet-general') tools.add('cabinet_ask')

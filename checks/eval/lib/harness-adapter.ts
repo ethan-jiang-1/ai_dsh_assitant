@@ -2,7 +2,7 @@
  * TE-S4 / AC-07: Dual DSH-native trial execution engine for `checks/eval/`.
  *
  * - `sdk` engine: spawns real `@deepseek-ai/dsh-sdk-client` (`DeepSeekHarness`) subprocesses
- *   over `profile: sdk` + `dsh-smart-assistant/cordis.patch.yml` inside isolated `(case, trial)`
+ *   over `profile: sdk` + `dsh-smart-assistant/patches/*.patch.yml` inside isolated `(case, trial)`
  *   temp `DSH_HOME` under `runtime/tmp/evals/` (ambient `DSH_HOME`/`~/.dsh` scrubbed).
  * - `cabinet-host` engine: mounts real Cordis `Context + Loader + AgentLoop + cabinet-host + cabinet-roster`
  *   using `@deepseek-ai/dsh-agent-loop-testkit` + built `packages/dsh-smart-assistant/lib/{index,roster}.js`
@@ -19,7 +19,7 @@ import Group from '@deepseek-ai/cordis-plugin-group'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AgentPresets, { type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
-import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import { bundlePatchPaths, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
@@ -544,7 +544,11 @@ async function runCabinetHostInProcessTrial({
   const ctx = new Context()
   const pkgRoot = join(repoRoot, 'packages', 'dsh-smart-assistant')
   ctx.baseUrl = pathToFileURL(join(pkgRoot, 'package.json')).href
-  const overlays = loadOverlayPatches('dsh-smart-assistant', join(pkgRoot, 'cordis.patch.yml'))
+  const pkgJson = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')) as {
+    dsh: { bundle: { patch: string | string[] } }
+  }
+  const overlays = bundlePatchPaths(pkgRoot, pkgJson.dsh.bundle)
+    .flatMap(file => loadOverlayPatches('dsh-smart-assistant', file))
   const presets: PresetDefinition[] = []
   for (const row of overlays) {
     for (const entry of row.insert ?? []) {

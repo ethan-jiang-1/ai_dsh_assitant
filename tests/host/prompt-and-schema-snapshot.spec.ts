@@ -333,7 +333,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
     expect(withoutBoundary.initialContextSnapshot).not.toBe(goldenContext)
   })
 
-  it('negative control: detects dev-skill leak (custom & includeDefaultRoots) and cordis.patch.yml sealed-tier isolation breach', async () => {
+  it('negative control: detects dev-skill leak (custom & includeDefaultRoots) and bundle patch sealed-tier isolation breach', async () => {
     const skillLeakHarness = await createRealCabinetHarness({
       decoyCustomSkill: {
         name: 'dev-leak-skill',

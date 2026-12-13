@@ -15,6 +15,11 @@ import type {
 } from './roster/types.ts'
 
 export type {
+  ToolCatalogEntry,
+  ToolLayerKind,
+  ToolPolicyTag,
+} from './ifc/tool-catalog.ts'
+export type {
   AuthorizedDir,
   CabinetManifest,
   CabinetPresetId,

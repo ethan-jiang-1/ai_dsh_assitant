@@ -661,7 +661,7 @@ if (needInstall) {
 }
 
 // The default preset is NOT written here any more (2026-11-02, bundle-first). It ships in the
-// bundle patch (`- id: agent-preset-registry` in cordis.patch.yml), so every install channel —
+// bundle patch (`- id: agent-preset-registry` in patches/cabinet-core.patch.yml), so every install channel —
 // the Plugins page, `dsh plugin add`, the market — delivers the product without a second profile
 // writer. This installer therefore only builds the profile, installs the tarball, verifies, and
 // launches; if the composition does not already default to the product, that is a packaging bug

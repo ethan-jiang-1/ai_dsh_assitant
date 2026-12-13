@@ -12,6 +12,8 @@ whenToUse: 定制幕僚组织/个体能力/知识/例程/技能时。纯声明�
 
 ## 先读权威，本技能不复述契约
 
+- 全景矩阵图谱（工具×三档×策略、Schema 口径、Patch 拆层、`SlotMap` 与 Token）：[`docs/reference/customization-atlas.generated.md`](../../../docs/reference/customization-atlas.generated.md)
+- L0–L4 五阶定制与伴生扩展 Cookbook：[`docs/guides/companion-extension-cookbook.md`](../../../docs/guides/companion-extension-cookbook.md)
 - 定制手册（目录契约 / 两层能力 / 知识四层 / 30 秒新增 / 校验命令 / 红线）：[`docs/guides/customization.md`](../../../docs/guides/customization.md)
 - 智能体内容 × 确定性流程因果地图（8 个模型可见面 / 字段真实消费口径 / 速查表）：[`docs/reference/cognitive-procedural-map.md`](../../../docs/reference/cognitive-procedural-map.md)
 - 三档物理隔离矩阵：[`docs/contracts/presets.md`](../../../docs/contracts/presets.md)
@@ -44,7 +46,7 @@ whenToUse: 定制幕僚组织/个体能力/知识/例程/技能时。纯声明�
 - **三档天花板不可破**：external 永无 Shell/跨会话检索、不可持 confidential；sealed 永无外网/Shell。capabilities 只能向下裁剪。
 - **控制面文件只读防篡改**：cabinet.yaml/pack.yaml/.pack-lock.json/seat.yaml/SOUL.md/MEMORY.md 受同步硬守卫，模型不能底层 write/edit 改写。
 - **策展技能纯英文**：`presets/assistant/skills/` 受 Gate 16 纯英文校验；用户自定义技能放 `<cabinetHome>/skills/` 不受此限。
-- **立卡边界**：纯数据编辑豁免规则 6；改 .ts/.tsx、门禁、构建、cordis.patch.yml 组合先立卡。
+- **立卡边界**：纯数据编辑豁免规则 6；改 .ts/.tsx、门禁、构建、`patches/*.patch.yml` 组合先立卡。
 - **散文即行为**：模型可见行为面 = 任何进 snapshot/prompt 的字符串——SOUL.md/MEMORY.md/策展 SKILL.md 散文 **+ seat.yaml 的 roleSummary/routing 散文值**（`snapshot.ts` L49/L112 注入冻结头）。存量重写须立卡 + 行为证据（金样/live-probe），不能只跑 `cabinet:validate`（只校结构）；结构化字段与新建席位模板初稿豁免。
 
 ## 超出声明面怎么办

@@ -57,7 +57,8 @@ describe('dist-freshness', () => {
   it('hashes the real shipped input set deterministically and includes the patch + README', () => {
     const files = shippedInputFiles(PACKAGE_DIR)
     expect(files).toContain('package.json')
-    expect(files).toContain('cordis.patch.yml')
+    expect(files).toContain('patches/cabinet-core.patch.yml')
+    expect(files).toContain('patches/executive-shell.patch.yml')
     expect(files).toContain('headless.patch.yml')
     expect(files).toContain('README.md')
     // `lib/` is a gitignored build product: a clean clone runs this lane before the build.

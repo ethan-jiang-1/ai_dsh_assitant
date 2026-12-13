@@ -58,7 +58,9 @@ try {
   const listing = runExec('tar', ['-tzf', tarball]).split('\n').filter(Boolean)
   const required = [
     'package/package.json',
-    'package/cordis.patch.yml',
+    'package/patches/cabinet-core.patch.yml',
+    'package/patches/executive-shell.patch.yml',
+    'package/headless.patch.yml',
     'package/lib/index.js',
     'package/lib/roster.js',
     'package/lib/client/index.js',
@@ -102,9 +104,27 @@ try {
   reporter.step('installing the tarball (the same install command a user runs)')
   dsh(['plugin', '--profile', profile, 'add', tarball])
   const installedDir = join(profileDir, 'node_modules', packageName)
-  if (!existsSync(join(installedDir, 'cordis.patch.yml'))) reporter.fail(`installed package has no cordis.patch.yml at ${installedDir}`)
-  else if (!readFileSync(join(installedDir, 'cordis.patch.yml'), 'utf8').includes('preset-cabinet-general')) reporter.fail('installed bundle patch declares no preset-cabinet-general row')
-  else reporter.ok('dsh plugin add installed the bundle with its V2 preset rows')
+  const rawPatchDecl = manifest.dsh?.bundle?.patch
+  const declaredPatches = typeof rawPatchDecl === 'string'
+    ? [rawPatchDecl]
+    : (Array.isArray(rawPatchDecl) ? rawPatchDecl.filter((p): p is string => typeof p === 'string') : [])
+  const missingPatchFiles = declaredPatches
+    .map(rel => join(installedDir, rel.replace(/^\.\//, '')))
+    .filter(abs => !existsSync(abs))
+  if (declaredPatches.length === 0) {
+    reporter.fail('packed manifest declares empty dsh.bundle.patch')
+  } else if (missingPatchFiles.length > 0) {
+    reporter.fail(`installed package is missing declared bundle patch file(s): ${missingPatchFiles.join(', ')}`)
+  } else {
+    const combinedPatchText = declaredPatches
+      .map(rel => readFileSync(join(installedDir, rel.replace(/^\.\//, '')), 'utf8'))
+      .join('\n')
+    if (!combinedPatchText.includes('preset-cabinet-general')) {
+      reporter.fail('installed bundle patches declare no preset-cabinet-general row')
+    } else {
+      reporter.ok(`dsh plugin add installed the bundle with ${String(declaredPatches.length)} patch layer(s) & V2 preset rows`)
+    }
+  }
 
   const yamlResolved = existsSync(join(profileDir, 'node_modules', 'yaml', 'package.json'))
     || existsSync(join(installedDir, 'node_modules', 'yaml', 'package.json'))

@@ -21,6 +21,7 @@ const schemaDir = resolve(repoRoot, 'packages/dsh-smart-assistant/schema')
 const packDir = resolve(repoRoot, 'packages/dsh-smart-assistant/packs/executive-cabinet')
 
 interface JsonSchemaObject {
+  readonly description?: string
   readonly properties?: Record<string, unknown>
   readonly required?: readonly string[]
   readonly additionalProperties?: boolean
@@ -118,6 +119,41 @@ describe('customization JSON Schema ⇄ core validator sync', () => {
     const group = propNode(org, 'groups')?.items
     expect(propKeys(group)).toEqual(coreKeys('roster/pack.ts', 'GROUP_KEYS'))
     expect(group?.additionalProperties).toBe(false)
+
+    // Honest labeling contract: all 5 metadata-only fields share `[metadata-only / not injected]`.
+    const seatSchema = readSchema('seat.schema.json')
+    const routing = propNode(seatSchema, 'routing')
+    const modelProfile = propNode(propNode(seatSchema, 'capabilities'), 'modelProfile')
+    for (const metaNode of [
+      propNode(org, 'groups'),
+      propNode(routing, 'cannotHandle'),
+      propNode(routing, 'typicalOutputs'),
+      propNode(modelProfile, 'modelHint'),
+      propNode(seatSchema, 'suggestedRhythm'),
+    ]) {
+      expect(metaNode?.description).toContain('[metadata-only / not injected]')
+    }
+    expect(propNode(routing, 'whenToConsult')?.description).toContain('28 chars')
+
+    // Optional lobbyTriageGuidance validation (valid + negative controls).
+    const packRaw = parse(readFileSync(resolve(packDir, 'pack.yaml'), 'utf8')) as Record<string, unknown>
+    const orgRaw = packRaw.organization as Record<string, unknown>
+    expect(parseAndValidatePackManifest({
+      ...packRaw,
+      organization: { ...orgRaw, lobbyTriageGuidance: 'Custom triage rule for executive ops.' },
+    }).kind).toBe('ok')
+    expect(parseAndValidatePackManifest({
+      ...packRaw,
+      organization: { ...orgRaw, lobbyTriageGuidance: '   ' },
+    }).kind).toBe('corrupt')
+    expect(parseAndValidatePackManifest({
+      ...packRaw,
+      organization: { ...orgRaw, lobbyTriageGuidance: 123 },
+    }).kind).toBe('corrupt')
+    expect(parseAndValidatePackManifest({
+      ...packRaw,
+      organization: { ...orgRaw, lobbyTriageGuidance: 'x'.repeat(2001) },
+    }).kind).toBe('corrupt')
 
     expect(propNode(packSchema, 'knowledge')?.items?.$ref).toBe('./knowledge-index.schema.json#/$defs/collectionSpec')
   })

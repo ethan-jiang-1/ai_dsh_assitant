@@ -24,7 +24,7 @@ const SHIPPED_INPUTS = [
   'locale',
   'icon.svg',
   'LICENSE',
-  'cordis.patch.yml',
+  'patches',
   'headless.patch.yml',
   'README.md',
   'package.json',

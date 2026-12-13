@@ -44,6 +44,8 @@ import {
   blueprintPackIntegrityProblems,
   clientSlotTargetProblems,
   clientStyleTokenProblems,
+  powerUserOverlaySafetyProblems,
+  customizationAtlasFreshnessProblems,
   dshHomeInheritanceProblems,
   scratchPathProblems,
   machineLocalPathProblems,
@@ -2483,6 +2485,86 @@ describe('dynamic vendor experimental-package release guards (gates 6a / 8 / 12)
     expect(leaked.some(p => p.includes('cordis.patch.yml') && p.includes('dsh-experimental-inspector'))).toBe(true)
     expect(leaked.some(p => p.includes('cordis.patch.yml') && p.includes('dsh-cua'))).toBe(true)
     expect(leaked.some(p => p.includes('headless.patch.yml') && p.includes('dsh-experimental-client-ui-stats'))).toBe(true)
+  })
+
+  it('gate 8 rejects duplicate bare override IDs across split patches, missing bundle patch files/exports, and power-user red-line bypasses', () => {
+    const tmpPkg = mkdtempSync(join(tmpdir(), 'split-patch-gate-'))
+    dirs.push(tmpPkg)
+    mkdirSync(join(tmpPkg, 'patches'), { recursive: true })
+    writeFileSync(join(tmpPkg, 'patches', 'cabinet-core.patch.yml'), '- id: tool-working-directory\n  disabled: true\n- id: permission\n  disabled: true\n- id: message-feedback\n  disabled: true\n- id: skill-office\n  disabled: true\n', 'utf8')
+    writeFileSync(join(tmpPkg, 'patches', 'executive-shell.patch.yml'), '- id: ui-plugin-manager\n  disabled: true\n- id: tool-working-directory\n  disabled: true\n', 'utf8')
+
+    const coreText = '- id: tool-working-directory\n  disabled: true\n- id: permission\n  disabled: true\n- id: message-feedback\n  disabled: true\n- id: skill-office\n  disabled: true\n'
+    const dupAndMissing = compositionHygieneProblems({
+      yamlFiles: [],
+      patchFiles: [
+        { path: 'patches/cabinet-core.patch.yml', text: coreText },
+        { path: 'patches/executive-shell.patch.yml', text: '- id: ui-plugin-manager\n  disabled: true\n- id: tool-working-directory\n  disabled: true\n' },
+      ],
+      headlessText: '- id: cabinet-roster\n  disabled: true\n',
+      packageManifest: {
+        dsh: { bundle: { patch: ['./patches/cabinet-core.patch.yml', './patches/executive-shell.patch.yml', './patches/missing.patch.yml'] } },
+        files: ['lib'],
+        exports: {},
+      },
+      productDocText: '| `tool-working-directory` | x | y |\n| `permission` | x | y |\n| `message-feedback` | x | y |\n| `skill-office` | x | y |\n| `ui-plugin-manager` | x | y |\n',
+      packageDir: tmpPkg,
+    })
+    expect(dupAndMissing.some(p => p.includes('duplicate bare vendor override "tool-working-directory"'))).toBe(true)
+    expect(dupAndMissing.some(p => p.includes('missing.patch.yml') && p.includes('missing under'))).toBe(true)
+    expect(dupAndMissing.some(p => p.includes('files[] must include bundle patch "patches/cabinet-core.patch.yml"'))).toBe(true)
+    expect(dupAndMissing.some(p => p.includes('exports must expose "./patches/executive-shell.patch.yml"'))).toBe(true)
+
+    const shellText = '- id: ui-plugin-manager\n  disabled: true\n'
+    expect(powerUserOverlaySafetyProblems({
+      overlayFile: { path: 'tools/dev/overlays/power-user.overlay.yml', text: '- id: ui-plugin-manager\n  disabled: false\n' },
+      corePatchText: coreText,
+      shellPatchText: shellText,
+    })).toEqual([])
+
+    const badOverlay = powerUserOverlaySafetyProblems({
+      overlayFile: {
+        path: 'tools/dev/overlays/power-user.overlay.yml',
+        text: [
+          '- id: permission',
+          '  disabled: false',
+          '- id: ui-sidebar',
+          '  disabled: false',
+          '- id: session-query-sqlite',
+          '  disabled: false',
+          '  config:',
+          '    openAt: first-search',
+          '- insert:',
+          '  - id: rogue',
+          '    name: "@deepseek-ai/dsh-tool-bash"',
+        ].join('\n'),
+      },
+      corePatchText: coreText,
+      shellPatchText: shellText,
+    })
+    expect(badOverlay.some(p => p.includes('core security red-line "permission"'))).toBe(true)
+    expect(badOverlay.some(p => p.includes('ui-sidebar'))).toBe(true)
+    expect(badOverlay.some(p => p.includes('not declared in executive-shell.patch.yml'))).toBe(true)
+    expect(badOverlay.some(p => p.includes('must not declare config:'))).toBe(true)
+    expect(badOverlay.some(p => p.includes('- insert:'))).toBe(true)
+
+    // Gate 8f: Customization Atlas freshness guard (clean / missing / stale negative controls).
+    expect(customizationAtlasFreshnessProblems({
+      actualText: '# Atlas\nsame\n',
+      expectedText: '# Atlas\nsame\n',
+    })).toEqual([])
+    const missingAtlas = customizationAtlasFreshnessProblems({
+      actualText: undefined,
+      expectedText: '# Atlas\nsame\n',
+    })
+    expect(missingAtlas).toHaveLength(1)
+    expect(missingAtlas[0]).toContain('pnpm docs:atlas')
+    const staleAtlas = customizationAtlasFreshnessProblems({
+      actualText: '# Atlas\nstale\n',
+      expectedText: '# Atlas\nfresh\n',
+    })
+    expect(staleAtlas).toHaveLength(1)
+    expect(staleAtlas[0]).toContain('pnpm docs:atlas')
   })
 
   it('gate 6a blocks experimental packages in package.json peerDependencies', () => {

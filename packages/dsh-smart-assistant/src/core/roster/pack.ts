@@ -8,8 +8,9 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { buildFrozenPromptSnapshot, type CabinetSessionRole } from '../brain/snapshot.ts'
+import { buildFrozenPromptSnapshot, PEER_ROUTING_CUE_MAX_CHARS, type CabinetSessionRole } from '../brain/snapshot.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { BOUND_ONLY_HOST_TOOLS } from '../ifc/tool-catalog.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
 import { asRelativePath } from '../safety/paths.ts'
@@ -121,6 +122,7 @@ export interface PackOrganizationSpec {
   readonly primarySeatId: string
   readonly autoConnectNewSeatsToPrimary: boolean
   readonly groups?: readonly PackGroupSpec[]
+  readonly lobbyTriageGuidance?: string
 }
 
 export interface PackManifest {
@@ -163,6 +165,7 @@ export interface CabinetSeatInspection {
   readonly effectiveCapabilities: EffectiveSeatCapabilities
   readonly knowledgeCollections: readonly ResolvedKnowledgeCollection[]
   readonly routing?: SeatRoutingContract
+  readonly suggestedRhythm?: string
   readonly authorizedDirsCount: number
   readonly currentSessionId?: string
   readonly routineIds: readonly string[]
@@ -194,7 +197,7 @@ export function sha256Hex(content: string | Buffer): string {
 }
 
 const PACK_KEYS = new Set(['schemaVersion', 'id', 'name', 'description', 'organization', 'seats', 'knowledge', '$schema'])
-const ORG_KEYS = new Set(['topology', 'primarySeatId', 'autoConnectNewSeatsToPrimary', 'groups'])
+const ORG_KEYS = new Set(['topology', 'primarySeatId', 'autoConnectNewSeatsToPrimary', 'groups', 'lobbyTriageGuidance'])
 const GROUP_KEYS = new Set(['id', 'label', 'seats'])
 
 /** Validate decoded `pack.yaml` structure. */
@@ -288,6 +291,18 @@ export function parseAndValidatePackManifest(raw: unknown): ReadResult<PackManif
     }
   }
 
+  let lobbyTriageGuidance: string | undefined
+  if (raw.organization.lobbyTriageGuidance !== undefined) {
+    if (typeof raw.organization.lobbyTriageGuidance !== 'string' || raw.organization.lobbyTriageGuidance.trim() === '') {
+      return corrupt('pack.yaml.organization.lobbyTriageGuidance must be a non-empty string')
+    }
+    const trimmedTriage = raw.organization.lobbyTriageGuidance.trim()
+    if (trimmedTriage.length > 2000) {
+      return corrupt('pack.yaml.organization.lobbyTriageGuidance must be at most 2000 characters')
+    }
+    lobbyTriageGuidance = trimmedTriage
+  }
+
   const sharedKnowledge = validateSeatKnowledge(raw.knowledge, 'cabinet-general', 'confidential', 'pack.yaml')
   if (sharedKnowledge.kind !== 'ok') return sharedKnowledge
 
@@ -301,6 +316,7 @@ export function parseAndValidatePackManifest(raw: unknown): ReadResult<PackManif
       primarySeatId,
       autoConnectNewSeatsToPrimary: raw.organization.autoConnectNewSeatsToPrimary,
       ...(groups !== undefined ? { groups } : {}),
+      ...(lobbyTriageGuidance !== undefined ? { lobbyTriageGuidance } : {}),
     },
     seats,
     ...(sharedKnowledge.value !== undefined && sharedKnowledge.value.length > 0 ? { knowledge: sharedKnowledge.value } : {}),
@@ -644,6 +660,7 @@ function inspectManifestSeats(params: {
       effectiveCapabilities: resolveEffectiveCapabilities(seat),
       knowledgeCollections,
       ...(seat.routing !== undefined ? { routing: seat.routing } : {}),
+      ...(seat.suggestedRhythm !== undefined ? { suggestedRhythm: seat.suggestedRhythm } : {}),
       authorizedDirsCount: seat.authorizedDirs.length,
       ...(includeCurrentSessionId && seat.currentSessionId !== undefined ? { currentSessionId: seat.currentSessionId } : {}),
       routineIds: routines.filter(r => r.seatId === seat.id).map(r => r.id),
@@ -675,7 +692,7 @@ export function formatCabinetInspection(report: CabinetInspectionReport): string
     `Status: ${report.ok ? 'OK' : 'INVALID'} | Pack: ${report.packId ?? 'legacy'} | Topology: ${report.topology} | Primary: ${report.primarySeatId ?? 'none'} | AutoConnect: ${String(report.autoConnectNewSeatsToPrimary)}`,
   ]
   if (report.groups.length > 0) {
-    lines.push(`Groups: ${report.groups.map(g => `${g.label} (${g.seats.join(', ')})`).join(' · ')}`)
+    lines.push(`Groups [metadata-only / not injected]: ${report.groups.map(g => `${g.label} (${g.seats.join(', ')})`).join(' · ')}`)
   }
   lines.push('Seats:')
   for (const s of report.seats) {
@@ -701,7 +718,18 @@ export function formatCabinetInspection(report: CabinetInspectionReport): string
         .join(', ')
       lines.push(`    knowledge: ${kbSummary}`)
     }
-    if (s.routing?.whenToConsult) lines.push(`    whenToConsult: ${s.routing.whenToConsult}`)
+    if (s.routing?.whenToConsult) {
+      const clamped = Array.from(s.routing.whenToConsult.trim()).length > PEER_ROUTING_CUE_MAX_CHARS
+      lines.push(`    whenToConsult: ${s.routing.whenToConsult}${clamped ? ` [clamped to ${String(PEER_ROUTING_CUE_MAX_CHARS)} chars in prompt]` : ''}`)
+    }
+    const metaOnlyBits: string[] = []
+    if (s.routing?.cannotHandle !== undefined) metaOnlyBits.push(`cannotHandle=${s.routing.cannotHandle}`)
+    if (s.routing?.typicalOutputs !== undefined) metaOnlyBits.push(`typicalOutputs=[${s.routing.typicalOutputs.join(' · ')}]`)
+    if (s.effectiveCapabilities.modelHint !== undefined) metaOnlyBits.push(`modelHint=${s.effectiveCapabilities.modelHint}`)
+    if (s.suggestedRhythm !== undefined) metaOnlyBits.push(`suggestedRhythm=${s.suggestedRhythm}`)
+    if (metaOnlyBits.length > 0) {
+      lines.push(`    [metadata-only / not injected]: ${metaOnlyBits.join(' | ')}`)
+    }
   }
   if (report.warnings.length > 0) {
     lines.push('Warnings:')
@@ -742,34 +770,42 @@ export interface PromptPreviewReport {
   readonly filteredSkills: readonly FilteredSkillEntry[]
   readonly knowledgeCollections: readonly ResolvedKnowledgeCollection[]
   readonly routines: readonly RoutineSpec[]
+  readonly peerRoutingCueMaxChars: number
   readonly metadataOnlyFields: {
     readonly routingCannotHandle?: string
     readonly routingTypicalOutputs?: readonly string[]
     readonly modelHint?: string
     readonly suggestedRhythm?: string
+    readonly organizationGroups?: readonly PackGroupSpec[]
   }
   readonly proceduralHooks: readonly string[]
   readonly errors: readonly string[]
 }
 
-/** Extract the DSH preset `persona.config.prefix` for `preset` from `cordis.patch.yml`. */
-export function extractPresetPersonaPrefix(cordisPatchYaml: string, preset: CabinetPresetId): string | undefined {
-  let doc: unknown
-  try {
-    doc = parseYaml(cordisPatchYaml, { customTags: [CORDIS_JS_TAG] })
-  } catch {
-    return undefined
-  }
-  if (!Array.isArray(doc)) return undefined
+/** Extract the DSH preset `persona.config.prefix` for `preset` from one or more bundle patch YAML docs. */
+export function extractPresetPersonaPrefix(
+  cordisPatchYaml: string | readonly string[],
+  preset: CabinetPresetId,
+): string | undefined {
+  const docs = typeof cordisPatchYaml === 'string' ? [cordisPatchYaml] : cordisPatchYaml
   const rows: Record<string, unknown>[] = []
-  for (const item of doc) {
-    if (!isPlainRecord(item)) continue
-    if (Array.isArray(item.insert)) {
-      for (const child of item.insert) {
-        if (isPlainRecord(child)) rows.push(child)
+  for (const rawDoc of docs) {
+    let doc: unknown
+    try {
+      doc = parseYaml(rawDoc, { customTags: [CORDIS_JS_TAG] })
+    } catch {
+      continue
+    }
+    if (!Array.isArray(doc)) continue
+    for (const item of doc) {
+      if (!isPlainRecord(item)) continue
+      if (Array.isArray(item.insert)) {
+        for (const child of item.insert) {
+          if (isPlainRecord(child)) rows.push(child)
+        }
+      } else {
+        rows.push(item)
       }
-    } else {
-      rows.push(item)
     }
   }
   const presetRow = rows.find((row) => {
@@ -798,7 +834,7 @@ export function buildPromptPreviewReport(options: {
   readonly seatId: string
   readonly sessionRole?: CabinetSessionRole
   readonly curatedSkillsDir?: string
-  readonly cordisPatchText?: string
+  readonly cordisPatchText?: string | readonly string[]
   readonly deskDir?: string
 }): PromptPreviewReport {
   const rootDir = resolve(options.rootDir)
@@ -825,6 +861,7 @@ export function buildPromptPreviewReport(options: {
     filteredSkills: [],
     knowledgeCollections: [],
     routines: [],
+    peerRoutingCueMaxChars: PEER_ROUTING_CUE_MAX_CHARS,
     metadataOnlyFields: {},
     proceduralHooks: [],
     errors: [err],
@@ -833,6 +870,8 @@ export function buildPromptPreviewReport(options: {
   let manifest: CabinetManifest
   let routines: readonly RoutineSpec[] = []
   let sharedKnowledge: readonly KnowledgeCollectionSpec[] | undefined
+  let organizationGroups: readonly PackGroupSpec[] | undefined
+  let lobbyTriageGuidance: string | undefined
 
   if (isPack) {
     const compiled = compilePackDirectory(rootDir)
@@ -842,6 +881,8 @@ export function buildPromptPreviewReport(options: {
     manifest = compiled.value.manifest
     routines = compiled.value.routines
     sharedKnowledge = compiled.value.pack.knowledge
+    organizationGroups = compiled.value.pack.organization.groups
+    lobbyTriageGuidance = compiled.value.pack.organization.lobbyTriageGuidance
   } else {
     const loaded = loadEffectiveCabinetManifest(rootDir)
     if (loaded.kind !== 'ok') {
@@ -849,7 +890,11 @@ export function buildPromptPreviewReport(options: {
     }
     manifest = loaded.value
     const homePack = loadHomePackManifest(rootDir)
-    if (homePack.kind === 'ok') sharedKnowledge = homePack.value.knowledge
+    if (homePack.kind === 'ok') {
+      sharedKnowledge = homePack.value.knowledge
+      organizationGroups = homePack.value.organization.groups
+      lobbyTriageGuidance = homePack.value.organization.lobbyTriageGuidance
+    }
     const routinesRes = loadRoutines(rootDir)
     if (routinesRes.kind === 'ok') routines = routinesRes.value
   }
@@ -873,6 +918,7 @@ export function buildPromptPreviewReport(options: {
     sessionRole,
     peers: manifest.seats,
     knowledgeCollections,
+    ...(lobbyTriageGuidance !== undefined ? { lobbyTriageGuidance } : {}),
   })
 
   const caps = resolveEffectiveCapabilities(seat)
@@ -880,7 +926,7 @@ export function buildPromptPreviewReport(options: {
   if (sessionRole === 'matter') {
     toolSet.delete('cabinet_open_matter')
   } else if (sessionRole === 'ephemeral') {
-    for (const boundOnly of ['cabinet_ask', 'cabinet_open_matter', 'remember_preference', 'propose_skill', 'ingest_knowledge']) {
+    for (const boundOnly of BOUND_ONLY_HOST_TOOLS) {
       toolSet.delete(boundOnly)
     }
   }
@@ -914,6 +960,7 @@ export function buildPromptPreviewReport(options: {
     ...(seat.routing?.typicalOutputs !== undefined ? { routingTypicalOutputs: seat.routing.typicalOutputs } : {}),
     ...(caps.modelHint !== undefined ? { modelHint: caps.modelHint } : {}),
     ...(seat.suggestedRhythm !== undefined ? { suggestedRhythm: seat.suggestedRhythm } : {}),
+    ...(organizationGroups !== undefined && organizationGroups.length > 0 ? { organizationGroups } : {}),
   }
 
   return {
@@ -936,6 +983,7 @@ export function buildPromptPreviewReport(options: {
     filteredSkills: skillsRes.filteredOut,
     knowledgeCollections,
     routines: seatRoutines,
+    peerRoutingCueMaxChars: PEER_ROUTING_CUE_MAX_CHARS,
     metadataOnlyFields,
     proceduralHooks,
     errors: [],
@@ -971,9 +1019,13 @@ export function formatPromptPreviewReport(report: PromptPreviewReport): string {
   if (report.metadataOnlyFields.routingTypicalOutputs !== undefined) metaBits.push(`routing.typicalOutputs=[${report.metadataOnlyFields.routingTypicalOutputs.join(' · ')}]`)
   if (report.metadataOnlyFields.modelHint !== undefined) metaBits.push(`modelHint=${report.metadataOnlyFields.modelHint}`)
   if (report.metadataOnlyFields.suggestedRhythm !== undefined) metaBits.push(`suggestedRhythm=${report.metadataOnlyFields.suggestedRhythm}`)
-  lines.push(`Metadata-Only Fields (NOT in prompt): ${metaBits.join(' | ') || 'none'}`)
+  if (report.metadataOnlyFields.organizationGroups !== undefined && report.metadataOnlyFields.organizationGroups.length > 0) {
+    metaBits.push(`organization.groups=[${report.metadataOnlyFields.organizationGroups.map(g => g.id).join(',')}]`)
+  }
+  lines.push(`Metadata-Only Fields [metadata-only / not injected]: ${metaBits.join(' | ') || 'none'}`)
+  lines.push(`Peer Routing Cue Clamp: ${String(report.peerRoutingCueMaxChars)} chars (routing.whenToConsult)`)
   if (report.presetPersonaPrefix !== undefined) {
-    lines.push('', '--- Layer 1: DSH Preset Persona Prefix (cordis.patch.yml) ---', report.presetPersonaPrefix)
+    lines.push('', '--- Layer 1: DSH Preset Persona Prefix (bundle patch) ---', report.presetPersonaPrefix)
   }
   lines.push('', '--- Layer 2: Frozen Prompt Snapshot (cabinet:brain) ---', report.frozenSnapshot)
   return lines.join('\n')

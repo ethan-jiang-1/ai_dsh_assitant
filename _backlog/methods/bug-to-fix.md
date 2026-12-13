@@ -13,7 +13,7 @@ This method executes inside the state machine and authorization rules owned by [
 
 ## 0. Why a DSH plugin bug is boundary-first
 
-A defect in this repo can pass at one boundary and fail at the next: domain unit tests read TypeScript source, runtime composition loads built `lib/` through Cordis and `cordis.patch.yml`, installed product smoke runs packed tarballs in an isolated `DSH_HOME`, browser views mount React slots via `./client`, and model behavior depends on the assembled request and skills.
+A defect in this repo can pass at one boundary and fail at the next: domain unit tests read TypeScript source, runtime composition loads built `lib/` through Cordis and `patches/*.patch.yml`, installed product smoke runs packed tarballs in an isolated `DSH_HOME`, browser views mount React slots via `./client`, and model behavior depends on the assembled request and skills.
 
 Fixing or testing at a lower boundary than the failure is a **false green**. Follow the repo's five-step plugin evidence ladder ([docs/testing](../../docs/testing.md)) and never conflate: source compiles ≠ built `lib/` fresh ≠ loader composes ≠ tarball installs ≠ model/browser behaves.
 
@@ -28,9 +28,9 @@ Fixing or testing at a lower boundary than the failure is a **false green**. Fol
 |---|---|---|---|
 | Pure core (safety, verify, roster, brain, IFC) | `packages/cabinet-core/src/` | `pnpm test:spec` (`tests/core/*.spec.ts`) | Mocking the parser or testing an unused helper |
 | Host services, hooks, `/api/cabinet.*` routes | `packages/dsh-smart-assistant/src/host/` | `pnpm test:spec` (`tests/host/*.spec.ts`) | Calling pure core logic without Cordis / disk / auth cookie |
-| Model prompts, curated skills, three-tier presets | `packages/dsh-smart-assistant/presets/` + `cordis.patch.yml` | `pnpm build` → `pnpm verify` + `repo-live-probe` (`pnpm dsh --profile dev-task`) | Unit-testing prompt strings without checking assembled prompt/tools |
+| Model prompts, curated skills, three-tier presets | `packages/dsh-smart-assistant/presets/` + `patches/*.patch.yml` | `pnpm build` → `pnpm verify` + `repo-live-probe` (`pnpm dsh --profile dev-task`) | Unit-testing prompt strings without checking assembled prompt/tools |
 | Browser slots, Cabinet panel, SourceLinkedReader | `packages/dsh-smart-assistant/src/client/` | `pnpm test:spec` (`tests/client/*.spec.ts`) + `pnpm start` (`pnpm preflight`) + `pnpm shots` | Testing React shim alone for DOM/layout/boot bugs |
-| Patch rows, package exports, self-contained `lib/` | `cordis.patch.yml`, `package.json`, `tsdown*.config.ts` | `pnpm build` → `pnpm test` (`tests/composition/*.spec.ts`) + `pnpm verify` | Reading YAML or calling `apply(ctx)` manually instead of built `lib/` |
+| Patch rows, package exports, self-contained `lib/` | `patches/*.patch.yml`, `package.json`, `tsdown*.config.ts` | `pnpm build` → `pnpm test` (`tests/composition/*.spec.ts`) + `pnpm verify` | Reading YAML or calling `apply(ctx)` manually instead of built `lib/` |
 | Shipped tarball, `bootstrap.mjs`, clean installs | `bootstrap.mjs`, `tools/release/`, `package.json` | `pnpm test:checks` + `pnpm release-smoke` / `checks/release/install-parity.ts` | `pnpm start` dev overlay green claimed as installed-tarball green |
 | Repo gates, generators, dev launchers | `checks/`, `tools/` | `pnpm test:checks` (with negative fixture) + `pnpm verify` | Hand-running a happy path without prove-it-red negative fixture |
 | Upstream DSH platform mechanism | `vendor/dsh/` (strictly read-only; pinned detached tag) | Read pinned source + seam probe; record upstream gap | Patching/branching `vendor/dsh/`, trusting `~/.dsh`, or bumping pins without explicit human sync directive |

@@ -39,7 +39,21 @@ const repoRoot = resolve(here, '..', '..')
 const defaultPackDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'packs', 'executive-cabinet')
 const packsRootDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'packs')
 const curatedSkillsDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'presets', 'assistant', 'skills')
-const cordisPatchPath = join(repoRoot, 'packages', 'dsh-smart-assistant', 'cordis.patch.yml')
+const pkgDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
+
+function readBundlePatchTexts(): readonly string[] {
+  const manifestPath = join(pkgDir, 'package.json')
+  if (!existsSync(manifestPath)) return []
+  const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+    dsh?: { bundle?: { patch?: string | string[] } }
+  }
+  const decl = parsed.dsh?.bundle?.patch
+  const rels = typeof decl === 'string' ? [decl] : (Array.isArray(decl) ? decl : [])
+  return rels
+    .map(rel => join(pkgDir, rel))
+    .filter(existsSync)
+    .map(p => readFileSync(p, 'utf8'))
+}
 
 const rawArgs = process.argv.slice(2)
 const COMMANDS = new Set([
@@ -102,7 +116,7 @@ if (modeArg === 'preview-prompt') {
     process.exit(1)
   }
   const targetDir = resolve(dirArg ?? defaultPackDir)
-  const cordisPatchText = existsSync(cordisPatchPath) ? readFileSync(cordisPatchPath, 'utf8') : undefined
+  const cordisPatchText = readBundlePatchTexts()
   const report = buildPromptPreviewReport({
     rootDir: targetDir,
     seatId,

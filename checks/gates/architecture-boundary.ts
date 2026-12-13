@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs'
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { guardDirectExecution, parseCordisYaml, stripCodeComments, type SourceFileInput } from './shared.ts'
+import { TIER_FORBIDDEN_PLUGIN_SLUGS } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -196,22 +197,38 @@ function collectPresetPlugins(plugins: unknown): Record<string, unknown>[] {
 }
 
 /**
- * Gate 4: Three-tier capability preset physical isolation assertions on `cordis.patch.yml`.
+ * Gate 4: Three-tier capability preset physical isolation assertions across declared bundle patches.
  */
-export function presetIsolationProblems(input: { patchText: string }): string[] {
-  const { patchText } = input
-  const problems: string[] = []
-  let rows: unknown
-  try {
-    rows = parseCordisYaml(patchText)
-  } catch (error) {
-    return [`cordis.patch.yml: YAML parse error (${String(error)})`]
+export function presetIsolationProblems(input: {
+  patchText?: string
+  patchFiles?: readonly SourceFileInput[]
+}): string[] {
+  const sources: readonly SourceFileInput[] = input.patchFiles
+    ?? (input.patchText !== undefined ? [{ path: 'cordis.patch.yml', text: input.patchText }] : [])
+  if (sources.length === 0) {
+    return ['bundle patches: no patch files provided to Gate 4']
   }
-  if (!Array.isArray(rows)) return ['cordis.patch.yml: root document must be a YAML sequence']
+  const problems: string[] = []
+  const rows: unknown[] = []
+  for (const source of sources) {
+    let parsed: unknown
+    try {
+      parsed = parseCordisYaml(source.text)
+    } catch (error) {
+      problems.push(`${source.path}: YAML parse error (${String(error)})`)
+      continue
+    }
+    if (!Array.isArray(parsed)) {
+      problems.push(`${source.path}: root document must be a YAML sequence`)
+      continue
+    }
+    rows.push(...(parsed as unknown[]))
+  }
+  if (problems.length > 0) return problems
 
   const cwdDisabled = rows.some(r => isRecord(r) && r.id === 'tool-working-directory' && r.disabled === true)
   if (!cwdDisabled) {
-    problems.push('cordis.patch.yml: must disable global `tool-working-directory` (`disabled: true`)')
+    problems.push('bundle patches: must disable global `tool-working-directory` (`disabled: true`)')
   }
 
   const inserted = rows.flatMap(r => (isRecord(r) && Array.isArray(r.insert) ? (r.insert as unknown[]) : []))
@@ -223,28 +240,17 @@ export function presetIsolationProblems(input: { patchText: string }): string[] 
   }
 
   for (const tier of ['cabinet-general', 'cabinet-external', 'cabinet-sealed']) {
-    if (!presets.has(tier)) problems.push(`cordis.patch.yml: missing required tier preset "${tier}"`)
+    if (!presets.has(tier)) problems.push(`bundle patches: missing required tier preset "${tier}"`)
   }
 
-  const externalForbidden = new Set([
-    '@deepseek-ai/dsh-tool-bash',
-    '@deepseek-ai/dsh-tool-pwsh',
-    '@deepseek-ai/dsh-tool-session-query',
-    '@deepseek-ai/dsh-browser-use',
-    '@deepseek-ai/dsh-tool-goal',
-    '@deepseek-ai/dsh-command-goal',
-    '@deepseek-ai/dsh-tool-schedule',
-  ])
+  const externalForbidden = new Set([...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-external']].map(s => `@deepseek-ai/${s}`))
   for (const plugin of presets.get('cabinet-external') ?? []) {
     if (typeof plugin.name === 'string' && externalForbidden.has(plugin.name)) {
       problems.push(`cabinet-external: forbidden plugin ${plugin.name} breaks physical capability isolation`)
     }
   }
 
-  const sealedForbidden = new Set([
-    '@deepseek-ai/dsh-tool-web',
-    ...externalForbidden,
-  ])
+  const sealedForbidden = new Set([...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-sealed']].map(s => `@deepseek-ai/${s}`))
   for (const plugin of presets.get('cabinet-sealed') ?? []) {
     if (typeof plugin.name === 'string' && sealedForbidden.has(plugin.name)) {
       problems.push(`cabinet-sealed: forbidden plugin ${plugin.name} breaks sealed no-network isolation`)

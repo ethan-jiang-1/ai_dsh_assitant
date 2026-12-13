@@ -20,6 +20,15 @@ import { resolveEffectiveCapabilities } from '../roster/capabilities.ts'
 import type { SeatSpec } from '../roster/types.ts'
 import { extractToolPathArgs, extractUrlArgs, isInsideDir, resolveCanonicalSync } from './paths.ts'
 import { checkWebUrlSsrfSync } from './ssrf.ts'
+import {
+  EXTERNAL_WEB_TOOLS,
+  RECURSIVE_SEARCH_TOOLS,
+  SHELL_TOOLS,
+  UNSAFE_MCP_TOOLS,
+  VERIFY_TOOLS,
+  WORKFLOW_TOOLS,
+  WRITE_TOOLS,
+} from './tool-catalog.ts'
 
 export interface HardGuardContext {
   readonly dshHome: string
@@ -55,14 +64,6 @@ export interface ThreePartRefusal {
 export function formatThreePartRefusal(input: ThreePartRefusal): string {
   return `[拒绝原因] ${input.reason} / [影响范围] ${input.impact} / [怎么改] ${input.howToFix}`
 }
-
-const WRITE_TOOLS = new Set(['write', 'edit'])
-const RECURSIVE_SEARCH_TOOLS = new Set(['grep', 'glob'])
-const VERIFY_TOOLS = new Set(['verify_deliverable'])
-const EXTERNAL_WEB_TOOLS = new Set(['web_search', 'web_fetch', 'browser_navigate', 'browser_click'])
-const SHELL_TOOLS = new Set(['bash', 'pwsh', 'shell'])
-const WORKFLOW_TOOLS = new Set(['workflow', 'run_workflow'])
-const UNSAFE_MCP_TOOLS = new Set(['mcp__playwright-mcp__browser_run_code_unsafe'])
 
 export const SENSITIVE_USER_ENTRIES: ReadonlyArray<{ readonly rel: string; readonly label: string }> = [
   { rel: '.ssh', label: '~/.ssh credentials directory' },

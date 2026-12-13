@@ -251,7 +251,7 @@ const PROBES: readonly GateProbeSpec[] = [
     inject: (dir) => {
       // 动态拼出路径，避免本探针文件自身命中 Gate 16h
       const deadRef = ['notes', 'proposed', '2026-12-04-zz-dead-pointer.md'].join('/')
-      const target = join(dir, 'packages', 'dsh-smart-assistant', 'cordis.patch.yml')
+      const target = join(dir, 'packages', 'dsh-smart-assistant', 'patches', 'cabinet-core.patch.yml')
       writeFileSync(target, `${readFileSync(target, 'utf8')}\n# probe: ${deadRef}\n`)
     },
   },
@@ -456,11 +456,33 @@ const PROBES: readonly GateProbeSpec[] = [
         }
       }
       if (existsSync(srcBundleRoot)) copyBundleYamls(srcBundleRoot, dstBundleRoot)
-      const patchFile = join(dir, 'packages/dsh-smart-assistant/cordis.patch.yml')
+      const patchFile = join(dir, 'packages/dsh-smart-assistant/patches/executive-shell.patch.yml')
       writeFileSync(patchFile, `${readFileSync(patchFile, 'utf8')}\n- id: ui-nonexistent-typo\n  disabled: true\n`)
       const prodFile = join(dir, 'docs/contracts/product.md')
       const prod = readFileSync(prodFile, 'utf8')
       writeFileSync(prodFile, replaceRequired(prod, '| `command-feedback` |', '| `ui-nonexistent-typo` | `disabled: true` | probe |\n| `command-feedback` |', prodFile))
+    },
+  },
+  {
+    id: 'gate-08-power-user越过安全红线',
+    gate: 8,
+    expect: 'catch',
+    marker: 'cannot override core security red-line "permission"',
+    expectPattern: /core security red-line/,
+    inject: (dir) => {
+      const overlayFile = join(dir, 'tools/dev/overlays/power-user.overlay.yml')
+      writeFileSync(overlayFile, `${readFileSync(overlayFile, 'utf8')}\n- id: permission\n  disabled: false\n`)
+    },
+  },
+  {
+    id: 'gate-08-图谱漂移未同步',
+    gate: 8,
+    expect: 'catch',
+    marker: 'customization-atlas.generated.md',
+    expectPattern: /drifted from source\/schema\/patch truth/,
+    inject: (dir) => {
+      const atlasFile = join(dir, 'docs/reference/customization-atlas.generated.md')
+      writeFileSync(atlasFile, `${readFileSync(atlasFile, 'utf8')}\n<!-- manual drift probe -->\n`)
     },
   },
   {
@@ -485,10 +507,10 @@ const PROBES: readonly GateProbeSpec[] = [
     id: 'gate-03-原生侧栏被禁用',
     gate: 3,
     expect: 'catch',
-    marker: 'cordis.patch.yml',
+    marker: 'executive-shell.patch.yml',
     expectPattern: /disables native ui-sidebar/,
     inject: (dir) => {
-      const patchFile = join(dir, 'packages/dsh-smart-assistant/cordis.patch.yml')
+      const patchFile = join(dir, 'packages/dsh-smart-assistant/patches/executive-shell.patch.yml')
       writeFileSync(patchFile, `${readFileSync(patchFile, 'utf8')}\n- id: ui-sidebar\n  disabled: true\n`)
     },
   },
@@ -499,7 +521,7 @@ const PROBES: readonly GateProbeSpec[] = [
     marker: 'tool-working-directory',
     expectPattern: /must disable global/,
     inject: (dir) => {
-      const patchFile = join(dir, 'packages/dsh-smart-assistant/cordis.patch.yml')
+      const patchFile = join(dir, 'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml')
       writeFileSync(patchFile, replaceRequired(
         readFileSync(patchFile, 'utf8'),
         '- id: tool-working-directory\n  disabled: true\n',

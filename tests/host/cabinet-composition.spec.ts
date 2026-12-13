@@ -1,5 +1,5 @@
 /**
- * Rung 4 — REAL composition: the shipped `packages/dsh-smart-assistant/cordis.patch.yml` applied by
+ * Rung 4 — REAL composition: the shipped `packages/dsh-smart-assistant/patches/{cabinet-core,executive-shell}.patch.yml` applied by
  * the real Cordis Loader over a test-only `cordis.yml`, with the plugin imported by its **bare package
  * name** so `exports["."]` resolves to the built `lib/index.js` — the plane a real profile uses.
  *
@@ -34,7 +34,13 @@ import { buildReplaySessionJsonl, textStreamChunks } from './helpers/real-cabine
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const BUNDLE_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
-const PATCH_PATH = join(BUNDLE_DIR, 'cordis.patch.yml')
+const BUNDLE_MANIFEST = JSON.parse(readFileSync(join(BUNDLE_DIR, 'package.json'), 'utf8')) as {
+  dsh: { bundle: { patch: string | string[] } }
+}
+const SHIPPED_PATCH_PATHS = bundlePatchPaths(BUNDLE_DIR, BUNDLE_MANIFEST.dsh.bundle)
+const POWER_USER_OVERLAY_PATH = join(REPO_ROOT, 'tools', 'dev', 'overlays', 'power-user.overlay.yml')
+const loadShippedBundlePatches = (scope: string): ReturnType<typeof loadOverlayPatches> =>
+  SHIPPED_PATCH_PATHS.flatMap(file => loadOverlayPatches(scope, file))
 /** The single-source headless overlay (`packages/dsh-smart-assistant/headless.patch.yml`, BUG-172). */
 const HEADLESS_OVERLAY_PATH = join(BUNDLE_DIR, 'headless.patch.yml')
 /** The vendor planes the overlay patches, read as the rename/typo guard for every disabled row id. */
@@ -119,7 +125,7 @@ async function bootPlane(
 }
 
 async function bootHostPlane(label: string, withPatch: boolean) {
-  return bootPlane(label, withPatch ? loadOverlayPatches('cabinet-composition', PATCH_PATH) : [])
+  return bootPlane(label, withPatch ? loadShippedBundlePatches('cabinet-composition') : [])
 }
 
 /** Simulate `dsh plugin add` into a profile: the overlay's `!!js` roots resolve from here. */
@@ -196,7 +202,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
         ['token-meter', '@deepseek-ai/dsh-token-meter'],
         ['schedule', '@deepseek-ai/dsh-schedule'],
       ]
-      const { ctx } = await bootPlaneAt(home, loadOverlayPatches('cabinet-composition', PATCH_PATH), schedulePlane)
+      const { ctx } = await bootPlaneAt(home, loadShippedBundlePatches('cabinet-composition'), schedulePlane)
       const presets = await ctx.agentPresets.list()
       const generalMeta = presets.find(p => p.id === 'cabinet-general')
       expect(generalMeta).toBeDefined()
@@ -374,7 +380,7 @@ const overlayPatch = (): ReturnType<typeof loadOverlayPatches> =>
 
 /** The `cabinet-general` preset rows from the shipped bundle patch. */
 function cabinetGeneralPlugins(): Array<{ id?: string; config?: unknown }> {
-  const presets = loadOverlayPatches('shipped', PATCH_PATH)
+  const presets = loadShippedBundlePatches('shipped')
     .flatMap(patch => patch.insert ?? [])
     .filter(row => row.id === 'preset-cabinet-general')
   expect(presets).toHaveLength(1)
@@ -523,7 +529,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       process.env.DSH_AGENTS_HOME = join(patchedHome, 'agents-home')
       mkdirSync(join(patchedHome, 'agents-home'), { recursive: true })
       installProfileClosure(patchedHome)
-      const { ctx: patchedCtx } = await bootPlaneAt(patchedHome, [...loadOverlayPatches('cabinet-composition', PATCH_PATH), ...overlayPatch()], HEADLESS_PLANE)
+      const { ctx: patchedCtx } = await bootPlaneAt(patchedHome, [...loadShippedBundlePatches('cabinet-composition'), ...overlayPatch()], HEADLESS_PLANE)
       const desk = makeRepoWithDesk(patchedHome).desk
 
       const globalSkillNames = (await patchedCtx.skills.list({ cwd: desk })).map(skill => skill.name)
@@ -586,7 +592,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     expect(toolNames.has('edit')).toBe(true)
     expect(toolNames.has('apply_patch')).toBe(false)
 
-    const patchRows = loadOverlayPatches('cabinet-composition', PATCH_PATH)
+    const patchRows = loadShippedBundlePatches('cabinet-composition')
     const disabledIds = new Set(
       patchRows.filter(r => r && typeof r === 'object' && 'disabled' in r && r.disabled === true && 'id' in r).map(r => String(r.id)),
     )
@@ -681,5 +687,52 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     ])
     const untriagedActive = [...activeIds].filter(id => !reviewedActiveIds.has(id)).sort()
     expect(untriagedActive, `untriaged upstream active rows (audit for isolation leaks!): ${untriagedActive.join(', ')}`).toEqual([])
+  })
+
+  it('layers power-user.overlay.yml over split bundle patches to restore developer UI while keeping core security red-lines disabled', () => {
+    const bundleDirs = [
+      join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'base'),
+      join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'web-app'),
+      BUNDLE_DIR,
+    ]
+    const baseLayers = bundleDirs.map((dir) => {
+      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+        dsh?: { bundle?: { patch: string | string[] } }
+      }
+      return bundlePatchPaths(dir, pkg.dsh!.bundle!).flatMap(file => loadOverlayPatches('power-user-radar', file))
+    })
+    const powerUserLayer = loadOverlayPatches('power-user-radar', POWER_USER_OVERLAY_PATH)
+    const composed = composeEntries([...baseLayers, powerUserLayer])
+
+    const disabledById = new Map<string, boolean>()
+    for (const entry of composed) {
+      if (typeof entry.id === 'string') {
+        disabledById.set(entry.id, entry.disabled === true)
+      }
+    }
+
+    // Restored safe zero-config developer UI entries:
+    for (const restoredId of [
+      'ui-plugin-manager',
+      'entry-customization',
+      'ui-settings-plugins',
+      'ui-settings-plugin-inventory',
+      'ui-trajectory',
+      'ui-agent-team',
+      'ui-agent-preset',
+      'ui-skill',
+      'ui-sidebar-terminal',
+      'ui-open-in-app',
+      'ui-settings-session-log',
+      'session-log-download',
+    ]) {
+      expect(disabledById.get(restoredId), `${restoredId} should be active after power-user overlay`).toBe(false)
+    }
+
+    // Core security/config red-lines and sidebar guard MUST hold:
+    for (const redlineId of ['tool-working-directory', 'permission', 'message-feedback', 'skill-office']) {
+      expect(disabledById.get(redlineId), `${redlineId} must remain disabled after power-user overlay`).toBe(true)
+    }
+    expect(disabledById.get('ui-sidebar')).toBe(false)
   })
 })

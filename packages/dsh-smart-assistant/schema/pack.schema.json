@@ -22,7 +22,7 @@
         "autoConnectNewSeatsToPrimary": { "type": "boolean" },
         "groups": {
           "type": "array",
-          "description": "Display grouping metadata (used by cabinet:inspect; NOT injected into system prompt).",
+          "description": "[metadata-only / not injected] Display grouping metadata (used only by cabinet:inspect; NOT injected into system prompt).",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -33,6 +33,12 @@
               "seats": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" } }
             }
           }
+        },
+        "lobbyTriageGuidance": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Optional Lobby Multi-Matter Triage guidance injected into primary/canDispatch seats' frozen snapshot (overrides DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE; behavior surface)."
         }
       }
     },

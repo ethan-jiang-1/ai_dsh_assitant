@@ -1,6 +1,6 @@
 /**
  * Gate 12: Published package self-containment & bare-ESM export integrity (upgraded for V2):
- *   1. `src/`, `presets/`, and `cordis.patch.yml` never import outside `packageDir` and never depend
+ *   1. `src/`, `presets/`, and `patches/*.patch.yml` never import outside `packageDir` and never depend
  *      on `vendor/` (prose mentions of `vendor/` in model-visible strings are not dependencies).
  *   2. Every named `@deepseek-ai/*` import in built Node `lib/` JS files exists in that package's
  *      actual runtime ESM exports (catches erased TypeScript `const enum` imports like `FiberState`).
