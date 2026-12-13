@@ -26,7 +26,8 @@
 | 查事实或阅读依据 | 从卡片链接进入 [调研](research/README.md) |
 | 澄清需求、比较方案或准备验收 | [方法导航](methods/README.md) |
 | 查看工作中遇到什么条件需要重新讨论 | [触发条件索引](triggers.md) |
-| 查已经结束的讨论 | [归档](_archive/README.md)，按需要打开 |
+| 查已经结束的讨论（在盘热窗） | [归档入口](_archive/README.md)，按需要打开 |
+| 查已出树冷归档 / 跑归档代谢 | [`_archive/AGENTS.md`](_archive/AGENTS.md)（`pnpm backlog:history` / `pnpm backlog:gc`） |
 
 ## 关闭条件
 
@@ -46,6 +47,8 @@
 被用户明确叫停、还没有结论的，进 [叫停的问题](_archive/suspended_issues/README.md)，`status` 改为 `叫停`；回到活跃区需要一次明确的新决定。证据或答复尚缺时，留在活跃区并写明下一步。
 
 缺陷按 [缺陷规则](bugs/README.md) 处理：修好进 [已修缺陷](_archive/fixed_bugs/README.md)，查明但未修进 [待修缺陷](_archive/suspended_bugs/README.md)。研究题在最后一个活消费者离开时，整目录随迁到 [调研归档](_archive/research/README.md)。
+
+进入 `_archive/` 后的热窗代谢（L0 留最新热窗与活引用置顶、`suspended_*` 豁免、严禁手删卡或手改 `ledger.json`、超阈值走 `pnpm backlog:gc`）统一由 [`_archive/AGENTS.md`](_archive/AGENTS.md) 规范。
 
 ## 卡的生命周期
 
@@ -68,4 +71,4 @@ frontmatter `status` 是当前阶段的唯一家——一个值，只在带守�
 
 新文件的 frontmatter 在各目录 README 的 `frontmatter` 节。问题、缺陷与研究题名页第一项是 `status`；研究材料第一项是 `topic`、第二项是 `intent`，材料不装 status。各 README 的清单须与目录一致，结构、滞留活跃区的 `可关闭：是` 卡与入口链接由 `pnpm verify`（Gate 13/15）检查。
 
-状态行带 🔒 的卡，只有用户能判定触发，详见 [问题卡规则](issues/README.md)。归档默认不展开阅读；需要某个历史结论时，从卡片链接进入。
+状态行带 🔒 的卡，只有用户能判定触发，详见 [问题卡规则](issues/README.md)。归档默认不展开阅读；仍在盘热窗内的条目从链接打开，已出树的历史条目通过 `pnpm backlog:history <id>` 从 L1/L2 按需还原（规则见 [`_archive/AGENTS.md`](_archive/AGENTS.md)）。

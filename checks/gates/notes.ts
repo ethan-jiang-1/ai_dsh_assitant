@@ -208,11 +208,12 @@ const OFF_LIMITS: readonly (readonly [string, string])[] = [
   ['notes/archived/', 'frozen history'],
 ]
 
-// `_backlog/_archive/ledger.json` is the stable machine-readable archive ledger contract (never moves).
+// `_backlog/_archive/{AGENTS.md,ledger.json}` are stable archive contracts/charters (never move).
 const OFF_LIMITS_ALLOWED = new Set([
   'notes/archived/AGENTS.md',
   'notes/archived/manifest.json',
   'notes/proposed/AGENTS.md',
+  '_backlog/_archive/AGENTS.md',
   '_backlog/_archive/ledger.json',
 ])
 const OFF_LIMIT_NAMES = new Set(['_backlog/', 'notes/proposed/', 'notes/archived/'])

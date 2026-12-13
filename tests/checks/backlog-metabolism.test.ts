@@ -210,14 +210,15 @@ describe('Gate 15 & Gate 16 backlog ledger integration', () => {
     expect(backlogLedgerProblems(backlogRoot).errors).toHaveLength(3)
   })
 
-  it('allows implemented notes to cite _backlog/_archive/ledger.json while still blocking individual archived cards', () => {
+  it('allows implemented notes to cite _backlog/_archive/AGENTS.md and ledger.json while still blocking individual archived cards', () => {
     const root = makeTempRepo()
+    writeText(root, '_backlog/_archive/AGENTS.md', '# archive charter\n')
     writeText(root, '_backlog/_archive/ledger.json', renderBacklogArchiveLedger(emptyBacklogArchiveLedger()))
     writeText(root, '_backlog/_archive/fixed_bugs/BUG-100-old.md', '# old\n')
     const okNote = writeText(
       root,
       'notes/implemented/process/2026-12-13-ok.md',
-      '# Agent Note: Ok\n\nStatus: implemented\n\n## Problem\n\np\n\n## Decision\n\nSee `_backlog/_archive/ledger.json`.\n\n## Alternatives considered\n\na\n\n## Consequences\n\nc\n',
+      '# Agent Note: Ok\n\nStatus: implemented\n\n## Problem\n\np\n\n## Decision\n\nSee `_backlog/_archive/AGENTS.md` and `_backlog/_archive/ledger.json`.\n\n## Alternatives considered\n\na\n\n## Consequences\n\nc\n',
     )
     expect(noteBodyProblems({ notesRoot: join(root, 'notes'), repoRoot: root })).toEqual([])
 

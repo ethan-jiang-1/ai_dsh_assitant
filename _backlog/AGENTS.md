@@ -5,7 +5,7 @@
 
 ## 这里有什么
 
-问题卡 `issues/`（推敲 + 收口卡）、缺陷卡 `bugs/`、调研 `research/`、方法 `methods/`、触发器账本 `triggers.md`、出口 `_archive/`。
+问题卡 `issues/`（推敲 + 收口卡）、缺陷卡 `bugs/`、调研 `research/`、方法 `methods/`、触发器账本 `triggers.md`、出口 `_archive/`（三层代谢宪章见 [`_archive/AGENTS.md`](_archive/AGENTS.md)）。
 
 ## 核心铁律
 
@@ -14,6 +14,7 @@
 3. **先立卡再动第一行源码**：凡多文件（`>= 3`）、跨模块或治理/收口类受托任务，首轮写入动作必须是先建或锁定本目录卡片与切片台账，再进入源码修改；结卡前由 Gate 15 机械校验台账全绿。
 4. **推敲立项前先过 ADR 三步找法**：比较方案前先经 [`docs/README.md`](../docs/README.md) 顺读受影响域合同直链的 `notes/implemented/` 与 `notes/rejected/`（[`notes/rejected/AGENTS.md`](../notes/rejected/AGENTS.md)），并核对 [`triggers.md`](triggers.md) 与活跃 `notes/`（仓根 `.rgignore` 自动排除归档），确认不重踩已否决禁区或已满足重启条件。
 5. **`vendor/dsh` 绝对只读铁律（最高宪章）**：任何缺陷或推敲卡均严禁提议或实施修改、打补丁或切分支改动 `vendor/dsh/`（遇上游限制只能做本仓适配绕行或停在 `等人拍板`）；任何钉位调整唯有人类维护者明确、确定性、显性化提出要求后，方可且仅可通过 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步。
+6. **归档区禁手删卡、禁手改 `ledger.json`**：`_archive/` 的出树代谢一律先确保 `_archive/` 洁净已提交、再运行 `pnpm backlog:gc -- --apply`，查已出树旧卡走 `pnpm backlog:history <id>`；`suspended_*` 与 `notes/` 永不纳入 backlog GC（完整规矩与 Gate 15 守卫见 [`_archive/AGENTS.md`](_archive/AGENTS.md)）。
 
 ## 五道门（三轨保留自己的词）
 
@@ -66,4 +67,4 @@ research: 调研中 → 已定性
 - **bug 卡默认 `none`**（出处同上）。缺陷的 why 住卡的 `## 根因` 与复现测试；只有修复暴露了持久权衡，或排查中实证证伪了一类诱人绕行，才写 `bug-fix` 或 `rejected` note。
 - 交接期计划路径用 inline code（`` `notes/implemented/…` ``），关闭期改 live link；`待落地` 不提前写 implemented note。
 - 卡 `git mv` 进 `_archive/`，出口值在这次改动里翻；卡与去向载体同变更。关闭条件见[入口 README](README.md#关闭条件)。
-- 归档区遵循 L0 热窗 + L1 `_archive/ledger.json` + L2 Git 历史三层代谢（`pnpm backlog:gc` / `pnpm backlog:history`，绝不触碰 `notes/`），决策见 [Backlog 归档三层代谢](../notes/implemented/process/2026-12-13-backlog-archive-metabolism.md)。
+- 归档区遵循 L0 热窗 + L1 `_archive/ledger.json` + L2 Git 历史三层代谢（操作规程与禁令见 [`_archive/AGENTS.md`](_archive/AGENTS.md)，设计决策见 [Backlog 归档三层代谢](../notes/implemented/process/2026-12-13-backlog-archive-metabolism.md)）。

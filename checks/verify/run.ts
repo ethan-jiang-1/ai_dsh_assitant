@@ -482,6 +482,8 @@ check('gate 13: docs & entrypoint relative links & backticked repo paths exist',
     'notes/archived/AGENTS.md',
     '_backlog/AGENTS.md',
     '_backlog/README.md',
+    '_backlog/_archive/AGENTS.md',
+    '_backlog/_archive/README.md',
     ...processOwnerReadmes,
   ]
     .map(rel => join(repoRoot, rel))

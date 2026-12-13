@@ -12,7 +12,7 @@ Status: implemented
 
 ## Decision
 
-针对 `_backlog/_archive/` 落地 **L0（有界热窗工作树）+ L1（单一机读冷账本）+ L2（Git 历史对象库按需直达）** 三层物理代谢机制，且严格隔离、绝不触碰 `notes/` 与 `_backlog/` 活跃三池：
+针对 `_backlog/_archive/` 落地 **L0（有界热窗工作树）+ L1（单一机读冷账本）+ L2（Git 历史对象库按需直达）** 三层物理代谢机制（操作规程与禁令门牌见 [`_backlog/_archive/AGENTS.md`](../../../_backlog/_archive/AGENTS.md)），且严格隔离、绝不触碰 `notes/` 与 `_backlog/` 活跃三池：
 
 1. **五子池差异化策略（[`tools/maintenance/backlog-gc.ts`](../../../tools/maintenance/backlog-gc.ts)）**：
    - `fixed_bugs/`：按 BUG 数字编号倒序保留最新 60 张 + 活引用置顶卡；
