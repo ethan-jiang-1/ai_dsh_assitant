@@ -5,7 +5,7 @@ opened: 2026-12-14
 
 # 推敲：BUG-652…662 十一张缺陷卡的根因归并与系统性修复
 
-> 立卡：2026-12-14 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-14 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：是
 
 ## 外部结果三要素
 
@@ -115,7 +115,19 @@ opened: 2026-12-14
 | S3 | 刀 3：BUG-661 / 657 / 660 / 658 入库接缝 | 完成 | `resolveKnowledgeIngestTarget` + `deriveIngestTrust` + 文档级 `untrustedFiles` + `fileSources` 三态命名；`tests/host/knowledge-ingest-seams.spec.ts` 9/9；59 文件 537/537；`pnpm verify` 17/17；四卡归档；note 落 `notes/implemented/architecture/2026-12-14-knowledge-collection-trust-and-ingest-seams.md` |
 | S4 | 刀 4：BUG-656 提取诚实化 | 完成 | `omittedCells` / `columnOverflow` 通道 + 整簿单元格预算 + 间隙标记；`document-reader-limits.spec.ts` 17/17；59 文件 541/541；`pnpm verify` 17/17；卡归档 |
 | S5 | 刀 5：BUG-659 / 662 同源与状态机渲染 | 完成 | 服务端切档幂等收敛 + `convergedDisableNativeTools`；客户端删两套常量并按 `status` 渲染回执；`tests/host/cabinet-routes.spec.ts` 与 `tests/client/v6-growth-slots.spec.ts` 各加回归；59 文件 542/542；`pnpm verify` 17/17；两卡归档 |
-| S6 | 收口：docs 合同 + notes + 11 卡归档 + `pnpm check` | 待推进 | — |
+| S6 | 收口：docs 合同 + notes + 11 卡归档 + `pnpm check` | 完成 | 11 卡全部归档 `_backlog/_archive/fixed_bugs/`、活跃清单归零；`docs/contracts/security.md` / `data-model.md` 同步现态；note 落 `notes/implemented/architecture/2026-12-14-knowledge-collection-trust-and-ingest-seams.md` 并就地修订 Sentinel note；**`pnpm check` 全绿：90 文件 762/762 测试（checks=27 spec=60 e2e=2 live=1）+ 17/17 门禁**；`pnpm cdp:journeys` 12/12 冻结旅程全绿（console/exception/failedRequest 三项 0）|
+
+## 结论
+
+- 11 张缺陷卡（P0×1、P1×9、P2×1）全部 `已修` 归档。归并后的五个结构性缺口逐一合上：
+  1. **围栏来源分级**：`remote-route` 只有主人能放宽，写语义反转为读动词白名单（未知按写），名称分类收口到 `classifyMcpToolName`；
+  2. **知识入库单一接缝**：`resolveKnowledgeIngestTarget` 决定写哪儿、`deriveIngestTrust` 决定多可信、`fileTrustForCollection` 决定这一篇算不算可信、内容哈希 + 来源登记决定叫什么名字；
+  3. **宿主根围栏**：判据下沉到 `core/ifc/paths.ts` 的 `assertAllowedExternalRoot`，校验期与解析期双重执行，蓝图不得声明 mount；
+  4. **提取诚实化**：单元格预算/列越界/间隙钳位三处截断都有自报通道，不再冒充 ZIP 损坏；
+  5. **同一事实一份实现**：客户端删掉两套手写工具集合，切档合法化交给服务端的 `restrictableNativeToolsForPreset`。
+- 复发的 `BUG-580` 给了本轮最重要的一条教训：**围栏要打在接缝上，不是打在调用点上**。已写进 [知识层信任粒度与入库接缝](../../notes/implemented/architecture/2026-12-14-knowledge-collection-trust-and-ingest-seams.md) 与 [Sentinel note](../../notes/implemented/architecture/2026-12-13-sentinel-tool-policy-and-companion-seams.md) 的维护约束。
+- **审查**：agent — `pnpm check` 90 文件 762/762 + 17/17 门禁；`pnpm cdp:journeys` 12/12；`pnpm lint` 0 error；`pnpm dup` 0 clones；`probe-a` 36/36、`probe-g` 敏感根四类转 `corrupt`。
+- **去向**：implemented（知识层接缝 → 新 note；IFC 来源分级 → 就地更新 Sentinel note；两份 `docs/contracts/` 同步现态）。
 
 ## 已知与未决
 
