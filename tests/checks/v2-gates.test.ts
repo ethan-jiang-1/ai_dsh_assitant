@@ -2,7 +2,7 @@
  * Negative-control (prove-it-red) tests for ALL 16 V2 mechanical gates + `wiring`.
  */
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -2337,6 +2337,24 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
     })
     expect(bad.some(p => p.includes('omits extension'))).toBe(true)
     expect(bad.some(p => p.includes('missing built declaration output ./lib/missing.d.ts'))).toBe(true)
+
+    // Real dsh-smart-assistant NodeNext consumer verification over Sentinel & Companion extension types.
+    const realPkgDir = resolve(repoRoot, 'packages', 'dsh-smart-assistant')
+    const realManifest = JSON.parse(readFileSync(join(realPkgDir, 'package.json'), 'utf8')) as {
+      readonly name: string
+      readonly types?: string
+      readonly exports?: Record<string, unknown>
+    }
+    expect(nodeNextTypesProblems({
+      repoRoot,
+      packageDir: realPkgDir,
+      packageManifest: realManifest,
+      libDtsFiles: [
+        { path: 'lib/index.d.ts', text: readFileSync(join(realPkgDir, 'lib', 'index.d.ts'), 'utf8') },
+      ],
+      scratchDir: scratch,
+      runTsc: true,
+    })).toEqual([])
   })
 })
 

@@ -16,6 +16,7 @@ import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { restrictableNativeToolsForPreset, validateSeatCapabilities } from './capabilities.ts'
+import { sanitizeRecommendedIntegrations, validateRecommendedIntegrations } from './integrations.ts'
 import { validateSeatKnowledge } from '../knowledge/catalog.ts'
 import {
   CABINET_PRESET_IDS,
@@ -57,6 +58,7 @@ const SEAT_KEYS = new Set([
   'knowledge',
   'starters',
   'suggestedRhythm',
+  'recommendedIntegrations',
   'currentSessionId',
   'retiredSessionIds',
   'primary',
@@ -343,6 +345,9 @@ export function validateSeatEntry(
   const starters = validateStarters(row.starters, label)
   if (starters.kind !== 'ok') return starters
 
+  const recommendedIntegrations = validateRecommendedIntegrations(row.recommendedIntegrations, label)
+  if (recommendedIntegrations.kind !== 'ok') return recommendedIntegrations
+
   const knowledge = validateSeatKnowledge(
     row.knowledge,
     row.preset as CabinetPresetId,
@@ -378,6 +383,7 @@ export function validateSeatEntry(
     ...(knowledge.value !== undefined && knowledge.value.length > 0 ? { knowledge: knowledge.value } : {}),
     ...(starters.value !== undefined && starters.value.length > 0 ? { starters: starters.value } : {}),
     ...(row.suggestedRhythm !== undefined ? { suggestedRhythm: row.suggestedRhythm } : {}),
+    ...(recommendedIntegrations.value !== undefined ? { recommendedIntegrations: recommendedIntegrations.value } : {}),
     ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
     ...(Array.isArray(row.retiredSessionIds)
       ? { retiredSessionIds: row.retiredSessionIds.filter((v): v is string => typeof v === 'string').map(v => v.trim()).slice(-20) }
@@ -545,6 +551,7 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
   // Safe clone strips local `mount` paths and any `confidential` collection when cloning to internal/external.
   const clonedKnowledge = source.knowledge
     ?.filter(k => k.scope !== 'mount' && (clearance === 'confidential' || k.classification !== 'confidential'))
+  const clonedIntegrations = sanitizeRecommendedIntegrations(source.recommendedIntegrations)
 
   return {
     id,
@@ -567,6 +574,7 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
       ? { starters: source.starters.map(starter => ({ ...starter })) }
       : {}),
     ...(source.suggestedRhythm !== undefined ? { suggestedRhythm: source.suggestedRhythm } : {}),
+    ...(clonedIntegrations !== undefined ? { recommendedIntegrations: clonedIntegrations } : {}),
   }
 }
 

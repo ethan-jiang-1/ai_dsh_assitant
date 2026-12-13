@@ -1,0 +1,17 @@
+id: counsel
+displayName: Legal Counsel
+roleSummary: Lead legal counsel managing contract reviews and formal client memos.
+preset: cabinet-general
+clearance: confidential
+canDispatch: false
+canConsult: []
+authorizedDirs: []
+skills: []
+badge: 法
+color: "#1d4ed8"
+primary: true
+recommendedIntegrations:
+  - server: crm
+    summary: Client engagement lookup via symbolic credential ref.
+    credentialRefs:
+      - CRM_API_TOKEN

@@ -11,7 +11,7 @@
  *
  * @module dsh-smart-assistant/host/service
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,10 +20,13 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
   CabinetKnowledgeIndex,
+  PACK_MANIFEST_FILE,
+  SafeBoundaryFs,
   TAINT_STATE_RELATIVE_PATH,
   TaintTracker,
   TurnWriteBudget,
   WriteApproverState,
+  asRelativePath,
   bootstrapCabinetHome,
   findMatterById,
   findMatterBySessionId,
@@ -33,6 +36,7 @@ import {
   loadDispatchRecords,
   loadEffectiveCabinetManifest,
   loadHomePackManifest,
+  loadHomeToolPolicies,
   loadMatters,
   matchKnowledgeCollectionPath,
   resolveBlueprintPackLocation,
@@ -44,14 +48,27 @@ import {
   saveMatters,
   upsertMatter,
   validateDeskDir,
+  validateRecommendedIntegrations,
+  compileToolPolicySnapshot,
+  evaluateToolPolicy as evaluateToolPolicyDecision,
+  hasAnyAllowedMcpResourceServer as checkHasAnyAllowedMcpResourceServer,
+  isMcpResourceServerAllowed as checkIsMcpResourceServerAllowed,
+  isMcpServerVisibleToSeat as checkIsMcpServerVisibleToSeat,
+  validateToolPolicyRuleInput,
   type CabinetManifest,
   type CabinetPresetId,
   type CabinetSessionRole,
+  type CompanionToolPolicySource,
+  type DeliverableVerifier,
   type HardGuardContext,
   type MatterRecord,
   type PackOrganizationSpec,
+  type RecommendedIntegrationSpec,
   type ResolvedKnowledgeCollection,
   type SeatSpec,
+  type ToolPolicyDecision,
+  type ToolPolicyRuleInput,
+  type ToolPolicySnapshot,
 } from '../core/index.ts'
 import { cabinetLogger, getOptionalCtxService, installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
 
@@ -78,6 +95,20 @@ export interface SessionTurnIntent {
   readonly depthMode: TurnDepthMode
   readonly delegateSeatId?: string
   readonly explicitDepth?: boolean
+}
+
+/** Companion blueprint pack source registered at runtime via `ctx.cabinetHost.registerPackSource()`. */
+export interface CabinetPackSource {
+  /** Stable unique pack source identifier (`kebab-case` or namespaced `pkg:pack-id`). */
+  readonly id: string
+  /** Human-readable display title shown in CLI diagnostics. */
+  readonly displayName: string
+  /** Absolute directory containing `pack.yaml` and `advisors/`. */
+  readonly packDir: string
+  /** Owning npm companion package name when distributed as a bundle package. */
+  readonly packageName?: string
+  /** Optional credential-free MCP integration recommendations accompanying this pack source. */
+  readonly recommendedIntegrations?: readonly RecommendedIntegrationSpec[]
 }
 
 function resolvePackageRoot(): string {
@@ -153,6 +184,12 @@ export class CabinetHostService extends Service {
   private readonly sessionMemoryRev = new Map<string, number>()
   private readonly brainWriteQueues = new Map<string, Promise<unknown>>()
   private readonly turnIntents = new Map<string, SessionTurnIntent>()
+  private readonly userToolPolicies: readonly ToolPolicyRuleInput[]
+  private readonly companionToolPolicies = new Map<string, readonly ToolPolicyRuleInput[]>()
+  private toolPolicySnapshot: ToolPolicySnapshot
+  private readonly toolPolicyListeners = new Set<() => void>()
+  private readonly packSources = new Map<string, CabinetPackSource>()
+  private readonly deliverableVerifiers = new Map<string, DeliverableVerifier>()
   /** Optional Layer 2 DNS lookup override used by tests for SSRF guards. */
   readonly ssrfLookup?: (hostname: string) => Promise<readonly string[]>
   private readonly lastGuidedTurnSeq = new Map<string, string | number>()
@@ -203,9 +240,15 @@ export class CabinetHostService extends Service {
     // otherwise a panel relocation is silently reverted on the next launch/commit.
     const deskHint = resolve((typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : undefined)
       ?? config.deskDir ?? envDesk ?? join(this.dataDir, 'desk'))
+    const profileDirs = existsSync(join(this.dshHome, 'profiles'))
+      ? readdirSync(join(this.dshHome, 'profiles'), { withFileTypes: true })
+        .filter(e => e.isDirectory())
+        .map(e => join(this.dshHome, 'profiles', e.name))
+      : []
     const resolvedPack = resolveBlueprintPackLocation({
       packageDir: this.packageDir,
       dshHome: this.dshHome,
+      resolveFromDirs: [this.dshHome, ...profileDirs, this.packageDir, process.cwd()],
       ...(config.activePack !== undefined ? { activePack: config.activePack } : {}),
     })
     bootstrapCabinetHome({
@@ -227,11 +270,23 @@ export class CabinetHostService extends Service {
     if (resolvedPack.warning !== undefined) {
       cabinetLogger(ctx, 'host').warn(resolvedPack.warning)
     }
+    const loadedPolicies = loadHomeToolPolicies(this.dataDir)
+    if (loadedPolicies.kind !== 'ok') {
+      const detail = 'reason' in loadedPolicies ? loadedPolicies.reason : loadedPolicies.kind
+      throw new Error(`cabinet-host: refusing to start with invalid tool-policies.yaml (${detail})`)
+    }
+    this.userToolPolicies = loadedPolicies.value
+    this.toolPolicySnapshot = compileToolPolicySnapshot({ userRules: this.userToolPolicies })
     this.reindexManifestSessions()
     this.reloadMattersAndBindings()
 
     // Drain only already in-flight local disk writes on plugin teardown (never start new network calls)
     ctx.effect(() => async () => {
+      this.companionToolPolicies.clear()
+      this.toolPolicySnapshot = compileToolPolicySnapshot({ userRules: this.userToolPolicies })
+      this.toolPolicyListeners.clear()
+      this.packSources.clear()
+      this.deliverableVerifiers.clear()
       this.knowledgeIndex.close()
       this.observability.dispose()
       if (this.inFlightWrites.size > 0) {
@@ -762,8 +817,215 @@ export class CabinetHostService extends Service {
       seat,
       sessionCwd: this.resolveSessionCwd(agent),
       knowledgeCollections: this.resolveSeatKnowledge(seat, false),
+      toolPolicy: this.toolPolicySnapshot,
       ...(allowedAttachmentPaths.length > 0 ? { allowedAttachmentPaths } : {}),
     }
+  }
+
+  /**
+   * Register companion Sentinel `ToolPolicy` rules and return an idempotent cleanup disposer.
+   * Built-in redlines and physical tier ceilings remain immutable (tighten-only).
+   * @param sourceId - Unique companion plugin or source identifier.
+   * @param rules - Policy rules contributed by the companion source.
+   * @returns Synchronous disposer unregistering `sourceId` and recomputing live containment.
+   */
+  registerToolPolicy(sourceId: string, rules: readonly ToolPolicyRuleInput[]): () => void {
+    const cleanId = sourceId.trim()
+    if (cleanId === '') throw new Error('registerToolPolicy: sourceId must be a non-empty string')
+    if (this.companionToolPolicies.has(cleanId)) {
+      throw new Error(`registerToolPolicy: duplicate sourceId "${cleanId}" is already registered`)
+    }
+    const validated: ToolPolicyRuleInput[] = []
+    for (let i = 0; i < rules.length; i += 1) {
+      const checked = validateToolPolicyRuleInput(rules[i], `${cleanId}.rules[${String(i)}]`)
+      if (checked.kind !== 'ok') {
+        const msg = 'reason' in checked ? checked.reason : checked.kind
+        throw new Error(`registerToolPolicy("${cleanId}"): ${msg}`)
+      }
+      validated.push(checked.value)
+    }
+    this.companionToolPolicies.set(cleanId, validated)
+    this.recomputeToolPolicySnapshot()
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      if (this.companionToolPolicies.delete(cleanId)) {
+        this.recomputeToolPolicySnapshot()
+      }
+    }
+  }
+
+  /**
+   * Return the compiled active Sentinel {@link ToolPolicySnapshot} (builtin + companion + user YAML).
+   * @returns Compiled `ToolPolicySnapshot`.
+   */
+  listToolPolicies(): ToolPolicySnapshot {
+    return this.toolPolicySnapshot
+  }
+
+  /**
+   * Evaluate Sentinel `ToolPolicy` for a tool/argument pair under `seat`'s isolation tier.
+   * @param seat - Effective seat specification.
+   * @param toolName - Invoked or inspected tool identifier.
+   * @param args - Optional tool arguments (used to validate `server` on shared MCP resource tools).
+   * @returns Evaluated {@link ToolPolicyDecision}.
+   */
+  evaluateToolPolicy(
+    seat: Pick<SeatSpec, 'id' | 'preset'>,
+    toolName: string,
+    args?: Record<string, unknown>,
+  ): ToolPolicyDecision {
+    return evaluateToolPolicyDecision(this.toolPolicySnapshot, seat, toolName, args)
+  }
+
+  /**
+   * Determine whether `server` (`mcp:<server>` prompt section / tool surface) is visible to `seat`.
+   * @param seat - Effective seat specification.
+   * @param server - Target MCP server name.
+   * @returns True when `server` has policy authorization for `seat.preset`.
+   */
+  isMcpServerVisibleToSeat(seat: Pick<SeatSpec, 'id' | 'preset'>, server: string): boolean {
+    return checkIsMcpServerVisibleToSeat(this.toolPolicySnapshot, seat, server)
+  }
+
+  /**
+   * Determine whether shared MCP resource operations (`list_mcp_resources` / `read_mcp_resource`)
+   * may access `server` under `seat`'s policy.
+   * @param seat - Effective seat specification.
+   * @param server - Target MCP server name.
+   * @returns True when `server` is allowed for `seat.preset`.
+   */
+  isMcpResourceServerAllowed(seat: Pick<SeatSpec, 'id' | 'preset'>, server: string): boolean {
+    return checkIsMcpResourceServerAllowed(this.toolPolicySnapshot, seat, server)
+  }
+
+  /**
+   * Determine whether `seat` is permitted to use at least one MCP resource server.
+   * @param seat - Effective seat specification.
+   * @returns True when shared MCP resource tools stay visible in `seat`'s tool schema set.
+   */
+  hasAnyAllowedMcpResourceServer(seat: Pick<SeatSpec, 'id' | 'preset'>): boolean {
+    return checkHasAnyAllowedMcpResourceServer(this.toolPolicySnapshot, seat)
+  }
+
+  /**
+   * Subscribe to active Sentinel `ToolPolicy` recompilations and return an unsubscribe callback.
+   * @param listener - Callback invoked whenever companion tool policies register or unregister.
+   * @returns Disposer removing `listener`.
+   */
+  onToolPolicyChange(listener: () => void): () => void {
+    this.toolPolicyListeners.add(listener)
+    return () => { this.toolPolicyListeners.delete(listener) }
+  }
+
+  private recomputeToolPolicySnapshot(): void {
+    const companionSources: CompanionToolPolicySource[] = [...this.companionToolPolicies.entries()]
+      .map(([sourceId, rules]) => ({ sourceId, rules }))
+    this.toolPolicySnapshot = compileToolPolicySnapshot({
+      companionSources,
+      userRules: this.userToolPolicies,
+    })
+    for (const listener of [...this.toolPolicyListeners]) listener()
+  }
+
+  /**
+   * Register a validated companion blueprint {@link CabinetPackSource} and return a cleanup disposer.
+   * Rejects duplicate IDs, missing `pack.yaml`, symlinks escaping `packDir`, and unsafe integrations.
+   * @param source - Blueprint pack source descriptor to register.
+   * @returns Synchronous disposer removing `source.id` on plugin unload.
+   */
+  registerPackSource(source: CabinetPackSource): () => void {
+    const id = source.id.trim()
+    if (!/^[a-z0-9][a-z0-9.:/@_-]{0,96}$/iu.test(id)) {
+      throw new Error(`registerPackSource: invalid source id "${source.id}"`)
+    }
+    if (this.packSources.has(id)) {
+      throw new Error(`registerPackSource: duplicate pack source "${id}" is already registered`)
+    }
+    if (source.displayName.trim() === '') {
+      throw new Error(`registerPackSource("${id}"): displayName must be a non-empty string`)
+    }
+    const opened = SafeBoundaryFs.open({ root: source.packDir, label: `packSource "${id}"` })
+    if (opened.kind !== 'ok') {
+      const detail = 'reason' in opened ? opened.reason : opened.kind
+      throw new Error(`registerPackSource("${id}"): ${detail}`)
+    }
+    const manifestRel = asRelativePath(PACK_MANIFEST_FILE)
+    if (manifestRel.kind !== 'ok') {
+      throw new Error(`registerPackSource("${id}"): invalid pack manifest path`)
+    }
+    const manifestRes = opened.value.resolveRegularFile(manifestRel.value)
+    if (manifestRes.kind !== 'ok') {
+      const detail = manifestRes.kind === 'absent'
+        ? `missing ${PACK_MANIFEST_FILE}`
+        : ('reason' in manifestRes ? manifestRes.reason : manifestRes.kind)
+      throw new Error(`registerPackSource("${id}"): ${detail}`)
+    }
+    const integrations = validateRecommendedIntegrations(source.recommendedIntegrations, `packSource(${id})`)
+    if (integrations.kind !== 'ok') {
+      const detail = 'reason' in integrations ? integrations.reason : integrations.kind
+      throw new Error(`registerPackSource("${id}"): ${detail}`)
+    }
+    const stored: CabinetPackSource = {
+      id,
+      displayName: source.displayName.trim(),
+      packDir: opened.value.root,
+      ...(source.packageName !== undefined ? { packageName: source.packageName } : {}),
+      ...(integrations.value !== undefined ? { recommendedIntegrations: integrations.value } : {}),
+    }
+    this.packSources.set(id, stored)
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      this.packSources.delete(id)
+    }
+  }
+
+  /**
+   * List all active companion blueprint pack sources sorted by ID.
+   * @returns Read-only snapshot of registered {@link CabinetPackSource} entries.
+   */
+  listPackSources(): readonly CabinetPackSource[] {
+    return [...this.packSources.values()].sort((a, b) => a.id.localeCompare(b.id))
+  }
+
+  /**
+   * Register a custom {@link DeliverableVerifier} executed alongside built-in checks in `verify_deliverable`.
+   * @param verifier - Pluggable verifier specification (`id`, optional `priority`/`match`, `verify`).
+   * @returns Synchronous disposer unregistering `verifier.id` on plugin unload.
+   */
+  registerDeliverableVerifier(verifier: DeliverableVerifier): () => void {
+    const id = verifier.id.trim()
+    if (id === '') throw new Error('registerDeliverableVerifier: verifier id must be a non-empty string')
+    if (this.deliverableVerifiers.has(id)) {
+      throw new Error(`registerDeliverableVerifier: duplicate verifier id "${id}" is already registered`)
+    }
+    if (typeof verifier.verify !== 'function') {
+      throw new Error(`registerDeliverableVerifier("${id}"): verify must be a function`)
+    }
+    const stored: DeliverableVerifier = {
+      ...verifier,
+      id,
+    }
+    this.deliverableVerifiers.set(id, stored)
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      this.deliverableVerifiers.delete(id)
+    }
+  }
+
+  /**
+   * List all active {@link DeliverableVerifier} hooks sorted deterministically by `(priority ?? 100, id)`.
+   * @returns Ordered array of registered deliverable verifiers.
+   */
+  listDeliverableVerifiers(): readonly DeliverableVerifier[] {
+    return [...this.deliverableVerifiers.values()].sort(
+      (a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.id.localeCompare(b.id),
+    )
   }
 
   private readonly turnIntentListeners = new Set<(sessionId: string, intent: SessionTurnIntent) => void>()

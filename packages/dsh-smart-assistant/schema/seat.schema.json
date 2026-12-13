@@ -104,6 +104,11 @@
       }
     },
     "suggestedRhythm": { "type": "string", "description": "[metadata-only / not injected] Human-facing suggestion & clone template metadata only (does NOT create live schedules; use routines[] for live schedules)." },
+    "recommendedIntegrations": {
+      "type": "array",
+      "description": "[metadata-only / not injected] Credential-free MCP server integration & ToolPolicy hints carried safely across seat export/clone.",
+      "items": { "$ref": "#/$defs/recommendedIntegration" }
+    },
     "currentSessionId": { "type": "string", "minLength": 1, "description": "Runtime field; stripped on export/clone." },
     "retiredSessionIds": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Runtime field." },
     "primary": { "type": "boolean", "description": "At most one seat; must be cabinet-general." },
@@ -159,6 +164,25 @@
           "seatId": { "type": "string" },
           "prompt": { "type": "string", "minLength": 1 },
           "enabled": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "recommendedIntegration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["server", "summary"],
+      "properties": {
+        "server": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$" },
+        "summary": { "type": "string", "minLength": 1 },
+        "credentialRefs": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,63}$" }
+        },
+        "suggestedPolicies": {
+          "type": "array",
+          "items": { "$ref": "./tool-policies.schema.json#/properties/rules/items" }
         }
       }
     }

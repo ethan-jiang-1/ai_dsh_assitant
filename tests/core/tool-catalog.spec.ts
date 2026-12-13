@@ -14,6 +14,7 @@ import {
   effectiveToolSetForSeat,
   EXTERNAL_WEB_TOOLS,
   HOST_OWN_TOOLS,
+  MCP_RESOURCE_TOOLS,
   READ_TOOLS,
   RECURSIVE_SEARCH_TOOLS,
   RESTRICTABLE_NATIVE_TOOLS_BY_TIER,
@@ -98,6 +99,14 @@ describe('single-source tool & policy catalog invariants', () => {
     expect(SHELL_TOOLS).toEqual(new Set(['bash', 'pwsh', 'shell']))
     expect(WORKFLOW_TOOLS).toEqual(new Set(['workflow', 'run_workflow']))
     expect(UNSAFE_MCP_TOOLS).toEqual(new Set(['mcp__playwright-mcp__browser_run_code_unsafe']))
+    expect(MCP_RESOURCE_TOOLS).toEqual(
+      new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']),
+    )
+    for (const mcpTool of MCP_RESOURCE_TOOLS) {
+      for (const tier of CABINET_PRESET_IDS) {
+        expect(RESTRICTABLE_NATIVE_TOOLS_BY_TIER[tier].has(mcpTool)).toBe(false)
+      }
+    }
     expect(new Set(BOUND_ONLY_HOST_TOOLS)).toEqual(
       new Set(['cabinet_ask', 'cabinet_open_matter', 'remember_preference', 'propose_skill', 'ingest_knowledge']),
     )

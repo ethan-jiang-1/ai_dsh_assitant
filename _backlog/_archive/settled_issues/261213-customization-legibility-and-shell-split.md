@@ -8,16 +8,16 @@ opened: 2026-12-13
 > 立卡：2026-12-13 ｜ 状态：已结 ｜ 类型：Task ｜ 可关闭：是 ｜ 毕业：做现在 ｜ 去向：implemented ｜ 审查：agent — S1–S4 全量机械与语义复核通过
 
 **问题与期望结果：** 后续继承本仓的 Fresh Coding Agent 在面对定制/扩展任务时，目前需要跨越 4 份手抄工具清单、5 处分散的 Prompt 行为文案（含 `snapshot.ts` 硬编码策略）、5 个 Schema 合法但实际空转的 `[metadata-only]` 字段，以及把安全底座与 26+ 条 UI 收口焊死在一起的单体 `cordis.patch.yml`。期望交付一套“单源多重消费 + 源码自动派生图谱 + 单包内壳核 Patch 拆层”底座，让 Fresh Agent 读 1 张图谱与 1 份 Cookbook 即可零迷雾定位改动面，同时在不改变终端高管默认体验与 Rung 5 金样的前提下，支持通过叠加 `power-user.overlay.yml` 安全恢复开发者与原生生态入口。
-**当前情况：** S1–S4 已全部落地并完成全量门禁、负控探针、Rung 5 金样回放、12 条 CDP 冻结旅程、打包/安装/升级 smoke 与文档/Agent Note 同步，现正式结卡归档。前置研究 [261213-extensible-customization-framework](../../research/261213-extensible-customization-framework/README.md) 仍有后续卡 [261213-sentinel-tool-policy-and-companion-seams.md](../../issues/261213-sentinel-tool-policy-and-companion-seams.md)（Phase 2）继续推进。
+**当前情况：** S1–S4 已全部落地并完成全量门禁、负控探针、Rung 5 金样回放、12 条 CDP 冻结旅程、打包/安装/升级 smoke 与文档/Agent Note 同步，现正式结卡归档。前置研究 [261213-extensible-customization-framework](../research/261213-extensible-customization-framework/README.md) 与后续 [261213-sentinel-tool-policy-and-companion-seams.md](261213-sentinel-tool-policy-and-companion-seams.md)（Phase 2）均已全部结案归档。
 **未决问题：** 无（本卡范围全部完成）。
-**下一步：** 已结案归档，后续伴生扩展位与 MCP 围堵由 Phase 2 卡接力推进。
+**下一步：** 已结案归档，后续伴生扩展与 MCP 围堵由已归档 Phase 2 卡接力完成。
 
 ## 已知与未决
 
 - **历史 ADR 与否决边界核对**：
   - 已核对 [`docs/architecture.md`](../../../docs/architecture.md)、[`docs/contracts/product.md`](../../../docs/contracts/product.md)、[`docs/contracts/presets.md`](../../../docs/contracts/presets.md)、[`docs/guides/customization.md`](../../../docs/guides/customization.md)、[`docs/reference/cognitive-procedural-map.md`](../../../docs/reference/cognitive-procedural-map.md)、[`docs/policy.md`](../../../docs/policy.md)；
   - 已核对 [`notes/rejected/`](../../../notes/rejected/AGENTS.md) 与 [`_backlog/triggers.md`](../../triggers.md)：严禁拆回双 npm 包（遵守 [单包目录接缝 Note](../../../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md)），严禁引入脱离运行时行为的纯文档计数元门禁（遵守 [`docs/policy.md`](../../../docs/policy.md#L34) 与 [词数/存在性门禁否决 Note](../../../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md)），`vendor/dsh` 保持绝对只读零改动；
-  - 机制实证详见 [审计与标杆](../../research/261213-extensible-customization-framework/261213-audit-and-benchmarks.md) 与 [机制深挖 §三/§五](../../research/261213-extensible-customization-framework/261213-mechanism-deep-dive.md)。
+  - 机制实证详见 [审计与标杆](../research/261213-extensible-customization-framework/261213-audit-and-benchmarks.md) 与 [机制深挖 §三/§五](../research/261213-extensible-customization-framework/261213-mechanism-deep-dive.md)。
 - **跨面影响清单（已在研究期实证盘点并全部完成改造）**：
   - [`checks/gates/architecture-boundary.ts`](../../../checks/gates/architecture-boundary.ts)、[`checks/gates/composition.ts`](../../../checks/gates/composition.ts)、[`checks/gates/self-containment.ts`](../../../checks/gates/self-containment.ts)、[`checks/verify/run.ts`](../../../checks/verify/run.ts)、[`tools/maintenance/cabinet-cli.ts`](../../../tools/maintenance/cabinet-cli.ts)、[`tests/composition/v2-bundle.spec.ts`](../../../tests/composition/v2-bundle.spec.ts)、[`tests/host/cabinet-composition.spec.ts`](../../../tests/host/cabinet-composition.spec.ts)、[`tests/host/helpers/real-cabinet-harness.ts`](../../../tests/host/helpers/real-cabinet-harness.ts)、[`tests/client/helpers/assembled-web-boot.ts`](../../../tests/client/helpers/assembled-web-boot.ts)、[`tests/checks/v2-gates.test.ts`](../../../tests/checks/v2-gates.test.ts)、[`tools/maintenance/probe-gates.ts`](../../../tools/maintenance/probe-gates.ts)、[`packages/dsh-smart-assistant/package.json`](../../../packages/dsh-smart-assistant/package.json)、`checks/release/`（`dist-freshness.ts` / `install-parity.ts` / `release-smoke.ts`）、[`tools/release/export-dist.ts`](../../../tools/release/export-dist.ts)、[`tools/dev/instance.ts`](../../../tools/dev/instance.ts) 与 `checks/eval/lib/harness-adapter.ts`。
 

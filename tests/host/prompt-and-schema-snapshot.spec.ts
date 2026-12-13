@@ -374,6 +374,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
               plugins: [
                 ...cfg.plugins,
                 { id: 'leaked-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true } },
+                { id: 'leaked-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },
               ],
             },
           }
@@ -388,7 +389,10 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
 
     const breach = await captureSurface(corruptedHarness, 'cabinet-sealed')
     const goldenSealedSchemas = readFileSync(join(SNAPSHOT_DIR, 'cabinet-sealed.tool-schemas.expected.json'), 'utf8')
-    expect(breach.toolNames).toContain('web_search')
+    // Sentinel runtime ToolPolicy neutralizes leaked dsh-tool-web even if bundle patch is corrupted;
+    // leaked dsh-tool-ask-user still proves captureSurface() catches bundle-patch schema drift.
+    expect(breach.toolNames).not.toContain('web_search')
+    expect(breach.toolNames).toContain('ask_user_question')
     expect(breach.toolSchemasSnapshot).not.toBe(goldenSealedSchemas)
   })
 

@@ -29,6 +29,7 @@ import {
   TIER_FORBIDDEN_PLUGIN_SLUGS,
   TOOL_CATALOG,
 } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
+import { BUILTIN_TOOL_POLICY_RULES } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts'
 
 export const ATLAS_REL_PATH = 'docs/reference/customization-atlas.generated.md'
 
@@ -172,8 +173,9 @@ export function renderCustomizationAtlas(repoRootInput: string): string {
     ['host-own', 0],
     ['native-common', 1],
     ['native-tier', 2],
-    ['forbidden-runtime', 3],
-    ['unsafe-mcp', 4],
+    ['mcp-shared', 3],
+    ['forbidden-runtime', 4],
+    ['unsafe-mcp', 5],
   ])
   const sortedTools = [...TOOL_CATALOG].sort((a, b) => {
     const la = layerOrder.get(a.layer) ?? 9
@@ -331,7 +333,46 @@ export function renderCustomizationAtlas(repoRootInput: string): string {
     lines.push(`| \`${token}\` | ${isOverridden} | ${files} |`)
   }
 
-  lines.push('')
+  lines.push(
+    '',
+    '## 五、Sentinel `ToolPolicy`、MCP 四面围堵与三类自吃狗粮扩展位',
+    '',
+    '### 5.1 Sentinel `ToolPolicy` 内置基线与三源单调合并',
+    '',
+    '- **合并优先级（只收紧不放宽）**：随包 `BUILTIN_TOOL_POLICY_RULES` < 伴生插件 `ctx.cabinetHost.registerToolPolicy(sourceId, rules)` < 用户本地 `<cabinetHome>/tool-policies.yaml`（Schema：[`tool-policies.schema.json`](../../packages/dsh-smart-assistant/schema/tool-policies.schema.json)，文件本身由 `checkHardGuardSync` 写入保护）。',
+    "- **MCP 四面围堵**：(A) 可见工具面按 `allowedTiers`（对受限档与 `mcp__*` 默认 fail-closed）经 `agent.ctx.tools.restrict({ allow })` + 防重入 'tools/change' 联动；(B) 指令面按 `system-prompt/assemble` 裁剪 `tool:<name>` / `mcp:<server>` 并重写或移除 `mcp-resource-servers`；(C) 同步守卫面在 `ctx.tools.guard` 与 'tools/pre-execute' 拦截越权、`requiresCleanOrigin` 污点外发及 `read_mcp_resource` URI/SSRF；(D) `risk: external-approval` 路由至 DSH 原生 `ctx.approval` 并写入 `ifc-approvals.jsonl`（`tool-policy-ask`）。",
+    '',
+    '| 规则 ID | 匹配表达式 | MCP Server | 允许档位 | 污点语义 | 风险等级 | 说明 |',
+    '|---|---|---|---|---|---|---|',
+  )
+  for (const rule of BUILTIN_TOOL_POLICY_RULES) {
+    const tiers = rule.allowedTiers.length > 0
+      ? rule.allowedTiers.map(t => `\`${t.replace('cabinet-', '')}\``).join(' / ')
+      : '*(none / hard deny)*'
+    const taintFlags: string[] = []
+    if (rule.taint?.producesUntrusted) taintFlags.push('`producesUntrusted`')
+    if (rule.taint?.readsConfidential) taintFlags.push('`readsConfidential`')
+    if (rule.taint?.requiresCleanOrigin) taintFlags.push('`requiresCleanOrigin`')
+    const taintCell = taintFlags.length > 0 ? taintFlags.join(', ') : '—'
+    const serverCell = rule.mcpServer !== undefined ? `\`${rule.mcpServer}\`` : '—'
+    lines.push(
+      `| \`${rule.id ?? rule.match}\` | \`${rule.match}\` | ${serverCell} | ${tiers} | ${taintCell} | \`${rule.risk}\` | ${escapeCell(rule.description ?? '—')} |`,
+    )
+  }
+
+  lines.push(
+    '',
+    '### 5.2 三类自吃狗粮（Dogfooding）伴生扩展位（`CabinetHostService`）',
+    '',
+    '伴生插件通过 `inject: [\'cabinetHost\']` 与 `ctx.effect(...)` 挂载并在卸载时同步归零（公共契约由 [`src/index.ts`](../../packages/dsh-smart-assistant/src/index.ts) 经 `export type` 导出）：',
+    '',
+    '| 扩展位 | 宿主注册 / 消费方法 | Day-0 / 配置协同 | 约束与防泄漏 |',
+    '|---|---|---|---|',
+    '| **Sentinel `ToolPolicy`** | `registerToolPolicy(sourceId, rules)` / `listToolPolicies()` / `evaluateToolPolicy(...)` / `onToolPolicyChange(...)` | 用户覆写 `<cabinetHome>/tool-policies.yaml` | 硬红线（Shell / Workflow / `working_directory` / `*run_code_unsafe*`）与三档天花板只收紧不放宽 |',
+    '| **蓝图包来源 `PackSource`** | `registerPackSource(source)` / `listPackSources()` | 支持 `cabinet-host.activePack: "<pkg>[:<pack-id>]"` 在构造期 Day-0 种子化随包蓝图 | `SafeBoundaryFs` 越界与软链检查；`recommendedIntegrations` 强制禁用硬编码 Secret 或本机路径，且导包/克隆可迁移 |',
+    '| **交付核验 `DeliverableVerifier`** | `registerDeliverableVerifier(verifier)` / `listDeliverableVerifiers()` | 内置核验以 `' + "'cabinet:builtin-deliverable'" + '`（`priority: 0`）自吃同一扩展位 | 按 `(priority, id)` 确定性执行；仅在 `verify_deliverable` 内同步运行，绝不执行席位自带脚本 |',
+    '',
+  )
   return lines.join('\n')
 }
 

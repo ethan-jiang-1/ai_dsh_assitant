@@ -20,6 +20,7 @@ export type ToolLayerKind =
   | 'host-own'
   | 'native-common'
   | 'native-tier'
+  | 'mcp-shared'
   | 'forbidden-runtime'
   | 'unsafe-mcp'
 
@@ -33,6 +34,7 @@ export type ToolPolicyTag =
   | 'workflow'
   | 'untrusted-producer'
   | 'unsafe-mcp'
+  | 'mcp-resource'
   | 'bound-only'
   | 'matter-hidden'
 
@@ -388,7 +390,39 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     guardSummary: 'SSRF/private-IP/non-HTTPS blocked + confidentialRead blocked; marks untrustedInput',
   },
 
-  // ── 4. Guarded / forbidden runtime & unsafe MCP tools ─────────────────────────────────────
+  // ── 4. Shared DSH MCP resource tools (per-server gated by Sentinel ToolPolicy) ──────────
+  {
+    name: 'list_mcp_resources',
+    layer: 'mcp-shared',
+    tiers: ['cabinet-general', 'cabinet-external'],
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['mcp-resource'],
+    availabilityRule: 'Visible when seat ToolPolicy permits >= 1 MCP server (restricted on sealed)',
+    guardSummary: 'Checked by Sentinel ToolPolicy on target server argument; marks untrusted',
+  },
+  {
+    name: 'list_mcp_resource_templates',
+    layer: 'mcp-shared',
+    tiers: ['cabinet-general', 'cabinet-external'],
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['mcp-resource'],
+    availabilityRule: 'Visible when seat ToolPolicy permits >= 1 MCP server (restricted on sealed)',
+    guardSummary: 'Checked by Sentinel ToolPolicy on target server argument; marks untrusted',
+  },
+  {
+    name: 'read_mcp_resource',
+    layer: 'mcp-shared',
+    tiers: ['cabinet-general', 'cabinet-external'],
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['mcp-resource'],
+    availabilityRule: 'Visible when seat ToolPolicy permits >= 1 MCP server (restricted on sealed)',
+    guardSummary: 'Checked synchronously via checkHardGuardSync & ToolPolicy on server arg',
+  },
+
+  // ── 5. Guarded / forbidden runtime & unsafe MCP tools ─────────────────────────────────────
   {
     name: 'browser_navigate',
     layer: 'forbidden-runtime',
@@ -542,6 +576,8 @@ export const SHELL_TOOLS: ReadonlySet<string> = setByTag('shell')
 export const WORKFLOW_TOOLS: ReadonlySet<string> = setByTag('workflow')
 export const UNTRUSTED_PRODUCER_TOOLS: ReadonlySet<string> = setByTag('untrusted-producer')
 export const UNSAFE_MCP_TOOLS: ReadonlySet<string> = setByTag('unsafe-mcp')
+/** Shared DSH MCP resource tools (`@deepseek-ai/dsh-mcp-resources`) gated per target server by ToolPolicy. */
+export const MCP_RESOURCE_TOOLS: ReadonlySet<string> = setByLayer('mcp-shared')
 
 const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [
   'dsh-tool-bash',

@@ -21,11 +21,32 @@ import { installGrowthCoordinator, type CabinetGrowthCoordinator } from './host/
 import { installIfcHooks } from './host/ifc-hooks.ts'
 import { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
 import { installScopedSkillProviders } from './host/skill-provider.ts'
+import { installToolPolicyHooks } from './host/tool-policy-hooks.ts'
 import { installVerifyTools } from './host/verify-tool.ts'
 
-export { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
+export { CabinetHostService, type CabinetHostConfig, type CabinetPackSource } from './host/service.ts'
 export type { BrainHooksHandle } from './host/brain-hooks.ts'
 export type { CabinetGrowthCoordinator } from './host/growth-coordinator.ts'
+export type {
+  CabinetPresetId,
+  CompanionToolPolicySource,
+  DeliverableVerificationContext,
+  DeliverableVerificationOutcome,
+  DeliverableVerifier,
+  Figure,
+  FigureTotal,
+  RecommendedIntegrationSpec,
+  ResolvedToolPolicyEntry,
+  ResolvedToolPolicyTaint,
+  SeatSpec,
+  SourceFingerprint,
+  ToolPolicyDecision,
+  ToolPolicyRisk,
+  ToolPolicyRuleInput,
+  ToolPolicySnapshot,
+  ToolPolicySourceKind,
+  ToolPolicyTaintSpec,
+} from './core/index.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -49,6 +70,7 @@ export const Config: Schema<Config> = Schema.object({
 export function apply(ctx: Context, config: Config = {}): void {
   const host = new CabinetHostService(ctx, config)
   installIfcHooks(ctx, host)
+  installToolPolicyHooks(ctx, host)
   const brainHooks = installBrainHooks(ctx, host)
   ctx.provide('cabinetBrain', brainHooks)
   installVerifyTools(ctx, host)

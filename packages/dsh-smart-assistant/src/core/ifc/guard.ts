@@ -29,6 +29,12 @@ import {
   WORKFLOW_TOOLS,
   WRITE_TOOLS,
 } from './tool-catalog.ts'
+import {
+  DEFAULT_TOOL_POLICY_SNAPSHOT,
+  evaluateToolPolicy,
+  TOOL_POLICIES_FILE,
+  type ToolPolicySnapshot,
+} from './tool-policy.ts'
 
 export interface HardGuardContext {
   readonly dshHome: string
@@ -52,6 +58,8 @@ export interface HardGuardContext {
    * Omitted in production: the fold is on for `darwin`/`win32` and off elsewhere.
    */
   readonly caseInsensitiveFs?: boolean
+  /** Optional compiled Sentinel ToolPolicy snapshot (defaults to {@link DEFAULT_TOOL_POLICY_SNAPSHOT}). */
+  readonly toolPolicy?: ToolPolicySnapshot
 }
 
 export interface ThreePartRefusal {
@@ -100,6 +108,10 @@ const ALLOWED_WEB_URL_RE = /^https?:\/\/\S+$/u
 /** Explicitly allowed non-web navigation target (the blank page leaks nothing). */
 const ABOUT_BLANK_URL = 'about:blank'
 
+/** Browser/local/executable URI schemes always rejected even for custom MCP resources. */
+const FORBIDDEN_RESOURCE_SCHEME_RE = /^(?:file|view-source|javascript|data|vbscript):/u
+const CUSTOM_RESOURCE_SCHEME_RE = /^[a-z][a-z0-9+.-]*:(?:\/\/)?\S+$/u
+
 /** Normalize a candidate URL the way a protocol handler would: drop invisible code points, trim, fold case. */
 function normalizeUrlCandidate(rawUrl: string): string {
   return rawUrl.replace(URL_INVISIBLE_CHARS_RE, '').trim().toLowerCase()
@@ -117,6 +129,14 @@ function printableUrl(rawUrl: string): string {
 function isAllowedWebUrl(rawUrl: string): boolean {
   const normalized = normalizeUrlCandidate(rawUrl)
   return normalized === ABOUT_BLANK_URL || ALLOWED_WEB_URL_RE.test(normalized)
+}
+
+function isAllowedMcpResourceUri(rawUrl: string): boolean {
+  const normalized = normalizeUrlCandidate(rawUrl)
+  if (normalized === ABOUT_BLANK_URL || FORBIDDEN_RESOURCE_SCHEME_RE.test(normalized)) {
+    return false
+  }
+  return CUSTOM_RESOURCE_SCHEME_RE.test(normalized)
 }
 
 /** One authorized directory resolved to its canonical spelling, keeping the declared mode. */
@@ -234,6 +254,14 @@ export function checkHardGuardSync(
       howToFix: '请改用本席允许的工具，或由主人在席位能力配置中解除该工具禁用。',
     })
   }
+  const policyDecision = evaluateToolPolicy(ctx.toolPolicy ?? DEFAULT_TOOL_POLICY_SNAPSHOT, ctx.seat, toolName, args)
+  if (!policyDecision.allowed || policyDecision.risk === 'deny') {
+    return formatThreePartRefusal({
+      reason: policyDecision.reason ?? `工具 ${toolName} 被 Sentinel ToolPolicy 拒绝（当前档位：${ctx.seat.preset}）。`,
+      impact: '本次调用已被同步硬拒（fail-closed 边界保护）。',
+      howToFix: '请仅使用当前隔离档位授权的工具或 MCP 服务，或在伴生/本地 tool-policies.yaml 中明确授权安全档位。',
+    })
+  }
 
   const dshHomeCanonical = resolveCanonicalSync(ctx.dshHome, ctx.sessionCwd)
   const userHomeCanonical = resolveCanonicalSync(ctx.userHome, ctx.sessionCwd)
@@ -275,18 +303,28 @@ export function checkHardGuardSync(
     return /^[^/]+\/knowledge(?:\/|$)/u.test(rel)
   }
 
-  // 4. URL checks (especially mcp__* browser tools & web_fetch): only plain web protocols may open,
-  // and `web_fetch` additionally enforces Layer 1 SSRF protection (loopback/private/metadata/local).
+  // 4. URL checks (especially mcp__* browser tools & web_fetch): only plain web protocols may open
+  // (or server-scoped custom resource URIs on `read_mcp_resource`), and Layer 1 SSRF applies to http(s).
   for (const url of extractUrlArgs(args)) {
-    if (!isAllowedWebUrl(url)) {
+    const allowedScheme = toolName === 'read_mcp_resource'
+      ? isAllowedMcpResourceUri(url)
+      : isAllowedWebUrl(url)
+    if (!allowedScheme) {
       return formatThreePartRefusal({
-        reason: `严禁通过 ${toolName} 访问非 http(s) 的本地/伪协议地址（${printableUrl(url)}）。`,
-        impact: '已阻止浏览器或抓取工具借 file:/view-source:/javascript:/data: 等协议与控制字符变形读取本地磁盘或执行脚本。',
-        howToFix: '仅允许 https://、http:// 与 about:blank；本地文件请使用受围栏检查的文件工具。',
+        reason: `严禁通过 ${toolName} 访问非授权的本地或伪协议地址（${printableUrl(url)}）。`,
+        impact: '已阻止浏览器、抓取或资源工具借 file:/view-source:/javascript:/data: 等协议与控制字符变形读取本地磁盘或执行脚本。',
+        howToFix: '仅允许 https://、http:// 与 about:blank（或服务端授权的非危险 MCP 资源 URI）；本地文件请使用受围栏检查的文件工具。',
       })
     }
-    const urlFencedTool = toolName === 'web_fetch' || toolName.startsWith('mcp__') || toolName.startsWith('browser_')
-    if (urlFencedTool && normalizeUrlCandidate(url) !== ABOUT_BLANK_URL) {
+    const urlFencedTool = toolName === 'web_fetch'
+      || toolName === 'read_mcp_resource'
+      || toolName.startsWith('mcp__')
+      || toolName.startsWith('browser_')
+    const normalizedUrl = normalizeUrlCandidate(url)
+    const needsSsrfCheck = toolName === 'read_mcp_resource'
+      ? normalizedUrl.startsWith('http://') || normalizedUrl.startsWith('https://')
+      : normalizedUrl !== ABOUT_BLANK_URL
+    if (urlFencedTool && needsSsrfCheck) {
       const ssrfReason = checkWebUrlSsrfSync(url)
       if (ssrfReason !== undefined) {
         return formatThreePartRefusal({
@@ -419,6 +457,7 @@ export function checkHardGuardSync(
       const hostOwned =
         sameFile(canonical, join(dataDirCanonical, 'cabinet.yaml'))
         || sameFile(canonical, join(dataDirCanonical, 'pack.yaml'))
+        || sameFile(canonical, join(dataDirCanonical, TOOL_POLICIES_FILE))
         || sameFile(canonical, join(dataDirCanonical, '.pack-lock.json'))
         || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
         || inside(canonical, join(dataDirCanonical, 'audit'))

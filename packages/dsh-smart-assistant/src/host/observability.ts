@@ -37,6 +37,7 @@ export interface CabinetIfcGateTrace {
   readonly kind:
     | 'hard-deny'
     | 'ifc-transfer'
+    | 'tool-policy-ask'
     | 'write-budget-ask'
     | 'write-budget-overflow-allowed'
     | 'approval-decided'
@@ -46,6 +47,7 @@ export interface CabinetIfcGateTrace {
   readonly toolName: string
   readonly targetSeatId?: string
   readonly payloadHash?: string
+  readonly rules?: readonly string[]
   readonly reason?: string
   readonly confidentialRead?: boolean
   readonly untrustedInput?: boolean

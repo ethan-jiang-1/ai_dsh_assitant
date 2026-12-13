@@ -20,6 +20,17 @@ export type {
   ToolPolicyTag,
 } from './ifc/tool-catalog.ts'
 export type {
+  CompanionToolPolicySource,
+  ResolvedToolPolicyEntry,
+  ResolvedToolPolicyTaint,
+  ToolPolicyDecision,
+  ToolPolicyRisk,
+  ToolPolicyRuleInput,
+  ToolPolicySnapshot,
+  ToolPolicySourceKind,
+  ToolPolicyTaintSpec,
+} from './ifc/tool-policy.ts'
+export type {
   AuthorizedDir,
   CabinetManifest,
   CabinetPresetId,
@@ -31,6 +42,7 @@ export type {
   KnowledgeCollectionSpec,
   KnowledgeScope,
   KnowledgeTrust,
+  RecommendedIntegrationSpec,
   SeatCapabilitiesSpec,
   SeatModelProfileSpec,
   SeatReasoningEffort,
@@ -180,6 +192,7 @@ export interface IfcAuditEntry {
   readonly kind:
     | 'hard-deny'
     | 'ifc-transfer'
+    | 'tool-policy-ask'
     | 'write-auto-approved'
     | 'write-budget-ask'
     | 'write-budget-overflow-allowed'

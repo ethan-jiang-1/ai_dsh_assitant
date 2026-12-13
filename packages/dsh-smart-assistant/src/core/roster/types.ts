@@ -7,6 +7,8 @@
  * @module src/core/roster/types
  */
 
+import type { ToolPolicyRuleInput } from '../ifc/tool-policy.ts'
+
 /** The three fixed physical capability presets declared in `patches/cabinet-core.patch.yml`. */
 export type CabinetPresetId = 'cabinet-general' | 'cabinet-external' | 'cabinet-sealed'
 
@@ -119,6 +121,18 @@ export interface SeatStarterSpec {
   readonly deep?: boolean
 }
 
+/** Declarative MCP integration recommendation attached to a pack or seat template (credential-free). */
+export interface RecommendedIntegrationSpec {
+  /** MCP server identifier matching DSH `dsh-mcp-manager` server key. */
+  readonly server: string
+  /** Human-readable summary of what the integration unlocks for this pack or seat. */
+  readonly summary: string
+  /** Symbolic DSH credential reference keys only (e.g. `CRM_API_TOKEN`, never raw secrets). */
+  readonly credentialRefs?: readonly string[]
+  /** Suggested Sentinel ToolPolicy rules scoped to this integration. */
+  readonly suggestedPolicies?: readonly ToolPolicyRuleInput[]
+}
+
 /** One declarative advisor seat in `cabinet.yaml`. */
 export interface SeatSpec {
   /** Stable kebab-case seat identifier (e.g. directory name under `advisors/<id>/`). */
@@ -153,6 +167,8 @@ export interface SeatSpec {
   readonly starters?: readonly SeatStarterSpec[]
   /** Optional human-readable rhythm suggestion copied on safe clone (never live schedules). */
   readonly suggestedRhythm?: string
+  /** Optional credential-free recommended external integrations & policy suggestions. */
+  readonly recommendedIntegrations?: readonly RecommendedIntegrationSpec[]
   /** Bound native DSH root session ID, updated atomically on creation and 6-step rotation. */
   readonly currentSessionId?: string
   /** Recent previous root sessions retained so archived/rotated threads keep their seat identity. */

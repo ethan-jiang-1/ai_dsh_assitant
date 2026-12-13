@@ -4,9 +4,7 @@
 
 ## 活跃清单
 
-| 卡 | 状态 | 一句话 |
-|---|---|---|
-| [261213-sentinel-tool-policy-and-companion-seams.md](261213-sentinel-tool-policy-and-companion-seams.md) | 待落地 | Phase 2：Sentinel `ToolPolicy` / MCP 四面围堵、三类狗粮扩展位与 Reference Companion Bundle |
+*(当前无活跃问题。)*
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

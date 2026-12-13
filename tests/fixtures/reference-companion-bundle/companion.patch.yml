@@ -1,0 +1,5 @@
+- insert:
+    - id: reference-companion-mock-mcp
+      name: '@cabinet-test/reference-companion/mock-mcp'
+    - id: reference-companion
+      name: '@cabinet-test/reference-companion'

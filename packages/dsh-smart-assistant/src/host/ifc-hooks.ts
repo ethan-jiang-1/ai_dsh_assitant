@@ -52,7 +52,7 @@ function nowIso(): string {
 }
 
 interface PendingAuditAsk {
-  readonly kind: 'ifc-transfer' | 'write-budget-ask'
+  readonly kind: 'ifc-transfer' | 'tool-policy-ask' | 'write-budget-ask'
   readonly seatId: string
   readonly sessionId: string
   readonly toolName: string
@@ -305,6 +305,79 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       }
     }
 
+    // 1a-3. Sentinel ToolPolicy clean-origin gate and native external-approval dialog
+    const policyDecision = host.evaluateToolPolicy(seat, exec.name, args)
+    if (policyDecision.taint.requiresCleanOrigin) {
+      const callerTaint = host.taint.effective(sid, host.parentChainOf(sid))
+      if (callerTaint.untrustedInput) {
+        const cleanDeny = formatThreePartRefusal({
+          reason: `受控外发/敏感工具 ${exec.name} 要求干净会话起点（requiresCleanOrigin），禁止在已读不可信外源数据的会话执行。`,
+          impact: '当前会话持有 untrustedInput 污点，本次工具调用已被同步硬拒。',
+          howToFix: '请开启未读外源数据的新会话，或由干净主理人核对后再执行该动作。',
+        })
+        appendIfcAuditEntry(host.dataDir, {
+          timestamp: nowIso(),
+          kind: 'hard-deny',
+          seatId: seat.id,
+          sessionId: sid,
+          toolName: exec.name,
+          outcome: 'denied',
+          detail: cleanDeny.slice(0, 240),
+        })
+        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+          kind: 'hard-deny',
+          outcome: 'denied',
+          seatId: seat.id,
+          toolName: exec.name,
+          reason: cleanDeny.slice(0, 200),
+        }, { logger: log })
+        log.warn(`hard-deny(requiresCleanOrigin) seat=${seat.id} tool=${exec.name}`)
+        return { kind: 'deny', reason: cleanDeny }
+      }
+    }
+    if (policyDecision.risk === 'external-approval') {
+      const serverArg = typeof args.server === 'string' && args.server.trim() !== ''
+        ? ` (server=${args.server.trim()})`
+        : ''
+      const targetLabel = `${exec.name}${serverArg}`
+      const rulesLabel = policyDecision.matchedRuleIds.join(', ') || 'external-approval'
+      const reason = `Sentinel ToolPolicy [${rulesLabel}] requires principal approval before executing ${targetLabel}.`
+      const displayReason = {
+        zh: `外部受控操作审批：席位 "${seat.displayName}" 申请执行 ${targetLabel}，请核对内容后选择允许一次或拒绝。`,
+        en: `External approval required: advisor "${seat.displayName}" asks to run ${targetLabel}.`,
+      }
+      const detail = displayReason.zh.slice(0, 240)
+      pendingAskByCall.set(`${sid}:${String(exec.callId)}`, {
+        kind: 'tool-policy-ask',
+        seatId: seat.id,
+        sessionId: sid,
+        toolName: exec.name,
+        detail,
+      })
+      appendIfcAuditEntry(host.dataDir, {
+        timestamp: nowIso(),
+        kind: 'tool-policy-ask',
+        seatId: seat.id,
+        sessionId: sid,
+        toolName: exec.name,
+        outcome: 'asked',
+        detail,
+      })
+      recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+        kind: 'tool-policy-ask',
+        outcome: 'asked',
+        seatId: seat.id,
+        toolName: exec.name,
+        rules: policyDecision.matchedRuleIds,
+        reason: detail,
+      }, { logger: log })
+      return {
+        kind: 'ask',
+        reason,
+        displayReason,
+      }
+    }
+
     // 1b. Cross-seat Lite-IFC gate on `cabinet_ask` and `cabinet_open_matter` (BUG-179)
     if (exec.name === 'cabinet_ask' || exec.name === 'cabinet_open_matter') {
       const targetId = exec.name === 'cabinet_ask'
@@ -535,8 +608,10 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     // independent of hook ordering.
     host.observeAgent(exec.agent)
 
-    // 4a. Taint tracking
-    if (UNTRUSTED_PRODUCER_TOOLS.has(exec.name) || exec.name.startsWith('mcp__')) {
+    // 4a. Taint tracking (native catalog + Sentinel ToolPolicy + path-based read fences)
+    const postSeat = host.resolveEffectiveSeat(exec.agent)
+    const postPolicy = host.evaluateToolPolicy(postSeat, exec.name, args)
+    if (UNTRUSTED_PRODUCER_TOOLS.has(exec.name) || postPolicy.taint.producesUntrusted) {
       const before = host.taint.effective(sid, host.parentChainOf(sid))
       host.taint.markUntrusted(sid, exec.name)
       taintAncestors(sid, (ancestor) =>{  host.taint.markUntrusted(ancestor, `subagent:${exec.name}`) })
@@ -544,13 +619,29 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
           kind: 'taint',
           outcome: 'untrusted-marked',
-          seatId: host.resolveEffectiveSeat(exec.agent).id,
+          seatId: postSeat.id,
           toolName: exec.name,
           confidentialRead: before.confidentialRead,
           untrustedInput: true,
         }, { logger: log })
       }
-    } else if (READ_TOOLS.has(exec.name)) {
+    }
+    if (postPolicy.taint.readsConfidential) {
+      const before = host.taint.effective(sid, host.parentChainOf(sid))
+      host.taint.markConfidential(sid, `tool-policy:${exec.name}`)
+      taintAncestors(sid, (ancestor) => { host.taint.markConfidential(ancestor, `subagent:tool-policy:${exec.name}`) })
+      if (!before.confidentialRead) {
+        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+          kind: 'taint',
+          outcome: 'confidential-marked',
+          seatId: postSeat.id,
+          toolName: exec.name,
+          confidentialRead: true,
+          untrustedInput: before.untrustedInput || postPolicy.taint.producesUntrusted,
+        }, { logger: log })
+      }
+    }
+    if (READ_TOOLS.has(exec.name)) {
       const cwd = host.resolveSessionCwd(exec.agent)
       const seat = host.resolveEffectiveSeat(exec.agent)
       const privateDirs = host.getConfidentialRootsForTaint(cwd, seat.id)

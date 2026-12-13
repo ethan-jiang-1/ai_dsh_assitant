@@ -47,6 +47,11 @@
       "type": "array",
       "items": { "$ref": "./knowledge-index.schema.json#/$defs/collectionSpec" },
       "description": "Optional pack-level shared knowledge collections (injected as L0 catalog into permitted seats); see knowledge-index.schema.json."
+    },
+    "recommendedIntegrations": {
+      "type": "array",
+      "description": "[metadata-only / not injected] Credential-free MCP server integration & policy hints shipped with the pack (symbolic credentialRefs only; never raw secrets or local paths).",
+      "items": { "$ref": "./seat.schema.json#/$defs/recommendedIntegration" }
     }
   }
 }

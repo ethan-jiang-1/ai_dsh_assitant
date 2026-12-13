@@ -77,7 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261213-extensible-customization-framework](261213-extensible-customization-framework/README.md) | 后续 Fresh Coding Agent 如何快速理解全部定制面，并演进出充分暴露且柔韧的个人助手扩展框架 | [Phase 2 卡](../issues/261213-sentinel-tool-policy-and-companion-seams.md) | [审计与标杆](261213-extensible-customization-framework/261213-audit-and-benchmarks.md) · [方案与路线图](261213-extensible-customization-framework/261213-architecture-options-and-roadmap.md) · [机制深挖](261213-extensible-customization-framework/261213-mechanism-deep-dive.md) |
+| *(当前无活跃研究题)* | — | — | — |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

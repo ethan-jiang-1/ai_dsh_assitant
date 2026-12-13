@@ -1,0 +1,24 @@
+schemaVersion: 1
+id: legal-brief
+name: Legal Brief Cabinet Pack
+description: Sample companion pack provided by @cabinet-test/reference-companion for Day-0 bootstrap testing.
+organization:
+  topology: hub-and-spoke
+  primarySeatId: counsel
+  autoConnectNewSeatsToPrimary: true
+seats:
+  - counsel
+recommendedIntegrations:
+  - server: crm
+    summary: Client matter directory & email notifications.
+    credentialRefs:
+      - CRM_API_TOKEN
+    suggestedPolicies:
+      - match: mcp__crm__lookup
+        mcpServer: crm
+        allowedTiers:
+          - cabinet-general
+          - cabinet-external
+        taint:
+          producesUntrusted: true
+        risk: read

@@ -43,8 +43,10 @@ dsh --profile assistant --dump-config
 
 | 行 | 字段 | 默认 |
 |---|---|---|
-| `cabinet-host` | `dataDir`、`deskDir`、`activePack`、`diagnosticsCommand` | `<DSH_HOME>/cabinet`、`<cabinetHome>/desk`、`executive-cabinet`、`false` |
+| `cabinet-host` | `dataDir`、`deskDir`、`activePack`、`diagnosticsCommand` | `<DSH_HOME>/cabinet`、`<cabinetHome>/desk`、`executive-cabinet`（亦支持 `<pkg>[:<pack-id>]` 解析伴生包内蓝图）、`false` |
 | `agent-preset-registry` | `default` / `selectedDefault` | `cabinet-general` |
+
+用户还可在 `<cabinetHome>/tool-policies.yaml` 声明本地 Sentinel 规则（与随包默认策略及伴生插件规则按物理天花板单调收紧，控管外部 MCP 工具与共享资源访问）；该文件受宿主写保护。
 
 ## 升级
 

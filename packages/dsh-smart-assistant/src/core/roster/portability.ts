@@ -177,7 +177,16 @@ export function exportSeatPackage(options: {
       .map(r => ({ ...r, enabled: false }))
     : []
 
-  const strippedFields = ['currentSessionId', 'MEMORY.md', 'topics/', 'authorizedDirs', 'knowledge(mount|confidential)', 'primary', 'canConsult']
+  const strippedFields = [
+    'currentSessionId',
+    'MEMORY.md',
+    'topics/',
+    'authorizedDirs',
+    'knowledge(mount|confidential)',
+    'recommendedIntegrations(secrets|localPaths)',
+    'primary',
+    'canConsult',
+  ]
   mkdirSync(outDir, { recursive: true })
   const written: string[] = []
 

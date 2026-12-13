@@ -130,10 +130,17 @@ describe('customization JSON Schema ⇄ core validator sync', () => {
       propNode(routing, 'typicalOutputs'),
       propNode(modelProfile, 'modelHint'),
       propNode(seatSchema, 'suggestedRhythm'),
+      propNode(packSchema, 'recommendedIntegrations'),
+      propNode(seatSchema, 'recommendedIntegrations'),
     ]) {
       expect(metaNode?.description).toContain('[metadata-only / not injected]')
     }
     expect(propNode(routing, 'whenToConsult')?.description).toContain('28 chars')
+
+    const integrationDef = seatSchema.$defs?.recommendedIntegration
+    expect(propKeys(integrationDef)).toEqual(coreKeys('roster/integrations.ts', 'INTEGRATION_KEYS'))
+    expect(integrationDef?.additionalProperties).toBe(false)
+    expect(new Set(integrationDef?.required ?? [])).toEqual(new Set(['server', 'summary']))
 
     // Optional lobbyTriageGuidance validation (valid + negative controls).
     const packRaw = parse(readFileSync(resolve(packDir, 'pack.yaml'), 'utf8')) as Record<string, unknown>
@@ -156,6 +163,23 @@ describe('customization JSON Schema ⇄ core validator sync', () => {
     }).kind).toBe('corrupt')
 
     expect(propNode(packSchema, 'knowledge')?.items?.$ref).toBe('./knowledge-index.schema.json#/$defs/collectionSpec')
+  })
+
+  it('tool-policies.schema properties match core tool-policy validators', () => {
+    const schema = readSchema('tool-policies.schema.json')
+    expect(propKeys(schema)).toEqual(coreKeys('ifc/tool-policy.ts', 'VALID_DOC_KEYS'))
+    expect(schema.additionalProperties).toBe(false)
+    expect(new Set(schema.required ?? [])).toEqual(new Set(['schemaVersion', 'rules']))
+
+    const ruleItem = propNode(schema, 'rules')?.items
+    expect(propKeys(ruleItem)).toEqual(coreKeys('ifc/tool-policy.ts', 'VALID_RULE_KEYS'))
+    expect(ruleItem?.additionalProperties).toBe(false)
+    expect(new Set(ruleItem?.required ?? [])).toEqual(new Set(['match', 'allowedTiers', 'risk']))
+    expect(propNode(ruleItem, 'risk')?.enum).toEqual(['read', 'local-draft', 'external-approval', 'deny'])
+
+    const taintNode = propNode(ruleItem, 'taint')
+    expect(propKeys(taintNode)).toEqual(coreKeys('ifc/tool-policy.ts', 'VALID_TAINT_KEYS'))
+    expect(taintNode?.additionalProperties).toBe(false)
   })
 
   it('knowledge-index.schema $defs.collectionSpec and single-collection branch == COLLECTION_KEYS', () => {

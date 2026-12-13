@@ -5,7 +5,7 @@
 
 ## 一、工具 × 三档天花板 × Lite-IFC 策略矩阵
 
-真源：[`tool-catalog.ts`](../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts)（`TOOL_CATALOG` 共 41 项，含 10 个宿主自带工具；由 `capabilities.ts` / `guard.ts` / `budget.ts` / `write-approver.ts` / `ifc-hooks.ts` / Gate 4 共同消费）。
+真源：[`tool-catalog.ts`](../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts)（`TOOL_CATALOG` 共 44 项，含 10 个宿主自带工具；由 `capabilities.ts` / `guard.ts` / `budget.ts` / `write-approver.ts` / `ifc-hooks.ts` / Gate 4 共同消费）。
 
 | 工具 | 层级 | 适用档位 | `disableNativeTools` 可禁 | 策略标签 | 可用条件与守卫摘要 |
 |---|---|---|---:|---|---|
@@ -42,6 +42,9 @@
 | `schedule_view` | `native-tier` | `general` | yes | — | cabinet-general only (preset plugin tool-schedule). Inspects one DSH schedule job |
 | `web_fetch` | `native-tier` | `external` | yes | `external-web`, `untrusted-producer` | cabinet-external only (preset plugin tool-web). SSRF/private-IP/non-HTTPS blocked + confidentialRead blocked; marks untrustedInput |
 | `web_search` | `native-tier` | `external` | yes | `external-web`, `untrusted-producer` | cabinet-external only (preset plugin tool-web). Blocked if session holds confidentialRead taint; marks untrustedInput on return |
+| `list_mcp_resource_templates` | `mcp-shared` | `general` / `external` | no | `mcp-resource` | Visible when seat ToolPolicy permits >= 1 MCP server (restricted on sealed). Checked by Sentinel ToolPolicy on target server argument; marks untrusted |
+| `list_mcp_resources` | `mcp-shared` | `general` / `external` | no | `mcp-resource` | Visible when seat ToolPolicy permits >= 1 MCP server (restricted on sealed). Checked by Sentinel ToolPolicy on target server argument; marks untrusted |
+| `read_mcp_resource` | `mcp-shared` | `general` / `external` | no | `mcp-resource` | Visible when seat ToolPolicy permits >= 1 MCP server (restricted on sealed). Checked synchronously via checkHardGuardSync & ToolPolicy on server arg |
 | `bash` | `forbidden-runtime` | *(disabled / guarded)* | no | `shell` | Forbidden on cabinet presets (shell stripped by all 3 tiers & headless). Hard-denied by checkHardGuardSync if injected via ambient overlay/plugin |
 | `browser_click` | `forbidden-runtime` | *(disabled / guarded)* | no | `external-web` | Disabled across shipped presets (optional Web browser plugin). Blocked on confidentialRead or disallowed URL/outbound target |
 | `browser_navigate` | `forbidden-runtime` | *(disabled / guarded)* | no | `external-web` | Disabled across shipped presets (optional Web browser plugin). Only https/http/about:blank allowed; blocks file:/javascript:/view-source & private IPs |
@@ -70,10 +73,12 @@
 | `pack.schema.json` | `organization.lobbyTriageGuidance` | `model-visible (opt-in override)` | Overrides DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE for primary/canDispatch Lobby snapshots (<= 2000 chars). |
 | `seat.schema.json` | `routing.whenToConsult` | `model-visible (clamp 28 chars)` | Compiled into primary seat Delegatable Peer Roster; remaining text excluded past PEER_ROUTING_CUE_MAX_CHARS. |
 | `pack.schema.json` | `organization.groups` | `metadata-only` | Display grouping metadata (used only by cabinet:inspect; NOT injected into system prompt). |
+| `pack.schema.json` | `recommendedIntegrations` | `metadata-only` | Credential-free MCP server integration & policy hints shipped with the pack (symbolic credentialRefs only; never raw secrets or local paths). |
 | `seat.schema.json` | `routing.cannotHandle` | `metadata-only` | Inspect/schema metadata only (NOT injected into system prompt; use SOUL.md or capabilities for model/runtime constraints). |
 | `seat.schema.json` | `routing.typicalOutputs` | `metadata-only` | Inspect/schema metadata only (NOT injected into system prompt). |
 | `seat.schema.json` | `capabilities.modelProfile.modelHint` | `metadata-only` | Advisory metadata / inspect field only (NOT wired into agent/request model selection). |
 | `seat.schema.json` | `suggestedRhythm` | `metadata-only` | Human-facing suggestion & clone template metadata only (does NOT create live schedules; use routines[] for live schedules). |
+| `seat.schema.json` | `recommendedIntegrations` | `metadata-only` | Credential-free MCP server integration & ToolPolicy hints carried safely across seat export/clone. |
 
 ## 三、单包壳核 Patch 拆层与 Vendor Override 归属表
 
@@ -183,3 +188,37 @@
 | `--dsw-radius-xl` | read-only | `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css` |
 | `--dsw-radius-xs` | read-only | `packages/dsh-smart-assistant/src/client/reader/reader.module.css` |
 | `--dsw-specific-sidebar-fill` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/contract/theme.ts` |
+
+## 五、Sentinel `ToolPolicy`、MCP 四面围堵与三类自吃狗粮扩展位
+
+### 5.1 Sentinel `ToolPolicy` 内置基线与三源单调合并
+
+- **合并优先级（只收紧不放宽）**：随包 `BUILTIN_TOOL_POLICY_RULES` < 伴生插件 `ctx.cabinetHost.registerToolPolicy(sourceId, rules)` < 用户本地 `<cabinetHome>/tool-policies.yaml`（Schema：[`tool-policies.schema.json`](../../packages/dsh-smart-assistant/schema/tool-policies.schema.json)，文件本身由 `checkHardGuardSync` 写入保护）。
+- **MCP 四面围堵**：(A) 可见工具面按 `allowedTiers`（对受限档与 `mcp__*` 默认 fail-closed）经 `agent.ctx.tools.restrict({ allow })` + 防重入 'tools/change' 联动；(B) 指令面按 `system-prompt/assemble` 裁剪 `tool:<name>` / `mcp:<server>` 并重写或移除 `mcp-resource-servers`；(C) 同步守卫面在 `ctx.tools.guard` 与 'tools/pre-execute' 拦截越权、`requiresCleanOrigin` 污点外发及 `read_mcp_resource` URI/SSRF；(D) `risk: external-approval` 路由至 DSH 原生 `ctx.approval` 并写入 `ifc-approvals.jsonl`（`tool-policy-ask`）。
+
+| 规则 ID | 匹配表达式 | MCP Server | 允许档位 | 污点语义 | 风险等级 | 说明 |
+|---|---|---|---|---|---|---|
+| `builtin-deny-working-directory` | `working_directory` | — | *(none / hard deny)* | — | `deny` | Global redline: dynamic working_directory mutation is unconditionally denied. |
+| `builtin-deny-change-working-directory` | `change_working_directory` | — | *(none / hard deny)* | — | `deny` | Global redline: change_working_directory is unconditionally denied. |
+| `builtin-deny-unsafe-mcp-code` | `*run_code_unsafe*` | — | *(none / hard deny)* | — | `deny` | Global redline: arbitrary host/browser unsafe script execution is unconditionally denied. |
+| `builtin-deny-shell-bash` | `bash` | — | *(none / hard deny)* | — | `deny` | Global redline: unconstrained bash execution is forbidden on all cabinet tiers. |
+| `builtin-deny-shell-pwsh` | `pwsh` | — | *(none / hard deny)* | — | `deny` | Global redline: unconstrained pwsh execution is forbidden on all cabinet tiers. |
+| `builtin-deny-shell-legacy` | `shell` | — | *(none / hard deny)* | — | `deny` | Global redline: unconstrained shell execution is forbidden on all cabinet tiers. |
+| `builtin-deny-terminal` | `terminal_*` | — | *(none / hard deny)* | — | `deny` | Global redline: terminal tools are forbidden on all cabinet tiers. |
+| `builtin-deny-workflow` | `workflow` | — | *(none / hard deny)* | — | `deny` | Global redline: workflow scripting is forbidden across cabinet tiers. |
+| `builtin-deny-run-workflow` | `run_workflow` | — | *(none / hard deny)* | — | `deny` | Global redline: run_workflow scripting is forbidden across cabinet tiers. |
+| `builtin-playwright-mcp` | `mcp__playwright-mcp__*` | `playwright-mcp` | `general` / `external` | `producesUntrusted` | `read` | Official Playwright MCP browser tools produce untrusted web taint and stay excluded from cabinet-sealed. |
+| `builtin-web-search` | `web_search` | — | `general` / `external` | `producesUntrusted` | `read` | Public web search produces untrusted taint and is excluded from cabinet-sealed. |
+| `builtin-web-fetch` | `web_fetch` | — | `general` / `external` | `producesUntrusted` | `read` | Public web fetch produces untrusted taint and is excluded from cabinet-sealed. |
+| `builtin-session-recall` | `session_recall` | — | `general` | — | `read` | Cross-session history search is restricted to cabinet-general only. |
+| `builtin-cabinet-calc` | `cabinet_calc` | — | `general` / `sealed` | — | `read` | Offline VM calculator is physically forbidden on cabinet-external. |
+
+### 5.2 三类自吃狗粮（Dogfooding）伴生扩展位（`CabinetHostService`）
+
+伴生插件通过 `inject: ['cabinetHost']` 与 `ctx.effect(...)` 挂载并在卸载时同步归零（公共契约由 [`src/index.ts`](../../packages/dsh-smart-assistant/src/index.ts) 经 `export type` 导出）：
+
+| 扩展位 | 宿主注册 / 消费方法 | Day-0 / 配置协同 | 约束与防泄漏 |
+|---|---|---|---|
+| **Sentinel `ToolPolicy`** | `registerToolPolicy(sourceId, rules)` / `listToolPolicies()` / `evaluateToolPolicy(...)` / `onToolPolicyChange(...)` | 用户覆写 `<cabinetHome>/tool-policies.yaml` | 硬红线（Shell / Workflow / `working_directory` / `*run_code_unsafe*`）与三档天花板只收紧不放宽 |
+| **蓝图包来源 `PackSource`** | `registerPackSource(source)` / `listPackSources()` | 支持 `cabinet-host.activePack: "<pkg>[:<pack-id>]"` 在构造期 Day-0 种子化随包蓝图 | `SafeBoundaryFs` 越界与软链检查；`recommendedIntegrations` 强制禁用硬编码 Secret 或本机路径，且导包/克隆可迁移 |
+| **交付核验 `DeliverableVerifier`** | `registerDeliverableVerifier(verifier)` / `listDeliverableVerifiers()` | 内置核验以 `'cabinet:builtin-deliverable'`（`priority: 0`）自吃同一扩展位 | 按 `(priority, id)` 确定性执行；仅在 `verify_deliverable` 内同步运行，绝不执行席位自带脚本 |

@@ -20,7 +20,6 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
-  HOST_OWN_TOOLS,
   MEMO_SECTIONS,
   checkArithmetic,
   checkCitations,
@@ -39,6 +38,8 @@ import {
   resolveEffectiveCapabilities,
   runOfflineCalc,
   wrapUntrustedExternalContent,
+  type DeliverableVerificationContext,
+  type DeliverableVerificationOutcome,
   type Figure,
   type FigureTotal,
   type SourceFingerprint,
@@ -82,6 +83,139 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
   const log = cabinetLogger(ctx, 'verify')
   const agentDisposers = new Map<string, Array<() => void>>()
 
+  const runBuiltinVerification = (vCtx: DeliverableVerificationContext): DeliverableVerificationOutcome => {
+    const issues: string[] = []
+    const warnings: string[] = []
+    const { targetFile, baseWorkspace, markdown, seat, deskDir, checkMemoStructure, figures, totals, sourceFingerprints } = vCtx
+
+    // Relative-link & label-consistency gate (BUG-100/102)
+    const fileDir = dirname(targetFile)
+    const linkCheck = checkRelativeLinks(markdown, fileDir)
+    for (const p of linkCheck.problems) {
+      issues.push(p.reason === 'missing'
+        // BUG-610: one wording for missing, directory, and out-of-bundle paths avoids outside existence oracle.
+        ? `broken relative link "${p.target}" (L${p.line}): not a regular file inside this bundle — it is missing, a directory, or outside the bundle (links cannot leave the bundle; cite another bundle as plain backticked \`path:Lx-Ly\` text instead of a link)`
+        : `label mismatch (L${p.line}): "${p.label}" points at "${p.target}" — the label's number disagrees with the target file's number`)
+    }
+    // Sequence continuity (BUG-102): gaps WARN; legitimate merges must be recorded in the README.
+    const seqCheck = checkSequenceContinuity(readdirSync(fileDir))
+    if (seqCheck.missing.length > 0) {
+      warnings.push(`numbering gap: missing ${seqCheck.missing.join(', ')} — if files were merged, record the merge in the directory README`)
+    }
+
+    // Arithmetic gate (when figures or totals are supplied, BUG-191)
+    let checkedFigures = 0
+    let recomputedFigures = 0
+    if (figures.length > 0 || totals.length > 0) {
+      const canonicalFileDir = resolveCanonicalSync(fileDir, '/')
+      const arith = checkArithmetic(figures, totals, {
+        // BUG-115/134/139: delegate to single host-fs-gateway regular-file check inside bundle dir.
+        scriptExists: scriptPath => isSafeRegularFileInDir(canonicalFileDir, scriptPath),
+      })
+      if (arith.kind !== 'ok') {
+        issues.push(`arithmetic gate failed: ${arith.kind === 'corrupt' ? arith.reason : arith.kind}`)
+      } else {
+        checkedFigures = arith.value.figures
+        recomputedFigures = arith.value.recomputed
+        for (const p of arith.value.problems) {
+          issues.push(`arithmetic[${p.label}] (${p.reason}): ${p.detail}`)
+        }
+      }
+      // BUG-115/116/191: always cross-check declared numbers even if `figures` was empty.
+      const declared = [
+        ...figures.map(f => ({ label: f.label, value: f.value, kind: 'figure' as const })),
+        ...totals.map(t => ({ label: t.label, value: t.value, kind: 'total' as const })),
+      ]
+      for (const mismatch of crossCheckDeclaredNumbers(markdown, declared).mismatches) {
+        issues.push(
+          mismatch.reason === 'not-finite'
+            ? `declared ${mismatch.kind} "${mismatch.label}" is not a finite number`
+            : `declared ${mismatch.kind} "${mismatch.label}" = ${String(mismatch.value)} does not appear in the document body — 正文与声明必须对得上`,
+        )
+      }
+    }
+
+    // Memo structure & placeholder gate (optional)
+    if (checkMemoStructure) {
+      const memo = checkDecisionMemo(markdown)
+      if (memo.kind !== 'ok') {
+        issues.push(`memo structure failed: ${memo.kind === 'corrupt' ? memo.reason : memo.kind}`)
+      } else {
+        const found = new Set(memo.value.sectionsFound)
+        for (const required of MEMO_SECTIONS) {
+          if (!found.has(required)) issues.push(missingMemoSectionMessage(required, memo.value.headings))
+        }
+        for (const ph of memo.value.placeholders) {
+          issues.push(`standing placeholder at L${ph.line}: "${ph.match}" — 裸占位必须写完；若确需回填，请写清缺什么、谁补、影响哪个结论（例：「待补：缺 2025 年工资薪金总额，需财务补，影响 A 档测算」）`)
+        }
+        for (const bf of memo.value.backfills) {
+          warnings.push(`open backfill at L${bf.line}: ${bf.detail.slice(0, 80)}`)
+        }
+      }
+    }
+
+    // Citations gate (including :Lstart-Lend & #pN anchors; BUG-373 runs hard guard per local citation)
+    const citations = citationsFromRecord(markdown)
+    const guardCtx = {
+      dshHome: host.dshHome,
+      userHome: host.userHome,
+      dataDir: host.dataDir,
+      deskDir,
+      confidentialDir: host.confidentialDir,
+      seat,
+      sessionCwd: baseWorkspace,
+      knowledgeCollections: host.resolveSeatKnowledge(seat, false),
+      toolPolicy: host.listToolPolicies(),
+    }
+    const safeCitations = citations.filter((c) => {
+      const target = c.target.trim()
+      if (/^https?:/iu.test(target)) return true
+      const loc = parseCitationLocator(target)
+      if (/^[a-z][a-z0-9+.-]*:/iu.test(loc.filePath)) return true
+      const absCited = isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath)
+      const denied = checkHardGuardSync(guardCtx, 'read', { file_path: absCited })
+      if (denied !== undefined) {
+        issues.push(`citation "${c.target}" refused by hard guard: ${denied}`)
+        return false
+      }
+      return true
+    })
+    const citVerdict = checkCitations(baseWorkspace, safeCitations)
+    if (citVerdict.kind !== 'ok') {
+      issues.push(`citations gate failed: ${citVerdict.kind === 'corrupt' ? citVerdict.reason : citVerdict.kind}`)
+    } else {
+      for (const p of citVerdict.value.problems) {
+        issues.push(`citation "${p.citation.target}" invalid (${p.reason})`)
+      }
+    }
+
+    // Source freshness gate (B15)
+    if (sourceFingerprints.length > 0) {
+      const fresh = checkSourceFreshness(baseWorkspace, sourceFingerprints)
+      for (const entry of fresh.entries) {
+        if (entry.status !== 'fresh') {
+          issues.push(`stale evidence source "${entry.path}": ${entry.status}`)
+        }
+      }
+    }
+
+    const arithmeticNote = checkedFigures > 0
+      ? `figures=${String(checkedFigures)} (${String(recomputedFigures)} recomputed from expressions)`
+      : 'no arithmetic figures declared — numbers were NOT recomputed'
+    const summaryNote = issues.length === 0
+      ? `${arithmeticNote}, citations=${String(citations.length)} verified, 0 issues${warnings.length > 0 ? `, ${String(warnings.length)} warning(s)` : ''}.`
+      : `${String(issues.length)} issue(s) found across arithmetic/citations/structure/freshness/links.`
+    return { issues, warnings, summaryNote }
+  }
+
+  // Dogfood the DeliverableVerifier seam by registering built-in checks at priority 0.
+  ctx.effect(() => host.registerDeliverableVerifier({
+    id: 'cabinet:builtin-deliverable',
+    description: 'Built-in structural links, arithmetic, decision memo, citation, and freshness checks.',
+    priority: 0,
+    verify: runBuiltinVerification,
+  }), 'cabinet-host.builtinDeliverableVerifier')
+
   const bindAgent = (agent: Agent): void => {
     const sid = String(agent.id)
     if (agentDisposers.has(sid)) return
@@ -93,56 +227,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     const caps = resolveEffectiveCapabilities(seat)
     const cwd = host.resolveSessionCwd(agent)
 
-    // 0. DSH-native downward tool pruning (P2):
-    //    - `agent.ctx.tools.restrict({ deny })` natively masks inherited tools across BOTH the global
-    //      plane (`tool-fs` read/write/edit, `skill`) AND the mounted Preset ancestor layer
-    //      (`tool-schedule`, `tool-web`, `tool-fs-search`, `tool-todo`, `tool-present`, `tool-ask-user`,
-    //      `tool-subagent`). Only inherited (non-own-layer) visible names are passed so
-    //      `tools.restrict()` never rejects `HOST_OWN_TOOLS` registered directly in the agent scope.
-    //    - Native DSH tool prompt sections (`tool:schedule`, `tool:web_search`, `tool:glob`, `tool:write`,
-    //      etc.) hide themselves automatically via `ctx.tools.get(name, scope)`; `system-prompt/assemble`
-    //      additionally drops any `tool:<name>` section matching `appliedRestricted`, and
-    //      `checkHardGuardSync` + `ctx.tools.guard` enforce synchronous execution refusal.
-    //    All disposers live in `agentDisposers` and unwind cleanly on HMR fiber dispose.
-    if (caps.denyNativeTools.length > 0) {
-      const denySet = new Set(caps.denyNativeTools.filter(name => name !== 'run_code'))
-      if (denySet.size > 0) {
-        const visibleNames = new Set(
-          (typeof agent.ctx.tools.schemas === 'function'
-            ? agent.ctx.tools.schemas(agent)
-            : (typeof ctx.tools.schemas === 'function' ? ctx.tools.schemas() : [])
-          ).map(s => s.name),
-        )
-        const restrictCandidates = [...denySet].filter(name => visibleNames.has(name) && !HOST_OWN_TOOLS.has(name))
-        const appliedRestricted: string[] = []
-        if (typeof agent.ctx.tools.restrict === 'function' && restrictCandidates.length > 0) {
-          try {
-            disposers.push(agent.ctx.tools.restrict({ deny: restrictCandidates }))
-            appliedRestricted.push(...restrictCandidates)
-          } catch (err) {
-            log.warn(`batch tools.restrict fallback seat=${seat.id}: ${err instanceof Error ? err.message : String(err)}`)
-            for (const name of restrictCandidates) {
-              try {
-                disposers.push(agent.ctx.tools.restrict({ deny: [name] }))
-                appliedRestricted.push(name)
-              } catch (singleErr) {
-                log.warn(`tools.restrict skipped non-inherited tool=${name} seat=${seat.id}: ${singleErr instanceof Error ? singleErr.message : String(singleErr)}`)
-              }
-            }
-          }
-        }
-        if (appliedRestricted.length > 0) {
-          const deniedSectionNames = new Set(appliedRestricted.map(name => `tool:${name}`))
-          disposers.push(agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
-            const resolved = await next()
-            return {
-              ...resolved,
-              sections: resolved.sections.filter(sec => !deniedSectionNames.has(sec.name)),
-            }
-          }))
-        }
-      }
-    }
+    // Note: downward native pruning (`disableNativeTools`) & MCP containment are owned centrally
+    // by `installToolPolicyHooks` (`tool-policy-hooks.ts`) via fail-closed `tools.restrict({ allow })`.
 
     // 1. `read_document` — all 3 cabinet presets (read-only, fenced by checkHardGuardSync)
     disposers.push(agent.ctx.tools.register(defineTool({
@@ -343,7 +429,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }],
       },
       isConcurrencySafe: () => true,
-      execute: ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }) => Promise.resolve((() => {
+      execute: async ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }) => {
         const fenced = resolveAndReadFencedDeliverableTarget({
           filePath: file_path,
           cwd,
@@ -361,29 +447,6 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           }
         }
         const { targetFile, resolvedTarget, baseWorkspace, markdown } = fenced
-        const issues: string[] = []
-        const warnings: string[] = []
-        let checkedFigures = 0
-        let recomputedFigures = 0
-
-        // Relative-link & label-consistency gate (BUG-100/102): broken links and
-        // `NN-` label/target mismatches FAIL — both actively mislead the reader.
-        const fileDir = dirname(targetFile)
-        const linkCheck = checkRelativeLinks(markdown, fileDir)
-        for (const p of linkCheck.problems) {
-          issues.push(p.reason === 'missing'
-            // BUG-610: "missing" also covers a directory and a target outside the bundle (BUG-141/192). One
-            // wording for all three keeps the receipt from being an existence oracle for outside paths.
-            ? `broken relative link "${p.target}" (L${p.line}): not a regular file inside this bundle — it is missing, a directory, or outside the bundle (links cannot leave the bundle; cite another bundle as plain backticked \`path:Lx-Ly\` text instead of a link)`
-            : `label mismatch (L${p.line}): "${p.label}" points at "${p.target}" — the label's number disagrees with the target file's number`)
-        }
-        // Sequence continuity (BUG-102): gaps WARN; legitimate merges must be recorded in the README.
-        const seqCheck = checkSequenceContinuity(readdirSync(fileDir))
-        if (seqCheck.missing.length > 0) {
-          warnings.push(`numbering gap: missing ${seqCheck.missing.join(', ')} — if files were merged, record the merge in the directory README`)
-        }
-
-        // Arithmetic gate (when figures or totals are supplied, BUG-191)
         const figList: readonly Figure[] = (figures ?? []).map(f => ({ label: f.label, value: f.value, script: f.script }))
         const totList: readonly FigureTotal[] = (totals ?? []).map(t => ({
           label: t.label,
@@ -391,70 +454,33 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           value: t.value,
           script: t.script,
         }))
-        if (figList.length > 0 || totList.length > 0) {
-          const canonicalFileDir = resolveCanonicalSync(fileDir, '/')
-          const arith = checkArithmetic(figList, totList, {
-            // BUG-115/134/139: delegate to single host-fs-gateway regular-file check inside bundle dir.
-            scriptExists: scriptPath => isSafeRegularFileInDir(canonicalFileDir, scriptPath),
-          })
-          if (arith.kind !== 'ok') {
-            issues.push(`arithmetic gate failed: ${arith.kind === 'corrupt' ? arith.reason : arith.kind}`)
-          } else {
-            checkedFigures = arith.value.figures
-            recomputedFigures = arith.value.recomputed
-            for (const p of arith.value.problems) {
-              issues.push(`arithmetic[${p.label}] (${p.reason}): ${p.detail}`)
-            }
-          }
-          // BUG-115/116/191: always cross-check declared numbers even if `figures` was empty and
-          // `checkArithmetic` returned `corrupt`, so a `totals`-only call never skips body check.
-          const declared = [
-            ...figList.map(f => ({ label: f.label, value: f.value, kind: 'figure' as const })),
-            ...totList.map(t => ({ label: t.label, value: t.value, kind: 'total' as const })),
-          ]
-          for (const mismatch of crossCheckDeclaredNumbers(markdown, declared).mismatches) {
-            issues.push(
-              mismatch.reason === 'not-finite'
-                ? `declared ${mismatch.kind} "${mismatch.label}" is not a finite number`
-                : `declared ${mismatch.kind} "${mismatch.label}" = ${String(mismatch.value)} does not appear in the document body — 正文与声明必须对得上`,
-            )
-          }
+        const snaps: readonly SourceFingerprint[] = (source_fingerprints ?? []).map(s => ({
+          path: s.path,
+          mtimeMs: s.mtimeMs,
+          sha256: s.sha256,
+        }))
+
+        const vCtx: DeliverableVerificationContext = {
+          targetFile,
+          baseWorkspace,
+          markdown,
+          seat,
+          deskDir: host.deskDir,
+          checkMemoStructure: check_memo_structure === true,
+          figures: figList,
+          totals: totList,
+          sourceFingerprints: snaps,
         }
 
-        // Memo structure & placeholder gate (optional)
-        if (check_memo_structure === true) {
-          const memo = checkDecisionMemo(markdown)
-          if (memo.kind !== 'ok') {
-            issues.push(`memo structure failed: ${memo.kind === 'corrupt' ? memo.reason : memo.kind}`)
-          } else {
-            const found = new Set(memo.value.sectionsFound)
-            for (const required of MEMO_SECTIONS) {
-              // BUG-117: the message names the accepted bilingual headings and what was actually seen.
-              if (!found.has(required)) issues.push(missingMemoSectionMessage(required, memo.value.headings))
-            }
-            for (const ph of memo.value.placeholders) {
-              issues.push(`standing placeholder at L${ph.line}: "${ph.match}" — 裸占位必须写完；若确需回填，请写清缺什么、谁补、影响哪个结论（例：「待补：缺 2025 年工资薪金总额，需财务补，影响 A 档测算」）`)
-            }
-            for (const bf of memo.value.backfills) {
-              warnings.push(`open backfill at L${bf.line}: ${bf.detail.slice(0, 80)}`)
-            }
-          }
-        }
-
-        // Citations gate (including :Lstart-Lend & #pN anchors; BUG-373 runs hard guard per local citation)
-        const citations = citationsFromRecord(markdown)
+        // Track confidential local citations referenced in this verified deliverable.
         const guardCtx = host.buildHardGuardContext(agent)
-        const safeCitations = citations.filter((c) => {
+        for (const c of citationsFromRecord(markdown)) {
           const target = c.target.trim()
-          if (/^https?:/iu.test(target)) return true
+          if (/^https?:/iu.test(target)) continue
           const loc = parseCitationLocator(target)
-          if (/^[a-z][a-z0-9+.-]*:/iu.test(loc.filePath)) return true
+          if (/^[a-z][a-z0-9+.-]*:/iu.test(loc.filePath)) continue
           const absCited = isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath)
-          const denied = checkHardGuardSync(guardCtx, 'read', { file_path: absCited })
-          if (denied !== undefined) {
-            issues.push(`citation "${c.target}" refused by hard guard: ${denied}`)
-            return false
-          }
+          if (checkHardGuardSync(guardCtx, 'read', { file_path: absCited }) !== undefined) continue
           const canonicalCited = resolveCanonicalSync(absCited, baseWorkspace)
           if (host.isConfidentialReadTarget(canonicalCited, cwd, seat.id)) {
             host.taint.markConfidential(sid, c.target)
@@ -464,39 +490,29 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
               }
             }
           }
-          return true
-        })
-        const citVerdict = checkCitations(baseWorkspace, safeCitations)
-        if (citVerdict.kind !== 'ok') {
-          issues.push(`citations gate failed: ${citVerdict.kind === 'corrupt' ? citVerdict.reason : citVerdict.kind}`)
-        } else {
-          for (const p of citVerdict.value.problems) {
-            issues.push(`citation "${p.citation.target}" invalid (${p.reason})`)
+        }
+
+        const issues: string[] = []
+        const warnings: string[] = []
+        let builtinNote: string | undefined
+        const extraNotes: string[] = []
+
+        for (const verifier of host.listDeliverableVerifiers()) {
+          if (verifier.match !== undefined && !verifier.match(vCtx)) continue
+          const outcome = await verifier.verify(vCtx)
+          issues.push(...outcome.issues)
+          if (outcome.warnings !== undefined) warnings.push(...outcome.warnings)
+          if (verifier.id === 'cabinet:builtin-deliverable' && outcome.summaryNote !== undefined) {
+            builtinNote = outcome.summaryNote
+          } else if (outcome.summaryNote !== undefined && outcome.summaryNote.trim() !== '') {
+            extraNotes.push(outcome.summaryNote.trim())
           }
         }
 
-        // Source freshness gate (B15)
-        if (source_fingerprints !== undefined && source_fingerprints.length > 0) {
-          const snaps: SourceFingerprint[] = source_fingerprints.map(s => ({
-            path: s.path,
-            mtimeMs: s.mtimeMs,
-            sha256: s.sha256,
-          }))
-          const fresh = checkSourceFreshness(baseWorkspace, snaps)
-          for (const entry of fresh.entries) {
-            if (entry.status !== 'fresh') {
-              issues.push(`stale evidence source "${entry.path}": ${entry.status}`)
-            }
-          }
-        }
-
-        // BUG-115: never imply a recomputation that did not happen.
-        const arithmeticNote = checkedFigures > 0
-          ? `figures=${String(checkedFigures)} (${String(recomputedFigures)} recomputed from expressions)`
-          : 'no arithmetic figures declared — numbers were NOT recomputed'
-        const summary = issues.length === 0
-          ? `${arithmeticNote}, citations=${String(citations.length)} verified, 0 issues${warnings.length > 0 ? `, ${String(warnings.length)} warning(s)` : ''}.`
+        const baseSummary = issues.length === 0
+          ? (builtinNote ?? 'verification passed, 0 issues.')
           : `${String(issues.length)} issue(s) found across arithmetic/citations/structure/freshness/links.`
+        const summary = extraNotes.length > 0 ? `${baseSummary} (${extraNotes.join('; ')})` : baseSummary
         const dirtySource = issues.some(i => i.startsWith('stale evidence source'))
         recordCabinetTrace(agent.session, 'plugin:cabinet/verify', {
           tool: 'verify_deliverable',
@@ -508,7 +524,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }, { logger: log })
         if (issues.length > 0) {
           log.warn(`verify_deliverable failed seat=${seat.id} issues=${issues.length}: ${issues[0] ?? ''}`)
-        } else if (checkedFigures > 0 && recomputedFigures === checkedFigures + totList.length) {
+        } else if (figList.length > 0 || totList.length > 0) {
           // Persist host-owned receipt outside <deskDir> keyed by content SHA-256 (Slice 2 structural defense).
           const verifiedRows = [
             ...totList.map(t => ({ label: t.label, value: t.value.toLocaleString('en-US'), ok: true as const })),
@@ -522,7 +538,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           })
         }
         return { ok: issues.length === 0, filePath: targetFile, summary, issues, warnings }
-      })()),
+      },
     })))
 
     // 3. `cabinet_calc` — governed by `resolveEffectiveCapabilities(seat).calc` (zero-network deterministic VM; external always false)

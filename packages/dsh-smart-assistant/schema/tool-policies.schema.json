@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-smart-assistant/schema/tool-policies.schema.json",
+  "title": "Cabinet Sentinel tool-policies.yaml",
+  "description": "Editor/Agent aid for `<cabinetHome>/tool-policies.yaml`. The core validator (src/core/ifc/tool-policy.ts VALID_DOC_KEYS/VALID_RULE_KEYS/VALID_TAINT_KEYS) is the SOLE runtime authority; kept in sync by tests/core/schema-sync.spec.ts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "rules"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "rules": {
+      "type": "array",
+      "description": "Sentinel tool and MCP policy rules layered over built-in baseline and companion plugin rules (tighten-only under physical tier ceilings).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["match", "allowedTiers", "risk"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "match": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.:*-]{1,120}$",
+            "description": "Exact tool name, wildcard pattern (`mcp__crm__*`, `*run_code_unsafe*`), or `mcp-resource:<server>`."
+          },
+          "mcpServer": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+            "description": "MCP server ID used when filtering `mcp:<server>` prompt sections and gating `MCP_RESOURCE_TOOLS`."
+          },
+          "allowedTiers": {
+            "type": "array",
+            "items": { "enum": ["cabinet-general", "cabinet-external", "cabinet-sealed"] }
+          },
+          "taint": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "producesUntrusted": { "type": "boolean" },
+              "readsConfidential": { "type": "boolean" },
+              "requiresCleanOrigin": { "type": "boolean" }
+            }
+          },
+          "risk": { "enum": ["read", "local-draft", "external-approval", "deny"] },
+          "description": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

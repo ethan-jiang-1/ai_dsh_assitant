@@ -10,9 +10,13 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isInsideDir, resolveCanonicalSync } from '../ifc/paths.ts'
 
+/** File fingerprint recorded at analysis time for deliverable source freshness verification. */
 export interface SourceFingerprint {
+  /** Workspace-relative or absolute path of the cited evidence file. */
   readonly path: string
+  /** Last modified timestamp in milliseconds captured when read. */
   readonly mtimeMs: number
+  /** Hex-encoded SHA-256 digest of the file contents captured when read. */
   readonly sha256: string
 }
 

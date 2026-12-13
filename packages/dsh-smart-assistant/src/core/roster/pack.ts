@@ -5,8 +5,9 @@
  * @module src/core/roster/pack
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { buildFrozenPromptSnapshot, PEER_ROUTING_CUE_MAX_CHARS, type CabinetSessionRole } from '../brain/snapshot.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
@@ -24,6 +25,7 @@ import {
   type FilteredSkillEntry,
   type SkillPreviewEntry,
 } from './capabilities.ts'
+import { validateRecommendedIntegrations } from './integrations.ts'
 import {
   resolveSeatKnowledgeCollections,
   validateSeatKnowledge,
@@ -42,6 +44,7 @@ import type {
   CabinetManifest,
   CabinetPresetId,
   KnowledgeCollectionSpec,
+  RecommendedIntegrationSpec,
   SeatRoutingContract,
   SeatSpec,
 } from './types.ts'
@@ -57,31 +60,147 @@ export interface ResolvedBlueprintPackLocation {
   readonly requestedId: string
   readonly resolvedId?: string
   readonly packDir?: string
-  readonly source?: 'user-home' | 'bundled' | 'fallback-default'
+  readonly source?: 'user-home' | 'bundled' | 'package' | 'fallback-default'
+  readonly packageName?: string
   readonly warning?: string
 }
 
+const PACKAGE_PACK_SPEC_RE = /^(@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*|[a-z0-9][a-z0-9._-]*)(?::([a-z0-9][a-z0-9-]{0,47}))?$/u
+
+interface ParsedPackagePackSpec {
+  readonly packageName: string
+  readonly packId?: string
+}
+
+function parsePackagePackSpec(raw: string): ParsedPackagePackSpec | undefined {
+  if (!raw.startsWith('@') && !raw.includes(':')) return undefined
+  if (raw.includes('..') || raw.includes('\\')) return undefined
+  const m = PACKAGE_PACK_SPEC_RE.exec(raw)
+  if (m?.[1] === undefined) return undefined
+  return {
+    packageName: m[1],
+    ...(m[2] !== undefined ? { packId: m[2] } : {}),
+  }
+}
+
+function resolvePackageRootDir(packageName: string, searchBases: readonly string[]): string | undefined {
+  const pkgSegments = packageName.split('/')
+  for (const base of searchBases) {
+    try {
+      const req = createRequire(join(base, 'package.json'))
+      const pkgJsonPath = req.resolve(`${packageName}/package.json`)
+      return realpathSync(dirname(pkgJsonPath))
+    } catch {
+      const directCandidate = join(base, 'node_modules', ...pkgSegments, 'package.json')
+      if (existsSync(directCandidate)) {
+        try {
+          return realpathSync(dirname(directCandidate))
+        } catch {
+          // continue searching next base
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+function resolvePackInsidePackage(
+  spec: ParsedPackagePackSpec,
+  searchBases: readonly string[],
+): { readonly resolvedId: string; readonly packDir: string } | { readonly error: string } {
+  const pkgRoot = resolvePackageRootDir(spec.packageName, searchBases)
+  if (pkgRoot === undefined) {
+    return { error: `companion package "${spec.packageName}" could not be resolved from active search bases` }
+  }
+  const opened = SafeBoundaryFs.open({ root: pkgRoot, label: `companion package "${spec.packageName}"` })
+  if (opened.kind !== 'ok') {
+    return { error: 'reason' in opened ? opened.reason : opened.kind }
+  }
+  let targetPackId = spec.packId
+  if (targetPackId === undefined) {
+    const packsRel = asRelativePath('packs')
+    if (packsRel.kind !== 'ok') return { error: packsRel.kind }
+    const listing = opened.value.list(packsRel.value)
+    if (listing.kind !== 'ok' || listing.value.length === 0) {
+      return { error: `companion package "${spec.packageName}" has no packs/ directory` }
+    }
+    const candidates = listing.value.filter(entry => SEAT_ID_RE.test(entry))
+    if (candidates.includes(DEFAULT_BLUEPRINT_PACK_ID)) {
+      targetPackId = DEFAULT_BLUEPRINT_PACK_ID
+    } else if (candidates.length === 1 && candidates[0] !== undefined) {
+      targetPackId = candidates[0]
+    } else {
+      return { error: `companion package "${spec.packageName}" contains packs [${candidates.join(', ')}]; specify "${spec.packageName}:<pack-id>"` }
+    }
+  }
+  const packDirCheck = lstatSync(join(opened.value.root, 'packs', targetPackId), { throwIfNoEntry: false })
+  if (packDirCheck?.isSymbolicLink()) {
+    return { error: `companion pack "${spec.packageName}:${targetPackId}" refused symlinked pack directory` }
+  }
+  const manifestRel = asRelativePath(`packs/${targetPackId}/${PACK_MANIFEST_FILE}`)
+  if (manifestRel.kind !== 'ok') return { error: manifestRel.kind }
+  const manifestFile = opened.value.resolveRegularFile(manifestRel.value)
+  if (manifestFile.kind !== 'ok') {
+    const detail = manifestFile.kind === 'absent'
+      ? `missing packs/${targetPackId}/${PACK_MANIFEST_FILE}`
+      : ('reason' in manifestFile ? manifestFile.reason : manifestFile.kind)
+    return { error: `companion package "${spec.packageName}" (${detail})` }
+  }
+  return {
+    resolvedId: targetPackId,
+    packDir: dirname(manifestFile.value),
+  }
+}
+
 /**
- * Resolve `activePack` across `<dshHome>/packs/<id>` (user-installed packs first) and
- * `<packageDir>/packs/<id>` (shipped packs), falling back cleanly to the default pack with
- * an explicit warning when a non-default or invalid pack ID is missing.
+ * Resolve `activePack` across `<dshHome>/packs/<id>` (user-installed packs first),
+ * `<packageDir>/packs/<id>` (shipped packs), and Day-0 installed npm companion packages
+ * (`<pkgName>` or `<pkgName>:<pack-id>` fenced by `SafeBoundaryFs`), falling back cleanly
+ * to the default pack with an explicit warning when resolution fails.
  */
 export function resolveBlueprintPackLocation(options: {
   readonly packageDir: string
   readonly dshHome?: string | undefined
   readonly activePack?: string | undefined
+  readonly resolveFromDirs?: readonly string[] | undefined
 }): ResolvedBlueprintPackLocation {
-  const { packageDir, dshHome, activePack } = options
+  const { packageDir, dshHome, activePack, resolveFromDirs } = options
   const trimmed = activePack?.trim() ?? ''
   const requestedId = trimmed !== '' ? trimmed : DEFAULT_BLUEPRINT_PACK_ID
   const bundledDefault = join(packageDir, 'packs', DEFAULT_BLUEPRINT_PACK_ID)
 
   if (!SEAT_ID_RE.test(requestedId)) {
+    const packageSpec = parsePackagePackSpec(requestedId)
+    if (packageSpec !== undefined) {
+      const searchBases = [
+        ...(resolveFromDirs ?? []),
+        ...(dshHome !== undefined ? [dshHome] : []),
+        packageDir,
+        process.cwd(),
+      ]
+      const pkgRes = resolvePackInsidePackage(packageSpec, searchBases)
+      if ('packDir' in pkgRes) {
+        return {
+          requestedId,
+          resolvedId: pkgRes.resolvedId,
+          packDir: pkgRes.packDir,
+          source: 'package',
+          packageName: packageSpec.packageName,
+        }
+      }
+      const hasDefault = existsSync(bundledDefault)
+      return {
+        requestedId,
+        ...(hasDefault ? { resolvedId: DEFAULT_BLUEPRINT_PACK_ID, packDir: bundledDefault, source: 'fallback-default' as const } : {}),
+        warning: `${pkgRes.error}; ${hasDefault ? `falling back to "${DEFAULT_BLUEPRINT_PACK_ID}"` : 'no default pack available'}`,
+      }
+    }
+
     const hasDefault = existsSync(bundledDefault)
     return {
       requestedId,
       ...(hasDefault ? { resolvedId: DEFAULT_BLUEPRINT_PACK_ID, packDir: bundledDefault, source: 'fallback-default' as const } : {}),
-      warning: `invalid activePack "${requestedId}" (must be kebab-case identifier); ${hasDefault ? `falling back to "${DEFAULT_BLUEPRINT_PACK_ID}"` : 'no default pack available'}`,
+      warning: `invalid activePack "${requestedId}" (must be kebab-case identifier or <pkg>[:<pack-id>]); ${hasDefault ? `falling back to "${DEFAULT_BLUEPRINT_PACK_ID}"` : 'no default pack available'}`,
     }
   }
 
@@ -133,6 +252,7 @@ export interface PackManifest {
   readonly organization: PackOrganizationSpec
   readonly seats: readonly string[]
   readonly knowledge?: readonly KnowledgeCollectionSpec[]
+  readonly recommendedIntegrations?: readonly RecommendedIntegrationSpec[]
 }
 
 export interface CompiledCabinetPack {
@@ -196,7 +316,17 @@ export function sha256Hex(content: string | Buffer): string {
   return createHash('sha256').update(content).digest('hex')
 }
 
-const PACK_KEYS = new Set(['schemaVersion', 'id', 'name', 'description', 'organization', 'seats', 'knowledge', '$schema'])
+const PACK_KEYS = new Set([
+  'schemaVersion',
+  'id',
+  'name',
+  'description',
+  'organization',
+  'seats',
+  'knowledge',
+  'recommendedIntegrations',
+  '$schema',
+])
 const ORG_KEYS = new Set(['topology', 'primarySeatId', 'autoConnectNewSeatsToPrimary', 'groups', 'lobbyTriageGuidance'])
 const GROUP_KEYS = new Set(['id', 'label', 'seats'])
 
@@ -306,6 +436,9 @@ export function parseAndValidatePackManifest(raw: unknown): ReadResult<PackManif
   const sharedKnowledge = validateSeatKnowledge(raw.knowledge, 'cabinet-general', 'confidential', 'pack.yaml')
   if (sharedKnowledge.kind !== 'ok') return sharedKnowledge
 
+  const recommendedIntegrations = validateRecommendedIntegrations(raw.recommendedIntegrations, 'pack.yaml')
+  if (recommendedIntegrations.kind !== 'ok') return recommendedIntegrations
+
   return ok({
     schemaVersion: 1,
     id: raw.id.trim(),
@@ -320,6 +453,7 @@ export function parseAndValidatePackManifest(raw: unknown): ReadResult<PackManif
     },
     seats,
     ...(sharedKnowledge.value !== undefined && sharedKnowledge.value.length > 0 ? { knowledge: sharedKnowledge.value } : {}),
+    ...(recommendedIntegrations.value !== undefined ? { recommendedIntegrations: recommendedIntegrations.value } : {}),
   })
 }
 

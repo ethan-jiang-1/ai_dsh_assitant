@@ -20,6 +20,9 @@
    - **核验可信度分级**：交付目录里的 `verification.json` 是席位自写材料，宿主逐条把声明数字回溯到交付正文（`crossCheckDeclaredNumbers`）：全部对得上才标 `host-recomputed`（界面「已机械复核」），否则标 `seat-declared`（界面「席位自报，未经宿主复算」）并附降级原因；
    - 45s 后台无工具巩固仅提取直接人类原话（`source.kind === 'user'`），冲突冻结进 `shared/conflicts.json` 交人二选一；
    - 异步 `cabinet_ask`（默认 `wait: false`）经 `primaryAgent.followup()`（`派单回传` / `DISPATCH_RESULT_SOURCE_KIND`，历史旧值 `cabinet-dispatch-result`，`form: 'notice'`，绝不用 `inject()`）与 1.5s 合并窗回流，设 `maxConsecutiveWakes = 3` 硬熔断（仅人类发新消息重置）；显式 `wait: true` 仍监听 `approval/asked` 与 `ask_user_question` 杜绝死锁。
+7. **Sentinel `ToolPolicy` 与 MCP 四面围堵**：
+   - **三源单调合并**：`BUILTIN_TOOL_POLICY_RULES` < 伴生插件 `ctx.cabinetHost.registerToolPolicy(sourceId, rules)` < 用户 `<cabinetHome>/tool-policies.yaml`（`tool-policies.yaml` 由 `checkHardGuardSync` 保护防模型篡改）；所有合并只收紧不放宽，Shell / Workflow / `working_directory` / `*run_code_unsafe*` 永久锁定 `deny`，外网工具与外部 MCP 默认被钳出 `cabinet-sealed`；
+   - **MCP 四面围堵**：(A) 对受限档与未知 `mcp__*` 工具采用 fail-closed `agent.ctx.tools.restrict({ allow })` 并以防重入签名幂等响应 `'tools/change'` 事件；(B) `system-prompt/assemble` 裁剪未授权 `tool:<name>` / `mcp:<server>` 段并重写或移除 `mcp-resource-servers`；(C) `ctx.tools.guard` 与 `'tools/pre-execute'` 同步校核 `evaluateToolPolicy`、`requiresCleanOrigin`（会话持有 `untrustedInput` 即硬拒）及 `risk: 'external-approval'`（转原生 `ctx.approval` 并记 `tool-policy-ask` 审计）；(D) `list_mcp_resources` / `list_mcp_resource_templates` / `read_mcp_resource` 按 `arguments.server` 校验授权并传导 `untrustedInput` / `confidentialRead`，其中 `read_mcp_resource` 放行已授权服务自定义资源 URI scheme（仍硬拒 `file:`/`view-source:`/`javascript:`/`data:`/`vbscript:` 与 `http(s)` SSRF）。
 
 ## 二、5 条 DSH 跨版本护栏 + 防拆会话铁律（Gate 2 硬守）
 
@@ -31,5 +34,5 @@
 
 ## 三、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **安全与隔离决策正本**：[幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [动态 `confidentialRead` Lite-IFC 与来源分轨活记忆](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [单事项污点隔离与受控跨档子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [原生 `ignorable` 留痕与脱敏日志](../../notes/implemented/feature/2026-11-29-native-runtime-observability-and-diagnostics.md)
+- **安全与隔离决策正本**：[Sentinel ToolPolicy、MCP 四面围堵与三类狗粮伴生扩展位](../../notes/implemented/architecture/2026-12-13-sentinel-tool-policy-and-companion-seams.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [动态 `confidentialRead` Lite-IFC 与来源分轨活记忆](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [单事项污点隔离与受控跨档子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [原生 `ignorable` 留痕与脱敏日志](../../notes/implemented/feature/2026-11-29-native-runtime-observability-and-diagnostics.md)
 - **已否决禁区（重提前先读重启条件）**：[V1 单主脑 / 外置不可关写工具面 / 自绘外壳](../../notes/rejected/architecture/2026-11-27-v1-pivot.md)

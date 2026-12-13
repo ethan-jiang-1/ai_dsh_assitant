@@ -1,6 +1,6 @@
 # 伴生扩展与五阶定制 Cookbook
 
-> 本指南面向继承本仓或基于 DSH 编写伴生插件的 **Coding Agent 与开发者**。先在 [`docs/reference/customization-atlas.generated.md`](../reference/customization-atlas.generated.md)（源码自动派生）查清工具、Schema、Patch 与 `SlotMap` 实况，再按变更半径选最低一阶动手；切忌在不理解 DSH 作用域机制前再造第二套插件系统。架构决策正本见 [显性单源图谱与壳核拆层 Note](../../notes/implemented/architecture/2026-12-13-customization-legibility-and-shell-split.md)。
+> 本指南面向继承本仓或基于 DSH 编写伴生插件的 **Coding Agent 与开发者**。先在 [`docs/reference/customization-atlas.generated.md`](../reference/customization-atlas.generated.md)（源码自动派生）查清工具、Schema、Patch 与 `SlotMap` 实况，再按变更半径选最低一阶动手；切忌在不理解 DSH 作用域机制前再造第二套插件系统。架构决策正本见 [显性单源图谱与壳核拆层 Note](../../notes/implemented/architecture/2026-12-13-customization-legibility-and-shell-split.md) 与 [Sentinel ToolPolicy 与伴生扩展位 Note](../../notes/implemented/architecture/2026-12-13-sentinel-tool-policy-and-companion-seams.md)。
 
 ## 五阶参与阶梯总览
 
@@ -9,7 +9,7 @@
 | **L0 对话态养成** | 教幕僚新规矩、经验技能或例程，不改仓库 | 运行态对话（`remember_preference` / `propose_skill` / `ingest_knowledge` / `/routine`） | 否 | 对话内确认提案卡 / `pnpm cabinet:inspect <cabinetHome>` |
 | **L1 声明式蓝图包** | 新增/改编幕僚席位、技能、知识库、路由话术或客厅分发规则 | `packs/<id>/`（`pack.yaml`、`seat.yaml`、`SOUL.md`、`knowledge/`）与用户技能根 | 否 | `pnpm cabinet:validate` · `pnpm cabinet:preview-prompt <seat>` |
 | **L2 Profile Overlay** | 为开发者/高级用户恢复原生生态 UI（Agent Teams / 插件管理 / 轨迹 / 终端），或覆盖本地环境项 | `--patch`（如 [`power-user.overlay.yml`](../../tools/dev/overlays/power-user.overlay.yml)）或 `<profile>/cordis.patch.yml` | 否 | `pnpm dsh --profile <p> --dump-config` · Gate 8 / Rung 4 组合校验 |
-| **L3 外部 MCP 与伴生 Cordis 插件** | 接入外部系统工具/资源（Notion/Slack/SQL/自研服务）或新增独立宿主/客户端扩展插件 | Profile 添加 `mcp-manager` 配置或独立 npm Cordis 插件（复用 `dsh` 原生接口） | 否（新插件独立包，不改本仓核） | 独立插件走 DSH 五级台阶（禁 `export default` + `ctx.effect` 自动卸载） |
+| **L3 外部 MCP 与伴生 Cordis 插件** | 接入外部系统工具/资源（Notion/Slack/SQL/自研服务）或扩展 Sentinel 策略、行业蓝图包与交付核验器 | Profile 配 `dsh-mcp-manager` + `<cabinetHome>/tool-policies.yaml`，或独立 npm Cordis 插件消费 `ctx.cabinetHost` 扩展位 | 否（独立包，零改本仓 `src/`） | 参照 [`reference-companion-bundle`](../../tests/fixtures/reference-companion-bundle/index.ts) 跑通 DSH Rung 1–4 组合与 `dispose()` 归零 |
 | **L4 修改本仓核与适配层** | 新增核心安全规则、主机工具、Lite-IFC 污点规则或驱动级桌面 UI 槽位 | `packages/dsh-smart-assistant/src/{core,host,client}/` + `patches/` + 对应单测与门禁 | **是**（先按 Rule 6 立/锁 `_backlog/issues/` 卡） | `pnpm docs:atlas` → `pnpm check` → `pnpm probe:gates` → `pnpm e2e` → `pnpm install-parity` |
 
 ---
@@ -48,12 +48,52 @@ pnpm dsh --profile dev --patch "$PWD/tools/dev/overlays/power-user.overlay.yml" 
 
 ## 三、L3 · 外部 MCP 与伴生 Cordis 插件怎么写才合拍
 
-当需求超出声明式蓝图，但又不需要改本仓 `src/core` / `src/host` 时，写独立 **伴生 Cordis 插件**（或接外部 MCP server）：
+当需求超出声明式蓝图，但又不需要改本仓 `src/core` / `src/host` 时，写独立 **伴生 Cordis 插件**（或接外部 MCP server + `<cabinetHome>/tool-policies.yaml`）：
 
-1. **接外部工具优先走 DSH `mcp-manager`**：通过 MCP 暴露领域工具；注意 Lite-IFC 将全部 `mcp__*` 工具默认视作不可信输入来源（`untrustedInput`），且危险代码执行类 MCP 工具由 `checkHardGuardSync` 与 `TOOL_CATALOG` 硬拒。
-2. **宿主/客户端伴生 Cordis 插件铁律**：
-   - **纯具名导出（禁 `export default`）**：宿主/客户端入口只导出 `name`、`inject`、`apply`（与可选 `Config` / `Service`）；`Loader.unwrapExports` 遇到 `export default` 会静默丢弃命名空间（见 [`docs/policy.md`](../policy.md) 门禁 2）；
-   - **用 `ctx.effect(...)` 管理全部副作用**：工具注册、事件监听、客户端 `slots.register(...)` / CSS 注入一律套在 `ctx.effect` 内，确保 HMR 与卸载零残留；
+1. **接外部 MCP 工具与共享资源走 Sentinel `ToolPolicy` 四面围堵**：
+   - **认证与连接复用 DSH 原生 `dsh-mcp-manager`**：凭据采用 `${credential:REF}` 引用，严禁在本仓或伴生包写死明文密钥；
+   - **默认 fail-closed 围堵**：未授权的 `mcp__*` 工具会自动被 Sentinel `tools.restrict({ allow })` 从受限档隐藏、同步剔除 `mcp:<server>` / `mcp-resource-servers` 提示段，并在 `ctx.tools.guard` / `'tools/pre-execute'` 钩子硬拒越权调用与共享 MCP 资源工具（`list_mcp_resources` / `list_mcp_resource_templates` / `read_mcp_resource`）；
+   - **用户级策略收敛**：不写伴生插件也可直接在 `<cabinetHome>/tool-policies.yaml`（[`schema/tool-policies.schema.json`](../../packages/dsh-smart-assistant/schema/tool-policies.schema.json)）按规则声明 `allowedTiers`、`taint`（`producesUntrusted` / `readsConfidential` / `requiresCleanOrigin`）与 `risk`（`external-approval` 自动路由 DSH 原生 `ctx.approval`）。
+2. **伴生 Cordis 插件消费 `CabinetHostService` 三类自吃狗粮扩展位**（完整运行样例见 [`tests/fixtures/reference-companion-bundle/`](../../tests/fixtures/reference-companion-bundle/index.ts)）：
+   - **纯具名导出 + 类型导入**：入口仅具名导出 `name`、`inject: ['cabinetHost']`、`apply`（禁 `export default`），从 `dsh-smart-assistant` 经 `export type` 引入扩展类型并通过 `ctx.effect(...)` 返回全部卸载函数，确保 HMR 与卸载零残留：
+
+```ts
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from 'dsh-smart-assistant'
+
+export const name = 'my-legal-companion'
+export const inject = ['cabinetHost'] as const
+
+export function apply(ctx: Context): void {
+  const host = ctx.get('cabinetHost')
+  if (host === undefined) return
+  ctx.effect(() => {
+    const offPolicy = host.registerToolPolicy('my-legal-companion', [{
+      id: 'crm-read',
+      match: 'mcp__crm__lookup',
+      mcpServer: 'crm',
+      allowedTiers: ['cabinet-general', 'cabinet-external'],
+      taint: { producesUntrusted: true },
+      risk: 'read',
+    }])
+    const offPack = host.registerPackSource({
+      id: 'my-legal-companion:legal-brief',
+      displayName: 'Legal Brief Pack',
+      packDir: '/abs/path/inside/package/packs/legal-brief',
+      packageName: 'my-legal-companion',
+    })
+    const offVerifier = host.registerDeliverableVerifier({
+      id: 'legal:governing-law-check',
+      priority: 50,
+      match: v => v.targetFile.endsWith('.legal.md'),
+      verify: v => ({ issues: v.markdown.includes('## Governing Law') ? [] : ['missing Governing Law section'] }),
+    })
+    return () => { offVerifier(); offPack(); offPolicy() }
+  }, 'my-legal-companion.seams')
+}
+```
+
+   - **Day-0 伴生蓝图首启**：因 `CabinetHostService` 构造期早于伴生插件 `apply()` 执行首启种子，如需在安装新 Profile 时直接种出伴生包内蓝图，只需在 Profile `cordis.patch.yml` 将 `cabinet-host.config.activePack` 设为 `<pkgName>[:<pack-id>]`（如 `@cabinet-test/reference-companion:legal-brief`），宿主会在构造期经 `SafeBoundaryFs` 安全解析包内 `packs/<pack-id>/`。
    - **按 Rung 1–4 验证**：参照 [`docs/testing.md`](../testing.md) 用真 `Loader` + `boot()` 测通导出、行为、`dispose()` 卸载与真实 `bundlePatchPaths` 组合。
 
 ---

@@ -1,6 +1,6 @@
 # 幕僚定制与蓝图包指南（Cabinet Customization）
 
-> 本指南说明如何一眼看清本仓幕僚的**组织结构、个体能力边界、技能与例程**，以及如何安全定制新幕僚或整套行业编队，同时 100% 守住 DSH 原生契约与物理三档隔离红线。全景矩阵查表见 [`docs/reference/customization-atlas.generated.md`](../reference/customization-atlas.generated.md)，L0–L4 分阶扩展与伴生插件指北见 [`docs/guides/companion-extension-cookbook.md`](companion-extension-cookbook.md)，架构决策理由见 [显性单源图谱与壳核拆层 Note](../../notes/implemented/architecture/2026-12-13-customization-legibility-and-shell-split.md)。
+> 本指南说明如何一眼看清本仓幕僚的**组织结构、个体能力边界、技能与例程**，以及如何安全定制新幕僚或整套行业编队，同时 100% 守住 DSH 原生契约与物理三档隔离红线。全景矩阵查表见 [`docs/reference/customization-atlas.generated.md`](../reference/customization-atlas.generated.md)，L0–L4 分阶扩展与伴生插件指北见 [`docs/guides/companion-extension-cookbook.md`](companion-extension-cookbook.md)，架构决策理由见 [显性单源图谱与壳核拆层 Note](../../notes/implemented/architecture/2026-12-13-customization-legibility-and-shell-split.md) 与 [Sentinel ToolPolicy 与伴生扩展位 Note](../../notes/implemented/architecture/2026-12-13-sentinel-tool-policy-and-companion-seams.md)。
 
 ## 一、显性目录契约：一个目录看清一套编队，一个子目录看清一名幕僚
 
@@ -22,7 +22,9 @@ packages/dsh-smart-assistant/packs/executive-cabinet/
         └── MEMORY.md           # 初始席位记忆模板
 ```
 
-- **首次引导与防复生**：首次启动按 `cabinet-host.activePack`（默认 `executive-cabinet`）按优先级查找 `<dshHome>/packs/<id>` 与随包 `packs/<id>/`（找不到指定包时显式记录 warning 并回退默认包），编译并种出 `<cabinetHome>/`；同步写入 `<cabinetHome>/.pack-lock.json` 记录初始文件 `sha256`，**包升级永不覆盖用户修改，已删除的示范席位重启永不复生**。
+- **首次引导、伴生包解析与防复生**：首次启动按 `cabinet-host.activePack`（默认 `executive-cabinet`）依次查找 `<dshHome>/packs/<id>`、随包 `packs/<id>/`，并支持包说明符 `<pkgName>` / `<pkgName>:<pack-id>`（通过 `SafeBoundaryFs` 直接解析已安装伴生 npm 包随附的 `packs/<pack-id>/`，找不到指定包时显式记录 warning 并回退默认包），编译并种出 `<cabinetHome>/`；同步写入 `<cabinetHome>/.pack-lock.json` 记录初始文件 `sha256`，**包升级永不覆盖用户修改，已删除的示范席位重启永不复生**。
+- **推荐集成声明（`recommendedIntegrations`）**：`pack.yaml` 与 `seat.yaml` 支持声明建议接驳的外部 MCP 服务（`server` / `summary` / 可选 `credentialRefs` / `suggestedPolicies`）；严禁硬编码真实凭据（`sk-*`/`ghp_*` 等）或本机私密路径，`export-seat` 与 `cloneSeatSafe` 会强制校验并过滤剥离其中任何不安全凭据/本机路径（仅保留可移植符号 `credentialRefs`）。
+- **本地 Sentinel 工具策略覆写（`<cabinetHome>/tool-policies.yaml`）**：用户可按 [`schema/tool-policies.schema.json`](../../packages/dsh-smart-assistant/schema/tool-policies.schema.json) 进一步收紧任意原生工具或 `mcp__*` / `mcp-resource:<server>` 的允许档位（`allowedTiers`）、污点（`taint`）与审批风险（`risk: read | local-draft | external-approval | deny`）；合并遵循只收紧不放宽单调规则，物理红线永不可放宽。
 - **向下兼容**：历史运行态实例（无 `advisors/<id>/seat.yaml`，字段全在 `cabinet.yaml`）无损继续运行；若存在 `advisors/<id>/seat.yaml`，宿主启动时以 `seat.yaml` 声明覆写静态字段，保留 `cabinet.yaml` 的运行态 `currentSessionId` / `revision` / `deskDir`。
 
 ## 二、两层能力模型：三档物理天花板 + 原生细粒度裁剪
@@ -100,5 +102,5 @@ pnpm cabinet:upgrade-preview <cabinetHome> [packDir]     # 3-way 蓝图升级预
 ## 六、不可逾越的安全与 DSH 原生边界
 
 - **三档物理天花板不可突破**（详见 [`docs/contracts/presets.md`](../contracts/presets.md) 与 [`docs/contracts/security.md`](../contracts/security.md)）：`cabinet-external` 永不可持 `confidential` 密级或跨会话检索；`cabinet-sealed` 永无外网与 Shell；`tool-working-directory` 全局禁用。
-- **控制面文件只读防篡改**：`cabinet.yaml`、`pack.yaml`、`.pack-lock.json` 与 `advisors/*/seat.yaml` / `SOUL.md` / `MEMORY.md` 均受纯同步 `checkHardGuardSync` 保护，禁止模型通过底层 `write`/`edit` 改写。
+- **控制面文件只读防篡改**：`cabinet.yaml`、`pack.yaml`、`tool-policies.yaml`、`.pack-lock.json` 与 `advisors/*/seat.yaml` / `SOUL.md` / `MEMORY.md` 均受纯同步 `checkHardGuardSync` 保护，禁止模型通过底层 `write`/`edit` 改写。
 - **技能纯英文约定（随包内置）**：[`packages/dsh-smart-assistant/presets/assistant/skills/`](../../packages/dsh-smart-assistant/presets/assistant/skills/work-delivery/SKILL.md) 遵循 DSH 原生 `SKILL.md` 规范与 Gate 16 纯英文校验；用户个人自定义技能放 `<cabinetHome>/skills/`，不受此限。
