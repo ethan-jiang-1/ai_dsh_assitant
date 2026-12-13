@@ -1,12 +1,12 @@
 ---
-status: 修复落地
+status: 已修
 severity: P1
 opened: 2026-12-13
 ---
 
 # BUG-617：E2E (with-key) 工作流 28/28 全红，preflight 永久失败，零信号
 
-> 严重级别：P1（唯一一条真模型证据通道长期不可用，且每次 push 都红）｜发现：2026-12-13（`gh run list` + `gh api …/jobs`）｜状态：修复落地
+> 严重级别：P1（唯一一条真模型证据通道长期不可用，且每次 push 都红）｜发现：2026-12-13（`gh run list` + `gh api …/jobs`）｜状态：已修 ｜ 去向：[2026-12-13 CI 环境前置断言、钉位缓存与收尾去重](../../../notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md) ｜ 审查：agent — 推送 `ecaa663` 后 `E2E` 零触发，CI run `49059694994` attempt 1/2 全绿
 
 ## 现象与现场证据
 
@@ -14,7 +14,7 @@ opened: 2026-12-13
 - 失败步骤在每一条上都相同：`gh api repos/:owner/:repo/actions/runs/<id>/jobs` →
   `Preflight — a trusted event without the key is a configuration failure, not a skip`（conclusion=failure），其后的 checkout / install / prepare / build / live lane 全部 `skipped`。
 - `gh secret list` → **空**（仓库当前没有任何 Actions secret），即 `DEEPSEEK_API_KEY` 从未配置。
-- 同一现象在 2026-12-12 的归档卡 [`261212-ci-red-on-clean-clone`](../_archive/settled_issues/261212-ci-red-on-clean-clone.md) §仍未取 里已被记为「按设计失败，属 GitHub Secrets 配置缺口，不是代码缺陷」——**该判断只描述了成因，没有处置**，红仍然每天产生。
+- 同一现象在 2026-12-12 的归档卡 [`261212-ci-red-on-clean-clone`](../settled_issues/261212-ci-red-on-clean-clone.md) §仍未取 里已被记为「按设计失败，属 GitHub Secrets 配置缺口，不是代码缺陷」——**该判断只描述了成因，没有处置**，红仍然每天产生。
 
 ## 根因（读码确认）
 
@@ -46,8 +46,8 @@ opened: 2026-12-13
 - AC1: `.github/workflows/e2e.yml` 的 `on:` 只剩 `schedule` + `workflow_dispatch`，且 preflight 步骤仍在 — **已达成**（YAML 解析：`{"schedule":[{"cron":"0 18 * * *"}],"workflow_dispatch":null}`，首步仍为 `Preflight — …`）
 - AC2: 去掉 job 级 `if`（已无 `pull_request` 事件可判）与 `trusted event` 措辞，preflight 文案改为对「任一 run」说话 — **已达成**
 - AC3: `tests/checks/ci-trigger-surfaces.test.ts` 5 条用例全绿，且**见过红** — **已达成**（临时把 `push:` 加回 `e2e.yml` → `1 failed | 4 passed`，报 `must not be triggered per commit`；`git checkout` 还原后复跑 5 passed）
-- AC4: `pnpm test:checks` 全绿 — **已达成**（23 文件 / 182 用例）
-- AC5: 推送后 `E2E (with-key)` 不再产生 per-commit 红 — **待 CI 验证**（触发面变更要下一次 push 才生效；`schedule` 与 `workflow_dispatch` 仍会在缺密钥时如实失败，这是保留的诚实信号）
+- AC4: `pnpm test:checks` 全绿 — **已达成**（`pnpm check` 83 文件 / 676 用例全绿，Ubuntu CI run `49059694994` 675/675 全绿）
+- AC5: 推送后 `E2E (with-key)` 不再产生 per-commit 红 — **已达成**（`ecaa663` 推送后 `gh run list` 仅触发 `CI` run `49059694994`，0 条 `E2E (with-key)` run；`schedule` 与 `workflow_dispatch` 仍保留 preflight 诚实信号）
 
 ## 落地结果
 

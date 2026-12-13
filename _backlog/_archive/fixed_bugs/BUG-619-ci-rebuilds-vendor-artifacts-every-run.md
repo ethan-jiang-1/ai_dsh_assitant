@@ -1,12 +1,12 @@
 ---
-status: 修复落地
+status: 已修
 severity: P2
 opened: 2026-12-13
 ---
 
 # BUG-619：CI 每次 run 从零重建 vendor 产物，占单次墙钟 43%
 
-> 严重级别：P2（纯成本，无正确性影响；但每次 run 都付）｜发现：2026-12-13（`gh run view 49018896207 --log` 逐段时间戳）｜状态：修复落地
+> 严重级别：P2（纯成本，无正确性影响；但每次 run 都付）｜发现：2026-12-13（`gh run view 49018896207 --log` 逐段时间戳）｜状态：已修 ｜ 去向：[2026-12-13 CI 环境前置断言、钉位缓存与收尾去重](../../../notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md) ｜ 审查：agent — Ubuntu CI run `49059694994` attempt 1→2 缓存命中实测通过
 
 ## 现象与现场证据
 
@@ -74,8 +74,12 @@ path: vendor/dsh/vendor/*/lib · packages/*/*/lib · apps/*/lib · apps/web/dist
 - AC3: `ci.yml` 与 `e2e.yml` 均遵守 `restore → prepare.sh → 无条件 vendor-artifacts.ts → 消费方` 顺序 — **已达成**
 - AC4: 守卫测试覆盖退化负控（缺 `vendor/*/lib` / 缺 stamp / 缺 vendor lockfile / 加 `restore-keys` / key 去 arch / 自检加 `if:`）与 `vendor-stamp` / `launch-mode` 行为 — **已达成**
 - AC5: 不动 `vendor/dsh`，`git -C vendor/dsh status --porcelain` 为 0 行 — **已达成**
-- AC6: 单次 run 的 `prepare.sh` 墙钟在缓存命中时有实测降幅 — **待 CI 验证**（本地暖态复跑 `prepare.sh` 为 **889ms**；远端 CI 需两次连续 run 实测确认）
-- AC7: `pnpm check` 在 Node 24 下全绿 — **已达成（全量验证见本次提交验收记录）**
+- AC6: 单次 run 的 `prepare.sh` 墙钟在缓存命中时有实测降幅 — **已达成**：
+  - 本地暖态复跑 `prepare.sh` 为 **889ms**；
+  - 远端 Ubuntu CI run `49059694994` 实测（`ecaa663`）：
+    - Attempt 1（冷跑建缓存）：`Prepare vendor/dsh artifacts` `5m17s`（总作业 `11m16s`，保存 `vendor-build-v1-*` 约 **43 MB / 44,707,119 B**）；
+    - Attempt 2（暖缓存命中）：`Restore the vendored build artifacts` **1s**，`Prepare vendor/dsh artifacts` **10s**（`native` / `build:lib` / `build:web` 全跳过并通过 `ok 1454 declared vendored entries present on linux-x64`），`Run the CI floor` `2m58s`（`typecheck: 5 project(s) passed in 12.17s`、`675/675` 用例 + `17` 门禁），总作业 **4m53s**——较基线 run `49018896207`（`prepare.sh` `4m43s`，总墙钟 `10m58s`）净降 **6m05s（-55.5%）**。
+- AC7: `pnpm check` 在 Node 24 下全绿 — **已达成**（`v24.23.0` 本地 `676/676` + `17` 门禁全绿；远端 Ubuntu CI run `49059694994` attempt 1/2 均绿）
 
 ## 落地结果
 
@@ -87,7 +91,6 @@ path: vendor/dsh/vendor/*/lib · packages/*/*/lib · apps/*/lib · apps/web/dist
 | `.github/workflows/ci.yml` · `.github/workflows/e2e.yml` | 补齐 `setup-node` 双 lockfile `cache-dependency-path`、`vendor/dsh/vendor/*/lib` 与 stamp 缓存路径、`e2e.yml` 缓存复用与末尾只读断言 |
 | `tests/checks/vendor-artifact-cache.test.ts` · `tests/checks/vendor-stamp-and-typecheck.test.ts` | 覆盖双 workflow 缓存契约、`vendor-stamp` 解析/比对与 `launch-mode` `stampSha` 单测 |
 
-## 未证 / 仍需观察
+## 实测补充（2026-12-13 归档前记录）
 
-- **收益未实测**：缓存首次必然 miss（key 首次创建），第二次 run 才命中。AC6 要等两次连续 CI run 才能给出真实前后数字；在此之前本卡不声称任何远端缓存命中秒数。
-- **缓存体积**：`vendor/*/lib`、`packages/*/*/lib`、`apps/*/lib`、`apps/web/dist`、`native/system`、`*.tsbuildinfo` 与印记远小于 GitHub Actions 单条缓存 10GB 上限，实际上传/下载耗时待 CI 首次运行观察。
+- **远端收益与缓存体积已实测**：`vendor-build-v1-*` 单条压缩体积约 **43 MB**（`44,707,119 B`，远小于 10 GB 上限），`node-cache`（含双 lockfile store）约 **664 MB**；Attempt 2 恢复耗时仅 **1s**，`Prepare vendor/dsh artifacts` 由基线 `4m43s`（冷建 `5m17s`）降至 **10s**，整次 CI 作业由 `10m58s` 降至 **4m53s**。

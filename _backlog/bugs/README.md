@@ -12,9 +12,8 @@
 
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
-| [BUG-617](BUG-617-e2e-with-key-workflow-permanently-red.md) | P1 | 修复落地 | `E2E (with-key)` 28/28 全红 → 触发面收窄为 `schedule` + `workflow_dispatch`，preflight 保留 fail-loud |
-| [BUG-618](BUG-618-ci-has-no-environment-precondition-assertion.md) | P1 | 修复落地 | 单源 `vendor-artifacts.ts`（1456 条声明入口、Linux `node-api` 收窄），`check-vendor-ready`/`prepare.sh`/`ci.yml`/`e2e.yml` 共用 |
-| [BUG-619](BUG-619-ci-rebuilds-vendor-artifacts-every-run.md) | P2 | 修复落地 | `vendor-stamp.ts` 内容寻址印记 + `ci.yml`/`e2e.yml` 完整路径缓存（含 `vendor/*/lib` 与双 lockfile store），收益待 CI 实测 |
+
+（暂无活跃缺陷卡；已修卡见[已修缺陷归档](../_archive/fixed_bugs/README.md)。）
 
 ## 缺陷卡模板
 

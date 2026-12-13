@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-13
 ---
 
 # 推敲：收尾成本与 CI 假红对账——外部经验照进本仓
 
-> 立卡：2026-12-13 ｜ 状态：待落地 ｜ 毕业：做现在 ｜ 去向：implemented ｜ 类型：Task ｜ 可关闭：否 ｜ 审查：agent — 本地终验，待 S6 远端 CI 实证
+> 立卡：2026-12-13 ｜ 状态：已结 ｜ 毕业：做现在 ｜ 去向：[2026-12-13 CI 环境前置断言、钉位缓存与收尾去重](../../../notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md) ｜ 类型：Task ｜ 可关闭：是 ｜ 审查：agent — 本地 `pnpm check` 全绿，Ubuntu CI run `49059694994` attempt 1/2 全绿
 
 ## 外部结果三要素
 
@@ -21,12 +21,12 @@ opened: 2026-12-13
 
 | 切片 | 范围 | 状态 | 证据 |
 |---|---|---|---|
-| S1 | [BUG-617](../bugs/BUG-617-e2e-with-key-workflow-permanently-red.md)：`e2e.yml` 触发面降级为 `schedule` + `workflow_dispatch`，保留 preflight fail-loud 与守卫 | 已落地 | `tests/checks/ci-trigger-surfaces.test.ts`（已过红→绿负控） |
-| S2 | [BUG-618](../bugs/BUG-618-ci-has-no-environment-precondition-assertion.md)：单源环境前置断言硬化（`--host-addon-only`、`types`/多条件 exports/`web-dist`/`deps`/`--stage`）+ `check-vendor-ready.ts` 消影子契约 | 已落地 | `checks/release/vendor-artifacts.ts`（`1456` 项 ok）+ `tools/dev/check-vendor-ready.ts` + `tests/checks/vendor-artifacts.test.ts` |
-| S3 | [BUG-619](../bugs/BUG-619-ci-rebuilds-vendor-artifacts-every-run.md)：`vendor-stamp.ts` 内容寻址印记 + `prepare.sh` / `launch-mode.ts` 去 mtime 依赖 + `ci.yml`/`e2e.yml` 完整缓存闭环 | 已落地 | `tools/dev/vendor-stamp.ts` + `prepare.sh` 暖态 `889ms` + `tests/checks/vendor-artifact-cache.test.ts`（`vendor/dsh/vendor/*/lib` 红→绿负控） |
+| S1 | [BUG-617](../fixed_bugs/BUG-617-e2e-with-key-workflow-permanently-red.md)：`e2e.yml` 触发面降级为 `schedule` + `workflow_dispatch`，保留 preflight fail-loud 与守卫 | 已落地 | `tests/checks/ci-trigger-surfaces.test.ts`（已过红→绿负控） |
+| S2 | [BUG-618](../fixed_bugs/BUG-618-ci-has-no-environment-precondition-assertion.md)：单源环境前置断言硬化（`--host-addon-only`、`types`/多条件 exports/`web-dist`/`deps`/`--stage`）+ `check-vendor-ready.ts` 消影子契约 | 已落地 | `checks/release/vendor-artifacts.ts`（本地 `1456` / Ubuntu `1454` ok）+ `tools/dev/check-vendor-ready.ts` + `tests/checks/vendor-artifacts.test.ts` |
+| S3 | [BUG-619](../fixed_bugs/BUG-619-ci-rebuilds-vendor-artifacts-every-run.md)：`vendor-stamp.ts` 内容寻址印记 + `prepare.sh` / `launch-mode.ts` 去 mtime 依赖 + `ci.yml`/`e2e.yml` 完整缓存闭环 | 已落地 | `tools/dev/vendor-stamp.ts` + `prepare.sh` 暖态 `889ms` + `tests/checks/vendor-artifact-cache.test.ts`（`vendor/dsh/vendor/*/lib` 红→绿负控） |
 | S4 | 实测收尾成本去税：`checks/verify/typecheck.ts` 并行 `--noEmit` + `check` 去重 `build` + `check:ci` 去重 `probe:gates` | 已落地 | `checks/verify/typecheck.ts`（`17.87s`/`19.11s -> 8.41s`，real `8.825s`）+ `tests/checks/vendor-stamp-and-typecheck.test.ts` |
 | S5 | 长期治理收口：`_backlog/triggers.md` 串行门禁触发器、`notes/implemented/process/` 决策 Note、文档/README/卡片实测数字同步 | 已落地 | `_backlog/triggers.md` + `notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md` + `docs/` 同步 |
-| S6 | 远端 CI 实证：`e2e.yml` 停止 per-commit 红、Ubuntu `vendor-artifacts` 与两次连续 `ci.yml` 缓存命中降幅实测 | 待CI验证 | 推送后补 `gh run view` |
+| S6 | 远端 CI 实证：`e2e.yml` 停止 per-commit 红、Ubuntu `vendor-artifacts` 与两次连续 `ci.yml` 缓存命中降幅实测 | 已落地 | `ecaa663`：`E2E` 0 触发；`CI` run `49059694994` attempt 1（冷跑 `11m16s`，`prepare` `5m17s`，Ubuntu `1454` ok）→ attempt 2（暖缓存命中 `4m53s`，`Restore 1s` + `Prepare 10s`，较基线 `10m58s` 降 `6m05s`） |
 
 ## 对账表
 
@@ -35,25 +35,24 @@ opened: 2026-12-13
 | `closing-cost-root-cause` 根因 1 · 冻结归档重扫 | 559 个 archive 目录每次 verify 遍历 4 遍 | `_backlog/_archive` **683 文件**、`notes/archived` 3 文件；`pnpm verify` 全量 **6.2s**（17 门禁），`verify:fast` 6.5s；gate 15/16 只 `readdirSync` 归档目录名取最大 BUG 号（`checks/gates/docs-collab.ts:215-220`），不读正文 | **不成立**（量级差两个数量级；且 gate 内无全文重扫） |
 | 根因 2 · 门禁同步串行、零增量 | 29 gate 全 `spawnSync`，`gatesMs === durationMs` | 本仓 16 gate 同样串行（`checks/verify/run-gates.ts:35` 顺序 `for`），但总时长 6.2s，最慢的是 gate 12（`nodeNextTypes` 跑 tsc）与 gate 07（构建新鲜度） | **暂不成立**（串行是事实，成本不是问题；并行化属优化不属治理） |
 | 根因 3 · 基线与发布物把摘要当门禁输入 | 259 次改 `artifact-manifest.json`、87 次改基线 | 本仓基线文件改动次数：`unknown-casts.baseline.json` 3 次、`deprecated-suppressions.baseline.json` 1 次、`gates.baseline.json` 1 次、`gate-probes.baseline.json` 1 次 | **不成立**（无 re-cut 仪式，无发布物摘要耦合） |
-| 根因 4 · CI 从未把「环境正确性」建模 | 60 run 93% 红，环境缺件伪装成覆盖率 7% | 归档卡 [`261212-ci-red-on-clean-clone`](../_archive/settled_issues/261212-ci-red-on-clean-clone.md) 已实证同型故障：干净 clone 上 `Cannot find module 'zod'` / `lib/index.js` 被报成 TS2307。**前置断言至今只有两个文件的探测**（`tools/dev/check-vendor-ready.ts`） | **成立** → [BUG-618](../bugs/BUG-618-ci-has-no-environment-precondition-assertion.md) |
+| 根因 4 · CI 从未把「环境正确性」建模 | 60 run 93% 红，环境缺件伪装成覆盖率 7% | 归档卡 [`261212-ci-red-on-clean-clone`](261212-ci-red-on-clean-clone.md) 已实证同型故障：干净 clone 上 `Cannot find module 'zod'` / `lib/index.js` 被报成 TS2307。**前置断言至今只有两个文件的探测**（`tools/dev/check-vendor-ready.ts`） | **成立** → [BUG-618](../fixed_bugs/BUG-618-ci-has-no-environment-precondition-assertion.md) |
 | `ci-vendor-artifact-precheck` · 手写缓存清单漂移 | 缓存命中恢复缺件树 | 本仓**没有产物缓存**，因此不会「恢复出缺件树」，但代价是每次全量重建（见下行） | **变形成立**（不是漂移，是「根本没缓存」） |
-| `ci-shared-preamble` · 三个 job 各自重装重构建 | 前导 ~190s × 3 | 本仓单 job，但 `prepare.sh` 每次 run 从零构建 vendor 产物 **4m43s / 10m58s 墙钟 = 43%**；`e2e.yml` 再重复一遍同样的前导 | **成立** → [BUG-619](../bugs/BUG-619-ci-rebuilds-vendor-artifacts-every-run.md) |
+| `ci-shared-preamble` · 三个 job 各自重装重构建 | 前导 ~190s × 3 | 本仓单 job，但 `prepare.sh` 每次 run 从零构建 vendor 产物 **4m43s / 10m58s 墙钟 = 43%**；`e2e.yml` 再重复一遍同样的前导 | **成立** → [BUG-619](../fixed_bugs/BUG-619-ci-rebuilds-vendor-artifacts-every-run.md) |
 | `ci-shared-preamble` · 无 concurrency / 无缓存 key 漏输入 | 同 sha 重复 run | 两个 workflow **都已有** `concurrency` + `cancel-in-progress: true`（`ci.yml:8-10`、`e2e.yml:14-16`）；但 `setup-node` 的 `cache: pnpm` key 只含**根** lockfile，`vendor/dsh/pnpm-lock.yaml` 不参与 | **部分成立**（并发已对；vendor lockfile 不进 key 是真缺口，随 BUG-619 一起治） |
 | `ci-flake-ports-and-windows-path` · `freePort` TOCTOU / pid 取端口 / Windows 归一 | `EADDRINUSE` + 60/60 零信号 canary | 本仓端口一律 `listen(0)`（`tests/checks/dev-tab-probe.test.ts:260` 等）、启动一律 `--port 0`（`tools/dev/start.sh:162`、`checks/release/*.ts`）；**没有 Windows job、没有 canary** | **不成立** |
 | `prepush-lane-scope` · 打扫动作触发全矩阵 | full 档 53% 命中 | 本仓 pre-push 固定跑 `pnpm typecheck && pnpm verify:fast`（`tools/maintenance/install-hooks.ts:213-215`），实测 **17.9s + 6.5s ≈ 24s**，且与改动路径无关；补充检查默认只**建议**、需 `CABINET_HOOK_STRICT=1` 才执行 | **不成立**（本仓无档位、无矩阵；固定成本 24s 可接受） |
-| （外部未提）· 零信号红 | `windows` job 60/60 红且 `continue-on-error` | 本仓 `E2E (with-key)` **28/28 全红**，失败步骤恒为 preflight（缺 `DEEPSEEK_API_KEY`），`schedule` 每日再红一次；`gh secret list` 为空 | **成立** → [BUG-617](../bugs/BUG-617-e2e-with-key-workflow-permanently-red.md) |
+| （外部未提）· 零信号红 | `windows` job 60/60 红且 `continue-on-error` | 本仓 `E2E (with-key)` **28/28 全红**，失败步骤恒为 preflight（缺 `DEEPSEEK_API_KEY`），`schedule` 每日再红一次；`gh secret list` 为空 | **成立** → [BUG-617](../fixed_bugs/BUG-617-e2e-with-key-workflow-permanently-red.md) |
 
 ## 未决问题
 
-1. ~~**BUG-617 的处置方向**~~ — **已拍板（2026-12-13）**：选方案 C（降级为 `schedule` + `workflow_dispatch`，保留 preflight 的 fail-loud）。已落地，见 [BUG-617](../bugs/BUG-617-e2e-with-key-workflow-permanently-red.md)。
-2. ~~**BUG-618 与 BUG-619 的落地顺序**~~ — **已按硬依赖落地**：先 618（自检），再 619（缓存，无 `restore-keys`）。两张卡各自独立验收。
+1. ~~**BUG-617 的处置方向**~~ — **已拍板（2026-12-13）**：选方案 C（降级为 `schedule` + `workflow_dispatch`，保留 preflight 的 fail-loud）。已落地并归档，见 [BUG-617](../fixed_bugs/BUG-617-e2e-with-key-workflow-permanently-red.md)。
+2. ~~**BUG-618 与 BUG-619 的落地顺序**~~ — **已按硬依赖落地**：先 618（自检），再 619（缓存，无 `restore-keys`）。两张卡均经 Ubuntu CI 实测并归档。
 3. ~~**门禁串行**要不要立项~~ — **已落地触发器（见 `_backlog/triggers.md`）**：当前 16 gate 约 `6.2s` 不立项，设重启触发器为 `pnpm verify` 墙钟连续 3 次 `>= 30s`。
 4. 外部仓的「冻结区出厂」（把 archive 移出工作树）在本仓**不值得做**：683 文件、无全文重扫。
 
 ## 下一步
 
-1. S1–S5 已全部本地落地并纳入守卫，本轮不提交、不推送。
-2. 仅剩 **S6（远端 CI 实证）**：提交并推送后，观察连续两次 `CI` run（及 `E2E (with-key)` 停止 per-commit 红）并用 `gh run view` 补齐 Ubuntu 端 `vendor-artifacts` 与缓存命中 `prepare.sh` 真实前后耗时对比，随后可收口归档本卡及三张缺陷卡。
+已结案归档：三张缺陷卡（`BUG-617`、`BUG-618`、`BUG-619`）与本收口卡全部完成本地与远端 Ubuntu CI 实证，随 `chore(backlog)` 提交移入 `_backlog/_archive/`。
 
 ## 已知与未决
 

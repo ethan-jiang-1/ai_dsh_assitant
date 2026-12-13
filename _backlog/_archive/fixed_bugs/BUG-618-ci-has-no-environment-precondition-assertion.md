@@ -1,12 +1,12 @@
 ---
-status: 修复落地
+status: 已修
 severity: P1
 opened: 2026-12-13
 ---
 
 # BUG-618：CI 无环境前置断言，vendor 产物缺件伪装成类型错误
 
-> 严重级别：P1（环境故障被报成代码/质量回归，误导排障方向）｜发现：2026-12-13（`gh run view 48998438597 --log-failed` + 读 `tools/dev/`）｜状态：修复落地
+> 严重级别：P1（环境故障被报成代码/质量回归，误导排障方向）｜发现：2026-12-13（`gh run view 48998438597 --log-failed` + 读 `tools/dev/`）｜状态：已修 ｜ 去向：[2026-12-13 CI 环境前置断言、钉位缓存与收尾去重](../../../notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md) ｜ 审查：agent — Ubuntu CI run `49059694994` attempt 1/2 实跑通过
 
 ## 现象与现场证据
 
@@ -18,7 +18,7 @@ opened: 2026-12-13
   ##[error]tests/client/slot-runtime-integration.spec.ts(19,22): error TS2307: Cannot find module 'zod' …
   ```
 
-  这三条后来在归档卡 [`261212-ci-red-on-clean-clone`](../_archive/settled_issues/261212-ci-red-on-clean-clone.md) 里被逐条修掉（声明 `zod`、`check` 前置 `build`）。**修的是症状，没有修「缺件如何被报出」这件事**：下一次换一类缺件，报错仍会落在很远的地方。
+  这三条后来在归档卡 [`261212-ci-red-on-clean-clone`](../settled_issues/261212-ci-red-on-clean-clone.md) 里被逐条修掉（声明 `zod`、`check` 前置 `build`）。**修的是症状，没有修「缺件如何被报出」这件事**：下一次换一类缺件，报错仍会落在很远的地方。
 - 现有的两道前置检查都只覆盖极窄的面：
   - `tools/dev/check-vendor-ready.ts` 只断言两个文件存在（`vendor/dsh/vendor/cordis/lib/index.js`、`vendor/dsh/packages/core/tools/lib/types/index.d.ts`），且只在 `pnpm typecheck` 前跑；
   - `tools/dev/prepare.sh` 用 `present()` 探 4 个 glob（vendor `node_modules`、`native/system/packages/*/bin/system.node`、`packages/client/*/lib/client.js` + `apps/cli/lib/bin.js`、`apps/web/dist/index.html`），「present 就跳过」，**跳过之后没有任何一步验证这些产物是否完整/自洽**。
@@ -56,7 +56,7 @@ opened: 2026-12-13
 
 - AC1: 基线树 PASS 且断言数 > 0 — **已达成**（`ok 1456 declared vendored entries present on darwin-arm64`，涵盖 `deps=1` + `native=1` + `lib=1453` + `web=1`）
 - AC2: 缺 `flock.js` / `types` / 多条件 `exports`（如 `schemastery` `lib/index.cjs`）/ `apps/web` `dist/index.html` / `node_modules/.modules.yaml` → FAIL 并具名 — **已达成**（`tests/checks/vendor-artifacts.test.ts`）
-- AC3: Linux `prebuilds.json` 仅要求本机 `libc` 的 `node-api` 二进制（`flock@glibc`），跳过 `static-musl`（`landlock-run`）与另一 `libc`（`flock@musl`） — **已达成**（单测实证；Ubuntu 实跑待 CI 验证）
+- AC3: Linux `prebuilds.json` 仅要求本机 `libc` 的 `node-api` 二进制（`flock@glibc`），跳过 `static-musl`（`landlock-run`）与另一 `libc`（`flock@musl`） — **已达成**（单测实证 + Ubuntu `x64` CI run `49059694994` attempt 1 & attempt 2 均实跑输出 `ok   1454 declared vendored entries present on linux-x64`）
 - AC4: 报错文案明说「环境缺口，不是代码回归」 — **已达成**（`ENVIRONMENT_GAP_NOTICE`）
 - AC5: 空扫描与 vendor 缺席都 fail closed — **已达成**
 - AC6: `ci.yml` 与 `e2e.yml` 均在消费前无条件自检（`node checks/release/vendor-artifacts.ts`）；`tools/dev/check-vendor-ready.ts` 与 `tools/dev/prepare.sh` 零影子清单 — **已达成**
@@ -73,4 +73,4 @@ opened: 2026-12-13
 | `.github/workflows/ci.yml` · `.github/workflows/e2e.yml` | 均在消费 `vendor/dsh` 前无条件执行 `node checks/release/vendor-artifacts.ts` |
 | `package.json` · `checks/release/README.md` · `tools/dev/README.md` | `vendor-artifacts` 脚本切换裸 `node`，并把 `pnpm vendor-artifacts` 纳入 `check:ci`；文档登记 |
 
-**未做 / 待观察**：Ubuntu Linux x64 上的 `prebuilds.json` 实机通过（`flock@glibc` 在位且不因 `landlock-run` / `flock@musl` 假红）须待下次推送后的 CI run 确认。
+**结案实证**：Ubuntu Linux x64 实机验证已由 `ecaa663` 的 CI run `49059694994`（attempt 1 冷建与 attempt 2 暖缓存命中）完成：`Assert the vendored build artifacts landed` 与 `pnpm check:ci` 内复检均通过 `ok   1454 declared vendored entries present on linux-x64`。
