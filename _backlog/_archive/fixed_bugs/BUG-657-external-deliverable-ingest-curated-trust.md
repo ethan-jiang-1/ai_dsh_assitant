@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-13
 ---
 
 # BUG-657：`cabinet-external` 席位产出的交付物经 `ingest-deliverable` 进共享知识库时被标为 `trust: curated`，外源内容洗白进入全员可信集合
 
-> 严重级别：P1（可信度洗白：外部档产出（其会话必含外源 web 内容）进入 `shared/knowledge/` 后仍是 `curated`，后续任何席位读取/检索都不触发 `untrustedInput` 污点，`BUG-645` 只在「会话污点」维度修好，未覆盖「作者档位」维度）｜发现：2026-12-13（真实 Harness `handleGrowth` HTTP 端到端，`probe-d-host.ts` D6）｜状态：排查中
+> 严重级别：P1（可信度洗白：外部档产出（其会话必含外源 web 内容）进入 `shared/knowledge/` 后仍是 `curated`，后续任何席位读取/检索都不触发 `untrustedInput` 污点，`BUG-645` 只在「会话污点」维度修好，未覆盖「作者档位」维度）｜发现：2026-12-13（真实 Harness `handleGrowth` HTTP 端到端，`probe-d-host.ts` D6）｜状态：已修 ｜ 审查：agent — `pnpm lint` + `pnpm dup` + 59 spec 文件 537/537 + `pnpm verify` 17/17 ｜ 去向：implemented（知识层信任粒度与入库接缝）
 
 ## 现象与现场证据
 
@@ -58,11 +58,20 @@ opened: 2026-12-13
 3. 观察响应 `status: "applied"`、`trust: "curated"`，且 `<cabinetHome>/shared/knowledge/index.yaml` 的 `trust` 仍为 `curated`；随后以任意席位 `kb_search` 命中该文档，`trust` 为 `curated` 且不置位 `untrustedInput`。
 4. 或跑 `pnpm exec tsx runtime/tmp/scratch/e2e-round3/probe-d-host.ts` 看 `D6`。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定：方案 A —— 作者档位进入同一个信任推导函数）
 
-- **方案 A**：在 [`growth-coordinator.ts`](../../packages/dsh-smart-assistant/src/host/growth-coordinator.ts#L631-L634) 增加「作者档位」维度：`input.authorSeat.preset === 'cabinet-external'`（或 `sourceKind === 'inbox'` 且来源为外部投放）时默认 `external-untrusted`，并允许 `input.trust` 仅能**升高**不能降低；同时把 `untrustedContext` / `confidentialContext` 按作者档位补齐到 proposal 记录（UI 已有「外源上下文 · 须二次核对」徽章可复用）。（代价：外联席位的调研成果进共享库会被标记为不可信，`kb_search` 命中后会给读取会话置 `untrustedInput` —— 这正是外源内容的正确语义，但会让外部档知识在共享库中「不好用」。）
-- **方案 B**：共享知识库入库时按作者档位分流目录/集合（`shared/knowledge/external/` 独立 `index.yaml`，`trust: external-untrusted`），保持 `shared/knowledge/` 主集合恒为 `curated`，检索端按集合粒度置污点。（代价：需要调整入库路径与 `discoverKnowledgeDirectory` 的集合发现规则；对已有用户目录是一次迁移。）
+- 新增 [`deriveIngestTrust`](../../../packages/dsh-smart-assistant/src/core/knowledge/ingest-target.ts)：`requested` 只能**升高**；`sessionUntrusted` → `external-untrusted`；`sourceKind === 'deliverable' && authorPreset === 'cabinet-external'` → `external-untrusted`。`cabinet-general` / `cabinet-sealed` 作者的产出不因档位自动降级（它们不能抓公网，`cabinet-sealed` 另有 confidential 维度）。
+- `ingestKnowledgeFile` 与 `resolveProposal`（知识 confirm 分支）都改走这一函数；提案记录补 `targetCollectionId`，`untrustedContext` 在由作者档位推导时也为 `true`（面板既能显示「外源上下文 · 须二次核对」，也不会再静默把外源内容标成可信）。
+- 不选方案 B（外源子目录分流）：目录语义与迁移成本更高，且 660 已用文档级 `untrustedFiles` 解决粒度问题，见 [知识层信任粒度与入库接缝](../../../notes/implemented/architecture/2026-12-14-knowledge-collection-trust-and-ingest-seams.md)。
 
 ## 修好定义
 
-<!-- 翻 `修复就绪` 时必填：客观验收判据，不是计划；`排查中` 阶段留空或暂不建此节 -->
+- `deriveIngestTrust` 的矩阵成立：无污点 + `inbox` → `curated`；`untrustedInput` → `external-untrusted`；`deliverable` + `cabinet-external` 作者 + 干净会话 → `external-untrusted`；`requested: 'external-untrusted'` 永远生效且不被任何组合降回 `curated`。
+- 真实 Harness 端到端：`cabinet-external` 席产出 `deliverables/<date>-x/README.md` 经 `ingestKnowledgeFile({sourceKind: 'deliverable', confirm: true, principalInitiated: true})` 入库后 proposal `trust === 'external-untrusted'`、`untrustedContext === true`，`kb_search` 命中 `trust === 'external-untrusted'`。
+
+## 修复落地
+
+- 代码：[`ingest-target.ts`](../../../packages/dsh-smart-assistant/src/core/knowledge/ingest-target.ts) 新增 `deriveIngestTrust`；[`growth-coordinator.ts`](../../../packages/dsh-smart-assistant/src/host/growth-coordinator.ts) 的 `ingestKnowledgeFile` 与知识 confirm 分支改为调用它，提案写 `targetCollectionId`。
+- 回归测试：`tests/host/knowledge-ingest-seams.spec.ts`（657 段 2 条，含一条真实 Harness 端到端）。
+- 证据（2026-12-14）：`pnpm exec tsx checks/test/run.ts --lane spec tests/host/knowledge-ingest-seams.spec.ts` → 9/9；core+host+client 59 文件 **537/537**；`pnpm verify` 17/17；`pnpm lint` 0 error、`pnpm dup` 0 clones。
+- 残余取舍：外联席位的调研成果进共享库后会被标为不可信，读取时会置 `untrustedInput` 并包裹 `<untrusted_external_data>` —— 这是外源内容的正确语义，但会让外部档知识在共享库中「不好用」，属预期。

@@ -425,7 +425,10 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
 
     const confirmed = await growth.resolveProposal(ingestedUntrusted.proposal.id, 'confirm')
     expect(confirmed.ok).toBe(true)
-    expect(readFileSync(join(sharedKbDir, 'index.yaml'), 'utf8')).toContain('trust: external-untrusted')
+    // BUG-660: trust is registered per document, so the curated handbook collection is NOT demoted.
+    const sharedIndex = readFileSync(join(sharedKbDir, 'index.yaml'), 'utf8')
+    expect(sharedIndex).toMatch(/^trust: curated$/mu)
+    expect(sharedIndex).toContain('web-summary.md')
 
     const collections = harness.host.resolveSeatKnowledge(primarySeat, false)
     const searchRes = await harness.host.knowledgeIndex.search({ query: 'EXTERNAL_UNTRUSTED_MEMO_9911', collections })

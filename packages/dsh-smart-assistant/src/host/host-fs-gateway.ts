@@ -14,9 +14,9 @@
  */
 import { createHash } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { isInsideDir, resolveCanonicalSync } from '../core/index.ts'
+import { findSupersededKnowledgeFile, isInsideDir, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
 
 export interface FencedDeliverableReadInput {
   readonly filePath: string
@@ -320,9 +320,27 @@ export function readMatchingHostVerificationReceipt(
 
 export interface IngestKnowledgeFileInput {
   readonly sourceCanonicalPath: string
+  /** Absolute directory the document lands in (already resolved by `resolveKnowledgeIngestTarget`). */
   readonly targetDir: string
+  /** Directory that owns `index.yaml` (the collection CONTAINER; defaults to `targetDir`). */
+  readonly indexDir?: string
+  /** Collection entry id that owns the document inside a `collections:` form index. */
+  readonly indexEntryId?: string
   readonly fileName: string
-  readonly supersedeFileName?: string
+  /**
+   * Source coordinate the document came from (deliverable URL, inbox path). Encoded into the final
+   * filename so two different sources that share a conventional name (`README.md`) never collide
+   * (BUG-658) while the SAME source re-ingested still supersedes its own earlier version.
+   */
+  readonly sourceRef?: string
+  /** Filesystem-ish coordinate used for filename disambiguation (deliverable dir, inbox path). */
+  readonly sourceCoordinate?: string
+  /**
+   * Treat an UNRECORDED sibling with the same normalized stem (`budget-policy-v1.md` for
+   * `budget-policy-v2.md`) as an older version and archive it. Recorded siblings are never treated
+   * this way, so two different sources that share a name cannot clobber each other (BUG-658).
+   */
+  readonly supersedeStemSibling?: boolean
   readonly indexMeta?: {
     readonly id: string
     readonly title: string
@@ -335,6 +353,10 @@ export interface IngestKnowledgeFileInput {
 export interface IngestKnowledgeFileResult {
   readonly targetAbsPath: string
   readonly archivedAbsPath?: string
+  /** True when byte-identical content already existed (idempotent re-ingest, nothing written). */
+  readonly deduped?: boolean
+  /** Collection-relative POSIX path of the document that was superseded, when any. */
+  readonly supersededRelPath?: string
 }
 
 /**
@@ -342,130 +364,198 @@ export interface IngestKnowledgeFileResult {
  * optionally archiving a superseded older version into `.archive/` (dot-prefixed so FTS5 skips it)
  * and seeding `index.yaml` when absent.
  */
-export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): IngestKnowledgeFileResult {
-  const safeBase = input.fileName.replace(/[/\\:\0]/gu, '_').replace(/^\.+/u, '').trim()
-  if (safeBase === '' || safeBase === 'index.yaml') {
-    throw new Error(`Invalid knowledge target filename: "${input.fileName}"`)
+/** Parsed owning `index.yaml`, or `undefined` when absent / unparseable. */
+function readIndexDocument(indexPath: string): { readonly doc: Record<string, unknown> } | undefined {
+  if (!existsSync(indexPath)) return undefined
+  try {
+    const parsed: unknown = parseYaml(readFileSync(indexPath, 'utf8'))
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    return { doc: parsed as Record<string, unknown> }
+  } catch {
+    return undefined
   }
+}
+
+/** Read a `{ <index-rel-path>: <slug> }` registry out of an `index.yaml` document. */
+function readStringMap(raw: unknown): Record<string, string> {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'string') out[key] = value
+  }
+  return out
+}
+
+export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): IngestKnowledgeFileResult {
   const srcStat = lstatSync(input.sourceCanonicalPath)
   if (srcStat.isSymbolicLink() || !srcStat.isFile()) {
     throw new Error(`Refusing non-regular source file: ${input.sourceCanonicalPath}`)
   }
+  const sanitized = input.fileName.replace(/[/\\:\0]/gu, '_').replace(/^\.+/u, '').trim()
+  if (sanitized === '' || sanitized === 'index.yaml') {
+    throw new Error(`Invalid knowledge target filename: "${input.fileName}"`)
+  }
 
   mkdirSync(input.targetDir, { recursive: true })
-  let archivedAbsPath: string | undefined
-  if (input.supersedeFileName !== undefined && input.supersedeFileName !== '') {
-    const oldAbs = join(input.targetDir, input.supersedeFileName)
-    if (existsSync(oldAbs)) {
-      const archiveDir = join(input.targetDir, '.archive')
-      mkdirSync(archiveDir, { recursive: true })
-      const stamp = new Date().toISOString().replace(/[:.]/gu, '-')
-      archivedAbsPath = join(archiveDir, `${stamp}-${input.supersedeFileName}`)
-      renameSync(oldAbs, archivedAbsPath)
+  const indexDir = input.indexDir ?? input.targetDir
+  const indexPath = join(indexDir, 'index.yaml')
+  const sourceHash = createHash('sha256').update(readFileSync(input.sourceCanonicalPath)).digest('hex')
+  const sourceSlug = slugifyIngestSource(input.sourceCoordinate ?? input.sourceRef, basename(input.sourceCanonicalPath))
+
+  // Read the owning index ONCE: it carries both the per-file trust registry and the source registry.
+  const indexDoc = readIndexDocument(indexPath)
+  const relOf = (abs: string): string => relative(indexDir, abs).replaceAll('\\', '/')
+  const fileSources = readStringMap(indexDoc?.doc.fileSources)
+  const ext = extname(sanitized)
+  const stem = ext === '' ? sanitized : sanitized.slice(0, sanitized.length - ext.length)
+  const baseRel = relOf(join(input.targetDir, sanitized))
+
+  // BUG-658: never let a second source overwrite a first one just because both are called README.md.
+  // A name is reused ONLY for the same document (identical bytes) or the SAME source's newer version.
+  let finalRel = baseRel
+  let deduped = false
+  const baseAbs = join(input.targetDir, sanitized)
+  if (existsSync(baseAbs)) {
+    const existingHash = createHash('sha256').update(readFileSync(baseAbs)).digest('hex')
+    const recordedSlug = fileSources[baseRel]
+    if (existingHash === sourceHash) {
+      deduped = true
+      finalRel = baseRel
+    } else if (recordedSlug !== undefined && recordedSlug === sourceSlug) {
+      finalRel = baseRel
+    } else {
+      const qualifier = sourceSlug === '' || sourceSlug === stem.toLowerCase()
+        ? sourceHash.slice(0, 6)
+        : sourceSlug
+      let candidate = `${stem}-${qualifier}${ext}`
+      let ordinal = 2
+      while (existsSync(join(input.targetDir, candidate))) {
+        const candidateRel = relOf(join(input.targetDir, candidate))
+        const hash = createHash('sha256').update(readFileSync(join(input.targetDir, candidate))).digest('hex')
+        if (hash === sourceHash) {
+          deduped = true
+          break
+        }
+        if (fileSources[candidateRel] === sourceSlug) break
+        candidate = `${stem}-${qualifier}-${String(ordinal)}${ext}`
+        ordinal += 1
+      }
+      finalRel = candidate
     }
   }
 
-  const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
-  const targetAbsPath = join(input.targetDir, safeBase)
-  const tmpPath = `${targetAbsPath}.${uniqueSuffix}.tmp`
-  try {
-    copyFileSync(input.sourceCanonicalPath, tmpPath)
-    renameSync(tmpPath, targetAbsPath)
-  } catch (err) {
-    try { rmSync(tmpPath, { force: true }) } catch { /* ignore cleanup */ }
-    throw err
+  // A hand-seeded older version (file on disk, no source record) is still an older version: archive
+  // it so the new document supersedes rather than coexists. Recorded siblings are skipped — that is
+  // exactly the "two different sources happened to share README.md" case.
+  let stemSibling: string | undefined
+  if (!deduped && finalRel === baseRel && !existsSync(join(input.targetDir, sanitized)) && input.supersedeStemSibling === true) {
+    stemSibling = findSupersededKnowledgeFile(input.targetDir, sanitized)
+  }
+
+  const targetAbsPath = resolve(indexDir, finalRel)
+  let archivedAbsPath: string | undefined
+  let supersededRelPath: string | undefined
+  if (stemSibling !== undefined && fileSources[relOf(join(input.targetDir, stemSibling))] === undefined) {
+    const archiveDir = join(input.targetDir, '.archive')
+    mkdirSync(archiveDir, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[:.]/gu, '-')
+    archivedAbsPath = join(archiveDir, `${stamp}-${stemSibling}`)
+    renameSync(join(input.targetDir, stemSibling), archivedAbsPath)
+    supersededRelPath = stemSibling
+  }
+  if (!deduped && existsSync(targetAbsPath)) {
+    const existingHash = createHash('sha256').update(readFileSync(targetAbsPath)).digest('hex')
+    if (existingHash === sourceHash) {
+      deduped = true
+    } else {
+      const archiveDir = join(input.targetDir, '.archive')
+      mkdirSync(archiveDir, { recursive: true })
+      const stamp = new Date().toISOString().replace(/[:.]/gu, '-')
+      archivedAbsPath = join(archiveDir, `${stamp}-${basename(targetAbsPath)}`)
+      renameSync(targetAbsPath, archivedAbsPath)
+      supersededRelPath = finalRel
+    }
+  }
+
+  if (!deduped) {
+    const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
+    const tmpPath = `${targetAbsPath}.${uniqueSuffix}.tmp`
+    try {
+      copyFileSync(input.sourceCanonicalPath, tmpPath)
+      renameSync(tmpPath, targetAbsPath)
+    } catch (err) {
+      try { rmSync(tmpPath, { force: true }) } catch { /* ignore cleanup */ }
+      throw err
+    }
   }
 
   const meta = input.indexMeta
   if (meta !== undefined) {
-    const indexPath = join(input.targetDir, 'index.yaml')
-    if (!existsSync(indexPath)) {
-      const yaml = [
+    const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
+    const writeIndex = (yamlText: string): void => {
+      const idxTmp = `${indexPath}.${uniqueSuffix}.tmp`
+      try { writeFileSync(idxTmp, yamlText, 'utf8'); renameSync(idxTmp, indexPath) }
+      catch (err) { try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }; throw err }
+    }
+    if (indexDoc === undefined) {
+      const lines = [
         `id: ${meta.id}`,
         `title: ${JSON.stringify(meta.title)}`,
         `description: ${JSON.stringify(meta.description)}`,
         `classification: ${meta.classification}`,
         `trust: ${meta.trust}`,
-        '',
-      ].join('\n')
-      const idxTmp = `${indexPath}.${uniqueSuffix}.tmp`
-      try {
-        writeFileSync(idxTmp, yaml, 'utf8')
-        renameSync(idxTmp, indexPath)
-      } catch (err) {
-        try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }
-        throw err
-      }
+      ]
+      if (meta.trust === 'external-untrusted') lines.push('untrustedFiles:', `  - ${finalRel}`)
+      lines.push('')
+      writeIndex(lines.join('\n'))
     } else {
-      // Never silently downgrade a collection's classification OR launder external-untrusted back to curated (BUG-645).
+      // Never silently downgrade a collection's classification (BUG-645). Trust is registered PER
+      // DOCUMENT instead of ratcheted onto the collection (BUG-660): one external note must not
+      // demote a curated handbook that happens to share the directory.
       const classRank: Record<string, number> = { public: 0, internal: 1, confidential: 2 }
-      const trustRank: Record<string, number> = { curated: 0, 'external-untrusted': 1 }
-      const current = readFileSync(indexPath, 'utf8')
-      let nextYaml: string | undefined
-      const ratchetEntry = (entry: Record<string, unknown>): boolean => {
-        let entryChanged = false
+      const doc = indexDoc.doc
+      let changed = false
+      const ratchetClassification = (entry: Record<string, unknown>): void => {
         const curCls = typeof entry.classification === 'string' ? entry.classification : 'internal'
         if ((classRank[meta.classification] ?? 0) > (classRank[curCls] ?? 1)) {
           entry.classification = meta.classification
-          entryChanged = true
-        }
-        const curTrust = typeof entry.trust === 'string' ? entry.trust : 'curated'
-        if ((trustRank[meta.trust] ?? 0) > (trustRank[curTrust] ?? 0)) {
-          entry.trust = meta.trust
-          entryChanged = true
-        }
-        return entryChanged
-      }
-      try {
-        const parsed: unknown = parseYaml(current)
-        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          const doc = parsed as Record<string, unknown>
-          let changed = false
-          if (Array.isArray(doc.collections)) {
-            for (const item of doc.collections) {
-              if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
-              const itemRec = item as Record<string, unknown>
-              const itemPath = typeof itemRec.path === 'string' ? itemRec.path.trim() : '.'
-              if (itemPath === '.' || itemPath === './') {
-                if (ratchetEntry(itemRec)) changed = true
-              }
-            }
-          } else {
-            changed = ratchetEntry(doc)
-          }
-          if (changed) nextYaml = stringifyYaml(doc, { lineWidth: 0 })
-        }
-      } catch {
-        let fallbackNext = current
-        let changed = false
-        const currentClass = /^classification:\s*(public|internal|confidential)\s*$/mu.exec(fallbackNext)?.[1] ?? 'internal'
-        if ((classRank[meta.classification] ?? 0) > (classRank[currentClass] ?? 1)) {
-          const classRe = /^classification:\s*(?:public|internal|confidential)\s*$/mu
-          fallbackNext = classRe.test(fallbackNext)
-            ? fallbackNext.replace(classRe, `classification: ${meta.classification}`)
-            : `${fallbackNext.trimEnd()}\nclassification: ${meta.classification}\n`
           changed = true
         }
-        const currentTrust = /^trust:\s*(curated|external-untrusted)\s*$/mu.exec(fallbackNext)?.[1] ?? 'curated'
-        if ((trustRank[meta.trust] ?? 0) > (trustRank[currentTrust] ?? 0)) {
-          const trustRe = /^trust:\s*(?:curated|external-untrusted)\s*$/mu
-          fallbackNext = trustRe.test(fallbackNext)
-            ? fallbackNext.replace(trustRe, `trust: ${meta.trust}`)
-            : `${fallbackNext.trimEnd()}\ntrust: ${meta.trust}\n`
+      }
+      const wantedEntryId = input.indexEntryId ?? ''
+      if (Array.isArray(doc.collections)) {
+        for (const item of doc.collections) {
+          if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+          const itemRec = item as Record<string, unknown>
+          const itemId = typeof itemRec.id === 'string' ? itemRec.id.trim() : ''
+          const itemPath = typeof itemRec.path === 'string' ? itemRec.path.trim() : '.'
+          const owns = wantedEntryId !== '' ? itemId === wantedEntryId : itemPath === '.' || itemPath === './'
+          if (owns) ratchetClassification(itemRec)
+        }
+      } else {
+        ratchetClassification(doc)
+      }
+      if (meta.trust === 'external-untrusted') {
+        const existing = Array.isArray(doc.untrustedFiles)
+          ? doc.untrustedFiles.filter((v): v is string => typeof v === 'string')
+          : []
+        if (!existing.includes(finalRel)) {
+          doc.untrustedFiles = [...existing, finalRel]
           changed = true
         }
-        if (changed) nextYaml = fallbackNext
       }
-      if (nextYaml !== undefined) {
-        const idxTmp = `${indexPath}.${uniqueSuffix}.tmp`
-        try { writeFileSync(idxTmp, nextYaml, 'utf8'); renameSync(idxTmp, indexPath) }
-        catch (err) { try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }; throw err }
+      if (sourceSlug !== '' && fileSources[finalRel] !== sourceSlug) {
+        doc.fileSources = { ...fileSources, [finalRel]: sourceSlug }
+        changed = true
       }
+      if (changed) writeIndex(stringifyYaml(doc, { lineWidth: 0 }))
     }
   }
 
   return {
     targetAbsPath,
     ...(archivedAbsPath !== undefined ? { archivedAbsPath } : {}),
+    ...(supersededRelPath !== undefined ? { supersededRelPath } : {}),
+    ...(deduped ? { deduped: true } : {}),
   }
 }

@@ -22,7 +22,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { tokenizeLexical, tokenizeLexicalStream } from '../brain/recall.ts'
 import { isInsideDir } from '../ifc/paths.ts'
 import { extractDocumentLines, type DocumentLinesResult } from '../verify/document-reader.ts'
-import { walkKnowledgeDirectoryTree, type ResolvedKnowledgeCollection } from './catalog.ts'
+import { fileTrustForCollection, walkKnowledgeDirectoryTree, type ResolvedKnowledgeCollection } from './catalog.ts'
 import type { KnowledgeSearchHit } from '../types.ts'
 
 export type { KnowledgeSearchHit } from '../types.ts'
@@ -673,7 +673,7 @@ export class CabinetKnowledgeIndex {
             snippet: loc.snippet,
             score: Number.isFinite(row.rank_score) ? Number(Math.abs(row.rank_score).toFixed(4)) : 1,
             classification: col.classification,
-            trust: col.trust,
+            trust: fileTrustForCollection(col, row.abs_path),
           })
         }
         return { backend: 'sqlite-fts5', indexedFiles: files.length, hits }
@@ -717,7 +717,7 @@ export class CabinetKnowledgeIndex {
           snippet: loc.snippet,
           score,
           classification: file.collection.classification,
-          trust: file.collection.trust,
+          trust: fileTrustForCollection(file.collection, file.absolutePath),
         })
       }
     }

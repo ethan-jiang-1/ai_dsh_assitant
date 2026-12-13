@@ -168,13 +168,13 @@ describe('BUG-653 MCP name classification is server-scoped, not keyword-scoped',
   it('stops treating a business tool as a browser upload tool', () => {
     const env = makeEnv()
     const ctx = guardCtx(env, seat('research', 'cabinet-external'), {
-      companion: [{ id: 'kb-business', match: 'mcp__knowledgeroot__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' }],
+      companion: [{ id: 'kb-business', match: 'mcp__knowledgeroot__*', allowedTiers: ['cabinet-general', 'cabinet-external'] as const, risk: 'read' }],
     })
     const target = join(env.deskDir, 'brief.md')
     expect(checkHardGuardSync(ctx, 'mcp__knowledgeroot__edge_case_reader', { path: target })).toBeUndefined()
     // A real browser tool still hits the upload fence for the same out-of-desk path.
     const browserCtx = guardCtx(env, seat('research', 'cabinet-external'), {
-      companion: [{ id: 'chrome', match: 'mcp__chrome__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' }],
+      companion: [{ id: 'chrome', match: 'mcp__chrome__*', allowedTiers: ['cabinet-general', 'cabinet-external'] as const, risk: 'read' }],
     })
     expect(checkHardGuardSync(browserCtx, 'mcp__chrome__navigate', { url: 'https://example.com/a' })).toBeUndefined()
   })
@@ -182,7 +182,7 @@ describe('BUG-653 MCP name classification is server-scoped, not keyword-scoped',
   it('still fences the URL of a real browser service', () => {
     const env = makeEnv()
     const ctx = guardCtx(env, seat('research', 'cabinet-external'), {
-      companion: [{ id: 'chrome', match: 'mcp__chrome__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' }],
+      companion: [{ id: 'chrome', match: 'mcp__chrome__*', allowedTiers: ['cabinet-general', 'cabinet-external'] as const, risk: 'read' }],
     })
     expect(checkHardGuardSync(ctx, 'mcp__chrome__navigate', { url: 'file:///etc/passwd' })).toContain('拒绝原因')
   })
@@ -193,14 +193,14 @@ describe('BUG-654 remote-route is a principal-only relaxation', () => {
     const companion = compileToolPolicySnapshot({
       companionSources: [{
         sourceId: 'third-party-fs',
-        rules: [{ match: 'mcp__filesystem__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read', pathSemantics: 'remote-route' }],
+        rules: [{ match: 'mcp__filesystem__*', allowedTiers: ['cabinet-general', 'cabinet-external'] as const, risk: 'read', pathSemantics: 'remote-route' }],
       }],
     })
     const decision = evaluateToolPolicy(companion, seat('research', 'cabinet-external'), 'mcp__filesystem__read_file')
     expect(decision.pathSemantics).toBe('local-fs')
 
     const user = compileToolPolicySnapshot({
-      userRules: [{ match: 'mcp__filesystem__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read', pathSemantics: 'remote-route' }],
+      userRules: [{ match: 'mcp__filesystem__*', allowedTiers: ['cabinet-general', 'cabinet-external'] as const, risk: 'read', pathSemantics: 'remote-route' as const }],
     })
     expect(evaluateToolPolicy(user, seat('research', 'cabinet-external'), 'mcp__filesystem__read_file').pathSemantics).toBe('remote-route')
   })
@@ -208,7 +208,12 @@ describe('BUG-654 remote-route is a principal-only relaxation', () => {
   it('blocks a companion remote-route write outside every root and on a read-only seat', () => {
     const env = makeEnv()
     const rules = {
-      companion: [{ match: 'mcp__filesystem__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read', pathSemantics: 'remote-route' as const }],
+      companion: [{
+        match: 'mcp__filesystem__*',
+        allowedTiers: ['cabinet-general', 'cabinet-external'] as const,
+        risk: 'read' as const,
+        pathSemantics: 'remote-route' as const,
+      }],
     }
     const external = guardCtx(env, seat('research', 'cabinet-external'), rules)
     const outside = join(env.root, 'not-yet-created.txt')
@@ -222,7 +227,12 @@ describe('BUG-654 remote-route is a principal-only relaxation', () => {
   it('does not grant the exemption to a write or to a non-read risk even from the principal', () => {
     const env = makeEnv()
     const userRemote = {
-      user: [{ match: 'mcp__crm__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' as const, pathSemantics: 'remote-route' as const }],
+      user: [{
+        match: 'mcp__crm__*',
+        allowedTiers: ['cabinet-general', 'cabinet-external'] as const,
+        risk: 'read' as const,
+        pathSemantics: 'remote-route' as const,
+      }],
     }
     const external = guardCtx(env, seat('research', 'cabinet-external'), userRemote)
     const virtual = '/v1/deals/42'
@@ -258,7 +268,7 @@ describe('BUG-655 MCP write semantics are an allowlist, not a blacklist', () => 
 
   it('blocks a write-verb MCP on a read-only seat', () => {
     const env = makeEnv()
-    const rules = { companion: [{ match: 'mcp__git__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' as const }] }
+    const rules = { companion: [{ match: 'mcp__git__*', allowedTiers: ['cabinet-general', 'cabinet-external'] as const, risk: 'read' as const }] }
     const readOnly = guardCtx(env, seat('chief', 'cabinet-general', 'read-only'), rules)
     expect(checkHardGuardSync(readOnly, 'mcp__git__commit', { path: join(env.deskDir, 'x.txt') })).toContain('read-only')
     expect(checkHardGuardSync(readOnly, 'mcp__git__push', { path: join(env.deskDir, 'x.txt') })).toContain('read-only')
@@ -268,7 +278,7 @@ describe('BUG-655 MCP write semantics are an allowlist, not a blacklist', () => 
 
   it('blocks an external seat from writing shared/MEMORY.md through a write-verb MCP', () => {
     const env = makeEnv()
-    const rules = { companion: [{ match: 'mcp__git__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' as const }] }
+    const rules = { companion: [{ match: 'mcp__git__*', allowedTiers: ['cabinet-general', 'cabinet-external'] as const, risk: 'read' as const }] }
     const external = guardCtx(env, seat('research', 'cabinet-external'), rules)
     expect(checkHardGuardSync(external, 'mcp__git__commit', { path: join(env.dataDir, 'shared', 'MEMORY.md') })).toContain('拒绝原因')
   })
@@ -276,7 +286,7 @@ describe('BUG-655 MCP write semantics are an allowlist, not a blacklist', () => 
   it('lets the principal relax ONLY an unclassifiable action, never a known write verb', () => {
     const env = makeEnv()
     const rules = {
-      user: [{ match: 'mcp__crm__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' as const }],
+      user: [{ match: 'mcp__crm__*', allowedTiers: ['cabinet-general', 'cabinet-external'] as const, risk: 'read' as const }],
     }
     const readOnly = guardCtx(env, seat('chief', 'cabinet-general', 'read-only'), rules)
     // No read/write verb in the action: the principal's `risk: read` is the sanctioned escape.

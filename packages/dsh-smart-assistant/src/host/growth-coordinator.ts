@@ -22,7 +22,7 @@
  * @module dsh-smart-assistant/host/growth-coordinator
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -33,6 +33,7 @@ import {
   createGrowthProposalId,
   exportDesensitizedSkillsBundle,
   extractKnowledgeGapCandidates,
+  deriveIngestTrust,
   findSupersededKnowledgeFile,
   inspectKnowledgeDocumentReadability,
   lintSkillProposal,
@@ -44,6 +45,7 @@ import {
   recordGrowthHit,
   recordGrowthNegativeFeedback,
   recordKnowledgeGap,
+  resolveKnowledgeIngestTarget,
   resolvePrimarySeat,
   resolveSkillProposalRelPath,
   revertRuleProposalOnDisk,
@@ -547,12 +549,16 @@ export class CabinetGrowthCoordinator {
     readonly fileName: string
     readonly sourceKind: 'attachment' | 'inbox' | 'deliverable'
     readonly sourceRef: string
+    /** Filesystem-ish coordinate used to disambiguate the filename (deliverable dir / inbox path). */
+    readonly sourceCoordinate?: string
     readonly callerSeat: SeatSpec
     readonly sessionId?: string
     readonly scope?: 'shared' | 'seat'
     readonly targetSeatId?: string
     readonly classification?: KnowledgeClassification
     readonly trust?: KnowledgeTrust
+    /** Explicit target collection id when the destination is a `collections:` form container (BUG-661). */
+    readonly collectionId?: string
     readonly supersedeOld?: boolean
     readonly confirm?: boolean
     readonly principalInitiated?: boolean
@@ -627,27 +633,49 @@ export class CabinetGrowthCoordinator {
       || targetIsExternal
       || (targetScope !== 'shared' && (targetSeat.clearance !== 'confidential' || targetScope !== input.callerSeat.id))
     )
-    // BUG-645: untrusted-tainted sessions always mark ingested docs external-untrusted regardless of sourceKind.
-    const effectiveTrust: KnowledgeTrust = input.trust
-      ?? (taint.untrustedInput ? 'external-untrusted' : 'curated')
+    // BUG-657: trust is derived from BOTH the calling session's taint AND the author seat's tier —
+    // a cabinet-external deliverable is web-sourced by construction, so it can never be `curated`.
+    const effectiveTrust: KnowledgeTrust = deriveIngestTrust({
+      ...(input.trust !== undefined ? { requested: input.trust } : {}),
+      sessionUntrusted: taint.untrustedInput,
+      ...(input.sourceKind === 'deliverable' ? { authorPreset: input.callerSeat.preset } : {}),
+      sourceKind: input.sourceKind,
+    })
+    const authoriallyUntrusted = effectiveTrust === 'external-untrusted' && !taint.untrustedInput
 
-    const targetDir = targetScope === 'shared'
-      ? join(this.host.dataDir, 'shared', 'knowledge')
-      : join(this.host.dataDir, 'advisors', targetScope, 'knowledge')
+    // BUG-661: resolve the real destination from the target directory's `index.yaml` shape instead of
+    // joining a literal path, so a `collections:` container never absorbs an unindexed orphan.
+    const target = resolveKnowledgeIngestTarget({
+      dataDir: this.host.dataDir,
+      scope: targetScope,
+      ...(input.collectionId !== undefined ? { collectionId: input.collectionId } : {}),
+    })
+    if (!target.ok) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: [target.error, ...(target.candidates ?? []).map(id => `  - ${id}`)].join('\n'),
+      }
+    }
+    const ingestTarget = target.target
     const shouldApplyNow = input.confirm === true && !taint.untrustedInput && !confidentialLeakRisk
 
     const proposal = await this.host.withBrainWriteLock('brain:all', () => {
-      const superseded = findSupersededKnowledgeFile(targetDir, input.fileName)
+      const superseded = findSupersededKnowledgeFile(ingestTarget.dir, input.fileName)
       let writtenRelPath: string | undefined
       let archivedRelPath: string | undefined
       if (shouldApplyNow) {
         const res = ingestFileIntoKnowledgeDir({
           sourceCanonicalPath: input.sourceAbsPath,
-          targetDir,
+          targetDir: ingestTarget.dir,
+          indexDir: dirname(ingestTarget.indexPath),
+          ...(ingestTarget.layout === 'collection' ? { indexEntryId: ingestTarget.collectionId } : {}),
           fileName: input.fileName,
-          ...(input.supersedeOld !== false && superseded !== undefined ? { supersedeFileName: superseded } : {}),
+          sourceRef: input.sourceRef,
+          ...(input.sourceCoordinate !== undefined ? { sourceCoordinate: input.sourceCoordinate } : {}),
+          ...(input.supersedeOld !== false ? { supersedeStemSibling: true } : {}),
           indexMeta: {
-            id: targetScope === 'shared' ? 'shared-knowledge' : `${targetScope}-knowledge`,
+            id: ingestTarget.collectionId,
             title: targetScope === 'shared' ? '全员共享资料库' : `${targetSeat.displayName}专属资料库`,
             description: targetScope === 'shared' ? '跨幕僚共享只读参考资料与口径文档' : `${targetSeat.displayName}专属只读参考资料`,
             classification: requestedClass,
@@ -677,11 +705,12 @@ export class CabinetGrowthCoordinator {
         summary: shouldApplyNow
           ? `已存入${targetScope === 'shared' ? '全员共享库' : targetSeat.displayName}（${readability.chunkCount} 个章节块）`
           : `待确认存入${targetScope === 'shared' ? '全员共享库' : targetSeat.displayName}（${readability.chunkCount} 个章节块${superseded ? `，将归档旧版 ${superseded}` : ''}）`,
-        untrustedContext: taint.untrustedInput,
+        untrustedContext: taint.untrustedInput || authoriallyUntrusted,
         confidentialContext: confidentialLeakRisk || taint.confidentialRead,
         sourceFileName: input.fileName,
         sourceKind: input.sourceKind,
         sourceRef: input.sourceAbsPath,
+        targetCollectionId: ingestTarget.collectionId,
         classification: requestedClass,
         trust: effectiveTrust,
         ...(superseded !== undefined ? { supersededRelPath: superseded } : {}),
@@ -778,26 +807,35 @@ export class CabinetGrowthCoordinator {
         if (src === undefined || !existsSync(src)) {
           return { ok: false as const, statusCode: 404, error: `Source file for "${fileName}" is no longer available.` }
         }
-        const targetDir = target.targetScope === 'shared'
-          ? join(this.host.dataDir, 'shared', 'knowledge')
-          : join(this.host.dataDir, 'advisors', target.targetScope, 'knowledge')
         const targetSeat = target.targetScope === 'shared' ? undefined : this.host.getSeatById(target.targetScope)
         const cls = edits?.classification ?? target.classification ?? 'internal'
         if (targetSeat?.preset === 'cabinet-external' && cls === 'confidential') {
           return { ok: false as const, statusCode: 400, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
         }
+        // BUG-661: re-resolve the destination at confirm time; a `collections:` container must not
+        // absorb a root-level orphan just because the proposal was created before the index changed.
+        const resolvedTarget = resolveKnowledgeIngestTarget({
+          dataDir: this.host.dataDir,
+          scope: target.targetScope,
+          ...(target.targetCollectionId !== undefined ? { collectionId: target.targetCollectionId } : {}),
+        })
+        if (!resolvedTarget.ok) {
+          return { ok: false as const, statusCode: 400, error: resolvedTarget.error }
+        }
+        const ingestTarget = resolvedTarget.target
         const res = ingestFileIntoKnowledgeDir({
           sourceCanonicalPath: src,
-          targetDir,
+          targetDir: ingestTarget.dir,
+          indexDir: dirname(ingestTarget.indexPath),
+          ...(ingestTarget.layout === 'collection' ? { indexEntryId: ingestTarget.collectionId } : {}),
           fileName,
-          ...(edits?.supersedeOld !== false && target.supersededRelPath !== undefined
-            ? { supersedeFileName: target.supersededRelPath }
-            : {}),
+          ...(target.sourceRef !== undefined ? { sourceRef: target.sourceRef } : {}),
           indexMeta: {
-            id: target.targetScope === 'shared' ? 'shared-knowledge' : `${target.targetScope}-knowledge`,
+            id: ingestTarget.collectionId,
             title: target.targetScope === 'shared' ? '全员共享资料库' : `${targetSeat?.displayName ?? target.targetScope}专属资料库`,
             description: '只读参考资料集合',
             classification: cls,
+            // BUG-657/660: an already-derived untrusted proposal stays untrusted however it is confirmed.
             trust: target.trust ?? 'curated',
           },
         })
@@ -806,7 +844,9 @@ export class CabinetGrowthCoordinator {
           status: 'applied',
           resolvedAt: new Date().toISOString(),
           classification: cls,
+          targetCollectionId: ingestTarget.collectionId,
           writtenRelPath: relative(this.host.dataDir, res.targetAbsPath).replaceAll('\\', '/'),
+          ...(res.supersededRelPath !== undefined ? { supersededRelPath: res.supersededRelPath } : {}),
           ...(res.archivedAbsPath !== undefined ? { archivedRelPath: relative(this.host.dataDir, res.archivedAbsPath).replaceAll('\\', '/') } : {}),
         }
         const nextList = list.map((r, i) => (i === idx ? nextRec : r))

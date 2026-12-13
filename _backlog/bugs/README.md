@@ -13,11 +13,7 @@
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
 | [BUG-656](BUG-656-xlsx-silent-cell-truncation-and-corrupt-mislabel.md) | P1 | 排查中 | `read_document` 对宽表 `.xlsx` 静默截断到 4096 个非空单元格（无 `truncated` 标记），且列号越界被误报为「ZIP 损坏」并整簿丢弃 |
-| [BUG-657](BUG-657-external-deliverable-ingest-curated-trust.md) | P1 | 排查中 | `cabinet-external` 席位产出的交付物经 `ingest-deliverable` 进共享知识库时被标为 `trust: curated`，外源内容洗白进入全员可信集合 |
-| [BUG-658](BUG-658-kb-ingest-readme-filename-collision.md) | P1 | 排查中 | 知识入库按原文件名落盘，交付包主文件惯例 `README.md` 导致共享知识库被反复覆盖（后一次入库覆盖前一次内容，旧版只落 `.archive/`） |
 | [BUG-659](BUG-659-preset-switch-clamp-misses-tier-only-disable-native-tools.md) | P1 | 排查中 | `BUG-649` 的档位切换裁剪不完整：`disableNativeTools` 里「源档合法、目标档不继承」的工具（如 `session_recall`）未被裁掉，UI 切档仍稳定 400 |
-| [BUG-660](BUG-660-collection-level-trust-ratchet-degrades-curated-handbook.md) | P1 | 排查中 | 单篇外源文档入库就把整个知识集合 `trust` 升级为 `external-untrusted`，共享手册/协同规范被整体降级为「不可信外源数据」 |
-| [BUG-661](BUG-661-collections-form-index-ingest-orphan-invisible.md) | P1 | 排查中 | 知识目录使用 `collections:` 形态 `index.yaml` 时，入库文件写到集合根却无人索引（`kb_search` 永远 0 命中、`trust` 也不棘轮），入库静默变空操作 |
 | [BUG-662](BUG-662-memory-panel-dismiss-on-applied-proposal-409.md) | P2 | 排查中 | 记忆面板对「已生效（`applied`）」的进修提案仍渲染「忽略」按钮，点击必得 409「is not pending」错误提示 |
 
 ## 缺陷卡模板

@@ -102,6 +102,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-653](BUG-653-mcp-web-name-classification-false-positives.md) | MCP 名称关键词分类过宽（`*_search_*` 业务 MCP 被当公网工具，撞 URL 白名单/`confidentialRead` 硬拒；`edge_case_reader` 被当浏览器工具）；收口为 `classifyMcpToolName` 服务段优先 + 动作整词白名单 | 2026-12-14 |
 | [BUG-654](BUG-654-companion-declared-remote-route-bypasses-fs-fences.md) | 伴生插件自行声明 `pathSemantics: 'remote-route'` 即关闭 5c/5d 全部本地路径围栏；改为只有主人 `tool-policies.yaml` 能放宽，guard 另加 `!isWrite && risk==='read'` 兜底 | 2026-12-14 |
 | [BUG-655](BUG-655-mcp-mutating-verb-list-gaps-bypass-write-fences.md) | MCP 写语义动词表缺 `commit/push/run/apply/...`，写能力 MCP 逃过只读席位与写围栏；反转为读动词白名单（未知动词按写），放宽出口为主人层 `readOnlyIntent` 且只对未知动词生效 | 2026-12-14 |
+| [BUG-657](BUG-657-external-deliverable-ingest-curated-trust.md) | `cabinet-external` 席位交付物入库被标 `trust: curated`；信任推导加「作者档位」维度（`deriveIngestTrust`，只能升高） | 2026-12-14 |
+| [BUG-658](BUG-658-kb-ingest-readme-filename-collision.md) | 知识入库按原文件名落盘，交付包惯例 `README.md` 导致反复覆盖；改为「内容哈希 + 来源登记表」三态判定（幂等 / 同源替代 / 异源限定名） | 2026-12-14 |
+| [BUG-660](BUG-660-collection-level-trust-ratchet-degrades-curated-handbook.md) | 单篇外源文档入库把整个集合降级为 `external-untrusted`；改为文档级 `untrustedFiles` 登记，集合保持 `curated` | 2026-12-14 |
+| [BUG-661](BUG-661-collections-form-index-ingest-orphan-invisible.md) | `collections:` 形态 `index.yaml` 下入库写集合根成孤儿（`kb_search` 0 命中）；新增 `resolveKnowledgeIngestTarget` 解析容器形态，多集合无根条目时 400 列候选 | 2026-12-14 |
 
 ## 冷史归档（L1 / L2）
 

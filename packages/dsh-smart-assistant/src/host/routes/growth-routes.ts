@@ -26,6 +26,25 @@ import { jsonRes, readJsonBody } from './shared.ts'
 const jsonOk = (payload: Record<string, unknown>): Response => jsonRes({ ok: true, ...payload })
 const jsonError = (error: string, status = 400): Response => jsonRes({ ok: false, error }, status)
 
+/**
+ * Forward the optional target collection / classification overrides from the HTTP body.
+ * @param body - Parsed request body.
+ * @returns Partial ingest options carrying only the fields the caller actually supplied.
+ */
+function ingestOverrides(body: Record<string, unknown>): {
+  readonly collectionId?: string
+  readonly classification?: 'public' | 'internal' | 'confidential'
+} {
+  return {
+    ...(typeof body.collectionId === 'string' && body.collectionId.trim() !== ''
+      ? { collectionId: body.collectionId.trim() }
+      : {}),
+    ...(body.classification === 'public' || body.classification === 'internal' || body.classification === 'confidential'
+      ? { classification: body.classification }
+      : {}),
+  }
+}
+
 function resolveDeliverableSeat(
   host: CabinetHostService,
   growth: CabinetGrowthCoordinator,
@@ -88,12 +107,11 @@ export async function handleGrowth(
       fileName: resolved.fileName,
       sourceKind: 'deliverable',
       sourceRef: actionUrl,
+      sourceCoordinate: resolved.absPath,
       callerSeat: seat,
       sessionId: resolved.sessionId,
       scope: body.scope === 'shared' ? 'shared' : 'seat',
-      ...(body.classification === 'public' || body.classification === 'internal' || body.classification === 'confidential'
-        ? { classification: body.classification }
-        : {}),
+      ...ingestOverrides(body),
       supersedeOld: body.supersedeOld !== false,
       confirm: body.confirm !== false,
       principalInitiated: true,
@@ -144,12 +162,11 @@ export async function handleGrowth(
       fileName: arrival.fileName,
       sourceKind: 'inbox',
       sourceRef: arrival.relativePath,
+      sourceCoordinate: arrival.relativePath,
       callerSeat: primary,
       scope: body.scope === 'seat' ? 'seat' : 'shared',
       ...(typeof body.targetSeatId === 'string' ? { targetSeatId: body.targetSeatId } : {}),
-      ...(body.classification === 'public' || body.classification === 'internal' || body.classification === 'confidential'
-        ? { classification: body.classification }
-        : {}),
+      ...ingestOverrides(body),
       supersedeOld: body.supersedeOld !== false,
       confirm: true,
       principalInitiated: true,

@@ -144,6 +144,8 @@ export interface GrowthProposalRecord {
   readonly sourceFileName?: string
   readonly sourceKind?: 'attachment' | 'inbox' | 'deliverable'
   readonly sourceRef?: string
+  /** Collection id the document will be filed under once applied (BUG-661). */
+  readonly targetCollectionId?: string
   readonly classification?: KnowledgeClassification
   readonly trust?: KnowledgeTrust
   readonly supersededRelPath?: string
@@ -221,6 +223,12 @@ export interface ResolvedKnowledgeCollection {
   readonly rootPath: string
   readonly classification: KnowledgeClassification
   readonly trust: KnowledgeTrust
+  /**
+   * Canonical absolute paths of individual documents whose own trust is `external-untrusted` even
+   * though the collection is curated (BUG-660). Ingesting one external note must not demote the
+   * curated handbook that shares its directory, so trust is resolved PER DOCUMENT here.
+   */
+  readonly untrustedFiles: readonly string[]
   readonly readOnly: boolean
   readonly docCount: number
   readonly source: 'pack' | 'seat' | 'discovered' | 'topics'

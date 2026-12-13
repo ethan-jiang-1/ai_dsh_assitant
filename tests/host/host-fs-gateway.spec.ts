@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { discoverKnowledgeDirectory, fileTrustForCollection } from '../../packages/dsh-smart-assistant/src/core/knowledge/catalog.ts'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts'
 import { ingestFileIntoKnowledgeDir, isSafeRegularFileInDir } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
@@ -97,7 +98,7 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     expect(body3.verification).toBeUndefined()
   })
 
-  it('BUG-645: ratchets BOTH classification and trust monotonically on existing single & multi-collection index.yaml without downgrading', async () => {
+  it('BUG-645 & BUG-660: ratchets classification on the collection and trust PER DOCUMENT without downgrading', async () => {
     const h = await createRealCabinetHarness()
     harnesses.push(h)
 
@@ -125,7 +126,24 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     })
     const singleAfterUp = readFileSync(join(singleDir, 'index.yaml'), 'utf8')
     expect(singleAfterUp).toContain('classification: confidential')
-    expect(singleAfterUp).toContain('trust: external-untrusted')
+    // BUG-660: the untrusted document is registered individually; the collection stays curated.
+    expect(singleAfterUp).toContain('trust: curated')
+    expect(singleAfterUp).toContain('untrustedFiles:')
+    expect(singleAfterUp).toContain('untrusted.md')
+    const afterUp = discoverKnowledgeDirectory(h.tempRoot, {
+      defaultId: 'fallback',
+      defaultTitle: 'Fallback',
+      defaultDescription: '',
+      scope: 'shared',
+      relDir: 'kb-single',
+      defaultClassification: 'internal',
+      defaultTrust: 'curated',
+    })[0]
+    expect(afterUp).toBeDefined()
+    if (afterUp !== undefined) {
+      expect(fileTrustForCollection(afterUp, join(singleDir, 'untrusted.md'))).toBe('external-untrusted')
+      expect(fileTrustForCollection(afterUp, join(singleDir, 'curated.md'))).toBe('curated')
+    }
 
     ingestFileIntoKnowledgeDir({
       sourceCanonicalPath: srcCurated,
@@ -135,7 +153,8 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     })
     const singleAfterDownAttempt = readFileSync(join(singleDir, 'index.yaml'), 'utf8')
     expect(singleAfterDownAttempt).toContain('classification: confidential')
-    expect(singleAfterDownAttempt).toContain('trust: external-untrusted')
+    // A curated ingest never un-registers an existing untrusted document (monotonic).
+    expect(singleAfterDownAttempt).toContain('untrusted.md')
 
     // 2. Multi-collection index.yaml: ratchets entries mounted at path `.` while leaving sibling subdirs untouched
     const multiDir = join(h.tempRoot, 'kb-multi')
@@ -157,11 +176,16 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     ingestFileIntoKnowledgeDir({
       sourceCanonicalPath: srcUntrusted,
       targetDir: multiDir,
+      indexEntryId: 'root-col',
       fileName: 'untrusted.md',
-      indexMeta: { id: 'root-col', title: 'Root', description: 'Root', classification: 'internal', trust: 'external-untrusted' },
+      indexMeta: { id: 'root-col', title: 'Root', description: 'Root', classification: 'confidential', trust: 'external-untrusted' },
     })
     const multiAfter = readFileSync(join(multiDir, 'index.yaml'), 'utf8')
-    expect(multiAfter).toMatch(/id: root-col[\s\S]*?trust: external-untrusted/)
-    expect(multiAfter).toMatch(/id: sub-col[\s\S]*?trust: curated/)
+    // Classification still ratchets on the OWNING entry (BUG-645); neither entry's trust is rewritten,
+    // because the untrusted document is registered individually (BUG-660).
+    expect(multiAfter).toMatch(/id: root-col[\s\S]*?classification: confidential/)
+    expect(multiAfter).toMatch(/id: sub-col[\s\S]*?classification: public/)
+    expect(multiAfter.match(/trust: curated/gu)?.length).toBe(2)
+    expect(multiAfter).toContain('untrusted.md')
   })
 })

@@ -82,7 +82,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function isSafeRelativeSubpath(raw: string): boolean {
+export function isSafeRelativeSubpath(raw: string): boolean {
   const norm = raw.trim().replaceAll('\\', '/')
   if (norm === '' || norm.startsWith('/') || /^[a-zA-Z]:/u.test(norm)) return false
   const parts = norm.split('/').filter(Boolean)
@@ -312,6 +312,7 @@ export function discoverKnowledgeDirectory(
               rootPath: resolveCanonicalSync(colAbs, dataDir),
               classification: cls,
               trust,
+              untrustedFiles: resolveUntrustedFiles(absDir, item.untrustedFiles),
               readOnly: true,
               docCount: countKnowledgeDocuments(colAbs),
               source: 'discovered',
@@ -344,6 +345,7 @@ export function discoverKnowledgeDirectory(
           rootPath: canonicalDir,
           classification: cls,
           trust,
+          untrustedFiles: resolveUntrustedFiles(absDir, raw.untrustedFiles),
           readOnly: true,
           docCount: countKnowledgeDocuments(absDir),
           source: 'discovered',
@@ -361,6 +363,7 @@ export function discoverKnowledgeDirectory(
     title: defaults.defaultTitle,
     description: defaults.defaultDescription,
     scope: defaults.scope,
+    untrustedFiles: [],
     path: defaults.relDir,
     rootPath: canonicalDir,
     classification: defaults.defaultClassification,
@@ -437,6 +440,7 @@ export function resolveSeatKnowledgeCollections(
       rootPath: resolveCanonicalSync(abs, dataDir),
       classification: spec.classification,
       trust: spec.trust,
+      untrustedFiles: [],
       readOnly: true,
       docCount: countKnowledgeDocuments(abs),
       source,
@@ -488,6 +492,7 @@ export function resolveSeatKnowledgeCollections(
           rootPath: resolveCanonicalSync(topicsAbs, dataDir),
           classification: seat.clearance === 'confidential' ? 'confidential' : 'internal',
           trust: 'curated',
+          untrustedFiles: [],
           readOnly: false,
           docCount,
           source: 'topics',
@@ -497,6 +502,44 @@ export function resolveSeatKnowledgeCollections(
   }
 
   return [...byId.values()]
+}
+
+/**
+ * Resolve the `untrustedFiles` registry of one `index.yaml` into canonical absolute paths (BUG-660).
+ * Entries are collection-root-relative POSIX paths; unparseable or escaping entries are dropped.
+ * @param collectionRoot - Absolute collection root the entries are relative to.
+ * @param raw - Raw `untrustedFiles` value from the YAML document.
+ * @returns Canonical absolute paths of individually untrusted documents.
+ */
+export function resolveUntrustedFiles(collectionRoot: string, raw: unknown): readonly string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const rel = item.trim().replaceAll('\\', '/')
+    if (rel === '' || rel.startsWith('/') || !isSafeRelativeSubpath(rel)) continue
+    out.push(resolveCanonicalSync(resolve(collectionRoot, rel), collectionRoot))
+  }
+  return out
+}
+
+/**
+ * Effective trust of ONE document inside a collection: the collection's own level, raised to
+ * `external-untrusted` when the document is individually registered (BUG-660).
+ * @param collection - Resolved collection the document belongs to.
+ * @param canonicalPath - Canonical absolute path of the document.
+ * @returns Trust level to attach to this document.
+ */
+export function fileTrustForCollection(
+  collection: ResolvedKnowledgeCollection,
+  canonicalPath: string,
+): KnowledgeTrust {
+  if (collection.trust === 'external-untrusted') return 'external-untrusted'
+  const target = resolveCanonicalSync(canonicalPath, collection.rootPath)
+  for (const file of collection.untrustedFiles) {
+    if (target === file) return 'external-untrusted'
+  }
+  return collection.trust
 }
 
 /** Match a canonical file path against resolved knowledge collections (longest root prefix wins). */
@@ -521,7 +564,7 @@ export function matchKnowledgeCollectionPath(
     matched: true,
     collection: best,
     classification: best.classification,
-    trust: best.trust,
+    trust: fileTrustForCollection(best, canonicalPath),
     readOnly: best.readOnly,
   }
 }
