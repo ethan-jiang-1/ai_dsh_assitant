@@ -203,7 +203,7 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     tiers: 'all',
     restrictable: true,
     baselineEffective: false,
-    tags: [],
+    tags: ['write'],
     availabilityRule: 'Disabled globally by tool-fs.config.applyPatch=false; restrictable at runtime',
     guardSummary: 'Disabled in cabinet host composition in favor of fenced write/edit',
   },

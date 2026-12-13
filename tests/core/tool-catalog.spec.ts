@@ -84,7 +84,7 @@ describe('single-source tool & policy catalog invariants', () => {
   })
 
   it('preserves exact IFC guard, taint, and forbidden-plugin closure sets', () => {
-    expect(WRITE_TOOLS).toEqual(new Set(['write', 'edit']))
+    expect(WRITE_TOOLS).toEqual(new Set(['write', 'edit', 'apply_patch']))
     expect(RECURSIVE_SEARCH_TOOLS).toEqual(new Set(['grep', 'glob']))
     expect(READ_TOOLS).toEqual(new Set(['read', 'read_image', 'read_document', 'glob', 'grep']))
     for (const r of RECURSIVE_SEARCH_TOOLS) {

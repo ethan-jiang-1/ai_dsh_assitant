@@ -746,6 +746,12 @@ export function inspectCabinetWorkspace(options: {
   readonly dataDir?: string
   readonly packDir?: string
   readonly curatedSkillsDir?: string
+  /**
+   * Host identities the active cabinet home may never cover (BUG-652/664/666). The host passes all
+   * three so this inspector reports what `checkHardGuardSync` will actually enforce; a pure caller
+   * that cannot know `dshHome` still gets the `userHome` default from `assertAllowedExternalRoot`.
+   */
+  readonly boundaries?: ExternalRootBoundaries
 }): CabinetInspectionReport {
   const errors: string[] = []
   const warnings: string[] = []
@@ -782,6 +788,7 @@ export function inspectCabinetWorkspace(options: {
       routines,
       sharedKnowledge: pack.knowledge,
       ...(options.curatedSkillsDir !== undefined ? { curatedSkillsDir: options.curatedSkillsDir } : {}),
+      ...(options.boundaries !== undefined ? { boundaries: options.boundaries } : {}),
       checkLstatSoul: false,
       includeCurrentSessionId: false,
       errors,
@@ -840,6 +847,7 @@ export function inspectCabinetWorkspace(options: {
     routines,
     sharedKnowledge: packLoaded.kind === 'ok' ? packLoaded.value.knowledge : undefined,
     ...(options.curatedSkillsDir !== undefined ? { curatedSkillsDir: options.curatedSkillsDir } : {}),
+    ...(options.boundaries !== undefined ? { boundaries: options.boundaries } : {}),
     checkLstatSoul: true,
     includeCurrentSessionId: true,
     errors,
@@ -868,13 +876,15 @@ function inspectManifestSeats(params: {
   readonly routines: readonly RoutineSpec[]
   readonly sharedKnowledge: readonly KnowledgeCollectionSpec[] | undefined
   readonly curatedSkillsDir?: string
+  readonly boundaries?: ExternalRootBoundaries
   readonly checkLstatSoul: boolean
   readonly includeCurrentSessionId: boolean
   readonly errors: string[]
   readonly warnings: string[]
 }): CabinetSeatInspection[] {
   const {
-    rootDir, manifest, routines, sharedKnowledge, curatedSkillsDir, checkLstatSoul, includeCurrentSessionId, errors, warnings,
+    rootDir, manifest, routines, sharedKnowledge, curatedSkillsDir, boundaries, checkLstatSoul, includeCurrentSessionId,
+    errors, warnings,
   } = params
   return manifest.seats.map((seat) => {
     const soulPath = join(rootDir, 'advisors', seat.id, 'SOUL.md')
@@ -892,7 +902,7 @@ function inspectManifestSeats(params: {
     const knowledgeCollections = resolveSeatKnowledgeCollections({
       dataDir: rootDir,
       seat,
-      boundaries: { dataDir: rootDir },
+      boundaries: boundaries ?? { dataDir: rootDir },
       ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
     })
     return {
@@ -1084,6 +1094,8 @@ export function buildPromptPreviewReport(options: {
   readonly curatedSkillsDir?: string
   readonly cordisPatchText?: string | readonly string[]
   readonly deskDir?: string
+  /** Host identities for the mount/knowledge fences; see {@link inspectCabinetWorkspace}. */
+  readonly boundaries?: ExternalRootBoundaries
 }): PromptPreviewReport {
   const rootDir = resolve(options.rootDir)
   const sessionRole = options.sessionRole ?? 'bound-seat'
@@ -1132,7 +1144,7 @@ export function buildPromptPreviewReport(options: {
     organizationGroups = compiled.value.pack.organization.groups
     lobbyTriageGuidance = compiled.value.pack.organization.lobbyTriageGuidance
   } else {
-    const loaded = loadEffectiveCabinetManifest(rootDir)
+    const loaded = loadEffectiveCabinetManifest(rootDir, options.boundaries)
     if (loaded.kind !== 'ok') {
       return makeErrorReport(loaded.kind === 'corrupt' ? loaded.reason : `${loaded.kind} (${rootDir})`)
     }
@@ -1157,7 +1169,7 @@ export function buildPromptPreviewReport(options: {
   const knowledgeCollections = resolveSeatKnowledgeCollections({
     dataDir: rootDir,
     seat,
-    boundaries: { dataDir: rootDir },
+    boundaries: options.boundaries ?? { dataDir: rootDir },
     ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
   })
   const frozenSnapshot = buildFrozenPromptSnapshot({

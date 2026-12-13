@@ -173,7 +173,10 @@ export function formatCabinetDiagnostics(
   }
 
   if (sub === 'inspect') {
-    const report = inspectCabinetWorkspace({ dataDir: host.dataDir })
+    const report = inspectCabinetWorkspace({
+      dataDir: host.dataDir,
+      boundaries: { dataDir: host.dataDir, dshHome: host.dshHome, userHome: host.userHome },
+    })
     return { kind: report.ok ? 'success' : 'error', text: formatCabinetInspection(report) }
   }
 

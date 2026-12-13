@@ -51,7 +51,7 @@ opened: 2026-12-14
 | 片 | 状态 | 证据 |
 |---|---|---|
 | S1 信任与来源接缝 | 已落地 | `deriveIngestTrust` 按作者档位（任意 sourceKind）→ `external-untrusted`；`classifyIngestSourceKind` 按 resolved 坐标；`targetSeatId` 未知 404 / 跨席未授权 403（零写入）。测试 `tests/host/ingest-trust-and-source-seams.spec.ts` 4/4；负控 3 红（回退推导、回退回落、回退洗白）；回归 `knowledge-ingest-seams` + `v6-slice2-growth-coordinator` + `knowledge-and-ifc` 25/25 |
-| S2 边界单一来源 + 写标签 | 待做 | — |
+| S2 边界单一来源 + 写标签 | 已落地（顺带发现并修 **BUG-666**） | `inspectCabinetWorkspace` / `buildPromptPreviewReport` 吃 `boundaries` 并由宿主诊断传全三边界；`brain/snapshot` 兜底补 `{dataDir}`；**新发现**：`isForbiddenAuthorizedDir` 原先只禁 `<dshHome>/sessions`，`<dshHome>/attachments`、`agents` 可整棵挂成知识集合（外席可读别会话附件）→ 改为「`<dshHome>` 下除 cabinet 数据目录外一律不是数据根」；`apply_patch` 补 `write` 标签。测试 `tests/core/validate-runtime-parity.spec.ts` 4/4 + `tool-catalog` 闭集更新；负控 4 红 |
 | S3 状态派生资产 | 待做 | — |
 | S4 入口派生资产 | 待做 | — |
 | S5 对抗扫面第二轮 | 待做 | — |

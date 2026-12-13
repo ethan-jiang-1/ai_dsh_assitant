@@ -152,6 +152,9 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   const knowledgeCols = input.knowledgeCollections ?? resolveSeatKnowledgeCollections({
     dataDir: input.dataDir,
     seat: input.seat,
+    // Fallback path only: production callers pass resolved collections. Keep the dataDir boundary
+    // explicit so a preview built without host context still cannot admit a dataDir-covering mount.
+    boundaries: { dataDir: input.dataDir },
   })
   const knowledgeCatalog = renderKnowledgeCatalog(knowledgeCols, 650)
   if (knowledgeCatalog !== '') {

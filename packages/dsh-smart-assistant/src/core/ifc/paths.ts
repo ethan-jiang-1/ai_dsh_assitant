@@ -193,6 +193,14 @@ export function isForbiddenAuthorizedDir(
     if (insideOrEqual(cleanNorm, resolve(boundaries.dshHome, 'sessions'))) {
       return `DSH sessions directory "${clean}" cannot be added to authorizedDirs`
     }
+    // BUG-666: `<dshHome>/sessions` was the only sub-tree named here, so a knowledge mount (or an
+    // authorized dir) on `<dshHome>/attachments` or `<dshHome>/agents` was ADMITTED — and a seat then
+    // read another session's pasted file through the collection whitelist. Nothing under the DSH home
+    // is principal data: the cabinet data directory is the single exception.
+    const insideCabinetData = boundaries.dataDir !== undefined && insideOrEqual(cleanNorm, boundaries.dataDir)
+    if (insideOrEqual(cleanNorm, boundaries.dshHome) && !insideCabinetData) {
+      return `"${clean}" is inside <dshHome> but outside the cabinet data directory; host runtime state cannot be a data root`
+    }
   }
   if (boundaries?.dataDir !== undefined) {
     if (covers(cleanNorm, boundaries.dataDir)) return `cabinet dataDir "${clean}" cannot be added to authorizedDirs`
