@@ -406,6 +406,24 @@ const PROBES: readonly GateProbeSpec[] = [
     },
   },
   {
+    id: 'gate-15-账本水位高于NextBugID',
+    gate: 15,
+    expect: 'catch',
+    marker: 'BUG-9999',
+    expectPattern: /expected 10000/,
+    inject: (dir) => {
+      writeFileSync(
+        join(dir, '_backlog/_archive/ledger.json'),
+        JSON.stringify({
+          version: 1,
+          watermark: { maxPrunedBugId: 9999 },
+          prunedIds: { fixed_bugs: [], settled_issues: [], research: [] },
+          epochs: [],
+        }, null, 2),
+      )
+    },
+  },
+  {
     id: 'gate-02-客户端裸toISOString',
     gate: 2,
     expect: 'catch',

@@ -6,8 +6,9 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
+| [261213-backlog-archive-metabolism](261213-backlog-archive-metabolism.md) | 待落地 | Backlog 归档按池分治与自动化 GC（L0 有界热窗 + L1 `ledger.json` + L2 Git 历史按需直达） |
 
-（暂无活跃问题卡；已结卡见[已结问题归档](../_archive/settled_issues/README.md)。）
+（已结卡见[已结问题归档](../_archive/settled_issues/README.md)。）
 
 ## 写一张卡
 

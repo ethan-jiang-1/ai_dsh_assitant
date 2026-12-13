@@ -7,6 +7,7 @@
  */
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
+import { backlogLedgerProblems } from './backlog-ledger.ts'
 import {
   extractInlineCodeSpans,
   extractMarkdownLinks,
@@ -129,6 +130,9 @@ function siblingIndexEntries(indexFile: string): { target: string; resolved: str
  */
 export function backlogConsistencyProblems(backlogRoot: string): string[] {
   const problems: string[] = []
+  const ledgerCheck = backlogLedgerProblems(backlogRoot)
+  problems.push(...ledgerCheck.errors)
+
   const issuesDir = join(backlogRoot, 'issues')
   const issuesIndex = existsSync(join(issuesDir, 'README.md')) ? read(join(issuesDir, 'README.md')) : ''
   if (existsSync(issuesDir)) {
@@ -180,24 +184,40 @@ export function backlogConsistencyProblems(backlogRoot: string): string[] {
     }
   }
 
-  for (const [dirName, dir] of [['issues', issuesDir], ['research', researchDir], ['bugs', join(backlogRoot, 'bugs')]] as const) {
-    const indexFile = join(dir, 'README.md')
+  for (const [label, indexFile] of [
+    ['issues', join(issuesDir, 'README.md')],
+    ['research', join(researchDir, 'README.md')],
+    ['bugs', join(backlogRoot, 'bugs', 'README.md')],
+    ['_archive/fixed_bugs', join(backlogRoot, '_archive', 'fixed_bugs', 'README.md')],
+    ['_archive/settled_issues', join(backlogRoot, '_archive', 'settled_issues', 'README.md')],
+    ['_archive/research', join(backlogRoot, '_archive', 'research', 'README.md')],
+  ] as const) {
     if (!existsSync(indexFile)) continue
     for (const { target, resolved } of siblingIndexEntries(indexFile)) {
       if (!existsSync(resolved)) {
-        problems.push(`_backlog/${dirName}/README.md: index lists an entry that does not exist (${target})`)
+        problems.push(`_backlog/${label}/README.md: index lists an entry that does not exist (${target})`)
       }
     }
   }
 
-  problems.push(...bugCardProblems(backlogRoot))
+  const triggersFile = join(backlogRoot, 'triggers.md')
+  if (existsSync(triggersFile)) {
+    for (const { target } of extractMarkdownLinks(read(triggersFile))) {
+      if (target === '' || hasUriScheme(target)) continue
+      if (!existsSync(resolve(backlogRoot, target))) {
+        problems.push(`_backlog/triggers.md: broken relative link (${target})`)
+      }
+    }
+  }
+
+  problems.push(...bugCardProblems(backlogRoot, ledgerCheck.maxPrunedBugId))
   return problems
 }
 
 const BUG_SEVERITIES = new Set(['P0', 'P1', 'P2'])
 const BUG_ID_RE = /^BUG-(\d+)-/
 
-function bugCardProblems(backlogRoot: string): string[] {
+function bugCardProblems(backlogRoot: string, maxPrunedBugId = 0): string[] {
   const problems: string[] = []
   const bugsDir = join(backlogRoot, 'bugs')
   const indexFile = join(bugsDir, 'README.md')
@@ -211,26 +231,28 @@ function bugCardProblems(backlogRoot: string): string[] {
   }
   const index = read(indexFile)
 
-  let maxId = 0
+  let diskMaxId = 0
   for (const dir of [bugsDir, join(backlogRoot, '_archive', 'fixed_bugs'), join(backlogRoot, '_archive', 'suspended_bugs')]) {
     if (!existsSync(dir)) continue
     for (const name of readdirSync(dir)) {
       const match = BUG_ID_RE.exec(name)
-      if (match) maxId = Math.max(maxId, Number(match[1]))
+      if (match) diskMaxId = Math.max(diskMaxId, Number(match[1]))
     }
   }
+  const maxId = Math.max(diskMaxId, maxPrunedBugId)
+  const sourceLabel = maxPrunedBugId > diskMaxId ? 'across disk and archive ledger' : 'on disk'
 
   const assigned = /已分配到\s*BUG-(\d+)/.exec(index)?.[1]
   if (assigned === undefined) {
     problems.push(`_backlog/bugs/README.md: missing "已分配到 BUG-${maxId}" sequence declaration`)
   } else if (Number(assigned) !== maxId) {
-    problems.push(`_backlog/bugs/README.md: 已分配到 BUG-${assigned}, but the highest id on disk is BUG-${maxId}`)
+    problems.push(`_backlog/bugs/README.md: 已分配到 BUG-${assigned}, but the highest id ${sourceLabel} is BUG-${maxId}`)
   }
   const declaredNext = /Next BUG ID\s*=\s*(\d+)/.exec(index)?.[1]
   if (declaredNext === undefined) {
     problems.push(`_backlog/bugs/README.md: missing "Next BUG ID = ${maxId + 1}" sequence declaration`)
   } else if (Number(declaredNext) !== maxId + 1) {
-    problems.push(`_backlog/bugs/README.md: Next BUG ID = ${declaredNext}, but the highest id on disk is BUG-${maxId} (expected ${maxId + 1})`)
+    problems.push(`_backlog/bugs/README.md: Next BUG ID = ${declaredNext}, but the highest id ${sourceLabel} is BUG-${maxId} (expected ${maxId + 1})`)
   }
 
   for (const name of bugCards) {
