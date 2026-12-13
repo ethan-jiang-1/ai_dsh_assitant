@@ -21,7 +21,7 @@ whenToUse: 发现缺陷且这次不修，或被要求报 bug / 登记 / 列清�
 
 ## 最容易错的判断
 
-1. **号从 README 取，不是从目录文件名取**：本目录 + `_archive/fixed_bugs` + `_archive/suspended_bugs` + `_archive/ledger.json` 水位线四者一起算，取最大加一，并同步改那一行的 `Next BUG ID`。
+1. **号从本行取，不翻归档也不碰 `ledger.json`**：直接读取并自增 [`_backlog/bugs/README.md`](../../../_backlog/bugs/README.md) 的 `Next BUG ID`（以及 `已分配到 BUG-N`）即可——**绝不要为报 bug 去读取或修改 `_backlog/_archive/ledger.json`，也不要手动扫描 `_archive/` 目录**。本目录 + `_archive/fixed_bugs` + `_archive/suspended_bugs` + `_archive/ledger.json` 水位线四者取最大，只是 `pnpm verify`（Gate 15）自动执行的防回退兜底；`ledger.json` 只有定期跑 `pnpm backlog:gc -- --apply` 才会写。
 2. **开卡停在 `排查中`**，不是 `修复就绪`。`修复就绪` 要求根因有证据 + 修法已选 + `## 修好定义` 非空，而**翻过去就自带修复授权**。被要求「先报不修」时，写 `## 修复方案（候选，未选定）` 就够。
 3. **`## 修好定义` 是判据，不是计划**。在 `排查中` 写它，等于替未来把验收标准定了；没到 `修复就绪` 就别写。
 4. **当场修掉的不建卡**。建卡本身就表示「发现时决定这次不修」。已经改了代码再补一张卡，是两份会漂移的事实。

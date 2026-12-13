@@ -33,15 +33,16 @@ export interface BacklogArchiveEpoch {
   readonly researchSummaries: readonly ResearchLedgerSummary[]
 }
 
+export interface DerivedPrunedIndex {
+  readonly fixed_bugs: readonly BugInterval[]
+  readonly settled_issues: readonly string[]
+  readonly research: readonly string[]
+}
+
 export interface BacklogArchiveLedger {
   readonly version: 1
   readonly watermark: {
     readonly maxPrunedBugId: number
-  }
-  readonly prunedIds: {
-    readonly fixed_bugs: readonly BugInterval[]
-    readonly settled_issues: readonly string[]
-    readonly research: readonly string[]
   }
   readonly epochs: readonly BacklogArchiveEpoch[]
 }
@@ -164,15 +165,21 @@ export function countBugIntervals(intervals: readonly BugInterval[]): number {
   return total
 }
 
-/** Compare two canonical interval lists for exact structural equality. */
-export function intervalsEqual(left: readonly BugInterval[], right: readonly BugInterval[]): boolean {
-  if (left.length !== right.length) return false
-  for (let i = 0; i < left.length; i += 1) {
-    const a = left[i]
-    const b = right[i]
-    if (a === undefined || b === undefined || a[0] !== b[0] || a[1] !== b[1]) return false
+/** Derive unified pruned IDs/intervals across all recorded epochs (single source of truth in `epochs[]`). */
+export function derivePrunedIds(ledger: BacklogArchiveLedger): DerivedPrunedIndex {
+  const allIntervals: BugInterval[] = []
+  const settledIssues: string[] = []
+  const research: string[] = []
+  for (const epoch of ledger.epochs) {
+    allIntervals.push(...epoch.bugIntervals)
+    settledIssues.push(...epoch.settledIssues)
+    for (const entry of epoch.researchSummaries) research.push(entry.slug)
   }
-  return true
+  return {
+    fixed_bugs: normalizeBugIntervals(allIntervals),
+    settled_issues: [...new Set(settledIssues)].sort(),
+    research: [...new Set(research)].sort(),
+  }
 }
 
 function findOverlappingBugIds(left: readonly BugInterval[], right: readonly BugInterval[]): number[] {
@@ -215,14 +222,14 @@ export function emptyBacklogArchiveLedger(): BacklogArchiveLedger {
   return {
     version: 1,
     watermark: { maxPrunedBugId: 0 },
-    prunedIds: { fixed_bugs: [], settled_issues: [], research: [] },
     epochs: [],
   }
 }
 
-/** Render ledger JSON deterministically. */
+/** Render ledger JSON deterministically with single-line `[lo, hi]` interval tuples. */
 export function renderBacklogArchiveLedger(ledger: BacklogArchiveLedger): string {
-  return `${JSON.stringify(ledger, null, 2)}\n`
+  const pretty = JSON.stringify(ledger, null, 2)
+  return `${pretty.replace(/\[\n\s+(\d+),\n\s+(\d+)\n\s+\]/g, '[$1, $2]')}\n`
 }
 
 function parseIntervalsField(raw: unknown, where: string, errors: string[]): BugInterval[] {
@@ -384,7 +391,7 @@ export function parseBacklogArchiveLedger(raw: string): ParsedBacklogLedger {
   }
   if (!isRecord(value)) return { errors: [`${LEDGER_REL_PATH}: expected a JSON object`] }
 
-  const errors: string[] = checkKeys(value, LEDGER_REL_PATH, ['version', 'watermark', 'prunedIds', 'epochs'])
+  const errors: string[] = checkKeys(value, LEDGER_REL_PATH, ['version', 'watermark', 'epochs'])
   if (value.version !== 1) errors.push(`${LEDGER_REL_PATH}: unsupported version ${JSON.stringify(value.version)} (expected 1)`)
 
   let maxPrunedBugId = 0
@@ -400,29 +407,12 @@ export function parseBacklogArchiveLedger(raw: string): ParsedBacklogLedger {
     }
   }
 
-  let prunedBugs: BugInterval[] = []
-  let prunedIssues: string[] = []
-  let prunedResearch: string[] = []
-  if (!isRecord(value.prunedIds)) {
-    errors.push(`${LEDGER_REL_PATH}.prunedIds: expected an object`)
-  } else {
-    errors.push(...checkKeys(value.prunedIds, `${LEDGER_REL_PATH}.prunedIds`, ['fixed_bugs', 'settled_issues', 'research']))
-    prunedBugs = parseIntervalsField(value.prunedIds.fixed_bugs, `${LEDGER_REL_PATH}.prunedIds.fixed_bugs`, errors)
-    prunedIssues = parseSortedSlugArray(value.prunedIds.settled_issues, `${LEDGER_REL_PATH}.prunedIds.settled_issues`, errors)
-    prunedResearch = parseSortedSlugArray(value.prunedIds.research, `${LEDGER_REL_PATH}.prunedIds.research`, errors)
-  }
-
-  const maxIntervalId = maxBugIdInIntervals(prunedBugs)
-  if (maxPrunedBugId < maxIntervalId) {
-    errors.push(`${LEDGER_REL_PATH}.watermark.maxPrunedBugId (${maxPrunedBugId}) cannot be below highest pruned bug id (${maxIntervalId})`)
-  }
-
   const epochs: BacklogArchiveEpoch[] = []
+  let seenBugs: BugInterval[] = []
   if (!isUnknownArray(value.epochs)) {
     errors.push(`${LEDGER_REL_PATH}.epochs: expected an array`)
   } else {
     const seenEpochIds = new Set<string>()
-    let seenBugs: BugInterval[] = []
     const seenIssues = new Set<string>()
     const seenResearch = new Set<string>()
 
@@ -452,18 +442,14 @@ export function parseBacklogArchiveLedger(raw: string): ParsedBacklogLedger {
       }
       epochs.push(parsedEpoch)
     }
+  }
 
-    if (!intervalsEqual(seenBugs, prunedBugs)) {
-      errors.push(`${LEDGER_REL_PATH}: prunedIds.fixed_bugs does not match the union of epochs[].bugIntervals`)
-    }
-    const sortedSeenIssues = [...seenIssues].sort()
-    if (sortedSeenIssues.length !== prunedIssues.length || sortedSeenIssues.some((s, idx) => s !== prunedIssues[idx])) {
-      errors.push(`${LEDGER_REL_PATH}: prunedIds.settled_issues does not match the union of epochs[].settledIssues`)
-    }
-    const sortedSeenResearch = [...seenResearch].sort()
-    if (sortedSeenResearch.length !== prunedResearch.length || sortedSeenResearch.some((s, idx) => s !== prunedResearch[idx])) {
-      errors.push(`${LEDGER_REL_PATH}: prunedIds.research does not match the union of epochs[].researchSummaries`)
-    }
+  const maxEpochBugId = maxBugIdInIntervals(seenBugs)
+  if (maxPrunedBugId < maxEpochBugId) {
+    errors.push(
+      `${LEDGER_REL_PATH}.watermark.maxPrunedBugId (${maxPrunedBugId}) `
+      + `cannot be below highest pruned bug id (${maxEpochBugId})`,
+    )
   }
 
   if (errors.length > 0) return { errors }
@@ -472,7 +458,6 @@ export function parseBacklogArchiveLedger(raw: string): ParsedBacklogLedger {
     ledger: {
       version: 1,
       watermark: { maxPrunedBugId },
-      prunedIds: { fixed_bugs: prunedBugs, settled_issues: prunedIssues, research: prunedResearch },
       epochs,
     },
   }
@@ -499,6 +484,7 @@ export function backlogLedgerProblems(backlogRoot: string): BacklogLedgerCheckRe
 
   const errors: string[] = []
   const { ledger } = parsed
+  const pruned = derivePrunedIds(ledger)
   const bugDirs: ReadonlyArray<readonly [string, string]> = [
     ['_backlog/bugs', join(backlogRoot, 'bugs')],
     ['_backlog/_archive/fixed_bugs', join(backlogRoot, '_archive', 'fixed_bugs')],
@@ -508,13 +494,13 @@ export function backlogLedgerProblems(backlogRoot: string): BacklogLedgerCheckRe
     if (!existsSync(dir)) continue
     for (const name of readdirSync(dir).sort()) {
       const bugId = parseBugIdFromFilename(name)
-      if (bugId !== undefined && bugIntervalsContain(ledger.prunedIds.fixed_bugs, bugId)) {
+      if (bugId !== undefined && bugIntervalsContain(pruned.fixed_bugs, bugId)) {
         errors.push(`${LEDGER_REL_PATH}: pruned BUG-${bugId} still exists on disk at ${label}/${name}`)
       }
     }
   }
 
-  const settledSet = new Set(ledger.prunedIds.settled_issues)
+  const settledSet = new Set(pruned.settled_issues)
   const issueDirs: ReadonlyArray<readonly [string, string]> = [
     ['_backlog/issues', join(backlogRoot, 'issues')],
     ['_backlog/_archive/settled_issues', join(backlogRoot, '_archive', 'settled_issues')],
@@ -530,7 +516,7 @@ export function backlogLedgerProblems(backlogRoot: string): BacklogLedgerCheckRe
     }
   }
 
-  const researchSet = new Set(ledger.prunedIds.research)
+  const researchSet = new Set(pruned.research)
   const researchDirs: ReadonlyArray<readonly [string, string]> = [
     ['_backlog/research', join(backlogRoot, 'research')],
     ['_backlog/_archive/research', join(backlogRoot, '_archive', 'research')],

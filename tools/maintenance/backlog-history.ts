@@ -19,6 +19,7 @@ import { basename, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   countBugIntervals,
+  derivePrunedIds,
   findEpochForBugId,
   findEpochForResearch,
   findEpochForSettledIssue,
@@ -100,13 +101,14 @@ export function listBacklogEpochs(backlogRoot: string): BacklogEpochOverview {
       error: parsed.errors.join('; '),
     }
   }
+  const pruned = derivePrunedIds(parsed.ledger)
   return {
     hasLedger: true,
     watermarkBugId: parsed.ledger.watermark.maxPrunedBugId,
     prunedCounts: {
-      fixed_bugs: countBugIntervals(parsed.ledger.prunedIds.fixed_bugs),
-      settled_issues: parsed.ledger.prunedIds.settled_issues.length,
-      research: parsed.ledger.prunedIds.research.length,
+      fixed_bugs: countBugIntervals(pruned.fixed_bugs),
+      settled_issues: pruned.settled_issues.length,
+      research: pruned.research.length,
     },
     ledger: parsed.ledger,
   }

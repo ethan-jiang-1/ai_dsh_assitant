@@ -417,7 +417,6 @@ const PROBES: readonly GateProbeSpec[] = [
         JSON.stringify({
           version: 1,
           watermark: { maxPrunedBugId: 9999 },
-          prunedIds: { fixed_bugs: [], settled_issues: [], research: [] },
           epochs: [],
         }, null, 2),
       )

@@ -3,71 +3,6 @@
   "watermark": {
     "maxPrunedBugId": 559
   },
-  "prunedIds": {
-    "fixed_bugs": [
-      [
-        75,
-        100
-      ],
-      [
-        102,
-        128
-      ],
-      [
-        130,
-        321
-      ],
-      [
-        344,
-        559
-      ]
-    ],
-    "settled_issues": [
-      "261128-repo-snr-cleanup-and-git-reshape",
-      "261128-v3-personal-agent-progressive-cabinet-plan",
-      "261129-native-runtime-observability-and-diagnostics",
-      "261129-ordinary-user-ux-shell-redesign",
-      "261129-testing-harness-and-agent-eval-engineering",
-      "261129-v3-quick-chat-and-first-mile-ux",
-      "261129-v4-grokbot-ux-and-native-routines",
-      "261129-v5-matter-threads-and-native-subagents",
-      "261130-agent-note-system-adoption",
-      "261130-committed-scenario-transcripts",
-      "261130-dsh-test-ladder-adoption-and-gap-closure",
-      "261130-note-intake-owner-first",
-      "261130-notes-forgetting-cadence",
-      "261130-notes-live-reference-gate",
-      "261130-notes-signal-to-noise-remediation",
-      "261203-12-dim-health-remediation-and-anti-drift-guardrails",
-      "261203-anti-drift-discipline-and-proactive-guardrails",
-      "261203-clear-remaining-yellows-to-36",
-      "261203-hani-hero-headline-customization",
-      "261204-adr-lineage-dsh-native-ssot",
-      "261204-bugs-209-218-remediation",
-      "261204-bugs-219-241-systemic-remediation",
-      "261204-bugs-242-364-systemic-remediation",
-      "261204-executive-ux-lobby-and-matter-brief",
-      "261204-gate-engine-and-cross-doc-coherence",
-      "261205-bugs-367-394-systemic-remediation",
-      "261205-bugs-395-424-systemic-remediation",
-      "261205-bugs-425-439-systemic-remediation",
-      "261205-dev-single-instance-and-lock-contention-mechanism",
-      "261205-dsh-native-live-credentials",
-      "261205-explicit-cabinet-customization",
-      "261205-generic-dev-tab-incident-probe",
-      "261205-packages-docs-dsh-alignment",
-      "261205-post-review-hardening",
-      "261205-testing-and-ux-defense-hardening",
-      "261205-twelve-dim-health-remediation",
-      "261205-ui-ux-change-guardrails-and-prevention",
-      "261205-vendor-dsh-charter-hardening",
-      "261206-upgrade-dsh-022",
-      "261206-v55-hardening-gates-and-live-cdp",
-      "261206-v55-zero-confusion-native-ux",
-      "261206-v6-conversational-capability-growth"
-    ],
-    "research": []
-  },
   "epochs": [
     {
       "id": "epoch-001",
@@ -79,22 +14,10 @@
         "research": 0
       },
       "bugIntervals": [
-        [
-          75,
-          100
-        ],
-        [
-          102,
-          128
-        ],
-        [
-          130,
-          321
-        ],
-        [
-          344,
-          559
-        ]
+        [75, 100],
+        [102, 128],
+        [130, 321],
+        [344, 559]
       ],
       "settledIssues": [
         "261128-repo-snr-cleanup-and-git-reshape",

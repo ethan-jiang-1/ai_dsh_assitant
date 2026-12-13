@@ -11,7 +11,7 @@
 | [`research/`](research/README.md) | 已定性且无活跃消费者研究专题 | L0 留归档后 **30** 天内 + 活引用置顶；仅 `--include-research` 出树 |
 | [`suspended_bugs/`](suspended_bugs/README.md) | 查明未修 / 叫停 / 非缺陷（`status: 待修`） | **永久豁免 GC** |
 | [`suspended_issues/`](suspended_issues/README.md) | 用户叫停问题卡（`status: 叫停`） | **永久豁免 GC** |
-| [`ledger.json`](ledger.json) | L1 机读冷账本（`watermark` / `prunedIds` / `epochs`） | 由 `pnpm backlog:gc -- --apply` 原子更新，**禁止手改** |
+| [`ledger.json`](ledger.json) | L1 机读冷账本（`watermark` / `epochs`） | 由 `pnpm backlog:gc -- --apply` 原子更新，**禁止手改** |
 
 ## 常用入口
 

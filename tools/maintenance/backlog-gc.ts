@@ -23,8 +23,10 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  bugIntervalsContain,
   emptyBacklogArchiveLedger,
+  findEpochForBugId,
+  findEpochForResearch,
+  findEpochForSettledIssue,
   isValidCalendarDate,
   ledgerPathFor,
   maxBugIdInIntervals,
@@ -253,7 +255,7 @@ function formatPreservedRow(
 
 /**
  * Degrade relative Markdown links inside archive README cells whose targets have been pruned
- * according to `ledger.prunedIds`. Genuine broken links outside `ledger.prunedIds` are left
+ * according to `ledger.epochs`. Genuine broken links outside `ledger.epochs` are left
  * untouched so Gate 15 still catches real typos.
  */
 export function degradePrunedCrossPoolLinks(
@@ -262,6 +264,7 @@ export function degradePrunedCrossPoolLinks(
   archiveRoot: string,
   ledger: BacklogArchiveLedger,
 ): string {
+  if (!text.includes('](')) return text
   return text.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (full, rawLabel: string, rawTarget: string) => {
     const targetFile = rawTarget.split('#')[0] ?? ''
     if (targetFile === '' || hasUriScheme(targetFile)) return full
@@ -274,7 +277,7 @@ export function degradePrunedCrossPoolLinks(
     const bugMatch = /^fixed_bugs\/([^/]+\.md)$/.exec(rel)
     if (bugMatch !== null) {
       const bugId = parseBugIdFromFilename(bugMatch[1] ?? '')
-      if (bugId !== undefined && bugIntervalsContain(ledger.prunedIds.fixed_bugs, bugId)) {
+      if (bugId !== undefined && findEpochForBugId(ledger, bugId) !== undefined) {
         const hasBugId = new RegExp(`\\bBUG-0*${bugId}\\b`, 'i').test(cleanLabel)
         return hasBugId ? `\`${cleanLabel}\`` : `${cleanLabel}（\`BUG-${bugId}\`）`
       }
@@ -284,7 +287,7 @@ export function degradePrunedCrossPoolLinks(
     const issueMatch = /^settled_issues\/([^/]+)\.md$/.exec(rel)
     if (issueMatch !== null) {
       const stem = issueMatch[1] ?? ''
-      if (stem !== '' && ledger.prunedIds.settled_issues.includes(stem)) {
+      if (stem !== '' && findEpochForSettledIssue(ledger, stem) !== undefined) {
         return cleanLabel.includes(stem) ? `\`${cleanLabel}\`` : `${cleanLabel}（\`${stem}\`）`
       }
       return full
@@ -293,7 +296,7 @@ export function degradePrunedCrossPoolLinks(
     const researchMatch = /^research\/([^/]+)(?:\/.*)?$/.exec(rel)
     if (researchMatch !== null) {
       const slug = researchMatch[1] ?? ''
-      if (slug !== '' && ledger.prunedIds.research.includes(slug)) {
+      if (slug !== '' && findEpochForResearch(ledger, slug) !== undefined) {
         return cleanLabel.includes(slug) ? `\`${cleanLabel}\`` : `${cleanLabel}（\`${slug}\`）`
       }
     }
@@ -759,22 +762,10 @@ export function applyBacklogGc({
     researchSummaries: prunedResearchSummaries,
   }
 
-  const mergedBugs = mergeBugIntervals(currentLedger.prunedIds.fixed_bugs, prunedBugIds)
-  const mergedIssues = [...new Set([...currentLedger.prunedIds.settled_issues, ...prunedIssueStems])].sort()
-  const mergedResearch = [...new Set([
-    ...currentLedger.prunedIds.research,
-    ...prunedResearchSummaries.map(entry => entry.slug),
-  ])].sort()
-
   const nextLedger: BacklogArchiveLedger = {
     version: 1,
     watermark: {
-      maxPrunedBugId: Math.max(currentLedger.watermark.maxPrunedBugId, maxBugIdInIntervals(mergedBugs)),
-    },
-    prunedIds: {
-      fixed_bugs: mergedBugs,
-      settled_issues: mergedIssues,
-      research: mergedResearch,
+      maxPrunedBugId: Math.max(currentLedger.watermark.maxPrunedBugId, maxBugIdInIntervals(epochBugIntervals)),
     },
     epochs: [...currentLedger.epochs, epoch],
   }

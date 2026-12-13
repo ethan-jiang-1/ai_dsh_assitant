@@ -15,6 +15,7 @@ import {
   backlogLedgerProblems,
   bugIntervalsContain,
   countBugIntervals,
+  derivePrunedIds,
   emptyBacklogArchiveLedger,
   mergeBugIntervals,
   normalizeBugIntervals,
@@ -91,11 +92,6 @@ describe('backlog-ledger: intervals, schema v1 & cross-field invariants', () => 
     const valid: BacklogArchiveLedger = {
       version: 1,
       watermark: { maxPrunedBugId: 120 },
-      prunedIds: {
-        fixed_bugs: [[1, 3], [100, 120]],
-        settled_issues: ['261128-alpha', '261129-beta'],
-        research: ['261127-topic'],
-      },
       epochs: [
         {
           id: 'epoch-001',
@@ -118,9 +114,16 @@ describe('backlog-ledger: intervals, schema v1 & cross-field invariants', () => 
       ],
     }
 
-    const parsed = parseBacklogArchiveLedger(renderBacklogArchiveLedger(valid))
+    const rendered = renderBacklogArchiveLedger(valid)
+    expect(rendered).toContain('[1, 3]')
+    const parsed = parseBacklogArchiveLedger(rendered)
     expect(parsed.errors).toEqual([])
     expect(parsed.ledger).toEqual(valid)
+    expect(derivePrunedIds(valid)).toEqual({
+      fixed_bugs: [[1, 3], [100, 120]],
+      settled_issues: ['261128-alpha', '261129-beta'],
+      research: ['261127-topic'],
+    })
     expect(parseBacklogArchiveLedger(renderBacklogArchiveLedger(emptyBacklogArchiveLedger())).errors).toEqual([])
 
     const mutate = (fn: (draft: Record<string, unknown>) => void) => {
@@ -131,10 +134,17 @@ describe('backlog-ledger: intervals, schema v1 & cross-field invariants', () => 
 
     expect(parseBacklogArchiveLedger('{bad').errors[0]).toContain('invalid JSON')
     expect(mutate((d) => { d.extra = 1 })[0]).toContain('unexpected field')
+    expect(mutate((d) => { d.prunedIds = {} })[0]).toContain('unexpected field')
     expect(mutate((d) => { d.version = 2 })[0]).toContain('unsupported version')
     expect(mutate((d) => { (d.watermark as { maxPrunedBugId: number }).maxPrunedBugId = 119 }).some(e => e.includes('cannot be below highest pruned bug id'))).toBe(true)
-    expect(mutate((d) => { (d.prunedIds as { fixed_bugs: number[][] }).fixed_bugs = [[1, 2], [3, 3], [100, 120]] }).some(e => e.includes('strictly sorted and merged'))).toBe(true)
-    expect(mutate((d) => { (d.prunedIds as { settled_issues: string[] }).settled_issues = ['261128-alpha.md'] }).some(e => e.includes('invalid slug'))).toBe(true)
+    expect(mutate((d) => {
+      const epochs = d.epochs as Array<Record<string, unknown>>
+      epochs[0]!.bugIntervals = [[1, 2], [3, 3]]
+    }).some(e => e.includes('strictly sorted and merged'))).toBe(true)
+    expect(mutate((d) => {
+      const epochs = d.epochs as Array<Record<string, unknown>>
+      epochs[0]!.settledIssues = ['261128-alpha.md']
+    }).some(e => e.includes('invalid slug'))).toBe(true)
     expect(mutate((d) => {
       const epochs = d.epochs as Array<Record<string, unknown>>
       epochs[1]!.id = 'epoch-001'
@@ -174,7 +184,6 @@ describe('Gate 15 & Gate 16 backlog ledger integration', () => {
     const ledger: BacklogArchiveLedger = {
       version: 1,
       watermark: { maxPrunedBugId: 619 },
-      prunedIds: { fixed_bugs: [[75, 550]], settled_issues: ['261128-gone'], research: ['261101-cold'] },
       epochs: [{
         id: 'epoch-001',
         date: '2026-12-13',
@@ -526,7 +535,7 @@ describe('backlog-gc & backlog-history: planning, fail-closed guards & real Git 
     expect(ep1.applied).toBe(true)
     if (!ep1.applied) throw new Error('expected ep1')
     expect(ep1.epoch.parentSha).toBe(sha1)
-    expect(ep1.ledger.prunedIds.fixed_bugs).toEqual([[98, 98], [100, 100]])
+    expect(derivePrunedIds(ep1.ledger).fixed_bugs).toEqual([[98, 98], [100, 100]])
 
     // Cross-pool links in settled_issues & research READMEs degrade for pruned BUG-098 & BUG-100 while pinned BUG-099 stays linked
     const siAfter1 = readFileSync(join(root, '_backlog/_archive/settled_issues/README.md'), 'utf8')
@@ -544,7 +553,7 @@ describe('backlog-gc & backlog-history: planning, fail-closed guards & real Git 
     if (!ep2.applied) throw new Error('expected ep2')
     expect(ep2.epoch.id).toBe('epoch-002')
     expect(ep2.epoch.parentSha).toBe(sha2)
-    expect(ep2.ledger.prunedIds.fixed_bugs).toEqual([[98, 100]])
+    expect(derivePrunedIds(ep2.ledger).fixed_bugs).toEqual([[98, 100]])
     expect(backlogConsistencyProblems(join(root, '_backlog'))).toEqual([])
 
     const siAfter2 = readFileSync(join(root, '_backlog/_archive/settled_issues/README.md'), 'utf8')

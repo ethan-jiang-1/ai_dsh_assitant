@@ -21,8 +21,8 @@ Status: implemented
    - `suspended_bugs/` 与 `suspended_issues/`：未闭环挂起双池默认豁免 GC。
    - **活引用 Fail-closed 置顶守卫**：`collectLiveArchivePins` 在规划前扫描全仓非归档 Markdown 中的相对链接与反引号路径，凡被 [`_backlog/triggers.md`](../../../_backlog/triggers.md)、[`_backlog/README.md`](../../../_backlog/README.md) 或其他活文档（含活跃索引页）引用的归档卡片/研究专题自动置顶保留。
 2. **单一机读冷账本与单调守卫（[`_backlog/_archive/ledger.json`](../../../_backlog/_archive/ledger.json) · [`checks/gates/backlog-ledger.ts`](../../../checks/gates/backlog-ledger.ts)）**：
-   - 账本以 `version: 1` 记录 `watermark.maxPrunedBugId`、压缩闭区间 `prunedIds.fixed_bugs`、已出树 `settled_issues` / `research` stem 与按批次递增的 `epochs[]`（保存切分前洁净 `parentSha`）；
-   - 不新开第 17 条门禁也不新增仓根目录：将账本封闭 schema 校验、`epochs` 与 `prunedIds` 一致性、盘上/冷账本互斥、BUG 水位线单调防回退（`max(diskMaxId, maxPrunedBugId)`）、`_backlog/triggers.md` 活链及归档子池 `README.md` 弟兄链接校核统一折入现有 Gate 15（[`checks/gates/docs-collab.ts`](../../../checks/gates/docs-collab.ts)），并在 Gate 16（[`checks/gates/notes.ts`](../../../checks/gates/notes.ts)）中放行 `_backlog/_archive/ledger.json`；
+   - 账本以 `version: 1` 单源记录 `watermark.maxPrunedBugId` 与按批次递增的 `epochs[]`（每批记录切分前洁净 `parentSha`、各池数量、压缩闭区间 `bugIntervals`、已出树 `settledIssues` 及冷 `researchSummaries`，全量已出树集合在内存中由 `derivePrunedIds` 派生、不落盘存两份）；
+   - 不新开第 17 条门禁也不新增仓根目录：将账本封闭 schema 校验、跨 `epoch` 互斥、盘上/冷账本互斥、BUG 水位线单调防回退（`max(diskMaxId, maxPrunedBugId)`）、`_backlog/triggers.md` 活链及归档子池 `README.md` 弟兄链接校核统一折入现有 Gate 15（[`checks/gates/docs-collab.ts`](../../../checks/gates/docs-collab.ts)），并在 Gate 16（[`checks/gates/notes.ts`](../../../checks/gates/notes.ts)）中放行 `_backlog/_archive/ledger.json`；
    - `--apply` 前强制校核 `_backlog/_archive/` Git 工作树洁净，避免把未提交的卡片直接删除后在 `parentSha` 中丢失原文；子池 `README.md` 仅列 L0 盘上文件（保留既有人工摘要并补全漏登项），同步附带 L1/L2 冷史入口。
 3. **浅克隆独立与按需历史还原（[`tools/maintenance/backlog-history.ts`](../../../tools/maintenance/backlog-history.ts)）**：
    - 日常构建、类型检查、`pnpm test`、`pnpm verify`、`pnpm backlog:history -- --list` 100% 仅依赖 L0 + L1，对浅克隆（`--depth=1`）零依赖；

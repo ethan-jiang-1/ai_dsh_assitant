@@ -52,7 +52,7 @@ pnpm backlog:history <slug> [--file <rel.md>]   # 还原已出树结案卡或研
 
 `checks/gates/docs-collab.ts` 与 `checks/gates/backlog-ledger.ts` 机械拦截以下违约：
 
-- `ledger.json` 非法 JSON、未登记字段、版本号错误、未归一化区间、跨 `epoch` 重复或 `prunedIds` 与 `epochs` 并集不一致；
+- `ledger.json` 非法 JSON、未登记字段、版本号错误、未归一化区间或跨 `epoch` 重复；
 - 已出树 BUG / 结案卡 / 研究目录重新出现在磁盘（盘上与 `ledger.json` 互斥）；
 - `_backlog/bugs/README.md` 的 `已分配到 BUG-N` / `Next BUG ID` 低于 `max(盘上最大号, ledger.watermark.maxPrunedBugId)`；
 - `_backlog/triggers.md` 存在断链，或归档子池 `README.md` 存在指向已不存在弟兄文件的链接。
