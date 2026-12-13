@@ -71,6 +71,8 @@ import {
   commitSafetyProblems,
   trackedContentProblems,
   rootLayoutProblems,
+  RELEASE_MANUAL_PATH,
+  releaseManualProvenanceProblems,
   selfContainmentProblems,
   builtEsmExportProblems,
   publishedClosureProblems,
@@ -407,7 +409,7 @@ check('gate 10: temporary files confined to runtime/tmp/', () =>
   // helper writing to /tmp escaped the gate entirely while it only walked `.mjs` (BUG-121).
   scratchPathProblems(readFileObjs(MAINTENANCE_SCAN_ROOTS.flatMap(root => walk(join(repoRoot, root), ['.mjs', '.ts', '.sh', '.py', '.cjs', '.js'])))))
 
-check('gate 11: commit safety, tracked residue, repo root closed set & zero machine-local paths', () => {
+check('gate 11: commit safety, tracked residue, repo root closed set, release-manual provenance & zero machine-local paths', () => {
   const isIgnored = (path: string): boolean => spawnSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: repoRoot }).status === 0
   // Sampling must cover the WORKING TREE, not just the index: a brand-new file passed the gate
   // and only turned red after `git add` — i.e. once the author had already decided to commit it,
@@ -436,6 +438,18 @@ check('gate 11: commit safety, tracked residue, repo root closed set & zero mach
     ...trackedContentProblems({ files: trackedFiles, allow: ['pnpm-lock.yaml'] }),
     ...rootLayoutProblems({ paths: listed }),
     ...machineLocalPathProblems(pathScanFiles),
+    // Gate 11d: the tracked manual must describe the tracked package (shipped bytes, not commit
+    // identity alone — see `dist-freshness.ts` for why the tarball check is a separate concern).
+    ...releaseManualProvenanceProblems({
+      manualText: existsSync(join(repoRoot, RELEASE_MANUAL_PATH)) ? read(join(repoRoot, RELEASE_MANUAL_PATH)) : undefined,
+      headSha: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim(),
+      isAncestor: sha => spawnSync('git', ['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd: repoRoot }).status === 0,
+      changedSince: (sha) => {
+        const diff = spawnSync('git', ['diff', '-z', '--name-only', `${sha}..HEAD`, '--', 'packages/dsh-smart-assistant'], { cwd: repoRoot, encoding: 'utf8' })
+        if (diff.status !== 0) return ['<git diff failed>']
+        return (diff.stdout ?? '').split('\0').filter(Boolean)
+      },
+    }),
   ]
 })
 

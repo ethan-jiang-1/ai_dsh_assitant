@@ -118,5 +118,71 @@ export function rootLayoutProblems(inputs: {
   return problems
 }
 
+/**
+ * Gate 11d: the tracked release manual must describe the tracked package.
+ *
+ * `pnpm export-dist` writes `_dist/安装手册.md` with the commit and tree state the tarball was built
+ * from. That record is the only link between a shipped tarball and its source, so it deserves a
+ * mechanical invariant — but *not* the one `checks/release/dist-freshness.ts` deliberately refuses:
+ * commit identity alone is not freshness, because committing a file does not change its bytes. What
+ * does matter:
+ *
+ * - a **dirty** build tree is not reproducible from the recorded commit, so the *committed* manual
+ *   may never say `dirty` (a local scratch export can — it just must not be the tracked one);
+ * - the recorded commit must be an **ancestor** of HEAD (a rewritten history leaves a sha nothing
+ *   can be rebuilt from);
+ * - nothing under `packages/dsh-smart-assistant/` may have changed since it. The whole directory,
+ *   not just `src/`: `presets/`, `packs/`, `patches/`, `schema/` and `README.md` all end up inside
+ *   the tarball, so any of them moving makes the recorded sha256 a lie.
+ *
+ * Docs-, gate- and test-only commits never touch that directory, so the manual's own policy line
+ * ("docs-only commits do not count") survives verbatim. The caller supplies the git facts; the core
+ * only judges them, and the diff it passes in is already scoped to that directory.
+ */
+export const RELEASE_MANUAL_PATH = '_dist/安装手册.md'
+
+/** The commit a release manual records, or `undefined` when the row is missing or malformed. */
+export function recordedReleaseCommit(manualText: string): string | undefined {
+  return /^\|\s*源码 commit\s*\|\s*`([0-9a-f]{7,40})`\s*\|/m.exec(manualText)?.[1]
+}
+
+/**
+ * Judge a release manual's provenance against the current head.
+ * @param input.manualText - the tracked manual, or `undefined` when the repo carries none
+ * @param input.isAncestor - whether a commit is an ancestor of HEAD
+ * @param input.changedSince - tracked paths under `packages/dsh-smart-assistant/` changed since a commit
+ */
+export function releaseManualProvenanceProblems(input: {
+  // `exactOptionalPropertyTypes` is on in this repo: an explicit `undefined` needs the union, not `?`.
+  manualText: string | undefined
+  headSha: string
+  isAncestor: (sha: string) => boolean
+  changedSince: (sha: string) => readonly string[]
+}): string[] {
+  const { manualText, headSha, isAncestor, changedSince } = input
+  if (manualText === undefined) return []
+  const where = RELEASE_MANUAL_PATH
+  const problems: string[] = []
+  const sha = recordedReleaseCommit(manualText)
+  if (sha === undefined) {
+    problems.push(`${where}: missing the \`源码 commit\` row (a 7–40 char lowercase hex sha) — regenerate with \`pnpm export-dist\` so the manual names the build it describes.`)
+    return problems
+  }
+  if (/^\|\s*构建工作树\s*\|\s*dirty/m.test(manualText)) {
+    problems.push(`${where}: records \`构建工作树: dirty\` — a dirty build cannot be reproduced from the recorded commit. Re-run \`pnpm export-dist\` on a clean tree before committing this file.`)
+  }
+  if (!isAncestor(sha)) {
+    problems.push(`${where}: recorded commit ${sha.slice(0, 12)} is not an ancestor of HEAD ${headSha.slice(0, 12)} — the tarball it describes cannot be rebuilt from this history. Regenerate with \`pnpm export-dist\`.`)
+    return problems
+  }
+  const changed = changedSince(sha)
+  if (changed.length > 0) {
+    const shown = changed.slice(0, 3).join(', ')
+    const more = changed.length > 3 ? `, +${changed.length - 3} more` : ''
+    problems.push(`${where}: \`packages/dsh-smart-assistant/\` changed since the recorded build (${changed.length} file(s): ${shown}${more}) — run \`pnpm export-dist\` on a clean tree so the manual, the sha256 and the tarball describe HEAD.`)
+  }
+  return problems
+}
+
 // 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
 guardDirectExecution(import.meta.url)

@@ -10,7 +10,7 @@
 | `build-freshness.ts` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度、浏览器 CJS 装载器安全、`PLATFORM_MODULES` AST 纯净度与 CSS Modules 样式卫生（Gate 7b） |
 | `composition.ts` | 门禁 8：bundle patch 数组与 `power-user.overlay.yml` YAML 合法与红线守卫、核心零非闭包实验包、vendor 覆写台账、导出子路径目标存在性、Headless 禁用 `cabinet-roster`、图谱新鲜度与 Gate 8c/8d `SlotMap`/CSS 变量 Token 校验 |
 | `safety-isolation.ts` | 门禁 9–10 & 11b：双 home 不碰 `~/.dsh`、临时目录经 `tools/dev/tmp.ts` 落 `runtime/tmp/`、工作树文本与配置零宿主机绝对用户路径 |
-| `commit-safety.ts` | 门禁 11a & 11c：`.gitignore`、工作树构建/运行残留与单文件体积上限（`1 MiB`，`pnpm-lock.yaml` 豁免）；仓根目录闭集 `ROOT_DIRECTORY_OWNERS` + `rootLayoutProblems`（取样自 `git ls-files --cached --others --exclude-standard`，未登记的入库仓根目录即红并点名，已登记但无入库文件同样报红） |
+| `commit-safety.ts` | 门禁 11a & 11c：`.gitignore`、工作树构建/运行残留与单文件体积上限（`1 MiB`，`pnpm-lock.yaml` 豁免）；仓根目录闭集 `ROOT_DIRECTORY_OWNERS` + `rootLayoutProblems`（取样自 `git ls-files --cached --others --exclude-standard`，未登记的入库仓根目录即红并点名，已登记但无入库文件同样报红）；发布手册溯源 `releaseManualProvenanceProblems`（Gate 11d：`_dist/安装手册.md` 的落款提交须为 HEAD 祖先、`构建工作树: clean`，且 `packages/dsh-smart-assistant/` 自该提交起零改动） |
 | `self-containment.ts` | 门禁 12：发布包源码自闭合（零越出包界、零 `vendor/` 依赖，AST 区分模块说明符/调用实参与模型可见 prose）与 `lib/**/*.{js,d.ts}` 发布闭合、Node 产物 `@deepseek-ai/*` 具名导入运行时存在性，以及 `nodeNextTypesProblems`（`lib/` `.d.ts` 扩展名与外部 `NodeNext` 消费型检） |
 | `docs-collab.ts` | 门禁 13–15 与 16 的技能半边：文档与入口 Markdown 断链及 `docs/` 反引号路径、`docs/` 禁回链 `_backlog/` 与分发包 README 禁越出包根、`_backlog/` 活跃 issue/research/bugs 索引与关闭守卫、`triggers.md` 与归档索引弟兄链、技能 frontmatter 与策展技能纯英文 |
 | `backlog-ledger.ts` | 门禁 15 与归档代谢共享账本纯核：`_backlog/_archive/ledger.json` schema v1、BUG 区间压缩/查询、单调水位线与盘上互斥校验（不经 `verify-checks.ts` 重导出） |

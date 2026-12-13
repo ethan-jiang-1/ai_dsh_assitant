@@ -11,6 +11,8 @@ import { runChecks, type GateCheckSpec } from '../../checks/verify/run-gates.ts'
 // Not in the verify-checks barrel on purpose: the barrel is the `wiring` registry, and this is a
 // helper (the ratchet core itself stays in the barrel and is invoked by gate 2).
 import { deprecatedSuppressionFingerprints } from '../../checks/gates/architecture-boundary.ts'
+// Same reason: the parser is a helper of Gate 11d, not a wired core of its own.
+import { recordedReleaseCommit } from '../../checks/gates/commit-safety.ts'
 import { collectVendorExperimentalPackages } from '../../checks/gates/shared.ts'
 import {
   corePurityAndSeatHardcodingProblems,
@@ -52,6 +54,7 @@ import {
   commitSafetyProblems,
   trackedContentProblems,
   rootLayoutProblems,
+  releaseManualProvenanceProblems,
   selfContainmentProblems,
   builtEsmExportProblems,
   publishedClosureProblems,
@@ -2646,5 +2649,68 @@ describe('dynamic vendor experimental-package release guards (gates 6a / 8 / 12)
       }],
     })
     expect(clean).toEqual([])
+  })
+})
+
+describe('Gate 11d · release manual provenance', () => {
+  const HEAD = 'c'.repeat(40)
+  const BUILT = 'a'.repeat(40)
+  const manual = (sha: string, tree: string): string =>
+    `# 手册\n\n| | |\n|---|---|\n| 源码 commit | \`${sha}\` |\n| 构建工作树 | ${tree} |\n| 安装包 sha256 | \`${'f'.repeat(64)}\` |\n`
+  const base = {
+    headSha: HEAD,
+    isAncestor: (): boolean => true,
+    changedSince: (): readonly string[] => [],
+  }
+
+  it('accepts a clean build from an ancestor commit with no package drift', () => {
+    expect(recordedReleaseCommit(manual(BUILT, 'clean'))).toBe(BUILT)
+    expect(releaseManualProvenanceProblems({ ...base, manualText: manual(BUILT, 'clean') })).toEqual([])
+  })
+
+  it('accepts a repo that carries no exported manual at all', () => {
+    expect(releaseManualProvenanceProblems({ ...base, manualText: undefined })).toEqual([])
+  })
+
+  it('reds when the recorded build tree was dirty', () => {
+    const problems = releaseManualProvenanceProblems({
+      ...base,
+      manualText: manual(BUILT, 'dirty（构建时含未提交改动）'),
+    })
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('_dist/安装手册.md')
+    expect(problems[0]).toContain('dirty')
+  })
+
+  it('reds when the recorded commit is not an ancestor of HEAD', () => {
+    const problems = releaseManualProvenanceProblems({
+      ...base,
+      manualText: manual(BUILT, 'clean'),
+      isAncestor: () => false,
+    })
+    expect(problems.some(p => p.includes('not an ancestor of HEAD'))).toBe(true)
+  })
+
+  it('reds when the package changed after the recorded build, and names what moved', () => {
+    const problems = releaseManualProvenanceProblems({
+      ...base,
+      manualText: manual(BUILT, 'clean'),
+      changedSince: () => [
+        'packages/dsh-smart-assistant/src/host/verify-tool.ts',
+        'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml',
+        'packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml',
+        'packages/dsh-smart-assistant/schema/seat.schema.json',
+      ],
+    })
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('4 file(s)')
+    expect(problems[0]).toContain('+1 more')
+    expect(problems[0]).toContain('pnpm export-dist')
+  })
+
+  it('reds when the manual lost its 源码 commit row', () => {
+    const problems = releaseManualProvenanceProblems({ ...base, manualText: '# 手册\n' })
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('源码 commit')
   })
 })
