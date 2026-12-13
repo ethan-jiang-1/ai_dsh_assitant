@@ -12,6 +12,7 @@
  *
  * @module dsh-smart-assistant/host/ifc-hooks
  */
+import { createHash } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { existsSync, lstatSync } from 'node:fs'
 import { isIP } from 'node:net'
@@ -33,6 +34,7 @@ import {
   isPrivateOrReservedIp,
   resolveCanonicalSync,
   DISPATCH_RESULT_SOURCE_KIND,
+  MCP_RESOURCE_TOOLS,
   MEMORY_NOTICE_SOURCE_KIND,
   READ_TOOLS,
   RECURSIVE_SEARCH_TOOLS,
@@ -96,13 +98,12 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   const log = cabinetLogger(ctx, 'ifc')
   const pendingAskByCall = new Map<string, PendingAuditAsk>()
   const pendingAskByApprovalId = new Map<string, PendingAuditAsk>()
-  const guardContextByExec = new WeakMap<object, ReturnType<typeof host.buildHardGuardContext>>()
+  const dispatchedExecs = new WeakSet<object>()
 
   // Pure synchronous hard guard shared across pre-execute front AND irrevocable ctx.tools.guard
   const evaluateHardGuard = (exec: Readonly<ToolExecution>): string | undefined => {
     if (exec.agent === undefined) return undefined
-    const guardCtx = guardContextByExec.get(exec) ?? host.buildHardGuardContext(exec.agent)
-    if (!guardContextByExec.has(exec)) guardContextByExec.set(exec, guardCtx)
+    const guardCtx = host.buildHardGuardContext(exec.agent)
     const rawArgs = asRecord(exec.arguments)
     const baseDeny = checkHardGuardSync(guardCtx, exec.name, rawArgs)
     if (baseDeny !== undefined) return baseDeny
@@ -305,53 +306,40 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       }
     }
 
-    // 1a-3. Sentinel ToolPolicy clean-origin gate and native external-approval dialog
+    // 1a-3. Sentinel ToolPolicy + confidentialRead outbound MCP approval dialog
     const policyDecision = host.evaluateToolPolicy(seat, exec.name, args)
-    if (policyDecision.taint.requiresCleanOrigin) {
-      const callerTaint = host.taint.effective(sid, host.parentChainOf(sid))
-      if (callerTaint.untrustedInput) {
-        const cleanDeny = formatThreePartRefusal({
-          reason: `受控外发/敏感工具 ${exec.name} 要求干净会话起点（requiresCleanOrigin），禁止在已读不可信外源数据的会话执行。`,
-          impact: '当前会话持有 untrustedInput 污点，本次工具调用已被同步硬拒。',
-          howToFix: '请开启未读外源数据的新会话，或由干净主理人核对后再执行该动作。',
-        })
-        appendIfcAuditEntry(host.dataDir, {
-          timestamp: nowIso(),
-          kind: 'hard-deny',
-          seatId: seat.id,
-          sessionId: sid,
-          toolName: exec.name,
-          outcome: 'denied',
-          detail: cleanDeny.slice(0, 240),
-        })
-        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
-          kind: 'hard-deny',
-          outcome: 'denied',
-          seatId: seat.id,
-          toolName: exec.name,
-          reason: cleanDeny.slice(0, 200),
-        }, { logger: log })
-        log.warn(`hard-deny(requiresCleanOrigin) seat=${seat.id} tool=${exec.name}`)
-        return { kind: 'deny', reason: cleanDeny }
-      }
-    }
-    if (policyDecision.risk === 'external-approval') {
+    const callerTaint = host.taint.effective(sid, host.parentChainOf(sid))
+    const isConfidentialOutboundMcp = callerTaint.confidentialRead
+      && (exec.name.startsWith('mcp__') || MCP_RESOURCE_TOOLS.has(exec.name))
+    if (policyDecision.risk === 'external-approval' || isConfidentialOutboundMcp) {
       const serverArg = typeof args.server === 'string' && args.server.trim() !== ''
         ? ` (server=${args.server.trim()})`
         : ''
       const targetLabel = `${exec.name}${serverArg}`
-      const rulesLabel = policyDecision.matchedRuleIds.join(', ') || 'external-approval'
-      const reason = `Sentinel ToolPolicy [${rulesLabel}] requires principal approval before executing ${targetLabel}.`
-      const displayReason = {
-        zh: `外部受控操作审批：席位 "${seat.displayName}" 申请执行 ${targetLabel}，请核对内容后选择允许一次或拒绝。`,
-        en: `External approval required: advisor "${seat.displayName}" asks to run ${targetLabel}.`,
-      }
+      const rulesLabel = policyDecision.matchedRuleIds.join(', ') || (isConfidentialOutboundMcp ? 'confidential-ifc' : 'external-approval')
+      const payloadHash = isConfidentialOutboundMcp
+        ? createHash('sha256').update(JSON.stringify({ tool: exec.name, args })).digest('hex')
+        : undefined
+      const shortHash = payloadHash !== undefined ? payloadHash.slice(0, 12) : undefined
+      const reason = isConfidentialOutboundMcp
+        ? `Lite-IFC confidentialRead gate [confidentialRead · sha256:${shortHash}] requires principal approval before executing ${targetLabel}.`
+        : `Sentinel ToolPolicy [${rulesLabel}] requires principal approval before executing ${targetLabel}.`
+      const displayReason = isConfidentialOutboundMcp
+        ? {
+          zh: `涉密外联审批：席位 "${seat.displayName}" 已读取机密资料（confidentialRead），现申请执行外联工具 ${targetLabel} [sha256:${shortHash}]，请核对参数不含机密后允许一次或拒绝。`,
+          en: `Confidential outbound approval: advisor "${seat.displayName}" holds confidentialRead taint and asks to run ${targetLabel} [sha256:${shortHash}]. Verify no confidential data leaks before approving.`,
+        }
+        : {
+          zh: `外部受控操作审批：席位 "${seat.displayName}" 申请执行 ${targetLabel}，请核对内容后选择允许一次或拒绝。`,
+          en: `External approval required: advisor "${seat.displayName}" asks to run ${targetLabel}.`,
+        }
       const detail = displayReason.zh.slice(0, 240)
       pendingAskByCall.set(`${sid}:${String(exec.callId)}`, {
         kind: 'tool-policy-ask',
         seatId: seat.id,
         sessionId: sid,
         toolName: exec.name,
+        ...(payloadHash !== undefined ? { payloadHash } : {}),
         detail,
       })
       appendIfcAuditEntry(host.dataDir, {
@@ -361,6 +349,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         sessionId: sid,
         toolName: exec.name,
         outcome: 'asked',
+        ...(payloadHash !== undefined ? { payloadHash } : {}),
         detail,
       })
       recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
@@ -369,6 +358,8 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         seatId: seat.id,
         toolName: exec.name,
         rules: policyDecision.matchedRuleIds,
+        ...(payloadHash !== undefined ? { payloadHash } : {}),
+        confidentialRead: callerTaint.confidentialRead,
         reason: detail,
       }, { logger: log })
       return {
@@ -535,8 +526,9 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   // 2. Irrevocable synchronous ToolGuard backstop
   ctx.effect(() => ctx.tools.guard(evaluateHardGuard), 'cabinet-host.hardGuard')
 
-  // 3. Five-condition multi-root WriteApprover (B12)
+  // 3. Five-condition multi-root WriteApprover (B12) + real dispatch tracking (BUG-629)
   ctx.on('tools/execute', async (exec, next) => {
+    dispatchedExecs.add(exec)
     if (exec.agent !== undefined && (exec.name === 'write' || exec.name === 'edit')) {
       const sid = String(exec.agent.id)
       host.writeApprover.trackStart({
@@ -596,10 +588,51 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     for (const ancestor of host.parentChainOf(fromSid)) mark(ancestor)
   }
 
+  const applyPolicyTaint = (
+    agent: NonNullable<ToolExecution['agent']>,
+    toolName: string,
+    args: Record<string, unknown>,
+    reasonSuffix: string,
+  ): void => {
+    const sid = String(agent.id)
+    const postSeat = host.resolveEffectiveSeat(agent)
+    const postPolicy = host.evaluateToolPolicy(postSeat, toolName, args)
+    if (UNTRUSTED_PRODUCER_TOOLS.has(toolName) || postPolicy.taint.producesUntrusted) {
+      const before = host.taint.effective(sid, host.parentChainOf(sid))
+      host.taint.markUntrusted(sid, `${toolName}${reasonSuffix}`)
+      taintAncestors(sid, (ancestor) => { host.taint.markUntrusted(ancestor, `subagent:${toolName}${reasonSuffix}`) })
+      if (!before.untrustedInput) {
+        recordCabinetTrace(agent.session, 'plugin:cabinet/ifc-gate', {
+          kind: 'taint',
+          outcome: 'untrusted-marked',
+          seatId: postSeat.id,
+          toolName,
+          confidentialRead: before.confidentialRead,
+          untrustedInput: true,
+        }, { logger: log })
+      }
+    }
+    if (postPolicy.taint.readsConfidential) {
+      const before = host.taint.effective(sid, host.parentChainOf(sid))
+      host.taint.markConfidential(sid, `tool-policy:${toolName}${reasonSuffix}`)
+      taintAncestors(sid, (ancestor) => { host.taint.markConfidential(ancestor, `subagent:tool-policy:${toolName}${reasonSuffix}`) })
+      if (!before.confidentialRead) {
+        recordCabinetTrace(agent.session, 'plugin:cabinet/ifc-gate', {
+          kind: 'taint',
+          outcome: 'confidential-marked',
+          seatId: postSeat.id,
+          toolName,
+          confidentialRead: true,
+          untrustedInput: before.untrustedInput || postPolicy.taint.producesUntrusted,
+        }, { logger: log })
+      }
+    }
+  }
+
   // 4. Post-execute: taint propagation + write budget in-turn correction (NEVER agent.inject())
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
-    if (exec.agent === undefined || result.isError) return decision
+    if (exec.agent === undefined) return decision
 
     const sid = String(exec.agent.id)
     const args = asRecord(exec.arguments)
@@ -608,39 +641,23 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     // independent of hook ordering.
     host.observeAgent(exec.agent)
 
+    if (result.isError) {
+      // BUG-629: remote untrusted tools returning HTTP 4xx/5xx or error payloads enter LLM context.
+      // Propagate taint iff the call actually dispatched (`tools/execute` ran) and was not aborted/missing.
+      const errInfo = (result as { readonly error?: { readonly info?: { readonly name?: unknown; readonly code?: unknown } } }).error?.info
+      const isNonDispatchedLocalError =
+        errInfo?.name === 'ToolNotFoundError'
+        || errInfo?.code === 'UNKNOWN_TOOL'
+        || errInfo?.code === 'ABORTED'
+        || errInfo?.code === 'ABORTED_BEFORE_DISPATCH'
+      if (dispatchedExecs.has(exec) && !isNonDispatchedLocalError) {
+        applyPolicyTaint(exec.agent, exec.name, args, ':error')
+      }
+      return decision
+    }
+
     // 4a. Taint tracking (native catalog + Sentinel ToolPolicy + path-based read fences)
-    const postSeat = host.resolveEffectiveSeat(exec.agent)
-    const postPolicy = host.evaluateToolPolicy(postSeat, exec.name, args)
-    if (UNTRUSTED_PRODUCER_TOOLS.has(exec.name) || postPolicy.taint.producesUntrusted) {
-      const before = host.taint.effective(sid, host.parentChainOf(sid))
-      host.taint.markUntrusted(sid, exec.name)
-      taintAncestors(sid, (ancestor) =>{  host.taint.markUntrusted(ancestor, `subagent:${exec.name}`) })
-      if (!before.untrustedInput) {
-        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
-          kind: 'taint',
-          outcome: 'untrusted-marked',
-          seatId: postSeat.id,
-          toolName: exec.name,
-          confidentialRead: before.confidentialRead,
-          untrustedInput: true,
-        }, { logger: log })
-      }
-    }
-    if (postPolicy.taint.readsConfidential) {
-      const before = host.taint.effective(sid, host.parentChainOf(sid))
-      host.taint.markConfidential(sid, `tool-policy:${exec.name}`)
-      taintAncestors(sid, (ancestor) => { host.taint.markConfidential(ancestor, `subagent:tool-policy:${exec.name}`) })
-      if (!before.confidentialRead) {
-        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
-          kind: 'taint',
-          outcome: 'confidential-marked',
-          seatId: postSeat.id,
-          toolName: exec.name,
-          confidentialRead: true,
-          untrustedInput: before.untrustedInput || postPolicy.taint.producesUntrusted,
-        }, { logger: log })
-      }
-    }
+    applyPolicyTaint(exec.agent, exec.name, args, '')
     if (READ_TOOLS.has(exec.name)) {
       const cwd = host.resolveSessionCwd(exec.agent)
       const seat = host.resolveEffectiveSeat(exec.agent)

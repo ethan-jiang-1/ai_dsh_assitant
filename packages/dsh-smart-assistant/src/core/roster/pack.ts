@@ -5,11 +5,12 @@
  * @module src/core/roster/pack
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { buildFrozenPromptSnapshot, PEER_ROUTING_CUE_MAX_CHARS, type CabinetSessionRole } from '../brain/snapshot.ts'
+import { loadHomeToolPolicies } from '../ifc/tool-policy-store.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { BOUND_ONLY_HOST_TOOLS } from '../ifc/tool-catalog.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
@@ -72,8 +73,8 @@ interface ParsedPackagePackSpec {
   readonly packId?: string
 }
 
-function parsePackagePackSpec(raw: string): ParsedPackagePackSpec | undefined {
-  if (!raw.startsWith('@') && !raw.includes(':')) return undefined
+function parsePackagePackSpec(raw: string, allowUnscoped = false): ParsedPackagePackSpec | undefined {
+  if (!allowUnscoped && !raw.startsWith('@') && !raw.includes(':')) return undefined
   if (raw.includes('..') || raw.includes('\\')) return undefined
   const m = PACKAGE_PACK_SPEC_RE.exec(raw)
   if (m?.[1] === undefined) return undefined
@@ -169,9 +170,31 @@ export function resolveBlueprintPackLocation(options: {
   const requestedId = trimmed !== '' ? trimmed : DEFAULT_BLUEPRINT_PACK_ID
   const bundledDefault = join(packageDir, 'packs', DEFAULT_BLUEPRINT_PACK_ID)
 
+  const resolveViaPackage = (spec: ParsedPackagePackSpec): ResolvedBlueprintPackLocation | undefined => {
+    const searchBases = [
+      ...(resolveFromDirs ?? []),
+      ...(dshHome !== undefined ? [dshHome] : []),
+      packageDir,
+      process.cwd(),
+    ]
+    const pkgRes = resolvePackInsidePackage(spec, searchBases)
+    if ('packDir' in pkgRes) {
+      return {
+        requestedId,
+        resolvedId: pkgRes.resolvedId,
+        packDir: pkgRes.packDir,
+        source: 'package',
+        packageName: spec.packageName,
+      }
+    }
+    return undefined
+  }
+
   if (!SEAT_ID_RE.test(requestedId)) {
-    const packageSpec = parsePackagePackSpec(requestedId)
+    const packageSpec = parsePackagePackSpec(requestedId, false)
     if (packageSpec !== undefined) {
+      const resolvedPkg = resolveViaPackage(packageSpec)
+      if (resolvedPkg !== undefined) return resolvedPkg
       const searchBases = [
         ...(resolveFromDirs ?? []),
         ...(dshHome !== undefined ? [dshHome] : []),
@@ -179,20 +202,11 @@ export function resolveBlueprintPackLocation(options: {
         process.cwd(),
       ]
       const pkgRes = resolvePackInsidePackage(packageSpec, searchBases)
-      if ('packDir' in pkgRes) {
-        return {
-          requestedId,
-          resolvedId: pkgRes.resolvedId,
-          packDir: pkgRes.packDir,
-          source: 'package',
-          packageName: packageSpec.packageName,
-        }
-      }
       const hasDefault = existsSync(bundledDefault)
       return {
         requestedId,
         ...(hasDefault ? { resolvedId: DEFAULT_BLUEPRINT_PACK_ID, packDir: bundledDefault, source: 'fallback-default' as const } : {}),
-        warning: `${pkgRes.error}; ${hasDefault ? `falling back to "${DEFAULT_BLUEPRINT_PACK_ID}"` : 'no default pack available'}`,
+        warning: `${'error' in pkgRes ? pkgRes.error : 'companion package failed'}; ${hasDefault ? `falling back to "${DEFAULT_BLUEPRINT_PACK_ID}"` : 'no default pack available'}`,
       }
     }
 
@@ -204,14 +218,42 @@ export function resolveBlueprintPackLocation(options: {
     }
   }
 
-  const userCandidate = dshHome !== undefined ? join(dshHome, 'packs', requestedId) : undefined
-  if (userCandidate !== undefined && existsSync(userCandidate)) {
+  const userPacksRoot = dshHome !== undefined ? join(dshHome, 'packs') : undefined
+  const userCandidate = userPacksRoot !== undefined ? join(userPacksRoot, requestedId) : undefined
+  if (userCandidate !== undefined && userPacksRoot !== undefined && lstatSync(userCandidate, { throwIfNoEntry: false }) !== undefined) {
+    const packsSt = lstatSync(userPacksRoot, { throwIfNoEntry: false })
+    const dirSt = lstatSync(userCandidate, { throwIfNoEntry: false })
+    const isSymlinked = packsSt?.isSymbolicLink() === true || dirSt?.isSymbolicLink() === true
+    let insideRoot = false
+    if (!isSymlinked && dirSt?.isDirectory() === true) {
+      try {
+        const canonicalRoot = realpathSync(userPacksRoot)
+        const canonicalDir = realpathSync(userCandidate)
+        insideRoot = canonicalDir === join(canonicalRoot, requestedId)
+      } catch {
+        insideRoot = false
+      }
+    }
+    if (!insideRoot) {
+      const hasDefault = existsSync(bundledDefault)
+      return {
+        requestedId,
+        ...(hasDefault ? { resolvedId: DEFAULT_BLUEPRINT_PACK_ID, packDir: bundledDefault, source: 'fallback-default' as const } : {}),
+        warning: `refused unsafe user pack directory "${userCandidate}" (symlink or escape outside ${userPacksRoot}); ${hasDefault ? `falling back to "${DEFAULT_BLUEPRINT_PACK_ID}"` : 'no default pack available'}`,
+      }
+    }
     return { requestedId, resolvedId: requestedId, packDir: userCandidate, source: 'user-home' }
   }
 
   const bundledCandidate = join(packageDir, 'packs', requestedId)
-  if (existsSync(bundledCandidate)) {
+  if (existsSync(bundledCandidate) && lstatSync(bundledCandidate, { throwIfNoEntry: false })?.isSymbolicLink() !== true) {
     return { requestedId, resolvedId: requestedId, packDir: bundledCandidate, source: 'bundled' }
+  }
+
+  const unscopedPkgSpec = parsePackagePackSpec(requestedId, true)
+  if (unscopedPkgSpec !== undefined) {
+    const resolvedPkg = resolveViaPackage(unscopedPkgSpec)
+    if (resolvedPkg !== undefined) return resolvedPkg
   }
 
   if (requestedId !== DEFAULT_BLUEPRINT_PACK_ID && existsSync(bundledDefault)) {
@@ -564,22 +606,59 @@ export function serializeSeatYaml(seat: SeatSpec, routines?: readonly RoutineSpe
 }
 
 /** Persist `<dataDir>/advisors/<seat.id>/seat.yaml` atomically while preserving existing declarative routines if present. */
+/**
+ * Persist a seat's per-seat declarative `seat.yaml` while preserving any embedded `routines`
+ * section on the existing file. Rejects symlinks anywhere along `dataDir/advisors/<seat.id>/seat.yaml`.
+ */
 export function writeSeatYaml(dataDir: string, seat: SeatSpec): void {
-  const advisorDir = join(resolve(dataDir), 'advisors', seat.id)
-  mkdirSync(advisorDir, { recursive: true })
+  const resolvedDataDir = resolve(dataDir)
+  const advisorsRoot = join(resolvedDataDir, 'advisors')
+  const advisorDir = join(advisorsRoot, seat.id)
   const target = join(advisorDir, SEAT_MANIFEST_FILE)
+
+  for (const [label, checkPath, expectedType] of [
+    ['cabinet data directory', resolvedDataDir, 'dir'],
+    ['advisors directory', advisorsRoot, 'dir'],
+    [`advisors/${seat.id}`, advisorDir, 'dir'],
+    [`advisors/${seat.id}/${SEAT_MANIFEST_FILE}`, target, 'file'],
+  ] as const) {
+    const lst = lstatSync(checkPath, { throwIfNoEntry: false })
+    if (lst === undefined) continue
+    if (lst.isSymbolicLink()) {
+      throw new Error(`writeSeatYaml refused symlink at ${label} (${checkPath})`)
+    }
+    if (expectedType === 'dir' && !lst.isDirectory()) {
+      throw new Error(`writeSeatYaml expected directory at ${label} (${checkPath})`)
+    }
+    if (expectedType === 'file' && !lst.isFile()) {
+      throw new Error(`writeSeatYaml expected regular file at ${label} (${checkPath})`)
+    }
+  }
+
+  mkdirSync(advisorDir, { recursive: true })
+  const canonicalAdvisors = realpathSync(advisorsRoot)
+  const canonicalAdvisorDir = realpathSync(advisorDir)
+  if (canonicalAdvisorDir !== join(canonicalAdvisors, seat.id)) {
+    throw new Error(`writeSeatYaml refused path escape for advisors/${seat.id} (${canonicalAdvisorDir})`)
+  }
+
   let existingRoutines: readonly RoutineSpec[] | undefined
-  if (existsSync(target)) {
-    try {
-      const raw = parseYamlDocument<unknown>(readFileSync(target, 'utf8'), (v): v is unknown => v !== undefined)
-      if (raw.kind === 'ok') {
-        const parsed = parseAndValidateSeatYaml(raw.value, seat.id)
-        if (parsed.kind === 'ok' && parsed.value.routines.length > 0) {
-          existingRoutines = parsed.value.routines
+  const boundary = SafeBoundaryFs.open({ root: advisorDir, label: `seat directory (${seat.id})` })
+  if (boundary.kind === 'ok') {
+    const rel = asRelativePath(SEAT_MANIFEST_FILE)
+    if (rel.kind === 'ok') {
+      const readRes = boundary.value.readText(rel.value)
+      if (readRes.kind === 'ok') {
+        const raw = parseYamlDocument<unknown>(readRes.value, (v): v is unknown => v !== undefined)
+        if (raw.kind === 'ok') {
+          const parsed = parseAndValidateSeatYaml(raw.value, seat.id)
+          if (parsed.kind === 'ok' && parsed.value.routines.length > 0) {
+            existingRoutines = parsed.value.routines
+          }
         }
+      } else if (readRes.kind === 'escaped') {
+        throw new Error(`writeSeatYaml refused escaping ${SEAT_MANIFEST_FILE}: ${readRes.attempted} (${readRes.boundary})`)
       }
-    } catch {
-      // Keep writing declarative seat fields cleanly
     }
   }
   atomicWriteFileSync(target, serializeSeatYaml(seat, existingRoutines))
@@ -599,23 +678,38 @@ export function loadHomePackManifest(dataDir: string): ReadResult<PackManifest> 
 /**
  * Load `<dataDir>/cabinet.yaml` and overlay any present `<dataDir>/advisors/<id>/seat.yaml`
  * declarative definitions while preserving runtime `currentSessionId`, `revision`, and `deskDir`.
+ * Rejects symlinks or escaping targets under `advisors/` fail-closed.
  */
 export function loadEffectiveCabinetManifest(dataDir: string): ReadResult<CabinetManifest> {
   const base = loadCabinetManifest(dataDir)
   if (base.kind !== 'ok') return base
 
+  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+
   const resolvedDataDir = resolve(dataDir)
+  const advisorsDirSt = lstatSync(join(resolvedDataDir, 'advisors'), { throwIfNoEntry: false })
+  if (advisorsDirSt?.isSymbolicLink() === true) {
+    return corrupt('advisors directory must not be a symlink')
+  }
+
   const mergedSeats: SeatSpec[] = []
   let changed = false
 
   for (const seat of base.value.seats) {
-    const seatPath = join(resolvedDataDir, 'advisors', seat.id, SEAT_MANIFEST_FILE)
-    if (!existsSync(seatPath)) {
+    const advisorDirSt = lstatSync(join(resolvedDataDir, 'advisors', seat.id), { throwIfNoEntry: false })
+    if (advisorDirSt?.isSymbolicLink() === true) {
+      return corrupt(`advisors/${seat.id} must not be a symlink`)
+    }
+    const seatRel = asRelativePath(`advisors/${seat.id}/${SEAT_MANIFEST_FILE}`)
+    if (seatRel.kind !== 'ok') return seatRel
+    const rawRead = opened.value.readText(seatRel.value)
+    if (rawRead.kind === 'absent') {
       mergedSeats.push(seat)
       continue
     }
-    const rawText = readFileSync(seatPath, 'utf8')
-    const parsedRaw = parseYamlDocument<unknown>(rawText, (v): v is unknown => v !== undefined)
+    if (rawRead.kind !== 'ok') return rawRead
+    const parsedRaw = parseYamlDocument<unknown>(rawRead.value, (v): v is unknown => v !== undefined)
     if (parsedRaw.kind !== 'ok') return parsedRaw
     const validatedSeat = parseAndValidateSeatYaml(parsedRaw.value, seat.id)
     if (validatedSeat.kind !== 'ok') return validatedSeat
@@ -718,6 +812,11 @@ export function inspectCabinetWorkspace(options: {
   const routinesLoaded = loadRoutines(rootDir)
   if (routinesLoaded.kind === 'corrupt') {
     errors.push(`routines.json invalid: ${routinesLoaded.reason}`)
+  }
+  const policiesLoaded = loadHomeToolPolicies(rootDir)
+  if (policiesLoaded.kind !== 'ok') {
+    const detail = 'reason' in policiesLoaded ? policiesLoaded.reason : policiesLoaded.kind
+    errors.push(`tool-policies.yaml invalid: ${detail}`)
   }
   const routines = routinesLoaded.kind === 'ok' ? routinesLoaded.value : []
   const primary = resolvePrimarySeat(manifest)

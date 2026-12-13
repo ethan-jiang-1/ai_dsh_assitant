@@ -22,13 +22,18 @@ import { extractToolPathArgs, extractUrlArgs, isInsideDir, resolveCanonicalSync 
 import { checkWebUrlSsrfSync } from './ssrf.ts'
 import {
   EXTERNAL_WEB_TOOLS,
+  HOST_OWN_TOOLS,
+  MCP_RESOURCE_TOOLS,
   RECURSIVE_SEARCH_TOOLS,
   SHELL_TOOLS,
   UNSAFE_MCP_TOOLS,
   VERIFY_TOOLS,
   WORKFLOW_TOOLS,
   WRITE_TOOLS,
+  isBrowserMcpTool,
+  isBrowserOrWebTool,
 } from './tool-catalog.ts'
+import type { SessionTaintState } from './taint.ts'
 import {
   DEFAULT_TOOL_POLICY_SNAPSHOT,
   evaluateToolPolicy,
@@ -60,6 +65,10 @@ export interface HardGuardContext {
   readonly caseInsensitiveFs?: boolean
   /** Optional compiled Sentinel ToolPolicy snapshot (defaults to {@link DEFAULT_TOOL_POLICY_SNAPSHOT}). */
   readonly toolPolicy?: ToolPolicySnapshot
+  /** Optional effective Lite-IFC taint state of the calling session (and plain-subagent ancestors). */
+  readonly sessionTaint?: SessionTaintState
+  /** Set when `tools.restrict()` could not be installed on initial bind, enforcing fail-closed guard. */
+  readonly restrictionFailed?: boolean
 }
 
 export interface ThreePartRefusal {
@@ -221,12 +230,27 @@ export function checkHardGuardSync(
     })
   }
 
+  // 2b. Fail-closed backstop when initial `tools.restrict()` failed on an agent scope (BUG-625)
+  if (ctx.restrictionFailed === true && !HOST_OWN_TOOLS.has(toolName)) {
+    return formatThreePartRefusal({
+      reason: `会话工具白名单收窄失败（restrictionFailed），安全兜底已锁死非宿主工具 ${toolName}。`,
+      impact: '已防止在 tools.restrict() 异常后出现全量工具暴露的 fail-open 安全窗口。',
+      howToFix: '请重启或新建会话，并检查控制台中的 tools.restrict 异常原因。',
+    })
+  }
+
   const isShellOrTerminal = SHELL_TOOLS.has(toolName) || toolName.startsWith('terminal_')
-  // 3. Physical tier reinforcement: sealed never runs web/browser/shell/terminal/workflow; external never runs shell/terminal/workflow
+  // 3. Physical tier reinforcement: sealed never runs web/browser/mcp/shell/terminal/workflow; external never runs shell/terminal/workflow
   if (ctx.seat.preset === 'cabinet-sealed') {
-    if (EXTERNAL_WEB_TOOLS.has(toolName) || toolName.startsWith('mcp__') || isShellOrTerminal || WORKFLOW_TOOLS.has(toolName)) {
+    if (
+      EXTERNAL_WEB_TOOLS.has(toolName)
+      || toolName.startsWith('mcp__')
+      || MCP_RESOURCE_TOOLS.has(toolName)
+      || isShellOrTerminal
+      || WORKFLOW_TOOLS.has(toolName)
+    ) {
       return formatThreePartRefusal({
-        reason: `内密核算档（cabinet-sealed）物理禁止外网工具、无约束 Shell 与编排工具（${toolName}）。`,
+        reason: `内密核算档（cabinet-sealed）物理禁止外网工具、外部 MCP、无约束 Shell 与编排工具（${toolName}）。`,
         impact: '已阻断潜在的数据外泄通道。',
         howToFix: '请使用本地无网确定性工具 cabinet_calc、read_document 与 verify_deliverable。',
       })
@@ -261,6 +285,33 @@ export function checkHardGuardSync(
       impact: '本次调用已被同步硬拒（fail-closed 边界保护）。',
       howToFix: '请仅使用当前隔离档位授权的工具或 MCP 服务，或在伴生/本地 tool-policies.yaml 中明确授权安全档位。',
     })
+  }
+
+  // 3b. Dual-mounted Lite-IFC session taint enforcement (BUG-620 + requiresCleanOrigin backstop)
+  if (ctx.sessionTaint !== undefined) {
+    if (policyDecision.taint.requiresCleanOrigin && ctx.sessionTaint.untrustedInput) {
+      return formatThreePartRefusal({
+        reason: `受控外发/敏感工具 ${toolName} 要求干净会话起点（requiresCleanOrigin），禁止在已读不可信外源数据的会话执行。`,
+        impact: '当前会话持有 untrustedInput 污点，本次工具调用已被同步硬拒。',
+        howToFix: '请开启未读外源数据的新会话，或由干净主理人核对后再执行该动作。',
+      })
+    }
+    const isPublicWebOrBrowser = isBrowserOrWebTool(toolName)
+    const isOutboundMcpOrResource = toolName.startsWith('mcp__') || MCP_RESOURCE_TOOLS.has(toolName)
+    if (ctx.sessionTaint.confidentialRead && isPublicWebOrBrowser) {
+      return formatThreePartRefusal({
+        reason: `当前会话已持有 confidentialRead 机密污点，严禁继续调用公网或浏览器外联工具 ${toolName}。`,
+        impact: '已同步阻断潜在的机密数据经公网检索、网页抓取或浏览器导航外泄。',
+        howToFix: '如需基于公开信息调研，请开启无密级污点的新会话，或经 `cabinet_ask` 审批后脱敏转交。',
+      })
+    }
+    if (ctx.sessionTaint.confidentialRead && ctx.sessionTaint.untrustedInput && (isPublicWebOrBrowser || isOutboundMcpOrResource)) {
+      return formatThreePartRefusal({
+        reason: `当前会话同时持有机密污点（confidentialRead）与外部不可信输入（untrustedInput），触发致命三角同步硬拒，禁止执行外联工具 ${toolName}。`,
+        impact: '已阻断不可信输入借助外联 MCP 或共享资源工具外泄机密载荷。',
+        howToFix: '请新开无机密与不可信污点的干净会话处理后续外部交互。',
+      })
+    }
   }
 
   const dshHomeCanonical = resolveCanonicalSync(ctx.dshHome, ctx.sessionCwd)
@@ -303,56 +354,99 @@ export function checkHardGuardSync(
     return /^[^/]+\/knowledge(?:\/|$)/u.test(rel)
   }
 
-  // 4. URL checks (especially mcp__* browser tools & web_fetch): only plain web protocols may open
-  // (or server-scoped custom resource URIs on `read_mcp_resource`), and Layer 1 SSRF applies to http(s).
+  // 4. URL checks: strict web/browser allowlist for web/browser tools, custom resource URI rules for
+  // `read_mcp_resource`, and scheme/SSRF-only checks for ordinary non-browser companion MCP tools (BUG-627).
+  const isWebOrBrowser = isBrowserOrWebTool(toolName)
+  const isMcpResource = toolName === 'read_mcp_resource'
   for (const url of extractUrlArgs(args)) {
-    const allowedScheme = toolName === 'read_mcp_resource'
-      ? isAllowedMcpResourceUri(url)
-      : isAllowedWebUrl(url)
-    if (!allowedScheme) {
+    const normalizedUrl = normalizeUrlCandidate(url)
+    if (isMcpResource) {
+      if (!isAllowedMcpResourceUri(url)) {
+        return formatThreePartRefusal({
+          reason: `严禁通过 ${toolName} 访问非授权的本地或伪协议地址（${printableUrl(url)}）。`,
+          impact: '已阻止资源工具借 file:/view-source:/javascript:/data: 等协议与控制字符变形读取本地磁盘或执行脚本。',
+          howToFix: '仅允许 https://、http:// 与服务端授权的非危险 MCP 资源 URI；本地文件请使用受围栏检查的文件工具。',
+        })
+      }
+      if (normalizedUrl.startsWith('http://') || normalizedUrl.startsWith('https://')) {
+        const ssrfReason = checkWebUrlSsrfSync(url)
+        if (ssrfReason !== undefined) {
+          return formatThreePartRefusal({
+            reason: `SSRF 边界拦截：${ssrfReason}（${printableUrl(url)}）。`,
+            impact: '已阻止资源工具访问本机回环、局域网/内网服务、云元数据地址或含内嵌凭据的目标。',
+            howToFix: '请仅抓取公网可访问的 http(s) 域名或公网地址；本机文件请使用受围栏检查的文件读取工具。',
+          })
+        }
+      }
+      continue
+    }
+
+    if (isWebOrBrowser) {
+      if (!isAllowedWebUrl(url)) {
+        return formatThreePartRefusal({
+          reason: `严禁通过 ${toolName} 访问非授权的本地或伪协议地址（${printableUrl(url)}）。`,
+          impact: '已阻止浏览器或抓取工具借 file:/view-source:/javascript:/data: 等协议与控制字符变形读取本地磁盘或执行脚本。',
+          howToFix: '仅允许 https://、http:// 与 about:blank；本地文件请使用受围栏检查的文件工具。',
+        })
+      }
+      if (normalizedUrl !== ABOUT_BLANK_URL) {
+        const ssrfReason = checkWebUrlSsrfSync(url)
+        if (ssrfReason !== undefined) {
+          return formatThreePartRefusal({
+            reason: `SSRF 边界拦截：${ssrfReason}（${printableUrl(url)}）。`,
+            impact: '已阻止浏览器/抓取工具访问本机回环、局域网/内网服务、云元数据地址或含内嵌凭据的目标。',
+            howToFix: '请仅抓取公网可访问的 http(s) 域名或公网地址；本机文件请使用受围栏检查的文件读取工具。',
+          })
+        }
+      }
+      continue
+    }
+
+    if (FORBIDDEN_RESOURCE_SCHEME_RE.test(normalizedUrl)) {
       return formatThreePartRefusal({
-        reason: `严禁通过 ${toolName} 访问非授权的本地或伪协议地址（${printableUrl(url)}）。`,
-        impact: '已阻止浏览器、抓取或资源工具借 file:/view-source:/javascript:/data: 等协议与控制字符变形读取本地磁盘或执行脚本。',
-        howToFix: '仅允许 https://、http:// 与 about:blank（或服务端授权的非危险 MCP 资源 URI）；本地文件请使用受围栏检查的文件工具。',
+        reason: `严禁通过 ${toolName} 传递非授权本地或伪协议地址（${printableUrl(url)}）。`,
+        impact: '已阻止通过 file:/view-source:/javascript:/data:/vbscript: 协议读取本地磁盘或执行脚本。',
+        howToFix: '请仅传入合法业务字符串或公网 https:// / http:// 地址；本地文件请使用受围栏检查的文件工具。',
       })
     }
-    const urlFencedTool = toolName === 'web_fetch'
-      || toolName === 'read_mcp_resource'
-      || toolName.startsWith('mcp__')
-      || toolName.startsWith('browser_')
-    const normalizedUrl = normalizeUrlCandidate(url)
-    const needsSsrfCheck = toolName === 'read_mcp_resource'
-      ? normalizedUrl.startsWith('http://') || normalizedUrl.startsWith('https://')
-      : normalizedUrl !== ABOUT_BLANK_URL
-    if (urlFencedTool && needsSsrfCheck) {
+    if (toolName.startsWith('mcp__') && (normalizedUrl.startsWith('http://') || normalizedUrl.startsWith('https://'))) {
       const ssrfReason = checkWebUrlSsrfSync(url)
       if (ssrfReason !== undefined) {
         return formatThreePartRefusal({
           reason: `SSRF 边界拦截：${ssrfReason}（${printableUrl(url)}）。`,
-          impact: '已阻止浏览器/抓取工具访问本机回环、局域网/内网服务、云元数据地址或含内嵌凭据的目标。',
-          howToFix: '请仅抓取公网可访问的 http(s) 域名或公网地址；本机文件请使用受围栏检查的文件读取工具。',
+          impact: '已阻止 MCP 工具访问本机回环、局域网/内网服务、云元数据地址或含内嵌凭据的目标。',
+          howToFix: '请仅指定公网可访问的 http(s) 域名或公网地址；本机文件请使用受围栏检查的文件读取工具。',
         })
       }
     }
   }
 
-  // 5. Path checks for ALL path-bearing tools (with omitted path defaulting to sessionCwd!)
+  // 5. Path checks for path-bearing tools (with omitted path defaulting to sessionCwd!)
   const pathArgs = extractToolPathArgs(toolName, args, ctx.sessionCwd)
   const isWrite = WRITE_TOOLS.has(toolName)
   const isRecursiveSearch = RECURSIVE_SEARCH_TOOLS.has(toolName)
   const isVerifyTool = VERIFY_TOOLS.has(toolName)
   const isSubtreeTool = isRecursiveSearch || isVerifyTool
-  const isMcp = toolName.startsWith('mcp__')
+  const isBrowserMcp = isBrowserMcpTool(toolName)
+  const isNonBrowserMcp = toolName.startsWith('mcp__') && !isBrowserMcp
 
   for (const rawPath of pathArgs) {
     const canonical = resolveCanonicalSync(rawPath, ctx.sessionCwd)
+    const tildeExpandedCanonical = rawPath === '~'
+      ? userHomeCanonical
+      : (rawPath.startsWith('~/') || rawPath.startsWith('~\\'))
+        ? resolveCanonicalSync(join(ctx.userHome, rawPath.slice(2)), ctx.sessionCwd)
+        : undefined
     const foldedCanonical = fold(canonical)
     // The authorized dir that OWNS this target (longest prefix, BUG-168); reused by every fence.
     const matchedAuth = matchAuthorizedDir(authorizedCanonical, canonical, fold, inside)
     const matchedKnowledge = matchKnowledgeCollectionPath(canonical, knowledgeCollections, caseFold)
 
-    // 5a. All seats: unconditional credential & secret directory hard deny (including recursive search ancestors, BUG-188 + BUG-360)
+    // 5a. All seats (including non-browser MCP): unconditional credential & secret directory hard deny
     const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical, fold, inside)
+      ?? (tildeExpandedCanonical !== undefined
+        ? matchesCredentialPath(tildeExpandedCanonical, dshHomeCanonical, userHomeCanonical, fold, inside)
+        : undefined)
       ?? (isSubtreeTool && inside(dshHomeCanonical, canonical)
         ? 'DSH credentials root (<dshHome>/.credentials*)'
         : isSubtreeTool
@@ -368,8 +462,13 @@ export function checkHardGuardSync(
       })
     }
 
+    // Non-browser companion MCP tools receive API routes/IDs in `path`/`target` rather than local FS paths (BUG-627).
+    if (isNonBrowserMcp) {
+      continue
+    }
+
     // 5b. MCP browser file upload fence: only allow files explicitly inside deskDir or authorizedDirs
-    if (isMcp) {
+    if (isBrowserMcp) {
       const inAllowedUploadRoot =
         inside(canonical, deskDirCanonical)
         || matchedAuth !== undefined

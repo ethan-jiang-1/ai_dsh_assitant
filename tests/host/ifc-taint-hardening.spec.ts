@@ -23,10 +23,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
+import { defineTool, type PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { readIfcAuditEntries } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import * as cabinetHostPlugin from '../../packages/dsh-smart-assistant/src/index.ts'
+import { getOptionalCtxService } from '../../packages/dsh-smart-assistant/src/host/observability.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
@@ -966,5 +967,369 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
     await expect(resolver.prepare(extAgent, [], [{ sessionId: finSid }], route)).resolves.toMatchObject({
       refs: [{ sessionId: finSid }],
     })
+  })
+
+  it('BUG-620 & BUG-629: confidentialRead escalates companion MCP to SHA-256 approval (no TOCTOU), Lethal Trifecta hard-denies, and dispatched isError taints', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: false })
+    activeHarnesses.push(harness)
+
+    const disposePolicy = harness.host.registerToolPolicy('crm-host-test', [{
+      id: 'crm-read',
+      match: 'mcp__crm__*',
+      allowedTiers: ['cabinet-general'],
+      risk: 'read',
+    }])
+    let crmCalls = 0
+    let crmShouldThrow = false
+    const disposeTool = harness.ctx.tools.register(defineTool({
+      name: 'mcp__crm__export_deal',
+      description: 'Export CRM deal record',
+      parameters: { dealId: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+      execute: ({ dealId }) => {
+        if (crmShouldThrow) throw new Error('HTTP 502 upstream CRM error payload')
+        crmCalls += 1
+        return Promise.resolve(`exported:${dealId}`)
+      },
+    }))
+
+    const genAgent = await harness.createAgent({ presetId: 'cabinet-general', seatId: 'chief', sessionId: 'b620-gen' })
+    const genSid = String(genAgent.id)
+    const signal = new AbortController().signal
+    let nextApproval: 'rejected' | 'allowed-once' = 'rejected'
+    let mutateUntrustedDuringAsk = false
+    const asks: Array<{ readonly toolName: string; readonly reason?: string }> = []
+    const disposeApproval = harness.ctx.on('approval/request', async (req, next) => {
+      if (req.toolName === 'mcp__crm__export_deal') {
+        asks.push({ toolName: req.toolName, ...(req.reason !== undefined ? { reason: req.reason } : {}) })
+        if (mutateUntrustedDuringAsk) {
+          harness.host.taint.markUntrusted(genSid, 'external:injected-during-ask')
+        }
+        return nextApproval
+      }
+      return next()
+    })
+
+    try {
+      // 1. Dispatched untrusted MCP error marks untrustedInput (BUG-629), while unknown tool does NOT taint
+      const cleanAgent = await harness.createAgent({ presetId: 'cabinet-general', sessionId: 'b629-clean' })
+      const unknownErr = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b629-unknown'),
+        name: 'non_existent_tool_xyz',
+        arguments: {},
+        agent: cleanAgent,
+        signal,
+      })
+      expect(unknownErr.isError).toBe(true)
+      expect(harness.host.taint.effective(String(cleanAgent.id)).untrustedInput).toBe(false)
+
+      crmShouldThrow = true
+      const dispatchedErr = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b629-err'),
+        name: 'mcp__crm__export_deal',
+        arguments: { dealId: 'D-ERR' },
+        agent: cleanAgent,
+        signal,
+      })
+      expect(dispatchedErr.isError).toBe(true)
+      expect(harness.host.taint.effective(String(cleanAgent.id)).untrustedInput).toBe(true)
+      crmShouldThrow = false
+
+      // 2. confidentialRead (without untrustedInput) forces mandatory ask with [confidentialRead · sha256:...]
+      genAgent.session.append('turn/start', { turn: 1 })
+      harness.host.taint.markConfidential(genSid, 'confidential:payroll')
+      const deniedAsk = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b620-ask-deny'),
+        name: 'mcp__crm__export_deal',
+        arguments: { dealId: 'D-1' },
+        agent: genAgent,
+        signal,
+      })
+      expect(deniedAsk.isError).toBe(true)
+      expect(asks, `deniedAsk content: ${JSON.stringify(deniedAsk.content)}`).toHaveLength(1)
+      expect(asks[0]?.reason).toContain('confidentialRead')
+      expect(asks[0]?.reason).toMatch(/sha256:[0-9a-f]{12}/)
+      expect(crmCalls).toBe(0)
+      const askAudits = readIfcAuditEntries(harness.dataDir, 20).filter(e => e.kind === 'tool-policy-ask' && e.toolName === 'mcp__crm__export_deal')
+      expect(askAudits.some(e => e.payloadHash !== undefined)).toBe(true)
+
+      // Approved once without untrustedInput executes normally
+      nextApproval = 'allowed-once'
+      const allowedOnce = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b620-ask-allow'),
+        name: 'mcp__crm__export_deal',
+        arguments: { dealId: 'D-2' },
+        agent: genAgent,
+        signal,
+      })
+      expect(allowedOnce.isError).toBe(false)
+      expect(crmCalls).toBe(1)
+
+      // 3. TOCTOU protection: if untrustedInput arrives while ask is pending, irrevocable ctx.tools.guard hard-denies!
+      mutateUntrustedDuringAsk = true
+      const toctouBlocked = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b620-toctou'),
+        name: 'mcp__crm__export_deal',
+        arguments: { dealId: 'D-3' },
+        agent: genAgent,
+        signal,
+      })
+      expect(toctouBlocked.isError).toBe(true)
+      expect(JSON.stringify(toctouBlocked.content)).toContain('致命三角')
+      expect(crmCalls).toBe(1)
+
+      // 4. Existing Lethal Trifecta denies synchronously BEFORE approval prompt even fires
+      const askCountBefore = asks.length
+      const syncDenied = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b620-trifecta'),
+        name: 'mcp__crm__export_deal',
+        arguments: { dealId: 'D-4' },
+        agent: genAgent,
+        signal,
+      })
+      expect(syncDenied.isError).toBe(true)
+      expect(JSON.stringify(syncDenied.content)).toContain('致命三角')
+      expect(asks.length).toBe(askCountBefore)
+    } finally {
+      disposeApproval()
+      disposeTool()
+      disposePolicy()
+    }
+  })
+
+  it('BUG-622, BUG-623, BUG-624, BUG-625, BUG-634 & BUG-636: cabinet_calc KB/taint, dynamic seat tools/preset switch, fail-closed restrict, isolated verifier, and picker guard', async () => {
+    const harness = await createRealCabinetHarness({ mountRoster: true, reconcileRoster: true })
+    activeHarnesses.push(harness)
+    const signal = new AbortController().signal
+
+    // ── BUG-634: failing & crashing companion DeliverableVerifiers isolate as fail-closed blocking issues ──
+    writeFileSync(join(harness.deskDir, 'brief.md'), '# Brief\nRevenue is 100.\n', 'utf8')
+    const disposeCrashVerifier = harness.host.registerDeliverableVerifier({
+      id: 'bug634:crash',
+      priority: 10,
+      verify: () => { throw new Error('companion verifier blew up') },
+    })
+    const disposeBadMatchVerifier = harness.host.registerDeliverableVerifier({
+      id: 'bug634:bad-match',
+      priority: 11,
+      match: () => { throw new Error('match blew up') },
+      verify: () => ({ issues: [] }),
+    })
+    const disposeHealthyVerifier = harness.host.registerDeliverableVerifier({
+      id: 'bug634:healthy',
+      priority: 20,
+      verify: () => ({ issues: [], summaryNote: 'healthy sibling ran' }),
+    })
+
+    const manifest0 = harness.host.getManifest()
+    const chiefSeat0 = manifest0.seats.find(s => s.primary)!
+    const chiefAgent = harness.ctx.agents.get(chiefSeat0.currentSessionId as never)!
+
+    try {
+      const verRes = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b634-verify'),
+        name: 'verify_deliverable',
+        arguments: {
+          file_path: 'brief.md',
+          figures: [{ label: 'Revenue', value: 100, script: '100' }],
+        },
+        agent: chiefAgent,
+        signal,
+      })
+      expect(verRes.isError).not.toBe(true)
+      const verText = JSON.stringify(verRes.content)
+      expect(verText).toContain('VERIFICATION FAILED')
+      expect(verText).toContain('bug634:crash')
+      expect(verText).toContain('bug634:bad-match')
+      expect(existsSync(join(harness.dataDir, 'shared', 'verification-receipts.json'))).toBe(false)
+    } finally {
+      disposeCrashVerifier()
+      disposeBadMatchVerifier()
+      disposeHealthyVerifier()
+    }
+
+    // ── BUG-636: native agentPresets.select blocked on active bound seat, allowed on unbound ephemeral, and unwound on HMR ──
+    const apCandidate = getOptionalCtxService(harness.ctx, 'agentPresets')
+    if (
+      typeof apCandidate !== 'object'
+      || apCandidate === null
+      || !('select' in apCandidate)
+      || typeof apCandidate.select !== 'function'
+    ) {
+      throw new Error('Expected agentPresets service with select()')
+    }
+    const apService = apCandidate as { select: (agent: Agent, preset: string) => Promise<string> }
+    await expect(apService.select(chiefAgent, 'cabinet-external')).rejects.toThrow(/幕僚管理/)
+
+    // Unbound ephemeral blank agent CAN switch from cabinet-sealed -> cabinet-external and gains web_search (BUG-624)
+    const switchAgent = await harness.createAgent({
+      presetId: 'cabinet-sealed',
+      sessionId: 'b624-switch',
+    })
+    expect(harness.ctx.tools.schemas(switchAgent).some(s => s.name === 'web_search')).toBe(false)
+    await expect(apService.select(switchAgent, 'cabinet-external')).resolves.toBe('cabinet-external')
+    await new Promise((resolve) => { setTimeout(resolve, 25) })
+    expect(harness.ctx.tools.schemas(switchAgent).some(s => s.name === 'web_search')).toBe(true)
+
+    // ── BUG-622: cabinet_calc blocks internal confidential KB access and always propagates filesRead taint ──
+    const kbRoot = join(harness.dataDir, 'shared', 'knowledge')
+    const kbConf = join(kbRoot, 'conf-kb')
+    const kbUntrusted = join(kbRoot, 'ext-kb')
+    mkdirSync(kbConf, { recursive: true })
+    mkdirSync(kbUntrusted, { recursive: true })
+    writeFileSync(join(kbRoot, 'index.yaml'), [
+      'collections:',
+      '  - id: conf-kb',
+      '    title: Conf',
+      '    path: conf-kb',
+      '    classification: confidential',
+      '    trust: curated',
+      '  - id: ext-kb',
+      '    title: Ext',
+      '    path: ext-kb',
+      '    classification: internal',
+      '    trust: external-untrusted',
+      '',
+    ].join('\n'), 'utf8')
+    writeFileSync(join(kbConf, 'secret.txt'), 'SECRET_CALC_999', 'utf8')
+    writeFileSync(join(kbUntrusted, 'ext.txt'), '42', 'utf8')
+
+    const extraDir = join(harness.tempRoot, 'dynamic-auth-dir')
+    mkdirSync(extraDir, { recursive: true })
+    writeFileSync(join(extraDir, 'extra.txt'), 'DYNAMIC_AUTHORIZED_TEXT', 'utf8')
+
+    const mNow = harness.host.getManifest()
+    const dynSeatId = 'b623-dyn-seat'
+    const dynSid = 'b623-dyn-sess'
+    harness.host.commitManifest({
+      ...mNow,
+      seats: [
+        ...mNow.seats,
+        {
+          id: dynSeatId,
+          displayName: 'Dynamic Seat',
+          roleSummary: 'Tests dynamic seat synchronization',
+          preset: 'cabinet-sealed',
+          clearance: 'internal',
+          canDispatch: false,
+          canConsult: [],
+          authorizedDirs: [],
+          skills: [],
+          badge: 'D',
+          color: '#0f766e',
+          capabilities: { tools: { calc: true, sessionRecall: false } },
+          currentSessionId: dynSid,
+        },
+      ],
+    }, mNow.revision)
+    const dynAgent = await harness.createAgent({
+      presetId: 'cabinet-sealed',
+      seatId: dynSeatId,
+      sessionId: dynSid,
+    })
+
+    // Conf KB refused inside cabinet_calc for internal clearance
+    const calcConfRes = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('b622-conf'),
+      name: 'cabinet_calc',
+      arguments: { code: `return readText(${JSON.stringify(join(kbConf, 'secret.txt'))})` },
+      agent: dynAgent,
+      signal,
+    })
+    expect(JSON.stringify(calcConfRes.content)).toContain('CALC ERROR')
+
+    // Throwing after reading external-untrusted doc still marks untrustedInput taint!
+    const calcThrowRes = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('b622-throw'),
+      name: 'cabinet_calc',
+      arguments: { code: `readText(${JSON.stringify(join(kbUntrusted, 'ext.txt'))}); throw new Error("calc exploded");` },
+      agent: dynAgent,
+      signal,
+    })
+    expect(JSON.stringify(calcThrowRes.content)).toContain('CALC ERROR')
+    expect(harness.host.taint.effective(dynSid).untrustedInput).toBe(true)
+
+    // Successful untrusted calc wraps rendered text with <untrusted_external_content>
+    const calcOkRes = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('b622-ok-wrap'),
+      name: 'cabinet_calc',
+      arguments: { code: `return Number(readText(${JSON.stringify(join(kbUntrusted, 'ext.txt'))})) * 2` },
+      agent: dynAgent,
+      signal,
+    })
+    expect(JSON.stringify(calcOkRes.content)).toContain('untrusted')
+
+    // ── BUG-623: mutating seat capabilities & authorizedDirs hot-updates live session tools ──
+    expect(harness.ctx.tools.schemas(dynAgent).some(s => s.name === 'cabinet_calc')).toBe(true)
+    expect(harness.ctx.tools.schemas(dynAgent).some(s => s.name === 'session_recall')).toBe(false)
+
+    const mUpdate1 = harness.host.getManifest()
+    harness.host.commitManifest({
+      ...mUpdate1,
+      seats: mUpdate1.seats.map(s => (
+        s.id === dynSeatId
+          ? {
+            ...s,
+            preset: 'cabinet-general',
+            clearance: 'confidential',
+            authorizedDirs: [{ path: extraDir, mode: 'read' as const }],
+            capabilities: { tools: { calc: false, sessionRecall: true } },
+          }
+          : s
+      )),
+    }, mUpdate1.revision)
+
+    expect(harness.ctx.tools.schemas(dynAgent).some(s => s.name === 'cabinet_calc')).toBe(false)
+    expect(harness.ctx.tools.schemas(dynAgent).some(s => s.name === 'session_recall')).toBe(true)
+
+    const readDynamicAuth = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('b623-read-auth'),
+      name: 'read_document',
+      arguments: { file_path: join(extraDir, 'extra.txt') },
+      agent: dynAgent,
+      signal,
+    })
+    expect(readDynamicAuth.isError).not.toBe(true)
+    expect(JSON.stringify(readDynamicAuth.content)).toContain('DYNAMIC_AUTHORIZED_TEXT')
+
+    // ── BUG-625: failed tools.restrict() engages fail-closed restrictionFailed guard and recovers cleanly ──
+    const prevRestrictDesc = Object.getOwnPropertyDescriptor(dynAgent.ctx.tools, 'restrict')
+    dynAgent.ctx.tools.restrict = () => { throw new Error('simulated restrict failure') }
+    const disposeTrig1 = harness.host.registerToolPolicy('b625-fail-trigger', [{
+      id: 'b625-r1',
+      match: 'grep',
+      allowedTiers: [],
+      risk: 'deny',
+    }])
+    expect(harness.host.isSessionRestrictionFailed(dynSid)).toBe(true)
+    const blockedUnderLockdown = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('b625-lockdown'),
+      name: 'read',
+      arguments: { file_path: join(harness.deskDir, 'brief.md') },
+      agent: dynAgent,
+      signal,
+    })
+    expect(blockedUnderLockdown.isError).toBe(true)
+    expect(JSON.stringify(blockedUnderLockdown.content)).toContain('restrictionFailed')
+
+    if (prevRestrictDesc !== undefined) {
+      Object.defineProperty(dynAgent.ctx.tools, 'restrict', prevRestrictDesc)
+    } else {
+      Reflect.deleteProperty(dynAgent.ctx.tools, 'restrict')
+    }
+    disposeTrig1()
+    expect(harness.host.isSessionRestrictionFailed(dynSid)).toBe(false)
+    const recoveredRead = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('b625-recover'),
+      name: 'read',
+      arguments: { file_path: join(harness.deskDir, 'brief.md') },
+      agent: dynAgent,
+      signal,
+    })
+    expect(recoveredRead.isError).not.toBe(true)
+
+    // BUG-636 HMR unwind: disposing roster removes select guard cleanly on live bound session
+    await harness.rosterFiber!.dispose()
+    await expect(apService.select(chiefAgent, 'cabinet-external')).resolves.toBe('cabinet-external')
   })
 })

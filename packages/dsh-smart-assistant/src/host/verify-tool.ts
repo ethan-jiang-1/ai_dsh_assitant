@@ -49,7 +49,7 @@ import {
   recordHostVerificationReceipt,
   resolveAndReadFencedDeliverableTarget,
 } from './host-fs-gateway.ts'
-import { cabinetLogger, recordCabinetTrace } from './observability.ts'
+import { cabinetLogger, onAgentPresetSelected, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 const COMMON_SEARCH_OUTPUT_PROPS = {
@@ -82,6 +82,8 @@ function propagateSelfAndAncestorsTaint(
 export function installVerifyTools(ctx: Context, host: CabinetHostService): void {
   const log = cabinetLogger(ctx, 'verify')
   const agentDisposers = new Map<string, Array<() => void>>()
+  const calcDisposers = new Map<string, () => void>()
+  const recallDisposers = new Map<string, () => void>()
 
   const runBuiltinVerification = (vCtx: DeliverableVerificationContext): DeliverableVerificationOutcome => {
     const issues: string[] = []
@@ -216,6 +218,209 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     verify: runBuiltinVerification,
   }), 'cabinet-host.builtinDeliverableVerifier')
 
+  const registerCalcTool = (agent: Agent): () => void => {
+    const sid = String(agent.id)
+    return agent.ctx.tools.register(defineTool({
+      name: 'cabinet_calc',
+      description: 'Execute deterministic offline JavaScript calculations in a network-free VM sandbox. Exposes readText(path), readCsv(path), round(n, digits), sum(arr), and mean(arr) fenced to the clean desk and authorized directories.',
+      parameters: {
+        code: { type: 'string', required: true, description: 'JavaScript function body returning a JSON-serializable calculation result.' },
+        timeout_ms: { type: 'integer', description: 'Optional timeout in milliseconds (100..2000, default 2000).' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ok: { type: 'boolean', required: true },
+            resultJson: { type: 'string', required: true },
+            filesRead: { type: 'array', required: true, items: { type: 'string' } },
+            untrusted: { type: 'boolean' },
+            error: { type: 'string' },
+          },
+        },
+        render: (_args, value) => {
+          const text = value.ok
+            ? `CALC RESULT:\n${value.resultJson}`
+            : `CALC ERROR: ${value.error ?? 'unknown error'}`
+          return [{
+            type: 'text',
+            text: value.untrusted === true ? wrapUntrustedExternalContent('cabinet_calc:untrusted-input', text) : text,
+          }]
+        },
+      },
+      isConcurrencySafe: () => true,
+      execute: ({ code, timeout_ms }) => {
+        const seat = host.resolveEffectiveSeat(agent)
+        const cwd = host.resolveSessionCwd(agent)
+        if (!resolveEffectiveCapabilities(seat).calc) {
+          return Promise.resolve({
+            ok: false,
+            resultJson: 'null',
+            filesRead: [],
+            error: `cabinet_calc is disabled for seat "${seat.id}" (${seat.preset}).`,
+          })
+        }
+        const permittedKnowledgeRoots = host
+          .resolveSeatKnowledge(seat, true)
+          .filter(c => isForbiddenAuthorizedDir(c.rootPath, {
+            userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir,
+          }) === undefined)
+          .map(c => c.rootPath)
+        const roots = [
+          host.deskDir,
+          join(host.dataDir, 'advisors', seat.id),
+          join(host.dataDir, 'shared'),
+          join(host.dataDir, 'USER.md'),
+          ...seat.authorizedDirs.map(d => d.path),
+          ...permittedKnowledgeRoots,
+        ]
+        const guardCtx = host.buildHardGuardContext(agent)
+        const res = runOfflineCalc(code, roots, cwd, {
+          ...(timeout_ms !== undefined ? { timeoutMs: Math.min(timeout_ms, 2000) } : {}),
+          dshHome: host.dshHome,
+          userHome: host.userHome,
+          dataDir: host.dataDir,
+          allowConfidential: seat.clearance === 'confidential',
+          checkPath: canonical => checkHardGuardSync(guardCtx, 'read', { file_path: canonical }),
+        })
+        let touchedUntrusted = false
+        for (const readFile of res.filesRead) {
+          if (host.isConfidentialReadTarget(readFile, cwd, seat.id)) {
+            propagateSelfAndAncestorsTaint(host, sid, 'confidential', `cabinet_calc:${readFile}`, `subagent:cabinet_calc:${readFile}`)
+          }
+          if (host.isUntrustedReadTarget(readFile, cwd, seat)) {
+            touchedUntrusted = true
+            propagateSelfAndAncestorsTaint(host, sid, 'untrusted', `cabinet_calc:${readFile}`, `subagent:cabinet_calc:${readFile}`)
+          }
+        }
+        recordCabinetTrace(agent.session, 'plugin:cabinet/verify', {
+          tool: 'cabinet_calc',
+          pass: res.ok,
+          seatId: seat.id,
+          ...(res.error !== undefined ? { summary: res.error.slice(0, 160) } : {}),
+        }, { logger: log })
+        if (!res.ok) {
+          log.warn(`cabinet_calc failed seat=${seat.id}: ${res.error ?? 'unknown error'}`)
+        }
+        return Promise.resolve({
+          ok: res.ok,
+          resultJson: res.ok ? JSON.stringify(res.result, null, 2) : 'null',
+          filesRead: [...res.filesRead],
+          ...(touchedUntrusted ? { untrusted: true } : {}),
+          ...(res.error !== undefined ? { error: res.error } : {}),
+        })
+      },
+    }))
+  }
+
+  const registerRecallTool = (agent: Agent): () => void => {
+    const sid = String(agent.id)
+    return agent.ctx.tools.register(defineTool({
+      name: 'session_recall',
+      description: 'Search historical sessions using the built-in DSH full-text sessionQuery engine. Excerpts from external-tier sessions are framed as untrusted data.',
+      parameters: {
+        query: { type: 'string', required: true, description: 'Plain-text search query (treated strictly as data).' },
+        limit: { type: 'integer', description: 'Maximum matching sessions to return (1..20, default 5).' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: COMMON_SEARCH_OUTPUT_PROPS,
+        },
+        render: renderSearchText,
+      },
+      isConcurrencySafe: () => true,
+      execute: async ({ query, limit }, exec) => {
+        const seat = host.resolveEffectiveSeat(agent)
+        if (!resolveEffectiveCapabilities(seat).sessionRecall) {
+          return {
+            ok: false,
+            hitCount: 0,
+            text: `session_recall is disabled for seat "${seat.id}" (${seat.preset}).`,
+          }
+        }
+        const engine = ctx.get('sessionQuery')
+        if (engine === undefined) {
+          return { ok: false, hitCount: 0, text: 'sessionQuery service is unavailable in this composition.' }
+        }
+        const page = await engine.searchSessions(
+          { query, limit: Math.min(Math.max(limit ?? 5, 1), 20) },
+          { signal: exec.signal },
+        )
+        if (page.items.length === 0) {
+          return { ok: true, hitCount: 0, text: `No historical sessions matched "${query}".` }
+        }
+        let touchedExternal = false
+        let touchedSealed = false
+        const formatted: string[] = []
+        for (const hit of page.items) {
+          const hitSid = String(hit.header.id)
+          const rawPreset = hit.header.agentPreset
+          const preset = rawPreset === undefined || rawPreset === '' ? 'unknown' : rawPreset
+          const hitTaint = host.taint.effective(hitSid, host.parentChainOf(hitSid))
+          const isExternal = preset === 'cabinet-external' || hitTaint.untrustedInput
+          if (isExternal) touchedExternal = true
+          // BUG-144(c) + BUG-204: a `cabinet-sealed` hit or any runtime-tainted session (e.g. a
+          // `cabinet-general` session that read confidential files or untrusted web output) must
+          // propagate taint into the recalling session so recall never launders taint.
+          if (preset === 'cabinet-sealed' || preset === 'unknown' || hitTaint.confidentialRead) {
+            touchedSealed = true
+          }
+          const excerpt = hit.bestMatch.snippet.trim()
+          const body = isExternal
+            ? wrapUntrustedExternalContent(`session:${hit.header.id}`, excerpt)
+            : excerpt
+          formatted.push(`- session=${hit.header.id} (preset=${preset}, seq=${hit.bestMatch.seq}):\n  ${body}`)
+        }
+        if (touchedExternal) {
+          propagateSelfAndAncestorsTaint(host, sid, 'untrusted', 'session_recall:external-session', 'session_recall:external-session')
+        }
+        if (touchedSealed) {
+          // A delegated child can call `session_recall` too (it inherits the general-tier tool
+          // surface), so the recall must reach its caller or the parent could launder it.
+          // V5 spawned specialist subagents propagate taint exclusively on dispatch settlement.
+          propagateSelfAndAncestorsTaint(host, sid, 'confidential', 'session_recall:sealed-session', 'session_recall:sealed-session')
+        }
+        return {
+          ok: true,
+          hitCount: page.items.length,
+          text: formatted.join('\n'),
+        }
+      },
+    }))
+  }
+
+  const syncConditionalTools = (agent: Agent): void => {
+    const sid = String(agent.id)
+    if (!agentDisposers.has(sid)) return
+    const seat = host.resolveEffectiveSeat(agent)
+    const caps = resolveEffectiveCapabilities(seat)
+
+    const hasCalc = calcDisposers.has(sid)
+    if (caps.calc && !hasCalc) {
+      calcDisposers.set(sid, registerCalcTool(agent))
+    } else if (!caps.calc && hasCalc) {
+      calcDisposers.get(sid)?.()
+      calcDisposers.delete(sid)
+    }
+
+    const hasRecall = recallDisposers.has(sid)
+    if (caps.sessionRecall && !hasRecall) {
+      recallDisposers.set(sid, registerRecallTool(agent))
+    } else if (!caps.sessionRecall && hasRecall) {
+      recallDisposers.get(sid)?.()
+      recallDisposers.delete(sid)
+    }
+  }
+
+  const syncAllConditionalTools = (): void => {
+    for (const agent of ctx.agents.list()) {
+      syncConditionalTools(agent)
+    }
+  }
+
   const bindAgent = (agent: Agent): void => {
     const sid = String(agent.id)
     if (agentDisposers.has(sid)) return
@@ -223,9 +428,6 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     agentDisposers.set(sid, disposers)
 
     host.observeAgent(agent)
-    const seat = host.resolveEffectiveSeat(agent)
-    const caps = resolveEffectiveCapabilities(seat)
-    const cwd = host.resolveSessionCwd(agent)
 
     // Note: downward native pruning (`disableNativeTools`) & MCP containment are owned centrally
     // by `installToolPolicyHooks` (`tool-policy-hooks.ts`) via fail-closed `tools.restrict({ allow })`.
@@ -262,6 +464,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       },
       isConcurrencySafe: () => true,
       execute: ({ file_path, start_line, max_lines }) => {
+        const seat = host.resolveEffectiveSeat(agent)
+        const cwd = host.resolveSessionCwd(agent)
         const canonical = resolveCanonicalSync(file_path, cwd)
         const extracted = extractDocumentText(canonical, {
           ...(start_line !== undefined ? { startLine: start_line } : {}),
@@ -303,6 +507,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       },
       isConcurrencySafe: () => true,
       execute: async ({ query, collection, limit }) => {
+        const seat = host.resolveEffectiveSeat(agent)
         const collections = host.resolveSeatKnowledge(seat, true).filter(c => isForbiddenAuthorizedDir(c.rootPath, {
           userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir,
         }) === undefined)
@@ -430,6 +635,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       },
       isConcurrencySafe: () => true,
       execute: async ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }) => {
+        const seat = host.resolveEffectiveSeat(agent)
+        const cwd = host.resolveSessionCwd(agent)
         const fenced = resolveAndReadFencedDeliverableTarget({
           filePath: file_path,
           cwd,
@@ -496,16 +703,41 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         const warnings: string[] = []
         let builtinNote: string | undefined
         const extraNotes: string[] = []
+        const COMPANION_VERIFIER_TIMEOUT_MS = 5_000
 
         for (const verifier of host.listDeliverableVerifiers()) {
-          if (verifier.match !== undefined && !verifier.match(vCtx)) continue
-          const outcome = await verifier.verify(vCtx)
-          issues.push(...outcome.issues)
-          if (outcome.warnings !== undefined) warnings.push(...outcome.warnings)
-          if (verifier.id === 'cabinet:builtin-deliverable' && outcome.summaryNote !== undefined) {
-            builtinNote = outcome.summaryNote
-          } else if (outcome.summaryNote !== undefined && outcome.summaryNote.trim() !== '') {
-            extraNotes.push(outcome.summaryNote.trim())
+          if (verifier.id === 'cabinet:builtin-deliverable') {
+            if (verifier.match !== undefined && !verifier.match(vCtx)) continue
+            const outcome = await verifier.verify(vCtx)
+            issues.push(...outcome.issues)
+            if (outcome.warnings !== undefined) warnings.push(...outcome.warnings)
+            if (outcome.summaryNote !== undefined) builtinNote = outcome.summaryNote
+            continue
+          }
+
+          let timer: ReturnType<typeof setTimeout> | undefined
+          try {
+            const matched = verifier.match === undefined ? true : verifier.match(vCtx)
+            if (!matched) continue
+            const outcome = await Promise.race([
+              Promise.resolve(verifier.verify(vCtx)),
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                  reject(new Error(`timed out after ${String(COMPANION_VERIFIER_TIMEOUT_MS)}ms`))
+                }, COMPANION_VERIFIER_TIMEOUT_MS)
+              }),
+            ])
+            issues.push(...outcome.issues)
+            if (outcome.warnings !== undefined) warnings.push(...outcome.warnings)
+            if (outcome.summaryNote !== undefined && outcome.summaryNote.trim() !== '') {
+              extraNotes.push(outcome.summaryNote.trim())
+            }
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err)
+            log.warn(`companion DeliverableVerifier "${verifier.id}" failed: ${detail}`)
+            issues.push(`companion verifier "${verifier.id}" failed (${detail}); verification failed closed.`)
+          } finally {
+            if (timer !== undefined) clearTimeout(timer)
           }
         }
 
@@ -541,146 +773,34 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       },
     })))
 
-    // 3. `cabinet_calc` — governed by `resolveEffectiveCapabilities(seat).calc` (zero-network deterministic VM; external always false)
-    if (caps.calc) {
-      disposers.push(agent.ctx.tools.register(defineTool({
-        name: 'cabinet_calc',
-        description: 'Execute deterministic offline JavaScript calculations in a network-free VM sandbox. Exposes readText(path), readCsv(path), round(n, digits), sum(arr), and mean(arr) fenced to the clean desk and authorized directories.',
-        parameters: {
-          code: { type: 'string', required: true, description: 'JavaScript function body returning a JSON-serializable calculation result.' },
-          timeout_ms: { type: 'integer', description: 'Optional timeout in milliseconds (100..2000, default 2000).' },
-        },
-        output: {
-          schema: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              ok: { type: 'boolean', required: true },
-              resultJson: { type: 'string', required: true },
-              filesRead: { type: 'array', required: true, items: { type: 'string' } },
-              error: { type: 'string' },
-            },
-          },
-          render: (_args, value) => [{
-            type: 'text',
-            text: value.ok
-              ? `CALC RESULT:\n${value.resultJson}`
-              : `CALC ERROR: ${value.error ?? 'unknown error'}`,
-          }],
-        },
-        isConcurrencySafe: () => true,
-        execute: ({ code, timeout_ms }) => {
-          const roots = [
-            host.deskDir,
-            join(host.dataDir, 'advisors', seat.id),
-            join(host.dataDir, 'shared'),
-            join(host.dataDir, 'USER.md'),
-            ...seat.authorizedDirs.map(d => d.path),
-          ]
-          const res = runOfflineCalc(code, roots, cwd, {
-            ...(timeout_ms !== undefined ? { timeoutMs: Math.min(timeout_ms, 2000) } : {}),
-            dshHome: host.dshHome,
-            userHome: host.userHome,
-            dataDir: host.dataDir,
-            allowConfidential: seat.clearance === 'confidential',
-          })
-          recordCabinetTrace(agent.session, 'plugin:cabinet/verify', {
-            tool: 'cabinet_calc',
-            pass: res.ok,
-            seatId: seat.id,
-            ...(res.error !== undefined ? { summary: res.error.slice(0, 160) } : {}),
-          }, { logger: log })
-          if (!res.ok) {
-            log.warn(`cabinet_calc failed seat=${seat.id}: ${res.error ?? 'unknown error'}`)
-          }
-          return Promise.resolve({
-            ok: res.ok,
-            resultJson: res.ok ? JSON.stringify(res.result, null, 2) : 'null',
-            filesRead: [...res.filesRead],
-            ...(res.error !== undefined ? { error: res.error } : {}),
-          })
-        },
-      })))
-    }
-
-    // 4. `session_recall` — governed by `resolveEffectiveCapabilities(seat).sessionRecall` (general-tier ceiling only)
-    if (caps.sessionRecall) {
-      disposers.push(agent.ctx.tools.register(defineTool({
-        name: 'session_recall',
-        description: 'Search historical sessions using the built-in DSH full-text sessionQuery engine. Excerpts from external-tier sessions are framed as untrusted data.',
-        parameters: {
-          query: { type: 'string', required: true, description: 'Plain-text search query (treated strictly as data).' },
-          limit: { type: 'integer', description: 'Maximum matching sessions to return (1..20, default 5).' },
-        },
-        output: {
-          schema: {
-            type: 'object',
-            additionalProperties: false,
-            properties: COMMON_SEARCH_OUTPUT_PROPS,
-          },
-          render: renderSearchText,
-        },
-        isConcurrencySafe: () => true,
-        execute: async ({ query, limit }, exec) => {
-          const engine = ctx.get('sessionQuery')
-          if (engine === undefined) {
-            return { ok: false, hitCount: 0, text: 'sessionQuery service is unavailable in this composition.' }
-          }
-          const page = await engine.searchSessions(
-            { query, limit: Math.min(Math.max(limit ?? 5, 1), 20) },
-            { signal: exec.signal },
-          )
-          if (page.items.length === 0) {
-            return { ok: true, hitCount: 0, text: `No historical sessions matched "${query}".` }
-          }
-          let touchedExternal = false
-          let touchedSealed = false
-          const formatted: string[] = []
-          for (const hit of page.items) {
-            const hitSid = String(hit.header.id)
-            const rawPreset = hit.header.agentPreset
-            const preset = rawPreset === undefined || rawPreset === '' ? 'unknown' : rawPreset
-            const hitTaint = host.taint.effective(hitSid, host.parentChainOf(hitSid))
-            const isExternal = preset === 'cabinet-external' || hitTaint.untrustedInput
-            if (isExternal) touchedExternal = true
-            // BUG-144(c) + BUG-204: a `cabinet-sealed` hit or any runtime-tainted session (e.g. a
-            // `cabinet-general` session that read confidential files or untrusted web output) must
-            // propagate taint into the recalling session so recall never launders taint.
-            if (preset === 'cabinet-sealed' || preset === 'unknown' || hitTaint.confidentialRead) {
-              touchedSealed = true
-            }
-            const excerpt = hit.bestMatch.snippet.trim()
-            const body = isExternal
-              ? wrapUntrustedExternalContent(`session:${hit.header.id}`, excerpt)
-              : excerpt
-            formatted.push(`- session=${hit.header.id} (preset=${preset}, seq=${hit.bestMatch.seq}):\n  ${body}`)
-          }
-          if (touchedExternal) {
-            propagateSelfAndAncestorsTaint(host, sid, 'untrusted', 'session_recall:external-session', 'session_recall:external-session')
-          }
-          if (touchedSealed) {
-            // A delegated child can call `session_recall` too (it inherits the general-tier tool
-            // surface), so the recall must reach its caller or the parent could launder it.
-            // V5 spawned specialist subagents propagate taint exclusively on dispatch settlement.
-            propagateSelfAndAncestorsTaint(host, sid, 'confidential', 'session_recall:sealed-session', 'session_recall:sealed-session')
-          }
-          return {
-            ok: true,
-            hitCount: page.items.length,
-            text: formatted.join('\n'),
-          }
-        },
-      })))
-    }
+    // 3 & 4. `cabinet_calc` and `session_recall` are mounted & torn down dynamically as seat bindings/presets evolve.
+    syncConditionalTools(agent)
   }
 
   for (const agent of ctx.agents.list()) bindAgent(agent)
-  ctx.on('agent/created', ({ agent }) => { bindAgent(agent) })
-  ctx.on('agent/disposed', ({ agent }) => { agentDisposers.delete(String(agent.id)) })
+  const offCreated = ctx.on('agent/created', ({ agent }) => { bindAgent(agent) })
+  const offDisposed = ctx.on('agent/disposed', ({ agent }) => {
+    const sid = String(agent.id)
+    agentDisposers.delete(sid)
+    calcDisposers.get(sid)?.()
+    calcDisposers.delete(sid)
+    recallDisposers.get(sid)?.()
+    recallDisposers.delete(sid)
+  })
+  const offBindingChange = host.onSessionBindingChange(() => { syncAllConditionalTools() })
+  const offPresetSelected = onAgentPresetSelected(ctx, host, syncConditionalTools)
   ctx.effect(() => () => {
+    offCreated()
+    offDisposed()
+    offBindingChange()
+    offPresetSelected()
     for (const list of agentDisposers.values()) {
       for (const dispose of list) dispose()
     }
     agentDisposers.clear()
+    for (const dispose of calcDisposers.values()) dispose()
+    calcDisposers.clear()
+    for (const dispose of recallDisposers.values()) dispose()
+    recallDisposers.clear()
   }, 'cabinet-host.verifyTools')
 }

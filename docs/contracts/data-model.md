@@ -3,8 +3,8 @@
 ## 一、双目录物理布局（Q3）
 
 - **数据根 `<cabinetHome>`**（默认 `<dshHome>/cabinet/`，可通过 `cabinet-host.dataDir` 覆盖）：
-  - `cabinet.yaml`：声明式幕僚名册（含 `revision` 乐观并发锁、`activePack` 与严格字段白名单）；若同时存在 `advisors/<id>/seat.yaml` 则叠加单席声明正本；
-  - `pack.yaml` & `.pack-lock.json`：蓝图包组织拓扑（`hub-and-spoke` / `groups` / `autoConnectNewSeatsToPrimary`）与文件 `sha256` 溯源锁（防覆盖、防已删席位复生）；
+  - `cabinet.yaml`：声明式幕僚名册（含 `revision` 乐观并发锁、`activePack` 与严格字段白名单）；若同时存在 `advisors/<id>/seat.yaml` 则叠加单席声明正本（`loadEffectiveCabinetManifest` / `writeSeatYaml` / `<dshHome>/packs/<id>` 经 `SafeBoundaryFs` 与 `lstat` 严拒符号链接逃逸，拒绝隐式提权）；
+  - `pack.yaml`、`tool-policies.yaml` 与 `.pack-lock.json`：蓝图包组织拓扑（`hub-and-spoke` / `groups` / `autoConnectNewSeatsToPrimary`）、Sentinel `ToolPolicy` 本地规则（禁用非 `deny` 宽通配符，纳入 `cabinet:validate` 及 dev 实例复用 mtime 检查）与文件 `sha256` 溯源锁（防覆盖、防已删席位复生；当已有目录锁定的 `packId` 与新 `activePack` 不一致时绝不覆写 `.pack-lock.json` 也不二次播种，仅发 explicit warning；`activePack` 同时支持未加作用域的 npm 伴生包名解析）；
   - `USER.md`：高管画像、时区与偏好；
   - `shared/MEMORY.md`：跨席位共识（硬限 200 行 / 25 KB，同时覆盖 `write` 与 `edit`）；
   - `shared/commitments.md`：显式承诺账本（带原话与来源锚点）；
@@ -28,7 +28,7 @@
 
 - 每个席位由声明字段驱动：`id`、`displayName`、`roleSummary`、`routing`（`{ whenToConsult, cannotHandle, typicalOutputs }`）、`preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）、`clearance`（`internal` / `confidential`）、`primary`（可选布尔，最多 1 席且须为 `cabinet-general`）、`canDispatch`、`canConsult`、`capabilities`（`tools` / `skills` / `modelProfile`）、`knowledge`、`authorizedDirs`（支持 `classification` / `trust`）、`skills`、`starters`（可选引导卡覆盖）、`currentSessionId`；完整字段与校验以 [`schema/seat.schema.json`](../../packages/dsh-smart-assistant/schema/seat.schema.json) 为准。
 - **主入口解析与 V2 兼容**：`resolvePrimarySeat(manifest)` 优先取显式 `primary: true` 席位；对无 `primary` 字段的 V2 旧 `cabinet.yaml` 自动回退首个启用的 `canDispatch: true` 席位（再回退首个启用席位）。默认仅 `primary` 席置顶，其余专席按需懒创建不霸占左栏置顶位。
-- **安全克隆红线**：克隆席位只复制 `SOUL.md`、`preset`、`skills`、`roleSummary` 与建议节律，**强制剥离** `primary`、`canDispatch`、`canConsult`、`currentSessionId`、私有 `MEMORY.md`/`topics/`、`authorizedDirs`、凭据与活跃日程。
+- **安全克隆、导入与原生选择器锁定红线**：克隆席位只复制 `SOUL.md`、`preset`、`skills`、`roleSummary` 与建议节律，**强制剥离** `primary`、`canDispatch`、`canConsult`、`currentSessionId`、私有 `MEMORY.md`/`topics/`、`authorizedDirs`、凭据与活跃日程；`importSeat` 自动连接主席时经 `writeSeatYaml` 保留主席内嵌 `routines`；已绑定活跃席位或专事会话通过 `cabinet-roster` 守卫阻断顶栏原生 `agentPresets.select` 越权切档（保留原型反射签名并随 HMR 完整还原）。
 - **幂等蓝图与防复生安全**：首次缺席时从 `packs/executive-cabinet/`（可由 `cabinet-host.activePack` 选择）编出起步结构并写入 `.pack-lock.json`，**包升级永不覆盖已有用户文件，用户删除的示范席位重启永不复生**。
 
 ## 三、6 步幂等会话轮转与换目录协议

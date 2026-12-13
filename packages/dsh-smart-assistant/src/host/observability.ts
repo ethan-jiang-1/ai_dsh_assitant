@@ -22,6 +22,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Logger, type Context, type Exporter, type Message } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Session, appendPluginRecord, type PluginRecordMap, type SessionSeq } from '@deepseek-ai/dsh-session'
 
 /** Host log relative path under `DSH_HOME`. */
@@ -421,4 +422,22 @@ export function installCabinetHostLogger(
 /** Read an optional/loosely typed Cordis service without tripping `no-confusing-void-expression` on `as never`. */
 export function getOptionalCtxService(ctx: Context, name: string): unknown {
   return (ctx.get as (serviceName: string) => unknown)(name)
+}
+
+/** Subscribe to native `agent-preset/selected`, sync host preset cache, and reconcile the live agent. */
+export function onAgentPresetSelected(
+  ctx: Context,
+  host: { readonly notifySessionPresetChanged: (sessionId: string, preset: string) => void },
+  onAgent: (agent: Agent) => void,
+): () => void {
+  return (ctx.on as (event: string, listener: (sessionId: unknown, presetId: unknown) => void) => () => void)(
+    'agent-preset/selected',
+    (sessionId, presetId) => {
+      if (typeof presetId === 'string') {
+        host.notifySessionPresetChanged(String(sessionId), presetId)
+      }
+      const live = ctx.agents.list().find(a => String(a.id) === String(sessionId))
+      if (live !== undefined) onAgent(live)
+    },
+  )
 }

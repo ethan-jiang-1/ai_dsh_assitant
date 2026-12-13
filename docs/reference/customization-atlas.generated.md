@@ -208,8 +208,8 @@
 | `builtin-deny-workflow` | `workflow` | — | *(none / hard deny)* | — | `deny` | Global redline: workflow scripting is forbidden across cabinet tiers. |
 | `builtin-deny-run-workflow` | `run_workflow` | — | *(none / hard deny)* | — | `deny` | Global redline: run_workflow scripting is forbidden across cabinet tiers. |
 | `builtin-playwright-mcp` | `mcp__playwright-mcp__*` | `playwright-mcp` | `general` / `external` | `producesUntrusted` | `read` | Official Playwright MCP browser tools produce untrusted web taint and stay excluded from cabinet-sealed. |
-| `builtin-web-search` | `web_search` | — | `general` / `external` | `producesUntrusted` | `read` | Public web search produces untrusted taint and is excluded from cabinet-sealed. |
-| `builtin-web-fetch` | `web_fetch` | — | `general` / `external` | `producesUntrusted` | `read` | Public web fetch produces untrusted taint and is excluded from cabinet-sealed. |
+| `builtin-web-search` | `web_search` | — | `external` | `producesUntrusted` | `read` | Public web search produces untrusted taint and is restricted to cabinet-external. |
+| `builtin-web-fetch` | `web_fetch` | — | `external` | `producesUntrusted` | `read` | Public web fetch produces untrusted taint and is restricted to cabinet-external. |
 | `builtin-session-recall` | `session_recall` | — | `general` | — | `read` | Cross-session history search is restricted to cabinet-general only. |
 | `builtin-cabinet-calc` | `cabinet_calc` | — | `general` / `sealed` | — | `read` | Offline VM calculator is physically forbidden on cabinet-external. |
 

@@ -820,7 +820,7 @@ export class DispatchCoordinator {
   }
 
   /** Register `cabinet_ask` on an eligible dispatch-capable seat agent and return its disposer. */
-  createDispatchTool(agent: Agent, seat: SeatSpec): () => void {
+  createDispatchTool(agent: Agent, _seat: SeatSpec): () => void {
     const host: CabinetHostService = this.ctx.cabinetHost
     const sid = String(agent.id)
 
@@ -861,11 +861,15 @@ export class DispatchCoordinator {
         }],
       },
       execute: async ({ to, title, brief, contextFiles, wait }, exec) => {
+        const seat = host.resolveEffectiveSeat(agent)
         const dispatchId = `dsp-${randomUUID().slice(0, 12)}`
         const taskTitle = (title ?? '').trim() || brief.trim().replace(/\s+/g, ' ').slice(0, 28) || '后台任务'
         const targetSeat = host.getSeatById(to)
         if (targetSeat === undefined || targetSeat.disabled === true) {
           return { status: 'error', to, dispatchId, title: taskTitle, reason: `Unknown or disabled target seat "${to}".` }
+        }
+        if (!seat.canDispatch || !seat.canConsult.includes(to)) {
+          return { status: 'error', to, dispatchId, title: taskTitle, reason: `Seat "${seat.id}" is not permitted to consult "${to}".` }
         }
 
         const filesBlock = contextFiles && contextFiles.length > 0

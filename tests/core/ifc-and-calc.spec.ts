@@ -9,6 +9,7 @@ import {
   WriteApproverState,
   appendIfcAuditEntry,
   checkHardGuardSync,
+  compileToolPolicySnapshot,
   evaluateCrossSeatTransfer,
   extractToolPathArgs,
   snapshotSourceFiles,
@@ -969,5 +970,114 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     expect(csvCalc.result).toBe(100)
     expect(csvCalc.filesRead).toHaveLength(1)
     expect(csvCalc.filesRead[0]?.endsWith('/nums.csv')).toBe(true)
+  })
+
+  it('enforces BUG-620 confidentialRead/trifecta hard guards, BUG-627 companion MCP arg scoping, and BUG-622 calc KB & filesRead containment', () => {
+    const env = buildSandboxEnv()
+    const toolPolicy = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 'crm',
+        rules: [{
+          id: 'crm-read',
+          match: 'mcp__crm__*',
+          allowedTiers: ['cabinet-general', 'cabinet-external'],
+          risk: 'read',
+        }],
+      }],
+    })
+
+    // BUG-620: confidentialRead blocks public web/browser tools synchronously even before Lethal Trifecta;
+    // confidentialRead + untrustedInput hard-denies companion MCP & resource tools synchronously too.
+    const confidentialOnlyCtx: HardGuardContext = {
+      dshHome: env.dshHome,
+      userHome: env.userHome,
+      dataDir: env.dataDir,
+      deskDir: env.deskDir,
+      confidentialDir: env.confidentialDir,
+      seat: env.externalSeat,
+      sessionCwd: env.deskDir,
+      toolPolicy,
+      sessionTaint: { confidentialRead: true, untrustedInput: false, untrustedSources: [], confidentialSources: ['confidential'] },
+    }
+    expect(checkHardGuardSync(confidentialOnlyCtx, 'web_search', { query: 'test' })).toContain('confidentialRead')
+    expect(checkHardGuardSync(confidentialOnlyCtx, 'web_fetch', { url: 'https://example.com' })).toContain('confidentialRead')
+    expect(checkHardGuardSync(confidentialOnlyCtx, 'mcp__playwright-mcp__browser_navigate', { url: 'https://example.com' })).toContain('confidentialRead')
+
+    const generalConfCtx: HardGuardContext = { ...confidentialOnlyCtx, seat: env.generalSeat }
+    // General seat with confidentialRead (but NOT untrustedInput) is allowed by sync guard so host pre-execute ask gates it
+    expect(checkHardGuardSync(generalConfCtx, 'mcp__crm__export_deal', { dealId: 'D-99' })).toBeUndefined()
+    // Once BOTH confidentialRead & untrustedInput hold (Lethal Trifecta), sync guard hard-denies ALL outbound MCP
+    const trifectaCtx: HardGuardContext = {
+      ...generalConfCtx,
+      sessionTaint: { confidentialRead: true, untrustedInput: true, untrustedSources: ['web'], confidentialSources: ['confidential'] },
+    }
+    expect(checkHardGuardSync(trifectaCtx, 'mcp__crm__export_deal', { dealId: 'D-99' })).toContain('致命三角')
+    expect(checkHardGuardSync(trifectaCtx, 'read_mcp_resource', { server: 'crm', uri: 'crm://deals/1' })).toContain('致命三角')
+
+    // BUG-627: non-browser companion MCP passes business API routes/URIs/entity IDs, while blocking creds, file://, SSRF
+    const cleanGenCtx: HardGuardContext = {
+      ...generalConfCtx,
+      sessionTaint: { confidentialRead: false, untrustedInput: false, untrustedSources: [], confidentialSources: [] },
+    }
+    expect(checkHardGuardSync(cleanGenCtx, 'mcp__crm__get_deal', { path: '/v1/deals/123', uri: 'crm://deals/123' })).toBeUndefined()
+    expect(checkHardGuardSync(cleanGenCtx, 'mcp__crm__get_deal', { path: '~/.ssh/id_rsa' })).toBeDefined()
+    expect(checkHardGuardSync(cleanGenCtx, 'mcp__crm__get_deal', { uri: 'file:///etc/passwd' })).toBeDefined()
+    expect(checkHardGuardSync(cleanGenCtx, 'mcp__crm__get_deal', { url: 'http://127.0.0.1:8080/admin' })).toBeDefined()
+
+    // BUG-622: runOfflineCalc denies confidential knowledge collections on internal clearance,
+    // enforces custom checkPath, and still records filesRead if script throws after reading.
+    const kbRoot = join(env.dataDir, 'shared', 'knowledge')
+    const kbConfDir = join(kbRoot, 'secret-board')
+    const kbPublicDir = join(kbRoot, 'public-faq')
+    mkdirSync(kbConfDir, { recursive: true })
+    mkdirSync(kbPublicDir, { recursive: true })
+    writeFileSync(join(kbRoot, 'index.yaml'), [
+      'collections:',
+      '  - id: secret-board',
+      '    title: Secret Board',
+      '    path: secret-board',
+      '    classification: confidential',
+      '    trust: curated',
+      '  - id: public-faq',
+      '    title: FAQ',
+      '    path: public-faq',
+      '    classification: public',
+      '    trust: curated',
+      '',
+    ].join('\n'), 'utf8')
+    writeFileSync(join(kbConfDir, 'plan.txt'), 'BOARD_SECRET=999', 'utf8')
+    writeFileSync(join(kbPublicDir, 'faq.txt'), '42', 'utf8')
+
+    const deniedConfKb = runOfflineCalc(
+      `return readText(${JSON.stringify(join(kbConfDir, 'plan.txt'))})`,
+      [join(env.dataDir, 'shared')],
+      env.deskDir,
+      { dataDir: env.dataDir, allowConfidential: false },
+    )
+    expect(deniedConfKb.ok).toBe(false)
+    expect(deniedConfKb.error).toContain('confidential knowledge')
+
+    const deniedCustomPath = runOfflineCalc(
+      `return readText(${JSON.stringify(join(kbPublicDir, 'faq.txt'))})`,
+      [join(env.dataDir, 'shared')],
+      env.deskDir,
+      {
+        dataDir: env.dataDir,
+        allowConfidential: false,
+        checkPath: () => 'custom guard refusal',
+      },
+    )
+    expect(deniedCustomPath.ok).toBe(false)
+    expect(deniedCustomPath.error).toContain('custom guard refusal')
+
+    const failAfterRead = runOfflineCalc(
+      `const x = readText(${JSON.stringify(join(kbPublicDir, 'faq.txt'))}); throw new Error("boom:" + x);`,
+      [join(env.dataDir, 'shared')],
+      env.deskDir,
+      { dataDir: env.dataDir, allowConfidential: false },
+    )
+    expect(failAfterRead.ok).toBe(false)
+    expect(failAfterRead.filesRead).toHaveLength(1)
+    expect(failAfterRead.filesRead[0]).toContain('faq.txt')
   })
 })

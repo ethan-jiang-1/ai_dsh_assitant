@@ -422,6 +422,45 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
           .filter(e => e.type === 'plugin:cabinet/lifecycle'),
       )
       expect(relocateRecords.some(e => (e.data as { op?: string })?.op === 'desk_relocate')).toBe(true)
+
+      // BUG-631: /cabinet-diagnostics status exposes companion PackSource, DeliverableVerifier, and ToolPolicy seams
+      const diagPackDir = join(harness.tempRoot, 'diag-pack-dir')
+      mkdirSync(join(diagPackDir, 'advisors', 'lead'), { recursive: true })
+      writeFileSync(join(diagPackDir, 'pack.yaml'), [
+        'schemaVersion: 1',
+        'id: diag-pack',
+        'name: Diag Pack',
+        'organization:',
+        '  topology: hub-and-spoke',
+        '  primarySeatId: lead',
+        '  autoConnectNewSeatsToPrimary: true',
+        'seats:',
+        '  - lead',
+        '',
+      ].join('\n'), 'utf8')
+      const disposePack = harness.host.registerPackSource({
+        id: 'diag-pack',
+        displayName: 'Diag Pack',
+        packDir: diagPackDir,
+      })
+      const disposeVerifier = harness.host.registerDeliverableVerifier({ id: 'diag-verifier', priority: 55, verify: () => ({ issues: [] }) })
+      const disposePolicy = harness.host.registerToolPolicy('diag-policy', [{
+        id: 'diag-crm',
+        match: 'mcp__crm__*',
+        allowedTiers: ['cabinet-general'],
+        risk: 'external-approval',
+      }])
+      try {
+        const seamDiag = formatCabinetDiagnostics(harness.ctx, harness.host, undefined, '')
+        expect(seamDiag.text).toContain('packSources (1): diag-pack')
+        expect(seamDiag.text).toContain('deliverableVerifiers (')
+        expect(seamDiag.text).toContain('diag-verifier@55')
+        expect(seamDiag.text).toContain('companionToolPolicies (1): diag-policy(1)')
+      } finally {
+        disposePolicy()
+        disposeVerifier()
+        disposePack()
+      }
     } finally {
       await harness.dispose()
     }

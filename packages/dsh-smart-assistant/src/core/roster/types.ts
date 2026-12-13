@@ -18,6 +18,15 @@ export const CABINET_PRESET_IDS: readonly CabinetPresetId[] = [
   'cabinet-sealed',
 ]
 
+/**
+ * Type guard checking whether `value` matches one of the three fixed cabinet preset IDs.
+ * @param value - Optional preset string identifier to validate.
+ * @returns True when `value` is a valid {@link CabinetPresetId}.
+ */
+export function isCabinetPreset(value: string | undefined): value is CabinetPresetId {
+  return value === 'cabinet-general' || value === 'cabinet-external' || value === 'cabinet-sealed'
+}
+
 /** Static security clearance tiers for Lite-IFC. */
 export type ClearanceLevel = 'internal' | 'confidential'
 

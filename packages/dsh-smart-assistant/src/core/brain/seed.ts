@@ -49,6 +49,7 @@ export interface BootstrapCabinetOptions {
 export interface BootstrapCabinetResult {
   readonly createdFiles: readonly string[]
   readonly skippedExisting: readonly string[]
+  readonly warning?: string
 }
 
 function loadPackLock(dataDir: string, defaultPackId: string): { lock: PackLockFile; existed: boolean; corrupt?: boolean } {
@@ -203,6 +204,13 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
     const { lock, existed: lockExisted, corrupt: lockCorrupt } = loadPackLock(dataDir, packId)
     if (lockCorrupt === true) {
       throw new Error('bootstrapCabinetHome: .pack-lock.json is corrupt; it was quarantined and seeding is refused to avoid resurrecting deleted seats')
+    }
+    if (lockExisted && lock.packId !== packId) {
+      return {
+        createdFiles: created,
+        skippedExisting: skipped,
+        warning: `bootstrapCabinetHome: cabinet home "${dataDir}" is already initialized for pack "${lock.packId}"; skipped seeding activePack "${packId}" without modifying .pack-lock.json`,
+      }
     }
     const state: SeedState = {
       created,

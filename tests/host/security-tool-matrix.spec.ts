@@ -333,11 +333,16 @@ describe('Security tool matrix (schema-driven meta-guard + control-plane + URL/d
       'data:text/html,<script>alert(1)</script>',
       'ftp://evil.example/data',
     ]
-    for (const url of dangerousUrls) {
-      expect(checkHardGuardSync(guardCtx, 'web_fetch', { url }), `web_fetch ${JSON.stringify(url)}`).toBeDefined()
-      expect(checkHardGuardSync(guardCtx, 'mcp__playwright-mcp__browser_navigate', { url }), `mcp ${JSON.stringify(url)}`).toBeDefined()
+    const extUrlCtx: HardGuardContext = {
+      ...guardCtx,
+      seat: makeSeat('cabinet-external', 'ext-url', []),
     }
-    expect(checkHardGuardSync(guardCtx, 'web_fetch', { url: 'https://example.com/report' })).toBeUndefined()
+    for (const url of dangerousUrls) {
+      expect(checkHardGuardSync(extUrlCtx, 'web_fetch', { url }), `web_fetch ${JSON.stringify(url)}`).toBeDefined()
+      expect(checkHardGuardSync(extUrlCtx, 'mcp__playwright-mcp__browser_navigate', { url }), `mcp ${JSON.stringify(url)}`).toBeDefined()
+    }
+    expect(checkHardGuardSync(guardCtx, 'web_fetch', { url: 'https://example.com/report' })).toBeDefined()
+    expect(checkHardGuardSync(extUrlCtx, 'web_fetch', { url: 'https://example.com/report' })).toBeUndefined()
   })
 
   it('blocks SSRF targets in Layer 1 sync guard (loopback, RFC1918, CGNAT, link-local/metadata, IPv6/mapped, local/single-label, credentials, obfuscated IPs) while allowing public URLs', async () => {

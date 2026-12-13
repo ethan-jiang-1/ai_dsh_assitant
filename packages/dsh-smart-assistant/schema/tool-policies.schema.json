@@ -21,7 +21,7 @@
           "match": {
             "type": "string",
             "pattern": "^[a-zA-Z0-9_.:*-]{1,120}$",
-            "description": "Exact tool name, wildcard pattern (`mcp__crm__*`, `*run_code_unsafe*`), or `mcp-resource:<server>`."
+            "description": "Exact tool name, concrete-server wildcard (`mcp__crm__*`), concrete prefix wildcard for non-MCP tools (`schedule_*`), deny-only pattern (`*run_code_unsafe*`), or `mcp-resource:<server>` (broad `*` / `mcp_*` wildcards rejected)."
           },
           "mcpServer": {
             "type": "string",

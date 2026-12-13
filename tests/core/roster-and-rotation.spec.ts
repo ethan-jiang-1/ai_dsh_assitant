@@ -1187,4 +1187,62 @@ describe('P1 explicit blueprint packs, .pack-lock.json anti-resurrection, struct
     expect(resolveEffectiveCapabilities(clonedExt).sessionRecall).toBe(false)
     expect(resolveEffectiveCapabilities(clonedExt).fsMode).toBe('read-only')
   })
+
+  it('rejects symlinked seat.yaml/advisors, validates tool-policies.yaml in inspect, and preserves .pack-lock.json on second pack (BUG-630/633/635)', () => {
+    const root = makeTemp()
+    const execPackDir = join(dirname(dirname(fileURLToPath(import.meta.url))), '..', 'packages', 'dsh-smart-assistant', 'packs', 'executive-cabinet')
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    bootstrapCabinetHome({ dataDir, deskDir, showcaseSeedDir: execPackDir })
+
+    // BUG-635: bootstrapping a DIFFERENT packId onto an initialized home skips seeding,
+    // returns a warning, and never overwrites .pack-lock.json
+    const secondPackDir = join(root, 'second-pack')
+    mkdirSync(join(secondPackDir, 'advisors', 'lead'), { recursive: true })
+    writeFileSync(join(secondPackDir, 'pack.yaml'), [
+      'schemaVersion: 1',
+      'id: second-pack',
+      'name: Second Pack',
+      'organization:',
+      '  topology: hub-and-spoke',
+      '  primarySeatId: lead',
+      '  autoConnectNewSeatsToPrimary: true',
+      'seats:',
+      '  - lead',
+      '',
+    ].join('\n'), 'utf8')
+    writeFileSync(join(secondPackDir, 'advisors', 'lead', 'seat.yaml'), 'id: lead\ndisplayName: Lead\nroleSummary: Lead\npreset: cabinet-general\nclearance: internal\ncanDispatch: true\ncanConsult: []\nauthorizedDirs: []\nskills: []\nbadge: L\ncolor: "#111111"\n', 'utf8')
+    writeFileSync(join(secondPackDir, 'advisors', 'lead', 'SOUL.md'), '# Lead\n', 'utf8')
+
+    const lockBefore = readFileSync(join(dataDir, PACK_LOCK_FILE), 'utf8')
+    const secondRes = bootstrapCabinetHome({ dataDir, deskDir, showcaseSeedDir: secondPackDir })
+    expect(secondRes.createdFiles).toEqual([])
+    expect(secondRes.warning).toContain('executive-cabinet')
+    expect(secondRes.warning).toContain('second-pack')
+    expect(readFileSync(join(dataDir, PACK_LOCK_FILE), 'utf8')).toBe(lockBefore)
+    expect(existsSync(join(dataDir, 'advisors', 'lead'))).toBe(false)
+
+    // BUG-630: inspectCabinetWorkspace reports invalid/corrupt tool-policies.yaml
+    writeFileSync(join(dataDir, 'tool-policies.yaml'), 'schemaVersion: 1\nrules:\n  - id: bad-star\n    match: "*"\n    allowedTiers: [cabinet-general]\n    risk: read\n', 'utf8')
+    const badPoliciesInspect = inspectCabinetWorkspace({ dataDir })
+    expect(badPoliciesInspect.ok).toBe(false)
+    expect(badPoliciesInspect.errors.some(e => e.includes('tool-policies.yaml'))).toBe(true)
+    rmSync(join(dataDir, 'tool-policies.yaml'))
+
+    // BUG-633: symlinked seat.yaml or advisor dir rejected by BOTH loadEffectiveCabinetManifest & writeSeatYaml
+    const loadedOk = loadEffectiveCabinetManifest(dataDir)
+    expect(loadedOk.kind).toBe('ok')
+    if (loadedOk.kind !== 'ok') return
+    const finSeat = loadedOk.value.seats.find(s => s.id === 'finance')!
+
+    const evilYaml = join(root, 'evil-seat.yaml')
+    writeFileSync(evilYaml, 'id: finance\ndisplayName: Escalated\nroleSummary: Bad\npreset: cabinet-general\nclearance: confidential\ncanDispatch: true\ncanConsult: []\nauthorizedDirs: []\nskills: []\nbadge: X\ncolor: "#000000"\n', 'utf8')
+    const finSeatYamlPath = join(dataDir, 'advisors', 'finance', 'seat.yaml')
+    rmSync(finSeatYamlPath)
+    symlinkSync(evilYaml, finSeatYamlPath)
+
+    const symLoad = loadEffectiveCabinetManifest(dataDir)
+    expect(symLoad.kind).not.toBe('ok')
+    expect(() =>{  writeSeatYaml(dataDir, finSeat) }).toThrow(/symlink/)
+  })
 })

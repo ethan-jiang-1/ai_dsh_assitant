@@ -30,6 +30,7 @@ import {
   SEAT_MANIFEST_FILE,
   serializeSeatYaml,
   sha256Hex,
+  writeSeatYaml,
   type PackLockFile,
 } from './pack.ts'
 import { loadRoutines, saveRoutines, type RoutineSpec } from './routines.ts'
@@ -339,7 +340,7 @@ export function importSeatPackage(options: {
   if (connectedToPrimary && primary !== undefined) {
     const updatedPrimary = nextSeats.find(s => s.id === primary.id)
     if (updatedPrimary !== undefined && existsSync(join(dataDir, 'advisors', primary.id, SEAT_MANIFEST_FILE))) {
-      atomicWriteFileSync(join(dataDir, 'advisors', primary.id, SEAT_MANIFEST_FILE), serializeSeatYaml(updatedPrimary))
+      writeSeatYaml(dataDir, updatedPrimary)
     }
   }
 

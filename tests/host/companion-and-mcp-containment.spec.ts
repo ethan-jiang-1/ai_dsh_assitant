@@ -477,4 +477,29 @@ describe('Sentinel ToolPolicy, MCP 4-surface containment & Reference Companion B
       await extAgent.dispose()
     }
   })
+
+  it('BUG-628: system-prompt/assemble keeps tool:list_mcp_resources when a resource server is allowed and strips it when none is allowed', async () => {
+    const { ctx, host } = await bootCompanionStack({
+      label: 'bug628-mcp-res-prompt',
+    })
+    const offSec1 = ctx.systemPrompt.section({ name: 'tool:list_mcp_resources', order: 500, text: 'List MCP resources section.' })
+    const offSec2 = ctx.systemPrompt.section({ name: 'tool:read_mcp_resource', order: 501, text: 'Read MCP resource section.' })
+    const genAgent = await createPresetAgent(ctx, host, { sessionId: 'b628-gen', presetId: 'cabinet-general', seatId: 'chief' })
+    const sealedAgent = await createPresetAgent(ctx, host, { sessionId: 'b628-sealed', presetId: 'cabinet-sealed', seatId: 'finance' })
+    try {
+      const genPrompt = await ctx.systemPrompt.assemble(assembleContextFor(genAgent.agent))
+      const sealedPrompt = await ctx.systemPrompt.assemble(assembleContextFor(sealedAgent.agent))
+      const names = (p: typeof genPrompt): Set<string> => new Set(p.sections.map(s => s.name))
+      expect(names(genPrompt).has('tool:list_mcp_resources')).toBe(true)
+      expect(names(genPrompt).has('tool:read_mcp_resource')).toBe(true)
+      // Air-gapped cabinet-sealed has zero MCP resource servers -> both tool prompt sections stripped cleanly.
+      expect(names(sealedPrompt).has('tool:list_mcp_resources')).toBe(false)
+      expect(names(sealedPrompt).has('tool:read_mcp_resource')).toBe(false)
+    } finally {
+      await genAgent.dispose()
+      await sealedAgent.dispose()
+      offSec1()
+      offSec2()
+    }
+  })
 })

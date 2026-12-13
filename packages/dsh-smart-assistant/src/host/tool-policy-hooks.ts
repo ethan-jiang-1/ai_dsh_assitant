@@ -16,11 +16,23 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import {
   HOST_OWN_TOOLS,
-  MCP_RESOURCE_TOOLS,
+  isCabinetPreset,
   resolveEffectiveCapabilities,
+  restrictableNativeToolsForPreset,
+  type CabinetPresetId,
+  type SeatSpec,
 } from '../core/index.ts'
-import { cabinetLogger } from './observability.ts'
+import { cabinetLogger, getOptionalCtxService, onAgentPresetSelected } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
+
+interface AgentPresetLease extends AsyncDisposable {
+  readonly key: NonNullable<Parameters<Context['tools']['schemas']>[0]>
+}
+
+interface AgentPresetsLike {
+  composedPreset?: (c: Context) => string | undefined
+  acquireScope?: (id?: string) => Promise<AgentPresetLease>
+}
 
 const RESOURCE_SERVER_LIST_TAIL_RE = /(: )(\[[^\]]*\])(\.?\s*)$/u
 
@@ -72,7 +84,11 @@ function parseUnknownRestrictedToolNames(error: unknown): Set<string> {
  */
 export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): void {
   const log = cabinetLogger(ctx, 'policy')
-  const agentPresetTools = new Map<string, Set<string>>()
+  const presetToolsByPreset = new Map<CabinetPresetId, Set<string>>()
+  const rejectedFallbackByPreset = new Map<CabinetPresetId, Set<string>>()
+  const acquiredPresets = new Set<CabinetPresetId>()
+  const refreshingPresets = new Set<CabinetPresetId>()
+  const lastPresetBySid = new Map<string, CabinetPresetId>()
   const restrictDisposers = new Map<string, () => void>()
   const promptDisposers = new Map<string, () => void>()
   const lastSignatures = new Map<string, string>()
@@ -93,6 +109,46 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
     return names
   }
 
+  const resolveLivePreset = (agent: Agent, seat: SeatSpec): CabinetPresetId => {
+    const ap = getOptionalCtxService(ctx, 'agentPresets') as AgentPresetsLike | undefined
+    const composed = typeof ap?.composedPreset === 'function' ? ap.composedPreset(agent.ctx) : undefined
+    return isCabinetPreset(composed) ? composed : seat.preset
+  }
+
+  const refreshPresetTools = (preset: CabinetPresetId): void => {
+    const ap = getOptionalCtxService(ctx, 'agentPresets') as AgentPresetsLike | undefined
+    const acquireScope = ap?.acquireScope
+    if (typeof acquireScope !== 'function' || acquiredPresets.has(preset) || refreshingPresets.has(preset)) {
+      return
+    }
+    refreshingPresets.add(preset)
+    void (async () => {
+      try {
+        const lease = await acquireScope(preset)
+        try {
+          if (!isActive() || typeof ctx.tools.schemas !== 'function') return
+          const globalsNow = currentGlobalToolNames()
+          const scoped = new Set<string>()
+          for (const s of ctx.tools.schemas(lease.key)) {
+            if (s.name !== 'run_code' && !HOST_OWN_TOOLS.has(s.name) && !globalsNow.has(s.name)) {
+              scoped.add(s.name)
+            }
+          }
+          presetToolsByPreset.set(preset, scoped)
+          rejectedFallbackByPreset.delete(preset)
+          acquiredPresets.add(preset)
+        } finally {
+          await lease[Symbol.asyncDispose]()
+        }
+        if (isActive()) reconcileAll()
+      } catch {
+        // Minimal test harnesses without live preset registry scopes use static fallback
+      } finally {
+        refreshingPresets.delete(preset)
+      }
+    })()
+  }
+
   const ensurePromptGuard = (agent: Agent, sid: string): void => {
     if (promptDisposers.has(sid) || typeof agent.ctx.on !== 'function') return
     const dispose = agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
@@ -106,7 +162,7 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
         if (sec.name.startsWith('tool:')) {
           const targetTool = sec.name.slice('tool:'.length)
           if (deniedNative.has(targetTool)) continue
-          if (!HOST_OWN_TOOLS.has(targetTool) && !host.evaluateToolPolicy(seat, targetTool).allowed) {
+          if (!HOST_OWN_TOOLS.has(targetTool) && !host.isToolAllowedInSeatSurface(seat, targetTool)) {
             continue
           }
           nextSections.push(sec)
@@ -134,11 +190,20 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
     promptDisposers.set(sid, dispose)
   }
 
-  const computeAllowedInherited = (agent: Agent, sid: string): string[] => {
+  const computeAllowedInherited = (
+    seat: SeatSpec,
+    livePreset: CabinetPresetId,
+    presetTools: ReadonlySet<string>,
+    includeTierFallback: boolean,
+  ): string[] => {
     const liveGlobals = currentGlobalToolNames()
-    const presetTools = agentPresetTools.get(sid) ?? new Set<string>()
+    const rejected = rejectedFallbackByPreset.get(livePreset)
     const candidates = new Set<string>([...liveGlobals, ...presetTools])
-    const seat = host.resolveEffectiveSeat(agent)
+    if (includeTierFallback) {
+      for (const tierTool of restrictableNativeToolsForPreset(livePreset)) {
+        if (!rejected?.has(tierTool)) candidates.add(tierTool)
+      }
+    }
     const caps = resolveEffectiveCapabilities(seat)
     const denyNative = new Set(caps.denyNativeTools.filter(n => n !== 'run_code'))
 
@@ -146,11 +211,7 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
     for (const name of candidates) {
       if (name === 'run_code' || HOST_OWN_TOOLS.has(name)) continue
       if (denyNative.has(name)) continue
-      if (MCP_RESOURCE_TOOLS.has(name)) {
-        if (host.hasAnyAllowedMcpResourceServer(seat)) allowed.push(name)
-        continue
-      }
-      if (host.evaluateToolPolicy(seat, name).allowed) {
+      if (host.isToolAllowedInSeatSurface(seat, name)) {
         allowed.push(name)
       }
     }
@@ -163,49 +224,81 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
     const sid = String(agent.id)
     if (reconcilingAgents.has(sid)) return
 
-    if (!agentPresetTools.has(sid)) {
-      const globalsNow = currentGlobalToolNames()
-      const preset = new Set<string>()
-      if (typeof agent.ctx.tools.schemas === 'function') {
-        for (const s of agent.ctx.tools.schemas(agent)) {
-          if (s.name !== 'run_code' && !HOST_OWN_TOOLS.has(s.name) && !globalsNow.has(s.name)) {
-            preset.add(s.name)
-          }
-        }
-      }
-      agentPresetTools.set(sid, preset)
+    const seat = host.resolveEffectiveSeat(agent)
+    const livePreset = resolveLivePreset(agent, seat)
+    const prevPreset = lastPresetBySid.get(sid)
+    let presetTools = presetToolsByPreset.get(livePreset)
+    if (presetTools === undefined) {
+      presetTools = new Set<string>()
+      presetToolsByPreset.set(livePreset, presetTools)
     }
 
+    if (!restrictDisposers.has(sid) && typeof agent.ctx.tools.schemas === 'function') {
+      const globalsNow = currentGlobalToolNames()
+      for (const s of agent.ctx.tools.schemas(agent)) {
+        if (s.name !== 'run_code' && !HOST_OWN_TOOLS.has(s.name) && !globalsNow.has(s.name)) {
+          presetTools.add(s.name)
+        }
+      }
+    }
+
+    refreshPresetTools(livePreset)
     ensurePromptGuard(agent, sid)
     if (typeof agent.ctx.tools.restrict !== 'function') return
 
     reconcilingAgents.add(sid)
     try {
-      let allowed = computeAllowedInherited(agent, sid)
-      let sig = allowed.join('\0')
-      if (lastSignatures.get(sid) === sig) return
-
+      const includeTierFallback = !acquiredPresets.has(livePreset) || (prevPreset !== undefined && prevPreset !== livePreset)
+      let allowed = computeAllowedInherited(seat, livePreset, presetTools, includeTierFallback)
+      let sig = `${livePreset}\0${allowed.join('\0')}`
       const prevDispose = restrictDisposers.get(sid)
-      restrictDisposers.delete(sid)
+      if (lastSignatures.get(sid) === sig && prevDispose !== undefined && !host.isSessionRestrictionFailed(sid)) {
+        lastPresetBySid.set(sid, livePreset)
+        return
+      }
+
       selfEmittingDepth += 1
       try {
-        prevDispose?.()
-        const dispose = agent.ctx.tools.restrict({ allow: allowed })
-        restrictDisposers.set(sid, dispose)
-        lastSignatures.set(sid, sig)
-      } catch (err) {
-        const unknownNames = parseUnknownRestrictedToolNames(err)
-        if (unknownNames.size === 0) {
-          log.warn(`tools.restrict({ allow }) skipped seat=${host.resolveEffectiveSeat(agent).id}: ${err instanceof Error ? err.message : String(err)}`)
-          return
+        let nextDispose: () => void
+        try {
+          nextDispose = agent.ctx.tools.restrict({ allow: allowed })
+        } catch (err) {
+          const unknownNames = parseUnknownRestrictedToolNames(err)
+          if (unknownNames.size === 0) throw err
+          let rejected = rejectedFallbackByPreset.get(livePreset)
+          if (rejected === undefined) {
+            rejected = new Set<string>()
+            rejectedFallbackByPreset.set(livePreset, rejected)
+          }
+          for (const bad of unknownNames) {
+            presetTools.delete(bad)
+            rejected.add(bad)
+          }
+          allowed = allowed.filter(name => !unknownNames.has(name))
+          sig = `${livePreset}\0${allowed.join('\0')}`
+          if (lastSignatures.get(sid) === sig && prevDispose !== undefined && !host.isSessionRestrictionFailed(sid)) {
+            lastPresetBySid.set(sid, livePreset)
+            return
+          }
+          nextDispose = agent.ctx.tools.restrict({ allow: allowed })
         }
-        const presetSet = agentPresetTools.get(sid)
-        for (const bad of unknownNames) presetSet?.delete(bad)
-        allowed = allowed.filter(name => !unknownNames.has(name))
-        sig = allowed.join('\0')
-        const dispose = agent.ctx.tools.restrict({ allow: allowed })
-        restrictDisposers.set(sid, dispose)
+        // Transactional swap: install new intersection layer BEFORE lifting old layer so zero fail-open gap exists.
+        restrictDisposers.set(sid, nextDispose)
+        prevDispose?.()
         lastSignatures.set(sid, sig)
+        lastPresetBySid.set(sid, livePreset)
+        host.clearSessionRestrictionFailed(sid)
+      } catch (err) {
+        log.warn(`tools.restrict({ allow }) failed seat=${seat.id} (enforcing fail-closed lockdown): ${err instanceof Error ? err.message : String(err)}`)
+        host.markSessionRestrictionFailed(sid)
+        try {
+          const lockdownDispose = agent.ctx.tools.restrict({ allow: [] })
+          restrictDisposers.set(sid, lockdownDispose)
+          prevDispose?.()
+          lastSignatures.delete(sid)
+        } catch (lockErr) {
+          log.warn(`fail-closed tools.restrict({ allow: [] }) skipped sid=${sid}: ${lockErr instanceof Error ? lockErr.message : String(lockErr)}`)
+        }
       } finally {
         selfEmittingDepth -= 1
       }
@@ -230,13 +323,16 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
     const offDisposed = ctx.on('agent/disposed', ({ agent }) => {
       const sid = String(agent.id)
       reconcilingAgents.delete(sid)
-      agentPresetTools.delete(sid)
+      lastPresetBySid.delete(sid)
       lastSignatures.delete(sid)
       restrictDisposers.delete(sid)
       promptDisposers.delete(sid)
+      host.clearSessionRestrictionFailed(sid)
     })
     const offToolsChange = ctx.on('tools/change', () => {
       if (selfEmittingDepth > 0) return
+      acquiredPresets.clear()
+      rejectedFallbackByPreset.clear()
       reconcileAll()
     })
     const offPolicyChange = host.onToolPolicyChange(() => {
@@ -245,6 +341,7 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
     const offBindingChange = host.onSessionBindingChange(() => {
       reconcileAll()
     })
+    const offPresetSelected = onAgentPresetSelected(ctx, host, reconcileAgent)
     return () => {
       active = false
       offCreated()
@@ -252,6 +349,7 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
       offToolsChange()
       offPolicyChange()
       offBindingChange()
+      offPresetSelected()
       selfEmittingDepth += 1
       try {
         for (const dispose of restrictDisposers.values()) dispose()
@@ -261,7 +359,11 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
       } finally {
         selfEmittingDepth -= 1
       }
-      agentPresetTools.clear()
+      presetToolsByPreset.clear()
+      rejectedFallbackByPreset.clear()
+      acquiredPresets.clear()
+      refreshingPresets.clear()
+      lastPresetBySid.clear()
       lastSignatures.clear()
       reconcilingAgents.clear()
     }

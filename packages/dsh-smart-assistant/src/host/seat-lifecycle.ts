@@ -355,6 +355,7 @@ export class SeatLifecycleCoordinator {
         if (typeof ap?.select === 'function') {
           try {
             await ap.select(live, seat.preset)
+            host.notifySessionPresetChanged(sid, seat.preset)
             this.syncDispatchTools(sid)
             return { rotated: false }
           } catch {

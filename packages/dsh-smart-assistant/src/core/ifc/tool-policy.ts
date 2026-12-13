@@ -213,18 +213,18 @@ export const BUILTIN_TOOL_POLICY_RULES: readonly ToolPolicyRuleInput[] = [
   {
     id: 'builtin-web-search',
     match: 'web_search',
-    allowedTiers: ['cabinet-general', 'cabinet-external'],
+    allowedTiers: ['cabinet-external'],
     taint: { producesUntrusted: true },
     risk: 'read',
-    description: 'Public web search produces untrusted taint and is excluded from cabinet-sealed.',
+    description: 'Public web search produces untrusted taint and is restricted to cabinet-external.',
   },
   {
     id: 'builtin-web-fetch',
     match: 'web_fetch',
-    allowedTiers: ['cabinet-general', 'cabinet-external'],
+    allowedTiers: ['cabinet-external'],
     taint: { producesUntrusted: true },
     risk: 'read',
-    description: 'Public web fetch produces untrusted taint and is excluded from cabinet-sealed.',
+    description: 'Public web fetch produces untrusted taint and is restricted to cabinet-external.',
   },
   {
     id: 'builtin-session-recall',
@@ -333,7 +333,7 @@ function clampToPhysicalCeiling(
   let risk: ToolPolicyRisk = rule.risk
   let tiers = dedupeTiers(rule.allowedTiers)
 
-  // Any MCP rule defaults `producesUntrusted` to true unless explicitly opted out on a sealed-only offline server.
+  // Any MCP rule defaults `producesUntrusted` to true (note: cabinet-sealed allows zero MCP channels).
   const defaultUntrusted = UNTRUSTED_PRODUCER_TOOLS.has(rule.match) || mcpLike
   let producesUntrusted = rule.taint?.producesUntrusted ?? defaultUntrusted
   if (UNTRUSTED_PRODUCER_TOOLS.has(rule.match)) producesUntrusted = true
@@ -348,13 +348,17 @@ function clampToPhysicalCeiling(
     if (EXTERNAL_WEB_TOOLS.has(rule.match)) {
       tiers = tiers.filter(t => t !== 'cabinet-sealed')
     }
+    if (rule.match === 'web_search' || rule.match === 'web_fetch') {
+      tiers = tiers.filter(t => t === 'cabinet-external')
+    }
     if (rule.match === 'session_recall') {
       tiers = tiers.filter(t => t === 'cabinet-general')
     }
     if (rule.match === 'cabinet_calc') {
       tiers = tiers.filter(t => t !== 'cabinet-external')
     }
-    if (mcpLike && (producesUntrusted || risk === 'external-approval')) {
+    if (mcpLike) {
+      // `cabinet-sealed` is air-gapped with zero external MCP / MCP resource channels.
       tiers = tiers.filter(t => t !== 'cabinet-sealed')
     }
     if (risk === 'deny') {
@@ -396,10 +400,12 @@ export function compileToolPolicySnapshot(input: {
   })
   for (const src of input.companionSources ?? []) {
     src.rules.forEach((rule, index) => {
+      if (isAllowedToolPolicyMatchPattern(rule.match, rule.risk, rule.mcpServer) !== undefined) return
       entries.push(clampToPhysicalCeiling(rule, 'companion', src.sourceId, index))
     })
   }
   ;(input.userRules ?? []).forEach((rule, index) => {
+    if (isAllowedToolPolicyMatchPattern(rule.match, rule.risk, rule.mcpServer) !== undefined) return
     entries.push(clampToPhysicalCeiling(rule, 'user', TOOL_POLICIES_FILE, index))
   })
   return { entries }
@@ -502,6 +508,15 @@ function evaluateMcpResourceTool(
   toolName: string,
   args?: Record<string, unknown>,
 ): ToolPolicyDecision {
+  if (seat.preset === 'cabinet-sealed') {
+    return {
+      allowed: false,
+      risk: 'deny',
+      taint: NO_TAINT,
+      matchedRuleIds: [],
+      reason: `内密核算档（cabinet-sealed）物理禁止共享 MCP 资源工具 ${toolName}。`,
+    }
+  }
   const server = typeof args?.server === 'string' ? args.server.trim() : ''
   if (server === '') {
     return {
@@ -564,6 +579,7 @@ export function isMcpServerVisibleToSeat(
   seat: Pick<SeatSpec, 'id' | 'preset'>,
   server: string,
 ): boolean {
+  if (seat.preset === 'cabinet-sealed') return false
   const trimmed = server.trim()
   if (trimmed === '') return false
   const wildcardEntries = matchingWildcardEntries(snapshot, trimmed)
@@ -620,6 +636,25 @@ export function hasAnyAllowedMcpResourceServer(
 }
 
 /**
+ * Return whether `toolName` should remain visible in `seat`'s tool schemas and `tool:<name>` prompt sections.
+ * Keeps surface A (`tools.restrict`) and surface B (`system-prompt/assemble`) governed by one shared rule.
+ * @param snapshot - Active compiled `ToolPolicySnapshot`.
+ * @param seat - Effective seat specification.
+ * @param toolName - Tool identifier to check.
+ * @returns True when `toolName` is permitted on `seat`'s visible surface.
+ */
+export function isToolAllowedInSeatSurface(
+  snapshot: ToolPolicySnapshot,
+  seat: Pick<SeatSpec, 'id' | 'preset'>,
+  toolName: string,
+): boolean {
+  if (MCP_RESOURCE_TOOLS.has(toolName)) {
+    return hasAnyAllowedMcpResourceServer(snapshot, seat)
+  }
+  return evaluateToolPolicy(snapshot, seat, toolName).allowed
+}
+
+/**
  * Evaluate Sentinel `ToolPolicy` for a tool invocation (fail-closed for unknown `mcp__*` & `MCP_RESOURCE_TOOLS`).
  * @param snapshot - Compiled policy snapshot.
  * @param seat - Effective seat holding tier preset identity.
@@ -640,16 +675,49 @@ export function evaluateToolPolicy(
   const matched = snapshot.entries.filter(entry =>
     !entry.match.startsWith('mcp-resource:') && matchesToolPattern(entry.match, toolName))
 
-  if (matched.length === 0) {
-    if (toolName.startsWith('mcp__')) {
+  if (isRedlineTarget(toolName)) {
+    const matchedRuleIds = matched.map(e => e.id)
+    return {
+      allowed: false,
+      risk: 'deny',
+      taint: NO_TAINT,
+      matchedRuleIds,
+      reason: `工具 ${toolName} 命中全局安全红线，已被 ToolPolicy 硬拒绝。`,
+    }
+  }
+
+  if (toolName.startsWith('mcp__')) {
+    if (seat.preset === 'cabinet-sealed') {
+      return {
+        allowed: false,
+        risk: 'deny',
+        taint: { producesUntrusted: true, readsConfidential: false, requiresCleanOrigin: false },
+        matchedRuleIds: matched.filter(e => e.risk === 'deny').map(e => e.id),
+        reason: `内密核算档（cabinet-sealed）物理禁止外部 MCP 工具 ${toolName}。`,
+      }
+    }
+    const targetServer = extractMcpServerFromToolName(toolName)
+    const isServerScoped = (entry: ResolvedToolPolicyEntry): boolean =>
+      targetServer !== undefined
+      && (entry.mcpServer === targetServer || extractMcpServerFromToolName(entry.match) === targetServer)
+    const denyMatches = matched.filter(e => e.risk === 'deny')
+    const serverGrants = matched.filter(e => e.risk !== 'deny' && isServerScoped(e))
+    if (denyMatches.length > 0) {
+      return mergeMatchingEntries(matched, seat.preset, `工具 ${toolName}`)
+    }
+    if (serverGrants.length === 0) {
       return {
         allowed: false,
         risk: 'deny',
         taint: { producesUntrusted: true, readsConfidential: false, requiresCleanOrigin: false },
         matchedRuleIds: [],
-        reason: `外部 MCP 工具 ${toolName} 未列入 Sentinel ToolPolicy 允许策略（fail-closed），已拒绝执行。`,
+        reason: `外部 MCP 工具 ${toolName} 未列入 Sentinel ToolPolicy 的具名服务策略（fail-closed），已拒绝执行。`,
       }
     }
+    return mergeMatchingEntries(serverGrants, seat.preset, `工具 ${toolName}`)
+  }
+
+  if (matched.length === 0) {
     return {
       allowed: true,
       risk: 'read',
@@ -658,7 +726,76 @@ export function evaluateToolPolicy(
     }
   }
 
-  return mergeMatchingEntries(matched, seat.preset, `工具 ${toolName}`)
+  const baseDecision = mergeMatchingEntries(matched, seat.preset, `工具 ${toolName}`)
+  if (!baseDecision.allowed) return baseDecision
+  if ((EXTERNAL_WEB_TOOLS.has(toolName) && seat.preset === 'cabinet-sealed')
+    || ((toolName === 'web_search' || toolName === 'web_fetch') && seat.preset !== 'cabinet-external')
+    || (toolName === 'session_recall' && seat.preset !== 'cabinet-general')
+    || (toolName === 'cabinet_calc' && seat.preset === 'cabinet-external')) {
+    return {
+      ...baseDecision,
+      allowed: false,
+      risk: 'deny',
+      reason: `工具 ${toolName} 超出当前隔离档位（${seat.preset}）物理上限。`,
+    }
+  }
+  return baseDecision
+}
+
+function isAllowedToolPolicyMatchPattern(
+  match: string,
+  risk: ToolPolicyRisk,
+  mcpServer?: string,
+): string | undefined {
+  if (match.startsWith('mcp-resource:')) {
+    const serverPart = match.slice('mcp-resource:'.length)
+    if (serverPart.includes('*') || !SAFE_SERVER_RE.test(serverPart)) {
+      return `match "${match}" must specify a concrete server ID after "mcp-resource:" without wildcards`
+    }
+    if (mcpServer !== undefined && mcpServer !== serverPart) {
+      return `mcpServer "${mcpServer}" disagrees with mcp-resource target "${serverPart}"`
+    }
+    return undefined
+  }
+
+  if (!match.includes('*')) {
+    if (match.startsWith('mcp__')) {
+      const parsedServer = extractMcpServerFromToolName(match)
+      if (parsedServer === undefined || !SAFE_SERVER_RE.test(parsedServer)) {
+        return `match "${match}" must follow "mcp__<server>__<tool>" with a valid server ID`
+      }
+      if (mcpServer !== undefined && mcpServer !== parsedServer) {
+        return `mcpServer "${mcpServer}" disagrees with match server "${parsedServer}"`
+      }
+    }
+    return undefined
+  }
+
+  if (match.startsWith('mcp__')) {
+    const parsedServer = extractMcpServerFromToolName(match)
+    if (parsedServer === undefined || parsedServer.includes('*') || !SAFE_SERVER_RE.test(parsedServer)) {
+      return `MCP wildcard match "${match}" must bind a concrete server prefix ("mcp__<server>__*")`
+    }
+    if (mcpServer !== undefined && mcpServer !== parsedServer) {
+      return `mcpServer "${mcpServer}" disagrees with match server "${parsedServer}"`
+    }
+    return undefined
+  }
+
+  if (risk === 'deny') return undefined
+
+  const starIdx = match.indexOf('*')
+  const staticPrefix = starIdx >= 0 ? match.slice(0, starIdx) : match
+  if (
+    match.startsWith('*')
+    || match.startsWith('mcp')
+    || matchesToolPattern(match, 'mcp__probe__tool')
+    || staticPrefix.length < 4
+    || !staticPrefix.endsWith('_')
+  ) {
+    return `broad wildcard "${match}" is forbidden for non-deny rules; bind a concrete tool prefix ending with "_" or "mcp__<server>__*"`
+  }
+  return undefined
 }
 
 /**
@@ -712,6 +849,11 @@ export function validateToolPolicyRuleInput(raw: unknown, label: string): ReadRe
     return corrupt(`${label}.risk must be one of ${[...VALID_RISKS].join(', ')}`)
   }
   const risk = raw.risk as ToolPolicyRisk
+
+  const matchPatternProblem = isAllowedToolPolicyMatchPattern(match, risk, mcpServer)
+  if (matchPatternProblem !== undefined) {
+    return corrupt(`${label}.${matchPatternProblem}`)
+  }
 
   let taint: ToolPolicyTaintSpec | undefined
   if (raw.taint !== undefined) {

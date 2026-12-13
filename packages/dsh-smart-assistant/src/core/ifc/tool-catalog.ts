@@ -579,6 +579,29 @@ export const UNSAFE_MCP_TOOLS: ReadonlySet<string> = setByTag('unsafe-mcp')
 /** Shared DSH MCP resource tools (`@deepseek-ai/dsh-mcp-resources`) gated per target server by ToolPolicy. */
 export const MCP_RESOURCE_TOOLS: ReadonlySet<string> = setByLayer('mcp-shared')
 
+/**
+ * Return whether `toolName` is a browser automation MCP tool subject to browser upload/URL fences.
+ * @param toolName - Tool identifier to classify.
+ * @returns True for Playwright/browser automation MCP tools, false for ordinary business MCP tools.
+ */
+export function isBrowserMcpTool(toolName: string): boolean {
+  if (toolName.startsWith('mcp__playwright-mcp__')) return true
+  return toolName.startsWith('mcp__') && /(?:browser|playwright|puppeteer|selenium)/iu.test(toolName)
+}
+
+/**
+ * Return whether `toolName` is a public web/browser tool whose URL-like parameters must be strictly
+ * web-URL and SSRF fenced (`web_fetch`, `browser_*`, Playwright/browser/fetch MCP tools).
+ * @param toolName - Tool identifier to classify.
+ * @returns True when `toolName` opens web pages or fetches HTTP(S) URLs.
+ */
+export function isBrowserOrWebTool(toolName: string): boolean {
+  if (EXTERNAL_WEB_TOOLS.has(toolName) || toolName.startsWith('browser_') || isBrowserMcpTool(toolName)) {
+    return true
+  }
+  return toolName.startsWith('mcp__') && /(?:web_fetch|fetch_url|http_fetch)/iu.test(toolName)
+}
+
 const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [
   'dsh-tool-bash',
   'dsh-tool-pwsh',

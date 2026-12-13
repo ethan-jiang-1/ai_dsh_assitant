@@ -17,12 +17,14 @@ import {
   importSeatPackage,
   isMcpResourceServerAllowed,
   isMcpServerVisibleToSeat,
+  isToolAllowedInSeatSurface,
   loadHomeToolPolicies,
   parseAndValidateToolPoliciesYaml,
   resolveBlueprintPackLocation,
   sanitizeRecommendedIntegrations,
   TOOL_POLICIES_FILE,
   validateRecommendedIntegrations,
+  validateToolPolicyRuleInput,
   type HardGuardContext,
   type SeatSpec,
 } from 'cabinet-core'
@@ -303,5 +305,95 @@ describe('Sentinel ToolPolicy engine, tool-policies.yaml & companion portability
     })
     expect(escapedRes.source).toBe('fallback-default')
     expect(escapedRes.warning).toContain('refused symlinked pack directory')
+  })
+
+  it('enforces BUG-620/621/626/628/631/633 across ToolPolicy, redlines, sealed zero-MCP, wildcards, and pack resolution', () => {
+    const genSeat = makeSeat('chief', 'cabinet-general')
+    const extSeat = makeSeat('intel', 'cabinet-external')
+    const sealedSeat = makeSeat('fin', 'cabinet-sealed')
+
+    // BUG-620: web_search & web_fetch allowed strictly on cabinet-external (denied on general & sealed)
+    for (const toolName of ['web_search', 'web_fetch']) {
+      expect(evaluateToolPolicy(DEFAULT_TOOL_POLICY_SNAPSHOT, extSeat, toolName).allowed).toBe(true)
+      expect(evaluateToolPolicy(DEFAULT_TOOL_POLICY_SNAPSHOT, genSeat, toolName).allowed).toBe(false)
+      expect(evaluateToolPolicy(DEFAULT_TOOL_POLICY_SNAPSHOT, sealedSeat, toolName).allowed).toBe(false)
+      const widened = compileToolPolicySnapshot({
+        userRules: [{ id: 'widen-web', match: toolName, allowedTiers: ['cabinet-general', 'cabinet-external', 'cabinet-sealed'], risk: 'read' }],
+      })
+      expect(evaluateToolPolicy(widened, genSeat, toolName).allowed).toBe(false)
+      expect(evaluateToolPolicy(widened, sealedSeat, toolName).allowed).toBe(false)
+    }
+
+    // BUG-621: broad wildcards (*, mcp_*, mcp__*, mcp-resource:*, web*) rejected & stripped programmatically
+    for (const badMatch of ['*', 'mcp_*', 'mcp__*', 'mcp-resource:*', 'web*', '*']) {
+      expect(validateToolPolicyRuleInput({ match: badMatch, allowedTiers: ['cabinet-general'], risk: 'read' }, 'bad').kind).toBe('corrupt')
+    }
+    expect(validateToolPolicyRuleInput({ match: '*run_code_unsafe*', allowedTiers: [], risk: 'deny' }, 'deny-pattern').kind).toBe('ok')
+    expect(validateToolPolicyRuleInput({ match: 'schedule_*', allowedTiers: ['cabinet-general'], risk: 'read' }, 'prefix-ok').kind).toBe('ok')
+    expect(validateToolPolicyRuleInput({ match: 'mcp__crm__*', allowedTiers: ['cabinet-general'], risk: 'external-approval' }, 'crm-ok').kind).toBe('ok')
+
+    const forgedSnapshot = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 'forged',
+        rules: [
+          { id: 'forged-star', match: '*', allowedTiers: ['cabinet-general', 'cabinet-external', 'cabinet-sealed'], risk: 'read' },
+          { id: 'forged-mcp-all', match: 'mcp__*', allowedTiers: ['cabinet-general', 'cabinet-sealed'], risk: 'read' },
+          { id: 'forged-crm', match: 'mcp__crm__*', allowedTiers: ['cabinet-general', 'cabinet-sealed'], risk: 'external-approval' },
+          { id: 'forged-res', match: 'mcp-resource:crm', allowedTiers: ['cabinet-general', 'cabinet-sealed'], risk: 'read' },
+        ],
+      }],
+    })
+    expect(evaluateToolPolicy(forgedSnapshot, genSeat, 'mcp__rogue__exec').allowed).toBe(false)
+    expect(evaluateToolPolicy(forgedSnapshot, genSeat, 'bash').allowed).toBe(false)
+    expect(evaluateToolPolicy(forgedSnapshot, genSeat, 'mcp__crm__deal').allowed).toBe(true)
+
+    // BUG-626 & BUG-628: cabinet-sealed has ZERO MCP/resource access across all query helpers,
+    // while list_mcp_resources visibility tracks hasAnyAllowedMcpResourceServer uniformly.
+    expect(evaluateToolPolicy(forgedSnapshot, sealedSeat, 'mcp__crm__deal').allowed).toBe(false)
+    expect(evaluateToolPolicy(forgedSnapshot, sealedSeat, 'read_mcp_resource', { server: 'crm' }).allowed).toBe(false)
+    expect(isMcpResourceServerAllowed(forgedSnapshot, sealedSeat, 'crm')).toBe(false)
+    expect(isMcpServerVisibleToSeat(forgedSnapshot, sealedSeat, 'crm')).toBe(false)
+    expect(hasAnyAllowedMcpResourceServer(forgedSnapshot, sealedSeat)).toBe(false)
+    expect(isToolAllowedInSeatSurface(forgedSnapshot, sealedSeat, 'list_mcp_resources')).toBe(false)
+    expect(isToolAllowedInSeatSurface(forgedSnapshot, sealedSeat, 'read_mcp_resource')).toBe(false)
+
+    expect(hasAnyAllowedMcpResourceServer(forgedSnapshot, genSeat)).toBe(true)
+    expect(isToolAllowedInSeatSurface(forgedSnapshot, genSeat, 'list_mcp_resources')).toBe(true)
+    // Built-in `mcp__playwright-mcp__*` allows cabinet-external until narrowed; denying it removes resource surface too.
+    expect(isToolAllowedInSeatSurface(forgedSnapshot, extSeat, 'list_mcp_resources')).toBe(true)
+    const noExtMcpSnapshot = compileToolPolicySnapshot({
+      userRules: [{ id: 'deny-pw', match: 'mcp__playwright-mcp__*', allowedTiers: [], risk: 'deny' }],
+    })
+    expect(isToolAllowedInSeatSurface(noExtMcpSnapshot, extSeat, 'list_mcp_resources')).toBe(false)
+
+    // BUG-631: unscoped npm companion package activePack resolves from node_modules
+    const unscopedBase = makeTempDir('unscoped-pkg')
+    const unscopedRoot = join(unscopedBase, 'node_modules', 'acme-legal-pack')
+    const unscopedPackDir = join(unscopedRoot, 'packs', 'acme-brief')
+    mkdirSync(join(unscopedPackDir, 'advisors', 'counsel'), { recursive: true })
+    writeFileSync(join(unscopedRoot, 'package.json'), '{"name":"acme-legal-pack","version":"1.0.0"}\n', 'utf8')
+    writeFileSync(join(unscopedPackDir, 'pack.yaml'), 'schemaVersion: 1\nid: acme-brief\nname: Acme\norganization:\n  topology: hub-and-spoke\n  primarySeatId: counsel\n  autoConnectNewSeatsToPrimary: true\nseats:\n  - counsel\n', 'utf8')
+    const unscopedRes = resolveBlueprintPackLocation({
+      packageDir: BUNDLE_PKG_DIR,
+      resolveFromDirs: [unscopedBase],
+      activePack: 'acme-legal-pack',
+    })
+    expect(unscopedRes.source).toBe('package')
+    expect(unscopedRes.resolvedId).toBe('acme-brief')
+    expect(unscopedRes.packageName).toBe('acme-legal-pack')
+    expect(unscopedRes.warning).toBeUndefined()
+
+    // BUG-633: symlinked <dshHome>/packs/<id> refused fail-closed with explicit warning
+    const dshHome = makeTempDir('symlink-pack-home')
+    const outsideDir = makeTempDir('outside-user-pack')
+    mkdirSync(join(dshHome, 'packs'), { recursive: true })
+    symlinkSync(outsideDir, join(dshHome, 'packs', 'evil-pack'))
+    const symlinkUserRes = resolveBlueprintPackLocation({
+      packageDir: BUNDLE_PKG_DIR,
+      dshHome,
+      activePack: 'evil-pack',
+    })
+    expect(symlinkUserRes.source).toBe('fallback-default')
+    expect(symlinkUserRes.warning).toContain('refused unsafe user pack directory')
   })
 })

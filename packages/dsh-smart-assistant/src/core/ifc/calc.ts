@@ -35,6 +35,7 @@
 import { lstatSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_threads'
+import { discoverKnowledgeDirectory, matchKnowledgeCollectionPath } from '../knowledge/catalog.ts'
 import { matchesCredentialPath } from './guard.ts'
 import { isInsideDir, resolveCanonicalSync } from './paths.ts'
 
@@ -511,6 +512,7 @@ export function runOfflineCalc(
     readonly userHome?: string
     readonly dataDir?: string
     readonly allowConfidential?: boolean
+    readonly checkPath?: (canonicalPath: string) => string | undefined
   } = {},
 ): OfflineCalcResult {
   const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 2_000, 100), 10_000)
@@ -563,21 +565,51 @@ export function runOfflineCalc(
     if (dataDirCanonical !== undefined) {
       const sharedRoot = join(dataDirCanonical, 'shared')
       const confidentialRoot = join(sharedRoot, 'confidential')
+      const sharedKnowledgeRoot = join(sharedRoot, 'knowledge')
       const foldedCanonical = fold(canonical)
       const isControlPlane =
         foldedCanonical === fold(join(dataDirCanonical, 'cabinet.yaml'))
+        || foldedCanonical === fold(join(dataDirCanonical, 'pack.yaml'))
+        || foldedCanonical === fold(join(dataDirCanonical, 'tool-policies.yaml'))
+        || foldedCanonical === fold(join(dataDirCanonical, '.pack-lock.json'))
         || foldedCanonical === fold(join(dataDirCanonical, 'dispatches.json'))
         || inside(canonical, join(dataDirCanonical, 'audit'))
         || (inside(canonical, sharedRoot) && foldedCanonical.endsWith('.json'))
       if (isControlPlane) {
         throw new Error(`access denied to cabinet control-plane file: ${relPath}`)
       }
-      if (options.allowConfidential !== true && inside(canonical, confidentialRoot)) {
-        throw new Error(`access denied to confidential vault for non-confidential seat: ${relPath}`)
+      if (options.allowConfidential !== true) {
+        if (inside(canonical, confidentialRoot)) {
+          throw new Error(`access denied to confidential vault for non-confidential seat: ${relPath}`)
+        }
+        if (inside(canonical, sharedKnowledgeRoot)) {
+          const sharedCols = discoverKnowledgeDirectory(dataDirCanonical, {
+            defaultId: 'shared-knowledge',
+            defaultTitle: '共享知识库',
+            defaultDescription: '跨幕僚共享的口径、规范与参考资料。',
+            scope: 'shared',
+            relDir: 'shared/knowledge',
+            defaultClassification: 'internal',
+            defaultTrust: 'curated',
+          })
+          const matchedCol = matchKnowledgeCollectionPath(canonical, sharedCols, caseFold)
+          if (matchedCol.matched && matchedCol.classification === 'confidential') {
+            throw new Error(`access denied to confidential knowledge collection for non-confidential seat: ${relPath}`)
+          }
+          if (!matchedCol.matched && options.checkPath === undefined) {
+            throw new Error(`access denied to unindexed knowledge path for non-confidential seat: ${relPath}`)
+          }
+        }
       }
     }
     if (!canonicalRoots.some(root => inside(canonical, root))) {
       throw new Error(`path outside authorized calculation roots: ${relPath}`)
+    }
+    if (options.checkPath !== undefined) {
+      const guardDeny = options.checkPath(canonical)
+      if (guardDeny !== undefined) {
+        throw new Error(guardDeny)
+      }
     }
     const st = lstatSync(canonical)
     if (!st.isFile()) {

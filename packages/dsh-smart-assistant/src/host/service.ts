@@ -31,6 +31,7 @@ import {
   findMatterById,
   findMatterBySessionId,
   findSeatBindingInMatters,
+  isCabinetPreset,
   isInsideDir,
   loadCabinetManifest,
   loadDispatchRecords,
@@ -54,6 +55,7 @@ import {
   hasAnyAllowedMcpResourceServer as checkHasAnyAllowedMcpResourceServer,
   isMcpResourceServerAllowed as checkIsMcpResourceServerAllowed,
   isMcpServerVisibleToSeat as checkIsMcpServerVisibleToSeat,
+  isToolAllowedInSeatSurface as checkIsToolAllowedInSeatSurface,
   validateToolPolicyRuleInput,
   type CabinetManifest,
   type CabinetPresetId,
@@ -121,10 +123,6 @@ function resolvePackageRoot(): string {
   return resolve(here, '..')
 }
 
-function isCabinetPreset(value: string | undefined): value is CabinetPresetId {
-  return value === 'cabinet-general' || value === 'cabinet-external' || value === 'cabinet-sealed'
-}
-
 /** Synthesize a safe anonymous policy seat for ad-hoc/unbound sessions based solely on preset tier. */
 function anonymousSeatForPreset(sessionId: string, preset: CabinetPresetId): SeatSpec {
   return {
@@ -190,6 +188,7 @@ export class CabinetHostService extends Service {
   private readonly toolPolicyListeners = new Set<() => void>()
   private readonly packSources = new Map<string, CabinetPackSource>()
   private readonly deliverableVerifiers = new Map<string, DeliverableVerifier>()
+  private readonly restrictionFailedSessions = new Set<string>()
   /** Optional Layer 2 DNS lookup override used by tests for SSRF guards. */
   readonly ssrfLookup?: (hostname: string) => Promise<readonly string[]>
   private readonly lastGuidedTurnSeq = new Map<string, string | number>()
@@ -251,7 +250,7 @@ export class CabinetHostService extends Service {
       resolveFromDirs: [this.dshHome, ...profileDirs, this.packageDir, process.cwd()],
       ...(config.activePack !== undefined ? { activePack: config.activePack } : {}),
     })
-    bootstrapCabinetHome({
+    const seedResult = bootstrapCabinetHome({
       dataDir: this.dataDir,
       deskDir: deskHint,
       ...(resolvedPack.packDir !== undefined ? { showcaseSeedDir: resolvedPack.packDir } : {}),
@@ -270,6 +269,9 @@ export class CabinetHostService extends Service {
     if (resolvedPack.warning !== undefined) {
       cabinetLogger(ctx, 'host').warn(resolvedPack.warning)
     }
+    if (seedResult.warning !== undefined) {
+      cabinetLogger(ctx, 'host').warn(seedResult.warning)
+    }
     const loadedPolicies = loadHomeToolPolicies(this.dataDir)
     if (loadedPolicies.kind !== 'ok') {
       const detail = 'reason' in loadedPolicies ? loadedPolicies.reason : loadedPolicies.kind
@@ -287,6 +289,7 @@ export class CabinetHostService extends Service {
       this.toolPolicyListeners.clear()
       this.packSources.clear()
       this.deliverableVerifiers.clear()
+      this.restrictionFailedSessions.clear()
       this.knowledgeIndex.close()
       this.observability.dispose()
       if (this.inFlightWrites.size > 0) {
@@ -322,6 +325,7 @@ export class CabinetHostService extends Service {
       this.observability.setDeskDir(this.activeDeskDir)
     }
     this.reindexManifestSessions()
+    this.notifySessionBindingChange()
     return committed
   }
 
@@ -368,9 +372,27 @@ export class CabinetHostService extends Service {
     if (header.parentSession !== undefined) {
       this.sessionParent.set(sid, String(header.parentSession))
     }
-    if (isCabinetPreset(header.agentPreset)) {
+    const ap = getOptionalCtxService(this.ctx, 'agentPresets') as { composedPreset?: (c: Context) => string | undefined } | undefined
+    const livePreset = typeof ap?.composedPreset === 'function' ? ap.composedPreset(agent.ctx) : undefined
+    if (isCabinetPreset(livePreset)) {
+      this.sessionPreset.set(sid, livePreset)
+    } else if (isCabinetPreset(header.agentPreset)) {
       this.sessionPreset.set(sid, header.agentPreset)
     }
+  }
+
+  /**
+   * Synchronize cached preset identity after an in-place preset selection on a blank session
+   * and notify subscribers to reconcile tool surfaces immediately.
+   * @param sessionId - Target session identifier whose preset changed.
+   * @param preset - Newly selected preset identifier.
+   */
+  notifySessionPresetChanged(sessionId: string, preset: string): void {
+    if (isCabinetPreset(preset)) {
+      this.sessionPreset.set(sessionId, preset)
+    }
+    this.frozenSnapshots.delete(sessionId)
+    this.notifySessionBindingChange()
   }
 
   /**
@@ -580,10 +602,7 @@ export class CabinetHostService extends Service {
     }
 
     const headerCwd = agent.session.header.cwd
-    const headerPreset = agent.session.header.agentPreset
-    const preset: CabinetPresetId = isCabinetPreset(headerPreset)
-      ? headerPreset
-      : (this.sessionPreset.get(rootSid) ?? this.defaultConfiguredPreset())
+    const preset: CabinetPresetId = this.resolveLiveAgentPreset(agent, rootSid)
     const primary = resolvePrimarySeat(this.manifest)
     if (
       headerCwd !== undefined
@@ -630,11 +649,19 @@ export class CabinetHostService extends Service {
       if (primary !== undefined) return primary
     }
 
-    const headerPreset = agent.session.header.agentPreset
-    const preset: CabinetPresetId = isCabinetPreset(headerPreset)
-      ? headerPreset
-      : (this.sessionPreset.get(rootSid) ?? this.defaultConfiguredPreset())
+    const preset: CabinetPresetId = this.resolveLiveAgentPreset(agent, rootSid)
     return anonymousSeatForPreset(rootSid, preset)
+  }
+
+  private resolveLiveAgentPreset(agent: Agent, rootSid: string): CabinetPresetId {
+    const ap = getOptionalCtxService(this.ctx, 'agentPresets') as { composedPreset?: (c: Context) => string | undefined } | undefined
+    const composed = typeof ap?.composedPreset === 'function' ? ap.composedPreset(agent.ctx) : undefined
+    if (isCabinetPreset(composed)) return composed
+    const cachedSelf = this.sessionPreset.get(String(agent.id))
+    if (cachedSelf !== undefined) return cachedSelf
+    const headerPreset = agent.session.header.agentPreset
+    if (isCabinetPreset(headerPreset)) return headerPreset
+    return this.sessionPreset.get(rootSid) ?? this.defaultConfiguredPreset()
   }
 
   /** Read active `agentPresets.defaultId` so SDK/headless profiles without header preset honor their configured tier. */
@@ -806,6 +833,7 @@ export class CabinetHostService extends Service {
    * @returns Immutable `HardGuardContext` evaluated synchronously by Lite-IFC guards.
    */
   buildHardGuardContext(agent: Agent): HardGuardContext {
+    const sid = String(agent.id)
     const seat = this.resolveEffectiveSeat(agent)
     const allowedAttachmentPaths = this.resolveSessionAttachmentPaths(agent)
     return {
@@ -818,8 +846,35 @@ export class CabinetHostService extends Service {
       sessionCwd: this.resolveSessionCwd(agent),
       knowledgeCollections: this.resolveSeatKnowledge(seat, false),
       toolPolicy: this.toolPolicySnapshot,
+      sessionTaint: this.taint.effective(sid, this.parentChainOf(sid)),
+      ...(this.restrictionFailedSessions.has(sid) ? { restrictionFailed: true } : {}),
       ...(allowedAttachmentPaths.length > 0 ? { allowedAttachmentPaths } : {}),
     }
+  }
+
+  /**
+   * Mark a live session as fail-closed restricted in `checkHardGuardSync` when `tools.restrict()` fails on bind.
+   * @param sessionId - Session identifier to lock down.
+   */
+  markSessionRestrictionFailed(sessionId: string): void {
+    this.restrictionFailedSessions.add(sessionId)
+  }
+
+  /**
+   * Clear any fail-closed restriction fallback flag after `tools.restrict()` succeeds or the agent disposes.
+   * @param sessionId - Session identifier to clear.
+   */
+  clearSessionRestrictionFailed(sessionId: string): void {
+    this.restrictionFailedSessions.delete(sessionId)
+  }
+
+  /**
+   * Check whether a session is currently locked down due to an initial `tools.restrict()` failure.
+   * @param sessionId - Session identifier to inspect.
+   * @returns True when non-host tools must fail-closed in `checkHardGuardSync`.
+   */
+  isSessionRestrictionFailed(sessionId: string): boolean {
+    return this.restrictionFailedSessions.has(sessionId)
   }
 
   /**
@@ -907,6 +962,16 @@ export class CabinetHostService extends Service {
    */
   hasAnyAllowedMcpResourceServer(seat: Pick<SeatSpec, 'id' | 'preset'>): boolean {
     return checkHasAnyAllowedMcpResourceServer(this.toolPolicySnapshot, seat)
+  }
+
+  /**
+   * Unified surface visibility predicate shared by tool schema restriction and prompt section pruning.
+   * @param seat - Effective seat specification.
+   * @param toolName - Tool identifier to test.
+   * @returns True when `toolName` should remain visible on `seat`.
+   */
+  isToolAllowedInSeatSurface(seat: Pick<SeatSpec, 'id' | 'preset'>, toolName: string): boolean {
+    return checkIsToolAllowedInSeatSurface(this.toolPolicySnapshot, seat, toolName)
   }
 
   /**

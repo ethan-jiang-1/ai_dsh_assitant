@@ -200,6 +200,17 @@ export function formatCabinetDiagnostics(
     : undefined
 
   const launchEnvLine = readLaunchEnvProvenance(ctx)
+  const packSources = host.listPackSources()
+  const verifiers = host.listDeliverableVerifiers()
+  const companionPolicyCounts = new Map<string, number>()
+  for (const entry of host.listToolPolicies().entries) {
+    if (entry.sourceKind === 'companion') {
+      companionPolicyCounts.set(entry.sourceId, (companionPolicyCounts.get(entry.sourceId) ?? 0) + 1)
+    }
+  }
+  const companionPoliciesSummary = companionPolicyCounts.size === 0
+    ? '(none)'
+    : [...companionPolicyCounts.entries()].map(([id, n]) => `${id}(${String(n)})`).join(', ')
 
   const lines = [
     `Cabinet Diagnostics (rev=${manifest.revision}, roster=${roster !== undefined ? 'active' : 'inactive/headless'})`,
@@ -208,6 +219,9 @@ export function formatCabinetDiagnostics(
     ...(launchEnvLine !== undefined ? [`launchEnv: ${launchEnvLine}`] : []),
     `primarySeat: ${primary !== undefined ? `${primary.id} (${primary.displayName}) sid=${primary.currentSessionId ?? 'unbound'}` : 'none'}`,
     `memory: rev=${host.getMemoryRevision()}, pendingProposals=${pendingProposalsText}, pendingConflicts=${pendingConflictsText}`,
+    `packSources (${packSources.length}): ${packSources.length === 0 ? '(none)' : packSources.map(s => s.id).join(', ')}`,
+    `deliverableVerifiers (${verifiers.length}): ${verifiers.length === 0 ? '(none)' : verifiers.map(v => `${v.id}@${String(v.priority ?? 100)}`).join(', ')}`,
+    `companionToolPolicies (${companionPolicyCounts.size}): ${companionPoliciesSummary}`,
     ...(currentTaint !== undefined
       ? [`currentSession(${currentSessionId}): confidentialRead=${String(currentTaint.confidentialRead)}, untrustedInput=${String(currentTaint.untrustedInput)}`]
       : []),

@@ -2,12 +2,18 @@
  * BUG-156: the dev instance ledger is keyed by (profile, home), and a recycled pid whose command
  * line is not the dsh CLI must never be handed over as the live instance.
  */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { instanceReusable, pidAlive, registryPath } from '../../tools/dev/instance.ts'
 
 const repoRoot = join(fileURLToPath(new URL('../..', import.meta.url)))
+const tempHomes: string[] = []
+afterEach(() => {
+  while (tempHomes.length > 0) rmSync(tempHomes.pop()!, { recursive: true, force: true })
+})
 
 describe('BUG-156 & BUG-266 dev instance isolation', () => {
   it('keeps one ledger entry per profile and home', () => {
@@ -70,5 +76,27 @@ describe('BUG-156 & BUG-266 dev instance isolation', () => {
     }
     const legacyCheck = instanceReusable({ repoRoot, profile: 'dev', home: '/home/a', entry: legacyEntry })
     expect(legacyCheck.reasons.some(r => r.includes('launch args'))).toBe(false)
+  })
+
+  it('invalidates reusable dev instance when <home>/cabinet/tool-policies.yaml is newer than startedAt (BUG-630)', () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'dev-inst-tp-'))
+    tempHomes.push(fakeHome)
+    mkdirSync(join(fakeHome, 'cabinet'), { recursive: true })
+    const pastStartedAt = Date.now() - 60_000
+    writeFileSync(join(fakeHome, 'cabinet', 'tool-policies.yaml'), 'schemaVersion: 1\nrules: []\n', 'utf8')
+    const res = instanceReusable({
+      repoRoot,
+      profile: 'dev',
+      home: fakeHome,
+      entry: {
+        profile: 'dev',
+        home: fakeHome,
+        url: 'http://127.0.0.1:1234/?token=x',
+        pid: 1,
+        startedAt: pastStartedAt,
+      },
+    })
+    expect(res.reusable).toBe(false)
+    expect(res.reasons.some(r => r.includes('artifacts changed after the instance started'))).toBe(true)
   })
 })

@@ -20,6 +20,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import {
   resolveEffectiveCapabilities,
+  resolvePrimarySeat,
   type DispatchRecord,
   type MatterRecord,
   type RoutineSpec,
@@ -324,6 +325,58 @@ export class CabinetRosterService extends Service {
       })
       return () => {}
     }, 'cabinet-roster.reconcile')
+
+    // BUG-636: Block direct native top-bar preset switches on active bound seat / matter sessions
+    // while keeping AgentPresetRegistry.prototype.select intact for Typert Gateway SRC reflection.
+    ctx.inject(['agentPresets' as never], (apCtx) => {
+      apCtx.effect(() => {
+        interface AgentPresetSelectLike {
+          select?: (agent: Agent, agentPreset: string) => Promise<string>
+        }
+        interface CordisProxyLike extends AgentPresetSelectLike {
+          readonly [key: symbol]: AgentPresetSelectLike | undefined
+        }
+        const cordisOrigSym = Symbol.for('cordis.original')
+        const ap = getOptionalCtxService(apCtx, 'agentPresets') as CordisProxyLike | undefined
+        if (ap === undefined || typeof ap.select !== 'function') return () => {}
+        const target = ap[cordisOrigSym] ?? ap
+        const prevOwnDesc = Object.getOwnPropertyDescriptor(target, 'select')
+        const origSelect = target.select
+        if (typeof origSelect !== 'function') return () => {}
+        const baseSelect = origSelect
+        const host = this.ctx.cabinetHost
+        const log = this.log
+        async function guardedSelect(this: unknown, agent: Agent, agentPreset: string): Promise<string> {
+          if (agent.session.header.origin !== 'subagent') {
+            const sid = String(agent.id)
+            const manifest = host.getManifest()
+            const boundSeat = manifest.seats.find(s => s.currentSessionId === sid && s.disabled !== true)
+              ?? (host.getMatterBySessionId(sid) !== undefined ? resolvePrimarySeat(manifest) : undefined)
+            if (boundSeat !== undefined && agentPreset !== boundSeat.preset) {
+              log.warn(`blocked native preset switch on bound seat=${boundSeat.id} (${boundSeat.preset} -> ${agentPreset})`)
+              throw new Error(
+                `席位「${boundSeat.displayName}」已锁定为 ${boundSeat.preset}，不能通过顶栏原生选择器切换为 ${agentPreset}；如需调整能力档位，请前往「幕僚管理」编辑该席位。`,
+              )
+            }
+          }
+          const receiver = this !== undefined && this !== globalThis ? this : target
+          return baseSelect.call(receiver, agent, agentPreset)
+        }
+        Object.defineProperty(target, 'select', {
+          value: guardedSelect,
+          configurable: true,
+          writable: true,
+        })
+        return () => {
+          if (target.select !== guardedSelect) return
+          if (prevOwnDesc !== undefined) {
+            Object.defineProperty(target, 'select', prevOwnDesc)
+          } else {
+            Reflect.deleteProperty(target, 'select')
+          }
+        }
+      }, 'cabinet-roster.agentPresetSelectGuard')
+    })
   }
 
   // --- Public facade delegations (100% API-compatible) ---

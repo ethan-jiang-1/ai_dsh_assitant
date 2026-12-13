@@ -216,6 +216,7 @@ export function instanceReusable({
       join(home, `dev-overlay-${profile}.yml`),
       join(home, 'profiles', profile, 'cordis.patch.yml'),
       join(home, 'profiles', profile, 'package.json'),
+      join(home, 'cabinet', 'tool-policies.yaml'),
     ]
     const newest = artifacts.reduce((latest, path) => Math.max(latest, newestMtime(path)), 0)
     if (newest > startedAt) {

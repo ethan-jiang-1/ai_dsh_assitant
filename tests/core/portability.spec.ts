@@ -11,6 +11,8 @@ import {
   loadEffectiveCabinetManifest,
   planPackUpgrade,
   saveCabinetManifest,
+  SEAT_MANIFEST_FILE,
+  serializeSeatYaml,
 } from 'cabinet-core'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -132,5 +134,46 @@ describe('P4 Portable Seat Export/Import & 3-Way Pack Upgrade Diff', () => {
     expect(plan.value.summary['keep-local']).toBeGreaterThanOrEqual(1)
     expect(plan.value.summary['deleted-by-user']).toBeGreaterThanOrEqual(1)
     expect(formatPackUpgradePlan(plan.value)).toContain('keep-local')
+  })
+
+  it('preserves primary seat embedded routines in seat.yaml after importSeatPackage auto-connect (BUG-632)', () => {
+    const root = mkTemp('cabinet-p4-routines-')
+    const srcHome = join(root, 'src-home')
+    const dstHome = join(root, 'dst-home')
+    const pkgDir = join(root, 'exported-pkg')
+
+    bootstrapCabinetHome({ dataDir: srcHome, deskDir: join(root, 'src-desk'), showcaseSeedDir: DEFAULT_PACK_DIR })
+    bootstrapCabinetHome({ dataDir: dstHome, deskDir: join(root, 'dst-desk'), showcaseSeedDir: DEFAULT_PACK_DIR })
+
+    const dstBefore = loadEffectiveCabinetManifest(dstHome)
+    expect(dstBefore.kind).toBe('ok')
+    if (dstBefore.kind !== 'ok') return
+    const primary = dstBefore.value.seats.find(s => s.primary)
+    expect(primary).toBeDefined()
+    if (primary === undefined) return
+
+    const primarySeatPath = join(dstHome, 'advisors', primary.id, SEAT_MANIFEST_FILE)
+    writeFileSync(primarySeatPath, serializeSeatYaml(primary, [
+      {
+        id: 'primary-morning-sync',
+        title: '晨间同步',
+        seatId: primary.id,
+        trigger: 'manual',
+        triggerLabel: '手动触发',
+        prompt: '梳理当日待办。',
+        enabled: true,
+      },
+    ]), 'utf8')
+
+    const exp = exportSeatPackage({ dataDir: srcHome, seatId: 'finance', outDir: pkgDir })
+    expect(exp.kind).toBe('ok')
+    const imp = importSeatPackage({ dataDir: dstHome, packageDir: pkgDir, newSeatId: 'tax-auditor' })
+    expect(imp.kind).toBe('ok')
+    if (imp.kind !== 'ok') return
+    expect(imp.value.connectedToPrimary).toBe(true)
+
+    const seatYamlAfter = readFileSync(primarySeatPath, 'utf8')
+    expect(seatYamlAfter).toContain('primary-morning-sync')
+    expect(seatYamlAfter).toContain('tax-auditor')
   })
 })
