@@ -53,7 +53,7 @@ opened: 2026-12-14
 | S1 信任与来源接缝 | 已落地 | `deriveIngestTrust` 按作者档位（任意 sourceKind）→ `external-untrusted`；`classifyIngestSourceKind` 按 resolved 坐标；`targetSeatId` 未知 404 / 跨席未授权 403（零写入）。测试 `tests/host/ingest-trust-and-source-seams.spec.ts` 4/4；负控 3 红（回退推导、回退回落、回退洗白）；回归 `knowledge-ingest-seams` + `v6-slice2-growth-coordinator` + `knowledge-and-ifc` 25/25 |
 | S2 边界单一来源 + 写标签 | 已落地（顺带发现并修 **BUG-666**） | `inspectCabinetWorkspace` / `buildPromptPreviewReport` 吃 `boundaries` 并由宿主诊断传全三边界；`brain/snapshot` 兜底补 `{dataDir}`；**新发现**：`isForbiddenAuthorizedDir` 原先只禁 `<dshHome>/sessions`，`<dshHome>/attachments`、`agents` 可整棵挂成知识集合（外席可读别会话附件）→ 改为「`<dshHome>` 下除 cabinet 数据目录外一律不是数据根」；`apply_patch` 补 `write` 标签。测试 `tests/core/validate-runtime-parity.spec.ts` 4/4 + `tool-catalog` 闭集更新；负控 4 红 |
 | S3 状态派生资产 | 已落地（**BUG-667**） | 新增纯核 `allowedGrowthActions(status, kind)`；服务端 `resolveProposal` 的门直接用它（删掉两段手写状态判断 + kind 兜底），记忆面板的 `canRevertGrowth`/批准/忽略三处按钮全部由它派生。测试：`tests/host/growth-action-parity.spec.ts`（status×kind×decision 全矩阵，断言 409 当且仅当矩阵不含该动作且错误来自 FSM 门）+ `tests/client/growth-action-parity.spec.ts`（渲染出的按钮集合 == 矩阵）；负控：客户端恒真 → `applied/knowledge` 红。回归 18/18 |
-| S4 入口派生资产 | 待做 | — |
+| S4 入口派生资产 | 已落地 | `tests/host/ingest-entry-point-parity.spec.ts`：真实 `present` 工具产出交付坐标 → 真实 HTTP `handleGrowth`（`ingest-deliverable`）→ 真实模型工具 `ingest_knowledge`，断言 `targetScope` / `classification` / `writtenRelPath` / `collectionId` / `sourceKind` / `trust` 六项逐项相等（唯一差异 `principalInitiated` 不参与比较），并读盘确认落点存在。负控：HTTP 侧把 provenance 改成 inbox → 红；恢复后绿 |
 | S5 对抗扫面第二轮 | 待做 | — |
 | S6 收口与全地板 | 待做 | — |
 
