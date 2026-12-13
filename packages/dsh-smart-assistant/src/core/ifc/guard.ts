@@ -38,9 +38,9 @@ import {
   VERIFY_TOOLS,
   WORKFLOW_TOOLS,
   WRITE_TOOLS,
+  classifyMcpToolName,
   isBrowserMcpTool,
   isBrowserOrWebTool,
-  isMcpMutatingToolName,
 } from './tool-catalog.ts'
 import type { SessionTaintState } from './taint.ts'
 import {
@@ -286,11 +286,27 @@ export function checkHardGuardSync(
     })
   }
   const isMcpTool = toolName.startsWith('mcp__')
+  // BUG-655: `git commit`/`sqlite run` style tools carry payloads under these keys, not `content`.
   const hasMcpWriteArg = isMcpTool
-    && ['content', 'edits', 'patch', 'new_string', 'newText', 'bytes'].some(k => args[k] !== undefined)
+    && [
+      'content', 'edits', 'patch', 'new_string', 'newText', 'bytes',
+      'files', 'data', 'body', 'sql', 'script', 'command', 'payload', 'values',
+      'records', 'rows', 'document', 'fields', 'properties', 'set',
+    ].some(k => args[k] !== undefined)
+  // BUG-655: `write` is conservative by construction — a KNOWN write verb is always a write, an
+  // unclassifiable action is a write unless the principal declared `risk: read` for it in
+  // `tool-policies.yaml` (`readOnlyIntent`), so a new verb can never silently escape the fences.
+  const mcpVerb = isMcpTool ? classifyMcpToolName(toolName).verb : 'read'
+  const isMcpMutating = isMcpTool && (
+    mcpVerb === 'write'
+    || (mcpVerb === 'unknown' && policyDecision.readOnlyIntent !== true)
+    || policyDecision.risk === 'local-draft'
+    || policyDecision.risk === 'external-approval'
+    || hasMcpWriteArg
+  )
   const isMcpLocalFsWrite = isMcpTool
     && policyDecision.pathSemantics !== 'remote-route'
-    && (isMcpMutatingToolName(toolName) || hasMcpWriteArg)
+    && isMcpMutating
   if (caps.fsMode === 'read-only' && isMcpLocalFsWrite) {
     return readOnlyRefusal()
   }
@@ -438,12 +454,6 @@ export function checkHardGuardSync(
 
   // 5. Path checks for path-bearing tools (with omitted path defaulting to sessionCwd!)
   const pathArgs = extractToolPathArgs(toolName, args, ctx.sessionCwd)
-  const isMcpMutating = isMcpTool && (
-    isMcpMutatingToolName(toolName)
-    || policyDecision.risk === 'local-draft'
-    || policyDecision.risk === 'external-approval'
-    || hasMcpWriteArg
-  )
   const isWrite = WRITE_TOOLS.has(toolName) || isMcpMutating
   const isRecursiveSearch = RECURSIVE_SEARCH_TOOLS.has(toolName)
   const isVerifyTool = VERIFY_TOOLS.has(toolName)
@@ -511,9 +521,13 @@ export function checkHardGuardSync(
 
     // Only companion MCP tools explicitly declared with `pathSemantics: 'remote-route'` skip local 5c/5d
     // fences, and ONLY when the target does NOT touch dshHome/dataDir/deskDir/authorizedDirs or an existing local file (BUG-637).
+    // BUG-654: defence in depth — even when the principal declared `remote-route`, a write or a
+    // non-read risk never earns the exemption.
     if (
       isNonBrowserMcp
       && policyDecision.pathSemantics === 'remote-route'
+      && !isWrite
+      && policyDecision.risk === 'read'
       && !inside(canonical, dshHomeCanonical)
       && !inside(canonical, dataDirCanonical)
       && !inside(canonical, deskDirCanonical)

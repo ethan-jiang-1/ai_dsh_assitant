@@ -99,6 +99,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-650](BUG-650-growth-skill-frontmatter-and-rule-cap-revert.md) | `mergeSkillFrontmatter` 改用 YAML 结构化合并保留扩展元数据；`GrowthProposalRecord` 补 `appliedBullet`/`previousLine` 且规则应用与撤回统一委托 `applyMemoryBullet`/`revertMemoryBullet` | 2026-12-13 |
 | [BUG-651](BUG-651-growth-lifecycle-dismiss-applied-and-scope-override.md) | `resolveProposal` 强制单调状态机守卫（404/409）；HTTP 控制面 `ingest-deliverable`/`ingest-inbox` 传递 `principalInitiated: true`（模型侧非主入口 `scope: 'shared'` 显式 403 不降级） | 2026-12-13 |
 | [BUG-652](BUG-652-knowledge-mount-escapes-host-root-fences.md) | `knowledge` 的 `scope: mount` 无敏感根围栏（`~`/`$HOME`/`<dshHome>`/`/etc` 均可挂），外席经 `kb_search`/`read_document` 直读宿主文件；复发 BUG-580 —— 围栏下沉到 `catalog` 接缝（校验期+解析期）+ 蓝图禁 mount + 凭据段兜底 + topics 符号链接拒绝 | 2026-12-14 |
+| [BUG-653](BUG-653-mcp-web-name-classification-false-positives.md) | MCP 名称关键词分类过宽（`*_search_*` 业务 MCP 被当公网工具，撞 URL 白名单/`confidentialRead` 硬拒；`edge_case_reader` 被当浏览器工具）；收口为 `classifyMcpToolName` 服务段优先 + 动作整词白名单 | 2026-12-14 |
+| [BUG-654](BUG-654-companion-declared-remote-route-bypasses-fs-fences.md) | 伴生插件自行声明 `pathSemantics: 'remote-route'` 即关闭 5c/5d 全部本地路径围栏；改为只有主人 `tool-policies.yaml` 能放宽，guard 另加 `!isWrite && risk==='read'` 兜底 | 2026-12-14 |
+| [BUG-655](BUG-655-mcp-mutating-verb-list-gaps-bypass-write-fences.md) | MCP 写语义动词表缺 `commit/push/run/apply/...`，写能力 MCP 逃过只读席位与写围栏；反转为读动词白名单（未知动词按写），放宽出口为主人层 `readOnlyIntent` 且只对未知动词生效 | 2026-12-14 |
 
 ## 冷史归档（L1 / L2）
 

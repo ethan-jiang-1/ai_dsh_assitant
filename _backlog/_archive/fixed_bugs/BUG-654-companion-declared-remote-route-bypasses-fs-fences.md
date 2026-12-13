@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-13
 ---
 
 # BUG-654：`pathSemantics: 'remote-route'` 由被约束的伴生插件自行声明即可关闭 5c/5d 全部本地路径围栏，写能力 MCP 可越界写宿主任意不存在的路径
 
-> 严重级别：P1（容器化围栏被「被监管方自定义豁免」绕过：违反 Sentinel 规则的 tighten-only 不变式；只读席位与外部席位的写围栏同样失效）｜发现：2026-12-13（纯核 `probe-a-ifc-mcp.ts`，`checkHardGuardSync` 实测）｜状态：排查中
+> 严重级别：P1（容器化围栏被「被监管方自定义豁免」绕过：违反 Sentinel 规则的 tighten-only 不变式；只读席位与外部席位的写围栏同样失效）｜发现：2026-12-13（纯核 `probe-a-ifc-mcp.ts`，`checkHardGuardSync` 实测）｜状态：已修 ｜ 审查：agent — `pnpm lint` + `pnpm dup` + 58 spec 文件 528/528 + `pnpm verify` 17/17 + `probe-a` 36/36 ｜ 去向：none
 
 ## 现象与现场证据
 
@@ -48,11 +48,23 @@ opened: 2026-12-13
    - `checkHardGuardSync(ctx, 'mcp__filesystem__read_file', { path: '/tmp/no-such-file' })` → 放行。
 3. 也可直接跑 `pnpm exec tsx runtime/tmp/scratch/e2e-round3/probe-a-ifc-mcp.ts`，看 `A4` / `A4-b`。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定：方案 A + 方案 B 的兜底条件）
 
-- **方案 A（收紧合法性）**：`pathSemantics: 'remote-route'` 只允许**用户 `tool-policies.yaml`** 声明（`sourceKind === 'user'`），伴生源一律按 `local-fs` 钳制；并把它纳入 `clampToPhysicalCeiling` 的 tighten-only 逻辑（伴生声明 remote-route 时反而强制 `local-fs`）。（代价：真正需要虚拟路由的伴生插件无法再自证豁免，需主人在 `tool-policies.yaml` 显式放行 —— 与「伴生默认被围栏」的既有口径一致。）
-- **方案 B（收紧豁免范围）**：保留伴生声明但把豁免收窄到「纯读取且路径不落在任何已知受保护根/敏感前缀」：对**写能力**工具（`isMcpMutatingToolName || hasMcpWriteArg || risk !== 'read'`）一律不豁免，对读也要求路径不含 `..`、不以 `/etc`、`/Library`、`/Users`、`~` 等宿主前缀开头。（代价：仍需维护宿主前缀启发式清单，且 `/tmp` 类写入依旧被放行；比方案 A 弱。）
+- **A（来源分级）**：`clampToPhysicalCeiling` 里 `pathSemantics === 'remote-route'` 只在 `sourceKind === 'user'` 且非浏览器通道时保留，其余（含伴生、内置）一律 `local-fs`。理由写进 [Sentinel Note](../../notes/implemented/architecture/2026-12-13-sentinel-tool-policy-and-companion-seams.md)：`remote-route` 是**放宽**，被约束方不能给自己发豁免。
+- **B（兜底条件）**：`guard` 的 remote-route 早退分支追加 `!isWrite && policyDecision.risk === 'read'` —— 即使将来放宽来源限制，写操作也拿不到豁免。
+- 不单用 B：宿主前缀启发式本就挡不住 `/tmp` 写入，且写能力判定（当时）正是 BUG-655 的漏判源，用它兜底等于用病治病。
 
 ## 修好定义
 
-<!-- 翻 `修复就绪` 时必填：客观验收判据，不是计划；`排查中` 阶段留空或暂不建此节 -->
+- `compileToolPolicySnapshot` 编译后的伴生规则 `pathSemantics` 恒为 `local-fs`（即使 `ToolPolicyRuleInput` 写了 `remote-route`）；`userRules` 写的同一规则保留 `remote-route`。
+- 伴生声明 `remote-route` 时：外部席写 `/etc/*` 与任意不存在路径均被 5c 拒绝；只读席位（`fsMode: 'read-only'`）即便在 `<deskDir>` 内也无法用写能力 MCP 写入。
+- 主人声明 `remote-route` 时：外部席读虚拟路径 `/v1/deals/42` 放行，**写动词**（`mcp__crm__delete_item`）与非 `read` 风险仍被拒。
+- `probe-a-ifc-mcp.ts` 的 `A4-b` 由 FAIL 转 PASS。
+
+## 修复落地
+
+- 代码：[`tool-policy.ts`](../../../packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts) 的 `clampToPhysicalCeiling` 按 `sourceKind` 分级 `pathSemantics`；[`guard.ts`](../../../packages/dsh-smart-assistant/src/core/ifc/guard.ts) 的 remote-route 早退分支追加 `!isWrite && risk === 'read'`。
+- 现有单测 [`tests/core/ifc-and-calc.spec.ts`](../../../tests/core/ifc-and-calc.spec.ts) 同步改正：原先断言「伴生 `remote-route` 放行虚拟路径」编码的正是本卡的缺陷，现改为「伴生被钳回 `local-fs`（拒绝）+ 主人声明放行 + 写动词仍拒」。
+- 回归测试：`tests/core/ifc-mcp-classification.spec.ts`（654 段 3 条）。
+- 证据（2026-12-14）：`probe-a` 36/36（0 条 `pass:false`）；core+host+client spec 58 文件 528/528；`pnpm verify` 17/17。
+- 残余取舍：真正需要虚拟路由的伴生插件不能再自证豁免，必须由主人在 `<cabinetHome>/tool-policies.yaml` 显式放行 —— 与「伴生默认被围栏、放宽出自主人」的既有口径一致，已写入 [`docs/contracts/security.md`](../../../docs/contracts/security.md) §一.7 与 [Sentinel Note](../../notes/implemented/architecture/2026-12-13-sentinel-tool-policy-and-companion-seams.md)。

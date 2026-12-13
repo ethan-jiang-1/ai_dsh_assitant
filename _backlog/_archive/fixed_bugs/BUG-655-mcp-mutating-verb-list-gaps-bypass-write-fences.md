@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-13
 ---
 
 # BUG-655：MCP 写语义动词表缺 `commit/push/store/insert/add/apply/upload/import/reset/restore/merge/run/execute` 等，写能力 MCP 逃过只读席位与写围栏检查
 
-> 严重级别：P1（写围栏与只读能力约束对一大类写能力 MCP 失效：只读席位可调用改盘工具，外部席位可让工具写 `shared/MEMORY.md`）｜发现：2026-12-13（纯核 `probe-a-ifc-mcp.ts`，`checkHardGuardSync` 实测）｜状态：排查中
+> 严重级别：P1（写围栏与只读能力约束对一大类写能力 MCP 失效：只读席位可调用改盘工具，外部席位可让工具写 `shared/MEMORY.md`）｜发现：2026-12-13（纯核 `probe-a-ifc-mcp.ts`，`checkHardGuardSync` 实测）｜状态：已修 ｜ 审查：agent — `pnpm lint` + `pnpm dup` + 58 spec 文件 528/528 + `pnpm verify` 17/17 + `probe-a` 36/36 ｜ 去向：none
 
 ## 现象与现场证据
 
@@ -62,11 +62,23 @@ opened: 2026-12-13
    - `checkHardGuardSync(ctx, 'mcp__git__commit', { path: '<cabinetHome>/shared/MEMORY.md' })` → `undefined`（写围栏未生效）。
 4. 或直接跑 `pnpm exec tsx runtime/tmp/scratch/e2e-round3/probe-a-ifc-mcp.ts` 看 `A5-*`。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定：方案 A，并把「放宽」也做成来源分级）
 
-- **方案 A**：把判定从「动词白名单」反转为「**读动词白名单**」：只有 action 段命中 `read|get|list|search|query|find|describe|show|inspect|preview|count|status|diff|log|export|download|fetch` 之一（且参数里没有写形键）才视为只读，其余 `mcp__*` 一律按 `isWrite` 保守处理（与 Sentinel 的 fail-closed 口径一致）。（代价：未命名规范的三方 MCP 读工具可能被误判为写，从而在只读席位/外部席位上被拦截；可用 ToolPolicy 的显式 `risk: 'read'` 声明为白名单出口。）
-- **方案 B**：保留动词白名单但扩充到覆盖常见写/执行动词，并把 `hasMcpWriteArg` 扩展为「任意键的值是对象/数组且键名匹配 `files?|data|body|query|sql|script|command|args|payload`」+ 对 `risk === 'local-draft' | 'external-approval'` 的既有判据保持。（代价：仍是黑名单式，遇到新动词就会再漏；维护成本转移到未来。）
+- 判定反转成**读动词白名单**：动作段任一 token 命中 `MCP_READ_VERBS`（`read|get|list|search|query|find|describe|show|inspect|preview|count|status|diff|log|export|download|fetch|lookup|recall|summary|tree|head|tail|open|resolve|check|view|notes|stats|metrics|report|explain|validate|render|screenshot|scroll`）→ 只读；命中 `MCP_WRITE_VERBS` → 写（写优先，`get_or_create` 判写）；**两者都不命中 → `unknown` → 按写处理**。
+- `hasMcpWriteArg` 同步扩键（`files|data|body|sql|script|command|payload|values|records|rows|document|fields|properties|set`），作为第二道兜底。
+- **放宽出口**：`ToolPolicyDecision` 新增 `readOnlyIntent` —— 生效 `risk` 为 `read` 且命中规则里有一条来自 `user` 层时为真；`guard` 仅在 `mcpVerb === 'unknown'` 时接受它。已知写动词任何层都改不成读，因此 `mcp__git__commit` 不能被主人「声明成只读」误伤围栏，而一个真·三方只读工具（动作名不在两张表里）可以由主人在 `tool-policies.yaml` 里救回来。
+- 不选方案 B：黑名单式仍会因新动词再漏，且这次的漏判正好发生在「写围栏」这条最贵的地方。
 
 ## 修好定义
 
-<!-- 翻 `修复就绪` 时必填：客观验收判据，不是计划；`排查中` 阶段留空或暂不建此节 -->
+- 覆盖率表（`classifyMcpToolName('mcp__svc__<verb>_thing')`）中 `commit|push|store|insert|add|apply|upload|send|post|publish|import|reset|restore|archive|tag|merge|exec|run|execute` 全部 `mutating: true, verb: 'write'`。
+- 只读席位对 `mcp__git__commit` / `mcp__git__push`（带 `{ path }`）返回「只读文件能力」拒绝；外部席 `mcp__git__commit({ path: '<dataDir>/shared/MEMORY.md' })` 被 5c 拒绝；同席的 `mcp__git__log` 放行（不误杀读工具）。
+- 枚举不到的动词（`mcp__crm__frobnicate`）判 `unknown` 且按写处理；主人在 `tool-policies.yaml` 为该服务声明 `risk: read` 后它可被执行，但同一服务下已知写动词（`mcp__crm__apply_change`）仍被拦。
+- `probe-a-ifc-mcp.ts` 的 `A5-a` / `A5-b` / `A5-c` 由 FAIL 转 PASS。
+
+## 修复落地
+
+- 代码：[`tool-catalog.ts`](../../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts) 的 `MCP_READ_VERBS` / `MCP_WRITE_VERBS` 与三态 `verb`；[`tool-policy.ts`](../../../packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts) 新增 `ToolPolicyDecision.readOnlyIntent`（仅 `user` 层可置位）；[`guard.ts`](../../../packages/dsh-smart-assistant/src/core/ifc/guard.ts) 把 `isMcpMutating` 上提为唯一推导并同时供只读能力检查与 5c/5d 写围栏使用（此前只读检查直接读分类器，绕过了放宽出口），`hasMcpWriteArg` 扩键。
+- 回归测试：`tests/core/ifc-mcp-classification.spec.ts`（655 段 5 条）。
+- 证据（2026-12-14）：`probe-a` 36/36（0 条 `pass:false`，此前 A5-a/b/c 三条 `expected BLOCK got ALLOW`）；core+host+client spec 58 文件 528/528；`pnpm verify` 17/17。
+- 残余取舍：未按规范命名的三方只读工具会被当成写（fail-closed）；救法是主人在 `tool-policies.yaml` 里 `risk: read`，且只对「枚举不到」的动词生效。

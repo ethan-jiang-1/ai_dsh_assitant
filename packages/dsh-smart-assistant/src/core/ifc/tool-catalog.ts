@@ -579,16 +579,101 @@ export const UNSAFE_MCP_TOOLS: ReadonlySet<string> = setByTag('unsafe-mcp')
 /** Shared DSH MCP resource tools (`@deepseek-ai/dsh-mcp-resources`) gated per target server by ToolPolicy. */
 export const MCP_RESOURCE_TOOLS: ReadonlySet<string> = setByLayer('mcp-shared')
 
-const BROWSER_MCP_NAME_RE =
-  /(?:^|[_-])(?:browser|playwright|puppeteer|selenium|chrome|chromium|cdp|devtools|edge|firefox|webkit|safari)(?:$|[_-])/iu
-const WEB_MCP_NAME_RE =
-  /(?:^|[_-])(?:fetch|web|http|https|url|curl|scrape|scraper|crawl|crawler|search|brave|tavily|exa|firecrawl|perplexity)(?:$|[_-])/iu
-const MCP_MUTATING_ACTIONS = [
-  'write', 'edit', 'patch', 'create', 'update', 'delete', 'remove', 'unlink',
-  'rmdir', 'mkdir', 'move', 'rename', 'copy', 'append', 'put', 'set', 'save',
-  'upsert', 'modify', 'truncate', 'chmod', 'chown', 'replace',
-]
-const MCP_MUTATING_ACTION_RE = new RegExp(`(?:^|[_-])(?:${MCP_MUTATING_ACTIONS.join('|')})(?:$|[_-])`, 'iu')
+const BROWSER_SERVICE_TOKENS = new Set([
+  'browser', 'playwright', 'puppeteer', 'selenium', 'chrome', 'chromium', 'cdp', 'devtools',
+  'edge', 'firefox', 'webkit', 'safari',
+])
+/**
+ * Service-name tokens that identify a public web / fetch / search service (BUG-653). Matched against
+ * the `mcp__<server>__` segment ONLY: an action verb such as `search_deals` is business logic, not a
+ * web channel, so matching the whole tool name made every CRM/issue-tracker search tool a public
+ * web tool and killed it under the URL allowlist and `confidentialRead` fences.
+ */
+const WEB_SERVICE_TOKENS = new Set([
+  'fetch', 'web', 'http', 'https', 'url', 'curl', 'scrape', 'scraper', 'crawl', 'crawler',
+  'search', 'brave', 'tavily', 'exa', 'firecrawl', 'perplexity', 'serper', 'serp',
+])
+/** Action names that are unambiguously a web/browser channel even on a business-named server. */
+const WEB_ACTION_NAMES = new Set(['fetch', 'fetch_url', 'web_search', 'http_fetch', 'navigate', 'goto', 'open_url'])
+
+/** MCP action verbs that only ever read or query; a tool whose action carries one of these is read-only. */
+const MCP_READ_VERBS = new Set([
+  'read', 'get', 'list', 'search', 'query', 'find', 'describe', 'show', 'inspect', 'preview',
+  'count', 'status', 'diff', 'log', 'logs', 'export', 'download', 'fetch', 'lookup', 'recall',
+  'summary', 'summarize', 'tree', 'head', 'tail', 'open', 'resolve', 'check', 'view', 'notes',
+  'stats', 'metrics', 'report', 'explain', 'validate', 'render', 'screenshot', 'scroll',
+])
+/**
+ * MCP action verbs with write / mutate / execute semantics (BUG-655). The list is a HINT, not the
+ * contract: an action carrying none of `MCP_READ_VERBS` is treated as mutating (fail-closed), so a
+ * verb this table has never seen cannot slip past the write fences the way `commit`/`push` did.
+ */
+const MCP_WRITE_VERBS = new Set([
+  'write', 'edit', 'patch', 'create', 'update', 'delete', 'remove', 'unlink', 'rmdir', 'mkdir',
+  'move', 'rename', 'copy', 'append', 'put', 'set', 'save', 'upsert', 'modify', 'truncate',
+  'chmod', 'chown', 'replace', 'commit', 'push', 'store', 'insert', 'add', 'apply', 'upload',
+  'send', 'post', 'publish', 'import', 'reset', 'restore', 'merge', 'run', 'execute', 'exec',
+  'archive', 'tag', 'checkout', 'deploy', 'install', 'uninstall', 'drop', 'revoke', 'grant',
+  'approve', 'reject', 'submit', 'assign', 'close', 'reopen', 'label', 'comment', 'reply',
+  'transfer', 'sync', 'flush', 'purge', 'migrate', 'seed', 'cancel', 'retry', 'trigger', 'invoke',
+  'call', 'notify', 'webhook', 'dispatch', 'emit', 'signal', 'kill', 'start', 'stop', 'restart',
+])
+
+/** Splitting a name into `[-_]`-separated tokens is how MCP services name their server and actions. */
+function nameTokens(value: string): readonly string[] {
+  return value.split(/[-_]/u).filter(part => part !== '').map(part => part.toLowerCase())
+}
+
+/** Split `mcp__<server>__<action>` into its two segments (`action` is `''` for a bare server tool). */
+export function splitMcpToolName(toolName: string): { readonly server: string; readonly action: string } | undefined {
+  if (!toolName.startsWith('mcp__')) return undefined
+  const rest = toolName.slice('mcp__'.length)
+  const sepIdx = rest.indexOf('__')
+  if (sepIdx < 0) return { server: rest, action: '' }
+  return { server: rest.slice(0, sepIdx), action: rest.slice(sepIdx + 2) }
+}
+
+/** Which side of the write fence an MCP action name falls on (`unknown` is treated as a write). */
+export type McpActionVerb = 'read' | 'write' | 'unknown'
+
+/** One-shot classification of an `mcp__<server>__<action>` tool name. */
+export interface McpToolClassification {
+  /** Browser automation service (Playwright/Chrome/CDP/...): subject to the upload fence. */
+  readonly browser: boolean
+  /** Public web/fetch/search channel: subject to the URL allowlist and SSRF fences. */
+  readonly web: boolean
+  /** Action carries write/execute semantics, or could not be classified (fail-closed). */
+  readonly mutating: boolean
+  /** Raw verb verdict, so callers can distinguish "known write" from "we do not know". */
+  readonly verb: McpActionVerb
+}
+
+/**
+ * The single source of truth for what an `mcp__<server>__<action>` tool name means (BUG-637/653/655).
+ *
+ * Both `tool-policy.ts` and `guard.ts` read this; deriving the answer twice is how `session_recall`
+ * and the web-name regex drifted apart in the first place.
+ *
+ * @param toolName - Candidate tool name.
+ * @returns Classification; non-MCP names classify as `{ browser: false, web: false, mutating: false, verb: 'read' }`.
+ */
+export function classifyMcpToolName(toolName: string): McpToolClassification {
+  const parts = splitMcpToolName(toolName)
+  if (parts === undefined) return { browser: false, web: false, mutating: false, verb: 'read' }
+  const serverTokens = nameTokens(parts.server)
+  const actionLower = parts.action.toLowerCase()
+  const browser = parts.server === 'playwright-mcp' || serverTokens.some(token => BROWSER_SERVICE_TOKENS.has(token))
+  const web = browser
+    || serverTokens.some(token => WEB_SERVICE_TOKENS.has(token))
+    || WEB_ACTION_NAMES.has(actionLower)
+  const actionTokens = nameTokens(parts.action)
+  const verb: McpActionVerb = actionTokens.some(token => MCP_WRITE_VERBS.has(token))
+    ? 'write'
+    : actionTokens.some(token => MCP_READ_VERBS.has(token))
+      ? 'read'
+      : 'unknown'
+  return { browser, web, mutating: verb !== 'read', verb }
+}
 
 /**
  * Return whether `toolName` is a browser automation MCP tool subject to browser upload/URL fences.
@@ -596,8 +681,7 @@ const MCP_MUTATING_ACTION_RE = new RegExp(`(?:^|[_-])(?:${MCP_MUTATING_ACTIONS.j
  * @returns True for Playwright/browser automation MCP tools, false for ordinary business MCP tools.
  */
 export function isBrowserMcpTool(toolName: string): boolean {
-  if (toolName.startsWith('mcp__playwright-mcp__')) return true
-  return toolName.startsWith('mcp__') && BROWSER_MCP_NAME_RE.test(toolName)
+  return classifyMcpToolName(toolName).browser
 }
 
 /**
@@ -607,23 +691,17 @@ export function isBrowserMcpTool(toolName: string): boolean {
  * @returns True when `toolName` opens web pages or fetches HTTP(S) URLs.
  */
 export function isBrowserOrWebTool(toolName: string): boolean {
-  if (EXTERNAL_WEB_TOOLS.has(toolName) || toolName.startsWith('browser_') || isBrowserMcpTool(toolName)) {
-    return true
-  }
-  return toolName.startsWith('mcp__') && WEB_MCP_NAME_RE.test(toolName)
+  if (EXTERNAL_WEB_TOOLS.has(toolName) || toolName.startsWith('browser_')) return true
+  return classifyMcpToolName(toolName).web
 }
 
 /**
  * Return whether an `mcp__<server>__<action>` tool name indicates mutating/write filesystem or state semantics.
  * @param toolName - MCP tool identifier to inspect.
- * @returns True when the MCP action segment denotes write/edit/delete/mkdir/move/set mutation.
+ * @returns True when the action is a write/execute verb OR cannot be classified (fail-closed).
  */
 export function isMcpMutatingToolName(toolName: string): boolean {
-  if (!toolName.startsWith('mcp__')) return false
-  const rest = toolName.slice('mcp__'.length)
-  const sepIdx = rest.indexOf('__')
-  const action = sepIdx >= 0 ? rest.slice(sepIdx + 2) : rest
-  return MCP_MUTATING_ACTION_RE.test(action)
+  return classifyMcpToolName(toolName).mutating
 }
 
 const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [

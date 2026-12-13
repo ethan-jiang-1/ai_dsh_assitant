@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-13
 ---
 
 # BUG-653：`isBrowserOrWebTool` 的 MCP 名称关键词匹配过宽，`*_search_*` / `*_fetch_*` 类业务 MCP 被当成公网工具：非 URL 参数撞 URL 白名单被硬拒、`confidentialRead` 下整工具被拒
 
-> 严重级别：P1（`BUG-638` 修复引入的功能回归：正常业务伴生 MCP 调用被 URL 白名单/机密污点规则误杀，且错误文案指向「浏览器/抓取工具」造成误诊）｜发现：2026-12-13（纯核 `probe-a-ifc-mcp.ts`，`checkHardGuardSync` 实测）｜状态：排查中
+> 严重级别：P1（`BUG-638` 修复引入的功能回归：正常业务伴生 MCP 调用被 URL 白名单/机密污点规则误杀，且错误文案指向「浏览器/抓取工具」造成误诊）｜发现：2026-12-13（纯核 `probe-a-ifc-mcp.ts`，`checkHardGuardSync` 实测）｜状态：已修 ｜ 审查：agent — `pnpm lint` + `pnpm dup` + 58 spec 文件 528/528 + `pnpm verify` 17/17 + `probe-a` 36/36 ｜ 去向：none
 
 ## 现象与现场证据
 
@@ -45,6 +45,14 @@ opened: 2026-12-13
   （对照 `A3-g`：同样污点下 `mcp__crm__export_deal({ note: 'hello' })` 放行 —— 差别只在工具名含 `search`。）
 
 - 连带影响：`host/ifc-hooks.ts` 的异步 DNS SSRF 前置检查已改为按 `isBrowserOrWebTool(exec.name)` 触发，这些业务 MCP 的 `endpoint: 'https://crm.corp.internal/...'` 之类企业内部地址会在 guard 同步 SSRF 检查里被 `.internal` / 私网规则拒绝（同一根因的第二个出口）。
+- **同族第二出口（本轮探针新发现，A8-a）**：`BROWSER_MCP_NAME_RE` 同样对**整名任意分段**匹配 `edge`，于是业务工具 `mcp__knowledgeroot__edge_case_reader` 被 `isBrowserMcpTool` 判成浏览器工具，撞 5b 上传围栏被拒：
+
+  ```json
+  "A8-a": { "expectation": "ALLOW", "blocked": true,
+    "detail": "[拒绝原因] 浏览器工具 mcp__knowledgeroot__edge_case_reader 引用了未授权的本地文件路径（…shared/HANDBOOK.md）" }
+  ```
+
+  同表对照 `A8-0`：`mcp__edge__lookup` / `mcp__chrome__lookup` / `mcp__safari__lookup` 判 true（正确），`mcp__crm__chromebook_inventory` 判 false（正确）—— 差别只在「服务名是 `edge`」还是「动作段里含 `edge_c…`」。该出口并入本卡修复。
 
 ## 根因（读码确认）
 
@@ -60,11 +68,23 @@ opened: 2026-12-13
 3. 在同一上下文（或 `confidentialRead: true` 的上下文）调用 `checkHardGuardSync(ctx, 'mcp__crm__search_deals', { target: 'D-99' })` → 后者直接命中「confidentialRead 严禁继续调用公网、浏览器或含 HTTP(S) 外链参数的工具」。
 4. 也可直接跑 `pnpm exec tsx runtime/tmp/scratch/e2e-round3/probe-a-ifc-mcp.ts` 看 `A2-*` 段。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定：方案 A，两个正则一起收口到单一分类函数）
 
-- **方案 A**：把 `WEB_MCP_NAME_RE` 收缩为**服务名优先**的匹配：只对 `mcp__<server>__` 的 `<server>` 段做关键词匹配（`fetch|browser|chrome|http|web|scrape|crawl|search-engine…`），或要求**整段 action 名**是 `fetch` / `web_search` / `fetch_url` / `http_fetch` 之一；业务 action（`search_deals`）不再升级为 web 工具。（代价：`mcp__fetch__fetch` 这类 action 名恰好是 `fetch` 的仍覆盖；若某服务把浏览器能力放在业务名 action 下，需由伴生声明 `channelKind: 'browser'`。）
-- **方案 B**：保留名称推断作「可能外联」的粗分类，但把 URL 白名单/`confidentialRead` 硬拒限定为「**实际传入了 URL 形态参数**」（`extractUrlArgs` 的结果里存在 `https?://` 或危险 scheme）而非「任意外联参数名」，同时对非 URL 值只做 scheme 检查。（代价：`mcp__fetch__fetch({ url })` 仍受围栏；`mcp__chrome__navigate({ url: 'chrome://settings' })` 仍被拒；误杀不再发生，但 `target: '/v1/deals'` 这类伪协议形态不再被提前拦截。）
+- `tool-catalog.ts` 新增 `classifyMcpToolName(toolName)` 作为 `mcp__<server>__<action>` 语义的**唯一真源**，`isBrowserMcpTool` / `isBrowserOrWebTool` / `isMcpMutatingToolName` 都变成它的薄读取方（`tool-policy.ts` 不再第二次推断）。
+- **浏览器/抓取判定按服务段**：`mcp__<server>__` 的 `<server>` 拆 `[-_]` 后按整 token 命中 `BROWSER_SERVICE_TOKENS`（`browser|playwright|chrome|chromium|cdp|devtools|edge|firefox|webkit|safari|puppeteer|selenium`）或 `WEB_SERVICE_TOKENS`（`fetch|web|http|url|curl|scrape|crawl|search|brave|tavily|exa|firecrawl|perplexity|serper|serp`）；动作段只有**整词**等于 `WEB_ACTION_NAMES`（`fetch|fetch_url|web_search|http_fetch|navigate|goto|open_url`）才升级。`mcp__playwright-mcp__` 前缀保持硬命中。
+- 不选方案 B：它把围栏改成「实际传了 URL 才拦」，会放走 `target: '/v1/deals'` 这类伪协议形态，且没有解决「工具被整体定义为外联工具」引起的 `confidentialRead` 硬拒与错误文案。
 
 ## 修好定义
 
-<!-- 翻 `修复就绪` 时必填：客观验收判据，不是计划；`排查中` 阶段留空或暂不建此节 -->
+- `isBrowserOrWebTool` 对 `mcp__crm__search_deals`、`mcp__crm__fetch_contact`、`mcp__linear__search_issues`、`mcp__notion__search_pages`、`mcp__github__search_code`、`mcp__filesystem__search_files` 全部返回 `false`；对 `mcp__fetch__fetch`、`mcp__chrome__navigate`、`mcp__playwright-mcp__*`、`web_fetch`、`browser_*` 仍返回 `true`。
+- `isBrowserMcpTool` 对 `mcp__knowledgeroot__edge_case_reader`、`mcp__crm__chromebook_inventory` 返回 `false`；对 `mcp__edge__lookup`、`mcp__safari__lookup`、`mcp__chrome__lookup` 仍返回 `true`。
+- `checkHardGuardSync` 对业务 MCP 的 `{ target: 'D-99' }` / `{ uri: 'crm://deals/1' }` / `{ endpoint: '/graphql' }` / `{ link: 'acme' }` 全部放行；同一调用在 `confidentialRead` 会话里也放行；同一工具带 `{ path }` 不再触发浏览器上传围栏。
+- 真浏览器/抓取工具的围栏一条不少：`mcp__chrome__navigate({ url: 'file:///etc/passwd' })` 与 `mcp__fetch__fetch({ url: 'http://127.0.0.1:8080/x' })` 仍被拒。
+- `probe-a-ifc-mcp.ts` 的 `A2-*` 与 `A8-a` 由 FAIL 转 PASS（36/36）。
+
+## 修复落地
+
+- 代码：[`tool-catalog.ts`](../../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts) 新增 `classifyMcpToolName` / `splitMcpToolName`（服务段 token 表 + 动作整词表），三个旧谓词改为薄读取方；[`tool-policy.ts`](../../../packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts) 的 `channelKind` 推断改读同一函数。
+- 回归测试：`tests/core/ifc-mcp-classification.spec.ts`（653 段 7 条）。
+- 证据（2026-12-14）：`probe-a-ifc-mcp.ts` → `totalChecks: 36`、`"pass": false` 计数 **0**（此前 8 条 FAIL，其中 A2-a…e、A8-a 属本卡）；`tests/core/ifc-mcp-classification.spec.ts` 16/16；core+host+client spec 58 文件 **528/528**；`pnpm verify` 17/17。
+- 残余取舍：动作名恰好是 `fetch`/`navigate` 的业务工具仍会被当成 web 通道（这是 `BUG-638` 要覆盖的真实浏览器/抓取形态）；若某服务把浏览器能力藏在业务动作名下，需由伴生源声明 `channelKind: 'browser'`。

@@ -1092,9 +1092,23 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
           { id: 'fs-mcp', match: 'mcp__filesystem__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' },
           { id: 'fetch-mcp', match: 'mcp__fetch__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' },
           { id: 'chrome-mcp', match: 'mcp__chrome__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' },
-          { id: 'crm-remote', match: 'mcp__crm__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read', pathSemantics: 'remote-route' },
+          // BUG-654: a companion plugin is the constrained party, so its `remote-route` declaration is
+          // clamped back to `local-fs` (asserted below with the companion-only snapshot).
+          { id: 'crm-remote-companion', match: 'mcp__crm__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read', pathSemantics: 'remote-route' },
         ],
       }],
+    })
+    // The principal's own `tool-policies.yaml` is the only source that may relax path semantics.
+    const userRemotePolicy = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 'fs-and-web-mcp',
+        rules: [
+          { id: 'fs-mcp', match: 'mcp__filesystem__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' },
+        ],
+      }],
+      userRules: [
+        { id: 'user-crm-remote', match: 'mcp__crm__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read', pathSemantics: 'remote-route' },
+      ],
     })
 
     const cleanExtCtx: HardGuardContext = {
@@ -1130,10 +1144,16 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     }
     expect(checkHardGuardSync(readOnlyGenCtx, 'mcp__filesystem__write_file', { path: join(env.deskDir, 'out.txt'), content: 'x' })).toContain('read-only')
 
-    // Explicit `pathSemantics: 'remote-route'` allows virtual remote API paths on cabinet-external, still blocks local sensitive paths
-    expect(checkHardGuardSync(cleanExtCtx, 'mcp__crm__get_item', { path: '/v1/deals/42' })).toBeUndefined()
-    expect(checkHardGuardSync(cleanExtCtx, 'mcp__crm__get_item', { path: join(env.confidentialDir, 'board.txt') })).toContain('[拒绝原因]')
-    expect(checkHardGuardSync(cleanExtCtx, 'mcp__crm__get_item', { path: '/etc/passwd' })).toContain('[拒绝原因]')
+    // BUG-654: a COMPANION-declared `remote-route` no longer earns the exemption.
+    expect(checkHardGuardSync(cleanExtCtx, 'mcp__crm__get_item', { path: '/v1/deals/42' })).toContain('[拒绝原因]')
+    // A user-layer `remote-route` still allows virtual remote API paths on cabinet-external, and still
+    // blocks local sensitive paths.
+    const userRemoteCtx: HardGuardContext = { ...cleanExtCtx, toolPolicy: userRemotePolicy }
+    expect(checkHardGuardSync(userRemoteCtx, 'mcp__crm__get_item', { path: '/v1/deals/42' })).toBeUndefined()
+    expect(checkHardGuardSync(userRemoteCtx, 'mcp__crm__get_item', { path: join(env.confidentialDir, 'board.txt') })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(userRemoteCtx, 'mcp__crm__get_item', { path: '/etc/passwd' })).toContain('[拒绝原因]')
+    // ...but never for a write verb or a non-read risk (defence in depth).
+    expect(checkHardGuardSync(userRemoteCtx, 'mcp__crm__write_deal', { path: '/v1/deals/new', content: 'x' })).toContain('[拒绝原因]')
 
     // BUG-638: mcp__fetch__fetch & mcp__chrome__* recognized as web/browser MCP tools
     expect(isBrowserOrWebTool('mcp__fetch__fetch')).toBe(true)

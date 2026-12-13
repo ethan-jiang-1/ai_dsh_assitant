@@ -12,9 +12,6 @@
 
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
-| [BUG-653](BUG-653-mcp-web-name-classification-false-positives.md) | P1 | 排查中 | `isBrowserOrWebTool` 的 MCP 名称关键词匹配过宽，`*_search_*` / `*_fetch_*` 类业务 MCP 被当成公网工具：非 URL 参数撞 URL 白名单被硬拒、`confidentialRead` 下整工具被拒 |
-| [BUG-654](BUG-654-companion-declared-remote-route-bypasses-fs-fences.md) | P1 | 排查中 | `pathSemantics: 'remote-route'` 由被约束的伴生插件自行声明即可关闭 5c/5d 全部本地路径围栏，写能力 MCP 可越界写宿主任意不存在的路径 |
-| [BUG-655](BUG-655-mcp-mutating-verb-list-gaps-bypass-write-fences.md) | P1 | 排查中 | MCP 写语义动词表缺 `commit/push/store/insert/add/apply/upload/import/reset/restore/merge/run/execute` 等，写能力 MCP 逃过只读席位与写围栏检查 |
 | [BUG-656](BUG-656-xlsx-silent-cell-truncation-and-corrupt-mislabel.md) | P1 | 排查中 | `read_document` 对宽表 `.xlsx` 静默截断到 4096 个非空单元格（无 `truncated` 标记），且列号越界被误报为「ZIP 损坏」并整簿丢弃 |
 | [BUG-657](BUG-657-external-deliverable-ingest-curated-trust.md) | P1 | 排查中 | `cabinet-external` 席位产出的交付物经 `ingest-deliverable` 进共享知识库时被标为 `trust: curated`，外源内容洗白进入全员可信集合 |
 | [BUG-658](BUG-658-kb-ingest-readme-filename-collision.md) | P1 | 排查中 | 知识入库按原文件名落盘，交付包主文件惯例 `README.md` 导致共享知识库被反复覆盖（后一次入库覆盖前一次内容，旧版只落 `.archive/`） |

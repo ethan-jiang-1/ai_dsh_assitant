@@ -124,6 +124,12 @@ export interface ToolPolicyDecision {
   readonly pathSemantics?: ToolPolicyPathSemantics
   /** Strictest declared/inferred channel kind across matching entries. */
   readonly channelKind?: ToolPolicyChannelKind
+  /**
+   * True when the strictest matched risk is `read` AND a **user-layer** rule declared it. This is the
+   * only sanctioned way to relax the fail-closed MCP verb inference for an unclassifiable action
+   * (BUG-655): a companion plugin can never widen it, and a KNOWN write verb is never relaxed.
+   */
+  readonly readOnlyIntent?: boolean
   /** Rule identifiers that matched this evaluation (for audit/diagnostics). */
   readonly matchedRuleIds: readonly string[]
   /** Concise diagnostic explanation when denied or gated. */
@@ -400,7 +406,12 @@ function clampToPhysicalCeiling(
   } else if (isBrowserOrWebTool(rule.match)) {
     channelKind = channelKind === 'browser' ? 'browser' : 'web-fetch'
   }
-  const pathSemantics: ToolPolicyPathSemantics = rule.pathSemantics === 'remote-route' && channelKind !== 'browser'
+  // BUG-654: `remote-route` turns off the 5b/5c/5d local path fences, so it is a RELAXATION and can
+  // only come from the principal (`tool-policies.yaml`, sourceKind `user`). A companion plugin is the
+  // party being constrained; letting it self-declare the exemption inverted the tighten-only invariant.
+  const pathSemantics: ToolPolicyPathSemantics = rule.pathSemantics === 'remote-route'
+    && channelKind !== 'browser'
+    && sourceKind === 'user'
     ? 'remote-route'
     : 'local-fs'
 
@@ -494,6 +505,7 @@ function mergeMatchingEntries(
   const pathSemantics: ToolPolicyPathSemantics = matched.length > 0 && matched.every(e => e.pathSemantics === 'remote-route')
     ? 'remote-route'
     : 'local-fs'
+  const readOnlyIntent = risk === 'read' && matched.some(e => e.sourceKind === 'user' && e.risk === 'read')
 
   const tierAllowed = allowedTiers.has(preset) && risk !== 'deny'
   const reason = tierAllowed
@@ -508,6 +520,7 @@ function mergeMatchingEntries(
     taint: { producesUntrusted, readsConfidential, requiresCleanOrigin },
     pathSemantics,
     ...(channelKind !== undefined ? { channelKind } : {}),
+    ...(readOnlyIntent ? { readOnlyIntent: true } : {}),
     matchedRuleIds,
     ...(reason !== undefined ? { reason } : {}),
   }
