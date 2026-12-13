@@ -23,7 +23,9 @@ import {
   SENSITIVE_USER_ENTRIES,
   credentialSegmentOf,
   extractToolPathArgs,
+  extractUnkeyedPathCandidates,
   extractUrlArgs,
+  isForbiddenAuthorizedDir,
   isInsideDir,
   resolveCanonicalSync,
 } from './paths.ts'
@@ -352,11 +354,22 @@ export function checkHardGuardSync(
   const sessionsCanonical = resolveCanonicalSync(join(ctx.dshHome, 'sessions'), ctx.sessionCwd)
   const advisorsRootCanonical = resolveCanonicalSync(join(ctx.dataDir, 'advisors'), ctx.sessionCwd)
   const ownAdvisorCanonical = resolveCanonicalSync(join(ctx.dataDir, 'advisors', ctx.seat.id), ctx.sessionCwd)
-  const authorizedCanonical: readonly CanonicalAuthorizedDir[] = ctx.seat.authorizedDirs.map(entry => ({
-    canonical: resolveCanonicalSync(entry.path, ctx.sessionCwd),
-    mode: entry.mode,
-    raw: entry.path,
-  }))
+  const authorizedCanonical: readonly CanonicalAuthorizedDir[] = ctx.seat.authorizedDirs
+    .map(entry => ({
+      canonical: resolveCanonicalSync(entry.path, ctx.sessionCwd),
+      mode: entry.mode,
+      raw: entry.path,
+    }))
+    // BUG-664: `authorizedDirs` is the widest read/write grant a seat has, so it is re-checked at
+    // THIS seam instead of trusting whichever loader produced the seat. The load-time validator is
+    // pure core and cannot know the host's `userHome`/`dshHome`; a hand-edited `seat.yaml`, an
+    // installed pack, or a symlink that realpaths into the home all arrive here. A forbidden root is
+    // dropped, which fails closed (the seat loses the grant) rather than open.
+    .filter(entry => isForbiddenAuthorizedDir(entry.canonical, {
+      userHome: userHomeCanonical,
+      dshHome: dshHomeCanonical,
+      dataDir: dataDirCanonical,
+    }) === undefined)
   const knowledgeCollections = ctx.knowledgeCollections ?? resolveSeatKnowledgeCollections({
     dataDir: ctx.dataDir,
     seat: ctx.seat,
@@ -453,7 +466,22 @@ export function checkHardGuardSync(
   }
 
   // 5. Path checks for path-bearing tools (with omitted path defaulting to sessionCwd!)
-  const pathArgs = extractToolPathArgs(toolName, args, ctx.sessionCwd)
+  const keyedPathArgs = extractToolPathArgs(toolName, args, ctx.sessionCwd)
+  // BUG-663: an `mcp__*` schema belongs to a companion plugin, so its argument names are not
+  // knowable here. Key-based extraction therefore has to be paired with a VALUE-driven pass:
+  // anything that unambiguously names a local location is fenced too, whatever it is called.
+  // The two axes differ in one way only — for an unkeyed candidate the *allowlist* half of 5c is
+  // applied only when the path exists. Without that gate a business route string such as
+  // `/graphql` would be mistaken for a host path (the regression BUG-653 fixed). Every DENY rule
+  // (credentials, control plane, sessions, confidential vault, sibling advisors, host-owned
+  // files, read-only authorized dirs) applies regardless of existence.
+  const unkeyedPathArgs = isMcpTool
+    ? extractUnkeyedPathCandidates(args).filter(candidate => !keyedPathArgs.includes(candidate))
+    : []
+  const fenceTargets: ReadonlyArray<{ readonly raw: string; readonly unkeyed: boolean }> = [
+    ...keyedPathArgs.map(raw => ({ raw, unkeyed: false })),
+    ...unkeyedPathArgs.map(raw => ({ raw, unkeyed: true })),
+  ]
   const isWrite = WRITE_TOOLS.has(toolName) || isMcpMutating
   const isRecursiveSearch = RECURSIVE_SEARCH_TOOLS.has(toolName)
   const isVerifyTool = VERIFY_TOOLS.has(toolName)
@@ -473,7 +501,7 @@ export function checkHardGuardSync(
         : /[/\\]seat\.yaml$/u.test(canonical)))
   }
 
-  for (const rawPath of pathArgs) {
+  for (const { raw: rawPath, unkeyed } of fenceTargets) {
     const canonical = resolveCanonicalSync(rawPath, ctx.sessionCwd)
     const tildeExpandedCanonical = rawPath === '~'
       ? userHomeCanonical
@@ -524,7 +552,8 @@ export function checkHardGuardSync(
     // BUG-654: defence in depth — even when the principal declared `remote-route`, a write or a
     // non-read risk never earns the exemption.
     if (
-      isNonBrowserMcp
+      !unkeyed
+      && isNonBrowserMcp
       && policyDecision.pathSemantics === 'remote-route'
       && !isWrite
       && policyDecision.risk === 'read'
@@ -538,7 +567,7 @@ export function checkHardGuardSync(
     }
 
     // 5b. MCP browser file upload fence: only allow files explicitly inside deskDir or authorizedDirs
-    if (isBrowserMcp) {
+    if (isBrowserMcp && (!unkeyed || existsSync(canonical))) {
       const inAllowedUploadRoot =
         inside(canonical, deskDirCanonical)
         || matchedAuth !== undefined
@@ -593,6 +622,10 @@ export function checkHardGuardSync(
         })
       }
       const controlPlane = isControlPlaneTarget(canonical, foldedCanonical)
+      // BUG-663: for an unkeyed candidate the positive allowlist only decides a path that actually
+      // exists on disk. A non-existent value is a business string until proven otherwise; every
+      // DENY above already ran for it independently of existence.
+      const allowlistApplies = !unkeyed || existsSync(canonical)
       const allowedExternal = controlPlane
         ? false
         : inside(canonical, deskDirCanonical)
@@ -604,7 +637,7 @@ export function checkHardGuardSync(
           || (!isWrite && !isVerifyTool && matchedKnowledge.matched && matchedKnowledge.classification !== 'confidential')
           || (!isWrite && !isVerifyTool && allowedAttachmentSet.has(foldedCanonical))
           || (matchedAuth !== undefined && (!isWrite || matchedAuth.mode === 'read-write'))
-      if (!allowedExternal) {
+      if (allowlistApplies && !allowedExternal) {
         return formatThreePartRefusal({
           reason: `路径 "${rawPath}" 不在情报外联档的允许访问边界内。`,
           impact: `工具 ${toolName} 越界读取/写入已被同步硬拒（真实路径：${canonical}）。`,

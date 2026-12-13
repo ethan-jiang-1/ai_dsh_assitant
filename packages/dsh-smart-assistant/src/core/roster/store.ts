@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
-import { isForbiddenAuthorizedDir, resolveCanonicalSync } from '../ifc/paths.ts'
+import { isForbiddenAuthorizedDir, resolveCanonicalSync, type ExternalRootBoundaries } from '../ifc/paths.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
@@ -83,8 +83,9 @@ function canonicalizeExistingPath(value: string): string {
 function validateAuthorizedDirs(
   raw: unknown,
   label: string,
-  preset?: CabinetPresetId,
-  clearance?: ClearanceLevel,
+  preset: CabinetPresetId | undefined,
+  clearance: ClearanceLevel | undefined,
+  boundaries: ExternalRootBoundaries | undefined,
 ): ReadResult<readonly AuthorizedDir[]> {
   if (raw === undefined) return ok([])
   if (!Array.isArray(raw)) return corrupt(`${label}.authorizedDirs must be an array`)
@@ -119,7 +120,10 @@ function validateAuthorizedDirs(
       trust = entry.trust as KnowledgeTrust
     }
     const resolved = canonicalizeExistingPath(resolve(entry.path))
-    const forbidden = isForbiddenAuthorizedDir(resolved)
+    // BUG-664: the load seam runs AFTER `canonicalizeExistingPath`, so a symlink that realpaths into
+    // `$HOME` is judged by its real target. Without the host boundaries this check only rejected the
+    // filesystem root, which is how a symlinked `authorizedDirs` entry re-opened BUG-581's hole.
+    const forbidden = isForbiddenAuthorizedDir(resolved, boundaries)
     if (forbidden !== undefined) return corrupt(`${label}.authorizedDirs[${i}].path ${forbidden}`)
     out.push({
       path: resolved,
@@ -223,6 +227,7 @@ export function validateSeatEntry(
   row: unknown,
   label: string,
   extraAllowedKeys?: ReadonlySet<string>,
+  boundaries?: ExternalRootBoundaries,
 ): ReadResult<SeatSpec> {
   if (!isPlainRecord(row)) return corrupt(`${label} must be a mapping`)
   const allowed = extraAllowedKeys === undefined ? SEAT_KEYS : new Set([...SEAT_KEYS, ...extraAllowedKeys])
@@ -257,7 +262,13 @@ export function validateSeatEntry(
   if (canConsult.kind !== 'ok') return canConsult
   const skills = validateStringList(row.skills, `${label}.skills`)
   if (skills.kind !== 'ok') return skills
-  const authDirs = validateAuthorizedDirs(row.authorizedDirs, label, row.preset as CabinetPresetId, row.clearance as ClearanceLevel)
+  const authDirs = validateAuthorizedDirs(
+    row.authorizedDirs,
+    label,
+    row.preset as CabinetPresetId,
+    row.clearance as ClearanceLevel,
+    boundaries,
+  )
   if (authDirs.kind !== 'ok') return authDirs
   const routing = validateRouting(row.routing, label)
   if (routing.kind !== 'ok') return routing
@@ -310,12 +321,13 @@ export function validateSeatEntry(
     row.preset as CabinetPresetId,
     row.clearance as ClearanceLevel,
     label,
+    boundaries,
   )
   if (knowledge.kind !== 'ok') return knowledge
   if (knowledge.value !== undefined) {
     for (const col of knowledge.value) {
       if (col.scope === 'mount') {
-        const forbidden = isForbiddenAuthorizedDir(canonicalizeExistingPath(resolve(col.path)))
+        const forbidden = isForbiddenAuthorizedDir(canonicalizeExistingPath(resolve(col.path)), boundaries)
         if (forbidden !== undefined) {
           return corrupt(`${label}.knowledge "${col.id}" mount path ${forbidden}`)
         }
@@ -351,7 +363,10 @@ export function validateSeatEntry(
 }
 
 /** Validate a decoded YAML value against the strict `CabinetManifest` whitelist schema. */
-export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifest> {
+export function validateCabinetManifest(
+  raw: unknown,
+  boundaries?: ExternalRootBoundaries,
+): ReadResult<CabinetManifest> {
   if (!isPlainRecord(raw)) return corrupt('cabinet.yaml root must be a YAML mapping')
   const extraTop = unknownKeys(raw, MANIFEST_KEYS)
   if (extraTop.length > 0) return corrupt(`cabinet.yaml contains unknown root key(s): ${extraTop.join(', ')}`)
@@ -371,7 +386,7 @@ export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifes
   const seenIds = new Set<string>()
   for (let i = 0; i < raw.seats.length; i += 1) {
     const label = `cabinet.yaml seats[${i}]`
-    const parsedSeat = validateSeatEntry(raw.seats[i], label)
+    const parsedSeat = validateSeatEntry(raw.seats[i], label, undefined, boundaries)
     if (parsedSeat.kind !== 'ok') return parsedSeat
     if (seenIds.has(parsedSeat.value.id)) return corrupt(`${label}.id "${parsedSeat.value.id}" is duplicated`)
     seenIds.add(parsedSeat.value.id)
@@ -413,14 +428,17 @@ export function resolvePrimarySeat(manifest: CabinetManifest): SeatSpec | undefi
 }
 
 /** Load and strictly validate `<dataDir>/cabinet.yaml`. Never silently defaults corrupt data. */
-export function loadCabinetManifest(dataDir: string): ReadResult<CabinetManifest> {
+export function loadCabinetManifest(
+  dataDir: string,
+  boundaries?: ExternalRootBoundaries,
+): ReadResult<CabinetManifest> {
   const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(CABINET_MANIFEST_FILE)
   if (rel.kind !== 'ok') return rel
   const parsed = opened.value.readYaml<unknown>(rel.value, (v): v is unknown => v !== undefined)
   if (parsed.kind !== 'ok') return parsed
-  return validateCabinetManifest(parsed.value)
+  return validateCabinetManifest(parsed.value, boundaries)
 }
 
 export class RevisionConflictError extends Error {

@@ -214,7 +214,13 @@ export class CabinetHostService extends Service {
     // A missing data directory reads as `absent` (there is nothing to parse yet); only a present
     // directory that fails to resolve is a real refusal.
     const load = (): ReturnType<typeof loadCabinetManifest> =>
-      existsSync(this.dataDir) ? loadEffectiveCabinetManifest(this.dataDir) : { kind: 'absent' }
+      existsSync(this.dataDir)
+        ? loadEffectiveCabinetManifest(this.dataDir, {
+          dataDir: this.dataDir,
+          dshHome: this.dshHome,
+          userHome: this.userHome,
+        })
+        : { kind: 'absent' }
     let loaded = load()
     if (loaded.kind === 'corrupt' || loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
       const detail = 'reason' in loaded ? loaded.reason : loaded.kind

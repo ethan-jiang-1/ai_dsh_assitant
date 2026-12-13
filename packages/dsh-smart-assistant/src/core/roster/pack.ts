@@ -13,6 +13,7 @@ import { buildFrozenPromptSnapshot, PEER_ROUTING_CUE_MAX_CHARS, type CabinetSess
 import { loadHomeToolPolicies } from '../ifc/tool-policy-store.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { BOUND_ONLY_HOST_TOOLS } from '../ifc/tool-catalog.ts'
+import type { ExternalRootBoundaries } from '../ifc/paths.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
 import { asRelativePath } from '../safety/paths.ts'
@@ -513,9 +514,10 @@ const SEAT_YAML_EXTRA_KEYS = new Set(['routines'])
 export function parseAndValidateSeatYaml(
   raw: unknown,
   expectedSeatId: string,
+  boundaries?: ExternalRootBoundaries,
 ): ReadResult<{ readonly seat: SeatSpec; readonly routines: readonly RoutineSpec[] }> {
   const label = `advisors/${expectedSeatId}/seat.yaml`
-  const validated = validateSeatEntry(raw, label, SEAT_YAML_EXTRA_KEYS)
+  const validated = validateSeatEntry(raw, label, SEAT_YAML_EXTRA_KEYS, boundaries)
   if (validated.kind !== 'ok') return validated
   if (validated.value.id !== expectedSeatId) {
     return corrupt(`${label}.id "${validated.value.id}" does not match folder name "${expectedSeatId}"`)
@@ -560,7 +562,7 @@ export function compilePackDirectory(packDir: string): ReadResult<CompiledCabine
     if (seatRel.kind !== 'ok') return seatRel
     const seatRaw = opened.value.readYaml<unknown>(seatRel.value, (v): v is unknown => v !== undefined)
     if (seatRaw.kind !== 'ok') return seatRaw
-    const parsedSeat = parseAndValidateSeatYaml(seatRaw.value, seatId)
+    const parsedSeat = parseAndValidateSeatYaml(seatRaw.value, seatId, { dataDir: resolve(packDir) })
     if (parsedSeat.kind !== 'ok') return parsedSeat
     seats.push(parsedSeat.value.seat)
     for (const r of parsedSeat.value.routines) {
@@ -578,7 +580,7 @@ export function compilePackDirectory(packDir: string): ReadResult<CompiledCabine
     activePack: pack.id,
     seats,
   }
-  const validatedManifest = validateCabinetManifest(manifestCandidate)
+  const validatedManifest = validateCabinetManifest(manifestCandidate, { dataDir: resolve(packDir) })
   if (validatedManifest.kind !== 'ok') return validatedManifest
 
   const resolvedPrimary = resolvePrimarySeat(validatedManifest.value)
@@ -688,8 +690,12 @@ export function loadHomePackManifest(dataDir: string): ReadResult<PackManifest> 
  * declarative definitions while preserving runtime `currentSessionId`, `revision`, and `deskDir`.
  * Rejects symlinks or escaping targets under `advisors/` fail-closed.
  */
-export function loadEffectiveCabinetManifest(dataDir: string): ReadResult<CabinetManifest> {
-  const base = loadCabinetManifest(dataDir)
+export function loadEffectiveCabinetManifest(
+  dataDir: string,
+  boundaries?: ExternalRootBoundaries,
+): ReadResult<CabinetManifest> {
+  const scoped: ExternalRootBoundaries = boundaries ?? { dataDir: resolve(dataDir) }
+  const base = loadCabinetManifest(dataDir, scoped)
   if (base.kind !== 'ok') return base
 
   const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
@@ -719,7 +725,7 @@ export function loadEffectiveCabinetManifest(dataDir: string): ReadResult<Cabine
     if (rawRead.kind !== 'ok') return rawRead
     const parsedRaw = parseYamlDocument<unknown>(rawRead.value, (v): v is unknown => v !== undefined)
     if (parsedRaw.kind !== 'ok') return parsedRaw
-    const validatedSeat = parseAndValidateSeatYaml(parsedRaw.value, seat.id)
+    const validatedSeat = parseAndValidateSeatYaml(parsedRaw.value, seat.id, scoped)
     if (validatedSeat.kind !== 'ok') return validatedSeat
     mergedSeats.push({
       ...validatedSeat.value.seat,
@@ -732,7 +738,7 @@ export function loadEffectiveCabinetManifest(dataDir: string): ReadResult<Cabine
   return validateCabinetManifest({
     ...base.value,
     seats: mergedSeats,
-  })
+  }, scoped)
 }
 
 /** Inspect and validate either a blueprint pack directory (`packDir`) or an active `<cabinetHome>` (`dataDir`). */

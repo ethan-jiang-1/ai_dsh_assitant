@@ -109,6 +109,8 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-658](BUG-658-kb-ingest-readme-filename-collision.md) | 知识入库按原文件名落盘，交付包惯例 `README.md` 导致反复覆盖；改为「内容哈希 + 来源登记表」三态判定（幂等 / 同源替代 / 异源限定名） | 2026-12-14 |
 | [BUG-660](BUG-660-collection-level-trust-ratchet-degrades-curated-handbook.md) | 单篇外源文档入库把整个集合降级为 `external-untrusted`；改为文档级 `untrustedFiles` 登记，集合保持 `curated` | 2026-12-14 |
 | [BUG-661](BUG-661-collections-form-index-ingest-orphan-invisible.md) | `collections:` 形态 `index.yaml` 下入库写集合根成孤儿（`kb_search` 0 命中）；新增 `resolveKnowledgeIngestTarget` 解析容器形态，多集合无根条目时 400 列候选 | 2026-12-14 |
+| [BUG-663](BUG-663-mcp-path-fence-arg-key-blindspot.md) | `mcp__*` 路径围栏只认 15 个参数键名 → 改为按参数值识别的 fail-closed 围栏（负向规则对不存在的目标同样生效，正向白名单以存在性为门，业务串不回归） | 2026-12-14 |
+| [BUG-664](BUG-664-authorized-dirs-load-seam-no-boundaries.md) | `authorizedDirs` 加载接缝无边界 + 符号链接 laundering → 加载链补 `userHome`/`dshHome`/`dataDir` 边界并 fail-loud，执行点对 canonical 后仍命中禁止根的授权目录直接丢弃 | 2026-12-14 |
 
 ## 冷史归档（L1 / L2）
 

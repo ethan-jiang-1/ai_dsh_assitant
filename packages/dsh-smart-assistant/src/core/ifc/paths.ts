@@ -288,6 +288,7 @@ const SINGLE_PATH_KEYS = [
   'cd',
   'target',
   'source',
+  'sourcePath',
   'destination',
   'deliverable_dir',
   'deliverableDir',
@@ -356,6 +357,74 @@ export function extractToolPathArgs(
     found.push(sessionCwd)
   }
   return found
+}
+
+/** POSIX-style absolute path (`/x`), deliberately excluding protocol-relative `//host`. */
+const ABSOLUTE_POSIX_RE = /^\/(?!\/)/u
+/** Windows drive-rooted path (`C:\x` / `C:/x`). */
+const ABSOLUTE_WIN_RE = /^[A-Za-z]:[\\/]/u
+/** Home-rooted path (`~`, `~/x`, `~\x`). */
+const TILDE_PREFIX_RE = /^~($|[\\/])/u
+
+/**
+ * True when a bare string is unambiguously a filesystem location rather than a business value.
+ *
+ * Used only on the **unkeyed** axis (BUG-663): an MCP server decides its own argument names, so the
+ * server side must not depend on knowing them. The predicate is intentionally narrow — absolute
+ * paths, home-rooted paths, explicit `./` and `..` traversals — so ordinary payloads such as a deal
+ * id (`D-99`), a scheme (`crm://deals/1`) or a relative API route (`graphql`) stay business data.
+ *
+ * @param value - Candidate argument value.
+ * @returns True when the value should be fenced as a local filesystem path.
+ */
+export function looksLikeLocalPath(value: string): boolean {
+  const trimmed = value.trim()
+  if (trimmed === '') return false
+  if (ABSOLUTE_POSIX_RE.test(trimmed) || ABSOLUTE_WIN_RE.test(trimmed)) return true
+  if (TILDE_PREFIX_RE.test(trimmed)) return true
+  if (trimmed.startsWith('./') || trimmed.startsWith('.\\')) return true
+  return trimmed.split(/[\\/]+/u).some(segment => segment === '..')
+}
+
+/**
+ * Collect path-looking argument VALUES from an MCP tool call, whatever their key is named
+ * (BUG-663).
+ *
+ * `mcp__<server>__<action>` schemas belong to a companion plugin, so the guard cannot know the
+ * parameter names it must fence. Key-based extraction therefore fails open the moment a server
+ * uses `target_file` / `filename` / `file` / `dir_path` / `items[].path` instead of `path`: with no
+ * extracted path, every path fence (5a credentials, 5a-2 control plane, 5b upload, 5c external
+ * read, 5d write) is skipped entirely. This value-driven pass restores the invariant "an
+ * unclassifiable argument is treated as a path", the same fail-closed rule BUG-655 applied to the
+ * write-verb axis.
+ *
+ * @param args - Raw tool arguments.
+ * @param maxDepth - Recursion limit for nested objects/arrays (default 4).
+ * @returns Trimmed candidate values, de-duplicated, in first-seen order.
+ */
+export function extractUnkeyedPathCandidates(args: Record<string, unknown>, maxDepth = 4): readonly string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const walk = (node: unknown, depth: number): void => {
+    if (depth > maxDepth) return
+    if (typeof node === 'string') {
+      const trimmed = node.trim()
+      if (trimmed !== '' && !seen.has(trimmed) && looksLikeLocalPath(trimmed)) {
+        seen.add(trimmed)
+        out.push(trimmed)
+      }
+      return
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1)
+      return
+    }
+    if (node !== null && typeof node === 'object') {
+      for (const value of Object.values(node as Record<string, unknown>)) walk(value, depth + 1)
+    }
+  }
+  walk(args, 0)
+  return out
 }
 
 const URL_KEYS = new Set([
