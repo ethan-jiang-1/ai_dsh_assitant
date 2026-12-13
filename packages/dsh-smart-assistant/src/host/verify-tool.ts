@@ -451,6 +451,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             format: { type: 'string', required: true },
             totalLines: { type: 'integer', required: true },
             truncated: { type: 'boolean', required: true },
+            omittedCells: { type: 'integer' },
             content: { type: 'string', required: true },
             error: { type: 'string' },
           },
@@ -458,7 +459,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         render: (_args, value) => [{
           type: 'text',
           text: value.ok
-            ? `[${value.format} | ${value.path} | lines=${value.totalLines}${value.truncated ? ' (truncated)' : ''}]\n${value.content}`
+            ? `[${value.format} | ${value.path} | lines=${value.totalLines}${value.truncated ? ' (truncated)' : ''}`
+              + `${typeof value.omittedCells === 'number' && value.omittedCells > 0 ? ` ${value.omittedCells} cells omitted` : ''}]\n${value.content}`
             : `read_document error: ${value.error ?? 'unknown failure'}`,
         }],
       },
@@ -478,6 +480,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           format: extracted.format,
           totalLines: extracted.totalLines,
           truncated: extracted.truncated,
+          ...(extracted.omittedCells !== undefined ? { omittedCells: extracted.omittedCells } : {}),
           content: isUntrusted ? wrapUntrustedExternalContent(`doc:${extracted.path}`, extracted.content) : extracted.content,
           ...(extracted.error !== undefined ? { error: extracted.error } : {}),
         })

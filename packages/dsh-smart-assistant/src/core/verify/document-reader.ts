@@ -31,6 +31,8 @@ export interface DocumentExtractResult {
   readonly format: 'text' | 'docx' | 'xlsx' | 'pptx' | 'pdf' | 'unsupported'
   readonly totalLines: number
   readonly truncated: boolean
+  /** Non-empty cells dropped by the per-row ceiling; surfaced to the caller, never swallowed (BUG-656). */
+  readonly omittedCells?: number
   readonly content: string
   readonly error?: string
 }
@@ -265,6 +267,10 @@ function extractXmlElements(
 interface ZipExtractResult {
   readonly lines: string[]
   readonly corrupt: boolean
+  /** Non-empty cells dropped by the per-row ceiling (BUG-656: the caller must report this). */
+  readonly omittedCells?: number
+  /** Set when a cell reference is outside OOXML's XFD ceiling, reported separately from ZIP damage. */
+  readonly columnOverflow?: { readonly ref: string; readonly limit: number }
 }
 
 function stripPhoneticRuns(xml: string): string {
@@ -309,7 +315,12 @@ function extractPptxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
 
 const MAX_XLSX_COL_INDEX = 16_383 // OOXML Excel maximum column XFD (16,384 columns, 0-based)
 const MAX_XLSX_COL_GAP = 64 // Bound tab-padding across sparse wide rows to prevent memory/output blowup
-const MAX_XLSX_CELLS_PER_ROW = 4_096
+/**
+ * BUG-656: the per-row ceiling is gone (OOXML's 16,384 columns already bound a legal row), so a wide
+ * but legal sheet is never silently cut. What remains is a per-DOCUMENT cell budget — reachable by a
+ * real workbook — whose omissions are reported rather than swallowed.
+ */
+const MAX_XLSX_CELLS_PER_DOCUMENT = 400_000
 
 function columnLettersToIndex(letters: string): number {
   if (letters.length === 0 || letters.length > 3) return -1
@@ -340,6 +351,8 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
     .filter(e => /^xl\/worksheets\/sheet\d+\.xml$/i.test(e.name))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
   const lines: string[] = []
+  let omittedCells = 0
+  let cellBudget = MAX_XLSX_CELLS_PER_DOCUMENT
   for (const [idx, sheet] of sheets.entries()) {
     lines.push(`[Sheet ${idx + 1}]`)
     const xml = sheet.data.toString('utf8')
@@ -354,7 +367,14 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
         const colLetters = (refMatch?.[1] ?? refMatch?.[2])?.toUpperCase()
         const targetIdx = colLetters !== undefined ? columnLettersToIndex(colLetters) : nextSeqIdx
         if (targetIdx < 0 || targetIdx > MAX_XLSX_COL_INDEX) {
-          return { lines: [], corrupt: true }
+          // BUG-656: an out-of-range column is a malformed CELL, not a damaged archive — reporting it
+          // as "Corrupt or invalid XLSX ZIP archive" threw away the whole (otherwise readable) book.
+          const refMatchRaw = /\br=(?:"([^"]+)"|'([^']+)')/i.exec(attrs)
+          return {
+            lines: [],
+            corrupt: false,
+            columnOverflow: { ref: refMatchRaw?.[1] ?? refMatchRaw?.[2] ?? colLetters ?? '(unlabelled)', limit: MAX_XLSX_COL_INDEX + 1 },
+          }
         }
         nextSeqIdx = targetIdx + 1
         const isShared = /\bt=(?:"s"|'s')/.test(attrs)
@@ -367,8 +387,13 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
         } else if (inlineRuns.length > 0) {
           val = inlineRuns.map(t => decodeXmlEntities(t.body)).join('')
         }
-        if (val !== '' && rowCells.size < MAX_XLSX_CELLS_PER_ROW) {
-          rowCells.set(targetIdx, val)
+        if (val !== '') {
+          if (cellBudget > 0) {
+            rowCells.set(targetIdx, val)
+            cellBudget -= 1
+          } else {
+            omittedCells += 1
+          }
         }
       }
       if (rowCells.size > 0) {
@@ -377,17 +402,18 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
         let prevCol = 0
         for (const [i, entry] of sorted.entries()) {
           const [col, val] = entry
-          const pad = i === 0
-            ? Math.min(col, MAX_XLSX_COL_GAP)
-            : Math.min(Math.max(1, col - prevCol), MAX_XLSX_COL_GAP)
-          rowText += `${'\t'.repeat(pad)}${val}`
+          const desiredPad = i === 0 ? col : Math.max(1, col - prevCol)
+          const pad = Math.min(desiredPad, MAX_XLSX_COL_GAP)
+          // BUG-656: a clamped gap silently mis-aligned columns; mark the elision instead.
+          const gapMarker = desiredPad > pad ? `[+${desiredPad - pad} cols]` : ''
+          rowText += `${'\t'.repeat(pad)}${gapMarker}${val}`
           prevCol = col
         }
         lines.push(rowText)
       }
     }
   }
-  return { lines, corrupt: false }
+  return { lines, corrupt: false, ...(omittedCells > 0 ? { omittedCells } : {}) }
 }
 
 function unescapePdfString(raw: string): string {
@@ -462,6 +488,8 @@ export type DocumentLinesResult =
     readonly format: Exclude<DocumentExtractResult['format'], 'unsupported'>
     readonly lines: readonly string[]
     readonly budgetExceeded: boolean
+    /** Non-empty cells dropped by the per-row ceiling; >0 must be surfaced, never silently swallowed. */
+    readonly omittedCells?: number
   }
   | {
     readonly ok: false
@@ -510,7 +538,23 @@ export function extractDocumentLines(canonicalPath: string): DocumentLinesResult
       if (zipRes.corrupt) {
         return { ok: false, path: canonicalPath, format, error: `Corrupt or invalid ${format.toUpperCase()} ZIP archive` }
       }
-      return { ok: true, path: canonicalPath, format, lines: zipRes.lines, budgetExceeded: budget.exceeded }
+      if (zipRes.columnOverflow !== undefined) {
+        return {
+          ok: false,
+          path: canonicalPath,
+          format,
+          error: `Cell reference "${zipRes.columnOverflow.ref}" is outside the ${format.toUpperCase()} grid `
+            + `(maximum ${zipRes.columnOverflow.limit} columns, XFD); the workbook is not corrupt, that cell is.`,
+        }
+      }
+      return {
+        ok: true,
+        path: canonicalPath,
+        format,
+        lines: zipRes.lines,
+        budgetExceeded: budget.exceeded,
+        ...(zipRes.omittedCells !== undefined ? { omittedCells: zipRes.omittedCells } : {}),
+      }
     } catch (err) {
       return {
         ok: false,
@@ -542,7 +586,14 @@ export function extractDocumentLines(canonicalPath: string): DocumentLinesResult
 /** Format a bounded `L<n>:` window from extracted document lines. */
 export function formatDocumentLineWindow(
   rawLines: readonly string[],
-  options: { readonly startLine?: number; readonly maxLines: number; readonly maxChars: number; readonly budgetExceeded?: boolean },
+  options: {
+    readonly startLine?: number
+    readonly maxLines: number
+    readonly maxChars: number
+    readonly budgetExceeded?: boolean
+    /** Non-empty cells dropped by the extractor ceiling; surfaced as a trailing sentinel (BUG-656). */
+    readonly omittedCells?: number
+  },
 ): { readonly content: string; readonly truncated: boolean } {
   const startLine = Math.max(1, options.startLine ?? 1)
   const slice = rawLines.slice(startLine - 1, startLine - 1 + options.maxLines)
@@ -567,6 +618,12 @@ export function formatDocumentLineWindow(
     break
   }
 
+  const omittedCells = options.omittedCells ?? 0
+  if (omittedCells > 0) {
+    // Honesty marker: the row content is incomplete and the caller must not present it as the whole.
+    numbered.push(`…[+${omittedCells} cells omitted by the document cell budget]`)
+    truncated = true
+  }
   return { content: numbered.join('\n'), truncated }
 }
 
@@ -589,6 +646,7 @@ export function extractDocumentText(canonicalPath: string, options: DocumentExtr
     maxLines,
     maxChars,
     budgetExceeded: extracted.budgetExceeded,
+    ...(extracted.omittedCells !== undefined ? { omittedCells: extracted.omittedCells } : {}),
   })
   const trailingTruncated = extracted.budgetExceeded || startLine - 1 + slice.length < extracted.lines.length || formatted.content.split('\n').length < slice.length
   return {
@@ -596,7 +654,8 @@ export function extractDocumentText(canonicalPath: string, options: DocumentExtr
     path: canonicalPath,
     format: extracted.format,
     totalLines: extracted.lines.length,
-    truncated: trailingTruncated || (formatted.truncated && startLine === 1),
+    truncated: trailingTruncated || (formatted.truncated && startLine === 1) || (extracted.omittedCells ?? 0) > 0,
+    ...(extracted.omittedCells !== undefined ? { omittedCells: extracted.omittedCells } : {}),
     content: formatted.content,
   }
 }

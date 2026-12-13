@@ -19,6 +19,18 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
+/** Spreadsheet-style column letters for a 0-based index (0 -> A, 16383 -> XFD). */
+function columnName(index: number): string {
+  let n = index + 1
+  let out = ''
+  while (n > 0) {
+    const rem = (n - 1) % 26
+    out = String.fromCharCode(65 + rem) + out
+    n = Math.floor((n - 1) / 26)
+  }
+  return out
+}
+
 function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'core-doc-limits-'))
   dirs.push(dir)
@@ -379,6 +391,97 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(lines[3]).toBe('L4: Ops\t\t60000')
     expect(lines[4]).toBe('L5: Eng\t\t70000')
     expect(lines[5]).toBe('L6: CONFIDENTIAL_LOSS\tNET_PROFIT')
+  })
+
+  it('BUG-656: reports omitted cells for a wide legal sheet instead of returning a silent prefix', () => {
+    const dir = tempDir()
+    const cells = Array.from({ length: 5_000 }, (_, i) => `<c r="${columnName(i)}1"><v>${i}</v></c>`).join('')
+    const path = join(dir, 'wide.xlsx')
+    writeFileSync(path, buildZip([{
+      name: 'xl/worksheets/sheet1.xml',
+      bytes: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>'
+        + `<row r="1">${cells}</row>`
+        + '</sheetData></worksheet>',
+        'utf8',
+      ),
+    }]))
+
+    const res = extractDocumentText(path)
+    expect(res.ok).toBe(true)
+    // The per-row ceiling is gone: a 5,000-cell legal row is returned whole, nothing is omitted.
+    expect(res.omittedCells).toBeUndefined()
+    expect(res.truncated).toBe(false)
+    expect(res.content).toContain('4999')
+  })
+
+  it('BUG-656: reports the document cell budget honestly once it is actually reached', () => {
+    const dir = tempDir()
+    // 26 rows x 16,384 columns = 425,984 non-empty cells, past the 400,000 per-document budget.
+    const row = Array.from({ length: 16_384 }, (_, i) => `<c r="${columnName(i)}1"><v>${i}</v></c>`).join('')
+    const rows = Array.from({ length: 26 }, (_, r) => `<row r="${r + 1}">${row}</row>`).join('')
+    const path = join(dir, 'clamped.xlsx')
+    writeFileSync(path, buildZip([{
+      name: 'xl/worksheets/sheet1.xml',
+      bytes: deflateRawSync(Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>'
+        + rows
+        + '</sheetData></worksheet>',
+        'utf8',
+      )),
+      method: 8,
+    }]))
+
+    const res = extractDocumentText(path)
+    expect(res.ok).toBe(true)
+    expect(res.omittedCells ?? 0).toBeGreaterThan(0)
+    expect(res.truncated).toBe(true)
+    expect(res.content).toContain('cells omitted by the document cell budget')
+  })
+
+  it('BUG-656: a cell outside the XFD grid is a bad CELL, not a corrupt ZIP archive', () => {
+    const dir = tempDir()
+    const path = join(dir, 'bomb.xlsx')
+    writeFileSync(path, buildZip([{
+      name: 'xl/worksheets/sheet1.xml',
+      bytes: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>'
+        + '<row r="1"><c r="A1"><v>1</v></c><c r="ZZZZZZ1"><v>2</v></c></row>'
+        + '</sheetData></worksheet>',
+        'utf8',
+      ),
+    }]))
+
+    const res = extractDocumentText(path)
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('ZZZZZZ1')
+    expect(res.error).toContain('16384')
+    expect(res.error).not.toContain('Corrupt or invalid')
+
+    // A genuinely damaged archive keeps the corrupt wording.
+    const broken = join(dir, 'broken.xlsx')
+    writeFileSync(broken, Buffer.from('not-a-zip', 'utf8'))
+    const brokenRes = extractDocumentText(broken)
+    expect(brokenRes.ok).toBe(false)
+    expect(brokenRes.error).toContain('Corrupt or invalid')
+  })
+
+  it('BUG-656: marks a clamped column gap instead of silently shifting columns', () => {
+    const dir = tempDir()
+    const path = join(dir, 'gap.xlsx')
+    // 96 empty columns between two filled ones exceeds MAX_XLSX_COL_GAP (64).
+    writeFileSync(path, buildZip([{
+      name: 'xl/worksheets/sheet1.xml',
+      bytes: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>'
+        + '<row r="1"><c r="A1"><v>1</v></c><c r="CU1"><v>2</v></c></row>'
+        + '</sheetData></worksheet>',
+        'utf8',
+      ),
+    }]))
+    const res = extractDocumentText(path)
+    expect(res.ok).toBe(true)
+    expect(res.content).toMatch(/\[\+\d+ cols\]/u)
   })
 
   it('BUG-371: checkCitations & readCitedSource inspect beyond 1000-line/500-line preview caps and report truncated accurately', () => {

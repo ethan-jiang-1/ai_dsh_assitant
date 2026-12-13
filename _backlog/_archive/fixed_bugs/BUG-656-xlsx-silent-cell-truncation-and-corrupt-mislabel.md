@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-13
 ---
 
 # BUG-656：`read_document` 对宽表 `.xlsx` 静默截断到 4096 个非空单元格（无 `truncated` 标记），且列号越界被误报为「ZIP 损坏」并整簿丢弃
 
-> 严重级别：P1（数据完整性/可核验性：宽表被静默截断后仍以成功返回，模型与核验链路会把残缺数据当全文；单列越界让整本工作簿不可读且错误文案误导）｜发现：2026-12-13（真实 Harness `read_document` 执行 + 纯核 `extractDocumentLines` 实测，`probe-b-knowledge.ts` / `probe-f-host3.ts`）｜状态：排查中
+> 严重级别：P1（数据完整性/可核验性：宽表被静默截断后仍以成功返回，模型与核验链路会把残缺数据当全文；单列越界让整本工作簿不可读且错误文案误导）｜发现：2026-12-13（真实 Harness `read_document` 执行 + 纯核 `extractDocumentLines` 实测，`probe-b-knowledge.ts` / `probe-f-host3.ts`）｜状态：已修 ｜ 审查：agent — `pnpm lint` + `pnpm dup` + 59 spec 文件 541/541 + `pnpm verify` 17/17 ｜ 去向：none
 
 ## 现象与现场证据
 
@@ -54,11 +54,24 @@ opened: 2026-12-13
 3. 生成列越界簿：`<row r="1"><c r="ZZZZZZ1"><v>1</v></c></row>`，写成 `inbox/bomb.xlsx`，再 `read_document` / `/api/cabinet.source?target=inbox/bomb.xlsx` → `Corrupt or invalid XLSX ZIP archive`。
 4. 或跑 `pnpm exec tsx runtime/tmp/scratch/e2e-round3/probe-f-host3.ts`（F4）与 `probe-b-knowledge.ts`（B6）。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定：方案 A 的严格版 —— 上限提到真上限，剩下的截断必须自报）
 
-- **方案 A**：给 `ZipExtractResult` / `DocumentLinesResult` 增加 `truncatedCells?: number`（或复用 `budgetExceeded` 语义）并把计数透传到 `read_document` / `verify_deliverable` 的返回文本与 `truncated` 字段；同时把单列上限提到 OOXML 的 `XFD`(16,384)，`MAX_XLSX_CELLS_PER_ROW` 提高到与列上限一致或改为按输出字节预算截断（例如 256 KB）并如实标记。（代价：宽表输出体积变大，需要按行/字节预算控制返回长度。）
-- **方案 B**：不改上限，但把「被丢弃的单元格数」写进行尾哨兵（如 `…[+904 cells omitted]`）并在 `read_document` 头部标注 `truncated: true`；列号越界单独返回 `Column reference out of OOXML limits (XFD)`，不再复用 ZIP 损坏文案。（代价：仍是截断语义，只是诚实化；列越界簿依旧不可读，但诊断准确。）
+- **删掉不可达的每行上限**：`MAX_XLSX_CELLS_PER_ROW = 4_096` 小于 OOXML 的 `XFD`（16,384 列），既是静默丢数据的根源，又比规范更严。改为按整簿预算 `MAX_XLSX_CELLS_PER_DOCUMENT = 400_000` 计（真实工作簿可触达），每行仍受 16,384 列的物理上限。
+- **新增诚实通道**：`ZipExtractResult` 增 `omittedCells?: number` 与 `columnOverflow?: { ref, limit }`；`DocumentLinesResult.ok` / `DocumentExtractResult` 增 `omittedCells?`；`formatDocumentLineWindow` 在 `omittedCells > 0` 时置 `truncated: true` 并追加行尾哨兵 `…[+N cells omitted by the document cell budget]`；`read_document` 的渲染头追加 `N cells omitted` 并在 output schema 暴露 `omittedCells`。
+- **列号越界与 ZIP 损坏分开**：越界单元格返回 `Cell reference "ZZZZZZ1" is outside the XLSX grid (maximum 16384 columns, XFD); the workbook is not corrupt, that cell is.`，真损坏仍报 `Corrupt or invalid XLSX ZIP archive`。
+- **间隙钳位不静默**：`MAX_XLSX_COL_GAP` 钳位处输出 `[+N cols]` 标记，列对齐信息不再无声丢失。
+- 不选方案 B（只改文案不改上限）：它保留了 4,096 的静默截断，而"宽表 5,000 单元格"是合法输入，正确做法是能读就全读。
 
 ## 修好定义
 
-<!-- 翻 `修复就绪` 时必填：客观验收判据，不是计划；`排查中` 阶段留空或暂不建此节 -->
+- 5,000 个非空单元格的合法宽表：`read_document` / `extractDocumentText` 返回 `omittedCells === undefined`、`truncated === false`，正文含 `4999`（不再止于 `4095`）。
+- 超出整簿 400,000 单元格预算的表：`omittedCells > 0`、`truncated === true`、正文含 `…[+N cells omitted by the document cell budget]` 哨兵，`read_document` 渲染头含 `N cells omitted`。
+- 列引用 `ZZZZZZ1` 的合法 ZIP：错误文案含 `ZZZZZZ1` 与 `16384`、不含 `Corrupt or invalid`；真损坏的 ZIP 仍含 `Corrupt or invalid`。
+- 间隔被钳位的行含 `[+N cols]` 标记。
+
+## 修复落地
+
+- 代码：[`document-reader.ts`](../../../packages/dsh-smart-assistant/src/core/verify/document-reader.ts) 的 `MAX_XLSX_CELLS_PER_DOCUMENT`、`omittedCells` / `columnOverflow` 通道、间隙标记与两种错误文案；[`verify-tool.ts`](../../../packages/dsh-smart-assistant/src/host/verify-tool.ts) 的 `read_document` output schema 与渲染头。
+- 回归测试：`tests/core/document-reader-limits.spec.ts` 新增 4 条（宽表全长、触达预算、列越界 vs ZIP 损坏、间隙标记）。
+- 证据（2026-12-14）：该 spec 17/17；core+host+client 59 文件 **541/541**；`pnpm verify` 17/17；lint/dup 干净。
+- 残余取舍：整簿 400,000 单元格预算仍是上限（约 400 万字符的纯文本），触及即如实标记而非静默；真正的输出长度约束仍由 `maxChars`（默认 24,000）负责，且同样置 `truncated`。
