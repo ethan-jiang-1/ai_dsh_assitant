@@ -6,7 +6,8 @@
  *
  * @module src/core/ifc/paths
  */
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 
 function splitPathSegments(rest: string): string[] {
@@ -106,6 +107,175 @@ export function isInsideDir(canonicalTarget: string, canonicalRoot: string): boo
     ? canonicalRoot.slice(0, -1)
     : canonicalRoot
   return canonicalTarget === root || canonicalTarget.startsWith(`${root}${sep}`)
+}
+
+/** Credential-bearing entries directly under the user home that no seat may read or mount. */
+export const SENSITIVE_USER_ENTRIES: ReadonlyArray<{ readonly rel: string; readonly label: string }> = [
+  { rel: '.ssh', label: '~/.ssh credentials directory' },
+  { rel: '.aws', label: '~/.aws credentials directory' },
+  { rel: '.gnupg', label: '~/.gnupg credentials directory' },
+  { rel: '.netrc', label: '~/.netrc credentials file' },
+  { rel: '.npmrc', label: '~/.npmrc token file' },
+  { rel: '.pypirc', label: '~/.pypirc token file' },
+  { rel: join('.config', 'gh'), label: '~/.config/gh GitHub CLI token directory' },
+  { rel: join('.docker', 'config.json'), label: '~/.docker/config.json registry credentials' },
+]
+
+/**
+ * Credential names that make ANY path containing them a credential path, whatever the user home is.
+ * Used where a knowledge-collection whitelist would otherwise open a path by containment alone
+ * (BUG-652: a mount root `fake-home` made `fake-home/.ssh/notes.txt` readable).
+ */
+export const CREDENTIAL_PATH_SEGMENTS: readonly string[] = [
+  '.ssh', '.aws', '.gnupg', '.netrc', '.npmrc', '.pypirc',
+]
+
+/**
+ * Name the credential segment a path traverses, if any.
+ * @param canonicalPath - Path to inspect (case-folded comparison on case-insensitive volumes).
+ * @returns The offending segment, or `undefined` for ordinary paths.
+ */
+export function credentialSegmentOf(canonicalPath: string): string | undefined {
+  const folded = normalizeForCompare(canonicalPath)
+  for (const segment of folded.split(/[/\\]/u)) {
+    if (segment !== '' && CREDENTIAL_PATH_SEGMENTS.includes(segment)) return segment
+  }
+  return undefined
+}
+
+/** Absolute roots of the host operating system; no external data directory may root here (BUG-652). */
+const RESERVED_SYSTEM_ROOTS: readonly string[] = [
+  '/etc', '/usr', '/bin', '/sbin', '/lib', '/System', '/Library',
+  '/dev', '/proc', '/sys', '/boot', '/root',
+]
+
+/** Absolute boundaries an external data root is validated against. */
+export interface ExternalRootBoundaries {
+  readonly userHome?: string
+  readonly dshHome?: string
+  readonly dataDir?: string
+}
+
+function normalizeForCompare(value: string): string {
+  const resolved = resolve(value)
+  return process.platform === 'darwin' || process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/**
+ * Reject high-sensitivity system or cabinet directories as `authorizedDirs` / mount roots (BUG-360, BUG-652).
+ * @param resolvedPath - Absolute root to inspect (symlinks already resolved by the caller where possible).
+ * @param boundaries - Host identities a root may never equal or cover.
+ * @returns A human-readable refusal reason, or `undefined` when the root is admissible.
+ */
+export function isForbiddenAuthorizedDir(
+  resolvedPath: string,
+  boundaries?: ExternalRootBoundaries,
+): string | undefined {
+  const clean = resolve(resolvedPath)
+  const { root } = parse(clean)
+  if (clean === root) return `filesystem root "${clean}" cannot be added to authorizedDirs`
+  const cleanNorm = normalizeForCompare(clean)
+  const covers = (candidate: string, protectedDir: string): boolean => {
+    const c = normalizeForCompare(candidate)
+    const p = normalizeForCompare(protectedDir)
+    return c === p || p.startsWith(`${c}/`) || p.startsWith(`${c}\\`)
+  }
+  const insideOrEqual = (candidate: string, protectedDir: string): boolean => {
+    const c = normalizeForCompare(candidate)
+    const p = normalizeForCompare(protectedDir)
+    return c === p || c.startsWith(`${p}/`) || c.startsWith(`${p}\\`)
+  }
+  if (boundaries?.userHome !== undefined && covers(cleanNorm, boundaries.userHome)) {
+    return `userHome or its ancestor "${clean}" cannot be added to authorizedDirs`
+  }
+  if (boundaries?.dshHome !== undefined) {
+    if (covers(cleanNorm, boundaries.dshHome)) return `dshHome or its ancestor "${clean}" cannot be added to authorizedDirs`
+    if (insideOrEqual(cleanNorm, resolve(boundaries.dshHome, 'sessions'))) {
+      return `DSH sessions directory "${clean}" cannot be added to authorizedDirs`
+    }
+  }
+  if (boundaries?.dataDir !== undefined) {
+    if (covers(cleanNorm, boundaries.dataDir)) return `cabinet dataDir "${clean}" cannot be added to authorizedDirs`
+    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'confidential'))) {
+      return `confidential vault "${clean}" cannot be added to authorizedDirs`
+    }
+  }
+  return undefined
+}
+
+/**
+ * Validate an external read-only data root (a `knowledge` collection with `scope: mount`, or an
+ * `authorizedDirs` candidate) against every host boundary in one place.
+ *
+ * Closes BUG-652: the mount branch of `validateKnowledgeCollection` only checked "expands to an
+ * absolute path", so `~`, `<userHome>`, `~/.ssh`, `<dshHome>` and `/etc` were all admissible roots,
+ * and `kb_search` (collection-driven, no per-path fence) then read host files directly.
+ *
+ * @param candidate - Absolute (or `~`-expanded) root declared by a seat or pack.
+ * @param boundaries - Host identities the root may never cover or reside in.
+ * @returns A human-readable refusal reason, or `undefined` when the root is admissible.
+ */
+export function assertAllowedExternalRoot(
+  candidate: string,
+  boundaries?: ExternalRootBoundaries,
+): string | undefined {
+  if (!isAbsolute(candidate)) return `path "${candidate}" must be absolute`
+  const clean = resolve(candidate)
+  // Callers that cannot supply a home still get the credential fence: default it to the real one so
+  // a `~/.ssh` mount is never admissible, whatever the caller knew.
+  const scoped: ExternalRootBoundaries = boundaries?.userHome !== undefined
+    ? boundaries
+    : { ...boundaries, userHome: homedir() }
+  const forbidden = isForbiddenAuthorizedDir(clean, scoped)
+  if (forbidden !== undefined) return forbidden
+  if (scoped.userHome !== undefined) {
+    for (const entry of SENSITIVE_USER_ENTRIES) {
+      const sensitive = resolve(scoped.userHome, entry.rel)
+      const normalized = normalizeForCompare(clean)
+      if (normalized === normalizeForCompare(sensitive) || normalized.startsWith(`${normalizeForCompare(sensitive)}/`)) {
+        return `credential path ${entry.label} cannot be mounted as a data root`
+      }
+    }
+  }
+  const canonical = resolveCanonicalSync(clean, clean)
+  // Credential directories are refused by NAME as well, so an unknown user home (a test fixture, a
+  // mounted volume, another account) cannot smuggle `/.ssh` in as a data root.
+  const credentialSegment = credentialSegmentOf(canonical)
+  if (credentialSegment !== undefined) {
+    return `credential directory "${credentialSegment}" cannot be mounted as a data root`
+  }
+  for (const reserved of RESERVED_SYSTEM_ROOTS) {
+    const reservedNorm = normalizeForCompare(reserved)
+    if (normalizeForCompare(canonical) === reservedNorm) {
+      return `operating-system root "${reserved}" cannot be mounted as a data root`
+    }
+  }
+  const link = lstatSync(clean, { throwIfNoEntry: false })
+  if (link?.isSymbolicLink()) return `symbolic link "${clean}" cannot be mounted as a data root`
+  if (link !== undefined && !link.isDirectory()) return `path "${clean}" is not a directory`
+  // A symlinked ANCESTOR can still land the root inside a protected tree; re-check the real path.
+  if (canonical !== clean) {
+    const canonicalForbidden = isForbiddenAuthorizedDir(canonical, scoped)
+    if (canonicalForbidden !== undefined) return canonicalForbidden
+    for (const reserved of RESERVED_SYSTEM_ROOTS) {
+      if (normalizeForCompare(canonical) === normalizeForCompare(reserved)) {
+        return `operating-system root "${reserved}" cannot be mounted as a data root`
+      }
+    }
+    if (scoped.userHome !== undefined) {
+      for (const entry of SENSITIVE_USER_ENTRIES) {
+        const sensitive = resolveCanonicalSync(resolve(scoped.userHome, entry.rel), scoped.userHome)
+        if (normalizeForCompare(canonical) === normalizeForCompare(sensitive)
+          || normalizeForCompare(canonical).startsWith(`${normalizeForCompare(sensitive)}/`)) {
+          return `credential path ${entry.label} cannot be mounted as a data root`
+        }
+      }
+    }
+    if (statSync(canonical, { throwIfNoEntry: false }) === undefined) {
+      return `path "${clean}" cannot be resolved to an existing directory`
+    }
+  }
+  return undefined
 }
 
 const SINGLE_PATH_KEYS = [

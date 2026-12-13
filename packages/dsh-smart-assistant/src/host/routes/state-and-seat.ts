@@ -541,6 +541,8 @@ export async function handlePostSeat(
   if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
   const action = body.action
   const manifest = host.getManifest()
+  // BUG-652: every seat-level knowledge declaration clears the host boundaries before it is written.
+  const seatBoundaries = { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir }
 
   try {
     if (action === 'rotate') {
@@ -621,7 +623,7 @@ export async function handlePostSeat(
       }
       let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
       if (body.knowledge !== undefined) {
-        const kbRes = validateSeatKnowledge(body.knowledge, preset, clearance, id)
+        const kbRes = validateSeatKnowledge(body.knowledge, preset, clearance, id, seatBoundaries)
         if (kbRes.kind !== 'ok') {
           return jsonRes({ ok: false, error: kbRes.kind === 'corrupt' ? kbRes.reason : 'Invalid knowledge collections.' }, 400)
         }
@@ -728,7 +730,7 @@ export async function handlePostSeat(
         }
         let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
         if ('knowledge' in body) {
-          const kbRes = validateSeatKnowledge(body.knowledge, nextPreset, nextClearance, seatId)
+          const kbRes = validateSeatKnowledge(body.knowledge, nextPreset, nextClearance, seatId, seatBoundaries)
           if (kbRes.kind !== 'ok') {
             return jsonRes({ ok: false, error: kbRes.kind === 'corrupt' ? kbRes.reason : 'Invalid knowledge collections.' }, 400)
           }

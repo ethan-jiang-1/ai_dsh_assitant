@@ -8,9 +8,9 @@
  * @module src/core/roster/store
  */
 import { existsSync } from 'node:fs'
-import { isAbsolute, join, parse, resolve, sep } from 'node:path'
+import { isAbsolute, join, resolve, sep } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
-import { resolveCanonicalSync } from '../ifc/paths.ts'
+import { isForbiddenAuthorizedDir, resolveCanonicalSync } from '../ifc/paths.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
@@ -74,49 +74,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 function unknownKeys(record: Record<string, unknown>, allowed: ReadonlySet<string>): string[] {
   return Object.keys(record).filter(key => !allowed.has(key))
-}
-
-/**
- * Reject high-sensitivity system or cabinet directories as `authorizedDirs` roots (BUG-360).
- */
-export function isForbiddenAuthorizedDir(
-  resolvedPath: string,
-  boundaries?: { readonly userHome?: string; readonly dshHome?: string; readonly dataDir?: string },
-): string | undefined {
-  const clean = resolve(resolvedPath)
-  const { root } = parse(clean)
-  if (clean === root) return `filesystem root "${clean}" cannot be added to authorizedDirs`
-  const norm = (p: string): string => {
-    const r = resolve(p)
-    return process.platform === 'darwin' || process.platform === 'win32' ? r.toLowerCase() : r
-  }
-  const cleanNorm = norm(clean)
-  const covers = (candidate: string, protectedDir: string): boolean => {
-    const c = norm(candidate)
-    const p = norm(protectedDir)
-    return c === p || p.startsWith(`${c}/`) || p.startsWith(`${c}\\`)
-  }
-  const insideOrEqual = (candidate: string, protectedDir: string): boolean => {
-    const c = norm(candidate)
-    const p = norm(protectedDir)
-    return c === p || c.startsWith(`${p}/`) || c.startsWith(`${p}\\`)
-  }
-  if (boundaries?.userHome !== undefined && covers(cleanNorm, boundaries.userHome)) {
-    return `userHome or its ancestor "${clean}" cannot be added to authorizedDirs`
-  }
-  if (boundaries?.dshHome !== undefined) {
-    if (covers(cleanNorm, boundaries.dshHome)) return `dshHome or its ancestor "${clean}" cannot be added to authorizedDirs`
-    if (insideOrEqual(cleanNorm, resolve(boundaries.dshHome, 'sessions'))) {
-      return `DSH sessions directory "${clean}" cannot be added to authorizedDirs`
-    }
-  }
-  if (boundaries?.dataDir !== undefined) {
-    if (covers(cleanNorm, boundaries.dataDir)) return `cabinet dataDir "${clean}" cannot be added to authorizedDirs`
-    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'confidential'))) {
-      return `confidential vault "${clean}" cannot be added to authorizedDirs`
-    }
-  }
-  return undefined
 }
 
 function canonicalizeExistingPath(value: string): string {

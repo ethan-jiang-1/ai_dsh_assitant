@@ -98,6 +98,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-649](BUG-649-seat-editor-preset-switch-400-stale-capabilities.md) | `cabinet-panel.tsx` 新增客户端局部 `buildSeatToolsCapabilities` 在切档保存时按目标档物理边界裁剪 `calc`/`sessionRecall`/`disableNativeTools`（零 `src/core` 运行时导入） | 2026-12-13 |
 | [BUG-650](BUG-650-growth-skill-frontmatter-and-rule-cap-revert.md) | `mergeSkillFrontmatter` 改用 YAML 结构化合并保留扩展元数据；`GrowthProposalRecord` 补 `appliedBullet`/`previousLine` 且规则应用与撤回统一委托 `applyMemoryBullet`/`revertMemoryBullet` | 2026-12-13 |
 | [BUG-651](BUG-651-growth-lifecycle-dismiss-applied-and-scope-override.md) | `resolveProposal` 强制单调状态机守卫（404/409）；HTTP 控制面 `ingest-deliverable`/`ingest-inbox` 传递 `principalInitiated: true`（模型侧非主入口 `scope: 'shared'` 显式 403 不降级） | 2026-12-13 |
+| [BUG-652](BUG-652-knowledge-mount-escapes-host-root-fences.md) | `knowledge` 的 `scope: mount` 无敏感根围栏（`~`/`$HOME`/`<dshHome>`/`/etc` 均可挂），外席经 `kb_search`/`read_document` 直读宿主文件；复发 BUG-580 —— 围栏下沉到 `catalog` 接缝（校验期+解析期）+ 蓝图禁 mount + 凭据段兜底 + topics 符号链接拒绝 | 2026-12-14 |
 
 ## 冷史归档（L1 / L2）
 

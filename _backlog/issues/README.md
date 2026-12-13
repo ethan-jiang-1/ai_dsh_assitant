@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261214 BUG-652…662 归并修复](261214-bug-campaign-652-662-containment-and-knowledge-seams.md) | Task | 待落地 | 11 张缺陷卡归并为四个根因簇，按「宿主根围栏 → IFC 分类接缝 → 知识入库接缝 → 提取诚实化 → 客户端同源」五刀修复并收口 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

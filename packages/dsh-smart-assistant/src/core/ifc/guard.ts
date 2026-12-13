@@ -19,7 +19,14 @@ import {
 } from '../knowledge/catalog.ts'
 import { resolveEffectiveCapabilities } from '../roster/capabilities.ts'
 import type { SeatSpec } from '../roster/types.ts'
-import { extractToolPathArgs, extractUrlArgs, isInsideDir, resolveCanonicalSync } from './paths.ts'
+import {
+  SENSITIVE_USER_ENTRIES,
+  credentialSegmentOf,
+  extractToolPathArgs,
+  extractUrlArgs,
+  isInsideDir,
+  resolveCanonicalSync,
+} from './paths.ts'
 import { checkWebUrlSsrfSync } from './ssrf.ts'
 import {
   EXTERNAL_WEB_TOOLS,
@@ -83,17 +90,6 @@ export interface ThreePartRefusal {
 export function formatThreePartRefusal(input: ThreePartRefusal): string {
   return `[拒绝原因] ${input.reason} / [影响范围] ${input.impact} / [怎么改] ${input.howToFix}`
 }
-
-export const SENSITIVE_USER_ENTRIES: ReadonlyArray<{ readonly rel: string; readonly label: string }> = [
-  { rel: '.ssh', label: '~/.ssh credentials directory' },
-  { rel: '.aws', label: '~/.aws credentials directory' },
-  { rel: '.gnupg', label: '~/.gnupg credentials directory' },
-  { rel: '.netrc', label: '~/.netrc credentials file' },
-  { rel: '.npmrc', label: '~/.npmrc token file' },
-  { rel: '.pypirc', label: '~/.pypirc token file' },
-  { rel: join('.config', 'gh'), label: '~/.config/gh GitHub CLI token directory' },
-  { rel: join('.docker', 'config.json'), label: '~/.docker/config.json registry credentials' },
-]
 
 export function isSensitiveEnvBasename(foldedBase: string): boolean {
   if (foldedBase === '.env.example' || foldedBase === '.env.sample' || foldedBase === '.env.template') return false
@@ -348,6 +344,7 @@ export function checkHardGuardSync(
   const knowledgeCollections = ctx.knowledgeCollections ?? resolveSeatKnowledgeCollections({
     dataDir: ctx.dataDir,
     seat: ctx.seat,
+    boundaries: { userHome: ctx.userHome, dshHome: ctx.dshHome, dataDir: ctx.dataDir },
   })
 
   // BUG-168: one fold/containment pair for every path decision below. On a case-insensitive volume a
@@ -479,9 +476,14 @@ export function checkHardGuardSync(
     const matchedKnowledge = matchKnowledgeCollectionPath(canonical, knowledgeCollections, caseFold)
 
     // 5a. All seats (including non-browser MCP): unconditional credential & secret directory hard deny
+    // BUG-652: name-based credential segments are home-independent, so a knowledge mount root that
+    // happens to contain `.ssh`/`.aws`/... can never open them through the collection whitelist.
     const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical, fold, inside)
       ?? (tildeExpandedCanonical !== undefined
         ? matchesCredentialPath(tildeExpandedCanonical, dshHomeCanonical, userHomeCanonical, fold, inside)
+        : undefined)
+      ?? (credentialSegmentOf(canonical) !== undefined
+        ? `credential directory segment "${credentialSegmentOf(canonical)}"`
         : undefined)
       ?? (isSubtreeTool && inside(dshHomeCanonical, canonical)
         ? 'DSH credentials root (<dshHome>/.credentials*)'

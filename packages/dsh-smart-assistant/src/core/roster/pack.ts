@@ -475,7 +475,15 @@ export function parseAndValidatePackManifest(raw: unknown): ReadResult<PackManif
     lobbyTriageGuidance = trimmedTriage
   }
 
-  const sharedKnowledge = validateSeatKnowledge(raw.knowledge, 'cabinet-general', 'confidential', 'pack.yaml')
+  // BUG-652: a blueprint pack may declare cabinet-relative shared collections, never host mounts.
+  const sharedKnowledge = validateSeatKnowledge(
+    raw.knowledge,
+    'cabinet-general',
+    'confidential',
+    'pack.yaml',
+    undefined,
+    { allowMount: false },
+  )
   if (sharedKnowledge.kind !== 'ok') return sharedKnowledge
 
   const recommendedIntegrations = validateRecommendedIntegrations(raw.recommendedIntegrations, 'pack.yaml')
@@ -878,6 +886,7 @@ function inspectManifestSeats(params: {
     const knowledgeCollections = resolveSeatKnowledgeCollections({
       dataDir: rootDir,
       seat,
+      boundaries: { dataDir: rootDir },
       ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
     })
     return {
@@ -1142,6 +1151,7 @@ export function buildPromptPreviewReport(options: {
   const knowledgeCollections = resolveSeatKnowledgeCollections({
     dataDir: rootDir,
     seat,
+    boundaries: { dataDir: rootDir },
     ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
   })
   const frozenSnapshot = buildFrozenPromptSnapshot({

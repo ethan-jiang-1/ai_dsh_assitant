@@ -694,6 +694,7 @@ export class CabinetHostService extends Service {
     return resolveSeatKnowledgeCollections({
       dataDir: this.dataDir,
       seat,
+      boundaries: { userHome: this.userHome, dshHome: this.dshHome, dataDir: this.dataDir },
       ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
       includeTopics,
     }).filter(c => isForbiddenAuthorizedDir(c.rootPath, {

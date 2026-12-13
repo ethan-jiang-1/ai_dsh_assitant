@@ -15,7 +15,12 @@ import { homedir } from 'node:os'
 import { extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parseYamlDocument } from '../safety/parse.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
-import { isInsideDir, resolveCanonicalSync } from '../ifc/paths.ts'
+import {
+  assertAllowedExternalRoot,
+  isInsideDir,
+  resolveCanonicalSync,
+  type ExternalRootBoundaries,
+} from '../ifc/paths.ts'
 import {
   KNOWLEDGE_CLASSIFICATIONS,
   KNOWLEDGE_TRUST_LEVELS,
@@ -65,9 +70,9 @@ export interface KnowledgePathMatch {
   readonly readOnly?: boolean
 }
 
-function expandMountPath(raw: string): string {
+function expandMountPath(raw: string, userHome?: string): string {
   const trimmed = raw.trim()
-  const home = homedir()
+  const home = userHome ?? homedir()
   if (trimmed === '~') return home
   if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) return join(home, trimmed.slice(2))
   return trimmed
@@ -91,6 +96,7 @@ export function validateKnowledgeCollection(
   preset: CabinetPresetId,
   clearance: ClearanceLevel,
   label: string,
+  boundaries?: ExternalRootBoundaries,
 ): ReadResult<KnowledgeCollectionSpec> {
   if (!isPlainRecord(raw)) return corrupt(`${label} must be a mapping`)
   const extra = Object.keys(raw).filter(k => !COLLECTION_KEYS.has(k))
@@ -117,8 +123,18 @@ export function validateKnowledgeCollection(
   const rawPath = typeof raw.path === 'string' ? raw.path.trim() : ''
   if (rawPath === '') return corrupt(`${label}.path must be a non-empty path`)
   if (scope === 'mount') {
-    const expanded = expandMountPath(rawPath)
+    const expanded = expandMountPath(rawPath, boundaries?.userHome)
     if (!isAbsolute(expanded)) return corrupt(`${label}.path must be an absolute (or ~/...) path for scope "mount"`)
+    // BUG-652: a mount root is externally supplied data, so it must clear the same host boundaries
+    // that `authorizedDirs` clears, plus credential paths and operating-system roots.
+    const refusal = assertAllowedExternalRoot(expanded, boundaries)
+    if (refusal !== undefined) {
+      return corrupt(
+        `${label}.path "${rawPath}" cannot be mounted as a knowledge collection: ${refusal}. `
+        + 'Mount a dedicated data directory instead (e.g. /Volumes/Team-Handbook), '
+        + 'or grant access through seat `authorizedDirs` with an explicit `mode`/`classification`.',
+      )
+    }
   } else if (!isSafeRelativeSubpath(rawPath)) {
     return corrupt(`${label}.path "${rawPath}" must be a safe relative path under <cabinetHome>`)
   }
@@ -145,7 +161,7 @@ export function validateKnowledgeCollection(
     title,
     ...(description !== undefined ? { description } : {}),
     scope,
-    path: scope === 'mount' ? expandMountPath(rawPath) : rawPath.replaceAll('\\', '/'),
+    path: scope === 'mount' ? expandMountPath(rawPath, boundaries?.userHome) : rawPath.replaceAll('\\', '/'),
     classification,
     trust,
     readOnly: true,
@@ -158,16 +174,32 @@ export function validateSeatKnowledge(
   preset: CabinetPresetId,
   clearance: ClearanceLevel,
   label: string,
+  boundaries?: ExternalRootBoundaries,
+  options?: {
+    /**
+     * Whether `scope: mount` declarations are admissible here. Pack blueprints pass `false`
+     * (BUG-652): a third-party blueprint must not be able to point a seat at host directories;
+     * only the principal's own `cabinet.yaml` may declare a mount, and only past the root fences.
+     */
+    readonly allowMount?: boolean
+  },
 ): ReadResult<readonly KnowledgeCollectionSpec[] | undefined> {
   if (raw === undefined) return ok(undefined)
   if (!Array.isArray(raw)) return corrupt(`${label}.knowledge must be an array`)
   const out: KnowledgeCollectionSpec[] = []
   const seen = new Set<string>()
   for (let i = 0; i < raw.length; i += 1) {
-    const res = validateKnowledgeCollection(raw[i], preset, clearance, `${label}.knowledge[${i}]`)
+    const res = validateKnowledgeCollection(raw[i], preset, clearance, `${label}.knowledge[${i}]`, boundaries)
     if (res.kind !== 'ok') return res
     if (seen.has(res.value.id)) {
       return corrupt(`${label}.knowledge has duplicate collection id "${res.value.id}"`)
+    }
+    if (res.value.scope === 'mount' && options?.allowMount === false) {
+      return corrupt(
+        `${label}.knowledge "${res.value.id}" must not use scope "mount": \
+blueprint packs cannot bind host directories. \
+Declare the mount in <cabinetHome>/cabinet.yaml (principal-owned) instead.`,
+      )
     }
     seen.add(res.value.id)
     out.push(res.value)
@@ -349,6 +381,11 @@ function isPermittedForSeat(seat: SeatSpec, classification: KnowledgeClassificat
 export interface ResolveSeatKnowledgeOptions {
   readonly dataDir: string
   readonly seat: SeatSpec
+  /**
+   * Host identities every explicit mount root must clear (BUG-652). Omitted boundaries still reject
+   * credential paths and operating-system roots; supplying them additionally rejects `~`/`<dshHome>`.
+   */
+  readonly boundaries?: ExternalRootBoundaries
   /** Optional shared collections from `pack.yaml`. */
   readonly sharedKnowledge?: readonly KnowledgeCollectionSpec[]
   /** When true, also includes writable `advisors/<seatId>/topics/` as `${seat.id}-topics` for unified `kb_search`. */
@@ -362,7 +399,7 @@ export interface ResolveSeatKnowledgeOptions {
 export function resolveSeatKnowledgeCollections(
   options: ResolveSeatKnowledgeOptions,
 ): readonly ResolvedKnowledgeCollection[] {
-  const { dataDir, seat, sharedKnowledge, includeTopics = false } = options
+  const { dataDir, seat, sharedKnowledge, includeTopics = false, boundaries } = options
   const byId = new Map<string, ResolvedKnowledgeCollection>()
   const addIfPermitted = (col: ResolvedKnowledgeCollection): void => {
     if (!isPermittedForSeat(seat, col.classification)) return
@@ -382,11 +419,15 @@ export function resolveSeatKnowledgeCollections(
     addIfPermitted(col)
   }
 
+  // BUG-652: validation is the UX gate; this is the enforcement gate. Historic `cabinet.yaml`,
+  // concurrently edited files and pack-level declarations never pass through `validateSeatKnowledge`,
+  // so a forbidden mount root is dropped here even if it was declared earlier.
   const toExplicitCollection = (
     spec: KnowledgeCollectionSpec,
     source: 'pack' | 'seat',
-  ): ResolvedKnowledgeCollection => {
-    const abs = spec.scope === 'mount' ? expandMountPath(spec.path) : resolve(dataDir, spec.path)
+  ): ResolvedKnowledgeCollection | undefined => {
+    const abs = spec.scope === 'mount' ? expandMountPath(spec.path, boundaries?.userHome) : resolve(dataDir, spec.path)
+    if (spec.scope === 'mount' && assertAllowedExternalRoot(abs, boundaries) !== undefined) return undefined
     return {
       id: spec.id,
       title: spec.title,
@@ -404,7 +445,8 @@ export function resolveSeatKnowledgeCollections(
 
   // 2. Explicit pack-level shared collections (if any)
   for (const spec of sharedKnowledge ?? []) {
-    addIfPermitted(toExplicitCollection(spec, 'pack'))
+    const col = toExplicitCollection(spec, 'pack')
+    if (col !== undefined) addIfPermitted(col)
   }
 
   // 3. Discovered seat-private `advisors/<seatId>/knowledge/`
@@ -423,14 +465,18 @@ export function resolveSeatKnowledgeCollections(
 
   // 4. Explicit `seat.knowledge` declarations (may override metadata or mount external read-only dirs)
   for (const spec of seat.knowledge ?? []) {
-    addIfPermitted(toExplicitCollection(spec, 'seat'))
+    const col = toExplicitCollection(spec, 'seat')
+    if (col !== undefined) addIfPermitted(col)
   }
 
-  // 5. Optional seat-private `advisors/<seatId>/topics/` folded into unified `kb_search`
+  // 5. Optional seat-private `advisors/<seatId>/topics/` folded into unified `kb_search`.
+  // BUG-652: `discoverKnowledgeDirectory` refuses a symlinked root; this branch did not, so
+  // `advisors/<A>/topics -> advisors/<B>/topics` served B's private notes under A's clearance.
   if (includeTopics) {
     const topicsRel = `advisors/${seat.id}/topics`
     const topicsAbs = resolve(dataDir, topicsRel)
-    if (existsSync(topicsAbs)) {
+    const topicsStat = lstatSync(topicsAbs, { throwIfNoEntry: false })
+    if (topicsStat !== undefined && !topicsStat.isSymbolicLink() && topicsStat.isDirectory()) {
       const docCount = countKnowledgeDocuments(topicsAbs)
       if (docCount > 0) {
         addIfPermitted({
