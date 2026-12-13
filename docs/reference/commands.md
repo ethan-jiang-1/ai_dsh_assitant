@@ -61,7 +61,7 @@
 | `pnpm cabinet:import-seat <home> <pkgDir> [--id X]` | 校验并导入可移植席位包（拒绝软链/私有记忆泄漏，自动接入主理人名册） |
 | `pnpm cabinet:upgrade-preview <home> [packDir]` | 基于 `.pack-lock.json` 预览 3-way 蓝图包升级差异（不覆盖用户定制、不复生已删席位） |
 | `pnpm sweep` | 分级巡检/清理 `runtime/tmp/` 与 `runtime/reports/evals/`（加 `--apply`、`--scratch`、`--all-tmp`、`--reports`） |
-| `pnpm backlog:gc` | `_backlog/_archive/` 三层物理代谢 GC（默认 `--dry-run`；`--apply` 落盘并写 `_backlog/_archive/ledger.json`，`--include-research` 处理超期调研，`suspended_*` 与 `notes/` 豁免） |
+| `pnpm backlog:gc` | `_backlog/_archive/` 三层物理代谢 GC（默认 `--dry-run`；`--apply` 落盘并写 `_backlog/_archive/ledger.json`，`--include-research` 处理超期调研，`--sync-readmes` 只同步归档索引，`suspended_*` 与 `notes/` 豁免） |
 | `pnpm backlog:history` | 只读查询 L1 `ledger.json`（`--list`）或按编号/slug 从 L0 工作树或 L2 Git 历史按需还原已出树卡片（`BUG-<id>` / `<slug>`，支持 `--file` / `--path-only`） |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |
 | `pnpm probe:gates` | 闸门反向对照：在一次性克隆里按 [`gate-probes.baseline.json`](../../tools/maintenance/gate-probes.baseline.json) 注入门内缺陷，验证目标门**能被抓住**。取样层覆盖 Gate 1 / 2 / 3 / 4 / 8 / 9 / 10 / 11 / 13–16 共 12 道门；Gate 5 / 6 / 7 / 12 在克隆里本来就红（只有 `vendor/dsh` gitlink、没有 `lib/` 构建产物），注入无法与既有红因区分，其判据由 core 级单测兜底（详见 [`tools/maintenance/README.md`](../../tools/maintenance/README.md)）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |

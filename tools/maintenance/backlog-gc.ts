@@ -23,6 +23,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  bugIntervalsContain,
   emptyBacklogArchiveLedger,
   isValidCalendarDate,
   ledgerPathFor,
@@ -103,6 +104,7 @@ function collectLiveMarkdownFiles(repoRoot: string): string[] {
 
 function pinKeyFromArchiveRel(rel: string): string | undefined {
   const clean = rel.replace(/\/+$/, '')
+  if (/[*?<>|{}]/.test(clean) || clean.includes('...') || clean.includes('…')) return undefined
   const cardMatch = /^(fixed_bugs|settled_issues)\/([^/]+\.md)$/.exec(clean)
   if (cardMatch !== null) {
     const file = cardMatch[2] ?? ''
@@ -145,6 +147,7 @@ export function collectLiveArchivePins(repoRoot: string): Map<string, string[]> 
     }
     for (const span of extractInlineCodeSpans(raw)) {
       const clean = span.trim().replace(/[.,;:）)]+$/, '').replace(/:(\d+)(?:-\d+)?$/, '').replace(/#.*$/, '')
+      if (/[*?<>|{}]/.test(clean) || clean.includes('...') || clean.includes('…')) continue
       if (clean.startsWith('_backlog/_archive/')) {
         addPin(join(resolvedRoot, clean), referrerRel)
       } else if (clean.startsWith('_archive/') && referrerRel.startsWith('_backlog/')) {
@@ -236,8 +239,66 @@ function firstHeadingOrSlug(text: string, fallback: string): string {
   return escapeTableCell(h1)
 }
 
-function formatPreservedRow(cells: readonly string[]): string {
-  return `| ${escapeTableCell(cells[0] ?? '')} | ${escapeTableCell(cells[1] ?? '')} | ${escapeTableCell(cells[2] ?? '')} |`
+function formatPreservedRow(
+  cells: readonly string[],
+  poolDir: string,
+  ledger: BacklogArchiveLedger,
+): string {
+  const archiveRoot = resolve(poolDir, '..')
+  const c0 = escapeTableCell(degradePrunedCrossPoolLinks(cells[0] ?? '', poolDir, archiveRoot, ledger))
+  const c1 = escapeTableCell(degradePrunedCrossPoolLinks(cells[1] ?? '', poolDir, archiveRoot, ledger))
+  const c2 = escapeTableCell(degradePrunedCrossPoolLinks(cells[2] ?? '', poolDir, archiveRoot, ledger))
+  return `| ${c0} | ${c1} | ${c2} |`
+}
+
+/**
+ * Degrade relative Markdown links inside archive README cells whose targets have been pruned
+ * according to `ledger.prunedIds`. Genuine broken links outside `ledger.prunedIds` are left
+ * untouched so Gate 15 still catches real typos.
+ */
+export function degradePrunedCrossPoolLinks(
+  text: string,
+  poolDir: string,
+  archiveRoot: string,
+  ledger: BacklogArchiveLedger,
+): string {
+  return text.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (full, rawLabel: string, rawTarget: string) => {
+    const targetFile = rawTarget.split('#')[0] ?? ''
+    if (targetFile === '' || hasUriScheme(targetFile)) return full
+    const abs = resolve(poolDir, targetFile)
+    if (existsSync(abs)) return full
+    const rel = relative(archiveRoot, abs).split(sep).join('/')
+    if (rel === '' || rel.startsWith('..')) return full
+
+    const cleanLabel = rawLabel.replace(/^`|`$/g, '').trim()
+    const bugMatch = /^fixed_bugs\/([^/]+\.md)$/.exec(rel)
+    if (bugMatch !== null) {
+      const bugId = parseBugIdFromFilename(bugMatch[1] ?? '')
+      if (bugId !== undefined && bugIntervalsContain(ledger.prunedIds.fixed_bugs, bugId)) {
+        const hasBugId = new RegExp(`\\bBUG-0*${bugId}\\b`, 'i').test(cleanLabel)
+        return hasBugId ? `\`${cleanLabel}\`` : `${cleanLabel}（\`BUG-${bugId}\`）`
+      }
+      return full
+    }
+
+    const issueMatch = /^settled_issues\/([^/]+)\.md$/.exec(rel)
+    if (issueMatch !== null) {
+      const stem = issueMatch[1] ?? ''
+      if (stem !== '' && ledger.prunedIds.settled_issues.includes(stem)) {
+        return cleanLabel.includes(stem) ? `\`${cleanLabel}\`` : `${cleanLabel}（\`${stem}\`）`
+      }
+      return full
+    }
+
+    const researchMatch = /^research\/([^/]+)(?:\/.*)?$/.exec(rel)
+    if (researchMatch !== null) {
+      const slug = researchMatch[1] ?? ''
+      if (slug !== '' && ledger.prunedIds.research.includes(slug)) {
+        return cleanLabel.includes(slug) ? `\`${cleanLabel}\`` : `${cleanLabel}（\`${slug}\`）`
+      }
+    }
+    return full
+  })
 }
 
 function formatCardRow(
@@ -245,9 +306,10 @@ function formatCardRow(
   poolDir: string,
   name: string,
   linkLabel: string,
+  ledger: BacklogArchiveLedger,
 ): string {
   const old = existingRows.get(name)
-  if (old !== undefined && old.length >= 3) return formatPreservedRow(old)
+  if (old !== undefined && old.length >= 3) return formatPreservedRow(old, poolDir, ledger)
   const meta = readCardFieldMeta(join(poolDir, name), name)
   return `| [${linkLabel}](${name}) | ${meta.title} | ${meta.date} |`
 }
@@ -477,7 +539,7 @@ export function renderArchivePoolReadme(
       '|---|---|---|',
     ]
     for (const { name, bugId } of kept) {
-      lines.push(formatCardRow(existingRows, poolDir, name, `BUG-${String(bugId).padStart(3, '0')}`))
+      lines.push(formatCardRow(existingRows, poolDir, name, `BUG-${String(bugId).padStart(3, '0')}`, ledger))
     }
     if (kept.length === 0) lines.push('| — | （当前热窗为空） | — |')
     lines.push(
@@ -503,7 +565,7 @@ export function renderArchivePoolReadme(
       '|---|---|---|',
     ]
     for (const name of kept) {
-      lines.push(formatCardRow(existingRows, poolDir, name, name))
+      lines.push(formatCardRow(existingRows, poolDir, name, name, ledger))
     }
     if (kept.length === 0) lines.push('| — | （当前热窗为空） | — |')
     lines.push(
@@ -531,7 +593,7 @@ export function renderArchivePoolReadme(
   for (const slug of keptTopics) {
     const old = existingRows.get(slug)
     if (old !== undefined && old.length >= 3) {
-      lines.push(formatPreservedRow(old))
+      lines.push(formatPreservedRow(old, poolDir, ledger))
     } else {
       const topicReadme = join(poolDir, slug, 'README.md')
       const text = existsSync(topicReadme) ? readFileSync(topicReadme, 'utf8') : ''
@@ -655,30 +717,27 @@ export function applyBacklogGc({
     return { applied: false, reason: 'nothing-to-prune', plan }
   }
 
+  const deletions: Array<{ readonly path: string; readonly recursive: boolean }> = []
   const prunedBugIds: number[] = []
   const prunedIssueStems: string[] = []
   const prunedResearchSummaries: ResearchLedgerSummary[] = []
-  const touchedPools = new Set<BacklogPool>()
 
   for (const item of toPrune) {
     if (!existsSync(item.absPath)) continue
     const stat = lstatSync(item.absPath)
     if (item.pool === 'research' && stat.isDirectory()) {
-      rmSync(item.absPath, { recursive: true, force: true })
+      deletions.push({ path: item.absPath, recursive: true })
       prunedResearchSummaries.push({
         slug: item.name,
         ...(item.archivedDate !== undefined ? { archivedDate: item.archivedDate } : {}),
         summary: item.summary ?? item.name,
       })
-      touchedPools.add('research')
     } else if (item.pool === 'fixed_bugs' && stat.isFile() && item.bugId !== undefined) {
-      rmSync(item.absPath, { force: true })
+      deletions.push({ path: item.absPath, recursive: false })
       prunedBugIds.push(item.bugId)
-      touchedPools.add('fixed_bugs')
     } else if (item.pool === 'settled_issues' && stat.isFile()) {
-      rmSync(item.absPath, { force: true })
+      deletions.push({ path: item.absPath, recursive: false })
       prunedIssueStems.push(item.name.replace(/\.md$/, ''))
-      touchedPools.add('settled_issues')
     }
   }
 
@@ -720,6 +779,7 @@ export function applyBacklogGc({
     epochs: [...currentLedger.epochs, epoch],
   }
 
+  // Validate ledger BEFORE deleting any file so a schema/epoch failure leaves disk untouched.
   const revalidated = parseBacklogArchiveLedger(renderBacklogArchiveLedger(nextLedger))
   if (revalidated.errors.length > 0 || revalidated.ledger === undefined) {
     return {
@@ -729,15 +789,50 @@ export function applyBacklogGc({
     }
   }
 
-  atomicWriteUtf8(ledgerFile, renderBacklogArchiveLedger(nextLedger))
-  for (const pool of touchedPools) {
-    const poolDir = join(archiveRoot, pool)
-    const readmePath = join(poolDir, 'README.md')
-    const existingReadme = existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : ''
-    atomicWriteUtf8(readmePath, renderArchivePoolReadme(pool, existingReadme, poolDir, nextLedger))
+  for (const target of deletions) {
+    rmSync(target.path, { recursive: target.recursive, force: true })
   }
+  atomicWriteUtf8(ledgerFile, renderBacklogArchiveLedger(nextLedger))
+  syncPoolReadmesWithLedger(archiveRoot, nextLedger)
 
   return { applied: true, plan, epoch, ledger: nextLedger }
+}
+
+function syncPoolReadmesWithLedger(archiveRoot: string, ledger: BacklogArchiveLedger): BacklogPool[] {
+  const updated: BacklogPool[] = []
+  for (const pool of ALL_GC_POOLS) {
+    const poolDir = join(archiveRoot, pool)
+    if (!existsSync(poolDir)) continue
+    const readmePath = join(poolDir, 'README.md')
+    const existingReadme = existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : ''
+    const nextReadme = renderArchivePoolReadme(pool, existingReadme, poolDir, ledger)
+    if (nextReadme !== existingReadme) {
+      atomicWriteUtf8(readmePath, nextReadme)
+      updated.push(pool)
+    }
+  }
+  return updated
+}
+
+/**
+ * Re-render archive pool READMEs against disk + existing `ledger.json` without creating an epoch
+ * or deleting any card.
+ */
+export function syncArchiveReadmes(repoRoot: string):
+  | { readonly ok: true; readonly updated: readonly BacklogPool[] }
+  | { readonly ok: false; readonly error: string } {
+  const backlogRoot = join(resolve(repoRoot), '_backlog')
+  const archiveRoot = join(backlogRoot, '_archive')
+  const ledgerFile = ledgerPathFor(backlogRoot)
+  let ledger = emptyBacklogArchiveLedger()
+  if (existsSync(ledgerFile)) {
+    const parsed = parseBacklogArchiveLedger(readFileSync(ledgerFile, 'utf8'))
+    if (parsed.errors.length > 0 || parsed.ledger === undefined) {
+      return { ok: false, error: parsed.errors.join('; ') }
+    }
+    ledger = parsed.ledger
+  }
+  return { ok: true, updated: syncPoolReadmesWithLedger(archiveRoot, ledger) }
 }
 
 function parseIntArg(flag: string, raw: string | undefined): number {
@@ -803,6 +898,7 @@ function main(argv: readonly string[] = process.argv.slice(2)): void {
   const apply = argv.includes('--apply')
   const includeResearch = argv.includes('--include-research')
   const jsonMode = argv.includes('--json')
+  const syncReadmes = argv.includes('--sync-readmes')
 
   let keepBugs = DEFAULT_KEEP_BUGS
   let keepIssues = DEFAULT_KEEP_ISSUES
@@ -818,6 +914,7 @@ function main(argv: readonly string[] = process.argv.slice(2)): void {
       || arg === '--include-research'
       || arg === '--json'
       || arg === '--dry-run'
+      || arg === '--sync-readmes'
     ) continue
     if (arg === '--pool') {
       const val = argv[i + 1]
@@ -840,6 +937,20 @@ function main(argv: readonly string[] = process.argv.slice(2)): void {
       console.error(`backlog:gc: unknown argument "${arg}"`)
       process.exit(2)
     }
+  }
+
+  if (syncReadmes) {
+    const synced = syncArchiveReadmes(repoRoot)
+    if (!synced.ok) {
+      console.error(`backlog:gc: --sync-readmes failed: ${synced.error}`)
+      process.exit(1)
+    }
+    if (jsonMode) {
+      console.log(JSON.stringify(synced, null, 2))
+    } else {
+      console.log(`backlog:gc --sync-readmes: 更新 ${synced.updated.length} 份归档索引（${synced.updated.join(', ') || '已是最新'}）`)
+    }
+    process.exit(0)
   }
 
   const pools = parsePoolsArg(rawPools)

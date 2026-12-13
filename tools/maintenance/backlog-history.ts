@@ -32,11 +32,33 @@ import { runGit } from './backlog-gc.ts'
 
 export type ParsedHistoryQuery =
   | { readonly kind: 'bug'; readonly bugId: number }
-  | { readonly kind: 'slug'; readonly slug: string }
+  | { readonly kind: 'slug'; readonly slug: string; readonly subfile?: string }
 
-/** Parse a CLI query token into either a numeric BUG query or an issue/research slug. */
+/** Parse a CLI query token (ID, slug, or repo-relative backlog path) into a lookup query. */
 export function normalizeHistoryQuery(raw: string): ParsedHistoryQuery {
-  const trimmed = raw.trim()
+  const trimmed = raw.trim().replaceAll('\\', '/').replace(/^\.\//, '').replace(/^\/+/, '')
+
+  const bugPath = /^_backlog\/(?:_archive\/)?(?:fixed_bugs|suspended_bugs|bugs)\/([^/]+)$/.exec(trimmed)
+  if (bugPath?.[1] !== undefined) {
+    const bugId = parseBugIdFromFilename(bugPath[1])
+    if (bugId !== undefined) return { kind: 'bug', bugId }
+  }
+
+  const issuePath = /^_backlog\/(?:_archive\/)?(?:settled_issues|suspended_issues|issues)\/([^/]+)$/.exec(trimmed)
+  if (issuePath?.[1] !== undefined) {
+    return { kind: 'slug', slug: issuePath[1].replace(/\.md$/, '') }
+  }
+
+  const researchPath = /^_backlog\/(?:_archive\/)?research\/([^/]+)(?:\/(.+))?$/.exec(trimmed)
+  if (researchPath?.[1] !== undefined) {
+    const subfile = researchPath[2]?.replace(/\/+$/, '')
+    return {
+      kind: 'slug',
+      slug: researchPath[1],
+      ...(subfile !== undefined && subfile !== '' ? { subfile } : {}),
+    }
+  }
+
   const bugMatch = /^BUG-(\d+)(?:-.+)?$/i.exec(trimmed)
   if (bugMatch?.[1] !== undefined) {
     return { kind: 'bug', bugId: Number(bugMatch[1]) }
@@ -131,6 +153,16 @@ function findBugInWorkingTree(backlogRoot: string, bugId: number): { readonly pa
   return undefined
 }
 
+function listFilesRecursive(dir: string, prefix = ''): string[] {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+    if (entry.isDirectory()) out.push(...listFilesRecursive(join(dir, entry.name), rel))
+    else if (entry.isFile()) out.push(rel)
+  }
+  return out.sort()
+}
+
 function findSlugInWorkingTree(
   backlogRoot: string,
   slug: string,
@@ -153,7 +185,7 @@ function findSlugInWorkingTree(
   for (const [label, dir] of researchCandidates) {
     const topicDir = join(dir, slug)
     if (!existsSync(topicDir)) continue
-    const files = readdirSync(topicDir).sort()
+    const files = listFilesRecursive(topicDir)
     const subfile = requestedFile ?? 'README.md'
     const abs = join(topicDir, subfile)
     if (!existsSync(abs)) continue
@@ -184,12 +216,13 @@ export function lookupBacklogHistory({
 }): HistoryLookupResult {
   const resolvedRoot = resolve(repoRoot)
   const backlogRoot = join(resolvedRoot, '_backlog')
-  const safeSubfile = file !== undefined ? sanitizeSubfile(file) : undefined
-  if (file !== undefined && safeSubfile === undefined) {
-    return { found: false, reason: `invalid --file path "${file}"` }
+  const parsedQuery = normalizeHistoryQuery(query)
+  const requestedFile = file ?? (parsedQuery.kind === 'slug' ? parsedQuery.subfile : undefined)
+  const safeSubfile = requestedFile !== undefined ? sanitizeSubfile(requestedFile) : undefined
+  if (requestedFile !== undefined && safeSubfile === undefined) {
+    return { found: false, reason: `invalid --file path "${requestedFile}"` }
   }
 
-  const parsedQuery = normalizeHistoryQuery(query)
   if (parsedQuery.kind === 'bug') {
     const onDisk = findBugInWorkingTree(backlogRoot, parsedQuery.bugId)
     if (onDisk !== undefined) {

@@ -64,7 +64,7 @@ opened: YYYY-MM-DD
 - 有结论：用 `git mv` 进 [settled_issues](../_archive/settled_issues/README.md)，`status` 改为 `已结`，状态行补结论、审查与去向。
 - 被用户明确叫停、尚无结论：进 [suspended_issues](../_archive/suspended_issues/README.md)，`status` 改为 `叫停`。重新讨论需要用户明确的新决定。
 
-搬迁保留文件名和讨论正文，修相对链接，更新两边清单。`pnpm verify`（Gate 15）检查活跃清单双向一致、frontmatter `status:`、滞留活跃区的已结/`可关闭：是` 卡与切片台账未竟项拦截；旧字段保持兼容。
+搬迁保留文件名和讨论正文，修相对链接，更新两边清单。入归档后的热窗留存（最新 30 张 + 活引用置顶）、冷史还原与严禁手删卡规则见 [`../_archive/AGENTS.md`](../_archive/AGENTS.md)。`pnpm verify`（Gate 15）检查活跃清单双向一致、frontmatter `status:`、滞留活跃区的已结/`可关闭：是` 卡与切片台账未竟项拦截；旧字段保持兼容。
 
 ## 状态怎么翻
 

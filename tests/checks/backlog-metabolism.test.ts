@@ -28,9 +28,11 @@ import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import {
   applyBacklogGc,
   collectLiveArchivePins,
+  degradePrunedCrossPoolLinks,
   planBacklogGc,
   renderArchivePoolReadme,
   runGit,
+  syncArchiveReadmes,
 } from '../../tools/maintenance/backlog-gc.ts'
 import {
   listBacklogEpochs,
@@ -247,8 +249,9 @@ describe('backlog-gc & backlog-history: planning, fail-closed guards & real Git 
     writeText(root, '_backlog/_archive/research/261210-fresh/README.md', '---\nstatus: 已定性\nopened: 2026-12-10\n---\n# Fresh\n\n> 归档：2026-12-10\n> 结论：新结论\n')
 
     // Live references: triggers.md pins BUG-009 (link) and 261102-old-pinned (backtick)
-    // Frozen archive & notes/archived references MUST NOT pin anything
+    // Frozen archive & notes/archived references MUST NOT pin anything; placeholders like <topic> must be ignored
     writeText(root, '_backlog/triggers.md', '| a | b | c | [9](_archive/fixed_bugs/BUG-009-nine.md) `_archive/research/261102-old-pinned/README.md` |\n')
+    writeText(root, '_backlog/research/README.md', '# research\n\nTemplate path: `_archive/research/<topic>/`\n')
     writeText(root, 'notes/archived/process/2026-11-30-old.md', 'See `../../_backlog/_archive/settled_issues/261128-a.md`.\n')
     writeText(root, '_backlog/_archive/fixed_bugs/README.md', '# fb\n| [BUG-099](BUG-099-ninety-nine.md) | 99 | 2026-12-01 |\n')
 
@@ -256,6 +259,7 @@ describe('backlog-gc & backlog-history: planning, fail-closed guards & real Git 
     expect(pins.get('fixed_bugs/BUG-009-nine.md')).toEqual(['_backlog/triggers.md'])
     expect(pins.get('research/261102-old-pinned')).toEqual(['_backlog/triggers.md'])
     expect(pins.has('settled_issues/261128-a.md')).toBe(false)
+    expect(pins.has('research/<topic>')).toBe(false)
 
     // Without --include-research: research items require opt-in
     const planNoResearch = planBacklogGc({
@@ -403,6 +407,16 @@ describe('backlog-gc & backlog-history: planning, fail-closed guards & real Git 
     expect(normalizeHistoryQuery('bug-099')).toEqual({ kind: 'bug', bugId: 99 })
     expect(normalizeHistoryQuery('99')).toEqual({ kind: 'bug', bugId: 99 })
     expect(normalizeHistoryQuery('261128-issue-a.md')).toEqual({ kind: 'slug', slug: '261128-issue-a' })
+    expect(normalizeHistoryQuery('_backlog/_archive/fixed_bugs/BUG-099-mid.md')).toEqual({ kind: 'bug', bugId: 99 })
+    expect(normalizeHistoryQuery('_backlog/_archive/settled_issues/261128-issue-a.md')).toEqual({
+      kind: 'slug',
+      slug: '261128-issue-a',
+    })
+    expect(normalizeHistoryQuery('_backlog/_archive/research/261101-old-rs/extra.md')).toEqual({
+      kind: 'slug',
+      slug: '261101-old-rs',
+      subfile: 'extra.md',
+    })
 
     const overview = listBacklogEpochs(join(root, '_backlog'))
     expect(overview.watermarkBugId).toBe(100)
@@ -422,19 +436,33 @@ describe('backlog-gc & backlog-history: planning, fail-closed guards & real Git 
       expect(restoredBug.content).toBe(bug99)
     }
 
-    const restoredIssue = lookupBacklogHistory({ repoRoot: root, query: '261128-issue-a' })
+    const restoredByPath = lookupBacklogHistory({ repoRoot: root, query: '_backlog/_archive/fixed_bugs/BUG-099-mid.md' })
+    expect(restoredByPath.found).toBe(true)
+    if (restoredByPath.found) expect(restoredByPath.content).toBe(bug99)
+
+    const restoredIssue = lookupBacklogHistory({ repoRoot: root, query: '_backlog/_archive/settled_issues/261128-issue-a.md' })
     expect(restoredIssue.found).toBe(true)
     if (restoredIssue.found) {
       expect(restoredIssue.location).toBe('git-history')
       expect(restoredIssue.content).toBe(issueA)
     }
 
-    const restoredResearch = lookupBacklogHistory({ repoRoot: root, query: '261101-old-rs', file: 'extra.md' })
+    const restoredResearch = lookupBacklogHistory({ repoRoot: root, query: '_backlog/_archive/research/261101-old-rs/extra.md' })
     expect(restoredResearch.found).toBe(true)
     if (restoredResearch.found) {
       expect(restoredResearch.location).toBe('git-history')
       expect(restoredResearch.files).toEqual(['README.md', 'extra.md'])
       expect(restoredResearch.content).toBe(rsOldExtra)
+    }
+
+    // Recursive L0 research file listing includes nested subdirectories
+    writeText(root, '_backlog/_archive/research/261211-new-rs/nested/sub.md', 'nested ok\n')
+    const l0Nested = lookupBacklogHistory({ repoRoot: root, query: '_backlog/_archive/research/261211-new-rs/nested/sub.md' })
+    expect(l0Nested.found).toBe(true)
+    if (l0Nested.found) {
+      expect(l0Nested.location).toBe('working-tree')
+      expect(l0Nested.files).toEqual(['README.md', 'nested/sub.md'])
+      expect(l0Nested.content).toBe('nested ok\n')
     }
 
     expect(lookupBacklogHistory({ repoRoot: root, query: '261101-old-rs', file: '../secret' }).found).toBe(false)
@@ -451,5 +479,92 @@ describe('backlog-gc & backlog-history: planning, fail-closed guards & real Git 
     if (!missingSha.found) {
       expect(missingSha.reason).toContain('not present in local git history')
     }
+  })
+
+  it('bridges intervals across multiple unpin epochs and degrades pruned cross-pool links without masking real typos', () => {
+    const root = makeTempRepo()
+    initGitRepo(root)
+
+    writeText(root, '_backlog/issues/README.md', '# issues\n')
+    writeText(root, '_backlog/research/README.md', '# research\n')
+    writeText(root, '_backlog/bugs/README.md', '**下一个缺陷号**：已分配到 BUG-102，Next BUG ID = 103。\n')
+    writeText(root, '_backlog/triggers.md', '| a | b | c | [pin 99](_archive/fixed_bugs/BUG-099-pin.md) |\n')
+
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-098-a.md', '---\nstatus: 已修\nseverity: P2\nopened: 2026-12-01\n---\n# BUG-098：a\n')
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-099-pin.md', '---\nstatus: 已修\nseverity: P2\nopened: 2026-12-02\n---\n# BUG-099：b\n')
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-100-c.md', '---\nstatus: 已修\nseverity: P2\nopened: 2026-12-03\n---\n# BUG-100：c\n')
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-101-d.md', '---\nstatus: 已修\nseverity: P2\nopened: 2026-12-04\n---\n# BUG-101：d\n')
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-102-e.md', '---\nstatus: 已修\nseverity: P2\nopened: 2026-12-05\n---\n# BUG-102：e\n')
+    writeText(root, '_backlog/_archive/fixed_bugs/README.md', '# fb\n\n| Bug | 标题 | 日期 |\n|---|---|---|\n')
+
+    writeText(root, '_backlog/_archive/settled_issues/261210-keep.md', '---\nstatus: 已结\nopened: 2026-12-10\n---\n# 保留\n')
+    writeText(
+      root,
+      '_backlog/_archive/settled_issues/README.md',
+      [
+        '# si',
+        '',
+        '| 卡 | 结论与去向 | 结案日期 |',
+        '|---|---|---|',
+        '| [261210-keep.md](261210-keep.md) | 关联 [BUG-098](../fixed_bugs/BUG-098-a.md) 与 [九十九](../fixed_bugs/BUG-099-pin.md) | 2026-12-10 |',
+        '',
+      ].join('\n'),
+    )
+    writeText(
+      root,
+      '_backlog/_archive/research/261210-rs/README.md',
+      '---\nstatus: 已定性\nopened: 2026-12-10\n---\n# RS\n\n> 归档：2026-12-10\n> 结论：ok\n',
+    )
+    writeText(
+      root,
+      '_backlog/_archive/research/README.md',
+      '# rs\n\n| 名头 | 结论摘要 | 归档日期 |\n|---|---|---|\n| [261210-rs](261210-rs/README.md) | 见 [BUG-100](../fixed_bugs/BUG-100-c.md) | 2026-12-10 |\n',
+    )
+
+    const sha1 = commitAll(root, 'epoch 1 base')
+    const ep1 = applyBacklogGc({ repoRoot: root, keepBugs: 2, keepIssues: 1, today: '2026-12-13' })
+    expect(ep1.applied).toBe(true)
+    if (!ep1.applied) throw new Error('expected ep1')
+    expect(ep1.epoch.parentSha).toBe(sha1)
+    expect(ep1.ledger.prunedIds.fixed_bugs).toEqual([[98, 98], [100, 100]])
+
+    // Cross-pool links in settled_issues & research READMEs degrade for pruned BUG-098 & BUG-100 while pinned BUG-099 stays linked
+    const siAfter1 = readFileSync(join(root, '_backlog/_archive/settled_issues/README.md'), 'utf8')
+    expect(siAfter1).toContain('`BUG-098`')
+    expect(siAfter1).toContain('[九十九](../fixed_bugs/BUG-099-pin.md)')
+    const rsAfter1 = readFileSync(join(root, '_backlog/_archive/research/README.md'), 'utf8')
+    expect(rsAfter1).toContain('`BUG-100`')
+    expect(backlogConsistencyProblems(join(root, '_backlog'))).toEqual([])
+
+    // Unpin BUG-099 in triggers.md, commit, and run epoch-002 GC -> bridges [[98, 98], [100, 100]] + [99, 99] into [[98, 100]]
+    writeText(root, '_backlog/triggers.md', '| a | b | c | — |\n')
+    const sha2 = commitAll(root, 'unpin bug 99')
+    const ep2 = applyBacklogGc({ repoRoot: root, keepBugs: 2, keepIssues: 1, today: '2026-12-13' })
+    expect(ep2.applied).toBe(true)
+    if (!ep2.applied) throw new Error('expected ep2')
+    expect(ep2.epoch.id).toBe('epoch-002')
+    expect(ep2.epoch.parentSha).toBe(sha2)
+    expect(ep2.ledger.prunedIds.fixed_bugs).toEqual([[98, 100]])
+    expect(backlogConsistencyProblems(join(root, '_backlog'))).toEqual([])
+
+    const siAfter2 = readFileSync(join(root, '_backlog/_archive/settled_issues/README.md'), 'utf8')
+    expect(siAfter2).toContain('九十九（`BUG-99`）')
+
+    const fromEp1 = lookupBacklogHistory({ repoRoot: root, query: 'BUG-098' })
+    const fromEp2 = lookupBacklogHistory({ repoRoot: root, query: 'BUG-099' })
+    expect(fromEp1.found && fromEp1.location === 'git-history' && fromEp1.epoch.id === 'epoch-001').toBe(true)
+    expect(fromEp2.found && fromEp2.location === 'git-history' && fromEp2.epoch.id === 'epoch-002').toBe(true)
+
+    // Genuine non-pruned broken cross-pool link is NOT degraded by syncArchiveReadmes and MUST fail Gate 15
+    writeText(
+      root,
+      '_backlog/_archive/settled_issues/README.md',
+      siAfter2.replace('`BUG-098`', '[typo](../fixed_bugs/BUG-888-typo.md)'),
+    )
+    const synced = syncArchiveReadmes(root)
+    expect(synced.ok).toBe(true)
+    expect(degradePrunedCrossPoolLinks('[typo](../fixed_bugs/BUG-888-typo.md)', join(root, '_backlog/_archive/settled_issues'), join(root, '_backlog/_archive'), ep2.ledger))
+      .toBe('[typo](../fixed_bugs/BUG-888-typo.md)')
+    expect(backlogConsistencyProblems(join(root, '_backlog')).some(p => p.includes('BUG-888-typo.md'))).toBe(true)
   })
 })

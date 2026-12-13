@@ -188,14 +188,23 @@ export function backlogConsistencyProblems(backlogRoot: string): string[] {
     ['issues', join(issuesDir, 'README.md')],
     ['research', join(researchDir, 'README.md')],
     ['bugs', join(backlogRoot, 'bugs', 'README.md')],
-    ['_archive/fixed_bugs', join(backlogRoot, '_archive', 'fixed_bugs', 'README.md')],
-    ['_archive/settled_issues', join(backlogRoot, '_archive', 'settled_issues', 'README.md')],
-    ['_archive/research', join(backlogRoot, '_archive', 'research', 'README.md')],
   ] as const) {
     if (!existsSync(indexFile)) continue
     for (const { target, resolved } of siblingIndexEntries(indexFile)) {
       if (!existsSync(resolved)) {
         problems.push(`_backlog/${label}/README.md: index lists an entry that does not exist (${target})`)
+      }
+    }
+  }
+
+  for (const pool of ['fixed_bugs', 'settled_issues', 'research'] as const) {
+    const indexFile = join(backlogRoot, '_archive', pool, 'README.md')
+    if (!existsSync(indexFile)) continue
+    const dir = dirname(indexFile)
+    for (const { target } of extractMarkdownLinks(read(indexFile))) {
+      if (target === '' || hasUriScheme(target)) continue
+      if (!existsSync(resolve(dir, target))) {
+        problems.push(`_backlog/_archive/${pool}/README.md: index lists an entry that does not exist (${target})`)
       }
     }
   }
