@@ -4,8 +4,10 @@
 
 | 文件 | 用途 |
 |---|---|
+| `backlog-gc.ts` | `pnpm backlog:gc`：`_backlog/_archive/` 按池分治代谢与自动化 GC（L0 热窗 + 活引用置顶 + L1 `ledger.json` + 原子同步子池 `README.md`，默认 dry-run） |
+| `backlog-history.ts` | `pnpm backlog:history`：只读 L1 冷账本浏览（`--list`）与 L0/L2 Git 历史按需卡片还原（支持 `--file` / `--path-only`） |
 | `install-hooks.ts` | `pnpm install-hooks`：安装/检查/卸载可选本地 `.git/hooks/pre-commit`（`git diff --cached --check` + staged `oxlint --fix` + `vendor/dsh` 写拦截）与 `.git/hooks/pre-push` 防漂移防线 |
-| `probe-gates.ts` | `pnpm probe:gates`：在临时干净克隆中实装破坏夹具并验证 22 条门禁反向对照探针（取样层覆盖 Gate 1 / 2 / 3 / 4 / 8 / 9 / 10 / 11 / 13–16；Gate 5 / 6 / 7 / 12 在克隆里本来就红，改由 core 级单测覆盖）真红拦截 |
+| `probe-gates.ts` | `pnpm probe:gates`：在临时干净克隆中实装破坏夹具并验证 [`gate-probes.baseline.json`](gate-probes.baseline.json) 登记的门禁反向对照探针（取样层覆盖 Gate 1 / 2 / 3 / 4 / 8 / 9 / 10 / 11 / 13–16；Gate 5 / 6 / 7 / 12 在克隆里本来就红，改由 core 级单测覆盖）真红拦截 |
 | `repair-vendor-artifacts.ts` | `pnpm repair-vendor`：修补干净或半构建 `vendor/dsh` 缺失产物 |
 | `sweep.ts` | `pnpm sweep`：分级回收 `runtime/tmp/`（含容器展开）与 `runtime/reports/evals/` 历史产物（默认 dry-run） |
 | `sync-bookkeeping.ts` | `sync-dsh` 使用的 `vendor/UPSTREAM.md` 簿记改写与释放声明纯核 |

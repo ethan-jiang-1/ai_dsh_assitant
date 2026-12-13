@@ -6,7 +6,7 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-619，Next BUG ID = 620。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-619，Next BUG ID = 620。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md)、[`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 与 `_archive/ledger.json`（已出树冷水位线 `watermark.maxPrunedBugId`）一起算，取最大号加一。
 
 ## 活跃清单
 

@@ -66,3 +66,4 @@ research: 调研中 → 已定性
 - **bug 卡默认 `none`**（出处同上）。缺陷的 why 住卡的 `## 根因` 与复现测试；只有修复暴露了持久权衡，或排查中实证证伪了一类诱人绕行，才写 `bug-fix` 或 `rejected` note。
 - 交接期计划路径用 inline code（`` `notes/implemented/…` ``），关闭期改 live link；`待落地` 不提前写 implemented note。
 - 卡 `git mv` 进 `_archive/`，出口值在这次改动里翻；卡与去向载体同变更。关闭条件见[入口 README](README.md#关闭条件)。
+- 归档区遵循 L0 热窗 + L1 `_archive/ledger.json` + L2 Git 历史三层代谢（`pnpm backlog:gc` / `pnpm backlog:history`，绝不触碰 `notes/`），决策见 [Backlog 归档三层代谢](../notes/implemented/process/2026-12-13-backlog-archive-metabolism.md)。

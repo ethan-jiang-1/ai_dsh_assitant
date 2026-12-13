@@ -53,7 +53,7 @@ frontmatter `status` 是当前阶段的唯一家——一个值，只在带守�
 
 共享翻转法：**沉默不翻转**（等待答复不改变阶段）；**每次翻转是带守卫的动作 + 记录**；**出口值只在归档的那次改动里翻**；「可关闭：是」是出口守卫旗，与搬迁同落。状态行可带「毕业：」倾向字段，头必须是闭集 `未定 | 做现在 | 以后做 | 不做 | 已在别处`——四门就是关闭表那四行，头逼着倾向早点名；它是倾向不是阶段，不写不算错。`去向：` 与 `审查：` 也住状态行：`去向` 在结论确定时写（issue 的 `待落地` 或 `推敲中 → 已结`、bug 的 `修复落地` 出口），`审查` 在出口前记；两者都不改阶段。
 
-`pnpm verify`（Gate 15，`checks/gates/docs-collab.ts`）机械互查：活跃 `issues/` 的 frontmatter `status:`、双向索引、行内/独立 `可关闭：是` 或已结卡滞留活跃区拦截及切片台账未竟项拦截，活跃 `research/` 目录双向索引，以及活跃 `bugs/` 的 frontmatter（`status`/`severity`/`opened`）、`P0/P1/P2` 严重级闭集、双向索引与 `Next BUG ID` 一致性。其余状态行镜像、`毕业：` 闭集与 `## 修好定义` 非空由翻转守卫与人工/语义审查把关。归档卡的历史状态行不回填也不复查——位置与 frontmatter 已经钉住它们，历史行是记录不是漂移。
+`pnpm verify`（Gate 15，`checks/gates/docs-collab.ts` + `checks/gates/backlog-ledger.ts`）机械互查：活跃 `issues/` 的 frontmatter `status:`、双向索引、行内/独立 `可关闭：是` 或已结卡滞留活跃区拦截及切片台账未竟项拦截，活跃 `research/` 目录双向索引，活跃 `bugs/` 的 frontmatter（`status`/`severity`/`opened`）、`P0/P1/P2` 严重级闭集、双向索引与 `Next BUG ID` 单调水位线（取磁盘与 `_archive/ledger.json` 最大值），以及 `_backlog/triggers.md` 活链与 `_archive/{fixed_bugs,settled_issues,research}/README.md` 弟兄索引一致性。其余状态行镜像、`毕业：` 闭集与 `## 修好定义` 非空由翻转守卫与人工/语义审查把关。归档卡的历史状态行不回填也不复查——位置与 frontmatter 已经钉住它们，历史行是记录不是漂移。
 
 ## 文件与目录
 
@@ -64,7 +64,7 @@ frontmatter `status` 是当前阶段的唯一家——一个值，只在带守�
 | [research/](research/README.md) | 卡片需要的较长依据 | 按研究题分目录 `YYMMDD-<slug>/`；题名页带 `status`/`opened` 与 `> 状态 / 问题 / 消费者 / 产出的卡 / 结论`，材料 `YYMMDD-<slug>.md` |
 | [methods/](methods/README.md) | 各步骤按需使用的方法 | 留在原处，持续改进 |
 | [triggers.md](triggers.md) | 工作里会自然遇到的重新讨论条件 | 延后不自动加行，按该表规则收录 |
-| [_archive/](_archive/README.md) | 已离开活跃区的卡片和调研 | 子目录区分有结论、叫停、已修和待修 |
+| [_archive/](_archive/README.md) | 已离开活跃区的卡片和调研（L0 热窗 + L1 `ledger.json` + L2 Git 历史按需还原） | 子目录区分有结论、叫停、已修和待修 |
 
 新文件的 frontmatter 在各目录 README 的 `frontmatter` 节。问题、缺陷与研究题名页第一项是 `status`；研究材料第一项是 `topic`、第二项是 `intent`，材料不装 status。各 README 的清单须与目录一致，结构、滞留活跃区的 `可关闭：是` 卡与入口链接由 `pnpm verify`（Gate 13/15）检查。
 

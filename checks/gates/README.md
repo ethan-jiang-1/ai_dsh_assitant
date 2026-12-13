@@ -12,7 +12,8 @@
 | `safety-isolation.ts` | 门禁 9–10 & 11b：双 home 不碰 `~/.dsh`、临时目录经 `tools/dev/tmp.ts` 落 `runtime/tmp/`、工作树文本与配置零宿主机绝对用户路径 |
 | `commit-safety.ts` | 门禁 11a & 11c：`.gitignore`、工作树构建/运行残留与单文件体积上限（`1 MiB`，`pnpm-lock.yaml` 豁免）；仓根目录闭集 `ROOT_DIRECTORY_OWNERS` + `rootLayoutProblems`（取样自 `git ls-files --cached --others --exclude-standard`，未登记的入库仓根目录即红并点名，已登记但无入库文件同样报红） |
 | `self-containment.ts` | 门禁 12：发布包源码自闭合（零越出包界、零 `vendor/` 依赖，AST 区分模块说明符/调用实参与模型可见 prose）与 `lib/**/*.{js,d.ts}` 发布闭合、Node 产物 `@deepseek-ai/*` 具名导入运行时存在性，以及 `nodeNextTypesProblems`（`lib/` `.d.ts` 扩展名与外部 `NodeNext` 消费型检） |
-| `docs-collab.ts` | 门禁 13–15 与 16 的技能半边：文档与入口 Markdown 断链及 `docs/` 反引号路径、`docs/` 禁回链 `_backlog/` 与分发包 README 禁越出包根、`_backlog/` 活跃 issue/research/bugs 索引与关闭守卫、技能 frontmatter 与策展技能纯英文 |
+| `docs-collab.ts` | 门禁 13–15 与 16 的技能半边：文档与入口 Markdown 断链及 `docs/` 反引号路径、`docs/` 禁回链 `_backlog/` 与分发包 README 禁越出包根、`_backlog/` 活跃 issue/research/bugs 索引与关闭守卫、`triggers.md` 与归档索引弟兄链、技能 frontmatter 与策展技能纯英文 |
+| `backlog-ledger.ts` | 门禁 15 与归档代谢共享账本纯核：`_backlog/_archive/ledger.json` schema v1、BUG 区间压缩/查询、单调水位线与盘上互斥校验（不经 `verify-checks.ts` 重导出） |
 | `notes.ts` | 门禁 16 的 Agent Note 半边：`{lifecycle}/{class}/` 封闭树、头部块/状态文法/骨架/强制备选/计划体拦截、正文引用、按类目活拥有者入链、ADR 找法基线、非 Markdown 死指针与归档只追加封条 |
 | `markdown.ts` | 跨文档门禁共享的 CommonMark 轻量解析原语（换行归一化、围栏/HTML 注释/行内代码剥离、链接提取与表格解析） |
 | `shared.ts` | 跨门禁只读遍历、YAML 解析、注释剥离与直接执行守卫原语 |

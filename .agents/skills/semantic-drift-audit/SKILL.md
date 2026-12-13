@@ -52,6 +52,7 @@ Before marking any multi-slice card `可关闭：是` or moving it into `_backlo
 2. **Prose vs code drift spot-check**: verify that any path, command, count, or budget mentioned in `AGENTS.md`, `docs/`, `_backlog/`, or `packages/dsh-smart-assistant/README.md` matches the touched files on disk (`rg` the changed symbol or count).
 3. **Artifact freshness**: if `package.json`, `src/`, `packages/dsh-smart-assistant/bootstrap.mjs`, or `presets/` changed, rebuild (`pnpm build`) and run `pnpm check` + any matching supplemental surface gates (`pnpm cdp:journeys`, `pnpm pack-parity`, `pnpm release-smoke`, or `pnpm export-dist` when `_dist/` is stale).
 4. **Upstream read-only & scratch cleanliness**: confirm `git -C vendor/dsh status --porcelain` is empty, `vendor/dsh` stays detached at the pinned tag recorded in `vendor/UPSTREAM.md` (never changed without an explicit, deterministic human request via `pnpm sync-dsh -- --tag <tag> --confirm-human-sync`), and no stray files sit directly under `runtime/tmp/`.
+5. **Backlog archive metabolism (when closing a batch)**: run `pnpm backlog:gc` (dry-run); if `_backlog/_archive/` exceeds the bounded hot window after commit, follow up with `pnpm backlog:gc -- --apply` (`notes/` stays untouched).
 
 ## Hard-won details
 
