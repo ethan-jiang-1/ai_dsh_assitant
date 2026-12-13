@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261214-l1-diagnostic-gap-closure](261214-l1-diagnostic-gap-closure.md) | Task | 待落地 | L1 体检三黄项归零：Node 24 冷启动自愈、四底线当日绿证据、`_dist` 溯源门禁 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
