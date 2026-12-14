@@ -31,7 +31,7 @@ pnpm typecheck  # 纯 --noEmit（core + 包 host/client + tests + scripts）
 pnpm build      # 双端 tsdown 构建（Node ESM+DTS 自闭打包 src/core + Browser classic-script 模块工厂）
 pnpm test       # build + 全量测试（checks + spec + e2e + live，live 缺 Key 显式自跳）
 pnpm verify     # V2 精兵机械门禁（清单见 docs/policy.md）
-pnpm check      # 本地收尾地板：typecheck → lint → dup → test → verify
+pnpm check      # 本地收尾地板：build → typecheck → lint → dup → test → verify
 pnpm check:ci   # CI 阻塞地板（本地 check + 门禁负控 + 真旅程 + 装包冒烟；组成见 docs/reference/commands.md）
 ```
 

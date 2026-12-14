@@ -584,6 +584,82 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     }
   })
 
+  it('fails closed when a headless composition mounts cabinet-host without the shipped overlay', async () => {
+    const home = makeHome('headless-no-overlay')
+    const savedAgentsHome = process.env.DSH_AGENTS_HOME
+    process.env.DSH_AGENTS_HOME = join(home, 'agents-home')
+    mkdirSync(join(home, 'agents-home'), { recursive: true })
+    installProfileClosure(home)
+    try {
+      // A real headless profile has no `agent-preset-registry` until the overlay inserts one.
+      const plane = HOST_PLANE.filter(([id]) => id !== 'agent-preset-registry')
+      const { ctx } = await bootPlaneAt(home, loadShippedBundlePatches('cabinet-composition'), plane)
+      ctx.provide('headlessStartup' as never, { task: 'probe', sessionId: undefined, json: false })
+      mkdirSync(join(home, 'desk'), { recursive: true })
+      writeFileSync(join(home, 'desk', 'note.md'), 'ok', 'utf8')
+      const handle = await ctx.agents.create({
+        sessionId: SessionId('headless-guard-missing-overlay'),
+        meta: { cwd: join(home, 'desk') },
+        agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        const result = await executeSingleTool(ctx, {
+          callId: ToolCallId('headless-guard-missing-overlay'),
+          name: 'read',
+          arguments: { file_path: join(home, 'desk', 'note.md') },
+          agent: handle.agent,
+          signal: new AbortController().signal,
+        })
+        expect(result.isError).toBe(true)
+        expect(JSON.stringify(result.content)).toContain('headless.patch.yml')
+      } finally {
+        await handle.dispose()
+      }
+    } finally {
+      if (savedAgentsHome === undefined) Reflect.deleteProperty(process.env, 'DSH_AGENTS_HOME')
+      else process.env.DSH_AGENTS_HOME = savedAgentsHome
+    }
+  })
+
+  it('allows headless tools when the shipped overlay is applied', async () => {
+    const home = makeHome('headless-with-overlay')
+    const savedAgentsHome = process.env.DSH_AGENTS_HOME
+    process.env.DSH_AGENTS_HOME = join(home, 'agents-home')
+    mkdirSync(join(home, 'agents-home'), { recursive: true })
+    installProfileClosure(home)
+    try {
+      const plane = HEADLESS_PLANE.filter(([id]) => id !== 'agent-preset-registry')
+      const { ctx } = await bootPlaneAt(
+        home,
+        [...loadShippedBundlePatches('cabinet-composition'), ...overlayPatch()],
+        plane,
+      )
+      ctx.provide('headlessStartup' as never, { task: 'probe', sessionId: undefined, json: false })
+      mkdirSync(join(home, 'desk'), { recursive: true })
+      writeFileSync(join(home, 'desk', 'note.md'), 'ok', 'utf8')
+      const handle = await ctx.agents.create({
+        sessionId: SessionId('headless-guard-with-overlay'),
+        meta: { cwd: join(home, 'desk') },
+        agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        const result = await executeSingleTool(ctx, {
+          callId: ToolCallId('headless-guard-with-overlay'),
+          name: 'read',
+          arguments: { file_path: join(home, 'desk', 'note.md') },
+          agent: handle.agent,
+          signal: new AbortController().signal,
+        })
+        expect(result.isError).toBe(false)
+      } finally {
+        await handle.dispose()
+      }
+    } finally {
+      if (savedAgentsHome === undefined) Reflect.deleteProperty(process.env, 'DSH_AGENTS_HOME')
+      else process.env.DSH_AGENTS_HOME = savedAgentsHome
+    }
+  })
+
   it('hoists tool-fs globally with applyPatch=false and explicitly disables ui-agent-team, skill-office, and headless tool-agent-team', async () => {
     const { ctx } = await bootHostPlane('tool-fs-and-022-overrides', true)
     const toolNames = new Set(ctx.tools.schemas().map(s => s.name))

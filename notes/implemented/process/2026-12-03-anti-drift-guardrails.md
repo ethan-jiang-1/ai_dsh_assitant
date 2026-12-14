@@ -49,7 +49,7 @@ Status: implemented
 - [`tests/checks/install-hooks.test.ts`](../../../tests/checks/install-hooks.test.ts) 验证 `pnpm install-hooks` 的安装/检查/卸载、非托管 hook 保护、worktree `.git` 解析及沙箱执行 fail-closed 与严格模式；
 - [`tests/host/cabinet-host-and-roster.spec.ts`](../../../tests/host/cabinet-host-and-roster.spec.ts) 等宿主机测试全量在真实 `Context` / `Agent` / `ToolRuntime` 上通过；
 - [`tests/checks/bootstrap-and-release.test.ts`](../../../tests/checks/bootstrap-and-release.test.ts) 验证 `hasWorkspaceProtocol`；
-- [`tests/checks/protection-floor.test.ts`](../../../tests/checks/protection-floor.test.ts) 用集合比对钉住 16 道门 + `wiring` 与 23 条负控探针，并自带「解析不到目标即红」与双向新增/删除的负例（实测：删一条探针 → 红并点名；退役门 15 → 红并点名）；
+- [`tests/checks/protection-floor.test.ts`](../../../tests/checks/protection-floor.test.ts) 用集合比对钉住 16 道门 + `wiring` 与当时登记的负控探针集合，并自带「解析不到目标即红」与双向新增/删除的负例（实测：删一条探针 → 红并点名；退役门 15 → 红并点名）；
 - [`tests/checks/lint-config-fingerprint.test.ts`](../../../tests/checks/lint-config-fingerprint.test.ts) 钉住 `.oxlintrc.json` 指纹与 staged 配置的 `extends` 关系（实测：把一条规则改 `off` → 红；删 `extends` → 红）；
 - `deprecatedSuppressionProblems` 的负例住 [`tests/checks/v2-gates.test.ts`](../../../tests/checks/v2-gates.test.ts)（新增抑制、重复计数、迁移留陈旧条目、挪行不误报、他规则不越界），实测新增一处抑制即由门 2 点名；
 - 全量执行 `pnpm check`（含严格脚本 `typecheck`）、`pnpm cdp:journeys`、`pnpm probe:gates`、`pnpm pack-parity` 与 `pnpm release-smoke` 验证。

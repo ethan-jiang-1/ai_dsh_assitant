@@ -22,7 +22,7 @@ V2 切代把领域纯核拆成独立 workspace 包（`private: true`，构建期
 4. **发布自闭改由产物与闭合校验守**：Gate 12 的 `lib/` 零 `cabinet-core` 说明符条款退役（恒真空转），由 `publishedClosureProblems` / `builtEsmExportProblems` / release-smoke / export-dist 承担。
 5. **棘轮基线纯前缀重键**：`unknown-casts.baseline.json` / `deprecated-suppressions.baseline.json` 条目数与指纹多重集模前缀不变。
 
-**回归纪律**：结构-only，core 52 文件纯 `git mv`（零内容改动），台阶 5 金样（单轮五面 + 四条多轮转录）逐字节零 diff，持久态合同 `Mb == 0`，23 条负控探针仍红。
+**回归纪律**：结构-only，core 52 文件纯 `git mv`（零内容改动），台阶 5 金样（单轮五面 + 四条多轮转录）逐字节零 diff，持久态合同 `Mb == 0`，负控探针仍红。
 
 ## Alternatives considered
 
@@ -54,5 +54,5 @@ V2 切代把领域纯核拆成独立 workspace 包（`private: true`，构建期
 - 全量地板：`pnpm check`（typecheck 含 `tsconfig.core.json` 独立程序 → lint → dup 0 克隆 → test 632/75 → verify 17/17）；`pnpm release-smoke` 50 文件 tarball、零幻影说明符、live web ACTIVE。
 - 结构-only 证明：core 52 文件 `git mv` 零内容改动；`DSH_SNAPSHOT=replay` 下单轮金样 8 条 + 多轮转录 5 条逐字节零 diff。
 - 新门禁：`tests/checks/v2-gates.test.ts` 新增 barrel 负例（相对深插 + 别名子路径深插双红，两 barrel 绿）；Gate 01 import-scan 负例保留；退役条款旧负例同步退役。
-- 棘轮基线：两文件重键后 deep-equal、条目数与指纹多重集模前缀不变；23 负控探针 `pnpm probe:gates` 23/23。
+- 棘轮基线：两文件重键后 deep-equal、条目数与指纹多重集模前缀不变；验收时负控探针 `pnpm probe:gates` 全绿。
 - 显性化资产：`tests/core/schema-sync.spec.ts` 6 条（schema 键集合 = core 白名单、demo round-trip、`$schema` 允许但剥离不入 typed 结构）。

@@ -26,6 +26,7 @@ dsh --profile assistant --port 0
 
 也可在运行中的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin** 填入 tarball 绝对路径，启用后重启 profile。
 若用于 Headless / 自动化 profile，切忌只禁用 `cabinet-roster`（否则根宿主平面仍会暴露 `bash`、`web_*`、`workflow`、`tool-agent-team` 与编程提示词）：请将随包导出的 `./headless.patch.yml` 写入该 profile 的 `cordis.patch.yml`（覆盖 `system-prompt`、`agent-instructions`、`skill-filesystem`，插入 `agent-preset-registry: cabinet-general`，并禁用 `cabinet-roster` 与 `tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-web`、`plan-mode`、`tool-subagent-fork`、`tool-workflow`、`tool-goal`、`command-goal`、`command-compact`、`tool-agent-team`）。
+> 若漏掉该 overlay，`cabinet-host` 会在检测到 `headlessStartup` 且缺少 cabinet 默认预设注册时 fail-closed：拒绝该运行中的所有工具调用并点名 `./headless.patch.yml`，直到 profile 正确合入该层；Web profile 无此服务，不受影响。
 
 > 分发包用 `pnpm export-dist`（内部走 `pnpm pack`，会把 `workspace:*` peer 改写成具体 semver）；`npm pack` 产物只用于 `pnpm pack-parity` 的文件清单对照，**不可安装**。
 
@@ -70,7 +71,7 @@ node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assi
 
 - **装完界面未变化**：重启 `dsh` 进程并硬刷新浏览器（⌘⇧R / Ctrl⇧R）；
 - **卸载或从 V1 升级报 `agent-preset/not-found`**：使用独立安装器 `bootstrap.mjs --cleanup-legacy`（随 `_dist/` 单独提供）或在 Settings → Agent 预设重新选择可用档；
-- **Headless 出现 pending 行**：确认 profile patch 已将 `cabinet-roster` 置为 `disabled: true`。
+- **Headless 出现 pending 行，或所有工具调用被拒并提示 `headless.patch.yml`**：确认 profile patch 已合入随包 `./headless.patch.yml`，并将 `cabinet-roster` 置为 `disabled: true`、`agent-preset-registry` 默认指向一个 cabinet 预设；随后重启 Headless 运行。
 
 ## Known Limitations and Deferred Work
 

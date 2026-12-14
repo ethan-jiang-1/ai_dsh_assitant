@@ -45,6 +45,7 @@ import {
   UNTRUSTED_PRODUCER_TOOLS,
 } from '../core/index.ts'
 import { cabinetLogger, getOptionalCtxService, recordCabinetTrace } from './observability.ts'
+import { headlessOverlayRefusal } from './headless-guard.ts'
 import type { CabinetHostService } from './service.ts'
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -107,6 +108,8 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   // Pure synchronous hard guard shared across pre-execute front AND irrevocable ctx.tools.guard
   const evaluateHardGuard = (exec: Readonly<ToolExecution>): string | undefined => {
     if (exec.agent === undefined) return undefined
+    const headlessDeny = headlessOverlayRefusal(ctx)
+    if (headlessDeny !== undefined) return headlessDeny
     const guardCtx = host.buildHardGuardContext(exec.agent)
     const rawArgs = asRecord(exec.arguments)
     const baseDeny = checkHardGuardSync(guardCtx, exec.name, rawArgs)

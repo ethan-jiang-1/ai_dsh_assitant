@@ -53,7 +53,7 @@ describe('gate sampling layer', () => {
     expect(status, `probe:gates failed\n${stdout}`).toBe(0)
     expect(stdout).toContain('符合预期')
     // This asserts the probe table's correctness, not its speed. Each probe now runs ONLY its own
-    // gate (`run.ts --gate <n>`), so the whole table costs one clone plus 19 single-gate entry runs:
+    // gate (`run.ts --gate <n>`), so the whole table costs one clone plus one single-gate entry run per probe:
     // measured ~15s on an arm64 laptop, versus ~194s when every probe ran all sixteen gates. The
     // ceiling stays a hang guard with wide headroom, not a performance budget; re-measure before
     // changing the probe count.
