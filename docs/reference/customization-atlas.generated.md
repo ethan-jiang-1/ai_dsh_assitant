@@ -148,9 +148,9 @@
 | `sidebar.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:163` |
 | `sidebar.brand.name` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:164` |
 | `sidebar.footer.action` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:528` |
-| `sidebar.right.pane.tab` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:299`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:300` |
-| `sidebar.right.pane.tab.title` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:301`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:302` |
-| `sidebar.right.tab.guide` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:303`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:305` |
+| `sidebar.right.pane.tab` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:313`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:314` |
+| `sidebar.right.pane.tab.title` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:315`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:316` |
+| `sidebar.right.tab.guide` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:317`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:319` |
 | `sidebar.session.row.hover` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:741` |
 | `sidebar.session.row.leading` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:740` |
 | `sidebar.workspaces` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:527` |

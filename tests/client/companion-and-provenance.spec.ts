@@ -716,6 +716,86 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     m.unmount()
   })
 
+  it('BUG-665: same-target Reader refresh preserves an in-flight citation only while content is unchanged', async () => {
+    const initialBundle = {
+      ok: true as const,
+      dir: 'deliverables/same-target',
+      files: ['report.md'],
+      primaryFile: 'report.md',
+      primaryContent: '## 事实\n- 同一份交付的固定事实 (`inbox/same.csv:L2`)\n',
+      citations: ['inbox/same.csv:L2'],
+    }
+    const changedBundle = {
+      ...initialBundle,
+      primaryContent: '## 事实\n- 修订后的交付事实 (`inbox/same.csv:L2`)\n',
+    }
+    let deliverableCalls = 0
+    let sourceCalls = 0
+    let resolveRefresh: ((res: Response) => void) | undefined
+    const store = new CabinetClientStore(async (input) => {
+      if (input.startsWith('api/cabinet.deliverable')) {
+        deliverableCalls += 1
+        if (deliverableCalls === 1) return Response.json({ ok: true, bundle: initialBundle })
+        if (deliverableCalls === 2) return await new Promise<Response>((resolve) => { resolveRefresh = resolve })
+        return Response.json({ ok: true, bundle: changedBundle })
+      }
+      if (input.startsWith('api/cabinet.source')) {
+        sourceCalls += 1
+        return Response.json({ ok: true, path: 'inbox/same.csv', content: 'header\nSAME_TARGET_SOURCE', highlightLines: [2, 2], truncated: false })
+      }
+      return Response.json({ ok: true })
+    })
+    const Reader = createReaderTabBody(store)
+    let rev = 1
+    const makeProps = () => ({
+      sessionId: SEAT.currentSessionId,
+      useTabInfo: () => ({
+        sidebar: { expanded: false, fullscreen: false },
+        panel: { id: 'reader' },
+        tab: { id: 'reader', kind: 'reader', contentId: 'cabinet-reader', visible: true, navigation: { params: { dir: 'deliverables/same-target', title: '同一交付' }, revision: rev }, actions: { close: () => {}, openTab: () => {} } },
+      }),
+    })
+    const m = await mount(React.createElement(Reader, makeProps()))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    const firstFact = m.el.querySelector('[data-testid^="dsha-reader-fact-"]') as HTMLButtonElement | null
+    expect(firstFact?.tagName).toBe('BUTTON')
+
+    // J9's reopen reuses the reader and bumps navigation.revision while the prior content is still visible.
+    rev = 2
+    await act(async () => {
+      m.root.render(React.createElement(Reader, makeProps()))
+      for (let i = 0; i < 6 && deliverableCalls < 2; i += 1) await Promise.resolve()
+    })
+    expect(deliverableCalls).toBe(2)
+    expect(resolveRefresh).toBeTypeOf('function')
+
+    // User selects a cited fact while the same-target deliverable refresh is still in flight.
+    const factDuringRefresh = m.el.querySelector('[data-testid^="dsha-reader-fact-"]') as HTMLButtonElement | null
+    expect(factDuringRefresh?.tagName).toBe('BUTTON')
+    await act(async () => {
+      factDuringRefresh!.click()
+      await new Promise(resolve => setTimeout(resolve, 40))
+    })
+    expect(sourceCalls).toBe(1)
+    expect(m.el.textContent).toContain('SAME_TARGET_SOURCE')
+
+    // The refresh completes with identical content: the user's source selection must survive.
+    await act(async () => {
+      resolveRefresh!(Response.json({ ok: true, bundle: initialBundle }))
+      await new Promise(resolve => setTimeout(resolve, 40))
+    })
+    expect(m.el.textContent).toContain('SAME_TARGET_SOURCE')
+
+    // Negative control: a same-target refresh with changed content must still clear the old source.
+    rev = 3
+    await act(async () => {
+      m.root.render(React.createElement(Reader, makeProps()))
+      await new Promise(resolve => setTimeout(resolve, 40))
+    })
+    expect(m.el.textContent).not.toContain('SAME_TARGET_SOURCE')
+    m.unmount()
+  })
+
   it('BUG-200/201/203: guards dirty flag across file switches, uses composite pending key, and resets view error/notice on session switch', async () => {
     let resolveSaveA!: () => void
     const submitted: Array<Record<string, unknown>> = []

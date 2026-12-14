@@ -77,22 +77,36 @@ export function createReaderTabBody(
       const rid = ++delivReqRef.current
       void store.readDeliverable(dir, file).then(({ bundle, scriptFile, scriptContent, verification }) => {
         if (delivReqRef.current !== rid) return
-        setLive(prev => ({
-          ...prev,
-          target: tgt,
-          bundle,
-          verificationHeader: verification?.header,
-          verificationRows: verification?.rows,
-          verificationTrust: verification?.trust,
-          verificationTrustReason: verification?.trustReason,
-          scriptTitle: scriptFile,
-          scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [],
-          sourceTitle: undefined,
-          sourceTruncated: undefined,
-          sourceLines: [],
-          activeFactId: undefined,
-          error: undefined,
-        }))
+        setLive((prev) => {
+          // BUG-665: J9 reuses the reader tab and bumps navigation.revision; the same target can
+          // refresh with byte-identical content while the user has just selected a citation.
+          // Keep that selection unless the target/file/text actually changed; otherwise the
+          // refresh completion silently discards the source the user is reading.
+          const sameSnapshot = prev.bundle !== undefined
+            && prev.target.dir === tgt.dir
+            && prev.bundle.dir === bundle.dir
+            && prev.bundle.primaryFile === bundle.primaryFile
+            && prev.bundle.primaryContent === bundle.primaryContent
+            && (prev.bundle.readmeContent ?? '') === (bundle.readmeContent ?? '')
+          return {
+            ...prev,
+            target: tgt,
+            bundle,
+            verificationHeader: verification?.header,
+            verificationRows: verification?.rows,
+            verificationTrust: verification?.trust,
+            verificationTrustReason: verification?.trustReason,
+            scriptTitle: scriptFile,
+            scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [],
+            ...(sameSnapshot ? {} : {
+              sourceTitle: undefined,
+              sourceTruncated: undefined,
+              sourceLines: [],
+              activeFactId: undefined,
+            }),
+            error: undefined,
+          }
+        })
       }, (err: unknown) => {
         if (delivReqRef.current !== rid) return
         if (err instanceof CabinetApiError && err.status === 404) setTargetCache(targetKey)

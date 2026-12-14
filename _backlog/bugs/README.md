@@ -12,7 +12,7 @@
 
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
-| [BUG-665-e2e-j9-citation-source-recurrence.md](BUG-665-e2e-j9-citation-source-recurrence.md) | P2 | 排查中 | `pnpm e2e` J9 引文源高亮在 BUG-615 按钮选择器修复后仍间歇超时（复用 Reader 重载清空源面板待证） |
+| [BUG-665-e2e-j9-citation-source-recurrence.md](BUG-665-e2e-j9-citation-source-recurrence.md) | P2 | 修复落地 | `pnpm e2e` J9 复用 Reader 同目标刷新时清空刚选中的引文源；产品修复与组件级回归已落树，待终局验证归档 |
 
 ## 缺陷卡模板
 

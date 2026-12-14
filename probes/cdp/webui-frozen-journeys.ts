@@ -669,28 +669,20 @@ try {
     // with no source panel at all. Select the interactive form and fail loudly if the fixture
     // stops producing one.
     const j9CitingFact = 'button[data-testid^="dsha-reader-fact-"]'
-    const j9HasFact = await page.evaluate(`Boolean(document.querySelector(${JSON.stringify(j9CitingFact)}))`, false)
-    if (j9HasFact) {
-      await page.click(j9CitingFact, 'J9 click citation')
-      await delay(250)
-      const j9SrcReady = await page.evaluate(`
-        Boolean(document.querySelector('[data-testid="dsha-reader-src-code"]'))
-      `, false)
-      if (!j9SrcReady) {
-        await page.evaluate(`(() => {
-          const tab = document.querySelector('[data-testid="dsha-reader-tab-evidence"]')
-          if (tab instanceof HTMLElement) tab.click()
-          const fact = document.querySelector(${JSON.stringify(j9CitingFact)})
-          if (fact instanceof HTMLElement) fact.click()
-          return true
-        })()`, false)
-      }
-      await page.waitFor(`
-        const code = document.querySelector('[data-testid="dsha-reader-src-code"]')
-        const hl = code?.querySelector('[data-dsha-src-hl="true"], [data-highlighted="true"]')
-        return Boolean(code && code.textContent?.includes('cloud_infra,30000,31280,1280') && (hl || code.textContent?.includes('L2')))
-      `, 'J9 citation source highlighted', 30_000)
-    }
+    // BUG-665: wait explicitly for the interactive citing fact. The previous immediate
+    // existence check silently skipped the whole citation assertion when the reader was still
+    // rendering, which turned a missing assertion into a green journey.
+    await page.waitFor(
+      `return Boolean(document.querySelector(${JSON.stringify(j9CitingFact)}))`,
+      'J9 citing fact button',
+      15_000,
+    )
+    await page.click(j9CitingFact, 'J9 click citation')
+    await page.waitFor(`
+      const code = document.querySelector('[data-testid="dsha-reader-src-code"]')
+      const hl = code?.querySelector('[data-dsha-src-hl="true"], [data-highlighted="true"]')
+      return Boolean(code && code.textContent?.includes('cloud_infra,30000,31280,1280') && (hl || code.textContent?.includes('L2')))
+    `, 'J9 citation source highlighted', 30_000)
     await page.reload()
     await page.waitFor(`
       return Boolean(document.querySelector('[data-testid="dsha-home-anchor"]')) &&
