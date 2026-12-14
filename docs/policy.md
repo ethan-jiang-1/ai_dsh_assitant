@@ -31,7 +31,8 @@
 2. 任何对 `vendor/dsh` 原生行的覆盖（裸 `- id:`）都必须登记于 [contracts/product.md](contracts/product.md) 覆盖台账，并接受 Gate 8 校核；
 3. 任何可选体验外挂（浏览器、语音、可视化、提示音）必须独立安装，不得污染核心闭包；
 4. 已被取代或证伪的旧门禁、死脚本与失效文档不滞留 HEAD，经提炼的防复犯理由统一沉淀至 `notes/rejected/{class}/`；
-5. **冻结纯文档/账本类元门禁扩张**：新增机械门禁必须直接消灭可复现的产品级缺陷类并配 `tests/checks/` 负例红测，不再扩建脱离运行时行为的纯文档/台账元门禁。
+5. **冻结纯文档/账本类元门禁（Gate 13–16）词法扩容**：Gate 13–16（文档协作、`_backlog/` 台账与 `notes/` 规范）实行词法与规则扩容冻结，不再扩建脱离运行时行为的正则/文本解析元门禁；新增机械门禁必须直接消灭可复现的产品级缺陷类，并配套 `tests/checks/` 先红后绿负例单测；
+6. **门禁正规退役三处同步规程**：禁止以静默删改源码方式缩减既有门禁或负控探针（由 `tests/checks/protection-floor.test.ts` 反向双边集锁死）。确需退役或合并既有门禁时，必须在同一次变更里同步更新三处：① [`checks/verify/gates.baseline.json`](../checks/verify/gates.baseline.json) 与 [`tests/checks/protection-floor.test.ts`](../tests/checks/protection-floor.test.ts)（涉负控探针同步更新 [`tools/maintenance/gate-probes.baseline.json`](../tools/maintenance/gate-probes.baseline.json)）；② 本文档第一节门禁总表；③ 在 `notes/rejected/process/` 登记退役决定、被击败的保留备选及可观察重启条件（[`notes/rejected/`](../notes/rejected/AGENTS.md)）。
 
 ## 三、关键决策与已否决路线（唯一正本在 `notes/`）
 

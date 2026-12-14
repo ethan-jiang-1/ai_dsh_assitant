@@ -1,6 +1,6 @@
 /** AI-native `记忆与成果` (Memory & Vault) panel, opened from the sidebar footer utilities. */
-import type { GrowthProposalRecord, GrowthProposalView, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import type { GrowthProposalRecord, GrowthProposalView, KnowledgeSearchHit, MemoryConflict } from '../../core/types.ts'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { CabinetApiError, findPrimarySeat, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import {
   appendMemoryLine, commitmentStatusTag, flattenSchedules, fmtLocalDate, fmtScheduleAt, loadFilesStatus, matchMemoryProposal,
@@ -9,96 +9,30 @@ import {
   renderProposalsCard, updateMemoryLine, type FileLoadMap,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
-import { fmtErr, pluralEn, tr, useT } from '../contract/i18n'
+import { fmtErr, pluralEn, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID } from '../contract/ids'
 import { openDeliverableInReader } from '../contract/navigation'
 import {
-  NFileIcon, NIcon, NInlineEditor, NInput, NRiskConfirm, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, pageShell, saveBarUi, smBtn, tailSlots, tid, toastOk, toastWarn, useBusyLock,
-  type NativeIconName,
+  NFileIcon, NIcon, NInlineEditor, NInput, cabBetween as between, cabCard as card, cabMuted as muted,
+  cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, pageShell, saveBarUi, smBtn, tid, toastOk, toastWarn, useBusyLock,
 } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
+import {
+  HUB_KEYS,
+  MemoryHubRiskModal,
+  emptyRow,
+  memoryBadge,
+  memoryDrafts,
+  sec,
+  secHead,
+  type EditSkillState,
+  type HubSkillItem,
+  type HubTab,
+  type RiskModalState,
+} from './memory-hub-helpers.tsx'
 import styles from './panels.module.css'
 
 export { CABINET_MEMORY_PANEL_ID }
-
-const HUB_KEYS = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md'] as const
-
-interface MemoryDraftCache {
-  quickText?: string | undefined
-  editingKey?: string | undefined
-  draftText?: string | undefined
-  inlineEdit?: { key: string; lineIndex: number; value: string; original: string } | undefined
-  editSkill?: EditSkillState | undefined
-}
-const memoryDraftCaches = new WeakMap<CabinetClientStore, MemoryDraftCache>()
-const memoryDrafts = (store: CabinetClientStore): MemoryDraftCache => {
-  const existing = memoryDraftCaches.get(store)
-  if (existing !== undefined) return existing
-  const next: MemoryDraftCache = {}
-  memoryDraftCaches.set(store, next)
-  return next
-}
-type HubTab = 'all' | 'memory' | 'kb' | 'skills' | 'commitments' | 'deliverables'
-
-interface HubSkillItem {
-  slug: string
-  title: string
-  description: string
-  scope: 'bundled' | 'shared' | 'seat'
-  tiers?: readonly string[]
-  requiresTools?: readonly string[]
-  modelInvocable?: boolean
-  userInvocable?: boolean
-  ownerSeatId?: string
-  seats?: readonly string[]
-  body: string
-  hits: number
-  negativeCount: number
-}
-
-interface EditSkillState {
-  slug: string
-  title: string
-  description: string
-  body: string
-  originalBody: string
-  scope: string
-  seats: readonly string[]
-  originalSeats: readonly string[]
-}
-
-type RiskModalState = { kind: 'conflict'; item: MemoryConflict } | { kind: 'growth'; item: GrowthProposalRecord; bodyDraft?: string } | { kind: 'proposal'; item: MemoryProposalRecord }
-const ORIGIN_LABEL: Readonly<Record<string, readonly [zh: string, en: string]>> = { reflection: ['后台归纳', 'Background reflection'] }
-
-function memoryBadge(p: { origin: string; sourceQuote?: string } | undefined, lang: 'zh' | 'en'): { tone: 'quiet' | 'success' | 'neutral' | 'warning'; label: string } {
-  if (p == null) return { tone: 'quiet', label: tr('来源未记录', 'Provenance unknown', lang) }
-  if (p.origin === 'user-explicit') {
-    return typeof p.sourceQuote === 'string' && p.sourceQuote.trim() !== ''
-      ? { tone: 'success', label: tr('你的原话', 'Your verbatim words', lang) }
-      : { tone: 'neutral', label: tr('你确认记入（无逐字原话）', 'Confirmed (no verbatim quote)', lang) }
-  }
-  const pair = ORIGIN_LABEL[p.origin] ?? (['主理人引申', 'Assistant synthesis'] as const)
-  return { tone: 'warning', label: tr(pair[0], pair[1], lang) }
-}
-
-const sec = (testId: string, ...kids: ReactNode[]): ReactElement => (
-  <section className={styles.section} data-dsha-section="1" data-testid={testId}>{tailSlots(kids)}</section>
-)
-
-const emptyRow = (msg: string, extra?: ReactNode, testId?: string): ReactElement => (
-  <div className={sharedStyles.emptyRow} {...(testId ? tid(testId) : {})}>
-    <span>{msg}</span>
-    {extra ?? null}
-  </div>
-)
-
-const secHead = (iconName: NativeIconName, title: string, extra?: ReactNode): ReactElement => (
-  <div className={sharedStyles.secHd}>
-    <span className={sharedStyles.secTitle}>{NIcon(iconName, 14)}{title}</span>
-    {extra ?? null}
-  </div>
-)
 
 export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientStore): () => ReactElement {
   return function CabinetMemoryHubPanel() {
@@ -1120,46 +1054,21 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             ),
         ) : null,
       ],
-      (() => {
-        const isG = riskModal?.kind === 'growth'
-        const isP = riskModal?.kind === 'proposal'
-        const gi = isG ? riskModal.item : undefined
-        const giConfOnly = gi !== undefined && !gi.untrustedContext && gi.confidentialContext === true
-        const ci = riskModal?.kind === 'conflict' ? riskModal.item : undefined
-        const pi = isP ? riskModal.item : undefined
-        return (
-          <NRiskConfirm
-            open={riskModal != null}
-            title={gi ? (giConfOnly ? t('确认批准含涉密上下文的进修提案？', 'Approve growth proposal from confidential context?') : t('确认批准含外源上下文的进修提案？', 'Approve growth proposal from external context?'))
-              : isP ? t('确认记住来自外源的内容？', 'Remember content from an external source?')
-                : t('确认采纳外部来源的记忆覆盖？', 'Overwrite memory from external source?')}
-            description={gi ? (giConfOnly
-              ? t(`该进修提案「${gi.title}」来源于涉密上下文，且目标范围/密级发生降级：${gi.summary}`, `Confidential context: approving "${gi.title}" affects a lower-clearance target: ${gi.summary}`)
-              : t(`该进修提案「${gi.title}」来源于含外部网页/不可信内容的会话：${gi.summary}`, `Untrusted context: approving "${gi.title}" will activate: ${gi.summary}`))
-              : pi ? t(`该记忆条目来自外部网页/不可信来源：将写入「${pi.bullet}」。`, `This memory came from untrusted external content: writes "${pi.bullet}".`)
-                : ci ? t(`该更新来自外部网页/不可信来源：将覆盖「${ci.existingClaim}」为「${ci.proposedClaim}」。`, `Untrusted provenance: replaces "${ci.existingClaim}" with "${ci.proposedClaim}".`) : ''}
-            acknowledgeLabel={gi ? (giConfOnly ? t('我已核对不含未脱敏机密信息，确认批准生效', 'I verified no unredacted confidential data leaks and confirm activating it') : t('我已核对提案内容可信，确认批准生效', 'I reviewed this draft and confirm activating it'))
-              : isP ? t('我已核实该外源内容可信，确认写入长期记忆', 'I verified this external content and confirm writing it')
-                : t('我已核实该外部信息可信，确认写入长期记忆', 'I verified this external claim and confirm writing it to memory')}
-            cancelLabel={t('取消', 'Cancel')}
-            closeLabel={t('关闭', 'Close')}
-            confirmLabel={isG ? t('确认批准', 'Confirm approve') : isP ? t('确认记住', 'Confirm remember') : t('确认采纳', 'Confirm overwrite')}
-            acknowledged={riskAck}
-            disabled={busy}
-            onAcknowledgedChange={setRiskAck}
-            onCancel={() => { setRiskModal(undefined); setRiskAck(false) }}
-            onConfirm={() => {
-              const target = riskModal
-              if (target == null) return
-              setRiskModal(undefined)
-              setRiskAck(false)
-              if (target.kind === 'growth') resolveGrowthProposal(target.item, 'confirm', target.bodyDraft)
-              else if (target.kind === 'proposal') run(store.resolveMemoryProposal(target.item.id, 'confirm', true).then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.')) }), t('已确认记住', 'Saved to memory'))
-              else run(store.resolveConflict(target.item.id, 'accept_proposed', true), t('已采纳新规矩', 'Accepted new rule'))
-            }}
-          />
-        )
-      })(),
+      <MemoryHubRiskModal
+        riskModal={riskModal}
+        riskAck={riskAck}
+        busy={busy}
+        t={t}
+        onAcknowledgedChange={setRiskAck}
+        onCancel={() => { setRiskModal(undefined); setRiskAck(false) }}
+        onConfirm={(target) => {
+          setRiskModal(undefined)
+          setRiskAck(false)
+          if (target.kind === 'growth') resolveGrowthProposal(target.item, 'confirm', target.bodyDraft)
+          else if (target.kind === 'proposal') run(store.resolveMemoryProposal(target.item.id, 'confirm', true).then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.')) }), t('已确认记住', 'Saved to memory'))
+          else run(store.resolveConflict(target.item.id, 'accept_proposed', true), t('已采纳新规矩', 'Accepted new rule'))
+        }}
+      />,
     )
   }
 }

@@ -26,6 +26,19 @@ import { dirname, join, resolve } from 'node:path'
 import { formatSessionMarkdown } from '@deepseek-ai/dsh-session-log-export'
 import { decodeMultiFrameZstd } from '../../tools/dev/lib/zstd-frames.ts'
 import { asRecord, asRecordList } from '../cdp/probe-utils.ts'
+import {
+  detectSiblingMatterLeak,
+  evaluateFederationMatterSmells,
+  evaluateOpenMatterCrossContamination,
+  evaluatePluginTraceSmells,
+  evaluatePostLoopSmells,
+  scanContextLeakedMarkers,
+  type OpenMatterCallTrace,
+  type SessionSmell,
+  type SiblingMatterRef,
+} from './diagnose-smells.ts'
+
+export type { OpenMatterCallTrace, SessionSmell, SiblingMatterRef }
 
 export interface CabinetManifestSeat {
   readonly id: string
@@ -38,24 +51,6 @@ export interface CabinetManifestSeat {
 export interface CabinetManifestLite {
   readonly deskDir: string
   readonly seats: readonly CabinetManifestSeat[]
-}
-
-export interface SessionSmell {
-  readonly code: string
-  readonly severity: string
-  readonly detail: string
-  readonly sessionId?: string
-  readonly seatId?: string
-}
-
-export interface OpenMatterCallTrace {
-  readonly callId: string
-  readonly turn: unknown
-  readonly title: string
-  readonly brief: string
-  readonly contextFiles: readonly string[]
-  matterId?: string
-  sessionId?: string
 }
 
 export interface SessionCommandTrace {
@@ -90,12 +85,6 @@ export interface HostLogEntrySummary {
   readonly level: string
   readonly name: string
   readonly message: string
-}
-
-export interface SiblingMatterRef {
-  readonly matterId?: string
-  readonly title: string
-  readonly sessionId?: string
 }
 
 export interface SessionDiagnosisSummary {
@@ -186,27 +175,9 @@ const TOKEN_QUERY = /((?:[?&]|\b)token=)[^\s&"'<>]+/gi
 const BEARER_SECRET = /([Bb][Ee][Aa][Rr][Ee][Rr]\s+)[A-Za-z0-9._~+/=-]{8,}/g
 const SK_SECRET = /\bsk-[A-Za-z0-9_-]{8,}\b/g
 
-const DEV_SKILL_MARKERS = [
-  'AGENTS.md —— 本 repo',
-  'dev-startup',
-  'pre-push-evidence',
-  'repo-live-probe',
-  'semantic-drift-audit',
-  'agent-note-judgment',
-  'client-ui-contribution',
-]
-
 const MEMORY_PROTECTED_RE = /(?:^|[/\\])(?:USER\.md|shared[/\\]MEMORY\.md)$/i
 const DELIVERABLES_PATH_RE = /(?:^|[/\\])deliverables[/\\]/i
 
-/**
- * Durable dispatch-result `source.kind` values. The live value mirrors
- * `DISPATCH_RESULT_SOURCE_KIND` in `packages/dsh-smart-assistant/src/core/roster/sources.ts` (`'派单回传'`);
- * this probe stays a standalone Node script, so the literal is mirrored here instead of
- * imported from src/core, and `tests/host/session-diagnose.spec.ts` pins it against the real
- * constant so the two can never drift again (BUG-162). `'cabinet-dispatch-result'` is the
- * pre-BUG-105 value still present in archived session logs.
- */
 const DISPATCH_RESULT_SOURCE_KINDS = new Set(['派单回传', 'cabinet-dispatch-result'])
 
 // V5 smell detectors
@@ -220,12 +191,6 @@ const FINANCIAL_CALC_FIGURE_RE = new RegExp(
   'i',
 )
 const FINANCE_TASK_HINT_RE = /财务|算账|核算|营收|毛利|净利|成本|预算|税|估值|并购|ROI|NPV|IRR|EBITDA|finance|calc|revenue|margin|profit|budget/i
-const MATTER_TITLE_SUFFIX_RE = new RegExp(
-  '(?:\\s*(?:方案|报告|计划|框架|分析|梳理|项目|事项|任务|总结|调研|评估|决策|准备|处理|草稿|清单|制度|流程|培训'
-  + '|plan|report|memo|task|matter|framework|analysis|draft))+$',
-  'giu',
-)
-const GENERIC_MATTER_STEMS = new Set(['readme', 'index', 'data', 'notes', 'summary', 'draft', 'memo', 'report', 'plan', 'file', 'files'])
 
 function optString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
@@ -334,24 +299,6 @@ function streamFirstTokenTime(stream: unknown): number | null {
     }
   }
   return null
-}
-
-/** Extract distinctive core phrase of a Matter title for Clean Handoff cross-matter leak matching. */
-function coreMatterTitle(title: unknown): string {
-  const raw = typeof title === 'string' ? title.trim() : ''
-  if (raw === '') return ''
-  const stripped = raw.replace(MATTER_TITLE_SUFFIX_RE, '').trim()
-  return stripped.length >= 4 ? stripped : raw
-}
-
-/** Extract meaningful file stem tokens (>= 4 chars) from workspace-relative file paths. */
-function fileStemTokens(filePath: string): string[] {
-  const base = filePath.split(/[/\\]/).pop() ?? ''
-  const stem = base.replace(/\.[a-z0-9]+$/i, '')
-  return stem
-    .split(/[-_.\s]+/)
-    .map(s => s.trim().toLowerCase())
-    .filter(s => s.length >= 4 && !GENERIC_MATTER_STEMS.has(s))
 }
 
 /** Parse plain JSONL text into session records (skipping empty or corrupt lines). */
@@ -974,15 +921,6 @@ export function summarizeCabinetSession(
   let sawIntentionalHighEffort = false
   const leakedMarkers: string[] = []
 
-  const scanLeakedMarkers = (text: string): void => {
-    if (!text) return
-    for (const marker of DEV_SKILL_MARKERS) {
-      if (text.includes(marker) && !leakedMarkers.includes(marker)) {
-        leakedMarkers.push(marker)
-      }
-    }
-  }
-
   const addSmell = (code: string, severity: string, detail: string): void => {
     const key = `${code}:${detail}`
     if (seenSmellKeys.has(key)) return
@@ -990,26 +928,21 @@ export function summarizeCabinetSession(
     smells.push({ code, severity, detail: redactDiagnosticText(detail) })
   }
 
+  const scanLeakedMarkers = (text: string): void => {
+    scanContextLeakedMarkers(text, leakedMarkers)
+  }
+
   const headerSessionId = stringOrEmpty(header.id ?? header.sessionId)
   const checkSiblingMatterLeak = (text: string, contextLabel: string): void => {
-    if (!text || options.siblingMatters === undefined) return
-    const lowerText = text.toLowerCase()
-    const selfTitleLower = (options.matterTitle ?? '').toLowerCase()
-    for (const sib of options.siblingMatters) {
-      if (options.matterId !== undefined && sib.matterId === options.matterId) continue
-      if (sib.sessionId !== undefined && sib.sessionId === headerSessionId) continue
-      if (typeof sib.matterId === 'string' && sib.matterId !== '' && lowerText.includes(sib.matterId.toLowerCase())) {
-        addSmell('v5-clean-handoff-leak', 'error', `${contextLabel} referenced sibling matterId "${sib.matterId}"`)
-        continue
-      }
-      const sibTitle = sib.title.trim()
-      const sibCore = coreMatterTitle(sibTitle)
-      const candidates = [sibTitle, sibCore].filter(t => t.length >= 4 && !selfTitleLower.includes(t.toLowerCase()))
-      const hit = candidates.find(t => lowerText.includes(t.toLowerCase()))
-      if (hit !== undefined) {
-        addSmell('v5-clean-handoff-leak', 'error', `${contextLabel} leaked sibling matter "${sibTitle}" (matched "${hit}")`)
-      }
-    }
+    detectSiblingMatterLeak({
+      text,
+      contextLabel,
+      siblingMatters: options.siblingMatters,
+      matterId: options.matterId,
+      matterTitle: options.matterTitle,
+      headerSessionId,
+      addSmell,
+    })
   }
 
   for (const ev of effective) {
@@ -1327,84 +1260,23 @@ export function summarizeCabinetSession(
         if (typeof data.dispatchId === 'string' && data.dispatchId !== '') {
           linkedDispatchIds.add(data.dispatchId)
         }
-        if (data.phase === 'circuit_break') {
-          addSmell('dispatch-anomaly', 'error', `Auto-wakeup circuit breaker triggered on ${stringOrEmpty(data.dispatchId)} (${stringOrEmpty(data.reason)})`)
-        } else if (data.phase === 'busy') {
-          addSmell('dispatch-anomaly', 'warn', `cabinet_ask rejected busy_with_user for ${stringOrEmpty(data.toSeatId)} (${stringOrEmpty(data.reason)})`)
-        } else if (data.phase === 'interrupted') {
-          addSmell('dispatch-anomaly', 'warn', `Interrupted dispatch ${stringOrEmpty(data.dispatchId)} survived restart`)
-        }
       }
-      if (type === 'plugin:cabinet/effort-override' && isPrimaryLobby) {
-        if (data.reason === 'explicit_user_choice' || data.reason === 'model_off') {
-          sawIntentionalHighEffort = true
-        } else if (data.applied === false) {
-          addSmell('l0-overwrite-or-effort-miss', 'warn', `Primary seat effort override did not apply (${stringOrEmpty(data.reason)})`)
-        }
-      }
-      if (type === 'plugin:cabinet/circuit-breaker') {
-        const stage = stringOrEmpty(data.stage) || 'unknown'
-        const code = stringOrEmpty(data.code) || 'unknown'
-        const detail = stringOrEmpty(data.reason)
-        const sev = stage === 'stage2_reject' ? 'error' : 'warn'
-        addSmell(
-          'cabinet-circuit-breaker-tripped',
-          sev,
-          `Ring-2 circuit breaker ${stage} (${code}${detail !== '' ? `: ${detail}` : ''})`,
-        )
-      }
+      const res = evaluatePluginTraceSmells({ type, data, isPrimaryLobby, addSmell })
+      if (res.sawIntentionalHighEffort) sawIntentionalHighEffort = true
     }
   }
 
-  // Intra-session Clean Handoff cross-contamination check across sibling `cabinet_open_matter` calls
-  for (let i = 0; i < openMatterCalls.length; i += 1) {
-    const a = openMatterCalls[i]
-    if (a === undefined) continue
-    const aTitleLower = a.title.toLowerCase()
-    const aBriefLower = a.brief.toLowerCase()
-    for (let j = 0; j < openMatterCalls.length; j += 1) {
-      if (i === j) continue
-      const b = openMatterCalls[j]
-      if (b === undefined) continue
-      if (b.matterId && aBriefLower.includes(b.matterId.toLowerCase())) {
-        addSmell('v5-clean-handoff-leak', 'error', `cabinet_open_matter("${a.title}") brief leaked sibling matterId "${b.matterId}"`)
-      }
-      const bCore = coreMatterTitle(b.title)
-      const candidates = [b.title, bCore].filter(t => t.length >= 4 && !aTitleLower.includes(t.toLowerCase()))
-      const hit = candidates.find(t => aBriefLower.includes(t.toLowerCase()))
-      if (hit !== undefined) {
-        addSmell('v5-clean-handoff-leak', 'error', `cabinet_open_matter("${a.title}") brief contaminated by sibling matter "${b.title}" (matched "${hit}")`)
-      }
-      const bTitleTokens = new Set(
-        [b.title.toLowerCase(), bCore.toLowerCase(), ...b.title.toLowerCase().split(/\s+/)].filter(s => s.length >= 4),
-      )
-      for (const file of a.contextFiles) {
-        for (const stem of fileStemTokens(file)) {
-          const matchesB = [...bTitleTokens].some(tok => tok.includes(stem) || stem.includes(tok))
-          const matchesA = aTitleLower.includes(stem)
-          if (matchesB && !matchesA) {
-            addSmell('v5-clean-handoff-leak', 'error', `cabinet_open_matter("${a.title}") contextFiles included sibling file "${file}" belonging to "${b.title}"`)
-          }
-        }
-      }
-    }
-  }
-
-  // Post-loop V3 smell evaluations
-  if (driftHeaderCount > 0) {
-    addSmell('b8-header-drift', 'warn', `Frozen system header drifted (${requestHeaderCount} request/header events, ${driftHeaderCount} non-resume changes — Prompt Cache risk)`)
-  }
-  if (leakedMarkers.length > 0) {
-    addSmell('context-leak', 'error', `Dev repository instructions/skills leaked into session context: ${leakedMarkers.join(', ')}`)
-  }
-  if (isPrimaryLobby && lastReasoningEffort === 'high' && !sawIntentionalHighEffort) {
-    addSmell('l0-overwrite-or-effort-miss', 'warn', 'Primary seat ran at reasoningEffort=high without explicit user choice or effort-override skip trace')
-  }
-  for (const app of approvals.values()) {
-    if (!app.decided) {
-      addSmell('dispatch-anomaly', 'warn', `Unresolved approval "${app.id}" on tool "${app.toolName}"`)
-    }
-  }
+  evaluateOpenMatterCrossContamination(openMatterCalls, addSmell)
+  evaluatePostLoopSmells({
+    driftHeaderCount,
+    requestHeaderCount,
+    leakedMarkers,
+    isPrimaryLobby,
+    lastReasoningEffort,
+    sawIntentionalHighEffort,
+    approvals: approvals.values(),
+    addSmell,
+  })
 
   const totalInput = inTok + cacheRead + cacheWrite
   const cacheHitRate = totalInput > 0 ? Number(((cacheRead / totalInput) * 100).toFixed(1)) : 0
@@ -1713,41 +1585,7 @@ export function summarizeCabinetFederation({
   )
   totals.matters = relevantMatters.length
 
-  // BUG-125/132: the audit surface has to see the same lies the Lobby was showing — a matter
-  // declared delivered over a draft, a delivery with no files, a summary that is a fragment.
-  for (const m of relevantMatters) {
-    const label = `matter:${stringOrEmpty(m.matterId)}`
-    const dirs = Array.isArray(m.deliverableDirs) ? m.deliverableDirs.length : 0
-    if (m.status === 'delivered' && (m.deliverableState === 'draft' || m.deliverableState === 'review')) {
-      allSmells.push({
-        sessionId: stringOrEmpty(m.sessionId),
-        seatId: label,
-        code: 'matter-delivered-contradicts-contract',
-        severity: 'warn',
-        detail: `"${stringOrEmpty(m.title)}" says delivered but its deliverable declares ${stringOrEmpty(m.deliverableState)}`,
-      })
-    }
-    if (m.status === 'delivered' && dirs === 0) {
-      allSmells.push({
-        sessionId: stringOrEmpty(m.sessionId),
-        seatId: label,
-        code: 'matter-delivered-without-deliverables',
-        severity: 'warn',
-        detail: `"${stringOrEmpty(m.title)}" says delivered but declares no deliverable directory`,
-      })
-    }
-    const summary = typeof m.summary === 'string' ? m.summary.trim() : ''
-    // An absent summary is not a smell (most matters never carry one); a present-but-fragment one is.
-    if (summary !== '' && (/[：:]$/u.test(summary) || summary.startsWith('>'))) {
-      allSmells.push({
-        sessionId: stringOrEmpty(m.sessionId),
-        seatId: label,
-        code: 'matter-summary-fragment',
-        severity: 'warn',
-        detail: `"${stringOrEmpty(m.title)}" summary is empty, a metadata line or a cut fragment: "${summary.slice(0, 60)}"`,
-      })
-    }
-  }
+  allSmells.push(...evaluateFederationMatterSmells(relevantMatters))
 
   // Correlate dispatches belonging to any session in this federation
   const relevantDispatches = dispatches.filter(

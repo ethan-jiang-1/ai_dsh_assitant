@@ -8,7 +8,6 @@
  * @module dsh-smart-assistant/host/dispatch-coordinator
  */
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
@@ -17,10 +16,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
   appendDispatchStep,
-  atomicWriteFileSync,
   DISPATCH_RESULT_SOURCE_KIND,
-  DISPATCH_SPILLOVER_INLINE_CHARS,
-  formatBoundedDispatchReply,
   loadDispatchRecords,
   markInterruptedDispatchesOnBoot,
   resolveDeliveredStatus,
@@ -34,6 +30,7 @@ import {
   type MatterStatus,
   type SeatSpec,
 } from '../core/index.ts'
+import { composeSettlementWakeupBatch, type PendingSettlement } from './dispatch-settlement.ts'
 import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import {
   APPROVAL_REJECTED_STEP,
@@ -45,13 +42,6 @@ import {
   nowIso,
 } from './roster-shared.ts'
 import type { CabinetHostService } from './service.ts'
-
-interface PendingSettlement {
-  readonly record: DispatchRecord
-  readonly reply: string
-  readonly preset?: CabinetPresetId
-  readonly decisionOutcome?: 'approved' | 'rejected' | 'answered'
-}
 
 interface DispatchToolOutcome {
   readonly status: string
@@ -734,77 +724,15 @@ export class DispatchCoordinator {
       return
     }
 
-    const host = this.ctx.cabinetHost
-    const spillReply = (dispatchId: string, rawReply: string): string => {
-      if (rawReply.length <= DISPATCH_SPILLOVER_INLINE_CHARS) return rawReply
-      const safeId = dispatchId.replace(/[^A-Za-z0-9._-]/gu, '_')
-      const relPath = `.cabinet-dispatches/${safeId}.md`
-      const absPath = join(host.deskDir, relPath)
-      try {
-        atomicWriteFileSync(absPath, rawReply)
-        return formatBoundedDispatchReply(rawReply, relPath).text
-      } catch (err) {
-        this.dispatchLog.warn(`failed to spill oversized reply for ${dispatchId}: ${err instanceof Error ? err.message : String(err)}`)
-        return formatBoundedDispatchReply(rawReply, `${relPath} (spill failed; in-memory bounded)`).text
-      }
-    }
-
-    const sections: string[] = []
-    const deliveredBatch: PendingSettlement[] = []
-    for (const item of batch) {
-      const { record, reply, preset, decisionOutcome } = item
-      const live = this.dispatches.get(record.dispatchId) ?? record
-      if (live.status === 'interrupted') continue
-      if (live.status === 'waiting_approval') {
-        deliveredBatch.push(item)
-        sections.push(
-          `[${live.dispatchId}] ${live.toDisplayName} 在处理「${live.title}」时暂停，正在等待主人审批/确认（${live.reason ?? 'approval'}）。请简短提醒主人前往「${live.toDisplayName}」会话（侧栏橙点或幕僚室）确认，切勿重新派单。`,
-        )
-        continue
-      }
-      if (live.status === 'error') {
-        deliveredBatch.push(item)
-        const boundedErrorReply = spillReply(live.dispatchId, reply)
-        sections.push(
-          `[${live.dispatchId}] ${live.toDisplayName} 在处理「${live.title}」时执行失败（${live.reason ?? 'error'}）：\n${boundedErrorReply}`,
-        )
-        continue
-      }
-      if (live.status === 'running') {
-        if (decisionOutcome === undefined) continue
-        deliveredBatch.push(item)
-        const verdict = decisionOutcome === 'approved'
-          ? '审批通过'
-          : decisionOutcome === 'rejected' ? '审批被拒，专席按拒绝继续' : '问题已答复'
-        sections.push(
-          `[${live.dispatchId}] ${live.toDisplayName} 的${decisionOutcome === 'answered' ? '提问' : '审批'}已有结果（${verdict}），继续执行中，完成后自动回传，请勿重新派单。`,
-        )
-        continue
-      }
-      deliveredBatch.push(item)
-      const boundedReply = spillReply(live.dispatchId, reply)
-      const body = preset === 'cabinet-external' || live.taintProvenance === 'web-tainted'
-        ? wrapUntrustedExternalContent(`${live.toSeatId}:${live.dispatchId}`, boundedReply)
-        : boundedReply
-      sections.push(`[${live.dispatchId}] ${live.toDisplayName}（${preset ?? 'specialist'}）已完成「${live.title}」:\n${body}`)
-    }
+    const { deliveredBatch, sections, summary, envelope } = composeSettlementWakeupBatch({
+      batch,
+      liveRecordOf: (dispatchId, fallback) => this.dispatches.get(dispatchId) ?? fallback,
+      deskDir: this.ctx.cabinetHost.deskDir,
+      warn: (msg) => { this.dispatchLog.warn(msg) },
+    })
     if (sections.length === 0) return
 
     this.consecutiveWakes.set(fromSessionId, wakes + 1)
-    const hasWaiting = deliveredBatch.some(b => (this.dispatches.get(b.record.dispatchId) ?? b.record).status === 'waiting_approval')
-    const hasError = deliveredBatch.some(b => (this.dispatches.get(b.record.dispatchId) ?? b.record).status === 'error')
-    const summaryTitles = deliveredBatch.map(b => b.record.title).join(' / ')
-    const summary = hasWaiting
-      ? `后台幕僚需要主人确认: ${summaryTitles}`
-      : hasError
-        ? `后台幕僚执行失败: ${summaryTitles}`
-        : `后台幕僚完成 ${deliveredBatch.length} 项任务: ${summaryTitles}`
-
-    const envelope = [
-      '[CABINET_DISPATCH_RESULT]',
-      sections.join('\n\n'),
-      '（请用中文向主人清晰转述以上幕僚结果与待办；除非主人明确要求，请勿再次派单。）',
-    ].join('\n\n')
 
     resolved.agent.followup(createUserMessage({
       content: [{ type: 'text', text: envelope }],
