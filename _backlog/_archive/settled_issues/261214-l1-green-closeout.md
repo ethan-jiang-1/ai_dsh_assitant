@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-14
 ---
 
 # 收口：L1 体检全绿闭环（单一事实源、发版证据、Headless overlay 自检）
 
-> 立卡：2026-12-14 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none（判据落在现行 docs 合同、测试资产与发布冒烟；不新建 note） ｜ 可关闭：否
+> 立卡：2026-12-14 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none（判据落在现行 docs 合同、测试资产与发布冒烟；不新建 note） ｜ 可关闭：是 ｜ 审查：agent — 105 文件 834/834 单测、17 门禁、J1–J12 12/12、walk:dirty、pack-parity、release-smoke、upgrade-smoke 全绿；`vendor/dsh` 零改动
 
 ## 外部结果三要素
 
@@ -37,10 +37,10 @@ opened: 2026-12-14
 
 | 片 | 状态 | 证据 |
 |---|---|---|
-| S1 口径单一来源 | 已落地 | `docs/testing.md:51` 改为链接 [`gate-probes.baseline.json`](../../tools/maintenance/gate-probes.baseline.json) 且不再写数量；`tests/checks/gate-sampling.test.ts:56` 改为每条 probe 一次单门运行；`AGENTS.md` / `README.md` 的 `pnpm check` 摘要补齐 `build`；两条活跃 note 的旧计数改为历史性表述。`rg -n '23 条负控探针|19 single-gate entry runs'`（排除归档）无命中；`pnpm verify:fast` 16 checks passed（Gate 7 跳过）。 |
-| S2 发版真证据 | 进行中 | Guard 改动前已跑通 `pnpm release-smoke`、`pnpm pack-parity`、`pnpm dist-freshness`、`pnpm upgrade-smoke`；因 S3 改了包内 `lib`，需重新构建/导出并复跑同一组发版命令。 |
+| S1 口径单一来源 | 已落地 | `docs/testing.md:51` 改为链接 [`gate-probes.baseline.json`](../../../tools/maintenance/gate-probes.baseline.json) 且不再写数量；`tests/checks/gate-sampling.test.ts:56` 改为每条 probe 一次单门运行；`AGENTS.md` / `README.md` 的 `pnpm check` 摘要补齐 `build`；两条活跃 note 的旧计数改为历史性表述。`rg -n '23 条负控探针|19 single-gate entry runs'`（排除归档）无命中；`pnpm verify:fast` 16 checks passed（Gate 7 跳过）。 |
+| S2 发版真证据 | 已落地 | Node 24、clean tree 下 `pnpm check:ci`：105 文件 834/834 单测、17/17 verify 门禁、J1–J12 冻结旅程 12/12、`walk:dirty` green、pack-parity 55 文件、`release-smoke` 与 `upgrade-smoke` passed；`pnpm export-dist` 重出 tarball（记录 commit `15d6f31`），`pnpm dist-freshness` PASS。宿主全局 `~/.npm` cache 有 root-owned 文件，运行前显式把 `npm_config_cache` 指向 `runtime/tmp/npm-cache`，未改仓库外权限。 |
 | S3 Headless overlay 自检 | 已落地 | 新增 [`host/headless-guard.ts`](../../../packages/dsh-smart-assistant/src/host/headless-guard.ts)，在 `tools.guard` / `tools/pre-execute` 的最前硬拒分支中检测 `headlessStartup` + cabinet 默认 `agentPresets`；缺失时拒绝全部工具并指向 `./headless.patch.yml`。Rung 4 组合测试 `tests/host/cabinet-composition.spec.ts`（无 overlay 拒绝、带 overlay 允许）先红后绿；补 4 条 context 单测；目标测试 17/17 + `pnpm typecheck` 5/5 投影通过。 |
-| S4 收口与归档 | 待开始 | — |
+| S4 收口与归档 | 已落地 | 差异审查无空白/超范围改动；`pnpm export-dist` 刷新 `_dist/安装手册.md` 并单独提交；本卡归档，活跃清单清零；最终 `pnpm verify` 复跑通过。 |
 
 ## 验收标准
 

@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261214-l1-green-closeout.md](261214-l1-green-closeout.md) | Task | 待落地 | 清理 L1 体检唯一黄项（探针计数/命令摘要漂移），补发版真证据与 Headless overlay 自检，直到同一体检 12/12 全绿 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
