@@ -77,7 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| *(当前无活跃研究题)* | — | — | — |
+| [261214-single-agent-harness-borrowing](./261214-single-agent-harness-borrowing/README.md) | 双系统 Harness（研发态 × 运行态）质量盲区、568 历史漏虫、`vendor/dsh` 原生能力深挖与 `single-agent-engineering` 借款边界 | 研发 Harness 与运行态宿主/纯核后续立项决策 | [基线与DSH审计](./261214-single-agent-harness-borrowing/261214-repo-context-bug-forensics-and-dsh-native-audit.md) · [借鉴评估矩阵](./261214-single-agent-harness-borrowing/261214-single-agent-engineering-borrowing-map.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
