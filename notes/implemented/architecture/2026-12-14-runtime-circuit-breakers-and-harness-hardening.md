@@ -27,8 +27,8 @@ Status: implemented
    - 严格区分 **7 个真异步宿主工具**（`cabinet_ask`、`cabinet_open_matter`、`session_recall`、`kb_search`、`verify_deliverable`、`propose_skill`、`ingest_knowledge`，均声明 `timeoutMs` 并协同 `exec.signal`）与 **3 个纯同步工具**（`remember_preference`、`cabinet_calc`、`read_document`，保持无人工伪造超时）；
    - `packages/dsh-smart-assistant/src/core/ifc/circuit-breaker.ts` 提供 fail-closed 步数与重试熔断器 `TurnCircuitBreaker`：Stage 1 在 `'tools/post-execute'` 注入阻断与 `additionalContexts` 引导模型于宽限步优雅收尾，若仍越线或忽略劝停则于 Stage 2 在 `'agent/pre-step'` 返回 `{ kind: 'reject' }` 并写入 `'plugin:cabinet/circuit-breaker'`（`ignorable: true`），由 `probes/diagnose/diagnose-core.ts` 与 `probes/diagnose/diagnose-smells.ts` 识别 `cabinet-circuit-breaker-tripped`。
 4. **多子代理并发写互斥与外部 MCP HTTP-200 软故障告警**：
-   - `SubagentWriteOwnership` 在 `packages/dsh-smart-assistant/src/host/ifc-hooks.ts` 中对并发活跃子代理强制共享 `deskDir` 规范路径写入互斥，同时完整保留单子代理多写降级 `overflow-allow`（`BUG-095/096`）；
-   - `detectSilentMcpFailure` 对外部 `mcp__*` 及资源工具返回的 HTTP-200 JSON 软错误（`ok: false` / `success: false` / `partial_success` / `truncated` / 非空 `error`）注入 `additionalContexts` 告警，同时保留 5 个本地工具的既有领域 DTO 契约，仅修正子代理错误空输出误标为 `'done'` 的逻辑。
+   - `SubagentWriteOwnership` 在 `packages/dsh-smart-assistant/src/host/ifc-hooks.ts` 中对并发活跃子代理强制共享 `deskDir` 规范路径写入互斥，同时完整保留单子代理多写降级 `overflow-allow`（`BUG-095/096`）；路径所有权按 dispatch 生命周期管理，`dispatch-coordinator.ts` 在终态清理、错误、中断或 dismiss 时释放该子代理的路径，等待审批期间保持，agent dispose 仅作兜底；
+   - `detectSilentMcpFailure` 对外部 `mcp__*` 及资源工具返回的 HTTP-200 JSON 软错误（`ok: false` / `success: false` / `partial_success` / `truncated` / 非空 `error`）注入 `additionalContexts` 告警，同时保留 5 个本地工具的既有领域 DTO 契约，仅修正子代理错误空输出误标为 `'done'` 的逻辑；`probes/diagnose/diagnose-smells.ts` 将 `plugin:cabinet/ifc-gate` 的 `mcp-silent-failure` trace 映射为独立 `mcp-silent-failure` smell，使复盘无需翻原始 trace 才能看到该软失败。
 
 ## 研发态 Harness 与验证地板
 
@@ -38,7 +38,7 @@ Status: implemented
    - `tests/host/host-tool-contract-inventory.spec.ts` 对 `packages/dsh-smart-assistant/src/host/` `defineTool` 声明与真挂载工具做双边盘点并锁定 7 异步 + 3 同步分类与 `additionalProperties: false`。
 2. **Eval 压缩簇与 CDP / Client 真实语义**：
    - `checks/eval/lib/harness-adapter.ts` 支持用例级 `enable_compaction: true` 并落地 `checks/eval/cases/cluster_compaction_and_chaos.yaml`；`checks/eval/lib/config-audit.ts` 执行确定性 Rubric 预检，`checks/eval/lib/stats.ts` 与 `checks/eval/run.ts` 独立输出 `notTested` 与 `seed`；
-   - `probes/cdp/webui-frozen-journeys.ts` 在 `J1/J3/J4/J5/J7/J8` 转换点即时校验磁盘文件（`shared/matters.json`、`USER.md`、`shared/memory-proposals.json`、`shared/routines.json`）与 `api/cabinet.state` 一致性，确认已回合未归档事项真实处于 `status !== 'archived'`（如 `'turned'`）；
+   - `probes/cdp/webui-frozen-journeys.ts` 在 `J1/J3/J4/J5/J7/J8` 转换点即时校验磁盘文件（`shared/matters.json`、`USER.md`、`shared/memory-proposals.json`、`shared/routines.json`）与 `api/cabinet.state` 一致性，确认已回合未归档事项真实处于 `status !== 'archived'`（如 `'turned'`）；J6 委派菜单探针等待菜单项状态，而不是在 150ms 后再次点击会 toggle 的菜单锚点（后者会把刚打开但尚未渲染的菜单关掉）；
    - `tests/README.md` 冻结手写 `MockCtx` 单测，新增 `tests/client/cabinet-panels-runtime.spec.ts` 基于 `@deepseek-ai/dsh-client-test-runtime` 与 `@deepseek-ai/dsh-remote-mock` 实测两套面板 `HTTP 409`（`errorCode: 'file_modified'`）恢复路径。
 3. **规则冻结退役、热点拆瘦与零依赖 Nightly 探针**：
    - `docs/policy.md` 锁定 Gate 13–16 词法扩容冻结与三处同步退役规程（`checks/verify/gates.baseline.json` + `tests/checks/protection-floor.test.ts` + `tools/maintenance/gate-probes.baseline.json`、`docs/policy.md`、`notes/rejected/`）；
@@ -61,5 +61,5 @@ Status: implemented
 ## Testing
 
 - **纯核与诊断负控**：`tests/core/ifc-s2-guards.spec.ts`、`tests/checks/nightly-invariants.test.ts` 与 `probes/diagnose/nightly-invariants.ts --seed 20261214 --runs 200`。
-- **宿主与清单集成**：`tests/host/coordinator-failure-matrix.spec.ts`、`tests/host/real-loop-replay-and-chaos.spec.ts`、`tests/host/host-tool-contract-inventory.spec.ts`、`tests/host/prompt-and-schema-snapshot.spec.ts`、`tests/host/session-diagnose.spec.ts`。
+- **宿主与清单集成**：`tests/host/coordinator-failure-matrix.spec.ts`、`tests/host/real-loop-replay-and-chaos.spec.ts`、`tests/host/cabinet-host-and-roster.spec.ts`、`tests/host/host-tool-contract-inventory.spec.ts`、`tests/host/prompt-and-schema-snapshot.spec.ts`、`tests/host/session-diagnose.spec.ts`。
 - **防刷绿、Eval、客户端与浏览器**：`tests/checks/test-runner.test.ts`、`tests/checks/eval-harness.test.ts`、`tests/client/cabinet-panels-runtime.spec.ts`、`probes/cdp/webui-frozen-journeys.ts`。

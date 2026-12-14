@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261214-s6-owner-followup-harness-reliability.md](261214-s6-owner-followup-harness-reliability.md) | Task | 待落地 | S6 后置 owner 复盘：J6 探针竞态、MCP 诊断 smell、dispatch 终结释放写所有权 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
