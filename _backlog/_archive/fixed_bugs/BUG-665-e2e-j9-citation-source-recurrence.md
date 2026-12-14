@@ -1,12 +1,12 @@
 ---
-status: 修复落地
+status: 已修
 severity: P2
 opened: 2026-12-14
 ---
 
 # BUG-665：`pnpm e2e` J9 引文源高亮在 BUG-615 选择器修复后仍间歇超时
 
-> 严重级别：P2（CDP 冻结旅程间歇超时，底层为同目标刷新清空已选引文源；非产品安全/数据损坏）｜发现：2026-12-14（S6 后置 `pnpm e2e` 与 `pnpm check:ui` 复跑）｜状态：修复落地
+> 严重级别：P2（CDP 冻结旅程间歇超时，底层为同目标刷新清空已选引文源；非产品安全/数据损坏）｜发现：2026-12-14（S6 后置 `pnpm e2e` 与 `pnpm check:ui` 复跑）｜状态：已修 ｜ 审查：agent — 组件级根因先红、修复回归转绿、内容变化负控与 BUG-197 stale-source 同文件通过；`pnpm check` 828/828、`pnpm verify` 17/17、3 轮 `pnpm e2e` 12/12、`pnpm check:ui` 绿、`_dist` 溯源闭合 ｜ 去向：none（缺陷 why 住本卡；回归测试锁行为，无需另立 Note）
 
 ## 现象与现场证据
 
@@ -15,9 +15,9 @@ opened: 2026-12-14
 - 随后单独复跑 `pnpm e2e`：12/12 JOURNEYS GREEN（J9 通过）。因此不是稳定重现。
 - 失败现场 DOM 摘要：Reader 已打开正确的 `q4-budget-audit` 交付物，存在 `dsha-source-linked-reader`、`dsha-reader-files`、`dsha-reader-tab-summary`、`dsha-reader-tab-evidence`，可见 `README.md` / `report.md` 文件切换；summary 呈现 `核验结论与事实` 与 `偏差率复核` 等核验信息。探测链认为已执行到 J9 的 `button[data-testid^="dsha-reader-fact-"]` 点击，但 `dsha-reader-src-code` 未出现（或在 30 秒窗口内未满足内容断言）。DOM diag 的 `text`/`testids` 本身有 1200 字符/30 项截断，不能单独据此判定源面板完全不存在。
 - 本轮失败后保留的 probeHome 中，`cabinet/desk/inbox/q4-budget-ledger.csv` 仍在，`cabinet/desk/deliverables/q4-budget-audit/report.md` 的引文仍是 `inbox/q4-budget-ledger.csv:L2-L3`；未能据此确认“引文文件已被 DeskInboxWatcher 搬走”的旧假设。
-- [BUG-615](../_archive/fixed_bugs/BUG-615-e2e-j9-citation-highlight-flake.md) 已把 J9 选择器从裸 `[data-testid^="dsha-reader-fact-"]` 收窄为 `button[data-testid^="dsha-reader-fact-"]`，理由是旧失败命中了无引文的不可点 `<div>`。本轮仍使用该按钮选择器，所以旧根因不足以解释本轮复发。
+- [BUG-615](BUG-615-e2e-j9-citation-highlight-flake.md) 已把 J9 选择器从裸 `[data-testid^="dsha-reader-fact-"]` 收窄为 `button[data-testid^="dsha-reader-fact-"]`，理由是旧失败命中了无引文的不可点 `<div>`。本轮仍使用该按钮选择器，所以旧根因不足以解释本轮复发。
 - 同一次 `pnpm e2e` 中 J2 先用同一个 Reader 打开同一交付包并成功验证了 `cloud_infra,30000,31280,1280` 原文高亮；J9 是**同一 Reader 标签再次打开同一交付物**后的第二次引文点击。
-- 读码观察（[`probes/cdp/webui-frozen-journeys.ts`](../../probes/cdp/webui-frozen-journeys.ts)、[`reader-tab.tsx`](../../packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx)）：
+- 读码观察（[`probes/cdp/webui-frozen-journeys.ts`](../../../probes/cdp/webui-frozen-journeys.ts)、[`reader-tab.tsx`](../../../packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx)）：
   - `openDeliverableInReader` 以 `preferNewPane: false` 复用已存在的 Reader 标签；再次打开同一交付物会推进 `tab.navigation.revision`。
   - `reader-tab.tsx` 的 `useEffect` 以 `[targetDir, tab.navigation.revision, latest]` 为依赖，修订号变化会重新 `loadDeliverable`；成功回调会清空 `sourceLines` / `activeFactId`，effect cleanup 还会递增 `sourceReqRef`，使更早的 `readSource` 响应被丢弃。
   - J9 在 Reader 外壳出现后立即查找并点击引文事实；若复用的 Reader 标签仍有上一次装载的内容，测试可能在新一轮 `loadDeliverable` 完成之前点击，随后装载成功清空源面板，形成竞态。
@@ -58,4 +58,5 @@ opened: 2026-12-14
 - **探针**：`probes/cdp/webui-frozen-journeys.ts` 的 J9 在 Reader 打开后显式等待 citing fact 按钮，再单次点击；删除静默跳过与 250ms 二次补点。
 - **测试**：新增 `tests/client/companion-and-provenance.spec.ts` 的 BUG-665 回归（同目标刷新在前、引文点击在中、刷新完成在后）；修复前红，修复后目标文件 24/24；同测试含“内容变化仍清空”负控；BUG-197 目标切换 stale source 单测仍在同一文件通过。
 - **生成物**：`pnpm docs:atlas` 刷新 `docs/reference/customization-atlas.generated.md`，仅有 `reader-tab.tsx` 注册点的行号漂移。
-- **终局验证**：待 `pnpm check`、3 轮 `pnpm e2e`、`_dist/安装手册.md` 刷新与归档证据补齐。
+- **终局验证**：`pnpm check` 104 文件 828/828、5 tsconfigs、0 lint、0 clones、17/17 verify；`pnpm e2e` 连续 3 轮 12/12（J9 均通过）；`pnpm check:ui` 12 文件 130/130 + cdp 12/12 + walk green；`pnpm export-dist` 刷新 `_dist/安装手册.md`；`git diff vendor/dsh` 空。
+- **提交锚点**：`5095e5e`（产品/探针/测试/图表） + `8d17df6`（Gate 11d 安装手册）。

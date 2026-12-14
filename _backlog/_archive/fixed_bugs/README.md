@@ -111,6 +111,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-661](BUG-661-collections-form-index-ingest-orphan-invisible.md) | `collections:` 形态 `index.yaml` 下入库写集合根成孤儿（`kb_search` 0 命中）；新增 `resolveKnowledgeIngestTarget` 解析容器形态，多集合无根条目时 400 列候选 | 2026-12-14 |
 | [BUG-663](BUG-663-mcp-path-fence-arg-key-blindspot.md) | `mcp__*` 路径围栏只认 15 个参数键名 → 改为按参数值识别的 fail-closed 围栏（负向规则对不存在的目标同样生效，正向白名单以存在性为门，业务串不回归） | 2026-12-14 |
 | [BUG-664](BUG-664-authorized-dirs-load-seam-no-boundaries.md) | `authorizedDirs` 加载接缝无边界 + 符号链接 laundering → 加载链补 `userHome`/`dshHome`/`dataDir` 边界并 fail-loud，执行点对 canonical 后仍命中禁止根的授权目录直接丢弃 | 2026-12-14 |
+| [BUG-665](BUG-665-e2e-j9-citation-source-recurrence.md) | `pnpm e2e` J9 引文源高亮在 BUG-615 选择器修复后仍间歇超时：同目标刷新返回相同内容仍清空刚选中的引文源；Reader 同内容刷新保留选择，J9 显式等待 citing fact 并单次点击（删除静默跳过/250ms 二次补点），组件回归 + 3/3 e2e + `pnpm check` 828/828 | 2026-12-14 |
 
 ## 冷史归档（L1 / L2）
 
