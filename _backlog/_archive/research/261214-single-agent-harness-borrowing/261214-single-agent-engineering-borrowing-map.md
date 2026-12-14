@@ -18,7 +18,7 @@ source_knowledge: ai_dev_harness_testing/40-for-coding-agents/single-agent-engin
 1. **它打中了我们哪一类历史漏虫（尤其占比 `63.6%` / `91.7%` P0 的三大后端运行面）或实测盲区？**
 2. **`vendor/dsh`（`dsh-v0.2.2-rc.5`）是否已提供原生组件/接口可直接接管？**
 3. **本仓是否经过本地现场实验验证其信噪比（如误报率、现有落实度），还是属于“已有达标/高噪误报”？**
-4. **是否触犯既定 [notes/rejected/](../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) 红线或 [AGENTS.md](../../../AGENTS.md) 禁区？**
+4. **是否触犯既定 [notes/rejected/](../../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) 红线或 [AGENTS.md](../../../../AGENTS.md) 禁区？**
 
 | 档位 | 含义与行动原则 |
 |---|---|
@@ -38,7 +38,7 @@ source_knowledge: ai_dev_harness_testing/40-for-coding-agents/single-agent-engin
 | **Pre 前馈** | 2. 工件静态预检（MCP `additionalProperties: false`、`SKILL.md` `<=150w` Meta / `<=500L` Body / Jaccard `>0.80` 冲突，`RE-12 Gate 07`） | S1 研发 | 各自 schema 校验 | **实验 3 & 8C 实测已全部达标**：`10/10` 宿主工具均有 `additionalProperties: false`；`13/13` curated skills 元词 `<=104w`、正文 `<=97L`、两两 Jaccard 最大仅 `0.19` | **D · 已达标（撤回冗余规则）** |
 | **Pre 前馈** | 3. 规则 **7 步生命周期与退役机制** + **抑制当债务** + 警惕跨层默认值组合（`RE-02/03-linter-deep-dive/04`） | S1 研发 | 静态检查参考脚本 `vendor/dsh/scripts/*` | **实验 4 实测失衡**：`31.3%` 门禁代码（`2,010` LOC）+ `41.5%` `v2-gates.test.ts` 在管 Markdown/Note；Gate 缺正规退役机制 | **B（冻结扩容，引入退役制）** |
 | **Pre 前馈** | 4. 大文件拆瘦（`17k` → 19 模块输入 token `-82.9%`，但输出/耗时未单调下降，`RE-51 Ch.06` / `09`）+ 热点聚焦 | S1+S2 | 无强制 | **实验 1 实测**：`--since=2026-12-06` Bug 高度复发于全仓 **9 个 `>1,000` LOC 热点文件**（`dispatch-coordinator.ts 1,618`、`service.ts 1,409`、`memory-hub-panel.tsx 1,169` 等） | **B / C** |
-| **In 环内** | 5. 防空跑、防假绿管道与 `.skip`/`.only` 阻断（`RE-01 Ch.01,04`） | S1 研发 | 原生测试套件纪律 | [checks/test/run.ts](../../../checks/test/run.ts) 已硬守 `executed > 0` 与禁止 `.skip`/`.only` | **D · 已达标** |
+| **In 环内** | 5. 防空跑、防假绿管道与 `.skip`/`.only` 阻断（`RE-01 Ch.01,04`） | S1 研发 | 原生测试套件纪律 | [checks/test/run.ts](../../../../checks/test/run.ts) 已硬守 `executed > 0` 与禁止 `.skip`/`.only` | **D · 已达标** |
 | **In 环内** | 6. 协调器“泛化吞错 / 空 catch”语法 Linter（`arXiv:2612.02421`） | S1+S2 | `vendor/dsh/docs/defensive-patterns/` | **实验 2 实测证伪**：`src/host/` `14/15` `.catch` 为良性队列/清理、`11/11` 空 catch 全带隔离注释——通用语法扫描 FP `~90%` | **E · 撤回（改查精确状态机）** |
 | **In 环内** | 7. **两段式 Ring 2 零 LLM 熔断** + **7 异步宿主工具真超时**（非同参重试 `12.5%–22.2%` vs 严格同参 `0.8%–1.8%`，`RE-21/03,06`） | S2 运行 | `post-execute` `block` + `pre-step` `{ kind: 'reject' }` + `timeout-policy` | **实测 & 对抗纠偏**：7 异步工具未配 `timeoutMs`、6 个忽略 `exec.signal`（3 同步工具保持纯净）；直接 `pre-step` reject 会零回复，改用 Stage 1 `post-execute` 促收敛 + Stage 2 `reject` 兜底 | **A + B** |
 | **In 环内** | 8. **单环 → `L2 → L3` 多写者共享 `deskDir` 隔离边界**（保留 `BUG-095/096` `approvalPolicy: 'never'`，`RE-21/01,03`） | S2 运行 | `subagent`（`maxActiveSubagents = 8`, `approvalPolicy = 'never'`） | 多并发专席共享 `host.deskDir` 缺按活跃子代理规范写路径互斥；`ifc-hooks.ts:466-474` 保留 `BUG-095/096` 不回退 | **B** |
@@ -48,7 +48,7 @@ source_knowledge: ai_dev_harness_testing/40-for-coding-agents/single-agent-engin
 | **At-Boundary** | 12. **全表面枚举矩阵** & **真实开启 `compaction-basic` 的 Eval 专簇**（`Compact-Bench <=16%` vs `79.1%`、`ARCBench`、`RE-12 Ch.02`） | S1+S2 | `compaction-basic` + `compaction-tool-result-pruner` 已全挂载；`agent.ts:682` + `invalidateSessionPromptSnapshot` | **实测 & 对抗纠偏**：`harness-adapter.ts:362-364` 全禁压缩；`brain-hooks` 零监听 `compaction/summary`；工具清单测试补齐 7 异步 vs 3 同步划分 | **A + B** |
 | **At-Boundary** | 13. **外部 `mcp__*` HTTP-200 静默失败告警**（`58.8%` vs `91.3%` 检出，`38.3%` 编造，`RE-21/03,09`） | S1+S2 | `PostToolDecision.additionalContexts` 已在 `ifc-hooks.ts:637` 挂钩 | 保留本地 5 工具声明式 DTO；在 `ifc-hooks.ts:637` 侦测外部 `mcp__*` `ok: false`/`partial_success`/`truncated`/`error` 注入告警 | **A + B** |
 | **At-Boundary** | 14. **CDP 写路径后端真态核验（`webui-frozen-journeys` `J1/J3/J4/J5/J7/J8`）& 客户端真运行时新增覆盖（`RE-03`）** | S1 研发 | `dsh-client-test-runtime`（仅 `2` 文件用） | 保持 `webui-ux-walk.ts` 与 `BUG-659` 不动，聚焦 `webui-frozen-journeys.ts` 6 条写旅程补全磁盘/API 验证；冻结 `MockCtx` 并增 `runtime` + 409 用例 | **B（重优先）** |
-| **At-Boundary** | 15. **Eval 运行器精度（`seed`、`NOT TESTED` 独立分母、Rubric 否定预检、精确写计数 vs Judge `24.1%` 召回，`RE-11`, `RE-22`, `RE-31/07`）** | S1 研发 | `checks/eval/` 自研底座（`8` 簇 **`33` case**） | `docs/testing.md` 仍写 `31`；缺少 `NOT TESTED` 分离、Rubric 前检与 `seed` 记录（[install-hooks.ts:84](../../../tools/maintenance/install-hooks.ts) 已接 `pre-push` 提示） | **B** |
+| **At-Boundary** | 15. **Eval 运行器精度（`seed`、`NOT TESTED` 独立分母、Rubric 否定预检、精确写计数 vs Judge `24.1%` 召回，`RE-11`, `RE-22`, `RE-31/07`）** | S1 研发 | `checks/eval/` 自研底座（`8` 簇 **`33` case**） | `docs/testing.md` 仍写 `31`；缺少 `NOT TESTED` 分离、Rubric 前检与 `seed` 记录（[install-hooks.ts:84](../../../../tools/maintenance/install-hooks.ts) 已接 `pre-push` 提示） | **B** |
 | **At-Boundary** | 16. **零第三方依赖 Mulberry32 属性探针 + 离线 JSONL LTL 时序校验（仅 Nightly）**（`RE-31/01,03`, `RE-41/01`） | S1 研发 | `dsh-session-log-export` + `dsh-session-snapshot` | 不安装 `fast-check` 重包；以零依赖 PRNG 探针与 JSONL trace 时序不变量校验器落地，物理隔离于 PR 门之外 | **C（Nightly）** |
 | **Post 演化** | 17. **PoC-Only 缺陷录入、`BUG-NNN` 可重放载体、SBTM 探索宪章（`RE-01/07`, `RE-03/05-06`, `RE-31/06`）** | S1 `_backlog/` | `probes/diagnose/` + `dsh-llm-replay` | **实验 1**：近期 **`84.1%`（`90/107`）缺陷靠探索发现**，急需机制把探索线索直接固化为最小 Replay/Spec 并定期瘦身 | **B** |
 | **Post 演化** | 18. **运行态协调器幂等状态机 + 真持 `AbortController` + 原生 `subagents.interrupt` + `deleteRoutine` 真 RMW + 有界回报信封（`RE-21/01,05`）** | S2 运行 | `subagents.interrupt` + `seat-lifecycle` CAS 模式 | **实验 8A/9 + 对抗核查**：`routine` 回退主席、`deleteRoutine` `await` 后 RMW、`dispatch` 丢 `AbortController`/无 `subagents.interrupt`/报错空输出标 `done`/无上限正文 | **A + B** |
@@ -67,10 +67,10 @@ source_knowledge: ai_dev_harness_testing/40-for-coding-agents/single-agent-engin
 
 ### S1-03 · 解禁真实 `compaction-basic` 的 Eval 专簇 + Eval 精度治理 `[A + B]`
 - **外源与实测**：`RE-12 Ch.02` 表明压缩后软规则呈 `8.3×` 衰减、声明式约束跌 `38–48pp`、`ARCBench` 显示 `70.1%` 原文仍在仍违规 `2.6×`；`RE-11` 指出缺显式 `seed` 时 `temp=0` 仍有 `2/7` 不可复现、Rubric 删参考答案使 ICC 从 `0.88 → 0.628`、且 `N=33` 下禁以 `<5pp` 波动做定论；`RE-22` 要求 `NOT TESTED` 独立分母。
-- **方案**：**不改动现有 33 题快跑基准**，额外增加启用 [compaction-basic](../../../packages/dsh-smart-assistant/patches/cabinet-core.patch.yml) 与 `tool-result-pruner` 的独立压缩回归簇；同步在 [checks/eval/run.ts](../../../checks/eval/run.ts) 增加 `seed`、`NOT TESTED` 独立分母与 Rubric 机械 preflight，并更新 [docs/testing.md](../../../docs/testing.md) 过时的 `31` 题描述。
+- **方案**：**不改动现有 33 题快跑基准**，额外增加启用 [compaction-basic](../../../../packages/dsh-smart-assistant/patches/cabinet-core.patch.yml) 与 `tool-result-pruner` 的独立压缩回归簇；同步在 [checks/eval/run.ts](../../../../checks/eval/run.ts) 增加 `seed`、`NOT TESTED` 独立分母与 Rubric 机械 preflight，并更新 [docs/testing.md](../../../../docs/testing.md) 过时的 `31` 题描述。
 
 ### S1-04 · 封禁真实快照刷绿开关（`DSH_SNAPSHOT=refresh` / `CABINET_UPDATE_SNAPSHOTS=1`）与 Lossy Printer 字段检验 `[B]`
-- **外源与对抗实测**：`checks/test/run.ts` 既有的未知参数拒收机制已拦 `-u`，真正危险窗口是 `DSH_SNAPSHOT=refresh`、`CABINET_UPDATE_SNAPSHOTS=1`、`UPDATE_SNAPSHOTS` 与 `VITEST_UPDATE_SNAPSHOT`。必须在 `checks/test/run.ts` 物理拦截（仅允许本地显式 `--allow-snapshot-refresh` 且禁用于 `CI`），并在 [prompt-and-schema-snapshot.spec.ts](../../../tests/host/prompt-and-schema-snapshot.spec.ts) 补强必需安全标记（Lossy Printer 不变量）。
+- **外源与对抗实测**：`checks/test/run.ts` 既有的未知参数拒收机制已拦 `-u`，真正危险窗口是 `DSH_SNAPSHOT=refresh`、`CABINET_UPDATE_SNAPSHOTS=1`、`UPDATE_SNAPSHOTS` 与 `VITEST_UPDATE_SNAPSHOT`。必须在 `checks/test/run.ts` 物理拦截（仅允许本地显式 `--allow-snapshot-refresh` 且禁用于 `CI`），并在 [prompt-and-schema-snapshot.spec.ts](../../../../tests/host/prompt-and-schema-snapshot.spec.ts) 补强必需安全标记（Lossy Printer 不变量）。
 
 ### S1-05 · 客户端迁移 `dsh-client-test-runtime` & CDP 写路径后端真态核验 `[B]`
 - **方案**：在 `tests/README.md` 明确冻结旧 `MockCtx` 三份文件，新增 `tests/client/cabinet-panels-runtime.spec.ts` 覆盖 `@deepseek-ai/dsh-client-test-runtime` + `dsh-remote-mock` 含 409 冲突状态流转；在 `probes/cdp/webui-frozen-journeys.ts` 全部 6 条写旅程（`J1/J3/J4/J5/J7/J8`）补全磁盘/API 持久化真相校验（保持 `webui-ux-walk.ts` 与 `BUG-659` `cabinet-panel.tsx:180-186` 原样不变）。
@@ -91,8 +91,8 @@ source_knowledge: ai_dev_harness_testing/40-for-coding-agents/single-agent-engin
 > 严格执行 **DSH-First**：原生已有 hook/patch/guard 的，绝不在本仓重造底座；适配层仅作精确声明、轻量补盲与状态机修正。
 
 ### S2-01 · 激活 DSH 原生 `timeout-policy` + 补齐 `agent/pre-step` Ring 2 零模型熔断 `[A + B]`
-- **实测问题**：实验 3 发现 `0/10` 宿主工具设 `timeoutMs` 且 **`9/10` 忽略 `exec.signal`**，导致 `base` 已挂载的 `timeout-policy` 对生产工具事实上完全无效；同时 [repeat-tool-reminder](../../../vendor/dsh/packages/guard/repeat-tool-reminder/src/index.ts) 只拦连续严格同参调用（`0.8%–1.8%`），抓不住占 **`12.5%–22.2%`** 的换参死循环（`re-21/09`）。
-- **方案（零改 `vendor/dsh`）**：① 按操作性质为全部 `10/10` 宿主 `defineTool()` 配 `timeoutMs` 并让执行体响应 `exec.signal` 达到 quiescence（对照 [contracts.ts](../../../vendor/dsh/packages/core/tools/src/contracts.ts) `L65-70`），配全表面超时单测替代仅测假工具 `cabinet_test_slow_abort` 的对象平移；② 在 [brain-hooks.ts](../../../packages/dsh-smart-assistant/src/host/brain-hooks.ts) `agent/pre-step` 加 Ring 2 零 LLM 计数器（单轮步数上限 + 同目标换参滑窗计数 + 遥测缺测/`NaN` fail-closed），超限直接返 [PreStepDecision](../../../vendor/dsh/packages/core/agent/src/runtime-types.ts) `{ kind: 'reject' }`。
+- **实测问题**：实验 3 发现 `0/10` 宿主工具设 `timeoutMs` 且 **`9/10` 忽略 `exec.signal`**，导致 `base` 已挂载的 `timeout-policy` 对生产工具事实上完全无效；同时 [repeat-tool-reminder](../../../../vendor/dsh/packages/guard/repeat-tool-reminder/src/index.ts) 只拦连续严格同参调用（`0.8%–1.8%`），抓不住占 **`12.5%–22.2%`** 的换参死循环（`re-21/09`）。
+- **方案（零改 `vendor/dsh`）**：① 按操作性质为全部 `10/10` 宿主 `defineTool()` 配 `timeoutMs` 并让执行体响应 `exec.signal` 达到 quiescence（对照 [contracts.ts](../../../../vendor/dsh/packages/core/tools/src/contracts.ts) `L65-70`），配全表面超时单测替代仅测假工具 `cabinet_test_slow_abort` 的对象平移；② 在 [brain-hooks.ts](../../../../packages/dsh-smart-assistant/src/host/brain-hooks.ts) `agent/pre-step` 加 Ring 2 零 LLM 计数器（单轮步数上限 + 同目标换参滑窗计数 + 遥测缺测/`NaN` fail-closed），超限直接返 [PreStepDecision](../../../../vendor/dsh/packages/core/agent/src/runtime-types.ts) `{ kind: 'reject' }`。
 
 ### S2-02 · 订阅原生 `compaction/summary` + `startsRequestSeries` 重锚规则与 `sessionMemoryRev` `[A]`
 - **依据与现状**：`cabinet-core.patch.yml` 三档均已启用 `compaction-basic` + `compaction-tool-result-pruner`；`growth-coordinator.ts:224` 已订阅，而 **`brain-hooks.ts` 零监听**（`service.ts:1370-1395` `sessionMemoryRev` 在摘要后会失效）。
@@ -106,7 +106,7 @@ source_knowledge: ai_dev_harness_testing/40-for-coding-agents/single-agent-engin
 - **现状与方案**：修 `dispatch-coordinator.ts:735-756` 异步回报主会话 `envelope` 无字节预算直嵌全文 `reply`；改以固定 schema 摘要 + 工件文件引用路径回传，控制主会话上下文膨化与转述失真。
 
 ### S2-05 · `tools/post-execute` 拦截外部 MCP HTTP-200 假成功 + 错误通道归一 `[A + B]`
-- **外源与实测**：`RE-21/03,09` 实证 HTTP-200 静默错值检出率从显式报错的 **`91.3%` 暴跌至 `58.8%`**（`-32.5pp`），`partial_success` 静默吞咽触发 **`38.3%`** 自信编造；实验 8B & 9 证实 **[ifc-hooks.ts](../../../packages/dsh-smart-assistant/src/host/ifc-hooks.ts) `L637` 已全局挂载 `'tools/post-execute'`** 且原生 `PostToolDecision` 支持 `additionalContexts` / `{ kind: 'block' }`。
+- **外源与实测**：`RE-21/03,09` 实证 HTTP-200 静默错值检出率从显式报错的 **`91.3%` 暴跌至 `58.8%`**（`-32.5pp`），`partial_success` 静默吞咽触发 **`38.3%`** 自信编造；实验 8B & 9 证实 **[ifc-hooks.ts](../../../../packages/dsh-smart-assistant/src/host/ifc-hooks.ts) `L637` 已全局挂载 `'tools/post-execute'`** 且原生 `PostToolDecision` 支持 `additionalContexts` / `{ kind: 'block' }`。
 - **方案**：① 把 `verify-tool.ts:223,319`（`cabinet_calc`/`session_recall`）、`dispatch-coordinator` 与 `roster-bridge` 非 `isError` 假对象与空文本 `'(completed with no text output)'` 全部收口回 `isError: true` / 明确异常；② 在 `ifc-hooks.ts:637` 插入 ~25 行轻量检查，对外部 MCP `isError: false` 却含顶层 `ok === false`、`partial_success`、`truncated: true` 或非空 `error` 注入强制 `additionalContexts` 告警。
 
 ### S2-06 · 协调器精确语义状态机修复 & `growth`/`routine` 裸 RMW 加锁 `[B]`
@@ -120,7 +120,7 @@ source_knowledge: ai_dev_harness_testing/40-for-coding-agents/single-agent-engin
 - **依据与实测**：`RE-31/02` `ParseGap`（`43/55` 源于双重解析分歧）与 `RE-51/05`（`278` 词规则文件令隐藏通过率反从 `98.2% → 90.9%`）均印证 `src/core/ifc/` + `ifc-hooks` 物理三档防线的正确性；同时实验 9 确认 `RetryPolicyConfig.mode`（`'normal' | 'always'`）位于 **provider 配置**而非 `llm-retry` 插件本身，应在配置门禁层看守禁止任何 provider 配 `'always'`。
 
 ### S2-08 · “默认即安全（Dan Luu Default）”与诊断事件对齐 `[B]`
-- **依据与方案**：利用 [probes/diagnose/diagnose-core.ts](../../../probes/diagnose/diagnose-core.ts) 接入上述 `pre-step` Ring 2 熔断事件、MCP 200 警告标签与压缩后重锚标记，保证现场事故可一键归因；确保默认 [pack.yaml](../../../packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml) 下的工具预设、超时与隔离默认即安全。
+- **依据与方案**：利用 [probes/diagnose/diagnose-core.ts](../../../../probes/diagnose/diagnose-core.ts) 接入上述 `pre-step` Ring 2 熔断事件、MCP 200 警告标签与压缩后重锚标记，保证现场事故可一键归因；确保默认 [pack.yaml](../../../../packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml) 下的工具预设、超时与隔离默认即安全。
 
 ---
 
@@ -128,7 +128,7 @@ source_knowledge: ai_dev_harness_testing/40-for-coding-agents/single-agent-engin
 
 | 序号 | 拟议条目 | 裁决与证据（ADR 边界 / 实测证伪） |
 |---|---|---|
-| **1** | **重型外部 Eval / Benchmark 平台**（DeepEval / Ragas / Promptfoo） | `[E · 不借]` 违反 [2026-11-29 否决记录](../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) 与轻量四支柱纪律。 |
+| **1** | **重型外部 Eval / Benchmark 平台**（DeepEval / Ragas / Promptfoo） | `[E · 不借]` 违反 [2026-11-29 否决记录](../../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) 与轻量四支柱纪律。 |
 | **2** | **PR 阻断级代码覆盖率数字门槛或全量 VLM 视觉打分** | `[E · 不借]` 同一否决记录；`RE-03 Ch.02` 与 `RE-31/01` 亦证实 VLM 信息量偏置与覆盖率幻觉。 |
 | **3** | **通用 `.catch(() => {})` / 空 `catch` 静态语法 Linter（初稿撤回）** | `[E · 实测撤回]` **实验 2 证伪**：`src/host/` 命中 `~90%` 为良性队列或带注释隔离，强上会制造大量误报。 |
 | **4** | **接入 `vendor/dsh/packages/test-support/tool-testkit`（初稿撤回）** | `[E · 实测撤回]` **实验 5 证伪**：直读源码实为测试夹具 `ContentBlock[]` `@internal` 转换器，非模糊测试底座。 |
@@ -136,8 +136,8 @@ source_knowledge: ai_dev_harness_testing/40-for-coding-agents/single-agent-engin
 | **6** | **接入 `vendor/dsh/packages/experimental/auto-review` 或 `session-telemetry-otel`** | `[E · 不借]` **实验 5**：`auto-review` 耗 token 且易误放行，与确定性三档物理围栏冲突；`otel` 为外传后端。 |
 | **7** | **把高误报 `fast-check`（`70–87%` FP）或图扫描直接设成 PR 阻断门** | `[E · 禁直入PR]` `RE-31/03`、`RE-02/03-linter-deep-dive/04`（`IAL-Scan` `80%` FP）均证实只准进 Nightly / `WARN`。 |
 | **8** | **Eval 中启用多轮 `Direct-Refine` 自动优化 Judge 标尺** | `[E · 不借]` `RE-31/07` `Mubric` 实测准确率反降；坚持人工离线校准 + 确定性断言优先。 |
-| **9** | **C / Rust BMC（CBMC/Kani）或新增仓根目录 / 拆分新 Test Lane** | `[E · 不借]` 生态不匹配，且违反 Gate 11 仓根目录闭集与 [2026-12-09 否决分拆 lane](../../../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md)。 |
-| **10** | **新增“文档字数 / Note 数量”门禁或继续扩张 Gate 13–16 词法规则** | `[E · 不借]` 违反 [2026-11-30 否决记录](../../../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md) 与 [261209 门禁审计](../../_archive/research/261209-gate-asset-audit/README.md)。 |
+| **9** | **C / Rust BMC（CBMC/Kani）或新增仓根目录 / 拆分新 Test Lane** | `[E · 不借]` 生态不匹配，且违反 Gate 11 仓根目录闭集与 [2026-12-09 否决分拆 lane](../../../../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md)。 |
+| **10** | **新增“文档字数 / Note 数量”门禁或继续扩张 Gate 13–16 词法规则** | `[E · 不借]` 违反 [2026-11-30 否决记录](../../../../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md) 与 [261209 门禁审计](../../research/261209-gate-asset-audit/README.md)。 |
 | **11** | **用 `SKILL.md` / `SOUL.md` 替代 `ifc-hooks` 物理边界，或修改 `vendor/dsh/` 源码** | `[E · 最高禁区]` `RE-51/05` 证实提示词软约束必被穿透（`98.2% → 90.9%`）；`vendor/dsh/` 绝对只读。 |
 
 ---
