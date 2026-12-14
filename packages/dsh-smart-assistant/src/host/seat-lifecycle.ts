@@ -186,6 +186,12 @@ export class SeatLifecycleCoordinator {
           break
         } catch (err) {
           if (err instanceof RevisionConflictError && attempt < 3) continue
+          for (const orphanSid of createdBindings.values()) {
+            await this.ctx.workspaceRegistry.archiveSession(SessionId(orphanSid), { stopActivity: true }).catch((archErr: unknown) => {
+              this.log.warn(`reconcileSeats orphan cleanup failed (${orphanSid}): ${archErr instanceof Error ? archErr.message : String(archErr)}`)
+            })
+            host.clearSessionSnapshot(orphanSid)
+          }
           throw err
         }
       }
@@ -426,6 +432,8 @@ export class SeatLifecycleCoordinator {
         } catch (err) {
           if (err instanceof Error && err.name === 'WorkspaceActiveSessionError') {
             this.log.warn(`archiveSession skipped on old session ${sessionId} after rotation commit: ${err.message}`)
+          } else {
+            this.log.warn(`archiveSession failed on old session ${sessionId} after rotation commit: ${err instanceof Error ? err.message : String(err)}`)
           }
         }
       },

@@ -482,6 +482,19 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     pendingDraftsCount: 0,
   }
 
+  // 1b. Refresh frozen Hot Memory snapshot cleanly when native compaction summarizes prior context
+  const offCompaction = ctx.on('session/event', (session, event) => {
+    const eventType: string = event.type
+    if (!isActive() || eventType !== 'compaction/summary') return
+    const sid = String(session.id)
+    host.invalidateSessionPromptSnapshot(sid)
+    recordCabinetTrace(session, 'plugin:cabinet/memory', {
+      op: 'snapshot_refresh',
+      rev: host.getMemoryRevision(),
+      reason: 'compaction/summary',
+    }, { defer: true, logger: log })
+  })
+
   // 2. Active-state-only tool-less memory consolidation (P2-1 + B6 + B7 + B10)
   const consolidateSessionNow = async (agent: Agent, explicitSeat?: SeatSpec, timeoutMs = 30_000): Promise<ConsolidationRunResult> => {
     // Hard gate: never initiate new LLM calls if fiber is unloading or disposed!
@@ -672,6 +685,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
   ctx.effect(() => () => {
     active = false
+    offCompaction()
     for (const timer of idleTimers.values()) clearTimeout(timer)
     idleTimers.clear()
     for (const dispose of rememberDisposers.values()) dispose()

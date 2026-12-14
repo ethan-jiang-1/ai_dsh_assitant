@@ -272,7 +272,7 @@ export class CabinetRosterService extends Service {
         this.matters.onTurnEndCleanup(sid)
         const endReason = (event.data as { reason?: { kind?: string } } | undefined)?.reason?.kind
         this.routines.onTurnEnd(sid, endReason)
-        this.dispatches.handleAsyncTurnEnd(sid)
+        this.dispatches.handleAsyncTurnEnd(sid, endReason)
         this.matters.handleMatterTurnEnd(sid)
         this.matters.clearLatestMatterReply(sid)
         return

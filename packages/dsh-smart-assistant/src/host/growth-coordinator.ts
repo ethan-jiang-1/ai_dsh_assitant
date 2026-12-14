@@ -21,7 +21,7 @@
  *
  * @module dsh-smart-assistant/host/growth-coordinator
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -506,19 +506,6 @@ export class CabinetGrowthCoordinator {
       const files = targetEv.data?.files as ReadonlyArray<{ readonly path?: string }> | undefined
       rawPath = files?.[coord.index]?.path
     }
-    if (rawPath === undefined) {
-      for (let i = own.length - 1; i >= 0; i -= 1) {
-        const ev = own[i]
-        if (ev?.type === 'deliverables/presented') {
-          const files = ev.data?.files as ReadonlyArray<{ readonly path?: string }> | undefined
-          const candidatePath = files?.[coord.index]?.path
-          if (candidatePath !== undefined) {
-            rawPath = candidatePath
-            break
-          }
-        }
-      }
-    }
     if (rawPath === undefined || rawPath.trim() === '') {
       return { ok: false, error: 'Could not resolve presented deliverable path from session event log.' }
     }
@@ -684,7 +671,9 @@ export class CabinetGrowthCoordinator {
 
     const proposal = await this.host.withBrainWriteLock('brain:all', () => {
       const superseded = findSupersededKnowledgeFile(ingestTarget.dir, input.fileName)
+      let writtenAbsPath: string | undefined
       let writtenRelPath: string | undefined
+      let archivedAbsPath: string | undefined
       let archivedRelPath: string | undefined
       if (shouldApplyNow) {
         const res = ingestFileIntoKnowledgeDir({
@@ -704,14 +693,12 @@ export class CabinetGrowthCoordinator {
             trust: effectiveTrust,
           },
         })
+        writtenAbsPath = res.targetAbsPath
         writtenRelPath = relative(this.host.dataDir, res.targetAbsPath).replaceAll('\\', '/')
         if (res.archivedAbsPath !== undefined) {
+          archivedAbsPath = res.archivedAbsPath
           archivedRelPath = relative(this.host.dataDir, res.archivedAbsPath).replaceAll('\\', '/')
         }
-        this.host.refreshSeatSnapshot(
-          targetScope === 'shared' ? undefined : targetScope,
-          `资料库新增「${input.fileName}」（${readability.chunkCount} 个章节块，可用 kb_search 检索）`,
-        )
       }
 
       const rec: GrowthProposalRecord = {
@@ -743,8 +730,36 @@ export class CabinetGrowthCoordinator {
         ...(readability.warning !== undefined ? { readabilityWarning: readability.warning } : {}),
       }
 
-      const list = loadGrowthProposals(this.host.dataDir)
-      saveGrowthProposals(this.host.dataDir, [...list, rec])
+      try {
+        const list = loadGrowthProposals(this.host.dataDir)
+        saveGrowthProposals(this.host.dataDir, [...list, rec])
+      } catch (err) {
+        // Roll back newly staged knowledge file and restore archived predecessor on proposal write failure (S1).
+        if (writtenAbsPath !== undefined && existsSync(writtenAbsPath)) {
+          try {
+            unlinkSync(writtenAbsPath)
+          } catch {
+            // Best-effort cleanup of orphan file before rethrowing primary persistence error
+          }
+        }
+        if (archivedAbsPath !== undefined && superseded !== undefined && existsSync(archivedAbsPath)) {
+          const restorePath = join(ingestTarget.dir, basename(superseded))
+          if (!existsSync(restorePath)) {
+            try {
+              renameSync(archivedAbsPath, restorePath)
+            } catch {
+              // Best-effort restoration before rethrowing primary persistence error
+            }
+          }
+        }
+        throw err
+      }
+      if (shouldApplyNow) {
+        this.host.refreshSeatSnapshot(
+          targetScope === 'shared' ? undefined : targetScope,
+          `资料库新增「${input.fileName}」（${readability.chunkCount} 个章节块，可用 kb_search 检索）`,
+        )
+      }
       return rec
     })
 

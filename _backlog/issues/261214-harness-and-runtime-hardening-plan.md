@@ -85,8 +85,8 @@ opened: 2026-12-14
 
 | 切片 | 状态 | 交付面与锚点 | 验证证据（先红 → 转绿 → 地板） |
 |---|---|---|---|
-| **S0：研究定性与立卡建 Anchor** | 已完成 | `_backlog/research/261214-single-agent-harness-borrowing/`、`_backlog/issues/261214-harness-and-runtime-hardening-plan.md`、`_backlog/issues/README.md` | 12 项对抗复核全校平；`pnpm verify:fast` 16 checks passed（Gate 15/16 绿），立卡即刻提交 |
-| **S1：协调器故障 / 真 RMW / 原生中断 / 压缩快照刷新** | 待开始 | `src/host/{routine,dispatch,matter}-coordinator.ts`、`seat-lifecycle.ts`、`growth-coordinator.ts`、`service.ts`、`brain-hooks.ts`、`observability.ts` + `tests/host/` | 待实测先红后绿 |
+| **S0：研究定性与立卡建 Anchor** | 已完成 | `_backlog/research/261214-single-agent-harness-borrowing/`、`_backlog/issues/261214-harness-and-runtime-hardening-plan.md`、`_backlog/issues/README.md` (`3ff935b`) | 12 项对抗复核全校平；`pnpm verify:fast` 16 checks passed，立卡即时落盘提交 |
+| **S1：协调器故障 / 真 RMW / 原生中断 / 压缩快照刷新** | 已完成 | `src/host/{routine-coordinator,dispatch-coordinator,roster-bridge,matter-coordinator,seat-lifecycle,growth-coordinator,service,brain-hooks,observability}.ts`、`tests/host/{coordinator-failure-matrix,real-loop-replay-and-chaos}.spec.ts` | 先红 6/6 失败 → 修复后 `pnpm build` + `typecheck` 5/5 + `oxlint --deny-warnings` + `tests/host` 33 文件 205/205 全绿 |
 | **S2：7 异步超时 / 两段 Ring 2 熔断 / 多写者隔离 / 信封溢出 / MCP 200** | 待开始 | `src/core/ifc/`、`src/host/{ifc-hooks,brain-hooks,verify-tool,dispatch-coordinator,roster-bridge,growth-coordinator,observability}.ts`、`probes/diagnose/` + `tests/{core,host}/` | 待实测先红后绿 |
 | **S3：快照刷绿守卫 / Lossy Printer / 工具清单 / Eval 压缩簇** | 待开始 | `checks/test/run.ts`、`tests/checks/`、`tests/host/`、`checks/eval/`、`docs/testing.md` | 待实测先红后绿 |
 | **S4：CDP 写路径盘核验 & Client Runtime 迁移** | 待开始 | `probes/cdp/webui-frozen-journeys.ts`、`tests/README.md`、`tests/client/cabinet-panels-runtime.spec.ts` | 待实测 `pnpm check:ui` & `pnpm e2e` |

@@ -9,12 +9,18 @@
  * Uses `createRealCabinetHarness` with real Cordis / Agent / Session / WorkspaceRegistry /
  * ScheduleService (zero FakeAgent, zero private `ctx.provide('tools'|'agents'|'systemPrompt', fake)`).
  */
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import {
+  RevisionConflictError,
   loadDispatchRecords,
+  loadGrowthProposals,
+  loadMatters,
   loadRoutines,
+  saveGrowthProposals,
   saveRoutines,
   type RoutineSpec,
 } from 'cabinet-core'
@@ -421,5 +427,369 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     } finally {
       process.off('unhandledRejection', onRejection)
     }
+  })
+})
+
+describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native interrupt matrix', () => {
+  it('RoutineCoordinator: fails loud on schedule list error, refuses primary fallback, rolls back createRoutine, preserves concurrent writes across deleteRoutine await, and persists running before followup', async () => {
+    const { h, roster } = await bootRealRoster()
+    const origList = h.ctx.schedule.list.bind(h.ctx.schedule)
+    let createCalls = 0
+    const origCreate = h.ctx.schedule.create.bind(h.ctx.schedule)
+    h.ctx.schedule.create = (async (
+      req: Parameters<typeof origCreate>[0],
+      actorSid?: Parameters<typeof origCreate>[1],
+      signal?: Parameters<typeof origCreate>[2],
+    ) => {
+      createCalls += 1
+      return origCreate(req, actorSid, signal)
+    })
+
+    // 1. Existing scheduled routine + list() throws -> syncRoutineSchedules MUST fail loud instead of creating duplicates
+    await roster.createRoutine({
+      id: 'rtn-existing-sched',
+      title: '既定日程',
+      trigger: 'schedule',
+      triggerLabel: '每天 09:00',
+      schedule: { kind: 'daily', time: '09:00' },
+      prompt: '汇总日报',
+      enabled: true,
+    })
+    expect(createCalls).toBe(1)
+
+    h.ctx.schedule.list = async () => { throw new Error('injected_schedule_list_fail') }
+    await expect(roster.syncRoutineSchedules()).rejects.toThrow('injected_schedule_list_fail')
+    expect(createCalls).toBe(1)
+    h.ctx.schedule.list = origList
+
+    // 2. Specialist ensureSeatSession throws -> MUST fail sync instead of falling back onto primary seat
+    const origCreateSession = h.ctx.sessionController.create.bind(h.ctx.sessionController)
+    h.ctx.sessionController.create = async () => { throw new Error('injected_seat_session_boom') }
+    await expect(roster.createRoutine({
+      id: 'rtn-no-primary-fallback',
+      title: '专席例程防串位',
+      seatId: 'research',
+      trigger: 'schedule',
+      triggerLabel: '每天 10:00',
+      schedule: { kind: 'daily', time: '10:00' },
+      prompt: '检索公开报告',
+      enabled: true,
+    })).rejects.toThrow(/CabinetDomainError|injected_seat_session_boom|无法同步|同步|session/u)
+    h.ctx.sessionController.create = origCreateSession
+
+    const loadedAfterCreateFail = loadRoutines(h.dataDir)
+    expect(loadedAfterCreateFail.kind).toBe('ok')
+    if (loadedAfterCreateFail.kind === 'ok') {
+      expect(loadedAfterCreateFail.value.some(r => r.id === 'rtn-no-primary-fallback')).toBe(false)
+    }
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    const liveNative = await h.ctx.schedule.list({ active: true, limit: 500 })
+    expect(liveNative.items.some(
+      r => r.target.kind !== 'new' && String(r.target.sessionId) === primarySid && r.title === '[Routine] 专席例程防串位',
+    )).toBe(false)
+
+    // 3. createRoutine rolls back on schedule.create rejection (syncErrors)
+    h.ctx.schedule.create = async () => { throw new Error('injected_create_sync_err') }
+    await expect(roster.createRoutine({
+      id: 'rtn-create-rollback',
+      title: '创建回滚校验',
+      trigger: 'schedule',
+      triggerLabel: '每天 11:00',
+      schedule: { kind: 'daily', time: '11:00' },
+      prompt: '检查财务口径',
+      enabled: true,
+    })).rejects.toBeInstanceOf(CabinetDomainError)
+    const afterCreateRollback = loadRoutines(h.dataDir)
+    expect(afterCreateRollback.kind).toBe('ok')
+    if (afterCreateRollback.kind === 'ok') {
+      expect(afterCreateRollback.value.some(r => r.id === 'rtn-create-rollback')).toBe(false)
+    }
+    h.ctx.schedule.create = origCreate
+
+    // 4. deleteRoutine async RMW: a routine created while schedule.edit(delete) awaits MUST survive
+    const toDelete = await roster.createRoutine({
+      id: 'rtn-to-delete',
+      title: '待删除例程',
+      trigger: 'schedule',
+      triggerLabel: '每天 12:00',
+      schedule: { kind: 'daily', time: '12:00' },
+      prompt: '旧定时',
+      enabled: true,
+    })
+    const origEdit = h.ctx.schedule.edit.bind(h.ctx.schedule)
+    let deleteStartedResolve!: () => void
+    let releaseDeleteResolve!: () => void
+    const deleteStarted = new Promise<void>((resolve) => { deleteStartedResolve = resolve })
+    const releaseDelete = new Promise<void>((resolve) => { releaseDeleteResolve = resolve })
+    h.ctx.schedule.edit = (async (req: Parameters<typeof origEdit>[0]) => {
+      if (req.action === 'delete' && String(req.id) === toDelete.scheduleId) {
+        deleteStartedResolve()
+        await releaseDelete
+      }
+      return origEdit(req)
+    })
+    const delPromise = roster.deleteRoutine(toDelete.id)
+    await deleteStarted
+    await roster.createRoutine({
+      id: 'rtn-concurrent-survivor',
+      title: '并发幸存例程',
+      trigger: 'manual',
+      triggerLabel: '手动触发',
+      prompt: '不能被 deleteRoutine 覆盖',
+      enabled: false,
+    })
+    releaseDeleteResolve()
+    expect(await delPromise).toBe(true)
+    h.ctx.schedule.edit = origEdit
+
+    const afterConcurrentDelete = loadRoutines(h.dataDir)
+    expect(afterConcurrentDelete.kind).toBe('ok')
+    if (afterConcurrentDelete.kind === 'ok') {
+      expect(afterConcurrentDelete.value.some(r => r.id === 'rtn-to-delete')).toBe(false)
+      expect(afterConcurrentDelete.value.some(r => r.id === 'rtn-concurrent-survivor')).toBe(true)
+    }
+
+    // 5. runRoutineNow persists running BEFORE followup and rolls back to error on followup throw
+    const primaryAgent = h.ctx.agents.get(SessionId(primarySid))!
+    let statusDuringFollowup: string | undefined
+    const origFollowup = primaryAgent.followup.bind(primaryAgent)
+    primaryAgent.followup = () => {
+      const snap = loadRoutines(h.dataDir)
+      if (snap.kind === 'ok') {
+        statusDuringFollowup = snap.value.find(r => r.id === 'rtn-concurrent-survivor')?.lastStatus
+      }
+      throw new Error('injected_routine_followup_boom')
+    }
+    await expect(roster.runRoutineNow('rtn-concurrent-survivor')).rejects.toThrow('injected_routine_followup_boom')
+    primaryAgent.followup = origFollowup
+    expect(statusDuringFollowup).toBe('running')
+    const afterFollowupErr = loadRoutines(h.dataDir)
+    expect(afterFollowupErr.kind).toBe('ok')
+    if (afterFollowupErr.kind === 'ok') {
+      expect(afterFollowupErr.value.find(r => r.id === 'rtn-concurrent-survivor')?.lastStatus).toBe('error')
+    }
+  })
+
+  it('DispatchCoordinator: retains startup AbortController, invokes native subagents.interrupt on archive/dispose/respawn, and never stamps aborted/errored empty child as done', async () => {
+    const { h, roster } = await bootRealRoster()
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    const opened = await roster.openMatter({
+      title: '中断与错误结算核查',
+      brief: '验证中断信号传递与失败不报完成',
+      originSessionId: primarySid,
+    })
+    const matterResolved = await h.ctx.sessionController.resolveAgent(SessionId(opened.matter.sessionId))
+    if ('error' in matterResolved) throw new Error(matterResolved.error.message)
+
+    const interruptedTargets: Array<{ target: string; authorityKind: string }> = []
+    const observedStartSignals: AbortSignal[] = []
+    let settleAbortedChild!: (res: { stopReason: string; output: unknown[]; diagnostic?: string }) => void
+    const origStart = Reflect.get(h.ctx.subagents, 'startActivation')
+    const origInterrupt = Reflect.get(h.ctx.subagents, 'interrupt')
+
+    Reflect.set(h.ctx.subagents, 'interrupt', (targetSid: SessionId, authority: { readonly kind: string }) => {
+      interruptedTargets.push({ target: String(targetSid), authorityKind: authority.kind })
+    })
+    Reflect.set(h.ctx.subagents, 'startActivation', async (spec: { childId?: SessionId; signal: AbortSignal }) => {
+      observedStartSignals.push(spec.signal)
+      const cid = SessionId(String(spec.childId ?? 'sub-int-1'))
+      return {
+        childId: cid,
+        messageId: `msg-${String(cid)}`,
+        result: new Promise<{ stopReason: string; output: unknown[]; diagnostic?: string }>((resolve) => {
+          settleAbortedChild = resolve
+        }),
+        dispose: async () => {},
+      }
+    })
+
+    // 1. Archive matter -> must call subagents.interrupt(childSid, { kind: 'user' }) and abort startup signal
+    const d1 = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('call-s1-int-1'),
+      name: 'cabinet_ask',
+      arguments: { to: 'research', title: '长任务中断', brief: '测试原生 interrupt', wait: false },
+      agent: matterResolved.agent,
+      signal: new AbortController().signal,
+    })
+    const d1ChildSid = (d1.value as { sessionId: string }).sessionId
+    expect(observedStartSignals[0]?.aborted).toBe(false)
+    await roster.closeAndArchiveMatter(opened.matter.matterId)
+    expect(observedStartSignals[0]?.aborted).toBe(true)
+    expect(interruptedTargets).toContainEqual({ target: d1ChildSid, authorityKind: 'user' })
+
+    // 2. Async settle with stopReason='aborted' and empty output must NEVER say completed / done
+    const opened2 = await roster.openMatter({
+      title: '失败空输出核查',
+      brief: '排查中止后空输出状态',
+      originSessionId: primarySid,
+    })
+    const matterResolved2 = await h.ctx.sessionController.resolveAgent(SessionId(opened2.matter.sessionId))
+    if ('error' in matterResolved2) throw new Error(matterResolved2.error.message)
+
+    const d2 = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('call-s1-err-empty'),
+      name: 'cabinet_ask',
+      arguments: { to: 'research', title: '中止空输出', brief: '模拟空输出中止', wait: false },
+      agent: matterResolved2.agent,
+      signal: new AbortController().signal,
+    })
+    const d2Val = d2.value as { dispatchId: string; sessionId: string }
+    settleAbortedChild({ stopReason: 'aborted', output: [] })
+    await new Promise(resolve => setTimeout(resolve, 30))
+
+    const storedD2 = loadDispatchRecords(h.dataDir)
+    expect(storedD2.kind).toBe('ok')
+    if (storedD2.kind === 'ok') {
+      const rec = storedD2.value.find(r => r.dispatchId === d2Val.dispatchId)
+      expect(rec?.status).toBe('error')
+      expect(rec?.replyPreview).not.toContain('completed with no text output')
+    }
+
+    // 3. Open async dispatch + dispose() -> aborts signal and interrupts child
+    const d3 = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('call-s1-dispose-int'),
+      name: 'cabinet_ask',
+      arguments: { to: 'finance', title: '停机中断', brief: '测试 dispose 中断', wait: false },
+      agent: matterResolved2.agent,
+      signal: new AbortController().signal,
+    })
+    const d3ChildSid = (d3.value as { sessionId: string }).sessionId
+    await h.rosterFiber!.dispose()
+    expect(interruptedTargets).toContainEqual({ target: d3ChildSid, authorityKind: 'user' })
+    Reflect.set(h.ctx.subagents, 'startActivation', origStart)
+    Reflect.set(h.ctx.subagents, 'interrupt', origInterrupt)
+  })
+
+  it('MatterCoordinator: answerMatterPendingItems commits before followup & rolls back on throw; openMatter rolls back ledger & archives orphan if resolveAgent fails', async () => {
+    const { h, roster } = await bootRealRoster()
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+
+    // 1. openMatter with resolveAgent failing -> rolls back matters.json & archives created session
+    const origResolve = h.ctx.sessionController.resolveAgent.bind(h.ctx.sessionController)
+    h.ctx.sessionController.resolveAgent = async () => origResolve(SessionId('injected_resolve_fail'))
+
+    await expect(roster.openMatter({
+      title: '首单不可达专事',
+      brief: '测试 resolveAgent 失败清理孤儿',
+      originSessionId: primarySid,
+    })).rejects.toThrow(/injected_resolve_fail/)
+    h.ctx.sessionController.resolveAgent = origResolve
+
+    expect(h.host.getMatters()).toHaveLength(0)
+    expect(loadMatters(h.dataDir)).toEqual({ kind: 'ok', value: [] })
+    expect(h.ctx.workspaceRegistry.archivedSessionIds.length).toBeGreaterThanOrEqual(1)
+
+    // 2. answerMatterPendingItems persists BEFORE followup & rolls back if followup throws
+    const opened = await roster.openMatter({
+      title: '待决回滚测试',
+      brief: '验证先持久化后投递与异常回滚',
+      originSessionId: primarySid,
+    })
+    h.host.commitMatter({
+      ...opened.matter,
+      status: 'pending_confirm',
+      pendingQuestion: true,
+      pendingItems: [{ id: 'pi-1', label: '确认预算口径', source: 'deliverable' }],
+    })
+    const mAgent = h.ctx.agents.get(SessionId(opened.matter.sessionId))!
+    const origFollowup = mAgent.followup.bind(mAgent)
+    let pendingCountDuringFollowup: number | undefined
+    mAgent.followup = () => {
+      pendingCountDuringFollowup = h.host.getMatterById(opened.matter.matterId)?.pendingItems?.length ?? 0
+      throw new Error('injected_matter_followup_boom')
+    }
+
+    await expect(roster.answerMatterPendingItems({
+      matterId: opened.matter.matterId,
+      itemId: 'pi-1',
+      answer: '按A档推进',
+    })).rejects.toThrow('injected_matter_followup_boom')
+    mAgent.followup = origFollowup
+
+    expect(pendingCountDuringFollowup).toBe(0)
+    const rolledBack = h.host.getMatterById(opened.matter.matterId)!
+    expect(rolledBack.pendingItems?.map(i => i.id)).toEqual(['pi-1'])
+    expect(rolledBack.status).toBe('pending_confirm')
+  })
+
+  it('SeatLifecycle: reconcileSeats archives orphan session after 4 CAS conflicts, and rotateSeat warns on non-WorkspaceActiveSessionError archive error', async () => {
+    // Part A: reconcileSeats archives orphan session on CAS conflict exhaustion
+    const h1 = await createRealCabinetHarness({ mountRoster: true })
+    harnesses.push(h1)
+    const origCommit = h1.host.commitManifest.bind(h1.host)
+    const createdSids: string[] = []
+    const origCreate = h1.ctx.sessionController.create.bind(h1.ctx.sessionController)
+    h1.ctx.sessionController.create = (async (req: Parameters<typeof origCreate>[0]) => {
+      const res = await origCreate(req)
+      createdSids.push(String(res.sessionId))
+      return res
+    })
+    h1.host.commitManifest = () => { throw new RevisionConflictError(1, 2) }
+    await expect(h1.roster!.reconcileSeats()).rejects.toBeInstanceOf(RevisionConflictError)
+    h1.host.commitManifest = origCommit
+    h1.ctx.sessionController.create = origCreate
+    expect(createdSids.length).toBeGreaterThanOrEqual(1)
+    for (const csid of createdSids) {
+      expect(h1.ctx.workspaceRegistry.archivedSessionIds.map(String)).toContain(csid)
+    }
+
+    // Part B: rotateSeat logs warn on non-WorkspaceActiveSessionError archive failure without dropping rotation
+    const { h, roster } = await bootRealRoster()
+    const origArchive = h.ctx.workspaceRegistry.archiveSession.bind(h.ctx.workspaceRegistry)
+    h.ctx.workspaceRegistry.archiveSession = async () => { throw new Error('injected_disk_archive_boom') }
+    const rotated = await roster.rotateSeat('chief')
+    h.ctx.workspaceRegistry.archiveSession = origArchive
+    expect(rotated.newSessionId).toBeTruthy()
+    const logs = readRecentHostLogFile(h.dshHome, 80)
+    expect(logs.some(e => e.level === 'warn' && e.message.includes('injected_disk_archive_boom'))).toBe(true)
+  })
+
+  it('GrowthCoordinator: ingestKnowledgeFile cleans up orphan KB file on saveGrowthProposals error, and resolveDeliverableCoordinate refuses mismatched seq', async () => {
+    const h = await createRealCabinetHarness({ mountRoster: true, reconcileRoster: true })
+    harnesses.push(h)
+    const growth = h.ctx.cabinetGrowth!
+    const chief = h.host.getManifest().seats.find(s => s.primary)!
+    const chiefAgent = h.ctx.agents.get(SessionId(chief.currentSessionId!))!
+
+    // 1. Mismatched seq in resolveDeliverableCoordinate must NOT silently read a different event's file
+    const firstFile = join(h.deskDir, 'first-deliv.md')
+    writeFileSync(firstFile, '# First Deliverable\nSECRET_OR_STALE\n', 'utf8')
+    chiefAgent.session.append('deliverables/presented', {
+      turn: 0,
+      callId: ToolCallId('call-deliv-1'),
+      files: [{ path: firstFile }],
+    })
+    const badRes = growth.resolveDeliverableCoordinate(
+      `api/present.open?sessionId=${encodeURIComponent(String(chiefAgent.id))}&seq=99999&index=0`,
+    )
+    expect(badRes.ok).toBe(false)
+
+    // 2. saveGrowthProposals failure after ingestFileIntoKnowledgeDir removes newly written orphan file
+    const inboxDir = join(h.deskDir, 'inbox')
+    mkdirSync(inboxDir, { recursive: true })
+    const srcFile = join(inboxDir, 'orphan-rollback-test.md')
+    writeFileSync(srcFile, '# Orphan Test\nContent to clean up on proposal write error.\n', 'utf8')
+
+    // Inject failure into saveGrowthProposals via directory collision at growth-proposals.json
+    const proposalsPath = join(h.dataDir, 'shared', 'growth-proposals.json')
+    mkdirSync(join(h.dataDir, 'shared'), { recursive: true })
+    // Turn growth-proposals.json into a directory so saveGrowthProposals throws EISDIR
+    mkdirSync(proposalsPath, { recursive: true })
+    await expect(growth.ingestKnowledgeFile({
+      sourceAbsPath: srcFile,
+      fileName: 'orphan-rollback-test.md',
+      sourceKind: 'inbox',
+      sourceRef: 'inbox/orphan-rollback-test.md',
+      callerSeat: chief,
+      sessionId: String(chiefAgent.id),
+      scope: 'shared',
+      classification: 'internal',
+      confirm: true,
+      principalInitiated: true,
+    })).rejects.toThrow()
+    expect(existsSync(join(h.dataDir, 'shared', 'knowledge', 'orphan-rollback-test.md'))).toBe(false)
+    // Verify normal list works when directory removed (just keep test clean)
+    saveGrowthProposals(join(h.dataDir, 'shared', 'nonexistent-check'), [])
+    expect(loadGrowthProposals(join(h.dataDir, 'shared', 'nonexistent-check'))).toEqual([])
   })
 })

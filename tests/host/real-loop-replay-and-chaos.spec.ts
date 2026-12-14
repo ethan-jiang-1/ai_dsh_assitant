@@ -3,6 +3,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { startMockLlmServer, type MockLlmBehavior, type MockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
+import { SessionSeq, type SessionEventMap } from '@deepseek-ai/dsh-session'
+// Type-only: merges `compaction/*` into SessionEventMap so the native event append is typed.
+import type {} from '@deepseek-ai/dsh-compaction-basic'
 import { loadDispatchRecords, loadMatters, loadMemoryProposals, saveRoutines } from 'cabinet-core'
 import { findSessionLogFilesInDir, readSessionLogFile, summarizeCabinetSession } from '../../probes/diagnose/diagnose-core.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
@@ -941,5 +944,80 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     } finally {
       rmSync(harness.tempRoot, { recursive: true, force: true })
     }
+  })
+
+  it('refreshes frozen Hot Memory snapshot on compaction/summary without duplicating memory deltas (S1)', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const chiefSeat = manifest.seats.find(s => s.primary)!
+    const chiefAgent = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+
+    const replay = harness.installReplay({
+      entries: [
+        { kind: 'chunks', chunks: textStreamChunks('第一轮完成。') },
+        { kind: 'chunks', chunks: textStreamChunks('压缩后已刷新热记忆。') },
+      ],
+    })
+
+    // Turn 1 builds and freezes initial Hot Memory snapshot
+    chiefAgent.followup(createUserMessage({
+      content: [{ type: 'text', text: '先打招呼确认当前状态' }],
+      source: { kind: 'user' },
+    }))
+    await chiefAgent.whenIdle()
+
+    // Mutate USER.md and advance memory revision AFTER turn 1
+    const COMPACT_TOKEN = 'COMPACTION_REFRESH_MARKER_20261214'
+    const userMdPath = join(harness.dataDir, 'USER.md')
+    const prevUserMd = existsSync(userMdPath) ? readFileSync(userMdPath, 'utf8') : '# User\n'
+    writeFileSync(userMdPath, `${prevUserMd}\n- **新偏好**：${COMPACT_TOKEN}\n`, 'utf8')
+    harness.host.recordMemoryChange(`USER.md 新增偏好 ${COMPACT_TOKEN}`)
+
+    // Without compaction, frozen snapshot stays cached (Prompt Cache preserved)
+    const beforeCompact = await harness.ctx.systemPrompt.assemble({
+      agent: chiefAgent,
+      signal: new AbortController().signal,
+      modelSelection: chiefAgent.model.current()!,
+    })
+    const beforeText = beforeCompact.sections.map(s => s.text).join('\n')
+    expect(beforeText).not.toContain(COMPACT_TOKEN)
+
+    // Emit native `compaction/summary` event -> brain-hooks must invalidate frozen snapshot & sync memoryRev
+    const nextSeq = chiefAgent.session.ownEvents().length
+    const compactionSummary: SessionEventMap['compaction/summary'] = {
+      compactionId: 'stub-compaction' as SessionEventMap['compaction/summary']['compactionId'],
+      summary: [{ type: 'text', text: 'Compacted prior conversation.' }],
+      shadowedRange: { start: SessionSeq(0), end: SessionSeq(nextSeq) },
+      shadowedSeqs: [],
+      shadowedTokenCount: 0,
+      provider: 'mock',
+      model: 'stub',
+    }
+    chiefAgent.session.append('compaction/summary', compactionSummary)
+
+    // Turn 2: next step must rebuild systemPrompt with fresh Hot Memory AND NOT emit duplicate delta notice
+    chiefAgent.followup(createUserMessage({
+      content: [{ type: 'text', text: '请确认你看到了压缩后的新偏好' }],
+      source: { kind: 'user' },
+    }))
+    await chiefAgent.whenIdle()
+    replay.assertConsumed()
+    replay.dispose()
+
+    const afterCompact = await harness.ctx.systemPrompt.assemble({
+      agent: chiefAgent,
+      signal: new AbortController().signal,
+      modelSelection: chiefAgent.model.current()!,
+    })
+    const afterText = afterCompact.sections.map(s => s.text).join('\n')
+    expect(afterText).toContain(COMPACT_TOKEN)
+
+    // Verify no redundant `[Cabinet Memory Update` delta notice was injected on Turn 2
+    const deltaNotices = chiefAgent.session.snapshotEvents().filter(
+      e => e.type === 'user/message' && JSON.stringify(e.data).includes('[Cabinet Memory Update'),
+    )
+    expect(deltaNotices).toHaveLength(0)
   })
 })

@@ -497,6 +497,26 @@ export class CabinetHostService extends Service {
     return matter
   }
 
+  /**
+   * Remove a persisted Matter record by ID (used for transactional rollback when initial open fails).
+   * @param matterId - Matter identifier to remove.
+   * @returns `true` if a record was removed.
+   */
+  removeMatter(matterId: string): boolean {
+    const target = findMatterById(this.mattersCache, matterId)
+    if (target === undefined) return false
+    const next = this.mattersCache.filter(m => m.matterId !== matterId)
+    saveMatters(this.dataDir, next)
+    this.mattersCache = next
+    if (target.specialistChildren !== undefined) {
+      for (const cid of Object.values(target.specialistChildren)) {
+        this.subagentSeatBindings.delete(cid)
+      }
+    }
+    this.notifySessionBindingChange()
+    return true
+  }
+
   private reloadMattersAndBindings(): void {
     const loaded = loadMatters(this.dataDir)
     this.mattersCache = loaded.kind === 'ok' ? loaded.value : []
@@ -1331,6 +1351,17 @@ export class CabinetHostService extends Service {
   clearSessionSnapshot(sessionId: string): void {
     this.frozenSnapshots.delete(sessionId)
     this.sessionMemoryRev.delete(sessionId)
+  }
+
+  /**
+   * Invalidate a session's cached Hot Memory snapshot on compaction while synchronizing
+   * `sessionMemoryRev` to `memoryRev` so the next `systemPrompt.assemble` rebuilds fresh
+   * memory cleanly without emitting redundant incremental delta notices.
+   * @param sessionId - Session identifier whose frozen prompt snapshot should be rebuilt.
+   */
+  invalidateSessionPromptSnapshot(sessionId: string): void {
+    this.frozenSnapshots.delete(sessionId)
+    this.sessionMemoryRev.set(sessionId, this.memoryRev)
   }
 
   /**

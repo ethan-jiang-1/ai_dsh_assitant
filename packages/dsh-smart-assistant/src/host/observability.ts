@@ -89,6 +89,7 @@ export interface CabinetMemoryTrace {
     | 'consolidate'
     | 'conflict'
     | 'delta_inject'
+    | 'snapshot_refresh'
   readonly targetFile?: string
   readonly rev?: number
   readonly chars?: number

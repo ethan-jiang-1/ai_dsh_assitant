@@ -144,7 +144,9 @@ export class RoutineCoordinator {
     // reactivated in place or cleaned up cleanly instead of duplicating / leaving paused orphans.
     const existingBySession = new Map<string, ScheduleCatalogEntry[]>()
     for (const sid of seatSessions) existingBySession.set(sid, [])
-    const allLive = await listLiveSchedules(schedSvc).catch(() => [] as ScheduleCatalogEntry[])
+    // Propagate live-schedule listing failures so transient errors never empty existingBySession
+    // and wipe/duplicate active schedules (S1).
+    const allLive = await listLiveSchedules(schedSvc)
     for (const entry of allLive) {
       const targetSid = scheduleTargetSessionId(entry)
       const bucket = targetSid !== undefined ? existingBySession.get(targetSid) : undefined
@@ -200,6 +202,7 @@ export class RoutineCoordinator {
         ? (assignedSeat.disabled === true ? undefined : assignedSeat)
         : primary
       let targetSid = targetSeat?.currentSessionId
+      let seatEnsureFailed = false
       if (r.enabled && targetSeat !== undefined && targetSid === undefined) {
         try {
           targetSid = await this.ensureSeatSession(targetSeat.id)
@@ -209,15 +212,21 @@ export class RoutineCoordinator {
               allLive.filter(entry => scheduleTargetSessionId(entry) === targetSid),
             )
           }
-        } catch {
-          targetSid = primary.currentSessionId
+        } catch (err) {
+          // Never silently redirect a specialist routine onto the primary seat on session-init failure (S1).
+          seatEnsureFailed = true
+          const msg = err instanceof Error ? err.message : String(err)
+          syncErrors.set(r.id, `Failed to initialize seat "${targetSeat.id}": ${msg}`)
+          this.log.warn(`routine seat session ensure failed id=${r.id} seat=${targetSeat.id}: ${msg}`)
         }
       }
       const expectedTitle = `[Routine] ${r.title}`
       const targetRows = targetSid !== undefined ? (existingBySession.get(targetSid) ?? []) : []
       const matched = targetRows.find(row => (r.scheduleId && String(row.id) === r.scheduleId) || row.title === expectedTitle)
 
-      if (r.enabled && targetSid !== undefined) {
+      if (seatEnsureFailed) {
+        next.push(r)
+      } else if (r.enabled && targetSid !== undefined) {
         for (const [otherSid, otherRows] of existingBySession) {
           for (const row of otherRows) {
             if (otherSid !== targetSid && (String(row.id) === r.scheduleId || row.title === expectedTitle)) {
@@ -378,7 +387,19 @@ export class RoutineCoordinator {
     }
     saveRoutines(host.dataDir, [...list, spec])
     if (spec.enabled) {
-      await this.syncRoutineSchedules()
+      let errors: ReadonlyMap<string, string>
+      try {
+        errors = await this.syncRoutineSchedules()
+      } catch (err) {
+        saveRoutines(host.dataDir, this.getRoutines().filter(r => r.id !== spec.id))
+        throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
+      }
+      const persisted = this.getRoutines().find(r => r.id === spec.id)
+      if (errors.has(spec.id) || (spec.trigger === 'schedule' && persisted?.scheduleId === undefined)) {
+        const reason = errors.get(spec.id) ?? 'Failed to register routine in native ScheduleService.'
+        saveRoutines(host.dataDir, this.getRoutines().filter(r => r.id !== spec.id))
+        throw new CabinetDomainError('INVALID', 422, `无法同步例程「${spec.title}」到底层定时服务：${reason}`)
+      }
     }
     return this.getRoutines().find(r => r.id === spec.id) ?? spec
   }
@@ -399,7 +420,9 @@ export class RoutineCoordinator {
         }
       }
     }
-    saveRoutines(host.dataDir, list.filter(r => r.id !== id))
+    // Re-read after awaiting schedule deletion so concurrent create/toggle writes are never lost (S1).
+    const latest = this.getRoutines()
+    saveRoutines(host.dataDir, latest.filter(r => r.id !== id))
     return true
   }
 
@@ -466,14 +489,6 @@ export class RoutineCoordinator {
       routine.prompt,
       ...(triggerContext ? [`补充触发上下文：${triggerContext}`] : []),
     ]
-    const pendingRuns = this.pendingRoutineRunsBySession.get(targetSid) ?? []
-    pendingRuns.push({ runId: randomUUID().slice(0, 8), routineId: routine.id, matchPrefix })
-    this.pendingRoutineRunsBySession.set(targetSid, pendingRuns)
-    resolved.agent.followup(createUserMessage({
-      content: [{ type: 'text', text: promptLines.join('\n') }],
-      source: { kind: 'user' },
-    }))
-
     const inboxFiles = routine.trigger === 'desk-inbox' ? (trigger?.files ?? this.deskInboxFiles()) : []
     const reason = triggerKind === 'schedule'
       ? `定时命中（${routine.triggerLabel}）`
@@ -487,6 +502,30 @@ export class RoutineCoordinator {
       lastSummary: summary,
       lastTrigger: { kind: triggerKind, reason, at: now, ...(inboxFiles.length > 0 ? { files: inboxFiles } : {}) },
     }) ?? routine
+
+    const runId = randomUUID().slice(0, 8)
+    const pendingRuns = this.pendingRoutineRunsBySession.get(targetSid) ?? []
+    pendingRuns.push({ runId, routineId: routine.id, matchPrefix })
+    this.pendingRoutineRunsBySession.set(targetSid, pendingRuns)
+    try {
+      resolved.agent.followup(createUserMessage({
+        content: [{ type: 'text', text: promptLines.join('\n') }],
+        source: { kind: 'user' },
+      }))
+    } catch (err) {
+      const listNow = this.pendingRoutineRunsBySession.get(targetSid)
+      if (listNow !== undefined) {
+        const idx = listNow.findIndex(item => item.runId === runId)
+        if (idx !== -1) listNow.splice(idx, 1)
+        if (listNow.length === 0) this.pendingRoutineRunsBySession.delete(targetSid)
+      }
+      const msg = err instanceof Error ? err.message : String(err)
+      this.commitRoutineFields(routine.id, {
+        lastStatus: 'error',
+        lastSummary: `${reason} · 派发失败：${msg.slice(0, 120)}`,
+      })
+      throw err
+    }
     return {
       routine: committed,
       sessionId: targetSid,

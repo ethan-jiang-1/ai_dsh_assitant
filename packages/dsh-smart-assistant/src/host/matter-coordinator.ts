@@ -421,13 +421,10 @@ export class MatterCoordinator {
       const lines = target !== undefined
         ? [heading, answer !== '' ? answer : '按你的建议默认方案处理，继续推进。']
         : [heading, ...items.map((item, index) => `${String(index + 1)}. ${item.label}`)]
-      resolved.agent.followup(createUserMessage({
-        content: [{ type: 'text', text: lines.join('\n') }],
-        source: { kind: 'user' },
-      }))
       const latest = host.getMatterById(input.matterId) ?? matter
       const itemsNow = latest.pendingItems ?? []
       const remaining = target !== undefined ? itemsNow.filter(item => item.id !== input.itemId) : []
+      const wasInPendingSids = this.pendingMatterTurnSids.has(matter.sessionId)
       if (remaining.length === 0) {
         this.pendingMatterTurnSids.add(matter.sessionId)
       }
@@ -442,7 +439,20 @@ export class MatterCoordinator {
           ? 'active'
           : latest.status,
       }
-      return host.commitMatter(next)
+      const committed = host.commitMatter(next)
+      try {
+        resolved.agent.followup(createUserMessage({
+          content: [{ type: 'text', text: lines.join('\n') }],
+          source: { kind: 'user' },
+        }))
+      } catch (err) {
+        host.commitMatter(latest)
+        if (!wasInPendingSids && remaining.length === 0) {
+          this.pendingMatterTurnSids.delete(matter.sessionId)
+        }
+        throw err
+      }
+      return committed
     } finally {
       this.pendingAnswerInFlight.delete(input.matterId)
     }
@@ -861,22 +871,40 @@ export class MatterCoordinator {
 
     this.applyMatterContextAndOriginTaint(matterSid, input.originSessionId, input.contextFiles, 'matter')
 
+    const rollbackOpenMatter = async (stage: string): Promise<void> => {
+      host.removeMatter(record.matterId)
+      if (input.fromTool === true) {
+        this.turnSiblings.get(input.originSessionId)?.delete(record.matterId)
+      }
+      this.syncDispatchTools()
+      await this.ctx.workspaceRegistry.archiveSession(created.sessionId, { stopActivity: true }).catch((archErr: unknown) => {
+        this.log.warn(`${stage} archive failed (${matterSid}): ${archErr instanceof Error ? archErr.message : String(archErr)}`)
+      })
+    }
+
     const resolved = await this.ctx.sessionController.resolveAgent(created.sessionId)
-    if (!('error' in resolved)) {
-      const filesBlock = input.contextFiles && input.contextFiles.length > 0
-        ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
-        : ''
-      const delegateLine = initialSeatSpec !== undefined
-        ? `\n\n请立即调用 \`cabinet_ask\`（保持默认异步 \`wait: false\`，切勿设 \`wait: true\`）将「${(input.initialTaskTitle ?? '').trim() || cleanTitle}」委派给 ${initialSeatSpec.displayName}（seat id: \`${initialSeatSpec.id}\`）在隔离后台执行；派单后只需简短确认已启动，专席完成后系统会自动唤醒本专事窗口并回传结果，届时再给出清晰汇总。不要反问主人，直接启动。`
-        : '\n\n请围绕以上独立事项直接推进，需要公网调研或离线财务算账时调用 `cabinet_ask`（默认异步）派发对应专席。'
-      const handoffText = `【独立专事 · ${cleanTitle}】\n\n事项简报：\n${cleanBrief}${filesBlock}${delegateLine}`
-      this.pendingMatterTurnSids.add(matterSid)
+    if ('error' in resolved) {
+      await rollbackOpenMatter('openMatter orphan')
+      throw new Error(`openMatter created session ${matterSid} but resolveAgent failed: ${resolved.error.message}`)
+    }
+    const filesBlock = input.contextFiles && input.contextFiles.length > 0
+      ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
+      : ''
+    const delegateLine = initialSeatSpec !== undefined
+      ? `\n\n请立即调用 \`cabinet_ask\`（保持默认异步 \`wait: false\`，切勿设 \`wait: true\`）将「${(input.initialTaskTitle ?? '').trim() || cleanTitle}」委派给 ${initialSeatSpec.displayName}（seat id: \`${initialSeatSpec.id}\`）在隔离后台执行；派单后只需简短确认已启动，专席完成后系统会自动唤醒本专事窗口并回传结果，届时再给出清晰汇总。不要反问主人，直接启动。`
+      : '\n\n请围绕以上独立事项直接推进，需要公网调研或离线财务算账时调用 `cabinet_ask`（默认异步）派发对应专席。'
+    const handoffText = `【独立专事 · ${cleanTitle}】\n\n事项简报：\n${cleanBrief}${filesBlock}${delegateLine}`
+    const hadPendingTurnSid = this.pendingMatterTurnSids.has(matterSid)
+    this.pendingMatterTurnSids.add(matterSid)
+    try {
       resolved.agent.followup(createUserMessage({
         content: [{ type: 'text', text: handoffText }],
         source: { kind: 'user' },
       }))
-    } else {
-      this.log.warn(`openMatter created session ${matterSid} but resolveAgent failed: ${resolved.error.message}`)
+    } catch (err) {
+      if (!hadPendingTurnSid) this.pendingMatterTurnSids.delete(matterSid)
+      await rollbackOpenMatter('openMatter followup rollback')
+      throw err
     }
 
     this.log.info(`opened matter=${record.matterId} session=${matterSid} title="${cleanTitle}" initialSeat=${initialSeatSpec?.id ?? 'none'}`)
