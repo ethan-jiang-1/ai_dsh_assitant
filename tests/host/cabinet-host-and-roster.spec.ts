@@ -1199,4 +1199,35 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(afterReconcile.pendingItems?.map(item => item.label)).toEqual(['参加人数上限', '具体出发日期'])
     expect(afterReconcile.status).toBe('pending_confirm')
   }, 30_000)
+
+  it('releases subagent write ownership when a dispatch settles, before the child agent is disposed', async () => {
+    const env = await createControlledRosterEnv({ coalesceWindowMs: 20, maxConsecutiveWakes: 3, deferSubagents: true })
+    const seats = env.host.getManifest().seats
+    const primarySeat = seats.find(s => s.primary)!
+    const externalSeat = seats.find(s => s.preset === 'cabinet-external')!
+    const primaryAgent = env.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
+
+    const dispatchedRes = await execTool(env.ctx, primaryAgent, 'ask-owner-settle', 'cabinet_ask', {
+      to: externalSeat.id,
+      title: '写所有权结算',
+      brief: '验证 dispatch 终结释放路径所有权',
+      wait: false,
+    })
+    const dispatched = dispatchedRes.value as { readonly status: string; readonly dispatchId: string; readonly sessionId: string }
+    expect(dispatched.status).toBe('dispatched')
+
+    const path = join(env.deskDir, 'deliverables', 'ownership-settle.md')
+    expect(env.host.subagentWriteOwnership.claimOrCheck(dispatched.sessionId, path)).toEqual({ ok: true })
+    expect(env.host.subagentWriteOwnership.ownerOf(path)).toBe(dispatched.sessionId)
+
+    const resolver = env.spawnResolvers.find(r => r.childId === dispatched.sessionId)
+    expect(resolver).toBeDefined()
+    resolver!.resolve({ output: [{ type: 'text', text: '已完成。' }], stopReason: 'completed' })
+    for (let i = 0; i < 80; i += 1) {
+      if (env.roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)?.status === 'done') break
+      await new Promise(r => setTimeout(r, 25))
+    }
+    expect(env.roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)?.status).toBe('done')
+    expect(env.host.subagentWriteOwnership.ownerOf(path)).toBeUndefined()
+  }, 30_000)
 })

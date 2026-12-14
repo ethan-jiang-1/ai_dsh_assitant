@@ -194,6 +194,7 @@ export class DispatchCoordinator {
     }
     const targetChild = childSessionId ?? this.dispatches.get(dispatchId)?.childSessionId
     if (targetChild === undefined) return
+    this.releaseDispatchWriteOwnership(targetChild)
     const subagents = this.ctx.get('subagents')
     if (subagents !== undefined && typeof subagents.interrupt === 'function') {
       try {
@@ -293,7 +294,15 @@ export class DispatchCoordinator {
     return this.ctx.agents.list().find(a => String(a.id) === sessionId)?.session
   }
 
+  /** Release path claims held by a dispatch child once that dispatch stops being active. */
+  private releaseDispatchWriteOwnership(sessionId: string | undefined): void {
+    if (sessionId === undefined) return
+    const host = this.ctx.get('cabinetHost')
+    host?.subagentWriteOwnership.releaseSession(sessionId)
+  }
+
   private cleanupDispatchTracking(dispatchId: string, sessionId?: string): void {
+    const settledRecord = this.dispatches.get(dispatchId)
     this.activationAbortControllers.delete(dispatchId)
     this.asyncDispatchIds.delete(dispatchId)
     this.subagentActivationDispatchIds.delete(dispatchId)
@@ -321,6 +330,12 @@ export class DispatchCoordinator {
         }
       }
     }
+    // A dispatch-scoped write claim ends with the dispatch, not with the child session's later
+    // disposal: a reusable specialist must not keep blocking other writers after it has settled.
+    this.releaseDispatchWriteOwnership(sessionId)
+    this.releaseDispatchWriteOwnership(clearedSid)
+    this.releaseDispatchWriteOwnership(settledRecord?.childSessionId)
+    this.releaseDispatchWriteOwnership(settledRecord?.toSessionId)
   }
 
   dismissDispatch(dispatchId: string): boolean {
