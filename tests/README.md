@@ -12,3 +12,5 @@
 | `live/` | 真模型冒烟（`advisor-smoke.live.e2e.ts`；默认随 `pnpm test` 运行，直读 DSH 原生 `.credentials.yaml` 或 `DEEPSEEK_API_KEY`，无凭据或 `ASSISTANT_SKIP_LIVE=1` 时显式自跳并打印 `SKIP`） |
 | `fixtures/` | 金样与伴生测试夹具（被 vitest 排除、不注册用例）：`prompt-snapshots/` 单轮五面金样；`scenarios/<name>/` 多轮 `snapshot.yml` + 父子 `session[.N].v4.jsonl`（归一化不动点）；`reference-companion-bundle/` Rung 3–4 伴生 Bundle 实证样本 |
 | `checks/` | V2 16 条精兵门禁与 `bootstrap.mjs` / `publish-shape.ts` / `NodeNext` `.d.ts` 策略负例夹具（`*.test.ts`） |
+
+> **客户端单测硬规则（S4 冻结）**：存量手写 `MockCtx` 测试文件已**全面冻结**（禁止继续扩展旧 `MockCtx` 夹具）。所有新增客户端单测**必须**基于 `@deepseek-ai/dsh-client-test-runtime`（`SlotTestRuntime`）与 `@deepseek-ai/dsh-remote-mock`（`RemoteMock` / `tests/client/helpers/dsh-client-contract-harness.ts`）挂载真实插件导出并断言状态转换。

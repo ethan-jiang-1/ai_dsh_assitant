@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import { findChromeBinary } from './cdp-driver.ts'
 import { startPrefixProxy, type PrefixProxyHandle } from './prefix-proxy.ts'
-import { asRecord } from './probe-utils.ts'
+import { asRecord, asRecordList } from './probe-utils.ts'
 import { startProbeService, stopStaleProbeServices, type StartedProbeService } from './probe-service.ts'
 import {
   acknowledgeReloadConnectionLoss,
@@ -132,6 +132,57 @@ if (!prepared.ok) {
   console.error(`webui-frozen-journeys: BLOCKED — ${prepared.blockedReason}`)
   if (!keepTmp) rmSync(probeHome, { recursive: true, force: true })
   process.exit(2)
+}
+
+async function waitForDiskCondition<T>(
+  label: string,
+  probe: () => T | undefined,
+  timeoutMs = 10_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const value = probe()
+      if (value !== undefined) return value
+    } catch {
+      // Transient partial-read or parse race while atomic rename is in flight; retry until deadline.
+    }
+    await delay(100)
+  }
+  throw new Error(`Timed out waiting for disk persistence: ${label}`)
+}
+
+const dataDir = prepared.dataDir
+const readJsonSafe = (filePath: string): unknown => (
+  existsSync(filePath) ? JSON.parse(readFileSync(filePath, 'utf8')) : undefined
+)
+const readMattersDisk = (): Record<string, unknown>[] => {
+  const parsed = readJsonSafe(join(dataDir, 'shared', 'matters.json'))
+  if (Array.isArray(parsed)) return asRecordList(parsed)
+  return asRecordList(asRecord(parsed)?.matters)
+}
+const readProposalsDisk = (): Record<string, unknown>[] => asRecordList(readJsonSafe(join(dataDir, 'shared', 'memory-proposals.json')))
+const readRoutinesDisk = (): Record<string, unknown>[] => asRecordList(readJsonSafe(join(dataDir, 'shared', 'routines.json')))
+const readUserMdDisk = (): string => {
+  const p = join(dataDir, 'USER.md')
+  return existsSync(p) ? readFileSync(p, 'utf8') : ''
+}
+const findMatterOnDisk = (status: string): Record<string, unknown> | undefined => (
+  readMattersDisk().find(m => m.title === MATTER_TITLE && m.status === status)
+)
+const findOpenMatterOnDisk = (): Record<string, unknown> | undefined => (
+  readMattersDisk().find(m => m.title === MATTER_TITLE && typeof m.status === 'string' && m.status !== 'archived')
+)
+async function assertApiCabinetState(
+  cdpPage: FrozenCdpPage,
+  label: string,
+  predicateJs: string,
+): Promise<void> {
+  const ok = await cdpPage.evaluate(`(async () => {
+    const st = await fetch('api/cabinet.state').then(r => r.json())
+    return Boolean((() => { ${predicateJs} })())
+  })()`, true)
+  if (ok !== true) throw new Error(`API state mismatch (${label})`)
 }
 
 // Replay scripts in exact deterministic bind order:
@@ -367,6 +418,7 @@ try {
     }
     await page.click('[data-testid^="dsha-turn-matter-uq-confirm-"]', 'J7 confirm native timed decision')
     await page.waitFor('return !document.querySelector(\'[data-testid^="dsha-turn-matter-uq-confirm-"]\')', 'J7 inline question block dismissed after submit', 15_000)
+    await waitForDiskCondition('J7 matters.json persisted (non-archived)', () => findOpenMatterOnDisk())
     journeyResults.push({ id: 'J7', title: 'Native timed ask_user_question chip pre-highlight & inline confirm (BUG-393/385)', ok: true, detail: 'q-scope=合并云资源与外采全口径' })
 
     // J1: Open Matter thread & confirm post-decision replay reply + right-pane Progress tab
@@ -394,6 +446,14 @@ try {
       const scope = document.querySelector('[data-testid="dsha-view-matter-scope"]')
       return Boolean(scope && scope.textContent?.includes(${JSON.stringify(MATTER_TITLE)}))
     `, 'J1 Matter scope card inside right-pane Progress tab', 15_000)
+    await waitForDiskCondition('J1 matters.json non-archived with sessionId', () => {
+      const m = findOpenMatterOnDisk()
+      return m !== undefined && typeof m.sessionId === 'string' && m.sessionId.length > 0 ? m : undefined
+    })
+    await assertApiCabinetState(page, 'J1 matter non-archived', `
+      const m = (st.matters || []).find(item => item.title === ${JSON.stringify(MATTER_TITLE)})
+      return Boolean(m && typeof m.status === 'string' && m.status !== 'archived' && typeof m.sessionId === 'string' && m.sessionId.length > 0)
+    `)
     journeyResults.push({ id: 'J1', title: 'Lobby -> cabinet_open_matter -> Matter view & session switch', ok: true, detail: `matter=${MATTER_TITLE}` })
   }
 
@@ -429,6 +489,14 @@ try {
       await page.click('[data-testid="dsha-dock-mem-confirm"]', 'J3 acknowledge untrusted memory proposal')
     }
     await page.waitFor('return !document.querySelector(\'[data-testid="dsha-dock-mem-confirm"]\')', 'J3 pending proposal banner dismissed', 15_000)
+    await waitForDiskCondition('J3 USER.md + memory-proposals.json applied', () => {
+      const hasBullet = readUserMdDisk().includes(MEMORY_BULLET)
+      const applied = readProposalsDisk().find(p => p.id === PROPOSAL_ID && p.status === 'applied')
+      return hasBullet && applied !== undefined ? applied : undefined
+    })
+    await assertApiCabinetState(page, 'J3 proposal no longer pending', `
+      return (st.memoryProposals || []).every(p => !(p.id === ${JSON.stringify(PROPOSAL_ID)} && p.status === 'pending'))
+    `)
     journeyResults.push({ id: 'J3', title: 'AmbientDock memory proposal confirm', ok: true, detail: PROPOSAL_ID })
   }
 
@@ -437,12 +505,28 @@ try {
     await page.click('button[aria-label="流程规则"], button[aria-label="Flow rules"]', 'J4 open Routines sidebar panel')
     await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-routine-card-${ROUTINE_ID}"]'))`, 'J4 routine card visible', 15_000)
     await page.click(`[data-testid="dsha-routine-toggle-${ROUTINE_ID}"] [role="switch"], [role="switch"][data-testid="dsha-routine-toggle-${ROUTINE_ID}"]`, 'J4 enable routine toggle')
-    await delay(600)
+    await waitForDiskCondition('J4 routines.json enabled=true after toggle', () => {
+      const r = readRoutinesDisk().find(item => item.id === ROUTINE_ID && item.enabled === true)
+      return r
+    })
+    await assertApiCabinetState(page, 'J4 routine enabled=true', `
+      const r = (st.routines || []).find(item => item.id === ${JSON.stringify(ROUTINE_ID)})
+      return Boolean(r && r.enabled === true)
+    `)
+    await delay(200)
     await page.click(`[data-testid="dsha-routine-run-${ROUTINE_ID}"]`, 'J4 manual run routine')
     await page.waitFor(`
       const bodyText = document.body?.innerText ?? ''
       return bodyText.includes('已完成今日财务简报核对')
     `, 'J4 finance routine replay response rendered', 20_000)
+    await waitForDiskCondition('J4 routines.json lastStatus=ok + lastRunAt', () => {
+      const r = readRoutinesDisk().find(item => item.id === ROUTINE_ID)
+      return r !== undefined && r.lastStatus === 'ok' && typeof r.lastRunAt === 'string' && r.lastRunAt.length > 0 ? r : undefined
+    })
+    await assertApiCabinetState(page, 'J4 routine lastStatus=ok', `
+      const r = (st.routines || []).find(item => item.id === ${JSON.stringify(ROUTINE_ID)})
+      return Boolean(r && r.lastStatus === 'ok' && typeof r.lastRunAt === 'string' && r.lastRunAt.length > 0)
+    `)
     journeyResults.push({ id: 'J4', title: 'Routines toggle + run + finance replay turn', ok: true, detail: ROUTINE_ID })
   }
 
@@ -475,6 +559,11 @@ try {
       return !document.querySelector('[data-testid="dsha-view-matter-scope"]') &&
         !document.querySelector('[data-testid^="dsha-board-matter-"]')
     `, 'J5 redirected to Lobby with archived matter cleared from active board', 15_000)
+    await waitForDiskCondition('J5 matters.json archived', () => findMatterOnDisk('archived'))
+    await assertApiCabinetState(page, 'J5 matter archived', `
+      const m = (st.matters || []).find(item => item.title === ${JSON.stringify(MATTER_TITLE)})
+      return Boolean(m && m.status === 'archived')
+    `)
     journeyResults.push({ id: 'J5', title: 'Matter close & archive -> UI transition', ok: true, detail: MATTER_TITLE })
   }
 
@@ -493,6 +582,11 @@ try {
       return Boolean(document.querySelector('[data-testid="dsha-header-matter-tag"]')) &&
         document.documentElement.dataset.dshaSurface === 'matter'
     `, 'J8 reopened matter active with matter surface', 15_000)
+    await waitForDiskCondition('J8a matters.json non-archived after reopen', () => findOpenMatterOnDisk())
+    await assertApiCabinetState(page, 'J8a matter non-archived after reopen', `
+      const m = (st.matters || []).find(item => item.title === ${JSON.stringify(MATTER_TITLE)})
+      return Boolean(m && typeof m.status === 'string' && m.status !== 'archived')
+    `)
 
     // 8b. Archive via native Alt+Meta+A (Ctrl+Alt+A on non-mac) shortcut & verify matters.json sync
     await page.pressShortcut({ code: 'KeyA', key: 'a', primary: true, alt: true })
@@ -500,6 +594,7 @@ try {
       const archivedBtn = document.querySelector('[data-testid="dsha-board-arch-toggle"]')
       return Boolean(archivedBtn && !document.querySelector('[data-testid="dsha-header-matter-tag"]'))
     `, 'J8 Alt+Meta+A archived matter and left matter view', 15_000)
+    await waitForDiskCondition('J8b matters.json archived after shortcut', () => findMatterOnDisk('archived'))
     const matterStateAfterShortcut = await page.evaluate(`(async () => {
       const st = await fetch('api/cabinet.state').then(r => r.json())
       const m = (st.matters || []).find(item => item.title === ${JSON.stringify(MATTER_TITLE)})
