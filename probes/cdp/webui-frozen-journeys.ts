@@ -360,12 +360,9 @@ try {
     `, 'J6 depth=deep active & delegate button ready', 10_000)
     await delay(300)
     await page.click('[data-testid="dsha-input-delegate-select"]', 'J6 open specialist delegate menu')
-    await delay(150)
-    const j6MenuReady = await page.evaluate(`
-      [...document.querySelectorAll('[role="menuitem"], [role="option"]')]
-        .some(el => (el.textContent || '').includes('财务') || (el.textContent || '').toLowerCase().includes('finance'))
-    `, false)
-    if (!j6MenuReady) await page.click('[data-testid="dsha-input-delegate-select"]', 'J6 retry specialist delegate menu')
+    // Do not probe-and-reclick after a short fixed delay: the anchor toggles the menu, so a
+    // second click before the first open has rendered closes the menu that was about to appear.
+    // Wait for the menu state itself instead; a real click loss is a product defect, not a retry case.
     await page.waitFor(`
       const items = [...document.querySelectorAll('[role="menuitem"], [role="option"]')]
       return items.some(el => (el.textContent || '').includes('财务') || (el.textContent || '').toLowerCase().includes('finance'))
