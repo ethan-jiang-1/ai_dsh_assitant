@@ -8,7 +8,7 @@ opened: 2026-12-14
 > 状态：已定性（六阶段落地计划已立卡）｜ 立题：2026-12-14
 > 问题：结合本仓双系统（系统 1 生产/研发态 Harness + 系统 2 运行态桌面幕僚插件 Harness）质量把控现状、Git 历史 568 个归档缺陷（`BUG-75..664`，含直接入码回归的 `BUG-667`/`669`）与 `HEAD 07a6a03` 十项现场只读实验，以及 `vendor/dsh`（`dsh-v0.2.2-rc.5`）原生能力，沉淀可落地的“**补充 × 剔除 × 更新**”决策及经 3 轮对抗复核的 **S0–S6 加固总方案**。
 > 消费者：维护者、独立 Reviewer Agent 与后续实施流水线。
-> 产出的卡：[261214-harness-and-runtime-hardening-plan.md](../../issues/261214-harness-and-runtime-hardening-plan.md)（已于 2026-12-14 经维护者批准进入 S0–S6 落地执行）
+> 产出的卡：[261214-harness-and-runtime-hardening-plan.md](../../_archive/settled_issues/261214-harness-and-runtime-hardening-plan.md)（已于 2026-12-14 完成 S0–S6 并结案归档）
 
 ---
 

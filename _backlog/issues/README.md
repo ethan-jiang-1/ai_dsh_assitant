@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261214-harness-and-runtime-hardening-plan.md](261214-harness-and-runtime-hardening-plan.md) | Task | 待落地 | 双系统 Harness（生产研发态 × 插件运行态）全栈加固总方案（S0–S6） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
