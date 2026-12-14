@@ -1,4 +1,4 @@
-# V2 Executive Desktop Shell Chrome Overrides (`dsh-smart-assistant` 0.3.3)
+# V2 Executive Desktop Shell Chrome Overrides (`dsh-smart-assistant` 0.3.4)
 #
 # Layer 2 of `dsh.bundle.patch` (`["./patches/cabinet-core.patch.yml", "./patches/executive-shell.patch.yml"]`):
 # - Contains ONLY the 23 zero-config native UI / command / developer-entry hides applied on top of

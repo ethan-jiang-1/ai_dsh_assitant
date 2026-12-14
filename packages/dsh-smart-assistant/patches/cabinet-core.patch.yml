@@ -1,4 +1,4 @@
-# V2 Cabinet Core Composition & Security Baseline (`dsh-smart-assistant` 0.3.3)
+# V2 Cabinet Core Composition & Security Baseline (`dsh-smart-assistant` 0.3.4)
 #
 # Layer 1 of `dsh.bundle.patch` (`["./patches/cabinet-core.patch.yml", "./patches/executive-shell.patch.yml"]`):
 # - Host split: universal `cabinet-host` (bare package name, carries browser client half; Web + Headless)

@@ -6,7 +6,7 @@
 
 ```text
 packages/
-└── dsh-smart-assistant/           # 对外唯一分发包名（0.3.3）；构建期 tsdown 自闭打包 src/core
+└── dsh-smart-assistant/           # 对外唯一分发包名（0.3.4）；构建期 tsdown 自闭打包 src/core
     ├── patches/                   # dsh.bundle.patch 有序拆层：cabinet-core.patch.yml（host/roster/3 档/4 条安全红线）+ executive-shell.patch.yml（23 条纯 UI 降噪）
     ├── headless.patch.yml         # Headless 根平面隔离与 cabinet-roster 禁用覆写
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 打包 src/core（相对导入，共享程序 dts）
