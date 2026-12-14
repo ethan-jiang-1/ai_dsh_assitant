@@ -192,10 +192,15 @@ fi
 }
 
 /**
- * Render the POSIX sh script written to `.git/hooks/pre-push`.
+ * Render the bash script written to `.git/hooks/pre-push`.
+ *
+ * Bash, not POSIX sh: the hook sources `tools/dev/env.sh` so a push from a non-interactive shell
+ * (agent one-shot, CI run step — `nvm` is a shell function nobody sourced) still finds Node 24
+ * instead of reporting Gate 6 red on the ambient Node 22. Same single source of truth as
+ * `prepare.sh` / `setup.sh` / `start.sh`.
  */
 export function renderPrePushHook(): string {
-  return `#!/usr/bin/env sh
+  return `#!/usr/bin/env bash
 ${MANAGED_HOOK_MARKER}
 set -eu
 
@@ -209,6 +214,11 @@ push_refs="$(cat || true)"
 
 root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$root"
+
+# Node floor: a hook runs in a non-interactive shell where \`nvm\` is not a function. Adopt or
+# refuse through the same entry the dev scripts use (it only moves PATH / exports the dev home).
+# shellcheck source=tools/dev/env.sh
+. tools/dev/env.sh
 
 ${renderVendorCleanGuard('pre-push')}
 

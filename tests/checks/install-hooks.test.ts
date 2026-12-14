@@ -111,6 +111,23 @@ describe('install-hooks lifecycle & foreign-hook protection', () => {
 })
 
 describe('rendered pre-push hook execution', () => {
+  it('sources the dev env before the baseline so a nvm-less shell still finds Node 24', () => {
+    // The hook runs in a non-interactive shell: `nvm` is a function nobody sourced there, so a
+    // pre-push that starts by calling `pnpm typecheck` reports Gate 6 red on the ambient Node 22
+    // and blocks the push for the wrong reason (found while pushing the 0.3.4 release).
+    const fakeRepo = makeTempDir('hooks-node-env-')
+    mkdirSync(join(fakeRepo, '.git', 'hooks'), { recursive: true })
+    symlinkSync(join(REPO_ROOT, 'tools'), join(fakeRepo, 'tools'))
+
+    const { path: hookPath } = installPrePushHook({ root: fakeRepo })
+    const text = readFileSync(hookPath, 'utf8')
+
+    expect(text.startsWith('#!/usr/bin/env bash')).toBe(true)
+    expect(text).toContain('. tools/dev/env.sh')
+    // Order is the whole point: adopt first, then run the baseline.
+    expect(text.indexOf('. tools/dev/env.sh')).toBeLessThan(text.indexOf('pnpm typecheck'))
+  })
+
   function setupSandboxHook(binScripts: Record<string, string>) {
     const fakeRepo = makeTempDir('hooks-exec-repo-')
     const fakeBin = makeTempDir('hooks-exec-bin-')
