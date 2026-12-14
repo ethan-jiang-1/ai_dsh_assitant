@@ -8,7 +8,12 @@ import { fileURLToPath } from 'node:url'
 import { installDefectConsoleGuard, takeDefectConsoleHits } from '../../checks/test/preload.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { misdeclaration, testCount, testDirectiveProblems } from '../../checks/test/lanes.ts'
-import { builtPackageStalenessProblems, evaluateVitestReport, formatWorkerCrashDiagnostic } from '../../checks/test/run.ts'
+import {
+  builtPackageStalenessProblems,
+  evaluateVitestReport,
+  formatWorkerCrashDiagnostic,
+  snapshotRefreshEnvProblems,
+} from '../../checks/test/run.ts'
 import { clearAmbientProxyEnv, installOfficialListingGuard, OFFICIAL_MODEL_LISTING_URL } from '../../checks/test/preload.ts'
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -216,6 +221,33 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     })
     expect(okRes.status).toBe(0)
     expect(okRes.stdout.trim()).toMatch(/^✓ test: 1 passed across 1 file\(s\)/)
+
+    // 5. S3: Snapshot refresh guard blocks silent overwrite by default and in CI, even in real subprocesses
+    expect(snapshotRefreshEnvProblems({})).toEqual([])
+    expect(snapshotRefreshEnvProblems({ DSH_SNAPSHOT: 'replay' })).toEqual([])
+    expect(snapshotRefreshEnvProblems({ DSH_SNAPSHOT: 'refresh' })).toHaveLength(1)
+    expect(snapshotRefreshEnvProblems({ DSH_SNAPSHOT: 'UPDATE' })).toHaveLength(1)
+    expect(snapshotRefreshEnvProblems({ CABINET_UPDATE_SNAPSHOTS: '1' })).toHaveLength(1)
+    expect(snapshotRefreshEnvProblems({ UPDATE_SNAPSHOTS: 'true' })).toHaveLength(1)
+    expect(snapshotRefreshEnvProblems({ VITEST_UPDATE_SNAPSHOT: '1' })).toHaveLength(1)
+    expect(snapshotRefreshEnvProblems({ DSH_SNAPSHOT: 'refresh' }, { allowSnapshotRefresh: true })).toEqual([])
+    expect(snapshotRefreshEnvProblems({ DSH_SNAPSHOT: 'refresh', CI: 'true' }, { allowSnapshotRefresh: true })).toHaveLength(1)
+
+    const refreshBlockedRes = spawnSync(process.execPath, [runnerScript, '--root', wsOk, '--lane', 'checks'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env: { ...process.env, CI: '', DSH_SNAPSHOT: 'refresh' },
+    })
+    expect(refreshBlockedRes.status).toBe(2)
+    expect(`${refreshBlockedRes.stdout}${refreshBlockedRes.stderr}`).toContain('--allow-snapshot-refresh')
+
+    const ciBlockedRes = spawnSync(process.execPath, [runnerScript, '--root', wsOk, '--lane', 'checks', '--allow-snapshot-refresh'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env: { ...process.env, CI: 'true', DSH_SNAPSHOT: 'refresh' },
+    })
+    expect(ciBlockedRes.status).toBe(2)
+    expect(`${ciBlockedRes.stdout}${ciBlockedRes.stderr}`).toContain('strictly forbidden under CI')
 
     // 4. Failure with --quiet: dumps assertion failure details
     const wsFail = makeWorkspace()

@@ -330,6 +330,7 @@ async function runSdkSubprocessTrial({
     ? (modelId || liveCreds?.defaultModel || DEFAULT_DEEPSEEK_MODEL)
     : DEFAULT_DEEPSEEK_MODEL
 
+  const enableCompaction = testCase.enable_compaction === true
   const patchRows: Array<Record<string, unknown>> = [
     {
       insert: [
@@ -359,9 +360,13 @@ async function runSdkSubprocessTrial({
     { id: 'tool-fs-search', disabled: true },
     { id: 'agent-instructions', disabled: true },
     { id: 'skill-filesystem', disabled: true },
-    { id: 'compaction-basic', disabled: true },
-    { id: 'command-compact', disabled: true },
-    { id: 'tool-result-pruner', disabled: true },
+    ...(!enableCompaction
+      ? [
+        { id: 'compaction-basic', disabled: true },
+        { id: 'command-compact', disabled: true },
+        { id: 'tool-result-pruner', disabled: true },
+      ]
+      : []),
     { id: 'tool-plugin-manager', disabled: true },
     { id: 'tool-office', disabled: true },
     { id: 'skill-office', disabled: true },

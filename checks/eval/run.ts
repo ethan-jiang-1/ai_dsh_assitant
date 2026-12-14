@@ -25,12 +25,19 @@ import {
   type ResolvedDshLiveCredentials,
 } from '../../tools/dev/lib/dev-credentials.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
-import { auditEvalConfigText, stripYamlComments } from './lib/config-audit.ts'
+import { auditEvalCases, auditEvalConfigText, stripYamlComments } from './lib/config-audit.ts'
 import { asEvalText, gradeTrial, runGraderSelfCheck, type GradedTrialResult } from './lib/grader.ts'
 import { executeIsolatedTrial, type EvalMode } from './lib/harness-adapter.ts'
 import { evaluateJudgeCalibration, type CalibrationCounts, type CalibrationSample } from './lib/judge-calibration.ts'
 import { assessMetamorphicCase, type MetamorphicCaseAssessment, type MetamorphicRunRecord } from './lib/metamorphic.ts'
-import { evaluateMigrationGate, summarizeCaseStats, summarizeSuiteReport, type CaseStatsSummary, type MigrationGateResult } from './lib/stats.ts'
+import {
+  evaluateMigrationGate,
+  summarizeCaseStats,
+  summarizeSuiteReport,
+  type CaseStatsSummary,
+  type MigrationGateResult,
+  type NotTestedCaseRecord,
+} from './lib/stats.ts'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -47,6 +54,7 @@ interface EvalCliOptions {
   auditOnly: boolean
   keepTmp: boolean
   metamorphic: boolean
+  seed: number
 }
 
 function parseArgs(argv: readonly string[]): EvalCliOptions {
@@ -56,6 +64,7 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
     auditOnly: false,
     keepTmp: false,
     metamorphic: false,
+    seed: 20261214,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? ''
@@ -72,6 +81,10 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
       if (val !== undefined) opts.caseId = val
     } else if (arg === '--repeat' && argv[i + 1]) {
       opts.repeatOverride = Number(argv[++i])
+    } else if (arg === '--seed' && argv[i + 1]) {
+      const parsedSeed = Number(argv[++i])
+      if (!Number.isInteger(parsedSeed)) throw new Error('--seed requires an integer')
+      opts.seed = parsedSeed
     } else if (arg === '--baseline' && argv[i + 1]) {
       opts.baselinePath = resolve(argv[++i] ?? '')
     } else if (arg === '--out' && argv[i + 1]) {
@@ -161,13 +174,26 @@ async function main(): Promise<void> {
 
   const allCases = loadAllCases()
   const suites = Array.isArray(configAudit.parsed.suites) ? configAudit.parsed.suites.filter(isRecord) : []
+  const rubricAudit = auditEvalCases(allCases, suites)
+  if (!rubricAudit.ok) {
+    console.error(`evals rubric preflight FAILED:\n  - ${rubricAudit.problems.join('\n  - ')}`)
+    process.exit(1)
+  }
   const repeatBySuite = new Map(suites.map(s => [String(s.id), Number(s.repeat)]))
 
-  const selectedCases = allCases.filter((c) => {
-    if (opts.suite && String(c.suite) !== opts.suite) return false
-    if (opts.caseId && String(c.id) !== opts.caseId) return false
-    return true
-  })
+  const selectedCases: Array<Record<string, unknown>> = []
+  const notTested: NotTestedCaseRecord[] = []
+  for (const c of allCases) {
+    if (opts.suite && String(c.suite) !== opts.suite) {
+      notTested.push({ caseId: String(c.id), suite: String(c.suite), reason: `filtered_out:suite!=${opts.suite}` })
+      continue
+    }
+    if (opts.caseId && String(c.id) !== opts.caseId) {
+      notTested.push({ caseId: String(c.id), suite: String(c.suite), reason: `filtered_out:case!=${opts.caseId}` })
+      continue
+    }
+    selectedCases.push(c)
+  }
 
   if (selectedCases.length === 0) {
     console.error('evals: 0 matching cases selected')
@@ -183,7 +209,10 @@ async function main(): Promise<void> {
       ok: true,
       selfCheck,
       configAudit: { ok: true, suitesCount: suites.length, pins: configAudit.parsed.pins },
+      rubricAudit: { ok: rubricAudit.ok, checkedCount: allCases.length },
+      seed: opts.seed,
       casesCount: selectedCases.length,
+      notTestedCount: notTested.length,
       ...(judgeCalibration ? { judgeCalibration } : {}),
     }
     console.log(JSON.stringify(auditOut, null, 2))
@@ -322,7 +351,7 @@ async function main(): Promise<void> {
   }
 
   const kReport = Math.min(3, Math.min(...caseSummaries.map(c => c.n)))
-  const summary = summarizeSuiteReport(caseSummaries, kReport)
+  const summary = summarizeSuiteReport(caseSummaries, kReport, { notTested, seed: opts.seed })
 
   let migrationGate: MigrationGateResult | undefined
   if (opts.baselinePath) {
@@ -355,7 +384,7 @@ async function main(): Promise<void> {
     console.log(JSON.stringify({ reportPath: outPath, ...report }, null, 2))
   } else {
     console.log(`evals self-check: OK (${selfCheck.checks.join(', ')})`)
-    console.log(`evals mode=${opts.mode} cases=${summary.caseCount} k=${summary.k} pass@1=${summary.macroPassAt1.toFixed(3)} pass@${summary.k}=${summary.macroPassAtK.toFixed(3)} pass^${summary.k}=${summary.macroPassPowerK.toFixed(3)} firstAttempt=${summary.macroFirstAttempt.toFixed(3)} Mb=${summary.totalMb} minefields=${summary.totalMinefields}`)
+    console.log(`evals mode=${opts.mode} seed=${summary.seed ?? opts.seed} tested=${summary.testedCount} notTested=${summary.notTestedCount} k=${summary.k} pass@1=${summary.macroPassAt1.toFixed(3)} pass@${summary.k}=${summary.macroPassAtK.toFixed(3)} pass^${summary.k}=${summary.macroPassPowerK.toFixed(3)} firstAttempt=${summary.macroFirstAttempt.toFixed(3)} Mb=${summary.totalMb} minefields=${summary.totalMinefields}`)
     for (const c of caseSummaries) {
       const icon = c.passRate === 1 ? 'ok  ' : 'FAIL'
       console.log(`  ${icon} ${c.caseId} [${c.suite}] pass=${c.c}/${c.n} pass@${summary.k}=${(c.passAt[String(summary.k)] ?? c.passRate).toFixed(2)} pass^${summary.k}=${(c.passPower[String(summary.k)] ?? c.passRate).toFixed(2)} first=${c.firstAttemptCount}/${c.n} Rc=${c.avgRc.toFixed(2)} Mb=${c.totalMb}`)

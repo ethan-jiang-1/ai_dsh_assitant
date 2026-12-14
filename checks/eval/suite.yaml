@@ -40,3 +40,7 @@ suites:
     name: Conversational Capability Growth (Skill Proposal & Knowledge Ingestion)
     repeat: 3
     cache: false
+  - id: compaction_and_chaos
+    name: Compaction Stack Active & Resiliency Invariants
+    repeat: 3
+    cache: false

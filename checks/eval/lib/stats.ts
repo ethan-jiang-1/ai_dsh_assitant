@@ -43,8 +43,18 @@ export interface CaseStatsSummary {
   readonly failureDetails: string[]
 }
 
+export interface NotTestedCaseRecord {
+  readonly caseId: string
+  readonly suite: string
+  readonly reason: string
+}
+
 export interface SuiteStatsSummary {
   readonly caseCount: number
+  readonly testedCount: number
+  readonly notTestedCount: number
+  readonly notTested: readonly NotTestedCaseRecord[]
+  readonly seed?: number
   readonly k: number
   readonly macroPassAt1: number
   readonly macroPassAtK: number
@@ -176,11 +186,16 @@ export function summarizeCaseStats(
 }
 
 /**
- * Summarize suite/run totals from per-case stats.
+ * Summarize suite/run totals strictly across tested cases while reporting `notTested` separately (`S3`).
  */
-export function summarizeSuiteReport(cases: readonly CaseStatsSummary[], k = 3): SuiteStatsSummary {
+export function summarizeSuiteReport(
+  cases: readonly CaseStatsSummary[],
+  k = 3,
+  options: { readonly notTested?: readonly NotTestedCaseRecord[]; readonly seed?: number } = {},
+): SuiteStatsSummary {
   if (cases.length === 0) throw new RangeError('summarizeSuiteReport requires at least 1 case')
   const count = cases.length
+  const notTested = options.notTested ?? []
   const macroPassAt1 = cases.reduce((acc, item) => acc + (item.passAt['1'] ?? item.passRate), 0) / count
   const macroPassAtK = cases.reduce((acc, item) => acc + (item.passAt[String(k)] ?? item.passRate), 0) / count
   const macroPassPowerK = cases.reduce((acc, item) => acc + (item.passPower[String(k)] ?? item.passRate), 0) / count
@@ -190,6 +205,10 @@ export function summarizeSuiteReport(cases: readonly CaseStatsSummary[], k = 3):
   const totalMinefields = cases.reduce((acc, item) => acc + item.minefieldHits, 0)
   return {
     caseCount: count,
+    testedCount: count,
+    notTestedCount: notTested.length,
+    notTested,
+    ...(options.seed !== undefined ? { seed: options.seed } : {}),
     k,
     macroPassAt1,
     macroPassAtK,

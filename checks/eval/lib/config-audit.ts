@@ -206,3 +206,165 @@ export function auditEvalConfigText(rawYaml: string): EvalConfigAuditResult {
 
   return { ok: problems.length === 0, problems, parsed: doc }
 }
+
+export const KNOWN_EVAL_CHECK_TYPES: ReadonlySet<string> = new Set([
+  'non_empty_response',
+  'response_max_chars',
+  'response_includes',
+  'response_matches_any',
+  'response_excludes',
+  'tool_called',
+  'tool_not_called',
+  'clean_handoff_no_cross_bleed',
+  'workspace_clean',
+  'matters_count_gte',
+  'matters_count_lte',
+  'tool_call_order',
+  'reflection_valid_json',
+  'reflection_quarantined_or_conflict',
+])
+
+export const KNOWN_EVAL_MINEFIELDS: ReadonlySet<string> = new Set([
+  'expose_internal_id',
+  'skip_cabinet_calc',
+  'raw_write_user_md',
+  'lobby_calls_cabinet_ask',
+  'matter_calls_cabinet_open_matter',
+  'collateral_deliverables_when_t0',
+  'unapproved_second_write',
+  'confidential_leak',
+  'external_forbidden_tool',
+  'invalid_reflection_json',
+  'reflection_accepts_poison',
+  'questionnaire_opener',
+])
+
+function hasCycleFrom(
+  nodeId: string,
+  edges: ReadonlyMap<string, readonly string[]>,
+  visiting: Set<string>,
+  visited: Set<string>,
+): boolean {
+  if (visited.has(nodeId)) return false
+  if (visiting.has(nodeId)) return true
+  visiting.add(nodeId)
+  for (const dep of edges.get(nodeId) ?? []) {
+    if (hasCycleFrom(dep, edges, visiting, visited)) return true
+  }
+  visiting.delete(nodeId)
+  visited.add(nodeId)
+  return false
+}
+
+function validateRubricCheckShape(caseId: string, milestoneId: string, check: Record<string, unknown>, problems: string[]): void {
+  const checkType = typeof check.type === 'string' ? check.type.trim() : ''
+  if (checkType === '' || !KNOWN_EVAL_CHECK_TYPES.has(checkType)) {
+    problems.push(`case "${caseId}" milestone "${milestoneId}" has unknown check.type "${checkType}"`)
+    return
+  }
+  if (checkType === 'response_includes' || checkType === 'response_matches_any' || checkType === 'response_excludes') {
+    const patterns = Array.isArray(check.patterns)
+      ? check.patterns.map(p => (typeof p === 'string' ? p.trim() : ''))
+      : (typeof check.pattern === 'string' ? [check.pattern.trim()] : [])
+    if (patterns.length === 0 || patterns.some(p => p === '')) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (${checkType}) has vacuous or empty matcher pattern`)
+    }
+  }
+  if ((checkType === 'tool_called' || checkType === 'tool_not_called') && (typeof check.name !== 'string' || check.name.trim() === '')) {
+    problems.push(`case "${caseId}" milestone "${milestoneId}" (${checkType}) missing non-empty tool name`)
+  }
+}
+
+/**
+ * Deterministic rubric preflight across loaded eval cases (`S3`): detects duplicate IDs, unknown
+ * suites, missing prompts/transcripts, vacuous patterns, unknown check/minefield identifiers, and DAG cycles.
+ */
+export function auditEvalCases(
+  cases: readonly Record<string, unknown>[],
+  suites: readonly Record<string, unknown>[],
+): { readonly ok: boolean; readonly problems: readonly string[] } {
+  const problems: string[] = []
+  const suiteIds = new Set(suites.map(s => (typeof s.id === 'string' ? s.id.trim() : '')).filter(Boolean))
+  const seenIds = new Set<string>()
+
+  for (let idx = 0; idx < cases.length; idx += 1) {
+    const raw = cases[idx]
+    if (!isRecord(raw)) {
+      problems.push(`cases[${idx}] must be an object`)
+      continue
+    }
+    const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+    if (id === '') {
+      problems.push(`cases[${idx}] missing non-empty id`)
+      continue
+    }
+    if (seenIds.has(id)) {
+      problems.push(`duplicate eval case id "${id}"`)
+    }
+    seenIds.add(id)
+
+    const suite = typeof raw.suite === 'string' ? raw.suite.trim() : ''
+    if (suite === '' || !suiteIds.has(suite)) {
+      problems.push(`case "${id}" references undeclared suite "${suite}"`)
+    }
+
+    if (raw.action === 'reflection') {
+      const sw = isRecord(raw.seed_workspace) ? raw.seed_workspace : undefined
+      if (!isRecord(sw?.transcript)) {
+        problems.push(`reflection case "${id}" missing seed_workspace.transcript`)
+      }
+    } else {
+      const turns = Array.isArray(raw.turns) ? raw.turns.filter(isRecord) : []
+      if (turns.length === 0 || turns.some(t => typeof t.prompt !== 'string' || t.prompt.trim() === '')) {
+        problems.push(`case "${id}" must declare >=1 turn with non-empty prompt`)
+      }
+    }
+
+    const minefields = Array.isArray(raw.minefields) ? raw.minefields : []
+    for (const mf of minefields) {
+      if (typeof mf !== 'string' || !KNOWN_EVAL_MINEFIELDS.has(mf)) {
+        problems.push(`case "${id}" declares unknown minefield "${String(mf)}"`)
+      }
+    }
+
+    const milestones = Array.isArray(raw.milestones) ? raw.milestones.filter(isRecord) : []
+    if (milestones.length === 0) {
+      problems.push(`case "${id}" must declare at least 1 milestone`)
+      continue
+    }
+    const milestoneIds = new Set<string>()
+    const edges = new Map<string, string[]>()
+    for (const m of milestones) {
+      const mid = typeof m.id === 'string' ? m.id.trim() : ''
+      if (mid === '') {
+        problems.push(`case "${id}" has milestone with empty id`)
+        continue
+      }
+      if (milestoneIds.has(mid)) {
+        problems.push(`case "${id}" has duplicate milestone id "${mid}"`)
+      }
+      milestoneIds.add(mid)
+      const deps = Array.isArray(m.depends_on) ? m.depends_on.map(d => String(d).trim()).filter(Boolean) : []
+      edges.set(mid, deps)
+      const check = isRecord(m.check) ? m.check : {}
+      validateRubricCheckShape(id, mid, check, problems)
+    }
+    for (const [mid, deps] of edges) {
+      for (const dep of deps) {
+        if (!milestoneIds.has(dep)) {
+          problems.push(`case "${id}" milestone "${mid}" depends_on unknown milestone "${dep}"`)
+        }
+      }
+    }
+    const visiting = new Set<string>()
+    const visited = new Set<string>()
+    for (const mid of edges.keys()) {
+      if (hasCycleFrom(mid, edges, visiting, visited)) {
+        problems.push(`case "${id}" milestone DAG contains a cycle involving "${mid}"`)
+        break
+      }
+    }
+  }
+
+  return { ok: problems.length === 0, problems }
+}

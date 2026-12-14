@@ -16,10 +16,21 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import yaml from 'yaml'
-import { auditEvalConfigText, extractModelFamily, stripYamlComments } from '../../checks/eval/lib/config-audit.ts'
+import {
+  auditEvalCases,
+  auditEvalConfigText,
+  extractModelFamily,
+  stripYamlComments,
+} from '../../checks/eval/lib/config-audit.ts'
 import { gradeTrial, runGraderSelfCheck } from '../../checks/eval/lib/grader.ts'
 import { filterSeededSessionHits } from '../../checks/eval/lib/harness-adapter.ts'
-import { computePassAtK, computePassPowerK, evaluateMigrationGate, summarizeCaseStats } from '../../checks/eval/lib/stats.ts'
+import {
+  computePassAtK,
+  computePassPowerK,
+  evaluateMigrationGate,
+  summarizeCaseStats,
+  summarizeSuiteReport,
+} from '../../checks/eval/lib/stats.ts'
 import { captureDeskSnapshot, scoreWorkspaceDiff } from '../../checks/eval/lib/workspace-diff.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -388,8 +399,8 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
         readonly judgeCalibration: { readonly advisoryOnly: boolean; readonly blockingPrAllowed: boolean; readonly verdict: string }
       }
       expect(parsed.ok).toBe(true)
-      expect(parsed.configAudit.suitesCount).toBe(8)
-      expect(parsed.casesCount).toBe(33)
+      expect(parsed.configAudit.suitesCount).toBe(9)
+      expect(parsed.casesCount).toBe(35)
       expect(parsed.judgeCalibration).toBeDefined()
       expect(parsed.judgeCalibration.advisoryOnly).toBe(true)
       expect(parsed.judgeCalibration.blockingPrAllowed).toBe(false)
@@ -397,5 +408,66 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     } finally {
       try { unlinkSync(calibPath) } catch { /* ignore */ }
     }
+  })
+
+  it('S3: enforces deterministic rubric preflight (auditEvalCases), notTested denominator separation, and compaction cluster enablement', () => {
+    // 1. Rubric preflight catches vacuous pattern, unknown check type, dangling depends_on, cycle, and unknown minefield
+    const suites = [{ id: 's1', repeat: 3, cache: false }]
+    const badAudit = auditEvalCases([
+      {
+        id: 'bad-rubric',
+        suite: 's1',
+        turns: [{ prompt: 'hello' }],
+        minefields: ['nonexistent_minefield'],
+        milestones: [
+          { id: 'm1', depends_on: ['m2'], check: { type: 'response_includes', patterns: [''] } },
+          { id: 'm2', depends_on: ['m1'], check: { type: 'made_up_check' } },
+        ],
+      },
+      {
+        id: 'bad-rubric',
+        suite: 'missing_suite',
+        turns: [],
+        milestones: [],
+      },
+    ], suites)
+    expect(badAudit.ok).toBe(false)
+    expect(badAudit.problems.some(p => p.includes('vacuous') || p.includes('empty'))).toBe(true)
+    expect(badAudit.problems.some(p => p.includes('made_up_check'))).toBe(true)
+    expect(badAudit.problems.some(p => p.includes('cycle'))).toBe(true)
+    expect(badAudit.problems.some(p => p.includes('nonexistent_minefield'))).toBe(true)
+    expect(badAudit.problems.some(p => p.includes('duplicate'))).toBe(true)
+    expect(badAudit.problems.some(p => p.includes('missing_suite'))).toBe(true)
+
+    // 2. notTested cases stay outside the tested pass-rate denominator while remaining explicitly counted + seeded
+    const testedCase = summarizeCaseStats({
+      caseId: 'c1',
+      suite: 's1',
+      cluster: 's1',
+      coreRedline: true,
+      expectedT: 0,
+      trials: [
+        { passed: true, firstAttemptPassed: true, score: 1, Rc: 1, Rb: 1, Mb: 0, minefields: [] },
+        { passed: true, firstAttemptPassed: true, score: 1, Rc: 1, Rb: 1, Mb: 0, minefields: [] },
+        { passed: true, firstAttemptPassed: true, score: 1, Rc: 1, Rb: 1, Mb: 0, minefields: [] },
+      ],
+    })
+    const report = summarizeSuiteReport([testedCase], 3, {
+      seed: 20261214,
+      notTested: [{ caseId: 'c-skipped', suite: 's2', reason: 'filtered_out' }],
+    })
+    expect(report.macroPassAt1).toBe(1)
+    expect(report.testedCount).toBe(1)
+    expect(report.notTestedCount).toBe(1)
+    expect(report.notTested).toHaveLength(1)
+    expect(report.seed).toBe(20261214)
+
+    // 3. Compaction cluster YAML + harness adapter opt-in check
+    const adapterSrc = readFileSync(join(REPO_ROOT, 'checks', 'eval', 'lib', 'harness-adapter.ts'), 'utf8')
+    expect(adapterSrc).toContain('enable_compaction')
+    const compactionYaml = readFileSync(join(REPO_ROOT, 'checks', 'eval', 'cases', 'cluster_compaction_and_chaos.yaml'), 'utf8')
+    const compactionCases = yaml.parse(stripYamlComments(compactionYaml)) as Array<Record<string, unknown>>
+    expect(compactionCases.length).toBeGreaterThanOrEqual(2)
+    expect(compactionCases.every(c => c.enable_compaction === true && c.suite === 'compaction_and_chaos')).toBe(true)
   })
 })

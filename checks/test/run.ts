@@ -41,6 +41,7 @@ interface ParsedTestArgs {
   allowEmpty: boolean
   quiet: boolean
   allowSkipOnly: boolean
+  allowSnapshotRefresh: boolean
   root: string | undefined
   filters: string[]
   help: boolean
@@ -55,6 +56,7 @@ function parse(argv: readonly string[]): ParsedTestArgs {
     allowEmpty: false,
     quiet: false,
     allowSkipOnly: false,
+    allowSnapshotRefresh: false,
     root: undefined,
     filters: [],
     help: false,
@@ -68,6 +70,7 @@ function parse(argv: readonly string[]): ParsedTestArgs {
     else if (arg === '--quiet' || arg === '-q') out.quiet = true
     else if (arg === '--forbid-skip-only') out.allowSkipOnly = false
     else if (arg === '--allow-skip-only') out.allowSkipOnly = true
+    else if (arg === '--allow-snapshot-refresh') out.allowSnapshotRefresh = true
     else if (arg === '--root') {
       const rootDir = argv[i + 1]
       if (!rootDir || rootDir.startsWith('--')) throw new Error('--root needs a directory')
@@ -98,10 +101,47 @@ function fail(message: string): void {
 
 function usage(): void {
   process.stdout.write([
-    'usage: pnpm exec tsx checks/test/run.ts [--all | --lane <id>]... [--quiet] [--coverage] [--list] [--allow-empty] [--forbid-skip-only | --allow-skip-only] [--root <dir>] [filters...]',
+    'usage: pnpm exec tsx checks/test/run.ts [--all | --lane <id>]... [--quiet] [--coverage] [--list] [--allow-empty] [--forbid-skip-only | --allow-skip-only] [--allow-snapshot-refresh] [--root <dir>] [filters...]',
     `lanes: ${LANES.map(lane => `${lane.id} (${lane.owner ?? lane.suffixes.join('|')})`).join(', ')}`,
     '',
   ].join('\n'))
+}
+
+function isTruthyFlag(value: string | undefined): boolean {
+  if (value === undefined) return false
+  const normalized = value.trim().toLowerCase()
+  return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on'
+}
+
+/**
+ * Refuse accidental snapshot-refresh env vars (`DSH_SNAPSHOT=refresh|update`, `CABINET_UPDATE_SNAPSHOTS`,
+ * `UPDATE_SNAPSHOTS`, `VITEST_UPDATE_SNAPSHOT`) unless `--allow-snapshot-refresh` is explicitly passed
+ * in a non-CI local invocation (S3).
+ */
+export function snapshotRefreshEnvProblems(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { readonly allowSnapshotRefresh?: boolean } = {},
+): string[] {
+  const triggered: string[] = []
+  const dshSnap = env.DSH_SNAPSHOT?.trim().toLowerCase()
+  if (dshSnap === 'refresh' || dshSnap === 'update') {
+    triggered.push(`DSH_SNAPSHOT=${env.DSH_SNAPSHOT}`)
+  }
+  for (const key of ['CABINET_UPDATE_SNAPSHOTS', 'UPDATE_SNAPSHOTS', 'VITEST_UPDATE_SNAPSHOT'] as const) {
+    if (isTruthyFlag(env[key])) {
+      triggered.push(`${key}=${env[key]}`)
+    }
+  }
+  if (triggered.length === 0) return []
+  const ciRaw = env.CI?.trim().toLowerCase()
+  const isCi = ciRaw !== undefined && ciRaw !== '' && ciRaw !== '0' && ciRaw !== 'false'
+  if (isCi) {
+    return [`snapshot refresh env (${triggered.join(', ')}) is strictly forbidden under CI`]
+  }
+  if (options.allowSnapshotRefresh !== true) {
+    return [`snapshot refresh env (${triggered.join(', ')}) is blocked by default; pass --allow-snapshot-refresh locally and review every golden diff`]
+  }
+  return []
 }
 
 function printList(byLane: ReadonlyMap<string, readonly string[]>): void {
@@ -379,6 +419,14 @@ function main(): void {
   }
   if (options.help) {
     usage()
+    return
+  }
+
+  const snapProblems = snapshotRefreshEnvProblems(process.env, {
+    allowSnapshotRefresh: options.allowSnapshotRefresh,
+  })
+  if (snapProblems.length > 0) {
+    fail(snapProblems.join('\n'))
     return
   }
 

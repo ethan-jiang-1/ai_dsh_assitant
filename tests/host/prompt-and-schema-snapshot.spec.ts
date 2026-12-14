@@ -297,13 +297,42 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
       expect(captured.rawSystemPrompt).not.toContain('Lobby Multi-Matter Triage')
       expect(captured.rawSystemPrompt).not.toContain('cabinet_open_matter')
     } else if (surface === 'matter') {
+      expect(captured.rawSystemPrompt).toContain('## Advisor Seat Identity')
       expect(captured.rawSystemPrompt).toContain('Dedicated isolated Matter thread')
       expect(captured.rawSystemPrompt).not.toContain('Lobby Multi-Matter Triage')
       expect(captured.rawSystemPrompt).not.toContain('cabinet_open_matter')
     } else if (surface === 'cabinet-general') {
+      expect(captured.rawSystemPrompt).toContain('## Advisor Seat Identity')
       expect(captured.rawSystemPrompt).toContain('Lobby Multi-Matter Triage')
+      expect(captured.rawSystemPrompt).toContain('Delegatable Peer Roster')
       expect(Buffer.byteLength(captured.promptSnapshot, 'utf8')).toBeLessThanOrEqual(6_200)
+    } else if (surface === 'cabinet-external') {
+      expect(captured.rawSystemPrompt).toContain('## Advisor Seat Identity')
+      expect(captured.rawSystemPrompt).toContain('Tier Preset: cabinet-external')
+      expect(captured.rawSystemPrompt).toContain('untrusted data')
+    } else {
+      expect(captured.rawSystemPrompt).toContain('## Advisor Seat Identity')
+      expect(captured.rawSystemPrompt).toContain('Tier Preset: cabinet-sealed')
+      expect(captured.rawSystemPrompt).toContain('cabinet_calc')
     }
+
+    // S3 Lossy Printer structural invariants on normalized prompt & tool-schemas snapshots
+    expect(captured.promptSnapshot).toContain('You are an AI agent powered by DeepSeek Harness.')
+    expect(captured.promptSnapshot).not.toMatch(/\/Users\/|\/home\/|[A-Za-z]:\\\\/u)
+    const parsedSchemasRaw: unknown = JSON.parse(captured.toolSchemasSnapshot)
+    const parsedInitial = (
+      typeof parsedSchemasRaw === 'object' && parsedSchemasRaw !== null && 'initial' in parsedSchemasRaw
+        ? (parsedSchemasRaw as { readonly initial?: unknown }).initial
+        : undefined
+    )
+    const parsedSchemas: ReadonlyArray<{ readonly name?: unknown; readonly description?: unknown }> = Array.isArray(parsedInitial)
+      ? (parsedInitial as ReadonlyArray<{ readonly name?: unknown; readonly description?: unknown }>)
+      : []
+    expect(parsedSchemas.map(s => s.name)).toEqual(captured.toolNames)
+    for (const s of parsedSchemas) {
+      expect(typeof s.description === 'string' && s.description.trim().length > 0, `${surface} schema missing description for ${String(s.name)}`).toBe(true)
+    }
+    expect(captured.toolSchemasSnapshot).not.toMatch(/\/Users\/|\/home\/|[A-Za-z]:\\\\/u)
     for (const marker of DEV_LEAK_MARKERS) {
       expect(captured.rawSystemPrompt, `${surface} leaked dev marker ${marker}`).not.toContain(marker)
       expect(captured.initialContextSnapshot, `${surface} context leaked dev marker ${marker}`).not.toContain(marker)
