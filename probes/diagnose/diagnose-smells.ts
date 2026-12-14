@@ -2,7 +2,8 @@
  * Pure diagnostic smell detectors extracted from `diagnose-core.ts`.
  *
  * Isolates leaked dev-repo marker detection, Clean Handoff cross-matter leak scans,
- * `plugin:cabinet/*` trace smell rules (including Ring-2 circuit breaker alerts), and
+ * `plugin:cabinet/*` trace smell rules (including Ring-2 circuit breaker alerts and
+ * MCP HTTP-200 soft-failure warnings), and
  * federated Matter contradiction checks without changing `diagnose-core.ts` signatures.
  */
 
@@ -155,6 +156,16 @@ export function evaluatePluginTraceSmells(input: {
       'cabinet-circuit-breaker-tripped',
       sev,
       `Ring-2 circuit breaker ${stage} (${code}${detail !== '' ? `: ${detail}` : ''})`,
+    )
+  }
+
+  if (type === 'plugin:cabinet/ifc-gate' && data.kind === 'mcp-silent-failure') {
+    const toolName = stringOrEmpty(data.toolName) || 'unknown'
+    const detail = stringOrEmpty(data.reason)
+    addSmell(
+      'mcp-silent-failure',
+      'warn',
+      `External MCP tool ${toolName} returned HTTP-200 with a soft-failure payload${detail !== '' ? `: ${detail}` : ''}`,
     )
   }
 

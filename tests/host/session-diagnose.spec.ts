@@ -833,4 +833,39 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     expect(cbSmells.some(s => s.severity === 'warn' && s.detail.includes('repeat-tool-target'))).toBe(true)
     expect(cbSmells.some(s => s.severity === 'error' && s.detail.includes('Stage 1'))).toBe(true)
   })
+
+  it('flags mcp-silent-failure smells from plugin:cabinet/ifc-gate traces (S2 follow-up)', () => {
+    const base: Record<string, unknown>[] = [
+      { type: 'session', version: 4, id: 'sess-mcp-silent', cwd: '/tmp/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'turn/start', time: 1010, data: { turn: 1 } },
+      { type: 'user/message', time: 1020, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '查询 CRM 交易' }] } },
+    ]
+    const events: Record<string, unknown>[] = [
+      ...base,
+      {
+        type: 'plugin:cabinet/ifc-gate',
+        ignorable: true,
+        seq: 4,
+        time: 1050,
+        data: {
+          kind: 'mcp-silent-failure',
+          outcome: 'warned',
+          seatId: 'chief',
+          toolName: 'mcp__crm__fetch_deals',
+          reason: 'ok=false; error="upstream rate limit"',
+        },
+      },
+    ]
+
+    const summary = summarizeCabinetSession(events, { seatId: 'chief', seatDisplayName: '幕僚长' })
+    const mcpSmells = summary.smells.filter(s => s.code === 'mcp-silent-failure')
+    expect(mcpSmells).toHaveLength(1)
+    expect(mcpSmells[0]?.severity).toBe('warn')
+    expect(mcpSmells[0]?.detail).toContain('mcp__crm__fetch_deals')
+    expect(mcpSmells[0]?.detail).toContain('ok=false')
+
+    // Negative control: the same log without the host's silent-failure trace produces no smell.
+    const clean = summarizeCabinetSession(base, { seatId: 'chief', seatDisplayName: '幕僚长' })
+    expect(clean.smells.some(s => s.code === 'mcp-silent-failure')).toBe(false)
+  })
 })
