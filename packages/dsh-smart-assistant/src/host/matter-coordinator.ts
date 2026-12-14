@@ -74,6 +74,7 @@ export interface OpenMatterInput {
   readonly initialSeat?: string
   readonly initialTaskTitle?: string
   readonly contextFiles?: readonly string[]
+  readonly signal?: AbortSignal
 }
 
 /** One comparable Matter offered back to the model before it opens a new one. */
@@ -828,13 +829,23 @@ export class MatterCoordinator {
       }
     }
 
+    if (input.signal?.aborted) {
+      throw new Error('openMatter aborted before execution.')
+    }
     mkdirSync(host.deskDir, { recursive: true })
     ensureDeskBoundaryMarker(host.deskDir)
     const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
+    if (input.signal?.aborted) {
+      throw new Error('openMatter aborted after workspace creation.')
+    }
     const created = await this.ctx.sessionController.create({
       workspaceId: ws.id,
       agentPreset: 'cabinet-general',
     })
+    if (input.signal?.aborted) {
+      await this.ctx.workspaceRegistry.archiveSession(created.sessionId, { stopActivity: true }).catch(() => {})
+      throw new Error('openMatter aborted after session creation.')
+    }
     const matterSid = String(created.sessionId)
     let record: MatterRecord
     try {
@@ -883,6 +894,10 @@ export class MatterCoordinator {
     }
 
     const resolved = await this.ctx.sessionController.resolveAgent(created.sessionId)
+    if (input.signal?.aborted) {
+      await rollbackOpenMatter('openMatter aborted before handoff')
+      throw new Error('openMatter aborted before handoff.')
+    }
     if ('error' in resolved) {
       await rollbackOpenMatter('openMatter orphan')
       throw new Error(`openMatter created session ${matterSid} but resolveAgent failed: ${resolved.error.message}`)

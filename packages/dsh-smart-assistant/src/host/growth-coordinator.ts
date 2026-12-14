@@ -407,7 +407,11 @@ export class CabinetGrowthCoordinator {
     readonly tiers?: readonly CabinetPresetId[]
     readonly origin?: GrowthProposalOrigin
     readonly evidence?: readonly string[]
+    readonly signal?: AbortSignal
   }): Promise<{ readonly ok: true; readonly proposal: GrowthProposalRecord } | { readonly ok: false; readonly error: string }> {
+    if (input.signal?.aborted) {
+      return { ok: false, error: 'propose_skill aborted before execution.' }
+    }
     const primary = resolvePrimarySeat(this.host.getManifest())
     const isPrimary = primary !== undefined && input.callerSeat.id === primary.id
     const requestedScope = input.scope === 'shared' && isPrimary ? 'shared' : 'seat'
@@ -472,6 +476,9 @@ export class CabinetGrowthCoordinator {
     }
 
     await this.host.withBrainWriteLock('brain:all', () => {
+      if (input.signal?.aborted) {
+        throw new Error('propose_skill aborted before persistence.')
+      }
       const list = loadGrowthProposals(this.host.dataDir)
       saveGrowthProposals(this.host.dataDir, [...list, proposal])
     })
@@ -551,6 +558,7 @@ export class CabinetGrowthCoordinator {
     readonly supersedeOld?: boolean
     readonly confirm?: boolean
     readonly principalInitiated?: boolean
+    readonly signal?: AbortSignal
   }): Promise<
     | {
       readonly ok: true
@@ -565,6 +573,9 @@ export class CabinetGrowthCoordinator {
       readonly readability?: ReturnType<typeof inspectKnowledgeDocumentReadability>
     }
   > {
+    if (input.signal?.aborted) {
+      return { ok: false, statusCode: 499, error: 'ingest_knowledge aborted before execution.' }
+    }
     if (!existsSync(input.sourceAbsPath)) {
       return { ok: false, statusCode: 404, error: `Source file not found: ${input.fileName}` }
     }
@@ -670,6 +681,9 @@ export class CabinetGrowthCoordinator {
     const shouldApplyNow = input.confirm === true && !taint.untrustedInput && !confidentialLeakRisk
 
     const proposal = await this.host.withBrainWriteLock('brain:all', () => {
+      if (input.signal?.aborted) {
+        throw new Error('ingest_knowledge aborted before persistence.')
+      }
       const superseded = findSupersededKnowledgeFile(ingestTarget.dir, input.fileName)
       let writtenAbsPath: string | undefined
       let writtenRelPath: string | undefined
@@ -1029,7 +1043,9 @@ export class CabinetGrowthCoordinator {
         },
         render: renderGrowthToolOutput,
       },
-      execute: async (rawArgs) => {
+      timeoutMs: this.host.resolveToolTimeoutMs('propose_skill', 30_000),
+      execute: async (rawArgs, exec) => {
+        if (exec.signal.aborted) return { ok: false, error: 'propose_skill aborted.' }
         const seat = this.host.resolveEffectiveSeat(agent)
         const title = typeof rawArgs.title === 'string' ? rawArgs.title : ''
         const description = typeof rawArgs.description === 'string' ? rawArgs.description : ''
@@ -1051,6 +1067,7 @@ export class CabinetGrowthCoordinator {
           ...(failureMode !== undefined ? { failureMode } : {}),
           scope,
           ...(targetSeatId !== undefined ? { targetSeatId } : {}),
+          signal: exec.signal,
         })
         if (!res.ok) return { ok: false, error: res.error }
         return {
@@ -1097,7 +1114,9 @@ export class CabinetGrowthCoordinator {
         },
         render: renderGrowthToolOutput,
       },
-      execute: async (rawArgs) => {
+      timeoutMs: this.host.resolveToolTimeoutMs('ingest_knowledge', 60_000),
+      execute: async (rawArgs, exec) => {
+        if (exec.signal.aborted) return { ok: false, error: 'ingest_knowledge aborted.', extractable: false }
         const seat = this.host.resolveEffectiveSeat(agent)
         const cwd = this.host.resolveSessionCwd(agent)
         const attachmentId = typeof rawArgs.attachmentId === 'string' ? rawArgs.attachmentId.trim() : ''
@@ -1173,6 +1192,7 @@ export class CabinetGrowthCoordinator {
             : {}),
           supersedeOld: rawArgs.supersedeOld !== false,
           confirm: rawArgs.confirm === true,
+          signal: exec.signal,
         })
         if (!res.ok) return { ok: false, error: res.error, extractable: false }
         return {

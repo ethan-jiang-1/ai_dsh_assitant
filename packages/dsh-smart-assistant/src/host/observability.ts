@@ -43,6 +43,7 @@ export interface CabinetIfcGateTrace {
     | 'write-budget-overflow-allowed'
     | 'approval-decided'
     | 'taint'
+    | 'mcp-silent-failure'
   readonly outcome: string
   readonly seatId: string
   readonly toolName: string
@@ -121,6 +122,14 @@ export interface CabinetLifecycleTrace {
   readonly detail?: string
 }
 
+export interface CabinetCircuitBreakerTrace {
+  readonly stage: 'stage1_block' | 'stage2_reject'
+  readonly code: string
+  readonly step: number
+  readonly toolName?: string
+  readonly reason: string
+}
+
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {
     'plugin:cabinet/ifc-gate': CabinetIfcGateTrace
@@ -129,6 +138,7 @@ declare module '@deepseek-ai/dsh-session/types' {
     'plugin:cabinet/effort-override': CabinetEffortOverrideTrace
     'plugin:cabinet/verify': CabinetVerifyTrace
     'plugin:cabinet/lifecycle': CabinetLifecycleTrace
+    'plugin:cabinet/circuit-breaker': CabinetCircuitBreakerTrace
   }
 }
 
@@ -139,6 +149,7 @@ export type CabinetPluginRecordType =
   | 'plugin:cabinet/effort-override'
   | 'plugin:cabinet/verify'
   | 'plugin:cabinet/lifecycle'
+  | 'plugin:cabinet/circuit-breaker'
 
 export interface CabinetHostLogEntry {
   readonly ts: string

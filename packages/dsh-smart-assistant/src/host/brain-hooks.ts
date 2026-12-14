@@ -145,10 +145,11 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     if (preStepDisposers.has(sid)) return
     // BUG-444: allow V5 pre-bound specialist subagents (`cabinet_ask`) to receive subsequent B8 deltas,
     // while keeping anonymous/plain subagents out of delta injection.
+    // Stage 2 Ring-2 circuit breaker still guards ALL live agents including unbound subagents (S2).
     const isSubagent = agent.session.header.origin === 'subagent'
-    if (isSubagent && host.getSubagentSeatBinding(sid) === undefined) return
+    const allowDeltaInjection = !isSubagent || host.getSubagentSeatBinding(sid) !== undefined
     if (typeof agent.ctx.on !== 'function') return
-    if (isSubagent) {
+    if (isSubagent && allowDeltaInjection) {
       // Seed baseline rev on first bind so Turn 1 never duplicates deltas already baked into the fresh frozen snapshot.
       host.initSessionMemoryRev(sid)
     }
@@ -158,6 +159,20 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       if (decision.kind !== 'enter' || payload.signal.aborted) return decision
       // Skip empty step proposals (turn closes without opening a step) so one-shot intent isn't lost.
       if (decision.messages.length === 0 && (payload.step === 1 || payload.messages.length > 0)) return decision
+
+      const breakerPre = host.circuitBreaker.evaluatePreStep(sid, payload.step, payload.turn)
+      if (breakerPre.action === 'stage2-reject') {
+        recordCabinetTrace(agent.session, 'plugin:cabinet/circuit-breaker', {
+          stage: 'stage2_reject',
+          code: breakerPre.code,
+          step: breakerPre.step,
+          reason: breakerPre.reason.slice(0, 200),
+        }, { logger: log })
+        log.warn(`circuit-breaker stage2_reject session=${sid} step=${breakerPre.step} code=${breakerPre.code}: ${breakerPre.reason}`)
+        return { kind: 'reject' }
+      }
+
+      if (!allowDeltaInjection) return decision
       const extra: ReturnType<typeof createUserMessage>[] = []
       const seat = host.resolveEffectiveSeat(agent)
       const delta = host.consumeMemoryDeltaForSession(sid, seat.id)

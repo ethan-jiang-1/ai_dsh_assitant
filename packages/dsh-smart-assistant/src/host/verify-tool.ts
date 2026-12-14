@@ -52,6 +52,34 @@ import {
 import { cabinetLogger, onAgentPresetSelected, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
+function isSignalAborted(signal: AbortSignal): boolean {
+  return signal.aborted
+}
+
+function racePromiseWithAbort<T>(promise: Promise<T>, signal: AbortSignal, label: string): Promise<T> {
+  if (signal.aborted) {
+    void promise.catch(() => {})
+    return Promise.reject(new Error(`${label} aborted`))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      void promise.catch(() => {})
+      reject(new Error(`${label} aborted`))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err instanceof Error ? err : new Error(String(err)))
+      },
+    )
+  })
+}
+
 const COMMON_SEARCH_OUTPUT_PROPS = {
   ok: { type: 'boolean' as const, required: true as const },
   hitCount: { type: 'integer' as const, required: true as const },
@@ -332,7 +360,11 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         render: renderSearchText,
       },
       isConcurrencySafe: () => true,
+      timeoutMs: host.resolveToolTimeoutMs('session_recall', 30_000),
       execute: async ({ query, limit }, exec) => {
+        if (exec.signal.aborted) {
+          return { ok: false, hitCount: 0, text: 'session_recall aborted.' }
+        }
         const seat = host.resolveEffectiveSeat(agent)
         if (!resolveEffectiveCapabilities(seat).sessionRecall) {
           return {
@@ -509,7 +541,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         render: renderSearchText,
       },
       isConcurrencySafe: () => true,
-      execute: async ({ query, collection, limit }) => {
+      timeoutMs: host.resolveToolTimeoutMs('kb_search', 30_000),
+      execute: async ({ query, collection, limit }, exec) => {
+        if (exec.signal.aborted) {
+          return {
+            ok: false,
+            backend: 'sqlite-fts5',
+            indexedFiles: 0,
+            hitCount: 0,
+            text: 'kb_search aborted.',
+          }
+        }
         const seat = host.resolveEffectiveSeat(agent)
         const collections = host.resolveSeatKnowledge(seat, true).filter(c => isForbiddenAuthorizedDir(c.rootPath, {
           userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir,
@@ -523,12 +565,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             text: 'No knowledge collections are configured or populated for this seat.',
           }
         }
-        const res = await host.knowledgeIndex.search({
-          query,
-          collections,
-          ...(collection !== undefined ? { collectionId: collection } : {}),
-          limit: limit ?? 6,
-        })
+        const res = await racePromiseWithAbort(
+          host.knowledgeIndex.search({
+            query,
+            collections,
+            ...(collection !== undefined ? { collectionId: collection } : {}),
+            limit: limit ?? 6,
+            signal: exec.signal,
+          }),
+          exec.signal,
+          'kb_search',
+        )
         if (res.hits.length === 0) {
           return {
             ok: true,
@@ -637,7 +684,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }],
       },
       isConcurrencySafe: () => true,
-      execute: async ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }) => {
+      timeoutMs: host.resolveToolTimeoutMs('verify_deliverable', 30_000),
+      execute: async ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }, exec) => {
+        if (exec.signal.aborted) {
+          return {
+            ok: false,
+            filePath: file_path,
+            summary: 'verify_deliverable aborted.',
+            issues: ['verify_deliverable aborted before verification started.'],
+            warnings: [],
+          }
+        }
         const seat = host.resolveEffectiveSeat(agent)
         const cwd = host.resolveSessionCwd(agent)
         const fenced = resolveAndReadFencedDeliverableTarget({
@@ -680,6 +737,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           figures: figList,
           totals: totList,
           sourceFingerprints: snaps,
+          signal: exec.signal,
         }
 
         // Track confidential local citations referenced in this verified deliverable.
@@ -709,9 +767,14 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         const COMPANION_VERIFIER_TIMEOUT_MS = 5_000
 
         for (const verifier of host.listDeliverableVerifiers()) {
+          if (isSignalAborted(exec.signal)) break
           if (verifier.id === 'cabinet:builtin-deliverable') {
             if (verifier.match !== undefined && !verifier.match(vCtx)) continue
-            const outcome = await verifier.verify(vCtx)
+            const outcome = await racePromiseWithAbort(
+              Promise.resolve(verifier.verify(vCtx)),
+              exec.signal,
+              verifier.id,
+            )
             issues.push(...outcome.issues)
             if (outcome.warnings !== undefined) warnings.push(...outcome.warnings)
             if (outcome.summaryNote !== undefined) builtinNote = outcome.summaryNote
@@ -723,7 +786,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             const matched = verifier.match === undefined ? true : verifier.match(vCtx)
             if (!matched) continue
             const outcome = await Promise.race([
-              Promise.resolve(verifier.verify(vCtx)),
+              racePromiseWithAbort(Promise.resolve(verifier.verify(vCtx)), exec.signal, verifier.id),
               new Promise<never>((_, reject) => {
                 timer = setTimeout(() => {
                   reject(new Error(`timed out after ${String(COMPANION_VERIFIER_TIMEOUT_MS)}ms`))
@@ -736,11 +799,22 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
               extraNotes.push(outcome.summaryNote.trim())
             }
           } catch (err) {
+            if (isSignalAborted(exec.signal)) break
             const detail = err instanceof Error ? err.message : String(err)
             log.warn(`companion DeliverableVerifier "${verifier.id}" failed: ${detail}`)
             issues.push(`companion verifier "${verifier.id}" failed (${detail}); verification failed closed.`)
           } finally {
             if (timer !== undefined) clearTimeout(timer)
+          }
+        }
+
+        if (isSignalAborted(exec.signal)) {
+          return {
+            ok: false,
+            filePath: targetFile,
+            summary: 'verify_deliverable aborted.',
+            issues: ['verify_deliverable aborted before completion.'],
+            warnings,
           }
         }
 

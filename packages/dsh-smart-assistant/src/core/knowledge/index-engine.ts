@@ -92,6 +92,7 @@ export interface KnowledgeSearchRequest {
   readonly collectionId?: string
   readonly limit?: number
   readonly maxSnippetChars?: number
+  readonly signal?: AbortSignal
 }
 
 export interface KnowledgeSearchResponse {
@@ -600,6 +601,9 @@ export class CabinetKnowledgeIndex {
 
   /** Search permitted knowledge collections and return section/line-anchored hits with IFC metadata. */
   async search(request: KnowledgeSearchRequest): Promise<KnowledgeSearchResponse> {
+    if (request.signal?.aborted) {
+      throw new Error('kb_search aborted')
+    }
     const query = request.query.trim()
     const limit = Math.min(Math.max(request.limit ?? 8, 1), 20)
     const maxSnippetChars = Math.min(Math.max(request.maxSnippetChars ?? 360, 80), 1_200)
@@ -687,6 +691,9 @@ export class CabinetKnowledgeIndex {
     const termSet = new Set(terms)
     const fallbackHits: KnowledgeSearchHit[] = []
     for (const file of files) {
+      if (request.signal?.aborted) {
+        throw new Error('kb_search aborted')
+      }
       const extracted = safeExtractDocumentLines(file.absolutePath)
       if (!extracted.ok || isUnextractablePdfLines(extracted.format, extracted.lines)) continue
       const { chunks } = chunkDocumentLines(extracted.lines, extracted.format)

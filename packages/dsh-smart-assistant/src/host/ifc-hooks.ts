@@ -25,6 +25,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import {
   appendIfcAuditEntry,
   checkHardGuardSync,
+  detectSilentMcpFailure,
   evaluateCrossSeatTransfer,
   extractToolPathArgs,
   extractUrlArgs,
@@ -33,7 +34,9 @@ import {
   isBrowserOrWebTool,
   isInsideDir,
   isPrivateOrReservedIp,
+  normalizeCircuitBreakerTarget,
   resolveCanonicalSync,
+  serializeCircuitArgsKey,
   DISPATCH_RESULT_SOURCE_KIND,
   MCP_RESOURCE_TOOLS,
   MEMORY_NOTICE_SOURCE_KIND,
@@ -148,6 +151,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     const sid = String(session.id)
     if (event.type === 'user/message' && TURN_BUDGET_RESET_SOURCES.has(event.data.source.kind)) {
       host.writeBudget.resetTurn(sid)
+      host.circuitBreaker.resetTurn(sid)
       return
     }
     if (event.type === 'approval/asked') {
@@ -213,13 +217,16 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   })
 
   ctx.on('agent/disposed', ({ agent }) => {
-    const prefix = `${String(agent.id)}:`
+    const sid = String(agent.id)
+    const prefix = `${sid}:`
     for (const k of pendingAskByCall.keys()) {
       if (k.startsWith(prefix)) pendingAskByCall.delete(k)
     }
     for (const k of pendingAskByApprovalId.keys()) {
       if (k.startsWith(prefix)) pendingAskByApprovalId.delete(k)
     }
+    host.subagentWriteOwnership.releaseSession(sid)
+    host.circuitBreaker.clearSession(sid)
   })
 
   // 1. Front of `tools/pre-execute`: hard deny FIRST, then Lite-IFC cross-seat ask, then write budget
@@ -459,6 +466,44 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       }
     }
 
+    // 1b-2. Concurrent subagent `deskDir` canonical path ownership mutex (preserves BUG-095/096 `overflow-allow` for single writer)
+    if (exec.agent.session.header.origin === 'subagent' && (exec.name === 'write' || exec.name === 'edit')) {
+      const cwd = host.resolveSessionCwd(exec.agent)
+      const caseFold = process.platform === 'darwin' || process.platform === 'win32'
+      const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
+      const deskCanonical = resolveCanonicalSync(host.deskDir, host.deskDir)
+      for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
+        const canonical = resolveCanonicalSync(rawPath, cwd)
+        if (!isInsideDir(fold(canonical), fold(deskCanonical))) continue
+        const ownership = host.subagentWriteOwnership.claimOrCheck(sid, canonical)
+        if (!ownership.ok) {
+          const mutexDeny = formatThreePartRefusal({
+            reason: `并发写盘冲突：路径 "${rawPath}" 已被另一活跃子席位（${ownership.ownerSessionId}）占用写入。`,
+            impact: '已拦截多子席位并发覆盖同一工作台文件，保留先占子席位写入且不影响单子席位多文件写盘。',
+            howToFix: '请改为写入本子席位独立命名的新交付文件，或等待占用该文件的子席位结束后再修改。',
+          })
+          appendIfcAuditEntry(host.dataDir, {
+            timestamp: nowIso(),
+            kind: 'hard-deny',
+            seatId: seat.id,
+            sessionId: sid,
+            toolName: exec.name,
+            outcome: 'denied',
+            detail: mutexDeny.slice(0, 240),
+          })
+          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+            kind: 'hard-deny',
+            outcome: 'denied',
+            seatId: seat.id,
+            toolName: exec.name,
+            reason: mutexDeny.slice(0, 200),
+          }, { logger: log })
+          log.warn(`hard-deny(subagent-write-mutex) seat=${seat.id} sid=${sid} owner=${ownership.ownerSessionId} path=${canonical}`)
+          return { kind: 'deny', reason: mutexDeny }
+        }
+      }
+    }
+
     // 1c. Per-turn persistent write budget hard confirmation (`>= hardLimit`)
     if (exec.name === 'write' || exec.name === 'edit') {
       const targetPath = typeof args.file_path === 'string'
@@ -645,18 +690,59 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     // independent of hook ordering.
     host.observeAgent(exec.agent)
 
+    const errInfo = (result as { readonly error?: { readonly info?: { readonly name?: unknown; readonly code?: unknown } } }).error?.info
+    const isNonDispatchedLocalError =
+      errInfo?.name === 'ToolNotFoundError'
+      || errInfo?.code === 'UNKNOWN_TOOL'
+      || errInfo?.code === 'ABORTED'
+      || errInfo?.code === 'ABORTED_BEFORE_DISPATCH'
+
     if (result.isError) {
       // BUG-629: remote untrusted tools returning HTTP 4xx/5xx or error payloads enter LLM context.
       // Propagate taint iff the call actually dispatched (`tools/execute` ran) and was not aborted/missing.
-      const errInfo = (result as { readonly error?: { readonly info?: { readonly name?: unknown; readonly code?: unknown } } }).error?.info
-      const isNonDispatchedLocalError =
-        errInfo?.name === 'ToolNotFoundError'
-        || errInfo?.code === 'UNKNOWN_TOOL'
-        || errInfo?.code === 'ABORTED'
-        || errInfo?.code === 'ABORTED_BEFORE_DISPATCH'
       if (dispatchedExecs.has(exec) && !isNonDispatchedLocalError) {
         applyPolicyTaint(exec.agent, exec.name, args, ':error')
       }
+    }
+
+    // 4a-0. Stage 1 Ring-2 Circuit Breaker (`tools/post-execute` block + notice so grace step can summarize)
+    const shouldEvaluateBreaker = !result.isError || (dispatchedExecs.has(exec) && !isNonDispatchedLocalError)
+    if (shouldEvaluateBreaker) {
+      const breakerDecision = host.circuitBreaker.recordToolOutcome(sid, {
+        toolName: exec.name,
+        target: normalizeCircuitBreakerTarget(exec.name, args),
+        argsKey: serializeCircuitArgsKey(args),
+        isError: result.isError,
+      })
+      if (breakerDecision.action === 'stage1-block') {
+        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/circuit-breaker', {
+          stage: 'stage1_block',
+          code: breakerDecision.code,
+          step: breakerDecision.step,
+          toolName: exec.name,
+          reason: breakerDecision.reason.slice(0, 200),
+        }, { logger: log })
+        const stopNotice = createUserMessage({
+          content: [{
+            type: 'text',
+            text: `安全熔断提示（Stage 1 · ${breakerDecision.code}）：${breakerDecision.reason} 请立即停止继续调用工具，直接基于目前已核实的结果向用户汇报进展、已完成项与阻塞原因。`,
+          }],
+          source: {
+            kind: MEMORY_NOTICE_SOURCE_KIND,
+            form: 'notice',
+            summary: `安全熔断提示（${breakerDecision.code}）`,
+          },
+        })
+        return {
+          kind: 'block',
+          feedback: [{ type: 'text', text: `${breakerDecision.reason} ${breakerDecision.guidance}` }],
+          info: { name: 'CabinetCircuitBreakerError', code: 'CABINET_CIRCUIT_BREAKER' },
+          additionalContexts: [...(decision.additionalContexts ?? []), stopNotice],
+        }
+      }
+    }
+
+    if (result.isError) {
       return decision
     }
 
@@ -714,6 +800,8 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       }
     }
 
+    const extraPostContexts: Array<ReturnType<typeof createUserMessage>> = []
+
     // 4b. Committed write budget tracking & soft reminder via `additionalContexts`
     if (exec.name === 'write' || exec.name === 'edit') {
       const committed = host.writeBudget.recordCommittedWrite(sid, exec.name)
@@ -747,12 +835,45 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
               : `写盘额度 ${committed}/${cap}`,
           },
         })
-        if (decision.kind === 'accept') {
-          return {
-            ...decision,
-            additionalContexts: [...(decision.additionalContexts ?? []), notice],
-          }
-        }
+        extraPostContexts.push(notice)
+      }
+    }
+
+    // 4c. External `mcp__*` / shared resource HTTP-200 silent failure detector
+    if (exec.name.startsWith('mcp__') || MCP_RESOURCE_TOOLS.has(exec.name)) {
+      const resultText = result.content
+        .filter((b): b is { readonly type: 'text'; readonly text: string } => b.type === 'text' && typeof b.text === 'string')
+        .map(b => b.text)
+        .join('\n')
+      const silentFailure = detectSilentMcpFailure(resultText)
+      if (silentFailure !== undefined) {
+        const seat = host.resolveEffectiveSeat(exec.agent)
+        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+          kind: 'mcp-silent-failure',
+          outcome: 'warned',
+          seatId: seat.id,
+          toolName: exec.name,
+          reason: silentFailure.slice(0, 200),
+        }, { logger: log })
+        log.warn(`mcp-silent-failure seat=${seat.id} tool=${exec.name}: ${silentFailure}`)
+        extraPostContexts.push(createUserMessage({
+          content: [{
+            type: 'text',
+            text: `外部工具静默故障警示：${exec.name} 虽返回 HTTP-200（isError=false），但响应载荷表明异常或截断（${silentFailure}）。严禁将其当作完整成功结果，请核查重试或如实告知受阻原因。`,
+          }],
+          source: {
+            kind: MEMORY_NOTICE_SOURCE_KIND,
+            form: 'notice',
+            summary: `外部工具静默失败警告（${exec.name}）`,
+          },
+        }))
+      }
+    }
+
+    if (extraPostContexts.length > 0 && decision.kind === 'accept') {
+      return {
+        ...decision,
+        additionalContexts: [...(decision.additionalContexts ?? []), ...extraPostContexts],
       }
     }
 

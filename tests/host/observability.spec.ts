@@ -184,6 +184,12 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       seatId: 'beta',
       sessionId: 'sess-beta',
     })
+    recordCabinetTrace(session, 'plugin:cabinet/circuit-breaker', {
+      stage: 'stage1_block',
+      code: 'max-turn-steps',
+      step: 23,
+      reason: 'soft step wall probe',
+    })
     // Wait for microtasks to flush deferred records
     await new Promise<void>((resolve) => { queueMicrotask(() => { queueMicrotask(resolve) }) })
 
@@ -197,6 +203,7 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       'plugin:cabinet/lifecycle',
       'plugin:cabinet/memory',
       'plugin:cabinet/verify',
+      'plugin:cabinet/circuit-breaker',
     ]))
     for (const ev of session.ownEvents()) {
       expect(ev.ignorable).toBe(true)

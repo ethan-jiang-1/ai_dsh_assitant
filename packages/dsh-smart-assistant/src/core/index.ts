@@ -60,6 +60,7 @@ export * from './ifc/write-approver.ts'
 export * from './ifc/budget.ts'
 export * from './ifc/audit.ts'
 export * from './ifc/calc.ts'
+export * from './ifc/circuit-breaker.ts'
 
 export * from './verify/criteria.ts'
 export * from './verify/verifier.ts'

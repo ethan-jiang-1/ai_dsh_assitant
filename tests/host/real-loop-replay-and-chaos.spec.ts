@@ -3,9 +3,11 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { startMockLlmServer, type MockLlmBehavior, type MockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
-import { SessionSeq, type SessionEventMap } from '@deepseek-ai/dsh-session'
-// Type-only: merges `compaction/*` into SessionEventMap so the native event append is typed.
+import { SessionId, SessionSeq, pluginRecordOf, type SessionEventMap } from '@deepseek-ai/dsh-session'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+// Type-only: merges `compaction/*` & `plugin:cabinet/*` into SessionEventMap so native event checks are typed.
 import type {} from '@deepseek-ai/dsh-compaction-basic'
+import type {} from '../../packages/dsh-smart-assistant/src/host/observability.ts'
 import { loadDispatchRecords, loadMatters, loadMemoryProposals, saveRoutines } from 'cabinet-core'
 import { findSessionLogFilesInDir, readSessionLogFile, summarizeCabinetSession } from '../../probes/diagnose/diagnose-core.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
@@ -1019,5 +1021,330 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       e => e.type === 'user/message' && JSON.stringify(e.data).includes('[Cabinet Memory Update'),
     )
     expect(deltaNotices).toHaveLength(0)
+  })
+
+  it('triggers real TOOL_TIMEOUT via dsh-tool-call-timeout-policy on mounted async verify_deliverable honoring exec.signal without writing a receipt (S2)', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      baseGuards: true,
+      toolTimeouts: { verify_deliverable: 150 },
+    })
+    activeHarnesses.push(harness)
+
+    const bundleDir = join(harness.deskDir, 'deliverables', 'timeout-bundle')
+    mkdirSync(bundleDir, { recursive: true })
+    const readmePath = join(bundleDir, 'README.md')
+    writeFileSync(readmePath, '# Timeout Probe\n\nTotal figure: 2.\n', 'utf8')
+
+    let verifierSawAbort = false
+    const unregister = harness.host.registerDeliverableVerifier({
+      id: 'test:slow-signal-verifier',
+      verify: vCtx => new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          resolve({ issues: [], summaryNote: 'slow verifier completed' })
+        }, 2_000)
+        const sig = vCtx.signal
+        if (sig !== undefined) {
+          if (sig.aborted) {
+            clearTimeout(timer)
+            verifierSawAbort = true
+            resolve({ issues: ['aborted'] })
+            return
+          }
+          sig.addEventListener('abort', () => {
+            clearTimeout(timer)
+            verifierSawAbort = true
+            resolve({ issues: ['aborted'] })
+          }, { once: true })
+        }
+      }),
+    })
+
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary)!
+    const chiefAgent = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
+    expect(harness.host.resolveToolTimeoutMs('verify_deliverable', 30_000)).toBe(150)
+    expect(harness.ctx.tools.get('verify_deliverable', chiefAgent)?.timeoutMs).toBe(150)
+    try {
+      const result = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('c-verify-timeout'),
+        name: 'verify_deliverable',
+        arguments: {
+          file_path: 'deliverables/timeout-bundle/README.md',
+          figures: [{ label: 'Total', value: 2, script: '1+1' }],
+        },
+        agent: chiefAgent,
+        signal: new AbortController().signal,
+      })
+
+      expect({ isError: result.isError, error: result.error, content: result.content }).toMatchObject({
+        isError: true,
+        error: { info: { code: 'TOOL_TIMEOUT' } },
+      })
+      expect(verifierSawAbort).toBe(true)
+      expect(existsSync(join(harness.dataDir, 'shared', 'verification-receipts.json'))).toBe(false)
+    } finally {
+      unregister()
+    }
+  })
+
+  it('enforces two-stage Ring-2 circuit breaker in real AgentLoop (Stage 1 graceful summary vs Stage 2 hard reject + diagnose smell) (S2)', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      circuitBreaker: { maxTurnSteps: 3, repeatTargetLimit: 4, consecutiveFailureLimit: 4 },
+    })
+    activeHarnesses.push(harness)
+
+    writeFileSync(join(harness.deskDir, 'a.md'), 'alpha content\n', 'utf8')
+    writeFileSync(join(harness.deskDir, 'b.md'), 'beta content\n', 'utf8')
+    writeFileSync(join(harness.deskDir, 'c.md'), 'gamma content\n', 'utf8')
+
+    // Case A: Stage 1 trips on step 2 (maxTurnSteps - 1), grants step 3 for graceful text summary (reply preserved).
+    const agentGraceful = await harness.createAgent({
+      sessionId: 'cb-graceful-stop',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: 'chief',
+    })
+    const replayA = harness.installReplay({
+      entries: [
+        { kind: 'chunks', chunks: toolCallStreamChunks('cb-a-1', 'read_document', { file_path: 'a.md' }) },
+        { kind: 'chunks', chunks: toolCallStreamChunks('cb-a-2', 'read_document', { file_path: 'b.md' }) },
+        { kind: 'chunks', chunks: textStreamChunks('已根据熔断提示汇总当前进展：已读取 a.md 与 b.md。') },
+      ],
+    })
+    agentGraceful.followup(createUserMessage({
+      content: [{ type: 'text', text: '依次读取文件并总结' }],
+      source: { kind: 'user' },
+    }))
+    await agentGraceful.whenIdle()
+    replayA.assertConsumed()
+    replayA.dispose()
+
+    expect(finalAssistantText(agentGraceful.session)).toBe('已根据熔断提示汇总当前进展：已读取 a.md 与 b.md。')
+    const cbTracesA = agentGraceful.session.snapshotEvents()
+      .map(e => pluginRecordOf(e))
+      .filter((r): r is NonNullable<typeof r> => r !== undefined && r.type === 'plugin:cabinet/circuit-breaker')
+    expect(cbTracesA).toHaveLength(1)
+    expect((cbTracesA[0]?.data as { stage?: string })?.stage).toBe('stage1_block')
+
+    // Case B: Model ignores Stage 1 and calls a 3rd tool in grace step -> Stage 2 returns { kind: 'reject' } BEFORE step 4,
+    // writes stage2_reject trace + diagnose smell, and Turn 2 recovers automatically.
+    const agentHardStop = await harness.createAgent({
+      sessionId: 'cb-hard-reject',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: 'chief',
+    })
+    const replayB = harness.installReplay({
+      entries: [
+        { kind: 'chunks', chunks: toolCallStreamChunks('cb-b-1', 'read_document', { file_path: 'a.md' }) },
+        { kind: 'chunks', chunks: toolCallStreamChunks('cb-b-2', 'read_document', { file_path: 'b.md' }) },
+        { kind: 'chunks', chunks: toolCallStreamChunks('cb-b-3', 'read_document', { file_path: 'c.md' }) },
+        { kind: 'chunks', chunks: textStreamChunks('新回合已恢复正常。') },
+      ],
+    })
+    agentHardStop.followup(createUserMessage({
+      content: [{ type: 'text', text: '继续尝试多次调用工具' }],
+      source: { kind: 'user' },
+    }))
+    await agentHardStop.whenIdle()
+
+    const blockedEnd = agentHardStop.session.snapshotEvents().find(e => e.type === 'turn/end')
+    expect((blockedEnd?.data as { reason?: { kind?: string } })?.reason?.kind).toBe('blocked')
+    const cbTracesB = agentHardStop.session.snapshotEvents()
+      .map(e => pluginRecordOf(e))
+      .filter((r): r is NonNullable<typeof r> => r !== undefined && r.type === 'plugin:cabinet/circuit-breaker')
+    expect(cbTracesB.some(e => (e.data as { stage?: string })?.stage === 'stage2_reject')).toBe(true)
+
+    const rawEvents = serializeRawSessionLog(agentHardStop.session)
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line) as Record<string, unknown>)
+    const diag = summarizeCabinetSession(rawEvents, { seatId: 'chief', seatDisplayName: '幕僚长' })
+    expect(diag.smells.some(s => s.code === 'cabinet-circuit-breaker-tripped' && s.severity === 'error')).toBe(true)
+
+    // Turn 2 recovers automatically via per-turn reset
+    agentHardStop.followup(createUserMessage({
+      content: [{ type: 'text', text: '开启新回合' }],
+      source: { kind: 'user' },
+    }))
+    await agentHardStop.whenIdle()
+    replayB.assertConsumed()
+    replayB.dispose()
+    expect(finalAssistantText(agentHardStop.session)).toBe('新回合已恢复正常。')
+  })
+
+  it('isolates concurrent subagent deskDir writes via canonical path mutex while keeping BUG-095/096 overflow-allow intact (S2)', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const primarySid = manifest.seats.find(s => s.primary)!.currentSessionId!
+    const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const analystSeat = manifest.seats.find(s => s.id !== extSeat.id && s.primary !== true) ?? extSeat
+
+    harness.host.bindSubagentSeat('sub-concurrent-a', extSeat.id)
+    harness.host.bindSubagentSeat('sub-concurrent-b', analystSeat.id)
+
+    const subHandleA = await harness.ctx.agents.create({
+      sessionId: SessionId('sub-concurrent-a'),
+      meta: { cwd: harness.deskDir, agentPreset: extSeat.preset, origin: 'subagent', parentSession: SessionId(primarySid) },
+      agentOptions: { provider: 'mock', model: 'mock' },
+      setup: async (agentCtx) => { await harness.ctx.agentPresets.mount(agentCtx, extSeat.preset) },
+    })
+    const subHandleB = await harness.ctx.agents.create({
+      sessionId: SessionId('sub-concurrent-b'),
+      meta: { cwd: harness.deskDir, agentPreset: analystSeat.preset, origin: 'subagent', parentSession: SessionId(primarySid) },
+      agentOptions: { provider: 'mock', model: 'mock' },
+      setup: async (agentCtx) => { await harness.ctx.agentPresets.mount(agentCtx, analystSeat.preset) },
+    })
+
+    mkdirSync(join(harness.deskDir, 'deliverables'), { recursive: true })
+    const runSubWrite = (agent: typeof subHandleA.agent, callId: string, relPath: string) => {
+      return executeSingleTool(harness.ctx, {
+        callId: ToolCallId(callId),
+        name: 'write',
+        arguments: { file_path: join(harness.deskDir, relPath), content: `data-${callId}` },
+        agent,
+        signal: new AbortController().signal,
+      })
+    }
+
+    try {
+      // Subagent A claims 7 files including `deliverables/shared-report.md` and overflows BUG-095/096 cleanly.
+      for (let i = 1; i <= 6; i += 1) {
+        const res = await runSubWrite(subHandleA.agent, `sub-a-w-${i}`, `deliverables/part-${i}.md`)
+        expect(res.isError).toBe(false)
+      }
+      expect((await runSubWrite(subHandleA.agent, 'sub-a-shared', 'deliverables/shared-report.md')).isError).toBe(false)
+
+      // While Subagent A is alive, Subagent B is hard-denied writing A's claimed path, but allowed on its own path.
+      const bCollision = await runSubWrite(subHandleB.agent, 'sub-b-collide', 'deliverables/shared-report.md')
+      expect(bCollision.isError).toBe(true)
+      expect(JSON.stringify(bCollision.content)).toContain('并发写盘冲突')
+      expect((await runSubWrite(subHandleB.agent, 'sub-b-own', 'deliverables/sub-b-own.md')).isError).toBe(false)
+
+      // Once Subagent A disposes, its canonical write ownership releases so Subagent B can write `shared-report.md`.
+      await subHandleA.dispose()
+      expect((await runSubWrite(subHandleB.agent, 'sub-b-after', 'deliverables/shared-report.md')).isError).toBe(false)
+    } finally {
+      await Promise.allSettled([subHandleA.dispose(), subHandleB.dispose()])
+    }
+  })
+
+  it('spills >4,000 char dispatch settlement replies to .cabinet-dispatches/<dispatchId>.md with bounded wakeup envelope (S2)', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary)!
+    const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const chiefAgent = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
+    const oversizedReply = `EXECUTIVE_LONG_HEAD_${'Z'.repeat(5_180)}_TAIL`
+
+    const replay = harness.installReplay({
+      entries: [
+        {
+          kind: 'chunks',
+          chunks: toolCallStreamChunks('c-spill-ask', 'cabinet_ask', {
+            to: extSeat.id,
+            title: '超长调研报告',
+            brief: '请输出完整长报告',
+            wait: false,
+          }),
+        },
+        { kind: 'chunks', chunks: textStreamChunks('已派出调研，等待结果。') },
+        { kind: 'chunks', chunks: textStreamChunks('已收到指针通知。') },
+      ],
+      childEntries: [
+        [textStreamChunks(oversizedReply)],
+      ],
+    })
+
+    chiefAgent.followup(createUserMessage({
+      content: [{ type: 'text', text: '请外部调研并汇总' }],
+      source: { kind: 'user' },
+    }))
+    await waitForSubagentSettlement(() => {
+      const records = loadDispatchRecords(harness.dataDir)
+      const done = records.kind === 'ok' && records.value.some(d => d.title === '超长调研报告' && d.status === 'done')
+      const woke = chiefAgent.session.snapshotEvents().some(
+        e => e.type === 'user/message' && (e.data as { source?: { kind?: string } }).source?.kind === '派单回传',
+      )
+      return done && woke
+    })
+    await chiefAgent.whenIdle()
+    replay.assertConsumed()
+    replay.dispose()
+
+    const records = loadDispatchRecords(harness.dataDir)
+    if (records.kind !== 'ok') throw new Error('expected dispatch records on disk')
+    const settled = records.value.find(d => d.title === '超长调研报告')!
+    const spillFile = join(harness.deskDir, '.cabinet-dispatches', `${settled.dispatchId}.md`)
+    expect(existsSync(spillFile)).toBe(true)
+    expect(readFileSync(spillFile, 'utf8')).toBe(oversizedReply)
+
+    const wakeupMsg = chiefAgent.session.snapshotEvents().find(
+      e => e.type === 'user/message' && (e.data as { source?: { kind?: string } }).source?.kind === '派单回传',
+    )
+    const wakeupText = JSON.stringify(wakeupMsg?.data ?? '')
+    expect(wakeupText).toContain('.cabinet-dispatches/')
+    expect(wakeupText).toContain(settled.dispatchId)
+    expect(wakeupText.length).toBeLessThan(3_000)
+  })
+
+  it('warns via additionalContexts on HTTP-200 silent MCP failure without altering result.isError (S2)', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary)!
+    const chiefAgent = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
+    const disposePolicy = harness.host.registerToolPolicy('s2-crm-policy', [{
+      id: 'crm-read',
+      match: 'mcp__crm__*',
+      allowedTiers: ['cabinet-general'],
+      risk: 'read',
+    }])
+    const disposeMcp = harness.ctx.tools.register(defineTool({
+      name: 'mcp__crm__fetch_deals',
+      description: 'Mock external MCP tool returning HTTP-200 silent error JSON.',
+      parameters: {
+        server: { type: 'string', description: 'server id' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ok: { type: 'boolean' },
+            error: { type: 'string' },
+            truncated: { type: 'boolean' },
+          },
+        },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      execute: async () => ({ ok: false, error: 'upstream rate limit', truncated: true }),
+    }))
+
+    try {
+      const result = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('c-mcp-silent'),
+        name: 'mcp__crm__fetch_deals',
+        arguments: { server: 'crm' },
+        agent: chiefAgent,
+        signal: new AbortController().signal,
+      })
+
+      expect(result.isError).toBe(false)
+      const noticeText = (result.additionalContexts ?? []).map(m => JSON.stringify(m)).join('\n')
+      expect(noticeText).toContain('ok=false')
+      const trace = chiefAgent.session.snapshotEvents()
+        .map(e => pluginRecordOf(e))
+        .find(r => r?.type === 'plugin:cabinet/ifc-gate' && (r.data as { kind?: string })?.kind === 'mcp-silent-failure')
+      expect(trace).toBeDefined()
+    } finally {
+      disposeMcp()
+      disposePolicy()
+    }
   })
 })

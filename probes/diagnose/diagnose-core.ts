@@ -1342,6 +1342,17 @@ export function summarizeCabinetSession(
           addSmell('l0-overwrite-or-effort-miss', 'warn', `Primary seat effort override did not apply (${stringOrEmpty(data.reason)})`)
         }
       }
+      if (type === 'plugin:cabinet/circuit-breaker') {
+        const stage = stringOrEmpty(data.stage) || 'unknown'
+        const code = stringOrEmpty(data.code) || 'unknown'
+        const detail = stringOrEmpty(data.reason)
+        const sev = stage === 'stage2_reject' ? 'error' : 'warn'
+        addSmell(
+          'cabinet-circuit-breaker-tripped',
+          sev,
+          `Ring-2 circuit breaker ${stage} (${code}${detail !== '' ? `: ${detail}` : ''})`,
+        )
+      }
     }
   }
 

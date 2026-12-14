@@ -22,8 +22,10 @@ import {
   CabinetKnowledgeIndex,
   PACK_MANIFEST_FILE,
   SafeBoundaryFs,
+  SubagentWriteOwnership,
   TAINT_STATE_RELATIVE_PATH,
   TaintTracker,
+  TurnCircuitBreaker,
   TurnWriteBudget,
   WriteApproverState,
   asRelativePath,
@@ -71,6 +73,7 @@ import {
   type ToolPolicyDecision,
   type ToolPolicyRuleInput,
   type ToolPolicySnapshot,
+  type TurnCircuitBreakerConfig,
 } from '../core/index.ts'
 import { cabinetLogger, getOptionalCtxService, installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
 
@@ -89,6 +92,10 @@ export interface CabinetHostConfig {
   diagnosticsCommand?: boolean
   /** Optional DNS lookup override for Layer 2 `web_fetch` SSRF verification (defaults to `dns/promises.lookup`). */
   ssrfLookup?: (hostname: string) => Promise<readonly string[]>
+  /** Optional per-turn circuit breaker threshold overrides (fail-closed positive integers). */
+  circuitBreaker?: TurnCircuitBreakerConfig
+  /** Optional per-tool timeout overrides in ms (positive finite numbers override async host tool defaults). */
+  toolTimeouts?: Readonly<Record<string, number>>
 }
 
 export type TurnDepthMode = 'quick' | 'deep'
@@ -163,8 +170,13 @@ export class CabinetHostService extends Service {
   readonly writeApprover = new WriteApproverState()
   /** Per-turn write counter enforcing soft warnings and hard confirmation limits. */
   readonly writeBudget = new TurnWriteBudget()
+  /** Two-stage per-session Ring-2 circuit breaker guarding unbounded steps and repeat loops. */
+  readonly circuitBreaker: TurnCircuitBreaker
+  /** Active-subagent canonical `deskDir` path ownership mutex. */
+  readonly subagentWriteOwnership = new SubagentWriteOwnership()
   /** Process-level rotating logger handle exposed for diagnostics and teardown. */
   readonly observability: CabinetHostLogger
+  private readonly toolTimeoutOverrides: Readonly<Record<string, number>>
 
   private manifest: CabinetManifest
   private activeDeskDir: string
@@ -196,6 +208,8 @@ export class CabinetHostService extends Service {
   constructor(ctx: Context, config: CabinetHostConfig = {}) {
     super(ctx, 'cabinetHost')
     if (config.ssrfLookup !== undefined) this.ssrfLookup = config.ssrfLookup
+    this.circuitBreaker = new TurnCircuitBreaker(config.circuitBreaker)
+    this.toolTimeoutOverrides = config.toolTimeouts ?? {}
     this.dshHome = resolveDshHome()
     this.userHome = homedir()
     this.packageDir = resolvePackageRoot()
@@ -307,6 +321,22 @@ export class CabinetHostService extends Service {
   /** Return the active clean desk directory path. */
   get deskDir(): string {
     return this.activeDeskDir
+  }
+
+  /**
+   * Resolve declarative `timeoutMs` for an async host tool with fail-closed override validation.
+   * @param toolName - Host tool name registered under `cabinetHost`.
+   * @param defaultMs - Default timeout budget in milliseconds when no positive override is configured.
+   * @returns Resolved positive integer timeout in milliseconds.
+   */
+  resolveToolTimeoutMs(toolName: string, defaultMs: number): number {
+    const raw = Object.hasOwn(this.toolTimeoutOverrides, toolName)
+      ? this.toolTimeoutOverrides[toolName]
+      : undefined
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      return Math.max(1, Math.floor(raw))
+    }
+    return defaultMs
   }
 
   /**

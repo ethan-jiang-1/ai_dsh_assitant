@@ -30,6 +30,8 @@ export interface DeliverableVerificationContext {
   readonly totals: readonly FigureTotal[]
   /** Optional source freshness fingerprints supplied by the caller. */
   readonly sourceFingerprints: readonly SourceFingerprint[]
+  /** Optional caller abort signal propagated from `verify_deliverable` `exec.signal` (S2). */
+  readonly signal?: AbortSignal
 }
 
 /** Deterministic outcome returned by a registered {@link DeliverableVerifier}. */

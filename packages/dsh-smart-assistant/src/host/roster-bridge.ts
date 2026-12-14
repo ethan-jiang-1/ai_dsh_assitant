@@ -643,6 +643,7 @@ export class CabinetRosterService extends Service {
     readonly initialSeat?: string
     readonly initialTaskTitle?: string
     readonly contextFiles?: readonly string[]
+    readonly signal?: AbortSignal
   }): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
     return this.matters.openMatter(input)
   }
@@ -880,8 +881,12 @@ export class CabinetRosterService extends Service {
           }]
         },
       },
-      execute: async ({ title, brief, matterId, asNew, initialSeat, initialTaskTitle, contextFiles }) => {
+      timeoutMs: this.ctx.cabinetHost.resolveToolTimeoutMs('cabinet_open_matter', 60_000),
+      execute: async ({ title, brief, matterId, asNew, initialSeat, initialTaskTitle, contextFiles }, exec) => {
         try {
+          if (exec.signal.aborted) {
+            return { ok: false, error: 'cabinet_open_matter aborted.' }
+          }
           const gate = this.wouldGateOpenMatter({
             title,
             originSessionId: sid,
@@ -905,6 +910,7 @@ export class CabinetRosterService extends Service {
             ...(initialSeat !== undefined ? { initialSeat } : {}),
             ...(initialTaskTitle !== undefined ? { initialTaskTitle } : {}),
             ...(contextFiles !== undefined ? { contextFiles } : {}),
+            signal: exec.signal,
           })
           return {
             ok: true,

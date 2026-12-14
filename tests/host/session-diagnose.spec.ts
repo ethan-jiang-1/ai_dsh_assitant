@@ -805,4 +805,32 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     expect(mdPlain).toContain('# 季度财务复盘对话')
     expect(mdPlain).toContain('Q4 预算执行率当前为 82.4%。')
   })
+
+  it('flags cabinet-circuit-breaker-tripped smells from plugin:cabinet/circuit-breaker traces (S2)', () => {
+    const events: Record<string, unknown>[] = [
+      { type: 'session', version: 4, id: 'sess-cb', cwd: '/tmp/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'turn/start', time: 1010, data: { turn: 1 } },
+      { type: 'user/message', time: 1020, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'run' }] } },
+      {
+        type: 'plugin:cabinet/circuit-breaker',
+        ignorable: true,
+        seq: 4,
+        time: 1050,
+        data: { stage: 'stage1_block', code: 'repeat-tool-target', toolName: 'read_document', step: 3, reason: 'Repeated 4 calls on target' },
+      },
+      {
+        type: 'plugin:cabinet/circuit-breaker',
+        ignorable: true,
+        seq: 6,
+        time: 1080,
+        data: { stage: 'stage2_reject', code: 'stage1-ignored', step: 4, reason: 'Stage 1 stop notice ignored' },
+      },
+    ]
+
+    const summary = summarizeCabinetSession(events, { seatId: 'chief', seatDisplayName: '幕僚长' })
+    const cbSmells = summary.smells.filter(s => s.code === 'cabinet-circuit-breaker-tripped')
+    expect(cbSmells).toHaveLength(2)
+    expect(cbSmells.some(s => s.severity === 'warn' && s.detail.includes('repeat-tool-target'))).toBe(true)
+    expect(cbSmells.some(s => s.severity === 'error' && s.detail.includes('Stage 1'))).toBe(true)
+  })
 })

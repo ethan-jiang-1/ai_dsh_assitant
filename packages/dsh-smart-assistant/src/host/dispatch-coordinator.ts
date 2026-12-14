@@ -8,6 +8,7 @@
  * @module dsh-smart-assistant/host/dispatch-coordinator
  */
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
@@ -16,7 +17,10 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
   appendDispatchStep,
+  atomicWriteFileSync,
   DISPATCH_RESULT_SOURCE_KIND,
+  DISPATCH_SPILLOVER_INLINE_CHARS,
+  formatBoundedDispatchReply,
   loadDispatchRecords,
   markInterruptedDispatchesOnBoot,
   resolveDeliveredStatus,
@@ -730,6 +734,21 @@ export class DispatchCoordinator {
       return
     }
 
+    const host = this.ctx.cabinetHost
+    const spillReply = (dispatchId: string, rawReply: string): string => {
+      if (rawReply.length <= DISPATCH_SPILLOVER_INLINE_CHARS) return rawReply
+      const safeId = dispatchId.replace(/[^A-Za-z0-9._-]/gu, '_')
+      const relPath = `.cabinet-dispatches/${safeId}.md`
+      const absPath = join(host.deskDir, relPath)
+      try {
+        atomicWriteFileSync(absPath, rawReply)
+        return formatBoundedDispatchReply(rawReply, relPath).text
+      } catch (err) {
+        this.dispatchLog.warn(`failed to spill oversized reply for ${dispatchId}: ${err instanceof Error ? err.message : String(err)}`)
+        return formatBoundedDispatchReply(rawReply, `${relPath} (spill failed; in-memory bounded)`).text
+      }
+    }
+
     const sections: string[] = []
     const deliveredBatch: PendingSettlement[] = []
     for (const item of batch) {
@@ -745,8 +764,9 @@ export class DispatchCoordinator {
       }
       if (live.status === 'error') {
         deliveredBatch.push(item)
+        const boundedErrorReply = spillReply(live.dispatchId, reply)
         sections.push(
-          `[${live.dispatchId}] ${live.toDisplayName} 在处理「${live.title}」时执行失败（${live.reason ?? 'error'}）：\n${reply}`,
+          `[${live.dispatchId}] ${live.toDisplayName} 在处理「${live.title}」时执行失败（${live.reason ?? 'error'}）：\n${boundedErrorReply}`,
         )
         continue
       }
@@ -762,9 +782,10 @@ export class DispatchCoordinator {
         continue
       }
       deliveredBatch.push(item)
+      const boundedReply = spillReply(live.dispatchId, reply)
       const body = preset === 'cabinet-external' || live.taintProvenance === 'web-tainted'
-        ? wrapUntrustedExternalContent(`${live.toSeatId}:${live.dispatchId}`, reply)
-        : reply
+        ? wrapUntrustedExternalContent(`${live.toSeatId}:${live.dispatchId}`, boundedReply)
+        : boundedReply
       sections.push(`[${live.dispatchId}] ${live.toDisplayName}（${preset ?? 'specialist'}）已完成「${live.title}」:\n${body}`)
     }
     if (sections.length === 0) return
@@ -891,10 +912,14 @@ export class DispatchCoordinator {
             : `[cabinet_ask ${value.status} | to=${value.to} | dispatchId=${value.dispatchId}${value.title ? ` | title=${value.title}` : ''}] ${value.reason ?? ''}${value.guidance ? `\n${value.guidance}` : ''}`,
         }],
       },
+      timeoutMs: this.ctx.cabinetHost.resolveToolTimeoutMs('cabinet_ask', 300_000),
       execute: async ({ to, title, brief, contextFiles, wait }, exec) => {
         const seat = host.resolveEffectiveSeat(agent)
         const dispatchId = `dsp-${randomUUID().slice(0, 12)}`
         const taskTitle = (title ?? '').trim() || brief.trim().replace(/\s+/g, ' ').slice(0, 28) || '后台任务'
+        if (exec.signal.aborted) {
+          return { status: 'error', to, dispatchId, title: taskTitle, reason: 'Dispatch aborted before execution.' }
+        }
         const targetSeat = host.getSeatById(to)
         if (targetSeat === undefined || targetSeat.disabled === true) {
           return { status: 'error', to, dispatchId, title: taskTitle, reason: `Unknown or disabled target seat "${to}".` }
@@ -1075,7 +1100,8 @@ export class DispatchCoordinator {
           this.activationAbortControllers.set(dispatchId, activationAbort)
           const onExecAbortForStart = (): void => { activationAbort.abort() }
           if (shouldWait) {
-            if (exec.signal.aborted) activationAbort.abort()
+            const isExecAborted = (): boolean => exec.signal.aborted
+            if (isExecAborted()) activationAbort.abort()
             else exec.signal.addEventListener('abort', onExecAbortForStart, { once: true })
           }
           try {

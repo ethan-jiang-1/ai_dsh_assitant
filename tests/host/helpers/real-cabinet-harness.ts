@@ -80,6 +80,7 @@ import * as cabinetHost from '../../../packages/dsh-smart-assistant/src/index.ts
 import { type CabinetHostService } from '../../../packages/dsh-smart-assistant/src/index.ts'
 import * as cabinetRoster from '../../../packages/dsh-smart-assistant/src/roster.ts'
 import { type CabinetRosterService } from '../../../packages/dsh-smart-assistant/src/roster.ts'
+import type { TurnCircuitBreakerConfig } from 'cabinet-core'
 import {
   DEFAULT_DEEPSEEK_MODEL,
   resolveDshLiveCredentials,
@@ -129,6 +130,10 @@ export interface RealCabinetHarnessOptions {
   readonly seedStorageFiles?: Record<string, string>
   /** Optional DNS lookup override passed to `cabinetHost` for Layer 2 SSRF tests. */
   readonly ssrfLookup?: (hostname: string) => Promise<readonly string[]>
+  /** Optional per-turn Ring-2 circuit breaker threshold overrides passed to `cabinetHost`. */
+  readonly circuitBreaker?: TurnCircuitBreakerConfig
+  /** Optional per-tool `timeoutMs` overrides passed to `cabinetHost`. */
+  readonly toolTimeouts?: Readonly<Record<string, number>>
   /** Mount the real DeepSeek provider adapter so `live` suites can drive the shipping path. */
   readonly realProvider?: boolean
   /** Pre-resolved DSH native live credentials (defaults to `resolveDshLiveCredentials()` when `realProvider` is true). */
@@ -635,6 +640,8 @@ export async function createRealCabinetHarness(
       deskDir,
       ...(options.diagnosticsCommand === true ? { diagnosticsCommand: true } : {}),
       ...(options.ssrfLookup === undefined ? {} : { ssrfLookup: options.ssrfLookup }),
+      ...(options.circuitBreaker === undefined ? {} : { circuitBreaker: options.circuitBreaker }),
+      ...(options.toolTimeouts === undefined ? {} : { toolTimeouts: options.toolTimeouts }),
     })
 
     const host = ctx.get('cabinetHost') as CabinetHostService
