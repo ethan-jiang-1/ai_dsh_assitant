@@ -5,7 +5,7 @@ opened: 2026-12-14
 
 # 261214-single-agent-harness-borrowing：双系统 Harness（研发态 × 插件运行态）与 DSH 原生对齐借款研究
 
-> 状态：已定性（六阶段落地计划已立卡）｜ 立题：2026-12-14
+> 状态：已完成（S0–S6 全部落地并结案归档）｜ 立题：2026-12-14
 > 问题：结合本仓双系统（系统 1 生产/研发态 Harness + 系统 2 运行态桌面幕僚插件 Harness）质量把控现状、Git 历史 568 个归档缺陷（`BUG-75..664`，含直接入码回归的 `BUG-667`/`669`）与 `HEAD 07a6a03` 十项现场只读实验，以及 `vendor/dsh`（`dsh-v0.2.2-rc.5`）原生能力，沉淀可落地的“**补充 × 剔除 × 更新**”决策及经 3 轮对抗复核的 **S0–S6 加固总方案**。
 > 消费者：维护者、独立 Reviewer Agent 与后续实施流水线。
 > 产出的卡：[261214-harness-and-runtime-hardening-plan.md](../../_archive/settled_issues/261214-harness-and-runtime-hardening-plan.md)（已于 2026-12-14 完成 S0–S6 并结案归档）
@@ -19,7 +19,7 @@ opened: 2026-12-14
 1. **双系统同步把控（Two-System Scope）**：同步审视**系统 1（生产/研发态 Harness：`checks/`、`tests/`、`probes/`、CI/Hooks）**与**系统 2（运行态插件 Harness：`packages/dsh-smart-assistant/` 的 `src/core/`、`src/host/`、`src/client/`、`patches/`、`presets/`）**的质量把控能力。
 2. **外源知识深度挖掘**：对照同级参考库 `../ai_dev_harness_testing/40-for-coding-agents/single-agent-engineering/` 及其上游 `MODEL.md` 与 `20-*` 系列交付物，剥离通用套话、核清可落地方法与禁用边界（含明确 RE-51 Ch.03 `Lossy Printer` 原意、不引入重包如 `fast-check`）。
 3. **DSH-First 原生能力深挖**：以 `vendor/dsh`（`dsh-v0.2.2-rc.5` @ `9c2670d3bc`）为权威底座——**先吃透并真正接通 DSH 原生组件、hook 与 guard，实在缺口才在适配层轻量补充，绝不修改 `vendor/dsh/`**。
-4. **Git 历史漏虫 + 现场实测 + 3 轮代码级对抗复核**：通过分析 Git 历史双纪元 568+ 已修 Bug 漏因，在 `HEAD 07a6a03` 上跑通 **10 项只读现场实验** 并完成 3 轮对抗代码核验，修正了初稿 12 处源码陷阱，最终收敛为 **S0–S6 六阶段总方案**（收口于 [261214-harness-and-runtime-hardening-plan.md](../../issues/261214-harness-and-runtime-hardening-plan.md)）。
+4. **Git 历史漏虫 + 现场实测 + 3 轮代码级对抗复核**：通过分析 Git 历史双纪元 568+ 已修 Bug 漏因，在 `HEAD 07a6a03` 上跑通 **10 项只读现场实验** 并完成 3 轮对抗代码核验，修正了初稿 12 处源码陷阱，最终收敛为 **S0–S6 六阶段总方案**（收口于 [261214-harness-and-runtime-hardening-plan.md](../../_archive/settled_issues/261214-harness-and-runtime-hardening-plan.md)）。
 
 **历史范围说明**：定性期工作严格驻留 `_backlog/research/`；立卡并即时落盘提交后，按 `S1 → S6` 分片推进代码与测试。
 
@@ -100,4 +100,4 @@ opened: 2026-12-14
 
 ## 五、交接核验状态
 
-- **对抗核验闭环（12 项源码事实全纠偏）**：四拍模型名词（`Pre × In × At-Boundary × Post`）、`Lossy Printer` 原意、Eval `33` 题实数、`growth-coordinator`（9 处 0 await）与 `routine-coordinator`（`deleteRoutine` 真实 RMW）精准并发事实、7 异步 vs 3 同步宿主工具划分、两段式 Ring 2 熔断（防 `pre-step` `{ kind: 'reject' }` 吞回复）、`compaction/summary` + `invalidateSessionPromptSnapshot`、原生 `subagents.interrupt`、真快照开关（`DSH_SNAPSHOT=refresh`/`CABINET_UPDATE_SNAPSHOTS=1`）、保 `BUG-659`/`BUG-095/096`/领域 DTO、CDP 写旅程分界与零依赖 Mulberry32 探针已全数校平，并通过 [261214-harness-and-runtime-hardening-plan.md](../../issues/261214-harness-and-runtime-hardening-plan.md) 进入独立推进落地。
+- **对抗核验闭环（12 项源码事实全纠偏）**：四拍模型名词（`Pre × In × At-Boundary × Post`）、`Lossy Printer` 原意、Eval `33` 题实数、`growth-coordinator`（9 处 0 await）与 `routine-coordinator`（`deleteRoutine` 真实 RMW）精准并发事实、7 异步 vs 3 同步宿主工具划分、两段式 Ring 2 熔断（防 `pre-step` `{ kind: 'reject' }` 吞回复）、`compaction/summary` + `invalidateSessionPromptSnapshot`、原生 `subagents.interrupt`、真快照开关（`DSH_SNAPSHOT=refresh`/`CABINET_UPDATE_SNAPSHOTS=1`）、保 `BUG-659`/`BUG-095/096`/领域 DTO、CDP 写旅程分界与零依赖 Mulberry32 探针已全数校平，并通过 [261214-harness-and-runtime-hardening-plan.md](../../_archive/settled_issues/261214-harness-and-runtime-hardening-plan.md) 进入独立推进落地。

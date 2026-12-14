@@ -159,9 +159,9 @@ baseline: HEAD 07a6a03 (0.3.4 / vendor dsh-v0.2.2-rc.5 @ 9c2670d3bc)
 
 ---
 
-## 四、统一落地映射：S0–S6 收口总方案（已立卡推进）
+## 四、统一落地映射：S0–S6 收口总方案（已落地归档）
 
-> 原先分散的 A–E 五张候选蓝图已在 3 轮对抗核查后合流为 [261214-harness-and-runtime-hardening-plan.md](../../issues/261214-harness-and-runtime-hardening-plan.md) 的 **`S0 → S6`** 垂直切片流水线：
+> 原先分散的 A–E 五张候选蓝图已在 3 轮对抗核查后合流为 [261214-harness-and-runtime-hardening-plan.md](../../_archive/settled_issues/261214-harness-and-runtime-hardening-plan.md) 的 **`S0 → S6`** 垂直切片流水线：
 
 - **S0**：同步 12 项对抗审查修正、建立总方案 Issue + 六层自证闭环（Goal & Proof of Correctness）并即时提交基线；
 - **S1（P0 · 协调器止血 & 压缩连续性）**：`routine-coordinator`（`L147,203-214,379-383,396-402,472-489`）、`dispatch-coordinator`（启动 `AbortController` + 原生 `subagents.interrupt` + 禁空错转 `'done'`）、`matter-coordinator` & `seat-lifecycle` 回滚与孤儿回收、`growth-coordinator`（`L689-748` 回滚）及 `service.ts` + `brain-hooks.ts` `compaction/summary` 快照失效刷新；
