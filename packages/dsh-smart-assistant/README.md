@@ -27,6 +27,7 @@ dsh --profile assistant --port 0
 也可在运行中的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin** 填入 tarball 绝对路径，启用后重启 profile。
 若用于 Headless / 自动化 profile，切忌只禁用 `cabinet-roster`（否则根宿主平面仍会暴露 `bash`、`web_*`、`workflow`、`tool-agent-team` 与编程提示词）：请将随包导出的 `./headless.patch.yml` 写入该 profile 的 `cordis.patch.yml`（覆盖 `system-prompt`、`agent-instructions`、`skill-filesystem`、`tool-fs`，将 `agent-preset-registry` 的 `default` 设为 `cabinet-general`，并禁用 `cabinet-roster` 与 `tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-web`、`plan-mode`、`tool-subagent-fork`、`tool-workflow`、`tool-goal`、`command-goal`、`command-compact`、`tool-agent-team`）。
 > 若漏掉该 overlay，`cabinet-host` 会在检测到 `headlessStartup` 且缺少 cabinet 默认预设注册时 fail-closed：拒绝该运行中的所有工具调用并点名 `./headless.patch.yml`，直到 profile 正确合入该层；Web profile 无此服务，不受影响。
+> **警告：整块替换（不是深合并）。** DSH 的 `- id:` patch 会整块替换目标行的 `config`，不会按 key 合并。请只在新建的 Headless profile 中整文件写入该 overlay；已有 `cordis.patch.yml` 自定义配置的 profile 必须先把目标行里的自定义键逐键保留，否则这些配置会被静默丢弃。
 
 > 分发包用 `pnpm export-dist`（内部走 `pnpm pack`，会把 `workspace:*` peer 改写成具体 semver）；`npm pack` 产物只用于 `pnpm pack-parity` 的文件清单对照，**不可安装**。
 

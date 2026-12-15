@@ -9,6 +9,7 @@ packages/
 └── dsh-smart-assistant/           # 对外唯一分发包名（0.4.0）；构建期 tsdown 自闭打包 src/core
     ├── patches/                   # dsh.bundle.patch 有序拆层：cabinet-core.patch.yml（host/roster/3 档/5 条安全红线）+ executive-shell.patch.yml（21 条纯 UI 降噪）
     ├── headless.patch.yml         # Headless 根平面隔离与 cabinet-roster 禁用覆写
+    ├── personas/general.md        # 通用 persona 唯一可编辑源；pnpm gen-personas 生成 core/headless 两份 patch 标量块（Gate 8 守 freshness）
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 打包 src/core（相对导入，共享程序 dts）
     ├── tsdown.config.ts           # Browser CJS 模块工厂封装包（__ModuleLoader__.load + CSS Modules → lib/client/index.js）
     ├── presets/assistant/skills/  # 高管通用英文策展技能（权威目录）

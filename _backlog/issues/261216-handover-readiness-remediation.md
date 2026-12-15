@@ -59,7 +59,7 @@ opened: 2026-12-16
 |---|---|---|
 | S0 立卡与切片台账 | 已完成 | 本文件；`_backlog/issues/README.md` 活跃索引登记 |
 | S1 归档无消费者研究 + Gate 15 生命周期检查 + 红/绿负控 | 已完成 | Gate 15 先红：`_backlog/research/261215-dsh-030-upgrade-assessment/README.md: active research has no live consumer`；归档后活跃索引为空、归档题名页 `status: 已定性` + 结论 + 归档日期齐全；`tests/checks/research-lifecycle.test.ts` 3/3；`verify --gate 13,14,15,16` 全绿；相关相对链接修复。 |
-| S2 Headless 整行替换文档 + canonical persona 生成源/Gate 8 + checks 守卫 | 待推进 | 待补 |
+| S2 Headless 整行替换文档 + canonical persona 生成源/Gate 8 + checks 守卫 | 已完成 | `personas/general.md` 单源 → `tools/build/gen-personas.ts` 生成两份 patch 标量块（`node tools/build/gen-personas.ts --check` 零 diff）；Gate 8 已接入 `generatedPersonaProblems`；`tests/checks/persona-generation.test.ts` 4/4（含头/源漂移负控与随包文档警告守卫）；`tests/host/cabinet-composition.spec.ts` + `headless-overlay-guard.spec.ts` 20/20；`pnpm typecheck` 5/5；Gate 8/13/14/15/16 绿。`_dist/安装手册.md` 随源更新留 S4 重导出。 |
 | S3 当前 HEAD 全量本地验证、CI 推送、`e2e.yml` 真模型证据、发布冒烟 | 待推进 | 待补 |
 | S4 重建 `_dist`/atlas、发布文档、结卡归档 | 待推进 | 待补 |
 

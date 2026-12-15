@@ -14,6 +14,8 @@
     "start": "bash tools/dev/start.sh",
     "dsh": "node tools/dev/dsh.ts",
     "gen-paths": "node tools/build/gen-paths.ts",
+    "gen-personas": "node tools/build/gen-personas.ts",
+    "gen-personas:check": "node tools/build/gen-personas.ts --check",
     "docs:atlas": "node tools/build/gen-customization-atlas.ts",
     "docs:atlas:check": "node tools/build/gen-customization-atlas.ts --check",
     "typecheck": "node tools/dev/check-vendor-ready.ts && node checks/verify/typecheck.ts packages/dsh-smart-assistant/tsconfig.core.json packages/dsh-smart-assistant/tsconfig.host.json packages/dsh-smart-assistant/tsconfig.client.json tsconfig.test.json tsconfig.scripts.json",

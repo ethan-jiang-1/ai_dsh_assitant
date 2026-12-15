@@ -24,6 +24,7 @@ packages/dsh-smart-assistant/lib/ (自闭 ESM + .d.ts，Gate 12 守发布闭合)
 
 - **进 `src/core/`**：不碰 `@deepseek-ai/*`，属纯业务规则、文件格式、路径围栏、核验算法或数据结构，纯 Node 即可跑单测。
 - **进 `src/host/` · `src/client/`**：需要接 DSH `Context`、Hook、Tool、Session、HTTP 路由、前端槽位、预设 `patches/*.patch.yml`、示范蓝图 `packs/` 或策展技能 `presets/`。
+- **通用 persona 的唯一可编辑源**：`personas/general.md`（由 `pnpm gen-personas` 生成 core/headless 两份 patch 标量块；Gate 8 判 freshness）。
 
 两边子目录看似镜像，实为**纯逻辑 ↔ DSH 接线**的一一对应关系：
 

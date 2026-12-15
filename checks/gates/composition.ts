@@ -38,9 +38,10 @@ function canonicalEqual(left: unknown, right: unknown): boolean {
 
 /**
  * The closing "Probing honesty" rule is hand-copied into all three capability presets and the
- * headless overlay. `cabinet-general` ↔ headless is already pinned above; this constant pins the
- * remaining tiers to the same text so editing one tier cannot silently fork the other three.
- * A document that never carries the rule (test fixtures, future renames) is not flagged.
+ * headless overlay. The general/headless persona blocks are generated from `personas/general.md`
+ * and checked by `generatedPersonaProblems`; this constant additionally pins the remaining tiers to
+ * the same text so editing one tier cannot silently fork the other three. A document that never
+ * carries the rule (test fixtures, future renames) is not flagged.
  */
 const PERSONA_SHARED_RULE_PREFIX = 'Probing honesty:'
 

@@ -22,7 +22,7 @@
 
 1. **核心零非闭包实验包**：bundle patch 仅允许引用 `vendor/dsh` `base` / `web-app` 发布闭包内自带插件，严禁写入 `@deepseek-ai/dsh-tool-session-query`、`browser-use`、`voice-input-bundle`、`directory-picker` 或把 `office-kit` / `skill-office` 冒充工具写进预设 `plugins:`（Gate 8 硬守）。
 2. **可选浏览器扩展**：独立 overlay 成对挂载 `@deepseek-ai/dsh-browser-use` + `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp` 于 `isolate: { browserUse: true }` 组内，硬锁 `mode: 'launch'`（`--isolated` 空白实例），严禁 `attach` 日用 Chrome。
-3. **Host 拆行与 Headless 兼容**：Web 专有行 `cabinet-roster` 由 [`packages/dsh-smart-assistant/headless.patch.yml`](../../packages/dsh-smart-assistant/headless.patch.yml) 显式 `disabled: true`，保证 `dev-task` 无 pending 启动。该 overlay 还将 `agent-preset-registry` 的 `default` 设为 cabinet、替换 `system-prompt` 人设并禁用编码行；若 Headless 运行已有 `headlessStartup` 服务却缺少这些 overlay 证据（默认不是 cabinet 预设、人设未替换或编码行仍活跃），`cabinet-host` 的全局工具护栏会拒绝所有工具调用并指向 `./headless.patch.yml`，而不是让根平面工具的默认能力继续执行。
+3. **Host 拆行与 Headless 兼容**：Web 专有行 `cabinet-roster` 由 [`packages/dsh-smart-assistant/headless.patch.yml`](../../packages/dsh-smart-assistant/headless.patch.yml) 显式 `disabled: true`，保证 `dev-task` 无 pending 启动。该 overlay 还将 `agent-preset-registry` 的 `default` 设为 cabinet、替换 `system-prompt` 人设并禁用编码行；若 Headless 运行已有 `headlessStartup` 服务却缺少这些 overlay 证据（默认不是 cabinet 预设、人设未替换或编码行仍活跃），`cabinet-host` 的全局工具护栏会拒绝所有工具调用并指向 `./headless.patch.yml`，而不是让根平面工具的默认能力继续执行。通用 persona 的唯一可编辑源是 [`packages/dsh-smart-assistant/personas/general.md`](../../packages/dsh-smart-assistant/personas/general.md)，经 `pnpm gen-personas` 生成 core 与 headless；该 overlay 的 `- id:` 覆盖按 [product.md](product.md) 的整块替换语义执行，用户只能用于新建 profile，已有自定义 profile 需逐键保留。
 
 ## 三、常驻上下文预算与模型体验账本（Model Experience）
 

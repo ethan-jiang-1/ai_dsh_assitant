@@ -100,6 +100,7 @@ import {
 } from '../gates/shared.ts'
 import { pathsFreshnessProblems } from '../../tools/build/gen-paths.ts'
 import { ATLAS_REL_PATH, renderCustomizationAtlas } from '../../tools/build/gen-customization-atlas.ts'
+import { generatedPersonaProblems, readPersonaInputs } from '../../tools/build/gen-personas.ts'
 import { tmpDir } from '../../tools/dev/tmp.ts'
 
 interface PackageManifestJson {
@@ -382,6 +383,7 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
       packageDir,
       upstreamDocText: read(join(repoRoot, 'vendor', 'UPSTREAM.md')),
     }),
+    ...generatedPersonaProblems(readPersonaInputs(repoRoot)),
     ...powerUserOverlaySafetyProblems({
       overlayFile: { path: relative(repoRoot, powerUserOverlayPath), text: read(powerUserOverlayPath) },
       corePatchText: read(corePatchPath),
