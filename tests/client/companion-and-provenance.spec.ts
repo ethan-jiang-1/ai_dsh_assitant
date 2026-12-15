@@ -37,7 +37,7 @@ import convStyles from '../../packages/dsh-smart-assistant/src/client/conversati
 import panelStyles from '../../packages/dsh-smart-assistant/src/client/panels/panels.module.css'
 import readerStyles from '../../packages/dsh-smart-assistant/src/client/reader/reader.module.css'
 
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', async (importOriginal) => {
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   const stub = Object.fromEntries(Object.keys(actual).map(k => [k, undefined]))
   return {

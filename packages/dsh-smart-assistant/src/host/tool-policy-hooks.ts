@@ -67,9 +67,10 @@ export function filterMcpResourceServersSectionText(
 
 function parseUnknownRestrictedToolNames(error: unknown): Set<string> {
   const msg = error instanceof Error ? error.message : String(error)
-  const beforeSemi = msg.split('; known global tools:')[0] ?? msg
-  const prefix = 'tools.restrict() names unknown global tool'
-  if (!beforeSemi.includes(prefix)) return new Set()
+  // DSH 0.3.0 renamed the restrictable group from "global" to "inherited" (`tools.restrict() names
+  // unknown inherited tool(s) "…"; known inherited tools: …`); keep accepting the 0.2.2 wording too.
+  const beforeSemi = msg.split('; known ')[0] ?? msg
+  if (!/tools\.restrict\(\) names unknown (?:global|inherited) tools?\b/u.test(beforeSemi)) return new Set()
   const names = new Set<string>()
   for (const m of beforeSemi.matchAll(/"([^"]+)"/gu)) {
     if (m[1] !== undefined && m[1] !== '') names.add(m[1])

@@ -56,9 +56,10 @@ type PlaneRow = readonly [id: string, name: string, config?: string]
 /** Host-plane rows the shipped patch overrides or that the plugin injects; every name resolves locally. */
 const HOST_PLANE: ReadonlyArray<PlaneRow> = [
   ['tools', '@deepseek-ai/dsh-tools'],
-  ['tool-executor-native', '@deepseek-ai/dsh-tool-executor-native'],
+  ['tool-registry-native', '@deepseek-ai/dsh-tool-registry-native'],
   ['system-prompt', '@deepseek-ai/dsh-system-prompt'],
-  ['session', '@deepseek-ai/dsh-session'],
+  ['session', '@deepseek-ai/dsh-session-store'],
+  ['session-data-persisted', '@deepseek-ai/dsh-session-data-persisted'],
   ['session-projection', '@deepseek-ai/dsh-session-projection'],
   ['agents', '@deepseek-ai/dsh-agent'],
   ['agent-loop', '@deepseek-ai/dsh-agent-loop'],
@@ -432,14 +433,10 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       // A patch that targets a renamed row only WARNS and is skipped, so pin the id itself.
       expect(vendorIds.has(id), `${id} is not a vendor row — a rename would silently leave it live`).toBe(true)
     }
-    // The registry insert is what makes `cabinet-host` resolve `cabinet-general` in headless runs.
-    expect(overlayPatch().flatMap(patch => patch.insert ?? [])).toEqual([
-      {
-        id: 'agent-preset-registry',
-        name: '@deepseek-ai/dsh-agent-preset-registry',
-        config: { default: 'cabinet-general' },
-      },
-    ])
+    // DSH 0.3.0's base row exists (disabled; enabled by dsh-headless), so the overlay overrides its
+    // config instead of inserting a duplicate row.
+    expect(overlayPatch().flatMap(patch => patch.insert ?? [])).toEqual([])
+    expect(overlayPatch().find(patch => patch.id === 'agent-preset-registry')?.config).toEqual({ default: 'cabinet-general' })
   })
 
   it('states the cabinet-general persona, instruction boundary and skill roots verbatim', () => {
@@ -591,9 +588,9 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     mkdirSync(join(home, 'agents-home'), { recursive: true })
     installProfileClosure(home)
     try {
-      // A real headless profile has no `agent-preset-registry` until the overlay inserts one.
-      const plane = HOST_PLANE.filter(([id]) => id !== 'agent-preset-registry')
-      const { ctx } = await bootPlaneAt(home, loadShippedBundlePatches('cabinet-composition'), plane)
+      // DSH 0.3.0's headless plane already carries the base `agent-preset-registry` row; the shipped
+      // overlay is what supplies the cabinet person/instruction/skill/tool configuration.
+      const { ctx } = await bootPlaneAt(home, loadShippedBundlePatches('cabinet-composition'), HOST_PLANE)
       ctx.provide('headlessStartup' as never, { task: 'probe', sessionId: undefined, json: false })
       mkdirSync(join(home, 'desk'), { recursive: true })
       writeFileSync(join(home, 'desk', 'note.md'), 'ok', 'utf8')
@@ -628,7 +625,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     mkdirSync(join(home, 'agents-home'), { recursive: true })
     installProfileClosure(home)
     try {
-      const plane = HEADLESS_PLANE.filter(([id]) => id !== 'agent-preset-registry')
+      const plane = HEADLESS_PLANE
       const { ctx } = await bootPlaneAt(
         home,
         [...loadShippedBundlePatches('cabinet-composition'), ...overlayPatch()],
@@ -714,7 +711,8 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       'ui-message-feedback',
       'ui-agent-team',
       'skill-office',
-      'tool-working-directory',
+      'cua-runtime',
+      'ui-cua',
       'session-log-download',
       'ui-settings-session-log',
       'ui-plugin-manager',
@@ -724,42 +722,50 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       expect(disabledIds.has(mustDisable), `${mustDisable} must stay disabled in Web composition`).toBe(true)
     }
 
-    // Reviewed closed set of active 0.2.2 host/client entries in the composed 3-layer Web tree
+    // Reviewed closed set of active 0.3.0 host/client entries in the composed 3-layer Web tree
     // (`session-reference` is present and actively fenced by host `ifc-hooks.ts` per BUG-477).
     const reviewedActiveIds = new Set([
-      'agent', 'agent-default-model', 'agent-loop', 'agent-preset-registry', 'agent-team',
-      'api-remotes', 'approval', 'attachment-local', 'authorization', 'bash-sandbox',
-      'cabinet-host', 'cabinet-roster', 'client-hmr', 'commands', 'config-editor', 'connection',
-      'cordis-client-runner', 'cordis-host-runner', 'cordis-inspect-providers', 'credentials',
-      'deepseek-account', 'deepseek-llm-api-extensions', 'deliverable-file-references',
-      'desktop-product-telemetry', 'directory-picker', 'file-reference-local', 'file-upload',
-      'fs-sandbox', 'goal', 'goal-round-driver', 'harness-dev-context', 'hmr', 'image-offload',
-      'job-controller', 'jobs', 'llm', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai',
-      'llm-retry', 'locale', 'mcp-manager', 'mcp-resources', 'message-quotes', 'modules',
-      'office-kit', 'open-in-app', 'otel', 'plugin-inventory', 'plugin-manager',
-      'plugin-package-inventory-deepseek', 'product-analytics', 'ptc-runtime', 'pwsh-sandbox',
-      'remote-access', 'repeat-tool-reminder', 'resources', 'sandbox', 'sandbox-policy',
-      'schedule', 'session', 'session-checkpoint-policy', 'session-controller',
+      'action-cards', 'agent', 'agent-default-model', 'agent-loop', 'agent-preset-registry',
+      'agent-team', 'api-remotes', 'approval', 'attachment-local', 'authentication-token',
+      'authorization', 'bash-sandbox', 'cabinet-host', 'cabinet-roster', 'cli-account',
+      'client-hmr', 'client-ui-action-cards', 'client-ui-creation-recommendations',
+      'client-ui-plugin-recommendations', 'commands', 'config-editor', 'connection',
+      'cordis-client-runner', 'cordis-host-runner', 'cordis-inspect-providers',
+      'creation-recommendations', 'credentials', 'deepseek-account', 'deepseek-auth',
+      'deepseek-chat-import', 'deepseek-llm-api-extensions', 'deliverable-file-references',
+      'desktop-product-telemetry', 'device-hub', 'directory-picker', 'file-reference-local',
+      'file-upload', 'fs-sandbox', 'goal', 'goal-round-driver', 'harness-dev-context', 'hmr',
+      'image-offload', 'job-controller', 'jobs', 'llm', 'llm-deepseek',
+      'llm-deepseek-account', 'llm-pi-ai', 'llm-retry', 'locale', 'mcp-account', 'mcp-manager',
+      'mcp-resources', 'message-quotes', 'modules', 'office-kit', 'open-in-app', 'otel',
+      'plugin-inventory', 'plugin-manager', 'plugin-package-inventory-deepseek',
+      'plugin-recommendations', 'product-analytics', 'ptc-runtime', 'pwsh-sandbox',
+      'remote-access', 'remote-connection', 'repeat-tool-reminder', 'resources', 'sandbox',
+      'sandbox-policy', 'schedule', 'script-realm', 'script-realm-iframe', 'session',
+      'session-checkpoint-policy', 'session-controller', 'session-data-persisted',
       'session-log-deepseek', 'session-persistence-jsonl', 'session-projection',
       'session-projection-cache', 'session-query-sqlite', 'session-reference', 'session-stats',
       'session-telemetry-otel', 'session-title', 'session-title-llm', 'session-turn-outline',
-      'settings', 'settings-controller', 'shell-env', 'shortcuts', 'skill', 'spill-local',
-      'spill-policy', 'storage', 'storage-domain', 'storage-json', 'subagent',
-      'subagent-fork-in-process', 'subagent-model-selection-settings', 'subagent-spawn-in-process',
-      'subprocess', 'system-prompt', 'terminal-controller', 'time-context', 'timeout-policy',
-      'timer', 'token-meter', 'tool-agent-team', 'tool-executor-native', 'tool-fs', 'tool-skill',
-      'tools', 'typert', 'typert-gateway', 'typert-loader', 'ui-account-notifications',
-      'ui-approval', 'ui-attachment', 'ui-chat', 'ui-commands', 'ui-context-menu',
-      'ui-conversation', 'ui-cordis', 'ui-deliverables', 'ui-file-actions', 'ui-file-drag',
-      'ui-input-trigger', 'ui-jobs', 'ui-layout', 'ui-model-selection', 'ui-reference',
-      'ui-renderer', 'ui-schedule', 'ui-secret-mask', 'ui-session', 'ui-settings',
-      'ui-settings-account', 'ui-settings-general', 'ui-settings-models', 'ui-sidebar',
-      'ui-sidebar-browser', 'ui-sidebar-documentpreview', 'ui-sidebar-files', 'ui-sidebar-right',
+      'settings', 'settings-controller', 'shared-texture', 'shell-env', 'shortcuts', 'skill',
+      'spill-local', 'spill-policy', 'storage', 'storage-domain', 'storage-json', 'subagent',
+      'subagent-fork-in-process', 'subagent-model-selection-settings',
+      'subagent-spawn-in-process', 'subprocess', 'system-prompt', 'terminal-controller',
+      'time-context', 'timeout-policy', 'timer', 'token-meter', 'tool-agent-team', 'tool-fs',
+      'tool-registry-native', 'tool-skill', 'tools', 'typert', 'typert-gateway', 'typert-loader',
+      'ui-account-notifications', 'ui-approval', 'ui-attachment', 'ui-chat', 'ui-commands',
+      'ui-connector-account', 'ui-context-menu', 'ui-conversation', 'ui-cordis', 'ui-deliverables',
+      'ui-device-info', 'ui-directory-picker-browse', 'ui-directory-picker-native', 'ui-dockkit',
+      'ui-file-actions', 'ui-file-drag', 'ui-input-trigger', 'ui-jobs', 'ui-layout',
+      'ui-model-selection', 'ui-primitives', 'ui-react', 'ui-reference', 'ui-renderer',
+      'ui-responsive', 'ui-schedule', 'ui-secret-mask', 'ui-session', 'ui-session-panel',
+      'ui-session-status', 'ui-settings', 'ui-settings-account', 'ui-settings-general',
+      'ui-settings-models', 'ui-sidebar', 'ui-sidebar-browser',
+      'ui-sidebar-documentpreview', 'ui-sidebar-files', 'ui-sidebar-right', 'ui-slots',
       'ui-subagent', 'ui-theme', 'ui-tool', 'ui-user-questions', 'ui-workflow-run',
-      'ui-workspace', 'user-questions', 'web', 'web-deepseek-api', 'web-fetch-http',
-      'web-runtime', 'web-search-deepseek', 'web-startup', 'webserver', 'working-directory',
-      'workspace', 'workspace-changes', 'workspace-controller', 'workspace-dependencies',
-      'workspace-files',
+      'ui-workspace', 'upstream-skills', 'user-questions', 'web', 'web-deepseek-api',
+      'web-fetch-http', 'web-runtime', 'web-search-deepseek', 'web-startup', 'webserver',
+      'working-directory', 'working-directory-context', 'workspace', 'workspace-changes',
+      'workspace-controller', 'workspace-dependencies', 'workspace-files',
     ])
     const untriagedActive = [...activeIds].filter(id => !reviewedActiveIds.has(id)).sort()
     expect(untriagedActive, `untriaged upstream active rows (audit for isolation leaks!): ${untriagedActive.join(', ')}`).toEqual([])
@@ -791,8 +797,6 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     for (const restoredId of [
       'ui-plugin-manager',
       'entry-customization',
-      'ui-settings-plugins',
-      'ui-settings-plugin-inventory',
       'ui-trajectory',
       'ui-agent-team',
       'ui-agent-preset',
@@ -806,7 +810,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     }
 
     // Core security/config red-lines and sidebar guard MUST hold:
-    for (const redlineId of ['tool-working-directory', 'permission', 'message-feedback', 'skill-office']) {
+    for (const redlineId of ['permission', 'message-feedback', 'skill-office']) {
       expect(disabledById.get(redlineId), `${redlineId} must remain disabled after power-user overlay`).toBe(true)
     }
     expect(disabledById.get('ui-sidebar')).toBe(false)

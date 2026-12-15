@@ -149,10 +149,11 @@ export interface CompositionManifestShape {
 
 /** Security & config red-line bare overrides that must stay locked in `cabinet-core.patch.yml`. */
 export const CORE_SECURITY_REDLINE_OVERRIDE_IDS: readonly string[] = [
-  'tool-working-directory',
   'permission',
   'message-feedback',
   'skill-office',
+  'cua-runtime',
+  'ui-cua',
 ]
 
 function normalizePatchDecl(patchDecl: unknown): string[] | undefined {
@@ -349,13 +350,10 @@ export function compositionHygieneProblems(input: {
         const presetCfg = isRecord(generalPreset.config) ? generalPreset.config : undefined
         const presetPlugins = collectCordisRows(presetCfg?.plugins)
         const allHeadlessRows = collectCordisRows(headlessRows)
-        const headlessInserted = collectCordisRows(
-          headlessRows.flatMap(r => (isRecord(r) && Array.isArray(r.insert) ? (r.insert as unknown[]) : [])),
-        )
-        const presetReg = findRow(headlessInserted, 'agent-preset-registry')
+        const presetReg = findRow(allHeadlessRows, 'agent-preset-registry')
         const presetRegDefault = isRecord(presetReg?.config) ? presetReg.config.default : undefined
         if (presetRegDefault !== 'cabinet-general') {
-          problems.push('headless overlay: must insert `agent-preset-registry` with `default: cabinet-general` matching `preset-cabinet-general`')
+          problems.push('headless overlay: must set `agent-preset-registry` `default: cabinet-general` matching `preset-cabinet-general`')
         }
         const rowConfig = (row: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
           (isRecord(row?.config) ? row.config : undefined)
@@ -541,6 +539,8 @@ export function blueprintPackIntegrityProblems(input: {
 }
 
 const SLOTS_MODULE_SPECIFIER = '@deepseek-ai/dsh-client-ui-slots'
+/** DSH 0.3.0 moves the dynamic slot package's `declare module` target to its `/client` subpath. */
+const SLOTS_MODULE_SPECIFIER_CLIENT = '@deepseek-ai/dsh-client-ui-slots/client'
 
 function extractDeclaredSlotKeys(filePath: string, text: string): string[] {
   if (!/\binterface\s+SlotMap\b/.test(text)) return []
@@ -562,7 +562,7 @@ function extractDeclaredSlotKeys(filePath: string, text: string): string[] {
     if (
       ts.isModuleDeclaration(stmt)
       && ts.isStringLiteral(stmt.name)
-      && stmt.name.text === SLOTS_MODULE_SPECIFIER
+      && (stmt.name.text === SLOTS_MODULE_SPECIFIER || stmt.name.text === SLOTS_MODULE_SPECIFIER_CLIENT)
       && stmt.body !== undefined
       && ts.isModuleBlock(stmt.body)
     ) {

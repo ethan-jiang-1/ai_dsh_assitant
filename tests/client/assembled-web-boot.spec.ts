@@ -10,7 +10,7 @@
  * - real document-relative `api/cabinet.state` hydration & brand/sidebar mount inside `AppFrame`;
  * - resilience to `$events` stream loss without unmounting `[data-slot="root"]`.
  */
-import { waitFor } from '@testing-library/react'
+import { fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import {
   installCabinetAssembledBootEnv,
@@ -62,7 +62,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
     const accountBtn = [...document.querySelectorAll<HTMLButtonElement>('button')]
       .find(b => (b.getAttribute('aria-label') ?? '').includes('账号菜单') || (b.getAttribute('aria-label') ?? '').includes('Account menu'))
     expect(accountBtn).toBeDefined()
-    accountBtn!.click()
+    fireEvent.click(accountBtn!)
     await waitFor(() => {
       const settingsItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
         .find(el => (el.textContent ?? '').includes('设置') || (el.textContent ?? '').includes('Settings'))
@@ -139,6 +139,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
       'session.new',
       'session.rename',
       'session.search',
+      'session.toggleRead',
       'settings.open',
       'sidebar.left.toggle',
       'sidebar.right.toggle',
@@ -161,6 +162,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
       'message',
       'pluginDocument',
       'session',
+      'sessionHeader',
       'settingsSection',
       'sidebarTab',
       'tab',

@@ -6,8 +6,8 @@
 
 ```text
 packages/
-└── dsh-smart-assistant/           # 对外唯一分发包名（0.3.4）；构建期 tsdown 自闭打包 src/core
-    ├── patches/                   # dsh.bundle.patch 有序拆层：cabinet-core.patch.yml（host/roster/3 档/4 条安全红线）+ executive-shell.patch.yml（23 条纯 UI 降噪）
+└── dsh-smart-assistant/           # 对外唯一分发包名（0.4.0）；构建期 tsdown 自闭打包 src/core
+    ├── patches/                   # dsh.bundle.patch 有序拆层：cabinet-core.patch.yml（host/roster/3 档/5 条安全红线）+ executive-shell.patch.yml（21 条纯 UI 降噪）
     ├── headless.patch.yml         # Headless 根平面隔离与 cabinet-roster 禁用覆写
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 打包 src/core（相对导入，共享程序 dts）
     ├── tsdown.config.ts           # Browser CJS 模块工厂封装包（__ModuleLoader__.load + CSS Modules → lib/client/index.js）
@@ -63,12 +63,12 @@ packages/
 
 ## 四、外部依赖边界
 
-- 唯一钉住外部源码：[`vendor/dsh/`](../vendor/UPSTREAM.md)（`dsh-v0.2.2-rc.5`，只读 detached-tag submodule；仅可由人类维护者明确、确定性、显性化要求后经 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步调整）；
+- 唯一钉住外部源码：[`vendor/dsh/`](../vendor/UPSTREAM.md)（`dsh-v0.3.0-rc.2`，只读 detached-tag submodule；仅可由人类维护者明确、确定性、显性化要求后经 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步调整）；
 - 核心运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`；
 - 浏览器扩展、语音、可视化与提示音等一律作为独立可选插件外挂，绝不写入核心 `patches/cabinet-core.patch.yml`（Gate 8 硬守）。
 - 开发者可通过 [`tools/dev/overlays/power-user.overlay.yml`](../tools/dev/overlays/power-user.overlay.yml) 安全恢复 `executive-shell.patch.yml` 隐藏的开发者 UI，扩展阶梯与源码图谱见 [`docs/guides/companion-extension-cookbook.md`](guides/companion-extension-cookbook.md) 与 [`docs/reference/customization-atlas.generated.md`](reference/customization-atlas.generated.md)。
 
 ## 五、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [单包目录接缝：收回双包物理分层](../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [Fresh Coding Agent 显性单源图谱与单包内壳核 Patch 拆层](../notes/implemented/architecture/2026-12-13-customization-legibility-and-shell-split.md) · [Sentinel ToolPolicy、MCP 四面围堵与三类狗粮伴生扩展位](../notes/implemented/architecture/2026-12-13-sentinel-tool-policy-and-companion-seams.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [client 契约层手写 type-only 镜像边界](../notes/implemented/architecture/2026-12-08-client-contract-mirror-boundary.md)
+- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [单包目录接缝：收回双包物理分层](../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [升级 DSH 0.3.0 架构边界、测试基线与分发版本 0.4.0](../notes/implemented/architecture/2026-12-15-dsh-030-migration-and-boundaries.md) · [Fresh Coding Agent 显性单源图谱与单包内壳核 Patch 拆层](../notes/implemented/architecture/2026-12-13-customization-legibility-and-shell-split.md) · [Sentinel ToolPolicy、MCP 四面围堵与三类狗粮伴生扩展位](../notes/implemented/architecture/2026-12-13-sentinel-tool-policy-and-companion-seams.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [client 契约层手写 type-only 镜像边界](../notes/implemented/architecture/2026-12-08-client-contract-mirror-boundary.md)
 - **已否决禁区（重提前先读重启条件）**：[V1 外置语义服务 / 工单内核 / 自绘外壳](../notes/rejected/architecture/2026-11-27-v1-pivot.md) · [直接拼装高星第三方生态插件](../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md)

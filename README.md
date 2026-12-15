@@ -11,7 +11,7 @@
 
 ## 快速开始（仓内隔离开发）
 
-> 运行前提：Node `>=24.9.0`（对齐当前钉位 `vendor/dsh` `dsh-v0.2.2-rc.5`，不再支持 Node 22）、pnpm `>=10.6.0`。
+> 运行前提：Node `^24.22.3 || >=26.13.1`（对齐当前钉位 `vendor/dsh` `dsh-v0.3.0-rc.2`；Node 22 不满足门槛）、pnpm `>=10.6.0`。
 > 仓根 `.nvmrc` 钉 `24`：交互 shell 里先 `nvm use`。**非交互 shell（CI run 步骤、agent 的一次性 `bash -c`）里 `nvm` 是个 shell 函数、根本不存在**，所以 `pnpm start` / `prepare` / `setup` 会经 `tools/dev/env.sh` 自己挑 Node 24（先 source `$NVM_DIR/nvm.sh` 再 `nvm use`，退而把 `~/.nvm/versions/node/v24*/bin` 里最高的一个前插 PATH），挑不到才拒绝并打印一条**可原样执行**的命令。`pnpm install` 不替父进程改 PATH（子进程改不到），低于下界直接拒绝并给同一条命令；`pnpm verify` 的 Gate 6 同样会报红——这是刻意的，因为 Node 22 上的其余门禁结论不具代表性。
 > CDP 预检与 `pnpm check:ci` 的冻结旅程需要本机 Chrome 或 Edge；装在非默认路径时用 `DSH_PROBE_CHROME=/path/to/chrome` 指定（缓存与报告落 `runtime/tmp/cdp/`）。
 

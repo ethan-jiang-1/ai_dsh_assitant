@@ -25,7 +25,7 @@ import { fmtVerifyMeta } from '../../packages/dsh-smart-assistant/src/client/rea
 import { CABINET_MEMORY_PANEL_ID, createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
 import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
 
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', async (importOriginal) => {
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   return Object.fromEntries(Object.keys(actual).map(k => [k, undefined]))
 })

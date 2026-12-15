@@ -10,8 +10,8 @@ kind: "package-bundle"
 ## 装什么、装到哪
 
 - 这是一个标准 **DSH bundle**（声明有序 `dsh.bundle.patch`: `["./patches/cabinet-core.patch.yml", "./patches/executive-shell.patch.yml"]`），构建期已由 `tsdown` 自闭打包内部领域纯核 `src/core`。
-- 主要组合行：`cabinet-host`（通用宿主 + 浏览器客户端半场）、`cabinet-roster`（Web 专有名册与根会话桥）、三档隔离预设 `preset-cabinet-general` / `preset-cabinet-external` / `preset-cabinet-sealed`，以及禁用全局 `tool-working-directory` 与内置编程预设的覆盖行。
-- 版本要求：DSH `>=0.2.2-rc.5 <0.3.0-0`（在 `package.json` 的 `engines.dsh` 显式声明；DSH 安装与启动优先按 `engines.dsh` 判定兼容性，不兼容宿主自动拒绝并保持 profile 不变）、Node `>=24.9.0`（DSH 0.2.2 已不再支持 Node 22）、pnpm `>=10.6.0`。
+- 主要组合行：`cabinet-host`（通用宿主 + 浏览器客户端半场）、`cabinet-roster`（Web 专有名册与根会话桥）、三档隔离预设 `preset-cabinet-general` / `preset-cabinet-external` / `preset-cabinet-sealed`，以及禁用内置编程预设与 Computer Use 的覆盖行。
+- 版本要求：DSH `>=0.3.0-rc.2 <0.4.0-0`（在 `package.json` 的 `engines.dsh` 显式声明；DSH 安装与启动优先按 `engines.dsh` 判定兼容性，不兼容宿主自动拒绝并保持 profile 不变）、Node `^24.22.3 || >=26.13.1`、pnpm `>=10.6.0`。
 - 运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`。
 
 ## 安装
@@ -20,12 +20,12 @@ kind: "package-bundle"
 
 ```sh
 dsh --profile assistant --from-default-profile web --dump-config
-dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.3.4.tgz
+dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.4.0.tgz
 dsh --profile assistant --port 0
 ```
 
 也可在运行中的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin** 填入 tarball 绝对路径，启用后重启 profile。
-若用于 Headless / 自动化 profile，切忌只禁用 `cabinet-roster`（否则根宿主平面仍会暴露 `bash`、`web_*`、`workflow`、`tool-agent-team` 与编程提示词）：请将随包导出的 `./headless.patch.yml` 写入该 profile 的 `cordis.patch.yml`（覆盖 `system-prompt`、`agent-instructions`、`skill-filesystem`，插入 `agent-preset-registry: cabinet-general`，并禁用 `cabinet-roster` 与 `tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-web`、`plan-mode`、`tool-subagent-fork`、`tool-workflow`、`tool-goal`、`command-goal`、`command-compact`、`tool-agent-team`）。
+若用于 Headless / 自动化 profile，切忌只禁用 `cabinet-roster`（否则根宿主平面仍会暴露 `bash`、`web_*`、`workflow`、`tool-agent-team` 与编程提示词）：请将随包导出的 `./headless.patch.yml` 写入该 profile 的 `cordis.patch.yml`（覆盖 `system-prompt`、`agent-instructions`、`skill-filesystem`、`tool-fs`，将 `agent-preset-registry` 的 `default` 设为 `cabinet-general`，并禁用 `cabinet-roster` 与 `tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-web`、`plan-mode`、`tool-subagent-fork`、`tool-workflow`、`tool-goal`、`command-goal`、`command-compact`、`tool-agent-team`）。
 > 若漏掉该 overlay，`cabinet-host` 会在检测到 `headlessStartup` 且缺少 cabinet 默认预设注册时 fail-closed：拒绝该运行中的所有工具调用并点名 `./headless.patch.yml`，直到 profile 正确合入该层；Web profile 无此服务，不受影响。
 
 > 分发包用 `pnpm export-dist`（内部走 `pnpm pack`，会把 `workspace:*` peer 改写成具体 semver）；`npm pack` 产物只用于 `pnpm pack-parity` 的文件清单对照，**不可安装**。
@@ -55,7 +55,7 @@ dsh --profile assistant --dump-config
 dsh plugin --profile assistant add /path/to/<新版本>.tgz
 ```
 
-重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从 `0.2.x`（DSH `0.2.1`）升级至 `0.3.x` 时，须先将宿主 `dsh` 升至 `>=0.2.2-rc.5` 且将 Node.js 升至 `>=24.9.0`（不再支持 Node 22）；旧版 DSH 会按 `engines.dsh` 自动拒绝安装而不破坏原 profile。从 V1 升级时可用随发布目录提供的独立安装器 `bootstrap.mjs`（不在 tarball 内）自动剥离已退役的 `selectedDefault: assistant`。
+重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从旧版（DSH `0.2.x`）升级至 `0.4.0` 时，须先将宿主 `dsh` 升级至 `>=0.3.0-rc.2 <0.4.0-0` 并将 Node.js 升级至 `^24.22.3 || >=26.13.1`；旧版 DSH 会按 `engines.dsh` 自动拒绝安装而不破坏原 profile。从 V1 升级时可用随发布目录提供的独立安装器 `bootstrap.mjs`（不在 tarball 内）自动剥离已退役的 `selectedDefault: assistant`。
 
 ## 卸载与数据
 

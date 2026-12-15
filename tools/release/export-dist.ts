@@ -240,13 +240,13 @@ const appBootLib = join(repoRoot, 'vendor', 'dsh', 'packages', 'boot', 'app-boot
 if (existsSync(appBootLib) && packedManifest !== undefined) {
   const { evaluatePluginCompatibility } = await import(appBootLib) as AppBootModule
   const acceptPinned = evaluatePluginCompatibility(packedManifest, {}, pinnedVersion) === undefined
-  const acceptGa = evaluatePluginCompatibility(packedManifest, {}, '0.2.2') === undefined
-  const rejectOld = evaluatePluginCompatibility(packedManifest, {}, '0.2.1-rc.5')?.requirements?.['engines.dsh'] !== undefined
-  const rejectNext = evaluatePluginCompatibility(packedManifest, {}, '0.3.0')?.requirements?.['engines.dsh'] !== undefined
+  const acceptGa = evaluatePluginCompatibility(packedManifest, {}, '0.3.0') === undefined
+  const rejectOld = evaluatePluginCompatibility(packedManifest, {}, '0.2.2-rc.5')?.requirements?.['engines.dsh'] !== undefined
+  const rejectNext = evaluatePluginCompatibility(packedManifest, {}, '0.4.0')?.requirements?.['engines.dsh'] !== undefined
   const compatOk = acceptPinned && acceptGa && rejectOld && rejectNext
-  report('vendor/dsh evaluatePluginCompatibility accepts 0.2.2+ and rejects 0.2.1 / 0.3.0', compatOk,
+  report('vendor/dsh evaluatePluginCompatibility accepts 0.3.0+ and rejects 0.2.2 / 0.4.0', compatOk,
     compatOk
-      ? `accepts ${pinnedVersion} & 0.2.2; rejects 0.2.1-rc.5 & 0.3.0 via engines.dsh`
+      ? `accepts ${pinnedVersion} & 0.3.0; rejects 0.2.2-rc.5 & 0.4.0 via engines.dsh`
       : `acceptPinned=${acceptPinned} acceptGa=${acceptGa} rejectOld=${rejectOld} rejectNext=${rejectNext}`)
 }
 
@@ -345,7 +345,7 @@ dsh plugin --profile assistant remove dsh-smart-assistant
 node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assistant
 \`\`\`
 
-> 若从 \`0.2.x\`（DSH \`0.2.1\`）升级至 \`${manifest.version}\`，请先将宿主 \`dsh\` 升级至 \`${manifest.engines.dsh}\` 并将 Node.js 升级至 \`${manifest.engines.node}\`（DSH 0.2.2 已不再支持 Node 22）；旧版 DSH 会按 \`engines.dsh\` 自动拒绝安装且保持原 profile 不变。若曾从 V1（\`selectedDefault: assistant\`）升级或卸载本包，运行 \`bootstrap.mjs --cleanup-legacy\` 可安全移除 profile patch 中残留的旧 \`assistant\` 或 \`cabinet-*\` 预设选择。
+> 若从旧版（DSH \`0.2.x\`）升级至 \`${manifest.version}\`，请先将宿主 \`dsh\` 升级至 \`${manifest.engines.dsh}\` 并将 Node.js 升级至 \`${manifest.engines.node}\`；旧版 DSH 会按 \`engines.dsh\` 自动拒绝安装且保持原 profile 不变。若曾从 V1（\`selectedDefault: assistant\`）升级或卸载本包，运行 \`bootstrap.mjs --cleanup-legacy\` 可安全移除 profile patch 中残留的旧 \`assistant\` 或 \`cabinet-*\` 预设选择。
 
 ## 五、Headless / 自动化
 

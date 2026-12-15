@@ -49,3 +49,7 @@ Status: implemented
 - Rung 1–4：`tests/host/cabinet-host-hmr-safety.spec.ts`、`tests/host/cabinet-composition.spec.ts`、`tests/host/observability.spec.ts`、`tests/host/security-tool-matrix.spec.ts`、`tests/host/skill-and-form-schema-parity.spec.ts`、`tests/checks/v2-gates.test.ts`。
 - Rung 5：`tests/host/prompt-and-schema-snapshot.spec.ts`、`tests/host/scenario-transcript.spec.ts`（双次刷新零 diff 不动点）。
 - 全量门禁与发布验收：`pnpm check`、`pnpm release-smoke`、`pnpm upgrade-smoke`、`pnpm web-install-smoke`、`pnpm cdp:journeys`、`pnpm walk:dirty`。
+
+## Related
+
+- 后续版本边界的现行记录：[升级 DSH 0.3.0 架构边界、测试基线与分发版本 0.4.0](2026-12-15-dsh-030-migration-and-boundaries.md)（部分取代本文的当前支持版本与升级门槛事实；本文保留 0.2.2 迁移决策本身）。

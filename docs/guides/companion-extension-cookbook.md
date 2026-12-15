@@ -29,12 +29,12 @@
 
 [`packages/dsh-smart-assistant/package.json`](../../packages/dsh-smart-assistant/package.json) 通过 DSH 原生有序数组声明两层 Patch（[`vendor/dsh` `bundlePatchPaths`](../../vendor/dsh/packages/boot/app-boot/README.md#L52) 按序串联）：
 
-1. **`patches/cabinet-core.patch.yml`（安全底座 + 能力档位 + 4 条红线）**：注册 `cabinet-host` / `cabinet-roster` 与三档 `preset-cabinet-*`，启用 `tool-fs` / `tool-skill` / `session-query-sqlite` / `locale` / `ui-chat`，并永久锁定 `disabled: true` 保护 **4 条安全/配置红线**：
-   - `tool-working-directory`（防切换 `cwd` 绕过路径围栏）；
+1. **`patches/cabinet-core.patch.yml`（安全底座 + 能力档位 + 5 条红线）**：注册 `cabinet-host` / `cabinet-roster` 与三档 `preset-cabinet-*`，启用 `tool-fs` / `tool-skill` / `session-query-sqlite` / `locale` / `ui-chat`，并永久锁定 `disabled: true` 保护 **5 条安全/配置红线**：
    - `permission`（防 `/` 命令切换脱离三档隔离预设）；
    - `message-feedback`（防 `session-telemetry-otel` 外泄机密/离线会话前缀）；
    - `skill-office`（防向无 Shell 档位注入 Python/Shell 脚本文案，且上游自带复杂 `config`）。
-2. **`patches/executive-shell.patch.yml`（23 条纯零配置高管 UI 降噪）**：只藏开发入口、插件管理、设置技术页与 `/skill` 等界面；**绝不**禁用 `ui-sidebar`（Gate 3 硬守），也**绝不**混入安全红线。
+   - `cua-runtime` / `ui-cua`（Computer Use 整机桌面控制不是幕僚台能力，见已否决路线）。
+2. **`patches/executive-shell.patch.yml`（21 条纯零配置高管 UI 降噪）**：只藏开发入口、插件管理、设置技术页与 `/skill` 等界面；**绝不**禁用 `ui-sidebar`（Gate 3 硬守），也**绝不**混入安全红线。
 
 开发者想恢复原生插件管理器、Agent Teams 开关、轨迹调试或终端等入口，直接叠加 [`tools/dev/overlays/power-user.overlay.yml`](../../tools/dev/overlays/power-user.overlay.yml)：
 
@@ -42,7 +42,7 @@
 pnpm dsh --profile dev --patch "$PWD/tools/dev/overlays/power-user.overlay.yml" --port 0
 ```
 
-> **覆盖两不碰铁律**：(a) **不碰红线**：Gate 8（`powerUserOverlaySafetyProblems`）机械阻断 `power-user.overlay.yml` 触及上述 4 条红线或 `ui-sidebar`；(b) **不乱写局部 `config:`**：DSH 0.2.2 对裸 `- id:` 的 `config` 做整块替换而非深合并，任何带 `config:` 的覆写必须抄齐上游同名行全部键。
+> **覆盖两不碰铁律**：(a) **不碰红线**：Gate 8（`powerUserOverlaySafetyProblems`）机械阻断 `power-user.overlay.yml` 触及上述 5 条红线或 `ui-sidebar`；(b) **不乱写局部 `config:`**：DSH 对裸 `- id:` 的 `config` 做整块替换而非深合并，任何带 `config:` 的覆写必须抄齐上游同名行全部键。
 
 ---
 

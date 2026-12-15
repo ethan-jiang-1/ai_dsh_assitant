@@ -1,12 +1,12 @@
-# V2 Cabinet Core Composition & Security Baseline (`dsh-smart-assistant` 0.3.4)
+# V2 Cabinet Core Composition & Security Baseline (`dsh-smart-assistant` 0.4.0)
 #
 # Layer 1 of `dsh.bundle.patch` (`["./patches/cabinet-core.patch.yml", "./patches/executive-shell.patch.yml"]`):
 # - Host split: universal `cabinet-host` (bare package name, carries browser client half; Web + Headless)
 #   and Web-only `cabinet-roster` (disabled in `packages/dsh-smart-assistant/headless.patch.yml`).
 # - Three physically isolated capability tiers (`cabinet-general`, `cabinet-external`, `cabinet-sealed`)
 #   using ONLY packages inside DSH base/web-app release closure (zero experimental hard dependencies).
-# - Core product overrides AND security/config red-line overrides (`tool-working-directory`, `permission`,
-#   `message-feedback`, `skill-office`) that MUST remain locked even when developer UI overlays
+# - Core product overrides AND security/config red-line overrides (`permission`,
+#   `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`) that MUST remain locked even when developer UI overlays
 #   (`tools/dev/overlays/power-user.overlay.yml`) re-enable native UI chrome from `executive-shell.patch.yml`.
 # - Native `ui-sidebar` and `ui-workspace` stay ENABLED; never disable `ui-sidebar`.
 # - Every bare vendor override below is registered in `docs/contracts/product.md`.
@@ -280,10 +280,6 @@
 
 # ── Core bare vendor overrides & security/config red-lines (ledger: docs/contracts/product.md) ──
 
-# [SECURITY RED-LINE] Disable global `tool-working-directory` so no advisor can mutate cwd to escape path fences.
-- id: tool-working-directory
-  disabled: true
-
 # Disable built-in coding presets by default so desktop principals do not pick them by mistake.
 - id: preset-standard
   disabled: true
@@ -349,4 +345,12 @@
 # [SECURITY/CONFIG RED-LINE] Disable global `skill-office` (teaches Python/shell Office scripts on shell-less
 # advisor tiers and carries `!!js` pythonEnvironment config in upstream; native `office-kit` preview stays active).
 - id: skill-office
+  disabled: true
+
+# [SECURITY/CONFIG RED-LINE] Computer Use is not a cabinet capability (rejected note 2026-12-11):
+# DSH 0.3.0 ships CUA rows by default in `dsh-web-app`; keep desktop control and its UI entry off.
+- id: cua-runtime
+  disabled: true
+
+- id: ui-cua
   disabled: true

@@ -26,6 +26,39 @@ describe('headless overlay fail-closed guard', () => {
     expect(headlessOverlayRefusal(ctx)).toBeUndefined()
   })
 
+  it('refuses when the root system prompt still lacks the shipped overlay persona', () => {
+    const ctx = headlessContext()
+    ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    ctx.provide('loader' as never, {
+      entries: () => [{ options: { id: 'system-prompt', config: { personaPrefix: 'You are a coding agent powered by the model.' } } }],
+    })
+    expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
+  })
+
+  it('refuses when an overlay-managed coding row is still active', () => {
+    const ctx = headlessContext()
+    ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    ctx.provide('loader' as never, {
+      entries: () => [
+        { options: { id: 'system-prompt', config: { personaPrefix: "You are the principal's long-lived personal advisor operating inside their desktop cabinet." } } },
+        { options: { id: 'tool-bash' } },
+      ],
+    })
+    expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
+  })
+
+  it('allows a headless context whose persona and coding rows match the overlay', () => {
+    const ctx = headlessContext()
+    ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    ctx.provide('loader' as never, {
+      entries: () => [
+        { options: { id: 'system-prompt', config: { personaPrefix: "You are the principal's long-lived personal advisor operating inside their desktop cabinet." } } },
+        { options: { id: 'tool-bash', disabled: true } },
+      ],
+    })
+    expect(headlessOverlayRefusal(ctx)).toBeUndefined()
+  })
+
   it('is inert on non-headless contexts', () => {
     const ctx = new Context()
     expect(headlessOverlayRefusal(ctx)).toBeUndefined()

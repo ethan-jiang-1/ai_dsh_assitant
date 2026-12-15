@@ -101,7 +101,15 @@ export interface CommandUiContract {
   dismiss(name: string): void
 }
 export interface ClientContext {
-  root: object
+  /**
+   * Legacy Cordis root field — DSH 0.3.0 / Cordis 4.2 removed `ctx.root` (reading it on a child
+   * context throws). Real contexts expose the root as `ctx[Context.root]`
+   * (`Symbol.for('cordis.root')`), which the optional-service helpers read. The plain `root`
+   * field survives only as a structural test fixture hook.
+   */
+  root?: object
+  /** Cordis 4.2 root accessor (`Context.root` symbol); structural mirror so tests may supply it. */
+  readonly [key: symbol]: unknown
   effect: (install: () => () => void, label?: string) => unknown
   slots?: SlotsRegistry
   sidebarRightTabs?: SidebarRightTabsRegistry

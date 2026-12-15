@@ -186,7 +186,10 @@ export default defineConfig({
       { specifier: 'cabinet-core', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/index.ts', repositoryRoot)), exact: true },
       { specifier: 'cabinet-core/types', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/types.ts', repositoryRoot)), exact: true },
       ...subpathAliases(),
-      ...runtimeAliases(),
+      // DSH 0.3.0 `staticLinked` libraries (client-store) generate their module manifest into built
+      // `lib/`, absent from `src/`; the assembled Web boot needs the built module, so leave it to
+      // node_modules resolution instead of aliasing to src.
+      ...runtimeAliases().filter(entry => entry.specifier !== '@deepseek-ai/dsh-client-store'),
       ...nestedVendorAliases(),
       ...packageDependencyAliases(),
     ]

@@ -26,7 +26,7 @@ export ASSISTANT_REPO
 #   4. 都不行                 → 非零退出，并打印一条**可原样执行**的命令
 # 只搬 PATH：不改版本声明、不碰日用 ~/.dsh、不写文件。测试钩子（tests/checks/node-env.test.ts）：
 # `ASSISTANT_NODE_SEARCH_DIRS`（冒号分隔的 bin 目录）与 `ASSISTANT_NODE_NO_NVM=1`。
-_assistant_node_ge() { # <have> <need>：have >= need 返回 0；容忍 `24.9.0-rc.5` 这类后缀
+_assistant_node_ge() { # <have> <need>：have >= need 返回 0；容忍 `24.22.3-rc.5` 这类后缀
   awk -v a="$1" -v b="$2" 'BEGIN {
     split(a, A, "."); split(b, B, ".")
     for (i = 1; i <= 3; i++) { A[i] = A[i] + 0; B[i] = B[i] + 0 }
@@ -71,11 +71,11 @@ node_floor_check() {
   local floor have major before picked after
   floor="$(node -e 'process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).engines?.node ?? ""))' \
     "$ASSISTANT_REPO/package.json" 2>/dev/null)" || true
-  # `engines.node` 是范围（`>=24.9.0`），比较前去掉前导非数字 —— 否则 awk 把 ">=24" 当 0，
+  # `engines.node` 是范围（`^24.22.3 || >=26.13.1`），比较前去掉前导非数字 —— 否则 awk 把 ">=24" 当 0，
   # Node 22 会被判成达标（负例见 tests/checks/node-env.test.ts）。
   floor="${floor#"${floor%%[0-9]*}"}"
   # 读不到 package.json 时退回钉住的下界，绝不因为解析失败而静默放行。
-  case "$floor" in [0-9]*) : ;; *) floor='24.9.0' ;; esac
+  case "$floor" in [0-9]*) : ;; *) floor='24.22.3' ;; esac
   major="${floor%%.*}"
   have="$(_assistant_node_current)" || true
   if [ -n "$have" ] && _assistant_node_ge "$have" "$floor"; then return 0; fi

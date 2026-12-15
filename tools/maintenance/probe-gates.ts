@@ -515,19 +515,14 @@ const PROBES: readonly GateProbeSpec[] = [
     },
   },
   {
-    id: 'gate-04-工作目录工具未被禁用',
+    id: 'gate-04-封存档混入外网工具',
     gate: 4,
     expect: 'catch',
-    marker: 'tool-working-directory',
-    expectPattern: /must disable global/,
+    marker: 'forbidden plugin',
+    expectPattern: /cabinet-sealed: forbidden plugin @deepseek-ai\/dsh-tool-web/,
     inject: (dir) => {
       const patchFile = join(dir, 'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml')
-      writeFileSync(patchFile, replaceRequired(
-        readFileSync(patchFile, 'utf8'),
-        '- id: tool-working-directory\n  disabled: true\n',
-        '',
-        patchFile,
-      ))
+      writeFileSync(patchFile, `${readFileSync(patchFile, 'utf8')}\n- insert:\n    - id: probe-sealed\n      name: '@deepseek-ai/dsh-agent-preset'\n      config:\n        id: cabinet-sealed\n        plugins:\n          - id: probe-web\n            name: '@deepseek-ai/dsh-tool-web'\n`)
     },
   },
   {

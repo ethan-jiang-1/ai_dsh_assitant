@@ -556,7 +556,7 @@ async function readAssistantMessagesForPin(
       const obs = await sq.observeSession(SessionId(sessionId), { projectionMode: 'none' })
       try {
         const entries: PinAssistantEntry[] = []
-        for (const ev of obs.events) {
+        for (const ev of await obs.data.readEvents()) {
           const rec = ev as {
             readonly type?: string
             readonly id?: unknown

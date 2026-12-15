@@ -23,7 +23,7 @@ interface VersionFloor {
 }
 
 /**
- * Parse the leading `major[.minor]` of an `engines.node` style range (`>=24.9.0`, `^24`, `24.9.0`).
+ * Parse the leading `major[.minor]` of an `engines.node` style range (`^24.22.3 || >=26.13.1`, `^24`, `24.22.3`).
  * @returns `undefined` when the text carries no numeric component, so callers report a bad
  * declaration instead of silently treating it as satisfied.
  */
@@ -38,14 +38,14 @@ function parseVersionFloor(text: string): VersionFloor | undefined {
 /**
  * The Node actually executing this run satisfies the `engines.node` floor the repo declares.
  *
- * Every workspace package declares `engines.node >= 24.9.0` and `README.md` states Node 22 is no
- * longer supported, but pnpm prints an engine mismatch as a *warning* and no gate ever compared
+ * Every workspace package declares an `engines.node` floor matching the pinned vendor and `README.md`
+ * states the same floor, but pnpm prints an engine mismatch as a *warning* and no gate ever compared
  * `process.versions.node` against the floor. A full `pnpm verify` on Node 22.23.5 therefore reported
  * sixteen green gates, which makes every one of those verdicts untrustworthy rather than merely
  * unrepresentative: the suite is only meaningful on the runtime it is declared to support.
  */
 export function nodeRuntimeProblems(input: {
-  /** The `engines.node` range as declared, e.g. `>=24.9.0`. */
+  /** The `engines.node` range as declared, e.g. `^24.22.3 || >=26.13.1`. */
   required: string
   /** The version actually running, e.g. `process.versions.node` (`24.23.0`). */
   actual: string

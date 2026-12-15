@@ -44,7 +44,7 @@ const primMockState = vi.hoisted(() => ({
   }) => React.ReactElement) | undefined,
 }))
 
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', async (importOriginal) => {
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   const stub = Object.fromEntries(Object.keys(actual).map(k => [k, undefined]))
   return {

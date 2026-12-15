@@ -1,5 +1,5 @@
 /** Direct bridge to `@deepseek-ai/dsh-client-ui-primitives` + `shell.overlay` Toast bus with defensive fallbacks. */
-import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
+import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Fragment, useEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties, type ComponentType, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { useT } from './i18n'
 import type { ClientContext } from './contracts'

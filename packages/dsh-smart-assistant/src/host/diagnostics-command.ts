@@ -8,7 +8,7 @@
  *
  * @module dsh-smart-assistant/host/diagnostics-command
  */
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-commands'
 import {
   formatCabinetInspection,
@@ -59,7 +59,8 @@ interface LaunchEnvEntryLike {
 }
 
 function readLaunchEnvProvenance(ctx: Context): string | undefined {
-  const root = (ctx as unknown as { readonly root?: unknown }).root ?? ctx
+  // Cordis 4.2 removed `ctx.root`; the root context is exposed through the `Context.root` symbol.
+  const root = ctx[Context.root]
   const svc = (root as { get?: (key: string) => unknown } | undefined)?.get?.('launchEnvironment') as {
     readonly get?: (name: string) => LaunchEnvEntryLike | undefined
   } | undefined

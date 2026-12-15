@@ -16,6 +16,7 @@ import DeepSeekAccount from '@deepseek-ai/dsh-deepseek-account'
 import GoalService from '@deepseek-ai/dsh-goal'
 import * as LlmDeepSeekAccount from '@deepseek-ai/dsh-llm-deepseek-account'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 import {
   installLlmReplay,
   type ReplayEntry,
@@ -475,6 +476,7 @@ export async function createRealCabinetHarness(
       systemPrompt: { personaPrefix: '', includeRuntimeContext: false },
     })
     await mountAgentLoopTestHarness(ctx)
+    await ctx.plugin(DeepSeekAuth)
 
     const liveCreds = options.realProvider === true
       ? (options.liveCredentials ?? resolveDshLiveCredentials({ repoRoot: REPO_ROOT }))

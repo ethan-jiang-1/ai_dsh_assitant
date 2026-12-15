@@ -118,12 +118,18 @@ importers:
       '@deepseek-ai/dsh-deepseek-account':
         specifier: workspace:*
         version: link:vendor/dsh/packages/account/deepseek-account
+      '@deepseek-ai/dsh-deepseek-auth':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/account/deepseek-auth
       '@deepseek-ai/dsh-fs-local':
         specifier: workspace:*
         version: link:vendor/dsh/packages/fs/fs-local
       '@deepseek-ai/dsh-goal':
         specifier: workspace:*
         version: link:vendor/dsh/packages/goal/goal
+      '@deepseek-ai/dsh-host-authentication-token':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/host/authentication-token
       '@deepseek-ai/dsh-host-webserver':
         specifier: workspace:*
         version: link:vendor/dsh/packages/host/webserver
@@ -178,6 +184,9 @@ importers:
       '@deepseek-ai/dsh-session-checkpoint-policy':
         specifier: workspace:*
         version: link:vendor/dsh/packages/session/session-checkpoint-policy
+      '@deepseek-ai/dsh-session-data-persisted':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/session/session-data-persisted
       '@deepseek-ai/dsh-session-format':
         specifier: workspace:*
         version: link:vendor/dsh/packages/session/session-format

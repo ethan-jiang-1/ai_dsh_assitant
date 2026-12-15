@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context, type Exporter, type Message } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
-import { createDetachedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { pluginRecordOf, SessionStore } from '@deepseek-ai/dsh-session-store'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import {
   formatCabinetDiagnostics,
   installDiagnosticsCommand,
@@ -126,7 +126,8 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
     const home = makeTemp()
     const ctx = new Context()
     new MemorySessionDataService(ctx)
-    const session = await createDetachedSession(ctx, { id: SessionId('sess-observability-trace'), meta: { cwd: home } })
+    new SessionStore(ctx)
+    const session = await createLiveSession(ctx, { id: SessionId('sess-observability-trace'), meta: { cwd: home } })
 
     const seq1 = recordCabinetTrace(session, 'plugin:cabinet/ifc-gate', {
       kind: 'ifc-transfer',

@@ -3,7 +3,8 @@
  * `./headless.patch.yml` overlay.
  *
  * `headlessStartup` exists only in DSH's one-shot Headless surface. A correctly applied overlay
- * inserts `agent-preset-registry` with a cabinet default; without that layer, the headless root
+ * sets the `agent-preset-registry` default to a cabinet tier, replaces the system-prompt persona with
+ * the cabinet persona, and disables the coding rows; without that layer, the headless root
  * plane keeps its coding persona and tools (bash, web, workflow, agent-team, …). The host plugin
  * still resolves a cabinet tier in that broken composition, so without this guard its normal
  * preset ceilings would not stop `bash`/`web_*` from running. Deny every tool call until the
@@ -18,11 +19,71 @@ import { getOptionalCtxService } from './observability.ts'
 /** Cordis service provided by DSH's Headless startup row. */
 const HEADLESS_STARTUP_SERVICE = 'headlessStartup'
 
-/** Cordis service inserted by `./headless.patch.yml`. */
+/** Cordis service whose default `./headless.patch.yml` supplies. */
 const AGENT_PRESETS_SERVICE = 'agentPresets'
+
+/** Marker phrase of the persona shipped by `./headless.patch.yml` (mirrored from that file). */
+const HEADLESS_PERSONA_MARKER = "principal's long-lived personal advisor"
+
+/** Coding rows `./headless.patch.yml` disables; any still-active row means the overlay is incomplete. */
+const HEADLESS_CODING_ROWS: ReadonlySet<string> = new Set([
+  'tool-bash',
+  'tool-pwsh',
+  'tool-jobs',
+  'tool-web',
+  'plan-mode',
+  'tool-subagent-fork',
+  'tool-workflow',
+  'tool-goal',
+  'command-goal',
+  'command-compact',
+  'tool-agent-team',
+])
 
 interface AgentPresetRegistryShape {
   readonly defaultId?: unknown
+}
+
+interface LoaderEntryOptionsShape {
+  readonly id?: unknown
+  readonly disabled?: unknown
+  readonly config?: unknown
+}
+
+interface LoaderShape {
+  readonly entries?: () => Iterable<{ readonly options?: LoaderEntryOptionsShape }>
+}
+
+/**
+ * Inspect the loaded root plane for overlay evidence the registry default alone cannot prove: DSH
+ * 0.3.0 ships the `agent-preset-registry` row in the base bundle, so the cabinet-core default reaches
+ * Headless even with the overlay missing. The shipped overlay is the only layer that supplies the
+ * cabinet persona and disables the coding rows.
+ * @param ctx - Headless host context; a Loader-less unit-test stub skips these checks.
+ * @returns The missing overlay evidence, or undefined when no contradiction is visible.
+ */
+function headlessOverlayLoaderProblem(ctx: Context): string | undefined {
+  const loader = getOptionalCtxService(ctx, 'loader') as LoaderShape | undefined
+  if (typeof loader?.entries !== 'function') return undefined
+  let sawSystemPrompt = false
+  let personaMatches = false
+  const activeCodingRows: string[] = []
+  for (const entry of loader.entries()) {
+    const options = entry.options
+    if (options === undefined || typeof options.id !== 'string') continue
+    if (options.id === 'system-prompt') {
+      sawSystemPrompt = true
+      const config = options.config
+      if (config !== null && typeof config === 'object' && 'personaPrefix' in config) {
+        const persona = (config as { readonly personaPrefix?: unknown }).personaPrefix
+        personaMatches = typeof persona === 'string' && persona.includes(HEADLESS_PERSONA_MARKER)
+      }
+    }
+    if (HEADLESS_CODING_ROWS.has(options.id) && options.disabled !== true) activeCodingRows.push(options.id)
+  }
+  if (sawSystemPrompt && !personaMatches) return 'the cabinet persona is not applied to the root system prompt'
+  if (activeCodingRows.length > 0) return `coding rows are still active: ${activeCodingRows.join(', ')}`
+  return undefined
 }
 
 /**
@@ -33,9 +94,11 @@ interface AgentPresetRegistryShape {
 export function headlessOverlayRefusal(ctx: Context): string | undefined {
   if (getOptionalCtxService(ctx, HEADLESS_STARTUP_SERVICE) === undefined) return undefined
   const presets = getOptionalCtxService(ctx, AGENT_PRESETS_SERVICE) as AgentPresetRegistryShape | undefined
-  if (typeof presets?.defaultId === 'string' && isCabinetPreset(presets.defaultId)) return undefined
+  const overlayLoaderProblem = headlessOverlayLoaderProblem(ctx)
+  if (typeof presets?.defaultId === 'string' && isCabinetPreset(presets.defaultId)
+    && overlayLoaderProblem === undefined) return undefined
   return formatThreePartRefusal({
-    reason: 'Headless profile is missing `./headless.patch.yml`: `agent-preset-registry` is absent or has no cabinet default, so the headless root plane has not received the cabinet persona/tool boundary.',
+    reason: `Headless profile is missing \`./headless.patch.yml\`: \`agent-preset-registry\` is absent or has no cabinet default${overlayLoaderProblem === undefined ? '' : `, ${overlayLoaderProblem}`}, so the headless root plane has not received the cabinet persona/tool boundary.`,
     impact: 'The one-shot root plane can still expose bash, web_*, workflow, and agent-team tools plus coding instructions; every tool call is denied until the overlay is applied.',
     howToFix: 'Merge `packages/dsh-smart-assistant/headless.patch.yml` (or the installed package copy) into the profile\'s `cordis.patch.yml`, then rerun with `--dump-config` to confirm the coding rows are disabled. Restart the headless run after fixing the profile.',
   })

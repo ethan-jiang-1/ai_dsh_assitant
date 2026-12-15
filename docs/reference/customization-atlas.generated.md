@@ -59,7 +59,7 @@
 
 | 档位 | `RESTRICTABLE_NATIVE_TOOLS_BY_TIER` 数量 | Gate 4 禁止原生插件（`@deepseek-ai/<slug>`） |
 |---|---:|---|
-| `cabinet-general` | 21 | 无（仅禁通用 `tool-working-directory` 与 `tool-subagent.agentPreset`） |
+| `cabinet-general` | 21 | 无（仅禁通用 `tool-subagent.agentPreset`） |
 | `cabinet-external` | 18 | `dsh-tool-bash`, `dsh-tool-pwsh`, `dsh-tool-session-query`, `dsh-browser-use`, `dsh-tool-goal`, `dsh-command-goal`, `dsh-tool-schedule` |
 | `cabinet-sealed` | 16 | `dsh-tool-web`, `dsh-tool-bash`, `dsh-tool-pwsh`, `dsh-tool-session-query`, `dsh-browser-use`, `dsh-tool-goal`, `dsh-command-goal`, `dsh-tool-schedule` |
 
@@ -86,11 +86,10 @@
 - `package.json` `dsh.bundle.patch` 有序序列：`patches/cabinet-core.patch.yml` → `patches/executive-shell.patch.yml`
 - `patches/cabinet-core.patch.yml` 插入节点（`- insert:`）：`cabinet-host`, `cabinet-roster`, `time-context`, `preset-cabinet-general`, `preset-cabinet-external`, `preset-cabinet-sealed`
 - `headless.patch.yml` 禁用节点（12）：`cabinet-roster`, `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-web`, `plan-mode`, `tool-subagent-fork`, `tool-workflow`, `tool-goal`, `command-goal`, `command-compact`, `tool-agent-team`
-- 4 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：`tool-working-directory`, `permission`, `message-feedback`, `skill-office`（外加 Gate 3 保护的 `ui-sidebar`）。
+- 5 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：`permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`（外加 Gate 3 保护的 `ui-sidebar`）。
 
 | Vendor 行 ID | 归属 Patch 层 | `power-user.overlay.yml` | 覆写动作 | 理由（同步自 `docs/contracts/product.md`） |
 |---|---|---|---|---|
-| `tool-working-directory` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 全局禁用动态 `cd`，防止外联/内密幕僚通过切换 cwd 绕过路径读围栏 |
 | `preset-standard` | `cabinet-core` | *(unchanged)* | `disabled: true` | 默认隐藏编程预设，避免桌面业务用户误选；开发者可由 profile patch 恢复 |
 | `preset-ptc` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（编程预设默认禁用） |
 | `preset-minimal` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（极简裸预设默认禁用） |
@@ -101,10 +100,12 @@
 | `agent-preset-registry` | `cabinet-core` | *(unchanged)* | `default: cabinet-general` | 设为本包默认档；用户 Settings 的 `selectedDefault` 仍具更高优先级 |
 | `locale` | `cabinet-core` | *(unchanged)* | `preference: zh` | 面向中文管理者的默认界面语言；用户可在 Settings 自由切换 |
 | `ui-chat` | `cabinet-core` | *(unchanged)* | `transcriptView: compact`、`performanceUsage: compact` | V5.5 对话流深度降噪（默认以简洁态突出结论、事项卡、交付卡与拍板芯片，工具调用折叠；保留底部简洁状态，用户仍可在设置里切回详细模式） |
-| `permission` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 DSH 0.2.2 宿主 `permission-presets` 注册的 `/permission` 斜杠命令（避免非技术用户在 `/` 菜单误切只读或完全访问沙箱预设，BUG-447）；开发者可由 profile patch 恢复 |
+| `permission` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 DSH 宿主 `permission-presets` 注册的 `/permission` 斜杠命令（避免非技术用户在 `/` 菜单误切只读或完全访问沙箱预设，BUG-447）；开发者可由 profile patch 恢复 |
 | `message-feedback` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭消息赞/踩反馈宿主端点，避免经 `session-telemetry-otel` 将机密/离线会话日志前缀上传至外部遥测收集器（BUG-459） |
-| `skill-office` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 DSH 0.2.2 全局办公脚本技能（避免向无 Shell 的幕僚档位注入依赖 Python/Shell 的办公脚本提示；宿主右栏 `office-kit` 文档预览继续启用） |
-| `ui-plugin-manager` | `executive-shell` | `disabled: false` | `disabled: true` | 面向高管桌面主视图隐藏左栏「插件」开发管理入口（设置内插件清单亦随 `ui-settings-plugin-inventory` 一并收起）；命令行与 profile patch 仍可管理插件 |
+| `skill-office` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 DSH 全局办公脚本技能（避免向无 Shell 的幕僚档位注入依赖 Python/Shell 的办公脚本提示；宿主右栏 `office-kit` 文档预览继续启用） |
+| `cua-runtime` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | DSH 0.3.0 的 `dsh-web-app` 默认带入 Computer Use 运行时；按已否决路线「Computer Use 不是幕僚台能力」关闭整机桌面控制，不随升级放开 |
+| `ui-cua` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上，隐藏 CUA 的 UI 入口（插件页本身已隐藏）；开发者不得在 overlay 恢复 |
+| `ui-plugin-manager` | `executive-shell` | `disabled: false` | `disabled: true` | 面向高管桌面主视图隐藏左栏「插件」开发管理入口；命令行与 profile patch 仍可管理插件 |
 | `entry-customization` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏左栏「更多」与右栏起始页「更多工具」插件定制菜单（同步消除其对 `pluginNavigation` 的依赖） |
 | `ui-sidebar-terminal` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏右栏起始页「新建终端」开发者入口，聚焦右栏「成果速览」与交付溯源阅读器；需要时可由 profile patch 恢复 |
 | `ui-trajectory` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏面向开发者的「轨迹」原始 JSON/step 调试 Tab，释放会话顶部 `conversation.view` 给面向普通用户的伴随工作面；开发者可由 profile patch 恢复 |
@@ -115,8 +116,6 @@
 | `ui-plan` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏 `plan-mode` 相关输入区/右栏 UI（三档均已禁 `plan-mode`） |
 | `ui-skill` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏 `/` 菜单中暴露 13 个英文技术 slug 的 `/skill` 补全与加载行（宿主 `tool-skill` 与 `<available_skills>` 仍自动向模型发布技能）；开发者可由 profile patch 恢复 |
 | `ui-goal` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏独立 `GoalBar` 悬浮条，避免与「事项 / 规矩 / 承诺待办」产生第四套目标工作流困惑；开发者可由 profile patch 恢复 |
-| `ui-settings-plugins` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏设置弹窗「内置插件」Tab（普通高管无需查看或调整底层插件目录）；开发者可由 profile patch 恢复 |
-| `ui-settings-plugin-inventory` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏内置插件清单页（随 `ui-settings-plugins` 一并关闭）；开发者可由 profile patch 恢复 |
 | `ui-settings-shell` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏内置插件页下的终端超时/输出设置（幕僚台默认禁 Shell）；开发者可由 profile patch 恢复 |
 | `ui-settings-agent-loop` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏内置插件页下的 Agent 循环最大并行数设置；开发者可由 profile patch 恢复 |
 | `ui-settings-subagent` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏内置插件页下的子智能体模型选择设置（席位模型由 `cabinet.yaml` 管理）；开发者可由 profile patch 恢复 |
@@ -126,7 +125,7 @@
 | `session-log-download` | `executive-shell` | `disabled: false` | `disabled: true` | 移除 `/` 菜单中的 `/export` 下载原始会话日志 ZIP 工程命令；开发者可由 profile patch 恢复 |
 | `command-feedback` | `executive-shell` | *(unchanged)* | `disabled: true` | 移除 `/` 菜单中的 `/feedback` 命令；开发者可由 profile patch 恢复 |
 | `ui-message-feedback` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏每条助手回复下方的原生赞/踩图标与外部日志反馈弹窗（离线机密席 `cabinet-sealed` 亦不再暴露，BUG-459） |
-| `ui-agent-team` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏 DSH 0.2.2 输入栏 `TeamModeToggle` 开关，避免与幕僚台「事项 + 原生隔离专席子代理」心智冲突；开发者可由 profile patch 恢复 |
+| `ui-agent-team` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏 DSH 输入栏 `TeamModeToggle` 开关，避免与幕僚台「事项 + 原生隔离专席子代理」心智冲突；开发者可由 profile patch 恢复 |
 
 ## 四、客户端扩展面（AST 扫描 `SlotMap` 槽位与 `--dsw-*` 变量）
 

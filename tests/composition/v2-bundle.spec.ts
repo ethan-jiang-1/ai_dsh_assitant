@@ -102,6 +102,7 @@ describe('V2 built bundle self-containment & exports', () => {
   it('keeps client TSX & CSS Modules pure within Gate 7b PLATFORM_MODULES and classic-script contracts', async () => {
     const gate7b = await import(pathToFileURL(join(repoRoot, 'checks', 'gates', 'build-freshness.ts')).href) as {
       CLIENT_PLATFORM_MODULES: ReadonlySet<string>
+      coversClientPlatformRequest: (specifier: string) => boolean
       clientScriptSafetyProblems: (args: {
         clientDir: string
         bundlePath: string
@@ -114,7 +115,7 @@ describe('V2 built bundle self-containment & exports', () => {
     const bundle = readFileSync(bundlePath, 'utf8')
     expect(bundle).toContain('data-plugin-css')
     for (const match of bundle.matchAll(/\brequire\((['"])([^'"]+)\1\)/g)) {
-      expect(gate7b.CLIENT_PLATFORM_MODULES.has(match[2] ?? ''), `unexpected require(${match[2]})`).toBe(true)
+      expect(gate7b.coversClientPlatformRequest(match[2] ?? ''), `unexpected require(${match[2]})`).toBe(true)
     }
   })
 

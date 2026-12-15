@@ -270,7 +270,12 @@ check('gate 04: three-tier capability presets maintain physical isolation', () =
     path: relative(packageDir, p),
     text: read(p),
   }))
-  return presetIsolationProblems({ patchFiles })
+  const vendorPatchFiles = [
+    join(repoRoot, 'vendor', 'dsh', 'packages', 'bundle', 'base', 'cordis.patch.yml'),
+    join(repoRoot, 'vendor', 'dsh', 'packages', 'bundle', 'web-app', 'cordis.patch.yml'),
+    join(repoRoot, 'vendor', 'dsh', 'packages', 'bundle', 'headless', 'cordis.patch.yml'),
+  ].map(p => ({ path: relative(repoRoot, p), text: read(p) }))
+  return presetIsolationProblems({ patchFiles, vendorPatchFiles })
 })
 
 // ── Group B: Host & Build Consistency (Gates 5–8) ───────────────────────────────────────────

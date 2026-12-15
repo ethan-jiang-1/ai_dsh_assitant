@@ -1,9 +1,9 @@
-# V2 Executive Desktop Shell Chrome Overrides (`dsh-smart-assistant` 0.3.4)
+# V2 Executive Desktop Shell Chrome Overrides (`dsh-smart-assistant` 0.4.0)
 #
 # Layer 2 of `dsh.bundle.patch` (`["./patches/cabinet-core.patch.yml", "./patches/executive-shell.patch.yml"]`):
-# - Contains ONLY the 23 zero-config native UI / command / developer-entry hides applied on top of
+# - Contains ONLY the 21 zero-config native UI / command / developer-entry hides applied on top of
 #   `cabinet-core.patch.yml` so non-technical principals get a calm desktop cockpit.
-# - Security/config red-lines (`tool-working-directory`, `permission`, `message-feedback`, `skill-office`)
+# - Security/config red-lines (`permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`)
 #   live in `cabinet-core.patch.yml` and MUST NEVER be moved here.
 # - Coding Agents or power users may pass `tools/dev/overlays/power-user.overlay.yml` via `--patch` to
 #   safely re-enable selected developer UI surfaces without touching core security invariants.
@@ -42,12 +42,6 @@
   disabled: true
 
 - id: ui-goal
-  disabled: true
-
-- id: ui-settings-plugins
-  disabled: true
-
-- id: ui-settings-plugin-inventory
   disabled: true
 
 - id: ui-settings-shell

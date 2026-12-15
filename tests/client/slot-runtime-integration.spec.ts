@@ -13,7 +13,7 @@ import type { Plugin } from '@deepseek-ai/cordis'
 import * as DshClientStore from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
-import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
+import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client'
 import * as DshSlots from '@deepseek-ai/dsh-client-ui-slots'
 import { ok, openStream, RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import * as Zod from 'zod'
@@ -35,7 +35,7 @@ const BUILT_PLATFORM_MODULES: Readonly<Record<string, unknown>> = {
   '@tanstack/react-virtual': {},
   '@deepseek-ai/dsh-client-store': DshClientStore,
   '@deepseek-ai/dsh-client-ui-slots': DshSlots,
-  '@deepseek-ai/dsh-client-ui-primitives': DshPrimitives,
+  '@deepseek-ai/dsh-client-ui-primitives/client': DshPrimitives,
   '@deepseek-ai/dsh-client-ui-dockkit': {},
 }
 

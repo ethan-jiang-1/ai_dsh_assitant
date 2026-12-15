@@ -195,7 +195,7 @@ export function renderCustomizationAtlas(repoRootInput: string): string {
     '',
     '| 档位 | `RESTRICTABLE_NATIVE_TOOLS_BY_TIER` 数量 | Gate 4 禁止原生插件（`@deepseek-ai/<slug>`） |',
     '|---|---:|---|',
-    `| \`cabinet-general\` | ${String(RESTRICTABLE_NATIVE_TOOLS_BY_TIER['cabinet-general'].size)} | 无（仅禁通用 \`tool-working-directory\` 与 \`tool-subagent.agentPreset\`） |`,
+    `| \`cabinet-general\` | ${String(RESTRICTABLE_NATIVE_TOOLS_BY_TIER['cabinet-general'].size)} | 无（仅禁通用 \`tool-subagent.agentPreset\`） |`,
     `| \`cabinet-external\` | ${String(RESTRICTABLE_NATIVE_TOOLS_BY_TIER['cabinet-external'].size)} | ${[...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-external']].map(s => `\`${s}\``).join(', ')} |`,
     `| \`cabinet-sealed\` | ${String(RESTRICTABLE_NATIVE_TOOLS_BY_TIER['cabinet-sealed'].size)} | ${[...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-sealed']].map(s => `\`${s}\``).join(', ')} |`,
     '',
@@ -245,7 +245,7 @@ export function renderCustomizationAtlas(repoRootInput: string): string {
     `- \`package.json\` \`dsh.bundle.patch\` 有序序列：${bundlePatchRels.map(r => `\`${r}\``).join(' → ')}`,
     `- \`${corePatchRel}\` 插入节点（\`- insert:\`）：${insertedIds.map(id => `\`${id}\``).join(', ')}`,
     `- \`headless.patch.yml\` 禁用节点（${String(headlessDisabledIds.length)}）：${headlessDisabledIds.map(id => `\`${id}\``).join(', ')}`,
-    '- 4 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：'
+    `- ${String(CORE_SECURITY_REDLINE_OVERRIDE_IDS.length)} 条安全/配置红线（禁止进入 \`executive-shell.patch.yml\` 或 \`tools/dev/overlays/power-user.overlay.yml\`）：`
       + `${CORE_SECURITY_REDLINE_OVERRIDE_IDS.map(id => `\`${id}\``).join(', ')}（外加 Gate 3 保护的 \`ui-sidebar\`）。`,
     '',
     '| Vendor 行 ID | 归属 Patch 层 | `power-user.overlay.yml` | 覆写动作 | 理由（同步自 `docs/contracts/product.md`） |',

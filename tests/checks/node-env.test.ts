@@ -10,7 +10,7 @@
  * - **adopt**: fake Node 22 on PATH + a Node 24 candidate → PATH is prepended, the process sees 24;
  * - **refuse**: fake Node 22 and no candidate → non-zero, and the printed command is copy-pasteable;
  * - **no-op**: Node 24 already on PATH → nothing is touched (hot path must stay free);
- * - **range floor**: `engines.node` is `>=24.9.0`, not `24.9.0`. Reading it without stripping the
+ * - **range floor**: `engines.node` is a range (`^24.22.3 || >=26.13.1`), not a bare version. Reading it without stripping the
  *   prefix made awk compare `24` against `0` and let Node 22 through — the refuse case is that
  *   negative control, so it must stay red-for-22 forever.
  *
@@ -68,7 +68,7 @@ describe('Node floor self-heal layer', () => {
   it('adopts a Node 24 candidate when PATH only has Node 22', () => {
     const root = mkTmpDir('vitest', 'node-env-adopt-')
     const old = nodeShim(root, '22.23.5')
-    const modern = nodeShim(root, '24.10.0')
+    const modern = nodeShim(root, '24.23.0')
 
     const result = sourceLayer({
       HOME: root,
@@ -79,7 +79,7 @@ describe('Node floor self-heal layer', () => {
     })
 
     expect(result.status).toBe(0)
-    expect(result.stdout).toContain('NODE=v24.10.0')
+    expect(result.stdout).toContain('NODE=v24.23.0')
     expect(result.stdout).toContain(`ADOPTED=${modern}`)
     expect(result.stderr).toContain('adopted from')
   })
@@ -98,7 +98,7 @@ describe('Node floor self-heal layer', () => {
     })
 
     expect(result.status).not.toBe(0)
-    // `>=24.9.0` must be read as a floor, not compared as the string ">=24" → Node 22 passes.
+    // The engines range must be read as a floor, not compared as a string → Node 22 must not pass.
     expect(result.stderr).toContain('is below this repo floor')
     expect(result.stderr).toContain('nvm use 24')
     expect(result.stdout).not.toContain('NODE=')

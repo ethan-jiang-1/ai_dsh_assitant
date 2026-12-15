@@ -10,7 +10,7 @@
  *   with `assertNoUnmatched()` at teardown;
  * - Fails teardown on ANY `web boot: warning` (every enabled client entry in the real graph must activate).
  */
-import { existsSync, globSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { act, cleanup } from '@testing-library/react'
 import { afterEach, beforeEach, vi } from 'vitest'
@@ -24,6 +24,13 @@ import { remoteDefaultResponses } from '@deepseek-ai/dsh-client-test-runtime/src
 const REPO_ROOT = process.cwd()
 const VENDOR_ROOT = join(REPO_ROOT, 'vendor', 'dsh')
 const ASSISTANT_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
+
+// Mirrored from vendor `packages/client/ui-settings-models/src/onboarding-copy.ts`, as upstream's
+// own assembled fixture does: a version bump makes the Preview Notice modal reappear and fails this
+// suite loudly (the modal sets `#root` inert, so every page click is swallowed).
+const WELCOME_NOTICE_SETTINGS_NAMESPACE = 'ui-settings-general'
+const WELCOME_NOTICE_ACK_FIELD = 'welcomeNoticeVersion'
+const WELCOME_NOTICE_VERSION = '2026-09-28.1'
 
 interface AssembledPlugin extends WebBootEntry {
   readonly bundlePath: string
@@ -165,6 +172,21 @@ function buildBootGraph(plugins: readonly AssembledPlugin[]): WebBootGraph {
 
 function buildBundleTable(graph: WebBootGraph, plugins: readonly AssembledPlugin[]): Map<string, string> {
   const byUrl = new Map(plugins.map(p => [p.url, readFileSync(p.bundlePath, 'utf8')]))
+  // DSH 0.3.0 client bundles may split package-local chunks (`client.<name>.js`); the module system
+  // resolves them as `<bundle dir>/<id>/<chunk>?rev=...`. Register every sibling chunk for every plugin.
+  for (const plugin of plugins) {
+    const dir = dirname(plugin.bundlePath)
+    const row = { id: plugin.id, url: plugin.url }
+    for (const fileName of readdirSync(dir)) {
+      if (!/^client\.[^/]+\.js$/.test(fileName)) continue
+      const marker = '/??'
+      const resourceStart = plugin.url.indexOf(marker)
+      const revisionStart = plugin.url.indexOf('&rev=', resourceStart + marker.length)
+      if (resourceStart < 0 || revisionStart < 0) continue
+      const chunkUrl = `${plugin.url.slice(0, resourceStart)}/${row.id}/${fileName}?${plugin.url.slice(revisionStart + 1)}`
+      byUrl.set(chunkUrl, readFileSync(join(dir, fileName), 'utf8'))
+    }
+  }
   byUrl.set(OBSERVER_PLUGIN_URL, OBSERVER_PLUGIN_CODE)
   for (const batch of graph.batches) {
     byUrl.set(batch.url, batch.entries.map((id) => {
@@ -358,8 +380,16 @@ export function mountCabinetAssembledApp(options: MountCabinetAssembledOptions =
         hasDocument: true,
         namespaces: [
           {
-            namespace: 'locale',
-            values: { language: dshLang },
+            ns: 'locale',
+            schema: { type: 'object', dict: { preference: { type: 'string' } } },
+            value: { preference: dshLang },
+            autoGenerate: false, applies: 'live', secrets: [], revision: 0,
+          },
+          {
+            ns: WELCOME_NOTICE_SETTINGS_NAMESPACE,
+            schema: { type: 'object', dict: { [WELCOME_NOTICE_ACK_FIELD]: { type: 'string' } } },
+            value: { [WELCOME_NOTICE_ACK_FIELD]: WELCOME_NOTICE_VERSION },
+            autoGenerate: false, applies: 'live', secrets: [], revision: 0,
           },
         ],
       }),

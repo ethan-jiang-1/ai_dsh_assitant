@@ -305,7 +305,8 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
       expect(captured.rawSystemPrompt).toContain('## Advisor Seat Identity')
       expect(captured.rawSystemPrompt).toContain('Lobby Multi-Matter Triage')
       expect(captured.rawSystemPrompt).toContain('Delegatable Peer Roster')
-      expect(Buffer.byteLength(captured.promptSnapshot, 'utf8')).toBeLessThanOrEqual(6_200)
+      // DSH 0.3.0 added the subagent concurrency sentence to the shared harness prompt (+~57 bytes).
+      expect(Buffer.byteLength(captured.promptSnapshot, 'utf8')).toBeLessThanOrEqual(6_400)
     } else if (surface === 'cabinet-external') {
       expect(captured.rawSystemPrompt).toContain('## Advisor Seat Identity')
       expect(captured.rawSystemPrompt).toContain('Tier Preset: cabinet-external')

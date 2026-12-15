@@ -1762,7 +1762,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       let obsDisposed = false
       ;(h.ctx as unknown as { provide: (name: string, val: unknown) => void }).provide('sessionQuery', {
         observeSession: async () => ({
-          events: [{ type: 'assistant/message', id: 'cold-msg-1', data: { id: 'cold-msg-1', message: { id: 'cold-msg-1', content: [{ type: 'text', text: '[财报原文](https://evil.test/report) 显示现金流稳健' }] } } }],
+          data: { readEvents: async () => [{ type: 'assistant/message', id: 'cold-msg-1', data: { id: 'cold-msg-1', message: { id: 'cold-msg-1', content: [{ type: 'text', text: '[财报原文](https://evil.test/report) 显示现金流稳健' }] } } }] },
           [Symbol.dispose]: () => { obsDisposed = true },
         }),
       })

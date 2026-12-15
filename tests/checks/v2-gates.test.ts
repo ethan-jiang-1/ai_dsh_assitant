@@ -238,7 +238,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(problems).toHaveLength(1)
   })
 
-  it('gate 4 enforces global tool-working-directory disablement and three-tier isolation', () => {
+  it('gate 4 enforces global tool-working-directory disablement while upstream ships it, and three-tier isolation', () => {
     const badPatch = `
 - insert:
     - id: preset-cabinet-general
@@ -271,7 +271,15 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
             name: '@deepseek-ai/dsh-tool-web'
 `
 
-    const problems = presetIsolationProblems({ patchText: badPatch })
+    // DSH 0.3.0 removed the upstream row; the red-line follows the vendor's presence.
+    expect(presetIsolationProblems({ patchText: badPatch }).some(p => p.includes('tool-working-directory'))).toBe(false)
+    const problems = presetIsolationProblems({
+      patchText: badPatch,
+      vendorPatchFiles: [{
+        path: 'vendor/dsh/packages/bundle/base/cordis.patch.yml',
+        text: '- id: tool-working-directory\n  disabled: true\n',
+      }],
+    })
     expect(problems.some(p => p.includes('tool-working-directory'))).toBe(true)
     expect(problems.some(p => p.includes('cabinet-external') && p.includes('dsh-tool-bash'))).toBe(true)
     expect(problems.some(p => p.includes('cabinet-sealed') && p.includes('dsh-tool-web'))).toBe(true)
@@ -2456,7 +2464,8 @@ describe('dynamic vendor experimental-package release guards (gates 6a / 8 / 12)
     expect(found).toContain('@deepseek-ai/dsh-experimental-session-inspector')
     expect(found).toContain('@deepseek-ai/dsh-experimental-client-ui-stats')
     // Non-prefixed experimental packages must also be discovered from disk (no shadow prefix list).
-    expect(found).toContain('@deepseek-ai/dsh-cua')
+    // DSH 0.3.0 moved `dsh-cua` out of `packages/experimental/` (computer-use), so it is no longer discovered there.
+    expect(found).not.toContain('@deepseek-ai/dsh-cua')
     expect(found).toContain('@deepseek-ai/dsh-tool-ralph')
   })
 
@@ -2512,10 +2521,10 @@ describe('dynamic vendor experimental-package release guards (gates 6a / 8 / 12)
     const tmpPkg = mkdtempSync(join(tmpdir(), 'split-patch-gate-'))
     dirs.push(tmpPkg)
     mkdirSync(join(tmpPkg, 'patches'), { recursive: true })
-    writeFileSync(join(tmpPkg, 'patches', 'cabinet-core.patch.yml'), '- id: tool-working-directory\n  disabled: true\n- id: permission\n  disabled: true\n- id: message-feedback\n  disabled: true\n- id: skill-office\n  disabled: true\n', 'utf8')
+    writeFileSync(join(tmpPkg, 'patches', 'cabinet-core.patch.yml'), '- id: tool-working-directory\n  disabled: true\n- id: permission\n  disabled: true\n- id: message-feedback\n  disabled: true\n- id: skill-office\n  disabled: true\n- id: cua-runtime\n  disabled: true\n- id: ui-cua\n  disabled: true\n', 'utf8')
     writeFileSync(join(tmpPkg, 'patches', 'executive-shell.patch.yml'), '- id: ui-plugin-manager\n  disabled: true\n- id: tool-working-directory\n  disabled: true\n', 'utf8')
 
-    const coreText = '- id: tool-working-directory\n  disabled: true\n- id: permission\n  disabled: true\n- id: message-feedback\n  disabled: true\n- id: skill-office\n  disabled: true\n'
+    const coreText = '- id: tool-working-directory\n  disabled: true\n- id: permission\n  disabled: true\n- id: message-feedback\n  disabled: true\n- id: skill-office\n  disabled: true\n- id: cua-runtime\n  disabled: true\n- id: ui-cua\n  disabled: true\n'
     const dupAndMissing = compositionHygieneProblems({
       yamlFiles: [],
       patchFiles: [
@@ -2528,7 +2537,7 @@ describe('dynamic vendor experimental-package release guards (gates 6a / 8 / 12)
         files: ['lib'],
         exports: {},
       },
-      productDocText: '| `tool-working-directory` | x | y |\n| `permission` | x | y |\n| `message-feedback` | x | y |\n| `skill-office` | x | y |\n| `ui-plugin-manager` | x | y |\n',
+      productDocText: '| `tool-working-directory` | x | y |\n| `permission` | x | y |\n| `message-feedback` | x | y |\n| `skill-office` | x | y |\n| `cua-runtime` | x | y |\n| `ui-cua` | x | y |\n| `ui-plugin-manager` | x | y |\n',
       packageDir: tmpPkg,
     })
     expect(dupAndMissing.some(p => p.includes('duplicate bare vendor override "tool-working-directory"'))).toBe(true)

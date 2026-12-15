@@ -24,7 +24,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
      ```
 2. **第一档 · 现场秒查（5 秒，零消耗 Token）**：
    - 在 `--debug`（`diagnosticsCommand: true`；发行默认关闭）下，会话内输入 `/cabinet-diagnostics`（支持 `status` / `inspect` / `dispatches` / `taint` / `logs [n]`），实时查看工作台目录、席位绑定、在途/中断异步派单、Lite-IFC 污点、`memoryRev`、收件箱状态与常驻 Cordis exporter 捕获的最近 `cabinet:*` 宿主日志（内存环 + `<DSH_HOME>/logs/cabinet-host.log` 回退）；
-   - 核对实际挂载行与三档预设：产品组合默认隐藏原生插件页（`ui-settings-plugin-inventory`），开发态请用 `pnpm dev:probe` 或 `pnpm dsh --profile dev --dump-config` 核查。
+   - 核对实际挂载行与三档预设：产品组合默认隐藏原生插件页（`ui-plugin-manager` 等覆盖行），开发态请用 `pnpm dev:probe` 或 `pnpm dsh --profile dev --dump-config` 核查。
 3. **第二档 · 开发态实时深潜（仅 `--debug`，不污染产品包）**：
    - 使用 dev-only 调试 overlay 启动，解禁原生 `ui-trajectory`、开启 `diagnosticsCommand`，并借用 DSH 官方开发者工具三件套（`experimental-inspector`、`session-inspector`、`client-ui-stats`；因 `captureFetch: true` 明文抓取请求头与正文，本档不进常规 `pnpm start`，且常规 `pnpm start` 不会复用本档实例）：
      ```sh

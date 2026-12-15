@@ -33,7 +33,16 @@ const PLATFORM_MODULES = new Set([
   '@deepseek-ai/dsh-client-ui-dockkit',
 ])
 
-const isPlatformExternal = (specifier: string): boolean => PLATFORM_MODULES.has(specifier)
+/**
+ * Whether a specifier stays a module-table `require`. Mirrors upstream
+ * `coversRequest` (`packages/client/tsdown.client.ts`): the module table resolves a
+ * `<specifier>/client` it does not hold exactly through `stripClientSuffix`, so both spellings of a
+ * requested row resolve to the same entry.
+ */
+const stripClientSuffix = (specifier: string): string =>
+  specifier.endsWith('/client') ? specifier.slice(0, -'/client'.length) : specifier
+const isPlatformExternal = (specifier: string): boolean =>
+  PLATFORM_MODULES.has(specifier) || PLATFORM_MODULES.has(stripClientSuffix(specifier))
 
 const posixRelativeToPackage = (absPath: string): string =>
   relative(PACKAGE_DIR, absPath).split(sep).join('/')

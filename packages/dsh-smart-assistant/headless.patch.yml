@@ -3,11 +3,9 @@
 # `headless-runner` reads model-facing plugins and tools from the root host plane rather than
 # `agent-preset-registry`. Apply this patch to a Headless profile (`cordis.patch.yml`) so it gets
 # the exact `cabinet-general` persona, instruction boundary, skill roots, and disabled coding tools.
-- insert:
-    - id: agent-preset-registry
-      name: '@deepseek-ai/dsh-agent-preset-registry'
-      config:
-        default: cabinet-general
+- id: agent-preset-registry
+  config:
+    default: cabinet-general
 - id: cabinet-roster
   disabled: true
 
@@ -34,6 +32,10 @@
     includeDefaultRoots: false
     customSkillDirs:
       - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'skills')
+
+- id: tool-fs
+  config:
+    applyPatch: false
 
 - id: tool-bash
   disabled: true

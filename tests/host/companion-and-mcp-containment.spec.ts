@@ -38,9 +38,10 @@ const CORE_PATCH_FILES = (typeof rawPatches === 'string' ? [rawPatches] : rawPat
 
 const HOST_PLANE: ReadonlyArray<readonly [string, string, string?]> = [
   ['tools', '@deepseek-ai/dsh-tools'],
-  ['tool-executor-native', '@deepseek-ai/dsh-tool-executor-native'],
+  ['tool-registry-native', '@deepseek-ai/dsh-tool-registry-native'],
   ['system-prompt', '@deepseek-ai/dsh-system-prompt'],
-  ['session', '@deepseek-ai/dsh-session'],
+  ['session', '@deepseek-ai/dsh-session-store'],
+  ['session-data-persisted', '@deepseek-ai/dsh-session-data-persisted'],
   ['session-projection', '@deepseek-ai/dsh-session-projection'],
   ['user-approval', '@deepseek-ai/dsh-user-approval'],
   ['agents', '@deepseek-ai/dsh-agent'],

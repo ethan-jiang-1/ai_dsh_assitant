@@ -28,6 +28,18 @@ export const CLIENT_PLATFORM_MODULES = new Set([
   '@deepseek-ai/dsh-client-ui-dockkit',
 ])
 
+/**
+ * Whether a specifier stays a module-table `require` — mirrors upstream `coversRequest`
+ * (`vendor/dsh/packages/client/tsdown.client.ts`): the module table resolves a `<specifier>/client`
+ * it does not hold exactly through `stripClientSuffix`, so both spellings of a requested row
+ * resolve to the same module-table entry (DSH 0.3.0 moved `declare module` targets to `/client`).
+ */
+export function coversClientPlatformRequest(specifier: string): boolean {
+  if (CLIENT_PLATFORM_MODULES.has(specifier)) return true
+  const stripped = specifier.endsWith('/client') ? specifier.slice(0, -'/client'.length) : specifier
+  return CLIENT_PLATFORM_MODULES.has(stripped)
+}
+
 function listFiles(dir: string): string[] {
   if (!existsSync(dir)) return []
   const out: string[] = []
@@ -196,7 +208,7 @@ function inspectBuiltClientBundle(bundlePath: string, bundleText: string): strin
       && ts.isStringLiteral(node.arguments[0])
     ) {
       const spec = node.arguments[0].text
-      if (!CLIENT_PLATFORM_MODULES.has(spec)) {
+      if (!coversClientPlatformRequest(spec)) {
         const line = sf.getLineAndCharacterOfPosition(node.arguments[0].getStart(sf)).line + 1
         problems.push(`${bundlePath}:${line}: built bundle require("${spec}") is not in PLATFORM_MODULES`)
       }
@@ -259,7 +271,7 @@ export function clientScriptSafetyProblems(input: {
         continue
       }
       if (imp.specifier.startsWith('.')) continue
-      if (!CLIENT_PLATFORM_MODULES.has(imp.specifier)) {
+      if (!coversClientPlatformRequest(imp.specifier)) {
         const kind = imp.typeOnly ? 'type-only' : 'runtime'
         problems.push(
           `${file}:${imp.line}: disallowed ${kind} import "${imp.specifier}" (must stay within PLATFORM_MODULES)`,

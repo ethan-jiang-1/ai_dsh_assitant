@@ -13,7 +13,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { apply as applyConnection, inject as connectionInject } from '@deepseek-ai/dsh-client-connection'
-import WebServer from '@deepseek-ai/dsh-host-webserver'
+import * as TokenAuth from '@deepseek-ai/dsh-host-authentication-token'
+import WebServer, { type WebEntryUrl } from '@deepseek-ai/dsh-host-webserver'
 import { loadCabinetManifest, loadMatters } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import * as cabinetRoster from '../../packages/dsh-smart-assistant/src/roster.ts'
 import {
@@ -50,6 +51,10 @@ async function setupRealHttpHarness() {
 
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
   await ctx.plugin({ inject: [...connectionInject], apply: applyConnection })
+  await ctx.plugin({
+    inject: [...TokenAuth.inject],
+    async apply(scope) { await TokenAuth.apply(scope, { cookieMaxAgeDays: 30 }) },
+  })
   await ctx.plugin(cabinetRoster)
   const roster = (ctx.get as (k: string) => { reconcileSeats(): Promise<void> })('cabinetRoster')
   await roster.reconcileSeats()
@@ -64,23 +69,11 @@ async function setupRealHttpHarness() {
       }) => () => void
     }
   }).webServer
-  const connection = (ctx as unknown as {
-    connection: {
-      authenticatedUrl(origin: string): string
-      authorizeIndex(req: unknown, res: unknown): boolean
-    }
-  }).connection
-  webServer.register({
-    kind: 'exact',
-    path: '/',
-    handler: (req, res) => {
-      if (!connection.authorizeIndex(req, res)) return
-      const response = res as { writeHead: (status: number) => { end: (body?: string) => void } }
-      response.writeHead(200).end('ok')
-    },
-  })
   const origin = `http://127.0.0.1:${String(webServer.port)}`
-  const authUrl = connection.authenticatedUrl(origin)
+  const entries: WebEntryUrl[] = []
+  ctx.emit('webserver/entry-url', origin, entries)
+  const authUrl = entries.find(entry => entry.label === 'dsh web')?.url
+  if (authUrl === undefined) throw new Error('Expected host-authentication-token to contribute a dsh web entry URL')
   const tokenRes = await fetch(authUrl, { redirect: 'manual' })
   const cookie = tokenRes.headers.getSetCookie().map(c => c.split(';', 1)[0]).join('; ')
   if (!cookie) {

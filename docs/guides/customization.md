@@ -101,6 +101,6 @@ pnpm cabinet:upgrade-preview <cabinetHome> [packDir]     # 3-way 蓝图升级预
 
 ## 六、不可逾越的安全与 DSH 原生边界
 
-- **三档物理天花板不可突破**（详见 [`docs/contracts/presets.md`](../contracts/presets.md) 与 [`docs/contracts/security.md`](../contracts/security.md)）：`cabinet-external` 永不可持 `confidential` 密级或跨会话检索；`cabinet-sealed` 永无外网与 Shell；`tool-working-directory` 全局禁用。
+- **三档物理天花板不可突破**（详见 [`docs/contracts/presets.md`](../contracts/presets.md) 与 [`docs/contracts/security.md`](../contracts/security.md)）：`cabinet-external` 永不可持 `confidential` 密级或跨会话检索；`cabinet-sealed` 永无外网与 Shell；DSH 0.3.0 已移除全局 `tool-working-directory`（若宿主仍提供则由 Gate 4 强制禁用）。
 - **控制面文件只读防篡改**：`cabinet.yaml`、`pack.yaml`、`tool-policies.yaml`、`.pack-lock.json` 与 `advisors/*/seat.yaml` / `SOUL.md` / `MEMORY.md` 均受纯同步 `checkHardGuardSync` 保护，禁止模型通过底层 `write`/`edit` 改写。
 - **技能纯英文约定（随包内置）**：[`packages/dsh-smart-assistant/presets/assistant/skills/`](../../packages/dsh-smart-assistant/presets/assistant/skills/work-delivery/SKILL.md) 遵循 DSH 原生 `SKILL.md` 规范与 Gate 16 纯英文校验；用户个人自定义技能放 `<cabinetHome>/skills/`，不受此限。

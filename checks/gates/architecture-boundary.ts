@@ -202,6 +202,8 @@ function collectPresetPlugins(plugins: unknown): Record<string, unknown>[] {
 export function presetIsolationProblems(input: {
   patchText?: string
   patchFiles?: readonly SourceFileInput[]
+  /** Vendor bundle patch sources; lets the cwd-mutation guard follow the upstream row's presence. */
+  vendorPatchFiles?: readonly SourceFileInput[]
 }): string[] {
   const sources: readonly SourceFileInput[] = input.patchFiles
     ?? (input.patchText !== undefined ? [{ path: 'cordis.patch.yml', text: input.patchText }] : [])
@@ -226,8 +228,19 @@ export function presetIsolationProblems(input: {
   }
   if (problems.length > 0) return problems
 
+  // DSH 0.3.0 removed the `working_directory` model tool and its `tool-working-directory` bundle row
+  // (upgrade guide `working-directory-tool-removed`), so there is nothing left to disable. Keep the
+  // red-line only while the upstream row still exists, derived from the vendor bundle patches.
+  const vendorRows: unknown[] = []
+  for (const source of input.vendorPatchFiles ?? []) {
+    try {
+      const parsed = parseCordisYaml(source.text)
+      if (Array.isArray(parsed)) vendorRows.push(...(parsed as unknown[]))
+    } catch { /* malformed vendor patch is reported by the vendor gate, not here */ }
+  }
+  const vendorHasCwdTool = vendorRows.some(r => isRecord(r) && r.id === 'tool-working-directory')
   const cwdDisabled = rows.some(r => isRecord(r) && r.id === 'tool-working-directory' && r.disabled === true)
-  if (!cwdDisabled) {
+  if (vendorHasCwdTool && !cwdDisabled) {
     problems.push('bundle patches: must disable global `tool-working-directory` (`disabled: true`)')
   }
 
@@ -1153,7 +1166,7 @@ export const CONTRACT_MIRROR_UPSTREAM: Readonly<Record<string, readonly string[]
   SidebarRightTabInfo: ['vendor/dsh/packages/client/ui-sidebar-right/lib/types/client/contract/slots.d.ts'],
   CommandContribution: ['vendor/dsh/packages/client/ui-commands/lib/types/client/contract.d.ts'],
   CommandUiContract: ['vendor/dsh/packages/client/ui-commands/lib/types/client/contract.d.ts'],
-  SessionStatus: ['vendor/dsh/packages/client/ui-session/lib/types/client/index.d.ts'],
+  SessionStatus: ['vendor/dsh/packages/client/ui-session-status/lib/types/client/status.d.ts'],
 }
 
 /** `interfaceName -> member -> isOptional`, read off an interface declaration. */

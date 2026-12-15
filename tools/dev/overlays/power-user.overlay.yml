@@ -8,19 +8,13 @@
 # - May ONLY set `disabled: false` on zero-config developer UI / ecosystem rows already declared in
 #   `packages/dsh-smart-assistant/patches/executive-shell.patch.yml`.
 # - NEVER includes `config:` blocks (bare `config:` replaces the entire upstream row block).
-# - NEVER touches `ui-sidebar` (Gate 3) or the 4 security/config red-lines in `cabinet-core.patch.yml`:
-#   `tool-working-directory`, `permission`, `message-feedback`, `skill-office`.
+# - NEVER touches `ui-sidebar` (Gate 3) or the 5 security/config red-lines in `cabinet-core.patch.yml`:
+#   `permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`.
 
 - id: ui-plugin-manager
   disabled: false
 
 - id: entry-customization
-  disabled: false
-
-- id: ui-settings-plugins
-  disabled: false
-
-- id: ui-settings-plugin-inventory
   disabled: false
 
 - id: ui-trajectory

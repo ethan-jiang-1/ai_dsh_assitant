@@ -9,7 +9,7 @@
     "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
   },
   "packages/dsh-smart-assistant/src/host/diagnostics-command.ts": {
-    "38a7cf3dfd5da2f739390f5b233b97731f3bfa1ac3a51fdb8e1594735764bb80": 2
+    "38a7cf3dfd5da2f739390f5b233b97731f3bfa1ac3a51fdb8e1594735764bb80": 1
   },
   "packages/dsh-smart-assistant/src/host/host-fs-gateway.ts": {
     "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
@@ -53,7 +53,7 @@
     "c15acfafe28b5dc17344ee68f774eb3a4ffdd6a5b0ee79b8583f562e3f94e924": 1
   },
   "tests/host/cabinet-routes-real-http.spec.ts": {
-    "38a7cf3dfd5da2f739390f5b233b97731f3bfa1ac3a51fdb8e1594735764bb80": 3
+    "38a7cf3dfd5da2f739390f5b233b97731f3bfa1ac3a51fdb8e1594735764bb80": 2
   },
   "tests/host/cabinet-routes.spec.ts": {
     "074b3dd384bd3d565c987a969db1382d0be154a7b6b4d797868e13713de5b4c6": 1,

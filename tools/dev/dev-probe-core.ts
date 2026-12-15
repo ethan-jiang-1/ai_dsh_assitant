@@ -414,7 +414,7 @@ export interface StartupLogSummary {
 }
 
 /**
- * Read newest DSH 0.2.2 native startup diagnostic files (`<DSH_HOME>/logs/startup-*.log`)
+ * Read newest DSH native startup diagnostic files (`<DSH_HOME>/logs/startup-*.log`)
  * written by `apps/cli/src/startup-diagnostics.ts` on `StartupError`, redacted and bounded.
  */
 export function readRecentStartupLogs(absHome: string, limit = 3): StartupLogSummary[] {
@@ -511,7 +511,7 @@ export type LivePluginInventoryResult =
   | { readonly ok: false; readonly status?: number; readonly reason: string }
 
 /**
- * Query DSH 0.2.2 `@deepseek-ai/dsh-host-plugin-inventory` (`POST /api/pluginInventory/list`)
+ * Query DSH `@deepseek-ai/dsh-host-plugin-inventory` (`POST /api/pluginInventory/list`)
  * through the authenticated cookie boundary to observe real Cordis Loader Fiber phases and
  * per-preset composition health.
  */
