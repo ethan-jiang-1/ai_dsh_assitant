@@ -91,7 +91,11 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
         : t(`幕僚办理中 (${dispatches.length})${onlyStage ? ` · ${onlyStage}` : ''}`, `Working (${dispatches.length})${onlyStage ? ` · ${onlyStage}` : ''}`)
     const propClip = topProp ? clipText(topProp.bullet, 32) : ''
     const propTxt = topProp
-      ? (topProp.status === 'pending' ? t(`记住「${propClip}」？`, `Remember "${propClip}"?`) : t(`已记住「${propClip}」`, `Remembered "${propClip}"`))
+      ? (topProp.status === 'pending'
+        ? t(`记住「${propClip}」？`, `Remember "${propClip}"?`)
+        : topProp.sourceKind === 'manual_edit'
+          ? t(`已修改「${propClip}」`, `Updated "${propClip}"`)
+          : t(`已记住「${propClip}」`, `Remembered "${propClip}"`))
       : ''
     const conflictTxt = topConflict ? t(`采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `Adopt "${clipText(topConflict.proposedClaim, 24)}"?`) : ''
     const liveText = topConflict ? t('新的记忆冲突待裁决', 'New memory conflict to review')
@@ -207,6 +211,12 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
             { dis: busy },
           ) : null,
           topProp.status === 'pending' ? dBtn(t('忽略', 'Ignore'), () => { run(store.resolveMemoryProposal(topProp.id, 'dismiss')) }, 'dsha-dock-mem-dismiss', { ghost: true, dis: busy }) : null,
+          topProp.status === 'applied'
+            ? dBtn(t('为什么', 'Why'), () => {
+              store.requestMemoryFocus({ tab: 'remembered' })
+              ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID)
+            }, 'dsha-dock-mem-why', { ghost: true, dis: busy })
+            : null,
           topProp.status === 'applied' ? dBtn(revertArm === topProp.id ? t('再次点击确认撤回', 'Click again to undo') : t('撤回', 'Undo'), () => { if (revertArm !== topProp.id) { setRevertArm(topProp.id); setDockErr(t('撤回会删除已写入的记忆；再次点击确认。', 'Undo removes the written memory; click again to confirm.')); return } setRevertArm(undefined); run(store.resolveMemoryProposal(topProp.id, 'revert')) }, 'dsha-dock-mem-revert', { ghost: true, dis: busy }) : null,
           topProp.status === 'applied'
             ? dBtn('×', () => { dismissedApplied.add(dismissKey(activeSid, topProp.id)); if (dismissedApplied.size > 200) dismissedApplied.clear(); bumpSeen(n => n + 1) }, 'dsha-dock-mem-dismiss-applied', { ghost: true, aria: t('关闭提示', 'Dismiss') })

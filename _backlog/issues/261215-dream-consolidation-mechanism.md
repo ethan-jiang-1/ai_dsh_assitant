@@ -102,7 +102,7 @@ opened: 2026-12-15
 | **D1：纯核契约、双桶与行级撤销算法** | 已完成 | `src/core/dream/` + `core/index.ts`（schema、1,875/2,250 阈值、排除 `hits` 指纹、极窄重复/模板规则、`opKey`、双桶/活溯源保留、`linePatch` 逆补丁） | 提交 `17f85ec`；先红后绿：`dream-core.spec.ts` 8/8 + `brain-and-verify.spec.ts` 36/36 + `growth-action-parity.spec.ts` 3/3 + `pnpm build` / `typecheck` / `lint` / `dup` / `verify` 17/17 全绿；零 `@deepseek-ai/*` 导入 |
 | **D2：`guard.ts` 整树硬守卫与路径封禁** | 已完成 | `src/core/ifc/paths.ts`、`src/core/ifc/guard.ts`、`src/core/ifc/calc.ts`（将 `<dataDir>/shared/dream` 全后缀及祖先递归检索对全档位/全工具/沙箱计算器硬拒读写） | 提交 `9995beb`；先红后绿：`dream-guard-matrix.spec.ts` 2/2 + `ifc-and-calc.spec.ts` 29/29 + `security-tool-matrix.spec.ts` 5/5 + `ifc-taint-hardening.spec.ts` 13/13（含 `shared/` 祖先 grep 硬拒 + `advisors/`/`confidentialDir` 污点防线）+ `lint` / `dup` 全绿 |
 | **D3：统一写门面 `MemoryWriteFacade` 与宿主耐久作业** | 已完成 | `src/host/memory-write-facade.ts`、`src/host/dream-coordinator.ts`、`src/host/routes/dream-routes.ts`、`src/host/routes/brain-routes.ts`（`/api/cabinet.memory-item` + 冲突/提案/remember_preference 接管）、`src/host/routes/state-and-seat.ts`、`src/host/roster-bridge.ts`（`reconcileSeats()` 后 + `agent/status` 空闲触发，Day-0 静默不空转） | 提交 `324333a`；`dream-coordinator-and-facade.spec.ts` 9/9 + `dream-core.spec.ts` 8/8 + `cabinet-host-hmr-safety.spec.ts` 4/4 + 全量 `tests/host/` & `tests/core/` 64 文件 486/486 绿；`build` + `typecheck` 5/5 + `oxlint` 0 告警 + `jscpd` 0 克隆 + `verify --fast` Gate 01–10 & 12–16 全绿 |
-| **D4：二级整理恢复 UI、跨卡联调、合同与 Note 收口** | 已完成（UI 部分） | `src/client/panels/dream-tab.tsx`（7 态 `aria-live` 横幅、`indexCorrupt` 重建、`needs_attention` 双终态对比、冲突只读回跳、`auto_clean` 独立撤销、`optional` `旧`/`新` 差异与批次忽略/撤回、运行历史、双语零泄漏）；跨卡联调与合同/Note 收口随 `M4` 合并落定 | `build` + `typecheck` 5/5 + `oxlint` 0 告警 + `jscpd` 0 克隆 + `tests/client/` 14 文件 136/136 绿（含 `dream-tab.spec.ts` 2/2 全态与双语测试） |
+| **D4：二级整理恢复 UI、跨卡联调、合同与 Note 收口** | 已完成 | `src/client/panels/dream-tab.tsx`（7 态 `aria-live` 横幅、`indexCorrupt` 重建、`needs_attention` 双终态对比、冲突只读回跳、`auto_clean` 独立撤销、`optional` `旧`/`新` 差异与批次忽略/撤回、运行历史、双语零泄漏）；`DreamRecoveryTab` 返回跳转修复；跨卡 CDP 12/12 + `walk:dirty` 联调；同步 `docs/contracts/{product,data-model,security,presets}.md` 与决策 Note [2026-12-15-memory-experience-and-dream-consolidation.md](../../notes/implemented/feature/2026-12-15-memory-experience-and-dream-consolidation.md) | 提交 `dde67b8`；`build` + `typecheck` 5/5 + `oxlint` 0 告警 + `jscpd` 0 克隆 + `tests/client/` 14 文件 136/136 绿（含 `dream-tab.spec.ts` 2/2 全态与双语测试）+ `pnpm cdp:journeys` 12/12 + `pnpm walk:dirty` 绿（保持 `可关闭：否` 直至用户真实桌面验收） |
 
 ## 仍未取
 
@@ -111,5 +111,5 @@ opened: 2026-12-15
 ## 关闭条件
 
 - `D1–D4` 全部完成实现并填入真实提交 SHA 与先红后绿实测证据；
-- 受影响合同（`docs/contracts/data-model.md`、`docs/contracts/security.md`、`docs/contracts/presets.md`）与决策 note（`` `notes/implemented/feature/...` ``）同变更完成更新并挂链；
+- 受影响合同（`docs/contracts/product.md`、`docs/contracts/data-model.md`、`docs/contracts/security.md`、`docs/contracts/presets.md`）与决策 note（`notes/implemented/feature/2026-12-15-memory-experience-and-dream-consolidation.md`）同变更完成更新并挂链；
 - 经全仓门禁与用户验收，头部 `审查：` 记实后翻 `可关闭：是` 并随研究目录同步归档。

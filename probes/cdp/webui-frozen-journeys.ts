@@ -458,12 +458,20 @@ try {
   await page.click('[data-testid="dsha-header-back-primary"], [data-testid="dsha-hero-back-primary"]', 'back to primary')
   await delay(250)
 
-  // J2: Deliverable inspect in right-sidebar SourceLinkedReader + source line citation click (from Memory & Vault)
+  // J2: Deliverable inspect in right-sidebar SourceLinkedReader + source line citation click (from Lobby Progress tab)
   {
-    await page.click('button[aria-label="记忆与成果"], button[aria-label="Memory & Vault"], [data-testid="dsha-footer-memory"]', 'J2 open Memory & Vault panel')
-    await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-memory-hub-panel"]\'))', 'J2 memory hub panel')
-    await page.waitFor('return Boolean(document.querySelector(\'[data-testid^="dsha-memhub-deliv-"] button\'))', 'J2 seeded deliverable card')
-    await page.click('[data-testid^="dsha-memhub-deliv-"] button', 'J2 inspect deliverable in right reader')
+    const switchedJ2 = await page.evaluate(`(() => {
+      const tab = [...document.querySelectorAll('[role="tab"]')].find(el => {
+        const t = (el.textContent ?? '').trim()
+        return t.includes('进展与成果') || t.includes('Progress')
+      })
+      if (!tab) return false
+      tab.click()
+      return true
+    })()`, false)
+    if (!switchedJ2) throw new Error('J2 failed to find 进展与成果 tab on Lobby')
+    await page.waitFor('return Boolean(document.querySelector(\'[data-testid^="dsha-view-deliv-"] button, [data-testid^="dsha-board-deliv-"] button\'))', 'J2 seeded deliverable card', 10_000)
+    await page.click('[data-testid^="dsha-view-deliv-"] button, [data-testid^="dsha-board-deliv-"] button', 'J2 inspect deliverable in right reader')
     await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-source-linked-reader"]\'))', 'J2 right-sidebar SourceLinkedReader', 15_000)
     await page.click('[data-testid^="dsha-reader-fact-"]', 'J2 select cited fact row')
     await page.waitFor(`
@@ -658,10 +666,18 @@ try {
   {
     await page.click('[data-testid="dsha-home-anchor"]', 'J9 return to primary Lobby')
     await page.waitFor('return document.documentElement.dataset.dshaSurface === \'lobby\'', 'J9 Lobby active', 15_000)
-    await page.click('[data-testid="dsha-footer-memory"]', 'J9 open Memory & Vault deliverables')
-    await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-memory-hub-panel"]\'))', 'J9 memory hub panel', 10_000)
-    await page.waitFor('return Boolean(document.querySelector(\'[data-testid^="dsha-memhub-deliv-"] button\'))', 'J9 deliverable card', 10_000)
-    await page.click('[data-testid^="dsha-memhub-deliv-"] button', 'J9 open deliverable in Reader')
+    const switchedJ9 = await page.evaluate(`(() => {
+      const tab = [...document.querySelectorAll('[role="tab"]')].find(el => {
+        const t = (el.textContent ?? '').trim()
+        return t.includes('进展与成果') || t.includes('Progress')
+      })
+      if (!tab) return false
+      tab.click()
+      return true
+    })()`, false)
+    if (!switchedJ9) throw new Error('J9 failed to find 进展与成果 tab on Lobby')
+    await page.waitFor('return Boolean(document.querySelector(\'[data-testid^="dsha-view-deliv-"] button, [data-testid^="dsha-board-deliv-"] button\'))', 'J9 deliverable card', 10_000)
+    await page.click('[data-testid^="dsha-view-deliv-"] button, [data-testid^="dsha-board-deliv-"] button', 'J9 open deliverable in Reader')
     await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-source-linked-reader"]\'))', 'J9 SourceLinkedReader open', 15_000)
     // BUG-615: only a fact that carries a citation renders as a <button> that issues the
     // `cabinet.source` read; a citation-less fact is a non-interactive <div>. Matching the bare
@@ -749,9 +765,9 @@ try {
     journeyResults.push({ id: 'J10', title: 'Brand guard, primary Alt+Meta+A protection & panel background polling (BUG-395/396/398)', ok: true, detail: 'brand+lockout+polling' })
   }
 
-  // J11 (V6 Capability Growth Hub): KB local FTS5 search + Skills tab list + desensitized export
+  // J11 (Dual-Lens Memory Hub & DREAM Organize): Playbooks lens (FTS5 KB + Skills export) & Organize subview
   {
-    await page.click('[data-testid="dsha-memhub-tab-kb"]', 'J11 open Memory Hub KB tab')
+    await page.click('[data-testid="dsha-memhub-tab-playbooks"]', 'J11 open Memory Hub Playbooks & Knowledge lens')
     await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-memhub-kb-input"]\'))', 'J11 KB search input visible', 10_000)
     await page.evaluate(`(() => {
       const inp = document.querySelector('[data-testid="dsha-memhub-kb-input"]')
@@ -764,12 +780,16 @@ try {
     await page.click('[data-testid="dsha-memhub-kb-search"]', 'J11 run local FTS5 KB search')
     await page.waitFor('return (document.querySelector(\'[data-testid="dsha-memhub-kb-hits"]\')?.textContent || \'\').trim().length > 0', 'J11 KB FTS5 hits rendered', 10_000)
 
-    await page.click('[data-testid="dsha-memhub-tab-skills"]', 'J11 open Memory Hub Skills tab')
     await page.waitFor('return document.querySelectorAll(\'[data-testid^="dsha-memhub-skill-"]\').length >= 1', 'J11 bundled/learned skill cards rendered', 10_000)
     const skillCount = Number(await page.evaluate('document.querySelectorAll(\'[data-testid^="dsha-memhub-skill-"]\').length', false))
     await page.click('[data-testid="dsha-memhub-skills-export"]', 'J11 trigger desensitized skills export')
     await page.waitFor('return ((document.querySelector(\'[data-testid="dsha-memhub-skills-export-box"] textarea\')?.value) || \'\').includes(\'Exported Cabinet Skills\')', 'J11 desensitized skills export rendered', 10_000)
-    journeyResults.push({ id: 'J11', title: 'V6 Memory Hub local FTS5 KB search + Skills hub & desensitized export', ok: true, detail: `kb=fts5,skills=${skillCount}` })
+
+    await page.click('[data-testid="dsha-memhub-open-dream"]', 'J11 open Background Organize & Recovery view')
+    await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-memhub-dream-view"]\'))', 'J11 DREAM view mounted', 10_000)
+    await page.click('[data-testid="dsha-memhub-dream-back"]', 'J11 return to Remembered lens')
+    await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-memhub-remembered"]\'))', 'J11 Remembered lens mounted', 10_000)
+    journeyResults.push({ id: 'J11', title: 'Dual-lens Memory Hub (Playbooks FTS5+Skills & Organize view)', ok: true, detail: `kb=fts5,skills=${skillCount}` })
   }
 
   // J12 (DSH public-mount + connection-recovery + concurrent double-click single-flight):

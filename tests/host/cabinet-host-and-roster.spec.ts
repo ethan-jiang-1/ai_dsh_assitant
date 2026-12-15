@@ -1230,4 +1230,81 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(env.roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)?.status).toBe('done')
     expect(env.host.subagentWriteOwnership.ownerOf(path)).toBeUndefined()
   }, 30_000)
+
+  it('M4: revise_memory edits/deletes single match via MemoryWriteFacade, stops when ambiguous, and rejects untrusted', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const sealedSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')
+    const primarySeat = manifest.seats.find(s => s.primary === true)
+    expect(sealedSeat).toBeDefined()
+    expect(primarySeat).toBeDefined()
+    if (sealedSeat === undefined || primarySeat === undefined || primarySeat.currentSessionId === undefined) return
+
+    const sealedAgent = await harness.createAgent({ sessionId: 'sess-rev-sealed', seatId: sealedSeat.id, presetId: 'cabinet-sealed' })
+    const primaryAgent = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId))
+    expect(primaryAgent).toBeDefined()
+    if (primaryAgent === undefined) return
+
+    expect(harness.ctx.tools.schemas(primaryAgent).some(s => s.name === 'revise_memory')).toBe(true)
+    expect(harness.ctx.tools.schemas(sealedAgent).some(s => s.name === 'revise_memory')).toBe(false)
+
+    await execTool(harness.ctx, primaryAgent, 'rev-seed-1', 'remember_preference', {
+      bullet: '**周报格式**：先写结论再写背景',
+      targetFile: 'USER.md',
+    })
+    await execTool(harness.ctx, primaryAgent, 'rev-seed-2', 'remember_preference', {
+      bullet: '**周报时间**：每周五下午五点发送',
+      targetFile: 'USER.md',
+    })
+
+    // 1. Multiple matches -> ambiguous with zero disk write
+    const beforeAmb = readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')
+    const ambRes = await execTool(harness.ctx, primaryAgent, 'rev-amb', 'revise_memory', {
+      action: 'edit',
+      query: '周报',
+      newBullet: '**周报格式**：只看风险',
+    })
+    const ambVal = ambRes.value as { status?: string; candidates?: readonly string[] }
+    expect(ambVal.status).toBe('ambiguous')
+    expect(ambVal.candidates?.length).toBe(2)
+    expect(readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')).toBe(beforeAmb)
+
+    // 2. Zero matches -> not_found
+    const nfRes = await execTool(harness.ctx, primaryAgent, 'rev-nf', 'revise_memory', {
+      action: 'delete',
+      query: '不存在的条目',
+    })
+    expect((nfRes.value as { status?: string }).status).toBe('not_found')
+
+    // 3. Unique match -> edits cleanly with manual_edit provenance and facade opId undo
+    const editRes = await execTool(harness.ctx, primaryAgent, 'rev-ed', 'revise_memory', {
+      action: 'edit',
+      query: '周报时间',
+      newBullet: '**周报时间**：改到周四下午四点',
+    })
+    const editVal = editRes.value as { status?: string; opId?: string }
+    expect(editVal.status).toBe('applied')
+    expect(editVal.opId).toBeDefined()
+    expect(readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')).toContain('改到周四下午四点')
+    expect(readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')).not.toContain('每周五下午五点发送')
+
+    const facade = harness.ctx.get('cabinetMemoryWrites')
+    expect(facade).toBeDefined()
+    if (facade !== undefined && editVal.opId !== undefined) {
+      const undone = await facade.undoApply(editVal.opId)
+      expect(undone.ok).toBe(true)
+      expect(readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')).toContain('每周五下午五点发送')
+    }
+
+    // 4. Untrusted session cannot silently revise or delete durable memory
+    harness.host.taint.markUntrusted(String(primaryAgent.id), 'web_fetch')
+    const taintRes = await execTool(harness.ctx, primaryAgent, 'rev-taint', 'revise_memory', {
+      action: 'delete',
+      query: '周报格式',
+    })
+    expect((taintRes.value as { status?: string }).status).toBe('rejected')
+    expect(readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')).toContain('先写结论再写背景')
+  }, 30_000)
 })

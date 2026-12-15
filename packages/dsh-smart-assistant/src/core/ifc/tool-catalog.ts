@@ -146,6 +146,16 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     guardSummary: 'Stages durable preference proposal against USER.md / shared/MEMORY.md',
   },
   {
+    name: 'revise_memory',
+    layer: 'host-own',
+    tiers: ['cabinet-general'],
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['bound-only'],
+    availabilityRule: 'Primary cabinet-general seat only (omitted in ephemeral)',
+    guardSummary: 'Edits or deletes a single matched durable memory bullet via MemoryWriteFacade (asks when ambiguous; rejects untrusted turns)',
+  },
+  {
     name: 'cabinet_open_matter',
     layer: 'host-own',
     tiers: ['cabinet-general'],

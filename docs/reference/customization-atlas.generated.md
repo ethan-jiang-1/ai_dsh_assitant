@@ -5,7 +5,7 @@
 
 ## 一、工具 × 三档天花板 × Lite-IFC 策略矩阵
 
-真源：[`tool-catalog.ts`](../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts)（`TOOL_CATALOG` 共 44 项，含 10 个宿主自带工具；由 `capabilities.ts` / `guard.ts` / `budget.ts` / `write-approver.ts` / `ifc-hooks.ts` / Gate 4 共同消费）。
+真源：[`tool-catalog.ts`](../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts)（`TOOL_CATALOG` 共 45 项，含 11 个宿主自带工具；由 `capabilities.ts` / `guard.ts` / `budget.ts` / `write-approver.ts` / `ifc-hooks.ts` / Gate 4 共同消费）。
 
 | 工具 | 层级 | 适用档位 | `disableNativeTools` 可禁 | 策略标签 | 可用条件与守卫摘要 |
 |---|---|---|---:|---|---|
@@ -17,6 +17,7 @@
 | `propose_skill` | `host-own` | `general` / `external` / `sealed` | no | `bound-only` | Bound / primary-topic sessions on all tiers (omitted in ephemeral). Writes pending skill growth proposal (requires explicit principal confirmation) |
 | `read_document` | `host-own` | `general` / `external` / `sealed` | no | `read` | All tiers (bound + ephemeral). Read-only PDF/Office extractor fenced by checkHardGuardSync & taint-tracked |
 | `remember_preference` | `host-own` | `general` | no | `bound-only` | Primary cabinet-general seat only (omitted in ephemeral). Stages durable preference proposal against USER.md / shared/MEMORY.md |
+| `revise_memory` | `host-own` | `general` | no | `bound-only` | Primary cabinet-general seat only (omitted in ephemeral). Edits or deletes a single matched durable memory bullet via MemoryWriteFacade (asks when ambiguous; rejects untrusted turns) |
 | `session_recall` | `host-own` | `general` | no | — | cabinet-general when tools.sessionRecall !== false; forbidden on external/sealed. Queries derived FTS5 session index; sealed & external cannot enable |
 | `verify_deliverable` | `host-own` | `general` / `external` / `sealed` | no | `verify` | All tiers (bound + ephemeral). Deterministic figure/total/citation verification fenced to desk/deliverables |
 | `apply_patch` | `native-common` | `general` / `external` / `sealed` | yes | `write` | Disabled globally by tool-fs.config.applyPatch=false; restrictable at runtime. Disabled in cabinet host composition in favor of fenced write/edit |
@@ -137,7 +138,7 @@
 | `conversation.chat.turnTail` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:227`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:485` |
 | `conversation.hero.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:165` |
 | `conversation.hero.options` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:744` |
-| `conversation.input.dock` | `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:237`, `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:238` |
+| `conversation.input.dock` | `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:247`, `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:248` |
 | `conversation.session.header.actions` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:745` |
 | `conversation.session.header.utilities` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:746` |
 | `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:363`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:364` |
@@ -165,7 +166,7 @@
 | `--dsw-alias-bg-layer-1` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/panels/panels.module.css`, `packages/dsh-smart-assistant/src/client/reader/reader.module.css` |
 | `--dsw-alias-bg-layer-2` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css` |
 | `--dsw-alias-bg-overlay` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts` |
-| `--dsw-alias-border-l1` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css` |
+| `--dsw-alias-border-l1` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/panels/panels.module.css` |
 | `--dsw-alias-border-l2` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/markdown.module.css`, `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/panels/panels.module.css`, `packages/dsh-smart-assistant/src/client/reader/reader.module.css` |
 | `--dsw-alias-border-l3` | read-only | `packages/dsh-smart-assistant/src/client/reader/reader.module.css` |
 | `--dsw-alias-button-primary-fill` | read-only | `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css` |

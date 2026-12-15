@@ -744,38 +744,24 @@ try {
       return { ok: input.value === want, testId: input.getAttribute('data-testid'), want, actual: input.value }
     })()`)
   }
-  await shot(progress, 'lobby-progress')
-  closeStep(progress)
-
-  const memoryTab = newStep('lobby · TA 记得的')
-  await clickAndWait(clickText('TA 记得的', TAB, true))
-  await check(memoryTab, 'tab-opens-at-top', scrollAncestor('[data-testid^="dsha-view-"]'))
-  await check(memoryTab, 'dsha-classes-defined', classesProbe)
-  await check(memoryTab, 'last-card-not-occluded', occlusionProbe('[data-testid^="dsha-view-"]'))
-  await check(memoryTab, 'composer-clearance', composerClearanceProbe('[data-testid^="dsha-view-"]'))
-  await check(memoryTab, 'no-truncated-session-id', truncationProbe)
-  await checkNoHtmlCommentLeak(memoryTab)
-  await checkSurfacePhysics(memoryTab)
   if (dirtySeed) {
     const viewText = await browser.evaluate('document.querySelector(\'[data-testid^="dsha-view-"]\')?.innerText || \'\'')
     const textStr = typeof viewText === 'string' ? viewText : ''
-    // BUG-171: confirmed proposal from AmbientDock must appear in「TA 记得的」immediately without page reload.
-    record(memoryTab, {
-      name: 'proposal-confirmed-reflected-in-memory-tab',
-      ok: textStr.includes(DIRTY_SEED_IDS.proposalBullet),
-      bullet: DIRTY_SEED_IDS.proposalBullet,
-    })
-    // BUG-152: cancelled commitments must stay hidden in「TA 记得的」.
-    record(memoryTab, {
+    // BUG-152: cancelled commitments must stay hidden in Progress view.
+    record(progress, {
       name: 'cancelled-commitment-hidden',
       ok: !textStr.includes('已作废的旧供应商比价'),
     })
   }
-  await shot(memoryTab, 'lobby-memory-tab')
-  closeStep(memoryTab)
+  await check(progress, 'retired-memory-companion-tab-absent', `(() => {
+    const tabs = [...document.querySelectorAll('[role="tab"]')]
+    return { ok: !tabs.some(el => (el.textContent || '').includes('TA 记得的')) }
+  })()`)
+  await shot(progress, 'lobby-progress')
+  closeStep(progress)
 
   const memoryPanel = newStep('左栏 · 记忆与成果')
-  await clickAndWait(clickText('记忆与成果', NAV, false))
+  await clickAndWait(clickExactTestId('dsha-footer-memory'))
   await check(memoryPanel, 'dsha-classes-defined', classesProbe)
   await check(memoryPanel, 'no-truncated-session-id', truncationProbe)
   await checkNoHtmlCommentLeak(memoryPanel)
@@ -783,48 +769,13 @@ try {
   await check(memoryPanel, 'composer-clearance', composerClearanceProbe('[data-testid="dsha-memory-hub-panel"]'))
   await checkSurfacePhysics(memoryPanel)
   if (dirtySeed && seeded !== undefined) {
-    // BUG-151: overdue commitment restate closes inline editor, persists to disk, and 1-click Undo reverts disk.
-    const restateRes = asRecord(await browser.evaluate(`(async () => {
-      const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
-      const btn = document.querySelector('[data-testid="dsha-overdue-restate-${DIRTY_SEED_IDS.overdueCommitId}"]')
-      if (!(btn instanceof HTMLElement)) return { ok: false, reason: 'restate button missing' }
-      btn.click()
-      await wait(250)
-      const card = document.querySelector('[data-testid="dsha-overdue-${DIRTY_SEED_IDS.overdueCommitId}"]')
-      const ta = card?.querySelector('textarea')
-      if (!(ta instanceof HTMLTextAreaElement)) return { ok: false, reason: 'inline editor textarea did not open' }
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
-      const nextText = ${JSON.stringify(DIRTY_SEED_IDS.overdueCommitRestated)}
-      ta.focus()
-      setter?.call(ta, nextText)
-      ta.dispatchEvent(new Event('input', { bubbles: true }))
-      await wait(150)
-      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
-      await wait(900)
-      const stillOpen = card?.querySelector('textarea') !== null
-      return { ok: !stillOpen, stillOpen }
-    })()`))
-    const commitmentsAfterRestate = readFileSync(seeded.commitmentsPath, 'utf8')
-    const restatedOnDisk = commitmentsAfterRestate.includes(DIRTY_SEED_IDS.overdueCommitRestated)
-    const undoClick = asRecord(await browser.evaluate(`(async () => {
-      const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
-      const btn = [...document.querySelectorAll('button')].find(el => /^(撤销|Undo)$/i.test((el.textContent || '').trim()))
-      if (btn === undefined) return { found: false }
-      btn.click()
-      await wait(900)
-      return { found: true }
-    })()`))
-    const commitmentsAfterUndo = readFileSync(seeded.commitmentsPath, 'utf8')
-    const undoRevertedOnDisk = undoClick?.found === true
-      && commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitOriginal)
-      && !commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitRestated)
+    // BUG-171: confirmed proposal from AmbientDock appears cleanly in `关于你` (`它记得的`) without page reload.
+    const hubText = await browser.evaluate('document.querySelector(\'[data-testid="dsha-memhub-user"]\')?.innerText || \'\'')
+    const str = typeof hubText === 'string' ? hubText : ''
     record(memoryPanel, {
-      name: 'overdue-restate-and-undo-disk-roundtrip',
-      ok: restateRes?.ok === true && restatedOnDisk && undoRevertedOnDisk,
-      restateRes,
-      restatedOnDisk,
-      undoFound: undoClick?.found === true,
-      undoRevertedOnDisk,
+      name: 'proposal-confirmed-reflected-in-memory-tab',
+      ok: str.includes(DIRTY_SEED_IDS.proposalBullet),
+      bullet: DIRTY_SEED_IDS.proposalBullet,
     })
 
     // BUG-169: untrusted conflict Accept in Memory Hub must open NRiskConfirm dialog and NOT silently write USER.md.
@@ -866,6 +817,51 @@ try {
   await checkNoHtmlCommentLeak(routines)
   await checkSurfacePhysics(routines)
   if (dirtySeed) {
+    if (seeded !== undefined) {
+      // BUG-151: overdue commitment restate moved to Routines closes inline editor, persists to disk, and Undo reverts disk.
+      const restateRes = asRecord(await browser.evaluate(`(async () => {
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+        const btn = document.querySelector('[data-testid="dsha-overdue-restate-${DIRTY_SEED_IDS.overdueCommitId}"]')
+        if (!(btn instanceof HTMLElement)) return { ok: false, reason: 'restate button missing' }
+        btn.click()
+        await wait(250)
+        const card = document.querySelector('[data-testid="dsha-overdue-${DIRTY_SEED_IDS.overdueCommitId}"]')
+        const ta = card?.querySelector('textarea')
+        if (!(ta instanceof HTMLTextAreaElement)) return { ok: false, reason: 'inline editor textarea did not open' }
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+        const nextText = ${JSON.stringify(DIRTY_SEED_IDS.overdueCommitRestated)}
+        ta.focus()
+        setter?.call(ta, nextText)
+        ta.dispatchEvent(new Event('input', { bubbles: true }))
+        await wait(150)
+        ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
+        await wait(900)
+        const stillOpen = card?.querySelector('textarea') !== null
+        return { ok: !stillOpen, stillOpen }
+      })()`))
+      const commitmentsAfterRestate = readFileSync(seeded.commitmentsPath, 'utf8')
+      const restatedOnDisk = commitmentsAfterRestate.includes(DIRTY_SEED_IDS.overdueCommitRestated)
+      const undoClick = asRecord(await browser.evaluate(`(async () => {
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+        const btn = [...document.querySelectorAll('button')].find(el => /^(撤销|Undo)$/i.test((el.textContent || '').trim()))
+        if (btn === undefined) return { found: false }
+        btn.click()
+        await wait(900)
+        return { found: true }
+      })()`))
+      const commitmentsAfterUndo = readFileSync(seeded.commitmentsPath, 'utf8')
+      const undoRevertedOnDisk = undoClick?.found === true
+        && commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitOriginal)
+        && !commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitRestated)
+      record(routines, {
+        name: 'overdue-restate-and-undo-disk-roundtrip',
+        ok: restateRes?.ok === true && restatedOnDisk && undoRevertedOnDisk,
+        restateRes,
+        restatedOnDisk,
+        undoFound: undoClick?.found === true,
+        undoRevertedOnDisk,
+      })
+    }
     const routineText = await browser.evaluate(visibleTextProbe)
     const str = typeof routineText === 'string' ? routineText : ''
     // BUG-153: chat-originated routine displays real session suffix `99887766`, never bare `session-`.
@@ -1060,8 +1056,7 @@ try {
     openedReader = await clickAndWait(clickTestIdPrefix('dsha-board-deliv-'))
   }
   if (dirtySeed && openedReader?.ok !== true) {
-    await clickAndWait(clickText('记忆与成果', NAV, false))
-    openedReader = await clickAndWait(clickExactTestId(`dsha-memhub-deliv-${DIRTY_SEED_IDS.deliverableDir}`))
+    openedReader = await clickAndWait(clickTestIdPrefix('dsha-view-deliv-'))
   }
   if (openedReader?.ok === true) {
     // Poll briefly for async deliverable fetch + SourceLinkedReader mount.
@@ -1328,12 +1323,14 @@ try {
     const combinedChrome = [lobbyChrome, memChrome, teamChrome].filter(Boolean).join(' | ')
     const cjkSamples = combinedChrome.split(' | ').filter(s => /[\u4e00-\u9fff]/.test(s)).slice(0, 6)
     const purity = evaluateLocaleTextPurity(combinedChrome, { allowCjk: false })
-    const hasEnglishChrome = /Memory|Rules|Team|Quick|Deep|Matters/i.test(combinedChrome)
+    const enLabelsRe = /Memory|Remembered|Playbooks|Routines|Advisors|Rules|Team|Quick|Deep|Matters|Working|Archived/i
+    const hasEnglishChrome = enLabelsRe.test(combinedChrome)
     record(enStep, {
       name: 'en-us-dark-chrome-zero-cjk',
       ok: switchedToEn?.ok === true && combinedChrome.length > 0 && hasEnglishChrome && purity.ok && lobbyAudit.ok && memAudit.ok,
       switchedToEn,
       hasEnglishChrome,
+      combinedChrome: combinedChrome.slice(0, 240),
       cjkSamples,
       purity,
       lobbyViolations: lobbyAudit.violations,

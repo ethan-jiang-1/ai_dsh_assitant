@@ -91,6 +91,8 @@ export interface CabinetMemoryTrace {
     | 'conflict'
     | 'delta_inject'
     | 'snapshot_refresh'
+    | 'revise-edit'
+    | 'revise-delete'
   readonly targetFile?: string
   readonly rev?: number
   readonly chars?: number

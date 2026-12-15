@@ -242,7 +242,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
     [
       'cabinet-general',
       {
-        required: ['cabinet_open_matter', 'cabinet_ask', 'session_recall', 'schedule_create', 'verify_deliverable', 'read_document', 'kb_search', 'remember_preference', 'skill'],
+        required: ['cabinet_open_matter', 'cabinet_ask', 'session_recall', 'schedule_create', 'verify_deliverable', 'read_document', 'kb_search', 'remember_preference', 'revise_memory', 'skill'],
         forbidden: ['web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
         maxBrainChars: 14_000,
       },
@@ -266,7 +266,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
     [
       'matter',
       {
-        required: ['cabinet_ask', 'session_recall', 'schedule_create', 'verify_deliverable', 'read_document', 'kb_search', 'remember_preference'],
+        required: ['cabinet_ask', 'session_recall', 'schedule_create', 'verify_deliverable', 'read_document', 'kb_search', 'remember_preference', 'revise_memory'],
         forbidden: ['cabinet_open_matter', 'web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
         maxBrainChars: 14_000,
       },
@@ -275,7 +275,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
       'ephemeral',
       {
         required: ['schedule_create', 'verify_deliverable', 'read_document', 'kb_search'],
-        forbidden: ['cabinet_ask', 'cabinet_open_matter', 'remember_preference', 'web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
+        forbidden: ['cabinet_ask', 'cabinet_open_matter', 'remember_preference', 'revise_memory', 'web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
         maxBrainChars: 14_000,
       },
     ],

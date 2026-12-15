@@ -1027,7 +1027,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     const harness = await createRealCabinetHarness({
       reconcileRoster: true,
       baseGuards: true,
-      toolTimeouts: { verify_deliverable: 150 },
+      toolTimeouts: { verify_deliverable: 500 },
     })
     activeHarnesses.push(harness)
 
@@ -1042,7 +1042,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       verify: vCtx => new Promise((resolve) => {
         const timer = setTimeout(() => {
           resolve({ issues: [], summaryNote: 'slow verifier completed' })
-        }, 2_000)
+        }, 3_000)
         const sig = vCtx.signal
         if (sig !== undefined) {
           if (sig.aborted) {
@@ -1062,8 +1062,8 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
 
     const primarySeat = harness.host.getManifest().seats.find(s => s.primary)!
     const chiefAgent = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
-    expect(harness.host.resolveToolTimeoutMs('verify_deliverable', 30_000)).toBe(150)
-    expect(harness.ctx.tools.get('verify_deliverable', chiefAgent)?.timeoutMs).toBe(150)
+    expect(harness.host.resolveToolTimeoutMs('verify_deliverable', 30_000)).toBe(500)
+    expect(harness.ctx.tools.get('verify_deliverable', chiefAgent)?.timeoutMs).toBe(500)
     try {
       const result = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('c-verify-timeout'),

@@ -47,6 +47,11 @@ merely interesting, leave it in the conversation.
   memory with no quote is recorded as your synthesis, never as their statement.
 - **Supersede, do not duplicate.** When a settled fact changes with explicit principal confirmation,
   replace the stale bullet and note the date; do not leave contradictory lines side by side.
+- **Edit or forget cleanly via `revise_memory`.** When the principal asks to change or forget an existing
+  memory (`USER.md` / `shared/MEMORY.md`), call `revise_memory` on the primary seat. If it returns
+  `ambiguous`, list the candidate bullets and ask which one before changing anything.
+- **Answer "what do you remember about me" briefly.** Summarize top key items concisely and point the
+  principal to the left-rail Memory panel (the "Remembered" tab) to browse, edit, or undo everything.
 - **Freeze real contradictions.** When a new instruction conflicts with an existing standing standard
   and the intent is ambiguous, record the conflict for the principal to choose rather than guessing.
 - **Prune before adding when near budget.** Compact or retire obsolete lines before growing `MEMORY.md`.

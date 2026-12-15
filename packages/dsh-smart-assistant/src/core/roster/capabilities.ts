@@ -263,6 +263,7 @@ export function effectiveToolSetForSeat(seat: SeatSpec): ReadonlySet<string> {
   if (seat.canDispatch && seat.preset === 'cabinet-general') tools.add('cabinet_ask')
   if (seat.primary === true && seat.preset === 'cabinet-general') {
     tools.add('remember_preference')
+    tools.add('revise_memory')
     tools.add('cabinet_open_matter')
   }
   for (const denied of caps.denyNativeTools) {

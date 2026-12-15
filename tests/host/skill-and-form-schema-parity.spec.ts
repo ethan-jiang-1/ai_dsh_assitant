@@ -157,7 +157,7 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
       ...h.ctx.tools.schemas(financeResolved.agent).map(s => s.name),
     ])
 
-    const cabinetToolPattern = /`((?:cabinet_[a-z_]+|verify_deliverable|read_document|remember_preference|session_recall))`/g
+    const cabinetToolPattern = /`((?:cabinet_[a-z_]+|verify_deliverable|read_document|remember_preference|revise_memory|session_recall))`/g
     const skillDirs = readdirSync(SKILLS_DIR)
     expect(skillDirs.length).toBeGreaterThanOrEqual(13)
     const referencedTools = new Set<string>()

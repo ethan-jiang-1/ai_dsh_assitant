@@ -10,7 +10,9 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
+import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/contract/ids'
 import { clearCabinetToast, registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
+import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/conversation/ambient-dock'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
 import { groupMemoryEntries, parseMemoryEntries } from '../../packages/dsh-smart-assistant/src/client/panels/memory-parse'
 
@@ -593,6 +595,83 @@ describe('M2 Memory Parse & Dual-Lens Memory Hub', () => {
 
       view.unmount()
       overlayView?.unmount()
+    } finally {
+      unbind()
+    }
+  })
+
+  it('M4: AmbientDock applied memory/revision receipt exposes [为什么] jump alongside [撤回]', async () => {
+    const selectedPanels: Array<string | null> = []
+    const fetchMock = vi.fn(async (input: string) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return jsonRes({
+          ok: true,
+          dataDir: '/tmp/d',
+          deskDir: '/tmp/desk',
+          manifest: {
+            schemaVersion: 1,
+            revision: 1,
+            seats: [{
+              id: 'chief',
+              primary: true,
+              displayName: 'Chief',
+              roleSummary: 'Lead',
+              preset: 'cabinet-general',
+              clearance: 'internal',
+              badge: 'C',
+              color: '#0f766e',
+              canDispatch: true,
+              canConsult: [],
+              skills: [],
+              authorizedDirs: [],
+              currentSessionId: 's-1',
+            }],
+          },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+          memoryProposals: [{
+            id: 'mp-dock-1',
+            targetFile: 'USER.md',
+            bullet: '周五提前一小时发周报',
+            origin: 'user-explicit',
+            sourceKind: 'manual_edit',
+            editedAt: '2026-12-15T11:00:00.000Z',
+            untrustedContext: false,
+            status: 'applied',
+            createdAt: '2026-12-15T11:00:00.000Z',
+            sessionId: 's-1',
+          }],
+        })
+      }
+      return jsonRes({ ok: true })
+    })
+
+    const unbind = bindLocaleSource({
+      register: () => () => {},
+      getSnapshot: () => ({ active: 'zh-CN' }),
+      subscribe: () => () => {},
+    })
+    try {
+      const store = new CabinetClientStore(fetchMock)
+      await store.refresh()
+      const Dock = createAmbientDock({
+        root: {},
+        effect: () => () => {},
+        layout: {
+          panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+          selectPanel: (id) => { selectedPanels.push(id) },
+        },
+      }, store)
+      const view = render(React.createElement(Dock, { sessionId: 's-1' }))
+      const pill = view.getByTestId('dsha-dock-memory')
+      expect(pill.textContent).toContain('已修改「周五提前一小时发周报」')
+      expect(view.getByTestId('dsha-dock-mem-revert')).toBeTruthy()
+      fireEvent.click(view.getByTestId('dsha-dock-mem-why'))
+      expect(selectedPanels).toEqual([CABINET_MEMORY_PANEL_ID])
+      expect(store.getSnapshot().memoryFocus?.tab).toBe('remembered')
+      view.unmount()
     } finally {
       unbind()
     }

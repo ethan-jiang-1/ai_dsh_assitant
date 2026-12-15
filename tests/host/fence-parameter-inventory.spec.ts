@@ -52,6 +52,9 @@ const SELF_FENCED_PATH_PARAMS: Readonly<Record<string, string>> = {
   'remember_preference.targetFile':
     'Not a filesystem path: an enum coerced to `USER.md` or `shared/MEMORY.md` at the tool boundary '
     + '(`brain-hooks.ts`); any other value falls back to `USER.md`.',
+  'revise_memory.targetFile':
+    'Not a filesystem path: an enum coerced to `USER.md` or `shared/MEMORY.md` at the tool boundary '
+    + '(`brain-hooks.ts`); any other value falls back to `USER.md`.',
 }
 
 /** A candidate path parameter, carrying the declared JSON-Schema shape so the canary fits it. */

@@ -108,7 +108,7 @@ describe('single-source tool & policy catalog invariants', () => {
       }
     }
     expect(new Set(BOUND_ONLY_HOST_TOOLS)).toEqual(
-      new Set(['cabinet_ask', 'cabinet_open_matter', 'remember_preference', 'propose_skill', 'ingest_knowledge']),
+      new Set(['cabinet_ask', 'cabinet_open_matter', 'remember_preference', 'revise_memory', 'propose_skill', 'ingest_knowledge']),
     )
 
     for (const slug of TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-external']) {
@@ -126,6 +126,7 @@ describe('single-source tool & policy catalog invariants', () => {
     expect(primaryTools.has('session_recall')).toBe(true)
     expect(primaryTools.has('cabinet_ask')).toBe(true)
     expect(primaryTools.has('remember_preference')).toBe(true)
+    expect(primaryTools.has('revise_memory')).toBe(true)
     expect(primaryTools.has('cabinet_open_matter')).toBe(true)
     expect(primaryTools.has('cabinet_calc')).toBe(false)
     expect(primaryTools.has('web_search')).toBe(false)
@@ -142,11 +143,13 @@ describe('single-source tool & policy catalog invariants', () => {
     expect(extTools.has('edit')).toBe(false)
     expect(extTools.has('cabinet_calc')).toBe(false)
     expect(extTools.has('session_recall')).toBe(false)
+    expect(extTools.has('revise_memory')).toBe(false)
 
     const sealed = makeSeat({ id: 'sealed', preset: 'cabinet-sealed', clearance: 'confidential' })
     const sealedTools = effectiveToolSetForSeat(sealed)
     expect(sealedTools.has('cabinet_calc')).toBe(true)
     expect(sealedTools.has('web_search')).toBe(false)
     expect(sealedTools.has('session_recall')).toBe(false)
+    expect(sealedTools.has('revise_memory')).toBe(false)
   })
 })

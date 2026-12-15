@@ -26,6 +26,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   appendIfcAuditEntry,
   applyMemoryBullet,
+  applyMemoryOperation,
   atomicWriteFile,
   atomicWriteFileSync,
   buildFrozenPromptSnapshot,
@@ -37,6 +38,7 @@ import {
   findConflictingLine,
   findReplacementTargetLine,
   enqueueConflict,
+  isKnownSeedPlaceholderLine,
   loadConflicts,
   loadMemoryProposals,
   MEMORY_NOTICE_SOURCE_KIND,
@@ -263,6 +265,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           properties: {
             status: { type: 'string', required: true },
             proposalId: { type: 'string' },
+            opId: { type: 'string' },
             targetFile: { type: 'string' },
             bullet: { type: 'string' },
             replaced: { type: 'boolean' },
@@ -456,6 +459,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           return {
             status: 'applied',
             proposalId: proposal.id,
+            ...(applyOpId !== undefined ? { opId: applyOpId } : {}),
             targetFile: target,
             bullet: normalizedBullet,
             replaced: replacedLine !== undefined,
@@ -463,7 +467,188 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         })
       },
     }))
-    rememberDisposers.set(sid, dispose)
+    const disposeRevise = registerReviseToolForAgent(agent, sid)
+    rememberDisposers.set(sid, () => {
+      dispose()
+      disposeRevise()
+    })
+  }
+
+  function registerReviseToolForAgent(agent: Agent, sid: string): () => void {
+    return agent.ctx.tools.register(defineTool({
+      name: 'revise_memory',
+      description: [
+        'Edit or delete a single existing durable memory bullet in USER.md or shared/MEMORY.md via MemoryWriteFacade ',
+        'with full undo history. When query matches multiple bullets, returns status "ambiguous" with candidates ',
+        'without editing disk so you can ask the principal to confirm which one.',
+      ].join(''),
+      parameters: {
+        action: {
+          type: 'string',
+          required: true,
+          description: 'Either "edit" (replace one matched bullet) or "delete" (remove one matched bullet).',
+        },
+        query: {
+          type: 'string',
+          required: true,
+          description: 'Keyword or phrase identifying the existing bullet line to edit or delete.',
+        },
+        newBullet: {
+          type: 'string',
+          description: 'Required when action is "edit": replacement single-line bullet text (<= 220 chars).',
+        },
+        targetFile: {
+          type: 'string',
+          description: 'Either "USER.md" (default, personal preferences) or "shared/MEMORY.md" (shared rules/facts).',
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            status: { type: 'string', required: true },
+            opId: { type: 'string' },
+            proposalId: { type: 'string' },
+            targetFile: { type: 'string' },
+            previousLine: { type: 'string' },
+            bullet: { type: 'string' },
+            candidates: { type: 'array', items: { type: 'string' } },
+            reason: { type: 'string' },
+          },
+        },
+        render: (_args, value) => [{
+          type: 'text',
+          text: value.status === 'applied'
+            ? `[revise_memory applied | ${value.targetFile}] ${value.bullet ?? value.previousLine ?? ''}`
+            : value.status === 'ambiguous'
+              ? `[revise_memory ambiguous | ${value.targetFile}] ${(value.candidates ?? []).join(' ; ')}`
+              : `[revise_memory ${value.status}] ${value.reason ?? ''}`,
+        }],
+      },
+      execute: async ({ action, query, newBullet, targetFile }) => {
+        const target: MemoryProposalTarget = targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
+        const act = action === 'delete' ? 'delete' : action === 'edit' ? 'edit' : undefined
+        const needle = typeof query === 'string' ? query.trim() : ''
+        if (act === undefined) {
+          return { status: 'rejected', targetFile: target, reason: 'action must be "edit" or "delete".' }
+        }
+        if (needle === '') {
+          return { status: 'rejected', targetFile: target, reason: 'query is required.' }
+        }
+
+        return host.withBrainWriteLock('brain:all', async () => {
+          const taint = host.taint.effective(sid, host.parentChainOf(sid))
+          if (taint.untrustedInput) {
+            return {
+              status: 'rejected',
+              targetFile: target,
+              reason: 'Untrusted session cannot revise or delete standing memories; ask the principal to update it in the Memory panel.',
+            }
+          }
+
+          let cleanNewBullet: string | undefined
+          if (act === 'edit') {
+            const norm = normalizeMemoryBullet(typeof newBullet === 'string' ? newBullet : '', { untrustedContext: false })
+            if (!norm.ok) return { status: 'rejected', targetFile: target, reason: norm.error }
+            cleanNewBullet = norm.bullet
+          }
+
+          const fullPath = join(host.dataDir, target)
+          const currentText = readSafeUtf8(fullPath)
+          const candidates = currentText
+            .split(/\r?\n/u)
+            .map(l => l.trim())
+            .filter(l => /^\s*[-*•]\s+/u.test(l) && !isKnownSeedPlaceholderLine(l) && l.toLowerCase().includes(needle.toLowerCase()))
+
+          if (candidates.length === 0) {
+            return { status: 'not_found', targetFile: target, reason: `No memory bullet matching "${needle}" in ${target}.` }
+          }
+          if (candidates.length > 1) {
+            return {
+              status: 'ambiguous',
+              targetFile: target,
+              candidates,
+              reason: `Multiple bullets match "${needle}"; ask the principal which one to update or delete.`,
+            }
+          }
+
+          const matchedLine = candidates[0]
+          if (matchedLine === undefined) {
+            return { status: 'not_found', targetFile: target, reason: 'No matching bullet found.' }
+          }
+
+          const facade = ctx.get('cabinetMemoryWrites')
+          let opId: string | undefined
+          let normalized = cleanNewBullet
+          if (facade !== undefined) {
+            const applied = await facade.applyOperation({
+              canonicalKey: target,
+              sourceKind: 'manual_edit',
+              operation: act === 'edit' ? 'rewrite' : 'delete',
+              targetLines: [matchedLine],
+              ...(cleanNewBullet !== undefined ? { bullet: cleanNewBullet } : {}),
+              untrustedContext: false,
+              summary: `${target}: revise ${act}`,
+              lockHeld: true,
+            })
+            if (!applied.ok) return { status: 'rejected', targetFile: target, reason: applied.error }
+            opId = applied.record?.opId
+            normalized = applied.normalizedBullet ?? cleanNewBullet
+          } else {
+            const res = applyMemoryOperation(currentText, {
+              operation: act === 'edit' ? 'rewrite' : 'delete',
+              targetLines: [matchedLine],
+              ...(cleanNewBullet !== undefined ? { bullet: cleanNewBullet } : {}),
+            }, target)
+            if (!res.ok) return { status: 'rejected', targetFile: target, reason: res.error }
+            mkdirSync(dirname(fullPath), { recursive: true })
+            atomicWriteFileSync(fullPath, res.nextText)
+            host.recordMemoryChange(`${target}: revise ${act}`)
+            normalized = res.normalizedBullet ?? cleanNewBullet
+          }
+
+          let proposalId: string | undefined
+          if (act === 'edit' && normalized !== undefined) {
+            const nowIso = new Date().toISOString()
+            const loaded = loadMemoryProposals(host.dataDir)
+            const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
+            const proposal = createMemoryProposal({
+              targetFile: target,
+              bullet: normalized,
+              origin: 'user-explicit',
+              untrustedContext: false,
+              attention: 'decision',
+              status: 'applied',
+              sessionId: sid,
+              sourceKind: 'manual_edit',
+              editedAt: nowIso,
+              nowIso,
+              previousLine: matchedLine,
+            })
+            saveMemoryProposals(host.dataDir, [...existingList, proposal])
+            proposalId = proposal.id
+            if (facade !== undefined && opId !== undefined) {
+              facade.attachProposalIdLocked(opId, proposal.id)
+            }
+          }
+
+          recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+            op: `revise-${act}`,
+            targetFile: target,
+            rev: host.getMemoryRevision(),
+          }, { logger: log })
+          return {
+            status: 'applied',
+            ...(opId !== undefined ? { opId } : {}),
+            ...(proposalId !== undefined ? { proposalId } : {}),
+            targetFile: target,
+            previousLine: matchedLine,
+            ...(normalized !== undefined ? { bullet: normalized } : {}),
+          }
+        })
+      },
+    }))
   }
 
   const syncBrainTools = (): void => {

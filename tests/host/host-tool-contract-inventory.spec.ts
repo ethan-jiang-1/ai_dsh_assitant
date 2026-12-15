@@ -16,6 +16,7 @@ const ASYNC_HOST_TOOLS = [
 
 const SYNC_HOST_TOOLS = [
   'remember_preference',
+  'revise_memory',
   'cabinet_calc',
   'read_document',
 ] as const
@@ -49,8 +50,8 @@ function discoverDeclaredHostToolNames(): string[] {
   return [...names].sort()
 }
 
-describe('Host tool contract inventory (S3: 7 async timeoutMs vs 3 pure sync)', () => {
-  it('accounts for 100% of host defineTool() registrations and partitions 7 async (timeoutMs > 0) vs 3 sync (no timeoutMs)', async () => {
+describe('Host tool contract inventory (S3: 7 async timeoutMs vs 4 pure sync)', () => {
+  it('accounts for 100% of host defineTool() registrations and partitions 7 async (timeoutMs > 0) vs 4 sync (no timeoutMs)', async () => {
     const declaredNames = discoverDeclaredHostToolNames()
     const expectedAll = [...ASYNC_HOST_TOOLS, ...SYNC_HOST_TOOLS].sort()
     expect(declaredNames).toEqual(expectedAll)

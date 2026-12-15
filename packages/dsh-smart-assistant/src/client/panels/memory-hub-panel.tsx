@@ -589,7 +589,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             lang={lang}
             t={t}
             parentBusy={busy}
-            onBack={() => { setSubView('main') }}
+            onBack={() => { setLens('remembered'); setSubView('main') }}
             onJumpToConflicts={() => { setLens('remembered'); setSubView('main') }}
             onUndoApply={execUndoApply}
           />,

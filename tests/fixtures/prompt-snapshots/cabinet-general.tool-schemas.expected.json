@@ -478,6 +478,35 @@
       }
     },
     {
+      "name": "revise_memory",
+      "description": "Edit or delete a single existing durable memory bullet in USER.md or shared/MEMORY.md via MemoryWriteFacade with full undo history. When query matches multiple bullets, returns status \"ambiguous\" with candidates without editing disk so you can ask the principal to confirm which one.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Either \"edit\" (replace one matched bullet) or \"delete\" (remove one matched bullet)."
+          },
+          "query": {
+            "type": "string",
+            "description": "Keyword or phrase identifying the existing bullet line to edit or delete."
+          },
+          "newBullet": {
+            "type": "string",
+            "description": "Required when action is \"edit\": replacement single-line bullet text (<= 220 chars)."
+          },
+          "targetFile": {
+            "type": "string",
+            "description": "Either \"USER.md\" (default, personal preferences) or \"shared/MEMORY.md\" (shared rules/facts)."
+          }
+        },
+        "required": [
+          "action",
+          "query"
+        ]
+      }
+    },
+    {
       "name": "schedule_create",
       "description": "Create a scheduled task. At each occurrence of rrule, prompt is delivered to the target session as a scheduled message from the user. The result includes the task id and the next occurrence as scheduledAt in UTC and scheduledAtLocal in the zone of rrule. After downtime, only the latest missed occurrence is delivered. Delivery can repeat after a crash.",
       "parameters": {
