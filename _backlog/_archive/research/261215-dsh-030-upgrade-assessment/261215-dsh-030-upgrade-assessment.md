@@ -9,7 +9,7 @@ intent: 对照上游 _misc/plugin-migration-0.2.2-to-0.3.0 九篇手册 + 上游
 > - 本仓当前钉位：`vendor/dsh` = `dsh-v0.2.2-rc.5`（`9c2670d3bce5275e0d1610272958121af87787bb`），根与分发包均声明 `engines.dsh: ">=0.2.2-rc.5 <0.3.0-0"`、`engines.node: ">=24.9.0"`。
 > - 目标版本：`dsh-v0.3.0-rc.2`（`3c8592f5417a5cb74e52832ac656260f3a3b58ee`）。**无 final 0.3.0 tag**，口径同迁移手册按最后一个 RC（rc.2）对齐。
 > - 一手取证源：① 上游迁移手册 9 篇（`/Users/bowhead/deepseek-harness/_misc/plugin-migration-0.2.2-to-0.3.0/00-index.md` … `08-upgrade-plan.md`）；② 本机已安装的**真实 0.3.0-rc.2 全局包**（`~/.nvm/versions/node/v24.23.0/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/*`，含 `dsh-base` / `dsh-web-app` / `dsh-headless` 三份 `cordis.patch.yml`）；③ 上游 `dsh-v0.3.0-rc.2` tag 源码（GitHub raw，逐文件比对）。
-> - 本材料是**研究原料**（不是结论），状态由题名页 `_backlog/research/261215-dsh-030-upgrade-assessment/README.md` 持有；本页不写 status。
+> - 本材料是**研究原料**（不是结论），状态由题名页 `_backlog/_archive/research/261215-dsh-030-upgrade-assessment/README.md` 持有；本页不写 status。
 
 ---
 
@@ -221,7 +221,7 @@ if (Object.hasOwn(engines, 'dsh')) {
 
 ### 盲区 4 · 手册 §B 描述的是「`ethan` 分支 + 四套语料」仓库，**不是本仓**
 
-迁移手册 `08-upgrade-plan.md` §B 写的是 `git read-tree -u --reset dsh-v0.3.0-rc.2` + 回填 5 个本地目录 + 重基第 6 项例外——那是**上游产品树仓库（deepseek-harness 自己的产品树 + 四套语料）**的同步流程。本仓 `ai_dsh_assitant` 是**独立的外部插件仓库**，`vendor/dsh` 只是一个 submodule，**不能**照抄 `read-tree`。本仓的唯一合法路径是 [`pnpm sync-dsh -- --tag dsh-v0.3.0-rc.2 --confirm-human-sync`](tools/maintenance/sync-dsh.ts)，且它的前置检查在 `syncPreconditionProblems`（`tools/maintenance/sync-bookkeeping.ts`），会拒绝脏工作树等。
+迁移手册 `08-upgrade-plan.md` §B 写的是 `git read-tree -u --reset dsh-v0.3.0-rc.2` + 回填 5 个本地目录 + 重基第 6 项例外——那是**上游产品树仓库（deepseek-harness 自己的产品树 + 四套语料）**的同步流程。本仓 `ai_dsh_assitant` 是**独立的外部插件仓库**，`vendor/dsh` 只是一个 submodule，**不能**照抄 `read-tree`。本仓的唯一合法路径是 [`pnpm sync-dsh -- --tag dsh-v0.3.0-rc.2 --confirm-human-sync`](../../../../tools/maintenance/sync-dsh.ts)，且它的前置检查在 `syncPreconditionProblems`（`tools/maintenance/sync-bookkeeping.ts`），会拒绝脏工作树等。
 
 ### 盲区 5 · 「4 个已删包」在根 `package.json` / `tsconfig.tsx.json` 的遗留，手册的「1 分钟自检」不扫 `tsconfig` / 根 devDeps
 

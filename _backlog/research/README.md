@@ -66,8 +66,8 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
   `git mv` 整个题名目录到 `_archive/research/<topic>/`，题名页补 `> 归档：YYYY-MM-DD` 并把
   `> 消费者：` 行改成 `> 历史消费者：`，status 保持 `已定性`；归档索引只加题名一行。材料可以供多个消费者使用；归档后仍可被引用，
   引用不等于让研究「复活」。入归档满 30 天且确认常青结论已晋升进 `docs/` 或 `notes/` 后，可按 [`../_archive/AGENTS.md`](../_archive/AGENTS.md) 经 `pnpm backlog:gc -- --include-research --apply` 转入 L1/L2 冷史。
-- **材料无 status**：不把原料伪装成结论。题名页的 `status` 是研究题当前阶段的唯一家；活跃研究目录与本页索引的双向一致由 `pnpm verify` 的
-  Gate 15（[`checks/gates/docs-collab.ts`](../../checks/gates/docs-collab.ts)）机械对账；题名页的 `status` / `opened` / `> 状态` / `> 结论` / 名头三行、材料逐份点名且无 `status` 与证据质量由评审把关（Gate 15 只核验活跃目录与本页索引双向存在，不证正文、URL 或实现效果）。
+- **材料无 status**：不把原料伪装成结论。题名页的 `status` 是研究题当前阶段的唯一家；活跃研究目录与本页索引的双向一致，以及每个活跃题至少有一个现存非归档消费者，由 `pnpm verify` 的
+  Gate 15（[`checks/gates/docs-collab.ts`](../../checks/gates/docs-collab.ts)）机械对账；题名页的 `status` / `opened` / `> 状态` / `> 结论` / 名头三行、材料逐份点名且无 `status` 与证据质量由评审把关（Gate 15 不证正文、URL 或实现效果）。
 - **卡片怎么链**：卡直接链材料路径（`research/<topic>/<file>.md`），不必改链题名页；题名页负责把
   材料与消费者对起来，是这轮研究的入口而不是卡的指针。
 
@@ -77,7 +77,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [DSH 0.2.2 → 0.3.0 升级评估](261215-dsh-030-upgrade-assessment/README.md) | 对照上游迁移手册，本仓升级需适配哪些面、手册盲区在哪 | [261215-upgrade-dsh-030.md](../_archive/settled_issues/261215-upgrade-dsh-030.md) | [261215-dsh-030-upgrade-assessment.md](261215-dsh-030-upgrade-assessment/261215-dsh-030-upgrade-assessment.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

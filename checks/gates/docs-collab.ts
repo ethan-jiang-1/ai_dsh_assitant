@@ -2,7 +2,8 @@
  * V2 Group D — Lightweight Docs & Collaboration Gates (Gates 13–16):
  *  13. Current docs & entrypoint relative links and backticked repo paths exist.
  *  14. `docs/` never links back into `_backlog/`, and shipped package README never escapes package root or leaks `_backlog/`/`notes/`.
- *  15. `_backlog/` active issues/research/bugs bidirectional indexes, metadata, severity vocabulary & closure guards match disk.
+ *  15. `_backlog/` active issues/research/bugs bidirectional indexes, research live-consumer lifecycle,
+ *      metadata, severity vocabulary & closure guards match disk.
  *  16. skill frontmatter & pure-English curated skills (the Agent Note half lives in `notes.ts`).
  */
 import { existsSync, readdirSync } from 'node:fs'
@@ -180,6 +181,32 @@ export function backlogConsistencyProblems(backlogRoot: string): string[] {
       if (!entry.isDirectory()) continue
       if (!researchIndex.includes(entry.name)) {
         problems.push(`_backlog/research/${entry.name}/: not indexed in _backlog/research/README.md`)
+      }
+      const topicReadme = join(researchDir, entry.name, 'README.md')
+      if (!existsSync(topicReadme)) continue
+      const topicText = read(topicReadme)
+      const consumerLine = /^>\s*消费者[:：].*$/m.exec(topicText)?.[0]
+      if (consumerLine === undefined) {
+        problems.push(
+          `_backlog/research/${entry.name}/README.md: missing \`> 消费者：\` line — `
+          + 'active research needs live consumers, or the topic must be archived',
+        )
+        continue
+      }
+      const archiveDir = join(backlogRoot, '_archive')
+      const liveConsumers = extractMarkdownLinks(consumerLine)
+        .map(({ target }) => target.trim())
+        .filter(target => target !== '' && !hasUriScheme(target))
+        .map(target => resolve(researchDir, entry.name, target))
+        .filter(resolved => existsSync(resolved)
+          && resolved !== archiveDir
+          && !resolved.startsWith(`${archiveDir}${sep}`))
+      if (liveConsumers.length === 0) {
+        problems.push(
+          `_backlog/research/${entry.name}/README.md: active research has no live consumer — `
+          + 'move the topic to _backlog/_archive/research/ or point `> 消费者：` at an existing '
+          + 'non-archived card, note, trigger or direction rule',
+        )
       }
     }
   }

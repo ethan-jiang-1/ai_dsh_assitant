@@ -9,7 +9,7 @@ opened: 2026-12-15
 
 **问题与期望结果：** DSH 依赖要升到 `0.3.0` 线（`dsh-v0.3.0-rc.2`）。本仓当前钉位 `vendor/dsh = dsh-v0.2.2-rc.5`，分发包 `engines.dsh = ">=0.2.2-rc.5 <0.3.0-0"`、`engines.node = ">=24.9.0"`，在 0.3.0-rc.2 上**装完即被启动预检禁用**。本轮目标：把仓升到 0.3.0-rc.2 并让全量门禁、真浏览器旅程与发布矩阵全绿，同时把 0.3.0 引入的破面按证据逐片修掉。
 
-**当前情况：** 升级已落地并收口：pin 到 `dsh-v0.3.0-rc.2`，分发包 `0.4.0`、`engines.dsh=">=0.3.0-rc.2 <0.4.0-0"`、`engines.node="^24.22.3 || >=26.13.1"`；`pnpm check`（111 文件 867/867 + 17/17 门禁）、`pnpm e2e` 12/12、`pnpm check:ci` 全绿（含 `walk:dirty`、`pack-parity`、`release-smoke`、`upgrade-smoke`）；`_dist` 已干净树重导出；`vendor/dsh` 零手工改动。S0–S7 证据与收口期 e2e/walk 抓出的四条 0.3.0 运行时契约修复见下。两轮研究证据在 [`_backlog/research/261215-dsh-030-upgrade-assessment/`](../../research/261215-dsh-030-upgrade-assessment/README.md)。
+**当前情况：** 升级已落地并收口：pin 到 `dsh-v0.3.0-rc.2`，分发包 `0.4.0`、`engines.dsh=">=0.3.0-rc.2 <0.4.0-0"`、`engines.node="^24.22.3 || >=26.13.1"`；`pnpm check`（111 文件 867/867 + 17/17 门禁）、`pnpm e2e` 12/12、`pnpm check:ci` 全绿（含 `walk:dirty`、`pack-parity`、`release-smoke`、`upgrade-smoke`）；`_dist` 已干净树重导出；`vendor/dsh` 零手工改动。S0–S7 证据与收口期 e2e/walk 抓出的四条 0.3.0 运行时契约修复见下。两轮研究证据在 [`_backlog/research/261215-dsh-030-upgrade-assessment/`](../research/261215-dsh-030-upgrade-assessment/README.md)。
 
 **未决问题：** 无（`engines.dsh` 上限、分发包版本号与 `release-verification.json` 补记均已按 S1 落地）。
 

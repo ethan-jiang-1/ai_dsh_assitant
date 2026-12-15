@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261216-handover-readiness-remediation](261216-handover-readiness-remediation.md) | Task | 待落地 | 接手体检 GAP 修复与 12 维绿色收口 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
