@@ -69,13 +69,17 @@ export interface MemoryConflict {
 
 export type MemoryProposalTarget = 'USER.md' | 'shared/MEMORY.md'
 
+export type MemoryAttentionLevel = 'decision' | 'optional'
+
 /**
  * `user-explicit` — the bullet IS the principal's verbatim words (BUG-112: only this qualifies).
  * `reflection` — background consolidation derived from direct human utterances.
  * `model-synthesis` — the principal said something, the assistant generalised a standing rule.
  */
 export type MemoryProposalOrigin = 'user-explicit' | 'reflection' | 'model-synthesis'
-export type MemoryProposalStatus = 'pending' | 'applied' | 'reverted' | 'dismissed'
+export type MemoryProposalStatus = 'pending' | 'applied' | 'reverted' | 'dismissed' | 'superseded'
+export type MemoryProposalSourceKind = 'user_chat' | 'pin' | 'reflection' | 'dream' | 'manual_edit'
+export type MemoryProposalOperation = 'append' | 'rewrite' | 'merge' | 'delete'
 
 export interface MemoryProposalRecord {
   readonly id: string
@@ -86,6 +90,22 @@ export interface MemoryProposalRecord {
   readonly status: MemoryProposalStatus
   readonly createdAt: string
   readonly sessionId: string
+  /** Attention bucket separating primary decisions from silent DREAM optional suggestions. */
+  readonly attention?: MemoryAttentionLevel
+  /** Deterministic idempotency key (`dk-...`) preventing duplicate publish across restarts. */
+  readonly opKey?: string
+  /** Originating DREAM run identifier when queued by cross-session consolidation. */
+  readonly dreamRunId?: string
+  /** Fine-grained provenance kind (`manual_edit` marks principal edits made in the panel/chat). */
+  readonly sourceKind?: MemoryProposalSourceKind
+  /** Timestamp of the latest manual edit by the principal. */
+  readonly editedAt?: string
+  /** Operation kind when queued by DREAM (`append` / `rewrite` / `merge` / `delete`). */
+  readonly operation?: MemoryProposalOperation
+  /** Exact target disk lines to replace or remove when applying a DREAM rewrite/merge/delete. */
+  readonly targetLines?: readonly string[]
+  /** Grounded source snippets backing a DREAM consolidation proposal. */
+  readonly evidence?: readonly string[]
   /** Verbatim principal words this memory rests on (BUG-112 provenance). */
   readonly sourceQuote?: string
   /** The part the assistant derived on its own, separable from the quote. */
@@ -113,7 +133,7 @@ export type GrowthProposalOrigin =
   | 'sleep-prune'
   | 'sleep-align'
 
-export type GrowthProposalStatus = 'pending' | 'applied' | 'dismissed' | 'reverted'
+export type GrowthProposalStatus = 'pending' | 'applied' | 'dismissed' | 'reverted' | 'superseded'
 
 /** A lifecycle action the server FSM can execute on a proposal (`allowedGrowthActions` owns the rule). */
 export type GrowthAction = 'confirm' | 'dismiss' | 'revert'
@@ -140,6 +160,12 @@ export interface GrowthProposalRecord {
   readonly createdAt: string
   readonly resolvedAt?: string
   readonly sessionId?: string
+  /** Attention bucket separating primary decisions from silent DREAM optional suggestions. */
+  readonly attention?: MemoryAttentionLevel
+  /** Deterministic idempotency key preventing duplicate publish across restarts. */
+  readonly opKey?: string
+  /** Originating DREAM run identifier when queued by cross-session consolidation. */
+  readonly dreamRunId?: string
   /** Target seat id, or `'shared'` for cabinet-wide shared skills/knowledge. */
   readonly targetScope: string
   readonly title: string
@@ -419,4 +445,180 @@ export interface DeliverableFileView {
   readonly truncated: boolean
   readonly startLine?: number
   readonly highlightLines?: readonly [number, number]
+}
+
+export type DreamTriggerKind = 'startup' | 'idle' | 'manual' | 'external'
+export type DreamRunStatus = 'running' | 'interrupted' | 'completed' | 'empty' | 'failed'
+export type DreamRunStage = 'gather' | 'model' | 'validate' | 'publish' | 'done'
+export type DreamErrorCode =
+  | 'MODEL_UNAVAILABLE'
+  | 'MODEL_FAILED'
+  | 'INVALID_OUTPUT'
+  | 'LEASE_LOST'
+  | 'ABORTED'
+  | 'INDEX_CORRUPT'
+  | 'DUPLICATE_ACTIVE_RUN'
+  | 'INTERNAL_ERROR'
+
+/** Coalesced pending DREAM consolidation request persisted in `shared/dream/state.json`. */
+export interface DreamPendingRequest {
+  readonly requestId: string
+  readonly requestedAt: string
+  readonly trigger: DreamTriggerKind
+  readonly reason?: string
+  readonly lastAttemptAt?: string
+  readonly attempts?: number
+}
+
+/** Per-fiber lease preventing stale HMR fibers from committing DREAM results. */
+export interface DreamLease {
+  readonly owner: string
+  readonly generation: number
+  readonly expiresAt: string
+}
+
+/** Terminal summary attached to a completed or empty DREAM run. */
+export interface DreamRunResult {
+  readonly degraded: boolean
+  readonly autoCleanedCount: number
+  readonly memoryProposalIds: readonly string[]
+  readonly growthProposalIds: readonly string[]
+  readonly conflictIds: readonly string[]
+  readonly reason?: string
+}
+
+/** Authoritative persisted record for a single DREAM consolidation run (`shared/dream/runs/<runId>.json`). */
+export interface DreamRunRecord {
+  readonly version: 1
+  readonly runId: string
+  readonly requestId?: string
+  readonly trigger: DreamTriggerKind
+  readonly status: DreamRunStatus
+  readonly stage: DreamRunStage
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly completedAt?: string
+  readonly attempts: { readonly model: number; readonly restart: number }
+  readonly lease: DreamLease
+  readonly sourceFingerprint: string
+  readonly checkpoint?: string
+  readonly result?: DreamRunResult
+  readonly error?: { readonly code: DreamErrorCode; readonly message: string }
+}
+
+/** Small scheduling index persisted at `shared/dream/state.json`. */
+export interface DreamStateIndex {
+  readonly version: 1
+  readonly pendingRequest?: DreamPendingRequest
+  readonly activeRunId?: string
+  readonly lastDeepRunAt?: string
+  readonly lastSourceFingerprint?: string
+  readonly generation: number
+  readonly updatedAt: string
+}
+
+/** Line-level inverse patch supporting 30-day out-of-order Undo (`removedLines` / `insertedLines`). */
+export interface MemoryLinePatch {
+  readonly insertedLines: readonly string[]
+  readonly removedLines: readonly string[]
+}
+
+export type MemoryWriteSourceKind = 'dream_apply' | 'auto_clean' | 'manual_edit' | 'conflict_resolve'
+export type MemoryApplyStatus =
+  | 'intent'
+  | 'committed'
+  | 'reverted'
+  | 'needs_attention'
+  | 'resolved_keep_current'
+  | 'resolved_reapplied'
+
+/** Unified MemoryWriteFacade operation ledger (`shared/dream/applies/<opId>.json`). */
+export interface MemoryApplyRecord {
+  readonly version: 1
+  readonly opId: string
+  readonly proposalId?: string
+  readonly conflictId?: string
+  readonly dreamRunId?: string
+  readonly opKey?: string
+  readonly sourceKind: MemoryWriteSourceKind
+  readonly targetFile: string
+  readonly status: MemoryApplyStatus
+  readonly beforeHash: string
+  readonly afterHash: string
+  readonly beforeSnapshot: string
+  readonly linePatch: MemoryLinePatch
+  readonly summary?: string
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly lastError?: string
+}
+
+/** Cooldown entry suppressing a dismissed or reverted DREAM `opKey` for 90 days. */
+export interface DreamSuppressionEntry {
+  readonly opKey: string
+  readonly reason: 'dismissed' | 'reverted'
+  readonly createdAt: string
+  readonly expiresAt: string
+}
+
+/** Trim-bounded audit journal record in `shared/dream/journal.jsonl`. */
+export interface DreamJournalEntry {
+  readonly timestamp: string
+  readonly kind: string
+  readonly runId?: string
+  readonly opId?: string
+  readonly targetFile?: string
+  readonly detail: string
+}
+
+/** Budget pressure status for one hot-injected Markdown file aligned with `snapshot.ts`. */
+export interface MemoryFileBudgetStatus {
+  readonly file: 'USER.md' | 'shared/MEMORY.md'
+  readonly chars: number
+  readonly limitChars: number
+  readonly pressureChars: number
+  readonly lines: number
+  readonly maxLines: number
+  readonly pressure: boolean
+  readonly exceeded: boolean
+  readonly truncatedBulletCount: number
+}
+
+/** Combined prompt-carry budget report for `USER.md` and `shared/MEMORY.md`. */
+export interface MemoryBudgetReport {
+  readonly user: MemoryFileBudgetStatus
+  readonly shared: MemoryFileBudgetStatus
+  readonly anyPressure: boolean
+  readonly anyExceeded: boolean
+}
+
+/** Side-by-side detail surfaced in Organize & Recovery when a write/undo hits external modification. */
+export interface DreamNeedsAttentionView {
+  readonly record: MemoryApplyRecord
+  readonly beforeText?: string
+  readonly currentText?: string
+}
+
+/** Compact DREAM status snapshot projected inside `/api/cabinet.state`. */
+export interface DreamStatusSummary {
+  readonly indexCorrupt: boolean
+  readonly indexCorruptReason?: string
+  readonly running: boolean
+  readonly activeRun?: DreamRunRecord
+  readonly pendingRequest?: DreamPendingRequest
+  readonly lastDeepRunAt?: string
+  readonly lastRun?: DreamRunRecord
+  readonly needsAttentionCount: number
+  readonly optionalMemoryCount: number
+  readonly optionalGrowthCount: number
+}
+
+/** Full payload served by `GET /api/cabinet.dream` for the secondary Organize & Recovery panel. */
+export interface DreamDetailsView {
+  readonly status: DreamStatusSummary
+  readonly runs: readonly DreamRunRecord[]
+  readonly recentApplies: readonly MemoryApplyRecord[]
+  readonly needsAttention: readonly DreamNeedsAttentionView[]
+  readonly budget: MemoryBudgetReport
+  readonly journal: readonly DreamJournalEntry[]
 }

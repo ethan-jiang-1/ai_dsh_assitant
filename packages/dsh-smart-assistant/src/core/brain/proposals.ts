@@ -5,22 +5,21 @@
  * @module src/core/brain/proposals
  */
 import { randomUUID } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
-import type {
-  MemoryProposalOrigin,
-  MemoryProposalRecord,
-  MemoryProposalStatus,
-  MemoryProposalTarget,
-} from '../types.ts'
+import type { MemoryProposalRecord } from '../types.ts'
 import { checkMemoryCap } from './memory-guard.ts'
 
 export type {
+  MemoryAttentionLevel,
+  MemoryProposalOperation,
   MemoryProposalOrigin,
   MemoryProposalRecord,
+  MemoryProposalSourceKind,
   MemoryProposalStatus,
   MemoryProposalTarget,
 } from '../types.ts'
@@ -168,22 +167,12 @@ export function revertMemoryBullet(
   return { nextText: joined === '' ? '' : `${joined}\n`, removed: true }
 }
 
-export function createMemoryProposal(input: {
-  readonly targetFile: MemoryProposalTarget
-  readonly bullet: string
-  readonly origin: MemoryProposalOrigin
-  readonly untrustedContext: boolean
-  readonly status: MemoryProposalStatus
-  readonly sessionId: string
-  readonly sourceQuote?: string
-  readonly synthesis?: string
-  readonly scope?: string
-  readonly confidence?: number
-  readonly reviewTrigger?: string
-  readonly replaces?: string
-  readonly previousLine?: string
+/** Input accepted by `createMemoryProposal` (reuses `MemoryProposalRecord` fields directly). */
+export type CreateMemoryProposalInput = Omit<MemoryProposalRecord, 'id' | 'createdAt'> & {
   readonly nowIso?: string
-}): MemoryProposalRecord {
+}
+
+export function createMemoryProposal(input: CreateMemoryProposalInput): MemoryProposalRecord {
   const trimTo = (value: string | undefined, max: number): string | undefined => {
     const trimmed = value?.trim()
     if (trimmed === undefined || trimmed === '') return undefined
@@ -202,6 +191,14 @@ export function createMemoryProposal(input: {
     status: input.status,
     createdAt: input.nowIso ?? new Date().toISOString(),
     sessionId: input.sessionId,
+    ...(input.attention !== undefined ? { attention: input.attention } : {}),
+    ...(input.opKey !== undefined ? { opKey: input.opKey } : {}),
+    ...(input.dreamRunId !== undefined ? { dreamRunId: input.dreamRunId } : {}),
+    ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
+    ...(input.editedAt !== undefined ? { editedAt: input.editedAt } : {}),
+    ...(input.operation !== undefined ? { operation: input.operation } : {}),
+    ...(input.targetLines !== undefined && input.targetLines.length > 0 ? { targetLines: [...input.targetLines] } : {}),
+    ...(input.evidence !== undefined && input.evidence.length > 0 ? { evidence: [...input.evidence] } : {}),
     ...(sourceQuote !== undefined ? { sourceQuote } : {}),
     ...(synthesis !== undefined ? { synthesis } : {}),
     ...(scope !== undefined ? { scope } : {}),
@@ -222,9 +219,17 @@ function isProposalRecord(value: unknown): value is MemoryProposalRecord {
     && typeof r.bullet === 'string'
     && (r.origin === 'user-explicit' || r.origin === 'reflection' || r.origin === 'model-synthesis')
     && typeof r.untrustedContext === 'boolean'
-    && (r.status === 'pending' || r.status === 'applied' || r.status === 'reverted' || r.status === 'dismissed')
+    && (r.status === 'pending' || r.status === 'applied' || r.status === 'reverted' || r.status === 'dismissed' || r.status === 'superseded')
     && typeof r.createdAt === 'string'
     && typeof r.sessionId === 'string'
+    && (r.attention === undefined || r.attention === 'decision' || r.attention === 'optional')
+    && (r.opKey === undefined || typeof r.opKey === 'string')
+    && (r.dreamRunId === undefined || typeof r.dreamRunId === 'string')
+    && (r.sourceKind === undefined || r.sourceKind === 'user_chat' || r.sourceKind === 'pin' || r.sourceKind === 'reflection' || r.sourceKind === 'dream' || r.sourceKind === 'manual_edit')
+    && (r.editedAt === undefined || typeof r.editedAt === 'string')
+    && (r.operation === undefined || r.operation === 'append' || r.operation === 'rewrite' || r.operation === 'merge' || r.operation === 'delete')
+    && (r.targetLines === undefined || (Array.isArray(r.targetLines) && r.targetLines.every(item => typeof item === 'string')))
+    && (r.evidence === undefined || (Array.isArray(r.evidence) && r.evidence.every(item => typeof item === 'string')))
     && (r.sourceQuote === undefined || typeof r.sourceQuote === 'string')
     && (r.synthesis === undefined || typeof r.synthesis === 'string')
     && (r.scope === undefined || typeof r.scope === 'string')
@@ -409,8 +414,81 @@ export function loadMemoryProposals(dataDir: string): ReadResult<readonly Memory
   return parsed
 }
 
+function collectLiveMemoryBulletKeys(dataDir: string): ReadonlySet<string> {
+  const keys = new Set<string>()
+  const addLinesFromFile = (absPath: string): void => {
+    if (!existsSync(absPath)) return
+    let text = ''
+    try {
+      text = readFileSync(absPath, 'utf8')
+    } catch {
+      return
+    }
+    for (const line of text.split(/\r?\n/u)) {
+      if (!/^\s*[-*•]\s+/u.test(line)) continue
+      const norm = normalizeForMatch(line)
+      const stripped = stripMemoryProvenance(norm)
+      if (norm !== '') keys.add(norm)
+      if (stripped !== '') keys.add(stripped)
+    }
+  }
+  const root = resolve(dataDir)
+  addLinesFromFile(join(root, 'USER.md'))
+  addLinesFromFile(join(root, 'shared', 'MEMORY.md'))
+  const advisorsDir = join(root, 'advisors')
+  if (existsSync(advisorsDir)) {
+    try {
+      for (const entry of readdirSync(advisorsDir, { withFileTypes: true })) {
+        if (entry.isDirectory()) addLinesFromFile(join(advisorsDir, entry.name, 'MEMORY.md'))
+      }
+    } catch {
+      // Ignore unreadable advisor directory when collecting provenance exemption keys
+    }
+  }
+  return keys
+}
+
+/**
+ * Mark untouched `optional` memory proposals from earlier DREAM runs as `superseded` so
+ * background optional suggestions never starve `decision` items or live provenance.
+ */
+export function supersedePriorOptionalMemoryProposals(
+  records: readonly MemoryProposalRecord[],
+  activeDreamRunId: string,
+): readonly MemoryProposalRecord[] {
+  return records.map(record => (
+    record.status === 'pending'
+    && record.attention === 'optional'
+    && record.dreamRunId !== activeDreamRunId
+      ? { ...record, status: 'superseded' as const }
+      : record
+  ))
+}
+
+/**
+ * Persist memory proposals with dual-bucket & live-provenance protection:
+ * - Pending proposals (`decision` and active `optional`) are never evicted by queue trim.
+ * - `applied` provenance records whose bullet still lives on disk are exempt from eviction.
+ * - Historical `dismissed` / `reverted` / `superseded` / non-live records stay bounded to `MAX_PROPOSALS`.
+ */
 export function saveMemoryProposals(dataDir: string, records: readonly MemoryProposalRecord[]): void {
-  const trimmed = records.slice(-MAX_PROPOSALS)
+  const liveKeys = collectLiveMemoryBulletKeys(dataDir)
+  const isProtected = (p: MemoryProposalRecord): boolean => {
+    if (p.status === 'pending') return true
+    if (p.status === 'applied') {
+      const key = stripMemoryProvenance(normalizeForMatch(p.bullet))
+      return key !== '' && liveKeys.has(key)
+    }
+    return false
+  }
+  const trimmableIndices: number[] = []
+  for (let i = 0; i < records.length; i += 1) {
+    const rec = records[i]
+    if (rec !== undefined && !isProtected(rec)) trimmableIndices.push(i)
+  }
+  const dropCount = Math.max(0, trimmableIndices.length - MAX_PROPOSALS)
+  const dropped = new Set<number>(trimmableIndices.slice(0, dropCount))
+  const trimmed = records.filter((_, i) => !dropped.has(i)).slice(-400)
   const loaded = loadMemoryProposals(dataDir)
   if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(resolve(dataDir), MEMORY_PROPOSALS_FILE))
   atomicWriteFileSync(join(resolve(dataDir), MEMORY_PROPOSALS_FILE), `${JSON.stringify(trimmed, null, 2)}\n`)

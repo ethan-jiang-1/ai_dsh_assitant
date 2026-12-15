@@ -12,6 +12,8 @@
  *
  * @module src/core
  */
+export type * from './types.ts'
+
 export * from './safety/result.ts'
 export * from './safety/paths.ts'
 export * from './safety/parse.ts'
@@ -48,6 +50,11 @@ export * from './brain/conflicts.ts'
 export * from './brain/consolidate.ts'
 export * from './brain/proposals.ts'
 export * from './brain/snapshot.ts'
+
+export * from './dream/schema.ts'
+export * from './dream/policy.ts'
+export * from './dream/clean-and-patch.ts'
+export * from './dream/plan.ts'
 
 export * from './ifc/paths.ts'
 export * from './ifc/ssrf.ts'

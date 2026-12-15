@@ -1,0 +1,599 @@
+/**
+ * DREAM persistence schemas, strict state validators, bounded IO, retention pruning, and
+ * index reconstruction (`shared/dream/*`). Zero `@deepseek-ai/*` imports.
+ *
+ * @module src/core/dream/schema
+ */
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
+import { SafeBoundaryFs } from '../safety/fs.ts'
+import { isRecord } from '../safety/parse.ts'
+import { asRelativePath } from '../safety/paths.ts'
+import { ABSENT, ok, type ReadResult } from '../safety/result.ts'
+import type {
+  DreamErrorCode,
+  DreamJournalEntry,
+  DreamLease,
+  DreamPendingRequest,
+  DreamRunRecord,
+  DreamRunResult,
+  DreamRunStage,
+  DreamRunStatus,
+  DreamStateIndex,
+  DreamSuppressionEntry,
+  DreamTriggerKind,
+  GrowthProposalRecord,
+  MemoryApplyRecord,
+  MemoryApplyStatus,
+  MemoryLinePatch,
+  MemoryProposalOperation,
+  MemoryProposalTarget,
+  MemoryWriteSourceKind,
+} from '../types.ts'
+import type { NewConflictInput } from '../brain/conflicts.ts'
+
+export const DREAM_ROOT_REL = 'shared/dream'
+export const DREAM_STATE_REL = 'shared/dream/state.json'
+export const DREAM_RUNS_DIR = 'shared/dream/runs'
+export const DREAM_STAGING_DIR = 'shared/dream/staging'
+export const DREAM_APPLIES_DIR = 'shared/dream/applies'
+export const DREAM_SNAPSHOTS_DIR = 'shared/dream/snapshots'
+export const DREAM_SUPPRESSIONS_REL = 'shared/dream/suppressions.json'
+export const DREAM_JOURNAL_REL = 'shared/dream/journal.jsonl'
+
+export const DREAM_INTERVAL_DAYS = 7
+export const DREAM_AUTO_COOLDOWN_HOURS = 24
+export const USER_PROMPT_BUDGET_CHARS = 2_500
+export const SHARED_PROMPT_BUDGET_CHARS = 3_000
+export const USER_DREAM_PRESSURE_CHARS = 1_875
+export const SHARED_DREAM_PRESSURE_CHARS = 2_250
+export const DREAM_MAX_OPTIONAL_MEMORY = 6
+export const DREAM_MAX_OPTIONAL_GROWTH = 5
+export const DREAM_APPLY_RETENTION_DAYS = 30
+export const DREAM_TERMINAL_RUNS_LIMIT = 20
+export const DREAM_SUPPRESSION_DAYS = 90
+export const DREAM_JOURNAL_LIMIT = 500
+
+/** Validated memory proposal operation staged for idempotent DREAM publish. */
+export interface StagedDreamMemoryOp {
+  readonly opKey: string
+  readonly attention: 'optional'
+  readonly targetFile: MemoryProposalTarget
+  readonly operation: MemoryProposalOperation
+  readonly bullet: string
+  readonly targetLines?: readonly string[]
+  readonly evidence: readonly string[]
+  readonly reason: string
+}
+
+/** Validated narrow deterministic auto-clean operation staged for post-publish facade execution. */
+export interface StagedDreamAutoClean {
+  readonly opKey: string
+  readonly targetFile: MemoryProposalTarget
+  readonly summary: string
+  readonly expectedBeforeHash: string
+  readonly nextText: string
+  readonly linePatch: MemoryLinePatch
+}
+
+/** Immutable validated DREAM staging plan persisted at `shared/dream/staging/<runId>.json`. */
+export interface DreamStagingPlan {
+  readonly version: 1
+  readonly runId: string
+  readonly sourceFingerprint: string
+  readonly createdAt: string
+  readonly degraded: boolean
+  readonly memoryOps: readonly StagedDreamMemoryOp[]
+  readonly growthProposals: readonly GrowthProposalRecord[]
+  readonly conflicts: readonly NewConflictInput[]
+  readonly autoCleans: readonly StagedDreamAutoClean[]
+}
+
+const VALID_TRIGGERS = new Set<DreamTriggerKind>(['startup', 'idle', 'manual', 'external'])
+const VALID_RUN_STATUS = new Set<DreamRunStatus>(['running', 'interrupted', 'completed', 'empty', 'failed'])
+const VALID_RUN_STAGE = new Set<DreamRunStage>(['gather', 'model', 'validate', 'publish', 'done'])
+const VALID_ERROR_CODES = new Set<DreamErrorCode>([
+  'MODEL_UNAVAILABLE',
+  'MODEL_FAILED',
+  'INVALID_OUTPUT',
+  'LEASE_LOST',
+  'ABORTED',
+  'INDEX_CORRUPT',
+  'DUPLICATE_ACTIVE_RUN',
+  'INTERNAL_ERROR',
+])
+const VALID_WRITE_SOURCES = new Set<MemoryWriteSourceKind>(['dream_apply', 'auto_clean', 'manual_edit', 'conflict_resolve'])
+const VALID_APPLY_STATUS = new Set<MemoryApplyStatus>([
+  'intent',
+  'committed',
+  'reverted',
+  'needs_attention',
+  'resolved_keep_current',
+  'resolved_reapplied',
+])
+
+const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,120}$/u
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string')
+}
+
+function isPendingRequest(value: unknown): value is DreamPendingRequest {
+  if (!isRecord(value)) return false
+  return typeof value.requestId === 'string'
+    && typeof value.requestedAt === 'string'
+    && typeof value.trigger === 'string'
+    && VALID_TRIGGERS.has(value.trigger as DreamTriggerKind)
+    && (value.reason === undefined || typeof value.reason === 'string')
+    && (value.lastAttemptAt === undefined || typeof value.lastAttemptAt === 'string')
+    && (value.attempts === undefined || (typeof value.attempts === 'number' && Number.isFinite(value.attempts)))
+}
+
+function isDreamLease(value: unknown): value is DreamLease {
+  if (!isRecord(value)) return false
+  return typeof value.owner === 'string'
+    && typeof value.generation === 'number'
+    && Number.isFinite(value.generation)
+    && typeof value.expiresAt === 'string'
+}
+
+function isDreamRunResult(value: unknown): value is DreamRunResult {
+  if (!isRecord(value)) return false
+  return typeof value.degraded === 'boolean'
+    && typeof value.autoCleanedCount === 'number'
+    && Number.isFinite(value.autoCleanedCount)
+    && isStringArray(value.memoryProposalIds)
+    && isStringArray(value.growthProposalIds)
+    && isStringArray(value.conflictIds)
+    && (value.reason === undefined || typeof value.reason === 'string')
+}
+
+/** Validate a persisted `DreamStateIndex` payload strictly. */
+export function isDreamStateIndex(value: unknown): value is DreamStateIndex {
+  if (!isRecord(value)) return false
+  if (value.version !== 1) return false
+  if (value.pendingRequest !== undefined && !isPendingRequest(value.pendingRequest)) return false
+  if (value.activeRunId !== undefined && typeof value.activeRunId !== 'string') return false
+  if (value.lastDeepRunAt !== undefined && typeof value.lastDeepRunAt !== 'string') return false
+  if (value.lastSourceFingerprint !== undefined && typeof value.lastSourceFingerprint !== 'string') return false
+  if (typeof value.generation !== 'number' || !Number.isFinite(value.generation) || value.generation < 0) return false
+  return typeof value.updatedAt === 'string'
+}
+
+/** Validate a persisted `DreamRunRecord` payload strictly. */
+export function isDreamRunRecord(value: unknown): value is DreamRunRecord {
+  if (!isRecord(value)) return false
+  if (value.version !== 1 || typeof value.runId !== 'string' || !SAFE_ID_RE.test(value.runId)) return false
+  if (value.requestId !== undefined && typeof value.requestId !== 'string') return false
+  if (typeof value.trigger !== 'string' || !VALID_TRIGGERS.has(value.trigger as DreamTriggerKind)) return false
+  if (typeof value.status !== 'string' || !VALID_RUN_STATUS.has(value.status as DreamRunStatus)) return false
+  if (typeof value.stage !== 'string' || !VALID_RUN_STAGE.has(value.stage as DreamRunStage)) return false
+  if (typeof value.createdAt !== 'string' || typeof value.updatedAt !== 'string') return false
+  if (value.completedAt !== undefined && typeof value.completedAt !== 'string') return false
+  if (!isRecord(value.attempts) || typeof value.attempts.model !== 'number' || typeof value.attempts.restart !== 'number') {
+    return false
+  }
+  if (!isDreamLease(value.lease) || typeof value.sourceFingerprint !== 'string') return false
+  if (value.checkpoint !== undefined && typeof value.checkpoint !== 'string') return false
+  if (value.result !== undefined && !isDreamRunResult(value.result)) return false
+  if (value.error !== undefined) {
+    if (!isRecord(value.error) || typeof value.error.code !== 'string' || !VALID_ERROR_CODES.has(value.error.code as DreamErrorCode)) {
+      return false
+    }
+    if (typeof value.error.message !== 'string') return false
+  }
+  return true
+}
+
+/** Validate a `MemoryApplyRecord` payload strictly. */
+export function isMemoryApplyRecord(value: unknown): value is MemoryApplyRecord {
+  if (!isRecord(value)) return false
+  if (value.version !== 1 || typeof value.opId !== 'string' || !SAFE_ID_RE.test(value.opId)) return false
+  if (value.proposalId !== undefined && typeof value.proposalId !== 'string') return false
+  if (value.conflictId !== undefined && typeof value.conflictId !== 'string') return false
+  if (value.dreamRunId !== undefined && typeof value.dreamRunId !== 'string') return false
+  if (value.opKey !== undefined && typeof value.opKey !== 'string') return false
+  if (typeof value.sourceKind !== 'string' || !VALID_WRITE_SOURCES.has(value.sourceKind as MemoryWriteSourceKind)) return false
+  if (typeof value.targetFile !== 'string') return false
+  if (typeof value.status !== 'string' || !VALID_APPLY_STATUS.has(value.status as MemoryApplyStatus)) return false
+  if (typeof value.beforeHash !== 'string' || typeof value.afterHash !== 'string' || typeof value.beforeSnapshot !== 'string') {
+    return false
+  }
+  if (!isRecord(value.linePatch) || !isStringArray(value.linePatch.insertedLines) || !isStringArray(value.linePatch.removedLines)) {
+    return false
+  }
+  if (value.summary !== undefined && typeof value.summary !== 'string') return false
+  if (typeof value.createdAt !== 'string' || typeof value.updatedAt !== 'string') return false
+  return value.lastError === undefined || typeof value.lastError === 'string'
+}
+
+function isStagingMemoryOp(value: unknown): value is StagedDreamMemoryOp {
+  if (!isRecord(value)) return false
+  const validOp = value.operation === 'append' || value.operation === 'rewrite' || value.operation === 'merge' || value.operation === 'delete'
+  return typeof value.opKey === 'string'
+    && (value.attention === undefined || value.attention === 'optional')
+    && (value.targetFile === 'USER.md' || value.targetFile === 'shared/MEMORY.md')
+    && validOp
+    && typeof value.bullet === 'string'
+    && (value.targetLines === undefined || isStringArray(value.targetLines))
+    && isStringArray(value.evidence)
+    && typeof value.reason === 'string'
+}
+
+function isStagingAutoClean(value: unknown): value is StagedDreamAutoClean {
+  if (!isRecord(value)) return false
+  return typeof value.opKey === 'string'
+    && (value.targetFile === 'USER.md' || value.targetFile === 'shared/MEMORY.md')
+    && typeof value.summary === 'string'
+    && typeof value.expectedBeforeHash === 'string'
+    && typeof value.nextText === 'string'
+    && isRecord(value.linePatch)
+    && isStringArray(value.linePatch.insertedLines)
+    && isStringArray(value.linePatch.removedLines)
+}
+
+function isDreamStagingPlan(value: unknown): value is DreamStagingPlan {
+  if (!isRecord(value)) return false
+  return value.version === 1
+    && typeof value.runId === 'string'
+    && typeof value.sourceFingerprint === 'string'
+    && typeof value.createdAt === 'string'
+    && typeof value.degraded === 'boolean'
+    && Array.isArray(value.memoryOps)
+    && value.memoryOps.every(isStagingMemoryOp)
+    && Array.isArray(value.growthProposals)
+    && Array.isArray(value.conflicts)
+    && Array.isArray(value.autoCleans)
+    && value.autoCleans.every(isStagingAutoClean)
+}
+
+function isSuppressionEntry(value: unknown): value is DreamSuppressionEntry {
+  if (!isRecord(value)) return false
+  return typeof value.opKey === 'string'
+    && (value.reason === 'dismissed' || value.reason === 'reverted')
+    && typeof value.createdAt === 'string'
+    && typeof value.expiresAt === 'string'
+}
+
+function safeIdOrThrow(id: string, kind: string): string {
+  const trimmed = id.trim()
+  if (!SAFE_ID_RE.test(trimmed)) throw new Error(`Invalid DREAM ${kind} id: "${id}"`)
+  return trimmed
+}
+
+function openDataDirIfPresent(dataDir: string): SafeBoundaryFs | undefined {
+  const abs = resolve(dataDir)
+  if (!existsSync(abs)) return undefined
+  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  return opened.kind === 'ok' ? opened.value : undefined
+}
+
+/** Load `shared/dream/state.json` via `SafeBoundaryFs` so corrupt state is surfaced explicitly. */
+export function loadDreamState(dataDir: string): ReadResult<DreamStateIndex> {
+  const abs = resolve(dataDir)
+  if (!existsSync(abs)) return ABSENT
+  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(DREAM_STATE_REL)
+  if (rel.kind !== 'ok') return rel
+  return opened.value.readJson(rel.value, isDreamStateIndex)
+}
+
+/** Persist `shared/dream/state.json` atomically. */
+export function saveDreamState(dataDir: string, state: DreamStateIndex): void {
+  const abs = join(resolve(dataDir), DREAM_STATE_REL)
+  mkdirSync(join(resolve(dataDir), DREAM_ROOT_REL), { recursive: true })
+  atomicWriteFileSync(abs, `${JSON.stringify(state, null, 2)}\n`)
+}
+
+/** Quarantine a corrupt `shared/dream/state.json` without overwriting memory files. */
+export function quarantineCorruptDreamState(dataDir: string): string | undefined {
+  return quarantineCorruptFile(join(resolve(dataDir), DREAM_STATE_REL))
+}
+
+/** Load a single DREAM run record from `shared/dream/runs/<runId>.json`. */
+export function loadDreamRun(dataDir: string, runId: string): ReadResult<DreamRunRecord> {
+  const cleanId = safeIdOrThrow(runId, 'run')
+  const abs = resolve(dataDir)
+  if (!existsSync(abs)) return ABSENT
+  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(`${DREAM_RUNS_DIR}/${cleanId}.json`)
+  if (rel.kind !== 'ok') return rel
+  return opened.value.readJson(rel.value, isDreamRunRecord)
+}
+
+/** Persist a DREAM run record atomically under `shared/dream/runs/<runId>.json`. */
+export function saveDreamRun(dataDir: string, run: DreamRunRecord): void {
+  const cleanId = safeIdOrThrow(run.runId, 'run')
+  atomicWriteFileSync(join(resolve(dataDir), DREAM_RUNS_DIR, `${cleanId}.json`), `${JSON.stringify(run, null, 2)}\n`)
+}
+
+/** Scan `shared/dream/runs/*.json` directly from disk, ordered newest first by `createdAt`. */
+export function listDreamRuns(dataDir: string): readonly DreamRunRecord[] {
+  const boundary = openDataDirIfPresent(dataDir)
+  const dirRel = asRelativePath(DREAM_RUNS_DIR)
+  if (boundary === undefined || dirRel.kind !== 'ok') return []
+  const listed = boundary.list(dirRel.value)
+  if (listed.kind !== 'ok') return []
+  const out: DreamRunRecord[] = []
+  for (const name of listed.value) {
+    if (!name.endsWith('.json')) continue
+    const fileRel = asRelativePath(`${DREAM_RUNS_DIR}/${name}`)
+    if (fileRel.kind !== 'ok') continue
+    const parsed = boundary.readJson(fileRel.value, isDreamRunRecord)
+    if (parsed.kind === 'ok') out.push(parsed.value)
+  }
+  return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.lease.generation - a.lease.generation)
+}
+
+/** Load an immutable staging plan for `runId` if present. */
+export function loadDreamStaging(dataDir: string, runId: string): ReadResult<DreamStagingPlan> {
+  const cleanId = safeIdOrThrow(runId, 'staging')
+  const abs = resolve(dataDir)
+  if (!existsSync(abs)) return ABSENT
+  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(`${DREAM_STAGING_DIR}/${cleanId}.json`)
+  if (rel.kind !== 'ok') return rel
+  return opened.value.readJson(rel.value, isDreamStagingPlan)
+}
+
+/** Persist an immutable staging plan atomically under `shared/dream/staging/<runId>.json`. */
+export function saveDreamStaging(dataDir: string, plan: DreamStagingPlan): void {
+  const cleanId = safeIdOrThrow(plan.runId, 'staging')
+  atomicWriteFileSync(join(resolve(dataDir), DREAM_STAGING_DIR, `${cleanId}.json`), `${JSON.stringify(plan, null, 2)}\n`)
+}
+
+/** Remove a completed/obsolete staging plan from `shared/dream/staging/<runId>.json`. */
+export function deleteDreamStaging(dataDir: string, runId: string): void {
+  const cleanId = safeIdOrThrow(runId, 'staging')
+  rmSync(join(resolve(dataDir), DREAM_STAGING_DIR, `${cleanId}.json`), { force: true })
+}
+
+/** Load a single write-facade apply record from `shared/dream/applies/<opId>.json`. */
+export function loadMemoryApply(dataDir: string, opId: string): ReadResult<MemoryApplyRecord> {
+  const cleanId = safeIdOrThrow(opId, 'apply')
+  const abs = resolve(dataDir)
+  if (!existsSync(abs)) return ABSENT
+  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(`${DREAM_APPLIES_DIR}/${cleanId}.json`)
+  if (rel.kind !== 'ok') return rel
+  return opened.value.readJson(rel.value, isMemoryApplyRecord)
+}
+
+/** Persist a write-facade apply record atomically under `shared/dream/applies/<opId>.json`. */
+export function saveMemoryApply(dataDir: string, record: MemoryApplyRecord): void {
+  const cleanId = safeIdOrThrow(record.opId, 'apply')
+  atomicWriteFileSync(join(resolve(dataDir), DREAM_APPLIES_DIR, `${cleanId}.json`), `${JSON.stringify(record, null, 2)}\n`)
+}
+
+/** Scan `shared/dream/applies/*.json` directly from disk, ordered newest first by `updatedAt`/`createdAt`. */
+export function listMemoryApplies(dataDir: string): readonly MemoryApplyRecord[] {
+  const boundary = openDataDirIfPresent(dataDir)
+  const dirRel = asRelativePath(DREAM_APPLIES_DIR)
+  if (boundary === undefined || dirRel.kind !== 'ok') return []
+  const listed = boundary.list(dirRel.value)
+  if (listed.kind !== 'ok') return []
+  const out: MemoryApplyRecord[] = []
+  for (const name of listed.value) {
+    if (!name.endsWith('.json')) continue
+    const fileRel = asRelativePath(`${DREAM_APPLIES_DIR}/${name}`)
+    if (fileRel.kind !== 'ok') continue
+    const parsed = boundary.readJson(fileRel.value, isMemoryApplyRecord)
+    if (parsed.kind === 'ok') out.push(parsed.value)
+  }
+  return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.updatedAt.localeCompare(a.updatedAt))
+}
+
+/** Compute hex SHA-256 hash for a UTF-8 text payload. */
+export function sha256TextHex(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex')
+}
+
+/** Persist a pre-mutation full-text snapshot under `shared/dream/snapshots/<sha256>.txt`. */
+export function writeDreamSnapshot(dataDir: string, content: string): { readonly hash: string; readonly relPath: string } {
+  const hash = sha256TextHex(content)
+  const relPath = `${DREAM_SNAPSHOTS_DIR}/${hash}.txt`
+  const absPath = join(resolve(dataDir), relPath)
+  if (!existsSync(absPath)) {
+    atomicWriteFileSync(absPath, content)
+  }
+  return { hash, relPath }
+}
+
+/** Read a snapshot file referenced by `relPath` (`shared/dream/snapshots/<hash>.txt` or `snapshots/<hash>.txt`). */
+export function readDreamSnapshot(dataDir: string, beforeSnapshot: string): ReadResult<string> {
+  const normalized = beforeSnapshot.startsWith(`${DREAM_ROOT_REL}/`)
+    ? beforeSnapshot
+    : `${DREAM_ROOT_REL}/${beforeSnapshot.replace(/^\/+/u, '')}`
+  const rel = asRelativePath(normalized)
+  if (rel.kind !== 'ok') return rel
+  const boundary = openDataDirIfPresent(dataDir)
+  if (boundary === undefined) return ABSENT
+  return boundary.readText(rel.value)
+}
+
+/** Load active `opKey` cooldown suppressions from `shared/dream/suppressions.json`. */
+export function loadDreamSuppressions(dataDir: string, nowIso?: string): ReadResult<readonly DreamSuppressionEntry[]> {
+  const abs = resolve(dataDir)
+  if (!existsSync(abs)) return ok([])
+  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(DREAM_SUPPRESSIONS_REL)
+  if (rel.kind !== 'ok') return rel
+  const parsed = opened.value.readJson<readonly DreamSuppressionEntry[]>(
+    rel.value,
+    (v): v is readonly DreamSuppressionEntry[] => Array.isArray(v) && v.every(isSuppressionEntry),
+  )
+  if (parsed.kind === 'absent') return ok([])
+  if (parsed.kind !== 'ok') return parsed
+  if (nowIso === undefined) return parsed
+  const nowMs = Date.parse(nowIso)
+  if (!Number.isFinite(nowMs)) return parsed
+  return ok(parsed.value.filter(entry => Date.parse(entry.expiresAt) > nowMs))
+}
+
+/** Persist `opKey` suppressions atomically. */
+export function saveDreamSuppressions(dataDir: string, entries: readonly DreamSuppressionEntry[]): void {
+  atomicWriteFileSync(join(resolve(dataDir), DREAM_SUPPRESSIONS_REL), `${JSON.stringify(entries, null, 2)}\n`)
+}
+
+/** Add or refresh a 90-day suppression entry for a dismissed or reverted DREAM `opKey`. */
+export function addDreamSuppression(
+  dataDir: string,
+  opKey: string,
+  reason: 'dismissed' | 'reverted',
+  nowIso = new Date().toISOString(),
+  ttlDays = DREAM_SUPPRESSION_DAYS,
+): readonly DreamSuppressionEntry[] {
+  const loaded = loadDreamSuppressions(dataDir, nowIso)
+  const current = loaded.kind === 'ok' ? loaded.value : []
+  const nowMs = Date.parse(nowIso)
+  const expiresMs = (Number.isFinite(nowMs) ? nowMs : Date.now()) + ttlDays * 24 * 60 * 60 * 1000
+  const expiresAt = new Date(expiresMs).toISOString()
+  const filtered = current.filter(e => e.opKey !== opKey)
+  const next: readonly DreamSuppressionEntry[] = [...filtered, { opKey, reason, createdAt: nowIso, expiresAt }]
+  saveDreamSuppressions(dataDir, next)
+  return next
+}
+
+/** True when `opKey` currently sits inside an active suppression cooldown window. */
+export function isOpKeySuppressed(
+  suppressions: readonly DreamSuppressionEntry[],
+  opKey: string,
+  nowIso = new Date().toISOString(),
+): boolean {
+  const nowMs = Date.parse(nowIso)
+  return suppressions.some((entry) => {
+    if (entry.opKey !== opKey) return false
+    const exp = Date.parse(entry.expiresAt)
+    return !Number.isFinite(nowMs) || !Number.isFinite(exp) || exp > nowMs
+  })
+}
+
+/** Append one audit line to `shared/dream/journal.jsonl`, trimming atomically to the newest 500 entries. */
+export function appendDreamJournal(dataDir: string, entry: DreamJournalEntry): void {
+  const existing = readDreamJournal(dataDir)
+  const next = [...existing, entry].slice(-DREAM_JOURNAL_LIMIT)
+  const body = `${next.map(item => JSON.stringify(item)).join('\n')}\n`
+  atomicWriteFileSync(join(resolve(dataDir), DREAM_JOURNAL_REL), body)
+}
+
+/** Read parsed audit journal entries from `shared/dream/journal.jsonl` (oldest to newest). */
+export function readDreamJournal(dataDir: string): readonly DreamJournalEntry[] {
+  const abs = join(resolve(dataDir), DREAM_JOURNAL_REL)
+  if (!existsSync(abs)) return []
+  let raw: string
+  try {
+    raw = readFileSync(abs, 'utf8')
+  } catch {
+    return []
+  }
+  const out: DreamJournalEntry[] = []
+  for (const line of raw.split(/\r?\n/u)) {
+    const trimmed = line.trim()
+    if (trimmed === '') continue
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      if (!isRecord(parsed)) continue
+      if (typeof parsed.timestamp !== 'string' || typeof parsed.kind !== 'string' || typeof parsed.detail !== 'string') continue
+      out.push({
+        timestamp: parsed.timestamp,
+        kind: parsed.kind,
+        detail: parsed.detail,
+        ...(typeof parsed.runId === 'string' ? { runId: parsed.runId } : {}),
+        ...(typeof parsed.opId === 'string' ? { opId: parsed.opId } : {}),
+        ...(typeof parsed.targetFile === 'string' ? { targetFile: parsed.targetFile } : {}),
+      })
+    } catch {
+      // Skip partial/corrupt trailing journal lines cleanly
+    }
+  }
+  return out
+}
+
+/**
+ * Reconstruct `shared/dream/state.json` purely from authoritative `runs/` and `applies/` files on disk.
+ * Never modifies `USER.md`, `shared/MEMORY.md`, or advisor `MEMORY.md` files.
+ */
+export function rebuildDreamStateFromDisk(dataDir: string, nowIso = new Date().toISOString()): DreamStateIndex {
+  const runs = listDreamRuns(dataDir)
+  let maxGen = 0
+  for (const run of runs) {
+    if (run.lease.generation > maxGen) maxGen = run.lease.generation
+  }
+  const lastTerminal = runs.find(r => r.status === 'completed' || r.status === 'empty')
+  const activeOrInterrupted = runs.find(r => r.status === 'running' || r.status === 'interrupted')
+  const rebuilt: DreamStateIndex = {
+    version: 1,
+    generation: maxGen + 1,
+    updatedAt: nowIso,
+    ...(activeOrInterrupted !== undefined ? { activeRunId: activeOrInterrupted.runId } : {}),
+    ...(lastTerminal?.completedAt !== undefined || lastTerminal?.updatedAt !== undefined
+      ? { lastDeepRunAt: lastTerminal.completedAt ?? lastTerminal.updatedAt }
+      : {}),
+    ...(lastTerminal !== undefined ? { lastSourceFingerprint: lastTerminal.sourceFingerprint } : {}),
+  }
+  saveDreamState(dataDir, rebuilt)
+  appendDreamJournal(dataDir, {
+    timestamp: nowIso,
+    kind: 'index_rebuilt',
+    detail: `Rebuilt DREAM state index from ${runs.length} run(s) and ${listMemoryApplies(dataDir).length} apply record(s).`,
+  })
+  return rebuilt
+}
+
+/**
+ * Enforce bounded retention on `shared/dream/` without ever dropping active/interrupted runs or
+ * unresolved `needs_attention` apply records.
+ */
+export function pruneDreamRetention(dataDir: string, nowIso = new Date().toISOString()): void {
+  const nowMs = Date.parse(nowIso)
+  const applyCutoffMs = (Number.isFinite(nowMs) ? nowMs : Date.now()) - DREAM_APPLY_RETENTION_DAYS * 24 * 60 * 60 * 1000
+
+  // 1. Prune terminal applies older than 30 days (NEVER prune `intent` or `needs_attention`),
+  // then delete unreferenced snapshots.
+  const applies = listMemoryApplies(dataDir)
+  const keptSnapshotNames = new Set<string>()
+  for (const rec of applies) {
+    const isProtectedStatus = rec.status === 'intent' || rec.status === 'needs_attention'
+    const ts = Date.parse(rec.updatedAt || rec.createdAt)
+    const expired = !isProtectedStatus && Number.isFinite(ts) && ts < applyCutoffMs
+    if (expired) {
+      rmSync(join(resolve(dataDir), DREAM_APPLIES_DIR, `${rec.opId}.json`), { force: true })
+    } else {
+      const snapName = rec.beforeSnapshot.split('/').pop()
+      if (snapName !== undefined && snapName !== '') keptSnapshotNames.add(snapName)
+    }
+  }
+  const snapDir = join(resolve(dataDir), DREAM_SNAPSHOTS_DIR)
+  if (existsSync(snapDir)) {
+    try {
+      for (const file of readdirSync(snapDir)) {
+        if (file.endsWith('.txt') && !keptSnapshotNames.has(file)) {
+          rmSync(join(snapDir, file), { force: true })
+        }
+      }
+    } catch {
+      // ignore pruning error on snapshots dir
+    }
+  }
+
+  // 2. Keep newest 20 terminal runs; active/interrupted runs are never pruned.
+  const runs = listDreamRuns(dataDir)
+  const terminal = runs.filter(r => r.status === 'completed' || r.status === 'empty' || r.status === 'failed')
+  for (const staleRun of terminal.slice(DREAM_TERMINAL_RUNS_LIMIT)) {
+    rmSync(join(resolve(dataDir), DREAM_RUNS_DIR, `${staleRun.runId}.json`), { force: true })
+    deleteDreamStaging(dataDir, staleRun.runId)
+  }
+
+  // 3. Prune expired suppressions
+  const suppRes = loadDreamSuppressions(dataDir, nowIso)
+  if (suppRes.kind === 'ok') {
+    saveDreamSuppressions(dataDir, suppRes.value)
+  }
+}

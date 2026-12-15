@@ -19,7 +19,7 @@ import {
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const KINDS: readonly GrowthProposalKind[] = ['skill', 'knowledge', 'prune', 'rule']
-const STATUSES: readonly GrowthProposalStatus[] = ['pending', 'applied', 'dismissed', 'reverted']
+const STATUSES: readonly GrowthProposalStatus[] = ['pending', 'applied', 'dismissed', 'reverted', 'superseded']
 
 const harnesses: RealCabinetHarness[] = []
 
@@ -52,6 +52,7 @@ describe('BUG-667 the growth lifecycle matrix is one function', () => {
       applied: { skill: ['revert'], knowledge: [], prune: ['revert'], rule: ['revert'] },
       dismissed: { skill: [], knowledge: [], prune: [], rule: [] },
       reverted: { skill: [], knowledge: [], prune: [], rule: [] },
+      superseded: { skill: [], knowledge: [], prune: [], rule: [] },
     }
     for (const status of STATUSES) {
       for (const kind of KINDS) {

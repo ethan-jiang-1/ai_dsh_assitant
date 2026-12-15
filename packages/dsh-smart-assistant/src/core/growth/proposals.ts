@@ -240,8 +240,34 @@ export function loadGrowthProposals(dataDir: string): readonly GrowthProposalRec
   }
 }
 
+/** Mark untouched `optional` growth proposals from earlier DREAM runs as `superseded`. */
+export function supersedePriorOptionalGrowthProposals(
+  records: readonly GrowthProposalRecord[],
+  activeDreamRunId: string,
+): readonly GrowthProposalRecord[] {
+  return records.map(record => (
+    record.status === 'pending'
+    && record.attention === 'optional'
+    && record.dreamRunId !== activeDreamRunId
+      ? { ...record, status: 'superseded' as const }
+      : record
+  ))
+}
+
+/**
+ * Persist growth proposals while protecting pending `decision` / active proposals from eviction
+ * by optional DREAM/sleep items.
+ */
 export function saveGrowthProposals(dataDir: string, records: readonly GrowthProposalRecord[]): void {
-  const trimmed = records.slice(-MAX_GROWTH_PROPOSALS)
+  const isProtected = (r: GrowthProposalRecord): boolean => r.status === 'pending'
+  const trimmableIndices: number[] = []
+  for (let i = 0; i < records.length; i += 1) {
+    const rec = records[i]
+    if (rec !== undefined && !isProtected(rec)) trimmableIndices.push(i)
+  }
+  const dropCount = Math.max(0, trimmableIndices.length - MAX_GROWTH_PROPOSALS)
+  const dropped = new Set<number>(trimmableIndices.slice(0, dropCount))
+  const trimmed = records.filter((_, i) => !dropped.has(i)).slice(-200)
   mkdirSync(join(dataDir, 'shared'), { recursive: true })
   atomicWriteFileSync(join(dataDir, GROWTH_PROPOSALS_REL), `${JSON.stringify(trimmed, null, 2)}\n`)
 }
