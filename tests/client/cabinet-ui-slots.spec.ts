@@ -1979,9 +1979,16 @@ describe('Phase 3 native desktop UI slots', () => {
     const surface = compileClientModuleCss('contract/theme-surface.css').css
     expect(surface).toContain('[data-conversation-scroll]:has([data-dsha-view])>[data-composer-seat]{display:none}')
 
-    type LensProps = { sessionId?: string; openView?: (view: string, focus: string) => void }
+    type LensProps = { sessionId?: string }
     const ProgressLens = reg.get(`conversation.view:${CABINET_PROGRESS_VIEW_ID}`) as (p: LensProps) => React.ReactElement
-    const lensCalls: Array<[string, string]> = []
+    const chatTab = document.createElement('button')
+    chatTab.setAttribute('role', 'tab')
+    const tabRow = document.createElement('div')
+    tabRow.setAttribute('data-conversation-tabs', '')
+    tabRow.append(chatTab)
+    document.body.append(tabRow)
+    const tabClicks: string[] = []
+    chatTab.addEventListener('click', () => { tabClicks.push('chat') })
     const cancelled: string[] = []
     let running = false
     const stopSessions = provideOptionalService(ctx, 'sessions', {
@@ -1994,15 +2001,16 @@ describe('Phase 3 native desktop UI slots', () => {
       list: { getSnapshot: () => ({ projectionsBySession: {} }), subscribe: () => () => {} },
     })
 
-    const mBand = mount(React.createElement(ProgressLens, { sessionId: 'sess-alpha', openView: (view: string, focus: string) => { lensCalls.push([view, focus]) } }))
+    const mBand = mount(React.createElement(ProgressLens, { sessionId: 'sess-alpha' }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(mBand.el.querySelector('[data-dsha-view="1"]')).not.toBeNull()
     const band = mBand.el.querySelector('[data-testid="dsha-view-footer"]')!
     expect(band.textContent).toContain('只读参考页')
     expect(mBand.el.querySelector('[data-testid="dsha-view-footer-stop"]')).toBeNull()
     await act(async () => { (band.querySelector('[data-testid="dsha-view-footer-back"] button') as HTMLButtonElement).click() })
-    expect(lensCalls).toEqual([['chat', 'dsha-view-footer-back']])
+    expect(tabClicks).toEqual(['chat'])
     mBand.unmount()
+    tabRow.remove()
 
     running = true
     const mRunning = mount(React.createElement(ProgressLens, { sessionId: 'sess-alpha' }))

@@ -76,7 +76,7 @@ const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: '' | 'ok' | 'warn' 
 }
 
 export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: CompanionViewProps) => ReactElement {
-  return function CabinetProgressView({ sessionId, openView }) {
+  return function CabinetProgressView({ sessionId }) {
     const [lang, t] = useT()
     const state = useCabinetState(store)
     const topAnchor = useCompanionTopAnchor(sessionId)
@@ -165,7 +165,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                 'Isolated temporary chat. Confidential deliverables, desk inbox and standing schedules are hidden here; switch to Lobby or a Matter to work with your cabinet.'),
             ),
           )}
-          <ViewFooter ctx={ctx} sessionId={sessionId} openView={openView} />
+          <ViewFooter ctx={ctx} sessionId={sessionId} />
         </div>
       )
     }
@@ -352,7 +352,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
             />
           ) : null,
         ) : null}
-        <ViewFooter ctx={ctx} sessionId={sessionId} openView={openView} />
+        <ViewFooter ctx={ctx} sessionId={sessionId} />
       </div>
     )
   }

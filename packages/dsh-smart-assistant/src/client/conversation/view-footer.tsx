@@ -19,14 +19,11 @@ import styles from './conversation.module.css'
 /** Props a companion view receives from its native `conversation.view` registration. */
 export interface CompanionViewProps {
   readonly sessionId?: string | undefined
-  /** Native lens switch; the registration always supplies it, tests may omit it. */
-  readonly openView?: ((view: string, focus: string) => void) | undefined
 }
 
 export interface ViewFooterProps {
   readonly ctx: ClientContext
   readonly sessionId?: string | undefined
-  readonly openView?: ((view: string, focus: string) => void) | undefined
 }
 
 /** Subscribe to the native session status face, mirroring `composer-controls`' reader. */
@@ -53,16 +50,22 @@ function useSessionRunning(ctx: ClientContext, sessionId: string | undefined): b
 
 /**
  * The band that replaces the hidden composer seat on read-only companion views.
- * @param props - Client context, the bound session, and the native lens switch.
+ * @param props - Client context and the bound session.
  * @returns the sticky footer element.
  */
-export function ViewFooter({ ctx, sessionId, openView }: ViewFooterProps): ReactElement {
+export function ViewFooter({ ctx, sessionId }: ViewFooterProps): ReactElement {
   const [lang, t] = useT()
   const running = useSessionRunning(ctx, sessionId)
   const [busy, lock] = useBusyLock()
   const [notice, setNotice] = useState<string>()
 
-  const back = (): void => { openView?.('chat', 'dsha-view-footer-back') }
+  const back = (): void => {
+    // DSH 0.3.0's view-scoped `openView` only accepts focus requests and ignores
+    // views without an `accepts` list (Chat is one). The shell's own Chat tab is
+    // the reliable way back; fixed Chat is always the first visible tab.
+    if (typeof document === 'undefined') return
+    document.querySelector<HTMLElement>('[data-conversation-tabs] [role="tab"]')?.click()
+  }
 
   const stop = (): void => {
     lock(async () => {
@@ -97,9 +100,7 @@ export function ViewFooter({ ctx, sessionId, openView }: ViewFooterProps): React
         {running
           ? <span data-testid="dsha-view-footer-stop">{smBtn('ghost', t('停止这一轮', 'Stop this turn'), stop, { disabled: busy })}</span>
           : null}
-        {openView != null
-          ? <span data-testid="dsha-view-footer-back">{smBtn('primary', t('回到对话继续 ▸', 'Back to Chat ▸'), back)}</span>
-          : null}
+        <span data-testid="dsha-view-footer-back">{smBtn('primary', t('回到对话继续 ▸', 'Back to Chat ▸'), back)}</span>
       </span>
     </div>
   )

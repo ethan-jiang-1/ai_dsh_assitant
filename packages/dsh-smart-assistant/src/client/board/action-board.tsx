@@ -133,9 +133,32 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const boardRef = useRef<HTMLDivElement | null>(null)
     const searchRef = useRef<HTMLInputElement | null>(null)
     const focusOnExpand = useRef(false)
+    const focusSearchOnOpen = useRef(false)
+    const focusButtonOnClose = useRef(false)
     const navSeqRef = useRef(0)
     const reopeningRef = useRef(new Set<string>())
-    const openSearch = (): void => { setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 0) }
+    const openSearch = (): void => {
+      if (searchRef.current !== null) { searchRef.current.focus(); return }
+      focusSearchOnOpen.current = true
+      setSearchOpen(true)
+    }
+    const closeSearch = (): void => {
+      setQuery('')
+      setSearchOpen(false)
+      focusButtonOnClose.current = true
+    }
+
+    useEffect(() => {
+      if (!focusSearchOnOpen.current || !searchOpen) return
+      focusSearchOnOpen.current = false
+      searchRef.current?.focus()
+    }, [searchOpen])
+
+    useEffect(() => {
+      if (!focusButtonOnClose.current || searchOpen) return
+      focusButtonOnClose.current = false
+      document.querySelector<HTMLElement>('[data-testid="dsha-board-search-btn"]')?.focus({ preventScroll: true })
+    }, [searchOpen])
 
     useEffect(() => {
       if (wide && focusOnExpand.current) { focusOnExpand.current = false; openSearch() }
@@ -341,8 +364,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 aria-controls="dsha-board-search"
                 onClick={() => {
                   if (searchOpen || q !== '') {
-                    setQuery(''); setSearchOpen(false)
-                    setTimeout(() => { const btn = document.querySelector('[data-testid="dsha-board-search-btn"]'); if (btn instanceof HTMLElement) btn.focus({ preventScroll: true }) }, 0)
+                    closeSearch()
                   } else openSearch()
                 }}
               >
@@ -364,8 +386,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 onChange={(e) => { setQuery(e.target.value) }}
                 onKeyDown={(e) => {
                   if (e.key !== 'Escape') return
-                  setQuery(''); setSearchOpen(false)
-                  setTimeout(() => { const btn = document.querySelector('[data-testid="dsha-board-search-btn"]'); if (btn instanceof HTMLElement) btn.focus({ preventScroll: true }) }, 0)
+                  closeSearch()
                 }}
               />
             </div>
@@ -377,10 +398,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 type="button"
                 className={styles.boardClearBtn}
                 data-testid="dsha-board-search-clear"
-                onClick={() => {
-                  setQuery(''); setSearchOpen(false)
-                  setTimeout(() => { const btn = document.querySelector('[data-testid="dsha-board-search-btn"]'); if (btn instanceof HTMLElement) btn.focus({ preventScroll: true }) }, 0)
-                }}
+                onClick={closeSearch}
               >
                 {tr('清空搜索', 'Clear search', lang)}
               </button>
