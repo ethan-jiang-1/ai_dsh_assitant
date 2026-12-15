@@ -14,12 +14,17 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value)
+}
+
 function coreGeneralPrefix(text: string): string {
   const parsed = parseCordisYaml(text)
-  if (!Array.isArray(parsed)) throw new Error('cabinet-core.patch.yml is not a sequence')
-  const inserted = parsed.flatMap(operation => isRecord(operation) && Array.isArray(operation.insert) ? operation.insert : [])
+  if (!isUnknownArray(parsed)) throw new Error('cabinet-core.patch.yml is not a sequence')
+  const inserted = parsed.flatMap((operation): unknown[] =>
+    isRecord(operation) && isUnknownArray(operation.insert) ? operation.insert : [])
   const preset = inserted.find(row => isRecord(row) && row.id === 'preset-cabinet-general')
-  if (!isRecord(preset) || !isRecord(preset.config) || !Array.isArray(preset.config.plugins)) {
+  if (!isRecord(preset) || !isRecord(preset.config) || !isUnknownArray(preset.config.plugins)) {
     throw new Error('preset-cabinet-general is missing')
   }
   const persona = preset.config.plugins.find(row => isRecord(row) && row.id === 'persona')
@@ -31,7 +36,7 @@ function coreGeneralPrefix(text: string): string {
 
 function headlessPrefix(text: string): string {
   const parsed = parseCordisYaml(text)
-  if (!Array.isArray(parsed)) throw new Error('headless.patch.yml is not a sequence')
+  if (!isUnknownArray(parsed)) throw new Error('headless.patch.yml is not a sequence')
   const row = parsed.find(entry => isRecord(entry) && entry.id === 'system-prompt')
   if (!isRecord(row) || !isRecord(row.config) || typeof row.config.personaPrefix !== 'string') {
     throw new Error('headless system-prompt personaPrefix is missing')
