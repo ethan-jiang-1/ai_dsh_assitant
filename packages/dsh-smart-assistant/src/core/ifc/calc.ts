@@ -574,6 +574,7 @@ export function runOfflineCalc(
         || foldedCanonical === fold(join(dataDirCanonical, '.pack-lock.json'))
         || foldedCanonical === fold(join(dataDirCanonical, 'dispatches.json'))
         || inside(canonical, join(dataDirCanonical, 'audit'))
+        || inside(canonical, join(sharedRoot, 'dream'))
         || (inside(canonical, sharedRoot) && foldedCanonical.endsWith('.json'))
       if (isControlPlane) {
         throw new Error(`access denied to cabinet control-plane file: ${relPath}`)

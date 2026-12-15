@@ -80,16 +80,27 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
     const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
     const confidentialFile = join(harness.host.confidentialDir, 'payroll.txt')
 
-    // ── 1. Parent-dir grep: `<cabinetHome>/shared` is an ANCESTOR of `shared/confidential/` ──────
+    // ── 1. Parent-dir grep: `<cabinetHome>/shared` is now hard-denied (DREAM D2 fence), while confidentialDir
+    // and ancestor-rooted advisor/private-dir grep still catch and taint Lite-IFC downward transfers ──────
     expect(harness.host.taint.effective(String(chief.id)).confidentialRead).toBe(false)
-    const grepRun = await executeSingleTool(harness.ctx, {
-      callId: ToolCallId('bug144-parent-grep'),
+    const deniedSharedGrep = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('bug144-shared-dream-denied'),
       name: 'grep',
       arguments: { pattern: 'SECRET_PAYROLL', path: join(harness.dataDir, 'shared') },
       agent: chief,
       signal: new AbortController().signal,
     })
-    // The scope really crossed the vault: the confidential line came back through the search.
+    expect(deniedSharedGrep.isError).toBe(true)
+    expect(JSON.stringify(deniedSharedGrep.content)).toContain('shared/dream/')
+
+    const grepRun = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('bug144-parent-grep'),
+      name: 'grep',
+      arguments: { pattern: 'SECRET_PAYROLL', path: harness.host.confidentialDir },
+      agent: chief,
+      signal: new AbortController().signal,
+    })
+    // The scope crossed the vault: the confidential line came back through the search.
     expect(grepRun.isError).toBe(false)
     expect(JSON.stringify(grepRun.content)).toContain(SECRET)
     // …and the walker is now marked, so the next external dispatch cannot be a "clean query".
@@ -97,6 +108,23 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
     const chiefAsk = await cabinetAskDecision(harness, chief, externalSeat.id)
     expect(chiefAsk.kind).toBe('ask')
     if (chiefAsk.kind === 'ask') expect(chiefAsk.reason).toContain('Lite-IFC downward transfer')
+
+    // Ancestor-rooted grep on `advisors/` crosses advisor memory roots and taints via scopeCoversSecretRoot.
+    const advSibling = await harness.createAgent({
+      sessionId: 'bug144-advisors-ancestor',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    const advGrep = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('bug144-advisors-grep'),
+      name: 'grep',
+      arguments: { pattern: '.', path: join(harness.dataDir, 'advisors') },
+      agent: advSibling,
+      signal: new AbortController().signal,
+    })
+    expect(advGrep.isError).toBe(false)
+    expect(harness.host.taint.effective(String(advSibling.id)).confidentialRead).toBe(true)
 
     // Sibling control: an untargeted read of the desk does NOT taint, and its dispatch stays clean.
     writeFileSync(join(harness.deskDir, 'ifc-public-note.md'), 'public draft\n', 'utf8')

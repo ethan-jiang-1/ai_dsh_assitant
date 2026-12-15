@@ -207,6 +207,9 @@ export function isForbiddenAuthorizedDir(
     if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'confidential'))) {
       return `confidential vault "${clean}" cannot be added to authorizedDirs`
     }
+    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'dream'))) {
+      return `DREAM control-plane directory "${clean}" cannot be added to authorizedDirs`
+    }
   }
   return undefined
 }

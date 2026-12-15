@@ -351,6 +351,7 @@ export function checkHardGuardSync(
   const dataDirCanonical = resolveCanonicalSync(ctx.dataDir, ctx.sessionCwd)
   const deskDirCanonical = resolveCanonicalSync(ctx.deskDir, ctx.sessionCwd)
   const confidentialCanonical = resolveCanonicalSync(ctx.confidentialDir, ctx.sessionCwd)
+  const dreamRootCanonical = resolveCanonicalSync(join(dataDirCanonical, 'shared', 'dream'), ctx.sessionCwd)
   const sessionsCanonical = resolveCanonicalSync(join(ctx.dshHome, 'sessions'), ctx.sessionCwd)
   const advisorsRootCanonical = resolveCanonicalSync(join(ctx.dataDir, 'advisors'), ctx.sessionCwd)
   const ownAdvisorCanonical = resolveCanonicalSync(join(ctx.dataDir, 'advisors', ctx.seat.id), ctx.sessionCwd)
@@ -495,6 +496,7 @@ export function checkHardGuardSync(
       || sameFile(canonical, join(dataDirCanonical, '.pack-lock.json'))
       || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
       || inside(canonical, join(dataDirCanonical, 'audit'))
+      || inside(canonical, dreamRootCanonical)
       || (inside(canonical, sharedRoot) && foldedCanonical.endsWith('.json'))
       || (inside(canonical, join(dataDirCanonical, 'advisors')) && (caseFold
         ? /[/\\]seat\.yaml$/u.test(foldedCanonical)
@@ -535,6 +537,21 @@ export function checkHardGuardSync(
         reason: `所有席位均禁止访问或递归检索凭据敏感路径（命中 ${credHit}）。`,
         impact: `工具 ${toolName} 对 "${rawPath}" 的访问已被硬拒绝。`,
         howToFix: '请改用已授权的具体业务目录或工作台文件，切勿读取或递归搜索系统与 DSH 凭据根目录。',
+      })
+    }
+
+    // 5a-1. Unconditionally block all seats and tools (native + MCP + browser) from shared/dream/ control plane
+    const hitsDreamControlPlane = inside(canonical, dreamRootCanonical)
+      || (tildeExpandedCanonical !== undefined && inside(tildeExpandedCanonical, dreamRootCanonical))
+      || (isSubtreeTool && (
+        inside(dreamRootCanonical, canonical)
+        || (tildeExpandedCanonical !== undefined && inside(dreamRootCanonical, tildeExpandedCanonical))
+      ))
+    if (hitsDreamControlPlane) {
+      return formatThreePartRefusal({
+        reason: `所有席位与工具均禁止直接访问或递归检索 shared/dream/ 整理控制面（${rawPath}）。`,
+        impact: `工具 ${toolName} 对 "${rawPath}" 的读写与目录枚举已被同步硬拒。`,
+        howToFix: 'DREAM 整理状态与回滚日志仅由宿主协调器及记忆面板托管，请勿在席位会话中直接读取、搜索或改写 shared/dream/。',
       })
     }
 
