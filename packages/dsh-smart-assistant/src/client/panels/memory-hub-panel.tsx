@@ -1,36 +1,40 @@
-/** AI-native `记忆与成果` (Memory & Vault) panel, opened from the sidebar footer utilities. */
-import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict } from '../../core/types.ts'
+/** AI-native `记忆` (Memory) panel, opened from the sidebar footer utilities. */
+import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { CabinetApiError, findPrimarySeat, isDecisionProposal, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import {
-  appendMemoryLine, loadFilesStatus, matchMemoryProposal, openSessionAndClose,
-  parseMemoryItems, readableSessionRef, registerNavPanel, renderConflictDiffCard,
-  renderInlineBold, renderProposalsCard, updateMemoryLine, type FileLoadMap,
+  appendMemoryLine, loadFilesStatus, openSessionAndClose,
+  parseMemoryItems, registerNavPanel, updateMemoryLine, type FileLoadMap,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, pluralEn, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID } from '../contract/ids'
 import {
-  NIcon, NInlineEditor, NInput, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, pageShell, saveBarUi, smBtn, tid, toastOk, toastWarn, useBusyLock,
+  NIcon, NInput, cabCard as card, cabRow as row,
+  cls, nTag, onVal, pageShell, saveBarUi, smBtn, tid, toastOk, toastWarn, useBusyLock,
 } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
 import {
   HUB_KEYS,
   MemoryHubRiskModal,
-  emptyRow,
-  memoryBadge,
   memoryDrafts,
   sec,
   secHead,
   type EditSkillState,
+  type HubLens,
   type HubSkillItem,
-  type HubTab,
+  type HubSubView,
   type RiskModalState,
-} from './memory-hub-helpers.tsx'
+} from './memory-hub-helpers'
+import type { ParsedMemoryEntry } from './memory-parse'
+import { MemoryPlaybooksView } from './memory-playbooks-view'
+import { MemoryRememberedView } from './memory-remembered-view'
 import styles from './panels.module.css'
 
 export { CABINET_MEMORY_PANEL_ID }
+
+const mId = <T extends Record<string, unknown> = Record<string, never>>(s: string, extra?: T) =>
+  tid(`dsha-memhub-${s}`, extra)
 
 export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientStore): () => ReactElement {
   return function CabinetMemoryHubPanel() {
@@ -38,7 +42,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const state = useCabinetState(store)
     const [fileState, setFileState] = useState<FileLoadMap>({ files: {}, ready: {}, shas: {} })
     const { files, ready: fileReady, shas } = fileState
-    const [tab, setTab] = useState<HubTab>('all')
+    const [lens, setLens] = useState<HubLens>(() => memoryDrafts(store).lens ?? 'remembered')
+    const [subView, setSubView] = useState<HubSubView>(() => memoryDrafts(store).subView ?? 'main')
+    const [rawKey, setRawKey] = useState<'USER.md' | 'shared/MEMORY.md'>('USER.md')
     const [query, setQuery] = useState('')
     const [quickText, setQuickText] = useState(() => memoryDrafts(store).quickText ?? '')
     const [quickTarget, setQuickTarget] = useState<'USER.md' | 'shared/MEMORY.md'>('USER.md')
@@ -64,7 +70,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [skills, setSkills] = useState<readonly HubSkillItem[]>([])
     const [skillsState, setSkillsState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
     const [editSkill, setEditSkill] = useState<EditSkillState | undefined>(() => memoryDrafts(store).editSkill)
-    const [skillDiscard, setSkillDiscard] = useState<{ kind: 'close' } | { kind: 'tab'; tab: HubTab } | { kind: 'skill'; next: EditSkillState }>()
+    const [skillDiscard, setSkillDiscard] = useState<{ kind: 'close' } | { kind: 'lens'; lens: HubLens } | { kind: 'skill'; next: EditSkillState }>()
     const [growthDrafts, setGrowthDrafts] = useState<Readonly<Record<string, string>>>({})
     const [pruneArm, setPruneArm] = useState<string>()
     const [revertArm, setRevertArm] = useState<string>()
@@ -73,6 +79,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const loadSeqRef = useRef(0)
     const aliveRef = useRef(true)
+
     useEffect(() => {
       const cache = memoryDrafts(store)
       cache.quickText = quickText
@@ -80,7 +87,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       cache.draftText = draftText
       cache.inlineEdit = inlineEdit
       cache.editSkill = editSkill
-    }, [quickText, editingKey, draftText, inlineEdit, editSkill])
+      cache.lens = lens
+      cache.subView = subView
+    }, [quickText, editingKey, draftText, inlineEdit, editSkill, lens, subView])
 
     const applyFiles = (next: FileLoadMap): void => {
       setFileState(prev => ({
@@ -112,7 +121,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(',')
     const propSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(',')
     useEffect(() => { void store.refresh(true); void loadAll() }, [state.manifest.revision, conflictSig, propSig])
-    useEffect(() => { if (tab === 'skills' && skillsState === 'idle') loadSkills() }, [tab, skillsState])
+    useEffect(() => { if (lens === 'playbooks' && skillsState === 'idle') loadSkills() }, [lens, skillsState])
     useEffect(() => {
       if (memSeatId === '') { setSeatMem({ status: 'idle', text: '' }); return }
       let off = false
@@ -122,11 +131,15 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       return () => { off = true }
     }, [memSeatId, seatMemTick, state.manifest.revision, conflictSig, propSig])
     useEffect(() => () => { aliveRef.current = false; if (armTimerRef.current != null) clearTimeout(armTimerRef.current) }, [])
+
     const memFocus = state.memoryFocus
     useEffect(() => {
       if (memFocus == null) return
       if (memFocus.seatId != null) setMemSeatId(memFocus.seatId)
-      if (memFocus.tab === 'remembered') setTab('memory')
+      if (memFocus.tab === 'dream') setSubView('dream')
+      else if (memFocus.tab === 'raw') setSubView('raw')
+      else if (memFocus.tab === 'playbooks') { setSubView('main'); setLens('playbooks') }
+      else if (memFocus.tab === 'remembered') { setSubView('main'); setLens('remembered') }
       store.consumeMemoryFocus()
     }, [memFocus])
 
@@ -168,7 +181,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         saveWithUndo(
           quickTarget,
           appendMemoryLine(files[quickTarget] ?? '', text),
-          quickTarget === 'USER.md' ? t('已记住到「我的画像与偏好」', 'Saved to Preferences') : t('已记住到「跨幕僚共享背景」', 'Saved to Shared Context'),
+          quickTarget === 'USER.md' ? t('已记住到「关于你」', 'Saved to About You') : t('已记住到「一起记得的事」', 'Saved to Shared Context'),
           () => { setQuickText('') },
         )
       }
@@ -214,8 +227,6 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         toastWarn(t('内容不能为空；如需删除请点「别记」或用「编辑原文」。', 'Cannot be empty; use Forget or Edit source to delete.'))
         return
       }
-      // Re-read and verify the captured line before writing; a poll may have refreshed the buffer
-      // and shifted line numbers, so writing by the old index could overwrite another memory.
       void store.readFile(edit.key).then((r) => {
         if (!aliveRef.current) return
         const target = parseMemoryItems(r.content).find(it => it.lineIndex === edit.lineIndex)
@@ -248,22 +259,34 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }
 
     const resolveGrowthProposal = (p: GrowthProposalRecord, decision: 'confirm' | 'dismiss' | 'revert', bodyDraft?: string): void => {
-      const edits = p.kind === 'skill' && decision === 'confirm' && bodyDraft != null && bodyDraft !== (p.skillBody ?? '') ? { body: bodyDraft } : undefined
-      run(() => store.growthOp({ action: 'resolve', id: p.id, decision, ...(edits ? { edits } : {}) }).then(() => {
-        if (tab === 'skills') loadSkills()
-      }), decision === 'confirm'
-        ? t('已批准并生效', 'Approved and applied')
-        : decision === 'revert' ? t('已撤回', 'Reverted') : t('已忽略提案', 'Dismissed proposal'))
+      const edits = p.kind === 'skill' && decision === 'confirm' && bodyDraft != null && bodyDraft !== (p.skillBody ?? '')
+        ? { body: bodyDraft }
+        : undefined
+      run(
+        () => store.growthOp({ action: 'resolve', id: p.id, decision, ...(edits ? { edits } : {}) }).then(() => {
+          if (lens === 'playbooks') loadSkills()
+        }),
+        decision === 'confirm'
+          ? t('已批准并生效', 'Approved and applied')
+          : decision === 'revert' ? t('已撤回', 'Reverted') : t('已忽略提案', 'Dismissed proposal'),
+      )
     }
     const onApproveGrowth = (p: GrowthProposalRecord): void => {
       const draft = p.kind === 'skill' ? (growthDrafts[p.id] ?? p.skillBody ?? '') : undefined
       if (p.kind === 'prune' && pruneArm !== p.id) {
         setPruneArm(p.id)
-        toastWarn(t(`「${p.title}」将被退役并删除技能文件；再次点击确认。`, `"${p.title}" will be retired and its skill file deleted; click again to confirm.`), { holdMs: 4200 })
+        toastWarn(
+          t(`「${p.title}」将被退役并删除技能文件；再次点击确认。`, `"${p.title}" will be retired and deleted; click again to confirm.`),
+          { holdMs: 4200 },
+        )
         return
       }
       setPruneArm(undefined)
-      if (p.untrustedContext || p.confidentialContext === true) { setRiskModal({ kind: 'growth', item: p, ...(draft != null ? { bodyDraft: draft } : {}) }); setRiskAck(false); return }
+      if (p.untrustedContext || p.confidentialContext === true) {
+        setRiskModal({ kind: 'growth', item: p, ...(draft != null ? { bodyDraft: draft } : {}) })
+        setRiskAck(false)
+        return
+      }
       resolveGrowthProposal(p, 'confirm', draft)
     }
 
@@ -271,12 +294,8 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       const term = kbQuery.trim()
       if (!term || busy || kbLoading) return
       setKbLoading(true)
-      const seatIds = Object.entries(state.knowledgeBySeat ?? {})
-        .filter(([, cols]) => cols.length > 0)
-        .map(([sid]) => sid)
-      const requests = seatIds.length > 0
-        ? seatIds.map(sid => store.searchKnowledge(term, sid))
-        : [store.searchKnowledge(term)]
+      const seatIds = Object.entries(state.knowledgeBySeat ?? {}).filter(([, cols]) => cols.length > 0).map(([sid]) => sid)
+      const requests = seatIds.length > 0 ? seatIds.map(sid => store.searchKnowledge(term, sid)) : [store.searchKnowledge(term)]
       void Promise.all(requests).then((rows) => {
         if (!aliveRef.current) return
         const seen = new Set<string>()
@@ -288,22 +307,26 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         })
         const indexedFiles = rows.reduce((n, r) => n + r.indexedFiles, 0)
         setKbHits(hits)
-        setKbMeta(t(`「${term}」命中 ${hits.length} 条（索引 ${indexedFiles} 份）`, `"${term}": ${pluralEn(hits.length, 'hit', 'hits')} / ${pluralEn(indexedFiles, 'file', 'files')}`))
+        setKbMeta(t(
+          `「${term}」命中 ${hits.length} 条（索引 ${indexedFiles} 份）`,
+          `"${term}": ${pluralEn(hits.length, 'hit', 'hits')} / ${pluralEn(indexedFiles, 'file', 'files')}`,
+        ))
       }, onErr).finally(() => { if (aliveRef.current) setKbLoading(false) })
     }
 
-    const skillDirty = editSkill != null && (editSkill.body !== editSkill.originalBody || editSkill.seats.join(',') !== editSkill.originalSeats.join(','))
-    const applySkillTarget = (target: { kind: 'close' } | { kind: 'tab'; tab: HubTab } | { kind: 'skill'; next: EditSkillState }): void => {
+    const skillDirty = editSkill != null
+      && (editSkill.body !== editSkill.originalBody || editSkill.seats.join(',') !== editSkill.originalSeats.join(','))
+    const applySkillTarget = (target: { kind: 'close' } | { kind: 'lens'; lens: HubLens } | { kind: 'skill'; next: EditSkillState }): void => {
       setSkillDiscard(undefined)
       if (target.kind === 'close') setEditSkill(undefined)
-      else if (target.kind === 'tab') { setEditSkill(undefined); setTab(target.tab) }
+      else if (target.kind === 'lens') { setEditSkill(undefined); setLens(target.lens) }
       else setEditSkill(target.next)
     }
-    const switchTab = (next: HubTab): void => {
-      if (next === tab) return
-      if (skillDirty) { setSkillDiscard({ kind: 'tab', tab: next }); return }
+    const switchLens = (next: HubLens): void => {
+      if (next === lens) return
+      if (skillDirty) { setSkillDiscard({ kind: 'lens', lens: next }); return }
       setSkillDiscard(undefined)
-      setTab(next)
+      setLens(next)
       requestAnimationFrame(() => {
         const panel = document.querySelector('[data-testid="dsha-memory-hub-panel"]')
         const scroller = panel?.firstElementChild
@@ -313,218 +336,88 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const openSkillEditor = (sk: HubSkillItem): void => {
       const next: EditSkillState = {
         slug: sk.slug, title: sk.title, description: sk.description, body: sk.body, originalBody: sk.body,
-        scope: sk.scope === 'seat' && sk.ownerSeatId ? sk.ownerSeatId : 'shared', seats: sk.seats ?? [], originalSeats: sk.seats ?? [],
+        scope: sk.scope === 'seat' && sk.ownerSeatId ? sk.ownerSeatId : 'shared',
+        seats: sk.seats ?? [], originalSeats: sk.seats ?? [],
       }
       if (skillDirty && editSkill.slug !== sk.slug) { setSkillDiscard({ kind: 'skill', next }); return }
       setSkillDiscard(undefined)
       setEditSkill(next)
     }
-    const cancelSkillEdit = (): void => {
-      if (skillDirty) setSkillDiscard({ kind: 'close' })
-      else { setSkillDiscard(undefined); setEditSkill(undefined) }
-    }
     const saveSkillEdit = (): void => {
       if (!editSkill || busy) return
-      if (editSkill.body.trim() === '') { toastWarn(t('打法正文不能为空，请填写具体执行步骤。', 'Skill body cannot be empty.')); return }
+      if (editSkill.body.trim() === '') {
+        toastWarn(t('打法正文不能为空，请填写具体执行步骤。', 'Playbook body cannot be empty.'))
+        return
+      }
       const { slug, title, description, body, scope, seats } = editSkill
-      run(() => store.growthOp<{ skills?: readonly HubSkillItem[] }>({ action: 'save-skill', slug, title, description, body, targetScope: scope, seats }).then((r) => {
+      run(() => store.growthOp<{ skills?: readonly HubSkillItem[] }>({
+        action: 'save-skill', slug, title, description, body, targetScope: scope, seats,
+      }).then((r) => {
         if (Array.isArray(r.skills)) setSkills(r.skills)
         setSkillDiscard(undefined)
         setEditSkill(undefined)
-      }), t('打法已更新', 'Skill updated'))
+      }), t('打法已更新', 'Playbook updated'))
     }
 
     const primary = findPrimarySeat(state)
-    const history = state.memoryProposalHistory ?? []
     const pendingConflicts = pendingOf(state.conflicts)
     const pendingProposals = pendingOf(state.memoryProposals).filter(isDecisionProposal)
     const pendingGrowth = pendingOf(state.growthProposals).filter(isDecisionProposal)
     const appliedGrowth = (state.growthProposals ?? []).filter(p => p.status === 'applied')
-    const canRevertGrowth = (p: { readonly allowedActions?: readonly string[] }): boolean => (p.allowedActions ?? []).includes('revert')
     const q = query.trim().toLowerCase()
     const matchText = (s: string): boolean => q === '' || s.toLowerCase().includes(q)
     const filteredConflicts = pendingConflicts.filter(c => matchText(`${c.targetFile} ${c.existingClaim} ${c.proposedClaim}`))
     const filteredProposals = pendingProposals.filter(p => matchText(p.bullet))
-    const matchesGrowthTab = (p: GrowthProposalRecord): boolean =>
-      tab === 'all' || (tab === 'skills' && p.kind === 'skill') || (tab === 'kb' && p.kind === 'knowledge')
-    const filteredGrowth = pendingGrowth.filter(p => matchText(`${p.title} ${p.summary}`) && matchesGrowthTab(p))
-    const filteredGrowthReceipts = appliedGrowth.filter(p => matchText(`${p.title} ${p.summary}`) && matchesGrowthTab(p))
-    const filteredSkills = skills.filter(s => matchText(`${s.title} ${s.description}`))
+    const filteredGrowth = pendingGrowth.filter(p => matchText(`${p.title} ${p.summary}`))
+    const filteredGrowthReceipts = appliedGrowth.filter(p => matchText(`${p.title} ${p.summary}`))
     const kbCollections = [...new Map(Object.values(state.knowledgeBySeat ?? {}).flat().map(c => [c.id, c])).values()]
 
-    const tSave = t('保存', 'Save')
-    const tRetry = t('重试加载', 'Retry')
-    const tDismiss = t('忽略', 'Dismiss')
-    const mId = <T extends Record<string, unknown> = Record<string, never>>(s: string, extra?: T) => tid(`dsha-memhub-${s}`, extra)
-    const saveBar = (o: Parameters<typeof saveBarUi>[2]) => saveBarUi(t, busy, o)
-    const opBtn = (
-      variant: 'primary' | 'ghost' | 'outline',
-      label: string,
-      work: () => Promise<unknown>,
-      zh: string,
-      en: string,
-      extra?: Record<string, unknown>,
-    ) => smBtn(variant, label, () => { run(work, t(zh, en)) }, extra)
-
-    const renderMemoryCard = (testId: string, title: string, key: 'USER.md' | 'shared/MEMORY.md', emptyHint: string): ReactElement => {
-      const items = parseMemoryItems(files[key]).filter(it => matchText(it.text))
-      const isEditing = editingKey === key
-      const cardReady = isReady(key)
-      const cardFailed = fileReady[key] === false
-      const mTid = (sub: string, extra?: Record<string, unknown>) => tid(`${testId}-${sub}`, extra)
-      return sec(
-        testId,
-        <div className={sharedStyles.secHd}>
-          <span className={sharedStyles.secTitle}>{title}{items.length > 0 ? nTag('quiet', String(items.length)) : null}</span>
-          {!isEditing ? smBtn('ghost', t('编辑原文', 'Edit source'), () => { startEdit(key) }, mTid('edit', { disabled: !cardReady, icon: NIcon('Edit', 13) })) : null}
-        </div>,
-        card([
-          isEditing ? stack([
-            <textarea
-              key="ta"
-              data-testid={`${testId}-ta`}
-              className={sharedStyles.cabTa}
-              aria-label={t(`记忆原文：${key}`, `Memory source: ${key}`)}
-              value={draftText}
-              onChange={onVal((v) => { setDiscardTarget(undefined); setDraftText(v) })}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveEdit() }
-                else if (e.key === 'Escape') cancelSourceEdit()
-              }}
-            />,
-            <div key="sb">
-              {saveBar({
-                discarding: discardTarget != null,
-                dirty: sourceDirty,
-                dirtyMsg: t(`有未保存的修改 · ${typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}S 保存`, `Unsaved changes · ${typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}S to save`),
-                cleanMsg: t('原文编辑模式', 'Source editor'),
-                onKeep: () => { setDiscardTarget(undefined) },
-                onCancel: cancelSourceEdit,
-                onDiscard: () => { applySwitchEdit(discardTarget === '__close__' ? undefined : discardTarget) },
-                onSave: saveEdit,
-                saveLabel: busy ? t('保存中…', 'Saving…') : t('保存修改', 'Save'),
-                saveDisabled: busy,
-                discardId: `${testId}-discard-confirm`,
-                saveId: `${testId}-save`,
-              })}
-            </div>,
-          ], { key: 'edit' })
-            : cardFailed ? keyed('err', emptyRow(t('加载原文失败，为保护既有记忆已暂停编辑。', 'Failed to load file; editing disabled to prevent overwrite.'), smBtn('outline', tRetry, () => void loadAll()), `${testId}-error`))
-              : !items.length ? keyed('empty', muted(q !== '' ? t('无匹配条目。', 'No matching items.') : emptyHint))
-                : (
-                  <ul key="list" className={styles.memList}>
-                    {items.map((item) => {
-                      const isInline = inlineEdit?.key === key && inlineEdit.lineIndex === item.lineIndex
-                      const proposal = matchMemoryProposal(history, item.text, key)
-                      const provKey = `${key}:${item.lineIndex}`
-                      const expanded = expandedProv.includes(provKey)
-                      const badge = memoryBadge(proposal, lang)
-                      const hasQuote = typeof proposal?.sourceQuote === 'string' && proposal.sourceQuote.trim() !== ''
-                      const metaTags = [
-                        proposal?.scope != null ? t(`作用域 ${proposal.scope}`, `Scope ${proposal.scope}`) : undefined,
-                        proposal?.confidence != null ? t(`置信 ${String(Math.round(proposal.confidence * 100))}%`, `Confidence ${String(Math.round(proposal.confidence * 100))}%`) : undefined,
-                        proposal?.reviewTrigger != null ? t(`复审 ${proposal.reviewTrigger}`, `Review ${proposal.reviewTrigger}`) : undefined,
-                      ].filter((x): x is string => x != null)
-                      return (
-                        <li key={String(item.lineIndex)} className={cls(sharedStyles.memItem, styles.col4)} style={{ alignItems: 'stretch' }}>
-                          {row([
-                            isInline ? (
-                              <div key="ed" className={styles.col4Flex}>
-                                <NInlineEditor
-                                  value={inlineEdit.value}
-                                  label={title}
-                                  onChange={(v) => { setInlineEdit({ ...inlineEdit, value: v }) }}
-                                  onSave={saveInlineLine}
-                                  onCancel={() => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) }}
-                                />
-                                {saveBar({
-                                  discarding: inlineDiscardTarget != null,
-                                  dirty: inlineDirty,
-                                  dirtyMsg: t('有未保存的修改 · Enter 保存 / Esc 取消', 'Unsaved changes · Enter to save / Esc to cancel'),
-                                  cleanMsg: t('行内编辑模式', 'Inline editor'),
-                                  onKeep: () => { setInlineDiscardTarget(undefined) },
-                                  onCancel: () => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) },
-                                  onDiscard: discardInlineEdit,
-                                  onSave: saveInlineLine,
-                                  saveLabel: tSave,
-                                  saveDisabled: busy || !inlineDirty,
-                                  cancelId: `${testId}-inline-cancel`,
-                                  discardId: `${testId}-inline-discard`,
-                                  saveId: `${testId}-inline-save`,
-                                })}
-                              </div>
-                            ) : <span key="tx" className={styles.wrapTxt}>{renderInlineBold(item.text)}</span>,
-                            !isInline && cardReady ? (
-                              <span key="pen" className={sharedStyles.memPencil} data-dsha-mem-pencil="1">
-                                {smBtn('ghost', NIcon('Edit', 13), () => { beginInlineEdit(key, item.lineIndex, item.text) }, {
-                                  'aria-label': t(`行内编辑：${item.text.slice(0, 24)}`, `Edit item: ${item.text.slice(0, 24)}`),
-                                  title: t('点击原地修改', 'Edit inline'),
-                                })}
-                              </span>
-                            ) : null,
-                          ], { style: { gap: '8px', alignItems: 'flex-start' } })}
-                          <div className={styles.memProv} data-dsha-mem-prov="1" data-testid={`${testId}-prov-${item.lineIndex}`}>
-                            {nTag(badge.tone, badge.label)}
-                            <span className={sharedStyles.viewMuted}>
-                              {proposal != null ? t(`来源会话 ${readableSessionRef(state, proposal.sessionId)}`, `From ${readableSessionRef(state, proposal.sessionId)}`) : t('（手动编辑或内建模板）', '(manual edit or built-in)')}
-                            </span>
-                            <span className={sharedStyles.memAct} data-dsha-mem-act="1" style={{ marginLeft: 'auto' }}>
-                              {proposal?.status === 'pending'
-                                ? opBtn('primary', t('对', 'Accept'), () => store.resolveMemoryProposal(proposal.id, 'confirm').then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.')) }), '已确认记住', 'Confirmed', mTid(`accept-${item.lineIndex}`, { key: 'acc', disabled: busy, 'aria-label': t(`确认记住：${item.text.slice(0, 24)}`, `Accept memory: ${item.text.slice(0, 24)}`) }))
-                                : null}
-                              {smBtn('ghost', t('改', 'Edit'), () => { beginInlineEdit(key, item.lineIndex, item.text) }, mTid(`edit-${item.lineIndex}`, { key: 'ed', disabled: busy || isInline || !cardReady, 'aria-label': t(`改：${item.text.slice(0, 24)}`, `Edit: ${item.text.slice(0, 24)}`) }))}
-                              {cardReady ? smBtn('ghost', t('别记', 'Forget'), () => {
-                                if (proposal?.status === 'applied') run(store.resolveMemoryProposal(proposal.id, 'revert'), t('已剔除这条记忆', 'Forgotten'))
-                                else saveWithUndo(key, updateMemoryLine(files[key] ?? '', item.lineIndex, '', t('（当前无记录）', '(No entries yet)')), t('已剔除这条记忆', 'Forgotten'))
-                              }, mTid(`forget-${item.lineIndex}`, { key: 'fg', disabled: busy || isInline, 'aria-label': t(`别记：${item.text.slice(0, 24)}`, `Forget: ${item.text.slice(0, 24)}`) })) : null}
-                              {proposal != null ? smBtn('ghost', t('为什么记这个', 'Why this?'), () => {
-                                setExpandedProv(prev => (expanded ? prev.filter(k => k !== provKey) : [...prev, provKey]))
-                              }, mTid(`why-${item.lineIndex}`, { key: 'why', 'aria-expanded': expanded, 'aria-label': t(`为什么记这个：${item.text.slice(0, 24)}`, `Why this: ${item.text.slice(0, 24)}`) })) : null}
-                              {expanded && proposal != null && ctx.uiWorkspace != null ? smBtn('ghost', t('跳回源会话', 'Open source chat'), () => {
-                                openSessionAndClose(ctx, proposal.sessionId)
-                              }, mTid(`jump-${item.lineIndex}`, { key: 'jmp' })) : null}
-                            </span>
-                          </div>
-                          {expanded && proposal != null ? (
-                            <div className={sharedStyles.viewMuted} data-testid={`${testId}-prov-detail-${item.lineIndex}`}>
-                              {hasQuote
-                                ? t(`原话：「${proposal.sourceQuote}」`, `Verbatim: "${proposal.sourceQuote}"`)
-                                : proposal.origin === 'user-explicit'
-                                  ? t('由你确认记入（未附逐字原话引文）。', 'Confirmed by you (no verbatim quote recorded).')
-                                  : t('没有逐字原话：这条是主理人的综合判断。', 'No verbatim quote: this line is assistant synthesis.')}
-                              {proposal.synthesis != null ? t(` · 引申：${proposal.synthesis}`, ` · Inferred: ${proposal.synthesis}`) : null}
-                              {metaTags.length > 0 ? row(metaTags.map(m => <span key={m}>{nTag('quiet', m)}</span>), { style: { marginTop: '4px', gap: '4px' } }) : null}
-                            </div>
-                          ) : null}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                ),
-        ]),
-      )
-    }
-
-    const tabs: ReadonlyArray<readonly [HubTab, string]> = [
-      ['all', t('全部', 'All')], ['memory', t('偏好与共识', 'Memory')], ['kb', t('资料库', 'Knowledge')],
-      ['skills', t('打法库', 'Skills')],
+    const lenses: ReadonlyArray<readonly [HubLens, string]> = [
+      ['remembered', t('它记得的', 'Remembered')],
+      ['playbooks', t('学会的打法与资料', 'Playbooks & Knowledge')],
     ]
-    const tabIds = tabs.map(([id]) => id)
-    const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, id: HubTab): void => {
-      const idx = tabIds.indexOf(id)
-      const last = tabIds.length - 1
-      let next: HubTab | undefined
-      if (event.key === 'ArrowRight') next = tabIds[(idx + 1) % tabIds.length]
-      else if (event.key === 'ArrowLeft') next = tabIds[(idx - 1 + tabIds.length) % tabIds.length]
-      else if (event.key === 'Home') next = tabIds[0]
-      else if (event.key === 'End') next = tabIds[last]
+    const lensIds = lenses.map(([id]) => id)
+    const onLensKeyDown = (event: KeyboardEvent<HTMLButtonElement>, id: HubLens): void => {
+      const idx = lensIds.indexOf(id)
+      let next: HubLens | undefined
+      if (event.key === 'ArrowRight') next = lensIds[(idx + 1) % lensIds.length]
+      else if (event.key === 'ArrowLeft') next = lensIds[(idx - 1 + lensIds.length) % lensIds.length]
+      else if (event.key === 'Home') next = lensIds[0]
+      else if (event.key === 'End') next = lensIds[lensIds.length - 1]
       if (next === undefined) return
       event.preventDefault()
-      switchTab(next)
+      switchLens(next)
       requestAnimationFrame(() => {
         const el = document.querySelector(`[data-testid="dsha-memhub-tab-${next}"]`)
         if (el instanceof HTMLElement) el.focus()
       })
+    }
+
+    const acceptProposal = (proposal: MemoryProposalRecord): void => {
+      if (proposal.untrustedContext) { setRiskModal({ kind: 'proposal', item: proposal }); setRiskAck(false); return }
+      run(() => store.resolveMemoryProposal(proposal.id, 'confirm').then((r) => {
+        if (r.conflictQueued) {
+          throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.'))
+        }
+      }), t('已确认记住', 'Saved to memory'))
+    }
+
+    const forgetEntry = (key: string, entry: ParsedMemoryEntry, matched?: MemoryProposalRecord): void => {
+      if (matched?.status === 'applied') {
+        run(store.resolveMemoryProposal(matched.id, 'revert'), t('已剔除这条记忆', 'Forgotten'))
+        return
+      }
+      saveWithUndo(
+        key,
+        updateMemoryLine(files[key] ?? '', entry.lineIndex, '', t('（当前无记录）', '(No entries yet)')),
+        t('已剔除这条记忆', 'Forgotten'),
+      )
+    }
+
+    const openRawEditor = (key: 'USER.md' | 'shared/MEMORY.md' = 'USER.md'): void => {
+      setRawKey(key)
+      setSubView('raw')
+      applySwitchEdit(key)
     }
 
     return pageShell(
@@ -532,339 +425,324 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       t('记忆与成果', 'Memory & Vault'),
       row([
         <h1 key="h1">{t('记忆与成果', 'Memory & Vault')}</h1>,
-        pendingConflicts.length > 0 ? <span key="c">{nTag('warning', t(`${pendingConflicts.length} 条冲突待裁决`, `${pendingConflicts.length} conflicts`))}</span> : null,
+        pendingConflicts.length > 0
+          ? <span key="c">{nTag('warning', t(`${pendingConflicts.length} 条冲突待裁决`, `${pendingConflicts.length} conflicts`))}</span>
+          : null,
       ]),
       row([
         primary?.currentSessionId
-          ? smBtn('outline', t(`回到${primary.displayName}`, `Back to ${primary.displayName}`), () => { openSessionAndClose(ctx, primary.currentSessionId) }, mId('back-primary', { key: 'bp' }))
+          ? smBtn(
+            'outline',
+            t(`回到${primary.displayName}`, `Back to ${primary.displayName}`),
+            () => { openSessionAndClose(ctx, primary.currentSessionId) },
+            mId('back-primary', { key: 'bp' }),
+          )
           : null,
         smBtn('ghost', NIcon('Refresh', 14), () => {
           void Promise.all([store.refresh(), loadAll()]).catch((e: unknown) => { onErr(e) })
-          if (tab === 'skills') loadSkills()
+          if (lens === 'playbooks') loadSkills()
           if (memSeatId !== '') setSeatMemTick(n => n + 1)
         }, { key: 'ref', 'aria-label': t('刷新', 'Refresh'), title: t('刷新', 'Refresh') }),
       ]),
       [
-        <div key="qbar" className={styles.quickBar} data-dsha-quick-bar="1" data-testid="dsha-memhub-quick-remember">
-          {NIcon('Think', 15)}
-          <NInput
-            value={quickText}
-            onChange={setQuickText}
-            disabled={busy}
-            aria-label={t('快速记住一条偏好或背景', 'Quickly remember a preference or note')}
-            data-testid="dsha-memhub-quick-input"
-            placeholder={t('告诉主理人记住一条偏好或约定，回车即记…', 'Tell your assistant something to remember, press Enter…')}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submitQuickRemember() } }}
-          />
-          {smBtn('ghost', quickTarget === 'USER.md' ? t('记入：个人偏好', 'To: Preferences') : t('记入：跨幕僚共识', 'To: Shared'), () => {
-            setQuickTarget(prev => (prev === 'USER.md' ? 'shared/MEMORY.md' : 'USER.md'))
-          }, { disabled: busy, title: t('切换写入位置', 'Switch target memory') })}
-          {smBtn('primary', t('记住', 'Save'), submitQuickRemember, mId('quick-submit', { disabled: busy || quickText.trim() === '' || !isReady(quickTarget) }))}
-        </div>,
         state.error != null ? (
           <div key="serr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-state-error">
-            <span>{t('记忆与成果数据加载失败，当前显示的是上次成功加载的内容。', 'Memory & Vault could not refresh; showing the last successful load.')}</span>
+            <span>{t('记忆数据加载失败，当前显示的是上次成功加载的内容。', 'Memory could not refresh; showing last successful load.')}</span>
             {smBtn('ghost', t('重试加载', 'Retry'), () => { void Promise.all([store.refresh(), loadAll()]).catch((e: unknown) => { onErr(e) }) })}
           </div>
         ) : null,
         failedKeys.length > 0 ? (
-          <div key="lerr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" aria-live="assertive" data-dsha-err="1" data-testid="dsha-memhub-load-error">
-            <span>{t(`部分文件读取失败（${failedKeys.join(', ')}），写入已锁定以防误清空：`, `Failed to load (${failedKeys.join(', ')}); writes locked to protect existing data:`)}</span>
-            {smBtn('ghost', tRetry, () => void loadAll())}
+          <div
+            key="lerr"
+            className={cls(sharedStyles.cabNotice, sharedStyles.err)}
+            role="alert"
+            aria-live="assertive"
+            data-dsha-err="1"
+            data-testid="dsha-memhub-load-error"
+          >
+            <span>
+              {t(
+                '部分记忆内容读取失败，写入已锁定以防误清空：',
+                'Some memory files could not be read; writes are locked to protect existing data:',
+              )}
+            </span>
+            {smBtn('ghost', t('重试加载', 'Retry'), () => void loadAll())}
           </div>
         ) : null,
 
-        <div key="frow" className={styles.filterRow}>
-          <div className={styles.filterTabs} role="group" aria-label={t('内容分区', 'Sections')}>
-            {tabs.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                data-testid={`dsha-memhub-tab-${id}`}
-                data-dsha-filter-tab="1"
-                id={`dsha-memhub-tab-${id}`}
-                aria-pressed={tab === id}
-                className={cls(styles.filterTab, tab === id && styles.on)}
-                onClick={() => { switchTab(id) }}
-                onKeyDown={(e) => { onTabKeyDown(e, id) }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className={styles.searchBox} data-dsha-search-box="1">
-            <NInput
-              type="search"
-              value={query}
-              onChange={setQuery}
-              icon={NIcon('Search', 14)}
-              aria-label={t('搜索记忆与交付文档', 'Search memory and deliverables')}
-              placeholder={t('搜索记忆、待办或交付…', 'Search memory or files…')}
-            />
-            {query !== '' ? smBtn('ghost', NIcon('Close', 12), () => { setQuery('') }, { 'aria-label': t('清除搜索', 'Clear search') }) : null}
-          </div>
-        </div>,
-
-        state.memoryProposalsError === true ? (
-          <div key="perr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-proposals-error">
-            <span>{t('待确认记忆队列读取失败；提案可能未显示。', 'The pending-memory queue could not be read; proposals may be missing.')}</span>
-            {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() })}
-          </div>
-        ) : null,
-        state.conflictsError === true ? (
-          <div key="cerr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-conflicts-error">
-            <span>{t('记忆冲突队列读取失败；待裁决项可能未显示。', 'The memory conflict queue could not be read; pending decisions may be missing.')}</span>
-            {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() })}
-          </div>
-        ) : null,
-        filteredConflicts.length > 0 ? sec(
-          'dsha-memhub-conflicts',
-          secHead('Warning', t(`待你裁决的记忆冲突（${filteredConflicts.length}）`, `Memory Conflicts (${filteredConflicts.length})`)),
-          stack(filteredConflicts.map(c => renderConflictDiffCard(c, {
-            testIdPrefix: 'dsha-memhub-conflict',
-            busy,
-            lang,
-            armed: armedConflictId === c.id,
-            onAccept: () => { onAcceptConflict(c) },
-            onKeep: () => { setArmedConflictId(undefined); run(() => store.resolveConflict(c.id, 'keep_existing'), t('已保留原规矩', 'Kept current rule')) },
-          }))),
-        ) : null,
-        <span key="props">
-          {renderProposalsCard(filteredProposals, {
-            testId: 'dsha-memhub-proposals',
-            busy,
-            lang,
-            onConfirm: (id) => {
-              const proposal = pendingProposals.find(p => p.id === id)
-              if (proposal?.untrustedContext === true) { setRiskModal({ kind: 'proposal', item: proposal }); setRiskAck(false); return }
-              run(() => store.resolveMemoryProposal(id, 'confirm').then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.')) }), t('已确认记住', 'Saved to memory'))
-            },
-            onDismiss: (id) => { run(() => store.resolveMemoryProposal(id, 'dismiss'), t('已忽略', 'Ignored')) },
-          })}
-        </span>,
-        filteredGrowth.length > 0 ? sec(
-          'dsha-memhub-growth',
-          secHead('Think', t(`待你批准的进修提案（${filteredGrowth.length}）`, `Pending Growth Proposals (${filteredGrowth.length})`)),
-          stack(filteredGrowth.map((gp) => {
-            const gDraft = growthDrafts[gp.id] ?? gp.skillBody ?? ''
-            const gActions: readonly string[] = gp.allowedActions ?? []
-            return card([
-              between([
-                <strong key="t">{gp.kind === 'skill' ? t(`✨ 打法提案：${gp.title}`, `✨ Skill draft: ${gp.title}`)
-                  : gp.kind === 'prune' ? t(`🗑 退役建议：${gp.title}`, `🗑 Retire skill: ${gp.title}`)
-                    : gp.kind === 'rule' ? t(`📌 口径合并：${gp.title}`, `📌 Merge rule: ${gp.title}`)
-                      : t(`📚 资料入库：${gp.title}`, `📚 KB ingest: ${gp.title}`)}</strong>,
-                <span key="tg">{gp.untrustedContext
-                  ? nTag('warning', t('外源上下文 · 须二次核对', 'Untrusted · confirm required'))
-                  : gp.confidentialContext === true
-                    ? nTag('warning', t('涉密上下文 · 须二次核对', 'Confidential · confirm required'))
-                    : nTag('info', t('待批准', 'Pending'))}</span>,
-              ], { key: 'h' }),
-              <div key="m" className={sharedStyles.viewMuted}>{gp.summary}</div>,
-              gp.kind === 'skill' && gp.skillBody ? (
-                <textarea
-                  key="ta"
-                  data-testid={`dsha-memhub-growth-body-${gp.id}`}
-                  className={sharedStyles.cabTa}
-                  aria-label={t(`进修提案正文：${gp.title}`, `Growth proposal body: ${gp.title}`)}
-                  value={gDraft}
-                  onChange={onVal((v) => { setGrowthDrafts(prev => ({ ...prev, [gp.id]: v })) })}
-                />
-              ) : null,
-              row([
-                gActions.includes('dismiss')
-                  ? smBtn('ghost', tDismiss, () => { resolveGrowthProposal(gp, 'dismiss') }, mId(`growth-dismiss-${gp.id}`, { key: 'd', disabled: busy }))
-                  : null,
-                gActions.includes('confirm') ? smBtn('primary', (gp.untrustedContext || gp.confidentialContext === true) ? t('核对并批准', 'Review & approve')
-                  : gp.kind === 'skill' ? t('批准并生效', 'Approve & apply')
-                    : gp.kind === 'prune' ? (pruneArm === gp.id ? t('再次点击确认删除', 'Click again to delete') : t('退役并删除', 'Retire & delete'))
-                      : gp.kind === 'rule' ? t('确认合并', 'Confirm merge') : t('确认存入', 'Confirm ingest'),
-                () => { onApproveGrowth(gp) }, mId(`growth-approve-${gp.id}`, { key: 'a', disabled: busy })) : null,
-              ], { key: 'r', className: sharedStyles.end }),
-            ], mId(`growth-${gp.id}`, { key: gp.id }))
-          })),
-        ) : null,
-        filteredGrowthReceipts.length > 0 ? sec(
-          'dsha-memhub-growth-receipts',
-          secHead('Think', t(`已生效（可撤回，${filteredGrowthReceipts.length}）`, `Applied (revertable, ${filteredGrowthReceipts.length})`)),
-          stack(filteredGrowthReceipts.map(gp => card([
-            between([
-              <strong key="t">{gp.title}</strong>,
-              <span key="tg">{nTag('success', t('已生效', 'Applied'))}</span>,
-            ], { key: 'h' }),
-            <div key="m" className={sharedStyles.viewMuted}>{gp.summary}</div>,
-            row([
-              canRevertGrowth(gp)
-                ? smBtn('ghost',
-                  revertArm === gp.id ? t('再次点击确认撤回', 'Click again to undo') : t('撤回', 'Undo'),
-                  () => {
-                    if (revertArm !== gp.id) {
-                      setRevertArm(gp.id)
-                      toastWarn(t('撤回会撤销刚刚生效的改动；再次点击确认。', 'Undoing reverses the change just applied; click again to confirm.'), { holdMs: 4200 })
-                      return
-                    }
-                    setRevertArm(undefined)
-                    resolveGrowthProposal(gp, 'revert')
-                  },
-                  mId(`growth-revert-${gp.id}`, { key: 'r', disabled: busy }))
-                : <span key="nr" className={sharedStyles.viewMuted}>{t('资料已入库，撤回请到资料库处理。', 'Filed into the library; undo it there.')}</span>,
-            ], { key: 'r', className: sharedStyles.end }),
-          ], mId(`growth-receipt-${gp.id}`, { key: gp.id })))),
-        ) : null,
-        (tab === 'all' || tab === 'memory') ? <span key="u">{renderMemoryCard('dsha-memhub-user', t('我的画像与偏好', 'About Me & Preferences'), 'USER.md',
-          t('尚未记录个人偏好；可在上方输入一句回车即记，或在对话里说「记住：…」。', 'No preferences yet. Use the bar above or say "Remember: ..." in chat.'))}</span> : null,
-        (tab === 'all' || tab === 'memory') ? <span key="s">{renderMemoryCard('dsha-memhub-shared', t('跨幕僚共享背景', 'Shared Background'), 'shared/MEMORY.md',
-          t('暂无跨幕僚共享共识；确认后的重要背景会自动同步给各专业幕僚。', 'No shared notes yet.'))}</span> : null,
-        tab === 'memory' && state.manifest.seats.length > 0 ? sec(
-          'dsha-memhub-seat-mem',
-          secHead('Think', t('按席位查看专属记忆', 'Per-Seat Memory'), (
-            <select data-testid="dsha-memhub-seat-select" aria-label={t('选择要查看专属记忆的幕僚', 'Advisor whose private memory to view')} className={sharedStyles.cabIn} value={memSeatId} onChange={onVal(setMemSeatId)}>
-              <option value="">{t('选择一位幕僚…', 'Select advisor…')}</option>
-              {state.manifest.seats.map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
-            </select>
-          )),
-          memSeatId !== '' ? card([
-            seatMem.status === 'error'
-              ? keyed('err', emptyRow(t('加载席位专属记忆失败，请重试。', 'Failed to load advisor memory.'), smBtn('outline', tRetry, () => { setSeatMemTick(n => n + 1) }), 'dsha-memhub-seat-mem-error'))
-              : seatMem.status === 'loading' ? keyed('loading', muted(t('正在加载席位专属记忆…', 'Loading advisor memory…')))
-                : parseMemoryItems(seatMem.text).length === 0 ? keyed('empty', muted(t('该席位尚无专属记忆条目。', 'No private memory notes for this advisor.')))
-                  : (
-                    <ul key="sl" className={styles.memList}>
-                      {parseMemoryItems(seatMem.text).map(it => (
-                        <li key={String(it.lineIndex)} className={sharedStyles.memItem}>
-                          <span className={styles.wrapTxt}>{renderInlineBold(it.text)}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ),
-          ]) : null,
-        ) : null,
-
-        tab === 'kb' ? sec(
-          'dsha-memhub-kb',
-          secHead('Search', t(`资料库与试搜（${kbCollections.length}）`, `Knowledge (${kbCollections.length})`)),
-          card([
-            !kbCollections.length
-              ? (
-                <div key="kbc" className={sharedStyles.viewMuted}>
-                  {t(
-                    '尚未挂载资料库；拖入文件或点击「收入资料库」即可建索引。',
-                    'No knowledge collections yet; drop a file or save a deliverable.',
-                  )}
-                </div>
-              )
-              : row(
-                kbCollections.map(c => (
-                  <span key={c.id}>{nTag(c.classification === 'confidential' ? 'warning' : 'outline', `${c.title} · ${c.docCount} · ${c.classification === 'confidential' ? t('机密', 'Confidential') : c.classification === 'internal' ? t('内部', 'Internal') : t('公开', 'Public')}`)}</span>
-                )),
-                { key: 'kbc' },
+        ...(subView === 'dream' ? [
+          <div key="dream-stub" data-testid="dsha-memhub-dream-view">
+            {sec(
+              'dsha-memhub-dream-sec',
+              secHead(
+                'Think',
+                t('后台整理记录与恢复', 'Background Organize & Recovery'),
+                smBtn('ghost', t('返回', 'Back'), () => { setSubView('main') }, mId('dream-back')),
               ),
-            <div key="kbs" className={styles.kbSearch} data-dsha-kb-search="1">
-              <NInput
-                data-testid="dsha-memhub-kb-input"
-                value={kbQuery}
-                onChange={(v) => { setKbQuery(v); setKbHits([]); setKbMeta(undefined) }}
-                aria-label={t('搜索本地资料库', 'Search local knowledge base')}
-                placeholder={t('关键词即时检索本地资料库…', 'Search local knowledge base…')}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); runKbSearch() } }}
-              />
-              {smBtn('primary', kbLoading ? t('搜索中…', 'Searching…') : t('试搜', 'Search'), runKbSearch, mId('kb-search', { disabled: kbLoading }))}
-            </div>,
-            kbMeta ? <div key="kbm" className={cls(sharedStyles.viewMuted, styles.mt6)}>{kbMeta}</div> : null,
-            kbHits.length > 0 ? stack(kbHits.map((h, i) => (
-              <div key={String(i)} className={sharedStyles.viewItem} data-dsha-view-item="1">
-                {row([
-                  <strong key="p">{`${h.relativePath}:L${h.lineStart}`}</strong>,
-                  h.sectionPath ? <span key="s">{nTag('quiet', h.sectionPath)}</span> : null,
-                ])}
-                {muted(h.snippet)}
-              </div>
-            )), { key: 'kbh', className: styles.mt6, 'data-testid': 'dsha-memhub-kb-hits' }) : null,
-          ]),
-        ) : null,
+              card([
+                <div key="ds" className={sharedStyles.viewMuted}>
+                  {state.dreamStatus?.running
+                    ? t('后台正在整理并核对记忆…', 'Background consolidation is running…')
+                    : t('查看整理记录、冲突恢复或立即触发一次后台整理。', 'Inspect consolidation runs, recover edits, or organize now.')}
+                </div>,
+                row([
+                  smBtn('primary', t('现在整理', 'Organize now'), () => {
+                    run(() => store.postDreamAction({ action: 'run', force: true }), t('已发起整理', 'Consolidation requested'))
+                  }, mId('dream-run', { disabled: busy })),
+                ], { key: 'da', className: styles.mt6 }),
+              ]),
+            )}
+          </div>,
+        ] : subView === 'raw' ? [
+          <div key="raw-view" data-testid="dsha-memhub-raw-view">
+            {sec(
+              'dsha-memhub-raw-sec',
+              secHead(
+                'Edit',
+                t('原始文件（高级）', 'Raw Files (Advanced)'),
+                row([
+                  smBtn(rawKey === 'USER.md' ? 'primary' : 'ghost', 'USER.md', () => { openRawEditor('USER.md') }),
+                  smBtn(rawKey === 'shared/MEMORY.md' ? 'primary' : 'ghost', 'shared/MEMORY.md', () => { openRawEditor('shared/MEMORY.md') }),
+                  smBtn('ghost', t('返回', 'Back'), () => { setSubView('main'); applySwitchEdit(undefined) }, mId('raw-back')),
+                ]),
+              ),
+              card([
+                <textarea
+                  key="rta"
+                  data-testid="dsha-memhub-raw-ta"
+                  className={sharedStyles.cabTa}
+                  aria-label={rawKey}
+                  value={editingKey === rawKey ? draftText : (files[rawKey] ?? '')}
+                  onChange={onVal((v) => {
+                    if (editingKey !== rawKey) setEditingKey(rawKey)
+                    setDiscardTarget(undefined)
+                    setDraftText(v)
+                  })}
+                />,
+                <div key="rsb">
+                  {saveBarUi(t, busy, {
+                    discarding: discardTarget != null,
+                    dirty: editingKey === rawKey && draftText !== (files[rawKey] ?? ''),
+                    dirtyMsg: t('有未保存的修改', 'Unsaved changes'),
+                    cleanMsg: rawKey,
+                    onKeep: () => { setDiscardTarget(undefined) },
+                    onCancel: () => { applySwitchEdit(undefined); setSubView('main') },
+                    onDiscard: () => { applySwitchEdit(undefined); setSubView('main') },
+                    onSave: () => {
+                      const content = editingKey === rawKey ? draftText : (files[rawKey] ?? '')
+                      saveWithUndo(rawKey, content, t('已保存原始文件', 'Raw file saved'), () => { applySwitchEdit(rawKey) })
+                    },
+                    saveLabel: t('保存修改', 'Save'),
+                    saveDisabled: busy || !isReady(rawKey),
+                    discardId: 'dsha-memhub-raw-discard',
+                    saveId: 'dsha-memhub-raw-save',
+                  })}
+                </div>,
+              ]),
+            )}
+          </div>,
+        ] : [
+          <div key="qbar" className={styles.quickBar} data-dsha-quick-bar="1" data-testid="dsha-memhub-quick-remember">
+            {NIcon('Think', 15)}
+            <NInput
+              value={quickText}
+              onChange={setQuickText}
+              disabled={busy}
+              aria-label={t('快速记住一条偏好或背景', 'Quickly remember a preference or note')}
+              data-testid="dsha-memhub-quick-input"
+              placeholder={t('+ 记一条偏好或约定，回车即记…', '+ Note a preference or standing rule, press Enter…')}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submitQuickRemember() } }}
+            />
+            {smBtn(
+              'ghost',
+              quickTarget === 'USER.md' ? t('记入：关于你', 'To: About You') : t('记入：一起记得的事', 'To: Shared'),
+              () => { setQuickTarget(prev => (prev === 'USER.md' ? 'shared/MEMORY.md' : 'USER.md')) },
+              { disabled: busy, title: t('切换写入位置', 'Switch target memory') },
+            )}
+            {smBtn('primary', t('记一条', 'Remember'), submitQuickRemember, mId('quick-submit', {
+              disabled: busy || quickText.trim() === '' || !isReady(quickTarget),
+            }))}
+          </div>,
 
-        tab === 'skills' ? sec(
-          'dsha-memhub-skills',
-          secHead('Think', t(`打法库（${filteredSkills.length}）`, `Skills (${filteredSkills.length})`), smBtn('outline', t('导出（未完全脱敏）', 'Export (partial redaction)'), () => {
-            void store.growthOp<{ markdown?: string }>({ action: 'export-skills' }).then((r) => {
-              if (!aliveRef.current) return
-              if (typeof r.markdown !== 'string' || r.markdown.trim() === '') {
-                toastWarn(t('没有可导出的打法内容。', 'No skill content to export.'))
-                return
-              }
-              setExportMd(r.markdown)
-              toastWarn(t('已生成导出包；仅脱敏凭据/邮箱/路径，分享前请复核业务内容。', 'Export ready; only credentials/emails/paths were redacted. Review business content before sharing.'))
-            }, (e: unknown) => { if (aliveRef.current) onErr(e) })
-          }, mId('skills-export'))),
-          exportMd ? card([
-            <textarea key="ta" className={sharedStyles.cabTa} readOnly={true} value={exportMd} aria-label={t('打法导出包（部分脱敏，分享前请复核）', 'Skill export (partial redaction; review before sharing)')} />,
-            smBtn('ghost', t('收起', 'Close'), () => { setExportMd(undefined) }, { key: 'cl' }),
-          ], mId('skills-export-box')) : null,
-          editSkill ? card([
-            <strong key="t">{t(`微调：${editSkill.title}`, `Edit: ${editSkill.title}`)}</strong>,
-            <textarea
-              key="body"
-              className={sharedStyles.cabTa}
-              data-testid="dsha-memhub-skill-body"
-              aria-label={t(`打法正文：${editSkill.title}`, `Skill body: ${editSkill.title}`)}
-              value={editSkill.body}
-              onChange={onVal((v) => { setSkillDiscard(undefined); setEditSkill({ ...editSkill, body: v }) })}
-            />,
-            editSkill.scope === 'shared' ? row(state.manifest.seats.map(s => (
-              <label key={s.id} className={sharedStyles.cabRow} style={{ fontSize: '12px' }}>
-                <input
-                  type="checkbox"
-                  checked={!editSkill.seats.length || editSkill.seats.includes(s.id)}
-                  onChange={(e) => {
-                    const all = state.manifest.seats.map(x => x.id)
-                    const b = editSkill.seats.length ? editSkill.seats : all
-                    const n = e.target.checked ? [...new Set([...b, s.id])] : b.filter(x => x !== s.id)
-                    if (n.length === 0) { toastWarn(t('至少保留一个席位；如需全席可见，请保持全部勾选。', 'Keep at least one seat; check all for shared visibility.')); return }
-                    setSkillDiscard(undefined); setEditSkill({ ...editSkill, seats: n.length === all.length ? [] : n })
-                  }}
-                />
-                {s.displayName}
-              </label>
-            )), { key: 'seats' }) : null,
-            <div key="sb">
-              {saveBar({
-                discarding: skillDiscard != null,
-                dirty: skillDirty,
-                dirtyMsg: t('有未保存的打法修改', 'Unsaved skill edits'),
-                cleanMsg: t('打法正文编辑模式', 'Skill editor'),
-                onKeep: () => { setSkillDiscard(undefined) },
-                onCancel: cancelSkillEdit,
-                onDiscard: () => { if (skillDiscard != null) applySkillTarget(skillDiscard) },
-                onSave: saveSkillEdit,
-                saveLabel: tSave,
-                saveDisabled: busy,
-                cancelId: 'dsha-memhub-skill-cancel',
-                discardId: 'dsha-memhub-skill-discard',
-                saveId: 'dsha-memhub-skill-save',
-              })}
-            </div>,
-          ], mId('skill-editor')) : null,
-          skillsState === 'loading'
-            ? emptyRow(t('正在加载打法库…', 'Loading skills…'))
-            : skillsState === 'error'
-              ? <div role="alert" data-testid="dsha-memhub-skills-error">{emptyRow(t('打法库加载失败。', 'Failed to load skills.'), smBtn('outline', tRetry, () => { loadSkills() }, mId('skills-retry')))}</div>
-              : filteredSkills.length === 0
-                ? emptyRow(q !== '' ? t('无匹配的打法条目。', 'No matching skills.') : t('暂无打法条目。', 'No skills yet.'))
-                : stack(filteredSkills.map(sk => card([
-                  between([
-                    <strong key="t">{sk.title}</strong>,
-                    row([
-                      <span key="sc">{nTag(sk.scope === 'bundled' ? 'quiet' : 'info', sk.scope === 'bundled' ? t('内置', 'Bundled') : sk.scope === 'shared' ? t('共享', 'Shared') : t('专属', 'Seat'))}</span>,
-                      <span key="ht">{nTag('neutral', t(`命中 ${sk.hits}`, `${sk.hits} hits`))}</span>,
-                      sk.negativeCount > 0 ? <span key="ng">{nTag('warning', t(`负反馈 ${sk.negativeCount}`, `${sk.negativeCount} flagged`))}</span> : null,
-                      sk.scope !== 'bundled'
-                        ? smBtn('ghost', t('微调', 'Edit'), () => { openSkillEditor(sk) }, mId(`skill-edit-${sk.slug}`, { key: 'ed' }))
-                        : null,
-                    ], { key: 'r' }),
-                  ], { key: 'h' }),
-                  <div key="d" className={sharedStyles.viewMuted}>{sk.description}</div>,
-                ], mId(`skill-${sk.slug}`, { key: `${sk.scope}:${sk.ownerSeatId ?? ''}:${sk.slug}` })))),
-        ) : null,
+          <div key="frow" className={styles.filterRow}>
+            <div className={styles.filterTabs} role="tablist" aria-label={t('记忆双透镜', 'Memory lenses')}>
+              {lenses.map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  data-testid={`dsha-memhub-tab-${id}`}
+                  data-dsha-filter-tab="1"
+                  id={`dsha-memhub-tab-${id}`}
+                  aria-selected={lens === id}
+                  className={cls(styles.filterTab, lens === id && styles.on)}
+                  onClick={() => { switchLens(id) }}
+                  onKeyDown={(e) => { onLensKeyDown(e, id) }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className={styles.searchBox} data-dsha-search-box="1">
+              <NInput
+                type="search"
+                value={query}
+                onChange={setQuery}
+                data-testid="dsha-memhub-search"
+                icon={NIcon('Search', 14)}
+                aria-label={t('筛选记忆、打法与资料', 'Filter memory, playbooks, and knowledge')}
+                placeholder={t('筛选记忆、打法或来源…', 'Filter memory, playbooks, or sources…')}
+              />
+              {query !== '' ? smBtn('ghost', NIcon('Close', 12), () => { setQuery('') }, { 'aria-label': t('清除筛选', 'Clear filter') }) : null}
+            </div>
+          </div>,
+
+          state.memoryProposalsError === true ? (
+            <div key="perr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-proposals-error">
+              <span>{t('待确认记忆队列读取失败；提案可能未显示。', 'The pending-memory queue could not be read; proposals may be missing.')}</span>
+              {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() })}
+            </div>
+          ) : null,
+          state.conflictsError === true ? (
+            <div key="cerr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-conflicts-error">
+              <span>{t('记忆冲突队列读取失败；待裁决项可能未显示。', 'The memory conflict queue could not be read; pending decisions may be missing.')}</span>
+              {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() })}
+            </div>
+          ) : null,
+
+          lens === 'remembered' ? (
+            <MemoryRememberedView
+              key="remembered-lens"
+              ctx={ctx}
+              state={state}
+              lang={lang}
+              t={t}
+              busy={busy}
+              q={q}
+              matchText={matchText}
+              files={files}
+              fileReady={fileReady}
+              editingKey={editingKey}
+              draftText={draftText}
+              sourceDirty={sourceDirty}
+              discardPending={discardTarget != null}
+              inlineEdit={inlineEdit}
+              inlineDirty={inlineDirty}
+              inlineDiscardPending={inlineDiscardTarget != null}
+              expandedProv={expandedProv}
+              armedConflictId={armedConflictId}
+              filteredConflicts={filteredConflicts}
+              filteredProposals={filteredProposals}
+              filteredGrowth={filteredGrowth}
+              filteredGrowthReceipts={filteredGrowthReceipts}
+              growthDrafts={growthDrafts}
+              pruneArm={pruneArm}
+              revertArm={revertArm}
+              memSeatId={memSeatId}
+              seatMem={seatMem}
+              onLoadAll={() => { void loadAll() }}
+              onOpenDream={() => { setSubView('dream') }}
+              onStartEdit={startEdit}
+              onChangeDraft={(v) => { setDiscardTarget(undefined); setDraftText(v) }}
+              onKeepDraft={() => { setDiscardTarget(undefined) }}
+              onCancelEdit={cancelSourceEdit}
+              onDiscardEdit={() => { applySwitchEdit(discardTarget === '__close__' ? undefined : discardTarget) }}
+              onSaveEdit={saveEdit}
+              onBeginInlineEdit={beginInlineEdit}
+              onChangeInlineEdit={(v) => { if (inlineEdit != null) setInlineEdit({ ...inlineEdit, value: v }) }}
+              onKeepInlineEdit={() => { setInlineDiscardTarget(undefined) }}
+              onCancelInlineEdit={() => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) }}
+              onDiscardInlineEdit={discardInlineEdit}
+              onSaveInlineEdit={saveInlineLine}
+              onAcceptInlineProposal={acceptProposal}
+              onForgetEntry={forgetEntry}
+              onToggleWhy={(pk) => {
+                setExpandedProv(prev => (prev.includes(pk) ? prev.filter(x => x !== pk) : [...prev, pk]))
+              }}
+              onAcceptConflict={onAcceptConflict}
+              onKeepConflict={(c) => {
+                setArmedConflictId(undefined)
+                run(() => store.resolveConflict(c.id, 'keep_existing'), t('已保留原规矩', 'Kept current rule'))
+              }}
+              onConfirmProposal={(id) => {
+                const prop = pendingProposals.find(p => p.id === id)
+                if (prop != null) acceptProposal(prop)
+              }}
+              onDismissProposal={(id) => { run(() => store.resolveMemoryProposal(id, 'dismiss'), t('已忽略', 'Ignored')) }}
+              onChangeGrowthDraft={(id, body) => { setGrowthDrafts(prev => ({ ...prev, [id]: body })) }}
+              onApproveGrowth={onApproveGrowth}
+              onDismissGrowth={(gp) => { resolveGrowthProposal(gp, 'dismiss') }}
+              onRevertGrowth={(gp) => {
+                if (revertArm !== gp.id) {
+                  setRevertArm(gp.id)
+                  toastWarn(
+                    t('撤回会撤销刚刚生效的改动；再次点击确认。', 'Undoing reverses the change just applied; click again to confirm.'),
+                    { holdMs: 4200 },
+                  )
+                  return
+                }
+                setRevertArm(undefined)
+                resolveGrowthProposal(gp, 'revert')
+              }}
+              onSelectSeat={setMemSeatId}
+              onRetrySeatMem={() => { setSeatMemTick(n => n + 1) }}
+            />
+          ) : (
+            <MemoryPlaybooksView
+              key="playbooks-lens"
+              lang={lang}
+              t={t}
+              busy={busy}
+              queryEmpty={q === ''}
+              matchText={matchText}
+              seats={state.manifest.seats}
+              skills={skills}
+              skillsState={skillsState}
+              editSkill={editSkill}
+              skillDirty={skillDirty}
+              skillDiscardPending={skillDiscard != null}
+              exportMd={exportMd}
+              kbCollections={kbCollections}
+              kbQuery={kbQuery}
+              kbHits={kbHits}
+              kbMeta={kbMeta}
+              kbLoading={kbLoading}
+              onReloadSkills={loadSkills}
+              onExportSkills={() => {
+                void store.growthOp<{ markdown?: string }>({ action: 'export-skills' }).then((r) => {
+                  if (!aliveRef.current) return
+                  if (typeof r.markdown !== 'string' || r.markdown.trim() === '') {
+                    toastWarn(t('没有可导出的打法内容。', 'No playbook content to export.'))
+                    return
+                  }
+                  setExportMd(r.markdown)
+                  toastWarn(t(
+                    '已生成导出包；仅脱敏凭据/邮箱/路径，分享前请复核业务内容。',
+                    'Export ready; only credentials/emails/paths were redacted. Review business content before sharing.',
+                  ))
+                }, (e: unknown) => { if (aliveRef.current) onErr(e) })
+              }}
+              onCloseExport={() => { setExportMd(undefined) }}
+              onOpenSkill={openSkillEditor}
+              onChangeSkill={(next) => { setSkillDiscard(undefined); setEditSkill(next) }}
+              onCancelSkill={() => { if (skillDirty) setSkillDiscard({ kind: 'close' }); else { setSkillDiscard(undefined); setEditSkill(undefined) } }}
+              onKeepSkill={() => { setSkillDiscard(undefined) }}
+              onDiscardSkill={() => { if (skillDiscard != null) applySkillTarget(skillDiscard) }}
+              onSaveSkill={saveSkillEdit}
+              onKbQueryChange={(v) => { setKbQuery(v); setKbHits([]); setKbMeta(undefined) }}
+              onRunKbSearch={runKbSearch}
+            />
+          ),
+
+          <footer key="hub-footer" className={styles.hubFooter} data-testid="dsha-memhub-footer">
+            <span>{t('平时不用管，幕僚在对话里会自然记住与回忆。', 'Managed naturally in chat; inspect or tidy up here anytime.')}</span>
+            <span className={styles.hubFooterLinks}>
+              {smBtn('ghost', t('后台整理记录与恢复', 'Organize & Recovery'), () => { setSubView('dream') }, mId('open-dream'))}
+              <span>·</span>
+              {smBtn('ghost', t('原始文件（高级）', 'Raw Files (Advanced)'), () => { openRawEditor('USER.md') }, mId('open-raw'))}
+            </span>
+          </footer>,
+        ]),
       ],
       <MemoryHubRiskModal
         riskModal={riskModal}
@@ -876,9 +754,17 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         onConfirm={(target) => {
           setRiskModal(undefined)
           setRiskAck(false)
-          if (target.kind === 'growth') resolveGrowthProposal(target.item, 'confirm', target.bodyDraft)
-          else if (target.kind === 'proposal') run(store.resolveMemoryProposal(target.item.id, 'confirm', true).then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.')) }), t('已确认记住', 'Saved to memory'))
-          else run(store.resolveConflict(target.item.id, 'accept_proposed', true), t('已采纳新规矩', 'Accepted new rule'))
+          if (target.kind === 'growth') {
+            resolveGrowthProposal(target.item, 'confirm', target.bodyDraft)
+          } else if (target.kind === 'proposal') {
+            run(() => store.resolveMemoryProposal(target.item.id, 'confirm', true).then((r) => {
+              if (r.conflictQueued) {
+                throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.'))
+              }
+            }), t('已确认记住', 'Saved to memory'))
+          } else {
+            run(store.resolveConflict(target.item.id, 'accept_proposed', true), t('已采纳新规矩', 'Accepted new rule'))
+          }
         }}
       />,
     )

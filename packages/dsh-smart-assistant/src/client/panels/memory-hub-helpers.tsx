@@ -4,7 +4,7 @@
  * Stays within Layer 1 (`src/client/panels/`) and consumes only Layer 0 contracts (`../contract/*`),
  * local stylesheet tokens, and `import type` from `../../core/types.ts`.
  */
-import type { GrowthProposalRecord, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
+import type { GrowthProposalRecord, MemoryBudgetReport, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
 import type { ReactElement, ReactNode } from 'react'
 import type { CabinetClientStore } from '../contract/api'
 import { tr } from '../contract/i18n'
@@ -41,12 +41,17 @@ export interface EditSkillState {
   originalSeats: readonly string[]
 }
 
+export type HubLens = 'remembered' | 'playbooks'
+export type HubSubView = 'main' | 'dream' | 'raw'
+
 export interface MemoryDraftCache {
   quickText?: string | undefined
   editingKey?: string | undefined
   draftText?: string | undefined
   inlineEdit?: { key: string; lineIndex: number; value: string; original: string } | undefined
   editSkill?: EditSkillState | undefined
+  lens?: HubLens | undefined
+  subView?: HubSubView | undefined
 }
 
 const memoryDraftCaches = new WeakMap<CabinetClientStore, MemoryDraftCache>()
@@ -59,12 +64,42 @@ export const memoryDrafts = (store: CabinetClientStore): MemoryDraftCache => {
   return next
 }
 
-export type HubTab = 'all' | 'memory' | 'kb' | 'skills'
-
 export type RiskModalState =
   | { kind: 'conflict'; item: MemoryConflict }
   | { kind: 'growth'; item: GrowthProposalRecord; bodyDraft?: string }
   | { kind: 'proposal'; item: MemoryProposalRecord }
+
+/** Compute concise carry-budget notice copy when USER.md or shared/MEMORY.md nears or exceeds snapshot limits. */
+export function describeCarryBudget(
+  budget: MemoryBudgetReport | undefined,
+  lang: 'zh' | 'en',
+): { readonly show: boolean; readonly exceeded: boolean; readonly text: string } {
+  if (budget == null || (!budget.anyPressure && !budget.anyExceeded)) {
+    return { show: false, exceeded: false, text: '' }
+  }
+  const truncated = budget.user.truncatedBulletCount + budget.shared.truncatedBulletCount
+  const userOver = `${budget.user.chars}/${budget.user.limitChars}`
+  const sharedOver = `${budget.shared.chars}/${budget.shared.limitChars}`
+  if (budget.anyExceeded) {
+    const zh = [
+      `对话每次仅携带前 ${budget.user.limitChars} 字个人记忆（当前 ${userOver}）`,
+      `与前 ${budget.shared.limitChars} 字共享背景（当前 ${sharedOver}）`,
+      truncated > 0 ? `，末尾约 ${truncated} 条暂未进入对话。` : '，已触及注入上限。',
+    ].join('')
+    const en = [
+      `Dialog context carries only the first ${budget.user.limitChars} chars of personal (${userOver})`,
+      ` and ${budget.shared.limitChars} chars of shared notes (${sharedOver})`,
+      truncated > 0 ? `; ~${truncated} trailing items truncated.` : '; carry limit reached.',
+    ].join('')
+    return { show: true, exceeded: true, text: tr(zh, en, lang) }
+  }
+  const zh = `长期记忆接近对话携带上限（${budget.user.limitChars}/${budget.shared.limitChars} 字，当前 ${userOver}·${sharedOver}），建议整理。`
+  const en = [
+    `Memory is nearing the dialog carry limit (${budget.user.limitChars}/${budget.shared.limitChars} chars, `,
+    `currently ${userOver} · ${sharedOver}).`,
+  ].join('')
+  return { show: true, exceeded: false, text: tr(zh, en, lang) }
+}
 
 const ORIGIN_LABEL: Readonly<Record<string, readonly [zh: string, en: string]>> = {
   reflection: ['后台归纳', 'Background reflection'],

@@ -496,8 +496,8 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     expect(mRout.el.querySelector('[data-testid="dsha-overdue-restate-save"]')).toBeNull()
     mRout.unmount()
 
-    // 4. BUG-488: Per-Seat Memory (under Memory tab) shows explicit error + Retry instead of empty state, and recovers on Retry
-    const memTab = mHub.el.querySelector('[data-testid="dsha-memhub-tab-memory"]') as HTMLButtonElement
+    // 4. BUG-488: Per-Seat Memory (under Remembered lens) shows explicit error + Retry instead of empty state, and recovers on Retry
+    const memTab = mHub.el.querySelector('[data-testid="dsha-memhub-tab-remembered"]') as HTMLButtonElement
     await act(async () => { memTab.click(); await Promise.resolve(); await Promise.resolve() })
     const seatSel = mHub.el.querySelector('[data-testid="dsha-memhub-seat-select"]') as HTMLSelectElement
     await act(async () => {
@@ -513,9 +513,9 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     expect(mHub.el.querySelector('[data-testid="dsha-memhub-seat-mem-error"]')).toBeNull()
     expect(mHub.el.textContent).toContain('Keeps Q4 notes')
 
-    // 5. BUG-482: Skills editor blocks empty body client-side & confirms before discarding dirty draft on tab switch
-    const skillsTab = mHub.el.querySelector('[data-testid="dsha-memhub-tab-skills"]') as HTMLButtonElement
-    await act(async () => { skillsTab.click(); await Promise.resolve(); await Promise.resolve() })
+    // 5. BUG-482: Skills editor blocks empty body & confirms before discarding dirty draft on lens switch
+    const playbooksTab = mHub.el.querySelector('[data-testid="dsha-memhub-tab-playbooks"]') as HTMLButtonElement
+    await act(async () => { playbooksTab.click(); await Promise.resolve(); await Promise.resolve() })
     const editBtn = [...mHub.el.querySelectorAll('button')].find(b => /微调|编辑|Edit/.test(b.textContent ?? '')) as HTMLButtonElement
     expect(editBtn).toBeDefined()
     await act(async () => { editBtn.click(); await Promise.resolve() })
@@ -524,9 +524,8 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     const saveSkillBtn = mHub.el.querySelector('[data-testid="dsha-memhub-skill-save"]') as HTMLButtonElement
     await act(async () => { saveSkillBtn.click(); await Promise.resolve() })
     expect(saveSkillCalls).toBe(0)
-    // Switching tab while dirty keeps editor open and asks confirmation
-    const kbTab = mHub.el.querySelector('[data-testid="dsha-memhub-tab-kb"]') as HTMLButtonElement
-    await act(async () => { kbTab.click(); await Promise.resolve() })
+    // Switching back to Remembered lens while dirty keeps editor open and asks confirmation
+    await act(async () => { memTab.click(); await Promise.resolve() })
     expect(mHub.el.querySelector('[data-testid="dsha-memhub-skill-editor"]')).not.toBeNull()
     expect(mHub.el.querySelector('[data-testid="dsha-memhub-skill-discard"]')).not.toBeNull()
     mHub.unmount()

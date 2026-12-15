@@ -414,7 +414,8 @@ export const renderInlineBold = (text: string): readonly ReactNode[] =>
   text.split(/(\*\*[^*]+\*\*)/gu).map((s, i) => (s.startsWith('**') && s.endsWith('**') ? <strong key={String(i)}>{s.slice(2, -2)}</strong> : s))
 
 export interface ParsedMemoryItem { lineIndex: number; text: string }
-const PLACEHOLDER_RE = /^\(?当前无记录\)?$|^（?当前无记录）?$/u
+const SEED_PLACEHOLDER_BODY_RE = /^\*\*当前阶段重点\*\*\s*[:：]\s*（?首次对话或随时手动补充/u
+const PLACEHOLDER_RE = /^\(?当前无记录\)?$|^（?当前无记录）?$|^（?首次对话或随时手动补充你当前最关心的\s*1[–-]3\s*件大事）?$/u
 export function parseMemoryItems(raw?: string): readonly ParsedMemoryItem[] {
   const out: ParsedMemoryItem[] = []
   ;(raw ?? '').split(/\r?\n/u).forEach((line, lineIndex) => {
@@ -424,7 +425,9 @@ export function parseMemoryItems(raw?: string): readonly ParsedMemoryItem[] {
     // structural content and must never receive destructive line-splice buttons.
     if (!/^(?:[-*•])\s+/u.test(trimmed)) return
     const text = trimmed.replace(/^[-*•]\s+/u, '').trim()
-    if (text !== '' && !PLACEHOLDER_RE.test(text)) out.push({ lineIndex, text })
+    if (text !== '' && !PLACEHOLDER_RE.test(text) && !SEED_PLACEHOLDER_BODY_RE.test(text)) {
+      out.push({ lineIndex, text })
+    }
   })
   return out
 }

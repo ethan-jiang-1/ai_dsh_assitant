@@ -4,6 +4,7 @@ import type {
   DeliverableBundleView,
   DeliverableFileView,
   DispatchRecord,
+  DreamDetailsView,
   DreamStatusSummary,
   GrowthProposalView,
   GrowthTelemetryStore,
@@ -96,8 +97,8 @@ export interface CabinetStateSnapshot {
   memoryProposalHistory?: readonly MemoryProposalRecord[]
   growthProposals?: readonly GrowthProposalView[]
   growthTelemetry?: GrowthTelemetryStore
-  dream?: DreamStatusSummary | undefined
-  recentApplies?: readonly MemoryApplyRecord[] | undefined
+  dreamStatus?: DreamStatusSummary | undefined
+  recentMemoryApplies?: readonly MemoryApplyRecord[] | undefined
   memoryBudget?: MemoryBudgetReport | undefined
   memoryFocus?: MemoryHubFocusRequest | undefined
   inboxArrivals?: readonly InboxArrivalSummary[]
@@ -133,17 +134,55 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 const jsonInit = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
 export class CabinetApiError extends Error {
-  constructor(message: string, readonly status: number, readonly errorCode?: string) { super(message); this.name = 'CabinetApiError' }
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly errorCode?: string,
+    readonly details?: unknown,
+  ) {
+    super(message)
+    this.name = 'CabinetApiError'
+  }
 }
 
 async function readJsonPayload<T>(res: Response): Promise<T & { ok?: boolean; error?: string; errorCode?: string }> {
-  const raw = await res.text(); try { return JSON.parse(raw) as T & { ok?: boolean; error?: string; errorCode?: string } } catch { throw new CabinetApiError(`HTTP ${res.status}`, res.status) }
+  const raw = await res.text()
+  try {
+    return JSON.parse(raw) as T & { ok?: boolean; error?: string; errorCode?: string }
+  } catch {
+    throw new CabinetApiError(`HTTP ${res.status}`, res.status)
+  }
 }
 const API = 'api/cabinet.'
 async function callJson<T>(fetchFn: FetchLike, path: string, body?: unknown): Promise<T> {
   const res = await fetchFn(API + path, body == null ? { method: 'GET' } : jsonInit(body))
-  const data = await readJsonPayload<T>(res); if (!res.ok || data.ok === false) throw new CabinetApiError(data.error ?? `HTTP ${res.status}`, res.status, data.errorCode); return data
+  const data = await readJsonPayload<T>(res)
+  if (!res.ok || data.ok === false) {
+    throw new CabinetApiError(data.error ?? `HTTP ${res.status}`, res.status, data.errorCode, data)
+  }
+  return data
 }
+
+export interface MemoryItemMutationResult {
+  key?: string
+  changed?: boolean
+  content?: string
+  sha256?: string
+  record?: MemoryApplyRecord
+  memoryProposals?: readonly MemoryProposalRecord[]
+  memoryProposalHistory?: readonly MemoryProposalRecord[]
+  recentMemoryApplies?: readonly MemoryApplyRecord[]
+  conflicts?: readonly MemoryConflict[]
+  memoryBudget?: MemoryBudgetReport
+}
+
+export type DreamActionPayload =
+  | { action: 'run'; force?: boolean; reason?: string }
+  | { action: 'cancel' }
+  | { action: 'dismiss-run'; runId: string }
+  | { action: 'revert-run'; runId: string }
+  | { action: 'resolve-attention'; opId: string; resolution: 'resolved_keep_current' | 'resolved_reapplied' }
+  | { action: 'rebuild-index' }
 
 type DeskOpResult = { ok: boolean
   error?: string
@@ -338,6 +377,31 @@ export class CabinetClientStore {
   }
   resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed', confirmUntrusted = false): Promise<{ writtenFileKey?: string }> {
     return this.postRef('conflict', { id, resolution, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }, false)
+  }
+  memoryItem(payload:
+    | { action: 'add'; targetFile: string; bullet: string; replaces?: string; expectedSha256?: string }
+    | { action: 'edit'; targetFile: string; targetLine: string; bullet: string; expectedSha256?: string }
+    | { action: 'delete'; targetFile: string; targetLine: string; expectedSha256?: string }
+    | { action: 'undo'; opId: string }): Promise<MemoryItemMutationResult> {
+    return this.trackMutation(async () => {
+      const res = await callJson<MemoryItemMutationResult>(this.fetchFn, 'memory-item', payload)
+      this.publish({
+        ...this.snapshot,
+        ...(res.memoryProposals != null ? { memoryProposals: res.memoryProposals } : {}),
+        ...(res.memoryProposalHistory != null ? { memoryProposalHistory: res.memoryProposalHistory } : {}),
+        ...(res.recentMemoryApplies != null ? { recentMemoryApplies: res.recentMemoryApplies } : {}),
+        ...(res.conflicts != null ? { conflicts: res.conflicts } : {}),
+        ...(res.memoryBudget != null ? { memoryBudget: res.memoryBudget } : {}),
+      })
+      void this.refresh(true)
+      return res
+    })
+  }
+  getDreamDetails(): Promise<DreamDetailsView> {
+    return callJson<DreamDetailsView & { ok: true }>(this.fetchFn, 'dream')
+  }
+  postDreamAction(payload: DreamActionPayload): Promise<Record<string, unknown>> {
+    return this.postRef<Record<string, unknown>>('dream', payload, true)
   }
   readDeliverable(
     dir: string,

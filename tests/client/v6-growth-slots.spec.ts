@@ -193,7 +193,10 @@ describe('V6 Slice 2 growth client slots', () => {
       const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
       const view = render(React.createElement(Hub))
 
-      fireEvent.click(view.getByTestId('dsha-memhub-tab-kb'))
+      fireEvent.click(view.getByTestId('dsha-memhub-tab-playbooks'))
+      await waitFor(() => { expect(view.getByTestId('dsha-memhub-skill-board-memo')).toBeTruthy() })
+      expect(/[\u4e00-\u9fff]/u.test(view.getByTestId('dsha-memhub-playbooks').textContent ?? '')).toBe(false)
+
       fireEvent.change(view.getByTestId('dsha-memhub-kb-input'), { target: { value: 'travel cap' } })
       fireEvent.click(view.getByTestId('dsha-memhub-kb-search'))
       await waitFor(() => {
@@ -202,17 +205,13 @@ describe('V6 Slice 2 growth client slots', () => {
       })
       expect(/[\u4e00-\u9fff]/u.test(view.getByTestId('dsha-memhub-kb').textContent ?? '')).toBe(false)
 
-      fireEvent.click(view.getByTestId('dsha-memhub-tab-skills'))
-      await waitFor(() =>{  expect(view.getByTestId('dsha-memhub-skill-board-memo')).toBeTruthy() })
-      expect(/[\u4e00-\u9fff]/u.test(view.getByTestId('dsha-memhub-skills').textContent ?? '')).toBe(false)
-
       fireEvent.click(view.getByTestId('dsha-memhub-skill-edit-board-memo'))
       fireEvent.change(view.getByTestId('dsha-memhub-skill-body'), { target: { value: '# Board Memo\n\n1. Updated step.' } })
       fireEvent.click(view.getByTestId('dsha-memhub-skill-save'))
-      await waitFor(() =>{  expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'save-skill')).toBe(true) })
+      await waitFor(() => { expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'save-skill')).toBe(true) })
 
       fireEvent.click(view.getByTestId('dsha-memhub-skills-export'))
-      await waitFor(() =>{  expect(view.getByTestId('dsha-memhub-skills-export-box')).toBeTruthy() })
+      await waitFor(() => { expect(view.getByTestId('dsha-memhub-skills-export-box')).toBeTruthy() })
 
       expect(view.queryByTestId('dsha-memhub-tab-deliverables')).toBeNull()
       view.unmount()
