@@ -23,6 +23,10 @@ jobs:
       - name: Checkout repository with read-only vendor/dsh submodule
         uses: actions/checkout@v4
         with:
+          # Gate 11d compares the manual's recorded build commit against HEAD with
+          # `git merge-base --is-ancestor`; a shallow clone cannot answer that even when the
+          # commit is an ancestor. Fetch full history; vendor tags are fetched separately below.
+          fetch-depth: 0
           submodules: true
 
       - name: Setup pnpm
