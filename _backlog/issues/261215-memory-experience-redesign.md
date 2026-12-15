@@ -9,6 +9,8 @@ opened: 2026-12-15
 
 **问题与期望结果：** 用户要的不是更多记忆功能，而是一种被正确对待的感觉：**平时不用管，它自然记得；真想看、真想改时，有清晰、低负担、够用的地方**。当前记忆区仍以文件内容、原始 bullet 和待审事项为主，用户打开后看到一堵墙，既不知道什么重要，也不知道怎么改，最后只记住「别碰这个页面」。本卡重做记忆的用户体验与信息架构；DREAM 的触发、账本、提案和技能整理机制以 [DREAM 机制卡](261215-dream-consolidation-mechanism.md) 为正本，本卡负责用户看到的一切。
 
+**研究底稿与评审演示：** [研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md) · [可点击 HTML 评审稿](../research/261215-memory-experience-redesign/261215-memory-experience-presentation.html)
+
 **当前情况：**
 
 - 2026-12-15 用户截图（主理人会话的 `TA 记得的` / `Memory & Rules` 视图）暴露的现场：`About Me & Preferences` 和 `Shared Background` 把记忆文件里的长 bullet 直接铺成全屏文本，`原话：…` 溯源文字混在正文中，一条未填写的模板提示也被当作记忆显示；除一个跳到另一页面的 `Edit` 外，没有逐条看来源、修改、忘掉的动作；底部明确写着 `Read-only reference`。左栏底部同时还有全局「记忆」入口，打开的是 `记忆与成果` 面板（当前六个页签）。

@@ -16,6 +16,8 @@ opened: 2026-12-15
 |---|---|---|
 | [261215-dream-mechanism-research.md](./261215-dream-mechanism-research.md) | 一手来源调研：OpenAI / Anthropic / 火山方舟 / Letta / OpenClaw 各家 dreaming 机制对照、触发模型、失败模式、六部件机制解剖与本仓可借鉴/不适用清单 | 2026-12-15 |
 
+相关整体评审：[HTML 评审稿](../261215-memory-experience-redesign/261215-memory-experience-presentation.html) · [记忆体验研究底稿](../261215-memory-experience-redesign/261215-memory-experience-research.md)；两张行动卡见本页顶部。
+
 ## 状态说明
 
 本轮由用户点名立题，先做外部一手来源调研（OpenAI / Anthropic / 火山方舟 / Letta / OpenClaw 等），
