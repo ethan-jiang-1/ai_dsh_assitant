@@ -1,16 +1,18 @@
 /** AI-native `记忆` (Memory) panel, opened from the sidebar footer utilities. */
 import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
-import { CabinetApiError, findPrimarySeat, isDecisionProposal, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import {
-  appendMemoryLine, loadFilesStatus, openSessionAndClose,
-  parseMemoryItems, registerNavPanel, updateMemoryLine, type FileLoadMap,
+  CabinetApiError, findPrimarySeat, isDecisionProposal, pendingOf,
+  useCabinetState, type CabinetClientStore, type MemoryItemMutationResult,
+} from '../contract/api'
+import {
+  loadFilesStatus, openSessionAndClose, registerNavPanel, type FileLoadMap,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, pluralEn, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID } from '../contract/ids'
 import {
-  NIcon, NInput, cabCard as card, cabRow as row,
+  NIcon, NInput, cabCard as card, cabRow as row, clearCabinetToast,
   cls, nTag, onVal, pageShell, saveBarUi, smBtn, tid, toastOk, toastWarn, useBusyLock,
 } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
@@ -18,6 +20,7 @@ import {
   HUB_KEYS,
   MemoryHubRiskModal,
   memoryDrafts,
+  readApiErrorDetails,
   sec,
   secHead,
   type EditSkillState,
@@ -51,9 +54,17 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [editingKey, setEditingKey] = useState<string | undefined>(() => memoryDrafts(store).editingKey)
     const [draftText, setDraftText] = useState(() => memoryDrafts(store).draftText ?? '')
     const [inlineEdit, setInlineEdit] = useState<
-      { key: string; lineIndex: number; value: string; original: string } | undefined
+      { key: string; lineIndex: number; value: string; original: string; rawTarget: string } | undefined
     >(() => memoryDrafts(store).inlineEdit)
-    const [inlineDiscardTarget, setInlineDiscardTarget] = useState<{ key: string; lineIndex: number; value: string }>()
+    const [inlineDiscardTarget, setInlineDiscardTarget] = useState<
+      { key: string; lineIndex: number; value: string; rawTarget: string }
+    >()
+    const [sameHeadingConflict, setSameHeadingConflict] = useState<{
+      targetFile: 'USER.md' | 'shared/MEMORY.md'
+      bullet: string
+      existingClaim: string
+      expectedSha256?: string
+    }>()
     const [armedConflictId, setArmedConflictId] = useState<string>()
     const [riskModal, setRiskModal] = useState<RiskModalState>()
     const [riskAck, setRiskAck] = useState(false)
@@ -160,6 +171,78 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         }))
     }
 
+    const syncMemoryItemResult = (res: MemoryItemMutationResult, fallbackKey?: string): void => {
+      const targetKey = res.key ?? fallbackKey
+      if (targetKey == null || res.content == null) return
+      const nextContent = res.content
+      const nextSha = res.sha256
+      setFileState(prev => ({
+        files: { ...prev.files, [targetKey]: nextContent },
+        ready: { ...prev.ready, [targetKey]: true },
+        shas: {
+          ...prev.shas,
+          ...(nextSha != null && nextSha !== '' ? { [targetKey]: nextSha } : {}),
+        },
+      }))
+    }
+
+    const undoApply = (opId: string): void => {
+      lock(() =>
+        store.memoryItem({ action: 'undo', opId }).then(async (res) => {
+          syncMemoryItemResult(res)
+          await loadAll()
+          toastOk(t('已撤销该项变更', 'Undone'))
+        }, (e: unknown) => {
+          if (e instanceof CabinetApiError && e.status === 409 && e.errorCode === 'needs_attention') {
+            clearCabinetToast()
+            toastWarn(
+              t('该条后续又被修改过，请前往「后台整理记录与恢复」处理冲突。', 'This line changed afterward; resolve it in Organize & Recovery.'),
+              {
+                actions: [{ label: t('前往处理', 'Review & recover'), onClick: () => { setSubView('dream') } }],
+              },
+            )
+            void store.refresh(true)
+            return
+          }
+          onErr(e, 4500)
+        }))
+    }
+
+    const runMemoryMutation = (
+      work: () => Promise<MemoryItemMutationResult>,
+      fallbackKey: string,
+      okMsg: string,
+      onDone?: (res: MemoryItemMutationResult) => void,
+      onHeadingConflict?: (existingClaim: string) => void,
+    ): void => {
+      lock(() =>
+        work().then(async (res) => {
+          syncMemoryItemResult(res, fallbackKey)
+          onDone?.(res)
+          await loadAll()
+          const opId = res.record?.opId
+          toastOk(
+            okMsg,
+            opId != null
+              ? { actions: [{ prefix: ' · ', label: t('撤销', 'Undo'), onClick: () => { undoApply(opId) } }] }
+              : undefined,
+          )
+        }, (e: unknown) => {
+          if (e instanceof CabinetApiError && e.status === 409) {
+            if (e.errorCode === 'same_heading_conflict' && onHeadingConflict != null) {
+              const existing = readApiErrorDetails(e.details).existingClaim
+              onHeadingConflict(typeof existing === 'string' ? existing : '')
+              return
+            }
+            toastWarn(t('文件已被外部修改；请先载入最新内容再保存。', 'The file changed externally; load the latest version before saving.'), {
+              actions: [{ label: t('载入最新', 'Load latest'), onClick: () => { void loadAll() } }],
+            })
+            return
+          }
+          onErr(e, 4500)
+        }))
+    }
+
     const saveWithUndo = (key: string, nextContent: string, okMsg: string, onDone?: () => void, expectedShaOverride?: string): void => {
       if (!isReady(key)) { notReadyErr(); return }
       const prev = files[key] ?? ''
@@ -175,16 +258,34 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       })
     }
 
-    const submitQuickRemember = (): void => {
-      const text = quickText.trim()
-      if (text !== '' && !busy) {
-        saveWithUndo(
-          quickTarget,
-          appendMemoryLine(files[quickTarget] ?? '', text),
-          quickTarget === 'USER.md' ? t('已记住到「关于你」', 'Saved to About You') : t('已记住到「一起记得的事」', 'Saved to Shared Context'),
-          () => { setQuickText('') },
-        )
-      }
+    const submitQuickRemember = (replaces?: string): void => {
+      const text = (replaces != null && sameHeadingConflict != null ? sameHeadingConflict.bullet : quickText).trim()
+      const target = replaces != null && sameHeadingConflict != null ? sameHeadingConflict.targetFile : quickTarget
+      if (text === '' || busy) return
+      const expectedSha256 = replaces != null && sameHeadingConflict != null ? sameHeadingConflict.expectedSha256 : shas?.[target]
+      runMemoryMutation(
+        () => store.memoryItem({
+          action: 'add',
+          targetFile: target,
+          bullet: text,
+          ...(replaces != null ? { replaces } : {}),
+          ...(expectedSha256 != null ? { expectedSha256 } : {}),
+        }),
+        target,
+        target === 'USER.md' ? t('已记住到「关于你」', 'Saved to About You') : t('已记住到「一起记得的事」', 'Saved to Shared Context'),
+        () => {
+          setSameHeadingConflict(undefined)
+          setQuickText('')
+        },
+        (existingClaim) => {
+          setSameHeadingConflict({
+            targetFile: target,
+            bullet: text,
+            existingClaim,
+            ...(expectedSha256 != null ? { expectedSha256 } : {}),
+          })
+        },
+      )
     }
 
     const sourceDirty = editingKey != null && draftText !== (files[editingKey] ?? '')
@@ -206,13 +307,13 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }
 
     const inlineDirty = inlineEdit != null && inlineEdit.value !== inlineEdit.original
-    const beginInlineEdit = (key: string, lineIndex: number, value: string): void => {
+    const beginInlineEdit = (key: string, lineIndex: number, value: string, rawTarget: string): void => {
       if (inlineEdit != null && (inlineEdit.key !== key || inlineEdit.lineIndex !== lineIndex) && inlineDirty) {
-        setInlineDiscardTarget({ key, lineIndex, value })
+        setInlineDiscardTarget({ key, lineIndex, value, rawTarget })
         return
       }
       setInlineDiscardTarget(undefined)
-      setInlineEdit({ key, lineIndex, value, original: value })
+      setInlineEdit({ key, lineIndex, value, original: value, rawTarget })
       setDraftShas(prev => ({ ...prev, [key]: shas?.[key] ?? '' }))
     }
     const discardInlineEdit = (): void => {
@@ -224,26 +325,25 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       const edit = inlineEdit
       if (edit == null) return
       if (edit.value.replace(/\r?\n/gu, ' ').trim() === '') {
-        toastWarn(t('内容不能为空；如需删除请点「别记」或用「编辑原文」。', 'Cannot be empty; use Forget or Edit source to delete.'))
+        toastWarn(t('内容不能为空；如需删除请点「忘掉」或用「编辑原文」。', 'Cannot be empty; use Forget or Edit source to delete.'))
         return
       }
-      void store.readFile(edit.key).then((r) => {
-        if (!aliveRef.current) return
-        const target = parseMemoryItems(r.content).find(it => it.lineIndex === edit.lineIndex)
-        if (target == null || target.text !== edit.original) {
-          toastWarn(t('文件已被更新，原来的记忆行已移动；请重新编辑。', 'The file changed and the original line moved; please edit again.'))
+      const expectedSha256 = draftShas[edit.key] ?? shas?.[edit.key]
+      runMemoryMutation(
+        () => store.memoryItem({
+          action: 'edit',
+          targetFile: edit.key,
+          targetLine: edit.rawTarget,
+          bullet: edit.value,
+          ...(expectedSha256 != null ? { expectedSha256 } : {}),
+        }),
+        edit.key,
+        t('已更新该条记忆', 'Memory updated'),
+        () => {
           setInlineEdit(undefined)
-          void loadAll()
-          return
-        }
-        saveWithUndo(
-          edit.key,
-          updateMemoryLine(r.content, edit.lineIndex, edit.value, t('（当前无记录）', '(No entries yet)')),
-          t('已更新该条记忆', 'Memory updated'),
-          () => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) },
-          r.sha256,
-        )
-      }, onErr)
+          setInlineDiscardTarget(undefined)
+        },
+      )
     }
 
     const onAcceptConflict = (c: MemoryConflict): void => {
@@ -404,13 +504,19 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
     const forgetEntry = (key: string, entry: ParsedMemoryEntry, matched?: MemoryProposalRecord): void => {
       if (matched?.status === 'applied') {
-        run(store.resolveMemoryProposal(matched.id, 'revert'), t('已剔除这条记忆', 'Forgotten'))
+        run(store.resolveMemoryProposal(matched.id, 'revert'), t('已忘掉这条记忆', 'Forgotten'))
         return
       }
-      saveWithUndo(
+      const expectedSha256 = shas?.[key]
+      runMemoryMutation(
+        () => store.memoryItem({
+          action: 'delete',
+          targetFile: key,
+          targetLine: `- ${entry.rawText}`,
+          ...(expectedSha256 != null ? { expectedSha256 } : {}),
+        }),
         key,
-        updateMemoryLine(files[key] ?? '', entry.lineIndex, '', t('（当前无记录）', '(No entries yet)')),
-        t('已剔除这条记忆', 'Forgotten'),
+        t('已忘掉这条记忆', 'Forgotten'),
       )
     }
 
@@ -546,12 +652,17 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             {NIcon('Think', 15)}
             <NInput
               value={quickText}
-              onChange={setQuickText}
+              onChange={(v) => { setSameHeadingConflict(undefined); setQuickText(v) }}
               disabled={busy}
               aria-label={t('快速记住一条偏好或背景', 'Quickly remember a preference or note')}
               data-testid="dsha-memhub-quick-input"
               placeholder={t('+ 记一条偏好或约定，回车即记…', '+ Note a preference or standing rule, press Enter…')}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submitQuickRemember() } }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  submitQuickRemember()
+                }
+              }}
             />
             {smBtn(
               'ghost',
@@ -559,10 +670,32 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               () => { setQuickTarget(prev => (prev === 'USER.md' ? 'shared/MEMORY.md' : 'USER.md')) },
               { disabled: busy, title: t('切换写入位置', 'Switch target memory') },
             )}
-            {smBtn('primary', t('记一条', 'Remember'), submitQuickRemember, mId('quick-submit', {
+            {smBtn('primary', t('记一条', 'Remember'), () => { submitQuickRemember() }, mId('quick-submit', {
               disabled: busy || quickText.trim() === '' || !isReady(quickTarget),
             }))}
           </div>,
+
+          sameHeadingConflict != null ? (
+            <div
+              key="shc"
+              className={cls(sharedStyles.cabNotice, sharedStyles.warn)}
+              role="status"
+              data-testid="dsha-memhub-same-heading-conflict"
+            >
+              <span>
+                {t(
+                  `已有同主题条目（${sameHeadingConflict.existingClaim}），是否替换？`,
+                  `An entry with the same heading exists (${sameHeadingConflict.existingClaim}). Replace it?`,
+                )}
+              </span>
+              {row([
+                smBtn('primary', t('覆盖旧条目', 'Replace existing'), () => {
+                  submitQuickRemember(sameHeadingConflict.existingClaim)
+                }, mId('same-heading-replace', { key: 'rep', disabled: busy })),
+                smBtn('ghost', t('取消', 'Cancel'), () => { setSameHeadingConflict(undefined) }, mId('same-heading-cancel', { key: 'can' })),
+              ])}
+            </div>
+          ) : null,
 
           <div key="frow" className={styles.filterRow}>
             <div className={styles.filterTabs} role="tablist" aria-label={t('记忆双透镜', 'Memory lenses')}>
@@ -659,6 +792,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               onToggleWhy={(pk) => {
                 setExpandedProv(prev => (prev.includes(pk) ? prev.filter(x => x !== pk) : [...prev, pk]))
               }}
+              onUndoApply={undoApply}
               onAcceptConflict={onAcceptConflict}
               onKeepConflict={(c) => {
                 setArmedConflictId(undefined)

@@ -401,3 +401,36 @@ html body .searchBox input:focus-visible {
   align-items: center;
   gap: 4px 10px;
 }
+
+.memRowBtn {
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.memRowBtn:focus-visible {
+  outline: 2px solid var(--dsha-accent);
+  outline-offset: 2px;
+}
+
+.memDetailDrawer {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-secondary, rgba(127, 127, 127, 0.06));
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.recentRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--dsw-alias-border-tertiary, rgba(127, 127, 127, 0.14));
+  font-size: 12.5px;
+}
+
+.recentRow:last-child {
+  border-bottom: none;
+}

@@ -202,7 +202,7 @@ describe('UX Contract 2: Editable surface dirty-state, load-guard & single-fligh
         const content = key === 'USER.md' ? '- First rule\n- Second rule\n' : ''
         return Response.json({ ok: true, key, content, sha256: `sha-${key}` })
       }
-      if (url.startsWith('api/cabinet.file') && init?.method === 'POST') {
+      if ((url.startsWith('api/cabinet.file') || url.startsWith('api/cabinet.memory-item')) && init?.method === 'POST') {
         fileWrites += 1
         await writeGate
         return Response.json({ ok: true })

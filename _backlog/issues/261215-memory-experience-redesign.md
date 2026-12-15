@@ -97,8 +97,8 @@ opened: 2026-12-15
 | 切片 | 状态 | 目标交付面与关键内容 | 验证要求（实现时逐项补真实 SHA 与实测） |
 |---|---|---|---|
 | **M1：全插件记忆入口减法与资产各回各家** | 已完成 | `session-views.tsx`（全局注销 `CABINET_MEMORY_VIEW_ID` + 专席边界与记忆跳转进 `进展与成果`）、`cabinet-panel.tsx`（退掉共享记忆与冲突，仅保留 `SOUL.md`）、`CommitmentLedgerSection` 归位 `进展与成果` + `规矩`、`toggle-golden` 迁回交付卡片与右栏阅读器、`action-board`/`ambient-dock` 显式过滤 `attention=decision` | 提交 `6580e0a`；`build` + `tsc` 5/5 + `tests/client/` 130/130（12 文件全绿，含无 React key 警告与 `optional` 隔离负控）+ `oxlint` 0 告警 + `jscpd` 0 克隆 + `docs:atlas` / Gate 08 绿 |
-| **M2：双透镜架构、脏数据解析与预算诚实提示** | 已完成 | `cards.tsx` + `memory-parse.ts`（过滤老种子、剥离 `｜原话`、去术语）、`memory-hub-panel` 重构为 `它记得的 \| 学会的打法与资料`（`memory-remembered-view.tsx` + `memory-playbooks-view.tsx`）+ 页脚维护、`>=2` 分组与散句平铺、`2,500`/`3,000` 字截断提示条 | `build` + `tsc` 5/5 + `oxlint` 0 告警 + `jscpd` 0 克隆 + `tests/client/` 13 文件 133/133 绿（含 `memory-hub-redesign.spec.ts` 3/3 脏数据/预算/双语测试） |
-| **M3：原地两步修、诚实范围溯源与持久多步撤销栈** | 待推进 | 行内详情展开、悬停 `[改]/[忘掉]`、`[+ 记一条]`、手改诚实更新溯源、含外联席 scope 披露、冲突 `confirmUntrusted` 与接入 `D3` 写门面的「最近变化」多步撤销栈 | `dsh-client-test-runtime`（含 409 冲突）与路由联调先红后绿 |
+| **M2：双透镜架构、脏数据解析与预算诚实提示** | 已完成 | `cards.tsx` + `memory-parse.ts`（过滤老种子、剥离 `｜原话`、去术语）、`memory-hub-panel` 重构为 `它记得的 \| 学会的打法与资料`（`memory-remembered-view.tsx` + `memory-playbooks-view.tsx`）+ 页脚维护、`>=2` 分组与散句平铺、`2,500`/`3,000` 字截断提示条 | 提交 `f939060`；`build` + `tsc` 5/5 + `oxlint` 0 告警 + `jscpd` 0 克隆 + `tests/client/` 13 文件 133/133 绿（含 `memory-hub-redesign.spec.ts` 3/3 脏数据/预算/双语测试） |
+| **M3：原地两步修、诚实范围溯源与持久多步撤销栈** | 已完成 | 行内点击/按钮原地展开详情（含「你于 MM/DD 手动修改」与含外联席诚实「谁能用」范围）、悬停/聚焦 `[改]`/`[忘掉]`、接入 `D3` `api/cabinet.memory-item`（`409 same_heading_conflict` / `file_modified` / `needs_attention` 恢复直跳）、外源确认闸门与底部「最近变化」多步独立撤销栈 | `build` + `tsc` 5/5 + `oxlint` 0 告警 + `jscpd` 0 克隆 + `tests/client/` & `dream-coordinator-and-facade.spec.ts` 14 文件 143/143 绿（含 M3 诚实范围/409/多步独立撤销测试） |
 | **M4：对话记忆闭环、双语无障碍、真浏览器旅程与收口** | 待推进 | 对话内受控改/忘路径与「记住」回执、中英双语校对、12+ 真浏览器端到端旅程覆盖记忆/整理全闭环、同步 `docs/contracts/` 与 `` `notes/implemented/feature/...` `` | `pnpm check`、`pnpm e2e`、`pnpm check:ui`、`pnpm check:ci` 全绿 |
 
 ## 仍未取

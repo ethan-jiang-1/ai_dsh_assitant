@@ -2890,6 +2890,13 @@ describe('Phase 3 native desktop UI slots', () => {
         files[b.key] = b.content
         return Response.json({ ok: true })
       }
+      if (url === 'api/cabinet.memory-item' && method === 'POST') {
+        const b = parseBodyJson(init) as { action: string; targetFile: string; bullet?: string }
+        if (b.action === 'add' && b.bullet != null) {
+          files[b.targetFile] = `${(files[b.targetFile] ?? '').trimEnd()}\n- ${b.bullet.replace(/^\s*[-*•]\s+/u, '')}\n`
+        }
+        return Response.json({ ok: true, key: b.targetFile, content: files[b.targetFile], sha256: 'sha-item-1' })
+      }
       if (url === 'api/cabinet.conflict' && method === 'POST') {
         const b = parseBodyJson(init) as { id: string; resolution: string }
         resolvedConflicts.push(b)
@@ -3320,6 +3327,15 @@ describe('Phase 3 native desktop UI slots', () => {
         if (body.key === 'USER.md') user = body.content
         return Response.json({ ok: true })
       }
+      if (url === 'api/cabinet.memory-item' && method === 'POST') {
+        const b = parseBodyJson(init) as { action: string; targetFile: string; targetLine?: string; bullet?: string }
+        if (b.action === 'edit' && b.targetFile === 'USER.md' && b.targetLine != null && b.bullet != null) {
+          const next = `- ${b.bullet.replace(/^\s*[-*•]\s+/u, '')}`
+          user = user.replace(b.targetLine, next)
+          saved.push({ key: b.targetFile, content: user })
+        }
+        return Response.json({ ok: true, key: b.targetFile, content: user, sha256: 'sha-u2' })
+      }
       return Response.json({
         ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/desk', primarySeatId: 'advisor-alpha',
         manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/desk', seats: [{ id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '统筹', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [], badge: '首', color: '#2563eb', primary: true, currentSessionId: 'sess-alpha' }] },
@@ -3573,6 +3589,14 @@ describe('Phase 3 native desktop UI slots', () => {
         if (body.key === 'USER.md') userMd = body.content
         return Response.json({ ok: true })
       }
+      if (url === 'api/cabinet.memory-item' && init?.method === 'POST') {
+        const b = parseBodyJson(init) as { action: string; targetFile: string; targetLine?: string }
+        if (b.action === 'delete' && b.targetFile === 'USER.md' && b.targetLine != null) {
+          userMd = userMd.split('\n').filter(l => l.trim() !== b.targetLine).join('\n')
+          saves.push({ key: b.targetFile, content: userMd })
+        }
+        return Response.json({ ok: true, key: b.targetFile, content: userMd, sha256: 'sha-470-2' })
+      }
       return Response.json({
         ok: true, dataDir: '/tmp/c', deskDir: '/tmp/d', primarySeatId: 'chief',
         manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/d', seats: [{ id: 'chief', displayName: '主理人', roleSummary: '统筹', preset: 'cabinet-general', clearance: 'internal', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [], badge: '主', color: '#0f766e', primary: true, currentSessionId: 'sess-1' }] },
@@ -3586,7 +3610,7 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     const forgetBtn = m.el.querySelector('[data-testid="dsha-memhub-user-forget-1"]') as HTMLButtonElement | null
     expect(forgetBtn).not.toBeNull()
-    expect(forgetBtn?.textContent).toBe('别记')
+    expect(forgetBtn?.textContent).toBe('忘掉')
     await act(async () => { forgetBtn!.click(); await Promise.resolve(); await Promise.resolve() })
     expect(saves).toHaveLength(1)
     expect(saves[0]?.key).toBe('USER.md')

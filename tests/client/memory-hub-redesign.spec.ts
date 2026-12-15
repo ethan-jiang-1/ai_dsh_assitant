@@ -10,10 +10,12 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
+import { clearCabinetToast, registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
 import { groupMemoryEntries, parseMemoryEntries } from '../../packages/dsh-smart-assistant/src/client/panels/memory-parse'
 
 afterEach(() => {
+  clearCabinetToast()
   cleanup()
 })
 
@@ -345,6 +347,252 @@ describe('M2 Memory Parse & Dual-Lens Memory Hub', () => {
       })
       expect(/[\u4e00-\u9fff]/u.test(view.container.textContent ?? '')).toBe(false)
       view.unmount()
+    } finally {
+      unbind()
+    }
+  })
+
+  it('M3: shows honest scope & manual-edit provenance, handles 409 conflicts, and supports independent multi-step undo', async () => {
+    let userMd = [
+      '- **汇报风格**：结论先行',
+      '- **偏好项**：周五晚发送周报',
+      '- 每周检查合同台账',
+    ].join('\n') + '\n'
+    let userSha = 'sha-m3-1'
+    let failNextEdit409 = false
+    let recentApplies = [
+      {
+        version: 1,
+        opId: 'op-1',
+        sourceKind: 'manual_edit',
+        targetFile: 'USER.md',
+        status: 'committed',
+        beforeHash: 'h0',
+        afterHash: 'h1',
+        beforeSnapshot: '',
+        linePatch: { insertedLines: ['- **汇报风格**：结论先行'], removedLines: [] },
+        summary: '添加汇报风格偏好',
+        createdAt: '2026-12-15T08:00:00.000Z',
+        updatedAt: '2026-12-15T08:00:00.000Z',
+      },
+      {
+        version: 1,
+        opId: 'op-2',
+        sourceKind: 'auto_clean',
+        targetFile: 'USER.md',
+        status: 'committed',
+        beforeHash: 'h1',
+        afterHash: 'h2',
+        beforeSnapshot: '',
+        linePatch: { insertedLines: [], removedLines: ['- （当前无记录）'] },
+        summary: '自动精简空占位行',
+        createdAt: '2026-12-15T09:00:00.000Z',
+        updatedAt: '2026-12-15T09:00:00.000Z',
+      },
+      {
+        version: 1,
+        opId: 'op-3-ext',
+        sourceKind: 'manual_edit',
+        targetFile: 'USER.md',
+        status: 'committed',
+        beforeHash: 'h2',
+        afterHash: 'h3',
+        beforeSnapshot: '',
+        linePatch: { insertedLines: ['- 每周检查合同台账'], removedLines: [] },
+        summary: '添加合同检查提醒',
+        createdAt: '2026-12-15T10:00:00.000Z',
+        updatedAt: '2026-12-15T10:00:00.000Z',
+      },
+    ]
+    const itemCalls: Array<Record<string, unknown>> = []
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return jsonRes({
+          ok: true,
+          dataDir: '/tmp/d',
+          deskDir: '/tmp/desk',
+          manifest: {
+            schemaVersion: 1,
+            revision: 1,
+            seats: [
+              {
+                id: 'chief',
+                primary: true,
+                displayName: 'Chief',
+                roleSummary: 'Lead',
+                preset: 'cabinet-general',
+                clearance: 'internal',
+                badge: 'C',
+                color: '#0f766e',
+                canDispatch: true,
+                canConsult: [],
+                skills: [],
+                authorizedDirs: [],
+                currentSessionId: 's-1',
+              },
+              {
+                id: 'ext',
+                displayName: 'External Researcher',
+                roleSummary: 'Web search',
+                preset: 'cabinet-external',
+                clearance: 'public',
+                badge: 'E',
+                color: '#2563eb',
+                canDispatch: false,
+                canConsult: [],
+                skills: [],
+                authorizedDirs: [],
+              },
+            ],
+          },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+          memoryProposalHistory: [{
+            id: 'mp-manual-1',
+            targetFile: 'USER.md',
+            bullet: '**汇报风格**：结论先行',
+            origin: 'user-explicit',
+            sourceKind: 'manual_edit',
+            editedAt: '2026-12-15T08:05:00.000Z',
+            untrustedContext: false,
+            status: 'applied',
+            createdAt: '2026-12-15T08:00:00.000Z',
+            sessionId: 'manual',
+          }],
+          recentMemoryApplies: recentApplies,
+        })
+      }
+      if (input.startsWith('api/cabinet.file')) {
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? 'USER.md'
+        return jsonRes({ ok: true, key, content: key === 'USER.md' ? userMd : '', sha256: userSha })
+      }
+      if (input === 'api/cabinet.memory-item' && init?.method === 'POST') {
+        const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Record<string, unknown>
+        itemCalls.push(body)
+        const bulletText = typeof body.bullet === 'string' ? body.bullet : ''
+        if (body.action === 'add' && body.replaces == null && bulletText.includes('汇报风格')) {
+          return new Response(JSON.stringify({
+            ok: false,
+            errorCode: 'same_heading_conflict',
+            existingClaim: '**汇报风格**：结论先行',
+            error: 'same heading exists',
+          }), { status: 409, headers: { 'content-type': 'application/json' } })
+        }
+        if (body.action === 'add' && body.replaces != null) {
+          userMd = userMd.replace('- **汇报风格**：结论先行', `- ${bulletText}`)
+          userSha = 'sha-m3-2'
+          return jsonRes({ ok: true, key: 'USER.md', changed: true, content: userMd, sha256: userSha, recentMemoryApplies: recentApplies })
+        }
+        if (body.action === 'edit') {
+          if (failNextEdit409) {
+            failNextEdit409 = false
+            return new Response(JSON.stringify({
+              ok: false,
+              errorCode: 'file_modified',
+              error: 'modified externally',
+            }), { status: 409, headers: { 'content-type': 'application/json' } })
+          }
+          const targetText = typeof body.targetLine === 'string' ? body.targetLine : ''
+          userMd = userMd.replace(targetText, `- ${bulletText}`)
+          userSha = 'sha-m3-3'
+          return jsonRes({ ok: true, key: 'USER.md', changed: true, content: userMd, sha256: userSha, recentMemoryApplies: recentApplies })
+        }
+        if (body.action === 'undo') {
+          if (body.opId === 'op-3-ext') {
+            return new Response(JSON.stringify({
+              ok: false,
+              errorCode: 'needs_attention',
+              error: 'line changed externally',
+            }), { status: 409, headers: { 'content-type': 'application/json' } })
+          }
+          recentApplies = recentApplies.map(a => (a.opId === body.opId ? { ...a, status: 'reverted' } : a))
+          return jsonRes({ ok: true, key: 'USER.md', content: userMd, sha256: userSha, recentMemoryApplies: recentApplies })
+        }
+      }
+      return jsonRes({ ok: true })
+    })
+
+    const unbind = bindLocaleSource({
+      register: () => () => {},
+      getSnapshot: () => ({ active: 'zh-CN' }),
+      subscribe: () => () => {},
+    })
+    let overlayView: ReturnType<typeof render> | undefined
+    try {
+      const store = new CabinetClientStore(fetchMock)
+      await store.refresh()
+      const overlayCtx = {
+        root: {},
+        effect: (fn: () => () => void) => fn(),
+        slots: {
+          inject: (_n: string, f: () => unknown) => f(),
+          register: (_d: { name: string }, comp: (props: never) => unknown) => {
+            overlayView = render(React.createElement(comp as () => React.ReactElement))
+            return () => {}
+          },
+        },
+      }
+      registerToastOverlay(overlayCtx)
+
+      const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+      const view = render(React.createElement(Hub))
+      await waitFor(() => {
+        expect(view.getByTestId('dsha-memhub-user').textContent).toContain('结论先行')
+      })
+
+      // 1. Clicking bullet text toggles inline detail drawer with manual-edit date & external-seat scope
+      fireEvent.click(view.getByText(/结论先行/u))
+      const detail = view.getByTestId('dsha-memhub-user-prov-detail-0')
+      expect(detail.textContent).toContain('你于 12/15 手动修改')
+      expect(detail.textContent).toContain('含可联网查证的外联幕僚')
+
+      // 2. Quick-add with same heading surfaces 409 conflict bar and allows explicit overwrite
+      fireEvent.change(view.getByTestId('dsha-memhub-quick-input'), { target: { value: '**汇报风格**：一页纸汇总' } })
+      fireEvent.click(view.getByTestId('dsha-memhub-quick-submit'))
+      await waitFor(() => {
+        expect(view.getByTestId('dsha-memhub-same-heading-conflict')).toBeTruthy()
+      })
+      fireEvent.click(view.getByTestId('dsha-memhub-same-heading-replace'))
+      await waitFor(() => {
+        expect(view.queryByTestId('dsha-memhub-same-heading-conflict')).toBeNull()
+      })
+      expect(itemCalls.some(c => c.action === 'add' && c.replaces === '**汇报风格**：结论先行')).toBe(true)
+
+      // 3. Inline edit 409 file_modified preserves unsaved draft & warns via toast
+      failNextEdit409 = true
+      fireEvent.click(view.getByTestId('dsha-memhub-user-edit-1'))
+      const ta = view.container.querySelector('textarea') as HTMLTextAreaElement
+      fireEvent.change(ta, { target: { value: '**偏好项**：周四提前定稿' } })
+      fireEvent.click(view.getByTestId('dsha-memhub-user-inline-save'))
+      await waitFor(() => {
+        expect(document.body.textContent).toContain('文件已被外部修改')
+      })
+      expect((view.container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('**偏好项**：周四提前定稿')
+
+      // 4. Recent Changes stack allows independent out-of-order Undo (#1 undone, #2/#3 remain)
+      expect(view.getByTestId('dsha-memhub-recent-changes')).toBeTruthy()
+      fireEvent.click(view.getByTestId('dsha-memhub-undo-op-1'))
+      await waitFor(() => {
+        expect(view.queryByTestId('dsha-memhub-recent-op-1')).toBeNull()
+      })
+      expect(view.getByTestId('dsha-memhub-recent-op-2')).toBeTruthy()
+      expect(view.getByTestId('dsha-memhub-recent-op-3-ext')).toBeTruthy()
+
+      // 5. Undo returning 409 needs_attention offers toast CTA jumping directly to Background Organize view
+      fireEvent.click(view.getByTestId('dsha-memhub-undo-op-3-ext'))
+      await waitFor(() => {
+        expect(document.body.textContent).toContain('前往处理')
+      })
+      const jumpBtn = [...document.body.querySelectorAll('button')].find(b => b.textContent === '前往处理')
+      expect(jumpBtn).toBeDefined()
+      fireEvent.click(jumpBtn as HTMLButtonElement)
+      expect(view.getByTestId('dsha-memhub-dream-view')).toBeTruthy()
+
+      view.unmount()
+      overlayView?.unmount()
     } finally {
       unbind()
     }

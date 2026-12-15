@@ -4,7 +4,10 @@
  * Stays within Layer 1 (`src/client/panels/`) and consumes only Layer 0 contracts (`../contract/*`),
  * local stylesheet tokens, and `import type` from `../../core/types.ts`.
  */
-import type { GrowthProposalRecord, MemoryBudgetReport, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
+import type {
+  GrowthProposalRecord, MemoryBudgetReport, MemoryConflict,
+  MemoryProposalRecord, MemoryWriteSourceKind,
+} from '../../core/types.ts'
 import type { ReactElement, ReactNode } from 'react'
 import type { CabinetClientStore } from '../contract/api'
 import { tr } from '../contract/i18n'
@@ -48,7 +51,7 @@ export interface MemoryDraftCache {
   quickText?: string | undefined
   editingKey?: string | undefined
   draftText?: string | undefined
-  inlineEdit?: { key: string; lineIndex: number; value: string; original: string } | undefined
+  inlineEdit?: { key: string; lineIndex: number; value: string; original: string; rawTarget: string } | undefined
   editSkill?: EditSkillState | undefined
   lens?: HubLens | undefined
   subView?: HubSubView | undefined
@@ -103,6 +106,32 @@ export function describeCarryBudget(
 
 const ORIGIN_LABEL: Readonly<Record<string, readonly [zh: string, en: string]>> = {
   reflection: ['后台归纳', 'Background reflection'],
+}
+
+/** Read string/record fields attached to a `CabinetApiError` without unsafe casts. */
+export function readApiErrorDetails(details: unknown): Readonly<Record<string, unknown>> {
+  const out: Record<string, unknown> = {}
+  if (typeof details === 'object' && details != null && !Array.isArray(details)) {
+    for (const [k, v] of Object.entries(details)) out[k] = v
+  }
+  return out
+}
+
+/** Human-facing label for a `MemoryWriteSourceKind` entry inside Recent Changes / DREAM views. */
+export function formatApplySourceLabel(sourceKind: MemoryWriteSourceKind, lang: 'zh' | 'en'): string {
+  switch (sourceKind) {
+    case 'auto_clean': return tr('自动精简', 'Auto-tidy', lang)
+    case 'dream_apply': return tr('后台整理', 'Organize', lang)
+    case 'conflict_resolve': return tr('冲突裁决', 'Conflict resolved', lang)
+    case 'manual_edit': return tr('手动修改', 'Edited', lang)
+  }
+}
+
+/** Readable target name (`关于你` / `一起记得的事`) hiding raw filenames in default views. */
+export function formatMemoryTargetLabel(targetFile: string, lang: 'zh' | 'en'): string {
+  if (targetFile === 'USER.md') return tr('关于你', 'About You', lang)
+  if (targetFile === 'shared/MEMORY.md') return tr('一起记得的事', 'Shared Context', lang)
+  return targetFile
 }
 
 export function memoryBadge(

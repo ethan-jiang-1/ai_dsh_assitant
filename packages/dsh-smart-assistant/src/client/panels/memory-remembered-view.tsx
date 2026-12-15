@@ -17,9 +17,10 @@ import {
 } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
 import {
-  describeCarryBudget, emptyRow, memoryBadge, sec, secHead,
+  describeCarryBudget, emptyRow, formatApplySourceLabel, formatMemoryTargetLabel,
+  memoryBadge, sec, secHead,
 } from './memory-hub-helpers'
-import { groupMemoryEntries, parseMemoryEntries, type ParsedMemoryEntry } from './memory-parse'
+import { formatShortDate, groupMemoryEntries, parseMemoryEntries, type ParsedMemoryEntry } from './memory-parse'
 import styles from './panels.module.css'
 
 export interface RememberedViewProps {
@@ -36,7 +37,7 @@ export interface RememberedViewProps {
   readonly draftText: string
   readonly sourceDirty: boolean
   readonly discardPending: boolean
-  readonly inlineEdit: { key: string; lineIndex: number; value: string; original: string } | undefined
+  readonly inlineEdit: { key: string; lineIndex: number; value: string; original: string; rawTarget: string } | undefined
   readonly inlineDirty: boolean
   readonly inlineDiscardPending: boolean
   readonly expandedProv: readonly string[]
@@ -58,7 +59,7 @@ export interface RememberedViewProps {
   readonly onCancelEdit: () => void
   readonly onDiscardEdit: () => void
   readonly onSaveEdit: () => void
-  readonly onBeginInlineEdit: (key: string, lineIndex: number, text: string) => void
+  readonly onBeginInlineEdit: (key: string, lineIndex: number, text: string, rawTarget: string) => void
   readonly onChangeInlineEdit: (value: string) => void
   readonly onKeepInlineEdit: () => void
   readonly onCancelInlineEdit: () => void
@@ -67,6 +68,7 @@ export interface RememberedViewProps {
   readonly onAcceptInlineProposal: (p: MemoryProposalRecord) => void
   readonly onForgetEntry: (key: string, entry: ParsedMemoryEntry, matched?: MemoryProposalRecord) => void
   readonly onToggleWhy: (provKey: string) => void
+  readonly onUndoApply: (opId: string) => void
   readonly onAcceptConflict: (c: MemoryConflict) => void
   readonly onKeepConflict: (c: MemoryConflict) => void
   readonly onConfirmProposal: (id: string) => void
@@ -92,13 +94,14 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
     memSeatId, seatMem, onLoadAll, onOpenDream,
     onStartEdit, onChangeDraft, onKeepDraft, onCancelEdit, onDiscardEdit, onSaveEdit,
     onBeginInlineEdit, onChangeInlineEdit, onKeepInlineEdit, onCancelInlineEdit,
-    onDiscardInlineEdit, onSaveInlineEdit, onAcceptInlineProposal, onForgetEntry, onToggleWhy,
+    onDiscardInlineEdit, onSaveInlineEdit, onAcceptInlineProposal, onForgetEntry, onToggleWhy, onUndoApply,
     onAcceptConflict, onKeepConflict, onConfirmProposal, onDismissProposal,
     onChangeGrowthDraft, onApproveGrowth, onDismissGrowth, onRevertGrowth,
     onSelectSeat, onRetrySeatMem,
   } = props
 
   const history = state.memoryProposalHistory ?? []
+  const recentChanges = (state.recentMemoryApplies ?? []).filter(a => a.status === 'committed').slice(0, 10)
   const tSave = t('保存', 'Save')
   const tRetry = t('重试加载', 'Retry')
   const tDismiss = t('忽略', 'Dismiss')
@@ -115,7 +118,6 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
     || parsedShared.length === 0
   const showSharedCard = editingKey === 'shared/MEMORY.md'
     || fileReady['shared/MEMORY.md'] === false
-    || q !== ''
     || parsedShared.length > 0
 
   const renderEntryRow = (
@@ -132,11 +134,13 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
     const provKey = `${key}:${item.lineIndex}`
     const expanded = expandedProv.includes(provKey)
     const badge = memoryBadge(proposal, lang)
+    const isManualEdited = proposal?.sourceKind === 'manual_edit' || proposal?.editedAt != null
+    const editDate = formatShortDate(proposal?.editedAt ?? proposal?.createdAt)
     const quoteText = proposal?.sourceQuote?.trim() || item.inlineQuote?.trim()
     const synthText = proposal?.synthesis?.trim() || item.inlineSynthesis?.trim()
     const hasQuote = quoteText != null && quoteText !== ''
-    const hasProvDetail = proposal != null || hasQuote || (synthText != null && synthText !== '')
     const shownText = compactText ? item.displayBody : item.text
+    const rawTarget = `- ${item.rawText}`
     const metaTags = [
       proposal?.scope != null ? t(`作用域 ${proposal.scope}`, `Scope ${proposal.scope}`) : undefined,
       proposal?.confidence != null
@@ -144,6 +148,10 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
         : undefined,
       proposal?.reviewTrigger != null ? t(`复审 ${proposal.reviewTrigger}`, `Review ${proposal.reviewTrigger}`) : undefined,
     ].filter((x): x is string => x != null)
+    const scopeDisclosure = t(
+      '谁能用：所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）',
+      'Who uses this: All advisors (including web-connected external seats; keep sensitive data in confidential KB or sealed seats)',
+    )
 
     return (
       <li key={String(item.lineIndex)} className={cls(sharedStyles.memItem, styles.col4)} style={{ alignItems: 'stretch' }}>
@@ -173,10 +181,27 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
                 saveId: `${testId}-inline-save`,
               })}
             </div>
-          ) : <span key="tx" className={styles.wrapTxt}>{renderInlineBold(shownText)}</span>,
+          ) : (
+            <span
+              key="tx"
+              role="button"
+              tabIndex={0}
+              aria-expanded={expanded}
+              className={cls(styles.wrapTxt, styles.memRowBtn)}
+              onClick={() => { onToggleWhy(provKey) }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onToggleWhy(provKey)
+                }
+              }}
+            >
+              {renderInlineBold(shownText)}
+            </span>
+          ),
           !isInline && cardReady ? (
             <span key="pen" className={sharedStyles.memPencil} data-dsha-mem-pencil="1">
-              {smBtn('ghost', NIcon('Edit', 13), () => { onBeginInlineEdit(key, item.lineIndex, item.rawText) }, {
+              {smBtn('ghost', NIcon('Edit', 13), () => { onBeginInlineEdit(key, item.lineIndex, item.rawText, rawTarget) }, {
                 'aria-label': t(`行内编辑：${item.text.slice(0, 24)}`, `Edit item: ${item.text.slice(0, 24)}`),
                 title: t('点击原地修改', 'Edit inline'),
               })}
@@ -186,9 +211,11 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
         <div className={styles.memProv} data-dsha-mem-prov="1" data-testid={`${testId}-prov-${item.lineIndex}`}>
           {nTag(badge.tone, badge.label)}
           <span className={sharedStyles.viewMuted}>
-            {proposal != null
-              ? t(`来源会话 ${readableSessionRef(state, proposal.sessionId)}`, `From ${readableSessionRef(state, proposal.sessionId)}`)
-              : t('（手动编辑或内建模板）', '(manual edit or built-in)')}
+            {isManualEdited
+              ? t(`你于 ${editDate || '最近'} 手动修改`, `Edited by you${editDate ? ` (${editDate})` : ''}`)
+              : proposal != null
+                ? t(`来源会话 ${readableSessionRef(state, proposal.sessionId)}`, `From ${readableSessionRef(state, proposal.sessionId)}`)
+                : t('（手动编辑或内建模板）', '(manual edit or built-in)')}
           </span>
           <span className={sharedStyles.memAct} data-dsha-mem-act="1" style={{ marginLeft: 'auto' }}>
             {proposal?.status === 'pending'
@@ -198,25 +225,23 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
                 'aria-label': t(`确认记住：${item.text.slice(0, 24)}`, `Accept memory: ${item.text.slice(0, 24)}`),
               }))
               : null}
-            {smBtn('ghost', t('改', 'Edit'), () => { onBeginInlineEdit(key, item.lineIndex, item.rawText) }, mTid(`edit-${item.lineIndex}`, {
+            {smBtn('ghost', t('改', 'Edit'), () => { onBeginInlineEdit(key, item.lineIndex, item.rawText, rawTarget) }, mTid(`edit-${item.lineIndex}`, {
               key: 'ed',
               disabled: busy || isInline || !cardReady,
               'aria-label': t(`改：${item.text.slice(0, 24)}`, `Edit: ${item.text.slice(0, 24)}`),
             }))}
             {cardReady
-              ? smBtn('ghost', t('别记', 'Forget'), () => { onForgetEntry(key, item, proposal) }, mTid(`forget-${item.lineIndex}`, {
+              ? smBtn('ghost', t('忘掉', 'Forget'), () => { onForgetEntry(key, item, proposal) }, mTid(`forget-${item.lineIndex}`, {
                 key: 'fg',
                 disabled: busy || isInline,
-                'aria-label': t(`别记：${item.text.slice(0, 24)}`, `Forget: ${item.text.slice(0, 24)}`),
+                'aria-label': t(`忘掉：${item.text.slice(0, 24)}`, `Forget: ${item.text.slice(0, 24)}`),
               }))
               : null}
-            {hasProvDetail
-              ? smBtn('ghost', t('为什么记这个', 'Why this?'), () => { onToggleWhy(provKey) }, mTid(`why-${item.lineIndex}`, {
-                key: 'why',
-                'aria-expanded': expanded,
-                'aria-label': t(`为什么记这个：${item.text.slice(0, 24)}`, `Why this: ${item.text.slice(0, 24)}`),
-              }))
-              : null}
+            {smBtn('ghost', t('为什么记这个', 'Why this?'), () => { onToggleWhy(provKey) }, mTid(`why-${item.lineIndex}`, {
+              key: 'why',
+              'aria-expanded': expanded,
+              'aria-label': t(`为什么记这个：${item.text.slice(0, 24)}`, `Why this: ${item.text.slice(0, 24)}`),
+            }))}
             {expanded && proposal != null && ctx.uiWorkspace != null
               ? smBtn('ghost', t('跳回源会话', 'Open source chat'), () => {
                 openSessionAndClose(ctx, proposal.sessionId)
@@ -224,14 +249,24 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
               : null}
           </span>
         </div>
-        {expanded && hasProvDetail ? (
-          <div className={sharedStyles.viewMuted} data-testid={`${testId}-prov-detail-${item.lineIndex}`}>
-            {hasQuote
-              ? t(`原话：「${quoteText}」`, `Verbatim: "${quoteText}"`)
-              : proposal?.origin === 'user-explicit'
-                ? t('由你确认记入（未附逐字原话引文）。', 'Confirmed by you (no verbatim quote recorded).')
-                : t('没有逐字原话：这条是主理人的综合判断。', 'No verbatim quote: this line is assistant synthesis.')}
-            {synthText != null && synthText !== '' ? t(` · 引申：${synthText}`, ` · Inferred: ${synthText}`) : null}
+        {expanded ? (
+          <div className={cls(sharedStyles.viewMuted, styles.memDetailDrawer)} data-testid={`${testId}-prov-detail-${item.lineIndex}`}>
+            <div>
+              {isManualEdited
+                ? t(
+                  `你于 ${editDate || '最近'} 手动修改${hasQuote ? `（原曾源自：「${quoteText}」）` : '。'}`,
+                  `Edited by you${editDate ? ` on ${editDate}` : ''}${hasQuote ? ` (originally from "${quoteText}")` : '.'}`,
+                )
+                : hasQuote
+                  ? t(`原话：「${quoteText}」`, `Verbatim: "${quoteText}"`)
+                  : proposal?.origin === 'user-explicit'
+                    ? t('由你确认记入（未附逐字原话引文）。', 'Confirmed by you (no verbatim quote recorded).')
+                    : proposal != null
+                      ? t('没有逐字原话：这条是主理人的综合判断。', 'No verbatim quote: this line is assistant synthesis.')
+                      : t('由你直接写入或随包默认保留。', 'Added directly by you or included at setup.')}
+              {synthText != null && synthText !== '' ? t(` · 引申：${synthText}`, ` · Inferred: ${synthText}`) : null}
+            </div>
+            <div>{scopeDisclosure}</div>
             {metaTags.length > 0 ? row(metaTags.map(m => <span key={m}>{nTag('quiet', m)}</span>), { style: { marginTop: '4px', gap: '4px' } }) : null}
           </div>
         ) : null}
@@ -556,6 +591,31 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
                   </div>
                 ),
         ]) : null,
+      ) : null}
+
+      {recentChanges.length > 0 ? sec(
+        'dsha-memhub-recent-changes',
+        secHead('Refresh', t(`最近变化（可独立撤销，${recentChanges.length}）`, `Recent Changes (undoable, ${recentChanges.length})`)),
+        card(recentChanges.map((ap) => {
+          const preview = ap.summary
+            ?? ap.linePatch.insertedLines[0]
+            ?? ap.linePatch.removedLines[0]
+            ?? formatMemoryTargetLabel(ap.targetFile, lang)
+          const dateLabel = formatShortDate(ap.updatedAt)
+          return (
+            <div key={ap.opId} className={styles.recentRow} data-testid={`dsha-memhub-recent-${ap.opId}`}>
+              <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+                {row([
+                  <span key="kind">{nTag('quiet', formatApplySourceLabel(ap.sourceKind, lang))}</span>,
+                  <span key="tgt" className={sharedStyles.viewMuted}>{formatMemoryTargetLabel(ap.targetFile, lang)}</span>,
+                  dateLabel !== '' ? <span key="dt" className={sharedStyles.viewMuted}>{dateLabel}</span> : null,
+                ], { style: { gap: '6px' } })}
+                <div className={styles.wrapTxt}>{preview}</div>
+              </div>
+              {smBtn('outline', t('撤销', 'Undo'), () => { onUndoApply(ap.opId) }, mId(`undo-${ap.opId}`, { disabled: busy }))}
+            </div>
+          )
+        })),
       ) : null}
     </div>
   )

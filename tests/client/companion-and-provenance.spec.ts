@@ -1287,6 +1287,11 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
         savedWrites.push(parseBodyJson(init) as { key: string; content: string })
         return Response.json({ ok: true })
       }
+      if (input.startsWith('api/cabinet.memory-item') && init?.method === 'POST') {
+        const b = parseBodyJson(init) as { targetFile: string; bullet?: string }
+        savedWrites.push({ key: b.targetFile, content: `- 原有重要偏好\n- ${b.bullet ?? ''}\n` })
+        return Response.json({ ok: true, key: b.targetFile, content: `- 原有重要偏好\n- ${b.bullet ?? ''}\n`, sha256: 'sha-383-2' })
+      }
       if (input.startsWith('api/cabinet.file')) {
         const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
         if (key === 'USER.md' && failUserRead) return Response.json({ ok: false, error: 'read boom' }, { status: 500 })
