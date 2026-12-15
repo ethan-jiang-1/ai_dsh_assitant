@@ -26,7 +26,7 @@ import { cabinetLogger, getOptionalCtxService, onAgentPresetSelected } from './o
 import type { CabinetHostService } from './service.ts'
 
 interface AgentPresetLease extends AsyncDisposable {
-  readonly key: NonNullable<Parameters<Context['tools']['schemas']>[0]>
+  readonly key: Parameters<Context['tools']['getAll']>[0]
 }
 
 interface AgentPresetsLike {
@@ -99,8 +99,8 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
 
   const currentGlobalToolNames = (): Set<string> => {
     const names = new Set<string>()
-    if (typeof ctx.tools.schemas === 'function') {
-      for (const s of ctx.tools.schemas()) {
+    if (typeof ctx.tools.getAll === 'function') {
+      for (const s of ctx.tools.getAll()) {
         if (s.name !== 'run_code' && !HOST_OWN_TOOLS.has(s.name)) {
           names.add(s.name)
         }
@@ -126,10 +126,10 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
       try {
         const lease = await acquireScope(preset)
         try {
-          if (!isActive() || typeof ctx.tools.schemas !== 'function') return
+          if (!isActive() || typeof ctx.tools.getAll !== 'function') return
           const globalsNow = currentGlobalToolNames()
           const scoped = new Set<string>()
-          for (const s of ctx.tools.schemas(lease.key)) {
+          for (const s of ctx.tools.getAll(lease.key)) {
             if (s.name !== 'run_code' && !HOST_OWN_TOOLS.has(s.name) && !globalsNow.has(s.name)) {
               scoped.add(s.name)
             }
@@ -233,9 +233,9 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
       presetToolsByPreset.set(livePreset, presetTools)
     }
 
-    if (!restrictDisposers.has(sid) && typeof agent.ctx.tools.schemas === 'function') {
+    if (!restrictDisposers.has(sid) && typeof agent.ctx.tools.getAll === 'function') {
       const globalsNow = currentGlobalToolNames()
-      for (const s of agent.ctx.tools.schemas(agent)) {
+      for (const s of agent.ctx.tools.getAll(agent)) {
         if (s.name !== 'run_code' && !HOST_OWN_TOOLS.has(s.name) && !globalsNow.has(s.name)) {
           presetTools.add(s.name)
         }

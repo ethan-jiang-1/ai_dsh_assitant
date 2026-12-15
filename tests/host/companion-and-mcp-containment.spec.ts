@@ -189,9 +189,9 @@ describe('Sentinel ToolPolicy, MCP 4-surface containment & Reference Companion B
 
     try {
       // ── 1. Surface A: Visible tool schemas (`tools.restrict({ allow })` fail-closed) ──
-      const genTools = new Set(genAgent.agent.ctx.tools.schemas(genAgent.agent).map(s => s.name))
-      const extTools = new Set(extAgent.agent.ctx.tools.schemas(extAgent.agent).map(s => s.name))
-      const sealedTools = new Set(sealedAgent.agent.ctx.tools.schemas(sealedAgent.agent).map(s => s.name))
+      const genTools = new Set(genAgent.agent.ctx.tools.getAll(genAgent.agent).map(s => s.name))
+      const extTools = new Set(extAgent.agent.ctx.tools.getAll(extAgent.agent).map(s => s.name))
+      const sealedTools = new Set(sealedAgent.agent.ctx.tools.getAll(sealedAgent.agent).map(s => s.name))
 
       expect(genTools.has('mcp__crm__lookup')).toBe(true)
       expect(genTools.has('mcp__crm__send_email')).toBe(true)
@@ -382,14 +382,14 @@ describe('Sentinel ToolPolicy, MCP 4-surface containment & Reference Companion B
         expect(toolsChangeCount).toBeGreaterThan(0)
         expect(toolsChangeCount).toBeLessThanOrEqual(8)
 
-        expect(genAgent.agent.ctx.tools.schemas(genAgent.agent).some(s => s.name === 'mcp__crm__notes')).toBe(true)
-        expect(extAgent.agent.ctx.tools.schemas(extAgent.agent).some(s => s.name === 'mcp__crm__notes')).toBe(true)
-        expect(sealedAgent.agent.ctx.tools.schemas(sealedAgent.agent).some(s => s.name === 'mcp__crm__notes')).toBe(false)
+        expect(genAgent.agent.ctx.tools.getAll(genAgent.agent).some(s => s.name === 'mcp__crm__notes')).toBe(true)
+        expect(extAgent.agent.ctx.tools.getAll(extAgent.agent).some(s => s.name === 'mcp__crm__notes')).toBe(true)
+        expect(sealedAgent.agent.ctx.tools.getAll(sealedAgent.agent).some(s => s.name === 'mcp__crm__notes')).toBe(false)
       } finally {
         disconnectNotes()
         offToolsChange()
       }
-      expect(genAgent.agent.ctx.tools.schemas(genAgent.agent).some(s => s.name === 'mcp__crm__notes')).toBe(false)
+      expect(genAgent.agent.ctx.tools.getAll(genAgent.agent).some(s => s.name === 'mcp__crm__notes')).toBe(false)
 
       // ── 7. Dogfooded `DeliverableVerifier` & PackSource registration + HMR unwind-to-zero ──
       expect(host.listPackSources().map(s => s.id)).toContain('reference-companion:legal-brief')
@@ -430,7 +430,7 @@ describe('Sentinel ToolPolicy, MCP 4-surface containment & Reference Companion B
 
       expect(host.listPackSources()).toEqual([])
       expect(host.listDeliverableVerifiers().map(v => v.id)).toEqual(['cabinet:builtin-deliverable'])
-      expect(genAgent.agent.ctx.tools.schemas(genAgent.agent).some(s => s.name === 'mcp__crm__lookup')).toBe(false)
+      expect(genAgent.agent.ctx.tools.getAll(genAgent.agent).some(s => s.name === 'mcp__crm__lookup')).toBe(false)
     } finally {
       await genAgent.dispose()
       await extAgent.dispose()
@@ -469,8 +469,8 @@ describe('Sentinel ToolPolicy, MCP 4-surface containment & Reference Companion B
     const extAgent = await createPresetAgent(ctx, host, { sessionId: 'day0-ext', presetId: 'cabinet-external' })
     try {
       // User YAML narrowed `mcp__crm__lookup` out of cabinet-external, while bash redline stays hard-denied.
-      expect(genAgent.agent.ctx.tools.schemas(genAgent.agent).some(s => s.name === 'mcp__crm__lookup')).toBe(true)
-      expect(extAgent.agent.ctx.tools.schemas(extAgent.agent).some(s => s.name === 'mcp__crm__lookup')).toBe(false)
+      expect(genAgent.agent.ctx.tools.getAll(genAgent.agent).some(s => s.name === 'mcp__crm__lookup')).toBe(true)
+      expect(extAgent.agent.ctx.tools.getAll(extAgent.agent).some(s => s.name === 'mcp__crm__lookup')).toBe(false)
       expect(host.evaluateToolPolicy(host.resolveEffectiveSeat(genAgent.agent), 'bash').allowed).toBe(false)
     } finally {
       await genAgent.dispose()

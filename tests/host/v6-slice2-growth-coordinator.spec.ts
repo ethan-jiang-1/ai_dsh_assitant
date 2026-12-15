@@ -48,8 +48,8 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
       seatId: specialistSeat.id,
     })
 
-    const primaryTools = harness.ctx.tools.schemas(primaryAgent).map(t => t.name)
-    const specTools = harness.ctx.tools.schemas(specAgent).map(t => t.name)
+    const primaryTools = harness.ctx.tools.getAll(primaryAgent).map(t => t.name)
+    const specTools = harness.ctx.tools.getAll(specAgent).map(t => t.name)
     expect(primaryTools).toContain('propose_skill')
     expect(primaryTools).toContain('ingest_knowledge')
     expect(specTools).toContain('propose_skill')
@@ -110,7 +110,7 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
 
     // HMR safety: dispose removes tools cleanly
     growth.dispose()
-    const toolsAfterDispose = harness.ctx.tools.schemas(primaryAgent).map(t => t.name)
+    const toolsAfterDispose = harness.ctx.tools.getAll(primaryAgent).map(t => t.name)
     expect(toolsAfterDispose).not.toContain('propose_skill')
     expect(toolsAfterDispose).not.toContain('ingest_knowledge')
   })

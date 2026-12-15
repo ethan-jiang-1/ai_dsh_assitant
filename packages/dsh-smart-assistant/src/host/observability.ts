@@ -23,7 +23,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSy
 import { dirname, join } from 'node:path'
 import { Logger, type Context, type Exporter, type Message } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Session, appendPluginRecord, type PluginRecordMap, type SessionSeq } from '@deepseek-ai/dsh-session'
+import { type PluginRecordMap, type SessionSeq } from '@deepseek-ai/dsh-session'
+import { Session, appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 
 /** Host log relative path under `DSH_HOME`. */
 export const CABINET_HOST_LOG_REL = 'logs/cabinet-host.log'

@@ -166,19 +166,19 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     })
     const sealedAgent = await harness.createAgent({ sessionId: 'sess-real-sealed', seatId: sealedSeat.id, presetId: 'cabinet-sealed' })
 
-    const genNames = new Set(harness.ctx.tools.schemas(genAgent).map(s => s.name))
+    const genNames = new Set(harness.ctx.tools.getAll(genAgent).map(s => s.name))
     expect(genNames.has('read_document')).toBe(true)
     expect(genNames.has('verify_deliverable')).toBe(true)
     expect(genNames.has('session_recall')).toBe(true)
     expect(genNames.has('cabinet_calc')).toBe(false)
 
-    const extNames = new Set(harness.ctx.tools.schemas(extAgent).map(s => s.name))
+    const extNames = new Set(harness.ctx.tools.getAll(extAgent).map(s => s.name))
     expect(extNames.has('read_document')).toBe(true)
     expect(extNames.has('verify_deliverable')).toBe(true)
     expect(extNames.has('session_recall')).toBe(false)
     expect(extNames.has('cabinet_calc')).toBe(false)
 
-    const sealedNames = new Set(harness.ctx.tools.schemas(sealedAgent).map(s => s.name))
+    const sealedNames = new Set(harness.ctx.tools.getAll(sealedAgent).map(s => s.name))
     expect(sealedNames.has('cabinet_calc')).toBe(true)
     expect(sealedNames.has('session_recall')).toBe(false)
 
@@ -256,8 +256,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     const sealedAgent = await harness.createAgent({ sessionId: 'sess-warn-real', seatId: sealedSeat.id, presetId: 'cabinet-sealed' })
     const primaryAgent = await harness.createAgent({ sessionId: 'sess-s3-primary-real', seatId: primarySeat.id, presetId: primarySeat.preset })
-    expect(harness.ctx.tools.schemas(primaryAgent).some(s => s.name === 'remember_preference')).toBe(true)
-    expect(harness.ctx.tools.schemas(sealedAgent).some(s => s.name === 'remember_preference')).toBe(false)
+    expect(harness.ctx.tools.getAll(primaryAgent).some(s => s.name === 'remember_preference')).toBe(true)
+    expect(harness.ctx.tools.getAll(sealedAgent).some(s => s.name === 'remember_preference')).toBe(false)
 
     const frozenBefore = await brainSectionText(harness, primaryAgent)
     const cleanOut = await execTool(harness.ctx, primaryAgent, 'rem-clean-1', 'remember_preference', {
@@ -431,14 +431,14 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     expect(harness.host.classifySessionRole(topicAgent)).toBe('primary-topic')
     expect(harness.host.resolveEffectiveSeat(topicAgent).id).toBe(primarySeat.id)
-    expect(harness.ctx.tools.schemas(topicAgent).some(s => s.name === 'remember_preference')).toBe(true)
+    expect(harness.ctx.tools.getAll(topicAgent).some(s => s.name === 'remember_preference')).toBe(true)
     const topicPrompt = await brainSectionText(harness, topicAgent)
     expect(topicPrompt).toContain('Dedicated topic thread')
     expect(topicPrompt).toContain('偏好：结论先行')
 
     expect(harness.host.classifySessionRole(outsideAgent)).toBe('ephemeral')
     expect(harness.host.resolveEffectiveSeat(outsideAgent).id).not.toBe(primarySeat.id)
-    expect(harness.ctx.tools.schemas(outsideAgent).some(s => s.name === 'remember_preference')).toBe(false)
+    expect(harness.ctx.tools.getAll(outsideAgent).some(s => s.name === 'remember_preference')).toBe(false)
     const ephemeralPrompt = await brainSectionText(harness, outsideAgent)
     expect(ephemeralPrompt).toContain('Ephemeral Ad-Hoc Session')
     expect(ephemeralPrompt).not.toContain('偏好：结论先行')
@@ -465,8 +465,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const sealedSid = await harness.roster!.ensureSeatSession(sealedSeat.id)
     const sealedAgent = harness.ctx.agents.get(SessionId(sealedSid))!
 
-    expect(harness.ctx.tools.schemas(dispatcherAgent).some(s => s.name === 'cabinet_ask')).toBe(true)
-    expect(harness.ctx.tools.schemas(sealedAgent).some(s => s.name === 'cabinet_ask')).toBe(false)
+    expect(harness.ctx.tools.getAll(dispatcherAgent).some(s => s.name === 'cabinet_ask')).toBe(true)
+    expect(harness.ctx.tools.getAll(sealedAgent).some(s => s.name === 'cabinet_ask')).toBe(false)
 
     // Simulate blank hijack appending cabinet-general selection on sealed seat -> sync restores cabinet-sealed
     sealedAgent.session.append('agent-preset/selected', { agentPreset: 'cabinet-general' })
@@ -1247,8 +1247,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(primaryAgent).toBeDefined()
     if (primaryAgent === undefined) return
 
-    expect(harness.ctx.tools.schemas(primaryAgent).some(s => s.name === 'revise_memory')).toBe(true)
-    expect(harness.ctx.tools.schemas(sealedAgent).some(s => s.name === 'revise_memory')).toBe(false)
+    expect(harness.ctx.tools.getAll(primaryAgent).some(s => s.name === 'revise_memory')).toBe(true)
+    expect(harness.ctx.tools.getAll(sealedAgent).some(s => s.name === 'revise_memory')).toBe(false)
 
     await execTool(harness.ctx, primaryAgent, 'rev-seed-1', 'remember_preference', {
       bullet: '**周报格式**：先写结论再写背景',

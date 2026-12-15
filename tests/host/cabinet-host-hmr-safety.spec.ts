@@ -41,7 +41,7 @@ const CABINET_ROSTER_TOOLS = ['cabinet_open_matter', 'cabinet_ask']
 const NATIVE_BUILT_INS = ['read', 'glob', 'skill']
 
 function toolNames(harness: RealCabinetHarness, agent: Parameters<typeof assembleContextFor>[0]): string[] {
-  return harness.ctx.tools.schemas(agent).map(s => s.name).sort()
+  return harness.ctx.tools.getAll(agent).map(s => s.name).sort()
 }
 
 async function hasBrainSection(harness: RealCabinetHarness, agent: Parameters<typeof assembleContextFor>[0]): Promise<boolean> {
@@ -163,7 +163,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     // Downward pruning hides write/edit from the LLM wire schemas via global tool-fs + native
     // tools.restrict() (ignoring unregistered `apply_patch` without throwing) AND denies execution via hard guard
     const beforeAssembled = await harness.ctx.systemPrompt.assemble(assembleContextFor(auditor))
-    const beforeWireTools = harness.ctx.tools.schemas(auditor).map(t => t.name).sort()
+    const beforeWireTools = harness.ctx.tools.getAll(auditor).map(t => t.name).sort()
     expect(beforeWireTools).toContain('read')
     expect(beforeWireTools).toContain('cabinet_calc')
     expect(beforeWireTools).not.toContain('write')
@@ -190,7 +190,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
 
     // Disposing cabinet-host restores native write/edit and removes the scoped skill provider
     await harness.hostFiber.dispose()
-    const afterWireTools = harness.ctx.tools.schemas(auditor).map(t => t.name).sort()
+    const afterWireTools = harness.ctx.tools.getAll(auditor).map(t => t.name).sort()
     expect(afterWireTools).toEqual(expect.arrayContaining(['read', 'write', 'edit']))
     expect(afterWireTools).not.toContain('cabinet_calc')
     const afterSkills = (await harness.ctx.skills.list({ cwd: harness.deskDir, scope: auditor })).map(s => s.name)

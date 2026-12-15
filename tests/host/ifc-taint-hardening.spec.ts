@@ -1216,10 +1216,10 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
       presetId: 'cabinet-sealed',
       sessionId: 'b624-switch',
     })
-    expect(harness.ctx.tools.schemas(switchAgent).some(s => s.name === 'web_search')).toBe(false)
+    expect(harness.ctx.tools.getAll(switchAgent).some(s => s.name === 'web_search')).toBe(false)
     await expect(apService.select(switchAgent, 'cabinet-external')).resolves.toBe('cabinet-external')
     await new Promise((resolve) => { setTimeout(resolve, 25) })
-    expect(harness.ctx.tools.schemas(switchAgent).some(s => s.name === 'web_search')).toBe(true)
+    expect(harness.ctx.tools.getAll(switchAgent).some(s => s.name === 'web_search')).toBe(true)
 
     // ── BUG-622: cabinet_calc blocks internal confidential KB access and always propagates filesRead taint ──
     const kbRoot = join(harness.dataDir, 'shared', 'knowledge')
@@ -1352,8 +1352,8 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
     expect(JSON.stringify(calcOkRes.content)).toContain('untrusted')
 
     // ── BUG-623: mutating seat capabilities & authorizedDirs hot-updates live session tools ──
-    expect(harness.ctx.tools.schemas(dynAgent).some(s => s.name === 'cabinet_calc')).toBe(true)
-    expect(harness.ctx.tools.schemas(dynAgent).some(s => s.name === 'session_recall')).toBe(false)
+    expect(harness.ctx.tools.getAll(dynAgent).some(s => s.name === 'cabinet_calc')).toBe(true)
+    expect(harness.ctx.tools.getAll(dynAgent).some(s => s.name === 'session_recall')).toBe(false)
 
     const mUpdate1 = harness.host.getManifest()
     harness.host.commitManifest({
@@ -1371,8 +1371,8 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
       )),
     }, mUpdate1.revision)
 
-    expect(harness.ctx.tools.schemas(dynAgent).some(s => s.name === 'cabinet_calc')).toBe(false)
-    expect(harness.ctx.tools.schemas(dynAgent).some(s => s.name === 'session_recall')).toBe(true)
+    expect(harness.ctx.tools.getAll(dynAgent).some(s => s.name === 'cabinet_calc')).toBe(false)
+    expect(harness.ctx.tools.getAll(dynAgent).some(s => s.name === 'session_recall')).toBe(true)
 
     const readDynamicAuth = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('b623-read-auth'),

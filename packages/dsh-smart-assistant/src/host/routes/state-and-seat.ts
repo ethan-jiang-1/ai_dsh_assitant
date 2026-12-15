@@ -541,9 +541,9 @@ function unsupportedNativeToolNames(
   const names = caps?.tools?.disableNativeTools ?? []
   if (names.length === 0) return []
   const allowed = new Set<string>(restrictableNativeToolsForPreset(preset))
-  const tools = ctx.get('tools') as { schemas?: () => readonly { name: string }[] } | undefined
-  if (typeof tools?.schemas === 'function') {
-    for (const schema of tools.schemas()) allowed.add(schema.name)
+  const tools = ctx.get('tools') as { getAll?: () => readonly { name: string }[] } | undefined
+  if (typeof tools?.getAll === 'function') {
+    for (const schema of tools.getAll()) allowed.add(schema.name)
   }
   for (const ownTool of HOST_OWN_TOOLS) allowed.delete(ownTool)
   allowed.delete('run_code')

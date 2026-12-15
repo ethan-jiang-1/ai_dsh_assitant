@@ -153,8 +153,8 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
     }
 
     const mountedTools = new Set<string>([
-      ...h.ctx.tools.schemas(chiefResolved.agent).map(s => s.name),
-      ...h.ctx.tools.schemas(financeResolved.agent).map(s => s.name),
+      ...h.ctx.tools.getAll(chiefResolved.agent).map(s => s.name),
+      ...h.ctx.tools.getAll(financeResolved.agent).map(s => s.name),
     ])
 
     const cabinetToolPattern = /`((?:cabinet_[a-z_]+|verify_deliverable|read_document|remember_preference|revise_memory|session_recall))`/g

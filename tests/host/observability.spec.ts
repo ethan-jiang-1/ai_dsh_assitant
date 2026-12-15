@@ -3,7 +3,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context, type Exporter, type Message } from '@deepseek-ai/cordis'
-import { SessionId, SessionStore, pluginRecordOf } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
+import { createDetachedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import {
   formatCabinetDiagnostics,
   installDiagnosticsCommand,
@@ -123,8 +125,8 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
   it('appends ignorable plugin:cabinet/* records on real Session without entering deriveMessages(), and safely defers on reentrant callbacks', async () => {
     const home = makeTemp()
     const ctx = new Context()
-    const store = new SessionStore(ctx)
-    const session = store.create(undefined, { meta: { cwd: home } })
+    new MemorySessionDataService(ctx)
+    const session = await createDetachedSession(ctx, { id: SessionId('sess-observability-trace'), meta: { cwd: home } })
 
     const seq1 = recordCabinetTrace(session, 'plugin:cabinet/ifc-gate', {
       kind: 'ifc-transfer',

@@ -251,7 +251,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
       })
       try {
         // 1. Restricted seat drops schedule_create & schedule_edit at wire schema level while keeping schedule_list
-        const restrictedSchemas = ctx.tools.schemas(restricted.agent).map(s => s.name)
+        const restrictedSchemas = ctx.tools.getAll(restricted.agent).map(s => s.name)
         expect(restrictedSchemas).not.toContain('schedule_create')
         expect(restrictedSchemas).not.toContain('schedule_edit')
         expect(restrictedSchemas).toContain('schedule_list')
@@ -275,7 +275,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
         expect(denied.isError).toBe(true)
 
         // 4. Peer seat on the same cabinet-general tier keeps schedule_create, schedule_edit, and tool:schedule
-        const peerSchemas = ctx.tools.schemas(peer.agent).map(s => s.name)
+        const peerSchemas = ctx.tools.getAll(peer.agent).map(s => s.name)
         expect(peerSchemas).toEqual(expect.arrayContaining(['schedule_create', 'schedule_edit', 'schedule_list']))
         const peerPrompt = await ctx.systemPrompt.assemble(assembleContextFor(peer.agent))
         const nonEmptyPeerSchedule = peerPrompt.sections.filter(
@@ -287,7 +287,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
         const hostEntry = [...ctx.loader.entries()].find(entry => entry.options.id === 'cabinet-host')
         expect(hostEntry?.fiber).toBeDefined()
         await hostEntry?.fiber?.dispose()
-        const unwoundSchemas = ctx.tools.schemas(restricted.agent).map(s => s.name)
+        const unwoundSchemas = ctx.tools.getAll(restricted.agent).map(s => s.name)
         expect(unwoundSchemas).toEqual(expect.arrayContaining(['schedule_create', 'schedule_edit']))
       } finally {
         await restricted.dispose()
@@ -307,7 +307,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
       agentOptions: { provider: 'mock', model: 'mock' },
     })
     try {
-      const names = ctx.tools.schemas(handle.agent).map(schema => schema.name).sort()
+      const names = ctx.tools.getAll(handle.agent).map(schema => schema.name).sort()
       // Always bound by `installVerifyTools` for every cabinet tier.
       expect(names).toEqual(expect.arrayContaining(['read_document', 'verify_deliverable']))
       // `session_recall` is registered only where the built-in session-query service exists; the
@@ -329,7 +329,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
       agentOptions: { provider: 'mock', model: 'mock' },
     })
     try {
-      const names = ctx.tools.schemas(handle.agent).map(schema => schema.name).sort()
+      const names = ctx.tools.getAll(handle.agent).map(schema => schema.name).sort()
       expect(names).not.toContain('read_document')
       expect(names).not.toContain('verify_deliverable')
       expect(names).not.toContain('session_recall')
@@ -662,7 +662,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
 
   it('hoists tool-fs globally with applyPatch=false and explicitly disables ui-agent-team, skill-office, and headless tool-agent-team', async () => {
     const { ctx } = await bootHostPlane('tool-fs-and-022-overrides', true)
-    const toolNames = new Set(ctx.tools.schemas().map(s => s.name))
+    const toolNames = new Set(ctx.tools.getAll().map(s => s.name))
     expect(toolNames.has('read')).toBe(true)
     expect(toolNames.has('write')).toBe(true)
     expect(toolNames.has('edit')).toBe(true)
