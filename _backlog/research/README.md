@@ -77,6 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
+| [261215-dream-memory-and-skill-consolidation](261215-dream-memory-and-skill-consolidation/README.md) | 网上所说的「DREAM 机制」（定时/空闲整理 memory、skill）到底是什么，有哪些真实实现，值不值得为私人助理借鉴 | 用户（立题人）；本仓记忆/技能自更新方向判据（待长出 issue） | [261215-dream-mechanism-research.md](261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

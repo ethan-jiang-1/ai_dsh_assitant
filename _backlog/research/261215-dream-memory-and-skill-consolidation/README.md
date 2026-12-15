@@ -14,6 +14,7 @@ opened: 2026-12-15
 ## 材料
 | 文件 | 作用 | 日期 |
 |---|---|---|
+| [261215-dream-mechanism-research.md](./261215-dream-mechanism-research.md) | 一手来源调研：OpenAI / Anthropic / 火山方舟 / Letta / OpenClaw 各家 dreaming 机制对照、触发模型、失败模式、六部件机制解剖与本仓可借鉴/不适用清单 | 2026-12-15 |
 
 ## 状态说明
 
