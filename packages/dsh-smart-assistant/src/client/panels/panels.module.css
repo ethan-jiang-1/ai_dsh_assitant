@@ -434,3 +434,27 @@ html body .searchBox input:focus-visible {
 .recentRow:last-child {
   border-bottom: none;
 }
+
+.dreamDiffGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.diffBox {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-tertiary, rgba(127, 127, 127, 0.22));
+  background: var(--dsw-alias-bg-secondary, rgba(127, 127, 127, 0.04));
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.diffPre {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 12px;
+}

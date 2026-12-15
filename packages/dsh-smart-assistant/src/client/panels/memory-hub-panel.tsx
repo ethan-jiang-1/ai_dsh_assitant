@@ -29,6 +29,7 @@ import {
   type HubSubView,
   type RiskModalState,
 } from './memory-hub-helpers'
+import { DreamRecoveryTab } from './dream-tab'
 import type { ParsedMemoryEntry } from './memory-parse'
 import { MemoryPlaybooksView } from './memory-playbooks-view'
 import { MemoryRememberedView } from './memory-remembered-view'
@@ -186,26 +187,30 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       }))
     }
 
+    const execUndoApply = async (opId: string): Promise<void> => {
+      try {
+        const res = await store.memoryItem({ action: 'undo', opId })
+        syncMemoryItemResult(res)
+        await loadAll()
+        toastOk(t('已撤销该项变更', 'Undone'))
+      } catch (e: unknown) {
+        if (e instanceof CabinetApiError && e.status === 409 && e.errorCode === 'needs_attention') {
+          clearCabinetToast()
+          toastWarn(
+            t('该条后续又被修改过，请前往「后台整理记录与恢复」处理冲突。', 'This line changed afterward; resolve it in Organize & Recovery.'),
+            {
+              actions: [{ label: t('前往处理', 'Review & recover'), onClick: () => { setSubView('dream') } }],
+            },
+          )
+          void store.refresh(true)
+          return
+        }
+        onErr(e, 4500)
+      }
+    }
+
     const undoApply = (opId: string): void => {
-      lock(() =>
-        store.memoryItem({ action: 'undo', opId }).then(async (res) => {
-          syncMemoryItemResult(res)
-          await loadAll()
-          toastOk(t('已撤销该项变更', 'Undone'))
-        }, (e: unknown) => {
-          if (e instanceof CabinetApiError && e.status === 409 && e.errorCode === 'needs_attention') {
-            clearCabinetToast()
-            toastWarn(
-              t('该条后续又被修改过，请前往「后台整理记录与恢复」处理冲突。', 'This line changed afterward; resolve it in Organize & Recovery.'),
-              {
-                actions: [{ label: t('前往处理', 'Review & recover'), onClick: () => { setSubView('dream') } }],
-              },
-            )
-            void store.refresh(true)
-            return
-          }
-          onErr(e, 4500)
-        }))
+      lock(() => execUndoApply(opId))
     }
 
     const runMemoryMutation = (
@@ -577,28 +582,17 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         ) : null,
 
         ...(subView === 'dream' ? [
-          <div key="dream-stub" data-testid="dsha-memhub-dream-view">
-            {sec(
-              'dsha-memhub-dream-sec',
-              secHead(
-                'Think',
-                t('后台整理记录与恢复', 'Background Organize & Recovery'),
-                smBtn('ghost', t('返回', 'Back'), () => { setSubView('main') }, mId('dream-back')),
-              ),
-              card([
-                <div key="ds" className={sharedStyles.viewMuted}>
-                  {state.dreamStatus?.running
-                    ? t('后台正在整理并核对记忆…', 'Background consolidation is running…')
-                    : t('查看整理记录、冲突恢复或立即触发一次后台整理。', 'Inspect consolidation runs, recover edits, or organize now.')}
-                </div>,
-                row([
-                  smBtn('primary', t('现在整理', 'Organize now'), () => {
-                    run(() => store.postDreamAction({ action: 'run', force: true }), t('已发起整理', 'Consolidation requested'))
-                  }, mId('dream-run', { disabled: busy })),
-                ], { key: 'da', className: styles.mt6 }),
-              ]),
-            )}
-          </div>,
+          <DreamRecoveryTab
+            key="dream-view"
+            store={store}
+            state={state}
+            lang={lang}
+            t={t}
+            parentBusy={busy}
+            onBack={() => { setSubView('main') }}
+            onJumpToConflicts={() => { setLens('remembered'); setSubView('main') }}
+            onUndoApply={execUndoApply}
+          />,
         ] : subView === 'raw' ? [
           <div key="raw-view" data-testid="dsha-memhub-raw-view">
             {sec(
