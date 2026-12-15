@@ -30,7 +30,7 @@ import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/cli
 import { applyTurnIntentWithSync, registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/conversation/composer-controls'
 import { createReaderTabBody, createRightSidebarGuide, encodeReaderResource, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
 import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
-import { cleanPreview, createMemoryView, createProgressView } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
+import { cleanPreview, createProgressView } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
 import { createHeroSeatChip } from '../../packages/dsh-smart-assistant/src/client/conversation/sidebar-slots'
 import sharedStyles from '../../packages/dsh-smart-assistant/src/client/contract/shared.module.css'
 import convStyles from '../../packages/dsh-smart-assistant/src/client/conversation/conversation.module.css'
@@ -423,7 +423,12 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
     const original = store.commitmentsOp.bind(store)
     store.commitmentsOp = (payload: never) => { calls.push(payload); return original(payload) }
 
-    const Panel = createMemoryHubPanel(ctx, store)
+    const HubCheck = createMemoryHubPanel(ctx, store)
+    const mh = await mount(React.createElement(HubCheck))
+    expect(mh.el.querySelector('[data-testid="dsha-memhub-overdue"]')).toBeNull()
+    mh.unmount()
+
+    const Panel = createRoutinesPanel(ctx, store)
     const m = await mount(React.createElement(Panel))
 
     const text = m.el.textContent ?? ''
@@ -839,15 +844,15 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     setNativeControlValue(ta, 'edited-user')
     await act(async () => { ta.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     await act(async () => { (pm.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    // User clicks Save while modified -> immediately switches to shared/MEMORY.md before resolveSaveA!
+    // User clicks Save while modified -> immediately switches to advisors/research/SOUL.md before resolveSaveA!
     const sel = pm.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
-    setNativeControlValue(sel, 'shared/MEMORY.md')
+    setNativeControlValue(sel, 'advisors/research/SOUL.md')
     await act(async () => { sel.dispatchEvent(new Event('change', { bubbles: true })); await Promise.resolve() })
     const confirmDiscard = [...document.querySelectorAll('button')].find(b => b.textContent?.includes('放弃') || b.textContent?.includes('Discard') || b.textContent?.includes('确认'))
     if (confirmDiscard) await act(async () => { confirmDiscard.click(); await Promise.resolve(); await Promise.resolve() })
     resolveSaveA()
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    // New file USER vs shared/MEMORY must NOT mark dirty!
+    // New file switch must NOT mark dirty!
     expect(pm.el.querySelector('[data-testid="dsha-file-dirty"]')).toBeNull()
     pm.unmount()
 
@@ -894,10 +899,10 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(sharedMod.css).toContain('minmax(min(300px,100%),1fr)')
     expect(sharedMod.css).toContain('overflow-wrap:anywhere')
 
-    const MemView = createMemoryView(makeCtx(), store)
-    const mv = await mount(React.createElement(MemView, { sessionId: SEAT.currentSessionId }))
+    const ProgView = createProgressView(makeCtx(), store)
+    const mv = await mount(React.createElement(ProgView, { sessionId: SEAT.currentSessionId }))
     await act(async () => {
-      mv.root.render(React.createElement(MemView, { sessionId: RESEARCH.currentSessionId }))
+      mv.root.render(React.createElement(ProgView, { sessionId: RESEARCH.currentSessionId }))
       await Promise.resolve()
     })
     mv.unmount()
@@ -942,7 +947,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       if (input.startsWith('api/cabinet.state')) return Response.json(slice3Payload)
       if (input.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
         const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
-        if (key === 'USER.md') return Response.json({ ok: true, key, content: userDisk })
+        if (key === 'USER.md' || key === 'advisors/chief/SOUL.md') return Response.json({ ok: true, key, content: userDisk })
         if (key === 'shared/commitments.md') return Response.json({
           ok: true, key,
           content: `- [ ] \`ov-1\` 周五前报送可信季度审计 <!-- session=${SEAT.currentSessionId} | turn=1 | quote=原话审计 | due=2026-11-20T00:00:00.000Z | dedupe=ov11 -->\n- [ ] \`ok-1\` 非过期正常待办 <!-- session=${SEAT.currentSessionId} | turn=1 | quote=q | dedupe=ok11 -->\n`,
@@ -969,22 +974,16 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     })
     await store.refresh()
 
-    // BUG-226 + BUG-231 + BUG-238: CabinetMainPanel draft survival, conflict double-click lock & seat form validation/auto-dir
+    // BUG-226: CabinetPanel protects SOUL.md draft survival across unmount; conflicts moved cleanly to MemoryHub
     const CabPanel = createCabinetPanel(makeCtx(), store)
     const cp1 = await mount(React.createElement(CabPanel))
     await act(async () => { (cp1.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     const ta = cp1.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement
     await act(async () => { setNativeControlValue(ta, `${USER_MEMORY}- 草稿未保存行\n`); ta.dispatchEvent(new Event('input', { bubbles: true })) })
     expect(cp1.el.querySelector('[data-testid="dsha-file-dirty"]')).not.toBeNull()
-    // BUG-231: double-click Keep existing -> sends only 1 conflict POST
-    const keepBtn = [...cp1.el.querySelectorAll('[data-testid="dsha-conflict-cfl-trusted"] button')].find(b => b.textContent === '保留原结论') as HTMLButtonElement
-    await act(async () => { keepBtn.click(); keepBtn.click(); await Promise.resolve() })
-    expect(conflictCalls).toBe(1)
-    expect(keepBtn.disabled).toBe(true)
-    resolveKeep?.()
-    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(cp1.el.querySelector('[data-testid="dsha-conflict-cfl-trusted"]')).toBeNull()
 
-    // Unmount and change USER.md on disk -> remount keeps dirty draft AND warns disk changed!
+    // Unmount and change file on disk -> remount keeps dirty draft AND warns disk changed!
     cp1.unmount()
     userDisk = `${USER_MEMORY}- 磁盘新写入\n`
     const cp2 = await mount(React.createElement(CabPanel))
@@ -1020,7 +1019,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     cp2.unmount()
     resetCabinetPanelDrafts()
 
-    // BUG-227 + BUG-232: MemoryHub filters conflicts/proposals/overdue, dedupes overdue, rejects whitespace restate
+    // BUG-227 + BUG-231 + BUG-232 + M1: MemoryHub filters conflicts (keep lock) without showing overdue;
+    // Progress/Routines host overdue and reject whitespace restate
     let overlayProm: Promise<{ el: HTMLElement; unmount: () => void }> | undefined
     const toastCtx: ClientContext = {
       ...makeCtx(),
@@ -1033,20 +1033,30 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const tm = (await overlayProm)!
     const Hub = createMemoryHubPanel(toastCtx, store)
     const hb = await mount(React.createElement(Hub))
-    expect(hb.el.querySelector('[data-testid="dsha-overdue-ov-1"]')).not.toBeNull()
-    expect(hb.el.querySelector('[data-testid="dsha-commit-ov-1"]')).toBeNull()
+    expect(hb.el.querySelector('[data-testid="dsha-overdue-ov-1"]')).toBeNull()
+    const keepBtn = hb.el.querySelector('[data-testid="dsha-memhub-conflict-keep-cfl-trusted"]') as HTMLButtonElement
+    await act(async () => { keepBtn.click(); keepBtn.click(); await Promise.resolve() })
+    expect(conflictCalls).toBe(1)
+    expect(keepBtn.disabled).toBe(true)
+    resolveKeep?.()
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
     const searchIn = hb.el.querySelector('input[type="search"]') as HTMLInputElement
     await act(async () => { setNativeControlValue(searchIn, '非过期正常'); searchIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     expect(hb.el.querySelector('[data-testid="dsha-memhub-conflicts"]')).toBeNull()
-    expect(hb.el.querySelector('[data-testid="dsha-memhub-overdue"]')).toBeNull()
-    await act(async () => { setNativeControlValue(searchIn, ''); searchIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
-    await act(async () => { (hb.el.querySelector('[data-testid="dsha-overdue-restate-ov-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    const edIn = hb.el.querySelector('[data-testid="dsha-overdue-ov-1"] textarea') as HTMLTextAreaElement
+    hb.unmount()
+
+    const RoutOv = createRoutinesPanel(toastCtx, store)
+    const rtOv = await mount(React.createElement(RoutOv))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(rtOv.el.querySelector('[data-testid="dsha-overdue-ov-1"]')).not.toBeNull()
+    expect(rtOv.el.querySelector('[data-testid="dsha-commit-ov-1"]')).toBeNull()
+    await act(async () => { (rtOv.el.querySelector('[data-testid="dsha-overdue-restate-ov-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const edIn = rtOv.el.querySelector('[data-testid="dsha-overdue-ov-1"] textarea') as HTMLTextAreaElement
     await act(async () => { setNativeControlValue(edIn, '   '); edIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     await act(async () => { edIn.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Enter', shiftKey: false, preventDefault: () => {} })); await Promise.resolve() })
     expect(commitCalls).toBe(0)
     expect(tm.el.textContent).toContain('承诺内容')
-    hb.unmount()
+    rtOv.unmount()
 
     // BUG-236 + BUG-237: AmbientDock focusDsp + trusted conflict + matter scoping, and pinMemory 404 toast
     const Dock = createAmbientDock(makeCtx(), store)
@@ -1105,7 +1115,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       }
       if (input.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
         const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
-        if (deferSharedRead && key === 'shared/MEMORY.md') {
+        if (deferSharedRead && key === 'advisors/research/SOUL.md') {
           return new Promise<Response>((r) => { readDeferred = r })
         }
         return Response.json({ ok: true, key, content: key === 'USER.md' && resolvedConflict ? '# 我的画像\n- 新偏好\n' : USER_MEMORY })
@@ -1166,7 +1176,9 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const srcTa = hb.el.querySelector('[data-testid="dsha-memhub-user-ta"]') as HTMLTextAreaElement
     await act(async () => { setNativeControlValue(srcTa, '# modified dirty'); srcTa.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     await act(async () => { srcTa.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Escape', preventDefault: () => {} })); await Promise.resolve() })
-    expect(hb.el.querySelector('[data-testid="dsha-memhub-user-discard-confirm"]')).not.toBeNull()
+    const discardConfirm = hb.el.querySelector('[data-testid="dsha-memhub-user-discard-confirm"]') as HTMLButtonElement
+    expect(discardConfirm).not.toBeNull()
+    await act(async () => { discardConfirm.click(); await Promise.resolve() })
     hb.unmount()
 
     // BUG-260(client) + BUG-304 + BUG-316: seatDraft survives tab switch; file save locked while loading;
@@ -1177,16 +1189,16 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const cp = await mount(React.createElement(CapPanel))
     await act(async () => { (cp.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
     expect(cp.el.querySelector('[data-testid="dsha-seat-form"]')).not.toBeNull()
-    // BUG-304: switch to brain tab and switch to shared/MEMORY.md while deferred read is still pending -> save disabled
+    // BUG-304: switch to brain tab and switch to advisors/research/SOUL.md while deferred read is still pending -> save disabled
     await act(async () => { (cp.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     const sel = cp.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
-    await act(async () => { setNativeControlValue(sel, 'shared/MEMORY.md'); sel.dispatchEvent(new Event('change', { bubbles: true })); await Promise.resolve() })
-    expect(sel.value).toBe('shared/MEMORY.md')
+    await act(async () => { setNativeControlValue(sel, 'advisors/research/SOUL.md'); sel.dispatchEvent(new Event('change', { bubbles: true })); await Promise.resolve() })
+    expect(sel.value).toBe('advisors/research/SOUL.md')
     expect(typeof readDeferred).toBe('function')
     const saveBtn = cp.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement
     expect(saveBtn.disabled).toBe(true)
     deferSharedRead = false
-    readDeferred?.(Response.json({ ok: true, key: 'shared/MEMORY.md', content: '# Shared\n' }))
+    readDeferred?.(Response.json({ ok: true, key: 'advisors/research/SOUL.md', content: '# Research Soul\n' }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     await act(async () => { (cp.el.querySelector('[data-testid="dsha-cab-tab-seats"]') as HTMLButtonElement).click(); await Promise.resolve() })
     expect(cp.el.querySelector('[data-testid="dsha-seat-form"]')).not.toBeNull()
@@ -1218,15 +1230,14 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(dk2.el.querySelector('[data-testid="dsha-dock-mem-dismiss-applied"]')).toBeNull()
     dk2.unmount()
 
-    // BUG-305: CabinetMemoryView error uses .err notice style & conflict resolution triggers reload
-    const MV = createMemoryView(makeCtx(), store)
-    const mm = await mount(React.createElement(MV, { sessionId: SEAT.currentSessionId }))
-    await act(async () => { (mm.el.querySelector('[data-testid="dsha-view-conflict-accept-cf-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    const errNotice = mm.el.querySelector('[data-testid="dsha-view-memory-notice"]')
-    expect(errNotice?.className).toContain('err')
-    expect(errNotice?.className).not.toContain('ok')
+    // BUG-305: Conflict resolution failure surfaces toast error & reload updates Memory Hub
+    const Hub305 = createMemoryHubPanel(toastCtx, store)
+    const mm = await mount(React.createElement(Hub305))
+    await act(async () => { (mm.el.querySelector('[data-testid="dsha-memhub-conflict-accept-cf-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => { (mm.el.querySelector('[data-testid="dsha-memhub-conflict-accept-cf-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(tm.el.textContent).toContain('Mock conflict refusal')
     resolvedConflict = true
-    await act(async () => { await store.refresh(true) })
+    await act(async () => { await store.refresh(true); await Promise.resolve(); await Promise.resolve() })
     expect(mm.el.textContent).toContain('新偏好')
     mm.unmount()
 
@@ -1988,12 +1999,9 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     mDock.unmount()
 
     openedPanels.length = 0
-    const MV = createMemoryView(ctx, store)
-    const mView = await mount(React.createElement(MV, { sessionId: 'sess-lobby' }))
-    const viewBtn = mView.el.querySelector('[data-testid="dsha-view-conflict-accept-cfl-ext-473"]') as HTMLButtonElement
-    expect(viewBtn.textContent).toBe('前往「记忆与成果」核对')
-    await act(async () => { viewBtn.click() })
-    expect(openedPanels).toEqual([CABINET_MEMORY_PANEL_ID])
+    const PV = createProgressView(ctx, store)
+    const mView = await mount(React.createElement(PV, { sessionId: 'sess-lobby' }))
+    expect(mView.el.querySelector('[data-testid="dsha-view-conflict-accept-cfl-ext-473"]')).toBeNull()
     mView.unmount()
 
     openedPanels.length = 0
@@ -2003,11 +2011,44 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const adv = mCab.el.querySelector('[data-testid="dsha-desk-advanced"]') as HTMLDetailsElement
     adv.open = true
     await act(async () => { (mCab.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
-    const cabBtn = mCab.el.querySelector('[data-testid="dsha-conflict-accept-cfl-ext-473"]') as HTMLButtonElement
-    expect(cabBtn.textContent).toBe('前往「记忆与成果」核对')
-    await act(async () => { cabBtn.click() })
-    expect(openedPanels).toEqual([CABINET_MEMORY_PANEL_ID])
+    expect(mCab.el.querySelector('[data-testid="dsha-conflict-accept-cfl-ext-473"]')).toBeNull()
     expect(conflictPosts).toEqual([])
     mCab.unmount()
+
+    // M1: optional DREAM memory/growth proposals NEVER inflate left-rail badge or appear in AmbientDock
+    const optStore = new CabinetClientStore(async (input) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/desk',
+          manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/desk', seats: [{ ...SEAT, primary: true }] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, matters: [], activeDispatches: [], recentDispatches: [],
+          memoryProposals: [
+            { id: 'mp-opt', targetFile: 'USER.md', bullet: '**可选合并**：精简条目', origin: 'reflection', untrustedContext: false, status: 'pending', attention: 'optional', createdAt: '2026-12-15T00:00:00.000Z', sessionId: SEAT.currentSessionId },
+            { id: 'mp-dec', targetFile: 'USER.md', bullet: '**必须确认**：预算红线', origin: 'reflection', untrustedContext: false, status: 'pending', attention: 'decision', createdAt: '2026-12-15T00:01:00.000Z', sessionId: SEAT.currentSessionId },
+          ],
+          growthProposals: [
+            { id: 'gp-opt', kind: 'skill', origin: 'sleep-synthesis', status: 'pending', attention: 'optional', allowedActions: ['confirm', 'dismiss'], title: '可选技能梳理', summary: 's', untrustedContext: false, createdAt: '2026-12-15T00:00:00.000Z' },
+          ],
+        })
+      }
+      return Response.json({ ok: true })
+    })
+    await optStore.refresh()
+    const optReg = new Map<string, () => React.ReactElement | null>()
+    registerActionBoard({
+      root: {}, effect: fn => fn(),
+      slots: { inject: (_n, f) => f(), register: (d: { name: string; id?: string; key?: string }, c) => { optReg.set(`${d.name}:${d.id ?? d.key ?? ''}`, c as never); return () => {} } },
+    }, optStore)
+    const Footer = optReg.get('sidebar.footer.action:dsh-smart-assistant.footer-utils')!
+    const mFt = await mount(React.createElement(Footer))
+    expect(mFt.el.querySelector('[data-testid="dsha-nav-memory-badge"]')?.textContent).toBe('1')
+    mFt.unmount()
+
+    const OptDock = createAmbientDock(ctx, optStore)
+    const mOptDock = await mount(React.createElement(OptDock, { sessionId: SEAT.currentSessionId }))
+    expect(mOptDock.el.textContent).toContain('预算红线')
+    expect(mOptDock.el.textContent).not.toContain('可选合并')
+    expect(mOptDock.el.textContent).not.toContain('可选技能梳理')
+    mOptDock.unmount()
   })
 })

@@ -137,23 +137,23 @@
 | `conversation.chat.turnTail` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:227`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:485` |
 | `conversation.hero.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:165` |
 | `conversation.hero.options` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:744` |
-| `conversation.input.dock` | `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:235`, `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:236` |
+| `conversation.input.dock` | `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:237`, `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:238` |
 | `conversation.session.header.actions` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:745` |
 | `conversation.session.header.utilities` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:746` |
-| `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:454`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:455`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:456`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:457` |
+| `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:363`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:364` |
 | `deliverables.file.actions` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:228` |
-| `main` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:166`, `packages/dsh-smart-assistant/src/client/contract/cards.tsx:389` |
+| `main` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:166`, `packages/dsh-smart-assistant/src/client/contract/cards.tsx:390` |
 | `settings.general.item` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:167` |
 | `shell.overlay` | `packages/dsh-smart-assistant/src/client/contract/primitives.tsx:796` |
 | `sidebar.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:163` |
 | `sidebar.brand.name` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:164` |
-| `sidebar.footer.action` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:528` |
-| `sidebar.right.pane.tab` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:313`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:314` |
-| `sidebar.right.pane.tab.title` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:315`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:316` |
-| `sidebar.right.tab.guide` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:317`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:319` |
+| `sidebar.footer.action` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:530` |
+| `sidebar.right.pane.tab` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:348`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:349` |
+| `sidebar.right.pane.tab.title` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:350`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:351` |
+| `sidebar.right.tab.guide` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:352`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:354` |
 | `sidebar.session.row.hover` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:741` |
 | `sidebar.session.row.leading` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:740` |
-| `sidebar.workspaces` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:527` |
+| `sidebar.workspaces` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:529` |
 | `sidebar.workspaces.session.menu.item` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:742`, `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:743` |
 | `tool.call.toolview` | `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:486`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:487` |
 

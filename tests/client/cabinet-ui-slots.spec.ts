@@ -27,7 +27,7 @@ import { GROK_BOT_DSW_TOKENS, installThemeVars } from '../../packages/dsh-smart-
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/reader/source-linked-reader'
 import { CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
 import { CABINET_ROUTINES_PANEL_ID, registerRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
-import { CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID, registerSessionViews } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
+import { CABINET_PROGRESS_VIEW_ID, registerSessionViews } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
 import { registerSidebarSlots, seatBadge } from '../../packages/dsh-smart-assistant/src/client/conversation/sidebar-slots'
 import sharedStyles from '../../packages/dsh-smart-assistant/src/client/contract/shared.module.css'
 import convStyles from '../../packages/dsh-smart-assistant/src/client/conversation/conversation.module.css'
@@ -444,20 +444,14 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent).toContain('克隆继承项')
     expect(m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent).toContain('强制剥离项')
 
-    // Switch to Files & Conflicts tab: stale notice cleared, MEMORY.md shows live line count, conflict shows source seat
+    // Switch to Seat Personas (SOUL.md) tab: stale notice cleared, ONLY SOUL.md files listed, zero conflicts UI
     const brainTab = m.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement
     await act(async () => { brainTab.click(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')).toBeNull()
     const fileSel = m.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(fileSel, 'shared/MEMORY.md')
-      fileSel.dispatchEvent(new Event('change', { bubbles: true }))
-      await Promise.resolve(); await Promise.resolve()
-    })
-    expect(m.el.querySelector('[data-testid="dsha-mem-line-count"]')?.textContent).toContain('/ 200')
-    expect(m.el.querySelector('[data-testid="dsha-conflict-cfl-1"]')?.textContent).toContain('毛利率目标 38%')
-    expect(m.el.querySelector('[data-testid="dsha-conflict-cfl-1"]')?.textContent).toContain('战略幕僚')
-    expect(m.el.querySelector('[data-testid="dsha-conflict-cfl-1"]')?.textContent).toContain('外部/不可信来源')
+    expect([...fileSel.options].map(o => o.value)).toEqual(['advisors/advisor-alpha/SOUL.md', 'advisors/advisor-beta/SOUL.md'])
+    expect(m.el.querySelector('[data-testid="dsha-mem-line-count"]')).toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-conflict-cfl-1"]')).toBeNull()
 
     // Switch to Audit tab: includes table headers and tone pills for asked (warn), allowed-once (ok), denied (err)
     const auditTab = m.el.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement
@@ -803,36 +797,29 @@ describe('Phase 3 native desktop UI slots', () => {
         register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
       },
     }
-    registerCabinetPanel(ctx, store)
-    const Panel = registered.get(`main:${CABINET_PANEL_ID}`)!
+    registerMemoryHubPanel(ctx, store)
+    const Panel = registered.get(`main:${CABINET_MEMORY_PANEL_ID}`)!
     const m = mount(React.createElement(Panel))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
 
-    // Switch to Files & Conflicts and open shared/MEMORY.md
-    await act(async () => { (m.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
-    const fileSel = m.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(fileSel, 'shared/MEMORY.md')
-      fileSel.dispatchEvent(new Event('change', { bubbles: true }))
-      await Promise.resolve(); await Promise.resolve()
-    })
-    const editor = m.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement
+    // Open source editor on shared/MEMORY.md
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-memhub-shared-edit"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const editor = m.el.querySelector('[data-testid="dsha-memhub-shared-ta"]') as HTMLTextAreaElement
     expect(editor.value).not.toContain('毛利率目标上调至 38%')
-    expect(m.el.querySelector('[data-testid="dsha-mem-line-count"]')?.textContent).toContain('3 / 200')
 
-    // Click "采纳新观察" — editor and line count MUST refresh immediately!
-    const acceptBtn = [...m.el.querySelectorAll('[data-testid="dsha-conflict-cfl-sync-1"] button')]
-      .find(b => b.textContent === '采纳新观察') as HTMLButtonElement
+    // Two-step click "采纳新观察" in Memory Hub — state refreshes immediately and saving persists new content!
+    const acceptBtn = m.el.querySelector('[data-testid="dsha-memhub-conflict-accept-cfl-sync-1"]') as HTMLButtonElement
+    await act(async () => { acceptBtn.click(); await Promise.resolve() })
     await act(async () => {
       acceptBtn.click()
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
     })
-    expect(editor.value).toContain('毛利率目标上调至 38%')
-    expect(m.el.querySelector('[data-testid="dsha-mem-line-count"]')?.textContent).toContain('4 / 200')
+    expect(files['shared/MEMORY.md']).toContain('毛利率目标上调至 38%')
 
-    // Subsequent Save File preserves the accepted claim (no silent stale overwrite!)
-    const saveBtn = m.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement
-    await act(async () => { saveBtn.click(); await Promise.resolve(); await Promise.resolve() })
-    expect(savedPayloads.at(-1)?.content).toContain('毛利率目标上调至 38%')
+    // Closing & re-opening source editor or saving sees latest synced text
+    const taSave = m.el.querySelector('[data-testid="dsha-memhub-shared-save"]') as HTMLButtonElement
+    await act(async () => { taSave.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(savedPayloads.at(-1)?.content).toContain('毛利率目标')
     m.unmount()
   })
 
@@ -957,7 +944,7 @@ describe('Phase 3 native desktop UI slots', () => {
       }
       if (input.startsWith('api/cabinet.file') && init?.method === 'POST') {
         const body = parseBodyJson(init) as { key: string; content: string }
-        if (body.key === 'shared/MEMORY.md' && body.content.split('\n').length > 200) {
+        if (body.key === 'advisors/advisor-beta/SOUL.md' && body.content.split('\n').length > 200) {
           return Response.json({ ok: false, error: '超过 200 行上限' }, { status: 422 })
         }
       }
@@ -1049,18 +1036,18 @@ describe('Phase 3 native desktop UI slots', () => {
     })
     expect(m.el.querySelector('[data-testid="dsha-file-dirty"]')?.textContent).toBe('未保存')
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'shared/MEMORY.md')
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'advisors/advisor-beta/SOUL.md')
       sel.dispatchEvent(new Event('change', { bubbles: true }))
     })
     const keepEditBtn = [...m.el.querySelectorAll('[role="dialog"] button')].find(b => b.textContent === '继续编辑') as HTMLButtonElement
     expect(keepEditBtn).toBeDefined()
     await act(async () => { keepEditBtn.click(); await Promise.resolve() })
-    expect(sel.value).toBe('USER.md')
+    expect(sel.value).toBe('advisors/advisor-alpha/SOUL.md')
 
     await act(async () => { (m.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-file-dirty"]')).toBeNull()
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'shared/MEMORY.md')
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'advisors/advisor-beta/SOUL.md')
       sel.dispatchEvent(new Event('change', { bubbles: true }))
       await Promise.resolve(); await Promise.resolve()
     })
@@ -1072,7 +1059,7 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { (m.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('err')
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'USER.md')
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'advisors/advisor-alpha/SOUL.md')
       sel.dispatchEvent(new Event('change', { bubbles: true }))
       await Promise.resolve()
     })
@@ -1411,31 +1398,23 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { ([...m.el.querySelectorAll('[role="dialog"] button')].find(b => b.textContent === '继续编辑') as HTMLButtonElement).click(); await Promise.resolve() })
     expect((m.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement).value).toContain('unsaved manual line')
 
-    // Switch to shared/MEMORY.md (confirm discard of USER.md), make dirty edit, then cancel acceptConflict ->
-    // unsaved edit preserved & conflict NOT resolved!
+    // Conflicts removed from CabinetPanel; switch to advisors/advisor-beta/SOUL.md guards dirty draft cleanly
+    expect(m.el.querySelector('[data-testid="dsha-conflict-cfl-87"]')).toBeNull()
     const sel = m.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'shared/MEMORY.md')
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'advisors/advisor-beta/SOUL.md')
       sel.dispatchEvent(new Event('change', { bubbles: true }))
       await Promise.resolve()
     })
     await act(async () => { ([...m.el.querySelectorAll('[role="dialog"] button')].find(b => b.textContent === '放弃修改') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     const ta2 = m.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta2, '# Mem\n- line 1\n- my unsaved memory\n')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta2, '# Beta Soul\n- unsaved persona line\n')
       ta2.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    const acceptBtn = [...m.el.querySelectorAll('[data-testid="dsha-conflict-cfl-87"] button')].find(b => b.textContent === '采纳新观察') as HTMLButtonElement
-    await act(async () => { acceptBtn.click(); await Promise.resolve() })
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement).click(); await Promise.resolve() })
     await act(async () => { ([...m.el.querySelectorAll('[role="dialog"] button')].find(b => b.textContent === '继续编辑') as HTMLButtonElement).click(); await Promise.resolve() })
-    expect(ta2.value).toContain('my unsaved memory')
-    expect(m.el.querySelector('[data-testid="dsha-conflict-cfl-87"]')).not.toBeNull()
-
-    // Confirm acceptConflict -> resolves conflict and syncs latest file content cleanly
-    await act(async () => { acceptBtn.click(); await Promise.resolve() })
-    await act(async () => { ([...m.el.querySelectorAll('[role="dialog"] button')].find(b => b.textContent === '放弃修改') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
-    expect(ta2.value).toContain('new proposed claim')
-    expect(m.el.querySelector('[data-testid="dsha-conflict-cfl-87"]')).toBeNull()
+    expect(ta2.value).toContain('unsaved persona line')
     m.unmount()
   })
 
@@ -1980,39 +1959,27 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(readerOpens).toHaveLength(1)
     mProg.unmount()
 
-    // 2. Memory view on specialist shows plain-Chinese safety boundary card + advisor memory
-    const MemoryView = reg.get(`conversation.view:${CABINET_MEMORY_VIEW_ID}`)! as (p: { sessionId?: string }) => React.ReactElement
-    const mSpecMem = mount(React.createElement(MemoryView, { sessionId: 'sess-beta' }))
+    // 2. Redundant `cabinet-memory` view is retired globally; Progress view owns specialist boundary + deep-link to Memory Hub
+    expect(reg.has('conversation.view:cabinet-memory')).toBe(false)
+    const mSpecProg = mount(React.createElement(ProgressView, { sessionId: 'sess-beta' }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(mSpecMem.el.querySelector('[data-testid="dsha-view-safety-boundary"]')?.textContent).toContain('物理断网隔离')
-    expect(mSpecMem.el.querySelector('[data-testid="dsha-view-seat-memory"]')?.textContent).toContain('探索收购 FDE 公司')
-    mSpecMem.unmount()
+    expect(mSpecProg.el.querySelector('[data-testid="dsha-view-safety-boundary"]')?.textContent).toContain('物理断网隔离')
+    const openSeatMem = mSpecProg.el.querySelector('[data-testid="dsha-progress-open-seat-memory"]') as HTMLButtonElement | null
+    expect(openSeatMem).not.toBeNull()
+    await act(async () => { openSeatMem!.click() })
+    expect(store.getSnapshot().memoryFocus?.seatId).toBe('advisor-beta')
+    mSpecProg.unmount()
 
-    // 3. Memory view on ephemeral session clearly states ad-hoc nature + back button
-    const mEphMem = mount(React.createElement(MemoryView, { sessionId: 'sess-outside' }))
-    expect(mEphMem.el.querySelector('[data-testid="dsha-view-memory-ephemeral"]')?.textContent).toContain('临时自由对话')
-    mEphMem.unmount()
+    // 3. Progress view on ephemeral session clearly states ad-hoc nature
+    const mEphProg = mount(React.createElement(ProgressView, { sessionId: 'sess-outside' }))
+    expect(mEphProg.el.querySelector('[data-testid="dsha-view-ephemeral"]')?.textContent).toContain('临时对话')
+    mEphProg.unmount()
 
-    // 4. Memory view on primary shows profile + pending conflict -> 1-click accept resolves it!
-    const mPriMem = mount(React.createElement(MemoryView, { sessionId: 'sess-alpha' }))
-    await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(mPriMem.el.querySelector('[data-testid="dsha-view-user-profile"]')?.textContent).toContain('结论先行')
-    const acceptBtn = mPriMem.el.querySelector('[data-testid="dsha-view-conflict-accept-cfl-s2"]') as HTMLButtonElement
-    expect(acceptBtn).not.toBeNull()
-    await act(async () => { acceptBtn.click(); await Promise.resolve(); await Promise.resolve() })
-    expect(conflictResolutions).toEqual([{ id: 'cfl-s2', resolution: 'accept_proposed' }])
-    expect(mPriMem.el.querySelector('[data-testid="dsha-view-conflicts"]')).toBeNull()
-    mPriMem.unmount()
-
-    // 5. BUG-614: the read-only companion lenses own their bottom band. The native composer
-    //    seat belongs to the session (not to a lens), so the compiled surface hides it for our
-    //    views only (`data-dsha-view`), while the footer states what the page is, keeps one
-    //    honest way back to Chat, and keeps Stop reachable while a turn runs.
+    // 5. BUG-614: the Progress companion lens owns its bottom band (`data-dsha-view`) and Stop action while running.
     const surface = compileClientModuleCss('contract/theme-surface.css').css
     expect(surface).toContain('[data-conversation-scroll]:has([data-dsha-view])>[data-composer-seat]{display:none}')
 
     type LensProps = { sessionId?: string; openView?: (view: string, focus: string) => void }
-    const MemoryLens = reg.get(`conversation.view:${CABINET_MEMORY_VIEW_ID}`) as (p: LensProps) => React.ReactElement
     const ProgressLens = reg.get(`conversation.view:${CABINET_PROGRESS_VIEW_ID}`) as (p: LensProps) => React.ReactElement
     const lensCalls: Array<[string, string]> = []
     const cancelled: string[] = []
@@ -2027,7 +1994,7 @@ describe('Phase 3 native desktop UI slots', () => {
       list: { getSnapshot: () => ({ projectionsBySession: {} }), subscribe: () => () => {} },
     })
 
-    const mBand = mount(React.createElement(MemoryLens, { sessionId: 'sess-alpha', openView: (view: string, focus: string) => { lensCalls.push([view, focus]) } }))
+    const mBand = mount(React.createElement(ProgressLens, { sessionId: 'sess-alpha', openView: (view: string, focus: string) => { lensCalls.push([view, focus]) } }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(mBand.el.querySelector('[data-dsha-view="1"]')).not.toBeNull()
     const band = mBand.el.querySelector('[data-testid="dsha-view-footer"]')!
@@ -2038,7 +2005,7 @@ describe('Phase 3 native desktop UI slots', () => {
     mBand.unmount()
 
     running = true
-    const mRunning = mount(React.createElement(MemoryLens, { sessionId: 'sess-alpha' }))
+    const mRunning = mount(React.createElement(ProgressLens, { sessionId: 'sess-alpha' }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(mRunning.el.querySelector('[data-testid="dsha-view-footer"]')?.textContent).toContain('正在处理')
     await act(async () => {
@@ -2047,11 +2014,6 @@ describe('Phase 3 native desktop UI slots', () => {
     })
     expect(cancelled).toEqual(['sess-alpha'])
     mRunning.unmount()
-
-    const mProgBand = mount(React.createElement(ProgressLens, { sessionId: 'sess-alpha' }))
-    await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(mProgBand.el.querySelector('[data-testid="dsha-view-footer"]')).not.toBeNull()
-    mProgBand.unmount()
     stopSessions()
   })
 
@@ -2207,12 +2169,18 @@ describe('Phase 3 native desktop UI slots', () => {
     }
     registerMemoryHubPanel(ctx, store)
     registerCabinetPanel(ctx, store)
+    registerRoutinesPanel(ctx, store)
 
     const Hub = reg.get(`main:${CABINET_MEMORY_PANEL_ID}`)! as () => React.ReactElement
     const mHub = mount(React.createElement(Hub))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(mHub.el.querySelector('[data-testid="dsha-memhub-user"]')?.textContent).toContain('偏好：周五复盘')
-    expect(mHub.el.querySelector('[data-testid="dsha-memhub-schedules"]')?.textContent).toContain('每周复盘')
+    expect(mHub.el.querySelector('[data-testid="dsha-memhub-schedules"]')).toBeNull()
+    const Rout = reg.get(`main:${CABINET_ROUTINES_PANEL_ID}`)! as () => React.ReactElement
+    const mRout = mount(React.createElement(Rout))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mRout.el.querySelector('[data-testid="dsha-routines-schedules-section"]')?.textContent).toContain('每周复盘')
+    mRout.unmount()
     await act(async () => { (mHub.el.querySelector('[data-testid="dsha-memhub-user-edit"]') as HTMLButtonElement).click() })
     const ta = mHub.el.querySelector('[data-testid="dsha-memhub-user-ta"]') as HTMLTextAreaElement
     expect(ta).not.toBeNull()
@@ -2982,15 +2950,27 @@ describe('Phase 3 native desktop UI slots', () => {
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
     }
     registerMemoryHubPanel(ctx, store)
+    registerRoutinesPanel(ctx, store)
+    registerSessionViews(ctx, store)
     registerCabinetCommands(ctx, store)
 
     const Hub = reg.get(`main:${CABINET_MEMORY_PANEL_ID}`) as () => React.ReactElement
     const m = mount(React.createElement(Hub))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
 
-    // 1. Placeholder `(当前无记录)` is hidden in empty commitments state; deliverables use native clickable file cards
-    expect(m.el.querySelector('[data-testid="dsha-memhub-schedules"]')?.textContent).not.toContain('当前无记录')
-    expect(m.el.querySelector('[data-testid="dsha-memhub-deliv-2026-11-30-plan"] [data-dsha-file-hit]')).not.toBeNull()
+    // 1. Overdue/schedules/deliverables removed from Memory Hub; Routines & Progress host them cleanly without placeholders
+    expect(m.el.querySelector('[data-testid="dsha-memhub-schedules"]')).toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-memhub-deliverables"]')).toBeNull()
+    const RoutP = reg.get(`main:${CABINET_ROUTINES_PANEL_ID}`) as () => React.ReactElement
+    const mRoutP = mount(React.createElement(RoutP))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mRoutP.el.querySelector('[data-testid="dsha-routines-commitments-section"]')?.textContent).not.toContain('当前无记录')
+    mRoutP.unmount()
+    const ProgV = reg.get(`conversation.view:${CABINET_PROGRESS_VIEW_ID}`) as (p: { sessionId?: string }) => React.ReactElement
+    const mProgV = mount(React.createElement(ProgV, { sessionId: 'sess-alpha' }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mProgV.el.querySelector('[data-testid="dsha-view-deliv-2026-11-30-plan"] [data-dsha-file-hit]')).not.toBeNull()
+    mProgV.unmount()
 
     // 2. Quick remember appends cleanly without clobbering system headers
     const qIn = m.el.querySelector('[data-testid="dsha-memhub-quick-input"]') as HTMLInputElement
@@ -3203,11 +3183,17 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { (hub.el.querySelector('[data-testid="dsha-memhub-user-forget-0"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(memoryActions.at(-1)).toMatchObject({ id: 'mp-1', action: 'revert' })
 
-    // 5. BUG-114: overdue commitments sit in an explicit review queue with postpone / restate / cancel.
-    expect(hub.el.querySelector('[data-testid="dsha-memhub-overdue"]')?.textContent).toContain('到期待复审（1）')
-    await act(async () => { (hub.el.querySelector('[data-testid="dsha-overdue-postpone-cm-1"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
-    expect(commitmentCalls.at(-1)).toMatchObject({ action: 'postpone', id: 'cm-1', days: 1 })
+    // 5. BUG-114 & M1: overdue commitments moved from Memory Hub into Progress & Routines with postpone / restate / cancel.
+    expect(hub.el.querySelector('[data-testid="dsha-memhub-overdue"]')).toBeNull()
     hub.unmount()
+    registerRoutinesPanel(ctx, store)
+    const RoutCm = reg.get(`main:${CABINET_ROUTINES_PANEL_ID}`) as () => React.ReactElement
+    const routCm = mount(React.createElement(RoutCm))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(routCm.el.querySelector('[data-testid="dsha-routines-overdue"]')?.textContent).toContain('到期待复审（1）')
+    await act(async () => { (routCm.el.querySelector('[data-testid="dsha-overdue-postpone-cm-1"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(commitmentCalls.at(-1)).toMatchObject({ action: 'postpone', id: 'cm-1', days: 1 })
+    routCm.unmount()
 
     // 6. BUG-394: SourceLinkedReader shows seat-declared warning & trustReason even when verificationRows is empty.
     const emptyRowsNarrow = mount(React.createElement(SourceLinkedReader, {

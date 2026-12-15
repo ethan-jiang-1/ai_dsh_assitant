@@ -4,11 +4,15 @@ import type {
   DeliverableBundleView,
   DeliverableFileView,
   DispatchRecord,
+  DreamStatusSummary,
   GrowthProposalView,
   GrowthTelemetryStore,
   IfcAuditEntry,
   KnowledgeSearchHit,
   MatterRecord,
+  MemoryApplyRecord,
+  MemoryAttentionLevel,
+  MemoryBudgetReport,
   MemoryConflict,
   MemoryProposalRecord,
   ResolvedKnowledgeCollection,
@@ -62,6 +66,8 @@ export interface InboxArrivalSummary {
   status: string
 }
 export interface SessionTurnIntentView { depthMode: 'quick' | 'deep'; explicitDepth?: boolean; delegateSeatId?: string }
+export type MemoryHubTabTarget = 'remembered' | 'playbooks' | 'dream' | 'raw'
+export interface MemoryHubFocusRequest { seatId?: string | undefined; tab?: MemoryHubTabTarget | undefined; nonce: number }
 export interface CabinetStateSnapshot {
   ready: boolean
   loading: boolean
@@ -90,6 +96,10 @@ export interface CabinetStateSnapshot {
   memoryProposalHistory?: readonly MemoryProposalRecord[]
   growthProposals?: readonly GrowthProposalView[]
   growthTelemetry?: GrowthTelemetryStore
+  dream?: DreamStatusSummary | undefined
+  recentApplies?: readonly MemoryApplyRecord[] | undefined
+  memoryBudget?: MemoryBudgetReport | undefined
+  memoryFocus?: MemoryHubFocusRequest | undefined
   inboxArrivals?: readonly InboxArrivalSummary[]
   routines?: readonly RoutineSpec[]
   relocate?: DeskRelocateFeedback | undefined
@@ -150,11 +160,23 @@ export class CabinetClientStore {
   private readonly listeners = new Set<() => void>()
   private readonly probedSids = new Map<string, number>()
   private mutationEpoch = 0; private activeMutations = 0; private droppedRefresh = false; private refreshSeq = 0
+  private focusSeq = 0
   constructor(private readonly fetchFn: FetchLike = (input, init) => fetch(input, init)) {}
   readonly getSnapshot = (): CabinetStateSnapshot => this.snapshot
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
+  }
+  requestMemoryFocus(target: { seatId?: string; tab?: MemoryHubTabTarget }): void {
+    this.publish({
+      ...this.snapshot,
+      memoryFocus: { ...target, nonce: ++this.focusSeq },
+    })
+  }
+  consumeMemoryFocus(): void {
+    if (this.snapshot.memoryFocus != null) {
+      this.publish({ ...this.snapshot, memoryFocus: undefined })
+    }
   }
   probeUnknownSession(sessionId: string | undefined): void {
     if (!sessionId || !this.snapshot.ready) return
@@ -208,7 +230,7 @@ export class CabinetClientStore {
         else queueMicrotask(() => { if (seq === this.refreshSeq) void this.refresh(true) })
         return
       }
-      const { relocate, relocatedAt, rotatingSeatId } = this.snapshot
+      const { relocate, relocatedAt, rotatingSeatId, memoryFocus } = this.snapshot
       this.publish({
         ready: true,
         loading: false,
@@ -216,6 +238,7 @@ export class CabinetClientStore {
         ...(relocate ? { relocate } : {}),
         ...(relocatedAt != null ? { relocatedAt } : {}),
         ...(rotatingSeatId ? { rotatingSeatId } : {}),
+        ...(memoryFocus ? { memoryFocus } : {}),
       })
     } catch (err) {
       if (seq !== this.refreshSeq) return
@@ -344,6 +367,8 @@ export class CabinetClientStore {
 }
 export const isDispatchRunning = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'queued' || d.status === 'running'
 export const isDispatchAlert = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'waiting_approval' || d.status === 'interrupted'
+export const isDecisionProposal = (p: { readonly attention?: MemoryAttentionLevel | undefined }): boolean =>
+  (p.attention ?? 'decision') === 'decision'
 export const pendingOf = <T extends { status?: string }>(xs?: readonly T[]): readonly T[] => (xs ?? []).filter(x => x.status === 'pending')
 export function mergeDispatches(state: CabinetStateSnapshot): readonly DispatchRecord[] {
   const out: DispatchRecord[] = [], seen = new Set<string>()

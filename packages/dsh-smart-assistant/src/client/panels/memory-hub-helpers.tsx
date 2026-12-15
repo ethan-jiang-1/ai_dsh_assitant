@@ -12,7 +12,7 @@ import { NIcon, NRiskConfirm, tailSlots, tid, type NativeIconName } from '../con
 import sharedStyles from '../contract/shared.module.css'
 import styles from './panels.module.css'
 
-export const HUB_KEYS = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md'] as const
+export const HUB_KEYS = ['USER.md', 'shared/MEMORY.md'] as const
 
 export interface HubSkillItem {
   slug: string
@@ -59,7 +59,7 @@ export const memoryDrafts = (store: CabinetClientStore): MemoryDraftCache => {
   return next
 }
 
-export type HubTab = 'all' | 'memory' | 'kb' | 'skills' | 'commitments' | 'deliverables'
+export type HubTab = 'all' | 'memory' | 'kb' | 'skills'
 
 export type RiskModalState =
   | { kind: 'conflict'; item: MemoryConflict }

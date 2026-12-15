@@ -1,19 +1,17 @@
 /** AI-native `记忆与成果` (Memory & Vault) panel, opened from the sidebar footer utilities. */
-import type { GrowthProposalRecord, GrowthProposalView, KnowledgeSearchHit, MemoryConflict } from '../../core/types.ts'
+import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict } from '../../core/types.ts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
-import { CabinetApiError, findPrimarySeat, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
+import { CabinetApiError, findPrimarySeat, isDecisionProposal, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import {
-  appendMemoryLine, commitmentStatusTag, flattenSchedules, fmtLocalDate, fmtScheduleAt, loadFilesStatus, matchMemoryProposal,
-  openSchedulesPanel, openSessionAndClose, overdueCommitments, parseCommitmentRows, parseMemoryItems,
-  readableSessionRef, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold,
-  renderProposalsCard, updateMemoryLine, type FileLoadMap,
+  appendMemoryLine, loadFilesStatus, matchMemoryProposal, openSessionAndClose,
+  parseMemoryItems, readableSessionRef, registerNavPanel, renderConflictDiffCard,
+  renderInlineBold, renderProposalsCard, updateMemoryLine, type FileLoadMap,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, pluralEn, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID } from '../contract/ids'
-import { openDeliverableInReader } from '../contract/navigation'
 import {
-  NFileIcon, NIcon, NInlineEditor, NInput, cabBetween as between, cabCard as card, cabMuted as muted,
+  NIcon, NInlineEditor, NInput, cabBetween as between, cabCard as card, cabMuted as muted,
   cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, pageShell, saveBarUi, smBtn, tid, toastOk, toastWarn, useBusyLock,
 } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
@@ -55,8 +53,6 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [riskAck, setRiskAck] = useState(false)
     const [busy, lock] = useBusyLock()
     const [expandedProv, setExpandedProv] = useState<readonly string[]>([])
-    const [restating, setRestating] = useState<{ id: string; text: string; original: string }>()
-    const [cancelCommitArm, setCancelCommitArm] = useState<string>()
     const [discardTarget, setDiscardTarget] = useState<string>()
     const [memSeatId, setMemSeatId] = useState('')
     const [seatMem, setSeatMem] = useState<{ status: 'idle' | 'loading' | 'ready' | 'error'; text: string }>({ status: 'idle', text: '' })
@@ -126,6 +122,13 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       return () => { off = true }
     }, [memSeatId, seatMemTick, state.manifest.revision, conflictSig, propSig])
     useEffect(() => () => { aliveRef.current = false; if (armTimerRef.current != null) clearTimeout(armTimerRef.current) }, [])
+    const memFocus = state.memoryFocus
+    useEffect(() => {
+      if (memFocus == null) return
+      if (memFocus.seatId != null) setMemSeatId(memFocus.seatId)
+      if (memFocus.tab === 'remembered') setTab('memory')
+      store.consumeMemoryFocus()
+    }, [memFocus])
 
     const onErr = (e: unknown, holdMs?: number): void => { toastWarn(fmtErr(e, lang), holdMs ? { holdMs } : undefined) }
     const run = (work: Promise<unknown> | (() => Promise<unknown>), okMsg: string, undo?: () => void): void => {
@@ -332,32 +335,21 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }
 
     const primary = findPrimarySeat(state)
-    const arrivals = state.inboxArrivals ?? []
-    const schedules = flattenSchedules(state)
     const history = state.memoryProposalHistory ?? []
     const pendingConflicts = pendingOf(state.conflicts)
-    const pendingProposals = pendingOf(state.memoryProposals)
-    const pendingGrowth = pendingOf(state.growthProposals)
-    // BUG-662: the server keeps `applied` records for a 10-minute receipt window so the principal can
-    // undo them. Render them as receipts — never as a dismissable/approvable proposal.
+    const pendingProposals = pendingOf(state.memoryProposals).filter(isDecisionProposal)
+    const pendingGrowth = pendingOf(state.growthProposals).filter(isDecisionProposal)
     const appliedGrowth = (state.growthProposals ?? []).filter(p => p.status === 'applied')
-    // BUG-667: eligibility is SERVED by the host (`allowedActions` from the core FSM); the browser
-    // may not import core runtime code, so it renders the host's answer instead of a local copy.
-    const canRevertGrowth = (p: GrowthProposalView): boolean => (p.allowedActions ?? []).includes('revert')
+    const canRevertGrowth = (p: { readonly allowedActions?: readonly string[] }): boolean => (p.allowedActions ?? []).includes('revert')
     const q = query.trim().toLowerCase()
     const matchText = (s: string): boolean => q === '' || s.toLowerCase().includes(q)
-    const openNativeSchedules = (): void => { openSchedulesPanel(ctx) }
-    const overdue = overdueCommitments(files['shared/commitments.md'] ?? '')
-    const overdueIds = new Set(overdue.map(o => o.id))
     const filteredConflicts = pendingConflicts.filter(c => matchText(`${c.targetFile} ${c.existingClaim} ${c.proposedClaim}`))
     const filteredProposals = pendingProposals.filter(p => matchText(p.bullet))
-    const filteredOverdue = overdue.filter(o => matchText(`${o.text} ${o.quote}`))
     const matchesGrowthTab = (p: GrowthProposalRecord): boolean =>
       tab === 'all' || (tab === 'skills' && p.kind === 'skill') || (tab === 'kb' && p.kind === 'knowledge')
     const filteredGrowth = pendingGrowth.filter(p => matchText(`${p.title} ${p.summary}`) && matchesGrowthTab(p))
     const filteredGrowthReceipts = appliedGrowth.filter(p => matchText(`${p.title} ${p.summary}`) && matchesGrowthTab(p))
     const filteredSkills = skills.filter(s => matchText(`${s.title} ${s.description}`))
-    const goldenDirs = new Set((state.growthTelemetry?.goldenDeliverables ?? []).map(g => g.dir))
     const kbCollections = [...new Map(Object.values(state.knowledgeBySeat ?? {}).flat().map(c => [c.id, c])).values()]
 
     const tSave = t('保存', 'Save')
@@ -513,15 +505,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       )
     }
 
-    const commitmentRows = parseCommitmentRows(files['shared/commitments.md'] ?? '').filter(r => r.status !== 'cancelled' && !overdueIds.has(r.id) && matchText(r.text))
-    const filteredSchedules = schedules.filter(s => matchText(`${s.title} ${s.scheduledAt ?? ''}`))
-    const filteredArrivals = arrivals.filter(a => matchText(a.fileName))
-    const filteredDeliverables = state.deliverables.filter(d => matchText(`${d.title} ${d.dir} ${d.authorLabel ?? ''}`))
-    const delivTotal = state.deliverables.length
     const tabs: ReadonlyArray<readonly [HubTab, string]> = [
       ['all', t('全部', 'All')], ['memory', t('偏好与共识', 'Memory')], ['kb', t('资料库', 'Knowledge')],
-      ['skills', t('打法库', 'Skills')], ['commitments', t('承诺待办', 'Commitments')],
-      ['deliverables', t(`交付文档 (${delivTotal})`, `Deliverables (${delivTotal})`)],
+      ['skills', t('打法库', 'Skills')],
     ]
     const tabIds = tabs.map(([id]) => id)
     const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, id: HubTab): void => {
@@ -549,7 +535,6 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         pendingConflicts.length > 0 ? <span key="c">{nTag('warning', t(`${pendingConflicts.length} 条冲突待裁决`, `${pendingConflicts.length} conflicts`))}</span> : null,
       ]),
       row([
-        smBtn('ghost', t('自动化任务', 'Schedules'), openNativeSchedules, { key: 'sched', icon: NIcon('Clock', 14) }),
         primary?.currentSessionId
           ? smBtn('outline', t(`回到${primary.displayName}`, `Back to ${primary.displayName}`), () => { openSessionAndClose(ctx, primary.currentSessionId) }, mId('back-primary', { key: 'bp' }))
           : null,
@@ -879,179 +864,6 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                   ], { key: 'h' }),
                   <div key="d" className={sharedStyles.viewMuted}>{sk.description}</div>,
                 ], mId(`skill-${sk.slug}`, { key: `${sk.scope}:${sk.ownerSeatId ?? ''}:${sk.slug}` })))),
-        ) : null,
-
-        (tab === 'all' || tab === 'commitments') && filteredOverdue.length > 0 ? sec(
-          'dsha-memhub-overdue',
-          secHead('Warning', t(`到期待复审（${filteredOverdue.length}）`, `Overdue for review (${filteredOverdue.length})`)),
-          stack(filteredOverdue.map(entry => (
-            <div key={entry.id} className={sharedStyles.viewItem} data-dsha-view-item="1" data-testid={`dsha-overdue-${entry.id}`}>
-              {between([
-                <strong key="t" style={{ fontWeight: 500 }}>{entry.text}</strong>,
-                <span key="d">{nTag('warning', t(`到期 ${fmtLocalDate(entry.dueAt)}`, `Due ${fmtLocalDate(entry.dueAt)}`))}</span>,
-              ])}
-              {entry.quote !== '' ? muted(t(`原话：「${entry.quote}」`, `Verbatim: "${entry.quote}"`)) : null}
-              {restating?.id === entry.id ? (() => {
-                const editing = restating
-                const saveRestate = (): void => {
-                  const txt = editing.text.trim()
-                  if (!txt) { toastWarn(t('请输入修改后的承诺内容，或点取消。', 'Enter new wording or cancel.')); return }
-                  run(store.commitmentsOp({ action: 'edit', id: entry.id, text: txt }).then(() => { setRestating(undefined) }), t('已改口径', 'Restated'),
-                    () => {
-                      void store.commitmentsOp({ action: 'edit', id: entry.id, text: entry.text }).then(() => loadAll())
-                        .then(() => { toastOk(t('已撤销改口径', 'Reverted')) }).catch((e: unknown) => { onErr(e) })
-                    })
-                }
-                const restateDirty = editing.text.trim() !== editing.original.trim()
-                return (
-                  <div className={styles.col4}>
-                    <NInlineEditor
-                      value={editing.text}
-                      label={entry.text}
-                      onChange={(v) => { setRestating({ ...editing, text: v }) }}
-                      onSave={saveRestate}
-                      onCancel={() => { setRestating(undefined) }}
-                    />
-                    {saveBar({
-                      discarding: false,
-                      dirty: restateDirty,
-                      dirtyMsg: t('已修改 · Enter 保存 / Esc 取消', 'Edited · Enter to save / Esc to cancel'),
-                      cleanMsg: t('改口径编辑模式 · Enter 保存 / Esc 取消', 'Restate mode · Enter to save / Esc to cancel'),
-                      onKeep: () => {},
-                      onCancel: () => { setRestating(undefined) },
-                      onDiscard: () => { setRestating(undefined) },
-                      onSave: saveRestate,
-                      saveLabel: tSave,
-                      saveDisabled: busy || editing.text.trim() === '',
-                      cancelId: 'dsha-overdue-restate-cancel',
-                      discardId: 'dsha-overdue-restate-discard',
-                      saveId: 'dsha-overdue-restate-save',
-                    })}
-                  </div>
-                )
-              })() : row([
-                opBtn('outline', t('延期 1 天', 'Postpone 1 day'), () => store.commitmentsOp({ action: 'postpone', id: entry.id, days: 1 }),
-                  '已延期一天', 'Postponed one day', tid(`dsha-overdue-postpone-${entry.id}`, { key: 'p', disabled: busy })),
-                smBtn('ghost', t('改口径', 'Restate'), () => { setRestating({ id: entry.id, text: entry.text, original: entry.text }) },
-                  tid(`dsha-overdue-restate-${entry.id}`, { key: 'r', disabled: busy })),
-                opBtn('ghost', t('作废', 'Cancel'), () => store.commitmentsOp({ action: 'cancel', id: entry.id }),
-                  '已作废并留痕', 'Cancelled with a trace', tid(`dsha-overdue-cancel-${entry.id}`, { key: 'c', disabled: busy })),
-                entry.sourceSessionId !== 'unknown' && ctx.uiWorkspace != null
-                  ? smBtn('ghost', t('来源会话', 'Source chat'), () => { openSessionAndClose(ctx, entry.sourceSessionId) }, { key: 's' })
-                  : null,
-              ])}
-            </div>
-          ))),
-        ) : null,
-
-        (tab === 'all' || tab === 'commitments') ? sec(
-          'dsha-memhub-schedules',
-          secHead('Clock', t('承诺待办与定时提醒', 'Commitments & Reminders'), smBtn('ghost', t('管理定时任务 →', 'Manage schedules →'), openNativeSchedules)),
-          state.schedulesError === true ? (
-            <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-schedules-error">
-              <span>{t('日程提醒加载失败，当前列表可能不完整。', 'Schedules failed to load; this list may be incomplete.')}</span>
-              {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() }, tid('dsha-memhub-schedules-retry'))}
-            </div>
-          ) : !filteredSchedules.length && !commitmentRows.length ? emptyRow(
-            q !== ''
-              ? t('无匹配的待办或提醒。', 'No matching commitments.')
-              : t('暂无待跟踪的承诺事项，定时提醒可在左栏「规矩」与「自动化任务」中查看管理。', 'No open commitments. Manage recurring reminders in Routines or Automations.'),
-            smBtn('outline', t('查看自动化任务', 'Open Automations'), openNativeSchedules),
-          ) : card([
-            filteredSchedules.length > 0 ? row(filteredSchedules.map(s => (
-              <span key={s.id}>{nTag('info', `${s.title}${s.scheduledAt ? ` · ${fmtScheduleAt(s.scheduledAt)}` : ''}`)}</span>
-            )), { key: 'sc' }) : null,
-            commitmentRows.length > 0 ? (
-              <ul key="cl" className={styles.memList}>
-                {commitmentRows.map(r => (
-                  <li key={r.id} className={sharedStyles.memItem} data-testid={`dsha-commit-${r.id}`}>
-                    {restating?.id === r.id
-                      ? <input className={cls(sharedStyles.cabIn, styles.flex1)} aria-label={t('承诺新口径', 'New commitment wording')} value={restating.text} onChange={(e) => { setRestating({ ...restating, text: e.target.value }) }} />
-                      : <span className={styles.wrapTxt}>{renderInlineBold(r.text)}</span>}
-                    {commitmentStatusTag(r, lang)}
-                    <span className={sharedStyles.memAct}>
-                      {restating?.id === r.id ? (
-                        <>
-                          {smBtn('primary', t('保存', 'Save'), () => {
-                            const text = restating.text.trim()
-                            if (text === '') { toastWarn(t('承诺内容不能为空。', 'Commitment text cannot be empty.')); return }
-                            run(store.commitmentsOp({ action: 'edit', id: r.id, text }), t('已改口径', 'Restated'), () => {
-                              void store.commitmentsOp({ action: 'edit', id: r.id, text: r.text }).then(() => { setRestating(undefined) })
-                            })
-                          }, tid(`dsha-commit-save-${r.id}`, { key: 's' }))}
-                          {smBtn('ghost', t('取消', 'Cancel'), () => { setRestating(undefined) }, tid(`dsha-commit-cancel-${r.id}`, { key: 'c' }))}
-                        </>
-                      ) : (
-                        <>
-                          {smBtn('ghost', t('改口径', 'Restate'), () => { setRestating({ id: r.id, text: r.text, original: r.text }) }, tid(`dsha-commit-edit-${r.id}`, { key: 'e' }))}
-                          {smBtn('ghost', t('延期 1 天', '+1 day'), () => { run(store.commitmentsOp({ action: 'postpone', id: r.id, days: 1 }), t('已延期一天', 'Postponed one day')) }, tid(`dsha-commit-postpone-${r.id}`, { key: 'p' }))}
-                          {smBtn('ghost', cancelCommitArm === r.id ? t('再次点击作废', 'Click again to cancel') : t('作废', 'Cancel'), () => {
-                            if (cancelCommitArm !== r.id) { setCancelCommitArm(r.id); toastWarn(t('再次点击确认作废该承诺。', 'Click again to cancel this commitment.')); return }
-                            setCancelCommitArm(undefined)
-                            run(store.commitmentsOp({ action: 'cancel', id: r.id }), t('已作废', 'Cancelled'))
-                          }, tid(`dsha-commit-cancel-op-${r.id}`, { key: 'x' }))}
-                        </>
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : null,
-          ]),
-        ) : null,
-
-        (tab === 'all' || tab === 'deliverables') ? sec(
-          'dsha-memhub-deliverables',
-          secHead('DeliverDoc', t(`收件箱与正式交付文档（${delivTotal}）`, `Inbox & Deliverables (${delivTotal})`)),
-          state.ignoredInboxFiles != null && state.ignoredInboxFiles.length > 0 ? (
-            <div className={cls(sharedStyles.cabNotice, sharedStyles.warn)} role="status" data-testid="dsha-memhub-inbox-unsupported">
-              <span>{t(`有 ${state.ignoredInboxFiles.length} 个文件类型不在支持范围，未进入收件箱：${state.ignoredInboxFiles.slice(0, 3).join('、')}`, `${state.ignoredInboxFiles.length} unsupported inbox file(s) were skipped: ${state.ignoredInboxFiles.slice(0, 3).join(', ')}`)}</span>
-            </div>
-          ) : null,
-          filteredArrivals.length > 0 ? card(filteredArrivals.map(a => (
-            <div key={a.id} className={sharedStyles.memItem}>
-              <span className={cls(sharedStyles.cabRow, styles.flex1)} style={{ flexWrap: 'nowrap' }}>
-                <NFileIcon path={a.fileName} size={18} />
-                <span className={styles.wrapTxt}>{a.fileName}</span>
-              </span>
-              {row([
-                opBtn('ghost', tDismiss, () => store.inboxOp(a.id, 'dismiss'), '已忽略', 'Dismissed', { key: 'd', disabled: busy }),
-                opBtn('primary', t('交给主理人拆解', 'Analyze'), () => store.inboxOp(a.id, 'dispatch'), '已派发给主理人拆解', 'Dispatched', { key: 'a', disabled: busy }),
-              ])}
-            </div>
-          ))) : null,
-          !filteredDeliverables.length
-            ? emptyRow(q !== '' ? t('无匹配的交付文档。', 'No matching deliverables.') : t('工作台暂无正式交付文档；交办方案或财务核验后，成果卡片会汇总在这里。', 'No formal deliverables yet.'))
-            : (
-              <div className={sharedStyles.fileGrid} data-dsha-file-grid="1">
-                {filteredDeliverables.map(item => (
-                  <div key={item.dir} className={styles.col4}>
-                    {renderDeliverableCard(item, {
-                      testId: `dsha-memhub-deliv-${item.dir}`,
-                      lang,
-                      disabled: primary?.currentSessionId == null,
-                      onOpen: () => {
-                        if (primary?.currentSessionId) {
-                          openDeliverableInReader(ctx, primary.currentSessionId, {
-                            dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}),
-                          })
-                        }
-                      },
-                    })}
-                    {tab === 'deliverables'
-                      ? opBtn(
-                        'ghost',
-                        goldenDirs.has(item.dir) ? t('★ 已标为标杆案例', '★ Golden benchmark') : t('☆ 标为标杆案例', '☆ Mark golden'),
-                        () => store.growthOp({ action: 'toggle-golden', dir: item.dir, title: item.title, ...(item.authorSeatId ? { seatId: item.authorSeatId } : {}) }),
-                        '已更新标杆案例标记',
-                        'Updated golden marker',
-                        mId(`golden-${item.dir}`),
-                      )
-                      : null}
-                  </div>
-                ))}
-              </div>
-            ),
         ) : null,
       ],
       <MemoryHubRiskModal

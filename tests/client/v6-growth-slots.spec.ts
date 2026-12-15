@@ -20,6 +20,8 @@ import {
   createGrowthTurnTail,
 } from '../../packages/dsh-smart-assistant/src/client/conversation/growth-slots'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
+import { createProgressView } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
+import { createRightSidebarGuide } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
 
 function makeJsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -212,9 +214,23 @@ describe('V6 Slice 2 growth client slots', () => {
       fireEvent.click(view.getByTestId('dsha-memhub-skills-export'))
       await waitFor(() =>{  expect(view.getByTestId('dsha-memhub-skills-export-box')).toBeTruthy() })
 
-      fireEvent.click(view.getByTestId('dsha-memhub-tab-deliverables'))
-      fireEvent.click(view.getByTestId('dsha-memhub-golden-2026-12-06-q4'))
-      await waitFor(() =>{  expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'toggle-golden' && c.body?.dir === '2026-12-06-q4')).toBe(true) })
+      expect(view.queryByTestId('dsha-memhub-tab-deliverables')).toBeNull()
+      view.unmount()
+
+      const ctx = { root: {}, effect: () => () => {} }
+      const Progress = createProgressView(ctx, store)
+      const prog = render(React.createElement(Progress, { sessionId: 's-1' }))
+      fireEvent.click(prog.getByTestId('dsha-view-golden-2026-12-06-q4'))
+      await waitFor(() => { expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'toggle-golden' && c.body?.dir === '2026-12-06-q4')).toBe(true) })
+      expect(/[\u4e00-\u9fff]/u.test(prog.container.textContent ?? '')).toBe(false)
+      prog.unmount()
+
+      const Guide = createRightSidebarGuide(ctx, store)
+      const guide = render(React.createElement(Guide, { sessionId: 's-1' }))
+      fireEvent.click(guide.getByTestId('dsha-guide-golden-2026-12-06-q4'))
+      await waitFor(() => { expect(calls.filter(c => c.url === 'api/cabinet.growth' && c.body?.action === 'toggle-golden' && c.body?.dir === '2026-12-06-q4').length).toBeGreaterThanOrEqual(2) })
+      expect(/[\u4e00-\u9fff]/u.test(guide.container.textContent ?? '')).toBe(false)
+      guide.unmount()
     } finally {
       unbind()
     }

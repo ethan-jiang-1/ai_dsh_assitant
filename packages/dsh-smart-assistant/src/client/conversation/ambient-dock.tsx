@@ -3,7 +3,7 @@
  * (single-point alerting: ephemeral non-matter items only; 0px when idle).
  */
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
-import { findMatterBySession, findPrimarySeat, isDispatchRunning, isMatterUnread, isPrimarySurfaceSession, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
+import { findMatterBySession, findPrimarySeat, isDecisionProposal, isDispatchRunning, isMatterUnread, isPrimarySurfaceSession, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { injectSlots, openSpecialistTarget, openUntrustedConflict } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
@@ -41,10 +41,12 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const arrivals = currentMatter != null ? [] : (state.inboxArrivals ?? [])
     const pendingConflicts = currentMatter != null ? [] : pendingOf(state.conflicts)
     const proposals = (state.memoryProposals ?? []).filter(
-      p => (p.status === 'pending' && (currentMatter == null || p.sessionId === activeSid))
+      p => (p.status === 'pending' && isDecisionProposal(p) && (currentMatter == null || p.sessionId === activeSid))
         || (p.status === 'applied' && !dismissedApplied.has(dismissKey(activeSid, p.id)) && (activeSid == null || p.sessionId === activeSid)),
     )
-    const pendingGrowth = pendingOf(state.growthProposals).filter(p => currentMatter == null || p.sessionId === activeSid)
+    const pendingGrowth = pendingOf(state.growthProposals).filter(
+      p => isDecisionProposal(p) && (currentMatter == null || p.sessionId === activeSid),
+    )
     const activeMatterUnread = currentMatter != null && isMatterUnread(currentMatter)
     const curMatterId = currentMatter?.matterId
 

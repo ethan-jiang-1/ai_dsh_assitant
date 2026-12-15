@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 /** Pure serializable display props for `SourceLinkedReader`. */
 export interface V4ReaderFact { id: string; text: string; citation?: string | undefined; active: boolean }
 export interface V4ReaderVerifyRow { label: string; value: string; ok?: boolean | undefined }
@@ -30,4 +32,5 @@ export interface V4SourceLinkedReader {
   onClose?: (() => void) | undefined
   error?: string | undefined
   onRetry?: (() => void) | undefined
+  headerExtra?: ReactNode | undefined
 }

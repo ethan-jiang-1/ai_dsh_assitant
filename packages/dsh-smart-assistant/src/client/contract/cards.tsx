@@ -1,6 +1,6 @@
 /** Shared DSH-native UI helpers: memory bullet editing, DiffBlock conflicts, deliverable cards, labels, and panel registration. */
 import type { DispatchRecord, MatterPendingItem, MatterRecord, MemoryConflict, MemoryProposalRecord, RoutineSpec } from '../../core/types.ts'
-import type { ReactElement, ReactNode, SVGProps } from 'react'
+import { useState, type ReactElement, type ReactNode, type SVGProps } from 'react'
 import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapshot } from './api'
 import { findPrimarySeat, isMatterUnread } from './api'
 import type { ClientContext } from './contracts'
@@ -14,8 +14,8 @@ import {
   safeOpenSession,
 } from './navigation'
 import {
-  NDiffBlock, NFileIcon, NIcon, NTag, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, cls, nTag, rdrBtn, smBtn, tailSlots, tid, toastOk, toastWarn,
+  NDiffBlock, NFileIcon, NIcon, NInlineEditor, NTag, cabBetween as between, cabCard as card, cabMuted as muted,
+  cabRow as row, cabStack as stack, cls, nTag, rdrBtn, saveBarUi, smBtn, tailSlots, tid, toastOk, toastWarn, useBusyLock,
 } from './primitives'
 import sharedStyles from './shared.module.css'
 
@@ -106,7 +106,8 @@ const COMMITMENT_LINE_RE = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.*)$/u
  * Parse `<sharedDir>/commitments.md` into rows (BUG-152). Kept here as the browser-safe mirror of
  * the core ledger format: the client bundle is a classic script with no node built-ins.
  */
-export function parseCommitmentRows(markdown: string): readonly CommitmentRow[] {
+export function parseCommitmentRows(markdown?: string): readonly CommitmentRow[] {
+  if (typeof markdown !== 'string' || markdown === '') return []
   const out: CommitmentRow[] = []
   for (const rawLine of markdown.split(/\r?\n/u)) {
     const match = COMMITMENT_LINE_RE.exec(rawLine.trim())
@@ -453,6 +454,153 @@ export const commitmentStatusTag = (r: Pick<CommitmentRow, 'status' | 'dueAt'>, 
       ? <NTag tone="info">{tr(`到期 ${fmtLocalDate(r.dueAt)}`, `Due ${fmtLocalDate(r.dueAt)}`, lang)}</NTag>
       : null
 
+/** Shared interactive commitments & overdue review ledger (mounted in Progress & Rules). */
+export function CommitmentLedgerSection(props: {
+  readonly markdown: string
+  readonly ctx: ClientContext
+  readonly store: CabinetClientStore
+  readonly state: CabinetStateSnapshot
+  readonly lang: 'zh' | 'en'
+  readonly filterQuery?: string | undefined
+  readonly maxRows?: number | undefined
+  readonly onAfterMutate?: (() => void | Promise<void>) | undefined
+  readonly overdueTestId?: string | undefined
+  readonly emptyHint?: string | undefined
+}): ReactElement | null {
+  const { markdown, ctx, store, state, lang, filterQuery = '', maxRows = 24, onAfterMutate, overdueTestId = 'dsha-overdue-section', emptyHint } = props
+  const t = (zh: string, en: string): string => tr(zh, en, lang)
+  const [busy, lock] = useBusyLock()
+  const [restating, setRestating] = useState<{ id: string; text: string; original: string }>()
+  const [cancelArm, setCancelArm] = useState<string>()
+
+  const q = filterQuery.trim().toLowerCase()
+  const match = (s: string): boolean => q === '' || s.toLowerCase().includes(q)
+  const overdue = overdueCommitments(markdown).filter(o => match(`${o.text} ${o.quote}`))
+  const overdueIds = new Set(overdue.map(o => o.id))
+  const rows = parseCommitmentRows(markdown).filter(r => r.status !== 'cancelled' && !overdueIds.has(r.id) && match(r.text))
+
+  const runCommit = (work: () => Promise<unknown>, okMsg: string, undo?: () => void): void => {
+    lock(() =>
+      work().then(async () => {
+        await onAfterMutate?.()
+        toastOk(okMsg, undo ? { actions: [{ prefix: ' · ', label: t('撤销', 'Undo'), onClick: undo }] } : undefined)
+      }, (e: unknown) => {
+        toastWarn(fmtErr(e, lang), { holdMs: 4500 })
+      }))
+  }
+
+  if (overdue.length === 0 && rows.length === 0) {
+    return emptyHint ? muted(emptyHint) : null
+  }
+
+  const renderRestateEditor = (id: string, origText: string, compactPrefix: string): ReactElement | null => {
+    if (restating?.id !== id) return null
+    const editing = restating
+    const saveRestate = (): void => {
+      const txt = editing.text.trim()
+      if (!txt) { toastWarn(t('请输入修改后的承诺内容，或点取消。', 'Enter new wording or cancel.')); return }
+      runCommit(() => store.commitmentsOp({ action: 'edit', id, text: txt }).then(() => { setRestating(undefined) }), t('已改口径', 'Restated'),
+        () => {
+          void store.commitmentsOp({ action: 'edit', id, text: origText })
+            .then(() => onAfterMutate?.())
+            .then(() => { toastOk(t('已撤销改口径', 'Reverted')) })
+            .catch((e: unknown) => { toastWarn(fmtErr(e, lang), { holdMs: 4500 }) })
+        })
+    }
+    const dirty = editing.text.trim() !== editing.original.trim()
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <NInlineEditor
+          value={editing.text}
+          label={origText}
+          onChange={(v) => { setRestating({ ...editing, text: v }) }}
+          onSave={saveRestate}
+          onCancel={() => { setRestating(undefined) }}
+        />
+        {saveBarUi(t, busy, {
+          discarding: false,
+          dirty,
+          dirtyMsg: t('已修改 · Enter 保存 / Esc 取消', 'Edited · Enter to save / Esc to cancel'),
+          cleanMsg: t('改口径编辑模式 · Enter 保存 / Esc 取消', 'Restate mode · Enter to save / Esc to cancel'),
+          onKeep: () => {},
+          onCancel: () => { setRestating(undefined) },
+          onDiscard: () => { setRestating(undefined) },
+          onSave: saveRestate,
+          saveLabel: t('保存', 'Save'),
+          saveDisabled: busy || editing.text.trim() === '',
+          cancelId: `${compactPrefix}-cancel`,
+          discardId: `${compactPrefix}-discard`,
+          saveId: `${compactPrefix}-save`,
+        })}
+      </div>
+    )
+  }
+
+  return stack([
+    overdue.length > 0 ? (
+      <div key="overdue" data-testid={overdueTestId} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div className={sharedStyles.secHd}>
+          <span className={sharedStyles.secTitle}>{NIcon('Warning', 14)}{t(`到期待复审（${overdue.length}）`, `Overdue for review (${overdue.length})`)}</span>
+        </div>
+        {overdue.map(entry => (
+          <div key={entry.id} className={sharedStyles.viewItem} data-dsha-view-item="1" data-testid={`dsha-overdue-${entry.id}`}>
+            {between([
+              <strong key="t" style={{ fontWeight: 500 }}>{entry.text}</strong>,
+              <span key="d">{nTag('warning', t(`到期 ${fmtLocalDate(entry.dueAt)}`, `Due ${fmtLocalDate(entry.dueAt)}`))}</span>,
+            ])}
+            {entry.quote !== '' ? muted(t(`原话：「${entry.quote}」`, `Verbatim: "${entry.quote}"`)) : null}
+            {renderRestateEditor(entry.id, entry.text, 'dsha-overdue-restate') ?? row([
+              smBtn('outline', t('延期 1 天', 'Postpone 1 day'), () => {
+                runCommit(() => store.commitmentsOp({ action: 'postpone', id: entry.id, days: 1 }), t('已延期一天', 'Postponed one day'))
+              }, tid(`dsha-overdue-postpone-${entry.id}`, { key: 'p', disabled: busy })),
+              smBtn('ghost', t('改口径', 'Restate'), () => { setRestating({ id: entry.id, text: entry.text, original: entry.text }) },
+                tid(`dsha-overdue-restate-${entry.id}`, { key: 'r', disabled: busy })),
+              smBtn('ghost', t('作废', 'Cancel'), () => {
+                runCommit(() => store.commitmentsOp({ action: 'cancel', id: entry.id }), t('已作废并留痕', 'Cancelled with a trace'))
+              }, tid(`dsha-overdue-cancel-${entry.id}`, { key: 'c', disabled: busy })),
+              entry.sourceSessionId !== 'unknown' && ctx.uiWorkspace != null
+                ? smBtn('ghost', t('来源会话', 'Source chat'), () => { openSessionAndClose(ctx, entry.sourceSessionId) }, { key: 's' })
+                : null,
+            ])}
+          </div>
+        ))}
+      </div>
+    ) : null,
+    rows.length > 0 ? (
+      <ul key="rows" className={sharedStyles.viewList}>
+        {rows.slice(0, maxRows).map(r => (
+          <li key={r.id} className={sharedStyles.memItem} data-testid={`dsha-commit-${r.id}`}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              {restating?.id === r.id
+                ? renderRestateEditor(r.id, r.text, `dsha-commit-restate-${r.id}`)
+                : <span>{renderInlineBold(r.text)}</span>}
+              {r.quote !== '' && restating?.id !== r.id ? muted(t(`原话：「${r.quote}」`, `Verbatim: "${r.quote}"`)) : null}
+            </div>
+            {commitmentStatusTag(r, lang)}
+            {restating?.id !== r.id ? (
+              <span className={sharedStyles.memAct}>
+                {smBtn('ghost', t('改口径', 'Restate'), () => { setRestating({ id: r.id, text: r.text, original: r.text }) }, tid(`dsha-commit-edit-${r.id}`, { key: 'e', disabled: busy }))}
+                {smBtn('ghost', t('延期 1 天', '+1 day'), () => {
+                  runCommit(() => store.commitmentsOp({ action: 'postpone', id: r.id, days: 1 }), t('已延期一天', 'Postponed one day'))
+                }, tid(`dsha-commit-postpone-${r.id}`, { key: 'p', disabled: busy }))}
+                {smBtn('ghost', cancelArm === r.id ? t('再次点击作废', 'Click again to cancel') : t('作废', 'Cancel'), () => {
+                  if (cancelArm !== r.id) { setCancelArm(r.id); toastWarn(t('再次点击确认作废该承诺。', 'Click again to cancel this commitment.')); return }
+                  setCancelArm(undefined)
+                  runCommit(() => store.commitmentsOp({ action: 'cancel', id: r.id }), t('已作废', 'Cancelled'))
+                }, tid(`dsha-commit-cancel-op-${r.id}`, { key: 'x', disabled: busy }))}
+                {r.sourceSessionId !== 'unknown' && ctx.uiWorkspace != null
+                  ? smBtn('ghost', t('来源会话', 'From chat'), () => { openSessionAndClose(ctx, r.sourceSessionId) }, { key: 'src', title: readableSessionRef(state, r.sourceSessionId) })
+                  : null}
+              </span>
+            ) : null}
+          </li>
+        ))}
+        {rows.length > maxRows ? <li className={sharedStyles.viewMuted}>{tr(`还有 ${rows.length - maxRows} 条`, `+${rows.length - maxRows} more`, lang)}</li> : null}
+      </ul>
+    ) : null,
+  ])
+}
+
 /** BUG-152: commitments rendered from parsed rows — no `<!-- … -->` metadata, no cancelled rows. */
 export function renderCommitmentList(markdown: string | undefined, emptyHint: string, lang: 'zh' | 'en', maxRows = 12): ReactElement {
   const rows = parseCommitmentRows(markdown ?? '').filter(r => r.status !== 'cancelled')
@@ -486,15 +634,26 @@ export function renderReadableBullets(text: string | undefined, emptyHint: strin
 /** Native `PresentedFileCard`-aligned 62px R16 clickable deliverable card (zero bulky full-width CTA buttons). */
 export function renderDeliverableCard(
   item: CabinetDeliverableSummary,
-  opts: { testId: string; lang: 'zh' | 'en'; disabled?: boolean; onOpen: () => void },
+  opts: {
+    testId: string
+    lang: 'zh' | 'en'
+    disabled?: boolean
+    onOpen: () => void
+    golden?: {
+      readonly active: boolean
+      readonly busy?: boolean | undefined
+      readonly testId: string
+      readonly onToggle: () => void
+    } | undefined
+  },
 ): ReactElement {
-  const { testId, lang, disabled = false, onOpen } = opts
+  const { testId, lang, disabled = false, onOpen, golden } = opts
   const firstFile = item.files[0] ?? `${item.dir}.md`
   const meta = [item.authorLabel, lang === 'zh' ? `${item.files.length} 个文件` : pluralEn(item.files.length, 'file', 'files'), item.updatedAt ? fmtLocalDate(item.updatedAt) : undefined]
     .filter(Boolean)
     .join(' · ')
-  return (
-    <div key={item.dir} className={sharedStyles.fileCard} data-dsha-file-card="1" data-testid={testId}>
+  const fileCard = (
+    <div key={golden ? 'card' : item.dir} className={sharedStyles.fileCard} data-dsha-file-card="1" data-testid={testId}>
       <button
         type="button"
         className={sharedStyles.fileHit}
@@ -518,6 +677,20 @@ export function renderDeliverableCard(
           : item.verificationTrust === 'seat-declared'
             ? nTag('warning', tr('席位自报', 'Seat-declared', lang))
             : null}
+      </div>
+    </div>
+  )
+  if (golden == null) return fileCard
+  return (
+    <div key={item.dir} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+      {fileCard}
+      <div>
+        {smBtn(
+          'ghost',
+          golden.active ? tr('★ 已标为标杆案例', '★ Golden benchmark', lang) : tr('☆ 标为标杆案例', '☆ Mark golden', lang),
+          golden.onToggle,
+          tid(golden.testId, { disabled: golden.busy === true }),
+        )}
       </div>
     </div>
   )

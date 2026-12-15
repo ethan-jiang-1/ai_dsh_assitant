@@ -1,10 +1,7 @@
 /** Routines panel (Switch toggles, native Schedule bridge, 1-click run + Toast; opened from the sidebar footer utilities). */
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { findPrimarySeat, useCabinetState, type CabinetClientStore } from '../contract/api'
-import {
-  autoSlug, flattenSchedules, fmtLocalDateTime, fmtRoutineReason, fmtRoutineTrigger,
-  openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge, fmtScheduleAt,
-} from '../contract/cards'
+import { CommitmentLedgerSection, autoSlug, flattenSchedules, fmtLocalDateTime, fmtRoutineReason, fmtRoutineTrigger, openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge, fmtScheduleAt } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
 import { CABINET_ROUTINES_PANEL_ID } from '../contract/ids'
@@ -34,8 +31,14 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
     const [rprompt, setRprompt] = useState('')
     const [formError, setFormError] = useState<'title' | 'prompt' | 'id' | undefined>()
     const [advancedOpen, setAdvancedOpen] = useState(false)
+    const [commitmentsMd, setCommitmentsMd] = useState('')
+    const refreshCommitments = (): void => {
+      void store.readFile('shared/commitments.md').then((r) => {
+        if (typeof r.content === 'string') setCommitmentsMd(r.content)
+      }, () => {})
+    }
 
-    useEffect(() => { void store.refresh(true) }, [])
+    useEffect(() => { void store.refresh(true); refreshCommitments() }, [])
     const primary = findPrimarySeat(state)
     const routines = state.routines ?? []
     const schedules = flattenSchedules(state)
@@ -276,6 +279,22 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
               return smBtn('outline', `${item.title} · ${item.scopeTitle ?? item.seatName}${when ? ` (${when})` : ''}`, () => { openScheduleDetail(item) },
                 tid(`dsha-routine-sched-${item.id}`, { key: `${item.seatId}:${item.id}` }))
             }))}
+        </section>,
+        <section key="commits" data-testid="dsha-routines-commitments-section" className={sharedStyles.cabCard} data-dsha-cab-card="1">
+          {between([
+            <strong key="t" className={sharedStyles.f14}>{t('承诺待办与到期跟踪', 'Commitments & Due Items')}</strong>,
+            smBtn('ghost', NIcon('Refresh', 13), () => { refreshCommitments(); void store.refresh(true) }, { key: 'rc', 'aria-label': t('刷新承诺', 'Refresh commitments') }),
+          ])}
+          <CommitmentLedgerSection
+            markdown={commitmentsMd}
+            ctx={ctx}
+            store={store}
+            state={state}
+            lang={lang}
+            overdueTestId="dsha-routines-overdue"
+            onAfterMutate={() => { refreshCommitments(); return store.refresh(true) }}
+            emptyHint={t('暂无待跟踪的承诺事项。', 'No open commitments yet.')}
+          />
         </section>,
       ],
       <NModal

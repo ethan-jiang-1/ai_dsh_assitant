@@ -275,9 +275,12 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
       onKeyDown={onKeyDown}
     >
       <div className={styles.readerHead}>
-        <div className={sharedStyles.cabRow}>
-          <strong className={sharedStyles.f14}>{reader.title}</strong>
-          {reader.attributionBadge == null ? null : <span className={styles.readerPill}>{reader.attributionBadge}</span>}
+        <div className={sharedStyles.cabBetween}>
+          <div className={sharedStyles.cabRow}>
+            <strong className={sharedStyles.f14}>{reader.title}</strong>
+            {reader.attributionBadge == null ? null : <span className={styles.readerPill}>{reader.attributionBadge}</span>}
+          </div>
+          {reader.headerExtra ?? null}
         </div>
         {reader.bundleFiles && reader.bundleFiles.length > 1 && onSelFile ? (
           <div className={styles.readerTabs} role="tablist" aria-label={t('文件切换', 'Files')} data-testid="dsha-reader-files">

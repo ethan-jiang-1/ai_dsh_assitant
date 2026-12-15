@@ -261,7 +261,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     })
 
     const footerSlot = runtime.renderSlot('sidebar.footer.action' as never, { wide: true })
-    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-memory"]')?.getAttribute('aria-label')).toContain('记忆与成果')
+    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-memory"]')?.getAttribute('aria-label')).toContain('记忆与资料')
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-routines"]')?.getAttribute('aria-label')).toContain('流程规则')
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-team"]')?.getAttribute('aria-label')).toContain('我的幕僚')
     expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
@@ -1010,7 +1010,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       const brainTab = cab.container.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement | null
       if (brainTab) {
         fireEvent.click(brainTab)
-        await waitFor(() =>{  expect(cab.container.textContent).toContain('Frozen Memory Conflicts') })
+        await waitFor(() => { expect(cab.container.querySelector('[data-testid="dsha-file-save"]')).not.toBeNull() })
+        expect(cab.container.querySelector('[data-testid="dsha-conflict-cfl-en-1"]')).toBeNull()
       }
       const auditTab = cab.container.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement | null
       if (auditTab) {

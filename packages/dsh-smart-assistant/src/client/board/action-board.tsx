@@ -8,7 +8,7 @@
 import type { MatterRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { CabinetClientStore, CabinetStateSnapshot } from '../contract/api'
-import { countAlertDispatches, findPrimarySeat, findSeatBySession, isDispatchRunning, isMatterUnread, pendingOf, useCabinetState } from '../contract/api'
+import { countAlertDispatches, findPrimarySeat, findSeatBySession, isDecisionProposal, isDispatchRunning, isMatterUnread, pendingOf, useCabinetState } from '../contract/api'
 import { injectSlots, matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose } from '../contract/cards'
 import { openPrimaryAssistant } from '../contract/navigation'
 import type { ClientContext, SessionStatus } from '../contract/contracts'
@@ -464,12 +464,14 @@ export function createFooterUtilities(
       const s = findSeatBySession(state, curSid)
       return s !== undefined && s.id !== primary?.id
     })()
-    const memCount = pendingOf(state.conflicts).length + pendingOf(state.memoryProposals).length + pendingOf(state.growthProposals).length
+    const memCount = pendingOf(state.conflicts).length
+      + pendingOf(state.memoryProposals).filter(isDecisionProposal).length
+      + pendingOf(state.growthProposals).filter(isDecisionProposal).length
     const routinesCount = (state.routines ?? []).filter(r => r.enabled && r.lastStatus === 'error').length
     const teamCount = countAlertDispatches(state)
     const items = [
       {
-        id: CABINET_MEMORY_PANEL_ID, short: tr('记忆', 'Memory', lang), aria: tr('记忆与成果', 'Memory & Vault', lang),
+        id: CABINET_MEMORY_PANEL_ID, short: tr('记忆', 'Memory', lang), aria: tr('记忆与资料', 'Memory & Playbooks', lang),
         testId: 'dsha-footer-memory', badge: memCount, badgeId: 'dsha-nav-memory-badge',
         infoBadge: false, icon: MemGlyph, active: activePanelId === CABINET_MEMORY_PANEL_ID,
       },

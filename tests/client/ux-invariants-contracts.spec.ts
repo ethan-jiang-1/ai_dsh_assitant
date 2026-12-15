@@ -145,11 +145,13 @@ describe('UX Contract 2: Editable surface dirty-state, load-guard & single-fligh
       expect((m.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement).disabled).toBe(true)
       expect((m.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement).disabled).toBe(true)
 
-      // Recover load, make draft dirty, attempt switch -> modal blocks silent drop
+      // Recover load on second seat SOUL.md, make draft dirty, attempt switch -> modal blocks silent drop
       failRead = false
+      const selInit = m.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
+      expect([...selInit.options].map(o => o.value)).toEqual(['advisors/chief/SOUL.md', 'advisors/finance/SOUL.md'])
       await act(async () => {
         const sel = m.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
-        sel.value = 'shared/MEMORY.md'
+        sel.value = 'advisors/finance/SOUL.md'
         sel.dispatchEvent(new Event('change', { bubbles: true }))
       })
       await settle()
@@ -158,7 +160,7 @@ describe('UX Contract 2: Editable surface dirty-state, load-guard & single-fligh
       await act(async () => { setTextControl(ta, '- unsaved change\n') })
       await act(async () => {
         const sel = m.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
-        sel.value = 'USER.md'
+        sel.value = 'advisors/chief/SOUL.md'
         sel.dispatchEvent(new Event('change', { bubbles: true }))
       })
       expect(m.el.querySelector('[role="dialog"]')?.textContent).toContain('放弃未保存的修改')
@@ -480,14 +482,19 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     await act(async () => { confirmBtn.click(); await Promise.resolve(); await Promise.resolve() })
     expect(approvedIds).toContain('gp-untrusted:confirm')
 
-    // 3. BUG-481: Overdue commitment restate renders explicit Save and Cancel buttons
-    const restateBtn = mHub.el.querySelector('[data-testid^="dsha-overdue-restate-"]') as HTMLButtonElement | null
+    // 3. BUG-481 & M1: Overdue commitments live in Routines / Progress (NOT Memory Hub) with Save/Cancel restate buttons
+    expect(mHub.el.querySelector('[data-testid="dsha-memhub-overdue"]')).toBeNull()
+    const Rout = createRoutinesPanel(ctx, store)
+    const mRout = mount(React.createElement(Rout))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    const restateBtn = mRout.el.querySelector('[data-testid^="dsha-overdue-restate-"]') as HTMLButtonElement | null
     expect(restateBtn).not.toBeNull()
     await act(async () => { restateBtn!.click(); await Promise.resolve() })
-    expect(mHub.el.querySelector('[data-testid="dsha-overdue-restate-save"]')).not.toBeNull()
-    expect(mHub.el.querySelector('[data-testid="dsha-overdue-restate-cancel"]')).not.toBeNull()
-    await act(async () => { (mHub.el.querySelector('[data-testid="dsha-overdue-restate-cancel"]') as HTMLButtonElement).click() })
-    expect(mHub.el.querySelector('[data-testid="dsha-overdue-restate-save"]')).toBeNull()
+    expect(mRout.el.querySelector('[data-testid="dsha-overdue-restate-save"]')).not.toBeNull()
+    expect(mRout.el.querySelector('[data-testid="dsha-overdue-restate-cancel"]')).not.toBeNull()
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-overdue-restate-cancel"]') as HTMLButtonElement).click() })
+    expect(mRout.el.querySelector('[data-testid="dsha-overdue-restate-save"]')).toBeNull()
+    mRout.unmount()
 
     // 4. BUG-488: Per-Seat Memory (under Memory tab) shows explicit error + Retry instead of empty state, and recovers on Retry
     const memTab = mHub.el.querySelector('[data-testid="dsha-memhub-tab-memory"]') as HTMLButtonElement

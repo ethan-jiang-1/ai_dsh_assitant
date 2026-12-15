@@ -5,15 +5,15 @@
 import { seatInk } from '../contract/cards'
 import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, KnowledgeClassification, SeatReasoningEffort, SeatSpec } from '../../core/types.ts'
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
-import { CabinetApiError, findPrimarySeat, isSeatRunning, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
-import { autoSlug, clearanceLabel, openUntrustedConflict, registerNavPanel, renderConflictDiffCard, seatBadge, tierLabel } from '../contract/cards'
+import { CabinetApiError, findPrimarySeat, isSeatRunning, useCabinetState, type CabinetClientStore } from '../contract/api'
+import { autoSlug, clearanceLabel, registerNavPanel, seatBadge, tierLabel } from '../contract/cards'
 import type { ClientContext, DirectoryListingView } from '../contract/contracts'
-import { fmtErr, tr, useT , pluralEn } from '../contract/i18n'
+import { fmtErr, tr, useT, pluralEn } from '../contract/i18n'
 import { useLatest } from '../contract/hooks'
-import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
+import { CABINET_PANEL_ID } from '../contract/ids'
 import {
   NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, pageShell, smBtn as btn, tid, useBusyLock,
+  cabRow as row, cls, keyed, nTag, onVal, pageShell, smBtn as btn, tid, useBusyLock,
 } from '../contract/primitives'
 import primStyles from '../contract/primitives.module.css'
 import { mountedSid, readOptionalService } from '../contract/runtime'
@@ -47,11 +47,11 @@ const panelDrafts: {
   fileKey: string
   files: Map<string, { draft: string; base: string }>
   seatDraft?: SeatDraft | undefined
-} = { tab: 'seats', fileKey: 'USER.md', files: new Map() }
+} = { tab: 'seats', fileKey: '', files: new Map() }
 
 export function resetCabinetPanelDrafts(): void {
   panelDrafts.tab = 'seats'
-  panelDrafts.fileKey = 'USER.md'
+  panelDrafts.fileKey = ''
   panelDrafts.files.clear()
   panelDrafts.seatDraft = undefined
 }
@@ -232,7 +232,6 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const [advOpen, setAdvOpen] = useState(false)
     const [newDirPath, setNewDirPath] = useState('')
     const [saving, lockSave] = useBusyLock()
-    const [conflictBusy, lockConflict] = useBusyLock()
     const [newDirMode, setNewDirMode] = useState<'read' | 'read-write'>('read')
     const [newDirClass, setNewDirClass] = useState<KnowledgeClassification>('confidential')
     const [openingSeatId, setOpeningSeatId] = useState<string>()
@@ -262,15 +261,17 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       else panelDrafts.files.delete(fileKeyRef.current)
     }
 
-    const fileReady = fileLoad.state === 'ready' && fileLoad.key === fileKey
+    const fileKeys = state.manifest.seats.map(s => `advisors/${s.id}/SOUL.md`)
+    const activeFileKey = fileKeys.includes(fileKey) ? fileKey : (fileKeys[0] ?? '')
+    const fileReady = activeFileKey !== '' && fileLoad.state === 'ready' && fileLoad.key === activeFileKey
     const fileDirty = fileReady && fileText !== savedText
-    const fileKeyRef = useRef(fileKey)
+    const fileKeyRef = useRef(activeFileKey)
     const fileDirtyRef = useRef(fileDirty)
     const openingRef = useRef<string | undefined>(undefined)
     const aliveRef = useRef(true)
     const relocStopRef = useRef<(() => void) | undefined>(undefined)
     const relocTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-    fileKeyRef.current = fileKey
+    fileKeyRef.current = activeFileKey
     fileDirtyRef.current = fileDirty
 
     useEffect(() => () => {
@@ -294,29 +295,30 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const setOk = (m: string): void => { setNotice({ text: m, tone: 'ok' }) }
     const warnErr = (e: unknown): void => { const m = fmtErr(e, lang); setNotice({ text: m, tone: 'err' }) }
     const reloadLatestFile = (): void => {
+      if (activeFileKey === '') return
       setNotice(undefined)
       setFileConflict(false)
-      void store.readFile(fileKey).then((r) => {
+      void store.readFile(activeFileKey).then((r) => {
         if (!aliveRef.current) return
-        applyFile(fileKey, r, true)
+        applyFile(activeFileKey, r, true)
         setOk(t('已载入磁盘最新内容。', 'Loaded the latest on-disk version.'))
       }, setErr)
     }
 
     const latestText = useLatest({ t, setErr })
     useEffect(() => {
-      if (tab !== 'brain') return undefined
+      if (tab !== 'brain' || activeFileKey === '') return undefined
       let off = false
       setFileLoad({ state: 'loading' })
-      if (!panelDrafts.files.has(fileKey)) { setFileText(''); setSavedText('') }
-      void store.readFile(fileKey).then((r) => {
+      if (!panelDrafts.files.has(activeFileKey)) { setFileText(''); setSavedText('') }
+      void store.readFile(activeFileKey).then((r) => {
         if (off || !aliveRef.current) return
-        const cached = panelDrafts.files.get(fileKey)
-        if (cached == null) applyFile(fileKey, r, true)
+        const cached = panelDrafts.files.get(activeFileKey)
+        if (cached == null) applyFile(activeFileKey, r, true)
         else {
           setSavedText(r.content)
           setSavedSha(r.sha256)
-          setFileLoad({ state: 'ready', key: fileKey })
+          setFileLoad({ state: 'ready', key: activeFileKey })
           setFileText(cached.draft)
           if (cached.base !== r.content) {
             setNotice({ text: latestText.current.t('磁盘文件在离开期间已被更新，已保留你未保存的草稿（可保存覆盖或点放弃修改）。', 'Disk file changed while away; kept your unsaved draft.'), tone: 'warn' })
@@ -324,7 +326,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         }
       }, (e: unknown) => { if (!off && aliveRef.current) { setFileLoad({ state: 'error' }); latestText.current.setErr(e) } })
       return () => { off = true }
-    }, [tab, fileKey, latestText, fileReloadTick])
+    }, [tab, activeFileKey, latestText, fileReloadTick])
 
     const runAction = (work: Promise<unknown>, okMsg: string): void => {
       clearErr()
@@ -511,13 +513,9 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       })
     }
 
-    const fileKeys = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md', ...state.manifest.seats.flatMap(s => [`advisors/${s.id}/SOUL.md`, `advisors/${s.id}/MEMORY.md`])]
-    const pendingConflicts = pendingOf(state.conflicts)
     const enabledSeats = state.manifest.seats.filter(s => !s.disabled && s.currentSessionId != null)
     const primarySeat = findPrimarySeat(state)
     const allBlank = enabledSeats.length > 0 && state.seatBlankById != null && enabledSeats.every(s => state.seatBlankById?.[s.id] === true)
-    const memLines = fileText === '' ? 0 : fileText.split(/\r?\n/u).length
-    const isMem = fileKey.endsWith('MEMORY.md')
     const isRelocating = state.relocate?.state === 'relocating'
     const relocateDone = state.relocate?.state === 'done' || state.relocatedAt != null
     const relocWarns = state.relocate?.state === 'done' ? deskWarnText(state.relocate, lang) : []
@@ -546,38 +544,6 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         onConfirm: () => { panelDrafts.files.delete(fileKeyRef.current); setConfirmDlg(undefined); proceed() },
       })
     }
-    const runConflict = (work: () => Promise<unknown>): void => { lockConflict(work) }
-    const doAcceptConflict = (c: { id: string; targetFile: string }, okOverwrite: boolean): void => {
-      if (conflictBusy) return
-      const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'
-      clearErr()
-      runConflict(() => store.resolveConflict(c.id, 'accept_proposed').then(async (res) => {
-        try {
-          const k = res.writtenFileKey ?? fb
-          if (fileKeyRef.current === k) {
-            if (fileDirtyRef.current && !okOverwrite) {
-              setNotice({ text: t('已采纳新观察落盘，当前编辑器保留未保存改动（请手动保存或切换文件刷新）。', 'Accepted to disk; kept your unsaved editor edits.'), tone: 'warn' })
-              return
-            }
-            applyFile(k, await store.readFile(k), true)
-          }
-          setOk(t('已采纳新观察。', 'Accepted proposed.'))
-        } catch (readErr) {
-          setErr(readErr)
-          void store.refresh()
-        }
-      }, setErr))
-    }
-    const acceptConflict = (c: { id: string; targetFile: string; untrusted?: boolean }): void => {
-      if (c.untrusted === true) {
-        openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, (text) => { setNotice({ text, tone: 'warn' }) })
-        return
-      }
-      const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'
-      if (fileKeyRef.current === fb && fileDirty) {
-        guardDirty('当前文件有未保存的修改，采纳新观察将用磁盘最新内容刷新编辑器并放弃未保存改动，是否继续？', 'Discard unsaved edits in this file and accept the proposed claim?', () => { doAcceptConflict(c, true) })
-      } else doAcceptConflict(c, false)
-    }
 
     const switchTab = (k: 'seats' | 'brain' | 'audit'): void => {
       if (k === tab) return
@@ -596,7 +562,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       if (tab === 'brain') guardDirty('当前档案有未保存的修改，切换页签将放弃改动，是否继续？', 'Discard unsaved file edits and switch tab?', go)
       else go()
     }
-    const subTabBtns = ([['brain', t('原始档案编辑', 'Raw Files')], ['audit', t('审计流水', 'Audit')]] as const)
+    const subTabBtns = ([['brain', t('席位人设（SOUL）', 'Advisor Personas')], ['audit', t('审计流水', 'Audit')]] as const)
       .map(([k, label]) => btn(tab === k ? 'primary' : 'outline', label, () => { switchTab(k) }, tid(`dsha-cab-tab-${k}`, { key: k })))
     const sealText = (p: CabinetPresetId): string => p === 'cabinet-sealed'
       ? t('离线核算 · 断网隔离', 'Offline · Sealed')
@@ -928,7 +894,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
               open={isRelocating || relocateDone || browse?.target === 'desk'}
             >
               <summary className={sharedStyles.advSummary}>
-                {t('高级设置、原始档案与安全审计', 'Advanced: Desk relocation, raw files & audit')}
+                {t('高级设置、席位人设与安全审计', 'Advanced: Desk relocation, personas & audit')}
               </summary>
               {row(subTabBtns, { className: styles.mt10 })}
               {row([
@@ -962,26 +928,17 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
               between([
                 row([
                   <span key="sel">
-                    {sel(fileKey, (nextK) => {
+                    {sel(activeFileKey, (nextK) => {
                       guardDirty('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?', () => { setNotice(undefined); setFileKey(nextK) })
-                    }, fileKeys.map(k => [k, k]), tid('dsha-file-select', { 'aria-label': t('选择要编辑的原始档案', 'Choose a raw file to edit') }))}
+                    }, fileKeys.map(k => [k, k]), tid('dsha-file-select', { 'aria-label': t('选择要编辑的席位人设（SOUL.md）', 'Choose a seat persona (SOUL.md) to edit') }))}
                   </span>,
-                  isMem ? (
-                    <NTag
-                      key="mc"
-                      data-testid="dsha-mem-line-count"
-                      tone={memLines > 200 ? 'danger' : memLines > 180 ? 'warning' : 'success'}
-                    >
-                      {`${memLines} / 200 ${t('行', 'lines')}`}
-                    </NTag>
-                  ) : null,
                   fileDirty ? <NTag key="fd" data-testid="dsha-file-dirty" tone="warning">{t('未保存', 'Unsaved')}</NTag> : null,
                 ], { key: 'l' }),
-                btn('primary', saving ? t('保存中…', 'Saving…') : t('保存文件', 'Save File'), () => {
+                btn('primary', saving ? t('保存中…', 'Saving…') : t('保存人设', 'Save Persona'), () => {
                   if (!fileReady) return
                   lockSave(() => {
                     clearErr()
-                    const saveKey = fileKey
+                    const saveKey = activeFileKey
                     const saveContent = fileText
                     return store.saveFile(saveKey, saveContent, savedSha).then(async () => {
                       const r = await store.readFile(saveKey).catch(() => undefined)
@@ -997,7 +954,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                 }, tid('dsha-file-save', { key: 's', disabled: !fileReady || saving, 'aria-busy': saving })),
               ], { key: 'head' }),
               fileLoad.state === 'error' ? row([
-                <span key="msg" className={sharedStyles.viewMuted}>{t('原始档案读取失败，编辑器已锁定。', 'Raw file failed to load; the editor is locked.')}</span>,
+                <span key="msg" className={sharedStyles.viewMuted}>{t('人设文件读取失败，编辑器已锁定。', 'Persona file failed to load; the editor is locked.')}</span>,
                 btn('outline', t('重试读取', 'Retry read'), () => { setFileReloadTick(n => n + 1) }, tid('dsha-file-retry', { key: 'retry' })),
               ], { key: 'load-err', className: sharedStyles.mt8 }) : null,
               fileConflict ? row([
@@ -1011,33 +968,12 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                 key="ed"
                 data-testid="dsha-file-editor"
                 className={sharedStyles.cabTa}
-                aria-label={t(`原始档案正文：${fileKey}`, `Raw file content: ${fileKey}`)}
+                aria-label={t(`席位人设正文：${activeFileKey}`, `Seat persona content: ${activeFileKey}`)}
                 disabled={!fileReady}
                 value={fileText}
                 onChange={onVal(onEditFile)}
               />,
             ], { key: 'ed-card' })}
-            {card([
-              <strong key="ttl">{t(`记忆冲突冻结队列（${pendingConflicts.length} 待裁决）`, `Frozen Memory Conflicts (${pendingConflicts.length} pending)`)}</strong>,
-              !pendingConflicts.length ? keyed('none', muted(t('当前无待裁决冲突。', 'No pending conflicts.'))) : stack(pendingConflicts.map((c) => {
-                const srcName = state.manifest.seats.find(s => s.currentSessionId === c.sourceSessionId)?.displayName
-                return renderConflictDiffCard(c, {
-                  testIdPrefix: 'dsha-conflict',
-                  busy: conflictBusy,
-                  lang,
-                  hideDefaultUntrustedTag: true,
-                  keepLabel: t('保留原结论', 'Keep existing'),
-                  acceptLabel: c.untrusted ? t('前往「记忆与成果」核对', 'Review in Memory & Vault') : t('采纳新观察', 'Accept proposed'),
-                  metaRow: row([
-                    <span key="tf" className={sharedStyles.readerMono}>{c.targetFile}</span>,
-                    srcName ? <span key="sn">{nTag('neutral', srcName)}</span> : null,
-                    c.untrusted ? <span key="ut">{nTag('warning', t('外部/不可信来源', 'Untrusted source'))}</span> : null,
-                  ], { className: sharedStyles.f12 }),
-                  onKeep: () => { runConflict(() => store.resolveConflict(c.id, 'keep_existing').then(() => { setOk(t('已保留原结论。', 'Kept existing.')) }, setErr)) },
-                  onAccept: () => { acceptConflict(c) },
-                })
-              }), { key: 'list' }),
-            ], { key: 'conf-card' })}
           </div>
         ) : null,
 

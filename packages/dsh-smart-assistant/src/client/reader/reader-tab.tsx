@@ -4,13 +4,13 @@ import { CabinetApiError, findPrimarySeat, scopeDeliverablesForSession, scopeSes
 import { injectSlots, renderDeliverableCard } from '../contract/cards'
 import type { ClientContext, SidebarRightTabInfo } from '../contract/contracts'
 import { useLatest } from '../contract/hooks'
-import { tr, useT } from '../contract/i18n'
+import { fmtErr, tr, useT } from '../contract/i18n'
 import { CABINET_PANEL_ID, READER_STORAGE_PREFIX } from '../contract/ids'
 import {
   CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, decodeReaderResource, encodeReaderResource, openDeliverableInReader,
   openRightTabForSession, RESOURCE_PREFIX, type ReaderOpenParams,
 } from '../contract/navigation'
-import { cabBetween as between, cabCard as card, rdrBtn } from '../contract/primitives'
+import { cabBetween as between, cabCard as card, rdrBtn, smBtn, toastOk } from '../contract/primitives'
 import { mountedSid } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './reader.module.css'
@@ -61,7 +61,8 @@ export function createReaderTabBody(
   openCabinet?: () => void,
 ): (props: { sessionId?: string; useTabInfo: () => SidebarRightTabInfo }) => ReactElement {
   return function CabinetReaderTab({ sessionId, useTabInfo }) {
-    const [, t] = useT()
+    const [lang, t] = useT()
+    const state = useCabinetState(store)
     const { sidebar, tab } = useTabInfo()
     const targetKey = `${sessionId ?? 'root'}:${tab.id}`
     const target = extractTarget(tab.navigation.params, tab.contentId, targetKey)
@@ -165,19 +166,40 @@ export function createReaderTabBody(
       })
     }
 
+    const delivMeta = state.deliverables.find(d => d.dir === target.dir)
+    const goldenActive = (state.growthTelemetry?.goldenDeliverables ?? []).some(g => g.dir === target.dir)
+    const toggleReaderGolden = (): void => {
+      void store.growthOp({
+        action: 'toggle-golden',
+        dir: target.dir,
+        title: target.title,
+        ...(delivMeta?.authorSeatId ? { seatId: delivMeta.authorSeatId } : {}),
+      }).then(() => { toastOk(t('已更新标杆案例标记', 'Updated golden marker')) }, (e: unknown) => {
+        setLive(prev => ({ ...prev, error: fmtErr(e, lang) }))
+      })
+    }
+
     return (
       <SourceLinkedReader
         key={target.dir}
-        reader={buildReaderViewProps(live, {
-          onSelectFact: (factId, citation) => {
-            setLive(prev => ({ ...prev, activeFactId: factId }))
-            if (citation != null) loadSource(citation, factId)
-          },
-          onOpenCitation: (citation) => { loadSource(citation) },
-          onSelectFile: (f) => { loadDeliverable(target.dir, target, f) },
-          onClose: () => { setTargetCache(targetKey); tab.actions.close() },
-          onRetry: () => { loadDeliverable(target.dir, target, live.bundle?.primaryFile) },
-        })}
+        reader={{
+          ...buildReaderViewProps(live, {
+            onSelectFact: (factId, citation) => {
+              setLive(prev => ({ ...prev, activeFactId: factId }))
+              if (citation != null) loadSource(citation, factId)
+            },
+            onOpenCitation: (citation) => { loadSource(citation) },
+            onSelectFile: (f) => { loadDeliverable(target.dir, target, f) },
+            onClose: () => { setTargetCache(targetKey); tab.actions.close() },
+            onRetry: () => { loadDeliverable(target.dir, target, live.bundle?.primaryFile) },
+          }),
+          headerExtra: smBtn(
+            'ghost',
+            goldenActive ? t('★ 已标为标杆案例', '★ Golden benchmark') : t('☆ 标为标杆案例', '☆ Mark golden'),
+            toggleReaderGolden,
+            { 'data-testid': `dsha-reader-golden-${target.dir}` },
+          ),
+        }}
         wide={sidebar.fullscreen}
       />
     )
@@ -208,6 +230,7 @@ export function createRightSidebarGuide(
     const heading = currentMatter != null ? t('本事项成果速览', 'Matter Deliverables')
       : specialistSeat != null ? t(`${specialistSeat.displayName} · 成果速览`, `${specialistSeat.displayName} · Deliverables`)
         : t('工作台成果速览', 'Desk Deliverables')
+    const goldenDirs = new Set((state.growthTelemetry?.goldenDeliverables ?? []).map(g => g.dir))
     const openFiles = (): void => {
       // `tab.actions.openTab` is required by the host contract, so only the tab itself can be absent.
       const actions = tabInfo?.tab.actions
@@ -274,6 +297,18 @@ export function createRightSidebarGuide(
                       ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}),
                     })
                   }
+                },
+                golden: {
+                  active: goldenDirs.has(item.dir),
+                  testId: `dsha-guide-golden-${item.dir}`,
+                  onToggle: () => {
+                    void store.growthOp({
+                      action: 'toggle-golden',
+                      dir: item.dir,
+                      title: item.title,
+                      ...(item.authorSeatId ? { seatId: item.authorSeatId } : {}),
+                    }).then(() => { toastOk(t('已更新标杆案例标记', 'Updated golden marker')) }, () => {})
+                  },
                 },
               }))}
           </div>
