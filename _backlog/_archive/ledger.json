@@ -1,7 +1,7 @@
 {
   "version": 1,
   "watermark": {
-    "maxPrunedBugId": 559
+    "maxPrunedBugId": 605
   },
   "epochs": [
     {
@@ -62,6 +62,37 @@
         "261206-v55-hardening-gates-and-live-cdp",
         "261206-v55-zero-confusion-native-ux",
         "261206-v6-conversational-capability-growth"
+      ],
+      "researchSummaries": []
+    },
+    {
+      "id": "epoch-002",
+      "date": "2026-12-15",
+      "parentSha": "3ba9bf35df8f3b529813e9f9f641bf383a9414f4",
+      "counts": {
+        "fixed_bugs": 46,
+        "settled_issues": 15,
+        "research": 0
+      },
+      "bugIntervals": [
+        [560, 605]
+      ],
+      "settledIssues": [
+        "261206-v6-test-ladder-and-drift-hardening",
+        "261207-dsh-022-native-qa-tooling-adoption",
+        "261207-dsh-022-packaging-and-version-alignment",
+        "261207-dsh-022-qa-round2-hardening",
+        "261207-exploratory-cdp-probe-ergonomics-and-coverage",
+        "261207-health-audit-green-remediation",
+        "261207-ts-01-oxlint-gates-and-product-cleanup",
+        "261207-ts-02-client-dual-face-tsx-and-css-modules",
+        "261207-ts-03-scripts-and-checks-ts-convergence",
+        "261208-client-key-hardening-and-gate-coverage",
+        "261208-defect-console-guard-and-fast-e2e",
+        "261208-exploratory-ts022-uiux-remediation",
+        "261208-ts-campaign-cleanup",
+        "261208-ts-campaign-post-audit-remediation",
+        "261208-wave3-exploratory-host-composition-uiux"
       ],
       "researchSummaries": []
     }
