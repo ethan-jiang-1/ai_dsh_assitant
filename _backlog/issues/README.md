@@ -6,8 +6,9 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261215-upgrade-dsh-030.md](261215-upgrade-dsh-030.md) | Task | 推敲中 | 把 `vendor/dsh` 从 `dsh-v0.2.2-rc.5` 升到 `dsh-v0.3.0-rc.2`：4 个 P0（engines 断代 / session 拆包值导入 / 已删包引用 / 客户端 `ctx.root` 在 Cordis 4.2 抛错）+ 3 个 P1 |
 
-当前无活跃问题卡；已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
+已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
 ## 写一张卡
 
