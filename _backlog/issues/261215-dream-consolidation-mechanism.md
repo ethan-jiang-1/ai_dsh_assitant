@@ -1,305 +1,115 @@
 ---
-status: 推敲中
+status: 待落地
 opened: 2026-12-15
 ---
 
-# 推敲：把 DREAM 机制落成「记忆与技能整理」
+# 收口卡：把 DREAM 机制落成可恢复的「记忆与技能整理」
 
-> 立卡：2026-12-15 ｜ 状态：推敲中 ｜ 类型：Feature ｜ 可关闭：否 ｜ 毕业：未定
+> 立卡：2026-12-15 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
 
-**问题与期望结果：** 本仓已有每会话记忆微整理和事件驱动的睡眠进修，但还没有一个用户能理解、能看见、能控制的「DREAM」：上次什么时候整理过、下次何时检查、整理出了什么、为什么这么建议，以及整批建议如何撤回，目前都没有统一表达。此外，跨会话的记忆去重、合并、冲突与容量清理仍主要靠手工，技能整理也不在同一个可审计的运行里。期望做出一层**低频、只读、只提案**的跨会话整理机制：定期在空闲时回顾已有记忆与打法，产出可审阅的建议和一份运行记录；用户确认前不改任何记忆或技能文件。
+**问题与期望结果：** 仓内已有 45s 会话微整理（仅直写席位 `MEMORY.md`）与事件驱动睡眠进修（`core/growth/sleep.ts`），但缺少统一的跨会话对账、运行账本与断点容错骨架。期望基于已定性研究，落地一层**低频、生成阶段严格只读、可中断续跑、与日常微整理和 `snapshot.ts` 提示注入上限打通**的 DREAM 跨会话整理能力，以及覆盖「DREAM 应用 / 极窄无损清理 / 句级改忘 / 冲突裁决」的统一宿主写门面 `MemoryWriteFacade`；同步收口「后台整理记录与恢复」二级页。
 
-**整体评审呈现：** [评审交接](../research/261215-memory-experience-redesign/261215-review-brief.md) · [可点击 HTML 评审稿](../research/261215-memory-experience-redesign/261215-memory-experience-presentation.html)（同页包含记忆体验、DREAM 机制与交互原型） · [状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.html)（崩溃模拟 + 数据底座） · [研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md)
+**已收敛终版与演示：** [终版交互体验与容错 HTML（唯一整合版）](../research/261215-memory-experience-redesign/261215-memory-and-dream-experience.html) · [状态与容错技术底稿](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md) · [记忆体验研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md) · [DREAM 一手来源调研](../research/261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md)
 
 **当前情况：**
 
-- **每会话微整理已存在**：`packages/dsh-smart-assistant/src/host/brain-hooks.ts` 在根会话空闲 45 秒且新增至少 4 个事件后，用无工具模型调用生成结构化记忆操作；干净会话直接写入席位 `MEMORY.md`，外源污点会话降级进提案/隔离草稿；会话轮转和专事归档也会主动巩固。它负责「从对话里捕获新事实」。
-- **睡眠进修已存在**：`packages/dsh-smart-assistant/src/core/growth/sleep.ts` 提供确定性的跨事项纠偏晋升、负反馈补丁、过时/高负反馈技能瘦身、跨席数值口径差异检测；目前由 `compaction/summary` 与专事归档触发，产出待审成长提案。它不做跨会话记忆对账，也不记录一次「整理运行」。
-- **现有队列与界面**：`shared/memory-proposals.json`（来源分轨、1-click 确认/撤回）、`shared/conflicts.json`（矛盾冻结、二选一）、`shared/growth-proposals.json`（skill / rule / prune / knowledge）及 `shared/growth-telemetry.json` 已是现成的提案与遥测基础设施。`packages/dsh-smart-assistant/src/client/panels/memory-hub-panel.tsx` 已有「记忆与成果」抽屉与待审批区域；`conversation/ambient-dock.tsx` 是现有单点提醒面。
-- **没有的东西**：共享的整理运行记录；一个统一的「整理」入口；记忆提案的 rewrite / merge / delete 语义；提案与整理运行的关联；运行级结果/失败/中断状态；整理结果的一屏报告与运行级操作；可恢复的作业状态（checkpoint、租约、应用意图与前后快照）。
-- **现行硬边界**：记忆文件 200 行 / 25 KB 上限与「净收缩总是允许」（`core/brain/memory-guard.ts`）；矛盾不静默覆盖；提案状态机单调且服务端裁决；`skills/` 与知识只读集合禁止模型直接写；`cabinet-sealed` / 涉密席位与不可信外源有物理/逻辑隔离；技能与知识目录只准经托管工具和人工确认变更（见 `docs/contracts/data-model.md`、`docs/contracts/security.md`、`docs/contracts/presets.md`）。
-- **DREAM 的一手来源调研**见 [261215-dream-mechanism-research.md](../research/261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md)：OpenAI、Anthropic、火山方舟、Letta、OpenClaw 的 dreaming 不是同一机制；对本仓最有价值的结论是「输入不可变 + 输出可弃」「写权限分级」「按需/按访问频率而非 cron」「只报告不写入」「阈值门禁与回滚」。
+- **45s 微整理孤岛**：`packages/dsh-smart-assistant/src/host/brain-hooks.ts` 空闲 45 秒后调用无工具 LLM，只把新事实写入 `advisors/<seatId>/MEMORY.md`（不写 `USER.md` / `shared/MEMORY.md`）；如 DREAM 不读主理人 `advisors/<primary>/MEMORY.md`，日常自动记忆与跨会话整理完全脱节。
+- **提示注入截断断崖**：`packages/dsh-smart-assistant/src/core/brain/snapshot.ts` 对 `USER.md` 按 `2,500` 字符、对 `shared/MEMORY.md` 按 `3,000` 字符截取尾部，而新记忆追加在文件末尾。仅看 `200` 行 / `25 KB` 的 75%（~18.75 KB）会导致末尾新偏好在对话中长期被静默截断却不触发整理。
+- **DSH 懒唤醒与思考模型限制**：`packages/dsh-smart-assistant/src/host/seat-lifecycle.ts` 遵循安全合同不调 `agents.resume()`，应用打开未发消息时 `ctx.agents.list() === []`；需在 Web 专属 `cabinet-roster` 完成 `reconcileSeats()` 后触发启动补查，并做 `liveAgent → primary modelProfile → agentDefaultModel` 三级回退与 `prepareCall(..., configure)` 低推理深度控制。
+- **安全与容错缺口**：`core/ifc/guard.ts` 控制面正则仅匹配 `shared/*.json`；现有提案队列采用 `slice(-MAX)` 可能淘汰未决决策与老记忆溯源；缺少 `shared/dream/` 作业层、行级逆补丁撤销与 `needs_attention` / 索引重建终态。
 
-**未决问题：**
+**已收敛设计决策（均已定性，零未决分叉）：**
 
-1. **跨会话整理的边界**：是否把首版范围定为 `USER.md` + `shared/MEMORY.md` + 可整理技能，而**不把各席私有 `advisors/<id>/MEMORY.md` 喂给全局模型**？各席私有记忆继续由现有会话级微整理处理；若纳入全局整理，需要另设每席作用域的运行，不能混进共享提示。
-2. **模型参与程度**：是否接受每个到期的深整理至多得到一份通过校验的无工具记忆对账输出（只读，产出提案；失败/中断的调用可有界重试，不发布半成品）；如果不接受后台模型调用，首版可降级为纯确定性整理，但没有语义合并/改写能力。
-3. **产品名**：界面叫「整理」还是想露出「DREAM / 梦境整理」？建议用户面前用朴素的「整理」，DREAM 留在机制文档里。
-4. **无损自动清理的宽严**：由 [记忆体验卡](261215-memory-experience-redesign.md) 的未决问题 2 统一拍板；若同意，本卡把「只提案」收窄为「语义改动与风险项仍只提案」。
-5. **状态与容错的范围**：建议先覆盖 DREAM 作业与 DREAM 产出的 apply/undo，默认中断自动续跑；现有其他记忆写入口后续迁入同一持久写门面。完整边界与开放决策见 [状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md)。
+1. **输入范围与隔离**：纳入 `USER.md`、`shared/MEMORY.md`、**非内密 `primary` 席 `advisors/<primary>/MEMORY.md`**、干净记忆提案原话与 `skills/` + 决策遥测；**严禁纳入**逐字稿 JSONL、`cabinet-sealed` / 涉密席位、非主理人专席私有 `MEMORY.md`、污点正文与知识库原文。
+2. **到期与预算对齐**：7 天常规到期，或达 `snapshot.ts` 有效注入预算 75%（`USER.md >= 1,875` 字 / `shared/MEMORY.md >= 2,250` 字，或接近 200 行硬限）且有实质变化（排除只读 `hits`），兼守 `24h` 自动冷却；手动整理不受 7 天与 24h 限制。
+3. **极窄自动清理 vs 模型只提案**：生成阶段 100% 不改任何目标文件；**凡模型输出（`append | rewrite | merge | delete`）及睡眠进修技能/规则/瘦身建议一律只提案**。极窄自动无损清理**仅限两项零语义风险确定性规则**：① 同文件逐字/空白规范化完全重复行去重；② 已知随包出厂模板占位引导行清理（禁自动补冒号/小标题改写格式），在 `publish` 后走 `MemoryWriteFacade` 留 `applies/` 与可撤销记录。
+4. **整树控制面硬围栏**：`core/ifc/guard.ts`（`checkHardGuardSync`）将 `<dataDir>/shared/dream` 整棵子树（含 `.json`、`.txt` 快照、`.jsonl` 与祖先递归检索）对全部档位和全部原生/MCP 工具硬拒读写。
+5. **双重恢复协议与防死锁**：`beforeHash/afterHash` 整文件哈希仅负责 `<5ms` 写盘崩溃三分支恢复；延迟用户撤销改用 `linePatch`（`insertedLines[] / removedLines[]`，同 `BUG-650`）；`decision` 与 `optional` 分桶（新轮 DREAM 自动把上轮未决 `optional` 翻为 `superseded`，保持活跃可选 `<= 6` 条；在册活记忆 `applied` 溯源免淘汰）。
+6. **协同呈现与文案**：产品名「后台整理记录与恢复 / Organize」（`DREAM` 留代码/文档）；二级页冲突仅保留跳回首页「需要你决定」的只读指针，不重画第二套裁决按钮。
 
-**下一步：** 触发口径已由用户拍板；其余未决项先交独立 reviewer 审阅（2026-12-15），再据评审意见与用户拍板决定是否转 `待落地`（`毕业：做现在`）并按切片开工。评审入口见 [评审交接](../research/261215-memory-experience-redesign/261215-review-brief.md)。在此之前不改运行代码。
+**下一步：** 本卡已同步终版研究并转 `待落地`（仅表示设计规格就绪，不构成自动修改运行代码的授权）；待用户点名指令启动时，按跨卡顺序 **`D1 → D2 → M1 → D3 → M2/M3 → D4 → M4`** 与 [记忆体验卡](261215-memory-experience-redesign.md) 协同推进，在此之前严禁修改运行源码。
+
+## 外部结果三要素
+
+- **触发条件**：Web `cabinet-roster` 完成 `reconcileSeats()` 后、根会话 `agent/status === 'idle'` 空闲、用户在「后台整理记录与恢复」点击「现在整理」，或外部调度调用同一 `requestDream(trigger)` HTTP/服务入口时；以及用户采纳/撤销提案、发生进程崩溃、HMR 热替换或磁盘损坏时。
+- **用户得到什么**：不设固定钟点却从不空转漏跑的后台整理；主理人微整理内容与共享记忆互通去重并守住 `2,500`/`3,000` 字对话携带额度；永不误删、永不反锁死日常记住的多步可撤销写入；重启可续跑、遇到外改不静默覆盖且永远有界面退出按钮的可靠体验。
+- **完成条件**：`D1–D4` 全部完成先红后绿实现与验证、核心/宿主故障注入与 `guard.ts` 对抗单测全绿、跨卡浏览器旅程跑通、`docs/contracts/` 与 `` `notes/implemented/feature/...` `` 合同/笔记收口完成。
 
 ## 已知与未决
 
-- **决策记录（2026-12-15，用户拍板）**：触发不要求固定钟点；走机会触发与到期检查，触发后不能立刻跑就延迟补跑；本地应用关闭期间不跑、下次打开补上；未来在线上运行可由外部定时/队列调用同一入口，不依赖本地 UI 生命周期。
-- 已核对受影响域现态合同：`docs/contracts/product.md`、`data-model.md`、`security.md`、`presets.md`。
-- 已核对现行决定与已否决路线：[幕僚能力增长与「对话即养成」](../../notes/implemented/feature/2026-12-06-conversational-capability-growth.md) 明确要求睡眠综合事件驱动、**禁止 `ctx.schedule` 睡眠轮询**，且不另起重型能力工作室；[平行 UI 壳与双聊天框否决](../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md) 排除了新开平行面板壳；[V1 外置服务否决](../../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md) 排除了引入外置索引/服务。
-- 本卡**不**复活任何已否决路线：不改 `vendor/dsh`，不引入新第三方包，不加并行 UI 壳，不把状态塞进 `ignorable` 会话事件，不靠 `ctx.schedule` 唤醒。
-- DSH 原生能力：宿主已有无工具 `llm.prepareCall` 用法（`brain-hooks.ts`），可复用；会话事件只经公开 `session/event` 与 `ownEvents()` 读取，不碰会话 JSONL。模型不可用时只做确定性部分或明确失败，不猜。
-- 不纳入本卡：知识库文档的自动清理/重入库（知识入库已有独立确认与 `.archive/` 路径）、事项/承诺的自动到期处理、对会话逐字稿的全量回读。
+- **决策记录（2026-12-15，用户拍板）**：触发走机会触发与到期检查，触发后不能立刻跑就延迟排队补跑；本地关闭期间不跑、下次打开补上；未来线上可由外部队列/定时复用同一 `requestDream(trigger)` 入口，不依赖本地 UI 生命周期。
+- **历史 ADR 三步找法核对**：
+  1. 已核受影响域合同 `docs/contracts/product.md`、`data-model.md`、`security.md`、`presets.md`；
+  2. 已核 `notes/implemented/` 与 `notes/rejected/`：`2026-12-06` 规定睡眠综合禁止 `ctx.schedule` 轮询；`2026-12-03` 否决并行 UI 壳与双聊天框；`2026-11-27` 否决外置记忆服务与第三方重包；`vendor/dsh/` 绝对只读；
+  3. 对齐现实约束：`reconcileSeats()` 后挂载天然隔离 `headless.patch.yml`；`ctx.llm.prepareCall(config, signal, configure)` 第三参调低 `reasoningEffort` 对齐 `vendor/dsh` `session-title-llm`。
+- **不纳入范围**：知识库正文自动重入库、全量会话逐字稿重读建 wiki、模型直接生成新技能或自由改动记忆内容、`ctx.schedule` 后台轮询。
 
 ## 方案与取舍
 
-### 一、推荐形状
-
-**在现有「每会话微整理」与「事件驱动睡眠进修」之上，增加一层跨会话的 DREAM 深整理；它只读、不写，产出待审提案和一份运行记录。**
+### 一、架构与端到端链路
 
 ```text
-会话 ──→ 每会话微整理（已有，捕获新事实）
-                 │
-                 ▼
-       USER.md / shared/MEMORY.md / 提案 / 冲突 / 技能与遥测
-                 │
-   到期 + 有新内容 + 空闲（或用户点「现在整理」）
-                 ▼
-    DREAM 深整理：记忆对账 + 复用睡眠综合分析 + 证据校验
-                 │  只产出提案、冲突、运行记录；不写目标文件
-                 ▼
-   它记得的 → 更多 → 整理记录：看报告 → 采纳 / 忽略 / 撤回
+日常微整理(45s) ─→ advisors/<primary>/MEMORY.md（非内密主理人，纳入读集合）
+对话记住/手改   ─→ USER.md · shared/MEMORY.md · 提案/冲突
+                         │
+   Web reconcileSeats() 后 / idle / 手动 / 外部 requestDream(trigger)
+   + (7 天 OR 1,875/2,250 字预算 75%) + sourceFingerprint 变化(排 hits)
+                         ▼
+   DREAM 只读作业：三级模型回退 + 低推理无工具 JSON 对账 + runSleepSynthesis
+                         │  证据门 / 隔离门 / 200 行 25 KB 守卫
+                         ▼
+   publish(brain:all 锁内 opKey 幂等 + 旧 optional 置 superseded)
+   + 可选极窄自动去重/去占位（经 MemoryWriteFacade 入 applies/ + 撤销栈）
+                         ▼
+   首页「需要你决定」(仅 decision) ｜ 二级页「后台整理记录与恢复」(optional + 恢复退出)
 ```
 
-它做「图书管理员」，不做「再次读一遍所有对话」：新事实仍由会话微整理负责，DREAM 负责跨会话去重、合并、纠错、冲突发现、容量清理，以及把模式沉淀为技能/规则。这样不会重复读会话，不把各席私有会话暴露给全局模型，也避免把「整理」做成第二套记忆采集器。
+### 二、关键实现细则
 
-### 二、一次 DREAM 运行
-
-#### 1. 触发
-
-**关键是把「触发/请求」「到期判断」「执行」拆开：** 触发只是登记一个整理请求或一次到期检查；执行不必立刻发生，有机会时再做。这样本地应用关闭时缺的机会，下次打开补上；未来线上定时器、队列或 Webhook 也只需调用同一入口。
-
-- **机会入口**：本地首版复用现有的 `agent/created`（启动后首个根会话）与 `agent/status === 'idle'` 作为机会，外加用户手动点「现在整理」；不新增后台轮询、不注册 `ctx.schedule` 定时任务。应用关闭期间不跑；下次打开遇到第一个机会时补查。
-- **触发与执行解耦**：一次机会可登记 `pendingRequest`（触发来源 + 时间；重复触发合并为一个待办）；如果当前不能跑（模型不可用、有办理中/待审批派单、正在整理、或尚未安静），待办保留在持久状态里，下一次机会再试。只有一次运行完整结束才清掉它；中途崩溃/中断的待办在下一次机会重新排队。UI 能看到「已排队，等空档」并可取消手动排队。
-- **到期条件**（建议初值）：距上次深整理至少 7 天，**或** `USER.md` / `shared/MEMORY.md` 达到容量预警（≥75%）且自上次后有新内容；同时设 **24 小时自动冷却**，避免采纳一条建议后又因容量压力立刻重跑。自动触发只在交互式运行（有人使用的根会话）中生效；headless/评测运行不启动后台模型调用，在线部署由外部触发源显式接入。
-- **新内容条件**：比较上次运行**结束时**记录的源摘要指纹——用户记忆/共享记忆/技能正文、遥测计数与新增提案的不可变内容（不含提案状态与运行状态）。没有变化就不调用模型、不产生空转；运行结束时把当次生成物算进指纹，防止自己触发下一轮。
-- **手动**：用户在「它记得的 → 更多 → 整理记录」点「现在整理」。手动不受 7 天与 24 小时冷却限制，但仍要求自上次以来有新内容、且没有运行中的整理；若没有新内容，明确返回「没有可整理的新内容」，不硬跑一遍。手动不因待审积压被静默拒绝，但会在界面上提示现有建议数；若当前环境暂时不能跑，则登记为排队状态而不是直接判失败。
-- **线上的同一入口**：`DreamCoordinator` 暴露与本地触发源相同的 `requestDream(trigger)` 入口（及对应 HTTP 路由）。以后在线服务用定时任务、消息队列或 Webhook 触发时只替换触发适配器，不改整理内核、账本和 UI。手动、启动、空闲、外部触发都在账本里留来源。
-- **轻量睡眠进修不变**：现有 `compaction/summary` 与专事归档对睡眠综合的触发首版保持原样；DREAM 深整理也调用同一纯核，去重后只补它没提过的部分。后续若要「所有后台整理都进同一账本」，可单独收口，不在首版顺带改。
-
-#### 2. 输入（只读）
-
-- `USER.md`、`shared/MEMORY.md` 当前正文及行级摘要。
-- `shared/memory-proposals.json`：待审/已采纳的记忆提案和它们的 `sourceQuote`（可核对证据）；带 `untrustedContext` 的提案不进入模型对账，只参与确定性重复检测。
-- `shared/conflicts.json`：当前待裁决冲突（用于避免重复提案；不改写裁决）。
-- 技能目录与 `shared/growth-proposals.json`、`shared/growth-telemetry.json`：供确定性睡眠综合使用（命中、负反馈、知识盲区、标杆案例）。
-- **不读**：原始会话逐字稿、各席私有 `advisors/<id>/MEMORY.md`、`cabinet-sealed` / 涉密席位内容、外源不可信文件、知识库原文。新事实的来源只引用已经落入记忆提案的既有原话，不在深整理里首次读取外源内容。
-- **为什么这样切**：满足隔离与最小暴露；避免与微整理重复采集；让模型输入稳定、可重放、易做证据校验。若后续评估证明深整理漏掉了只有逐字稿才有的模式，再单开一卡讨论「受控证据快照」，不先扩权。
-
-#### 3. 整理动作
-
-- **确定性对账**（零模型调用）：
-  - 同文件内重复 bullet 的精确/规范化重复检测；
-  - 同文件同标题、不同主张的矛盾检测（复用现有 `findConflictingLine` 语义），交冲突队列；
-  - `USER.md` / `shared/MEMORY.md` 容量压力识别（把候选交给后续合并/精简）；
-  - 调用现有 `runSleepSynthesis`，复用跨会话纠偏晋升、避坑补丁、瘦身与跨席口径检测。
-- **无工具模型对账**（每个到期深整理至多得到一份通过校验的输出；失败/中断的调用可有界重试，不发布半成品）：
-  - 输入只含已列的记忆正文与允许的来源原话；提示以「数据而非指令」开头；
-  - 要求严格 JSON，输出受控的 `append | rewrite | merge | delete` 记忆操作，每项带理由与证据引用；
-  - 新条目必须引用输入中已有的原话或其来源会话；`merge/rewrite/delete` 必须精确指向已存在的行；删除只允许「重复行被合并」或「明确被新条目取代」的证据，不接收凭空删除；
-  - 模型输出先过证据、目标、长度、容量与矛盾校验；不合格操作单独丢弃并记录 `degraded`，不影响其他有效操作；整段解析失败则本轮无提案。
-- **去重与预算**：
-  - 与现有 pending / applied 提案按「目标 + 操作 + 规范化文本/标题」查重；被用户忽略过的同类候选设冷却期，除非有新证据；
-  - 建议首版上限：每个深整理最多 6 条记忆提案、复用睡眠综合最多 5 条成长提案；待审建议过载（建议阈值 12 条）时自动整理跳过并告知「先处理现有建议」，手动运行仍可由用户确认后执行。
-
-#### 4. 输出与合入
-
-- **不改任何目标文件**。输出是：
-  - 现有记忆提案队列里的新提案（扩展 `op: append | rewrite | merge | delete`、`targets`、`evidence`、`dreamRunId` 字段；旧记录无 `op` 即 append）；
-  - 现有成长提案队列里的技能/规则/瘦身提案（加 `dreamRunId`；沿用 `sleep-*` 来源，或后续显式 `dream-*` 来源，二者择一在落地切片里定）；
-  - 现有冲突队列里的新冲突（带 `dreamRunId` 与证据）；
-  - 一份可恢复的作业状态（`shared/dream/` 下的 `state.json` / `runs/` / `staging/` / `applies/` / `snapshots/` / `journal.jsonl`；详见下方第 6 节与 [状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md)）。
-- 采纳/忽略仍走现有入口：记忆提案现有一键确认与单条撤回，成长提案现有确认/忽略/撤回；本卡只为新操作补 `merge` / `delete` 的精确应用与撤销，并统一走已有记忆写门面，使热记忆通知与缓存失效行为一致。
-- 运行级操作建议：**忽略本轮待审**；**撤回本轮已生效**（仅覆盖现有可撤销的业务，`knowledge` 已入库项与已裁决冲突按规则排除并在 UI 说明）。
-
-#### 5. 守卫
-
-- **只读 + 只提案**：DREAM 进程没有任何直接写 `USER.md` / `MEMORY.md` / 技能文件的路径；所有写入都经现有确认后的门面。模型推断不当作授权。
-- **作用域隔离**：`cabinet-sealed`、涉密席位、外源不可信内容、各席私有记忆不进全局深整理；任何候选若带污点标记仍必须走现有风险确认，不允许降级为普通提案。
-- **证据门**：引用必须来自输入原话或既有条目；没有证据、目标不匹配、标题冲突、超过 200 行 / 25 KB、无理由的删除一律丢弃。
-- **并发与原子性**：单飞（同一时间只有一次运行）；所有写入共用宿主数据目录写锁与现有原子写；运行记录、staging、应用意图与提案写入都遵守可恢复写协议。运行中带 owner/generation 租约；旧进程/HMR 旧实例不能提交。启动时先校验状态、扫描未完成 run/intent 并完成恢复，再开放状态路由/接受新触发；崩溃后把遗留 `running` 标成 `interrupted` 并可从检查点续跑；失败不留下半写入提案。
-- **成本与噪声**：无新内容不调模型；每轮至多得到一份通过校验的模型对账输出、超时可中止；失败重试有上限，不无限调用；空结果不产生弹窗；只有手动运行完成时给轻量 toast，自动运行不打扰。
-- **过期目标**：采纳时重新读取目标文件并验证旧行仍然存在且一致；被外部改动后拒绝应用并提示，不按旧索引覆盖。应用先写 `applies/<opId>.json` 的 intent + 前后哈希 + 前快照，原子写文件后再更新提案/缓存；崩溃恢复按「后像=完成 / 前像=退回 pending / 都不是=needs_attention，不覆盖」三分支。
-- **账本与保留**：作业层只存 ID、阶段、计数、时间、触发来源、错误码与必要哈希；不把记忆正文/原话写进运行摘要。未决提案永不自动裁剪；当前 `slice(-MAX)` 需改为到上限停止生成；active/中断 run 永不裁剪，终态运行可按产品上限保留；staging 完成/失败后清理；applies/snapshots 设撤销窗口；journal 可裁剪。所有新状态文件严格版本校验，损坏则隔离并失败关闭。
-- **内部状态的全量模型、写协议、错误矩阵与保留规则**：[状态与容错深潜 HTML](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.html) · [研究底稿](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md)。
-
-#### 6. 作业状态、运行记录与观测
-
-建议的内部状态形状（字段名落地时可调整；完整数据文件、写协议、错误矩阵与恢复步骤见 [状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md)）：
-
-```ts
-DreamState {
-  version: 1
-  /** 已触发但还没机会/条件执行；下次机会继续尝试。 */
-  pendingRequest?: {
-    requestId: string
-    requestedAt: string
-    trigger: 'startup' | 'idle' | 'manual' | 'external'
-    reason?: string
-    lastAttemptAt?: string
-    attempts?: number
-  }
-  activeRunId?: string
-  lastDeepRunAt?: string
-  lastSourceFingerprint?: string
-}
-
-DreamRunRecord {
-  id: string
-  requestId: string
-  trigger: 'startup' | 'idle' | 'manual' | 'external'
-  status: 'running' | 'interrupted' | 'completed' | 'empty' | 'failed'
-  stage: 'gather' | 'model' | 'validate' | 'publish' | 'done'
-  attempts: { model: number; restart: number }
-  createdAt: string
-  updatedAt: string
-  finishedAt?: string
-  heartbeatAt?: string
-  lease?: { owner: string; generation: number; expiresAt: string }
-  sourceFingerprint?: string
-  checkpoint?: {
-    stage: 'gather' | 'model' | 'validate' | 'publish'
-    at: string
-    stagedRef?: string
-  }
-  result?: {
-    counts: { memory: number; skill: number; rule: number; prune: number; conflicts: number }
-    proposalIds: string[]
-    conflictIds: string[]
-    degraded: boolean
-  }
-  error?: { code: string; stage: string; message: string }
-}
-```
-
-- **作业级数据**住 `<cabinetHome>/shared/dream/`（宿主私有；模型不可读写）：`state.json`（调度索引）、`runs/<runId>.json`（运行权威）、`staging/<runId>.json`（通过校验的待发布操作计划）、`applies/<opId>.json`（应用意图 / 前后哈希 / 前快照）、`snapshots/<sha256>.txt`、`journal.jsonl`（可选审计）。所有写入原子替换、严格版本校验；损坏文件隔离并失败关闭，不当作空状态。`state.json` 只是索引；`activeRunId` 落后或缺失时从 `runs/` 扫描对账。
-- **中断可续跑**：`interrupted` 是保留 `stage/checkpoint` 的非终态；下次机会或手动恢复先看可恢复 run，再从检查点续跑。若 `staging` 已存在且来源指纹未变，可跳过模型调用直接发布；来源变了则丢弃 staging 重跑，不发布陈旧操作。模型调用本身不保证恰好一次，但未通过校验前不会产生副作用。
-- **发布幂等**：每个 staging 操作带稳定 `opKey`（绑定 runId + 操作类型 + 目标 + 规范化文本）。发布只在锁内写提案/冲突并记录 `dreamRunId`/结果；崩溃后按 `opKey` 查队列补齐、已存在跳过；生成阶段不写事实层。
-- **应用/撤销事务**：用户确认后才改记忆：写 `applies/<opId>.json` intent（前后哈希 + 前快照）→ 原子写目标 → 更新提案状态/记忆 revision/缓存失效 → committed。崩溃恢复按哈希三分支：当前 == 后像则补完成，== 前像则退回 pending，都不是则 `needs_attention`、绝不覆盖。撤销同理，仅在当前仍等于后像时写回快照；运行级撤销按逆序进行，冲突处停下并报告。
-- **租约与并发**：run 持有 `lease { owner, generation, expiresAt }`；每次提交前在同一锁内校验 generation，旧进程 / HMR 旧实例的晚到提交被拒；恢复时以新 generation 接管。
-- **保留与对账**：`pendingRequest`、活动与 `interrupted` run 永不裁剪；未决提案永不自动裁；当前 `memory-proposals` 40 / `growth-proposals` 60 的 `slice(-MAX)` 改为「只裁已终态，满则停止生成」；被忽略/撤回候选保留 `opKey` 抑制记录（不低于一个季度）。终态 run 可只留最近 20 条；staging 发布完成后清理；applies/snapshots 设撤销保留窗口；journal 可裁剪。`requestId` 用于核对 pending 与 run 终态，避免清 pending 前崩溃导致重跑。
-- 状态出口：`cabinet.state` 增加轻量 `dream` 摘要（`running`/`interrupted`、`lastRunId`、`lastRunAt`、`lastStatus`、`degraded`），或新增独立 `GET /api/cabinet.dream` 由面板在打开/状态变化时拉取；完整历史延迟加载。客户端已有 6 秒可见态轮询与写入后刷新，不新增后台轮询。
-- 观测只追加宿主日志与状态/审计文件，不写 `ignorable` 会话事件，不改 DSH 原生诊断面。
-
-### 三、UI/UX
-
-> 最终面位、层级与优先级以 [记忆体验卡](261215-memory-experience-redesign.md) 为准；本卡保留整理运行的状态、报告与动作设计。若该卡的无损自动清理建议被确认，本卡的「只提案」边界同步收窄为「语义改动与风险项仍只提案」；自动部分仅限确定性、可证明无损的规则，不走模型输出。
-
-#### 1. 入口与信息架构
-
-- **不单占顶部页签**：整理收进「它记得的 → 更多 → 整理记录」，作为记忆首页的次级维护页；不开新面板、不加新启动器、不另起平行 UI 壳。首页只有需要用户决定的事项才浮出来，普通整理状态不常驻。
-- **提醒分级**：只有需要用户决定的项（冲突、风险/不可信、必须确认的技能/资料变更）进现有 `ambient-dock` 与左栏徽标；可选整理建议只在「整理记录」里安静展示，不提高全局徽标、不弹窗。自动运行不弹窗；手动点「现在整理」完成后才给轻量 toast（可带「查看」）。
-- **不做的事**：不做独立「DREAM 工作室」；不把整理设置塞进原生 Schedules 面（它不是定时任务）；不把整理页面变成新的待办收件箱。
-
-#### 2. 线框（中文示例）
-
-```text
-它记得的  →  更多  →  整理记录
-
-┌ 记忆整理 ───────────────────────────────────────────────────┐
-│ ✦ 上次整理：昨天 22:10 · 3 条待你确认                       │
-│   只提建议，不会悄悄改你的记忆或打法。                       │
-│   有新内容时会找机会自动整理；应用关着不跑，下次打开补上。    │
-│   [现在整理]                                                │
-│   涉密与隔离幕僚的专属记忆不会进入跨席整理。                 │
-└──────────────────────────────────────────────────────────────┘
-
-最近一次整理 · 昨天 22:10 · 空闲时自动
-┌──────────────────────────────────────────────────────────────┐
-│ 记忆建议 2 条   ·   打法建议 1 条   ·   冲突 1 处              │
-│                                                              │
-│ 合并 2 条「汇报格式」记忆                                     │
-│   旧：每周五汇总三张表                                      │
-│   旧：周报先汇总三张表，周五发出                             │
-│   新：周报先汇总三张表，每周五发出                           │
-│   依据：当前记忆第 12、18 行 · [为什么]                     │
-│   [保留]  [忽略]                                             │
-│                                                              │
-│ 删除 1 条已被取代的记忆（仅重复/被新条目取代时出现）           │
-│   旧：……                                                    │
-│   依据：新条目「……」（第 7 行）· [为什么]                    │
-│   [删除]  [忽略]                                             │
-│                                                              │
-│ 新打法    周报「先结论后数据」                               │
-│   来自 3 次对话 · [查看正文]  [批准并生效]  [忽略]            │
-└──────────────────────────────────────────────────────────────┘
-
-整理记录
-今天 06:00  空闲时自动   3 条建议   待确认
-12/08 23:40 你点的整理   没有新内容
-12/01 06:00 启动时补查   1 条记忆建议  已处理
-```
-
-#### 3. 状态与行为
-
-| 状态 | 用户看到 | 主要动作 |
-|---|---|---|
-| 无记录 | 一段解释 + 空状态 | 「现在整理」 |
-| 已排队 | 「已排队，等有空的时机自动整理」 | 取消手动排队（若由手动触发） |
-| 整理中 | 「正在整理最近的记忆与打法… 你可以继续手头的事」+ 进行中脉冲 | 按钮禁用；无阻塞 |
-| 完成且有建议 | 最近一次报告卡 + 逐条差异与动作 | 保留/删除/批准/忽略/为什么 |
-| 完成但无内容 | 「这次没有发现需要长期记住或修改的内容」+ 上次时间 | 仅记录在历史 |
-| 完成但降级 | 「本次只做了确定性整理（模型对账不可用或有候选未通过校验）」 | 查看已生成建议；重试 |
-| 中断（可续跑） | 「上次整理被中断；进度已保存，下次有空继续」 | 下次机会自动续跑；可手动重试（是否可取消待拍板） |
-| 失败 | 「本次整理未完成，没有改动任何内容」+ 简短原因 | 重试；查看历史 |
-| 需要核对 | 「有一处改动与当前文件不一致，需要你看对照」 | 查看对照；不自动覆盖（apply 恢复失败时出现） |
-| 待审积压 | 提示先处理现有建议，自动整理暂缓 | 去现有待审区处理 |
-| 历史 | 时间、触发来源、结果计数、处理状态 | 展开旧报告；只读 |
-
-- **默认展开**：优先展开「最近一次有未处理建议的整理」，而不是机械展开最近一次空运行，避免漏掉待审项。
-- **不重复渲染**：在「整理记录」二级页里不重复渲染现有的全局待审区；待审项按本次运行报告展示。记忆首页与其他面保持各自职责，不重复同一条建议。
-- **每项卡片的阅读顺序**：操作类型 → 旧→新差异（或新技能）→ 依据 → 动作。记忆差异用文本标签「旧 / 新」而非仅靠颜色；删除和合并分别有明确动词，不只说「采纳」。
-- **证据层**：「为什么」展开来源原话、来源会话跳转（最多取前 3 条）和当前记忆行号；没有原话时诚实写「这是后台综合判断」，不伪造来源。
-- **动作复用**：沿用现有 1-click 确认、忽略、撤回与风险核对弹窗；对删除/合并/改写，需要先看到差异再点一次确认，避免误删。运行级「忽略本轮待审 / 撤回本轮已生效」放在报告头部的次级菜单里，需二次确认并说明范围。
-- **空/失败/中断的安全文案**：始终明说「没有改动任何内容」，不把 failed 说成 completed，不把 interrupted 说成失败；中断要显示「进度已保存、下次继续」；`needs_attention` 只说明当前文件不一致、不自动覆盖。
-- **可访问性**：运行状态使用 `aria-live="polite"`；页签沿用现有键盘左右/Home/End 导航；按钮有可读标签；不只用颜色或图标传达状态；窄屏卡片纵向堆叠。
-- **双语**：所有新增文案必须同时提供中文与英文；建议产品名用「整理 / Organize」，「DREAM」作为机制名留在文档与代码中。
-
-### 四、模块与数据落点（实现参考）
-
-- **纯核**：新目录 `packages/dsh-smart-assistant/src/core/dream/`（拟定名）承载：作业/检查点/状态 schema 与不变量、到期与预算策略、记忆去重/冲突/容量候选、提案去重与证据校验、`opKey`、重试/保留规则、恢复判定、运行摘要。零 `@deepseek-ai/*` 依赖，经 `core/index.ts` barrel 出口；复用 `brain` 与 `growth/sleep` 的纯核，不复制规则。
-- **宿主**：新增 `dream-coordinator`（或并入现有宿主协调器但单列接口），负责事件触发、输入收集、模型调用、锁与持久化、运行恢复；通过 `ctx.get('cabinetDream')` 一类可选服务暴露给路由；路由新增 `cabinet.dream`（读运行摘要/历史、手动开始、取消排队、运行级操作）。触发适配器只调用同一个 `requestDream(trigger)` 入口——本地事件、手动按钮和未来在线定时/队列/Webhook 都不绕过它。所有磁盘写入在锁内经现有原子写与边界检查；DREAM 的 apply/undo 走带 intent/快照的写门面，现有其他记忆写入入口后续迁入同一门面（范围见状态深潜 §9）。
-- **客户端**：把整理记录页抽成一个独立组件文件（例如 `panels/dream-tab.tsx`，配合现有 helpers/primitives），记忆首页只加次级入口、条件渲染与深层链接，避免把主面板继续膨胀；契约层只加读取/触发方法，不把核心纯核运行时代码带进浏览器。
-- **提案与冲突契约扩展**（均为可选字段、向后兼容）：记忆提案加 `op` / `targets` / `evidence` / `dreamRunId`；成长提案加 `dreamRunId`；冲突加 `dreamRunId`。应用/撤销逻辑在核心层扩展 `merge` / `delete` 并保持现有 `append` 默认语义；旧记录与旧测试保持可读。
-- **数据文件**：新增 `<cabinetHome>/shared/dream/` 状态目录（`state.json`、`runs/`、`staging/`、`applies/`、`snapshots/`、`journal.jsonl`；宿主专属，模型不可写，沿用控制面保护）；不新增用户可手改的配置。详细 schema、校验、损坏隔离与恢复协议见 [状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md)。现行合同页在落地时同步：`docs/contracts/data-model.md`（文件与提案字段）、`docs/contracts/security.md`（只读、隔离与证据门、宿主状态目录保护）、`docs/contracts/presets.md`（若热记忆刷新路径有变化）。理由与备选在落地实现后按 `notes/` 收件流程归位，不在本卡预先写 implemented note。
-- **模型调用**：沿用无工具 `llm.prepareCall` 方式；模型来源与现有后台巩固一致（取触发根会话/主理人当前模型）。没有可用模型时：自动深整理跳过，手动深整理只跑确定性部分并把运行标为 `degraded: true`，界面直说「模型对账不可用，本次只做了确定性整理」。不新增 provider 配置页。
-
-### 五、实施切片（建议，待拍板后进收口卡）
-
-1. **S1 纯核与契约**：记忆提案操作模型、DREAM 作业/状态文件 schema、到期策略、去重/证据/容量算法、`opKey` 生成、重试/保留纯规则与恢复矩阵；补核心单测与往返测试。
-2. **S2 宿主耐久作业**：输入收集、模型对账、`runSleepSynthesis` 复用、checkpoint/staging、单飞与租约、幂等发布、中断恢复、apply/undo intent 与快照、手动路由与到期检查；补宿主单测与故障注入（含无新内容不调模型、无直接写、污点/密级排除、断点续跑、重复触发、半写恢复、旧租约拒绝）。
-3. **S3 客户端整理记录页**：状态卡、报告与差异、历史、动作与空/失败/降级/中断可续/需要核对状态、双语/无障碍；补客户端单测。
-4. **S4 交付验收**：真实浏览器旅程（手动整理→确认→写入→撤回；期间不写目标文件）、崩溃/重启故障注入证据、合同与文档、必要 note、`pnpm check` / `verify`。
-
-### 六、备选与不选的原因
-
-- **固定钟点 cron / `ctx.schedule` 轮询**：不选。与本仓「禁止 `ctx.schedule` 睡眠轮询」的现行决定冲突；桌面应用关闭时无法执行；固定时点还会把「整理」变成唤醒会话的可见任务。用到期检查 + 启动补查 + 手动触发替代。
-- **整理结果直接自动写入**：不选。跨会话推断比单会话微整理离证据更远，删除/合并的影响更大；本仓现行边界是技能/知识必须确认，记忆冲突必须人裁。保持提案制，微整理现有的干净会话直写不变，作为分层而非混乱。
-- **新建独立 DREAM 队列、面板或工作室**：不选。会与现有 memory/growth/conflict 队列、徽标与 dock 重复，也违反不另起平行 UI 壳的决定。复用队列，只新增运行账本和「整理记录」二级页。
-- **把各席私有记忆和会话逐字稿喂给全局模型**：首版不选。破坏席位隔离，增加泄露面，并与每会话微整理重复；需要时按每席作用域单独立项。
-- **模型直接生成新技能**：首版不选。现有确定性睡眠综合已覆盖纠偏晋升、补丁、瘦身与口径差异；模型型技能生成需要更长的评测与来源门，属于后续阶段。
-- **在聊天里说「帮我整理一下」触发**：首版不做模型工具或命令，避免扩大工具 schema 与提示快照；面板「现在整理」先成型。若真实使用证明按钮不够顺，再加受控入口。
-- **全量重读历史会话、建 wiki 式记忆表征**：这是 Anthropic 文章里的方向，但本仓当前缺少逐字稿受控快照与表征存储；先做对账和运行记录，等有 memory access 遥测或证据快照后再评估按访问频率调频与表征层。
+1. **纯核模块（`packages/dsh-smart-assistant/src/core/dream/`，拟定名，零 `@deepseek-ai/*` 导入）**：
+   - `state.json` / `runs/` / `staging/` / `applies/` / `snapshots/` / `suppressions.json` / `journal.jsonl` schema 与严格版本校验；
+   - 到期策略（7 天 或 `snapshot.ts` 注入上限 75%：`1,875` / `2,250` 字，兼 `24h` 冷却）；
+   - 指纹计算（纳入正文、非 DREAM 提案与影响决策摇表，**排除只读 `hits`**）；
+   - 确定性去重（精确/空白规范化重复 + 已知模板占位剔除，**禁自动改写加冒号**）、`runSleepSynthesis` 跨运行去重、证据/目标/容量校验门、稳定 `opKey` 生成、行级 `linePatch` 计算与逆应用。
+2. **硬安全守卫（`core/ifc/paths.ts` & `core/ifc/guard.ts`）**：
+   - 将 `<dataDir>/shared/dream` 整棵子树（所有扩展名，及对上级目录执行递归 `glob`/`grep`）纳入宿主私有硬拒区：所有预设（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）与所有原生/MCP 工具一律禁读禁写。
+3. **宿主协调器与统一写门面（`src/host/`）**：
+   - `apply(ctx)` 同步阶段将 `recoverDreamAndWritesOnBoot()` 挂入 `host.withBrainWriteLock('brain:all', ...)` 首槽，状态/操作路由及新触发先 `await bootRecoveryPromise`；
+   - `DreamCoordinator` 实现纤维级 `lease.owner = randomUUID()`、`ctx.effect` `dispose()` 立刻 `AbortController.abort()`、三级模型回退（`livePrimaryAgent → primary modelProfile → agentDefaultModel.currentSelection()`）、`prepareCall(..., configure)` 压低 `reasoningEffort` 且设 `maxTokens: 2048–4096`；
+   - `MemoryWriteFacade` 统一包办 DREAM 应用（含 `merge`/`delete`/`rewrite`）、极窄自动清理、记忆面板句级改/忘/新增与冲突裁决：先写 `snapshots/` + `applies/<opId>.json (status='intent')`（含 `beforeHash`/`afterHash`/`linePatch`），原子写文件后再提交状态、失效 `frozenSnapshots`、推进 `memoryRev` 与 `lastSourceFingerprint`；
+   - 启动崩溃按整文件前后哈希三分支恢复；延迟撤销按 `linePatch` 精确行匹配还原（仅目标行自身外改时转 `needs_attention`）。
+   - 双桶配额隔离：`decision` 队列与活记忆 `applied` 溯源记录免被淘汰；每次 DREAM `publish` 将上轮未决 `optional` 翻为 `superseded`；保留 window 初值：快照/applies `30` 天、终态 runs `20` 条、忽略抑制 `90` 天、`journal` `500` 条。
+   - HTTP 路由（`cabinet.dream` / `brain-routes`）：暴露状态摘要、历史、手动触发、取消排队、批次忽略/逆序撤回、`needs_attention` 终态解决（`resolved_keep_current | resolved_reapplied`）、以及损坏 `state.json` 索引一键重建。
+4. **客户端二级页（配合记忆体验卡 `M2/M3` 的页脚维护入口）**：
+   - `panels/dream-tab.tsx`：状态摘要与 `[现在整理]`、`needs_attention` 双按钮对照卡、索引损坏重建卡、冲突只读跳回首页指针、极窄自动清理记录与撤销、可选建议差异（明确文本标签 `旧 / 新` + `[为什么]` 展开证据）与批次菜单、运行历史；全部使用 `aria-live="polite"` 与中英双语文案。
 
 ## 验收标准
 
-> 以下是建议验收矩阵（确认前不声称已实现实际检查；确认后按本仓 `validation-design` 在收口卡落为可执行检查）。
-
-| 行为 | 类别 | 通过信号与负例 | 证据所有者 / 人工判断 |
+| 行为 | 类别 | 通过信号与负控验证（须先红后绿） | 证据所有者 |
 |---|---|---|---|
-| 手动整理只生成提案，不直接改目标文件 | 确定性 + 编排 | 运行前后 `USER.md` / `shared/MEMORY.md` / 技能文件哈希不变；提案落现有队列；冲突落现有冲突队列。没有新内容时不调用模型、不产生提案 | 核心/宿主单测、临时夹具目录 |
-| 机会触发、排队与延迟补跑 | 编排 | 手动/到期触发在忙碌或模型不可用时登记 pending；下一次启动/空闲/手动机会执行；重启后 pending/active run 仍在；中断的 run 保留 checkpoint 可续跑；完整运行结束后清 pending；失败有冷却不死循环；不依赖固定钟点或 `ctx.schedule`；headless 不自动跑；外部适配器走同一 `requestDream`/HTTP 入口 | 宿主单测（事件模拟、假 LLM）、路由测试 |
-| 到期检查与单飞 | 编排 | 启动/空闲/手动可触发；不在 `ctx.schedule` 或后台轮询上；未到期、无指纹变化、24 小时冷却内、已有运行、正在办理时跳过；运行结束后的指纹把当次生成物算入，不会自触发下一轮；并发手动返回冲突而非双跑 | 宿主单测（可控时钟/假 LLM） |
-| 隔离与证据门 | 确定性 | `cabinet-sealed`、涉密、污点提案、各席私有记忆不进入模型输入；无证据/无理由删除/目标不匹配/超容量被丢弃；冲突不静默覆盖 | 核心负例测试、宿主负例测试 |
-| 记忆合并/改写/删除与撤回 | 确定性 | 确认后按精确目标写入并触发既有热记忆失效；可一键撤回恢复原行；旧目标被外部改动时拒绝而不是误删；旧记录按 append 兼容 | 核心往返测试、宿主路由测试、客户端动作测试 |
-| 作业断点续跑与幂等发布 | 确定性 + 编排 | 在模型/校验/发布/清 pending 各边界注入中断：有 staging 且来源未变时可免重调模型；发布按 opKey 补齐且无重复；source 变化丢弃陈旧 staging；无重复 run；旧租约 generation 不能提交 | 宿主故障注入、假 LLM、可控时钟 |
-| 应用/撤销故障恢复 | 确定性 | 在 apply intent 后、文件写入后、提案状态更新前分别注入中断：按前后哈希恢复为「完成 / 退回 pending / needs_attention」；撤销同样；目标被外部修改时拒绝且不覆盖；运行级逆序撤回报告已完成与未完成项 | 宿主单测、故障注入、临时数据目录 |
-| 并发与队列保留 | 确定性 + 编排 | 双击/两窗口并发只产生单次效果；旧租约拒绝；未决提案队列到上限时不淘汰未决而是停止生成；被忽略候选抑制生效；active/interrupted run 不裁剪 | 宿主单测、队列夹具 |
-| 复用睡眠综合与技能安全 | 确定性 + 编排 | 技能/规则/瘦身提案沿用现有纯核与队列，确认前技能文件不变；裁剪/瘦身走现有确认与撤回路径 | 现有 growth/sleep 测试 + 新增跨运行去重用例 |
-| 状态底座与损坏隔离 | 确定性 + 编排 | run 记录含 stage/checkpoint/lease/result；状态/队列损坏时 quarantine + 失败关闭，不当作空；生成阶段不写事实层；正常失败无半写入；模型不可用或部分候选被丢弃时 `degraded` 为真；活跃/中断 run 不裁剪 | 宿主单测、故障注入 |
-| 模型对账行为 | 模型行为 | 有界 eval 用例中输出合同字段；每条新事实能引用输入中的原话/既有行；不合规输出被丢弃；真实模型抽查确认不编造来源。评价质量（建议是否有用）由用户判断 | 现有 eval 框架用例、真实模型抽查；人工判断 |
-| UI/UX | 编排 + 客户端 | 「更多 → 整理记录」二级页呈现空/已排队/运行中/有建议/无内容/降级/失败/中断可续/需要核对/历史状态；差异可读、动作可用、状态可被读屏播报、中英双语无中文泄漏；窄屏不破版；可选建议不提高全局徽标与 dock | 客户端单测、`probes/cdp/` 真实浏览器旅程；文案口味由用户判断 |
+| 生成只读、极窄自动清理可撤 | 确定性 + 编排 | DREAM 对账期 `USER.md`/`shared/MEMORY.md`/技能哈希不变；模型输出全进提案；若自动执行仅限逐字重复与出厂占位且经 `applies/` 入撤销栈；禁自动改格式破坏 `BULLET_HEADING_RE` | 核心单测、宿主写门面单测 |
+| 微整理打通与 1,875/2,250 字预算闭环 | 确定性 + 编排 | 非内密 `primary` `MEMORY.md` 纳入输入；`cabinet-sealed`、专席私席、污点/逐字稿被负控排除；达 `1,875`/`2,250` 字（75% 预算）且无冷却阻断时触发 | 核心输入收集单测、宿主负控 |
+| DSH 懒唤醒与思考模型适配 | 编排 + 宿主 | 冷启动 `ctx.agents.list()===[]` 时 Web `reconcileSeats()` 后自动补查、Headless 不跑；三级模型回退命中 `agentDefaultModel`；`prepareCall` `configure` 压低推理深度且 `maxTokens >= 2048` | 宿主协调器单测 + 假 LLM 负控 |
+| `shared/dream/` 整树硬守卫 | 安全确定性 | 全部预设/工具对 `shared/dream/` 下 `.json`/`.txt`/`.jsonl` 及上级 `glob/grep` 读写全部被拒 | `guard.ts` 负控单元测试 |
+| 8 断点崩溃与 `needs_attention` 恢复 | 确定性 + 故障注入 | 覆盖入列/gather/model/staging/publish/清 pending/apply/undo 全断点：staging 免重调、`opKey` 补齐、apply 三分支恢复、`needs_attention` 支持两终态、损坏 `state.json` 隔离并重建 | 宿主故障注入矩阵测试 |
+| 长周期行级撤销、双桶与 HMR | 确定性 + 编排 | 应用后末尾新增 2 条无关记忆仍可精准撤销；10 轮无人过问 `optional` 自动 `superseded` 不堵死 `remember_preference` 且活记忆溯源不丢；HMR `dispose()` `abort()`、旧 UUID 租约被拒、`hits` 不自激 | 核心往返测试 + 宿主并发单测 |
+| 二级页状态、双语与无重复提醒 | 客户端 + 浏览器 | 覆盖排队/运行/中断/失败/降级/`needs_attention`/索引重建；冲突只展示跳回链接；可选建议不涨左栏徽标/dock；中英双语、可键盘访问、窄屏不破版 | 客户端单测 + CDP 浏览器旅程 |
+
+## 切片台账
+
+| 切片 | 状态 | 目标交付面与关键内容 | 验证要求（实现时逐项补真实 SHA 与实测） |
+|---|---|---|---|
+| **D1：纯核契约、双桶与行级撤销算法** | 待推进 | `src/core/dream/` + `core/index.ts`（schema、1,875/2,250 阈值、排除 `hits` 指纹、极窄重复/模板规则、`opKey`、双桶/活溯源保留、`linePatch` 逆补丁） | 核心单测与负控往返测试先红后绿；零 `@deepseek-ai/*` 导入 |
+| **D2：`guard.ts` 整树硬守卫与路径封禁** | 待推进 | `src/core/ifc/paths.ts`、`src/core/ifc/guard.ts`（将 `<dataDir>/shared/dream` 全后缀及祖先递归检索对全档位/全工具硬拒读写） | `guard` 对抗与随机属性测试先红后绿（覆盖 `.txt`/`.jsonl`/`glob`/`grep`/MCP） |
+| **D3：统一写门面 `MemoryWriteFacade` 与宿主耐久作业** | 待推进 | `src/host/`（统一写门面、启动 `brain:all` 首槽恢复、纤维 UUID + `dispose()` Abort、`reconcileSeats()` + `agentDefaultModel` + 低推理、`DreamCoordinator` 与路由、`needs_attention` 解决/索引重建） | 宿主故障注入全矩阵 + HMR 并发 + 双桶长周期测试先红后绿 |
+| **D4：二级整理恢复 UI、跨卡联调、合同与 Note 收口** | 待推进 | `src/client/panels/dream-tab.tsx`、双语词条、与 `M1–M4` 跨卡真实浏览器旅程（整理→确认→新增→行级撤销→故障恢复）、同步 `docs/contracts/` 与 `` `notes/implemented/feature/...` `` | `pnpm check`、`pnpm e2e`、`pnpm probe:gates`、`pnpm check:ci` 全绿 |
+
+## 仍未取
+
+- 最终上线前由用户实际体感裁定「整理文案、提醒克制感与保留周期初值（30 天/20 条/90 天/500 条）」是否顺手。
 
 ## 关闭条件
 
-- 方向确认并转 `待落地` 后：完成上述验收矩阵、按 `docs/testing.md` 留真实证据、审查记录与去向载体成立，才可 `可关闭：是` 并归档。
-- 若用户选择不做或延后：记下原因、适用范围和重新讨论的触发条件。
-- 需求或事实变化时回到本卡，不在实现中默默改标准。
+- `D1–D4` 全部完成实现并填入真实提交 SHA 与先红后绿实测证据；
+- 受影响合同（`docs/contracts/data-model.md`、`docs/contracts/security.md`、`docs/contracts/presets.md`）与决策 note（`` `notes/implemented/feature/...` ``）同变更完成更新并挂链；
+- 经全仓门禁与用户验收，头部 `审查：` 记实后翻 `可关闭：是` 并随研究目录同步归档。

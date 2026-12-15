@@ -1,41 +1,30 @@
 ---
-status: 调研中
+status: 已定性
 opened: 2026-12-15
 ---
 
 # 261215-memory-experience-redesign：把记忆体验与 DREAM 想清楚——从文件账本到「它记得的」与可恢复作业
 
-> 状态：调研中 ｜ 立题：2026-12-15
+> 状态：已定性 ｜ 立题：2026-12-15
 > 问题：为什么记忆区历史上的 UX/UI 一直让人「不忍看、不敢改」？如果目标是「用户尽量别操心，万一要操心时有清晰、低负担、够用的路径」，个人助理的记忆入口、页面呈现、对话内记忆操作、异常决策与 DREAM 整理应当怎样组织？以及 DREAM/记忆写入在会被打断、Agent 与人都会犯错的现实里，需要什么样的内部状态、数据底座和容错协议？
-> 消费者：用户（立题人）｜独立 reviewer（待安排）｜[261215-memory-experience-redesign.md](../../issues/261215-memory-experience-redesign.md)（记忆体验总设计）｜[261215-dream-consolidation-mechanism.md](../../issues/261215-dream-consolidation-mechanism.md)（DREAM 机制）
-> 产出的卡：[261215-memory-experience-redesign.md](../../issues/261215-memory-experience-redesign.md)
-> 结论：
+> 消费者：[261215-memory-experience-redesign.md](../../issues/261215-memory-experience-redesign.md)（记忆体验总设计）｜[261215-dream-consolidation-mechanism.md](../../issues/261215-dream-consolidation-mechanism.md)（DREAM 机制）
+> 产出的卡：[261215-memory-experience-redesign.md](../../issues/261215-memory-experience-redesign.md) · [261215-dream-consolidation-mechanism.md](../../issues/261215-dream-consolidation-mechanism.md)
+> 结论：已收敛为单一终版架构并在交互原型与两张 `待落地` 收口卡中一对一对齐：① 全插件减法——全局注销 `conversation.view` 上的 `CABINET_MEMORY_VIEW_ID`（全部会话顶栏收敛为 `对话 | 进展与成果`，1v1 专席「安全与权限边界」迁入专席 `进展与成果`）、下线 `幕僚` 面板第 3 套记忆编辑、交付文档（+`toggle-golden`）归右栏/进展、承诺待办（+逾期复审）归进展/规矩，左栏「记忆」成为唯一全局入口并采用 `它记得的 | 学会的打法与资料` 双透镜 + 页脚 `后台整理记录 · 原始文件`；② 真实脏数据渲染与两步修——解析过滤老种子占位、列表剥离内联 `｜原话：`、仅同主题 `>=2` 条折叠、悬停 `[改]/[忘掉]` + 原地展开诚实范围/溯源（含外联席披露与手改后溯源更新）+ 持久多步「最近变化」撤销栈；③ 打通日常微整理与注入预算——DREAM 纳入非内密 `primary` 席 `advisors/<primary>/MEMORY.md`（专席与内密席严格隔离），容量预警对齐 `snapshot.ts` 2,500/3,000 字有效预算的 75%（1,875/2,250 字）并在 UI 实报，挂载 Web `cabinet-roster` `reconcileSeats()` 后与 `agentDefaultModel` 三级回退 + 低推理深度调用；④ 容错与安全闭环——模型输出 100% 只提案、自动无损清理仅限逐字重复与出厂占位且经 `MemoryWriteFacade` 留 `applies/` 可撤销，毫秒崩溃恢复靠整文件哈希、30 天用户撤销靠 `linePatch` 行级逆补丁，双桶配额 + 新轮取代旧 `optional` 防队列死锁，`guard.ts` 将 `shared/dream/` 整树跨后缀跨工具硬拒读写，并补齐 `needs_attention` 双终态与索引一键重建。
 
 ## 材料
+
 | 文件 | 作用 | 日期 |
 |---|---|---|
-| [261215-review-brief.md](./261215-review-brief.md) | **评审交接**：用户原话、阅读顺序、已定/推荐/未决、证据地图、reviewer 检查清单与限制 | 2026-12-15 |
-| [261215-memory-experience-research.md](./261215-memory-experience-research.md) | 研究底稿：历史审计、证据、方案比较、推荐设计、开放决策与给 reviewer 的检查清单 | 2026-12-15 |
-| [261215-memory-experience-presentation.html](./261215-memory-experience-presentation.html) | 单文件 HTML 评审稿：历史、DREAM 机制、记忆体验与可点击原型 | 2026-12-15 |
-| [261215-dream-state-and-fault-tolerance.md](./261215-dream-state-and-fault-tolerance.md) | 状态与容错研究底稿：四层状态、数据文件、检查点、幂等发布、apply/undo 事务、租约与验证矩阵 | 2026-12-15 |
-| [261215-dream-state-and-fault-tolerance.html](./261215-dream-state-and-fault-tolerance.html) | 可交互 HTML 深潜：任选崩溃点、恢复行为、写协议与错误模型 | 2026-12-15 |
+| [261215-memory-and-dream-experience.html](./261215-memory-and-dream-experience.html) | **唯一终版 HTML**：终版总览、全插件减法拓扑、5 运行态联动原型（含双透镜/专席/整理恢复）、DREAM 宿主接线与 14 场景崩溃/长周期模拟器 | 2026-12-15 |
+| [261215-memory-experience-research.md](./261215-memory-experience-research.md) | 记忆体验研究底稿：历史审计、全插件入口减法、真实脏数据规范与已收敛 UX 决策 | 2026-12-15 |
+| [261215-dream-state-and-fault-tolerance.md](./261215-dream-state-and-fault-tolerance.md) | 状态与容错研究底稿：四层状态、`shared/dream/` 契约、整树围栏、两条写协议、行级撤销、双桶保留与验证矩阵 | 2026-12-15 |
 
-## 评审入口
+## 入口导航
 
-独立 reviewer 先读 [评审交接](./261215-review-brief.md)。推荐顺序：
-
-1. [261215-review-brief.md](./261215-review-brief.md)（范围、已定/未定、检查清单）
-2. [主 HTML 评审稿](./261215-memory-experience-presentation.html)（历史、DREAM 机制、记忆体验、原型）
-3. [状态与容错 HTML 深潜](./261215-dream-state-and-fault-tolerance.html)（崩溃模拟、数据底座、写协议）
-4. 两张 `推敲中` 的 issue 卡（[记忆体验](../../issues/261215-memory-experience-redesign.md) · [DREAM 机制](../../issues/261215-dream-consolidation-mechanism.md)）
-5. 两份研究底稿（[记忆体验](./261215-memory-experience-research.md) · [状态与容错](./261215-dream-state-and-fault-tolerance.md)）
-
-## 相关材料
-
-- DREAM 一手来源调研（另一研究题）：[261215-dream-mechanism-research.md](../261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md)
-- DREAM 机制卡：[261215-dream-consolidation-mechanism.md](../../issues/261215-dream-consolidation-mechanism.md)
-- 记忆体验总设计卡：[261215-memory-experience-redesign.md](../../issues/261215-memory-experience-redesign.md)
+1. **视觉与交互总览**：先看 [终版交互体验与容错 HTML](./261215-memory-and-dream-experience.html)（一页打通产品界面、全插件减法与 14 场景容错演练）。
+2. **行动卡（后续推进直接依据）**：[记忆体验收口卡](../../issues/261215-memory-experience-redesign.md)（`待落地` · `M1–M4`）· [DREAM 机制收口卡](../../issues/261215-dream-consolidation-mechanism.md)（`待落地` · `D1–D4`）。
+3. **文字底稿细节**：[记忆体验研究底稿](./261215-memory-experience-research.md) · [状态与容错技术底稿](./261215-dream-state-and-fault-tolerance.md) · [DREAM 一手来源调研](../261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md)。
 
 ## 状态说明
 
-本轮由用户 2026-12-15 的截图与要求引出：先把所有研究落在本目录，用 HTML 做便于人/评审 Agent 理解的呈现，再决定是否进入实现。研究底稿与 HTML 是评审入口；决策与验收住两张 issue 卡。后续用户追加「内部状态、底层数据支持与容错」要求，已增补状态与容错深潜（含可交互崩溃模拟），供独立评审。用户随后要求整理好上下文交另一个 reviewer；本页顶部的评审交接即该次评审的入口。在评审反馈前保持 `调研中`，不改运行代码。
+本轮研究已完成多轮架构与真实源码校验并收敛为单一终版（已删除过程性评审分叉与多版 HTML 副本），所有决定已全量同步至两张 `待落地` issue 卡，题名翻为 `已定性`；待两张消费者 issue 卡完成落地归档后，整目录随之迁入 `_backlog/_archive/research/`。

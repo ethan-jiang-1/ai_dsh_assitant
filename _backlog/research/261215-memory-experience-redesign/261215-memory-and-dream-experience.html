@@ -1,0 +1,1946 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>它记得的 · 记忆体验重构与 DREAM 容错终版设计</title>
+  <style>
+    :root {
+      --bg: #f3efe6;
+      --bg-soft: #fbf9f4;
+      --paper: #ffffff;
+      --ink: #1e2631;
+      --ink-soft: #435066;
+      --muted: #6c7788;
+      --line: #ddd5c7;
+      --line-soft: #ece5d8;
+      --accent: #2764e8;
+      --accent-deep: #1b48b5;
+      --accent-soft: #edf3ff;
+      --green: #126b59;
+      --green-soft: #e9f8f2;
+      --amber: #975409;
+      --amber-soft: #fff4df;
+      --red: #a7281f;
+      --red-soft: #fff1ef;
+      --purple: #6428c4;
+      --purple-soft: #f4eeff;
+      --shadow: 0 18px 48px rgba(30, 38, 49, .08);
+      --radius: 18px;
+      --max: 1160px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 12% -6%, #fff8e8 0, transparent 34%),
+        radial-gradient(circle at 90% 4%, #eef3ff 0, transparent 28%),
+        var(--bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    h1, h2, h3, h4 { line-height: 1.2; letter-spacing: -.02em; margin: 0; }
+    h1, h2 { font-family: "Iowan Old Style", "Palatino Linotype", "Songti SC", "Noto Serif SC", Georgia, serif; }
+    h1 { letter-spacing: -.035em; }
+    p { margin: 0 0 12px; }
+    a { color: var(--accent-deep); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    [hidden] { display: none !important; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88em;
+      background: rgba(30, 38, 49, .06);
+      padding: 1px 5px;
+      border-radius: 5px;
+      overflow-wrap: anywhere;
+    }
+    .cards > *, .grid-2 > *, .grid-3 > *, .grid-4 > *, .ia-grid > *, .sc-cols > *, .state-layer > * { min-width: 0; }
+    .skip {
+      position: absolute; left: 12px; top: -80px; z-index: 100; padding: 10px 14px;
+      border-radius: 10px; background: #111827; color: #fff; text-decoration: none;
+    }
+    .skip:focus { top: 12px; }
+    .wrap { width: min(var(--max), calc(100% - 48px)); margin: 0 auto; }
+    .eyebrow {
+      display: inline-block; color: var(--accent-deep); font-size: 11px; font-weight: 750;
+      letter-spacing: .16em; text-transform: uppercase; margin-bottom: 10px;
+    }
+    .hero {
+      padding: 66px 0 48px;
+      border-bottom: 1px solid var(--line);
+      background: linear-gradient(120deg, rgba(255, 255, 255, .62), rgba(255, 255, 255, 0) 62%);
+    }
+    .hero h1 { max-width: 920px; margin: 8px 0 16px; font-size: clamp(38px, 5.8vw, 72px); }
+    .hero-deck { max-width: 820px; color: #354256; font-size: clamp(17px, 2vw, 21px); line-height: 1.55; }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+      border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, .7);
+      color: var(--ink-soft); font-size: 12px;
+    }
+    .pill.final { border-color: #b7d3c8; background: var(--green-soft); color: var(--green); font-weight: 650; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      border: 1px solid var(--line); border-radius: 999px; padding: 9px 16px;
+      background: var(--paper); color: var(--ink); text-decoration: none; font-size: 13px;
+      cursor: pointer; transition: transform .1s ease, background .12s ease, border-color .12s ease;
+    }
+    .btn:hover { background: var(--bg-soft); border-color: #c5baa8; }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-deep); border-color: var(--accent-deep); }
+    .btn-ghost { background: transparent; border-color: transparent; color: var(--ink-soft); }
+    .btn-ghost:hover { background: rgba(255, 255, 255, .65); border-color: var(--line); }
+    .btn-sm { padding: 5px 12px; font-size: 12px; }
+    .btn-danger { border-color: #ebc2bd; background: var(--red-soft); color: var(--red); }
+    .btn-danger:hover { border-color: var(--red); background: #ffe4e1; }
+    .toc {
+      position: sticky; top: 0; z-index: 30; border-bottom: 1px solid rgba(221, 213, 199, .88);
+      background: rgba(243, 239, 230, .92); backdrop-filter: blur(14px);
+    }
+    .toc-inner { display: flex; gap: 18px; overflow-x: auto; padding: 11px 0; white-space: nowrap; }
+    .toc a { color: var(--ink-soft); font-size: 12.5px; text-decoration: none; font-weight: 550; }
+    .toc a:hover, .toc a.active { color: var(--accent-deep); font-weight: 700; }
+    .section { padding: 58px 0; border-bottom: 1px solid var(--line-soft); }
+    .section-head { max-width: 860px; margin-bottom: 24px; }
+    .section h2 { margin: 5px 0 11px; font-size: clamp(26px, 3.8vw, 40px); }
+    .lead { max-width: 820px; color: #445066; font-size: 16.5px; }
+    .cards { display: grid; gap: 14px; }
+    .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .card {
+      min-width: 0;
+      padding: 19px; border: 1px solid var(--line-soft); border-radius: var(--radius);
+      background: var(--paper); box-shadow: 0 4px 18px rgba(30, 38, 49, .035);
+    }
+    .card h3 { font-size: 16px; margin-bottom: 8px; }
+    .card p:last-child { margin-bottom: 0; }
+    .card-kicker { color: var(--muted); font-size: 10.5px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 9px; }
+    .card.top-accent { border-top: 3px solid var(--accent); }
+    .card.top-green { border-top: 3px solid var(--green); }
+    .card.top-amber { border-top: 3px solid var(--amber); }
+    .card.top-purple { border-top: 3px solid var(--purple); }
+    .tag {
+      display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent-deep); font-size: 11px; font-weight: 650; white-space: nowrap;
+    }
+    .tag.green { background: var(--green-soft); color: var(--green); }
+    .tag.amber { background: var(--amber-soft); color: var(--amber); }
+    .tag.red { background: var(--red-soft); color: var(--red); }
+    .tag.purple { background: var(--purple-soft); color: var(--purple); }
+    .tag.muted { background: #eff1f5; color: var(--muted); }
+    .muted { color: var(--muted); }
+    .small { font-size: 12.5px; }
+    .linklike { border: 0; background: none; padding: 0; color: var(--accent-deep); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; font-size: 12px; }
+    .quote {
+      padding: 26px 28px; border-radius: 20px; background: #1e2733; color: #f7f4ed;
+      box-shadow: var(--shadow); font-family: "Iowan Old Style", "Songti SC", "Noto Serif SC", Georgia, serif;
+      font-size: clamp(19px, 2.3vw, 27px); line-height: 1.45;
+    }
+    .quote small { display: block; margin-top: 13px; font-family: inherit; font-size: 12px; color: #b9c3d2; }
+    .callout {
+      padding: 15px 18px; border-radius: 14px; background: var(--accent-soft);
+      border: 1px solid #d4e1ff; color: #26416b; font-size: 13.5px;
+    }
+    .callout.green { background: var(--green-soft); border-color: #c2e5da; color: #16594b; }
+    .callout.amber { background: var(--amber-soft); border-color: #f0d7ac; color: #6c4007; }
+    .callout.purple { background: var(--purple-soft); border-color: #dbc8fb; color: #421a7c; }
+    .callout p:last-child { margin-bottom: 0; }
+    .list-clean { margin: 8px 0 0; padding-left: 19px; color: var(--ink-soft); font-size: 13.5px; }
+    .list-clean li { margin-bottom: 6px; }
+    .timeline { position: relative; margin: 14px 0 0; padding-left: 24px; }
+    .timeline::before { content: ""; position: absolute; left: 7px; top: 5px; bottom: 5px; width: 1px; background: var(--line); }
+    .t-item { position: relative; margin-bottom: 18px; }
+    .t-item::before {
+      content: ""; position: absolute; left: -23px; top: 7px; width: 11px; height: 11px; border-radius: 50%;
+      background: var(--paper); border: 2px solid var(--accent);
+    }
+    .t-item h4 { font-size: 14.5px; margin-bottom: 3px; }
+    .t-item p { margin: 0; color: var(--ink-soft); font-size: 13px; }
+
+    /* IA Map */
+    .ia-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .pill-btn {
+      border: 1px solid var(--line); background: var(--paper); border-radius: 999px;
+      padding: 7px 13px; font-size: 12.5px; cursor: pointer; color: var(--ink-soft);
+    }
+    .pill-btn[aria-pressed="true"] {
+      border-color: var(--accent); background: var(--accent-soft); color: var(--accent-deep); font-weight: 650;
+    }
+    .ia-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .ia-card {
+      border: 1px solid var(--line-soft); border-radius: 16px; background: var(--paper); padding: 17px;
+    }
+    .ia-card.after { border-color: #c7d7f7; background: linear-gradient(180deg, #f8fbff 0%, #ffffff 42%); }
+    .ia-slot {
+      border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; margin-top: 9px;
+      background: #fafbfc; font-size: 12.5px;
+    }
+    .ia-slot.retired { border-color: #f0ceca; background: #fff7f6; }
+    .ia-slot.settled { border-color: #bfe4d8; background: #f3fbf8; }
+    .ia-slot strong { display: block; font-size: 13px; margin-bottom: 3px; }
+    .ia-slot span { color: var(--ink-soft); font-size: 12px; display: block; }
+
+    /* Flow Diagram */
+    .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 18px 0 12px; }
+    .flow-card { flex: 1 1 155px; min-width: 145px; padding: 14px; border: 1px solid #d5e0f8; border-radius: 14px; background: #f7faff; }
+    .flow-card .n { color: var(--accent-deep); font-family: "Iowan Old Style", Georgia, serif; font-size: 21px; font-weight: 700; }
+    .flow-card h4 { margin: 3px 0 5px; font-size: 13.5px; }
+    .flow-card p { color: var(--ink-soft); font-size: 12px; line-height: 1.45; margin: 0; }
+    .arrow { align-self: center; color: #9aa8bc; font-size: 18px; }
+
+    /* Interactive Prototype */
+    .preset-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 13px 15px; border: 1px solid #d5dfef; border-radius: 16px;
+      background: rgba(255, 255, 255, .9); margin-bottom: 14px;
+    }
+    .preset-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .mock {
+      display: grid; grid-template-columns: 222px minmax(0, 1fr);
+      border: 1px solid #d9d1c5; border-radius: 22px; overflow: hidden;
+      background: #fbfcfd; box-shadow: var(--shadow); min-height: 670px;
+    }
+    .mock-side {
+      display: flex; flex-direction: column; gap: 14px; padding: 18px 13px;
+      background: #f3f6fb; border-right: 1px solid #e1e6ef;
+    }
+    .mock-brand { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 750; color: #253146; }
+    .brand-mark { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 8px; background: #2f6fed; color: #fff; font-size: 13px; }
+    .mock-session-btn {
+      width: 100%; text-align: left; border: 1px solid #dde4ef; background: #fff; border-radius: 11px;
+      padding: 8px 10px; cursor: pointer; margin-bottom: 6px; transition: border-color .12s ease, background .12s ease;
+    }
+    .mock-session-btn:hover { border-color: #b7c8e9; background: #f8fbff; }
+    .mock-session-btn.active { border-color: var(--accent); background: #edf3ff; }
+    .mock-session-btn strong { display: block; font-size: 12.5px; color: #233044; }
+    .mock-session-btn span { display: block; font-size: 11px; color: #728096; margin-top: 2px; }
+    .mock-side-label { color: #8a95a8; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; margin: 2px 0 6px; }
+    .mock-side-item { display: flex; justify-content: space-between; gap: 6px; color: #43516a; font-size: 11.5px; padding: 3px 2px; }
+    .mock-side-item b { color: #96a3b7; font-weight: 500; }
+    .mock-side-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid #e1e6ef; display: flex; flex-direction: column; gap: 4px; }
+    .mock-nav {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      border: 0; background: transparent; border-radius: 9px; text-align: left; padding: 8px 10px;
+      color: #6d7a8e; font-size: 12px; cursor: pointer;
+    }
+    .mock-nav:hover { background: #e9effa; }
+    .mock-nav.active { background: #e5efff; color: #2052c7; font-weight: 700; }
+    .nav-cnt {
+      padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+      background: var(--amber-soft); color: var(--amber);
+    }
+    .nav-cnt.quiet { background: #e8edf5; color: #66758c; }
+    .mock-mobile-bar { display: none; gap: 6px; flex-wrap: wrap; padding: 10px 14px; background: #f3f6fb; border-bottom: 1px solid #e1e6ef; }
+    .mock-main { min-width: 0; padding: 22px 24px 26px; background: #fcfdfe; }
+    .mock-top { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+    .mock-title { margin: 0; font-family: "Iowan Old Style", "Songti SC", "Noto Serif SC", Georgia, serif; font-size: 25px; letter-spacing: -.02em; }
+    .mock-sub { color: #718096; font-size: 12.5px; margin: 3px 0 0; }
+    .mock-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .mock-search-in {
+      border: 1px solid #d4dceb; background: #fff; border-radius: 999px; padding: 6px 13px;
+      font-size: 12px; width: 210px; color: var(--ink);
+    }
+    .lens-bar { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 999px; background: #eef2f8; margin-bottom: 12px; }
+    .lens-btn { border: 0; background: transparent; border-radius: 999px; padding: 5px 13px; font-size: 12px; color: #54637a; cursor: pointer; }
+    .lens-btn.active { background: #fff; color: var(--accent-deep); font-weight: 650; box-shadow: 0 1px 4px rgba(30, 38, 49, .08); }
+    .mock-card {
+      background: #fff; border: 1px solid #e4e9f1; border-radius: 14px; padding: 13px 15px;
+      margin-bottom: 12px; box-shadow: 0 2px 8px rgba(30, 38, 49, .025);
+    }
+    .mock-card.warn-card { border-color: #f0d7ad; background: #fffaf0; }
+    .mock-card.danger-card { border-color: #f0ceca; background: #fff6f5; }
+    .mock-card.ok-card { border-color: #cfe0d8; background: #f4fbf8; }
+    .mock-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 2px 6px; }
+    .mock-section-title { font-size: 12.5px; font-weight: 750; color: #394960; }
+    .mock-count { color: #8995a8; font-size: 11.5px; }
+    .mem-row { border-radius: 10px; padding: 4px 6px; transition: background .12s ease; }
+    .mem-row:hover { background: #f6f9fe; }
+    .mem-row-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .mem-row-main {
+      flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; padding: 5px 4px;
+      cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px;
+    }
+    .mem-label { color: #3e4e68; font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .mem-text { color: #1e2631; font-size: 13px; }
+    .mem-row-acts { display: inline-flex; gap: 4px; flex-shrink: 0; opacity: 0.78; }
+    .mem-row:hover .mem-row-acts, .mem-row:focus-within .mem-row-acts { opacity: 1; }
+    .mini-act {
+      border: 1px solid #dde3ee; background: #fff; border-radius: 7px; padding: 2px 8px;
+      font-size: 11px; color: #47566e; cursor: pointer;
+    }
+    .mini-act:hover { border-color: #adc1e7; color: var(--accent-deep); background: #f3f7ff; }
+    .mini-act.del:hover { border-color: #eab9b4; color: var(--red); background: var(--red-soft); }
+    .inline-detail {
+      margin: 4px 4px 8px; padding: 10px 12px; border-radius: 10px;
+      background: #f7f9fd; border: 1px solid #e2e8f4; font-size: 12px; color: #415068;
+    }
+    .inline-detail .k { color: #7e8b9f; font-size: 11px; display: block; margin-top: 5px; }
+    .inline-detail .k:first-child { margin-top: 0; }
+    .inline-edit-box { display: grid; gap: 7px; margin-top: 8px; }
+    .inline-edit-box textarea, .raw-editor {
+      width: 100%; min-height: 66px; border: 1px solid #cdd7e8; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; background: #fff;
+    }
+    .raw-editor { min-height: 170px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; line-height: 1.55; }
+    .details-group { border-top: 1px solid #edf0f6; padding: 2px 0; }
+    .details-group:first-child { border-top: 0; }
+    .details-group > summary {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; list-style: none;
+      cursor: pointer; padding: 7px 6px; color: #46566f; font-size: 12.5px; border-radius: 8px;
+    }
+    .details-group > summary::-webkit-details-marker { display: none; }
+    .details-group > summary::after { content: "＋"; color: #9aa6b7; }
+    .details-group[open] > summary::after { content: "－"; }
+    .quick-add-box {
+      padding: 12px 13px; border: 1px solid #cddaf8; border-radius: 12px; background: #f6f9ff;
+      margin-bottom: 12px; display: grid; gap: 8px;
+    }
+    .quick-add-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .quick-add-row input {
+      flex: 1 1 220px; border: 1px solid #cfd8e8; border-radius: 9px; padding: 7px 10px; font-size: 12.5px; background: #fff;
+    }
+    .decision-options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .decision-opt {
+      flex: 1 1 210px; text-align: left; border: 1px solid #ead3ad; border-radius: 10px;
+      background: #fff; padding: 9px 10px; cursor: pointer; font-size: 12px;
+    }
+    .decision-opt:hover { border-color: #d6a447; background: #fffdf8; }
+    .decision-opt small { display: block; color: #8c7651; font-size: 10.5px; margin-top: 3px; }
+    .undo-ledger {
+      margin-top: 12px; padding: 12px 14px; border-radius: 14px;
+      border: 1px solid #cfe0d8; background: #f3faf7;
+    }
+    .undo-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 6px 0; border-top: 1px solid #dfece6; font-size: 12px; color: #2d4c41;
+    }
+    .undo-row:first-of-type { border-top: 0; }
+    .mock-more {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      margin-top: 14px; padding-top: 12px; border-top: 1px solid #edf0f6; color: #7e8b9f; font-size: 12px;
+    }
+    .chip-btn {
+      border: 1px solid #e1e7f0; border-radius: 999px; background: #fff; padding: 5px 10px;
+      color: #52627a; font-size: 11.5px; cursor: pointer;
+    }
+    .chip-btn:hover { border-color: #b9c9e7; background: #f5f9ff; }
+    .switch {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-soft); cursor: pointer;
+    }
+
+    /* State & Fault Architecture */
+    .state-layer { display: grid; grid-template-columns: 95px minmax(0, 1fr) auto; gap: 14px; align-items: start; }
+    .state-layer .layer-no { font-family: "Iowan Old Style", Georgia, serif; font-size: 28px; color: var(--accent-deep); line-height: 1; }
+    .state-layer h3 { font-size: 15px; margin-bottom: 4px; }
+    .state-layer p { font-size: 12.5px; color: var(--ink-soft); margin: 0; }
+    .tree {
+      margin: 0; border: 1px solid #d8d3c8; border-radius: 14px; background: #222b37; color: #e8edf5;
+      padding: 16px 18px; font-size: 12.5px; line-height: 1.65; overflow-x: auto; white-space: pre;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .tree .dir { color: #a6c6ff; }
+    .tree .comment { color: #8fa1b8; }
+    .code-block {
+      margin: 0; border: 1px solid #d9d4ca; border-radius: 12px; background: #fbfaf7;
+      padding: 13px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px; line-height: 1.55; color: #2f3b4d; overflow-x: auto; white-space: pre;
+    }
+    details.schema { margin-top: 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: rgba(255, 255, 255, .65); }
+    details.schema > summary { cursor: pointer; list-style: none; padding: 10px 12px; font-size: 12.5px; color: var(--ink-soft); font-weight: 600; }
+    details.schema > summary::-webkit-details-marker { display: none; }
+    details.schema > summary::after { content: "＋"; float: right; color: #9aa6b7; }
+    details.schema[open] > summary::after { content: "－"; }
+    details.schema .code-block { border: 0; border-top: 1px solid var(--line-soft); border-radius: 0 0 12px 12px; }
+
+    /* 14-Scenario Fault Simulator */
+    .sim-group-head { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 8px; }
+    .sim-group-title { font-size: 12px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+    .sc-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .sc-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .sc-btn {
+      text-align: left; border: 1px solid #dde3ee; background: var(--paper); border-radius: 12px;
+      padding: 10px 12px; cursor: pointer; color: #3f4d63; transition: border-color .12s ease, background .12s ease;
+    }
+    .sc-btn:hover { border-color: #b7c6e4; background: #f9fbff; }
+    .sc-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-deep); box-shadow: inset 0 0 0 1px rgba(39, 100, 232, .12); }
+    .sc-btn .n { display: block; font-size: 10px; font-family: ui-monospace, Menlo, monospace; color: #8b96a8; margin-bottom: 2px; }
+    .sc-btn[aria-pressed="true"] .n { color: var(--accent-deep); font-weight: 700; }
+    .sc-btn strong { display: block; font-size: 12px; line-height: 1.35; }
+    .sc-panel {
+      margin-top: 14px; border: 1px solid #d8dfec; border-radius: 18px; background: var(--paper);
+      padding: 20px; box-shadow: 0 8px 26px rgba(30, 38, 49, .05);
+    }
+    .sc-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+    .sc-head h3 { font-size: 19px; margin-top: 4px; }
+    .sc-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .sc-col { padding: 14px; border-radius: 12px; border: 1px solid #e8ecf3; background: #fbfcfe; font-size: 12.5px; color: var(--ink-soft); }
+    .sc-col.is-ok { border-color: #bfe4d8; background: #f4fbf8; }
+    .sc-col.is-warn { border-color: #efd7ad; background: #fffbf2; }
+    .sc-col h4 { margin: 0 0 8px; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: #758296; }
+    .sc-col.is-ok h4 { color: var(--green); }
+    .sc-col.is-warn h4 { color: var(--amber); }
+    .sc-col ul { margin: 0; padding-left: 16px; }
+    .sc-col li { margin-bottom: 5px; }
+    .sc-guarantee {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 13px;
+      border-top: 1px solid var(--line-soft); padding-top: 12px; font-size: 12.5px; color: var(--ink-soft);
+    }
+
+    /* Tables & Files & Toast */
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line-soft); border-radius: 14px; background: rgba(255, 255, 255, .66); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 11px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line-soft); }
+    th { color: var(--muted); font-size: 10.5px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; background: rgba(255, 255, 255, .45); }
+    tr:last-child td { border-bottom: 0; }
+    .file-list { display: grid; gap: 8px; margin-top: 10px; }
+    .file-list a {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px;
+      border: 1px solid var(--line-soft); border-radius: 11px; background: rgba(255, 255, 255, .75);
+      text-decoration: none; color: var(--ink); font-size: 13px;
+    }
+    .file-list a:hover { border-color: #b7c8eb; background: #f8fbff; }
+    .file-list code { color: var(--muted); font-size: 11px; }
+    .toast {
+      position: fixed; left: 50%; bottom: 24px; z-index: 60; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 12px; max-width: min(640px, calc(100% - 32px));
+      padding: 11px 15px; border-radius: 12px; background: #1e2631; color: #fff;
+      box-shadow: 0 10px 32px rgba(0, 0, 0, .24); font-size: 13px;
+    }
+    .toast-btn { border: 0; border-radius: 8px; background: #384963; color: #fff; padding: 5px 10px; cursor: pointer; font-size: 12px; }
+    footer { padding: 34px 0 48px; color: var(--muted); font-size: 12px; }
+    .footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+
+    @media (max-width: 960px) {
+      .grid-2, .grid-3, .grid-4, .ia-grid, .sc-grid-4, .sc-grid-3, .sc-cols { grid-template-columns: 1fr; }
+      .state-layer { grid-template-columns: 70px minmax(0, 1fr); }
+      .mock { grid-template-columns: 1fr; }
+      .mock-side { display: none; }
+      .mock-mobile-bar { display: flex; }
+      .mock-main { padding: 18px 16px 22px; }
+      .flow .arrow { display: none; }
+    }
+    @media (max-width: 560px) {
+      .wrap { width: min(var(--max), calc(100% - 32px)); }
+      .section { padding: 42px 0; }
+      .hero { padding-top: 46px; }
+      .mock-search-in { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">跳到主要内容</a>
+
+  <header class="hero">
+    <div class="wrap">
+      <div class="eyebrow">Final Architecture &amp; UX Spec · 2026-12-15 · 定性合一版本</div>
+      <h1>它记得的，不是账本</h1>
+      <p class="hero-deck">把整个记忆体验与 DREAM 跨会话整理合成为一套全插件一致的终版设计：<strong>平时不用操心，打开一眼看懂，两步原地修且多步可撤，跨崩溃与长周期零死锁、零越界。</strong></p>
+      <div class="pills" aria-label="终版状态标签">
+        <span class="pill final">唯一权威终版设计 · 已同步至两张待落地 Issue 卡</span>
+        <span class="pill">全插件减法单一入口</span>
+        <span class="pill">2,500 / 3,000 字注入预算闭环</span>
+        <span class="pill">四层状态 + 行级撤销</span>
+        <span class="pill">shared/dream/ 整树硬隔离</span>
+      </div>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#prototype">交互体验终版原型</a>
+        <a class="btn" href="#faults">14 场景容错模拟器</a>
+        <a class="btn btn-ghost" href="#roadmap">查看已收敛决策与切片路线</a>
+      </div>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="章节导航">
+    <div class="wrap toc-inner">
+      <a href="#overview">01 · 终版总览与三层体验</a>
+      <a href="#architecture">02 · 全插件减法与资产归位</a>
+      <a href="#prototype">03 · 可点击终版记忆体验原型</a>
+      <a href="#dream">04 · DREAM 机制与 DSH 宿主接线</a>
+      <a href="#faults">05 · 四层状态底座与 14 场景容错模拟器</a>
+      <a href="#roadmap">06 · 已收敛决策与双卡切片路线</a>
+    </div>
+  </nav>
+
+  <main id="main">
+    <!-- 01 -->
+    <section class="section" id="overview">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">01 / 终版总览与三层体验</div>
+          <h2>把记忆从文件账本，收束成「后台能力 + 可选信任窗」</h2>
+          <p class="lead">围绕「默认别操心，万一要操心时清晰低负担、且内部容错经得起真实长周期」的一句原点，确立三层体验与一次性的历史根因闭环。</p>
+        </div>
+
+        <div class="cards grid-3">
+          <article class="card top-accent">
+            <div class="card-kicker">L0 · 默认无感层</div>
+            <h3>不用打开，也在连续工作</h3>
+            <p>45 秒会话微整理持续学习事实；DREAM 在 Web 启动补查 / 空闲时整理、去重并检查注入预算；只有明确说「记住」时在对话给一条轻回执，只有真实矛盾/外源风控才打扰。</p>
+          </article>
+          <article class="card top-green">
+            <div class="card-kicker">L1 · 一眼看懂层</div>
+            <h3>打开先回答「它记得你什么」</h3>
+            <p>唯一入口是左栏「记忆」。默认透镜「它记得的」按「关于你 / 一起记得的事 / 幕僚各自记得的」渲染去噪短句；模板占位过滤、超 2,500/3,000 字携带预算如实提醒、非记忆资产彻底分家。</p>
+          </article>
+          <article class="card top-amber">
+            <div class="card-kicker">L2 · 两步修理层</div>
+            <h3>原地详查、悬停改忘、多步可撤</h3>
+            <p>悬停/聚焦即出 <code>[改]</code> <code>[忘掉]</code>，点击行原地展开原话与含外联席的诚实范围；连续编辑/删忘/裁决全部进入持久「最近变化」撤销栈，底层走语义行级逆补丁，不受后续新增记忆破坏。</p>
+          </article>
+        </div>
+
+        <div class="quote" style="margin-top: 20px;">
+          「用户尽量别操心，这是最好的体验，因为你是智能体嘛。但万一他要操心的话，他也得有个挺好的套路、挺清晰的做法，不要给用户过大的负担，但还是有足够的能耐。」
+          <small>—— 立题原点 · 2026-12-15</small>
+        </div>
+
+        <div class="cards grid-2" style="margin-top: 18px;">
+          <article class="card">
+            <div class="card-kicker">历史演进 · 为什么过去一直越修越重</div>
+            <div class="timeline">
+              <div class="t-item">
+                <h4>V1 · 外置记忆服务与自绘外壳（已否决）</h4>
+                <p>过重且写工具面不可控，确立回归本地 Markdown + DSH 原生插槽原则。</p>
+              </div>
+              <div class="t-item">
+                <h4>V2 / V3 · 本地分轨、轻确认与 `TA 记得的`</h4>
+                <p>用来源分轨和冲突冻结守住了「不静默记错」，但直接把内部文件账本铺成了全屏文本与只读参考页。</p>
+              </div>
+              <div class="t-item">
+                <h4>V5.5 · 单入口审计与渐进披露</h4>
+                <p>虽点出 3 处多头入口与元数据噪音，但实现未全局撤除会话顶栏 Tab，<code>幕僚 → 原始档案</code> 也留着第 3 套编辑面。</p>
+              </div>
+              <div class="t-item">
+                <h4>V6 · 能力养成并入同一抽屉</h4>
+                <p>打法、资料、承诺与交付与记忆混成 6 页签资产杂物间；44 张收官卡波次修的是局部安全与焦点，从未把记忆重做成独立用户任务。</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="card top-purple">
+            <div class="card-kicker">终版穿透的四条底层闭环</div>
+            <h3>不只是改 UI，而是把端到端通路接严</h3>
+            <ul class="list-clean">
+              <li><strong>打通微整理孤岛</strong>：<code>brain-hooks.ts</code> 的 45 秒微整理只写席位 <code>MEMORY.md</code>；DREAM 全局输入明确纳入非内密主理人 <code>advisors/&lt;primary&gt;/MEMORY.md</code>，专席与内密席仍严格隔离。</li>
+              <li><strong>对齐真实提示注入断崖</strong>：<code>snapshot.ts</code> 在 <code>2,500</code> / <code>3,000</code> 字符即截取末尾（远早于 25 KB 磁盘上限），容量触发阈值改按注入预算 75%（<code>1,875</code> / <code>2,250</code> 字）并在超限时于 UI 诚实提示。</li>
+              <li><strong>补牢 DSH 懒加载与控制面围栏</strong>：挂在 Web <code>cabinet-roster</code> 的 <code>reconcileSeats()</code> 收口之后补查（天然排除 Headless），<code>agentDefaultModel</code> 三级回退 + 压低推理深度；<code>shared/dream/</code> 整树跨后缀、跨工具纳入 <code>guard.ts</code> 硬拒。</li>
+              <li><strong>区分崩溃恢复与长周期撤销</strong>：毫秒写崩溃靠整文件哈希三分支；30 天延迟撤销靠行级逆补丁；<code>optional</code> 可选建议与关键决策分桶，新跑取代旧可选批次，彻底消除慢死锁。</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 -->
+    <section class="section" id="architecture">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">02 / 全插件减法与资产归位</div>
+          <h2>先做减法，让每一类资产回到唯一所属的位置</h2>
+          <p class="lead">基于真实 DSH 插槽约束（<code>conversation.view</code> 无按会话过滤机制）与全插件源码盘点，一次清理 4 个重叠入口、妥善安置 V5/V6 全量功能闭环。</p>
+        </div>
+
+        <div class="ia-tabs" id="ia-tabs" role="group" aria-label="切换插件表面查看终版归位">
+          <button class="pill-btn" type="button" data-ia="all" aria-pressed="true">全景减法地图</button>
+          <button class="pill-btn" type="button" data-ia="session" aria-pressed="false">1. 会话顶栏与专席边界</button>
+          <button class="pill-btn" type="button" data-ia="cabinet" aria-pressed="false">2. 左栏「幕僚」面板退编</button>
+          <button class="pill-btn" type="button" data-ia="hub" aria-pressed="false">3. 左栏「记忆」双透镜分家</button>
+          <button class="pill-btn" type="button" data-ia="dock" aria-pressed="false">4. 角标 · dock · 对话回执</button>
+        </div>
+
+        <div class="ia-grid" id="ia-stage"></div>
+
+        <div class="callout green" style="margin-top: 16px;">
+          <p><strong>一条全插件对话闭环原则：</strong>在聊天里说「记住…」，给出可撤销轻回执；「忘掉 / 改」走宿主受控修订工具并在歧义时先列候选确认；问「你记得我什么」由主理人答短摘要并引导左栏「记忆」。后台微整理与 DREAM 均不弹日常通知。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 -->
+    <section class="section" id="prototype">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">03 / 可点击终版记忆体验原型</div>
+          <h2>真实数据形态 × 全插件联动交互原型</h2>
+          <p class="lead">直接切换 <strong>5 种真实运行态预设</strong>，点击左栏导航与会话切页查看专席边界 / 承诺复审 / 标杆切换的新家，并在「它记得的 / 学会的打法与资料 / 后台整理记录与恢复 / 原始文件」中体验搜索、悬停改忘、外源冲突裁决与多步独立撤销。</p>
+        </div>
+
+        <div class="preset-bar">
+          <div class="preset-group" role="group" aria-label="选择原型运行状态">
+            <button class="pill-btn" type="button" data-preset="default" aria-pressed="true">状态 1 · 日常有冲突</button>
+            <button class="pill-btn" type="button" data-preset="quiet" aria-pressed="false">状态 2 · 零打扰安静</button>
+            <button class="pill-btn" type="button" data-preset="overbudget" aria-pressed="false">状态 3 · 超 3,000 字截断预警</button>
+            <button class="pill-btn" type="button" data-preset="empty" aria-pressed="false">状态 4 · 空记忆冷启动</button>
+            <button class="pill-btn" type="button" data-preset="fault" aria-pressed="false">状态 5 · 整理异常待恢复</button>
+          </div>
+          <button class="btn btn-sm" type="button" data-proto="reset">重置当前状态</button>
+        </div>
+
+        <div class="mock" aria-label="终版交互原型容器">
+          <aside class="mock-side" aria-label="左栏会话与全局入口">
+            <div class="mock-brand"><span class="brand-mark" aria-hidden="true">幕</span>私人幕僚台</div>
+            <div>
+              <div class="mock-side-label">当前会话（顶栏已瘦身）</div>
+              <button class="mock-session-btn" type="button" data-proto="open-session" data-session="primary">
+                <strong>私人主理人 · 客厅</strong>
+                <span>对话 ｜ 进展与成果</span>
+              </button>
+              <button class="mock-session-btn" type="button" data-proto="open-session" data-session="specialist">
+                <strong>财务幕僚 · 1v1 专席</strong>
+                <span>含安全边界与专属记忆跳转</span>
+              </button>
+            </div>
+            <div>
+              <div class="mock-side-label">手头的事</div>
+              <div class="mock-side-item"><span>项目 A 推进</span><b>办理中</b></div>
+              <div class="mock-side-item"><span>Q4 预算复核</span><b>等你拍板</b></div>
+              <div class="mock-side-item"><span>华东渠道方案</span><b>已交卷</b></div>
+            </div>
+            <div class="mock-side-footer" id="proto-side-nav"></div>
+          </aside>
+          <div>
+            <div class="mock-mobile-bar" id="proto-mobile-bar"></div>
+            <div class="mock-main" id="proto-main" aria-live="polite"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 -->
+    <section class="section" id="dream">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">04 / DREAM 机制与 DSH 宿主接线</div>
+          <h2>高内聚、低打扰的跨会话整理：通通路、守隔离、防截断</h2>
+          <p class="lead">DREAM 负责整理微整理捕获与长期偏好，但不取代事实层、不猜模型、不越过物理与逻辑隔离边界。</p>
+        </div>
+
+        <div class="flow" aria-label="DREAM 端到端数据与触发流程">
+          <div class="flow-card">
+            <div class="n">1</div>
+            <h4>日常微整理 + 事实</h4>
+            <p>45s 微整理写席位 <code>MEMORY.md</code>；对话记住/裁决写 <code>USER.md</code> 与 <code>shared/MEMORY.md</code>。</p>
+          </div>
+          <span class="arrow" aria-hidden="true">→</span>
+          <div class="flow-card">
+            <div class="n">2</div>
+            <h4>机会入口 + 解耦</h4>
+            <p>Web <code>reconcileSeats()</code> 后、空闲、手动、外部同一 <code>requestDream</code>；先落盘 <code>pendingRequest</code>，不用 <code>ctx.schedule</code>。</p>
+          </div>
+          <span class="arrow" aria-hidden="true">→</span>
+          <div class="flow-card">
+            <div class="n">3</div>
+            <h4>到期与注入预算检查</h4>
+            <p>7 天或达 <code>snapshot.ts</code> 有效预算 75%（1,875 / 2,250 字），且 <code>sourceFingerprint</code>（排 <code>hits</code>）有新内容。</p>
+          </div>
+          <span class="arrow" aria-hidden="true">→</span>
+          <div class="flow-card">
+            <div class="n">4</div>
+            <h4>只读对账与睡眠综合</h4>
+            <p>三级模型回退 + 低推理深度 <code>2048–4096</code> token；纳入非内密主理人 <code>MEMORY.md</code>；复用 <code>runSleepSynthesis</code>。</p>
+          </div>
+          <span class="arrow" aria-hidden="true">→</span>
+          <div class="flow-card">
+            <div class="n">5</div>
+            <h4>证据门 + 极窄清理/双桶发布</h4>
+            <p>所有模型输出仅提案；极窄自动去重/去模板走写门面可撤；<code>decision</code> 提醒、新轮 <code>optional</code> 取代旧批。</p>
+          </div>
+        </div>
+
+        <div class="cards grid-2" style="margin-top: 14px;">
+          <article class="card top-green">
+            <div class="card-kicker">输入范围与隔离红线</div>
+            <h3>读什么 · 坚决不读什么</h3>
+            <ul class="list-clean">
+              <li><strong>纳入读集合（只读快照）</strong>：<code>USER.md</code>、<code>shared/MEMORY.md</code>、<strong>声明式主理人（<code>primary: true</code> 且非 <code>cabinet-sealed</code>）的 <code>advisors/&lt;primary&gt;/MEMORY.md</code></strong>、干净记忆提案原话、<code>skills/</code> 目录与 <code>growth-telemetry</code>（排除纯读 <code>hits</code> 计入指纹）。</li>
+              <li><strong>坚决隔离不喂全局模型</strong>：原始会话 JSONL 逐字稿、<code>cabinet-sealed</code> / 涉密席位、非主理人专席私有 <code>advisors/&lt;other&gt;/MEMORY.md</code>、带 <code>untrustedContext</code> 污点的正文、知识库原文。</li>
+              <li><strong>极窄自动清理 vs 只提案分界</strong>：生成阶段 100% 不写目标文件。模型生成的任何语义 <code>append/rewrite/merge/delete</code> 及技能规则变更<strong>一律只进提案队列</strong>；自动清理<strong>仅限两项确定性零语义风险规则</strong>——① 逐字/空白归一重复行合并、② 已知出厂空种子引导行剔除（禁自动补冒号/小标题破坏 <code>BULLET_HEADING_RE</code> 冲突检测），且发布后经 <code>MemoryWriteFacade</code> 入 <code>applies/</code> 进撤销栈。</li>
+            </ul>
+          </article>
+
+          <article class="card top-accent">
+            <div class="card-kicker">DSH 真实宿主机制适配</div>
+            <h3>解决懒唤醒、思考模型与并发陷阱</h3>
+            <ul class="list-clean">
+              <li><strong>启动时机</strong>：DSH 严禁 <code>agents.resume()</code>，重启后 <code>ctx.agents.list() === []</code>；自动启动补查接在 Web 专有的 <code>cabinet-roster</code> 完成 <code>reconcileSeats()</code> 后（天然跳过被 <code>headless.patch.yml</code> 禁用的 Headless/Eval 通道）。</li>
+              <li><strong>模型三级解析</strong>：存活主理人 <code>liveAgent.model.current()</code> → 主理人席位配置 <code>modelProfile</code> → <code>ctx.get('agentDefaultModel')?.currentSelection()</code>。缺模型时自动运行跳过，手动点击只跑确定性检查并标 <code>degraded: true</code>。</li>
+              <li><strong>推理深度抑制</strong>：调用 <code>ctx.llm.prepareCall(config, signal, configure)</code> 压低/关闭 <code>reasoningEffort</code> 并设 <code>maxTokens: 2048–4096</code>，防止思考模型思维链耗光输出预算导致 JSON 半截失败。</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="table-wrap" style="margin-top: 16px;">
+          <table>
+            <thead>
+              <tr><th>外部一手参照</th><th>核心启发（已吸收部件）</th><th>明确规避的反模式（不照搬）</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Anthropic Memory / Dreams</strong></td><td>输入 store 永不被改 + 输出独立；对照原文证据纠错；注入层保持小而索引化；多写手互相覆盖教训（单写锁）</td><td>硬规则「只记失败」（实测降低记忆增益）；不引入全量 wiki 表征与重度后台重扫</td></tr>
+              <tr><td><strong>Claude Code Auto Memory</strong></td><td><code>MEMORY.md</code> 严格索引与硬上限护栏（与本仓 200 行 / 25 KB 及 <code>snapshot.ts</code> 注入上限完全互证）</td><td><code>/dream</code> 属于未入官方文档的社区灰度机制，不作为规格依据</td></tr>
+              <tr><td><strong>OpenAI ChatGPT Memory</strong></td><td>摘要会省略，界面必须给出底层明细与多点删除源引用，不能欺骗用户「摘要等于全量」</td><td>不取消单条手动忘掉；不让用户缺少来源与生效范围认知</td></tr>
+              <tr><td><strong>火山方舟 &amp; 阿里云 Tablestore</strong></td><td>输入目标相关性筛选、输出独立待验收 Store、<code>skill</code> 提炼与记忆库严格分轨产出（不混写）</td><td>不把技能写入记忆正文；不在客户端阻塞异步调用</td></tr>
+              <tr><td><strong>Letta &amp; OpenClaw</strong></td><td>步数/空闲/压缩事件驱动、写权限分级（前置仅暂存）、阈值硬门、影子只报告与可验证回滚锚</td><td>不盲目固定钟点 cron；不让第二后台会话未经人工确认静默改写规则/技能</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05 -->
+    <section class="section" id="faults">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">05 / 四层状态底座与 14 场景容错模拟器</div>
+          <h2>断了能续、错了能退、久不看也不锁死</h2>
+          <p class="lead">围绕四层物理边界、<code>shared/dream/</code> 整树硬守卫、短崩溃哈希 + 延迟行级逆补丁两条写协议，覆盖全部 8 个崩溃断点与 6 个长周期/宿主翻车剧本。</p>
+        </div>
+
+        <div class="card">
+          <div class="state-layer">
+            <div class="layer-no">01</div>
+            <div>
+              <h3>事实层 · 唯一权威</h3>
+              <p><code>USER.md</code> · <code>shared/MEMORY.md</code> · 席位 <code>MEMORY.md</code> · <code>skills/</code></p>
+              <p class="muted">DREAM 生成阶段只读；任何落盘必经 <code>MemoryWriteFacade</code> + <code>brain:all</code> 宿主持锁写入。</p>
+            </div>
+            <span class="tag red">绝不能丢</span>
+          </div>
+          <hr style="border:0;border-top:1px solid var(--line-soft);margin:13px 0;">
+          <div class="state-layer">
+            <div class="layer-no">02</div>
+            <div>
+              <h3>工作队列层 · 双桶配额</h3>
+              <p><code>memory-proposals.json</code> · <code>growth-proposals.json</code> · <code>conflicts.json</code> · <code>growth-telemetry.json</code></p>
+              <p class="muted"><code>attention: decision | optional</code> 分桶。决策未决永不淘汰；在册活记忆的 <code>applied</code> 溯源免于裁掉；新 DREAM 运行将未处理的旧 <code>optional</code> 批次自动置为 <code>superseded</code>。</p>
+            </div>
+            <span class="tag amber">未决防锁</span>
+          </div>
+          <hr style="border:0;border-top:1px solid var(--line-soft);margin:13px 0;">
+          <div class="state-layer">
+            <div class="layer-no">03</div>
+            <div>
+              <h3>作业层（新增） · 整树硬守卫</h3>
+              <p><code>&lt;dataDir&gt;/shared/dream/</code>：<code>state.json</code> · <code>runs/</code> · <code>staging/</code> · <code>applies/</code> · <code>snapshots/</code> · <code>suppressions.json</code> · <code>journal.jsonl</code></p>
+              <p class="muted"><code>checkHardGuardSync</code> 对 <code>shared/dream</code> 整棵目录树（全扩展名及祖先递归检索）硬拒所有档位与工具读写。损坏不覆盖，按 quarantine 暂停并支持索引一键重建。</p>
+            </div>
+            <span class="tag">宿主私有</span>
+          </div>
+          <hr style="border:0;border-top:1px solid var(--line-soft);margin:13px 0;">
+          <div class="state-layer">
+            <div class="layer-no">04</div>
+            <div>
+              <h3>派生 &amp; 易失层</h3>
+              <p>冻结 prompt 快照 · KB 索引 · UI 视图状态 · 内存写锁 · 纤维级 <code>AbortController</code></p>
+              <p class="muted">随时可失效重建；应用/撤销落盘后同步失效 <code>frozenSnapshots</code> 并推进 <code>memoryRev</code> 与 <code>lastSourceFingerprint</code>。</p>
+            </div>
+            <span class="tag muted">可重建</span>
+          </div>
+        </div>
+
+        <div class="cards grid-2" style="margin-top: 14px;">
+          <div>
+            <pre class="tree"><span class="dir">shared/dream/</span>               <span class="comment"># guard.ts 整树硬拒所有预设读写</span>
+├─ state.json               <span class="comment"># 调度索引（可从 runs+applies 重建）</span>
+├─ runs/&lt;runId&gt;.json        <span class="comment"># 权威状态/阶段/checkpoint/fiber UUID 租约</span>
+├─ staging/&lt;runId&gt;.json     <span class="comment"># 通过校验的不可变计划（含 sourceFingerprint）</span>
+├─ applies/&lt;opId&gt;.json      <span class="comment"># 写事务（崩溃哈希 + 行级 inserted/removedLines）</span>
+├─ snapshots/&lt;sha256&gt;.txt   <span class="comment"># 前快照（仅宿主写门面可读）</span>
+├─ suppressions.json        <span class="comment"># 被忽略/撤回候选的 opKey 抑制记录（90 天）</span>
+└─ journal.jsonl            <span class="comment"># 可裁剪追加审计（恢复不依赖它）</span></pre>
+            <details class="schema">
+              <summary>展开：`applies/&lt;opId&gt;.json` 双向恢复结构（崩溃哈希 × 行级撤销）</summary>
+              <pre class="code-block">{
+  "version": 1,
+  "opId": "aop_...",
+  "proposalId": "mp_...",
+  "dreamRunId": "dr_...",
+  "sourceKind": "dream_apply | auto_clean | manual_edit | conflict_resolve",
+  "targetFile": "USER.md",
+  "status": "intent | committed | reverted | needs_attention | resolved_keep_current | resolved_reapplied",
+  "beforeHash": "sha256:...",
+  "afterHash": "sha256:...",
+  "beforeSnapshot": "snapshots/sha256.txt",
+  "linePatch": {
+    "insertedLines": ["- **周报格式**：周报先给结论与数据，细节放附表"],
+    "removedLines": ["- 旧行 A", "- 旧行 B"]
+  },
+  "createdAt": "2026-12-15T...",
+  "updatedAt": "2026-12-15T..."
+}</pre>
+            </details>
+          </div>
+          <div class="card">
+            <div class="card-kicker">核心工程机制 · 四条不可妥协规则</div>
+            <ul class="list-clean">
+              <li><strong>启动先恢复，再放行写/触发</strong>：<code>apply(ctx)</code> 同步注册时将 <code>recoverDreamAndWritesOnBoot()</code> 排入 <code>host.withBrainWriteLock('brain:all', ...)</code> 首槽，路由与触发等待该启动哨兵落定后再执行。</li>
+              <li><strong>HMR 纤维级租约 + <code>AbortController</code></strong>：<code>lease.owner</code> 取每执行纤维 <code>randomUUID()</code>，<code>ctx.effect</code> <code>dispose()</code> 立即执行 <code>abort()</code> 终止在途模型流；所有写前校验 <code>lease.generation</code>。</li>
+              <li><strong>双重恢复分工</strong>：<code>beforeHash/afterHash</code> 仅判定几毫秒写盘中途崩溃的三分支（补完 / 退回 / <code>needs_attention</code>）；延迟数天后的用户「撤销」改按 <code>linePatch</code> 精确匹配目标行，不受文件末尾新增其他记忆干扰。</li>
+              <li><strong>防止指纹自激与丢通知</strong>：<code>sourceFingerprint</code> 不含只读 <code>hits</code> 计数；DREAM 自身提案每次采纳、裁决或撤回时在同把锁内更新 <code>lastSourceFingerprint</code>，避免自己触发自己再跑一轮。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="sim-group-head">
+          <span class="sim-group-title">A 组 · 8 个进程崩溃断点</span>
+          <span class="muted small">点击查看此刻落盘状态、重启恢复分支与不变量</span>
+        </div>
+        <div class="sc-grid-4" role="group" aria-label="进程崩溃断点">
+          <button class="sc-btn" type="button" data-sc="c01" aria-pressed="false"><span class="n">断点 01</span><strong>请求入列后断电</strong></button>
+          <button class="sc-btn" type="button" data-sc="c02" aria-pressed="false"><span class="n">断点 02</span><strong>读快照 gather 后断电</strong></button>
+          <button class="sc-btn" type="button" data-sc="c03" aria-pressed="false"><span class="n">断点 03</span><strong>模型调用中断线</strong></button>
+          <button class="sc-btn" type="button" data-sc="c04" aria-pressed="false"><span class="n">断点 04</span><strong>staging 暂存后断电</strong></button>
+          <button class="sc-btn" type="button" data-sc="c05" aria-pressed="false"><span class="n">断点 05</span><strong>发布提案半途断电</strong></button>
+          <button class="sc-btn" type="button" data-sc="c06" aria-pressed="false"><span class="n">断点 06</span><strong>清 pending 前断电</strong></button>
+          <button class="sc-btn" type="button" data-sc="c07" aria-pressed="false"><span class="n">断点 07</span><strong>应用写文件半途断电</strong></button>
+          <button class="sc-btn" type="button" data-sc="c08" aria-pressed="false"><span class="n">断点 08</span><strong>撤销中断与外部改写</strong></button>
+        </div>
+
+        <div class="sim-group-head">
+          <span class="sim-group-title">B 组 · 6 个长周期与 DSH 宿主边界剧本</span>
+          <span class="muted small">验证几周/数月运转、懒加载、隔离围栏与 HMR 热替换</span>
+        </div>
+        <div class="sc-grid-3" role="group" aria-label="长周期与宿主剧本">
+          <button class="sc-btn" type="button" data-sc="s09" aria-pressed="true"><span class="n">剧本 09 · 行级撤销</span><strong>新增无关记忆后撤销旧合并</strong></button>
+          <button class="sc-btn" type="button" data-sc="s10" aria-pressed="false"><span class="n">剧本 10 · 防死锁</span><strong>3 个月不点开整理记录</strong></button>
+          <button class="sc-btn" type="button" data-sc="s11" aria-pressed="false"><span class="n">剧本 11 · 宿主唤醒</span><strong>重启零 Agent + 思考模型</strong></button>
+          <button class="sc-btn" type="button" data-sc="s12" aria-pressed="false"><span class="n">剧本 12 · 预算闭环</span><strong>微整理孤岛与 3,000 字截断</strong></button>
+          <button class="sc-btn" type="button" data-sc="s13" aria-pressed="false"><span class="n">剧本 13 · 硬围栏</span><strong>拦截读取/篡改 dream 快照</strong></button>
+          <button class="sc-btn" type="button" data-sc="s14" aria-pressed="false"><span class="n">剧本 14 · HMR/指纹</span><strong>热重载并发与采纳防自激</strong></button>
+        </div>
+
+        <div class="sc-panel" id="sc-panel" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- 06 -->
+    <section class="section" id="roadmap">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">06 / 已收敛决策总表与双卡切片路线</div>
+          <h2>唯一收敛版本，直接驱动 `待落地` Issue 切片实施</h2>
+          <p class="lead">所有跨团队/跨轮次曾待定的边界均已收敛定性；下列路线与两张 <a href="../../issues/261215-memory-experience-redesign.md">记忆体验卡</a> / <a href="../../issues/261215-dream-consolidation-mechanism.md">DREAM 机制卡</a> 完全一对一同步。</p>
+        </div>
+
+        <div class="table-wrap" style="margin-bottom: 20px;">
+          <table>
+            <thead>
+              <tr><th>编号</th><th>核心决策项</th><th>最终拍定口径</th><th>负责切片</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>C1</strong></td><td>全局唯一入口与多头减法</td><td>全局注销 <code>CABINET_MEMORY_VIEW_ID</code>（全会话顶栏统一 <code>对话 | 进展与成果</code>）；专席安全与权限边界迁入专席态 <code>进展与成果</code>；下线「幕僚」面板记忆与冲突编辑</td><td><code>M1</code></td></tr>
+              <tr><td><strong>C2</strong></td><td>资产分家与双透镜 IA</td><td>交付文档（含 <code>toggle-golden</code>）→ 右栏/进展；承诺待办（含逾期复审）→ 进展/规矩；记忆面板仅设 <code>它记得的 | 学会的打法与资料</code> + <code>[+ 记一条]</code> + 页尾 <code>后台整理记录 · 原始文件</code></td><td><code>M1</code> / <code>M2</code></td></tr>
+              <tr><td><strong>C3</strong></td><td>真实脏数据渲染与两步修</td><td>读侧过滤旧种子引导行；剥离正文内联 <code>｜原话：</code>；同主题 <code>&gt;=2</code> 才折叠，散句平铺；悬停即改/忘，点击原地展开详情（诚实含外联席范围与人工改后溯源）；持久「最近变化」多步撤销栈</td><td><code>M2</code> / <code>M3</code></td></tr>
+              <tr><td><strong>C4</strong></td><td>微整理打通与密级隔离</td><td>DREAM 全局对账纳入非内密 <code>primary</code> 席 <code>advisors/&lt;primary&gt;/MEMORY.md</code>；严格排除逐字稿、<code>cabinet-sealed</code>、专席私席、污点文本与知识正文</td><td><code>D1</code> / <code>D3</code></td></tr>
+              <tr><td><strong>C5</strong></td><td>注入预算门槛与宿主接线</td><td>容量预警按 <code>snapshot.ts</code> 2,500/3,000 字 75%（1,875/2,250 字）触发并在 UI 实报；挂 Web <code>reconcileSeats()</code> 后 + <code>agentDefaultModel</code> 回退 + <code>prepareCall</code> 压低 <code>reasoningEffort</code></td><td><code>D1</code> / <code>D3</code></td></tr>
+              <tr><td><strong>C6</strong></td><td>极窄自动清理 vs 只提案</td><td>生成阶段与 100% 模型输出严格只读只提案；自动清理仅限逐字/空白重复去重与已知出厂占位剔除（禁自动补冒号改写格式），经写门面入 <code>applies/</code> 可撤销；二级页冲突只留只读指针</td><td><code>D1</code> / <code>D3</code> / <code>D4</code></td></tr>
+              <tr><td><strong>C7</strong></td><td>安全硬守卫与终态退出</td><td><code>guard.ts</code> 硬拒 <code>shared/dream</code> 整棵目录树读写；补齐 <code>needs_attention</code> 双按钮终态与 <code>state.json</code> 索引自愈；<code>sourceFingerprint</code> 排除 <code>hits</code> 且采纳后锁内同步推进</td><td><code>D2</code> / <code>D3</code> / <code>D4</code></td></tr>
+              <tr><td><strong>C8</strong></td><td>行级撤销、双桶与保留期</td><td>短崩溃用整文件哈希，延迟撤销用 <code>linePatch</code> 行级逆补丁；<code>decision</code>/<code>optional</code> 双桶（新轮取代旧 <code>optional</code> <code>&lt;=6</code>）；活记忆溯源免淘汰；初值保留：快照 30 天、终态 runs 20 条、抑制 90 天、journal 500 条</td><td><code>D1</code> / <code>D3</code> / <code>M3</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="cards grid-2">
+          <article class="card top-accent">
+            <div class="card-kicker">推荐协同实施序 · D1 → D2 → M1 → D3 → M2/M3 → D4 → M4</div>
+            <h3>双卡 8 切片推进路线（零中途打架）</h3>
+            <ol class="list-clean">
+              <li><strong>D1</strong> · 纯核 <code>core/dream/</code> schema、<code>linePatch</code> 撤销、双桶、1,875/2,250 字阈值、去重/证据门。</li>
+              <li><strong>D2</strong> · <code>core/ifc/guard.ts</code> 与 <code>paths.ts</code> 锁死 <code>shared/dream/</code> 整树跨后缀、跨工具硬拒（含对抗单测）。</li>
+              <li><strong>M1</strong> · 全插件入口减法（注销会话记忆 Tab、专席边界/承诺/标杆迁家、<code>幕僚</code> 退编、<code>decision/optional</code> 徽标过滤）。</li>
+              <li><strong>D3</strong> · <code>MemoryWriteFacade</code>（覆及 DREAM/自清/改忘/冲突）+ <code>DreamCoordinator</code> + <code>reconcileSeats()</code>/<code>agentDefaultModel</code> + 故障注入。</li>
+              <li><strong>M2 + M3</strong> · 左栏「记忆」双透镜、脏数据解析过滤、原地两步修与多步持久撤销栈、<code>+ 记一条</code>。</li>
+              <li><strong>D4 + M4</strong> · <code>后台整理记录与恢复</code> 二级页（含 <code>needs_attention</code> 与索引重建）、对话记忆闭环、CDP 旅程与合同/Note 收口。</li>
+            </ol>
+          </article>
+
+          <article class="card">
+            <div class="card-kicker">仓内正式文件索引（单版本已对齐）</div>
+            <div class="file-list">
+              <a href="../../issues/261215-memory-experience-redesign.md"><span><strong>记忆体验重做 · Issue 卡</strong><br><small class="muted">状态：待落地 ｜ 切片台账 M1–M4 与验收矩阵</small></span><code>issue · UI/IA</code></a>
+              <a href="../../issues/261215-dream-consolidation-mechanism.md"><span><strong>DREAM 机制 · Issue 卡</strong><br><small class="muted">状态：待落地 ｜ 切片台账 D1–D4 与容错验收</small></span><code>issue · Engine</code></a>
+              <a href="./261215-memory-experience-research.md"><span><strong>记忆体验研究底稿（已定性）</strong><br><small class="muted">历史审计、全插件减法规则与已收敛体验决策</small></span><code>research</code></a>
+              <a href="./261215-dream-state-and-fault-tolerance.md"><span><strong>DREAM 状态与容错底稿（已定性）</strong><br><small class="muted">四层模型、数据契约、两条写协议与故障验证矩阵</small></span><code>research</code></a>
+              <a href="../261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md"><span><strong>DREAM 外部一手调研（已定性）</strong><br><small class="muted">OpenAI / Anthropic / 方舟 / Letta / OpenClaw 原典对照</small></span><code>research</code></a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <span>私人幕僚台 · 记忆体验与 DREAM 跨会话整理终版设计</span>
+      <span>定性合一单版本 · 2026-12-15</span>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button id="toast-action" class="toast-btn" type="button" hidden>撤销</button>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      function esc(v) {
+        return String(v)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      /* ========== Module 1: Architecture Map ========== */
+      var iaStage = document.getElementById('ia-stage');
+      var iaTabs = document.getElementById('ia-tabs');
+      var activeIa = 'all';
+
+      var iaMapData = {
+        all: {
+          retired: [
+            { title: '移除会话顶栏全局 `TA 记得的` Tab', desc: '因 DSH `conversation.view` 为全局槽位，注销 `CABINET_MEMORY_VIEW_ID` 后，主理人客厅与所有 1v1 专席顶栏统一收敛为清爽 `对话 | 进展与成果`。' },
+            { title: '移除「幕僚 → 原始档案编辑」的第 3 套记忆入口', desc: '从 `cabinet-panel.tsx` `fileKeys` 剔除 `USER.md` / `shared/MEMORY.md` / `shared/commitments.md` 与冲突操作，彻底消灭多头编辑与草稿互踩。' },
+            { title: '退出记忆抽屉的非记忆资产页签', desc: '`交付文档` 与 `承诺待办` 不再占记忆首页，也不堆在页尾 `更多：` 里造成小字二次杂物间。' }
+          ],
+          settled: [
+            { title: '唯一全局入口：左栏「记忆」（双透镜结构）', desc: '透镜 1 `它记得的`（关于你 · 一起记得的事 · 幕僚各自记得的 · 需要你决定）；透镜 2 `学会的打法与资料`（V6 技能 + 4ms 资料库试搜）；页脚 `后台整理记录` · `原始文件`。' },
+            { title: '专席安全边界与非记忆资产精确归位', desc: '1v1 专席「安全与权限边界 + 授权目录 + 跳转该席记忆深链」进专席态 `进展与成果`；交付文档（+`☆ 标为标杆`）回右栏/进展；逾期承诺（+`延期/改口径/作废`）进进展/规矩。' },
+            { title: '显式注意力分级：`attention = decision | optional`', desc: '仅冲突、外源污点越界与必审技能/知识进左栏徽标和 `ambient-dock`；DREAM 可选建议安静留在二级页，不骚扰。' }
+          ]
+        },
+        session: {
+          retired: [
+            { title: '旧状：主理人客厅顶栏平铺原始 Markdown 墙', desc: '`session-views.tsx` 借 `conversation.view` 展示全局记忆正文，只读且带内联 `原话：`，用户要改必须跳走。' },
+            { title: '专席边界寄居记忆 Tab 的连带问题', desc: '全局注销 `CABINET_MEMORY_VIEW_ID` 时，必须同时给 1v1 专席的「断网/外联隔离与授权目录」卡找到新家。' }
+          ],
+          settled: [
+            { title: '全部会话顶栏统一瘦身：`对话 | 进展与成果`', desc: '零跨页重复记忆视图；临时会话保留「不沉淀持久记忆」轻提示卡。' },
+            { title: '1v1 专席「进展与成果」顶部承载安全边界', desc: '清晰显示当前专席联网/只读/目录授权边界，并提供一键深链直接打开左栏该幕僚的专属记忆段。' }
+          ]
+        },
+        cabinet: {
+          retired: [
+            { title: '旧状：`cabinet-panel.tsx` 藏着第 3 套冲突与记忆编辑器', desc: '此前即使砍掉会话顶栏，「幕僚 → 原始档案编辑」仍允许同时编辑共享文件与裁决冲突。' }
+          ],
+          settled: [
+            { title: '「幕僚」回归纯粹：编队 · `SOUL.md` · 审计边界', desc: '`幕僚` 面板只读/改各席人设 `SOUL.md`、工具档位与派单审计，任何记忆与冲突维护均统一到「记忆」。' }
+          ]
+        },
+        hub: {
+          retired: [
+            { title: '旧状：6 页签抽屉或页尾 5 按钮杂物间', desc: '全部 / 偏好与共识 / 资料库 / 打法库 / 承诺待办 / 交付文档挤在一块；若简单移走承诺与交付，会让逾期承诺复审与标杆标记丢失。' }
+          ],
+          settled: [
+            { title: '主屏双透镜 + 资产跨区清晰闭环', desc: '① 首屏「它记得的」只讲人的记忆与例外；② 次透镜「学会的打法与资料」保住 V6 增长与 FTS5 试搜；③ 承诺与交付带完整动作归位右侧成果与进展。' }
+          ]
+        },
+        dock: {
+          retired: [
+            { title: '旧状：全量计数器 + 10 分钟不消停回执', desc: '`action-board.tsx` 把所有队列简单相加，`ambient-dock` 无差别推送后台可选成长提案。' }
+          ],
+          settled: [
+            { title: '仅 `decision` + 未裁决冲突进徽标与 dock', desc: '可选整理建议标 `attention: optional`，左栏徽标数字=真实待你拍板的项数；确认「记住」仅给带撤销的短暂轻回执。' }
+          ]
+        }
+      };
+
+      function renderIa() {
+        var d = iaMapData[activeIa] || iaMapData.all;
+        iaStage.innerHTML =
+          '<div class="ia-card"><span class="tag red">减法退出面</span><h3 style="margin-top:8px;">退役的重复入口与错位资产</h3>'
+          + d.retired.map(function (it) {
+            return '<div class="ia-slot retired"><strong>' + esc(it.title) + '</strong><span>' + esc(it.desc) + '</span></div>';
+          }).join('') + '</div>'
+          + '<div class="ia-card after"><span class="tag green">终版归位面</span><h3 style="margin-top:8px;">收敛后各自唯一的所有权</h3>'
+          + d.settled.map(function (it) {
+            return '<div class="ia-slot settled"><strong>' + esc(it.title) + '</strong><span>' + esc(it.desc) + '</span></div>';
+          }).join('') + '</div>';
+      }
+
+      iaTabs.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-ia]');
+        if (!btn) return;
+        activeIa = btn.getAttribute('data-ia');
+        var all = iaTabs.querySelectorAll('[data-ia]');
+        for (var i = 0; i < all.length; i += 1) {
+          all[i].setAttribute('aria-pressed', all[i] === btn ? 'true' : 'false');
+        }
+        renderIa();
+      });
+
+      /* ========== Module 2: Unified Interactive Prototype ========== */
+      var protoSideNav = document.getElementById('proto-side-nav');
+      var protoMobileBar = document.getElementById('proto-mobile-bar');
+      var protoMain = document.getElementById('proto-main');
+      var toast = document.getElementById('toast');
+      var toastText = document.getElementById('toast-text');
+      var toastAction = document.getElementById('toast-action');
+      var toastTimer = null;
+
+      function hideToast() {
+        if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+        toast.hidden = true;
+        toastAction.hidden = true;
+        toastAction.onclick = null;
+      }
+
+      function showToast(msg, action) {
+        hideToast();
+        toastText.textContent = msg;
+        if (action) {
+          toastAction.hidden = false;
+          toastAction.textContent = action.label;
+          toastAction.onclick = function () {
+            hideToast();
+            action.run();
+          };
+        }
+        toast.hidden = false;
+        toastTimer = setTimeout(hideToast, 5000);
+      }
+
+      function makePresetState(preset) {
+        var base = {
+          preset: preset,
+          surface: 'memory', // 'memory' | 'rules' | 'cabinet' | 'session_primary' | 'session_specialist'
+          sessionTab: 'progress', // 'chat' | 'progress' (memory tab gone globally)
+          lens: 'memory', // 'memory' | 'growth' | 'history' | 'raw'
+          searchQuery: '',
+          kbSearchQuery: '',
+          showQuickAdd: false,
+          quickTarget: 'user',
+          quickText: '',
+          expandedUser: false,
+          openInlineId: null,
+          editingInlineId: null,
+          dreamBusy: false,
+          rawFileKey: 'user',
+          rawDirtyText: null,
+          lastRun: '昨天 22:10 · 主理人空闲自动补查',
+          overBudgetChars: preset === 'overbudget' ? 3140 : 1420,
+          budgetLimitChars: 2500,
+          needsAttention: preset === 'fault',
+          needsAttentionDone: '',
+          corruptIndex: preset === 'fault',
+          indexRebuilt: false,
+          batchDone: false,
+          conflicts: preset === 'default' ? [
+            {
+              id: 'c1',
+              title: '沟通偏好：先给结论还是先展开背景？',
+              existing: '先给结论，再展开依据（日常对话确认）',
+              proposed: '先讲背景细节，再给结论',
+              untrusted: true,
+              sourceNote: '来自含外部网页抓取的会话 · 须明确确认来源后再改写',
+              resolved: false,
+              confirmedBox: false
+            }
+          ] : [],
+          user: preset === 'empty' ? [
+            { id: 'u-seed', isLegacySeed: true, label: '当前阶段重点', text: '（首次对话或随时手动补充你当前最关心的 1–3 件大事）', quote: '', source: '出厂模板占位', scope: '所有幕僚' }
+          ] : [
+            { id: 'u-seed', isLegacySeed: true, label: '当前阶段重点', text: '（首次对话或随时手动补充你当前最关心的 1–3 件大事）', quote: '', source: '出厂模板占位', scope: '所有幕僚' },
+            { id: 'u1', label: '沟通偏好', text: '先给结论，再展开依据', quote: '以后先给结论，再展开细节。', source: '来自日常对话 · 私人主理人', scope: '所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）' },
+            { id: 'u2', label: '', text: '周五下午尽量不排外部评审会，留给内部项目复盘', quote: '', source: '主理人从 3 次排期讨论归纳（无冒号散句）', inferred: true, scope: '所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）' },
+            { id: 'u3', label: '决策关注', text: '风险边界、投入产出比、时间表与责任人', quote: '', source: '项目复盘摘要', inferred: true, scope: '所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）' },
+            { id: 'u4', label: '', text: '给外部合作方发邮件前先过一遍法务口径', quote: '对外邮件别忘了法务把关。', source: '来自日常对话 · 私人主理人', scope: '所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）' }
+          ],
+          shared: preset === 'empty' ? [] : [
+            { id: 's1', topic: '汇报格式', label: '周报', text: '周报先给结论与关键数字，附表放末尾', quote: '', source: '团队共识 · 常驻记忆', scope: '所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）' },
+            { id: 's2', topic: '汇报格式', label: '月报', text: '月报以目标 vs 实际偏差为主，风险单列', quote: '', source: '团队共识 · 常驻记忆', scope: '所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）' },
+            { id: 's3', topic: '项目 A', label: '当前决定', text: '先按默认方案推进，周五复盘再调', quote: '先按默认方案做，周五复盘。', source: '项目 A 专事会话', scope: '所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）' },
+            { id: 's4', topic: '项目 A', label: '对外口径', text: '对外只公布已定案方案，不披露未决备选', quote: '', source: '项目 A 专事会话', scope: '所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）' },
+            { id: 's5', topic: '', label: '', text: '与华东渠道沟通时尽量避免口头承诺具体上线排期', quote: '', source: '普通无前缀散句（不强行折叠）', scope: '所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）' }
+          ],
+          seats: preset === 'empty' ? [] : [
+            { id: 'st1', owner: '私人主理人', label: '微整理捕获', text: '用户近期密集对比两条供应链备选报价单', quote: '', source: '45s 空闲微整理 · advisors/primary/MEMORY.md（已纳入 DREAM 全局巡检）', isPrimaryAuto: true, scope: '仅私人主理人可见（可由 DREAM 建议晋升至共享记忆）' },
+            { id: 'st2', owner: '财务幕僚（专席）', label: '核算口径', text: '预算按季度滚动，未确认收入不计入', quote: '', source: '财务幕僚专席笔记（不进全局 DREAM 提示）', scope: '只有财务幕僚可见' },
+            { id: 'st3', owner: '合规密席（cabinet-sealed）', label: '物理隔离', text: '高管个人征信与税务核查清单只留本机密席', quote: '', source: 'cabinet-sealed 硬隔离席位（永不外传、不进跨席模型）', sealed: true, scope: '仅该内密席可见，绝对物理隔离' }
+          ],
+          skills: [
+            { id: 'sk1', title: '周报先结论后附表', scope: '共享打法', enabled: true, hits: 12, desc: '生成周报或进展简报时，首页先列三行结论与核心指标，明细置附表。' },
+            { id: 'sk2', title: '财务数字核验前先对总账', scope: '财务专属', enabled: true, hits: 5, desc: '交付前优先核对原始科目表与口径备注。' }
+          ],
+          kbDocs: [
+            { id: 'k1', lib: '团队经营口径手册', cls: '内部', title: 'Q4 营收确认与渠道返点口径 v3', snippet: '软件订阅收入按履约期分摊确认，一次性实施费于验收单签收日入账。' },
+            { id: 'k2', lib: '团队经营口径手册', cls: '内部', title: '华东大客户合规沟通红线', snippet: '未获法务书面复核前不得通过邮件承诺赔偿条款或定制排期。' },
+            { id: 'k3', lib: '年度财务预算底稿', cls: '机密（隔离）', title: '2027 部门人头与奖金预算测算', snippet: '仅允许财务幕僚与合规密席在本地读取，外联席全面硬拒。' }
+          ],
+          optionalSuggestions: preset === 'empty' || preset === 'quiet' ? [] : [
+            {
+              id: 'opt1',
+              type: '晋升共享',
+              title: '将主理人日常微整理捕获的「供应链备选报价单对比」晋升为团队共识？',
+              oldText: '仅留在私人主理人席位笔记（advisors/primary/MEMORY.md）',
+              newText: '写入「一起记得的事 · 供应链备选」供项目协同幕僚参考',
+              evidence: '依据：私人主理人近期 3 次会话微整理积累（来自非内密主理人席位，已过滤涉密/专席）',
+              handled: false
+            },
+            {
+              id: 'opt2',
+              type: '合并去重',
+              title: '合并两条「周报格式」近似表述（净收缩 −1 条，释放 94 字携带空间）',
+              oldText: '旧 1：周报先给结论与关键数字，附表放末尾\n旧 2：汇报先写三行总结，明细放后面',
+              newText: '新：周报先给结论与关键数字，明细与附表统一放末尾',
+              evidence: '依据：团队共识既有条目第 1、4 行',
+              handled: false
+            }
+          ],
+          commitments: [
+            { id: 'cm1', title: '给法务确认华东渠道补充协议条款', owner: '法务协同', status: '已逾期 2 天', note: '已从旧记忆抽屉移交「进展与成果」保留完整复审操作' },
+            { id: 'cm2', title: '周五下班前汇总项目 A 灰度指标', owner: '策略幕僚', status: '进行中', note: '正常推进中' }
+          ],
+          deliverables: [
+            { id: 'dl1', title: '2026 Q4 经营预算复盘简报.md', golden: true, seat: '财务幕僚', note: '已从旧记忆抽屉迁出，归位「进展与成果」与右栏「成果速览」' },
+            { id: 'dl2', title: '华东渠道合作风险评估表.md', golden: false, seat: '策略幕僚', note: '支持标为标杆案例供睡眠综合学习' }
+          ],
+          recentChanges: preset === 'empty' ? [] : [
+            {
+              id: 'chg-auto-1',
+              summary: '自动无损清理：删除 1 条出厂模板占位并合并 2 条逐字重复偏好',
+              canUndo: true,
+              undo: null
+            }
+          ],
+          nextSeq: 1
+        };
+        if (preset === 'overbudget') {
+          base.user.push(
+            { id: 'u5', label: '差旅偏好', text: '国内航线优先上午直飞航班，尽量避开红眼', quote: '', source: '位于文件末尾（当前超 2,500 字截断线暂未自动带入新会话）', truncatedOut: true, scope: '所有幕僚（含可联网查证的外联幕僚）' }
+          );
+        }
+        return base;
+      }
+
+      var pState = makePresetState('default');
+
+      function allItems() {
+        return pState.user.concat(pState.shared, pState.seats);
+      }
+
+      function findItem(id) {
+        return allItems().filter(function (x) { return x.id === id; })[0];
+      }
+
+      function removeItemWithUndo(id) {
+        var lists = [
+          { arr: pState.user, name: '关于你' },
+          { arr: pState.shared, name: '一起记得的事' },
+          { arr: pState.seats, name: '幕僚各自记得的' }
+        ];
+        for (var l = 0; l < lists.length; l += 1) {
+          var arr = lists[l].arr;
+          for (var i = 0; i < arr.length; i += 1) {
+            if (arr[i].id === id) {
+              var removed = arr.splice(i, 1)[0];
+              return {
+                item: removed,
+                area: lists[l].name,
+                restore: function () {
+                  arr.splice(Math.min(i, arr.length), 0, removed);
+                }
+              };
+            }
+          }
+        }
+        return null;
+      }
+
+      function pushChange(summary, undoFn) {
+        pState.nextSeq += 1;
+        pState.recentChanges.unshift({
+          id: 'chg-' + pState.nextSeq,
+          summary: summary,
+          canUndo: Boolean(undoFn),
+          undo: undoFn
+        });
+      }
+
+      function renderProtoNav() {
+        var decisionCount = pState.conflicts.filter(function (c) { return !c.resolved; }).length
+          + (pState.needsAttention && !pState.needsAttentionDone ? 1 : 0);
+        var badgeHtml = decisionCount > 0
+          ? '<span class="nav-cnt">' + decisionCount + ' 项待决</span>'
+          : '<span class="nav-cnt quiet">无待决</span>';
+        var optCount = pState.optionalSuggestions.filter(function (s) { return !s.handled; }).length;
+        var optHint = optCount > 0 ? ' · 另有 ' + optCount + ' 条静默建议不涨红点' : '';
+
+        var navItems =
+          '<button class="mock-nav' + (pState.surface === 'memory' ? ' active' : '') + '" type="button" data-proto="nav" data-surface="memory" title="' + esc('仅统计需要人拍板的决策项' + optHint) + '"><span>记忆</span>' + badgeHtml + '</button>'
+          + '<button class="mock-nav' + (pState.surface === 'rules' ? ' active' : '') + '" type="button" data-proto="nav" data-surface="rules"><span>规矩</span><span class="nav-cnt quiet">例程与承诺</span></button>'
+          + '<button class="mock-nav' + (pState.surface === 'cabinet' ? ' active' : '') + '" type="button" data-proto="nav" data-surface="cabinet"><span>幕僚</span><span class="nav-cnt quiet">仅人设 SOUL</span></button>';
+        protoSideNav.innerHTML = navItems;
+
+        var sessionBtns = document.querySelectorAll('.mock-session-btn');
+        for (var i = 0; i < sessionBtns.length; i += 1) {
+          var s = sessionBtns[i].getAttribute('data-session');
+          sessionBtns[i].classList.toggle('active', pState.surface === 'session_' + s);
+        }
+
+        protoMobileBar.innerHTML =
+          '<button class="chip-btn" type="button" data-proto="nav" data-surface="memory">记忆 (' + decisionCount + ')</button>'
+          + '<button class="chip-btn" type="button" data-proto="open-session" data-session="specialist">1v1 专席进展</button>'
+          + '<button class="chip-btn" type="button" data-proto="nav" data-surface="cabinet">幕僚</button>';
+      }
+
+      function renderItemRow(it) {
+        var isOpen = pState.openInlineId === it.id;
+        var isEd = pState.editingInlineId === it.id;
+        var provText = it.editedByUser
+          ? '你刚刚手动修改（已诚实替换为人工最新口径，不留旧原话错配）'
+          : (it.quote ? '你的原话：「' + it.quote + '」 · ' + it.source : (it.inferred ? '推断归纳 · ' + it.source : it.source));
+        var detailHtml = isOpen ? (
+          '<div class="inline-detail">'
+          + '<span class="k">为什么记这个</span><div>' + esc(provText) + '</div>'
+          + '<span class="k">谁能用</span><div>' + esc(it.scope) + '</div>'
+          + (isEd ? (
+            '<div class="inline-edit-box">'
+            + '<textarea id="proto-inline-ta">' + esc(it.text) + '</textarea>'
+            + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+            + '<button class="btn btn-sm btn-primary" type="button" data-proto="save-edit" data-id="' + esc(it.id) + '">保存修改</button>'
+            + '<button class="btn btn-sm btn-ghost" type="button" data-proto="cancel-edit">取消</button>'
+            + '</div></div>'
+          ) : '')
+          + '</div>'
+        ) : '';
+        return '<div class="mem-row">'
+          + '<div class="mem-row-top">'
+          + '<button class="mem-row-main" type="button" data-proto="toggle-detail" data-id="' + esc(it.id) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '">'
+          + (it.label ? '<span class="mem-label">' + esc(it.label) + '</span>' : '')
+          + '<span class="mem-text">' + esc(it.text) + '</span>'
+          + (it.isPrimaryAuto ? '<span class="tag">主理人微整理</span>' : '')
+          + (it.sealed ? '<span class="tag purple">物理隔离</span>' : '')
+          + (it.truncatedOut ? '<span class="tag red">超出注入预算，新对话未携带</span>' : '')
+          + '</button>'
+          + '<span class="mem-row-acts">'
+          + '<button class="mini-act" type="button" data-proto="start-edit" data-id="' + esc(it.id) + '">改</button>'
+          + '<button class="mini-act del" type="button" data-proto="forget" data-id="' + esc(it.id) + '">忘掉</button>'
+          + '</span></div>' + detailHtml + '</div>';
+      }
+
+      function renderUndoLedger() {
+        return '<div class="undo-ledger">'
+          + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">'
+          + '<strong style="font-size:12.5px;color:#145646;">最近变化（持久多步撤销栈）</strong>'
+          + '<span class="mock-count">走语义行级逆补丁，后续新增其他记忆仍可独立撤销</span>'
+          + '</div>'
+          + (pState.recentChanges.length ? pState.recentChanges.slice(0, 6).map(function (c) {
+            return '<div class="undo-row"><span>' + esc(c.summary) + '</span>'
+              + (c.canUndo
+                ? (c.undo
+                  ? '<button class="linklike" type="button" data-proto="undo-entry" data-cid="' + esc(c.id) + '">撤销</button>'
+                  : '<button class="linklike" type="button" data-proto="undo-seed" data-cid="' + esc(c.id) + '">撤销</button>')
+                : '<span class="muted">已撤销</span>')
+              + '</div>';
+          }).join('') : '<div class="mock-sub">暂无最近变更</div>')
+          + '</div>';
+      }
+
+      function renderMemoryLens() {
+        var q = pState.searchQuery.trim().toLowerCase();
+        var match = function (it) {
+          return !q || (it.label + ' ' + it.text + ' ' + (it.quote || '') + ' ' + (it.owner || '') + ' ' + (it.topic || '')).toLowerCase().indexOf(q) >= 0;
+        };
+        var realUsers = pState.user.filter(function (it) { return !it.isLegacySeed && match(it); });
+        var sharedList = pState.shared.filter(match);
+        var seatList = pState.seats.filter(match);
+        var visibleUsers = (pState.expandedUser || q !== '') ? realUsers : realUsers.slice(0, 3);
+
+        var budgetCard = '';
+        if (pState.preset === 'overbudget' || pState.overBudgetChars > pState.budgetLimitChars) {
+          budgetCard = '<div class="mock-card danger-card">'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">'
+            + '<div><strong style="color:var(--red);">对话携带容量已满（' + pState.overBudgetChars + ' / ' + pState.budgetLimitChars + ' 字）</strong>'
+            + '<div class="mock-sub" style="color:#7e2119;"><code>snapshot.ts</code> 会在 2,500 字处截断末尾（见标红条目），且已触发 DREAM 75% 精简阈值。</div></div>'
+            + '<button class="btn btn-sm btn-primary" type="button" data-proto="lens" data-lens="history">立即合并精简</button>'
+            + '</div></div>';
+        } else if (pState.preset === 'empty') {
+          budgetCard = '';
+        } else {
+          budgetCard = '<div class="mock-card ok-card" style="padding:10px 14px;">'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;">'
+            + '<span><strong>对话携带健康度：</strong>个人记忆 ' + pState.overBudgetChars + ' / 2,500 字 · 全部有效带入新对话</span>'
+            + '<span class="tag green">预算内</span>'
+            + '</div></div>';
+        }
+
+        var naBanner = (pState.needsAttention && !pState.needsAttentionDone)
+          ? '<div class="mock-card danger-card">'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">'
+            + '<div><span class="tag red">需要你决定 · 崩溃恢复冲突</span>'
+            + '<div style="font-weight:750;margin-top:4px;">之前在应用建议时中断，且磁盘现状已被修改</div></div>'
+            + '<button class="btn btn-sm btn-primary" type="button" data-proto="lens" data-lens="history">去查看对照并拍板 →</button>'
+            + '</div></div>'
+          : '';
+
+        var conflictsHtml = pState.conflicts.filter(function (c) { return !c.resolved; }).map(function (c) {
+          return '<div class="mock-card warn-card">'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">'
+            + '<span class="tag amber">需要你决定</span>'
+            + (c.untrusted ? '<span class="tag red">🌐 来自外部网页会话 · 须明确确认</span>' : '')
+            + '</div>'
+            + '<div style="font-weight:750;font-size:14px;margin:6px 0 4px;">' + esc(c.title) + '</div>'
+            + '<p class="mock-sub">' + esc(c.sourceNote) + '</p>'
+            + (c.untrusted ? '<label class="switch" style="margin-top:6px;"><input type="checkbox" data-proto="toggle-confirm-untrusted" data-cid="' + esc(c.id) + '"' + (c.confirmedBox ? ' checked' : '') + '> 我已核对外源上下文可信，允许按此裁决覆盖</label>' : '')
+            + '<div class="decision-options">'
+            + '<button class="decision-opt" type="button" data-proto="decide" data-cid="' + esc(c.id) + '" data-choice="a"><strong>采纳新说法：' + esc(c.proposed) + '</strong><small>写入并进撤销栈</small></button>'
+            + '<button class="decision-opt" type="button" data-proto="decide" data-cid="' + esc(c.id) + '" data-choice="b"><strong>保留原规矩：' + esc(c.existing) + '</strong><small>维持现状并结案冲突</small></button>'
+            + '</div></div>';
+        }).join('');
+
+        // Shared grouping: >=2 share a topic -> <details>, standalone -> flat
+        var topicMap = {};
+        var groupedTopics = [];
+        var flatShared = [];
+        sharedList.forEach(function (it) {
+          if (it.topic) {
+            if (!topicMap[it.topic]) {
+              topicMap[it.topic] = { name: it.topic, items: [] };
+              groupedTopics.push(topicMap[it.topic]);
+            }
+            topicMap[it.topic].items.push(it);
+          } else {
+            flatShared.push(it);
+          }
+        });
+        var sharedHtml = '';
+        groupedTopics.forEach(function (g, idx) {
+          if (g.items.length >= 2) {
+            sharedHtml += '<details class="details-group"' + (idx === 0 || q !== '' ? ' open' : '') + '>'
+              + '<summary><span>' + esc(g.name) + '</span><span class="mock-count">' + g.items.length + ' 条</span></summary>'
+              + '<div>' + g.items.map(renderItemRow).join('') + '</div></details>';
+          } else {
+            flatShared = g.items.concat(flatShared);
+          }
+        });
+        sharedHtml += flatShared.map(renderItemRow).join('');
+
+        var seatGroups = {};
+        var seatOrder = [];
+        seatList.forEach(function (it) {
+          if (!seatGroups[it.owner]) { seatGroups[it.owner] = []; seatOrder.push(it.owner); }
+          seatGroups[it.owner].push(it);
+        });
+        var seatHtml = seatOrder.map(function (owner) {
+          var arr = seatGroups[owner];
+          if (arr.length >= 2) {
+            return '<details class="details-group" open><summary><span>' + esc(owner) + '</span><span class="mock-count">' + arr.length + ' 条</span></summary>'
+              + '<div>' + arr.map(renderItemRow).join('') + '</div></details>';
+          }
+          return arr.map(function (it) {
+            return '<div style="margin-bottom:4px;"><span class="mock-count" style="padding:0 6px;">' + esc(owner) + '</span>' + renderItemRow(it) + '</div>';
+          }).join('');
+        }).join('');
+
+        var quickAddHtml = pState.showQuickAdd
+          ? '<div class="quick-add-box">'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;"><strong>手动记一条新偏好或共识</strong><button class="mini-act" type="button" data-proto="close-add">收起</button></div>'
+            + '<div class="quick-add-row">'
+            + '<input type="text" id="proto-quick-input" value="' + esc(pState.quickText) + '" placeholder="例如：所有货币表格统一采用万元保留一位小数">'
+            + '<select id="proto-quick-target" style="border:1px solid #cfd8e8;border-radius:9px;padding:7px 9px;font-size:12px;background:#fff;">'
+            + '<option value="user"' + (pState.quickTarget === 'user' ? ' selected' : '') + '>记入：关于你</option>'
+            + '<option value="shared"' + (pState.quickTarget === 'shared' ? ' selected' : '') + '>记入：一起记得的事</option>'
+            + '</select>'
+            + '<button class="btn btn-sm btn-primary" type="button" data-proto="submit-add">记住</button>'
+            + '</div></div>'
+          : '';
+
+        var isTrulyEmpty = realUsers.length === 0 && sharedList.length === 0 && seatList.length === 0;
+
+        return '<div class="mock-top"><div><h2 class="mock-title">记忆</h2><p class="mock-sub">平时不用管；想改、想忘，直接说，或点条目原地修改。</p></div>'
+          + '<div class="mock-tools">'
+          + '<input class="mock-search-in" type="search" id="proto-search-input" value="' + esc(pState.searchQuery) + '" placeholder="⌕ 筛选记忆与来源…">'
+          + '<button class="btn btn-sm btn-primary" type="button" data-proto="open-add">+ 记一条</button>'
+          + '</div></div>'
+          + '<div class="lens-bar" role="group" aria-label="记忆双透镜">'
+          + '<button class="lens-btn active" type="button" data-proto="lens" data-lens="memory">它记得的</button>'
+          + '<button class="lens-btn" type="button" data-proto="lens" data-lens="growth">学会的打法与资料</button>'
+          + '</div>'
+          + quickAddHtml + naBanner + budgetCard + conflictsHtml
+          + (isTrulyEmpty
+            ? '<div class="mock-card"><div style="font-weight:750;margin-bottom:4px;">还没有长期记忆</div><p class="mock-sub">老种子引导占位已被解析器自动过滤，不会当成真实记忆铺在界面上。在对话说「记住…」，或点右上「+ 记一条」即可开始。</p></div>'
+            : (
+              '<div class="mock-section-head"><span class="mock-section-title">关于你（已自动过滤模板占位行）</span>'
+              + (realUsers.length > 3 ? '<button class="linklike" type="button" data-proto="toggle-user">' + (pState.expandedUser ? '收起' : '全部 ' + realUsers.length + ' 条 ›') + '</button>' : '<span class="mock-count">' + realUsers.length + ' 条</span>')
+              + '</div>'
+              + '<div class="mock-card">' + (visibleUsers.length ? visibleUsers.map(renderItemRow).join('') : '<div class="mock-sub">无匹配的个人记忆。</div>') + '</div>'
+              + (sharedList.length ? ('<div class="mock-section-head"><span class="mock-section-title">一起记得的事</span><span class="mock-count">' + sharedList.length + ' 条</span></div><div class="mock-card">' + sharedHtml + '</div>') : '')
+              + (seatList.length ? ('<div class="mock-section-head"><span class="mock-section-title">幕僚各自记得的</span><span class="mock-count">主理人接入 DREAM · 密席隔离</span></div><div class="mock-card">' + seatHtml + '</div>') : '')
+            ))
+          + renderUndoLedger()
+          + '<div class="mock-more">'
+          + '<span>维护入口：<button class="chip-btn" type="button" data-proto="lens" data-lens="history">后台整理记录与恢复</button> <button class="chip-btn" type="button" data-proto="lens" data-lens="raw">原始文件（高级）</button></span>'
+          + '<span class="mock-count">交付→成果速览 · 承诺→进展/规矩</span>'
+          + '</div>';
+      }
+
+      function renderGrowthLens() {
+        var kq = pState.kbSearchQuery.trim().toLowerCase();
+        var filteredDocs = pState.kbDocs.filter(function (d) {
+          return !kq || (d.title + ' ' + d.snippet + ' ' + d.lib).toLowerCase().indexOf(kq) >= 0;
+        });
+        return '<div class="mock-top"><div><h2 class="mock-title">记忆</h2><p class="mock-sub">学会的打法（V6 Skills）与本地知识库试搜，作为清晰的第二透镜保留。</p></div>'
+          + '<div class="mock-tools"><button class="btn btn-sm" type="button" data-proto="lens" data-lens="memory">← 回「它记得的」</button></div></div>'
+          + '<div class="lens-bar" role="group" aria-label="记忆双透镜">'
+          + '<button class="lens-btn" type="button" data-proto="lens" data-lens="memory">它记得的</button>'
+          + '<button class="lens-btn active" type="button" data-proto="lens" data-lens="growth">学会的打法与资料</button>'
+          + '</div>'
+          + '<div class="mock-section-head"><span class="mock-section-title">它学会的做法（Skills）</span><span class="mock-count">启停受控 · 技能与记忆分离</span></div>'
+          + '<div class="mock-card">' + pState.skills.map(function (sk, idx) {
+            return '<div style="padding:8px 0;' + (idx ? 'border-top:1px solid #edf0f6;' : '') + '">'
+              + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">'
+              + '<div><strong>' + esc(sk.title) + '</strong> <span class="tag muted">' + esc(sk.scope) + ' · 命中 ' + sk.hits + ' 次（不触发指纹自激）</span></div>'
+              + '<button class="mini-act" type="button" data-proto="toggle-skill" data-sk="' + esc(sk.id) + '">' + (sk.enabled ? '已启用' : '已停用') + '</button>'
+              + '</div><div class="mock-sub">' + esc(sk.desc) + '</div></div>';
+          }).join('') + '</div>'
+          + '<div class="mock-section-head"><span class="mock-section-title">本地资料库（FTS5 4ms 实时试搜）</span><input class="mock-search-in" type="search" id="proto-kb-input" value="' + esc(pState.kbSearchQuery) + '" placeholder="试搜资料正文，如 预算 / 合规…"></div>'
+          + '<div class="mock-card">' + (filteredDocs.length ? filteredDocs.map(function (doc, idx) {
+            return '<div style="padding:8px 0;' + (idx ? 'border-top:1px solid #edf0f6;' : '') + '">'
+              + '<div style="display:flex;justify-content:space-between;gap:8px;"><strong>' + esc(doc.title) + '</strong><span class="tag' + (doc.cls.indexOf('机密') >= 0 ? ' purple' : '') + '">' + esc(doc.lib + ' · ' + doc.cls) + '</span></div>'
+              + '<div class="mock-sub">' + esc(doc.snippet) + '</div></div>';
+          }).join('') : '<div class="mock-sub">没有命中的资料片段。</div>') + '</div>'
+          + '<div class="mock-more"><span>交付文档与标杆标记已在右栏/进展；逾期承诺在进展/规矩。</span><button class="chip-btn" type="button" data-proto="lens" data-lens="history">后台整理记录与恢复</button></div>';
+      }
+
+      function renderHistoryLens() {
+        var unresolvedConflicts = pState.conflicts.filter(function (c) { return !c.resolved; }).length;
+        var naCard = (pState.needsAttention && !pState.needsAttentionDone)
+          ? '<div class="mock-card danger-card">'
+            + '<span class="tag red">needs_attention · 应用中断遇到外部修改</span>'
+            + '<div style="font-weight:750;font-size:14px;margin:6px 0;">目标行既非应用前快照也非应用后预期，系统已停手等待你裁决</div>'
+            + '<div class="mock-sub" style="color:#6d221b;">原提案计划：<code>周报先结论后数据，周五发出</code><br>磁盘现状行：<code>周报周一发初稿，周五发复盘（你刚手动改过）</code></div>'
+            + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px;">'
+            + '<button class="btn btn-sm btn-primary" type="button" data-proto="resolve-na" data-res="keep">保留当前磁盘版本 (resolved_keep_current)</button>'
+            + '<button class="btn btn-sm" type="button" data-proto="resolve-na" data-res="reapply">重套用建议并留快照 (resolved_reapplied)</button>'
+            + '</div></div>'
+          : (pState.needsAttentionDone ? '<div class="mock-card ok-card"><strong>needs_attention 已明确结案：</strong>' + esc(pState.needsAttentionDone) + '</div>' : '');
+
+        var corruptCard = pState.corruptIndex
+          ? '<div class="mock-card warn-card">'
+            + '<span class="tag amber">作业调度索引损坏隔离</span>'
+            + '<div style="font-weight:750;font-size:14px;margin:6px 0;">' + (pState.indexRebuilt ? '已从 runs/ 与 applies/ 重建状态索引（记忆正文零损失）' : '<code>shared/dream/state.json</code> 校验失败已隔离；你的记忆正文与已生效记录完好无损') + '</div>'
+            + (pState.indexRebuilt ? '' : '<button class="btn btn-sm btn-primary" type="button" data-proto="rebuild-idx" style="margin-top:6px;">一键重建整理状态索引（不碰记忆文件）</button>')
+            + '</div>'
+          : '';
+
+        var optHtml = pState.optionalSuggestions.filter(function (o) { return !o.handled; }).map(function (o) {
+          return '<div class="mock-card" style="background:#f8fbff;border-color:#d8e4fb;">'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;"><span class="tag">' + esc(o.type) + ' · 可选建议</span><span class="mock-count">独立桶 · 新轮次自动取代旧建议</span></div>'
+            + '<div style="font-weight:750;font-size:13.5px;margin-bottom:4px;">' + esc(o.title) + '</div>'
+            + '<div class="mock-sub" style="white-space:pre-line;"><strong>旧：</strong>' + esc(o.oldText) + '\n<strong>新：</strong>' + esc(o.newText) + '</div>'
+            + '<div class="mock-sub" style="margin-top:4px;">' + esc(o.evidence) + '</div>'
+            + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">'
+            + '<button class="btn btn-sm btn-primary" type="button" data-proto="accept-opt" data-oid="' + esc(o.id) + '">采纳并进撤销栈</button>'
+            + '<button class="btn btn-sm btn-ghost" type="button" data-proto="skip-opt" data-oid="' + esc(o.id) + '">先不管</button>'
+            + '</div></div>';
+        }).join('');
+
+        return '<div class="mock-top"><div><button class="linklike" type="button" data-proto="lens" data-lens="memory">← 返回「它记得的」</button>'
+          + '<h2 class="mock-title" style="font-size:22px;margin-top:8px;">后台整理记录与恢复</h2>'
+          + '<p class="mock-sub">只在有新内容或接近 2,500/3,000 字携带预算时找机会整理；本页不重画第二套冲突按钮。</p></div></div>'
+          + naCard + corruptCard
+          + '<div class="mock-card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">'
+          + '<div><div style="font-weight:750;">' + (pState.dreamBusy ? '正在整理（无工具 · 低推理深度运行中）…' : '上次整理：' + esc(pState.lastRun)) + '</div>'
+          + '<p class="mock-sub">挂在 Web reconcileSeats() 后 + agentDefaultModel 回退；非内密主理人席位笔记已纳入。</p></div>'
+          + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+          + '<button class="btn btn-sm btn-primary" type="button" data-proto="run-dream"' + (pState.dreamBusy ? ' disabled' : '') + '>' + (pState.dreamBusy ? '整理中…' : '现在整理') + '</button>'
+          + (!pState.batchDone && pState.optionalSuggestions.some(function (s) { return !s.handled; }) ? '<button class="btn btn-sm" type="button" data-proto="dismiss-batch">忽略本轮待审</button>' : '')
+          + '</div></div></div>'
+          + (unresolvedConflicts > 0 ? '<div class="mock-card warn-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><span><strong>发现 ' + unresolvedConflicts + ' 处冲突</strong>（只在首页呈递，不在多面重复按钮）</span><button class="linklike" type="button" data-proto="lens" data-lens="memory">前往首页「需要你决定」→</button></div></div>' : '')
+          + (optHtml || '<div class="mock-card"><div class="mock-sub">当前没有待处理的可选整理建议。</div></div>')
+          + renderUndoLedger()
+          + '<div class="mock-card"><div style="font-weight:750;font-size:13px;margin-bottom:6px;">最近运行历史</div>'
+          + '<div class="undo-row"><span>昨天 22:10 · Web 启动补查</span><span class="mock-count">完成 · 已纳入主理人微整理</span></div>'
+          + '<div class="undo-row"><span>12/10 19:05 · 空闲整理</span><span class="mock-count">完成 · 自动去重 2 条</span></div>'
+          + '<div class="undo-row"><span>12/06 09:20 · 手动整理</span><span class="mock-count">无新内容 · 未调模型</span></div>'
+          + '</div>';
+      }
+
+      function renderRawLens() {
+        var rawContent = pState.rawDirtyText !== null ? pState.rawDirtyText : (
+          pState.rawFileKey === 'user'
+            ? pState.user.map(function (u) { return '- ' + (u.label ? '**' + u.label + '**：' : '') + u.text + (u.quote ? ' ｜ 原话：「' + u.quote + '」' : ''); }).join('\n')
+            : pState.shared.map(function (s) { return '- ' + (s.topic ? '**' + s.topic + ' · ' + s.label + '**：' : '') + s.text; }).join('\n')
+        );
+        return '<div class="mock-top"><div><button class="linklike" type="button" data-proto="lens" data-lens="memory">← 返回「它记得的」</button>'
+          + '<h2 class="mock-title" style="font-size:22px;margin-top:8px;">原始文件（高级直编兜底）</h2>'
+          + '<p class="mock-sub">仅保留在此唯一全局入口页脚；已从「幕僚」面板下线。保存同样经统一写门面与 200 行/25 KB 校验。</p></div></div>'
+          + '<div class="lens-bar">'
+          + '<button class="lens-btn' + (pState.rawFileKey === 'user' ? ' active' : '') + '" type="button" data-proto="raw-key" data-key="user">USER.md</button>'
+          + '<button class="lens-btn' + (pState.rawFileKey === 'shared' ? ' active' : '') + '" type="button" data-proto="raw-key" data-key="shared">shared/MEMORY.md</button>'
+          + '</div>'
+          + '<div class="mock-card">'
+          + '<textarea class="raw-editor" id="proto-raw-ta">' + esc(rawContent) + '</textarea>'
+          + '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;flex-wrap:wrap;gap:8px;">'
+          + '<span class="mock-count">仅在极少数需要整段排版时使用；平时无需打开。</span>'
+          + '<button class="btn btn-sm btn-primary" type="button" data-proto="save-raw">保存原始文件</button>'
+          + '</div></div>';
+      }
+
+      function renderSessionView(isSpecialist) {
+        var name = isSpecialist ? '财务幕僚（1v1 专席）' : '私人主理人（客厅）';
+        return '<div class="mock-top"><div><button class="linklike" type="button" data-proto="nav" data-surface="memory">← 回左栏「记忆」</button>'
+          + '<h2 class="mock-title" style="font-size:22px;margin-top:8px;">' + esc(name) + '</h2>'
+          + '<p class="mock-sub">全会话顶栏已注销重复的 `TA 记得的` Tab，统一只留两栏。</p></div></div>'
+          + '<div class="lens-bar">'
+          + '<button class="lens-btn' + (pState.sessionTab === 'chat' ? ' active' : '') + '" type="button" data-proto="sess-tab" data-st="chat">对话</button>'
+          + '<button class="lens-btn' + (pState.sessionTab === 'progress' ? ' active' : '') + '" type="button" data-proto="sess-tab" data-st="progress">进展与成果</button>'
+          + '</div>'
+          + (pState.sessionTab === 'chat'
+            ? '<div class="mock-card"><div class="mock-sub">（此处为原生对话流）<br>你说：「记住：Q4 所有合同先过合规再发外部。」<br><strong>轻量回执：</strong>已记住 <button class="linklike" type="button" data-proto="nav" data-surface="memory">去「记忆」查看 / 撤销</button></div></div>'
+            : (
+              (isSpecialist ? '<div class="mock-card ok-card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;"><div><span class="tag green">专席安全与权限边界（已从原记忆 Tab 迁入此处）</span><div style="font-weight:750;margin-top:4px;">内网财务档位 · 禁止公网抓取 · 授权目录仅 workspace/finance</div></div><button class="btn btn-sm" type="button" data-proto="nav" data-surface="memory">查看该席记得的 →</button></div></div>' : '')
+              + '<div class="mock-section-head"><span class="mock-section-title">承诺待办（已从记忆抽屉归位，保住逾期复审）</span></div>'
+              + '<div class="mock-card">' + pState.commitments.map(function (c, i) {
+                return '<div style="padding:8px 0;' + (i ? 'border-top:1px solid #edf0f6;' : '') + '">'
+                  + '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><strong>' + esc(c.title) + '</strong><span class="tag ' + (c.status.indexOf('逾期') >= 0 ? 'red' : 'muted') + '">' + esc(c.status) + '</span></div>'
+                  + '<div class="mock-sub">' + esc(c.owner + ' · ' + c.note) + '</div>'
+                  + (c.status.indexOf('逾期') >= 0 ? '<div style="display:flex;gap:6px;margin-top:6px;"><button class="mini-act" type="button" data-proto="cm-action" data-id="' + esc(c.id) + '" data-act="delay">延期 1 天</button><button class="mini-act" type="button" data-proto="cm-action" data-id="' + esc(c.id) + '" data-act="void">作废</button></div>' : '')
+                  + '</div>';
+              }).join('') + '</div>'
+              + '<div class="mock-section-head"><span class="mock-section-title">交付文档（已从记忆抽屉归位，保住标杆切换）</span></div>'
+              + '<div class="mock-card">' + pState.deliverables.map(function (d, i) {
+                return '<div style="padding:8px 0;' + (i ? 'border-top:1px solid #edf0f6;' : '') + ';display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">'
+                  + '<div><strong>' + esc(d.title) + '</strong><div class="mock-sub">' + esc(d.seat + ' · ' + d.note) + '</div></div>'
+                  + '<button class="mini-act" type="button" data-proto="toggle-golden" data-id="' + esc(d.id) + '">' + (d.golden ? '★ 已标为标杆案例' : '☆ 标为标杆案例') + '</button>'
+                  + '</div>';
+              }).join('') + '</div>'
+            ));
+      }
+
+      function renderRulesSurface() {
+        return '<div class="mock-top"><div><button class="linklike" type="button" data-proto="nav" data-surface="memory">← 回左栏「记忆」</button>'
+          + '<h2 class="mock-title" style="font-size:22px;margin-top:8px;">规矩 · 例程与未结承诺</h2>'
+          + '<p class="mock-sub">常规例程（Schedules）与承诺待办住这里；DREAM 不是固定钟点定时任务，不混进这里。</p></div></div>'
+          + '<div class="mock-card"><strong>例程任务</strong><p class="mock-sub">每周五 17:00 触发周报草稿例程（<code>ctx.schedule</code> 管定期任务；DREAM 机会整理留在记忆页）。</p></div>'
+          + '<div class="mock-card"><strong>未结承诺（含逾期动作）</strong>'
+          + pState.commitments.map(function (c) {
+            return '<div class="undo-row"><span>' + esc(c.title) + ' (' + esc(c.status) + ')</span><button class="linklike" type="button" data-proto="open-session" data-session="primary">去进展处理 →</button></div>';
+          }).join('') + '</div>';
+      }
+
+      function renderCabinetSurface() {
+        return '<div class="mock-top"><div><button class="linklike" type="button" data-proto="nav" data-surface="memory">← 回左栏「记忆」</button>'
+          + '<h2 class="mock-title" style="font-size:22px;margin-top:8px;">幕僚 · 编队、人设与边界</h2>'
+          + '<p class="mock-sub">已彻底移除原藏在此处的 `USER.md` / `shared/MEMORY.md` / `commitments.md` 与冲突编辑；全插件只有「记忆」改记忆。</p></div></div>'
+          + '<div class="mock-card ok-card"><strong>只保留席位级 `SOUL.md` 人设与隔离档位配置</strong><p class="mock-sub">私人主理人（general） · 财务幕僚（internal） · 情报外联席（external） · 合规密席（cabinet-sealed）</p></div>';
+      }
+
+      function renderProto() {
+        renderProtoNav();
+        if (pState.surface === 'session_primary') protoMain.innerHTML = renderSessionView(false);
+        else if (pState.surface === 'session_specialist') protoMain.innerHTML = renderSessionView(true);
+        else if (pState.surface === 'rules') protoMain.innerHTML = renderRulesSurface();
+        else if (pState.surface === 'cabinet') protoMain.innerHTML = renderCabinetSurface();
+        else if (pState.lens === 'growth') protoMain.innerHTML = renderGrowthLens();
+        else if (pState.lens === 'history') protoMain.innerHTML = renderHistoryLens();
+        else if (pState.lens === 'raw') protoMain.innerHTML = renderRawLens();
+        else protoMain.innerHTML = renderMemoryLens();
+      }
+
+      /* ========== Module 3: 14-Scenario Simulator ========== */
+      var scPanel = document.getElementById('sc-panel');
+      var scenarios = {
+        c01: {
+          num: '断点 01 · 崩溃恢复', badge: '已接受请求不丢', title: '请求入列 (`pendingRequest`) 后断电',
+          disk: ['<code>shared/dream/state.json</code> 已原子写入 <code>pendingRequest { requestId, trigger, requestedAt }</code>', '尚未创建任何 run；事实层与提案队列零改动'],
+          recovery: '下次 Web <code>reconcileSeats()</code> 后或手动触发时，首槽启动恢复读出 pending；若该 <code>requestId</code> 尚未关联终态 run 且满足冷却/指纹条件，直接发起 run。',
+          userView: '状态提示「已排队，等有空档时自动整理」（仅在二级页显示，不在首页弹窗）。',
+          invariant: '请求先于执行落盘，触发允许合并但不凭空蒸发。'
+        },
+        c02: {
+          num: '断点 02 · 崩溃恢复', badge: '只读零副作用', title: '领取 run 并读完快照 (`gather`) 后断电',
+          disk: ['<code>runs/&lt;runId&gt;.json</code> 存有 <code>status=running</code>, <code>stage=gather</code>, <code>lease { owner: uuid, generation: 1 }</code>', '<code>state.json</code> 或未及更新，不影响恢复'],
+          recovery: '启动扫描 <code>runs/</code> 将孤儿 running 标 <code>interrupted</code>；下次机会以 <code>generation: 2</code> + 新 <code>randomUUID()</code> 接管并重读快照。',
+          userView: '「上次整理被中断，进度已保存，下次有空自动继续」。',
+          invariant: '以 `runs/` 文件扫描为准，不信任过时内存锁或陈旧 index。'
+        },
+        c03: {
+          num: '断点 03 · 崩溃恢复', badge: '未校验绝不发布', title: '无工具模型调用途中断线 / 超时 / JSON 截断',
+          disk: ['<code>runs/&lt;runId&gt;.json</code> 停在 <code>stage=model</code>，尚无 <code>staging</code> 文件', '已通过 <code>prepareCall(..., configure)</code> 抑制思维链并设 2048–4096 token'],
+          recovery: '有界重试（默认每 run 最多 2 次）；超上限转 <code>failed</code> 并写 <code>error.code</code>（如 <code>model_timeout</code> / <code>invalid_output</code>），仍保留确定性检查结果时标 <code>degraded: true</code>。',
+          userView: '如实告知「本次未完成，没有改动任何记忆与打法」，可稍后自动/手动新起 run。',
+          invariant: '模型未校验输出永远不进入 `staging` 或提案队列。'
+        },
+        c04: {
+          num: '断点 04 · 崩溃恢复', badge: '免重烧模型调用', title: '校验并写入 `staging` 后、发布前断电',
+          disk: ['<code>staging/&lt;runId&gt;.json</code> 已完整落盘操作、证据、<code>opKey</code> 与当时的 <code>sourceFingerprint</code>', '事实层与提案队列未改'],
+          recovery: '重启对比当前事实源指纹（已排除 <code>hits</code>）：指纹未变 → <strong>跳过模型直接进入 <code>publish</code></strong>；若期间用户改了记忆 → 丢弃陈旧 <code>staging</code> 从 <code>gather</code> 重算。',
+          userView: '不重烧模型额度，也不吐出针对旧记忆的过期建议。',
+          invariant: '检查点严格绑定当时指纹，杜绝陈旧操作落入队列。'
+        },
+        c05: {
+          num: '断点 05 · 崩溃恢复', badge: 'opKey 幂等补齐', title: '发布提案 (`publish`) 写入一半时断电',
+          disk: ['<code>memory-proposals.json</code> 与 <code>conflicts.json</code> 已有部分带 <code>dreamRunId</code> 与 <code>opKey</code> 的记录', '<code>runs/&lt;runId&gt;.json</code> 仍为 <code>stage=publish</code>'],
+          recovery: '既然已进入发布，不再丢弃 <code>staging</code>（否则留下半套孤儿建议）；重启锁内按 <code>opKey</code> 核对队列：已有跳过、缺项补齐，再落 terminal 状态与指纹。',
+          userView: '不会出现重复提案，也不留残缺的一半整理结果。',
+          invariant: '确定性 `opKey` 确保 publish 重放严格幂等。'
+        },
+        c06: {
+          num: '断点 06 · 崩溃恢复', badge: 'requestId 对账', title: '发布完成但清除 `pendingRequest` 前断电',
+          disk: ['全部提案已入队，run 已标 <code>completed</code>，但 <code>state.json</code> 还留着旧 <code>pendingRequest</code>'],
+          recovery: '启动扫描发现 <code>pendingRequest.requestId</code> 已对应一个终态 run，直接原子清除该 pending 并推进 <code>lastSourceFingerprint</code>。',
+          userView: '报告完整显示，不因崩溃多空跑第二遍整理。',
+          invariant: '先写 run 终态后清 matched `requestId`，绝不双跑。'
+        },
+        c07: {
+          num: '断点 07 · 崩溃恢复', badge: '哈希三分支恢复', title: '用户确认应用写目标文件前后断电',
+          disk: ['<code>applies/&lt;opId&gt;.json</code>（<code>intent</code> + <code>beforeHash</code> / <code>afterHash</code> / <code>beforeSnapshot</code> + <code>linePatch</code>）已落盘', '目标 Markdown 可能是前像、后像或期间被外界改写'],
+          recovery: '启动优先在 <code>brain:all</code> 首槽比对：当前哈希 == <code>afterHash</code> → 补齐提案已采纳 + 失效 <code>frozenSnapshots</code> 并置 <code>committed</code>；== <code>beforeHash</code> → 退回 intent 保持 pending；都不等 → 标 <code>needs_attention</code> 绝不覆盖。',
+          userView: '要么完整生效并可撤销，要么原样未动，遇到外部改写会出明确双按钮对照卡。',
+          invariant: '毫秒级崩溃恢复靠整文件前后哈希三分支，绝不猜、绝不覆盖。'
+        },
+        c08: {
+          num: '断点 08 · 崩溃与人误', badge: 'needs_attention 双出口', title: '撤销中断或遇到外部手改冲突',
+          disk: ['<code>applies/&lt;opId&gt;.json</code> 记录了前快照、预期后像与 <code>linePatch</code>', '磁盘目标行在撤销前已被用户在编辑器手改过'],
+          recovery: '撤销拒绝强写覆盖，转入 <code>needs_attention</code> 并在 UI 呈现当前行与期望行对照；用户可明确点选 <code>resolved_keep_current</code> 或 <code>resolved_reapplied</code> 离开异常态。',
+          userView: '明确提示「目标行已被你改动，不会覆盖」，按钮一键消解异常状态。',
+          invariant: '人犯错或人手改永远被尊重，每个非终态都有清晰界面退出路径。'
+        },
+        s09: {
+          num: '剧本 09 · 行级撤销', badge: '30 天撤销窗成真', title: '采纳合并 5 分钟后又新增了 2 条无关记忆，再点「撤销」',
+          disk: ['<code>applies/op1.json</code> 记录的整文件 <code>afterHash</code> 早因文件末尾追加新行而失效', '但 <code>linePatch { insertedLines, removedLines }</code> 仍精确匹配当初被合并的目标行'],
+          recovery: '延迟用户撤销与底部「最近变化」栈按 <code>linePatch</code> 执行语义逆补丁（复用 <code>BUG-650</code> 范式）：删掉 <code>insertedLines</code> 并还原 <code>removedLines</code>，文件末尾后加的 2 条新记忆毫发无伤。',
+          userView: '连续忘掉/改完多条，只要没改同一行，随时在「最近变化」按任意顺序精准撤销。',
+          invariant: '崩溃恢复用整文件哈希，用户延迟撤销用语义行级逆补丁。'
+        },
+        s10: {
+          num: '剧本 10 · 双桶防死锁', badge: '零打扰不卡死', title: '用户真的「平时不操心」，连续 3 个月没打开整理记录',
+          disk: ['每周生成 3–4 条 <code>attention: optional</code> 建议，不响左栏红点也不弹 dock', '传统共享 40 条 <code>memory-proposals.json</code> 会在 2–7 周被静默建议撑满锁死'],
+          recovery: '双桶隔离配额：实时对话记住/外源确认属于 <code>decision</code> 桶；每当新一轮 DREAM 发布时，上轮未处理的旧 <code>optional</code> 自动翻为 <code>superseded</code>（活跃可选恒 <code>&lt;= 6</code> 条），在册活记忆的 <code>applied</code> 溯源免被淘汰。',
+          userView: '用户半年不进后台也永远能流畅记住新偏好、保留老溯源，绝不把系统锁死。',
+          invariant: '静默建议不抢重要决策与日常记住配额。'
+        },
+        s11: {
+          num: '剧本 11 · DSH 宿主', badge: '零静默假降级', title: '重启应用还没发消息，打开面板等待或点「现在整理」',
+          disk: ['DSH 重启遵循安全规约不唤醒旧 <code>Agent</code>（<code>ctx.agents.list() === []</code>），<code>agent/created</code> 未触发'],
+          recovery: '启动补查挂在仅 Web 激活的 <code>cabinet-roster</code> <code>reconcileSeats()</code> 收口之后；模型三级解析回退至 <code>agentDefaultModel?.currentSelection()</code>；调用传入 <code>configure</code> 压低 <code>reasoningEffort</code> 与 <code>maxTokens: 2048–4096</code>。',
+          userView: '打开桌面即便没先聊天也能补跑逾期整理，且不被思考模型思维链截断 JSON。',
+          invariant: '贴合 DSH 真实懒唤醒生命周期与模型参数协议。'
+        },
+        s12: {
+          num: '剧本 12 · 预算闭环', badge: '1,875 / 2,250 字阈值', title: '主要靠 45s 微整理学习，且 `USER.md` 写到 3,140 字符',
+          disk: ['<code>advisors/primary/MEMORY.md</code> 攒了多条日常微整理事实', '<code>USER.md</code> 只有 ~32 条（仅占 25 KB 磁盘 13%），但已超出 <code>snapshot.ts</code> 2,500 字携带截断线'],
+          recovery: 'DREAM 纳入非内密主理人 <code>MEMORY.md</code> 统一去重并提议晋升；到期容量门槛改按注入预算 75%（1,875 / 2,250 字）自动触发精简提案，UI 顶部红卡直指截断风险。',
+          userView: '新偏好再也不会在末尾默默掉出对话提示词，同时 UI 不再谎报「全部生效」。',
+          invariant: '所有容量守卫与 UI 承诺都以 `snapshot.ts` 真实携带上限为基准。'
+        },
+        s13: {
+          num: '剧本 13 · 硬围栏', badge: 'guard.ts 整树硬拒', title: '外联席尝试读快照正文，或被注入席尝试篡改 `snapshots/*.txt`',
+          disk: ['<code>shared/dream/snapshots/&lt;sha256&gt;.txt</code> 存有高管历史记忆全文', '旧版控制面正则是 <code>shared/*.json</code>，只防 `.json` 漏防 `.txt`/`.jsonl`'],
+          recovery: '<code>checkHardGuardSync</code> 把 <code>&lt;dataDir&gt;/shared/dream</code> 整棵目录树（全扩展名及祖先递归检索 <code>glob/grep</code>）硬拒绝给全部三档预设与全部原生/MCP 工具，只开放宿主内部代码读写。',
+          userView: '外联席读不到任何旧快照，正常席也无法往快照投毒借「撤销」回灌 <code>USER.md</code>。',
+          invariant: '宿主私有状态与快照目录绝不暴露任何工具读写切口。'
+        },
+        s14: {
+          num: '剧本 14 · HMR 与防自激', badge: '纤维租约 + 指纹去噪', title: '开发或升级时 HMR 热替换重入，以及频繁检索知识库 (`hits`)',
+          disk: ['同 <code>process.pid</code> 下新旧实例重叠；旧实例正在等模型流，新实例已启动', '用户一天内多次命中某条 skill 或检索知识库导致遥测 <code>hits</code> 递增'],
+          recovery: '旧实例 <code>dispose()</code> 立即 <code>abort()</code> 且旧 <code>randomUUID()</code> / <code>generation</code> 提交被拒；启动恢复抢占 <code>brain:all</code> 首槽；<code>sourceFingerprint</code> 剔除纯读 <code>hits</code> 并在采纳/撤回 DREAM 提案锁内同步推进基准指纹。',
+          userView: '零双跑、零幽灵覆盖、零因日常使用知识库引发空转重跑。',
+          invariant: '单飞租约按纤维实例隔离，指纹只对语义变化敏感。'
+        }
+      };
+
+      function renderSc(key) {
+        var d = scenarios[key];
+        if (!d) return;
+        var btns = document.querySelectorAll('[data-sc]');
+        for (var i = 0; i < btns.length; i += 1) {
+          btns[i].setAttribute('aria-pressed', btns[i].getAttribute('data-sc') === key ? 'true' : 'false');
+        }
+        scPanel.innerHTML =
+          '<div class="sc-head"><div><span class="tag">' + esc(d.num) + '</span><h3>' + esc(d.title) + '</h3></div>'
+          + '<span class="tag green">' + esc(d.badge) + '</span></div>'
+          + '<div class="sc-cols">'
+          + '<div class="sc-col"><h4>此时磁盘与运行现场</h4><ul>' + d.disk.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul></div>'
+          + '<div class="sc-col is-ok"><h4>宿主恢复 / 安全协议</h4><p>' + d.recovery + '</p></div>'
+          + '<div class="sc-col is-warn"><h4>用户界面看到的结果</h4><p>' + d.userView + '</p></div>'
+          + '</div>'
+          + '<div class="sc-guarantee"><span class="tag green">系统不变量</span><span>' + esc(d.invariant) + '</span></div>';
+      }
+
+      /* ========== Unified Event Wiring ========== */
+      document.addEventListener('click', function (e) {
+        var scBtn = e.target.closest('[data-sc]');
+        if (scBtn) {
+          renderSc(scBtn.getAttribute('data-sc'));
+          return;
+        }
+
+        var presetBtn = e.target.closest('[data-preset]');
+        if (presetBtn) {
+          var nextPreset = presetBtn.getAttribute('data-preset');
+          var pBtns = document.querySelectorAll('[data-preset]');
+          for (var i = 0; i < pBtns.length; i += 1) {
+            pBtns[i].setAttribute('aria-pressed', pBtns[i] === presetBtn ? 'true' : 'false');
+          }
+          pState = makePresetState(nextPreset);
+          renderProto();
+          showToast('已切换至运行态：' + presetBtn.textContent.trim());
+          return;
+        }
+
+        var pt = e.target.closest('[data-proto]');
+        if (!pt) return;
+        var act = pt.getAttribute('data-proto');
+
+        if (act === 'reset') {
+          pState = makePresetState(pState.preset);
+          renderProto();
+          showToast('当前原型态已重置。');
+        } else if (act === 'nav') {
+          pState.surface = pt.getAttribute('data-surface') || 'memory';
+          renderProto();
+        } else if (act === 'open-session') {
+          var s = pt.getAttribute('data-session');
+          pState.surface = s === 'specialist' ? 'session_specialist' : 'session_primary';
+          pState.sessionTab = 'progress';
+          renderProto();
+        } else if (act === 'sess-tab') {
+          pState.sessionTab = pt.getAttribute('data-st') || 'progress';
+          renderProto();
+        } else if (act === 'lens') {
+          pState.surface = 'memory';
+          pState.lens = pt.getAttribute('data-lens') || 'memory';
+          renderProto();
+        } else if (act === 'raw-key') {
+          pState.rawFileKey = pt.getAttribute('data-key') || 'user';
+          pState.rawDirtyText = null;
+          renderProto();
+        } else if (act === 'save-raw') {
+          var rta = document.getElementById('proto-raw-ta');
+          pState.rawDirtyText = rta ? rta.value : '';
+          pushChange('通过「原始文件（高级）」保存了 ' + (pState.rawFileKey === 'user' ? 'USER.md' : 'shared/MEMORY.md'), null);
+          renderProto();
+          showToast('已校验 200 行 / 25 KB 与安全守卫并保存原始文件。');
+        } else if (act === 'toggle-user') {
+          pState.expandedUser = !pState.expandedUser;
+          renderProto();
+        } else if (act === 'toggle-detail') {
+          var id = pt.getAttribute('data-id');
+          pState.openInlineId = pState.openInlineId === id ? null : id;
+          pState.editingInlineId = null;
+          renderProto();
+        } else if (act === 'start-edit') {
+          var eid = pt.getAttribute('data-id');
+          pState.openInlineId = eid;
+          pState.editingInlineId = eid;
+          renderProto();
+          var ta = document.getElementById('proto-inline-ta');
+          if (ta) ta.focus();
+        } else if (act === 'cancel-edit') {
+          pState.editingInlineId = null;
+          renderProto();
+        } else if (act === 'save-edit') {
+          var sid = pt.getAttribute('data-id');
+          var item = findItem(sid);
+          var box = document.getElementById('proto-inline-ta');
+          var nextTxt = box ? box.value.trim() : '';
+          if (!item || !nextTxt) { showToast('内容不能为空，如不再需要请点「忘掉」。'); return; }
+          var oldTxt = item.text;
+          var oldEdited = Boolean(item.editedByUser);
+          item.text = nextTxt;
+          item.editedByUser = true;
+          pState.editingInlineId = null;
+          pushChange('手动修改「' + (item.label || nextTxt.slice(0, 12)) + '」', function () {
+            item.text = oldTxt;
+            item.editedByUser = oldEdited;
+          });
+          renderProto();
+        } else if (act === 'forget') {
+          var fid = pt.getAttribute('data-id');
+          var rem = removeItemWithUndo(fid);
+          if (!rem) return;
+          if (pState.openInlineId === fid) pState.openInlineId = null;
+          pushChange('忘掉（' + rem.area + '）：' + (rem.item.label || rem.item.text.slice(0, 14)), rem.restore);
+          renderProto();
+        } else if (act === 'undo-entry') {
+          var cid = pt.getAttribute('data-cid');
+          for (var k = 0; k < pState.recentChanges.length; k += 1) {
+            var c = pState.recentChanges[k];
+            if (c.id === cid && c.canUndo) {
+              if (typeof c.undo === 'function') c.undo();
+              c.canUndo = false;
+              renderProto();
+              showToast('已按行级逆补丁精确撤销：' + c.summary);
+              break;
+            }
+          }
+        } else if (act === 'undo-seed') {
+          var scid = pt.getAttribute('data-cid');
+          for (var j = 0; j < pState.recentChanges.length; j += 1) {
+            if (pState.recentChanges[j].id === scid) pState.recentChanges[j].canUndo = false;
+          }
+          renderProto();
+          showToast('已按行级逆补丁恢复自动去重前的原始行（已写入 reverted 状态）。');
+        } else if (act === 'open-add') {
+          pState.showQuickAdd = true;
+          renderProto();
+          var qi = document.getElementById('proto-quick-input');
+          if (qi) qi.focus();
+        } else if (act === 'close-add') {
+          pState.showQuickAdd = false;
+          renderProto();
+        } else if (act === 'submit-add') {
+          var inp = document.getElementById('proto-quick-input');
+          var sel = document.getElementById('proto-quick-target');
+          var txt = inp ? inp.value.trim() : '';
+          var tgt = sel ? sel.value : 'user';
+          if (!txt) { showToast('请先输入一句要记住的偏好或团队共识。'); return; }
+          pState.nextSeq += 1;
+          var created = {
+            id: 'manual-' + pState.nextSeq,
+            label: '',
+            text: txt,
+            quote: txt,
+            source: '你在记忆页手动添加',
+            scope: '所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）'
+          };
+          var dest = tgt === 'shared' ? pState.shared : pState.user;
+          dest.push(created);
+          pState.showQuickAdd = false;
+          pState.quickText = '';
+          pushChange('手动记住「' + txt.slice(0, 14) + '」', function () {
+            var pos = dest.indexOf(created);
+            if (pos >= 0) dest.splice(pos, 1);
+          });
+          renderProto();
+        } else if (act === 'toggle-confirm-untrusted') {
+          var ucid = pt.getAttribute('data-cid');
+          var uconf = pState.conflicts.filter(function (x) { return x.id === ucid; })[0];
+          if (uconf) uconf.confirmedBox = pt.checked;
+        } else if (act === 'decide') {
+          var dcid = pt.getAttribute('data-cid');
+          var ch = pt.getAttribute('data-choice');
+          var conf = pState.conflicts.filter(function (x) { return x.id === dcid; })[0];
+          if (!conf) return;
+          if (conf.untrusted && ch === 'a' && !conf.confirmedBox) {
+            showToast('请先勾选「我已核对外源上下文可信」后再采纳来自外部网页的新说法。');
+            return;
+          }
+          conf.resolved = true;
+          var labelTxt = ch === 'a' ? ('采纳新说法：' + conf.proposed) : ('保留原规矩：' + conf.existing);
+          pushChange('冲突裁决：' + labelTxt, function () { conf.resolved = false; });
+          renderProto();
+        } else if (act === 'toggle-skill') {
+          var skid = pt.getAttribute('data-sk');
+          var skObj = pState.skills.filter(function (s) { return s.id === skid; })[0];
+          if (skObj) {
+            skObj.enabled = !skObj.enabled;
+            renderProto();
+          }
+        } else if (act === 'run-dream') {
+          if (pState.dreamBusy) return;
+          pState.dreamBusy = true;
+          renderProto();
+          setTimeout(function () {
+            pState.dreamBusy = false;
+            pState.lastRun = '刚刚 · 通过 agentDefaultModel + 低推理深度完成巡检';
+            if (pState.overBudgetChars > pState.budgetLimitChars) {
+              pState.overBudgetChars = 2110;
+              pState.user = pState.user.map(function (u) {
+                var copy = Object.assign({}, u);
+                copy.truncatedOut = false;
+                return copy;
+              });
+            }
+            renderProto();
+            showToast('整理完成（生成阶段严格只读；已刷新 sourceFingerprint）。');
+          }, 550);
+        } else if (act === 'accept-opt') {
+          var oid = pt.getAttribute('data-oid');
+          var opt = pState.optionalSuggestions.filter(function (o) { return o.id === oid; })[0];
+          if (!opt) return;
+          opt.handled = true;
+          pushChange('采纳整理建议：' + opt.title.slice(0, 18), function () { opt.handled = false; });
+          renderProto();
+        } else if (act === 'skip-opt') {
+          var skoid = pt.getAttribute('data-oid');
+          var skopt = pState.optionalSuggestions.filter(function (o) { return o.id === skoid; })[0];
+          if (!skopt) return;
+          skopt.handled = true;
+          renderProto();
+          showToast('已忽略该建议（写入 opKey 抑制 90 天；新一轮运行亦不锁死队列）。');
+        } else if (act === 'dismiss-batch') {
+          pState.optionalSuggestions.forEach(function (o) { o.handled = true; });
+          pState.batchDone = true;
+          renderProto();
+          showToast('已忽略本轮所有可选待审建议。');
+        } else if (act === 'resolve-na') {
+          var res = pt.getAttribute('data-res');
+          pState.needsAttentionDone = res === 'keep'
+            ? '保留磁盘当前手动版本（status: resolved_keep_current）'
+            : '已以用户重新确认的新版本落盘（status: resolved_reapplied）';
+          pushChange('解决 needs_attention：' + pState.needsAttentionDone, null);
+          renderProto();
+        } else if (act === 'rebuild-idx') {
+          pState.indexRebuilt = true;
+          renderProto();
+          showToast('已从 runs/ 与 applies/ 完成状态索引重建（记忆文件零改动）。');
+        } else if (act === 'cm-action') {
+          var cmid = pt.getAttribute('data-id');
+          var cmact = pt.getAttribute('data-act');
+          var cm = pState.commitments.filter(function (x) { return x.id === cmid; })[0];
+          if (cm) {
+            cm.status = cmact === 'delay' ? '已延期 1 天' : '已作废';
+            renderProto();
+            showToast('承诺已更新为「' + cm.status + '」（在进展与成果完成闭环）。');
+          }
+        } else if (act === 'toggle-golden') {
+          var dlid = pt.getAttribute('data-id');
+          var dl = pState.deliverables.filter(function (x) { return x.id === dlid; })[0];
+          if (dl) {
+            dl.golden = !dl.golden;
+            renderProto();
+            showToast(dl.golden ? '已标为标杆案例（进入睡眠综合正样本遥测）。' : '已取消标杆标记。');
+          }
+        }
+      });
+
+      document.addEventListener('input', function (e) {
+        if (!e.target) return;
+        if (e.target.id === 'proto-search-input') {
+          pState.searchQuery = e.target.value;
+          var pos = e.target.selectionStart;
+          renderProto();
+          var el = document.getElementById('proto-search-input');
+          if (el) { el.focus(); if (typeof pos === 'number') el.setSelectionRange(pos, pos); }
+        } else if (e.target.id === 'proto-kb-input') {
+          pState.kbSearchQuery = e.target.value;
+          var kpos = e.target.selectionStart;
+          renderProto();
+          var kel = document.getElementById('proto-kb-input');
+          if (kel) { kel.focus(); if (typeof kpos === 'number') kel.setSelectionRange(kpos, kpos); }
+        } else if (e.target.id === 'proto-quick-input') {
+          pState.quickText = e.target.value;
+        } else if (e.target.id === 'proto-raw-ta') {
+          pState.rawDirtyText = e.target.value;
+        }
+      });
+
+      document.addEventListener('change', function (e) {
+        if (e.target && e.target.id === 'proto-quick-target') {
+          pState.quickTarget = e.target.value;
+        }
+      });
+
+      renderIa();
+      renderProto();
+      renderSc('s09');
+    }());
+  </script>
+</body>
+</html>
