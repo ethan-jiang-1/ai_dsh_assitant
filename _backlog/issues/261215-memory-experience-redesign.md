@@ -9,7 +9,7 @@ opened: 2026-12-15
 
 **问题与期望结果：** 用户要的不是更多记忆功能，而是一种被正确对待的感觉：**平时不用管，它自然记得；真想看、真想改时，有清晰、低负担、够用的地方**。当前记忆区仍以文件内容、原始 bullet 和待审事项为主，用户打开后看到一堵墙，既不知道什么重要，也不知道怎么改，最后只记住「别碰这个页面」。本卡重做记忆的用户体验与信息架构；DREAM 的触发、账本、提案和技能整理机制以 [DREAM 机制卡](261215-dream-consolidation-mechanism.md) 为正本，本卡负责用户看到的一切。
 
-**研究底稿与评审演示：** [研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md) · [可点击 HTML 评审稿](../research/261215-memory-experience-redesign/261215-memory-experience-presentation.html) · [DREAM 状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.html)
+**研究底稿与评审演示：** [评审交接](../research/261215-memory-experience-redesign/261215-review-brief.md) · [研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md) · [可点击 HTML 评审稿](../research/261215-memory-experience-redesign/261215-memory-experience-presentation.html) · [DREAM 状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.html)
 
 **当前情况：**
 
@@ -30,7 +30,7 @@ opened: 2026-12-15
 3. **「更多」里放什么、哪些移出记忆**：建议记忆首页只放「关于你」「一起记得的事」「幕僚各自记得的」与少量例外；`它学会的做法`、`资料` 先收进「更多」；`承诺待办`、`交付文档` 不属于记忆，后续另行归位（本轮可先收进「更多」）。
 4. **页面称呼**：左栏仍叫「记忆」，首页标题建议用「它记得的」；不把 `USER.md`、`shared/MEMORY.md`、`scope`、`confidence` 这些内部词放到默认层。
 
-**下一步：** 请用户对上述四项给出方向；确认后本卡按「默认不操心 → 一眼看懂 → 需要时才动手」的层级拆切片，并同步更新 DREAM 卡的 UI 位置。在此之前不改运行代码。
+**下一步：** 用户已要求把上下文落在 backlog 并交独立 reviewer 审阅（2026-12-15）；评审意见回来后再由用户拍板。确认后本卡按「默认不操心 → 一眼看懂 → 需要时才动手」的层级拆切片，并同步更新 DREAM 卡的 UI 位置。在此之前不改运行代码。评审入口见 [评审交接](../research/261215-memory-experience-redesign/261215-review-brief.md)。
 
 ## 已知与未决
 

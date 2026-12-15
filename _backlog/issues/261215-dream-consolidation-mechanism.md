@@ -9,7 +9,7 @@ opened: 2026-12-15
 
 **问题与期望结果：** 本仓已有每会话记忆微整理和事件驱动的睡眠进修，但还没有一个用户能理解、能看见、能控制的「DREAM」：上次什么时候整理过、下次何时检查、整理出了什么、为什么这么建议，以及整批建议如何撤回，目前都没有统一表达。此外，跨会话的记忆去重、合并、冲突与容量清理仍主要靠手工，技能整理也不在同一个可审计的运行里。期望做出一层**低频、只读、只提案**的跨会话整理机制：定期在空闲时回顾已有记忆与打法，产出可审阅的建议和一份运行记录；用户确认前不改任何记忆或技能文件。
 
-**整体评审呈现：** [可点击 HTML 评审稿](../research/261215-memory-experience-redesign/261215-memory-experience-presentation.html)（同页包含记忆体验、DREAM 机制与交互原型） · [状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.html)（崩溃模拟 + 数据底座） · [研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md)
+**整体评审呈现：** [评审交接](../research/261215-memory-experience-redesign/261215-review-brief.md) · [可点击 HTML 评审稿](../research/261215-memory-experience-redesign/261215-memory-experience-presentation.html)（同页包含记忆体验、DREAM 机制与交互原型） · [状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.html)（崩溃模拟 + 数据底座） · [研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md)
 
 **当前情况：**
 
@@ -28,7 +28,7 @@ opened: 2026-12-15
 4. **无损自动清理的宽严**：由 [记忆体验卡](261215-memory-experience-redesign.md) 的未决问题 2 统一拍板；若同意，本卡把「只提案」收窄为「语义改动与风险项仍只提案」。
 5. **状态与容错的范围**：建议先覆盖 DREAM 作业与 DREAM 产出的 apply/undo，默认中断自动续跑；现有其他记忆写入口后续迁入同一持久写门面。完整边界与开放决策见 [状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md)。
 
-**下一步：** 触发口径已由用户拍板；等其余未决项给出方向后，把本卡转 `待落地`（`毕业：做现在`）并按切片开工。在此之前不改运行代码。
+**下一步：** 触发口径已由用户拍板；其余未决项先交独立 reviewer 审阅（2026-12-15），再据评审意见与用户拍板决定是否转 `待落地`（`毕业：做现在`）并按切片开工。评审入口见 [评审交接](../research/261215-memory-experience-redesign/261215-review-brief.md)。在此之前不改运行代码。
 
 ## 已知与未决
 

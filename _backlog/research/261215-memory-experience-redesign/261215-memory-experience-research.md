@@ -188,4 +188,5 @@ DREAM 的生成与用户确认后的应用是两条不同的写路径，必须�
 - DREAM 一手调研：[261215-dream-mechanism-research.md](../261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md)
 - 状态与容错深潜：[261215-dream-state-and-fault-tolerance.md](./261215-dream-state-and-fault-tolerance.md) · [HTML 崩溃模拟](./261215-dream-state-and-fault-tolerance.html)
 - 行动卡：[261215-memory-experience-redesign.md](../../issues/261215-memory-experience-redesign.md) · [261215-dream-consolidation-mechanism.md](../../issues/261215-dream-consolidation-mechanism.md)
+- 评审交接：[261215-review-brief.md](./261215-review-brief.md)
 - 评审演示：[261215-memory-experience-presentation.html](./261215-memory-experience-presentation.html)
