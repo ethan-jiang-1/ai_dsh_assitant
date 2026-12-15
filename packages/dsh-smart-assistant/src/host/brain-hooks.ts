@@ -302,7 +302,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
         // BUG-375: serialize read-modify-write under `brain:all` and validate provenance against
         // prompt-injection / untrusted URLs before persisting.
-        return host.withBrainWriteLock('brain:all', () => {
+        return host.withBrainWriteLock('brain:all', async () => {
           const taint = host.taint.effective(sid, host.parentChainOf(sid))
           const norm = normalizeMemoryBullet(composed, { untrustedContext: taint.untrustedInput })
           const rejectReason = !norm.ok
@@ -367,8 +367,10 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
               bullet: norm.bullet,
               origin,
               untrustedContext: true,
+              attention: 'decision',
               status: 'pending',
               sessionId: sid,
+              sourceKind: 'user_chat',
               ...provenance,
               ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
             })
@@ -386,37 +388,68 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
               reason: 'This session has read external web content; queued as a 1-click confirmation banner above the composer.',
             }
           }
-          const applied = applyMemoryBullet(currentText, norm.bullet, target, {
-            ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
-          })
-          if (!applied.ok) {
+          const facade = ctx.get('cabinetMemoryWrites')
+          const rejectRemember = (reason: string) => {
             recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
               op: 'reject',
               targetFile: target,
-              reason: applied.error.slice(0, 160),
+              reason: reason.slice(0, 160),
             }, { logger: log })
-            log.warn(`remember_preference apply rejected target=${target}: ${applied.error}`)
-            return { status: 'rejected', targetFile: target, reason: applied.error }
+            log.warn(`remember_preference apply rejected target=${target}: ${reason}`)
+            return { status: 'rejected' as const, targetFile: target, reason }
           }
-          if (!applied.alreadyPresent) {
-            mkdirSync(dirname(fullPath), { recursive: true })
-            atomicWriteFileSync(fullPath, applied.nextText)
-            host.recordMemoryChange(`${target}: ${applied.normalizedBullet}`)
+          let normalizedBullet = norm.bullet
+          let replacedLine: string | undefined
+          let applyOpId: string | undefined
+
+          if (facade !== undefined) {
+            const applied = await facade.applyOperation({
+              canonicalKey: target,
+              sourceKind: 'manual_edit',
+              operation: 'append',
+              bullet: norm.bullet,
+              ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
+              untrustedContext: false,
+              summary: `${target}: ${norm.bullet}`,
+              lockHeld: true,
+            })
+            if (!applied.ok) return rejectRemember(applied.error)
+            normalizedBullet = applied.normalizedBullet ?? norm.bullet
+            replacedLine = applied.replacedLine
+            applyOpId = applied.record?.opId
+          } else {
+            const applied = applyMemoryBullet(currentText, norm.bullet, target, {
+              ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
+            })
+            if (!applied.ok) return rejectRemember(applied.error)
+            if (!applied.alreadyPresent) {
+              mkdirSync(dirname(fullPath), { recursive: true })
+              atomicWriteFileSync(fullPath, applied.nextText)
+              host.recordMemoryChange(`${target}: ${applied.normalizedBullet}`)
+            }
+            normalizedBullet = applied.normalizedBullet
+            replacedLine = applied.replacedLine
           }
+
           const proposal = createMemoryProposal({
             targetFile: target,
-            bullet: applied.normalizedBullet,
+            bullet: normalizedBullet,
             origin,
             untrustedContext: false,
+            attention: 'decision',
             status: 'applied',
             sessionId: sid,
+            sourceKind: 'user_chat',
             ...provenance,
             ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
-            ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
+            ...(replacedLine !== undefined ? { previousLine: replacedLine } : {}),
           })
           saveMemoryProposals(host.dataDir, [...existingList, proposal])
+          if (facade !== undefined && applyOpId !== undefined) {
+            facade.attachProposalIdLocked(applyOpId, proposal.id)
+          }
           recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-            op: applied.replacedLine !== undefined ? 'supersede' : 'apply',
+            op: replacedLine !== undefined ? 'supersede' : 'apply',
             targetFile: target,
             rev: host.getMemoryRevision(),
           }, { logger: log })
@@ -424,8 +457,8 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             status: 'applied',
             proposalId: proposal.id,
             targetFile: target,
-            bullet: applied.normalizedBullet,
-            replaced: applied.replacedLine !== undefined,
+            bullet: normalizedBullet,
+            replaced: replacedLine !== undefined,
           }
         })
       },

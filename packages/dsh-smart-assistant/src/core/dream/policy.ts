@@ -176,6 +176,7 @@ export function evaluateDreamDue(input: {
   readonly trigger: DreamTriggerKind
   readonly nowIso: string
   readonly lastDeepRunAt?: string
+  readonly baselineAt?: string
   readonly sourceFingerprint: string
   readonly lastSourceFingerprint?: string
   readonly budget: MemoryBudgetReport
@@ -211,9 +212,12 @@ export function evaluateDreamDue(input: {
     return { due: false, reason: 'not_yet_due', pressure }
   }
 
-  return {
-    due: true,
-    reason: pressure ? 'budget_pressure_75pct' : 'initial_consolidation',
-    pressure,
+  if (pressure) {
+    return { due: true, reason: 'budget_pressure_75pct', pressure }
   }
+  const baseMs = input.baselineAt !== undefined ? Date.parse(input.baselineAt) : Number.NaN
+  if (Number.isFinite(baseMs) && Number.isFinite(nowMs) && nowMs - baseMs >= DREAM_INTERVAL_DAYS * DAY_MS) {
+    return { due: true, reason: 'interval_7d_elapsed', pressure }
+  }
+  return { due: false, reason: 'not_yet_due', pressure }
 }

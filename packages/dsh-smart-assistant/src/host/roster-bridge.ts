@@ -317,12 +317,22 @@ export class CabinetRosterService extends Service {
     }, 'cabinet-roster.dispatchTools')
 
     ctx.effect(() => {
-      void this.reconcileSeats().catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err)
-        this.seats.setReconcileError(message)
-        this.log.warn(`initial seat reconciliation failed: ${message}`)
+      void this.reconcileSeats()
+        .then(() => {
+          ctx.get('cabinetDream')?.maybeScheduleDream('startup')
+        })
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err)
+          this.seats.setReconcileError(message)
+          this.log.warn(`initial seat reconciliation failed: ${message}`)
+        })
+      const offIdle = ctx.on('agent/status', ({ agent, status }) => {
+        if (status !== 'idle') return
+        if (agent.session.header.origin === 'subagent') return
+        if (ctx.cabinetHost.classifySessionRole(agent) === 'ephemeral') return
+        ctx.get('cabinetDream')?.maybeScheduleDream('idle')
       })
-      return () => {}
+      return () => { offIdle() }
     }, 'cabinet-roster.reconcile')
 
     // BUG-636: Block direct native top-bar preset switches on active bound seat / matter sessions

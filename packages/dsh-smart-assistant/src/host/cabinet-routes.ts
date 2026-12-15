@@ -14,10 +14,12 @@ import {
   handleCommitments,
   handleConflict,
   handleFile,
+  handleMemoryItem,
   handleMemoryProposal,
   handlePinMemory,
 } from './routes/brain-routes.ts'
 import { handleDeliverable, handleSource } from './routes/deliverable-routes.ts'
+import { handleDream } from './routes/dream-routes.ts'
 import { handleGrowth } from './routes/growth-routes.ts'
 import { handleGetState, handlePostDesk, handlePostSeat, handleSeatDirect } from './routes/state-and-seat.ts'
 import { handleDispatch, handleInbox, handleMatter, handleRoutine, handleTurnIntent } from './routes/workflow-routes.ts'
@@ -35,8 +37,10 @@ export function registerCabinetRoutes(
     { path: '/api/cabinet.seat-direct', methods: ['POST'] as const, handler: (req: Request) => handleSeatDirect(host, roster, req) },
     { path: '/api/cabinet.desk', methods: ['POST'] as const, handler: (req: Request) => handlePostDesk(host, roster, req) },
     { path: '/api/cabinet.file', methods: ['GET', 'POST'] as const, handler: (req: Request) => handleFile(host, req) },
-    { path: '/api/cabinet.conflict', methods: ['POST'] as const, handler: (req: Request) => handleConflict(host, req) },
-    { path: '/api/cabinet.memory-proposal', methods: ['POST'] as const, handler: (req: Request) => handleMemoryProposal(host, req) },
+    { path: '/api/cabinet.memory-item', methods: ['POST'] as const, handler: (req: Request) => handleMemoryItem(ctx, host, req) },
+    { path: '/api/cabinet.dream', methods: ['GET', 'POST'] as const, handler: (req: Request) => handleDream(ctx, host, req) },
+    { path: '/api/cabinet.conflict', methods: ['POST'] as const, handler: (req: Request) => handleConflict(ctx, host, req) },
+    { path: '/api/cabinet.memory-proposal', methods: ['POST'] as const, handler: (req: Request) => handleMemoryProposal(ctx, host, req) },
     { path: '/api/cabinet.growth', methods: ['POST'] as const, handler: (req: Request) => handleGrowth(ctx, host, roster, req) },
     { path: '/api/cabinet.inbox', methods: ['POST'] as const, handler: (req: Request) => handleInbox(ctx, host, roster, req) },
     { path: '/api/cabinet.dispatch', methods: ['POST'] as const, handler: (req: Request) => handleDispatch(roster, req) },

@@ -132,25 +132,34 @@ export async function writeBrainFile(
   }
 }
 
-/** BUG-112: recent memory provenance of every status, never TTL-truncated. */
+/** BUG-112 + D3: preserve all live `applied` provenance records plus newest historical records. */
 export function selectMemoryProposalHistory(dataDir: string): readonly MemoryProposalRecord[] {
   const loaded = loadMemoryProposals(dataDir)
   if (loaded.kind !== 'ok') return []
-  return loaded.value.slice(-MEMORY_HISTORY_LIMIT)
+  const records = loaded.value
+  const tailIndices = new Set<number>()
+  const start = Math.max(0, records.length - MEMORY_HISTORY_LIMIT)
+  for (let i = start; i < records.length; i += 1) tailIndices.add(i)
+  return records.filter((p, i) => p.status === 'applied' || tailIndices.has(i))
 }
 
+/** Dual-bucket active proposal selector: `decision` & recent receipts + bounded `optional` items. */
 export function selectActiveMemoryProposals(dataDir: string): readonly MemoryProposalRecord[] {
   const loaded = loadMemoryProposals(dataDir)
   if (loaded.kind !== 'ok') return []
   const now = Date.now()
-  return loaded.value
-    .filter((p) => {
-      if (p.status === 'pending') return true
-      if (p.status === 'applied') {
-        const ts = Date.parse(p.createdAt)
-        return Number.isFinite(ts) && now - ts <= RECEIPT_TTL_MS
-      }
-      return false
-    })
-    .slice(-6)
+  const primaryItems: MemoryProposalRecord[] = []
+  const optionalItems: MemoryProposalRecord[] = []
+  for (const p of loaded.value) {
+    if (p.status === 'pending') {
+      if (p.attention === 'optional') optionalItems.push(p)
+      else primaryItems.push(p)
+      continue
+    }
+    if (p.status === 'applied') {
+      const ts = Date.parse(p.createdAt)
+      if (Number.isFinite(ts) && now - ts <= RECEIPT_TTL_MS) primaryItems.push(p)
+    }
+  }
+  return [...primaryItems, ...optionalItems.slice(-6)]
 }

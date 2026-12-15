@@ -20,6 +20,7 @@ import {
   SEAT_MANIFEST_FILE,
   atomicWriteFileSync,
   cloneSeatSafe,
+  computeMemoryPromptBudget,
   expandHomePrefix,
   isForbiddenAuthorizedDir,
   loadConflicts,
@@ -53,6 +54,8 @@ import { listDeliverableBundles } from './deliverable-routes.ts'
 import {
   errorMessage,
   jsonRes,
+  openBrainBoundary,
+  readBrainFile,
   readJsonBody,
   routeErrorResponse,
   selectActiveMemoryProposals,
@@ -335,6 +338,8 @@ function restoreSeatSpec(
 }
 
 export async function handleGetState(ctx: Context, host: CabinetHostService, roster: CabinetRosterService): Promise<Response> {
+  const facade = ctx.get('cabinetMemoryWrites')
+  if (facade !== undefined) await facade.whenReady()
   const manifest = host.getManifest()
   const loadedConflicts = loadConflicts(host.dataDir)
   const conflictsError = loadedConflicts.kind !== 'ok'
@@ -484,6 +489,16 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const growth = ctx.get('cabinetGrowth')
   const growthProposals = toGrowthProposalViews(growth?.getActiveProposals() ?? [])
   const growthTelemetry = growth?.getTelemetry()
+  const brainBoundary = openBrainBoundary(host, false)
+  const userRead = readBrainFile(brainBoundary, 'USER.md')
+  const sharedRead = readBrainFile(brainBoundary, 'shared/MEMORY.md')
+  const memoryBudget = computeMemoryPromptBudget(
+    userRead.kind === 'ok' ? userRead.content : '',
+    sharedRead.kind === 'ok' ? sharedRead.content : '',
+  )
+  const dream = ctx.get('cabinetDream')
+  const dreamStatus = dream?.getStatusSummary()
+  const recentMemoryApplies = facade?.listRecentApplies(30) ?? []
   return jsonRes({
     ok: true,
     dataDir: host.dataDir,
@@ -506,6 +521,9 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     memoryProposals,
     ...(memoryProposalsError ? { memoryProposalsError: true } : {}),
     memoryProposalHistory,
+    memoryBudget,
+    ...(dreamStatus !== undefined ? { dreamStatus } : {}),
+    recentMemoryApplies,
     growthProposals,
     ...(growthTelemetry !== undefined ? { growthTelemetry } : {}),
     inboxArrivals,

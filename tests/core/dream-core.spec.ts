@@ -194,6 +194,38 @@ describe('D1: pure core DREAM contract, dual-bucket retention & line-level undo'
       budget: budgetHigh,
     })
     expect(pressureDue.due).toBe(true)
+
+    // Day-0 quietness: brand-new home with low budget & < 7d baseline stays quiet on auto triggers
+    const day0Quiet = evaluateDreamDue({
+      trigger: 'startup',
+      nowIso: now,
+      baselineAt: now,
+      sourceFingerprint: 'fp-day0',
+      budget: budgetOk,
+    })
+    expect(day0Quiet.due).toBe(false)
+    expect(day0Quiet.reason).toBe('not_yet_due')
+
+    // First auto run IS due once baseline is >= 7d old or budget reaches 75% pressure
+    const first7dDue = evaluateDreamDue({
+      trigger: 'startup',
+      nowIso: now,
+      baselineAt: '2026-12-07T00:00:00.000Z',
+      sourceFingerprint: 'fp-day7',
+      budget: budgetOk,
+    })
+    expect(first7dDue.due).toBe(true)
+    expect(first7dDue.reason).toBe('interval_7d_elapsed')
+
+    const firstPressureDue = evaluateDreamDue({
+      trigger: 'startup',
+      nowIso: now,
+      baselineAt: now,
+      sourceFingerprint: 'fp-press',
+      budget: budgetHigh,
+    })
+    expect(firstPressureDue.due).toBe(true)
+    expect(firstPressureDue.reason).toBe('budget_pressure_75pct')
   })
 
   it('restricts deterministic auto-clean strictly to exact/whitespace duplicates & factory placeholders without colon reformatting', () => {

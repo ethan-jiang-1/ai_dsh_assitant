@@ -17,14 +17,24 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { installBrainHooks, type BrainHooksHandle } from './host/brain-hooks.ts'
 import { installDiagnosticsCommand } from './host/diagnostics-command.ts'
+import { DreamCoordinator } from './host/dream-coordinator.ts'
 import { installGrowthCoordinator, type CabinetGrowthCoordinator } from './host/growth-coordinator.ts'
 import { installIfcHooks } from './host/ifc-hooks.ts'
+import { MemoryWriteFacade } from './host/memory-write-facade.ts'
 import { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
 import { installScopedSkillProviders } from './host/skill-provider.ts'
 import { installToolPolicyHooks } from './host/tool-policy-hooks.ts'
 import { installVerifyTools } from './host/verify-tool.ts'
 
 export { CabinetHostService, type CabinetHostConfig, type CabinetPackSource } from './host/service.ts'
+export type { DreamCoordinator, DreamCoordinatorOptions, DreamRequestOutcome } from './host/dream-coordinator.ts'
+export type {
+  MemoryWriteFacade,
+  ApplyMemoryWriteInput,
+  ApplyMemoryWriteResult,
+  ResolveAttentionResult,
+  UndoMemoryApplyResult,
+} from './host/memory-write-facade.ts'
 export type { BrainHooksHandle } from './host/brain-hooks.ts'
 export type { CabinetGrowthCoordinator } from './host/growth-coordinator.ts'
 export type {
@@ -54,6 +64,8 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     cabinetBrain?: BrainHooksHandle
     cabinetGrowth?: CabinetGrowthCoordinator
+    cabinetMemoryWrites?: MemoryWriteFacade
+    cabinetDream?: DreamCoordinator
   }
 }
 
@@ -71,6 +83,8 @@ export const Config: Schema<Config> = Schema.object({
 
 export function apply(ctx: Context, config: Config = {}): void {
   const host = new CabinetHostService(ctx, config)
+  const memoryWrites = new MemoryWriteFacade(host)
+  ctx.provide('cabinetMemoryWrites', memoryWrites)
   installIfcHooks(ctx, host)
   installToolPolicyHooks(ctx, host)
   const brainHooks = installBrainHooks(ctx, host)
@@ -79,6 +93,8 @@ export function apply(ctx: Context, config: Config = {}): void {
   installScopedSkillProviders(ctx, host)
   const growth = installGrowthCoordinator(ctx, host)
   ctx.provide('cabinetGrowth', growth)
+  const dream = new DreamCoordinator(ctx, host, memoryWrites)
+  ctx.provide('cabinetDream', dream)
   if (config.diagnosticsCommand === true) {
     installDiagnosticsCommand(ctx, host)
   }

@@ -99,9 +99,9 @@ opened: 2026-12-15
 
 | 切片 | 状态 | 目标交付面与关键内容 | 验证要求（实现时逐项补真实 SHA 与实测） |
 |---|---|---|---|
-| **D1：纯核契约、双桶与行级撤销算法** | 待推进 | `src/core/dream/` + `core/index.ts`（schema、1,875/2,250 阈值、排除 `hits` 指纹、极窄重复/模板规则、`opKey`、双桶/活溯源保留、`linePatch` 逆补丁） | 核心单测与负控往返测试先红后绿；零 `@deepseek-ai/*` 导入 |
-| **D2：`guard.ts` 整树硬守卫与路径封禁** | 待推进 | `src/core/ifc/paths.ts`、`src/core/ifc/guard.ts`（将 `<dataDir>/shared/dream` 全后缀及祖先递归检索对全档位/全工具硬拒读写） | `guard` 对抗与随机属性测试先红后绿（覆盖 `.txt`/`.jsonl`/`glob`/`grep`/MCP） |
-| **D3：统一写门面 `MemoryWriteFacade` 与宿主耐久作业** | 待推进 | `src/host/`（统一写门面、启动 `brain:all` 首槽恢复、纤维 UUID + `dispose()` Abort、`reconcileSeats()` + `agentDefaultModel` + 低推理、`DreamCoordinator` 与路由、`needs_attention` 解决/索引重建） | 宿主故障注入全矩阵 + HMR 并发 + 双桶长周期测试先红后绿 |
+| **D1：纯核契约、双桶与行级撤销算法** | 已完成 | `src/core/dream/` + `core/index.ts`（schema、1,875/2,250 阈值、排除 `hits` 指纹、极窄重复/模板规则、`opKey`、双桶/活溯源保留、`linePatch` 逆补丁） | 提交 `17f85ec`；先红后绿：`dream-core.spec.ts` 8/8 + `brain-and-verify.spec.ts` 36/36 + `growth-action-parity.spec.ts` 3/3 + `pnpm build` / `typecheck` / `lint` / `dup` / `verify` 17/17 全绿；零 `@deepseek-ai/*` 导入 |
+| **D2：`guard.ts` 整树硬守卫与路径封禁** | 已完成 | `src/core/ifc/paths.ts`、`src/core/ifc/guard.ts`、`src/core/ifc/calc.ts`（将 `<dataDir>/shared/dream` 全后缀及祖先递归检索对全档位/全工具/沙箱计算器硬拒读写） | 提交 `9995beb`；先红后绿：`dream-guard-matrix.spec.ts` 2/2 + `ifc-and-calc.spec.ts` 29/29 + `security-tool-matrix.spec.ts` 5/5 + `ifc-taint-hardening.spec.ts` 13/13（含 `shared/` 祖先 grep 硬拒 + `advisors/`/`confidentialDir` 污点防线）+ `lint` / `dup` 全绿 |
+| **D3：统一写门面 `MemoryWriteFacade` 与宿主耐久作业** | 已完成 | `src/host/memory-write-facade.ts`、`src/host/dream-coordinator.ts`、`src/host/routes/dream-routes.ts`、`src/host/routes/brain-routes.ts`（`/api/cabinet.memory-item` + 冲突/提案/remember_preference 接管）、`src/host/routes/state-and-seat.ts`、`src/host/roster-bridge.ts`（`reconcileSeats()` 后 + `agent/status` 空闲触发，Day-0 静默不空转） | 先红后绿：`dream-coordinator-and-facade.spec.ts` 9/9 + `dream-core.spec.ts` 8/8 + `cabinet-host-hmr-safety.spec.ts` 4/4 + 全量 `tests/host/` & `tests/core/` 64 文件 486/486 绿；`build` + `typecheck` 5/5 + `oxlint` 0 告警 + `jscpd` 0 克隆 + `verify --fast` Gate 01–10 & 12–16 全绿 |
 | **D4：二级整理恢复 UI、跨卡联调、合同与 Note 收口** | 待推进 | `src/client/panels/dream-tab.tsx`、双语词条、与 `M1–M4` 跨卡真实浏览器旅程（整理→确认→新增→行级撤销→故障恢复）、同步 `docs/contracts/` 与 `` `notes/implemented/feature/...` `` | `pnpm check`、`pnpm e2e`、`pnpm probe:gates`、`pnpm check:ci` 全绿 |
 
 ## 仍未取

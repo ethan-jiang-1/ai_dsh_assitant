@@ -9,11 +9,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
+  addDreamSuppression,
   applyConflictClaim,
   applyMemoryBullet,
   checkMemoryCap,
+  createMemoryProposal,
   enqueueConflict,
   findConflictingLine,
+  findProposalForLine,
   findReplacementTargetLine,
   loadConflicts,
   loadMemoryProposals,
@@ -25,9 +28,11 @@ import {
   saveConflicts,
   saveMemoryProposals,
   updateCommitmentsMarkdown,
+  type MemoryApplyRecord,
   type MemoryProposalRecord,
   type SafeBoundaryFs,
 } from '../../core/index.ts'
+import type { MemoryWriteFacade } from '../memory-write-facade.ts'
 import type { CabinetHostService } from '../service.ts'
 import {
   BRAIN_NON_MEMORY_MAX_BYTES,
@@ -39,6 +44,7 @@ import {
   resolveEditableBrainKey,
   seatIdFromBrainKey,
   selectActiveMemoryProposals,
+  selectMemoryProposalHistory,
   writeBrainFile,
 } from './shared.ts'
 
@@ -98,7 +104,7 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
   })
 }
 
-export async function handleConflict(host: CabinetHostService, request: Request): Promise<Response> {
+export async function handleConflict(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
     return jsonRes({ ok: false, error: 'id and resolution are required.' }, 400)
@@ -108,6 +114,9 @@ export async function handleConflict(host: CabinetHostService, request: Request)
   if (resolution !== 'keep_existing' && resolution !== 'accept_proposed') {
     return jsonRes({ ok: false, error: 'resolution must be keep_existing or accept_proposed.' }, 400)
   }
+  const facade: MemoryWriteFacade | undefined = ctx.get('cabinetMemoryWrites')
+  if (facade !== undefined) await facade.whenReady()
+
   return host.withBrainWriteLock('brain:all', async () => {
     const loaded = loadConflicts(host.dataDir)
     if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'conflicts.json unreadable.' }, 500)
@@ -119,6 +128,7 @@ export async function handleConflict(host: CabinetHostService, request: Request)
       return jsonRes({ ok: false, error: `Conflict ${target.id} is already resolved (${target.status}).` }, 409)
     }
     let writtenFileKey: string | undefined
+    let applyRecord: MemoryApplyRecord | undefined
     if (resolution === 'accept_proposed') {
       // BUG-169: accepting an externally-sourced claim overwrites the principal's standing rule;
       // the server must not take any client's word for it without the explicit acknowledgement flag.
@@ -139,16 +149,36 @@ export async function handleConflict(host: CabinetHostService, request: Request)
       //「已采纳」mark over a write that never happened.
       if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
       if (applied.changed) {
-        const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
-        if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
-        const seatScope = seatIdFromBrainKey(canonicalKey)
-        host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedClaim}`, seatScope !== undefined ? { seatId: seatScope } : undefined)
+        if (facade !== undefined) {
+          const res = await facade.applyOperation({
+            canonicalKey,
+            sourceKind: 'conflict_resolve',
+            operation: 'append',
+            precomputedNextText: applied.nextText,
+            conflictId,
+            summary: `${canonicalKey}: ${applied.normalizedClaim}`,
+            lockHeld: true,
+          })
+          if (!res.ok) return jsonRes({ ok: false, error: res.error }, res.status)
+          applyRecord = res.record
+        } else {
+          const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
+          if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+          const seatScope = seatIdFromBrainKey(canonicalKey)
+          host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedClaim}`, seatScope !== undefined ? { seatId: seatScope } : undefined)
+        }
       }
       writtenFileKey = canonicalKey
     }
     const updated = resolveConflict(loaded.value, conflictId, resolution)
     saveConflicts(host.dataDir, updated)
-    return jsonRes({ ok: true, conflicts: updated, ...(writtenFileKey !== undefined ? { writtenFileKey } : {}) })
+    return jsonRes({
+      ok: true,
+      conflicts: updated,
+      ...(writtenFileKey !== undefined ? { writtenFileKey } : {}),
+      ...(applyRecord !== undefined ? { applyRecord } : {}),
+      ...(facade !== undefined ? { recentMemoryApplies: facade.listRecentApplies(30) } : {}),
+    })
   })
 }
 
@@ -174,7 +204,7 @@ function openEditableBrainTarget(
   return { ok: true, canonicalKey, boundary, currentText: read.kind === 'ok' ? read.content : '' }
 }
 
-export async function handleMemoryProposal(host: CabinetHostService, request: Request): Promise<Response> {
+export async function handleMemoryProposal(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const parsed = await readIdAndActionBody(
     request,
     ['confirm', 'revert', 'dismiss'] as const,
@@ -182,6 +212,9 @@ export async function handleMemoryProposal(host: CabinetHostService, request: Re
   )
   if (!parsed.ok) return parsed.response
   const { id: proposalId, action, body } = parsed
+  const facade: MemoryWriteFacade | undefined = ctx.get('cabinetMemoryWrites')
+  if (facade !== undefined) await facade.whenReady()
+
   return host.withBrainWriteLock('brain:all', async () => {
     const loaded = loadMemoryProposals(host.dataDir)
     if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'memory-proposals.json unreadable.' }, 500)
@@ -196,6 +229,7 @@ export async function handleMemoryProposal(host: CabinetHostService, request: Re
     let updated: MemoryProposalRecord = target
     const seatScope = seatIdFromBrainKey(canonicalKey)
     const changeScope = seatScope !== undefined ? { seatId: seatScope } : undefined
+    let applyRecord: MemoryApplyRecord | undefined
 
     if (action === 'confirm') {
       if (target.status !== 'pending') {
@@ -207,79 +241,285 @@ export async function handleMemoryProposal(host: CabinetHostService, request: Re
       const targetDoc = openEditableBrainTarget(host, canonicalKey)
       if (!targetDoc.ok) return targetDoc.response
       const { boundary, currentText: current } = targetDoc
-      // BUG-421 / BUG-646: confirming an untrusted/pinned proposal must still stop at existing conflicts
-      // (including explicit `replaces` targets) inside the write lock instead of silently overwriting.
-      const conflicting = target.replaces === undefined
-        ? findConflictingLine(current, target.bullet)
-        : (target.untrustedContext ? findReplacementTargetLine(current, target.bullet, target.replaces) : undefined)
-      if (conflicting !== undefined) {
-        const loadedConflicts = loadConflicts(host.dataDir)
-        const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
-        const queued = enqueueConflict(conflictList, {
-          targetFile: canonicalKey,
-          existingClaim: conflicting,
-          proposedClaim: target.bullet,
-          sourceSessionId: target.sessionId,
-          untrusted: target.untrustedContext,
-        })
-        saveConflicts(host.dataDir, queued)
-        updated = { ...target, status: 'dismissed' }
-        saveMemoryProposals(host.dataDir, loaded.value.map((p, i) => (i === idx ? updated : p)))
-        return jsonRes({
-          ok: true,
-          conflictQueued: true,
-          proposal: updated,
-          conflict: queued[queued.length - 1],
-          memoryProposals: selectActiveMemoryProposals(host.dataDir),
-        })
+      const opKind = target.operation ?? 'append'
+
+      if (opKind === 'append') {
+        // BUG-421 / BUG-646: confirming an untrusted/pinned proposal must still stop at existing conflicts
+        // (including explicit `replaces` targets) inside the write lock instead of silently overwriting.
+        const conflicting = target.replaces === undefined
+          ? findConflictingLine(current, target.bullet)
+          : (target.untrustedContext ? findReplacementTargetLine(current, target.bullet, target.replaces) : undefined)
+        if (conflicting !== undefined) {
+          const loadedConflicts = loadConflicts(host.dataDir)
+          const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+          const queued = enqueueConflict(conflictList, {
+            targetFile: canonicalKey,
+            existingClaim: conflicting,
+            proposedClaim: target.bullet,
+            sourceSessionId: target.sessionId,
+            untrusted: target.untrustedContext,
+          })
+          saveConflicts(host.dataDir, queued)
+          updated = { ...target, status: 'dismissed' }
+          saveMemoryProposals(host.dataDir, loaded.value.map((p, i) => (i === idx ? updated : p)))
+          return jsonRes({
+            ok: true,
+            conflictQueued: true,
+            proposal: updated,
+            conflict: queued[queued.length - 1],
+            memoryProposals: selectActiveMemoryProposals(host.dataDir),
+          })
+        }
       }
-      const applied = applyMemoryBullet(current, target.bullet, canonicalKey, {
-        ...(target.replaces !== undefined ? { replaces: target.replaces } : {}),
-        untrustedContext: target.untrustedContext,
-      })
-      if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
-      if (!applied.alreadyPresent) {
-        const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
-        if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
-        host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedBullet}`, changeScope)
-      }
-      updated = {
-        ...target,
-        bullet: applied.normalizedBullet,
-        status: 'applied',
-        ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
+
+      if (facade !== undefined) {
+        const applied = await facade.applyOperation({
+          canonicalKey,
+          sourceKind: target.dreamRunId !== undefined ? 'dream_apply' : 'manual_edit',
+          operation: opKind,
+          bullet: target.bullet,
+          ...(target.targetLines !== undefined ? { targetLines: target.targetLines } : {}),
+          ...(target.replaces !== undefined ? { replaces: target.replaces } : {}),
+          untrustedContext: target.untrustedContext,
+          proposalId: target.id,
+          ...(target.dreamRunId !== undefined ? { dreamRunId: target.dreamRunId } : {}),
+          ...(target.opKey !== undefined ? { opKey: target.opKey } : {}),
+          summary: `${canonicalKey}: ${target.bullet}`,
+          lockHeld: true,
+        })
+        if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, applied.status)
+        applyRecord = applied.record
+        updated = {
+          ...target,
+          bullet: applied.normalizedBullet ?? target.bullet,
+          status: 'applied',
+          ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
+        }
+      } else {
+        const applied = applyMemoryBullet(current, target.bullet, canonicalKey, {
+          ...(target.replaces !== undefined ? { replaces: target.replaces } : {}),
+          untrustedContext: target.untrustedContext,
+        })
+        if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
+        if (!applied.alreadyPresent) {
+          const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
+          if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+          host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedBullet}`, changeScope)
+        }
+        updated = {
+          ...target,
+          bullet: applied.normalizedBullet,
+          status: 'applied',
+          ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
+        }
       }
     } else if (action === 'revert') {
       if (target.status !== 'applied') {
         return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)
       }
-      const boundary = openBrainBoundary(host, false)
-      const read = readBrainFile(boundary, canonicalKey)
-      if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
-      const current = read.kind === 'ok' ? read.content : ''
-      const reverted = revertMemoryBullet(current, target.bullet, target.previousLine)
-      // BUG-167: claiming「已撤回」without touching the file is a lie; if the bullet is no longer on
-      // disk, say so instead of marking the proposal reverted.
-      if (!reverted.removed) {
-        return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to revert.` }, 409)
+      const linkedApply = facade?.listRecentApplies(100).find(r => r.proposalId === target.id && r.status === 'committed')
+      if (facade !== undefined && linkedApply !== undefined) {
+        const undoRes = await facade.undoApply(linkedApply.opId, { lockHeld: true })
+        if (!undoRes.ok) {
+          return jsonRes({
+            ok: false,
+            ...(undoRes.errorCode !== undefined ? { errorCode: undoRes.errorCode } : {}),
+            ...(undoRes.record !== undefined ? { record: undoRes.record } : {}),
+            error: undoRes.error,
+          }, undoRes.status)
+        }
+        applyRecord = undoRes.record
+        updated = { ...target, status: 'reverted' }
+      } else {
+        const boundary = openBrainBoundary(host, false)
+        const read = readBrainFile(boundary, canonicalKey)
+        if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+        const current = read.kind === 'ok' ? read.content : ''
+        const reverted = revertMemoryBullet(current, target.bullet, target.previousLine)
+        // BUG-167: claiming「已撤回」without touching the file is a lie; if the bullet is no longer on
+        // disk, say so instead of marking the proposal reverted.
+        if (!reverted.removed) {
+          return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to revert.` }, 409)
+        }
+        const writeBoundary = boundary ?? openBrainBoundary(host, true)
+        const written = await writeBrainFile(writeBoundary, canonicalKey, reverted.nextText)
+        if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+        host.recordMemoryChange(`Reverted from ${canonicalKey}: ${target.bullet}`, changeScope)
+        updated = { ...target, status: 'reverted' }
       }
-      const writeBoundary = boundary ?? openBrainBoundary(host, true)
-      const written = await writeBrainFile(writeBoundary, canonicalKey, reverted.nextText)
-      if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
-      host.recordMemoryChange(`Reverted from ${canonicalKey}: ${target.bullet}`, changeScope)
-      updated = { ...target, status: 'reverted' }
     } else {
       // BUG-147: an applied proposal may only be reverted. Dismissing it would drop the 1-click
       // undo (`revert` rejects non-applied records) while leaving the bullet on disk forever.
       if (target.status !== 'pending') {
         return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
       }
+      if (target.opKey !== undefined) {
+        addDreamSuppression(host.dataDir, target.opKey, 'dismissed')
+      }
       updated = { ...target, status: 'dismissed' }
     }
 
     const nextList = loaded.value.map((p, i) => (i === idx ? updated : p))
     saveMemoryProposals(host.dataDir, nextList)
-    return jsonRes({ ok: true, proposal: updated, memoryProposals: selectActiveMemoryProposals(host.dataDir) })
+    return jsonRes({
+      ok: true,
+      proposal: updated,
+      ...(applyRecord !== undefined ? { applyRecord } : {}),
+      memoryProposals: selectActiveMemoryProposals(host.dataDir),
+      memoryProposalHistory: selectMemoryProposalHistory(host.dataDir),
+      ...(facade !== undefined ? { recentMemoryApplies: facade.listRecentApplies(30) } : {}),
+    })
+  })
+}
+
+function isEditableMemoryOnlyKey(canonicalKey: string): boolean {
+  return canonicalKey === 'USER.md'
+    || canonicalKey === 'shared/MEMORY.md'
+    || /^advisors\/[^/]+\/MEMORY\.md$/u.test(canonicalKey)
+}
+
+export async function handleMemoryItem(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  if (body === undefined || typeof body.action !== 'string') {
+    return jsonRes({ ok: false, error: 'action is required.' }, 400)
+  }
+
+  const facade = ctx.get('cabinetMemoryWrites')
+  if (facade === undefined) return jsonRes({ ok: false, error: 'Memory write facade unavailable.' }, 503)
+  await facade.whenReady()
+
+  if (body.action === 'undo') {
+    const opId = typeof body.opId === 'string' ? body.opId.trim() : ''
+    if (opId === '') return jsonRes({ ok: false, error: 'opId is required for undo.' }, 400)
+    const undone = await facade.undoApply(opId)
+    if (!undone.ok) {
+      return jsonRes({
+        ok: false,
+        ...(undone.errorCode !== undefined ? { errorCode: undone.errorCode } : {}),
+        ...(undone.record !== undefined ? { record: undone.record } : {}),
+        ...(undone.beforeText !== undefined ? { beforeText: undone.beforeText } : {}),
+        ...(undone.currentText !== undefined ? { currentText: undone.currentText } : {}),
+        error: undone.error,
+      }, undone.status)
+    }
+    const conflictsRes = loadConflicts(host.dataDir)
+    return jsonRes({
+      ok: true,
+      key: undone.record.targetFile,
+      content: undone.text,
+      sha256: undone.sha256,
+      record: undone.record,
+      memoryProposals: selectActiveMemoryProposals(host.dataDir),
+      memoryProposalHistory: selectMemoryProposalHistory(host.dataDir),
+      recentMemoryApplies: facade.listRecentApplies(30),
+      ...(conflictsRes.kind === 'ok' ? { conflicts: conflictsRes.value } : {}),
+    })
+  }
+
+  const rawTarget = typeof body.targetFile === 'string' ? body.targetFile : ''
+  const canonicalKey = resolveEditableBrainKey(host, rawTarget)
+  if (canonicalKey === undefined || !isEditableMemoryOnlyKey(canonicalKey)) {
+    return jsonRes({ ok: false, error: `Memory target file not allowed: ${rawTarget}` }, 403)
+  }
+
+  const expectedSha256 = typeof body.expectedSha256 === 'string' && body.expectedSha256.trim() !== ''
+    ? body.expectedSha256.trim()
+    : undefined
+
+  const itemAction = body.action
+  if (itemAction !== 'add' && itemAction !== 'edit' && itemAction !== 'delete') {
+    return jsonRes({ ok: false, error: `Unsupported memory-item action: ${itemAction}` }, 400)
+  }
+
+  const bullet = typeof body.bullet === 'string' ? body.bullet : ''
+  const targetLine = typeof body.targetLine === 'string' ? body.targetLine.trim() : ''
+  const replaces = typeof body.replaces === 'string' && body.replaces.trim() !== '' ? body.replaces.trim() : undefined
+
+  if ((itemAction === 'add' || itemAction === 'edit') && bullet.trim() === '') {
+    return jsonRes({ ok: false, error: 'bullet is required.' }, 400)
+  }
+  if ((itemAction === 'edit' || itemAction === 'delete') && targetLine === '') {
+    return jsonRes({ ok: false, error: 'targetLine is required.' }, 400)
+  }
+
+  return facade.runLocked(async () => {
+    const operation = itemAction === 'add'
+      ? 'append'
+      : (itemAction === 'edit' ? 'rewrite' : 'delete')
+
+    if (itemAction === 'add' && replaces === undefined && (canonicalKey === 'USER.md' || canonicalKey === 'shared/MEMORY.md')) {
+      const read = readBrainFile(openBrainBoundary(host, false), canonicalKey)
+      const currentText = read.kind === 'ok' ? read.content : ''
+      const conflicting = findConflictingLine(currentText, bullet)
+      if (conflicting !== undefined) {
+        return jsonRes({
+          ok: false,
+          errorCode: 'same_heading_conflict',
+          existingClaim: conflicting,
+          error: `An existing entry with the same label differs: "${conflicting}"`,
+        }, 409)
+      }
+    }
+
+    const applied = await facade.applyOperation({
+      canonicalKey,
+      sourceKind: 'manual_edit',
+      operation,
+      ...(operation !== 'delete' ? { bullet } : {}),
+      ...(targetLine !== '' ? { targetLines: [targetLine] } : {}),
+      ...(replaces !== undefined ? { replaces } : {}),
+      ...(expectedSha256 !== undefined ? { expectedSha256 } : {}),
+      summary: `${canonicalKey}: ${itemAction} memory item`,
+      lockHeld: true,
+    })
+
+    if (!applied.ok) {
+      return jsonRes({
+        ok: false,
+        ...(applied.errorCode !== undefined ? { errorCode: applied.errorCode } : {}),
+        ...(applied.currentSha256 !== undefined ? { currentSha256: applied.currentSha256 } : {}),
+        error: applied.error,
+      }, applied.status)
+    }
+
+    if (applied.changed && applied.record !== undefined && (canonicalKey === 'USER.md' || canonicalKey === 'shared/MEMORY.md')) {
+      const nowIso = new Date().toISOString()
+      const loadedProps = loadMemoryProposals(host.dataDir)
+      const props = loadedProps.kind === 'ok' ? [...loadedProps.value] : []
+      if ((itemAction === 'add' || itemAction === 'edit') && applied.normalizedBullet !== undefined) {
+        const prior = itemAction === 'edit' ? findProposalForLine(props, targetLine, canonicalKey) : undefined
+        const record = createMemoryProposal({
+          targetFile: canonicalKey,
+          bullet: applied.normalizedBullet,
+          origin: 'user-explicit',
+          untrustedContext: false,
+          status: 'applied',
+          sessionId: prior?.sessionId ?? 'manual',
+          sourceKind: 'manual_edit',
+          editedAt: nowIso,
+          nowIso,
+          ...(prior?.sourceQuote !== undefined ? { sourceQuote: prior.sourceQuote } : {}),
+          ...(prior?.synthesis !== undefined ? { synthesis: prior.synthesis } : {}),
+          ...(prior?.scope !== undefined ? { scope: prior.scope } : {}),
+          ...(prior?.reviewTrigger !== undefined ? { reviewTrigger: prior.reviewTrigger } : {}),
+          ...(itemAction === 'edit' ? { previousLine: targetLine } : {}),
+        })
+        saveMemoryProposals(host.dataDir, [...props, record])
+        facade.attachProposalIdLocked(applied.record.opId, record.id)
+      }
+    }
+
+    return jsonRes({
+      ok: true,
+      key: canonicalKey,
+      changed: applied.changed,
+      content: applied.text,
+      sha256: applied.sha256,
+      ...(applied.record !== undefined ? { record: applied.record } : {}),
+      memoryProposals: selectActiveMemoryProposals(host.dataDir),
+      memoryProposalHistory: selectMemoryProposalHistory(host.dataDir),
+      recentMemoryApplies: facade.listRecentApplies(30),
+    })
   })
 }
 
