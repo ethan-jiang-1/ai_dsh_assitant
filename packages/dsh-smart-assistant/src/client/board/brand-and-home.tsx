@@ -164,7 +164,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     slots.inject('sidebar.brand.name', () => slots.register({ name: 'sidebar.brand.name' }, createSafeBrandName(ctx, store))),
     slots.inject('conversation.hero.brand.mark', () => slots.register({ name: 'conversation.hero.brand.mark' }, CabinetHeroBrandMark as never)),
     slots.inject('main', () => slots.register({ name: 'main', key: CABINET_HOME_PANEL_ID }, createHomeRedirectPanel(ctx, store) as never)),
-    slots.inject('settings.general.item', () => slots.register({ name: 'settings.general.item', id: 'developer-tools', order: 15, priority: -10 }, (() => null))),
+    slots.inject('settings.general.group.display.item', () => slots.register({ name: 'settings.general.group.display.item', id: 'developer-tools', order: 15, priority: -10 }, (() => null))),
   ])
   ctx.effect(() => {
     const activePanel = (): string | null => ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null

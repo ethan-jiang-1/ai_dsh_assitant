@@ -183,7 +183,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
     expect(ctx.get('cabinetRoster')).toBeUndefined()
   })
 
-  it('S2 Rung 4: disableNativeTools prunes preset-ancestor tools (tool-schedule) via DSH 0.2.2 tools.restrict(), hides prompt section, keeps peer intact, and unwinds on dispose', async () => {
+  it('S2 Rung 4: disableNativeTools prunes preset-ancestor tools (tool-schedule) via DSH tools.restrict(), hides prompt section, keeps peer intact, and unwinds on dispose', async () => {
     const home = makeHome('preset-restrict')
     const savedAgentsHome = process.env.DSH_AGENTS_HOME
     process.env.DSH_AGENTS_HOME = join(home, 'agents-home')

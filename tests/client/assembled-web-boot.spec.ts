@@ -86,7 +86,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
     }, { timeout: 5_000 })
   })
 
-  it('enforces a closed-set audit over live DSH 0.2.2 client slots, shortcuts, context-menu kinds, and theme tokens', async () => {
+  it('enforces a closed-set audit over live DSH client slots, shortcuts, context-menu kinds, and theme tokens', async () => {
     const app = mountCabinetAssembledApp({ locale: 'en' })
     await waitFor(() => {
       expect(document.querySelector('[data-slot="root"]')).not.toBeNull()
@@ -118,7 +118,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
       return out
     }
     const allSlots = flattenSlots(slots.snapshot())
-    const settingsGeneral = allSlots.find(s => s.name === 'settings.general.item')
+    const settingsGeneral = allSlots.find(s => s.name === 'settings.general.group.display.item')
     expect(settingsGeneral?.occupants.some(o => o.id === 'developer-tools')).toBe(true)
     const msgActions = allSlots.find(s => s.name === 'conversation.message.actions')
     expect((msgActions?.occupants ?? []).some(o => (o.id ?? '').includes('feedback'))).toBe(false)

@@ -1707,8 +1707,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(compiledMods['panels/panels.module.css']!.css).toContain('flex:200px')
     expect(THEME_SURFACE_CSS).toContain('[data-composer-dock] > span')
     expect(THEME_SURFACE_CSS).toContain('nav:has(+ div > [data-slot="sidebar.workspaces"])')
-    expect(THEME_SURFACE_CSS).toContain('[data-slot="settings.action"] > *')
-    // BUG-454: developer-tools row is shadowed natively via settings.general.item slot (not fragile zh/en CSS)
+    expect(THEME_SURFACE_CSS).toContain('[data-slot="settings.action"] > [data-slot-item] > *')
+    // BUG-454: developer-tools row is shadowed natively via the nested display group slot (not fragile zh/en CSS)
     expect(allCompiledCss).not.toContain('显示代码工作视图')
     // BUG-456 + BUG-463: assistant message branch/fork button hidden structurally across all 8 locales
     expect(THEME_SURFACE_CSS).toContain('[data-turn-tail] [data-clock="end"] > button ~ button')
@@ -1741,7 +1741,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
         register: (opts, comp) => { registered.push({ opts: opts, comp }); return () => {} },
       },
     }, store)
-    const devShadow = registered.find(r => r.opts.name === 'settings.general.item' && r.opts.id === 'developer-tools')
+    const devShadow = registered.find(r => r.opts.name === 'settings.general.group.display.item' && r.opts.id === 'developer-tools')
     expect(devShadow).toBeDefined()
     expect(devShadow?.opts.priority).toBe(-10)
     expect((devShadow?.comp as () => unknown)()).toBeNull()

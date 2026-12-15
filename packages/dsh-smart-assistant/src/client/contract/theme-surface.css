@@ -110,7 +110,7 @@ nav:has(+ div [data-dsha-board]) {
   display: none;
 }
 
-[data-slot="settings.action"] > * {
+[data-slot="settings.action"] > [data-slot-item] > * {
   display: none;
 }
 

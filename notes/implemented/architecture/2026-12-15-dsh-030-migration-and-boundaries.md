@@ -23,6 +23,7 @@ Status: implemented
 6. **测试基线与服务环重建**：客户端 assembled boot fixture 改写 `settings/describe` 为 0.3.0 的 `SettingsNamespaceView` 形状，并把 `ui-settings-general.welcomeNoticeVersion` 记为已确认；测试运行时仍保持 React 18.3.1 devDeps，生产 bundle 由模块表提供 React 19.3.1，两者不混装进同一 React 树。宿主测试补挂 `DeepSeekAuth`、认证令牌插件与真实的 `SessionStore` / `createLiveSession`。
    宿主 `sessionQuery` 的冷会话读取改用 `obs.data.readEvents()`，不再读取已弃用的同步 `obs.events`。
    伴生视图的「回到对话」改点 shell 原生首个 Chat 页签：0.3.0 的 `openView(view, focus)` 只接受带 `kind` 的 focus 请求，且会静默忽略未声明 `accepts` 的目标（Chat 即是），旧字符串调用已不能切回对话。
+   0.3.0 把设置页 `developer-tools` 行迁到嵌套槽 `settings.general.group.display.item`，并为每个设置条目加了带内联 `display:contents` 的包装；本仓的 native shadow 改挂新槽，隐藏配置动作的 CSS 改为穿透条目包装命中内容节点。
 7. **金样按上游格式变化审慎刷新**：system prompt 分段、time-context 的 `<system-reminder>` 包装、subagent relay 来源与 `model/selection` 记录都是 0.3.0 的格式变化，prompt 与 scenario 金样经人工 diff 审阅后刷新，并连续两次 refresh 验证零 diff 不动点。
 
 ## Alternatives considered

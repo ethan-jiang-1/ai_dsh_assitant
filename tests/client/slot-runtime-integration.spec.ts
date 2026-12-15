@@ -1163,7 +1163,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     }
   })
 
-  it('BUG-454: built lib/client/index.js natively shadows settings.general.item developer-tools to null across all locales and restores on dispose', async () => {
+  it('BUG-454: built lib/client/index.js natively shadows settings.general.group.display.item developer-tools to null across all locales and restores on dispose', async () => {
     const origFetch = globalThis.fetch
     globalThis.fetch = async () => Response.json({
       ok: true, dataDir: '/tmp/cab', deskDir: '/tmp/desk', primarySeatId: 'chief',
@@ -1188,15 +1188,15 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
           'sidebar.brand.name': { kind: 'single', scope: 'root' },
           'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
           main: { kind: 'keyed', scope: 'root' },
-          'settings.general.item': { kind: 'list', scope: 'root' },
+          'settings.general.group.display.item': { kind: 'list', scope: 'root' },
         } as never,
         ((props: { renderSlot: (name: string, owner: object) => React.ReactNode }) =>
-          React.createElement('div', { 'data-testid': 'settings-general-host' }, props.renderSlot('settings.general.item', {}))) as never,
+          React.createElement('div', { 'data-testid': 'settings-general-host' }, props.renderSlot('settings.general.group.display.item', {}))) as never,
       )
       const slotsSvc = runtime.ctx.get('slots') as unknown as { register: (d: Record<string, unknown>, c: () => React.ReactElement) => () => void }
-      slotsSvc.register({ name: 'settings.general.item', id: 'developer-tools', order: 15 }, () =>
+      slotsSvc.register({ name: 'settings.general.group.display.item', id: 'developer-tools', order: 15 }, () =>
         React.createElement('div', { 'data-testid': 'native-dev-tools-row' }, 'Codieransicht anzeigen'))
-      slotsSvc.register({ name: 'settings.general.item', id: 'current-version', order: 100 }, () =>
+      slotsSvc.register({ name: 'settings.general.group.display.item', id: 'current-version', order: 100 }, () =>
         React.createElement('div', { 'data-testid': 'native-version-row' }, 'v0.2.2'))
 
       const settingsView = runtime.renderRoot()
