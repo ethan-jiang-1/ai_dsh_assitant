@@ -1,15 +1,15 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-15
 ---
 
 # 收口卡：把 DREAM 机制落成可恢复的「记忆与技能整理」
 
-> 立卡：2026-12-15 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-15 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：[2026-12-15-memory-experience-and-dream-consolidation.md](../../../notes/implemented/feature/2026-12-15-memory-experience-and-dream-consolidation.md) ｜ 可关闭：是 ｜ 审查：agent — D1–D4 全量机械、故障注入、`guard.ts` 对抗、J1–J12 CDP 12/12、`walk:dirty` 与 `pnpm check:ci` / `dist-freshness` 全绿；用户点名按完整实现结卡归档
 
 **问题与期望结果：** 仓内已有 45s 会话微整理（仅直写席位 `MEMORY.md`）与事件驱动睡眠进修（`core/growth/sleep.ts`），但缺少统一的跨会话对账、运行账本与断点容错骨架。期望基于已定性研究，落地一层**低频、生成阶段严格只读、可中断续跑、与日常微整理和 `snapshot.ts` 提示注入上限打通**的 DREAM 跨会话整理能力，以及覆盖「DREAM 应用 / 极窄无损清理 / 句级改忘 / 冲突裁决」的统一宿主写门面 `MemoryWriteFacade`；同步收口「后台整理记录与恢复」二级页。
 
-**已收敛终版与演示：** [终版交互体验与容错 HTML（唯一整合版）](../research/261215-memory-experience-redesign/261215-memory-and-dream-experience.html) · [状态与容错技术底稿](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md) · [记忆体验研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md) · [DREAM 一手来源调研](../research/261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md)
+**已收敛终版与演示：** [终版交互体验与容错 HTML（唯一整合版）](../../research/261215-memory-experience-redesign/261215-memory-and-dream-experience.html) · [状态与容错技术底稿](../../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md) · [记忆体验研究底稿](../../research/261215-memory-experience-redesign/261215-memory-experience-research.md) · [DREAM 一手来源调研](../../research/261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md)
 
 **当前情况：**
 

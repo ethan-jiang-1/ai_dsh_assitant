@@ -7,7 +7,7 @@ intent: 确立 DREAM 跨会话整理、DSH 宿主接线、guard.ts 安全硬围�
 
 > 日期：2026-12-15
 > 配套可交互模拟器：[终版交互体验与容错 HTML](./261215-memory-and-dream-experience.html)
-> 消费者收口卡：[DREAM 机制卡](../../issues/261215-dream-consolidation-mechanism.md)（`待落地`）· [记忆体验卡](../../issues/261215-memory-experience-redesign.md)（`待落地`）
+> 消费者收口卡：[DREAM 机制卡](../../settled_issues/261215-dream-consolidation-mechanism.md)（`已结`）· [记忆体验卡](../../settled_issues/261215-memory-experience-redesign.md)（`已结`）
 
 ## 0. 核心架构结论
 
@@ -166,7 +166,7 @@ request → state.pendingRequest → claim fiber UUID lease → gather(算指纹
 
 - 唯一终版交互 HTML（含 14 场景模拟器）：[261215-memory-and-dream-experience.html](./261215-memory-and-dream-experience.html)
 - 记忆体验与 IA 研究底稿：[261215-memory-experience-research.md](./261215-memory-experience-research.md)
-- DREAM 机制收口卡：[261215-dream-consolidation-mechanism.md](../../issues/261215-dream-consolidation-mechanism.md)（`待落地`）
-- 记忆体验收口卡：[261215-memory-experience-redesign.md](../../issues/261215-memory-experience-redesign.md)（`待落地`）
+- DREAM 机制收口卡：[261215-dream-consolidation-mechanism.md](../../settled_issues/261215-dream-consolidation-mechanism.md)（`已结`）
+- 记忆体验收口卡：[261215-memory-experience-redesign.md](../../settled_issues/261215-memory-experience-redesign.md)（`已结`）
 - DREAM 外部一手调研：[261215-dream-mechanism-research.md](../261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md)
 - 现态合同：[data-model.md](../../../docs/contracts/data-model.md) · [security.md](../../../docs/contracts/security.md) · [presets.md](../../../docs/contracts/presets.md)

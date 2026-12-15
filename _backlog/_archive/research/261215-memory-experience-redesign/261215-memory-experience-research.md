@@ -7,7 +7,7 @@ intent: 沉淀「从文件账本到它记得的」终版 UX 与全插件信息�
 
 > 日期：2026-12-15
 > 唯一终版交互呈现：[终版交互体验与容错 HTML](./261215-memory-and-dream-experience.html)
-> 消费者收口卡：[记忆体验卡](../../issues/261215-memory-experience-redesign.md)（`待落地`）· [DREAM 机制卡](../../issues/261215-dream-consolidation-mechanism.md)（`待落地`）
+> 消费者收口卡：[记忆体验卡](../../settled_issues/261215-memory-experience-redesign.md)（`已结`）· [DREAM 机制卡](../../settled_issues/261215-dream-consolidation-mechanism.md)（`已结`）
 
 ## 0. 终版核心结论
 

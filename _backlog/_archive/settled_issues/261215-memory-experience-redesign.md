@@ -1,15 +1,15 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-15
 ---
 
 # 收口卡：整个记忆体验重做——从「文件账本」到「它记得的」
 
-> 立卡：2026-12-15 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-15 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：[2026-12-15-memory-experience-and-dream-consolidation.md](../../../notes/implemented/feature/2026-12-15-memory-experience-and-dream-consolidation.md) ｜ 可关闭：是 ｜ 审查：agent — M1–M4 全量机械、单测、J1–J12 CDP 12/12、`walk:dirty` 与 `pnpm check:ci` / `dist-freshness` 全绿；用户点名按完整实现结卡归档
 
 **问题与期望结果：** 过去记忆区之所以越打磨越沉重，是因为长期在旧壳子上做加法叠层，始终没按「平时不用管，它自然记得；真想看、真想改时有清晰低负担且够用的路径」重做全插件信息架构与数据真实闭环。本卡依据已定性终版设计，落地**全插件记忆减法、双透镜「记忆」面板、真实脏数据过滤与两步原地修、多步持久撤销栈、提示注入预算诚实提醒与对话内记忆闭环**；DREAM 引擎与写门面容错见协同卡 [DREAM 机制卡](261215-dream-consolidation-mechanism.md)。
 
-**已收敛终版与演示：** [终版交互体验与容错 HTML（唯一整合版）](../research/261215-memory-experience-redesign/261215-memory-and-dream-experience.html) · [记忆体验研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md) · [状态与容错技术底稿](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md)
+**已收敛终版与演示：** [终版交互体验与容错 HTML（唯一整合版）](../../research/261215-memory-experience-redesign/261215-memory-and-dream-experience.html) · [记忆体验研究底稿](../../research/261215-memory-experience-redesign/261215-memory-experience-research.md) · [状态与容错技术底稿](../../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md)
 
 **当前情况：**
 
