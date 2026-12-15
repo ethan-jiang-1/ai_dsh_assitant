@@ -143,7 +143,7 @@
 | `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:363`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:364` |
 | `deliverables.file.actions` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:228` |
 | `main` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:166`, `packages/dsh-smart-assistant/src/client/contract/cards.tsx:390` |
-| `settings.general.item` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:167` |
+| `settings.general.group.display.item` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:167` |
 | `shell.overlay` | `packages/dsh-smart-assistant/src/client/contract/primitives.tsx:796` |
 | `sidebar.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:163` |
 | `sidebar.brand.name` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:164` |
