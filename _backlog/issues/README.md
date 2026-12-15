@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261215-dream-consolidation-mechanism.md](261215-dream-consolidation-mechanism.md) | Feature | 推敲中 | 把 DREAM 落成低频、只读、只提案的跨会话记忆/技能整理层，并补运行账本与「整理」UI |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
