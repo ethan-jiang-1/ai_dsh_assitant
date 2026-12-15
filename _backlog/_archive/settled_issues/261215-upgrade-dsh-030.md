@@ -1,19 +1,19 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-15
 ---
 
 # 推敲：把 `vendor/dsh` 从 `dsh-v0.2.2-rc.5` 升到 `dsh-v0.3.0-rc.2`
 
-> 立卡：2026-12-15 ｜ 状态：待落地 ｜ 类型：Task ｜ 可关闭：否 ｜ 毕业：做现在 ｜ 去向：implemented ｜ 授权：用户本轮点名（2026-12-15 对话：「先git提交，然后再按照这个issue里的计划…自动推进」）
+> 立卡：2026-12-15 ｜ 状态：已结 ｜ 类型：Task ｜ 可关闭：是 ｜ 毕业：做现在 ｜ 去向：implemented ｜ 授权：用户本轮点名（2026-12-15 对话：「先git提交，然后再按照这个issue里的计划…自动推进」） ｜ 审查：agent — `pnpm check` 111 文件 867/867 + 17/17 门禁；`pnpm e2e` 12/12；`pnpm check:ci` 全绿（含 walk:dirty、pack-parity、release-smoke、upgrade-smoke）；`_dist` 干净树重导出；`vendor/dsh` 零手工改动 ｜ 结案：2026-12-15
 
 **问题与期望结果：** DSH 依赖要升到 `0.3.0` 线（`dsh-v0.3.0-rc.2`）。本仓当前钉位 `vendor/dsh = dsh-v0.2.2-rc.5`，分发包 `engines.dsh = ">=0.2.2-rc.5 <0.3.0-0"`、`engines.node = ">=24.9.0"`，在 0.3.0-rc.2 上**装完即被启动预检禁用**。本轮目标：把仓升到 0.3.0-rc.2 并让全量门禁、真浏览器旅程与发布矩阵全绿，同时把 0.3.0 引入的破面按证据逐片修掉。
 
-**当前情况：** 两轮研究已完成，证据在 [`_backlog/research/261215-dsh-030-upgrade-assessment/`](../research/261215-dsh-030-upgrade-assessment/README.md)。第一轮对照上游迁移手册逐章分诊；第二轮用**已安装的 0.3.0-rc.2 全局包 + Cordis 4.2.0 源码**做了独立复现，抓出两条手册盲区级 P0。关键结论见下「已知与未决」。
+**当前情况：** 升级已落地并收口：pin 到 `dsh-v0.3.0-rc.2`，分发包 `0.4.0`、`engines.dsh=">=0.3.0-rc.2 <0.4.0-0"`、`engines.node="^24.22.3 || >=26.13.1"`；`pnpm check`（111 文件 867/867 + 17/17 门禁）、`pnpm e2e` 12/12、`pnpm check:ci` 全绿（含 `walk:dirty`、`pack-parity`、`release-smoke`、`upgrade-smoke`）；`_dist` 已干净树重导出；`vendor/dsh` 零手工改动。S0–S7 证据与收口期 e2e/walk 抓出的四条 0.3.0 运行时契约修复见下。两轮研究证据在 [`_backlog/research/261215-dsh-030-upgrade-assessment/`](../../research/261215-dsh-030-upgrade-assessment/README.md)。
 
-**未决问题（仅剩 1 个真选）：** 升 pin 后 `engines.dsh` 的**上限**怎么写（`>=0.3.0-rc.2 <0.4.0-0` 还是沿用现行「<下一 minor>-0」口径）与**分发包版本号**（断代必须换版本号，否则已装用户收不到升级提示）——见「方案与取舍 §1」，属用户拍板项。
+**未决问题：** 无（`engines.dsh` 上限、分发包版本号与 `release-verification.json` 补记均已按 S1 落地）。
 
-**下一步：** 本卡 `毕业：做现在`，**不是授权**；待用户点名启动后，按「切片台账」S0→S7 推进，S0 是唯一需要人类显性化要求的一步（动 `vendor/dsh` 钉位）。
+**下一步：** 已结案归档；后续新问题另立卡，不复活本卡。
 
 ---
 
@@ -36,11 +36,11 @@ opened: 2026-12-15
 - 已查 `notes/rejected/` 与 `_backlog/triggers.md`：**无**否决本升级的现行边界；`triggers.md` 的 3 条 `pnpm sync-dsh` 触发条件（glob 语义 / 原生占位文案 / 自研域正当性）在升级后应按其条文重新触发复核（不走本卡）。
 - **硬边界不变**：绝不碰 `vendor/dsh`（仅 `pnpm sync-dsh -- --confirm-human-sync`）、`engines.dsh` 只用 `engines.dsh` 不写 `workspace:`、纯核 `src/core` 零 `@deepseek-ai/*`、不引入第三方重包。
 
-### 未决问题（等人拍板）
+### 已拍板（用户授权本轮自主推进）
 
-1. `engines.dsh` 上限口径：`>=0.3.0-rc.2 <0.4.0-0`（与现行「<下一 minor>-0」一致）还是其它；
-2. 分发包版本号：断代到 `0.3.5` 还是 `0.4.0`（断代必须换号）；
-3. `release-verification.json` 是否随 S0 的 `pnpm sync-dsh` 自动补记 `0.3.0-rc.2: verified`（脚本会在 typecheck 通过后才写）。
+1. `engines.dsh` 上限取 `>=0.3.0-rc.2 <0.4.0-0`（与现行「<下一 minor>-0」口径一致）；
+2. 分发包版本号断代到 `0.4.0`（断代必须换号）；
+3. `release-verification.json` 随 S0 的 `pnpm sync-dsh` 自动补记 `0.3.0-rc.2: verified`（脚本只在 typecheck 通过后写）。
 
 ---
 
@@ -99,14 +99,22 @@ opened: 2026-12-15
 
 | 片 | 状态 | 证据 |
 |---|---|---|
-| S0 升 pin（需用户显性化要求）+ 全量 typecheck 暴露编译面 | 待推进 | — |
-| S1 `engines.node` / `engines.dsh` / 包版本断代 + 同步门禁/测试/文档旧 range | 待推进 | — |
-| S2 根 devDeps + `tsconfig.tsx.json` 8 条死 alias + 两处 `HOST_PLANE` | 待推进 | — |
-| S3 session 拆包值导入（`observability.ts` + `observability.spec.ts`） | 待推进 | — |
-| S4 **客户端 `ctx.root` → `ctx[Context.root]`** + `ClientContext.root` | 待推进 | — |
-| S5 3 条死覆盖 + `headless.patch.yml` 的 `applyPatch: false` + `agent-preset-registry` 改 override | 待推进 | — |
-| S6 React 19 评估 + `vitest.config.ts` react 解析 + `ui-primitives` 根导入核对 | 待推进 | — |
-| S7 收口：文档/安装手册/`release-verification.json` 同步 + 全地板 | 待推进 | — |
+| S0 升 pin（需用户显性化要求）+ 全量 typecheck 暴露编译面 | 已完成 | 提交 `a7b4e16`（S0–S3 同批保证 pin 后可构建）；`vendor/UPSTREAM.md` = `dsh-v0.3.0-rc.2`；Gate 5 绿；`git -C vendor/dsh describe --tags --always` 一致且 `git status --porcelain` 为空。 |
+| S1 `engines.node` / `engines.dsh` / 包版本断代 + 同步门禁/测试/文档旧 range | 已完成 | 根与包 `package.json` 版本 `0.4.0`、`engines.dsh=">=0.3.0-rc.2 <0.4.0-0"`、`engines.node="^24.22.3 || >=26.13.1"`；`release-verification.json` 加 `0.3.0-rc.2: verified`；`pnpm export-dist` 实测 accepts 0.3.0-rc.2/0.3.0、rejects 0.2.2-rc.5/0.4.0；Gate 6a 绿；README/AGENTS/架构/合同同步。 |
+| S2 根 devDeps + `tsconfig.tsx.json` 8 条死 alias + 两处 `HOST_PLANE` | 已完成 | root devDeps 换 `tool-registry-native`，补 `session-store` / `session-data-persisted` / `host-authentication-token` / `deepseek-auth`；tsconfig 重生成后 8 条死 alias 消失；`cabinet-composition.spec.ts` 与 `companion-and-mcp-containment.spec.ts` 的 HOST_PLANE 全量改到 0.3.0 可解析行；`pnpm typecheck` 5/5 项目通过。 |
+| S3 session 拆包值导入（`observability.ts` + `observability.spec.ts`） | 已完成 | `src/host/observability.ts` 的值导入迁到 `@deepseek-ai/dsh-session-store`；`observability.spec.ts` 改用 `createLiveSession` + 真实 `SessionStore`；宿主冷会话读取改用 `obs.data.readEvents()`；`observability.spec.ts` 与 spec 全量通过。 |
+| S4 **客户端 `ctx.root` → `ctx[Context.root]`** + `ClientContext.root` | 已完成 | `src/client/contract/runtime.ts` 改读 `Symbol.for('cordis.root')`（含结构 mock 兜底），宿主 `diagnostics-command.ts` 同步改 `ctx[Context.root]`；新增 `tests/client/contract-runtime-root.spec.ts`（3 用例，含 Cordis 4.2 符号语义与普通 mock）；`assembled-web-boot.spec.ts` 11/11 通过。 |
+| S5 3 条死覆盖 + `headless.patch.yml` 的 `applyPatch: false` + `agent-preset-registry` 改 override | 已完成 | `cabinet-core` / `executive-shell` 删除 `tool-working-directory`、`ui-settings-plugins`、`ui-settings-plugin-inventory` 死覆盖；`headless.patch.yml` 加 `tool-fs.applyPatch:false`、`agent-preset-registry` 改既有行 config override；`headless-guard.ts` 加强为检查 persona 标记 + 编码工具行；CUA `cua-runtime`/`ui-cua` 按既有 rejected 边界纳入红线；headless/组合套件与 Gate 8 绿。 |
+| S6 React 19 评估 + `vitest.config.ts` react 解析 + `ui-primitives` 根导入核对 | 已完成（显式不对齐 devDeps） | 生产 bundle 由模块表提供 React 19.3.1，测试 devDeps 保留 React 18.3.1；`ui-primitives` 客户端入口已切 `/client` 且构建/客户端测试通过；真浏览器 e2e 抓出 React 19 对非 React 事件 state 提交的异步时序，已改为提交后 effect 聚焦并复验。 |
+| S7 收口：文档/安装手册/`release-verification.json` 同步 + 全地板 | 已完成 | 根/包 manifest、README、AGENTS、架构/合同/指南/atlas、`_dist/安装手册.md` 同步；新增 0.3.0 迁移 Note 并与旧 Note 双向链接；`pnpm check` 867/867 + 17/17、`pnpm e2e` 12/12、`pnpm check:ci` 全绿；`vendor/dsh` 零手工改动。 |
+
+**落库提交**：`a7b4e16`（S0–S3）、`4e144df`（S4–S7 主体与 Note）、`beb992c`（e2e focus/view 契约修复）、`bd679b2`（设置净化槽位修复）、`70a998d`/`4e3e4f2`（atlas）、`b4f8b90`/`4fbdd36`/`ed32d89`（`_dist` 安装手册）。工作树 clean。
+
+**收口期额外抓出并修复的 0.3.0 运行时契约**（均来自真浏览器/e2e，不在初始静态研究清单内）：
+- J8：React 19 对非 React 事件后的 state 提交是异步的，旧 `setTimeout` 聚焦会错过 Action Board 搜索框 → 打开/关闭搜索改为提交后 effect 聚焦；
+- J12：`conversation.view` 的 `openView(view, focus)` 改为 focus-kind 协议，Chat 未声明 `accepts` 会被静默忽略 → 伴生视图回 Chat 改点 shell 固定首个 Chat 页签；
+- `walk:dirty`：`developer-tools` 设置项迁到 `settings.general.group.display.item`，且设置条目外新增带内联 `display:contents` 的包装 → native shadow 改挂新槽、隐藏配置动作的 CSS 穿透条目包装；
+- 上述修复后 `pnpm e2e` 12/12 与 `pnpm walk:dirty` 均绿，负控/恢复路径由对应套件覆盖。
 
 ## 关闭条件
 
@@ -114,4 +122,4 @@ opened: 2026-12-15
 
 ## 去向
 
-`implemented`（升级后的架构边界与断代决策应更新/新增 Agent Note，并回挂 `docs/contracts/product.md` 的 vendor override 台账）。
+`implemented` — 已落 [升级 DSH 0.3.0 架构边界、测试基线与分发版本 0.4.0](../../../notes/implemented/architecture/2026-12-15-dsh-030-migration-and-boundaries.md)，并在 `docs/contracts/product.md` 与 `docs/architecture.md` 的决策正本入链。

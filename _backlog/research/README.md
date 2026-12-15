@@ -77,7 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [DSH 0.2.2 → 0.3.0 升级评估](261215-dsh-030-upgrade-assessment/README.md) | 对照上游迁移手册，本仓升级需适配哪些面、手册盲区在哪 | [261215-upgrade-dsh-030.md](../issues/261215-upgrade-dsh-030.md) | [261215-dsh-030-upgrade-assessment.md](261215-dsh-030-upgrade-assessment/261215-dsh-030-upgrade-assessment.md) |
+| [DSH 0.2.2 → 0.3.0 升级评估](261215-dsh-030-upgrade-assessment/README.md) | 对照上游迁移手册，本仓升级需适配哪些面、手册盲区在哪 | [261215-upgrade-dsh-030.md](../_archive/settled_issues/261215-upgrade-dsh-030.md) | [261215-dsh-030-upgrade-assessment.md](261215-dsh-030-upgrade-assessment/261215-dsh-030-upgrade-assessment.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

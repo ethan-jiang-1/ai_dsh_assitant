@@ -7,8 +7,8 @@ opened: 2026-12-15
 
 > 状态：调研中 ｜ 立题：2026-12-15
 > 问题：① 对照上游 `_misc/plugin-migration-0.2.2-to-0.3.0/` 迁移手册，本仓从 `dsh-v0.2.2-rc.5` 升到 `dsh-v0.3.0-rc.2` 需要适配哪些面、有没有手册未覆盖的盲区；② 哪些是 P0 阻断（装完即被预检禁用 / 启动失败 / 真机行为错误），哪些是 P1 静默失效，哪些只是文档与测试装置。
-> 消费者：[261215-upgrade-dsh-030.md](../../issues/261215-upgrade-dsh-030.md)（升级实施卡，作为本材料的活消费者）
-> 产出的卡：[261215-upgrade-dsh-030.md](../../issues/261215-upgrade-dsh-030.md)
+> 消费者：[261215-upgrade-dsh-030.md](../../_archive/settled_issues/261215-upgrade-dsh-030.md)（升级实施卡，已结案归档）
+> 产出的卡：[261215-upgrade-dsh-030.md](../../_archive/settled_issues/261215-upgrade-dsh-030.md)
 > 结论：待升级实施卡收口后回填（本材料已定性第二轮：4 个 P0 与 3 个 P1 见卡）
 > 归档：<归档后补>
 
