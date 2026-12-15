@@ -89,6 +89,9 @@ export function createReaderTabBody(
             && prev.bundle.primaryFile === bundle.primaryFile
             && prev.bundle.primaryContent === bundle.primaryContent
             && (prev.bundle.readmeContent ?? '') === (bundle.readmeContent ?? '')
+          // A changed snapshot invalidates any in-flight source read for the previous content;
+          // a byte-identical refresh must leave the pending source request alone (J9 recurrence).
+          if (!sameSnapshot) sourceReqRef.current += 1
           return {
             ...prev,
             target: tgt,
@@ -119,14 +122,17 @@ export function createReaderTabBody(
 
     const latest = useLatest({ target, loadDeliverable })
     const targetDir = target?.dir ?? ''
+    // A target change or unmount drops pending citation reads. A same-target revision refresh
+    // must keep one alive until the refresh either preserves or invalidates it by content.
+    useEffect(() => { sourceReqRef.current += 1 }, [targetDir])
     useEffect(() => {
-      sourceReqRef.current += 1
       const tgt = latest.current.target
       if (tgt == null || tgt.dir === '') return undefined
       setLive(prev => prev.target.dir === tgt.dir ? prev : { target: tgt, scriptLines: [], sourceLines: [] })
       latest.current.loadDeliverable(tgt.dir, tgt)
-      return () => { delivReqRef.current += 1; sourceReqRef.current += 1 }
+      return () => { delivReqRef.current += 1 }
     }, [targetDir, tab.navigation.revision, latest])
+    useEffect(() => () => { sourceReqRef.current += 1 }, [])
 
     if (target == null || target.dir === '') {
       return (
