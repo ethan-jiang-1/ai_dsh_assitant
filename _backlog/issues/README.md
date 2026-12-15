@@ -6,7 +6,8 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261215-dream-consolidation-mechanism.md](261215-dream-consolidation-mechanism.md) | Feature | 推敲中 | 把 DREAM 落成低频、只读、只提案的跨会话记忆/技能整理层，并补运行账本与「整理」UI |
+| [261215-dream-consolidation-mechanism.md](261215-dream-consolidation-mechanism.md) | Feature | 推敲中 | 把 DREAM 落成低频、只读、只提案的跨会话记忆/技能整理层，并补运行账本与「整理记录」UI |
+| [261215-memory-experience-redesign.md](261215-memory-experience-redesign.md) | Feature | 推敲中 | 重做整个记忆用户体验与信息架构：从文件账本到「它记得的」——默认不操心，想管时一眼懂、两步修 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
