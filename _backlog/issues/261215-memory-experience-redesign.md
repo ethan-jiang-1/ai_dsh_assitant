@@ -9,7 +9,7 @@ opened: 2026-12-15
 
 **问题与期望结果：** 用户要的不是更多记忆功能，而是一种被正确对待的感觉：**平时不用管，它自然记得；真想看、真想改时，有清晰、低负担、够用的地方**。当前记忆区仍以文件内容、原始 bullet 和待审事项为主，用户打开后看到一堵墙，既不知道什么重要，也不知道怎么改，最后只记住「别碰这个页面」。本卡重做记忆的用户体验与信息架构；DREAM 的触发、账本、提案和技能整理机制以 [DREAM 机制卡](261215-dream-consolidation-mechanism.md) 为正本，本卡负责用户看到的一切。
 
-**研究底稿与评审演示：** [研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md) · [可点击 HTML 评审稿](../research/261215-memory-experience-redesign/261215-memory-experience-presentation.html)
+**研究底稿与评审演示：** [研究底稿](../research/261215-memory-experience-redesign/261215-memory-experience-research.md) · [可点击 HTML 评审稿](../research/261215-memory-experience-redesign/261215-memory-experience-presentation.html) · [DREAM 状态与容错深潜](../research/261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.html)
 
 **当前情况：**
 

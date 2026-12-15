@@ -149,6 +149,15 @@ DREAM 在五个系统里不是同一个机制（完整一手对照与来源见 [
 - 不改 `vendor/dsh`，不引入外部记忆服务/向量库/第三方向量或重包。
 - 不改知识入库规则、席位权限与工具切档。
 
+### 6.5 内部状态、数据底座与容错（摘要）
+
+DREAM 的生成与用户确认后的应用是两条不同的写路径，必须都支持「断断续续、可能被中断、可能人为或模型出错」的现实。完整设计见 [状态与容错深潜](./261215-dream-state-and-fault-tolerance.md) 与 [可交互崩溃模拟](./261215-dream-state-and-fault-tolerance.html)；这里只记四条结论：
+
+- **四层状态**：事实层（用户记忆/技能文件）不能丢；工作队列层（提案/冲突）未决不能静默裁；作业层（`shared/dream/` 的请求、运行、检查点、应用记录、快照）新增且宿主私有；派生/易失层（prompt 快照、索引、UI、内存锁）永远可重建。
+- **一条可恢复作业**：请求先持久化 → 领取租约 → 读快照 → 模型对账 → 校验并暂存（`staging`）→ 幂等发布；中断保留 `stage/checkpoint`，下次机会从安全边界续跑；中断不等于失败。
+- **两种写协议**：DREAM 生成绝不写事实层；发布用 `runId + opKey` 幂等补齐。用户确认后的应用先写 `intent` + 前后哈希/前快照，再原子写文件、更新状态；恢复三分支（后像=完成 / 前像=退回 / 都不是=不覆盖，交人核对），撤销逆向执行。
+- **并发与保留**：租约 owner/generation 围栏防旧进程/HMR 重叠提交；未决提案永不自动裁剪，队列到上限应停止生成而非淘汰旧的；模型调用有限重试，错误有码，不发布半成品。
+
 ## 7. 开放决策
 
 1. **会话顶栏的全局记忆 Tab 是否移除**：建议移除。
@@ -162,6 +171,7 @@ DREAM 在五个系统里不是同一个机制（完整一手对照与来源见 [
 - **历史一致性**：V5.5 的「一个入口」与「元数据渐进披露」是否真正落实？本稿引用的归档与代码事实是否准确？是否重新踩了 V1 外置服务、并行 UI 壳或重型工作台的禁区？
 - **体验负担**：是否有任何可选维护被做成了徽标、dock 或常驻提醒？「需要你决定」是否确实只保留必须由人决定的冲突/风险？无损清理与语义改动的界线是否清楚？
 - **DREAM 一致性**：机会触发、pending 补跑、账本、证据门、隔离与单飞是否与 DREAM 卡一致？是否没有把 DREAM 做成新的待办收件箱？模型/证据/宽严的建议是否与一手来源一致？
+- **状态与容错**：DREAM 作业与记忆应用在崩溃、HMR、模型超时、外部改动、重复点击、人误批/Agent 误判时是否都能明确恢复或停止？未决提案是否会被队列裁剪？是否有一个泄漏或静默覆盖的路径？
 - **数据与安全**：是否保留 Markdown 事实源、200 行 / 25 KB、污点与密级隔离、技能/知识确认？「谁能用」是否如实反映 `USER.md` / 共享记忆对所有席位的注入，以及席位记忆只给该席位？
 - **呈现与验收**：HTML 原型的交互是否与文字设计一致？验收是否覆盖反例（无内容、失败、中断、外部改动、未加载模板、权限/范围、长列表）？4 个开放决策是否确实还没定，而不是假装已定？
 - **可读性**：HTML 里的示例是否仅是示意、没有带入真实敏感数据？HTML 与两份 issue 卡、DREAM 一手来源之间是否有冲突？
@@ -176,5 +186,6 @@ DREAM 在五个系统里不是同一个机制（完整一手对照与来源见 [
 - 归档研究：[V3 进阶层级](../../_archive/research/261128-v3-personal-agent-ui-ux-architecture/README.md) · [V5.5 审计](../../_archive/research/261206-zero-confusion-native-ux/261206-dsh-native-ux-audit-and-owner-decisions.md) · [V6 能力增长可行性](../../_archive/research/261206-conversational-capability-growth/261206-dsh-native-capability-growth-feasibility.md)
 - 归档问题卡：[settled_issues 索引](../../_archive/settled_issues/README.md)（44 张收官卡；记忆相关以 261208/261209 缺陷修复波次为主）
 - DREAM 一手调研：[261215-dream-mechanism-research.md](../261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md)
+- 状态与容错深潜：[261215-dream-state-and-fault-tolerance.md](./261215-dream-state-and-fault-tolerance.md) · [HTML 崩溃模拟](./261215-dream-state-and-fault-tolerance.html)
 - 行动卡：[261215-memory-experience-redesign.md](../../issues/261215-memory-experience-redesign.md) · [261215-dream-consolidation-mechanism.md](../../issues/261215-dream-consolidation-mechanism.md)
 - 评审演示：[261215-memory-experience-presentation.html](./261215-memory-experience-presentation.html)

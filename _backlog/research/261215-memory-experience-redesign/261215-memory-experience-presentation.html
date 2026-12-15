@@ -493,7 +493,7 @@
           <span class="arrow" aria-hidden="true">→</span>
           <div class="flow-card"><div class="n">2</div><h3>持久待办</h3><p>pendingRequest；暂时不能跑就保留，重复触发合并</p></div>
           <span class="arrow" aria-hidden="true">→</span>
-          <div class="flow-card"><div class="n">3</div><h3>只读运行</h3><p>确定性对账 + 复用睡眠综合 + 至多一次无工具模型对账</p></div>
+          <div class="flow-card"><div class="n">3</div><h3>只读运行</h3><p>确定性对账 + 复用睡眠综合 + 至多一份通过校验的模型对账输出（失败有界重试）</p></div>
           <span class="arrow" aria-hidden="true">→</span>
           <div class="flow-card"><div class="n">4</div><h3>提案 / 冲突 / 账本</h3><p>不直接写目标文件；证据门与隔离校验</p></div>
           <span class="arrow" aria-hidden="true">→</span>
@@ -527,6 +527,10 @@
             <li>隔离：涉密、隔离幕僚、外源不可信内容不进全局深整理；各席私有记忆不喂给全局模型。</li>
             <li>单飞、原子写、过期目标重新核验、运行中断可恢复；账本只存元数据。</li>
           </ul>
+        </div>
+
+        <div class="callout green" style="margin-top: 14px;">
+          <p><strong>内部状态与容错：</strong>DREAM 是一条会被打断的持久作业，不是一次脚本。作业层有 <code>pendingRequest</code> / <code>runs</code> / <code>staging</code> / <code>applies</code> / 快照 / 租约；中断可续跑，发布幂等，用户确认后的应用有 intent + 前后哈希，撤销可核对。完整设计和可点击的崩溃模拟见 <a href="./261215-dream-state-and-fault-tolerance.html">状态与容错深潜</a> · <a href="./261215-dream-state-and-fault-tolerance.md">研究底稿</a>。</p>
         </div>
       </div>
     </section>
@@ -676,6 +680,7 @@
               <li>V5.5 的「一个入口」和「渐进披露」是否真正落实？是否重踩 V1、并行 UI 壳或重型工作台？</li>
               <li>「需要你决定」是否只保留必须由人决定的冲突/风险？可选建议是否真的不打扰？</li>
               <li>DREAM 的机会触发、待办补跑、证据门、隔离与账本是否一致？有没有把整理变成新的收件箱？</li>
+              <li>内部状态与容错：崩溃、HMR、模型超时、外部改动、重复点击、人误批/Agent 误判后，是否可恢复或停下？未决提案会不会被队列裁剪？</li>
               <li>Markdown 事实源、200 行 / 25 KB、污点/密级隔离、技能/知识确认是否都保住？「谁能用」写得是否真实？</li>
               <li>原型与文字、两张 issue 卡、DREAM 一手来源之间有没有冲突？</li>
             </ul>
@@ -686,6 +691,7 @@
               <a href="./261215-memory-experience-research.md"><span>研究底稿<br><small class="muted">历史审计、方案比较、检查清单</small></span><code>research</code></a>
               <a href="../../issues/261215-memory-experience-redesign.md"><span>记忆体验总设计卡<br><small class="muted">问题、方案、验收、开放决策</small></span><code>issue</code></a>
               <a href="../../issues/261215-dream-consolidation-mechanism.md"><span>DREAM 机制卡<br><small class="muted">触发、账本、守卫、验收</small></span><code>issue</code></a>
+              <a href="./261215-dream-state-and-fault-tolerance.html"><span>状态与容错深潜<br><small class="muted">崩溃模拟、数据底座与写协议</small></span><code>HTML</code></a>
               <a href="../261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md"><span>DREAM 一手来源调研<br><small class="muted">OpenAI / Anthropic / Letta / 火山方舟 / OpenClaw</small></span><code>research</code></a>
             </div>
             <p class="small muted" style="margin-top: 12px;">建议顺序：先看本页和原型 → 扫两张 issue 卡 → 回到研究底稿核对证据和边界 → 写下你的反对意见。</p>

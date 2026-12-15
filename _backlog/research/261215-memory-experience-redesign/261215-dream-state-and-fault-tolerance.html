@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>断了能续，错了能退 · DREAM 状态与容错深潜</title>
+  <style>
+    :root {
+      --bg: #f2eee5;
+      --paper: #ffffff;
+      --ink: #1f2732;
+      --ink-soft: #43516a;
+      --muted: #6f7a8b;
+      --line: #ddd6c8;
+      --line-soft: #ebe5da;
+      --accent: #2e6cf0;
+      --accent-deep: #1c4bb8;
+      --accent-soft: #edf3ff;
+      --teal: #0e7664;
+      --teal-soft: #e8f7f2;
+      --amber: #9a580b;
+      --amber-soft: #fff4df;
+      --red: #a72a21;
+      --red-soft: #fff1ef;
+      --shadow: 0 18px 48px rgba(31, 39, 50, .08);
+      --radius: 18px;
+      --radius-sm: 12px;
+      --max: 1120px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0; color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      font-size: 15px; line-height: 1.65; -webkit-font-smoothing: antialiased;
+      background: radial-gradient(circle at 10% -8%, #fff8e8 0, transparent 30%), var(--bg);
+    }
+    h1, h2, h3 { line-height: 1.15; letter-spacing: -.02em; margin: 0; }
+    h1, h2 { font-family: "Iowan Old Style", "Palatino Linotype", "Songti SC", "Noto Serif SC", Georgia, serif; }
+    h1 { letter-spacing: -.035em; }
+    p { margin: 0 0 12px; }
+    a { color: var(--accent-deep); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    button { font: inherit; color: inherit; }
+    button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .skip { position: absolute; left: 12px; top: -80px; z-index: 50; padding: 10px 14px; border-radius: 10px; background: #111827; color: #fff; text-decoration: none; }
+    .skip:focus { top: 12px; }
+    .wrap { width: min(var(--max), calc(100% - 48px)); margin: 0 auto; }
+    .eyebrow { display: inline-block; color: var(--accent-deep); font-size: 11px; font-weight: 750; letter-spacing: .17em; text-transform: uppercase; margin-bottom: 10px; }
+    .hero { padding: 70px 0 48px; border-bottom: 1px solid var(--line); background: linear-gradient(115deg, rgba(255,255,255,.55), rgba(255,255,255,0) 62%); }
+    .hero h1 { max-width: 900px; margin: 10px 0 18px; font-size: clamp(44px, 7vw, 80px); }
+    .hero-deck { max-width: 720px; color: #354258; font-size: clamp(18px, 2.2vw, 22px); line-height: 1.5; }
+    .hero-actions, .pills { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 22px; align-items: center; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; font-size: 12px; color: var(--ink-soft); background: rgba(255,255,255,.6); }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 9px 16px; background: var(--paper); color: var(--ink); text-decoration: none; font-size: 13px; cursor: pointer; }
+    .btn:hover { background: #fbf9f4; border-color: #c7bca9; }
+    .btn-primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-deep); border-color: var(--accent-deep); }
+    .btn-ghost { border-color: transparent; background: transparent; color: var(--ink-soft); }
+    .toc { position: sticky; top: 0; z-index: 20; border-bottom: 1px solid rgba(221,214,200,.8); background: rgba(242,238,229,.9); backdrop-filter: blur(14px); }
+    .toc-inner { display: flex; gap: 18px; overflow-x: auto; padding: 11px 0; white-space: nowrap; }
+    .toc a { color: var(--ink-soft); font-size: 12px; text-decoration: none; }
+    .toc a:hover { color: var(--accent-deep); }
+    .section { padding: 60px 0; border-bottom: 1px solid var(--line-soft); }
+    .section-head { max-width: 830px; margin-bottom: 24px; }
+    .section h2 { font-size: clamp(28px, 4vw, 42px); margin: 4px 0 12px; }
+    .lead { color: #46536a; font-size: 17px; max-width: 800px; }
+    .cards { display: grid; gap: 13px; }
+    .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .card { background: var(--paper); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 19px; box-shadow: 0 4px 18px rgba(31,39,50,.035); }
+    .card h3 { font-size: 16px; margin-bottom: 7px; }
+    .card p:last-child { margin-bottom: 0; }
+    .card-kicker { color: var(--muted); font-size: 10.5px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 9px; }
+    .card.accent { border-top: 3px solid var(--accent); }
+    .card.teal { border-top: 3px solid var(--teal); }
+    .card.amber { border-top: 3px solid var(--amber); }
+    .callout { border: 1px solid #d5e1fd; background: var(--accent-soft); border-radius: 14px; padding: 15px 17px; color: #294570; font-size: 13.5px; }
+    .callout.warm { border-color: #efd7ad; background: var(--amber-soft); color: #6b3f08; }
+    .callout.teal { border-color: #c4e6dc; background: var(--teal-soft); color: #175c4e; }
+    .callout.red { border-color: #efd0cc; background: var(--red-soft); color: #7e231b; }
+    .callout p:last-child { margin-bottom: 0; }
+    .quote { border-radius: 20px; background: #1e2733; color: #f7f4ed; padding: 27px 30px; font-family: "Iowan Old Style", "Songti SC", "Noto Serif SC", Georgia, serif; font-size: clamp(18px, 2.2vw, 26px); line-height: 1.45; box-shadow: var(--shadow); }
+    .quote small { display: block; color: #b9c4d2; font-family: inherit; font-size: 12px; margin-top: 14px; }
+    .tag { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 2px 8px; font-size: 10.5px; font-weight: 650; white-space: nowrap; background: var(--accent-soft); color: var(--accent-deep); }
+    .tag.teal { background: var(--teal-soft); color: var(--teal); }
+    .tag.amber { background: var(--amber-soft); color: var(--amber); }
+    .tag.red { background: var(--red-soft); color: var(--red); }
+    .tag.muted { background: #f0f1f4; color: var(--muted); }
+    .tag.ghost { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+    .strong { font-weight: 750; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line-soft); border-radius: 14px; background: rgba(255,255,255,.55); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 11px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line-soft); }
+    th { color: var(--muted); font-size: 10.5px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; background: rgba(255,255,255,.35); }
+    tr:last-child td { border-bottom: 0; }
+    ul.clean { margin: 8px 0 0; padding-left: 19px; color: var(--ink-soft); }
+    ul.clean li { margin-bottom: 5px; }
+    .list-tight { margin: 4px 0 0; padding-left: 18px; color: var(--ink-soft); font-size: 13px; }
+    .list-tight li { margin-bottom: 4px; }
+    .two-col { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 18px; align-items: start; }
+    .state-layer { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 14px; align-items: start; }
+    .state-layer + .state-layer { margin-top: 12px; }
+    .state-layer .layer-no { font-family: "Iowan Old Style", Georgia, serif; font-size: 30px; color: var(--accent-deep); line-height: 1; }
+    .state-layer h3 { font-size: 15px; margin-bottom: 4px; }
+    .state-layer p { font-size: 12.5px; color: var(--ink-soft); margin: 0; }
+    .layer-tag { justify-self: end; }
+    .tree { margin: 0; border: 1px solid #d8d3c8; border-radius: 14px; background: #222b37; color: #e8edf5; padding: 18px; font-size: 12.5px; line-height: 1.7; overflow-x: auto; white-space: pre; }
+    .tree .dir { color: #a6c6ff; }
+    .tree .file { color: #f1f4f8; }
+    .tree .comment { color: #8fa1b8; }
+    .file-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+    .file-card { padding: 15px; border: 1px solid var(--line-soft); border-radius: 13px; background: rgba(255,255,255,.7); }
+    .file-card h3 { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; color: var(--accent-deep); margin-bottom: 5px; }
+    .file-card p { font-size: 12px; color: var(--ink-soft); margin: 0; }
+    .code { margin: 0; border: 1px solid #d9d4ca; border-radius: 12px; background: #fbfaf7; padding: 13px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.55; color: #2f3b4d; overflow-x: auto; white-space: pre; }
+    details.schema { margin-top: 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: rgba(255,255,255,.6); }
+    details.schema > summary { cursor: pointer; list-style: none; padding: 10px 12px; font-size: 12px; color: var(--ink-soft); }
+    details.schema > summary::-webkit-details-marker { display: none; }
+    details.schema > summary::after { content: "＋"; float: right; color: #9aa6b7; }
+    details.schema[open] > summary::after { content: "－"; }
+    details.schema .code { border: 0; border-top: 1px solid var(--line-soft); border-radius: 0 0 12px 12px; background: #fbfaf7; }
+    .stage-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 18px 0; }
+    .stage-btn { text-align: left; border: 1px solid #dfe5ee; background: #fbfdff; border-radius: 12px; padding: 11px 12px; cursor: pointer; color: #42516a; }
+    .stage-btn:hover { border-color: #b9c9e5; background: #f7faff; }
+    .stage-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-deep); box-shadow: inset 0 0 0 1px rgba(46,108,240,.12); }
+    .stage-btn .n { display: block; font-size: 10px; letter-spacing: .08em; color: #92a0b4; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin-bottom: 3px; }
+    .stage-btn[aria-pressed="true"] .n { color: var(--accent-deep); }
+    .stage-btn strong { display: block; font-size: 12px; line-height: 1.35; }
+    .crash-panel { border: 1px solid #d8dfec; border-radius: 18px; background: #fff; padding: 19px; box-shadow: 0 8px 26px rgba(31,39,50,.05); }
+    .crash-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
+    .crash-head h3 { font-size: 19px; margin-bottom: 4px; }
+    .crash-head p { font-size: 12.5px; color: var(--muted); margin: 0; }
+    .crash-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .crash-col { padding: 13px; border: 1px solid #e8ecf3; border-radius: 12px; background: #fbfcfe; }
+    .crash-col h4 { margin: 0 0 7px; font-size: 11px; letter-spacing: .08em; color: #7a879a; text-transform: uppercase; }
+    .crash-col p { font-size: 12.5px; color: var(--ink-soft); margin: 0; }
+    .crash-col ul { margin: 0; padding-left: 16px; font-size: 12.5px; color: var(--ink-soft); }
+    .crash-col li { margin-bottom: 4px; }
+    .crash-guarantee { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; border-top: 1px solid var(--line-soft); padding-top: 12px; font-size: 12.5px; color: var(--ink-soft); }
+    .crash-guarantee .tag { margin-top: 1px; }
+    .mini-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 8px 0 18px; font-size: 12px; color: var(--ink-soft); }
+    .mini-flow span { padding: 5px 10px; border: 1px solid var(--line-soft); border-radius: 999px; background: rgba(255,255,255,.6); }
+    .proto-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
+    .proto { padding: 18px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: rgba(255,255,255,.7); }
+    .proto h3 { font-size: 16px; margin: 8px 0 8px; }
+    .proto p { color: var(--ink-soft); font-size: 12.5px; margin: 0 0 8px; }
+    .proto ol { margin: 0; padding-left: 19px; color: var(--ink-soft); font-size: 12.5px; }
+    .proto li { margin-bottom: 6px; }
+    .three-way { margin-top: 10px; border-top: 1px dashed #d9d4ca; padding-top: 10px; font-size: 12px; color: var(--ink-soft); }
+    .three-way b { color: var(--ink); }
+    .lease-diagram { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; margin-top: 14px; }
+    .lease-box { border: 1px solid #e3d9c7; border-radius: 13px; padding: 14px; background: #fffaf1; font-size: 12px; color: #5d4e38; }
+    .lease-box strong { display: block; font-size: 12.5px; margin-bottom: 4px; }
+    .lease-arrow { color: #b3a58d; font-size: 18px; }
+    .checklist { margin: 8px 0 0; padding-left: 18px; color: var(--ink-soft); font-size: 13px; }
+    .checklist li { margin-bottom: 6px; }
+    .decision-card { padding: 17px; border: 1px solid var(--line-soft); border-radius: 15px; background: rgba(255,255,255,.68); }
+    .decision-card h3 { font-size: 14.5px; margin: 9px 0 6px; }
+    .decision-card p { margin: 0; font-size: 12.5px; color: var(--ink-soft); }
+    .file-list { display: grid; gap: 7px; margin-top: 8px; }
+    .file-list a { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 11px; border: 1px solid var(--line-soft); border-radius: 10px; background: rgba(255,255,255,.55); color: var(--ink); text-decoration: none; font-size: 12.5px; }
+    .file-list a:hover { border-color: #bfcdea; background: #f9fbff; }
+    .file-list code { color: var(--muted); font-size: 10.5px; }
+    footer { padding: 34px 0 48px; color: var(--muted); font-size: 12px; }
+    .footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+
+    @media (max-width: 940px) {
+      .grid-3, .grid-4, .proto-grid { grid-template-columns: 1fr; }
+      .grid-2, .two-col, .file-grid { grid-template-columns: 1fr; }
+      .stage-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .crash-grid { grid-template-columns: 1fr; }
+      .state-layer { grid-template-columns: 100px minmax(0, 1fr); }
+      .layer-tag { grid-column: 2; justify-self: start; }
+      .lease-diagram { grid-template-columns: 1fr; }
+      .lease-arrow { transform: rotate(90deg); justify-self: start; }
+    }
+    @media (max-width: 560px) {
+      .wrap { width: min(var(--max), calc(100% - 32px)); }
+      .section { padding: 42px 0; }
+      .hero { padding-top: 48px; }
+      .quote { padding: 21px; }
+      .stage-row { grid-template-columns: 1fr; }
+    }
+    @media print {
+      .toc, .hero-actions, .skip { display: none !important; }
+      body { background: #fff; }
+      .hero { padding-top: 20px; }
+      .section { padding: 28px 0; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">跳到内容</a>
+
+  <header class="hero">
+    <div class="wrap">
+      <div class="eyebrow">Deep Dive · 2026-12-15 · DREAM &amp; Memory State</div>
+      <h1>断断续续，也不丢。</h1>
+      <p class="hero-deck">DREAM 的内部状态、数据底座与故障恢复：断了能续，错了能查，撤销有据。</p>
+      <div class="pills" aria-label="主题标签">
+        <span class="pill">检查点</span>
+        <span class="pill">幂等发布</span>
+        <span class="pill">应用意图</span>
+        <span class="pill">租约与围栏</span>
+        <span class="pill">保留策略</span>
+      </div>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#simulator">看崩溃模拟</a>
+        <a class="btn" href="#data">看数据底座</a>
+        <a class="btn btn-ghost" href="./261215-memory-experience-presentation.html">回主评审稿</a>
+      </div>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="章节导航">
+    <div class="wrap toc-inner">
+      <a href="#baseline">01 · 底线</a>
+      <a href="#layers">02 · 四层状态</a>
+      <a href="#data">03 · 数据底座</a>
+      <a href="#simulator">04 · 崩溃模拟</a>
+      <a href="#protocols">05 · 写协议</a>
+      <a href="#leases">06 · 租约与错误</a>
+      <a href="#retention">07 · 保留与验证</a>
+      <a href="#decide">08 · 待拍板</a>
+    </div>
+  </nav>
+
+  <main id="main">
+    <section class="section" id="baseline">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">01 / 底线</div>
+          <h2>先想清楚：什么可以丢，什么绝不能丢</h2>
+          <p class="lead">触发可以丢一次，但数据不能丢；模型调用可以重做，但效果不能重复；如果不知道上次到底做到哪了，就不要继续写，先核对。</p>
+        </div>
+
+        <div class="cards grid-4">
+          <article class="card accent">
+            <div class="card-kicker">持久</div>
+            <h3>先写意图，再做副作用</h3>
+            <p>只要对外说过「已排队/已接受」，就必须已经有可恢复的文件记录。不能把进度只放在 Promise、内存锁或定时器里。</p>
+          </article>
+          <article class="card teal">
+            <div class="card-kicker">幂等</div>
+            <h3>重跑不重复</h3>
+            <p>发布靠 <code>opKey</code>，应用靠前后哈希。<code>runId</code>、<code>opId</code>、<code>requestId</code> 是可核对的身份证。</p>
+          </article>
+          <article class="card amber">
+            <div class="card-kicker">不丢更新</div>
+            <h3>旧目标不允许覆盖</h3>
+            <p>应用前重新校验目标；文件被外部改过就停下，显示对照，而不是按旧索引写回去。</p>
+          </article>
+          <article class="card">
+            <div class="card-kicker">可逆</div>
+            <h3>错了能退</h3>
+            <p>变更前留快照，应用记录是恢复依据；单条可撤，整轮逆序撤；冲突时停下并报告范围。</p>
+          </article>
+        </div>
+
+        <div class="quote" style="margin-top: 22px;">
+          「不论是 Agent 犯错，还是人犯错，还是 Agent 跑一会停一会被各种因素打断。」
+          <small>—— 用户，2026-12-15</small>
+        </div>
+
+        <div class="callout" style="margin-top: 18px;">
+          <p><strong>关键区分：</strong>「整理中断」不是「整理失败」。中断只是进程不在了，进度保留、下次继续；失败是工作流确实无法完成，有明确错误码、没有半写入、由用户决定重试。两者不能混为一句「出错了」。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="layers">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">02 / 四层状态</div>
+          <h2>事实、队列、作业、派生：各有各的家</h2>
+          <p class="lead">现在的问题是「记忆内容」「待审提案」「运行中的逻辑」和「界面缓存」混在一起；一旦中断，就不知道哪份才算数。先分层，再谈恢复。</p>
+        </div>
+
+        <div class="card">
+          <div class="state-layer">
+            <div class="layer-no">01</div>
+            <div>
+              <h3>事实层</h3>
+              <p><code>USER.md</code> · <code>shared/MEMORY.md</code> · 席位 <code>MEMORY.md</code> · <code>skills/</code></p>
+              <p class="muted">DREAM 生成只读；只有用户确认并经宿主写门面才改变。</p>
+            </div>
+            <span class="tag red layer-tag">不能丢</span>
+          </div>
+          <hr style="border:0;border-top:1px solid var(--line-soft);margin:14px 0;">
+          <div class="state-layer">
+            <div class="layer-no">02</div>
+            <div>
+              <h3>工作队列层</h3>
+              <p><code>memory-proposals.json</code> · <code>growth-proposals.json</code> · <code>conflicts.json</code> · <code>growth-telemetry.json</code></p>
+              <p class="muted">待用户决定的工作；未决项不能被静默裁掉。</p>
+            </div>
+            <span class="tag amber layer-tag">未决不丢</span>
+          </div>
+          <hr style="border:0;border-top:1px solid var(--line-soft);margin:14px 0;">
+          <div class="state-layer">
+            <div class="layer-no">03</div>
+            <div>
+              <h3>作业层（新增）</h3>
+              <p><code>shared/dream/</code>：<code>state.json</code> · <code>runs/</code> · <code>staging/</code> · <code>applies/</code> · <code>snapshots/</code> · <code>journal.jsonl</code></p>
+              <p class="muted">只归宿主；不进入提示词，不向模型开放。它记录「正在做什么、做到哪、是否做过」。</p>
+            </div>
+            <span class="tag layer-tag">宿主私有</span>
+          </div>
+          <hr style="border:0;border-top:1px solid var(--line-soft);margin:14px 0;">
+          <div class="state-layer">
+            <div class="layer-no">04</div>
+            <div>
+              <h3>派生 &amp; 易失层</h3>
+              <p>冻结 prompt 快照 · KB 索引 · UI state · 内存锁 · 定时器 · live agent 状态</p>
+              <p class="muted">可失效、可重建；不能拿它当唯一真相。恢复后要触发同样的 revision / 快照失效路径。</p>
+            </div>
+            <span class="tag muted layer-tag">可重建</span>
+          </div>
+        </div>
+
+        <div class="callout teal" style="margin-top: 16px;">
+          <p><strong>一个反直觉点：</strong>「谁在运行」不能只靠内存里的 Promise 判断。每次醒来，系统都要能扫文件回答：有没有未完成的 run？有没有未落盘的 intent？有没有未完成发布？</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="data">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">03 / 数据底座</div>
+          <h2>一份可以恢复的目录，而不是一个越来越大的 JSON</h2>
+          <p class="lead">建议文件形状如下；字段名可在落地时调整，但语义不能少。每次写入都先原子写临时文件再替换，加载时严格校验。</p>
+        </div>
+
+        <div class="two-col">
+          <div>
+            <pre class="tree"><span class="dir">shared/dream/</span>
+├─ <span class="file">state.json</span>              <span class="comment"># 调度索引：pending / active / 最后指纹</span>
+├─ <span class="file">runs/&lt;runId&gt;.json</span>       <span class="comment"># 每次运行的阶段、检查点、租约、结果</span>
+├─ <span class="file">staging/&lt;runId&gt;.json</span>    <span class="comment"># 已校验的待发布操作计划</span>
+├─ <span class="file">applies/&lt;opId&gt;.json</span>     <span class="comment"># 应用意图 / 前后哈希 / 结果</span>
+├─ <span class="file">snapshots/&lt;sha256&gt;.txt</span>  <span class="comment"># 应用前文件快照（撤销、恢复）</span>
+└─ <span class="file">journal.jsonl</span>           <span class="comment"># 追加式审计（可裁剪，不充当唯一真相）</span></pre>
+            <div class="file-grid">
+              <div class="file-card"><h3>state.json</h3><p>未开始/等待中的请求、active run 索引、上次成功时间与来源指纹。</p></div>
+              <div class="file-card"><h3>runs/&lt;id&gt;.json</h3><p>运行权威；以它为准恢复。状态含 running / interrupted / completed / empty / failed。</p></div>
+              <div class="file-card"><h3>staging/&lt;id&gt;.json</h3><p>校验后的操作、证据、目标前置条件；中断后可免重调模型直接续跑。</p></div>
+              <div class="file-card"><h3>applies/&lt;op&gt;.json</h3><p>一次人工确认记忆变更的 intent / committed / reverted / needs_attention 记录。</p></div>
+            </div>
+          </div>
+          <div>
+            <div class="card">
+              <div class="card-kicker">身份与关联</div>
+              <h3>四个 ID，各司其职</h3>
+              <ul class="list-tight">
+                <li><code>requestId</code>：触发一次整理请求；防止重排与重复。</li>
+                <li><code>runId</code>：一条运行；发布与检查点挂在它下面。</li>
+                <li><code>opKey</code>：一个候选操作的稳定指纹；发布幂等。</li>
+                <li><code>opId</code>：一次人工确认应用；intent/快照挂在它下面。</li>
+              </ul>
+            </div>
+            <div class="callout warm" style="margin-top: 12px;">
+              <p><strong>当前实现缺口（要改）：</strong><code>memory-proposals</code> / <code>growth-proposals</code> 现在用 <code>slice(-MAX)</code> 裁剪（记忆 40 / 成长 60），旧的未决项可能被静默淘汰。新规则：未决永不裁剪；到上限停止新生成。</p>
+            </div>
+            <details class="schema">
+              <summary>展开：运行记录的字段形状（示意）</summary>
+              <pre class="code">{
+  "version": 1,
+  "id": "dr_...",
+  "requestId": "drq_...",
+  "trigger": "idle",
+  "status": "interrupted",
+  "stage": "validate",
+  "attempts": { "model": 1, "restart": 1 },
+  "lease": { "owner": "host-...", "generation": 2, "expiresAt": "..." },
+  "sourceFingerprint": "sha256:...",
+  "checkpoint": {
+    "stage": "validate",
+    "at": "...",
+    "stagedRef": "staging/dr_....json"
+  },
+  "result": null,
+  "error": null
+}</pre>
+            </details>
+          </div>
+        </div>
+
+        <div class="callout teal" style="margin-top: 16px;">
+          <p><strong>启动先恢复，再服务：</strong>状态路由开放、接受新触发之前，先校验状态、扫描未完成 run 与 apply intent 并完成 reconcile。否则 UI 可能在恢复完成前展示半完成状态，或让用户重复点同一条提案。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="simulator">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">04 / 崩溃模拟</div>
+          <h2>挑一个地方「断电」，看系统怎么接住</h2>
+          <p class="lead">下面每个按钮都代表一个可能的中断点。点击看看哪些东西已经落盘、重启后会发生什么、用户会看到什么。</p>
+        </div>
+
+        <div class="mini-flow" aria-label="运行流程">
+          <span>trigger</span><span>→</span><span>pendingRequest</span><span>→</span><span>run: gather</span><span>→</span><span>model</span><span>→</span><span>validate / staging</span><span>→</span><span>publish</span><span>→</span><span>done</span>
+        </div>
+
+        <div class="stage-row" role="group" aria-label="选择崩溃发生的位置">
+          <button class="stage-btn" type="button" data-stage="request" aria-pressed="false"><span class="n">01</span><strong>请求入列后</strong></button>
+          <button class="stage-btn" type="button" data-stage="gather" aria-pressed="false"><span class="n">02</span><strong>读取快照后</strong></button>
+          <button class="stage-btn" type="button" data-stage="model" aria-pressed="false"><span class="n">03</span><strong>模型调用中</strong></button>
+          <button class="stage-btn" type="button" data-stage="validate" aria-pressed="true"><span class="n">04</span><strong>校验并暂存后</strong></button>
+          <button class="stage-btn" type="button" data-stage="publish" aria-pressed="false"><span class="n">05</span><strong>发布提案中</strong></button>
+          <button class="stage-btn" type="button" data-stage="done" aria-pressed="false"><span class="n">06</span><strong>发布完成后</strong></button>
+          <button class="stage-btn" type="button" data-stage="apply" aria-pressed="false"><span class="n">07</span><strong>用户确认应用时</strong></button>
+          <button class="stage-btn" type="button" data-stage="undo" aria-pressed="false"><span class="n">08</span><strong>撤销过程中</strong></button>
+        </div>
+
+        <div class="crash-panel" id="crash-panel" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="section" id="protocols">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">05 / 写协议</div>
+          <h2>生成不改记忆；确认后才进入可恢复应用</h2>
+          <p class="lead">「发布」和「应用」是两条不同的写协议。混在一起，就会在崩溃时无法判断是「还没发布」还是「已经改了」。所有写入都要共享同一把宿主写锁。</p>
+        </div>
+
+        <div class="proto-grid">
+          <article class="proto">
+            <span class="tag">生成阶段</span>
+            <h3>发布：把候选变成待审提案</h3>
+            <ol>
+              <li>锁内核对租约与 <code>sourceFingerprint</code> 未变。</li>
+              <li>对每个操作使用稳定 <code>opKey</code>；已有同键就跳过。</li>
+              <li>写入提案/冲突，带 <code>dreamRunId</code>、证据与目标前置条件。</li>
+              <li>写 run 结果、清 pending、更新最后指纹与时间。</li>
+            </ol>
+            <p class="small muted" style="margin-top:8px;">崩溃恢复：按 <code>opKey</code> 扫队列补齐；整个阶段不改任何记忆/技能文件。</p>
+          </article>
+          <article class="proto">
+            <span class="tag teal">用户确认</span>
+            <h3>应用：真正改变记忆</h3>
+            <ol>
+              <li>锁内重读目标，校验提案状态、目标行与容量。</li>
+              <li>写 apply 记录：<code>intent</code> + 前后哈希 + 应用前快照。</li>
+              <li>原子写目标文件。</li>
+              <li>更新提案状态，更新 revision/快照失效与通知。</li>
+              <li>标 <code>committed</code>。</li>
+            </ol>
+            <div class="three-way">
+              <b>恢复三分支：</b>当前哈希 == 后像 → 补完；== 前像 → 退回 pending；都不是 → <b>needs_attention</b>，不覆盖。
+            </div>
+          </article>
+          <article class="proto">
+            <span class="tag amber">人类错误</span>
+            <h3>撤销：按反方向再做一次</h3>
+            <ol>
+              <li>只有当前文件仍等于已提交的后像，才允许写回前快照。</li>
+              <li>写回前快照 → 提案恢复状态 → 记录 reverted。</li>
+              <li>运行级撤销按应用顺序逆序执行；中途目标被改就停下报告。</li>
+              <li>快照保留期内可撤；过期在 UI 明示。</li>
+            </ol>
+            <p class="small muted" style="margin-top:8px;">撤销不是「删掉提案」，而是一次可核对的事务；目标变了就不硬写。</p>
+          </article>
+        </div>
+
+        <div class="callout" style="margin-top: 16px;">
+          <p><strong>为什么不能「出错就整轮重试」：</strong>模型调用可以重试，但发布/应用可能已经部分成功。没有 <code>opKey</code>、前后哈希和 intent 记录，重试会重复或覆盖。重试策略只解决「再次尝试」，幂等协议才解决「安全感」。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="leases">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">06 / 租约与错误</div>
+          <h2>旧进程不能提交；错误要按来源分类</h2>
+          <p class="lead">Agent、人、系统各自会犯不同的错。恢复方式也不同：有的靠证据门，有的靠撤销，有的靠 intent，有的靠租约围栏。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">租约与围栏</div>
+          <h3>同一时间只有一个 owner 能推进</h3>
+          <div class="lease-diagram">
+            <div class="lease-box"><strong>owner A · generation 1</strong>运行中；调用模型 / 等待响应。</div>
+            <div class="lease-arrow" aria-hidden="true">⇢</div>
+            <div class="lease-box"><strong>owner B · generation 2</strong>进程重启/HMR 后接管；旧租约失效。</div>
+          </div>
+          <ul class="clean" style="margin-top:14px;">
+            <li>领取/恢复 run 时写 <code>lease { owner, generation, expiresAt }</code>，运行中续期。</li>
+            <li>每次持久化提交前在同一个锁内重新校验 generation；不是只在开始时校验一次。</li>
+            <li>重启看到遗留 <code>running</code>：先标 <code>interrupted</code>，再由新 generation 接管续跑。</li>
+            <li>旧 owner 即使异步完成也提交不了；本地用内存锁 + 文件租约，线上多实例需共享事务/锁存储。</li>
+          </ul>
+        </div>
+
+        <div class="table-wrap" style="margin-top:16px;">
+          <table>
+            <thead>
+              <tr><th>来源</th><th>错误例子</th><th>怎么发现 / 怎么接住</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Agent / 模型</strong></td><td>编造原话、输出非法 JSON、超长、试图跨作用域</td><td>证据门 + 严格 schema + 目标/容量校验；不合格项丢弃并记 <code>degraded</code>，整段无效则不发布；只提案，用户确认前不改文件</td></tr>
+              <tr><td><strong>Agent / 模型</strong></td><td>重复建议、跨 run 重复</td><td><code>opKey</code> + 队列去重 + 被忽略候选的抑制记录；不会反复推荐已经拒绝的东西</td></tr>
+              <tr><td><strong>人</strong></td><td>误批错的合并 / 删除</td><td>确认前看差异；应用后有快照撤销；运行级逆序撤回；目标被改则停下显示对照</td></tr>
+              <tr><td><strong>人</strong></td><td>手改记忆导致目标不再匹配</td><td>应用时重读并校验前后哈希；拒绝应用，不按旧索引覆盖</td></tr>
+              <tr><td><strong>人</strong></td><td>双击、两个标签页同时点</td><td>单锁 + 状态机 + 幂等 API；第二次为 no-op/409，不产生双重效果</td></tr>
+              <tr><td><strong>系统</strong></td><td>应用关闭 / 崩溃 / HMR 重载</td><td>run 检查点 + pending；<code>interrupted</code> 下次机会续；租约 generation 拒绝旧 owner</td></tr>
+              <tr><td><strong>系统</strong></td><td>发布写入一半崩溃</td><td>run stage=publish + <code>opKey</code>；重启后扫队列补齐，已存在跳过</td></tr>
+              <tr><td><strong>系统</strong></td><td>应用写文件一半崩溃</td><td>apply intent + before/after hash + snapshot；迁移到「补完 / 退回 / needs_attention」三分支</td></tr>
+              <tr><td><strong>系统</strong></td><td>模型超时、限流、断网</td><td>有界尝试、记录 error code、释放租约；整段无发布，下次/手动再试</td></tr>
+              <tr><td><strong>系统</strong></td><td>状态文件或队列损坏</td><td>schema 校验失败 → quarantine + 失败关闭；不把损坏当空；记忆文件不受影响</td></tr>
+              <tr><td><strong>安全</strong></td><td>外源/污染内容想进模型或记忆</td><td>作用域过滤、数据/指令分离、无工具调用、只提案；外源提案仍走风险确认</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="retention">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">07 / 保留与验证</div>
+          <h2>状态有上限，但没有「静默丢掉未决」</h2>
+          <p class="lead">容错不只是崩溃恢复，还包括长期运行：队列会满，模型会持续失败，快照会变多，因此保留和抑制策略也是正确性的一部分。</p>
+        </div>
+
+        <div class="cards grid-2">
+          <article class="card accent">
+            <div class="card-kicker">保留规则</div>
+            <h3>未决永不自动淘汰</h3>
+            <ul class="clean">
+              <li><code>pendingRequest</code>、<code>interrupted</code> / <code>running</code> run 永不裁剪。</li>
+              <li>提案队列：未决 pending 永不清；到上限时停止生成新建议，不丢旧待审。</li>
+              <li>被用户忽略/撤回的候选保留 <code>opKey</code> 抑制记录（不低于一个季度）。</li>
+              <li>已终态 run 可只留最近 N 条；staging 在完成/失败后清理；applies/snapshots 设撤销保留窗口。</li>
+              <li>journal 可裁剪，但保留恢复所需的 intent / 未发布记录引用。</li>
+            </ul>
+          </article>
+          <article class="card amber">
+            <div class="card-kicker">当前缺口 → 必须补</div>
+            <h3>现实现与目标之间的差</h3>
+            <ul class="clean">
+              <li>无持久作业状态：没有 pending/run/stage/checkpoint。</li>
+              <li>无发布幂等键；无 <code>dreamRunId</code> / <code>opKey</code>。</li>
+              <li>无 apply intent 与前后哈希；半写风险靠运气。</li>
+              <li>无租约 / generation，HMR 重叠或未来多实例可能双写。</li>
+              <li>提案队列 <code>slice(-MAX)</code> 会淘汰旧记录；未决可能消失。</li>
+              <li>现有写入口未共享同一持久写门面（范围与迁移见研究底稿 §9）。</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="callout" style="margin-top: 16px;">
+          <p><strong>自动化的边界：</strong>若记忆体验卡允许无损清理自动执行，也只能是确定性、可证明无损的规则（精确重复、模板占位、纯格式统一），并同样走 apply intent / 快照 / 可撤销；模型生成的语义合并、改写、删除仍然只提案、仍要确认。模型输出不能成为「自动改记忆」的依据。</p>
+        </div>
+
+        <h3 style="margin:24px 0 10px;">验证矩阵（每条都是负控）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>注入 / 场景</th><th>预期结果</th></tr></thead>
+            <tbody>
+              <tr><td>接受 trigger 后杀进程</td><td>重启后 pending 仍在；无已接受请求丢失</td></tr>
+              <tr><td>领取 run 后、gather 前杀进程</td><td>标记 interrupted；下次机会续跑；不产生重复 run</td></tr>
+              <tr><td>模型调用中断 / 超时 / 非法输出</td><td>无 staging → 有限重试；事实层不变；不发布半成品</td></tr>
+              <tr><td>staging 已写、发布前杀进程</td><td>重启跳过模型调用，直接发布；无重复提案</td></tr>
+              <tr><td>发布部分写入后杀进程</td><td>按 opKey 补齐；最终结果与一次成功发布一致</td></tr>
+              <tr><td>apply intent 已写、文件写入前杀进程</td><td>文件仍为前像；退回 pending，不丢用户意图</td></tr>
+              <tr><td>文件写入后、提案状态更新前杀进程</td><td>哈希 == 后像；补齐 applied 与缓存失效</td></tr>
+              <tr><td>目标在应用前被外部修改</td><td>拒绝应用；显示对照；不覆盖</td></tr>
+              <tr><td>两个 worker / 旧 generation 同时提交</td><td>旧 generation 被拒；只产生一次效果</td></tr>
+              <tr><td>源文件在中断期间变化</td><td>丢弃 staging 重新 gather；不发布陈旧操作</td></tr>
+              <tr><td>状态/队列文件损坏</td><td>quarantine + 失败关闭；记忆文件不变</td></tr>
+              <tr><td>未决提案达到上限</td><td>未决项保留；停止新生成；不淘汰旧的</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="decide">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">08 / 待拍板</div>
+          <h2>这套状态模型还留了几个人类选择</h2>
+          <p class="lead">技术上的不变量已经固定；下面是会影响实现规模和产品体验的取舍。</p>
+        </div>
+
+        <div class="cards grid-2">
+          <article class="decision-card">
+            <span class="tag amber">建议：自动续跑</span>
+            <h3>1. 中断后自动续跑，还是等用户点继续？</h3>
+            <p>默认自动续跑，符合「有机会就跑」；手动可以取消/重试。用户不需要理解 stage。</p>
+          </article>
+          <article class="decision-card">
+            <span class="tag amber">建议：先 DREAM 后统一</span>
+            <h3>2. 持久写门面先只覆盖 DREAM，还是首切片统一所有记忆写入口？</h3>
+            <p>建议 DREAM 作业和 DREAM apply 先落地；现有微整理、手改、技能写入逐步迁入同一门面。不混在一起，可独立验收。</p>
+          </article>
+          <article class="decision-card">
+            <span class="tag">待定</span>
+            <h3>3. 撤销窗口和快照保留多久？</h3>
+            <p>applies/snapshots、journal、run 历史需要上限；建议先设一个可调初始值，过期在 UI 明示。</p>
+          </article>
+          <article class="decision-card">
+            <span class="tag red">建议：绝不默认覆盖</span>
+            <h3>4. apply 恢复发现目标被改，怎么办？</h3>
+            <p>标 needs_attention，给对照和选择；不提供「默认覆盖」按钮。人要覆盖时走显式、可撤销的路径。</p>
+          </article>
+          <article class="decision-card">
+            <span class="tag muted">未来</span>
+            <h3>5. 线上多实例时状态放哪？</h3>
+            <p>状态机与幂等规则不变；把 lease/queue 换到共享事务存储或队列。当前本地文件不跨机器使用。</p>
+          </article>
+          <article class="decision-card">
+            <span class="tag green">评审路径</span>
+            <h3>给 reviewer 的入口</h3>
+            <p>先看本页模拟器与两条写协议，再看研究底稿与 DREAM 机制卡的验收；重点检查「不知道状态时是否会停下」。</p>
+          </article>
+        </div>
+
+        <div class="card" style="margin-top:16px;">
+          <div class="card-kicker">材料</div>
+          <div class="file-list">
+            <a href="./261215-dream-state-and-fault-tolerance.md"><span>状态与容错研究底稿<br><small class="muted">完整状态模型、错误矩阵、保留与验证</small></span><code>research</code></a>
+            <a href="./261215-memory-experience-research.md"><span>记忆体验研究底稿<br><small class="muted">历史、设计原则与 reviewer 清单</small></span><code>research</code></a>
+            <a href="./261215-memory-experience-presentation.html"><span>主评审稿：记忆，不是账本<br><small class="muted">UX、DREAM、交互原型</small></span><code>HTML</code></a>
+            <a href="../../issues/261215-dream-consolidation-mechanism.md"><span>DREAM 机制卡<br><small class="muted">机制、验收、开放决策</small></span><code>issue</code></a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <span>DREAM 内部状态与容错 · 深潜评审稿</span>
+      <span>状态：待用户 / reviewer 评审 · 2026-12-15</span>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+      var stages = {
+        request: {
+          n: '01',
+          title: '在「请求入列」之后断电',
+          tag: '已接受请求不丢',
+          persisted: ['<code>state.json</code> 里的 <code>pendingRequest</code>', 'requestId、trigger、requestedAt'],
+          resume: '下次启动或下一次机会读取 pending，按到期/冷却判断是否创建 run；没有丢失已接受的请求。',
+          user: '「已排队，等空档」。等待期间不会显示正在整理。',
+          guarantee: '请求先落盘，再尝试执行。'
+        },
+        gather: {
+          n: '02',
+          title: '在「读取快照」之后断电',
+          tag: '尚无副作用',
+          persisted: ['run 记录：<code>status=running</code> 或 <code>interrupted</code>', 'stage / sourceFingerprint / lease'],
+          resume: '重新计算快照和来源指纹，继续模型对账；已无副作用可丢失，重复读没有关系。',
+          user: '「整理中」；没有任何提案出现。',
+          guarantee: 'gather 只读，不改变事实层。'
+        },
+        model: {
+          n: '03',
+          title: '在「模型调用」中或返回未校验时断电',
+          tag: '调用可能重做，效果不会重复',
+          persisted: ['run 的 stage 仍停在 model', '通常还没有 staging；没有提案'],
+          resume: '核对来源指纹后重调模型（或确定性部分继续）；模型调用有限次重试，失败有错误码。',
+          user: '下次机会继续；看不到半成品。',
+          guarantee: '模型输出未通过校验前不会变成提案。'
+        },
+        validate: {
+          n: '04',
+          title: '在「校验并暂存」之后断电',
+          tag: '可跳过重复模型调用',
+          persisted: ['<code>staging/&lt;runId&gt;.json</code>：已校验操作、证据、目标前置条件', 'run：stage=validate，checkpoint.stagedRef'],
+          resume: '来源指纹一致 → 不需要再调模型，直接进入 publish；指纹变了 → 丢弃 staging，从 gather 重来。',
+          user: '不会重复烧模型调用，也不会看到陈旧建议。',
+          guarantee: '检查点只绑定当时的来源；来源变了不发布。'
+        },
+        publish: {
+          n: '05',
+          title: '在「发布提案」一半时断电',
+          tag: '发布幂等补齐',
+          persisted: ['一部分提案/冲突，带 <code>dreamRunId</code> 和 <code>opKey</code>', 'run：stage=publish'],
+          resume: '锁内按 opKey 查队列：已有跳过，缺失的补齐；然后写入 result / 终态。即使来源后来变了，也先完成已有发布，不在半套提案后重来——已发布的建议在应用时会重新校验。',
+          user: '不会出现重复提案；最终看到完整的一次整理。',
+          guarantee: '同 run 重复发布不会产生重复效果；不留下半套孤儿提案。'
+        },
+        done: {
+          n: '06',
+          title: '在「发布完成」后、清 pending 前断电',
+          tag: '用 requestId 对账',
+          persisted: ['提案/冲突已在队列', 'run 可能已终态，pending 可能还在'],
+          resume: '用 requestId 找到已终态 run，清掉 pending；再用 opKey 核对队列，不重复发布；更新 last fingerprint。',
+          user: '报告还在；不会因为清 pending 前崩溃而多跑一遍。',
+          guarantee: '清 pending 与写终态有明确顺序与对账，不靠运气。'
+        },
+        apply: {
+          n: '07',
+          title: '在「用户确认应用」写到一半时断电',
+          tag: '前像 / 后像三分支',
+          persisted: ['<code>applies/&lt;opId&gt;.json</code>：intent、beforeHash、afterHash、前快照', '目标文件可能仍是前像，也可能已变成后像'],
+          resume: '当前哈希 == 后像 → 补齐 applied 与缓存失效；== 前像 → 退回 pending；都不是 → needs_attention，显示对照，绝不覆盖。',
+          user: '要么已生效且可撤销，要么尚未生效；文件被外部改过时会看到「需要你核对」。',
+          guarantee: '应用是原子语义；不会出现半条记忆或重复应用。'
+        },
+        undo: {
+          n: '08',
+          title: '在「撤销」写到一半时断电',
+          tag: '撤销也是事务',
+          persisted: ['apply 记录与前/后快照', '提案状态可能还没恢复'],
+          resume: '同样按前后哈希判断：当前 == 前像 → 撤销已落盘，补状态；当前 == 后像 → 还没写回，重试或停；都不是 → 不覆盖，提示冲突。',
+          user: '撤销可见、可接续；目标被改过时不会强行写回。',
+          guarantee: '撤销不会破坏后来的手动修改。'
+        }
+      };
+
+      var panel = document.getElementById('crash-panel');
+      var buttons = Array.prototype.slice.call(document.querySelectorAll('[data-stage]'));
+
+      function esc(s) {
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+
+      function render(stageKey) {
+        var d = stages[stageKey];
+        if (!d) return;
+        buttons.forEach(function (b) {
+          var active = b.getAttribute('data-stage') === stageKey;
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        panel.innerHTML = '<div class="crash-head"><div><span class="tag muted">中断点 ' + esc(d.n) + '</span><h3>' + esc(d.title) + '</h3>'
+          + '<p>这里展示的是「下一次机会醒来」时，系统如何根据已落盘状态继续。</p></div><span class="tag amber">' + esc(d.tag) + '</span></div>'
+          + '<div class="crash-grid">'
+          + '<div class="crash-col"><h4>此刻已落盘</h4><ul>' + d.persisted.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul></div>'
+          + '<div class="crash-col"><h4>重启 / 下次机会</h4><p>' + esc(d.resume) + '</p></div>'
+          + '<div class="crash-col"><h4>用户看到</h4><p>' + esc(d.user) + '</p></div>'
+          + '</div>'
+          + '<div class="crash-guarantee"><span class="tag teal">不变量</span><span>' + esc(d.guarantee) + '</span></div>';
+      }
+
+      document.addEventListener('click', function (event) {
+        var target = event.target.closest('[data-stage]');
+        if (!target) return;
+        render(target.getAttribute('data-stage'));
+      });
+
+      render('validate');
+    }());
+  </script>
+</body>
+</html>
