@@ -1,0 +1,21 @@
+---
+status: 调研中
+opened: 2026-12-15
+---
+
+# 261215-dream-memory-and-skill-consolidation：网上所说的「DREAM 机制」（定时整理 memory / skill）到底是什么
+
+> 状态：调研中 ｜ 立题：2026-12-15
+> 问题：网上常被称作「DREAM」的机制——定时/空闲时在后台整理 memory、skill 等持久状态——到底是什么？有哪些真实的一手实现（OpenAI ChatGPT「dreaming」、Anthropic「The components of agent memory / sleep-time compute」、火山方舟 Dream、Letta sleep-time compute、OpenClaw/Claude Code 生态 skill），它们各自整理什么、怎么触发、怎么防漂移/纠错/回滚；对「私人助理」这类长期运行的记忆与技能系统有没有可借的机制，我们又该以什么形状落地？
+> 消费者：用户（立题人）｜本仓「私人助理」记忆/技能自更新方向判据（待由此轮研究长出的 issue 卡或方向 note）
+> 产出的卡：—
+> 结论：
+
+## 材料
+| 文件 | 作用 | 日期 |
+|---|---|---|
+
+## 状态说明
+
+本轮由用户点名立题，先做外部一手来源调研（OpenAI / Anthropic / 火山方舟 / Letta / OpenClaw 等），
+产出材料后再回用户处一起推敲落地。材料达标前保持 `调研中`。
