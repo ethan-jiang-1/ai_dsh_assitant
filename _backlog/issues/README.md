@@ -6,10 +6,8 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261215-dream-consolidation-mechanism.md](261215-dream-consolidation-mechanism.md) | Feature | 待落地 | 把 DREAM 落成打通主理人微整理与 1,875/2,250 字预算、可断点续跑且整树硬隔离的跨会话整理机制与统一写门面（`D1–D4`） |
-| [261215-memory-experience-redesign.md](261215-memory-experience-redesign.md) | Feature | 待落地 | 全插件记忆减法、双透镜「它记得的」与真实脏数据渲染、原地两步修与多步持久撤销栈（`M1–M4`） |
 
-已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
+当前无活跃问题卡；已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
 ## 写一张卡
 

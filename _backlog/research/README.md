@@ -77,10 +77,8 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261215-dream-memory-and-skill-consolidation](261215-dream-memory-and-skill-consolidation/README.md) | 网上所说的「DREAM 机制」（定时/空闲整理 memory、skill）到底是什么，有哪些真实实现，值不值得为私人助理借鉴 | [261215-dream-consolidation-mechanism.md](../issues/261215-dream-consolidation-mechanism.md)（DREAM 机制）；[261215-memory-experience-redesign.md](../issues/261215-memory-experience-redesign.md)（记忆体验） | [261215-dream-mechanism-research.md](261215-dream-memory-and-skill-consolidation/261215-dream-mechanism-research.md) |
-| [261215-memory-experience-redesign](261215-memory-experience-redesign/README.md) | 记忆区历史上为何一直让人不知所措，如何做到默认不操心又保留清晰可管的路径；DREAM 如何融入，以及其内部状态/数据底座/容错如何设计 | [261215-memory-experience-redesign.md](../issues/261215-memory-experience-redesign.md)（记忆体验）；[261215-dream-consolidation-mechanism.md](../issues/261215-dream-consolidation-mechanism.md)（DREAM 机制） | [终版交互体验与容错 HTML](261215-memory-experience-redesign/261215-memory-and-dream-experience.html) · [记忆体验研究底稿](261215-memory-experience-redesign/261215-memory-experience-research.md) · [状态与容错技术底稿](261215-memory-experience-redesign/261215-dream-state-and-fault-tolerance.md) |
 
-归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
+归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名（当前无活跃研究题，261215 两题均已随已结 Issue 卡归档）。
 
 ## 收什么 / 不收什么
 
