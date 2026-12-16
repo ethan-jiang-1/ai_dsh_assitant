@@ -1,12 +1,12 @@
 ---
-status: 修复落地
+status: 已修
 severity: P1
 opened: 2026-12-16
 ---
 
 # BUG-669：0.3.0 移除 `sessionProjections.checkpoint()`，`hasActiveQuestion` 静默 no-op——等人工回答的事项可能被自动结算/归档
 
-> 严重级别：P1（静默逻辑错误：读 API 升级后 typeof 守卫静默降级，事项自动结算面可能在「等待主人回答」时误判为「无活动提问」）｜发现：2026-12-16（读码审计 + vendor 对照，第一手复核）｜状态：修复落地｜审查：agent — diff 复核通过（纯函数化 + 形状收窄 + try/catch 防御），回归测试 5/5 与既有 matter/observability 21/21 绿｜去向：none
+> 严重级别：P1（静默逻辑错误：读 API 升级后 typeof 守卫静默降级，事项自动结算面可能在「等待主人回答」时误判为「无活动提问」）｜发现：2026-12-16（读码审计 + vendor 对照，第一手复核）｜状态：已修（修复结论：hasActiveQuestion 迁移至 getProjections(session,['userQuestions']) wire 视图，抽纯函数 hasActiveProjectionQuestion；回归测试 5/5、matter/observability 21/21、typecheck/lint 绿）｜审查：agent — diff 复核通过（纯函数化 + 形状收窄 + try/catch 防御），回归测试 5/5 与既有 matter/observability 21/21 绿｜去向：none
 
 ## 现象与现场证据
 

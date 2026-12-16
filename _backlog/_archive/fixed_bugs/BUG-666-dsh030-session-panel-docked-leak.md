@@ -1,12 +1,12 @@
 ---
-status: 修复落地
+status: 已修
 severity: P1
 opened: 2026-12-16
 ---
 
 # BUG-666：DSH 0.3.0 新增的 `ui-session-panel` 未纳入产品 curtain，默认停靠进主聊天驾驶舱
 
-> 严重级别：P1（升级引入的新默认 UI 直接出现在非技术 principal 的「calm cockpit」，产品合同未覆盖）｜发现：2026-12-16（活体 CDP 探针 + dev 组合 dump + vendor 读码）｜状态：修复落地｜审查：agent — diff 复核通过（禁用行归属 executive-shell 隐藏清单；台账/atlas 同步）｜去向：none
+> 严重级别：P1（升级引入的新默认 UI 直接出现在非技术 principal 的「calm cockpit」，产品合同未覆盖）｜发现：2026-12-16（活体 CDP 探针 + dev 组合 dump + vendor 读码）｜状态：已修（修复结论：executive-shell.patch.yml 禁用 `ui-session-panel`；dump 确认 disabled，live DOM 无 "Session panel"/Subagents 入口；冻结旅程与 verify:fast 绿）｜审查：agent — diff 复核通过（禁用行归属 executive-shell 隐藏清单；台账/atlas 同步）｜去向：none
 
 ## 现象与现场证据
 

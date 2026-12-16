@@ -62,7 +62,7 @@ export function hasActiveProjectionQuestion(projections: unknown, session: unkno
     return false
   }
   const view = snapshot?.values?.userQuestions as { readonly active?: readonly unknown[] } | undefined
-  const active = (view as { readonly active?: readonly unknown[] } | undefined)?.active
+  const active = view?.active
   return Array.isArray(active) && active.length > 0
 }
 

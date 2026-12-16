@@ -1,12 +1,12 @@
 ---
-status: 修复落地
+status: 已修
 severity: P1
 opened: 2026-12-16
 ---
 
 # BUG-667：0.3.0 推荐链（action-cards / creation-recommendations / plugin-recommendations）默认启用，`personalized-pages` 与 `official-plugins` 泄漏进全部席位的模型可见技能目录
 
-> 严重级别：P1（模型可见面泄漏，撞 persona 红线「桌面顾问不碰产品」，且 0.3.0 新增行为未被产品组合覆盖）｜发现：2026-12-16（活体模型自述 + dev 组合 dump + vendor 读码）｜状态：修复落地｜审查：agent — diff 复核通过（6 行红线归属 cabinet-core；台账/atlas 同步；快照夹具无需再生）｜去向：none
+> 严重级别：P1（模型可见面泄漏，撞 persona 红线「桌面顾问不碰产品」，且 0.3.0 新增行为未被产品组合覆盖）｜发现：2026-12-16（活体模型自述 + dev 组合 dump + vendor 读码）｜状态：已修（修复结论：cabinet-core.patch.yml 禁用推荐链 6 行；dump 确认全 disabled，活体技能目录 16→14、personalized-pages/official-plugins 消失，主链路发送正常）｜审查：agent — diff 复核通过（6 行红线归属 cabinet-core；台账/atlas 同步；快照夹具无需再生）｜去向：none
 
 ## 现象与现场证据
 
