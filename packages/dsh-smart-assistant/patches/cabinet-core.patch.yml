@@ -356,3 +356,26 @@
 
 - id: ui-cua
   disabled: true
+
+# [SECURITY/CONFIG RED-LINE] DSH 0.3.0 ships the recommendation chain enabled by default
+# (`action-cards.enabled` defaults true): offer cards render under every reply and the bundled
+# `personalized-pages` / `official-plugins` skills register as modelInvocable via
+# `ctx.skills.registerProvider`, bypassing the cabinet skill-roots fence and telling seats to
+# "plan a page or tool in this app" — directly against the desktop-advisor persona (BUG-667).
+- id: action-cards
+  disabled: true
+
+- id: client-ui-action-cards
+  disabled: true
+
+- id: creation-recommendations
+  disabled: true
+
+- id: client-ui-creation-recommendations
+  disabled: true
+
+- id: plugin-recommendations
+  disabled: true
+
+- id: client-ui-plugin-recommendations
+  disabled: true
