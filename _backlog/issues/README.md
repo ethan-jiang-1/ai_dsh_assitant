@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261216-fix-030-exploration-p1-bugs](261216-fix-030-exploration-p1-bugs.md) | Task | 待落地 | 系统性修复 BUG-666/667/669 并处置 BUG-668（0.3.0 升级探索测试产出） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
