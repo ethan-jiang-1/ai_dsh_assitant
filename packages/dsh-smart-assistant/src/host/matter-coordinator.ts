@@ -38,6 +38,34 @@ import type { BrainHooksHandle } from './brain-hooks.ts'
 import { getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 import { CabinetDomainError, RELOCATE_CONSOLIDATE_TIMEOUT_MS, nowIso } from './roster-shared.ts'
 
+/**
+ * Whether the DSH 0.3.0 `sessionProjections` wire view reports a still-answerable native
+ * `ask_user_question` for this session. 0.3.0 replaced the 0.2.2-era `checkpoint()` read with
+ * `getProjections(session, keys)` whose `values[key]` is the projection's wire view
+ * (`{ active, settled }` for the `userQuestions` key; see
+ * `vendor/dsh/packages/interaction/user-questions/src/projection.ts`). Missing service or method
+ * reads as "no active question" — the caller's own pending-interaction ledger stays authoritative.
+ * @param projections - optional `sessionProjections` service (shape-checked, never throws).
+ * @param session - live session whose projection view is read.
+ * @returns true when at least one native question remains answerable.
+ */
+export function hasActiveProjectionQuestion(projections: unknown, session: unknown): boolean {
+  if (projections === null || typeof projections !== 'object') return false
+  const read = (projections as { getProjections?: unknown }).getProjections
+  if (typeof read !== 'function') return false
+  let snapshot: { values?: Record<string, unknown> } | undefined
+  try {
+    snapshot = (read as (subject: unknown, keys: readonly string[]) => unknown).call(projections, session, ['userQuestions']) as
+      | { values?: Record<string, unknown> }
+      | undefined
+  } catch {
+    return false
+  }
+  const view = snapshot?.values?.userQuestions as { readonly active?: readonly unknown[] } | undefined
+  const active = (view as { readonly active?: readonly unknown[] } | undefined)?.active
+  return Array.isArray(active) && active.length > 0
+}
+
 function sameMatterState(a: MatterRecord, b: MatterRecord): boolean {
   return a.status === b.status
     && a.summary === b.summary
@@ -461,18 +489,10 @@ export class MatterCoordinator {
 
   private hasActiveQuestion(sessionId: string): boolean {
     if (this.hasPendingQuestionInteraction(sessionId)) return true
-    const proj = getOptionalCtxService(this.ctx, 'sessionProjections') as {
-      checkpoint?: (session: unknown) => Record<string, { readonly val?: unknown } | undefined>
-    } | undefined
-    if (typeof proj?.checkpoint !== 'function') return false
+    const proj = getOptionalCtxService(this.ctx, 'sessionProjections')
     const live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
     if (live?.session === undefined) return false
-    const state = proj.checkpoint(live.session).userQuestions?.val as {
-      readonly questions?: { readonly active?: readonly unknown[] }
-      readonly active?: readonly unknown[]
-    } | undefined
-    const active = state?.questions?.active ?? state?.active
-    return Array.isArray(active) && active.length > 0
+    return hasActiveProjectionQuestion(proj, live.session)
   }
 
   private matterSummaryCandidate(
