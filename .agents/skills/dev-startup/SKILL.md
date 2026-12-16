@@ -17,6 +17,10 @@ pnpm start --fresh    # ignore the instance registry and boot a new one
 (prepare → setup → `pnpm dsh --profile dev`) is the same pipeline without the self-checks;
 [`docs/guides/bootstrap.md`](../../../docs/guides/bootstrap.md) §二 is the contract, this skill is how to read and change it.
 
+`pnpm e2e:ui` reuses this exact pipeline with `ASSISTANT_DSH_HOME=<repo>/runtime/e2e/home` for
+tests and visual verification (see `tools/dev/e2e-world.ts`); it is never the user's dev instance.
+Keep that home selection in the wrapper, not in `start.sh`'s default-home rule.
+
 ## The path it takes
 
 | Stage | Owner | Cost when nothing changed |

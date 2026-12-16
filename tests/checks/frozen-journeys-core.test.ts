@@ -19,6 +19,7 @@ import {
   buildReplayToolCallChunks,
   classifyConsoleEvent,
   filterUnexpectedFailedRequests,
+  stageIsolatedDevProfile,
   verifyFrozenJourneyDiskAndLogs,
 } from '../../probes/cdp/frozen-journeys-core.ts'
 import { startPrefixProxy } from '../../probes/cdp/prefix-proxy.ts'
@@ -45,6 +46,22 @@ function mkHome(name: string): string {
 }
 
 describe('frozen CDP journeys core', () => {
+  it('stages an isolated dev profile without writing back into the source profile', () => {
+    const fakeRepo = join(TMP_BASE, `stage-repo-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+    tempDirs.push(fakeRepo)
+    const sourceProfile = join(fakeRepo, 'runtime', 'harness-home', 'profiles', 'dev')
+    const sourceModules = join(sourceProfile, 'node_modules')
+    mkdirSync(sourceModules, { recursive: true })
+    writeFileSync(join(sourceProfile, 'package.json'), JSON.stringify({ name: 'fake-profile', dsh: { profile: { bundles: [] } } }), 'utf8')
+    const probeHome = join(fakeRepo, 'probe-home')
+    mkdirSync(probeHome, { recursive: true })
+
+    const result = stageIsolatedDevProfile({ repoRoot: fakeRepo, probeHome, requireReplay: true })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.blockedReason).toContain('setup.sh')
+    expect(existsSync(join(sourceModules, '@deepseek-ai', 'dsh-llm-replay'))).toBe(false)
+  })
+
   it('emits valid v4 projected child JSONL parsed cleanly by @deepseek-ai/dsh-llm-replay', () => {
     const jsonl = buildProjectedChildSessionJsonl({
       id: 'child-check',

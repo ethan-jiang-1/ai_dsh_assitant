@@ -20,6 +20,8 @@ Status: implemented
    - `runtime/state/`：运行中控制面账本（`tools/dev/instance.ts` 与 `tools/dev/start.sh` 的 `start/` 迁入 `runtime/state/start/`），与可删临时产物彻底隔离；
    - `runtime/reports/`：可审阅的离线验收与覆盖率报告（`checks/eval/run.ts`、`vitest.config.ts`），独立按保留份数清理；
    - `runtime/tmp/`：**100% 纯临时、可随时回收的 scratch 根**，不再保留任何受保护目录豁免。
+
+   **2026-12-16 扩展**：新增第五个顶层区 `runtime/e2e/`（测试世界的持久 `home/` 与自动化 `runs/`），由 [`tools/dev/e2e-world.ts`](../../../tools/dev/e2e-world.ts) 独占，`pnpm e2e:clean` 清理，`pnpm sweep` 不触碰；原四区的语义与清扫规则不变。理由与备选见 [E2E / 探针测试数据独占 runtime/e2e/ 测试世界](../testing/2026-12-16-e2e-test-world-isolation.md)。
 2. **`runtime/tmp/` 强制二元分域、单一真源注册表与 Gate 10 守门**：
    - `tools/dev/tmp.ts` 持有唯一权威注册表 `RUNTIME_TMP_BUCKETS`（声明顶层允许槽位及其清扫展开深度），创建端 `tmpDir(purpose)` 拒绝未登记的顶层目录名，清扫端 `tools/maintenance/sweep.ts` 直接导入同一份 `RUNTIME_TMP_BUCKETS`，消灭创建/清扫两份清单漂移；
    - Gate 10（`checks/gates/safety-isolation.ts`）除禁止 `/tmp/` 与 `os.tmpdir()` 外，同时禁止 `checks/`、`probes/`、`tools/` 下非基础设施脚本手拼 `join(..., 'runtime', 'tmp', ...)` 绕过 `tools/dev/tmp.ts`；

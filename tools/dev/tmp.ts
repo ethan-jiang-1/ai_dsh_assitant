@@ -27,8 +27,8 @@ export const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 /** 仓内运行态总根：`<repo>/runtime`。 */
 export const runtimeRoot = join(repoRoot, 'runtime')
 
-/** `runtime/` 顶层四分区（按生命周期与可删性划分）。 */
-export const RUNTIME_ZONES = Object.freeze(['harness-home', 'state', 'reports', 'tmp'] as const)
+/** `runtime/` 顶层五分区（按生命周期与可删性划分；`e2e` 为测试世界专用区）。 */
+export const RUNTIME_ZONES = Object.freeze(['harness-home', 'state', 'reports', 'tmp', 'e2e'] as const)
 
 export interface RuntimeTmpBucketSpec {
   readonly depth: number

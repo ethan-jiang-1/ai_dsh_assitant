@@ -290,7 +290,8 @@ export function buildFrozenReplayPatch({
 
 /**
  * Shared profile staging helper: clones `runtime/harness-home/profiles/dev` into `probeHome`
- * (reusing node_modules via junction and optionally linking `@deepseek-ai/dsh-llm-replay`).
+ * (reusing node_modules via junction). It only reads the dev profile — never writes back into
+ * it; `bash tools/dev/setup.sh` provides the `@deepseek-ai/dsh-llm-replay` link.
  */
 export function stageIsolatedDevProfile({
   repoRoot,
@@ -319,16 +320,11 @@ export function stageIsolatedDevProfile({
   const dstModules = join(profileDir, 'node_modules')
   if (!existsSync(dstModules)) symlinkSync(sourceNodeModules, dstModules, 'junction')
   const replayLink = join(sourceNodeModules, '@deepseek-ai', 'dsh-llm-replay')
-  const vendorReplay = join(repoRoot, 'vendor', 'dsh', 'packages', 'test-support', 'llm-replay')
-  if (!existsSync(replayLink) && existsSync(vendorReplay)) {
-    mkdirSync(join(sourceNodeModules, '@deepseek-ai'), { recursive: true })
-    symlinkSync(vendorReplay, replayLink, 'junction')
-  }
   const replayLinked = existsSync(replayLink)
   if (requireReplay && !replayLinked) {
     return {
       ok: false,
-      blockedReason: 'missing @deepseek-ai/dsh-llm-replay in profile node_modules and vendor/dsh',
+      blockedReason: 'missing @deepseek-ai/dsh-llm-replay in runtime/harness-home/profiles/dev/node_modules — run `bash tools/dev/setup.sh` first (the test world never writes back into the dev profile)',
     }
   }
 

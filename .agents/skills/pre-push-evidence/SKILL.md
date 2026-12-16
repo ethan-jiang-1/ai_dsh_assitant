@@ -37,9 +37,10 @@ harness commands. This skill selects this repo's commands.
 - **Browser rendering is not proven by unit tests alone.** `tests/client/*.spec.ts` exercises the
   slot registrations, Cabinet panel, and `SourceLinkedReader` in Vitest, which is fast and repeatable
   but does not render the live DSH bundle. When changing browser layout, routes, or client slots,
-  also run `pnpm start` (`webui-preflight.ts`) plus `pnpm walk:dirty` (isolated dirty-state CDP
+  also run `pnpm e2e:ui` (`webui-preflight.ts`) plus `pnpm walk:dirty` (isolated dirty-state CDP
   walk checking UI↔disk reconciliation, opaque dock banners, raw `<!--` leaks, and Reader fidelity)
-  or `pnpm cdp:journeys` / `pnpm shots`.
+  or `pnpm cdp:journeys` / `pnpm shots`. Test data goes only to `runtime/e2e/`; never test against
+  the user's `pnpm start` dev home.
 - **Sweep sibling surfaces before closing a fix.** When fixing a bug in a UI control, security
   guard, parser, or protocol constant, `git grep` all sibling surfaces that implement the same
   pattern (e.g. AmbientDock / MemoryHub / CabinetPanel / SessionViews; every tool parameter shape
@@ -79,7 +80,7 @@ harness commands. This skill selects this repo's commands.
 | If your diff touches… | Mandatory extra verification before commit/push |
 |---|---|
 | `packages/dsh-smart-assistant/package.json`, `bootstrap.mjs`, `patches/**`, `README.md` | `pnpm pack-parity && pnpm release-smoke && pnpm bootstrap-guards-smoke` |
-| `packages/dsh-smart-assistant/src/client/`, `probes/cdp/` | `pnpm cdp:journeys` (plus `pnpm start` when inspecting visuals) |
+| `packages/dsh-smart-assistant/src/client/`, `probes/cdp/` | `pnpm cdp:journeys` (plus `pnpm e2e:ui` when inspecting visuals) |
 | `checks/`, `tools/`, `tsconfig*.json` | `pnpm typecheck && pnpm probe:gates` |
 | Any multi-file / remediation goal (`>= 3` files) | Confirm an active `_backlog/` card tracks every slice before closing (`pnpm verify`) |
 

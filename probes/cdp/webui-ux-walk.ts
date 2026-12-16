@@ -21,7 +21,7 @@
  *   - no console error, uncaught exception or failed request appears while the step runs.
  *
  * Dirty-seed mode (`--dirty-seed`):
- *   Spins up an isolated, throwaway `dsh web` home under `runtime/tmp/cdp/ux-walk-dirty/` seeded with
+ *   Spins up an isolated `dsh web` home under `runtime/e2e/runs/` seeded with
  *   overdue/cancelled commitments, a chat-originated routine, an untrusted memory conflict, a
  *   pending memory proposal, a `pending_confirm` matter with pending items, and a deliverable with
  *   inequalities & JS `on*` identifiers — then runs interactive UI↔disk reconciliation tripwires
@@ -62,6 +62,7 @@ import {
 } from './geometry-invariants.ts'
 import { auditCurrentPage } from './explore-kit.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
+import { createE2eRunHome } from '../../tools/dev/e2e-world.ts'
 
 interface WalkStepCheck {
   readonly name: string
@@ -339,7 +340,7 @@ let browser: CdpBrowserHandle | undefined
 let url = positionalUrl
 
 if (dirtySeed) {
-  probeHome = mkTmpDir('cdp/ux-walk-dirty', 'home-')
+  probeHome = createE2eRunHome('ux-walk-dirty')
   const prep = prepareDirtyWalkHome({ repoRoot, probeHome })
   if (!prep.ok) {
     console.error(`walk (--dirty-seed): blocked — ${prep.blockedReason}`)
@@ -1343,8 +1344,11 @@ try {
 } finally {
   if (browser !== undefined) await browser.settle()
   if (teardownService !== undefined) teardownService()
-  if (probeHome !== undefined && !keepTmp) {
-    try { rmSync(probeHome, { recursive: true, force: true, maxRetries: 3 }) } catch { /* best-effort scratch cleanup */ }
+  const walkPassed = fatal === undefined && failures.length === 0
+  if (probeHome !== undefined && !keepTmp && walkPassed) {
+    try { rmSync(probeHome, { recursive: true, force: true, maxRetries: 3 }) } catch { /* best-effort cleanup */ }
+  } else if (probeHome !== undefined) {
+    console.error(`probeHome retained for inspection: ${probeHome}`)
   }
 }
 

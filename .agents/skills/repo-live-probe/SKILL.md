@@ -14,14 +14,16 @@ loop that answers "did it actually ride in the request?" without guessing.
 1. **Build before you probe** if anything under `src/` changed. The dev profile installs the
    package by link, and the composition consumes `lib/` — probe an un-built tree and you measure
    yesterday's behavior.
-2. **Run a headless one-shot from the repo root**:
+2. **Run a headless one-shot from the repo root in the isolated test home**:
    ```sh
    mkdir -p runtime/tmp/scratch/live-probe
-   pnpm dsh --profile dev-task "<probe task>" > runtime/tmp/scratch/live-probe/probe.log 2>&1
+   pnpm e2e:dsh --profile dev-task "<probe task>" > runtime/tmp/scratch/live-probe/probe.log 2>&1
    ```
-   Root matters: `tools/dev/dsh.ts` pins `DSH_HOME` to `<repo>/runtime/harness-home` (hard rule 2)
-   and resolves the profile from the repo root. All ad-hoc probe files stay under `runtime/tmp/scratch/<topic>/`
-   (hard rule 9).
+   `pnpm e2e:dsh` sets `ASSISTANT_DSH_HOME=<repo>/runtime/e2e/home` (its own profile + ledger),
+   runs `setup.sh` there, and stages credentials from the dev home as a 0600 copy; the user's
+   `pnpm dsh` dev home is untouched. Do not swap it for bare `pnpm dsh` when probing. All ad-hoc
+   probe logs stay under `runtime/tmp/scratch/<topic>/` (hard rule 9); probe session data stays in
+   the test home until `pnpm e2e:clean` (or `--runs` for automated scenes).
 3. **Write the probe task so it can only answer from resident context** — e.g. "do not call any
    tool; answer only from what is already in front of you; if it is not there, say so." That turns
    the request into a clean measurement: an honest "I do not have it" is a finding, not a failure.
@@ -29,13 +31,14 @@ loop that answers "did it actually ride in the request?" without guessing.
    another conversation. Snapshot the session directories before the probe and diff after — the
    new directory is yours:
    ```sh
-   find runtime/harness-home/sessions -mindepth 2 -maxdepth 2 -type d 2>/dev/null | sort > runtime/tmp/scratch/live-probe/sessions-before.txt
+   TEST_HOME=runtime/e2e/home
+   find "$TEST_HOME/sessions" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | sort > runtime/tmp/scratch/live-probe/sessions-before.txt
    # …run the probe…
-   comm -13 runtime/tmp/scratch/live-probe/sessions-before.txt <(find runtime/harness-home/sessions -mindepth 2 -maxdepth 2 -type d | sort)
+   comm -13 runtime/tmp/scratch/live-probe/sessions-before.txt <(find "$TEST_HOME/sessions" -mindepth 2 -maxdepth 2 -type d | sort)
    ```
    Unpack the compressed session log into `runtime/tmp/scratch/live-probe/`:
    ```sh
-   zstd -dc runtime/harness-home/sessions/<project>/session-<uuid>/session.v*.jsonl.zstd > runtime/tmp/scratch/live-probe/probe.jsonl
+   zstd -dc "$TEST_HOME/sessions/<project>/session-<uuid>/session.v*.jsonl.zstd" > runtime/tmp/scratch/live-probe/probe.jsonl
    ```
    (List the directory first — do not hardcode the `v<n>` generation in scripts.)
 5. **Enumerate the event types before reading any field.** Event shapes differ per type and
@@ -60,8 +63,9 @@ loop that answers "did it actually ride in the request?" without guessing.
   the answer, you have proven the tool, not the resident prompt. Ask for a no-tool answer when the
   resident prompt is the thing under test.
 - **For Web-only surfaces** (`cabinet-roster`, `/api/cabinet.*`, live seat rotation), `dev-task`
-  explicitly disables `cabinet-roster`; use `pnpm start` (or `probes/cdp/probe-service.ts` +
-  `probes/cdp/cdp-driver.ts`) against `--profile dev` instead.
+  explicitly disables `cabinet-roster`; use `pnpm e2e:ui` (or `probes/cdp/probe-service.ts` +
+  `probes/cdp/cdp-driver.ts`) against `--profile dev` in the test home instead. `pnpm start` is
+  for the user's own dev instance, not for probes.
 
 ## When the probe disagrees with the tests
 

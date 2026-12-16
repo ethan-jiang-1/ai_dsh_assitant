@@ -4,6 +4,7 @@ V2 纪元已定性且无活跃消费者的研究专题归档索引（L0 热窗�
 
 | 名头 | 结论摘要 | 归档日期 |
 |---|---|---|
+| [261216-e2e-test-data-isolation](261216-e2e-test-data-isolation/README.md) | 主污染源是实时探针（`pnpm dsh` / `pnpm start`）而非自动化 E2E；采用「专用测试世界 B + 成功即删/失败保留 A」：`runtime/e2e/` 独占测试数据，`e2e:ui` / `e2e:dsh` / `e2e:clean` 三入口，自动化 run 住 `runtime/e2e/runs/`；产出卡 [261216 E2E/探针测试数据隔离](../settled_issues/261216-e2e-test-data-isolation.md) 已结，决策正本 [2026-12-16-e2e-test-world-isolation.md](../../../notes/implemented/testing/2026-12-16-e2e-test-world-isolation.md) 已落地 | 2026-12-16 |
 | [261215-memory-experience-redesign](261215-memory-experience-redesign/README.md) | 记忆体验全插件减法、双透镜与两步修终版设计，叠加 DREAM 四层状态/数据底座与容错协议；两张消费者卡已结归档，决策 Note 已落地 | 2026-12-15 |
 | [261215-dream-memory-and-skill-consolidation](261215-dream-memory-and-skill-consolidation/README.md) | DREAM 跨系统后台巩固隐喻与六部件机制解剖（触发/输入/证据纠错与技能分轨/输出可弃/写权限分层/可回滚）；产出两张 issue 卡 [DREAM 机制](../settled_issues/261215-dream-consolidation-mechanism.md) · [记忆体验](../settled_issues/261215-memory-experience-redesign.md) 已结，决策 Note [2026-12-15-memory-experience-and-dream-consolidation.md](../../../notes/implemented/feature/2026-12-15-memory-experience-and-dream-consolidation.md) 已落地 | 2026-12-15 |
 | [261215-dsh-030-upgrade-assessment](261215-dsh-030-upgrade-assessment/README.md) | DSH 0.3.0-rc.2 升级适配面与迁移手册盲区取证；产出卡 [261215-upgrade-dsh-030.md](../settled_issues/261215-upgrade-dsh-030.md) 已结，决策 Note [2026-12-15-dsh-030-migration-and-boundaries.md](../../../notes/implemented/architecture/2026-12-15-dsh-030-migration-and-boundaries.md) 已落地 | 2026-12-16 |

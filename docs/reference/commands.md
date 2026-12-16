@@ -3,6 +3,9 @@
 | 命令 | 用途 |
 |---|---|
 | `pnpm start` | 一键准备、构建自证、启动隔离 dev Web 并跑 preflight |
+| `pnpm e2e:ui` | 在专用测试世界 `runtime/e2e/home` 起隔离 Web（与 `start` 同一套准备 / 自证 / preflight / 实例复用；参数透传如 `--fresh`）。**Agent 验收 / 测试用这个，不碰用户 `pnpm start` 的 dev home** |
+| `pnpm e2e:dsh` | 在专用测试世界 `runtime/e2e/home` 跑 DSH CLI / headless 探针（如 `pnpm e2e:dsh --profile dev-task "…"`），凭据从 dev home 只读投影 |
+| `pnpm e2e:clean` | 清测试世界 `runtime/e2e/`（先停 E2E 区实例；`--runs` 只清自动化失败现场，`--dry-run` 只列）；`runtime/harness-home` 不受影响 |
 | `pnpm dsh <args>` | 在隔离 `runtime/harness-home` 下运行钉住的 DSH CLI |
 | `pnpm gen-paths` | 从 `vendor/dsh` 重新生成运行期 `tsconfig.tsx.json` |
 | `pnpm gen-personas` | 从唯一源 `packages/dsh-smart-assistant/personas/general.md` 生成 core/headless 两份 persona YAML 标量块（`pnpm gen-personas:check` 只读检验新鲜度） |
@@ -32,8 +35,8 @@
 | `pnpm preflight <url>` | 对运行中 Web 实例做 token、combo classic-script、boot graph 与 boot 主题契约预检，并打印一行 `theme:` 指明本页跟随浏览器还是被固定成单一配色 |
 | `pnpm shots <url>` | 对运行中 Web 实例执行无头 Chrome CDP 截图与交互取证 |
 | `pnpm walk <url>` | 以用户视角走查运行中 Web 实例的全部一级面板与伴随页签，输出截图集与滚动/CSS/遮挡/报错体检报告 |
-| `pnpm walk:dirty` | 在隔离临时 home 预埋脏态（逾期/作废承诺、不可信冲突、待确认专事、审计流水、边界交付物）自起 Web 并跑全屏物理走查（5 视口含 `720×450`）与 UI↔落盘交互绊线（CI 阻塞门） |
-| `pnpm cdp:journeys` | 无真实 API Key 回放模式下起隔离 Web 实例并跑 12 条冻结 CDP 关键旅程（J1–J12，含 `Page.reload()`、Brand/快捷键护栏与后台轮询，同验 UI DOM 与磁盘落盘） |
+| `pnpm walk:dirty` | 在 `runtime/e2e/runs/` 的隔离 home 预埋脏态（逾期/作废承诺、不可信冲突、待确认专事、审计流水、边界交付物）自起 Web 并跑全屏物理走查（5 视口含 `720×450`）与 UI↔落盘交互绊线（CI 阻塞门；成功删现场，失败保留并打印路径） |
+| `pnpm cdp:journeys` | 无真实 API Key 回放模式下在 `runtime/e2e/runs/` 的隔离 home 起 Web 并跑 12 条冻结 CDP 关键旅程（J1–J12，含 `Page.reload()`、Brand/快捷键护栏与后台轮询，同验 UI DOM 与磁盘落盘；成功删现场，失败保留并打印路径） |
 | `pnpm eval` | Opt-in 生产 Agent 行为与蜕变评测闭环（`checks/eval/run.ts`，支持 `--mode replay\|noop\|live`、`--metamorphic`、`--baseline`） |
 | `pnpm diagnose` | 解析运行态会话 `.jsonl(.zstd)`、`matters.json` 与 `dispatches.json` 生成 V5 诊断与性能摘要（加 `--live` 查活态进程、`session.lock` 与黑匣子） |
 | `pnpm dev:probe` | 跨 DSH 插件仓通用的活态 dev Tab 现场一瞬查（`tools/dev/dev-tab-probe.ts`，支持 `--repo`/`--home`/`--json`） |

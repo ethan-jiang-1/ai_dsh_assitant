@@ -1,7 +1,7 @@
 # tools/dev/ —— 开发期启动与装配组
 
 > 面：operate ｜ 合同见 [`docs/policy.md`](../../docs/policy.md)
-> **双 home 硬边界**：`DSH_HOME` 永远指向 `runtime/harness-home`（显式出口 `ASSISTANT_DSH_HOME`），绝不碰日用 `~/.dsh`（详见 [`docs/guides/bootstrap.md`](../../docs/guides/bootstrap.md)）。
+> **双 home 硬边界**：`DSH_HOME` 永远指向 `runtime/harness-home`（显式出口 `ASSISTANT_DSH_HOME`），绝不碰日用 `~/.dsh`（详见 [`docs/guides/bootstrap.md`](../../docs/guides/bootstrap.md)）。测试世界另有专用 `runtime/e2e/`，由 [`e2e-world.ts`](e2e-world.ts) 独占管理，不进入 dev home。
 
 | 条目 | 用途 |
 |---|---|
@@ -14,6 +14,7 @@
 | `setup.sh` | 在目标 `DSH_HOME` 建立 `dev` / `dev-task` profile、清理淘汰 V1 默认预设并挂载 `--patch` overlay |
 | `ensure-build.ts` | 启动前复核包构建新鲜度并按需补 build |
 | `home.ts` | 解析隔离 dev home 路径（`runtime/harness-home`） |
+| `e2e-world.ts` | 测试世界唯一入口（`runtime/e2e/` 的路径/启动/清理；`pnpm e2e:ui` / `e2e:dsh` / `e2e:clean`，凭据只读 stage、越界 fail-closed） |
 | `instance.ts` | `pnpm start` 实例账本（`runtime/state/start/`）、沙箱安全判活、同 home 幽灵锁清理与 `ARTIFACT_ROOTS`（`lib` / `patches` / `packs` / `dev-tab-diag`）失效判据 |
 | `dev-probe-core.ts` | 跨 DSH 插件仓通用的活态实例/锁/黑匣子及可选 `DSHInspector.getCordisTree` 树形探测核（无业务耦合） |
 | `dev-tab-probe.ts` | 通用活态探测独立 CLI（`pnpm dev:probe`） |

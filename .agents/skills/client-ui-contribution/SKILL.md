@@ -54,8 +54,8 @@ Whenever a client slot shadows, replaces, or trims a native DSH surface (for exa
 ## Checks
 
 1. `pnpm build` — the dev profile links the package and the composition consumes `lib/`.
-2. Restart the web UI (`pnpm dsh` defaults to `<DSH_HOME>/cabinet/desk`, keeping repo `AGENTS.md` isolated; pass `ASSISTANT_SESSION_CWD` to use a one-off scratch desk):
-   `mkdir -p runtime/tmp/scratch/client-ui && ASSISTANT_SESSION_CWD=$(mktemp -d "$PWD/runtime/tmp/scratch/client-ui/session-cwd-XXXXXX") node <repo>/tools/dev/dsh.ts --profile dev --port 0 --no-open`.
+2. Start the isolated test UI (never point visual verification at the user's `pnpm start` dev instance):
+   `pnpm e2e:ui` — same prepare/setup/build/preflight pipeline against `<repo>/runtime/e2e/home` with its own ledger; it prints `URL: …`. Clear the test world with `pnpm e2e:clean`; headless probes use `pnpm e2e:dsh`.
 3. `node probes/cdp/webui-preflight.ts '<url with token>'` — green before a human opens it. It checks auth, that every combo parses, that our bundle registers, that the boot graph is satisfiable, and that every `remote.<ns>` we inject exists in the Remote manifest.
 4. Run `pnpm check:ui` (build + `tests/client` specs + `verify:fast` + `cdp:journeys` J1–J12 + 5-viewport `walk:dirty`) for layout, shortcut, or cross-slot changes before handing over.
 5. Hand over the URL only after that.

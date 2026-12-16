@@ -12,6 +12,8 @@
 
 **用户说“启动 / 打开看看 / 给我看看这个插件”时**：直接跑 `pnpm start`，它交接一行 `URL: …`；加载细节与已知死路见 skill [`dev-startup`](.agents/skills/dev-startup/SKILL.md)。
 
+**Agent 自己做浏览器/headless 测试或视觉验收时**：走 `pnpm e2e:ui` / `pnpm e2e:dsh`（数据只落 `runtime/e2e/`，不碰用户的 dev home）；`pnpm start` 仍只服务用户本人看的 dev 实例。测试区清理用 `pnpm e2e:clean`，契约见 [`docs/testing.md`](docs/testing.md)。
+
 **维护仓库 3 步最小路径**：
 1. 读 [`docs/architecture.md`](docs/architecture.md)（V2 分层与组合）与 [`docs/README.md`](docs/README.md)（全仓文档路由地图）；
 2. 改代码先看 [`packages/README.md`](packages/README.md)（单包分工与落点）与 [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md)，并读 4 份薄合同（[`product.md`](docs/contracts/product.md) · [`presets.md`](docs/contracts/presets.md) · [`security.md`](docs/contracts/security.md) · [`data-model.md`](docs/contracts/data-model.md)）；
@@ -45,6 +47,9 @@
 
 ```sh
 pnpm start   # 隔离 dev home 起 Web，preflight 绿才交 URL（--fresh 强制新起）
+pnpm e2e:ui  # 隔离测试世界 runtime/e2e/home 起 Web（Agent 验收用，不碰 dev home）
+pnpm e2e:dsh # 隔离测试世界跑 headless / CLI 探针
+pnpm e2e:clean  # 清测试世界 runtime/e2e（--runs 只清自动化现场，--dry-run 只列）
 ```
 
 手工五步（首次克隆；`pnpm check` / `pnpm start` 均以步骤 ② 为前提；单独跑 `pnpm typecheck` 另需先 `pnpm build`）：
@@ -82,6 +87,6 @@ pnpm check:ci   # CI 阻塞地板：与 .github/workflows/ci.yml 同一份清单
 6. **先立卡与轮内任务面**：复杂任务先呈批并维护活 checklist；跨面、治理收口或预计修改 `>= 3` 个文件时，动源码前必须先在 [`_backlog/issues/`](_backlog/issues/README.md) 建卡（或锁定已有卡）并维护 `## 切片台账`。纯结构化声明编辑（不碰 `.ts`/`.tsx`、门禁/构建及注入 prompt 的 `roleSummary`/`routing`/`SOUL.md`/`MEMORY.md`/`SKILL.md` 散文）经 `pnpm cabinet:validate` 闭环可免立卡（见 [`cabinet-customization`](.agents/skills/cabinet-customization/SKILL.md)）。
 7. **步步为营，死路回退**：每阶段达标即落提交锚点；死路回退并留负知识 note，不留半成品。
 8. **生态只借思路，不装重包**：核心 4 支柱零第三方包、零非闭包实验包硬依赖；评测与回放底座直接复用 `vendor/dsh` 原生能力，不引入外部重型 Eval 框架。
-9. **临时文件只落 `runtime/tmp/`**：脚本与夹具通过 `tools/dev/tmp.ts` 写进固定工具槽；手工排查落 `runtime/tmp/scratch/<topic>/`，活账本住 `runtime/state/`，清扫走 `pnpm sweep`（[`docs/guides/run-ops.md`](docs/guides/run-ops.md)）。
+9. **临时文件只落 `runtime/tmp/`，测试数据只落 `runtime/e2e/`**：脚本与夹具通过 `tools/dev/tmp.ts` 写进固定工具槽；手工排查落 `runtime/tmp/scratch/<topic>/`，活账本住 `runtime/state/`，清扫走 `pnpm sweep`；一切 E2E / 探针 / 视觉测试只经 `pnpm e2e:ui` / `pnpm e2e:dsh` 使用 `runtime/e2e/`，绝不写 `runtime/harness-home`，清理走 `pnpm e2e:clean`（[`docs/guides/run-ops.md`](docs/guides/run-ops.md)）。
 10. **入库边界**：`lib/`、`runtime/`、`.env.local`、`*.tgz` 一律 `.gitignore`；死代码与死文档不滞留 HEAD；**仓根目录是闭集**（Gate 11），新进 git 根目录须先商定并登记进 `checks/gates/commit-safety.ts` 的 `ROOT_DIRECTORY_OWNERS`。
 11. **决策记忆的家**：仅在有持久决策理由时建 Agent Note，已有 owner 就地更新；理由住 `notes/`，现态契约住 `docs/`（活跃 `implemented/` 与 `rejected/` 须由活拥有者文档原地入链，Gate 16 硬守），验收证据住 `_backlog` 收口卡。建新 note 或改架构前先过 ADR 三步并做取代/复活核销，阶段收口做体检，归档 note 冻结不改；判据见 [`agent-note-judgment`](.agents/skills/agent-note-judgment/SKILL.md) 与 [`notes/README.md`](notes/README.md)。

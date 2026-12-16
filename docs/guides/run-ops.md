@@ -8,6 +8,8 @@ pnpm start -- --fresh     # 强制新起实例
 pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply 清理）
 ```
 
+> **测试 / 验收不要用 `pnpm start`**：Agent 或人做浏览器与 headless 验收时用 `pnpm e2e:ui`（Web）或 `pnpm e2e:dsh`（CLI 探针）。它们使用专用测试世界 `runtime/e2e/`，不碰用户 `pnpm start` 的 dev home；自动化 run 成功即回收、失败保留现场。清测试数据用 `pnpm e2e:clean`（`--runs` 只清自动化现场，`--dry-run` 只列）。设计与取舍见 [E2E 测试世界 Agent Note](../../notes/implemented/testing/2026-12-16-e2e-test-world-isolation.md)。
+
 停止后台交接的实例：执行 `pnpm start` 打印的 `kill -TERM -- -<pid>`（负 pid 连同进程组一并收回）。
 交接块第一行是 `URL: …`（脚本可直接 `pnpm start | grep '^URL: '` 取）。
 交接块还有一行「外观：…」，取自 preflight 的 `theme:` 结论：`跟随浏览器` 表示本页按 `prefers-color-scheme` 走；`固定 light/dark` 表示该 profile 存了一条显式外观偏好，本页不会跟随浏览器（恢复见 §三）。
@@ -53,18 +55,19 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 
 ## 四、`runtime/` 目录布局与清扫规程
 
-`runtime/` 全量被 `.gitignore` 忽略，按生命周期严格划分为 4 个顶层分区（决策理由见 [Agent Note](../../notes/implemented/process/2026-12-03-runtime-layout-and-sweep-governance.md)）：
+`runtime/` 全量被 `.gitignore` 忽略，按生命周期严格划分为 5 个顶层分区（前四个的布局与清扫决策见 [Agent Note](../../notes/implemented/process/2026-12-03-runtime-layout-and-sweep-governance.md)，测试世界的决策见 [Agent Note](../../notes/implemented/testing/2026-12-16-e2e-test-world-isolation.md)）：
 
 | 顶层目录 | 定位 | 所有者 | 清理策略 |
 |---|---|---|---|
 | `runtime/harness-home/` | 隔离 Dev Home（profiles、凭据、sessions、`cabinet/`） | `tools/dev/setup.sh`、`pnpm dsh` | 持久态；`pnpm sweep` 永不碰，需要复位时重建 profile 或显式清理 |
+| `runtime/e2e/` | 测试世界：`home/`（交互测试 home）与 `runs/`（自动化 run 隔离 home） | `tools/dev/e2e-world.ts`（`pnpm e2e:ui` / `e2e:dsh` / E2E probes） | 测试专用持久区；`pnpm sweep` 不碰；`pnpm e2e:clean` 整区清（先停该区实例），`--runs` 只清失败现场；非测试用途绝不写入 |
 | `runtime/state/` | 运行中控制面账本（`start/instance-*.json`、`server.log`） | `tools/dev/start.sh`、`tools/dev/instance.ts` | 活态控制面；由启停脚本自管 |
 | `runtime/reports/` | 可审阅离线报告（`evals/*.json`、`coverage/`） | `pnpm eval`、`pnpm test:coverage` | 通过 `pnpm sweep --reports [--keep-reports 5] --apply` 按最新份数轮替 |
 | `runtime/tmp/` | 纯临时、可随时回收的 scratch 根 | `tools/dev/tmp.ts`、测试、探针 | 全部可由 `pnpm sweep` 回收 |
 
 `runtime/tmp/` 内部只允许两类目录，**禁止直接往 `runtime/tmp/` 根部丢散装 `.log`/`.txt` 文件或随机名目录**：
 
-- **固定工具槽**（登记于 [`tools/dev/tmp.ts`](../../tools/dev/tmp.ts) `RUNTIME_TMP_BUCKETS`，Gate 10 禁止脚本绕过手拼）：`vitest/`（测试 `TMPDIR` 与 worker home）、`host/`（`pnpm dsh` `TMPDIR`）、`build-check/`、`verify-bundle/`、`gate-probes/`、`cdp/`（`chrome-profile/`、`shots/`、`frozen/`、`ux-walk/` 等）、`release/`、`evals/`、`npm-cache/`；
+- **固定工具槽**（登记于 [`tools/dev/tmp.ts`](../../tools/dev/tmp.ts) `RUNTIME_TMP_BUCKETS`，Gate 10 禁止脚本绕过手拼）：`vitest/`（测试 `TMPDIR` 与 worker home）、`host/`（`pnpm dsh` `TMPDIR`）、`build-check/`、`verify-bundle/`、`gate-probes/`、`cdp/`（`chrome-profile/`、`shots/`、`ux-walk/` 等）、`release/`、`evals/`、`npm-cache/`；
 - **手工 / Agent 临时排查槽**：`runtime/tmp/scratch/<topic>/`（脚本里通过 `scratchDir('<topic>')` 获取）。
 
 日常清扫套路：
@@ -75,4 +78,9 @@ pnpm sweep --apply                            # 常规清扫（保护窗默认 6
 pnpm sweep --scratch --apply                  # 只清 scratch/ 与根层误放散文件，不动工具槽
 pnpm sweep --all-tmp --apply                  # 大扫除（保护窗归零，仅保留 lsof 活句柄目录）
 pnpm sweep --reports --keep-reports 5 --apply # 仅保留最新 5 份 runtime/reports/evals/ 报告
+pnpm e2e:clean                                # 清整个测试世界 runtime/e2e/（先停该区实例；不动 dev home）
+pnpm e2e:clean --runs                         # 只清自动化失败现场 runtime/e2e/runs/
+pnpm e2e:clean --dry-run                      # 只列将删目标
 ```
+
+`runtime/e2e/runs/` 里的 home 由 `pnpm cdp:journeys` / `pnpm walk:dirty` 等自动化入口创建：成功 run 自动删除、失败 run 保留并在输出里打印绝对路径，供人/Agent 还原现场。`pnpm e2e:ui` 起的持久测试 home 位于 `runtime/e2e/home/`，与用户 dev home 物理分离，随时可 `pnpm e2e:clean` 整区清掉。

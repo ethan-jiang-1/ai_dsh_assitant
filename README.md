@@ -22,6 +22,8 @@ pnpm install
 pnpm start      # 自动 prepare → setup → build → 启动隔离 dev Web → preflight 绿灯交 URL
 ```
 
+> 测试与探针数据只住 `runtime/e2e/`：Agent 做浏览器 / headless 验证用 `pnpm e2e:ui` / `pnpm e2e:dsh`，`pnpm start` 始终是用户自己的 dev 实例；`pnpm e2e:clean` 一条命令清测试区（`--runs` 只清自动化失败现场）。
+
 ## 常用验证命令
 
 > 首次克隆跑 `pnpm typecheck` / `pnpm check` 前，请先执行一次 `bash tools/dev/prepare.sh`（或直接跑一次 `pnpm start` 自动准备 `vendor/dsh` 声明与运行产物）。`pnpm typecheck` 需要已构建的 `lib/`（`checks/eval` 的类型来自产物），干净 clone 请先 `pnpm build` 一次；`pnpm check` 已自带 `build` 前置，无需手跑。

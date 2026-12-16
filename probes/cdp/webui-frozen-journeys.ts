@@ -2,7 +2,7 @@
 /**
  * Keyless frozen-replay CDP Web journey harness (`TE-S3` / `AC-06`).
  *
- * Boots a 100% isolated temporary `DSH_HOME` under `runtime/tmp/cdp/frozen/`
+ * Boots a 100% isolated temporary `DSH_HOME` under `runtime/e2e/runs/`
  * with `@deepseek-ai/dsh-llm-replay` mounted via `--patch` (zero live API keys)
  * and plain `compression: 'none'` JSONL logging, drives headless Chrome behind `/dsh/`
  * `prefix-proxy.ts` through 12 end-to-end Desktop Cabinet journeys (J1–J12, including V6
@@ -21,7 +21,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mkTmpDir } from '../../tools/dev/tmp.ts'
+import { createE2eRunHome } from '../../tools/dev/e2e-world.ts'
 import { findChromeBinary } from './cdp-driver.ts'
 import { startPrefixProxy, type PrefixProxyHandle } from './prefix-proxy.ts'
 import { asRecord, asRecordList } from './probe-utils.ts'
@@ -64,7 +64,7 @@ if (chromeBin === undefined) {
   process.exit(2)
 }
 
-const probeHome = mkTmpDir('cdp/frozen', 'home-')
+const probeHome = createE2eRunHome('cdp-journeys')
 const fixtureDir = join(probeHome, 'fixtures')
 mkdirSync(fixtureDir, { recursive: true })
 

@@ -4,6 +4,8 @@
 
 `pnpm dsh`（[`tools/dev/dsh.ts`](../../tools/dev/dsh.ts)）**永远强制** `DSH_HOME=<repo>/runtime/harness-home`、`DSH_AGENTS_HOME=<DSH_HOME>/agents-home` 与 `TMPDIR=<repo>/runtime/tmp/host/`，**绝不碰日用 `~/.dsh`**。唯一显式覆盖出口为 `ASSISTANT_DSH_HOME`。
 
+测试世界是另一份隔离 home：`<repo>/runtime/e2e/`（`home/` 交互测试、`runs/` 自动化现场）只由 `pnpm e2e:ui` / `pnpm e2e:dsh` / E2E probes 使用，与用户 `pnpm start` 的 dev home 物理分家；`pnpm e2e:clean` 只清测试区。边界与清理见 [`run-ops.md`](run-ops.md) §四。
+
 ## 二、首次克隆准备
 
 ```sh

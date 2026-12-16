@@ -38,6 +38,19 @@
 
 ---
 
+### 测试数据边界：dev home 只属于用户，测试只住 `runtime/e2e/`
+
+`runtime/harness-home` 是用户通过 `pnpm start` 打开的持久 dev home，**任何测试 / 探针数据都不得写入它**。所有人工与 Agent 驱动的浏览器 / headless 测试走专用测试世界：
+
+- Web 验收 / 人工点击：`pnpm e2e:ui`（`DSH_HOME=runtime/e2e/home`，与 `pnpm start` 同一套 prepare → setup → preflight）；
+- headless 探针：`pnpm e2e:dsh --profile dev-task "<probe>"`（同样落在 `runtime/e2e/home`）；
+- 自动化浏览器 E2E：`pnpm cdp:journeys` / `pnpm walk:dirty` 的隔离 home 位于 `runtime/e2e/runs/`，**成功即删、失败保留**（失败输出打印现场路径）；
+- 清理：`pnpm e2e:clean` 清整个测试区（先停该区实例），`--runs` 只清自动化现场，`--dry-run` 只列；`runtime/harness-home` 永不受影响。
+
+测试 home 的凭据由入口从 dev home 只读解析后以 0600 副本 stage；不软链、不回写。`ASSISTANT_SESSION_CWD` 只换会话工作目录，**不隔离** `cabinet/` 与 `sessions/`，因此不能当作测试隔离手段。理由与备选见 [E2E 测试世界 Agent Note](../notes/implemented/testing/2026-12-16-e2e-test-world-isolation.md)。
+
+---
+
 ## 二、测试分层与车道（`checks/test/run.ts`）
 
 | 目录 / 模式 | Lane | 台阶（§五） | 测什么 | 命令 |
@@ -50,7 +63,7 @@
 | `tests/composition/*.e2e.ts` · `tests/core/*.e2e.ts` | `e2e` | 1 · 4（产物/子进程面） | **裸 Node ESM**（无 `tsx`、无 Vitest alias）直接 `import()` `lib/index.js` / `lib/roster.js`、核验无 default export、全部 `@deepseek-ai/*` 运行时导出并挂卸真实 `Context`；以及子进程 `fail-loud` `unhandledRejection` 生存边界 | `pnpm test:e2e` |
 | `tests/checks/*.test.ts` | `checks` | 门禁负控 | V2 机械门禁负例（prove-it-red）、测试跑器防空跑与静音背压、冻结 CDP 旅程纯核与 `withPageStyle` 几何负控、通用黑匣子与跨源对账单测、[`checks/eval/`](../checks/eval/README.md) 评分/配置/统计/蜕变与 `--judge-calibration` 负例单测、保护地板（门注册表与负控探针集合闭集，唯一清单见 [`gate-probes.baseline.json`](../tools/maintenance/gate-probes.baseline.json)，删/加必须改基线）与 Lint 规则集指纹（`.oxlintrc.json` 规范化 SHA-256 + staged `extends` 守卫） | `pnpm test:checks` |
 | `probes/cdp/webui-frozen-journeys.ts` | `cdp`（Opt-in / CI） | 4 · 5（浏览器面） | 真 `bin` + 真 profile + `--patch` 回放 + `/dsh/` `prefix-proxy.ts` 驱动的 **J1–J12** 冻结 Web 旅程（首步深想/指派、原生 `timed` `ask_user_question` 芯片拍板、多事项卡、右栏溯源、AmbientDock、Routine、归档恢复、快捷键平权、专席表面态、`Page.reload()` 恢复、Brand/主理人护栏与后台轮询、V6 资料库 FTS5 试搜/打法库脱敏导出、冷启 RPC 预算 + 3× WS 断流恢复 + 并发双击单飞，前后端双核验） | `pnpm cdp:journeys` |
-| `probes/cdp/webui-ux-walk.ts`（`--dirty-seed`） | `cdp`（Opt-in / CI） | 4（浏览器脏态面） | 隔离临时 home 预埋脏态（含 Lite-IFC 审计流水）并实测 UI↔落盘闭环 + 全屏全页签（含 `--lang en --scheme dark` 暗色英文与跨面板角标核对）与 5 视口（`1440×900`/`1280×800`/`1024×768`/`1024×560`/`720×450`）确定性物理（含窗口拖拽遮挡 `evaluateWindowDragRegions`、主动键盘焦点环 `ringCutBy`、移动输入框防压扁）与 `en` 纯净度不变量（[`probes/cdp/geometry-invariants.ts`](../probes/cdp/geometry-invariants.ts)） | `pnpm walk:dirty` |
+| `probes/cdp/webui-ux-walk.ts`（`--dirty-seed`） | `cdp`（Opt-in / CI） | 4（浏览器脏态面） | 在 `runtime/e2e/runs/` 隔离 home 预埋脏态（含 Lite-IFC 审计流水）并实测 UI↔落盘闭环 + 全屏全页签（含 `--lang en --scheme dark` 暗色英文与跨面板角标核对）与 5 视口（`1440×900`/`1280×800`/`1024×768`/`1024×560`/`720×450`）确定性物理（含窗口拖拽遮挡 `evaluateWindowDragRegions`、主动键盘焦点环 `ringCutBy`、移动输入框防压扁）与 `en` 纯净度不变量（[`probes/cdp/geometry-invariants.ts`](../probes/cdp/geometry-invariants.ts)） | `pnpm walk:dirty` |
 | `tests/live/*.live.e2e.ts` | `live`（默认随 `pnpm test` 执行；直读 DSH 原生 `.credentials.yaml` 或 `DEEPSEEK_API_KEY`，未配置或 `ASSISTANT_SKIP_LIVE=1` 时显式自跳） | 4·5（真模型面） | 经 `@deepseek-ai/dsh-credentials-local` 隔离投影驱动真 `deepseek-official` / `deepseek-account` 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `pnpm test` / `node checks/test/run.ts --lane live` |
 | `.github/workflows/e2e.yml` | 真模型证据的 CI 载体（`schedule` + `workflow_dispatch`，**不随 push/PR 触发**） | 4·5 | 定时或手动跑 `--lane live`；缺 `DEEPSEEK_API_KEY` 时 preflight **失败**（不报「全跳过还绿」）。不随提交触发的原因：密钥是否配置是配置事实，与任一提交无关，push 触发只会让每次提交都带一条零信号红 | Actions 手动触发 / 每日 18:00 UTC |
 | `checks/release/release-smoke.ts` | 发版地板 | 4（子进程产物面） | `pnpm pack` → 干净 profile 真安装 → 证明 `cabinet-host` + `cabinet-roster` 经裸包名解析后 ACTIVE | `pnpm release-smoke` |
