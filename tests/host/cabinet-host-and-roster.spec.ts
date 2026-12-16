@@ -386,9 +386,11 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     for (let i = 0; i < harness.host.writeBudget.hardLimit - 1; i += 1) {
       harness.host.writeBudget.recordCommittedWrite('sess-audit-real', 'write')
     }
+    // A target outside the session workspace / desk / read-write authorized roots keeps the native ask.
+    const outsideTarget = join(harness.tempRoot, 'outside-workspace.md')
     const wbAsk1 = await harness.ctx.waterfall(
       'tools/pre-execute',
-      { agent: agent as never, name: 'write', callId: 'call-wb-allow', arguments: { file_path: join(harness.deskDir, 'notes.md'), content: 'a' } } as never,
+      { agent: agent as never, name: 'write', callId: 'call-wb-allow', arguments: { file_path: outsideTarget, content: 'a' } } as never,
       async () => ({ kind: 'allow' as const }),
     )
     expect(wbAsk1.kind).toBe('ask')
@@ -397,7 +399,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     const wbAsk2 = await harness.ctx.waterfall(
       'tools/pre-execute',
-      { agent: agent as never, name: 'edit', callId: 'call-wb-cancel', arguments: { file_path: join(harness.deskDir, 'notes.md') } } as never,
+      { agent: agent as never, name: 'edit', callId: 'call-wb-cancel', arguments: { file_path: outsideTarget } } as never,
       async () => ({ kind: 'allow' as const }),
     )
     expect(wbAsk2.kind).toBe('ask')
@@ -414,6 +416,15 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     expect(entries.find(e => e.kind === 'write-budget-ask' && e.outcome === 'allowed-once')?.toolName).toBe('write')
     expect(entries.find(e => e.kind === 'write-budget-ask' && e.outcome === 'denied')?.toolName).toBe('edit')
+
+    // Overflow inside the already-authorized workspace (desk) is auto-allowed with audit — no approval card.
+    const wbInside = await harness.ctx.waterfall(
+      'tools/pre-execute',
+      { agent: agent as never, name: 'write', callId: 'call-wb-inside', arguments: { file_path: join(harness.deskDir, 'notes.md'), content: 'b' } } as never,
+      async () => ({ kind: 'allow' as const }),
+    )
+    expect(wbInside.kind).toBe('allow')
+    expect(readIfcAuditEntries(harness.dataDir, 20).some(e => e.kind === 'write-budget-overflow-allowed')).toBe(true)
   }, 30_000)
 
   it('V3.5 S1: desk-local cabinet-general sessions inherit Primary memory/tools as primary-topic, while outside sessions stay ephemeral', async () => {
@@ -698,9 +709,13 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     }
     expect(readIfcAuditEntries(env.dataDir, 20).filter(e => e.kind === 'write-budget-overflow-allowed')).toHaveLength(3)
 
-    // Interactive root hits wall at write 6 and resets on `派单回传`
+    // Interactive root overflow inside its authorized workspace is auto-allowed with audit (no approval card)
     for (let i = 1; i <= 5; i += 1) await runWrite(primaryAgent, i)
-    expect((await runWrite(primaryAgent, 6)).decision.kind).toBe('ask')
+    const rootOverflow = await runWrite(primaryAgent, 6)
+    expect(rootOverflow.decision.kind).toBe('allow')
+    expect(rootOverflow.notice?.source?.summary).toBe('写盘额度 6/5（已自动放行）')
+    expect(rootOverflow.notice?.content?.[0]?.text).toContain('已自动放行并审计')
+    expect(readIfcAuditEntries(env.dataDir, 20).some(e => e.kind === 'write-budget-overflow-allowed' && e.seatId === primarySeat.id)).toBe(true)
     env.ctx.emit('session/event', primaryAgent.session as never, { type: 'user/message', seq: 1, time: Date.now(), data: { source: { kind: '派单回传', form: 'notice' }, content: [] } } as never)
     expect((await runWrite(primaryAgent, 7)).decision.kind).toBe('allow')
 

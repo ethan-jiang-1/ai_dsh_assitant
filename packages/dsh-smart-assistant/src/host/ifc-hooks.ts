@@ -6,8 +6,10 @@
  *   and SHA-256 payload hash, audited to `audit/ifc-approvals.jsonl`).
  * - 5-condition multi-root `WriteApprover` on `'tools/execute'` + `'approval/request'`
  *   (`write`/`edit` inside explicit `read-write` dirs only — NEVER `bash`).
- * - Per-turn persistent write budget (`'session/event'` reset + `'tools/pre-execute'` hard ask
- *   + `'tools/post-execute'` `additionalContexts` warning — NEVER `agent.inject()`).
+ * - Per-turn persistent write budget (`'session/event'` reset + `'tools/post-execute'`
+ *   `additionalContexts` warning — NEVER `agent.inject()`). Overflow inside an already-authorized
+ *   write root (session workspace / clean desk / read-write `authorizedDirs`) is auto-allowed with
+ *   audit — the principal already granted that surface; targets outside those roots still ask.
  * - Session taint tracking (`untrustedInput` / `confidentialRead`) inherited across subagents.
  *
  * @module dsh-smart-assistant/host/ifc-hooks
@@ -104,6 +106,26 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   const pendingAskByCall = new Map<string, PendingAuditAsk>()
   const pendingAskByApprovalId = new Map<string, PendingAuditAsk>()
   const dispatchedExecs = new WeakSet<object>()
+  const budgetAutoAllowed = new Set<string>()
+
+  // A write target the principal already authorized without an approval card: the session
+  // workspace (DSH workspace-write), the clean desk, or an explicit read-write authorized dir.
+  const isPreAuthorizedWriteTarget = (
+    agent: NonNullable<ToolExecution['agent']>,
+    targetPath: string,
+  ): boolean => {
+    const sessionCwd = host.resolveSessionCwd(agent)
+    const seat = host.resolveEffectiveSeat(agent)
+    const canonicalTarget = resolveCanonicalSync(targetPath, sessionCwd)
+    const roots = [
+      resolveCanonicalSync(sessionCwd, sessionCwd),
+      resolveCanonicalSync(host.deskDir, sessionCwd),
+      ...seat.authorizedDirs
+        .filter(d => d.mode === 'read-write')
+        .map(d => resolveCanonicalSync(d.path, sessionCwd)),
+    ]
+    return roots.some(root => isInsideDir(canonicalTarget, root))
+  }
 
   // Pure synchronous hard guard shared across pre-execute front AND irrevocable ctx.tools.guard
   const evaluateHardGuard = (exec: Readonly<ToolExecution>): string | undefined => {
@@ -507,7 +529,8 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       }
     }
 
-    // 1c. Per-turn persistent write budget hard confirmation (`>= hardLimit`)
+    // 1c. Per-turn persistent write budget (`>= hardLimit`): overflow inside an already-authorized
+    // write root is auto-allowed with audit; outside those roots it keeps the native approval ask.
     if (exec.name === 'write' || exec.name === 'edit') {
       const targetPath = typeof args.file_path === 'string'
         ? args.file_path
@@ -519,8 +542,14 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       // security boundary for sensitive operations and unauthorized paths.
       const approvalPolicy = exec.agent.session.header.origin === 'subagent' ? 'never' as const : 'interactive' as const
       const evalRes = host.writeBudget.evaluatePreExecute(sid, exec.name, { targetLabel: targetPath, approvalPolicy })
-      if (evalRes.stage === 'overflow-allow' && evalRes.reason !== undefined) {
-        const detail = (evalRes.displayReason?.zh || evalRes.reason).slice(0, 240)
+      const preAuthorizedOverflow = evalRes.stage === 'ask-pre'
+        && evalRes.nextCount >= host.writeBudget.hardLimit
+        && isPreAuthorizedWriteTarget(exec.agent, targetPath)
+      if ((evalRes.stage === 'overflow-allow' || preAuthorizedOverflow) && evalRes.reason !== undefined) {
+        const detail = preAuthorizedOverflow
+          ? `本回合持久化写文件已达 ${evalRes.nextCount} 次（阈值 ${host.writeBudget.hardLimit}）；目标位于已授权工作区，自动放行并审计：${targetPath}`.slice(0, 240)
+          : (evalRes.displayReason?.zh || evalRes.reason).slice(0, 240)
+        if (preAuthorizedOverflow) budgetAutoAllowed.add(`${sid}:${String(exec.callId)}`)
         appendIfcAuditEntry(host.dataDir, {
           timestamp: nowIso(),
           kind: 'write-budget-overflow-allowed',
@@ -809,17 +838,20 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     if (exec.name === 'write' || exec.name === 'edit') {
       const committed = host.writeBudget.recordCommittedWrite(sid, exec.name)
       const isNeverSeat = exec.agent.session.header.origin === 'subagent'
+      const autoAllowedOverflow = budgetAutoAllowed.delete(`${sid}:${String(exec.callId)}`)
       const cap = host.writeBudget.hardLimit - 1
       // Warn inside the free band, and after the wall: never-seats are overflow-allowed
       // (BUG-096), interactive seats may be approved past the ask — the seat deserves the
       // same situational awareness either way. Chinese text: this row is user-visible
       // (BUG-105) — never inject English protocol copy into the principal's flow.
-      if (committed > host.writeBudget.freeLimit && (isNeverSeat || committed < host.writeBudget.hardLimit || decision.kind === 'accept')) {
+      if (committed > host.writeBudget.freeLimit && (isNeverSeat || committed < host.writeBudget.hardLimit || decision.kind === 'accept' || autoAllowedOverflow)) {
         const overflow = committed >= host.writeBudget.hardLimit
         const text = overflow
           ? (isNeverSeat
             ? `写盘额度提示：本回合已自动写入 ${committed} 次（已超过 ${cap} 次上限；本席位无审批通道，已放行并审计），请保持后续修改聚焦。`
-            : `写盘额度提示：本回合已自动写入 ${committed} 次（已超过 ${cap} 次上限并获主人批准），请保持后续修改聚焦。`)
+            : autoAllowedOverflow
+              ? `写盘额度提示：本回合已自动写入 ${committed} 次（已超过 ${cap} 次上限；目标在已授权工作区内，已自动放行并审计），请保持后续修改聚焦。`
+              : `写盘额度提示：本回合已自动写入 ${committed} 次（已超过 ${cap} 次上限并获主人批准），请保持后续修改聚焦。`)
           // BUG-612: a never-approval specialist cannot be blocked at the wall — say so before it gets there,
           // otherwise a multi-file delivery is needlessly shrunk to fit a cap that only audits.
           : (isNeverSeat
@@ -834,7 +866,11 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
             kind: MEMORY_NOTICE_SOURCE_KIND,
             form: 'notice',
             summary: overflow
-              ? (isNeverSeat ? `写盘额度 ${committed} 次（已放行）` : `写盘额度 ${committed}/${cap}（已获批准）`)
+              ? (isNeverSeat
+                ? `写盘额度 ${committed} 次（已放行）`
+                : autoAllowedOverflow
+                  ? `写盘额度 ${committed}/${cap}（已自动放行）`
+                  : `写盘额度 ${committed}/${cap}（已获批准）`)
               : `写盘额度 ${committed}/${cap}`,
           },
         })
