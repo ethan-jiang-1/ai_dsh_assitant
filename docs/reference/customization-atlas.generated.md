@@ -105,6 +105,12 @@
 | `skill-office` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 DSH 全局办公脚本技能（避免向无 Shell 的幕僚档位注入依赖 Python/Shell 的办公脚本提示；宿主右栏 `office-kit` 文档预览继续启用） |
 | `cua-runtime` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | DSH 0.3.0 的 `dsh-web-app` 默认带入 Computer Use 运行时；按已否决路线「Computer Use 不是幕僚台能力」关闭整机桌面控制，不随升级放开 |
 | `ui-cua` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上，隐藏 CUA 的 UI 入口（插件页本身已隐藏）；开发者不得在 overlay 恢复 |
+| `action-cards` | `cabinet-core` | *(unchanged)* | `disabled: true` | DSH 0.3.0 默认启用的推荐引擎（`enabled` 默认 true）：驱动回答下方推荐卡片，并向 `ctx.skills.registerProvider` 供应 bundled 技能；桌面顾问不向 principal 推销「在本应用里造页/造工具」（BUG-667） |
+| `client-ui-action-cards` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（回答下方卡片挂载与设置开关的浏览器半区，BUG-667） |
+| `creation-recommendations` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上：其 bundled 技能 `personalized-pages` 以 `modelInvocable: true` 绕过席位技能围栏进入模型目录（BUG-667） |
+| `client-ui-creation-recommendations` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（浏览器半区，BUG-667） |
+| `plugin-recommendations` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上：bundled 技能 `official-plugins` 向席位推销官方插件（BUG-667） |
+| `client-ui-plugin-recommendations` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（浏览器半区，BUG-667） |
 | `ui-plugin-manager` | `executive-shell` | `disabled: false` | `disabled: true` | 面向高管桌面主视图隐藏左栏「插件」开发管理入口；命令行与 profile patch 仍可管理插件 |
 | `entry-customization` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏左栏「更多」与右栏起始页「更多工具」插件定制菜单（同步消除其对 `pluginNavigation` 的依赖） |
 | `ui-sidebar-terminal` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏右栏起始页「新建终端」开发者入口，聚焦右栏「成果速览」与交付溯源阅读器；需要时可由 profile patch 恢复 |
@@ -126,6 +132,7 @@
 | `command-feedback` | `executive-shell` | *(unchanged)* | `disabled: true` | 移除 `/` 菜单中的 `/feedback` 命令；开发者可由 profile patch 恢复 |
 | `ui-message-feedback` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏每条助手回复下方的原生赞/踩图标与外部日志反馈弹窗（离线机密席 `cabinet-sealed` 亦不再暴露，BUG-459） |
 | `ui-agent-team` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏 DSH 输入栏 `TeamModeToggle` 开关，避免与幕僚台「事项 + 原生隔离专席子代理」心智冲突；开发者可由 profile patch 恢复 |
+| `ui-session-panel` | `executive-shell` | *(unchanged)* | `disabled: true` | DSH 0.3.0 新增的 Session 活动面板默认停靠在主聊天旁（`visibility.pinned` 默认 true），向非技术 principal 暴露开发者 chrome；按 calm cockpit 合同整行关闭（BUG-666）；开发者可由 profile patch 恢复 |
 
 ## 四、客户端扩展面（AST 扫描 `SlotMap` 槽位与 `--dsw-*` 变量）
 

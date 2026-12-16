@@ -74,3 +74,9 @@
 # DSH 0.2.2 Agent Team input-bar toggle (hidden by default to avoid confusion with Matters/advisors).
 - id: ui-agent-team
   disabled: true
+
+# DSH 0.3.0 ships the Session activity panel (`Subagents / Background jobs / Session panel`) as a
+# web-app row that DOCKS beside the transcript by default (`visibility.pinned` defaults true).
+# Non-technical principals get developer chrome in the calm cockpit (BUG-666); keep the row off.
+- id: ui-session-panel
+  disabled: true

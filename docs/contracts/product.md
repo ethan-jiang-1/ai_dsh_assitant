@@ -52,9 +52,16 @@
 | `message-feedback` | `disabled: true` | 关闭消息赞/踩反馈宿主端点，避免经 `session-telemetry-otel` 将机密/离线会话日志前缀上传至外部遥测收集器（BUG-459） |
 | `ui-message-feedback` | `disabled: true` | 隐藏每条助手回复下方的原生赞/踩图标与外部日志反馈弹窗（离线机密席 `cabinet-sealed` 亦不再暴露，BUG-459） |
 | `ui-agent-team` | `disabled: true` | 隐藏 DSH 输入栏 `TeamModeToggle` 开关，避免与幕僚台「事项 + 原生隔离专席子代理」心智冲突；开发者可由 profile patch 恢复 |
+| `ui-session-panel` | `disabled: true` | DSH 0.3.0 新增的 Session 活动面板默认停靠在主聊天旁（`visibility.pinned` 默认 true），向非技术 principal 暴露开发者 chrome；按 calm cockpit 合同整行关闭（BUG-666）；开发者可由 profile patch 恢复 |
 | `skill-office` | `disabled: true` | 关闭 DSH 全局办公脚本技能（避免向无 Shell 的幕僚档位注入依赖 Python/Shell 的办公脚本提示；宿主右栏 `office-kit` 文档预览继续启用） |
 | `cua-runtime` | `disabled: true` | DSH 0.3.0 的 `dsh-web-app` 默认带入 Computer Use 运行时；按已否决路线「Computer Use 不是幕僚台能力」关闭整机桌面控制，不随升级放开 |
 | `ui-cua` | `disabled: true` | 同上，隐藏 CUA 的 UI 入口（插件页本身已隐藏）；开发者不得在 overlay 恢复 |
+| `action-cards` | `disabled: true` | DSH 0.3.0 默认启用的推荐引擎（`enabled` 默认 true）：驱动回答下方推荐卡片，并向 `ctx.skills.registerProvider` 供应 bundled 技能；桌面顾问不向 principal 推销「在本应用里造页/造工具」（BUG-667） |
+| `client-ui-action-cards` | `disabled: true` | 同上（回答下方卡片挂载与设置开关的浏览器半区，BUG-667） |
+| `creation-recommendations` | `disabled: true` | 同上：其 bundled 技能 `personalized-pages` 以 `modelInvocable: true` 绕过席位技能围栏进入模型目录（BUG-667） |
+| `client-ui-creation-recommendations` | `disabled: true` | 同上（浏览器半区，BUG-667） |
+| `plugin-recommendations` | `disabled: true` | 同上：bundled 技能 `official-plugins` 向席位推销官方插件（BUG-667） |
+| `client-ui-plugin-recommendations` | `disabled: true` | 同上（浏览器半区，BUG-667） |
 
 > **覆盖语义（2026-12-12 实测，0.3.0 沿用同一 patch 语义）**：DSH 的裸 `- id:` 对 `config` 是**整块替换**，不是深合并——只写一个键会把上游同名行的其余键一起抹掉（用临时 profile 写 `- id: webserver` + 单键，`--dump-config` 后原 `host`/`port`/`tls`/`compression` 全消失）。因此本表每一条**带 `config` 的覆盖必须自带上游同名行的全部键**（当前 `session-query-sqlite` 即 path+openAt 同覆盖）；升级 `vendor/dsh` 时若上游给这些行加了键，必须同步补进来，否则会静默丢失。
 
