@@ -12,7 +12,6 @@
 
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
-| [BUG-670-e2e-run-hangs-after-success.md](BUG-670-e2e-run-hangs-after-success.md) | P2 | 排查中 | `pnpm e2e` 旅程全绿后进程偶发不退出 |
 
 ## 缺陷卡模板
 

@@ -25,7 +25,7 @@ import { createE2eRunHome } from '../../tools/dev/e2e-world.ts'
 import { findChromeBinary } from './cdp-driver.ts'
 import { startPrefixProxy, type PrefixProxyHandle } from './prefix-proxy.ts'
 import { asRecord, asRecordList } from './probe-utils.ts'
-import { startProbeService, stopStaleProbeServices, type StartedProbeService } from './probe-service.ts'
+import { registerProbeTeardown, startProbeService, stopStaleProbeServices, type StartedProbeService } from './probe-service.ts'
 import {
   acknowledgeReloadConnectionLoss,
   buildFrozenReplayPatch,
@@ -277,6 +277,11 @@ try {
     home: probeHome,
     pidName: 'cdp-frozen-journeys.pid',
     patch: patchPath,
+  })
+  registerProbeTeardown({
+    service: booted.service,
+    pidFile: booted.pidFile,
+    getBrowser: () => page,
   })
   const upstreamUrl = new URL(booted.url)
   const upstreamPort = Number(upstreamUrl.port)
@@ -908,6 +913,9 @@ try {
 
   booted.service.kill('SIGTERM')
   await delay(400)
+  if (booted.service.exitCode === null && booted.service.signalCode === null) {
+    booted.service.kill('SIGKILL')
+  }
   booted = undefined
 
   const diskAudit = verifyFrozenJourneyDiskAndLogs({
@@ -991,3 +999,11 @@ try {
     console.error(`probeHome retained for inspection: ${probeHome}`)
   }
 }
+
+// BUG-670: CDP/Chrome helper handles can outlive the deterministic cleanup above, and this
+// entrypoint used to rely on the event loop draining by itself. Keep the harness CLI's exit
+// deterministic (like webui-ux-walk.ts): if the loop is still alive 3s after cleanup, exit with
+// the verdict; a clean loop still exits immediately because the watchdog is unref'd.
+const exitCode = process.exitCode === 1 ? 1 : 0
+const exitWatchdog = setTimeout(() => { process.exit(exitCode) }, 3000)
+exitWatchdog.unref()
