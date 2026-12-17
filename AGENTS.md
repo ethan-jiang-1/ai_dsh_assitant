@@ -1,6 +1,6 @@
 # AGENTS.md —— 本 repo 的常驻规则与入口链（V2）
 
-> 给代码维护 Agent 的常驻开工指南：V2 架构入口、布局归属、启动命令与十一条硬规则。
+> 给代码维护 Agent 的常驻开工指南：V2 架构入口、布局归属、启动命令与十二条硬规则。
 > **身份边界**：你是**本仓库的维护工程师**，不是运行态幕僚角色。
 
 ## 这是什么 & 3 步开工路径
@@ -77,7 +77,7 @@ pnpm check:ci   # CI 阻塞地板：与 .github/workflows/ci.yml 同一份清单
 
 完整命令清单见 [`docs/reference/commands.md`](docs/reference/commands.md)。
 
-## 十一条硬规则
+## 十二条硬规则
 
 1. **绝不碰 `vendor/dsh`（最高宪章）**：`vendor/dsh/` 为只读外部子模块（钉位见 [`vendor/UPSTREAM.md`](vendor/UPSTREAM.md)），严禁任何修改、打补丁、切分支或私动 `HEAD`；上游限制只能在本仓适配层绕行。唯一允许调 pin 的前提是人类显性要求，且只能走 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync`（Gate 5 硬守）。
 2. **双 home**：`pnpm dsh`（`tools/dev/dsh.ts`）永远强制 `DSH_HOME=<repo>/runtime/harness-home`（显式出口 `ASSISTANT_DSH_HOME`），绝不碰日用 `~/.dsh`。
@@ -90,3 +90,4 @@ pnpm check:ci   # CI 阻塞地板：与 .github/workflows/ci.yml 同一份清单
 9. **临时文件只落 `runtime/tmp/`，测试数据只落 `runtime/e2e/`**：脚本与夹具通过 `tools/dev/tmp.ts` 写进固定工具槽；手工排查落 `runtime/tmp/scratch/<topic>/`，活账本住 `runtime/state/`，清扫走 `pnpm sweep`；一切 E2E / 探针 / 视觉测试只经 `pnpm e2e:ui` / `pnpm e2e:dsh` 使用 `runtime/e2e/`，绝不写 `runtime/harness-home`，清理走 `pnpm e2e:clean`（[`docs/guides/run-ops.md`](docs/guides/run-ops.md)）。
 10. **入库边界**：`lib/`、`runtime/`、`.env.local`、`*.tgz` 一律 `.gitignore`；死代码与死文档不滞留 HEAD；**仓根目录是闭集**（Gate 11），新进 git 根目录须先商定并登记进 `checks/gates/commit-safety.ts` 的 `ROOT_DIRECTORY_OWNERS`。
 11. **决策记忆的家**：仅在有持久决策理由时建 Agent Note，已有 owner 就地更新；理由住 `notes/`，现态契约住 `docs/`（活跃 `implemented/` 与 `rejected/` 须由活拥有者文档原地入链，Gate 16 硬守），验收证据住 `_backlog` 收口卡。建新 note 或改架构前先过 ADR 三步并做取代/复活核销，阶段收口做体检，归档 note 冻结不改；判据见 [`agent-note-judgment`](.agents/skills/agent-note-judgment/SKILL.md) 与 [`notes/README.md`](notes/README.md)。
+12. **静默运行（零自找授权）**：启动与运行态，插件自行发起的操作一律先落在受管根内（会话 workspace、`<cabinetHome>/`/`<deskDir>/`、显式 `authorizedDirs`）；越界就改设计，不把 DSH 原生沙箱授权弹窗做成正常流程的一步。仅用户明确要求、设计内安全审批或极端不可替代的高风险操作可请求授权，须有意、中文可懂、可审计；不放松沙箱、不做通用自动放行。见 [`docs/contracts/product.md`](docs/contracts/product.md) P0。

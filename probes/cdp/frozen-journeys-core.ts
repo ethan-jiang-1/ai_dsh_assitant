@@ -386,12 +386,15 @@ export function countPersistedReplayTurns(sessionsRoot: string): {
   readonly totalAssistantCalls: number
   readonly step1TurnIntentSessions: string[]
   readonly pendingQuestionReplySessions: string[]
+  readonly approvalAsks: number
+  readonly approvalAskSessions: string[]
   readonly sessions: {
     readonly file: string
     readonly sessionId: string
     readonly assistantCalls: number
     readonly hasStep1TurnIntent: boolean
     readonly hasPendingQuestionReply: boolean
+    readonly approvalAsks: number
   }[]
 } {
   const sessions: {
@@ -400,9 +403,18 @@ export function countPersistedReplayTurns(sessionsRoot: string): {
     readonly assistantCalls: number
     readonly hasStep1TurnIntent: boolean
     readonly hasPendingQuestionReply: boolean
+    readonly approvalAsks: number
   }[] = []
   if (!existsSync(sessionsRoot)) {
-    return { totalFiles: 0, totalAssistantCalls: 0, step1TurnIntentSessions: [], pendingQuestionReplySessions: [], sessions }
+    return {
+      totalFiles: 0,
+      totalAssistantCalls: 0,
+      step1TurnIntentSessions: [],
+      pendingQuestionReplySessions: [],
+      approvalAsks: 0,
+      approvalAskSessions: [],
+      sessions,
+    }
   }
   const stack = [sessionsRoot]
   while (stack.length > 0) {
@@ -419,6 +431,7 @@ export function countPersistedReplayTurns(sessionsRoot: string): {
         let assistantCalls = 0
         let hasStep1TurnIntent = false
         let hasPendingQuestionReply = false
+        let approvalAsks = 0
         for (const [idx, line] of lines.entries()) {
           try {
             const parsed = asRecord(JSON.parse(line))
@@ -440,18 +453,31 @@ export function countPersistedReplayTurns(sessionsRoot: string): {
             if (parsed.type === 'assistant/message') {
               assistantCalls += 1
             }
+            if (parsed.type === 'approval/asked') {
+              approvalAsks += 1
+            }
           } catch {
             // Skip malformed line; reported naturally via missing count
           }
         }
-        sessions.push({ file: full, sessionId, assistantCalls, hasStep1TurnIntent, hasPendingQuestionReply })
+        sessions.push({ file: full, sessionId, assistantCalls, hasStep1TurnIntent, hasPendingQuestionReply, approvalAsks })
       }
     }
   }
   const totalAssistantCalls = sessions.reduce((acc, item) => acc + item.assistantCalls, 0)
   const step1TurnIntentSessions = sessions.filter(s => s.hasStep1TurnIntent).map(s => s.sessionId)
   const pendingQuestionReplySessions = sessions.filter(s => s.hasPendingQuestionReply).map(s => s.sessionId)
-  return { totalFiles: sessions.length, totalAssistantCalls, step1TurnIntentSessions, pendingQuestionReplySessions, sessions }
+  const approvalAsks = sessions.reduce((acc, item) => acc + item.approvalAsks, 0)
+  const approvalAskSessions = sessions.filter(s => s.approvalAsks > 0).map(s => s.sessionId)
+  return {
+    totalFiles: sessions.length,
+    totalAssistantCalls,
+    step1TurnIntentSessions,
+    pendingQuestionReplySessions,
+    approvalAsks,
+    approvalAskSessions,
+    sessions,
+  }
 }
 
 /**
@@ -573,6 +599,12 @@ export function verifyFrozenJourneyDiskAndLogs({
   if (requireAnswerToPendingQuestion && ledger.pendingQuestionReplySessions.length === 0) {
     problems.push('persisted session logs missing answer_to_pending_question reply after timed ask_user_question submit (BUG-393)')
   }
+  if (ledger.approvalAsks > 0) {
+    problems.push(
+      `persisted session logs contain ${ledger.approvalAsks} native approval request(s) (approval/asked) in session(s) ${ledger.approvalAskSessions.join(', ')} — `
+      + 'the plugin must keep startup/runtime inside managed roots (静默运行铁律: zero self-inflicted approval prompts)',
+    )
+  }
 
   return {
     ok: problems.length === 0,
@@ -586,6 +618,7 @@ export function verifyFrozenJourneyDiskAndLogs({
       totalAssistantCalls: ledger.totalAssistantCalls,
       step1TurnIntentSessions: ledger.step1TurnIntentSessions.length,
       pendingQuestionReplySessions: ledger.pendingQuestionReplySessions.length,
+      approvalAsks: ledger.approvalAsks,
     },
   }
 }

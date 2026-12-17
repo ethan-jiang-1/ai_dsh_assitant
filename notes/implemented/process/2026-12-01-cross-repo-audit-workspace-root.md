@@ -20,6 +20,8 @@ Status: implemented
 
 因此：**跨库任务必须在目标库对应的 workspace 下开会话。** 目标库应当已经是注册 workspace（`~/.dsh/storages/workspace.json` 的 `tables.workspaces` 里有 `path` 与 `sessionIds`）；没有就先登记，再开会话。
 
+这条写根事实是产品契约 P0「静默运行（零自找授权）」的技术底座：产品原则、例外边界与机械守卫见 [静默运行铁律](../feature/2026-12-17-quiet-runtime-no-self-inflicted-approval.md)。
+
 判断顺序是「先确认会话根，再决定怎么干」——不是「先干，被拒了再想办法」。后者一定在落盘那一刻才发现，返工最贵。
 
 ## Alternatives considered

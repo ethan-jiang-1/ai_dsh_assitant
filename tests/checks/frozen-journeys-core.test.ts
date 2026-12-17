@@ -167,6 +167,49 @@ describe('frozen CDP journeys core', () => {
     expect(red.problems.some((p: string) => p.includes('answer_to_pending_question'))).toBe(true)
   })
 
+  it('fails the zero-approval invariant when any session log records approval/asked (静默运行铁律)', () => {
+    const home = mkHome('approval-asks')
+    const write = (rel: string, data: unknown): void => {
+      writeFileSync(join(home, rel), typeof data === 'string' ? data : JSON.stringify(data), 'utf8')
+    }
+
+    write('cabinet/shared/matters.json', [{ matterId: 'm1', title: 'Q4预算复盘', status: 'archived' }])
+    write('cabinet/USER.md', '- 季度汇报偏好：先给差异矩阵\n')
+    write('cabinet/shared/memory-proposals.json', [{ id: 'p1', status: 'applied' }])
+    write('cabinet/shared/routines.json', [{ id: 'r1', enabled: true, lastRunAt: '2026-11-29T10:00:00Z', lastStatus: 'ok' }])
+    write('cabinet/desk/deliverables/q4-audit/verify.json', { summary: 'ok' })
+    const sessionLines = [
+      JSON.stringify({ type: 'session', version: 4, id: 's1' }),
+      JSON.stringify({ type: 'assistant/message' }),
+    ]
+    const approvalLine = JSON.stringify({ type: 'approval/asked', data: { id: 'a1', toolName: 'write' } })
+    const baseExpected = {
+      probeHome: home,
+      expectedMatterTitle: 'Q4预算复盘',
+      expectedMatterStatus: 'archived',
+      expectedMemoryBullet: '先给差异矩阵',
+      expectedProposalId: 'p1',
+      expectedRoutineId: 'r1',
+      expectedDeliverableDirName: 'q4-audit',
+      expectedExactAssistantCalls: 1,
+      expectedMinSessions: 1,
+    }
+
+    // Positive control: a normal replay session carries zero native approval asks.
+    write('sessions/bucket-1/s1.jsonl', sessionLines.join('\n'))
+    const green = verifyFrozenJourneyDiskAndLogs(baseExpected)
+    expect(green.ok).toBe(true)
+    expect(green.summary.approvalAsks).toBe(0)
+
+    // Negative control: one persisted approval/asked event must fail loudly and name the session.
+    write('sessions/bucket-1/s1.jsonl', [...sessionLines, approvalLine].join('\n'))
+    const red = verifyFrozenJourneyDiskAndLogs(baseExpected)
+    expect(red.ok).toBe(false)
+    expect(red.problems.some((p: string) => p.includes('approval/asked') && p.includes('静默运行铁律'))).toBe(true)
+    expect(red.problems.some((p: string) => p.includes('s1'))).toBe(true)
+    expect(red.summary.approvalAsks).toBe(1)
+  })
+
   it('BUG-267: stopStaleProbeServices ignores empty/zero/negative PID files without killing process group', async () => {
     const { stopStaleProbeServices } = await import('../../probes/cdp/probe-service.ts')
     const home = mkHome('empty-pid')

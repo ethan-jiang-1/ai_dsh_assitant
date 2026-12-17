@@ -8,7 +8,7 @@
  * `prefix-proxy.ts` through 12 end-to-end Desktop Cabinet journeys (J1–J12, including V6
  * KB FTS5 search, Skills hub, and 3× WS drop recovery + cold-boot RPC budget) via CDP,
  * and verifies BOTH browser DOM state and persisted disk/session logs
- * (`consoleProblems=0`, `exceptions=0`, `failedRequests=0`).
+ * (`consoleProblems=0`, `exceptions=0`, `failedRequests=0`, zero native `approval/asked`).
  *
  * Usage:
  *   node probes/cdp/webui-frozen-journeys.ts [--json] [--keep-tmp]
@@ -943,7 +943,7 @@ try {
     console.log(JSON.stringify(report, null, 2))
   } else {
     for (const j of journeyResults) console.log(`  ok   [${j.id}] ${j.title} (${j.detail})`)
-    console.log(`  ..   consoleProblems=${report.consoleProblems}, exceptions=${report.exceptions}, failedRequests=${report.failedRequests}, assistantCalls=${String(diskAudit.summary.totalAssistantCalls)}, activeSessions=${String(diskAudit.summary.activeSessions)}`)
+    console.log(`  ..   consoleProblems=${report.consoleProblems}, exceptions=${report.exceptions}, failedRequests=${report.failedRequests}, assistantCalls=${String(diskAudit.summary.totalAssistantCalls)}, activeSessions=${String(diskAudit.summary.activeSessions)}, approvalAsks=${String(diskAudit.summary.approvalAsks)}`)
     if (problems.length > 0) {
       for (const p of problems) console.error(`  FAIL ${p}`)
     } else {
