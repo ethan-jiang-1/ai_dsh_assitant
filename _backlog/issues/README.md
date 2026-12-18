@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261218-upgrade-dsh-030-rc4.md](261218-upgrade-dsh-030-rc4.md) | Task | 待落地 | 把 `vendor/dsh` 从 `dsh-v0.3.0-rc.2` 升到 `dsh-v0.3.0-rc.4`（唯一合法 sync-dsh 通道 + 全量门禁/文档同步） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
