@@ -1,19 +1,19 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-18
 ---
 
 # 推敲：把 `vendor/dsh` 从 `dsh-v0.3.0-rc.2` 升到 `dsh-v0.3.0-rc.4`
 
-> 立卡：2026-12-18 ｜ 状态：待落地 ｜ 类型：Task ｜ 可关闭：否 ｜ 毕业：做现在 ｜ 去向：none ｜ 授权：用户本轮点名（2026-12-18 对话：「这个repo里, vendor/dsh 这里需要升级到 0.3.0rc4, 你研究一下如何安全升级起来」） ｜ 审查：agent — 待收口
+> 立卡：2026-12-18 ｜ 状态：已结 ｜ 类型：Task ｜ 可关闭：是 ｜ 毕业：做现在 ｜ 去向：none ｜ 授权：用户本轮点名（2026-12-18 对话：「这个repo里, vendor/dsh 这里需要升级到 0.3.0rc4, 你研究一下如何安全升级起来」） ｜ 审查：agent — `pnpm check` 116 文件 890/890 + 17/17 门禁、`pnpm e2e` 12/12、`pnpm check:ci` 全绿（walk:dirty、pack-parity、release-smoke、upgrade-smoke）、`_dist` 干净重导出、`vendor/dsh` 零手工改动 ｜ 结案：2026-12-18
 
 **问题与期望结果：** `vendor/dsh` 现钉在 `dsh-v0.3.0-rc.2`；用户要求升到 `dsh-v0.3.0-rc.4`。必须走唯一合法通道（`pnpm sync-dsh -- --tag dsh-v0.3.0-rc.4 --confirm-human-sync`）升 pin，并让 typecheck / build / 全量测试 / 门禁与 e2e 在新 pin 上全绿；`vendor/dsh` 仍为只读 detached tag。
 
-**当前情况：** 已对上游 rc.2→rc.4 差异做静态研究：`dsh-v0.3.0-rc.4` = `22a53e17f6b4c38096bfa655da76c46f2f9887b3`（2026-12-17），rc.3 = `181d6850adc0aee018af2e4d66def7f42f23e3be`（2026-12-16）；rc.2→rc.4 共 725 文件（+6521/−1703），**默认组合行没有新增或删除**（`packages/bundle/*/cordis.patch.yml` 与 `cua.patch.yml` 均未变），无新增/删除 package，`pnpm-workspace.yaml` 未变，pnpm 仍为 11.28.5，Node 门槛仍为 `^24.22.3 || >=26.13.1`。实质源码面见下。三条 `sync-dsh` 触发器已按条文复核：glob 语义（`tool-fs-search/src/glob.ts` 未改，未修）、原生占位文案（`ui-conversation` 未改，仍不可配置）、自研域正当性（rc.3/rc.4 release notes 无原生长期记忆/知识分级 catalog/技能成长等价物，维持自研）。
+**当前情况：** 升级已落地并收口：`vendor/dsh` 钉 `dsh-v0.3.0-rc.4`（`22a53e17f6b4c38096bfa655da76c46f2f9887b3`），`engines.dsh=">=0.3.0-rc.4 <0.4.0-0"`、分发包版本仍 `0.4.0`；`pnpm sync-dsh` 的 typecheck 通过后写入 `release-verification.json` 的 `0.3.0-rc.4: verified`。无源码改动需求（typecheck 零漂移），`pnpm check` 116 文件 890/890 + 17/17 门禁、`pnpm e2e` 12/12、`pnpm check:ci` 全绿、`_dist` 干净重导出。上游 delta 与 trigger 复核结论见下。
 
-**未决问题：** 待 `pnpm typecheck` 与全量测试给出编译/运行期实证；`engines.dsh` 下界是否收紧按仓库同线先例（`3de93e5`：0.2.1-rc.2→rc.5 只收紧下界、不动分发包版本）判定为收紧到 `>=0.3.0-rc.4 <0.4.0-0`，待门禁实证。
+**未决问题：** 无。
 
-**下一步：** sync-dsh 升 pin → 重建 vendor 产物与 paths → 修 typecheck / 测试漂移 → 同步版本、文档与 Note → 全量门禁与 e2e → 收口归档。
+**下一步：** 已结案归档；后续新问题另立卡，不复活本卡。
 
 ## 已知与未决
 
@@ -39,7 +39,7 @@ opened: 2026-12-18
 
 1. 本轮目标 pin：`dsh-v0.3.0-rc.4`（唯一合法入口 `pnpm sync-dsh -- --tag dsh-v0.3.0-rc.4 --confirm-human-sync`）。
 2. 同线 RC 升级：分发包版本维持 `0.4.0`，`engines.dsh` 下界收紧到 `>=0.3.0-rc.4 <0.4.0-0`，并同步文档/README。
-3. 现有 [0.3.0 迁移 Note](../../notes/implemented/architecture/2026-12-15-dsh-030-migration-and-boundaries.md) 拥有本决定：就地更新 pin/engines 事实，不新开 Note（去向 `none`）。
+3. 现有 [0.3.0 迁移 Note](../../../notes/implemented/architecture/2026-12-15-dsh-030-migration-and-boundaries.md) 拥有本决定：就地更新 pin/engines 事实，不新开 Note（去向 `none`）。
 4. CUA 红线不变：`cua-runtime` / `ui-cua` 维持 `disabled: true`，不随 rc.3 默认启用放开。
 
 ## 方案与取舍
@@ -67,10 +67,10 @@ opened: 2026-12-18
 | 片 | 状态 | 证据 |
 |---|---|---|
 | S0 静态研究 rc.2→rc.4 delta、升级指南与 trigger 复核 | 已完成 | 见「已知与未决」：725 文件、无组合行/依赖变化；3 篇新指南已读；3 条 trigger 复核结论已记。 |
-| S1 建卡与 `pnpm sync-dsh` 升 pin | 待推进 | `pnpm sync-dsh -- --tag dsh-v0.3.0-rc.4 --confirm-human-sync`；UPSTREAM 三行；Gate 5；`release-verification.json`。 |
-| S2 重建 vendor 产物、`pnpm gen-paths`、typecheck | 待推进 | `build:native-system` + `build:lib`；`pnpm typecheck`；任何 API 漂移的修复提交。 |
-| S3 版本/文档/Note/账本同步 | 待推进 | 包 `engines.dsh` 下界、README/docs/Note 的 rc.4 口径；`release-verification.json`；trigger 账本。 |
-| S4 全量门禁 + 测试 + e2e + 收口 | 待推进 | `pnpm check`、`pnpm e2e`、必要 `pnpm check:ci`；`_dist` 重导；归档与提交。 |
+| S1 建卡与 `pnpm sync-dsh` 升 pin | 已完成 | `pnpm sync-dsh -- --tag dsh-v0.3.0-rc.4 --confirm-human-sync` → `22a53e17f6b4c38096bfa655da76c46f2f9887b3`；首跑 typecheck 因新包 `cua-animations` 缺 lib 被环境缺口拦下（无 release claim），`bash tools/dev/prepare.sh` 后二跑 typecheck 5/5 通过并写 `release-verification.json["0.3.0-rc.4"]="verified"`；`vendor/UPSTREAM.md` 三行一致；Gate 5 绿；提交 `21c8c9e`。 |
+| S2 重建 vendor 产物、`pnpm gen-paths`、typecheck | 已完成 | `prepare.sh` 重建 native/lib/web（1791 declared entries）；`pnpm gen-paths` 461 aliases 零 diff；`pnpm typecheck` 5 个 program 全过；无源码适配（rc.3/rc.4 变化均向后兼容且 CUA 行已 disabled）。 |
+| S3 版本/文档/Note/账本同步 | 已完成 | `engines.dsh` 收紧到 `>=0.3.0-rc.4 <0.4.0-0`；README/docs/architecture/product/package README/triggers/sync-dsh+compat-matrix 注释同步；0.3.0 迁移 Note 就地更新（pin/engines/rc.4 边界）；`release-verification.json` 加 `0.3.0-rc.4`；`_dist` 干净树重导并提交 `8776009`。 |
+| S4 全量门禁 + 测试 + e2e + 收口 | 已完成 | `pnpm check` 116 文件 890/890 + 17/17 门禁；`pnpm e2e` 12/12；`pnpm check:ci` 全绿（prepare/vendor-artifacts/check/setup/cdp:journeys/walk:dirty/pack-parity/release-smoke/upgrade-smoke）；`_dist` provenance 绿；归档。 |
 
 ## 关闭条件
 
@@ -78,4 +78,4 @@ opened: 2026-12-18
 
 ## 去向
 
-`none` — 现有 [升级 DSH 0.3.0 架构边界、测试基线与分发版本 0.4.0](../../notes/implemented/architecture/2026-12-15-dsh-030-migration-and-boundaries.md) 拥有本决定，就地更新其 pin / engines 事实；不新开 Note。
+`none` — 现有 [升级 DSH 0.3.0 架构边界、测试基线与分发版本 0.4.0](../../../notes/implemented/architecture/2026-12-15-dsh-030-migration-and-boundaries.md) 拥有本决定，就地更新其 pin / engines 事实；不新开 Note。

@@ -55,3 +55,4 @@ Status: implemented
 - 宿主组合与守卫（Rung 4）：`tests/host/cabinet-composition.spec.ts` 覆盖发布 patch 的三档预设、Headless overlay、closed-set radar 与 power-user 红线；`tests/host/headless-overlay-guard.spec.ts` 覆盖 persona/编码行守卫。
 - 金样与场景（Rung 5）：`tests/host/prompt-and-schema-snapshot.spec.ts` 与 `tests/host/scenario-transcript.spec.ts` 覆盖单轮装配面和完整旅程的归一化不动点。
 - 机械门禁：`tests/checks/v2-gates.test.ts`、`tests/checks/protection-floor.test.ts` 与 `pnpm verify` 覆盖红线清单、门禁负例与组合漂移。
+- 同线 rc.4 升级：`pnpm sync-dsh -- --tag dsh-v0.3.0-rc.4 --confirm-human-sync` 在 typecheck 通过后写入 `release-verification.json` 的 `0.3.0-rc.4: verified`；`pnpm typecheck` 5 个 program、`pnpm check`（116 文件 890/890 + 17/17 门禁）、`pnpm e2e` 12/12 与 `pnpm check:ci` 全绿，金样零 diff。
