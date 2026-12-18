@@ -11,7 +11,7 @@ kind: "package-bundle"
 
 - 这是一个标准 **DSH bundle**（声明有序 `dsh.bundle.patch`: `["./patches/cabinet-core.patch.yml", "./patches/executive-shell.patch.yml"]`），构建期已由 `tsdown` 自闭打包内部领域纯核 `src/core`。
 - 主要组合行：`cabinet-host`（通用宿主 + 浏览器客户端半场）、`cabinet-roster`（Web 专有名册与根会话桥）、三档隔离预设 `preset-cabinet-general` / `preset-cabinet-external` / `preset-cabinet-sealed`，以及禁用内置编程预设与 Computer Use 的覆盖行。
-- 版本要求：DSH `>=0.3.0-rc.2 <0.4.0-0`（在 `package.json` 的 `engines.dsh` 显式声明；DSH 安装与启动优先按 `engines.dsh` 判定兼容性，不兼容宿主自动拒绝并保持 profile 不变）、Node `^24.22.3 || >=26.13.1`、pnpm `>=10.6.0`。
+- 版本要求：DSH `>=0.3.0-rc.4 <0.4.0-0`（在 `package.json` 的 `engines.dsh` 显式声明；DSH 安装与启动优先按 `engines.dsh` 判定兼容性，不兼容宿主自动拒绝并保持 profile 不变）、Node `^24.22.3 || >=26.13.1`、pnpm `>=10.6.0`。
 - 运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`。
 
 ## 安装
@@ -56,7 +56,7 @@ dsh --profile assistant --dump-config
 dsh plugin --profile assistant add /path/to/<新版本>.tgz
 ```
 
-重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从旧版（DSH `0.2.x`）升级至 `0.4.0` 时，须先将宿主 `dsh` 升级至 `>=0.3.0-rc.2 <0.4.0-0` 并将 Node.js 升级至 `^24.22.3 || >=26.13.1`；旧版 DSH 会按 `engines.dsh` 自动拒绝安装而不破坏原 profile。从 V1 升级时可用随发布目录提供的独立安装器 `bootstrap.mjs`（不在 tarball 内）自动剥离已退役的 `selectedDefault: assistant`。
+重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从旧版（DSH `0.2.x`）升级至 `0.4.0` 时，须先将宿主 `dsh` 升级至 `>=0.3.0-rc.4 <0.4.0-0` 并将 Node.js 升级至 `^24.22.3 || >=26.13.1`；旧版 DSH 会按 `engines.dsh` 自动拒绝安装而不破坏原 profile。从 V1 升级时可用随发布目录提供的独立安装器 `bootstrap.mjs`（不在 tarball 内）自动剥离已退役的 `selectedDefault: assistant`。
 
 ## 卸载与数据
 

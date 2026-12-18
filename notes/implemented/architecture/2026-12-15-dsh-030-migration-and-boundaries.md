@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-将本仓钉住的上游 `vendor/dsh` 从 `dsh-v0.2.2-rc.5` 升级到 `dsh-v0.3.0-rc.2` 时，上游把若干隐式契约变成了显式行为，并在默认组合里加入了新的能力面：
+将本仓钉住的上游 `vendor/dsh` 从 `dsh-v0.2.2-rc.5` 升级到 `dsh-v0.3.0` 线（当前钉 `dsh-v0.3.0-rc.4`）时，上游把若干隐式契约变成了显式行为，并在默认组合里加入了新的能力面：
 
 1. **宿主与运行期身份契约**：Cordis 4.2 / DSH 0.3.0 移除了 `ctx.root`，只保留 `ctx[Context.root]` 符号；读取 `ctx.root` 会直接抛 `cannot get property "root" without inject`。本仓客户端可选服务桥与宿主诊断命令都依赖根上下文。
 2. **工具注册表根化与 `tools.restrict()` 语义变化**：`ctx.tools.schemas()` 被移除，改为 `getAll(scope?)`；`restrict({ allow })` 只接受 inherited 名称，错误文本从 `unknown global tool` 改为 `unknown inherited tool`。本仓用静态三档兜底列表过滤未知名称，失败时进入 fail-closed 锁定，因此错误文本漂移会表现成「所有继承工具消失」而非单点报错。
@@ -15,7 +15,7 @@ Status: implemented
 
 ## Decision
 
-1. **断代升 `0.4.0`**：根与包 `package.json` 同步升到 `0.4.0`，`engines.dsh` 设为 `>=0.3.0-rc.2 <0.4.0-0`，`engines.node` 设为 `^24.22.3 || >=26.13.1`；不保留 0.2.2 双版本分支。
+1. **断代升 `0.4.0`**：根与包 `package.json` 同步升到 `0.4.0`，`engines.dsh` 设为 `>=0.3.0-rc.4 <0.4.0-0`，`engines.node` 设为 `^24.22.3 || >=26.13.1`；不保留 0.2.2 双版本分支。
 2. **根上下文只经符号读取**：客户端可选服务桥（`src/client/contract/runtime.ts`）与宿主诊断命令（`src/host/diagnostics-command.ts`）都改读 `ctx[Context.root]`；客户端测试 mock 仍可提供普通 `root` 字段作结构兜底。`ClientContext.root` 降为可选，不再把根字段当作必填字段。
 3. **工具白名单适配新错误语义**：`tool-policy-hooks.ts` 同时识别 `unknown global tool` 与 `unknown inherited tool` 两种错误文本，先剔除未知名称再重试，保留失败时的 fail-closed 锁定；`getAll()` 取代 `schemas()`。测试侧补齐 HOST_PLANE 需要的 `tool-registry-native`、`session-store` 与 `session-data-persisted` 行。
 4. **Headless overlay 用配置覆盖而非重复 insert**：`headless.patch.yml` 删除 `agent-preset-registry` 的 insert，改为对既有行做 `default: cabinet-general` 配置覆盖；同时显式设置 `tool-fs.applyPatch: false`。由于 0.3.0 的 base 已有该注册表行，`cabinet-host` 的 fail-closed 守卫改为同时检查系统提示人设标记与编码行是否禁用，而不再只看 `defaultId`。
@@ -25,6 +25,7 @@ Status: implemented
    伴生视图的「回到对话」改点 shell 原生首个 Chat 页签：0.3.0 的 `openView(view, focus)` 只接受带 `kind` 的 focus 请求，且会静默忽略未声明 `accepts` 的目标（Chat 即是），旧字符串调用已不能切回对话。
    0.3.0 把设置页 `developer-tools` 行迁到嵌套槽 `settings.general.group.display.item`，并为每个设置条目加了带内联 `display:contents` 的包装；本仓的 native shadow 改挂新槽，隐藏配置动作的 CSS 改为穿透条目包装命中内容节点。
 7. **金样按上游格式变化审慎刷新**：system prompt 分段、time-context 的 `<system-reminder>` 包装、subagent relay 来源与 `model/selection` 记录都是 0.3.0 的格式变化，prompt 与 scenario 金样经人工 diff 审阅后刷新，并连续两次 refresh 验证零 diff 不动点。
+8. **同线 RC 续升（rc.2 → rc.4）维持边界不变**：当前钉位 `dsh-v0.3.0-rc.4`（`22a53e17f6b4c38096bfa655da76c46f2f9887b3`），`engines.dsh` 下界同步收紧为 `>=0.3.0-rc.4 <0.4.0-0`，分发包版本仍 `0.4.0`。rc.3 把 CUA 默认开启（`enabled` / `offerSkill` 默认 true），第 5 条的 `cua-runtime` / `ui-cua` 整行关闭继续覆盖；`user-questions` 新增阻塞问题 deadline（`timeoutMs` / `watchTimeout` / `holdTimeout`）与 `tool-bash` 的 `description` 执行期可省均为可选、向后兼容面；`working-directory-context.required` 与 `tool-registry-native.allow` 是可选配置；内置 `chat` 预设限 web 工具，不属于 cabinet 三档。默认组合行与依赖集无变化，typecheck 与全量测试零漂移。
 
 ## Alternatives considered
 
@@ -37,8 +38,8 @@ Status: implemented
 
 ## Consequences
 
-- **收益**：在 0.3.0-rc.2 上可装、可启动，客户端模块表、工具裁减、宿主守卫、Headless fail-closed 与三档隔离都有真实组合依据；新增的 Computer Use 面按红线关闭；金样与契约同步到新的运行期下限。
-- **代价与维护义务**：用户必须使用 DSH `>=0.3.0-rc.2 <0.4.0-0` 与 Node `^24.22.3 || >=26.13.1`，旧宿主按 `engines.dsh` 拒绝安装；`WelcomeNotice` 的版本字符串是测试侧镜像，上游升级文案版本时客户端测试会因弹窗重新出现而显式变红；Headless 守卫的 persona 标记镜像自 `headless.patch.yml`，改人设文案时需同步常量；每次上游新增默认组合行都需要经 closed-set radar 复核是否属于本仓红线。
+- **收益**：在 0.3.0-rc.4 上可装、可启动，客户端模块表、工具裁减、宿主守卫、Headless fail-closed 与三档隔离都有真实组合依据；新增的 Computer Use 面按红线关闭；金样与契约同步到新的运行期下限。
+- **代价与维护义务**：用户必须使用 DSH `>=0.3.0-rc.4 <0.4.0-0` 与 Node `^24.22.3 || >=26.13.1`，旧宿主按 `engines.dsh` 拒绝安装；`WelcomeNotice` 的版本字符串是测试侧镜像，上游升级文案版本时客户端测试会因弹窗重新出现而显式变红；Headless 守卫的 persona 标记镜像自 `headless.patch.yml`，改人设文案时需同步常量；每次上游新增默认组合行都需要经 closed-set radar 复核是否属于本仓红线。
 - **失效边界**：`vendor/dsh` 仍为只读 submodule，任何上游限制都只能在本仓适配层绕行；0.2.2 的迁移 Note 继续作为历史决策与备选记录保留，本文只取代其「当前支持版本 / 升级边界」的事实部分。
 
 ## Related

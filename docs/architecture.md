@@ -64,7 +64,7 @@ packages/
 
 ## 四、外部依赖边界
 
-- 唯一钉住外部源码：[`vendor/dsh/`](../vendor/UPSTREAM.md)（`dsh-v0.3.0-rc.2`，只读 detached-tag submodule；仅可由人类维护者明确、确定性、显性化要求后经 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步调整）；
+- 唯一钉住外部源码：[`vendor/dsh/`](../vendor/UPSTREAM.md)（`dsh-v0.3.0-rc.4`，只读 detached-tag submodule；仅可由人类维护者明确、确定性、显性化要求后经 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步调整）；
 - 核心运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`；
 - 浏览器扩展、语音、可视化与提示音等一律作为独立可选插件外挂，绝不写入核心 `patches/cabinet-core.patch.yml`（Gate 8 硬守）。
 - 开发者可通过 [`tools/dev/overlays/power-user.overlay.yml`](../tools/dev/overlays/power-user.overlay.yml) 安全恢复 `executive-shell.patch.yml` 隐藏的开发者 UI，扩展阶梯与源码图谱见 [`docs/guides/companion-extension-cookbook.md`](guides/companion-extension-cookbook.md) 与 [`docs/reference/customization-atlas.generated.md`](reference/customization-atlas.generated.md)。

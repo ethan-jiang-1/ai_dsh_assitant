@@ -2,7 +2,7 @@
 /**
  * Move the pinned harness source to another release tag, with the bookkeeping that makes the pin
  * meaningful. Run ONLY upon an explicit, deterministic human request:
- *   pnpm sync-dsh -- --tag dsh-v0.3.0-rc.2 --confirm-human-sync
+ *   pnpm sync-dsh -- --tag dsh-v0.3.0-rc.4 --confirm-human-sync
  *
  * CHARTER: `vendor/dsh` is strictly read-only. Never patch, edit, branch, or autonomously bump it;
  * upstream tag sync via this script with `--confirm-human-sync` is the sole permitted adjustment path.
