@@ -5,7 +5,7 @@
  * @module dsh-smart-assistant/host/routes/state-and-seat
  */
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-schedule'
@@ -65,7 +65,15 @@ import {
 const PRESETS = new Set<CabinetPresetId>(['cabinet-general', 'cabinet-external', 'cabinet-sealed'])
 const CLEARANCES = new Set<ClearanceLevel>(['internal', 'confidential'])
 
-function parseAuthorizedDirs(
+/**
+ * Validate and canonicalize the API-supplied `authorizedDirs` with the same boundaries the loader
+ * applies (symlinks are judged by their real target; BUG-686).
+ *
+ * @param raw - Request body `authorizedDirs` value.
+ * @param boundaries - Host identity boundaries.
+ * @returns Parsed entries, or undefined when any entry is invalid or forbidden.
+ */
+export function parseAuthorizedDirs(
   raw: unknown,
   boundaries: { readonly userHome: string; readonly dshHome: string; readonly dataDir: string },
 ): readonly AuthorizedDir[] | undefined {
@@ -79,7 +87,9 @@ function parseAuthorizedDirs(
     const expanded = expandHomePrefix(rec.path.trim(), boundaries.userHome)
     // BUG-163 & BUG-360: reject relative paths and sensitive/cabinet-root directories.
     if (!isAbsolute(expanded)) return undefined
-    const resolvedPath = resolve(expanded)
+    // BUG-686: canonicalize like the loader does — lexical `resolve()` missed symlinks that
+    // realpath into $HOME/<dshHome>, which then auto-approved writes and bricked the next boot.
+    const resolvedPath = resolveCanonicalSync(expanded, boundaries.userHome)
     if (isForbiddenAuthorizedDir(resolvedPath, boundaries) !== undefined) return undefined
     let classification: KnowledgeClassification | undefined
     if (rec.classification !== undefined) {

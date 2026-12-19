@@ -22,6 +22,7 @@ import type { SeatSpec } from '../roster/types.ts'
 import {
   SENSITIVE_USER_ENTRIES,
   credentialSegmentOf,
+  expandTildePath,
   extractToolPathArgs,
   extractUnkeyedPathCandidates,
   extractUrlArgs,
@@ -504,12 +505,7 @@ export function checkHardGuardSync(
   }
 
   for (const { raw: rawPath, unkeyed } of fenceTargets) {
-    const canonical = resolveCanonicalSync(rawPath, ctx.sessionCwd)
-    const tildeExpandedCanonical = rawPath === '~'
-      ? userHomeCanonical
-      : (rawPath.startsWith('~/') || rawPath.startsWith('~\\'))
-        ? resolveCanonicalSync(join(ctx.userHome, rawPath.slice(2)), ctx.sessionCwd)
-        : undefined
+    const canonical = resolveCanonicalSync(expandTildePath(rawPath, ctx.userHome), ctx.sessionCwd)
     const foldedCanonical = fold(canonical)
     // The authorized dir that OWNS this target (longest prefix, BUG-168); reused by every fence.
     const matchedAuth = matchAuthorizedDir(authorizedCanonical, canonical, fold, inside)
@@ -519,9 +515,6 @@ export function checkHardGuardSync(
     // BUG-652: name-based credential segments are home-independent, so a knowledge mount root that
     // happens to contain `.ssh`/`.aws`/... can never open them through the collection whitelist.
     const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical, fold, inside)
-      ?? (tildeExpandedCanonical !== undefined
-        ? matchesCredentialPath(tildeExpandedCanonical, dshHomeCanonical, userHomeCanonical, fold, inside)
-        : undefined)
       ?? (credentialSegmentOf(canonical) !== undefined
         ? `credential directory segment "${credentialSegmentOf(canonical)}"`
         : undefined)
@@ -542,11 +535,7 @@ export function checkHardGuardSync(
 
     // 5a-1. Unconditionally block all seats and tools (native + MCP + browser) from shared/dream/ control plane
     const hitsDreamControlPlane = inside(canonical, dreamRootCanonical)
-      || (tildeExpandedCanonical !== undefined && inside(tildeExpandedCanonical, dreamRootCanonical))
-      || (isSubtreeTool && (
-        inside(dreamRootCanonical, canonical)
-        || (tildeExpandedCanonical !== undefined && inside(dreamRootCanonical, tildeExpandedCanonical))
-      ))
+      || (isSubtreeTool && inside(dreamRootCanonical, canonical))
     if (hitsDreamControlPlane) {
       return formatThreePartRefusal({
         reason: `所有席位与工具均禁止直接访问或递归检索 shared/dream/ 整理控制面（${rawPath}）。`,
@@ -584,7 +573,7 @@ export function checkHardGuardSync(
     }
 
     // 5b. MCP browser file upload fence: only allow files explicitly inside deskDir or authorizedDirs
-    if (isBrowserMcp && (!unkeyed || existsSync(canonical))) {
+    if (isBrowserMcp && (!unkeyed || isWrite || existsSync(canonical))) {
       const inAllowedUploadRoot =
         inside(canonical, deskDirCanonical)
         || matchedAuth !== undefined
@@ -642,7 +631,9 @@ export function checkHardGuardSync(
       // BUG-663: for an unkeyed candidate the positive allowlist only decides a path that actually
       // exists on disk. A non-existent value is a business string until proven otherwise; every
       // DENY above already ran for it independently of existence.
-      const allowlistApplies = !unkeyed || existsSync(canonical)
+      // BUG-673: a not-yet-existing write target must not switch off the positive allowlist — the
+      // previous `existsSync`-only gate let an unkeyed MCP write tool create files anywhere.
+      const allowlistApplies = !unkeyed || isWrite || existsSync(canonical)
       const allowedExternal = controlPlane
         ? false
         : inside(canonical, deskDirCanonical)
@@ -698,11 +689,7 @@ export function checkHardGuardSync(
           howToFix: '请将分析产出写入干净工作台 deliverables/，或把长期沉淀写入本席 topics/*.md；如需更新知识库原文，请由宿主托管入库或由主人在外部/面板维护。',
         })
       }
-      const inDeskOrOwn =
-        inside(canonical, deskDirCanonical)
-        || inside(canonical, ownAdvisorCanonical)
-        || inside(canonical, join(dataDirCanonical, 'shared'))
-      if (matchedAuth !== undefined && matchedAuth.mode === 'read' && !inDeskOrOwn) {
+      if (matchedAuth !== undefined && matchedAuth.mode === 'read') {
         return formatThreePartRefusal({
           reason: `授权目录 "${matchedAuth.raw}" 为只读权限（mode: read），禁止写入或修改。`,
           impact: `工具 ${toolName} 对 "${rawPath}" 的写入已被阻断。`,

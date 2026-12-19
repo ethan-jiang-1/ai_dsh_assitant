@@ -13,7 +13,7 @@
  * @module src/core/ifc/write-approver
  */
 import type { AuthorizedDir } from '../roster/types.ts'
-import { isInsideDir, resolveCanonicalSync } from './paths.ts'
+import { expandTildePath, isInsideDir, resolveCanonicalSync } from './paths.ts'
 import { WRITE_TOOLS } from './tool-catalog.ts'
 
 export interface TrackedWriteCall {
@@ -31,6 +31,8 @@ export interface AutoApproveCheckInput {
   readonly reason: string | undefined
   readonly deskDir: string
   readonly authorizedDirs: readonly AuthorizedDir[]
+  /** Host user home used to expand a leading `~` before the containment check (BUG-671). */
+  readonly userHome?: string
 }
 
 const FS_SANDBOX_REASON_RE = /(?:outside|sandbox|workspace|write|edit|path)/iu
@@ -86,7 +88,10 @@ export class WriteApproverState {
     if (input.reason.includes('Lite-IFC') || input.reason.includes('budget')) return false
 
     // Condition 5: canonical path MUST fall strictly inside deskDir or an explicit `read-write` authorized dir
-    const canonicalTarget = resolveCanonicalSync(tracked.targetPath, tracked.sessionCwd)
+    const expandedTarget = input.userHome !== undefined
+      ? expandTildePath(tracked.targetPath, input.userHome)
+      : tracked.targetPath
+    const canonicalTarget = resolveCanonicalSync(expandedTarget, tracked.sessionCwd)
     const allowedRoots = [
       resolveCanonicalSync(input.deskDir, tracked.sessionCwd),
       ...input.authorizedDirs

@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
-import { dirname, join, sep } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -15,7 +15,9 @@ import {
   ensureDeskBoundaryMarker,
   executeDeskRelocation,
   executeSeatRotation,
+  isInsideDir,
   resolvePrimarySeat,
+  resolveCanonicalSync,
   validateDeskDir,
   type SeatRotationOutcome,
   type SeatSpec,
@@ -533,34 +535,7 @@ export class SeatLifecycleCoordinator {
     oldDeskDir: string,
     newDeskDir: string,
   ): { readonly migratedFiles: number; readonly skippedConflicts: number } {
-    if (oldDeskDir === newDeskDir || !existsSync(oldDeskDir)) return { migratedFiles: 0, skippedConflicts: 0 }
-    let migratedFiles = 0
-    let skippedConflicts = 0
-    const targetInsideSource = newDeskDir.startsWith(`${oldDeskDir}${sep}`)
-    const walk = (rel: string): void => {
-      const src = join(oldDeskDir, rel)
-      const dst = join(newDeskDir, rel)
-      // Never recurse into a target nested inside the source desk.
-      if (targetInsideSource && (src === newDeskDir || src.startsWith(`${newDeskDir}${sep}`))) return
-      let stat: ReturnType<typeof lstatSync>
-      try { stat = lstatSync(src) } catch { return }
-      if (stat.isSymbolicLink()) { skippedConflicts += 1; return }
-      if (stat.isDirectory()) {
-        mkdirSync(dst, { recursive: true })
-        for (const name of readdirSync(src)) walk(rel === '' ? name : join(rel, name))
-        return
-      }
-      if (!stat.isFile()) { skippedConflicts += 1; return }
-      if (existsSync(dst)) { skippedConflicts += 1; return }
-      mkdirSync(dirname(dst), { recursive: true })
-      copyFileSync(src, dst)
-      migratedFiles += 1
-    }
-    for (const name of readdirSync(oldDeskDir)) {
-      if (name === '.cabinet-desk') continue
-      walk(name)
-    }
-    return { migratedFiles, skippedConflicts }
+    return migrateDeskContents(oldDeskDir, newDeskDir)
   }
 
   /** Relocate active seats (primary + materialized specialists) to a brand-new clean desk directory atomically. */
@@ -661,4 +636,53 @@ export class SeatLifecycleCoordinator {
     })
     return outcomes
   }
+}
+
+/**
+ * Copy the desk contents into a new desk without overwriting anything there (BUG-437). Symlinks
+ * and non-file entries count as skipped; the old desk stays as a recoverable snapshot.
+ *
+ * Both roots are canonicalized before the containment check so host path aliases (macOS
+ * `/var` -> `/private/var`) cannot turn a nested target into `sub/sub/...` recursion (BUG-713).
+ *
+ * @param oldDeskDir - Current desk directory (may be an un-canonicalized host spelling).
+ * @param newDeskDir - Destination desk directory.
+ * @returns Counts of copied files and skipped (symlink/conflict) entries.
+ */
+export function migrateDeskContents(
+  oldDeskDir: string,
+  newDeskDir: string,
+): { readonly migratedFiles: number; readonly skippedConflicts: number } {
+  const sourceRoot = resolveCanonicalSync(oldDeskDir, oldDeskDir)
+  const targetRoot = resolveCanonicalSync(newDeskDir, newDeskDir)
+  if (sourceRoot === targetRoot || !existsSync(sourceRoot)) return { migratedFiles: 0, skippedConflicts: 0 }
+  let migratedFiles = 0
+  let skippedConflicts = 0
+  const fold = (value: string): string =>
+    process.platform === 'darwin' || process.platform === 'win32' ? value.toLowerCase() : value
+  const targetInsideSource = isInsideDir(fold(targetRoot), fold(sourceRoot))
+  const walk = (rel: string): void => {
+    const src = join(sourceRoot, rel)
+    const dst = join(targetRoot, rel)
+    // Never recurse into a target nested inside the source desk.
+    if (targetInsideSource && isInsideDir(fold(src), fold(targetRoot))) return
+    let stat: ReturnType<typeof lstatSync>
+    try { stat = lstatSync(src) } catch { return }
+    if (stat.isSymbolicLink()) { skippedConflicts += 1; return }
+    if (stat.isDirectory()) {
+      mkdirSync(dst, { recursive: true })
+      for (const name of readdirSync(src)) walk(rel === '' ? name : join(rel, name))
+      return
+    }
+    if (!stat.isFile()) { skippedConflicts += 1; return }
+    if (existsSync(dst)) { skippedConflicts += 1; return }
+    mkdirSync(dirname(dst), { recursive: true })
+    copyFileSync(src, dst)
+    migratedFiles += 1
+  }
+  for (const name of readdirSync(sourceRoot)) {
+    if (name === '.cabinet-desk') continue
+    walk(name)
+  }
+  return { migratedFiles, skippedConflicts }
 }

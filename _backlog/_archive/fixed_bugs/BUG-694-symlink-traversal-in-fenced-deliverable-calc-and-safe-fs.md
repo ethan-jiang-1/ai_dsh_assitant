@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-19
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-694：macOS /var 符号链接前缀下 fenced deliverable 与 cabinet_calc 软链拦截失效，SafeBoundaryFs.readText 亦放行根内目录软链
 
-> 严重级别：P1（目录软链可绕过交付物校验、离线计算器与安全边界 FS 保护）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：排查中
+> 严重级别：P1（目录软链可绕过交付物校验、离线计算器与安全边界 FS 保护）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：已修 ｜ 审查：agent — S1 回归 9/9 绿 · 相关 core/host 12 文件 107/107 绿 · typecheck 5/5 · lint 0 ｜ 去向：none（修复与证据住本卡及新回归测试）
 
 ## 抓法
 
@@ -29,3 +29,14 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A：抽公共函数 `assertNoSymlinkSegmentsBelowRoot(rootCanonical, rawTarget, cwd)` 对齐宿主机根前缀别名后逐段 `lstatSync`，统一替换三处实现（代价：需兼容 Windows 大小写折叠）。
 - 方案 B：在 `SafeBoundaryFs.resolveInside` 直接复用 `writeText` 的逐段 `lstatSync` 校验（代价：每次读多若干微秒级系统调用）。
+
+## 修好定义
+
+1. macOS /var -> /private/var 前缀下（或以其他等价 symlink 别名传入），SafeBoundaryFs.readText 拒绝根内父目录软链，resolveAndReadFencedDeliverableTarget 与 runOfflineCalc 的逐段软链检查均不再被跳过；
+2. 合法常见路径（无根内软链段）继续可读；
+3. 回归测试覆盖三处入口与 symlink 别名场景。
+
+## 修复落地（2026-12-20）
+
+- 变更：`src/core/ifc/paths.ts` 新增 `findSymlinkBelowRoot`（兼容 `/var` ⇄ `/private/var` 别名，按 canonical root 对齐逐段 lstat）；`src/host/host-fs-gateway.ts` `findSymlinkSegment` 以 canonical root 调 helper；`src/core/ifc/calc.ts` `readText` 同；`src/core/safety/fs.ts` `resolveInside` 在 `containedDirectory(dirname)` 前逐段拒绝根内父软链。
+- 回归：`tests/core/ifc-round1-s1-path-fences.spec.ts` BUG-694：安全边界 FS / fenced deliverable / cabinet_calc 三入口（含 alias 场景）；合法无软链读取仍通过。

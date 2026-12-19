@@ -33,11 +33,11 @@
  * @module src/core/ifc/calc
  */
 import { lstatSync, readFileSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_threads'
 import { discoverKnowledgeDirectory, matchKnowledgeCollectionPath } from '../knowledge/catalog.ts'
 import { matchesCredentialPath } from './guard.ts'
-import { isInsideDir, resolveCanonicalSync } from './paths.ts'
+import { findSymlinkBelowRoot, isInsideDir, resolveCanonicalSync } from './paths.ts'
 
 export interface OfflineCalcResult {
   readonly ok: boolean
@@ -542,17 +542,14 @@ export function runOfflineCalc(
       throw new Error('readText requires a non-empty file path')
     }
     const rawTarget = resolve(cwd, relPath)
-    // Reject symlinks anywhere along the path before resolving canonical target (BUG-284).
-    const baseRoot = canonicalRoots.find(r => inside(rawTarget, r)) ?? resolveCanonicalSync(cwd, cwd)
-    const rawRel = relative(baseRoot, rawTarget)
-    if (!isAbsolute(rawRel) && !rawRel.startsWith('..')) {
-      let cur = baseRoot
-      for (const seg of rawRel.split(/[/\\]+/u).filter(Boolean)) {
-        cur = join(cur, seg)
-        const lst = lstatSync(cur, { throwIfNoEntry: false })
-        if (lst?.isSymbolicLink() === true) {
-          throw new Error(`calculation target must not traverse symbolic links: ${relPath}`)
-        }
+    // Reject symlinks anywhere along the path before resolving canonical target (BUG-284/BUG-694).
+    // Match the candidate against the CANONICAL root so host aliases (macOS /var -> /private/var)
+    // cannot make relative() escape and skip the segment walk.
+    const canonicalTargetForWalk = resolveCanonicalSync(relPath, cwd)
+    const walkRoot = canonicalRoots.find(r => inside(canonicalTargetForWalk, r))
+    if (walkRoot !== undefined) {
+      if (findSymlinkBelowRoot(walkRoot, relPath, cwd) !== undefined) {
+        throw new Error(`calculation target must not traverse symbolic links: ${relPath}`)
       }
     } else if (lstatSync(rawTarget, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
       throw new Error(`calculation target must be a regular non-symlink file: ${relPath}`)

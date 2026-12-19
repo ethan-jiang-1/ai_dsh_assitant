@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-19
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-713：migrateDeskContents 用未规范化的 host.deskDir 对比规范化的 newDeskDir，macOS /var 下子目录搬家触发无限递归
 
-> 严重级别：P1（macOS 上将工作台搬至子目录会无限拷贝直至 ENAMETOOLONG 或撑爆磁盘）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：排查中
+> 严重级别：P1（macOS 上将工作台搬至子目录会无限拷贝直至 ENAMETOOLONG 或撑爆磁盘）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：已修 ｜ 审查：agent — S1 回归 9/9 绿 · 相关 core/host 12 文件 107/107 绿 · typecheck 5/5 · lint 0 ｜ 去向：none（修复与证据住本卡及新回归测试）
 
 ## 抓法
 
@@ -26,3 +26,14 @@ source: audit
 ## 修复方案（候选，未选定）
 - 方案 A：在 `migrateDeskContents` 入口先用 `resolveCanonicalSync` 规范化 `oldDeskDir` 与 `newDeskDir`（darwin/win32 上大小写折叠并用 `isInsideDir` 判断），且调用点直接使用 `currentDesk.canonicalPath`（代价：无）。
 - 方案 B：在 `validateDeskDir` 禁止将新工作台设在当前工作台目录内部（代价：不允许搬家至子目录）。
+
+## 修好定义
+
+1. migrateDeskContents 比较前把 oldDeskDir/newDeskDir 均 canonical 化（大小写折叠），macOS /var vs /private/var 别名不会误判为不包含；
+2. 目标为源目录子目录时不再无限递归（不产生 sub/sub/...）；
+3. 回归测试覆盖 canonical 别名场景。
+
+## 修复落地（2026-12-20）
+
+- 变更：`src/host/seat-lifecycle.ts` 把 `migrateDeskContents` 提到模块级导出并先 canonical 化 old/new（darwin/win32 case fold），用 `isInsideDir` 判 target 是否在 source 内；类方法改为薄委托。
+- 回归：`tests/host/round1-s1-authorization.spec.ts` BUG-713：alias 路径下迁移到子目录只拷 `a.txt`，不生成 `sub/sub/...`。

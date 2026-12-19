@@ -8,7 +8,7 @@
  */
 import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 
 function splitPathSegments(rest: string): string[] {
   const pattern = sep === '\\' ? /[/\\]+/u : /\/+/u
@@ -101,6 +101,67 @@ export function resolveCanonicalSync(inputPath: string, baseDir: string): string
   return missing.length === 0 ? base : join(base, ...missing)
 }
 
+/**
+ * Expand a leading `~` / `~/` against the host user home. Mirrors the upstream
+ * `@deepseek-ai/dsh-fs-local` `expandHomePrefix` seam so guard fences, taint tracking and
+ * `WriteApprover` judge the physical path the fs tool will actually touch (BUG-671).
+ *
+ * @param inputPath - Caller-supplied path (already trimmed by the path extractors).
+ * @param userHome - Host user home directory.
+ * @returns The path with a leading `~` expanded, or the original string.
+ */
+export function expandTildePath(inputPath: string, userHome: string): string {
+  if (inputPath === '~') return userHome
+  if (inputPath.startsWith('~/') || inputPath.startsWith('~\\')) return join(userHome, inputPath.slice(2))
+  return inputPath
+}
+
+/**
+ * Return the first symlink segment strictly below `rootCanonical` that a caller path traverses.
+ *
+ * Handles host path aliases (e.g. macOS `/var` -> `/private/var`) by walking either the lexical
+ * spelling that starts with the canonical root or the suffix after a prefix whose canonical form
+ * equals the root. Without the alias handling `relative(root, path)` starts with `..` and the
+ * segment walk was skipped (BUG-694).
+ *
+ * @param rootCanonical - Canonical (realpath) allowed root.
+ * @param candidatePath - Caller-supplied target (relative to `cwd` or absolute).
+ * @param cwd - Session working directory for resolving relative candidates.
+ * @returns The symlink path segment, or undefined when no segment below the root is a symlink.
+ */
+export function findSymlinkBelowRoot(
+  rootCanonical: string,
+  candidatePath: string,
+  cwd: string,
+): string | undefined {
+  const walk = (rest: string): string | undefined => {
+    let cur = rootCanonical
+    for (const segment of rest.split(sep).filter(s => s !== '' && s !== '.')) {
+      cur = join(cur, segment)
+      if (lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink() === true) return cur
+    }
+    return undefined
+  }
+  const candidates = [resolve(cwd, candidatePath), resolveCanonicalSync(candidatePath, cwd)]
+  for (const candidate of candidates) {
+    if (isInsideDir(candidate, rootCanonical)) {
+      const found = walk(relative(rootCanonical, candidate))
+      if (found !== undefined) return found
+      continue
+    }
+    const parts = candidate.split(sep)
+    for (let i = 1; i < parts.length; i += 1) {
+      const prefix = parts.slice(0, i).join(sep) || sep
+      if (resolveCanonicalSync(prefix, sep) === rootCanonical) {
+        const found = walk(parts.slice(i).join(sep))
+        if (found !== undefined) return found
+        break
+      }
+    }
+  }
+  return undefined
+}
+
 /** True when `canonicalTarget` equals or resides strictly inside `canonicalRoot`. */
 export function isInsideDir(canonicalTarget: string, canonicalRoot: string): boolean {
   const root = canonicalRoot.endsWith(sep) && canonicalRoot.length > 1
@@ -145,7 +206,7 @@ export function credentialSegmentOf(canonicalPath: string): string | undefined {
 
 /** Absolute roots of the host operating system; no external data directory may root here (BUG-652). */
 const RESERVED_SYSTEM_ROOTS: readonly string[] = [
-  '/etc', '/usr', '/bin', '/sbin', '/lib', '/System', '/Library',
+  '/etc', '/private/etc', '/usr', '/bin', '/sbin', '/lib', '/System', '/Library',
   '/dev', '/proc', '/sys', '/boot', '/root',
 ]
 
@@ -159,6 +220,18 @@ export interface ExternalRootBoundaries {
 function normalizeForCompare(value: string): string {
   const resolved = resolve(value)
   return process.platform === 'darwin' || process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/** Match a canonical path against a reserved operating-system tree (equal or any descendant). */
+function reservedSystemRootOf(canonicalPath: string): string | undefined {
+  const normalized = normalizeForCompare(canonicalPath)
+  for (const root of RESERVED_SYSTEM_ROOTS) {
+    const normalizedRoot = normalizeForCompare(root)
+    if (normalized === normalizedRoot || normalized.startsWith(`${normalizedRoot}/`) || normalized.startsWith(`${normalizedRoot}\\`)) {
+      return root
+    }
+  }
+  return undefined
 }
 
 /**
@@ -255,11 +328,9 @@ export function assertAllowedExternalRoot(
   if (credentialSegment !== undefined) {
     return `credential directory "${credentialSegment}" cannot be mounted as a data root`
   }
-  for (const reserved of RESERVED_SYSTEM_ROOTS) {
-    const reservedNorm = normalizeForCompare(reserved)
-    if (normalizeForCompare(canonical) === reservedNorm) {
-      return `operating-system root "${reserved}" cannot be mounted as a data root`
-    }
+  const reservedRoot = reservedSystemRootOf(canonical)
+  if (reservedRoot !== undefined) {
+    return `operating-system root "${reservedRoot}" (or a descendant) cannot be mounted as a data root`
   }
   const link = lstatSync(clean, { throwIfNoEntry: false })
   if (link?.isSymbolicLink()) return `symbolic link "${clean}" cannot be mounted as a data root`
@@ -268,10 +339,9 @@ export function assertAllowedExternalRoot(
   if (canonical !== clean) {
     const canonicalForbidden = isForbiddenAuthorizedDir(canonical, scoped)
     if (canonicalForbidden !== undefined) return canonicalForbidden
-    for (const reserved of RESERVED_SYSTEM_ROOTS) {
-      if (normalizeForCompare(canonical) === normalizeForCompare(reserved)) {
-        return `operating-system root "${reserved}" cannot be mounted as a data root`
-      }
+    const canonicalReservedRoot = reservedSystemRootOf(canonical)
+    if (canonicalReservedRoot !== undefined) {
+      return `operating-system root "${canonicalReservedRoot}" (or a descendant) cannot be mounted as a data root`
     }
     if (scoped.userHome !== undefined) {
       for (const entry of SENSITIVE_USER_ENTRIES) {
@@ -370,8 +440,12 @@ export function extractToolPathArgs(
   return found
 }
 
-/** POSIX-style absolute path (`/x`), deliberately excluding protocol-relative `//host`. */
-const ABSOLUTE_POSIX_RE = /^\/(?!\/)/u
+/**
+ * POSIX-style absolute path. Deliberately includes double-slash spellings: Node fs collapses
+ * `//x` to `/x` on POSIX, so excluding them let unkeyed MCP path arguments skip every fence
+ * (BUG-672).
+ */
+const ABSOLUTE_POSIX_RE = /^\//u
 /** Windows drive-rooted path (`C:\x` / `C:/x`). */
 const ABSOLUTE_WIN_RE = /^[A-Za-z]:[\\/]/u
 /** Home-rooted path (`~`, `~/x`, `~\x`). */

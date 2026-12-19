@@ -68,6 +68,16 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-665](BUG-665-e2e-j9-citation-source-recurrence.md) | `pnpm e2e` J9 引文源高亮在 BUG-615 选择器修复后仍间歇超时：同目标刷新返回相同内容仍清空刚选中的引文源；Reader 同内容刷新保留选择，J9 显式等待 citing fact 并单次点击（删除静默跳过/250ms 二次补点），组件回归 + 3/3 e2e + `pnpm check` 828/828 | 2026-12-14 |
 | [BUG-670](BUG-670-e2e-run-hangs-after-success.md) | `pnpm e2e` 旅程全绿后进程偶发不退出：成功路径补 `registerProbeTeardown`、`SIGTERM` 后 400ms 仍存活则 `SIGKILL`、顶层 finally 后加 unref 的 3s 退出看门狗；修复后连续 2 次自行 exit 0 且 12/12 绿 | 2026-12-17 |
 
+| [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
+| [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |
+| [BUG-673](BUG-673-external-unkeyed-mcp-newfile-write-bypass.md) | 外联档 unkeyed MCP 写新建文件绕过 5c 白名单；写操作一律受正向白名单 | 2026-12-20 |
+| [BUG-674](BUG-674-ssrf-layer2-proxy-parsegap-and-mcp-gap.md) | Layer 2 SSRF DNS 与 dsh-http-proxy 语义分叉；逐 URL 镜像代理决策 | 2026-12-20 |
+| [BUG-686](BUG-686-symlinked-authorized-dir-api-bypass-and-boot-brick.md) | seat API authorizedDirs 仅词法校验；改 canonical 校验（与 loader 一致） | 2026-12-20 |
+| [BUG-692](BUG-692-assert-allowed-external-root-system-dir-bypass.md) | external root 系统目录仅等值匹配；改子树拒绝并补 `/private/etc` | 2026-12-20 |
+| [BUG-693](BUG-693-readonly-authorized-dir-ignored-inside-desk-or-shared.md) | desk 内只读 authorizedDirs 被忽略；移除 inDeskOrOwn 例外 | 2026-12-20 |
+| [BUG-694](BUG-694-symlink-traversal-in-fenced-deliverable-calc-and-safe-fs.md) | macOS 前缀下三入口软链逐段检查被跳过；canonical root 对齐的逐段 walk | 2026-12-20 |
+| [BUG-713](BUG-713-migrate-desk-uncanonicalized-path-infinite-recursion.md) | migrateDeskContents 未 canonical 比较导致无限递归；canonical 化后 isInsideDir | 2026-12-20 |
+
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。

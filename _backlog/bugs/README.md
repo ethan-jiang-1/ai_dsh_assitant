@@ -27,10 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-671](./BUG-671-tilde-expansion-parsegap-guard-bypass.md) | P0 | contract | 排查中 | `~/` 路径展开 ParseGap 绕过 `checkHardGuardSync`、污点标记与 `WriteApprover` 静默自动放行 |
-| [BUG-672](./BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | P0 | contract | 排查中 | 双斜杠 POSIX 路径（`//...`）绕过 `paths.ts` 未命名 MCP 路径提取与 5a–5d 围栏 |
-| [BUG-673](./BUG-673-external-unkeyed-mcp-newfile-write-bypass.md) | P0 | contract | 排查中 | `cabinet-external` 未命名参数 MCP 新建文件写入绕过 5c 正向白名单与 5b 上传/保存围栏 |
-| [BUG-674](./BUG-674-ssrf-layer2-proxy-parsegap-and-mcp-gap.md) | P0 | contract | 排查中 | Layer 2 SSRF DNS 拦截与 `dsh-http-proxy` 代理语义分叉（ParseGap）导致直连场景失效 |
 | [BUG-675](./BUG-675-session-reference-guard-sealed-and-taint-bypass.md) | P0 | audit | 排查中 | `@session` 引用守卫放行直属 `cabinet-sealed` 子代理、丢失 `confidentialRead` 污点且冷会话 fail-open |
 | [BUG-676](./BUG-676-multi-collection-index-yaml-untrusted-laundering.md) | P0 | contract | 排查中 | 多集合 `index.yaml` 写入根级 `untrustedFiles` 而读取条目级字段，外部资料全部被洗白为 `curated` |
 | [BUG-677](./BUG-677-nested-knowledge-collection-confidential-leak.md) | P0 | contract | 排查中 | 嵌套知识集合（`path: '.'` 包含 `confidential` 子集合）向 `cabinet-external` 泄漏机密内容且免除机密污点 |
@@ -42,15 +38,11 @@
 | [BUG-683](./BUG-683-document-reader-inflate-budget-uncharged-dos.md) | P0 | contract | 排查中 | `document-reader.ts` `inflateWithinBudget` 在异常路径未扣减预算，28 KB 恶意 DOCX/PDF 可同步锁死主线程 |
 | [BUG-684](./BUG-684-approved-external-subagent-dispatch-blocked-by-parent-confidential-taint.md) | P0 | audit | 排查中 | 经主人审批放行的 `cabinet_ask(to: external)` 子代理继承父会话 `confidentialRead`，公网工具被永久硬拒 |
 | [BUG-685](./BUG-685-blueprint-pack-bypasses-mount-and-authorized-dir-boundaries.md) | P0 | contract | 排查中 | 蓝图包编译器 `compilePackDirectory` 放行 `scope: mount` 知识源并缺失 `userHome`/`dshHome` 边界校验 |
-| [BUG-686](./BUG-686-symlinked-authorized-dir-api-bypass-and-boot-brick.md) | P0 | audit | 排查中 | `POST /api/cabinet.seat` 对 `authorizedDirs` 仅做词法校验导致软链绕过禁区、静默自动放行并在重启时砖化宿主 |
 | [BUG-687](./BUG-687-import-seat-package-preserves-dispatch-and-retired-sessions.md) | P0 | contract | 排查中 | `importSeatPackage` 未剥离或拒绝 `canDispatch`、`canConsult` 与 `retiredSessionIds` |
 | [BUG-688](./BUG-688-ingest-unquoted-yaml-injection-and-failopen-discovery.md) | P0 | contract | 排查中 | `ingestFileIntoKnowledgeDir` 未转义 YAML 特殊字符且 `discoverKnowledgeDirectory` 解析失败后 fail-open 降级为 `internal`/`curated` |
 | [BUG-689](./BUG-689-multi-collection-filename-collision-escapes-subdir.md) | P1 | contract | 排查中 | 多集合子目录入库重名冲突时丢失子目录前缀写到知识库根，且 `slugifyIngestSource` 对 `README.md` 碰撞 |
 | [BUG-690](./BUG-690-mcp-resource-tool-policy-ignores-deny-and-taint.md) | P1 | contract | 排查中 | `evaluateMcpResourceTool` 忽略显式 `deny` 规则、将 `external-approval` 降级为 `read` 并硬编码 `requiresCleanOrigin: false` |
 | [BUG-691](./BUG-691-classify-mcp-tool-name-verbs-and-camelcase-gap.md) | P1 | contract | 排查中 | `classifyMcpToolName` 将落盘动词归为只读且未切分 camelCase 导致读写与外网判定失效 |
-| [BUG-692](./BUG-692-assert-allowed-external-root-system-dir-bypass.md) | P1 | contract | 排查中 | `assertAllowedExternalRoot` 仅精确匹配顶级系统目录，放行 `/private/etc`、`/etc/ssl` 与 `/Library/Keychains` |
-| [BUG-693](./BUG-693-readonly-authorized-dir-ignored-inside-desk-or-shared.md) | P1 | contract | 排查中 | 位于 `deskDir` / `ownAdvisor` / `shared` 内部的只读 `authorizedDirs`（`mode: 'read'`）被静默忽略并允许写入 |
-| [BUG-694](./BUG-694-symlink-traversal-in-fenced-deliverable-calc-and-safe-fs.md) | P1 | contract | 排查中 | macOS `/var` 符号链接前缀下 fenced deliverable 与 `cabinet_calc` 软链拦截失效，`SafeBoundaryFs.readText` 亦放行根内目录软链 |
 | [BUG-695](./BUG-695-headless-guard-fail-open-and-custom-row-id-gaps.md) | P1 | audit | 排查中 | `headless-guard` 在 `exec.agent === undefined`、缺省 `loader`/`system-prompt` 或自定义 row ID 场景 fail-open |
 | [BUG-696](./BUG-696-dream-recovery-tab-inverted-rollback-semantics.md) | P1 | audit | 排查中 | `DreamRecoveryTab`「强制回滚到修改前」发送 `resolved_reapplied` 触发正向重放，且跳过不可信确认 |
 | [BUG-697](./BUG-697-dream-cancelled-staging-resurrection-and-lease-fencing.md) | P1 | audit | 排查中 | DREAM 取消的运行在下次触发时复活旧 `staging/<runId>.json`，且租约围栏未校验 `generation`/`expiresAt`/`activeRunId` |
@@ -69,7 +61,6 @@
 | [BUG-710](./BUG-710-inline-growth-card-and-routes-missing-risk-gate-and-validation.md) | P1 | audit | 排查中 | 内联 `GrowthProposalCard` 缺失二次风险确认与涉密标签，且成长路由 `resolve` 透传未校验 `edits` 并漏转 `allowedActions` |
 | [BUG-711](./BUG-711-security-gates-false-green-loopholes.md) | P1 | contract | 排查中 | 机械门禁 Gate 3 / Gate 4 / Gate 8e / Gate 9 存在假绿绕过漏洞 |
 | [BUG-712](./BUG-712-eval-grader-false-green-and-dag-cutoff.md) | P1 | audit | 排查中 | 评测判分器 `grader.ts` 存在工具报错假绿、参数外泄盲区及 `N >= 5` 逆序 Milestone DAG 提前截断 |
-| [BUG-713](./BUG-713-migrate-desk-uncanonicalized-path-infinite-recursion.md) | P1 | audit | 排查中 | `migrateDeskContents` 用未规范化的 `host.deskDir` 对比规范化的 `newDeskDir`，macOS `/var` 下子目录搬家触发无限递归 |
 
 ## 缺陷卡模板
 

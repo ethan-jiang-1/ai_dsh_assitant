@@ -14,9 +14,9 @@
  */
 import { createHash } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { findSupersededKnowledgeFile, isInsideDir, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
+import { findSupersededKnowledgeFile, findSymlinkBelowRoot, isInsideDir, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
 
 export interface FencedDeliverableReadInput {
   readonly filePath: string
@@ -72,13 +72,10 @@ export function resolveAndReadFencedDeliverableTarget(input: FencedDeliverableRe
   const findSymlinkSegment = (lexicalPath: string): string | undefined => {
     if (lstatSync(lexicalPath, { throwIfNoEntry: false })?.isSymbolicLink() === true) return lexicalPath
     for (const root of lexicalRoots) {
-      if (lexicalPath !== root && !lexicalPath.startsWith(`${root}${sep}`)) continue
-      let cur = root
-      for (const seg of relative(root, lexicalPath).split(sep)) {
-        if (seg === '' || seg === '.') continue
-        cur = join(cur, seg)
-        if (lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink() === true) return cur
-      }
+      // Compare against the canonical root too: a caller spelling that uses the host alias
+      // (macOS `/var` vs `/private/var`) otherwise skipped the segment walk (BUG-694).
+      const found = findSymlinkBelowRoot(resolveCanonicalSync(root, cwd), lexicalPath, cwd)
+      if (found !== undefined) return found
     }
     return undefined
   }

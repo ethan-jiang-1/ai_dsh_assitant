@@ -29,14 +29,16 @@ import {
   checkHardGuardSync,
   detectSilentMcpFailure,
   evaluateCrossSeatTransfer,
+  expandTildePath,
   extractToolPathArgs,
   extractUrlArgs,
   formatThreePartRefusal,
-  hasOutboundHttpProxy,
   isBrowserOrWebTool,
   isInsideDir,
   isPrivateOrReservedIp,
+  isUrlCoveredByOutboundProxy,
   normalizeCircuitBreakerTarget,
+  parseSsrfUrl,
   resolveCanonicalSync,
   serializeCircuitArgsKey,
   DISPATCH_RESULT_SOURCE_KIND,
@@ -116,7 +118,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   ): boolean => {
     const sessionCwd = host.resolveSessionCwd(agent)
     const seat = host.resolveEffectiveSeat(agent)
-    const canonicalTarget = resolveCanonicalSync(targetPath, sessionCwd)
+    const canonicalTarget = resolveCanonicalSync(expandTildePath(targetPath, host.userHome), sessionCwd)
     const roots = [
       resolveCanonicalSync(sessionCwd, sessionCwd),
       resolveCanonicalSync(host.deskDir, sessionCwd),
@@ -138,7 +140,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     if (baseDeny !== undefined) return baseDeny
     // BUG-287: when `verify_deliverable` receives a directory, also pre-check `<dir>/README.md` before execute resolves it.
     if (exec.name === 'verify_deliverable' && typeof rawArgs.file_path === 'string' && rawArgs.file_path.trim() !== '') {
-      const dirCandidate = resolveCanonicalSync(rawArgs.file_path, guardCtx.sessionCwd)
+      const dirCandidate = resolveCanonicalSync(expandTildePath(rawArgs.file_path, guardCtx.userHome), guardCtx.sessionCwd)
       const isDir = (() => {
         try { return lstatSync(dirCandidate).isDirectory() } catch { return false }
       })()
@@ -287,12 +289,15 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       return { kind: 'deny', reason: hardDeny }
     }
 
-    // 1a-2. Layer 2 async SSRF DNS rebinding guard for public web/browser tools in direct-connect mode
-    // (skipped when outbound HTTP(S)/ALL proxy env vars are set so Clash/Surge fake-IP users keep working).
+    // 1a-2. Layer 2 async SSRF DNS rebinding guard for public web/browser tools (and any MCP tool
+    // carrying an http(s) URL). It is skipped per-URL only when that URL will really go through an
+    // accepted HTTP(S) proxy (same scheme/NO_PROXY/SOCKS rejection rules as dsh-http-proxy, BUG-674).
     const policyDecision = host.evaluateToolPolicy(seat, exec.name, args)
     if (
-      (isBrowserOrWebTool(exec.name) || policyDecision.channelKind === 'browser' || policyDecision.channelKind === 'web-fetch')
-      && !hasOutboundHttpProxy(process.env)
+      isBrowserOrWebTool(exec.name)
+      || policyDecision.channelKind === 'browser'
+      || policyDecision.channelKind === 'web-fetch'
+      || exec.name.startsWith('mcp__')
     ) {
       const resolveAddresses = host.ssrfLookup
         ?? (async (hostname: string): Promise<readonly string[]> => {
@@ -300,12 +305,10 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           return rows.map(r => r.address)
         })
       for (const rawUrl of extractUrlArgs(args)) {
-        let hostname = ''
-        try {
-          hostname = new URL(rawUrl.trim()).hostname.replace(/^\[|\]$/gu, '').replace(/\.+$/u, '')
-        } catch {
-          continue
-        }
+        if (isUrlCoveredByOutboundProxy(rawUrl, process.env)) continue
+        const parsedUrl = parseSsrfUrl(rawUrl)
+        if (parsedUrl === undefined) continue
+        const hostname = parsedUrl.hostname.replace(/^\[|\]$/gu, '').replace(/\.+$/u, '')
         if (hostname === '' || isIP(hostname) !== 0) continue
         let addresses: readonly string[] = []
         try {
@@ -498,7 +501,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
       const deskCanonical = resolveCanonicalSync(host.deskDir, host.deskDir)
       for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
-        const canonical = resolveCanonicalSync(rawPath, cwd)
+        const canonical = resolveCanonicalSync(expandTildePath(rawPath, host.userHome), cwd)
         if (!isInsideDir(fold(canonical), fold(deskCanonical))) continue
         const ownership = host.subagentWriteOwnership.claimOrCheck(sid, canonical)
         if (!ownership.ok) {
@@ -642,6 +645,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       reason: req.reason,
       deskDir: host.deskDir,
       authorizedDirs: seat.authorizedDirs,
+      userHome: host.userHome,
     })
     if (ok) {
       appendIfcAuditEntry(host.dataDir, {
@@ -791,7 +795,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       let newlyMarked = false
       let newlyUntrusted = false
       for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
-        const canonical = resolveCanonicalSync(rawPath, cwd)
+        const canonical = resolveCanonicalSync(expandTildePath(rawPath, host.userHome), cwd)
         if (host.isUntrustedReadTarget(canonical, cwd, seat)) {
           host.taint.markUntrusted(sid, `untrusted-kb:${rawPath}`)
           taintAncestors(sid, (ancestor) =>{  host.taint.markUntrusted(ancestor, `subagent:untrusted-kb:${rawPath}`) })

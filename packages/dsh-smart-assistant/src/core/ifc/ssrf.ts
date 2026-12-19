@@ -7,10 +7,12 @@
  *   and loopback/private/CGNAT/link-local/cloud-metadata/multicast/reserved IPv4 & IPv6 literals
  *   (including IPv4-mapped IPv6 `::ffff:...` and decimal/hex/octal IPv4 normalized by WHATWG `URL`).
  *
- * Layer 2 (host async `tools/pre-execute` when `hasOutboundHttpProxy(env)` is false):
+ * Layer 2 (host async `tools/pre-execute` when the URL is NOT actually routed through an accepted
+ * HTTP(S) proxy):
  * - Resolves domain hostnames via `dns.lookup(..., { all: true })` and validates every returned IP
  *   against `isPrivateOrReservedIp(...)`, closing DNS rebinding without breaking Clash/Surge
- *   fake-IP proxy setups.
+ *   fake-IP proxy setups. `isUrlCoveredByOutboundProxy` mirrors the upstream
+ *   `@deepseek-ai/dsh-http-proxy` scheme / `NO_PROXY` / SOCKS-rejection semantics (BUG-674).
  *
  * @module src/core/ifc/ssrf
  */
@@ -156,13 +158,137 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
   return false
 }
 
-/** True when standard outbound HTTP/HTTPS/ALL proxy environment variables are configured. */
-export function hasOutboundHttpProxy(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  for (const key of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']) {
-    const val = env[key]
-    if (typeof val === 'string' && val.trim() !== '') return true
+/** One proxy environment slot, classified exactly as upstream `resolveProxyPolicy` does. */
+type ProxyEnvCandidate =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'rejected' }
+  | { readonly kind: 'accepted'; readonly value: string }
+
+const PROXY_LOOPBACK_NO_PROXY: readonly string[] = ['localhost', '127.0.0.1', '::1', '[::1]']
+
+function readProxyEnvValue(
+  env: Readonly<Record<string, string | undefined>>,
+  lowerName: string,
+): string | undefined {
+  for (const name of [lowerName, lowerName.toUpperCase()]) {
+    const value = env[name]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  return undefined
+}
+
+function classifyProxyEnvValue(value: string | undefined): ProxyEnvCandidate {
+  if (value === undefined) return { kind: 'absent' }
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    return { kind: 'rejected' }
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { kind: 'rejected' }
+  return { kind: 'accepted', value }
+}
+
+function splitNoProxyHostPort(entry: string): { readonly host: string; readonly port?: string } {
+  if (entry.startsWith('[')) {
+    const close = entry.indexOf(']')
+    if (close !== -1) {
+      const rest = entry.slice(close + 1)
+      const host = entry.slice(1, close)
+      return rest.startsWith(':') ? { host, port: rest.slice(1) } : { host }
+    }
+  }
+  const colon = entry.indexOf(':')
+  if (colon !== -1 && entry.indexOf(':', colon + 1) === -1) {
+    return { host: entry.slice(0, colon), port: entry.slice(colon + 1) }
+  }
+  return { host: entry }
+}
+
+function bypassesNoProxy(noProxy: string, url: URL): boolean {
+  const host = url.hostname.replace(/^\[|\]$/gu, '').replace(/\.$/u, '').toLowerCase()
+  const port = url.port !== '' ? url.port : url.protocol === 'https:' ? '443' : '80'
+  for (const raw of noProxy.split(/[,\s]+/u)) {
+    const entry = raw.trim().toLowerCase()
+    if (entry === '') continue
+    if (entry === '*') return true
+    const split = splitNoProxyHostPort(entry)
+    if (split.port !== undefined && split.port !== port) continue
+    const candidate = split.host.replace(/^\*?\./u, '').replace(/\.$/u, '')
+    if (candidate === '') continue
+    if (host === candidate || host.endsWith(`.${candidate}`)) return true
   }
   return false
+}
+
+function isLoopbackProxyHostname(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/gu, '').replace(/\.$/u, '').toLowerCase()
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (host === '::1' || host === '::' || host === '0.0.0.0') return true
+  const mappedHigh = /^::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}$/u.exec(host)?.[1]
+  if (mappedHigh !== undefined) return Number.parseInt(mappedHigh, 16) >>> 8 === 127
+  const octets = parseIpv4Octets(host.startsWith('::ffff:') ? host.slice('::ffff:'.length) : host)
+  return octets !== undefined && octets[0] === 127
+}
+
+function mergeLoopbackNoProxy(noProxy: string | undefined): string {
+  const entries = (noProxy ?? '').split(/[,\s]+/u).map(entry => entry.trim()).filter(entry => entry !== '')
+  if (entries.includes('*')) return '*'
+  const present = new Set(entries.map(entry => entry.toLowerCase()))
+  return [...entries, ...PROXY_LOOPBACK_NO_PROXY.filter(entry => !present.has(entry.toLowerCase()))].join(',')
+}
+
+/**
+ * Parse one model-supplied URL after removing the same control characters the rest of the SSRF
+ * guard strips (never re-parse a raw spelling that the URL parser would reject).
+ *
+ * @param rawUrl - Candidate URL string from a tool argument.
+ * @returns Parsed URL, or undefined when malformed.
+ */
+export function parseSsrfUrl(rawUrl: string): URL | undefined {
+  try {
+    return new URL(rawUrl.replace(URL_INVISIBLE_CHARS_RE, '').trim())
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether this URL will be sent through an accepted HTTP(S) proxy under the same policy that
+ * upstream `@deepseek-ai/dsh-http-proxy` applies (scheme-specific slot, ALL_PROXY fallback,
+ * http fallback for https only, NO_PROXY + loopback bypass, SOCKS/invalid rejected).
+ *
+ * Layer 2 DNS checking must be skipped only when this returns true: the proxy resolves the host.
+ * Every other case (empty env, rejected SOCKS/invalid URL, wrong-scheme proxy, NO_PROXY hit)
+ * stays direct and still needs the local DNS check (BUG-674).
+ *
+ * @param rawUrl - The URL a model-supplied tool argument carries.
+ * @param env - Environment map (defaults to `process.env`).
+ * @returns True when the URL is covered by an effective accepted proxy.
+ */
+export function isUrlCoveredByOutboundProxy(
+  rawUrl: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  const url = parseSsrfUrl(rawUrl)
+  if (url === undefined) return false
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+
+  const all = classifyProxyEnvValue(readProxyEnvValue(env, 'all_proxy'))
+  const allValue = all.kind === 'accepted' ? all.value : undefined
+  const ownHttp = classifyProxyEnvValue(readProxyEnvValue(env, 'http_proxy'))
+  const ownHttps = classifyProxyEnvValue(readProxyEnvValue(env, 'https_proxy'))
+  const httpProxy = ownHttp.kind === 'accepted'
+    ? ownHttp.value
+    : ownHttp.kind === 'absent' ? allValue : undefined
+  const httpsProxy = ownHttps.kind === 'accepted'
+    ? ownHttps.value
+    : ownHttps.kind === 'absent' ? (allValue ?? httpProxy) : undefined
+
+  const chosen = url.protocol === 'https:' ? httpsProxy : httpProxy
+  if (chosen === undefined) return false
+  if (isLoopbackProxyHostname(url.hostname)) return false
+  return !bypassesNoProxy(mergeLoopbackNoProxy(readProxyEnvValue(env, 'no_proxy')), url)
 }
 
 /**

@@ -167,6 +167,19 @@ export class SafeBoundaryFs {
 
   private resolveInside(path: RelativePath): ReadResult<string> {
     const target = join(this.rootReal, path)
+    // BUG-694: refuse a symlinked parent segment below the root as well as a symlinked leaf.
+    // resolveInside canonicalized only `dirname(target)`, so a parent symlink whose target stays
+    // inside the root was silently followed by reads/lists while writeText already refused it.
+    let walked = this.rootReal
+    for (const segment of path.split('/')) {
+      if (segment === '' || segment === '.') continue
+      walked = join(walked, segment)
+      const stat = lstatSync(walked, { throwIfNoEntry: false })
+      if (stat === undefined) break
+      if (stat.isSymbolicLink()) {
+        return this.escapedBy(path, walked === target ? 'the final path segment is a symbolic link' : 'a parent segment is a symbolic link')
+      }
+    }
     const parent = this.containedDirectory(dirname(target))
     if (parent.kind !== 'ok') return parent
     return ok(join(parent.value, target.slice(resolve(dirname(target)).length + 1)))
