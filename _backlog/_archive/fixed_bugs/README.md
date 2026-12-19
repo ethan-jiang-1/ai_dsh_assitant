@@ -118,6 +118,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-711](BUG-711-security-gates-false-green-loopholes.md) | Gate 3/4/8e/9 四道假绿：insert 未展平 / !!js disabled / 红线漏 6 条 / 变量名 DSH_HOME 读取；逐条结构化修复 | 2026-12-20 |
 | [BUG-712](BUG-712-eval-grader-false-green-and-dag-cutoff.md) | grader isError 假绿、rawArgs 泄密盲区、N>=5 DAG 2N 截断；call/result 关联 + Kahn 拓扑 | 2026-12-20 |
 
+| [BUG-701](BUG-701-skill-frontmatter-failopen-on-invalid-tiers-or-empty-seats.md) | 技能 metadata 非法 tiers/空 seats fail-open + 软链未拦；严格校验拒绝 + lstat 软链拒读 | 2026-12-20 |
+| [BUG-706](BUG-706-bootstrap-corrupt-pack-lock-resurrects-on-second-boot.md) | 损坏 .pack-lock.json 先隔离后抛错导致下次复活；保留损坏锁并持续拒种 | 2026-12-20 |
+
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。

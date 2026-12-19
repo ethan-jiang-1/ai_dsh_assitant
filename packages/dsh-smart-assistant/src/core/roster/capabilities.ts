@@ -10,7 +10,7 @@
  *
  * @module src/core/roster/capabilities
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
@@ -313,10 +313,23 @@ export function parseSkillFrontmatterMeta(raw: string): SkillFrontmatterMeta | u
   const rawTitle = typeof meta?.title === 'string'
     ? meta.title.trim()
     : (typeof parsed.title === 'string' ? parsed.title.trim() : '')
-  const rawTiers = parseStringList(meta?.tiers ?? parsed.tiers)
-  const tiers = rawTiers?.filter((t): t is CabinetPresetId => CABINET_PRESET_IDS.includes(t as CabinetPresetId))
+  // BUG-701: an EXPLICIT tiers/seats declaration that is empty or contains an unknown tier is a
+  // configuration error (fail closed, reject the skill) — only an absent field means unrestricted.
+  const tiersSource = meta !== undefined && 'tiers' in meta ? meta.tiers : parsed.tiers
+  let tiers: readonly CabinetPresetId[] | undefined
+  if (tiersSource !== undefined) {
+    const rawTiers = parseStringList(tiersSource)
+    if (rawTiers === undefined || rawTiers.some(t => !CABINET_PRESET_IDS.includes(t as CabinetPresetId))) return undefined
+    tiers = rawTiers as readonly CabinetPresetId[]
+  }
   const requiresTools = parseStringList(meta?.['requires-tools'] ?? meta?.requiresTools ?? parsed['requires-tools'])
-  const seats = parseStringList(meta?.seats ?? parsed.seats)
+  const seatsSource = meta !== undefined && 'seats' in meta ? meta.seats : parsed.seats
+  let seats: readonly string[] | undefined
+  if (seatsSource !== undefined) {
+    const rawSeats = parseStringList(seatsSource)
+    if (rawSeats === undefined) return undefined
+    seats = rawSeats
+  }
   const modelInvocable = !parseBoolFlag(parsed['disable-model-invocation'], false)
   const userInvocable = parseBoolFlag(parsed['user-invocable'], true)
 
@@ -428,13 +441,23 @@ export function scanSkillDirectoryEntries(
     readonly onInvalidSkill?: (filePath: string) => void
   },
 ): SkillDirectoryScanResult {
-  if (!existsSync(rootDir)) return { active: [], filteredOut: [] }
+  const rootStat = lstatSync(rootDir, { throwIfNoEntry: false })
+  if (rootStat === undefined || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return { active: [], filteredOut: [] }
   const availableTools = effectiveToolSetForSeat(opts.seat)
   const active: ScannedSkillEntry[] = []
   const filteredOut: FilteredSkillEntry[] = []
 
   for (const entry of readdirSync(rootDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name.startsWith('.')) continue
+    if (entry.isSymbolicLink()) {
+      filteredOut.push({
+        name: entry.name.replace(/\.md$/u, ''),
+        rootKind: opts.rootKind,
+        filePath: join(rootDir, entry.name),
+        reason: 'symbolic link is not allowed in skill directories',
+      })
+      continue
+    }
     let filePath: string | undefined
     let dirPath: string
     if (entry.isDirectory()) {
@@ -452,6 +475,16 @@ export function scanSkillDirectoryEntries(
       continue
     }
 
+    const fileStat = lstatSync(filePath, { throwIfNoEntry: false })
+    if (fileStat === undefined || fileStat.isSymbolicLink() || !fileStat.isFile()) {
+      filteredOut.push({
+        name: entry.name.replace(/\.md$/u, ''),
+        rootKind: opts.rootKind,
+        filePath,
+        reason: 'SKILL.md is missing, not a regular file, or a symbolic link',
+      })
+      continue
+    }
     let raw: string
     try {
       raw = readFileSync(filePath, 'utf8')

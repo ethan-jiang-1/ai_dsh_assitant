@@ -18,7 +18,6 @@ import {
   type PackLockFile,
 } from '../roster/pack.ts'
 import { ROUTINES_RELATIVE_PATH } from '../roster/routines.ts'
-import { quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { CABINET_MANIFEST_FILE, loadCabinetManifest } from '../roster/store.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 
@@ -70,11 +69,10 @@ function loadPackLock(dataDir: string, defaultPackId: string): { lock: PackLockF
       }
     }
   } catch {
-    // Quarantine and refuse to seed: an empty lock would resurrect user-deleted seats.
-    quarantineCorruptFile(lockPath)
+    // BUG-706: do NOT quarantine the corrupt lock before refusing — removing it would make the
+    // next boot treat the home as fresh and resurrect user-deleted files. Keep the file as evidence.
     return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: true, corrupt: true }
   }
-  quarantineCorruptFile(lockPath)
   return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: true, corrupt: true }
 }
 
@@ -203,7 +201,7 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
     const packId = compiled?.kind === 'ok' ? compiled.value.pack.id : 'legacy-showcase'
     const { lock, existed: lockExisted, corrupt: lockCorrupt } = loadPackLock(dataDir, packId)
     if (lockCorrupt === true) {
-      throw new Error('bootstrapCabinetHome: .pack-lock.json is corrupt; it was quarantined and seeding is refused to avoid resurrecting deleted seats')
+      throw new Error('bootstrapCabinetHome: .pack-lock.json is corrupt; seeding is refused to avoid resurrecting deleted seats (the file was left in place for repair)')
     }
     if (lockExisted && lock.packId !== packId) {
       return {

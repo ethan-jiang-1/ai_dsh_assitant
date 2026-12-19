@@ -27,8 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-701](./BUG-701-skill-frontmatter-failopen-on-invalid-tiers-or-empty-seats.md) | P1 | contract | 排查中 | `SKILL.md` Frontmatter 对非法 `tiers` 拼写或空 `seats: []` fail-open 为全档位/全席位可见且未拦软链 |
-| [BUG-706](./BUG-706-bootstrap-corrupt-pack-lock-resurrects-on-second-boot.md) | P1 | contract | 排查中 | 损坏的 `.pack-lock.json` 在第 1 次启动先被隔离再抛错，导致第 2 次启动视为新家并复活已删文件 |
 
 ## 缺陷卡模板
 

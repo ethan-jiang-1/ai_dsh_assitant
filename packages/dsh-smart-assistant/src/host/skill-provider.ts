@@ -19,6 +19,7 @@
  *
  * @module dsh-smart-assistant/host/skill-provider
  */
+import { lstatSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -172,6 +173,11 @@ function buildSeatSkillProvider(
       const filePath = typeof locator === 'string' ? locator : candidate.path
       if (filePath === undefined) {
         throw new Error(`cabinet-seat-skills: missing skill locator for "${candidate.name}"`)
+      }
+      // BUG-701: re-check at read time that the locator is a regular file, not a symlink swapped in.
+      const st = lstatSync(filePath, { throwIfNoEntry: false })
+      if (st === undefined || st.isSymbolicLink() || !st.isFile()) {
+        throw new Error(`cabinet-seat-skills: refused symbolic-link or non-regular skill file for "${candidate.name}"`)
       }
       const raw = await readFile(filePath, { encoding: 'utf8', signal: options.signal })
       return {

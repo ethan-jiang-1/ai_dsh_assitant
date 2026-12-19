@@ -42,4 +42,4 @@ opened: 2026-12-20
 | S7 蓝图包/导入 | 已完成 | BUG-685 687 | 2/2 已修归档 2026-12-20；`tests/core/round1-s7-pack.spec.ts` + `tests/host/round1-s7-import-seat.spec.ts` 2/2 绿；相关 suite 40/40 绿 |
 | S8 Headless/预设 | 已完成 | BUG-695 708 | 2/2 已修归档 2026-12-20；`tests/host/round1-s8-headless-preset.spec.ts` 2/2 + headless overlay 12/12 绿；composition 13/13 + role suite 28/28 绿 |
 | S9 门禁/判分器 | 已完成 | BUG-711 712 | 2/2 已修归档 2026-12-20；`tests/checks/round1-s9-gates.spec.ts` 4/4 + `round1-s9-grader.spec.ts` 4/4 绿；v2-gates 57/57 + eval-harness 16/16 绿 |
-| S10 技能/seed | 待推进 | BUG-701 706 | |
+| S10 技能/seed | 已完成 | BUG-701 706 | 2/2 已修归档 2026-12-20；`tests/core/round1-s10-skill-and-lock.spec.ts` 3/3 绿；相关 core suite 83/83 绿 |
