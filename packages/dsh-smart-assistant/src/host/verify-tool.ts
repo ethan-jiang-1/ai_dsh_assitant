@@ -235,7 +235,14 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     const summaryNote = issues.length === 0
       ? `${arithmeticNote}, citations=${String(citations.length)} verified, 0 issues${warnings.length > 0 ? `, ${String(warnings.length)} warning(s)` : ''}.`
       : `${String(issues.length)} issue(s) found across arithmetic/citations/structure/freshness/links.`
-    return { issues, warnings, summaryNote }
+    return {
+      issues,
+      warnings,
+      summaryNote,
+      ...(figures.length + totals.length > 0
+        ? { arithmetic: { declared: figures.length + totals.length, recomputed: recomputedFigures } }
+        : {}),
+    }
   }
 
   // Dogfood the DeliverableVerifier seam by registering built-in checks at priority 0.
@@ -763,6 +770,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         const issues: string[] = []
         const warnings: string[] = []
         let builtinNote: string | undefined
+        let builtinArithmetic: { readonly declared: number; readonly recomputed: number } | undefined
         const extraNotes: string[] = []
         const COMPANION_VERIFIER_TIMEOUT_MS = 5_000
 
@@ -778,6 +786,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             issues.push(...outcome.issues)
             if (outcome.warnings !== undefined) warnings.push(...outcome.warnings)
             if (outcome.summaryNote !== undefined) builtinNote = outcome.summaryNote
+            if (outcome.arithmetic !== undefined) builtinArithmetic = outcome.arithmetic
             continue
           }
 
@@ -834,17 +843,28 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         if (issues.length > 0) {
           log.warn(`verify_deliverable failed seat=${seat.id} issues=${issues.length}: ${issues[0] ?? ''}`)
         } else if (figList.length > 0 || totList.length > 0) {
-          // Persist host-owned receipt outside <deskDir> keyed by content SHA-256 (Slice 2 structural defense).
-          const verifiedRows = [
-            ...totList.map(t => ({ label: t.label, value: t.value.toLocaleString('en-US'), ok: true as const })),
-            ...figList.map(f => ({ label: f.label, value: f.value.toLocaleString('en-US'), ok: true as const })),
-          ]
-          recordHostVerificationReceipt(host.dataDir, host.deskDir, resolvedTarget, {
-            documentText: markdown,
-            seatId: seat.id,
-            rows: verifiedRows,
-            header: `${String(verifiedRows.length)}/${String(verifiedRows.length)} 算术核验通过`,
-          })
+          const declaredTotal = figList.length + totList.length
+          if (builtinArithmetic !== undefined
+            && builtinArithmetic.declared === declaredTotal
+            && builtinArithmetic.recomputed === declaredTotal) {
+            // Persist host-owned receipt outside <deskDir> keyed by content SHA-256 (Slice 2 structural defense).
+            const verifiedRows = [
+              ...totList.map(t => ({ label: t.label, value: t.value.toLocaleString('en-US'), ok: true as const })),
+              ...figList.map(f => ({ label: f.label, value: f.value.toLocaleString('en-US'), ok: true as const })),
+            ]
+            recordHostVerificationReceipt(host.dataDir, host.deskDir, resolvedTarget, {
+              documentText: markdown,
+              seatId: seat.id,
+              rows: verifiedRows,
+              header: `${String(verifiedRows.length)}/${String(verifiedRows.length)} 算术核验通过`,
+            })
+          } else {
+            // BUG-682: script-path entries are NOT host-recomputed. Withholding the receipt keeps the
+            // bundle seat-declared instead of claiming a mechanical verification the host never did.
+            warnings.push(
+              `host arithmetic receipt withheld: only ${String(builtinArithmetic?.recomputed ?? 0)}/${String(declaredTotal)} declared value(s) were evaluated by the host (script-file entries remain seat-declared)`,
+            )
+          }
         }
         return { ok: issues.length === 0, filePath: targetFile, summary, issues, warnings }
       },

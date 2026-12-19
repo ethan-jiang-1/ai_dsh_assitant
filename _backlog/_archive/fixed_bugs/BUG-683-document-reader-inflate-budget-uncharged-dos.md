@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P0
 opened: 2026-12-19
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-683：document-reader.ts inflateWithinBudget 在异常路径未扣减预算，28 KB 恶意 DOCX/PDF 可同步锁死主线程
 
-> 严重级别：P0（同步解压炸弹 DoS 可冻结整个 DSH 宿主进程）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：排查中
+> 严重级别：P0（同步解压炸弹 DoS 可冻结整个 DSH 宿主进程）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：已修 ｜ 审查：agent — S4 回归 4+1 绿 · verify/document 相关 5 suite 41/41 + routes 22/22 绿 · typecheck 5/5 ｜ 去向：none（修复与证据住本卡及新回归测试）
 
 ## 抓法
 
@@ -27,3 +27,13 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A：在 `inflateWithinBudget` 的 `catch` 分支遇 `ERR_BUFFER_TOO_LARGE` 立即将 `budget.remaining = 0`（或至少扣除 `limit`），并在 `readZipEntries`/PDF stream 循环限制单文档解压次数与去重 `localHeaderOffset`（代价：遇超限或损坏条目会提前截断并标记 `truncated: true`）。
 - 方案 B：将超阈值 Office/PDF 解析迁入带内存与超时限制的 Worker 线程（代价：需将同步 `extractDocumentText` 调用链改为异步）。
+
+## 修好定义
+
+1. inflateWithinBudget catch 任何一种失败都 budget.remaining=0（ERR_BUFFER_TOO_LARGE 仍 exceeded=true），后续 zip 成员不再重试 inflate。
+2. 回归单元测试 + 原有 bomb 限流测试仍绿。
+
+## 修复落地（2026-12-20）
+
+- 变更：`src/core/verify/document-reader.ts` `inflateWithinBudget` catch 中 `budget.remaining = 0`（`ERR_BUFFER_TOO_LARGE` 仍设 `exceeded`）；导出 `InflateBudget` / `inflateWithinBudget` 供直接回归。
+- 回归：`tests/core/round1-s4-verify.spec.ts` BUG-683：10 字节预算 inflate 1 MB 失败后 remaining=0、exceeded=true；原有 document-reader-limits bomb 测试绿。

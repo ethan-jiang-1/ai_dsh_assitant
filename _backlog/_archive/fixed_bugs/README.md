@@ -92,6 +92,11 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-684](BUG-684-approved-external-subagent-dispatch-blocked-by-parent-confidential-taint.md) | 审批放行专席子代理继承父 confidentialRead；effectiveSessionTaint 对绑定专席隔离 | 2026-12-20 |
 | [BUG-707](BUG-707-dispatch-error-wakeup-omits-untrusted-wrapping.md) | 派单 error 回复漏 untrusted 包；error 分支同样 wrap | 2026-12-20 |
 
+| [BUG-682](BUG-682-verify-deliverable-forges-host-recomputed-receipt-for-unexecuted-script.md) | 无实算也签 host-recomputed 回执；recomputed===declared 才签 + warnings 提示 | 2026-12-20 |
+| [BUG-683](BUG-683-document-reader-inflate-budget-uncharged-dos.md) | inflate 失败不扣预算 ZIP 炸弹重复；catch 扣至 remaining=0 | 2026-12-20 |
+| [BUG-704](BUG-704-document-prints-number-sign-inversion-and-yi-rounding.md) | 负金额/负号被当正数、1 亿匹配 100000049；符号归一化 + 单位 1e-9 门槛 | 2026-12-20 |
+| [BUG-705](BUG-705-ooxml-parser-turkish-i-desync-namespaced-xlsx-and-truncated-false.md) | XML tag lowercase 偏移/命名空间 xlsx 为空/startLine>1 截断不报；regex 原串匹配 + clipped | 2026-12-20 |
+
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。

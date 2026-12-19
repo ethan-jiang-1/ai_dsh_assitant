@@ -50,6 +50,10 @@ function numberVariants(value: number): readonly string[] {
     // BUG-189: a non-zero number (e.g. `42`) must NEVER round to `0 亿` or `0 万`, which would
     // match any unrelated `0 亿` mention in the report and promote forged figures to host-recomputed.
     if (value !== 0 && rounded === 0) return
+    // BUG-704: `toFixed(6)` used to let `1 亿` stand in for 100,000,049 (and any value within the
+    // rounding band). Accept a Chinese-unit variant only when the rounded form still matches the
+    // declared number under the same relative 1e-9 tolerance the arithmetic gate uses.
+    if (Math.abs(rounded - unitValue) > Math.max(Math.abs(unitValue), 1) * 1e-9) return
     const plain = String(rounded)
     const grouped = Number.isInteger(rounded)
       ? rounded.toLocaleString('en-US')
@@ -77,10 +81,14 @@ export function documentPrintsNumber(text: string, value: number): boolean {
   if (!Number.isFinite(value)) return false
   // BUG-370: normalize Unicode minus (`U+2212`) and en-dash (`U+2013`) so `-500` / `−500` / `–500`
   // behave identically, and mask accounting parenthesis negatives `(500)` / `（500）` for >= 0 checks.
-  let normText = text.replace(/[\u2212\u2013]/gu, '-')
+  let normText = text.replace(/[\u2212\u2013\uFF0D]/gu, '-')
+  // BUG-704: `-¥500`, `-$500`, `￥-500` all print a negative number; move the sign next to the
+  // digits so the non-negative lookbehind below sees it.
+  normText = normText.replace(/-\s*[$¥€£￥]\s*(?=\d)/gu, '-')
+  normText = normText.replace(/[$¥€£￥]\s*-\s*(?=\d)/gu, '-')
   if (value >= 0) {
     // Keep currency symbol BEFORE the injected `-` so `(?<![\d.,-])` sees `-` directly before digits even for `(¥1,200)` / `($500)`.
-    normText = normText.replace(/[（(]\s*([$¥€£]?\s*)(\d[\d,]*(?:\.\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, '[$1-$2]')
+    normText = normText.replace(/[（(]\s*([$¥€£￥]?\s*)(\d[\d,]*(?:\.\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, '[$1-$2]')
   }
   // For non-negative values, refuse a preceding `-` so `+500` never matches `-500` and `12` never
   // matches `2026-12-03` (BUG-189). Negative variants already start with `-`.

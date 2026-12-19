@@ -27,8 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-682](./BUG-682-verify-deliverable-forges-host-recomputed-receipt-for-unexecuted-script.md) | P0 | contract | 排查中 | `verify_deliverable` 对未执行脚本路径（`recomputed === 0`）仍签发 `host-recomputed` 绿标回执 |
-| [BUG-683](./BUG-683-document-reader-inflate-budget-uncharged-dos.md) | P0 | contract | 排查中 | `document-reader.ts` `inflateWithinBudget` 在异常路径未扣减预算，28 KB 恶意 DOCX/PDF 可同步锁死主线程 |
 | [BUG-685](./BUG-685-blueprint-pack-bypasses-mount-and-authorized-dir-boundaries.md) | P0 | contract | 排查中 | 蓝图包编译器 `compilePackDirectory` 放行 `scope: mount` 知识源并缺失 `userHome`/`dshHome` 边界校验 |
 | [BUG-687](./BUG-687-import-seat-package-preserves-dispatch-and-retired-sessions.md) | P0 | contract | 排查中 | `importSeatPackage` 未剥离或拒绝 `canDispatch`、`canConsult` 与 `retiredSessionIds` |
 | [BUG-690](./BUG-690-mcp-resource-tool-policy-ignores-deny-and-taint.md) | P1 | contract | 排查中 | `evaluateMcpResourceTool` 忽略显式 `deny` 规则、将 `external-approval` 降级为 `read` 并硬编码 `requiresCleanOrigin: false` |
@@ -41,8 +39,6 @@
 | [BUG-700](./BUG-700-memory-anti-injection-and-conflict-delete-bypass.md) | P1 | contract | 排查中 | 记忆防注入漏过软连字符 `\u00AD` 与数字 IP 协议相对 URL，且 `applyConflictClaim` `[delete]` 可跨行误删 |
 | [BUG-701](./BUG-701-skill-frontmatter-failopen-on-invalid-tiers-or-empty-seats.md) | P1 | contract | 排查中 | `SKILL.md` Frontmatter 对非法 `tiers` 拼写或空 `seats: []` fail-open 为全档位/全席位可见且未拦软链 |
 | [BUG-703](./BUG-703-rule-proposal-revert-deletes-preexisting-standing-rule.md) | P1 | contract | 排查中 | `applyRuleProposalOnDisk` 命中 `alreadyPresent === true` 后，`revertRuleProposalOnDisk` 仍删行误删既有常驻规则 |
-| [BUG-704](./BUG-704-document-prints-number-sign-inversion-and-yi-rounding.md) | P1 | contract | 排查中 | `documentPrintsNumber` 将负金额（`-¥500` / `-$500` / `－500`）误判为正数 `+500` 且允许 `1 亿` 匹配 `100,000,049` |
-| [BUG-705](./BUG-705-ooxml-parser-turkish-i-desync-namespaced-xlsx-and-truncated-false.md) | P1 | contract | 排查中 | OOXML 解析器遇土耳其字母 `İ` 索引偏移破坏文本、带前缀 XLSX `<x:row>` 返回空，且截断后误报 `truncated: false` |
 | [BUG-706](./BUG-706-bootstrap-corrupt-pack-lock-resurrects-on-second-boot.md) | P1 | contract | 排查中 | 损坏的 `.pack-lock.json` 在第 1 次启动先被隔离再抛错，导致第 2 次启动视为新家并复活已删文件 |
 | [BUG-708](./BUG-708-undisabled-dsh-030-preset-chat-misclassified-as-primary-topic.md) | P1 | audit | 排查中 | `cabinet-core.patch.yml` 未禁用 DSH 0.3.0 新增 `preset-chat`，`chat` 会话被回退误判为 `primary-topic` |
 | [BUG-709](./BUG-709-source-linked-reader-fails-open-to-green-on-undefined-trust.md) | P1 | audit | 排查中 | `SourceLinkedReader` 在 `verificationTrust === undefined` 时渲染绿色「机械复核结果」，且 `row.ok` 未校验宿主复算 |

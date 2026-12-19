@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-19
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-705：OOXML 解析器遇土耳其字母 İ 索引偏移破坏文本、带前缀 XLSX <x:row> 返回空，且截断后误报 truncated: false
 
-> 严重级别：P1（Office 文档提取静默丢数据、乱码且隐瞒截断）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：排查中
+> 严重级别：P1（Office 文档提取静默丢数据、乱码且隐瞒截断）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：已修 ｜ 审查：agent — S4 回归 4+1 绿 · verify/document 相关 5 suite 41/41 + routes 22/22 绿 · typecheck 5/5 ｜ 去向：none（修复与证据住本卡及新回归测试）
 
 ## 抓法
 
@@ -27,3 +27,14 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A：仅对 ASCII `[A-Z]` 做等长小写化，XLSX/DOCX/PPTX 标签匹配允许可选命名空间前缀 `(?:[a-z0-9_-]+:)?`，任何切片触发即置 `truncated = true`（代价：纯核心小改、零依赖）。
 - 方案 B：改为按 ASCII 码点比较的流式 XML 标签扫描状态机（代价：需完整覆盖现有 OOXML 单测）。
+
+## 修好定义
+
+1. extractXmlElements 不再 toLowerCase 整串索引，含 İ 的 docx 前缀不造成偏移；xlsx 的 row/c/t/v 也接受命名空间前缀（<x:row>/<x:c>/<x:t>）。
+2. extractDocumentText(startLine>1, maxChars 不足) 必须 truncated:true；fit 时 false。
+3. 原有 document-reader 测试仍绿。
+
+## 修复落地（2026-12-20）
+
+- 变更：`src/core/verify/document-reader.ts` 重写 `extractXmlElements` 为原串大小写不敏感 regex（不再 lower-case 全串），未带前缀的 local 名接受任意命名空间；`formatDocumentLineWindow` 增 `clipped` 标记，`extractDocumentText` 用 `clipped` 判 trailing truncated（startLine>1 不再掩盖 maxChars 截断）。
+- 回归：`tests/core/round1-s4-verify.spec.ts` BUG-705：İ 前缀 docx 的标签偏移、命名空间 `<x:row>` xlsx、startLine>1 的 maxChars 截断；document-reader-limits 等原测试绿。

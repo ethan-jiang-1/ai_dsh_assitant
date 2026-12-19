@@ -42,6 +42,11 @@ export interface DeliverableVerificationOutcome {
   readonly warnings?: readonly string[]
   /** Optional short summary note appended to the returned tool summary string. */
   readonly summaryNote?: string
+  /**
+   * Optional arithmetic evidence (BUG-682): number of declared values and how many the verifier
+   * actually recomputed from expressions. A host receipt is only signed when they are equal.
+   */
+  readonly arithmetic?: { readonly declared: number; readonly recomputed: number }
 }
 
 /** Pluggable deliverable verifier registered via `ctx.cabinetHost.registerDeliverableVerifier()`. */

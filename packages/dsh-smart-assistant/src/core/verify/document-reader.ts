@@ -63,7 +63,7 @@ interface ZipEntry {
  * compressed payload cannot inflate past {@link MAX_INFLATED_DOCUMENT_BYTES}. `exceeded` records
  * that a payload was dropped for hitting the budget; callers surface it as `truncated`.
  */
-interface InflateBudget {
+export interface InflateBudget {
   remaining: number
   exceeded: boolean
 }
@@ -78,7 +78,7 @@ function createInflateBudget(): InflateBudget {
  * (flagged on the budget). The zip central directory may lie about sizes, so `maxOutputLength`
  * is the authoritative backstop.
  */
-function inflateWithinBudget(payload: Buffer, budget: InflateBudget): Buffer | undefined {
+export function inflateWithinBudget(payload: Buffer, budget: InflateBudget): Buffer | undefined {
   if (budget.remaining <= 0) {
     budget.exceeded = true
     return undefined
@@ -90,6 +90,9 @@ function inflateWithinBudget(payload: Buffer, budget: InflateBudget): Buffer | u
     return data
   } catch (error) {
     if ((error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') budget.exceeded = true
+    // BUG-683: a failed inflate still consumed the attempt. Charge the whole remaining budget so
+    // N hostile members cannot make us repeat this work N times (ERR_BUFFER_TOO_LARGE loop).
+    budget.remaining = 0
     return undefined
   }
 }
@@ -204,22 +207,21 @@ function extractXmlElements(
   options: { readonly includeSelfClosing?: boolean } = {},
 ): Array<{ readonly attrs: string; readonly body: string }> {
   const out: Array<{ readonly attrs: string; readonly body: string }> = []
-  const openPrefix = `<${tagName}`
-  const closeTag = `</${tagName}>`
-  const lowerXml = xml.toLowerCase()
-  const lowerOpen = openPrefix.toLowerCase()
-  const lowerClose = closeTag.toLowerCase()
+  // BUG-705: never lowercase the whole document to find tag offsets — `İ`.toLowerCase() expands to
+  // two code units and every index after it shifts. Use a case-insensitive regex over the ORIGINAL
+  // string, and accept an arbitrary namespace prefix for unprefixed local names (e.g. `<x:row>`).
+  const namePattern = tagName.includes(':')
+    ? tagName
+    : `(?:[A-Za-z_][\\w.-]*:)?${tagName}`
+  const openRe = new RegExp(`<${namePattern}(?=[\\s/>])`, 'ig')
+  const closeRe = new RegExp(`</${namePattern}>`, 'ig')
   let cursor = 0
 
   while (cursor < xml.length) {
-    const start = lowerXml.indexOf(lowerOpen, cursor)
-    if (start === -1) break
-    const afterNameIdx = start + openPrefix.length
-    const boundary = xml[afterNameIdx]
-    if (boundary !== '>' && boundary !== '/' && boundary !== undefined && !/\s/.test(boundary)) {
-      cursor = afterNameIdx
-      continue
-    }
+    openRe.lastIndex = cursor
+    const open = openRe.exec(xml)
+    if (open === null) break
+    const afterNameIdx = open.index + open[0].length
 
     let pos = afterNameIdx
     let quote: string | undefined
@@ -252,13 +254,14 @@ function extractXmlElements(
     }
 
     const attrs = xml.slice(afterNameIdx, openEnd)
-    const closeStart = lowerXml.indexOf(lowerClose, openEnd + 1)
-    if (closeStart === -1) {
+    closeRe.lastIndex = openEnd + 1
+    const close = closeRe.exec(xml)
+    if (close === null) {
       cursor = openEnd + 1
       continue
     }
-    out.push({ attrs, body: xml.slice(openEnd + 1, closeStart) })
-    cursor = closeStart + closeTag.length
+    out.push({ attrs, body: xml.slice(openEnd + 1, close.index) })
+    cursor = close.index + close[0].length
   }
 
   return out
@@ -594,12 +597,13 @@ export function formatDocumentLineWindow(
     /** Non-empty cells dropped by the extractor ceiling; surfaced as a trailing sentinel (BUG-656). */
     readonly omittedCells?: number
   },
-): { readonly content: string; readonly truncated: boolean } {
+): { readonly content: string; readonly truncated: boolean; readonly clipped: boolean } {
   const startLine = Math.max(1, options.startLine ?? 1)
   const slice = rawLines.slice(startLine - 1, startLine - 1 + options.maxLines)
   const numbered: string[] = []
   let chars = 0
   let truncated = (options.budgetExceeded ?? false) || startLine > 1 || startLine - 1 + slice.length < rawLines.length
+  let clipped = false
 
   for (let i = 0; i < slice.length; i += 1) {
     const prefix = `L${startLine + i}: `
@@ -615,6 +619,7 @@ export function formatDocumentLineWindow(
     // this is what stops one minified line from returning megabytes of text.
     if (room > 0) numbered.push(prefix + text.slice(0, room))
     truncated = true
+    clipped = true
     break
   }
 
@@ -623,8 +628,9 @@ export function formatDocumentLineWindow(
     // Honesty marker: the row content is incomplete and the caller must not present it as the whole.
     numbered.push(`…[+${omittedCells} cells omitted by the document cell budget]`)
     truncated = true
+    clipped = true
   }
-  return { content: numbered.join('\n'), truncated }
+  return { content: numbered.join('\n'), truncated, clipped }
 }
 
 /**
@@ -648,13 +654,18 @@ export function extractDocumentText(canonicalPath: string, options: DocumentExtr
     budgetExceeded: extracted.budgetExceeded,
     ...(extracted.omittedCells !== undefined ? { omittedCells: extracted.omittedCells } : {}),
   })
-  const trailingTruncated = extracted.budgetExceeded || startLine - 1 + slice.length < extracted.lines.length || formatted.content.split('\n').length < slice.length
+  // BUG-705: when `startLine > 1`, `formatted.truncated` is unconditionally true (the window starts
+  // mid-document). Do not let that hide real maxChars clipping inside this window.
+  const trailingTruncated = extracted.budgetExceeded
+    || startLine - 1 + slice.length < extracted.lines.length
+    || formatted.clipped
+    || formatted.content.split('\n').length < slice.length
   return {
     ok: true,
     path: canonicalPath,
     format: extracted.format,
     totalLines: extracted.lines.length,
-    truncated: trailingTruncated || (formatted.truncated && startLine === 1) || (extracted.omittedCells ?? 0) > 0,
+    truncated: trailingTruncated || (extracted.omittedCells ?? 0) > 0,
     ...(extracted.omittedCells !== undefined ? { omittedCells: extracted.omittedCells } : {}),
     content: formatted.content,
   }
