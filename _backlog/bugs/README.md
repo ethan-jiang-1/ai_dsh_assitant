@@ -29,8 +29,6 @@
 |---|---|---|---|---|
 | [BUG-685](./BUG-685-blueprint-pack-bypasses-mount-and-authorized-dir-boundaries.md) | P0 | contract | 排查中 | 蓝图包编译器 `compilePackDirectory` 放行 `scope: mount` 知识源并缺失 `userHome`/`dshHome` 边界校验 |
 | [BUG-687](./BUG-687-import-seat-package-preserves-dispatch-and-retired-sessions.md) | P0 | contract | 排查中 | `importSeatPackage` 未剥离或拒绝 `canDispatch`、`canConsult` 与 `retiredSessionIds` |
-| [BUG-690](./BUG-690-mcp-resource-tool-policy-ignores-deny-and-taint.md) | P1 | contract | 排查中 | `evaluateMcpResourceTool` 忽略显式 `deny` 规则、将 `external-approval` 降级为 `read` 并硬编码 `requiresCleanOrigin: false` |
-| [BUG-691](./BUG-691-classify-mcp-tool-name-verbs-and-camelcase-gap.md) | P1 | contract | 排查中 | `classifyMcpToolName` 将落盘动词归为只读且未切分 camelCase 导致读写与外网判定失效 |
 | [BUG-695](./BUG-695-headless-guard-fail-open-and-custom-row-id-gaps.md) | P1 | audit | 排查中 | `headless-guard` 在 `exec.agent === undefined`、缺省 `loader`/`system-prompt` 或自定义 row ID 场景 fail-open |
 | [BUG-701](./BUG-701-skill-frontmatter-failopen-on-invalid-tiers-or-empty-seats.md) | P1 | contract | 排查中 | `SKILL.md` Frontmatter 对非法 `tiers` 拼写或空 `seats: []` fail-open 为全档位/全席位可见且未拦软链 |
 | [BUG-706](./BUG-706-bootstrap-corrupt-pack-lock-resurrects-on-second-boot.md) | P1 | contract | 排查中 | 损坏的 `.pack-lock.json` 在第 1 次启动先被隔离再抛错，导致第 2 次启动视为新家并复活已删文件 |

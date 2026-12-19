@@ -598,9 +598,18 @@ function evaluateMcpResourceTool(
     }
   }
 
+  // BUG-690: an explicit rule matching the resource tool itself (e.g. `read_mcp_resource` or
+  // `*_mcp_resource*` with risk deny) must win over the server-level derivation.
+  const explicitEntries = snapshot.entries.filter(entry =>
+    !entry.match.startsWith('mcp-resource:') && matchesToolPattern(entry.match, toolName))
+  const explicitDecision = explicitEntries.length > 0
+    ? mergeMatchingEntries(explicitEntries, seat.preset, `${toolName}(server="${server}")`)
+    : undefined
+  if (explicitDecision !== undefined && !explicitDecision.allowed) return explicitDecision
+
   const wildcardEntries = matchingWildcardEntries(snapshot, server)
   const resourceEntries = matchingResourceEntries(snapshot, server)
-  const ceilingEntries = [...wildcardEntries, ...resourceEntries]
+  const ceilingEntries = [...wildcardEntries, ...resourceEntries, ...explicitEntries]
   if (ceilingEntries.length > 0) {
     const ceilingDecision = mergeMatchingEntries(ceilingEntries, seat.preset, `${toolName}(server="${server}")`)
     if (!ceilingDecision.allowed) return ceilingDecision
@@ -625,16 +634,13 @@ function evaluateMcpResourceTool(
     }
   }
 
-  return {
-    allowed: true,
-    risk: 'read',
-    taint: {
-      producesUntrusted: perTool.allowedEntries.some(e => e.taint.producesUntrusted),
-      readsConfidential: perTool.allowedEntries.some(e => e.taint.readsConfidential),
-      requiresCleanOrigin: false,
-    },
-    matchedRuleIds: perTool.allowedEntries.map(e => e.id),
-  }
+  // BUG-690: derive the strictest server-tool risk and full taint semantics (including
+  // requiresCleanOrigin) instead of downgrading to read/[[clean origin false]].
+  return mergeMatchingEntries(
+    [...perTool.allowedEntries, ...explicitEntries],
+    seat.preset,
+    `MCP 资源服务 "${server}"`,
+  )
 }
 
 /**

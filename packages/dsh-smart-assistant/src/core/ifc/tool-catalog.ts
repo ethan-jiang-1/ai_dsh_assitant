@@ -609,9 +609,9 @@ const WEB_ACTION_NAMES = new Set(['fetch', 'fetch_url', 'web_search', 'http_fetc
 /** MCP action verbs that only ever read or query; a tool whose action carries one of these is read-only. */
 const MCP_READ_VERBS = new Set([
   'read', 'get', 'list', 'search', 'query', 'find', 'describe', 'show', 'inspect', 'preview',
-  'count', 'status', 'diff', 'log', 'logs', 'export', 'download', 'fetch', 'lookup', 'recall',
+  'count', 'status', 'diff', 'log', 'logs', 'fetch', 'lookup', 'recall',
   'summary', 'summarize', 'tree', 'head', 'tail', 'open', 'resolve', 'check', 'view', 'notes',
-  'stats', 'metrics', 'report', 'explain', 'validate', 'render', 'screenshot', 'scroll',
+  'stats', 'metrics', 'report', 'explain', 'validate', 'render', 'scroll',
 ])
 /**
  * MCP action verbs with write / mutate / execute semantics (BUG-655). The list is a HINT, not the
@@ -627,11 +627,20 @@ const MCP_WRITE_VERBS = new Set([
   'approve', 'reject', 'submit', 'assign', 'close', 'reopen', 'label', 'comment', 'reply',
   'transfer', 'sync', 'flush', 'purge', 'migrate', 'seed', 'cancel', 'retry', 'trigger', 'invoke',
   'call', 'notify', 'webhook', 'dispatch', 'emit', 'signal', 'kill', 'start', 'stop', 'restart',
+  // BUG-691: these verbs write a local file / capture a screenshot even though they look read-ish.
+  'download', 'export', 'screenshot', 'dump',
 ])
 
 /** Splitting a name into `[-_]`-separated tokens is how MCP services name their server and actions. */
 function nameTokens(value: string): readonly string[] {
-  return value.split(/[-_]/u).filter(part => part !== '').map(part => part.toLowerCase())
+  // BUG-691: camelCase/PascalCase names (`writeFile`, `webFetch`) must split on case boundaries
+  // as well as separators — otherwise the action's verb is never found and fail-closed misses it.
+  return value
+    .replace(/([a-z0-9])([A-Z])/gu, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, '$1 $2')
+    .split(/[-_\s]/u)
+    .filter(part => part !== '')
+    .map(part => part.toLowerCase())
 }
 
 /** Split `mcp__<server>__<action>` into its two segments (`action` is `''` for a bare server tool). */

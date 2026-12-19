@@ -106,6 +106,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-709](BUG-709-source-linked-reader-fails-open-to-green-on-undefined-trust.md) | SourceLinkedReader undefined trust 变绿；仅 host-recomputed 白名单 | 2026-12-20 |
 | [BUG-710](BUG-710-inline-growth-card-and-routes-missing-risk-gate-and-validation.md) | 内联 Growth 卡片缺风险确认 / routes edits 校验与 allowedActions；二次确认 + parseGrowthEdits + 视图 | 2026-12-20 |
 
+| [BUG-690](BUG-690-mcp-resource-tool-policy-ignores-deny-and-taint.md) | MCP 资源工具丢显式 deny 且硬编码 read/requiresCleanOrigin:false；显式规则先行 + merge 继承最严 risk/taint | 2026-12-20 |
+| [BUG-691](BUG-691-classify-mcp-tool-name-verbs-and-camelcase-gap.md) | MCP 工具名不切 camelCase 且落盘动词误判只读；切词 + write 动词扩表 | 2026-12-20 |
+
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。

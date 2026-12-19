@@ -253,7 +253,7 @@ describe('BUG-655 MCP write semantics are an allowlist, not a blacklist', () => 
 
   it('treats an unclassifiable action as a write, and read verbs as reads', () => {
     expect(classifyMcpToolName('mcp__crm__frobnicate')).toMatchObject({ mutating: true, verb: 'unknown' })
-    for (const verb of ['read', 'get', 'list', 'search', 'query', 'describe', 'export', 'download']) {
+    for (const verb of ['read', 'get', 'list', 'search', 'query', 'describe']) {
       expect(classifyMcpToolName(`mcp__svc__${verb}_thing`), verb).toMatchObject({ mutating: false, verb: 'read' })
     }
     expect(isMcpMutatingToolName('mcp__git__push')).toBe(true)
