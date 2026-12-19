@@ -40,12 +40,29 @@ const HEADLESS_CODING_ROWS: ReadonlySet<string> = new Set([
   'tool-agent-team',
 ])
 
+/** Plugin package names of the same rows — a loader row id can be renamed freely (BUG-695). */
+const HEADLESS_SYSTEM_PROMPT_PACKAGE = '@deepseek-ai/dsh-system-prompt'
+const HEADLESS_CODING_PACKAGES: ReadonlySet<string> = new Set([
+  '@deepseek-ai/dsh-tool-bash',
+  '@deepseek-ai/dsh-tool-pwsh',
+  '@deepseek-ai/dsh-tool-jobs',
+  '@deepseek-ai/dsh-tool-web',
+  '@deepseek-ai/dsh-plan-mode',
+  '@deepseek-ai/dsh-tool-subagent',
+  '@deepseek-ai/dsh-tool-workflow',
+  '@deepseek-ai/dsh-tool-goal',
+  '@deepseek-ai/dsh-command-goal',
+  '@deepseek-ai/dsh-command-compact',
+  '@deepseek-ai/dsh-tool-agent-team',
+])
+
 interface AgentPresetRegistryShape {
   readonly defaultId?: unknown
 }
 
 interface LoaderEntryOptionsShape {
   readonly id?: unknown
+  readonly name?: unknown
   readonly disabled?: unknown
   readonly config?: unknown
 }
@@ -64,14 +81,23 @@ interface LoaderShape {
  */
 function headlessOverlayLoaderProblem(ctx: Context): string | undefined {
   const loader = getOptionalCtxService(ctx, 'loader') as LoaderShape | undefined
-  if (typeof loader?.entries !== 'function') return undefined
+  // BUG-695: missing loader/system-prompt evidence must fail CLOSED, not silently skip the check.
+  if (typeof loader?.entries !== 'function') return 'the composition loader is unavailable, so the overlay cannot be verified'
+  let loadedEntries: Array<{ readonly options?: LoaderEntryOptionsShape }>
+  try {
+    loadedEntries = [...loader.entries()]
+  } catch {
+    return 'the composition loader could not be read, so the overlay cannot be verified'
+  }
   let sawSystemPrompt = false
   let personaMatches = false
   const activeCodingRows: string[] = []
-  for (const entry of loader.entries()) {
+  for (const entry of loadedEntries) {
     const options = entry.options
-    if (options === undefined || typeof options.id !== 'string') continue
-    if (options.id === 'system-prompt') {
+    if (options === undefined) continue
+    const rowId = typeof options.id === 'string' ? options.id : ''
+    const packageName = typeof options.name === 'string' ? options.name : ''
+    if (rowId === 'system-prompt' || packageName === HEADLESS_SYSTEM_PROMPT_PACKAGE) {
       sawSystemPrompt = true
       const config = options.config
       if (config !== null && typeof config === 'object' && 'personaPrefix' in config) {
@@ -79,9 +105,11 @@ function headlessOverlayLoaderProblem(ctx: Context): string | undefined {
         personaMatches = typeof persona === 'string' && persona.includes(HEADLESS_PERSONA_MARKER)
       }
     }
-    if (HEADLESS_CODING_ROWS.has(options.id) && options.disabled !== true) activeCodingRows.push(options.id)
+    const isCoding = HEADLESS_CODING_PACKAGES.has(packageName) || HEADLESS_CODING_ROWS.has(rowId)
+    if (isCoding && options.disabled !== true) activeCodingRows.push(rowId !== '' ? rowId : packageName)
   }
-  if (sawSystemPrompt && !personaMatches) return 'the cabinet persona is not applied to the root system prompt'
+  if (!sawSystemPrompt) return 'the system-prompt row is missing, so the cabinet persona cannot be verified'
+  if (!personaMatches) return 'the cabinet persona is not applied to the root system prompt'
   if (activeCodingRows.length > 0) return `coding rows are still active: ${activeCodingRows.join(', ')}`
   return undefined
 }

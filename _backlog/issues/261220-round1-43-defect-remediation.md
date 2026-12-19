@@ -40,6 +40,6 @@ opened: 2026-12-20
 | S5 DREAM/成长 | 已完成 | BUG-696 697 698 699 700 703 709 710 | 8/8 已修归档 2026-12-20；core 5 + dream 4 + client 7 新回归绿；相关 host/core suite 53 绿 |
 | S6 ToolPolicy/MCP 分类 | 待推进 | BUG-690 691 | |
 | S7 蓝图包/导入 | 已完成 | BUG-685 687 | 2/2 已修归档 2026-12-20；`tests/core/round1-s7-pack.spec.ts` + `tests/host/round1-s7-import-seat.spec.ts` 2/2 绿；相关 suite 40/40 绿 |
-| S8 Headless/预设 | 待推进 | BUG-695 708 | |
+| S8 Headless/预设 | 已完成 | BUG-695 708 | 2/2 已修归档 2026-12-20；`tests/host/round1-s8-headless-preset.spec.ts` 2/2 + headless overlay 12/12 绿；composition 13/13 + role suite 28/28 绿 |
 | S9 门禁/判分器 | 待推进 | BUG-711 712 | |
 | S10 技能/seed | 待推进 | BUG-701 706 | |

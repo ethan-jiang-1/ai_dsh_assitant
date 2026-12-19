@@ -8,6 +8,15 @@ function headlessContext(): Context {
   return ctx
 }
 
+const GOOD_PERSONA = "You are the principal's long-lived personal advisor operating inside their desktop cabinet."
+
+function goodLoaderEntries() {
+  return [
+    { options: { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt', config: { personaPrefix: GOOD_PERSONA } } },
+    { options: { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: true } },
+  ]
+}
+
 describe('headless overlay fail-closed guard', () => {
   it('refuses a headless context with no cabinet preset registry', () => {
     const ctx = headlessContext()
@@ -20,10 +29,24 @@ describe('headless overlay fail-closed guard', () => {
     expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
   })
 
-  it('allows a headless context with a cabinet registry default', () => {
+  it('allows a headless context with a cabinet registry default and the shipped overlay evidence', () => {
     const ctx = headlessContext()
     ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    ctx.provide('loader' as never, { entries: goodLoaderEntries })
     expect(headlessOverlayRefusal(ctx)).toBeUndefined()
+  })
+
+  it('BUG-695: refuses fail-closed when the loader service is missing', () => {
+    const ctx = headlessContext()
+    ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
+  })
+
+  it('BUG-695: refuses fail-closed when the loader has no system-prompt row', () => {
+    const ctx = headlessContext()
+    ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    ctx.provide('loader' as never, { entries: () => [{ options: { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: true } }] })
+    expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
   })
 
   it('refuses when the root system prompt still lacks the shipped overlay persona', () => {
@@ -40,8 +63,20 @@ describe('headless overlay fail-closed guard', () => {
     ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
     ctx.provide('loader' as never, {
       entries: () => [
-        { options: { id: 'system-prompt', config: { personaPrefix: "You are the principal's long-lived personal advisor operating inside their desktop cabinet." } } },
+        { options: { id: 'system-prompt', config: { personaPrefix: GOOD_PERSONA } } },
         { options: { id: 'tool-bash' } },
+      ],
+    })
+    expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
+  })
+
+  it('BUG-695: detects an active coding plugin by package name behind a renamed row id', () => {
+    const ctx = headlessContext()
+    ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    ctx.provide('loader' as never, {
+      entries: () => [
+        { options: { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt', config: { personaPrefix: GOOD_PERSONA } } },
+        { options: { id: 'my-shell', name: '@deepseek-ai/dsh-tool-bash' } },
       ],
     })
     expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
@@ -50,12 +85,7 @@ describe('headless overlay fail-closed guard', () => {
   it('allows a headless context whose persona and coding rows match the overlay', () => {
     const ctx = headlessContext()
     ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
-    ctx.provide('loader' as never, {
-      entries: () => [
-        { options: { id: 'system-prompt', config: { personaPrefix: "You are the principal's long-lived personal advisor operating inside their desktop cabinet." } } },
-        { options: { id: 'tool-bash', disabled: true } },
-      ],
-    })
+    ctx.provide('loader' as never, { entries: goodLoaderEntries })
     expect(headlessOverlayRefusal(ctx)).toBeUndefined()
   })
 

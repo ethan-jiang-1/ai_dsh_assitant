@@ -672,7 +672,10 @@ export class CabinetHostService extends Service {
     }
 
     const headerCwd = agent.session.header.cwd
-    const preset: CabinetPresetId = this.resolveLiveAgentPreset(agent, rootSid)
+    const preset = this.resolveLiveAgentPreset(agent, rootSid)
+    // BUG-708: an explicit non-cabinet preset (e.g. DSH 0.3.0 `chat`) must not be mistaken for
+    // the configured default and promoted to the primary-topic role.
+    if (preset === undefined) return 'ephemeral'
     const primary = resolvePrimarySeat(this.manifest)
     if (
       headerCwd !== undefined
@@ -719,18 +722,18 @@ export class CabinetHostService extends Service {
       if (primary !== undefined) return primary
     }
 
-    const preset: CabinetPresetId = this.resolveLiveAgentPreset(agent, rootSid)
-    return anonymousSeatForPreset(rootSid, preset)
+    const preset = this.resolveLiveAgentPreset(agent, rootSid)
+    return anonymousSeatForPreset(rootSid, preset ?? this.defaultConfiguredPreset())
   }
 
-  private resolveLiveAgentPreset(agent: Agent, rootSid: string): CabinetPresetId {
+  private resolveLiveAgentPreset(agent: Agent, rootSid: string): CabinetPresetId | undefined {
     const ap = getOptionalCtxService(this.ctx, 'agentPresets') as { composedPreset?: (c: Context) => string | undefined } | undefined
     const composed = typeof ap?.composedPreset === 'function' ? ap.composedPreset(agent.ctx) : undefined
-    if (isCabinetPreset(composed)) return composed
+    if (composed !== undefined) return isCabinetPreset(composed) ? composed : undefined
     const cachedSelf = this.sessionPreset.get(String(agent.id))
     if (cachedSelf !== undefined) return cachedSelf
     const headerPreset = agent.session.header.agentPreset
-    if (isCabinetPreset(headerPreset)) return headerPreset
+    if (headerPreset !== undefined) return isCabinetPreset(headerPreset) ? headerPreset : undefined
     return this.sessionPreset.get(rootSid) ?? this.defaultConfiguredPreset()
   }
 

@@ -112,6 +112,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-685](BUG-685-blueprint-pack-bypasses-mount-and-authorized-dir-boundaries.md) | 蓝图包可带 authorizedDirs / scope mount；compilePackDirectory 硬拒二者 | 2026-12-20 |
 | [BUG-687](BUG-687-import-seat-package-preserves-dispatch-and-retired-sessions.md) | seat package 导入保留 canDispatch/canConsult/retiredSessionIds；导入强制重置/剥离 | 2026-12-20 |
 
+| [BUG-695](BUG-695-headless-guard-fail-open-and-custom-row-id-gaps.md) | headless guard 被 agent undefined 早退短路 + 按 row id 检测/缺 loader fail-open；前置判定 + 按包名 + fail-closed | 2026-12-20 |
+| [BUG-708](BUG-708-undisabled-dsh-030-preset-chat-misclassified-as-primary-topic.md) | DSH 0.3.0 preset-chat 未禁 + 非 cabinet 预设回退成 primary-topic；禁 preset-chat + 未知预设 ephemeral | 2026-12-20 |
+
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。

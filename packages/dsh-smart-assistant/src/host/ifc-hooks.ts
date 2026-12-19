@@ -131,9 +131,10 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
 
   // Pure synchronous hard guard shared across pre-execute front AND irrevocable ctx.tools.guard
   const evaluateHardGuard = (exec: Readonly<ToolExecution>): string | undefined => {
-    if (exec.agent === undefined) return undefined
+    // BUG-695: the Headless fail-closed gate must run before any `exec.agent === undefined` escape.
     const headlessDeny = headlessOverlayRefusal(ctx)
     if (headlessDeny !== undefined) return headlessDeny
+    if (exec.agent === undefined) return undefined
     const guardCtx = host.buildHardGuardContext(exec.agent)
     const rawArgs = asRecord(exec.arguments)
     const baseDeny = checkHardGuardSync(guardCtx, exec.name, rawArgs)

@@ -295,6 +295,12 @@
 - id: preset-cordis
   disabled: true
 
+# DSH 0.3.0's web-app bundle adds a fifth coding preset (`chat`, with its own tool-web).
+# BUG-708: keep every non-cabinet preset disabled; an unknown preset must never fall back to a
+# cabinet role (resolveLiveAgentPreset now refuses non-cabinet presets).
+- id: preset-chat
+  disabled: true
+
 # Enable derived session full-text index lazily on first search (consumed by cabinet-general).
 - id: session-query-sqlite
   name: '@deepseek-ai/dsh-session-query-sqlite'
