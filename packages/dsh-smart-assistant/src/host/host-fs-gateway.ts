@@ -437,7 +437,9 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
         candidate = `${stem}-${qualifier}-${String(ordinal)}${ext}`
         ordinal += 1
       }
-      finalRel = candidate
+      // BUG-689: `candidate` is a leaf name; the index-relative path keeps the collection
+      // subdirectory (multi-collection `path: market`) so a collision does not escape to the root.
+      finalRel = relOf(join(input.targetDir, candidate))
     }
   }
 
@@ -495,16 +497,17 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
       catch (err) { try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }; throw err }
     }
     if (indexDoc === undefined) {
-      const lines = [
-        `id: ${meta.id}`,
-        `title: ${JSON.stringify(meta.title)}`,
-        `description: ${JSON.stringify(meta.description)}`,
-        `classification: ${meta.classification}`,
-        `trust: ${meta.trust}`,
-      ]
-      if (meta.trust === 'external-untrusted') lines.push('untrustedFiles:', `  - ${finalRel}`)
-      lines.push('')
-      writeIndex(lines.join('\n'))
+      // BUG-688: never hand-concatenate YAML — a file name like "{q4-secret.md" produced an
+      // unparseable index and silently downgraded confidentiality/trust on the next discovery.
+      const newDoc: Record<string, unknown> = {
+        id: meta.id,
+        title: meta.title,
+        description: meta.description,
+        classification: meta.classification,
+        trust: meta.trust,
+      }
+      if (meta.trust === 'external-untrusted') newDoc.untrustedFiles = [finalRel]
+      writeIndex(stringifyYaml(newDoc, { lineWidth: 0 }))
     } else {
       // Never silently downgrade a collection's classification (BUG-645). Trust is registered PER
       // DOCUMENT instead of ratcheted onto the collection (BUG-660): one external note must not
@@ -520,6 +523,8 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
         }
       }
       const wantedEntryId = input.indexEntryId ?? ''
+      let trustEntry: Record<string, unknown> = doc
+      let trustRoot = indexDir
       if (Array.isArray(doc.collections)) {
         for (const item of doc.collections) {
           if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
@@ -527,17 +532,23 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
           const itemId = typeof itemRec.id === 'string' ? itemRec.id.trim() : ''
           const itemPath = typeof itemRec.path === 'string' ? itemRec.path.trim() : '.'
           const owns = wantedEntryId !== '' ? itemId === wantedEntryId : itemPath === '.' || itemPath === './'
-          if (owns) ratchetClassification(itemRec)
+          if (!owns) continue
+          ratchetClassification(itemRec)
+          trustEntry = itemRec
+          trustRoot = itemPath === '.' || itemPath === './' ? indexDir : resolve(indexDir, itemPath)
         }
       } else {
         ratchetClassification(doc)
       }
       if (meta.trust === 'external-untrusted') {
-        const existing = Array.isArray(doc.untrustedFiles)
-          ? doc.untrustedFiles.filter((v): v is string => typeof v === 'string')
+        // BUG-676: multi-collection indexes read `untrustedFiles` from the owning entry, relative
+        // to that entry's collection root (not the index root).
+        const ownerRelative = relative(trustRoot, targetAbsPath).replaceAll('\\', '/')
+        const existing = Array.isArray(trustEntry.untrustedFiles)
+          ? trustEntry.untrustedFiles.filter((v): v is string => typeof v === 'string')
           : []
-        if (!existing.includes(finalRel)) {
-          doc.untrustedFiles = [...existing, finalRel]
+        if (!existing.includes(ownerRelative)) {
+          trustEntry.untrustedFiles = [...existing, ownerRelative]
           changed = true
         }
       }

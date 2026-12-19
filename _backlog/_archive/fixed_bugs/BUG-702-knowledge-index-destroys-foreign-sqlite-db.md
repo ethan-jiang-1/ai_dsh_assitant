@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-19
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-702：CabinetKnowledgeIndex.openDb() 外层 catch 捕获非自有库异常后调用 removeDbFiles 摧毁外部 SQLite 库
 
-> 严重级别：P1（数据丢失：指向非自有 SQLite 数据库时原表被直接清空覆写）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：排查中
+> 严重级别：P1（数据丢失：指向非自有 SQLite 数据库时原表被直接清空覆写）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：已修 ｜ 审查：agent — S2 回归 6/6 绿 · 相关 knowledge/ingest 7 文件 35/35 绿 · typecheck 5/5 · lint 0 ｜ 去向：none（修复与证据住本卡及新回归测试）
 
 ## 抓法
 
@@ -27,3 +27,14 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A：定义专用错误类 `ForeignSqliteDatabaseError`，外层 `catch` 遇该错误直接重抛，绝不调用 `removeDbFiles`（代价：极低）。
 - 方案 B：将数据库所有权校验移出重建 `try/catch` 块之外，并在抛错前关闭句柄（代价：同样清晰）。
+
+## 修好定义
+
+1. 预建含 foreign_data 表的外部 SQLite 库，CabinetKnowledgeIndex.search 不删该文件也不改其表；不抛崩（返回 lexical fallback 或等效无破坏结果）。
+2. 自有 kb-index 损坏时仍有自愈重建路径。
+3. 回归覆盖上述两条。
+
+## 修复落地（2026-12-20）
+
+- 变更：`src/core/knowledge/index-engine.ts` 引入 `ForeignKnowledgeIndexError`；外层 catch 遇此类直接 `sqliteUnavailable = true` 返回（不 `removeDbFiles`/不重建），自有库损坏自愈路径不变。
+- 回归：`tests/core/knowledge-round1-s2.spec.ts` BUG-702：预建 foreign_data 表的外部 SQLite 库经 search 后原表与原值仍在，search 退回 lexical 仍有命中。

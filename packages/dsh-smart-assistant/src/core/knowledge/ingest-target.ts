@@ -184,10 +184,18 @@ export function classifyIngestSourceKind(deskDir: string, resolvedTarget: string
 /** Normalize a source coordinate (deliverable directory, inbox file, URL) into a filename slug. */
 export function slugifyIngestSource(sourceRef: string | undefined, fallback = ''): string {
   const raw = (sourceRef ?? '').trim()
-  const tail = raw === ''
-    ? ''
-    : (raw.split(/[?#]/u)[0] ?? '').split(/[/\\]/u).filter(Boolean).pop() ?? ''
-  const base = tail === '' ? fallback : tail
+  const segments = raw === ''
+    ? []
+    : (raw.split(/[?#]/u)[0] ?? '').split(/[/\\]/u).filter(Boolean)
+  const tail = segments.pop() ?? ''
+  const stemLower = tail.replace(/\.[a-z0-9]{1,8}$/iu, '').toLowerCase()
+  // BUG-689: every deliverable bundle has a README.md. Using just the leaf name made all of them
+  // share one slug; carry the parent directory when the leaf is the conventional README.
+  const base = tail === ''
+    ? fallback
+    : (stemLower === 'readme' && segments.length > 0
+      ? `${segments[segments.length - 1] ?? ''}-${tail}`
+      : tail)
   return base
     .replace(/\.[a-z0-9]{1,8}$/iu, '')
     .replace(/[^a-z0-9\u4e00-\u9fff-]+/giu, '-')

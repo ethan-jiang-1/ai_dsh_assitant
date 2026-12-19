@@ -28,9 +28,6 @@
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
 | [BUG-675](./BUG-675-session-reference-guard-sealed-and-taint-bypass.md) | P0 | audit | 排查中 | `@session` 引用守卫放行直属 `cabinet-sealed` 子代理、丢失 `confidentialRead` 污点且冷会话 fail-open |
-| [BUG-676](./BUG-676-multi-collection-index-yaml-untrusted-laundering.md) | P0 | contract | 排查中 | 多集合 `index.yaml` 写入根级 `untrustedFiles` 而读取条目级字段，外部资料全部被洗白为 `curated` |
-| [BUG-677](./BUG-677-nested-knowledge-collection-confidential-leak.md) | P0 | contract | 排查中 | 嵌套知识集合（`path: '.'` 包含 `confidential` 子集合）向 `cabinet-external` 泄漏机密内容且免除机密污点 |
-| [BUG-678](./BUG-678-knowledge-scope-and-forbidden-dir-covers-bypass.md) | P0 | contract | 排查中 | `isForbiddenAuthorizedDir` 未判 covers 且显式 `shared`/`seat` 知识路径无边界校验允许越权索引机密区 |
 | [BUG-679](./BUG-679-ingest-knowledge-missing-source-taint-check.md) | P0 | audit | 排查中 | `ingest_knowledge` 未检查源文件 `isConfidentialReadTarget` / `isUntrustedReadTarget` |
 | [BUG-680](./BUG-680-remember-and-revise-memory-ignore-confidential-taint.md) | P0 | audit | 排查中 | `remember_preference` 与 `revise_memory` 忽略 `taint.confidentialRead` 并向 `cabinet-external` 广播 delta |
 | [BUG-681](./BUG-681-dream-ingests-sealed-private-skills-into-shared-proposals.md) | P0 | audit | 排查中 | DREAM 后台整理经 `listCabinetSkills()` 无过滤读入 `cabinet-sealed` 私有 `SKILL.md` 并产出共享提案 |
@@ -39,8 +36,6 @@
 | [BUG-684](./BUG-684-approved-external-subagent-dispatch-blocked-by-parent-confidential-taint.md) | P0 | audit | 排查中 | 经主人审批放行的 `cabinet_ask(to: external)` 子代理继承父会话 `confidentialRead`，公网工具被永久硬拒 |
 | [BUG-685](./BUG-685-blueprint-pack-bypasses-mount-and-authorized-dir-boundaries.md) | P0 | contract | 排查中 | 蓝图包编译器 `compilePackDirectory` 放行 `scope: mount` 知识源并缺失 `userHome`/`dshHome` 边界校验 |
 | [BUG-687](./BUG-687-import-seat-package-preserves-dispatch-and-retired-sessions.md) | P0 | contract | 排查中 | `importSeatPackage` 未剥离或拒绝 `canDispatch`、`canConsult` 与 `retiredSessionIds` |
-| [BUG-688](./BUG-688-ingest-unquoted-yaml-injection-and-failopen-discovery.md) | P0 | contract | 排查中 | `ingestFileIntoKnowledgeDir` 未转义 YAML 特殊字符且 `discoverKnowledgeDirectory` 解析失败后 fail-open 降级为 `internal`/`curated` |
-| [BUG-689](./BUG-689-multi-collection-filename-collision-escapes-subdir.md) | P1 | contract | 排查中 | 多集合子目录入库重名冲突时丢失子目录前缀写到知识库根，且 `slugifyIngestSource` 对 `README.md` 碰撞 |
 | [BUG-690](./BUG-690-mcp-resource-tool-policy-ignores-deny-and-taint.md) | P1 | contract | 排查中 | `evaluateMcpResourceTool` 忽略显式 `deny` 规则、将 `external-approval` 降级为 `read` 并硬编码 `requiresCleanOrigin: false` |
 | [BUG-691](./BUG-691-classify-mcp-tool-name-verbs-and-camelcase-gap.md) | P1 | contract | 排查中 | `classifyMcpToolName` 将落盘动词归为只读且未切分 camelCase 导致读写与外网判定失效 |
 | [BUG-695](./BUG-695-headless-guard-fail-open-and-custom-row-id-gaps.md) | P1 | audit | 排查中 | `headless-guard` 在 `exec.agent === undefined`、缺省 `loader`/`system-prompt` 或自定义 row ID 场景 fail-open |
@@ -50,7 +45,6 @@
 | [BUG-699](./BUG-699-background-consolidation-silent-overwrite-and-heading-delete.md) | P1 | contract | 排查中 | 后台记忆巩固在省略 `contradicts` 时静默覆盖既有条文并可删除 `#` 标题，且 `source.kind` 缺失 fail-open |
 | [BUG-700](./BUG-700-memory-anti-injection-and-conflict-delete-bypass.md) | P1 | contract | 排查中 | 记忆防注入漏过软连字符 `\u00AD` 与数字 IP 协议相对 URL，且 `applyConflictClaim` `[delete]` 可跨行误删 |
 | [BUG-701](./BUG-701-skill-frontmatter-failopen-on-invalid-tiers-or-empty-seats.md) | P1 | contract | 排查中 | `SKILL.md` Frontmatter 对非法 `tiers` 拼写或空 `seats: []` fail-open 为全档位/全席位可见且未拦软链 |
-| [BUG-702](./BUG-702-knowledge-index-destroys-foreign-sqlite-db.md) | P1 | contract | 排查中 | `CabinetKnowledgeIndex.openDb()` 外层 `catch` 捕获非自有库异常后调用 `removeDbFiles` 摧毁外部 SQLite 库 |
 | [BUG-703](./BUG-703-rule-proposal-revert-deletes-preexisting-standing-rule.md) | P1 | contract | 排查中 | `applyRuleProposalOnDisk` 命中 `alreadyPresent === true` 后，`revertRuleProposalOnDisk` 仍删行误删既有常驻规则 |
 | [BUG-704](./BUG-704-document-prints-number-sign-inversion-and-yi-rounding.md) | P1 | contract | 排查中 | `documentPrintsNumber` 将负金额（`-¥500` / `-$500` / `－500`）误判为正数 `+500` 且允许 `1 亿` 匹配 `100,000,049` |
 | [BUG-705](./BUG-705-ooxml-parser-turkish-i-desync-namespaced-xlsx-and-truncated-false.md) | P1 | contract | 排查中 | OOXML 解析器遇土耳其字母 `İ` 索引偏移破坏文本、带前缀 XLSX `<x:row>` 返回空，且截断后误报 `truncated: false` |

@@ -263,7 +263,8 @@ export function isForbiddenAuthorizedDir(
   }
   if (boundaries?.dshHome !== undefined) {
     if (covers(cleanNorm, boundaries.dshHome)) return `dshHome or its ancestor "${clean}" cannot be added to authorizedDirs`
-    if (insideOrEqual(cleanNorm, resolve(boundaries.dshHome, 'sessions'))) {
+    if (insideOrEqual(cleanNorm, resolve(boundaries.dshHome, 'sessions'))
+      || covers(cleanNorm, resolve(boundaries.dshHome, 'sessions'))) {
       return `DSH sessions directory "${clean}" cannot be added to authorizedDirs`
     }
     // BUG-666: `<dshHome>/sessions` was the only sub-tree named here, so a knowledge mount (or an
@@ -277,11 +278,18 @@ export function isForbiddenAuthorizedDir(
   }
   if (boundaries?.dataDir !== undefined) {
     if (covers(cleanNorm, boundaries.dataDir)) return `cabinet dataDir "${clean}" cannot be added to authorizedDirs`
-    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'confidential'))) {
+    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'confidential'))
+      || covers(cleanNorm, resolve(boundaries.dataDir, 'shared', 'confidential'))) {
       return `confidential vault "${clean}" cannot be added to authorizedDirs`
     }
-    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'dream'))) {
+    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'dream'))
+      || covers(cleanNorm, resolve(boundaries.dataDir, 'shared', 'dream'))) {
       return `DREAM control-plane directory "${clean}" cannot be added to authorizedDirs`
+    }
+    // BUG-678: a candidate that CONTAINS these protected subtrees (e.g. <dataDir>/shared or
+    // <dataDir>/advisors) is equally a grant over private content and must be rejected.
+    if (covers(cleanNorm, resolve(boundaries.dataDir, 'advisors'))) {
+      return `cabinet advisors directory "${clean}" cannot be added to authorizedDirs`
     }
   }
   return undefined

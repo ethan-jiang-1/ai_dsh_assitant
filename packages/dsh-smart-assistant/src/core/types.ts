@@ -272,6 +272,11 @@ export interface ResolvedKnowledgeCollection {
    * curated handbook that shares its directory, so trust is resolved PER DOCUMENT here.
    */
   readonly untrustedFiles: readonly string[]
+  /**
+   * Canonical roots of nested collections inside this collection root (BUG-677): enumeration and
+   * path matching must not attribute their files to this (possibly less classified) parent.
+   */
+  readonly excludedRoots?: readonly string[]
   readonly readOnly: boolean
   readonly docCount: number
   readonly source: 'pack' | 'seat' | 'discovered' | 'topics'

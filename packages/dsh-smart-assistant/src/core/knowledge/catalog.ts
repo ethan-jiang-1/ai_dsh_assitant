@@ -281,79 +281,118 @@ export function discoverKnowledgeDirectory(
   const indexPath = join(absDir, KNOWLEDGE_INDEX_FILE)
   const canonicalDir = resolveCanonicalSync(absDir, dataDir)
   if (existsSync(indexPath)) {
+    const lockedDown = (): readonly ResolvedKnowledgeCollection[] => {
+      // BUG-688: a present-but-unreadable index.yaml must never fall back to permissive defaults
+      // (internal / curated). Lock the directory down until the owner repairs the index.
+      const docCount = countKnowledgeDocuments(absDir)
+      if (docCount === 0) return []
+      return [{
+        id: defaults.defaultId,
+        title: defaults.defaultTitle,
+        description: defaults.defaultDescription,
+        scope: defaults.scope,
+        untrustedFiles: [],
+        path: defaults.relDir,
+        rootPath: canonicalDir,
+        classification: 'confidential',
+        trust: 'external-untrusted',
+        readOnly: true,
+        docCount,
+        source: 'discovered',
+      }]
+    }
+    let rawParsed: Record<string, unknown> | undefined
     try {
       const parsed = parseYamlDocument<unknown>(readFileSync(indexPath, 'utf8'), (v): v is unknown => v !== undefined)
-      if (parsed.kind === 'ok' && isPlainRecord(parsed.value)) {
-        const raw = parsed.value
-        if (Array.isArray(raw.collections)) {
-          const out: ResolvedKnowledgeCollection[] = []
-          for (const item of raw.collections) {
-            if (!isPlainRecord(item)) continue
-            const id = typeof item.id === 'string' && KNOWLEDGE_ID_RE.test(item.id.trim()) ? item.id.trim() : undefined
-            const title = typeof item.title === 'string' && item.title.trim() !== '' ? item.title.trim() : undefined
-            if (id === undefined || title === undefined) continue
-            const subPath = typeof item.path === 'string' && item.path.trim() !== '' ? item.path.trim() : '.'
-            if (subPath !== '.' && !isSafeRelativeSubpath(subPath)) continue
-            const colAbs = subPath === '.' ? absDir : resolve(absDir, subPath)
-            if (!isInsideDir(resolveCanonicalSync(colAbs, dataDir), canonicalDir)) continue
-            const cls = CLASSIFICATIONS.has(item.classification as KnowledgeClassification)
-              ? (item.classification as KnowledgeClassification)
-              : defaults.defaultClassification
-            const trust = TRUSTS.has(item.trust as KnowledgeTrust)
-              ? (item.trust as KnowledgeTrust)
-              : defaults.defaultTrust
-            const relDisplay = relative(resolve(dataDir), colAbs).replaceAll('\\', '/') || defaults.relDir
-            out.push({
-              id,
-              title,
-              description: typeof item.description === 'string' ? item.description.trim() : '',
-              scope: defaults.scope,
-              path: relDisplay,
-              rootPath: resolveCanonicalSync(colAbs, dataDir),
-              classification: cls,
-              trust,
-              untrustedFiles: resolveUntrustedFiles(absDir, item.untrustedFiles),
-              readOnly: true,
-              docCount: countKnowledgeDocuments(colAbs),
-              source: 'discovered',
-            })
-          }
-          if (out.length > 0) return out
-        }
-        // Single-collection index.yaml (`{ id, title, description, classification, trust }`)
-        const id = typeof raw.id === 'string' && KNOWLEDGE_ID_RE.test(raw.id.trim())
-          ? raw.id.trim()
-          : defaults.defaultId
-        const title = typeof raw.title === 'string' && raw.title.trim() !== ''
-          ? raw.title.trim()
-          : defaults.defaultTitle
-        const description = typeof raw.description === 'string' && raw.description.trim() !== ''
-          ? raw.description.trim()
-          : defaults.defaultDescription
-        const cls = CLASSIFICATIONS.has(raw.classification as KnowledgeClassification)
-          ? (raw.classification as KnowledgeClassification)
-          : defaults.defaultClassification
-        const trust = TRUSTS.has(raw.trust as KnowledgeTrust)
-          ? (raw.trust as KnowledgeTrust)
-          : defaults.defaultTrust
-        return [{
-          id,
-          title,
-          description,
-          scope: defaults.scope,
-          path: defaults.relDir,
-          rootPath: canonicalDir,
-          classification: cls,
-          trust,
-          untrustedFiles: resolveUntrustedFiles(absDir, raw.untrustedFiles),
-          readOnly: true,
-          docCount: countKnowledgeDocuments(absDir),
-          source: 'discovered',
-        }]
-      }
+      if (parsed.kind === 'ok' && isPlainRecord(parsed.value)) rawParsed = parsed.value
     } catch {
-      // Fall through to implicit discovery
+      rawParsed = undefined
     }
+    if (rawParsed !== undefined) {
+      const raw = rawParsed
+      if (Array.isArray(raw.collections)) {
+        const out: ResolvedKnowledgeCollection[] = []
+        for (const item of raw.collections) {
+          if (!isPlainRecord(item)) continue
+          const id = typeof item.id === 'string' && KNOWLEDGE_ID_RE.test(item.id.trim()) ? item.id.trim() : undefined
+          const title = typeof item.title === 'string' && item.title.trim() !== '' ? item.title.trim() : undefined
+          if (id === undefined || title === undefined) continue
+          const subPath = typeof item.path === 'string' && item.path.trim() !== '' ? item.path.trim() : '.'
+          if (subPath !== '.' && !isSafeRelativeSubpath(subPath)) continue
+          const colAbs = subPath === '.' ? absDir : resolve(absDir, subPath)
+          if (!isInsideDir(resolveCanonicalSync(colAbs, dataDir), canonicalDir)) continue
+          const cls = CLASSIFICATIONS.has(item.classification as KnowledgeClassification)
+            ? (item.classification as KnowledgeClassification)
+            : defaults.defaultClassification
+          const trust = TRUSTS.has(item.trust as KnowledgeTrust)
+            ? (item.trust as KnowledgeTrust)
+            : defaults.defaultTrust
+          const relDisplay = relative(resolve(dataDir), colAbs).replaceAll('\\', '/') || defaults.relDir
+          out.push({
+            id,
+            title,
+            description: typeof item.description === 'string' ? item.description.trim() : '',
+            scope: defaults.scope,
+            path: relDisplay,
+            rootPath: resolveCanonicalSync(colAbs, dataDir),
+            classification: cls,
+            trust,
+            // BUG-676: per-entry untrustedFiles are relative to that entry's collection root;
+            // a legacy top-level list was written by the old ingest and stays a union, never a drop.
+            untrustedFiles: [
+              ...new Set([
+                ...resolveUntrustedFiles(colAbs, item.untrustedFiles),
+                ...resolveUntrustedFiles(absDir, raw.untrustedFiles),
+              ]),
+            ],
+            readOnly: true,
+            docCount: countKnowledgeDocuments(colAbs),
+            source: 'discovered',
+          })
+        }
+        if (out.length > 0) {
+          // BUG-677: a parent collection (e.g. path ".") must not enumerate nested collections.
+          return out.map((col) => {
+            const excludedRoots = out
+              .filter(other => other !== col && isInsideDir(other.rootPath, col.rootPath))
+              .map(other => other.rootPath)
+            return excludedRoots.length > 0 ? { ...col, excludedRoots } : col
+          })
+        }
+        return lockedDown()
+      }
+      // Single-collection index.yaml (`{ id, title, description, classification, trust }`)
+      const id = typeof raw.id === 'string' && KNOWLEDGE_ID_RE.test(raw.id.trim())
+        ? raw.id.trim()
+        : defaults.defaultId
+      const title = typeof raw.title === 'string' && raw.title.trim() !== ''
+        ? raw.title.trim()
+        : defaults.defaultTitle
+      const description = typeof raw.description === 'string' && raw.description.trim() !== ''
+        ? raw.description.trim()
+        : defaults.defaultDescription
+      const cls = CLASSIFICATIONS.has(raw.classification as KnowledgeClassification)
+        ? (raw.classification as KnowledgeClassification)
+        : defaults.defaultClassification
+      const trust = TRUSTS.has(raw.trust as KnowledgeTrust)
+        ? (raw.trust as KnowledgeTrust)
+        : defaults.defaultTrust
+      return [{
+        id,
+        title,
+        description,
+        scope: defaults.scope,
+        path: defaults.relDir,
+        rootPath: canonicalDir,
+        classification: cls,
+        trust,
+        untrustedFiles: resolveUntrustedFiles(absDir, raw.untrustedFiles),
+        readOnly: true,
+        docCount: countKnowledgeDocuments(absDir),
+        source: 'discovered',
+      }]
+    }
+    return lockedDown()
   }
 
   const docCount = countKnowledgeDocuments(absDir)
@@ -404,6 +443,7 @@ export function resolveSeatKnowledgeCollections(
 ): readonly ResolvedKnowledgeCollection[] {
   const { dataDir, seat, sharedKnowledge, includeTopics = false, boundaries } = options
   const byId = new Map<string, ResolvedKnowledgeCollection>()
+  const discoveredCollections: ResolvedKnowledgeCollection[] = []
   const addIfPermitted = (col: ResolvedKnowledgeCollection): void => {
     if (!isPermittedForSeat(seat, col.classification)) return
     byId.set(col.id, col)
@@ -419,6 +459,7 @@ export function resolveSeatKnowledgeCollections(
     defaultClassification: 'internal',
     defaultTrust: 'curated',
   })) {
+    discoveredCollections.push(col)
     addIfPermitted(col)
   }
 
@@ -431,16 +472,39 @@ export function resolveSeatKnowledgeCollections(
   ): ResolvedKnowledgeCollection | undefined => {
     const abs = spec.scope === 'mount' ? expandMountPath(spec.path, boundaries?.userHome) : resolve(dataDir, spec.path)
     if (spec.scope === 'mount' && assertAllowedExternalRoot(abs, boundaries) !== undefined) return undefined
+    const canonicalAbs = resolveCanonicalSync(abs, dataDir)
+    // BUG-678: only a mount may point outside the host's own knowledge roots. An explicit
+    // `shared`/`seat` spec must stay inside its proper root (e.g. `shared/confidential` is
+    // not a shared knowledge collection).
+    if (spec.scope === 'shared') {
+      const sharedKnowledgeRoot = resolveCanonicalSync(join(dataDir, 'shared', 'knowledge'), dataDir)
+      if (!isInsideDir(canonicalAbs, sharedKnowledgeRoot)) return undefined
+    } else if (spec.scope === 'seat') {
+      const seatKnowledgeRoot = resolveCanonicalSync(join(dataDir, 'advisors', seat.id, 'knowledge'), dataDir)
+      if (!isInsideDir(canonicalAbs, seatKnowledgeRoot)) return undefined
+    }
+    // Merge disk-side metadata for the same root: an explicit declaration can raise but never
+    // downgrade classification, trust, or drop per-document untrustedFiles (BUG-678).
+    const discoveredMatch = discoveredCollections.find(c => c.rootPath === canonicalAbs)
+    const mergedClassification: KnowledgeClassification =
+      discoveredMatch !== undefined
+      && (discoveredMatch.classification === 'confidential'
+        || (discoveredMatch.classification === 'internal' && spec.classification === 'public'))
+        ? discoveredMatch.classification
+        : spec.classification
+    const mergedTrust: KnowledgeTrust = spec.trust === 'external-untrusted' || discoveredMatch?.trust === 'external-untrusted'
+      ? 'external-untrusted'
+      : spec.trust
     return {
       id: spec.id,
       title: spec.title,
       description: spec.description ?? '',
       scope: spec.scope,
       path: spec.path,
-      rootPath: resolveCanonicalSync(abs, dataDir),
-      classification: spec.classification,
-      trust: spec.trust,
-      untrustedFiles: [],
+      rootPath: canonicalAbs,
+      classification: mergedClassification,
+      trust: mergedTrust,
+      untrustedFiles: discoveredMatch?.untrustedFiles ?? [],
       readOnly: true,
       docCount: countKnowledgeDocuments(abs),
       source,
@@ -464,6 +528,7 @@ export function resolveSeatKnowledgeCollections(
     defaultClassification: seat.clearance === 'confidential' ? 'confidential' : 'internal',
     defaultTrust: 'curated',
   })) {
+    discoveredCollections.push(col)
     addIfPermitted(col)
   }
 
@@ -555,6 +620,7 @@ export function matchKnowledgeCollectionPath(
   for (const col of collections) {
     const root = fold(col.rootPath)
     if (!isInsideDir(target, root)) continue
+    if (col.excludedRoots !== undefined && col.excludedRoots.some(excluded => isInsideDir(target, fold(excluded)))) continue
     if (best === undefined || col.rootPath.length > best.rootPath.length) {
       best = col
     }

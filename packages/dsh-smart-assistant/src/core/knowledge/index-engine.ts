@@ -31,6 +31,9 @@ export type { KnowledgeSearchHit } from '../types.ts'
 export const CABINET_KB_SQLITE_APPLICATION_ID = 0x4341424B
 export const CABINET_KB_SQLITE_SCHEMA_VERSION = 3
 
+/** Raised when the configured kb-index path is a database this package must not touch (BUG-702). */
+class ForeignKnowledgeIndexError extends Error {}
+
 const CASE_FOLDING_PLATFORMS = new Set<NodeJS.Platform>(['darwin', 'win32'])
 
 function safeExtractDocumentLines(absolutePath: string): DocumentLinesResult {
@@ -116,6 +119,8 @@ function collectFilesForCollection(collection: ResolvedKnowledgeCollection): rea
     sortEntries: true,
     shouldStop: () => files.length >= MAX_FILES_PER_COLLECTION,
     onFile: (full, name, st) => {
+      if (collection.excludedRoots !== undefined
+        && collection.excludedRoots.some(root => isInsideDir(full, root))) return
       if (!INDEXABLE_EXTS.has(extname(name).toLowerCase())) return
       files.push({
         collection,
@@ -411,10 +416,10 @@ export class CabinetKnowledgeIndex {
         ).all() as Array<{ name: string }>).map(r => r.name)
 
         if (appId !== 0 && appId !== CABINET_KB_SQLITE_APPLICATION_ID) {
-          throw new Error(`kb-index database at "${this.dbPath}" belongs to another application`)
+          throw new ForeignKnowledgeIndexError(`kb-index database at "${this.dbPath}" belongs to another application`)
         }
         if (appId === 0 && tables.length > 0) {
-          throw new Error(`kb-index database at "${this.dbPath}" contains unrecognized tables`)
+          throw new ForeignKnowledgeIndexError(`kb-index database at "${this.dbPath}" contains unrecognized tables`)
         }
         if (appId === CABINET_KB_SQLITE_APPLICATION_ID && ver !== CABINET_KB_SQLITE_SCHEMA_VERSION) {
           db.exec('DROP TABLE IF EXISTS kb_docs_fts')
@@ -472,7 +477,13 @@ export class CabinetKnowledgeIndex {
     try {
       this.db = tryInit()
       return this.db
-    } catch {
+    } catch (error) {
+      // BUG-702: the built-in "delete and rebuild" recovery must never run for a foreign database —
+      // the ownership refusal has to surface instead of wiping the unrecognized file.
+      if (error instanceof ForeignKnowledgeIndexError) {
+        this.sqliteUnavailable = true
+        return undefined
+      }
       if (this.dbPath !== ':memory:') {
         removeDbFiles(this.dbPath)
         try {

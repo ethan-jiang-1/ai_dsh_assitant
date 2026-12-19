@@ -78,6 +78,13 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-694](BUG-694-symlink-traversal-in-fenced-deliverable-calc-and-safe-fs.md) | macOS 前缀下三入口软链逐段检查被跳过；canonical root 对齐的逐段 walk | 2026-12-20 |
 | [BUG-713](BUG-713-migrate-desk-uncanonicalized-path-infinite-recursion.md) | migrateDeskContents 未 canonical 比较导致无限递归；canonical 化后 isInsideDir | 2026-12-20 |
 
+| [BUG-676](BUG-676-multi-collection-index-yaml-untrusted-laundering.md) | 多集合 untrustedFiles 落点/基准错位；按 owning entry 相对 collection root 写读并合并 legacy | 2026-12-20 |
+| [BUG-677](BUG-677-nested-knowledge-collection-confidential-leak.md) | 嵌套 confidential 集合从父集合泄漏；excludedRoots 隔离父集合枚举与匹配 | 2026-12-20 |
+| [BUG-678](BUG-678-knowledge-scope-and-forbidden-dir-covers-bypass.md) | forbidden 根缺 covers 与 shared/seat 入口边界；补 covers + 显式 scope 边界 + 合并磁盘元数据 | 2026-12-20 |
+| [BUG-688](BUG-688-ingest-unquoted-yaml-injection-and-failopen-discovery.md) | index.yaml 手拼 YAML + 损坏 fail-open；改 stringify 与 lockedDown 兜底 | 2026-12-20 |
+| [BUG-689](BUG-689-multi-collection-filename-collision-escapes-subdir.md) | 子集合重名冲突逃出子目录 / README slug 碰撞；finalRel 保子目录 + README 带父段 | 2026-12-20 |
+| [BUG-702](BUG-702-knowledge-index-destroys-foreign-sqlite-db.md) | 外部 SQLite 被当损坏库删除；ForeignKnowledgeIndexError 拒绝并停止重建 | 2026-12-20 |
+
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。

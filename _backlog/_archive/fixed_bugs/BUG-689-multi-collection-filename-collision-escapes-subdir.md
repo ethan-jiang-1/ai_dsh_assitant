@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-19
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-689：多集合子目录入库重名冲突时丢失子目录前缀写到知识库根，且 slugifyIngestSource 对 README.md 碰撞
 
-> 严重级别：P1（文档落盘位置逃出目标集合目录并引发错误归档）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：排查中
+> 严重级别：P1（文档落盘位置逃出目标集合目录并引发错误归档）｜发现：2026-12-19（Round-1 深度对抗审计）｜状态：已修 ｜ 审查：agent — S2 回归 6/6 绿 · 相关 knowledge/ingest 7 文件 35/35 绿 · typecheck 5/5 · lint 0 ｜ 去向：none（修复与证据住本卡及新回归测试）
 
 ## 抓法
 
@@ -27,3 +27,14 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A：区分 `targetDir` 与叶文件名 `candidate`，`finalRel` 统一由 `relative(indexDir, targetAbsPath)` 计算，并对 `README.md` 拼入父目录名生成 slug（代价：调整同名文件默认命名）。
 - 方案 B：保持 `README.md` 文件名不变，仅修正 `finalRel` 计算并断言落盘路径位于 `targetDir` 内（代价：不解决多个交付物 `README.md` 共享 stem 误归档）。
+
+## 修好定义
+
+1. 多集合子目录重名冲突时 finalRel 保持子集合相对路径（仍在 targetDir 内），不逃到知识库根。
+2. slugifyIngestSource 对 README.md 带上父目录名（两个交付物的 README 生成不同 slug）。
+3. 回归覆盖上述两条。
+
+## 修复落地（2026-12-20）
+
+- 变更：`src/host/host-fs-gateway.ts` 重名退避分支 `finalRel = relOf(join(input.targetDir, candidate))`（保留子集合相对路径）；`src/core/knowledge/ingest-target.ts` `slugifyIngestSource` 对 README 叶名带上父目录段。
+- 回归：`tests/core/knowledge-round1-s2.spec.ts` BUG-689：两次 multi-collection README 落盘都留在 `market/` 下；两个交付物 README slug 不同。
