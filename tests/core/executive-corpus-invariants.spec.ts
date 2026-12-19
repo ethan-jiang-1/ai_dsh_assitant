@@ -207,7 +207,10 @@ describe('Executive bilingual & adversarial corpus invariants (cabinet-core)', (
       untrustedInput: false,
     })
     expect(cons.nextMemory).not.toContain('研发预算上限')
-    expect(cons.nextMemory).toContain('市场预算按 $& 120% 封顶')
+    // BUG-699: a rewrite without `contradicts` freezes as a conflict; the literal text is preserved there.
+    expect(cons.nextMemory).toContain('市场预算保持稳定')
+    expect(cons.nextMemory).not.toContain('$& 120%')
+    expect(cons.newConflicts.some(c => c.proposedClaim.includes('市场预算按 $& 120% 封顶'))).toBe(true)
     expect(cons.nextMemory).toContain('法务条款不变')
 
     // 3. Commitments round-trip with `<!--` / `-->` never loses `sourceSessionId`.

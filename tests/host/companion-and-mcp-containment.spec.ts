@@ -302,13 +302,28 @@ describe('Sentinel ToolPolicy, MCP 4-surface containment & Reference Companion B
       expect(genResSsrfBlock.isError).toBe(true)
       expect(readResultText(genResSsrfBlock)).toContain('[拒绝原因]')
 
-      const genResRead = await executeSingleTool(ctx, {
-        callId: ToolCallId('call-gen-res'),
-        name: 'read_mcp_resource',
-        arguments: { server: 'crm', uri: 'crm://account/1' },
-        agent: genAgent.agent,
-        signal: ctrl.signal,
+      // BUG-690: resource derivation now inherits crm's strictest server-tool risk (send_email's
+      // external-approval + requiresCleanOrigin), so this read needs explicit approval first.
+      genAgent.agent.session.append('turn/start', { turn: 1 })
+      let genResAsks = 0
+      const offGenResApproval = ctx.on('approval/request', async () => {
+        genResAsks += 1
+        return 'allowed-once'
       })
+      let genResRead: Awaited<ReturnType<typeof executeSingleTool>>
+      try {
+        genResRead = await executeSingleTool(ctx, {
+          callId: ToolCallId('call-gen-res'),
+          name: 'read_mcp_resource',
+          arguments: { server: 'crm', uri: 'crm://account/1' },
+          agent: genAgent.agent,
+          signal: ctrl.signal,
+        })
+      } finally {
+        offGenResApproval()
+        genAgent.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      }
+      expect(genResAsks).toBe(1)
       expect(genResRead.isError).toBe(false)
       expect(host.taint.effective(String(genAgent.agent.id)).untrustedInput).toBe(true)
 

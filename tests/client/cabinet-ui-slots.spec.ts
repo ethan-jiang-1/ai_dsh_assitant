@@ -229,6 +229,7 @@ function makeMockFetch() {
         scriptFile: 'calc.mjs',
         scriptContent: 'const net = 1300',
         verification: {
+          trust: 'host-recomputed',
           header: '算术复核全项通过 (1/1)',
           rows: [{ label: '净营收合计', value: '¥1,300 万', ok: true }],
         },
