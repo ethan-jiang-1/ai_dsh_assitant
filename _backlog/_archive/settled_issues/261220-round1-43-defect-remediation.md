@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-20
 ---
 
 # 收口：Round-1 对抗审计 43 项 P0/P1 缺陷全量修复（BUG-671–BUG-713）
 
-> 立卡：2026-12-20 ｜ 状态：待落地 ｜ 类型：Task ｜ 可关闭：否 ｜ 毕业：做现在 ｜ 去向：none
+> 立卡：2026-12-20 ｜ 状态：已结 ｜ 类型：Task ｜ 可关闭：是 ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — `VITEST_MAX_WORKERS=3 pnpm check` 945/945 + 17/17 门禁全绿，43/43 缺陷归档 ｜ 结案：2026-12-20
 > 授权：用户 2026-12-20 明示「好好审计审计，看他们的 root cause，然后盘算盘算，计划一下如何把所有的bug都修复了」「静默自主推进」「终极目标是所有的bug都要修好」。
 
 **问题与期望结果：** Round-1 对抗审计开出 43 张缺陷卡（18 P0 / 25 P1，BUG-671–BUG-713，`_backlog/bugs/`，源 commit 6bf9f00）并停于 `排查中`。期望：按仓内缺陷状态机逐条复核 root cause、落地修复并附红绿回归守卫，最终 43 张卡全部 `已修` 归档、活跃清单清空、`pnpm check` 全绿。
@@ -28,6 +28,12 @@ opened: 2026-12-20
 2. 每个缺陷至少有 1 条对应回归测试/守卫（修复前红、修复后绿，留存证据）。
 3. `pnpm check` 全绿（build / typecheck / lint / dup / test / verify）；`pnpm verify` Gate 15 与 `Next BUG ID` 一致。
 4. 无 `vendor/dsh` 改动；无安全边界放松；`docs/` 合同同步时点准确。
+
+## 收口结论（2026-12-20）
+
+- 43/43（18 P0 + 25 P1）经 S1–S10 逐片复核根因 → `修复就绪`（写 `## 修好定义`）→ 红绿回归 → `修复落地` → `已修` 归档；活跃 bug 清单清空，归档索引 43 行补齐。
+- 回归：各片新增/更新的专门测试与既有相关 suite 全绿（各片证据见切片台账）；最终 `VITEST_MAX_WORKERS=3 pnpm check` → 945 executed / 945 passed / 0 failed（131 files）+ verify 17/17；`pnpm verify --fast` 16 passed / 1 skipped。
+- 备注：默认高并发下 gate-sampling 与 assembled-web-boot 在满载时曾出现超时，单独复跑各自全绿（2/2、11/11）；最终以限 3 worker 的完整 `pnpm check` 收口。未改 `vendor/dsh`，每片独立提交（`git log` 可查）。
 
 ## 切片台账
 
