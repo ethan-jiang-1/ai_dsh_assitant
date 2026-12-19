@@ -27,13 +27,8 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-675](./BUG-675-session-reference-guard-sealed-and-taint-bypass.md) | P0 | audit | 排查中 | `@session` 引用守卫放行直属 `cabinet-sealed` 子代理、丢失 `confidentialRead` 污点且冷会话 fail-open |
-| [BUG-679](./BUG-679-ingest-knowledge-missing-source-taint-check.md) | P0 | audit | 排查中 | `ingest_knowledge` 未检查源文件 `isConfidentialReadTarget` / `isUntrustedReadTarget` |
-| [BUG-680](./BUG-680-remember-and-revise-memory-ignore-confidential-taint.md) | P0 | audit | 排查中 | `remember_preference` 与 `revise_memory` 忽略 `taint.confidentialRead` 并向 `cabinet-external` 广播 delta |
-| [BUG-681](./BUG-681-dream-ingests-sealed-private-skills-into-shared-proposals.md) | P0 | audit | 排查中 | DREAM 后台整理经 `listCabinetSkills()` 无过滤读入 `cabinet-sealed` 私有 `SKILL.md` 并产出共享提案 |
 | [BUG-682](./BUG-682-verify-deliverable-forges-host-recomputed-receipt-for-unexecuted-script.md) | P0 | contract | 排查中 | `verify_deliverable` 对未执行脚本路径（`recomputed === 0`）仍签发 `host-recomputed` 绿标回执 |
 | [BUG-683](./BUG-683-document-reader-inflate-budget-uncharged-dos.md) | P0 | contract | 排查中 | `document-reader.ts` `inflateWithinBudget` 在异常路径未扣减预算，28 KB 恶意 DOCX/PDF 可同步锁死主线程 |
-| [BUG-684](./BUG-684-approved-external-subagent-dispatch-blocked-by-parent-confidential-taint.md) | P0 | audit | 排查中 | 经主人审批放行的 `cabinet_ask(to: external)` 子代理继承父会话 `confidentialRead`，公网工具被永久硬拒 |
 | [BUG-685](./BUG-685-blueprint-pack-bypasses-mount-and-authorized-dir-boundaries.md) | P0 | contract | 排查中 | 蓝图包编译器 `compilePackDirectory` 放行 `scope: mount` 知识源并缺失 `userHome`/`dshHome` 边界校验 |
 | [BUG-687](./BUG-687-import-seat-package-preserves-dispatch-and-retired-sessions.md) | P0 | contract | 排查中 | `importSeatPackage` 未剥离或拒绝 `canDispatch`、`canConsult` 与 `retiredSessionIds` |
 | [BUG-690](./BUG-690-mcp-resource-tool-policy-ignores-deny-and-taint.md) | P1 | contract | 排查中 | `evaluateMcpResourceTool` 忽略显式 `deny` 规则、将 `external-approval` 降级为 `read` 并硬编码 `requiresCleanOrigin: false` |
@@ -49,7 +44,6 @@
 | [BUG-704](./BUG-704-document-prints-number-sign-inversion-and-yi-rounding.md) | P1 | contract | 排查中 | `documentPrintsNumber` 将负金额（`-¥500` / `-$500` / `－500`）误判为正数 `+500` 且允许 `1 亿` 匹配 `100,000,049` |
 | [BUG-705](./BUG-705-ooxml-parser-turkish-i-desync-namespaced-xlsx-and-truncated-false.md) | P1 | contract | 排查中 | OOXML 解析器遇土耳其字母 `İ` 索引偏移破坏文本、带前缀 XLSX `<x:row>` 返回空，且截断后误报 `truncated: false` |
 | [BUG-706](./BUG-706-bootstrap-corrupt-pack-lock-resurrects-on-second-boot.md) | P1 | contract | 排查中 | 损坏的 `.pack-lock.json` 在第 1 次启动先被隔离再抛错，导致第 2 次启动视为新家并复活已删文件 |
-| [BUG-707](./BUG-707-dispatch-error-wakeup-omits-untrusted-wrapping.md) | P1 | contract | 排查中 | `composeSettlementWakeupBatch` 在 `status === 'error'` 时未对外部不可信回复包裹 `<untrusted_external_data>` |
 | [BUG-708](./BUG-708-undisabled-dsh-030-preset-chat-misclassified-as-primary-topic.md) | P1 | audit | 排查中 | `cabinet-core.patch.yml` 未禁用 DSH 0.3.0 新增 `preset-chat`，`chat` 会话被回退误判为 `primary-topic` |
 | [BUG-709](./BUG-709-source-linked-reader-fails-open-to-green-on-undefined-trust.md) | P1 | audit | 排查中 | `SourceLinkedReader` 在 `verificationTrust === undefined` 时渲染绿色「机械复核结果」，且 `row.ok` 未校验宿主复算 |
 | [BUG-710](./BUG-710-inline-growth-card-and-routes-missing-risk-gate-and-validation.md) | P1 | audit | 排查中 | 内联 `GrowthProposalCard` 缺失二次风险确认与涉密标签，且成长路由 `resolve` 透传未校验 `edits` 并漏转 `allowedActions` |

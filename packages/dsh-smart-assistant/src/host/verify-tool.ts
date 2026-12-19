@@ -391,7 +391,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           const hitSid = String(hit.header.id)
           const rawPreset = hit.header.agentPreset
           const preset = rawPreset === undefined || rawPreset === '' ? 'unknown' : rawPreset
-          const hitTaint = host.taint.effective(hitSid, host.parentChainOf(hitSid))
+          const hitTaint = host.effectiveSessionTaint(hitSid)
           const isExternal = preset === 'cabinet-external' || hitTaint.untrustedInput
           if (isExternal) touchedExternal = true
           // BUG-144(c) + BUG-204: a `cabinet-sealed` hit or any runtime-tainted session (e.g. a

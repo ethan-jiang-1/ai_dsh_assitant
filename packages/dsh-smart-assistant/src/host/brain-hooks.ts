@@ -306,7 +306,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         // BUG-375: serialize read-modify-write under `brain:all` and validate provenance against
         // prompt-injection / untrusted URLs before persisting.
         return host.withBrainWriteLock('brain:all', async () => {
-          const taint = host.taint.effective(sid, host.parentChainOf(sid))
+          const taint = host.effectiveSessionTaint(sid)
           const norm = normalizeMemoryBullet(composed, { untrustedContext: taint.untrustedInput })
           const rejectReason = !norm.ok
             ? norm.error
@@ -389,6 +389,36 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
               targetFile: target,
               bullet: norm.bullet,
               reason: 'This session has read external web content; queued as a 1-click confirmation banner above the composer.',
+            }
+          }
+          // BUG-680: confidentialRead sessions must not auto-write a shared memory (and then
+          // broadcast a seat-less delta to cabinet-external). Queue a principal confirmation.
+          if (taint.confidentialRead) {
+            const proposal = createMemoryProposal({
+              targetFile: target,
+              bullet: norm.bullet,
+              origin,
+              untrustedContext: false,
+              confidentialContext: true,
+              attention: 'decision',
+              status: 'pending',
+              sessionId: sid,
+              sourceKind: 'user_chat',
+              ...provenance,
+              ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
+            })
+            saveMemoryProposals(host.dataDir, [...existingList, proposal])
+            recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+              op: 'pending',
+              targetFile: target,
+              reason: 'confidential_context',
+            }, { logger: log })
+            return {
+              status: 'pending_confirmation',
+              proposalId: proposal.id,
+              targetFile: target,
+              bullet: norm.bullet,
+              reason: 'This session has read confidential material; queued for principal confirmation before writing a shared memory.',
             }
           }
           const facade = ctx.get('cabinetMemoryWrites')
@@ -538,12 +568,20 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         }
 
         return host.withBrainWriteLock('brain:all', async () => {
-          const taint = host.taint.effective(sid, host.parentChainOf(sid))
+          const taint = host.effectiveSessionTaint(sid)
           if (taint.untrustedInput) {
             return {
               status: 'rejected',
               targetFile: target,
               reason: 'Untrusted session cannot revise or delete standing memories; ask the principal to update it in the Memory panel.',
+            }
+          }
+          // BUG-680: same unresolved-leak hazard as remember_preference for confidentialRead.
+          if (taint.confidentialRead) {
+            return {
+              status: 'rejected',
+              targetFile: target,
+              reason: 'Confidential-tainted session cannot revise or delete standing memories; ask the principal to update it in the Memory panel.',
             }
           }
 
@@ -751,7 +789,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     const userPath = join(host.dataDir, 'USER.md')
     const currentMemory = readSafeUtf8(memoryPath)
     const currentUser = readSafeUtf8(userPath)
-    const taint = host.taint.effective(sid, host.parentChainOf(sid))
+    const taint = host.effectiveSessionTaint(sid)
 
     const prompt = buildReflectionPrompt({
       seatDisplayName: seat.displayName,

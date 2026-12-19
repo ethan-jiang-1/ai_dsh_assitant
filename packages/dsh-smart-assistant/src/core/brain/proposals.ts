@@ -188,6 +188,7 @@ export function createMemoryProposal(input: CreateMemoryProposalInput): MemoryPr
     bullet: input.bullet,
     origin: input.origin,
     untrustedContext: input.untrustedContext,
+    ...(input.confidentialContext === true ? { confidentialContext: true } : {}),
     status: input.status,
     createdAt: input.nowIso ?? new Date().toISOString(),
     sessionId: input.sessionId,
@@ -219,6 +220,7 @@ function isProposalRecord(value: unknown): value is MemoryProposalRecord {
     && typeof r.bullet === 'string'
     && (r.origin === 'user-explicit' || r.origin === 'reflection' || r.origin === 'model-synthesis')
     && typeof r.untrustedContext === 'boolean'
+    && (r.confidentialContext === undefined || typeof r.confidentialContext === 'boolean')
     && (r.status === 'pending' || r.status === 'applied' || r.status === 'reverted' || r.status === 'dismissed' || r.status === 'superseded')
     && typeof r.createdAt === 'string'
     && typeof r.sessionId === 'string'

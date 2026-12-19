@@ -240,7 +240,7 @@ export class CabinetGrowthCoordinator {
     const own = agent.session.ownEvents()
     const out: SleepCorrectionSample[] = []
     const seat = this.host.resolveEffectiveSeat(agent)
-    const taint = this.host.taint.effective(sid, this.host.parentChainOf(sid))
+    const taint = this.host.effectiveSessionTaint(sid)
     const confidentialContext = taint.confidentialRead || seat.preset === 'cabinet-sealed' || seat.clearance === 'confidential'
     for (const rawEv of own) {
       const ev = asEventRecord(rawEv)
@@ -422,9 +422,8 @@ export class CabinetGrowthCoordinator {
         : input.callerSeat.id)
 
     const taint = input.sessionId !== undefined
-      ? this.host.taint.effective(input.sessionId, this.host.parentChainOf(input.sessionId))
+      ? this.host.effectiveSessionTaint(input.sessionId)
       : { untrustedInput: false, confidentialRead: false }
-
     const slug = input.slug !== undefined && input.slug.trim() !== ''
       ? slugifySkillName(input.slug, 'playbook')
       : slugifySkillName(input.title, 'playbook')
@@ -627,8 +626,13 @@ export class CabinetGrowthCoordinator {
     const targetSeat = targetScope === 'shared' ? input.callerSeat : (this.host.getSeatById(targetScope) ?? input.callerSeat)
 
     const taint = input.sessionId !== undefined
-      ? this.host.taint.effective(input.sessionId, this.host.parentChainOf(input.sessionId))
+      ? this.host.effectiveSessionTaint(input.sessionId)
       : { untrustedInput: false, confidentialRead: false }
+    // BUG-679: the SOURCE file's own path classification matters as much as the caller's session
+    // taint — a clean session must not launder a confidential or external-untrusted path into the
+    // KB without ever reading it first.
+    const sourceConfidential = this.host.isConfidentialReadTarget(input.sourceAbsPath, this.host.deskDir, input.callerSeat.id)
+    const sourceUntrusted = this.host.isUntrustedReadTarget(input.sourceAbsPath, this.host.deskDir, input.callerSeat)
 
     const requestedClass: KnowledgeClassification = input.classification
       ?? (targetScope !== 'shared' && targetSeat.clearance === 'confidential' ? 'confidential' : 'internal')
@@ -636,7 +640,7 @@ export class CabinetGrowthCoordinator {
       return { ok: false, statusCode: 400, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
     }
     const targetIsExternal = targetScope !== 'shared' && targetSeat.preset === 'cabinet-external'
-    if (taint.confidentialRead && targetIsExternal && input.principalInitiated !== true) {
+    if ((taint.confidentialRead || sourceConfidential) && targetIsExternal && input.principalInitiated !== true) {
       return {
         ok: false,
         statusCode: 403,
@@ -645,7 +649,7 @@ export class CabinetGrowthCoordinator {
     }
     // Lite-IFC guard (BUG-640): never allow a confidential-tainted session (or sealed deliverable) to
     // auto-apply into shared non-confidential KB, an external/internal seat, or another seat's KB without explicit human confirm.
-    const sourceMayCarryConfidential = taint.confidentialRead
+    const sourceMayCarryConfidential = taint.confidentialRead || sourceConfidential
       || (input.sourceKind === 'deliverable' && input.callerSeat.preset === 'cabinet-sealed')
     const confidentialLeakRisk = sourceMayCarryConfidential && (
       requestedClass !== 'confidential'
@@ -656,7 +660,10 @@ export class CabinetGrowthCoordinator {
     // a cabinet-external deliverable is web-sourced by construction, so it can never be `curated`.
     const effectiveTrust: KnowledgeTrust = deriveIngestTrust({
       ...(input.trust !== undefined ? { requested: input.trust } : {}),
-      sessionUntrusted: taint.untrustedInput,
+      // A principal-initiated HTTP ingest (the panel's "ingest inbox/deliverable" action) is an
+      // explicit vouching act — the BUG-665 contract keeps that drop curated. Only a model-side
+      // clean-session ingest gains untrusted trust from an inbox/attachment source path.
+      sessionUntrusted: taint.untrustedInput || (sourceUntrusted && input.principalInitiated !== true),
       // BUG-665: the author's tier applies to every source kind, not only `deliverable`.
       authorPreset: input.callerSeat.preset,
       sourceKind: input.sourceKind,

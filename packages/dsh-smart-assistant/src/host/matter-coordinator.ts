@@ -735,7 +735,7 @@ export class MatterCoordinator {
     prefix: string,
   ): void {
     const host = this.ctx.cabinetHost
-    const originTaint = host.taint.effective(originSessionId, host.parentChainOf(originSessionId))
+    const originTaint = host.effectiveSessionTaint(originSessionId)
     if (originTaint.confidentialRead) {
       host.taint.markConfidential(targetSid, `${prefix}-origin:${originSessionId}`)
     }

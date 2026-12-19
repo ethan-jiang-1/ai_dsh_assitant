@@ -87,6 +87,8 @@ export interface MemoryProposalRecord {
   readonly bullet: string
   readonly origin: MemoryProposalOrigin
   readonly untrustedContext: boolean
+  /** True when the proposing session held `confidentialRead` taint (BUG-680). */
+  readonly confidentialContext?: boolean
   readonly status: MemoryProposalStatus
   readonly createdAt: string
   readonly sessionId: string

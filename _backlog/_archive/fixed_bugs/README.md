@@ -85,6 +85,13 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-689](BUG-689-multi-collection-filename-collision-escapes-subdir.md) | 子集合重名冲突逃出子目录 / README slug 碰撞；finalRel 保子目录 + README 带父段 | 2026-12-20 |
 | [BUG-702](BUG-702-knowledge-index-destroys-foreign-sqlite-db.md) | 外部 SQLite 被当损坏库删除；ForeignKnowledgeIndexError 拒绝并停止重建 | 2026-12-20 |
 
+| [BUG-675](BUG-675-session-reference-guard-sealed-and-taint-bypass.md) | @session 放行 sealed 子代理 / 冷会话 fail-open / 污点漏传；直系也判 sealed + fail-closed + markConfidential | 2026-12-20 |
+| [BUG-679](BUG-679-ingest-knowledge-missing-source-taint-check.md) | ingest 源文件路径未分类；补 isConfidentialReadTarget / isUntrustedReadTarget（principalInitiated 保留背书） | 2026-12-20 |
+| [BUG-680](BUG-680-remember-and-revise-memory-ignore-confidential-taint.md) | confidentialRead 记忆工具；remember 转 pending + confidentialContext，revise 拒绝 | 2026-12-20 |
+| [BUG-681](BUG-681-dream-ingests-sealed-private-skills-into-shared-proposals.md) | DREAM 读入 sealed 私有技能；skills 输入过滤 bundled/shared/primary-owned | 2026-12-20 |
+| [BUG-684](BUG-684-approved-external-subagent-dispatch-blocked-by-parent-confidential-taint.md) | 审批放行专席子代理继承父 confidentialRead；effectiveSessionTaint 对绑定专席隔离 | 2026-12-20 |
+| [BUG-707](BUG-707-dispatch-error-wakeup-omits-untrusted-wrapping.md) | 派单 error 回复漏 untrusted 包；error 分支同样 wrap | 2026-12-20 |
+
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。

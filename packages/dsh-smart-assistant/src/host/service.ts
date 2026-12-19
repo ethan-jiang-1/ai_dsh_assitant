@@ -623,6 +623,20 @@ export class CabinetHostService extends Service {
   }
 
   /**
+   * Effective Lite-IFC taint for a session. A host-bound specialist subagent created by
+   * `cabinet_ask` was cleared through the cross-seat approval gate, so it does NOT inherit its
+   * caller's taint (the caller is tainted when the dispatch settles — BUG-684). Anonymous
+   * subagents still inherit their ancestor chain.
+   *
+   * @param sessionId - Session whose effective taint is needed.
+   * @returns Effective untrusted/confidential taint state.
+   */
+  effectiveSessionTaint(sessionId: string): ReturnType<TaintTracker['effective']> {
+    const ancestors = this.getSubagentSeatBinding(sessionId) !== undefined ? [] : this.parentChainOf(sessionId)
+    return this.taint.effective(sessionId, ancestors)
+  }
+
+  /**
    * Resolve root ancestor session ID (returns `sessionId` itself for root sessions).
    * @param sessionId - Session identifier to resolve.
    * @returns Root ancestor session identifier.
@@ -903,7 +917,7 @@ export class CabinetHostService extends Service {
       sessionCwd: this.resolveSessionCwd(agent),
       knowledgeCollections: this.resolveSeatKnowledge(seat, false),
       toolPolicy: this.toolPolicySnapshot,
-      sessionTaint: this.taint.effective(sid, this.parentChainOf(sid)),
+      sessionTaint: this.effectiveSessionTaint(sid),
       ...(this.restrictionFailedSessions.has(sid) ? { restrictionFailed: true } : {}),
       ...(allowedAttachmentPaths.length > 0 ? { allowedAttachmentPaths } : {}),
     }

@@ -29,11 +29,13 @@ import {
   listDreamRuns,
   loadConflicts,
   loadDreamRun,
+  loadGrowthProposals,
   loadDreamStaging,
   loadDreamState,
   loadMemoryApply,
   loadMemoryProposals,
   recordGrowthHit,
+  recordGrowthNegativeFeedback,
   saveConflicts,
   saveDreamRun,
   saveDreamState,
@@ -937,5 +939,30 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     expect(pressureRes.reason).toBe('budget_pressure_75pct')
     await pressureRes.runPromise
     expect(h.llmCalls).toHaveLength(1)
+  })
+
+  it('BUG-681: DREAM input excludes cabinet-sealed private SKILL.md bodies from its skills set', async () => {
+    const h = await createMinimalDreamContext({
+      defaultModel: { provider: 'mock', model: 'mock-low' },
+      llmOutput: JSON.stringify({ operations: [] }),
+    })
+    await h.facade.whenReady()
+    const manifest = h.host.getManifest()
+    const sealed = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const sealedSkillDir = join(h.dataDir, 'advisors', sealed.id, 'skills', 'sealed-playbook')
+    mkdirSync(sealedSkillDir, { recursive: true })
+    writeFileSync(join(sealedSkillDir, 'SKILL.md'), [
+      '---', 'name: sealed-playbook', 'description: sealed private playbook', '---', 'SEALED_SKILL_BODY_681',
+    ].join('\n'), 'utf8')
+    // Two negative feedbacks would normally make sleep synthesis emit a `sleep-patch` growth proposal
+    // carrying `skillBody` — the sealed body must never become such a proposal.
+    recordGrowthNegativeFeedback(h.dataDir, 'skills', 'sealed-playbook', 'sealed note')
+    recordGrowthNegativeFeedback(h.dataDir, 'skills', 'sealed-playbook', 'sealed note')
+
+    const res = await h.dream.requestDream('manual')
+    await res.runPromise
+    const proposals = JSON.stringify(loadGrowthProposals(h.dataDir))
+    expect(proposals).not.toContain('SEALED_SKILL_BODY_681')
+    expect(proposals).not.toContain('sealed-playbook')
   })
 })

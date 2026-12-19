@@ -151,7 +151,7 @@ export function formatCabinetDiagnostics(
       lines.push('- (no active bound sessions)')
     } else {
       for (const sid of sids) {
-        const eff = host.taint.effective(sid, host.parentChainOf(sid))
+        const eff = host.effectiveSessionTaint(sid)
         const seat = manifest.seats.find(s => s.currentSessionId === sid)
         const matter = matterBySid.get(sid)
         const subInfo = subagentSeatMap.get(sid) ?? (host.getSubagentSeatBinding(sid)?.seatId)
@@ -200,7 +200,7 @@ export function formatCabinetDiagnostics(
   const activeDispatches = roster?.getActiveDispatches() ?? []
   const inboxArrivals = roster?.getInboxArrivals() ?? []
   const currentTaint = currentSessionId !== undefined
-    ? host.taint.effective(currentSessionId, host.parentChainOf(currentSessionId))
+    ? host.effectiveSessionTaint(currentSessionId)
     : undefined
 
   const launchEnvLine = readLaunchEnvProvenance(ctx)

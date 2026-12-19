@@ -1063,7 +1063,16 @@ export class DreamCoordinator {
     const cleanProposals = allMemoryProposals.filter(p => !p.untrustedContext && p.dreamRunId === undefined)
     const existingGrowthProposals = loadGrowthProposals(dataDir)
     const growthSvc = this.ctx.get('cabinetGrowth')
-    const skills = growthSvc?.listCabinetSkills() ?? []
+    const allSkills = growthSvc?.listCabinetSkills() ?? []
+    // BUG-681: `listCabinetSkills` is the management-panel listing (all seats). DREAM's read-only
+    // input must not sweep cabinet-sealed / non-primary private SKILL.md bodies into its prompt.
+    const skills = allSkills.filter((skill) => {
+      if (skill.scope !== 'seat') return true
+      if (primary === undefined || skill.ownerSeatId !== primary.id) return false
+      if ((skill.tiers ?? []).includes('cabinet-sealed')) return false
+      if (Array.isArray(skill.seats) && skill.seats.length > 0 && !skill.seats.includes(primary.id)) return false
+      return this.host.getSeatById(primary.id)?.preset !== 'cabinet-sealed'
+    })
     const telemetry = loadGrowthTelemetry(dataDir)
     const budget = computeMemoryPromptBudget(userMd, sharedMd)
     const sourceFingerprint = computeDreamSourceFingerprint({

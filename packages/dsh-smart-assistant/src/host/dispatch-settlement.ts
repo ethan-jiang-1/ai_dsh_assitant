@@ -79,8 +79,13 @@ export function composeSettlementWakeupBatch(input: {
     if (live.status === 'error') {
       deliveredBatch.push(item)
       const boundedErrorReply = spillOversizedDispatchReply(deskDir, live.dispatchId, reply, warn)
+      // BUG-707: an external seat's error text is still untrusted web content; wrap it exactly as
+      // the completed branch does before it reaches the caller's context.
+      const errorBody = preset === 'cabinet-external' || live.taintProvenance === 'web-tainted'
+        ? wrapUntrustedExternalContent(`${live.toSeatId}:${live.dispatchId}`, boundedErrorReply)
+        : boundedErrorReply
       sections.push(
-        `[${live.dispatchId}] ${live.toDisplayName} 在处理「${live.title}」时执行失败（${live.reason ?? 'error'}）：\n${boundedErrorReply}`,
+        `[${live.dispatchId}] ${live.toDisplayName} 在处理「${live.title}」时执行失败（${live.reason ?? 'error'}）：\n${errorBody}`,
       )
       continue
     }

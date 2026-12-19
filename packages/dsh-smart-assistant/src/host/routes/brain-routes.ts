@@ -615,7 +615,7 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
     }
   }
 
-  const untrustedContext = host.taint.effective(sessionId, host.parentChainOf(sessionId)).untrustedInput
+  const untrustedContext = host.effectiveSessionTaint(sessionId).untrustedInput
   // BUG-422: preserve `[label](url)` link text as `label` and strip untrusted bare URLs before normalization.
   const withoutLinks = rawText
     .replace(/```[\s\S]*?```/gu, ' ')
