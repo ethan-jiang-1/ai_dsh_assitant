@@ -186,7 +186,9 @@ export function exportSeatPackage(options: {
     'knowledge(mount|confidential)',
     'recommendedIntegrations(secrets|localPaths)',
     'primary',
+    'canDispatch',
     'canConsult',
+    'retiredSessionIds',
   ]
   mkdirSync(outDir, { recursive: true })
   const written: string[] = []
@@ -292,7 +294,14 @@ export function importSeatPackage(options: {
     return corrupt(`seat "${targetId}" already exists in "${dataDir}" (pass --id <new-id> to rename)`)
   }
 
-  const importedSeat: SeatSpec = parsed.value.seat
+  // BUG-687: imported packages may not carry delegation authority or local runtime identity. These
+  // fields belong to the local principal's topology, never to a distributable seat template.
+  const { retiredSessionIds: _retiredSessionIds, ...importedWithoutRuntime } = parsed.value.seat
+  const importedSeat: SeatSpec = {
+    ...importedWithoutRuntime,
+    canDispatch: false,
+    canConsult: [],
+  }
   let nextSeats: readonly SeatSpec[] = [...loaded.value.seats, importedSeat]
   let connectedToPrimary = false
   const packLoaded = loadHomePackManifest(dataDir)

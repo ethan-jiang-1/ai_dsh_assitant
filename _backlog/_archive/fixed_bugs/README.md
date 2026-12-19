@@ -109,6 +109,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-690](BUG-690-mcp-resource-tool-policy-ignores-deny-and-taint.md) | MCP 资源工具丢显式 deny 且硬编码 read/requiresCleanOrigin:false；显式规则先行 + merge 继承最严 risk/taint | 2026-12-20 |
 | [BUG-691](BUG-691-classify-mcp-tool-name-verbs-and-camelcase-gap.md) | MCP 工具名不切 camelCase 且落盘动词误判只读；切词 + write 动词扩表 | 2026-12-20 |
 
+| [BUG-685](BUG-685-blueprint-pack-bypasses-mount-and-authorized-dir-boundaries.md) | 蓝图包可带 authorizedDirs / scope mount；compilePackDirectory 硬拒二者 | 2026-12-20 |
+| [BUG-687](BUG-687-import-seat-package-preserves-dispatch-and-retired-sessions.md) | seat package 导入保留 canDispatch/canConsult/retiredSessionIds；导入强制重置/剥离 | 2026-12-20 |
+
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。

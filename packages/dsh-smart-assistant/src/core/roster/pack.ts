@@ -564,6 +564,14 @@ export function compilePackDirectory(packDir: string): ReadResult<CompiledCabine
     if (seatRaw.kind !== 'ok') return seatRaw
     const parsedSeat = parseAndValidateSeatYaml(seatRaw.value, seatId, { dataDir: resolve(packDir) })
     if (parsedSeat.kind !== 'ok') return parsedSeat
+    // BUG-685: a distributable blueprint pack must not bind host-specific authority/paths. The
+    // principal adds authorizedDirs / mount collections to the installed <cabinetHome>/cabinet.yaml.
+    if (parsedSeat.value.seat.authorizedDirs.length > 0) {
+      return corrupt(`pack "${pack.id}" seat "${seatId}" must not declare host authorizedDirs (a blueprint pack cannot ship local absolute paths)`)
+    }
+    if ((parsedSeat.value.seat.knowledge ?? []).some(col => col.scope === 'mount')) {
+      return corrupt(`pack "${pack.id}" seat "${seatId}" must not declare scope: "mount" knowledge (blueprint packs cannot bind host directories)`)
+    }
     seats.push(parsedSeat.value.seat)
     for (const r of parsedSeat.value.routines) {
       if (seenRoutineIds.has(r.id)) {
