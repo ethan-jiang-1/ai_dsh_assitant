@@ -1,5 +1,5 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P1
 opened: 2026-12-19
 source: contract
