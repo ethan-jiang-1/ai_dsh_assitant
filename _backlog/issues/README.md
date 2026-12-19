@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261220-round1-43-defect-remediation](./261220-round1-43-defect-remediation.md) | Task | 待落地 | Round-1 对抗审计 43 项 P0/P1 缺陷全量修复（BUG-671–BUG-713） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
