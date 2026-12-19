@@ -366,12 +366,16 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             }
           }
 
-          if (taint.untrustedInput) {
+          const queuePendingConfirmation = (
+            kind: 'untrusted_context' | 'confidential_context',
+            message: string,
+          ) => {
             const proposal = createMemoryProposal({
               targetFile: target,
               bullet: norm.bullet,
               origin,
-              untrustedContext: true,
+              untrustedContext: kind === 'untrusted_context',
+              ...(kind === 'confidential_context' ? { confidentialContext: true } : {}),
               attention: 'decision',
               status: 'pending',
               sessionId: sid,
@@ -383,45 +387,29 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
               op: 'pending',
               targetFile: target,
-              reason: 'untrusted_context',
+              reason: kind,
             }, { logger: log })
             return {
               status: 'pending_confirmation',
               proposalId: proposal.id,
               targetFile: target,
               bullet: norm.bullet,
-              reason: 'This session has read external web content; queued as a 1-click confirmation banner above the composer.',
+              reason: message,
             }
+          }
+          if (taint.untrustedInput) {
+            return queuePendingConfirmation(
+              'untrusted_context',
+              'This session has read external web content; queued as a 1-click confirmation banner above the composer.',
+            )
           }
           // BUG-680: confidentialRead sessions must not auto-write a shared memory (and then
           // broadcast a seat-less delta to cabinet-external). Queue a principal confirmation.
           if (taint.confidentialRead) {
-            const proposal = createMemoryProposal({
-              targetFile: target,
-              bullet: norm.bullet,
-              origin,
-              untrustedContext: false,
-              confidentialContext: true,
-              attention: 'decision',
-              status: 'pending',
-              sessionId: sid,
-              sourceKind: 'user_chat',
-              ...provenance,
-              ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
-            })
-            saveMemoryProposals(host.dataDir, [...existingList, proposal])
-            recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-              op: 'pending',
-              targetFile: target,
-              reason: 'confidential_context',
-            }, { logger: log })
-            return {
-              status: 'pending_confirmation',
-              proposalId: proposal.id,
-              targetFile: target,
-              bullet: norm.bullet,
-              reason: 'This session has read confidential material; queued for principal confirmation before writing a shared memory.',
-            }
+            return queuePendingConfirmation(
+              'confidential_context',
+              'This session has read confidential material; queued for principal confirmation before writing a shared memory.',
+            )
           }
           const facade = ctx.get('cabinetMemoryWrites')
           const rejectRemember = (reason: string) => {

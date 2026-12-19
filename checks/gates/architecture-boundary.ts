@@ -12,27 +12,11 @@ import { existsSync } from 'node:fs'
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { guardDirectExecution, parseCordisYaml, parseCordisYamlWithJsMarkers, stripCodeComments, type SourceFileInput } from './shared.ts'
+import { collectCordisRows } from './composition.ts'
 import { TIER_FORBIDDEN_PLUGIN_SLUGS } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** Flatten Cordis `insert` / plugin-list wrappers so nested rows are not invisible to a gate. */
-function flattenCordisRows(rows: unknown): Record<string, unknown>[] {
-  if (!Array.isArray(rows)) return []
-  const out: Record<string, unknown>[] = []
-  for (const row of rows) {
-    if (!isRecord(row)) continue
-    if (Array.isArray(row.insert)) {
-      out.push(...flattenCordisRows(row.insert))
-      continue
-    }
-    out.push(row)
-    if (Array.isArray(row.plugins)) out.push(...flattenCordisRows(row.plugins))
-    if (row.group === true && Array.isArray(row.config)) out.push(...flattenCordisRows(row.config))
-    else if (isRecord(row.config) && Array.isArray(row.config.plugins)) out.push(...flattenCordisRows(row.config.plugins))
-  }
-  return out
-}
 
 const SHOWCASE_SEAT_LITERAL = /['"](?:chief|secretary|research|finance)['"]/g
 
@@ -195,7 +179,7 @@ export function sidebarPreservationProblems(input: { yamlFiles: readonly SourceF
     } catch {
       continue
     }
-    for (const row of flattenCordisRows(docs)) {
+    for (const row of collectCordisRows(docs)) {
       if (row.id === 'ui-sidebar' && row.disabled !== undefined && row.disabled !== false) {
         problems.push(`${file.path}: disables native ui-sidebar — V2 must preserve native ui-sidebar/ui-workspace`)
       }
@@ -254,17 +238,17 @@ export function presetIsolationProblems(input: {
   for (const source of input.vendorPatchFiles ?? []) {
     try {
       const parsed = parseCordisYaml(source.text)
-      if (Array.isArray(parsed)) vendorRows.push(...flattenCordisRows(parsed))
+      if (Array.isArray(parsed)) vendorRows.push(...collectCordisRows(parsed))
     } catch { /* malformed vendor patch is reported by the vendor gate, not here */ }
   }
   const vendorHasCwdTool = vendorRows.some(r => r.id === 'tool-working-directory')
-  const allRows = flattenCordisRows(rows)
+  const allRows = collectCordisRows(rows)
   const cwdDisabled = allRows.some(r => r.id === 'tool-working-directory' && r.disabled === true)
   if (vendorHasCwdTool && !cwdDisabled) {
     problems.push('bundle patches: must disable global `tool-working-directory` (`disabled: true`)')
   }
 
-  const inserted = rows.flatMap(r => (isRecord(r) && Array.isArray(r.insert) ? flattenCordisRows(r.insert) : []))
+  const inserted = rows.flatMap(r => (isRecord(r) && Array.isArray(r.insert) ? collectCordisRows(r.insert) : []))
   const presets = new Map<string, Record<string, unknown>[]>()
   for (const row of inserted) {
     if (isRecord(row) && row.name === '@deepseek-ai/dsh-agent-preset' && isRecord(row.config) && typeof row.config.id === 'string') {

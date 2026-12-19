@@ -409,6 +409,41 @@ export class MemoryWriteFacade {
     }
   }
 
+  /**
+   * Restore linked proposal/conflict state and record a suppression after this apply record has
+   * been undone or force-reverted (shared by the normal undo and needs_attention exit paths).
+   */
+  private revertLinkedMemoryRecords(rec: MemoryApplyRecord, nowIso: string): void {
+    if (rec.proposalId !== undefined) {
+      const loadedProps = loadMemoryProposals(this.host.dataDir)
+      if (loadedProps.kind === 'ok' && loadedProps.value.some(p => p.id === rec.proposalId && p.status === 'applied')) {
+        const nextProps = loadedProps.value.map(p => (p.id === rec.proposalId && p.status === 'applied'
+          ? { ...p, status: 'reverted' as const }
+          : p))
+        saveMemoryProposals(this.host.dataDir, nextProps)
+      }
+    }
+
+    if (rec.conflictId !== undefined) {
+      const loadedConflicts = loadConflicts(this.host.dataDir)
+      if (loadedConflicts.kind === 'ok' && loadedConflicts.value.some(c => c.id === rec.conflictId && c.status === 'accept_proposed')) {
+        const nextConflicts = loadedConflicts.value.map((c) => {
+          if (c.id === rec.conflictId && c.status === 'accept_proposed') {
+            const { resolvedAt: _drop, ...rest } = c
+            return { ...rest, status: 'pending' as const }
+          }
+          return c
+        })
+        saveConflicts(this.host.dataDir, nextConflicts)
+      }
+    }
+
+    if (rec.opKey !== undefined && (rec.sourceKind === 'dream_apply' || rec.sourceKind === 'auto_clean')) {
+      addDreamSuppression(this.host.dataDir, rec.opKey, 'reverted', nowIso)
+    }
+
+  }
+
   private finalizeLinkedRecordsOnRecoveredCommit(rec: MemoryApplyRecord): void {
     const dataDir = this.host.dataDir
     if (rec.proposalId !== undefined) {
@@ -658,33 +693,7 @@ export class MemoryWriteFacade {
     }
     saveMemoryApply(this.host.dataDir, updated)
 
-    if (rec.proposalId !== undefined) {
-      const loadedProps = loadMemoryProposals(this.host.dataDir)
-      if (loadedProps.kind === 'ok' && loadedProps.value.some(p => p.id === rec.proposalId && p.status === 'applied')) {
-        const nextProps = loadedProps.value.map(p => (p.id === rec.proposalId && p.status === 'applied'
-          ? { ...p, status: 'reverted' as const }
-          : p))
-        saveMemoryProposals(this.host.dataDir, nextProps)
-      }
-    }
-
-    if (rec.conflictId !== undefined) {
-      const loadedConflicts = loadConflicts(this.host.dataDir)
-      if (loadedConflicts.kind === 'ok' && loadedConflicts.value.some(c => c.id === rec.conflictId && c.status === 'accept_proposed')) {
-        const nextConflicts = loadedConflicts.value.map((c) => {
-          if (c.id === rec.conflictId && c.status === 'accept_proposed') {
-            const { resolvedAt: _drop, ...rest } = c
-            return { ...rest, status: 'pending' as const }
-          }
-          return c
-        })
-        saveConflicts(this.host.dataDir, nextConflicts)
-      }
-    }
-
-    if (rec.opKey !== undefined && (rec.sourceKind === 'dream_apply' || rec.sourceKind === 'auto_clean')) {
-      addDreamSuppression(this.host.dataDir, rec.opKey, 'reverted', nowIso)
-    }
+    this.revertLinkedMemoryRecords(rec, nowIso)
 
     appendDreamJournal(this.host.dataDir, {
       timestamp: nowIso,
@@ -755,30 +764,8 @@ export class MemoryWriteFacade {
         updatedAt: nowIso,
       }
       saveMemoryApply(this.host.dataDir, updated)
-      if (rec.proposalId !== undefined) {
-        const loadedProps = loadMemoryProposals(this.host.dataDir)
-        if (loadedProps.kind === 'ok' && loadedProps.value.some(p => p.id === rec.proposalId && p.status === 'applied')) {
-          saveMemoryProposals(this.host.dataDir, loadedProps.value.map(p => (p.id === rec.proposalId && p.status === 'applied'
-            ? { ...p, status: 'reverted' as const }
-            : p)))
-        }
-      }
-      if (rec.conflictId !== undefined) {
-        const loadedConflicts = loadConflicts(this.host.dataDir)
-        if (loadedConflicts.kind === 'ok' && loadedConflicts.value.some(c => c.id === rec.conflictId && c.status === 'accept_proposed')) {
-          const nextConflicts = loadedConflicts.value.map((c) => {
-            if (c.id === rec.conflictId && c.status === 'accept_proposed') {
-              const { resolvedAt: _drop, ...rest } = c
-              return { ...rest, status: 'pending' as const }
-            }
-            return c
-          })
-          saveConflicts(this.host.dataDir, nextConflicts)
-        }
-      }
-      if (rec.opKey !== undefined && (rec.sourceKind === 'dream_apply' || rec.sourceKind === 'auto_clean')) {
-        addDreamSuppression(this.host.dataDir, rec.opKey, 'reverted', nowIso)
-      }
+      this.revertLinkedMemoryRecords(rec, nowIso)
+
       appendDreamJournal(this.host.dataDir, {
         timestamp: nowIso,
         kind: 'needs_attention_force_reverted',

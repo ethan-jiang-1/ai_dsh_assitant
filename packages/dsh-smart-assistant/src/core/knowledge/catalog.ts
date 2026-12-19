@@ -280,26 +280,30 @@ export function discoverKnowledgeDirectory(
 
   const indexPath = join(absDir, KNOWLEDGE_INDEX_FILE)
   const canonicalDir = resolveCanonicalSync(absDir, dataDir)
+  const defaultCollection = (
+    classification: KnowledgeClassification,
+    trust: KnowledgeTrust,
+    docCount: number,
+  ): readonly ResolvedKnowledgeCollection[] => [{
+    id: defaults.defaultId,
+    title: defaults.defaultTitle,
+    description: defaults.defaultDescription,
+    scope: defaults.scope,
+    untrustedFiles: [],
+    path: defaults.relDir,
+    rootPath: canonicalDir,
+    classification,
+    trust,
+    readOnly: true,
+    docCount,
+    source: 'discovered',
+  }]
   if (existsSync(indexPath)) {
     const lockedDown = (): readonly ResolvedKnowledgeCollection[] => {
       // BUG-688: a present-but-unreadable index.yaml must never fall back to permissive defaults
       // (internal / curated). Lock the directory down until the owner repairs the index.
       const docCount = countKnowledgeDocuments(absDir)
-      if (docCount === 0) return []
-      return [{
-        id: defaults.defaultId,
-        title: defaults.defaultTitle,
-        description: defaults.defaultDescription,
-        scope: defaults.scope,
-        untrustedFiles: [],
-        path: defaults.relDir,
-        rootPath: canonicalDir,
-        classification: 'confidential',
-        trust: 'external-untrusted',
-        readOnly: true,
-        docCount,
-        source: 'discovered',
-      }]
+      return docCount === 0 ? [] : defaultCollection('confidential', 'external-untrusted', docCount)
     }
     let rawParsed: Record<string, unknown> | undefined
     try {
@@ -397,20 +401,7 @@ export function discoverKnowledgeDirectory(
 
   const docCount = countKnowledgeDocuments(absDir)
   if (docCount === 0) return []
-  return [{
-    id: defaults.defaultId,
-    title: defaults.defaultTitle,
-    description: defaults.defaultDescription,
-    scope: defaults.scope,
-    untrustedFiles: [],
-    path: defaults.relDir,
-    rootPath: canonicalDir,
-    classification: defaults.defaultClassification,
-    trust: defaults.defaultTrust,
-    readOnly: true,
-    docCount,
-    source: 'discovered',
-  }]
+  return defaultCollection(defaults.defaultClassification, defaults.defaultTrust, docCount)
 }
 
 function isPermittedForSeat(seat: SeatSpec, classification: KnowledgeClassification): boolean {

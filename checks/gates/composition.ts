@@ -53,7 +53,7 @@ function personaSharedRule(prefix: string): string | undefined {
   return undefined
 }
 
-function collectCordisRows(rows: unknown): Record<string, unknown>[] {
+export function collectCordisRows(rows: unknown): Record<string, unknown>[] {
   if (!Array.isArray(rows)) return []
   const out: Record<string, unknown>[] = []
   for (const row of rows) {
