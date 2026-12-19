@@ -254,12 +254,12 @@ export class MemoryWriteFacade {
   /**
    * Resolve a `needs_attention` record to one of the two terminal states.
    * @param opId - Identifier of the `needs_attention` apply record.
-   * @param resolution - Chosen terminal resolution (`resolved_keep_current` or `resolved_reapplied`).
+   * @param resolution - Chosen terminal resolution (`resolved_keep_current`, `resolved_reapplied`, or `resolved_force_reverted`).
    * @returns Updated apply record and disk state when reapplied.
    */
   async resolveNeedsAttention(
     opId: string,
-    resolution: 'resolved_keep_current' | 'resolved_reapplied',
+    resolution: 'resolved_keep_current' | 'resolved_reapplied' | 'resolved_force_reverted',
   ): Promise<ResolveAttentionResult> {
     await this.readyPromise
     return this.host.withBrainWriteLock('brain:all', () => this.resolveNeedsAttentionLocked(opId, resolution))
@@ -709,7 +709,7 @@ export class MemoryWriteFacade {
 
   private async resolveNeedsAttentionLocked(
     opId: string,
-    resolution: 'resolved_keep_current' | 'resolved_reapplied',
+    resolution: 'resolved_keep_current' | 'resolved_reapplied' | 'resolved_force_reverted',
   ): Promise<ResolveAttentionResult> {
     const pre = this.loadRecordAndBoundary(opId, 'needs_attention')
     if (!pre.ok) return pre
@@ -731,6 +731,67 @@ export class MemoryWriteFacade {
         detail: `Principal resolved ${rec.opId} by keeping current disk content.`,
       })
       return { ok: true, record: updated }
+    }
+
+    if (resolution === 'resolved_force_reverted') {
+      // BUG-696: the recovery tab's 「强制回滚到修改前」 must restore the PRE-EDIT snapshot, not
+      // replay the intended change forward (`resolved_reapplied`).
+      const snap = readDreamSnapshot(this.host.dataDir, rec.beforeSnapshot)
+      if (snap.kind !== 'ok') {
+        return { ok: false, status: 500, error: `Cannot read pre-edit snapshot "${rec.beforeSnapshot}" for ${rec.opId}.` }
+      }
+      const nextText = snap.value
+      const capErr = checkMemoryCap(currentText, nextText, rec.targetFile)
+      if (capErr !== undefined) return { ok: false, status: 422, error: capErr }
+      writeDreamSnapshot(this.host.dataDir, currentText)
+      const written = await writeBrainFile(boundary, rec.targetFile, nextText)
+      if (!written.ok) return { ok: false, status: written.status, error: written.error }
+
+      const nextHash = sha256TextHex(nextText)
+      const updated: MemoryApplyRecord = {
+        ...rec,
+        status: 'resolved_force_reverted',
+        afterHash: nextHash,
+        updatedAt: nowIso,
+      }
+      saveMemoryApply(this.host.dataDir, updated)
+      if (rec.proposalId !== undefined) {
+        const loadedProps = loadMemoryProposals(this.host.dataDir)
+        if (loadedProps.kind === 'ok' && loadedProps.value.some(p => p.id === rec.proposalId && p.status === 'applied')) {
+          saveMemoryProposals(this.host.dataDir, loadedProps.value.map(p => (p.id === rec.proposalId && p.status === 'applied'
+            ? { ...p, status: 'reverted' as const }
+            : p)))
+        }
+      }
+      if (rec.conflictId !== undefined) {
+        const loadedConflicts = loadConflicts(this.host.dataDir)
+        if (loadedConflicts.kind === 'ok' && loadedConflicts.value.some(c => c.id === rec.conflictId && c.status === 'accept_proposed')) {
+          const nextConflicts = loadedConflicts.value.map((c) => {
+            if (c.id === rec.conflictId && c.status === 'accept_proposed') {
+              const { resolvedAt: _drop, ...rest } = c
+              return { ...rest, status: 'pending' as const }
+            }
+            return c
+          })
+          saveConflicts(this.host.dataDir, nextConflicts)
+        }
+      }
+      if (rec.opKey !== undefined && (rec.sourceKind === 'dream_apply' || rec.sourceKind === 'auto_clean')) {
+        addDreamSuppression(this.host.dataDir, rec.opKey, 'reverted', nowIso)
+      }
+      appendDreamJournal(this.host.dataDir, {
+        timestamp: nowIso,
+        kind: 'needs_attention_force_reverted',
+        opId: rec.opId,
+        targetFile: rec.targetFile,
+        detail: `Principal resolved ${rec.opId} by force-reverting to the pre-edit snapshot.`,
+      })
+      const revertSeatScope = seatIdFromBrainKey(rec.targetFile)
+      this.host.recordMemoryChange(
+        `Force-reverted ${rec.targetFile}: ${rec.summary ?? rec.opId}`,
+        revertSeatScope !== undefined ? { seatId: revertSeatScope } : undefined,
+      )
+      return { ok: true, record: updated, sha256: nextHash, text: nextText }
     }
 
     const nextText = replayLinePatchForward(currentText, rec.linePatch)

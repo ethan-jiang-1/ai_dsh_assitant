@@ -573,6 +573,7 @@ export function applyRuleProposalOnDisk(
       resolvedAt: new Date().toISOString(),
       writtenRelPath: relPath,
       appliedBullet: applied.normalizedBullet,
+      ...(applied.alreadyPresent ? { appliedNoop: true } : {}),
       ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
       previousContent: prevContent,
     },
@@ -590,6 +591,18 @@ export function revertRuleProposalOnDisk(
   }
   const absPath = resolveContainedPath(dataDir, relPath, ['shared/', 'USER.md'])
   if (absPath === undefined) return { ok: false, reason: `Rule revert path escapes cabinet home: "${relPath}".` }
+  // BUG-703: an `alreadyPresent` apply wrote nothing, so reverting must not delete the pre-existing
+  // standing rule — only close the proposal's lifecycle.
+  if (proposal.appliedNoop === true) {
+    return {
+      ok: true,
+      record: {
+        ...proposal,
+        status: 'reverted',
+        resolvedAt: new Date().toISOString(),
+      },
+    }
+  }
   const bullet = proposal.appliedBullet ?? stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s*/u, '').trim()
   if (bullet === '') {
     return { ok: false, reason: 'Rule proposal lacks appliedBullet text for revert.' }

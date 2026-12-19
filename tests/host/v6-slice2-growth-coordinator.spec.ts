@@ -556,12 +556,33 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     }))
     expect(revertPendingRes.status).toBe(409)
 
+    // BUG-710: untrusted HTTP `edits` payloads are validated (unknown fields and wrong types 400).
+    const badEditsRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', id: propId, decision: 'confirm', edits: { title: 123, classification: 'invalid' } }),
+    }))
+    expect(badEditsRes.status).toBe(400)
+    const unknownEditsRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', id: propId, decision: 'confirm', edits: { bogus: 'x' } }),
+    }))
+    expect(unknownEditsRes.status).toBe(400)
+    expect(existsSync(skillPath)).toBe(false)
+
     const confirmRes = await handleGrowth(harness.ctx, harness.host, roster, new Request('http://cabinet.local/api/cabinet.growth', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'resolve', id: propId, decision: 'confirm' }),
     }))
     expect(confirmRes.status).toBe(200)
+    const confirmBody = await confirmRes.json() as {
+      record?: { allowedActions?: readonly string[] }
+      growthProposals?: Array<{ allowedActions?: readonly string[] }>
+    }
+    expect(confirmBody.record?.allowedActions).toContain('revert')
+    expect((confirmBody.growthProposals ?? []).every(p => Array.isArray(p.allowedActions))).toBe(true)
     expect(existsSync(skillPath)).toBe(true)
 
     // Dismissing or re-confirming an applied skill proposal MUST fail 409 without orphaning disk file

@@ -112,6 +112,7 @@ const VALID_APPLY_STATUS = new Set<MemoryApplyStatus>([
   'needs_attention',
   'resolved_keep_current',
   'resolved_reapplied',
+  'resolved_force_reverted',
 ])
 
 const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,120}$/u

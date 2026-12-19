@@ -97,6 +97,15 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-704](BUG-704-document-prints-number-sign-inversion-and-yi-rounding.md) | 负金额/负号被当正数、1 亿匹配 100000049；符号归一化 + 单位 1e-9 门槛 | 2026-12-20 |
 | [BUG-705](BUG-705-ooxml-parser-turkish-i-desync-namespaced-xlsx-and-truncated-false.md) | XML tag lowercase 偏移/命名空间 xlsx 为空/startLine>1 截断不报；regex 原串匹配 + clipped | 2026-12-20 |
 
+| [BUG-696](BUG-696-dream-recovery-tab-inverted-rollback-semantics.md) | DREAM 回滚按钮发正向重放 + confirmUntrusted 硬编码；新增 resolved_force_reverted 恢复 beforeSnapshot、二次确认 | 2026-12-20 |
+| [BUG-697](BUG-697-dream-cancelled-staging-resurrection-and-lease-fencing.md) | DREAM 取消未清 staging/ABORTED 复活/租约围栏不全；清 staging、跳过 ABORTED、generation/expiresAt/activeRunId 校验 | 2026-12-20 |
+| [BUG-698](BUG-698-inverse-line-patch-noop-on-autoclean-duplicate-undo.md) | 重复行 auto_clean 撤销 no-op；inverse 不再 existingSet 去重 + 真 noop 报错 | 2026-12-20 |
+| [BUG-699](BUG-699-background-consolidation-silent-overwrite-and-heading-delete.md) | 巩固无 contradicts 静默 rewrite / 删 # 标题；冻结冲突 + bullet-only + source.kind 严格 user | 2026-12-20 |
+| [BUG-700](BUG-700-memory-anti-injection-and-conflict-delete-bypass.md) | 软连字符与数字 IP URL 注入 + [delete] 误删；Cf 清洗 + URL 分支 + 只删 existingClaim | 2026-12-20 |
+| [BUG-703](BUG-703-rule-proposal-revert-deletes-preexisting-standing-rule.md) | alreadyPresent 规则撤回误删原行；appliedNoop 标记 + revert 不删 | 2026-12-20 |
+| [BUG-709](BUG-709-source-linked-reader-fails-open-to-green-on-undefined-trust.md) | SourceLinkedReader undefined trust 变绿；仅 host-recomputed 白名单 | 2026-12-20 |
+| [BUG-710](BUG-710-inline-growth-card-and-routes-missing-risk-gate-and-validation.md) | 内联 Growth 卡片缺风险确认 / routes edits 校验与 allowedActions；二次确认 + parseGrowthEdits + 视图 | 2026-12-20 |
+
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。

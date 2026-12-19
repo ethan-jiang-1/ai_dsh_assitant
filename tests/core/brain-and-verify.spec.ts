@@ -17,6 +17,7 @@ import {
   isDeliverableClosedOrVoid,
   collectDeliverableDirs,
   composeMemoryBullet,
+  applyMemoryOperation,
   createMemoryProposal,
   enqueueConflict,
   extractDocumentText,
@@ -877,9 +878,21 @@ describe('consolidation and commitments ledger', () => {
 
   it('keeps replacement text literal and deletes only the addressed line', () => {
     const current = ['- **定位**：只做平台', '- **备注**：平台相关的旧理由', '- 其他：与平台无关'].join('\n')
+    // BUG-699: a rewrite without `contradicts` is frozen as a conflict instead of auto-applied.
     const rewrite = apply(JSON.stringify({ operations: [{ op: 'rewrite', targetText: '- **定位**：只做平台', text: '- **定位**：$& 只做平台（新）', importance: 4 }] }), current)
-    expect(rewrite.nextMemory).toContain('$& 只做平台（新）')
-    expect(rewrite.nextMemory).not.toContain('只做平台（新）只做平台')
+    expect(rewrite.nextMemory).toBe(current)
+    expect(rewrite.newConflicts).toHaveLength(1)
+    expect(rewrite.newConflicts[0]?.proposedClaim).toContain('$& 只做平台（新）')
+
+    // The replacement text is still literal when the direct memory operation applies it.
+    const direct = applyMemoryOperation(current, {
+      operation: 'rewrite', bullet: '- **定位**：$& 只做平台（新）', targetLines: ['- **定位**：只做平台'],
+    }, 'USER.md')
+    expect(direct.ok).toBe(true)
+    if (direct.ok) {
+      expect(direct.nextText).toContain('$& 只做平台（新）')
+      expect(direct.nextText).not.toContain('只做平台（新）只做平台')
+    }
 
     const del = apply(JSON.stringify({ operations: [{ op: 'delete', targetText: '- **备注**：平台相关的旧理由', importance: 3 }] }), current)
     expect(del.nextMemory).toContain('其他：与平台无关')

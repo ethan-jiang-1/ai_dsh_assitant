@@ -79,10 +79,11 @@ export async function handleDream(ctx: Context, host: CabinetHostService, reques
     case 'resolve-attention': {
       const opId = typeof body.opId === 'string' ? body.opId.trim() : ''
       const resolution = body.resolution
-      if (opId === '' || (resolution !== 'resolved_keep_current' && resolution !== 'resolved_reapplied')) {
+      if (opId === '' || (resolution !== 'resolved_keep_current' && resolution !== 'resolved_reapplied'
+        && resolution !== 'resolved_force_reverted')) {
         return jsonRes({
           ok: false,
-          error: 'opId and resolution (resolved_keep_current | resolved_reapplied) are required.',
+          error: 'opId and resolution (resolved_keep_current | resolved_reapplied | resolved_force_reverted) are required.',
         }, 400)
       }
       const res = await facade.resolveNeedsAttention(opId, resolution)

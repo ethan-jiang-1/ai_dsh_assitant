@@ -391,6 +391,8 @@ export class DreamCoordinator {
             updatedAt: nowIso,
             error: { code: 'ABORTED', message: 'Cancelled by principal.' },
           })
+          // BUG-697: a cancelled run must not keep a resumable staging checkpoint.
+          deleteDreamStaging(this.host.dataDir, cancelledRunId)
           appendDreamJournal(this.host.dataDir, {
             timestamp: nowIso,
             kind: 'run_cancelled',
@@ -549,6 +551,8 @@ export class DreamCoordinator {
   private findResumableStagedRun(): { readonly run: DreamRunRecord; readonly plan: DreamStagingPlan } | undefined {
     for (const run of listDreamRuns(this.host.dataDir)) {
       if (run.status !== 'interrupted') continue
+      // A principal cancellation is terminal — only a crash-interrupted run may resume from staging.
+      if (run.error?.code === 'ABORTED') continue
       const staged = loadDreamStaging(this.host.dataDir, run.runId)
       if (staged.kind === 'ok') {
         return { run, plan: staged.value }
@@ -608,6 +612,15 @@ export class DreamCoordinator {
       throw new DreamAbortError('LEASE_LOST', `Run record missing for ${runId}.`)
     }
     if (loaded.value.lease.owner !== this.leaseOwner || loaded.value.status !== 'running') {
+      throw new DreamAbortError('LEASE_LOST', `Lease lost for DREAM run ${runId}.`)
+    }
+    // BUG-697: the generation / expiry / active-run fence must be checked together, otherwise a
+    // stale handle can keep writing after another run took over or the lease expired.
+    const stateRes = loadDreamState(this.host.dataDir)
+    if (stateRes.kind !== 'ok'
+      || stateRes.value.activeRunId !== runId
+      || stateRes.value.generation !== loaded.value.lease.generation
+      || Date.parse(loaded.value.lease.expiresAt) <= Date.now()) {
       throw new DreamAbortError('LEASE_LOST', `Lease lost for DREAM run ${runId}.`)
     }
     return loaded.value

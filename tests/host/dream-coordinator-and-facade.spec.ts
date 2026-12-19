@@ -965,4 +965,76 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     expect(proposals).not.toContain('SEALED_SKILL_BODY_681')
     expect(proposals).not.toContain('sealed-playbook')
   })
+
+  it('BUG-696: resolved_force_reverted restores the beforeSnapshot instead of replaying the patch forward', async () => {
+    const h = await createMinimalDreamContext({ defaultModel: { provider: 'mock', model: 'mock-low' } })
+    await h.facade.whenReady()
+    const userPath = join(h.dataDir, 'USER.md')
+    writeFileSync(userPath, '# Principal\n\n- 原标题\n', 'utf8')
+    const before = readFileSync(userPath, 'utf8')
+    const applied = await h.facade.applyOperation({
+      canonicalKey: 'USER.md', sourceKind: 'manual_edit', operation: 'append', bullet: '新条目',
+    })
+    expect(applied.ok).toBe(true)
+    if (!applied.ok) return
+    const opId = applied.record?.opId
+    expect(opId).toBeDefined()
+    // Simulate external drift on the inserted line -> undo escalates to needs_attention.
+    writeFileSync(userPath, readFileSync(userPath, 'utf8').replace('新条目', '外部改动'), 'utf8')
+    const undo = await h.facade.undoApply(opId!)
+    expect(undo.ok).toBe(false)
+    if (!undo.ok) expect(undo.errorCode).toBe('needs_attention')
+
+    const resolved = await h.facade.resolveNeedsAttention(opId!, 'resolved_force_reverted')
+    expect(resolved.ok).toBe(true)
+    expect(readFileSync(userPath, 'utf8')).toBe(before)
+  })
+
+  it('BUG-697: a cancelled run clears its staging checkpoint, ABORTED runs do not resume, and the lease fence checks generation', async () => {
+    const hRef: { current?: Awaited<ReturnType<typeof createMinimalDreamContext>> } = {}
+    let cancelRequested = false
+    const h = await createMinimalDreamContext({
+      defaultModel: { provider: 'mock', model: 'mock-low' },
+      llmOutput: JSON.stringify({ operations: [{ targetFile: 'USER.md', operation: 'append', bullet: 'BUG697_APPEND', evidence: ['x'], reason: 't' }] }),
+      dreamOptions: {
+        onStageCheckpoint: (stage) => {
+          if (stage === 'publish' && !cancelRequested && hRef.current !== undefined) {
+            cancelRequested = true
+            void hRef.current.dream.cancelQueued()
+          }
+        },
+      },
+    })
+    hRef.current = h
+    await h.facade.whenReady()
+    const req = await h.dream.requestDream('manual', { force: true })
+    expect(req.started).toBe(true)
+    await req.runPromise
+    const runId = req.runId
+    expect(runId).toBeDefined()
+    const run = loadDreamRun(h.dataDir, runId!)
+    expect(run.kind === 'ok' && run.value.status).toBe('interrupted')
+    expect(run.kind === 'ok' && run.value.error?.code).toBe('ABORTED')
+    expect(loadDreamStaging(h.dataDir, runId!).kind).toBe('absent')
+
+    // Seed a crash-interrupted staging and prove the generation fence stops a stale writer.
+    let tampered = false
+    const h2 = await createMinimalDreamContext({
+      defaultModel: { provider: 'mock', model: 'mock-low' },
+      llmOutput: JSON.stringify({ operations: [] }),
+      dreamOptions: {
+        onStageCheckpoint: (stage) => {
+          if (stage === 'publish' && !tampered) {
+            tampered = true
+            const st = loadDreamState(h2.dataDir)
+            if (st.kind === 'ok') saveDreamState(h2.dataDir, { ...st.value, generation: st.value.generation + 1 })
+          }
+        },
+      },
+    })
+    const req2 = await h2.dream.requestDream('manual', { force: true })
+    await req2.runPromise
+    const run2 = loadDreamRun(h2.dataDir, req2.runId!)
+    expect(run2.kind === 'ok' && run2.value.error?.code).toBe('LEASE_LOST')
+  })
 })

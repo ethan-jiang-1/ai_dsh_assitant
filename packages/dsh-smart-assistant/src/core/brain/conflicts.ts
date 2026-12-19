@@ -189,7 +189,9 @@ export function applyConflictClaim(input: ApplyConflictClaimInput): ApplyConflic
   const proposed = input.proposedClaim.trim()
   const deleteMatch = DELETE_CLAIM_PREFIX_RE.exec(proposed)
   if (deleteMatch !== null) {
-    const claim = proposed.slice(deleteMatch[0].length).trim() || input.existingClaim.trim()
+    // BUG-700: a `[delete]` conflict may only remove the frozen existing claim. The proposal's
+    // suffix is model-controlled text and must never pick a different (unrelated) bullet to delete.
+    const claim = input.existingClaim.trim()
     if (claim === '') return { ok: false, error: 'Conflict deletion carries no claim to remove.' }
     const removed = removeClaimLine(input.currentText, claim)
     return {

@@ -32,17 +32,9 @@
 | [BUG-690](./BUG-690-mcp-resource-tool-policy-ignores-deny-and-taint.md) | P1 | contract | 排查中 | `evaluateMcpResourceTool` 忽略显式 `deny` 规则、将 `external-approval` 降级为 `read` 并硬编码 `requiresCleanOrigin: false` |
 | [BUG-691](./BUG-691-classify-mcp-tool-name-verbs-and-camelcase-gap.md) | P1 | contract | 排查中 | `classifyMcpToolName` 将落盘动词归为只读且未切分 camelCase 导致读写与外网判定失效 |
 | [BUG-695](./BUG-695-headless-guard-fail-open-and-custom-row-id-gaps.md) | P1 | audit | 排查中 | `headless-guard` 在 `exec.agent === undefined`、缺省 `loader`/`system-prompt` 或自定义 row ID 场景 fail-open |
-| [BUG-696](./BUG-696-dream-recovery-tab-inverted-rollback-semantics.md) | P1 | audit | 排查中 | `DreamRecoveryTab`「强制回滚到修改前」发送 `resolved_reapplied` 触发正向重放，且跳过不可信确认 |
-| [BUG-697](./BUG-697-dream-cancelled-staging-resurrection-and-lease-fencing.md) | P1 | audit | 排查中 | DREAM 取消的运行在下次触发时复活旧 `staging/<runId>.json`，且租约围栏未校验 `generation`/`expiresAt`/`activeRunId` |
-| [BUG-698](./BUG-698-inverse-line-patch-noop-on-autoclean-duplicate-undo.md) | P1 | contract | 排查中 | `applyInverseLinePatch` 撤销 `auto_clean` 重复行清理时静默变成 no-op 却返回 `ok: true` |
-| [BUG-699](./BUG-699-background-consolidation-silent-overwrite-and-heading-delete.md) | P1 | contract | 排查中 | 后台记忆巩固在省略 `contradicts` 时静默覆盖既有条文并可删除 `#` 标题，且 `source.kind` 缺失 fail-open |
-| [BUG-700](./BUG-700-memory-anti-injection-and-conflict-delete-bypass.md) | P1 | contract | 排查中 | 记忆防注入漏过软连字符 `\u00AD` 与数字 IP 协议相对 URL，且 `applyConflictClaim` `[delete]` 可跨行误删 |
 | [BUG-701](./BUG-701-skill-frontmatter-failopen-on-invalid-tiers-or-empty-seats.md) | P1 | contract | 排查中 | `SKILL.md` Frontmatter 对非法 `tiers` 拼写或空 `seats: []` fail-open 为全档位/全席位可见且未拦软链 |
-| [BUG-703](./BUG-703-rule-proposal-revert-deletes-preexisting-standing-rule.md) | P1 | contract | 排查中 | `applyRuleProposalOnDisk` 命中 `alreadyPresent === true` 后，`revertRuleProposalOnDisk` 仍删行误删既有常驻规则 |
 | [BUG-706](./BUG-706-bootstrap-corrupt-pack-lock-resurrects-on-second-boot.md) | P1 | contract | 排查中 | 损坏的 `.pack-lock.json` 在第 1 次启动先被隔离再抛错，导致第 2 次启动视为新家并复活已删文件 |
 | [BUG-708](./BUG-708-undisabled-dsh-030-preset-chat-misclassified-as-primary-topic.md) | P1 | audit | 排查中 | `cabinet-core.patch.yml` 未禁用 DSH 0.3.0 新增 `preset-chat`，`chat` 会话被回退误判为 `primary-topic` |
-| [BUG-709](./BUG-709-source-linked-reader-fails-open-to-green-on-undefined-trust.md) | P1 | audit | 排查中 | `SourceLinkedReader` 在 `verificationTrust === undefined` 时渲染绿色「机械复核结果」，且 `row.ok` 未校验宿主复算 |
-| [BUG-710](./BUG-710-inline-growth-card-and-routes-missing-risk-gate-and-validation.md) | P1 | audit | 排查中 | 内联 `GrowthProposalCard` 缺失二次风险确认与涉密标签，且成长路由 `resolve` 透传未校验 `edits` 并漏转 `allowedActions` |
 | [BUG-711](./BUG-711-security-gates-false-green-loopholes.md) | P1 | contract | 排查中 | 机械门禁 Gate 3 / Gate 4 / Gate 8e / Gate 9 存在假绿绕过漏洞 |
 | [BUG-712](./BUG-712-eval-grader-false-green-and-dag-cutoff.md) | P1 | audit | 排查中 | 评测判分器 `grader.ts` 存在工具报错假绿、参数外泄盲区及 `N >= 5` 逆序 Milestone DAG 提前截断 |
 

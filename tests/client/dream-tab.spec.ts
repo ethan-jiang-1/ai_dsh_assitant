@@ -209,6 +209,7 @@ describe('D4 DreamRecoveryTab', () => {
 
   it('handles needs_attention dual exit, read-only conflict pointer, auto-clean undo, optional diffs & en-US', async () => {
     const dreamPosts: Array<Record<string, unknown>> = []
+    const memoryPosts: Array<Record<string, unknown>> = []
     const undoneOps: string[] = []
     const jumpedToConflicts = vi.fn()
     const growthPosts: Array<Record<string, unknown>> = []
@@ -240,7 +241,7 @@ describe('D4 DreamRecoveryTab', () => {
         attention: 'optional',
         dreamRunId: 'run-77',
         synthesis: 'Deduped duplicate briefing styles from 2 sessions.',
-        untrustedContext: false,
+        untrustedContext: true,
         status: 'pending',
         createdAt: '2026-12-15T08:00:00Z',
         sessionId: 'dream',
@@ -336,6 +337,10 @@ describe('D4 DreamRecoveryTab', () => {
         growthPosts.push(JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Record<string, unknown>)
         return jsonRes({ ok: true })
       }
+      if (url.startsWith('api/cabinet.memory-proposal') && init?.method === 'POST') {
+        memoryPosts.push(JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Record<string, unknown>)
+        return jsonRes({ ok: true })
+      }
       return jsonRes({ ok: true })
     })
     await store.refresh()
@@ -364,7 +369,7 @@ describe('D4 DreamRecoveryTab', () => {
     })
     fireEvent.click(viewZh.getByTestId('dsha-dream-revert-op-att-1'))
     await waitFor(() => {
-      expect(dreamPosts).toContainEqual({ action: 'resolve-attention', opId: 'op-att-1', resolution: 'resolved_reapplied' })
+      expect(dreamPosts).toContainEqual({ action: 'resolve-attention', opId: 'op-att-1', resolution: 'resolved_force_reverted' })
     })
 
     // Read-only conflict pointer (no accept/keep conflict buttons duplicated here)
@@ -382,6 +387,14 @@ describe('D4 DreamRecoveryTab', () => {
     expect(optCard.textContent).toContain('新')
     fireEvent.click(viewZh.getByTestId('dsha-dream-opt-why-mp-opt-1'))
     expect(viewZh.getByTestId('dsha-dream-opt-detail-mp-opt-1').textContent).toContain('Deduped duplicate briefing styles')
+    // BUG-696: untrusted optional memory needs an explicit second click before confirmUntrusted=true.
+    fireEvent.click(viewZh.getByTestId('dsha-dream-opt-accept-mp-opt-1'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(memoryPosts.filter(p => p.id === 'mp-opt-1')).toHaveLength(0)
+    fireEvent.click(viewZh.getByTestId('dsha-dream-opt-accept-mp-opt-1'))
+    await waitFor(() => {
+      expect(memoryPosts).toContainEqual({ id: 'mp-opt-1', action: 'confirm', confirmUntrusted: true })
+    })
     fireEvent.click(viewZh.getByTestId('dsha-dream-dismiss-run-run-77'))
     await waitFor(() => {
       expect(dreamPosts).toContainEqual({ action: 'dismiss-run', runId: 'run-77' })

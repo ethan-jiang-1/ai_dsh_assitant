@@ -34,11 +34,18 @@ const PROMPT_INJECTION_RE = new RegExp(
   ].join(''),
   'iu',
 )
-const UNTRUSTED_URL_RE = /(?:https?|file|ftp|javascript|data|vbscript):|\/\/[a-z0-9-]+\.[a-z]{2,}/iu
+const UNTRUSTED_URL_RE = new RegExp([
+  String.raw`(?:https?|file|ftp|javascript|data|vbscript):`,
+  String.raw`|\/\/[a-z0-9-]+\.[a-z]{2,}`,
+  String.raw`|\/\/\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?=[/?#\s]|$)`,
+  String.raw`|\/\/\[[0-9a-f:.]+\]`,
+].join(''), 'iu')
 const BULLET_HEADING_RE = /^(?:\*\*([^*:：]{1,40})\*\*|([^\s*:：]{1,24}))\s*[:：]/u
 
 function stripInvisibleMemoryChars(raw: string): string {
-  return raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/gu, '')
+  // BUG-700: Unicode `Cf` (format) controls include U+00AD soft hyphen, U+034F CGJ, U+061C ALM,
+  // U+180E, U+2061-2069 etc. — all invisible and able to break the injection regex.
+  return raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF\p{Cf}]/gu, '')
 }
 
 /** Validate a cleaned memory string against prompt-injection and untrusted-context URL exfil rules. */

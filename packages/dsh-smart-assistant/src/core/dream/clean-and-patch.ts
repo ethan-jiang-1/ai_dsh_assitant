@@ -242,9 +242,10 @@ export function applyInverseLinePatch(
       if (line !== undefined) nextLines.push(line)
     }
   } else {
-    // Pure deletion / clean undo: re-insert removed lines unless already present.
-    const existingSet = new Set(lines.map(l => l.trim()))
-    const toRestore = linePatch.removedLines.filter(l => l.trim() === '' || !existingSet.has(l.trim()))
+    // BUG-698: a lossless auto-clean that removed a DUPLICATE leaves the identical text on disk, so
+    // the old `existingSet` filter turned the undo into a silent no-op. Re-insert every removed
+    // line; the apply-record status transition (committed -> reverted) is what makes undo single-shot.
+    const toRestore = linePatch.removedLines
     const filteredBase = lines.filter(l => l.trim() !== `- ${EMPTY_PLACEHOLDER_BODY}` && l.trim() !== EMPTY_PLACEHOLDER_BODY)
     nextLines = [...filteredBase, ...toRestore]
   }
@@ -257,6 +258,9 @@ export function applyInverseLinePatch(
   const capErr = checkMemoryCap(currentText, nextText, fileLabel)
   if (capErr !== undefined) {
     return { ok: false, reason: 'cap_exceeded', error: capErr }
+  }
+  if (nextText === currentText) {
+    return { ok: false, reason: 'noop', error: 'Reverting this line patch would not change the memory file.' }
   }
   return { ok: true, nextText }
 }

@@ -205,6 +205,8 @@ export interface GrowthProposalRecord {
   readonly appliedBullet?: string
   /** Original bullet line replaced in-place when applying a rule proposal (`BUG-650`). */
   readonly previousLine?: string
+  /** True when the rule bullet was already present and apply made no disk change (`BUG-703`). */
+  readonly appliedNoop?: boolean
 }
 
 export interface TelemetryCounter {
@@ -538,6 +540,7 @@ export type MemoryApplyStatus =
   | 'needs_attention'
   | 'resolved_keep_current'
   | 'resolved_reapplied'
+  | 'resolved_force_reverted'
 
 /** Unified MemoryWriteFacade operation ledger (`shared/dream/applies/<opId>.json`). */
 export interface MemoryApplyRecord {

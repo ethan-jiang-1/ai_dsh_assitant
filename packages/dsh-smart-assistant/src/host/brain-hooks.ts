@@ -106,7 +106,9 @@ function extractTranscriptExcerpt(agent: Agent): string {
   for (const ev of own.slice(-60)) {
     if (ev.type !== 'user/message') continue
     const sourceKind = (ev.data as { readonly source?: { readonly kind?: unknown } }).source?.kind
-    if (sourceKind !== undefined && sourceKind !== 'user') continue
+    // BUG-699: fail CLOSED — only a direct human utterance (`source.kind === 'user'`) may seed
+    // background consolidation; a missing/unknown source kind is not implicitly the principal.
+    if (sourceKind !== 'user') continue
     const text = ev.data.content
       .map(b => (b.type === 'text' ? b.text : `[${b.type}]`))
       .join(' ')

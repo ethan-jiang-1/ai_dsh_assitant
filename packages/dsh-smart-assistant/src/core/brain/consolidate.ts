@@ -275,9 +275,22 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
         continue
       }
       const existingLine = lines[matchIdx] ?? ''
-      const replacement = existingLine.startsWith('- ') ? `- ${norm.bullet}` : norm.bullet
-      lines[matchIdx] = replacement
-      candidate = lines.join('\n')
+      // BUG-699: background consolidation may only rewrite a BULLET memory line (never a Markdown
+      // heading/paragraph), and a rewrite without an explicit `contradicts` is not trusted to
+      // silently overwrite a standing rule — freeze it for the principal instead.
+      if (!/^\s*[-*•]\s+/u.test(existingLine)) {
+        skippedCount += 1
+        degraded = true
+        continue
+      }
+      newConflicts.push({
+        targetFile: input.targetFile,
+        existingClaim: targetText,
+        proposedClaim: norm.bullet,
+        sourceSessionId: input.sessionId,
+        untrusted: false,
+      })
+      continue
     } else {
       // Delete ONLY the addressed line (BUG-167 + BUG-194): match exact trimmed line or exact
       // bullet body without prefix — NEVER `!line.includes(targetText)`, which wiped siblings.
@@ -288,6 +301,13 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
       }
       const lines = working.split(/\r?\n/)
       if (!lines.some(isTargetLine)) {
+        skippedCount += 1
+        degraded = true
+        continue
+      }
+      // BUG-699: never allow a delete to remove a heading or other non-bullet structure line.
+      const targetLine = lines.find(isTargetLine) ?? ''
+      if (!/^\s*[-*•]\s+/u.test(targetLine)) {
         skippedCount += 1
         degraded = true
         continue

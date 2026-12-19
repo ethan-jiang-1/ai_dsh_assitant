@@ -16,7 +16,6 @@ import {
   SKILL_NAME_RE,
   toGrowthProposalViews,
   type CabinetPresetId,
-  type KnowledgeClassification,
   type SeatSpec,
 } from '../../core/index.ts'
 import type { CabinetGrowthCoordinator } from '../growth-coordinator.ts'
@@ -67,6 +66,55 @@ function resolveDeliverableSeat(
   return { ok: true, actionUrl, resolved, seat }
 }
 
+/**
+ * Runtime-validate optional user `edits` on a growth resolve request (BUG-710). The HTTP body is
+ * untrusted input: unknown keys / wrong primitive types must be a 400, not cast through silently.
+ */
+function parseGrowthEdits(raw: unknown):
+  | {
+    readonly ok: true
+    readonly edits?: {
+      readonly title?: string
+      readonly description?: string
+      readonly body?: string
+      readonly classification?: 'public' | 'internal' | 'confidential'
+      readonly supersedeOld?: boolean
+    }
+  }
+  | { readonly ok: false; readonly error: string } {
+  if (raw === undefined || raw === null) return { ok: true }
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'edits must be an object.' }
+  const rec = raw as Record<string, unknown>
+  const allowed = new Set(['title', 'description', 'body', 'classification', 'supersedeOld'])
+  for (const key of Object.keys(rec)) {
+    if (!allowed.has(key)) return { ok: false, error: `edits has unknown field "${key}".` }
+  }
+  for (const key of ['title', 'description', 'body'] as const) {
+    if (rec[key] !== undefined && typeof rec[key] !== 'string') {
+      return { ok: false, error: `edits.${key} must be a string.` }
+    }
+  }
+  if (rec.classification !== undefined
+    && rec.classification !== 'public' && rec.classification !== 'internal' && rec.classification !== 'confidential') {
+    return { ok: false, error: 'edits.classification must be "public", "internal", or "confidential".' }
+  }
+  if (rec.supersedeOld !== undefined && typeof rec.supersedeOld !== 'boolean') {
+    return { ok: false, error: 'edits.supersedeOld must be a boolean.' }
+  }
+  return {
+    ok: true,
+    edits: {
+      ...(typeof rec.title === 'string' ? { title: rec.title } : {}),
+      ...(typeof rec.description === 'string' ? { description: rec.description } : {}),
+      ...(typeof rec.body === 'string' ? { body: rec.body } : {}),
+      ...(rec.classification === 'public' || rec.classification === 'internal' || rec.classification === 'confidential'
+        ? { classification: rec.classification }
+        : {}),
+      ...(typeof rec.supersedeOld === 'boolean' ? { supersedeOld: rec.supersedeOld } : {}),
+    },
+  }
+}
+
 export async function handleGrowth(
   ctx: Context,
   host: CabinetHostService,
@@ -85,18 +133,15 @@ export async function handleGrowth(
     if (id === '' || (decision !== 'confirm' && decision !== 'dismiss' && decision !== 'revert')) {
       return jsonError('Invalid id or decision (expected confirm | dismiss | revert).', 400)
     }
-    const edits = (body.edits !== null && typeof body.edits === 'object' && !Array.isArray(body.edits))
-      ? (body.edits as {
-        readonly title?: string
-        readonly description?: string
-        readonly body?: string
-        readonly classification?: KnowledgeClassification
-        readonly supersedeOld?: boolean
-      })
-      : undefined
+    const parsedEdits = parseGrowthEdits(body.edits)
+    if (!parsedEdits.ok) return jsonError(parsedEdits.error, 400)
+    const edits = parsedEdits.edits
     const res = await growth.resolveProposal(id, decision, edits)
     if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
-    return jsonOk({ record: res.record, growthProposals: res.proposals })
+    return jsonOk({
+      record: toGrowthProposalViews([res.record])[0],
+      growthProposals: toGrowthProposalViews(res.proposals),
+    })
   }
 
   if (action === 'ingest-deliverable') {
@@ -149,7 +194,10 @@ export async function handleGrowth(
       evidence: [resolved.fileName],
     })
     if (!res.ok) return jsonError(res.error, 400)
-    return jsonOk({ proposal: res.proposal, growthProposals: growth.getActiveProposals() })
+    return jsonOk({
+      proposal: toGrowthProposalViews([res.proposal])[0],
+      growthProposals: toGrowthProposalViews(growth.getActiveProposals()),
+    })
   }
 
   if (action === 'ingest-inbox') {

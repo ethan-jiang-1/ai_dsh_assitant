@@ -327,9 +327,12 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     // Reflection reads ONLY direct human `source.kind === 'user'` messages (ignores assistant & relay notices)
     primaryAgent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: '以后周报周五发' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     primaryAgent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'EXTERNAL_NOTICE_SHOULD_NOT_APPEAR' }], source: { kind: '派单回传', form: 'notice' } as never }), { surfaceOp: 'append' })
+    // BUG-699: a user/message with no source.kind is not implicitly a direct human utterance.
+    primaryAgent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'MISSING_SOURCE_KIND_SHOULD_NOT_APPEAR' }] } as never), { surfaceOp: 'append' })
     await brain.consolidateSessionNow(primaryAgent, primarySeat)
     expect(capturedReflectionPrompt).toContain('以后周报周五发')
     expect(capturedReflectionPrompt).not.toContain('EXTERNAL_NOTICE_SHOULD_NOT_APPEAR')
+    expect(capturedReflectionPrompt).not.toContain('MISSING_SOURCE_KIND_SHOULD_NOT_APPEAR')
 
     // BUG-421: untrusted remember_preference with same-heading conflict queues MemoryConflict(untrusted: true) instead of proposal
     await execTool(harness.ctx, primaryAgent, 'rem-clean-heading', 'remember_preference', {

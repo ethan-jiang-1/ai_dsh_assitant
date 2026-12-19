@@ -63,6 +63,7 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
   const [lang, t] = useT()
   const [bodyDraft, setBodyDraft] = useState(proposal.skillBody ?? '')
   const [revertArm, setRevertArm] = useState(false)
+  const [riskArm, setRiskArm] = useState(false)
   const [busy, lock] = useBusyLock()
   const act = (decision: 'confirm' | 'dismiss' | 'revert'): void => {
     lock(() => {
@@ -84,6 +85,19 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
     })
   }
   const pending = proposal.status === 'pending'
+  const risky = proposal.untrustedContext || proposal.confidentialContext === true
+  const requestConfirm = (): void => {
+    if (risky && !riskArm) {
+      setRiskArm(true)
+      toastWarn(t(
+        '该提案含外源或涉密上下文，请核对后再次点击确认批准。',
+        'This proposal carries untrusted or confidential context; review it and click again to confirm.',
+      ))
+      return
+    }
+    setRiskArm(false)
+    act('confirm')
+  }
   return card([
     between([
       <strong key="t">
@@ -95,6 +109,7 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
     ], { key: 'h' }),
     <div key="s" className={sharedStyles.viewMuted}>{proposal.summary}</div>,
     proposal.untrustedContext ? <span key="u">{nTag('warning', t('含外源上下文 · 须人工确认', 'Untrusted context · confirm required'))}</span> : null,
+    proposal.confidentialContext === true ? <span key="c">{nTag('warning', t('涉密上下文 · 须人工确认', 'Confidential context · confirm required'))}</span> : null,
     pending && proposal.kind === 'skill' && proposal.skillBody
       ? <textarea key="ta" className={sharedStyles.cabTa} value={bodyDraft} onChange={onVal(setBodyDraft)} />
       : null,
@@ -102,8 +117,10 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
       pending
         ? smBtn(
           'primary',
-          proposal.kind === 'skill' ? t('批准并生效', 'Approve & apply') : t('确认存入', 'Confirm ingest'),
-          () => { act('confirm') },
+          risky
+            ? (riskArm ? t('再次点击确认批准', 'Click again to approve') : t('核对并批准', 'Review & approve'))
+            : (proposal.kind === 'skill' ? t('批准并生效', 'Approve & apply') : t('确认存入', 'Confirm ingest')),
+          () => { requestConfirm() },
           { key: 'cf', 'data-testid': `dsha-growth-confirm-${proposal.id}`, disabled: busy },
         )
         : null,

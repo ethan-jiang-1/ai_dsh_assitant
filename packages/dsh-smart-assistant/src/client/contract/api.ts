@@ -181,7 +181,7 @@ export type DreamActionPayload =
   | { action: 'cancel' }
   | { action: 'dismiss-run'; runId: string }
   | { action: 'revert-run'; runId: string }
-  | { action: 'resolve-attention'; opId: string; resolution: 'resolved_keep_current' | 'resolved_reapplied' }
+  | { action: 'resolve-attention'; opId: string; resolution: 'resolved_keep_current' | 'resolved_reapplied' | 'resolved_force_reverted' }
   | { action: 'rebuild-index' }
 
 type DeskOpResult = { ok: boolean

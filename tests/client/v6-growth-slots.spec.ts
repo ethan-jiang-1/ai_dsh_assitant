@@ -127,6 +127,66 @@ describe('V6 Slice 2 growth client slots', () => {
     })
   })
 
+  it('BUG-710: a risky inline growth card shows the confidential badge and requires a second confirm click', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = []
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      calls.push({ url: input, body })
+      if (input === 'api/cabinet.state') {
+        return makeJsonResponse({
+          ok: true,
+          dataDir: '/tmp/cab',
+          deskDir: '/tmp/cab/desk',
+          manifest: { schemaVersion: 1, revision: 1, seats: [] },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+          growthProposals: [{
+            id: 'gp-risky',
+            allowedActions: ['confirm', 'dismiss'],
+            kind: 'skill',
+            origin: 'user-explicit',
+            status: 'pending',
+            createdAt: '2026-12-06T00:00:00.000Z',
+            targetScope: 'finance',
+            title: '风险涉密提案',
+            summary: 'Use when evaluating confidential risk.',
+            untrustedContext: true,
+            confidentialContext: true,
+            skillSlug: 'risky-playbook',
+            skillDescription: 'Use when evaluating confidential risk.',
+            skillBody: '1. Be careful.',
+          }],
+        })
+      }
+      if (input === 'api/cabinet.growth' && body.action === 'resolve') return makeJsonResponse({ ok: true, growthProposals: [] })
+      return makeJsonResponse({ ok: true })
+    })
+    const store = new CabinetClientStore(fetchMock)
+    await store.refresh()
+    const fakeSnap = {
+      locations: { getTurn: (t: number) => (t === 1 ? ['n1'] : []) },
+      nodes: new Map([['n1', {
+        kind: 'tool-call',
+        data: { root: { name: 'propose_skill', result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, proposalId: 'gp-risky' }) }] } } },
+      }]]),
+    }
+    const TurnTail = createGrowthTurnTail(store)
+    const view = render(React.createElement(TurnTail as unknown as React.FC<{ turn: number; useChat: <T>(s: (snap: unknown) => T) => T }>, {
+      turn: 1,
+      useChat: <T>(sel: (snap: unknown) => T) => sel(fakeSnap),
+    }))
+    expect(view.getByTestId('dsha-growth-card-gp-risky').textContent).toContain('涉密上下文')
+    fireEvent.click(view.getByTestId('dsha-growth-confirm-gp-risky'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body.action === 'resolve')).toBe(false)
+    fireEvent.click(view.getByTestId('dsha-growth-confirm-gp-risky'))
+    await waitFor(() => {
+      expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body.action === 'resolve' && c.body.id === 'gp-risky' && c.body.decision === 'confirm')).toBe(true)
+    })
+  })
+
   it('dispatches actionUrl coordinates (not raw paths) from deliverables.file.actions (P0-3)', async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = []
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {

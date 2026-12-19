@@ -90,12 +90,14 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
 
   const showSummary = wideView || !hasEvidence || pane === 'summary'
   const showEvidence = wideView || (hasEvidence && pane === 'evidence')
-  const trustLabel = reader.verificationTrust === 'seat-declared'
-    ? t(
+  // BUG-709: fail CLOSED — only an explicit host-recomputed receipt may show green trust.
+  const isHostVerified = reader.verificationTrust === 'host-recomputed'
+  const trustLabel = isHostVerified
+    ? reader.verificationHeader ?? t('机械复核结果', 'Deterministic verification')
+    : t(
       `席位自报（未经宿主复算）${reader.verificationTrustReason != null ? ` · ${reader.verificationTrustReason}` : ''}`,
       `Seat-declared, not recomputed by the host${reader.verificationTrustReason != null ? ` · ${reader.verificationTrustReason}` : ''}`,
     )
-    : reader.verificationHeader ?? t('机械复核结果', 'Deterministic verification')
   const onOpenCite = reader.onOpenCitation
   const onSelFile = reader.onSelectFile
 
@@ -129,7 +131,7 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
 
   const summaryNodes = showSummary ? (
     <>
-      {!wideView && reader.verificationTrust === 'seat-declared' ? (
+      {!wideView && !isHostVerified ? (
         <div
           key="trust-warn"
           data-testid="dsha-reader-trust-warn"
@@ -214,7 +216,7 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
         <section key="ver">
           <div
             data-testid="dsha-reader-verification-head"
-            className={cls(sharedStyles.readerLabel, reader.verificationTrust === 'seat-declared' ? styles.cWarn : styles.cOk)}
+            className={cls(sharedStyles.readerLabel, isHostVerified ? styles.cOk : styles.cWarn)}
           >
             {trustLabel}
           </div>
@@ -228,15 +230,18 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
                   </tr>
                 </thead>
                 <tbody>
-                  {reader.verificationRows.map((row, i) => (
-                    <tr key={String(i)}>
-                      <td>{row.ok === true ? <strong>{row.label}</strong> : row.label}</td>
-                      <td className={cls(sharedStyles.readerMono, styles.taR, row.ok === true && styles.cOk)}>
-                        <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>{row.ok === true ? t('通过', 'Pass') : t('失败', 'Fail')}</span>
-                        {row.value}
-                      </td>
-                    </tr>
-                  ))}
+                  {reader.verificationRows.map((row, i) => {
+                    const rowOk = isHostVerified && row.ok === true
+                    return (
+                      <tr key={String(i)}>
+                        <td>{rowOk ? <strong>{row.label}</strong> : row.label}</td>
+                        <td className={cls(sharedStyles.readerMono, styles.taR, rowOk && styles.cOk)}>
+                          <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>{rowOk ? t('通过', 'Pass') : t('失败', 'Fail')}</span>
+                          {row.value}
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

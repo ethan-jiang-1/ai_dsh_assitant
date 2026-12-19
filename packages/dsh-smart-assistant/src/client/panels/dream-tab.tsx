@@ -130,6 +130,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
   const [loading, setLoading] = useState(true)
   const [loadErr, setLoadErr] = useState<string>()
   const [whyIds, setWhyIds] = useState<readonly string[]>([])
+  const [untrustedArm, setUntrustedArm] = useState<string>()
   const [busy, lock] = useBusyLock()
   const aliveRef = useRef(true)
 
@@ -301,7 +302,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
               }, dId(`keep-${opId}`, { key: 'keep', disabled: isBusy })),
               smBtn('primary', t('强制回滚到修改前', 'Force revert to pre-edit'), () => {
                 runAction(
-                  { action: 'resolve-attention', opId, resolution: 'resolved_reapplied' },
+                  { action: 'resolve-attention', opId, resolution: 'resolved_force_reverted' },
                   t('已回滚到修改前内容', 'Reverted to pre-edit snapshot'),
                 )
               }, dId(`revert-${opId}`, { key: 'rev', disabled: isBusy })),
@@ -411,13 +412,26 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
                     toastOk(t('已忽略该建议', 'Dismissed suggestion'))
                   })
                 }, dId(`opt-dismiss-${p.id}`, { key: 'dis', disabled: isBusy })),
-                smBtn('primary', t('采纳', 'Apply'), () => {
-                  lock(async () => {
-                    await store.resolveMemoryProposal(p.id, 'confirm', true)
-                    await refreshDetails()
-                    toastOk(t('已采纳整理建议', 'Applied suggestion'))
-                  })
-                }, dId(`opt-accept-${p.id}`, { key: 'acc', disabled: isBusy })),
+                smBtn('primary',
+                  p.untrustedContext
+                    ? (untrustedArm === p.id ? t('再次点击确认写入', 'Click again to confirm') : t('核对并采纳', 'Review & accept'))
+                    : t('采纳', 'Apply'),
+                  () => {
+                    if (p.untrustedContext && untrustedArm !== p.id) {
+                      setUntrustedArm(p.id)
+                      toastWarn(t(
+                        '该建议来自外源内容，请核对后再次点击确认写入。',
+                        'This suggestion came from external content; review it and click again to confirm.',
+                      ))
+                      return
+                    }
+                    lock(async () => {
+                      await store.resolveMemoryProposal(p.id, 'confirm', p.untrustedContext)
+                      setUntrustedArm(undefined)
+                      await refreshDetails()
+                      toastOk(t('已采纳整理建议', 'Applied suggestion'))
+                    })
+                  }, dId(`opt-accept-${p.id}`, { key: 'acc', disabled: isBusy })),
               ], { key: 'acts', className: sharedStyles.end }),
             ], dId(`opt-${p.id}`, { key: p.id }))
           }),

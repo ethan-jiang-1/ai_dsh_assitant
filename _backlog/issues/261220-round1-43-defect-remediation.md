@@ -37,7 +37,7 @@ opened: 2026-12-20
 | S2 知识库隔离/入库 | 已完成 | BUG-676 677 678 688 689 702 | 6/6 已修归档 2026-12-20；`tests/core/knowledge-round1-s2.spec.ts` 6/6 绿；相关 knowledge/ingest 7 文件 35/35 绿 |
 | S3 跨席污点/记忆 | 已完成 | BUG-675 679 680 681 684 707 | 6/6 已修归档 2026-12-20；`tests/host/round1-s3-taint.spec.ts` 5/5 + dream BUG-681 1/1 绿；相关 host suite 57/57 绿 |
 | S4 核验/文档解析 | 已完成 | BUG-682 683 704 705 | 4/4 已修归档 2026-12-20；`tests/core/round1-s4-verify.spec.ts` 4/4 + `tests/host/round1-s4-verify-receipt.spec.ts` 1/1 绿；相关 5 suite 41/41 + routes 22/22 绿 |
-| S5 DREAM/成长 | 待推进 | BUG-696 697 698 699 700 703 709 710 | |
+| S5 DREAM/成长 | 已完成 | BUG-696 697 698 699 700 703 709 710 | 8/8 已修归档 2026-12-20；core 5 + dream 4 + client 7 新回归绿；相关 host/core suite 53 绿 |
 | S6 ToolPolicy/MCP 分类 | 待推进 | BUG-690 691 | |
 | S7 蓝图包/导入 | 待推进 | BUG-685 687 | |
 | S8 Headless/预设 | 待推进 | BUG-695 708 | |
