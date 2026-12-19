@@ -101,12 +101,12 @@ describe('Round-1 S5 core memory regressions', () => {
     mkdirSync(join(dataDir, 'shared'), { recursive: true })
     const memPath = join(dataDir, 'shared', 'MEMORY.md')
     writeFileSync(memPath, '- Always double-check totals\n', 'utf8')
-    const proposal = {
+    const proposal: GrowthProposalRecord = {
       id: 'gp-bug703', kind: 'rule', origin: 'sleep-align', status: 'pending',
       createdAt: new Date().toISOString(), targetScope: 'shared', title: 'Always double-check totals',
       summary: 'Always double-check totals', untrustedContext: false, targetFile: 'shared/MEMORY.md',
       lineText: 'Always double-check totals',
-    } as unknown as GrowthProposalRecord
+    }
     const applied = applyRuleProposalOnDisk(dataDir, proposal)
     expect(applied.ok).toBe(true)
     if (applied.ok) {

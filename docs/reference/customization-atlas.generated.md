@@ -86,7 +86,7 @@
 - `package.json` `dsh.bundle.patch` 有序序列：`patches/cabinet-core.patch.yml` → `patches/executive-shell.patch.yml`
 - `patches/cabinet-core.patch.yml` 插入节点（`- insert:`）：`cabinet-host`, `cabinet-roster`, `time-context`, `preset-cabinet-general`, `preset-cabinet-external`, `preset-cabinet-sealed`
 - `headless.patch.yml` 禁用节点（12）：`cabinet-roster`, `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-web`, `plan-mode`, `tool-subagent-fork`, `tool-workflow`, `tool-goal`, `command-goal`, `command-compact`, `tool-agent-team`
-- 5 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：`permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`（外加 Gate 3 保护的 `ui-sidebar`）。
+- 11 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：`permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`, `action-cards`, `client-ui-action-cards`, `creation-recommendations`, `client-ui-creation-recommendations`, `plugin-recommendations`, `client-ui-plugin-recommendations`（外加 Gate 3 保护的 `ui-sidebar`）。
 
 | Vendor 行 ID | 归属 Patch 层 | `power-user.overlay.yml` | 覆写动作 | 理由（同步自 `docs/contracts/product.md`） |
 |---|---|---|---|---|
@@ -94,6 +94,7 @@
 | `preset-ptc` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（编程预设默认禁用） |
 | `preset-minimal` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（极简裸预设默认禁用） |
 | `preset-cordis` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（插件开发预设默认禁用） |
+| `preset-chat` | `cabinet-core` | *(unchanged)* | `disabled: true` | DSH 0.3.0 web-app 新增的会话预设（自带 tool-web），默认隐藏；运行时非 cabinet 显式预设亦归类 ephemeral，绝不回退成 primary-topic |
 | `session-query-sqlite` | `cabinet-core` | *(unchanged)* | `openAt: first-search` + `dshCachePath('cabinet', 'session-search.db')` | 翻开 base 出厂关闭的 FTS5 派生索引，供 `cabinet-general` 的受控 `session_recall` 使用 |
 | `tool-skill` | `cabinet-core` | *(unchanged)* | `disabled: false` | 确保 headless/one-shot 组合同样发布 `<available_skills>` 目录 |
 | `tool-fs` | `cabinet-core` | *(unchanged)* | `disabled: false` + `applyPatch: false` | 上移至全局平面（3 档预设去重，与内置编程预设局部覆盖零冲突），使只读席位能通过原生 `agent.ctx.tools.restrict()` 隐藏 `write`/`edit` 线缆 Schema 并自动支持 HMR 复原 |
@@ -105,12 +106,12 @@
 | `skill-office` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 DSH 全局办公脚本技能（避免向无 Shell 的幕僚档位注入依赖 Python/Shell 的办公脚本提示；宿主右栏 `office-kit` 文档预览继续启用） |
 | `cua-runtime` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | DSH 0.3.0 的 `dsh-web-app` 默认带入 Computer Use 运行时；按已否决路线「Computer Use 不是幕僚台能力」关闭整机桌面控制，不随升级放开 |
 | `ui-cua` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上，隐藏 CUA 的 UI 入口（插件页本身已隐藏）；开发者不得在 overlay 恢复 |
-| `action-cards` | `cabinet-core` | *(unchanged)* | `disabled: true` | DSH 0.3.0 默认启用的推荐引擎（`enabled` 默认 true）：驱动回答下方推荐卡片，并向 `ctx.skills.registerProvider` 供应 bundled 技能；桌面顾问不向 principal 推销「在本应用里造页/造工具」（BUG-667） |
-| `client-ui-action-cards` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（回答下方卡片挂载与设置开关的浏览器半区，BUG-667） |
-| `creation-recommendations` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上：其 bundled 技能 `personalized-pages` 以 `modelInvocable: true` 绕过席位技能围栏进入模型目录（BUG-667） |
-| `client-ui-creation-recommendations` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（浏览器半区，BUG-667） |
-| `plugin-recommendations` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上：bundled 技能 `official-plugins` 向席位推销官方插件（BUG-667） |
-| `client-ui-plugin-recommendations` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（浏览器半区，BUG-667） |
+| `action-cards` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | DSH 0.3.0 默认启用的推荐引擎（`enabled` 默认 true）：驱动回答下方推荐卡片，并向 `ctx.skills.registerProvider` 供应 bundled 技能；桌面顾问不向 principal 推销「在本应用里造页/造工具」（BUG-667） |
+| `client-ui-action-cards` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上（回答下方卡片挂载与设置开关的浏览器半区，BUG-667） |
+| `creation-recommendations` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上：其 bundled 技能 `personalized-pages` 以 `modelInvocable: true` 绕过席位技能围栏进入模型目录（BUG-667） |
+| `client-ui-creation-recommendations` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上（浏览器半区，BUG-667） |
+| `plugin-recommendations` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上：bundled 技能 `official-plugins` 向席位推销官方插件（BUG-667） |
+| `client-ui-plugin-recommendations` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上（浏览器半区，BUG-667） |
 | `ui-plugin-manager` | `executive-shell` | `disabled: false` | `disabled: true` | 面向高管桌面主视图隐藏左栏「插件」开发管理入口；命令行与 profile patch 仍可管理插件 |
 | `entry-customization` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏左栏「更多」与右栏起始页「更多工具」插件定制菜单（同步消除其对 `pluginNavigation` 的依赖） |
 | `ui-sidebar-terminal` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏右栏起始页「新建终端」开发者入口，聚焦右栏「成果速览」与交付溯源阅读器；需要时可由 profile patch 恢复 |
@@ -141,14 +142,14 @@
 | `SlotMap` 目标键 | 客户端源码位置 |
 |---|---|
 | `conversation.chat.assistant-actions` | `packages/dsh-smart-assistant/src/client/conversation/assistant-actions.tsx:68`, `packages/dsh-smart-assistant/src/client/conversation/assistant-actions.tsx:70` |
-| `conversation.chat.turnTail` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:227`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:485` |
+| `conversation.chat.turnTail` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:244`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:485` |
 | `conversation.hero.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:165` |
 | `conversation.hero.options` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:744` |
 | `conversation.input.dock` | `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:247`, `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:248` |
 | `conversation.session.header.actions` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:745` |
 | `conversation.session.header.utilities` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:746` |
 | `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:363`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:364` |
-| `deliverables.file.actions` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:228` |
+| `deliverables.file.actions` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:245` |
 | `main` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:166`, `packages/dsh-smart-assistant/src/client/contract/cards.tsx:390` |
 | `settings.general.group.display.item` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:167` |
 | `shell.overlay` | `packages/dsh-smart-assistant/src/client/contract/primitives.tsx:796` |

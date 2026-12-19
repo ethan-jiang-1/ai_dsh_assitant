@@ -24,6 +24,7 @@
 | `preset-ptc` | `disabled: true` | 同上（编程预设默认禁用） |
 | `preset-minimal` | `disabled: true` | 同上（极简裸预设默认禁用） |
 | `preset-cordis` | `disabled: true` | 同上（插件开发预设默认禁用） |
+| `preset-chat` | `disabled: true` | DSH 0.3.0 web-app 新增的会话预设（自带 tool-web），默认隐藏；运行时非 cabinet 显式预设亦归类 ephemeral，绝不回退成 primary-topic |
 | `session-query-sqlite` | `openAt: first-search` + `dshCachePath('cabinet', 'session-search.db')` | 翻开 base 出厂关闭的 FTS5 派生索引，供 `cabinet-general` 的受控 `session_recall` 使用 |
 | `tool-skill` | `disabled: false` | 确保 headless/one-shot 组合同样发布 `<available_skills>` 目录 |
 | `tool-fs` | `disabled: false` + `applyPatch: false` | 上移至全局平面（3 档预设去重，与内置编程预设局部覆盖零冲突），使只读席位能通过原生 `agent.ctx.tools.restrict()` 隐藏 `write`/`edit` 线缆 Schema 并自动支持 HMR 复原 |

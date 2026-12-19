@@ -38,7 +38,7 @@ opened: 2026-12-20
 | S3 跨席污点/记忆 | 已完成 | BUG-675 679 680 681 684 707 | 6/6 已修归档 2026-12-20；`tests/host/round1-s3-taint.spec.ts` 5/5 + dream BUG-681 1/1 绿；相关 host suite 57/57 绿 |
 | S4 核验/文档解析 | 已完成 | BUG-682 683 704 705 | 4/4 已修归档 2026-12-20；`tests/core/round1-s4-verify.spec.ts` 4/4 + `tests/host/round1-s4-verify-receipt.spec.ts` 1/1 绿；相关 5 suite 41/41 + routes 22/22 绿 |
 | S5 DREAM/成长 | 已完成 | BUG-696 697 698 699 700 703 709 710 | 8/8 已修归档 2026-12-20；core 5 + dream 4 + client 7 新回归绿；相关 host/core suite 53 绿 |
-| S6 ToolPolicy/MCP 分类 | 待推进 | BUG-690 691 | |
+| S6 ToolPolicy/MCP 分类 | 已完成 | BUG-690 691 | 2/2 已修归档 2026-12-20；`tests/core/round1-s6-mcp-policy.spec.ts` 2/2 绿；相关 suite 46/46 绿 |
 | S7 蓝图包/导入 | 已完成 | BUG-685 687 | 2/2 已修归档 2026-12-20；`tests/core/round1-s7-pack.spec.ts` + `tests/host/round1-s7-import-seat.spec.ts` 2/2 绿；相关 suite 40/40 绿 |
 | S8 Headless/预设 | 已完成 | BUG-695 708 | 2/2 已修归档 2026-12-20；`tests/host/round1-s8-headless-preset.spec.ts` 2/2 + headless overlay 12/12 绿；composition 13/13 + role suite 28/28 绿 |
 | S9 门禁/判分器 | 已完成 | BUG-711 712 | 2/2 已修归档 2026-12-20；`tests/checks/round1-s9-gates.spec.ts` 4/4 + `round1-s9-grader.spec.ts` 4/4 绿；v2-gates 57/57 + eval-harness 16/16 绿 |

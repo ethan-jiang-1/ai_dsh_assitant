@@ -173,7 +173,7 @@ describe('V6 Slice 2 growth client slots', () => {
       }]]),
     }
     const TurnTail = createGrowthTurnTail(store)
-    const view = render(React.createElement(TurnTail as unknown as React.FC<{ turn: number; useChat: <T>(s: (snap: unknown) => T) => T }>, {
+    const view = render(React.createElement(TurnTail, {
       turn: 1,
       useChat: <T>(sel: (snap: unknown) => T) => sel(fakeSnap),
     }))
