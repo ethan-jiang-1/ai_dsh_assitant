@@ -155,6 +155,12 @@ export const CORE_SECURITY_REDLINE_OVERRIDE_IDS: readonly string[] = [
   'skill-office',
   'cua-runtime',
   'ui-cua',
+  'action-cards',
+  'client-ui-action-cards',
+  'creation-recommendations',
+  'client-ui-creation-recommendations',
+  'plugin-recommendations',
+  'client-ui-plugin-recommendations',
 ]
 
 function normalizePatchDecl(patchDecl: unknown): string[] | undefined {

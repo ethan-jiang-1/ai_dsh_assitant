@@ -19,9 +19,13 @@ export function dshHomeInheritanceProblems(files: readonly SourceFileInput[]): s
     const code = stripCodeComments(file.text, file.path)
     if (/process\.env\.DSH_HOME\s*(?:\|\||\?\?)\s*.*(?:\.dsh|homedir)/.test(code)) {
       problems.push(`${file.path}: falls back to daily ~/.dsh when DSH_HOME is unset — pin runtime/harness-home or runtime/tmp instead`)
+      continue
     }
     const isLauncher = file.path.endsWith('tools/dev/dsh.ts')
-    if (/const\s+dshHome\s*=\s*process\.env\.DSH_HOME\b/.test(code) && !isLauncher) {
+    // BUG-711: any identifier reading ambient DSH_HOME is the same violation — not just `dshHome`.
+    const directRead = /\bprocess\.env(?:\s*\.\s*DSH_HOME\b|\s*\[\s*['"]DSH_HOME['"]\s*\])/
+    const destructured = /\{[^{}]*\bDSH_HOME\b[^{}]*\}\s*=\s*process\.env\b/
+    if (!isLauncher && (directRead.test(code) || destructured.test(code))) {
       problems.push(`${file.path}: inherits ambient process.env.DSH_HOME directly — use ASSISTANT_DSH_HOME or runtime/harness-home`)
     }
   }

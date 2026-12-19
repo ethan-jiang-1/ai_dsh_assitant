@@ -11,10 +11,28 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
-import { guardDirectExecution, parseCordisYaml, stripCodeComments, type SourceFileInput } from './shared.ts'
+import { guardDirectExecution, parseCordisYaml, parseCordisYamlWithJsMarkers, stripCodeComments, type SourceFileInput } from './shared.ts'
 import { TIER_FORBIDDEN_PLUGIN_SLUGS } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/** Flatten Cordis `insert` / plugin-list wrappers so nested rows are not invisible to a gate. */
+function flattenCordisRows(rows: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(rows)) return []
+  const out: Record<string, unknown>[] = []
+  for (const row of rows) {
+    if (!isRecord(row)) continue
+    if (Array.isArray(row.insert)) {
+      out.push(...flattenCordisRows(row.insert))
+      continue
+    }
+    out.push(row)
+    if (Array.isArray(row.plugins)) out.push(...flattenCordisRows(row.plugins))
+    if (row.group === true && Array.isArray(row.config)) out.push(...flattenCordisRows(row.config))
+    else if (isRecord(row.config) && Array.isArray(row.config.plugins)) out.push(...flattenCordisRows(row.config.plugins))
+  }
+  return out
+}
 
 const SHOWCASE_SEAT_LITERAL = /['"](?:chief|secretary|research|finance)['"]/g
 
@@ -171,13 +189,14 @@ export function sidebarPreservationProblems(input: { yamlFiles: readonly SourceF
   for (const file of input.yamlFiles) {
     let docs: unknown
     try {
-      docs = parseCordisYaml(file.text)
+      // BUG-711: keep `!!js` disabled values as markers. A truthy/dynamic expression is not a
+      // booleans-false promise and must not slip past the `disabled === true` equality check.
+      docs = parseCordisYamlWithJsMarkers(file.text)
     } catch {
       continue
     }
-    if (!Array.isArray(docs)) continue
-    for (const row of docs) {
-      if (isRecord(row) && row.id === 'ui-sidebar' && row.disabled === true) {
+    for (const row of flattenCordisRows(docs)) {
+      if (row.id === 'ui-sidebar' && row.disabled !== undefined && row.disabled !== false) {
         problems.push(`${file.path}: disables native ui-sidebar — V2 must preserve native ui-sidebar/ui-workspace`)
       }
     }
@@ -231,20 +250,21 @@ export function presetIsolationProblems(input: {
   // DSH 0.3.0 removed the `working_directory` model tool and its `tool-working-directory` bundle row
   // (upgrade guide `working-directory-tool-removed`), so there is nothing left to disable. Keep the
   // red-line only while the upstream row still exists, derived from the vendor bundle patches.
-  const vendorRows: unknown[] = []
+  const vendorRows: Record<string, unknown>[] = []
   for (const source of input.vendorPatchFiles ?? []) {
     try {
       const parsed = parseCordisYaml(source.text)
-      if (Array.isArray(parsed)) vendorRows.push(...(parsed as unknown[]))
+      if (Array.isArray(parsed)) vendorRows.push(...flattenCordisRows(parsed))
     } catch { /* malformed vendor patch is reported by the vendor gate, not here */ }
   }
-  const vendorHasCwdTool = vendorRows.some(r => isRecord(r) && r.id === 'tool-working-directory')
-  const cwdDisabled = rows.some(r => isRecord(r) && r.id === 'tool-working-directory' && r.disabled === true)
+  const vendorHasCwdTool = vendorRows.some(r => r.id === 'tool-working-directory')
+  const allRows = flattenCordisRows(rows)
+  const cwdDisabled = allRows.some(r => r.id === 'tool-working-directory' && r.disabled === true)
   if (vendorHasCwdTool && !cwdDisabled) {
     problems.push('bundle patches: must disable global `tool-working-directory` (`disabled: true`)')
   }
 
-  const inserted = rows.flatMap(r => (isRecord(r) && Array.isArray(r.insert) ? (r.insert as unknown[]) : []))
+  const inserted = rows.flatMap(r => (isRecord(r) && Array.isArray(r.insert) ? flattenCordisRows(r.insert) : []))
   const presets = new Map<string, Record<string, unknown>[]>()
   for (const row of inserted) {
     if (isRecord(row) && row.name === '@deepseek-ai/dsh-agent-preset' && isRecord(row.config) && typeof row.config.id === 'string') {

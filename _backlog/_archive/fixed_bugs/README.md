@@ -115,6 +115,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-695](BUG-695-headless-guard-fail-open-and-custom-row-id-gaps.md) | headless guard 被 agent undefined 早退短路 + 按 row id 检测/缺 loader fail-open；前置判定 + 按包名 + fail-closed | 2026-12-20 |
 | [BUG-708](BUG-708-undisabled-dsh-030-preset-chat-misclassified-as-primary-topic.md) | DSH 0.3.0 preset-chat 未禁 + 非 cabinet 预设回退成 primary-topic；禁 preset-chat + 未知预设 ephemeral | 2026-12-20 |
 
+| [BUG-711](BUG-711-security-gates-false-green-loopholes.md) | Gate 3/4/8e/9 四道假绿：insert 未展平 / !!js disabled / 红线漏 6 条 / 变量名 DSH_HOME 读取；逐条结构化修复 | 2026-12-20 |
+| [BUG-712](BUG-712-eval-grader-false-green-and-dag-cutoff.md) | grader isError 假绿、rawArgs 泄密盲区、N>=5 DAG 2N 截断；call/result 关联 + Kahn 拓扑 | 2026-12-20 |
+
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。

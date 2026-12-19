@@ -29,8 +29,6 @@
 |---|---|---|---|---|
 | [BUG-701](./BUG-701-skill-frontmatter-failopen-on-invalid-tiers-or-empty-seats.md) | P1 | contract | 排查中 | `SKILL.md` Frontmatter 对非法 `tiers` 拼写或空 `seats: []` fail-open 为全档位/全席位可见且未拦软链 |
 | [BUG-706](./BUG-706-bootstrap-corrupt-pack-lock-resurrects-on-second-boot.md) | P1 | contract | 排查中 | 损坏的 `.pack-lock.json` 在第 1 次启动先被隔离再抛错，导致第 2 次启动视为新家并复活已删文件 |
-| [BUG-711](./BUG-711-security-gates-false-green-loopholes.md) | P1 | contract | 排查中 | 机械门禁 Gate 3 / Gate 4 / Gate 8e / Gate 9 存在假绿绕过漏洞 |
-| [BUG-712](./BUG-712-eval-grader-false-green-and-dag-cutoff.md) | P1 | audit | 排查中 | 评测判分器 `grader.ts` 存在工具报错假绿、参数外泄盲区及 `N >= 5` 逆序 Milestone DAG 提前截断 |
 
 ## 缺陷卡模板
 
