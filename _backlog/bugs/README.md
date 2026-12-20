@@ -6,7 +6,7 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-713，Next BUG ID = 714。**日常报 bug 只需直接读取并自增这一行的 `Next BUG ID`**（绝不需要打开或修改 `_backlog/_archive/ledger.json`，也无需翻扫归档目录）；本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md)、[`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 与 `_backlog/_archive/ledger.json`（已出树冷水位线 `watermark.maxPrunedBugId`）四者取最大号加一，是 `pnpm verify`（Gate 15）在校验阶段自动执行的防回退兜底；`ledger.json` 仅在定期执行 `pnpm backlog:gc -- --apply` 时原子更新。
+**下一个缺陷号**：已分配到 BUG-740，Next BUG ID = 741。**日常报 bug 只需直接读取并自增这一行的 `Next BUG ID`**（绝不需要打开或修改 `_backlog/_archive/ledger.json`，也无需翻扫归档目录）；本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md)、[`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 与 `_backlog/_archive/ledger.json`（已出树冷水位线 `watermark.maxPrunedBugId`）四者取最大号加一，是 `pnpm verify`（Gate 15）在校验阶段自动执行的防回退兜底；`ledger.json` 仅在定期执行 `pnpm backlog:gc -- --apply` 时原子更新。
 
 ## 来源分类
 
@@ -16,17 +16,44 @@
 |---|---|---|---|
 | runtime | 运行态报障 | 用户或运行中的页面/服务直接报告、或在真实使用状态中暴露 | 0 |
 | e2e | 端到端测试 | 隔离 harness + 真实浏览器/探针/CDP，在真实页面状态上操作并观察 | 0 |
-| contract | 合同定向探索 | 先读合同/源码，再针对边界输入直接调用引擎、工具或 route resource 的临时脚本 | 29 |
-| audit | 读码审计 | 对照现行合同/文档与实现源码，静态确认声明与实现不一致 | 14 |
+| contract | 合同定向探索 | 先读合同/源码，再针对边界输入直接调用引擎、工具或 route resource 的临时脚本 | 26 |
+| audit | 读码审计 | 对照现行合同/文档与实现源码，静态确认声明与实现不一致 | 1 |
 | toolchain | 工具链自测 | 对 harness、build-dist、打包等开发工具做隔离自测 | 0 |
 | gate | 既有门禁 | 被现有 `pnpm test`/`verify`/`gate-negative`/`probe` 当场拦住 | 0 |
 
-说明：本批 43 张卡（`BUG-671`–`BUG-713`）来自 2026-12-19 Round-1 深度对抗审计；现有门禁基线全绿，因此 `gate` 为 0。`contract` 是临时 tsx 脚本实跑 PoC 复现的卡，`audit` 是对照现行合同与源码读码确认、未另跑临时脚本的卡。
+说明：本批 27 张卡（`BUG-714`–`BUG-740`）来自 2026-12-21 Round-2 第一轮对抗审计（v0.5.0 新面 + Round-1 邻格）；现有门禁基线全绿，因此 `gate` 为 0。Round-1 的 43 张（`BUG-671`–`BUG-713`）已归档在 `_backlog/_archive/fixed_bugs/`。
 
 ## 活跃清单
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
+| [BUG-714](BUG-714-seat-rotation-archived-session-cross-seat-memory-leak.md) | P0 | contract | 排查中 | 席位轮转旧章被误判 primary-topic，旧席私密对话被巩固进主理人 MEMORY.md |
+| [BUG-715](BUG-715-batch-archive-partial-failure-close-without-undo.md) | P1 | contract | 排查中 | 批量归档 close 成功 + archive 失败 → 已 archived 却报失败且不在「撤销全部」 |
+| [BUG-716](BUG-716-session-recall-external-meta-outside-untrusted-wrapper.md) | P1 | contract | 排查中 | session_recall 外源 meta 标题在 `<untrusted_external_data>` 包裹之外 |
+| [BUG-717](BUG-717-session-recall-title-meta-newline-forged-hit-line.md) | P1 | contract | 排查中 | 元数据标题未转义，换行+引号可伪造第二条命中行 |
+| [BUG-718](BUG-718-session-recall-cjk-fallback-48-candidate-cap-drops-sessions.md) | P1 | contract | 排查中 | CJK fallback 48 候选硬截断 + 桶优先级，静默丢 otherSessions/旧命中 |
+| [BUG-719](BUG-719-clear-pending-question-resets-archived-window.md) | P1 | contract | 排查中 | clearMatterPendingQuestion 不守 archived，重置 updatedAt 续期 30 天窗口 |
+| [BUG-720](BUG-720-board-fold-toggle-during-search-persists-inverted-fold.md) | P1 | contract | 排查中 | 搜索中折叠开关是 no-op 却写反 fold，清空后不恢复折叠态 |
+| [BUG-721](BUG-721-interrupted-dispatch-shown-as-ready-in-role-projection.md) | P1 | contract | 排查中 | interrupted 派单计为待确认告警，角色投影却报 ready |
+| [BUG-722](BUG-722-subagent-preview-reregister-misses-dispatch-only-child.md) | P1 | contract | 排查中 | preview composer 重注册 key 只看 specialistChildren，dispatch-only 子会话漏掉 |
+| [BUG-723](BUG-723-restore-undo-clears-entire-toast-queue.md) | P1 | contract | 排查中 | 点一个 Undo 的 restore 清空整个 Toast 队列，吞掉另一个撤销 |
+| [BUG-724](BUG-724-partial-failure-undo-test-never-clicks-undo-false-green.md) | P1 | audit | 排查中 | 「partial failure Undo」测试从未点 Undo，把 0 次 reopen 写成期望 |
+| [BUG-725](BUG-725-recall-fallback-gated-by-any-fts-hit-non-monotonic.md) | P1 | contract | 排查中 | 一条无关 FTS 命中就压掉拉丁查询 fallback（召回非单调） |
+| [BUG-726](BUG-726-retired-session-cap-20-leaks-21st-chapter-back-to-topics.md) | P1 | contract | 排查中 | retiredSessionIds 只留 20 条 → 第 21 个旧章漏回「分话题」 |
+| [BUG-727](BUG-727-cold-topic-archive-skips-consolidation.md) | P1 | contract | 排查中 | 冷态（重启后未加载）话题归档不触发记忆巩固 |
+| [BUG-728](BUG-728-rearchive-archived-matter-resets-30d-window.md) | P1 | contract | 排查中 | 对已归档事项再次 close-and-archive 重置 updatedAt，30 天窗口续期 |
+| [BUG-729](BUG-729-rearchive-reconsolidates-same-transcript.md) | P1 | contract | 排查中 | archive→unarchive→archive 每次都重新全量巩固同一 transcript |
+| [BUG-730](BUG-730-trim-matter-records-keeps-by-creation-order-drops-newest-archive.md) | P1 | contract | 排查中 | trim 按创建序而非 updatedAt → 刚归档的旧事项被裁掉 |
+| [BUG-731](BUG-731-failed-consolidation-still-advances-watermark.md) | P2 | contract | 排查中 | 归档巩固失败也推进 lastReflectedCount 并清 idle timer |
+| [BUG-732](BUG-732-extract-lexical-snippet-lowercase-index-loses-match.md) | P1 | contract | 排查中 | extractLexicalSnippet 用 toLowerCase 下标切原串，İ 等展开字符使片段丢命中 |
+| [BUG-733](BUG-733-query-has-cjk-range-mismatch-extension-a-zero-hits.md) | P1 | contract | 排查中 | queryHasCjk 与 tokenizeLexical 字符域不一致，扩展 A/兼容区查询零命中 |
+| [BUG-734](BUG-734-recall-cjk-fallback-scans-48-full-logs-no-signal-cost.md) | P1 | contract | 排查中 | 每次不足额 CJK 查询全量 listSessions + 48 次 filterEvents，无 signal |
+| [BUG-735](BUG-735-batch-response-order-stale-matters-snapshot.md) | P1 | contract | 排查中 | 并行批量归档响应乱序 → 旧 matters 快照覆盖新快照 |
+| [BUG-736](BUG-736-limit-20-off-by-one-after-self-filter.md) | P2 | contract | 排查中 | limit=20 时自会话过滤后最多 19 条 |
+| [BUG-737](BUG-737-title-only-fallback-snippet-points-to-unrelated-message.md) | P2 | contract | 排查中 | 仅标题命中时 snippet/seq 指向无关的最后一条消息 |
+| [BUG-738](BUG-738-is-session-draggable-fail-open-empty-sessions.md) | P2 | contract | 排查中 | sessionsById 为空时 isSessionDraggable fail-open |
+| [BUG-739](BUG-739-is-matter-window-accepts-future-updatedAt.md) | P2 | contract | 排查中 | isMatterWithinContinuationWindow 不拒未来 updatedAt |
+| [BUG-740](BUG-740-active-matters-over-1000-not-trimmed.md) | P2 | contract | 排查中 | activeCount > 1000 时 trimMatterRecords 无上限 |
 
 ## 缺陷卡模板
 
