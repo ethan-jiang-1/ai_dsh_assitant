@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-722：subagent preview composer 的 re-register key 只看 specialistChildren，dispatch-only 子会话 hydration 后不重注册 → 只读预览条不出现、回落到可编辑 composer
 
-> 严重级别：P1（continuable 专席子代理的只读预览条可能永不出现；`conversation.composer` 链全 null 时落回 owner fallback 可编辑 composer，等于绕过主理人的「幽灵续聊」）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P1（continuable 专席子代理的只读预览条可能永不出现；`conversation.composer` 链全 null 时落回 owner fallback 可编辑 composer，等于绕过主理人的「幽灵续聊」）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — 新回归 4/4 绿 · 既有 board suite 30/30 绿 · typecheck/lint 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -40,3 +40,15 @@ source: contract
 - 方案 A：`specialistChildKey` 同时纳入 dispatch 的 childSessionId（与 `findCabinetSpecialistChild` 同源枚举）（代价：key 计算变贵，需去重排序）。
 - 方案 B：每次 store 变化都 dispose+re-register（代价：频繁注册，slot 抖动）。
 - 方案 C：让 select 自订阅 store / 用带订阅的 hook 包一层（代价：需改 DSH slot 链的 selector 契约）。
+
+## 修好定义
+
+- 值域：specialistChildren-only 子会话 / dispatch-only 子会话（`tests/client/round2-r6-board-projection.spec.ts` 的 `it('BUG-722 …')`）。
+- 表示：不适用。
+- 时序：dispatch-only child hydration（store.refresh 后）触发 re-register → selector 命中 finance；HMR dispose 仍干净。
+- 相反证据：既有 specialistChildren hydrate 重注册测试仍绿。
+
+## 修复落地（2026-12-21）
+
+- 变更：`subagent-preview-composer.tsx` 的 `specialistChildKey` 追加 activeDispatches/recentDispatches 的 childSessionId，dispatch-only 子会话 hydration 也触发重注册。
+- 回归：`tests/client/round2-r6-board-projection.spec.ts` → `it('BUG-722 dispatch-only child hydration re-registers the preview composer selector')`。

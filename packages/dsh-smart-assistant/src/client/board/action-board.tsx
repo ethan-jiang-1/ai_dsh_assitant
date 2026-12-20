@@ -191,7 +191,12 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const focusButtonOnClose = useRef(false)
     const navSeqRef = useRef(0)
     const reopeningRef = useRef(new Set<string>())
+    const q = query.trim().toLowerCase()
+    const searching = q !== ''
     const toggleFold = (key: keyof BoardFoldState): void => {
+      // Round-2 BUG-720: while a search auto-expands the lenses, the fold toggle is a no-op and
+      // must not flip the persisted fold state (clearing the search restores the original folds).
+      if (searching) return
       setFolds((prev) => {
         const next: BoardFoldState = { ...prev, [key]: !prev[key] }
         writeBoardFolds(next)
@@ -254,8 +259,6 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const primaryName = primary?.displayName ?? tr('私人主理人', 'Personal Assistant', lang)
     useEffect(() => { navSeqRef.current += 1 }, [activePanelId, mainSid])
     const isHomeActive = activePanelId === null && primary?.currentSessionId !== undefined && mainSid === primary.currentSessionId
-    const q = query.trim().toLowerCase()
-    const searching = q !== ''
     const all = (state.matters ?? []).map(m =>
       classifyMatterForBoard(m, state, statusMap.get(m.sessionId), sessionsById[m.sessionId], archivedSet.has(m.sessionId), lang))
     const participantsByMatter = new Map(

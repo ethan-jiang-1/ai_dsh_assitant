@@ -46,6 +46,11 @@ function specialistChildKey(state: ReturnType<CabinetClientStore['getSnapshot']>
       if (cid) ids.push(cid)
     }
   }
+  // Round-2 BUG-722: `findCabinetSpecialistChild` also resolves dispatch-only children; the
+  // re-register key must cover that source too or the chain selector never re-runs for them.
+  for (const d of [...(state.activeDispatches ?? []), ...(state.recentDispatches ?? [])]) {
+    if (d.childSessionId !== undefined && d.childSessionId !== '') ids.push(d.childSessionId)
+  }
   ids.sort()
   return ids.join(',')
 }

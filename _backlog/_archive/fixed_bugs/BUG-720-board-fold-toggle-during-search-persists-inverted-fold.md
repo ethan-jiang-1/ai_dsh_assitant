@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-720：搜索自动展开时点折叠开关是 no-op 却翻转并持久化 fold，清空搜索后不恢复原折叠态
 
-> 严重级别：P1（违反合同「联合搜索自动展开并在清空后恢复原折叠态」：搜索中点一下折叠头，视觉无反应，却把 fold 写反，清空搜索后列表仍展开）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P1（违反合同「联合搜索自动展开并在清空后恢复原折叠态」：搜索中点一下折叠头，视觉无反应，却把 fold 写反，清空搜索后列表仍展开）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — 新回归 4/4 绿 · 既有 board suite 30/30 绿 · typecheck/lint 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -40,3 +40,15 @@ source: contract
 - 方案 A：`searching` 时禁用折叠头（`aria-disabled`/不绑定 onClick），不写盘（代价：搜索时不能折叠）。
 - 方案 B：搜索时 toggle 不落盘、只改内存 fold；清空搜索恢复搜索前快照（代价：需保存 pre-search snapshot）。
 - 方案 C：把 `aria-expanded` 与 toggle 结果统一到同一个 derived state（搜索期间以 searching 为准，toggle 变成 no-op）（代价：交互语义要重述）。
+
+## 修好定义
+
+- 值域：预置 folds false → 搜索（自动展开）→ 点折叠头（no-op、不写盘）→ 清空恢复折叠；无搜索时 toggle 仍正常写盘（`tests/client/round2-r6-board-projection.spec.ts` 的 `it('BUG-720 …')`）。
+- 表示：不适用。
+- 时序：搜索前 fold=false → 清空后仍 false（原折叠态）；搜索中 toggle 不改持久化。
+- 相反证据：既有折叠持久化断言（`action-board-and-native-ux.spec.ts`）仍绿。
+
+## 修复落地（2026-12-21）
+
+- 变更：`action-board.tsx` 的 `toggleFold` 在 `searching` 时直接 return（不再翻转/写盘持久化 fold）；`q/searching` 声明前移到 toggleFold 之前。
+- 回归：`tests/client/round2-r6-board-projection.spec.ts` → `it('BUG-720 toggling a fold during search is a no-op and clearing search restores the original fold state')`。

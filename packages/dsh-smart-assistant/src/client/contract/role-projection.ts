@@ -5,7 +5,7 @@
  */
 import type { DispatchRecord, MatterRecord, SeatSpec } from '../../core/types.ts'
 import type { DragEvent as ReactDragEvent } from 'react'
-import { findPrimarySeat, isDispatchRunning, mergeDispatches, type CabinetStateSnapshot } from './api'
+import { findPrimarySeat, isDispatchAlert, isDispatchRunning, mergeDispatches, type CabinetStateSnapshot } from './api'
 import { matterDeliverableDirs } from './cards'
 import type { SessionStatus } from './contracts'
 import { tr } from './i18n'
@@ -199,7 +199,7 @@ function computeEngagementStatus(
   archivedSet: ReadonlySet<string>,
 ): RoleEngagementStatus {
   if (matter.status === 'archived' || archivedSet.has(matter.sessionId)) return 'archived'
-  const hasWaitingDsp = dispatches.some(d => d.status === 'waiting_approval')
+  const hasWaitingDsp = dispatches.some(isDispatchAlert)
   const childStatus = childSessionId != null ? statusMap?.get(childSessionId) : undefined
   if (hasWaitingDsp || childStatus?.pendingInteraction != null) return 'waiting'
   const hasRunningDsp = dispatches.some(isDispatchRunning)
@@ -283,9 +283,11 @@ export function isSessionDraggable(
 ): boolean {
   if (extraBlocked || sessionId == null || sessionId === '') return false
   if (activePanelId !== null || sessionId === mainSid || archivedSet.has(sessionId)) return false
-  const hasSummaries = Object.keys(sessionsById).length > 0
-  if (hasSummaries && sessionsById[sessionId] == null) return false
-  if (sessionsById[sessionId]?.blank === true) return false
+  // Round-2 BUG-738: fail closed — without a loaded session summary (useSessions pending/empty)
+  // the row is not known to be a valid, non-blank, draggable session.
+  const summary = sessionsById[sessionId]
+  if (summary == null) return false
+  if (summary.blank === true) return false
   return true
 }
 

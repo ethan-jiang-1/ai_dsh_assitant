@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-721：interrupted 派单被计为待确认告警，角色投影却报 ready（activeDispatches 权威不一致）
 
-> 严重级别：P1（同一 activeDispatches 里 status='interrupted' 的记录被 `isDispatchAlert` 计为待确认，而 v0.5.0 的 `computeEngagementStatus` 漏判它 → 角色看板显示「就绪」，与告警口径矛盾）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P1（同一 activeDispatches 里 status='interrupted' 的记录被 `isDispatchAlert` 计为待确认，而 v0.5.0 的 `computeEngagementStatus` 漏判它 → 角色看板显示「就绪」，与告警口径矛盾）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — 新回归 4/4 绿 · 既有 board suite 30/30 绿 · typecheck/lint 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -40,3 +40,15 @@ source: contract
 - 方案 A：`computeEngagementStatus` 的 waiting 分支改用 `isDispatchAlert(d)`（含 interrupted），并补 status 文案/测试（代价：interrupted 与 waiting_approval 共用同一状态枚举）。
 - 方案 B：新增独立 `interrupted` 状态（类型/文案/CSS 三处），不混入 waiting（代价：改 RoleEngagementStatus 闭集）。
 - 方案 C：在 `buildMatterParticipants`/`buildRoleBoardEntries` 层叠加 `countAlertDispatches` 的口径（代价：两处投影各自兜，易漂移）。
+
+## 修好定义
+
+- 值域：waiting_approval / interrupted / running / queued / done 五态（`tests/client/round2-r6-board-projection.spec.ts` 的 `it('BUG-721 …')`）。
+- 表示：不适用。
+- 时序：不适用。
+- 相反证据：`isDispatchAlert` 已含 interrupted（`api.ts:434`）；`isDispatchRunning` 只认 queued/running 不变。
+
+## 修复落地（2026-12-21）
+
+- 变更：`role-projection.ts` 的 `computeEngagementStatus` 的 waiting 判定改用 `isDispatchAlert`（含 interrupted）。
+- 回归：`tests/client/round2-r6-board-projection.spec.ts` → `it('BUG-721 an interrupted dispatch is projected as waiting for its role (same alert predicate)')`。

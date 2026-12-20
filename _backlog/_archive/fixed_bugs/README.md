@@ -90,6 +90,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-723](BUG-723-restore-undo-clears-entire-toast-queue.md) | 点一个 Undo 的 restore 清空整个 Toast 队列，吞掉另一个撤销 | 2026-12-21 |
 | [BUG-724](BUG-724-partial-failure-undo-test-never-clicks-undo-false-green.md) | 「partial failure Undo」测试从未点 Undo，把 0 次 reopen 写成期望 | 2026-12-21 |
 | [BUG-735](BUG-735-batch-response-order-stale-matters-snapshot.md) | 并行批量归档响应乱序 → 旧 matters 快照覆盖新快照 | 2026-12-21 |
+| [BUG-720](BUG-720-board-fold-toggle-during-search-persists-inverted-fold.md) | 搜索中折叠开关是 no-op 却写反 fold，清空后不恢复折叠态 | 2026-12-21 |
+| [BUG-721](BUG-721-interrupted-dispatch-shown-as-ready-in-role-projection.md) | interrupted 派单计为待确认告警，角色投影却报 ready | 2026-12-21 |
+| [BUG-722](BUG-722-subagent-preview-reregister-misses-dispatch-only-child.md) | preview composer 重注册 key 只看 specialistChildren，dispatch-only 子会话漏掉 | 2026-12-21 |
+| [BUG-738](BUG-738-is-session-draggable-fail-open-empty-sessions.md) | sessionsById 为空时 isSessionDraggable fail-open | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

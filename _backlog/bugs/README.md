@@ -27,10 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-720](BUG-720-board-fold-toggle-during-search-persists-inverted-fold.md) | P1 | contract | 排查中 | 搜索中折叠开关是 no-op 却写反 fold，清空后不恢复折叠态 |
-| [BUG-721](BUG-721-interrupted-dispatch-shown-as-ready-in-role-projection.md) | P1 | contract | 排查中 | interrupted 派单计为待确认告警，角色投影却报 ready |
-| [BUG-722](BUG-722-subagent-preview-reregister-misses-dispatch-only-child.md) | P1 | contract | 排查中 | preview composer 重注册 key 只看 specialistChildren，dispatch-only 子会话漏掉 |
-| [BUG-738](BUG-738-is-session-draggable-fail-open-empty-sessions.md) | P2 | contract | 排查中 | sessionsById 为空时 isSessionDraggable fail-open |
 
 ## 缺陷卡模板
 

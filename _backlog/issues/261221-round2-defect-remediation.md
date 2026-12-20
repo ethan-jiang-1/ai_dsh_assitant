@@ -31,7 +31,7 @@ opened: 2026-12-21
 | R3 session_recall 污点 / 转义 | 已完成 | BUG-716, 717 | 2/2 已修归档；`tests/host/round2-r3-recall-meta-framing.spec.ts` 2/2 绿；ifc-taint-hardening 16/16 绿 |
 | R4 CJK fallback 召回质量与成本 | 已完成 | BUG-718, 725, 732, 733, 734, 736, 737 | 7/7 已修归档；`tests/core/round2-r4-recall-lexical.spec.ts` 2/2 + `tests/host/round2-r4-recall-fallback.spec.ts` 5/5 绿；recall/snapshot suite 61/61 绿 |
 | R5 客户端归档 / 撤销 / 批量 | 已完成 | BUG-715, 723, 724, 735 | 4/4 已修归档；`round2-r5-archive-undo.spec.ts` 3/3 + `round2-r5-batch-response-order.spec.ts` 1/1 + 既有 board suite 30/30 绿 |
-| R6 客户端看板投影 / composer | 待办 | BUG-720, 721, 722, 738 | — |
+| R6 客户端看板投影 / composer | 已完成 | BUG-720, 721, 722, 738 | 4/4 已修归档；`tests/client/round2-r6-board-projection.spec.ts` 4/4 绿；既有 board suite 30/30 绿 |
 
 ## 验收标准
 
