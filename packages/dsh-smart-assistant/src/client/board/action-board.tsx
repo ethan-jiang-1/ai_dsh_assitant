@@ -6,7 +6,7 @@
  * @module dsh-smart-assistant/client/board/action-board
  */
 import type { MatterRecord } from '../../core/types.ts'
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import type { CabinetClientStore, CabinetStateSnapshot } from '../contract/api'
 import {
   countAlertDispatches, findPrimarySeat, findSeatBySession, isDecisionProposal, isDispatchRunning,
@@ -14,7 +14,7 @@ import {
 } from '../contract/api'
 import {
   archiveMatterWithToast, archiveReadyMattersBatch, archiveTopicWithToast, injectSlots,
-  matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose, seatBadge, seatInk,
+  matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose, seatBadge,
 } from '../contract/cards'
 import { openPrimaryAssistant, openSeatDirectAndClose } from '../contract/navigation'
 import type { ClientContext, SessionStatus } from '../contract/contracts'
@@ -29,7 +29,6 @@ import {
   type UseSessionStatusHook, type UseWorkspacesHook,
 } from '../contract/role-projection'
 import { mountedSid as getMountedSid, useMountedSessionId } from '../contract/runtime'
-import sharedStyles from '../contract/shared.module.css'
 import styles from './board.module.css'
 
 export interface ActionBoardProps {
@@ -126,6 +125,25 @@ const TeamGlyph = ({ size = 15 }: { size?: number }): ReactElement => (
     <path d="M13.5 12.2c1.7.2 3 1.2 3.5 3" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" />
   </svg>
 )
+
+const ChatGlyph = ({ size = 13 }: { size?: number }): ReactElement => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden={true}>
+    <path
+      d="M2.6 4.4A1.8 1.8 0 0 1 4.4 2.6h7.2a1.8 1.8 0 0 1 1.8 1.8v5.2a1.8 1.8 0 0 1-1.8 1.8H6.5L3.3 13.6V11.4a.8.8 0 0 0-.7-.8V4.4Z"
+      stroke="currentColor"
+      strokeWidth={1.35}
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+const podChevron = (open: boolean): ReactElement => (
+  <span className={cls(styles.podChev, !open && styles.closed)} aria-hidden={true}>
+    {NIcon('ChevronDown', 11)}
+  </span>
+)
+
+const isMacPlatform = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
 function renderCollapsedAlerts(waitCount: number, runCount: number, lang: 'zh' | 'en'): ReactElement | null {
   if (waitCount <= 0 && runCount <= 0) return null
@@ -287,6 +305,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       : combinedArchived
     const hiddenArchivedCount = totalArchived - visibleArchived.length
     const activeMatterCount = waiting.length + active.length + done.length
+    const bucketCount = (waiting.length > 0 ? 1 : 0) + (active.length > 0 ? 1 : 0) + (done.length > 0 ? 1 : 0)
     const waitRolesCount = roles.filter(r => r.status === 'waiting').length
     const runRolesCount = roles.filter(r => r.status === 'running').length
     const mattersOpen = searching ? (activeMatterCount > 0) : folds.matters
@@ -447,6 +466,23 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       const canDrag = e.bucket !== 'archived' && isSessionDraggable(e.matter.sessionId, mainSid, activePanelId, archivedSet, sessionsById)
       const isCrossMatch = hoveredRoleId != null && participants.some(p => p.seat.id === hoveredRoleId)
       const isSelected = activePanelId === null && !isHomeActive && mainSid === e.matter.sessionId
+      if (e.bucket === 'archived') {
+        return (
+          <div key={e.matter.matterId} className={styles.rowWrap}>
+            <button
+              type="button"
+              className={cls(styles.archItem, isSelected && styles.selected)}
+              data-dsha-board-item="1"
+              data-testid={`dsha-board-item-${e.matter.matterId}`}
+              title={`${e.matter.title} · ${e.subText}`}
+              onClick={() => { openMatter(e) }}
+            >
+              <span className={styles.archTitle}>{e.matter.title}</span>
+              <span className={styles.archRestoreCue} aria-hidden={true}>{NIcon('Unarchive', 12)}</span>
+            </button>
+          </div>
+        )
+      }
       return (
         <div
           key={e.matter.matterId}
@@ -461,7 +497,6 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
             className={cls(
               styles.boardItem,
               e.bucket === 'waiting' && styles.waiting,
-              e.bucket === 'archived' && styles.archived,
               isSelected && styles.selected,
               !isSelected && isCrossMatch && styles.crossMatch,
             )}
@@ -471,29 +506,28 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
             onClick={() => { openMatter(e) }}
           >
             <span className={styles.boardDot}>
-              <NStateDot state={dotState} size={dotState === 'ongoing' ? 10 : 7} />
+              <NStateDot state={dotState} size={dotState === 'ongoing' ? 9 : 7} />
             </span>
             <span className={styles.boardMeta}>
               <span className={styles.boardTitle}>{e.matter.title}</span>
               <span className={styles.boardSubRow}>
                 <span className={styles.boardSub}>{e.subText}</span>
-                {participants.length > 0 && e.bucket !== 'archived' ? (
+                {participants.length > 0 ? (
                   <span className={styles.matterRolePips} aria-hidden={true}>
                     {participants.slice(0, 3).map(p => (
                       <span
                         key={p.seat.id}
-                        className={styles.rolePip}
-                        style={{ background: p.seat.color || 'var(--dsha-accent)' }}
+                        className={styles.roleMiniBadge}
+                        style={{ '--dsha-seat-c': p.seat.color || 'var(--dsha-accent)' } as CSSProperties}
                         title={p.seat.displayName}
-                      />
+                      >
+                        {seatBadge(p.seat.badge, p.seat.displayName)}
+                      </span>
                     ))}
                   </span>
                 ) : null}
               </span>
             </span>
-            {e.bucket === 'archived' ? (
-              <span className={styles.archRestoreCue} aria-hidden={true}>{NIcon('Unarchive', 13)}</span>
-            ) : null}
           </button>
           {e.bucket === 'done' ? (
             <button
@@ -505,7 +539,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
               title={tr('办完归档', 'Archive', lang)}
               onClick={() => { archiveDoneMatter(e) }}
             >
-              {NIcon('Archive', 13)}
+              {NIcon('Archive', 12)}
             </button>
           ) : null}
         </div>
@@ -515,9 +549,10 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const grp = (key: string, label: string, list: readonly BoardMatterEntry[], tone: 'warn' | 'run' | 'ok'): ReactElement | null =>
       !list.length ? null : (
         <div key={key} data-testid={`dsha-board-group-${key}`} className={styles.boardGroup}>
-          <div className={cls(styles.boardGhd, tone === 'warn' && styles.warn)} data-dsha-board-ghd="1">
-            <NStateDot state={tone === 'warn' ? 'warning' : tone === 'run' ? 'ongoing' : 'done'} size={tone === 'run' ? 10 : 7} />
-            <span>{label}</span>
+          <div className={styles.bentoSubBar} data-dsha-board-ghd="1">
+            <span className={cls(styles.bentoSubPill, tone === 'warn' && styles.warn, tone === 'run' && styles.run)}>
+              {bucketCount > 1 || tone !== 'ok' ? `${label} · ${list.length}` : label}
+            </span>
             {key === 'done' && list.length >= 2 && !searching ? (
               <button
                 type="button"
@@ -530,13 +565,18 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 {tr('全部归档', 'Archive all', lang)}
               </button>
             ) : null}
-            <span className={styles.boardCnt}>{String(list.length)}</span>
           </div>
           {list.map(e => row(e, e.dot))}
         </div>
       )
 
     const hoveredParticipants = hoveredMatterId != null ? (participantsByMatter.get(hoveredMatterId) ?? []) : []
+    const searchShortcutHint = isMacPlatform() ? '⌥⌘K' : 'Alt+K'
+    const searchBtnTitle = tr(
+      `搜索事项、分话题与角色 (${isMacPlatform() ? 'Alt+⌘K' : 'Alt+Ctrl+K'})`,
+      'Search matters, topics & roles',
+      lang,
+    )
 
     return (
       <div ref={boardRef} data-testid="dsha-action-board" data-dsha-board="1" className={styles.board}>
@@ -547,7 +587,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           aria-current={isHomeActive ? 'page' : undefined}
           onClick={() => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) }}
         >
-          <span className={styles.homeAvatar} aria-hidden={true}><HomeGlyph size={16} /></span>
+          <span className={styles.homeAvatar} aria-hidden={true}><HomeGlyph size={15} /></span>
           <span className={styles.homeMeta}>
             <span className={styles.homeTrow}>
               <span className={styles.homeTitle}>{primaryName}</span>
@@ -556,6 +596,56 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
             <span className={styles.homeSub}>{tr('随时吩咐，所有事从这里开始', 'Start anything right here', lang)}</span>
           </span>
         </button>
+        {showHeader ? (
+          searchOpen || searching ? (
+            <div className={styles.bentoSearchBox}>
+              {NIcon('Search', 12)}
+              <input
+                ref={searchRef}
+                id="dsha-board-search"
+                type="search"
+                data-testid="dsha-board-search"
+                className={styles.bentoSearchInput}
+                aria-label={tr('搜索事项、分话题或角色', 'Search matters, topics, or roles', lang)}
+                value={query}
+                placeholder={tr('过滤全部视图…', 'Filter all views…', lang)}
+                onChange={(e) => { setQuery(e.target.value) }}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return
+                  closeSearch()
+                }}
+              />
+              <button
+                type="button"
+                className={styles.bentoSearchClear}
+                data-dsha-board-srch-btn="1"
+                data-testid="dsha-board-search-btn"
+                aria-label={tr('关闭搜索', 'Close search', lang)}
+                title={tr('关闭搜索 (Esc)', 'Close search (Esc)', lang)}
+                aria-expanded={true}
+                aria-controls="dsha-board-search"
+                onClick={closeSearch}
+              >
+                {NIcon('Close', 11)}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={styles.bentoSearchBtn}
+              data-dsha-board-srch-btn="1"
+              data-testid="dsha-board-search-btn"
+              title={searchBtnTitle}
+              aria-expanded={false}
+              aria-controls="dsha-board-search"
+              onClick={openSearch}
+            >
+              {NIcon('Search', 12)}
+              <span className={styles.bentoSearchPlaceholder}>{tr('过滤全部视图…', 'Filter all views…', lang)}</span>
+              <span className={styles.bentoSearchKbd} aria-hidden={true}>{searchShortcutHint}</span>
+            </button>
+          )
+        ) : null}
         <div ref={scroller.bindScrollerRef} className={styles.boardScroll}>
           {state.error != null ? (
             <div className={styles.boardEmpty} role="alert" data-testid="dsha-board-error">
@@ -568,65 +658,6 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           {!state.ready && state.error == null ? (
             <div className={styles.boardEmpty} aria-live="polite" data-testid="dsha-board-loading">
               {tr('正在加载看板…', 'Loading board…', lang)}
-            </div>
-          ) : null}
-          {showHeader ? (
-            <div
-              className={cls(styles.boardSec, sharedStyles.cabRow, sharedStyles.between)}
-              data-dsha-board-sec="1"
-              data-testid="dsha-board-section-matters"
-            >
-              <button
-                type="button"
-                className={styles.boardSecToggle}
-                data-testid="dsha-board-toggle-matters"
-                aria-expanded={mattersOpen}
-                aria-controls="dsha-board-matters-body"
-                onClick={() => { toggleFold('matters') }}
-              >
-                {NIcon(mattersOpen ? 'ChevronDown' : 'ChevronRight', 12)}
-                <span>{tr('手头的事', 'Matters', lang)}</span>
-                {!mattersOpen ? renderCollapsedAlerts(waiting.length, active.length, lang) : null}
-                <span className={styles.boardCnt}>{String(activeMatterCount)}</span>
-              </button>
-              <button
-                type="button"
-                className={styles.boardSrchBtn}
-                data-dsha-board-srch-btn="1"
-                data-testid="dsha-board-search-btn"
-                title={tr(
-                  `搜索事项、分话题与角色 (Alt+${typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}K)`,
-                  'Search matters, topics & roles',
-                  lang,
-                )}
-                aria-expanded={searchOpen || searching}
-                aria-controls="dsha-board-search"
-                onClick={() => {
-                  if (searchOpen || searching) closeSearch()
-                  else openSearch()
-                }}
-              >
-                {NIcon('Search', 12)}
-              </button>
-            </div>
-          ) : null}
-          {searchOpen || searching ? (
-            <div className={styles.boardSearchRow}>
-              <input
-                ref={searchRef}
-                id="dsha-board-search"
-                type="search"
-                data-testid="dsha-board-search"
-                className={sharedStyles.cabIn}
-                aria-label={tr('搜索事项、分话题或角色', 'Search matters, topics, or roles', lang)}
-                value={query}
-                placeholder={tr('搜索事项、分话题或角色…', 'Filter matters, topics, or roles…', lang)}
-                onChange={(e) => { setQuery(e.target.value) }}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Escape') return
-                  closeSearch()
-                }}
-              />
             </div>
           ) : null}
           {noSearchMatch ? (
@@ -642,31 +673,51 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
               </button>
             </div>
           ) : null}
-          {mattersOpen && activeMatterCount > 0 ? (
-            <div id="dsha-board-matters-body" className={styles.lensBody}>
-              {grp('waiting', tr('等你拍板', 'Awaiting your call', lang), waiting, 'warn')}
-              {grp('active', tr('办理中', 'In progress', lang), active, 'run')}
-              {grp('done', tr('已交卷', 'Ready', lang), done, 'ok')}
-            </div>
-          ) : null}
-          {topics.length > 0 ? (
-            <div className={styles.boardGroup} data-testid="dsha-board-group-topics">
+          {showHeader && activeMatterCount > 0 ? (
+            <section
+              className={styles.bentoPod}
+              data-dsha-board-sec="1"
+              data-testid="dsha-board-section-matters"
+            >
               <button
                 type="button"
-                className={cls(styles.boardGhd, styles.boardGhdBtn)}
+                className={cls(styles.bentoPodHd, !mattersOpen && styles.collapsed)}
+                data-testid="dsha-board-toggle-matters"
+                aria-expanded={mattersOpen}
+                aria-controls="dsha-board-matters-body"
+                onClick={() => { toggleFold('matters') }}
+              >
+                {podChevron(mattersOpen)}
+                <span>{tr('手头的事', 'Matters', lang)}</span>
+                {!mattersOpen ? renderCollapsedAlerts(waiting.length, active.length, lang) : null}
+                <span className={styles.bentoCnt}>{String(activeMatterCount)}</span>
+              </button>
+              {mattersOpen ? (
+                <div id="dsha-board-matters-body" className={styles.bentoPodBody}>
+                  {grp('waiting', tr('等你拍板', 'Awaiting your call', lang), waiting, 'warn')}
+                  {grp('active', tr('办理中', 'In progress', lang), active, 'run')}
+                  {grp('done', tr('已交卷', 'Ready', lang), done, 'ok')}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+          {topics.length > 0 ? (
+            <section className={styles.bentoPod} data-testid="dsha-board-group-topics">
+              <button
+                type="button"
+                className={cls(styles.bentoPodHd, !topicsOpen && styles.collapsed)}
                 data-dsha-board-ghd="1"
                 data-testid="dsha-board-toggle-topics"
                 aria-expanded={topicsOpen}
                 aria-controls="dsha-board-topics-body"
                 onClick={() => { toggleFold('topics') }}
               >
-                {NIcon(topicsOpen ? 'ChevronDown' : 'ChevronRight', 12)}
-                <span className={sharedStyles.topicDot}>{tr('话', 'T', lang)}</span>
+                {podChevron(topicsOpen)}
                 <span>{tr('分话题', 'Topics', lang)}</span>
-                <span className={styles.boardCnt}>{String(topics.length)}</span>
+                <span className={styles.bentoCnt}>{String(topics.length)}</span>
               </button>
               {topicsOpen ? (
-                <div id="dsha-board-topics-body" className={styles.lensBody}>
+                <div id="dsha-board-topics-body" className={styles.bentoPodBody}>
                   {topics.map((t) => {
                     const canDrag = isSessionDraggable(t.sid, mainSid, activePanelId, archivedSet, sessionsById)
                     return (
@@ -678,14 +729,14 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                       >
                         <button
                           type="button"
-                          className={cls(styles.boardItem, activePanelId === null && !isHomeActive && mainSid === t.sid && styles.selected)}
+                          className={cls(styles.topicItem, activePanelId === null && !isHomeActive && mainSid === t.sid && styles.selected)}
                           data-dsha-board-item="1"
                           data-testid={`dsha-board-topic-${t.sid}`}
                           title={t.title}
                           onClick={() => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) }}
                         >
-                          <span className={styles.boardDot}><span className={sharedStyles.topicDot}>{tr('话', 'T', lang)}</span></span>
-                          <span className={styles.boardMeta}><span className={styles.boardTitle}>{t.title}</span></span>
+                          <span className={styles.topicGlyph}><ChatGlyph size={13} /></span>
+                          <span className={styles.topicTitle}>{t.title}</span>
                         </button>
                         <button
                           type="button"
@@ -696,33 +747,33 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                           title={tr('归档分话题', 'Archive topic', lang)}
                           onClick={() => { archiveTopic(t) }}
                         >
-                          {NIcon('Archive', 13)}
+                          {NIcon('Archive', 12)}
                         </button>
                       </div>
                     )
                   })}
                 </div>
               ) : null}
-            </div>
+            </section>
           ) : null}
           {roles.length > 0 ? (
-            <div className={styles.boardGroup} data-testid="dsha-board-group-roles">
+            <section className={styles.bentoPod} data-testid="dsha-board-group-roles">
               <button
                 type="button"
-                className={cls(styles.boardGhd, styles.boardGhdBtn)}
+                className={cls(styles.bentoPodHd, !rolesOpen && styles.collapsed)}
                 data-dsha-board-ghd="1"
                 data-testid="dsha-board-toggle-roles"
                 aria-expanded={rolesOpen}
                 aria-controls="dsha-board-roles-body"
                 onClick={() => { toggleFold('roles') }}
               >
-                {NIcon(rolesOpen ? 'ChevronDown' : 'ChevronRight', 12)}
+                {podChevron(rolesOpen)}
                 <span>{tr('幕僚角色', 'Roles', lang)}</span>
                 {!rolesOpen ? renderCollapsedAlerts(waitRolesCount, runRolesCount, lang) : null}
-                <span className={styles.boardCnt}>{String(roles.length)}</span>
+                <span className={styles.bentoCnt}>{String(roles.length)}</span>
               </button>
               {rolesOpen ? (
-                <div id="dsha-board-roles-body" className={styles.lensBody}>
+                <div id="dsha-board-roles-body" className={styles.bentoPodBody}>
                   {roles.map((r) => {
                     const isRoleSelected = activePanelId === null
                       && !isHomeActive
@@ -745,7 +796,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                       >
                         <button
                           type="button"
-                          className={cls(styles.roleMainBtn, r.status === 'waiting' && styles.waiting)}
+                          className={cls(styles.roleMainBtn, r.status === 'waiting' && styles.waiting, r.status === 'running' && styles.running)}
                           data-dsha-board-role="1"
                           data-testid={`dsha-board-role-${r.seat.id}`}
                           disabled={openingRoleId === r.seat.id}
@@ -754,16 +805,19 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                         >
                           <span
                             className={styles.roleBadge}
-                            style={{ background: r.seat.color || 'var(--dsha-accent)', color: seatInk(r.seat.color) }}
+                            style={{ '--dsha-seat-c': r.seat.color || 'var(--dsha-accent)' } as CSSProperties}
                             aria-hidden={true}
                           >
                             {seatBadge(r.seat.badge, r.seat.displayName)}
+                            {r.status === 'waiting' || r.status === 'running' ? (
+                              <span
+                                className={cls(styles.roleAvDot, r.status === 'waiting' ? styles.warn : styles.run)}
+                                data-dsha-role-live-dot={r.status}
+                              />
+                            ) : null}
                           </span>
                           <span className={styles.boardMeta}>
-                            <span className={styles.roleTitleRow}>
-                              <span className={styles.boardTitle}>{r.seat.displayName}</span>
-                              <NStateDot state={r.dot} size={r.dot === 'ongoing' ? 9 : 6} />
-                            </span>
+                            <span className={styles.boardTitle}>{r.seat.displayName}</span>
                             <span className={styles.boardSub}>{r.subText}</span>
                           </span>
                         </button>
@@ -813,7 +867,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                   })}
                 </div>
               ) : null}
-            </div>
+            </section>
           ) : null}
           {totalArchived > 0 ? (
             <div className={styles.boardArch} data-testid="dsha-board-arch-vault">
@@ -827,8 +881,9 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 title={searching ? tr('清空搜索后可折叠已归档', 'Clear the search to collapse archived', lang) : undefined}
                 onClick={() => { setArchOpen(o => !o) }}
               >
-                {NIcon(archOpen || searching ? 'ChevronDown' : 'ChevronRight', 12)}
-                <span>{tr(`已归档（${totalArchived}）`, `Archived (${totalArchived})`, lang)}</span>
+                {podChevron(archOpen || searching)}
+                <span>{tr('已归档', 'Archived', lang)}</span>
+                <span className={styles.archCnt}>{String(totalArchived)}</span>
               </button>
               {archOpen || searching ? (
                 <div className={styles.boardArchList} id="dsha-board-arch-list" data-dsha-board-arch-list="1">
@@ -836,17 +891,14 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                     <div key={`t:${item.topic.sid}`} className={styles.rowWrap}>
                       <button
                         type="button"
-                        className={cls(styles.boardItem, styles.archived)}
+                        className={styles.archItem}
                         data-testid={`dsha-board-arch-topic-${item.topic.sid}`}
                         title={`${item.topic.title} · ${tr('分话题 · 已归档', 'Topic · Archived', lang)}`}
                         onClick={() => { openArchivedTopic(item.topic) }}
                       >
-                        <span className={styles.boardDot}><span className={sharedStyles.topicDot}>{tr('话', 'T', lang)}</span></span>
-                        <span className={styles.boardMeta}>
-                          <span className={styles.boardTitle}>{item.topic.title}</span>
-                          <span className={styles.boardSub}>{tr('分话题 · 已归档', 'Topic · Archived', lang)}</span>
-                        </span>
-                        <span className={styles.archRestoreCue} aria-hidden={true}>{NIcon('Unarchive', 13)}</span>
+                        <span className={styles.archTitle}>{item.topic.title}</span>
+                        <span className={styles.archTypeTag}>{tr('话题', 'Topic', lang)}</span>
+                        <span className={styles.archRestoreCue} aria-hidden={true}>{NIcon('Unarchive', 12)}</span>
                       </button>
                     </div>
                   )))}

@@ -8,7 +8,7 @@ import type { DragEvent as ReactDragEvent } from 'react'
 import { findPrimarySeat, isDispatchRunning, mergeDispatches, type CabinetStateSnapshot } from './api'
 import { matterDeliverableDirs } from './cards'
 import type { SessionStatus } from './contracts'
-import { pluralEn, tr } from './i18n'
+import { tr } from './i18n'
 import { BOARD_FOLDS_STORAGE_KEY, SESSION_DRAG_MIME } from './ids'
 
 export interface NativeBoardSessionSummary {
@@ -332,7 +332,7 @@ export function buildRoleBoardEntries(
           : 'idle'
     const firstEng = activeEngagements[0]
     const subText = firstWait != null
-      ? tr(`待确认 · ${firstWait.matter.title}`, `Needs review · ${firstWait.matter.title}`, lang)
+      ? tr(`待确认 · ${firstWait.matter.title}`, `Review · ${firstWait.matter.title}`, lang)
       : directWaiting
         ? tr('待你确认', 'Needs review', lang)
         : firstRun != null
@@ -340,11 +340,7 @@ export function buildRoleBoardEntries(
           : directRunning
             ? tr('对话处理中…', 'Working…', lang)
             : firstEng != null
-              ? tr(
-                `参与 ${activeEngagements.length} 件事 · ${firstEng.matter.title}`,
-                `${pluralEn(activeEngagements.length, 'matter', 'matters')} · ${firstEng.matter.title}`,
-                lang,
-              )
+              ? firstEng.matter.title
               : status === 'standby'
                 ? tr('按需唤醒', 'Standby', lang)
                 : tr('就绪 · 1v1 直连', 'Ready · 1v1 direct', lang)

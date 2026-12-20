@@ -15,7 +15,7 @@ export const THEME_SURFACE_CSS: string = themeSurfaceCss
 /** Subtle neutral surface refinement; preserves DSH's native monochrome primary button & DeepSeek blue accent. */
 export const GROK_BOT_DSW_TOKENS: Readonly<Record<string, ThemeTokenPair>> = Object.freeze({
   '--dsw-alias-bg-base': { light: '#f8f9fb', dark: '#09090b' },
-  '--dsw-specific-sidebar-fill': { light: '#f1f3f6', dark: '#0e0e12' },
+  '--dsw-specific-sidebar-fill': { light: '#eaedf2', dark: '#0a0a0e' },
   '--dsw-alias-bg-layer-1': { light: '#ffffff', dark: '#141419' },
   '--dsw-alias-bg-layer-2': { light: '#f3f5f8', dark: '#1b1b22' },
   '--dsw-alias-bg-overlay': { light: '#ffffff', dark: '#18181f' },

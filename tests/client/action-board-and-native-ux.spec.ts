@@ -2329,7 +2329,9 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       // Collapse Matters: top-level Archived vault stays accessible and shows newest 20 + "Show 3 older…"
       await act(async () => { (m.el.querySelector('[data-testid="dsha-board-toggle-matters"]') as HTMLButtonElement).click() })
       expect(m.el.querySelector('#dsha-board-matters-body')).toBeNull()
-      expect(m.el.querySelector('[data-testid="dsha-board-arch-toggle"]')?.textContent).toContain('Archived (23)')
+      const archToggle = m.el.querySelector('[data-testid="dsha-board-arch-toggle"]')
+      expect(archToggle?.textContent).toContain('Archived')
+      expect(archToggle?.textContent).toContain('23')
       await act(async () => { (m.el.querySelector('[data-testid="dsha-board-arch-toggle"]') as HTMLButtonElement).click() })
       const archRows = [...m.el.querySelectorAll('[data-dsha-board-arch-list] [data-testid^="dsha-board-item-"], [data-dsha-board-arch-list] [data-testid^="dsha-board-arch-topic-"]')]
       expect(archRows).toHaveLength(20)
@@ -2417,6 +2419,76 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       mBrand.unmount()
       mPanel.unmount()
       unbindEn()
+    }
+  })
+
+  it('Variant B Bento Pods: enforces font scale, unclipped pods, Morandi color-mix, single-bucket dedupe, live dots & search lifecycle', async () => {
+    localStorage.clear()
+    // CSS contract: no --dsha-text-size leak, visible overflow pods, 24px scrollFade clearance,
+    // color-mix Morandi badges & inset focus rings.
+    const boardRawCss = readFileSync(join(process.cwd(), 'packages', 'dsh-smart-assistant', 'src', 'client', 'board', 'board.module.css'), 'utf8')
+    const boardMod = compileClientModuleCss('board/board.module.css')
+    expect(boardRawCss).not.toContain('var(--dsha-text-size')
+    expect(boardRawCss).toContain('color-mix(')
+    expect(boardMod.css).toContain(`.${boardMod.exports.bentoPod}{`)
+    expect(boardMod.css).not.toMatch(new RegExp(`\\.${boardMod.exports.bentoPod}\\{[^}]*overflow:hidden`))
+    expect(boardMod.css).toMatch(new RegExp(`\\.${boardMod.exports.boardScroll}\\{[^}]*padding:2px 2px 24px`))
+    expect(boardMod.css).toContain('outline-offset:-2px')
+
+    // Single-bucket done Matters omits duplicate count on Ready pill; multi-bucket shows counts;
+    // ready role omits corner live dot while waiting/running roles render it; subtitle drops duplicated count prefix.
+    const singleStore = new CabinetClientStore(async () => Response.json(makeStatePayload({
+      manifest: {
+        schemaVersion: 1,
+        revision: 1,
+        deskDir: '/tmp/desk',
+        seats: [
+          { id: 'chief', displayName: '私人主理人', roleSummary: '', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: ['finance', 'research'], authorizedDirs: [], skills: [], badge: '主', color: '#2558D9', currentSessionId: 'sess-chief' },
+          { id: 'finance', displayName: '财务官', roleSummary: '', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#d97706', currentSessionId: 'sess-fin' },
+          { id: 'research', displayName: '调研官', roleSummary: '', preset: 'cabinet-external', clearance: 'internal', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '研', color: '#059669', currentSessionId: 'sess-res' },
+        ],
+      },
+      matters: [
+        { matterId: 'm-d1', title: '年度复盘', originSessionId: 'sess-chief', sessionId: 'sess-d1', status: 'delivered', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T03:00:00Z', linkedDispatchIds: [], deliverableDirs: [], specialistChildren: { finance: 'c-f1', research: 'c-r1' } },
+        { matterId: 'm-d2', title: '预算终稿', originSessionId: 'sess-chief', sessionId: 'sess-d2', status: 'delivered', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [], specialistChildren: { finance: 'c-f2' } },
+      ],
+    })))
+    await singleStore.refresh()
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: () => {} },
+    }
+    const Board = createActionBoard(ctx, singleStore) as React.FC<ActionBoardProps>
+    const m = mount(React.createElement(Board, {
+      wide: true,
+      useSessionStatus: sel => sel(new Map([['sess-res', { running: true, pendingInteraction: undefined, completionUnread: false }]])),
+    }))
+    try {
+      const doneBar = m.el.querySelector('[data-testid="dsha-board-group-done"] [data-dsha-board-ghd]')
+      expect(doneBar?.textContent).toContain('已交卷')
+      expect(doneBar?.textContent).not.toContain('· 2')
+
+      // Role live dot appears ONLY on running research role, NOT on ready finance role
+      expect(m.el.querySelector('[data-testid="dsha-board-role-research"] [data-dsha-role-live-dot="running"]')).not.toBeNull()
+      expect(m.el.querySelector('[data-testid="dsha-board-role-finance"] [data-dsha-role-live-dot]')).toBeNull()
+      expect(m.el.querySelector('[data-testid="dsha-board-role-finance"]')?.textContent).not.toContain('参与 2 件事')
+      expect(m.el.querySelector('[data-testid="dsha-board-role-finance"]')?.textContent).toContain('年度复盘')
+
+      // Search pod button opens input, close button & Escape close back to trigger
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-search-btn"]') as HTMLButtonElement).click() })
+      const input = m.el.querySelector('[data-testid="dsha-board-search"]') as HTMLInputElement
+      expect(input).not.toBeNull()
+      await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      expect(m.el.querySelector('[data-testid="dsha-board-search"]')).toBeNull()
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-search-btn"]') as HTMLButtonElement).click() })
+      expect(m.el.querySelector('[data-testid="dsha-board-search"]')).not.toBeNull()
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-search-btn"]') as HTMLButtonElement).click() })
+      expect(m.el.querySelector('[data-testid="dsha-board-search"]')).toBeNull()
+    } finally {
+      m.unmount()
+      localStorage.clear()
     }
   })
 })

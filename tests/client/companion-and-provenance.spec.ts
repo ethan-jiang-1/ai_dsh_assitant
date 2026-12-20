@@ -1814,7 +1814,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     // BUG-467: only suppress native effort label when Cabinet's own depth toggle is present in the composer
     expect(THEME_SURFACE_CSS).toContain('[data-composer-card]:has([data-testid="dsha-input-depth-toggle"]) button[aria-haspopup="menu"][aria-busy] > span + span')
     // BUG-471: focus rings in action board scrollport and reader tabs are never clipped
-    expect(compiledMods['board/board.module.css']!.css).toContain('padding:3px 4px 3px 3px')
+    expect(compiledMods['board/board.module.css']!.css).toContain('padding:2px 2px 24px')
+    expect(compiledMods['board/board.module.css']!.css).toContain('outline-offset:-2px')
     expect(compiledMods['reader/reader.module.css']!.css).toContain(`.${compiledMods['reader/reader.module.css']!.exports.readerTab}:focus-visible`)
     expect(compiledMods['reader/reader.module.css']!.css).toContain('outline-offset:-2px')
     // BUG-476: mobile quick-remember bar wraps cleanly below 560px container width

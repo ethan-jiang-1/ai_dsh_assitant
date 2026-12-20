@@ -156,13 +156,13 @@
 | `shell.overlay` | `packages/dsh-smart-assistant/src/client/contract/primitives.tsx:801` |
 | `sidebar.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:170` |
 | `sidebar.brand.name` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:171` |
-| `sidebar.footer.action` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:960` |
+| `sidebar.footer.action` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:1012` |
 | `sidebar.right.pane.tab` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:354`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:355` |
 | `sidebar.right.pane.tab.title` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:356`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:357` |
 | `sidebar.right.tab.guide` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:358`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:360` |
 | `sidebar.session.row.hover` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:896` |
 | `sidebar.session.row.leading` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:895` |
-| `sidebar.workspaces` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:959` |
+| `sidebar.workspaces` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:1011` |
 | `sidebar.workspaces.session.menu.item` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:897`, `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:898` |
 | `tool.call.toolview` | `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:486`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:487` |
 
@@ -172,7 +172,7 @@
 |---|---|---|
 | `--dsw-alias-bg-base` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/markdown.module.css`, `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/reader/reader.module.css` |
 | `--dsw-alias-bg-layer-1` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/panels/panels.module.css`, `packages/dsh-smart-assistant/src/client/reader/reader.module.css` |
-| `--dsw-alias-bg-layer-2` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css` |
+| `--dsw-alias-bg-layer-2` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css` |
 | `--dsw-alias-bg-overlay` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts` |
 | `--dsw-alias-border-l1` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/panels/panels.module.css` |
 | `--dsw-alias-border-l2` | yes (`overrideTokens`) | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/markdown.module.css`, `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/contract/theme.ts`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/panels/panels.module.css`, `packages/dsh-smart-assistant/src/client/reader/reader.module.css` |
@@ -192,7 +192,7 @@
 | `--dsw-alias-state-warn-secondary` | read-only | `packages/dsh-smart-assistant/src/client/contract/theme-surface.css` |
 | `--dsw-font-family` | read-only | `packages/dsh-smart-assistant/src/client/contract/theme-surface.css` |
 | `--dsw-radius-lg` | read-only | `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/panels/panels.module.css` |
-| `--dsw-radius-md` | read-only | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/panels/panels.module.css` |
+| `--dsw-radius-md` | read-only | `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/panels/panels.module.css` |
 | `--dsw-radius-sm` | read-only | `packages/dsh-smart-assistant/src/client/board/board.module.css`, `packages/dsh-smart-assistant/src/client/contract/markdown.module.css`, `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css`, `packages/dsh-smart-assistant/src/client/conversation/conversation.module.css`, `packages/dsh-smart-assistant/src/client/reader/reader.module.css` |
 | `--dsw-radius-xl` | read-only | `packages/dsh-smart-assistant/src/client/contract/primitives.module.css`, `packages/dsh-smart-assistant/src/client/contract/shared.module.css` |
 | `--dsw-radius-xs` | read-only | `packages/dsh-smart-assistant/src/client/reader/reader.module.css` |
