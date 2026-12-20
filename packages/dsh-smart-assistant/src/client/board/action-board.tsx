@@ -20,7 +20,7 @@ import { openPrimaryAssistant, openSeatDirectAndClose } from '../contract/naviga
 import type { ClientContext, SessionStatus } from '../contract/contracts'
 import { fmtErr, pluralEn, tr, useProductLang } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID, CABINET_ROUTINES_PANEL_ID } from '../contract/ids'
-import { NIcon, NMenu, NStateDot, clearCabinetToast, cls, toastOk, toastWarn } from '../contract/primitives'
+import { NIcon, NMenu, NStateDot, cls, toastOk, toastWarn } from '../contract/primitives'
 import {
   NOOP_USE_SECTION_SCROLLER,
   buildMatterParticipants, buildRoleBoardEntries, isSessionDraggable, readBoardFolds, startSessionDrag,
@@ -340,7 +340,6 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       if (reopeningRef.current.has(opts.lockKey)) return
       reopeningRef.current.add(opts.lockKey)
       const navSeq = ++navSeqRef.current
-      clearCabinetToast()
       void (async () => {
         try {
           if (archivedSet.has(opts.sid) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') {

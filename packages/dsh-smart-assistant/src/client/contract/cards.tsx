@@ -15,7 +15,7 @@ import {
 } from './navigation'
 import {
   NDiffBlock, NFileIcon, NIcon, NInlineEditor, NTag, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, clearCabinetToast, cls, nTag, rdrBtn, saveBarUi, smBtn, tailSlots, tid, toastOk, toastWarn, useBusyLock,
+  cabRow as row, cabStack as stack, cls, nTag, rdrBtn, saveBarUi, smBtn, tailSlots, tid, toastOk, toastWarn, useBusyLock,
 } from './primitives'
 import sharedStyles from './shared.module.css'
 
@@ -382,7 +382,6 @@ export const restoreArchivedMatter = async (
   lang: 'zh' | 'en',
   reopenView = false,
 ): Promise<boolean> => {
-  clearCabinetToast()
   try {
     await unarchiveAndReopenMatter(ctx, store, matter)
     if (reopenView) safeOpenSession(ctx, matter.sessionId, lang)
@@ -401,7 +400,6 @@ export const restoreArchivedTopic = async (
   lang: 'zh' | 'en',
   reopenView = false,
 ): Promise<boolean> => {
-  clearCabinetToast()
   try {
     if (typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
       await ctx.uiWorkspace.unarchiveSession(sid)
@@ -424,24 +422,33 @@ export const archiveMatterWithToast = (
 ): Promise<boolean> =>
   store.closeMatter(matter.matterId).then(async () => {
     if (returnToPrimary) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
+    let archiveErr: unknown
     if (typeof ctx.uiWorkspace?.archiveSession === 'function') {
       try {
         await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true })
-      } catch (archiveErr) {
-        toastWarn(tr(
-          `事项已结案，但会话归档失败：${fmtErr(archiveErr, lang)}`,
-          `Matter closed, but archiving the session failed: ${fmtErr(archiveErr, lang)}`,
-          lang,
-        ))
-        return false
+      } catch (e: unknown) {
+        archiveErr = e
       }
+    }
+    const undo = {
+      label: tr('撤销', 'Undo', lang),
+      onClick: () => { void restoreArchivedMatter(ctx, store, matter, lang, returnToPrimary) },
+    }
+    if (archiveErr !== undefined) {
+      // Round-2 BUG-715: the matter is already closed (archived) — keep the Undo affordance
+      // instead of reporting a dead end.
+      toastWarn(tr(
+        `事项已结案，但会话归档失败：${fmtErr(archiveErr, lang)}`,
+        `Matter closed, but archiving the session failed: ${fmtErr(archiveErr, lang)}`,
+        lang,
+      ), { holdMs: 5500, actions: [undo] })
+      // BUG-518 contract: a failed archiveSession is not reported as success — but the closed
+      // matter still keeps its Undo affordance (Round-2 BUG-715).
+      return false
     }
     toastOk(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), {
       holdMs: 5500,
-      actions: [{
-        label: tr('撤销', 'Undo', lang),
-        onClick: () => { void restoreArchivedMatter(ctx, store, matter, lang, returnToPrimary) },
-      }],
+      actions: [undo],
     })
     return true
   }).catch((e: unknown) => {
@@ -487,16 +494,28 @@ export const archiveReadyMattersBatch = async (
   if (matters.length === 0) return 0
   const results = await Promise.allSettled(matters.map(async (m) => {
     await store.closeMatter(m.matterId)
+    let archiveFailed = false
     if (typeof ctx.uiWorkspace?.archiveSession === 'function') {
-      await ctx.uiWorkspace.archiveSession(m.sessionId, { stopActivity: true })
+      try {
+        await ctx.uiWorkspace.archiveSession(m.sessionId, { stopActivity: true })
+      } catch {
+        // Round-2 BUG-715: closeMatter already committed the archive — keep this matter in the
+        // undo set and surface the session-archive failure instead of dropping it as "failed".
+        archiveFailed = true
+      }
     }
-    return m
+    return { matter: m, archiveFailed }
   }))
   const succeeded: ArchivableMatter[] = []
   let failedCount = 0
+  let archiveFailedCount = 0
   for (const res of results) {
-    if (res.status === 'fulfilled') succeeded.push(res.value)
-    else failedCount += 1
+    if (res.status === 'fulfilled') {
+      succeeded.push(res.value.matter)
+      if (res.value.archiveFailed) archiveFailedCount += 1
+    } else {
+      failedCount += 1
+    }
   }
   if (succeeded.length === 0) {
     toastWarn(tr('批量归档失败，请稍后重试。', 'Batch archive failed. Please try again.', lang))
@@ -507,7 +526,10 @@ export const archiveReadyMattersBatch = async (
   const msg = failedCount > 0
     ? tr(`已归档 ${succeeded.length} 件，${failedCount} 件失败`, `Archived ${succeeded.length}, ${failedCount} failed`, lang)
     : tr(`已一键归档 ${succeeded.length} 件已交卷事项`, `Archived ${pluralEn(succeeded.length, 'ready matter', 'ready matters')}`, lang)
-  toastOk(msg, {
+  const fullMsg = archiveFailedCount > 0
+    ? tr(`${msg}（${archiveFailedCount} 件会话归档未完成，可撤销）`, `${msg} (${archiveFailedCount} session archive(s) incomplete — undoable)`, lang)
+    : msg
+  toastOk(fullMsg, {
     holdMs: 6500,
     actions: [{
       label: tr('撤销全部', 'Undo all', lang),

@@ -2375,6 +2375,7 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       mTopicHdr.unmount()
 
       // Batch archive Ready Matters with partial failure only undoes succeeded items
+      clearCabinetToast() // native mock renders only the head toast; start from a clean queue
       await act(async () => {
         await archiveReadyMattersBatch(ctx, store, [
           { matterId: 'mtr-done-1', sessionId: 'sess-done-1', title: 'Ready One' },
@@ -2385,10 +2386,18 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       expect(archivedSids).toContain('sess-done-1')
       expect(archivedSids).not.toContain('sess-fail')
 
+      // BUG-724: actually click "Undo all" and assert only the succeeded matter is reopened.
+      const undoAll = [...document.querySelectorAll('button')].find(b => b.textContent === 'Undo all')
+      expect(undoAll).toBeDefined()
+      await act(async () => {
+        undoAll!.click()
+        await Promise.resolve(); await Promise.resolve()
+      })
+      expect(reopenedMatters).toEqual(['mtr-done-1'])
+
       // Direct helper Undo toast verification on archiveMatterWithToast & archiveTopicWithToast
       expect(await archiveMatterWithToast(ctx, store, { matterId: 'mtr-done-2', sessionId: 'sess-done-2', title: 'Ready Two' }, 'en', false)).toBe(true)
       expect(await archiveTopicWithToast(ctx, store, { sid: 'sess-topic-live', title: 'Live Party Topic' }, 'en', false)).toBe(true)
-      expect(reopenedMatters).toHaveLength(0)
 
       m.unmount()
     } finally {

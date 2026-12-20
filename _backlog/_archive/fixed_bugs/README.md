@@ -86,6 +86,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-734](BUG-734-recall-cjk-fallback-scans-48-full-logs-no-signal-cost.md) | 每次不足额 CJK 查询全量 listSessions + 48 次 filterEvents，无 signal | 2026-12-21 |
 | [BUG-736](BUG-736-limit-20-off-by-one-after-self-filter.md) | limit=20 时自会话过滤后最多 19 条 | 2026-12-21 |
 | [BUG-737](BUG-737-title-only-fallback-snippet-points-to-unrelated-message.md) | 仅标题命中时 snippet/seq 指向无关的最后一条消息 | 2026-12-21 |
+| [BUG-715](BUG-715-batch-archive-partial-failure-close-without-undo.md) | 批量归档 close 成功 + archive 失败 → 已 archived 却报失败且不在「撤销全部」 | 2026-12-21 |
+| [BUG-723](BUG-723-restore-undo-clears-entire-toast-queue.md) | 点一个 Undo 的 restore 清空整个 Toast 队列，吞掉另一个撤销 | 2026-12-21 |
+| [BUG-724](BUG-724-partial-failure-undo-test-never-clicks-undo-false-green.md) | 「partial failure Undo」测试从未点 Undo，把 0 次 reopen 写成期望 | 2026-12-21 |
+| [BUG-735](BUG-735-batch-response-order-stale-matters-snapshot.md) | 并行批量归档响应乱序 → 旧 matters 快照覆盖新快照 | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

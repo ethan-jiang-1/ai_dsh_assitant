@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-724：「partial failure only undoes succeeded items」测试从未点过 Undo，还把 0 次 reopen 写成期望 → 把 BUG-715 的缺陷固化
 
-> 严重级别：P1（测试名承诺验证部分失败 Undo，实际既没触发 Undo 又断言 reopen 为 0；该假绿让 BUG-715 的 close 成功 + archive 失败路径完全无守卫）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P1（测试名承诺验证部分失败 Undo，实际既没触发 Undo 又断言 reopen 为 0；该假绿让 BUG-715 的 close 成功 + archive 失败路径完全无守卫）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — 新回归 34/34 绿（3 文件）· typecheck/lint 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -37,3 +37,15 @@ source: audit
 - 方案 A：从渲染出的 Toast action 里触发「Undo all」，断言只 reopen succeeded 的 matter 且失败项有可恢复路径；补 close 成功 + archiveSession 抛错的夹具（代价：需挂 toast overlay 组件）。
 - 方案 B：给 `archiveReadyMattersBatch` 返回可测试的 undo 回调对象（而非只靠 Toast 闭包），直接调用并断言（代价：改 helper 签名）。
 - 方案 C：在现有测试里删除 `expect(reopenedMatters).toHaveLength(0)` 并把 Undo 的 onClick 抓出来执行（代价：同上，需 toast 可访问）。
+
+## 修好定义
+
+- 值域：partial failure 段必须真正点击「Undo all」并断言 reopen 集合（`tests/client/action-board-and-native-ux.spec.ts` 的 `it('supports reversible quick-archive…')`）。
+- 表示：不适用。
+- 时序：点击 Undo all 后 `reopenedMatters` 精确等于 `['mtr-done-1']`（失败项不 reopen）；删掉 `reopenedMatters` 为 0 的假绿断言。
+- 相反证据：BUG-715 新增 close 成功 + archiveSession 失败夹具（`round2-r5-archive-undo.spec.ts`）。
+
+## 修复落地（2026-12-21）
+
+- 变更：`tests/client/action-board-and-native-ux.spec.ts` 的 partial-failure 段改为真点「Undo all」并断言 `reopenedMatters` 精确等于 `['mtr-done-1']`；删掉 reopen 为 0 的假绿断言，并在批前 clearCabinetToast 让 native mock 的队首可点。
+- 回归：`tests/client/action-board-and-native-ux.spec.ts` → `it('supports reversible quick-archive, Ready batch archive with partial-failure Undo, Topic archive/shortcut, and unified Archived vault')`。
