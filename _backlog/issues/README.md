@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261220-round1-retro-hardening](./261220-round1-retro-hardening.md) | Task | 待落地 | Round-1 复盘后的测试资产、门禁与流程加固（S1–S7） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

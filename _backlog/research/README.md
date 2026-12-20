@@ -77,7 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261220-round1-remediation-retro](./261220-round1-remediation-retro/README.md) | Round-1 43 张缺陷卡与修复返工：值域、表示、时序三类结构缺口，下一轮可提前布的测试/门禁/流程防线 | [收口 issue](../issues/261220-round1-retro-hardening.md) · [测试与门禁契约](../../docs/testing.md) · [质量治理政策](../../docs/policy.md) | [261220-round1-remediation-retro.md](./261220-round1-remediation-retro/261220-round1-remediation-retro.md) |
+| [261220-round1-remediation-retro](./261220-round1-remediation-retro/README.md) | Round-1 43 张缺陷卡与修复返工：值域、表示、时序三类结构缺口，下一轮可提前布的测试/门禁/流程防线 | [测试与门禁契约](../../docs/testing.md) · [质量治理政策](../../docs/policy.md) | [261220-round1-remediation-retro.md](./261220-round1-remediation-retro/261220-round1-remediation-retro.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
