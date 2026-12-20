@@ -1711,6 +1711,27 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-blank')).toBe(false)
       expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-real')).toBe(true)
 
+      // Retired seat chapters (from rotation) must NEVER leak into primaryTopicSessionIds
+      const chiefNow = h.host.getSeatById('chief')!
+      const retiredChapterSid = 'sess-chief-retired-chapter-1'
+      h.host.commitManifest({
+        ...h.host.getManifest(),
+        seats: h.host.getManifest().seats.map(s =>
+          s.id === chiefNow.id ? { ...s, retiredSessionIds: [...(s.retiredSessionIds ?? []), retiredChapterSid] } : s),
+      }, h.host.getManifest().revision)
+      const prevList = scSvc.list
+      scSvc.list = async () => {
+        const base = await prevList()
+        return {
+          items: [
+            ...base.items,
+            { sessionId: retiredChapterSid, cwd: h.deskDir, agentPreset: 'cabinet-general', blank: false },
+          ],
+        }
+      }
+      const stRetired = await h.call('/api/cabinet.state')
+      expect((stRetired.json.primaryTopicSessionIds as string[]).includes(retiredChapterSid)).toBe(false)
+
       // BUG-396/415: runtime domain/changed unarchives protected seat; pre-existing archived seat is cleared/rebuilt on reconcileSeats
       await wsReg.archiveSession(primarySid)
       h.ctx.emit('domain/changed', { domain: 'workspace', table: '', operation: 'put' } as never)
@@ -2028,6 +2049,18 @@ describe('authenticated /api/cabinet.* host routes', () => {
         capabilities: { tools: { fsMode: 'read-write' } },
       })
       expect(okSwitch.status).toBe(200)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('exposes single-sourced packageVersion in GET /api/cabinet.state', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const pkg = JSON.parse(readFileSync(join(process.cwd(), 'packages', 'dsh-smart-assistant', 'package.json'), 'utf8')) as { version: string }
+      const st = await h.call('/api/cabinet.state', 'GET')
+      expect(st.status).toBe(200)
+      expect(st.json.packageVersion).toBe(pkg.version)
     } finally {
       await h.cleanup()
     }

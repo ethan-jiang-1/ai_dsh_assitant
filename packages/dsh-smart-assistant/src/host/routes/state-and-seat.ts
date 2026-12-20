@@ -375,7 +375,11 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const primaryTopicSessionIds: string[] = []
   const matters = host.getMatters()
   const matterSessionIds = new Set(matters.map(m => m.sessionId))
-  const boundSessionIds = new Set(manifest.seats.map(s => s.currentSessionId).filter((id): id is string => id !== undefined))
+  const boundSessionIds = new Set(
+    manifest.seats
+      .flatMap(s => [s.currentSessionId, ...(s.retiredSessionIds ?? [])])
+      .filter((id): id is string => id !== undefined && id !== ''),
+  )
   const canonicalDesk = resolveCanonicalSync(host.deskDir, host.deskDir)
   const blankBySid = new Map<string, boolean>()
   const sc = ctx.get('sessionController')
@@ -513,6 +517,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     ok: true,
     dataDir: host.dataDir,
     deskDir: host.deskDir,
+    ...(host.packageVersion !== '' ? { packageVersion: host.packageVersion } : {}),
     ...(primarySeatId !== undefined ? { primarySeatId } : {}),
     manifest: clientManifest,
     conflicts,

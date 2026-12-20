@@ -75,6 +75,7 @@ export interface CabinetStateSnapshot {
   error?: string | undefined
   dataDir: string
   deskDir: string
+  packageVersion?: string
   primarySeatId?: string
   manifest: CabinetManifest
   conflicts: readonly MemoryConflict[]

@@ -26,7 +26,9 @@ export interface TopicRecallHit {
 }
 
 const CJK_RUN_RE = /[\u4e00-\u9fff]+/gu
+const CJK_QUERY_RE = /[\u3400-\u9fff\uf900-\ufaff]/u
 const LATIN_WORD_RE = /[a-z0-9][a-z0-9_-]{1,}/giu
+const QUERY_PHRASE_SPLIT_RE = /[\s,，、；;]+/u
 
 /**
  * Extract ordered, TF-preserving lexical token stream (WITHOUT deduplication) for full-text BM25
@@ -61,12 +63,70 @@ export function tokenizeLexical(text: string): readonly string[] {
   return [...new Set(tokenizeLexicalStream(text))]
 }
 
+/** Return true when `text` contains any CJK Unified Ideograph character. */
+export function queryHasCjk(text: string): boolean {
+  return CJK_QUERY_RE.test(text)
+}
+
+function extractQueryPhrases(query: string): readonly string[] {
+  const seen = new Set<string>()
+  for (const part of query.trim().toLowerCase().split(QUERY_PHRASE_SPLIT_RE)) {
+    if (Array.from(part).length >= 2) seen.add(part)
+  }
+  return [...seen]
+}
+
 function countMatches(haystackLower: string, terms: readonly string[]): number {
   let hits = 0
   for (const term of terms) {
     if (haystackLower.includes(term)) hits += 1
   }
   return hits
+}
+
+/**
+ * Score `text` against `query` using exact query phrases plus CJK 2-gram / ASCII lexical terms.
+ * When no full phrase matches, 3+ term queries require at least 2 matching terms to suppress
+ * single-bigram noise.
+ */
+export function scoreLexicalText(text: string, query: string): number {
+  const phrases = extractQueryPhrases(query)
+  const terms = tokenizeLexical(query)
+  if (phrases.length === 0 && terms.length === 0) return 0
+  const lower = text.toLowerCase()
+  const phraseHits = countMatches(lower, phrases)
+  const termHits = countMatches(lower, terms)
+  if (phraseHits === 0) {
+    if (terms.length === 0) return 0
+    const minTermHits = terms.length <= 2 ? 1 : 2
+    if (termHits < minTermHits) return 0
+  }
+  return phraseHits * 6 + termHits * 2
+}
+
+/** Extract a code-point-safe snippet centered around the first matching phrase or lexical term. */
+export function extractLexicalSnippet(text: string, query: string, maxChars = 240): string {
+  const compact = text.replace(/\s+/gu, ' ').trim()
+  if (compact === '') return ''
+  const cps = Array.from(compact)
+  if (cps.length <= maxChars) return compact
+  const lower = compact.toLowerCase()
+  const phrases = [...extractQueryPhrases(query)].sort((a, b) => b.length - a.length)
+  const candidates = [...phrases, ...tokenizeLexical(query)]
+  let matchIdx = -1
+  for (const candidate of candidates) {
+    const idx = lower.indexOf(candidate)
+    if (idx >= 0) {
+      matchIdx = idx
+      break
+    }
+  }
+  const matchCp = matchIdx >= 0 ? Array.from(compact.slice(0, matchIdx)).length : 0
+  let start = Math.max(0, matchCp - Math.floor(maxChars / 4))
+  const end = Math.min(cps.length, start + maxChars)
+  if (end === cps.length) start = Math.max(0, end - maxChars)
+  const body = cps.slice(start, end).join('').trim()
+  return `${start > 0 ? '…' : ''}${body}${end < cps.length ? '…' : ''}`
 }
 
 /** Rank topic entries against `query` using `label(×4) + summary(×2) + content(×1)`. */

@@ -19,6 +19,7 @@ import {
   extractPendingItems,
   isActionablePendingLine,
   isDeliverableClosedOrVoid,
+  isMatterWithinContinuationWindow,
   isSubstantiveSummary,
   mergePendingItems,
   readDeliverableBundle,
@@ -120,7 +121,6 @@ export interface OpenMatterGateDecision {
   readonly candidates: readonly OpenMatterCandidate[]
 }
 
-const ARCHIVE_CANDIDATE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
 const OPEN_MATTER_CANDIDATE_LIMIT = 15
 
 function normalizeMatterTitle(value: string): string {
@@ -806,11 +806,7 @@ export class MatterCoordinator {
     const siblings = this.turnSiblings.get(originSessionId)
     const now = Date.now()
     return this.ctx.cabinetHost.getMatters()
-      .filter((matter) => {
-        if (matter.status !== 'archived') return true
-        const updatedMs = Date.parse(matter.updatedAt)
-        return Number.isFinite(updatedMs) && now - updatedMs <= ARCHIVE_CANDIDATE_WINDOW_MS
-      })
+      .filter(matter => isMatterWithinContinuationWindow(matter, now))
       .filter(matter => siblings === undefined || !siblings.has(matter.matterId))
       .slice()
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -965,9 +961,7 @@ export class MatterCoordinator {
     }
     let current = found
     if (current.status === 'archived') {
-      const archivedMs = Date.parse(current.updatedAt)
-      const ageMs = Date.now() - archivedMs
-      if (!Number.isFinite(archivedMs) || ageMs > ARCHIVE_CANDIDATE_WINDOW_MS) {
+      if (!isMatterWithinContinuationWindow(current)) {
         throw new CabinetDomainError('CONFLICT', 409, `事项「${current.title}」已归档超过 30 天，请主人从左栏「已归档」手动恢复后再续接。`)
       }
       current = await this.reopenMatter(matterId)
@@ -1091,5 +1085,23 @@ export class MatterCoordinator {
     const committed = host.commitMatter(reopened)
     this.prevArchivedSids.delete(current.sessionId)
     return committed
+  }
+
+  /**
+   * Best-effort background memory consolidation when a live, non-blank `primary-topic` session
+   * is archived (triggered via DSH 0.3.0 native `workspace/session-archived`).
+   */
+  consolidateArchivedTopic(sessionId: string): void {
+    if (this.brainHooks === undefined) return
+    const live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
+    if (live === undefined || live.session.header.origin === 'subagent') return
+    if (this.ctx.cabinetHost.classifySessionRole(live) !== 'primary-topic') return
+    const primary = resolvePrimarySeat(this.ctx.cabinetHost.getManifest())
+    if (primary === undefined) return
+    // `consolidateSessionNow` extracts direct human `source.kind === 'user'` turns synchronously
+    // and returns immediately without calling the LLM on blank or rolled-back orphan sessions.
+    void this.brainHooks.consolidateSessionNow(live, primary, RELOCATE_CONSOLIDATE_TIMEOUT_MS).catch((err: unknown) => {
+      this.log.warn(`consolidateSessionNow failed while archiving topic=${sessionId}: ${err instanceof Error ? err.message : String(err)}`)
+    })
   }
 }

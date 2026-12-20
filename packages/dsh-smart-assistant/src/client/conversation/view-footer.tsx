@@ -13,12 +13,16 @@ import { useEffect, useState, type ReactElement } from 'react'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
 import { cls, showCabinetToast, smBtn, useBusyLock } from '../contract/primitives'
+import type { UseSessionsHook, UseSessionStatusHook, UseWorkspacesHook } from '../contract/role-projection'
 import { readOptionalService } from '../contract/runtime'
 import styles from './conversation.module.css'
 
 /** Props a companion view receives from its native `conversation.view` registration. */
 export interface CompanionViewProps {
   readonly sessionId?: string | undefined
+  readonly useSessions?: UseSessionsHook | undefined
+  readonly useSessionStatus?: UseSessionStatusHook | undefined
+  readonly useWorkspaces?: UseWorkspacesHook | undefined
 }
 
 export interface ViewFooterProps {

@@ -8,13 +8,16 @@ import {
 import {
   CommitmentLedgerSection, archiveMatterWithToast, clearanceLabel, deliverableOrFallback, flattenSchedules,
   fmtScheduleAt, injectSlots, matterDeliverableDirs, matterView, renderDeliverableCard, renderDispatchActions,
-  renderMatterPendingBlock, tierBadge, tierLabel,
+  renderMatterPendingBlock, seatBadge, seatInk, tierBadge, tierLabel,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, tr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PROGRESS_VIEW_ID } from '../contract/ids'
-import { openDeliverableInReader } from '../contract/navigation'
+import { openDeliverableInReader, openSeatDirectAndClose, openSessionAndClose, openSubagentPreview } from '../contract/navigation'
 import { cabBetween as between, cabMuted as muted, cabRow as row, cabStack as stack, cabTag, cls, keyed, rdrBtn as rBtn, smBtn, tailSlots, toastOk, useBusyLock } from '../contract/primitives'
+import {
+  buildMatterParticipants, buildRoleEngagements, useNativeBoardContext,
+} from '../contract/role-projection'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './conversation.module.css'
 import { ViewFooter, type CompanionViewProps } from './view-footer'
@@ -76,9 +79,10 @@ const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: '' | 'ok' | 'warn' 
 }
 
 export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: CompanionViewProps) => ReactElement {
-  return function CabinetProgressView({ sessionId }) {
+  return function CabinetProgressView({ sessionId, useSessions, useSessionStatus, useWorkspaces }) {
     const [lang, t] = useT()
     const state = useCabinetState(store)
+    const { sessionsById, statusMap, archivedSet } = useNativeBoardContext({ useSessions, useSessionStatus, useWorkspaces })
     const topAnchor = useCompanionTopAnchor(sessionId)
     const [commitments, setCommitments] = useState('')
     const [busy, lock] = useBusyLock()
@@ -115,6 +119,16 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
       && (state.primaryTopicSessionIds?.includes(activeSid) ?? false)
     const showCommitmentsCard = isLobbyMain || currentMatter != null || isTopic || schedules.length > 0
     const goldenDirs = new Set((state.growthTelemetry?.goldenDeliverables ?? []).map(g => g.dir))
+    const matterParticipants = currentMatter != null
+      ? buildMatterParticipants(state, currentMatter, statusMap, sessionsById, archivedSet)
+      : []
+    const roleEngagements = specialistSeat != null
+      ? buildRoleEngagements(state, specialistSeat.id, statusMap, sessionsById, archivedSet).filter(e => e.status !== 'archived')
+      : []
+    const roleStatusTag = (status: 'waiting' | 'running' | 'ready' | 'archived'): ReactElement =>
+      status === 'waiting' ? cabTag(t('待你确认', 'Needs review'), 'warn')
+        : status === 'running' ? cabTag(t('办理中', 'Working'), 'run')
+          : cabTag(t('已参与', 'Engaged'), 'ok')
     const run = (work: Promise<unknown>): void => {
       lock(() => {
         setErr(undefined)
@@ -198,6 +212,41 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
             }, { key: 'mem', testId: 'dsha-progress-open-seat-memory' }),
           ]),
         ) : null}
+        {specialistSeat != null ? mvCard(
+          'dsha-view-role-matters',
+          <strong>{t(`参与的事项（${roleEngagements.length}）`, `Active Matters (${roleEngagements.length})`)}</strong>,
+          roleEngagements.length === 0
+            ? muted(t('暂未参与活跃事项；主理人委派后会自动归集到这里。', 'Not currently engaged in any active matters.'))
+            : stack(roleEngagements.map(eng => (
+              <div
+                key={eng.matter.matterId}
+                className={sharedStyles.viewItem}
+                data-dsha-view-item="1"
+                data-testid={`dsha-view-role-matter-${eng.matter.matterId}`}
+              >
+                {between([
+                  row([
+                    <strong key="t">{eng.matter.title}</strong>,
+                    <span key="st">{roleStatusTag(eng.status)}</span>,
+                    eng.deliverableDirs.length > 0
+                      ? <span key="dl">{cabTag(t(`📎 ${eng.deliverableDirs.length} 份`, `📎 ${eng.deliverableDirs.length}`), 'ok')}</span>
+                      : null,
+                  ], { key: 'l' }),
+                  row([
+                    rBtn(t('打开专事 →', 'Open Matter →'), () => {
+                      openSessionAndClose(ctx, eng.matter.sessionId)
+                    }, { key: 'open', pri: true, testId: `dsha-view-role-matter-open-${eng.matter.matterId}` }),
+                    eng.childSessionId != null
+                      ? rBtn(t('右栏查看过程', 'Preview run'), () => {
+                        openSubagentPreview(ctx, { parentSessionId: eng.parentSessionId, childSessionId: eng.childSessionId ?? '' })
+                      }, { key: 'prev', testId: `dsha-view-role-matter-preview-${eng.matter.matterId}` })
+                      : null,
+                  ], { key: 'r' }),
+                ])}
+                {eng.matter.summary ? muted(eng.matter.summary) : null}
+              </div>
+            ))),
+        ) : null}
         {currentMatter != null ? (() => {
           const mv = matterView(currentMatter, lang)
           return mvCard(
@@ -243,6 +292,47 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
               </div>
             )
           })),
+        ) : null}
+        {currentMatter != null && matterParticipants.length > 0 ? mvCard(
+          'dsha-view-matter-roles',
+          <strong>{t(`参与协作的幕僚（${matterParticipants.length}）`, `Participating Roles (${matterParticipants.length})`)}</strong>,
+          stack(matterParticipants.map(p => (
+            <div
+              key={p.seat.id}
+              className={sharedStyles.viewItem}
+              data-dsha-view-item="1"
+              data-testid={`dsha-view-matter-role-${p.seat.id}`}
+            >
+              {between([
+                row([
+                  <span
+                    key="dot"
+                    className={sharedStyles.seatDot}
+                    style={{ background: p.seat.color || 'var(--dsha-accent)', color: seatInk(p.seat.color) }}
+                    aria-hidden={true}
+                  >
+                    {seatBadge(p.seat.badge, p.seat.displayName)}
+                  </span>,
+                  <strong key="t">{p.seat.displayName}</strong>,
+                  <span key="tr">{cabTag(tierBadge(p.seat.preset, lang))}</span>,
+                  <span key="st">{roleStatusTag(p.status)}</span>,
+                ], { key: 'l' }),
+                row([
+                  p.childSessionId != null
+                    ? rBtn(t('右栏查看过程', 'Preview run'), () => {
+                      openSubagentPreview(ctx, { parentSessionId: p.parentSessionId, childSessionId: p.childSessionId ?? '' })
+                    }, { key: 'prev', pri: true, testId: `dsha-view-matter-role-preview-${p.seat.id}` })
+                    : null,
+                  rBtn(t('1v1 对话', '1v1 chat'), () => {
+                    void openSeatDirectAndClose(ctx, store, p.seat, lang)
+                  }, { key: 'dir', testId: `dsha-view-matter-role-direct-${p.seat.id}` }),
+                ], { key: 'r' }),
+              ])}
+              {p.latestDispatch?.title
+                ? muted(t(`最近交办：${p.latestDispatch.title}`, `Latest task: ${p.latestDispatch.title}`))
+                : null}
+            </div>
+          ))),
         ) : null}
         {mvCard(
           'dsha-handoff-rail',

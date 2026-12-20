@@ -20,8 +20,13 @@ import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-ass
 import { createHomeRedirectPanel, createSafeBrandMark, createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
 import { CABINET_PANEL_ID, createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
-import { clearCabinetToast, registerToastOverlay, showCabinetToast } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
-import { canOpenDispatchDeliverable, fmtLocalDateTime, lobbyAwaitingTotals, matterDeliverableDirs, matterView } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
+import {
+  clearCabinetToast, registerToastOverlay, showCabinetToast,
+} from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
+import {
+  archiveMatterWithToast, archiveReadyMattersBatch, archiveTopicWithToast,
+  canOpenDispatchDeliverable, fmtLocalDateTime, lobbyAwaitingTotals, matterDeliverableDirs, matterView,
+} from '../../packages/dsh-smart-assistant/src/client/contract/cards'
 import { provideOptionalService } from '../../packages/dsh-smart-assistant/src/client/contract/runtime'
 import { safeOpenSession } from '../../packages/dsh-smart-assistant/src/client/contract/navigation'
 import { createCabinetAskToolView, createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/conversation/matter-cards'
@@ -33,6 +38,18 @@ import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/
 import { createRoutinesPanel, CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
 import { createProgressView } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
 import { createHeaderUtility, createHeroSeatChip, createMatterHeaderBack, tierLabel } from '../../packages/dsh-smart-assistant/src/client/conversation/sidebar-slots'
+import {
+  createSubagentPreviewComposer,
+  registerSubagentPreviewComposer,
+  selectCabinetSubagentPreview,
+} from '../../packages/dsh-smart-assistant/src/client/conversation/subagent-preview-composer'
+import { BOARD_FOLDS_STORAGE_KEY, SESSION_DRAG_MIME } from '../../packages/dsh-smart-assistant/src/client/contract/ids'
+import {
+  buildMatterParticipants,
+  buildRoleBoardEntries,
+  buildRoleEngagements,
+  findCabinetSpecialistChild,
+} from '../../packages/dsh-smart-assistant/src/client/contract/role-projection'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
 import convStyles from '../../packages/dsh-smart-assistant/src/client/conversation/conversation.module.css'
 
@@ -741,6 +758,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     await act(async () => { (mUtil.el.querySelector('[data-testid="dsha-header-archive-matter"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(archiveCalls).toHaveLength(2)
     mUtil.unmount()
+    clearCabinetToast()
 
     // BUG-235: ProgressView includes activeDispatches[0] even when recentDispatches holds 10 newer finished items
     const Progress = createProgressView(ctx, store)
@@ -1230,7 +1248,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const posted: Array<{ url: string; body: unknown }> = []
     const store = new CabinetClientStore(async (input, init) => {
       if (init?.method === 'POST') posted.push({ url: input, body: parseBodyJson(init) })
-      return Response.json(makeStatePayload())
+      return Response.json(makeStatePayload({ primaryTopicSessionIds: ['sess-topic-1'] }))
     })
     await store.refresh()
 
@@ -1240,6 +1258,13 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       sidebarRight: { mounted: { getSnapshot: () => activeSid }, openTab: () => {} },
+      sessions: {
+        list: {
+          getSnapshot: () => ({
+            byId: { 'sess-topic-1': { displayTitle: '季度预算临时讨论', blank: false } },
+          }),
+        },
+      },
       uiWorkspace: {
         openSession: (sid) => { opened.push(sid) },
         archiveSession: async (sid) => { posted.push({ url: 'uiWorkspace.archive', body: sid }) },
@@ -1283,6 +1308,30 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     })
     expect(posted.some(p => p.url.startsWith('api/cabinet.matter'))).toBe(true)
     expect(posted.some(p => p.url === 'uiWorkspace.archive' && p.body === 'sess-done')).toBe(true)
+
+    // Alt+Meta+A on a Topic intercepts cleanly with its real title instead of falling through to DSH native dead toast
+    clearCabinetToast()
+    activeSid = 'sess-topic-1'
+    let toastCompTopic: React.FC | undefined
+    const toastDisposers: Array<() => void> = []
+    registerToastOverlay({
+      root: {},
+      effect: (fn) => { const d = fn(); if (typeof d === 'function') toastDisposers.push(d); return d },
+      slots: {
+        inject: (_n, f) => f(),
+        register: (_d, c) => { toastCompTopic = c as React.FC; return () => {} },
+      },
+    })
+    const mTopicToast = toastCompTopic ? mount(React.createElement(toastCompTopic)) : undefined
+    await act(async () => {
+      expect(fireKey({ code: 'KeyA', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(posted.some(p => p.url === 'uiWorkspace.archive' && p.body === 'sess-topic-1')).toBe(true)
+    expect(document.body.textContent).toContain('季度预算临时讨论')
+    mTopicToast?.unmount()
+    while (toastDisposers.length > 0) toastDisposers.pop()!()
+    clearCabinetToast()
 
     while (cleanups.length > 0) cleanups.pop()!()
   })
@@ -1858,7 +1907,7 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(srchIn, 'zzzz-no-such-matter')
           srchIn.dispatchEvent(new Event('input', { bubbles: true }))
         })
-        expect(boardMount.el.querySelector('[data-testid="dsha-board-search-empty"]')?.textContent).toContain('没有匹配的事项或分话题')
+        expect(boardMount.el.querySelector('[data-testid="dsha-board-search-empty"]')?.textContent).toContain('没有匹配的事项、分话题或角色')
         await act(async () => { (boardMount.el.querySelector('[data-testid="dsha-board-search-clear"]') as HTMLButtonElement).click() })
         expect(boardMount.el.querySelector('[data-testid="dsha-board-search-empty"]')).toBeNull()
         expect(boardMount.el.querySelector('[data-testid="dsha-board-item-mtr-1"]')).not.toBeNull()
@@ -1869,6 +1918,505 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
     } finally {
       host.remove()
       while (cleanups.length > 0) cleanups.pop()!()
+    }
+  })
+
+  it('3-lens collapsible board persists folds, renders zero-CJK EN pills, supports cross-hover, Role jump menu, and strict drag gating', async () => {
+    localStorage.clear()
+    const seatDirectCalls: string[] = []
+    const opened: string[] = []
+    const payload = makeStatePayload({
+      primaryTopicSessionIds: ['sess-topic-1'],
+      manifest: {
+        schemaVersion: 1,
+        revision: 4,
+        deskDir: '/tmp/desk',
+        seats: [
+          { id: 'chief', displayName: '私人主理人', roleSummary: '随时吩咐', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: ['finance', 'research'], authorizedDirs: [], skills: [], badge: '主', color: '#2558D9', currentSessionId: 'sess-chief' },
+          { id: 'finance', displayName: 'Finance Lead', roleSummary: 'Offline math', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: 'F', color: '#0F7652', currentSessionId: 'sess-fin' },
+          { id: 'research', displayName: 'Research Lead', roleSummary: 'Public web', preset: 'cabinet-external', clearance: 'internal', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: 'R', color: '#059669' },
+        ],
+      },
+      matters: [
+        { matterId: 'mtr-wait', title: 'Budget Cut', summary: 'Decision pending', originSessionId: 'sess-chief', sessionId: 'sess-wait', status: 'waiting_approval', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T03:00:00Z', linkedDispatchIds: [], deliverableDirs: [], specialistChildren: { finance: 'child-fin-1' } },
+        { matterId: 'mtr-run', title: 'Channel Scan', summary: 'Running', originSessionId: 'sess-chief', sessionId: 'sess-run', status: 'active', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+        { matterId: 'mtr-arch', title: 'Old Memo', summary: 'Archived', originSessionId: 'sess-chief', sessionId: 'sess-arch', status: 'archived', createdAt: '2026-12-01T01:00:00Z', updatedAt: '2026-12-02T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+      ],
+      seatBlankById: { chief: false, finance: false, research: true },
+    })
+    const store = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.seat-direct')) {
+        const body = parseBodyJson(init)
+        const sid = typeof body.seatId === 'string' ? body.seatId : ''
+        seatDirectCalls.push(sid)
+        return Response.json({ ok: true, sessionId: `sess-new-${sid}` })
+      }
+      return Response.json(payload)
+    })
+    await store.refresh()
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
+    }
+    const unbindEn = bindLocaleSource({ getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {}, register: () => () => {} })
+    try {
+      const Board = createActionBoard(ctx, store) as React.FC<ActionBoardProps>
+      const m = mount(React.createElement(Board, {
+        wide: true,
+        useSessions: sel => sel({
+          byId: {
+            'sess-chief': { id: 'sess-chief', retainedBy: { mainView: 1 } },
+            'sess-wait': { id: 'sess-wait', blank: false },
+            'sess-run': { id: 'sess-run', blank: true },
+            'sess-arch': { id: 'sess-arch', blank: false },
+            'sess-topic-1': { id: 'sess-topic-1', title: 'Party Plan', blank: false },
+            'sess-fin': { id: 'sess-fin', blank: false },
+          },
+        }),
+        useSessionStatus: sel => sel(new Map()),
+        useWorkspaces: sel => sel({ archivedSessionIds: ['sess-arch'] }),
+        usePanelInfo: sel => sel({ activePanelId: null }),
+        useSectionScroller: () => ({ bindScrollerRef: () => {} }),
+      }))
+
+      // Role rows never use dsha-board-item-* testids (preserves webui-ux-walk boardMatterCount)
+      expect(m.el.querySelectorAll('[data-testid^="dsha-board-item-"]')).toHaveLength(2)
+      expect(m.el.querySelector('[data-testid="dsha-board-role-finance"]')).not.toBeNull()
+      expect(m.el.querySelector('[data-testid="dsha-board-role-research"]')).not.toBeNull()
+
+      // Clicking the Role matter-count pill jumps to Matter with ZERO seat-direct POST
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-role-matters-finance"]') as HTMLButtonElement).click() })
+      const menuItem = document.querySelector('[data-testid="dsha-board-role-menu-finance"] [role="menuitem"]') as HTMLButtonElement | null
+      expect(menuItem?.textContent).toContain('Budget Cut')
+      await act(async () => { menuItem?.click() })
+      expect(opened).toEqual(['sess-wait'])
+      expect(seatDirectCalls).toEqual([])
+
+      // Clicking a Role with no sessionId lazily calls seat-direct
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-role-research"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+      expect(seatDirectCalls).toEqual(['research'])
+
+      // Strict drag-to-split gating: valid Matter/Topic/Role are draggable; blank Matter / missing-session Role are not
+      const waitWrap = m.el.querySelector('[data-testid="dsha-board-item-mtr-wait"]')?.parentElement
+      const runWrap = m.el.querySelector('[data-testid="dsha-board-item-mtr-run"]')?.parentElement
+      const topicWrap = m.el.querySelector('[data-testid="dsha-board-topic-sess-topic-1"]')?.parentElement
+      const finWrap = m.el.querySelector('[data-testid="dsha-board-role-finance"]')?.parentElement
+      const resWrap = m.el.querySelector('[data-testid="dsha-board-role-research"]')?.parentElement
+      expect(waitWrap?.getAttribute('draggable')).toBe('true')
+      expect(runWrap?.getAttribute('draggable')).toBe('false')
+      expect(topicWrap?.getAttribute('draggable')).toBe('true')
+      expect(finWrap?.getAttribute('draggable')).toBe('true')
+      expect(resWrap?.getAttribute('draggable')).toBe('false')
+
+      const transferred = new Map<string, string>()
+      const fakeDrag = new Event('dragstart', { bubbles: true, cancelable: true }) as DragEvent
+      Object.defineProperty(fakeDrag, 'dataTransfer', {
+        value: { effectAllowed: '', setData: (k: string, v: string) => { transferred.set(k, v) } },
+      })
+      waitWrap?.dispatchEvent(fakeDrag)
+      expect(transferred.get(SESSION_DRAG_MIME)).toBe('sess-wait')
+      expect(fakeDrag.dataTransfer?.effectAllowed).toBe('copy')
+
+      // Collapse all 3 sections independently, verify localStorage persistence & zero CJK in EN section headers
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-toggle-matters"]') as HTMLButtonElement).click() })
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-toggle-topics"]') as HTMLButtonElement).click() })
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-toggle-roles"]') as HTMLButtonElement).click() })
+      expect(m.el.querySelector('#dsha-board-matters-body')).toBeNull()
+      expect(m.el.querySelector('#dsha-board-topics-body')).toBeNull()
+      expect(m.el.querySelector('#dsha-board-roles-body')).toBeNull()
+      expect(JSON.parse(localStorage.getItem(BOARD_FOLDS_STORAGE_KEY) ?? '{}')).toEqual({ matters: false, topics: false, roles: false })
+      const secText = [...m.el.querySelectorAll('[data-dsha-board-sec], [data-dsha-board-ghd]')].map(el => el.textContent ?? '').join(' ')
+      expect(secText).toMatch(/Matters/)
+      expect(secText).toMatch(/1 due/)
+      expect(secText).toMatch(/Topics/)
+      expect(secText).toMatch(/Roles/)
+      expect(secText).not.toMatch(/[\u4e00-\u9fff]/)
+
+      // Search auto-expands matched Role section and restores prior fold state when cleared
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-search-btn"]') as HTMLButtonElement).click() })
+      const srch = m.el.querySelector('[data-testid="dsha-board-search"]') as HTMLInputElement
+      await act(async () => {
+        setInputValue(srch, 'Finance')
+      })
+      expect(m.el.querySelector('#dsha-board-roles-body')).not.toBeNull()
+      expect(m.el.querySelector('#dsha-board-matters-body')).not.toBeNull()
+      expect(m.el.querySelector('#dsha-board-topics-body')).toBeNull()
+      await act(async () => {
+        setInputValue(srch, '')
+        srch.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(m.el.querySelector('#dsha-board-roles-body')).toBeNull()
+      expect(m.el.querySelector('#dsha-board-matters-body')).toBeNull()
+      m.unmount()
+    } finally {
+      unbindEn()
+      localStorage.clear()
+    }
+  })
+
+  it('role-projection handles specialistChildren durability, deduping re-spawn, root-session fallback, disabled seats, and Lobby parent fidelity', async () => {
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload({
+      manifest: {
+        schemaVersion: 1,
+        revision: 5,
+        deskDir: '/tmp/desk',
+        seats: [
+          { id: 'chief', displayName: '主理人', roleSummary: '', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: ['finance', 'research', 'legal'], authorizedDirs: [], skills: [], badge: '主', color: '#2558D9', currentSessionId: 'sess-chief' },
+          { id: 'finance', displayName: '财务官', roleSummary: '', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#0F7652', currentSessionId: 'sess-fin' },
+          { id: 'research', displayName: '调研官', roleSummary: '', preset: 'cabinet-external', clearance: 'internal', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '研', color: '#059669', currentSessionId: 'sess-res' },
+          { id: 'legal', displayName: '法务官', roleSummary: '', preset: 'cabinet-sealed', clearance: 'confidential', disabled: true, canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '法', color: '#6b7280' },
+        ],
+      },
+      matters: [
+        { matterId: 'm1', title: 'AI 收购', originSessionId: 'sess-chief', sessionId: 'sess-m1', status: 'active', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T03:00:00Z', linkedDispatchIds: [], deliverableDirs: [], specialistChildren: { finance: 'child-fin-new', legal: 'child-legal-1' } },
+        { matterId: 'm2', title: '渠道调研', originSessionId: 'sess-chief', sessionId: 'sess-m2', status: 'active', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+      ],
+      activeDispatches: [
+        { dispatchId: 'd-live', fromSeatId: 'chief', fromSessionId: 'sess-chief', toSeatId: 'finance', toDisplayName: '财务官', toSessionId: 'child-fin-new', matterId: 'm1', executionMode: 'subagent', childSessionId: 'child-fin-new', title: '重算稀释表', status: 'running', queuedAt: '2026-12-03T03:00:00Z' },
+        { dispatchId: 'd-root', fromSeatId: 'chief', fromSessionId: 'sess-m2', toSeatId: 'research', toDisplayName: '调研官', toSessionId: 'sess-res', matterId: 'm2', executionMode: 'root-session', title: '旧版串行查证', status: 'done', queuedAt: '2026-12-03T02:00:00Z' },
+      ],
+      recentDispatches: [
+        { dispatchId: 'd-stale', fromSeatId: 'chief', fromSessionId: 'sess-m1', toSeatId: 'finance', toDisplayName: '财务官', toSessionId: 'child-fin-old', matterId: 'm1', executionMode: 'subagent', childSessionId: 'child-fin-old', title: '旧子代理', status: 'done', queuedAt: '2026-12-03T01:30:00Z' },
+      ],
+    })))
+    await store.refresh()
+    const snap = store.getSnapshot()
+
+    // Re-spawn dedupes to canonical specialistChildren childSessionId, keeps Lobby fromSessionId,
+    // and activeDispatches beats undefined useSessionStatus.
+    const finEng = buildRoleEngagements(snap, 'finance', new Map(), {}, new Set())
+    expect(finEng).toHaveLength(1)
+    expect(finEng[0]?.childSessionId).toBe('child-fin-new')
+    expect(finEng[0]?.parentSessionId).toBe('sess-chief')
+    expect(finEng[0]?.status).toBe('running')
+
+    // root-session fallback exposes no childSessionId
+    const resEng = buildRoleEngagements(snap, 'research', new Map(), {}, new Set())
+    expect(resEng).toHaveLength(1)
+    expect(resEng[0]?.childSessionId).toBeUndefined()
+
+    // useSessionStatus OR-promotes running pulse when activeDispatches is quiet
+    const resEngLive = buildRoleEngagements(snap, 'research', new Map(), {}, new Set())
+    expect(resEngLive[0]?.status).toBe('ready')
+    const runningStatus = new Map([['sess-res', { running: true, pendingInteraction: undefined, completionUnread: false }]])
+    const boardEntries = buildRoleBoardEntries(snap, runningStatus, {}, new Set(), 'sess-chief', null, 'zh')
+    expect(boardEntries.find(e => e.seat.id === 'research')?.status).toBe('running')
+    expect(boardEntries.find(e => e.seat.id === 'legal')).toBeUndefined()
+
+    // Matter participants skip disabled seat `legal`
+    const m1Participants = buildMatterParticipants(snap, snap.matters![0]!, new Map(), {}, new Set())
+    expect(m1Participants.map(p => p.seat.id)).toEqual(['finance'])
+
+    // Specialist child resolver returns canonical parent & seat
+    expect(findCabinetSpecialistChild(snap, 'child-fin-new')?.seat.id).toBe('finance')
+    expect(findCabinetSpecialistChild(snap, 'sess-chief')).toBeUndefined()
+  })
+
+  it('wires Matter/Role headers, Progress & Files collaboration cards, and priority-5 read-only subagent preview composer', async () => {
+    const openedResources: Array<{ address: string; options?: unknown }> = []
+    const openedSessions: string[] = []
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload({
+      manifest: {
+        schemaVersion: 1,
+        revision: 6,
+        deskDir: '/tmp/desk',
+        seats: [
+          { id: 'chief', displayName: '私人主理人', roleSummary: '', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: ['finance', 'research', 'secretary'], authorizedDirs: [], skills: [], badge: '主', color: '#2558D9', currentSessionId: 'sess-chief' },
+          { id: 'finance', displayName: '财务与数据官', roleSummary: '离线核算', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#d97706', currentSessionId: 'sess-fin' },
+          { id: 'research', displayName: '调研与情报官', roleSummary: '公网调研', preset: 'cabinet-external', clearance: 'internal', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '研', color: '#059669', currentSessionId: 'sess-res' },
+          { id: 'secretary', displayName: '机要秘书', roleSummary: '日程跟进', preset: 'cabinet-general', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '秘', color: '#7c3aed', currentSessionId: 'sess-sec' },
+        ],
+      },
+      matters: [
+        { matterId: 'mtr-ma', title: 'AI 收购案', summary: '融资次序', originSessionId: 'sess-chief', sessionId: 'sess-ma', status: 'active', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T03:00:00Z', linkedDispatchIds: [], deliverableDirs: [], specialistChildren: { finance: 'child-fin-ma', research: 'child-res-ma', secretary: 'child-sec-ma' } },
+      ],
+    })))
+    await store.refresh()
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
+      sidebarRight: {
+        openTab: () => {},
+        openResource: (address, options) => { openedResources.push({ address, options }) },
+      },
+    }
+
+    // Matter header caps inline Role badges at 2 + +1 overflow menu and opens mode=continuable
+    const Util = createHeaderUtility(ctx, store)
+    const mMatterHdr = mount(React.createElement(Util, { sessionId: 'sess-ma' }))
+    expect(mMatterHdr.el.querySelectorAll('[data-testid^="dsha-header-matter-role-"]')).toHaveLength(2)
+    expect(mMatterHdr.el.querySelector('[data-testid="dsha-header-matter-roles-more"]')).not.toBeNull()
+    await act(async () => { (mMatterHdr.el.querySelector('[data-testid="dsha-header-matter-role-finance"]') as HTMLButtonElement).click() })
+    expect(openedResources[0]?.address).toBe('dsh-resource://subagentchat/session/child-fin-ma?parent=sess-ma&mode=continuable')
+    expect(openedResources[0]?.options).toEqual({ kind: 'subagentchat', preferNewPane: false })
+    mMatterHdr.unmount()
+
+    // Role 1v1 header shows 在办 1 件事 menu and jumps straight to Matter
+    const mRoleHdr = mount(React.createElement(Util, { sessionId: 'sess-fin' }))
+    expect(mRoleHdr.el.querySelector('[data-testid="dsha-header-role-matters"]')?.textContent).toContain('在办 1 件事')
+    await act(async () => { (mRoleHdr.el.querySelector('[data-testid="dsha-header-role-matters"]') as HTMLButtonElement).click() })
+    await act(async () => { (document.querySelector('[data-testid="dsha-header-role-matters-menu"] [role="menuitem"]') as HTMLButtonElement).click() })
+    expect(openedSessions).toContain('sess-ma')
+    mRoleHdr.unmount()
+
+    // Progress & Files: Matter shows Participating Roles card; Role 1v1 shows Active Matters card with cross-session preview
+    const Prog = createProgressView(ctx, store)
+    const mProgMatter = mount(React.createElement(Prog, { sessionId: 'sess-ma' }))
+    expect(mProgMatter.el.querySelector('[data-testid="dsha-view-matter-roles"]')?.textContent).toContain('财务与数据官')
+    await act(async () => { (mProgMatter.el.querySelector('[data-testid="dsha-view-matter-role-preview-finance"]') as HTMLButtonElement).click() })
+    expect(openedResources.at(-1)?.address).toBe('dsh-resource://subagentchat/session/child-fin-ma?parent=sess-ma&mode=continuable')
+    mProgMatter.unmount()
+
+    const mProgRole = mount(React.createElement(Prog, { sessionId: 'sess-fin' }))
+    expect(mProgRole.el.querySelector('[data-testid="dsha-view-role-matters"]')?.textContent).toContain('AI 收购案')
+    await act(async () => { (mProgRole.el.querySelector('[data-testid="dsha-view-role-matter-preview-mtr-ma"]') as HTMLButtonElement).click() })
+    expect(openedResources.at(-1)?.address).toBe('dsh-resource://subagentchat/session/child-fin-ma?parent=sess-ma&mode=continuable')
+    mProgRole.unmount()
+
+    // priority-5 subagent preview composer yields on pendingInteraction or non-cabinet session, selects cabinet child otherwise
+    expect(selectCabinetSubagentPreview(store, { sessionId: 'child-fin-ma', pendingInteraction: { id: 'p1' }, session: { subagent: {} } })).toBeNull()
+    expect(selectCabinetSubagentPreview(store, { sessionId: 'sess-chief', session: { subagent: {} } })).toBeNull()
+    expect(selectCabinetSubagentPreview(store, { sessionId: 'child-fin-ma', session: null })).toBeNull()
+    const match = selectCabinetSubagentPreview(store, { sessionId: 'child-fin-ma', session: { subagent: {} } })
+    expect(match?.seat.id).toBe('finance')
+    const Preview = createSubagentPreviewComposer(ctx, store)
+    const mPrev = mount(React.createElement(Preview, { sessionId: 'child-fin-ma', matched: match ?? undefined }))
+    expect(mPrev.el.querySelector('[data-testid="dsha-subagent-preview-bar"]')?.textContent).toContain('执行过程只读预览')
+    await act(async () => { (mPrev.el.querySelector('[data-testid="dsha-subagent-open-matter"]') as HTMLButtonElement).click() })
+    expect(openedSessions.at(-1)).toBe('sess-ma')
+    await act(async () => { (mPrev.el.querySelector('[data-testid="dsha-subagent-open-direct"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(openedSessions.at(-1)).toBe('sess-fin')
+    mPrev.unmount()
+
+    // registerSubagentPreviewComposer re-registers once specialistChildren hydrates after mount & cleans up cleanly on HMR unload
+    let hydrated = false
+    const lazyStore = new CabinetClientStore(async () => Response.json(makeStatePayload({
+      manifest: store.getSnapshot().manifest,
+      matters: hydrated ? store.getSnapshot().matters : [],
+    })))
+    let regCalls = 0
+    let disposeCalls = 0
+    const effectCleanups: Array<() => void> = []
+    registerSubagentPreviewComposer({
+      root: {},
+      effect: (fn) => { const d = fn(); if (typeof d === 'function') effectCleanups.push(d); return d },
+      slots: {
+        inject: (_slot, fn) => fn(),
+        register: () => { regCalls += 1; return () => { disposeCalls += 1 } },
+      },
+    }, lazyStore)
+    expect(regCalls).toBe(1)
+    hydrated = true
+    await lazyStore.refresh(true)
+    expect(regCalls).toBe(2)
+    expect(disposeCalls).toBe(1)
+    while (effectCleanups.length > 0) effectCleanups.pop()!()
+    expect(disposeCalls).toBe(2)
+  })
+
+  it('supports reversible quick-archive, Ready batch archive with partial-failure Undo, Topic archive/shortcut, and unified Archived vault', async () => {
+    clearCabinetToast()
+    const archivedSids: string[] = []
+    const unarchivedSids: string[] = []
+    const closedMatters: string[] = []
+    const reopenedMatters: string[] = []
+    const opened: string[] = []
+    const olderMatters = Array.from({ length: 22 }, (_, i) => ({
+      matterId: `mtr-old-${String(i).padStart(2, '0')}`,
+      title: `Archived Matter ${String(i).padStart(2, '0')}`,
+      summary: 'Done earlier',
+      originSessionId: 'sess-chief',
+      sessionId: `sess-old-${String(i).padStart(2, '0')}`,
+      status: 'archived' as const,
+      createdAt: '2026-11-01T01:00:00Z',
+      updatedAt: new Date(Date.parse('2026-12-01T00:00:00Z') + i * 60_000).toISOString(),
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    }))
+    const payload = makeStatePayload({
+      primaryTopicSessionIds: ['sess-topic-live', 'sess-topic-arch', 'sess-chief-retired'],
+      manifest: {
+        schemaVersion: 1,
+        revision: 9,
+        deskDir: '/tmp/desk',
+        seats: [
+          { id: 'chief', displayName: '私人主理人', roleSummary: '随时吩咐', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: [], authorizedDirs: [], skills: [], badge: '主', color: '#2558D9', currentSessionId: 'sess-chief', retiredSessionIds: ['sess-chief-retired'] },
+        ],
+      },
+      matters: [
+        { matterId: 'mtr-wait', title: 'Wait Item', originSessionId: 'sess-chief', sessionId: 'sess-wait', status: 'waiting_approval', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T05:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+        { matterId: 'mtr-run', title: 'Run Item', originSessionId: 'sess-chief', sessionId: 'sess-run', status: 'active', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T04:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+        { matterId: 'mtr-done-1', title: 'Ready One', originSessionId: 'sess-chief', sessionId: 'sess-done-1', status: 'delivered', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T03:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+        { matterId: 'mtr-done-2', title: 'Ready Two', originSessionId: 'sess-chief', sessionId: 'sess-done-2', status: 'delivered', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+        ...olderMatters,
+      ],
+    })
+    const store = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
+        const body = parseBodyJson(init) as { action?: string; matterId?: string }
+        if (body.action === 'close-and-archive' && body.matterId != null) {
+          closedMatters.push(body.matterId)
+          if (body.matterId === 'mtr-fail') return Response.json({ ok: false, error: 'boom' }, { status: 500 })
+          return Response.json({ ok: true, matter: { ...payload.matters[2], matterId: body.matterId, status: 'archived' } })
+        }
+        if (body.action === 'reopen' && body.matterId != null) {
+          reopenedMatters.push(body.matterId)
+          return Response.json({ ok: true, matter: { ...payload.matters[2], matterId: body.matterId, status: 'delivered' } })
+        }
+      }
+      return Response.json(payload)
+    })
+    await store.refresh()
+
+    const cleanups: Array<() => void> = []
+    let toastComp: React.FC | undefined
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      slots: {
+        inject: (_slot, fn) => fn(),
+        register: (_opts, comp) => { toastComp = comp as React.FC; return () => {} },
+      },
+      uiWorkspace: {
+        openSession: (sid) => { opened.push(sid) },
+        archiveSession: async (sid) => { archivedSids.push(sid) },
+        unarchiveSession: async (sid) => { unarchivedSids.push(sid) },
+      },
+    }
+    registerToastOverlay(ctx)
+    const toastMount = toastComp ? mount(React.createElement(toastComp)) : undefined
+
+    const byId: Record<string, { id: string; title?: string; blank?: boolean; updatedAt?: number; retainedBy?: { mainView: number } }> = {
+      'sess-chief': { id: 'sess-chief', retainedBy: { mainView: 1 } },
+      'sess-wait': { id: 'sess-wait', blank: false },
+      'sess-run': { id: 'sess-run', blank: false },
+      'sess-done-1': { id: 'sess-done-1', blank: false },
+      'sess-done-2': { id: 'sess-done-2', blank: false },
+      'sess-topic-live': { id: 'sess-topic-live', title: 'Live Party Topic', blank: false, updatedAt: Date.parse('2026-12-03T06:00:00Z') },
+      'sess-topic-arch': { id: 'sess-topic-arch', title: 'Archived Tax Topic', blank: false, updatedAt: Date.parse('2026-12-04T00:00:00Z') },
+      'sess-chief-retired': { id: 'sess-chief-retired', title: 'Retired Chapter', blank: false, updatedAt: Date.parse('2026-12-05T00:00:00Z') },
+    }
+    for (const m of olderMatters) byId[m.sessionId] = { id: m.sessionId, blank: false }
+
+    const unbindEn = bindLocaleSource({ getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {}, register: () => () => {} })
+    try {
+      const Board = createActionBoard(ctx, store) as React.FC<ActionBoardProps>
+      const m = mount(React.createElement(Board, {
+        wide: true,
+        useSessions: sel => sel({ byId }),
+        useSessionStatus: sel => sel(new Map()),
+        useWorkspaces: sel => sel({ archivedSessionIds: ['sess-topic-arch', 'sess-chief-retired', ...olderMatters.map(x => x.sessionId)] }),
+        usePanelInfo: sel => sel({ activePanelId: null }),
+        useSectionScroller: () => ({ bindScrollerRef: () => {} }),
+      }))
+
+      // Quick-archive icon exists ONLY on Ready (done) Matters and active Topics, never on waiting/active
+      expect(m.el.querySelector('[data-testid="dsha-board-archive-matter-mtr-wait"]')).toBeNull()
+      expect(m.el.querySelector('[data-testid="dsha-board-archive-matter-mtr-run"]')).toBeNull()
+      expect(m.el.querySelector('[data-testid="dsha-board-archive-matter-mtr-done-1"]')).not.toBeNull()
+      expect(m.el.querySelector('[data-testid="dsha-board-archive-topic-sess-topic-live"]')).not.toBeNull()
+      expect(m.el.querySelector('[data-testid="dsha-board-topic-sess-chief-retired"]')).toBeNull()
+
+      // Ready batch button is English zero-CJK when locale is en
+      const batchBtn = m.el.querySelector('[data-testid="dsha-board-archive-ready-all"]') as HTMLButtonElement | null
+      expect(batchBtn?.textContent).toBe('Archive all')
+
+      // Collapse Matters: top-level Archived vault stays accessible and shows newest 20 + "Show 3 older…"
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-toggle-matters"]') as HTMLButtonElement).click() })
+      expect(m.el.querySelector('#dsha-board-matters-body')).toBeNull()
+      expect(m.el.querySelector('[data-testid="dsha-board-arch-toggle"]')?.textContent).toContain('Archived (23)')
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-arch-toggle"]') as HTMLButtonElement).click() })
+      const archRows = [...m.el.querySelectorAll('[data-dsha-board-arch-list] [data-testid^="dsha-board-item-"], [data-dsha-board-arch-list] [data-testid^="dsha-board-arch-topic-"]')]
+      expect(archRows).toHaveLength(20)
+      // Newest entry is the archived topic (2026-12-04); retired seat chapter NEVER appears
+      expect(archRows[0]?.getAttribute('data-testid')).toBe('dsha-board-arch-topic-sess-topic-arch')
+      expect(m.el.querySelector('[data-testid="dsha-board-arch-topic-sess-chief-retired"]')).toBeNull()
+      expect(m.el.querySelector('[data-testid="dsha-board-arch-more"]')?.textContent).toBe('Show 3 older…')
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-arch-more"]') as HTMLButtonElement).click() })
+      expect(m.el.querySelectorAll('[data-dsha-board-arch-list] [data-testid^="dsha-board-item-"], [data-dsha-board-arch-list] [data-testid^="dsha-board-arch-topic-"]')).toHaveLength(23)
+
+      // Search auto-expands & matches archived Topics without showing no-match banner
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-board-search-btn"]') as HTMLButtonElement).click() })
+      const srch = m.el.querySelector('[data-testid="dsha-board-search"]') as HTMLInputElement
+      await act(async () => { setInputValue(srch, 'Archived Tax') })
+      expect(m.el.querySelector('[data-testid="dsha-board-search-empty"]')).toBeNull()
+      expect(m.el.querySelector('[data-testid="dsha-board-arch-topic-sess-topic-arch"]')).not.toBeNull()
+
+      // Clicking archived Topic unarchives + opens + clears any lingering Undo toast
+      showCabinetToast('stale archive', { tone: 'success', holdMs: 5500, actions: [{ label: 'Undo', onClick: () => {} }] })
+      await act(async () => {
+        (m.el.querySelector('[data-testid="dsha-board-arch-topic-sess-topic-arch"]') as HTMLButtonElement).click()
+        await Promise.resolve(); await Promise.resolve()
+      })
+      expect(unarchivedSids).toContain('sess-topic-arch')
+      expect(opened).toContain('sess-topic-arch')
+
+      // Topic header archive button + Undo restores
+      const Util = createHeaderUtility(ctx, store)
+      const mTopicHdr = mount(React.createElement(Util, {
+        sessionId: 'sess-topic-live',
+        useSessions: sel => sel({ byId }),
+        useSessionStatus: sel => sel(new Map()),
+        useWorkspaces: sel => sel({ archivedSessionIds: [] }),
+      }))
+      await act(async () => {
+        (mTopicHdr.el.querySelector('[data-testid="dsha-header-archive-topic"]') as HTMLButtonElement).click()
+        await Promise.resolve(); await Promise.resolve()
+      })
+      expect(archivedSids).toContain('sess-topic-live')
+      expect(opened.at(-1)).toBe('sess-chief')
+      mTopicHdr.unmount()
+
+      // Batch archive Ready Matters with partial failure only undoes succeeded items
+      await act(async () => {
+        await archiveReadyMattersBatch(ctx, store, [
+          { matterId: 'mtr-done-1', sessionId: 'sess-done-1', title: 'Ready One' },
+          { matterId: 'mtr-fail', sessionId: 'sess-fail', title: 'Broken One' },
+        ], 'en', 'sess-done-1')
+      })
+      expect(closedMatters).toEqual(['mtr-done-1', 'mtr-fail'])
+      expect(archivedSids).toContain('sess-done-1')
+      expect(archivedSids).not.toContain('sess-fail')
+
+      // Direct helper Undo toast verification on archiveMatterWithToast & archiveTopicWithToast
+      expect(await archiveMatterWithToast(ctx, store, { matterId: 'mtr-done-2', sessionId: 'sess-done-2', title: 'Ready Two' }, 'en', false)).toBe(true)
+      expect(await archiveTopicWithToast(ctx, store, { sid: 'sess-topic-live', title: 'Live Party Topic' }, 'en', false)).toBe(true)
+      expect(reopenedMatters).toHaveLength(0)
+
+      m.unmount()
+    } finally {
+      unbindEn()
+      toastMount?.unmount()
+      clearCabinetToast()
+      while (cleanups.length > 0) cleanups.pop()!()
+    }
+  })
+
+  it('displays single-sourced packageVersion on My Team header and sidebar brand title', async () => {
+    const unbindEn = bindLocaleSource({ register: () => () => {}, getSnapshot: () => ({ active: 'en-US' }), subscribe: () => () => {} })
+    const store = new CabinetClientStore(async () => new Response(JSON.stringify(makeStatePayload({ packageVersion: '0.5.0' })), { status: 200 }))
+    await store.refresh()
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+    }
+    const BrandName = createSafeBrandName(ctx, store)
+    const Panel = createCabinetPanel(ctx, store)
+    const mBrand = mount(React.createElement(BrandName))
+    const mPanel = mount(React.createElement(Panel))
+    try {
+      expect(mBrand.el.querySelector('[data-testid="dsha-brand-name"]')?.getAttribute('title')).toContain('v0.5.0')
+      expect(mPanel.el.querySelector('[data-testid="dsha-cabinet-version"]')?.textContent).toBe(' · v0.5.0')
+    } finally {
+      mBrand.unmount()
+      mPanel.unmount()
+      unbindEn()
     }
   })
 })

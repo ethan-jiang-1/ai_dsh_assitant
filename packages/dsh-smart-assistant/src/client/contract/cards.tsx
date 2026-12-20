@@ -15,7 +15,7 @@ import {
 } from './navigation'
 import {
   NDiffBlock, NFileIcon, NIcon, NInlineEditor, NTag, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, cls, nTag, rdrBtn, saveBarUi, smBtn, tailSlots, tid, toastOk, toastWarn, useBusyLock,
+  cabRow as row, cabStack as stack, clearCabinetToast, cls, nTag, rdrBtn, saveBarUi, smBtn, tailSlots, tid, toastOk, toastWarn, useBusyLock,
 } from './primitives'
 import sharedStyles from './shared.module.css'
 
@@ -362,10 +362,63 @@ export function fmtRoutineReason(r: RoutineSpec, state: CabinetStateSnapshot, la
   return base ? (st ? `${base} · ${seatName} (${st})` : base) : (st ? `${seatName} (${st})` : '')
 }
 
+type ArchivableMatter = Pick<MatterRecord, 'matterId' | 'sessionId' | 'title'>
+
+const unarchiveAndReopenMatter = async (
+  ctx: ClientContext,
+  store: CabinetClientStore,
+  matter: Pick<MatterRecord, 'matterId' | 'sessionId'>,
+): Promise<void> => {
+  if (typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
+    await ctx.uiWorkspace.unarchiveSession(matter.sessionId)
+  }
+  await store.reopenMatter(matter.matterId)
+}
+
+export const restoreArchivedMatter = async (
+  ctx: ClientContext,
+  store: CabinetClientStore,
+  matter: ArchivableMatter,
+  lang: 'zh' | 'en',
+  reopenView = false,
+): Promise<boolean> => {
+  clearCabinetToast()
+  try {
+    await unarchiveAndReopenMatter(ctx, store, matter)
+    if (reopenView) safeOpenSession(ctx, matter.sessionId, lang)
+    toastOk(tr(`已恢复办理「${matter.title}」`, `Reopened "${matter.title}"`, lang))
+    return true
+  } catch (e: unknown) {
+    toastWarn(fmtErr(e, lang))
+    return false
+  }
+}
+
+export const restoreArchivedTopic = async (
+  ctx: ClientContext,
+  sid: string,
+  title: string,
+  lang: 'zh' | 'en',
+  reopenView = false,
+): Promise<boolean> => {
+  clearCabinetToast()
+  try {
+    if (typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
+      await ctx.uiWorkspace.unarchiveSession(sid)
+    }
+    if (reopenView) safeOpenSession(ctx, sid, lang)
+    toastOk(tr(`已恢复分话题「${title}」`, `Restored "${title}"`, lang))
+    return true
+  } catch (e: unknown) {
+    toastWarn(fmtErr(e, lang))
+    return false
+  }
+}
+
 export const archiveMatterWithToast = (
   ctx: ClientContext,
   store: CabinetClientStore,
-  matter: Pick<MatterRecord, 'matterId' | 'sessionId' | 'title'>,
+  matter: ArchivableMatter,
   lang: 'zh' | 'en',
   returnToPrimary = false,
 ): Promise<boolean> =>
@@ -375,16 +428,106 @@ export const archiveMatterWithToast = (
       try {
         await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true })
       } catch (archiveErr) {
-        toastWarn(tr(`事项已结案，但会话归档失败：${fmtErr(archiveErr, lang)}`, `Matter closed, but archiving the session failed: ${fmtErr(archiveErr, lang)}`, lang))
+        toastWarn(tr(
+          `事项已结案，但会话归档失败：${fmtErr(archiveErr, lang)}`,
+          `Matter closed, but archiving the session failed: ${fmtErr(archiveErr, lang)}`,
+          lang,
+        ))
         return false
       }
     }
-    toastOk(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang))
+    toastOk(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), {
+      holdMs: 5500,
+      actions: [{
+        label: tr('撤销', 'Undo', lang),
+        onClick: () => { void restoreArchivedMatter(ctx, store, matter, lang, returnToPrimary) },
+      }],
+    })
     return true
   }).catch((e: unknown) => {
     toastWarn(fmtErr(e, lang))
     return false
   })
+
+export const archiveTopicWithToast = async (
+  ctx: ClientContext,
+  store: CabinetClientStore,
+  topic: { readonly sid: string; readonly title: string },
+  lang: 'zh' | 'en',
+  returnToPrimary = false,
+): Promise<boolean> => {
+  if (typeof ctx.uiWorkspace?.archiveSession !== 'function') {
+    toastWarn(tr('当前环境暂不支持归档分话题。', 'Topic archiving is unavailable here.', lang))
+    return false
+  }
+  try {
+    await ctx.uiWorkspace.archiveSession(topic.sid, { stopActivity: true })
+    if (returnToPrimary) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
+    toastOk(tr(`已归档分话题「${topic.title}」`, `Archived "${topic.title}"`, lang), {
+      holdMs: 5500,
+      actions: [{
+        label: tr('撤销', 'Undo', lang),
+        onClick: () => { void restoreArchivedTopic(ctx, topic.sid, topic.title, lang, returnToPrimary) },
+      }],
+    })
+    return true
+  } catch (e: unknown) {
+    toastWarn(fmtErr(e, lang))
+    return false
+  }
+}
+
+export const archiveReadyMattersBatch = async (
+  ctx: ClientContext,
+  store: CabinetClientStore,
+  matters: readonly ArchivableMatter[],
+  lang: 'zh' | 'en',
+  activeSid?: string,
+): Promise<number> => {
+  if (matters.length === 0) return 0
+  const results = await Promise.allSettled(matters.map(async (m) => {
+    await store.closeMatter(m.matterId)
+    if (typeof ctx.uiWorkspace?.archiveSession === 'function') {
+      await ctx.uiWorkspace.archiveSession(m.sessionId, { stopActivity: true })
+    }
+    return m
+  }))
+  const succeeded: ArchivableMatter[] = []
+  let failedCount = 0
+  for (const res of results) {
+    if (res.status === 'fulfilled') succeeded.push(res.value)
+    else failedCount += 1
+  }
+  if (succeeded.length === 0) {
+    toastWarn(tr('批量归档失败，请稍后重试。', 'Batch archive failed. Please try again.', lang))
+    return 0
+  }
+  const navigatedAway = activeSid != null && succeeded.some(m => m.sessionId === activeSid)
+  if (navigatedAway) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
+  const msg = failedCount > 0
+    ? tr(`已归档 ${succeeded.length} 件，${failedCount} 件失败`, `Archived ${succeeded.length}, ${failedCount} failed`, lang)
+    : tr(`已一键归档 ${succeeded.length} 件已交卷事项`, `Archived ${pluralEn(succeeded.length, 'ready matter', 'ready matters')}`, lang)
+  toastOk(msg, {
+    holdMs: 6500,
+    actions: [{
+      label: tr('撤销全部', 'Undo all', lang),
+      onClick: () => {
+        void (async () => {
+          const undone = await Promise.allSettled(succeeded.map(m => unarchiveAndReopenMatter(ctx, store, m)))
+          const restoredCount = undone.filter(r => r.status === 'fulfilled').length
+          const restoreFailed = undone.length - restoredCount
+          if (navigatedAway && restoredCount > 0) safeOpenSession(ctx, activeSid, lang)
+          if (restoreFailed > 0) {
+            toastWarn(tr(`已恢复 ${restoredCount} 件，${restoreFailed} 件失败`, `Restored ${restoredCount}, ${restoreFailed} failed`, lang))
+          } else {
+            toastOk(tr(`已恢复 ${restoredCount} 件事项`, `Restored ${pluralEn(restoredCount, 'matter', 'matters')}`, lang))
+          }
+        })()
+      },
+    }],
+  })
+  return succeeded.length
+}
 
 export const registerNavPanel = (ctx: ClientContext, id: string, body: unknown, effectLabel: string): void => {
   injectSlots(ctx, effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: id }, body as never))])

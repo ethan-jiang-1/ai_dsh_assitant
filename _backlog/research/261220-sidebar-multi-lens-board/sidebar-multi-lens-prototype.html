@@ -1,0 +1,2839 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>左栏三视角可折叠看板原型 · Matters / Topics / Roles</title>
+<style>
+  :root {
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+    /* Repo-aligned DSH / Executive Cabinet tokens (light) */
+    --bg-canvas: #ffffff;
+    --bg-shell: #f5f6f8;
+    --bg-sidebar: #f7f8fa;
+    --bg-layer-1: #ffffff;
+    --bg-layer-2: #eff1f5;
+    --bg-hover: rgba(15, 23, 42, 0.055);
+    --bg-proto-bar: #111827;
+    --bg-inspector: #f8fafc;
+
+    --border-l1: rgba(15, 23, 42, 0.08);
+    --border-l2: rgba(15, 23, 42, 0.14);
+
+    --label-primary: #111827;
+    --label-secondary: #4b5563;
+    --label-tertiary: #6b7280;
+
+    --accent: #4176e6;
+    --accent-tint: rgba(65, 118, 230, 0.10);
+    --accent-line: rgba(65, 118, 230, 0.30);
+    --on-accent: #ffffff;
+
+    --warn: #d97706;
+    --warn-text: #78350f;
+    --warn-tint: rgba(245, 158, 11, 0.12);
+    --warn-line: rgba(245, 158, 11, 0.32);
+
+    --success: #22c55e;
+    --success-text: #14532d;
+    --success-tint: rgba(34, 197, 94, 0.12);
+    --success-line: rgba(34, 197, 94, 0.28);
+
+    --matter-desk: #f8f5ef;
+    --matter-accent: #9a5b13;
+    --matter-line: rgba(154, 91, 19, 0.24);
+    --matter-card: #fffdf9;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+    --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.08);
+
+    --topic-bg: #eef2ff;
+    --topic-border: #c7d2fe;
+    --topic-fg: #3b5bdb;
+
+    --match-bg: rgba(65, 118, 230, 0.09);
+    --match-border: rgba(65, 118, 230, 0.42);
+  }
+
+  body[data-theme="dark"] {
+    --bg-canvas: #141416;
+    --bg-shell: #0e0e10;
+    --bg-sidebar: #18181b;
+    --bg-layer-1: #232327;
+    --bg-layer-2: #2c2c32;
+    --bg-hover: rgba(255, 255, 255, 0.07);
+    --bg-proto-bar: #09090b;
+    --bg-inspector: #18181b;
+
+    --border-l1: rgba(255, 255, 255, 0.09);
+    --border-l2: rgba(255, 255, 255, 0.16);
+
+    --label-primary: #f4f4f5;
+    --label-secondary: #c4c4cc;
+    --label-tertiary: #8f8f99;
+
+    --accent: #5b8def;
+    --accent-tint: rgba(91, 141, 239, 0.16);
+    --accent-line: rgba(91, 141, 239, 0.38);
+
+    --warn: #f7ad31;
+    --warn-text: #fbbf24;
+    --warn-tint: rgba(245, 158, 11, 0.15);
+    --warn-line: rgba(245, 158, 11, 0.36);
+
+    --success: #4ade80;
+    --success-text: #4ade80;
+    --success-tint: rgba(78, 209, 126, 0.14);
+    --success-line: rgba(78, 209, 126, 0.32);
+
+    --matter-desk: #1b1814;
+    --matter-accent: #e5a956;
+    --matter-line: rgba(229, 169, 86, 0.30);
+    --matter-card: #24201a;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
+
+    --topic-bg: rgba(91, 141, 239, 0.14);
+    --topic-border: rgba(91, 141, 239, 0.34);
+    --topic-fg: #93b4f5;
+
+    --match-bg: rgba(91, 141, 239, 0.16);
+    --match-border: rgba(91, 141, 239, 0.52);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: var(--font);
+    background: var(--bg-shell);
+    color: var(--label-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input {
+    font-family: inherit;
+    color: inherit;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+
+  /* ── Prototype Control Bar (clearly marked non-product chrome) ── */
+  .proto-bar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: var(--bg-proto-bar);
+    color: #f9fafb;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 8px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    font-size: 12px;
+  }
+
+  .proto-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.18);
+    color: #fcd34d;
+    border: 1px solid rgba(245, 158, 11, 0.36);
+    font-weight: 600;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+
+  .proto-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .proto-sep {
+    width: 1px;
+    height: 18px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .proto-btn {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.06);
+    color: #e5e7eb;
+    padding: 4px 9px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+    white-space: nowrap;
+  }
+
+  .proto-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .proto-btn.active {
+    background: #4176e6;
+    border-color: #60a5fa;
+    color: #ffffff;
+    font-weight: 600;
+  }
+
+  .proto-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    color: #d1d5db;
+    cursor: pointer;
+    font-size: 11.5px;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  .proto-toggle:hover {
+    background: rgba(255, 255, 255, 0.10);
+  }
+
+  .proto-toggle.on {
+    border-color: rgba(74, 222, 128, 0.45);
+    background: rgba(34, 197, 94, 0.14);
+    color: #bbf7d0;
+  }
+
+  .proto-toggle .pip {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: #6b7280;
+  }
+
+  .proto-toggle.on .pip {
+    background: #4ade80;
+  }
+
+  .proto-label {
+    color: #9ca3af;
+    font-size: 11px;
+    margin-right: 2px;
+  }
+
+  /* ── Workspace Stage ── */
+  .stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 14px 16px 12px;
+    gap: 12px;
+    max-width: 1480px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  .variant-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: var(--bg-layer-1);
+    border: 1px solid var(--border-l1);
+    box-shadow: var(--shadow-sm);
+    font-size: 12.5px;
+    flex-wrap: wrap;
+  }
+
+  .variant-banner strong {
+    color: var(--label-primary);
+  }
+
+  .variant-banner .desc {
+    color: var(--label-secondary);
+  }
+
+  .variant-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .kbd {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border-l2);
+    background: var(--bg-layer-2);
+    color: var(--label-secondary);
+  }
+
+  /* ── Main App Mock Frame (Variants A & B) ── */
+  .shell-frame {
+    display: grid;
+    grid-template-columns: 312px minmax(0, 1fr);
+    min-height: 700px;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid var(--border-l2);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-md);
+  }
+
+  /* ── Left Sidebar ── */
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-l1);
+    min-height: 0;
+    height: 740px;
+  }
+
+  .sb-brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 12px 8px;
+    flex-shrink: 0;
+  }
+
+  .sb-brand-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: none;
+    background: transparent;
+    padding: 2px 4px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--label-primary);
+  }
+
+  .sb-brand-btn:hover {
+    background: var(--bg-hover);
+  }
+
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .sb-collapse-icon {
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--label-tertiary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+  }
+
+  /* Home Anchor */
+  .home-wrap {
+    padding: 0 8px 6px;
+    flex-shrink: 0;
+  }
+
+  .home-anchor {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 11px;
+    border: 1px solid transparent;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.14s, border-color 0.14s, box-shadow 0.14s;
+  }
+
+  .home-anchor:hover {
+    background: var(--bg-hover);
+  }
+
+  .home-anchor.active {
+    background: var(--bg-layer-1);
+    border-color: var(--accent-line);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .home-avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--accent-tint);
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .home-anchor.active .home-avatar {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: var(--accent);
+  }
+
+  .home-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .home-trow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .home-title {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .home-hint {
+    font-size: 10.5px;
+    color: var(--accent);
+    opacity: 0;
+    transition: opacity 0.14s;
+    white-space: nowrap;
+  }
+
+  .home-anchor:not(.active):hover .home-hint {
+    opacity: 1;
+  }
+
+  .home-sub {
+    font-size: 11px;
+    color: var(--label-tertiary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Unified Search Bar */
+  .sb-search-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 10px 6px;
+    flex-shrink: 0;
+  }
+
+  .search-input-wrap {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+  }
+
+  .search-input-wrap svg {
+    position: absolute;
+    left: 8px;
+    color: var(--label-tertiary);
+    pointer-events: none;
+  }
+
+  .search-input {
+    width: 100%;
+    padding: 6px 26px 6px 26px;
+    border-radius: 8px;
+    border: 1px solid var(--border-l1);
+    background: var(--bg-layer-1);
+    font-size: 12px;
+    color: var(--label-primary);
+    outline: none;
+    transition: border-color 0.12s, box-shadow 0.12s;
+  }
+
+  .search-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-tint);
+  }
+
+  .search-clear {
+    position: absolute;
+    right: 6px;
+    border: none;
+    background: transparent;
+    color: var(--label-tertiary);
+    cursor: pointer;
+    padding: 2px;
+    border-radius: 4px;
+    display: inline-flex;
+    font-size: 12px;
+    line-height: 1;
+  }
+
+  .search-clear:hover {
+    background: var(--bg-hover);
+    color: var(--label-primary);
+  }
+
+  .sb-quick-pills {
+    display: flex;
+    gap: 4px;
+    padding: 0 10px 6px;
+    flex-shrink: 0;
+  }
+
+  .sb-mini-act {
+    border: 1px solid var(--border-l1);
+    background: transparent;
+    color: var(--label-tertiary);
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+
+  .sb-mini-act:hover {
+    background: var(--bg-hover);
+    color: var(--label-primary);
+  }
+
+  /* Scroll Area */
+  .sb-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    scrollbar-width: thin;
+  }
+
+  /* Collapsible Lens Section */
+  .lens {
+    display: flex;
+    flex-direction: column;
+    border-radius: 9px;
+  }
+
+  .lens-hd {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--label-secondary);
+    transition: background 0.12s, color 0.12s;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-sidebar);
+  }
+
+  .lens-hd:hover {
+    background: var(--bg-hover);
+    color: var(--label-primary);
+  }
+
+  .lens-chev {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    color: var(--label-tertiary);
+    transition: transform 0.18s ease;
+    flex-shrink: 0;
+  }
+
+  .lens.collapsed .lens-chev {
+    transform: rotate(-90deg);
+  }
+
+  .lens-title {
+    letter-spacing: 0.01em;
+    flex-shrink: 0;
+  }
+
+  .lens-meta {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .lens-cnt {
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--label-tertiary);
+    padding: 0 4px;
+  }
+
+  .alert-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    line-height: 15px;
+  }
+
+  .alert-pill.warn {
+    background: var(--warn-tint);
+    color: var(--warn-text);
+    border: 1px solid var(--warn-line);
+  }
+
+  .alert-pill.run {
+    background: var(--accent-tint);
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+  }
+
+  /* Smooth accordion body using CSS grid rows */
+  .lens-body-wrap {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows 0.2s ease, opacity 0.16s ease;
+    opacity: 1;
+  }
+
+  .lens.collapsed .lens-body-wrap {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .lens-body {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-top: 2px;
+  }
+
+  .lens-divider {
+    height: 1px;
+    background: var(--border-l1);
+    margin: 2px 8px;
+  }
+
+  /* Matter sub-group header */
+  .sub-ghd {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--label-secondary);
+  }
+
+  .sub-ghd.warn {
+    color: var(--warn-text);
+  }
+
+  .sub-cnt {
+    margin-left: auto;
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--label-tertiary);
+  }
+
+  .sub-ghd.warn .sub-cnt {
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--warn-tint);
+    color: var(--warn-text);
+    border: 1px solid var(--warn-line);
+    line-height: 16px;
+  }
+
+  /* Status Dots */
+  .sdot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
+  .sdot.done { background: var(--success); }
+  .sdot.warning { background: var(--warn); }
+  .sdot.idle { background: var(--label-tertiary); opacity: 0.55; }
+  .sdot.ongoing {
+    width: 9px;
+    height: 9px;
+    border: 1.8px solid var(--accent-line);
+    border-top-color: var(--accent);
+    background: transparent;
+    animation: spin 0.9s linear infinite;
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+
+  /* Board Row Items */
+  .item {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 9px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s, opacity 0.14s, box-shadow 0.12s;
+  }
+
+  .item:hover {
+    background: var(--bg-hover);
+  }
+
+  .item.selected {
+    background: var(--bg-layer-1);
+    border-color: var(--matter-line);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .item.selected::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 2.5px;
+    border-radius: 0 2px 2px 0;
+    background: var(--matter-accent);
+  }
+
+  .item.role-selected {
+    background: var(--bg-layer-1);
+    border-color: var(--accent-line);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .item.role-selected::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 2.5px;
+    border-radius: 0 2px 2px 0;
+    background: var(--accent);
+  }
+
+  .item.cross-match {
+    background: var(--match-bg);
+    border-color: var(--match-border);
+  }
+
+  .item.cross-dim {
+    opacity: 0.40;
+  }
+
+  .item.archived-item {
+    opacity: 0.68;
+  }
+
+  .item.archived-item:hover,
+  .item.archived-item.selected {
+    opacity: 1;
+  }
+
+  .item-lead {
+    flex-shrink: 0;
+    padding-top: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .item-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .item-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .item-title {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--label-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .item-sub-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .item-sub {
+    font-size: 11px;
+    color: var(--label-tertiary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .item.waiting .item-sub {
+    color: var(--warn-text);
+    font-weight: 500;
+  }
+
+  .sim-tag {
+    font-size: 9px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--bg-layer-2);
+    color: var(--label-tertiary);
+    border: 1px solid var(--border-l1);
+    flex-shrink: 0;
+    line-height: 14px;
+  }
+
+  /* Topic Glyph */
+  .topic-glyph {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    background: var(--topic-bg);
+    border: 1px solid var(--topic-border);
+    color: var(--topic-fg);
+    font-size: 9.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  /* Role Badge & Cross-lens dots */
+  .role-badge {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  }
+
+  .role-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+
+  .rdot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    display: inline-block;
+  }
+
+  body[data-theme="dark"] .rdot {
+    border-color: rgba(0, 0, 0, 0.5);
+  }
+
+  .matter-cnt-pill {
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--bg-layer-2);
+    color: var(--label-secondary);
+    border: 1px solid var(--border-l1);
+    line-height: 16px;
+    flex-shrink: 0;
+  }
+
+  /* Archived nested toggle */
+  .arch-btn {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    padding: 5px 10px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--label-tertiary);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    margin-top: 2px;
+  }
+
+  .arch-btn:hover {
+    background: var(--bg-hover);
+    color: var(--label-secondary);
+  }
+
+  .arch-btn:disabled {
+    cursor: default;
+    opacity: 0.75;
+  }
+
+  .arch-note {
+    font-size: 10px;
+    color: var(--label-tertiary);
+    margin-left: auto;
+    opacity: 0.8;
+  }
+
+  .empty-row {
+    padding: 8px 10px;
+    font-size: 11.5px;
+    color: var(--label-tertiary);
+  }
+
+  /* Sidebar Footer Utilities */
+  .sb-footer {
+    flex-shrink: 0;
+    border-top: 1px solid var(--border-l1);
+    padding: 6px 8px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: var(--bg-sidebar);
+  }
+
+  .footer-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+  }
+
+  .footer-btn {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 6px 4px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--label-secondary);
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: 500;
+    transition: background 0.12s, color 0.12s;
+  }
+
+  .footer-btn:hover {
+    background: var(--bg-hover);
+    color: var(--label-primary);
+  }
+
+  .footer-btn.active {
+    background: var(--bg-layer-1);
+    color: var(--accent);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .footer-more {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    color: var(--label-tertiary);
+    border: none;
+    background: transparent;
+    cursor: default;
+  }
+
+  /* ── Right Main Canvas ── */
+  .canvas {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    height: 740px;
+    background: var(--bg-canvas);
+    transition: background 0.2s;
+  }
+
+  .canvas.surface-matter {
+    background: var(--matter-desk);
+  }
+
+  .canvas-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--border-l1);
+    flex-shrink: 0;
+    min-height: 48px;
+  }
+
+  .canvas.surface-matter .canvas-header {
+    background: var(--matter-desk);
+    border-bottom-color: var(--matter-line);
+    box-shadow: inset 0 2.5px 0 var(--matter-accent);
+  }
+
+  .ch-left, .ch-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ch-title {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ghost-btn {
+    border: 1px solid var(--border-l2);
+    background: transparent;
+    color: var(--label-secondary);
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s, color 0.12s;
+  }
+
+  .ghost-btn:hover {
+    background: var(--bg-hover);
+    color: var(--label-primary);
+  }
+
+  .ok-btn {
+    border: 1px solid var(--success-line);
+    background: var(--success-tint);
+    color: var(--success-text);
+    border-radius: 7px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .tier-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid var(--border-l2);
+    background: var(--bg-layer-2);
+    color: var(--label-secondary);
+    white-space: nowrap;
+  }
+
+  .tier-tag.sealed {
+    background: var(--success-tint);
+    border-color: var(--success-line);
+    color: var(--success-text);
+  }
+
+  .tier-tag.external {
+    background: var(--warn-tint);
+    border-color: var(--warn-line);
+    color: var(--warn-text);
+  }
+
+  .tier-tag.general {
+    background: var(--accent-tint);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  .canvas-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 18px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .role-obs-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--bg-layer-1);
+    border: 1px solid var(--accent-line);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .obs-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .obs-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px;
+  }
+
+  .obs-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-l1);
+    background: var(--bg-sidebar);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+  }
+
+  .obs-card:hover {
+    border-color: var(--accent-line);
+    background: var(--accent-tint);
+  }
+
+  .obs-card-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--label-primary);
+  }
+
+  .obs-card-sub {
+    font-size: 11px;
+    color: var(--label-tertiary);
+  }
+
+  .card {
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: var(--bg-layer-1);
+    border: 1px solid var(--border-l1);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .canvas.surface-matter .card {
+    background: var(--matter-card);
+    border-color: var(--matter-line);
+  }
+
+  .card h3 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .role-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px 4px 5px;
+    border-radius: 999px;
+    border: 1px solid var(--border-l2);
+    background: var(--bg-layer-1);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+  }
+
+  .role-chip:hover {
+    border-color: var(--accent-line);
+    background: var(--accent-tint);
+  }
+
+  .role-chip-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .deliv-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--bg-hover);
+    font-size: 12px;
+  }
+
+  .msg-bubble {
+    padding: 11px 14px;
+    border-radius: 11px;
+    font-size: 13px;
+    line-height: 1.6;
+    max-width: 720px;
+  }
+
+  .msg-user {
+    background: var(--bg-layer-2);
+    color: var(--label-primary);
+    align-self: flex-end;
+    border-bottom-right-radius: 4px;
+  }
+
+  .msg-assistant {
+    background: var(--bg-layer-1);
+    border: 1px solid var(--border-l1);
+    align-self: flex-start;
+    border-bottom-left-radius: 4px;
+  }
+
+  .canvas.surface-matter .msg-assistant {
+    background: var(--matter-card);
+    border-color: var(--matter-line);
+  }
+
+  .lobby-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 28px 16px 14px;
+    text-align: center;
+  }
+
+  .lobby-hero-title {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .lobby-hero-sub {
+    font-size: 13px;
+    color: var(--label-tertiary);
+    max-width: 520px;
+    line-height: 1.6;
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .kpi-card {
+    padding: 12px 14px;
+    border-radius: 11px;
+    border: 1px solid var(--border-l1);
+    background: var(--bg-sidebar);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.12s, background 0.12s;
+  }
+
+  .kpi-card:hover {
+    border-color: var(--accent-line);
+    background: var(--accent-tint);
+  }
+
+  .kpi-val {
+    font-size: 22px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .kpi-lbl {
+    font-size: 11.5px;
+    color: var(--label-secondary);
+  }
+
+  .composer-mock {
+    flex-shrink: 0;
+    padding: 10px 24px 14px;
+    border-top: 1px solid var(--border-l1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--label-tertiary);
+    font-size: 12px;
+  }
+
+  .canvas.surface-matter .composer-mock {
+    border-top-color: var(--matter-line);
+  }
+
+  .composer-box {
+    flex: 1;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border-l2);
+    background: var(--bg-layer-1);
+    color: var(--label-tertiary);
+    font-size: 12.5px;
+  }
+
+  /* ── Variant C: Before vs After Comparison ── */
+  .compare-wrap {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+
+  .compare-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .compare-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: var(--bg-layer-1);
+    border: 1px solid var(--border-l1);
+  }
+
+  .compare-head .badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+
+  .badge-before {
+    background: var(--warn-tint);
+    color: var(--warn-text);
+    border: 1px solid var(--warn-line);
+  }
+
+  .badge-after {
+    background: var(--success-tint);
+    color: var(--success-text);
+    border: 1px solid var(--success-line);
+  }
+
+  .compare-board-grid {
+    display: grid;
+    grid-template-columns: 312px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+
+  .compare-sidebar-card {
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid var(--border-l2);
+    box-shadow: var(--shadow-md);
+    background: var(--bg-sidebar);
+  }
+
+  .compare-sidebar-card .sidebar {
+    height: 680px;
+    border-right: none;
+  }
+
+  .callout-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .callout {
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border-l1);
+    background: var(--bg-layer-1);
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--label-secondary);
+  }
+
+  .callout strong {
+    display: block;
+    color: var(--label-primary);
+    margin-bottom: 2px;
+    font-size: 12px;
+  }
+
+  .callout.bad {
+    border-left: 3px solid var(--warn);
+  }
+
+  .callout.good {
+    border-left: 3px solid var(--success);
+  }
+
+  .flat-sec-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--label-tertiary);
+    letter-spacing: 0.02em;
+  }
+
+  .flat-note-pill {
+    font-size: 9.5px;
+    padding: 0 5px;
+    border-radius: 4px;
+    border: 1px dashed var(--warn-line);
+    color: var(--warn-text);
+    background: var(--warn-tint);
+  }
+
+  /* ── Inspector & Open Decisions Strip ── */
+  .inspector {
+    display: grid;
+    grid-template-columns: minmax(280px, 1fr) minmax(360px, 1.4fr);
+    gap: 12px;
+  }
+
+  .insp-card {
+    padding: 12px 14px;
+    border-radius: 11px;
+    background: var(--bg-inspector);
+    border: 1px solid var(--border-l1);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .insp-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--label-secondary);
+    letter-spacing: 0.02em;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .state-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .state-chip {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--bg-layer-1);
+    border: 1px solid var(--border-l1);
+    color: var(--label-secondary);
+  }
+
+  .state-chip.open {
+    border-color: var(--success-line);
+    color: var(--success-text);
+    background: var(--success-tint);
+  }
+
+  .q-list {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 18px;
+    color: var(--label-secondary);
+    line-height: 1.45;
+  }
+
+  .q-list strong {
+    color: var(--label-primary);
+  }
+
+  .toast {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #111827;
+    color: #f9fafb;
+    padding: 7px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    box-shadow: var(--shadow-md);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s;
+    z-index: 60;
+  }
+
+  .toast.show {
+    opacity: 1;
+  }
+
+  @media (max-width: 1180px) {
+    .compare-wrap {
+      grid-template-columns: 1fr;
+    }
+    .inspector {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 820px) {
+    .shell-frame {
+      grid-template-columns: 1fr;
+    }
+    .sidebar {
+      height: auto;
+      max-height: 520px;
+      border-right: none;
+      border-bottom: 1px solid var(--border-l1);
+    }
+    .canvas {
+      height: auto;
+      min-height: 420px;
+    }
+    .compare-board-grid {
+      grid-template-columns: 1fr;
+    }
+    .q-list {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="proto-bar" aria-label="原型控制栏">
+    <span class="proto-tag">UX RESEARCH PROTOTYPE · 零依赖交互原型</span>
+
+    <div class="proto-group" id="variantButtons">
+      <button type="button" class="proto-btn" data-variant="a">方案 A · 轻直连</button>
+      <button type="button" class="proto-btn" data-variant="b">方案 B · 角色联动观察</button>
+      <button type="button" class="proto-btn" data-variant="c">方案 C · 现状 vs 新版对比</button>
+    </div>
+
+    <span class="proto-sep"></span>
+
+    <div class="proto-group" id="presetButtons">
+      <span class="proto-label">视角预设</span>
+      <button type="button" class="proto-btn" data-preset="all-open">全展开</button>
+      <button type="button" class="proto-btn" data-preset="matters-roles">事+人对照</button>
+      <button type="button" class="proto-btn" data-preset="only-matters">仅 Matters</button>
+      <button type="button" class="proto-btn" data-preset="only-roles">仅 Roles</button>
+      <button type="button" class="proto-btn" data-preset="only-topics">仅 Topics</button>
+      <button type="button" class="proto-btn" data-preset="all-closed">全合上</button>
+    </div>
+
+    <span class="proto-sep"></span>
+
+    <div class="proto-group">
+      <button type="button" class="proto-toggle on" id="toggleSimBusy"><span class="pip"></span><span>模拟忙碌/待拍板</span></button>
+      <button type="button" class="proto-toggle" id="toggleIncludePrimary"><span class="pip"></span><span>Roles 含主理人</span></button>
+      <button type="button" class="proto-btn" id="toggleLang">中文</button>
+      <button type="button" class="proto-btn" id="toggleTheme">深色</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="variant-banner" id="variantBanner"></section>
+    <section id="workspace"></section>
+    <section class="inspector" id="inspector"></section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var I18N = {
+    en: {
+      brand: 'Executive Cabinet',
+      home: 'Personal Assistant',
+      homeSub: 'Start anything right here',
+      returnHome: '↩ Home',
+      matters: 'Matters',
+      topics: 'Topics',
+      roles: 'Roles',
+      awaiting: 'Awaiting your call',
+      inProgress: 'In progress',
+      ready: 'Ready',
+      archived: 'Archived',
+      searchPlaceholder: 'Search matters, topics or roles…',
+      noMatch: 'No matching items',
+      clear: 'Clear',
+      memory: 'Memory',
+      rules: 'Rules',
+      team: 'Team',
+      more: 'More',
+      openAll: 'Expand all',
+      closeAll: 'Collapse all',
+      archNestedNote: 'in Matters',
+      backHome: '← Personal Assistant',
+      archiveAction: '✓ Archive',
+      directChat: '1v1 Direct Chat',
+      roleObsTitle: 'Role Observation Strip · Participating Matters & Deliverables',
+      participatingRoles: 'Participating Roles',
+      deliverables: 'Deliverables',
+      simBadge: 'sim',
+      awaitingPill: function (n) { return n + ' awaiting'; },
+      runningPill: function (n) { return n + ' active'; },
+      matterCountPill: function (n) { return n + (n === 1 ? ' matter' : ' matters'); },
+      delivText: function (n) { return n + (n === 1 ? ' deliverable' : ' deliverables') + ' · ready'; },
+      topicGlyph: 'T',
+      composerHintMatter: 'Follow up on this matter (isolated thread)…',
+      composerHintRole: function (name) { return 'Message ' + name + ' directly (1v1 specialist thread)…'; },
+      composerHintTopic: 'Continue this topic thread…',
+      composerHintLobby: 'Ask anything or hand off multiple tasks…',
+      beforeTitle: 'Before · Current Screenshot Layout',
+      beforeBadge: 'Current',
+      afterTitle: 'After · 3-Lens Collapsible Board',
+      afterBadge: 'Proposed (B)',
+      toggleLangBtn: '中文',
+      toggleThemeDark: '深色',
+      toggleThemeLight: '浅色',
+      teamHint: 'Add/Edit/Clone seats, SOUL.md personas and Audit Log stay here.',
+      memoryHint: 'Long-term memory (USER.md / shared/MEMORY.md) and playbooks stay in Memory.',
+      rulesHint: 'Schedules & routine automation rules stay in Rules.'
+    },
+    zh: {
+      brand: '私人幕僚台',
+      home: '私人主理人',
+      homeSub: '随时吩咐，所有事从这里开始',
+      returnHome: '↩ 回主场',
+      matters: '手头的事',
+      topics: '分话题',
+      roles: '幕僚角色',
+      awaiting: '等你拍板',
+      inProgress: '办理中',
+      ready: '已交卷',
+      archived: '已归档',
+      searchPlaceholder: '搜索事项、分话题或角色…',
+      noMatch: '没有匹配项',
+      clear: '清空',
+      memory: '记忆',
+      rules: '规矩',
+      team: '幕僚',
+      more: '更多',
+      openAll: '全展',
+      closeAll: '全收',
+      archNestedNote: '归属事项',
+      backHome: '← 私人主理人',
+      archiveAction: '✓ 办完归档',
+      directChat: '1v1 专席直连',
+      roleObsTitle: '角色观察条 · 参与的事项与交付成果',
+      participatingRoles: '参与角色',
+      deliverables: '交付成果',
+      simBadge: '模拟',
+      awaitingPill: function (n) { return n + ' 待拍板'; },
+      runningPill: function (n) { return n + ' 进行中'; },
+      matterCountPill: function (n) { return n + ' 件事'; },
+      delivText: function (n) { return n + ' 份成果 · 可归档'; },
+      topicGlyph: '话',
+      composerHintMatter: '继续推进这件专事（独立隔离上下文）…',
+      composerHintRole: function (name) { return '直接给「' + name + '」交代任务（1v1 专席）…'; },
+      composerHintTopic: '继续这段分话题讨论…',
+      composerHintLobby: '随时吩咐，一次交办多件事会自动分立事项…',
+      beforeTitle: '现状 · 截图当前布局',
+      beforeBadge: '现状',
+      afterTitle: '新版 · 三视角可折叠看板',
+      afterBadge: '方案 B',
+      toggleLangBtn: 'EN',
+      toggleThemeDark: '深色',
+      toggleThemeLight: '浅色',
+      teamHint: '新增 / 编辑 / 克隆席位、SOUL 人设编辑与审计流水仍保留在底部「幕僚」。',
+      memoryHint: '长期记忆（USER.md / shared/MEMORY.md）与学会的打法仍保留在「记忆」。',
+      rulesHint: '定时任务与流程规则仍保留在「规矩」。'
+    }
+  };
+
+  /* Real roles from packages/dsh-smart-assistant/packs/executive-cabinet/ */
+  var ROLES = [
+    {
+      id: 'chief',
+      primary: true,
+      badge: '首',
+      color: '#2563eb',
+      preset: 'cabinet-general',
+      tierClass: 'general',
+      name: { en: 'Personal Assistant', zh: '私人主理人' },
+      tierLabel: { en: 'General · Primary', zh: '综合协调 · 主控席' },
+      status: { en: 'Primary entry', zh: '主入口' },
+      dot: 'done',
+      summary: {
+        en: 'Default front desk: handles daily dialogue, long-term memory, schedules, and single-hop delegation to isolated specialists.',
+        zh: '默认唯一前台：接住日常对话、长期记忆、日程排期，并按需单跳委派后台隔离幕僚。'
+      }
+    },
+    {
+      id: 'secretary',
+      primary: false,
+      badge: '秘',
+      color: '#7c3aed',
+      preset: 'cabinet-general',
+      tierClass: 'general',
+      name: { en: 'Executive Secretary', zh: '机要秘书' },
+      tierLabel: { en: 'General · Coordinator', zh: '综合协理 · 通用档' },
+      status: { en: 'Ready', zh: '就绪' },
+      dot: 'done',
+      summary: {
+        en: 'Commitments & follow-up tracking, morning brief, evening wrap-up, pre-meeting prep and memory hygiene.',
+        zh: '承诺与待办追踪、每日晨报与晚间收口、会前准备及档案维护提醒。'
+      }
+    },
+    {
+      id: 'research',
+      primary: false,
+      badge: '研',
+      color: '#059669',
+      preset: 'cabinet-external',
+      tierClass: 'external',
+      name: { en: 'Research & Intel', zh: '调研与情报官' },
+      tierLabel: { en: 'Public Web · Isolated', zh: '公网查证 · 外联隔离' },
+      status: { en: 'Running 1 task', zh: '办理中 · 1 项' },
+      idleStatus: { en: 'Standby', zh: '待命' },
+      dot: 'ongoing',
+      idleDot: 'done',
+      summary: {
+        en: 'Public web intelligence, competitor & policy research, cited report reading and source-linked evidence packs.',
+        zh: '公网外部情报、竞品与政策调研、研报精读及带页码/行号溯源的证据包交付。'
+      }
+    },
+    {
+      id: 'finance',
+      primary: false,
+      badge: '财',
+      color: '#d97706',
+      preset: 'cabinet-sealed',
+      tierClass: 'sealed',
+      name: { en: 'Finance & Data', zh: '财务与数据官' },
+      tierLabel: { en: 'Offline · Sealed', zh: '离线核算 · 断网隔离' },
+      status: { en: 'Needs decision', zh: '等你拍板 · 1 项' },
+      idleStatus: { en: 'Ready', zh: '就绪' },
+      dot: 'warning',
+      idleDot: 'done',
+      summary: {
+        en: 'Business modeling, profit/cashflow/budget/ROI calculations, local sheet reconciliation and deterministic verification.',
+        zh: '经营测算、利润/现金流/预算/ROI 建模、本地报表核对与确定性算术验证。'
+      }
+    }
+  ];
+
+  /* Simulated urgent matters (toggleable so user sees both pure screenshot state & alert badges) */
+  var SIM_MATTERS = [
+    {
+      id: 'm-sim-wait',
+      sim: true,
+      bucket: 'waiting',
+      title: 'Q4 预算削减方案拍板',
+      sub: { en: '2 to decide', zh: '2 项待定' },
+      delivs: ['q4-budget-cut-options.md'],
+      roles: ['finance', 'secretary'],
+      snippet: '财务与数据官已给出两档削减方案（保守 -8% / 激进 -15%），等待确认是否保留西南试点预算。'
+    },
+    {
+      id: 'm-sim-run',
+      sim: true,
+      bucket: 'active',
+      title: '华东渠道竞品动态速查',
+      sub: { en: 'Research & Intel…', zh: '调研与情报官进行中…' },
+      delivs: [],
+      roles: ['research'],
+      snippet: '正在汇总三家头部竞品 Q4 渠道返点与新品发布节奏，预计生成带来源 URL 的证据包。'
+    }
+  ];
+
+  /* Exact 8 Ready matters from the user's screenshot */
+  var REAL_MATTERS = [
+    {
+      id: 'm-1',
+      bucket: 'done',
+      title: '研发部门改造与工具投资（已被总账取代）',
+      delivCount: 1,
+      delivs: ['rd-renovation-budget-v1.md'],
+      roles: ['finance'],
+      snippet: '原独立测算单已被「研发投入总账（四包合一）」吸纳，保留作历史溯源对照。'
+    },
+    {
+      id: 'm-2',
+      bucket: 'done',
+      title: '销售团队外出 Party 与预算申请',
+      delivCount: 1,
+      delivs: ['sales-party-budget.md'],
+      roles: ['secretary', 'finance'],
+      snippet: '已整理场地报价与人均预算上限，附审批口径与执行清单。'
+    },
+    {
+      id: 'm-3',
+      bucket: 'done',
+      title: '运营团队大型活动策划',
+      delivCount: 1,
+      delivs: ['ops-event-plan.md'],
+      roles: ['secretary', 'research'],
+      snippet: '活动排期、嘉宾动线与供应商比价备选已交卷。'
+    },
+    {
+      id: 'm-4',
+      bucket: 'done',
+      title: '研发设备双部门共用版（已被总账取代）',
+      delivCount: 1,
+      delivs: ['rd-shared-equipment-v2.md'],
+      roles: ['finance'],
+      snippet: '共用分摊口径已并入四包合一总账，此处仅留对照记录。'
+    },
+    {
+      id: 'm-5',
+      bucket: 'done',
+      title: 'AI收购：融资与收购次序重排',
+      delivCount: 2,
+      delivs: ['ma-sequence-memo.md', 'valuation-sensitivity.json'],
+      roles: ['research', 'finance'],
+      snippet: '调研官补充了近期同类并购倍数基准，财务官已完成三种次序下的稀释测算。'
+    },
+    {
+      id: 'm-6',
+      bucket: 'done',
+      title: '太太聚会：上海火锅 32 人（第 7 版·执行版）',
+      delivCount: 1,
+      delivs: ['shanghai-hotpot-v7.md'],
+      roles: ['secretary'],
+      snippet: '桌位分配、忌口清单、接送时间表与备选包间均已落盘。'
+    },
+    {
+      id: 'm-7',
+      bucket: 'done',
+      title: '研发投入总账（四包合一）',
+      delivCount: 1,
+      delivs: ['rd-master-ledger-v4.md'],
+      roles: ['finance', 'secretary'],
+      snippet: '汇总研发改造、设备共用与工具订阅四份分包，已通过确定性算术核验。'
+    },
+    {
+      id: 'm-8',
+      bucket: 'done',
+      title: '西南销售扩编：先试点还是直接招一批',
+      delivCount: 1,
+      delivs: ['sw-hiring-comparison.md'],
+      roles: ['research', 'finance'],
+      snippet: '对照区域市场容量与单兵回本周期，建议 Q1 先在成都试点 4 人再扩招。'
+    }
+  ];
+
+  /* Exact 7 Topics from the user's screenshot */
+  var TOPICS = [
+    { id: 't-1', title: 'headless Answer with exactly one' },
+    { id: 't-2', title: 'headless Answer with exactly one' },
+    { id: 't-3', title: '策划芭比主题派对' },
+    { id: 't-4', title: '刚才那个对话怎么怎么搞的就' },
+    { id: 't-5', title: '现在帮一个人想组织一个活动' },
+    { id: 't-6', title: '室外大派对采购筹划' },
+    { id: 't-7', title: '私人主理人' }
+  ];
+
+  /* 9 Archived sample rows matching Archived (9) in the screenshot */
+  var ARCHIVED = [
+    { id: 'a-1', title: 'Q3 经营复盘纪要（已归档）', roles: ['secretary'] },
+    { id: 'a-2', title: '旧版年会场地初筛', roles: ['secretary'] },
+    { id: 'a-3', title: 'CRM 供应商首轮对比', roles: ['research'] },
+    { id: 'a-4', title: '差旅报销标准修订草稿', roles: ['finance'] },
+    { id: 'a-5', title: '8 月现金流压力测试', roles: ['finance'] },
+    { id: 'a-6', title: '行业峰会嘉宾邀请函', roles: ['secretary'] },
+    { id: 'a-7', title: '东南亚竞品定价快照', roles: ['research'] },
+    { id: 'a-8', title: '新办公室租赁条款初审', roles: ['finance'] },
+    { id: 'a-9', title: '秋季客户答谢会备忘', roles: ['secretary'] }
+  ];
+
+  var VARIANT_INFO = {
+    a: {
+      title: '方案 A · 轻直连（最小改动）',
+      desc: 'Matters / Topics / Roles 三块平级独立开合，合上时标题行透出计数与紧急徽章；点击角色直接进入 1v1 专席对话。'
+    },
+    b: {
+      title: '方案 B · 角色联动观察（推荐体验）',
+      desc: '在方案 A 基础上增加跨视角关系线索：事项行带参与角色色点，悬停角色或事项双向高亮，点开角色时主画布顶部展示「角色观察条」。'
+    },
+    c: {
+      title: '方案 C · 现状 vs 新版并排对比',
+      desc: '左侧还原截图里的平铺现状（8 Matters + 7 Topics，无 Roles），右侧展示方案 B 的三视角可折叠新版，直观对照观察效率。'
+    }
+  };
+
+  function readInitialVariant() {
+    try {
+      var v = new URLSearchParams(window.location.search).get('variant');
+      if (v === 'a' || v === 'b' || v === 'c') return v;
+    } catch (_) { /* ignore file:// restrictions */ }
+    return 'b';
+  }
+
+  var state = {
+    variant: readInitialVariant(),
+    lang: 'en',
+    theme: 'light',
+    simBusy: true,
+    includePrimary: false,
+    open: { matters: true, topics: true, roles: true, archived: false },
+    savedOpenBeforeSearch: null,
+    search: '',
+    selected: { kind: 'matter', id: 'm-1' }, // home | matter | topic | role | footer
+    hoverRoleId: null,
+    hoverMatterId: null
+  };
+
+  function esc(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function t() { return I18N[state.lang]; }
+
+  function toast(msg) {
+    var el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(function () { el.classList.remove('show'); }, 1800);
+  }
+
+  function syncUrlVariant(v) {
+    try {
+      var url = new URL(window.location.href);
+      url.searchParams.set('variant', v);
+      window.history.replaceState(null, '', url.toString());
+    } catch (_) { /* safe fallback under file:// */ }
+  }
+
+  function roleById(id) {
+    for (var i = 0; i < ROLES.length; i++) {
+      if (ROLES[i].id === id) return ROLES[i];
+    }
+    return null;
+  }
+
+  function visibleRoles() {
+    return state.includePrimary ? ROLES : ROLES.filter(function (r) { return !r.primary; });
+  }
+
+  function allMatters() {
+    return state.simBusy ? SIM_MATTERS.concat(REAL_MATTERS) : REAL_MATTERS.slice();
+  }
+
+  function matterById(id) {
+    var list = allMatters();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i];
+    }
+    for (var j = 0; j < ARCHIVED.length; j++) {
+      if (ARCHIVED[j].id === id) {
+        return {
+          id: ARCHIVED[j].id,
+          bucket: 'archived',
+          title: ARCHIVED[j].title,
+          delivCount: 0,
+          delivs: [],
+          roles: ARCHIVED[j].roles,
+          snippet: '已归档事项，随时可从 Matters 下的 Archived 列表找回并恢复办理。'
+        };
+      }
+    }
+    return null;
+  }
+
+  function mattersForRole(roleId) {
+    var list = allMatters();
+    if (roleId === 'chief') return list;
+    return list.filter(function (m) { return m.roles.indexOf(roleId) >= 0; });
+  }
+
+  function roleDotState(r) {
+    if (!state.simBusy && r.idleDot) return r.idleDot;
+    return r.dot;
+  }
+
+  function roleStatusText(r) {
+    if (!state.simBusy && r.idleStatus) return r.idleStatus[state.lang];
+    return r.status[state.lang];
+  }
+
+  function matterSubText(m) {
+    if (m.sub) return m.sub[state.lang];
+    return t().delivText(m.delivCount || 0);
+  }
+
+  function chevronSvg() {
+    return '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">'
+      + '<path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  }
+
+  function brandSvg() {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">'
+      + '<path d="M6.5 7.5h11M6.5 12h7.5M6.5 16.5h11" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>'
+      + '<circle cx="17.2" cy="12" r="1.6" fill="#fff"/></svg>';
+  }
+
+  function homeSvg() {
+    return '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">'
+      + '<path d="M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/></svg>';
+  }
+
+  function searchSvg() {
+    return '<svg width="13" height="13" viewBox="0 0 20 20" fill="none" aria-hidden="true">'
+      + '<circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.6"/>'
+      + '<path d="M13.2 13.2L17 17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  }
+
+  function footerGlyph(kind) {
+    if (kind === 'memory') {
+      return '<svg width="15" height="15" viewBox="0 0 20 20" fill="none"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h8A1.5 1.5 0 0 1 16 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-8A2.5 2.5 0 0 1 4 14.5v-9Z" stroke="currentColor" stroke-width="1.45"/><path d="M7.5 7h5M7.5 10h5M7.5 13h3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg>';
+    }
+    if (kind === 'rules') {
+      return '<svg width="15" height="15" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="6.8" stroke="currentColor" stroke-width="1.45"/><path d="M10 6.2V10l2.6 1.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    }
+    return '<svg width="15" height="15" viewBox="0 0 20 20" fill="none"><circle cx="7.5" cy="7.5" r="2.6" stroke="currentColor" stroke-width="1.45"/><path d="M3 15.5c.5-2.2 2.2-3.5 4.5-3.5s4 1.3 4.5 3.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><circle cx="13.8" cy="8.2" r="1.9" stroke="currentColor" stroke-width="1.4"/><path d="M13.5 12.2c1.7.2 3 1.2 3.5 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+  }
+
+  function filteredData() {
+    var q = state.search.trim().toLowerCase();
+    var mAll = allMatters();
+    var mFiltered = q ? mAll.filter(function (m) {
+      var roleText = m.roles.map(function (rid) {
+        var r = roleById(rid);
+        return r ? r.name.en + ' ' + r.name.zh : '';
+      }).join(' ');
+      return (m.title + ' ' + matterSubText(m) + ' ' + roleText).toLowerCase().indexOf(q) >= 0;
+    }) : mAll;
+    var aFiltered = q ? ARCHIVED.filter(function (a) { return a.title.toLowerCase().indexOf(q) >= 0; }) : ARCHIVED;
+    var tFiltered = q ? TOPICS.filter(function (tp) { return tp.title.toLowerCase().indexOf(q) >= 0; }) : TOPICS;
+    var rAll = visibleRoles();
+    var rFiltered = q ? rAll.filter(function (r) {
+      return (r.name.en + ' ' + r.name.zh + ' ' + r.tierLabel.en + ' ' + r.tierLabel.zh + ' ' + r.badge).toLowerCase().indexOf(q) >= 0;
+    }) : rAll;
+    return { q: q, matters: mFiltered, archived: aFiltered, topics: tFiltered, roles: rFiltered };
+  }
+
+  function activeCrossRoleId(isRich) {
+    if (!isRich) return null;
+    if (state.hoverRoleId) return state.hoverRoleId;
+    if (state.selected.kind === 'role') return state.selected.id;
+    return null;
+  }
+
+  function activeCrossMatterId(isRich) {
+    if (!isRich) return null;
+    if (state.hoverMatterId) return state.hoverMatterId;
+    return null;
+  }
+
+  function renderSidebarHtml(mode) {
+    var isRich = mode === 'b';
+    var tr = t();
+    var d = filteredData();
+    var searching = d.q !== '';
+    var crossRoleId = activeCrossRoleId(isRich);
+    var crossMatterId = activeCrossMatterId(isRich);
+    var crossMatter = crossMatterId ? matterById(crossMatterId) : null;
+
+    var waiting = d.matters.filter(function (m) { return m.bucket === 'waiting'; });
+    var active = d.matters.filter(function (m) { return m.bucket === 'active'; });
+    var ready = d.matters.filter(function (m) { return m.bucket === 'done'; });
+
+    var roleWaitingCnt = d.roles.filter(function (r) { return roleDotState(r) === 'warning'; }).length;
+    var roleRunCnt = d.roles.filter(function (r) { return roleDotState(r) === 'ongoing'; }).length;
+
+    var mattersOpen = searching ? (d.matters.length + d.archived.length > 0) : state.open.matters;
+    var topicsOpen = searching ? (d.topics.length > 0) : state.open.topics;
+    var rolesOpen = searching ? (d.roles.length > 0) : state.open.roles;
+    var archOpen = searching ? (d.archived.length > 0) : state.open.archived;
+
+    function renderMatterRow(m) {
+      var sel = state.selected.kind === 'matter' && state.selected.id === m.id;
+      var roleHit = crossRoleId ? (crossRoleId === 'chief' || m.roles.indexOf(crossRoleId) >= 0) : false;
+      var cls = 'item'
+        + (m.bucket === 'waiting' ? ' waiting' : '')
+        + (sel ? ' selected' : '')
+        + (crossRoleId && !sel ? (roleHit ? ' cross-match' : ' cross-dim') : '');
+      var dotCls = m.bucket === 'waiting' ? 'warning' : m.bucket === 'active' ? 'ongoing' : 'done';
+      var roleDotsHtml = '';
+      if (isRich) {
+        roleDotsHtml = '<span class="role-dots">' + m.roles.map(function (rid) {
+          var r = roleById(rid);
+          if (!r) return '';
+          return '<span class="rdot" style="background:' + r.color + '" title="' + esc(r.name[state.lang]) + '"></span>';
+        }).join('') + '</span>';
+      }
+      return '<button type="button" class="' + cls + '" data-select="matter:' + esc(m.id) + '" data-hover-matter="' + esc(m.id) + '">'
+        + '<span class="item-lead"><span class="sdot ' + dotCls + '"></span></span>'
+        + '<span class="item-meta">'
+          + '<span class="item-title-row">'
+            + '<span class="item-title">' + esc(m.title) + '</span>'
+            + (m.sim ? '<span class="sim-tag">' + esc(tr.simBadge) + '</span>' : '')
+          + '</span>'
+          + '<span class="item-sub-row">'
+            + '<span class="item-sub">' + esc(matterSubText(m)) + '</span>'
+            + roleDotsHtml
+          + '</span>'
+        + '</span>'
+      + '</button>';
+    }
+
+    function renderSubGroup(label, list, isWarn, dotCls) {
+      if (!list.length) return '';
+      return '<div>'
+        + '<div class="sub-ghd' + (isWarn ? ' warn' : '') + '">'
+          + '<span class="sdot ' + dotCls + '"></span>'
+          + '<span>' + esc(label) + '</span>'
+          + '<span class="sub-cnt">' + list.length + '</span>'
+        + '</div>'
+        + list.map(renderMatterRow).join('')
+      + '</div>';
+    }
+
+    var mattersBadges = !mattersOpen
+      ? (waiting.length ? '<span class="alert-pill warn">' + esc(tr.awaitingPill(waiting.length)) + '</span>' : '')
+        + (active.length ? '<span class="alert-pill run">' + esc(tr.runningPill(active.length)) + '</span>' : '')
+      : '';
+
+    var rolesBadges = !rolesOpen
+      ? (roleWaitingCnt ? '<span class="alert-pill warn">' + roleWaitingCnt + '</span>' : '')
+        + (roleRunCnt ? '<span class="alert-pill run">' + roleRunCnt + '</span>' : '')
+      : '';
+
+    var archivedHtml = d.archived.length > 0
+      ? '<button type="button" class="arch-btn" data-toggle="archived"' + (searching ? ' disabled' : '') + '>'
+          + '<span style="display:inline-flex;transform:rotate(' + (archOpen ? '0' : '-90') + 'deg);transition:transform 0.16s">' + chevronSvg() + '</span>'
+          + '<span>' + esc(tr.archived) + ' (' + d.archived.length + ')</span>'
+          + '<span class="arch-note">' + esc(tr.archNestedNote) + '</span>'
+        + '</button>'
+        + (archOpen ? d.archived.map(function (a) {
+            var sel = state.selected.kind === 'matter' && state.selected.id === a.id;
+            return '<button type="button" class="item archived-item' + (sel ? ' selected' : '') + '" data-select="matter:' + esc(a.id) + '">'
+              + '<span class="item-lead"><span class="sdot idle"></span></span>'
+              + '<span class="item-meta"><span class="item-title">' + esc(a.title) + '</span></span>'
+            + '</button>';
+          }).join('') : '')
+      : '';
+
+    var topicsHtml = d.topics.length > 0
+      ? d.topics.map(function (tp) {
+          var sel = state.selected.kind === 'topic' && state.selected.id === tp.id;
+          return '<button type="button" class="item' + (sel ? ' selected' : '') + '" data-select="topic:' + esc(tp.id) + '">'
+            + '<span class="item-lead" style="padding-top:1px"><span class="topic-glyph">' + esc(tr.topicGlyph) + '</span></span>'
+            + '<span class="item-meta"><span class="item-title">' + esc(tp.title) + '</span></span>'
+          + '</button>';
+        }).join('')
+      : '<div class="empty-row">' + esc(tr.noMatch) + '</div>';
+
+    var rolesHtml = d.roles.length > 0
+      ? d.roles.map(function (r) {
+          var sel = state.selected.kind === 'role' && state.selected.id === r.id;
+          var rDot = roleDotState(r);
+          var rSub = roleStatusText(r);
+          var cnt = mattersForRole(r.id).length;
+          var matterHit = crossMatter ? (r.id === 'chief' || crossMatter.roles.indexOf(r.id) >= 0) : false;
+          var cls = 'item'
+            + (rDot === 'warning' ? ' waiting' : '')
+            + (sel ? ' role-selected' : '')
+            + (crossMatter && !sel ? (matterHit ? ' cross-match' : ' cross-dim') : '');
+          return '<button type="button" class="' + cls + '" data-select="role:' + esc(r.id) + '" data-hover-role="' + esc(r.id) + '">'
+            + '<span class="role-badge" style="background:' + r.color + '">' + esc(r.badge) + '</span>'
+            + '<span class="item-meta">'
+              + '<span class="item-title-row">'
+                + '<span class="item-title">' + esc(r.name[state.lang]) + '</span>'
+                + (isRich ? '<span class="matter-cnt-pill">' + esc(tr.matterCountPill(cnt)) + '</span>' : '')
+              + '</span>'
+              + '<span class="item-sub-row">'
+                + '<span class="item-sub" style="display:inline-flex;align-items:center;gap:5px">'
+                  + '<span class="sdot ' + rDot + '" style="width:6px;height:6px"></span>'
+                  + esc(rSub)
+                + '</span>'
+              + '</span>'
+            + '</span>'
+          + '</button>';
+        }).join('')
+      : '<div class="empty-row">' + esc(tr.noMatch) + '</div>';
+
+    return '<aside class="sidebar" data-mode="' + mode + '">'
+      + '<div class="sb-brand">'
+        + '<button type="button" class="sb-brand-btn" data-select="home:chief">'
+          + '<span class="brand-mark">' + brandSvg() + '</span>'
+          + '<span>' + esc(tr.brand) + '</span>'
+        + '</button>'
+        + '<span class="sb-collapse-icon" title="Sidebar toggle (native)">'
+          + '<svg width="16" height="16" viewBox="0 0 20 20" fill="none"><rect x="3" y="4" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M7.5 4v12" stroke="currentColor" stroke-width="1.4"/></svg>'
+        + '</span>'
+      + '</div>'
+      + '<div class="home-wrap">'
+        + '<button type="button" class="home-anchor' + (state.selected.kind === 'home' ? ' active' : '') + '" data-select="home:chief">'
+          + '<span class="home-avatar">' + homeSvg() + '</span>'
+          + '<span class="home-meta">'
+            + '<span class="home-trow">'
+              + '<span class="home-title">' + esc(tr.home) + '</span>'
+              + '<span class="home-hint">' + esc(tr.returnHome) + '</span>'
+            + '</span>'
+            + '<span class="home-sub">' + esc(tr.homeSub) + '</span>'
+          + '</span>'
+        + '</button>'
+      + '</div>'
+      + '<div class="sb-search-bar">'
+        + '<div class="search-input-wrap">'
+          + searchSvg()
+          + '<input class="search-input" type="search" value="' + esc(state.search) + '" placeholder="' + esc(tr.searchPlaceholder) + '" aria-label="Search matters, topics or roles" data-role-search="1" />'
+          + (searching ? '<button type="button" class="search-clear" data-action="clear-search" aria-label="Clear search">×</button>' : '')
+        + '</div>'
+      + '</div>'
+      + '<div class="sb-quick-pills">'
+        + '<button type="button" class="sb-mini-act" data-preset="all-open">' + esc(tr.openAll) + '</button>'
+        + '<button type="button" class="sb-mini-act" data-preset="all-closed">' + esc(tr.closeAll) + '</button>'
+      + '</div>'
+      + '<div class="sb-scroll">'
+        + '<section class="lens' + (mattersOpen ? '' : ' collapsed') + '" data-lens="matters">'
+          + '<button type="button" class="lens-hd" aria-expanded="' + mattersOpen + '" data-toggle="matters">'
+            + '<span class="lens-chev">' + chevronSvg() + '</span>'
+            + '<span class="lens-title">' + esc(tr.matters) + '</span>'
+            + '<span class="lens-meta">' + mattersBadges + '<span class="lens-cnt">' + d.matters.length + '</span></span>'
+          + '</button>'
+          + '<div class="lens-body-wrap"><div class="lens-body">'
+            + renderSubGroup(tr.awaiting, waiting, true, 'warning')
+            + renderSubGroup(tr.inProgress, active, false, 'ongoing')
+            + renderSubGroup(tr.ready, ready, false, 'done')
+            + (d.matters.length === 0 && d.archived.length === 0 ? '<div class="empty-row">' + esc(tr.noMatch) + '</div>' : '')
+            + archivedHtml
+          + '</div></div>'
+        + '</section>'
+        + '<div class="lens-divider"></div>'
+        + '<section class="lens' + (topicsOpen ? '' : ' collapsed') + '" data-lens="topics">'
+          + '<button type="button" class="lens-hd" aria-expanded="' + topicsOpen + '" data-toggle="topics">'
+            + '<span class="lens-chev">' + chevronSvg() + '</span>'
+            + '<span class="lens-title">' + esc(tr.topics) + '</span>'
+            + '<span class="lens-meta"><span class="lens-cnt">' + d.topics.length + '</span></span>'
+          + '</button>'
+          + '<div class="lens-body-wrap"><div class="lens-body">'
+            + topicsHtml
+          + '</div></div>'
+        + '</section>'
+        + '<div class="lens-divider"></div>'
+        + '<section class="lens' + (rolesOpen ? '' : ' collapsed') + '" data-lens="roles">'
+          + '<button type="button" class="lens-hd" aria-expanded="' + rolesOpen + '" data-toggle="roles">'
+            + '<span class="lens-chev">' + chevronSvg() + '</span>'
+            + '<span class="lens-title">' + esc(tr.roles) + '</span>'
+            + '<span class="lens-meta">' + rolesBadges + '<span class="lens-cnt">' + d.roles.length + '</span></span>'
+          + '</button>'
+          + '<div class="lens-body-wrap"><div class="lens-body">'
+            + rolesHtml
+          + '</div></div>'
+        + '</section>'
+      + '</div>'
+      + '<div class="sb-footer">'
+        + '<div class="footer-grid">'
+          + '<button type="button" class="footer-btn' + (state.selected.kind === 'footer' && state.selected.id === 'memory' ? ' active' : '') + '" data-select="footer:memory">' + footerGlyph('memory') + '<span>' + esc(tr.memory) + '</span></button>'
+          + '<button type="button" class="footer-btn' + (state.selected.kind === 'footer' && state.selected.id === 'rules' ? ' active' : '') + '" data-select="footer:rules">' + footerGlyph('rules') + '<span>' + esc(tr.rules) + '</span></button>'
+          + '<button type="button" class="footer-btn' + (state.selected.kind === 'footer' && state.selected.id === 'team' ? ' active' : '') + '" data-select="footer:team">' + footerGlyph('team') + '<span>' + esc(tr.team) + '</span></button>'
+        + '</div>'
+        + '<button type="button" class="footer-more">⋯ ' + esc(tr.more) + '</button>'
+      + '</div>'
+    + '</aside>';
+  }
+
+  function renderBeforeSidebarHtml() {
+    var tr = t();
+    var rows = REAL_MATTERS.map(function (m, idx) {
+      return '<button type="button" class="item' + (idx === 0 ? ' selected' : '') + '" style="cursor:default">'
+        + '<span class="item-lead"><span class="sdot done"></span></span>'
+        + '<span class="item-meta">'
+          + '<span class="item-title">' + esc(m.title) + '</span>'
+          + '<span class="item-sub">' + esc(matterSubText(m)) + '</span>'
+        + '</span>'
+      + '</button>';
+    }).join('');
+    var topicRows = TOPICS.map(function (tp) {
+      return '<button type="button" class="item" style="cursor:default">'
+        + '<span class="item-lead" style="padding-top:1px"><span class="topic-glyph">' + esc(tr.topicGlyph) + '</span></span>'
+        + '<span class="item-meta"><span class="item-title">' + esc(tp.title) + '</span></span>'
+      + '</button>';
+    }).join('');
+
+    return '<aside class="sidebar">'
+      + '<div class="sb-brand">'
+        + '<span class="sb-brand-btn"><span class="brand-mark">' + brandSvg() + '</span><span>' + esc(tr.brand) + '</span></span>'
+      + '</div>'
+      + '<div class="sb-scroll">'
+        + '<div class="flat-sec-hd"><span>' + esc(tr.matters) + '</span><span class="flat-note-pill">不可折叠</span></div>'
+        + '<div class="sub-ghd"><span class="sdot done"></span><span>' + esc(tr.ready) + '</span><span class="sub-cnt">8</span></div>'
+        + rows
+        + '<div class="flat-sec-hd" style="margin-top:6px"><span style="display:inline-flex;align-items:center;gap:5px"><span class="topic-glyph">' + esc(tr.topicGlyph) + '</span>' + esc(tr.topics) + '</span><span class="flat-note-pill">不可折叠</span></div>'
+        + topicRows
+        + '<div class="arch-btn" style="cursor:default;margin-top:6px">▸ ' + esc(tr.archived) + ' (9)</div>'
+      + '</div>'
+      + '<div class="sb-footer">'
+        + '<div class="footer-grid">'
+          + '<span class="footer-btn">' + footerGlyph('memory') + '<span>' + esc(tr.memory) + '</span></span>'
+          + '<span class="footer-btn">' + footerGlyph('rules') + '<span>' + esc(tr.rules) + '</span></span>'
+          + '<span class="footer-btn">' + footerGlyph('team') + '<span>' + esc(tr.team) + '</span><span class="flat-note-pill" style="position:absolute;top:2px;right:2px;font-size:8px">藏</span></span>'
+        + '</div>'
+        + '<span class="footer-more">⋯ ' + esc(tr.more) + '</span>'
+      + '</div>'
+    + '</aside>';
+  }
+
+  function renderCanvasHtml() {
+    var tr = t();
+    var sel = state.selected;
+    var isRich = state.variant === 'b';
+
+    if (sel.kind === 'matter') {
+      var m = matterById(sel.id) || allMatters()[0];
+      var roleChips = m.roles.map(function (rid) {
+        var r = roleById(rid);
+        if (!r) return '';
+        return '<button type="button" class="role-chip" data-select="role:' + esc(r.id) + '">'
+          + '<span class="role-chip-dot" style="background:' + r.color + '">' + esc(r.badge) + '</span>'
+          + '<span>' + esc(r.name[state.lang]) + '</span>'
+        + '</button>';
+      }).join('');
+      var delivHtml = m.delivs.length
+        ? m.delivs.map(function (f) {
+            return '<div class="deliv-row"><span>📄 ' + esc(f) + '</span><span style="color:var(--success-text);font-size:11px;font-weight:600">verified</span></div>';
+          }).join('')
+        : '<div style="font-size:12px;color:var(--label-tertiary)">办理中，产出物会在完成后自动挂载到这里。</div>';
+      return '<div class="canvas surface-matter">'
+        + '<div class="canvas-header">'
+          + '<div class="ch-left">'
+            + '<button type="button" class="ghost-btn" data-select="home:chief">' + esc(tr.backHome) + '</button>'
+            + '<span class="ch-title">' + esc(m.title) + '</span>'
+          + '</div>'
+          + '<div class="ch-right">'
+            + '<span class="tier-tag">' + (m.bucket === 'waiting' ? esc(tr.awaiting) : m.bucket === 'active' ? esc(tr.inProgress) : m.bucket === 'archived' ? esc(tr.archived) : esc(tr.ready)) + '</span>'
+            + '<button type="button" class="ok-btn" data-action="toast-archive">' + esc(tr.archiveAction) + '</button>'
+          + '</div>'
+        + '</div>'
+        + '<div class="canvas-body">'
+          + '<div class="card">'
+            + '<h3>' + esc(tr.participatingRoles) + '</h3>'
+            + '<div class="chip-row">' + roleChips + '</div>'
+          + '</div>'
+          + '<div class="msg-bubble msg-assistant">' + esc(m.snippet) + '</div>'
+          + '<div class="card">'
+            + '<h3>' + esc(tr.deliverables) + ' (' + m.delivs.length + ')</h3>'
+            + delivHtml
+          + '</div>'
+        + '</div>'
+        + '<div class="composer-mock"><div class="composer-box">' + esc(tr.composerHintMatter) + '</div></div>'
+      + '</div>';
+    }
+
+    if (sel.kind === 'role') {
+      var r = roleById(sel.id) || ROLES[1];
+      var linkedMatters = mattersForRole(r.id);
+      var obsStrip = '';
+      if (isRich) {
+        obsStrip = '<div class="role-obs-strip">'
+          + '<div class="obs-head">'
+            + '<span>' + esc(tr.roleObsTitle) + '</span>'
+            + '<span>' + esc(tr.matterCountPill(linkedMatters.length)) + '</span>'
+          + '</div>'
+          + '<div class="obs-grid">'
+            + linkedMatters.map(function (lm) {
+                var dCls = lm.bucket === 'waiting' ? 'warning' : lm.bucket === 'active' ? 'ongoing' : 'done';
+                return '<button type="button" class="obs-card" data-select="matter:' + esc(lm.id) + '">'
+                  + '<span class="obs-card-top"><span class="sdot ' + dCls + '"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(lm.title) + '</span></span>'
+                  + '<span class="obs-card-sub">' + esc(matterSubText(lm)) + (lm.delivs.length ? ' · ' + esc(lm.delivs[0]) : '') + '</span>'
+                + '</button>';
+              }).join('')
+          + '</div>'
+        + '</div>';
+      }
+      return '<div class="canvas">'
+        + '<div class="canvas-header">'
+          + '<div class="ch-left">'
+            + '<button type="button" class="ghost-btn" data-select="home:chief">' + esc(tr.backHome) + '</button>'
+            + '<span class="role-badge" style="background:' + r.color + ';width:22px;height:22px;font-size:11px">' + esc(r.badge) + '</span>'
+            + '<span class="ch-title">' + esc(r.name[state.lang]) + '</span>'
+          + '</div>'
+          + '<div class="ch-right">'
+            + '<span class="tier-tag ' + r.tierClass + '">' + esc(r.tierLabel[state.lang]) + '</span>'
+            + '<span class="tier-tag">' + esc(tr.directChat) + '</span>'
+          + '</div>'
+        + '</div>'
+        + '<div class="canvas-body">'
+          + obsStrip
+          + '<div class="card">'
+            + '<h3>' + esc(r.name[state.lang]) + ' · ' + esc(roleStatusText(r)) + '</h3>'
+            + '<div style="font-size:12.5px;color:var(--label-secondary);line-height:1.6">' + esc(r.summary[state.lang]) + '</div>'
+          + '</div>'
+          + '<div class="msg-bubble msg-assistant">'
+            + (isRich
+              ? '当前为 1v1 专席对话；上方「角色观察条」直接汇总了该角色参与的事项与交付成果，点任一卡片即可切回暖纸专事卷宗。'
+              : '当前为方案 A（轻直连）：点击左栏角色直接进入该角色的 1v1 专席对话，不做额外跨视角观察条；底部 Team 保留配置/SOUL/审计。')
+          + '</div>'
+        + '</div>'
+        + '<div class="composer-mock"><div class="composer-box">' + esc(tr.composerHintRole(r.name[state.lang])) + '</div></div>'
+      + '</div>';
+    }
+
+    if (sel.kind === 'topic') {
+      var tp = TOPICS.filter(function (x) { return x.id === sel.id; })[0] || TOPICS[0];
+      return '<div class="canvas">'
+        + '<div class="canvas-header">'
+          + '<div class="ch-left">'
+            + '<button type="button" class="ghost-btn" data-select="home:chief">' + esc(tr.backHome) + '</button>'
+            + '<span class="topic-glyph">' + esc(tr.topicGlyph) + '</span>'
+            + '<span class="ch-title">' + esc(tp.title) + '</span>'
+          + '</div>'
+          + '<div class="ch-right"><span class="tier-tag general">Primary Topic</span></div>'
+        + '</div>'
+        + '<div class="canvas-body">'
+          + '<div class="msg-bubble msg-user">' + esc(tp.title) + '</div>'
+          + '<div class="msg-bubble msg-assistant">这是一个与「私人主理人」共享记忆和工具权限的分话题会话。不需要在左栏常驻展开时，可以直接合上 Topics 分组，只保留 Matters 或 Roles 视角。</div>'
+        + '</div>'
+        + '<div class="composer-mock"><div class="composer-box">' + esc(tr.composerHintTopic) + '</div></div>'
+      + '</div>';
+    }
+
+    if (sel.kind === 'footer') {
+      var map = {
+        memory: { title: tr.memory, desc: tr.memoryHint },
+        rules: { title: tr.rules, desc: tr.rulesHint },
+        team: { title: tr.team, desc: tr.teamHint }
+      };
+      var info = map[sel.id] || map.team;
+      return '<div class="canvas">'
+        + '<div class="canvas-header">'
+          + '<div class="ch-left">'
+            + '<button type="button" class="ghost-btn" data-select="home:chief">' + esc(tr.backHome) + '</button>'
+            + '<span class="ch-title">' + esc(info.title) + '</span>'
+          + '</div>'
+          + '<div class="ch-right"><span class="tier-tag">Footer Panel</span></div>'
+        + '</div>'
+        + '<div class="canvas-body">'
+          + '<div class="card"><h3>' + esc(info.title) + '</h3><div style="font-size:13px;color:var(--label-secondary);line-height:1.6">' + esc(info.desc) + '</div></div>'
+        + '</div>'
+      + '</div>';
+    }
+
+    var mList = allMatters();
+    var rList = visibleRoles();
+    return '<div class="canvas">'
+      + '<div class="canvas-header">'
+        + '<div class="ch-left"><span class="ch-title">' + esc(tr.home) + '</span></div>'
+        + '<div class="ch-right"><span class="tier-tag general">Lobby</span></div>'
+      + '</div>'
+      + '<div class="canvas-body">'
+        + '<div class="lobby-hero">'
+          + '<span class="brand-mark" style="width:42px;height:42px;border-radius:12px">' + brandSvg() + '</span>'
+          + '<div class="lobby-hero-title">' + esc(tr.brand) + '</div>'
+          + '<div class="lobby-hero-sub">在左栏自由展开或合上 Matters / Topics / Roles 三个视角：既能盯事，也能看话题，还能按角色查看分工与进度。</div>'
+        + '</div>'
+        + '<div class="kpi-grid">'
+          + '<button type="button" class="kpi-card" data-preset="only-matters"><span class="kpi-val">' + mList.length + '</span><span class="kpi-lbl">' + esc(tr.matters) + ' → 仅看事</span></button>'
+          + '<button type="button" class="kpi-card" data-preset="only-topics"><span class="kpi-val">' + TOPICS.length + '</span><span class="kpi-lbl">' + esc(tr.topics) + ' → 仅看话题</span></button>'
+          + '<button type="button" class="kpi-card" data-preset="only-roles"><span class="kpi-val">' + rList.length + '</span><span class="kpi-lbl">' + esc(tr.roles) + ' → 仅看角色</span></button>'
+        + '</div>'
+      + '</div>'
+      + '<div class="composer-mock"><div class="composer-box">' + esc(tr.composerHintLobby) + '</div></div>'
+    + '</div>';
+  }
+
+  function renderCompareHtml() {
+    var tr = t();
+    return '<div class="compare-wrap">'
+      + '<div class="compare-col">'
+        + '<div class="compare-head"><strong>' + esc(tr.beforeTitle) + '</strong><span class="badge badge-before">' + esc(tr.beforeBadge) + '</span></div>'
+        + '<div class="compare-board-grid">'
+          + '<div class="compare-sidebar-card">' + renderBeforeSidebarHtml() + '</div>'
+          + '<div class="callout-list">'
+            + '<div class="callout bad"><strong>1. Matters 强制平铺</strong>8 条已交卷事项永远展开，无法收起；事项变多时 Topics 被挤出首屏。</div>'
+            + '<div class="callout bad"><strong>2. Topics 同样不可折叠</strong>临时分话题与正式事项抢占同一段滚动高度，扫读噪声大。</div>'
+            + '<div class="callout bad"><strong>3. Roles 隐藏在底部 Team</strong>想看「哪位幕僚在忙 / 哪些事归财务官处理」必须离开当前对话，跳去全屏管理页。</div>'
+            + '<div class="callout bad"><strong>4. 只有 Archived 可折叠</strong>唯一折叠能力给了最不常用的归档项，常用三维度反而没有独立开关。</div>'
+          + '</div>'
+        + '</div>'
+      + '</div>'
+      + '<div class="compare-col">'
+        + '<div class="compare-head"><strong>' + esc(tr.afterTitle) + '</strong><span class="badge badge-after">' + esc(tr.afterBadge) + '</span></div>'
+        + '<div class="compare-board-grid">'
+          + '<div class="compare-sidebar-card">' + renderSidebarHtml('b') + '</div>'
+          + '<div class="callout-list">'
+            + '<div class="callout good"><strong>1. 三块平级 · 独立开合</strong>不是互斥手风琴；可自由组合「事+人对照」「仅看事项」「仅看角色」或「全展开」。</div>'
+            + '<div class="callout good"><strong>2. 合上仍透出急事信号</strong>折叠后标题行保留计数 + 待拍板/进行中徽章（试试上方「全合上」或点标题行）。</div>'
+            + '<div class="callout good"><strong>3. 跨视角联动与观察</strong>Matters 行带角色色点，Roles 行带活跃事项数，悬停任一角色即可高亮其关联事项。</div>'
+            + '<div class="callout good"><strong>4. 联合搜索自动展开</strong>搜索同时过滤 Matters / Topics / Roles，命中区块自动展开，清空后恢复原有折叠态。</div>'
+            + '<div class="callout good"><strong>5. 底部 Team 职责更纯粹</strong>日常观察与直连上提到左栏 Roles，底部 Team 专注新增/编辑/克隆席位、SOUL 人设与审计。</div>'
+          + '</div>'
+        + '</div>'
+      + '</div>'
+    + '</div>';
+  }
+
+  function renderBanner() {
+    var info = VARIANT_INFO[state.variant];
+    document.getElementById('variantBanner').innerHTML =
+      '<div><strong>' + esc(info.title) + '</strong> · <span class="desc">' + esc(info.desc) + '</span></div>'
+      + '<div class="variant-nav">'
+        + '<span style="color:var(--label-tertiary);font-size:11px">切换</span>'
+        + '<span class="kbd">←</span><span class="kbd">→</span>'
+      + '</div>';
+  }
+
+  function renderInspector() {
+    var selDesc = state.selected.kind + ':' + state.selected.id;
+    var chips = [
+      { k: 'Matters', v: state.open.matters },
+      { k: 'Topics', v: state.open.topics },
+      { k: 'Roles', v: state.open.roles },
+      { k: 'Archived', v: state.open.archived }
+    ].map(function (c) {
+      return '<span class="state-chip' + (c.v ? ' open' : '') + '">' + c.k + ': ' + (c.v ? 'OPEN' : 'FOLDED') + '</span>';
+    }).join('');
+    chips += '<span class="state-chip">selected: ' + esc(selDesc) + '</span>';
+    if (state.search.trim()) {
+      chips += '<span class="state-chip">search: "' + esc(state.search.trim()) + '"</span>';
+    }
+    document.getElementById('inspector').innerHTML =
+      '<div class="insp-card">'
+        + '<div class="insp-title"><span>实时状态（Live State Inspector）</span><span style="font-family:var(--mono);font-size:10.5px">?variant=' + esc(state.variant) + '</span></div>'
+        + '<div class="state-chips">' + chips + '</div>'
+      + '</div>'
+      + '<div class="insp-card">'
+        + '<div class="insp-title"><span>需要你确认的 4 个设计问题</span></div>'
+        + '<ol class="q-list">'
+          + '<li><strong>点 Roles 想要什么：</strong>方案 A（直连 1v1）还是方案 B（带观察条）？</li>'
+          + '<li><strong>Roles 列表范围：</strong>只列专席（秘/研/财），还是也含主理人（首）？</li>'
+          + '<li><strong>默认开合与记忆：</strong>默认全展开还是折叠次要区？是否持久记住？</li>'
+          + '<li><strong>Archived 位置：</strong>嵌在 Matters 内，还是留在最底部独立一行？</li>'
+        + '</ol>'
+      + '</div>';
+  }
+
+  function renderControls() {
+    document.body.setAttribute('data-theme', state.theme);
+    document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
+    var vBtns = document.querySelectorAll('#variantButtons [data-variant]');
+    for (var i = 0; i < vBtns.length; i++) {
+      vBtns[i].classList.toggle('active', vBtns[i].getAttribute('data-variant') === state.variant);
+    }
+    document.getElementById('toggleSimBusy').classList.toggle('on', state.simBusy);
+    document.getElementById('toggleIncludePrimary').classList.toggle('on', state.includePrimary);
+    document.getElementById('toggleLang').textContent = t().toggleLangBtn;
+    document.getElementById('toggleTheme').textContent = state.theme === 'dark' ? t().toggleThemeLight : t().toggleThemeDark;
+  }
+
+  function applyCrossHoverClasses() {
+    if (state.variant !== 'b') return;
+    var crossRoleId = activeCrossRoleId(true);
+    var crossMatterId = activeCrossMatterId(true);
+    var crossMatter = crossMatterId ? matterById(crossMatterId) : null;
+
+    var mBtns = document.querySelectorAll('[data-hover-matter]');
+    for (var i = 0; i < mBtns.length; i++) {
+      var mid = mBtns[i].getAttribute('data-hover-matter');
+      var m = matterById(mid);
+      var sel = state.selected.kind === 'matter' && state.selected.id === mid;
+      var hit = m && crossRoleId && (crossRoleId === 'chief' || m.roles.indexOf(crossRoleId) >= 0);
+      mBtns[i].classList.toggle('cross-match', Boolean(crossRoleId && !sel && hit));
+      mBtns[i].classList.toggle('cross-dim', Boolean(crossRoleId && !sel && !hit));
+    }
+
+    var rBtns = document.querySelectorAll('[data-hover-role]');
+    for (var j = 0; j < rBtns.length; j++) {
+      var rid = rBtns[j].getAttribute('data-hover-role');
+      var rSel = state.selected.kind === 'role' && state.selected.id === rid;
+      var rHit = crossMatter && (rid === 'chief' || crossMatter.roles.indexOf(rid) >= 0);
+      rBtns[j].classList.toggle('cross-match', Boolean(crossMatter && !rSel && rHit));
+      rBtns[j].classList.toggle('cross-dim', Boolean(crossMatter && !rSel && !rHit));
+    }
+  }
+
+  function render() {
+    var activeInput = document.activeElement && document.activeElement.getAttribute('data-role-search') === '1';
+    var selStart = activeInput ? document.activeElement.selectionStart : null;
+    renderControls();
+    renderBanner();
+    var ws = document.getElementById('workspace');
+    if (state.variant === 'c') {
+      ws.innerHTML = renderCompareHtml();
+    } else {
+      ws.innerHTML = '<div class="shell-frame">' + renderSidebarHtml(state.variant) + renderCanvasHtml() + '</div>';
+    }
+    renderInspector();
+    if (activeInput) {
+      var nextInput = ws.querySelector('[data-role-search="1"]');
+      if (nextInput) {
+        nextInput.focus();
+        if (selStart !== null) {
+          try { nextInput.setSelectionRange(selStart, selStart); } catch (_) { /* ignore */ }
+        }
+      }
+    }
+  }
+
+  function applyPreset(preset) {
+    if (state.search.trim()) {
+      state.search = '';
+      state.savedOpenBeforeSearch = null;
+    }
+    if (preset === 'all-open') state.open = { matters: true, topics: true, roles: true, archived: false };
+    else if (preset === 'matters-roles') state.open = { matters: true, topics: false, roles: true, archived: false };
+    else if (preset === 'only-matters') state.open = { matters: true, topics: false, roles: false, archived: false };
+    else if (preset === 'only-roles') state.open = { matters: false, topics: false, roles: true, archived: false };
+    else if (preset === 'only-topics') state.open = { matters: false, topics: true, roles: false, archived: false };
+    else if (preset === 'all-closed') state.open = { matters: false, topics: false, roles: false, archived: false };
+    render();
+  }
+
+  function setVariant(v) {
+    if (v !== 'a' && v !== 'b' && v !== 'c') return;
+    state.variant = v;
+    state.hoverRoleId = null;
+    state.hoverMatterId = null;
+    syncUrlVariant(v);
+    render();
+  }
+
+  document.addEventListener('click', function (e) {
+    var vBtn = e.target.closest('[data-variant]');
+    if (vBtn) { setVariant(vBtn.getAttribute('data-variant')); return; }
+
+    var pBtn = e.target.closest('[data-preset]');
+    if (pBtn) { applyPreset(pBtn.getAttribute('data-preset')); return; }
+
+    var togBtn = e.target.closest('[data-toggle]');
+    if (togBtn) {
+      var key = togBtn.getAttribute('data-toggle');
+      if (key === 'archived' && state.search.trim()) return;
+      state.open[key] = !state.open[key];
+      render();
+      return;
+    }
+
+    var selBtn = e.target.closest('[data-select]');
+    if (selBtn) {
+      var pair = selBtn.getAttribute('data-select').split(':');
+      state.selected = { kind: pair[0], id: pair[1] };
+      if (state.variant === 'c') {
+        toast('已切换到预览：' + pair[0] + ' / ' + pair[1] + '（在方案 A/B 可查看主画布联动）');
+      }
+      render();
+      return;
+    }
+
+    var actBtn = e.target.closest('[data-action]');
+    if (actBtn) {
+      var act = actBtn.getAttribute('data-action');
+      if (act === 'clear-search') {
+        state.search = '';
+        if (state.savedOpenBeforeSearch) {
+          state.open = state.savedOpenBeforeSearch;
+          state.savedOpenBeforeSearch = null;
+        }
+        render();
+      } else if (act === 'toast-archive') {
+        toast('原型演示：实际会联动原生 uiWorkspace.archiveSession 归档该事项');
+      }
+    }
+  });
+
+  document.addEventListener('input', function (e) {
+    if (!e.target.matches('[data-role-search="1"]')) return;
+    var next = e.target.value;
+    if (!state.search.trim() && next.trim()) {
+      state.savedOpenBeforeSearch = {
+        matters: state.open.matters,
+        topics: state.open.topics,
+        roles: state.open.roles,
+        archived: state.open.archived
+      };
+    } else if (state.search.trim() && !next.trim() && state.savedOpenBeforeSearch) {
+      state.open = state.savedOpenBeforeSearch;
+      state.savedOpenBeforeSearch = null;
+    }
+    state.search = next;
+    render();
+  });
+
+  document.addEventListener('mouseover', function (e) {
+    if (state.variant !== 'b') return;
+    var rEl = e.target.closest('[data-hover-role]');
+    var mEl = e.target.closest('[data-hover-matter]');
+    var nextRole = rEl ? rEl.getAttribute('data-hover-role') : null;
+    var nextMatter = mEl ? mEl.getAttribute('data-hover-matter') : null;
+    if (nextRole !== state.hoverRoleId || nextMatter !== state.hoverMatterId) {
+      state.hoverRoleId = nextRole;
+      state.hoverMatterId = nextMatter;
+      applyCrossHoverClasses();
+    }
+  });
+
+  document.addEventListener('mouseout', function (e) {
+    if (state.variant !== 'b') return;
+    if (e.relatedTarget && e.relatedTarget.closest && (e.relatedTarget.closest('[data-hover-role]') || e.relatedTarget.closest('[data-hover-matter]'))) {
+      return;
+    }
+    if (state.hoverRoleId || state.hoverMatterId) {
+      state.hoverRoleId = null;
+      state.hoverMatterId = null;
+      applyCrossHoverClasses();
+    }
+  });
+
+  document.getElementById('toggleSimBusy').addEventListener('click', function () {
+    state.simBusy = !state.simBusy;
+    if (!state.simBusy && state.selected.kind === 'matter' && state.selected.id.indexOf('m-sim-') === 0) {
+      state.selected = { kind: 'matter', id: 'm-1' };
+    }
+    render();
+  });
+
+  document.getElementById('toggleIncludePrimary').addEventListener('click', function () {
+    state.includePrimary = !state.includePrimary;
+    if (!state.includePrimary && state.selected.kind === 'role' && state.selected.id === 'chief') {
+      state.selected = { kind: 'home', id: 'chief' };
+    }
+    render();
+  });
+
+  document.getElementById('toggleLang').addEventListener('click', function () {
+    state.lang = state.lang === 'en' ? 'zh' : 'en';
+    render();
+  });
+
+  document.getElementById('toggleTheme').addEventListener('click', function () {
+    state.theme = state.theme === 'light' ? 'dark' : 'light';
+    render();
+  });
+
+  document.addEventListener('keydown', function (e) {
+    var tag = document.activeElement ? document.activeElement.tagName : '';
+    var editable = document.activeElement && document.activeElement.isContentEditable;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || editable) return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    var order = ['a', 'b', 'c'];
+    var idx = order.indexOf(state.variant);
+    var next = e.key === 'ArrowRight' ? order[(idx + 1) % order.length] : order[(idx + order.length - 1) % order.length];
+    setVariant(next);
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

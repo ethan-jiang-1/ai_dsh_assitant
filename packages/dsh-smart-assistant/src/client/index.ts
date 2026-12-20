@@ -15,6 +15,7 @@ import { registerGrowthSlots } from './conversation/growth-slots'
 import { registerMatterCards } from './conversation/matter-cards'
 import { registerSessionViews } from './conversation/session-views'
 import { registerSidebarSlots } from './conversation/sidebar-slots'
+import { registerSubagentPreviewComposer } from './conversation/subagent-preview-composer'
 import { CabinetClientStore, isDispatchRunning } from './contract/api'
 import type { ClientContext } from './contract/contracts'
 import { bindLocaleSource } from './contract/i18n'
@@ -106,6 +107,7 @@ export function apply(ctx: ClientContext): void {
   registerActionBoard(ctx, store)
   registerSidebarSlots(ctx, store)
   registerSessionViews(ctx, store)
+  registerSubagentPreviewComposer(ctx, store)
   registerComposerControls(ctx, store)
   registerCabinetCommands(ctx, store)
   registerMatterCards(ctx, store)

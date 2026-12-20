@@ -78,6 +78,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
 | [261220-round1-remediation-retro](./261220-round1-remediation-retro/README.md) | Round-1 43 张缺陷卡与修复返工：值域、表示、时序三类结构缺口，下一轮可提前布的测试/门禁/流程防线 | [测试与门禁契约](../../docs/testing.md) · [质量治理政策](../../docs/policy.md) | [261220-round1-remediation-retro.md](./261220-round1-remediation-retro/261220-round1-remediation-retro.md) |
+| [261220-sidebar-multi-lens-board](./261220-sidebar-multi-lens-board/README.md) | 左栏从不可折叠平铺列表重构为 Matters / Topics / Roles 三视角独立可折叠看板 | [产品契约](../../docs/contracts/product.md) · [桌面 UX 与原生槽位布局](../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md) | [261220-sidebar-multi-lens-board.md](./261220-sidebar-multi-lens-board/261220-sidebar-multi-lens-board.md) · [sidebar-multi-lens-prototype.html](./261220-sidebar-multi-lens-board/sidebar-multi-lens-prototype.html) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

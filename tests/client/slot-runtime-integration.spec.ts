@@ -223,6 +223,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       main: { kind: 'keyed', scope: 'root' },
       'conversation.input.dock': { kind: 'list', scope: 'root' },
       'conversation.chat.turnTail': { kind: 'list', scope: 'session' },
+      'conversation.composer': { kind: 'chain', scope: 'session' },
       'deliverables.file.actions': { kind: 'list', scope: 'session' },
       'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
     } as never)
@@ -266,6 +267,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-team"]')?.getAttribute('aria-label')).toContain('我的幕僚')
     expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
     expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(2)
+    expect(runtime.slots.entries('conversation.composer')).toHaveLength(1)
     expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(1)
 
     // BUG-212 (HMR safety): Alt+Meta+N is intercepted while mounted and released on dispose
@@ -333,6 +335,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
     expect(runtime.slots.entries('conversation.hero.brand.mark')).toHaveLength(0)
     expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
+    expect(runtime.slots.entries('conversation.composer')).toHaveLength(0)
     expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(0)
     expect(runtime.slots.entries('main')).toHaveLength(0)
     expect(runtime.slots.entries('sidebar.right.pane.tab' as never)).toHaveLength(0)
@@ -359,12 +362,14 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).not.toBeNull()
     expect(runtime.slots.entries('sidebar.footer.action' as never).length).toBe(1)
     expect(runtime.slots.entries('conversation.chat.turnTail').length).toBe(2)
+    expect(runtime.slots.entries('conversation.composer').length).toBe(1)
     expect(runtime.slots.entries('deliverables.file.actions' as never).length).toBe(1)
     await handle2.dispose()
     await runtime.flush()
     expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).toBeNull()
     expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
     expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
+    expect(runtime.slots.entries('conversation.composer')).toHaveLength(0)
     expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(0)
     if (typeof disposeNativeWorkspace === 'function') disposeNativeWorkspace()
   })

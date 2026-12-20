@@ -18,6 +18,8 @@ import {
   findMatterBySessionId,
   findRoutineByQuery,
   findSeatBindingInMatters,
+  isMatterWithinContinuationWindow,
+  MATTER_ARCHIVE_WINDOW_MS,
   formatCabinetInspection,
   inspectCabinetWorkspace,
   loadCabinetManifest,
@@ -33,6 +35,7 @@ import {
   saveDispatchRecords,
   saveMatters,
   saveRoutines,
+  trimMatterRecords,
   isSubstantiveSummary,
   summarizeMatterReply,
   toRoutineSchedulePayload,
@@ -1244,5 +1247,35 @@ describe('P1 explicit blueprint packs, .pack-lock.json anti-resurrection, struct
     const symLoad = loadEffectiveCabinetManifest(dataDir)
     expect(symLoad.kind).not.toBe('ok')
     expect(() =>{  writeSeatYaml(dataDir, finSeat) }).toThrow(/symlink/)
+  })
+
+  it('retains up to 1000 matters on trim and gates auto-continuation strictly at 30 days', () => {
+    const baseMs = Date.parse('2026-12-21T00:00:00.000Z')
+    const mk = (i: number, status: MatterRecord['status'], updatedAt: string): MatterRecord => ({
+      matterId: `mtr-${String(i).padStart(4, '0')}`,
+      title: `Matter ${i}`,
+      originSessionId: 'sess-chief',
+      sessionId: `sess-m-${i}`,
+      status,
+      createdAt: updatedAt,
+      updatedAt,
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    })
+    const many = Array.from({ length: 1005 }, (_, i) => mk(i, 'archived', new Date(baseMs - i * 1000).toISOString()))
+    const dir = makeTemp()
+    saveMatters(dir, many)
+    const reloaded = loadMatters(dir)
+    expect(reloaded.kind).toBe('ok')
+    if (reloaded.kind === 'ok') expect(reloaded.value).toHaveLength(1000)
+    expect(trimMatterRecords(many)).toHaveLength(1000)
+
+    const inside = mk(1, 'archived', new Date(baseMs - MATTER_ARCHIVE_WINDOW_MS + 1000).toISOString())
+    const outside = mk(2, 'archived', new Date(baseMs - MATTER_ARCHIVE_WINDOW_MS - 1000).toISOString())
+    const activeOld = mk(3, 'delivered', new Date(baseMs - MATTER_ARCHIVE_WINDOW_MS * 3).toISOString())
+    expect(isMatterWithinContinuationWindow(inside, baseMs)).toBe(true)
+    expect(isMatterWithinContinuationWindow(outside, baseMs)).toBe(false)
+    expect(isMatterWithinContinuationWindow(activeOld, baseMs)).toBe(true)
+    expect(isMatterWithinContinuationWindow(mk(4, 'archived', 'not-a-date'), baseMs)).toBe(false)
   })
 })

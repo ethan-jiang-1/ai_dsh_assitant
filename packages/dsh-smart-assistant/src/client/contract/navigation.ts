@@ -67,16 +67,43 @@ export const openUntrustedConflict = (ctx: ClientContext, panelId: string, lang:
   onFallback(tr('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.', lang))
 }
 
+export function openSubagentPreview(
+  ctx: ClientContext,
+  target: { readonly parentSessionId: string; readonly childSessionId: string },
+): void {
+  if (typeof ctx.sidebarRight?.openResource !== 'function') return
+  const query = new URLSearchParams({ parent: target.parentSessionId, mode: 'continuable' })
+  ctx.sidebarRight.openResource(
+    `dsh-resource://subagentchat/session/${encodeURIComponent(target.childSessionId)}?${query}`,
+    { kind: 'subagentchat', preferNewPane: false },
+  )
+}
+
 export function openSpecialistTarget(ctx: ClientContext, dispatch: Pick<DispatchRecord, 'executionMode' | 'childSessionId' | 'toSessionId' | 'fromSessionId'>): void {
   const childId = dispatch.childSessionId ?? dispatch.toSessionId
   if (dispatch.executionMode === 'subagent' && childId && dispatch.fromSessionId && typeof ctx.sidebarRight?.openResource === 'function') {
-    ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(childId)}?${new URLSearchParams({
-      parent: dispatch.fromSessionId,
-      mode: 'continuable',
-    })}`, { kind: 'subagentchat', preferNewPane: false })
+    openSubagentPreview(ctx, { parentSessionId: dispatch.fromSessionId, childSessionId: childId })
     return
   }
   if (dispatch.toSessionId) safeOpenSession(ctx, dispatch.toSessionId)
+}
+
+export async function openSeatDirectAndClose(
+  ctx: ClientContext,
+  store: CabinetClientStore,
+  seat: { readonly id: string; readonly currentSessionId?: string | undefined },
+  lang: 'zh' | 'en' = currentProductLang(),
+): Promise<void> {
+  if (seat.currentSessionId != null && seat.currentSessionId !== '') {
+    openSessionAndClose(ctx, seat.currentSessionId)
+    return
+  }
+  try {
+    const sid = await store.openSeatDirect(seat.id)
+    openSessionAndClose(ctx, sid)
+  } catch (err: unknown) {
+    toastWarn(fmtErr(err, lang))
+  }
 }
 
 function hasLivePanel(sessionId: string): boolean {

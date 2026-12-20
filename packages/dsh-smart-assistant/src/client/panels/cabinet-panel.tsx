@@ -700,6 +700,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         <p className={primStyles.pageSub}>
           {t('主理人统筹全局，专业幕僚按物理三档独立隔离并支持 1v1 直连。', 'Chief of Staff coordinates; isolated specialists run in sealed or external tiers.')}
           {state.manifest.activePack ? <span data-testid="dsha-active-pack">{` · ${t('蓝图', 'Pack')}: ${state.manifest.activePack}`}</span> : null}
+          {state.packageVersion ? <span data-testid="dsha-cabinet-version">{` · v${state.packageVersion}`}</span> : null}
         </p>
       </div>,
       row([

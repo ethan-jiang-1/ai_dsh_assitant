@@ -143,26 +143,27 @@
 |---|---|
 | `conversation.chat.assistant-actions` | `packages/dsh-smart-assistant/src/client/conversation/assistant-actions.tsx:68`, `packages/dsh-smart-assistant/src/client/conversation/assistant-actions.tsx:70` |
 | `conversation.chat.turnTail` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:244`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:485` |
-| `conversation.hero.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:165` |
-| `conversation.hero.options` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:744` |
+| `conversation.composer` | `packages/dsh-smart-assistant/src/client/conversation/subagent-preview-composer.tsx:117`, `packages/dsh-smart-assistant/src/client/conversation/subagent-preview-composer.tsx:118` |
+| `conversation.hero.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:172` |
+| `conversation.hero.options` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:899` |
 | `conversation.input.dock` | `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:247`, `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:248` |
-| `conversation.session.header.actions` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:745` |
-| `conversation.session.header.utilities` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:746` |
-| `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:363`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:364` |
+| `conversation.session.header.actions` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:900` |
+| `conversation.session.header.utilities` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:901` |
+| `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:453`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:454` |
 | `deliverables.file.actions` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:245` |
-| `main` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:166`, `packages/dsh-smart-assistant/src/client/contract/cards.tsx:390` |
-| `settings.general.group.display.item` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:167` |
-| `shell.overlay` | `packages/dsh-smart-assistant/src/client/contract/primitives.tsx:796` |
-| `sidebar.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:163` |
-| `sidebar.brand.name` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:164` |
-| `sidebar.footer.action` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:548` |
+| `main` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:173`, `packages/dsh-smart-assistant/src/client/contract/cards.tsx:533` |
+| `settings.general.group.display.item` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:174` |
+| `shell.overlay` | `packages/dsh-smart-assistant/src/client/contract/primitives.tsx:801` |
+| `sidebar.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:170` |
+| `sidebar.brand.name` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:171` |
+| `sidebar.footer.action` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:960` |
 | `sidebar.right.pane.tab` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:354`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:355` |
 | `sidebar.right.pane.tab.title` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:356`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:357` |
 | `sidebar.right.tab.guide` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:358`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:360` |
-| `sidebar.session.row.hover` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:741` |
-| `sidebar.session.row.leading` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:740` |
-| `sidebar.workspaces` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:547` |
-| `sidebar.workspaces.session.menu.item` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:742`, `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:743` |
+| `sidebar.session.row.hover` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:896` |
+| `sidebar.session.row.leading` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:895` |
+| `sidebar.workspaces` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:959` |
+| `sidebar.workspaces.session.menu.item` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:897`, `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:898` |
 | `tool.call.toolview` | `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:486`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:487` |
 
 ### 4.2 引用的 `--dsw-*` 主题 Token（Gate 8d 校验与 `vendor/dsh` 对齐）

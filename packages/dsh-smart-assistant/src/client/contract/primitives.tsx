@@ -30,6 +30,7 @@ const primComp = (key: keyof typeof DshPrimitives): ComponentType<Record<string,
 export type NativeIconName =
   | 'Search' | 'Plus' | 'Edit' | 'Check' | 'Close' | 'Refresh' | 'Warning' | 'Clock'
   | 'Ellipsis' | 'ChevronRight' | 'DeliverDoc' | 'Think' | 'Trash' | 'Copy' | 'Link' | 'ChevronDown'
+  | 'Archive' | 'Unarchive'
 
 const ICON_KEYS: Readonly<Record<NativeIconName, keyof typeof DshPrimitives>> = {
   Search: 'IconSearchOutlineRegular',
@@ -48,6 +49,8 @@ const ICON_KEYS: Readonly<Record<NativeIconName, keyof typeof DshPrimitives>> = 
   Trash: 'IconTrashOutlineRegular',
   Copy: 'IconCopyOutlineRegular',
   Link: 'IconLinkOutlineRegular',
+  Archive: 'IconArchiveOutlineRegular',
+  Unarchive: 'IconUnarchiveOutlineRegular',
 }
 
 const FB_GLYPH: Readonly<Record<NativeIconName, string>> = {
@@ -67,6 +70,8 @@ const FB_GLYPH: Readonly<Record<NativeIconName, string>> = {
   Trash: '⌫',
   Copy: '❐',
   Link: '↗',
+  Archive: '▤',
+  Unarchive: '↩',
 }
 
 export function NIcon(name: NativeIconName, size = 14, className?: string): ReactElement {

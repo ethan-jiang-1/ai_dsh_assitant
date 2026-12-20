@@ -11,7 +11,7 @@
  *
  * @module dsh-smart-assistant/host/service
  */
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -49,6 +49,7 @@ import {
   resolveSeatKnowledgeCollections,
   saveCabinetManifest,
   saveMatters,
+  trimMatterRecords,
   upsertMatter,
   validateDeskDir,
   validateRecommendedIntegrations,
@@ -130,6 +131,17 @@ function resolvePackageRoot(): string {
   return resolve(here, '..')
 }
 
+function readPackageVersion(packageDir: string): string {
+  try {
+    const manifestPath = join(packageDir, 'package.json')
+    if (!existsSync(manifestPath)) return ''
+    const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as { version?: unknown }
+    return typeof parsed.version === 'string' ? parsed.version.trim() : ''
+  } catch {
+    return ''
+  }
+}
+
 /** Synthesize a safe anonymous policy seat for ad-hoc/unbound sessions based solely on preset tier. */
 function anonymousSeatForPreset(sessionId: string, preset: CabinetPresetId): SeatSpec {
   return {
@@ -158,6 +170,8 @@ export class CabinetHostService extends Service {
   readonly userHome: string
   /** Resolved package root containing `packs/` and plugin metadata. */
   readonly packageDir: string
+  /** Installed package semver read from this package's manifest. */
+  readonly packageVersion: string
   /** Persistent cabinet data directory (`<dshHome>/cabinet` by default). */
   readonly dataDir: string
   /** Shared confidential directory (`<dataDir>/shared/confidential`). */
@@ -213,6 +227,7 @@ export class CabinetHostService extends Service {
     this.dshHome = resolveDshHome()
     this.userHome = homedir()
     this.packageDir = resolvePackageRoot()
+    this.packageVersion = readPackageVersion(this.packageDir)
     this.dataDir = resolve(config.dataDir ?? join(this.dshHome, 'cabinet'))
     this.confidentialDir = join(this.dataDir, 'shared', 'confidential')
     // BUG-145: 1 seat = 1 long-lived root session, so a restart or HMR reload would otherwise drop
@@ -517,7 +532,7 @@ export class CabinetHostService extends Service {
   commitMatter(matter: MatterRecord): MatterRecord {
     const next = upsertMatter(this.mattersCache, matter)
     saveMatters(this.dataDir, next)
-    this.mattersCache = next
+    this.mattersCache = trimMatterRecords(next)
     if (matter.specialistChildren !== undefined) {
       for (const [seatId, cid] of Object.entries(matter.specialistChildren)) {
         this.subagentSeatBindings.set(cid, { seatId, matterId: matter.matterId })

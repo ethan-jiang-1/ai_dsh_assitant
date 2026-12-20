@@ -1,41 +1,45 @@
 /**
  * DSH-Native thin left-sidebar Action Board (`sidebar.workspaces` priority -10) and bottom utility bar
- * (`sidebar.footer.action`), consuming native `useSessions`/`useSessionStatus`/`useWorkspaces`/`usePanelInfo`,
- * `uiWorkspace`, and `@deepseek-ai/dsh-client-ui-primitives`. Zero child-slot re-declarations so HMR/unmount
- * falls back cleanly to native `WorkspaceBrowser`.
+ * (`sidebar.footer.action`), consuming native `useSessions`/`useSessionStatus`/`useWorkspaces`/`usePanelInfo`/
+ * `useSectionScroller`, `uiWorkspace`, and `@deepseek-ai/dsh-client-ui-primitives`. Zero child-slot
+ * re-declarations so HMR/unmount falls back cleanly to native `WorkspaceBrowser`.
  * @module dsh-smart-assistant/client/board/action-board
  */
 import type { MatterRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { CabinetClientStore, CabinetStateSnapshot } from '../contract/api'
-import { countAlertDispatches, findPrimarySeat, findSeatBySession, isDecisionProposal, isDispatchRunning, isMatterUnread, pendingOf, useCabinetState } from '../contract/api'
-import { injectSlots, matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose } from '../contract/cards'
-import { openPrimaryAssistant } from '../contract/navigation'
+import {
+  countAlertDispatches, findPrimarySeat, findSeatBySession, isDecisionProposal, isDispatchRunning,
+  isMatterUnread, isPrimaryTopicSession, pendingOf, useCabinetState,
+} from '../contract/api'
+import {
+  archiveMatterWithToast, archiveReadyMattersBatch, archiveTopicWithToast, injectSlots,
+  matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose, seatBadge, seatInk,
+} from '../contract/cards'
+import { openPrimaryAssistant, openSeatDirectAndClose } from '../contract/navigation'
 import type { ClientContext, SessionStatus } from '../contract/contracts'
 import { fmtErr, pluralEn, tr, useProductLang } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID, CABINET_ROUTINES_PANEL_ID } from '../contract/ids'
-import { NIcon, NStateDot, cls, toastOk, toastWarn } from '../contract/primitives'
+import { NIcon, NMenu, NStateDot, clearCabinetToast, cls, toastOk, toastWarn } from '../contract/primitives'
+import {
+  NOOP_USE_SECTION_SCROLLER,
+  buildMatterParticipants, buildRoleBoardEntries, isSessionDraggable, readBoardFolds, startSessionDrag,
+  useNativeBoardContext, writeBoardFolds,
+  type BoardFoldState, type NativeBoardSessionSummary, type UseSectionScrollerHook, type UseSessionsHook,
+  type UseSessionStatusHook, type UseWorkspacesHook,
+} from '../contract/role-projection'
 import { mountedSid as getMountedSid, useMountedSessionId } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './board.module.css'
 
-interface NativeSessionSummary {
-  id: string
-  title?: string
-  displayTitle?: string
-  running?: boolean
-  retainedBy?: { mainView?: number }
-}
-interface NativeSessionList { byId?: Readonly<Record<string, NativeSessionSummary | undefined>> }
-interface NativeWorkspacesSnapshot { archivedSessionIds?: readonly string[] }
-
 export interface ActionBoardProps {
   wide?: boolean
   expandSidebar?: () => void
-  useSessions?: <T>(sel: (s: NativeSessionList) => T) => T
-  useSessionStatus?: <T>(sel: (s: ReadonlyMap<string, SessionStatus>) => T) => T
-  useWorkspaces?: <T>(sel: (s: NativeWorkspacesSnapshot) => T) => T
+  useSessions?: UseSessionsHook
+  useSessionStatus?: UseSessionStatusHook
+  useWorkspaces?: UseWorkspacesHook
   usePanelInfo?: <T>(sel: (s: { activePanelId: string | null }) => T) => T
+  useSectionScroller?: UseSectionScrollerHook
 }
 
 export type MatterBucket = 'waiting' | 'active' | 'done' | 'archived'
@@ -50,11 +54,13 @@ export function classifyMatterForBoard(
   matter: MatterRecord,
   state: CabinetStateSnapshot,
   nativeStatus: SessionStatus | undefined,
-  nativeSummary: NativeSessionSummary | undefined,
+  nativeSummary: NativeBoardSessionSummary | undefined,
   nativeArchived: boolean,
   lang: 'zh' | 'en',
 ): BoardMatterEntry {
-  if (matter.status === 'archived' || nativeArchived) return { matter, bucket: 'archived', dot: 'idle', subText: tr('已归档', 'Archived', lang) }
+  if (matter.status === 'archived' || nativeArchived) {
+    return { matter, bucket: 'archived', dot: 'idle', subText: tr('已归档', 'Archived', lang) }
+  }
   const mv = matterView(matter, lang)
   const dsp = (state.activeDispatches ?? [])
     .find(d => (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId) && isDispatchRunning(d))
@@ -121,15 +127,45 @@ const TeamGlyph = ({ size = 15 }: { size?: number }): ReactElement => (
   </svg>
 )
 
+function renderCollapsedAlerts(waitCount: number, runCount: number, lang: 'zh' | 'en'): ReactElement | null {
+  if (waitCount <= 0 && runCount <= 0) return null
+  return (
+    <span className={styles.lensAlerts}>
+      {waitCount > 0 ? <span className={cls(styles.lensPill, styles.warn)}>{tr(`${waitCount} 待拍板`, `${waitCount} due`, lang)}</span> : null}
+      {runCount > 0 ? <span className={cls(styles.lensPill, styles.run)}>{tr(`${runCount} 进行中`, `${runCount} active`, lang)}</span> : null}
+    </span>
+  )
+}
+
+const ARCHIVE_PREVIEW_LIMIT = 20
+
+interface BoardTopicEntry {
+  readonly sid: string
+  readonly title: string
+  readonly updatedAt: number
+}
+
+type CombinedArchivedEntry =
+  | { readonly kind: 'matter'; readonly ts: number; readonly entry: BoardMatterEntry }
+  | { readonly kind: 'topic'; readonly ts: number; readonly topic: BoardTopicEntry }
+
 export function createActionBoard(ctx: ClientContext, store: CabinetClientStore): (props?: ActionBoardProps) => ReactElement {
   return function CabinetActionBoard(props: ActionBoardProps = {}) {
     const lang = useProductLang()
     const state = useCabinetState(store)
     const wide = props.wide !== false
     const expandSidebar = props.expandSidebar
+    const [folds, setFolds] = useState<BoardFoldState>(readBoardFolds)
     const [archOpen, setArchOpen] = useState(false)
+    const [archShowAll, setArchShowAll] = useState(false)
+    const [archivingIds, setArchivingIds] = useState<ReadonlySet<string>>(() => new Set())
+    const [batchArchiving, setBatchArchiving] = useState(false)
     const [searchOpen, setSearchOpen] = useState(false)
     const [query, setQuery] = useState('')
+    const [hoveredRoleId, setHoveredRoleId] = useState<string | null>(null)
+    const [hoveredMatterId, setHoveredMatterId] = useState<string | null>(null)
+    const [roleMenuId, setRoleMenuId] = useState<string | null>(null)
+    const [openingRoleId, setOpeningRoleId] = useState<string | null>(null)
     const boardRef = useRef<HTMLDivElement | null>(null)
     const searchRef = useRef<HTMLInputElement | null>(null)
     const focusOnExpand = useRef(false)
@@ -137,6 +173,13 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const focusButtonOnClose = useRef(false)
     const navSeqRef = useRef(0)
     const reopeningRef = useRef(new Set<string>())
+    const toggleFold = (key: keyof BoardFoldState): void => {
+      setFolds((prev) => {
+        const next: BoardFoldState = { ...prev, [key]: !prev[key] }
+        writeBoardFolds(next)
+        return next
+      })
+    }
     const openSearch = (): void => {
       if (searchRef.current !== null) { searchRef.current.focus(); return }
       focusSearchOnOpen.current = true
@@ -184,9 +227,8 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       return () => { window.removeEventListener('dsha:board-search', onSearch) }
     }, [wide, expandSidebar])
 
-    const sessionsById = props.useSessions ? (props.useSessions(s => s.byId) ?? {}) : {}
-    const statusMap = props.useSessionStatus ? props.useSessionStatus(s => s) : undefined
-    const archivedIds = props.useWorkspaces ? (props.useWorkspaces(s => s.archivedSessionIds) ?? []) : []
+    const { sessionsById, statusMap, archivedSet } = useNativeBoardContext(props)
+    const scroller = (props.useSectionScroller ?? NOOP_USE_SECTION_SCROLLER)()
     const activePanelId = props.usePanelInfo ? props.usePanelInfo(s => s.activePanelId)
       : (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
     const mainSid = Object.values(sessionsById).find(s => (s?.retainedBy?.mainView ?? 0) > 0)?.id ?? getMountedSid(ctx)
@@ -194,46 +236,160 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const primaryName = primary?.displayName ?? tr('私人主理人', 'Personal Assistant', lang)
     useEffect(() => { navSeqRef.current += 1 }, [activePanelId, mainSid])
     const isHomeActive = activePanelId === null && primary?.currentSessionId !== undefined && mainSid === primary.currentSessionId
-    const archivedSet = new Set(archivedIds)
     const q = query.trim().toLowerCase()
+    const searching = q !== ''
     const all = (state.matters ?? []).map(m =>
-      classifyMatterForBoard(m, state, statusMap?.get(m.sessionId), sessionsById[m.sessionId], archivedSet.has(m.sessionId), lang))
-    const entries = q === '' ? all : all.filter(e => `${e.matter.title} ${e.matter.summary ?? ''} ${e.subText}`.toLowerCase().includes(q))
-    const topics = (state.primaryTopicSessionIds ?? [])
-      .filter(sid => !archivedSet.has(sid))
-      .map(sid => ({ sid, title: sessionsById[sid]?.displayTitle ?? sessionsById[sid]?.title ?? tr('分话题对话', 'Topic thread', lang) }))
-      .filter(t => q === '' || t.title.toLowerCase().includes(q))
+      classifyMatterForBoard(m, state, statusMap.get(m.sessionId), sessionsById[m.sessionId], archivedSet.has(m.sessionId), lang))
+    const participantsByMatter = new Map(
+      all
+        .filter(e => e.bucket !== 'archived' || searching)
+        .map(e => [e.matter.matterId, buildMatterParticipants(state, e.matter, statusMap, sessionsById, archivedSet)] as const),
+    )
+    const entries = !searching ? all : all.filter((e) => {
+      const pNames = (participantsByMatter.get(e.matter.matterId) ?? []).map(p => p.seat.displayName).join(' ')
+      return `${e.matter.title} ${e.matter.summary ?? ''} ${e.subText} ${pNames}`.toLowerCase().includes(q)
+    })
+    const allTopics: readonly BoardTopicEntry[] = (state.primaryTopicSessionIds ?? [])
+      .filter(sid => isPrimaryTopicSession(state, sid))
+      .map(sid => ({
+        sid,
+        title: sessionsById[sid]?.displayTitle ?? sessionsById[sid]?.title ?? tr('分话题对话', 'Topic thread', lang),
+        updatedAt: sessionsById[sid]?.updatedAt ?? 0,
+      }))
+    const filteredTopics = !searching ? allTopics : allTopics.filter(t => t.title.toLowerCase().includes(q))
+    const topics = filteredTopics.filter(t => !archivedSet.has(t.sid))
+    const archivedTopics = filteredTopics.filter(t => archivedSet.has(t.sid))
+    const allRoles = buildRoleBoardEntries(state, statusMap, sessionsById, archivedSet, mainSid, activePanelId, lang)
+    const roles = !searching ? allRoles : allRoles.filter((r) => {
+      const mTitles = r.activeEngagements.map(e => e.matter.title).join(' ')
+      return `${r.seat.displayName} ${r.seat.roleSummary} ${r.seat.badge} ${mTitles}`.toLowerCase().includes(q)
+    })
     const by = (b: MatterBucket, src = entries) => src.filter(e => e.bucket === b)
     const waiting = by('waiting')
     const active = by('active')
     const done = by('done')
-    const archived = by('archived')
-    const noSearchMatch = q !== '' && !entries.length && !topics.length
+    const archivedMatters = by('archived')
+    const combinedArchived: readonly CombinedArchivedEntry[] = [
+      ...archivedMatters.map((entry): CombinedArchivedEntry => ({
+        kind: 'matter',
+        ts: Date.parse(entry.matter.updatedAt) || 0,
+        entry,
+      })),
+      ...archivedTopics.map((topic): CombinedArchivedEntry => ({
+        kind: 'topic',
+        ts: topic.updatedAt,
+        topic,
+      })),
+    ].sort((a, b) => b.ts - a.ts)
+    const totalArchived = combinedArchived.length
+    const visibleArchived = !searching && !archShowAll && totalArchived > ARCHIVE_PREVIEW_LIMIT
+      ? combinedArchived.slice(0, ARCHIVE_PREVIEW_LIMIT)
+      : combinedArchived
+    const hiddenArchivedCount = totalArchived - visibleArchived.length
+    const activeMatterCount = waiting.length + active.length + done.length
+    const waitRolesCount = roles.filter(r => r.status === 'waiting').length
+    const runRolesCount = roles.filter(r => r.status === 'running').length
+    const mattersOpen = searching ? (activeMatterCount > 0) : folds.matters
+    const topicsOpen = searching ? (topics.length > 0) : folds.topics
+    const rolesOpen = searching ? (roles.length > 0) : folds.roles
+    const noSearchMatch = searching && !activeMatterCount && !topics.length && !roles.length && !totalArchived
+    const showHeader = activeMatterCount + totalArchived + topics.length + roles.length > 0 || searchOpen || searching
 
-    const openMatter = (entry: BoardMatterEntry): void => {
-      if (Object.keys(sessionsById).length > 0 && sessionsById[entry.matter.sessionId] == null) {
-        toastWarn(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang))
+    const withArchiving = (key: string, work: () => Promise<unknown>): void => {
+      if (archivingIds.has(key)) return
+      setArchivingIds(prev => new Set(prev).add(key))
+      void work().finally(() => {
+        setArchivingIds((prev) => {
+          const next = new Set(prev)
+          next.delete(key)
+          return next
+        })
+      })
+    }
+
+    const unarchiveAndOpen = (opts: {
+      readonly lockKey: string
+      readonly sid: string
+      readonly matter?: MatterRecord
+      readonly restoredMsg: string
+      readonly missingMsg: string
+    }): void => {
+      if (Object.keys(sessionsById).length > 0 && sessionsById[opts.sid] == null) {
+        toastWarn(opts.missingMsg)
         return
       }
-      if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
+      if (reopeningRef.current.has(opts.lockKey)) return
+      reopeningRef.current.add(opts.lockKey)
       const navSeq = ++navSeqRef.current
-      if (entry.bucket !== 'archived') { openSessionAndClose(ctx, entry.matter.sessionId); return }
-      if (reopeningRef.current.has(entry.matter.matterId)) return
-      reopeningRef.current.add(entry.matter.matterId)
+      clearCabinetToast()
       void (async () => {
         try {
-          if (archivedSet.has(entry.matter.sessionId) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
-            await ctx.uiWorkspace.unarchiveSession(entry.matter.sessionId)
+          if (archivedSet.has(opts.sid) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
+            await ctx.uiWorkspace.unarchiveSession(opts.sid)
           }
-          if (entry.matter.status === 'archived') await store.reopenMatter(entry.matter.matterId)
-          if (navSeqRef.current === navSeq) openSessionAndClose(ctx, entry.matter.sessionId)
-          toastOk(tr(`已恢复办理「${entry.matter.title}」`, `Reopened "${entry.matter.title}"`, lang))
+          if (opts.matter != null && opts.matter.status === 'archived') await store.reopenMatter(opts.matter.matterId)
+          if (navSeqRef.current === navSeq) openSessionAndClose(ctx, opts.sid)
+          toastOk(opts.restoredMsg)
         } catch (e: unknown) {
           toastWarn(fmtErr(e, lang))
         } finally {
-          reopeningRef.current.delete(entry.matter.matterId)
+          reopeningRef.current.delete(opts.lockKey)
         }
       })()
+    }
+
+    const openMatter = (entry: BoardMatterEntry): void => {
+      if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
+      if (entry.bucket !== 'archived') {
+        if (Object.keys(sessionsById).length > 0 && sessionsById[entry.matter.sessionId] == null) {
+          toastWarn(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang))
+          return
+        }
+        navSeqRef.current += 1
+        openSessionAndClose(ctx, entry.matter.sessionId)
+        return
+      }
+      unarchiveAndOpen({
+        lockKey: `m:${entry.matter.matterId}`,
+        sid: entry.matter.sessionId,
+        matter: entry.matter,
+        restoredMsg: tr(`已恢复办理「${entry.matter.title}」`, `Reopened "${entry.matter.title}"`, lang),
+        missingMsg: tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang),
+      })
+    }
+
+    const openArchivedTopic = (t: BoardTopicEntry): void => {
+      unarchiveAndOpen({
+        lockKey: `t:${t.sid}`,
+        sid: t.sid,
+        restoredMsg: tr(`已恢复分话题「${t.title}」`, `Restored "${t.title}"`, lang),
+        missingMsg: tr('未找到该分话题的原会话，可能已被清理。', 'Original thread for this topic was not found.', lang),
+      })
+    }
+
+    const archiveDoneMatter = (e: BoardMatterEntry): void => {
+      withArchiving(e.matter.matterId, () => archiveMatterWithToast(ctx, store, e.matter, lang, mainSid === e.matter.sessionId))
+    }
+
+    const archiveTopic = (t: BoardTopicEntry): void => {
+      withArchiving(t.sid, () => archiveTopicWithToast(ctx, store, t, lang, mainSid === t.sid))
+    }
+
+    const archiveAllReady = (): void => {
+      if (batchArchiving || done.length === 0) return
+      setBatchArchiving(true)
+      void archiveReadyMattersBatch(ctx, store, done.map(e => e.matter), lang, mainSid).finally(() => {
+        setBatchArchiving(false)
+      })
+    }
+
+    const openRoleDirect = (seat: { readonly id: string; readonly currentSessionId?: string | undefined }): void => {
+      if (openingRoleId === seat.id) return
+      navSeqRef.current += 1
+      setOpeningRoleId(seat.id)
+      void openSeatDirectAndClose(ctx, store, seat, lang).finally(() => {
+        setOpeningRoleId(prev => (prev === seat.id ? null : prev))
+      })
     }
 
     if (!wide) {
@@ -286,30 +442,75 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       )
     }
 
-    const row = (e: BoardMatterEntry, dotState: BoardMatterEntry['dot']): ReactElement => (
-      <button
-        key={e.matter.matterId}
-        type="button"
-        className={cls(
-          styles.boardItem,
-          e.bucket === 'waiting' && styles.waiting,
-          e.bucket === 'archived' && styles.archived,
-          activePanelId === null && !isHomeActive && mainSid === e.matter.sessionId && styles.selected,
-        )}
-        data-dsha-board-item="1"
-        data-testid={`dsha-board-item-${e.matter.matterId}`}
-        title={`${e.matter.title} · ${e.subText}`}
-        onClick={() => { openMatter(e) }}
-      >
-        <span className={styles.boardDot}>
-          <NStateDot state={dotState} size={dotState === 'ongoing' ? 10 : 7} />
-        </span>
-        <span className={styles.boardMeta}>
-          <span className={styles.boardTitle}>{e.matter.title}</span>
-          <span className={styles.boardSub}>{e.subText}</span>
-        </span>
-      </button>
-    )
+    const row = (e: BoardMatterEntry, dotState: BoardMatterEntry['dot']): ReactElement => {
+      const participants = participantsByMatter.get(e.matter.matterId) ?? []
+      const canDrag = e.bucket !== 'archived' && isSessionDraggable(e.matter.sessionId, mainSid, activePanelId, archivedSet, sessionsById)
+      const isCrossMatch = hoveredRoleId != null && participants.some(p => p.seat.id === hoveredRoleId)
+      const isSelected = activePanelId === null && !isHomeActive && mainSid === e.matter.sessionId
+      return (
+        <div
+          key={e.matter.matterId}
+          className={styles.rowWrap}
+          draggable={canDrag}
+          onDragStart={canDrag ? startSessionDrag(e.matter.sessionId) : undefined}
+          onMouseEnter={() => { setHoveredMatterId(e.matter.matterId) }}
+          onMouseLeave={() => { setHoveredMatterId(prev => (prev === e.matter.matterId ? null : prev)) }}
+        >
+          <button
+            type="button"
+            className={cls(
+              styles.boardItem,
+              e.bucket === 'waiting' && styles.waiting,
+              e.bucket === 'archived' && styles.archived,
+              isSelected && styles.selected,
+              !isSelected && isCrossMatch && styles.crossMatch,
+            )}
+            data-dsha-board-item="1"
+            data-testid={`dsha-board-item-${e.matter.matterId}`}
+            title={`${e.matter.title} · ${e.subText}`}
+            onClick={() => { openMatter(e) }}
+          >
+            <span className={styles.boardDot}>
+              <NStateDot state={dotState} size={dotState === 'ongoing' ? 10 : 7} />
+            </span>
+            <span className={styles.boardMeta}>
+              <span className={styles.boardTitle}>{e.matter.title}</span>
+              <span className={styles.boardSubRow}>
+                <span className={styles.boardSub}>{e.subText}</span>
+                {participants.length > 0 && e.bucket !== 'archived' ? (
+                  <span className={styles.matterRolePips} aria-hidden={true}>
+                    {participants.slice(0, 3).map(p => (
+                      <span
+                        key={p.seat.id}
+                        className={styles.rolePip}
+                        style={{ background: p.seat.color || 'var(--dsha-accent)' }}
+                        title={p.seat.displayName}
+                      />
+                    ))}
+                  </span>
+                ) : null}
+              </span>
+            </span>
+            {e.bucket === 'archived' ? (
+              <span className={styles.archRestoreCue} aria-hidden={true}>{NIcon('Unarchive', 13)}</span>
+            ) : null}
+          </button>
+          {e.bucket === 'done' ? (
+            <button
+              type="button"
+              className={styles.rowActBtn}
+              data-testid={`dsha-board-archive-matter-${e.matter.matterId}`}
+              disabled={archivingIds.has(e.matter.matterId)}
+              aria-label={tr(`归档「${e.matter.title}」`, `Archive "${e.matter.title}"`, lang)}
+              title={tr('办完归档', 'Archive', lang)}
+              onClick={() => { archiveDoneMatter(e) }}
+            >
+              {NIcon('Archive', 13)}
+            </button>
+          ) : null}
+        </div>
+      )
+    }
 
     const grp = (key: string, label: string, list: readonly BoardMatterEntry[], tone: 'warn' | 'run' | 'ok'): ReactElement | null =>
       !list.length ? null : (
@@ -317,11 +518,25 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           <div className={cls(styles.boardGhd, tone === 'warn' && styles.warn)} data-dsha-board-ghd="1">
             <NStateDot state={tone === 'warn' ? 'warning' : tone === 'run' ? 'ongoing' : 'done'} size={tone === 'run' ? 10 : 7} />
             <span>{label}</span>
+            {key === 'done' && list.length >= 2 && !searching ? (
+              <button
+                type="button"
+                className={styles.boardGhdAct}
+                data-testid="dsha-board-archive-ready-all"
+                disabled={batchArchiving}
+                title={tr('一键归档全部已交卷事项（可撤销）', 'Archive all ready matters (undoable)', lang)}
+                onClick={archiveAllReady}
+              >
+                {tr('全部归档', 'Archive all', lang)}
+              </button>
+            ) : null}
             <span className={styles.boardCnt}>{String(list.length)}</span>
           </div>
           {list.map(e => row(e, e.dot))}
         </div>
       )
+
+    const hoveredParticipants = hoveredMatterId != null ? (participantsByMatter.get(hoveredMatterId) ?? []) : []
 
     return (
       <div ref={boardRef} data-testid="dsha-action-board" data-dsha-board="1" className={styles.board}>
@@ -341,38 +556,61 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
             <span className={styles.homeSub}>{tr('随时吩咐，所有事从这里开始', 'Start anything right here', lang)}</span>
           </span>
         </button>
-        <div className={styles.boardScroll}>
+        <div ref={scroller.bindScrollerRef} className={styles.boardScroll}>
           {state.error != null ? (
             <div className={styles.boardEmpty} role="alert" data-testid="dsha-board-error">
               <span>{tr('看板数据加载失败，当前可能不是最新。', 'Board data failed to load; this view may be stale.', lang)}</span>
-              <button type="button" className={styles.boardClearBtn} onClick={() => { void store.refresh() }}>{tr('重试加载', 'Retry', lang)}</button>
+              <button type="button" className={styles.boardClearBtn} onClick={() => { void store.refresh() }}>
+                {tr('重试加载', 'Retry', lang)}
+              </button>
             </div>
           ) : null}
           {!state.ready && state.error == null ? (
-            <div className={styles.boardEmpty} aria-live="polite" data-testid="dsha-board-loading">{tr('正在加载看板…', 'Loading board…', lang)}</div>
+            <div className={styles.boardEmpty} aria-live="polite" data-testid="dsha-board-loading">
+              {tr('正在加载看板…', 'Loading board…', lang)}
+            </div>
           ) : null}
-          {(waiting.length + active.length + done.length + archived.length + topics.length > 0 || searchOpen || q !== '') ? (
-            <div className={cls(styles.boardSec, sharedStyles.cabRow, sharedStyles.between)} data-dsha-board-sec="1">
-              <span>{tr('手头的事', 'Matters', lang)}</span>
+          {showHeader ? (
+            <div
+              className={cls(styles.boardSec, sharedStyles.cabRow, sharedStyles.between)}
+              data-dsha-board-sec="1"
+              data-testid="dsha-board-section-matters"
+            >
+              <button
+                type="button"
+                className={styles.boardSecToggle}
+                data-testid="dsha-board-toggle-matters"
+                aria-expanded={mattersOpen}
+                aria-controls="dsha-board-matters-body"
+                onClick={() => { toggleFold('matters') }}
+              >
+                {NIcon(mattersOpen ? 'ChevronDown' : 'ChevronRight', 12)}
+                <span>{tr('手头的事', 'Matters', lang)}</span>
+                {!mattersOpen ? renderCollapsedAlerts(waiting.length, active.length, lang) : null}
+                <span className={styles.boardCnt}>{String(activeMatterCount)}</span>
+              </button>
               <button
                 type="button"
                 className={styles.boardSrchBtn}
                 data-dsha-board-srch-btn="1"
                 data-testid="dsha-board-search-btn"
-                title={tr(`搜索事项与话题 (Alt+${typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}K)`, 'Search matters & topics', lang)}
-                aria-expanded={searchOpen || q !== ''}
+                title={tr(
+                  `搜索事项、分话题与角色 (Alt+${typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}K)`,
+                  'Search matters, topics & roles',
+                  lang,
+                )}
+                aria-expanded={searchOpen || searching}
                 aria-controls="dsha-board-search"
                 onClick={() => {
-                  if (searchOpen || q !== '') {
-                    closeSearch()
-                  } else openSearch()
+                  if (searchOpen || searching) closeSearch()
+                  else openSearch()
                 }}
               >
                 {NIcon('Search', 12)}
               </button>
             </div>
           ) : null}
-          {searchOpen || q !== '' ? (
+          {searchOpen || searching ? (
             <div className={styles.boardSearchRow}>
               <input
                 ref={searchRef}
@@ -380,9 +618,9 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 type="search"
                 data-testid="dsha-board-search"
                 className={sharedStyles.cabIn}
-                aria-label={tr('搜索事项与话题', 'Search matters and topics', lang)}
+                aria-label={tr('搜索事项、分话题或角色', 'Search matters, topics, or roles', lang)}
                 value={query}
-                placeholder={tr('搜索事项或分话题…', 'Filter matters or topics…', lang)}
+                placeholder={tr('搜索事项、分话题或角色…', 'Filter matters, topics, or roles…', lang)}
                 onChange={(e) => { setQuery(e.target.value) }}
                 onKeyDown={(e) => {
                   if (e.key !== 'Escape') return
@@ -393,7 +631,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           ) : null}
           {noSearchMatch ? (
             <div className={styles.boardEmpty} data-testid="dsha-board-search-empty">
-              <span>{tr('没有匹配的事项或分话题', 'No matching matters or topics', lang)}</span>
+              <span>{tr('没有匹配的事项、分话题或角色', 'No matching matters, topics, or roles', lang)}</span>
               <button
                 type="button"
                 className={styles.boardClearBtn}
@@ -404,50 +642,224 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
               </button>
             </div>
           ) : null}
-          {grp('waiting', tr('等你拍板', 'Awaiting your call', lang), waiting, 'warn')}
-          {grp('active', tr('办理中', 'In progress', lang), active, 'run')}
-          {grp('done', tr('已交卷', 'Ready', lang), done, 'ok')}
+          {mattersOpen && activeMatterCount > 0 ? (
+            <div id="dsha-board-matters-body" className={styles.lensBody}>
+              {grp('waiting', tr('等你拍板', 'Awaiting your call', lang), waiting, 'warn')}
+              {grp('active', tr('办理中', 'In progress', lang), active, 'run')}
+              {grp('done', tr('已交卷', 'Ready', lang), done, 'ok')}
+            </div>
+          ) : null}
           {topics.length > 0 ? (
             <div className={styles.boardGroup} data-testid="dsha-board-group-topics">
-              <div className={styles.boardGhd} data-dsha-board-ghd="1">
+              <button
+                type="button"
+                className={cls(styles.boardGhd, styles.boardGhdBtn)}
+                data-dsha-board-ghd="1"
+                data-testid="dsha-board-toggle-topics"
+                aria-expanded={topicsOpen}
+                aria-controls="dsha-board-topics-body"
+                onClick={() => { toggleFold('topics') }}
+              >
+                {NIcon(topicsOpen ? 'ChevronDown' : 'ChevronRight', 12)}
                 <span className={sharedStyles.topicDot}>{tr('话', 'T', lang)}</span>
                 <span>{tr('分话题', 'Topics', lang)}</span>
                 <span className={styles.boardCnt}>{String(topics.length)}</span>
-              </div>
-              {topics.map(t => (
-                <button
-                  key={t.sid}
-                  type="button"
-                  className={cls(styles.boardItem, activePanelId === null && !isHomeActive && mainSid === t.sid && styles.selected)}
-                  data-dsha-board-item="1"
-                  data-testid={`dsha-board-topic-${t.sid}`}
-                  title={t.title}
-                  onClick={() => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) }}
-                >
-                  <span className={styles.boardDot}><span className={sharedStyles.topicDot}>{tr('话', 'T', lang)}</span></span>
-                  <span className={styles.boardMeta}><span className={styles.boardTitle}>{t.title}</span></span>
-                </button>
-              ))}
+              </button>
+              {topicsOpen ? (
+                <div id="dsha-board-topics-body" className={styles.lensBody}>
+                  {topics.map((t) => {
+                    const canDrag = isSessionDraggable(t.sid, mainSid, activePanelId, archivedSet, sessionsById)
+                    return (
+                      <div
+                        key={t.sid}
+                        className={styles.rowWrap}
+                        draggable={canDrag}
+                        onDragStart={canDrag ? startSessionDrag(t.sid) : undefined}
+                      >
+                        <button
+                          type="button"
+                          className={cls(styles.boardItem, activePanelId === null && !isHomeActive && mainSid === t.sid && styles.selected)}
+                          data-dsha-board-item="1"
+                          data-testid={`dsha-board-topic-${t.sid}`}
+                          title={t.title}
+                          onClick={() => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) }}
+                        >
+                          <span className={styles.boardDot}><span className={sharedStyles.topicDot}>{tr('话', 'T', lang)}</span></span>
+                          <span className={styles.boardMeta}><span className={styles.boardTitle}>{t.title}</span></span>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.rowActBtn}
+                          data-testid={`dsha-board-archive-topic-${t.sid}`}
+                          disabled={archivingIds.has(t.sid)}
+                          aria-label={tr(`归档分话题「${t.title}」`, `Archive topic "${t.title}"`, lang)}
+                          title={tr('归档分话题', 'Archive topic', lang)}
+                          onClick={() => { archiveTopic(t) }}
+                        >
+                          {NIcon('Archive', 13)}
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
             </div>
           ) : null}
-          {archived.length > 0 ? (
-            <div className={styles.boardArch}>
+          {roles.length > 0 ? (
+            <div className={styles.boardGroup} data-testid="dsha-board-group-roles">
+              <button
+                type="button"
+                className={cls(styles.boardGhd, styles.boardGhdBtn)}
+                data-dsha-board-ghd="1"
+                data-testid="dsha-board-toggle-roles"
+                aria-expanded={rolesOpen}
+                aria-controls="dsha-board-roles-body"
+                onClick={() => { toggleFold('roles') }}
+              >
+                {NIcon(rolesOpen ? 'ChevronDown' : 'ChevronRight', 12)}
+                <span>{tr('幕僚角色', 'Roles', lang)}</span>
+                {!rolesOpen ? renderCollapsedAlerts(waitRolesCount, runRolesCount, lang) : null}
+                <span className={styles.boardCnt}>{String(roles.length)}</span>
+              </button>
+              {rolesOpen ? (
+                <div id="dsha-board-roles-body" className={styles.lensBody}>
+                  {roles.map((r) => {
+                    const isRoleSelected = activePanelId === null
+                      && !isHomeActive
+                      && r.seat.currentSessionId != null
+                      && mainSid === r.seat.currentSessionId
+                    const isCrossMatch = hoveredParticipants.some(p => p.seat.id === r.seat.id)
+                    const directSid = r.seat.currentSessionId
+                    return (
+                      <div
+                        key={r.seat.id}
+                        className={cls(
+                          styles.roleRowWrap,
+                          isRoleSelected && styles.selected,
+                          !isRoleSelected && isCrossMatch && styles.crossMatch,
+                        )}
+                        draggable={r.canDrag}
+                        onDragStart={r.canDrag && directSid != null ? startSessionDrag(directSid) : undefined}
+                        onMouseEnter={() => { setHoveredRoleId(r.seat.id) }}
+                        onMouseLeave={() => { setHoveredRoleId(prev => (prev === r.seat.id ? null : prev)) }}
+                      >
+                        <button
+                          type="button"
+                          className={cls(styles.roleMainBtn, r.status === 'waiting' && styles.waiting)}
+                          data-dsha-board-role="1"
+                          data-testid={`dsha-board-role-${r.seat.id}`}
+                          disabled={openingRoleId === r.seat.id}
+                          title={`${r.seat.displayName} · ${r.subText}`}
+                          onClick={() => { openRoleDirect(r.seat) }}
+                        >
+                          <span
+                            className={styles.roleBadge}
+                            style={{ background: r.seat.color || 'var(--dsha-accent)', color: seatInk(r.seat.color) }}
+                            aria-hidden={true}
+                          >
+                            {seatBadge(r.seat.badge, r.seat.displayName)}
+                          </span>
+                          <span className={styles.boardMeta}>
+                            <span className={styles.roleTitleRow}>
+                              <span className={styles.boardTitle}>{r.seat.displayName}</span>
+                              <NStateDot state={r.dot} size={r.dot === 'ongoing' ? 9 : 6} />
+                            </span>
+                            <span className={styles.boardSub}>{r.subText}</span>
+                          </span>
+                        </button>
+                        {r.activeEngagements.length > 0 ? (
+                          <NMenu
+                            open={roleMenuId === r.seat.id}
+                            align="end"
+                            side="bottom"
+                            portal={true}
+                            data-testid={`dsha-board-role-menu-${r.seat.id}`}
+                            items={r.activeEngagements.map(eng => ({
+                              id: eng.matter.matterId,
+                              label: eng.matter.title,
+                            }))}
+                            onSelect={(matterId) => {
+                              setRoleMenuId(null)
+                              const eng = r.activeEngagements.find(x => x.matter.matterId === matterId)
+                              if (eng != null) openSessionAndClose(ctx, eng.matter.sessionId)
+                            }}
+                            onClose={() => { setRoleMenuId(null) }}
+                            anchor={(
+                              <button
+                                type="button"
+                                className={styles.roleCountBtn}
+                                data-testid={`dsha-board-role-matters-${r.seat.id}`}
+                                aria-label={tr(
+                                  `${r.seat.displayName}参与的 ${r.activeEngagements.length} 件事项`,
+                                  `${pluralEn(r.activeEngagements.length, 'matter', 'matters')} for ${r.seat.displayName}`,
+                                  lang,
+                                )}
+                                aria-expanded={roleMenuId === r.seat.id}
+                                title={tr(
+                                  `查看参与的 ${r.activeEngagements.length} 件事项`,
+                                  `Jump to ${pluralEn(r.activeEngagements.length, 'matter', 'matters')}`,
+                                  lang,
+                                )}
+                                onClick={() => { setRoleMenuId(prev => (prev === r.seat.id ? null : r.seat.id)) }}
+                              >
+                                {String(r.activeEngagements.length)}
+                                {NIcon('ChevronDown', 10)}
+                              </button>
+                            )}
+                          />
+                        ) : null}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {totalArchived > 0 ? (
+            <div className={styles.boardArch} data-testid="dsha-board-arch-vault">
               <button
                 type="button"
                 className={styles.boardArchBtn}
                 data-testid="dsha-board-arch-toggle"
-                aria-expanded={archOpen || q !== ''}
+                aria-expanded={archOpen || searching}
                 aria-controls="dsha-board-arch-list"
-                disabled={q !== ''}
-                title={q !== '' ? tr('清空搜索后可折叠已归档', 'Clear the search to collapse archived', lang) : undefined}
+                disabled={searching}
+                title={searching ? tr('清空搜索后可折叠已归档', 'Clear the search to collapse archived', lang) : undefined}
                 onClick={() => { setArchOpen(o => !o) }}
               >
-                {NIcon(archOpen || q !== '' ? 'ChevronDown' : 'ChevronRight', 12)}
-                <span>{tr(`已归档（${archived.length}）`, `Archived (${archived.length})`, lang)}</span>
+                {NIcon(archOpen || searching ? 'ChevronDown' : 'ChevronRight', 12)}
+                <span>{tr(`已归档（${totalArchived}）`, `Archived (${totalArchived})`, lang)}</span>
               </button>
-              {archOpen || q !== '' ? (
+              {archOpen || searching ? (
                 <div className={styles.boardArchList} id="dsha-board-arch-list" data-dsha-board-arch-list="1">
-                  {archived.map(e => row(e, 'idle'))}
+                  {visibleArchived.map(item => (item.kind === 'matter' ? row(item.entry, 'idle') : (
+                    <div key={`t:${item.topic.sid}`} className={styles.rowWrap}>
+                      <button
+                        type="button"
+                        className={cls(styles.boardItem, styles.archived)}
+                        data-testid={`dsha-board-arch-topic-${item.topic.sid}`}
+                        title={`${item.topic.title} · ${tr('分话题 · 已归档', 'Topic · Archived', lang)}`}
+                        onClick={() => { openArchivedTopic(item.topic) }}
+                      >
+                        <span className={styles.boardDot}><span className={sharedStyles.topicDot}>{tr('话', 'T', lang)}</span></span>
+                        <span className={styles.boardMeta}>
+                          <span className={styles.boardTitle}>{item.topic.title}</span>
+                          <span className={styles.boardSub}>{tr('分话题 · 已归档', 'Topic · Archived', lang)}</span>
+                        </span>
+                        <span className={styles.archRestoreCue} aria-hidden={true}>{NIcon('Unarchive', 13)}</span>
+                      </button>
+                    </div>
+                  )))}
+                  {!searching && hiddenArchivedCount > 0 ? (
+                    <button
+                      type="button"
+                      className={styles.archMoreBtn}
+                      data-testid="dsha-board-arch-more"
+                      onClick={() => { setArchShowAll(true) }}
+                    >
+                      {tr(`显示更早的 ${hiddenArchivedCount} 条…`, `Show ${hiddenArchivedCount} older…`, lang)}
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </div>

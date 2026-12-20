@@ -157,6 +157,9 @@ export class CabinetRosterService extends Service {
         this.matters.onWorkspaceArchiveDomainChanged()
         void this.seats.healProtectedArchivedSeats()
       })
+      ctx.on('workspace/session-archived', ({ sessionId }) => {
+        this.matters.consolidateArchivedTopic(String(sessionId))
+      })
     }
 
     ctx.effect(() => this.ctx.cabinetHost.onTurnIntentChange((sid) => {

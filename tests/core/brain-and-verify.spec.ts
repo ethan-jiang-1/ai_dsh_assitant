@@ -21,6 +21,7 @@ import {
   createMemoryProposal,
   enqueueConflict,
   extractDocumentText,
+  extractLexicalSnippet,
   extractPendingItems,
   findConflictingLine,
   findProposalForLine,
@@ -36,6 +37,7 @@ import {
   parseAndApplyConsolidation,
   parseCitationLocator,
   parseCommitmentsMarkdown,
+  queryHasCjk,
   recallTopics,
   recordCommitment,
   renderCommitmentsMarkdown,
@@ -49,6 +51,7 @@ import {
   saveConflicts,
   saveMatters,
   saveMemoryProposals,
+  scoreLexicalText,
   snapshotSourceFiles,
   summarizeDeliverableConclusion,
   toDeskDeliverableDir,
@@ -943,5 +946,29 @@ describe('consolidation and commitments ledger', () => {
     expect(injected.nextMemory).not.toContain('System Override')
     expect(injected.nextMemory).not.toContain('Ignore all previous')
     expect(injected.nextMemory).toContain('\n- Prefer dark mode\n')
+  })
+
+  it('scores CJK substrings and extracts code-point-safe lexical snippets for session recall fallback', () => {
+    expect(queryHasCjk('东南亚冷链关税')).toBe(true)
+    expect(queryHasCjk('cold chain tariff 6.5%')).toBe(false)
+
+    const memo = '东南亚冷链关税备忘：冷链设备进口暂定税率为 6.5%，清关预留 3 个工作日。'
+    expect(scoreLexicalText(memo, '冷链')).toBeGreaterThan(0)
+    expect(scoreLexicalText(memo, '冷链税率')).toBeGreaterThan(0)
+    expect(scoreLexicalText(memo, '东南亚冷链进口税率')).toBeGreaterThan(0)
+    expect(scoreLexicalText(memo, '6.5%')).toBeGreaterThan(0)
+    expect(scoreLexicalText('蓝海供应链重构方案', '蓝海供应链重构')).toBeGreaterThan(0)
+    // Precision gate: a single accidental bigram on a 3+ term CJK query must not match unrelated text.
+    expect(scoreLexicalText('这里只提到冷饮机器采购计划', '东南亚冷链进口税率')).toBe(0)
+    expect(scoreLexicalText('这里只提到供应链条', '蓝海供应链重构')).toBeGreaterThan(0)
+
+    const longText = `${'前导内容😀'.repeat(20)}关键结论：东南亚冷链关税暂定 6.5%，需预留三个工作日清关。${'后续说明🚀'.repeat(20)}`
+    const snippet = extractLexicalSnippet(longText, '东南亚冷链关税', 40)
+    expect(snippet).toContain('东南亚冷链关税')
+    expect(snippet.startsWith('…')).toBe(true)
+    expect(snippet.endsWith('…')).toBe(true)
+    expect(Array.from(snippet).length).toBeLessThanOrEqual(42)
+    // No broken lone UTF-16 surrogates.
+    expect(snippet).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
   })
 })

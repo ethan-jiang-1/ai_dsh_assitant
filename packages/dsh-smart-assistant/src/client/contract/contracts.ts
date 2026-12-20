@@ -159,6 +159,8 @@ export interface ClientContext {
       getSnapshot(): {
         byId?: Record<string, {
           blank?: boolean
+          title?: string
+          displayTitle?: string
           retainedBy?: { mainView?: number }
         } | undefined>
         projectionsBySession?: Record<string, { values?: Record<string, unknown> } | undefined>

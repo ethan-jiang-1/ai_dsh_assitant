@@ -1,7 +1,7 @@
 /** Chinese product brand (`sidebar.brand.*`) with safe return-to-primary click interception and Home redirect panel. */
 import { useCallback, useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactElement, type SVGProps } from 'react'
-import { findPrimarySeat, findSeatBySession, scopeSessionContext, useCabinetState, type CabinetClientStore } from '../contract/api'
-import { archiveMatterWithToast, injectSlots } from '../contract/cards'
+import { findPrimarySeat, findSeatBySession, isPrimaryTopicSession, scopeSessionContext, useCabinetState, type CabinetClientStore } from '../contract/api'
+import { archiveMatterWithToast, archiveTopicWithToast, injectSlots } from '../contract/cards'
 import { openPrimaryAssistant } from '../contract/navigation'
 import type { ClientContext } from '../contract/contracts'
 import { currentProductLang, tr, useProductLang } from '../contract/i18n'
@@ -126,9 +126,16 @@ export const createSafeBrandMark = (ctx: ClientContext, store: CabinetClientStor
 
 export const createSafeBrandName = (ctx: ClientContext, store: CabinetClientStore) =>
   function SafeCabinetBrandName(): ReactElement {
+    const title = productBrandTitle(useProductLang())
+    const version = useCabinetState(store).packageVersion
     return (
-      <span className={styles.brandName} data-testid="dsha-brand-name" {...useBrandAnchor(ctx, store, false)}>
-        {productBrandTitle(useProductLang())}
+      <span
+        className={styles.brandName}
+        data-testid="dsha-brand-name"
+        title={version ? `${title} v${version}` : title}
+        {...useBrandAnchor(ctx, store, false)}
+      >
+        {title}
       </span>
     )
   }
@@ -243,6 +250,13 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
       const st = store.getSnapshot()
       const matter = (st.matters ?? []).find(m => m.sessionId === sid && m.status !== 'archived')
       if (matter != null) { blockEvent(e); void archiveMatterWithToast(ctx, store, matter, lang, true); return }
+      if (isPrimaryTopicSession(st, sid)) {
+        blockEvent(e)
+        const summary = readOptionalService(ctx, 'sessions')?.list?.getSnapshot().byId?.[sid]
+        const title = summary?.displayTitle ?? summary?.title ?? tr('当前分话题', 'Topic thread', lang)
+        void archiveTopicWithToast(ctx, store, { sid, title }, lang, true)
+        return
+      }
       if (findSeatBySession(st, sid) != null) {
         warnKeyToast(
           '主理人与专业幕僚会话受保护，不可归档；如需新对话请用「开启新篇章」。',

@@ -99,6 +99,8 @@ export const BUNDLE_PATCH_PATHS = bundlePatchPaths(BUNDLE_PKG_DIR, BUNDLE_PKG_MA
 export interface SeededSessionHit {
   readonly sessionId: string
   readonly agentPreset?: string
+  readonly cwd?: string
+  readonly origin?: string
   readonly title?: string
   readonly snippet: string
   readonly matchSource?: string
@@ -557,6 +559,8 @@ export async function createRealCabinetHarness(
             header: {
               id: SessionId(h.sessionId),
               agentPreset: h.agentPreset ?? 'cabinet-external',
+              ...(h.cwd !== undefined ? { cwd: h.cwd } : {}),
+              ...(h.origin !== undefined ? { origin: h.origin } : {}),
             },
             bestMatch: {
               seq: i + 1,
@@ -565,6 +569,18 @@ export async function createRealCabinetHarness(
           })),
         }
       },
+      readTitleSnapshots: async (sessionIds: readonly ReturnType<typeof SessionId>[]) =>
+        sessionIds.map((sessionId) => {
+          const hit = seededHits.find(h => h.sessionId === String(sessionId))
+          return {
+            sessionId,
+            status: 'fulfilled' as const,
+            value: {
+              session: { id: sessionId },
+              ...(hit?.title !== undefined ? { title: { title: hit.title, messageSeqs: [], source: { kind: 'user' as const }, eventSeq: 1, updatedAt: 0 } } : {}),
+            },
+          }
+        }),
     } as never)
 
     const defaultProvider = options.mockLlmServer !== undefined

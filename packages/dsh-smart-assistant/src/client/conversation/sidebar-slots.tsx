@@ -1,19 +1,24 @@
 /** Native `ui-workspace` & `ui-conversation` slots: leading avatar, hover card, rotate menu item, hero chip, and header utility pill. */
 import type { SeatStarterSpec } from '../../core/types.ts'
 import { seatInk } from '../contract/cards'
-import { useEffect, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import {
   findMatterBySession, findPrimarySeat, findSeatBySession, isDispatchAlert, isDispatchRunning,
   isMatterUnread, isPrimaryTopicSession, isSeatRunning, pendingOf, useCabinetSignal, useCabinetState, type CabinetClientStore,
 } from '../contract/api'
 import {
-  archiveMatterWithToast, clearanceLabel, fmtScheduleAt, injectSlots, lobbyAwaitingTotals,
+  archiveMatterWithToast, archiveTopicWithToast, clearanceLabel, fmtScheduleAt, injectSlots, lobbyAwaitingTotals,
   matterDeliverableDirs, matterView, safeOpenSession, seatBadge, svgBox, tierLabel,
 } from '../contract/cards'
+import { openSeatDirectAndClose, openSessionAndClose, openSubagentPreview } from '../contract/navigation'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, pluralEn, tr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
-import { NStateDot, cabTag as smTag, cls, keyed, smBtn, tailSlots, toastWarn, useBusyLock } from '../contract/primitives'
+import { NIcon, NMenu, NStateDot, cabTag as smTag, cls, keyed, smBtn, tailSlots, toastWarn, useBusyLock } from '../contract/primitives'
+import {
+  buildMatterParticipants, buildRoleEngagements, useNativeBoardContext,
+  type MatterRoleParticipant, type UseSessionsHook, type UseSessionStatusHook, type UseWorkspacesHook,
+} from '../contract/role-projection'
 import { mountedSid, useMountedSessionId } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import { applyTurnIntentWithSync } from './composer-controls'
@@ -578,11 +583,22 @@ function syncSurfaceDataset(state: ReturnType<CabinetClientStore['getSnapshot']>
   document.documentElement.dataset.dshaSurface = surfaceKind(state, activeSid)
 }
 
-export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReactElement | null {
-  return function CabinetHeaderUtility({ sessionId }) {
+export interface HeaderUtilityProps {
+  sessionId?: string
+  useSessions?: UseSessionsHook
+  useSessionStatus?: UseSessionStatusHook
+  useWorkspaces?: UseWorkspacesHook
+}
+
+export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStore): (props: HeaderUtilityProps) => ReactElement | null {
+  return function CabinetHeaderUtility({ sessionId, useSessions, useSessionStatus, useWorkspaces }) {
     const [lang, t] = useT()
     const [archiving, lockArchive] = useBusyLock()
+    const [moreRolesOpen, setMoreRolesOpen] = useState(false)
+    const [compactRolesOpen, setCompactRolesOpen] = useState(false)
+    const [roleMattersOpen, setRoleMattersOpen] = useState(false)
     const state = useCabinetState(store)
+    const { sessionsById, statusMap, archivedSet } = useNativeBoardContext({ useSessions, useSessionStatus, useWorkspaces })
     const activeSid = sessionId ?? mountedSid(ctx)
     const ready = state.ready
     useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, ready])
@@ -595,6 +611,14 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
       if (typeof document === 'undefined') return
       document.documentElement.dataset.dshaSurface = surface
     }, [surface])
+
+    const openParticipant = (p: MatterRoleParticipant): void => {
+      if (p.childSessionId != null) {
+        openSubagentPreview(ctx, { parentSessionId: p.parentSessionId, childSessionId: p.childSessionId })
+        return
+      }
+      void openSeatDirectAndClose(ctx, store, p.seat, lang)
+    }
 
     const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
     const pendingConflicts = pendingOf(state.conflicts).length
@@ -661,9 +685,133 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
           else toastWarn(t('当前视图暂时无法切换，请手动打开「进展与成果」。', 'Could not switch views; open Progress & Files manually.'))
         }, 80)
       }
+      const participants = matter != null
+        ? buildMatterParticipants(state, matter, statusMap, sessionsById, archivedSet)
+        : []
+      const roleEngagements = seat != null && seat.id !== primary.id && matter == null
+        ? buildRoleEngagements(state, seat.id, statusMap, sessionsById, archivedSet).filter(e => e.status !== 'archived')
+        : []
+      const roleMenuItems = (list: readonly MatterRoleParticipant[]) => list.map(p => ({
+        id: p.seat.id,
+        label: `${p.seat.displayName} · ${p.status === 'waiting'
+          ? t('待确认', 'Needs review')
+          : p.status === 'running' ? t('办理中', 'Working') : t('已参与', 'Engaged')}`,
+      }))
+      const onSelectRoleMenu = (seatId: string): void => {
+        setMoreRolesOpen(false)
+        setCompactRolesOpen(false)
+        const target = participants.find(p => p.seat.id === seatId)
+        if (target != null) openParticipant(target)
+      }
+      const roleStrip = participants.length > 0 ? (
+        <span className={styles.headerRoles} data-testid="dsha-header-matter-roles">
+          <span className={styles.headerRolesWide}>
+            {participants.slice(0, 2).map(p => (
+              <button
+                key={p.seat.id}
+                type="button"
+                className={styles.headerRoleBtn}
+                data-testid={`dsha-header-matter-role-${p.seat.id}`}
+                style={{ background: p.seat.color || 'var(--dsha-accent)', color: seatInk(p.seat.color) }}
+                title={`${p.seat.displayName} · ${p.childSessionId != null ? t('右栏查看过程', 'Preview run') : t('1v1 对话', '1v1 chat')}`}
+                aria-label={`${p.seat.displayName} · ${p.childSessionId != null ? t('右栏查看过程', 'Preview run') : t('1v1 对话', '1v1 chat')}`}
+                onClick={() => { openParticipant(p) }}
+              >
+                {seatBadge(p.seat.badge, p.seat.displayName)}
+                <span className={styles.headerRoleDot}><NStateDot state={p.dot} size={6} /></span>
+              </button>
+            ))}
+            {participants.length > 2 ? (
+              <NMenu
+                open={moreRolesOpen}
+                align="end"
+                side="bottom"
+                portal={true}
+                data-testid="dsha-header-matter-roles-more"
+                items={roleMenuItems(participants.slice(2))}
+                onSelect={onSelectRoleMenu}
+                onClose={() => { setMoreRolesOpen(false) }}
+                anchor={(
+                  <button
+                    type="button"
+                    className={styles.headerRoleMoreBtn}
+                    aria-expanded={moreRolesOpen}
+                    onClick={() => { setMoreRolesOpen(o => !o) }}
+                  >
+                    {`+${participants.length - 2}`}
+                  </button>
+                )}
+              />
+            ) : null}
+          </span>
+          <span className={styles.headerRolesCompact}>
+            <NMenu
+              open={compactRolesOpen}
+              align="end"
+              side="bottom"
+              portal={true}
+              data-testid="dsha-header-matter-roles-compact"
+              items={roleMenuItems(participants)}
+              onSelect={onSelectRoleMenu}
+              onClose={() => { setCompactRolesOpen(false) }}
+              anchor={(
+                <button
+                  type="button"
+                  className={cls(styles.utilPill, styles.headerRolesCompactBtn)}
+                  aria-expanded={compactRolesOpen}
+                  aria-label={t(`参与协作的 ${participants.length} 位幕僚`, `${participants.length} participating roles`)}
+                  onClick={() => { setCompactRolesOpen(o => !o) }}
+                >
+                  {t(`${participants.length} 席`, String(participants.length))}
+                  {NIcon('ChevronDown', 11)}
+                </button>
+              )}
+            />
+          </span>
+        </span>
+      ) : null
+      const roleMattersPill = roleEngagements.length > 0 ? (
+        <NMenu
+          open={roleMattersOpen}
+          align="end"
+          side="bottom"
+          portal={true}
+          data-testid="dsha-header-role-matters-menu"
+          items={roleEngagements.map(eng => ({ id: eng.matter.matterId, label: eng.matter.title }))}
+          onSelect={(matterId) => {
+            setRoleMattersOpen(false)
+            const eng = roleEngagements.find(x => x.matter.matterId === matterId)
+            if (eng != null) openSessionAndClose(ctx, eng.matter.sessionId)
+          }}
+          onClose={() => { setRoleMattersOpen(false) }}
+          anchor={(
+            <button
+              type="button"
+              data-testid="dsha-header-role-matters"
+              data-dsha-util-pill="1"
+              className={styles.utilPill}
+              aria-expanded={roleMattersOpen}
+              onClick={() => { setRoleMattersOpen(o => !o) }}
+            >
+              {t(`在办 ${roleEngagements.length} 件事`, pluralEn(roleEngagements.length, 'matter', 'matters'))}
+              {NIcon('ChevronDown', 11)}
+            </button>
+          )}
+        />
+      ) : null
+      const topicTitle = activeSid != null
+        ? (sessionsById[activeSid]?.displayTitle ?? sessionsById[activeSid]?.title ?? tr('分话题对话', 'Topic thread', lang))
+        : ''
+      const onArchiveTopic = (): void => {
+        if (isTopic && activeSid != null && !archivedSet.has(activeSid)) {
+          lockArchive(() => archiveTopicWithToast(ctx, store, { sid: activeSid, title: topicTitle }, lang, true))
+        }
+      }
       return (
         <span className={styles.headerUtils} data-dsha-header-utils="1">
           {collapsedPill(otherWaiting.length, otherWaiting[0])}
+          {roleStrip}
+          {roleMattersPill}
           {matter != null && mv != null ? (
             mv.pendingCount > 0 ? (
               <button
@@ -697,7 +845,14 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
               onArchive,
               { className: styles.matterArchive, disabled: archiving, 'data-testid': 'dsha-header-archive-matter' },
             )
-            : null}
+            : isTopic && activeSid != null && !archivedSet.has(activeSid)
+              ? smBtn(
+                'outline',
+                <span>{t('归档', 'Archive')}</span>,
+                onArchiveTopic,
+                { className: styles.matterArchive, disabled: archiving, 'data-testid': 'dsha-header-archive-topic' },
+              )
+              : null}
         </span>
       )
     }

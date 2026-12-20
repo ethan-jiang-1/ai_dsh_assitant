@@ -20,7 +20,7 @@ kind: "package-bundle"
 
 ```sh
 dsh --profile assistant --from-default-profile web --dump-config
-dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.4.0.tgz
+dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.5.0.tgz
 dsh --profile assistant --port 0
 ```
 
@@ -56,7 +56,7 @@ dsh --profile assistant --dump-config
 dsh plugin --profile assistant add /path/to/<新版本>.tgz
 ```
 
-重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从旧版（DSH `0.2.x`）升级至 `0.4.0` 时，须先将宿主 `dsh` 升级至 `>=0.3.0-rc.4 <0.4.0-0` 并将 Node.js 升级至 `^24.22.3 || >=26.13.1`；旧版 DSH 会按 `engines.dsh` 自动拒绝安装而不破坏原 profile。从 V1 升级时可用随发布目录提供的独立安装器 `bootstrap.mjs`（不在 tarball 内）自动剥离已退役的 `selectedDefault: assistant`。
+重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从旧版（DSH `0.2.x`）升级至 `0.5.0` 时，须先将宿主 `dsh` 升级至 `>=0.3.0-rc.4 <0.4.0-0` 并将 Node.js 升级至 `^24.22.3 || >=26.13.1`；旧版 DSH 会按 `engines.dsh` 自动拒绝安装而不破坏原 profile。从 V1 升级时可用随发布目录提供的独立安装器 `bootstrap.mjs`（不在 tarball 内）自动剥离已退役的 `selectedDefault: assistant`。
 
 ## 卸载与数据
 

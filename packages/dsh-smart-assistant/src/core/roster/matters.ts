@@ -24,8 +24,20 @@ export const LEGACY_MATTER_STATUS_DONE = 'done' as const
 export const MATTERS_RELATIVE_PATH = join('shared', 'matters.json')
 const VALID_STATUSES = new Set<string>(['active', 'waiting_approval', 'pending_confirm', 'turned', 'delivered', 'archived', LEGACY_MATTER_STATUS_DONE])
 const VALID_CONTRACT_STATES = new Set<string>(['draft', 'review', 'confirmed'])
-const MAX_MATTERS = 200
+const MAX_MATTERS = 1000
 const MAX_PENDING_ITEMS = 20
+/** Continuation window during which the model may auto-reopen an archived Matter via `cabinet_open_matter`. */
+export const MATTER_ARCHIVE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
+
+/** True when a Matter is active or was archived within the auto-continuation window (`MATTER_ARCHIVE_WINDOW_MS`). */
+export function isMatterWithinContinuationWindow(
+  matter: Pick<MatterRecord, 'status' | 'updatedAt'>,
+  nowMs = Date.now(),
+): boolean {
+  if (matter.status !== 'archived') return true
+  const updatedMs = Date.parse(matter.updatedAt)
+  return Number.isFinite(updatedMs) && nowMs - updatedMs <= MATTER_ARCHIVE_WINDOW_MS
+}
 
 /** Migrate legacy statuses on read (in place once the next commit persists the record). */
 function normalizeMatterStatus(raw: unknown): MatterStatus | undefined {

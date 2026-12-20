@@ -131,6 +131,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
   const log = cabinetLogger(ctx, 'brain')
   const idleTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const lastReflectedCount = new Map<string, number>()
+  const consolidatingSids = new Set<string>()
   const rememberDisposers = new Map<string, () => void>()
   const preStepDisposers = new Map<string, () => void>()
   let active = true
@@ -769,146 +770,154 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     if (llm === undefined || provider === undefined || model === undefined) return EMPTY_CONSOLIDATION
 
     const sid = String(agent.id)
+    if (consolidatingSids.has(sid)) return EMPTY_CONSOLIDATION
     if (explicitSeat === undefined && host.classifySessionRole(agent) === 'ephemeral') return EMPTY_CONSOLIDATION
     const transcript = extractTranscriptExcerpt(agent)
     if (transcript.trim() === '') return EMPTY_CONSOLIDATION
 
-    const seat = explicitSeat ?? host.resolveEffectiveSeat(agent)
-    const memoryRel = `advisors/${seat.id}/MEMORY.md`
-    const memoryPath = join(host.dataDir, memoryRel)
-    const userPath = join(host.dataDir, 'USER.md')
-    const currentMemory = readSafeUtf8(memoryPath)
-    const currentUser = readSafeUtf8(userPath)
-    const taint = host.effectiveSessionTaint(sid)
-
-    const prompt = buildReflectionPrompt({
-      seatDisplayName: seat.displayName,
-      currentMemory,
-      currentUser,
-      transcriptExcerpt: transcript,
-      untrustedInput: taint.untrustedInput,
-    })
-
-    const controller = new AbortController()
-    const timer = setTimeout(() =>{  controller.abort() }, timeoutMs)
-    let rawOutput = ''
+    clearIdleTimer(sid)
+    lastReflectedCount.set(sid, typeof agent.session.seq === 'number' ? agent.session.seq : 0)
+    consolidatingSids.add(sid)
     try {
-      const prepared = await llm.prepareCall({ provider, model, maxTokens: 1024 }, controller.signal)
-      const stream = prepared.stream({
-        ...prepared.config,
-        signal: controller.signal,
-        messages: [
-          createSystemMessage('You are a strict JSON memory consolidator. Never call tools.'),
-          createUserMessage({
-            content: [{ type: 'text', text: prompt }],
-            source: { kind: MEMORY_NOTICE_SOURCE_KIND, form: 'notice', summary: '后台记忆巩固输入' },
-          }),
-        ],
-      })
-      for await (const chunk of stream) {
-        if (chunk.type === 'text-delta') rawOutput += chunk.text
-      }
-    } catch (err) {
-      log.warn(
-        `background memory consolidation failed (seat=${seat.id}, session=${sid}): ${err instanceof Error ? err.message : String(err)}`,
-      )
-      return EMPTY_CONSOLIDATION
-    } finally {
-      clearTimeout(timer)
-    }
+      const seat = explicitSeat ?? host.resolveEffectiveSeat(agent)
+      const memoryRel = `advisors/${seat.id}/MEMORY.md`
+      const memoryPath = join(host.dataDir, memoryRel)
+      const userPath = join(host.dataDir, 'USER.md')
+      const currentMemory = readSafeUtf8(memoryPath)
+      const currentUser = readSafeUtf8(userPath)
+      const taint = host.effectiveSessionTaint(sid)
 
-    if (rawOutput.trim() === '') return EMPTY_CONSOLIDATION
-
-    let applied: ReturnType<typeof parseAndApplyConsolidation> = {
-      nextMemory: currentMemory,
-      appliedCount: 0,
-      skippedCount: 0,
-      validJson: false,
-      degraded: true,
-      newConflicts: [],
-      pendingDrafts: [],
-    }
-
-    // Re-read and merge inside shared brain write lock to close TOCTOU overwrite race (BUG-258).
-    const persistWork = host.withBrainWriteLock('brain:all', async () => {
-      const freshMemory = readSafeUtf8(memoryPath)
-      applied = parseAndApplyConsolidation({
-        rawOutput,
-        currentMemory: freshMemory,
+      const prompt = buildReflectionPrompt({
+        seatDisplayName: seat.displayName,
+        currentMemory,
+        currentUser,
+        transcriptExcerpt: transcript,
         untrustedInput: taint.untrustedInput,
-        targetFile: memoryRel,
-        sessionId: sid,
       })
-      if (applied.appliedCount > 0 && applied.nextMemory !== freshMemory) {
-        mkdirSync(dirname(memoryPath), { recursive: true })
-        await atomicWriteFile(memoryPath, applied.nextMemory)
-        host.recordMemoryChange(`${memoryRel}: consolidated ${applied.appliedCount} item(s)`, { seatId: seat.id })
-      }
-      if (applied.newConflicts.length > 0) {
-        const loaded = loadConflicts(host.dataDir)
-        let queue = loaded.kind === 'ok' ? loaded.value : []
-        for (const c of applied.newConflicts) {
-          queue = enqueueConflict(queue, c)
-          appendIfcAuditEntry(host.dataDir, {
-            timestamp: new Date().toISOString(),
-            kind: 'memory-conflict',
-            seatId: seat.id,
-            sessionId: sid,
-            toolName: 'memory_consolidate',
-            outcome: 'frozen',
-            detail: `Frozen conflict on ${c.targetFile}: "${c.existingClaim.slice(0, 80)}" vs "${c.proposedClaim.slice(0, 80)}"`,
-          })
-        }
-        saveConflicts(host.dataDir, queue)
-      }
-      if (applied.pendingDrafts.length > 0) {
-        const lines = applied.pendingDrafts.map(d =>
-          `- [${new Date().toISOString()}] (${d.op}, importance<=${d.importance}, untrusted-quarantine) ${d.text}`,
-        )
-        appendQuarantineDrafts(host.dataDir, seat.id, lines)
 
-        // Surface safe user-originated untrusted append/rewrite candidates for shared brain files
-        // (`USER.md` / `shared/MEMORY.md`) as 1-click pending proposals instead of burying them.
-        // Never invert a `delete` op or leak seat-private `advisors/<seat>/MEMORY.md` drafts into
-        // `shared/MEMORY.md` (BUG-194).
-        const loadedProps = loadMemoryProposals(host.dataDir)
-        const nextProps = loadedProps.kind === 'ok' ? [...loadedProps.value] : []
-        let addedProposal = false
-        for (const d of applied.pendingDrafts) {
-          if (d.op === 'delete') continue
-          if (d.targetFile !== 'USER.md' && d.targetFile !== 'shared/MEMORY.md') continue
-          const norm = normalizeMemoryBullet(d.text, { untrustedContext: true })
-          if (!norm.ok) continue
-          if (nextProps.some(p => p.status === 'pending' && p.targetFile === d.targetFile && p.bullet === norm.bullet)) continue
-          nextProps.push(createMemoryProposal({
-            targetFile: d.targetFile,
-            bullet: norm.bullet,
-            origin: 'reflection',
-            untrustedContext: true,
-            status: 'pending',
-            sessionId: sid,
-          }))
-          addedProposal = true
+      const controller = new AbortController()
+      const timer = setTimeout(() => { controller.abort() }, timeoutMs)
+      let rawOutput = ''
+      try {
+        const prepared = await llm.prepareCall({ provider, model, maxTokens: 1024 }, controller.signal)
+        const stream = prepared.stream({
+          ...prepared.config,
+          signal: controller.signal,
+          messages: [
+            createSystemMessage('You are a strict JSON memory consolidator. Never call tools.'),
+            createUserMessage({
+              content: [{ type: 'text', text: prompt }],
+              source: { kind: MEMORY_NOTICE_SOURCE_KIND, form: 'notice', summary: '后台记忆巩固输入' },
+            }),
+          ],
+        })
+        for await (const chunk of stream) {
+          if (chunk.type === 'text-delta') rawOutput += chunk.text
         }
-        if (addedProposal) saveMemoryProposals(host.dataDir, nextProps)
+      } catch (err) {
+        log.warn(
+          `background memory consolidation failed (seat=${seat.id}, session=${sid}): ${err instanceof Error ? err.message : String(err)}`,
+        )
+        return EMPTY_CONSOLIDATION
+      } finally {
+        clearTimeout(timer)
       }
-      if (applied.appliedCount > 0 || applied.newConflicts.length > 0) {
-        recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-          op: applied.newConflicts.length > 0 ? 'conflict' : 'consolidate',
+
+      if (rawOutput.trim() === '') return EMPTY_CONSOLIDATION
+
+      let applied: ReturnType<typeof parseAndApplyConsolidation> = {
+        nextMemory: currentMemory,
+        appliedCount: 0,
+        skippedCount: 0,
+        validJson: false,
+        degraded: true,
+        newConflicts: [],
+        pendingDrafts: [],
+      }
+
+      // Re-read and merge inside shared brain write lock to close TOCTOU overwrite race (BUG-258).
+      const persistWork = host.withBrainWriteLock('brain:all', async () => {
+        const freshMemory = readSafeUtf8(memoryPath)
+        applied = parseAndApplyConsolidation({
+          rawOutput,
+          currentMemory: freshMemory,
+          untrustedInput: taint.untrustedInput,
           targetFile: memoryRel,
-          rev: host.getMemoryRevision(),
-          count: applied.appliedCount + applied.newConflicts.length,
-        }, { logger: log })
+          sessionId: sid,
+        })
+        if (applied.appliedCount > 0 && applied.nextMemory !== freshMemory) {
+          mkdirSync(dirname(memoryPath), { recursive: true })
+          await atomicWriteFile(memoryPath, applied.nextMemory)
+          host.recordMemoryChange(`${memoryRel}: consolidated ${applied.appliedCount} item(s)`, { seatId: seat.id })
+        }
+        if (applied.newConflicts.length > 0) {
+          const loaded = loadConflicts(host.dataDir)
+          let queue = loaded.kind === 'ok' ? loaded.value : []
+          for (const c of applied.newConflicts) {
+            queue = enqueueConflict(queue, c)
+            appendIfcAuditEntry(host.dataDir, {
+              timestamp: new Date().toISOString(),
+              kind: 'memory-conflict',
+              seatId: seat.id,
+              sessionId: sid,
+              toolName: 'memory_consolidate',
+              outcome: 'frozen',
+              detail: `Frozen conflict on ${c.targetFile}: "${c.existingClaim.slice(0, 80)}" vs "${c.proposedClaim.slice(0, 80)}"`,
+            })
+          }
+          saveConflicts(host.dataDir, queue)
+        }
+        if (applied.pendingDrafts.length > 0) {
+          const lines = applied.pendingDrafts.map(d =>
+            `- [${new Date().toISOString()}] (${d.op}, importance<=${d.importance}, untrusted-quarantine) ${d.text}`,
+          )
+          appendQuarantineDrafts(host.dataDir, seat.id, lines)
+
+          // Surface safe user-originated untrusted append/rewrite candidates for shared brain files
+          // (`USER.md` / `shared/MEMORY.md`) as 1-click pending proposals instead of burying them.
+          // Never invert a `delete` op or leak seat-private `advisors/<seat>/MEMORY.md` drafts into
+          // `shared/MEMORY.md` (BUG-194).
+          const loadedProps = loadMemoryProposals(host.dataDir)
+          const nextProps = loadedProps.kind === 'ok' ? [...loadedProps.value] : []
+          let addedProposal = false
+          for (const d of applied.pendingDrafts) {
+            if (d.op === 'delete') continue
+            if (d.targetFile !== 'USER.md' && d.targetFile !== 'shared/MEMORY.md') continue
+            const norm = normalizeMemoryBullet(d.text, { untrustedContext: true })
+            if (!norm.ok) continue
+            if (nextProps.some(p => p.status === 'pending' && p.targetFile === d.targetFile && p.bullet === norm.bullet)) continue
+            nextProps.push(createMemoryProposal({
+              targetFile: d.targetFile,
+              bullet: norm.bullet,
+              origin: 'reflection',
+              untrustedContext: true,
+              status: 'pending',
+              sessionId: sid,
+            }))
+            addedProposal = true
+          }
+          if (addedProposal) saveMemoryProposals(host.dataDir, nextProps)
+        }
+        if (isActive() && (applied.appliedCount > 0 || applied.newConflicts.length > 0)) {
+          recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+            op: applied.newConflicts.length > 0 ? 'conflict' : 'consolidate',
+            targetFile: memoryRel,
+            rev: host.getMemoryRevision(),
+            count: applied.appliedCount + applied.newConflicts.length,
+          }, { logger: log })
+        }
+      })
+      host.trackDiskWrite(persistWork)
+      await persistWork
+      return {
+        validJson: applied.validJson,
+        degraded: applied.degraded,
+        appliedCount: applied.appliedCount,
+        conflictCount: applied.newConflicts.length,
+        pendingDraftsCount: applied.pendingDrafts.length,
       }
-    })
-    host.trackDiskWrite(persistWork)
-    await persistWork
-    return {
-      validJson: applied.validJson,
-      degraded: applied.degraded,
-      appliedCount: applied.appliedCount,
-      conflictCount: applied.newConflicts.length,
-      pendingDraftsCount: applied.pendingDrafts.length,
+    } finally {
+      consolidatingSids.delete(sid)
     }
   }
 
@@ -949,6 +958,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     offCompaction()
     for (const timer of idleTimers.values()) clearTimeout(timer)
     idleTimers.clear()
+    consolidatingSids.clear()
     for (const dispose of rememberDisposers.values()) dispose()
     rememberDisposers.clear()
     for (const dispose of preStepDisposers.values()) dispose()

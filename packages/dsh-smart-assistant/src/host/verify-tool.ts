@@ -17,7 +17,14 @@ import { readdirSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-session-query'
+import type { SessionHeader } from '@deepseek-ai/dsh-session'
+import type {
+  SessionEventResultFilter,
+  SessionEventSearchDocument,
+  SessionRecord,
+  SessionTitleObservationResult,
+} from '@deepseek-ai/dsh-session-query'
+import type {} from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   MEMO_SECTIONS,
@@ -31,12 +38,16 @@ import {
   citationsFromRecord,
   crossCheckDeclaredNumbers,
   extractDocumentText,
+  extractLexicalSnippet,
   isForbiddenAuthorizedDir,
+  isMatterWithinContinuationWindow,
   missingMemoSectionMessage,
   parseCitationLocator,
+  queryHasCjk,
   resolveCanonicalSync,
   resolveEffectiveCapabilities,
   runOfflineCalc,
+  scoreLexicalText,
   wrapUntrustedExternalContent,
   type DeliverableVerificationContext,
   type DeliverableVerificationOutcome,
@@ -88,6 +99,187 @@ const COMMON_SEARCH_OUTPUT_PROPS = {
 
 function renderSearchText(_args: unknown, value: { readonly text: string }): [{ type: 'text'; text: string }] {
   return [{ type: 'text', text: value.text }]
+}
+
+interface RecallHit {
+  readonly header: SessionHeader
+  readonly bestMatch: { readonly seq: number; readonly snippet: string }
+}
+
+interface RecallCorpusEngine {
+  readonly listSessions?: (signal?: AbortSignal) => Promise<SessionRecord[]>
+  readonly filterEvents?: (
+    sessionId: SessionHeader['id'],
+    filters: readonly SessionEventResultFilter[],
+  ) => Promise<SessionEventSearchDocument[]>
+  readonly readTitleSnapshots?: (
+    sessionIds: readonly SessionHeader['id'][],
+    signal?: AbortSignal,
+  ) => Promise<SessionTitleObservationResult[]>
+}
+
+const MAX_LEXICAL_SCAN_SESSIONS = 48
+const RECALL_EVENT_TYPES = ['user/message', 'assistant/message', 'tool/result'] as const
+
+function isDeskTopicHeader(header: SessionHeader, canonicalDesk: string, deskDir: string): boolean {
+  const preset = header.agentPreset === undefined || header.agentPreset === '' ? 'unknown' : header.agentPreset
+  return header.origin !== 'subagent'
+    && preset === 'cabinet-general'
+    && typeof header.cwd === 'string'
+    && resolveCanonicalSync(header.cwd, deskDir) === canonicalDesk
+}
+
+async function fetchTopicTitles(
+  corpusEngine: RecallCorpusEngine,
+  topicIds: readonly SessionHeader['id'][],
+  topicTitles: Map<string, string>,
+  signal: AbortSignal,
+  warn: (message: string) => void,
+): Promise<void> {
+  if (topicIds.length === 0 || typeof corpusEngine.readTitleSnapshots !== 'function') return
+  try {
+    const obs = await corpusEngine.readTitleSnapshots(topicIds, signal)
+    for (const entry of obs) {
+      if (entry.status === 'fulfilled' && entry.value.title?.title) {
+        topicTitles.set(String(entry.sessionId), entry.value.title.title)
+      }
+    }
+  } catch (err) {
+    warn(`session_recall topic title lookup skipped: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+/**
+ * Compensate for SQLite FTS5 `unicode61` missing continuous CJK substrings by scanning recent
+ * logical sessions via public `ctx.sessionQuery.listSessions` + `filterEvents`.
+ * All returned hits flow through the caller's exact classification, untrusted wrapping, and taint
+ * propagation path.
+ */
+async function lexicalFallbackSessionSearch(params: {
+  readonly corpusEngine: RecallCorpusEngine
+  readonly host: CabinetHostService
+  readonly canonicalDesk: string
+  readonly query: string
+  readonly seenIds: ReadonlySet<string>
+  readonly maxToAdd: number
+  readonly topicTitles: Map<string, string>
+  readonly signal: AbortSignal
+  readonly warn: (message: string) => void
+}): Promise<RecallHit[]> {
+  const { corpusEngine, host, canonicalDesk, query, seenIds, maxToAdd, topicTitles, signal, warn } = params
+  if (maxToAdd <= 0 || typeof corpusEngine.listSessions !== 'function' || typeof corpusEngine.filterEvents !== 'function') {
+    return []
+  }
+  let records: SessionRecord[]
+  try {
+    records = await corpusEngine.listSessions(signal)
+  } catch (err) {
+    warn(`session_recall lexical fallback listSessions skipped: ${err instanceof Error ? err.message : String(err)}`)
+    return []
+  }
+  const seatBoundIds = new Set<string>()
+  for (const s of host.getManifest().seats) {
+    if (s.currentSessionId !== undefined) seatBoundIds.add(s.currentSessionId)
+    for (const r of s.retiredSessionIds ?? []) seatBoundIds.add(r)
+  }
+
+  const matterTitleMatches: Array<{ readonly score: number; readonly rec: SessionRecord }> = []
+  const cabinetPriority: SessionRecord[] = []
+  const otherSessions: SessionRecord[] = []
+  for (const rec of records) {
+    if (rec.formatStatus === 'migration-required') continue
+    const recSid = String(rec.header.id)
+    if (seenIds.has(recSid)) continue
+    const matter = host.getMatterBySessionId(recSid)
+    if (matter !== undefined) {
+      const mTitleScore = scoreLexicalText(matter.title, query)
+      if (mTitleScore > 0) {
+        matterTitleMatches.push({ score: mTitleScore, rec })
+        continue
+      }
+      cabinetPriority.push(rec)
+      continue
+    }
+    if (
+      isDeskTopicHeader(rec.header, canonicalDesk, host.deskDir)
+      || seatBoundIds.has(recSid)
+      || host.getSubagentSeatBinding(recSid) !== undefined
+    ) {
+      cabinetPriority.push(rec)
+    } else {
+      otherSessions.push(rec)
+    }
+  }
+  matterTitleMatches.sort((a, b) => b.score - a.score || b.rec.header.createdAt - a.rec.header.createdAt)
+  const candidates = [
+    ...matterTitleMatches.map(item => item.rec),
+    ...cabinetPriority,
+    ...otherSessions,
+  ].slice(0, MAX_LEXICAL_SCAN_SESSIONS)
+  if (candidates.length === 0) return []
+
+  const candidateTopicIds = candidates
+    .filter(rec =>
+      host.getMatterBySessionId(String(rec.header.id)) === undefined
+      && !seatBoundIds.has(String(rec.header.id))
+      && host.getSubagentSeatBinding(String(rec.header.id)) === undefined
+      && isDeskTopicHeader(rec.header, canonicalDesk, host.deskDir)
+      && !topicTitles.has(String(rec.header.id)))
+    .map(rec => rec.header.id)
+  await fetchTopicTitles(corpusEngine, candidateTopicIds, topicTitles, signal, warn)
+
+  const scored: Array<{ readonly score: number; readonly createdAt: number; readonly hit: RecallHit }> = []
+  for (const rec of candidates) {
+    if (signal.aborted) break
+    const recSid = String(rec.header.id)
+    const knownTitle = host.getMatterBySessionId(recSid)?.title ?? topicTitles.get(recSid) ?? ''
+    const titleScore = knownTitle !== '' ? scoreLexicalText(knownTitle, query) : 0
+    let docs: SessionEventSearchDocument[] = []
+    try {
+      docs = await corpusEngine.filterEvents(rec.header.id, [{ kind: 'type', values: [...RECALL_EVENT_TYPES] }])
+    } catch (err) {
+      warn(`session_recall lexical fallback filterEvents skipped (${recSid}): ${err instanceof Error ? err.message : String(err)}`)
+      if (titleScore <= 0) continue
+    }
+    let bestDoc: SessionEventSearchDocument | undefined
+    let bestDocScore = 0
+    let fallbackDoc: SessionEventSearchDocument | undefined
+    for (const doc of docs) {
+      if (doc.type === 'assistant/message' || doc.type === 'user/message') {
+        fallbackDoc = doc
+      }
+      const raw = scoreLexicalText(doc.text, query)
+      if (raw <= 0) continue
+      const docScore = raw * (doc.type === 'tool/result' ? 1 : 2) + (doc.surface === 'current' ? 0.25 : 0)
+      if (
+        bestDoc === undefined
+        || docScore > bestDocScore
+        || (docScore === bestDocScore && doc.seq > bestDoc.seq)
+      ) {
+        bestDoc = doc
+        bestDocScore = docScore
+      }
+    }
+    const totalScore = titleScore * 4 + bestDocScore
+    if (totalScore <= 0) continue
+    const chosenDoc = bestDoc ?? fallbackDoc
+    const snippet = chosenDoc !== undefined
+      ? extractLexicalSnippet(chosenDoc.text, query, 240)
+      : knownTitle
+    scored.push({
+      score: totalScore,
+      createdAt: rec.header.createdAt,
+      hit: {
+        header: rec.header,
+        bestMatch: {
+          seq: chosenDoc !== undefined ? chosenDoc.seq : 0,
+          snippet,
+        },
+      },
+    })
+  }
+  scored.sort((a, b) => b.score - a.score || b.createdAt - a.createdAt)
+  return scored.slice(0, maxToAdd).map(item => item.hit)
 }
 
 function propagateSelfAndAncestorsTaint(
@@ -384,20 +576,80 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         if (engine === undefined) {
           return { ok: false, hitCount: 0, text: 'sessionQuery service is unavailable in this composition.' }
         }
+        const maxLimit = Math.min(Math.max(limit ?? 5, 1), 20)
         const page = await engine.searchSessions(
-          { query, limit: Math.min(Math.max(limit ?? 5, 1), 20) },
+          { query, limit: Math.min(maxLimit + 1, 20) },
           { signal: exec.signal },
         )
-        if (page.items.length === 0) {
+        const hits: RecallHit[] = page.items.filter(item => String(item.header.id) !== sid).slice(0, maxLimit)
+        const canonicalDesk = resolveCanonicalSync(host.deskDir, host.deskDir)
+        const topicTitles = new Map<string, string>()
+        const corpusEngine: RecallCorpusEngine = engine
+        if (
+          hits.length < maxLimit
+          && query.trim() !== ''
+          && (queryHasCjk(query) || hits.length === 0)
+          && !isSignalAborted(exec.signal)
+        ) {
+          const seenIds = new Set<string>([sid, ...hits.map(item => String(item.header.id))])
+          const fallbackHits = await lexicalFallbackSessionSearch({
+            corpusEngine,
+            host,
+            canonicalDesk,
+            query,
+            seenIds,
+            maxToAdd: maxLimit - hits.length,
+            topicTitles,
+            signal: exec.signal,
+            warn: (message) => { log.warn(message) },
+          })
+          hits.push(...fallbackHits)
+        }
+        if (hits.length === 0) {
           return { ok: true, hitCount: 0, text: `No historical sessions matched "${query}".` }
         }
-        let touchedExternal = false
-        let touchedSealed = false
-        const formatted: string[] = []
-        for (const hit of page.items) {
+        const archivedSet = new Set((ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
+        const seats = host.getManifest().seats
+        type ClassifiedHit =
+          | { readonly kind: 'matter'; readonly hitSid: string; readonly matter: NonNullable<ReturnType<typeof host.getMatterBySessionId>> }
+          | { readonly kind: 'subagent'; readonly hitSid: string; readonly seatLabel: string; readonly ownerTitle?: string }
+          | { readonly kind: 'seat'; readonly hitSid: string; readonly seatLabel: string; readonly retired: boolean }
+          | { readonly kind: 'topic'; readonly hitSid: string }
+          | { readonly kind: 'session'; readonly hitSid: string }
+
+        const classified = hits.map((hit): { readonly hit: typeof hit; readonly preset: string; readonly meta: ClassifiedHit } => {
           const hitSid = String(hit.header.id)
           const rawPreset = hit.header.agentPreset
           const preset = rawPreset === undefined || rawPreset === '' ? 'unknown' : rawPreset
+          const matter = host.getMatterBySessionId(hitSid)
+          if (matter !== undefined) return { hit, preset, meta: { kind: 'matter', hitSid, matter } }
+          const binding = host.getSubagentSeatBinding(hitSid)
+          if (binding !== undefined) {
+            const seatLabel = seats.find(s => s.id === binding.seatId)?.displayName ?? binding.seatId
+            const ownerTitle = binding.matterId !== undefined ? host.getMatterById(binding.matterId)?.title : undefined
+            return { hit, preset, meta: { kind: 'subagent', hitSid, seatLabel, ...(ownerTitle !== undefined ? { ownerTitle } : {}) } }
+          }
+          const seatMatch = seats.find(s => s.currentSessionId === hitSid || (s.retiredSessionIds ?? []).includes(hitSid))
+          if (seatMatch !== undefined) {
+            return { hit, preset, meta: { kind: 'seat', hitSid, seatLabel: seatMatch.displayName, retired: seatMatch.currentSessionId !== hitSid } }
+          }
+          const isTopic = isDeskTopicHeader(hit.header, canonicalDesk, host.deskDir)
+          return { hit, preset, meta: { kind: isTopic ? 'topic' : 'session', hitSid } }
+        })
+
+        const topicHitIds = classified
+          .filter((item): item is typeof item & { readonly meta: { readonly kind: 'topic' } } =>
+            item.meta.kind === 'topic' && !topicTitles.has(item.meta.hitSid))
+          .map(item => item.hit.header.id)
+        await fetchTopicTitles(corpusEngine, topicHitIds, topicTitles, exec.signal, (message) => { log.warn(message) })
+
+        let touchedExternal = false
+        let touchedSealed = false
+        let hasReopenableArchivedMatter = false
+        let hasManualRestoreArchive = false
+        const formatted: string[] = []
+        for (const { hit, preset, meta } of classified) {
+          const hitSid = meta.hitSid
           const hitTaint = host.effectiveSessionTaint(hitSid)
           const isExternal = preset === 'cabinet-external' || hitTaint.untrustedInput
           if (isExternal) touchedExternal = true
@@ -407,11 +659,52 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           if (preset === 'cabinet-sealed' || preset === 'unknown' || hitTaint.confidentialRead) {
             touchedSealed = true
           }
+          const isArchived = archivedSet.has(hitSid)
+          let metaTag: string
+          if (meta.kind === 'matter') {
+            const m = meta.matter
+            const mArchived = m.status === 'archived' || isArchived
+            const reopenable = !mArchived || isMatterWithinContinuationWindow(m)
+            if (mArchived && reopenable) hasReopenableArchivedMatter = true
+            if (mArchived && !reopenable) hasManualRestoreArchive = true
+            const parts = [
+              'matter',
+              `title="${m.title}"`,
+              `status=${mArchived ? 'archived' : m.status}`,
+              reopenable ? `matterId=${m.matterId}` : 'archived>30d',
+              ...(m.deliverableDirs.length > 0 ? [`deliverables=${m.deliverableDirs.join(',')}`] : []),
+            ]
+            metaTag = ` [${parts.join(' | ')}]`
+          } else if (meta.kind === 'subagent') {
+            const parts = [
+              'subagent',
+              `seat="${meta.seatLabel}"`,
+              ...(meta.ownerTitle !== undefined ? [`matter="${meta.ownerTitle}"`] : []),
+              ...(isArchived ? ['archived'] : []),
+            ]
+            metaTag = ` [${parts.join(' | ')}]`
+          } else if (meta.kind === 'seat') {
+            const parts = ['seat', `seat="${meta.seatLabel}"`, ...(meta.retired || isArchived ? ['archived'] : [])]
+            metaTag = ` [${parts.join(' | ')}]`
+          } else if (meta.kind === 'topic') {
+            if (isArchived) hasManualRestoreArchive = true
+            const topicTitle = topicTitles.get(hitSid)
+            const parts = ['topic', ...(topicTitle !== undefined ? [`title="${topicTitle}"`] : []), ...(isArchived ? ['archived'] : [])]
+            metaTag = ` [${parts.join(' | ')}]`
+          } else {
+            metaTag = isArchived ? ' [session | archived]' : ''
+          }
           const excerpt = hit.bestMatch.snippet.trim()
           const body = isExternal
             ? wrapUntrustedExternalContent(`session:${hit.header.id}`, excerpt)
             : excerpt
-          formatted.push(`- session=${hit.header.id} (preset=${preset}, seq=${hit.bestMatch.seq}):\n  ${body}`)
+          formatted.push(`- session=${hit.header.id} (preset=${preset}, seq=${hit.bestMatch.seq})${metaTag}:\n  ${body}`)
+        }
+        if (hasReopenableArchivedMatter || hasManualRestoreArchive) {
+          formatted.push(
+            '(Recall note: archived matters within 30d can be reopened via cabinet_open_matter(matterId) — never show internal IDs; '
+            + 'older archived matters & archived topics stay readable here and can be restored 1-click from the left-sidebar Archived drawer.)',
+          )
         }
         if (touchedExternal) {
           propagateSelfAndAncestorsTaint(host, sid, 'untrusted', 'session_recall:external-session', 'session_recall:external-session')
@@ -424,7 +717,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }
         return {
           ok: true,
-          hitCount: page.items.length,
+          hitCount: classified.length,
           text: formatted.join('\n'),
         }
       },
