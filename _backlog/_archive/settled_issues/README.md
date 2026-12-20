@@ -4,6 +4,8 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261221-round2-defect-remediation.md](261221-round2-defect-remediation.md) | 做现在 · Round-2 第一轮 27 项缺陷（BUG-714–BUG-740，1 P0 / 20 P1 / 6 P2）全量修复：R1–R6 六片；9 个新测试文件 27 个 `it()`；`pnpm check` 143 files / 992 tests + 17/17 门禁全绿；`_dist` 重导 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-21 |
+| [261221-round2-first-round-adversarial-audit.md](261221-round2-first-round-adversarial-audit.md) | 做现在 · Round-2 第一轮对抗审计计划（RE-31 × RE-51 战术，S1–S7）：产出 27 张 P0/P1/P2 缺陷卡；全部已修复归档 · 去向：none | 2026-12-21 |
 | [261221-reversible-archive-and-dual-recall.md](261221-reversible-archive-and-dual-recall.md) | 做现在 · 可逆归档与双通道无损召回：Ready Matters/Topics 快捷归档与撤销、并行 `全部归档`、顶层统一 `已归档 (N)` 保险箱、`retiredSessionIds` 隔离、原生 `workspace/session-archived` 异步巩固与 `session_recall` 自排除 + 中文词法回退（真 DeepSeek 召回 `185 万元`/`6.5%` 并恢复至 `delivered`）；发布 `0.5.0` · 去向：none（就地更新 [UX Note](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)） | 2026-12-21 |
 | [261220-sidebar-multi-lens-and-role-collab.md](261220-sidebar-multi-lens-and-role-collab.md) | 做现在 · 左栏三视角独立折叠看板（Matters / Topics / Roles）、原生 `100cqh` 吸顶与 `application/x-dsh-session` 拖拽分栏、多 Role 协作双向高亮与 `NMenu` 跳转、`mode: 'continuable'` + `priority: 5` 只读预览 composer（修 `matched` 与重载水合竞态）；发布 `0.5.0` · 去向：none（就地更新 [UX Note](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)） | 2026-12-21 |
 | [261220-round1-retro-hardening.md](261220-round1-retro-hardening.md) | 做现在 · Round-1 复盘 7 候选全部落地：修好定义三轴 + 相反证据；Gate 3/4/9 结构变体负控 + 29/29 探针 + 上游 preset 未归类即红；共享对抗语料；`check:quick` + 车道预检；`backlog:close-bug` 单入口收口；Vitest `maxWorkers: 2` + 负载等待余量 · `pnpm check` 953/953 + 17/17 · 去向：none | 2026-12-20 |
