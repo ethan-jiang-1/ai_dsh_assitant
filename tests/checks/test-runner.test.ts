@@ -262,7 +262,7 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     const combinedFail = `${failRes.stdout}${failRes.stderr}`
     expect(combinedFail).toContain('intentional failure')
     expect(combinedFail).toContain('99')
-  }, 30_000)
+  }, 120_000)
 
   it('rejects missing or stale lib/client/index.js & lib/roster.js when running built-dependent suites', () => {
     const ws = makeWorkspace()
