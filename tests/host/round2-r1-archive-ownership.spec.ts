@@ -43,7 +43,7 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
           yield { type: 'text-delta', text: '{"operations":[{"op":"append","text":"SECRETARY_MEDICAL_LEAK_TOKEN","importance":3}]}' }
         },
       }
-    }) as never
+    })
     const outcome = await h.roster!.rotateSeat('secretary')
     await sleep(500)
     const oldAgent = h.ctx.agents.get(String(outcome.oldSessionId) as never)
@@ -123,9 +123,9 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     let captured: { dispose: () => Promise<void> } | undefined
     h.ctx.agents.create = (async (...args: Parameters<typeof origCreate>) => {
       const handle = await origCreate(...args)
-      captured = handle as never
+      captured = handle
       return handle
-    }) as never
+    })
     const a = await h.createAgent({ sessionId: 'sess-topic-cold', cwd: h.deskDir, presetId: 'cabinet-general' })
     a.session.append(
       'user/message',
@@ -137,7 +137,7 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     llm.prepareCall = (async () => {
       calls += 1
       return { config: {}, stream: async function* () { yield { type: 'text-delta', text: '{"operations":[]}' } } }
-    }) as never
+    })
     await captured!.dispose()
     await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
     await sleep(500)
@@ -176,7 +176,7 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     llm.prepareCall = (async () => {
       calls += 1
       return { config: {}, stream: async function* () { yield { type: 'text-delta', text: '{"operations":[]}' } } }
-    }) as never
+    })
     await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
     await sleep(300)
     expect(calls).toBe(1)
@@ -208,7 +208,7 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     llm.prepareCall = (async () => {
       attempts += 1
       throw new Error('injected_llm_failure')
-    }) as never
+    })
 
     const realSetTimeout = globalThis.setTimeout
     const idleTimers: Array<() => void> = []

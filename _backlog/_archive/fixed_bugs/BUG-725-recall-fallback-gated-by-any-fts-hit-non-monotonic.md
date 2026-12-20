@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-725：fallback 门控 `queryHasCjk || hits.length === 0`：一条无关 FTS 命中就压掉拉丁查询的 fallback（召回非单调）
 
-> 严重级别：P1（同一查询在 FTS 少一条命中时反而召回更多：一条无关命中会把本可命中的 matter 标题/内容挡掉；「双通道无损召回」合同不成立）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P1（同一查询在 FTS 少一条命中时反而召回更多：一条无关命中会把本可命中的 matter 标题/内容挡掉；「双通道无损召回」合同不成立）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — 新回归 7/7 绿 · 相关 recall/snapshot suite 61/61 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -39,3 +39,15 @@ source: contract
 - 方案 A：`hits.length < maxLimit` 即跑 fallback（去掉 queryHasCjk/0 命中门）（代价：拉丁查询成本上升，可配候选窗）。
 - 方案 B：把「matter 标题匹配」拆成独立恒跑补充通道（代价：多一次标题扫描）。
 - 方案 C：FTS 索引进 matter 标题（代价：改 upstream 索引，vendor 只读不可行 → 本仓只能做 A/B）。
+
+## 修好定义
+
+- 值域：拉丁查询 0 / ≥1 条无关 FTS 命中；CJK 仍走 content scan；hits==maxLimit 不触发 fallback（`tests/host/round2-r4-recall-fallback.spec.ts` 的 `it('BUG-725 …')`）。
+- 表示：不适用。
+- 时序：不适用。
+- 相反证据：既有 CJK fallback 断言不变；`contentScan = queryHasCjk(query) || hits.length === 0` 只决定是否扫内容，标题通道恒跑。
+
+## 修复落地（2026-12-21）
+
+- 变更：`verify-tool.ts` 去掉 `queryHasCjk || hits.length===0` 门；`hits < maxLimit` 即跑 fallback，新增 `contentScan` 标志（拉丁且有 FTS 命中只跑便宜的标题通道，CJK 或 0 命中才扫内容）。
+- 回归：`tests/host/round2-r4-recall-fallback.spec.ts` → `it('BUG-725 a single unrelated FTS hit no longer suppresses the title channel for Latin queries')`。

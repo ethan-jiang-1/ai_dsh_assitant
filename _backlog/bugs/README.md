@@ -28,19 +28,12 @@
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
 | [BUG-715](BUG-715-batch-archive-partial-failure-close-without-undo.md) | P1 | contract | 排查中 | 批量归档 close 成功 + archive 失败 → 已 archived 却报失败且不在「撤销全部」 |
-| [BUG-718](BUG-718-session-recall-cjk-fallback-48-candidate-cap-drops-sessions.md) | P1 | contract | 排查中 | CJK fallback 48 候选硬截断 + 桶优先级，静默丢 otherSessions/旧命中 |
 | [BUG-720](BUG-720-board-fold-toggle-during-search-persists-inverted-fold.md) | P1 | contract | 排查中 | 搜索中折叠开关是 no-op 却写反 fold，清空后不恢复折叠态 |
 | [BUG-721](BUG-721-interrupted-dispatch-shown-as-ready-in-role-projection.md) | P1 | contract | 排查中 | interrupted 派单计为待确认告警，角色投影却报 ready |
 | [BUG-722](BUG-722-subagent-preview-reregister-misses-dispatch-only-child.md) | P1 | contract | 排查中 | preview composer 重注册 key 只看 specialistChildren，dispatch-only 子会话漏掉 |
 | [BUG-723](BUG-723-restore-undo-clears-entire-toast-queue.md) | P1 | contract | 排查中 | 点一个 Undo 的 restore 清空整个 Toast 队列，吞掉另一个撤销 |
 | [BUG-724](BUG-724-partial-failure-undo-test-never-clicks-undo-false-green.md) | P1 | audit | 排查中 | 「partial failure Undo」测试从未点 Undo，把 0 次 reopen 写成期望 |
-| [BUG-725](BUG-725-recall-fallback-gated-by-any-fts-hit-non-monotonic.md) | P1 | contract | 排查中 | 一条无关 FTS 命中就压掉拉丁查询 fallback（召回非单调） |
-| [BUG-732](BUG-732-extract-lexical-snippet-lowercase-index-loses-match.md) | P1 | contract | 排查中 | extractLexicalSnippet 用 toLowerCase 下标切原串，İ 等展开字符使片段丢命中 |
-| [BUG-733](BUG-733-query-has-cjk-range-mismatch-extension-a-zero-hits.md) | P1 | contract | 排查中 | queryHasCjk 与 tokenizeLexical 字符域不一致，扩展 A/兼容区查询零命中 |
-| [BUG-734](BUG-734-recall-cjk-fallback-scans-48-full-logs-no-signal-cost.md) | P1 | contract | 排查中 | 每次不足额 CJK 查询全量 listSessions + 48 次 filterEvents，无 signal |
 | [BUG-735](BUG-735-batch-response-order-stale-matters-snapshot.md) | P1 | contract | 排查中 | 并行批量归档响应乱序 → 旧 matters 快照覆盖新快照 |
-| [BUG-736](BUG-736-limit-20-off-by-one-after-self-filter.md) | P2 | contract | 排查中 | limit=20 时自会话过滤后最多 19 条 |
-| [BUG-737](BUG-737-title-only-fallback-snippet-points-to-unrelated-message.md) | P2 | contract | 排查中 | 仅标题命中时 snippet/seq 指向无关的最后一条消息 |
 | [BUG-738](BUG-738-is-session-draggable-fail-open-empty-sessions.md) | P2 | contract | 排查中 | sessionsById 为空时 isSessionDraggable fail-open |
 
 ## 缺陷卡模板

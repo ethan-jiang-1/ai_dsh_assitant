@@ -124,7 +124,21 @@ interface RecallCorpusEngine {
 }
 
 const MAX_LEXICAL_SCAN_SESSIONS = 48
+const LEXICAL_FALLBACK_BUDGET_MS = 8_000
 const RECALL_EVENT_TYPES = ['user/message', 'assistant/message', 'tool/result'] as const
+
+/** Round-robin across candidate buckets so no bucket can starve another out of the scan window. */
+function interleaveBuckets<T>(buckets: readonly (readonly T[])[]): T[] {
+  const out: T[] = []
+  const max = Math.max(0, ...buckets.map(bucket => bucket.length))
+  for (let i = 0; i < max; i += 1) {
+    for (const bucket of buckets) {
+      const item = bucket[i]
+      if (item !== undefined) out.push(item)
+    }
+  }
+  return out
+}
 
 function isDeskTopicHeader(header: SessionHeader, canonicalDesk: string, deskDir: string): boolean {
   const preset = header.agentPreset === undefined || header.agentPreset === '' ? 'unknown' : header.agentPreset
@@ -170,8 +184,10 @@ async function lexicalFallbackSessionSearch(params: {
   readonly topicTitles: Map<string, string>
   readonly signal: AbortSignal
   readonly warn: (message: string) => void
+  /** True → scan message content; false → title-only (cheap) channel. */
+  readonly contentScan: boolean
 }): Promise<RecallHit[]> {
-  const { corpusEngine, host, canonicalDesk, query, seenIds, maxToAdd, topicTitles, signal, warn } = params
+  const { corpusEngine, host, canonicalDesk, query, seenIds, maxToAdd, topicTitles, signal, warn, contentScan } = params
   if (maxToAdd <= 0 || typeof corpusEngine.listSessions !== 'function' || typeof corpusEngine.filterEvents !== 'function') {
     return []
   }
@@ -216,11 +232,16 @@ async function lexicalFallbackSessionSearch(params: {
     }
   }
   matterTitleMatches.sort((a, b) => b.score - a.score || b.rec.header.createdAt - a.rec.header.createdAt)
-  const candidates = [
+  // Round-2 BUG-718: interleave cabinet-priority and other-session buckets so a large desk-topic
+  // corpus cannot starve other sessions out of the fixed scan window; report truncation.
+  const orderedCandidates = [
     ...matterTitleMatches.map(item => item.rec),
-    ...cabinetPriority,
-    ...otherSessions,
-  ].slice(0, MAX_LEXICAL_SCAN_SESSIONS)
+    ...interleaveBuckets([cabinetPriority, otherSessions]),
+  ]
+  const candidates = orderedCandidates.slice(0, MAX_LEXICAL_SCAN_SESSIONS)
+  if (orderedCandidates.length > candidates.length) {
+    warn(`session_recall lexical fallback truncated: scanned ${String(candidates.length)}/${String(orderedCandidates.length)} candidate sessions`)
+  }
   if (candidates.length === 0) return []
 
   const candidateTopicIds = candidates
@@ -234,25 +255,42 @@ async function lexicalFallbackSessionSearch(params: {
   await fetchTopicTitles(corpusEngine, candidateTopicIds, topicTitles, signal, warn)
 
   const scored: Array<{ readonly score: number; readonly createdAt: number; readonly hit: RecallHit }> = []
+  const deadline = Date.now() + LEXICAL_FALLBACK_BUDGET_MS
   for (const rec of candidates) {
     if (signal.aborted) break
+    if (Date.now() > deadline) {
+      warn(`session_recall lexical fallback budget exhausted after ${String(scored.length)} matches`)
+      break
+    }
     const recSid = String(rec.header.id)
     const knownTitle = host.getMatterBySessionId(recSid)?.title ?? topicTitles.get(recSid) ?? ''
     const titleScore = knownTitle !== '' ? scoreLexicalText(knownTitle, query) : 0
+    if (!contentScan) {
+      // Round-2 BUG-725: cheap title-only channel for non-CJK queries that already have FTS hits.
+      if (titleScore <= 0) continue
+      scored.push({
+        score: titleScore * 4,
+        createdAt: rec.header.createdAt,
+        hit: { header: rec.header, bestMatch: { seq: 0, snippet: knownTitle } },
+      })
+      continue
+    }
     let docs: SessionEventSearchDocument[] = []
     try {
-      docs = await corpusEngine.filterEvents(rec.header.id, [{ kind: 'type', values: [...RECALL_EVENT_TYPES] }])
+      // Round-2 BUG-734: filterEvents has no signal parameter — race it so an abort is honoured.
+      docs = await racePromiseWithAbort(
+        corpusEngine.filterEvents(rec.header.id, [{ kind: 'type', values: [...RECALL_EVENT_TYPES] }]),
+        signal,
+        'session_recall filterEvents',
+      )
     } catch (err) {
+      if (isSignalAborted(signal)) break
       warn(`session_recall lexical fallback filterEvents skipped (${recSid}): ${err instanceof Error ? err.message : String(err)}`)
       if (titleScore <= 0) continue
     }
     let bestDoc: SessionEventSearchDocument | undefined
     let bestDocScore = 0
-    let fallbackDoc: SessionEventSearchDocument | undefined
     for (const doc of docs) {
-      if (doc.type === 'assistant/message' || doc.type === 'user/message') {
-        fallbackDoc = doc
-      }
       const raw = scoreLexicalText(doc.text, query)
       if (raw <= 0) continue
       const docScore = raw * (doc.type === 'tool/result' ? 1 : 2) + (doc.surface === 'current' ? 0.25 : 0)
@@ -267,9 +305,9 @@ async function lexicalFallbackSessionSearch(params: {
     }
     const totalScore = titleScore * 4 + bestDocScore
     if (totalScore <= 0) continue
-    const chosenDoc = bestDoc ?? fallbackDoc
-    const snippet = chosenDoc !== undefined
-      ? extractLexicalSnippet(chosenDoc.text, query, 240)
+    // Round-2 BUG-737: a title-only hit must not borrow an unrelated message as its snippet.
+    const snippet = bestDoc !== undefined
+      ? extractLexicalSnippet(bestDoc.text, query, 240)
       : knownTitle
     scored.push({
       score: totalScore,
@@ -277,7 +315,7 @@ async function lexicalFallbackSessionSearch(params: {
       hit: {
         header: rec.header,
         bestMatch: {
-          seq: chosenDoc !== undefined ? chosenDoc.seq : 0,
+          seq: bestDoc !== undefined ? bestDoc.seq : 0,
           snippet,
         },
       },
@@ -583,7 +621,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }
         const maxLimit = Math.min(Math.max(limit ?? 5, 1), 20)
         const page = await engine.searchSessions(
-          { query, limit: Math.min(maxLimit + 1, 20) },
+          // Round-2 BUG-736: ask for one extra row so self-filtering can still fill `limit`.
+          { query, limit: maxLimit + 1 },
           { signal: exec.signal },
         )
         const hits: RecallHit[] = page.items.filter(item => String(item.header.id) !== sid).slice(0, maxLimit)
@@ -593,7 +632,6 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         if (
           hits.length < maxLimit
           && query.trim() !== ''
-          && (queryHasCjk(query) || hits.length === 0)
           && !isSignalAborted(exec.signal)
         ) {
           const seenIds = new Set<string>([sid, ...hits.map(item => String(item.header.id))])
@@ -607,6 +645,9 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             topicTitles,
             signal: exec.signal,
             warn: (message) => { log.warn(message) },
+            // Round-2 BUG-725: run the cheap title channel for every shortfall (Latin queries too);
+            // only pay for the content scan when CJK or when FTS returned nothing.
+            contentScan: queryHasCjk(query) || hits.length === 0,
           })
           hits.push(...fallbackHits)
         }

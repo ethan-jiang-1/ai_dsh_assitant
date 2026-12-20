@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-737：仅标题命中的 fallback 把「最后一条 user/assistant 消息」当 snippet，seq 指向无关消息
 
-> 严重级别：P2（matter 标题命中但正文无匹配时，`chosenDoc = bestDoc ?? fallbackDoc` 取的是循环里最后一条 user/assistant 消息，snippet 与 query 无关、seq 也指错）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P2（matter 标题命中但正文无匹配时，`chosenDoc = bestDoc ?? fallbackDoc` 取的是循环里最后一条 user/assistant 消息，snippet 与 query 无关、seq 也指错）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — 新回归 7/7 绿 · 相关 recall/snapshot suite 61/61 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -37,3 +37,15 @@ source: contract
 - 方案 A：标题-only 时 snippet=标题、seq=0 并标 `match=title`（代价：输出格式变）。
 - 方案 B：不设 fallbackDoc（snippet 为空）（代价：可读性下降）。
 - 方案 C：把 fallbackDoc 换成「最近一条 user 消息」并标注无关（代价：仍误导）。
+
+## 修好定义
+
+- 值域：仅标题命中 / 内容命中 / 无命中（`tests/host/round2-r4-recall-fallback.spec.ts` 的 `it('BUG-737 …')`）。
+- 表示：不适用。
+- 时序：不适用。
+- 相反证据：既有 session_recall 元数据富化测试仍绿（内容命中时 snippet 仍来自 bestDoc）。
+
+## 修复落地（2026-12-21）
+
+- 变更：`verify-tool.ts` 删除 `fallbackDoc` 兜底：bestDoc 为空时 snippet=knownTitle、seq=0（标题-only 命中不再借无关消息）。
+- 回归：`tests/host/round2-r4-recall-fallback.spec.ts` → `it('BUG-737 a title-only hit reports the title as its snippet with seq 0 (no unrelated message)')`。

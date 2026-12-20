@@ -25,8 +25,11 @@ export interface TopicRecallHit {
   readonly score: number
 }
 
-const CJK_RUN_RE = /[\u4e00-\u9fff]+/gu
-const CJK_QUERY_RE = /[\u3400-\u9fff\uf900-\ufaff]/u
+// Round-2 BUG-733: one shared ideograph class (CJK Ext-A + Unified + Compatibility) for both the
+// tokenizer and the CJK query probe — they used to disagree, so Ext-A / compat single-char queries
+// passed `queryHasCjk` but tokenized to nothing and scored 0.
+const CJK_RUN_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/gu
+const CJK_QUERY_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u
 const LATIN_WORD_RE = /[a-z0-9][a-z0-9_-]{1,}/giu
 const QUERY_PHRASE_SPLIT_RE = /[\s,，、；;]+/u
 
@@ -110,18 +113,27 @@ export function extractLexicalSnippet(text: string, query: string, maxChars = 24
   if (compact === '') return ''
   const cps = Array.from(compact)
   if (cps.length <= maxChars) return compact
-  const lower = compact.toLowerCase()
   const phrases = [...extractQueryPhrases(query)].sort((a, b) => b.length - a.length)
   const candidates = [...phrases, ...tokenizeLexical(query)]
-  let matchIdx = -1
+  // Round-2 BUG-732: `toLowerCase()` can change length (U+0130 → i + U+0307), so a lowercased
+  // index is not a code-point index in the original. Lowercase per code point and keep a map.
+  let lower = ''
+  const lowerCp: number[] = []
+  for (let i = 0; i < cps.length; i += 1) {
+    const cp = cps[i]
+    if (cp === undefined) continue
+    const folded = cp.toLowerCase()
+    lower += folded
+    for (let k = 0; k < folded.length; k += 1) lowerCp.push(i)
+  }
+  let matchCp = 0
   for (const candidate of candidates) {
     const idx = lower.indexOf(candidate)
     if (idx >= 0) {
-      matchIdx = idx
+      matchCp = lowerCp[idx] ?? 0
       break
     }
   }
-  const matchCp = matchIdx >= 0 ? Array.from(compact.slice(0, matchIdx)).length : 0
   let start = Math.max(0, matchCp - Math.floor(maxChars / 4))
   const end = Math.min(cps.length, start + maxChars)
   if (end === cps.length) start = Math.max(0, end - maxChars)

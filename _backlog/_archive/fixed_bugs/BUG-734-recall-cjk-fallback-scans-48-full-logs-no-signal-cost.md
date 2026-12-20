@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-734：每次不足额 CJK 查询都全量 listSessions + 最多 48 次 filterEvents（整日志 load）且不接 signal
 
-> 严重级别：P1（普通 CJK 查询（hits<limit）都会触发全量 listSessions + 48 次 filterEvents；filterEvents 不接 signal，30s 超时下可把正常召回拖死；无预算、无取消）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P1（普通 CJK 查询（hits<limit）都会触发全量 listSessions + 48 次 filterEvents；filterEvents 不接 signal，30s 超时下可把正常召回拖死；无预算、无取消）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — 新回归 7/7 绿 · 相关 recall/snapshot suite 61/61 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -38,3 +38,15 @@ source: contract
 - 方案 A：按 `limit` 截候选窗（如 maxLimit×4），候选间早停并传 signal（代价：需 vendor filterEvents 支持 signal → 只能本仓侧做时间预算）。
 - 方案 B：把「text 过滤」下推到 provider 层（`filterEvents` 之前先过滤）（代价：依赖 upstream 能力）。
 - 方案 C：为 fallback 设独立预算（时间/候选数）+ 可取消 + 超时返回部分结果（代价：接口语义变化）。
+
+## 修好定义
+
+- 值域：abort 落在挂起的 filterEvents 期间 / 正常完成 / 8s 预算耗尽（`tests/host/round2-r4-recall-fallback.spec.ts` 的 `it('BUG-734 …')`）。
+- 表示：不适用。
+- 时序：abort 后 <3s 返回（不再等 30s 工具超时）；预算耗尽时 warn 并返回已得结果。
+- 相反证据：既有 CJK fallback 命中测试仍绿（正常路径不回归）。
+
+## 修复落地（2026-12-21）
+
+- 变更：`verify-tool.ts` 新增 `LEXICAL_FALLBACK_BUDGET_MS=8000` 预算 + 对 `filterEvents` 用 `racePromiseWithAbort`（原接口无 signal 参数），abort 后 break；预算耗尽 warn 并返回已得结果。
+- 回归：`tests/host/round2-r4-recall-fallback.spec.ts` → `it('BUG-734 an aborted session_recall stops a hung filterEvents instead of waiting for timeout')`。
