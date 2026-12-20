@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P0
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-714：席位轮转归档的旧席会话被 classifySessionRole 判成 primary-topic，旧席私密对话被巩固进主理人 MEMORY.md
 
-> 严重级别：P0（跨席机密记忆泄漏：cabinet-general 席位的私密会话被写进主理人 MEMORY.md）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P0（跨席机密记忆泄漏：cabinet-general 席位的私密会话被写进主理人 MEMORY.md）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — `tests/host/round2-r1-archive-ownership.spec.ts` 7/7 绿 · 相关 host/core suite 65/65 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -47,3 +47,15 @@ source: contract
 - 方案 A：`classifySessionRole` 把 `manifest.seats.some(s => s.retiredSessionIds?.includes(sid))` 判为 `bound-seat`（与 `state-and-seat.ts:378` 的 boundSessionIds 同源），同时修 classify 与 resolveEffectiveSeat 两路（代价：classifySessionRole 需读 manifest，热路径多一次 seats 扫描）。
 - 方案 B：`consolidateArchivedTopic` 先用 state 路由同款 boundSessionIds（current+retired）排除；rotation 在 archive 前显式把旧会话归到正确 seat（代价：只堵此事件路径，其他 classify 消费者仍错）。
 - 方案 C：rotation 归档前用正确 seat 巩固一次，并让 `workspace/session-archived` 对 seat-bound 会话直接跳过（代价：旧 seat 归属须保留到 archive 之后）。
+
+## 修好定义
+
+- 值域：`retiredSessionIds` 命中 / 未命中、seat 已删除 / disabled、`sid` 与 `rootSid` 两路；退役旧章一律 `bound-seat`，`consolidateArchivedTopic` 对其 early-return，不再回落 primary-topic。`tests/host/round2-r1-archive-ownership.spec.ts` 的 `it('BUG-714 …')`。
+- 表示：退役 sessionId 与 currentSessionId 同形、同判；判定不依赖 `sessionSeatId` 内存映射（重启后由 manifest reindex 出同一结果）。
+- 时序：rotation（commitManifest → archive event）立即路径与重启后路径都不把旧席对话写进主理人 MEMORY；onBeforeRotate 的正确 seat 巩固仍发生 1 次。
+- 相反证据：现有 `tests/host/ifc-taint-hardening.spec.ts` 的 live primary-topic 归档巩固（1 次）仍绿；`tests/host/round1-s3-taint.spec.ts` 的 retired id 边界（findSeatBySession）仍绿；不放松 `consolidateArchivedTopic` 的 primary-topic 门。
+
+## 修复落地（2026-12-21）
+
+- 变更：`service.ts` 的 `reindexManifestSessions` 把 `retiredSessionIds` 也映回 seat，`classifySessionRole`/`resolveEffectiveSeat` 加 `retiredSeatIdOf` 兜底；`consolidateArchivedTopic` 不再把退役旧章当 primary-topic。
+- 回归：`tests/host/round2-r1-archive-ownership.spec.ts` → `it('BUG-714 retired seat chapter is bound-seat and never consolidated into primary memory')`（修前探针见本卡「抓法」的 pre-fix 输出）。

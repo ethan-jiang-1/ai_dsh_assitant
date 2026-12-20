@@ -724,7 +724,9 @@ export class MatterCoordinator {
   clearMatterPendingQuestion(sessionId: string): void {
     const host = this.ctx.cabinetHost
     const current = host.getMatterBySessionId(sessionId)
-    if (current === undefined || current.pendingQuestion !== true) return
+    // Round-2 BUG-719: never write an archived matter — the updatedAt bump would silently reopen
+    // the 30-day auto-continuation window (mirror of markMatterPendingQuestion's archived guard).
+    if (current === undefined || current.status === 'archived' || current.pendingQuestion !== true) return
     host.commitMatter({ ...current, updatedAt: nowIso(), pendingQuestion: false })
   }
 
@@ -1025,6 +1027,9 @@ export class MatterCoordinator {
     const host = this.ctx.cabinetHost
     const current = host.getMatterById(matterId)
     if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
+    // Round-2 BUG-728: re-archiving an already archived matter is a no-op. Writing updatedAt here
+    // would extend the 30-day auto-continuation window (isMatterWithinContinuationWindow reads it).
+    if (current.status === 'archived') return current
 
     if (this.brainHooks !== undefined) {
       const live = this.ctx.agents.list().find(a => String(a.id) === current.sessionId)
@@ -1092,15 +1097,26 @@ export class MatterCoordinator {
    * is archived (triggered via DSH 0.3.0 native `workspace/session-archived`).
    */
   consolidateArchivedTopic(sessionId: string): void {
-    if (this.brainHooks === undefined) return
-    const live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
-    if (live === undefined || live.session.header.origin === 'subagent') return
-    if (this.ctx.cabinetHost.classifySessionRole(live) !== 'primary-topic') return
-    const primary = resolvePrimarySeat(this.ctx.cabinetHost.getManifest())
-    if (primary === undefined) return
-    // `consolidateSessionNow` extracts direct human `source.kind === 'user'` turns synchronously
-    // and returns immediately without calling the LLM on blank or rolled-back orphan sessions.
-    void this.brainHooks.consolidateSessionNow(live, primary, RELOCATE_CONSOLIDATE_TIMEOUT_MS).catch((err: unknown) => {
+    const brainHooks = this.brainHooks
+    if (brainHooks === undefined) return
+    const run = async (): Promise<void> => {
+      let live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
+      if (live === undefined) {
+        // Round-2 BUG-727: after a restart a persisted topic has no live agent. Resolve it through
+        // the controller (the archive gate still blocks model steps) so cold topics consolidate too.
+        const resolved = await this.ctx.sessionController.resolveAgent(SessionId(sessionId))
+        if ('error' in resolved) return
+        live = resolved.agent
+      }
+      if (live.session.header.origin === 'subagent') return
+      if (this.ctx.cabinetHost.classifySessionRole(live) !== 'primary-topic') return
+      const primary = resolvePrimarySeat(this.ctx.cabinetHost.getManifest())
+      if (primary === undefined) return
+      // `consolidateSessionNow` extracts direct human `source.kind === 'user'` turns synchronously
+      // and returns immediately without calling the LLM on blank or rolled-back orphan sessions.
+      await brainHooks.consolidateSessionNow(live, primary, RELOCATE_CONSOLIDATE_TIMEOUT_MS)
+    }
+    void run().catch((err: unknown) => {
       this.log.warn(`consolidateSessionNow failed while archiving topic=${sessionId}: ${err instanceof Error ? err.message : String(err)}`)
     })
   }

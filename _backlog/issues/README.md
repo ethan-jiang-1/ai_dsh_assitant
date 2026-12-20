@@ -8,6 +8,7 @@
 |---|---|---|---|
 | [261221-round2-first-round-adversarial-audit](261221-round2-first-round-adversarial-audit.md) | Task | 待落地 | Round-2 第一轮对抗审计：v0.5.0 新面 + Round-1 邻格，目标 ≥20 张 P0/P1（只报不修） |
 | [261221-sidebar-bento-visual-polish](261221-sidebar-bento-visual-polish.md) | Feature | 待落地 | 左栏三视角行动看板落地方案 B（Apple Bento 分舱卡片 + 莫兰迪徽章） |
+| [261221-round2-defect-remediation](261221-round2-defect-remediation.md) | Task | 待落地 | 收口：Round-2 第一轮 27 项缺陷（BUG-714–BUG-740）全量修复，静默自主推动 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

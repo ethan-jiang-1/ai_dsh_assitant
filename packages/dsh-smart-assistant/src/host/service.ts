@@ -681,7 +681,7 @@ export class CabinetHostService extends Service {
       return 'matter'
     }
 
-    const boundSeatId = this.sessionSeatId.get(sid) ?? this.sessionSeatId.get(rootSid)
+    const boundSeatId = this.sessionSeatId.get(sid) ?? this.sessionSeatId.get(rootSid) ?? this.retiredSeatIdOf(sid)
     if (boundSeatId !== undefined && this.getSeatById(boundSeatId) !== undefined) {
       return 'bound-seat'
     }
@@ -726,7 +726,7 @@ export class CabinetHostService extends Service {
       if (primary !== undefined) return primary
     }
 
-    const boundSeatId = this.sessionSeatId.get(sid) ?? this.sessionSeatId.get(rootSid)
+    const boundSeatId = this.sessionSeatId.get(sid) ?? this.sessionSeatId.get(rootSid) ?? this.retiredSeatIdOf(sid)
     if (boundSeatId !== undefined) {
       const seat = this.getSeatById(boundSeatId)
       if (seat !== undefined) return seat
@@ -1497,6 +1497,22 @@ export class CabinetHostService extends Service {
         this.sessionSeatId.set(seat.currentSessionId, seat.id)
       }
     }
+    // Round-2 BUG-714/726: retired chapters are seat-bound too. Re-index them so a rotated
+    // session is never mistaken for a primary-topic (which would consolidate a seat's private
+    // transcript into the primary seat's MEMORY.md after the sessionSeatId map is rebuilt).
+    for (const seat of this.manifest.seats) {
+      for (const retired of seat.retiredSessionIds ?? []) {
+        if (!this.sessionSeatId.has(retired)) this.sessionSeatId.set(retired, seat.id)
+      }
+    }
     this.notifySessionBindingChange()
+  }
+
+  /** Resolve the seat that owns a retired session chapter recorded on the manifest. */
+  private retiredSeatIdOf(sessionId: string): string | undefined {
+    for (const seat of this.manifest.seats) {
+      if (seat.retiredSessionIds?.includes(sessionId) === true) return seat.id
+    }
+    return undefined
   }
 }

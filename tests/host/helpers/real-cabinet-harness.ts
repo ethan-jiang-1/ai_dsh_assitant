@@ -635,7 +635,18 @@ export async function createRealCabinetHarness(
       resolveAgent: async (sessionId: SessionId) => {
         const existing = ctx.agents.get(sessionId)
         if (existing !== undefined) return { agent: existing }
-        return { error: new Error(`missing session ${String(sessionId)}`) }
+        // Round-2 BUG-727: mirror the real session-controller's cold resume so tests can exercise
+        // code paths that resolve a persisted (not-yet-live) session.
+        try {
+          const handle = await ctx.agents.resume({
+            resumeSessionId: sessionId,
+            agentOptions: { provider: defaultProvider, model: defaultModel },
+          })
+          handles.push(handle)
+          return { agent: handle.agent }
+        } catch (error) {
+          return { error: error instanceof Error ? error : new Error(String(error)) }
+        }
       },
     } as never)
 

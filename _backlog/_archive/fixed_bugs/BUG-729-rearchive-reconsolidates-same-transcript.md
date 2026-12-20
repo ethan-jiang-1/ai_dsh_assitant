@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-729：archive→unarchive→archive 每次都重新全量巩固同一 transcript（去重只有并发窗口）
 
-> 严重级别：P1（合同写「去重」但只有 `consolidatingSids` 并发去重：同一会话反复归档每次都会再调一次 LLM 并把同一批记忆再写一遍，重复条目/浪费）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P1（合同写「去重」但只有 `consolidatingSids` 并发去重：同一会话反复归档每次都会再调一次 LLM 并把同一批记忆再写一遍，重复条目/浪费）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — `tests/host/round2-r1-archive-ownership.spec.ts` 7/7 绿 · 相关 host/core suite 65/65 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -39,3 +39,15 @@ source: contract
 - 方案 A：archive 路径先比 `lastReflectedCount.get(sid) === agent.session.seq` 则跳过（代价：内存水位重启即失，重启后仍可能重复）。
 - 方案 B：持久化已巩固 seq（存到 taint/state 文件或 session 事件）（代价：多一份状态）。
 - 方案 C：只在有新 human 消息（seq 超过水位）时触发（代价：同上）。
+
+## 修好定义
+
+- 值域：`agent.session.seq` 相同 / 不同 / undefined→0；transcript 空；显式 seat 与自动 seat 两路（`tests/host/round2-r1-archive-ownership.spec.ts` 的 `it('BUG-729 …')`）。
+- 表示：不适用（seq 数值同判）。
+- 时序：archive → unarchive → archive（seq 不变）只 1 次 prepareCall；seq 增长后可再次巩固；并发两次事件仍 1 次。
+- 相反证据：既有「两次同步事件只 1 次 prepareCall」测试仍绿；idle 路径的 seq 比较语义（`MIN_EVENTS_FOR_REFLECTION`）保留。
+
+## 修复落地（2026-12-21）
+
+- 变更：`brain-hooks.ts` 的 `consolidateSessionNow` 以 `lastReflectedCount.get(sid) === agent.session.seq` 作 seq 门（同 seq 不再重复巩固），成功落盘后才推进 watermark；idle 触发处不再提前写 watermark。
+- 回归：`tests/host/round2-r1-archive-ownership.spec.ts` → `it('BUG-729 archive-unarchive-archive consolidates only once per seq')`（修前探针见本卡「抓法」的 pre-fix 输出）。

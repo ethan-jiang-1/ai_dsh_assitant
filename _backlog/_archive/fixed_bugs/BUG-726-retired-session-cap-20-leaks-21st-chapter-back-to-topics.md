@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-726：retiredSessionIds 只留 20 条 → 第 21 个轮转旧章重新漏回「分话题」
 
-> 严重级别：P1（违反合同「轮转退场的席位旧章永不混入『分话题』」：被 `slice(-20)` 挤出的旧章因 classifySessionRole 回退成 primary-topic，重新出现在 primaryTopicSessionIds 与客户端 Topics）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P1（违反合同「轮转退场的席位旧章永不混入『分话题』」：被 `slice(-20)` 挤出的旧章因 classifySessionRole 回退成 primary-topic，重新出现在 primaryTopicSessionIds 与客户端 Topics）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — `tests/host/round2-r1-archive-ownership.spec.ts` 7/7 绿 · 相关 host/core suite 65/65 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -41,3 +41,15 @@ source: contract
 - 方案 A：席位归属持久化（不依赖 20 条数组），例如在 seat 上保存 lastRetiredAt 之外的索引/在 session header 写归属标记（代价：数据迁移）。
 - 方案 B：把 retired 上限提高或改为只用于展示、不用于归属判定（代价：manifest 体积增长）。
 - 方案 C：classifySessionRole 对 archived + cabinet-general + desk 的会话不再直接判 primary-topic，需要显式标记（代价：要区分真正主题与旧章）。
+
+## 修好定义
+
+- 值域：retiredSessionIds 0 / 20 / 21+ 条（去重后）、重启后 `sessionSeatId` 只含 current → 第 21 个旧章仍 `bound-seat`，不进 `primaryTopicSessionIds`（`tests/host/round2-r1-archive-ownership.spec.ts` 的 `it('BUG-726 …')`）。
+- 表示：同一 sessionId 在 `currentSessionId` 与 `retiredSessionIds` 的拼写同判；无 `.slice(-20)` 截断（rotation ×2 + store 载入）。
+- 时序：第 21 次 rotation 后重启、再 `handleGetState` → 旧章不出现于 topics；`findSeatBySession` 仍认。
+- 相反证据：`tests/core/roster-and-rotation.spec.ts` 无 20 上限断言（无相反合同）；`round1-s7-import-seat` 的「导入剥离 retiredSessionIds」保持不变。
+
+## 修复落地（2026-12-21）
+
+- 变更：`core/roster/rotation.ts` ×2 与 `core/roster/store.ts` 去掉 `retiredSessionIds` 的 `.slice(-20)` 截断；`reindexManifestSessions` 收录全部 retired 章。
+- 回归：`tests/host/round2-r1-archive-ownership.spec.ts` → `it('BUG-726 retiredSessionIds beyond 20 are kept and the 21st chapter never returns to Topics')`（修前探针见本卡「抓法」的 pre-fix 输出）。

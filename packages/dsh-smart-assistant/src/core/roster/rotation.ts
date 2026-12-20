@@ -306,8 +306,10 @@ export async function executeSeatRotation(
       commitError = new Error(`executeSeatRotation: seat "${input.seatId}" was concurrently rotated`)
       break
     }
+    // Round-2 BUG-726: keep every retired chapter id. A 20-entry cap let the 21st-old chapter
+    // fall back to `primary-topic` (desk + cabinet-general) and leak into the Topics list.
     const retiredIds = oldSessionId !== undefined
-      ? [...(base.seats[seatIndex]?.retiredSessionIds ?? []), oldSessionId].slice(-20)
+      ? [...(base.seats[seatIndex]?.retiredSessionIds ?? []), oldSessionId]
       : undefined
     const nextSeats = base.seats.map((entry, idx) =>
       idx === seatIndex
@@ -512,7 +514,7 @@ export async function executeDeskRelocation(
       const nextSid = newSidBySeatId.get(seat.id)
       if (nextSid !== undefined) {
         const oldSid = seat.currentSessionId
-        const retired = oldSid !== undefined ? [...(seat.retiredSessionIds ?? []), oldSid].slice(-20) : undefined
+        const retired = oldSid !== undefined ? [...(seat.retiredSessionIds ?? []), oldSid] : undefined
         return { ...seat, currentSessionId: nextSid, ...(retired !== undefined ? { retiredSessionIds: retired } : {}) }
       }
       if (seat.disabled === true && seat.currentSessionId !== undefined) {

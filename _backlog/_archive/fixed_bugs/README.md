@@ -67,6 +67,13 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-664](BUG-664-authorized-dirs-load-seam-no-boundaries.md) | `authorizedDirs` 加载接缝无边界 + 符号链接 laundering → 加载链补 `userHome`/`dshHome`/`dataDir` 边界并 fail-loud，执行点对 canonical 后仍命中禁止根的授权目录直接丢弃 | 2026-12-14 |
 | [BUG-665](BUG-665-e2e-j9-citation-source-recurrence.md) | `pnpm e2e` J9 引文源高亮在 BUG-615 选择器修复后仍间歇超时：同目标刷新返回相同内容仍清空刚选中的引文源；Reader 同内容刷新保留选择，J9 显式等待 citing fact 并单次点击（删除静默跳过/250ms 二次补点），组件回归 + 3/3 e2e + `pnpm check` 828/828 | 2026-12-14 |
 | [BUG-670](BUG-670-e2e-run-hangs-after-success.md) | `pnpm e2e` 旅程全绿后进程偶发不退出：成功路径补 `registerProbeTeardown`、`SIGTERM` 后 400ms 仍存活则 `SIGKILL`、顶层 finally 后加 unref 的 3s 退出看门狗；修复后连续 2 次自行 exit 0 且 12/12 绿 | 2026-12-17 |
+| [BUG-714](BUG-714-seat-rotation-archived-session-cross-seat-memory-leak.md) | 席位轮转旧章被误判 primary-topic，旧席私密对话被巩固进主理人 MEMORY.md | 2026-12-21 |
+| [BUG-719](BUG-719-clear-pending-question-resets-archived-window.md) | clearMatterPendingQuestion 不守 archived，重置 updatedAt 续期 30 天窗口 | 2026-12-21 |
+| [BUG-726](BUG-726-retired-session-cap-20-leaks-21st-chapter-back-to-topics.md) | retiredSessionIds 只留 20 条 → 第 21 个旧章漏回「分话题」 | 2026-12-21 |
+| [BUG-727](BUG-727-cold-topic-archive-skips-consolidation.md) | 冷态（重启后未加载）话题归档不触发记忆巩固 | 2026-12-21 |
+| [BUG-728](BUG-728-rearchive-archived-matter-resets-30d-window.md) | 对已归档事项再次 close-and-archive 重置 updatedAt，30 天窗口续期 | 2026-12-21 |
+| [BUG-729](BUG-729-rearchive-reconsolidates-same-transcript.md) | archive→unarchive→archive 每次都重新全量巩固同一 transcript | 2026-12-21 |
+| [BUG-731](BUG-731-failed-consolidation-still-advances-watermark.md) | 归档巩固失败也推进 lastReflectedCount 并清 idle timer | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

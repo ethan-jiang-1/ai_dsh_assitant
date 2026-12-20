@@ -775,8 +775,12 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     const transcript = extractTranscriptExcerpt(agent)
     if (transcript.trim() === '') return EMPTY_CONSOLIDATION
 
+    // Round-2 BUG-729/731: dedupe by session seq, not by a concurrent-run flag alone. The
+    // watermark only advances after a successful persist so a failed/timed-out call can retry.
+    const seq = typeof agent.session.seq === 'number' ? agent.session.seq : 0
+    if (lastReflectedCount.get(sid) === seq) return EMPTY_CONSOLIDATION
+
     clearIdleTimer(sid)
-    lastReflectedCount.set(sid, typeof agent.session.seq === 'number' ? agent.session.seq : 0)
     consolidatingSids.add(sid)
     try {
       const seat = explicitSeat ?? host.resolveEffectiveSeat(agent)
@@ -909,6 +913,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       })
       host.trackDiskWrite(persistWork)
       await persistWork
+      lastReflectedCount.set(sid, seq)
       return {
         validJson: applied.validJson,
         degraded: applied.degraded,
@@ -937,7 +942,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       idleTimers.delete(sid)
       if (!isActive()) return
       if (agent.status !== 'idle') return
-      lastReflectedCount.set(sid, evCount)
+      // The watermark advances inside consolidateSessionNow after a successful persist.
       void consolidateSessionNow(agent)
     }, IDLE_DEBOUNCE_MS)
     if (typeof timer.unref === 'function') timer.unref()

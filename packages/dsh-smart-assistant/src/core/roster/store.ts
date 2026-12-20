@@ -355,7 +355,7 @@ export function validateSeatEntry(
     ...(recommendedIntegrations.value !== undefined ? { recommendedIntegrations: recommendedIntegrations.value } : {}),
     ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
     ...(Array.isArray(row.retiredSessionIds)
-      ? { retiredSessionIds: row.retiredSessionIds.filter((v): v is string => typeof v === 'string').map(v => v.trim()).slice(-20) }
+      ? { retiredSessionIds: row.retiredSessionIds.filter((v): v is string => typeof v === 'string').map(v => v.trim()) }
       : {}),
     ...(row.primary !== undefined ? { primary: row.primary } : {}),
     ...(row.disabled !== undefined ? { disabled: row.disabled } : {}),
