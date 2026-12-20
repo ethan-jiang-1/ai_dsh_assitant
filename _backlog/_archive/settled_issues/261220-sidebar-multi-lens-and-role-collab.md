@@ -19,7 +19,7 @@ opened: 2026-12-20
 
 ## 已知与未决
 
-- 历史 ADR 与否决边界核对：已查 [docs/contracts/product.md](../../../docs/contracts/product.md)、[面向普通用户的桌面 UX 与薄壳行动看板](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)、[多事项隔离专事与原生子代理](../../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)、[同屏双聊天框右抽屉与脱离 DSH 原生的自造 UI 壳](../../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md)、[_backlog/triggers.md](../../triggers.md) 与同题调研 [261220-sidebar-multi-lens-board.md](../../research/261220-sidebar-multi-lens-board/261220-sidebar-multi-lens-board.md)。不触碰 `vendor/dsh`，不禁用 `ui-sidebar`，不自造双聊天抽屉或左栏树状连线。
+- 历史 ADR 与否决边界核对：已查 [docs/contracts/product.md](../../../docs/contracts/product.md)、[面向普通用户的桌面 UX 与薄壳行动看板](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)、[多事项隔离专事与原生子代理](../../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)、[同屏双聊天框右抽屉与脱离 DSH 原生的自造 UI 壳](../../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md)、[_backlog/triggers.md](../../triggers.md) 与同题调研 [261220-sidebar-multi-lens-board.md](../research/261220-sidebar-multi-lens-board/261220-sidebar-multi-lens-board.md)。不触碰 `vendor/dsh`，不禁用 `ui-sidebar`，不自造双聊天抽屉或左栏树状连线。
 - 姊妹卡衔接：`已归档 (N)` 已在姊妹卡 [261221-reversible-archive-and-dual-recall.md](261221-reversible-archive-and-dual-recall.md) 中从 `Matters` 内升格至左栏底部统一顶层保险箱（混排已归档 Matters 与 Topics）。
 - 独立对抗审查（对照 `vendor/dsh` 0.3.0 源码）已发现并修正 7 处关键设计风险，无遗留待拍板项。
 

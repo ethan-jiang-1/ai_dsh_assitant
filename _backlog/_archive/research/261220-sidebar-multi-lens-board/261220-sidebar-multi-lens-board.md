@@ -44,7 +44,7 @@ intent: 用可交互 HTML 原型呈现对「事项 / 话题 / 角色三视角独
 
 - **槽位边界不变**：完全落在既有 `sidebar.workspaces`（`priority: -10`）单槽薄壳内，不触碰 `vendor/dsh`，不禁用原生 `ui-sidebar`，卸载/HMR 仍自动回退原生 `WorkspaceBrowser`。
 - **数据来源已就绪**：现有客户端状态快照 `CabinetStateSnapshot`（`packages/dsh-smart-assistant/src/client/contract/api.ts`）已包含 `matters`、`primaryTopicSessionIds`、`manifest.seats` 与 `activeDispatches`，实现方案 A 几乎无需改后端接口。
-- **不踩已否决路线**：遵守 [同屏双聊天框右抽屉与脱离 DSH 原生的自造 UI 壳](../../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md)——不加右抽屉双聊天框，不把左栏改成复杂树状连线或零列表顶部横向胶囊，只是在现有行动看板上补齐「三视角独立折叠」。
+- **不踩已否决路线**：遵守 [同屏双聊天框右抽屉与脱离 DSH 原生的自造 UI 壳](../../../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md)——不加右抽屉双聊天框，不把左栏改成复杂树状连线或零列表顶部横向胶囊，只是在现有行动看板上补齐「三视角独立折叠」。
 - **示例席位数据边界**：本原型使用 `packs/executive-cabinet/` 中的真实蓝图席位与截图标题作演示；未来若落地生产代码，`packages/dsh-smart-assistant/src/client/` 仍须零硬编码席位 ID，动态读取 `state.manifest.seats`。
 
 ## 五、定案结论与向两张收口卡的演进
@@ -56,6 +56,6 @@ intent: 用可交互 HTML 原型呈现对「事项 / 话题 / 角色三视角独
 3. **默认开合与持久化（已定案）**：三块平级独立开合，状态持久化至 `BOARD_FOLDS_STORAGE_KEY`（`localStorage`）；合上时保留计数与紧急徽章（英文模式零中文）；联合搜索命中自动展开并在清空后恢复原折叠态。
 4. **`Archived` 归属（已定案，在 `261221` 演进定型）**：最终从 `Matters` 内升格为左栏底部独立顶层 `已归档 (N)` 保险箱，统一按最新倒序收纳已归档 Matters 与 Topics（折叠 `Matters` 仍可直接访问与搜索恢复），默认显示最近 20 条并可展开更早记录。
 
-**产出的两张收口卡（工作区已实现，待合入前终检与归档）**：
-- [261220-sidebar-multi-lens-and-role-collab.md](../../_archive/settled_issues/261220-sidebar-multi-lens-and-role-collab.md)：左栏三视角可折叠看板、`100cqh` 吸顶、拖拽分栏、多 Role 协作透视与只读预览 composer；
-- [261221-reversible-archive-and-dual-recall.md](../../_archive/settled_issues/261221-reversible-archive-and-dual-recall.md)：可逆快速归档 + Undo 安全网、并行 `全部归档`、统一顶层 `已归档 (N)` 保险箱、堵住 `retiredSessionIds` 泄漏、`workspace/session-archived` 异步巩固与 `session_recall` 语义富化。
+**产出的两张收口卡（均已落地结案并归档）**：
+- [261220-sidebar-multi-lens-and-role-collab.md](../../settled_issues/261220-sidebar-multi-lens-and-role-collab.md)：左栏三视角可折叠看板、`100cqh` 吸顶、拖拽分栏、多 Role 协作透视与只读预览 composer；
+- [261221-reversible-archive-and-dual-recall.md](../../settled_issues/261221-reversible-archive-and-dual-recall.md)：可逆快速归档 + Undo 安全网、并行 `全部归档`、统一顶层 `已归档 (N)` 保险箱、堵住 `retiredSessionIds` 泄漏、`workspace/session-archived` 异步巩固与 `session_recall` 语义富化。

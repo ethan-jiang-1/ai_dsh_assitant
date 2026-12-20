@@ -18,7 +18,7 @@ opened: 2026-12-21
 
 ## 已知与未决
 
-- 历史 ADR 与否决边界核对：已查 [docs/contracts/product.md](../../../docs/contracts/product.md)、[多事项隔离专事与原生子代理](../../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)、[桌面记忆体验重构与 DREAM 可恢复跨会话整理](../../../notes/implemented/feature/2026-12-15-memory-experience-and-dream-consolidation.md)、[notes/rejected/](../../../notes/rejected/AGENTS.md)、[_backlog/triggers.md](../../triggers.md)、同题调研 [261220-sidebar-multi-lens-board.md](../../research/261220-sidebar-multi-lens-board/261220-sidebar-multi-lens-board.md) 与姊妹收口卡 [261220-sidebar-multi-lens-and-role-collab.md](261220-sidebar-multi-lens-and-role-collab.md)。不触碰 `vendor/dsh`，不物理删除会话或交付物，不改动 `session_recall` 工具 schema/description（保持 golden snapshot 稳定）。
+- 历史 ADR 与否决边界核对：已查 [docs/contracts/product.md](../../../docs/contracts/product.md)、[多事项隔离专事与原生子代理](../../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)、[桌面记忆体验重构与 DREAM 可恢复跨会话整理](../../../notes/implemented/feature/2026-12-15-memory-experience-and-dream-consolidation.md)、[notes/rejected/](../../../notes/rejected/AGENTS.md)、[_backlog/triggers.md](../../triggers.md)、同题调研 [261220-sidebar-multi-lens-board.md](../research/261220-sidebar-multi-lens-board/261220-sidebar-multi-lens-board.md) 与姊妹收口卡 [261220-sidebar-multi-lens-and-role-collab.md](261220-sidebar-multi-lens-and-role-collab.md)。不触碰 `vendor/dsh`，不物理删除会话或交付物，不改动 `session_recall` 工具 schema/description（保持 golden snapshot 稳定）。
 - 独立对抗审查（对照 `vendor/dsh` 0.3.0 源码）已确认并修正 `retiredSessionIds` 泄漏、`readTitleSnapshots` 真实方法名、`workspace/session-archived` 原生事件、回滚孤儿误巩固、倒序切片、`.rowWrap` 直接父 `draggable` 与 `MAX_MATTERS=1000` 性能守卫等全部关键问题。
 
 ## 方案与取舍
