@@ -189,14 +189,10 @@ export function sidebarPreservationProblems(input: { yamlFiles: readonly SourceF
 }
 
 function collectPresetPlugins(plugins: unknown): Record<string, unknown>[] {
-  const out: Record<string, unknown>[] = []
-  if (!Array.isArray(plugins)) return out
-  for (const entry of plugins) {
-    if (!isRecord(entry)) continue
-    out.push(entry)
-    if (Array.isArray(entry.config)) out.push(...collectPresetPlugins(entry.config))
-  }
-  return out
+  // A group can carry its children either as an array `config` or as `config.plugins`; the shared
+  // flattener understands both and the same `insert` wrappers the runtime loader sees. Keep this
+  // helper as the one gate-side collector so a new structural spelling cannot be invisible (BUG-711 family).
+  return collectCordisRows(plugins)
 }
 
 /**

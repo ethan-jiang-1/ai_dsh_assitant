@@ -23,7 +23,13 @@ export function dshHomeInheritanceProblems(files: readonly SourceFileInput[]): s
     }
     const isLauncher = file.path.endsWith('tools/dev/dsh.ts')
     // BUG-711: any identifier reading ambient DSH_HOME is the same violation — not just `dshHome`.
-    const directRead = /\bprocess\.env(?:\s*\.\s*DSH_HOME\b|\s*\[\s*['"]DSH_HOME['"]\s*\])/
+    // Same read, other spelling: optional chaining (`process.env?.DSH_HOME`) and computed
+    // property access (`process['env'].DSH_HOME`). Keep this regex anchored on the process-env
+    // object so ordinary business data that happens to have a DSH_HOME field is not flagged.
+    const processEnvAccess = String.raw`\bprocess\s*(?:(?:\.|\?\.)\s*env|(?:\?\.)?\s*\[\s*['"]env['"]\s*\])`
+    const directRead = new RegExp(
+      `${processEnvAccess}\\s*(?:(?:\\.|\\?\\.)\\s*DSH_HOME\\b|(?:\\?\\.)?\\s*\\[\\s*['"]DSH_HOME['"]\\s*\\])`,
+    )
     const destructured = /\{[^{}]*\bDSH_HOME\b[^{}]*\}\s*=\s*process\.env\b/
     if (!isLauncher && (directRead.test(code) || destructured.test(code))) {
       problems.push(`${file.path}: inherits ambient process.env.DSH_HOME directly — use ASSISTANT_DSH_HOME or runtime/harness-home`)

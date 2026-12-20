@@ -179,6 +179,22 @@ function normalizePatchDecl(patchDecl: unknown): string[] | undefined {
 }
 
 /**
+ * Every upstream `@deepseek-ai/dsh-agent-preset` row is a model-visible coding preset. A new upstream
+ * preset that is neither disabled by a bare bundle override nor explicitly classified would leak into
+ * the picker and fall back to an unintended role (BUG-708 preset-chat was exactly this after the 0.3.0
+ * upgrade). Derive the set from vendor rows at gate time; never hand-copy it.
+ */
+export function upstreamPresetCoverageProblems(
+  vendorPresetIds: readonly string[],
+  disabledBareIds: readonly string[],
+): string[] {
+  const classified = new Set(disabledBareIds)
+  return [...new Set(vendorPresetIds)].filter(id => !classified.has(id)).sort().map(id =>
+    `bundle patches: upstream preset "${id}" is not explicitly classified — add a bare disabled override (every non-cabinet upstream preset) after an upgrade`,
+  )
+}
+
+/**
  * Gate 8: Validate all owned YAML compositions, core closure rules, override ledger, exports, and headless overlay.
  */
 export function compositionHygieneProblems(input: {
@@ -265,12 +281,17 @@ export function compositionHygieneProblems(input: {
   }
 
   let vendorIds: Set<string> | undefined
+  let vendorPresetIds: Set<string> | undefined
   if (vendorBundleYamlFiles !== undefined && vendorBundleYamlFiles.length > 0) {
     vendorIds = new Set()
+    vendorPresetIds = new Set()
     for (const file of vendorBundleYamlFiles) {
       try {
         for (const row of collectCordisRows(parseCordisYaml(file.text))) {
           if (typeof row.id === 'string') vendorIds.add(row.id)
+          if (typeof row.id === 'string' && row.id.startsWith('preset-') && row.name === '@deepseek-ai/dsh-agent-preset') {
+            vendorPresetIds.add(row.id)
+          }
         }
       } catch { /* vendor YAML errors are outside repo control */ }
     }
@@ -304,6 +325,7 @@ export function compositionHygieneProblems(input: {
       const patchRows: unknown[] = []
       const bareIds = new Set<string>()
       const bareOwner = new Map<string, string>()
+      const disabledBareIds = new Set<string>()
       for (const doc of parsedPatchDocs) {
         for (const row of doc.rows) {
           patchRows.push(row)
@@ -314,6 +336,7 @@ export function compositionHygieneProblems(input: {
             }
             bareOwner.set(row.id, doc.path)
             bareIds.add(row.id)
+            if (row.disabled === true) disabledBareIds.add(row.id)
             if (!productDocText.includes(`\`${row.id}\``)) {
               problems.push(`${doc.path}: bare vendor override "${row.id}" is missing from docs/contracts/product.md override ledger`)
             }
@@ -322,6 +345,9 @@ export function compositionHygieneProblems(input: {
             }
           }
         }
+      }
+      if (vendorPresetIds !== undefined) {
+        problems.push(...upstreamPresetCoverageProblems([...vendorPresetIds], [...disabledBareIds]))
       }
       for (const match of productDocText.matchAll(/^\|\s*`([a-z0-9-]+)`\s*\|/gm)) {
         const ledgerId = match[1]

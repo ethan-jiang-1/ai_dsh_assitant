@@ -66,3 +66,9 @@ configuration sets (a client copy of a server list, BUG-649/659).
 `## 修好定义` names: the row(s) added, the spelling(s) covered, the entry points covered, the
 explicitly accepted residual (with its reason), and the negative control that was watched go red.
 A fix that only replays the reported bug is a patch; a fix that adds the row closes the class.
+
+Also cover the three axes added by the 2026-12-20 Round-1 retro: **value domain** (`undefined`,
+`null`, `[]`, `""`, unknown enum, wrong type, parse failure), **representation** (aliases, wrapping,
+case, width, encoding), and **state/time** (failed / cancelled / undone / retried / restarted
+status and side effects: budget, staging, lock, file). Search for contrary existing tests/contracts
+with `rg` and write the disposition before `修复就绪`.

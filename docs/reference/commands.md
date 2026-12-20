@@ -17,7 +17,7 @@
 | `pnpm dup` | 检测 `packages` `checks` `tools` `probes` 的 TypeScript 精确克隆（`jscpd --config .jscpd.json packages checks tools probes`）；`tests/` 按 `.jscpd.json` 的 `ignore` 显式排除（夹具样板，实测纳入会产生 80 处克隆） |
 | `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 打包 `src/core` + Browser CJS 模块工厂 `__ModuleLoader__.load`） |
 | `pnpm clean` | 清除 `packages/dsh-smart-assistant/lib` |
-| `pnpm test` | `pnpm build` + Vitest 全量运行 |
+| `pnpm test` | `pnpm build` + Vitest 全量运行（默认 `maxWorkers: 3`，可用 `VITEST_MAX_WORKERS` 显式覆写；防并发负载把绿树误判红） |
 | `pnpm test:coverage` | `pnpm build` + Vitest 全量覆盖率报告 |
 | `pnpm test:spec` | 仅跑 `spec` lane（纯核、宿主、客户端与组合单测） |
 | `pnpm test:e2e` | 仅跑 `e2e` lane（裸 Node ESM 加载与运行时导出子进程校验） |
@@ -26,7 +26,8 @@
 | `pnpm verify` | 跑全量 V2 精兵门禁（总表见 `docs/policy.md`） |
 | `pnpm verify:fast` | 跳过慢速重建门禁的快速校验 |
 | `pnpm verify-notes-archive` | 只读校验 `notes/archived/manifest.json` 封条；加 `--write` 先证明旧封条仍匹配再追加新文件哈希 |
-| `pnpm check` | 收尾地板：`build` → `typecheck` → `lint` → `dup` → 全量 Vitest（含 `gate-sampling.test.ts`） → `verify` |
+| `pnpm check` | 收尾地板：`build` → `typecheck` → `lint` → `dup` → 车道语法校验（`--list`） → 全量 Vitest（含 `gate-sampling.test.ts`） → `verify` |
+| `pnpm check:quick` | 便宜门禁预检：`build` → `typecheck` → `lint` → `dup` → `verify:fast` → 车道语法校验（`--list`）；不进 945 条 Vitest，迭代中先跑它再进 `pnpm check` |
 | `pnpm check:ci` | CI 阻塞地板（与 `.github/workflows/ci.yml` 同一份清单，CI 只调它）：`prepare` → `vendor-artifacts` → `check` → `setup` → `cdp:journeys` → `walk:dirty` → `pack-parity` → `release-smoke` → `upgrade-smoke`。**不要把它命名为 `ci`**：`pnpm ci` 是 pnpm 内建的 `clean-install`，会静默跑成一次安装 |
 | `pnpm check:ui` | 前端改动的单条最小验证地板：`build` → `tests/client` spec → `verify:fast` → `cdp:journeys` → `walk:dirty` |
 | `pnpm e2e` | **最快 E2E 地板（~27s）**：`build` + `cdp:journeys` 的 12 条真浏览器冻结旅程（DOM + 磁盘 + 会话账本）。改动客户端后先跑这条 |
@@ -68,5 +69,6 @@
 | `pnpm sweep` | 分级巡检/清理 `runtime/tmp/` 与 `runtime/reports/evals/`（加 `--apply`、`--scratch`、`--all-tmp`、`--reports`） |
 | `pnpm backlog:gc` | `_backlog/_archive/` 三层物理代谢 GC（默认 `--dry-run`；`--apply` 落盘并写 `_backlog/_archive/ledger.json`，`--include-research` 处理超期调研，`--sync-readmes` 只同步归档索引，`suspended_*` 与 `notes/` 豁免） |
 | `pnpm backlog:history` | 只读查询 L1 `ledger.json`（`--list`）或按编号/slug 从 L0 工作树或 L2 Git 历史按需还原已出树卡片（`BUG-<id>` / `<slug>`，支持 `--file` / `--path-only`） |
+| `pnpm backlog:close-bug -- BUG-NNN` | 单入口收口缺陷卡：验证 `修复落地` + `审查：`/`去向：` + 非空 `## 修好定义` 后，同一次操作翻 frontmatter + 状态行为 `已修`、搬进 `_archive/fixed_bugs/` 并改两处索引；`--dry-run` 只验证，重复调用幂等 |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |
 | `pnpm probe:gates` | 闸门反向对照：在一次性克隆里按 [`gate-probes.baseline.json`](../../tools/maintenance/gate-probes.baseline.json) 注入门内缺陷，验证目标门**能被抓住**。取样层覆盖 Gate 1 / 2 / 3 / 4 / 8 / 9 / 10 / 11 / 13–16 共 12 道门；Gate 5 / 6 / 7 / 12 在克隆里本来就红（只有 `vendor/dsh` gitlink、没有 `lib/` 构建产物），注入无法与既有红因区分，其判据由 core 级单测兜底（详见 [`tools/maintenance/README.md`](../../tools/maintenance/README.md)）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |

@@ -150,6 +150,12 @@ export default defineConfig({
     pool: 'forks',
     isolate: true,
     fileParallelism: true,
+    // 2026-12-20 Round-1 retro: at the default parallelism the 131-file corpus starved
+    // `gate-sampling.test.ts` (180s) and `assembled-web-boot.spec.ts` (20s) into timeouts on a
+    // loaded laptop; both passed alone, and `VITEST_MAX_WORKERS=3` gave 945/945. Keep a bounded
+    // default (Vitest still lets its VITEST_MAX_WORKERS env override win) instead of letting a
+    // machine-dependent worker count decide whether the tree is green.
+    maxWorkers: 3,
     execArgv: process.allowedNodeEnvironmentFlags.has('--webstorage') ? ['--no-webstorage'] : [],
     testTimeout: 20_000,
     coverage: {

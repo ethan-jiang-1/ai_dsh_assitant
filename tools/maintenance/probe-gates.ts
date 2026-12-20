@@ -539,6 +539,40 @@ const PROBES: readonly GateProbeSpec[] = [
       writeFileSync(join(dir, 'tools/dev/probe-dsh-home.ts'), fixture)
     },
   },
+  {
+    id: 'gate-03-嵌套组-js禁用',
+    gate: 3,
+    expect: 'catch',
+    marker: 'executive-shell.patch.yml',
+    expectPattern: /disables native ui-sidebar/,
+    inject: (dir) => {
+      const patchFile = join(dir, 'packages/dsh-smart-assistant/patches/executive-shell.patch.yml')
+      writeFileSync(patchFile, `${readFileSync(patchFile, 'utf8')}\n- insert:\n    - id: probe-sidebar-group\n      name: cordis:group\n      group: true\n      config:\n        plugins:\n          - id: ui-sidebar\n            disabled: !!js "true"\n`)
+    },
+  },
+  {
+    id: 'gate-04-组内插件-跨档泄漏',
+    gate: 4,
+    expect: 'catch',
+    marker: 'cabinet-sealed: forbidden plugin @deepseek-ai/dsh-tool-web',
+    inject: (dir) => {
+      const patchFile = join(dir, 'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml')
+      writeFileSync(patchFile, `${readFileSync(patchFile, 'utf8')}\n- insert:\n    - id: preset-cabinet-sealed\n      name: '@deepseek-ai/dsh-agent-preset'\n      config:\n        id: cabinet-sealed\n        plugins:\n          - id: probe-group\n            name: cordis:group\n            group: true\n            config:\n              plugins:\n                - id: probe-web\n                  name: '@deepseek-ai/dsh-tool-web'\n`)
+    },
+  },
+  {
+    id: 'gate-09-可选链读-DSH_HOME',
+    gate: 9,
+    expect: 'catch',
+    marker: 'probe-env-read.ts',
+    expectPattern: /inherits ambient process\.env\.DSH_HOME directly/,
+    inject: (dir) => {
+      // Assembled at runtime: Gate 9 scans tools/ for the same spelling, so a literal here would
+      // trip on its own fixture and mask the signal (same pattern as the probe above).
+      const fixture = ['export const probeHome = process.env?.', '[', "'DSH_HOME'", ']', '\n'].join('')
+      writeFileSync(join(dir, 'tools/dev/probe-env-read.ts'), fixture)
+    },
+  },
 ]
 
 interface ProbeRunRow {

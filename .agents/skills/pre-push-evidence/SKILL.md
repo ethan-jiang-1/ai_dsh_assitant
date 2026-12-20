@@ -75,7 +75,7 @@ harness commands. This skill selects this repo's commands.
 
 ## Change-surface supplemental gates (beyond `pnpm check`)
 
-`pnpm check` (`typecheck` → `lint` → `dup` → `test` → `verify`) is the universal floor, NOT the ceiling for packaging, browser, or script surfaces:
+Before the first full run, call `pnpm check:quick` (`build` → `typecheck` → `lint` → `dup` → `verify:fast` → test-lane grammar); it is the cheap syntax/ledger gate that would otherwise fail after the 945-test corpus. `pnpm check` (`typecheck` → `lint` → `dup` → lane grammar → `test` → `verify`) is the universal floor, NOT the ceiling for packaging, browser, or script surfaces:
 
 | If your diff touches… | Mandatory extra verification before commit/push |
 |---|---|
@@ -88,6 +88,6 @@ Optional local safety net: `pnpm install-hooks -- --install` wires `.git/hooks/p
 
 ## Finish line
 
-`pnpm check` (`typecheck` → `lint` → `dup` → `test` → `verify`) is the floor for every slice. Add the extra live
+`pnpm check` (`typecheck` → `lint` → `dup` → lane grammar → `test` → `verify`) is the floor for every slice. Add the extra live
 rows from [docs/testing.md](../../../docs/testing.md) and the table above that actually catch *this*
 regression, and stop there.

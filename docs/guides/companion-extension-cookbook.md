@@ -106,7 +106,8 @@ export function apply(ctx: Context): void {
 
 ```sh
 pnpm docs:atlas       # 重新派生 docs/reference/customization-atlas.generated.md
-pnpm check            # build + typecheck + lint + dup + vitest (含 Rung 1–5) + verify (17 项门禁)
+pnpm check:quick      # 便宜门禁预检（build/typecheck/lint/dup/verify:fast/车道语法）
+pnpm check            # build + typecheck + lint + dup + 车道语法 + vitest (含 Rung 1–5) + verify (17 项门禁)
 pnpm probe:gates      # 确认全量门禁负控探针仍能抓红
 pnpm e2e              # 12 条真浏览器冻结旅程
 pnpm install-parity   # real tarball 打包 + 干净 Web profile 安装与 --dump-config 验证
