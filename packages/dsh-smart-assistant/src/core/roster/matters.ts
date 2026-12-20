@@ -24,7 +24,7 @@ export const LEGACY_MATTER_STATUS_DONE = 'done' as const
 export const MATTERS_RELATIVE_PATH = join('shared', 'matters.json')
 const VALID_STATUSES = new Set<string>(['active', 'waiting_approval', 'pending_confirm', 'turned', 'delivered', 'archived', LEGACY_MATTER_STATUS_DONE])
 const VALID_CONTRACT_STATES = new Set<string>(['draft', 'review', 'confirmed'])
-const MAX_MATTERS = 1000
+export const MAX_MATTERS = 1000
 const MAX_PENDING_ITEMS = 20
 /** Continuation window during which the model may auto-reopen an archived Matter via `cabinet_open_matter`. */
 export const MATTER_ARCHIVE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
@@ -36,7 +36,8 @@ export function isMatterWithinContinuationWindow(
 ): boolean {
   if (matter.status !== 'archived') return true
   const updatedMs = Date.parse(matter.updatedAt)
-  return Number.isFinite(updatedMs) && nowMs - updatedMs <= MATTER_ARCHIVE_WINDOW_MS
+  // Round-2 BUG-739: a future-dated updatedAt must not count as "just archived" (negative age).
+  return Number.isFinite(updatedMs) && nowMs >= updatedMs && nowMs - updatedMs <= MATTER_ARCHIVE_WINDOW_MS
 }
 
 /** Migrate legacy statuses on read (in place once the next commit persists the record). */
@@ -147,20 +148,17 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
 export function trimMatterRecords(matters: readonly MatterRecord[], maxMatters = MAX_MATTERS): readonly MatterRecord[] {
   if (matters.length <= maxMatters) return matters
   const activeCount = matters.filter(m => m.status !== 'archived').length
-  let archivedBudget = Math.max(0, maxMatters - activeCount)
-  const kept: MatterRecord[] = []
-  for (let i = matters.length - 1; i >= 0; i -= 1) {
-    const m = matters[i]
-    if (m === undefined) continue
-    if (m.status !== 'archived') {
-      kept.push(m)
-    } else if (archivedBudget > 0) {
-      kept.push(m)
-      archivedBudget -= 1
-    }
-  }
-  kept.reverse()
-  return kept
+  const archivedBudget = Math.max(0, maxMatters - activeCount)
+  if (archivedBudget === 0) return matters.filter(m => m.status !== 'archived')
+  // Round-2 BUG-730: keep the newest archived records by updatedAt, not the tail of the array
+  // (which is creation order — a reopened + re-archived old matter would be dropped first).
+  const archivedByNewest = matters
+    .map((m, index) => ({ m, index }))
+    .filter(({ m }) => m.status === 'archived')
+    .sort((a, b) => (Date.parse(b.m.updatedAt) || 0) - (Date.parse(a.m.updatedAt) || 0) || b.index - a.index)
+    .slice(0, archivedBudget)
+  const keepArchived = new Set(archivedByNewest.map(({ index }) => index))
+  return matters.filter((m, index) => m.status !== 'archived' || keepArchived.has(index))
 }
 
 export function saveMatters(dataDir: string, matters: readonly MatterRecord[]): void {

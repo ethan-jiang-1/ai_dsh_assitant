@@ -21,6 +21,7 @@ import {
   isDeliverableClosedOrVoid,
   isMatterWithinContinuationWindow,
   isSubstantiveSummary,
+  MAX_MATTERS,
   mergePendingItems,
   readDeliverableBundle,
   resolveCanonicalSync,
@@ -835,6 +836,12 @@ export class MatterCoordinator {
     const existing = host.getMatters().find(m => m.status !== 'archived' && normalizeMatterTitle(m.title) === normKey)
     if (existing !== undefined) {
       return this.forwardMatterUpdate(existing, input, cleanBrief)
+    }
+    // Round-2 BUG-740: MAX_MATTERS is a real ceiling. trimMatterRecords never drops active
+    // records, so new active matters are refused once the cap is reached (archive one first).
+    const activeCount = host.getMatters().filter(m => m.status !== 'archived').length
+    if (activeCount >= MAX_MATTERS) {
+      throw new CabinetDomainError('CONFLICT', 409, `未归档事项已达上限 ${String(MAX_MATTERS)} 件；请先归档已交卷事项后再新建。`)
     }
 
     const primary = resolvePrimarySeat(host.getManifest())
