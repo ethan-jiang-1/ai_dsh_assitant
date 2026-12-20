@@ -77,6 +77,8 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-730](BUG-730-trim-matter-records-keeps-by-creation-order-drops-newest-archive.md) | trim 按创建序而非 updatedAt → 刚归档的旧事项被裁掉 | 2026-12-21 |
 | [BUG-739](BUG-739-is-matter-window-accepts-future-updatedAt.md) | isMatterWithinContinuationWindow 不拒未来 updatedAt | 2026-12-21 |
 | [BUG-740](BUG-740-active-matters-over-1000-not-trimmed.md) | activeCount > 1000 时 trimMatterRecords 无上限 | 2026-12-21 |
+| [BUG-716](BUG-716-session-recall-external-meta-outside-untrusted-wrapper.md) | session_recall 外源 meta 标题在 `<untrusted_external_data>` 包裹之外 | 2026-12-21 |
+| [BUG-717](BUG-717-session-recall-title-meta-newline-forged-hit-line.md) | 元数据标题未转义，换行+引号可伪造第二条命中行 | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

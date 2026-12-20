@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-716：session_recall 外源命中的新 meta 标题落在 `<untrusted_external_data>` 包裹之外（taint 洗白通道）
 
-> 严重级别：P1（外源/污点会话的标题与 owner 标题被原样拼在 untrusted wrapper 之外，模型会把外部内容当可信文本）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P1（外源/污点会话的标题与 owner 标题被原样拼在 untrusted wrapper 之外，模型会把外部内容当可信文本）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — 新回归 2/2 绿 · ifc-taint-hardening 16/16 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -41,3 +41,15 @@ source: contract
 - 方案 A：`isExternal` 时整条（metaTag + body）一起 `wrapUntrustedExternalContent`，meta 也进同一包裹（代价：包装内含引号/换行需同步转义）。
 - 方案 B：对 untrusted 命中不输出 title/ownerTitle，只留 seat/status（代价：损失富化信息）。
 - 方案 C：统一 `escapeMeta + wrap` 单点：meta 标题转义后仍与 excerpt 一起包裹（代价：改 golden 输出，需要快照 refresh 人工过目）。
+
+## 修好定义
+
+- 值域：isExternal true/false；`cabinet-external` preset 与 `taint.untrustedInput` 两条 external 路；空 excerpt；sealed 命中不受影响（`tests/host/round2-r3-recall-meta-framing.spec.ts` 的 `it('BUG-716 …')`）。
+- 表示：同一外源文本无论落在 meta 还是 excerpt 都在同一个 `<untrusted_external_data source="session:<id>">…</…>` 内；source label 不变。
+- 时序：不适用（纯输出）。
+- 相反证据：现有 `tests/host/ifc-taint-hardening.spec.ts` 的 `toContain('<untrusted_external_data')` 断言仍绿；`wrapUntrustedExternalContent` 本身不改。
+
+## 修复落地（2026-12-21）
+
+- 变更：`verify-tool.ts` 的 session_recall 输出改为整条命中行（含 metaTag）经 `wrapUntrustedExternalContent(session:<id>, line)` 包裹，不再只包 excerpt。
+- 回归：`tests/host/round2-r3-recall-meta-framing.spec.ts` → `it('BUG-716 session_recall wraps the whole external hit line (meta included) in untrusted framing')`。

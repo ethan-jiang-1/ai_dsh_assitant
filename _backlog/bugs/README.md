@@ -28,8 +28,6 @@
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
 | [BUG-715](BUG-715-batch-archive-partial-failure-close-without-undo.md) | P1 | contract | 排查中 | 批量归档 close 成功 + archive 失败 → 已 archived 却报失败且不在「撤销全部」 |
-| [BUG-716](BUG-716-session-recall-external-meta-outside-untrusted-wrapper.md) | P1 | contract | 排查中 | session_recall 外源 meta 标题在 `<untrusted_external_data>` 包裹之外 |
-| [BUG-717](BUG-717-session-recall-title-meta-newline-forged-hit-line.md) | P1 | contract | 排查中 | 元数据标题未转义，换行+引号可伪造第二条命中行 |
 | [BUG-718](BUG-718-session-recall-cjk-fallback-48-candidate-cap-drops-sessions.md) | P1 | contract | 排查中 | CJK fallback 48 候选硬截断 + 桶优先级，静默丢 otherSessions/旧命中 |
 | [BUG-720](BUG-720-board-fold-toggle-during-search-persists-inverted-fold.md) | P1 | contract | 排查中 | 搜索中折叠开关是 no-op 却写反 fold，清空后不恢复折叠态 |
 | [BUG-721](BUG-721-interrupted-dispatch-shown-as-ready-in-role-projection.md) | P1 | contract | 排查中 | interrupted 派单计为待确认告警，角色投影却报 ready |

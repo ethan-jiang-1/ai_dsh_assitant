@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-717：session_recall 元数据标题未转义（引号/换行），可伪造第二条命中行并冒充 sealed 会话
 
-> 严重级别：P1（模型可见的工具输出格式可被标题里的换行/引号注入伪造命中行，诱导调用方误信 `preset=cabinet-sealed` 等标签）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：排查中
+> 严重级别：P1（模型可见的工具输出格式可被标题里的换行/引号注入伪造命中行，诱导调用方误信 `preset=cabinet-sealed` 等标签）｜发现：2026-12-21（Round-2 第一轮对抗审计）｜状态：已修 ｜ 审查：agent — 新回归 2/2 绿 · ifc-taint-hardening 16/16 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -44,3 +44,15 @@ source: contract
 - 方案 A：标题走 `JSON.stringify` 或转义 `"`/`\`/换行（代价：输出形如 `title="…"` 的既有断言需更新）。
 - 方案 B：把标题折叠为单行（`\s+→' '`）并限长后再拼（代价：标题信息有损）。
 - 方案 C：`openMatter` 落盘即 normalize（如 session title 的 cleanTitleText），出口统一 `escapeMeta`（代价：改写入点需兼容旧数据）。
+
+## 修好定义
+
+- 值域：title 含 `"` / `\` / `\n` / `\r` / tab / 超长；matter.title、ownerTitle、topicTitle、seatLabel、deliverables 五处同判（`tests/host/round2-r3-recall-meta-framing.spec.ts` 的 `it('BUG-717 …')`）。
+- 表示：转义后 `\"` 不结束 `title="…"`；换行折叠为空格，不产生新的 `- session=` 行；无特殊字符的标题输出与原来一致。
+- 时序：不适用。
+- 相反证据：现有 `ifc-taint-hardening` 的 `[matter | title="近期归档收购案" …]` 断言不变（无特殊字符时字节相同）。
+
+## 修复落地（2026-12-21）
+
+- 变更：`verify-tool.ts` 新增 `recallMetaValue()`：`\`→`\\`、`"`→`\"`、`\r\n\t` 折叠为空格；matter.title / ownerTitle / topicTitle / seatLabel / deliverables 五处统一转义。
+- 回归：`tests/host/round2-r3-recall-meta-framing.spec.ts` → `it('BUG-717 session_recall escapes quotes and newlines in hit metadata titles')`。

@@ -101,6 +101,11 @@ function renderSearchText(_args: unknown, value: { readonly text: string }): [{ 
   return [{ type: 'text', text: value.text }]
 }
 
+/** Escape a metadata value for the single-line `key="value"` session_recall frame (Round-2 BUG-717). */
+function recallMetaValue(value: string): string {
+  return value.replace(/\\/gu, '\\\\').replace(/"/gu, '\\"').replace(/[\r\n\t]+/gu, ' ').trim()
+}
+
 interface RecallHit {
   readonly header: SessionHeader
   readonly bestMatch: { readonly seq: number; readonly snippet: string }
@@ -669,36 +674,36 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             if (mArchived && !reopenable) hasManualRestoreArchive = true
             const parts = [
               'matter',
-              `title="${m.title}"`,
+              `title="${recallMetaValue(m.title)}"`,
               `status=${mArchived ? 'archived' : m.status}`,
               reopenable ? `matterId=${m.matterId}` : 'archived>30d',
-              ...(m.deliverableDirs.length > 0 ? [`deliverables=${m.deliverableDirs.join(',')}`] : []),
+              ...(m.deliverableDirs.length > 0 ? [`deliverables=${recallMetaValue(m.deliverableDirs.join(','))}`] : []),
             ]
             metaTag = ` [${parts.join(' | ')}]`
           } else if (meta.kind === 'subagent') {
             const parts = [
               'subagent',
-              `seat="${meta.seatLabel}"`,
-              ...(meta.ownerTitle !== undefined ? [`matter="${meta.ownerTitle}"`] : []),
+              `seat="${recallMetaValue(meta.seatLabel)}"`,
+              ...(meta.ownerTitle !== undefined ? [`matter="${recallMetaValue(meta.ownerTitle)}"`] : []),
               ...(isArchived ? ['archived'] : []),
             ]
             metaTag = ` [${parts.join(' | ')}]`
           } else if (meta.kind === 'seat') {
-            const parts = ['seat', `seat="${meta.seatLabel}"`, ...(meta.retired || isArchived ? ['archived'] : [])]
+            const parts = ['seat', `seat="${recallMetaValue(meta.seatLabel)}"`, ...(meta.retired || isArchived ? ['archived'] : [])]
             metaTag = ` [${parts.join(' | ')}]`
           } else if (meta.kind === 'topic') {
             if (isArchived) hasManualRestoreArchive = true
             const topicTitle = topicTitles.get(hitSid)
-            const parts = ['topic', ...(topicTitle !== undefined ? [`title="${topicTitle}"`] : []), ...(isArchived ? ['archived'] : [])]
+            const parts = ['topic', ...(topicTitle !== undefined ? [`title="${recallMetaValue(topicTitle)}"`] : []), ...(isArchived ? ['archived'] : [])]
             metaTag = ` [${parts.join(' | ')}]`
           } else {
             metaTag = isArchived ? ' [session | archived]' : ''
           }
           const excerpt = hit.bestMatch.snippet.trim()
-          const body = isExternal
-            ? wrapUntrustedExternalContent(`session:${hit.header.id}`, excerpt)
-            : excerpt
-          formatted.push(`- session=${hit.header.id} (preset=${preset}, seq=${hit.bestMatch.seq})${metaTag}:\n  ${body}`)
+          const line = `- session=${hit.header.id} (preset=${preset}, seq=${hit.bestMatch.seq})${metaTag}:\n  ${excerpt}`
+          // Round-2 BUG-716: the whole hit line (meta titles included) is external data, not only
+          // the excerpt. Wrapping the line keeps the metadata inside the untrusted frame.
+          formatted.push(isExternal ? wrapUntrustedExternalContent(`session:${hit.header.id}`, line) : line)
         }
         if (hasReopenableArchivedMatter || hasManualRestoreArchive) {
           formatted.push(
