@@ -5,11 +5,11 @@ opened: 2026-12-20
 
 # 收口：Round-1 复盘后的测试资产、门禁与流程加固
 
-> 立卡：2026-12-20 ｜ 状态：已结 ｜ 类型：Task ｜ 可关闭：是 ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — S1–S7 有落盘 + 负控，`pnpm check` 953/953 + 17/17，`pnpm probe:gates` 29/29 ｜ 结案：2026-12-20 ｜ 授权：用户 2026-12-20 明示「…最终还是要出issue，然后落地…setup goal 来推动吧，静默自主执行，遇到困难自行克服」 ｜ 来源：[Round-1 复盘研究](../research/261220-round1-remediation-retro/README.md)
+> 立卡：2026-12-20 ｜ 状态：已结 ｜ 类型：Task ｜ 可关闭：是 ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — S1–S7 有落盘 + 负控，`pnpm check` 953/953 + 17/17，`pnpm probe:gates` 29/29 ｜ 结案：2026-12-20 ｜ 授权：用户 2026-12-20 明示「…最终还是要出issue，然后落地…setup goal 来推动吧，静默自主执行，遇到困难自行克服」 ｜ 来源：[Round-1 复盘研究](../../research/261220-round1-remediation-retro/README.md)
 
 **问题与期望结果：** Round-1 43 项 P0/P1 由合同定向探索抓出，既有门禁 0 张；修复中 4 次全量 `pnpm check` 未一次通过（静态门禁/旧测试合同/命名/并发超时），且写进 docs 的矩阵行义务 43 张卡 0 张落地。期望把复盘候选变成 repo 的常设防线：缺陷卡填写点强制三轴与相反证据、门禁有结构变异负控且上游新面未归类即红、共享对抗语料、便宜的 check 早反馈、全量测试有界并发，以及收口状态翻转的单入口。
 
-**当前情况：** 研究已定性（[复盘正文](../research/261220-round1-remediation-retro/261220-round1-remediation-retro.md)）。S1–S7 已全部落地（见切片台账）：缺陷卡模板/`report-bug`/`docs/testing.md` 四轴；Gate 3/4/9 结构变体负控 + 29/29 探针 + Gate 8 上游 preset 未归类即红；共享对抗语料；`check:quick` + 车道预检；`backlog:close-bug` 单入口收口；Vitest `maxWorkers: 2` 与负载等待余量。最终 `pnpm check` → 953/953 + 17/17，`pnpm probe:gates` → 29/29。
+**当前情况：** 研究已定性（[复盘正文](../../research/261220-round1-remediation-retro/261220-round1-remediation-retro.md)）。S1–S7 已全部落地（见切片台账）：缺陷卡模板/`report-bug`/`docs/testing.md` 四轴；Gate 3/4/9 结构变体负控 + 29/29 探针 + Gate 8 上游 preset 未归类即红；共享对抗语料；`check:quick` + 车道预检；`backlog:close-bug` 单入口收口；Vitest `maxWorkers: 2` 与负载等待余量。最终 `pnpm check` → 953/953 + 17/17，`pnpm probe:gates` → 29/29。
 
 **未决问题：** 无。S1–S7 均按研究排序落地；若切片越小越早回报，按 S1 → S5 → S7 → S2 → S3 → S4 → S6 的次序也可。
 
