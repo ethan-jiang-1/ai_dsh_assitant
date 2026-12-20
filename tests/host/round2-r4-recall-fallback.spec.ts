@@ -10,13 +10,6 @@ afterEach(async () => {
   await Promise.all(harnesses.splice(0).map(h => h.dispose()))
 })
 
-interface StubSessionQuery {
-  searchSessions: unknown
-  listSessions: unknown
-  filterEvents: unknown
-  readTitleSnapshots: unknown
-}
-
 function makeHeader(id: string, cwd: string, agentPreset = 'cabinet-general') {
   return { id: SessionId(id), version: 4 as const, createdAt: Date.now(), isSeeded: false, cwd, agentPreset }
 }
@@ -26,11 +19,13 @@ function rec(id: string, cwd: string) {
 }
 
 function hit(id: string, cwd: string, snippet: string) {
-  return { header: makeHeader(id, cwd), bestMatch: { seq: 1, snippet } }
-}
-
-function stubQuery(h: RealCabinetHarness): StubSessionQuery {
-  return h.ctx.get('sessionQuery') as unknown as StubSessionQuery
+  return {
+    header: makeHeader(id, cwd), live: true, persisted: true,
+    bestMatch: {
+      sessionId: SessionId(id), seq: 1 as never, type: 'assistant/message' as const, time: Date.now(),
+      surface: 'current' as const, snippet,
+    },
+  }
 }
 
 describe('Round-2 R4: CJK fallback recall quality and cost', () => {
@@ -47,7 +42,7 @@ describe('Round-2 R4: CJK fallback recall quality and cost', () => {
     const caller = await h.createAgent({
       sessionId: 'r4-725-caller', cwd: h.deskDir, presetId: 'cabinet-general', seatId: chief.id,
     })
-    const sq = stubQuery(h)
+    const sq = h.ctx.get('sessionQuery')!
     sq.searchSessions = async () => ({ items: [hit('decoy-fts', h.deskDir, 'Acquisition decoy snippet')] })
     sq.listSessions = async () => [rec('sess-r4-matter-latin', h.deskDir), rec('decoy-fts', h.deskDir)]
     let filterCalls = 0
@@ -71,13 +66,13 @@ describe('Round-2 R4: CJK fallback recall quality and cost', () => {
     const caller = await h.createAgent({
       sessionId: 'r4-718-caller', cwd: h.deskDir, presetId: 'cabinet-general', seatId: chief.id,
     })
-    const sq = stubQuery(h)
+    const sq = h.ctx.get('sessionQuery')!
     const deskTopics = Array.from({ length: 48 }, (_, i) => rec(`desk-topic-${String(i)}`, h.deskDir))
     sq.searchSessions = async () => ({ items: [hit('fts-only', h.deskDir, '冷链 FTS 命中')] })
     sq.listSessions = async () => [...deskTopics, rec('other-session', '/tmp')]
     sq.filterEvents = async (sessionId: unknown) => String(sessionId) === 'other-session'
       ? [{
-        sessionId: SessionId('other-session'), seq: 3, type: 'assistant/message', time: Date.now(),
+        sessionId: SessionId('other-session'), seq: 3 as never, type: 'assistant/message', time: Date.now(),
         surface: 'current', text: '冷链运输成本下降，值得回顾。',
       }]
       : []
@@ -98,7 +93,7 @@ describe('Round-2 R4: CJK fallback recall quality and cost', () => {
     const caller = await h.createAgent({
       sessionId: 'r4-736-caller', cwd: h.deskDir, presetId: 'cabinet-general', seatId: chief.id,
     })
-    const sq = stubQuery(h)
+    const sq = h.ctx.get('sessionQuery')!
     let requestedLimit = 0
     sq.searchSessions = async (req: { limit?: number }) => {
       requestedLimit = req.limit ?? 0
@@ -129,11 +124,11 @@ describe('Round-2 R4: CJK fallback recall quality and cost', () => {
     const caller = await h.createAgent({
       sessionId: 'r4-737-caller', cwd: h.deskDir, presetId: 'cabinet-general', seatId: chief.id,
     })
-    const sq = stubQuery(h)
+    const sq = h.ctx.get('sessionQuery')!
     sq.searchSessions = async () => ({ items: [] })
     sq.listSessions = async () => [rec('sess-r4-title', h.deskDir)]
     sq.filterEvents = async () => [{
-      sessionId: SessionId('sess-r4-title'), seq: 1, type: 'assistant/message', time: Date.now(),
+      sessionId: SessionId('sess-r4-title'), seq: 1 as never, type: 'assistant/message', time: Date.now(),
       surface: 'current', text: '本季经营复盘与渠道梳理。',
     }]
     sq.readTitleSnapshots = async () => []
@@ -154,7 +149,7 @@ describe('Round-2 R4: CJK fallback recall quality and cost', () => {
     const caller = await h.createAgent({
       sessionId: 'r4-734-caller', cwd: h.deskDir, presetId: 'cabinet-general', seatId: chief.id,
     })
-    const sq = stubQuery(h)
+    const sq = h.ctx.get('sessionQuery')!
     sq.searchSessions = async () => ({ items: [] })
     sq.listSessions = async () => [rec('r4-734-topic-a', h.deskDir), rec('r4-734-topic-b', h.deskDir)]
     sq.filterEvents = () => new Promise(() => { /* never resolves */ })
