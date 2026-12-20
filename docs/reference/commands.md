@@ -17,7 +17,7 @@
 | `pnpm dup` | 检测 `packages` `checks` `tools` `probes` 的 TypeScript 精确克隆（`jscpd --config .jscpd.json packages checks tools probes`）；`tests/` 按 `.jscpd.json` 的 `ignore` 显式排除（夹具样板，实测纳入会产生 80 处克隆） |
 | `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 打包 `src/core` + Browser CJS 模块工厂 `__ModuleLoader__.load`） |
 | `pnpm clean` | 清除 `packages/dsh-smart-assistant/lib` |
-| `pnpm test` | `pnpm build` + Vitest 全量运行（默认 `maxWorkers: 3`，可用 `VITEST_MAX_WORKERS` 显式覆写；防并发负载把绿树误判红） |
+| `pnpm test` | `pnpm build` + Vitest 全量运行（默认 `maxWorkers: 2`，可用 `VITEST_MAX_WORKERS` 显式覆写；防并发负载把绿树误判红） |
 | `pnpm test:coverage` | `pnpm build` + Vitest 全量覆盖率报告 |
 | `pnpm test:spec` | 仅跑 `spec` lane（纯核、宿主、客户端与组合单测） |
 | `pnpm test:e2e` | 仅跑 `e2e` lane（裸 Node ESM 加载与运行时导出子进程校验） |

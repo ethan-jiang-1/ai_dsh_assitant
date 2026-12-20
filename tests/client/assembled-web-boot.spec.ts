@@ -18,6 +18,9 @@ import {
 } from './helpers/assembled-web-boot'
 
 installCabinetAssembledBootEnv()
+// Loaded full-corpus runs can starve this 66-module assembled boot (same suite: ~16s alone, ~88s
+// while the queue is busy on 2026-12-20). The assertions stay strict; only the wait headroom is
+// raised so a loaded CPU cannot turn a pass into a false-timeout failure.
 
 describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 Client)', () => {
   it('activates every composed plugin with zero web boot warnings, mounts Cabinet shell over real AppFrame, and uses document-relative api/cabinet.state', async () => {
@@ -33,7 +36,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
       expect(document.querySelector('[data-slot="root"]')).not.toBeNull()
       expect(document.querySelector('[data-testid="dsha-home-anchor"]')).not.toBeNull()
       expect(document.querySelector('[data-testid="dsha-footer-utils"]')).not.toBeNull()
-    }, { timeout: 10_000 })
+    }, { timeout: 30_000 })
 
     // Every client fetch emitted by our bundle stays document-relative (`api/cabinet.*`, never `/api/cabinet.*`)
     const cabinetCalls = app.fetchCalls.filter(c => c.url.includes('cabinet.'))
@@ -56,7 +59,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
       expect(document.querySelector('[data-slot="root"]')).not.toBeNull()
       expect(document.querySelector('[data-testid="dsha-home-anchor"]')).not.toBeNull()
       expect(document.querySelector('[data-testid="dsha-footer-utils"]')).not.toBeNull()
-    }, { timeout: 10_000 })
+    }, { timeout: 30_000 })
 
     // Open real dsh-web-app Settings modal via Account menu -> Settings (BUG-454)
     const accountBtn = [...document.querySelectorAll<HTMLButtonElement>('button')]
@@ -68,12 +71,12 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
         .find(el => (el.textContent ?? '').includes('设置') || (el.textContent ?? '').includes('Settings'))
       expect(settingsItem).toBeDefined()
       settingsItem!.click()
-    }, { timeout: 5_000 })
+    }, { timeout: 30_000 })
     await waitFor(() => {
       const dialog = document.querySelector('[role="dialog"]')
       expect(dialog).not.toBeNull()
       expect(dialog?.textContent ?? '').not.toMatch(/Developer tools|开发者工具/i)
-    }, { timeout: 5_000 })
+    }, { timeout: 30_000 })
 
     const rootSlot = document.querySelector('[data-slot="root"]')
     expect(rootSlot).not.toBeNull()
@@ -83,7 +86,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
     await waitFor(() => {
       expect(rootSlot?.isConnected).toBe(true)
       expect(document.querySelector('[data-testid="dsha-home-anchor"]')).not.toBeNull()
-    }, { timeout: 5_000 })
+    }, { timeout: 30_000 })
   })
 
   it('enforces a closed-set audit over live DSH client slots, shortcuts, context-menu kinds, and theme tokens', async () => {
@@ -96,7 +99,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
       expect(ctx?.get?.('shortcuts')).toBeDefined()
       expect(ctx?.get?.('contextMenus')).toBeDefined()
       expect(ctx?.get?.('theme')).toBeDefined()
-    }, { timeout: 10_000 })
+    }, { timeout: 30_000 })
 
     const ctx = app.ctx()!
     const slots = ctx.get!('slots') as {
@@ -189,7 +192,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
         expect(document.querySelector('[data-testid="dsha-brand-name"]')?.textContent).toBe('Executive Cabinet')
         expect(document.querySelector('[data-testid="dsha-home-anchor"]')).not.toBeNull()
         expect(document.querySelector('[data-testid="dsha-footer-utils"]')).not.toBeNull()
-      }, { timeout: 10_000 })
+      }, { timeout: 30_000 })
 
       const cabinetText = [...document.querySelectorAll('[data-testid^="dsha-"]')]
         .map(el => el.textContent ?? '')
@@ -204,7 +207,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
       expect(document.querySelector('[data-slot="root"]')).not.toBeNull()
       expect(document.querySelector('[data-testid="dsha-home-anchor"]')).not.toBeNull()
       expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).not.toBeNull()
-    }, { timeout: 10_000 })
+    }, { timeout: 30_000 })
 
     const cabinetCalls = app.fetchCalls.filter(c => c.url.includes('cabinet.'))
     expect(cabinetCalls.length).toBeGreaterThan(0)

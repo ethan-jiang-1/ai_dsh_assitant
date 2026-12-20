@@ -152,12 +152,17 @@ export default defineConfig({
     fileParallelism: true,
     // 2026-12-20 Round-1 retro: at the default parallelism the 131-file corpus starved
     // `gate-sampling.test.ts` (180s) and `assembled-web-boot.spec.ts` (20s) into timeouts on a
-    // loaded laptop; both passed alone, and `VITEST_MAX_WORKERS=3` gave 945/945. Keep a bounded
-    // default (Vitest still lets its VITEST_MAX_WORKERS env override win) instead of letting a
-    // machine-dependent worker count decide whether the tree is green.
-    maxWorkers: 3,
+    // loaded laptop; both passed alone, and `VITEST_MAX_WORKERS=3` was 945/945 at the time. After
+    // the retro suite grew to 953 tests, 3 still flaked two locales + one settlement timeout; 2
+    // passed all 953/953 (578.9s, 2026-12-20). Keep a bounded default (Vitest still lets its
+    // VITEST_MAX_WORKERS env override win) instead of letting a machine-dependent worker count
+    // decide whether the tree is green.
+    maxWorkers: 2,
     execArgv: process.allowedNodeEnvironmentFlags.has('--webstorage') ? ['--no-webstorage'] : [],
-    testTimeout: 20_000,
+    // 2026-12-20 retro: the assembled client boot can take >10s to become ready when a second
+    // corpus worker is busy; waits were raised to 30s and the per-test headroom to 60s. These are
+    // load-headroom budgets, not weaker assertions (the same strict selectors still gate success).
+    testTimeout: 60_000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json-summary'],

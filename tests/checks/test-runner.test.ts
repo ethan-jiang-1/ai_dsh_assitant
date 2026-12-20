@@ -187,7 +187,7 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     // suites from different files in the same process and let one leak into another.
     expect(config).toMatch(/\n\s*pool:\s*'forks',/)
     expect(config).toMatch(/\n\s*isolate:\s*true,/)
-    expect(config).toMatch(/\n\s*maxWorkers:\s*3,/)
+    expect(config).toMatch(/\n\s*maxWorkers:\s*2,/)
   })
 
   it('blocks empty/RegExp.test-only and .skip suites in real subprocess runs, and supports --quiet backpressure', () => {

@@ -37,7 +37,7 @@ function finalAssistantText(session: { deriveMessages(): readonly { role: string
     .join('')
 }
 
-async function waitForSubagentSettlement(fn: () => boolean, timeoutMs = 4_000): Promise<void> {
+async function waitForSubagentSettlement(fn: () => boolean, timeoutMs = 15_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (!fn()) {
     if (Date.now() >= deadline) throw new Error('timed out waiting for async settlement')
