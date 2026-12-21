@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261221-quality-at-commit-hardening](261221-quality-at-commit-hardening.md) | Task | 推敲中 | 提交时质量硬化：四轮 177 张卡 → fresh-context 反方复核 + 类级矩阵 + 变异/PBT 试点 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
