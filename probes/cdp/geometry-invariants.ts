@@ -909,7 +909,10 @@ const ZH_LEAK_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
   ['MEMORY.md', /MEMORY\.md/iu],
   ['write/edit', /write\/edit/iu],
   ['inbox', /\binbox\b/iu],
-  ['Markdown', /Markdown/iu],
+  // Upstream CodeToolbar (`vendor/dsh/.../CodeToolbar.tsx`) renders the lowercase syntax badge
+  // `markdown` alone on its own line for `.md` DiffBlocks; still flag capitalized `Markdown`
+  // anywhere and lowercase `markdown` whenever it appears inside prose.
+  ['Markdown', /Markdown|[^\s]markdown|markdown[^\s]|[ \t]markdown|markdown[ \t]/u],
   ['UTC label', /（UTC）/u],
   ['raw scope enum', /作用域\s+preference/iu],
   ['legacy 记忆与成果', /记忆与成果/u],
