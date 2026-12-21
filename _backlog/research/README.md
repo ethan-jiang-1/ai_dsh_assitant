@@ -77,7 +77,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261221-quality-at-commit](261221-quality-at-commit/README.md) | 如何把质量前移到提交时刻（四轮 177 张缺陷卡 → 常驻防线） | [261221-quality-at-commit-hardening](../issues/261221-quality-at-commit-hardening.md) | [261221-quality-at-commit.md](261221-quality-at-commit/261221-quality-at-commit.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261221-quality-at-commit-hardening](261221-quality-at-commit-hardening.md) | Task | 待落地 | 提交时质量硬化：构造性防错重构 + 域内不变量套件 + 分级 fresh-context 4 枪对抗复核 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

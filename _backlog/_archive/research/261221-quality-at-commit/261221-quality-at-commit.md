@@ -5,7 +5,7 @@ intent: 用本仓四轮缺陷档案与外部研究证据，回答“如何把质
 
 # 提交时质量：从四轮 177 张缺陷卡到常驻防线
 
-观察对象：`_backlog/_archive/fixed_bugs/` 的 177 张已修卡（`BUG-671`–`BUG-847`）、四轮 audit / remediation 收口卡、[`docs/testing.md`](../../../docs/testing.md)、[`docs/policy.md`](../../../docs/policy.md)、Round-1 复盘研究（`_backlog/_archive/research/261220-round1-remediation-retro/`）与外部文献。
+观察对象：`_backlog/_archive/fixed_bugs/` 的 177 张已修卡（`BUG-671`–`BUG-847`）、四轮 audit / remediation 收口卡、[`docs/testing.md`](../../../../docs/testing.md)、[`docs/policy.md`](../../../../docs/policy.md)、Round-1 复盘研究（`_backlog/_archive/research/261220-round1-remediation-retro/`）与外部文献。
 
 ## 一句话结论
 
@@ -113,4 +113,4 @@ EOF
 - [Integrating Mutation Testing Into Developer Workflow: An Industrial Case Study — ASE'24](https://dl.acm.org/doi/10.1145/3691620.3695273)
 - [Model-Guided Property-Based Testing of WeChat Pay at Billion-User Scale — ASE'26](https://dl.acm.org/doi/10.1145/3832783.3834537)
 - [Google Testing Blog — Mutation Testing (2021)](https://testing.googleblog.com/2021/04/mutation-testing.html)
-- 本仓内部：[Round-1 修复复盘](../_archive/research/261220-round1-remediation-retro/README.md) · [docs/testing.md](../../../docs/testing.md) · [docs/policy.md](../../../docs/policy.md)
+- 本仓内部：[Round-1 修复复盘](../261220-round1-remediation-retro/README.md) · [docs/testing.md](../../../../docs/testing.md) · [docs/policy.md](../../../../docs/policy.md)
