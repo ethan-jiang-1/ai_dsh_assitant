@@ -4,6 +4,8 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261221-round4-adversarial-audit.md](261221-round4-adversarial-audit.md) | 做现在 · Round-4 对抗审计：产出 72 张缺陷卡（2 P0 + 15 P1 + 55 P2）+ 修复邻格 2 张（BUG-846/847），全部修复归档；`pnpm check` 1197/1197 + 17/17 · 去向：none | 2026-12-21 |
+| [261221-round4-defect-remediation.md](261221-round4-defect-remediation.md) | 做现在 · Round-4 74 项缺陷（BUG-774–BUG-847）全量修复：R1–R10 十片；29 个新 spec 文件 / 166 个 it；`pnpm check` 1197/1197 + 17/17；`_dist` 重导 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-21 |
 | [261221-ui-full-chinese-localization.md](261221-ui-full-chinese-localization.md) | 做现在 · UX/UI 全界面地道中文化、术语统一与零英汉混杂治理：5 切片全绿；Round-3 又补修中文化残留（BUG-749/753–764/772/773）；`pnpm check` 1031/1031 + 17/17 · 去向：none | 2026-12-21 |
 | [261221-round3-adversarial-audit.md](261221-round3-adversarial-audit.md) | 做现在 · Round-3 全界面中文化新面 + Round-2 邻格对抗审计：产出 33 张缺陷卡（1 P0 + 21 P1 + 11 P2），全部修复归档 · 去向：none | 2026-12-21 |
 | [261221-round3-defect-remediation.md](261221-round3-defect-remediation.md) | 做现在 · Round-3 33 项缺陷（BUG-741–BUG-773）全量修复：R1–R8 八片；9 个新 spec 文件；`pnpm check` 1031/1031 + 17/17；`_dist` 重导 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-21 |

@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-21
 ---
 
 # 收口：Round-4 · Round-3 修复邻格 + 低覆盖纯核 + 门禁/测试元验证对抗审计（目标 ≥20 张）
 
-> 立卡：2026-12-21 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 立卡：2026-12-21 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：是 ｜ 审查：agent — 74/74 缺陷卡已修复归档（BUG-774–847）· `pnpm check` 1197/1197 + verify 17/17 全绿
 > 授权：用户 2026-12-21 明示「读两个 classic 手册 + 看这个 repo 的测试策略 → 计划这一轮 → 至少抓到 20+ 个 bug → 直接报 bug 到 `_backlog/bugs`，暂时别修」。
 
 **问题与期望结果：** Round-3 的 33 张缺陷卡（BUG-741–BUG-773）刚修完归档，活跃缺陷清单为空，Next BUG ID = 774；`b47914b..HEAD` 的修复改了 42 个源文件/测试文件（+1134/−91），这些新修面未经对抗审计。期望：消化 RE-31（动态验证五重武器）与 RE-51（Tests-as-Data / 约束型 DSL）两本手册，按本仓 `docs/testing.md` 的测试宪法选战术，做一轮**合同定向 + 邻格回扫 + 测试/门禁元验证**的对抗审计，产出 **≥20 张有实跑证据的缺陷卡**（`_backlog/bugs/BUG-NNN`，停 `排查中`，只报不修），每张卡的抓法、现场证据、根因、复现写全。
@@ -40,3 +40,9 @@ opened: 2026-12-21
 - 最高价值：**BUG-782/783**（显式集合丢 excludedRoots、mount 可指别席知识库 → external 席 kb_search 机密）、**BUG-777**（sidebar signal 派生键漏 dispatch status）、**BUG-795**（空格+中文单位绕过量级守卫 → 万倍错位数字签 host 回执）、**BUG-814**（matter 满额归档后新建 → archived 全清）、**BUG-823/824**（MCP resource 通配降级审批、apply_patch 路径围栏全盲）、**BUG-827**（rotation_required 门永不可解）、**BUG-834/835**（同名 routine 互删 schedule、schedule 触发不写 lastRun*）。
 - 证据：8 个领域子审计（knowledge 13 / verify 11 / client 6 / growth-dream-memory 7 / roster 10 / ifc 4 / routes 7 / coordinators 12）探针全在 `runtime/tmp/scratch/round4/`（scratch，未进库）；卡内已内联逐字输出。
 - `pnpm verify:fast` → 16 passed / 1 skipped；`git status` 只动 `_backlog/`（未修产品源码）。
+
+
+## 修复收口（2026-12-21）
+
+- 本轮 72 张缺陷卡 + 修复中邻格补的 `BUG-846/847`，共 **74 张**已由 [Round-4 缺陷修复卡](261221-round4-defect-remediation.md) 全量修复并归档（`_backlog/_archive/fixed_bugs/`）。
+- `pnpm check` 1197/1197 + verify 17/17 全绿；新增 29 个回归文件 / 166 个 `it()`；`_dist` 重导。

@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-21
 ---
 
-# 收口：Round-4 72 项缺陷（BUG-774–BUG-845）系统性修复
+# 收口：Round-4 缺陷（BUG-774–BUG-847）系统性修复
 
-> 立卡：2026-12-21 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 立卡：2026-12-21 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：是 ｜ 审查：agent — 74/74 缺陷卡已修复归档（BUG-774–847）· `pnpm check` 1197/1197 + verify 17/17 全绿
 > 授权：用户 2026-12-21 明示「好啊，bug都得修啊，你就计划计划，看怎么系统性地把它们修好。然后 set up goal 推动落地，静默自主执行，遇到困难自行克服。」——本批全部 72 张（含 2 张 P0 与触及 docs 合同 / 门禁 / 公开行为的例外面）的放行依据。goal：`goal-12994086-e47f-44bd-91a0-56d44d462149`。
 
 **问题与期望结果：** Round-4 审计开出 72 张缺陷卡（`BUG-774`–`BUG-845`：2 P0 + 15 P1 + 55 P2），全部停 `排查中`。期望：按 9 个批次逐张复核根因、写 `## 修好定义` 四轴、落红→绿回归 → `修复就绪` → `修复落地` → `已修` 归档；最终 `pnpm check` 全绿、`vendor/dsh` 零改动、安全边界不放松、不改坏已有契约。
@@ -38,7 +38,7 @@ opened: 2026-12-21
 | R7 routes（BUG-827–833） | 已完成 | `host/routes/*`、`host/roster-bridge.ts`、`host/memory-write-facade.ts` | `tests/host/round4-r7-*.spec.ts` 8/8（修前 8 红）；7 张已归档 |
 | R8 coordinators（BUG-834–845） | 已完成 | `routine-coordinator.ts`、`inbox-watcher.ts`、`diagnostics-command.ts`、`schedule-helpers.ts` 等 | `tests/host/round4-r8-*.spec.ts` 12/12（修前 12 红）；12 张已归档 |
 | R9 client/i18n（BUG-774–781） | 已完成 | `client/contract/{api,i18n-labels}.ts`、`client/board/action-board.tsx`、`client/conversation/sidebar-slots.tsx` 等 | `tests/client/round4-r9-*.spec.ts` + `tests/core/round4-r9-i18n.spec.ts` 13/13（修前 11 红）；8 张已归档 |
-| R10 全量收口 | 进行中 | 74/74 归档 + `pnpm check` + verify | 74/74 已归档；待 `pnpm check` + export-dist |
+| R10 全量收口 | 已完成 | 74/74 归档 + `pnpm check` + verify | 74/74 已归档；`pnpm check` → build / typecheck 5/5 / lint / dup / test 1197/1197 / verify 17/17；`pnpm export-dist` 重导安装手册 |
 
 ## 验收标准
 
@@ -46,3 +46,11 @@ opened: 2026-12-21
 2. 每张缺陷至少 1 条对应回归测试（修复前红 / 修复后绿）；缺陷卡 `## 修好定义` 能指到 `it()` id。
 3. `pnpm check` 全绿（build / typecheck / lint / dup / test / verify）；`pnpm verify` Gate 15 的 Next BUG ID 与盘上一致，`_backlog/bugs/` 活跃清单清空。
 4. 无 `vendor/dsh` 改动；无安全边界放松；`docs/` 合同同步时点准确。
+
+
+## 收口结论（2026-12-21）
+
+- 74/74 缺陷卡（`BUG-774`–`BUG-847`）已修复并 `git mv` 进 `_backlog/_archive/fixed_bugs/`，全部 `status: 已修`；其中 `BUG-846/847` 是 R1/R4 修复中邻格发现并当场修复的 2 张。
+- 新增回归测试 29 个文件 / 166 个 `it()`（`tests/*/round4-*.spec.ts` 与 `round4-r2-gate4-ask-user.test.ts`），每张缺陷至少 1 条先红后绿的 `it()`。
+- `pnpm check` 全绿：build → typecheck 5/5 → lint → dup → test **1197/1197** → verify **17/17**；`pnpm export-dist` 重导安装手册（`_dist` 更新）；`vendor/dsh` 零改动；安全边界不放松。
+- 审查：agent — 全量 check 绿（另：首跑 `real-loop-replay-and-chaos` 一例 TIMEOUT 抖动，单跑 16/16 绿，第二次全量 check 1197/1197 绿）；去向：none。
