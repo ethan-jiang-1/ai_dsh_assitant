@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261221-round4-adversarial-audit](261221-round4-adversarial-audit.md) | Task | 待落地 | Round-4 修复邻格 + 低覆盖纯核 + 门禁/测试元验证对抗审计（目标 ≥20 张） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
