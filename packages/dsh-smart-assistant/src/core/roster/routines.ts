@@ -166,6 +166,93 @@ export function findRoutineByQuery(routines: readonly RoutineSpec[], query: stri
     ?? routines.find(r => r.id.toLowerCase().includes(q) || r.title.toLowerCase().includes(q))
 }
 
+/** Live native scheduler row shape compared against a declarative {@link RoutineSpec}. */
+export interface LiveRoutineScheduleRow {
+  readonly title?: string
+  readonly prompt?: string
+  readonly kind?: string
+  readonly time?: string
+  readonly weekdays?: readonly number[]
+  readonly expression?: string
+  readonly timeZone?: string
+}
+
+/**
+ * Compare two IANA time zone spellings after canonical resolution (`US/Eastern` ≡ `America/New_York`).
+ *
+ * @param left - First time zone identifier (defaults to `Asia/Shanghai`).
+ * @param right - Second time zone identifier (defaults to `Asia/Shanghai`).
+ * @returns `true` when both resolve to the same canonical IANA zone.
+ */
+export function sameTimeZone(left: string | undefined, right: string | undefined): boolean {
+  const a = left ?? 'Asia/Shanghai'
+  const b = right ?? 'Asia/Shanghai'
+  if (a === b) return true
+  try {
+    const canonical = (zone: string): string => Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone
+    return canonical(a) === canonical(b)
+  } catch {
+    return false
+  }
+}
+
+type RoutineScheduleField = Exclude<keyof RoutineScheduleSpec, 'kind'>
+
+const ROUTINE_SCHEDULE_FIELD_MATCHERS: {
+  readonly [K in RoutineScheduleField]: (row: LiveRoutineScheduleRow, sched: RoutineScheduleSpec) => boolean
+} = {
+  time: (row, sched) => {
+    const expectedTime = sched.time ?? ''
+    const norm = (t: string): string => normalizeClockTime(t.replace(/\.000$/u, ''))
+    const normRowTime = row.time !== undefined && row.time !== '' ? norm(row.time) : ''
+    const normExpTime = expectedTime !== '' ? norm(expectedTime) : ''
+    return normRowTime === '' || normRowTime === normExpTime
+  },
+  weekdays: (row, sched) => {
+    if (row.weekdays === undefined) return true
+    const a = [...row.weekdays].sort((x, y) => x - y).join(',')
+    const b = [...(sched.weekdays ?? [])].sort((x, y) => x - y).join(',')
+    return a === b
+  },
+  expression: (row, sched) => row.expression === undefined || row.expression === sched.expression,
+  timeZone: (row, sched) => row.timeZone === undefined || sameTimeZone(row.timeZone, sched.timeZone),
+}
+
+function scheduleFieldsForKind(kind: RoutineScheduleSpec['kind']): readonly RoutineScheduleField[] {
+  switch (kind) {
+    case 'daily':
+      return ['time', 'timeZone']
+    case 'weekly':
+      return ['time', 'weekdays', 'timeZone']
+    case 'cron':
+      return ['expression', 'timeZone']
+    default: {
+      const _exhaustive: never = kind
+      return _exhaustive
+    }
+  }
+}
+
+/**
+ * Decide whether a live native scheduler row still matches a declarative {@link RoutineSpec}.
+ * Every optional field of {@link RoutineScheduleSpec} is accounted for via a compile-time
+ * exhaustive matcher table so newly added schedule fields cannot be silently skipped.
+ *
+ * @param row - Live native schedule snapshot.
+ * @param routine - Declarative routine specification.
+ * @returns `true` when the live schedule matches the declared spec.
+ */
+export function routineScheduleMatchesSpec(
+  row: LiveRoutineScheduleRow,
+  routine: RoutineSpec,
+): boolean {
+  const sched = routine.schedule
+  if (sched === undefined) return false
+  if (row.prompt !== undefined && row.prompt !== routine.prompt) return false
+  if (row.kind !== undefined && row.kind !== sched.kind) return false
+  return scheduleFieldsForKind(sched.kind).every(field => ROUTINE_SCHEDULE_FIELD_MATCHERS[field](row, sched))
+}
+
 /** Convert a declarative RoutineScheduleSpec into a native DSH 0.2.2 ScheduleCreateRequest payload (without target). */
 export function toRoutineSchedulePayload(routine: RoutineSpec): {
   readonly title: string

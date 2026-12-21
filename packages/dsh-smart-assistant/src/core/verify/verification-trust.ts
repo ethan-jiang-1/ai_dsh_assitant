@@ -4,6 +4,8 @@
  * itself can tie every declared number back to the delivered text; otherwise the panel and the
  * source-linked reader say「席位自报」and stop implying that anything was checked.
  *
+ * Uses single-pass parse-and-compare ({@link extractDocumentNumbers}) instead of enumerating
+ * string variants per declared number, closing spacing/precision/rounding drift by construction.
  * Pure and filesystem-free so both the host routes and the browser bundle can share it.
  *
  * @module src/core/verify/verification-trust
@@ -34,145 +36,110 @@ export interface DeclaredNumberCheck {
 /** `host-recomputed` means the host found the evidence itself; `seat-declared` means it did not. */
 export type VerificationTrust = 'host-recomputed' | 'seat-declared'
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+const RELATIVE_TOLERANCE = 1e-9
+const VALID_COMMA_GROUPING_RE = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/u
+const LEADING_GAP_RE = /^[ \t\u00A0\u3000]*/u
+const SPACED_EXPONENT_RE = /^[eE][+-]?\d/u
+const SI_FINANCE_SUFFIX_RE = /^[KMB](?![A-Za-z])/u
+const OTHER_CN_MAGNITUDE_RE = /^[兆千百十]/u
+const AFTER_WAN_COMPOUND_RE = /^[\d亿兆千百十]/u
+const AFTER_YI_COMPOUND_RE = /^[\d兆万千百十]/u
+
+/**
+ * Single-pass numeric token scanner over normalized document text:
+ * - Branch 1 skips ISO dates (`YYYY-MM-DD`) wholesale so year/month/day never leak as numbers.
+ * - Branch 2 skips multi-dot versions/IPs (`12.500.1`, `12.0.1`) wholesale.
+ * - Branch 3 captures optional minus, unsigned mantissa (with optional comma groups & fraction),
+ *   and optional tight scientific exponent (`1e-21`, `12.5e3`).
+ */
+const DOCUMENT_NUMBER_SCAN_RE = /\d{4}-\d{1,2}-\d{1,2}(?![\d.])|\d+(?:\.\d+){2,}|(-?)(\d+(?:,\d+)*(?:\.\d+)?)([eE][+-]?\d+)?/gu
+
+function normalizeForNumberScan(text: string): string {
+  let norm = text.replace(/[\u2212\u2013\uFF0D]/gu, '-')
+  // Move currency-adjacent signs next to digits with a separating space so preceding digits stay isolated.
+  norm = norm.replace(/-\s*[$¥€£￥]\s*(?=\d)/gu, ' -')
+  norm = norm.replace(/[$¥€£￥]\s*-\s*(?=\d)/gu, ' -')
+  // Accounting parentheses denote negation in both directions (`(500) 万元` = -5,000,000).
+  // Keep a leading space to isolate from preceding digits and no trailing space so post-paren units attach.
+  norm = norm.replace(/[（(]\s*[$¥€£￥]?\s*(\d+(?:,\d+)*(?:\.\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, ' -$1')
+  return norm
 }
 
-/** Thousands separators for a plain decimal string; `undefined` for exponent or other forms. */
-function groupThousands(plain: string): string | undefined {
-  if (!/^-?\d+(?:\.\d+)?$/u.test(plain)) return undefined
-  const [integer = '', fraction] = plain.split('.')
-  const negative = integer.startsWith('-')
-  const digits = negative ? integer.slice(1) : integer
-  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/gu, ',')
-  return `${negative ? '-' : ''}${grouped}${fraction === undefined ? '' : `.${fraction}`}`
-}
-
-function localizedNumber(value: number): string | undefined {
-  try {
-    return Number.isInteger(value)
-      ? value.toLocaleString('en-US')
-      : value.toLocaleString('en-US', { maximumFractionDigits: 20 })
-  } catch {
-    return undefined
+function resolveMagnitudeMultiplier(rest: string): number | undefined {
+  if (/^\.\d/u.test(rest)) return undefined
+  const afterGap = rest.replace(LEADING_GAP_RE, '')
+  if (SPACED_EXPONENT_RE.test(afterGap)) return undefined
+  if (SI_FINANCE_SUFFIX_RE.test(afterGap)) return undefined
+  if (OTHER_CN_MAGNITUDE_RE.test(afterGap)) return undefined
+  if (afterGap.startsWith('万')) {
+    const tail = afterGap.slice(1).replace(LEADING_GAP_RE, '')
+    return AFTER_WAN_COMPOUND_RE.test(tail) ? undefined : 10_000
   }
+  if (afterGap.startsWith('亿')) {
+    const tail = afterGap.slice(1).replace(LEADING_GAP_RE, '')
+    return AFTER_YI_COMPOUND_RE.test(tail) ? undefined : 100_000_000
+  }
+  return 1
 }
 
 /**
- * BUG-799: `toLocaleString` silently rounds tiny non-zero values to `0` (maxFractionDigits 20).
- * Keep a formatted spelling only when it still parses back to the same value under the relative
- * 1e-9 tolerance — otherwise any plain `0` in the text would prove a `1e-21` declaration.
+ * Extract every standalone numeric magnitude printed in `text` via a single parse-and-normalize pass.
+ * Rejects ISO dates, multi-dot version strings, malformed comma groupings, spaced exponents,
+ * uppercase SI finance suffixes (`K`/`M`/`B`), non-`万`/`亿` Chinese magnitudes, and compound
+ * Chinese quantifiers (`5万3千`, `5万亿`, `1亿2千`).
+ *
+ * @param text - Raw delivered document text.
+ * @returns Normalized finite numbers in document order.
  */
-function formattedTextMatchesValue(text: string, value: number): boolean {
-  const parsed = Number(text.replace(/,/gu, ''))
-  if (!Number.isFinite(parsed)) return false
-  if (value === 0) return parsed === 0
-  return Math.abs(parsed - value) <= Math.abs(value) * 1e-9
+export function extractDocumentNumbers(text: string): readonly number[] {
+  const normText = normalizeForNumberScan(text)
+  const values: number[] = []
+  DOCUMENT_NUMBER_SCAN_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = DOCUMENT_NUMBER_SCAN_RE.exec(normText)) !== null) {
+    const mantissa = match[2]
+    if (mantissa === undefined) continue
+    const negative = match[1] === '-'
+    const prev = match.index > 0 ? normText[match.index - 1] ?? '' : ''
+    if (prev !== '' && (negative ? /[\d.,]/u : /[\d.,-]/u).test(prev)) continue
+    if (mantissa.includes(',') && !VALID_COMMA_GROUPING_RE.test(mantissa)) continue
+    const rest = normText.slice(match.index + match[0].length)
+    const multiplier = resolveMagnitudeMultiplier(rest)
+    if (multiplier === undefined) continue
+    const exponent = match[3] ?? ''
+    const base = Number(mantissa.replaceAll(',', '') + exponent)
+    if (!Number.isFinite(base)) continue
+    const scaled = (negative ? -base : base) * multiplier
+    if (!Number.isFinite(scaled)) continue
+    values.push(scaled === 0 ? 0 : scaled)
+  }
+  return values
 }
 
 /**
- * Print variants a delivery may use for one number (BUG-136): plain, thousands-grouped with the
- * value's real precision, and the Chinese `万` / `亿` forms WITH or WITHOUT the space. Finance
- * writes `1,234.567` and `7.5万`; forcing two decimals or a space rejected legal documents.
+ * Compare a parsed document number against a declared expectation with strict zero/sign separation
+ * and a `1e-9` relative tolerance.
+ *
+ * @param actual - Numeric magnitude parsed from the document text.
+ * @param expected - Numeric value claimed in the verification record.
+ * @returns `true` only when signs match, zero only matches zero, and relative error is within `1e-9`.
  */
-function numberVariants(value: number): readonly string[] {
-  const variants = new Set<string>()
-  const addPlainForms = (n: number): void => {
-    const plain = String(n)
-    if (plain !== '') variants.add(plain)
-    const grouped = groupThousands(plain)
-    if (grouped !== undefined) variants.add(grouped)
-    const localized = localizedNumber(n)
-    if (localized !== undefined && formattedTextMatchesValue(localized, n)) variants.add(localized)
-  }
-  const addUnit = (unitValue: number, unit: string): void => {
-    if (!Number.isFinite(unitValue)) return
-    const forms = new Set<string>([String(unitValue)])
-    const rounded = Number(unitValue.toFixed(6))
-    // BUG-189: a non-zero number (e.g. `42`) must NEVER round to `0 亿` or `0 万`, which would
-    // match any unrelated `0 亿` mention in the report and promote forged figures to host-recomputed.
-    // BUG-704: a rounded form may stand in only when it is still within the relative 1e-9
-    // tolerance; BUG-798: the exact full-precision spelling is always a legal variant.
-    if (!(unitValue !== 0 && rounded === 0)
-      && Math.abs(rounded - unitValue) <= Math.max(Math.abs(unitValue), 1) * 1e-9) {
-      forms.add(String(rounded))
-    }
-    // Binary floating division leaves noise in the last digits (`12345.6789 / 10000` is
-    // `1.2345678900000001`); a 15-significant-digit rounding is within the contract's relative
-    // 1e-9 tolerance and recovers the human spelling (`1.23456789 万`).
-    const precision15 = Number(unitValue.toPrecision(15))
-    if (Number.isFinite(precision15) && formattedTextMatchesValue(String(precision15), unitValue)) {
-      forms.add(String(precision15))
-    }
-    const localized = localizedNumber(unitValue)
-    if (localized !== undefined && formattedTextMatchesValue(localized, unitValue)) forms.add(localized)
-    for (const form of [...forms]) {
-      const grouped = groupThousands(form)
-      if (grouped !== undefined) forms.add(grouped)
-    }
-    for (const form of forms) {
-      variants.add(`${form} ${unit}`)
-      variants.add(`${form}${unit}`)
-    }
-  }
-  addPlainForms(value)
-  addUnit(value / 10_000, '万')
-  addUnit(value / 100_000_000, '亿')
-  return [...variants].filter(variant => variant !== '')
+export function numbersMatchWithinTolerance(actual: number, expected: number): boolean {
+  if (!Number.isFinite(actual) || !Number.isFinite(expected)) return false
+  if (expected === 0) return actual === 0
+  if (actual === 0) return false
+  if (Math.sign(actual) !== Math.sign(expected)) return false
+  return Math.abs(actual - expected) <= Math.abs(expected) * RELATIVE_TOLERANCE
 }
 
 /**
  * Whether the delivered text prints this number as a standalone token (not as part of a longer
  * number, a negative number, a hyphenated date, or a dotted version string).
- * Handles `7500`, `7,500`, `1,500 万`, and `1,200 亿`.
+ * Handles `7500`, `7,500`, `1,500 万`, `1,200 亿`, trailing zeros, Unicode minus, and accounting parens.
  */
 export function documentPrintsNumber(text: string, value: number): boolean {
   if (!Number.isFinite(value)) return false
-  // BUG-370: normalize Unicode minus (`U+2212`) and en-dash (`U+2013`) so `-500` / `−500` / `–500`
-  // behave identically, and mask accounting parenthesis negatives `(500)` / `（500）` for >= 0 checks.
-  let normText = text.replace(/[\u2212\u2013\uFF0D]/gu, '-')
-  // BUG-704: `-¥500`, `-$500`, `￥-500` all print a negative number; move the sign next to the
-  // digits so the non-negative lookbehind below sees it.
-  normText = normText.replace(/-\s*[$¥€£￥]\s*(?=\d)/gu, '-')
-  normText = normText.replace(/[$¥€£￥]\s*-\s*(?=\d)/gu, '-')
-  // BUG-801: accounting parentheses are a negative sign for BOTH directions — a negative
-  // declaration must match `(500)`, while a positive declaration still must not (the injected `-`
-  // stays in the prefix lookbehind's way). The injected leading space keeps the sign isolated
-  // from an adjacent digit, and the closing bracket is dropped so a unit AFTER the parens
-  // (`(500) 万元` = -5,000,000) still hits the suffix magnitude guard. Keep the currency symbol
-  // BEFORE the injected `-` so `(?<![\d.,-])` sees `-` directly before digits for `(¥1,200)`.
-  normText = normText.replace(/[（(]\s*([$¥€£￥]?\s*)(\d[\d,]*(?:\.\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, ' $1-$2')
-  // BUG-805: `1.0 万` / `1.50 亿` print the same magnitude as `1 万` / `1.5 亿`; strip trailing
-  // decimal zeros before a Chinese unit so the existing unit variants match them.
-  normText = normText.replace(/(\d)\.(\d*?)0+(?=\s*[万亿兆千百十])/gu,
-    (_match, integer: string, fraction: string) => (fraction === '' ? integer : `${integer}.${fraction}`))
-  // BUG-795: collapse horizontal whitespace before a unit to one space so the spaced variants
-  // (`1,500 万`) match every gap spelling the suffix guard blocks.
-  normText = normText.replace(/[ \t\u00A0\u3000]+(?=[万亿兆千百十])/gu, ' ')
-  // For non-negative values, refuse a preceding `-` so `+500` never matches `-500` and `12` never
-  // matches `2026-12-03` (BUG-189). Negative variants already start with `-`.
-  const prefix = value >= 0 ? '(?<![\\d.,-])' : '(?<![\\d.,])'
-  // BUG-795: the suffix guard must also see a unit / SI / scientific suffix after horizontal
-  // whitespace — `1,500 万` is 15,000,000 and must never prove `1500`.
-  const gap = '[ \\t\\u00A0\\u3000]*'
-  for (const variant of numberVariants(value)) {
-    const isWan = variant.endsWith('万')
-    const isYi = variant.endsWith('亿')
-    // `1,234.00` still prints 1234 and `12.50` still prints 12.5; reject multi-dot versions such as
-    // `12.500.1` (`\\.\\d`), leading comma-thousands groups (`12,345` matching `12`), compound
-    // Chinese quantifiers (`5万3千` / `1亿2千`), SI/finance suffixes (`100千` / `50K` / `50M`), and
-    // scientific notation (`12.5e3`) (BUG-370).
-    const suffix = isWan
-      ? `(?!${gap}[\\d亿兆千百十])`
-      : isYi
-        ? `(?!${gap}[\\d兆万千百十])`
-        : /\.\d+$/u.test(variant)
-          ? `0*(?!${gap}[\\d]|${gap}[万亿兆千百十]|${gap}\\.\\d|${gap}[KMB](?![A-Za-z])|${gap}[eE][+-]?\\d)`
-          : `(?!(?:\\.0+)?${gap}(?:[万亿兆千百十]|[KMB](?![A-Za-z])|[eE][+-]?\\d)|[\\d,]|\\.\\d*(?:[1-9]|\\.\\d))`
-    const pattern = new RegExp(`${prefix}${escapeRegExp(variant)}${suffix}`, 'u')
-    if (pattern.test(normText)) return true
-  }
-  return false
+  return extractDocumentNumbers(text).some(actual => numbersMatchWithinTolerance(actual, value))
 }
 
 /**
@@ -183,6 +150,7 @@ export function crossCheckDeclaredNumbers(
   documentText: string,
   declared: readonly DeclaredNumber[],
 ): DeclaredNumberCheck {
+  const extracted = extractDocumentNumbers(documentText)
   const verified: string[] = []
   const mismatches: DeclaredNumberMismatch[] = []
   for (const entry of declared) {
@@ -190,7 +158,7 @@ export function crossCheckDeclaredNumbers(
       mismatches.push({ label: entry.label, value: entry.value, kind: entry.kind, reason: 'not-finite' })
       continue
     }
-    if (documentPrintsNumber(documentText, entry.value)) verified.push(entry.label)
+    if (extracted.some(actual => numbersMatchWithinTolerance(actual, entry.value))) verified.push(entry.label)
     else mismatches.push({ label: entry.label, value: entry.value, kind: entry.kind, reason: 'not-in-document' })
   }
   return { checked: declared.length, verified, mismatches }

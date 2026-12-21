@@ -21,6 +21,7 @@ import {
   atomicWriteFileSync,
   cloneSeatSafe,
   computeMemoryPromptBudget,
+  effectiveCapabilityRotationSignature,
   expandHomePrefix,
   isForbiddenAuthorizedDir,
   loadConflicts,
@@ -796,15 +797,7 @@ export async function handlePostSeat(
           const eff = resolveEffectiveCapabilities(
             caps === undefined ? existingWithoutCaps : { ...existingWithoutCaps, capabilities: caps },
           )
-          return JSON.stringify({
-            fsMode: eff.fsMode,
-            calc: eff.calc,
-            sessionRecall: eff.sessionRecall,
-            denyNativeTools: [...eff.denyNativeTools].sort(),
-            reasoningEffort: eff.reasoningEffort,
-            modelHint: eff.modelHint,
-            maxTokens: eff.maxTokens,
-          })
+          return effectiveCapabilityRotationSignature(eff)
         }
         const capsChanged = capabilitySignature(nextCaps) !== capabilitySignature(existingCaps)
         const currentSessionId = existing.currentSessionId

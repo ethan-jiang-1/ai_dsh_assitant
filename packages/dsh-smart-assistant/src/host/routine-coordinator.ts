@@ -18,6 +18,7 @@ import {
   loadRoutines,
   parseRoutineSpec,
   resolvePrimarySeat,
+  routineScheduleMatchesSpec,
   saveRoutines,
   toRoutineSchedulePayload,
   type RoutineSpec,
@@ -81,19 +82,6 @@ function parseScheduleReminder(text: string): { readonly scheduleIds: readonly s
     }
   }
   return { scheduleIds, prompts }
-}
-
-/** BUG-840: compare two IANA zone spellings after canonical resolution (`US/Eastern` ≡ `America/New_York`). */
-function sameTimeZone(left: string | undefined, right: string | undefined): boolean {
-  const a = left ?? 'Asia/Shanghai'
-  const b = right ?? 'Asia/Shanghai'
-  if (a === b) return true
-  try {
-    const canonical = (zone: string): string => Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone
-    return canonical(a) === canonical(b)
-  } catch {
-    return false
-  }
 }
 
 export class RoutineCoordinator {
@@ -288,40 +276,6 @@ export class RoutineCoordinator {
       }
     }
 
-    const scheduleMatchesSpec = (
-      row: {
-        title?: string
-        prompt?: string
-        kind?: string
-        time?: string
-        weekdays?: readonly number[]
-        expression?: string
-        timeZone?: string
-      },
-      r: RoutineSpec,
-    ): boolean => {
-      const sched = r.schedule
-      if (sched === undefined) return false
-      if (row.prompt !== undefined && row.prompt !== r.prompt) return false
-      if (row.kind !== undefined && row.kind !== sched.kind) return false
-      if (sched.kind === 'daily' || sched.kind === 'weekly') {
-        const expectedTime = sched.time ?? ''
-        const norm = (t: string): string => t.replace(/\.000$/u, '').replace(/^([01]\d|2[0-3]):([0-5]\d)$/u, '$1:$2:00')
-        const normRowTime = row.time !== undefined && row.time !== '' ? norm(row.time) : ''
-        const normExpTime = expectedTime !== '' ? norm(expectedTime) : ''
-        if (normRowTime !== '' && normRowTime !== normExpTime) return false
-      }
-      if (sched.kind === 'weekly') {
-        const a = [...(row.weekdays ?? [])].sort((x, y) => x - y).join(',')
-        const b = [...(sched.weekdays ?? [])].sort((x, y) => x - y).join(',')
-        if (row.weekdays !== undefined && a !== b) return false
-      }
-      if (sched.kind === 'cron' && row.expression !== undefined && row.expression !== sched.expression) return false
-      // BUG-840: a timeZone change must rebuild the native schedule (alias-equivalent zones stay matched).
-      if (row.timeZone !== undefined && !sameTimeZone(row.timeZone, sched.timeZone)) return false
-      return true
-    }
-
     let dirty = false
     const next: RoutineSpec[] = []
     const claimedRowIdsBySession = new Map<string, Set<string>>()
@@ -394,7 +348,7 @@ export class RoutineCoordinator {
             }
           }
         }
-        if (matched !== undefined && scheduleMatchesSpec(matched, r)) {
+        if (matched !== undefined && routineScheduleMatchesSpec(matched, r)) {
           const mid = String(matched.id)
           if (matched.status === 'paused' && typeof schedSvc.edit === 'function') {
             await setScheduleActive(schedSvc, mid, true).catch((err: unknown) => {

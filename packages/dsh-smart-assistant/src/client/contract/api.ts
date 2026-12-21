@@ -466,6 +466,36 @@ export class CabinetClientStore {
 }
 export const isDispatchRunning = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'queued' || d.status === 'running'
 export const isDispatchAlert = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'waiting_approval' || d.status === 'interrupted'
+export const activeDispatchesForMatter = (
+  state: CabinetStateSnapshot,
+  matter: Pick<MatterRecord, 'matterId' | 'sessionId'>,
+): readonly DispatchRecord[] =>
+  (state.activeDispatches ?? []).filter(d => d.matterId === matter.matterId || d.fromSessionId === matter.sessionId)
+export interface MatterDispatchAttention {
+  readonly dispatches: readonly DispatchRecord[]
+  readonly runningDispatch: DispatchRecord | undefined
+  readonly alertDispatch: DispatchRecord | undefined
+  readonly hasRunning: boolean
+  readonly hasAlert: boolean
+  readonly signalKey: string
+}
+export function getMatterDispatchAttention(
+  state: CabinetStateSnapshot,
+  matter: Pick<MatterRecord, 'matterId' | 'sessionId'>,
+): MatterDispatchAttention {
+  const dispatches = activeDispatchesForMatter(state, matter)
+  const runningDispatch = dispatches.find(isDispatchRunning)
+  const alertDispatch = dispatches.find(isDispatchAlert)
+  const signalKey = dispatches.map(d => `${d.dispatchId}:${d.status}`).sort().join(',')
+  return {
+    dispatches,
+    runningDispatch,
+    alertDispatch,
+    hasRunning: runningDispatch !== undefined,
+    hasAlert: alertDispatch !== undefined,
+    signalKey,
+  }
+}
 export const isDecisionProposal = (p: { readonly attention?: MemoryAttentionLevel | undefined }): boolean =>
   (p.attention ?? 'decision') === 'decision'
 export const pendingOf = <T extends { status?: string }>(xs?: readonly T[]): readonly T[] => (xs ?? []).filter(x => x.status === 'pending')

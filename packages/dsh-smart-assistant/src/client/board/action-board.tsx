@@ -9,7 +9,7 @@ import type { MatterRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import type { CabinetClientStore, CabinetStateSnapshot } from '../contract/api'
 import {
-  countAlertDispatches, findPrimarySeat, findSeatBySession, isDecisionProposal, isDispatchAlert, isDispatchRunning,
+  countAlertDispatches, findPrimarySeat, findSeatBySession, getMatterDispatchAttention, isDecisionProposal,
   isMatterUnread, isPrimaryTopicSession, pendingOf, useCabinetState,
 } from '../contract/api'
 import {
@@ -62,12 +62,9 @@ export function classifyMatterForBoard(
     return { matter, bucket: 'archived', dot: 'idle', subText: tr('已归档', 'Archived', lang) }
   }
   const mv = matterView(matter, lang)
-  const dsp = (state.activeDispatches ?? [])
-    .find(d => (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId) && isDispatchRunning(d))
-  // BUG-778: an interrupted / waiting-approval dispatch needs the principal just like a pending
-  // question; the sidebar dot already treats `isDispatchAlert` as waiting, the board must too.
-  const alert = (state.activeDispatches ?? [])
-    .find(d => (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId) && isDispatchAlert(d))
+  const attn = getMatterDispatchAttention(state, matter)
+  const dsp = attn.runningDispatch
+  const alert = attn.alertDispatch
   if (nativeStatus?.pendingInteraction != null || mv.awaiting || alert != null) {
     return {
       matter,

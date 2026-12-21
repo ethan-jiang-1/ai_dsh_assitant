@@ -3,7 +3,7 @@
  * (single-point alerting: ephemeral non-matter items only; 0px when idle).
  */
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
-import { findMatterBySession, findPrimarySeat, isDecisionProposal, isDispatchRunning, isMatterUnread, isPrimarySurfaceSession, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
+import { activeDispatchesForMatter, findMatterBySession, findPrimarySeat, isDecisionProposal, isDispatchRunning, isMatterUnread, isPrimarySurfaceSession, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { injectSlots, openSpecialistTarget, openUntrustedConflict } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
@@ -36,7 +36,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const isLobbyMain = primary?.currentSessionId != null && activeSid === primary.currentSessionId
     const allDispatches = state.activeDispatches ?? []
     const dispatches = currentMatter != null
-      ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === activeSid)
+      ? activeDispatchesForMatter(state, currentMatter)
       : (isLobbyMain || activeSid == null) ? allDispatches : allDispatches.filter(d => d.fromSessionId === activeSid)
     const arrivals = currentMatter != null ? [] : (state.inboxArrivals ?? [])
     const pendingConflicts = currentMatter != null ? [] : pendingOf(state.conflicts)

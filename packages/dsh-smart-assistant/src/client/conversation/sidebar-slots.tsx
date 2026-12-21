@@ -3,9 +3,9 @@ import type { SeatStarterSpec } from '../../core/types.ts'
 import { seatInk } from '../contract/cards'
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import {
-  findMatterBySession, findPrimarySeat, findSeatBySession, isDispatchAlert, isDispatchRunning,
+  findMatterBySession, findPrimarySeat, findSeatBySession, getMatterDispatchAttention, isDispatchAlert, isDispatchRunning,
   isMatterUnread, isPrimaryTopicSession, isSeatRunning, pendingOf, useCabinetSignal, useCabinetState,
-  type CabinetClientStore, type CabinetStateSnapshot,
+  type CabinetClientStore,
 } from '../contract/api'
 import {
   archiveMatterWithToast, archiveTopicWithToast, clearanceLabel, fmtScheduleAt, injectSlots, lobbyAwaitingTotals,
@@ -27,14 +27,6 @@ import styles from './conversation.module.css'
 
 export { clearanceLabel, seatBadge, tierLabel }
 
-/** BUG-777: the signal key must change whenever the dispatch status the dot renders changes. */
-const matterDispatchSignal = (s: CabinetStateSnapshot, matterId: string): string =>
-  (s.activeDispatches ?? [])
-    .filter(d => d.matterId === matterId)
-    .map(d => `${d.dispatchId}:${d.status}`)
-    .sort()
-    .join(',')
-
 export function createSeatLeading(store: CabinetClientStore): (props: { sessionId: string }) => ReactElement | null {
   return function CabinetSeatLeading({ sessionId }) {
     const [, t] = useT()
@@ -42,7 +34,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { sessionI
       const seat = findSeatBySession(s, sessionId)
       if (seat != null) return `seat:${seat.id}:${String(seat.disabled)}:${String(s.rotatingSeatId === seat.id)}:${String(isSeatRunning(s, seat.id))}:${seat.color}:${seat.badge}`
       const matter = findMatterBySession(s, sessionId)
-      if (matter != null) return `matter:${matter.matterId}:${matter.status}:${String(isMatterUnread(matter))}:${String((s.activeDispatches ?? []).some(d => d.matterId === matter.matterId))}:${String(matter.pendingQuestion != null)}:${matterDispatchSignal(s, matter.matterId)}`
+      if (matter != null) return `matter:${matter.matterId}:${matter.status}:${String(isMatterUnread(matter))}:${String(matter.pendingQuestion != null)}:${getMatterDispatchAttention(s, matter).signalKey}`
       return `topic:${sessionId}:${findPrimarySeat(s)?.id ?? ''}`
     })
     void signal
@@ -51,17 +43,17 @@ export function createSeatLeading(store: CabinetClientStore): (props: { sessionI
     if (seat == null) {
       const matter = findMatterBySession(state, sessionId)
       if (matter != null) {
-        const running = (state.activeDispatches ?? []).some(d => d.matterId === matter.matterId && isDispatchRunning(d))
-        const waiting = matter.status === 'waiting_approval' || (state.activeDispatches ?? []).some(d => d.matterId === matter.matterId && isDispatchAlert(d))
+        const attn = getMatterDispatchAttention(state, matter)
+        const waiting = matter.status === 'waiting_approval' || attn.hasAlert
         const unread = isMatterUnread(matter)
         const titleTail = matter.pendingQuestion ? t(' · 待你回答', ' · Awaiting your answer')
-          : unread ? t(' · 有新回复，点开查看', ' · New reply, open to clear')
-            : waiting ? t(' · 等待你确认', ' · Needs your review') : ''
+          : waiting ? t(' · 等待你确认', ' · Needs your review')
+            : unread ? t(' · 有新回复，点开查看', ' · New reply, open to clear') : ''
         return (
           <span
             className={cls(
               sharedStyles.matterDot,
-              running ? sharedStyles.running : waiting ? sharedStyles.warn : unread && sharedStyles.unread,
+              waiting ? sharedStyles.warn : attn.hasRunning ? sharedStyles.running : unread && sharedStyles.unread,
             )}
             data-testid={`dsha-matter-leading-${matter.matterId}`}
             {...(matter.status === 'archived' ? { style: { opacity: 0.45 } } : {})}
@@ -124,7 +116,7 @@ export function createSeatHover(store: CabinetClientStore): (props: { sessionId:
         return `seat:${seat.id}:${seat.displayName}:${seat.roleSummary}:${seat.preset}:${seat.badge}:${String(seat.disabled)}:${seat.clearance}:${seat.authorizedDirs.length}:${String(isSeatRunning(s, seat.id))}:${nextSched ? `${nextSched.scheduledAt ?? ''}:${nextSched.title}` : ''}`
       }
       const matter = findMatterBySession(s, sessionId)
-      if (matter != null) return `matter:${matter.matterId}:${matter.status}:${String(isMatterUnread(matter))}:${String(matter.pendingQuestion != null)}:${String(matterDeliverableDirs(s, matter).length)}:${matter.summary ?? ''}:${Object.keys(matter.specialistChildren ?? {}).length}:${matterDispatchSignal(s, matter.matterId)}`
+      if (matter != null) return `matter:${matter.matterId}:${matter.status}:${String(isMatterUnread(matter))}:${String(matter.pendingQuestion != null)}:${String(matterDeliverableDirs(s, matter).length)}:${matter.summary ?? ''}:${Object.keys(matter.specialistChildren ?? {}).length}:${getMatterDispatchAttention(s, matter).signalKey}`
       return `none:${sessionId}`
     })
     void signal

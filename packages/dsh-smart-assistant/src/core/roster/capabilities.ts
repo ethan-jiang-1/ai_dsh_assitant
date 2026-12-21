@@ -64,6 +64,54 @@ export interface EffectiveSeatCapabilities {
   readonly maxTokens?: number
 }
 
+/** Classification of one {@link EffectiveSeatCapabilities} field under the session-rotation gate. */
+export type EffectiveCapabilityRotationPolicyEntry =
+  | { readonly rotationBound: true; readonly canonical: (eff: EffectiveSeatCapabilities) => unknown }
+  | { readonly rotationBound: false; readonly reason: string }
+
+/**
+ * Compile-time exhaustive rotation-binding policy for every field of {@link EffectiveSeatCapabilities}.
+ * Adding a new field to {@link EffectiveSeatCapabilities} fails typecheck until explicitly classified
+ * as rotation-bound or dynamically hot-reloaded.
+ */
+export const EFFECTIVE_CAPABILITY_ROTATION_POLICY: {
+  readonly [K in keyof EffectiveSeatCapabilities]: EffectiveCapabilityRotationPolicyEntry
+} = {
+  tier: { rotationBound: true, canonical: eff => eff.tier },
+  fsMode: { rotationBound: true, canonical: eff => eff.fsMode },
+  calc: { rotationBound: true, canonical: eff => eff.calc },
+  sessionRecall: { rotationBound: true, canonical: eff => eff.sessionRecall },
+  denyNativeTools: { rotationBound: true, canonical: eff => [...eff.denyNativeTools].sort() },
+  skillMode: {
+    rotationBound: false,
+    reason: 'skill-provider dynamically re-reads caps.skillMode on invalidation',
+  },
+  reasoningEffort: { rotationBound: true, canonical: eff => eff.reasoningEffort },
+  modelHint: { rotationBound: true, canonical: eff => eff.modelHint },
+  maxTokens: { rotationBound: true, canonical: eff => eff.maxTokens },
+}
+
+/**
+ * Compute a canonical JSON signature covering every rotation-bound field of
+ * {@link EffectiveSeatCapabilities}, driven strictly by {@link EFFECTIVE_CAPABILITY_ROTATION_POLICY}.
+ *
+ * @param eff - Resolved effective capability profile.
+ * @returns Stable serialized signature used to detect live-session capability changes.
+ */
+export function effectiveCapabilityRotationSignature(eff: EffectiveSeatCapabilities): string {
+  const out: Record<string, unknown> = {}
+  const entries = (Object.entries(EFFECTIVE_CAPABILITY_ROTATION_POLICY) as [
+    keyof EffectiveSeatCapabilities,
+    EffectiveCapabilityRotationPolicyEntry,
+  ][]).sort(([a], [b]) => a.localeCompare(b))
+  for (const [key, entry] of entries) {
+    if (entry.rotationBound) {
+      out[key] = entry.canonical(eff)
+    }
+  }
+  return JSON.stringify(out)
+}
+
 /** Upstream DSH `SKILL_NAME` contract (`vendor/dsh/packages/skill/skill/src/index.ts`): strict ASCII kebab-case. */
 export const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
 

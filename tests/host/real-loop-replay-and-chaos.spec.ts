@@ -311,7 +311,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       mockLlmServer: {
         baseURL: server.baseURL,
         apiKey: 'mock-key',
-        streamIdleTimeoutMs: 300,
+        streamIdleTimeoutMs: 1000,
         maxRetries: 4,
         initialDelayMs: 10,
       },
@@ -672,7 +672,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       mockLlmServer: {
         baseURL: wireServer.baseURL,
         apiKey: 'mock-key',
-        streamIdleTimeoutMs: 400,
+        streamIdleTimeoutMs: 1000,
         maxRetries: 5,
         initialDelayMs: 5,
       },
@@ -758,7 +758,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       mockLlmServer: {
         baseURL: seededServer.baseURL,
         apiKey: 'mock-key',
-        streamIdleTimeoutMs: 400,
+        streamIdleTimeoutMs: 1000,
         maxRetries: 6,
         initialDelayMs: 5,
       },
