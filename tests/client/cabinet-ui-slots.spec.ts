@@ -375,7 +375,7 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(tabDefs).toHaveLength(1)
     expect(tabDefs[0]?.id).toBe(CABINET_READER_ID)
     expect(tabDefs[0]?.kind).toBe(CABINET_READER_KIND)
-    expect(tabDefs[0]?.title('')).toBe('溯源阅读')
+    expect(tabDefs[0]?.title('')).toBe('核验阅读')
     expect(registered.has(`main:${CABINET_PANEL_ID}`)).toBe(true)
     expect(registered.has(`sidebar.right.pane.tab:${CABINET_READER_ID}`)).toBe(true)
 
@@ -458,7 +458,8 @@ describe('Phase 3 native desktop UI slots', () => {
     const auditTab = m.el.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement
     await act(async () => { auditTab.click(); await Promise.resolve() })
     expect(m.el.querySelector('thead')?.textContent).toContain('详情')
-    expect(m.el.textContent).toContain('sealed tier blocks external network')
+    expect(m.el.textContent).toContain('已记录安全与权限检查事件。')
+    expect(m.el.textContent).toContain('读取网页')
     const tags = [...m.el.querySelectorAll(`span.${sharedStyles.cabTag}`)]
     expect(tags.find(el => el.textContent?.includes('待问询'))?.className).toContain(sharedStyles.warn)
     expect(tags.find(el => el.textContent?.includes('单次允许'))?.className).toContain(sharedStyles.ok)
@@ -492,7 +493,7 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(Guide).toBeDefined()
     const mGuide = mount(React.createElement(Guide, { sessionId: 'sess-beta' }))
     await act(async () => { await Promise.resolve() })
-    expect(mGuide.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/q3-review"]')?.textContent).toContain('已机械复核')
+    expect(mGuide.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/q3-review"]')?.textContent).toContain('已系统复算')
     expect(mGuide.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/q3-review"]')?.textContent).toContain('个文件')
     const inspectBtn = mGuide.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/q3-review"] button') as HTMLButtonElement
     await act(async () => {
@@ -1590,7 +1591,7 @@ describe('Phase 3 native desktop UI slots', () => {
     memoryProposals = [{ id: 'mp-1', targetFile: 'USER.md', bullet: '结论先行三行内', origin: 'user-explicit', untrustedContext: false, status: 'pending', createdAt: '2026-11-28T10:01:00Z', sessionId: 'sess-alpha' }]
     await act(async () => { await store.refresh(true) })
 
-    expect(mDock.el.querySelector('[data-testid="dsha-dock-dispatches"]')?.textContent).toContain('幕僚办理中 (1)')
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-dispatches"]')?.textContent).toContain('幕僚办理中（1）')
     expect(mDock.el.querySelector('[data-testid="dsha-dock-inbox"]')?.textContent).toContain('q4.csv')
     expect(mDock.el.querySelector('[data-testid="dsha-dock-memory"]')?.textContent).toContain('结论先行三行内')
 
@@ -1612,7 +1613,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const priBtns = [...mPanel.el.querySelectorAll('[data-testid="dsha-seat-card-advisor-alpha"] button')].map(b => b.textContent)
     expect(priBtns).not.toContain('停用')
     const directBtn = mPanel.el.querySelector('[data-testid="dsha-seat-open-advisor-beta"]') as HTMLButtonElement
-    expect(directBtn.textContent).toBe('1v1 直连')
+    expect(directBtn.textContent).toBe('直接对话')
     await act(async () => { directBtn.click(); await Promise.resolve(); await Promise.resolve() })
     expect(openedSessions).toContain('sess-beta-lazy')
     mPanel.unmount()
@@ -1954,7 +1955,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const mProg = mount(React.createElement(ProgressView, { sessionId: 'sess-alpha' }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(mProg.el.querySelector('[data-testid="dsha-view-dispatch-dsp-s2"]')?.textContent).toContain('测算收购模型')
-    expect(mProg.el.querySelector('[data-testid="dsha-view-deliv-deliverables/q4-memo"]')?.textContent).toContain('已机械复核')
+    expect(mProg.el.querySelector('[data-testid="dsha-view-deliv-deliverables/q4-memo"]')?.textContent).toContain('已系统复算')
     const openReaderBtn = mProg.el.querySelector('[data-testid="dsha-view-deliv-deliverables/q4-memo"] button') as HTMLButtonElement
     await act(async () => { openReaderBtn.click() })
     expect(readerOpens).toHaveLength(1)
@@ -3189,11 +3190,11 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     const prov = hub.el.querySelector('[data-testid="dsha-memhub-user-prov-0"]')!
     expect(prov.textContent).toContain('主理人引申')
-    expect(prov.textContent).not.toContain('作用域 研发预算')
+    expect(prov.textContent).not.toContain('适用范围：研发预算')
     await act(async () => { (hub.el.querySelector('[data-testid="dsha-memhub-user-why-0"]') as HTMLButtonElement).click() })
     const provDetail = hub.el.querySelector('[data-testid="dsha-memhub-user-prov-detail-0"]')?.textContent ?? ''
     expect(provDetail).toContain('原话：「研发是生力军」')
-    expect(provDetail).toContain('作用域 研发预算')
+    expect(provDetail).toContain('适用范围：研发预算')
     expect(provDetail).toContain('置信 70%')
     expect(provDetail).toContain('复审 下季度预算复核时')
     await act(async () => { (hub.el.querySelector('[data-testid="dsha-memhub-user-forget-0"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })

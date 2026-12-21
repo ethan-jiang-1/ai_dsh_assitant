@@ -5,6 +5,7 @@
 import type { KnowledgeSearchHit, ResolvedKnowledgeCollection, SeatSpec } from '../../core/types.ts'
 import type { ReactElement } from 'react'
 import { pluralEn } from '../contract/i18n'
+import { localizeSkill } from '../contract/i18n-labels'
 import {
   NInput, cabBetween as between, cabCard as card, cabMuted as muted,
   cabRow as row, cabStack as stack, cls, nTag, onVal, saveBarUi, smBtn, tid, toastWarn,
@@ -49,13 +50,17 @@ const mId = <T extends Record<string, unknown> = Record<string, never>>(s: strin
 
 export function MemoryPlaybooksView(props: PlaybooksViewProps): ReactElement {
   const {
-    t, busy, queryEmpty, matchText, seats, skills, skillsState, editSkill, skillDirty,
+    lang, t, busy, queryEmpty, matchText, seats, skills, skillsState, editSkill, skillDirty,
     skillDiscardPending, exportMd, kbCollections, kbQuery, kbHits, kbMeta, kbLoading,
     onReloadSkills, onExportSkills, onCloseExport, onOpenSkill, onChangeSkill,
     onCancelSkill, onKeepSkill, onDiscardSkill, onSaveSkill, onKbQueryChange, onRunKbSearch,
   } = props
 
-  const filteredSkills = skills.filter(s => matchText(`${s.title} ${s.description}`))
+  const localizedSkills = skills.map((sk) => {
+    const loc = localizeSkill(sk, lang)
+    return { ...sk, displayTitle: loc.title, displayDescription: loc.description }
+  })
+  const filteredSkills = localizedSkills.filter(s => matchText(`${s.displayTitle} ${s.displayDescription} ${s.title}`))
   const tSave = t('保存', 'Save')
   const tRetry = t('重试加载', 'Retry')
 
@@ -137,7 +142,7 @@ export function MemoryPlaybooksView(props: PlaybooksViewProps): ReactElement {
               ? emptyRow(!queryEmpty ? t('无匹配的打法条目。', 'No matching playbooks.') : t('暂无学会的打法。', 'No learned playbooks yet.'))
               : stack(filteredSkills.map(sk => card([
                 between([
-                  <strong key="t">{sk.title}</strong>,
+                  <strong key="t">{sk.displayTitle}</strong>,
                   row([
                     <span key="sc">
                       {nTag(
@@ -154,7 +159,7 @@ export function MemoryPlaybooksView(props: PlaybooksViewProps): ReactElement {
                       : null,
                   ], { key: 'r' }),
                 ], { key: 'h' }),
-                <div key="d" className={sharedStyles.viewMuted}>{sk.description}</div>,
+                <div key="d" className={sharedStyles.viewMuted}>{sk.displayDescription}</div>,
               ], mId(`skill-${sk.slug}`, { key: `${sk.scope}:${sk.ownerSeatId ?? ''}:${sk.slug}` })))),
       )}
 

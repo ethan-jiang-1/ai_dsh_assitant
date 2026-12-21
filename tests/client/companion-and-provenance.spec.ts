@@ -362,7 +362,7 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
 
     const Panel = createRoutinesPanel(ctx, store)
     const m = await mount(React.createElement(Panel))
-    expect(m.el.querySelector('h1')?.textContent).toBe('流程规则')
+    expect(m.el.querySelector('h1')?.textContent).toBe('例行事务')
     expect(m.el.textContent).toContain('自动化任务')
     expect(m.el.querySelector('[data-testid="dsha-routines-open-schedules"]')).not.toBeNull()
     expect(m.el.querySelector('[data-testid="dsha-routine-source-morning-brief"]')?.textContent).toBe('来源对话 99887766')
@@ -981,12 +981,12 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       (pr.el.querySelector('[data-testid="dsha-board-pending-send-p1"]') as HTMLButtonElement).click()
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
     })
-    expect(pr.el.textContent).toContain('matter-boom')
+    expect(pr.el.textContent).toContain('服务处理异常，请稍后重试。')
     await act(async () => {
       pr.root.render(React.createElement(Progress, { sessionId: RESEARCH.currentSessionId }))
       await Promise.resolve()
     })
-    expect(pr.el.textContent).not.toContain('matter-boom')
+    expect(pr.el.textContent).not.toContain('服务处理异常，请稍后重试。')
     pr.unmount()
 
     // BUG-201 + BUG-229: composite key in turnTail matter-cards allows typing and submitting custom answers
@@ -1350,7 +1350,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const mm = await mount(React.createElement(Hub305))
     await act(async () => { (mm.el.querySelector('[data-testid="dsha-memhub-conflict-accept-cf-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
     await act(async () => { (mm.el.querySelector('[data-testid="dsha-memhub-conflict-accept-cf-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    expect(tm.el.textContent).toContain('Mock conflict refusal')
+    expect(tm.el.textContent).toContain('提交内容有误，请检查后重试。')
     resolvedConflict = true
     await act(async () => { await store.refresh(true); await Promise.resolve(); await Promise.resolve() })
     expect(mm.el.textContent).toContain('新偏好')
@@ -2031,7 +2031,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(provCollapsed).not.toContain('复审')
     await act(async () => { (mHub.el.querySelector('[data-testid="dsha-memhub-user-why-0"]') as HTMLButtonElement).click() })
     const detailExpanded = mHub.el.querySelector('[data-testid="dsha-memhub-user-prov-detail-0"]')?.textContent ?? ''
-    expect(detailExpanded).toContain('作用域 preference')
+    expect(detailExpanded).toContain('适用范围：个人偏好')
     expect(detailExpanded).toContain('置信 94%')
     expect(detailExpanded).toContain('复审 quarter')
     mHub.unmount()

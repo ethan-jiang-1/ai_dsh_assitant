@@ -29,15 +29,15 @@ export async function handleInbox(
   if (arrival === undefined) {
     // Reject obvious path traversal attempts with 403
     if (arrivalId.includes('..') || arrivalId.startsWith('/')) {
-      return jsonRes({ ok: false, error: 'Inbox path outside workspace boundary.' }, 403)
+      return jsonRes({ ok: false, errorCode: 'inbox_escaped', error: 'Inbox path outside workspace boundary.' }, 403)
     }
-    return jsonRes({ ok: false, error: `Inbox file not found: ${arrivalId}` }, 404)
+    return jsonRes({ ok: false, errorCode: 'inbox_not_found', error: `Inbox file not found: ${arrivalId}` }, 404)
   }
 
   const inboxRoot = resolveCanonicalSync(join(host.deskDir, 'inbox'), host.deskDir)
   const fileCanonical = resolveCanonicalSync(join(host.deskDir, arrival.relativePath), host.deskDir)
   if (!isInsideDir(fileCanonical, inboxRoot)) {
-    return jsonRes({ ok: false, error: 'Inbox file escapes <deskDir>/inbox boundary.' }, 403)
+    return jsonRes({ ok: false, errorCode: 'inbox_escaped', error: 'Inbox file escapes <deskDir>/inbox boundary.' }, 403)
   }
 
   if (action === 'dismiss') {
@@ -45,7 +45,7 @@ export async function handleInbox(
     return jsonRes({ ok: true, inboxArrivals: roster.getInboxArrivals() })
   }
   if (arrival.status !== 'new') {
-    return jsonRes({ ok: false, error: `Inbox file was already ${arrival.status}; refusing to dispatch twice.` }, 409)
+    return jsonRes({ ok: false, errorCode: 'inbox_already_handled', error: `Inbox file was already ${arrival.status}; refusing to dispatch twice.` }, 409)
   }
 
   const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== '' ? body.prompt.trim() : undefined
@@ -76,17 +76,17 @@ export async function handleInbox(
 
   const primary = resolvePrimarySeat(host.getManifest())
   if (primary === undefined) {
-    return jsonRes({ ok: false, error: 'No enabled primary seat available to handle inbox arrival.' }, 409)
+    return jsonRes({ ok: false, errorCode: 'no_primary_seat', error: 'No enabled primary seat available to handle inbox arrival.' }, 409)
   }
   try {
     const primarySid = await roster.ensureSeatSession(primary.id)
     const sc = ctx.get('sessionController')
     if (sc === undefined) {
-      return jsonRes({ ok: false, error: 'sessionController unavailable.' }, 503)
+      return jsonRes({ ok: false, errorCode: 'session_unavailable', error: 'sessionController unavailable.' }, 503)
     }
     const resolved = await sc.resolveAgent(SessionId(primarySid))
     if ('error' in resolved) {
-      return jsonRes({ ok: false, error: `Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}` }, 500)
+      return jsonRes({ ok: false, errorCode: 'session_unavailable', error: `Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}` }, 500)
     }
 
     const promptText = customPrompt
@@ -113,21 +113,21 @@ export async function handleDispatch(roster: CabinetRosterService, request: Requ
   const body = await readJsonBody(request)
   const dispatchId = typeof body?.dispatchId === 'string' ? body.dispatchId.trim() : ''
   if (dispatchId === '' || body?.action !== 'dismiss') {
-    return jsonRes({ ok: false, error: 'dispatchId and action="dismiss" are required.' }, 400)
+    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'dispatchId and action="dismiss" are required.' }, 400)
   }
   const dismissed = roster.dismissDispatch(dispatchId)
-  if (!dismissed) return jsonRes({ ok: false, error: `Dispatch not found: ${dispatchId}` }, 404)
+  if (!dismissed) return jsonRes({ ok: false, errorCode: 'dispatch_not_found', error: `Dispatch not found: ${dispatchId}` }, 404)
   return jsonRes({ ok: true, activeDispatches: roster.getActiveDispatches() })
 }
 
 export async function handleTurnIntent(host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
-  if (sessionId === '') return jsonRes({ ok: false, error: 'sessionId is required.' }, 400)
+  if (sessionId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'sessionId is required.' }, 400)
   let depthMode: 'quick' | 'deep' | undefined
   if (body?.depthMode !== undefined) {
     if (body.depthMode !== 'quick' && body.depthMode !== 'deep') {
-      return jsonRes({ ok: false, error: 'depthMode must be "quick" or "deep".' }, 400)
+      return jsonRes({ ok: false, errorCode: 'invalid_depth_mode', error: 'depthMode must be "quick" or "deep".' }, 400)
     }
     depthMode = body.depthMode
   }
@@ -137,7 +137,7 @@ export async function handleTurnIntent(host: CabinetHostService, request: Reques
   } else if (typeof body?.delegateSeatId === 'string') {
     const target = host.getSeatById(body.delegateSeatId.trim())
     if (target === undefined || target.disabled === true) {
-      return jsonRes({ ok: false, error: `Unknown or disabled seat: ${body.delegateSeatId}` }, 404)
+      return jsonRes({ ok: false, errorCode: 'seat_not_found', error: `Unknown or disabled seat: ${body.delegateSeatId}` }, 404)
     }
     // BUG-353: forbid specialist 1v1 / non-dispatching sessions, self-delegation, and out-of-scope targets.
     const manifest = host.getManifest()
@@ -191,12 +191,12 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
   }
   const id = typeof body?.id === 'string' ? body.id.trim() : ''
   if (id === '' || (action !== 'toggle' && action !== 'run' && action !== 'delete')) {
-    return jsonRes({ ok: false, error: 'id and action ("toggle" | "run" | "create" | "delete") are required.' }, 400)
+    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'id and action ("toggle" | "run" | "create" | "delete") are required.' }, 400)
   }
   if (action === 'delete') {
     try {
       const removed = await roster.deleteRoutine(id)
-      if (!removed) return jsonRes({ ok: false, error: `Routine not found: ${id}` }, 404)
+      if (!removed) return jsonRes({ ok: false, errorCode: 'routine_not_found', error: `Routine not found: ${id}` }, 404)
       return jsonRes({ ok: true, deletedId: id, routines: roster.getRoutines() })
     } catch (err) {
       return routeErrorResponse(err, 500)
@@ -204,11 +204,11 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
   }
   if (action === 'toggle') {
     if (typeof body?.enabled !== 'boolean') {
-      return jsonRes({ ok: false, error: 'enabled (boolean) is required for toggle.' }, 400)
+      return jsonRes({ ok: false, errorCode: 'missing_required', error: 'enabled (boolean) is required for toggle.' }, 400)
     }
     try {
       const updated = await roster.toggleRoutine(id, body.enabled)
-      if (updated === undefined) return jsonRes({ ok: false, error: `Routine not found: ${id}` }, 404)
+      if (updated === undefined) return jsonRes({ ok: false, errorCode: 'routine_not_found', error: `Routine not found: ${id}` }, 404)
       return jsonRes({ ok: true, routine: updated, routines: roster.getRoutines() })
     } catch (err) {
       const resp = routeErrorResponse(err, 500)
@@ -234,7 +234,7 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
 
 export async function handleMatter(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
+  if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
   const action = body.action
   try {
     if (action === 'create') {
@@ -245,7 +245,7 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
         : (resolvePrimarySeat(host.getManifest())?.currentSessionId ?? 'lobby')
       const initialSeat = typeof body.initialSeat === 'string' && body.initialSeat.trim() !== '' ? body.initialSeat.trim() : undefined
       const initialTaskTitle = typeof body.initialTaskTitle === 'string' && body.initialTaskTitle.trim() !== '' ? body.initialTaskTitle.trim() : undefined
-      if (title === '' || brief === '') return jsonRes({ ok: false, error: 'title and brief are required.' }, 400)
+      if (title === '' || brief === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'title and brief are required.' }, 400)
       const { matter } = await roster.openMatter({
         title,
         brief,
@@ -257,22 +257,22 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
     }
     if (action === 'close-and-archive') {
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
-      if (matterId === '') return jsonRes({ ok: false, error: 'matterId is required.' }, 400)
+      if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
       const matter = await roster.closeAndArchiveMatter(matterId)
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
     }
     if (action === 'reopen') {
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
-      if (matterId === '') return jsonRes({ ok: false, error: 'matterId is required.' }, 400)
+      if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
       const matter = await roster.reopenMatter(matterId)
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
     }
     if (action === 'seen') {
       // BUG-097: viewing a matter thread clears its unread badge (`lastSeenAt`).
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
-      if (matterId === '') return jsonRes({ ok: false, error: 'matterId is required.' }, 400)
+      if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
       const current = host.getMatterById(matterId)
-      if (current === undefined) return jsonRes({ ok: false, error: `Matter not found: ${matterId}` }, 404)
+      if (current === undefined) return jsonRes({ ok: false, errorCode: 'matter_not_found', error: `Matter not found: ${matterId}` }, 404)
       const now = new Date().toISOString()
       // BUG-185: viewing a matter thread only advances `lastSeenAt` — never overwrite `updatedAt`,
       // which would masquerade as an answer timestamp in `reconcileActiveMatters`.
@@ -283,7 +283,7 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
       // BUG-110: resolve one pending decision (or acknowledge the whole list on recommended defaults)
       // straight from the Lobby; the answer is delivered as a real user turn in the matter thread.
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
-      if (matterId === '') return jsonRes({ ok: false, error: 'matterId is required.' }, 400)
+      if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
       const itemId = typeof body.itemId === 'string' && body.itemId.trim() !== '' ? body.itemId.trim() : undefined
       const answer = typeof body.answer === 'string' && body.answer.trim() !== '' ? body.answer.trim() : undefined
       const matter = await roster.answerMatterPendingItems({
@@ -293,7 +293,7 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
       })
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
     }
-    return jsonRes({ ok: false, error: `Unsupported matter action: ${String(action)}` }, 400)
+    return jsonRes({ ok: false, errorCode: 'invalid_action', error: `Unsupported matter action: ${String(action)}` }, 400)
   } catch (err) {
     return routeErrorResponse(err, 500)
   }

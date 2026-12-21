@@ -6,7 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261221-sidebar-bento-visual-polish](261221-sidebar-bento-visual-polish.md) | Feature | 待落地 | 左栏三视角行动看板落地方案 B（Apple Bento 分舱卡片 + 莫兰迪徽章） |
+| [261221-ui-full-chinese-localization](261221-ui-full-chinese-localization.md) | Feature | 待落地 | UX/UI 全界面地道中文化、智力体术语统一与零英汉混杂治理（4 项口径已定，5 切片待落地） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

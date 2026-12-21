@@ -12,6 +12,7 @@ import type {
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { pendingOf, type CabinetClientStore, type CabinetStateSnapshot, type DreamActionPayload } from '../contract/api'
 import { fmtErr } from '../contract/i18n'
+import { localizeDreamReason, localizeDreamTrigger } from '../contract/i18n-labels'
 import {
   NIcon, cabBetween as between, cabCard as card, cabMuted as muted,
   cabRow as row, cabStack as stack, cls, keyed, nTag, smBtn, tid, toastOk, toastWarn, useBusyLock,
@@ -38,6 +39,7 @@ const dId = <T extends Record<string, unknown> = Record<string, never>>(s: strin
 function resolveStatusBanner(
   details: DreamDetailsView | undefined,
   state: CabinetStateSnapshot,
+  lang: 'zh' | 'en',
   t: (zh: string, en: string) => string,
 ): {
   readonly kind: 'corrupt' | 'attention' | 'running' | 'queued' | 'interrupted' | 'failed' | 'degraded' | 'idle'
@@ -46,12 +48,13 @@ function resolveStatusBanner(
 } {
   const status = details?.status ?? state.dreamStatus
   if (status?.indexCorrupt === true) {
+    const reason = localizeDreamReason(status.indexCorruptReason, lang)
     return {
       kind: 'corrupt',
       tone: 'err',
       text: t(
-        `整理索引损坏，已安全暂停自动整理${status.indexCorruptReason ? `（${status.indexCorruptReason}）` : ''}。`,
-        `Organize index is corrupted; automatic runs are paused${status.indexCorruptReason ? ` (${status.indexCorruptReason})` : ''}.`,
+        `整理索引损坏，已安全暂停自动整理${reason ? `（${reason}）` : ''}。`,
+        `Organize index is corrupted; automatic runs are paused${reason ? ` (${reason})` : ''}.`,
       ),
     }
   }
@@ -74,12 +77,13 @@ function resolveStatusBanner(
     }
   }
   if (status?.pendingRequest != null) {
+    const trig = localizeDreamTrigger(status.pendingRequest.trigger, lang)
     return {
       kind: 'queued',
       tone: 'info',
       text: t(
-        `已排队等待整理（触发：${status.pendingRequest.trigger}）。`,
-        `Consolidation is queued (trigger: ${status.pendingRequest.trigger}).`,
+        `已排队等待整理（触发方式：${trig}）。`,
+        `Consolidation is queued (trigger: ${trig}).`,
       ),
     }
   }
@@ -89,18 +93,19 @@ function resolveStatusBanner(
       kind: 'interrupted',
       tone: 'warn',
       text: t(
-        '上一轮整理在完成前中断，已保留检查点，可点「现在整理」续跑。',
+        '上一轮整理在完成前中断，已保留断点进度，可点「现在整理」续跑。',
         'Last consolidation was interrupted with a saved checkpoint; run now to resume.',
       ),
     }
   }
   if (last?.status === 'failed') {
+    const errMsg = localizeDreamReason(last.error?.message, lang)
     return {
       kind: 'failed',
       tone: 'err',
       text: t(
-        `上一轮整理失败${last.error?.message ? `：${last.error.message}` : '。'}`,
-        `Last consolidation failed${last.error?.message ? `: ${last.error.message}` : '.'}`,
+        `上一轮整理失败${errMsg ? `：${errMsg}` : '。'}`,
+        `Last consolidation failed${errMsg ? `: ${errMsg}` : '.'}`,
       ),
     }
   }
@@ -109,7 +114,7 @@ function resolveStatusBanner(
       kind: 'degraded',
       tone: 'warn',
       text: t(
-        '本轮降级运行：当前无可用对话模型，仅保留确定性清理与现有内容。',
+        '本轮仅完成基础整理（当前未连模型），已保留现有内容。',
         'Last run was degraded: no chat model was available, so only deterministic tidy ran.',
       ),
     }
@@ -180,7 +185,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
     setWhyIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
   }
 
-  const banner = resolveStatusBanner(details, state, t)
+  const banner = resolveStatusBanner(details, state, lang, t)
   const bannerCls = banner.tone === 'err' ? sharedStyles.err : banner.tone === 'warn' ? sharedStyles.warn : sharedStyles.info
   const pendingConflicts = pendingOf(state.conflicts)
   const needsAttention = details?.needsAttention ?? []
@@ -260,7 +265,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
         secHead('Warning', t('索引恢复', 'Index Recovery')),
         card([
           keyed('msg', muted(t(
-            '原始 Markdown 记忆文件完好；重建索引将把损坏的调度文件移入隔离区并重新对齐。',
+            '原始记忆文件完好；重建索引将把损坏的调度文件移入隔离区并重新对齐。',
             'Your Markdown memory files are intact; rebuilding moves the corrupted index aside and restores alignment.',
           ))),
           row([
@@ -489,17 +494,17 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
                   <span key="st">
                     {nTag(r.status === 'failed' || r.result?.degraded ? 'warning' : 'quiet', statusLabel(r.status))}
                   </span>,
-                  <span key="tr" className={sharedStyles.viewMuted}>{r.trigger}</span>,
+                  <span key="tr" className={sharedStyles.viewMuted}>{localizeDreamTrigger(r.trigger, lang)}</span>,
                   dt !== '' ? <span key="dt" className={sharedStyles.viewMuted}>{dt}</span> : null,
                 ], { style: { gap: '6px' } })}
                 {r.result != null ? (
                   <div className={sharedStyles.viewMuted}>
                     {t(
-                      `自动精简 ${r.result.autoCleanedCount} · 记忆建议 ${r.result.memoryProposalIds.length} · 进修 ${r.result.growthProposalIds.length}`,
+                      `自动精简 ${r.result.autoCleanedCount} · 记忆建议 ${r.result.memoryProposalIds.length} · 能力建议 ${r.result.growthProposalIds.length}`,
                       `Auto-tidy ${r.result.autoCleanedCount} · Memory ${r.result.memoryProposalIds.length} · Playbook ${r.result.growthProposalIds.length}`,
                     )}
                   </div>
-                ) : r.error != null ? <div className={sharedStyles.viewMuted}>{r.error.message}</div> : null}
+                ) : r.error != null ? <div className={sharedStyles.viewMuted}>{localizeDreamReason(r.error.message, lang)}</div> : null}
               </div>
               {r.status === 'completed' && ((r.result?.memoryProposalIds.length ?? 0) > 0 || (r.result?.autoCleanedCount ?? 0) > 0)
                 ? smBtn('ghost', t('撤回本轮', 'Revert run'), () => {

@@ -575,7 +575,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const hoveredParticipants = hoveredMatterId != null ? (participantsByMatter.get(hoveredMatterId) ?? []) : []
     const searchShortcutHint = isMacPlatform() ? '⌥⌘K' : 'Alt+K'
     const searchBtnTitle = tr(
-      `搜索事项、分话题与角色 (${isMacPlatform() ? 'Alt+⌘K' : 'Alt+Ctrl+K'})`,
+      `搜索事项、分话题与角色（${isMacPlatform() ? '⌥⌘K' : 'Alt+Ctrl+K'}）`,
       'Search matters, topics & roles',
       lang,
     )
@@ -610,7 +610,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 className={styles.bentoSearchInput}
                 aria-label={tr('搜索事项、分话题或角色', 'Search matters, topics, or roles', lang)}
                 value={query}
-                placeholder={tr('过滤全部视图…', 'Filter all views…', lang)}
+                placeholder={tr('搜事项、话题或幕僚…', 'Filter all views…', lang)}
                 onChange={(e) => { setQuery(e.target.value) }}
                 onKeyDown={(e) => {
                   if (e.key !== 'Escape') return
@@ -623,7 +623,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 data-dsha-board-srch-btn="1"
                 data-testid="dsha-board-search-btn"
                 aria-label={tr('关闭搜索', 'Close search', lang)}
-                title={tr('关闭搜索 (Esc)', 'Close search (Esc)', lang)}
+                title={tr('关闭搜索（Esc）', 'Close search (Esc)', lang)}
                 aria-expanded={true}
                 aria-controls="dsha-board-search"
                 onClick={closeSearch}
@@ -643,7 +643,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
               onClick={openSearch}
             >
               {NIcon('Search', 12)}
-              <span className={styles.bentoSearchPlaceholder}>{tr('过滤全部视图…', 'Filter all views…', lang)}</span>
+              <span className={styles.bentoSearchPlaceholder}>{tr('搜事项、话题或幕僚…', 'Filter all views…', lang)}</span>
               <span className={styles.bentoSearchKbd} aria-hidden={true}>{searchShortcutHint}</span>
             </button>
           )
@@ -955,12 +955,12 @@ export function createFooterUtilities(
     const teamCount = countAlertDispatches(state)
     const items = [
       {
-        id: CABINET_MEMORY_PANEL_ID, short: tr('记忆', 'Memory', lang), aria: tr('记忆与资料', 'Memory & Playbooks', lang),
+        id: CABINET_MEMORY_PANEL_ID, short: tr('记忆', 'Memory', lang), aria: tr('记忆', 'Memory', lang),
         testId: 'dsha-footer-memory', badge: memCount, badgeId: 'dsha-nav-memory-badge',
         infoBadge: false, icon: MemGlyph, active: activePanelId === CABINET_MEMORY_PANEL_ID,
       },
       {
-        id: CABINET_ROUTINES_PANEL_ID, short: tr('规矩', 'Rules', lang), aria: tr('流程规则', 'Flow rules', lang),
+        id: CABINET_ROUTINES_PANEL_ID, short: tr('例行', 'Routines', lang), aria: tr('例行事务', 'Routines', lang),
         testId: 'dsha-footer-routines', badge: routinesCount, badgeId: 'dsha-nav-routines-badge',
         infoBadge: false, icon: RuleGlyph, active: activePanelId === CABINET_ROUTINES_PANEL_ID,
       },

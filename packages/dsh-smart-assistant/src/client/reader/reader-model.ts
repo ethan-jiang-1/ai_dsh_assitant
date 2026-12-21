@@ -1,6 +1,7 @@
 /** Pure data transformations for `SourceLinkedReader`. */
 import type { DeliverableBundleView, DeliverableFileView, Figure, FigureTotal } from '../../core/types.ts'
 import { currentProductLang, tr } from '../contract/i18n'
+import { localizeVerifyMetaZh } from '../contract/i18n-labels'
 import type {
   V4DraftTableRow,
   V4ReaderFact,
@@ -197,7 +198,8 @@ const VERIFY_META_EN: ReadonlyArray<readonly [RegExp, string, boolean?]> = [
   [/在交付正文里找不到/, 'Declared number missing from deliverable body; host could not recompute'],
 ]
 export function fmtVerifyMeta(raw: string | undefined, lang: 'zh' | 'en'): string | undefined {
-  if (raw == null || lang === 'zh') return raw
+  if (raw == null) return raw
+  if (lang === 'zh') return localizeVerifyMetaZh(raw)
   const passed = /^(\d+)\/(\d+)\s*算术核验通过$/u.exec(raw.trim())
   if (passed !== null) return `${passed[1]}/${passed[2]} arithmetic checks passed`
   const hit = VERIFY_META_EN.find(([re]) => re.test(raw))

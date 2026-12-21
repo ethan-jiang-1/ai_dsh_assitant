@@ -482,11 +482,11 @@ export function NDiffBlock(props: { path: string; oldText: string; newText: stri
   return (
     <div className={sharedStyles.cabDiff}>
       <div className={cls(sharedStyles.cabBox, sharedStyles.keep)}>
-        <strong>{L('现行原规矩', 'Current')}</strong>
+        <strong>{L('现行约定', 'Current')}</strong>
         <div>{props.oldText}</div>
       </div>
       <div className={cls(sharedStyles.cabBox, sharedStyles.drop)}>
-        <strong>{L('刚提出的新规矩', 'Proposed')}</strong>
+        <strong>{L('新提约定', 'Proposed')}</strong>
         <div>{props.newText}</div>
       </div>
     </div>

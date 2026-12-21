@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-21
 ---
 
 # 左栏三视角行动看板：方案 B（Apple Bento 分舱卡片 + 莫兰迪徽章）视觉精修
 
-> 立卡：2026-12-21 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在（用户选定方案 B 分舱卡片并授权静默自主落地） ｜ 去向：none ｜ 审查：agent — 实机截屏 + `pnpm check` + `pnpm cdp:journeys` + `pnpm walk:dirty` 全绿（待用户实机目视确认后结卡归档） ｜ 可关闭：否
+> 立卡：2026-12-21 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在（用户选定方案 B 分舱卡片并授权静默自主落地） ｜ 去向：none ｜ 可关闭：是 ｜ 审查：user — 用户实机目视验收满意并确认结卡归档；agent — 实机截屏 + `pnpm check`（965/965 + 17/17）+ `pnpm cdp:journeys`（12/12）+ `pnpm walk:dirty` 全绿 ｜ 结案：2026-12-21
 
 **外部结果与当前情况：** 用户在 [sidebar-visual-polish-prototype.html](../research/261221-sidebar-visual-polish/sidebar-visual-polish-prototype.html) 评审中选定 **方案 B · 分舱卡片（Apple Bento）**，授权静默自主落地；本卡追踪主题底托、字号网格重建、三视角独立 `12px` 分舱卡片、莫兰迪低饱和实心角色徽章与实机验证。
 
@@ -21,7 +21,7 @@ opened: 2026-12-21
   - 保留原生 `ui-sidebar`（Gate 3），严禁改动 `vendor/dsh/`；
   - 延续单槽 `sidebar.workspaces`（`priority: -10`）极薄行动看板契约，不造平行 UI 壳或双聊天框；
   - 所有 `data-testid` / `data-dsha-*`、拖拽 `application/x-dsh-session`、三视角持久化折叠与可逆归档行为保持兼容。
-- **未决**：落地完成后待用户打开实机 URL 目视确认并结卡归档。
+- **未决**：无（用户已实机目视验收满意并结卡归档）。
 
 ## 方案与取舍
 
@@ -47,7 +47,7 @@ opened: 2026-12-21
 |---|---|---|---|
 | S1 主题底托与字号网格重建 | 调整 `--dsw-specific-sidebar-fill`（light `#eaedf2` / dark `#0a0a0e`），清除 `board.module.css` 全部 `var(--dsha-text-size)` 泄漏，去除 `role-projection.ts` 重复计数前缀 | 已完成 | `theme.ts`、`role-projection.ts`、`board.module.css`、`pnpm docs:atlas` 已更新；`tsc` 5 工程、`oxlint`、`jscpd` 0 重复全绿 |
 | S2 Bento 分舱结构与行级精修 | 重构 `action-board.tsx` 与 `board.module.css`：独立搜索槽、三块 Bento 分舱、莫兰迪微徽章与角色角标、浮层归档按钮、居中单行分话题、紧凑单行已归档与 `24px` 底部净空 | 已完成 | `action-board.tsx` 与 `board.module.css` 落地（含选中行/归档区分割线微修），`vendor/dsh` 零改动 |
-| S3 测试补强、CDP 几何/旅程验收与实机视觉确认 | 更新/补齐单测断言，跑 `pnpm cdp:journeys`、`pnpm walk:dirty`、`pnpm check` 与 `pnpm start --fresh` 实机截屏放大复核 | 已完成 | `action-board-and-native-ux.spec.ts` 与 `companion-and-provenance.spec.ts` 56/56、`pnpm cdp:journeys` 12/12（`approvalAsks=0`）、`pnpm walk:dirty` 6 视口全绿、实机截屏复核（`consoleErrors=[]`、`networkFailures=[]`）与 `pnpm verify` 17/17 通过 |
+| S3 测试补强、CDP 几何/旅程验收与实机视觉确认 | 更新/补齐单测断言，跑 `pnpm cdp:journeys`、`pnpm walk:dirty`、`pnpm check` 与 `pnpm start --fresh` 实机截屏放大复核 | 已完成 | `action-board-and-native-ux.spec.ts` 与 `companion-and-provenance.spec.ts` 56/56、`pnpm cdp:journeys` 12/12（`approvalAsks=0`）、`pnpm walk:dirty` 6 视口全绿、实机截屏复核（`consoleErrors=[]`、`networkFailures=[]`）、`pnpm check` 965/965 + `pnpm verify` 17/17 通过，用户实机目视验收满意 |
 
 ## 关闭条件
 

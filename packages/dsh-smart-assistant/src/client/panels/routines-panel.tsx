@@ -99,7 +99,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
         setFormError(field)
         if (field === 'id') setAdvancedOpen(true)
         focusFormField(field)
-        toastWarn(t('请填写标题与执行指令（若填自定义 ID 须为小写字母/数字/-）。', 'Title and prompt are required (custom id must use lowercase letters, digits, or -).'))
+        toastWarn(t('请填写名称与执行指令（若填自定义编号，须为小写字母、数字或短横线）。', 'Title and prompt are required (custom id must use lowercase letters, digits, or -).'))
         return
       }
       setFormError(undefined)
@@ -110,7 +110,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
         setRid('')
         setRtitle('')
         setRprompt('')
-        toastOk(t(`已创建流程规则「${title}」（当前为暂停，需手动开启）`, `Created routine "${title}" (paused; enable it to run)`))
+        toastOk(t(`已创建例行事务「${title}」（当前为暂停，需手动开启）`, `Created routine "${title}" (paused; enable it to run)`))
       }))
     }
     const onDelete = (id: string, title: string): void => {
@@ -121,16 +121,16 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
 
     return pageShell(
       'dsha-routines-panel',
-      t('流程规则', 'Flow rules'),
+      t('例行事务', 'Routines'),
       <div>
-        <h1>{t('流程规则', 'Flow rules')}</h1>
+        <h1>{t('例行事务', 'Routines')}</h1>
         <p className={primStyles.pageSub}>
-          {t('这里统一管理你的常驻流程规则与主理人设定的定时提醒（点击下方提醒可直达右栏详情，或在「自动化任务」查看全部日程）。',
-            'Manage reusable flow rules and standing reminders here (click a reminder for right-pane detail or open Automations).')}
+          {t('这里统一管理你的常驻例行事务与主理人设定的定时提醒（点击下方提醒可直达右栏详情，或在「自动化任务」查看全部日程）。',
+            'Manage reusable routines and standing reminders here (click a reminder for right-pane detail or open Automations).')}
         </p>
       </div>,
       row([
-        smBtn('primary', t('新建规则', 'New Rule'), () => { setCreating((v) => { if (v) { setAdvancedOpen(false); setFormError(undefined) } else { requestAnimationFrame(() => { const form = document.querySelector('[data-testid="dsha-routine-form"]'); if (form instanceof HTMLElement) { form.scrollIntoView({ block: 'start' }); const input = form.querySelector('[data-testid="dsha-routine-title"]'); if (input instanceof HTMLElement) input.focus({ preventScroll: true }) } }) } return !v }) }, tid('dsha-routine-add', { key: 'add', icon: NIcon('Plus', 13) })),
+        smBtn('primary', t('新建例行', 'New Routine'), () => { setCreating((v) => { if (v) { setAdvancedOpen(false); setFormError(undefined) } else { requestAnimationFrame(() => { const form = document.querySelector('[data-testid="dsha-routine-form"]'); if (form instanceof HTMLElement) { form.scrollIntoView({ block: 'start' }); const input = form.querySelector('[data-testid="dsha-routine-title"]'); if (input instanceof HTMLElement) input.focus({ preventScroll: true }) } }) } return !v }) }, tid('dsha-routine-add', { key: 'add', icon: NIcon('Plus', 13) })),
         smBtn('ghost', t('去「自动化任务」', 'Open Automations'), openNativeSchedules, tid('dsha-routines-open-schedules', { key: 'sched', icon: NIcon('Clock', 14) })),
         primary?.currentSessionId
           ? smBtn('outline', t(`回到${primary.displayName}`, `Back to ${primary.displayName}`), () => { openSessionAndClose(ctx, primary.currentSessionId) },
@@ -148,10 +148,10 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
               key="t"
               data-testid="dsha-routine-title"
               className={cls(sharedStyles.cabIn, styles.inTitle)}
-              aria-label={t('规则名称', 'Rule title')}
+              aria-label={t('例行名称', 'Routine title')}
               aria-invalid={formError === 'title'}
               aria-describedby={formError === 'title' ? 'dsha-routine-form-error' : undefined}
-              placeholder={t('规则名称', 'Title')}
+              placeholder={t('例行名称', 'Title')}
               value={rtitle}
               onChange={onVal((v) => { setFormError(undefined); setRtitle(v) })}
             />,
@@ -176,16 +176,16 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
             onChange={onVal((v) => { setFormError(undefined); setRprompt(v) })}
           />,
           <details key="adv" className={sharedStyles.advDetails} open={advancedOpen} onToggle={(e) => { setAdvancedOpen(e.currentTarget.open) }} data-testid="dsha-routine-form-advanced">
-            <summary className={sharedStyles.advSummary}>{t('高级选项：自定义规则标识', 'Advanced: Custom rule ID')}</summary>
+            <summary className={sharedStyles.advSummary}>{t('高级选项：自定义编号', 'Advanced: Custom routine ID')}</summary>
             {row([
               <input
                 key="rid"
                 className={cls(sharedStyles.cabIn, styles.in210)}
                 data-testid="dsha-routine-id"
-                aria-label={t('自定义规则标识', 'Custom rule ID')}
+                aria-label={t('自定义编号', 'Custom routine ID')}
                 aria-invalid={formError === 'id'}
                 aria-describedby={formError === 'id' ? 'dsha-routine-form-error' : undefined}
-                placeholder={t('留空自动生成（如 weekly-risk）', 'Auto if blank (e.g. weekly-risk)')}
+                placeholder={t('留空自动生成（仅支持小写字母、数字或短横线）', 'Auto if blank (a-z, 0-9, or -)')}
                 value={rid}
                 onChange={onVal((v) => { setFormError(undefined); setRid(v) })}
               />,
@@ -193,24 +193,24 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
           </details>,
           formError !== undefined ? (
             <div key="ferr" id="dsha-routine-form-error" data-testid="dsha-routine-form-error" role="alert" className={sharedStyles.cabWarn}>
-              {t('请填写规则名称与执行指令；自定义 ID 须为小写字母、数字或 -。', 'Title and prompt are required; custom id must use lowercase letters, digits, or -.')}
+              {t('请填写例行名称与执行指令；自定义编号须为小写字母、数字或短横线。', 'Title and prompt are required; custom id must use lowercase letters, digits, or -.')}
             </div>
           ) : null,
           row([
-            smBtn('primary', t('保存规则', 'Save Rule'), onCreate, tid('dsha-routine-submit', { key: 's', disabled: busyId != null })),
+            smBtn('primary', t('保存例行', 'Save Routine'), onCreate, tid('dsha-routine-submit', { key: 's', disabled: busyId != null })),
             smBtn('outline', t('取消', 'Cancel'), () => { setCreating(false); setAdvancedOpen(false); setFormError(undefined) }, { key: 'c' }),
           ], { key: 'act' }),
         ], tid('dsha-routine-form', { key: 'create-form' })) : null,
         !state.ready && state.error == null ? (
-          <div key="loading" className={sharedStyles.emptyRow} aria-live="polite">{t('正在加载流程规则…', 'Loading flow rules…')}</div>
+          <div key="loading" className={sharedStyles.emptyRow} aria-live="polite">{t('正在加载例行事务…', 'Loading routines…')}</div>
         ) : state.error != null ? (
           <div key="err" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-routines-state-error">
-            <span>{t('流程规则加载失败，当前可能不是最新。', 'Flow rules failed to load; this view may be stale.')}</span>
+            <span>{t('例行事务加载失败，当前可能不是最新。', 'Routines failed to load; this view may be stale.')}</span>
             {smBtn('outline', t('重试加载', 'Retry'), () => { void store.refresh() })}
           </div>
         ) : !routines.length ? (
           <div key="empty" className={sharedStyles.emptyRow}>
-            <span>{t('当前尚未配置流程规则。', 'No routines configured yet.')}</span>
+            <span>{t('当前尚未配置例行事务。', 'No routines configured yet.')}</span>
           </div>
         ) : (
           <div key="grid" className={sharedStyles.cabGrid} data-dsha-cab-grid="1">
@@ -254,7 +254,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
                   <span
                     key="lr"
                     className={cls(sharedStyles.viewMuted, sharedStyles.f12)}
-                    {...(r.lastRunAt ? { title: t(`上次运行（UTC）：${r.lastRunAt}`, `Last run (UTC): ${r.lastRunAt}`) } : {})}
+                    {...(r.lastRunAt ? { title: t(`上次运行：${fmtLocalDateTime(r.lastRunAt)}`, `Last run: ${fmtLocalDateTime(r.lastRunAt)}`) } : {})}
                   >
                     {r.lastRunAt ? `${t('上次：', 'Last: ')}${fmtLocalDateTime(r.lastRunAt)}${reasonText ? ` · ${reasonText}` : ''}` : t('尚未试跑', 'Never run yet')}
                   </span>,
@@ -299,8 +299,8 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
       ],
       <NModal
         open={confirmDel != null}
-        title={t('确认删除流程规则？', 'Delete flow rule?')}
-        description={confirmDel ? t(`删除「${confirmDel.title}」后不可撤销，该规则将不再触发。`, `Deleting "${confirmDel.title}" cannot be undone.`) : ''}
+        title={t('确认删除这项例行事务？', 'Delete routine?')}
+        description={confirmDel ? t(`删除「${confirmDel.title}」后不可撤销，该例行事务将不再触发。`, `Deleting "${confirmDel.title}" cannot be undone.`) : ''}
         closeLabel={t('关闭', 'Close')}
         onClose={() => { setConfirmDel(undefined) }}
         footer={row([

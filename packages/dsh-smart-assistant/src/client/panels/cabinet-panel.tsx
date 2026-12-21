@@ -9,6 +9,7 @@ import { CabinetApiError, findPrimarySeat, isSeatRunning, useCabinetState, type 
 import { autoSlug, clearanceLabel, registerNavPanel, seatBadge, tierLabel } from '../contract/cards'
 import type { ClientContext, DirectoryListingView } from '../contract/contracts'
 import { fmtErr, tr, useT, pluralEn } from '../contract/i18n'
+import { localizeAuditDetail, localizeSeatDisplayName, localizeToolName } from '../contract/i18n-labels'
 import { useLatest } from '../contract/hooks'
 import { CABINET_PANEL_ID } from '../contract/ids'
 import {
@@ -63,7 +64,7 @@ const fmtSeatErr = (e: unknown, lang: 'zh' | 'en'): string => {
   }
   const badConsult = /canConsult references unknown or self seat "([^"]+)"/iu.exec(m)?.[1]
   if (badConsult != null) {
-    return tr(`可咨询席位「${badConsult}」不存在或指向自身；请改用有效席位的 id。`, `Can-consult seat "${badConsult}" is unknown or refers to this seat; use a valid seat id.`, lang)
+    return tr(`可咨询席位「${badConsult}」不存在或指向自身；请改用有效席位的编号。`, `Can-consult seat "${badConsult}" is unknown or refers to this seat; use a valid seat id.`, lang)
   }
   return !m.includes('invalid cabinet.yaml') ? m
     : m.includes('.color') ? tr('色值须为十六进制颜色（如 #0f766e）。', 'Color must be a hex color (e.g. #0f766e).', lang)
@@ -131,12 +132,12 @@ const fmtTime = (iso: string, lang: 'zh' | 'en' = 'zh'): string => {
 const auditKindLabel = (kind: string, lang: 'zh' | 'en'): string => {
   const map: Readonly<Record<string, readonly [string, string]>> = {
     fs: ['文件', 'File'], schedule: ['日程', 'Schedule'], dispatch: ['派单', 'Dispatch'],
-    tool: ['工具', 'Tool'], ask: ['问询', 'Ask'], memory: ['记忆', 'Memory'], ifc: ['IFC', 'IFC'],
-    'hard-deny': ['硬拒绝', 'Hard deny'], 'ifc-transfer': ['跨席转移', 'IFC transfer'],
+    tool: ['工具', 'Tool'], ask: ['问询', 'Ask'], memory: ['记忆', 'Memory'], ifc: ['安全隔离', 'IFC'],
+    'hard-deny': ['强制拦截', 'Hard deny'], 'ifc-transfer': ['跨席转移', 'IFC transfer'],
     'write-auto-approved': ['写入自动放行', 'Write auto-approved'], 'write-budget-ask': ['写入预算问询', 'Write budget ask'],
     'write-budget-overflow-allowed': ['写入超预算放行', 'Write over budget allowed'], 'memory-conflict': ['记忆冲突', 'Memory conflict'],
     'approval-decided': ['审批裁决', 'Approval decided'], taint: ['污染标记', 'Taint'],
-    'untrusted-marked': ['未可信标记', 'Untrusted marked'], 'confidential-marked': ['机密标记', 'Confidential marked'],
+    'untrusted-marked': ['外源标记', 'Untrusted marked'], 'confidential-marked': ['机密标记', 'Confidential marked'],
     'cabinet-consult': ['幕僚咨询', 'Cabinet consult'], deny: ['拒绝', 'Denied'], allow: ['允许', 'Allowed'],
   }
   const pair = map[kind]
@@ -444,8 +445,8 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       const advErr = (draft.mode !== 'edit' && (!/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid) || state.manifest.seats.some(s => s.id === sid)))
         || !/^#[0-9a-fA-F]{3,8}$/u.test(color) || (pendingDir !== '' && !/^(?:\/|~\/)/u.test(pendingDir)) || badAuthDir
       const errMsg = dname === '' ? t('请填写席位显示名称。', 'Display name is required.')
-        : draft.mode !== 'edit' && !/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid) ? t('席位 ID 须为小写字母、数字或连字符（如 legal）。', 'Seat ID must use lowercase letters, digits, or hyphens.')
-          : draft.mode !== 'edit' && state.manifest.seats.some(s => s.id === sid) ? t(`席位 ID「${sid}」已存在，请更换。`, `Seat ID "${sid}" already exists.`)
+        : draft.mode !== 'edit' && !/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid) ? t('席位编号须为小写字母、数字或短横线。', 'Seat ID must use lowercase letters, digits, or hyphens.')
+          : draft.mode !== 'edit' && state.manifest.seats.some(s => s.id === sid) ? t(`席位编号「${sid}」已存在，请更换。`, `Seat ID "${sid}" already exists.`)
             : draft.mode === 'edit' && role === '' ? t('请填写席位职责简介。', 'Role summary is required.')
               : !/^#[0-9a-fA-F]{3,8}$/u.test(color) ? t('色值须为十六进制颜色（如 #0f766e）。', 'Color must be a hex color (e.g. #0f766e).')
                 : (pendingDir !== '' && !/^(?:\/|~\/)/u.test(pendingDir)) || badAuthDir ? t('授权目录须为绝对路径或 ~/ 开头。', 'Authorized directory must start with / or ~/.') : undefined
@@ -562,7 +563,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       if (tab === 'brain') guardDirty('当前档案有未保存的修改，切换页签将放弃改动，是否继续？', 'Discard unsaved file edits and switch tab?', go)
       else go()
     }
-    const subTabBtns = ([['brain', t('席位人设（SOUL）', 'Advisor Personas')], ['audit', t('审计流水', 'Audit')]] as const)
+    const subTabBtns = ([['brain', t('角色设定', 'Advisor Personas')], ['audit', t('安全记录', 'Security Log')]] as const)
       .map(([k, label]) => btn(tab === k ? 'primary' : 'outline', label, () => { switchTab(k) }, tid(`dsha-cab-tab-${k}`, { key: k })))
     const sealText = (p: CabinetPresetId): string => p === 'cabinet-sealed'
       ? t('离线核算 · 断网隔离', 'Offline · Sealed')
@@ -653,7 +654,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             !seat.disabled
               ? btn(
                 'primary',
-                isOpening ? t('打开中…', 'Opening…') : isPri ? (isBlank ? t('发起首轮对话', 'Start first chat') : t('回到主场对话', 'Open Home Chat')) : t('1v1 直连', '1v1 Direct'),
+                isOpening ? t('打开中…', 'Opening…') : isPri ? (isBlank ? t('发起首轮对话', 'Start first chat') : t('回到主场对话', 'Open Home Chat')) : t('直接对话', 'Direct Chat'),
                 () => { openDirect(seat) },
                 { key: 'open', disabled: isOpening, 'aria-busy': isOpening, 'data-testid': `dsha-seat-open-${sid}` },
               )
@@ -698,7 +699,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       <div>
         <h1 tabIndex={-1}>{t('我的幕僚', 'My Team')}</h1>
         <p className={primStyles.pageSub}>
-          {t('主理人统筹全局，专业幕僚按物理三档独立隔离并支持 1v1 直连。', 'Chief of Staff coordinates; isolated specialists run in sealed or external tiers.')}
+          {t('主理人统筹全局，专业幕僚按物理三档独立隔离并支持单独对话。', 'Chief of Staff coordinates; isolated specialists run in sealed or external tiers.')}
           {state.manifest.activePack ? <span data-testid="dsha-active-pack">{` · ${t('蓝图', 'Pack')}: ${state.manifest.activePack}`}</span> : null}
           {state.packageVersion ? <span data-testid="dsha-cabinet-version">{` · v${state.packageVersion}`}</span> : null}
         </p>
@@ -730,8 +731,8 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           <div key="seats" className={styles.col14}>
             {allBlank ? (
               <div className={sharedStyles.cabWarn} data-testid="dsha-day0-guide">
-                {t('提示：日常仅需在左栏与唯一主理人对话；后台专业幕僚默认按需唤醒，也可在此点「1v1 直连」直接进入隔离专席。',
-                  'Tip: Chat with your primary Personal Agent daily; isolated background specialists wake on demand or via 1v1 Direct below.')}
+                {t('提示：日常仅需在左栏与唯一主理人对话；后台专业幕僚默认按需唤醒，也可在此点「直接对话」直接进入隔离专席。',
+                  'Tip: Chat with your primary Personal Agent daily; isolated background specialists wake on demand or via Direct Chat below.')}
               </div>
             ) : null}
             {draft != null ? (
@@ -748,11 +749,11 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   <div className={sharedStyles.cabDiff}>
                     <div className={cls(sharedStyles.cabBox, sharedStyles.keep)}>
                       <strong>{t('克隆继承项', 'Inherited')}</strong>
-                      <div>{t('工作档位与密级、SOUL.md 人格模板、技能列表', 'Preset tier, clearance, SOUL.md & skills')}</div>
+                      <div>{t('工作档位与密级、角色设定与擅长打法', 'Preset tier, clearance, persona & skills')}</div>
                     </div>
                     <div className={cls(sharedStyles.cabBox, sharedStyles.drop)}>
                       <strong>{t('强制剥离项', 'Stripped for safety')}</strong>
-                      <div>{t(`advisors/${draft.sourceSeatId ?? ''}/MEMORY.md、授权目录、旧会话与定时日程`, 'Private MEMORY.md, authorized dirs, old sessions & schedules')}</div>
+                      <div>{t('原席位的私有记忆、授权目录、旧会话与定时日程', 'Private memory, authorized dirs, old sessions & schedules')}</div>
                     </div>
                   </div>
                 ) : null}
@@ -793,11 +794,11 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   onToggle={(e) => { setAdvOpen(e.currentTarget.open) }}
                 >
                   <summary className={sharedStyles.advSummary}>
-                    {t('高级安全与权限设置（ID、授权目录与密级）', 'Advanced permissions, folders & technical ID')}
+                    {t('高级安全与权限设置（编号、授权目录与密级）', 'Advanced permissions, folders & technical ID')}
                   </summary>
                   <div className={sharedStyles.viewStack} style={{ marginTop: '8px' }}>
                     {row(([
-                      ['id', 'dsha-seat-id', '席位 ID', 'Seat ID', '185px', '留空自动生成（或填小写字母/-）', 'Auto if blank (a-z, 0-9, -)', draft.mode === 'edit'],
+                      ['id', 'dsha-seat-id', '席位编号', 'Seat ID', '185px', '留空自动生成（小写字母、数字或短横线）', 'Auto if blank (a-z, 0-9, -)', draft.mode === 'edit'],
                       ['badge', 'dsha-seat-badge', '徽章', 'Badge', '56px', '幕', 'A', false],
                       ['color', 'dsha-seat-color', '色值', 'Color', '88px', '#0f766e', '#0f766e', false],
                     ] as const).map(([k, idKey, zl, el, w, zp, ep, dis]) => (
@@ -827,7 +828,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                             {t('允许跨席调度', 'Can dispatch')}
                           </label>,
                           <span key="cc" style={{ flex: '1', minWidth: '180px', display: 'flex' }}>
-                            {fIn(t('可咨询席位（逗号分隔）', 'Consultable seats'), 'canConsultText', t('如 secretary, finance', 'e.g. secretary, finance'), '180px')}
+                            {fIn(t('可咨询席位（逗号分隔）', 'Consultable seats'), 'canConsultText', t('填写其他席位编号，用逗号分隔', 'Comma-separated seat IDs'), '180px')}
                           </span>,
                         ])}
                         {row([
@@ -836,7 +837,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                           </span>,
                           <span key="fsm">
                             {field(t('文件写入', 'FS mode'), sel(draft.fsMode, setD('fsMode'),
-                              [['read-write', t('允许工作台读写', 'read-write')], ['read-only', t('只读（禁 write/edit）', 'read-only')]]))}
+                              [['read-write', t('允许工作台读写', 'read-write')], ['read-only', t('只读（不可改写文件）', 'read-only')]]))}
                           </span>,
                           <span key="re">
                             {field(t('推理深度', 'Reasoning'), sel(draft.reasoningEffort, setD('reasoningEffort'),
@@ -931,7 +932,10 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   <span key="sel">
                     {sel(activeFileKey, (nextK) => {
                       guardDirty('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?', () => { setNotice(undefined); setFileKey(nextK) })
-                    }, fileKeys.map(k => [k, k]), tid('dsha-file-select', { 'aria-label': t('选择要编辑的席位人设（SOUL.md）', 'Choose a seat persona (SOUL.md) to edit') }))}
+                    }, fileKeys.map((k) => {
+                      const seatObj = state.manifest.seats.find(s => `advisors/${s.id}/SOUL.md` === k)
+                      return [k, seatObj ? t(`${seatObj.displayName} · 角色设定`, `${seatObj.displayName} · Persona`) : k] as const
+                    }), tid('dsha-file-select', { 'aria-label': t('选择要编辑的角色设定', 'Choose a seat persona to edit') }))}
                   </span>,
                   fileDirty ? <NTag key="fd" data-testid="dsha-file-dirty" tone="warning">{t('未保存', 'Unsaved')}</NTag> : null,
                 ], { key: 'l' }),
@@ -969,7 +973,10 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                 key="ed"
                 data-testid="dsha-file-editor"
                 className={sharedStyles.cabTa}
-                aria-label={t(`席位人设正文：${activeFileKey}`, `Seat persona content: ${activeFileKey}`)}
+                aria-label={t(
+                  `角色设定正文：${state.manifest.seats.find(s => `advisors/${s.id}/SOUL.md` === activeFileKey)?.displayName ?? ''}`,
+                  `Seat persona content: ${state.manifest.seats.find(s => `advisors/${s.id}/SOUL.md` === activeFileKey)?.displayName ?? activeFileKey}`,
+                )}
                 disabled={!fileReady}
                 value={fileText}
                 onChange={onVal(onEditFile)}
@@ -979,10 +986,10 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         ) : null,
 
         tab === 'audit' ? card([
-          <strong key="ttl">{t('Lite-IFC 审批与隔离审计流水（只读）', 'Lite-IFC Audit Log (read-only)')}</strong>,
+          <strong key="ttl">{t('安全与审批记录（只读）', 'Security & Approval Log (read-only)')}</strong>,
           !state.auditTail.length ? keyed('none', muted(t('暂无审批记录。', 'No audit entries yet.'))) : (
-            <div key="wrap" className={styles.auditWrap} data-testid="dsha-audit-wrap" tabIndex={0} role="region" aria-label={t('Lite-IFC 审批与隔离审计流水，可横向滚动', 'Lite-IFC audit log, horizontally scrollable')}>
-              <table className={cls(sharedStyles.dataTable, styles.auditTbl)} data-dsha-audit-tbl="1" aria-label={t('Lite-IFC 审批与隔离审计流水', 'Lite-IFC audit log')}>
+            <div key="wrap" className={styles.auditWrap} data-testid="dsha-audit-wrap" tabIndex={0} role="region" aria-label={t('安全与审批记录，可横向滚动', 'Security & approval log, horizontally scrollable')}>
+              <table className={cls(sharedStyles.dataTable, styles.auditTbl)} data-dsha-audit-tbl="1" aria-label={t('安全与审批记录', 'Security & approval log')}>
                 <thead>
                   <tr>
                     {[t('时间', 'Time'), t('类型 / 结果', 'Type / Outcome'), t('席位', 'Seat'), t('工具', 'Tool'), t('详情', 'Detail')].map(h => <th key={h} scope="col">{h}</th>)}
@@ -993,9 +1000,9 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                     <tr key={String(i)}>
                       {td(fmtTime(e.timestamp, lang), sharedStyles.readerMono)}
                       {td(<span title={`${auditKindLabel(e.kind, lang)} / ${auditOutcomeLabel(e.outcome, lang)}`}><NTag tone={auditTone(e.outcome, e.kind)}>{`${auditKindLabel(e.kind, lang)} / ${auditOutcomeLabel(e.outcome, lang)}`}</NTag></span>)}
-                      {td(e.seatId, sharedStyles.readerMono)}
-                      {td(e.toolName, sharedStyles.readerMono)}
-                      {td(e.detail)}
+                      {td(<span title={e.seatId}>{localizeSeatDisplayName(e.seatId, state.manifest.seats, lang)}</span>)}
+                      {td(<span title={e.toolName}>{localizeToolName(e.toolName, lang)}</span>)}
+                      {td(localizeAuditDetail(e.detail, lang))}
                     </tr>
                   ))}
                 </tbody>

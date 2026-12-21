@@ -7,9 +7,10 @@ opened: 2026-12-21
 
 > 状态：已定性 ｜ 立题：2026-12-21
 > 问题：左栏行动看板（三视角「手头的事 / 分话题 / 幕僚角色」+ 已归档 + 底部工具栏）的视觉层级、对齐网格与质感调优方案比选
-> 消费者：[261221-sidebar-bento-visual-polish](../../issues/261221-sidebar-bento-visual-polish.md) · [面向普通用户的桌面 UX 与薄壳行动看板](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md) · [产品契约 product.md](../../../docs/contracts/product.md)
-> 产出的卡：[261221-sidebar-bento-visual-polish](../../issues/261221-sidebar-bento-visual-polish.md)
+> 历史消费者：[261221-sidebar-bento-visual-polish](../../settled_issues/261221-sidebar-bento-visual-polish.md) · [面向普通用户的桌面 UX 与薄壳行动看板](../../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md) · [产品契约 product.md](../../../../docs/contracts/product.md)
+> 产出的卡：[261221-sidebar-bento-visual-polish](../../settled_issues/261221-sidebar-bento-visual-polish.md)
 > 结论：用户选定方案 B（Apple Bento 分舱卡片 + 莫兰迪低饱和实心角色徽章），已转入收口卡落地。
+> 归档：2026-12-21
 
 ## 材料
 

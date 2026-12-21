@@ -572,7 +572,7 @@ export async function handlePostSeat(
   request: Request,
 ): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
+  if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
   const action = body.action
   const manifest = host.getManifest()
   // BUG-652: every seat-level knowledge declaration clears the host boundaries before it is written.
@@ -581,7 +581,7 @@ export async function handlePostSeat(
   try {
     if (action === 'rotate') {
       const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : ''
-      if (seatId === '') return jsonRes({ ok: false, error: 'seatId is required.' }, 400)
+      if (seatId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'seatId is required.' }, 400)
       const outcome = await roster.rotateSeat(seatId)
       return jsonRes({ ok: true, outcome, manifest: host.getManifest() })
     }
@@ -591,11 +591,11 @@ export async function handlePostSeat(
       const newId = typeof body.id === 'string' ? body.id.trim() : ''
       const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : ''
       const source = host.getSeatById(sourceId)
-      if (source === undefined) return jsonRes({ ok: false, error: `Unknown source seat: ${sourceId}` }, 404)
+      if (source === undefined) return jsonRes({ ok: false, errorCode: 'seat_not_found', error: `Unknown source seat: ${sourceId}` }, 404)
       if (!SEAT_ID_RE.test(newId) || manifest.seats.some(s => s.id === newId)) {
-        return jsonRes({ ok: false, error: `Invalid or duplicate seat id: ${newId}` }, 400)
+        return jsonRes({ ok: false, errorCode: 'invalid_seat_id', error: `Invalid or duplicate seat id: ${newId}` }, 400)
       }
-      if (displayName === '') return jsonRes({ ok: false, error: 'displayName is required.' }, 400)
+      if (displayName === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'displayName is required.' }, 400)
       const clonedRouting = parseRoutingContract(body.routing)
       const cloned = cloneSeatSafe(source, {
         id: newId,
@@ -634,32 +634,32 @@ export async function handlePostSeat(
       const preset = body.preset as CabinetPresetId
       const clearance = body.clearance as ClearanceLevel
       if (!SEAT_ID_RE.test(id) || manifest.seats.some(s => s.id === id)) {
-        return jsonRes({ ok: false, error: `Invalid or duplicate seat id: ${id}` }, 400)
+        return jsonRes({ ok: false, errorCode: 'invalid_seat_id', error: `Invalid or duplicate seat id: ${id}` }, 400)
       }
       if (displayName === '' || !PRESETS.has(preset) || !CLEARANCES.has(clearance)) {
-        return jsonRes({ ok: false, error: 'displayName, valid preset, and valid clearance are required.' }, 400)
+        return jsonRes({ ok: false, errorCode: 'invalid_preset_or_clearance', error: 'displayName, valid preset, and valid clearance are required.' }, 400)
       }
       const authorizedDirs = body.authorizedDirs === undefined
         ? []
         : parseAuthorizedDirs(body.authorizedDirs, { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir })
-      if (authorizedDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
+      if (authorizedDirs === undefined) return jsonRes({ ok: false, errorCode: 'invalid_authorized_dirs', error: 'Invalid authorizedDirs.' }, 400)
       let nextCaps: SeatCapabilitiesSpec | undefined
       if (body.capabilities !== undefined) {
         const capRes = validateSeatCapabilities(body.capabilities, preset, id)
         if (capRes.kind !== 'ok') {
-          return jsonRes({ ok: false, error: capRes.kind === 'corrupt' ? capRes.reason : 'Invalid capabilities.' }, 400)
+          return jsonRes({ ok: false, errorCode: 'invalid_capabilities', error: capRes.kind === 'corrupt' ? capRes.reason : 'Invalid capabilities.' }, 400)
         }
         nextCaps = capRes.value
       }
       const unsupportedAdd = unsupportedNativeToolNames(ctx, preset, nextCaps)
       if (unsupportedAdd.length > 0) {
-        return jsonRes({ ok: false, error: `disableNativeTools cannot restrict non-inherited or unavailable tool(s) on ${preset}: ${unsupportedAdd.join(', ')}; use dedicated capability switches for host tools or select tools inherited by this tier.` }, 400)
+        return jsonRes({ ok: false, errorCode: 'invalid_capabilities', error: `disableNativeTools cannot restrict non-inherited or unavailable tool(s) on ${preset}: ${unsupportedAdd.join(', ')}; use dedicated capability switches for host tools or select tools inherited by this tier.` }, 400)
       }
       let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
       if (body.knowledge !== undefined) {
         const kbRes = validateSeatKnowledge(body.knowledge, preset, clearance, id, seatBoundaries)
         if (kbRes.kind !== 'ok') {
-          return jsonRes({ ok: false, error: kbRes.kind === 'corrupt' ? kbRes.reason : 'Invalid knowledge collections.' }, 400)
+          return jsonRes({ ok: false, errorCode: 'invalid_knowledge', error: kbRes.kind === 'corrupt' ? kbRes.reason : 'Invalid knowledge collections.' }, 400)
         }
         nextKnowledge = kbRes.value
       }
@@ -699,29 +699,29 @@ export async function handlePostSeat(
     if (action === 'update' || action === 'toggle-disabled') {
       const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : ''
       const existing = host.getSeatById(seatId)
-      if (existing === undefined) return jsonRes({ ok: false, error: `Unknown seat: ${seatId}` }, 404)
+      if (existing === undefined) return jsonRes({ ok: false, errorCode: 'seat_not_found', error: `Unknown seat: ${seatId}` }, 404)
       let updated: SeatSpec = existing
       /** Names dropped by the tier-switch convergence below (BUG-659), echoed to the UI. */
       let convergedAway: readonly string[] = []
       if (action === 'toggle-disabled') {
         if (existing.primary === true && existing.disabled !== true) {
-          return jsonRes({ ok: false, error: '主入口席位不可停用。' }, 409)
+          return jsonRes({ ok: false, errorCode: 'primary_immutable', error: '主入口席位不可停用。' }, 409)
         }
         updated = { ...existing, disabled: existing.disabled !== true }
       } else {
         const nextPreset = body.preset === undefined ? existing.preset : (body.preset as CabinetPresetId)
         const nextClearance = body.clearance === undefined ? existing.clearance : (body.clearance as ClearanceLevel)
         if (!PRESETS.has(nextPreset) || !CLEARANCES.has(nextClearance)) {
-          return jsonRes({ ok: false, error: 'Invalid preset or clearance.' }, 400)
+          return jsonRes({ ok: false, errorCode: 'invalid_preset_or_clearance', error: 'Invalid preset or clearance.' }, 400)
         }
         const nextCanDispatch = typeof body.canDispatch === 'boolean' ? body.canDispatch : existing.canDispatch
         if (existing.primary === true && (nextPreset !== 'cabinet-general' || ! nextCanDispatch)) {
-          return jsonRes({ ok: false, error: '主入口席位须保持综合协调档并保留跨席调度权限。' }, 409)
+          return jsonRes({ ok: false, errorCode: 'primary_immutable', error: '主入口席位须保持综合协调档并保留跨席调度权限。' }, 409)
         }
         const nextDirs = body.authorizedDirs === undefined
           ? existing.authorizedDirs
           : parseAuthorizedDirs(body.authorizedDirs, { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir })
-        if (nextDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
+        if (nextDirs === undefined) return jsonRes({ ok: false, errorCode: 'invalid_authorized_dirs', error: 'Invalid authorizedDirs.' }, 400)
         const {
           primary: existingPrimary,
           routing: existingRouting,
@@ -777,13 +777,13 @@ export async function handlePostSeat(
           .some(key => JSON.stringify(capField(nextCaps, key)) !== JSON.stringify(capField(existingCaps, key)))
         const liveSession = existing.currentSessionId !== undefined && existing.disabled !== true
         if (nextPreset === existing.preset && (capsChanged || nextClearance !== existing.clearance) && liveSession) {
-          return jsonRes({ ok: false, error: '能力/密级变更需要先为该席位开启新篇章；当前活会话仍在使用旧能力。' }, 409)
+          return jsonRes({ ok: false, errorCode: 'rotation_required', error: '能力/密级变更需要先为该席位开启新篇章；当前活会话仍在使用旧能力。' }, 409)
         }
         let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
         if ('knowledge' in body) {
           const kbRes = validateSeatKnowledge(body.knowledge, nextPreset, nextClearance, seatId, seatBoundaries)
           if (kbRes.kind !== 'ok') {
-            return jsonRes({ ok: false, error: kbRes.kind === 'corrupt' ? kbRes.reason : 'Invalid knowledge collections.' }, 400)
+            return jsonRes({ ok: false, errorCode: 'invalid_knowledge', error: kbRes.kind === 'corrupt' ? kbRes.reason : 'Invalid knowledge collections.' }, 400)
           }
           nextKnowledge = kbRes.value
         } else if (existingKnowledge !== undefined) {
@@ -817,7 +817,7 @@ export async function handlePostSeat(
       if ((presetChanged || securityChanged) && updated.disabled !== true && existing.currentSessionId !== undefined) {
         const busy = roster.isSeatBusy(seatId)
         if (busy.busy) {
-          return jsonRes({ ok: false, error: `席位「${existing.displayName}」正在执行任务或等待审批，请完成后再修改能力档位或安全边界。` }, 409)
+          return jsonRes({ ok: false, errorCode: 'seat_busy', error: `席位「${existing.displayName}」正在执行任务或等待审批，请完成后再修改能力档位或安全边界。` }, 409)
         }
       }
       let archivedDisabledSid: string | undefined
@@ -904,7 +904,7 @@ export async function handlePostSeat(
 
 export async function handlePostDesk(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
+  if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
   const target = typeof body.deskDir === 'string' ? body.deskDir.trim() : ''
   if (target === '') return jsonRes({ ok: false, error: 'deskDir is required.' }, 400)
   const validation = validateDeskDir(target, {

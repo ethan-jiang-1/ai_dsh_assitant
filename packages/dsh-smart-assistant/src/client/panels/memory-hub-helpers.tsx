@@ -187,15 +187,15 @@ export function MemoryHubRiskModal(props: {
       open={riskModal != null}
       title={gi
         ? (giConfOnly
-          ? t('确认批准含涉密上下文的进修提案？', 'Approve growth proposal from confidential context?')
-          : t('确认批准含外源上下文的进修提案？', 'Approve growth proposal from external context?'))
+          ? t('确认批准含涉密上下文的能力建议？', 'Approve growth proposal from confidential context?')
+          : t('确认批准含外源上下文的能力建议？', 'Approve growth proposal from external context?'))
         : isP
           ? t('确认记住来自外源的内容？', 'Remember content from an external source?')
           : t('确认采纳外部来源的记忆覆盖？', 'Overwrite memory from external source?')}
       description={gi
         ? (giConfOnly
-          ? t(`该进修提案「${gi.title}」来源于涉密上下文，且目标范围/密级发生降级：${gi.summary}`, `Confidential context: approving "${gi.title}" affects a lower-clearance target: ${gi.summary}`)
-          : t(`该进修提案「${gi.title}」来源于含外部网页/不可信内容的会话：${gi.summary}`, `Untrusted context: approving "${gi.title}" will activate: ${gi.summary}`))
+          ? t(`该能力建议「${gi.title}」来源于涉密上下文，且目标范围/密级发生降级：${gi.summary}`, `Confidential context: approving "${gi.title}" affects a lower-clearance target: ${gi.summary}`)
+          : t(`该能力建议「${gi.title}」来源于含外部网页/不可信内容的会话：${gi.summary}`, `Untrusted context: approving "${gi.title}" will activate: ${gi.summary}`))
         : pi
           ? t(`该记忆条目来自外部网页/不可信来源：将写入「${pi.bullet}」。`, `This memory came from untrusted external content: writes "${pi.bullet}".`)
           : ci

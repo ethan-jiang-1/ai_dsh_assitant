@@ -67,7 +67,7 @@ export function createReaderTabBody(
     const targetKey = `${sessionId ?? 'root'}:${tab.id}`
     const target = extractTarget(tab.navigation.params, tab.contentId, targetKey)
     const [live, setLive] = useState<LiveReaderSession>(() => ({
-      target: target ?? { title: t('交付溯源阅读器', 'Source-Linked Reader'), dir: '' },
+      target: target ?? { title: t('成果核验阅读', 'Source-Linked Reader'), dir: '' },
       scriptLines: [],
       sourceLines: [],
     }))
@@ -138,7 +138,7 @@ export function createReaderTabBody(
       return (
         <div className={styles.reader} data-dsha-reader="1">
           <div className={styles.readerBody} data-dsha-reader-body="1" data-testid="dsha-reader-empty">
-            <div>{t('请从左栏「记忆与成果」或右栏「成果速览」中选择一份成果以展开核验。', 'Pick a deliverable in Memory & Vault or the right-sidebar overview to inspect verified facts.')}</div>
+            <div>{t('请从左栏「进展与成果」或右栏「成果速览」中选择一份成果以展开核验。', 'Pick a deliverable in Progress & Files or the right-sidebar overview to inspect verified facts.')}</div>
             {openCabinet == null ? null : (
               <div>{rdrBtn(t('打开我的幕僚', 'Open My Team'), openCabinet, { pri: true, testId: 'dsha-reader-open-cabinet' })}</div>
             )}
@@ -180,7 +180,7 @@ export function createReaderTabBody(
         dir: target.dir,
         title: target.title,
         ...(delivMeta?.authorSeatId ? { seatId: delivMeta.authorSeatId } : {}),
-      }).then(() => { toastOk(t('已更新标杆案例标记', 'Updated golden marker')) }, (e: unknown) => {
+      }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }, (e: unknown) => {
         setLive(prev => ({ ...prev, error: fmtErr(e, lang) }))
       })
     }
@@ -201,7 +201,7 @@ export function createReaderTabBody(
           }),
           headerExtra: smBtn(
             'ghost',
-            goldenActive ? t('★ 已标为标杆案例', '★ Golden benchmark') : t('☆ 标为标杆案例', '☆ Mark golden'),
+            goldenActive ? t('★ 已设为范例', '★ Golden benchmark') : t('☆ 设为范例', '☆ Mark golden'),
             toggleReaderGolden,
             { 'data-testid': `dsha-reader-golden-${target.dir}` },
           ),
@@ -216,7 +216,7 @@ export function createReaderTabTitle(): (props: { useTabInfo: () => SidebarRight
   return function CabinetReaderTitle({ useTabInfo }) {
     const [, t] = useT()
     const { tab } = useTabInfo()
-    return (tab.contentId ? decodeReaderResource(tab.contentId) : undefined)?.title ?? t('溯源阅读', 'Source Reader')
+    return (tab.contentId ? decodeReaderResource(tab.contentId) : undefined)?.title ?? t('核验阅读', 'Source Reader')
   }
 }
 
@@ -313,7 +313,7 @@ export function createRightSidebarGuide(
                       dir: item.dir,
                       title: item.title,
                       ...(item.authorSeatId ? { seatId: item.authorSeatId } : {}),
-                    }).then(() => { toastOk(t('已更新标杆案例标记', 'Updated golden marker')) }, () => {})
+                    }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }, () => {})
                   },
                 },
               }))}
@@ -335,11 +335,11 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
       priority: 'extension',
       patterns: [`${RESOURCE_PREFIX}*`],
       canOpen: addr => addr.startsWith(RESOURCE_PREFIX),
-      title: addr => decodeReaderResource(addr)?.title ?? tr('溯源阅读', 'Source Reader'),
+      title: addr => decodeReaderResource(addr)?.title ?? tr('核验阅读', 'Source Reader'),
       guide: [{
         id: 'cabinet-reader',
         order: 40,
-        title: () => tr('交付溯源阅读器', 'Source-Linked Reader'),
+        title: () => tr('成果核验阅读', 'Source-Linked Reader'),
         description: () => tr('对照核验结论、算术复核表与原文行号', 'Inspect verified facts, arithmetic checks, and cited source lines'),
       }],
     }), 'cabinet-client: right-sidebar tab def')

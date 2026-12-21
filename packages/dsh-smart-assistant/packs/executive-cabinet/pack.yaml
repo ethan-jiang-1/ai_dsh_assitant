@@ -2,7 +2,7 @@
 $schema: ../../schema/pack.schema.json
 schemaVersion: 1
 id: executive-cabinet
-name: 高管桌面幕僚团（Executive Cabinet）
+name: 高管桌面幕僚团
 description: 前台私人主理人统筹协调，机要秘书守承诺日程，隔离外联调研与断网财务核算三档物理隔离编队。
 organization:
   topology: hub-and-spoke

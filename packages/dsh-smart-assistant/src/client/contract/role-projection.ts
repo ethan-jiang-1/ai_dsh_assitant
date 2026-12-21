@@ -345,7 +345,7 @@ export function buildRoleBoardEntries(
               ? firstEng.matter.title
               : status === 'standby'
                 ? tr('按需唤醒', 'Standby', lang)
-                : tr('就绪 · 1v1 直连', 'Ready · 1v1 direct', lang)
+                : tr('待命 · 可直接对话', 'Ready · direct chat', lang)
     return {
       seat,
       status,

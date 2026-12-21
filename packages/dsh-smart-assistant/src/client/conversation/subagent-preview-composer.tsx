@@ -95,8 +95,8 @@ export function createSubagentPreviewComposer(
         </span>
         <span className={styles.subagentPreviewText}>
           {t(
-            `${seat.displayName} 执行过程只读预览 · 如需补充指示，请回到专事或 1v1 对话`,
-            `Read-only preview of ${seat.displayName}'s run · Give instructions in the Matter or 1v1 chat`,
+            `${seat.displayName} 执行过程只读预览 · 如需补充指示，请回到专事或单独对话`,
+            `Read-only preview of ${seat.displayName}'s run · Give instructions in the Matter or direct chat`,
           )}
         </span>
         <span className={styles.subagentPreviewActions}>
@@ -104,7 +104,7 @@ export function createSubagentPreviewComposer(
             openSessionAndClose(ctx, matter.sessionId)
           }, { key: 'matter', 'data-testid': 'dsha-subagent-open-matter' })}
           {seat.disabled !== true
-            ? smBtn('primary', t('1v1 对话', '1v1 Chat'), () => {
+            ? smBtn('primary', t('直接对话', 'Direct Chat'), () => {
               void openSeatDirectAndClose(ctx, store, seat, lang)
             }, { key: 'direct', 'data-testid': 'dsha-subagent-open-direct' })
             : null}

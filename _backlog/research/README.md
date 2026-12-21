@@ -77,7 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261221-sidebar-visual-polish](261221-sidebar-visual-polish/README.md) | 左栏三视角行动看板视觉层级、对齐与质感调优方案比选 | [普通用户 UX 壳重构 note](../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md) | 方案对比说明 + 4 方案交互 HTML 原型 |
+| （暂无活跃研究题） | — | — | — |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

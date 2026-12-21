@@ -6,7 +6,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { inspectPluginInventory, inspectThemeBoot } from '../../probes/cdp/preflight-core.ts'
+import { inspectLocaleSettings, inspectPluginInventory, inspectThemeBoot } from '../../probes/cdp/preflight-core.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -192,5 +192,43 @@ describe('inspectPluginInventory', () => {
     } finally {
       await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
     }
+  })
+})
+
+describe('inspectLocaleSettings', () => {
+  it('detects shipped zh default without override', () => {
+    const res = inspectLocaleSettings({
+      namespaces: [{ ns: 'locale', value: { preference: 'zh' }, base: { preference: 'zh' } }],
+    })
+    expect(res).toEqual({
+      preference: 'zh',
+      basePreference: 'zh',
+      userPreference: null,
+      overriddenFromBase: false,
+      problems: [],
+    })
+  })
+
+  it('flags a user override when profile switches preference away from base zh', () => {
+    const res = inspectLocaleSettings({
+      namespaces: [{ ns: 'locale', value: { preference: 'en' }, base: { preference: 'zh' }, user: { preference: 'en' } }],
+    })
+    expect(res.preference).toBe('en')
+    expect(res.basePreference).toBe('zh')
+    expect(res.userPreference).toBe('en')
+    expect(res.overriddenFromBase).toBe(true)
+    expect(res.problems).toEqual([])
+  })
+
+  it('handles unset preference and negative-controls malformed or missing namespace snapshots', () => {
+    expect(inspectLocaleSettings({ namespaces: [{ ns: 'locale', value: {} }] })).toEqual({
+      preference: null,
+      basePreference: null,
+      userPreference: null,
+      overriddenFromBase: false,
+      problems: [],
+    })
+    expect(inspectLocaleSettings(null).problems[0]).toContain('malformed snapshot')
+    expect(inspectLocaleSettings({ namespaces: [{ ns: 'theme', value: {} }] }).problems[0]).toContain('missing locale namespace')
   })
 })

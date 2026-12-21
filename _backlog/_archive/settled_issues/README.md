@@ -4,6 +4,7 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261221-sidebar-bento-visual-polish.md](261221-sidebar-bento-visual-polish.md) | 做现在 · 左栏三视角行动看板方案 B（Apple Bento 分舱卡片 + 莫兰迪徽章）视觉精修：S1–S3 全量落地，清除 9 处 `--dsha-text-size` 字号膨胀、重建 `12px` 分舱与内嵌焦点环、莫兰迪色徽章、浮层归档按钮与 `24px` 底部净空；`pnpm check` 965/965 + 17/17、`pnpm cdp:journeys` 12/12、`pnpm walk:dirty` 与实机目视验收全绿 · 去向：none | 2026-12-21 |
 | [261221-round2-defect-remediation.md](261221-round2-defect-remediation.md) | 做现在 · Round-2 第一轮 27 项缺陷（BUG-714–BUG-740，1 P0 / 20 P1 / 6 P2）全量修复：R1–R6 六片；9 个新测试文件 27 个 `it()`；`pnpm check` 143 files / 992 tests + 17/17 门禁全绿；`_dist` 重导 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-21 |
 | [261221-round2-first-round-adversarial-audit.md](261221-round2-first-round-adversarial-audit.md) | 做现在 · Round-2 第一轮对抗审计计划（RE-31 × RE-51 战术，S1–S7）：产出 27 张 P0/P1/P2 缺陷卡；全部已修复归档 · 去向：none | 2026-12-21 |
 | [261221-reversible-archive-and-dual-recall.md](261221-reversible-archive-and-dual-recall.md) | 做现在 · 可逆归档与双通道无损召回：Ready Matters/Topics 快捷归档与撤销、并行 `全部归档`、顶层统一 `已归档 (N)` 保险箱、`retiredSessionIds` 隔离、原生 `workspace/session-archived` 异步巩固与 `session_recall` 自排除 + 中文词法回退（真 DeepSeek 召回 `185 万元`/`6.5%` 并恢复至 `delivered`）；发布 `0.5.0` · 去向：none（就地更新 [UX Note](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)） | 2026-12-21 |

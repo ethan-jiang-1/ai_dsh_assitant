@@ -9,6 +9,14 @@ export interface ThemeBootInspection {
   readonly problems: string[]
 }
 
+export interface LocaleSettingsInspection {
+  readonly preference: string | null
+  readonly basePreference: string | null
+  readonly userPreference: string | null
+  readonly overriddenFromBase: boolean
+  readonly problems: string[]
+}
+
 export interface RemoteNamespaceInspection {
   readonly namespaces: string[]
   readonly declared: string[]
@@ -195,4 +203,44 @@ export function inspectPluginInventory(
     }
   }
   return { totalEntries: entries.length, activeCount, inactiveEnabled, brokenPresets, problems }
+}
+
+function readPreferenceField(obj: unknown): string | null {
+  const rec = asRecord(obj)
+  const raw = rec?.preference
+  return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : null
+}
+
+/**
+ * Extract effective/base/user locale preferences from a `settings/describe` snapshot
+ * so `webui-preflight` and `start.sh` surface silent profile overrides (e.g. `en` overriding `zh`).
+ */
+export function inspectLocaleSettings(snapshot: unknown): LocaleSettingsInspection {
+  const snapObj = asRecord(snapshot)
+  if (snapObj === undefined || !Array.isArray(snapObj.namespaces)) {
+    return {
+      preference: null,
+      basePreference: null,
+      userPreference: null,
+      overriddenFromBase: false,
+      problems: ['settings/describe: malformed snapshot (missing namespaces array)'],
+    }
+  }
+  const localeNs = snapObj.namespaces
+    .map(item => asRecord(item))
+    .find(ns => ns?.ns === 'locale')
+  if (localeNs === undefined) {
+    return {
+      preference: null,
+      basePreference: null,
+      userPreference: null,
+      overriddenFromBase: false,
+      problems: ['settings/describe: missing locale namespace'],
+    }
+  }
+  const preference = readPreferenceField(localeNs.value)
+  const basePreference = readPreferenceField(localeNs.base)
+  const userPreference = readPreferenceField(localeNs.user)
+  const overriddenFromBase = basePreference !== null && userPreference !== null && userPreference !== basePreference
+  return { preference, basePreference, userPreference, overriddenFromBase, problems: [] }
 }

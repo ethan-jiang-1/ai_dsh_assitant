@@ -512,7 +512,7 @@ try {
 
   // J4: Routines panel toggle ON -> switch checked -> manual ▶ 立即试跑 -> specialist reply in DOM
   {
-    await page.click('button[aria-label="流程规则"], button[aria-label="Flow rules"]', 'J4 open Routines sidebar panel')
+    await page.click('[data-testid="dsha-footer-routines"], button[aria-label="例行事务"], button[aria-label="Routines"]', 'J4 open Routines sidebar panel')
     await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-routine-card-${ROUTINE_ID}"]'))`, 'J4 routine card visible', 15_000)
     await page.click(`[data-testid="dsha-routine-toggle-${ROUTINE_ID}"] [role="switch"], [role="switch"][data-testid="dsha-routine-toggle-${ROUTINE_ID}"]`, 'J4 enable routine toggle')
     await waitForDiskCondition('J4 routines.json enabled=true after toggle', () => {

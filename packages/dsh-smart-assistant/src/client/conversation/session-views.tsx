@@ -161,7 +161,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                   dir: item.dir,
                   title: item.title,
                   ...(item.authorSeatId ? { seatId: item.authorSeatId } : {}),
-                }).then(() => { toastOk(t('已更新标杆案例标记', 'Updated golden marker')) }))
+                }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }))
               },
             },
           }))}
@@ -323,7 +323,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                       openSubagentPreview(ctx, { parentSessionId: p.parentSessionId, childSessionId: p.childSessionId ?? '' })
                     }, { key: 'prev', pri: true, testId: `dsha-view-matter-role-preview-${p.seat.id}` })
                     : null,
-                  rBtn(t('1v1 对话', '1v1 chat'), () => {
+                  rBtn(t('单独对话', 'Direct chat'), () => {
                     void openSeatDirectAndClose(ctx, store, p.seat, lang)
                   }, { key: 'dir', testId: `dsha-view-matter-role-direct-${p.seat.id}` }),
                 ], { key: 'r' }),

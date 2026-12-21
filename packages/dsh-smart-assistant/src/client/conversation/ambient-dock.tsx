@@ -88,7 +88,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
       ? t(`${focusDsp.toDisplayName} 等待确认`, `${focusDsp.toDisplayName} needs approval`)
       : focusDsp?.status === 'interrupted'
         ? t(`后台任务中断：${focusDsp.title}`, `Interrupted: ${focusDsp.title}`)
-        : t(`幕僚办理中 (${dispatches.length})${onlyStage ? ` · ${onlyStage}` : ''}`, `Working (${dispatches.length})${onlyStage ? ` · ${onlyStage}` : ''}`)
+        : t(`幕僚办理中（${dispatches.length}）${onlyStage ? ` · ${onlyStage}` : ''}`, `Working (${dispatches.length})${onlyStage ? ` · ${onlyStage}` : ''}`)
     const propClip = topProp ? clipText(topProp.bullet, 32) : ''
     const propTxt = topProp
       ? (topProp.status === 'pending'
@@ -97,11 +97,11 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           ? t(`已修改「${propClip}」`, `Updated "${propClip}"`)
           : t(`已记住「${propClip}」`, `Remembered "${propClip}"`))
       : ''
-    const conflictTxt = topConflict ? t(`采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `Adopt "${clipText(topConflict.proposedClaim, 24)}"?`) : ''
+    const conflictTxt = topConflict ? t(`采纳新约定「${clipText(topConflict.proposedClaim, 24)}」？`, `Adopt "${clipText(topConflict.proposedClaim, 24)}"?`) : ''
     const liveText = topConflict ? t('新的记忆冲突待裁决', 'New memory conflict to review')
       : pend.length > 0 ? t('新的记忆提案待确认', 'New memory proposal to confirm')
         : arrivals.length > 0 ? t('收件箱有新文件', 'New inbox file')
-          : topGrowth != null ? t('有新的进修提案', 'New growth proposal')
+          : topGrowth != null ? t('有新的能力建议', 'New growth proposal')
             : dispatches.length > 0 ? dspTxt : ''
 
     const pill = (testId: string, mod: '' | 'warn' | 'err', title: string | undefined, txtContent: ReactNode, ...tail: ReactNode[]): ReactElement => (
@@ -226,7 +226,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           'dsha-dock-growth',
           'warn',
           topGrowth.summary,
-          <>{NIcon('Think', 14)}{t(`进修提案「${clipText(topGrowth.title, 24)}」`, `Growth draft "${clipText(topGrowth.title, 24)}"`)}</>,
+          <>{NIcon('Think', 14)}{t(`能力建议「${clipText(topGrowth.title, 24)}」`, `Growth draft "${clipText(topGrowth.title, 24)}"`)}</>,
           pendingGrowth.length > 1 ? cnt('dsha-dock-growth-count', `1/${pendingGrowth.length}`) : null,
           dBtn(topGrowth.untrustedContext || topGrowth.confidentialContext === true ? t('前往核对', 'Review') : t('批准', 'Approve'), () => {
             if (topGrowth.untrustedContext || topGrowth.confidentialContext === true) {

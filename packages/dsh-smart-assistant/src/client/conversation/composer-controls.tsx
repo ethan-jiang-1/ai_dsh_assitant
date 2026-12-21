@@ -356,13 +356,13 @@ export function registerCabinetCommands(ctx: ClientContext, store: CabinetClient
           searchMode: 'fuzzy-label',
           searchLabels: () => {
             const lang = currentProductLang()
-            return { placeholder: tr('搜索并立即试跑常规流程…', 'Search routines to run…', lang), empty: tr('暂无常规流程', 'No routines', lang), noResults: tr('无匹配流程', 'No match', lang) }
+            return { placeholder: tr('搜索并立即试跑例行事务…', 'Search routines to run…', lang), empty: tr('暂无例行事务', 'No routines', lang), noResults: tr('无匹配项', 'No match', lang) }
           },
           options: () => {
             const lang = currentProductLang()
             const list = store.getSnapshot().routines ?? []
             return Promise.resolve(!list.length
-              ? [{ id: '__manage__', label: tr('前往「流程规则」新建常规流程', 'Open Flow rules to create a routine', lang), detail: tr('当前尚未配置例行流程', 'No standing routines configured yet', lang) }]
+              ? [{ id: '__manage__', label: tr('前往「例行事务」新建例行', 'Open Routines to create a routine', lang), detail: tr('当前尚未配置例行事务', 'No standing routines configured yet', lang) }]
               : list.map(r => ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON', lang) : tr('已暂停', 'OFF', lang), detail: fmtRoutineTrigger(r, lang) })))
           },
           onSelect: async (opt) => {

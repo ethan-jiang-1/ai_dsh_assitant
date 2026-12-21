@@ -262,8 +262,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     })
 
     const footerSlot = runtime.renderSlot('sidebar.footer.action' as never, { wide: true })
-    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-memory"]')?.getAttribute('aria-label')).toContain('记忆与资料')
-    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-routines"]')?.getAttribute('aria-label')).toContain('流程规则')
+    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-memory"]')?.getAttribute('aria-label')).toContain('记忆')
+    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-routines"]')?.getAttribute('aria-label')).toContain('例行事务')
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-team"]')?.getAttribute('aria-label')).toContain('我的幕僚')
     expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
     expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(2)
@@ -1021,7 +1021,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       const auditTab = cab.container.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement | null
       if (auditTab) {
         fireEvent.click(auditTab)
-        await waitFor(() =>{  expect(cab.container.textContent).toContain('cabinet_calc') })
+        await waitFor(() => { expect(cab.container.textContent).toContain('Calculator') })
         surfaces.push(['cabinet-audit', cab.container.textContent ?? ''])
       }
 

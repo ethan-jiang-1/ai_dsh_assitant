@@ -93,9 +93,9 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
   // BUG-709: fail CLOSED — only an explicit host-recomputed receipt may show green trust.
   const isHostVerified = reader.verificationTrust === 'host-recomputed'
   const trustLabel = isHostVerified
-    ? reader.verificationHeader ?? t('机械复核结果', 'Deterministic verification')
+    ? reader.verificationHeader ?? t('系统复算结果', 'Deterministic verification')
     : t(
-      `席位自报（未经宿主复算）${reader.verificationTrustReason != null ? ` · ${reader.verificationTrustReason}` : ''}`,
+      `幕僚自报（未经系统复算）${reader.verificationTrustReason != null ? ` · ${reader.verificationTrustReason}` : ''}`,
       `Seat-declared, not recomputed by the host${reader.verificationTrustReason != null ? ` · ${reader.verificationTrustReason}` : ''}`,
     )
   const onOpenCite = reader.onOpenCitation

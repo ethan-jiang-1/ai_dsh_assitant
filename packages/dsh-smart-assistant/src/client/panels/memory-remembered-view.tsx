@@ -11,6 +11,7 @@ import {
   renderConflictDiffCard, renderInlineBold, renderProposalsCard, type FileLoadMap,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
+import { localizeMemoryScope } from '../contract/i18n-labels'
 import {
   NIcon, NInlineEditor, cabBetween as between, cabCard as card, cabMuted as muted,
   cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, saveBarUi, smBtn, tid,
@@ -142,7 +143,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
     const shownText = compactText ? item.displayBody : item.text
     const rawTarget = `- ${item.rawText}`
     const metaTags = [
-      proposal?.scope != null ? t(`作用域 ${proposal.scope}`, `Scope ${proposal.scope}`) : undefined,
+      proposal?.scope != null ? t(`适用范围：${localizeMemoryScope(proposal.scope, lang)}`, `Scope: ${localizeMemoryScope(proposal.scope, 'en')}`) : undefined,
       proposal?.confidence != null
         ? t(`置信 ${String(Math.round(proposal.confidence * 100))}%`, `Confidence ${String(Math.round(proposal.confidence * 100))}%`)
         : undefined,
@@ -168,7 +169,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
               {saveBarUi(t, busy, {
                 discarding: inlineDiscardPending,
                 dirty: inlineDirty,
-                dirtyMsg: t('有未保存的修改 · Enter 保存 / Esc 取消', 'Unsaved changes · Enter to save / Esc to cancel'),
+                dirtyMsg: t('有未保存的修改 · 回车保存 · Esc 取消', 'Unsaved changes · Enter to save / Esc to cancel'),
                 cleanMsg: t('行内编辑模式', 'Inline editor'),
                 onKeep: onKeepInlineEdit,
                 onCancel: onCancelInlineEdit,
@@ -321,7 +322,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
             {saveBarUi(t, busy, {
               discarding: discardPending,
               dirty: sourceDirty,
-              dirtyMsg: t(`有未保存的修改 · ${shortcutMod}S 保存`, `Unsaved changes · ${shortcutMod}S to save`),
+              dirtyMsg: t(`有未保存的修改 · 按 ${shortcutMod}S 保存`, `Unsaved changes · ${shortcutMod}S to save`),
               cleanMsg: t('原文编辑模式', 'Source editor'),
               onKeep: onKeepDraft,
               onCancel: onCancelEdit,
@@ -428,7 +429,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
 
       {filteredGrowth.length > 0 ? sec(
         'dsha-memhub-growth',
-        secHead('Think', t(`需要你决定 · 进修提案（${filteredGrowth.length}）`, `Needs Decision · Growth (${filteredGrowth.length})`)),
+        secHead('Think', t(`需要你决定 · 能力建议（${filteredGrowth.length}）`, `Needs Decision · Growth (${filteredGrowth.length})`)),
         stack(filteredGrowth.map((gp) => {
           const gDraft = growthDrafts[gp.id] ?? gp.skillBody ?? ''
           const gActions: readonly string[] = gp.allowedActions ?? []
@@ -457,7 +458,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
                 key="ta"
                 data-testid={`dsha-memhub-growth-body-${gp.id}`}
                 className={sharedStyles.cabTa}
-                aria-label={t(`进修提案正文：${gp.title}`, `Growth proposal body: ${gp.title}`)}
+                aria-label={t(`能力建议正文：${gp.title}`, `Growth proposal body: ${gp.title}`)}
                 value={gDraft}
                 onChange={onVal((v) => { onChangeGrowthDraft(gp.id, v) })}
               />

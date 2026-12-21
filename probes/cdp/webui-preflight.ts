@@ -13,7 +13,12 @@
  */
 import { randomUUID } from 'node:crypto'
 import { Script } from 'node:vm'
-import { inspectPluginInventory, inspectRemoteNamespaces, inspectThemeBoot } from './preflight-core.ts'
+import {
+  inspectLocaleSettings,
+  inspectPluginInventory,
+  inspectRemoteNamespaces,
+  inspectThemeBoot,
+} from './preflight-core.ts'
 import { asRecord, asRecordList, asScalarText } from './probe-utils.ts'
 
 interface BootGraphEntry {
@@ -229,6 +234,41 @@ if (failures === 0) {
     }
   } catch (error) {
     fail(`cannot query pluginInventory/list: ${String(error)}`)
+  }
+}
+
+if (failures === 0) {
+  // Non-fatal locale check: report when a profile user layer overrides the shipped Chinese default.
+  try {
+    const locRes = await fetch(new URL('/api/settings/describe', base), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(cookies.length > 0 ? { cookie: cookies } : {}),
+      },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: randomUUID(),
+        method: 'settings/describe',
+        payload: { args: {} },
+      }),
+    })
+    if (locRes.ok) {
+      const payload = asRecord(await locRes.json())
+      const rpcResult = asRecord(payload?.result)
+      if (rpcResult?.ok === true) {
+        const loc = inspectLocaleSettings(rpcResult.value)
+        if (loc.problems.length === 0) {
+          const eff = loc.preference ?? 'auto'
+          const note = loc.overriddenFromBase && loc.basePreference !== null
+            ? ` (user override over base=${loc.basePreference}; Settings → Language → 中文 restores Chinese)`
+            : ''
+          console.log(`  locale: preference=${eff}${note}`)
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: headless/minimal profiles may omit settings/describe.
   }
 }
 

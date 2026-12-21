@@ -95,7 +95,7 @@ function createRootSessionDispatchRecord(params: {
     ...(sync && !queued ? { startedAt: now } : {}),
     taintProvenance: toSeat.preset === 'cabinet-external' ? 'web-tainted' : 'local-trusted',
     steps: [
-      { label: '幕僚长派发任务', status: 'done', at: now },
+      { label: '主理人派发任务', status: 'done', at: now },
       { label: !sync || queued ? `进入 ${toSeat.displayName} 队列` : `${toSeat.displayName} 执行中`, status: 'running', at: now },
     ],
   }

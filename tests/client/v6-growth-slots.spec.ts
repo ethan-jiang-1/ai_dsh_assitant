@@ -110,11 +110,11 @@ describe('V6 Slice 2 growth client slots', () => {
 
     expect(view.getByTestId('dsha-growth-card-gp-100')).toBeTruthy()
     const attr = view.getByTestId('dsha-turn-attribution')
-    expect(attr.textContent).toContain('finance-compliance')
+    expect(attr.textContent).toContain('财务合规筛查')
     expect(attr.textContent).toContain('shared-knowledge:budget-2026.md')
 
-    // Click skill pill -> click "Not helpful / 这次不该用"
-    fireEvent.click(view.getByText('✨ finance-compliance'))
+    // Click skill pill -> click "Not helpful / 这次不该用" (posts canonical slug)
+    fireEvent.click(view.getByText('✨ 财务合规筛查'))
     fireEvent.click(view.getByText(/这次不该用|Not helpful/))
     await waitFor(() => {
       expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body.action === 'feedback' && c.body.key === 'finance-compliance')).toBe(true)
@@ -367,7 +367,7 @@ describe('V6 Slice 2 growth client slots', () => {
       expect(approveBtn.textContent).toBe('核对并批准')
       fireEvent.click(approveBtn)
       expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'resolve')).toBe(false)
-      expect(hubView.getByText('确认批准含涉密上下文的进修提案？')).toBeTruthy()
+      expect(hubView.getByText('确认批准含涉密上下文的能力建议？')).toBeTruthy()
       const ackBox = hubView.getByRole('checkbox') as HTMLInputElement
       fireEvent.click(ackBox)
       fireEvent.click(hubView.getByText('确认批准'))

@@ -360,7 +360,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         return
       }
       setArmedConflictId(undefined)
-      run(() => store.resolveConflict(c.id, 'accept_proposed', true), t('已采纳新规矩', 'Accepted new rule'))
+      run(() => store.resolveConflict(c.id, 'accept_proposed', true), t('已采纳新约定', 'Accepted new rule'))
     }
 
     const resolveGrowthProposal = (p: GrowthProposalRecord, decision: 'confirm' | 'dismiss' | 'revert', bodyDraft?: string): void => {
@@ -533,9 +533,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
     return pageShell(
       'dsha-memory-hub-panel',
-      t('记忆与成果', 'Memory & Vault'),
+      t('记忆', 'Memory'),
       row([
-        <h1 key="h1">{t('记忆与成果', 'Memory & Vault')}</h1>,
+        <h1 key="h1">{t('记忆', 'Memory')}</h1>,
         pendingConflicts.length > 0
           ? <span key="c">{nTag('warning', t(`${pendingConflicts.length} 条冲突待裁决`, `${pendingConflicts.length} conflicts`))}</span>
           : null,
@@ -790,7 +790,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               onAcceptConflict={onAcceptConflict}
               onKeepConflict={(c) => {
                 setArmedConflictId(undefined)
-                run(() => store.resolveConflict(c.id, 'keep_existing'), t('已保留原规矩', 'Kept current rule'))
+                run(() => store.resolveConflict(c.id, 'keep_existing'), t('已保留原约定', 'Kept current rule'))
               }}
               onConfirmProposal={(id) => {
                 const prop = pendingProposals.find(p => p.id === id)
@@ -891,7 +891,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               }
             }), t('已确认记住', 'Saved to memory'))
           } else {
-            run(store.resolveConflict(target.item.id, 'accept_proposed', true), t('已采纳新规矩', 'Accepted new rule'))
+            run(store.resolveConflict(target.item.id, 'accept_proposed', true), t('已采纳新约定', 'Accepted new rule'))
           }
         }}
       />,

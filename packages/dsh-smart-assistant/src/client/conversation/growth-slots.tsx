@@ -5,6 +5,7 @@ import { useCabinetState, type CabinetClientStore, type CabinetStateSnapshot } f
 import { injectSlots } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
+import { localizeSkillName } from '../contract/i18n-labels'
 import {
   NIcon, cabBetween as between, cabCard as card, cabRow as row, cls, nTag, onVal, smBtn, toastOk,
   toastWarn, useBusyLock,
@@ -90,7 +91,7 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
     if (risky && !riskArm) {
       setRiskArm(true)
       toastWarn(t(
-        '该提案含外源或涉密上下文，请核对后再次点击确认批准。',
+        '该建议含外源或涉密上下文，请核对后再次点击确认批准。',
         'This proposal carries untrusted or confidential context; review it and click again to confirm.',
       ))
       return
@@ -164,7 +165,7 @@ function GrowthTurnTailWithChat({
     )
   }
   const pills: ReadonlyArray<readonly [key: string, label: string]> = [
-    ...scan.skills.map(sk => [`s:${sk}`, `✨ ${sk}`] as const),
+    ...scan.skills.map(sk => [`s:${sk}`, `✨ ${localizeSkillName(sk, lang)}`] as const),
     ...scan.kbDocs.map(doc => [`k:${doc}`, `📚 ${doc}`] as const),
   ]
   return (
@@ -218,13 +219,13 @@ export function createDeliverableGrowthAction(store: CabinetClientStore): (props
       lock(() => store.growthOp<{ status?: string }>({ action, actionUrl }).then(
         (r) => {
           if (action === 'ingest-deliverable' && r.status !== 'applied') {
-            toastWarn(t('已排队，尚未写入资料库；请在记忆与成果中确认后才会可检索。', 'Queued, not ingested yet; confirm it in Memory & Vault before it becomes searchable.'), { holdMs: 5200 })
+            toastWarn(t('已排队，尚未写入资料库；请在「记忆」中确认后才会可检索。', 'Queued, not ingested yet; confirm it in Memory before it becomes searchable.'), { holdMs: 5200 })
             return
           }
           toastOk(
             action === 'ingest-deliverable'
               ? t('已收入资料库并可即时检索', 'Saved to Knowledge Base')
-              : t('已生成打法草案，请在记忆与成果中确认', 'Skill draft queued for review'),
+              : t('已生成打法草案，请在「记忆」中确认', 'Skill draft queued for review'),
           )
         },
         (e: unknown) => { toastWarn(fmtErr(e, lang)) },

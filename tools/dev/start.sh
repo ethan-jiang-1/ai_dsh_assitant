@@ -77,12 +77,25 @@ appearance_line() { # <preflight-output>
   esac
 }
 
-handover() { # <url> <pid> <mode-label> <appearance>
-  local url pid mode appearance
-  url="$1"; pid="$2"; mode="$3"; appearance="$4"
+locale_line() { # <preflight-output>
+  local raw pref
+  raw="$(printf '%s\n' "$1" | sed -n 's/^  locale: //p' | head -n 1)"
+  pref="$(printf '%s\n' "$raw" | sed -n 's/^preference=\([^ ]*\).*/\1/p' | head -n 1)"
+  case "$raw" in
+    *"user override over base="*) printf '用户覆盖为 %s（偏离默认中文；Settings → Language → 中文 可恢复）' "${pref:-未知}" ;;
+    preference=zh*) printf '中文（preference=zh）' ;;
+    preference=auto*) printf '跟随浏览器语言（preference=auto）' ;;
+    preference=*) printf '%s' "$pref" ;;
+    *) printf '未知——preflight 未报出 locale 行' ;;
+  esac
+}
+
+handover() { # <url> <pid> <mode-label> <appearance> <locale>
+  local url pid mode appearance locale
+  url="$1"; pid="$2"; mode="$3"; appearance="$4"; locale="$5"
   printf 'URL: %s\n' "$url"
-  printf '\n✅ dev 实例就绪（preflight 绿；%s）\n   %s\n   外观：%s\n   日志：%s\n   收掉它：kill -TERM -- -%s   （负 pid = 连进程组一起收）\n\n本脚本到此退出，服务继续在后台运行。总耗时 %s。\n' \
-    "$mode" "$url" "$appearance" "$log" "${pid:-$server_pid}" "$(fmt_ms "$(( $(now_ms) - script_start ))")"
+  printf '\n✅ dev 实例就绪（preflight 绿；%s）\n   %s\n   外观：%s\n   语言：%s\n   日志：%s\n   收掉它：kill -TERM -- -%s   （负 pid = 连进程组一起收）\n\n本脚本到此退出，服务继续在后台运行。总耗时 %s。\n' \
+    "$mode" "$url" "$appearance" "$locale" "$log" "${pid:-$server_pid}" "$(fmt_ms "$(( $(now_ms) - script_start ))")"
   trap - EXIT INT TERM
   exit 0
 }
@@ -118,7 +131,7 @@ if [ "$fresh" = 0 ] && [ "${#dsh_args[@]}" = 0 ]; then
     echo "▸ 已有健康的 $profile 实例（复用；--fresh 可强制新起）"
     if preflight_out="$(pnpm preflight "$existing" 2>&1)"; then
       printf '%s\n' "$preflight_out"
-      handover "$existing" "$(instance --print-pid "$repo_root" "$profile" 2>/dev/null || true)" "复用已有实例" "$(appearance_line "$preflight_out")"
+      handover "$existing" "$(instance --print-pid "$repo_root" "$profile" 2>/dev/null || true)" "复用已有实例" "$(appearance_line "$preflight_out")" "$(locale_line "$preflight_out")"
     else
       printf '%s\n' "$preflight_out"
       echo "▸ 该实例 preflight 不绿——收掉它，重起一个"
@@ -201,4 +214,4 @@ printf '%s\n' "$preflight_out"
 # 记进账本：下一次 `pnpm start` 凭它直接复用（判据 = tools/dev/instance.ts）；
 # 透传 dsh_args，确保 `--debug` / 自定义 `--patch` 起出来的实例绝不会被无参 `pnpm start` 静默复用。
 instance --record "$repo_root" "$profile" "$url" "${service_pid:-$server_pid}" -- ${dsh_args[@]+"${dsh_args[@]}"}
-handover "$url" "$service_pid" "新起" "$(appearance_line "$preflight_out")"
+handover "$url" "$service_pid" "新起" "$(appearance_line "$preflight_out")" "$(locale_line "$preflight_out")"

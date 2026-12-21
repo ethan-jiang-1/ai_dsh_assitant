@@ -64,7 +64,7 @@ export const openSchedulesPanel = (ctx: ClientContext): void => {
 
 export const openUntrustedConflict = (ctx: ClientContext, panelId: string, lang: 'zh' | 'en', onFallback: (msg: string) => void): void => {
   if (ctx.layout?.selectPanel) { ctx.layout.selectPanel(panelId); return }
-  onFallback(tr('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.', lang))
+  onFallback(tr('外部来源的覆盖请在「记忆」里确认后再采纳。', 'External-source overwrite: confirm in Memory.', lang))
 }
 
 export function openSubagentPreview(

@@ -69,7 +69,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { sessionI
         <span
           data-testid="dsha-topic-leading"
           className={sharedStyles.topicDot}
-          title={t(`${primary?.displayName ?? '私人助理'} · 分话题（共享记忆与幕僚团）`, `${primary?.displayName ?? 'Assistant'} · Topic thread`)}
+          title={t(`${primary?.displayName ?? '私人主理人'} · 分话题（共享记忆与幕僚团）`, `${primary?.displayName ?? 'Assistant'} · Topic thread`)}
         >
           {t('话', 'T')}
         </span>
@@ -539,7 +539,7 @@ export function createHeroSeatChip(
             t('桌面收件箱', 'Inbox file'),
             `📥 ${arr.fileName}`,
             t('交给幕僚团并行拆解', 'Analyze with team'),
-            () => { trigger(t(`帮我拆解桌台 inbox 新文件：${arr.relativePath}`, `Analyze new desk inbox file: ${arr.relativePath}`), true) },
+            () => { trigger(t(`帮我拆解收件箱新文件：${arr.relativePath}`, `Analyze new desk inbox file: ${arr.relativePath}`), true) },
           )}
         </div>
       </div>
@@ -713,8 +713,8 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
                 className={styles.headerRoleBtn}
                 data-testid={`dsha-header-matter-role-${p.seat.id}`}
                 style={{ background: p.seat.color || 'var(--dsha-accent)', color: seatInk(p.seat.color) }}
-                title={`${p.seat.displayName} · ${p.childSessionId != null ? t('右栏查看过程', 'Preview run') : t('1v1 对话', '1v1 chat')}`}
-                aria-label={`${p.seat.displayName} · ${p.childSessionId != null ? t('右栏查看过程', 'Preview run') : t('1v1 对话', '1v1 chat')}`}
+                title={`${p.seat.displayName} · ${p.childSessionId != null ? t('右栏查看过程', 'Preview run') : t('单独对话', 'Direct chat')}`}
+                aria-label={`${p.seat.displayName} · ${p.childSessionId != null ? t('右栏查看过程', 'Preview run') : t('单独对话', 'Direct chat')}`}
                 onClick={() => { openParticipant(p) }}
               >
                 {seatBadge(p.seat.badge, p.seat.displayName)}

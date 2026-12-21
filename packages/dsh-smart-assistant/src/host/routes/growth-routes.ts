@@ -24,7 +24,8 @@ import type { CabinetRosterService } from '../roster-bridge.ts'
 import { jsonRes, readJsonBody } from './shared.ts'
 
 const jsonOk = (payload: Record<string, unknown>): Response => jsonRes({ ok: true, ...payload })
-const jsonError = (error: string, status = 400): Response => jsonRes({ ok: false, error }, status)
+const jsonError = (error: string, status = 400, errorCode?: string): Response =>
+  jsonRes({ ok: false, ...(errorCode !== undefined ? { errorCode } : {}), error }, status)
 
 /**
  * Forward the optional target collection / classification overrides from the HTTP body.
@@ -122,16 +123,16 @@ export async function handleGrowth(
   req: Request,
 ): Promise<Response> {
   const body = await readJsonBody(req)
-  if (body === undefined) return jsonError('Invalid JSON payload.', 400)
+  if (body === undefined) return jsonError('Invalid JSON payload.', 400, 'invalid_json')
   const growth = ctx.get('cabinetGrowth')
-  if (growth === undefined) return jsonError('Growth coordinator is not active.', 503)
+  if (growth === undefined) return jsonError('Growth coordinator is not active.', 503, 'session_unavailable')
   const action = typeof body.action === 'string' ? body.action.trim() : ''
 
   if (action === 'resolve') {
     const id = typeof body.id === 'string' ? body.id.trim() : ''
     const decision = body.decision
     if (id === '' || (decision !== 'confirm' && decision !== 'dismiss' && decision !== 'revert')) {
-      return jsonError('Invalid id or decision (expected confirm | dismiss | revert).', 400)
+      return jsonError('Invalid id or decision (expected confirm | dismiss | revert).', 400, 'invalid_action')
     }
     const parsedEdits = parseGrowthEdits(body.edits)
     if (!parsedEdits.ok) return jsonError(parsedEdits.error, 400)

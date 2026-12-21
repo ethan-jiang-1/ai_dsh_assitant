@@ -688,8 +688,8 @@ export function CommitmentLedgerSection(props: {
         {saveBarUi(t, busy, {
           discarding: false,
           dirty,
-          dirtyMsg: t('已修改 · Enter 保存 / Esc 取消', 'Edited · Enter to save / Esc to cancel'),
-          cleanMsg: t('改口径编辑模式 · Enter 保存 / Esc 取消', 'Restate mode · Enter to save / Esc to cancel'),
+          dirtyMsg: t('已修改 · 回车保存 · Esc 取消', 'Edited · Enter to save / Esc to cancel'),
+          cleanMsg: t('改口径编辑模式 · 回车保存 · Esc 取消', 'Restate mode · Enter to save / Esc to cancel'),
           onKeep: () => {},
           onCancel: () => { setRestating(undefined) },
           onDiscard: () => { setRestating(undefined) },
@@ -828,7 +828,7 @@ export function renderDeliverableCard(
         data-dsha-file-hit="1"
         disabled={disabled}
         title={`${item.title} (${item.dir})`}
-        aria-label={tr(`在右栏溯源阅读：${item.title}`, `Inspect in right-sidebar reader: ${item.title}`, lang)}
+        aria-label={tr(`在右栏核验阅读：${item.title}`, `Inspect in right-sidebar reader: ${item.title}`, lang)}
         onClick={onOpen}
       />
       <span className={sharedStyles.fileIcon}><NFileIcon path={firstFile} size={20} /></span>
@@ -837,13 +837,13 @@ export function renderDeliverableCard(
           <span className={sharedStyles.fileName} data-dsha-file-name="1">{item.title}</span>
           <span className={sharedStyles.fileSub}>
             <span className={sharedStyles.fileDef}>{meta}</span>
-            <span className={sharedStyles.fileHover}>{tr('在右栏溯源阅读 →', 'Open in source reader →', lang)}</span>
+            <span className={sharedStyles.fileHover}>{tr('在右栏核验阅读 →', 'Open in source reader →', lang)}</span>
           </span>
         </div>
         {item.verified
-          ? nTag('success', tr('已机械复核', 'Verified', lang))
+          ? nTag('success', tr('已系统复算', 'Verified', lang))
           : item.verificationTrust === 'seat-declared'
-            ? nTag('warning', tr('席位自报', 'Seat-declared', lang))
+            ? nTag('warning', tr('幕僚自报', 'Seat-declared', lang))
             : null}
       </div>
     </div>
@@ -855,7 +855,7 @@ export function renderDeliverableCard(
       <div>
         {smBtn(
           'ghost',
-          golden.active ? tr('★ 已标为标杆案例', '★ Golden benchmark', lang) : tr('☆ 标为标杆案例', '☆ Mark golden', lang),
+          golden.active ? tr('★ 已设为范例', '★ Golden benchmark', lang) : tr('☆ 设为范例', '☆ Mark golden', lang),
           golden.onToggle,
           tid(golden.testId, { disabled: golden.busy === true }),
         )}
@@ -904,9 +904,9 @@ export function renderConflictDiffCard(c: MemoryConflict, opts: {
         smBtn('outline', keepLabel ?? tr('保留原样', 'Keep current', lang), onKeep, tid(`${testIdPrefix}-keep-${c.id}`, { key: 'keep', disabled: busy, 'aria-label': tr(`${keepLabel ?? '保留原样'}：${c.existingClaim.slice(0, 40)}`, `${keepLabel ?? 'Keep current'}: ${c.existingClaim.slice(0, 40)}`, lang) })),
         smBtn(
           'primary',
-          armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新规矩', 'Accept new', lang)),
+          armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新约定', 'Accept new', lang)),
           onAccept,
-          tid(`${testIdPrefix}-accept-${c.id}`, { key: 'accept', disabled: busy, 'aria-label': tr(`${armed ? '再次点击确认覆盖' : (acceptLabel ?? '采纳新规矩')}：${c.proposedClaim.slice(0, 40)}`, `${armed ? 'Click again to overwrite' : (acceptLabel ?? 'Accept new')}: ${c.proposedClaim.slice(0, 40)}`, lang) }),
+          tid(`${testIdPrefix}-accept-${c.id}`, { key: 'accept', disabled: busy, 'aria-label': tr(`${armed ? '再次点击确认覆盖' : (acceptLabel ?? '采纳新约定')}：${c.proposedClaim.slice(0, 40)}`, `${armed ? 'Click again to overwrite' : (acceptLabel ?? 'Accept new')}: ${c.proposedClaim.slice(0, 40)}`, lang) }),
         ),
       ], { className: sharedStyles.end })}
     </div>

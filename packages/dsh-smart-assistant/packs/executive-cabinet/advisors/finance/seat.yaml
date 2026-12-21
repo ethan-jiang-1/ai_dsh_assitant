@@ -31,7 +31,7 @@ routing:
 routines:
   - id: inbox-finance-check
     title: 桌台表格离线核验
-    description: 当桌台 inbox/ 收到新财务报表或台账时，由断网财务官做确定性复核。
+    description: 当收件箱收到新财务报表或台账时，由断网财务官做确定性复核。
     trigger: desk-inbox
     triggerLabel: 收件箱新文件
     prompt: 执行【桌台表格离线核验】常规流程：检查工作台 inbox/ 最新文件，如有数值表格则用 cabinet_calc 做确定性汇总与勾稽校验并标明来源行号；若当前 inbox/ 为空则说明就绪状态即可。

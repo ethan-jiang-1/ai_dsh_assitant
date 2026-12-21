@@ -142,7 +142,7 @@
 | `SlotMap` 目标键 | 客户端源码位置 |
 |---|---|
 | `conversation.chat.assistant-actions` | `packages/dsh-smart-assistant/src/client/conversation/assistant-actions.tsx:68`, `packages/dsh-smart-assistant/src/client/conversation/assistant-actions.tsx:70` |
-| `conversation.chat.turnTail` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:244`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:485` |
+| `conversation.chat.turnTail` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:245`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:485` |
 | `conversation.composer` | `packages/dsh-smart-assistant/src/client/conversation/subagent-preview-composer.tsx:122`, `packages/dsh-smart-assistant/src/client/conversation/subagent-preview-composer.tsx:123` |
 | `conversation.hero.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:172` |
 | `conversation.hero.options` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:899` |
@@ -150,7 +150,7 @@
 | `conversation.session.header.actions` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:900` |
 | `conversation.session.header.utilities` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:901` |
 | `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:453`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:454` |
-| `deliverables.file.actions` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:245` |
+| `deliverables.file.actions` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:246` |
 | `main` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:173`, `packages/dsh-smart-assistant/src/client/contract/cards.tsx:555` |
 | `settings.general.group.display.item` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:174` |
 | `shell.overlay` | `packages/dsh-smart-assistant/src/client/contract/primitives.tsx:801` |

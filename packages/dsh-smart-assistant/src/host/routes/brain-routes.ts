@@ -56,7 +56,7 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
   if (request.method === 'GET') {
     const rawKey = new URL(request.url).searchParams.get('key') ?? ''
     const canonicalKey = resolveEditableBrainKey(host, rawKey)
-    if (canonicalKey === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${rawKey}` }, 403)
+    if (canonicalKey === undefined) return jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `File key not allowed: ${rawKey}` }, 403)
     const read = readBrainFile(openBrainBoundary(host, false), canonicalKey)
     if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
     const content = read.kind === 'ok' ? read.content : ''
@@ -64,21 +64,21 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
   }
   const body = await readJsonBody(request)
   if (body === undefined || typeof body.key !== 'string' || typeof body.content !== 'string') {
-    return jsonRes({ ok: false, error: 'key and content strings are required.' }, 400)
+    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'key and content strings are required.' }, 400)
   }
   const canonicalKey = resolveEditableBrainKey(host, body.key)
-  if (canonicalKey === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${body.key}` }, 403)
+  if (canonicalKey === undefined) return jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `File key not allowed: ${body.key}` }, 403)
   const expectedSha256 = typeof body.expectedSha256 === 'string' && body.expectedSha256.trim() !== '' ? body.expectedSha256.trim() : undefined
   const content = body.content
   if ((canonicalKey === 'USER.md' || canonicalKey === 'shared/commitments.md' || canonicalKey.endsWith('/SOUL.md')) && content.trim() === '') {
-    return jsonRes({ ok: false, error: `${canonicalKey} cannot be empty.` }, 400)
+    return jsonRes({ ok: false, errorCode: 'empty_file', error: `${canonicalKey} cannot be empty.` }, 400)
   }
   if (canonicalKey === 'shared/commitments.md' && parseCommitmentsMarkdown(content).length === 0 && !content.includes('（当前无记录）')) {
-    return jsonRes({ ok: false, error: 'shared/commitments.md must keep valid structured commitment lines or the empty ledger marker.' }, 400)
+    return jsonRes({ ok: false, errorCode: 'invalid_commitments', error: 'shared/commitments.md must keep valid structured commitment lines or the empty ledger marker.' }, 400)
   }
   return host.withBrainWriteLock('brain:all', async () => {
     const boundary = openBrainBoundary(host, true)
-    if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
+    if (boundary === undefined) return jsonRes({ ok: false, errorCode: 'storage_unavailable', error: 'cabinet data directory unavailable.' }, 500)
     const current = readBrainFile(boundary, canonicalKey)
     if (current.kind === 'refused') return jsonRes({ ok: false, error: current.error }, current.status)
     const currentText = current.kind === 'ok' ? current.content : ''
@@ -87,9 +87,9 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
     }
     if (canonicalKey === 'USER.md' || canonicalKey.endsWith('MEMORY.md')) {
       const denied = checkMemoryCap(currentText, content, canonicalKey)
-      if (denied !== undefined) return jsonRes({ ok: false, error: denied }, 422)
+      if (denied !== undefined) return jsonRes({ ok: false, errorCode: 'cap_exceeded', error: denied }, 422)
     } else if (Buffer.byteLength(content, 'utf8') > BRAIN_NON_MEMORY_MAX_BYTES) {
-      return jsonRes({ ok: false, error: `${canonicalKey} exceeds 128 KB size cap.` }, 422)
+      return jsonRes({ ok: false, errorCode: 'file_too_large', error: `${canonicalKey} exceeds 128 KB size cap.` }, 422)
     }
     const written = await writeBrainFile(boundary, canonicalKey, content)
     if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
@@ -107,25 +107,25 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
 export async function handleConflict(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
-    return jsonRes({ ok: false, error: 'id and resolution are required.' }, 400)
+    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'id and resolution are required.' }, 400)
   }
   const conflictId = body.id.trim()
   const resolution = body.resolution
   if (resolution !== 'keep_existing' && resolution !== 'accept_proposed') {
-    return jsonRes({ ok: false, error: 'resolution must be keep_existing or accept_proposed.' }, 400)
+    return jsonRes({ ok: false, errorCode: 'invalid_action', error: 'resolution must be keep_existing or accept_proposed.' }, 400)
   }
   const facade: MemoryWriteFacade | undefined = ctx.get('cabinetMemoryWrites')
   if (facade !== undefined) await facade.whenReady()
 
   return host.withBrainWriteLock('brain:all', async () => {
     const loaded = loadConflicts(host.dataDir)
-    if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'conflicts.json unreadable.' }, 500)
+    if (loaded.kind !== 'ok') return jsonRes({ ok: false, errorCode: 'storage_corrupt', error: 'conflicts.json unreadable.' }, 500)
     const target = loaded.value.find(c => c.id === conflictId)
-    if (target === undefined) return jsonRes({ ok: false, error: `Conflict not found: ${conflictId}` }, 404)
+    if (target === undefined) return jsonRes({ ok: false, errorCode: 'conflict_not_found', error: `Conflict not found: ${conflictId}` }, 404)
     // BUG-147: resolution is a one-shot state transition. Re-accepting a resolved conflict used to
     // append the same claim again while reporting success.
     if (target.status !== 'pending') {
-      return jsonRes({ ok: false, error: `Conflict ${target.id} is already resolved (${target.status}).` }, 409)
+      return jsonRes({ ok: false, errorCode: 'conflict_resolved', error: `Conflict ${target.id} is already resolved (${target.status}).` }, 409)
     }
     let writtenFileKey: string | undefined
     let applyRecord: MemoryApplyRecord | undefined
@@ -133,7 +133,7 @@ export async function handleConflict(ctx: Context, host: CabinetHostService, req
       // BUG-169: accepting an externally-sourced claim overwrites the principal's standing rule;
       // the server must not take any client's word for it without the explicit acknowledgement flag.
       if (target.untrusted && body.confirmUntrusted !== true) {
-        return jsonRes({ ok: false, error: 'This conflict came from an untrusted external source; resend with confirmUntrusted: true after the principal acknowledged it.' }, 409)
+        return jsonRes({ ok: false, errorCode: 'confirm_untrusted_required', error: 'This conflict came from an untrusted external source; resend with confirmUntrusted: true after the principal acknowledged it.' }, 409)
       }
       const targetDoc = openEditableBrainTarget(host, target.targetFile)
       if (!targetDoc.ok) return targetDoc.response
@@ -191,11 +191,11 @@ function openEditableBrainTarget(
   // BUG-291: unknown/deleted targetFile must be rejected with 403, never degraded to shared/MEMORY.md.
   const canonicalKey = resolveEditableBrainKey(host, rawTargetFile)
   if (canonicalKey === undefined) {
-    return { ok: false, response: jsonRes({ ok: false, error: `Target file not allowed: ${rawTargetFile}` }, 403) }
+    return { ok: false, response: jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `Target file not allowed: ${rawTargetFile}` }, 403) }
   }
   const boundary = openBrainBoundary(host, true)
   if (boundary === undefined) {
-    return { ok: false, response: jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500) }
+    return { ok: false, response: jsonRes({ ok: false, errorCode: 'storage_unavailable', error: 'cabinet data directory unavailable.' }, 500) }
   }
   const read = readBrainFile(boundary, canonicalKey)
   if (read.kind === 'refused') {
@@ -217,14 +217,14 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
 
   return host.withBrainWriteLock('brain:all', async () => {
     const loaded = loadMemoryProposals(host.dataDir)
-    if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'memory-proposals.json unreadable.' }, 500)
+    if (loaded.kind !== 'ok') return jsonRes({ ok: false, errorCode: 'storage_corrupt', error: 'memory-proposals.json unreadable.' }, 500)
     const idx = loaded.value.findIndex(p => p.id === proposalId)
     const target = idx !== -1 ? loaded.value[idx] : undefined
-    if (target === undefined) return jsonRes({ ok: false, error: `Memory proposal not found: ${proposalId}` }, 404)
+    if (target === undefined) return jsonRes({ ok: false, errorCode: 'proposal_not_found', error: `Memory proposal not found: ${proposalId}` }, 404)
 
     const canonicalKey = resolveEditableBrainKey(host, target.targetFile)
     if (canonicalKey === undefined) {
-      return jsonRes({ ok: false, error: `Target file not allowed: ${target.targetFile}` }, 403)
+      return jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `Target file not allowed: ${target.targetFile}` }, 403)
     }
     let updated: MemoryProposalRecord = target
     const seatScope = seatIdFromBrainKey(canonicalKey)
@@ -233,10 +233,10 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
 
     if (action === 'confirm') {
       if (target.status !== 'pending') {
-        return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
+        return jsonRes({ ok: false, errorCode: 'proposal_not_pending', error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
       }
       if (target.untrustedContext && body.confirmUntrusted !== true) {
-        return jsonRes({ ok: false, error: 'This proposal came from an untrusted external source; confirm it explicitly first.' }, 409)
+        return jsonRes({ ok: false, errorCode: 'confirm_untrusted_required', error: 'This proposal came from an untrusted external source; confirm it explicitly first.' }, 409)
       }
       const targetDoc = openEditableBrainTarget(host, canonicalKey)
       if (!targetDoc.ok) return targetDoc.response

@@ -13,7 +13,7 @@ export async function handleDream(ctx: Context, host: CabinetHostService, reques
     const facade = ctx.get('cabinetMemoryWrites')
     const dream = ctx.get('cabinetDream')
     if (facade === undefined || dream === undefined) {
-      return jsonRes({ ok: false, error: 'DREAM service is unavailable.' }, 503)
+      return jsonRes({ ok: false, errorCode: 'dream_unavailable', error: 'DREAM service is unavailable.' }, 503)
     }
     await facade.whenReady()
     return jsonRes({ ok: true, ...dream.getDetailsView() })
@@ -21,13 +21,13 @@ export async function handleDream(ctx: Context, host: CabinetHostService, reques
 
   const body = await readJsonBody(request)
   if (body === undefined || typeof body.action !== 'string') {
-    return jsonRes({ ok: false, error: 'action is required.' }, 400)
+    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'action is required.' }, 400)
   }
 
   const facade = ctx.get('cabinetMemoryWrites')
   const dream = ctx.get('cabinetDream')
   if (facade === undefined || dream === undefined) {
-    return jsonRes({ ok: false, error: 'DREAM service is unavailable.' }, 503)
+    return jsonRes({ ok: false, errorCode: 'dream_unavailable', error: 'DREAM service is unavailable.' }, 503)
   }
   await facade.whenReady()
 
@@ -51,7 +51,7 @@ export async function handleDream(ctx: Context, host: CabinetHostService, reques
 
     case 'dismiss-run': {
       const runId = typeof body.runId === 'string' ? body.runId.trim() : ''
-      if (runId === '') return jsonRes({ ok: false, error: 'runId is required.' }, 400)
+      if (runId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'runId is required.' }, 400)
       const res = await dream.dismissRunProposals(runId)
       return jsonRes({
         ...res,
@@ -63,7 +63,7 @@ export async function handleDream(ctx: Context, host: CabinetHostService, reques
 
     case 'revert-run': {
       const runId = typeof body.runId === 'string' ? body.runId.trim() : ''
-      if (runId === '') return jsonRes({ ok: false, error: 'runId is required.' }, 400)
+      if (runId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'runId is required.' }, 400)
       const res = await dream.revertRunApplies(runId)
       return jsonRes(
         {
@@ -83,6 +83,7 @@ export async function handleDream(ctx: Context, host: CabinetHostService, reques
         && resolution !== 'resolved_force_reverted')) {
         return jsonRes({
           ok: false,
+          errorCode: 'missing_required',
           error: 'opId and resolution (resolved_keep_current | resolved_reapplied | resolved_force_reverted) are required.',
         }, 400)
       }
@@ -108,6 +109,7 @@ export async function handleDream(ctx: Context, host: CabinetHostService, reques
     default:
       return jsonRes({
         ok: false,
+        errorCode: 'invalid_action',
         error: `Unsupported DREAM action: ${body.action}`,
       }, 400)
   }

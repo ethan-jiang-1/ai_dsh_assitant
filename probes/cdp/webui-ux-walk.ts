@@ -761,7 +761,7 @@ try {
   await shot(progress, 'lobby-progress')
   closeStep(progress)
 
-  const memoryPanel = newStep('左栏 · 记忆与成果')
+  const memoryPanel = newStep('左栏 · 记忆')
   await clickAndWait(clickExactTestId('dsha-footer-memory'))
   await check(memoryPanel, 'dsha-classes-defined', classesProbe)
   await check(memoryPanel, 'no-truncated-session-id', truncationProbe)
@@ -803,16 +803,16 @@ try {
   }
   await check(memoryPanel, 'v55-memory-meta-hidden-by-default', `(() => {
     const rows = [...document.querySelectorAll('[data-dsha-mem-prov]')]
-    const leaked = rows.map(el => el.textContent || '').filter(t => /作用域 |置信 |复审 /.test(t))
+    const leaked = rows.map(el => el.textContent || '').filter(t => /作用域 |适用范围：|置信 |复审 /.test(t))
     return { ok: rows.length > 0 && leaked.length === 0, checked: rows.length, leaked }
   })()`)
   await checkSurfacePhysics(memoryPanel, { includeFocusSweep: true })
   await shot(memoryPanel, 'panel-memory')
   closeStep(memoryPanel)
 
-  const routines = newStep('左栏 · 流程规则')
-  const openedRoutines = await clickAndWait(clickText('流程规则', NAV, false))
-  if (openedRoutines?.ok !== true) await clickAndWait(clickText('常规流程', NAV, false))
+  const routines = newStep('左栏 · 例行事务')
+  const openedRoutines = await clickAndWait(clickText('例行事务', NAV, false))
+  if (openedRoutines?.ok !== true) await clickAndWait(clickExactTestId('dsha-footer-routines'))
   await check(routines, 'dsha-classes-defined', classesProbe)
   await check(routines, 'no-truncated-session-id', truncationProbe)
   await checkNoHtmlCommentLeak(routines)
@@ -892,7 +892,7 @@ try {
   await shot(routines, 'panel-routines')
   closeStep(routines)
 
-  const schedules = newStep('规矩内跳转 · 自动化任务')
+  const schedules = newStep('例行内跳转 · 自动化任务')
   await check(schedules, 'top-panellist-hidden', `(() => {
     const nav = document.querySelector('nav[class*="panelList"]')
     return { ok: nav === null || nav.getBoundingClientRect().width === 0, hidden: nav === null || nav.getBoundingClientRect().width === 0 }
@@ -996,7 +996,7 @@ try {
 
   // The blank-specialist first screen is data-dependent: walk the seat buttons until one lands on a
   // seat with no history (opening a bound seat is harmless; it only switches the conversation).
-  const seat = newStep('专席 · 1v1 直连首屏', { optional: true })
+  const seat = newStep('专席 · 直接对话首屏', { optional: true })
   const seatIds = await browser.evaluate('(() => [...document.querySelectorAll(\'[data-testid^="dsha-seat-open-"]\')].filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 }).map(el => el.getAttribute(\'data-testid\')))()')
   for (const testId of Array.isArray(seatIds) ? seatIds.slice(0, 4) : []) {
     const opened = await clickAndWait(clickTestIdPrefix(String(testId)))
@@ -1022,7 +1022,7 @@ try {
   const backPrimary = await clickAndWait(clickExactTestId('dsha-home-anchor'))
   if (backPrimary?.ok !== true) {
     const byName = await clickAndWait(clickText(typeof primaryNavName === 'string' && primaryNavName !== '' ? primaryNavName : '私人主理人', NAV, false))
-    if (byName?.ok !== true) await clickAndWait(clickText('私人助理', NAV, false))
+    if (byName?.ok !== true) await clickAndWait(clickText('私人主理人', NAV, false))
   }
   const hasBoardMatter = await browser.evaluate('document.querySelector(\'[data-testid^="dsha-board-open-"]\') !== null') === true
   const matter = newStep('专事 · 进展与成果与交接轨', { optional: !hasBoardMatter })
