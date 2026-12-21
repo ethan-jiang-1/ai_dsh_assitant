@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-747：@session 引用：直系子会话在保密级别检查之前直接放行，internal 席可读 confidential 子席原文
 
-> 严重级别：P1（`isSessionReferenceAllowed` 的 `if (isDirectChild) return true` 位于 `seat.clearance !== confidential && targetInfo.confidential` 之前；低密级调用者只要拿到直系子会话 id 就跳过密级门）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P1（`isSessionReferenceAllowed` 的 `if (isDirectChild) return true` 位于 `seat.clearance !== confidential && targetInfo.confidential` 之前；低密级调用者只要拿到直系子会话 id 就跳过密级门）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/core/round3-r4-security-neighbors.spec.ts` 4/4 绿（修前 4/4 红）· `round1-s3-taint` 5/5 · `ifc-taint-hardening` 16/16 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -45,3 +45,15 @@ source: audit
 - 方案 A：把 `seat.clearance !== 'confidential' && targetInfo.confidential` 的检查提到 `isDirectChild` 之前（所有 caller 一律过密级门），再允许直系子会话免其它角色限制（代价：极小）。
 - 方案 B：直系子会话只在「子席 clearance ≤ 调用者 clearance」时放行（代价：要解析双方 clearance，处理未定义值）。
 - 方案 C：直系子会话也走 `evaluateCrossSeatTransfer` 的同等审批/门控（代价：可能改变正常父子引用体验）。
+
+## 修好定义
+
+- 值域：internal clearance 的调用者引用 confidential 直系子会话 → 被拒；confidential 调用者（如 chief）引用 confidential 子会话仍可；sealed 先判仍拒。`tests/core/round3-r4-security-neighbors.spec.ts` 的 `it('BUG-747 a direct child with confidential taint cannot be @session-referenced by an internal-clearance seat')`。
+- 表示：父会话判定（`parentSession === callerSid` / `rootSessionIdOf`）不变，只是把 `seat.clearance !== confidential && targetInfo.confidential` 门提前到 direct-child 快捷路径之前。
+- 时序：`isSessionReferenceAllowed` 是 listCandidates 与 prepare 共用的同步判定；两条路径同判。
+- 相反证据：`tests/host/round1-s3-taint.spec.ts` 的 BUG-675（sealed child 拒绝 / confidential 引用会置污点）5/5 绿；`ifc-taint-hardening` 16/16 绿。
+
+## 修复落地（2026-12-21）
+
+- 变更：`host/ifc-hooks.ts` 的 `isSessionReferenceAllowed` 把 `resolveEffectiveSeat` 与 clearance 门移到 `isDirectChild` 之前（sealed 仍最前）。
+- 回归：`tests/core/round3-r4-security-neighbors.spec.ts` 的 BUG-747 it（修前红 → 修后绿）。

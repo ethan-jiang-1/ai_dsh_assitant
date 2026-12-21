@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-745：未列入策略的原生工具默认放行（含 cabinet-sealed）：DSH 升级新增的工具直接穿透物理天花板
 
-> 严重级别：P1（Sentinel ToolPolicy 只对 MCP 未知工具 fail-closed；原生工具 matched.length===0 时直接 allowed:true，三档（含封密档）都放行）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P1（Sentinel ToolPolicy 只对 MCP 未知工具 fail-closed；原生工具 matched.length===0 时直接 allowed:true，三档（含封密档）都放行）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/core/round3-r4-security-neighbors.spec.ts` 4/4 绿（修前 4/4 红）· `tool-policy` 5/5 · `round1-s6-mcp-policy` 2/2 · `ifc-taint-hardening` 16/16 · `round1-s3-taint` 5/5 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -40,3 +40,15 @@ source: contract
 - 方案 A：未知原生工具默认 fail-closed（三档），只有 `tool-policies.yaml` 显式声明或已知安全名单才放行（代价：DSH 升级时新工具默认不可用，要补规则）。
 - 方案 B：至少在 `cabinet-sealed` 对「不在白名单的原生工具」拒绝（代价：要维护白名单）。
 - 方案 C：加一道 Gate/自检：把「DSH 实际工具目录」与策略清单对账，出现未分类工具即红（代价：依赖上游目录）。
+
+## 修好定义
+
+- 值域：未知原生工具（不在 `TOOL_CATALOG` 且无匹配规则）在 `cabinet-general` / `cabinet-external` / `cabinet-sealed` 三档均 `allowed:false`；已知原生工具（`read`/`write` 等，无显式规则）仍默认允许；MCP 路径既有 fail-closed 不变。`tests/core/round3-r4-security-neighbors.spec.ts` 的 `it('BUG-745 unknown native tool is fail-closed on every tier; known native tools stay allowed')`。
+- 表示：工具名任意大小写/拼写都查同一 `TOOL_CATALOG` 集合；未知 → deny，不再按 `risk: read` 放行。
+- 时序：纯同步策略求值、无状态；DSH 升级新增的工具在首个调用即被拒（fail-closed），直到主人显式加规则。
+- 相反证据：`tests/core/tool-policy.spec.ts` 5/5、`tests/core/round1-s6-mcp-policy.spec.ts` 2/2、`tests/host/ifc-taint-hardening.spec.ts` 16/16 继续绿。
+
+## 修复落地（2026-12-21）
+
+- 变更：`core/ifc/tool-policy.ts` 在 `matched.length === 0` 时先查 `TOOL_CATALOG` 名字集合；未知原生工具返回 `allowed:false, risk:deny` 中文原因；已知原生工具保持原默认。
+- 回归：`tests/core/round3-r4-security-neighbors.spec.ts` 的 BUG-745 it（修前红 → 修后绿）。

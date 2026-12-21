@@ -27,10 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-745](BUG-745-unknown-native-tool-default-allow-sealed.md) | P1 | contract | 排查中 | 未列入策略的原生工具默认放行（含 cabinet-sealed）：DSH 升级新增的工具直接穿透物理天花板 |
-| [BUG-746](BUG-746-commitments-ledger-missing-write-fence.md) | P1 | contract | 排查中 | shared/commitments.md 不在宿主写入围栏：普通席可用 write 直接改写注入全席热记忆的承诺账本 |
-| [BUG-747](BUG-747-session-reference-direct-child-skips-clearance.md) | P1 | audit | 排查中 | @session 引用：直系子会话在保密级别检查之前直接放行，internal 席可读 confidential 子席原文 |
-| [BUG-748](BUG-748-sync-dispatch-error-paths-skip-taint-propagation.md) | P1 | audit | 排查中 | 同步专席派单的错误收尾跳过污点传导：confidentialRead/untrustedInput 未置位即结束 |
 | [BUG-749](BUG-749-ifc-approval-zh-display-reason-lost-tool-hash.md) | P1 | contract | 排查中 | 中文化把审批卡的 tool 名与载荷 sha256 删了：用户看不到在批准哪个工具、哪份载荷 |
 | [BUG-750](BUG-750-dispatch-coordinator-archived-matter-updatedat-bump.md) | P1 | contract | 排查中 | 归档后派单仍回写 updatedAt：`dispatch-coordinator.ts` 两处 commitMatter 无 archived 守卫，30 天续接窗口被重开 |
 | [BUG-751](BUG-751-matter-seq-guard-drops-freshest-snapshot.md) | P1 | contract | 排查中 | BUG-735 的新 matterSeq 守卫会丢掉更「新」的快照：请求序号不等于提交后的服务端快照新度 |

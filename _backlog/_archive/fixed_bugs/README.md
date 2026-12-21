@@ -98,6 +98,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-742](BUG-742-corrupt-knowledge-index-overwritten-downgrade.md) | 损坏的 index.yaml 被下一次 ingest 静默覆盖并降级：confidential/external-untrusted → internal/curated | 2026-12-21 |
 | [BUG-743](BUG-743-mcp-unkeyed-path-fence-depth-4-bypass.md) | MCP 参数值路径围栏在嵌套深度 >4 时静默放弃：`{meta:{x:{y:{z:{w: ~/.ssh/id_rsa}}}}}` 放行 | 2026-12-21 |
 | [BUG-744](BUG-744-mcp-url-fence-depth-5-bypass-ssrf.md) | MCP 参数 URL 围栏在嵌套深度 >5 时静默放弃：深层 `http://169.254.169.254/…` 跳过 SSRF 与机密外联检查 | 2026-12-21 |
+| [BUG-745](BUG-745-unknown-native-tool-default-allow-sealed.md) | 未列入策略的原生工具默认放行（含 cabinet-sealed）：DSH 升级新增的工具直接穿透物理天花板 | 2026-12-21 |
+| [BUG-746](BUG-746-commitments-ledger-missing-write-fence.md) | shared/commitments.md 不在宿主写入围栏：普通席可用 write 直接改写注入全席热记忆的承诺账本 | 2026-12-21 |
+| [BUG-747](BUG-747-session-reference-direct-child-skips-clearance.md) | @session 引用：直系子会话在保密级别检查之前直接放行，internal 席可读 confidential 子席原文 | 2026-12-21 |
+| [BUG-748](BUG-748-sync-dispatch-error-paths-skip-taint-propagation.md) | 同步专席派单的错误收尾跳过污点传导：confidentialRead/untrustedInput 未置位即结束 | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

@@ -1116,6 +1116,9 @@ export class DispatchCoordinator {
                   exec.signal.removeEventListener('abort', onExecAbortForStart)
                 },
                 onBeforeResolve: (outcome) => {
+                  // BUG-748: any terminal outcome (error / timeout / abort) must propagate the
+                  // specialist's confidential/untrusted taint back to the caller too.
+                  this.propagateDispatchResultTaint(sid, targetSeat, dispatchId, childSid)
                   if (outcome.status === 'awaiting_principal_in_advisor_session') {
                     unwoundToAsync = true
                     this.subagentActivationDispatchIds.add(dispatchId)
@@ -1547,6 +1550,8 @@ export class DispatchCoordinator {
         timeoutGuidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
         resolveOutcome,
         onExtraCleanup: () => { offEvent() },
+        // BUG-748: propagate on every terminal outcome (error / timeout / abort), not only success.
+        onBeforeResolve: () => { this.propagateDispatchResultTaint(callerSid, targetSeat, dispatchId, targetSid) },
       })
 
       const hasOtherOpenDispatch = (): boolean => {

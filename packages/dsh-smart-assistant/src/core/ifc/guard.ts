@@ -694,6 +694,15 @@ export function checkHardGuardSync(
           howToFix: '请在 Cabinet 面板/记忆面板中操作；记忆条目走 remember_preference，人设与配置走宿主 API。',
         })
       }
+      // BUG-746: the commitments ledger is a host-owned hot-memory file (prompt budget <= 1,500
+      // chars); like USER.md / shared/MEMORY.md it must not be rewritten by a raw file tool.
+      if (sameFile(canonical, join(dataDirCanonical, 'shared', 'commitments.md'))) {
+        return formatThreePartRefusal({
+          reason: `承诺台账 shared/commitments.md 禁止通过底层文件工具（${toolName}）直接改写，以免绕过格式校验与来源锚点污染全席热记忆。`,
+          impact: `本次 ${toolName} 写入已被同步拦截，承诺台账保持不变。`,
+          howToFix: '请通过「例行事务」承诺面板或宿主 API 增改承诺条目，不要用 write/edit 直接改写该文件。',
+        })
+      }
       if (sameFile(canonical, userMdCanonical) || sameFile(canonical, sharedMemCanonical)) {
         const fileLabel = sameFile(canonical, userMdCanonical) ? 'USER.md' : 'shared/MEMORY.md'
         return formatThreePartRefusal({

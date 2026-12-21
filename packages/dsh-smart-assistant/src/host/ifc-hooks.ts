@@ -975,14 +975,16 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     // pull a cabinet-sealed child's transcript via @reference.
     const targetInfo = isTargetSealedOrConfidential(targetSid)
     if (targetInfo.sealed) return false
+    // BUG-747: the clearance gate must run BEFORE the direct-child shortcut — a lower-clearance
+    // caller must not read a confidential direct child's transcript merely because of parentage.
+    const seat = host.resolveEffectiveSeat(agent)
+    if (seat.clearance !== 'confidential' && targetInfo.confidential) return false
     const targetParent = targetAgent?.session?.header?.parentSession
     const isDirectChild = (typeof targetParent === 'string' && targetParent === callerSid)
       || (host.rootSessionIdOf(targetSid) === callerSid && targetSid !== callerSid)
     if (isDirectChild) return true
     const role = host.classifySessionRole(agent)
-    const seat = host.resolveEffectiveSeat(agent)
     if (role === 'ephemeral' || seat.preset === 'cabinet-external' || seat.preset === 'cabinet-sealed') return false
-    if (seat.clearance !== 'confidential' && targetInfo.confidential) return false
     return true
   }
   ctx.inject(['sessionReferenceResolver' as never], (refCtx) => {

@@ -14,6 +14,7 @@ import {
   EXTERNAL_WEB_TOOLS,
   MCP_RESOURCE_TOOLS,
   SHELL_TOOLS,
+  TOOL_CATALOG,
   UNSAFE_MCP_TOOLS,
   UNTRUSTED_PRODUCER_TOOLS,
   WORKFLOW_TOOLS,
@@ -167,6 +168,9 @@ const NO_TAINT: ResolvedToolPolicyTaint = {
   readsConfidential: false,
   requiresCleanOrigin: false,
 }
+
+/** Names in the canonical tool catalog (host-own / inherited native / guarded runtime). */
+const KNOWN_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set(TOOL_CATALOG.map(entry => entry.name))
 
 /**
  * Built-in baseline Sentinel policy rules covering hard redlines and out-of-the-box native/Playwright surfaces.
@@ -794,6 +798,18 @@ export function evaluateToolPolicy(
   }
 
   if (matched.length === 0) {
+    // BUG-745: a known native tool with no explicit rule keeps the historical default (allowed);
+    // a tool name that is in neither the catalog nor any rule (e.g. a new native tool from a DSH
+    // upgrade) is fail-closed on every tier instead of silently inheriting `risk: read`.
+    if (!KNOWN_NATIVE_TOOL_NAMES.has(toolName)) {
+      return {
+        allowed: false,
+        risk: 'deny',
+        taint: NO_TAINT,
+        matchedRuleIds: [],
+        reason: `未知原生工具 ${toolName} 未列入 Sentinel ToolPolicy 与工具目录（fail-closed），已拒绝执行。`,
+      }
+    }
     return {
       allowed: true,
       risk: 'read',
