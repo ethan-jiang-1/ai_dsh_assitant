@@ -21,6 +21,7 @@ import {
   type FocusRingClipSnapshot,
   type PageGeometrySnapshot,
   type ViewportGeometryReport,
+  findZhLeakTokens,
 } from './geometry-invariants.ts'
 
 export interface ExploreBrowserHandle {
@@ -231,6 +232,10 @@ export async function auditCurrentPage(
     textPurity = evaluateLocaleTextPurity(typeof bodyText === 'string' ? bodyText : '', { allowCjk })
     if (!textPurity.ok) {
       violations.push(`locale-text-purity: ${JSON.stringify(textPurity)}`)
+    }
+    if (allowCjk) {
+      const zhLeaks = findZhLeakTokens(typeof bodyText === 'string' ? bodyText : '')
+      if (zhLeaks.length > 0) violations.push(`zh-locale-leaks: ${zhLeaks.join(', ')}`)
     }
   }
 

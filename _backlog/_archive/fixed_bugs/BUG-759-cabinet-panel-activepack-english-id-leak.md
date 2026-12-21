@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-759：「我的幕僚」页直出内部蓝图 id：`· 蓝图: executive-cabinet`（zh 纯度 fixture 没设 activePack）
 
-> 严重级别：P1（`cabinet-panel.tsx:703` 把 `state.manifest.activePack` 原样拼进可见文案；默认蓝图 `executive-cabinet` 就命中 acceptance #3 的「内部路径/文件名」）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P1（`cabinet-panel.tsx:703` 把 `state.manifest.activePack` 原样拼进可见文案；默认蓝图 `executive-cabinet` 就命中 acceptance #3 的「内部路径/文件名」）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/client/round3-r6-zh-render.spec.ts` 4/4 绿（修前红）· `tests/client/cabinet-ui-slots.spec.ts` 30/30 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -36,3 +36,15 @@ source: contract
 - 方案 A：显示包的人读名（如 `pack.yaml` 的 `name`）而不是 id；没有显示名时省略（代价：要给 state 带 pack 名）。
 - 方案 B：把 `activePack` 从用户界面移除，只留管理/诊断视图（代价：少一处信息）。
 - 方案 C：只对 zh 隐藏 id 或用「自定义蓝图」等泛称（代价：信息略少）。
+
+## 修好定义
+
+- 值域：zh/en 的 CabinetPanel 不再显示内部 slug `executive-cabinet`/`legal-ops`，只显示「已启用蓝图」/`Pack active`。`tests/client/round3-r6-zh-render.spec.ts` 的 `it('BUG-759 / BUG-761 cabinet panel hides the activePack id and localizes the tool-policy-ask kind')`。
+- 表示：内部 id 从用户界面移除（仍留在 state/诊断中）。
+- 时序：panel 渲染即生效。
+- 相反证据：`cabinet-ui-slots.spec.ts:3724` 的 activePack 断言同步改为「已启用蓝图」且不含 legal-ops；host 的 activePack 逻辑不变。
+
+## 修复落地（2026-12-21）
+
+- 变更：`client/panels/cabinet-panel.tsx:703` 的 activePack span 改为「已启用蓝图」/`Pack active`，不输出 id。
+- 回归：新增 BUG-759 it（修前红 → 修后绿）；旧断言更新。

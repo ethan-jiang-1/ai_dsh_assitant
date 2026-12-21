@@ -134,6 +134,7 @@ const auditKindLabel = (kind: string, lang: 'zh' | 'en'): string => {
     fs: ['文件', 'File'], schedule: ['日程', 'Schedule'], dispatch: ['派单', 'Dispatch'],
     tool: ['工具', 'Tool'], ask: ['问询', 'Ask'], memory: ['记忆', 'Memory'], ifc: ['安全隔离', 'IFC'],
     'hard-deny': ['强制拦截', 'Hard deny'], 'ifc-transfer': ['跨席转移', 'IFC transfer'],
+    'tool-policy-ask': ['工具策略问询', 'Tool policy ask'],
     'write-auto-approved': ['写入自动放行', 'Write auto-approved'], 'write-budget-ask': ['写入预算问询', 'Write budget ask'],
     'write-budget-overflow-allowed': ['写入超预算放行', 'Write over budget allowed'], 'memory-conflict': ['记忆冲突', 'Memory conflict'],
     'approval-decided': ['审批裁决', 'Approval decided'], taint: ['污染标记', 'Taint'],
@@ -700,7 +701,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         <h1 tabIndex={-1}>{t('我的幕僚', 'My Team')}</h1>
         <p className={primStyles.pageSub}>
           {t('主理人统筹全局，专业幕僚按物理三档独立隔离并支持单独对话。', 'Chief of Staff coordinates; isolated specialists run in sealed or external tiers.')}
-          {state.manifest.activePack ? <span data-testid="dsha-active-pack">{` · ${t('蓝图', 'Pack')}: ${state.manifest.activePack}`}</span> : null}
+          {state.manifest.activePack ? <span data-testid="dsha-active-pack">{` · ${t('已启用蓝图', 'Pack active')}`}</span> : null}
           {state.packageVersion ? <span data-testid="dsha-cabinet-version">{` · v${state.packageVersion}`}</span> : null}
         </p>
       </div>,

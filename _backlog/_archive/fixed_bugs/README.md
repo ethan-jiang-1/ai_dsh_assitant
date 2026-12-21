@@ -110,6 +110,21 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-767](BUG-767-interrupted-dispatch-not-alert-in-sidebar-dot-and-poll.md) | BUG-721 只修了 role-projection：侧栏 leading dot 与 2s 轮询仍只认 waiting_approval，`interrupted` 派单被当普通状态 | 2026-12-21 |
 | [BUG-768](BUG-768-subagent-preview-reregister-key-misses-seat-binding.md) | subagent 预览的 re-register key 只含 child session id：同一子会话被重绑到别的席位/事项时不会重新注册 | 2026-12-21 |
 | [BUG-769](BUG-769-turn-intent-authority-ignores-retired-session-ids.md) | turn-intent 的席位权限判定只认 currentSessionId：轮转旧章会回退到主理人的 canDispatch/canConsult | 2026-12-21 |
+| [BUG-749](BUG-749-ifc-approval-zh-display-reason-lost-tool-hash.md) | 中文化把审批卡的 tool 名与载荷 sha256 删了：用户看不到在批准哪个工具、哪份载荷 | 2026-12-21 |
+| [BUG-753](BUG-753-localize-audit-detail-erases-security-facts.md) | `localizeAuditDetail` 把不认识的英文详情统一压成一句空话：安全审计表丢掉全部事实（谁被拦、拦了哪条会话/哪个文件） | 2026-12-21 |
+| [BUG-754](BUG-754-model-prompt-still-references-old-renamed-ui-label.md) | 模型可见提示仍指向已改名的界面入口「私人助理」/「← 回到私人助理」：用户会被指去点一个不存在的按钮 | 2026-12-21 |
+| [BUG-755](BUG-755-dream-tab-raw-english-host-strings.md) | 后台整理记录与恢复仍直出英文宿主串：`lastError` 与自动精简 `summary` 未本地化，纯度测试 fixture 没覆盖到 | 2026-12-21 |
+| [BUG-756](BUG-756-review-trigger-raw-english-leak.md) | 记忆「复审」字段直出 `reviewTrigger` 原文：纯度测试 fixture 明明放了 `quarter`，断言却仍要求看到 `复审 quarter` | 2026-12-21 |
+| [BUG-757](BUG-757-reader-error-path-bypasses-fmtErr-http-status.md) | 阅读器错误路径绕过 fmtErr：源文件读取失败时 zh 界面显示裸 `HTTP 422`，不是中文原因 | 2026-12-21 |
+| [BUG-758](BUG-758-errorcode-dictionary-and-coverage-gaps.md) | errorCode 字典与宿主实际发射不闭合 + 76 处 `ok:false` 响应仍无 errorCode：新 fmtErr 兜底把具体原因压成泛化句 | 2026-12-21 |
+| [BUG-759](BUG-759-cabinet-panel-activepack-english-id-leak.md) | 「我的幕僚」页直出内部蓝图 id：`· 蓝图: executive-cabinet`（zh 纯度 fixture 没设 activePack） | 2026-12-21 |
+| [BUG-760](BUG-760-malformed-audit-entry-crashes-cabinet-panel.md) | 缺 `detail`/`toolName` 的审计记录让「安全记录」页抛 TypeError：新增的 `localize*` 对不可信 JSONL 字段直接 `.trim()` | 2026-12-21 |
+| [BUG-761](BUG-761-audit-kind-tool-policy-ask-missing-zh-label.md) | 安全记录把 `tool-policy-ask` 原样显示成英文枚举：auditKindLabel 的映射表漏了这个真实写入的 kind | 2026-12-21 |
+| [BUG-762](BUG-762-zh-cn-purity-cdp-probe-missing-claim-false-green.md) | 宣称的 zh-CN 中文纯度 CDP 巡检并不存在：walk 只在 en 态查纯度，zh 态 allowCjk:true 只查裸 UTC | 2026-12-21 |
+| [BUG-763](BUG-763-localize-memory-scope-free-text-becomes-generic.md) | 自由文本 `scope` 被当枚举本地化：英文 scope（如「Q4 planning」）显示成「通用」，丢掉真实适用范围 | 2026-12-21 |
+| [BUG-764](BUG-764-localize-verify-meta-leaves-english-field-names.md) | `localizeVerifyMetaZh` 只换动词不换字段名：zh 里仍有「checks 字段格式非法」「totals 字段格式非法」 | 2026-12-21 |
+| [BUG-772](BUG-772-leftover-1-dui-1-wording-in-zh-ui.md) | 术语表已定「1v1 直连/对话 → 单独对话」，但 zh UI 仍有「1 对 1 专项沟通」「1 对 1 专属对话」两处残留 | 2026-12-21 |
+| [BUG-773](BUG-773-search-shortcut-hint-wrong-on-non-mac.md) | 看板搜索的按钮 title 说 `Alt+Ctrl+K`（Mac 说 `Alt+⌘K`），实际快捷键是 `Alt+K`（裸 K 也接受） | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

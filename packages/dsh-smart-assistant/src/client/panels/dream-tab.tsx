@@ -12,7 +12,7 @@ import type {
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { pendingOf, type CabinetClientStore, type CabinetStateSnapshot, type DreamActionPayload } from '../contract/api'
 import { fmtErr } from '../contract/i18n'
-import { localizeDreamReason, localizeDreamTrigger } from '../contract/i18n-labels'
+import { localizeDreamDetail, localizeDreamReason, localizeDreamTrigger } from '../contract/i18n-labels'
 import {
   NIcon, cabBetween as between, cabCard as card, cabMuted as muted,
   cabRow as row, cabStack as stack, cls, keyed, nTag, smBtn, tid, toastOk, toastWarn, useBusyLock,
@@ -287,7 +287,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
               <strong key="t">{targetLabel}</strong>,
               <span key="tag">{nTag('warning', t('外部已修改', 'Modified externally'))}</span>,
             ], { key: 'hd' }),
-            item.record.lastError != null ? <div key="err" className={sharedStyles.viewMuted}>{item.record.lastError}</div> : null,
+            item.record.lastError != null ? <div key="err" className={sharedStyles.viewMuted}>{localizeDreamDetail(item.record.lastError, lang)}</div> : null,
             <div key="diff" className={styles.dreamDiffGrid}>
               <div className={styles.diffBox}>
                 <strong>{t('旧（改写前快照）', 'Old (pre-edit snapshot)')}</strong>
@@ -340,7 +340,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
             <div style={{ minWidth: 0, flex: '1 1 auto' }}>
               <div>
                 <strong>{formatMemoryTargetLabel(ap.targetFile, lang)}</strong>
-                {ap.summary != null ? ` · ${ap.summary}` : ''}
+                {ap.summary != null ? ` · ${localizeDreamDetail(ap.summary, lang) ?? ap.summary}` : ''}
               </div>
               <div className={sharedStyles.viewMuted}>
                 {t(

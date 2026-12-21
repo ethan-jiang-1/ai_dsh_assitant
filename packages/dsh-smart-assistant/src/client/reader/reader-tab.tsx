@@ -115,8 +115,8 @@ export function createReaderTabBody(
         if (delivReqRef.current !== rid) return
         if (err instanceof CabinetApiError && err.status === 404) setTargetCache(targetKey)
         setLive(prev => (prev.target.dir === tgt.dir
-          ? { ...prev, target: tgt, error: err instanceof Error ? err.message : String(err) }
-          : { target: tgt, scriptLines: [], sourceLines: [], error: err instanceof Error ? err.message : String(err) }))
+          ? { ...prev, target: tgt, error: fmtErr(err, lang) }
+          : { target: tgt, scriptLines: [], sourceLines: [], error: fmtErr(err, lang) }))
       })
     }
 
@@ -161,7 +161,7 @@ export function createReaderTabBody(
         }
       }, (err: unknown) => {
         if (sourceReqRef.current !== reqId) return
-        const m = err instanceof Error ? err.message : String(err)
+        const m = fmtErr(err, lang)
         const missing = err instanceof CabinetApiError && (err.errorCode === 'not_found' || err.status === 404)
         setLive(prev => ({
           ...prev,

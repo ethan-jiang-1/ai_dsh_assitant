@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-756：记忆「复审」字段直出 `reviewTrigger` 原文：纯度测试 fixture 明明放了 `quarter`，断言却仍要求看到 `复审 quarter`
 
-> 严重级别：P1（`memory-remembered-view.tsx:150` 直接拼 `复审 ${proposal.reviewTrigger}`；`companion-and-provenance.spec.ts:2036` 明确断言 `复审 quarter`，纯度测试没有覆盖这个自由文本）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P1（`memory-remembered-view.tsx:150` 直接拼 `复审 ${proposal.reviewTrigger}`；`companion-and-provenance.spec.ts:2036` 明确断言 `复审 quarter`，纯度测试没有覆盖这个自由文本）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/core/round3-r6-localization.spec.ts` 8/8 绿（修前 13/13 红）· `companion-and-provenance.spec.ts` 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -35,3 +35,15 @@ source: contract
 - 方案 A：对 `reviewTrigger` 走统一自由文本兜底（英文 → 中文提示或保留原文 + 标注），或至少把「复审」字段按模型语言决定（代价：需要判语言）。
 - 方案 B：把 `reviewTrigger` 做成结构化枚举（如 quarter/monthly）+ 中文映射（代价：改 tool schema 与存量数据）。
 - 方案 C：在纯度测试里加「ASCII 自由文本需白名单」的通用规则（代价：需要可审白名单）。
+
+## 修好定义
+
+- 值域：`reviewTrigger` 的已知英文枚举（quarter/monthly/weekly/yearly/…）→ 中文；未知英文 → 按计划复审；中文原样；en 原样。`tests/core/round3-r6-localization.spec.ts` 的 `it('BUG-756 reviewTrigger enum is localized and free text is never shown as raw English')`。
+- 表示：原测试期望 `复审 quarter` 改为 `复审 每季度`；不再把 `quarter` 原样拼进 zh 文案。
+- 时序：渲染时本地化，不写回 proposal。
+- 相反证据：`chinese-locale-purity` 4/4 绿；`companion-and-provenance` 更新后的断言绿。
+
+## 修复落地（2026-12-21）
+
+- 变更：`client/contract/i18n-labels.ts` 新增 `localizeReviewTrigger`；`memory-remembered-view.tsx:150` 使用它。
+- 回归：新增 BUG-756 it（修前红 → 修后绿）；`companion-and-provenance.spec.ts` 的旧断言改为 `复审 每季度`。

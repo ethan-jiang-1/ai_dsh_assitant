@@ -366,11 +366,11 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         : `Sentinel ToolPolicy [${rulesLabel}] requires principal approval before executing ${targetLabel}.`
       const displayReason = isConfidentialOutboundMcp
         ? {
-          zh: `涉密外联审批：幕僚「${seat.displayName}」已读取机密资料，现申请执行外联工具，请核对参数不含机密后选择允许一次或拒绝。`,
+          zh: `涉密外联审批：幕僚「${seat.displayName}」已读取机密资料，现申请执行外联工具 ${targetLabel} [confidentialRead · sha256:${shortHash}]，请核对参数不含机密后选择允许一次或拒绝。`,
           en: `Confidential outbound approval: advisor "${seat.displayName}" holds confidentialRead taint and asks to run ${targetLabel} [sha256:${shortHash}]. Verify no confidential data leaks before approving.`,
         }
         : {
-          zh: `外部受控操作审批：幕僚「${seat.displayName}」申请执行外部工具，请核对内容后选择允许一次或拒绝。`,
+          zh: `外部受控操作审批：幕僚「${seat.displayName}」申请执行 ${targetLabel}，请核对内容后选择允许一次或拒绝。`,
           en: `External approval required: advisor "${seat.displayName}" asks to run ${targetLabel}.`,
         }
       const detail = displayReason.zh.slice(0, 240)

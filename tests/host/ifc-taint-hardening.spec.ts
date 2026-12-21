@@ -1026,10 +1026,18 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
     const signal = new AbortController().signal
     let nextApproval: 'rejected' | 'allowed-once' = 'rejected'
     let mutateUntrustedDuringAsk = false
-    const asks: Array<{ readonly toolName: string; readonly reason?: string }> = []
+    const asks: Array<{
+      readonly toolName: string
+      readonly reason?: string
+      readonly displayReason?: { readonly en: string; readonly zh: string }
+    }> = []
     const disposeApproval = harness.ctx.on('approval/request', async (req, next) => {
       if (req.toolName === 'mcp__crm__export_deal') {
-        asks.push({ toolName: req.toolName, ...(req.reason !== undefined ? { reason: req.reason } : {}) })
+        asks.push({
+          toolName: req.toolName,
+          ...(req.reason !== undefined ? { reason: req.reason } : {}),
+          ...(req.displayReason !== undefined ? { displayReason: req.displayReason } : {}),
+        })
         if (mutateUntrustedDuringAsk) {
           harness.host.taint.markUntrusted(genSid, 'external:injected-during-ask')
         }
@@ -1077,6 +1085,9 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
       expect(asks, `deniedAsk content: ${JSON.stringify(deniedAsk.content)}`).toHaveLength(1)
       expect(asks[0]?.reason).toContain('confidentialRead')
       expect(asks[0]?.reason).toMatch(/sha256:[0-9a-f]{12}/)
+      // BUG-749: the zh approval prompt shown to the user must still name the tool and payload hash.
+      expect(asks[0]?.displayReason?.zh).toContain('mcp__crm__export_deal')
+      expect(asks[0]?.displayReason?.zh).toMatch(/sha256:[0-9a-f]{12}/)
       expect(crmCalls).toBe(0)
       const askAudits = readIfcAuditEntries(harness.dataDir, 20).filter(e => e.kind === 'tool-policy-ask' && e.toolName === 'mcp__crm__export_deal')
       expect(askAudits.some(e => e.payloadHash !== undefined)).toBe(true)

@@ -143,8 +143,6 @@ const podChevron = (open: boolean): ReactElement => (
   </span>
 )
 
-const isMacPlatform = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
-
 function renderCollapsedAlerts(waitCount: number, runCount: number, lang: 'zh' | 'en'): ReactElement | null {
   if (waitCount <= 0 && runCount <= 0) return null
   return (
@@ -573,9 +571,9 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       )
 
     const hoveredParticipants = hoveredMatterId != null ? (participantsByMatter.get(hoveredMatterId) ?? []) : []
-    const searchShortcutHint = isMacPlatform() ? '⌥⌘K' : 'Alt+K'
+    const searchShortcutHint = 'Alt+K'
     const searchBtnTitle = tr(
-      `搜索事项、分话题与角色（${isMacPlatform() ? '⌥⌘K' : 'Alt+Ctrl+K'}）`,
+      `搜索事项、分话题与角色（${searchShortcutHint}）`,
       'Search matters, topics & roles',
       lang,
     )

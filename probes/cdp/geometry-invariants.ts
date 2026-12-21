@@ -900,3 +900,28 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     dragRegions,
   }
 })()`
+
+/** Banned mixed-language tokens for the zh-CN view (BUG-762: the CDP walk had no zh purity check). */
+const ZH_LEAK_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
+  ['1v1', /\b1v1\b/iu],
+  ['Lite-IFC', /Lite-IFC/iu],
+  ['SOUL.md', /SOUL\.md/iu],
+  ['MEMORY.md', /MEMORY\.md/iu],
+  ['write/edit', /write\/edit/iu],
+  ['inbox', /\binbox\b/iu],
+  ['Markdown', /Markdown/iu],
+  ['UTC label', /（UTC）/u],
+  ['raw scope enum', /作用域\s+preference/iu],
+  ['legacy 记忆与成果', /记忆与成果/u],
+  ['legacy 流程规则', /流程规则/u],
+  ['legacy 机械复核', /机械复核/u],
+  ['legacy 进修提案', /进修提案/u],
+  ['legacy 标杆案例', /标杆案例/u],
+  ['legacy 席位自报', /席位自报/u],
+  ['raw ISO UTC instant', /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/u],
+]
+
+/** Return the banned mixed-language tokens found in zh-CN visible text (BUG-762). */
+export function findZhLeakTokens(text: string): readonly string[] {
+  return ZH_LEAK_PATTERNS.filter(([, re]) => re.test(text)).map(([label]) => label)
+}

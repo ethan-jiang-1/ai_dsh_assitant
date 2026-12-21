@@ -27,23 +27,8 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-749](BUG-749-ifc-approval-zh-display-reason-lost-tool-hash.md) | P1 | contract | 排查中 | 中文化把审批卡的 tool 名与载荷 sha256 删了：用户看不到在批准哪个工具、哪份载荷 |
-| [BUG-753](BUG-753-localize-audit-detail-erases-security-facts.md) | P1 | contract | 排查中 | `localizeAuditDetail` 把不认识的英文详情统一压成一句空话：安全审计表丢掉全部事实（谁被拦、拦了哪条会话/哪个文件） |
-| [BUG-754](BUG-754-model-prompt-still-references-old-renamed-ui-label.md) | P1 | audit | 排查中 | 模型可见提示仍指向已改名的界面入口「私人助理」/「← 回到私人助理」：用户会被指去点一个不存在的按钮 |
-| [BUG-755](BUG-755-dream-tab-raw-english-host-strings.md) | P1 | contract | 排查中 | 后台整理记录与恢复仍直出英文宿主串：`lastError` 与自动精简 `summary` 未本地化，纯度测试 fixture 没覆盖到 |
-| [BUG-756](BUG-756-review-trigger-raw-english-leak.md) | P1 | contract | 排查中 | 记忆「复审」字段直出 `reviewTrigger` 原文：纯度测试 fixture 明明放了 `quarter`，断言却仍要求看到 `复审 quarter` |
-| [BUG-757](BUG-757-reader-error-path-bypasses-fmtErr-http-status.md) | P1 | contract | 排查中 | 阅读器错误路径绕过 fmtErr：源文件读取失败时 zh 界面显示裸 `HTTP 422`，不是中文原因 |
-| [BUG-758](BUG-758-errorcode-dictionary-and-coverage-gaps.md) | P1 | contract | 排查中 | errorCode 字典与宿主实际发射不闭合 + 76 处 `ok:false` 响应仍无 errorCode：新 fmtErr 兜底把具体原因压成泛化句 |
-| [BUG-759](BUG-759-cabinet-panel-activepack-english-id-leak.md) | P1 | contract | 排查中 | 「我的幕僚」页直出内部蓝图 id：`· 蓝图: executive-cabinet`（zh 纯度 fixture 没设 activePack） |
-| [BUG-760](BUG-760-malformed-audit-entry-crashes-cabinet-panel.md) | P1 | contract | 排查中 | 缺 `detail`/`toolName` 的审计记录让「安全记录」页抛 TypeError：新增的 `localize*` 对不可信 JSONL 字段直接 `.trim()` |
-| [BUG-761](BUG-761-audit-kind-tool-policy-ask-missing-zh-label.md) | P1 | contract | 排查中 | 安全记录把 `tool-policy-ask` 原样显示成英文枚举：auditKindLabel 的映射表漏了这个真实写入的 kind |
-| [BUG-762](BUG-762-zh-cn-purity-cdp-probe-missing-claim-false-green.md) | P1 | audit | 排查中 | 宣称的 zh-CN 中文纯度 CDP 巡检并不存在：walk 只在 en 态查纯度，zh 态 allowCjk:true 只查裸 UTC |
-| [BUG-763](BUG-763-localize-memory-scope-free-text-becomes-generic.md) | P2 | contract | 排查中 | 自由文本 `scope` 被当枚举本地化：英文 scope（如「Q4 planning」）显示成「通用」，丢掉真实适用范围 |
-| [BUG-764](BUG-764-localize-verify-meta-leaves-english-field-names.md) | P2 | contract | 排查中 | `localizeVerifyMetaZh` 只换动词不换字段名：zh 里仍有「checks 字段格式非法」「totals 字段格式非法」 |
 | [BUG-770](BUG-770-gate-4-misses-cabinet-general-forbidden-plugin.md) | P2 | gate | 排查中 | Gate 4 的物理隔离扫描漏了 cabinet-general 预设：往 general 塞 `dsh-tool-bash` 也不报错（只查 external/sealed） |
 | [BUG-771](BUG-771-gate-13-skips-cjk-repo-path.md) | P2 | gate | 排查中 | Gate 13 的 REPO_PATH_RE 只认 ASCII：唯一带中文的已跟踪路径 `_dist/安装手册.md` 永远不会被校验 |
-| [BUG-772](BUG-772-leftover-1-dui-1-wording-in-zh-ui.md) | P2 | contract | 排查中 | 术语表已定「1v1 直连/对话 → 单独对话」，但 zh UI 仍有「1 对 1 专项沟通」「1 对 1 专属对话」两处残留 |
-| [BUG-773](BUG-773-search-shortcut-hint-wrong-on-non-mac.md) | P2 | contract | 排查中 | 看板搜索的按钮 title 说 `Alt+Ctrl+K`（Mac 说 `Alt+⌘K`），实际快捷键是 `Alt+K`（裸 K 也接受） |
 
 ## 缺陷卡模板
 

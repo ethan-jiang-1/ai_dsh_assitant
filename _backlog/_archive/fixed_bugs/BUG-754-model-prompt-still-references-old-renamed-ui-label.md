@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-754：模型可见提示仍指向已改名的界面入口「私人助理」/「← 回到私人助理」：用户会被指去点一个不存在的按钮
 
-> 严重级别：P1（c90f68b 把 UI 主称统一为「私人主理人」、主页按钮为「↩ 回主场」，但 `core/brain/snapshot.ts:97,130` 的 prompt 仍是旧标签；prompt 金样还把旧标签锁死）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P1（c90f68b 把 UI 主称统一为「私人主理人」、主页按钮为「↩ 回主场」，但 `core/brain/snapshot.ts:97,130` 的 prompt 仍是旧标签；prompt 金样还把旧标签锁死）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/core/round3-r6-localization.spec.ts` 8/8 绿 · prompt snapshot 金样已刷新并通过 ｜ 去向：none
 
 ## 抓法
 
@@ -38,3 +38,15 @@ source: audit
 - 方案 A：把两处 prompt 文案改为当前 UI 文案（`私人主理人` / `回主场`），同步刷新 prompt 金样（代价：要过一遍金样 diff）。
 - 方案 B：prompt 不写具体按钮文字，改成描述性导航（如「从会话顶部的返回入口回到主理人」），避免与 UI 文案漂移（代价：改动 prompt 金样）。
 - 方案 C：给 prompt 金样加一条「不得出现已淘汰 UI 标签」的 lint（代价：维护词表）。
+
+## 修好定义
+
+- 值域：ephemeral 与 primary-topic 两种 `cabinet:brain` prompt 的旧 UI 标签 `私人助理` → `私人主理人`；prompt 金样同步。`tests/core/round3-r6-localization.spec.ts` 的 `it('BUG-754 model-visible prompt no longer references the renamed 私人助理 label')`。
+- 表示：只改称谓，不改导航语义；`private`/英文 identity 文本不变。
+- 时序：`buildFrozenPromptSnapshot` 生成时即用新文案（不是运行态替换）。
+- 相反证据：prompt snapshot 金样 `ephemeral.system-prompt.expected.md` 与 `ephemeral.session-log.expected.jsonl` 已同步；`tests/host/prompt-and-schema-snapshot.spec.ts` 的 replay 通过。
+
+## 修复落地（2026-12-21）
+
+- 变更：`core/brain/snapshot.ts:97,130` 的 `私人助理` → `私人主理人`；两份 ephemeral prompt 金样同步。
+- 回归：新增 BUG-754 it（修前红 → 修后绿）。

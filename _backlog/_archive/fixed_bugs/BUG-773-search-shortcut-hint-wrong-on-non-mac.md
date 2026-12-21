@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-773：看板搜索的按钮 title 说 `Alt+Ctrl+K`（Mac 说 `Alt+⌘K`），实际快捷键是 `Alt+K`（裸 K 也接受）
 
-> 严重级别：P2（`action-board.tsx:577-580` 的 searchBtnTitle 与 `searchShortcutHint`（:576）不一致；brand-and-home 的 handler 只认 altKey||metaKey+KeyK（无 ctrl））｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P2（`action-board.tsx:577-580` 的 searchBtnTitle 与 `searchShortcutHint`（:576）不一致；brand-and-home 的 handler 只认 altKey||metaKey+KeyK（无 ctrl））｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/client/round3-r6-zh-render.spec.ts` 4/4 绿（修前红） ｜ 去向：none
 
 ## 抓法
 
@@ -33,3 +33,15 @@ source: contract
 - 方案 A：title 与 hint 共用同一个 `searchShortcutHint` 变量（代价：小）。
 - 方案 B：把 handler 也接受 Ctrl+K（代价：改键盘语义）。
 - 方案 C：Mac 的 ⌘ 也纳入 handler（代价：与原生快捷键冲突要查）。
+
+## 修好定义
+
+- 值域：搜索按钮 title 与 hint 都显示真实快捷键 `Alt+K`，不再出现 `Alt+Ctrl+K` / `⌥⌘K`。`tests/client/round3-r6-zh-render.spec.ts` 的 `it('BUG-773 the search button hint is Alt+K (not Alt+Ctrl+K)')`。
+- 表示：title 复用 `searchShortcutHint` 单一变量。
+- 时序：渲染时生效。
+- 相反证据：`tests/client/action-board-and-native-ux.spec.ts` 既有 board 测试绿。
+
+## 修复落地（2026-12-21）
+
+- 变更：`client/board/action-board.tsx` 去掉错误的 `Alt+Ctrl+K`/`⌥⌘K` 拼写与 `isMacPlatform` helper，`searchShortcutHint = Alt+K`，title 复用该变量。
+- 回归：新增 BUG-773 it（修前红 → 修后绿）。

@@ -2033,7 +2033,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const detailExpanded = mHub.el.querySelector('[data-testid="dsha-memhub-user-prov-detail-0"]')?.textContent ?? ''
     expect(detailExpanded).toContain('适用范围：个人偏好')
     expect(detailExpanded).toContain('置信 94%')
-    expect(detailExpanded).toContain('复审 quarter')
+    expect(detailExpanded).toContain('复审 每季度')
     mHub.unmount()
     while (cleanups.length > 0) cleanups.pop()!()
   })

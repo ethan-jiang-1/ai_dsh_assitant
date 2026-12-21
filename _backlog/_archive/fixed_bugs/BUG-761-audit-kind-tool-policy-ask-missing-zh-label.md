@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-761：安全记录把 `tool-policy-ask` 原样显示成英文枚举：auditKindLabel 的映射表漏了这个真实写入的 kind
 
-> 严重级别：P1（`host/ifc-hooks.ts` 会 append `kind: tool-policy-ask` 的审计行；`cabinet-panel.tsx:132-145` 的 map 没有它 → `auditKindLabel` 落到 `return kind`，zh 表里出现 `tool-policy-ask / 待问询`）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P1（`host/ifc-hooks.ts` 会 append `kind: tool-policy-ask` 的审计行；`cabinet-panel.tsx:132-145` 的 map 没有它 → `auditKindLabel` 落到 `return kind`，zh 表里出现 `tool-policy-ask / 待问询`）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/client/round3-r6-zh-render.spec.ts` 4/4 绿（修前红） ｜ 去向：none
 
 ## 抓法
 
@@ -39,3 +39,15 @@ source: contract
 - 方案 A：在 `auditKindLabel` 的 map 加 `tool-policy-ask: ['工具策略问询', 'Tool policy ask']`（并扫一遍所有 IfcAuditEntry.kind 是否齐）（代价：小）。
 - 方案 B：把 kind 映射收口到 host 产出的结构化 `kindLabel`，客户端不再维护第二份词表（代价：改数据形状）。
 - 方案 C：加一条测试：遍历 `IfcAuditEntry.kind` 联合，逐项断言 `auditKindLabel(kind,'zh')` 不含 ASCII（代价：需要导出/枚举联合）。
+
+## 修好定义
+
+- 值域：auditKindLabel 的 map 新增 `tool-policy-ask` → 「工具策略问询」/`Tool policy ask`；其余 kind 不变。`tests/client/round3-r6-zh-render.spec.ts` 的 `it('BUG-759 / BUG-761 …')`。
+- 表示：zh 安全记录不再出现 raw `tool-policy-ask`。
+- 时序：渲染时按 kind 映射。
+- 相反证据：既有 audit 表测试（`cabinet-ui-slots` 30/30）继续绿。
+
+## 修复落地（2026-12-21）
+
+- 变更：`client/panels/cabinet-panel.tsx` 的 auditKindLabel map 加 `tool-policy-ask`。
+- 回归：新增 BUG-761 it（修前红 → 修后绿）。

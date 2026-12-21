@@ -168,7 +168,7 @@ export function localizeMemoryScope(scope: string, lang: ProductLang): string {
   const key = scope.trim().toLowerCase()
   const hit = MEMORY_SCOPE_MAP[key]
   if (hit !== undefined) return lang === 'en' ? hit.en : hit.zh
-  if (lang === 'zh' && !CJK_RE.test(scope) && ASCII_WORD_RE.test(scope)) return '通用'
+  // BUG-763: unknown scope is free text (not an enum) — keep it verbatim instead of erasing it.
   return scope
 }
 
@@ -194,6 +194,7 @@ export function localizeDreamReason(raw: string | undefined, lang: ProductLang):
 
 /** Localize internal tool identifiers in the Security & Approval table. */
 export function localizeToolName(toolName: string, lang: ProductLang): string {
+  if (typeof toolName !== 'string') return ''
   const clean = toolName.trim()
   const hit = TOOL_NAME_MAP[clean]
   if (hit !== undefined) return lang === 'en' ? hit.en : hit.zh
@@ -218,6 +219,7 @@ export function localizeSeatDisplayName(
 
 /** Localize recurring host audit detail strings for human-facing display. */
 export function localizeAuditDetail(detail: string, lang: ProductLang): string {
+  if (typeof detail !== 'string') return ''
   const raw = detail.trim()
   if (raw === '') return ''
   if (lang === 'en') {
@@ -246,7 +248,9 @@ export function localizeAuditDetail(detail: string, lang: ProductLang): string {
       .replaceAll('SOUL.md', '角色设定')
       .replaceAll('MEMORY.md', '记忆文件')
   }
-  return '已记录安全与权限检查事件。'
+  // BUG-753: unknown English details must keep their facts (who/what was blocked); a generic
+  // sentence erased the whole security audit trail.
+  return raw
 }
 
 /** Normalize host-supplied verification metadata strings into natural Chinese executive wording. */
@@ -254,7 +258,7 @@ export function localizeVerifyMetaZh(raw: string): string {
   const passed = /^(\d+)\/(\d+)\s*算术核验通过$/u.exec(raw.trim())
   if (passed !== null) return `${passed[1]}/${passed[2]} 项算术复算通过`
   return raw
-    .replace(/verification\.json\s*/giu, '核验记录')
+    .replace(/verification\.json\s*/giu, '核验记录 ')
     .replaceAll('机械核验', '系统复算')
     .replaceAll('机械复核', '系统复算')
     .replaceAll('席位自报', '幕僚自报')
@@ -264,4 +268,42 @@ export function localizeVerifyMetaZh(raw: string): string {
     .replaceAll('JSON 损坏或被截断', '内容损坏或被截断')
     .replaceAll('非 JSON 对象', '结构不合法')
     .replaceAll('（仅校验存在性，未系统复算）', '（仅确认文件存在，未复算）')
+    .replace(/\bchecks\b/giu, '核对项')
+    .replace(/\btotals\b/giu, '合计')
+    .replace(/\bfigures\b/giu, '数字项')
+    .replace(/\bJSON\b/gu, '数据')
+}
+
+/** Localize DREAM apply summaries / lastError details (BUG-755). */
+export function localizeDreamDetail(raw: string | undefined, lang: ProductLang): string | undefined {
+  if (raw === undefined) return undefined
+  const text = raw.trim()
+  if (text === '') return undefined
+  if (lang === 'en') return text
+  if (CJK_RE.test(text)) return text
+  if (text === 'No changes needed.') return '无需改动。'
+  if (text === 'No duplicates or starter placeholders found.') return '未发现重复项或起始占位行。'
+  if (text === 'Retained placeholder because file has no other content.') return '文件没有其他内容，已保留占位行。'
+  if (text === 'Aborted before disk write during crash recovery.') return '崩溃恢复时在写入磁盘前中止。'
+  if (text === 'Target file modified externally during crash window.') return '文件在崩溃恢复窗口内被外部修改，请核对后重试。'
+  const clean = /^(.*?): removed (\d+) duplicate line\(s\)(?:, removed (\d+) starter placeholder\(s\))?$/u.exec(text)
+  if (clean !== null) {
+    const parts = [`已移除 ${clean[2]} 条重复行`]
+    if (clean[3] !== undefined) parts.push(`已移除 ${clean[3]} 条起始占位行`)
+    return `${clean[1]}：${parts.join('，')}。`
+  }
+  return localizeDreamReason(text, 'zh') ?? text
+}
+
+const REVIEW_TRIGGER_ZH: Readonly<Record<string, string>> = {
+  quarter: '每季度', quarterly: '每季度', monthly: '每月', weekly: '每周', yearly: '每年', annual: '每年',
+  daily: '每日', 'half-yearly': '每半年', biannual: '每半年', never: '不再复审', 'on-demand': '按需复审',
+}
+
+/** Localize a free-text `reviewTrigger` for display (BUG-756). */
+export function localizeReviewTrigger(raw: string, lang: ProductLang): string {
+  if (lang === 'en') return raw
+  if (CJK_RE.test(raw)) return raw
+  const hit = REVIEW_TRIGGER_ZH[raw.trim().toLowerCase()]
+  return hit ?? '按计划复审'
 }

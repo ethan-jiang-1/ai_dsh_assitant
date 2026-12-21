@@ -30,7 +30,11 @@ export function errorMessage(error: unknown): string {
 
 export function routeErrorResponse(error: unknown, fallbackStatus = 500): Response {
   const status = error instanceof CabinetDomainError ? error.status : fallbackStatus
-  return jsonRes({ ok: false, error: errorMessage(error) }, status)
+  // BUG-758: map the domain code to the structured errorCode the client dictionary knows.
+  const errorCode = error instanceof CabinetDomainError
+    ? (error.code === 'NOT_FOUND' ? 'not_found' : error.code === 'CONFLICT' ? 'conflict' : 'invalid')
+    : undefined
+  return jsonRes({ ok: false, ...(errorCode !== undefined ? { errorCode } : {}), error: errorMessage(error) }, status)
 }
 
 export async function readJsonBody(request: Request): Promise<Record<string, unknown> | undefined> {

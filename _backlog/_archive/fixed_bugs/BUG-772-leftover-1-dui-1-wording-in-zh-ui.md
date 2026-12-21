@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-772：术语表已定「1v1 直连/对话 → 单独对话」，但 zh UI 仍有「1 对 1 专项沟通」「1 对 1 专属对话」两处残留
 
-> 严重级别：P2（`sidebar-slots.tsx:487,498` 的 zh 分支仍用「1 对 1」；BANNED_ZH_PATTERNS 只查 `\b1v1\b`，查不到带空格的写法）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P2（`sidebar-slots.tsx:487,498` 的 zh 分支仍用「1 对 1」；BANNED_ZH_PATTERNS 只查 `\b1v1\b`，查不到带空格的写法）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/client/round3-r6-zh-render.spec.ts` 4/4 绿（修前红）· 术语回归由同文件 source guard 覆盖 ｜ 去向：none
 
 ## 抓法
 
@@ -33,3 +33,15 @@ source: contract
 - 方案 A：把两处 zh 改成「单独对话 / 专属对话」（代价：小）。
 - 方案 B：同时把 BANNED 正则扩成 `1\s*对\s*1|1v1`（代价：小）。
 - 方案 C：术语表全部走单一映射表，别散落字符串（代价：重构）。
+
+## 修好定义
+
+- 值域：`sidebar-slots.tsx` 的 zh 文案不再含「1 对 1」（改为「单独对话」）；en 分支不变。`tests/client/round3-r6-zh-render.spec.ts` 的 `it('BUG-772 no 1 对 1 wording remains in the zh sidebar hero copy')`。
+- 表示：与术语表「1v1 直连/对话 → 单独对话」一致。
+- 时序：渲染文案即改。
+- 相反证据：`chinese-locale-purity` 4/4 仍绿。
+
+## 修复落地（2026-12-21）
+
+- 变更：`client/conversation/sidebar-slots.tsx:487,498` 的「1 对 1 专项沟通 / 专属对话」→「单独对话 / 单独对话」。
+- 回归：新增 BUG-772 it（source guard；修前红 → 修后绿）。

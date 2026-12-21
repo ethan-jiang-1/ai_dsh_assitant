@@ -458,7 +458,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const auditTab = m.el.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement
     await act(async () => { auditTab.click(); await Promise.resolve() })
     expect(m.el.querySelector('thead')?.textContent).toContain('详情')
-    expect(m.el.textContent).toContain('已记录安全与权限检查事件。')
+    expect(m.el.textContent).toContain('sealed tier blocks external network')
     expect(m.el.textContent).toContain('读取网页')
     const tags = [...m.el.querySelectorAll(`span.${sharedStyles.cabTag}`)]
     expect(tags.find(el => el.textContent?.includes('待问询'))?.className).toContain(sharedStyles.warn)
@@ -3721,7 +3721,8 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const Panel = reg.get(`main:${CABINET_PANEL_ID}`)!
     const mPanel = mount(React.createElement(Panel as () => React.ReactElement))
-    expect(mPanel.el.querySelector('[data-testid="dsha-active-pack"]')?.textContent).toContain('legal-ops')
+    expect(mPanel.el.querySelector('[data-testid="dsha-active-pack"]')?.textContent).toContain('已启用蓝图')
+    expect(mPanel.el.querySelector('[data-testid="dsha-active-pack"]')?.textContent).not.toContain('legal-ops')
     mPanel.unmount()
 
     const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat')! as (p: {

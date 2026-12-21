@@ -11,7 +11,7 @@ import {
   renderConflictDiffCard, renderInlineBold, renderProposalsCard, type FileLoadMap,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
-import { localizeMemoryScope } from '../contract/i18n-labels'
+import { localizeMemoryScope, localizeReviewTrigger } from '../contract/i18n-labels'
 import {
   NIcon, NInlineEditor, cabBetween as between, cabCard as card, cabMuted as muted,
   cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, saveBarUi, smBtn, tid,
@@ -147,7 +147,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
       proposal?.confidence != null
         ? t(`置信 ${String(Math.round(proposal.confidence * 100))}%`, `Confidence ${String(Math.round(proposal.confidence * 100))}%`)
         : undefined,
-      proposal?.reviewTrigger != null ? t(`复审 ${proposal.reviewTrigger}`, `Review ${proposal.reviewTrigger}`) : undefined,
+      proposal?.reviewTrigger != null ? t(`复审 ${localizeReviewTrigger(proposal.reviewTrigger, lang)}`, `Review ${proposal.reviewTrigger}`) : undefined,
     ].filter((x): x is string => x != null)
     const scopeDisclosure = t(
       '谁能用：所有幕僚（含可联网查证的外联幕僚；敏感数据请放机密库或内密席）',

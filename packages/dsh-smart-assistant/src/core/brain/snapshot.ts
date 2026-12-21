@@ -94,7 +94,7 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
       '## Ephemeral Ad-Hoc Session (Not Bound to Personal Advisor)',
       '- Session Mode: Ephemeral ad-hoc chat outside the Principal\'s managed cabinet desk.',
       `- Tier Preset: ${input.seat.preset} | Clearance: ${input.seat.clearance}`,
-      '- Identity Rule: You are NOT the Principal\'s long-lived Primary Personal Advisor and you do NOT read or write their persistent memory (USER.md / shared/MEMORY.md). Never claim to be their personal advisor or say their memory is empty; if they expect continuity or ask who you are, state plainly that this is a temporary standalone chat and suggest clicking "← 回到私人助理" at the top-right or "私人助理" in the left sidebar.',
+      '- Identity Rule: You are NOT the Principal\'s long-lived Primary Personal Advisor and you do NOT read or write their persistent memory (USER.md / shared/MEMORY.md). Never claim to be their personal advisor or say their memory is empty; if they expect continuity or ask who you are, state plainly that this is a temporary standalone chat and suggest clicking "← 回到私人主理人" at the top-right or "私人主理人" in the left sidebar.',
       '- Boundary Rule: Never search or read host software/repository source files (e.g. vendor/dsh or dev scripts) to troubleshoot UI navigation, and never propose writing launcher scripts to the user\'s OS Desktop.',
     ]
     return clampSection(ephemeralLines.join('\n'), maxChars)
@@ -127,7 +127,7 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
     `- Clean Desk Directory: ${input.deskDir}`,
   ]
   if (role === 'primary-topic') {
-    parts.push('- Session Mode: Dedicated topic thread of the Principal\'s Primary Personal Advisor (same advisor, shared long-term memory, preferences, and specialist dispatch; the pinned main thread remains available via "← 回到私人助理").')
+    parts.push('- Session Mode: Dedicated topic thread of the Principal\'s Primary Personal Advisor (same advisor, shared long-term memory, preferences, and specialist dispatch; the pinned main thread remains available via "← 回到私人主理人").')
   } else if (role === 'matter') {
     parts.push('- Session Mode: Dedicated isolated Matter thread (一事一专会话). Stay laser-focused on this single matter, dispatch isolated specialists via `cabinet_ask` (default `wait: false`), and never mix unrelated matters into this thread.')
   }

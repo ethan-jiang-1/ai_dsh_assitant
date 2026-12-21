@@ -484,7 +484,7 @@ export function createHeroSeatChip(
         ? t('离线核算 · 无法联网，仅读取工作台与显式授权目录并做确定性复算', 'Offline sealed tier · no web access; reads desk & authorized folders only')
         : seat.preset === 'cabinet-external'
           ? t('公网查证 · 可检索公开资料，不接触内部机密目录', 'Public web research · searches public web; blocked from confidential folders')
-          : t('1 对 1 专项沟通', 'Dedicated 1-on-1 advisor chat')
+          : t('单独对话', 'Dedicated advisor chat')
       return heroShell(
         chip,
         `← ${primary?.displayName ?? ''}`,
@@ -495,7 +495,7 @@ export function createHeroSeatChip(
               <strong>{t(`${seat.displayName} 还没接到过任务`, `${seat.displayName} has no work yet`)}</strong>
               <div>
                 {t(
-                  `这里是 ${seat.displayName} 的 1 对 1 专属对话：${withoutTrailingStop(seat.roleSummary || t('专职处理分配到的活', 'Handles assigned work'))}。`
+                  `这里是 ${seat.displayName} 的单独对话：${withoutTrailingStop(seat.roleSummary || t('专职处理分配到的活', 'Handles assigned work'))}。`
                   + `现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在主理人对话里也能把活派过来。`,
                   `This is ${seat.displayName}'s dedicated 1-on-1 chat: ${withoutTrailingStop(seat.roleSummary || 'handles assigned work')}. `
                   + 'It is empty because nothing has been assigned yet — anything you say here stays in this thread, '

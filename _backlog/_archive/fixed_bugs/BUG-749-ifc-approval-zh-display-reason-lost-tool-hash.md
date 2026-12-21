@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-749：中文化把审批卡的 tool 名与载荷 sha256 删了：用户看不到在批准哪个工具、哪份载荷
 
-> 严重级别：P1（`ifc-hooks.ts:367-375` 的 displayReason.zh 删除了 `${targetLabel}` 与 `[confidentialRead · sha256:${shortHash}]`，而 ApprovalPanel 只渲染 displayReason（en 仍有、reason 仍有））｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P1（`ifc-hooks.ts:367-375` 的 displayReason.zh 删除了 `${targetLabel}` 与 `[confidentialRead · sha256:${shortHash}]`，而 ApprovalPanel 只渲染 displayReason（en 仍有、reason 仍有））｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/host/ifc-taint-hardening.spec.ts` 16/16 绿（新增 displayReason 断言修前红）· `tests/core/round3-r6-localization.spec.ts` 8/8 · `tests/client/round3-r6-zh-render.spec.ts` 4/4 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -41,3 +41,15 @@ source: contract
 - 方案 A：zh 文案恢复 `${targetLabel}` 与 `sha256:${shortHash}`（可保留中文叙述，仅把英文 tool 名/hash 当代码标识放回），（代价：最小）。
 - 方案 B：在客户端为本包注册 `conversation.approval.detail` 渲染器，把 tool 名+hash+参数摘要展示在卡片详情区（代价：要新增槽位 UI）。
 - 方案 C：把 reason 的 `[confidentialRead · sha256:…]` 摘要原样附在 zh 文案末尾（代价：保留英文协议串）。
+
+## 修好定义
+
+- 值域：confidentialRead 外联审批 / 普通 external-approval 两条 zh 文案都重新包含 `${targetLabel}` 与 `[confidentialRead · sha256:${shortHash}]`；en 文案不变。`tests/host/ifc-taint-hardening.spec.ts` 的 `it('BUG-620 & BUG-629: confidentialRead escalates companion MCP to SHA-256 approval …')`（新增断言）。
+- 表示：中文叙述保留，工具名与哈希作为代码标识原样保留（不再当英文噪音删掉）。
+- 时序：审批卡渲染的是 displayReason；修复后 zh 用户批准前能看到在批准哪个工具、哪份载荷。
+- 相反证据：`reason` 仍带 `confidentialRead · sha256:…`；`tests/core/ifc-and-calc.spec.ts` 的 taint displayReason 断言不变；无安全边界变化。
+
+## 修复落地（2026-12-21）
+
+- 变更：`host/ifc-hooks.ts:367-375` 的 displayReason.zh 恢复 `${targetLabel}` 与 `[confidentialRead · sha256:${shortHash}]`（external-approval 也恢复 `${targetLabel}`）。
+- 回归：`tests/host/ifc-taint-hardening.spec.ts` 的 BUG-620 it 新增 `displayReason.zh` 断言（修前红 → 修后绿）。
