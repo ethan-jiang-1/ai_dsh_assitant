@@ -44,9 +44,11 @@ describe('Round-3 R6: localization correctness', () => {
     expect(localizeDreamDetail('USER.md: removed 2 duplicate line(s)', 'zh')).not.toContain('duplicate')
   })
 
-  it('BUG-756 reviewTrigger enum is localized and free text is never shown as raw English', () => {
+  it('BUG-756 reviewTrigger enum is localized; free text is kept verbatim (BUG-775)', () => {
     expect(localizeReviewTrigger('quarter', 'zh')).toBe('每季度')
-    expect(localizeReviewTrigger('Q4 planning', 'zh')).toBe('按计划复审')
+    // BUG-775: `reviewTrigger` is free text (core/types.ts) — an unknown value must not collapse
+    // into the generic 「按计划复审」 sentence (same rule as BUG-763's free-text memory scope).
+    expect(localizeReviewTrigger('Q4 planning', 'zh')).toBe('Q4 planning')
   })
 
   it('BUG-758 errorCode dictionary covers invalid/conflict/ABORTED/DreamErrorCode and routeErrorResponse emits it', () => {

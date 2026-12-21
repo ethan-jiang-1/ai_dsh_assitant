@@ -29,15 +29,15 @@ opened: 2026-12-21
 
 | 片 | 状态 | 范围 | 证据 |
 |---|---|---|---|
-| R1 P0 知识隔离（BUG-782, 783） | 待推进 | `core/knowledge/catalog.ts`、`core/ifc/paths.ts` | |
-| R2 IFC 安全围栏（BUG-823–826） | 待推进 | `core/ifc/{tool-policy,paths,tool-catalog}.ts`、Gate 4 | |
+| R1 P0 知识隔离（BUG-782, 783, 846） | 已完成 | `core/knowledge/catalog.ts` | `tests/core/round4-r1-*.spec.ts` + r1b 12/12（修前红）；3 张已归档 |
+| R2 IFC 安全围栏（BUG-823–826） | 已完成 | `core/ifc/{tool-policy,paths,tool-catalog}.ts`、Gate 4 | `tests/core/round4-r2-*.spec.ts` + `tests/checks/round4-r2-gate4-ask-user.test.ts` 14/14（修前 11 红）；4 张已归档 |
 | R3 知识库其余（BUG-784–794） | 待推进 | `core/knowledge/*`、`host/growth-coordinator.ts`、`host/host-fs-gateway.ts` | |
-| R4 verify（BUG-795–805） | 待推进 | `core/verify/*`、`host/verify-tool.ts` | |
+| R4 verify（BUG-795–805, 847） | 已完成 | `core/verify/*`、`host/verify-tool.ts`、`host/routes/deliverable-routes.ts` | `tests/core/round4-r4-*.spec.ts` + `tests/host/round4-r4-verify-receipts.spec.ts` 15/15（修前 15 红）+ r4b 2/2；12 张已归档 |
 | R5 growth/dream/memory（BUG-806–812） | 待推进 | `host/dream-coordinator.ts`、`core/growth/sleep.ts`、`host/growth-coordinator.ts`、`core/brain/proposals.ts` | |
 | R6 roster（BUG-813–822） | 待推进 | `core/roster/*` | |
 | R7 routes（BUG-827–833） | 待推进 | `host/routes/*`、`host/roster-bridge.ts`、`host/memory-write-facade.ts` | |
-| R8 coordinators（BUG-834–845） | 待推进 | `routine-coordinator.ts`、`inbox-watcher.ts`、`diagnostics-command.ts`、`schedule-helpers.ts` 等 | |
-| R9 client/i18n（BUG-774–781） | 待推进 | `client/contract/{api,i18n-labels}.ts`、`client/board/action-board.tsx`、`client/conversation/sidebar-slots.tsx` 等 | |
+| R8 coordinators（BUG-834–845） | 已完成 | `routine-coordinator.ts`、`inbox-watcher.ts`、`diagnostics-command.ts`、`schedule-helpers.ts` 等 | `tests/host/round4-r8-*.spec.ts` 12/12（修前 12 红）；12 张已归档 |
+| R9 client/i18n（BUG-774–781） | 已完成 | `client/contract/{api,i18n-labels}.ts`、`client/board/action-board.tsx`、`client/conversation/sidebar-slots.tsx` 等 | `tests/client/round4-r9-*.spec.ts` + `tests/core/round4-r9-i18n.spec.ts` 13/13（修前 11 红）；8 张已归档 |
 | R10 全量收口 | 待推进 | 72/72 归档 + `pnpm check` + verify | |
 
 ## 验收标准

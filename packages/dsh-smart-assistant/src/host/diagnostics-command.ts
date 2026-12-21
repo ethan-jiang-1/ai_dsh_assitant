@@ -15,10 +15,11 @@ import {
   inspectCabinetWorkspace,
   loadConflicts,
   loadMemoryProposals,
+  loadRoutines,
   resolvePrimarySeat,
   type DispatchRecord,
 } from '../core/index.ts'
-import { readRecentHostLogFile, type CabinetHostLogEntry } from './observability.ts'
+import { readRecentHostLogFile, redactLogText, type CabinetHostLogEntry } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 interface RosterDiagnosticsView {
@@ -50,7 +51,16 @@ function formatLogLine(e: CabinetHostLogEntry): string {
   return `- ${e.ts} [${e.level}] ${e.name}: ${e.message}`
 }
 
-const SENSITIVE_DIAG_PARAM_RE = /((?:[?&]|\b)token=)[^\s&"'<>]+/gi
+const SENSITIVE_DIAG_PARAM_RE =
+  /((?:[?&;]|^|[\s(])(?:api[_-]?key|access[_-]?token|token|key|secret|password)\s*=\s*)[^\s&"'<>]+/gi
+const URL_USERINFO_RE = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi
+
+/** BUG-838: redact every credential-bearing URL spelling before it reaches the session transcript. */
+function redactDiagnosticValue(value: string): string {
+  return redactLogText(value)
+    .replace(URL_USERINFO_RE, '$1<redacted>@')
+    .replace(SENSITIVE_DIAG_PARAM_RE, '$1<redacted>')
+}
 
 interface LaunchEnvEntryLike {
   readonly value?: unknown
@@ -73,7 +83,7 @@ function readLaunchEnvProvenance(ctx: Context): string | undefined {
     const src = typeof entry.source === 'string' && entry.source !== '' ? entry.source : 'unknown'
     const srcPath = typeof entry.path === 'string' && entry.path !== '' ? entry.path : undefined
     if (includeValue && typeof entry.value === 'string' && entry.value !== '') {
-      const safeVal = entry.value.replace(SENSITIVE_DIAG_PARAM_RE, '$1<redacted>')
+      const safeVal = redactDiagnosticValue(entry.value)
       return `${name}=${src}(${safeVal})`
     }
     return srcPath !== undefined ? `${name}=${src}(${srcPath})` : `${name}=${src}`
@@ -196,6 +206,10 @@ export function formatCabinetDiagnostics(
   const pendingProposalsText = proposalsRes.kind === 'ok'
     ? String(proposalsRes.value.filter(p => p.status === 'pending').length)
     : `CORRUPT (${proposalsRes.kind === 'corrupt' ? proposalsRes.reason : proposalsRes.kind})`
+  const routinesRes = loadRoutines(host.dataDir)
+  const routinesText = routinesRes.kind === 'ok'
+    ? String(routinesRes.value.length)
+    : `CORRUPT (${routinesRes.kind === 'corrupt' ? routinesRes.reason : routinesRes.kind})`
   const recent = recentHostLogs(host, 8)
   const activeDispatches = roster?.getActiveDispatches() ?? []
   const inboxArrivals = roster?.getInboxArrivals() ?? []
@@ -223,6 +237,7 @@ export function formatCabinetDiagnostics(
     ...(launchEnvLine !== undefined ? [`launchEnv: ${launchEnvLine}`] : []),
     `primarySeat: ${primary !== undefined ? `${primary.id} (${primary.displayName}) sid=${primary.currentSessionId ?? 'unbound'}` : 'none'}`,
     `memory: rev=${host.getMemoryRevision()}, pendingProposals=${pendingProposalsText}, pendingConflicts=${pendingConflictsText}`,
+    `routines: ${routinesText}`,
     `packSources (${packSources.length}): ${packSources.length === 0 ? '(none)' : packSources.map(s => s.id).join(', ')}`,
     `deliverableVerifiers (${verifiers.length}): ${verifiers.length === 0 ? '(none)' : verifiers.map(v => `${v.id}@${String(v.priority ?? 100)}`).join(', ')}`,
     `companionToolPolicies (${companionPolicyCounts.size}): ${companionPoliciesSummary}`,

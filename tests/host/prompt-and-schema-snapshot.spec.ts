@@ -419,11 +419,19 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
 
     const breach = await captureSurface(corruptedHarness, 'cabinet-sealed')
     const goldenSealedSchemas = readFileSync(join(SNAPSHOT_DIR, 'cabinet-sealed.tool-schemas.expected.json'), 'utf8')
-    // Sentinel runtime ToolPolicy neutralizes leaked dsh-tool-web even if bundle patch is corrupted;
-    // leaked dsh-tool-ask-user still proves captureSurface() catches bundle-patch schema drift.
+    // Sentinel runtime ToolPolicy neutralizes leaked dsh-tool-web, and (BUG-825) the
+    // TOOL_CATALOG tier ceiling neutralizes leaked dsh-tool-ask-user too.
     expect(breach.toolNames).not.toContain('web_search')
-    expect(breach.toolNames).toContain('ask_user_question')
-    expect(breach.toolSchemasSnapshot).not.toBe(goldenSealedSchemas)
+    expect(breach.toolNames).not.toContain('ask_user_question')
+    expect(breach.toolSchemasSnapshot).toBe(goldenSealedSchemas)
+
+    // The tier-allowed apply_patch switch is not neutralized, so a real schema leak still proves
+    // captureSurface() would catch bundle-patch drift.
+    const applyPatchLeakHarness = await createRealCabinetHarness({ toolFsApplyPatch: true })
+    activeHarnesses.push(applyPatchLeakHarness)
+    const drift = await captureSurface(applyPatchLeakHarness, 'cabinet-sealed')
+    expect(drift.toolNames).toContain('apply_patch')
+    expect(drift.toolSchemasSnapshot).not.toBe(goldenSealedSchemas)
   })
 
   it('honors ctx.agentPresets.defaultId when session.header.agentPreset is omitted (SDK/headless tier parity)', async () => {

@@ -181,15 +181,19 @@ export function localizeDreamTrigger(trigger: string, lang: ProductLang): string
   return trigger
 }
 
+function matchDreamReasonZh(raw: string): string | undefined {
+  for (const [re, zh] of DREAM_REASON_PATTERNS_ZH) {
+    if (re.test(raw)) return zh
+  }
+  return undefined
+}
+
 /** Localize DREAM error or index-corrupt reason strings. */
 export function localizeDreamReason(raw: string | undefined, lang: ProductLang): string | undefined {
   if (raw === undefined || raw.trim() === '') return undefined
   if (lang === 'en') return CJK_RE.test(raw) ? 'Background organize encountered an error.' : raw
   if (CJK_RE.test(raw)) return raw
-  for (const [re, zh] of DREAM_REASON_PATTERNS_ZH) {
-    if (re.test(raw)) return zh
-  }
-  return '后台整理遇到异常，请稍后重试。'
+  return matchDreamReasonZh(raw) ?? '后台整理遇到异常，请稍后重试。'
 }
 
 /** Localize internal tool identifiers in the Security & Approval table. */
@@ -292,7 +296,9 @@ export function localizeDreamDetail(raw: string | undefined, lang: ProductLang):
     if (clean[3] !== undefined) parts.push(`已移除 ${clean[3]} 条起始占位行`)
     return `${clean[1]}：${parts.join('，')}。`
   }
-  return localizeDreamReason(text, 'zh') ?? text
+  // BUG-781: an unknown host detail is free text; keep its facts instead of a generic sentence
+  // (parity with BUG-753's audit detail). The status banner still uses the generic reason above.
+  return matchDreamReasonZh(text) ?? text
 }
 
 const REVIEW_TRIGGER_ZH: Readonly<Record<string, string>> = {
@@ -305,5 +311,7 @@ export function localizeReviewTrigger(raw: string, lang: ProductLang): string {
   if (lang === 'en') return raw
   if (CJK_RE.test(raw)) return raw
   const hit = REVIEW_TRIGGER_ZH[raw.trim().toLowerCase()]
-  return hit ?? '按计划复审'
+  // BUG-775: reviewTrigger is free text (core/types.ts) — unknown values stay verbatim
+  // instead of collapsing into the generic 「按计划复审」 sentence.
+  return hit ?? raw
 }

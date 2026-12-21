@@ -24,6 +24,7 @@ import {
   credentialSegmentOf,
   expandTildePath,
   extractToolPathArgs,
+  scanApplyPatchPaths,
   scanUnkeyedPathCandidates,
   scanUrlArgs,
   isForbiddenAuthorizedDir,
@@ -479,6 +480,19 @@ export function checkHardGuardSync(
 
   // 5. Path checks for path-bearing tools (with omitted path defaulting to sessionCwd!)
   const keyedPathArgs = extractToolPathArgs(toolName, args, ctx.sessionCwd)
+  // BUG-824: `apply_patch` paths live in the free-form `input` patch text. A patch the scanner
+  // cannot read must fail closed here instead of reaching the patch executor with zero fence
+  // targets (the keyed extractor alone would return [] and skip every path fence below).
+  if (toolName === 'apply_patch') {
+    const patchScan = scanApplyPatchPaths(args.input)
+    if (patchScan.malformed !== undefined) {
+      return formatThreePartRefusal({
+        reason: `工具 apply_patch 的补丁文本无法解析，无法完成路径围栏检查（fail-closed）：${patchScan.malformed}。`,
+        impact: '已同步阻断本次补丁调用，避免未解析的补丁路径绕过凭据 / 控制面 / 跨密级路径围栏。',
+        howToFix: '请按 *** Begin Patch / *** End Patch 语法重写补丁，并用 *** Add File: / *** Update File: / *** Delete File: / *** Move to: 头标明每个目标路径。',
+      })
+    }
+  }
   // BUG-663: an `mcp__*` schema belongs to a companion plugin, so its argument names are not
   // knowable here. Key-based extraction therefore has to be paired with a VALUE-driven pass:
   // anything that unambiguously names a local location is fenced too, whatever it is called.

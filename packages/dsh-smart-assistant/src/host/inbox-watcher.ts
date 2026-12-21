@@ -268,10 +268,12 @@ export class DeskInboxWatcher {
       detectedAt: new Date().toISOString(),
       status: 'new',
     })
-    // Cap memory footprint cleanly
-    if (this.arrivals.size > MAX_ARRIVALS) {
-      const oldestKey = this.arrivals.keys().next().value
-      if (oldestKey !== undefined) this.arrivals.delete(oldestKey)
+    // BUG-839: never evict a pending (`new`) arrival — only settled audit rows are eligible.
+    // When every tracked arrival is still pending, keep them all rather than losing one forever.
+    while (this.arrivals.size > MAX_ARRIVALS) {
+      const oldestSettled = [...this.arrivals.entries()].find(([, entry]) => entry.status !== 'new')
+      if (oldestSettled === undefined) break
+      this.arrivals.delete(oldestSettled[0])
     }
   }
 }

@@ -572,17 +572,17 @@ export class SeatLifecycleCoordinator {
       dataDir: host.dataDir,
     })
     if (currentDesk.ok && currentDesk.canonicalPath === canonicalPath) return []
+    // BUG-845: matter status is the single source of truth — an active matter whose session was just
+    // archived (async closeAndArchiveMatter still in flight) must still block the move. Check before
+    // reconcileActiveMatters(), which would otherwise auto-archive archived-session matters mid-call.
+    const liveMatters = host.getMatters().filter(m => m.status !== 'archived')
+    if (liveMatters.length > 0) {
+      throw new Error(`还有 ${liveMatters.length} 件在办事项仍绑定当前工作台（${liveMatters.map(m => m.title).slice(0, 3).join('、')}）。请先办完归档或等待完成后再搬家。`)
+    }
     try {
       this.reconcileActiveMatters()
     } catch (err) {
       this.log.warn(`reconcileActiveMatters failed before desk relocate: ${err instanceof Error ? err.message : String(err)}`)
-    }
-    const archivedSessionIds = new Set((this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
-    const liveMatters = host.getMatters().filter(m =>
-      m.status !== 'archived' && !archivedSessionIds.has(m.sessionId),
-    )
-    if (liveMatters.length > 0) {
-      throw new Error(`还有 ${liveMatters.length} 件在办事项仍绑定当前工作台（${liveMatters.map(m => m.title).slice(0, 3).join('、')}）。请先办完归档或等待完成后再搬家。`)
     }
 
     for (const seat of host.getManifest().seats) {

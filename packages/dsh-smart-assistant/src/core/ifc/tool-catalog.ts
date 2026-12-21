@@ -523,7 +523,14 @@ function setByTag(tag: ToolPolicyTag): ReadonlySet<string> {
   return new Set(TOOL_CATALOG.filter(t => t.tags.includes(tag)).map(t => t.name))
 }
 
-function tierIncludes(entry: ToolCatalogEntry, preset: CabinetPresetId): boolean {
+/**
+ * True when `preset` is inside the catalog entry's declared tier ceiling (BUG-825: the same
+ * predicate backs `restrictableNativeToolsForPreset` and the `evaluateToolPolicy` default path).
+ * @param entry - Catalog entry whose `tiers` is the physical ceiling.
+ * @param preset - Seat preset to test.
+ * @returns True when the preset may see the tool per the catalog.
+ */
+export function tierIncludes(entry: ToolCatalogEntry, preset: CabinetPresetId): boolean {
   return entry.tiers === 'all' || (Array.isArray(entry.tiers) && entry.tiers.includes(preset))
 }
 
@@ -731,6 +738,8 @@ const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [
   'dsh-tool-goal',
   'dsh-command-goal',
   'dsh-tool-schedule',
+  // BUG-825: tool-ask-user is cabinet-general only (presets.md matrix) — Gate 4 must catch it.
+  'dsh-tool-ask-user',
 ] as const
 
 /**

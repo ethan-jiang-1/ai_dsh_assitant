@@ -137,6 +137,8 @@ export interface RealCabinetHarnessOptions {
   readonly circuitBreaker?: TurnCircuitBreakerConfig
   /** Optional per-tool `timeoutMs` overrides passed to `cabinetHost`. */
   readonly toolTimeouts?: Readonly<Record<string, number>>
+  /** Mount `tool-fs` with its native `applyPatch` switch on (default off, matching the bundle patch). */
+  readonly toolFsApplyPatch?: boolean
   /** Mount the real DeepSeek provider adapter so `live` suites can drive the shipping path. */
   readonly realProvider?: boolean
   /** Pre-resolved DSH native live credentials (defaults to `resolveDshLiveCredentials()` when `realProvider` is true). */
@@ -518,7 +520,7 @@ export async function createRealCabinetHarness(
     }
 
     await ctx.plugin(TokenMeter)
-    await ctx.plugin(ToolFs, { applyPatch: false })
+    await ctx.plugin(ToolFs, { applyPatch: options.toolFsApplyPatch === true })
     await ctx.plugin(SkillRegistry)
     await ctx.plugin(WebRuntime, {})
     await ctx.plugin(UserQuestionService, {})

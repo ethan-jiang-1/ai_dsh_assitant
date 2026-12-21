@@ -401,6 +401,62 @@ const PATH_DEFAULTING_TOOLS = new Set([
   'cabinet_calc',
 ])
 
+const APPLY_PATCH_BEGIN = '*** Begin Patch'
+const APPLY_PATCH_END = '*** End Patch'
+/** Path-bearing patch headers mirrored from DSH's fs-patch parser (BUG-824). */
+const APPLY_PATCH_PATH_PREFIXES = ['*** Add File: ', '*** Delete File: ', '*** Update File: ', '*** Move to: '] as const
+const APPLY_PATCH_HEREDOC_OPENERS: ReadonlySet<string> = new Set(['<<EOF', "<<'EOF'", '<<"EOF"'])
+
+/** Result of scanning an `apply_patch` input for every target path it can touch. */
+export interface ApplyPatchPathScan {
+  /** Paths named by every Add/Update/Delete/Move header, in source order. */
+  readonly paths: readonly string[]
+  /** Set when the patch text cannot be safely scanned — callers must fail closed. */
+  readonly malformed?: string
+}
+
+/**
+ * Scan the free-form `apply_patch` `input` text for every path it names (BUG-824).
+ *
+ * `apply_patch` carries all of its targets inside the `input` string rather than a JSON path key,
+ * so the key-based extractor saw nothing and the whole path-fence loop was skipped. This mirrors
+ * the header grammar of DSH's fs-patch parser (`*** Add/Update/Delete File:`, `*** Move to:` and
+ * the optional `<<EOF` heredoc wrapper) closely enough that any header the real parser recognises
+ * is fenced here too. A patch whose boundaries are missing is reported `malformed` so the guard
+ * can fail closed instead of silently letting an unparseable payload through.
+ *
+ * @param input - Raw `apply_patch` `input` argument.
+ * @returns Scanned target paths and an optional malformed reason.
+ */
+export function scanApplyPatchPaths(input: unknown): ApplyPatchPathScan {
+  if (typeof input !== 'string' || input.trim() === '') {
+    return { paths: [], malformed: 'apply_patch 的 input 必须是非空的补丁文本' }
+  }
+  let lines = input.trim().split(/\r?\n/u)
+  const first = lines[0] ?? ''
+  const last = lines[lines.length - 1] ?? ''
+  if (lines.length >= 4 && APPLY_PATCH_HEREDOC_OPENERS.has(first) && last.endsWith('EOF')) {
+    lines = lines.slice(1, -1)
+  }
+  if (lines.length < 2
+    || (lines[0] ?? '').trim() !== APPLY_PATCH_BEGIN
+    || (lines[lines.length - 1] ?? '').trim() !== APPLY_PATCH_END) {
+    return { paths: [], malformed: '补丁文本必须以 *** Begin Patch 开始、以 *** End Patch 结束' }
+  }
+  const paths: string[] = []
+  for (let i = 1; i < lines.length - 1; i += 1) {
+    const line = (lines[i] ?? '').trim()
+    for (const prefix of APPLY_PATCH_PATH_PREFIXES) {
+      if (!line.startsWith(prefix)) continue
+      const path = line.slice(prefix.length)
+      if (path.trim() === '') return { paths, malformed: `补丁头 "${prefix.trim()}" 缺少目标路径` }
+      paths.push(path)
+      break
+    }
+  }
+  return { paths }
+}
+
 /**
  * Extract all path-like arguments from a tool call.
  * When a path-bearing tool omits its path argument (e.g. `grep({ pattern: 'secret' })` or
@@ -444,6 +500,13 @@ export function extractToolPathArgs(
   }
   if (found.length === 0 && PATH_DEFAULTING_TOOLS.has(toolName)) {
     found.push(sessionCwd)
+  }
+  // BUG-824: `apply_patch` hides its targets in the free-form `input` patch text. Mirror the
+  // patch headers into the same fence-target list as `edit { file_path }`.
+  if (toolName === 'apply_patch') {
+    for (const path of scanApplyPatchPaths(args.input).paths) {
+      if (!found.includes(path)) found.push(path)
+    }
   }
   return found
 }

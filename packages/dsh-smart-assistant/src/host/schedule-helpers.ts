@@ -14,9 +14,15 @@ import {
 } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 
-/** Extract the bound target Session ID from a Host schedule entry, or `undefined` for `kind: 'new'`. */
+/**
+ * Extract the bound target Session ID from a Host schedule entry.
+ * Only `kind: 'session'` targets are bound to an existing seat/matter session; `new` and
+ * `new_once` targets return `undefined` (BUG-842: a `new_once` target reserves a sessionId no
+ * seat owns yet, so it must be bucketed as an unbound reminder instead of disappearing).
+ */
 export function scheduleTargetSessionId(entry: Pick<ScheduleCatalogEntry, 'target'>): string | undefined {
-  return entry.target.kind === 'new' ? undefined : String(entry.target.sessionId)
+  if (entry.target.kind !== 'session') return undefined
+  return String(entry.target.sessionId)
 }
 
 function readSchedulePage(

@@ -102,7 +102,14 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
   } = props
 
   const history = state.memoryProposalHistory ?? []
-  const recentChanges = (state.recentMemoryApplies ?? []).filter(a => a.status === 'committed').slice(0, 10)
+  const recentChanges = (state.recentMemoryApplies ?? [])
+    .filter(a => a.status === 'committed')
+    // BUG-779: the memory search filters every remembered section, recent changes included.
+    .filter(a => matchText([
+      a.summary ?? '', a.linePatch.insertedLines.join(' '), a.linePatch.removedLines.join(' '),
+      formatMemoryTargetLabel(a.targetFile, lang),
+    ].join(' ')))
+    .slice(0, 10)
   const tSave = t('保存', 'Save')
   const tRetry = t('重试加载', 'Retry')
   const tDismiss = t('忽略', 'Dismiss')
@@ -377,6 +384,8 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
   }
 
   const seatEntries = parseMemoryEntries(seatMem.text)
+    // BUG-779: the same query that filters the main files must filter the selected seat's memory.
+    .filter(it => matchText(`${it.rawText} ${it.inlineQuote ?? ''} ${it.inlineSynthesis ?? ''}`))
   const seatBlocks = groupMemoryEntries(seatEntries)
 
   return (
@@ -565,7 +574,9 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
             : seatMem.status === 'loading'
               ? keyed('loading', muted(t('正在加载席位专属记忆…', 'Loading advisor memory…')))
               : seatEntries.length === 0
-                ? keyed('empty', muted(t('该席位尚无专属记忆条目。', 'No private memory notes for this advisor.')))
+                ? keyed('empty', muted(q !== ''
+                  ? t('无匹配条目。', 'No matching items.')
+                  : t('该席位尚无专属记忆条目。', 'No private memory notes for this advisor.')))
                 : (
                   <div key="sl" className={styles.memList}>
                     {seatBlocks.map(block => (block.kind === 'group' ? (

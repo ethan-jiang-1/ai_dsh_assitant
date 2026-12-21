@@ -58,7 +58,7 @@ describe('Round-3 R6: zh rendered views', () => {
     } finally { unbind() }
   })
 
-  it('BUG-773 the search button hint is Alt+K (not Alt+Ctrl+K)', async () => {
+  it('BUG-776 the search button hint matches the accepted chord: web Ctrl+Alt+K', async () => {
     const unbind = bindLocaleSource({ register: () => () => {}, getSnapshot: () => ({ active: 'zh-CN' }), subscribe: () => () => {} })
     try {
       const store = new CabinetClientStore(async () => Response.json(zhState({
@@ -74,7 +74,9 @@ describe('Round-3 R6: zh rendered views', () => {
       const view = render(React.createElement(Board, { wide: true }))
       await waitFor(() => { expect(view.container.querySelector('[data-testid="dsha-board-search-btn"]')).not.toBeNull() })
       const title = view.container.querySelector('[data-testid="dsha-board-search-btn"]')?.getAttribute('title') ?? ''
-      expect(title).toContain('Alt+K')
+      // BUG-776 supersedes BUG-773: the global keydown handler early-returns unless Ctrl/Cmd is held
+      // (brand-and-home.tsx), so the advertised chord must be the one that actually fires.
+      expect(title).toContain('Ctrl+Alt+K')
       expect(title).not.toContain('Alt+Ctrl+K')
     } finally { unbind() }
   })

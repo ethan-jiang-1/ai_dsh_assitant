@@ -108,14 +108,25 @@ export function composeSettlementWakeupBatch(input: {
     sections.push(`[${live.dispatchId}] ${live.toDisplayName}（${preset ?? 'specialist'}）已完成「${live.title}」:\n${body}`)
   }
 
-  const hasWaiting = deliveredBatch.some(b => liveRecordOf(b.record.dispatchId, b.record).status === 'waiting_approval')
-  const hasError = deliveredBatch.some(b => liveRecordOf(b.record.dispatchId, b.record).status === 'error')
+  const liveStatuses = deliveredBatch.map(b => liveRecordOf(b.record.dispatchId, b.record).status)
+  const hasWaiting = liveStatuses.some(status => status === 'waiting_approval')
+  const hasError = liveStatuses.some(status => status === 'error')
+  // BUG-843: running items that merely carry an approval/answer verdict are still executing —
+  // they must not be counted or worded as completed tasks.
+  const runningDecisionCount = deliveredBatch.filter(
+    (b, i) => liveStatuses[i] === 'running' && b.decisionOutcome !== undefined,
+  ).length
+  const completedCount = liveStatuses.filter(status => status === 'done').length
   const summaryTitles = deliveredBatch.map(b => b.record.title).join(' / ')
   const summary = hasWaiting
     ? `后台幕僚需要主人确认: ${summaryTitles}`
     : hasError
       ? `后台幕僚执行失败: ${summaryTitles}`
-      : `后台幕僚完成 ${deliveredBatch.length} 项任务: ${summaryTitles}`
+      : runningDecisionCount > 0
+        ? (completedCount > 0
+          ? `后台幕僚完成 ${completedCount} 项任务，另有 ${runningDecisionCount} 项已获审批/答复、继续执行中: ${summaryTitles}`
+          : `后台幕僚已获审批/答复、继续执行中: ${summaryTitles}`)
+        : `后台幕僚完成 ${deliveredBatch.length} 项任务: ${summaryTitles}`
 
   const envelope = [
     '[CABINET_DISPATCH_RESULT]',

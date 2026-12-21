@@ -5,6 +5,7 @@ import { archiveMatterWithToast, archiveTopicWithToast, injectSlots } from '../c
 import { openPrimaryAssistant } from '../contract/navigation'
 import type { ClientContext } from '../contract/contracts'
 import { currentProductLang, tr, useProductLang } from '../contract/i18n'
+import { isDesktopShell } from '../contract/shortcut-hints'
 import { rdrBtn, toastOk, toastWarn } from '../contract/primitives'
 import { mountedSid as getMountedSid, readOptionalService } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
@@ -222,7 +223,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     const onKeyDown = (e: KeyboardEvent): void => {
       if (!e.repeat && inHdr(e.target) && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { blockEvent(e); return }
       if (e.repeat || hasOpenModal() || (!e.metaKey && !e.ctrlKey)) return
-      const isDesktop = typeof document !== 'undefined' && document.documentElement.dataset.platform != null
+      const isDesktop = isDesktopShell()
       const isAlt = e.altKey && !e.shiftKey
       const isShift = e.shiftKey && !e.altKey
       const isBare = isDesktop && !e.altKey && !e.shiftKey

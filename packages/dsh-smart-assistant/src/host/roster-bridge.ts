@@ -178,6 +178,9 @@ export class CabinetRosterService extends Service {
         if (sourceKind === 'user') {
           this.dispatches.onHumanMessage(sid)
           this.routines.onUserMessage(sid, extractAssistantText(event.data.content))
+        } else if ((sourceKind as string) === 'schedule') {
+          // BUG-835: native schedule deliveries are the routine's main trigger; attribute the run.
+          this.routines.onUserMessage(sid, extractAssistantText(event.data.content), 'schedule')
         } else if ((sourceKind as string) === 'user-question-reply') {
           const replyCallId = (event.data.source as { readonly callId?: unknown }).callId
           const pendingSet = this.pendingInteractions.get(sid)

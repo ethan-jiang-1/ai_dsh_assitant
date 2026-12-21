@@ -90,6 +90,27 @@ export function isSafeRelativeSubpath(raw: string): boolean {
   return !parts.some(p => p === '.' || p === '..')
 }
 
+/**
+ * BUG-783: `isForbiddenAuthorizedDir` only refuses candidates that COVER `<dataDir>/advisors`
+ * (BUG-678). A `scope: mount` root that sits INSIDE `advisors/<other>/knowledge` was therefore
+ * admitted — an external seat could mount another seat's confidential knowledge and get its hits
+ * labelled `public`. The `advisors/` tree is a private-seat boundary (security contract §1.2), so
+ * a mount root may neither equal nor descend into it. Checked at validation and at resolution.
+ */
+function advisorsTreeMountRefusal(candidate: string, dataDir: string | undefined): string | undefined {
+  if (dataDir === undefined) return undefined
+  const advisorsRoot = resolve(dataDir, 'advisors')
+  const canonicalAdvisors = resolveCanonicalSync(advisorsRoot, dataDir)
+  const lexical = resolve(candidate)
+  const canonical = resolveCanonicalSync(candidate, candidate)
+  const caseFold = process.platform === 'darwin' || process.platform === 'win32'
+  const fold = (value: string): string => (caseFold ? value.toLowerCase() : value)
+  if (isInsideDir(fold(lexical), fold(advisorsRoot)) || isInsideDir(fold(canonical), fold(canonicalAdvisors))) {
+    return `cabinet advisors directory "${advisorsRoot}" is a private seat tree and cannot be mounted as a knowledge collection`
+  }
+  return undefined
+}
+
 /** Validate a single declarative `KnowledgeCollectionSpec` with physical clearance enforcement. */
 export function validateKnowledgeCollection(
   raw: unknown,
@@ -133,6 +154,14 @@ export function validateKnowledgeCollection(
         `${label}.path "${rawPath}" cannot be mounted as a knowledge collection: ${refusal}. `
         + 'Mount a dedicated data directory instead (e.g. /Volumes/Team-Handbook), '
         + 'or grant access through seat `authorizedDirs` with an explicit `mode`/`classification`.',
+      )
+    }
+    const advisorsRefusal = advisorsTreeMountRefusal(expanded, boundaries?.dataDir)
+    if (advisorsRefusal !== undefined) {
+      return corrupt(
+        `${label}.path "${rawPath}" cannot be mounted as a knowledge collection: ${advisorsRefusal}. `
+        + 'Mount a dedicated data directory outside <dataDir>/advisors instead, '
+        + 'or use `scope: seat` for this seat\'s own knowledge.',
       )
     }
   } else if (!isSafeRelativeSubpath(rawPath)) {
@@ -435,7 +464,12 @@ export function resolveSeatKnowledgeCollections(
   const { dataDir, seat, sharedKnowledge, includeTopics = false, boundaries } = options
   const byId = new Map<string, ResolvedKnowledgeCollection>()
   const discoveredCollections: ResolvedKnowledgeCollection[] = []
+  // Every resolved collection — including ones this seat's clearance filters out — is kept so the
+  // exit can recompute exclusion surfaces from all roots (BUG-782): a nested confidential
+  // collection must stay an exclusion for its parent even though the seat cannot see it.
+  const resolvedCollections: ResolvedKnowledgeCollection[] = []
   const addIfPermitted = (col: ResolvedKnowledgeCollection): void => {
+    resolvedCollections.push(col)
     if (!isPermittedForSeat(seat, col.classification)) return
     byId.set(col.id, col)
   }
@@ -463,6 +497,8 @@ export function resolveSeatKnowledgeCollections(
   ): ResolvedKnowledgeCollection | undefined => {
     const abs = spec.scope === 'mount' ? expandMountPath(spec.path, boundaries?.userHome) : resolve(dataDir, spec.path)
     if (spec.scope === 'mount' && assertAllowedExternalRoot(abs, boundaries) !== undefined) return undefined
+    // BUG-783: the runtime half of the advisors-tree mount fence (validation half is above).
+    if (spec.scope === 'mount' && advisorsTreeMountRefusal(abs, dataDir) !== undefined) return undefined
     const canonicalAbs = resolveCanonicalSync(abs, dataDir)
     // BUG-678: only a mount may point outside the host's own knowledge roots. An explicit
     // `shared`/`seat` spec must stay inside its proper root (e.g. `shared/confidential` is
@@ -477,15 +513,26 @@ export function resolveSeatKnowledgeCollections(
     // Merge disk-side metadata for the same root: an explicit declaration can raise but never
     // downgrade classification, trust, or drop per-document untrustedFiles (BUG-678).
     const discoveredMatch = discoveredCollections.find(c => c.rootPath === canonicalAbs)
-    const mergedClassification: KnowledgeClassification =
-      discoveredMatch !== undefined
-      && (discoveredMatch.classification === 'confidential'
-        || (discoveredMatch.classification === 'internal' && spec.classification === 'public'))
-        ? discoveredMatch.classification
-        : spec.classification
-    const mergedTrust: KnowledgeTrust = spec.trust === 'external-untrusted' || discoveredMatch?.trust === 'external-untrusted'
+    // BUG-846: a declaration that points INSIDE a discovered collection (not the same root) must
+    // inherit that ancestor's floor too — otherwise an explicit sub-directory declared `public`
+    // re-opened the same leak BUG-782 closed for the same-root spelling.
+    const discoveredAncestors = discoveredCollections.filter(
+      c => c.rootPath !== canonicalAbs && isInsideDir(canonicalAbs, c.rootPath),
+    )
+    const inherited = discoveredMatch !== undefined ? [discoveredMatch, ...discoveredAncestors] : discoveredAncestors
+    const mergedClassification: KnowledgeClassification = inherited.reduce<KnowledgeClassification>(
+      (acc, c) => (c.classification === 'confidential' || (c.classification === 'internal' && acc === 'public')
+        ? c.classification : acc),
+      spec.classification,
+    )
+    const mergedTrust: KnowledgeTrust = spec.trust === 'external-untrusted'
+      || inherited.some(c => c.trust === 'external-untrusted')
       ? 'external-untrusted'
       : spec.trust
+    const mergedUntrustedFiles = [...new Set([
+      ...(discoveredMatch?.untrustedFiles ?? []),
+      ...discoveredAncestors.flatMap(c => c.untrustedFiles),
+    ])]
     return {
       id: spec.id,
       title: spec.title,
@@ -495,7 +542,7 @@ export function resolveSeatKnowledgeCollections(
       rootPath: canonicalAbs,
       classification: mergedClassification,
       trust: mergedTrust,
-      untrustedFiles: discoveredMatch?.untrustedFiles ?? [],
+      untrustedFiles: mergedUntrustedFiles,
       readOnly: true,
       docCount: countKnowledgeDocuments(abs),
       source,
@@ -557,7 +604,19 @@ export function resolveSeatKnowledgeCollections(
     }
   }
 
-  return [...byId.values()]
+  // BUG-782: every collection root is an exclusion surface for any collection that contains it —
+  // not only for discovered collections. The explicit-merge path rebuilt a same-root collection
+  // without `excludedRoots`, so an external seat could index a nested confidential collection
+  // under the explicit id and get its hits labelled `public`. Recompute at this single exit from
+  // all resolved roots (including clearance-filtered ones, see `resolvedCollections`).
+  const allRoots = [...new Set(resolvedCollections.map(c => c.rootPath))]
+  return [...byId.values()].map((col) => {
+    const excluded = new Set<string>(col.excludedRoots ?? [])
+    for (const root of allRoots) {
+      if (root !== col.rootPath && isInsideDir(root, col.rootPath)) excluded.add(root)
+    }
+    return excluded.size === 0 ? col : { ...col, excludedRoots: [...excluded].sort() }
+  })
 }
 
 /**

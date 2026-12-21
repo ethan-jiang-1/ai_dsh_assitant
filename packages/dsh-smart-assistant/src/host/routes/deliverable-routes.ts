@@ -16,6 +16,7 @@ import {
   readCitedSource,
   readDeliverableBundle,
   readDeliverableFile,
+  readDeliverableFileExact,
   resolveCanonicalSync,
   type DeclaredNumber,
   type Figure,
@@ -62,6 +63,17 @@ interface ListedDeliverable {
 }
 const bundleCache = new Map<string, { mtimeMs: number; fileSig: string; receiptsSig: string; seatsSig: string; item: ListedDeliverable }>()
 
+/**
+ * BUG-796: the bundle view's `primaryContent` is a bounded preview (262,144 chars). The host
+ * receipt's SHA-256 and the declared-number assessment need the full text, so read the primary
+ * file again without the preview cap. Binary documents keep their extracted preview text.
+ */
+function readFullBundleText(deskDir: string, dir: string, fileName: string, fallback: string): string {
+  if (isBinaryDocumentExtension(extname(fileName).toLowerCase())) return fallback
+  const full = readDeliverableFileExact(deskDir, dir, fileName)
+  return full.ok ? full.content : fallback
+}
+
 export function listDeliverableBundles(
   dataDir: string,
   deskDir: string,
@@ -98,7 +110,11 @@ export function listDeliverableBundles(
       const bundle = readDeliverableBundle(deskDir, dirRel)
       if (!bundle.ok) continue
       const heading = /^#\s+(.+)$/mu.exec(bundle.primaryContent)?.[1]?.trim()
-      const verify = parseDeliverableVerification(dataDir, deskDir, dirRel, bundle.files, bundle.primaryContent || bundle.readmeContent || '', bundle.readmeContent)
+      const fullPrimaryText = readFullBundleText(deskDir, dirRel, bundle.primaryFile, bundle.primaryContent || bundle.readmeContent || '')
+      const fullReadmeContent = bundle.readmeContent === undefined
+        ? undefined
+        : readFullBundleText(deskDir, dirRel, 'README.md', bundle.readmeContent)
+      const verify = parseDeliverableVerification(dataDir, deskDir, dirRel, bundle.files, fullPrimaryText, fullReadmeContent)
       const matchedById = verify?.authorSeatId ? seats.find(s => s.id === verify.authorSeatId) : undefined
       const matchedByLabel = verify?.authorLabel ? seats.find(s => s.displayName === verify.authorLabel) : undefined
       const authorSeatId = matchedById?.id ?? matchedByLabel?.id ?? verify?.authorSeatId
@@ -144,7 +160,7 @@ export function parseDeliverableVerification(
   const verifyFile = files.find(f => /^verif(?:y|ication)\.json$/iu.test(f))
   const candidates = readmeContent !== undefined && readmeContent !== documentText ? [documentText, readmeContent] : [documentText]
   const hostReceipt = readMatchingHostVerificationReceipt(dataDir, dir, candidates, (fileName) => {
-    const f = readDeliverableFile(deskDir, dir, fileName)
+    const f = readDeliverableFileExact(deskDir, dir, fileName)
     return f.ok ? f.content : undefined
   })
   // BUG-409: an intact cryptographic host receipt outranks self-declared verification.json metadata.
@@ -335,7 +351,11 @@ export function handleDeliverable(host: CabinetHostService, request: Request): R
   if (!bundle.ok) return jsonRes(bundle, 404)
   const scriptFile = bundle.files.find(f => /\.(?:mjs|js|ts|py|sh)$/iu.test(f))
   const scriptView = scriptFile === undefined ? undefined : readDeliverableFile(host.deskDir, dir, scriptFile)
-  const verification = parseDeliverableVerification(host.dataDir, host.deskDir, dir, bundle.files, bundle.primaryContent || bundle.readmeContent || '', bundle.readmeContent)
+  const fullPrimaryText = readFullBundleText(host.deskDir, dir, bundle.primaryFile, bundle.primaryContent || bundle.readmeContent || '')
+  const fullReadmeContent = bundle.readmeContent === undefined
+    ? undefined
+    : readFullBundleText(host.deskDir, dir, 'README.md', bundle.readmeContent)
+  const verification = parseDeliverableVerification(host.dataDir, host.deskDir, dir, bundle.files, fullPrimaryText, fullReadmeContent)
   return jsonRes({
     ok: true,
     bundle,

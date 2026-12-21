@@ -38,6 +38,38 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
 }
 
+/** Thousands separators for a plain decimal string; `undefined` for exponent or other forms. */
+function groupThousands(plain: string): string | undefined {
+  if (!/^-?\d+(?:\.\d+)?$/u.test(plain)) return undefined
+  const [integer = '', fraction] = plain.split('.')
+  const negative = integer.startsWith('-')
+  const digits = negative ? integer.slice(1) : integer
+  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/gu, ',')
+  return `${negative ? '-' : ''}${grouped}${fraction === undefined ? '' : `.${fraction}`}`
+}
+
+function localizedNumber(value: number): string | undefined {
+  try {
+    return Number.isInteger(value)
+      ? value.toLocaleString('en-US')
+      : value.toLocaleString('en-US', { maximumFractionDigits: 20 })
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * BUG-799: `toLocaleString` silently rounds tiny non-zero values to `0` (maxFractionDigits 20).
+ * Keep a formatted spelling only when it still parses back to the same value under the relative
+ * 1e-9 tolerance — otherwise any plain `0` in the text would prove a `1e-21` declaration.
+ */
+function formattedTextMatchesValue(text: string, value: number): boolean {
+  const parsed = Number(text.replace(/,/gu, ''))
+  if (!Number.isFinite(parsed)) return false
+  if (value === 0) return parsed === 0
+  return Math.abs(parsed - value) <= Math.abs(value) * 1e-9
+}
+
 /**
  * Print variants a delivery may use for one number (BUG-136): plain, thousands-grouped with the
  * value's real precision, and the Chinese `万` / `亿` forms WITH or WITHOUT the space. Finance
@@ -45,28 +77,45 @@ function escapeRegExp(text: string): string {
  */
 function numberVariants(value: number): readonly string[] {
   const variants = new Set<string>()
+  const addPlainForms = (n: number): void => {
+    const plain = String(n)
+    if (plain !== '') variants.add(plain)
+    const grouped = groupThousands(plain)
+    if (grouped !== undefined) variants.add(grouped)
+    const localized = localizedNumber(n)
+    if (localized !== undefined && formattedTextMatchesValue(localized, n)) variants.add(localized)
+  }
   const addUnit = (unitValue: number, unit: string): void => {
+    if (!Number.isFinite(unitValue)) return
+    const forms = new Set<string>([String(unitValue)])
     const rounded = Number(unitValue.toFixed(6))
     // BUG-189: a non-zero number (e.g. `42`) must NEVER round to `0 亿` or `0 万`, which would
     // match any unrelated `0 亿` mention in the report and promote forged figures to host-recomputed.
-    if (value !== 0 && rounded === 0) return
-    // BUG-704: `toFixed(6)` used to let `1 亿` stand in for 100,000,049 (and any value within the
-    // rounding band). Accept a Chinese-unit variant only when the rounded form still matches the
-    // declared number under the same relative 1e-9 tolerance the arithmetic gate uses.
-    if (Math.abs(rounded - unitValue) > Math.max(Math.abs(unitValue), 1) * 1e-9) return
-    const plain = String(rounded)
-    const grouped = Number.isInteger(rounded)
-      ? rounded.toLocaleString('en-US')
-      : rounded.toLocaleString('en-US', { maximumFractionDigits: 6 })
-    variants.add(`${plain} ${unit}`)
-    variants.add(`${plain}${unit}`)
-    variants.add(`${grouped} ${unit}`)
-    variants.add(`${grouped}${unit}`)
+    // BUG-704: a rounded form may stand in only when it is still within the relative 1e-9
+    // tolerance; BUG-798: the exact full-precision spelling is always a legal variant.
+    if (!(unitValue !== 0 && rounded === 0)
+      && Math.abs(rounded - unitValue) <= Math.max(Math.abs(unitValue), 1) * 1e-9) {
+      forms.add(String(rounded))
+    }
+    // Binary floating division leaves noise in the last digits (`12345.6789 / 10000` is
+    // `1.2345678900000001`); a 15-significant-digit rounding is within the contract's relative
+    // 1e-9 tolerance and recovers the human spelling (`1.23456789 万`).
+    const precision15 = Number(unitValue.toPrecision(15))
+    if (Number.isFinite(precision15) && formattedTextMatchesValue(String(precision15), unitValue)) {
+      forms.add(String(precision15))
+    }
+    const localized = localizedNumber(unitValue)
+    if (localized !== undefined && formattedTextMatchesValue(localized, unitValue)) forms.add(localized)
+    for (const form of [...forms]) {
+      const grouped = groupThousands(form)
+      if (grouped !== undefined) forms.add(grouped)
+    }
+    for (const form of forms) {
+      variants.add(`${form} ${unit}`)
+      variants.add(`${form}${unit}`)
+    }
   }
-  variants.add(String(value))
-  variants.add(Number.isInteger(value)
-    ? value.toLocaleString('en-US')
-    : value.toLocaleString('en-US', { maximumFractionDigits: 20 }))
+  addPlainForms(value)
   addUnit(value / 10_000, '万')
   addUnit(value / 100_000_000, '亿')
   return [...variants].filter(variant => variant !== '')
@@ -86,13 +135,26 @@ export function documentPrintsNumber(text: string, value: number): boolean {
   // digits so the non-negative lookbehind below sees it.
   normText = normText.replace(/-\s*[$¥€£￥]\s*(?=\d)/gu, '-')
   normText = normText.replace(/[$¥€£￥]\s*-\s*(?=\d)/gu, '-')
-  if (value >= 0) {
-    // Keep currency symbol BEFORE the injected `-` so `(?<![\d.,-])` sees `-` directly before digits even for `(¥1,200)` / `($500)`.
-    normText = normText.replace(/[（(]\s*([$¥€£￥]?\s*)(\d[\d,]*(?:\.\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, '[$1-$2]')
-  }
+  // BUG-801: accounting parentheses are a negative sign for BOTH directions — a negative
+  // declaration must match `(500)`, while a positive declaration still must not (the injected `-`
+  // stays in the prefix lookbehind's way). The injected leading space keeps the sign isolated
+  // from an adjacent digit, and the closing bracket is dropped so a unit AFTER the parens
+  // (`(500) 万元` = -5,000,000) still hits the suffix magnitude guard. Keep the currency symbol
+  // BEFORE the injected `-` so `(?<![\d.,-])` sees `-` directly before digits for `(¥1,200)`.
+  normText = normText.replace(/[（(]\s*([$¥€£￥]?\s*)(\d[\d,]*(?:\.\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, ' $1-$2')
+  // BUG-805: `1.0 万` / `1.50 亿` print the same magnitude as `1 万` / `1.5 亿`; strip trailing
+  // decimal zeros before a Chinese unit so the existing unit variants match them.
+  normText = normText.replace(/(\d)\.(\d*?)0+(?=\s*[万亿兆千百十])/gu,
+    (_match, integer: string, fraction: string) => (fraction === '' ? integer : `${integer}.${fraction}`))
+  // BUG-795: collapse horizontal whitespace before a unit to one space so the spaced variants
+  // (`1,500 万`) match every gap spelling the suffix guard blocks.
+  normText = normText.replace(/[ \t\u00A0\u3000]+(?=[万亿兆千百十])/gu, ' ')
   // For non-negative values, refuse a preceding `-` so `+500` never matches `-500` and `12` never
   // matches `2026-12-03` (BUG-189). Negative variants already start with `-`.
   const prefix = value >= 0 ? '(?<![\\d.,-])' : '(?<![\\d.,])'
+  // BUG-795: the suffix guard must also see a unit / SI / scientific suffix after horizontal
+  // whitespace — `1,500 万` is 15,000,000 and must never prove `1500`.
+  const gap = '[ \\t\\u00A0\\u3000]*'
   for (const variant of numberVariants(value)) {
     const isWan = variant.endsWith('万')
     const isYi = variant.endsWith('亿')
@@ -101,12 +163,12 @@ export function documentPrintsNumber(text: string, value: number): boolean {
     // Chinese quantifiers (`5万3千` / `1亿2千`), SI/finance suffixes (`100千` / `50K` / `50M`), and
     // scientific notation (`12.5e3`) (BUG-370).
     const suffix = isWan
-      ? '(?![\\d亿兆千百十])'
+      ? `(?!${gap}[\\d亿兆千百十])`
       : isYi
-        ? '(?![\\d兆万千百十])'
+        ? `(?!${gap}[\\d兆万千百十])`
         : /\.\d+$/u.test(variant)
-          ? '0*(?![\\d]|[万亿兆千百十]|\\.\\d|[KMB](?![A-Za-z])|[eE][+-]?\\d)'
-          : '(?!(?:\\.0+)?(?:[万亿兆千百十]|[KMB](?![A-Za-z])|[eE][+-]?\\d)|[\\d,]|\\.\\d*(?:[1-9]|\\.\\d))'
+          ? `0*(?!${gap}[\\d]|${gap}[万亿兆千百十]|${gap}\\.\\d|${gap}[KMB](?![A-Za-z])|${gap}[eE][+-]?\\d)`
+          : `(?!(?:\\.0+)?${gap}(?:[万亿兆千百十]|[KMB](?![A-Za-z])|[eE][+-]?\\d)|[\\d,]|\\.\\d*(?:[1-9]|\\.\\d))`
     const pattern = new RegExp(`${prefix}${escapeRegExp(variant)}${suffix}`, 'u')
     if (pattern.test(normText)) return true
   }

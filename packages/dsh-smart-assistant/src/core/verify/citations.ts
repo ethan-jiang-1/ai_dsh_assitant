@@ -16,7 +16,7 @@
 import { extname, isAbsolute, join, relative } from 'node:path'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
-import { asRelativePath } from '../safety/paths.ts'
+import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { extractDocumentLines, isBinaryDocumentExtension } from './document-reader.ts'
 import { scanMarkdownLines } from './markdown-scan.ts'
 
@@ -114,6 +114,22 @@ function safeDecodeFragment(raw: string): string {
   try { return decodeURIComponent(raw) } catch { return raw }
 }
 
+/**
+ * BUG-797 / BUG-804: a local citation path may be URL-encoded (`sources/Q3%20Budget.csv`) or
+ * contain a literal `%` (`100% 进展.md`). Try the literal spelling first and the decoded spelling
+ * second (an invalid escape stays literal); existence decides, so both gates share one rule.
+ */
+export function citationPathCandidates(filePath: string): readonly string[] {
+  const trimmed = filePath.trim()
+  if (!trimmed.includes('%')) return [trimmed]
+  try {
+    const decoded = decodeURIComponent(trimmed)
+    return decoded === trimmed ? [trimmed] : [trimmed, decoded]
+  } catch {
+    return [trimmed]
+  }
+}
+
 function normalizeSectionToken(raw: string): string {
   return safeDecodeFragment(raw)
     .replace(/^#/, '')
@@ -158,36 +174,49 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
       problems.push({ citation, reason: 'unsupported-scheme' })
       continue
     }
-    const absolute = isAbsolute(locator.filePath) ? locator.filePath : join(workspace, locator.filePath)
-    const rel = relative(workspace, absolute)
-    if (rel.startsWith('..')) {
-      problems.push({ citation, reason: 'outside-workspace' })
-      continue
+    let branded: RelativePath | undefined
+    let resolvedFile: string | undefined
+    let sawOutside = false
+    let sawUnreadable = false
+    for (const candidate of citationPathCandidates(locator.filePath)) {
+      const absolute = isAbsolute(candidate) ? candidate : join(workspace, candidate)
+      const rel = relative(workspace, absolute)
+      if (rel.startsWith('..')) {
+        sawOutside = true
+        continue
+      }
+      const relativePath = asRelativePath(rel.split('\\').join('/'))
+      if (relativePath.kind !== 'ok') {
+        sawOutside = true
+        continue
+      }
+      const fileRes = fs.resolveRegularFile(relativePath.value)
+      if (fileRes.kind === 'absent') continue
+      if (fileRes.kind === 'escaped') {
+        sawOutside = true
+        continue
+      }
+      if (fileRes.kind !== 'ok') {
+        sawUnreadable = true
+        continue
+      }
+      branded = relativePath.value
+      resolvedFile = fileRes.value
+      break
     }
-    const branded = asRelativePath(rel.split('\\').join('/'))
-    if (branded.kind !== 'ok') {
-      problems.push({ citation, reason: 'outside-workspace' })
-      continue
-    }
-    const fileRes = fs.resolveRegularFile(branded.value)
-    if (fileRes.kind === 'absent') {
-      problems.push({ citation, reason: 'missing-local-file' })
-      continue
-    }
-    if (fileRes.kind === 'escaped') {
-      problems.push({ citation, reason: 'outside-workspace' })
-      continue
-    }
-    if (fileRes.kind !== 'ok') {
-      problems.push({ citation, reason: 'unreadable-local-file' })
+    if (branded === undefined || resolvedFile === undefined) {
+      problems.push({
+        citation,
+        reason: sawOutside ? 'outside-workspace' : sawUnreadable ? 'unreadable-local-file' : 'missing-local-file',
+      })
       continue
     }
 
-    const ext = extname(fileRes.value).toLowerCase()
+    const ext = extname(resolvedFile).toLowerCase()
     let lines: string[] = []
     let totalLines = 0
     if (isBinaryDocumentExtension(ext)) {
-      const extracted = extractDocumentLines(fileRes.value)
+      const extracted = extractDocumentLines(resolvedFile)
       if (!extracted.ok) {
         problems.push({ citation, reason: 'unreadable-local-file' })
         continue
@@ -195,7 +224,7 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
       lines = [...extracted.lines]
       totalLines = lines.length
     } else {
-      const read = fs.readText(branded.value)
+      const read = fs.readText(branded)
       if (read.kind !== 'ok') {
         problems.push({ citation, reason: 'unreadable-local-file' })
         continue
@@ -259,7 +288,8 @@ function isEvidenceHeading(line: string): boolean {
   const title = headingTitle(line).toLowerCase()
   if (title === '') return false
   // Compound headings count: `事实与依据`, `证据、附录`, `Evidence & Sources`.
-  const parts = title.split(/\s*(?:&|＆|、|\/|和|与|及)\s*/u).filter(part => part !== '')
+  // BUG-847: English `and` and commas are the same compound-heading spelling as `&` (BUG-802).
+  const parts = title.split(/\s*(?:&|＆|、|\/|和|与|及|,|，|\band\b)\s*/u).filter(part => part !== '')
   return parts.some(part => EVIDENCE_HEADINGS_EXACT.includes(part)
     || EVIDENCE_HEADINGS_PREFIX.some(prefix => part.startsWith(prefix)))
 }

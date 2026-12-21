@@ -230,13 +230,16 @@ describe('cabinet-core verification trust (BUG-116)', () => {
   const memo = '# Q3 简报\n\n- Q3 营收 1,300 万\n- 成本 800 万\n'
 
   it('ties declared numbers back to the document body', () => {
-    expect(documentPrintsNumber(memo, 1300)).toBe(true)
-    expect(documentPrintsNumber(memo, 800)).toBe(true)
+    // BUG-795: `1,300 万` is 13,000,000 — the old expectation (1300) was the spaced-万 bypass.
+    expect(documentPrintsNumber(memo, 13_000_000)).toBe(true)
+    expect(documentPrintsNumber(memo, 1300)).toBe(false)
+    expect(documentPrintsNumber(memo, 8_000_000)).toBe(true)
+    expect(documentPrintsNumber(memo, 800)).toBe(false)
     expect(documentPrintsNumber(memo, 1234)).toBe(false)
     // Substring matches inside a longer number must not count.
     expect(documentPrintsNumber('营收 17,500 元', 7500)).toBe(false)
     const cross = crossCheckDeclaredNumbers(memo, [
-      { label: '营收合计', value: 1300, kind: 'figure' },
+      { label: '营收合计', value: 13_000_000, kind: 'figure' },
       { label: '伪造数字', value: 9999, kind: 'figure' },
     ])
     expect(cross.verified).toEqual(['营收合计'])
@@ -244,7 +247,7 @@ describe('cabinet-core verification trust (BUG-116)', () => {
   })
 
   it('downgrades a seat-written record to 席位自报 whenever the host cannot re-derive it', () => {
-    const honest = assessSeatVerification({ documentText: memo, declared: [{ label: '营收合计', value: 1300, kind: 'figure' }] })
+    const honest = assessSeatVerification({ documentText: memo, declared: [{ label: '营收合计', value: 13_000_000, kind: 'figure' }] })
     expect(honest.trust).toBe('host-recomputed')
     expect(honest.downgradeReason).toBeUndefined()
 
@@ -305,7 +308,8 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
     expect(documentPrintsNumber('version 12.500.1', 12.5)).toBe(false)
     expect(documentPrintsNumber('version 12.0.1', 12)).toBe(false)
     // Complementary positive cases: negative declared matches `-500`, sentence-final `12.5.` still matches
-    expect(documentPrintsNumber('- 净利润：-500 万元', -500)).toBe(true)
+    expect(documentPrintsNumber('- 净利润：-500 万元', -5_000_000)).toBe(true)
+    expect(documentPrintsNumber('- 净利润：-500 万元', -500)).toBe(false)
     expect(documentPrintsNumber('Revenue is 12.5.', 12.5)).toBe(true)
 
     // 3. Thousands-grouped 万/亿 variants match cleanly
@@ -412,8 +416,8 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
     expect(documentPrintsNumber('估值 50M 元', 50)).toBe(false)
     expect(documentPrintsNumber('测算值 12.5e3 元', 12.5)).toBe(false)
     // Complementary positive cases for BUG-370
-    expect(documentPrintsNumber('净利润：\u2212500 万元', -500)).toBe(true)
-    expect(documentPrintsNumber('净利润：\u2013500 万元', -500)).toBe(true)
+    expect(documentPrintsNumber('净利润：\u2212500 万元', -5_000_000)).toBe(true)
+    expect(documentPrintsNumber('净利润：\u2013500 万元', -5_000_000)).toBe(true)
     expect(documentPrintsNumber('重量 100kg，净利润 500 元', 100)).toBe(true)
     expect(documentPrintsNumber('重量 100kg，净利润 500 元', 500)).toBe(true)
 

@@ -9,7 +9,7 @@ import type { MatterRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import type { CabinetClientStore, CabinetStateSnapshot } from '../contract/api'
 import {
-  countAlertDispatches, findPrimarySeat, findSeatBySession, isDecisionProposal, isDispatchRunning,
+  countAlertDispatches, findPrimarySeat, findSeatBySession, isDecisionProposal, isDispatchAlert, isDispatchRunning,
   isMatterUnread, isPrimaryTopicSession, pendingOf, useCabinetState,
 } from '../contract/api'
 import {
@@ -29,6 +29,7 @@ import {
   type UseSessionStatusHook, type UseWorkspacesHook,
 } from '../contract/role-projection'
 import { mountedSid as getMountedSid, useMountedSessionId } from '../contract/runtime'
+import { searchShortcutHint as getSearchShortcutHint } from '../contract/shortcut-hints'
 import styles from './board.module.css'
 
 export interface ActionBoardProps {
@@ -63,14 +64,18 @@ export function classifyMatterForBoard(
   const mv = matterView(matter, lang)
   const dsp = (state.activeDispatches ?? [])
     .find(d => (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId) && isDispatchRunning(d))
-  if (nativeStatus?.pendingInteraction != null || mv.awaiting) {
+  // BUG-778: an interrupted / waiting-approval dispatch needs the principal just like a pending
+  // question; the sidebar dot already treats `isDispatchAlert` as waiting, the board must too.
+  const alert = (state.activeDispatches ?? [])
+    .find(d => (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId) && isDispatchAlert(d))
+  if (nativeStatus?.pendingInteraction != null || mv.awaiting || alert != null) {
     return {
       matter,
       bucket: 'waiting',
       dot: 'warning',
       subText: mv.pendingCount > 0
         ? tr(`${mv.pendingCount} 项待定`, `${mv.pendingCount} to decide`, lang)
-        : matter.status === 'waiting_approval' ? tr('待你确认', 'Needs review', lang) : tr('等你拍板', 'Awaiting you', lang),
+        : matter.status === 'waiting_approval' || alert != null ? tr('待你确认', 'Needs review', lang) : tr('等你拍板', 'Awaiting you', lang),
     }
   }
   const unread = isMatterUnread(matter)
@@ -571,7 +576,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       )
 
     const hoveredParticipants = hoveredMatterId != null ? (participantsByMatter.get(hoveredMatterId) ?? []) : []
-    const searchShortcutHint = 'Alt+K'
+    const searchShortcutHint = getSearchShortcutHint()
     const searchBtnTitle = tr(
       `搜索事项、分话题与角色（${searchShortcutHint}）`,
       'Search matters, topics & roles',
@@ -981,7 +986,8 @@ export function createFooterUtilities(
             ? (it.testId === 'dsha-footer-memory'
               ? tr(`，${it.badge} 项待处理`, `, ${it.badge} pending`, lang)
               : it.testId === 'dsha-footer-routines'
-                ? tr(`，${it.badge} 条已启用`, `, ${it.badge} enabled`, lang)
+                // BUG-780: the badge counts enabled routines whose last run failed, not enabled routines.
+                ? tr(`，${it.badge} 条例行上次失败`, `, ${it.badge} routine(s) failed`, lang)
                 : tr(`，${it.badge} 项待确认`, `, ${it.badge} needs review`, lang))
             : ''
           return (
@@ -992,7 +998,7 @@ export function createFooterUtilities(
               data-dsha-footer-btn="1"
               className={cls(styles.footerBtn, it.active && styles.active)}
               aria-label={`${it.aria}${countLabel}`}
-              title={it.aria}
+              title={`${it.aria}${countLabel}`}
               {...(it.active ? { 'aria-current': 'page' } : {})}
               onClick={() => ctx.layout?.selectPanel(it.id)}
             >

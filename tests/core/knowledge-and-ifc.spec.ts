@@ -253,8 +253,11 @@ describe('P3 Knowledge Collections & Refined Lite-IFC (core)', () => {
     const dbPath = join(root, 'cache', 'kb-index.db')
     const finTopics = join(dataDir, 'advisors', 'finance', 'topics')
     const resTopics = join(dataDir, 'advisors', 'research', 'topics')
-    const finCustom = join(dataDir, 'advisors', 'finance', 'custom-kb')
-    const resCustom = join(dataDir, 'advisors', 'research', 'custom-kb')
+    // BUG-783: `scope: mount` shares the `authorizedDirs` fence, so the advisors/ tree is a
+    // private-seat boundary and can no longer be mounted. Keep the colliding custom collections
+    // outside the cabinet data dir (this test still pins BUG-639's shared-index isolation).
+    const finCustom = join(root, 'custom-kb', 'finance')
+    const resCustom = join(root, 'custom-kb', 'research')
     for (const d of [finTopics, resTopics, finCustom, resCustom]) mkdirSync(d, { recursive: true })
 
     // Identical filenames, byte lengths, and mtimes across sealed finance vs external research

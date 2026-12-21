@@ -127,6 +127,45 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-773](BUG-773-search-shortcut-hint-wrong-on-non-mac.md) | 看板搜索的按钮 title 说 `Alt+Ctrl+K`（Mac 说 `Alt+⌘K`），实际快捷键是 `Alt+K`（裸 K 也接受） | 2026-12-21 |
 | [BUG-770](BUG-770-gate-4-misses-cabinet-general-forbidden-plugin.md) | Gate 4 的物理隔离扫描漏了 cabinet-general 预设：往 general 塞 `dsh-tool-bash` 也不报错（只查 external/sealed） | 2026-12-21 |
 | [BUG-771](BUG-771-gate-13-skips-cjk-repo-path.md) | Gate 13 的 REPO_PATH_RE 只认 ASCII：唯一带中文的已跟踪路径 `_dist/安装手册.md` 永远不会被校验 | 2026-12-21 |
+| [BUG-782](BUG-782-explicit-collection-same-root-drops-excluded-roots.md) | 显式知识集合与 discovered 根同根时丢 excludedRoots：cabinet-external 可 kb_search 嵌套机密集合 | 2026-12-21 |
+| [BUG-783](BUG-783-mount-inside-other-advisor-knowledge-external-leak.md) | scope: mount 可指向 <dataDir>/advisors/<别席>/knowledge：external 席以 public 标签检索别席机密知识 | 2026-12-21 |
+| [BUG-846](BUG-846-explicit-subdir-declaration-drops-ancestor-classification.md) | 显式声明指向 discovered 机密集合的子目录时取不到祖先密级：external 席把子目录标 public 并检索到机密文档 | 2026-12-21 |
+| [BUG-823](BUG-823-read-mcp-resource-wildcard-drops-strict-risk-and-downgrades-approval.md) | read_mcp_resource 有 mcp__<server>__* 通配规则时丢逐工具最严 risk/requiresCleanOrigin，并把显式 external-approval 降成 read | 2026-12-21 |
+| [BUG-824](BUG-824-apply-patch-input-text-path-fence-blind.md) | apply_patch 的路径藏在 input 补丁文本里，extractToolPathArgs 看不到——开启 tool-fs.applyPatch 即绕过全部路径围栏 | 2026-12-21 |
+| [BUG-825](BUG-825-evaluate-tool-policy-known-native-ignores-catalog-tiers.md) | evaluateToolPolicy 已知原生工具无规则默认放行不核对 TOOL_CATALOG.tiers：sealed 仍 allowed browser_navigate/schedule_*/ask_user_question | 2026-12-21 |
+| [BUG-826](BUG-826-explicit-resource-rule-non-mcp-spelling-drops-untrusted-taint.md) | 非 mcp__ 拼写的显式规则命中 MCP 资源工具时 producesUntrusted 默认 false，且不按 arguments.server 校验授权 | 2026-12-21 |
+| [BUG-795](BUG-795-space-unit-bypass-verification-trust-wrong-magnitude.md) | 空格 + 中文单位绕过单位量级守卫：verify_deliverable 给万倍错位数字签发 host-recomputed 回执 | 2026-12-21 |
+| [BUG-796](BUG-796-long-deliverable-receipt-hash-uses-truncated-preview.md) | >262,144 字符交付物：回执按全文 SHA 签发、列表按截断预览比对 → host-recomputed 回执永不匹配 | 2026-12-21 |
+| [BUG-797](BUG-797-checkcitations-does-not-decode-percent-encoded-paths.md) | checkCitations 不 decode %20 路径：合法 markdown 编码引用被判 missing-local-file（readCitedSource 能读） | 2026-12-21 |
+| [BUG-798](BUG-798-chinese-unit-variants-tofixed6-rejects-exact-high-precision.md) | 中文单位变体只枚举 toFixed(6)：精确的 1.23456789 亿被 documentPrintsNumber 判为不在正文 | 2026-12-21 |
+| [BUG-799](BUG-799-tolocalestring-rounds-tiny-number-to-zero-false-verified.md) | <1e-20 的数 toLocaleString 舍入成 0：正文任意独立 0 都能证明 1e-21 的声明 | 2026-12-21 |
+| [BUG-800](BUG-800-readcitedsource-drops-omittedcells-xlsx-sentinel.md) | readCitedSource 丢弃 omittedCells：xlsx 单元格预算截断后预览无哨兵也不计入 truncated | 2026-12-21 |
+| [BUG-801](BUG-801-accounting-parenthesis-negative-never-matches-negative-declared.md) | 会计括号负数 (500) 只被非负声明屏蔽，声明 -500 时永远匹配不到 | 2026-12-21 |
+| [BUG-802](BUG-802-memo-compound-heading-does-not-split-english-and.md) | memo 复合标题拆分不认英文 and：## Facts and Assumptions 只算 Facts，Assumptions 报缺失 | 2026-12-21 |
+| [BUG-803](BUG-803-todo-colon-counts-as-actionable-backfill-warning-only.md) | 占位符只要带冒号就算「可回填」：TODO: revisit this later 通过占位符门禁（仅 warning） | 2026-12-21 |
+| [BUG-804](BUG-804-readcitedsource-literal-percent-filename-invalid.md) | 合法含字面 % 的文件名在 readCitedSource 抛 invalid，checkCitations 却通过 | 2026-12-21 |
+| [BUG-805](BUG-805-integer-chinese-unit-trailing-zero-1-0-wan-not-matched.md) | 整数中文单位写法带尾零（1.0 万 / 1.0 亿）不匹配——numberVariants 只生成 String(rounded) | 2026-12-21 |
+| [BUG-834](BUG-834-same-title-routines-delete-each-others-schedules.md) | 同名例行事务在下一次 sync 会互相删除对方的原生 schedule，两个都已启用却只剩一个/全被删 | 2026-12-21 |
+| [BUG-835](BUG-835-schedule-triggered-routine-never-updates-last-run-state.md) | 原生 schedule 触发的例行事务从不更新 lastRunAt/lastStatus/lastTrigger/lastSummary：UI 永远「尚未试跑」 | 2026-12-21 |
+| [BUG-836](BUG-836-routine-turn-end-blocked-max-tokens-marked-ok.md) | routine 的 turn/end 只把 error/aborted 当失败：blocked/max-tokens/interrupted/forked 被写成 lastStatus=ok「已完成」 | 2026-12-21 |
+| [BUG-837](BUG-837-corrupt-routines-json-sync-prunes-all-routine-schedules.md) | routines.json 损坏 → getRoutines() 静默返回 [] → syncRoutineSchedules 删光所有 [Routine] schedule | 2026-12-21 |
+| [BUG-838](BUG-838-diagnostics-base-url-redaction-only-token-param.md) | /cabinet-diagnostics 的 DEEPSEEK_BASE_URL 只脱敏 token=：api_key/access_token/key 查询参数明文进会话转录 | 2026-12-21 |
+| [BUG-839](BUG-839-inbox-arrival-cap-evicts-oldest-pending-forever.md) | inbox 第 25 个新文件会把最老的 pending arrival 永久逐出：指纹仍在 seenFingerprints，scanNow 永不复现 | 2026-12-21 |
+| [BUG-840](BUG-840-routine-timezone-change-ignored-by-schedule-match.md) | scheduleMatchesSpec 从不比较 timeZone：routine 的时区变更被静默忽略，旧时区继续触发 | 2026-12-21 |
+| [BUG-841](BUG-841-routine-last-status-running-never-converges-after-restart.md) | 重启后 lastStatus: running 的 routine 永不收敛（dispatch 有 interrupted 兜底，routine 没有） | 2026-12-21 |
+| [BUG-842](BUG-842-new-once-schedule-stringified-undefined-hidden-from-state.md) | scheduleTargetSessionId 把 new_once 目标 stringify 成 "undefined"：/api/cabinet.state 里这种 schedule 完全不可见 | 2026-12-21 |
+| [BUG-843](BUG-843-settlement-running-summary-says-completed.md) | 审批通过后仍 running 的 dispatch：wakeup 的 summary 说「完成 1 项任务」，section 却说「继续执行中」 | 2026-12-21 |
+| [BUG-844](BUG-844-routine-missing-seat-silently-falls-back-to-primary.md) | routine 的 seatId 指向已不存在席位时静默回落 primary 执行（与 BUG-380 的「不得回落 primary」同类） | 2026-12-21 |
+| [BUG-845](BUG-845-relocate-desk-skips-active-matter-with-archived-session.md) | relocateDeskDir 把「会话已归档但事项未归档」的 active matter 过滤掉，仍放行搬家（合同要求全部未归档专事阻止） | 2026-12-21 |
+| [BUG-774](BUG-774-mark-matter-seen-updatedat-merge-drops-lastseenat.md) | BUG-766 的 updatedAt 合并丢掉正常 markMatterSeen：lastSeenAt 不更新、未读徽章不消失 | 2026-12-21 |
+| [BUG-775](BUG-775-reviewtrigger-free-text-collapsed-generic.md) | reviewTrigger 是自由文本却按枚举本地化：未知英文一律压成「按计划复审」 | 2026-12-21 |
+| [BUG-776](BUG-776-search-shortcut-hint-alt-k-does-not-trigger.md) | BUG-773 的 Alt+K 搜索提示不可触发：handler 仍要求 Ctrl/Cmd（网页 Ctrl+Alt+K、桌面 ⌘K） | 2026-12-21 |
+| [BUG-777](BUG-777-sidebar-signal-key-misses-dispatch-status.md) | useCabinetSignal 的 matter 派生键不含派单状态：running→interrupted 不重渲染，侧栏不显示「等待你确认」 | 2026-12-21 |
+| [BUG-778](BUG-778-board-bucket-misses-interrupted-dispatch-alert.md) | 看板 classifyMatterForBoard 不认 isDispatchAlert：interrupted 派单仍落「办理中」而非「等你拍板」 | 2026-12-21 |
+| [BUG-779](BUG-779-memory-hub-search-skips-seat-memory.md) | 记忆 Hub 搜索只过滤两份主记忆文件：席位专属记忆与最近变化不参与筛选 | 2026-12-21 |
+| [BUG-780](BUG-780-routines-footer-aria-misstates-failed-count-as-enabled.md) | 例行页脚徽章 aria-label 把「上次失败的已启用例行数」念成「N 条已启用」 | 2026-12-21 |
+| [BUG-781](BUG-781-localize-dream-detail-unknown-english-generic.md) | localizeDreamDetail 对未知英文 lastError 仍回落泛化句：BUG-755 只修枚举串 | 2026-12-21 |
+| [BUG-847](BUG-847-evidence-heading-and-comma-compound-not-recognized.md) | 证据标题拆分不认英文 and/逗号：## Evidence and Sources 下的引用整段不被收集 | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

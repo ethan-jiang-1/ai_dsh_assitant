@@ -345,12 +345,20 @@ export class CabinetClientStore {
    * at an unknown commit order, and client request seq is NOT commit order. A per-matter
    * `updatedAt` comparison is order-independent — a stale response can never overwrite a newer
    * record, and a late-arriving fresher response is still applied.
+   *
+   * BUG-774: `seen` only advances `lastSeenAt` and deliberately keeps `updatedAt` (BUG-185), so an
+   * equal `updatedAt` still carries a fresher read marker. Merge that monotonic field alone —
+   * never any other field from an equal-version record, and never roll `lastSeenAt` backwards.
    */
   private mergeMatters(incoming: readonly MatterRecord[]): void {
     const byId = new Map((this.snapshot.matters ?? []).map(m => [m.matterId, m] as const))
     for (const m of incoming) {
       const prev = byId.get(m.matterId)
-      if (prev === undefined || m.updatedAt > prev.updatedAt) byId.set(m.matterId, m)
+      if (prev === undefined || m.updatedAt > prev.updatedAt) { byId.set(m.matterId, m); continue }
+      if (m.updatedAt === prev.updatedAt && m.lastSeenAt != null
+        && (prev.lastSeenAt == null || m.lastSeenAt > prev.lastSeenAt)) {
+        byId.set(m.matterId, { ...prev, lastSeenAt: m.lastSeenAt })
+      }
     }
     this.publish({ ...this.snapshot, matters: [...byId.values()] })
   }

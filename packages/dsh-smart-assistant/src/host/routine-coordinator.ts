@@ -40,6 +40,62 @@ export interface RoutineCoordinatorDeps {
   readonly ensureSeatSession: (seatId: string) => Promise<string>
 }
 
+/**
+ * BUG-835: read the routine schedule identity out of a vendor schedule reminder message
+ * (`[SCHEDULE REMINDER]` / `[SCHEDULE REMINDER BATCH]`). Other schedule notices
+ * (`[SCHEDULE CHANGE]`) carry no delivery and must not be attributed to a routine run.
+ */
+function parseScheduleReminder(text: string): { readonly scheduleIds: readonly string[]; readonly prompts: readonly string[] } {
+  const scheduleIds: string[] = []
+  const prompts: string[] = []
+  if (text.startsWith('[SCHEDULE REMINDER BATCH]')) {
+    const line = text.split('\n').find(item => item.startsWith('reminders_json: '))
+    if (line !== undefined) {
+      try {
+        const parsed: unknown = JSON.parse(line.slice('reminders_json: '.length))
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            const record = item as { readonly schedule_id?: unknown; readonly reminder_prompt?: unknown }
+            if (typeof record.schedule_id === 'string' && record.schedule_id !== '') scheduleIds.push(record.schedule_id)
+            if (typeof record.reminder_prompt === 'string' && record.reminder_prompt !== '') prompts.push(record.reminder_prompt)
+          }
+        }
+      } catch {
+        // Malformed reminder text: no attribution.
+      }
+    }
+    return { scheduleIds, prompts }
+  }
+  if (!text.startsWith('[SCHEDULE REMINDER]')) return { scheduleIds, prompts }
+  for (const line of text.split('\n')) {
+    try {
+      if (line.startsWith('schedule_id_json: ')) {
+        const id: unknown = JSON.parse(line.slice('schedule_id_json: '.length))
+        if (typeof id === 'string' && id !== '') scheduleIds.push(id)
+      } else if (line.startsWith('reminder_prompt_json: ')) {
+        const prompt: unknown = JSON.parse(line.slice('reminder_prompt_json: '.length))
+        if (typeof prompt === 'string' && prompt !== '') prompts.push(prompt)
+      }
+    } catch {
+      // Malformed field: ignore this line.
+    }
+  }
+  return { scheduleIds, prompts }
+}
+
+/** BUG-840: compare two IANA zone spellings after canonical resolution (`US/Eastern` ≡ `America/New_York`). */
+function sameTimeZone(left: string | undefined, right: string | undefined): boolean {
+  const a = left ?? 'Asia/Shanghai'
+  const b = right ?? 'Asia/Shanghai'
+  if (a === b) return true
+  try {
+    const canonical = (zone: string): string => Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone
+    return canonical(a) === canonical(b)
+  } catch {
+    return false
+  }
+}
+
 export class RoutineCoordinator {
   private readonly ctx: Context
   private readonly log: SubsystemLogger
@@ -50,9 +106,9 @@ export class RoutineCoordinator {
     string,
     Array<{ readonly runId: string; readonly routineId: string; readonly matchPrefix: string }>
   >()
-  private readonly currentRoutineRunBySession = new Map<
+  private readonly currentRoutineRunsBySession = new Map<
     string,
-    { readonly runId: string; readonly routineId: string }
+    Array<{ readonly runId: string; readonly routineId: string }>
   >()
 
   constructor(deps: RoutineCoordinatorDeps) {
@@ -63,34 +119,82 @@ export class RoutineCoordinator {
 
   dispose(): void {
     this.pendingRoutineRunsBySession.clear()
-    this.currentRoutineRunBySession.clear()
+    this.currentRoutineRunsBySession.clear()
   }
 
-  /** Attribute an incoming `user/message` to an exact queued routine run (BUG-382). */
-  onUserMessage(sessionId: string, msgText: string): void {
+  private addCurrentRoutineRun(sessionId: string, runId: string, routineId: string): void {
+    const current = this.currentRoutineRunsBySession.get(sessionId) ?? []
+    if (!current.some(item => item.routineId === routineId)) current.push({ runId, routineId })
+    this.currentRoutineRunsBySession.set(sessionId, current)
+  }
+
+  /** Attribute an incoming `user/message` to an exact queued routine run (BUG-382), or to a schedule delivery (BUG-835). */
+  onUserMessage(sessionId: string, msgText: string, sourceKind?: string): void {
     const pendingRuns = this.pendingRoutineRunsBySession.get(sessionId)
-    if (pendingRuns === undefined || pendingRuns.length === 0) return
-    const matchIdx = pendingRuns.findIndex(r => msgText.startsWith(r.matchPrefix))
-    if (matchIdx === -1) return
-    const [matchedRun] = pendingRuns.splice(matchIdx, 1)
-    if (pendingRuns.length === 0) this.pendingRoutineRunsBySession.delete(sessionId)
-    if (matchedRun !== undefined) {
-      this.currentRoutineRunBySession.set(sessionId, { runId: matchedRun.runId, routineId: matchedRun.routineId })
+    if (pendingRuns !== undefined && pendingRuns.length > 0) {
+      const matchIdx = pendingRuns.findIndex(r => msgText.startsWith(r.matchPrefix))
+      if (matchIdx !== -1) {
+        const [matchedRun] = pendingRuns.splice(matchIdx, 1)
+        if (pendingRuns.length === 0) this.pendingRoutineRunsBySession.delete(sessionId)
+        if (matchedRun !== undefined) {
+          this.addCurrentRoutineRun(sessionId, matchedRun.runId, matchedRun.routineId)
+        }
+        return
+      }
+    }
+    if (sourceKind === 'schedule') this.attributeScheduleDelivery(sessionId, msgText)
+  }
+
+  /** BUG-835: attribute a native schedule delivery (`source.kind === 'schedule'`) to its routine. */
+  private attributeScheduleDelivery(sessionId: string, msgText: string): void {
+    const { scheduleIds, prompts } = parseScheduleReminder(msgText)
+    if (scheduleIds.length === 0 && prompts.length === 0) return
+    const routines = this.getRoutines()
+    const matched: RoutineSpec[] = []
+    for (const id of scheduleIds) {
+      const routine = routines.find(r => r.trigger === 'schedule' && r.scheduleId === id)
+      if (routine !== undefined && !matched.some(item => item.id === routine.id)) matched.push(routine)
+    }
+    if (matched.length === 0 && prompts.length > 0) {
+      const candidates = routines.filter(r => r.trigger === 'schedule' && prompts.includes(r.prompt))
+      if (candidates.length === 1) {
+        const candidate = candidates[0]
+        if (candidate !== undefined) matched.push(candidate)
+      }
+    }
+    if (matched.length === 0) return
+    const now = nowIso()
+    const manifest = this.ctx.cabinetHost.getManifest()
+    const primary = resolvePrimarySeat(manifest)
+    for (const routine of matched) {
+      const seat = (routine.seatId !== undefined ? manifest.seats.find(s => s.id === routine.seatId) : undefined) ?? primary
+      const reason = `定时命中（${routine.triggerLabel}）`
+      const summary = `${reason} · 已派发至 ${seat?.displayName ?? '专席'}（执行中）`
+      this.commitRoutineFields(routine.id, {
+        lastRunAt: now,
+        lastStatus: 'running',
+        lastSummary: summary,
+        lastTrigger: { kind: 'schedule', reason, at: now },
+      })
+      this.addCurrentRoutineRun(sessionId, randomUUID().slice(0, 8), routine.id)
     }
   }
 
   /** Settle an active routine run when its session turn ends. */
   onTurnEnd(sessionId: string, endReason: string | undefined): void {
-    const runningRoutine = this.currentRoutineRunBySession.get(sessionId)
-    if (runningRoutine === undefined) return
-    this.currentRoutineRunBySession.delete(sessionId)
-    const routineNow = this.getRoutines().find(r => r.id === runningRoutine.routineId)
-    const nextStatus = endReason === 'error' || endReason === 'aborted' ? 'error' : 'ok'
-    const baseSummary = routineNow?.lastSummary?.replace(/（执行中）$/u, '') ?? '例行任务执行'
-    this.commitRoutineFields(runningRoutine.routineId, {
-      lastStatus: nextStatus,
-      lastSummary: nextStatus === 'ok' ? `${baseSummary}（已完成）` : `${baseSummary}（执行异常：${endReason}）`,
-    })
+    const runningRoutines = this.currentRoutineRunsBySession.get(sessionId)
+    if (runningRoutines === undefined || runningRoutines.length === 0) return
+    this.currentRoutineRunsBySession.delete(sessionId)
+    // BUG-836: mirror dispatch-coordinator — only `completed` (or a legacy undefined reason) is success.
+    const nextStatus = endReason === undefined || endReason === 'completed' ? 'ok' : 'error'
+    for (const runningRoutine of runningRoutines) {
+      const routineNow = this.getRoutines().find(r => r.id === runningRoutine.routineId)
+      const baseSummary = routineNow?.lastSummary?.replace(/（执行中）$/u, '') ?? '例行任务执行'
+      this.commitRoutineFields(runningRoutine.routineId, {
+        lastStatus: nextStatus,
+        lastSummary: nextStatus === 'ok' ? `${baseSummary}（已完成）` : `${baseSummary}（执行异常：${endReason}）`,
+      })
+    }
   }
 
   /** V4-S3: Return declarative Routines from `<cabinetHome>/shared/routines.json`. */
@@ -102,6 +206,29 @@ export class RoutineCoordinator {
   /** V4-S3: Return the first enabled `desk-inbox` routine, if any. */
   findEnabledInboxRoutine(): RoutineSpec | undefined {
     return this.getRoutines().find(r => r.enabled && r.trigger === 'desk-inbox')
+  }
+
+  /**
+   * BUG-841: converge `lastStatus: 'running'` rows left behind by a previous process.
+   * A run started in this process still has a pending/current entry, so it is never touched.
+   */
+  private recoverStaleRunningRoutines(routines: readonly RoutineSpec[]): RoutineSpec[] {
+    const activeRoutineIds = new Set<string>()
+    for (const pending of this.pendingRoutineRunsBySession.values()) {
+      for (const item of pending) activeRoutineIds.add(item.routineId)
+    }
+    for (const current of this.currentRoutineRunsBySession.values()) {
+      for (const item of current) activeRoutineIds.add(item.routineId)
+    }
+    const next = routines.map((routine) => {
+      if (routine.lastStatus !== 'running' || activeRoutineIds.has(routine.id)) return routine
+      const baseSummary = routine.lastSummary?.replace(/（执行中）$/u, '') ?? '例行任务执行'
+      return { ...routine, lastStatus: 'error' as const, lastSummary: `${baseSummary}（服务重启中断）` }
+    })
+    if (next.some((routine, index) => routine !== routines[index])) {
+      saveRoutines(this.ctx.cabinetHost.dataDir, next)
+    }
+    return next
   }
 
   private currentRoutineSync(): Promise<ReadonlyMap<string, string>> | undefined {
@@ -134,7 +261,13 @@ export class RoutineCoordinator {
     const schedSvc = this.ctx.get('schedule')
     if (schedSvc === undefined || typeof schedSvc.list !== 'function' || typeof schedSvc.create !== 'function') return syncErrors
 
-    const routines = this.getRoutines()
+    const loadedRoutines = loadRoutines(host.dataDir)
+    if (loadedRoutines.kind !== 'ok') {
+      // BUG-837: a corrupt routines.json is NOT an empty routine list — never prune native schedules from it.
+      this.log.warn(`routines.json is unreadable (${loadedRoutines.kind}); skipping routine schedule sync`)
+      return syncErrors
+    }
+    const routines = this.recoverStaleRunningRoutines(loadedRoutines.value)
     const seatSessions = new Set<string>()
     // BUG-380: also scan disabled seats' currentSessionId so toggling a seat off cleans its native schedules.
     for (const s of manifest.seats) {
@@ -184,12 +317,19 @@ export class RoutineCoordinator {
         if (row.weekdays !== undefined && a !== b) return false
       }
       if (sched.kind === 'cron' && row.expression !== undefined && row.expression !== sched.expression) return false
+      // BUG-840: a timeZone change must rebuild the native schedule (alias-equivalent zones stay matched).
+      if (row.timeZone !== undefined && !sameTimeZone(row.timeZone, sched.timeZone)) return false
       return true
     }
 
     let dirty = false
     const next: RoutineSpec[] = []
     const claimedRowIdsBySession = new Map<string, Set<string>>()
+    // BUG-834: identity is scheduleId. Title matching is only a legacy fallback when the title is unique.
+    const titleCounts = new Map<string, number>()
+    for (const r of routines) titleCounts.set(r.title, (titleCounts.get(r.title) ?? 0) + 1)
+    const hasUniqueTitle = (r: RoutineSpec): boolean => (titleCounts.get(r.title) ?? 0) === 1
+    const deletedRowIds = new Set<string>()
 
     for (const r of routines) {
       if (r.trigger !== 'schedule') {
@@ -197,10 +337,15 @@ export class RoutineCoordinator {
         continue
       }
       const assignedSeat = r.seatId !== undefined ? manifest.seats.find(s => s.id === r.seatId) : undefined
-      // BUG-380: if a routine explicitly targets a disabled seat, pause its native schedule instead of falling back to primary.
-      const targetSeat = assignedSeat !== undefined
-        ? (assignedSeat.disabled === true ? undefined : assignedSeat)
-        : primary
+      const missingSeat = r.seatId !== undefined && assignedSeat === undefined
+      // BUG-380 + BUG-844: an explicitly targeted seat that is disabled OR no longer exists must never fall back to primary.
+      const targetSeat = r.seatId === undefined
+        ? primary
+        : (assignedSeat !== undefined && assignedSeat.disabled !== true ? assignedSeat : undefined)
+      if (missingSeat) {
+        syncErrors.set(r.id, `Unknown seat "${r.seatId}".`)
+        this.log.warn(`routine ${r.id} targets unknown seat ${r.seatId}; its schedule will not run`)
+      }
       let targetSid = targetSeat?.currentSessionId
       let seatEnsureFailed = false
       if (r.enabled && targetSeat !== undefined && targetSid === undefined) {
@@ -221,18 +366,31 @@ export class RoutineCoordinator {
         }
       }
       const expectedTitle = `[Routine] ${r.title}`
-      const targetRows = targetSid !== undefined ? (existingBySession.get(targetSid) ?? []) : []
-      const matched = targetRows.find(row => (r.scheduleId && String(row.id) === r.scheduleId) || row.title === expectedTitle)
+      const targetRows = (targetSid !== undefined ? (existingBySession.get(targetSid) ?? []) : [])
+        .filter(row => !deletedRowIds.has(String(row.id)))
+      const isClaimedOnTarget = (rowId: string): boolean =>
+        targetSid !== undefined && (claimedRowIdsBySession.get(targetSid)?.has(rowId) ?? false)
+      const idMatch = r.scheduleId !== undefined
+        ? targetRows.find(row => String(row.id) === r.scheduleId && !isClaimedOnTarget(String(row.id)))
+        : undefined
+      const titleMatch = r.scheduleId === undefined && hasUniqueTitle(r)
+        ? targetRows.find(row => row.title === expectedTitle && !isClaimedOnTarget(String(row.id)))
+        : undefined
+      const matched = idMatch ?? titleMatch
 
       if (seatEnsureFailed) {
         next.push(r)
       } else if (r.enabled && targetSid !== undefined) {
         for (const [otherSid, otherRows] of existingBySession) {
           for (const row of otherRows) {
-            if (otherSid !== targetSid && (String(row.id) === r.scheduleId || row.title === expectedTitle)) {
+            if (deletedRowIds.has(String(row.id))) continue
+            const sameId = r.scheduleId !== undefined && String(row.id) === r.scheduleId
+            const legacyTitle = r.scheduleId === undefined && hasUniqueTitle(r) && row.title === expectedTitle
+            if (otherSid !== targetSid && (sameId || legacyTitle)) {
               if (typeof schedSvc.edit === 'function') {
                 await deleteScheduleById(schedSvc, String(row.id)).catch(() => {})
               }
+              deletedRowIds.add(String(row.id))
             }
           }
         }
@@ -255,6 +413,7 @@ export class RoutineCoordinator {
         } else {
           if (matched !== undefined && typeof schedSvc.edit === 'function') {
             await deleteScheduleById(schedSvc, String(matched.id)).catch(() => {})
+            deletedRowIds.add(String(matched.id))
           }
           const payload = toRoutineSchedulePayload(r)
           if (payload !== undefined) {
@@ -280,10 +439,14 @@ export class RoutineCoordinator {
       } else {
         for (const [, rows] of existingBySession) {
           for (const row of rows) {
-            if ((r.scheduleId !== undefined && String(row.id) === r.scheduleId) || row.title === expectedTitle) {
+            if (deletedRowIds.has(String(row.id))) continue
+            const sameId = r.scheduleId !== undefined && String(row.id) === r.scheduleId
+            const legacyTitle = r.scheduleId === undefined && hasUniqueTitle(r) && row.title === expectedTitle
+            if (sameId || legacyTitle) {
               if (typeof schedSvc.edit === 'function') {
                 await deleteScheduleById(schedSvc, String(row.id)).catch(() => {})
               }
+              deletedRowIds.add(String(row.id))
             }
           }
         }
@@ -450,6 +613,9 @@ export class RoutineCoordinator {
     const manifest = host.getManifest()
     const primary = resolvePrimarySeat(manifest)
     const assignedSeat = routine.seatId !== undefined ? manifest.seats.find(s => s.id === routine.seatId) : undefined
+    if (routine.seatId !== undefined && assignedSeat === undefined) {
+      throw new CabinetDomainError('INVALID', 409, `无法运行「${routine.title}」：负责专席（${routine.seatId}）不存在或已被删除。`)
+    }
     if (assignedSeat?.disabled === true) {
       throw new CabinetDomainError('INVALID', 409, `无法运行「${routine.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
     }

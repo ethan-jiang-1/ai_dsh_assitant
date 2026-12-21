@@ -89,7 +89,7 @@ function aliasMatchesPart(part: string, alias: string): boolean {
 function sectionsOfHeading(heading: string): readonly MemoSection[] {
   const normalized = normalizeHeading(heading).toLowerCase()
   if (normalized === '' || NEGATED_HEADING_RE.test(normalized)) return []
-  const parts = normalized.split(/\s*(?:&|＆|、|\/|和|与)\s*/u).filter(part => part !== '')
+  const parts = normalized.split(/\s*(?:&|＆|、|,|，|\/|和|与|\band\b)\s*/u).filter(part => part !== '')
   const hits = new Set<MemoSection>()
   for (const section of MEMO_SECTIONS) {
     const aliases = MEMO_SECTION_ALIASES[section].map(alias => alias.toLowerCase())
@@ -129,7 +129,9 @@ function classifyPlaceholder(line: string, match: string): Backfill | undefined 
   const remainder = line.slice(index + match.length).trim()
   const words = remainder.replace(/[，。；;,.!?！？\s]+$/u, '').length
   if (remainder === '' || words < 6) return undefined
-  if (!BACKFILL_EVIDENCE_RE.test(remainder) && !BACKFILL_ACTORS_RE.test(remainder)) return undefined
+  // BUG-803: a bare colon is not evidence that the gap is actionable. Require BOTH the detail
+  // evidence (what is missing) and an actor/impact marker (who fills it) before calling it a backfill.
+  if (!BACKFILL_EVIDENCE_RE.test(remainder) || !BACKFILL_ACTORS_RE.test(remainder)) return undefined
   return { line: 0, text: line.trim(), match, detail: remainder.slice(0, 120) }
 }
 

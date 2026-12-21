@@ -8,8 +8,8 @@
  */
 import { extname } from 'node:path'
 import { SafeBoundaryFs } from '../safety/fs.ts'
-import { asRelativePath } from '../safety/paths.ts'
-import { parseCitationLocator } from './citations.ts'
+import { asRelativePath, type RelativePath } from '../safety/paths.ts'
+import { citationPathCandidates, parseCitationLocator } from './citations.ts'
 import { extractDocumentLines, extractDocumentText, formatDocumentLineWindow, isBinaryDocumentExtension } from './document-reader.ts'
 import type { DeliverableBundleView, DeliverableFileView } from '../types.ts'
 
@@ -160,12 +160,11 @@ export function readDeliverableBundle(
   }
 }
 
-/** Read a single regular file inside a deliverable bundle, rejecting traversal and symlink escape. */
-export function readDeliverableFile(
+function readDeliverableFileContent(
   workspace: string,
   dir: string,
   file: string,
-): DeliverableFileView | DeliverableReadError {
+): { readonly ok: true; readonly path: string; readonly content: string } | DeliverableReadError {
   const valid = validateBundleDir(dir)
   if (!valid.ok) return valid
   const relFile = asRelativePath(file.trim())
@@ -180,8 +179,34 @@ export function readDeliverableFile(
     const detail = 'reason' in read ? read.reason : read.kind
     return { ok: false, reason: `artifact refused (${read.kind}): ${detail}` }
   }
-  const bounded = truncateText(read.value)
-  return { ok: true, path: full.value, content: bounded.content, truncated: bounded.truncated }
+  return { ok: true, path: full.value, content: read.value }
+}
+
+/** Read a single regular file inside a deliverable bundle, rejecting traversal and symlink escape. */
+export function readDeliverableFile(
+  workspace: string,
+  dir: string,
+  file: string,
+): DeliverableFileView | DeliverableReadError {
+  const full = readDeliverableFileContent(workspace, dir, file)
+  if (!full.ok) return full
+  const bounded = truncateText(full.content)
+  return { ok: true, path: full.path, content: bounded.content, truncated: bounded.truncated }
+}
+
+/**
+ * Read one regular file inside a deliverable bundle WITHOUT the 262,144-char preview cap.
+ * Host-side integrity checks only (receipt SHA-256 matching / full-text number assessment);
+ * UI and model previews must keep using {@link readDeliverableFile}.
+ */
+export function readDeliverableFileExact(
+  workspace: string,
+  dir: string,
+  file: string,
+): DeliverableFileView | DeliverableReadError {
+  const full = readDeliverableFileContent(workspace, dir, file)
+  if (!full.ok) return full
+  return { ok: true, path: full.path, content: full.content, truncated: false }
 }
 
 function parseCitedTarget(rawTarget: string): {
@@ -243,23 +268,43 @@ export function readCitedSource(
 ): DeliverableFileView | DeliverableReadError {
   const parsed = parseCitedTarget(target)
   if (!parsed.ok) return parsed
-  // BUG-412: decode URL-encoded relative paths (e.g. `inbox/Q3%20Budget.csv`) before workspace fencing.
-  let decodedFile = parsed.file
-  if (decodedFile.includes('%')) {
-    try { decodedFile = decodeURIComponent(decodedFile) } catch { return { ok: false, errorCode: 'invalid', reason: `invalid URI escape in citation "${parsed.file}"` } }
+  // BUG-797 / BUG-804: try the literal spelling first and the URL-decoded spelling second. A
+  // literal `%` filename stays readable while `%20` still decodes; existence decides.
+  const relativeCandidates: RelativePath[] = []
+  let invalidReason: string | undefined
+  for (const candidate of citationPathCandidates(parsed.file)) {
+    const rel = asRelativePath(candidate)
+    if (rel.kind === 'ok') relativeCandidates.push(rel.value)
+    else invalidReason ??= rel.reason
   }
-  const rel = asRelativePath(decodedFile)
-  if (rel.kind !== 'ok') return { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${rel.reason}` }
+  if (relativeCandidates.length === 0) {
+    return { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${invalidReason ?? parsed.file}` }
+  }
   const opened = SafeBoundaryFs.open({ root: workspace, label: 'the project workspace' })
   if (opened.kind !== 'ok') return { ok: false, errorCode: 'unreadable', reason: `workspace unreadable (${opened.kind})` }
   const fs = opened.value
-  const resolved = fs.resolveRegularFile(rel.value)
-  if (resolved.kind !== 'ok') {
-    const detail = 'reason' in resolved ? resolved.reason : resolved.kind
-    const errorCode = resolved.kind === 'absent' ? 'not_found' : resolved.kind === 'escaped' ? 'escaped' : 'unreadable'
-    return { ok: false, errorCode, reason: `cited source refused (${resolved.kind}): ${detail}` }
+  let rel: RelativePath | undefined
+  let resolved: { readonly kind: 'ok'; readonly value: string } | undefined
+  let failure: DeliverableReadError | undefined
+  for (const candidate of relativeCandidates) {
+    const result = fs.resolveRegularFile(candidate)
+    if (result.kind === 'ok') {
+      rel = candidate
+      resolved = result
+      break
+    }
+    const detail = 'reason' in result ? result.reason : result.kind
+    const errorCode: NonNullable<DeliverableReadError['errorCode']> = result.kind === 'absent'
+      ? 'not_found'
+      : result.kind === 'escaped' ? 'escaped' : 'unreadable'
+    const next = { ok: false as const, errorCode, reason: `cited source refused (${result.kind}): ${detail}` }
+    if (failure === undefined || (failure.errorCode === 'not_found' && errorCode !== 'not_found')) failure = next
   }
-  const ext = extname(rel.value).toLowerCase()
+  if (rel === undefined || resolved === undefined) {
+    if (invalidReason !== undefined) return { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${invalidReason}` }
+    return failure ?? { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${parsed.file}` }
+  }
+  const ext = extname(rel).toLowerCase()
   let rawText: string
   let extractedTruncated = false
   let startLine = 1
@@ -270,8 +315,8 @@ export function readCitedSource(
       return { ok: false, errorCode: 'unreadable', reason: extracted.error }
     }
     if (extracted.lines.length === 0) {
-      rawText = `[Empty ${extracted.format.toUpperCase()} document: ${rel.value}]`
-      extractedTruncated = extracted.budgetExceeded
+      rawText = `[Empty ${extracted.format.toUpperCase()} document: ${rel}]`
+      extractedTruncated = extracted.budgetExceeded || (extracted.omittedCells ?? 0) > 0
     } else {
       binaryHighlight = parsed.highlightLines ?? locateHighlightLine(extracted.lines.join('\n'), parsed.page, parsed.section)
       if (binaryHighlight !== undefined && binaryHighlight[0] > 400) {
@@ -282,14 +327,15 @@ export function readCitedSource(
         maxLines: 500,
         maxChars: 64_000,
         budgetExceeded: extracted.budgetExceeded,
+        ...(extracted.omittedCells !== undefined ? { omittedCells: extracted.omittedCells } : {}),
       })
       rawText = win.content
       extractedTruncated = win.truncated
     }
   } else if (OPAQUE_BINARY_EXTENSIONS.has(ext)) {
-    return { ok: false, errorCode: 'unreadable', reason: `binary file "${rel.value}" cannot be previewed as text` }
+    return { ok: false, errorCode: 'unreadable', reason: `binary file "${rel}" cannot be previewed as text` }
   } else {
-    const read = fs.readText(rel.value)
+    const read = fs.readText(rel)
     if (read.kind !== 'ok') {
       const detail = 'reason' in read ? read.reason : read.kind
       const errorCode = read.kind === 'absent' ? 'not_found' : read.kind === 'escaped' ? 'escaped' : 'unreadable'
@@ -301,7 +347,7 @@ export function readCitedSource(
   const highlightLines = binaryHighlight ?? parsed.highlightLines ?? locateHighlightLine(bounded.content, parsed.page, parsed.section)
   return {
     ok: true,
-    path: rel.value,
+    path: rel,
     content: bounded.content,
     truncated: extractedTruncated || bounded.truncated,
     ...(startLine > 1 ? { startLine } : {}),

@@ -65,7 +65,7 @@ async function setupRoutesHarness() {
       summary: '2/2 算术核验通过', authorSeatId: 'finance', author: '财务与数据官',
       checks: [{ label: '营收合计', value: '¥1,300 万', ok: true }],
       // BUG-116: the declared number must be re-derivable from the delivered text.
-      arithmetic: { figures: [{ label: '营收（算术）', value: 1300, script: '1000+300' }] },
+      arithmetic: { figures: [{ label: '营收（算术）', value: 13_000_000, script: '10000000+3000000' }] },
     }),
     'utf8',
   )
@@ -494,9 +494,9 @@ describe('authenticated /api/cabinet.* host routes', () => {
           // BUG-135: a seat-written check row the host cannot recompute keeps its text but loses
           // the green tick — only the arithmetic appendix below earns one.
           { label: '营收合计', value: '¥1,300 万' },
-          { label: '营收（算术）', value: '1,300', ok: true },
+          { label: '营收（算术）', value: '13,000,000', ok: true },
         ],
-        // BUG-116: the host re-derived 1,300 from the delivered memo, so the record keeps its weight.
+        // BUG-116: the host re-derived 13,000,000 from the delivered memo, so the record keeps its weight.
         trust: 'host-recomputed',
       })
       const src = await h.call('/api/cabinet.source?target=sources/q3.csv:L2-L2&dir=deliverables/2026-q3-brief')
@@ -934,7 +934,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
         summary: '1/1 通过',
         checks: [{ label: '人工核对', value: '通过', ok: true }],
         // The number appears in the text, so the old code kept host trust — but 1000+200 is 1200.
-        arithmetic: { figures: [{ label: '合计', value: 1300, script: '1000+200' }] },
+        arithmetic: { figures: [{ label: '合计', value: 13_000_000, script: '10000000+2000000' }] },
       }), 'utf8')
 
       const deliv = await h.call('api/cabinet.deliverable?dir=deliverables/2026-arith-forge')

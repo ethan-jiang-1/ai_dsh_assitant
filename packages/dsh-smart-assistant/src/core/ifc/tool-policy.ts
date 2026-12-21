@@ -20,6 +20,7 @@ import {
   WORKFLOW_TOOLS,
   isBrowserMcpTool,
   isBrowserOrWebTool,
+  tierIncludes,
 } from './tool-catalog.ts'
 
 /** Action risk level enforced by Sentinel `ToolPolicy` across pre-execute hooks and sync guards. */
@@ -170,7 +171,9 @@ const NO_TAINT: ResolvedToolPolicyTaint = {
 }
 
 /** Names in the canonical tool catalog (host-own / inherited native / guarded runtime). */
-const KNOWN_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set(TOOL_CATALOG.map(entry => entry.name))
+const TOOL_CATALOG_BY_NAME: ReadonlyMap<string, (typeof TOOL_CATALOG)[number]> = new Map(
+  TOOL_CATALOG.map(entry => [entry.name, entry]),
+)
 
 /**
  * Built-in baseline Sentinel policy rules covering hard redlines and out-of-the-box native/Playwright surfaces.
@@ -613,38 +616,35 @@ function evaluateMcpResourceTool(
 
   const wildcardEntries = matchingWildcardEntries(snapshot, server)
   const resourceEntries = matchingResourceEntries(snapshot, server)
-  const ceilingEntries = [...wildcardEntries, ...resourceEntries, ...explicitEntries]
-  if (ceilingEntries.length > 0) {
-    const ceilingDecision = mergeMatchingEntries(ceilingEntries, seat.preset, `${toolName}(server="${server}")`)
-    if (!ceilingDecision.allowed) return ceilingDecision
-    if (resourceEntries.length > 0) return ceilingDecision
-    return {
-      ...ceilingDecision,
-      // Resource list/read defaults to read unless resource-specific or server-wide rules tighten risk.
-      risk: ceilingDecision.risk === 'external-approval' && wildcardEntries.every(w => w.risk !== 'external-approval')
-        ? 'read'
-        : ceilingDecision.risk,
-    }
-  }
-
+  // BUG-823: the per-tool allowed entries of the server must take part in the merge even when a
+  // wildcard/resource ceiling exists — otherwise their strictest risk / requiresCleanOrigin is
+  // silently dropped the moment an `mcp__<server>__*` rule is present.
   const perTool = evaluateServerToolPatterns(snapshot, seat, server)
-  if (!perTool.anyAllowed) {
+  // BUG-826: a bare `read_mcp_resource` rule is NOT a server-level authorization. Only an entry
+  // bound to this server (wildcard / mcp-resource:<server> / per-tool / explicit with mcpServer)
+  // may grant access to `arguments.server`.
+  const serverBoundExplicit = explicitEntries.filter(entry => entry.mcpServer === server)
+  const serverEntries = [...wildcardEntries, ...resourceEntries, ...perTool.allowedEntries, ...serverBoundExplicit]
+
+  if (serverEntries.length === 0) {
     return {
       allowed: false,
       risk: 'deny',
       taint: NO_TAINT,
-      matchedRuleIds: [],
+      matchedRuleIds: explicitEntries.map(e => e.id),
       reason: `MCP 资源服务 "${server}" 未在 Sentinel ToolPolicy 中授权给当前席位档位（${seat.preset}），已 fail-closed 拒绝。`,
     }
   }
 
-  // BUG-690: derive the strictest server-tool risk and full taint semantics (including
-  // requiresCleanOrigin) instead of downgrading to read/[[clean origin false]].
-  return mergeMatchingEntries(
-    [...perTool.allowedEntries, ...explicitEntries],
+  const merged = mergeMatchingEntries(
+    [...serverEntries, ...explicitEntries.filter(entry => entry.mcpServer !== server)],
     seat.preset,
     `MCP 资源服务 "${server}"`,
   )
+  if (!merged.allowed) return merged
+  // BUG-826: MCP resource content is untrusted external data whatever the rule spelling is
+  // (`read_mcp_resource` does not start with `mcp__`, so the compile-time mcpLike default missed it).
+  return { ...merged, taint: { ...merged.taint, producesUntrusted: true } }
 }
 
 /**
@@ -797,11 +797,26 @@ export function evaluateToolPolicy(
     return mergeMatchingEntries(serverGrants, seat.preset, `工具 ${toolName}`)
   }
 
+  // BUG-825: TOOL_CATALOG.tiers is the physical tier ceiling for known native tools. The old
+  // no-rule default returned `allowed: true` without ever reading the catalog entry, so sealed
+  // still allowed browser_*/schedule_*/ask_user_question. The ceiling also holds when a rule
+  // exists: a user rule may tighten but never widen a tier.
+  const catalogEntry = TOOL_CATALOG_BY_NAME.get(toolName)
+  if (catalogEntry !== undefined && !tierIncludes(catalogEntry, seat.preset)) {
+    return {
+      allowed: false,
+      risk: 'deny',
+      taint: NO_TAINT,
+      matchedRuleIds: matched.map(e => e.id),
+      reason: `工具 ${toolName} 不在当前隔离档位（${seat.preset}）的物理上限内（TOOL_CATALOG tiers）。`,
+    }
+  }
+
   if (matched.length === 0) {
     // BUG-745: a known native tool with no explicit rule keeps the historical default (allowed);
     // a tool name that is in neither the catalog nor any rule (e.g. a new native tool from a DSH
     // upgrade) is fail-closed on every tier instead of silently inheriting `risk: read`.
-    if (!KNOWN_NATIVE_TOOL_NAMES.has(toolName)) {
+    if (catalogEntry === undefined) {
       return {
         allowed: false,
         risk: 'deny',
