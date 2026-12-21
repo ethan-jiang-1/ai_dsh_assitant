@@ -82,6 +82,7 @@ Before the first full run, call `pnpm check:quick` (`build` → `typecheck` → 
 | `packages/dsh-smart-assistant/package.json`, `bootstrap.mjs`, `patches/**`, `README.md` | `pnpm pack-parity && pnpm release-smoke && pnpm bootstrap-guards-smoke` |
 | `packages/dsh-smart-assistant/src/client/`, `probes/cdp/` | `pnpm cdp:journeys` (plus `pnpm e2e:ui` when inspecting visuals) |
 | `checks/`, `tools/`, `tsconfig*.json` | `pnpm typecheck && pnpm probe:gates` |
+| High-risk runtime/security/state surfaces (`core/{ifc,knowledge,verify}`, `core/roster/{matters,dispatches,rotation,pack,capabilities,routines}.ts`, `host/routes/`, `host/*-coordinator.ts`, `host/host-fs-gateway.ts`, `client/contract/api.ts`, or P0/P1 fixes) | Run [commit-adversarial-review](../commit-adversarial-review/SKILL.md) (fresh-context 4-shot falsification) before committing |
 | Any multi-file / remediation goal (`>= 3` files) | Confirm an active `_backlog/` card tracks every slice before closing (`pnpm verify`) |
 
 Optional local safety net: `pnpm install-hooks -- --install` wires `.git/hooks/pre-push` to run `pnpm typecheck && pnpm verify:fast` and flag any high-blast-radius change surfaces above automatically (`CABINET_HOOK_STRICT=1` enforces them cleanly).
