@@ -492,32 +492,56 @@ export function looksLikeLocalPath(value: string): boolean {
  * write-verb axis.
  *
  * @param args - Raw tool arguments.
- * @param maxDepth - Recursion limit for nested objects/arrays (default 4).
  * @returns Trimmed candidate values, de-duplicated, in first-seen order.
  */
-export function extractUnkeyedPathCandidates(args: Record<string, unknown>, maxDepth = 4): readonly string[] {
+export function extractUnkeyedPathCandidates(args: Record<string, unknown>): readonly string[] {
+  return scanUnkeyedPathCandidates(args).values
+}
+
+/** Node budget for argument-value walks: exhausted → truncated (callers fail closed). */
+export const ARG_WALK_NODE_BUDGET = 20_000
+
+export interface ArgValueScan {
+  readonly values: readonly string[]
+  readonly truncated: boolean
+}
+
+/**
+ * Value-driven unkeyed-path scan (BUG-663) with a node budget instead of a recursion depth cap
+ * (BUG-743): an argument value nested deeper than 4 levels used to be skipped silently, so the
+ * same `~/.ssh/id_rsa` passed shallow (DENIED) and deep (ALLOWED). A truncated walk is reported
+ * to the caller so the guard can refuse instead of silently missing the value.
+ */
+export function scanUnkeyedPathCandidates(
+  args: Record<string, unknown>,
+  nodeBudget = ARG_WALK_NODE_BUDGET,
+): ArgValueScan {
   const out: string[] = []
   const seen = new Set<string>()
-  const walk = (node: unknown, depth: number): void => {
-    if (depth > maxDepth) return
+  const queue: unknown[] = [args]
+  let visited = 0
+  let truncated = false
+  for (let i = 0; i < queue.length; i += 1) {
+    visited += 1
+    if (visited > nodeBudget) { truncated = true; break }
+    const node = queue[i]
     if (typeof node === 'string') {
       const trimmed = node.trim()
       if (trimmed !== '' && !seen.has(trimmed) && looksLikeLocalPath(trimmed)) {
         seen.add(trimmed)
         out.push(trimmed)
       }
-      return
+      continue
     }
     if (Array.isArray(node)) {
-      for (const item of node) walk(item, depth + 1)
-      return
+      for (const item of node) queue.push(item)
+      continue
     }
     if (node !== null && typeof node === 'object') {
-      for (const value of Object.values(node as Record<string, unknown>)) walk(value, depth + 1)
+      for (const value of Object.values(node as Record<string, unknown>)) queue.push(value)
     }
   }
-  walk(args, 0)
-  return out
+  return { values: out, truncated }
 }
 
 const URL_KEYS = new Set([
@@ -528,6 +552,18 @@ const INVISIBLE_URL_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2060\uFEF
 
 /** Extract URL-like arguments (direct keys plus nested URL-schemed strings, BUG-351). */
 export function extractUrlArgs(args: Record<string, unknown>): readonly string[] {
+  return scanUrlArgs(args).values
+}
+
+/**
+ * URL-like argument scan with a node budget instead of a depth cap (BUG-744): a URL nested
+ * deeper than 5 levels used to be skipped silently (bypassing SSRF / confidentialRead outbound
+ * checks). `truncated` lets the guard fail closed when the budget is exhausted.
+ */
+export function scanUrlArgs(
+  args: Record<string, unknown>,
+  nodeBudget = ARG_WALK_NODE_BUDGET,
+): ArgValueScan {
   const out: string[] = []
   const seen = new Set<string>()
   const push = (value: string): void => {
@@ -537,25 +573,32 @@ export function extractUrlArgs(args: Record<string, unknown>): readonly string[]
       out.push(trimmed)
     }
   }
-  const walk = (node: unknown, depth: number, inUrlKey: boolean): void => {
-    if (node === null || node === undefined || depth > 5) return
+  const queue: Array<{ readonly node: unknown; readonly inUrlKey: boolean }> = [{ node: args, inUrlKey: false }]
+  let visited = 0
+  let truncated = false
+  for (let i = 0; i < queue.length; i += 1) {
+    visited += 1
+    if (visited > nodeBudget) { truncated = true; break }
+    const entry = queue[i]
+    if (entry === undefined) continue
+    const { node, inUrlKey } = entry
+    if (node === null || node === undefined) continue
     if (typeof node === 'string') {
       const normalized = node.replace(INVISIBLE_URL_CHARS, '').trim()
       if (inUrlKey || EMBEDDED_SCHEME_RE.test(normalized)) {
         push(node)
       }
-      return
+      continue
     }
     if (Array.isArray(node)) {
-      for (const item of node) walk(item, depth + 1, inUrlKey)
-      return
+      for (const item of node) queue.push({ node: item, inUrlKey })
+      continue
     }
     if (typeof node === 'object') {
       for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-        walk(v, depth + 1, URL_KEYS.has(k))
+        queue.push({ node: v, inUrlKey: URL_KEYS.has(k) })
       }
     }
   }
-  walk(args, 0, false)
-  return out
+  return { values: out, truncated }
 }

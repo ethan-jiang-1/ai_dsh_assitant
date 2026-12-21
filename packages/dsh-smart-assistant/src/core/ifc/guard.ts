@@ -24,8 +24,8 @@ import {
   credentialSegmentOf,
   expandTildePath,
   extractToolPathArgs,
-  extractUnkeyedPathCandidates,
-  extractUrlArgs,
+  scanUnkeyedPathCandidates,
+  scanUrlArgs,
   isForbiddenAuthorizedDir,
   isInsideDir,
   resolveCanonicalSync,
@@ -318,8 +318,18 @@ export function checkHardGuardSync(
   const isPublicWebOrBrowser = isBrowserOrWebTool(toolName)
     || policyDecision.channelKind === 'browser'
     || policyDecision.channelKind === 'web-fetch'
+  // BUG-744: walk URL-like argument values with a node budget (not a depth cap) and fail closed
+  // when the budget is exhausted instead of silently missing a nested URL.
+  const urlScan = scanUrlArgs(args)
+  if (urlScan.truncated) {
+    return formatThreePartRefusal({
+      reason: `工具 ${toolName} 的参数结构过于复杂，无法完成 URL 围栏检查（fail-closed）。`,
+      impact: '已同步阻断本次调用，避免深层嵌套参数绕过 SSRF / 机密外联 URL 检查。',
+      howToFix: '请简化工具参数结构后重试，或把 URL 放在顶层已知参数里。',
+    })
+  }
   const hasHttpUrlArg = toolName.startsWith('mcp__')
-    && extractUrlArgs(args).some(u => /^https?:\/\//iu.test(normalizeUrlCandidate(u)))
+    && urlScan.values.some(u => /^https?:\/\//iu.test(normalizeUrlCandidate(u)))
 
   // 3b. Dual-mounted Lite-IFC session taint enforcement (BUG-620 + BUG-638 + requiresCleanOrigin backstop)
   if (ctx.sessionTaint !== undefined) {
@@ -404,7 +414,7 @@ export function checkHardGuardSync(
   // `read_mcp_resource`, and scheme/SSRF-only checks for ordinary non-browser companion MCP tools (BUG-627 + BUG-638).
   const isWebOrBrowser = isPublicWebOrBrowser
   const isMcpResource = toolName === 'read_mcp_resource'
-  for (const url of extractUrlArgs(args)) {
+  for (const url of urlScan.values) {
     const normalizedUrl = normalizeUrlCandidate(url)
     if (isMcpResource) {
       if (!isAllowedMcpResourceUri(url)) {
@@ -477,8 +487,18 @@ export function checkHardGuardSync(
   // `/graphql` would be mistaken for a host path (the regression BUG-653 fixed). Every DENY rule
   // (credentials, control plane, sessions, confidential vault, sibling advisors, host-owned
   // files, read-only authorized dirs) applies regardless of existence.
+  // BUG-743: the unkeyed value walk is bounded by a node budget, not a recursion depth cap;
+  // exhausted budget → fail closed (never silently skip a deep path value).
+  const unkeyedScan = isMcpTool ? scanUnkeyedPathCandidates(args) : { values: [] as readonly string[], truncated: false }
+  if (unkeyedScan.truncated) {
+    return formatThreePartRefusal({
+      reason: `工具 ${toolName} 的参数结构过于复杂，无法完成路径围栏检查（fail-closed）。`,
+      impact: '已同步阻断本次调用，避免深层嵌套参数绕过凭据/控制面/跨密级路径围栏。',
+      howToFix: '请简化工具参数结构后重试，或把本地路径放在顶层已知参数里。',
+    })
+  }
   const unkeyedPathArgs = isMcpTool
-    ? extractUnkeyedPathCandidates(args).filter(candidate => !keyedPathArgs.includes(candidate))
+    ? unkeyedScan.values.filter(candidate => !keyedPathArgs.includes(candidate))
     : []
   const fenceTargets: ReadonlyArray<{ readonly raw: string; readonly unkeyed: boolean }> = [
     ...keyedPathArgs.map(raw => ({ raw, unkeyed: false })),

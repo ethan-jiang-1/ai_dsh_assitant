@@ -27,8 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-743](BUG-743-mcp-unkeyed-path-fence-depth-4-bypass.md) | P1 | contract | 排查中 | MCP 参数值路径围栏在嵌套深度 >4 时静默放弃：`{meta:{x:{y:{z:{w: ~/.ssh/id_rsa}}}}}` 放行 |
-| [BUG-744](BUG-744-mcp-url-fence-depth-5-bypass-ssrf.md) | P1 | contract | 排查中 | MCP 参数 URL 围栏在嵌套深度 >5 时静默放弃：深层 `http://169.254.169.254/…` 跳过 SSRF 与机密外联检查 |
 | [BUG-745](BUG-745-unknown-native-tool-default-allow-sealed.md) | P1 | contract | 排查中 | 未列入策略的原生工具默认放行（含 cabinet-sealed）：DSH 升级新增的工具直接穿透物理天花板 |
 | [BUG-746](BUG-746-commitments-ledger-missing-write-fence.md) | P1 | contract | 排查中 | shared/commitments.md 不在宿主写入围栏：普通席可用 write 直接改写注入全席热记忆的承诺账本 |
 | [BUG-747](BUG-747-session-reference-direct-child-skips-clearance.md) | P1 | audit | 排查中 | @session 引用：直系子会话在保密级别检查之前直接放行，internal 席可读 confidential 子席原文 |

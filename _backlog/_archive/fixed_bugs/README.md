@@ -96,6 +96,8 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-738](BUG-738-is-session-draggable-fail-open-empty-sessions.md) | sessionsById 为空时 isSessionDraggable fail-open | 2026-12-21 |
 | [BUG-741](BUG-741-seat-yaml-overlay-drops-retired-session-ids-restart.md) | seat.yaml 覆盖层丢弃 retiredSessionIds：轮转旧章重启后回落 primary-topic（BUG-714/726 回归） | 2026-12-21 |
 | [BUG-742](BUG-742-corrupt-knowledge-index-overwritten-downgrade.md) | 损坏的 index.yaml 被下一次 ingest 静默覆盖并降级：confidential/external-untrusted → internal/curated | 2026-12-21 |
+| [BUG-743](BUG-743-mcp-unkeyed-path-fence-depth-4-bypass.md) | MCP 参数值路径围栏在嵌套深度 >4 时静默放弃：`{meta:{x:{y:{z:{w: ~/.ssh/id_rsa}}}}}` 放行 | 2026-12-21 |
+| [BUG-744](BUG-744-mcp-url-fence-depth-5-bypass-ssrf.md) | MCP 参数 URL 围栏在嵌套深度 >5 时静默放弃：深层 `http://169.254.169.254/…` 跳过 SSRF 与机密外联检查 | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |
