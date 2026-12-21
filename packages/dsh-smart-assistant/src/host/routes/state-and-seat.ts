@@ -809,8 +809,7 @@ export async function handlePostSeat(
         const capsChanged = capabilitySignature(nextCaps) !== capabilitySignature(existingCaps)
         const currentSessionId = existing.currentSessionId
         const liveSession = currentSessionId !== undefined && existing.disabled !== true
-        if (nextPreset === existing.preset && (capsChanged || nextClearance !== existing.clearance) && liveSession
-          && currentSessionId !== undefined) {
+        if (nextPreset === existing.preset && (capsChanged || nextClearance !== existing.clearance) && liveSession) {
           const blank = await blankSeatSession(ctx, currentSessionId)
           if (blank !== true) {
             return jsonRes({ ok: false, errorCode: 'rotation_required', error: '能力/密级变更需要先为该席位开启新篇章；当前活会话仍在使用旧能力。' }, 409)

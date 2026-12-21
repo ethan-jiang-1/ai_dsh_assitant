@@ -119,7 +119,7 @@ describe('Round-4 R7: inbox dispatch concurrency', () => {
     const originalFollowup = agent!.followup.bind(agent!)
     Reflect.set(agent!, 'followup', (...args: Parameters<typeof originalFollowup>) => {
       followups += 1
-      return originalFollowup(...args)
+      originalFollowup(...args)
     })
     try {
       const [r1, r2] = await Promise.all([

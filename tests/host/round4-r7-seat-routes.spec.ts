@@ -52,7 +52,7 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
 
     // If blankness cannot be established the gate stays fail-closed.
     const sc = h.ctx.sessionController
-    const originalList = sc.list
+    const originalList = sc.list.bind(sc)
     Reflect.set(sc, 'list', async () => {
       throw new Error('session list unavailable')
     })
