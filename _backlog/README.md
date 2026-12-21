@@ -63,7 +63,7 @@ frontmatter `status` 是当前阶段的唯一家——一个值，只在带守�
 | 位置 | 放什么 | 文件约定 |
 |---|---|---|
 | [issues/](issues/README.md) | 尚未结束的问题 | `YYMMDD-<slug>.md`；新卡正文可写 `Feature` / `Task` / `未定`，旧卡不回填 |
-| [bugs/](bugs/README.md) | 这次不修的缺陷 | `BUG-<NNN>-<slug>.md`；下一个号在其 README |
+| [bugs/](bugs/README.md) | 这次不修的缺陷 | `BUG-<编号>-<slug>.md`（整数编号，999 之后照常进四位）；下一个号在其 README |
 | [research/](research/README.md) | 卡片需要的较长依据 | 按研究题分目录 `YYMMDD-<slug>/`；题名页带 `status`/`opened` 与 `> 状态 / 问题 / 消费者 / 产出的卡 / 结论`，材料 `YYMMDD-<slug>.md` |
 | [methods/](methods/README.md) | 各步骤按需使用的方法 | 留在原处，持续改进 |
 | [triggers.md](triggers.md) | 工作里会自然遇到的重新讨论条件 | 延后不自动加行，按该表规则收录 |

@@ -1,6 +1,6 @@
 ---
 name: report-bug
-description: 本仓「报 bug」的唯一含义——在 `_backlog/bugs/` 建一张 BUG-NNN 卡，而不是在对话里描述，也不是往 runtime/tmp 写一份报告。当发现缺陷、被要求「报 bug」「登记问题」「列问题清单」「先别修，记下来」，或在审计与复盘中确认了任何这次不修的缺陷时使用。
+description: 本仓「报 bug」的唯一含义——在 `_backlog/bugs/` 建一张 `BUG-<编号>` 卡（十进制整数号，999 之后照常进四位），而不是在对话里描述，也不是往 runtime/tmp 写一份报告。当发现缺陷、被要求「报 bug」「登记问题」「列问题清单」「先别修，记下来」，或在审计与复盘中确认了任何这次不修的缺陷时使用。
 whenToUse: 发现缺陷且这次不修，或被要求报 bug / 登记 / 列清单时。当场修掉的缺陷不建卡。
 ---
 
@@ -8,7 +8,7 @@ whenToUse: 发现缺陷且这次不修，或被要求报 bug / 登记 / 列清�
 
 ## 一句话
 
-**「报 bug」在本仓只有一个意思：`_backlog/bugs/` 里多一张 `BUG-NNN-<slug>.md`，并在 [`README.md`](../../../_backlog/bugs/README.md) 的活跃清单里多一行。**
+**「报 bug」在本仓只有一个意思：`_backlog/bugs/` 里多一张 `BUG-<编号>-<slug>.md`，并在 [`README.md`](../../../_backlog/bugs/README.md) 的活跃清单里多一行。**
 
 对话里的总结不是报 bug，`runtime/tmp/` 下的报告文件也不是——前者随上下文滚掉，后者随会话消失，而卡会留下。
 

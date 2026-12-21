@@ -6,7 +6,7 @@ whenToUse: A bug card exists in _backlog/bugs/ (排查中, 修复就绪, or 修�
 
 # Fix a DSH plugin defect: contract, boundary, mechanism, falsifier
 
-**Input:** an active bug card (`_backlog/bugs/BUG-<NNN>-<slug>.md`) with observed symptoms, severity and current state.
+**Input:** an active bug card (`_backlog/bugs/BUG-<编号>-<slug>.md`) with observed symptoms, severity and current state.
 **Output:** the minimal fix at the owning layer, a red-first permanent regression verified by falsification, sibling surface check, updated card evidence (`## 复现`, `## 根因`, `## 修好定义`, `## 修复关联`, `审查：`, `去向：`), and the card archived in `_archive/fixed_bugs/` as `已修`.
 
 This method executes inside the state machine and authorization rules owned by [bugs/README](../bugs/README.md) and [_backlog/AGENTS](../AGENTS.md). Evidence commands and lanes come from [docs/testing](../../docs/testing.md) and [docs/reference/commands](../../docs/reference/commands.md); DSH plugin discipline lives in [docs/policy](../../docs/policy.md). Do not duplicate those tables here.
