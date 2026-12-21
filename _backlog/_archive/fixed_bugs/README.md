@@ -125,6 +125,8 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-764](BUG-764-localize-verify-meta-leaves-english-field-names.md) | `localizeVerifyMetaZh` 只换动词不换字段名：zh 里仍有「checks 字段格式非法」「totals 字段格式非法」 | 2026-12-21 |
 | [BUG-772](BUG-772-leftover-1-dui-1-wording-in-zh-ui.md) | 术语表已定「1v1 直连/对话 → 单独对话」，但 zh UI 仍有「1 对 1 专项沟通」「1 对 1 专属对话」两处残留 | 2026-12-21 |
 | [BUG-773](BUG-773-search-shortcut-hint-wrong-on-non-mac.md) | 看板搜索的按钮 title 说 `Alt+Ctrl+K`（Mac 说 `Alt+⌘K`），实际快捷键是 `Alt+K`（裸 K 也接受） | 2026-12-21 |
+| [BUG-770](BUG-770-gate-4-misses-cabinet-general-forbidden-plugin.md) | Gate 4 的物理隔离扫描漏了 cabinet-general 预设：往 general 塞 `dsh-tool-bash` 也不报错（只查 external/sealed） | 2026-12-21 |
+| [BUG-771](BUG-771-gate-13-skips-cjk-repo-path.md) | Gate 13 的 REPO_PATH_RE 只认 ASCII：唯一带中文的已跟踪路径 `_dist/安装手册.md` 永远不会被校验 | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

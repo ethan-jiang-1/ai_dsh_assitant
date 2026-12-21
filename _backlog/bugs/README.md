@@ -27,8 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-770](BUG-770-gate-4-misses-cabinet-general-forbidden-plugin.md) | P2 | gate | 排查中 | Gate 4 的物理隔离扫描漏了 cabinet-general 预设：往 general 塞 `dsh-tool-bash` 也不报错（只查 external/sealed） |
-| [BUG-771](BUG-771-gate-13-skips-cjk-repo-path.md) | P2 | gate | 排查中 | Gate 13 的 REPO_PATH_RE 只认 ASCII：唯一带中文的已跟踪路径 `_dist/安装手册.md` 永远不会被校验 |
 
 ## 缺陷卡模板
 

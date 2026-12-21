@@ -33,7 +33,7 @@ opened: 2026-12-21
 | R4 安全围栏邻格 | 已完成 | BUG-745, BUG-746, BUG-747, BUG-748 | `tests/core/round3-r4-security-neighbors.spec.ts` 4/4（修前 4/4 红）；相邻 policy/taint suite 32/32 绿 |
 | R5 归档/排序邻格 | 已完成 | BUG-750, BUG-751, BUG-752, BUG-765, BUG-766, BUG-767, BUG-768, BUG-769 | 2 个新 spec 文件 8/8（修前 8/8 红）；相关 Round-2 suite 23/23 绿 |
 | R6 中文化 | 已完成 | BUG-749, BUG-753, BUG-754, BUG-755, BUG-756, BUG-757, BUG-758, BUG-759, BUG-760, BUG-761, BUG-762, BUG-763, BUG-764, BUG-772, BUG-773 | 4 个新 spec 文件 + 2 个既有 suite 更新；修前 13/13 红（pure/render/checks），修后全绿 |
-| R7 门禁 | 待推进 | BUG-770, BUG-771 | |
+| R7 门禁 | 已完成 | BUG-770, BUG-771 | `tests/checks/round3-r7-gates.test.ts` 2/2（修前 2/2 红） |
 | R8 全量收口 | 待推进 | 33/33 归档 + `pnpm check` + verify | |
 
 ## 验收标准

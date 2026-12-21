@@ -256,6 +256,14 @@ export function presetIsolationProblems(input: {
     if (!presets.has(tier)) problems.push(`bundle patches: missing required tier preset "${tier}"`)
   }
 
+  // BUG-770: cabinet-general also has a physical matrix (no tool-web / shell / goal / session query).
+  const generalForbidden = new Set([...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-general']].map(s => `@deepseek-ai/${s}`))
+  for (const plugin of presets.get('cabinet-general') ?? []) {
+    if (typeof plugin.name === 'string' && generalForbidden.has(plugin.name)) {
+      problems.push(`cabinet-general: forbidden plugin ${plugin.name} breaks physical capability isolation`)
+    }
+  }
+
   const externalForbidden = new Set([...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-external']].map(s => `@deepseek-ai/${s}`))
   for (const plugin of presets.get('cabinet-external') ?? []) {
     if (typeof plugin.name === 'string' && externalForbidden.has(plugin.name)) {

@@ -27,7 +27,8 @@ const REPO_PATH_RE = new RegExp(
   '^(?:AGENTS\\.md|README\\.md|CLAUDE\\.md|package\\.json|pnpm-workspace\\.yaml|'
   + 'tsconfig[^/`\\s]*\\.json|vitest\\.config\\.ts|'
   + '(?:packages|docs|notes|_backlog|tests|checks|probes|tools|snapshots|vendor|_dist|\\.agents)'
-  + '/[A-Za-z0-9_./-]+)(?::\\d+(?:-\\d+)?|#[^\\s`]+)?$',
+  + '/[\\p{L}\\p{N}_./-]+)(?::\\d+(?:-\\d+)?|#[^\\s`]+)?$',
+  'u',
 )
 const CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/
 

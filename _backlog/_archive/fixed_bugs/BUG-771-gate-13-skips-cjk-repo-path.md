@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-21
 source: gate
@@ -7,7 +7,7 @@ source: gate
 
 # BUG-771：Gate 13 的 REPO_PATH_RE 只认 ASCII：唯一带中文的已跟踪路径 `_dist/安装手册.md` 永远不会被校验
 
-> 严重级别：P2（`checks/gates/docs-collab.ts:26-31` 的字符类是 `[A-Za-z0-9_./-]+`，`_dist/安装手册.md` 不匹配 → 文件丢失/改名时 docs 里的反引号路径不会红）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P2（`checks/gates/docs-collab.ts:26-31` 的字符类是 `[A-Za-z0-9_./-]+`，`_dist/安装手册.md` 不匹配 → 文件丢失/改名时 docs 里的反引号路径不会红）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/checks/round3-r7-gates.test.ts` 2/2 绿（修前 2/2 红） ｜ 去向：none
 
 ## 抓法
 
@@ -38,3 +38,15 @@ source: gate
 - 方案 A：把正则字符类扩为 Unicode 路径（如 `\p{L}\p{N}_./-` + u flag）（代价：小）。
 - 方案 B：不再用正则猜「像路径的文本」，改为对 docs 反引号内容做 existence probe（代价：要处理非路径反引号）。
 - 方案 C：显式白名单登记非 ASCII 路径并单独校验（代价：要维护）。
+
+## 修好定义
+
+- 值域：`REPO_PATH_RE` 现在匹配 `_dist/安装手册.md` 等含 Unicode 字母/数字的仓内路径；缺失时 Gate 13 报 `does not exist`，存在时通过。`tests/checks/round3-r7-gates.test.ts` 的 `it('BUG-771 Gate 13 sees the CJK tracked path _dist/安装手册.md')`。
+- 表示：正则字符类 `[A-Za-z0-9_./-]+` → `[\p{L}\p{N}_./-]+`（u flag）。
+- 时序：docs 反引号路径巡检立即生效。
+- 相反证据：`tests/checks/geometry-invariants.test.ts` 等既有 Gate 13 测试绿。
+
+## 修复落地（2026-12-21）
+
+- 变更：`checks/gates/docs-collab.ts` 的 REPO_PATH_RE 改 Unicode 字符类 + u flag。
+- 回归：新增 BUG-771 it（修前红 → 修后绿）。

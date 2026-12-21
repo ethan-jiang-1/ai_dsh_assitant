@@ -733,8 +733,16 @@ const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [
   'dsh-tool-schedule',
 ] as const
 
-/** Native DSH plugin slugs (under the host vendor scope) forbidden on isolated presets (enforced by Gate 4). */
-export const TIER_FORBIDDEN_PLUGIN_SLUGS: Readonly<Record<'cabinet-external' | 'cabinet-sealed', ReadonlySet<string>>> = {
+/**
+ * Native DSH plugin slugs (under the host vendor scope) forbidden per tier (enforced by Gate 4).
+ * BUG-770: cabinet-general must also be covered — its matrix says no tool-web / shell / goal /
+ * cross-session query plugin (schedule is allowed there, so the list is not the external set).
+ */
+export const TIER_FORBIDDEN_PLUGIN_SLUGS: Readonly<Record<'cabinet-general' | 'cabinet-external' | 'cabinet-sealed', ReadonlySet<string>>> = {
+  'cabinet-general': new Set([
+    'dsh-tool-web', 'dsh-tool-bash', 'dsh-tool-pwsh', 'dsh-browser-use',
+    'dsh-tool-session-query', 'dsh-tool-goal', 'dsh-command-goal',
+  ]),
   'cabinet-external': new Set(EXTERNAL_FORBIDDEN_PLUGIN_SLUGS),
   'cabinet-sealed': new Set(['dsh-tool-web', ...EXTERNAL_FORBIDDEN_PLUGIN_SLUGS]),
 }
