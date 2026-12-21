@@ -1,0 +1,48 @@
+---
+status: 待落地
+opened: 2026-12-21
+---
+
+# 收口：Round-4 72 项缺陷（BUG-774–BUG-845）系统性修复
+
+> 立卡：2026-12-21 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 授权：用户 2026-12-21 明示「好啊，bug都得修啊，你就计划计划，看怎么系统性地把它们修好。然后 set up goal 推动落地，静默自主执行，遇到困难自行克服。」——本批全部 72 张（含 2 张 P0 与触及 docs 合同 / 门禁 / 公开行为的例外面）的放行依据。goal：`goal-12994086-e47f-44bd-91a0-56d44d462149`。
+
+**问题与期望结果：** Round-4 审计开出 72 张缺陷卡（`BUG-774`–`BUG-845`：2 P0 + 15 P1 + 55 P2），全部停 `排查中`。期望：按 9 个批次逐张复核根因、写 `## 修好定义` 四轴、落红→绿回归 → `修复就绪` → `修复落地` → `已修` 归档；最终 `pnpm check` 全绿、`vendor/dsh` 零改动、安全边界不放松、不改坏已有契约。
+
+**当前情况：** 审计收口在 `cca02a1`；`_backlog/bugs/README.md` Next BUG ID = 846；活跃 72 张；`pnpm verify:fast` 16 passed / 1 skipped。修复按下方切片推进，每片独立提交锚点。
+
+**未决问题：** 无阻件。
+
+**下一步：** 按 ## 切片台账 逐片推进；每片先写 `## 修好定义` 四轴、翻 `修复就绪`，再落红测 → 修 → 绿 → 翻 `修复落地` → 归档。
+
+## 已知与未决
+
+- 红线：`vendor/dsh` 只读（Gate 5）；`ui-sidebar` 永不禁用；安全合同不放松；不改其它契约。
+- 修复顺序：先 P0/安全（R1–R2），再知识库/verify/成长（R3–R5），再 roster/routes/coordinators（R6–R8），再 client/i18n（R9），最后全量收口（R10）。
+- 每张卡 `## 修好定义` 按四轴：值域 / 表示 / 时序 / 相反证据；每轴给 `it()` id 或「不适用 + 理由」。
+- 反假绿：新回归测试必须见过红（记录 pre-fix 红）；修复后相关 suite + 最终 `pnpm check` 全绿。
+- 测试资产：新回归落 `tests/core/round4-*.spec.ts` / `tests/host/round4-*.spec.ts` / `tests/client/round4-*.spec.ts`；对「相反证据」里把 bug 固化成期望的旧断言，按合同裁决改写并在卡内写明。
+- 证据：Round-4 探针住 `runtime/tmp/scratch/round4/`（scratch）；卡内已内联逐字输出。
+
+## 切片台账
+
+| 片 | 状态 | 范围 | 证据 |
+|---|---|---|---|
+| R1 P0 知识隔离（BUG-782, 783） | 待推进 | `core/knowledge/catalog.ts`、`core/ifc/paths.ts` | |
+| R2 IFC 安全围栏（BUG-823–826） | 待推进 | `core/ifc/{tool-policy,paths,tool-catalog}.ts`、Gate 4 | |
+| R3 知识库其余（BUG-784–794） | 待推进 | `core/knowledge/*`、`host/growth-coordinator.ts`、`host/host-fs-gateway.ts` | |
+| R4 verify（BUG-795–805） | 待推进 | `core/verify/*`、`host/verify-tool.ts` | |
+| R5 growth/dream/memory（BUG-806–812） | 待推进 | `host/dream-coordinator.ts`、`core/growth/sleep.ts`、`host/growth-coordinator.ts`、`core/brain/proposals.ts` | |
+| R6 roster（BUG-813–822） | 待推进 | `core/roster/*` | |
+| R7 routes（BUG-827–833） | 待推进 | `host/routes/*`、`host/roster-bridge.ts`、`host/memory-write-facade.ts` | |
+| R8 coordinators（BUG-834–845） | 待推进 | `routine-coordinator.ts`、`inbox-watcher.ts`、`diagnostics-command.ts`、`schedule-helpers.ts` 等 | |
+| R9 client/i18n（BUG-774–781） | 待推进 | `client/contract/{api,i18n-labels}.ts`、`client/board/action-board.tsx`、`client/conversation/sidebar-slots.tsx` 等 | |
+| R10 全量收口 | 待推进 | 72/72 归档 + `pnpm check` + verify | |
+
+## 验收标准
+
+1. 72/72 张卡 `git mv` 进 `_backlog/_archive/fixed_bugs/`，frontmatter `status: 已修`，状态行含 `审查：` 与 `去向：`，`## 修好定义` 非空且四轴齐全。
+2. 每张缺陷至少 1 条对应回归测试（修复前红 / 修复后绿）；缺陷卡 `## 修好定义` 能指到 `it()` id。
+3. `pnpm check` 全绿（build / typecheck / lint / dup / test / verify）；`pnpm verify` Gate 15 的 Next BUG ID 与盘上一致，`_backlog/bugs/` 活跃清单清空。
+4. 无 `vendor/dsh` 改动；无安全边界放松；`docs/` 合同同步时点准确。
