@@ -43,7 +43,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { sessionI
       const matter = findMatterBySession(state, sessionId)
       if (matter != null) {
         const running = (state.activeDispatches ?? []).some(d => d.matterId === matter.matterId && isDispatchRunning(d))
-        const waiting = matter.status === 'waiting_approval' || (state.activeDispatches ?? []).some(d => d.matterId === matter.matterId && d.status === 'waiting_approval')
+        const waiting = matter.status === 'waiting_approval' || (state.activeDispatches ?? []).some(d => d.matterId === matter.matterId && isDispatchAlert(d))
         const unread = isMatterUnread(matter)
         const titleTail = matter.pendingQuestion ? t(' · 待你回答', ' · Awaiting your answer')
           : unread ? t(' · 有新回复，点开查看', ' · New reply, open to clear')

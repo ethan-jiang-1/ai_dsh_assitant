@@ -16,7 +16,7 @@ import { registerMatterCards } from './conversation/matter-cards'
 import { registerSessionViews } from './conversation/session-views'
 import { registerSidebarSlots } from './conversation/sidebar-slots'
 import { registerSubagentPreviewComposer } from './conversation/subagent-preview-composer'
-import { CabinetClientStore, isDispatchRunning } from './contract/api'
+import { CabinetClientStore, isDispatchAlert, isDispatchRunning } from './contract/api'
 import type { ClientContext } from './contract/contracts'
 import { bindLocaleSource } from './contract/i18n'
 import { registerToastOverlay } from './contract/primitives'
@@ -62,7 +62,7 @@ function registerClientPolling(ctx: ClientContext, store: CabinetClientStore): v
       const st = store.getSnapshot()
       // Only a real running/approval handoff justifies the 2 s cadence. Unread/active matters are
       // sticky user state and used to pin the client to 30 heavy polls/minute indefinitely.
-      const fast = (st.activeDispatches ?? []).some(d => isDispatchRunning(d) || d.status === 'waiting_approval')
+      const fast = (st.activeDispatches ?? []).some(d => isDispatchRunning(d) || isDispatchAlert(d))
       pollTimer = setTimeout(() => {
         pollTimer = undefined
         if (!ac.signal.aborted && !(typeof document !== 'undefined' && document.hidden)) void store.refresh(true).finally(schedule)

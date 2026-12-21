@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-752：并发 `closeAndArchiveMatter` 两次都过 archived 守卫：await 后再 commit，第二次又把 updatedAt 刷新（BUG-728 残留）
 
-> 严重级别：P1（BUG-728 的 `if (current.status === archived) return current` 在 await consolidateSessionNow 之前判，之后重新 `getMatterById` 再写 archived + updatedAt；并发两次调用都过守卫 → archived commits: 2）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P1（BUG-728 的 `if (current.status === archived) return current` 在 await consolidateSessionNow 之前判，之后重新 `getMatterById` 再写 archived + updatedAt；并发两次调用都过守卫 → archived commits: 2）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/host/round3-r5-archive-neighbors.spec.ts` 4/4 绿（修前 4/4 红）· `tests/client/round3-r5-client-order.spec.ts` 4/4 绿（修前 4/4 红）· 相关 Round-2 suite 23/23 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -41,3 +41,15 @@ source: contract
 - 方案 A：在 await 之后、commit 之前重新读 latest 并再判 `if (latest.status === 'archived') return latest`（代价：小）。
 - 方案 B：`host.commitMatter` 对 archived 状态做「不刷新 updatedAt」的合并守卫（与 BUG-750 的收口合并）。
 - 方案 C：对同一 matterId 的 close 加 in-flight 锁/去重（代价：要新状态）。
+
+## 修好定义
+
+- 值域：同一 matter 并发两次 `closeAndArchiveMatter` → 只发生 1 次 archived commit，`updatedAt` 不再第二次推进；顺序重入（BUG-728）保持 no-op。`tests/host/round3-r5-archive-neighbors.spec.ts` 的 `it('BUG-752 concurrent closeAndArchiveMatter commits archived only once (updatedAt not re-bumped)')`。
+- 表示：await consolidateSessionNow 之后重新读 latest 并再判 `status === 'archived'` → 直接 return latest。
+- 时序：并发两次都过首判 → 只有先完成者提交；后到者 await 后看到 archived 直接返回。
+- 相反证据：`tests/host/round2-r1-archive-ownership.spec.ts` 7/7 仍绿（BUG-728 顺序重入仍 no-op）。
+
+## 修复落地（2026-12-21）
+
+- 变更：`host/matter-coordinator.ts` 的 `closeAndArchiveMatter` 在 `await consolidateSessionNow` 之后重读 latest，若已 archived 直接返回。
+- 回归：`tests/host/round3-r5-archive-neighbors.spec.ts` 的 BUG-752 it（修前红 → 修后绿）。

@@ -913,7 +913,9 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       })
       host.trackDiskWrite(persistWork)
       await persistWork
-      lastReflectedCount.set(sid, seq)
+      // BUG-765: only a valid-JSON consolidation advances the watermark; a garbage/degraded
+      // output must remain retryable (BUG-731's own definition: valid JSON before advancing).
+      if (applied.validJson) lastReflectedCount.set(sid, seq)
       return {
         validJson: applied.validJson,
         degraded: applied.degraded,

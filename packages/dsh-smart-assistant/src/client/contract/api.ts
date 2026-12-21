@@ -200,7 +200,6 @@ export class CabinetClientStore {
   private readonly listeners = new Set<() => void>()
   private readonly probedSids = new Map<string, number>()
   private mutationEpoch = 0; private activeMutations = 0; private droppedRefresh = false; private refreshSeq = 0
-  private matterSeq = 0; private lastAppliedMatterSeq = 0
   private focusSeq = 0
   constructor(private readonly fetchFn: FetchLike = (input, init) => fetch(input, init)) {}
   readonly getSnapshot = (): CabinetStateSnapshot => this.snapshot
@@ -341,16 +340,28 @@ export class CabinetClientStore {
   runRoutine(id: string): Promise<{ routine: RoutineSpec; sessionId?: string; seatId: string; skipped?: boolean; notice?: string }> { return this.routineOp('run', { id }) }
   createRoutine(routine: Record<string, unknown>): Promise<RoutineSpec> { return this.routineOp<{ routine: RoutineSpec }>('create', { routine }).then(r => r.routine) }
   deleteRoutine(id: string): Promise<void> { return this.routineOp('delete', { id }).then(() => undefined) }
+  /**
+   * Merge server matter records by `updatedAt` (BUG-751/766): a full-list response can be taken
+   * at an unknown commit order, and client request seq is NOT commit order. A per-matter
+   * `updatedAt` comparison is order-independent — a stale response can never overwrite a newer
+   * record, and a late-arriving fresher response is still applied.
+   */
+  private mergeMatters(incoming: readonly MatterRecord[]): void {
+    const byId = new Map((this.snapshot.matters ?? []).map(m => [m.matterId, m] as const))
+    for (const m of incoming) {
+      const prev = byId.get(m.matterId)
+      if (prev === undefined || m.updatedAt > prev.updatedAt) byId.set(m.matterId, m)
+    }
+    this.publish({ ...this.snapshot, matters: [...byId.values()] })
+  }
   private matterOp(action: string, body: Record<string, unknown>): Promise<MatterRecord> {
-    const seq = ++this.matterSeq
     return this.postMut<{ matter: MatterRecord; matters?: readonly MatterRecord[] }>(
       'matter', { action, ...body },
       (res) => {
-        // Round-2 BUG-735: concurrent batch closes can arrive out of order. Ignore a stale full-list
-        // snapshot once a newer matter response has been applied (otherwise an old snapshot wins).
-        if (res.matters != null && seq < this.lastAppliedMatterSeq) return Promise.resolve()
-        if (res.matters != null) this.lastAppliedMatterSeq = seq
-        return this.applyOrRefresh('matters', res.matters)
+        if (res.matters != null) this.mergeMatters(res.matters)
+        else if (res.matter != null) this.mergeMatters([res.matter])
+        else return this.refresh(true)
+        return Promise.resolve()
       },
     ).then(r => r.matter)
   }
@@ -360,8 +371,10 @@ export class CabinetClientStore {
   answerMatterPendingItems(payload: { matterId: string; itemId?: string; answer?: string }): Promise<MatterRecord> { return this.matterOp('answer-pending', payload) }
   markMatterSeen(matterId: string): Promise<void> {
     return this.trackMutation(async () => {
-      const res = await callJson<{ matters?: readonly MatterRecord[] }>(this.fetchFn, 'matter', { action: 'seen', matterId })
-      if (res.matters != null) this.publish({ ...this.snapshot, matters: res.matters })
+      const res = await callJson<{ matter?: MatterRecord; matters?: readonly MatterRecord[] }>(this.fetchFn, 'matter', { action: 'seen', matterId })
+      // BUG-766: merge by updatedAt — a late `seen` snapshot can no longer clobber a newer archive.
+      if (res.matters != null) this.mergeMatters(res.matters)
+      else if (res.matter != null) this.mergeMatters([res.matter])
     })
   }
   setTurnIntent(sessionId: string, patch: { depthMode?: 'quick' | 'deep'; delegateSeatId?: string | null }): Promise<SessionTurnIntentView> {

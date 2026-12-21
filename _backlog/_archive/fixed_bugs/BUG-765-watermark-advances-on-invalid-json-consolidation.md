@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-765：水位仍会在「无效 JSON / 降级」巩固后推进：垃圾 JSON 只换一次 LLM 调用，后续 archive 不再重试（BUG-731 残留）
 
-> 严重级别：P2（BUG-731 把 `lastReflectedCount` 挪到 persist 之后，但 `applied.validJson === false` 的解析失败也算 persist 成功 → 水位照样推进，坏输出被当成功）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P2（BUG-731 把 `lastReflectedCount` 挪到 persist 之后，但 `applied.validJson === false` 的解析失败也算 persist 成功 → 水位照样推进，坏输出被当成功）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/host/round3-r5-archive-neighbors.spec.ts` 4/4 绿（修前 4/4 红）· `tests/client/round3-r5-client-order.spec.ts` 4/4 绿（修前 4/4 红）· 相关 Round-2 suite 23/23 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -37,3 +37,15 @@ source: contract
 - 方案 A：`if (applied.validJson) lastReflectedCount.set(sid, seq)`（降级时不推进）（代价：小）。
 - 方案 B：推进但记录 `degradedSeq` 并允许一次自动重试（代价：要多一个状态）。
 - 方案 C：把「解析失败」当作失败走 catch 路径，不进水位（代价：要统一错误语义）。
+
+## 修好定义
+
+- 值域：模型输出无效 JSON → `applied.validJson === false` → 不推进 `lastReflectedCount`；合法 JSON → 照旧推进；无 transcript/LLM 缺省等早退不受影响。`tests/host/round3-r5-archive-neighbors.spec.ts` 的 `it('BUG-765 an invalid-JSON consolidation does not advance the watermark, so a later archive retries')`。
+- 表示：水位只在 `applied.validJson === true` 后 set。
+- 时序：garbage JSON 首次 1 次 LLM 调用 → unarchive+archive → 第 2 次调用（重试）；有效 JSON 不重复。
+- 相反证据：`tests/host/round2-r1-archive-ownership.spec.ts` 的 BUG-731 测试（失败不推进 + idle retry）7/7 仍绿。
+
+## 修复落地（2026-12-21）
+
+- 变更：`host/brain-hooks.ts` 的 `lastReflectedCount.set(sid, seq)` 加 `if (applied.validJson)` 条件。
+- 回归：`tests/host/round3-r5-archive-neighbors.spec.ts` 的 BUG-765 it（修前红 → 修后绿）。

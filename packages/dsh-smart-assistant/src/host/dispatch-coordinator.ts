@@ -995,11 +995,15 @@ export class DispatchCoordinator {
           host.bindSubagentSeat(childSid, targetSeat.id, matter?.matterId)
           if (matter !== undefined) {
             const latestMatter = host.getMatterById(matter.matterId) ?? matter
-            host.commitMatter({
-              ...latestMatter,
-              updatedAt: nowIso(),
-              specialistChildren: { ...(latestMatter.specialistChildren ?? {}), [to]: childSid },
-            })
+            // BUG-750: never write an archived matter — the updatedAt bump would reopen the
+            // 30-day continuation window (same guard as syncMatterFromDispatch / BUG-719/728).
+            if (latestMatter.status !== 'archived') {
+              host.commitMatter({
+                ...latestMatter,
+                updatedAt: nowIso(),
+                specialistChildren: { ...(latestMatter.specialistChildren ?? {}), [to]: childSid },
+              })
+            }
           }
 
           const now = nowIso()
@@ -1236,7 +1240,8 @@ export class DispatchCoordinator {
             host.unbindSubagentSeat(childSid)
             if (matter !== undefined) {
               const latestMatter = host.getMatterById(matter.matterId)
-              if (latestMatter !== undefined) {
+              // BUG-750: skip the rollback write on an archived matter (updatedAt must not move).
+              if (latestMatter !== undefined && latestMatter.status !== 'archived') {
                 const { specialistChildren: oldChildren, ...matterRest } = latestMatter
                 const restChildren = oldChildren !== undefined && oldChildren[to] === childSid
                   ? (() => {

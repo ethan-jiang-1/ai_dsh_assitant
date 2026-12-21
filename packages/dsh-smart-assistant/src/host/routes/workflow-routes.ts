@@ -141,7 +141,7 @@ export async function handleTurnIntent(host: CabinetHostService, request: Reques
     }
     // BUG-353: forbid specialist 1v1 / non-dispatching sessions, self-delegation, and out-of-scope targets.
     const manifest = host.getManifest()
-    const sessionSeat = manifest.seats.find(s => s.currentSessionId === sessionId)
+    const sessionSeat = manifest.seats.find(s => s.currentSessionId === sessionId || (s.retiredSessionIds ?? []).includes(sessionId))
     const primary = resolvePrimarySeat(manifest)
     const authoritySeat = sessionSeat ?? primary
     if (sessionSeat !== undefined && !sessionSeat.canDispatch) {

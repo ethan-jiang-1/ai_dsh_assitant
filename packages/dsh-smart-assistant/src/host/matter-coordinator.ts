@@ -1049,6 +1049,9 @@ export class MatterCoordinator {
     }
 
     const latest = host.getMatterById(matterId) ?? current
+    // BUG-752: re-check after the consolidation await — a concurrent close may have archived it
+    // while this call was suspended; committing again would bump updatedAt and reopen the window.
+    if (latest.status === 'archived') return latest
     const archived: MatterRecord = {
       ...latest,
       ...(latest.status !== 'archived' ? { archivedFromStatus: latest.status } : {}),

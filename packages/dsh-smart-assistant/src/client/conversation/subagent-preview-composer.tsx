@@ -41,15 +41,17 @@ export interface SubagentPreviewComposerProps {
 
 function specialistChildKey(state: ReturnType<CabinetClientStore['getSnapshot']>): string {
   const ids: string[] = []
+  // BUG-768: the key must cover the seat / matter BINDING too, not only the child ids — a child
+  // rebound to another seat or matter has the same id but a different selector result.
   for (const m of state.matters ?? []) {
-    for (const cid of Object.values(m.specialistChildren ?? {})) {
-      if (cid) ids.push(cid)
+    for (const [seatId, cid] of Object.entries(m.specialistChildren ?? {})) {
+      if (cid) ids.push(`${cid}@${m.matterId}:${seatId}`)
     }
   }
   // Round-2 BUG-722: `findCabinetSpecialistChild` also resolves dispatch-only children; the
   // re-register key must cover that source too or the chain selector never re-runs for them.
   for (const d of [...(state.activeDispatches ?? []), ...(state.recentDispatches ?? [])]) {
-    if (d.childSessionId !== undefined && d.childSessionId !== '') ids.push(d.childSessionId)
+    if (d.childSessionId !== undefined && d.childSessionId !== '') ids.push(`${d.childSessionId}@${d.matterId ?? ''}:${d.toSeatId}`)
   }
   ids.sort()
   return ids.join(',')

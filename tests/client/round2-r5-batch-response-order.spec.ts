@@ -22,8 +22,10 @@ describe('Round-2 R5: batch response ordering', () => {
     const store = new CabinetClientStore(async (input, init) => {
       if (typeof input === 'string' && input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
         const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { matterId?: string }
-        const snapA = ms.map(m => (m.matterId === 'm1' ? { ...m, status: 'archived' } : m))
-        const snapB = ms.map(m => ({ ...m, status: 'archived' }))
+        // The real host bumps `updatedAt` on every archive transition (BUG-751); keep the mock faithful
+        // so the client's order-independent updatedAt merge is exercised instead of a tie.
+        const snapA = ms.map(m => (m.matterId === 'm1' ? { ...m, status: 'archived', updatedAt: '2026-12-03T04:00:00Z' } : m))
+        const snapB = ms.map(m => ({ ...m, status: 'archived', updatedAt: m.matterId === 'm1' ? '2026-12-03T04:00:00Z' : '2026-12-03T04:00:01Z' }))
         if (body.matterId === 'm1') {
           // m1's response was captured right after its commit (before m2) but arrives last.
           await new Promise((resolve) => { setTimeout(resolve, 30) })

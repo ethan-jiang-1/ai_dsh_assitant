@@ -102,6 +102,14 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-746](BUG-746-commitments-ledger-missing-write-fence.md) | shared/commitments.md 不在宿主写入围栏：普通席可用 write 直接改写注入全席热记忆的承诺账本 | 2026-12-21 |
 | [BUG-747](BUG-747-session-reference-direct-child-skips-clearance.md) | @session 引用：直系子会话在保密级别检查之前直接放行，internal 席可读 confidential 子席原文 | 2026-12-21 |
 | [BUG-748](BUG-748-sync-dispatch-error-paths-skip-taint-propagation.md) | 同步专席派单的错误收尾跳过污点传导：confidentialRead/untrustedInput 未置位即结束 | 2026-12-21 |
+| [BUG-750](BUG-750-dispatch-coordinator-archived-matter-updatedat-bump.md) | 归档后派单仍回写 updatedAt：`dispatch-coordinator.ts` 两处 commitMatter 无 archived 守卫，30 天续接窗口被重开 | 2026-12-21 |
+| [BUG-751](BUG-751-matter-seq-guard-drops-freshest-snapshot.md) | BUG-735 的新 matterSeq 守卫会丢掉更「新」的快照：请求序号不等于提交后的服务端快照新度 | 2026-12-21 |
+| [BUG-752](BUG-752-concurrent-close-archive-rebumps-updatedat.md) | 并发 `closeAndArchiveMatter` 两次都过 archived 守卫：await 后再 commit，第二次又把 updatedAt 刷新（BUG-728 残留） | 2026-12-21 |
+| [BUG-765](BUG-765-watermark-advances-on-invalid-json-consolidation.md) | 水位仍会在「无效 JSON / 降级」巩固后推进：垃圾 JSON 只换一次 LLM 调用，后续 archive 不再重试（BUG-731 残留） | 2026-12-21 |
+| [BUG-766](BUG-766-mark-matter-seen-bypasses-matter-seq-guard.md) | BUG-735 的 matterSeq 守卫漏了 `markMatterSeen`：迟到 seen 响应可把刚归档的 matters 快照盖回旧状态 | 2026-12-21 |
+| [BUG-767](BUG-767-interrupted-dispatch-not-alert-in-sidebar-dot-and-poll.md) | BUG-721 只修了 role-projection：侧栏 leading dot 与 2s 轮询仍只认 waiting_approval，`interrupted` 派单被当普通状态 | 2026-12-21 |
+| [BUG-768](BUG-768-subagent-preview-reregister-key-misses-seat-binding.md) | subagent 预览的 re-register key 只含 child session id：同一子会话被重绑到别的席位/事项时不会重新注册 | 2026-12-21 |
+| [BUG-769](BUG-769-turn-intent-authority-ignores-retired-session-ids.md) | turn-intent 的席位权限判定只认 currentSessionId：轮转旧章会回退到主理人的 canDispatch/canConsult | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |
