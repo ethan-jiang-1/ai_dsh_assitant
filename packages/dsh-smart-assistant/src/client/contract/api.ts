@@ -350,10 +350,7 @@ export class CabinetClientStore {
     const byId = new Map((this.snapshot.matters ?? []).map(m => [m.matterId, m] as const))
     for (const m of incoming) {
       const prev = byId.get(m.matterId)
-      // Host records always carry updatedAt; a missing one (test stubs / legacy) falls back to arrival order.
-      if (prev === undefined || m.updatedAt === undefined || prev.updatedAt === undefined || m.updatedAt > prev.updatedAt) {
-        byId.set(m.matterId, m)
-      }
+      if (prev === undefined || m.updatedAt > prev.updatedAt) byId.set(m.matterId, m)
     }
     this.publish({ ...this.snapshot, matters: [...byId.values()] })
   }
