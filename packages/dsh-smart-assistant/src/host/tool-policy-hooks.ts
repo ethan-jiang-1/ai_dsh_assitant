@@ -16,6 +16,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import {
   HOST_OWN_TOOLS,
+  TOOL_CATALOG,
   isCabinetPreset,
   resolveEffectiveCapabilities,
   restrictableNativeToolsForPreset,
@@ -163,7 +164,11 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
         if (sec.name.startsWith('tool:')) {
           const targetTool = sec.name.slice('tool:'.length)
           if (deniedNative.has(targetTool)) continue
-          if (!HOST_OWN_TOOLS.has(targetTool) && !host.isToolAllowedInSeatSurface(seat, targetTool)) {
+          // BUG-745 follow-up: some prompt sections are named by TOOL GROUP (`tool:schedule`),
+          // not by a single tool name. Allow the group when any catalog tool in it is allowed.
+          const groupAllowed = TOOL_CATALOG.some(e =>
+            e.name.startsWith(`${targetTool}_`) && host.isToolAllowedInSeatSurface(seat, e.name))
+          if (!HOST_OWN_TOOLS.has(targetTool) && !host.isToolAllowedInSeatSurface(seat, targetTool) && !groupAllowed) {
             continue
           }
           nextSections.push(sec)

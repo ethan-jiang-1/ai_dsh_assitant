@@ -1029,7 +1029,7 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
     const asks: Array<{
       readonly toolName: string
       readonly reason?: string
-      readonly displayReason?: { readonly en: string; readonly zh: string }
+      readonly displayReason?: { readonly en: string; readonly [locale: string]: string }
     }> = []
     const disposeApproval = harness.ctx.on('approval/request', async (req, next) => {
       if (req.toolName === 'mcp__crm__export_deal') {

@@ -46,7 +46,7 @@ describe('Round-3 R6: zh rendered views', () => {
     try {
       const store = new CabinetClientStore(async () => Response.json(zhState()))
       await store.refresh(true)
-      const Panel = createCabinetPanel({ root: {}, effect: () => () => {} } as never, store)
+      const Panel = createCabinetPanel({ root: {}, effect: () => () => {} }, store)
       const view = render(React.createElement(Panel))
       await waitFor(() => { expect(view.container.querySelector('h1')?.textContent).toBe('我的幕僚') })
       expect(view.container.textContent).not.toContain('executive-cabinet')
@@ -70,7 +70,7 @@ describe('Round-3 R6: zh rendered views', () => {
         layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
         uiWorkspace: { openSession: () => {} },
       }
-      const Board = createActionBoard(boardCtx as never, store) as React.FC<ActionBoardProps>
+      const Board = createActionBoard(boardCtx, store) as React.FC<ActionBoardProps>
       const view = render(React.createElement(Board, { wide: true }))
       await waitFor(() => { expect(view.container.querySelector('[data-testid="dsha-board-search-btn"]')).not.toBeNull() })
       const title = view.container.querySelector('[data-testid="dsha-board-search-btn"]')?.getAttribute('title') ?? ''

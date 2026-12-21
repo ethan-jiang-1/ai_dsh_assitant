@@ -1054,7 +1054,7 @@ export class MatterCoordinator {
     if (latest.status === 'archived') return latest
     const archived: MatterRecord = {
       ...latest,
-      ...(latest.status !== 'archived' ? { archivedFromStatus: latest.status } : {}),
+      archivedFromStatus: latest.status,
       status: 'archived',
       updatedAt: nowIso(),
     }

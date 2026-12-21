@@ -838,6 +838,10 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     // 2. Mid-tool user abort under `session-checkpoint-policy` + `timeout-policy` leaves durable logs and clean cabinet state.
     let toolStarted!: () => void
     const toolStartedPromise = new Promise<void>((resolve) => { toolStarted = resolve })
+    // BUG-745: an unknown native tool must be declared in the Sentinel ToolPolicy before use.
+    const disposeSlowPolicy = harness.host.registerToolPolicy('round3-slow-abort-test', [{
+      id: 'round3-slow-abort', match: 'cabinet_test_slow_abort', allowedTiers: ['cabinet-general'], risk: 'read',
+    }])
     const disposeSlowTool = harness.ctx.tools.register({
       name: 'cabinet_test_slow_abort',
       description: 'Test-only cancellable slow tool',
@@ -891,6 +895,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       expect(loadDispatchRecords(harness.dataDir).kind).toBe('ok')
     } finally {
       disposeSlowTool()
+      disposeSlowPolicy()
     }
   })
 

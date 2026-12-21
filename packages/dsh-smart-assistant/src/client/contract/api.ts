@@ -350,7 +350,10 @@ export class CabinetClientStore {
     const byId = new Map((this.snapshot.matters ?? []).map(m => [m.matterId, m] as const))
     for (const m of incoming) {
       const prev = byId.get(m.matterId)
-      if (prev === undefined || m.updatedAt > prev.updatedAt) byId.set(m.matterId, m)
+      // Host records always carry updatedAt; a missing one (test stubs / legacy) falls back to arrival order.
+      if (prev === undefined || m.updatedAt === undefined || prev.updatedAt === undefined || m.updatedAt > prev.updatedAt) {
+        byId.set(m.matterId, m)
+      }
     }
     this.publish({ ...this.snapshot, matters: [...byId.values()] })
   }
@@ -359,7 +362,7 @@ export class CabinetClientStore {
       'matter', { action, ...body },
       (res) => {
         if (res.matters != null) this.mergeMatters(res.matters)
-        else if (res.matter != null) this.mergeMatters([res.matter])
+        // Preserve BUG-399's catch-up refresh when a response carries no matters snapshot.
         else return this.refresh(true)
         return Promise.resolve()
       },

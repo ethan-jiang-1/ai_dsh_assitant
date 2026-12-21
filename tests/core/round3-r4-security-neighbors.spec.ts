@@ -116,11 +116,9 @@ describe('Round-3 R4: security-fence neighbours', () => {
     harnesses.push(harness)
     const chief = harness.host.getManifest().seats.find(s => s.primary)!
     const chiefAgent = harness.ctx.agents.get(chief.currentSessionId as never)!
-    const subagents = harness.ctx.subagents as unknown as {
-      startActivation: (...args: unknown[]) => Promise<unknown>
-    }
-    const origStart = subagents.startActivation
-    subagents.startActivation = async (spec: { childId?: unknown }) => {
+    const subagents = harness.ctx.subagents
+    const origStart = Reflect.get(subagents, 'startActivation')
+    Reflect.set(subagents, 'startActivation', async (spec: { childId?: unknown }) => {
       harness.host.taint.markConfidential(String(spec.childId), 'bug748:confidential-child')
       return {
         childId: spec.childId,
@@ -128,7 +126,7 @@ describe('Round-3 R4: security-fence neighbours', () => {
         result: Promise.resolve({ output: [], stopReason: 'error', diagnostic: 'boom' }),
         dispose: async () => {},
       }
-    }
+    })
     try {
       const res = await execTool(harness, chiefAgent, 'bug748-ask', 'cabinet_ask', {
         to: 'secretary', title: 'Taint on error', brief: 'trigger a sync error outcome', wait: true,
@@ -136,7 +134,7 @@ describe('Round-3 R4: security-fence neighbours', () => {
       expect((res.value as { status?: string }).status).toBe('error')
       expect(harness.host.taint.effective(String(chiefAgent.id)).confidentialRead).toBe(true)
     } finally {
-      subagents.startActivation = origStart
+      Reflect.set(subagents, 'startActivation', origStart)
     }
   })
 })
