@@ -6,9 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261221-ui-full-chinese-localization](261221-ui-full-chinese-localization.md) | Feature | 待落地 | UX/UI 全界面地道中文化、智力体术语统一与零英汉混杂治理（4 项口径已定，5 切片待落地） |
-| [261221-round3-adversarial-audit](261221-round3-adversarial-audit.md) | Task | 待落地 | Round-3 中文化新面 + Round-2 邻格对抗审计（目标 ≥20 张 P0/P1） |
-| [261221-round3-defect-remediation](261221-round3-defect-remediation.md) | Task | 待落地 | Round-3 33 项缺陷（BUG-741–BUG-773）系统性修复 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

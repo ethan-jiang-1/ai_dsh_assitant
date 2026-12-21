@@ -4,6 +4,9 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261221-ui-full-chinese-localization.md](261221-ui-full-chinese-localization.md) | 做现在 · UX/UI 全界面地道中文化、术语统一与零英汉混杂治理：5 切片全绿；Round-3 又补修中文化残留（BUG-749/753–764/772/773）；`pnpm check` 1031/1031 + 17/17 · 去向：none | 2026-12-21 |
+| [261221-round3-adversarial-audit.md](261221-round3-adversarial-audit.md) | 做现在 · Round-3 全界面中文化新面 + Round-2 邻格对抗审计：产出 33 张缺陷卡（1 P0 + 21 P1 + 11 P2），全部修复归档 · 去向：none | 2026-12-21 |
+| [261221-round3-defect-remediation.md](261221-round3-defect-remediation.md) | 做现在 · Round-3 33 项缺陷（BUG-741–BUG-773）全量修复：R1–R8 八片；9 个新 spec 文件；`pnpm check` 1031/1031 + 17/17；`_dist` 重导 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-21 |
 | [261221-sidebar-bento-visual-polish.md](261221-sidebar-bento-visual-polish.md) | 做现在 · 左栏三视角行动看板方案 B（Apple Bento 分舱卡片 + 莫兰迪徽章）视觉精修：S1–S3 全量落地，清除 9 处 `--dsha-text-size` 字号膨胀、重建 `12px` 分舱与内嵌焦点环、莫兰迪色徽章、浮层归档按钮与 `24px` 底部净空；`pnpm check` 965/965 + 17/17、`pnpm cdp:journeys` 12/12、`pnpm walk:dirty` 与实机目视验收全绿 · 去向：none | 2026-12-21 |
 | [261221-round2-defect-remediation.md](261221-round2-defect-remediation.md) | 做现在 · Round-2 第一轮 27 项缺陷（BUG-714–BUG-740，1 P0 / 20 P1 / 6 P2）全量修复：R1–R6 六片；9 个新测试文件 27 个 `it()`；`pnpm check` 143 files / 992 tests + 17/17 门禁全绿；`_dist` 重导 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-21 |
 | [261221-round2-first-round-adversarial-audit.md](261221-round2-first-round-adversarial-audit.md) | 做现在 · Round-2 第一轮对抗审计计划（RE-31 × RE-51 战术，S1–S7）：产出 27 张 P0/P1/P2 缺陷卡；全部已修复归档 · 去向：none | 2026-12-21 |
