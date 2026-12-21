@@ -470,7 +470,10 @@ export const activeDispatchesForMatter = (
   state: CabinetStateSnapshot,
   matter: Pick<MatterRecord, 'matterId' | 'sessionId'>,
 ): readonly DispatchRecord[] =>
-  (state.activeDispatches ?? []).filter(d => d.matterId === matter.matterId || d.fromSessionId === matter.sessionId)
+  (state.activeDispatches ?? []).filter(
+    d => (isDispatchRunning(d) || isDispatchAlert(d))
+      && (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId),
+  )
 export interface MatterDispatchAttention {
   readonly dispatches: readonly DispatchRecord[]
   readonly runningDispatch: DispatchRecord | undefined
