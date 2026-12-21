@@ -6,6 +6,7 @@
  * `pnpm pack` rewrites `workspace:^` peerDependencies into concrete semver ranges while `npm pack`
  * leaves `workspace:*` untouched; therefore `package.json` is compared semantically (matching
  * metadata/exports/engines/dependencies/peer keys, plus concrete resolved ranges on `pnpm pack`).
+ * The npm probe explicitly bypasses the prepack guard; it is the only caller allowed to do so.
  *
  * Usage: pnpm exec tsx checks/release/pack-parity.ts [--keep]
  * Exit 0 = content and normalized manifest parity hold; 1 = difference printed.
@@ -56,7 +57,10 @@ try {
   mkdirSync(pnpmDir, { recursive: true })
   mkdirSync(npmDir, { recursive: true })
   const pnpmPack = runSpawn('pnpm', ['pack', '--pack-destination', pnpmDir], { cwd: packageDir })
-  const npmPack = runSpawn('npm', ['pack', '--pack-destination', npmDir, '--cache', tmpDir('npm-cache')], { cwd: packageDir })
+  const npmPack = runSpawn('npm', ['pack', '--pack-destination', npmDir, '--cache', tmpDir('npm-cache')], {
+    cwd: packageDir,
+    env: { ...process.env, DSH_ALLOW_NPM_PACK: '1' },
+  })
   if (pnpmPack.status !== 0) reporter.fail(`pnpm pack failed: ${pnpmPack.stderr.trim().slice(0, 300)}`)
   if (npmPack.status !== 0) reporter.fail(`npm pack failed: ${npmPack.stderr.trim().slice(0, 300)}`)
 

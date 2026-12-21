@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261221-l1-gap-remediation.md](261221-l1-gap-remediation.md) | Task | 待落地 | L1 三黄归零：npm pack 硬闸、计数单源、四底线证据与可达交接 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

@@ -29,7 +29,7 @@ dsh --profile assistant --port 0
 > 若漏掉该 overlay，`cabinet-host` 会在检测到 `headlessStartup` 且缺少 cabinet 默认预设注册时 fail-closed：拒绝该运行中的所有工具调用并点名 `./headless.patch.yml`，直到 profile 正确合入该层；Web profile 无此服务，不受影响。
 > **警告：整块替换（不是深合并）。** DSH 的 `- id:` patch 会整块替换目标行的 `config`，不会按 key 合并。请只在新建的 Headless profile 中整文件写入该 overlay；已有 `cordis.patch.yml` 自定义配置的 profile 必须先把目标行里的自定义键逐键保留，否则这些配置会被静默丢弃。
 
-> 分发包用 `pnpm export-dist`（内部走 `pnpm pack`，会把 `workspace:*` peer 改写成具体 semver）；`npm pack` 产物只用于 `pnpm pack-parity` 的文件清单对照，**不可安装**。
+> 分发包用 `pnpm export-dist`（内部走 `pnpm pack`，会把 `workspace:*` peer 改写成具体 semver）；普通 `npm pack` 会被 `prepack` 硬闸拒绝，只有 `pnpm pack-parity` 以 `DSH_ALLOW_NPM_PACK=1` 读取 npm 文件清单，**其产物不可安装**。
 
 ## 验证
 

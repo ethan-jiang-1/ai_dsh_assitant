@@ -34,7 +34,7 @@
    - `message-feedback`（防 `session-telemetry-otel` 外泄机密/离线会话前缀）；
    - `skill-office`（防向无 Shell 档位注入 Python/Shell 脚本文案，且上游自带复杂 `config`）。
    - `cua-runtime` / `ui-cua`（Computer Use 整机桌面控制不是幕僚台能力，见已否决路线）。
-2. **`patches/executive-shell.patch.yml`（21 条纯零配置高管 UI 降噪）**：只藏开发入口、插件管理、设置技术页与 `/skill` 等界面；**绝不**禁用 `ui-sidebar`（Gate 3 硬守），也**绝不**混入安全红线。
+2. **`patches/executive-shell.patch.yml`（纯零配置高管 UI 降噪；全量行见文件）**：只藏开发入口、插件管理、设置技术页与 `/skill` 等界面；**绝不**禁用 `ui-sidebar`（Gate 3 硬守），也**绝不**混入安全红线。
 
 开发者想恢复原生插件管理器、Agent Teams 开关、轨迹调试或终端等入口，直接叠加 [`tools/dev/overlays/power-user.overlay.yml`](../../tools/dev/overlays/power-user.overlay.yml)：
 

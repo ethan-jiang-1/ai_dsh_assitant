@@ -27,7 +27,7 @@
 | `pnpm verify:fast` | 跳过慢速重建门禁的快速校验 |
 | `pnpm verify-notes-archive` | 只读校验 `notes/archived/manifest.json` 封条；加 `--write` 先证明旧封条仍匹配再追加新文件哈希 |
 | `pnpm check` | 收尾地板：`build` → `typecheck` → `lint` → `dup` → 车道语法校验（`--list`） → 全量 Vitest（含 `gate-sampling.test.ts`） → `verify` |
-| `pnpm check:quick` | 便宜门禁预检：`build` → `typecheck` → `lint` → `dup` → `verify:fast` → 车道语法校验（`--list`）；不进 945 条 Vitest，迭代中先跑它再进 `pnpm check` |
+| `pnpm check:quick` | 便宜门禁预检：`build` → `typecheck` → `lint` → `dup` → `verify:fast` → 车道语法校验（`--list`）；不进 Vitest 全量，迭代中先跑它再进 `pnpm check` |
 | `pnpm check:ci` | CI 阻塞地板（与 `.github/workflows/ci.yml` 同一份清单，CI 只调它）：`prepare` → `vendor-artifacts` → `check` → `setup` → `cdp:journeys` → `walk:dirty` → `pack-parity` → `release-smoke` → `upgrade-smoke`。**不要把它命名为 `ci`**：`pnpm ci` 是 pnpm 内建的 `clean-install`，会静默跑成一次安装 |
 | `pnpm check:ui` | 前端改动的单条最小验证地板：`build` → `tests/client` spec → `verify:fast` → `cdp:journeys` → `walk:dirty` |
 | `pnpm e2e` | **最快 E2E 地板（~27s）**：`build` + `cdp:journeys` 的 12 条真浏览器冻结旅程（DOM + 磁盘 + 会话账本）。改动客户端后先跑这条 |
@@ -55,7 +55,7 @@
 | `pnpm bootstrap-guards-smoke` | `bootstrap.mjs` 非法参数、保留 profile 与 pnpm 版本下限守卫冒烟 |
 | `pnpm pnpm-matrix` | pnpm 版本下界（10.6+）安装与低版本拒绝矩阵测试 |
 | `pnpm compat-matrix` | 指定版本 `dsh` CLI 的安装接受/拒绝兼容矩阵测试 |
-| `pnpm pack-parity` | 验证 `pnpm pack` 与 `npm pack` 文件集合、非 manifest 字节及规范化清单一致性 |
+| `pnpm pack-parity` | 验证 `pnpm pack` 与 `npm pack` 文件集合、非 manifest 字节及规范化清单一致性；npm 探头显式设 `DSH_ALLOW_NPM_PACK=1` 穿过 `prepack` 硬闸 |
 | `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` | **仅限人类明确、确定性、显性化要求后使用**：唯一允许调整只读 `vendor/dsh` submodule 钉位的上游同步命令（须洁净树与人类确认标志） |
 | `pnpm install-hooks` | 检查、安装或卸载可选本地 Git `pre-commit`（`git diff --cached --check` + staged `oxlint --fix` + `vendor/dsh` 保护）与 `pre-push` 防线（`-- --install` / `-- --uninstall` / `-- --check`） |
 | `pnpm cabinet:validate [path]` | 静态校验幕僚蓝图包（默认 `packs/executive-cabinet`）或运行态 `<cabinetHome>` 的组织、能力、知识库与路由契约完整性 |

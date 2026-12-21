@@ -14,6 +14,7 @@
 | `handoff-scan.ts` | 发版地板（随 `export-dist`） | 对 packed tarball 执行隐私与残留扫描的入口 |
 | `install-parity.ts` | 发版地板 | 开发环 tarball 安装快速校验（pack → 干净 web profile → `plugin add` → dump） |
 | `install-resilience-smoke.ts` | 按需专题 | 并发安装加锁串行化与损坏包重试恢复测试 |
+| `npm-pack-guard.ts` | 包内 `prepack` 硬闸 | 只在 npm 调用且未显式设置 `DSH_ALLOW_NPM_PACK=1` 时拒绝含 `workspace:` 范围的清单；`pack-parity` 是唯一显式 bypass |
 | `pack-parity.ts` | CI 必跑门 | `pnpm pack` 与 `npm pack` 产物文件集合、非 manifest 字节与规范化清单一致性校验 |
 | `pnpm-matrix.ts` | 按需矩阵 | pnpm 版本下界（10.6+）安装与低版本拒绝矩阵测试 |
 | `publish-shape.ts` | 纯核模块 | 发布清单、元数据、locale、README/手册骨架、零幻影 `cabinet-core` 说明符与 sourcemap 校验纯核 |
