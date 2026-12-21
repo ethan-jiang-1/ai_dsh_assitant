@@ -26,6 +26,7 @@ import {
   loadConflicts,
   readIfcAuditEntries,
   resolveCanonicalSync,
+  resolveEffectiveCapabilities,
   resolvePrimarySeat,
   restrictableNativeToolsForPreset,
   serializeSeatYaml,
@@ -565,6 +566,24 @@ function unsupportedNativeToolNames(
   return names.filter(name => !allowed.has(name))
 }
 
+/**
+ * BUG-827: report whether a seat's bound session is still blank (no turn has started). A freshly
+ * rotated session has not consumed the old capability surface, so capability/clearance changes may
+ * land on it without yet another rotation. `undefined` means blankness could not be established;
+ * the caller keeps the fail-closed `rotation_required` gate in that case.
+ */
+async function blankSeatSession(ctx: Context, sessionId: string): Promise<boolean | undefined> {
+  const sc = ctx.get('sessionController')
+  if (sc === undefined || typeof sc.list !== 'function') return undefined
+  try {
+    const res = await sc.list({}, new AbortController().signal)
+    const item = res.items.find(s => String(s.sessionId) === sessionId)
+    return item?.blank
+  } catch {
+    return undefined
+  }
+}
+
 export async function handlePostSeat(
   ctx: Context,
   host: CabinetHostService,
@@ -768,16 +787,34 @@ export async function handlePostSeat(
         if (unsupported.length > 0) {
           return jsonRes({ ok: false, error: `disableNativeTools cannot restrict non-inherited or unavailable tool(s) on ${nextPreset}: ${unsupported.join(', ')}; use dedicated capability switches for host tools or select tools inherited by this tier.` }, 400)
         }
-        const capField = (caps: SeatCapabilitiesSpec | undefined, key: string): unknown => {
-          if (key === 'modelProfile') return `${caps?.modelProfile?.reasoningEffort ?? ''}|${caps?.modelProfile?.modelHint ?? ''}`
-          if (key === 'disableNativeTools') return [...(caps?.tools?.disableNativeTools ?? [])].sort().join(',')
-          return (caps?.tools as Record<string, unknown> | undefined)?.[key]
+        // BUG-827 / BUG-828: compare the *effective* capability surface (defaults resolved, every
+        // modelProfile field including maxTokens) instead of raw, partly-undefined payload fields.
+        // A client that re-sends the default `fsMode: read-write` is not a change; a maxTokens-only
+        // edit is.
+        const capabilitySignature = (caps: SeatCapabilitiesSpec | undefined): string => {
+          const { capabilities: _existingCaps, ...existingWithoutCaps } = existing
+          const eff = resolveEffectiveCapabilities(
+            caps === undefined ? existingWithoutCaps : { ...existingWithoutCaps, capabilities: caps },
+          )
+          return JSON.stringify({
+            fsMode: eff.fsMode,
+            calc: eff.calc,
+            sessionRecall: eff.sessionRecall,
+            denyNativeTools: [...eff.denyNativeTools].sort(),
+            reasoningEffort: eff.reasoningEffort,
+            modelHint: eff.modelHint,
+            maxTokens: eff.maxTokens,
+          })
         }
-        const capsChanged = ['fsMode', 'calc', 'sessionRecall', 'disableNativeTools', 'modelProfile']
-          .some(key => JSON.stringify(capField(nextCaps, key)) !== JSON.stringify(capField(existingCaps, key)))
-        const liveSession = existing.currentSessionId !== undefined && existing.disabled !== true
-        if (nextPreset === existing.preset && (capsChanged || nextClearance !== existing.clearance) && liveSession) {
-          return jsonRes({ ok: false, errorCode: 'rotation_required', error: '能力/密级变更需要先为该席位开启新篇章；当前活会话仍在使用旧能力。' }, 409)
+        const capsChanged = capabilitySignature(nextCaps) !== capabilitySignature(existingCaps)
+        const currentSessionId = existing.currentSessionId
+        const liveSession = currentSessionId !== undefined && existing.disabled !== true
+        if (nextPreset === existing.preset && (capsChanged || nextClearance !== existing.clearance) && liveSession
+          && currentSessionId !== undefined) {
+          const blank = await blankSeatSession(ctx, currentSessionId)
+          if (blank !== true) {
+            return jsonRes({ ok: false, errorCode: 'rotation_required', error: '能力/密级变更需要先为该席位开启新篇章；当前活会话仍在使用旧能力。' }, 409)
+          }
         }
         let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
         if ('knowledge' in body) {

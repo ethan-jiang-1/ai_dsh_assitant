@@ -50,6 +50,27 @@ const NEGATED_OR_HISTORICAL_DRAFT_RE = new RegExp(
 )
 
 /**
+ * BUG-815: a terminal word with a negation / pending / question cue (`未作废`, `待定稿`,
+ * `是否作废`, `not final`, `to be confirmed`) is not a terminal self-declaration.
+ */
+const NEGATED_TERMINAL_CN_RE = new RegExp(
+  String.raw`(?:未|非|待|尚未|还未|是否|有待|不是|并非|暂未|暂不|不予|没有|没)[ \t]*[^\n，。；;、,.:：()（）]{0,4}?(?:已(?:定稿|确认|拍板|批准)|定稿|终稿|已关档|关档|已作废|作废|已取代|废弃|不再推进|不再执行)`,
+  'gu',
+)
+const NEGATED_TERMINAL_EN_RE = new RegExp(
+  [
+    String.raw`(?<![\p{L}])(?:not|never)[ \t]+(?:yet[ \t]+)?(?:confirmed|approved|finali[sz]ed|final|delivered|closed|void(?:ed)?|cancell?ed)(?![\p{L}])`,
+    String.raw`|(?<![\p{L}])(?:unconfirmed|unapproved|unfinali[sz]ed|undelivered|unclosed)(?![\p{L}])`,
+    String.raw`|(?<![\p{L}])(?:pending|awaiting|to[ \t]+be|tbd)[ \t]+(?:confirm(?:ation|ed)?|approv(?:al|ed)?|finali[sz](?:ation|ed)?|final|deliver(?:y|ed)?|clos(?:e|ed|ure)?|void(?:ed)?|cancel(?:led|ed)?)(?![\p{L}])`,
+  ].join(''),
+  'giu',
+)
+
+function stripNegatedTerminalMarkers(text: string): string {
+  return text.replace(NEGATED_TERMINAL_CN_RE, ' ').replace(NEGATED_TERMINAL_EN_RE, ' ')
+}
+
+/**
  * BUG-452: True when a deliverable explicitly declares itself closed, archived, voided, or
  * superseded (either on its primary `状态:` line or via a self-voiding banner). Closed/voided
  * bundles must never stay in `review` or feed stale rows into「等你拍板」.
@@ -57,12 +78,13 @@ const NEGATED_OR_HISTORICAL_DRAFT_RE = new RegExp(
 export function isDeliverableClosedOrVoid(text: string): boolean {
   if (text.trim() === '') return false
   const explicit = STATE_LINE_RE.exec(text)?.[1]
-  if (explicit !== undefined && CLOSED_STATE_RE.test(explicit)) return true
+  if (explicit !== undefined && CLOSED_STATE_RE.test(stripNegatedTerminalMarkers(explicit))) return true
   return CLOSED_BANNER_RE.test(text)
 }
 
 function classifySnippet(text: string, allowBareReviewWord: boolean): DeliverableContractState | undefined {
   const sanitized = text.replace(NEGATED_OR_HISTORICAL_DRAFT_RE, ' ')
+  const withoutNegatedTerminal = stripNegatedTerminalMarkers(sanitized)
   const pattern = allowBareReviewWord ? EXPLICIT_REVIEW_RE : BODY_REVIEW_RE
   if (pattern.test(sanitized)) {
     const isReview = allowBareReviewWord
@@ -70,7 +92,10 @@ function classifySnippet(text: string, allowBareReviewWord: boolean): Deliverabl
       : /(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review)(?![\p{L}])|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批)/iu.test(sanitized)
     return isReview ? 'review' : 'draft'
   }
-  if (CONFIRMED_RE.test(sanitized)) return 'confirmed'
+  if (CONFIRMED_RE.test(withoutNegatedTerminal)) return 'confirmed'
+  // A negated/pending terminal marker (`待定稿`, `未关档`, `not final`) still declares the
+  // deliverable is NOT final — classify it conservatively as review instead of `undefined`.
+  if (withoutNegatedTerminal !== sanitized) return 'review'
   return undefined
 }
 

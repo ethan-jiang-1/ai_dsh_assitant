@@ -402,7 +402,10 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
   const indexDir = input.indexDir ?? input.targetDir
   const indexPath = join(indexDir, 'index.yaml')
   const sourceHash = createHash('sha256').update(readFileSync(input.sourceCanonicalPath)).digest('hex')
-  const sourceSlug = slugifyIngestSource(input.sourceCoordinate ?? input.sourceRef, basename(input.sourceCanonicalPath))
+  const sourceSlug = slugifyIngestSource(
+    input.sourceCoordinate ?? input.sourceRef ?? input.sourceCanonicalPath,
+    basename(input.sourceCanonicalPath),
+  )
 
   // Read the owning index ONCE: it carries both the per-file trust registry and the source registry.
   const indexRead = readIndexDocument(indexPath)
@@ -518,6 +521,7 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
         trust: meta.trust,
       }
       if (meta.trust === 'external-untrusted') newDoc.untrustedFiles = [finalRel]
+      if (sourceSlug !== '') newDoc.fileSources = { [finalRel]: sourceSlug }
       writeIndex(stringifyYaml(newDoc, { lineWidth: 0 }))
     } else {
       // Never silently downgrade a collection's classification (BUG-645). Trust is registered PER
@@ -563,7 +567,12 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
           changed = true
         }
       }
-      if (sourceSlug !== '' && fileSources[finalRel] !== sourceSlug) {
+      // BUG-793: a byte-identical dedupe is NOT an ownership transfer. Writing fileSources here let
+      // a second source steal the first source's registry entry, so the first source's next version
+      // landed in a qualified duplicate instead of superseding its own file. A deduped file with
+      // NO recorded owner may still record its first owner (e.g. a hand-seeded document).
+      const recordedOwner = fileSources[finalRel]
+      if (sourceSlug !== '' && recordedOwner !== sourceSlug && (!deduped || recordedOwner === undefined)) {
         doc.fileSources = { ...fileSources, [finalRel]: sourceSlug }
         changed = true
       }

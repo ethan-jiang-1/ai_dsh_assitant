@@ -8,7 +8,7 @@
  * @module src/core/roster/scaffold
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
@@ -188,7 +188,7 @@ export function scaffoldSeatFiles(options: ScaffoldSeatOptions): ReadResult<Scaf
   const schemaPath = resolve(packDir, '..', '..', 'schema', 'seat.schema.json')
   const yamlBody = serializeSeatYaml(seat)
   const serializedSeat = existsSync(schemaPath)
-    ? `$schema: ../../../schema/seat.schema.json\n${yamlBody}`
+    ? `$schema: ${relative(dirname(seatYamlPath), schemaPath).replaceAll('\\', '/')}\n${yamlBody}`
     : yamlBody
 
   const createdFiles: string[] = []

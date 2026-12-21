@@ -16,6 +16,7 @@ import { parse as parseYaml } from 'yaml'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import {
   BASE_EFFECTIVE_TOOLS_ALL_TIERS,
+  HOST_OWN_TOOLS,
   RESTRICTABLE_NATIVE_TOOLS_BY_TIER,
   TIER_EXTRA_NATIVE_TOOLS,
 } from '../ifc/tool-catalog.ts'
@@ -149,6 +150,13 @@ export function validateSeatCapabilities(
         const clean = item.trim()
         if (clean === 'run_code') {
           return corrupt(`${label}.capabilities.tools.disableNativeTools cannot deny reserved tool "run_code"`)
+        }
+        // BUG-822: host-owned tools (cabinet_ask, session_recall, …) are controlled by their
+        // dedicated switches and cannot be pruned via DSH tools.restrict(). Reject them at the
+        // load seam just like the host seat API does, instead of accepting a deny that the
+        // host will keep mounted while the preview says it is gone.
+        if (HOST_OWN_TOOLS.has(clean)) {
+          return corrupt(`${label}.capabilities.tools.disableNativeTools cannot deny host-owned tool "${clean}"; use its dedicated capability switch instead`)
         }
         if (!disableNativeTools.includes(clean)) disableNativeTools.push(clean)
       }

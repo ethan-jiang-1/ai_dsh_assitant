@@ -497,7 +497,9 @@ export function saveMemoryProposals(dataDir: string, records: readonly MemoryPro
   }
   const dropCount = Math.max(0, trimmableIndices.length - MAX_PROPOSALS)
   const dropped = new Set<number>(trimmableIndices.slice(0, dropCount))
-  const trimmed = records.filter((_, i) => !dropped.has(i)).slice(-400)
+  // BUG-812: pending / live-provenance records are protected and may legitimately exceed
+  // MAX_PROPOSALS; the trailing hard cap used to evict the oldest protected records again.
+  const trimmed = records.filter((_, i) => !dropped.has(i))
   const loaded = loadMemoryProposals(dataDir)
   if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(resolve(dataDir), MEMORY_PROPOSALS_FILE))
   atomicWriteFileSync(join(resolve(dataDir), MEMORY_PROPOSALS_FILE), `${JSON.stringify(trimmed, null, 2)}\n`)

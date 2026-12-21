@@ -27,41 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-784-ingest-slug-leaf-collision-same-name-sources-overwrite](BUG-784-ingest-slug-leaf-collision-same-name-sources-overwrite.md) | P1 | audit | 排查中 | slugifyIngestSource 只取叶子名：不同来源的同名 report.md 被当同源覆盖（仅 README 特判） |
-| [BUG-785-pending-ingest-deliverable-loses-source-coordinate-slug-present](BUG-785-pending-ingest-deliverable-loses-source-coordinate-slug-present.md) | P1 | audit | 排查中 | pending ingest-deliverable confirm 丢 sourceCoordinate：actionUrl slug 恒为 present，多个 pending 互相覆盖 |
-| [BUG-786-index-yaml-unknown-enum-silently-falls-back-permissive](BUG-786-index-yaml-unknown-enum-silently-falls-back-permissive.md) | P1 | contract | 排查中 | index.yaml 未知 classification/trust 枚举静默回落 internal/curated，不是 fail-closed |
-| [BUG-787-knowledge-index-silent-chunk-file-cap-truncation](BUG-787-knowledge-index-silent-chunk-file-cap-truncation.md) | P1 | audit | 排查中 | 知识索引静默截断：单文件 120 chunk / 每集合 300 文件上限无 warning，尾部永远搜不到 |
-| [BUG-788-knowledge-index-mtime-size-only-staleness](BUG-788-knowledge-index-mtime-size-only-staleness.md) | P2 | audit | 排查中 | 增量索引只认 (absPath, floor(mtimeMs), size)：同长度且保留 mtime 的修改永不重索引 |
-| [BUG-789-open-db-concurrent-first-use-connection-leak](BUG-789-open-db-concurrent-first-use-connection-leak.md) | P2 | audit | 排查中 | openDb() 并发首查无重入保护：重复打开多个 SQLite 连接，close() 只关最后一个 |
-| [BUG-790-ingest-target-and-discovery-collection-validation-diverge](BUG-790-ingest-target-and-discovery-collection-validation-diverge.md) | P2 | audit | 排查中 | ingest 目标解析与发现对 collections[] 合法性判定不一致：非法 id/缺 title 入库成功但集合永不成立 |
-| [BUG-791-internal-clearance-general-seat-ingest-confidential-self-blind](BUG-791-internal-clearance-general-seat-ingest-confidential-self-blind.md) | P2 | contract | 排查中 | clearance=internal 的 cabinet-general 席仍可 ingest confidential：分类棘轮把整席知识库变成自身不可见 |
-| [BUG-792-dot-slash-relative-knowledge-path-rejected-locks-dir](BUG-792-dot-slash-relative-knowledge-path-rejected-locks-dir.md) | P2 | audit | 排查中 | path: ./market 合法相对拼写被 isSafeRelativeSubpath 拒绝：集合静默消失并整目录锁成 confidential |
-| [BUG-793-dedupe-identical-content-rewrites-filesources-ownership](BUG-793-dedupe-identical-content-rewrites-filesources-ownership.md) | P2 | audit | 排查中 | 幂等 dedupe 的异源同字节入库改写 fileSources 归属：原来源下一版变成限定名重复文件 |
-| [BUG-794-lexical-query-term-cap-drops-cjk-after-latin](BUG-794-lexical-query-term-cap-drops-cjk-after-latin.md) | P2 | audit | 排查中 | 查询 >24 词时 tokenizeLexical 先列完拉丁词再列 CJK 2-gram：slice(0,24) 把中文词全丢掉 |
-| [BUG-806-dream-prompt-leaks-confidential-context-memory-proposal](BUG-806-dream-prompt-leaks-confidential-context-memory-proposal.md) | P1 | audit | 排查中 | DREAM 把 confidentialContext:true 的记忆提案原文送进模型提示，且可被当作 evidence 通过校验 |
-| [BUG-807-sleep-escalation-drops-confidential-context-shared-skill-leak](BUG-807-sleep-escalation-drops-confidential-context-shared-skill-leak.md) | P1 | audit | 排查中 | analyzeCrossMatterEscalation 丢弃 memory proposal 的 confidentialContext：机密记忆可升级成 shared 技能提案 |
-| [BUG-808-sleep-cycle-reads-sealed-seat-private-skill-body](BUG-808-sleep-cycle-reads-sealed-seat-private-skill-body.md) | P1 | audit | 排查中 | runSleepCycle 仍把 listCabinetSkills() 全席位（含 cabinet-sealed）私有技能喂给 sleep 分析 |
-| [BUG-809-pending-knowledge-confirm-loses-supersede-stem-sibling](BUG-809-pending-knowledge-confirm-loses-supersede-stem-sibling.md) | P2 | audit | 排查中 | 待确认 knowledge 提案 confirm 丢失 supersedeStemSibling：旧版不归档、记录仍声称已 supersede |
-| [BUG-810-dream-idle-coalesced-pending-bypasses-due-gate](BUG-810-dream-idle-coalesced-pending-bypasses-due-gate.md) | P2 | audit | 排查中 | 活跃 DREAM 运行期间到达的 auto idle 请求被合并为 pendingRequest 后绕过 evaluateDreamDue 再跑一轮 |
-| [BUG-811-invalid-dream-json-advances-source-fingerprint-no-retry](BUG-811-invalid-dream-json-advances-source-fingerprint-no-retry.md) | P2 | audit | 排查中 | DREAM 模型输出非法 JSON 仍标完成并推进 lastSourceFingerprint：auto 触发不再重试 |
-| [BUG-812-save-proposals-slice-after-pending-protection-drops-oldest-pending](BUG-812-save-proposals-slice-after-pending-protection-drops-oldest-pending.md) | P2 | audit | 排查中 | saveMemoryProposals/saveGrowthProposals 末尾 slice 在 pending 保护之后再截断：401 条 pending 丢最老一条 |
-| [BUG-813-pack-upgrade-new-upstream-seat-misclassified-deleted-by-user](BUG-813-pack-upgrade-new-upstream-seat-misclassified-deleted-by-user.md) | P2 | contract | 排查中 | 蓝图包升级把上游新增席位判成 deleted-by-user：升级永远不播种新席位 |
-| [BUG-814-matter-cap-archive-one-then-new-wipes-all-archived](BUG-814-matter-cap-archive-one-then-new-wipes-all-archived.md) | P1 | contract | 排查中 | 达到 1000 活跃事项上限后按提示「先归档一件再新建」会把全部已归档事项删光 |
-| [BUG-815-deliverable-contract-negated-state-markers-read-as-confirmed](BUG-815-deliverable-contract-negated-state-markers-read-as-confirmed.md) | P2 | contract | 排查中 | 交付契约终态标记不识别否定/待定措辞：状态：待确认是否作废 → confirmed，待拍板项全丢 |
-| [BUG-816-trim-dispatch-records-open-over-50-breaks-cap](BUG-816-trim-dispatch-records-open-over-50-breaks-cap.md) | P2 | audit | 排查中 | trimDispatchRecords 在 open 记录 >50 时上限完全失效（60 条 interrupted 原样保留） |
-| [BUG-817-merge-pending-items-unbounded-then-load-truncates-old](BUG-817-merge-pending-items-unbounded-then-load-truncates-old.md) | P2 | contract | 排查中 | mergePendingItems 不封顶 20 项 → 保存 40 项，重启 loadMatters 截断掉刚保留的旧待决项 |
-| [BUG-818-load-dispatch-records-does-not-validate-optional-fields](BUG-818-load-dispatch-records-does-not-validate-optional-fields.md) | P2 | audit | 排查中 | loadDispatchRecords 不校验可选字段形状：steps: "not-an-array" 返回 ok，随后 append 抛 TypeError |
-| [BUG-819-retarget-false-still-deletes-old-schedule-on-rotation](BUG-819-retarget-false-still-deletes-old-schedule-on-rotation.md) | P2 | contract | 排查中 | retargetSchedule 返回 retargeted:false 时仍删除旧日程 → 日程静默丢失 |
-| [BUG-820-scaffold-seat-yaml-schema-relative-path-one-level-short](BUG-820-scaffold-seat-yaml-schema-relative-path-one-level-short.md) | P2 | audit | 排查中 | scaffoldSeatFiles 写出的 $schema 相对路径少一层 ..（指向不存在的 packs/schema/…） |
-| [BUG-821-authorizeddirs-omitted-classification-external-internal-accepted](BUG-821-authorizeddirs-omitted-classification-external-internal-accepted.md) | P2 | contract | 排查中 | 省略 classification 的 external/internal 席 authorizedDirs 能过校验，但语义默认 confidential（合同禁止） |
-| [BUG-822-disable-native-tools-accepts-host-own-tools-load-path](BUG-822-disable-native-tools-accepts-host-own-tools-load-path.md) | P2 | contract | 排查中 | 加载期 disableNativeTools 接受 host-own 工具（如 cabinet_ask）：API 拒、预览说不存在、宿主仍挂载 |
-| [BUG-827-rotation-required-gate-never-clears-after-rotate](BUG-827-rotation-required-gate-never-clears-after-rotate.md) | P1 | contract | 排查中 | rotation_required 门永远无法靠「开启新篇章」解除：轮转后 currentSessionId 仍在，409 无限循环；无 capabilities 席位改名也 409 |
-| [BUG-828-caps-changed-signature-misses-max-tokens](BUG-828-caps-changed-signature-misses-max-tokens.md) | P2 | contract | 排查中 | capsChanged 的 modelProfile 签名漏 maxTokens：只改 maxTokens 的活会话更新 200 而不是 409 |
-| [BUG-829-non-primary-max-tokens-listener-disposed-by-syncdispatchtools](BUG-829-non-primary-max-tokens-listener-disposed-by-syncdispatchtools.md) | P2 | audit | 排查中 | 非主入口席位 maxTokens 的 agent/request 监听被任意一次 syncDispatchTools() 拆除且不重建 |
-| [BUG-830-inbox-dispatch-concurrent-requests-duplicate-followups](BUG-830-inbox-dispatch-concurrent-requests-duplicate-followups.md) | P2 | contract | 排查中 | 并发 POST /api/cabinet.inbox dispatch 同一 arrival 重复派发：两次都过 status==='new' 检查（followups=2） |
-| [BUG-831-confirm-conflict-dismisses-dream-optional-without-suppression](BUG-831-confirm-conflict-dismisses-dream-optional-without-suppression.md) | P2 | contract | 排查中 | memory-proposal confirm 命中同标题冲突把 DREAM optional 提案标 dismissed 却不写 dream suppression → 下次再提案 |
-| [BUG-832-proposal-revert-only-looks-at-last-100-applies](BUG-832-proposal-revert-only-looks-at-last-100-applies.md) | P2 | contract | 排查中 | 提案 revert 只查最近 100 条 apply：窗口外退化成文本回退且留下 committed 记录，之后 undo 升级 needs_attention 幽灵 |
-| [BUG-833-memory-item-add-same-heading-skips-advisor-memory](BUG-833-memory-item-add-same-heading-skips-advisor-memory.md) | P2 | contract | 排查中 | memory-item add 同标题冲突保护只覆盖 USER.md/shared MEMORY.md：advisor 席位 MEMORY.md 同标题新条静默替换 |
 
 ## 缺陷卡模板
 

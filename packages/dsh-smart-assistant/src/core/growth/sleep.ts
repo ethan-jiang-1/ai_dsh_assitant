@@ -112,6 +112,7 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
       createdAt: mp.createdAt,
       label: mp.bullet.slice(0, 60),
       untrustedContext: mp.untrustedContext,
+      ...(mp.confidentialContext === true ? { confidentialContext: true } : {}),
     })
   }
   for (const extra of input.extraCorrections ?? []) {

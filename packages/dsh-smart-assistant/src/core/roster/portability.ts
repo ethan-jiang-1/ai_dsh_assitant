@@ -423,6 +423,14 @@ export function planPackUpgrade(options: {
     : undefined
 
   const upstreamFiles = collectPackFiles(packDir)
+  // BUG-813: remember which seats the lock has previously seeded. Only those can be
+  // "deleted by user"; a seat absent from the manifest but never locked is a brand-new
+  // upstream seat and its files are `add`.
+  const lockedSeatIds = new Set<string>()
+  for (const lockedPath of Object.keys(lockEntries)) {
+    const lockedSeatMatch = /^advisors\/([^/]+)\//u.exec(lockedPath)
+    if (lockedSeatMatch?.[1] !== undefined) lockedSeatIds.add(lockedSeatMatch[1])
+  }
   const entries: PackUpgradeEntry[] = []
   const summary: Record<PackUpgradeAction, number> = {
     add: 0,
@@ -445,7 +453,11 @@ export function planPackUpgrade(options: {
     let action: PackUpgradeAction
     let reason: string
     if (!localExists) {
-      if (baseSha !== undefined || (seatId !== undefined && activeSeatIds !== undefined && !activeSeatIds.has(seatId))) {
+      const seatWasSeeded = seatId !== undefined && lockedSeatIds.has(seatId)
+      if (
+        baseSha !== undefined
+        || (seatWasSeeded && activeSeatIds !== undefined && !activeSeatIds.has(seatId))
+      ) {
         action = 'deleted-by-user'
         reason = 'Previously seeded file/seat removed locally (anti-resurrection keeps it deleted).'
       } else {

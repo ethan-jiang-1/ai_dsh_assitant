@@ -15,6 +15,23 @@ import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { errorMessage, jsonRes, readIdAndActionBody, readJsonBody, routeErrorResponse } from './shared.ts'
 
+/**
+ * Per-roster in-flight inbox dispatch ids. BUG-830: the `status === 'new'` check happens before the
+ * first await, so two concurrent dispatch requests both passed it and ran the same arrival twice.
+ * The synchronous placeholder closes that window; the `finally` releases it on failure so a retry
+ * still works.
+ */
+const inboxDispatchesInFlight = new WeakMap<object, Set<string>>()
+
+function inboxDispatchInFlight(roster: CabinetRosterService): Set<string> {
+  let set = inboxDispatchesInFlight.get(roster)
+  if (set === undefined) {
+    set = new Set<string>()
+    inboxDispatchesInFlight.set(roster, set)
+  }
+  return set
+}
+
 export async function handleInbox(
   ctx: Context,
   host: CabinetHostService,
@@ -48,64 +65,73 @@ export async function handleInbox(
     return jsonRes({ ok: false, errorCode: 'inbox_already_handled', error: `Inbox file was already ${arrival.status}; refusing to dispatch twice.` }, 409)
   }
 
-  const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== '' ? body.prompt.trim() : undefined
-  const inboxRoutine = roster.findEnabledInboxRoutine()
-  if (inboxRoutine !== undefined) {
-    const triggerCtx = [
-      `收件箱刚刚落入新文件 \`${arrival.relativePath}\`。`,
-      ...(customPrompt !== undefined ? [`附带说明：${customPrompt}`] : []),
-    ].join('\n')
+  const inFlight = inboxDispatchInFlight(roster)
+  if (inFlight.has(arrival.id)) {
+    return jsonRes({ ok: false, errorCode: 'inbox_already_handled', error: 'Inbox file is already being dispatched.' }, 409)
+  }
+  inFlight.add(arrival.id)
+  try {
+    const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== '' ? body.prompt.trim() : undefined
+    const inboxRoutine = roster.findEnabledInboxRoutine()
+    if (inboxRoutine !== undefined) {
+      const triggerCtx = [
+        `收件箱刚刚落入新文件 \`${arrival.relativePath}\`。`,
+        ...(customPrompt !== undefined ? [`附带说明：${customPrompt}`] : []),
+      ].join('\n')
+      try {
+        const ran = await roster.runRoutineNow(inboxRoutine.id, triggerCtx, {
+          kind: 'desk-inbox',
+          files: [arrival.relativePath],
+        })
+        roster.markInboxArrivalDispatched(arrival.id)
+        return jsonRes({
+          ok: true,
+          sessionId: ran.sessionId,
+          seatId: ran.seatId,
+          routine: ran.routine,
+          relativePath: arrival.relativePath,
+          inboxArrivals: roster.getInboxArrivals(),
+        })
+      } catch (err) {
+        return routeErrorResponse(err, 500)
+      }
+    }
+
+    const primary = resolvePrimarySeat(host.getManifest())
+    if (primary === undefined) {
+      return jsonRes({ ok: false, errorCode: 'no_primary_seat', error: 'No enabled primary seat available to handle inbox arrival.' }, 409)
+    }
     try {
-      const ran = await roster.runRoutineNow(inboxRoutine.id, triggerCtx, {
-        kind: 'desk-inbox',
-        files: [arrival.relativePath],
-      })
+      const primarySid = await roster.ensureSeatSession(primary.id)
+      const sc = ctx.get('sessionController')
+      if (sc === undefined) {
+        return jsonRes({ ok: false, errorCode: 'session_unavailable', error: 'sessionController unavailable.' }, 503)
+      }
+      const resolved = await sc.resolveAgent(SessionId(primarySid))
+      if ('error' in resolved) {
+        return jsonRes({ ok: false, errorCode: 'session_unavailable', error: `Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}` }, 500)
+      }
+
+      const promptText = customPrompt
+        ?? `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（若涉及财务数据或表格核算，请交断网财务专席离线核验并生成正式交付物）。`
+
+      resolved.agent.followup(createUserMessage({
+        content: [{ type: 'text', text: promptText }],
+        source: { kind: 'user' },
+      }))
       roster.markInboxArrivalDispatched(arrival.id)
       return jsonRes({
         ok: true,
-        sessionId: ran.sessionId,
-        seatId: ran.seatId,
-        routine: ran.routine,
+        sessionId: primarySid,
+        seatId: primary.id,
         relativePath: arrival.relativePath,
         inboxArrivals: roster.getInboxArrivals(),
       })
     } catch (err) {
       return routeErrorResponse(err, 500)
     }
-  }
-
-  const primary = resolvePrimarySeat(host.getManifest())
-  if (primary === undefined) {
-    return jsonRes({ ok: false, errorCode: 'no_primary_seat', error: 'No enabled primary seat available to handle inbox arrival.' }, 409)
-  }
-  try {
-    const primarySid = await roster.ensureSeatSession(primary.id)
-    const sc = ctx.get('sessionController')
-    if (sc === undefined) {
-      return jsonRes({ ok: false, errorCode: 'session_unavailable', error: 'sessionController unavailable.' }, 503)
-    }
-    const resolved = await sc.resolveAgent(SessionId(primarySid))
-    if ('error' in resolved) {
-      return jsonRes({ ok: false, errorCode: 'session_unavailable', error: `Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}` }, 500)
-    }
-
-    const promptText = customPrompt
-      ?? `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（若涉及财务数据或表格核算，请交断网财务专席离线核验并生成正式交付物）。`
-
-    resolved.agent.followup(createUserMessage({
-      content: [{ type: 'text', text: promptText }],
-      source: { kind: 'user' },
-    }))
-    roster.markInboxArrivalDispatched(arrival.id)
-    return jsonRes({
-      ok: true,
-      sessionId: primarySid,
-      seatId: primary.id,
-      relativePath: arrival.relativePath,
-      inboxArrivals: roster.getInboxArrivals(),
-    })
-  } catch (err) {
-    return routeErrorResponse(err, 500)
+  } finally {
+    inFlight.delete(arrival.id)
   }
 }
 

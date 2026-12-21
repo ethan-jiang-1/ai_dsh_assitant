@@ -20,11 +20,17 @@
  *
  * @module src/core/knowledge/ingest-target
  */
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { parseYamlDocument } from '../safety/parse.ts'
 import type { CabinetPresetId, KnowledgeTrust } from '../roster/types.ts'
-import { KNOWLEDGE_INDEX_FILE, isSafeRelativeSubpath } from './catalog.ts'
+import {
+  KNOWLEDGE_ID_RE,
+  KNOWLEDGE_INDEX_FILE,
+  hasUnknownKnowledgeEnum,
+  parseKnowledgeIndexCollections,
+} from './catalog.ts'
 
 /** Where an ingested document physically lands and which `index.yaml` entry owns it. */
 export interface KnowledgeIngestTarget {
@@ -62,19 +68,15 @@ function readIndexCollections(indexPath: string): { readonly id?: string; readon
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
   const doc = parsed as Record<string, unknown>
-  const id = typeof doc.id === 'string' && doc.id.trim() !== '' ? doc.id.trim() : undefined
-  const entries: CollectionsEntry[] = []
-  if (Array.isArray(doc.collections)) {
-    for (const item of doc.collections) {
-      if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
-      const rec = item as Record<string, unknown>
-      const entryId = typeof rec.id === 'string' ? rec.id.trim() : ''
-      const rawPath = typeof rec.path === 'string' && rec.path.trim() !== '' ? rec.path.trim() : '.'
-      if (entryId === '') continue
-      if (rawPath !== '.' && !isSafeRelativeSubpath(rawPath)) continue
-      entries.push({ id: entryId, path: rawPath })
-    }
-  }
+  // BUG-786: invalid enum values fail closed exactly as in discovery — no permissive fallback.
+  if (hasUnknownKnowledgeEnum(doc)) return undefined
+  if (Array.isArray(doc.collections) && doc.collections.some(item => hasUnknownKnowledgeEnum(item))) return undefined
+  const id = typeof doc.id === 'string' && KNOWLEDGE_ID_RE.test(doc.id.trim()) ? doc.id.trim() : undefined
+  // BUG-790: discovery and ingest-target now read the SAME parsed entries (id regex, title, path).
+  const entries: CollectionsEntry[] = parseKnowledgeIndexCollections(doc, dirname(indexPath)).map(entry => ({
+    id: entry.id,
+    path: entry.path,
+  }))
   return { ...(id !== undefined ? { id } : {}), entries }
 }
 
@@ -100,15 +102,26 @@ export function resolveKnowledgeIngestTarget(input: {
   const fallbackId = input.defaultCollectionId ?? (shared ? 'shared-knowledge' : `${input.scope}-knowledge`)
   const indexPath = join(root, KNOWLEDGE_INDEX_FILE)
   const doc = readIndexCollections(indexPath)
+  const requested = input.collectionId?.trim() ?? ''
 
   if (doc === undefined || doc.entries.length === 0) {
+    // BUG-790: an index with only invalid `collections[]` entries falls back to the single-layout
+    // collection, but an explicitly requested id that no valid entry declares is a refusal — never
+    // a silent "ok" pointing at a collection discovery will never create.
+    const singleId = doc?.id ?? fallbackId
+    if (requested !== '' && requested !== singleId) {
+      return {
+        ok: false,
+        error: `Unknown collection id "${requested}" for ${shared ? 'shared' : `seat "${input.scope}"`} knowledge.`,
+        candidates: [],
+      }
+    }
     return {
       ok: true,
-      target: { dir: root, collectionId: doc?.id ?? fallbackId, indexPath, layout: 'single', entryPath: '.' },
+      target: { dir: root, collectionId: singleId, indexPath, layout: 'single', entryPath: '.' },
     }
   }
 
-  const requested = input.collectionId?.trim() ?? ''
   if (requested !== '') {
     const exact = doc.entries.find(entry => entry.id === requested)
     if (exact === undefined) {
@@ -181,27 +194,43 @@ export function classifyIngestSourceKind(deskDir: string, resolvedTarget: string
   return rel === 'inbox' || rel.startsWith('inbox/') ? 'inbox' : 'deliverable'
 }
 
+function sourceContextDigest(segments: readonly string[], tail: string, query: string): string {
+  // A URL's query is part of its identity (e.g. a present.open action URL identifies the bundle
+  // through sessionId/seq), so it participates in the digest while plain path spellings ignore it.
+  const context = [...segments.slice(-2), tail].join('/').toLowerCase() + (query === '' ? '' : `?${query}`)
+  return createHash('sha256').update(context, 'utf8').digest('hex').slice(0, 6)
+}
+
 /** Normalize a source coordinate (deliverable directory, inbox file, URL) into a filename slug. */
 export function slugifyIngestSource(sourceRef: string | undefined, fallback = ''): string {
   const raw = (sourceRef ?? '').trim()
-  const segments = raw === ''
-    ? []
-    : (raw.split(/[?#]/u)[0] ?? '').split(/[/\\]/u).filter(Boolean)
+  const hashless = raw.split('#')[0] ?? ''
+  const queryAt = hashless.indexOf('?')
+  const pathPart = (queryAt === -1 ? hashless : hashless.slice(0, queryAt)).replaceAll('\\', '/')
+  const query = queryAt === -1 ? '' : hashless.slice(queryAt + 1)
+  const segments = pathPart.split('/').filter(Boolean)
   const tail = segments.pop() ?? ''
-  const stemLower = tail.replace(/\.[a-z0-9]{1,8}$/iu, '').toLowerCase()
-  // BUG-689: every deliverable bundle has a README.md. Using just the leaf name made all of them
-  // share one slug; carry the parent directory when the leaf is the conventional README.
-  const base = tail === ''
-    ? fallback
-    : (stemLower === 'readme' && segments.length > 0
-      ? `${segments[segments.length - 1] ?? ''}-${tail}`
-      : tail)
-  return base
+  if (tail === '') {
+    return fallback
+      .replace(/\.[a-z0-9]{1,8}$/iu, '')
+      .replace(/[^a-z0-9\u4e00-\u9fff-]+/giu, '-')
+      .replace(/^-+|-+$/gu, '')
+      .toLowerCase()
+      .slice(0, 48)
+  }
+  // BUG-689 + BUG-784: EVERY conventional leaf name (not only README.md) carries its source
+  // directory context; two bundles both shipping report.md must not share one source slug.
+  // The trailing-context hash is spelling-insensitive (absolute/relative paths agree) yet still
+  // separates two sources whose immediate parent directory happens to share a name.
+  const parent = segments[segments.length - 1] ?? ''
+  const readable = (parent === '' ? tail : `${parent}-${tail}`)
     .replace(/\.[a-z0-9]{1,8}$/iu, '')
     .replace(/[^a-z0-9\u4e00-\u9fff-]+/giu, '-')
     .replace(/^-+|-+$/gu, '')
     .toLowerCase()
-    .slice(0, 48)
+  const digest = sourceContextDigest(segments, tail, query)
+  const prefix = readable.slice(0, 48 - 7).replace(/-+$/u, '')
+  return prefix === '' ? digest : `${prefix}-${digest}`
 }
 
 /**

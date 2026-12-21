@@ -176,8 +176,11 @@ async function migrateSessionSchedules(
       if (res.retargeted) {
         retargetedScheduleIds.push(rec.id)
         migratedScheduleCount += 1
+        continue
       }
-      continue
+      // BUG-819: a failed retarget (e.g. edit returned an error code) must not silently lose
+      // the schedule — fall through to recreating it on the new session, exactly like the
+      // non-retarget path. A failing create throws and rolls the whole rotation back.
     }
     const payload = toScheduleCreatePayload(rec, nowMs)
     if (payload === undefined) continue

@@ -82,12 +82,68 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-export function isSafeRelativeSubpath(raw: string): boolean {
+/**
+ * Normalize a collection-relative path: strip `.` segments and duplicate/trailing separators.
+ * Returns `undefined` for empty, absolute, drive-letter or `..`-escaping spellings. `.`/`./`
+ * normalize to the collection root (`'.'`) — BUG-792: `./market` is the same path as `market`.
+ */
+export function normalizeSafeRelativeSubpath(raw: string): string | undefined {
   const norm = raw.trim().replaceAll('\\', '/')
-  if (norm === '' || norm.startsWith('/') || /^[a-zA-Z]:/u.test(norm)) return false
-  const parts = norm.split('/').filter(Boolean)
-  if (parts.length === 0) return false
-  return !parts.some(p => p === '.' || p === '..')
+  if (norm === '' || norm.startsWith('/') || /^[a-zA-Z]:/u.test(norm)) return undefined
+  const parts: string[] = []
+  for (const part of norm.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') return undefined
+    parts.push(part)
+  }
+  return parts.length === 0 ? '.' : parts.join('/')
+}
+
+export function isSafeRelativeSubpath(raw: string): boolean {
+  return normalizeSafeRelativeSubpath(raw) !== undefined
+}
+
+/** True when a `classification`/`trust` field is present with a value outside the enum (BUG-786). */
+export function hasUnknownKnowledgeEnum(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false
+  return (value.classification !== undefined && !CLASSIFICATIONS.has(value.classification as KnowledgeClassification))
+    || (value.trust !== undefined && !TRUSTS.has(value.trust as KnowledgeTrust))
+}
+
+export interface KnowledgeIndexCollectionEntry {
+  readonly id: string
+  readonly title: string
+  /** Normalized collection-root-relative path (`'.'` for the root itself). */
+  readonly path: string
+  readonly record: Record<string, unknown>
+}
+
+/**
+ * Single parser for `index.yaml` `collections[]` entries, shared by discovery and ingest-target
+ * (BUG-790): both paths must agree on which declarations are real collections. Requires a valid
+ * `KNOWLEDGE_ID_RE` id, a non-empty title, a safe relative path, and a canonical target that stays
+ * inside the index root.
+ */
+export function parseKnowledgeIndexCollections(
+  doc: Record<string, unknown>,
+  rootDir: string,
+): readonly KnowledgeIndexCollectionEntry[] {
+  if (!Array.isArray(doc.collections)) return []
+  const out: KnowledgeIndexCollectionEntry[] = []
+  const canonicalRoot = resolveCanonicalSync(rootDir, rootDir)
+  for (const item of doc.collections) {
+    if (!isPlainRecord(item)) continue
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    const title = typeof item.title === 'string' ? item.title.trim() : ''
+    if (!KNOWLEDGE_ID_RE.test(id) || title === '') continue
+    const rawPath = typeof item.path === 'string' && item.path.trim() !== '' ? item.path.trim() : '.'
+    const path = normalizeSafeRelativeSubpath(rawPath)
+    if (path === undefined) continue
+    const colAbs = path === '.' ? rootDir : resolve(rootDir, path)
+    if (!isInsideDir(resolveCanonicalSync(colAbs, rootDir), canonicalRoot)) continue
+    out.push({ id, title, path, record: item })
+  }
+  return out
 }
 
 /**
@@ -164,7 +220,7 @@ export function validateKnowledgeCollection(
         + 'or use `scope: seat` for this seat\'s own knowledge.',
       )
     }
-  } else if (!isSafeRelativeSubpath(rawPath)) {
+  } else if (normalizeSafeRelativeSubpath(rawPath) === undefined) {
     return corrupt(`${label}.path "${rawPath}" must be a safe relative path under <cabinetHome>`)
   }
 
@@ -190,7 +246,9 @@ export function validateKnowledgeCollection(
     title,
     ...(description !== undefined ? { description } : {}),
     scope,
-    path: scope === 'mount' ? expandMountPath(rawPath, boundaries?.userHome) : rawPath.replaceAll('\\', '/'),
+    path: scope === 'mount'
+      ? expandMountPath(rawPath, boundaries?.userHome)
+      : (normalizeSafeRelativeSubpath(rawPath) ?? rawPath.replaceAll('\\', '/')),
     classification,
     trust,
     readOnly: true,
@@ -344,16 +402,16 @@ export function discoverKnowledgeDirectory(
     if (rawParsed !== undefined) {
       const raw = rawParsed
       if (Array.isArray(raw.collections)) {
+        // BUG-786: a present-but-invalid enum is an unparseable declaration — lock the whole index
+        // down rather than silently falling back to the permissive internal/curated defaults.
+        if (raw.collections.some(item => hasUnknownKnowledgeEnum(item))) return lockedDown()
         const out: ResolvedKnowledgeCollection[] = []
-        for (const item of raw.collections) {
-          if (!isPlainRecord(item)) continue
-          const id = typeof item.id === 'string' && KNOWLEDGE_ID_RE.test(item.id.trim()) ? item.id.trim() : undefined
-          const title = typeof item.title === 'string' && item.title.trim() !== '' ? item.title.trim() : undefined
-          if (id === undefined || title === undefined) continue
-          const subPath = typeof item.path === 'string' && item.path.trim() !== '' ? item.path.trim() : '.'
-          if (subPath !== '.' && !isSafeRelativeSubpath(subPath)) continue
+        for (const entry of parseKnowledgeIndexCollections(raw, absDir)) {
+          const item = entry.record
+          const id = entry.id
+          const title = entry.title
+          const subPath = entry.path
           const colAbs = subPath === '.' ? absDir : resolve(absDir, subPath)
-          if (!isInsideDir(resolveCanonicalSync(colAbs, dataDir), canonicalDir)) continue
           const cls = CLASSIFICATIONS.has(item.classification as KnowledgeClassification)
             ? (item.classification as KnowledgeClassification)
             : defaults.defaultClassification
@@ -394,6 +452,7 @@ export function discoverKnowledgeDirectory(
         }
         return lockedDown()
       }
+      if (hasUnknownKnowledgeEnum(raw)) return lockedDown()
       // Single-collection index.yaml (`{ id, title, description, classification, trust }`)
       const id = typeof raw.id === 'string' && KNOWLEDGE_ID_RE.test(raw.id.trim())
         ? raw.id.trim()
@@ -631,8 +690,8 @@ export function resolveUntrustedFiles(collectionRoot: string, raw: unknown): rea
   const out: string[] = []
   for (const item of raw) {
     if (typeof item !== 'string') continue
-    const rel = item.trim().replaceAll('\\', '/')
-    if (rel === '' || rel.startsWith('/') || !isSafeRelativeSubpath(rel)) continue
+    const rel = normalizeSafeRelativeSubpath(item)
+    if (rel === undefined || rel === '.') continue
     out.push(resolveCanonicalSync(resolve(collectionRoot, rel), collectionRoot))
   }
   return out

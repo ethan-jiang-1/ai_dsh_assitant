@@ -87,6 +87,8 @@ interface SeedState {
   readonly lock: PackLockFile
   readonly homeAlreadyInitialized: boolean
   readonly existingSeatIds?: ReadonlySet<string>
+  /** BUG-813: seats the lock has previously seeded (snapshot before this pass mutates the lock). */
+  readonly lockedSeatIds: ReadonlySet<string>
   lockDirty: boolean
 }
 
@@ -120,6 +122,7 @@ function seedPayloadIfEligible(
     && seatId !== undefined
     && state.existingSeatIds !== undefined
     && !state.existingSeatIds.has(seatId)
+    && state.lockedSeatIds.has(seatId)
   ) {
     state.lock.entries[relKey] = { sha256: srcSha, seatId }
     state.lockDirty = true
@@ -216,6 +219,11 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
       lock,
       homeAlreadyInitialized: lockExisted || existingSeatIds !== undefined,
       ...(existingSeatIds !== undefined ? { existingSeatIds } : {}),
+      lockedSeatIds: new Set(
+        Object.keys(lock.entries)
+          .map(key => seatIdForRelPath(key))
+          .filter((id): id is string => id !== undefined),
+      ),
       lockDirty: !lockExisted,
     }
 

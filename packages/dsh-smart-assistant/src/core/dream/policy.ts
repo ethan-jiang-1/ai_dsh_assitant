@@ -87,7 +87,7 @@ export interface DreamFingerprintInput {
   readonly sharedMd: string
   /** Non-sealed primary seat `advisors/<primary>/MEMORY.md` (empty when sealed or absent). */
   readonly primarySeatMemoryMd: string
-  /** Clean, non-DREAM memory proposals (`dreamRunId === undefined` and `!untrustedContext`). */
+  /** Clean, non-DREAM memory proposals (`dreamRunId === undefined`, `!untrustedContext`, `!confidentialContext`). */
   readonly memoryProposals: readonly MemoryProposalRecord[]
   readonly skills: readonly Pick<SleepExistingSkill, 'slug' | 'description' | 'body' | 'scope' | 'ownerSeatId'>[]
   readonly telemetry: GrowthTelemetryStore
@@ -100,7 +100,7 @@ export interface DreamFingerprintInput {
  */
 export function computeDreamSourceFingerprint(input: DreamFingerprintInput): string {
   const canonicalProposals = input.memoryProposals
-    .filter(p => p.dreamRunId === undefined && !p.untrustedContext)
+    .filter(p => p.dreamRunId === undefined && !p.untrustedContext && !p.confidentialContext)
     .map(p => ({
       id: p.id,
       targetFile: p.targetFile,

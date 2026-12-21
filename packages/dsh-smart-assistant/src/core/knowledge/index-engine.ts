@@ -4,7 +4,7 @@
  * Mirrors `@deepseek-ai/dsh-session-query-sqlite` (`openAt: 'first-search'`):
  * - Lazily imports Node 24 built-in `node:sqlite` (`DatabaseSync`) on first search — zero external
  *   npm dependencies, zero startup cost when unused.
- * - Uses `PRAGMA application_id` (`0x4341424B` = 'CABK') and `PRAGMA user_version` (`2`) to protect
+ * - Uses `PRAGMA application_id` (`0x4341424B` = 'CABK') and `PRAGMA user_version` (`4`) to protect
  *   unrelated databases and auto-rebuild on schema upgrade or corruption.
  * - Extracts full logical lines via `extractDocumentLines` (no 1,000-line / 64 KB preview clamp),
  *   detects unextractable PDFs honestly (`extractable: false`), builds deterministic 0-token L1
@@ -16,7 +16,7 @@
  * @module src/core/knowledge/index-engine
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, openSync, closeSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, extname, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { tokenizeLexical, tokenizeLexicalStream } from '../brain/recall.ts'
@@ -29,7 +29,7 @@ export type { KnowledgeSearchHit } from '../types.ts'
 
 /** SQLite application id ('CABK') identifying disposable Cabinet KB derived caches. */
 export const CABINET_KB_SQLITE_APPLICATION_ID = 0x4341424B
-export const CABINET_KB_SQLITE_SCHEMA_VERSION = 3
+export const CABINET_KB_SQLITE_SCHEMA_VERSION = 4
 
 /** Raised when the configured kb-index path is a database this package must not touch (BUG-702). */
 class ForeignKnowledgeIndexError extends Error {}
@@ -58,8 +58,6 @@ const INDEXABLE_EXTS = new Set([
   '.docx', '.xlsx', '.pptx', '.pdf', '.html', '.htm', '.xml',
 ])
 
-const MAX_FILES_PER_COLLECTION = 300
-const MAX_CHUNKS_PER_FILE = 120
 const TARGET_CHUNK_LINES = 42
 const TARGET_CHUNK_CHARS = 2_400
 const UNEXTRACTABLE_PDF_SENTINEL = '[PDF contains no extractable plain text'
@@ -117,7 +115,6 @@ function collectFilesForCollection(collection: ResolvedKnowledgeCollection): rea
   const files: DiscoveredFile[] = []
   walkKnowledgeDirectoryTree(collection.rootPath, {
     sortEntries: true,
-    shouldStop: () => files.length >= MAX_FILES_PER_COLLECTION,
     onFile: (full, name, st) => {
       if (collection.excludedRoots !== undefined
         && collection.excludedRoots.some(root => isInsideDir(full, root))) return
@@ -190,11 +187,7 @@ export function chunkDocumentLines(
   let bufSection = ''
 
   const flush = (endLine: number): void => {
-    if (bufLines.length === 0 || chunks.length >= MAX_CHUNKS_PER_FILE) {
-      bufLines = []
-      bufChars = 0
-      return
-    }
+    if (bufLines.length === 0) return
     const text = bufLines.join('\n').trim()
     if (text !== '') {
       chunks.push({
@@ -310,9 +303,41 @@ function toFtsTokens(text: string): string {
   return tokenizeLexicalStream(text).join(' ')
 }
 
+const MAX_FTS_QUERY_TERMS = 24
+const CJK_TERM_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u
+
+/**
+ * BUG-794: the 24-term FTS budget is allocated across scripts (alternating Latin and CJK terms)
+ * instead of taking `tokenizeLexical`'s Latin-first order — otherwise any query with >=24 Latin
+ * words silently dropped every Chinese 2-gram.
+ */
+function selectFtsQueryTerms(query: string): readonly string[] {
+  const terms = tokenizeLexical(query)
+  if (terms.length <= MAX_FTS_QUERY_TERMS) return terms
+  const latin = terms.filter(t => !CJK_TERM_RE.test(t))
+  const cjk = terms.filter(t => CJK_TERM_RE.test(t))
+  const out: string[] = []
+  let li = 0
+  let ci = 0
+  while (out.length < MAX_FTS_QUERY_TERMS && (li < latin.length || ci < cjk.length)) {
+    const nextLatin = latin[li]
+    if (nextLatin !== undefined) {
+      out.push(nextLatin)
+      li += 1
+    }
+    if (out.length >= MAX_FTS_QUERY_TERMS) break
+    const nextCjk = cjk[ci]
+    if (nextCjk !== undefined) {
+      out.push(nextCjk)
+      ci += 1
+    }
+  }
+  return out
+}
+
 /** Build safe FTS5 MATCH query from unique user query terms (OR over quoted tokens). */
 function buildFtsMatchQuery(query: string): string {
-  const terms = tokenizeLexical(query).slice(0, 24)
+  const terms = selectFtsQueryTerms(query)
   if (terms.length === 0) return ''
   return terms.map(t => `"${t.replaceAll('"', '')}"`).join(' OR ')
 }
@@ -383,6 +408,10 @@ export class CabinetKnowledgeIndex {
   readonly dbPath: string
   private db: DatabaseSync | undefined
   private sqliteUnavailable = false
+  /** Single-flight lazy-open promise (BUG-789): concurrent first searches share one connection. */
+  private opening: Promise<DatabaseSync | undefined> | undefined
+  /** Bumped by close(); an in-flight open that sees a newer generation discards its connection. */
+  private generation = 0
 
   constructor(dbPath: string) {
     this.dbPath = dbPath === ':memory:' ? ':memory:' : resolve(dbPath)
@@ -391,6 +420,18 @@ export class CabinetKnowledgeIndex {
   private async openDb(): Promise<DatabaseSync | undefined> {
     if (this.db !== undefined) return this.db
     if (this.sqliteUnavailable) return undefined
+    if (this.opening !== undefined) return this.opening
+    const generation = this.generation
+    const opening = this.openDbInner(generation)
+    this.opening = opening
+    try {
+      return await opening
+    } finally {
+      if (this.opening === opening) this.opening = undefined
+    }
+  }
+
+  private async openDbInner(generation: number): Promise<DatabaseSync | undefined> {
     let DatabaseSyncCtor: typeof DatabaseSync
     try {
       const mod = await import('node:sqlite')
@@ -443,6 +484,7 @@ export class CabinetKnowledgeIndex {
             format TEXT NOT NULL,
             mtime_ms INTEGER NOT NULL,
             size_bytes INTEGER NOT NULL,
+            content_hash TEXT NOT NULL,
             extractable INTEGER NOT NULL,
             toc_json TEXT NOT NULL
           );
@@ -474,9 +516,19 @@ export class CabinetKnowledgeIndex {
       }
     }
 
+    const adopt = (db: DatabaseSync): DatabaseSync | undefined => {
+      // BUG-789: a close() that lands while the async import/init was in flight bumps the
+      // generation; never resurrect that connection into `this.db` (close it instead).
+      if (this.generation !== generation) {
+        try { db.close() } catch { /* already closed */ }
+        return undefined
+      }
+      this.db = db
+      return db
+    }
+
     try {
-      this.db = tryInit()
-      return this.db
+      return adopt(tryInit())
     } catch (error) {
       // BUG-702: the built-in "delete and rebuild" recovery must never run for a foreign database —
       // the ownership refusal has to surface instead of wiping the unrecognized file.
@@ -487,8 +539,7 @@ export class CabinetKnowledgeIndex {
       if (this.dbPath !== ':memory:') {
         removeDbFiles(this.dbPath)
         try {
-          this.db = tryInit()
-          return this.db
+          return adopt(tryInit())
         } catch {
           this.sqliteUnavailable = true
           return undefined
@@ -505,13 +556,13 @@ export class CabinetKnowledgeIndex {
     files: readonly DiscoveredFile[],
     targetCollections: readonly ResolvedKnowledgeCollection[],
   ): void {
-    const existingStmt = db.prepare('SELECT doc_key, abs_path, mtime_ms, size_bytes FROM kb_docs WHERE collection_id = ? AND root_path = ?')
+    const existingStmt = db.prepare('SELECT doc_key, abs_path, mtime_ms, size_bytes, content_hash FROM kb_docs WHERE collection_id = ? AND root_path = ?')
     const deleteDocStmt = db.prepare('DELETE FROM kb_docs WHERE doc_key = ?')
     const deleteChunksStmt = db.prepare('DELETE FROM kb_chunks WHERE doc_key = ?')
     const deleteFtsStmt = db.prepare('DELETE FROM kb_chunks_fts WHERE doc_key = ?')
     const upsertDocStmt = db.prepare(`
-      INSERT OR REPLACE INTO kb_docs (doc_key, collection_id, root_path, rel_path, abs_path, format, mtime_ms, size_bytes, extractable, toc_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT OR REPLACE INTO kb_docs (doc_key, collection_id, root_path, rel_path, abs_path, format, mtime_ms, size_bytes, content_hash, extractable, toc_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     const insertChunkStmt = db.prepare(`
       INSERT OR REPLACE INTO kb_chunks (chunk_key, doc_key, collection_id, root_path, rel_path, abs_path, format, section_path, line_start, line_end, chunk_text)
@@ -519,7 +570,7 @@ export class CabinetKnowledgeIndex {
     `)
     const insertFtsStmt = db.prepare('INSERT INTO kb_chunks_fts (chunk_key, doc_key, collection_id, tokens) VALUES (?, ?, ?, ?)')
 
-    const existing = new Map<string, { absPath: string; mtimeMs: number; size: number }>()
+    const existing = new Map<string, { absPath: string; mtimeMs: number; size: number; contentHash: string }>()
     const seenScope = new Set<string>()
     for (const col of targetCollections) {
       const scopeKey = `${col.id}\0${col.rootPath}`
@@ -530,8 +581,11 @@ export class CabinetKnowledgeIndex {
         abs_path: string
         mtime_ms: number
         size_bytes: number
+        content_hash: string
       }>
-      for (const r of rows) existing.set(r.doc_key, { absPath: r.abs_path, mtimeMs: r.mtime_ms, size: r.size_bytes })
+      for (const r of rows) {
+        existing.set(r.doc_key, { absPath: r.abs_path, mtimeMs: r.mtime_ms, size: r.size_bytes, contentHash: r.content_hash })
+      }
     }
 
     const currentKeys = new Set<string>()
@@ -539,11 +593,18 @@ export class CabinetKnowledgeIndex {
       const docKey = `${file.collection.id}:${collectionRootHash(file.collection.rootPath)}:${file.relativePath}`
       currentKeys.add(docKey)
       const prev = existing.get(docKey)
+      // BUG-788: mtime/size are not content proof (same-length rewrites with a restored mtime never
+      // re-indexed). Compare the content hash so an externally rewritten document self-heals.
+      let contentHash: string
+      try {
+        contentHash = createHash('sha256').update(readFileSync(file.absolutePath)).digest('hex')
+      } catch {
+        contentHash = ''
+      }
       if (
         prev !== undefined
         && prev.absPath === file.absolutePath
-        && prev.mtimeMs === file.mtimeMs
-        && prev.size === file.size
+        && prev.contentHash === contentHash
       ) {
         continue
       }
@@ -561,6 +622,7 @@ export class CabinetKnowledgeIndex {
           extracted.format,
           file.mtimeMs,
           file.size,
+          contentHash,
           0,
           '[]',
         )
@@ -577,6 +639,7 @@ export class CabinetKnowledgeIndex {
         extracted.format,
         file.mtimeMs,
         file.size,
+        contentHash,
         chunks.length > 0 ? 1 : 0,
         JSON.stringify(toc),
       )
@@ -751,6 +814,8 @@ export class CabinetKnowledgeIndex {
 
   /** Close the lazy SQLite handle (called on plugin fiber dispose). */
   close(): void {
+    this.generation += 1
+    this.opening = undefined
     if (this.db !== undefined) {
       try {
         this.db.close()

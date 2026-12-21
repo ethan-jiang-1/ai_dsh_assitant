@@ -267,7 +267,8 @@ export function saveGrowthProposals(dataDir: string, records: readonly GrowthPro
   }
   const dropCount = Math.max(0, trimmableIndices.length - MAX_GROWTH_PROPOSALS)
   const dropped = new Set<number>(trimmableIndices.slice(0, dropCount))
-  const trimmed = records.filter((_, i) => !dropped.has(i)).slice(-200)
+  // BUG-812: never re-trim protected pending records with a trailing hard cap.
+  const trimmed = records.filter((_, i) => !dropped.has(i))
   mkdirSync(join(dataDir, 'shared'), { recursive: true })
   atomicWriteFileSync(join(dataDir, GROWTH_PROPOSALS_REL), `${JSON.stringify(trimmed, null, 2)}\n`)
 }

@@ -260,6 +260,10 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
             untrusted: target.untrustedContext,
           })
           saveConflicts(host.dataDir, queued)
+          // BUG-831: the conflict branch also dismisses the proposal, so it must record the DREAM
+          // suppression like the plain dismiss branch — otherwise the next DREAM run re-publishes
+          // the same optional proposal.
+          if (target.opKey !== undefined) addDreamSuppression(host.dataDir, target.opKey, 'dismissed')
           updated = { ...target, status: 'dismissed' }
           saveMemoryProposals(host.dataDir, loaded.value.map((p, i) => (i === idx ? updated : p)))
           return jsonRes({
@@ -317,7 +321,9 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
       if (target.status !== 'applied') {
         return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)
       }
-      const linkedApply = facade?.listRecentApplies(100).find(r => r.proposalId === target.id && r.status === 'committed')
+      // BUG-832: search the whole apply history by proposal id; a recent-100 window silently
+      // skipped the linked record after enough unrelated memory writes and left it committed.
+      const linkedApply = facade?.findCommittedApplyForProposal(target.id)
       if (facade !== undefined && linkedApply !== undefined) {
         const undoRes = await facade.undoApply(linkedApply.opId, { lockHeld: true })
         if (!undoRes.ok) {
@@ -447,7 +453,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
       ? 'append'
       : (itemAction === 'edit' ? 'rewrite' : 'delete')
 
-    if (itemAction === 'add' && replaces === undefined && (canonicalKey === 'USER.md' || canonicalKey === 'shared/MEMORY.md')) {
+    if (itemAction === 'add' && replaces === undefined && isEditableMemoryOnlyKey(canonicalKey)) {
       const read = readBrainFile(openBrainBoundary(host, false), canonicalKey)
       const currentText = read.kind === 'ok' ? read.content : ''
       const conflicting = findConflictingLine(currentText, bullet)

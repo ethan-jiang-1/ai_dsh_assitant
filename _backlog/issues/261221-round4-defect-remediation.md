@@ -31,14 +31,14 @@ opened: 2026-12-21
 |---|---|---|---|
 | R1 P0 知识隔离（BUG-782, 783, 846） | 已完成 | `core/knowledge/catalog.ts` | `tests/core/round4-r1-*.spec.ts` + r1b 12/12（修前红）；3 张已归档 |
 | R2 IFC 安全围栏（BUG-823–826） | 已完成 | `core/ifc/{tool-policy,paths,tool-catalog}.ts`、Gate 4 | `tests/core/round4-r2-*.spec.ts` + `tests/checks/round4-r2-gate4-ask-user.test.ts` 14/14（修前 11 红）；4 张已归档 |
-| R3 知识库其余（BUG-784–794） | 待推进 | `core/knowledge/*`、`host/growth-coordinator.ts`、`host/host-fs-gateway.ts` | |
+| R3 知识库其余（BUG-784–794） | 已完成 | `core/knowledge/*`、`host/growth-coordinator.ts`、`host/host-fs-gateway.ts`、`core/types.ts` | `tests/core/round4-r3-knowledge-core.spec.ts` + `tests/host/round4-r3-knowledge-ingest.spec.ts` 32/32（修前 26 红）；11 张已归档 |
 | R4 verify（BUG-795–805, 847） | 已完成 | `core/verify/*`、`host/verify-tool.ts`、`host/routes/deliverable-routes.ts` | `tests/core/round4-r4-*.spec.ts` + `tests/host/round4-r4-verify-receipts.spec.ts` 15/15（修前 15 红）+ r4b 2/2；12 张已归档 |
-| R5 growth/dream/memory（BUG-806–812） | 待推进 | `host/dream-coordinator.ts`、`core/growth/sleep.ts`、`host/growth-coordinator.ts`、`core/brain/proposals.ts` | |
-| R6 roster（BUG-813–822） | 待推进 | `core/roster/*` | |
-| R7 routes（BUG-827–833） | 待推进 | `host/routes/*`、`host/roster-bridge.ts`、`host/memory-write-facade.ts` | |
+| R5 growth/dream/memory（BUG-806–812） | 已完成 | `host/dream-coordinator.ts`、`core/dream/{plan,policy,schema}.ts`、`core/growth/sleep.ts`、`host/growth-coordinator.ts`、`core/{brain,growth}/proposals.ts` | `tests/core/round4-r5-*.spec.ts` + `tests/host/round4-r5-*.spec.ts` 27/27（修前 25 红）；7 张已归档 |
+| R6 roster（BUG-813–822） | 已完成 | `core/roster/*`、`core/brain/seed.ts` | `tests/core/round4-r6-*.spec.ts` 31/31（修前 24 红）；10 张已归档 |
+| R7 routes（BUG-827–833） | 已完成 | `host/routes/*`、`host/roster-bridge.ts`、`host/memory-write-facade.ts` | `tests/host/round4-r7-*.spec.ts` 8/8（修前 8 红）；7 张已归档 |
 | R8 coordinators（BUG-834–845） | 已完成 | `routine-coordinator.ts`、`inbox-watcher.ts`、`diagnostics-command.ts`、`schedule-helpers.ts` 等 | `tests/host/round4-r8-*.spec.ts` 12/12（修前 12 红）；12 张已归档 |
 | R9 client/i18n（BUG-774–781） | 已完成 | `client/contract/{api,i18n-labels}.ts`、`client/board/action-board.tsx`、`client/conversation/sidebar-slots.tsx` 等 | `tests/client/round4-r9-*.spec.ts` + `tests/core/round4-r9-i18n.spec.ts` 13/13（修前 11 红）；8 张已归档 |
-| R10 全量收口 | 待推进 | 72/72 归档 + `pnpm check` + verify | |
+| R10 全量收口 | 进行中 | 74/74 归档 + `pnpm check` + verify | 74/74 已归档；待 `pnpm check` + export-dist |
 
 ## 验收标准
 

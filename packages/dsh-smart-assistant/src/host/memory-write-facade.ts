@@ -207,6 +207,16 @@ export class MemoryWriteFacade {
   }
 
   /**
+   * Find the newest committed apply record linked to a memory proposal across the full apply
+   * history (BUG-832: proposal revert must not be limited to the most recent 100 records).
+   * @param proposalId - Memory proposal identifier.
+   * @returns The matching committed record, or `undefined`.
+   */
+  findCommittedApplyForProposal(proposalId: string): MemoryApplyRecord | undefined {
+    return listMemoryApplies(this.host.dataDir).find(r => r.proposalId === proposalId && r.status === 'committed')
+  }
+
+  /**
    * Return all unresolved `needs_attention` records paired with snapshot and disk contents.
    * @returns Array of `DreamNeedsAttentionView` entries for recovery UI.
    */

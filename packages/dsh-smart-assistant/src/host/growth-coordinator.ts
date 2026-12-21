@@ -308,7 +308,7 @@ export class CabinetGrowthCoordinator {
       const generated = runSleepSynthesis({
         ...(opts?.nowIso !== undefined ? { nowIso: opts.nowIso } : {}),
         ...(opts?.staleDays !== undefined ? { staleDays: opts.staleDays } : {}),
-        existingSkills: this.listCabinetSkills(),
+        existingSkills: this.sleepInputSkills(),
         existingProposals,
         memoryProposals: mpRes.kind === 'ok' ? mpRes.value : [],
         ...(extraCorrections !== undefined ? { extraCorrections } : {}),
@@ -318,6 +318,23 @@ export class CabinetGrowthCoordinator {
       if (generated.length === 0) return []
       saveGrowthProposals(this.host.dataDir, [...existingProposals, ...generated])
       return generated
+    })
+  }
+
+  /**
+   * Skills that may feed the shared sleep synthesizer: bundled/shared skills plus private skills of
+   * non-sealed seats. Mirrors the DREAM skills filter (BUG-681) so the full management-panel listing
+   * (`listCabinetSkills`) never sweeps a cabinet-sealed seat's SKILL.md body into shared growth
+   * proposals (BUG-808).
+   */
+  private sleepInputSkills(): readonly ListedCabinetSkill[] {
+    const seats = new Map(this.host.getManifest().seats.map(s => [s.id, s]))
+    return this.listCabinetSkills().filter((skill) => {
+      if (skill.scope !== 'seat') return true
+      if ((skill.tiers ?? []).includes('cabinet-sealed')) return false
+      const owner = skill.ownerSeatId === undefined ? undefined : seats.get(skill.ownerSeatId)
+      if (owner === undefined || owner.disabled === true) return false
+      return owner.preset !== 'cabinet-sealed'
     })
   }
 
@@ -636,8 +653,8 @@ export class CabinetGrowthCoordinator {
 
     const requestedClass: KnowledgeClassification = input.classification
       ?? (targetScope !== 'shared' && targetSeat.clearance === 'confidential' ? 'confidential' : 'internal')
-    if (targetSeat.preset === 'cabinet-external' && requestedClass === 'confidential') {
-      return { ok: false, statusCode: 400, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
+    if ((targetSeat.preset === 'cabinet-external' || targetSeat.clearance === 'internal') && requestedClass === 'confidential') {
+      return { ok: false, statusCode: 400, error: 'External-tier or internal-clearance seats cannot ingest or own confidential knowledge collections.' }
     }
     const targetIsExternal = targetScope !== 'shared' && targetSeat.preset === 'cabinet-external'
     if ((taint.confidentialRead || sourceConfidential) && targetIsExternal && input.principalInitiated !== true) {
@@ -740,6 +757,7 @@ export class CabinetGrowthCoordinator {
         sourceFileName: input.fileName,
         sourceKind: input.sourceKind,
         sourceRef: input.sourceAbsPath,
+        ...(input.sourceCoordinate !== undefined ? { sourceCoordinate: input.sourceCoordinate } : {}),
         targetCollectionId: ingestTarget.collectionId,
         classification: requestedClass,
         trust: effectiveTrust,
@@ -862,8 +880,10 @@ export class CabinetGrowthCoordinator {
         }
         const targetSeat = target.targetScope === 'shared' ? undefined : this.host.getSeatById(target.targetScope)
         const cls = edits?.classification ?? target.classification ?? 'internal'
-        if (targetSeat?.preset === 'cabinet-external' && cls === 'confidential') {
-          return { ok: false as const, statusCode: 400, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
+        if (targetSeat !== undefined
+          && (targetSeat.preset === 'cabinet-external' || targetSeat.clearance === 'internal')
+          && cls === 'confidential') {
+          return { ok: false as const, statusCode: 400, error: 'External-tier or internal-clearance seats cannot ingest or own confidential knowledge collections.' }
         }
         // BUG-661: re-resolve the destination at confirm time; a `collections:` container must not
         // absorb a root-level orphan just because the proposal was created before the index changed.
@@ -883,6 +903,9 @@ export class CabinetGrowthCoordinator {
           ...(ingestTarget.layout === 'collection' ? { indexEntryId: ingestTarget.collectionId } : {}),
           fileName,
           ...(target.sourceRef !== undefined ? { sourceRef: target.sourceRef } : {}),
+          ...(target.sourceCoordinate !== undefined ? { sourceCoordinate: target.sourceCoordinate } : {}),
+          // BUG-809: the pending→confirm path must apply the same supersede semantics as apply-now.
+          ...(edits?.supersedeOld !== false ? { supersedeStemSibling: true } : {}),
           indexMeta: {
             id: ingestTarget.collectionId,
             title: target.targetScope === 'shared' ? '全员共享资料库' : `${targetSeat?.displayName ?? target.targetScope}专属资料库`,
@@ -892,8 +915,11 @@ export class CabinetGrowthCoordinator {
             trust: target.trust ?? 'curated',
           },
         })
+        // The creation-time supersede snapshot must not outlive an explicit `supersedeOld: false`
+        // confirm or a sibling that no longer exists: clear it and record only what actually happened.
+        const { supersededRelPath: _staleSuperseded, archivedRelPath: _staleArchived, ...baseTarget } = target
         const nextRec: GrowthProposalRecord = {
-          ...target,
+          ...baseTarget,
           status: 'applied',
           resolvedAt: new Date().toISOString(),
           classification: cls,

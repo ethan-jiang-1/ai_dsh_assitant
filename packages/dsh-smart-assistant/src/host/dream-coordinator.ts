@@ -241,6 +241,9 @@ export class DreamCoordinator {
           return
         }
         const prev = stateRes.kind === 'ok' ? stateRes.value : makeDefaultState(nowIso)
+        // A queued manual request is explicit principal intent: a later auto opportunity must not
+        // overwrite it with a trigger the due gate may then drop (BUG-810).
+        if (trigger !== 'manual' && prev.pendingRequest?.trigger === 'manual') return
         const pendingRequest: DreamPendingRequest = {
           requestId: `req-${randomUUID().slice(0, 8)}`,
           requestedAt: nowIso,
@@ -309,7 +312,9 @@ export class DreamCoordinator {
       return { ok: false, errorCode: 'INDEX_CORRUPT', error: reason }
     }
     const state = stateRes.kind === 'ok' ? stateRes.value : makeDefaultState(nowIso)
-    const effectiveTrigger: DreamTriggerKind = state.pendingRequest?.trigger === 'manual' ? 'manual' : trigger
+    const pendingRequest = state.pendingRequest
+    const pendingManual = pendingRequest?.trigger === 'manual'
+    const effectiveTrigger: DreamTriggerKind = pendingManual ? 'manual' : trigger
     const gathered = this.gatherReadOnlyInputs()
     const baselineAt = state.lastDeepRunAt === undefined ? this.resolveBaselineIso(nowIso) : undefined
     const due = evaluateDreamDue({
@@ -323,7 +328,14 @@ export class DreamCoordinator {
       ...(opts?.force === true ? { force: true } : {}),
     })
 
-    if (!due.due && state.pendingRequest === undefined) {
+    // BUG-810: a coalesced auto (`idle`/`startup`/`external`) pendingRequest must not short-circuit
+    // the due gate — after the active run completes the fingerprint is unchanged and it would run
+    // again immediately. Only an explicit queued manual request (or a still-due auto request) runs.
+    if (!due.due && !pendingManual) {
+      if (pendingRequest !== undefined) {
+        const { pendingRequest: _drop, ...rest } = state
+        saveDreamState(this.host.dataDir, { ...rest, updatedAt: nowIso })
+      }
       return { ok: true, skipped: true, reason: due.reason }
     }
 
@@ -774,6 +786,7 @@ export class DreamCoordinator {
       sourceFingerprint: gathered.sourceFingerprint,
       createdAt: nowIso,
       degraded: validated.degraded || modelError !== undefined,
+      modelOutputValid: validated.validJson,
       memoryOps: validated.memoryOps,
       growthProposals: sleepGrowth,
       conflicts: validated.conflicts,
@@ -963,11 +976,14 @@ export class DreamCoordinator {
         const { activeRunId: _dropActive, ...rest } = prev
         const clearPending = prev.pendingRequest?.requestId === doneRun.requestId ? undefined : prev.pendingRequest
         const { pendingRequest: _dropPending, ...withoutPending } = rest
+        // BUG-811: an unparseable model response must not consume the source watermark. The
+        // cooldown anchor (`lastDeepRunAt`) still advances so retries stay rate-limited.
+        const modelOutputValid = plan.modelOutputValid !== false
         saveDreamState(dataDir, {
           ...withoutPending,
           ...(clearPending !== undefined ? { pendingRequest: clearPending } : {}),
           lastDeepRunAt: nowIso,
-          lastSourceFingerprint: postFingerprint,
+          ...(modelOutputValid ? { lastSourceFingerprint: postFingerprint } : {}),
           updatedAt: nowIso,
         })
       }
@@ -1073,7 +1089,9 @@ export class DreamCoordinator {
 
     const mpLoaded = loadMemoryProposals(dataDir)
     const allMemoryProposals = mpLoaded.kind === 'ok' ? mpLoaded.value : []
-    const cleanProposals = allMemoryProposals.filter(p => !p.untrustedContext && p.dreamRunId === undefined)
+    // BUG-806: confidentialRead-derived proposals are as tainted as untrusted ones for DREAM's
+    // external model prompt, evidence corpus and source fingerprint.
+    const cleanProposals = allMemoryProposals.filter(p => !p.untrustedContext && !p.confidentialContext && p.dreamRunId === undefined)
     const existingGrowthProposals = loadGrowthProposals(dataDir)
     const growthSvc = this.ctx.get('cabinetGrowth')
     const allSkills = growthSvc?.listCabinetSkills() ?? []

@@ -11,6 +11,7 @@ import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
 import type { DispatchRecord, DispatchStep } from '../types.ts'
+import { CABINET_PRESET_IDS } from './types.ts'
 
 export type { DispatchRecord, DispatchStatus, DispatchStep } from '../types.ts'
 
@@ -29,11 +30,27 @@ export function appendDispatchStep(
 }
 
 const VALID_STATUSES = new Set<string>(['queued', 'running', 'waiting_approval', 'done', 'interrupted', 'error'])
+const VALID_STEP_STATUSES = new Set<string>(['done', 'running', 'warn'])
+const VALID_TAINT_PROVENANCE = new Set<string>(['local-trusted', 'web-tainted'])
+const VALID_EXECUTION_MODES = new Set<string>(['subagent', 'root-session'])
+const VALID_PRESETS = new Set<string>(CABINET_PRESET_IDS)
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === 'string'
+}
+
+function isDispatchStep(value: unknown): value is DispatchStep {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const s = value as Record<string, unknown>
+  return typeof s.label === 'string'
+    && typeof s.status === 'string' && VALID_STEP_STATUSES.has(s.status)
+    && typeof s.at === 'string'
+}
 
 function isDispatchRecord(value: unknown): value is DispatchRecord {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const r = value as Record<string, unknown>
-  return typeof r.dispatchId === 'string'
+  const requiredOk = typeof r.dispatchId === 'string'
     && typeof r.fromSeatId === 'string'
     && typeof r.fromSessionId === 'string'
     && typeof r.toSeatId === 'string'
@@ -41,6 +58,17 @@ function isDispatchRecord(value: unknown): value is DispatchRecord {
     && typeof r.title === 'string'
     && typeof r.status === 'string' && VALID_STATUSES.has(r.status)
     && typeof r.queuedAt === 'string'
+  if (!requiredOk) return false
+  // BUG-818: optional fields are consumed as arrays / strings / enums by appendDispatchStep,
+  // the client and the boot interrupt pass — validate their shape instead of crashing later.
+  if (r.steps !== undefined && (!Array.isArray(r.steps) || !r.steps.every(isDispatchStep))) return false
+  if (!isOptionalString(r.toSessionId) || !isOptionalString(r.startedAt) || !isOptionalString(r.finishedAt)) return false
+  if (!isOptionalString(r.reason) || !isOptionalString(r.replyPreview) || !isOptionalString(r.deliverableDir)) return false
+  if (!isOptionalString(r.matterId) || !isOptionalString(r.childSessionId)) return false
+  if (r.toPreset !== undefined && (typeof r.toPreset !== 'string' || !VALID_PRESETS.has(r.toPreset))) return false
+  if (r.taintProvenance !== undefined && (typeof r.taintProvenance !== 'string' || !VALID_TAINT_PROVENANCE.has(r.taintProvenance))) return false
+  if (r.executionMode !== undefined && (typeof r.executionMode !== 'string' || !VALID_EXECUTION_MODES.has(r.executionMode))) return false
+  return true
 }
 
 export function loadDispatchRecords(dataDir: string): ReadResult<readonly DispatchRecord[]> {
@@ -58,23 +86,33 @@ export function loadDispatchRecords(dataDir: string): ReadResult<readonly Dispat
 
 export function trimDispatchRecords(records: readonly DispatchRecord[], maxRecords = MAX_DISPATCH_RECORDS): readonly DispatchRecord[] {
   if (records.length <= maxRecords) return records
-  const isOpen = (r: DispatchRecord): boolean =>
-    r.status === 'queued' || r.status === 'running' || r.status === 'waiting_approval' || r.status === 'interrupted'
-  const openCount = records.filter(isOpen).length
-  let terminalKeepBudget = Math.max(0, maxRecords - openCount)
-  const kept: DispatchRecord[] = []
-  for (let i = records.length - 1; i >= 0; i -= 1) {
+  if (maxRecords <= 0) return []
+  // BUG-816: the old code pushed every open record unconditionally, so 60 interrupted rows
+  // ignored maxRecords entirely and squeezed all terminal rows out. In-flight records keep
+  // priority, but the cap is now a hard ceiling for every status.
+  const isInFlight = (r: DispatchRecord): boolean =>
+    r.status === 'queued' || r.status === 'running' || r.status === 'waiting_approval'
+  const inFlightIndexes: number[] = []
+  for (let i = 0; i < records.length; i += 1) {
     const r = records[i]
-    if (r === undefined) continue
-    if (isOpen(r)) {
-      kept.push(r)
-    } else if (terminalKeepBudget > 0) {
-      kept.push(r)
-      terminalKeepBudget -= 1
+    if (r !== undefined && isInFlight(r)) inFlightIndexes.push(i)
+  }
+  const keep = new Set<number>()
+  if (inFlightIndexes.length > maxRecords) {
+    // Even in-flight work has a hard cap: keep the newest `maxRecords` in-flight records.
+    for (const index of inFlightIndexes.slice(-maxRecords)) keep.add(index)
+  } else {
+    for (const index of inFlightIndexes) keep.add(index)
+    let budget = maxRecords - inFlightIndexes.length
+    // Fill the remaining budget from newest to oldest (interrupted, done, error all compete
+    // by recency — interrupted no longer occupies an unbounded "open" reservation).
+    for (let i = records.length - 1; i >= 0 && budget > 0; i -= 1) {
+      if (keep.has(i)) continue
+      keep.add(i)
+      budget -= 1
     }
   }
-  kept.reverse()
-  return kept
+  return records.filter((_, index) => keep.has(index))
 }
 
 export function saveDispatchRecords(dataDir: string, records: readonly DispatchRecord[]): void {

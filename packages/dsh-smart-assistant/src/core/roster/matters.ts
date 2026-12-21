@@ -148,8 +148,12 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
 export function trimMatterRecords(matters: readonly MatterRecord[], maxMatters = MAX_MATTERS): readonly MatterRecord[] {
   if (matters.length <= maxMatters) return matters
   const activeCount = matters.filter(m => m.status !== 'archived').length
-  const archivedBudget = Math.max(0, maxMatters - activeCount)
-  if (archivedBudget === 0) return matters.filter(m => m.status !== 'archived')
+  const archivedCount = matters.length - activeCount
+  if (archivedCount === 0) return matters
+  // BUG-814: at the active cap the old `max(0, max - active)` budget was 0 and wiped every
+  // archived record — exactly the state after the 409 hint「先归档一件再新建」. Reserve one
+  // slot for the newest archived record so archiving then creating a matter never loses it.
+  const archivedBudget = Math.max(1, maxMatters - activeCount)
   // Round-2 BUG-730: keep the newest archived records by updatedAt, not the tail of the array
   // (which is creation order — a reopened + re-archived old matter would be dropped first).
   const archivedByNewest = matters
@@ -471,7 +475,10 @@ export function mergePendingItems(
     if (isTruncatedPrefixOfAny(key, nextKeys)) continue
     add(item, item)
   }
-  return out
+  // BUG-817: the loader (`pendingItemsOf`) reads at most MAX_PENDING_ITEMS. Without the same
+  // cap here a 20 + 20 merge wrote 40 rows and the next load silently dropped the preserved
+  // old rows. `next` (freshly read) wins the limited slots; the saved list now round-trips.
+  return out.slice(0, MAX_PENDING_ITEMS)
 }
 
 /** One readable sentence summarizing a matter reply (BUG-103): first substantive

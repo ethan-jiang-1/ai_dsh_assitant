@@ -614,7 +614,13 @@ export class CabinetRosterService extends Service {
     const seat = this.ctx.cabinetHost.getSeatById(seatId)
     if (seat?.currentSessionId === undefined || seat.disabled === true) return
     const live = this.ctx.agents.list().find(a => String(a.id) === seat.currentSessionId)
-    if (live !== undefined) this.syncAgentEffort(live)
+    if (live === undefined) return
+    // BUG-827: a capability change that lands on a blank session must reach the already-bound
+    // `agent/request` listener too — re-bind it so its closure observes the new `maxTokens`.
+    const sid = String(live.id)
+    this.effortDisposers.get(sid)?.()
+    this.effortDisposers.delete(sid)
+    this.bindPrimaryEffort(live)
   }
 
   /**
@@ -799,7 +805,10 @@ export class CabinetRosterService extends Service {
       } else if (!this.openMatterDisposers.has(sid)) {
         this.bindOpenMatterTool(agent)
       }
-      if (this.seats.isPrimarySeatId(seat.id) && seat.disabled !== true) {
+      // BUG-829: the maxTokens listener belongs to any seat with a modelProfile override, not
+      // only to the primary seat; `syncDispatchTools` runs on every seat update/rotate and used to
+      // dispose the non-primary listener without ever re-binding it.
+      if (this.resolveEffortProfileTarget(agent) !== undefined) {
         this.bindPrimaryEffort(agent)
       } else {
         this.effortDisposers.get(sid)?.()

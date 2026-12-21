@@ -108,9 +108,12 @@ function validateAuthorizedDirs(
         return corrupt(`${label}.authorizedDirs[${i}].classification must be "public", "internal", or "confidential"`)
       }
       classification = entry.classification as KnowledgeClassification
-      if ((preset === 'cabinet-external' || clearance === 'internal') && classification === 'confidential') {
-        return corrupt(`${label}.authorizedDirs[${i}]: external/internal seats cannot declare confidential authorizedDirs`)
-      }
+    }
+    // BUG-821: an omitted classification means confidential (contract default) — the same
+    // ceiling as an explicit confidential entry. External/internal seats must say otherwise.
+    const effectiveClassification = classification ?? 'confidential'
+    if ((preset === 'cabinet-external' || clearance === 'internal') && effectiveClassification === 'confidential') {
+      return corrupt(`${label}.authorizedDirs[${i}]: external/internal seats cannot declare confidential authorizedDirs`)
     }
     let trust: KnowledgeTrust | undefined
     if (entry.trust !== undefined) {

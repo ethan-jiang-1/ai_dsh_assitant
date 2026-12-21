@@ -189,6 +189,8 @@ export interface GrowthProposalRecord {
   readonly sourceFileName?: string
   readonly sourceKind?: 'attachment' | 'inbox' | 'deliverable'
   readonly sourceRef?: string
+  /** Filesystem-ish source coordinate kept through pending → confirm (BUG-785). */
+  readonly sourceCoordinate?: string
   /** Collection id the document will be filed under once applied (BUG-661). */
   readonly targetCollectionId?: string
   readonly classification?: KnowledgeClassification

@@ -166,6 +166,41 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-780](BUG-780-routines-footer-aria-misstates-failed-count-as-enabled.md) | 例行页脚徽章 aria-label 把「上次失败的已启用例行数」念成「N 条已启用」 | 2026-12-21 |
 | [BUG-781](BUG-781-localize-dream-detail-unknown-english-generic.md) | localizeDreamDetail 对未知英文 lastError 仍回落泛化句：BUG-755 只修枚举串 | 2026-12-21 |
 | [BUG-847](BUG-847-evidence-heading-and-comma-compound-not-recognized.md) | 证据标题拆分不认英文 and/逗号：## Evidence and Sources 下的引用整段不被收集 | 2026-12-21 |
+| [BUG-784](BUG-784-ingest-slug-leaf-collision-same-name-sources-overwrite.md) | slugifyIngestSource 只取叶子名：不同来源的同名 report.md 被当同源覆盖（仅 README 特判） | 2026-12-21 |
+| [BUG-785](BUG-785-pending-ingest-deliverable-loses-source-coordinate-slug-present.md) | pending ingest-deliverable confirm 丢 sourceCoordinate：actionUrl slug 恒为 present，多个 pending 互相覆盖 | 2026-12-21 |
+| [BUG-786](BUG-786-index-yaml-unknown-enum-silently-falls-back-permissive.md) | index.yaml 未知 classification/trust 枚举静默回落 internal/curated，不是 fail-closed | 2026-12-21 |
+| [BUG-787](BUG-787-knowledge-index-silent-chunk-file-cap-truncation.md) | 知识索引静默截断：单文件 120 chunk / 每集合 300 文件上限无 warning，尾部永远搜不到 | 2026-12-21 |
+| [BUG-788](BUG-788-knowledge-index-mtime-size-only-staleness.md) | 增量索引只认 (absPath, floor(mtimeMs), size)：同长度且保留 mtime 的修改永不重索引 | 2026-12-21 |
+| [BUG-789](BUG-789-open-db-concurrent-first-use-connection-leak.md) | openDb() 并发首查无重入保护：重复打开多个 SQLite 连接，close() 只关最后一个 | 2026-12-21 |
+| [BUG-790](BUG-790-ingest-target-and-discovery-collection-validation-diverge.md) | ingest 目标解析与发现对 collections[] 合法性判定不一致：非法 id/缺 title 入库成功但集合永不成立 | 2026-12-21 |
+| [BUG-791](BUG-791-internal-clearance-general-seat-ingest-confidential-self-blind.md) | clearance=internal 的 cabinet-general 席仍可 ingest confidential：分类棘轮把整席知识库变成自身不可见 | 2026-12-21 |
+| [BUG-792](BUG-792-dot-slash-relative-knowledge-path-rejected-locks-dir.md) | path: ./market 合法相对拼写被 isSafeRelativeSubpath 拒绝：集合静默消失并整目录锁成 confidential | 2026-12-21 |
+| [BUG-793](BUG-793-dedupe-identical-content-rewrites-filesources-ownership.md) | 幂等 dedupe 的异源同字节入库改写 fileSources 归属：原来源下一版变成限定名重复文件 | 2026-12-21 |
+| [BUG-794](BUG-794-lexical-query-term-cap-drops-cjk-after-latin.md) | 查询 >24 词时 tokenizeLexical 先列完拉丁词再列 CJK 2-gram：slice(0,24) 把中文词全丢掉 | 2026-12-21 |
+| [BUG-806](BUG-806-dream-prompt-leaks-confidential-context-memory-proposal.md) | DREAM 把 confidentialContext:true 的记忆提案原文送进模型提示，且可被当作 evidence 通过校验 | 2026-12-21 |
+| [BUG-807](BUG-807-sleep-escalation-drops-confidential-context-shared-skill-leak.md) | analyzeCrossMatterEscalation 丢弃 memory proposal 的 confidentialContext：机密记忆可升级成 shared 技能提案 | 2026-12-21 |
+| [BUG-808](BUG-808-sleep-cycle-reads-sealed-seat-private-skill-body.md) | runSleepCycle 仍把 listCabinetSkills() 全席位（含 cabinet-sealed）私有技能喂给 sleep 分析 | 2026-12-21 |
+| [BUG-809](BUG-809-pending-knowledge-confirm-loses-supersede-stem-sibling.md) | 待确认 knowledge 提案 confirm 丢失 supersedeStemSibling：旧版不归档、记录仍声称已 supersede | 2026-12-21 |
+| [BUG-810](BUG-810-dream-idle-coalesced-pending-bypasses-due-gate.md) | 活跃 DREAM 运行期间到达的 auto idle 请求被合并为 pendingRequest 后绕过 evaluateDreamDue 再跑一轮 | 2026-12-21 |
+| [BUG-811](BUG-811-invalid-dream-json-advances-source-fingerprint-no-retry.md) | DREAM 模型输出非法 JSON 仍标完成并推进 lastSourceFingerprint：auto 触发不再重试 | 2026-12-21 |
+| [BUG-812](BUG-812-save-proposals-slice-after-pending-protection-drops-oldest-pending.md) | saveMemoryProposals/saveGrowthProposals 末尾 slice 在 pending 保护之后再截断：401 条 pending 丢最老一条 | 2026-12-21 |
+| [BUG-813](BUG-813-pack-upgrade-new-upstream-seat-misclassified-deleted-by-user.md) | 蓝图包升级把上游新增席位判成 deleted-by-user：升级永远不播种新席位 | 2026-12-21 |
+| [BUG-814](BUG-814-matter-cap-archive-one-then-new-wipes-all-archived.md) | 达到 1000 活跃事项上限后按提示「先归档一件再新建」会把全部已归档事项删光 | 2026-12-21 |
+| [BUG-815](BUG-815-deliverable-contract-negated-state-markers-read-as-confirmed.md) | 交付契约终态标记不识别否定/待定措辞：状态：待确认是否作废 → confirmed，待拍板项全丢 | 2026-12-21 |
+| [BUG-816](BUG-816-trim-dispatch-records-open-over-50-breaks-cap.md) | trimDispatchRecords 在 open 记录 >50 时上限完全失效（60 条 interrupted 原样保留） | 2026-12-21 |
+| [BUG-817](BUG-817-merge-pending-items-unbounded-then-load-truncates-old.md) | mergePendingItems 不封顶 20 项 → 保存 40 项，重启 loadMatters 截断掉刚保留的旧待决项 | 2026-12-21 |
+| [BUG-818](BUG-818-load-dispatch-records-does-not-validate-optional-fields.md) | loadDispatchRecords 不校验可选字段形状：steps: "not-an-array" 返回 ok，随后 append 抛 TypeError | 2026-12-21 |
+| [BUG-819](BUG-819-retarget-false-still-deletes-old-schedule-on-rotation.md) | retargetSchedule 返回 retargeted:false 时仍删除旧日程 → 日程静默丢失 | 2026-12-21 |
+| [BUG-820](BUG-820-scaffold-seat-yaml-schema-relative-path-one-level-short.md) | scaffoldSeatFiles 写出的 $schema 相对路径少一层 ..（指向不存在的 packs/schema/…） | 2026-12-21 |
+| [BUG-821](BUG-821-authorizeddirs-omitted-classification-external-internal-accepted.md) | 省略 classification 的 external/internal 席 authorizedDirs 能过校验，但语义默认 confidential（合同禁止） | 2026-12-21 |
+| [BUG-822](BUG-822-disable-native-tools-accepts-host-own-tools-load-path.md) | 加载期 disableNativeTools 接受 host-own 工具（如 cabinet_ask）：API 拒、预览说不存在、宿主仍挂载 | 2026-12-21 |
+| [BUG-827](BUG-827-rotation-required-gate-never-clears-after-rotate.md) | rotation_required 门永远无法靠「开启新篇章」解除：轮转后 currentSessionId 仍在，409 无限循环；无 capabilities 席位改名也 409 | 2026-12-21 |
+| [BUG-828](BUG-828-caps-changed-signature-misses-max-tokens.md) | capsChanged 的 modelProfile 签名漏 maxTokens：只改 maxTokens 的活会话更新 200 而不是 409 | 2026-12-21 |
+| [BUG-829](BUG-829-non-primary-max-tokens-listener-disposed-by-syncdispatchtools.md) | 非主入口席位 maxTokens 的 agent/request 监听被任意一次 syncDispatchTools() 拆除且不重建 | 2026-12-21 |
+| [BUG-830](BUG-830-inbox-dispatch-concurrent-requests-duplicate-followups.md) | 并发 POST /api/cabinet.inbox dispatch 同一 arrival 重复派发：两次都过 status==='new' 检查（followups=2） | 2026-12-21 |
+| [BUG-831](BUG-831-confirm-conflict-dismisses-dream-optional-without-suppression.md) | memory-proposal confirm 命中同标题冲突把 DREAM optional 提案标 dismissed 却不写 dream suppression → 下次再提案 | 2026-12-21 |
+| [BUG-832](BUG-832-proposal-revert-only-looks-at-last-100-applies.md) | 提案 revert 只查最近 100 条 apply：窗口外退化成文本回退且留下 committed 记录，之后 undo 升级 needs_attention 幽灵 | 2026-12-21 |
+| [BUG-833](BUG-833-memory-item-add-same-heading-skips-advisor-memory.md) | memory-item add 同标题冲突保护只覆盖 USER.md/shared MEMORY.md：advisor 席位 MEMORY.md 同标题新条静默替换 | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

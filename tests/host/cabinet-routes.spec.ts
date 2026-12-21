@@ -318,8 +318,10 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(newLegalSid).not.toBe(oldLegalSid)
       expect((presetUpdate.json.outcome as { oldSessionId?: string } | undefined)?.oldSessionId).toBe(oldLegalSid)
 
-      // BUG-659: a tier switch CONVERGES `disableNativeTools` instead of 400'ing. `session_recall` is
+      // BUG-659: a tier switch CONVERGES `disableNativeTools` instead of 400'ing. `schedule_create` is
       // declared and legal on cabinet-general, and meaningless on cabinet-sealed — the server drops it.
+      // (BUG-822: host-owned names such as `session_recall` are rejected by the pure-core validator
+      // on every tier now, so convergence is exercised with an inherited native tool.)
       const opsSeat = await h.call('/api/cabinet.seat', 'POST', {
         action: 'create',
         id: 'ops-desk',
@@ -335,10 +337,10 @@ describe('authenticated /api/cabinet.* host routes', () => {
         action: 'update',
         seatId: 'ops-desk',
         preset: 'cabinet-sealed',
-        capabilities: { tools: { fsMode: 'read-write', disableNativeTools: ['session_recall'] } },
+        capabilities: { tools: { fsMode: 'read-write', disableNativeTools: ['schedule_create'] } },
       })
       expect(opsPreset.status).toBe(200)
-      expect(opsPreset.json.convergedDisableNativeTools).toEqual(['session_recall'])
+      expect(opsPreset.json.convergedDisableNativeTools).toEqual(['schedule_create'])
       expect(h.host.getSeatById('ops-desk')?.capabilities?.tools?.disableNativeTools).toBeUndefined()
       // Same-tier strictness is preserved: an explicit illegal entry on the CURRENT tier is still a 400.
       const strict = await h.call('/api/cabinet.seat', 'POST', {

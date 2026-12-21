@@ -630,10 +630,18 @@ export async function createRealCabinetHarness(
         sessionTitles.set(String(req.sessionId), req.title)
         return { title: req.title, seq: 0 }
       },
-      list: async () => [...ctx.agents.list()].map(a => ({
-        sessionId: a.id,
-        title: sessionTitles.get(String(a.id)) ?? String(a.id),
-      })),
+      // Mirror the real SessionController's `SessionListValue` shape (BUG-827 reads `blank`):
+      // DSH's list metadata is `blank` until the Session's first `turn/start`.
+      list: async () => ({
+        items: [...ctx.agents.list()].map(a => ({
+          sessionId: a.id,
+          title: sessionTitles.get(String(a.id)) ?? String(a.id),
+          blank: !a.session.ownEvents().some(e => (e as { type?: string }).type === 'turn/start'),
+          cwd: a.session.header.cwd,
+          agentPreset: a.session.header.agentPreset,
+          ...(a.session.header.origin !== undefined ? { origin: a.session.header.origin } : {}),
+        })),
+      }),
       resolveAgent: async (sessionId: SessionId) => {
         const existing = ctx.agents.get(sessionId)
         if (existing !== undefined) return { agent: existing }

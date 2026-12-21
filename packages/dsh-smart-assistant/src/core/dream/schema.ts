@@ -85,6 +85,12 @@ export interface DreamStagingPlan {
   readonly sourceFingerprint: string
   readonly createdAt: string
   readonly degraded: boolean
+  /**
+   * False when the model response could not be parsed as valid JSON (BUG-811). The source
+   * watermark (`lastSourceFingerprint`) must not advance for such a run, including after a
+   * crash-resume from this persisted staging plan.
+   */
+  readonly modelOutputValid?: boolean
   readonly memoryOps: readonly StagedDreamMemoryOp[]
   readonly growthProposals: readonly GrowthProposalRecord[]
   readonly conflicts: readonly NewConflictInput[]
@@ -242,6 +248,7 @@ function isDreamStagingPlan(value: unknown): value is DreamStagingPlan {
     && typeof value.sourceFingerprint === 'string'
     && typeof value.createdAt === 'string'
     && typeof value.degraded === 'boolean'
+    && (value.modelOutputValid === undefined || typeof value.modelOutputValid === 'boolean')
     && Array.isArray(value.memoryOps)
     && value.memoryOps.every(isStagingMemoryOp)
     && Array.isArray(value.growthProposals)

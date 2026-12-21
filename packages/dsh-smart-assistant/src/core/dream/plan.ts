@@ -57,11 +57,12 @@ export interface DreamPromptInput {
 /**
  * Build the strictly read-only, tool-less DREAM cross-session consolidation prompt.
  * Never embeds transcripts, sealed seats, non-primary specialist memories, untrusted content,
- * or raw KB documents.
+ * confidential-tainted proposals, or raw KB documents (BUG-806).
  */
 export function buildDreamReconciliationPrompt(input: DreamPromptInput): string {
   const quoteLines = input.cleanProposals
-    .filter(p => !p.untrustedContext && p.dreamRunId === undefined && (p.status === 'applied' || p.status === 'pending'))
+    .filter(p => !p.untrustedContext && !p.confidentialContext && p.dreamRunId === undefined
+      && (p.status === 'applied' || p.status === 'pending'))
     .slice(-24)
     .map(p => `- [${p.targetFile}] ${p.sourceQuote ? `原话：「${p.sourceQuote}」 -> ` : ''}${p.bullet}`)
     .join('\n')
@@ -157,7 +158,7 @@ export function validateDreamModelOutput(input: {
     input.sharedMd,
     input.primarySeatMemoryMd,
     ...input.cleanProposals
-      .filter(p => !p.untrustedContext && p.dreamRunId === undefined)
+      .filter(p => !p.untrustedContext && !p.confidentialContext && p.dreamRunId === undefined)
       .flatMap(p => [p.bullet, p.sourceQuote ?? '']),
   ].join('\n'))
 
