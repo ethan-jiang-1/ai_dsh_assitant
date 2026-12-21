@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-21
 ---
 
 # 收口：L1 三黄归零 —— npm pack 硬闸、计数单源、四底线证据
 
-> 立卡：2026-12-21 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 立卡：2026-12-21 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：是 ｜ 审查：agent — `a4d600d` 全量 `pnpm check:ci` 绿（1214/1214、17/17、12/12 journeys、walk、pack-parity、release-smoke、upgrade-smoke）；`origin/master` 已追平；`vendor/dsh` 零改动 ｜ 结案：2026-12-21
 > 授权：用户本轮点名（2026-12-21：「好的，你知道GAP了就弥补这些GAP吧，set up一个goal来修理发现的问题，直到所有的维度回到绿色」）。
 
 ## 外部结果三要素
@@ -16,13 +16,13 @@ opened: 2026-12-21
 
 ## 当前情况
 
-2026-12-21 只读体检：总分 33/36（组 A 11/12、组 B 11/12、组 C 11/12），0 红、3 黄、`U=0`。`vendor/dsh` 钉在 `dsh-v0.3.0-rc.4@22a53e17` 且 clean；官方 `_dist` tarball 与 shipped inputs 一致（`dist-freshness` 绿）。
+2026-12-21 收口：只读体检的 33/36 三黄（#2 / #7 / #10）已全部修复。`9cf784f` 落地 npm pack 硬闸与计数清理，`a4d600d` 刷新 `_dist/安装手册.md` 并记录新 tarball；当前 `HEAD` 已推送，`origin/master` 与本地一致。`vendor/dsh` 仍钉在 `dsh-v0.3.0-rc.4@22a53e17` 且 clean。
 
 ## 已知与未决
 
 - **ADR 三步已过**：已读 `docs/contracts/{product,security,data-model}.md`、`docs/testing.md`、`docs/policy.md`、`docs/reference/commands.md`、`notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md` 与 `_backlog/triggers.md`。不新增散文数字正则门禁（已否决）；`vendor/dsh` 绝对只读；不放松安全与 `ui-sidebar` 约束。
 - **既有取舍**：`261209-l1-three-yellows-remediation` 曾选择「不拦 `npm pack`，只在 README/手册明说不可安装」，理由是直接拦会破坏 `pack-parity` 的 npm 文件清单探头。本卡改为 **仅对 npm 且未显式设置 `DSH_ALLOW_NPM_PACK=1` 时拒绝**，保留 parity 探头。
-- **未决**：无需要用户选择的事项；若环境缺 Chrome、写权限或网络，按阻塞如实记录，不伪绿。
+- **未决**：无。保留观察：首次 `pnpm check:ci` 在满载后的 J6 委派菜单 10s wait 超时；独立 `pnpm cdp:journeys` 复跑 12/12 通过，随后同一 `a4d600d` 的全量 `pnpm check:ci` 全绿。本轮未改 UI/探针，不把这次负载抖动写成产品红项。
 
 ## 方案与取舍
 
@@ -54,10 +54,10 @@ opened: 2026-12-21
 | 片 | 状态 | 证据 |
 |---|---|---|
 | S0 立卡与 ADR 三步 | 已完成 | 本卡；`_backlog/issues/README.md` 登记；已核对 rejected note 与 triggers |
-| S1 npm pack 硬闸 + 负例 + parity 适配 | 待推进 | — |
-| S2 删除 21/945 手写计数 | 待推进 | — |
-| S3 四底线当前提交实跑 + 推送可达 | 待推进 | — |
-| S4 `_dist` 刷新、最终门禁、归档 | 待推进 | — |
+| S1 npm pack 硬闸 + 负例 + parity 适配 | 已完成 | `9cf784f`：`checks/release/npm-pack-guard.ts` + `tests/checks/npm-pack-guard.test.ts`（4/4）；真实 `npm pack --dry-run` exit 1 并点名 `pnpm export-dist`，`DSH_ALLOW_NPM_PACK=1` exit 0；`pnpm pack-parity` passed（55 files） |
+| S2 删除 21/945 手写计数 | 已完成 | `9cf784f`：architecture/cookbook/patch 头不再写 21，commands 不再写 945；`rg -n '21 条|945 条' docs packages/.../patches/executive-shell.patch.yml` 无命中；Gate 8/13/16 绿 |
+| S3 四底线当前提交实跑 + 推送可达 | 已完成 | `a4d600d`：typecheck 5/5、lint 0、dup 0、Vitest 187 files / 1214/1214、verify 17/17、cdp 12/12、walk green、pack-parity/release-smoke/upgrade-smoke passed；`git rev-list --left-right --count origin/master...HEAD` → `0 0` |
+| S4 `_dist` 刷新、最终门禁、归档 | 已完成 | `pnpm export-dist` @ `9cf784f` → 55 entries、19 concrete peers、handoff scan clean、manual `a4d600d`；`dist-freshness` ok；本卡归档，活跃索引清零；最终 `pnpm verify` 17/17 |
 
 ## 关闭条件
 
