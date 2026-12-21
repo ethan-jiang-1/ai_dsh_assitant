@@ -26,7 +26,7 @@ const AGENT_PRESETS_SERVICE = 'agentPresets'
 const HEADLESS_PERSONA_MARKER = "principal's long-lived personal advisor"
 
 /** Coding rows `./headless.patch.yml` disables; any still-active row means the overlay is incomplete. */
-const HEADLESS_CODING_ROWS: ReadonlySet<string> = new Set([
+export const HEADLESS_CODING_ROWS = [
   'tool-bash',
   'tool-pwsh',
   'tool-jobs',
@@ -38,9 +38,14 @@ const HEADLESS_CODING_ROWS: ReadonlySet<string> = new Set([
   'command-goal',
   'command-compact',
   'tool-agent-team',
-])
+] as const
+const HEADLESS_CODING_ROW_SET: ReadonlySet<string> = new Set(HEADLESS_CODING_ROWS)
 
-/** Plugin package names of the same rows — a loader row id can be renamed freely (BUG-695). */
+/**
+ * Plugin package names of the same rows — a loader row id can be renamed freely (BUG-695).
+ * `@deepseek-ai/dsh-tool-subagent` is intentionally omitted: the allowed `tool-subagent` (spawn)
+ * and the disabled `tool-subagent-fork` share that package, so it is classified by config below.
+ */
 const HEADLESS_SYSTEM_PROMPT_PACKAGE = '@deepseek-ai/dsh-system-prompt'
 const HEADLESS_CODING_PACKAGES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-tool-bash',
@@ -48,13 +53,13 @@ const HEADLESS_CODING_PACKAGES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-tool-jobs',
   '@deepseek-ai/dsh-tool-web',
   '@deepseek-ai/dsh-plan-mode',
-  '@deepseek-ai/dsh-tool-subagent',
   '@deepseek-ai/dsh-tool-workflow',
   '@deepseek-ai/dsh-tool-goal',
   '@deepseek-ai/dsh-command-goal',
   '@deepseek-ai/dsh-command-compact',
   '@deepseek-ai/dsh-tool-agent-team',
 ])
+const SHARED_SUBAGENT_PACKAGE = '@deepseek-ai/dsh-tool-subagent'
 
 interface AgentPresetRegistryShape {
   readonly defaultId?: unknown
@@ -71,12 +76,28 @@ interface LoaderShape {
   readonly entries?: () => Iterable<{ readonly options?: LoaderEntryOptionsShape }>
 }
 
+/** Shared package: the fork row is coding; any other explicit provider is an allowed instance. */
+function isHeadlessCodingEntry(options: LoaderEntryOptionsShape): boolean {
+  const rowId = typeof options.id === 'string' ? options.id : ''
+  const packageName = typeof options.name === 'string' ? options.name : ''
+  if (HEADLESS_CODING_ROW_SET.has(rowId)) return true
+  if (packageName === SHARED_SUBAGENT_PACKAGE) {
+    const config = options.config
+    // Fail closed for an unrecognised shared-package row, including missing or malformed config.
+    if (config === null || typeof config !== 'object') return true
+    const candidate = config as { readonly provider?: unknown; readonly toolName?: unknown }
+    if (typeof candidate.provider !== 'string' || candidate.provider === '') return true
+    return candidate.provider === 'fork'
+  }
+  return HEADLESS_CODING_PACKAGES.has(packageName)
+}
+
 /**
  * Inspect the loaded root plane for overlay evidence the registry default alone cannot prove: DSH
  * 0.3.0 ships the `agent-preset-registry` row in the base bundle, so the cabinet-core default reaches
  * Headless even with the overlay missing. The shipped overlay is the only layer that supplies the
  * cabinet persona and disables the coding rows.
- * @param ctx - Headless host context; a Loader-less unit-test stub skips these checks.
+ * @param ctx - Headless host context; missing loader evidence fails closed.
  * @returns The missing overlay evidence, or undefined when no contradiction is visible.
  */
 function headlessOverlayLoaderProblem(ctx: Context): string | undefined {
@@ -105,8 +126,9 @@ function headlessOverlayLoaderProblem(ctx: Context): string | undefined {
         personaMatches = typeof persona === 'string' && persona.includes(HEADLESS_PERSONA_MARKER)
       }
     }
-    const isCoding = HEADLESS_CODING_PACKAGES.has(packageName) || HEADLESS_CODING_ROWS.has(rowId)
-    if (isCoding && options.disabled !== true) activeCodingRows.push(rowId !== '' ? rowId : packageName)
+    if (isHeadlessCodingEntry(options) && options.disabled !== true) {
+      activeCodingRows.push(rowId !== '' ? rowId : packageName)
+    }
   }
   if (!sawSystemPrompt) return 'the system-prompt row is missing, so the cabinet persona cannot be verified'
   if (!personaMatches) return 'the cabinet persona is not applied to the root system prompt'

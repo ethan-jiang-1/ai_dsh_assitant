@@ -29,6 +29,7 @@ import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '../../packages/dsh-smart-assistant/src/host/service.ts'
+import { HEADLESS_CODING_ROWS, headlessOverlayRefusal } from '../../packages/dsh-smart-assistant/src/host/headless-guard.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import { buildReplaySessionJsonl, textStreamChunks } from './helpers/real-cabinet-harness.ts'
 
@@ -41,12 +42,33 @@ const SHIPPED_PATCH_PATHS = bundlePatchPaths(BUNDLE_DIR, BUNDLE_MANIFEST.dsh.bun
 const POWER_USER_OVERLAY_PATH = join(REPO_ROOT, 'tools', 'dev', 'overlays', 'power-user.overlay.yml')
 const loadShippedBundlePatches = (scope: string): ReturnType<typeof loadOverlayPatches> =>
   SHIPPED_PATCH_PATHS.flatMap(file => loadOverlayPatches(scope, file))
+const loadVendorBundlePatches = (scope: string, name: 'base' | 'headless'): ReturnType<typeof loadOverlayPatches> => {
+  const dir = join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', name)
+  const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+    dsh: { bundle: { patch: string | string[] } }
+  }
+  return bundlePatchPaths(dir, manifest.dsh.bundle).flatMap(file => loadOverlayPatches(scope, file))
+}
 /** The single-source headless overlay (`packages/dsh-smart-assistant/headless.patch.yml`, BUG-172). */
 const HEADLESS_OVERLAY_PATH = join(BUNDLE_DIR, 'headless.patch.yml')
 /** The vendor planes the overlay patches, read as the rename/typo guard for every disabled row id. */
 const VENDOR_PLANE_PATCHES = [
   join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'base', 'cordis.patch.yml'),
   join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'headless', 'cordis.patch.yml'),
+] as const
+/** Independent oracle: do not derive this from the production guard or the overlay. */
+const EXPECTED_HEADLESS_CODING_ROWS = [
+  'tool-bash',
+  'tool-pwsh',
+  'tool-jobs',
+  'tool-web',
+  'plan-mode',
+  'tool-subagent-fork',
+  'tool-workflow',
+  'tool-goal',
+  'command-goal',
+  'command-compact',
+  'tool-agent-team',
 ] as const
 const TMP_ROOT = join(REPO_ROOT, 'runtime', 'tmp', 'vitest')
 
@@ -348,24 +370,11 @@ describe('shipped composition boots through the real Loader (REAL composition)',
  * `AGENTS.md`, the leaked developer skills and the coding persona must all be gone.
  */
 
-/** Coding-agent rows the desktop tiers never mount; every id must exist in the vendor plane. */
-const CODING_ROWS = [
-  'tool-bash',
-  'tool-pwsh',
-  'tool-jobs',
-  'tool-web',
-  'plan-mode',
-  'tool-subagent-fork',
-  'tool-workflow',
-  'tool-goal',
-  'command-goal',
-  'command-compact',
-  'tool-agent-team',
-] as const
-
 /**
- * The headless coding plane: `HOST_PLANE` with the `dsh-headless` bundle patch's coding persona
- * (`bundle/headless/cordis.patch.yml`) plus the three model-facing rows the overlay rewrites.
+ * A reduced headless-shaped fixture: `HOST_PLANE` with the `dsh-headless` bundle patch's coding
+ * persona plus the three model-facing rows the overlay rewrites. It is intentionally not the
+ * complete base+headless composition (it omits e.g. base `tool-subagent`); the real composition
+ * is covered by the `real base+headless` boot below.
  */
 const HEADLESS_PLANE: ReadonlyArray<PlaneRow> = [
   ...HOST_PLANE.map((row): PlaneRow => row[0] === 'system-prompt'
@@ -413,6 +422,50 @@ function installProfileClosure(home: string): void {
   linkProfilePackage(home, '@deepseek-ai/dsh-skill-filesystem', dirname(resolveFromBundle.resolve('@deepseek-ai/dsh-skill-filesystem/package.json')))
 }
 
+/**
+ * Full installed-profile closure for booting the real `dsh-base` + `dsh-headless` bundle plane.
+ * The reduced `HOST_PLANE` fixture only links the few rows it mounts; the real base plane needs
+ * the complete base dependency closure plus the three packages it leaves to the profile.
+ */
+function installBaseHeadlessClosure(home: string): void {
+  linkProfilePackage(home, 'dsh-smart-assistant', BUNDLE_DIR)
+  const baseScope = join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'base', 'node_modules', '@deepseek-ai')
+  const linked = new Set(readdirSync(baseScope))
+  for (const name of linked) linkProfilePackage(home, `@deepseek-ai/${name}`, join(baseScope, name))
+  const extra: ReadonlyArray<readonly [string, string]> = [
+    ['dsh-home-paths', join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'util', 'home-paths')],
+    ['dsh-headless', join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'headless')],
+    ['dsh-agent-preset', join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'preset', 'agent-preset')],
+  ]
+  for (const [name, dir] of extra) {
+    if (!linked.has(name)) linkProfilePackage(home, `@deepseek-ai/${name}`, dir)
+  }
+  writeFileSync(join(home, 'package.json'), `${JSON.stringify({ name: 'headless-real-composition-test', private: true })}\n`, 'utf8')
+  writeFileSync(join(home, 'cordis.yml'), '[]\n', 'utf8')
+}
+
+async function bootRealBaseHeadless(home: string, withOverlay: boolean) {
+  installBaseHeadlessClosure(home)
+  return boot(
+    'real-headless-composition',
+    join(home, 'cordis.yml'),
+    [
+      ...loadVendorBundlePatches('real-headless', 'base'),
+      ...loadVendorBundlePatches('real-headless', 'headless'),
+      ...loadShippedBundlePatches('cabinet-composition'),
+      ...(withOverlay ? overlayPatch() : []),
+      { id: 'headless-runner', disabled: true },
+    ],
+    (owner) => {
+      owner.provide('cmdlineArgs' as never, { get: () => ['probe'] } as never)
+      owner.provide('appExit' as never, ((code: number) => {
+        throw new Error(`unexpected headless appExit(${String(code)})`)
+      }) as never)
+    },
+    pathToFileURL(join(home, 'package.json')).href,
+  )
+}
+
 describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)', () => {
   it('disables exactly the coding rows, and every id still exists in the vendor plane', () => {
     const disabled = overlayPatch()
@@ -420,7 +473,8 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       .map(patch => String(patch.id))
       .sort()
     // `cabinet-roster` is Web-only; everything else is a coding-agent tool row.
-    expect(disabled).toEqual([...CODING_ROWS, 'cabinet-roster'].sort())
+    expect([...HEADLESS_CODING_ROWS].sort()).toEqual([...EXPECTED_HEADLESS_CODING_ROWS].sort())
+    expect(disabled).toEqual([...EXPECTED_HEADLESS_CODING_ROWS, 'cabinet-roster'].sort())
 
     const vendorIds = new Set<string>()
     for (const file of VENDOR_PLANE_PATCHES) {
@@ -429,7 +483,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
         for (const row of patch.insert ?? []) if (typeof row.id === 'string') vendorIds.add(row.id)
       }
     }
-    for (const id of CODING_ROWS) {
+    for (const id of EXPECTED_HEADLESS_CODING_ROWS) {
       // A patch that targets a renamed row only WARNS and is skipped, so pin the id itself.
       expect(vendorIds.has(id), `${id} is not a vendor row — a rename would silently leave it live`).toBe(true)
     }
@@ -508,7 +562,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     }
   })
 
-  it('a REAL headless-plane boot leaks no repo AGENTS.md, no developer skill and no coding persona', async () => {
+  it('a reduced headless-shaped plane keeps repo AGENTS.md, developer skills and the coding persona out', async () => {
     const home = makeHome('bug172')
     const savedAgentsHome = process.env.DSH_AGENTS_HOME
     process.env.DSH_AGENTS_HOME = join(home, 'agents-home')
@@ -521,7 +575,8 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       expect((await ctx.skills.list({ cwd: leaked.desk })).map(skill => skill.name)).toContain('dev-startup')
       expect(await assembledPrompt(ctx, { sessionId: 'bug172-leak', cwd: leaked.desk })).toContain('coding agent')
 
-      // Same plane + the overlay = what `pnpm dsh --profile dev-task` composes.
+      // Same reduced fixture + the overlay: prompt/instruction boundary checks only; the real
+      // base+headless composition is covered by the boot test below.
       const patchedHome = makeHome('bug172-overlay')
       process.env.DSH_AGENTS_HOME = join(patchedHome, 'agents-home')
       mkdirSync(join(patchedHome, 'agents-home'), { recursive: true })
@@ -618,7 +673,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     }
   })
 
-  it('allows headless tools when the shipped overlay is applied', async () => {
+  it('allows headless tools on the reduced plane when the shipped overlay is applied', async () => {
     const home = makeHome('headless-with-overlay')
     const savedAgentsHome = process.env.DSH_AGENTS_HOME
     process.env.DSH_AGENTS_HOME = join(home, 'agents-home')
@@ -652,6 +707,99 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
         await handle.dispose()
       }
     } finally {
+      if (savedAgentsHome === undefined) Reflect.deleteProperty(process.env, 'DSH_AGENTS_HOME')
+      else process.env.DSH_AGENTS_HOME = savedAgentsHome
+    }
+  })
+
+  it('a REAL base+headless composition with the shipped overlay passes the guard and can execute read', async () => {
+    const home = makeHome('real-headless-base')
+    const savedHome = process.env.DSH_HOME
+    const savedAgentsHome = process.env.DSH_AGENTS_HOME
+    process.env.DSH_HOME = home
+    process.env.DSH_AGENTS_HOME = join(home, 'agents-home')
+    mkdirSync(join(home, 'agents-home'), { recursive: true })
+    try {
+      const ctx = await bootRealBaseHeadless(home, true)
+      booted.push({ dispose: () => ctx.fiber.dispose() })
+      expect(ctx.get('headlessStartup')).toBeDefined()
+      expect(ctx.get('cabinetHost')).toBeDefined()
+      expect(headlessOverlayRefusal(ctx)).toBeUndefined()
+
+      const rows = [...ctx.loader.entries()].map(entry => entry.options)
+      const spawnRow = rows.find(row => row.id === 'tool-subagent')
+      expect(spawnRow).toBeDefined()
+      expect(spawnRow?.disabled).not.toBe(true)
+      expect(rows.find(row => row.id === 'tool-subagent-fork')?.disabled).toBe(true)
+
+      const desk = join(home, 'desk')
+      mkdirSync(desk, { recursive: true })
+      writeFileSync(join(desk, 'note.md'), 'ok', 'utf8')
+      const handle = await ctx.agents.create({
+        sessionId: SessionId('real-headless-read'),
+        meta: { cwd: desk },
+        agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        expect(ctx.tools.getAll(handle.agent).map(schema => schema.name)).toContain('subagent')
+        const result = await executeSingleTool(ctx, {
+          callId: ToolCallId('real-headless-read'),
+          name: 'read',
+          arguments: { file_path: join(desk, 'note.md') },
+          agent: handle.agent,
+          signal: new AbortController().signal,
+        })
+        expect(result.isError).toBe(false)
+        expect(JSON.stringify(result.content)).toContain('ok')
+      } finally {
+        await handle.dispose()
+      }
+    } finally {
+      if (savedHome === undefined) Reflect.deleteProperty(process.env, 'DSH_HOME')
+      else process.env.DSH_HOME = savedHome
+      if (savedAgentsHome === undefined) Reflect.deleteProperty(process.env, 'DSH_AGENTS_HOME')
+      else process.env.DSH_AGENTS_HOME = savedAgentsHome
+    }
+  })
+
+  it('a REAL base+headless composition without the shipped overlay is refused', async () => {
+    const home = makeHome('real-headless-no-overlay')
+    const savedHome = process.env.DSH_HOME
+    const savedAgentsHome = process.env.DSH_AGENTS_HOME
+    process.env.DSH_HOME = home
+    process.env.DSH_AGENTS_HOME = join(home, 'agents-home')
+    mkdirSync(join(home, 'agents-home'), { recursive: true })
+    try {
+      const ctx = await bootRealBaseHeadless(home, false)
+      booted.push({ dispose: () => ctx.fiber.dispose() })
+      expect(ctx.get('headlessStartup')).toBeDefined()
+      expect(ctx.get('cabinetHost')).toBeDefined()
+      expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
+
+      const desk = join(home, 'desk')
+      mkdirSync(desk, { recursive: true })
+      writeFileSync(join(desk, 'note.md'), 'ok', 'utf8')
+      const handle = await ctx.agents.create({
+        sessionId: SessionId('real-headless-no-overlay'),
+        meta: { cwd: desk },
+        agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      try {
+        const result = await executeSingleTool(ctx, {
+          callId: ToolCallId('real-headless-no-overlay'),
+          name: 'read',
+          arguments: { file_path: join(desk, 'note.md') },
+          agent: handle.agent,
+          signal: new AbortController().signal,
+        })
+        expect(result.isError).toBe(true)
+        expect(JSON.stringify(result.content)).toContain('headless.patch.yml')
+      } finally {
+        await handle.dispose()
+      }
+    } finally {
+      if (savedHome === undefined) Reflect.deleteProperty(process.env, 'DSH_HOME')
+      else process.env.DSH_HOME = savedHome
       if (savedAgentsHome === undefined) Reflect.deleteProperty(process.env, 'DSH_AGENTS_HOME')
       else process.env.DSH_AGENTS_HOME = savedAgentsHome
     }

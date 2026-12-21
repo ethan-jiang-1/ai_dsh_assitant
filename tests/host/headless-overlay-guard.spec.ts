@@ -14,6 +14,8 @@ function goodLoaderEntries() {
   return [
     { options: { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt', config: { personaPrefix: GOOD_PERSONA } } },
     { options: { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: true } },
+    { options: { id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent', config: { provider: 'spawn', toolName: 'subagent' } } },
+    { options: { id: 'tool-subagent-fork', name: '@deepseek-ai/dsh-tool-subagent', disabled: true, config: { provider: 'fork', toolName: 'subagent_fork' } } },
   ]
 }
 
@@ -80,6 +82,44 @@ describe('headless overlay fail-closed guard', () => {
       ],
     })
     expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
+  })
+
+  it('allows the shared tool-subagent spawn row but still refuses a renamed fork row', () => {
+    const ctx = headlessContext()
+    ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    ctx.provide('loader' as never, {
+      entries: () => [
+        { options: { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt', config: { personaPrefix: GOOD_PERSONA } } },
+        { options: { id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent', config: { provider: 'spawn', toolName: 'subagent' } } },
+        { options: { id: 'my-renamed-fork', name: '@deepseek-ai/dsh-tool-subagent', config: { provider: 'fork', toolName: 'subagent_fork' } } },
+      ],
+    })
+    expect(headlessOverlayRefusal(ctx)).toContain('my-renamed-fork')
+  })
+
+  it('fails closed for missing/malformed shared tool-subagent config, but allows non-fork providers and custom tool names', () => {
+    for (const config of [undefined, null, {}, 'oops', { provider: '' }, { provider: 'fork' }]) {
+      const ctx = headlessContext()
+      ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+      ctx.provide('loader' as never, {
+        entries: () => [
+          { options: { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt', config: { personaPrefix: GOOD_PERSONA } } },
+          { options: { id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent', ...(config === undefined ? {} : { config }) } },
+        ],
+      })
+      expect(headlessOverlayRefusal(ctx)).toContain('tool-subagent')
+    }
+
+    const ctx = headlessContext()
+    ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    ctx.provide('loader' as never, {
+      entries: () => [
+        { options: { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt', config: { personaPrefix: GOOD_PERSONA } } },
+        { options: { id: 'my-delegate', name: '@deepseek-ai/dsh-tool-subagent', config: { provider: 'spawn', toolName: 'delegate' } } },
+        { options: { id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent', config: { provider: 'spawn' } } },
+      ],
+    })
+    expect(headlessOverlayRefusal(ctx)).toBeUndefined()
   })
 
   it('allows a headless context whose persona and coding rows match the overlay', () => {

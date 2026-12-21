@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261222-headless-guard-green-remediation.md](261222-headless-guard-green-remediation.md) | Task | 待落地 | 独立复核 GAP：Headless guard 红项、真实组合证据与计数 SSOT |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

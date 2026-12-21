@@ -29,7 +29,7 @@ Status: rejected — 外部重 Eval 框架带默认缓存与吞错重试陷阱�
 
 ## Alternatives considered
 
-- **四平面正交 + DSH-First 底座 + Opt-in 行为评测与冻结确定性 CDP 旅程**——**采纳**。Plane 1/2 全走 `vendor/dsh` 原生测试原语（`agent-loop-testkit`、`llm-replay`、`session-snapshot`、`client-test-runtime`）实现 0 LLM 成本秒级 PR 硬门；Plane 3 用无 Key 回放冻结 5 条 CDP 旅程（`pnpm cdp:journeys`）同验 DOM 与磁盘落盘；Plane 4 在 [`checks/eval/`](../../../checks/eval/README.md) 保持 Opt-in，强制三重 SHA 钉死、`cache: false`、上岗前 no-op FAIL / gold PASS 自检、`repeat >= 3` 并列报 `pass@k` / `pass^k` / Conditional NFR、1998 蜕变触发回归与离线异源校准评委（永不作 PR 阻断门）。完整契约见 [`docs/testing.md`](../../../docs/testing.md) §一与 §八，实施正本见 [四平面 DSH-First 测试工程](../../implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md)。
+- **四平面正交 + DSH-First 底座 + Opt-in 行为评测与冻结确定性 CDP 旅程**——**采纳**。Plane 1/2 全走 `vendor/dsh` 原生测试原语（`agent-loop-testkit`、`llm-replay`、`session-snapshot`、`client-test-runtime`）实现 0 LLM 成本秒级 PR 硬门；Plane 3 用无 Key 回放冻结 5 条 CDP 旅程（`pnpm cdp:journeys`）同验 DOM 与磁盘落盘；Plane 4 在 [`checks/eval/`](../../../checks/eval/README.md) 保持 Opt-in，强制三重 SHA 钉死、`cache: false`、上岗前 no-op FAIL / gold PASS 自检、`repeat >= 3` 并列报 `pass@k` / `pass^k` / Conditional NFR、蜕变触发回归与离线异源校准评委（永不作 PR 阻断门）。完整契约见 [`docs/testing.md`](../../../docs/testing.md) §一与 §八，实施正本见 [四平面 DSH-First 测试工程](../../implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md)。
 
 ## 重启条件
 

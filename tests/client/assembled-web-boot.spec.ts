@@ -18,7 +18,7 @@ import {
 } from './helpers/assembled-web-boot'
 
 installCabinetAssembledBootEnv()
-// Loaded full-corpus runs can starve this 66-module assembled boot (same suite: ~16s alone, ~88s
+// Loaded full-corpus runs can starve this assembled boot (same suite: ~16s alone, ~88s
 // while the queue is busy on 2026-12-20). The assertions stay strict; only the wait headroom is
 // raised so a loaded CPU cannot turn a pass into a false-timeout failure.
 

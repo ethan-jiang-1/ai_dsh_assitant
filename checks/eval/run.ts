@@ -9,7 +9,7 @@
  * 4. Runs repeat >= 3 trials per case in isolated `runtime/tmp/evals/<runId>/<case>-trial-<i>/`.
  * 5. Scores WorkspaceSnapshot `Rc/Rb/Mb`, Minefield 1-vote veto, Milestone DAG, unbiased `pass@k` / `pass^k`,
  *    `first-attempt` clean pass rate & retry-mask gap, plus optional migration NFR (`--baseline`) and
- *    1998 metamorphic paraphrase + `MR0` stability baseline (`--metamorphic`).
+ *    metamorphic paraphrase + `MR0` stability baseline (`--metamorphic`).
  *
  * Usage:
  *   node checks/eval/run.ts [--mode replay|noop|live] [--suite <id>] [--case <id>]

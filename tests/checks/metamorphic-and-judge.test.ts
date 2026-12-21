@@ -1,5 +1,5 @@
 /**
- * Negative-control & unit tests for 1998 Metamorphic Regression & Calibrated Offline Judge Gate (`TE-S5` / `AC-10`).
+ * Negative-control & unit tests for Metamorphic Regression & Calibrated Offline Judge Gate (`TE-S5` / `AC-10`).
  *
  * Covers every AC-10 redline:
  * - Metamorphic: 4 canonical routing cases with `MR0` + >=3 semantic paraphrases, parameter drift capture,
@@ -82,7 +82,7 @@ function makeTrace(
   }
 }
 
-describe('1998 Metamorphic Paraphrase Regression (TE-S5 / AC-10)', () => {
+describe('Metamorphic Paraphrase Regression (TE-S5 / AC-10)', () => {
   it('passes when baseline, MR0 syntactic perturbation, and semantic paraphrases produce identical behavioral signatures', () => {
     const baseTrace = makeTrace([
       { name: 'cabinet_ask', args: { to: 'finance', title: '税负测算', brief: '核算有效税负', wait: true } },

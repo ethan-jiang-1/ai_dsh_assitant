@@ -1,5 +1,5 @@
 /**
- * TE-S5 / AC-10: 1998 Metamorphic Paraphrase Trigger Regression & `MR0` Stability Baseline.
+ * TE-S5 / AC-10: Metamorphic Paraphrase Trigger Regression & `MR0` Stability Baseline.
  *
  * Detects routing & parameter drift across semantic paraphrases without any LLM Judge:
  * - Reuses `extractTraceSignals` from `./grader.ts` (zero duplicate event parsing).
