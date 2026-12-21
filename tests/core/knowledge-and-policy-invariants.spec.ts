@@ -583,7 +583,15 @@ describe('compile-time exhaustive signature contracts', () => {
       weekly,
     )).toBe(true)
     expect(routineScheduleMatchesSpec(
+      { prompt: 'Ping', kind: 'weekly', time: '08:30', weekdays: [1, 1, 3], timeZone: 'Asia/Shanghai' },
+      weekly,
+    )).toBe(true)
+    expect(routineScheduleMatchesSpec(
       { prompt: 'Ping', kind: 'weekly', time: '08:30', weekdays: [1, 4], timeZone: 'Asia/Shanghai' },
+      weekly,
+    )).toBe(false)
+    expect(routineScheduleMatchesSpec(
+      { prompt: 'Ping', kind: 'weekly', time: '08:30', weekdays: [1, 3], timeZone: '' },
       weekly,
     )).toBe(false)
     expect(routineScheduleMatchesSpec(

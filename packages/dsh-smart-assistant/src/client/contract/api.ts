@@ -466,13 +466,13 @@ export class CabinetClientStore {
 }
 export const isDispatchRunning = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'queued' || d.status === 'running'
 export const isDispatchAlert = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'waiting_approval' || d.status === 'interrupted'
+export const isDispatchActive = (d: Pick<DispatchRecord, 'status'>): boolean => isDispatchRunning(d) || isDispatchAlert(d)
 export const activeDispatchesForMatter = (
   state: CabinetStateSnapshot,
   matter: Pick<MatterRecord, 'matterId' | 'sessionId'>,
 ): readonly DispatchRecord[] =>
   (state.activeDispatches ?? []).filter(
-    d => (isDispatchRunning(d) || isDispatchAlert(d))
-      && (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId),
+    d => isDispatchActive(d) && (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId),
   )
 export interface MatterDispatchAttention {
   readonly dispatches: readonly DispatchRecord[]

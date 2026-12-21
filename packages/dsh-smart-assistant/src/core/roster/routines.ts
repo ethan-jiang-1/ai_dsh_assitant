@@ -210,8 +210,8 @@ const ROUTINE_SCHEDULE_FIELD_MATCHERS: {
   },
   weekdays: (row, sched) => {
     if (row.weekdays === undefined) return true
-    const a = [...row.weekdays].sort((x, y) => x - y).join(',')
-    const b = [...(sched.weekdays ?? [])].sort((x, y) => x - y).join(',')
+    const a = [...new Set(row.weekdays)].sort((x, y) => x - y).join(',')
+    const b = [...new Set(sched.weekdays ?? [])].sort((x, y) => x - y).join(',')
     return a === b
   },
   expression: (row, sched) => row.expression === undefined || row.expression === sched.expression,

@@ -257,4 +257,31 @@ describe('client matter-dispatch attention parity matrix', () => {
     expect(after?.getAttribute('title') ?? '').toContain('等待你确认')
     view.unmount()
   })
+
+  it('hides terminal dispatches on the lobby ambient dock and prioritizes waiting over unread', async () => {
+    const lobbySnap = makeState([makeDispatch('d-done', 'done'), makeDispatch('d-err', 'error')])
+    const lobbyStore = new CabinetClientStore(async () => Response.json(lobbySnap))
+    await lobbyStore.refresh()
+    const Dock = createAmbientDock(makeMockCtx(), lobbyStore)
+    const lobbyDock = await mount(React.createElement(Dock, { sessionId: PRIMARY_SEAT.currentSessionId }))
+    expect(lobbyDock.el.querySelector('[data-testid="dsha-ambient-dock"]')).toBeNull()
+    lobbyDock.unmount()
+
+    const unreadWaitingMatter: MatterRecord = {
+      ...MATTER,
+      lastReplyAt: '2026-12-03T04:00:00Z',
+    }
+    const uwSnap: CabinetStateSnapshot = {
+      ...makeState([makeDispatch('d-wait', 'waiting_approval')]),
+      matters: [unreadWaitingMatter],
+    }
+    const uwStore = new CabinetClientStore(async () => Response.json(uwSnap))
+    await uwStore.refresh()
+    const Leading = createSeatLeading(uwStore)
+    const uwView = await mount(React.createElement(Leading, { sessionId: unreadWaitingMatter.sessionId }))
+    const dot = uwView.el.querySelector(`[data-testid="dsha-matter-leading-${unreadWaitingMatter.matterId}"]`)
+    expect(dot?.className ?? '').toContain('warn')
+    expect(dot?.getAttribute('title') ?? '').toContain('等待你确认')
+    uwView.unmount()
+  })
 })

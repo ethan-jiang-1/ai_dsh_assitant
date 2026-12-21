@@ -3,7 +3,7 @@
  * (single-point alerting: ephemeral non-matter items only; 0px when idle).
  */
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
-import { activeDispatchesForMatter, findMatterBySession, findPrimarySeat, isDecisionProposal, isDispatchRunning, isMatterUnread, isPrimarySurfaceSession, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
+import { activeDispatchesForMatter, findMatterBySession, findPrimarySeat, isDecisionProposal, isDispatchActive, isDispatchRunning, isMatterUnread, isPrimarySurfaceSession, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { injectSlots, openSpecialistTarget, openUntrustedConflict } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
@@ -34,7 +34,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const currentMatter = findMatterBySession(state, activeSid)
     const isPrimary = primary?.currentSessionId == null || activeSid == null || isPrimarySurfaceSession(state, activeSid)
     const isLobbyMain = primary?.currentSessionId != null && activeSid === primary.currentSessionId
-    const allDispatches = state.activeDispatches ?? []
+    const allDispatches = (state.activeDispatches ?? []).filter(isDispatchActive)
     const dispatches = currentMatter != null
       ? activeDispatchesForMatter(state, currentMatter)
       : (isLobbyMain || activeSid == null) ? allDispatches : allDispatches.filter(d => d.fromSessionId === activeSid)

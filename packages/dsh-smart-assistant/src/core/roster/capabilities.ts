@@ -103,7 +103,7 @@ export function effectiveCapabilityRotationSignature(eff: EffectiveSeatCapabilit
   const entries = (Object.entries(EFFECTIVE_CAPABILITY_ROTATION_POLICY) as [
     keyof EffectiveSeatCapabilities,
     EffectiveCapabilityRotationPolicyEntry,
-  ][]).sort(([a], [b]) => a.localeCompare(b))
+  ][]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   for (const [key, entry] of entries) {
     if (entry.rotationBound) {
       out[key] = entry.canonical(eff)

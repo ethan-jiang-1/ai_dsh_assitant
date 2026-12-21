@@ -52,16 +52,24 @@ const AFTER_YI_COMPOUND_RE = /^[\d兆万千百十]/u
  * - Branch 3 captures optional minus, unsigned mantissa (with optional comma groups & fraction),
  *   and optional tight scientific exponent (`1e-21`, `12.5e3`).
  */
-const DOCUMENT_NUMBER_SCAN_RE = /\d{4}-\d{1,2}-\d{1,2}(?![\d.])|\d+(?:\.\d+){2,}|(-?)(\d+(?:,\d+)*(?:\.\d+)?)([eE][+-]?\d+)?/gu
+const DOCUMENT_NUMBER_SCAN_RE = new RegExp(
+  [
+    String.raw`\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?!\d|\.\d)`,
+    String.raw`\d+(?:\.\d+){2,}`,
+    String.raw`(-?)(\d+(?:,\d+)*(?:\.\d+)?)([eE][+-]?\d+)?`,
+  ].join('|'),
+  'gu',
+)
 
 function normalizeForNumberScan(text: string): string {
   let norm = text.replace(/[\u2212\u2013\uFF0D]/gu, '-')
-  // Move currency-adjacent signs next to digits with a separating space so preceding digits stay isolated.
-  norm = norm.replace(/-\s*[$¥€£￥]\s*(?=\d)/gu, ' -')
-  norm = norm.replace(/[$¥€£￥]\s*-\s*(?=\d)/gu, ' -')
-  // Accounting parentheses denote negation in both directions (`(500) 万元` = -5,000,000).
+  // Move currency-adjacent signs next to digits without inserting whitespace so range hyphens
+  // (`$100-$500`, `100-¥500`) remain attached to the preceding digit and stay rejected.
+  norm = norm.replace(/-\s*[$¥€£￥]\s*(?=\d)/gu, '-')
+  norm = norm.replace(/[$¥€£￥]\s*-\s*(?=\d)/gu, '-')
+  // Accounting parentheses denote negation in both directions (`(500) 万元` = -5,000,000, `(500e3)` = -500,000).
   // Keep a leading space to isolate from preceding digits and no trailing space so post-paren units attach.
-  norm = norm.replace(/[（(]\s*[$¥€£￥]?\s*(\d+(?:,\d+)*(?:\.\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, ' -$1')
+  norm = norm.replace(/[（(]\s*[$¥€£￥]?\s*(\d+(?:,\d+)*(?:\.\d+)?(?:[eE][+-]?\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, ' -$1')
   return norm
 }
 
