@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P0
 opened: 2026-12-21
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-741：seat.yaml 覆盖层丢弃 retiredSessionIds：轮转旧章重启后回落 primary-topic（BUG-714/726 回归）
 
-> 严重级别：P0（重启后轮转旧章重新被判 primary-topic，旧席私密对话可被并入主理人 MEMORY.md，BUG-714 的 P0 泄漏前提复活）｜发现：2026-12-21（Round-3 对抗审计）｜状态：排查中
+> 严重级别：P0（重启后轮转旧章重新被判 primary-topic，旧席私密对话可被并入主理人 MEMORY.md，BUG-714 的 P0 泄漏前提复活）｜发现：2026-12-21（Round-3 对抗审计）｜状态：已修 ｜ 审查：agent — `tests/host/round3-r1-seat-overlay-retired.spec.ts` 1/1 绿 · `roster-and-rotation` 32/32 绿 · `round2-r1-archive-ownership` 7/7 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -44,3 +44,15 @@ source: contract
 - 方案 A：`loadEffectiveCabinetManifest` 合并 seat.yaml 时把 base seat 的运行时字段（至少 `retiredSessionIds`）带回；新增「rotate → loadEffectiveCabinetManifest → classifySessionRole」的往返回归测试（代价：要定义运行时字段清单）。
 - 方案 B：把 seat.yaml 覆盖改为只覆盖声明式字段（`RUNTIME_SEAT_FIELDS` 白名单反向剔除），别只回填 `currentSessionId`（代价：改合并语义，需审其它运行时字段）。
 - 方案 C：`rotateSeat` 同步写 seat.yaml（`serializeSeatYaml` 未剔除 retiredSessionIds，能落盘）；但 seat.yaml 是可手改的声明面，易被编辑回退（代价：双写一致性）。
+
+## 修好定义
+
+- 值域：`retiredSessionIds` 存在 / 缺失 / 空数组、`currentSessionId` 有 / 无、seat.yaml 有 / 无同名字段——`loadEffectiveCabinetManifest` 合并后 base seat 的 `retiredSessionIds` 原样保留，`currentSessionId` 仍由 base 胜出；空串/非 string 仍由既有 `validateSeatEntry` 过滤。`tests/host/round3-r1-seat-overlay-retired.spec.ts` 的 `it('BUG-741 seat.yaml overlay preserves retiredSessionIds across restart')`。
+- 表示：seat.yaml 覆盖仍是整席替换，但两个运行时字段（`currentSessionId`、`retiredSessionIds`）统一由 cabinet.yaml base 回填；声明式字段仍以 seat.yaml 为准（既有 overlay 测试继续绿）。已 retired 的 id 判定与 current 同判：`classifySessionRole → bound-seat`、`resolveEffectiveSeat → 原席`。
+- 时序：`rotateSeat` → `loadEffectiveCabinetManifest`（下次启动）→ `commitManifest` → `classifySessionRole(oldAgent)` 仍为 `bound-seat`；重启后旧章不会回落 `primary-topic`，不会触发归档巩固写进主理人 `MEMORY.md`。
+- 相反证据：`tests/core/roster-and-rotation.spec.ts` 的 overlay 测试（seat.yaml roleSummary 更新 + currentSessionId 保留）必须继续绿；`tests/host/round2-r1-archive-ownership.spec.ts` 的 BUG-714 测试仍绿；不放松 retired 归属语义。
+
+## 修复落地（2026-12-21）
+
+- 变更：`core/roster/pack.ts` 的 `loadEffectiveCabinetManifest` 在 seat.yaml 覆盖时回填 base seat 的 `retiredSessionIds`（与 `currentSessionId` 一样以 cabinet.yaml 为权威）。
+- 回归：`tests/host/round3-r1-seat-overlay-retired.spec.ts` → `it('BUG-741 seat.yaml overlay preserves retiredSessionIds across restart')`（修前红 `expected [] to include 'sess-test-0002'`；修后绿）。相关 suite：`roster-and-rotation` 32/32、`round2-r1-archive-ownership` 7/7。

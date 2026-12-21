@@ -1,0 +1,44 @@
+---
+status: 待落地
+opened: 2026-12-21
+---
+
+# 收口：Round-3 33 项缺陷（BUG-741–BUG-773）系统性修复
+
+> 立卡：2026-12-21 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 授权：用户 2026-12-21 明示「好啊，bug都得修啊，你就计划计划，看怎么系统性地把它们修好。然后 set up goal 推动落地，静默自主执行，遇到困难自行克服」——本批全部 33 张（含 P0 BUG-741 与触及 docs 合同 / 门禁 / 公开行为的例外面）的放行依据。goal：`goal-e03ffed1-df9a-41f5-8f3a-a2622d7c6b7c`。
+
+**问题与期望结果：** Round-3 审计开出 33 张缺陷卡（`BUG-741`–`BUG-773`：1 P0 + 21 P1 + 11 P2），全部停 `排查中`。期望：逐张复核根因、写 `## 修好定义` 四轴、翻 `修复就绪` → 落红→绿回归 → `修复落地` → `已修` 归档；最终 `pnpm check` 全绿、`vendor/dsh` 零改动、安全边界不放松、不改坏已有契约。
+
+**当前情况：** 审计卡 `261221-round3-adversarial-audit.md` 的切片台账已全绿；`_backlog/bugs/README.md` Next BUG ID = 774；`verify:fast` 16 passed / 1 skipped。修复按下方切片推进，每片独立提交锚点。
+
+**未决问题：** 无阻件。
+
+**下一步：** 按 ## 切片台账 逐片推进；每片先写 `## 修好定义` 四轴、翻 `修复就绪`，再落红测 → 修 → 绿 → 翻 `修复落地` → 归档。
+
+## 已知与未决
+
+- 红线：`vendor/dsh` 只读（Gate 5）；`ui-sidebar` 永不禁用；安全合同不放松；不改其它契约。
+- 修复顺序：先 P0/安全（R1–R4），再归档/排序邻格（R5），再中文化（R6），再门禁（R7），最后全量收口（R8）。
+- 每张卡 `## 修好定义` 按四轴：值域 / 表示 / 时序 / 相反证据；每轴给 `it()` id 或「不适用 + 理由」。
+- 反假绿：新回归测试必须见过红（记录 pre-fix 红）；修复后相关 suite + 最终 `pnpm check` 全绿。
+
+## 切片台账
+
+| 片 | 状态 | 范围 | 证据 |
+|---|---|---|---|
+| R1 归属回归 P0 | 已完成 | BUG-741 | `tests/host/round3-r1-seat-overlay-retired.spec.ts` 1/1；`roster-and-rotation` 32/32；`round2-r1-archive-ownership` 7/7 |
+| R2 知识索引 fail-closed | 待推进 | BUG-742 | |
+| R3 值围栏深度 | 待推进 | BUG-743, BUG-744 | |
+| R4 安全围栏邻格 | 待推进 | BUG-745, BUG-746, BUG-747, BUG-748 | |
+| R5 归档/排序邻格 | 待推进 | BUG-750, BUG-751, BUG-752, BUG-765, BUG-766, BUG-767, BUG-768, BUG-769 | |
+| R6 中文化 | 待推进 | BUG-749, BUG-753, BUG-754, BUG-755, BUG-756, BUG-757, BUG-758, BUG-759, BUG-760, BUG-761, BUG-762, BUG-763, BUG-764, BUG-772, BUG-773 | |
+| R7 门禁 | 待推进 | BUG-770, BUG-771 | |
+| R8 全量收口 | 待推进 | 33/33 归档 + `pnpm check` + verify | |
+
+## 验收标准
+
+1. 33/33 张卡 `git mv` 进 `_backlog/_archive/fixed_bugs/`，frontmatter `status: 已修`，状态行含 `审查：` 与 `去向：`，`## 修好定义` 非空且四轴齐全。
+2. 每张缺陷至少 1 条对应回归测试（修复前红 / 修复后绿）；缺陷卡 `## 修好定义` 能指到 `it()` id。
+3. `pnpm check` 全绿（build / typecheck / lint / dup / test / verify）；`pnpm verify` Gate 15 的 Next BUG ID 与盘上一致，`_backlog/bugs/` 活跃清单清空。
+4. 无 `vendor/dsh` 改动；无安全边界放松；`docs/` 合同同步时点准确。

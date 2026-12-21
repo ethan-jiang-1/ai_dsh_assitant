@@ -737,7 +737,10 @@ export function loadEffectiveCabinetManifest(
     if (validatedSeat.kind !== 'ok') return validatedSeat
     mergedSeats.push({
       ...validatedSeat.value.seat,
+      // BUG-741: runtime session ownership (current + retired chapters) always lives in
+      // cabinet.yaml, never in the declarative seat.yaml overlay; preserve both.
       ...(seat.currentSessionId !== undefined ? { currentSessionId: seat.currentSessionId } : {}),
+      ...(seat.retiredSessionIds !== undefined ? { retiredSessionIds: seat.retiredSessionIds } : {}),
     })
     changed = true
   }

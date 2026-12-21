@@ -94,6 +94,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-721](BUG-721-interrupted-dispatch-shown-as-ready-in-role-projection.md) | interrupted 派单计为待确认告警，角色投影却报 ready | 2026-12-21 |
 | [BUG-722](BUG-722-subagent-preview-reregister-misses-dispatch-only-child.md) | preview composer 重注册 key 只看 specialistChildren，dispatch-only 子会话漏掉 | 2026-12-21 |
 | [BUG-738](BUG-738-is-session-draggable-fail-open-empty-sessions.md) | sessionsById 为空时 isSessionDraggable fail-open | 2026-12-21 |
+| [BUG-741](BUG-741-seat-yaml-overlay-drops-retired-session-ids-restart.md) | seat.yaml 覆盖层丢弃 retiredSessionIds：轮转旧章重启后回落 primary-topic（BUG-714/726 回归） | 2026-12-21 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |
