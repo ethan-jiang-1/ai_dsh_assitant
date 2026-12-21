@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-22
 ---
 
 # 收口：独立复核 GAP —— Headless guard 红项归零、真实组合证据与计数 SSOT
 
-> 立卡：2026-12-22 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 立卡：2026-12-22 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：是 ｜ 审查：agent — fresh `diff-adversary` 初轮 3 P2 全部修复后复审 PASS；独立 `independent-auditor` 复评 **36/36**；`6511ff6` 的 `pnpm check:ci`（1218/1218、17/17、12/12 journeys、walk、pack-parity、release-smoke、upgrade-smoke）与 `pnpm e2e:release` 9/9 绿；CI run `50910671315` success；`vendor/dsh` 零改动 ｜ 结案：2026-12-22
 > 授权：用户本轮点名（2026-12-22：「好的，你知道GAP了就弥补这些GAP吧，set up一个goal来修理发现的问题，直到所有的维度回到绿色……静默自主落地，遇到问题自行解决」）。
 
 ## 外部结果三要素
@@ -16,14 +16,14 @@ opened: 2026-12-22
 
 ## 当前情况
 
-独立复核：总分 31/36（组 A 10/12、组 B 11/12、组 C 10/12），1 红 3 黄。`HEAD fd2e400` 与 `origin/master` 一致；`vendor/dsh` 固定版本 clean。红项复现：`composeEntries(base+headless+assistant+headless.patch.yml)` 中 `tool-subagent` active，`headlessOverlayRefusal()` 返回 `coding rows are still active: tool-subagent`；真实组合 boot 后 `read` 工具 `isError: true`。
+上一轮独立复核曾把全绿打回 31/36（组 A 10/12、组 B 11/12、组 C 10/12，1 红 3 黄）；本轮修复后 fresh `independent-auditor` 复评 **36/36（组 A 12/12、组 B 12/12、组 C 12/12），U=0，N/A=0，开发就绪 A**。修复在 `fd4ee0c`，手册在 `6511ff6`；`origin/master` 与本地一致，`vendor/dsh` clean。`pnpm e2e:release` 9/9 绿。
 
 ## 已知与未决
 
 - **ADR 三步已过**：已核对 `docs/contracts/{product,presets,security,data-model}.md`、`docs/testing.md`、`docs/policy.md`、`notes/rejected/` 与 `_backlog/triggers.md`。不新增散文数字正则门禁；不引入重框架；`vendor/dsh` 绝对只读。
 - **既有语义**：`cabinet-general` 含 `tool-subagent`（spawn）且只禁用 `tool-subagent-fork`。本卡保留这一允许面，修 guard 对共享包名的误判，不通过新增禁用改变 Headless 产品能力。
 - **独立对抗复核**：fresh `diff-adversary` 首轮 FAIL，抓到 3 条 P2（共享包缺/畸形 config fail-open、测试把生产清单当 oracle、真实组合断言可假绿）；已逐条修复并补红绿单测/真实缺 overlay 负控，复审 PASS。
-- **未决**：无；若环境缺 Chrome/写权限，按阻塞如实记录，不伪绿。
+- **未决**：无阻断。非阻断观察：最新 with-key live E2E 仍指向旧 sha `6f73c50`；0.5.0 未 tag/GH release，本轮不声称正式发版。
 
 ## 方案与取舍
 
@@ -58,7 +58,7 @@ opened: 2026-12-22
 | S1 guard 修红、共享包名分流、单测红→绿 | 已完成 | `tests/host/headless-overlay-guard.spec.ts` 12/12：共享包仅 `provider: fork` 判 coding，显式 spawn/acp 与自定义 `toolName` 允许，缺失/畸形 config fail-closed；独立 `EXPECTED_HEADLESS_CODING_ROWS` 同时锁 guard 与 overlay |
 | S2 真实 Headless 组合 boot + read 回归 | 已完成 | `cabinet-composition.spec.ts` 15/15：真实 `base+headless+assistant+overlay` boot，`cabinetHost` active、guard undefined、`tool-subagent` spawn 行存在、`read` 成功；缺 overlay 的同组合 `read` 被拒；`pnpm check:ci` 187 files / 1218 tests + 17/17 gates + 12/12 journeys + walk + pack-parity/release/upgrade-smoke 绿 |
 | S3 文档计数/1998 清理与清单同源 | 已完成 | `rg -n '66 份|66份|66-module'` 与 `rg -n -w 1998` 活跃树 0 命中；真实组合实测 72 个启用 web client（71 上游 + 本仓）；docs/contracts 共享包语义与 guard 对齐 |
-| S4 全量/发版/CI/push/归档 | 待推进 | — |
+| S4 全量/发版/CI/push/归档 | 已完成 | `6511ff6`：`pnpm check:ci` 1218/1218、17/17、12/12 journeys、walk、pack-parity、release-smoke、upgrade-smoke；`pnpm e2e:release` 9/9；CI `50910671315` success；`origin/master` 追平；`_dist` 55 files、sha `7e58caf7…`、`dist-freshness` ok；本卡归档 |
 
 ## 关闭条件
 

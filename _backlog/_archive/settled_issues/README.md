@@ -4,6 +4,7 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261222-headless-guard-green-remediation.md](261222-headless-guard-green-remediation.md) | 做现在 · 独立复核 31/36 → **36/36**：修 Headless guard 对共享 `tool-subagent` 的误判（fork 才 coding、缺失/畸形 config fail-closed），补真实 base+headless+assistant+overlay boot/read 正负控与独立期望清单；清 66/1998 计数歧义；`pnpm check:ci` 1218/1218 + 17/17、`pnpm e2e:release` 9/9、CI 50910671315 success；`_dist` 重导 · 去向：none | 2026-12-22 |
 | [261221-l1-gap-remediation.md](261221-l1-gap-remediation.md) | 做现在 · L1 三黄归零：`npm pack` 的 npm-only `prepack` 硬闸（parity 用 `DSH_ALLOW_NPM_PACK=1` 显式穿过）+ 活跃文档删除 21/945 手写计数 + `a4d600d` 全量 `pnpm check:ci` 绿（187 文件 1214/1214、17/17、12/12 journeys、walk、pack-parity、release-smoke、upgrade-smoke）；`_dist` 重导、`origin/master` 追平 · 去向：none | 2026-12-21 |
 | [261221-quality-at-commit-hardening.md](261221-quality-at-commit-hardening.md) | 做现在 · 提交时质量硬化（S1–S6）：4 处构造性防错重构（parse-and-compare / 编译期穷尽能力签名与日程比对 / 客户端派单关注度 SSOT）+ 3 套永久域内不变量测试 + `commit-adversarial-review` 技能 + 真实独立 4 枪复核抓出并修复 6 项问题 + S5b 修复 `walk:dirty` `DiffBlock` 语法标签误报；`pnpm check` 186 文件 1210/1210 + verify 17/17、`pnpm cdp:journeys` 12/12、`pnpm walk:dirty` green，`_dist` 干净重导 · 去向：[Testing ADR Note](../../../notes/implemented/testing/2026-12-21-quality-at-commit-constructive-invariants-and-adversarial-review.md) | 2026-12-21 |
 | [261221-round4-adversarial-audit.md](261221-round4-adversarial-audit.md) | 做现在 · Round-4 对抗审计：产出 72 张缺陷卡（2 P0 + 15 P1 + 55 P2）+ 修复邻格 2 张（BUG-846/847），全部修复归档；`pnpm check` 1197/1197 + 17/17 · 去向：none | 2026-12-21 |
