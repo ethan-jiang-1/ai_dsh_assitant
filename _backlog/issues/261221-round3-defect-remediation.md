@@ -28,7 +28,7 @@ opened: 2026-12-21
 | 片 | 状态 | 范围 | 证据 |
 |---|---|---|---|
 | R1 归属回归 P0 | 已完成 | BUG-741 | `tests/host/round3-r1-seat-overlay-retired.spec.ts` 1/1；`roster-and-rotation` 32/32；`round2-r1-archive-ownership` 7/7 |
-| R2 知识索引 fail-closed | 待推进 | BUG-742 | |
+| R2 知识索引 fail-closed | 已完成 | BUG-742 | `tests/core/round3-r2-corrupt-index-ingest.spec.ts` 1/1 + 相邻 18 绿 |
 | R3 值围栏深度 | 待推进 | BUG-743, BUG-744 | |
 | R4 安全围栏邻格 | 待推进 | BUG-745, BUG-746, BUG-747, BUG-748 | |
 | R5 归档/排序邻格 | 待推进 | BUG-750, BUG-751, BUG-752, BUG-765, BUG-766, BUG-767, BUG-768, BUG-769 | |

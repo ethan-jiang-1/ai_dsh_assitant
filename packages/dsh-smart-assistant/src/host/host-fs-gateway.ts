@@ -361,15 +361,20 @@ export interface IngestKnowledgeFileResult {
  * optionally archiving a superseded older version into `.archive/` (dot-prefixed so FTS5 skips it)
  * and seeding `index.yaml` when absent.
  */
-/** Parsed owning `index.yaml`, or `undefined` when absent / unparseable. */
-function readIndexDocument(indexPath: string): { readonly doc: Record<string, unknown> } | undefined {
-  if (!existsSync(indexPath)) return undefined
+/** Parsed owning `index.yaml`, or absent / corrupt (BUG-742: never conflate the two). */
+type IndexDocumentRead =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ok'; readonly doc: Record<string, unknown> }
+  | { readonly kind: 'corrupt' }
+
+function readIndexDocument(indexPath: string): IndexDocumentRead {
+  if (!existsSync(indexPath)) return { kind: 'absent' }
   try {
     const parsed: unknown = parseYaml(readFileSync(indexPath, 'utf8'))
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
-    return { doc: parsed as Record<string, unknown> }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { kind: 'corrupt' }
+    return { kind: 'ok', doc: parsed as Record<string, unknown> }
   } catch {
-    return undefined
+    return { kind: 'corrupt' }
   }
 }
 
@@ -400,7 +405,13 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
   const sourceSlug = slugifyIngestSource(input.sourceCoordinate ?? input.sourceRef, basename(input.sourceCanonicalPath))
 
   // Read the owning index ONCE: it carries both the per-file trust registry and the source registry.
-  const indexDoc = readIndexDocument(indexPath)
+  const indexRead = readIndexDocument(indexPath)
+  if (indexRead.kind === 'corrupt') {
+    // BUG-742: a present-but-unparseable index.yaml is fail-closed (confidential + external-untrusted
+    // when discovered). Never treat it as "absent" and overwrite it with a fresh permissive index.
+    throw new Error(`Knowledge index.yaml is corrupt (${indexPath}); refusing to ingest until the index is repaired.`)
+  }
+  const indexDoc = indexRead.kind === 'ok' ? indexRead : undefined
   const relOf = (abs: string): string => relative(indexDir, abs).replaceAll('\\', '/')
   const fileSources = readStringMap(indexDoc?.doc.fileSources)
   const ext = extname(sanitized)
