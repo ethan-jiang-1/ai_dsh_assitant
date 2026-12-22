@@ -232,6 +232,10 @@ export class DispatchCoordinator {
 
   onHumanMessage(sessionId: string): void {
     this.consecutiveWakes.set(sessionId, 0)
+    // BUG-906: flush any circuit-breaker-parked settlements as soon as the principal starts a new turn.
+    void this.flushSettlements(sessionId).catch((err: unknown) => {
+      this.dispatchLog.warn(`flushSettlements failed on human message for ${sessionId}: ${err instanceof Error ? err.message : String(err)}`)
+    })
   }
 
   onConsultMessage(sessionId: string, dispatchId: string): void {
@@ -1404,7 +1408,24 @@ export class DispatchCoordinator {
             mode: 'async',
           }, { logger: this.dispatchLog })
           if (!isFifoQueued) this.setActiveTurnSource(targetSid, 'cabinet-consult')
-          targetAgent.followup(msg)
+          try {
+            targetAgent.followup(msg)
+          } catch (err) {
+            // BUG-911: roll back legacy root-session async dispatch on synchronous followup failure so
+            // neither `dispatches.json` nor the parent matter gets stuck in `queued`/`running`/`active`.
+            this.asyncDispatchIds.delete(dispatchId)
+            const failedRec: DispatchRecord = {
+              ...record,
+              status: 'error',
+              reason: err instanceof Error ? err.message : String(err),
+              finishedAt: nowIso(),
+              steps: appendDispatchStep(record, '派单投递失败', 'warn', nowIso()),
+            }
+            this.dispatches.set(dispatchId, failedRec)
+            this.persistDispatches()
+            this.syncMatterFromDispatch(failedRec)
+            throw err
+          }
           return {
             status: 'dispatched',
             to,

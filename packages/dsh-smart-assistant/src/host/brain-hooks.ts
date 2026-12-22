@@ -279,11 +279,13 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           type: 'text',
           text: value.status === 'applied'
             ? `[remember_preference ${value.replaced === true ? 'updated' : 'applied'} | ${value.targetFile}] ${value.bullet}`
-            : value.status === 'pending_confirmation'
-              ? `[remember_preference pending_confirmation | ${value.targetFile}] ${value.bullet} — ${value.reason ?? ''}`
-              : value.status === 'conflict_queued'
-                ? `[remember_preference conflict_queued | ${value.targetFile}] ${value.bullet} — ${value.reason ?? ''}`
-                : `[remember_preference rejected] ${value.reason ?? 'Invalid memory bullet.'}`,
+            : value.status === 'already_present'
+              ? `[remember_preference already_present | ${value.targetFile}] ${value.bullet}`
+              : value.status === 'pending_confirmation'
+                ? `[remember_preference pending_confirmation | ${value.targetFile}] ${value.bullet} — ${value.reason ?? ''}`
+                : value.status === 'conflict_queued'
+                  ? `[remember_preference conflict_queued | ${value.targetFile}] ${value.bullet} — ${value.reason ?? ''}`
+                  : `[remember_preference rejected] ${value.reason ?? 'Invalid memory bullet.'}`,
         }],
       },
       execute: async ({ bullet, targetFile, replaces, sourceQuote, synthesis, scope, confidence, reviewTrigger }) => {
@@ -326,6 +328,14 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           }
 
           const loaded = loadMemoryProposals(host.dataDir)
+          // BUG-907: never treat a corrupt/unreadable/escaped proposals ledger as empty before writing.
+          if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
+            return {
+              status: 'rejected' as const,
+              targetFile: target,
+              reason: `memory-proposals.json is ${loaded.kind}; refusing to overwrite`,
+            }
+          }
           const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
 
           // BUG-158/375: provenance reaches disk only through the bounded safety-checked sanitizer.
@@ -343,6 +353,13 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             : (taint.untrustedInput ? findReplacementTargetLine(currentText, norm.bullet, replaceHint) : undefined)
           if (conflicting !== undefined) {
             const loadedConflicts = loadConflicts(host.dataDir)
+            if (loadedConflicts.kind !== 'ok' && loadedConflicts.kind !== 'absent') {
+              return {
+                status: 'rejected' as const,
+                targetFile: target,
+                reason: `conflicts.json is ${loadedConflicts.kind}; refusing to overwrite`,
+              }
+            }
             const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
             const queued = enqueueConflict(conflictList, {
               targetFile: target,
@@ -438,19 +455,35 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
               lockHeld: true,
             })
             if (!applied.ok) return rejectRemember(applied.error)
+            if (!applied.changed || applied.record === undefined) {
+              // BUG-908: do not record a bogus `applied` proposal when the line already existed.
+              return {
+                status: 'already_present' as const,
+                targetFile: target,
+                bullet: applied.normalizedBullet ?? norm.bullet,
+                replaced: false,
+              }
+            }
             normalizedBullet = applied.normalizedBullet ?? norm.bullet
             replacedLine = applied.replacedLine
-            applyOpId = applied.record?.opId
+            applyOpId = applied.record.opId
           } else {
             const applied = applyMemoryBullet(currentText, norm.bullet, target, {
               ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
             })
             if (!applied.ok) return rejectRemember(applied.error)
-            if (!applied.alreadyPresent) {
-              mkdirSync(dirname(fullPath), { recursive: true })
-              atomicWriteFileSync(fullPath, applied.nextText)
-              host.recordMemoryChange(`${target}: ${applied.normalizedBullet}`)
+            if (applied.alreadyPresent) {
+              // BUG-908: do not record a bogus `applied` proposal when the line already existed.
+              return {
+                status: 'already_present',
+                targetFile: target,
+                bullet: applied.normalizedBullet,
+                replaced: false,
+              }
             }
+            mkdirSync(dirname(fullPath), { recursive: true })
+            atomicWriteFileSync(fullPath, applied.nextText)
+            host.recordMemoryChange(`${target}: ${applied.normalizedBullet}`)
             normalizedBullet = applied.normalizedBullet
             replacedLine = applied.replacedLine
           }
@@ -610,6 +643,13 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           const facade = ctx.get('cabinetMemoryWrites')
           let opId: string | undefined
           let normalized = cleanNewBullet
+          let proposalId: string | undefined
+          if (act === 'edit') {
+            const loaded = loadMemoryProposals(host.dataDir)
+            if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
+              return { status: 'rejected', targetFile: target, reason: `memory-proposals.json is ${loaded.kind}; refusing to overwrite` }
+            }
+          }
           if (facade !== undefined) {
             const applied = await facade.applyOperation({
               canonicalKey: target,
@@ -622,7 +662,15 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
               lockHeld: true,
             })
             if (!applied.ok) return { status: 'rejected', targetFile: target, reason: applied.error }
-            opId = applied.record?.opId
+            if (!applied.changed || applied.record === undefined) {
+              const noopBullet = applied.normalizedBullet ?? cleanNewBullet
+              return {
+                status: 'already_present',
+                targetFile: target,
+                ...(noopBullet !== undefined ? { bullet: noopBullet } : {}),
+              }
+            }
+            opId = applied.record.opId
             normalized = applied.normalizedBullet ?? cleanNewBullet
           } else {
             const res = applyMemoryOperation(currentText, {
@@ -637,10 +685,12 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             normalized = res.normalizedBullet ?? cleanNewBullet
           }
 
-          let proposalId: string | undefined
           if (act === 'edit' && normalized !== undefined) {
             const nowIso = new Date().toISOString()
             const loaded = loadMemoryProposals(host.dataDir)
+            if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
+              return { status: 'rejected', targetFile: target, reason: `memory-proposals.json is ${loaded.kind}; refusing to overwrite` }
+            }
             const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
             const proposal = createMemoryProposal({
               targetFile: target,
@@ -856,20 +906,24 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         }
         if (applied.newConflicts.length > 0) {
           const loaded = loadConflicts(host.dataDir)
-          let queue = loaded.kind === 'ok' ? loaded.value : []
-          for (const c of applied.newConflicts) {
-            queue = enqueueConflict(queue, c)
-            appendIfcAuditEntry(host.dataDir, {
-              timestamp: new Date().toISOString(),
-              kind: 'memory-conflict',
-              seatId: seat.id,
-              sessionId: sid,
-              toolName: 'memory_consolidate',
-              outcome: 'frozen',
-              detail: `Frozen conflict on ${c.targetFile}: "${c.existingClaim.slice(0, 80)}" vs "${c.proposedClaim.slice(0, 80)}"`,
-            })
+          if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
+            log.warn(`conflicts.json is ${loaded.kind}; skipping background consolidation conflict write`)
+          } else {
+            let queue = loaded.kind === 'ok' ? loaded.value : []
+            for (const c of applied.newConflicts) {
+              queue = enqueueConflict(queue, c)
+              appendIfcAuditEntry(host.dataDir, {
+                timestamp: new Date().toISOString(),
+                kind: 'memory-conflict',
+                seatId: seat.id,
+                sessionId: sid,
+                toolName: 'memory_consolidate',
+                outcome: 'frozen',
+                detail: `Frozen conflict on ${c.targetFile}: "${c.existingClaim.slice(0, 80)}" vs "${c.proposedClaim.slice(0, 80)}"`,
+              })
+            }
+            saveConflicts(host.dataDir, queue)
           }
-          saveConflicts(host.dataDir, queue)
         }
         if (applied.pendingDrafts.length > 0) {
           const lines = applied.pendingDrafts.map(d =>
@@ -882,6 +936,10 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           // Never invert a `delete` op or leak seat-private `advisors/<seat>/MEMORY.md` drafts into
           // `shared/MEMORY.md` (BUG-194).
           const loadedProps = loadMemoryProposals(host.dataDir)
+          if (loadedProps.kind !== 'ok' && loadedProps.kind !== 'absent') {
+            log.warn(`memory-proposals.json is ${loadedProps.kind}; skipping background consolidation proposal write`)
+            return
+          }
           const nextProps = loadedProps.kind === 'ok' ? [...loadedProps.value] : []
           let addedProposal = false
           for (const d of applied.pendingDrafts) {

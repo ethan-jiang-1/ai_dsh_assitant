@@ -452,6 +452,11 @@ export class MatterCoordinator {
         ? [heading, answer !== '' ? answer : '按你的建议默认方案处理，继续推进。']
         : [heading, ...items.map((item, index) => `${String(index + 1)}. ${item.label}`)]
       const latest = host.getMatterById(input.matterId) ?? matter
+      // BUG-913: re-check terminal `archived` status AFTER `await resolveAgent` so concurrent archive
+      // cannot be reopened by a late pending-item answer.
+      if (latest.status === 'archived') {
+        throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} was archived while resolving its session.`)
+      }
       const itemsNow = latest.pendingItems ?? []
       const remaining = target !== undefined ? itemsNow.filter(item => item.id !== input.itemId) : []
       const wasInPendingSids = this.pendingMatterTurnSids.has(matter.sessionId)

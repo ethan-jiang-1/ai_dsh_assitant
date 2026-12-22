@@ -43,6 +43,7 @@ import {
   type MemoryWriteSourceKind,
 } from '../core/index.ts'
 import { openBrainBoundary, readBrainFile, seatIdFromBrainKey, writeBrainFile } from './routes/shared.ts'
+import { cabinetLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 /** Input parameters for a tracked memory write through {@link MemoryWriteFacade}. */
@@ -201,6 +202,19 @@ export class MemoryWriteFacade {
    * Return recent apply records (newest first, up to `limit`).
    * @param limit - Maximum number of records to return.
    * @returns Newest-first `MemoryApplyRecord` slice.
+   */
+  /**
+   * Return the complete persisted apply history without recent-window truncation (`BUG-912`).
+   * @returns All persisted `MemoryApplyRecord` entries newest-first.
+   */
+  listAllApplies(): readonly MemoryApplyRecord[] {
+    return listMemoryApplies(this.host.dataDir)
+  }
+
+  /**
+   * Return the most recent persisted apply records for UI display slices.
+   * @param limit - Maximum number of records to return (default 30).
+   * @returns Up to `limit` newest `MemoryApplyRecord` entries.
    */
   listRecentApplies(limit = 30): readonly MemoryApplyRecord[] {
     return listMemoryApplies(this.host.dataDir).slice(0, Math.max(1, limit))
@@ -449,7 +463,13 @@ export class MemoryWriteFacade {
     }
 
     if (rec.opKey !== undefined && (rec.sourceKind === 'dream_apply' || rec.sourceKind === 'auto_clean')) {
-      addDreamSuppression(this.host.dataDir, rec.opKey, 'reverted', nowIso)
+      try {
+        addDreamSuppression(this.host.dataDir, rec.opKey, 'reverted', nowIso)
+      } catch (err) {
+        cabinetLogger(undefined, 'dream').warn(
+          `failed to record dream suppression after revert of ${rec.opId}: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
     }
 
   }

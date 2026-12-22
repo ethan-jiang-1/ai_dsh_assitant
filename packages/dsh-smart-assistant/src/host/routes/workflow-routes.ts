@@ -5,6 +5,7 @@
  *
  * @module dsh-smart-assistant/host/routes/workflow-routes
  */
+import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -23,13 +24,32 @@ import { errorMessage, jsonRes, readIdAndActionBody, readJsonBody, routeErrorRes
  */
 const inboxDispatchesInFlight = new WeakMap<object, Set<string>>()
 
-function inboxDispatchInFlight(roster: CabinetRosterService): Set<string> {
+export function inboxDispatchInFlight(roster: CabinetRosterService): Set<string> {
   let set = inboxDispatchesInFlight.get(roster)
   if (set === undefined) {
     set = new Set<string>()
     inboxDispatchesInFlight.set(roster, set)
   }
   return set
+}
+
+/**
+ * Resolve and verify an inbox arrival path strictly inside the real `<deskDir>/inbox/` directory,
+ * rejecting symlinked `inbox/` directories as well as traversal/escaped targets (`BUG-905` SSOT).
+ */
+export function resolveSafeInboxFile(deskDir: string, relativePath: string): string | undefined {
+  const inboxDirPath = join(deskDir, 'inbox')
+  try {
+    if (lstatSync(inboxDirPath).isSymbolicLink()) return undefined
+  } catch {
+    return undefined
+  }
+  const deskCanonical = resolveCanonicalSync(deskDir, deskDir)
+  const inboxRoot = resolveCanonicalSync(inboxDirPath, deskDir)
+  if (!isInsideDir(inboxRoot, deskCanonical)) return undefined
+  const fileCanonical = resolveCanonicalSync(join(deskDir, relativePath), deskDir)
+  if (!isInsideDir(fileCanonical, inboxRoot)) return undefined
+  return fileCanonical
 }
 
 export async function handleInbox(
@@ -51,9 +71,8 @@ export async function handleInbox(
     return jsonRes({ ok: false, errorCode: 'inbox_not_found', error: `Inbox file not found: ${arrivalId}` }, 404)
   }
 
-  const inboxRoot = resolveCanonicalSync(join(host.deskDir, 'inbox'), host.deskDir)
-  const fileCanonical = resolveCanonicalSync(join(host.deskDir, arrival.relativePath), host.deskDir)
-  if (!isInsideDir(fileCanonical, inboxRoot)) {
+  const fileCanonical = resolveSafeInboxFile(host.deskDir, arrival.relativePath)
+  if (fileCanonical === undefined) {
     return jsonRes({ ok: false, errorCode: 'inbox_escaped', error: 'Inbox file escapes <deskDir>/inbox boundary.' }, 403)
   }
 

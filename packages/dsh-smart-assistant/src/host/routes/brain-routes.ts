@@ -19,6 +19,7 @@ import {
   findProposalForLine,
   findReplacementTargetLine,
   loadConflicts,
+  loadDreamSuppressions,
   loadMemoryProposals,
   normalizeMemoryBullet,
   parseCommitmentsMarkdown,
@@ -251,6 +252,16 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
           : (target.untrustedContext ? findReplacementTargetLine(current, target.bullet, target.replaces) : undefined)
         if (conflicting !== undefined) {
           const loadedConflicts = loadConflicts(host.dataDir)
+          if (loadedConflicts.kind !== 'ok' && loadedConflicts.kind !== 'absent') {
+            return jsonRes({ ok: false, error: `conflicts.json is ${loadedConflicts.kind}; refusing to overwrite.` }, 409)
+          }
+          // Pre-check suppressions readability before saving conflicts (S5 #10: zero partial writes).
+          if (target.opKey !== undefined) {
+            const supCheck = loadDreamSuppressions(host.dataDir)
+            if (supCheck.kind !== 'ok' && supCheck.kind !== 'absent') {
+              return jsonRes({ ok: false, error: `suppressions.json is ${supCheck.kind}; refusing to overwrite.` }, 409)
+            }
+          }
           const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
           const queued = enqueueConflict(conflictList, {
             targetFile: canonicalKey,
@@ -292,12 +303,17 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
           lockHeld: true,
         })
         if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, applied.status)
-        applyRecord = applied.record
-        updated = {
-          ...target,
-          bullet: applied.normalizedBullet ?? target.bullet,
-          status: 'applied',
-          ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
+        if (!applied.changed || applied.record === undefined) {
+          // BUG-908: noop (bullet already existed) must never be marked `applied` without an apply record.
+          updated = { ...target, status: 'dismissed' }
+        } else {
+          applyRecord = applied.record
+          updated = {
+            ...target,
+            bullet: applied.normalizedBullet ?? target.bullet,
+            status: 'applied',
+            ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
+          }
         }
       } else {
         const applied = applyMemoryBullet(current, target.bullet, canonicalKey, {
@@ -305,16 +321,18 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
           untrustedContext: target.untrustedContext,
         })
         if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
-        if (!applied.alreadyPresent) {
+        if (applied.alreadyPresent) {
+          updated = { ...target, bullet: applied.normalizedBullet, status: 'dismissed' }
+        } else {
           const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
           if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
           host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedBullet}`, changeScope)
-        }
-        updated = {
-          ...target,
-          bullet: applied.normalizedBullet,
-          status: 'applied',
-          ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
+          updated = {
+            ...target,
+            bullet: applied.normalizedBullet,
+            status: 'applied',
+            ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
+          }
         }
       }
     } else if (action === 'revert') {
@@ -324,6 +342,13 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
       // BUG-832: search the whole apply history by proposal id; a recent-100 window silently
       // skipped the linked record after enough unrelated memory writes and left it committed.
       const linkedApply = facade?.findCommittedApplyForProposal(target.id)
+      if (facade !== undefined && linkedApply === undefined) {
+        // BUG-908: never fall back to bare `revertMemoryBullet` bypassing snapshot/audit when no apply record exists.
+        return jsonRes({
+          ok: false,
+          error: `Proposal ${target.id} has no committed apply record; refusing to delete memory without a snapshot.`,
+        }, 409)
+      }
       if (facade !== undefined && linkedApply !== undefined) {
         const undoRes = await facade.undoApply(linkedApply.opId, { lockHeld: true })
         if (!undoRes.ok) {
@@ -360,6 +385,10 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
         return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
       }
       if (target.opKey !== undefined) {
+        const supCheck = loadDreamSuppressions(host.dataDir)
+        if (supCheck.kind !== 'ok' && supCheck.kind !== 'absent') {
+          return jsonRes({ ok: false, error: `suppressions.json is ${supCheck.kind}; refusing to dismiss proposal.` }, 409)
+        }
         addDreamSuppression(host.dataDir, target.opKey, 'dismissed')
       }
       updated = { ...target, status: 'dismissed' }
@@ -467,6 +496,13 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
       }
     }
 
+    // Pre-check memory-proposals.json BEFORE mutating disk (`BUG-907`: zero partial writes).
+    if (canonicalKey === 'USER.md' || canonicalKey === 'shared/MEMORY.md') {
+      const preProps = loadMemoryProposals(host.dataDir)
+      if (preProps.kind !== 'ok' && preProps.kind !== 'absent') {
+        return jsonRes({ ok: false, error: `memory-proposals.json is ${preProps.kind}; refusing to overwrite.` }, 409)
+      }
+    }
     const applied = await facade.applyOperation({
       canonicalKey,
       sourceKind: 'manual_edit',
@@ -491,6 +527,9 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
     if (applied.changed && applied.record !== undefined && (canonicalKey === 'USER.md' || canonicalKey === 'shared/MEMORY.md')) {
       const nowIso = new Date().toISOString()
       const loadedProps = loadMemoryProposals(host.dataDir)
+      if (loadedProps.kind !== 'ok' && loadedProps.kind !== 'absent') {
+        return jsonRes({ ok: false, error: `memory-proposals.json is ${loadedProps.kind}; refusing to overwrite.` }, 409)
+      }
       const props = loadedProps.kind === 'ok' ? [...loadedProps.value] : []
       if ((itemAction === 'add' || itemAction === 'edit') && applied.normalizedBullet !== undefined) {
         const prior = itemAction === 'edit' ? findProposalForLine(props, targetLine, canonicalKey) : undefined
@@ -621,7 +660,20 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
     }
   }
 
-  const untrustedContext = host.effectiveSessionTaint(sessionId).untrustedInput
+  const sessionTaint = host.effectiveSessionTaint(sessionId)
+  const untrustedContext = sessionTaint.untrustedInput
+  // BUG-903: propagate `confidentialContext` from taint OR a `cabinet-sealed` source session so DREAM
+  // never feeds confidential pinned memories to an external reconciliation LLM.
+  const liveAgentPreset = ctx.agents.list().find(a => String(a.id) === sessionId)?.session.header.agentPreset
+  const boundSeatId = host.getSubagentSeatBinding(sessionId)?.seatId
+  const boundSeatPreset = (
+    boundSeatId !== undefined
+      ? host.getSeatById(boundSeatId)
+      : host.getManifest().seats.find(s => s.currentSessionId === sessionId || s.retiredSessionIds?.includes(sessionId))
+  )?.preset
+  const confidentialContext = sessionTaint.confidentialRead
+    || liveAgentPreset === 'cabinet-sealed'
+    || boundSeatPreset === 'cabinet-sealed'
   // BUG-422: preserve `[label](url)` link text as `label` and strip untrusted bare URLs before normalization.
   const withoutLinks = rawText
     .replace(/```[\s\S]*?```/gu, ' ')
@@ -645,6 +697,9 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
 
   return host.withBrainWriteLock('brain:all', () => {
     const loaded = loadMemoryProposals(host.dataDir)
+    if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
+      return jsonRes({ ok: false, error: `memory-proposals.json is ${loaded.kind}; refusing to overwrite.` }, 409)
+    }
     const existing = loaded.kind === 'ok' ? loaded.value : []
     const proposal: MemoryProposalRecord = {
       id: `pin-${randomUUID().slice(0, 8)}`,
@@ -652,6 +707,7 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
       bullet: norm.bullet,
       origin: explicitText !== '' ? 'user-explicit' : 'model-synthesis',
       untrustedContext,
+      ...(confidentialContext ? { confidentialContext: true } : {}),
       status: 'pending',
       createdAt: new Date().toISOString(),
       sessionId,

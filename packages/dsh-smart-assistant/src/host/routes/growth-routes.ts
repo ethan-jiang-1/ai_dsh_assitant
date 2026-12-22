@@ -6,7 +6,6 @@
  *
  * @module dsh-smart-assistant/host/routes/growth-routes
  */
-import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   applySkillProposalOnDisk,
@@ -22,6 +21,7 @@ import type { CabinetGrowthCoordinator } from '../growth-coordinator.ts'
 import type { CabinetHostService } from '../service.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import { jsonRes, readJsonBody } from './shared.ts'
+import { inboxDispatchInFlight, resolveSafeInboxFile } from './workflow-routes.ts'
 
 const jsonOk = (payload: Record<string, unknown>): Response => jsonRes({ ok: true, ...payload })
 const jsonError = (error: string, status = 400, errorCode?: string): Response =>
@@ -203,32 +203,54 @@ export async function handleGrowth(
 
   if (action === 'ingest-inbox') {
     const inboxId = typeof body.inboxId === 'string' ? body.inboxId.trim() : ''
-    const arrival = roster.getInboxArrivals().find(a => a.id === inboxId)
-    if (arrival === undefined) return jsonError('Inbox arrival not found.', 404)
+    if (inboxId === '' || inboxId.includes('..') || inboxId.startsWith('/')) {
+      return jsonError('Inbox path outside workspace boundary.', 403, 'inbox_escaped')
+    }
+    // BUG-905: reuse `scanInboxNow`, canonical `inboxRoot` containment fence, and the shared
+    // `inboxDispatchInFlight` lock from `workflow-routes.ts`.
+    roster.scanInboxNow()
+    const arrival = roster.findInboxArrival(inboxId)
+    if (arrival === undefined) return jsonError('Inbox arrival not found.', 404, 'inbox_not_found')
+    const fileCanonical = resolveSafeInboxFile(host.deskDir, arrival.relativePath)
+    if (fileCanonical === undefined) {
+      return jsonError('Inbox file escapes <deskDir>/inbox boundary.', 403, 'inbox_escaped')
+    }
+    if (arrival.status !== 'new') {
+      return jsonError(`Inbox file was already ${arrival.status}; refusing to ingest twice.`, 409, 'inbox_already_handled')
+    }
+    const inFlight = inboxDispatchInFlight(roster)
+    if (inFlight.has(arrival.id)) {
+      return jsonError('Inbox file is already being handled.', 409, 'inbox_already_handled')
+    }
     const primary = resolvePrimarySeat(host.getManifest())
     if (primary === undefined) return jsonError('No primary seat found.', 400)
-    const res = await growth.ingestKnowledgeFile({
-      sourceAbsPath: join(host.deskDir, arrival.relativePath),
-      fileName: arrival.fileName,
-      sourceKind: 'inbox',
-      sourceRef: arrival.relativePath,
-      sourceCoordinate: arrival.relativePath,
-      callerSeat: primary,
-      scope: body.scope === 'seat' ? 'seat' : 'shared',
-      ...(typeof body.targetSeatId === 'string' ? { targetSeatId: body.targetSeatId } : {}),
-      ...ingestOverrides(body),
-      supersedeOld: body.supersedeOld !== false,
-      confirm: true,
-      principalInitiated: true,
-    })
-    if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
-    roster.dismissInboxArrival(inboxId)
-    return jsonOk({
-      status: res.status,
-      proposal: res.proposal,
-      growthProposals: toGrowthProposalViews(growth.getActiveProposals()),
-      inboxArrivals: roster.getInboxArrivals(),
-    })
+    inFlight.add(arrival.id)
+    try {
+      const res = await growth.ingestKnowledgeFile({
+        sourceAbsPath: fileCanonical,
+        fileName: arrival.fileName,
+        sourceKind: 'inbox',
+        sourceRef: arrival.relativePath,
+        sourceCoordinate: arrival.relativePath,
+        callerSeat: primary,
+        scope: body.scope === 'seat' ? 'seat' : 'shared',
+        ...(typeof body.targetSeatId === 'string' ? { targetSeatId: body.targetSeatId } : {}),
+        ...ingestOverrides(body),
+        supersedeOld: body.supersedeOld !== false,
+        confirm: true,
+        principalInitiated: true,
+      })
+      if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
+      roster.dismissInboxArrival(arrival.id)
+      return jsonOk({
+        status: res.status,
+        proposal: res.proposal,
+        growthProposals: toGrowthProposalViews(growth.getActiveProposals()),
+        inboxArrivals: roster.getInboxArrivals(),
+      })
+    } finally {
+      inFlight.delete(arrival.id)
+    }
   }
 
   if (action === 'feedback') {

@@ -434,6 +434,11 @@ export class DreamCoordinator {
     return this.facade.runLocked(() => {
       const nowIso = new Date().toISOString()
       let dismissedCount = 0
+      // Pre-check suppressions readability before saving proposals so partial writes never occur.
+      const supCheck = loadDreamSuppressions(this.host.dataDir, nowIso)
+      if (supCheck.kind !== 'ok' && supCheck.kind !== 'absent') {
+        throw new Error(`suppressions.json is ${supCheck.kind}; refusing to dismiss DREAM run proposals`)
+      }
 
       const mpRes = loadMemoryProposals(this.host.dataDir)
       if (mpRes.kind === 'ok' && mpRes.value.some(p => p.dreamRunId === runId && p.status === 'pending')) {
@@ -489,7 +494,7 @@ export class DreamCoordinator {
   }> {
     await this.facade.whenReady()
     return this.facade.runLocked(async () => {
-      const targets = this.facade.listRecentApplies(200)
+      const targets = this.facade.listAllApplies()
         .filter(r => r.dreamRunId === runId && r.status === 'committed')
       const results: UndoMemoryApplyResult[] = []
       let revertedCount = 0
@@ -521,7 +526,7 @@ export class DreamCoordinator {
     const runs = listDreamRuns(dataDir)
     const activeRun = runs.find(r => r.status === 'running')
     const lastRun = runs[0]
-    const needsAttentionCount = this.facade.listRecentApplies(100).filter(r => r.status === 'needs_attention').length
+    const needsAttentionCount = this.facade.listAllApplies().filter(r => r.status === 'needs_attention').length
 
     const mpRes = loadMemoryProposals(dataDir)
     const optionalMemoryCount = mpRes.kind === 'ok'
@@ -824,11 +829,17 @@ export class DreamCoordinator {
       const nowIso = new Date().toISOString()
 
       const suppRes = loadDreamSuppressions(dataDir, nowIso)
+      if (suppRes.kind !== 'ok' && suppRes.kind !== 'absent') {
+        throw new Error(`suppressions.json is ${suppRes.kind}; refusing to publish DREAM plan without suppressions`)
+      }
       const suppressions = suppRes.kind === 'ok' ? suppRes.value : []
       const suppressedKeys = new Set(suppressions.map(s => s.opKey))
 
       // 1. Supersede prior untouched `optional` proposals (never touch `decision` or active `applied`!).
       const mpLoaded = loadMemoryProposals(dataDir)
+      if (mpLoaded.kind !== 'ok' && mpLoaded.kind !== 'absent') {
+        throw new Error(`memory-proposals.json is ${mpLoaded.kind}; refusing to overwrite during DREAM publish`)
+      }
       const existingMp = mpLoaded.kind === 'ok' ? mpLoaded.value : []
       const nextMp = [...supersedePriorOptionalMemoryProposals(existingMp, runId)]
       const existingMpOpKeys = new Set(
@@ -905,6 +916,9 @@ export class DreamCoordinator {
       const publishedConflictIds: string[] = []
       if (plan.conflicts.length > 0) {
         const cflLoaded = loadConflicts(dataDir)
+        if (cflLoaded.kind !== 'ok' && cflLoaded.kind !== 'absent') {
+          throw new Error(`conflicts.json is ${cflLoaded.kind}; refusing to overwrite during DREAM publish`)
+        }
         let queue = cflLoaded.kind === 'ok' ? cflLoaded.value : []
         const beforeIds = new Set(queue.map(c => c.id))
         for (const c of plan.conflicts) {
@@ -917,7 +931,7 @@ export class DreamCoordinator {
       }
 
       // 4. Execute narrow lossless deterministic auto-clean via MemoryWriteFacade (reversible via applies/).
-      const existingApplies = this.facade.listRecentApplies(200)
+      const existingApplies = this.facade.listAllApplies()
       let autoCleanedCount = 0
       for (const clean of plan.autoCleans) {
         if (suppressedKeys.has(clean.opKey)) continue

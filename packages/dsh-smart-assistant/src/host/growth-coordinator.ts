@@ -899,6 +899,15 @@ export class CabinetGrowthCoordinator {
         }
         const targetSeat = target.targetScope === 'shared' ? undefined : this.host.getSeatById(target.targetScope)
         const cls = edits?.classification ?? target.classification ?? 'internal'
+        // BUG-904: confidential-origin knowledge may NEVER be downgraded to public/internal
+        // (neither inside shared knowledge nor routed into an external/internal seat).
+        if (target.confidentialContext === true && cls !== 'confidential') {
+          return {
+            ok: false as const,
+            statusCode: 400,
+            error: 'Confidential-origin knowledge cannot be downgraded to public/internal; set classification to confidential or route to a confidential seat.',
+          }
+        }
         if (targetSeat !== undefined
           && (targetSeat.preset === 'cabinet-external' || targetSeat.clearance === 'internal')
           && cls === 'confidential') {

@@ -464,7 +464,9 @@ export class RoutineCoordinator {
 
   /** Apply one routine's field patch onto the latest `routines.json` (BUG-160 lost-update fix). */
   private commitRoutineFields(id: string, patch: Partial<RoutineSpec>): RoutineSpec | undefined {
-    const latest = this.getRoutines()
+    const loaded = loadRoutines(this.ctx.cabinetHost.dataDir)
+    if (loaded.kind !== 'ok' && loaded.kind !== 'absent') return undefined
+    const latest = loaded.kind === 'ok' ? loaded.value : []
     if (!latest.some(routine => routine.id === id)) return undefined
     const next = latest.map(routine => (routine.id === id ? { ...routine, ...patch } : routine))
     saveRoutines(this.ctx.cabinetHost.dataDir, next)
@@ -474,7 +476,11 @@ export class RoutineCoordinator {
   /** V4-S3: Toggle a routine on/off and sync with native DSH `ctx.schedule` (rolling back on failure, BUG-379). */
   async toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec | undefined> {
     const host = this.ctx.cabinetHost
-    const list = this.getRoutines()
+    const loaded = loadRoutines(host.dataDir)
+    if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
+      throw new CabinetDomainError('CONFLICT', 409, `routines.json is ${loaded.kind}; refusing to overwrite.`)
+    }
+    const list = loaded.kind === 'ok' ? loaded.value : []
     const prev = list.find(r => r.id === id)
     if (prev === undefined) return undefined
     const updated = list.map(r => (r.id === id ? { ...r, enabled } : r))
@@ -533,7 +539,11 @@ export class RoutineCoordinator {
     if (spec.seatId !== undefined && host.getSeatById(spec.seatId) === undefined) {
       throw new CabinetDomainError('NOT_FOUND', 404, `Unknown seatId: ${spec.seatId}`)
     }
-    const list = this.getRoutines()
+    const existingRes = loadRoutines(host.dataDir)
+    if (existingRes.kind !== 'ok' && existingRes.kind !== 'absent') {
+      throw new CabinetDomainError('CONFLICT', 409, `routines.json is ${existingRes.kind}; refusing to overwrite.`)
+    }
+    const list = existingRes.kind === 'ok' ? existingRes.value : []
     if (list.some(r => r.id === spec.id)) {
       throw new CabinetDomainError('CONFLICT', 409, `Routine "${spec.id}" already exists.`)
     }
@@ -556,26 +566,41 @@ export class RoutineCoordinator {
     return this.getRoutines().find(r => r.id === spec.id) ?? spec
   }
 
-  /** P4: Delete a routine and cancel any bound native DSH schedule cleanly. */
+  /** P4: Delete a routine and cancel any bound native DSH schedule cleanly (serialized with sync, `BUG-910`). */
   async deleteRoutine(id: string): Promise<boolean> {
     const host = this.ctx.cabinetHost
-    const list = this.getRoutines()
-    const target = list.find(r => r.id === id)
-    if (target === undefined) return false
-    if (target.scheduleId !== undefined) {
-      const schedSvc = this.ctx.get('schedule')
-      if (schedSvc !== undefined && typeof schedSvc.edit === 'function') {
-        try {
-          await deleteScheduleById(schedSvc, target.scheduleId)
-        } catch (err) {
-          this.log.warn(`failed to delete native schedule ${target.scheduleId} for routine ${id}: ${err instanceof Error ? err.message : String(err)}`)
+    while (this.routineSyncInFlight !== undefined) {
+      await this.routineSyncInFlight.catch(() => {})
+    }
+    const run = (async (): Promise<boolean> => {
+      const existingRes = loadRoutines(host.dataDir)
+      if (existingRes.kind !== 'ok' && existingRes.kind !== 'absent') {
+        throw new CabinetDomainError('CONFLICT', 409, `routines.json is ${existingRes.kind}; refusing to overwrite.`)
+      }
+      const list = existingRes.kind === 'ok' ? existingRes.value : []
+      const target = list.find(r => r.id === id)
+      if (target === undefined) return false
+      // Persist removal FIRST (while holding the sync slot) so a trailing sync cannot resurrect it.
+      saveRoutines(host.dataDir, list.filter(r => r.id !== id))
+      if (target.scheduleId !== undefined) {
+        const schedSvc = this.ctx.get('schedule')
+        if (schedSvc !== undefined && typeof schedSvc.edit === 'function') {
+          try {
+            await deleteScheduleById(schedSvc, target.scheduleId)
+          } catch (err) {
+            this.log.warn(`failed to delete native schedule ${target.scheduleId} for routine ${id}: ${err instanceof Error ? err.message : String(err)}`)
+          }
         }
       }
+      return true
+    })()
+    const sentinel = run.then(() => new Map<string, string>(), () => new Map<string, string>())
+    this.routineSyncInFlight = sentinel
+    try {
+      return await run
+    } finally {
+      if (this.routineSyncInFlight === sentinel) this.routineSyncInFlight = undefined
     }
-    // Re-read after awaiting schedule deletion so concurrent create/toggle writes are never lost (S1).
-    const latest = this.getRoutines()
-    saveRoutines(host.dataDir, latest.filter(r => r.id !== id))
-    return true
   }
 
   /** Files currently sitting in `<deskDir>/inbox/` (BUG-114: never wake a seat for an empty inbox). */

@@ -9,7 +9,7 @@
  * Uses `createRealCabinetHarness` with real Cordis / Agent / Session / WorkspaceRegistry /
  * ScheduleService (zero FakeAgent, zero private `ctx.provide('tools'|'agents'|'systemPrompt', fake)`).
  */
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -19,13 +19,17 @@ import {
   loadDispatchRecords,
   loadGrowthProposals,
   loadMatters,
+  loadMemoryProposals,
   loadRoutines,
   saveGrowthProposals,
+  saveMemoryProposals,
   saveRoutines,
   type RoutineSpec,
 } from 'cabinet-core'
 import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
 import { readRecentHostLogFile } from '../../packages/dsh-smart-assistant/src/host/observability.ts'
+import { handleMemoryProposal, handlePinMemory } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
+import { handleGrowth } from '../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
@@ -905,5 +909,176 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     expect(reuseRes.isError).toBe(false)
     expect(sendCalls).toBe(1)
     expect(spawnCalls).toHaveLength(3)
+  })
+
+  it('S6 (BUG-903/904/905/907/908/910/913): propagates confidentialContext, blocks shared downgrade, fences ingest-inbox, fails closed on corrupt ledgers, rejects noop applied/revert, and re-checks archived status after await', async () => {
+    const { h, roster } = await bootRealRoster()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+    const financeSid = await roster.ensureSeatSession('finance')
+
+    // BUG-903: handlePinMemory from a cabinet-sealed seat sets confidentialContext: true
+    const pinResp = await handlePinMemory(h.ctx, h.host, new Request('http://local/api/cabinet.pin-memory', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: financeSid,
+        text: 'Sealed Q4 EBITDA projection is confidential',
+        targetFile: 'shared/MEMORY.md',
+      }),
+    }))
+    expect(pinResp.status).toBe(200)
+    const pinJson = await pinResp.json() as { proposal: { confidentialContext?: boolean } }
+    expect(pinJson.proposal.confidentialContext).toBe(true)
+
+    // BUG-904: resolveProposal refuses downgrading a confidential-origin proposal to internal in shared/knowledge
+    const srcFile = join(h.deskDir, 'secret-904.md')
+    writeFileSync(srcFile, '# Confidential\nSECRET_904\n', 'utf8')
+    const growth = h.ctx.cabinetGrowth!
+    saveGrowthProposals(h.dataDir, [{
+      id: 'gp-904',
+      kind: 'knowledge',
+      origin: 'user-explicit',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      targetScope: 'shared',
+      title: 'Secret 904',
+      summary: 'Confidential doc',
+      untrustedContext: false,
+      confidentialContext: true,
+      sourceRef: srcFile,
+      sourceFileName: 'secret-904.md',
+      classification: 'internal',
+    }])
+    const downgradeRes = await growth.resolveProposal('gp-904', 'confirm', { classification: 'internal' })
+    expect(downgradeRes.ok).toBe(false)
+    if (!downgradeRes.ok) expect(downgradeRes.statusCode).toBe(400)
+    // Also reject confidential-origin downgrade to a non-shared internal seat (edits: undefined).
+    saveGrowthProposals(h.dataDir, [{
+      id: 'gp-904-seat',
+      kind: 'knowledge',
+      origin: 'user-explicit',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      targetScope: 'research',
+      title: 'Secret 904 Seat',
+      summary: 'Confidential doc to external seat',
+      untrustedContext: false,
+      confidentialContext: true,
+      sourceRef: srcFile,
+      sourceFileName: 'secret-904.md',
+      classification: 'internal',
+    }])
+    const seatDowngradeRes = await growth.resolveProposal('gp-904-seat', 'confirm')
+    expect(seatDowngradeRes.ok).toBe(false)
+    if (!seatDowngradeRes.ok) expect(seatDowngradeRes.statusCode).toBe(400)
+
+    // BUG-905: ingest-inbox refuses traversal AND symlinked <deskDir>/inbox directory
+    const outsideDir = join(h.tempRoot, 'outside-inbox-905')
+    mkdirSync(outsideDir, { recursive: true })
+    writeFileSync(join(outsideDir, 'escape.md'), 'ESCAPE\n', 'utf8')
+    const travRes = await handleGrowth(h.ctx, h.host, roster, new Request('http://local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'ingest-inbox', inboxId: '../outside-inbox-905/escape.md' }),
+    }))
+    expect(travRes.status).toBe(403)
+    const inboxPath = join(h.deskDir, 'inbox')
+    rmSync(inboxPath, { recursive: true, force: true })
+    symlinkSync(outsideDir, inboxPath)
+    const symInboxRes = await handleGrowth(h.ctx, h.host, roster, new Request('http://local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'ingest-inbox', inboxId: 'inbox/escape.md' }),
+    }))
+    expect(symInboxRes.status).toBe(403)
+
+    // BUG-908: noop confirm on already-present memory line marks dismissed (not applied), and revert without apply record returns 409
+    writeFileSync(join(h.dataDir, 'USER.md'), '# Principal\n\n- 偏好简洁回复\n', 'utf8')
+    saveMemoryProposals(h.dataDir, [{
+      id: 'mp-noop-908',
+      targetFile: 'USER.md',
+      bullet: '偏好简洁回复',
+      origin: 'user-explicit',
+      untrustedContext: false,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      sessionId: chiefSid,
+    }])
+    const confirmNoop = await handleMemoryProposal(h.ctx, h.host, new Request('http://local/api/cabinet.memory-proposal', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'mp-noop-908', action: 'confirm' }),
+    }))
+    expect(confirmNoop.status).toBe(200)
+    const noopJson = await confirmNoop.json() as { proposal: { status: string } }
+    expect(noopJson.proposal.status).toBe('dismissed')
+    // Legacy applied proposal with no apply record must be refused on revert (never delete existing memory).
+    const mpNow = loadMemoryProposals(h.dataDir)
+    saveMemoryProposals(h.dataDir, [
+      ...(mpNow.kind === 'ok' ? mpNow.value : []),
+      {
+        id: 'mp-legacy-908',
+        targetFile: 'USER.md',
+        bullet: '偏好简洁回复',
+        origin: 'user-explicit',
+        untrustedContext: false,
+        status: 'applied',
+        createdAt: new Date().toISOString(),
+        sessionId: chiefSid,
+      },
+    ])
+    const revertNoRecord = await handleMemoryProposal(h.ctx, h.host, new Request('http://local/api/cabinet.memory-proposal', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'mp-legacy-908', action: 'revert' }),
+    }))
+    expect(revertNoRecord.status).toBe(409)
+    expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).toContain('偏好简洁回复')
+
+    // BUG-907: corrupt memory-proposals.json refuses pin-memory with 409 instead of overwriting
+    writeFileSync(join(h.dataDir, 'shared', 'memory-proposals.json'), '{corrupt', 'utf8')
+    const corruptPin = await handlePinMemory(h.ctx, h.host, new Request('http://local/api/cabinet.pin-memory', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: chiefSid, text: 'Should not overwrite corrupt ledger' }),
+    }))
+    expect(corruptPin.status).toBe(409)
+    expect(readFileSync(join(h.dataDir, 'shared', 'memory-proposals.json'), 'utf8')).toBe('{corrupt')
+
+    // BUG-910: deleteRoutine refuses corrupt routines.json without overwriting
+    writeFileSync(join(h.dataDir, 'shared', 'routines.json'), '{corrupt-rtn', 'utf8')
+    await expect(roster.deleteRoutine('any-id')).rejects.toThrow(CabinetDomainError)
+    expect(readFileSync(join(h.dataDir, 'shared', 'routines.json'), 'utf8')).toBe('{corrupt-rtn')
+
+    // BUG-913: answerMatterPendingItems re-checks status === 'archived' after await resolveAgent
+    const opened = await roster.openMatter({
+      title: '竞态归档核验',
+      brief: '验证 await 后终态复核',
+      originSessionId: chiefSid,
+    })
+    h.host.commitMatter({
+      ...opened.matter,
+      status: 'pending_confirm',
+      pendingItems: [{ id: 'pi-913', label: '确认预算', source: 'deliverable' }],
+    })
+    const origResolve = h.ctx.sessionController.resolveAgent.bind(h.ctx.sessionController)
+    h.ctx.sessionController.resolveAgent = (async (sid: Parameters<typeof origResolve>[0]) => {
+      const res = await origResolve(sid)
+      // Simulate concurrent archive while resolveAgent was awaited.
+      const mNow = h.host.getMatterById(opened.matter.matterId)!
+      h.host.commitMatter({ ...mNow, status: 'archived', updatedAt: '2026-12-23T00:00:00.000Z' })
+      return res
+    })
+    try {
+      await expect(roster.answerMatterPendingItems({
+        matterId: opened.matter.matterId,
+        itemId: 'pi-913',
+        answer: '同意',
+      })).rejects.toThrow(/archived/)
+      expect(h.host.getMatterById(opened.matter.matterId)?.status).toBe('archived')
+      expect(h.host.getMatterById(opened.matter.matterId)?.updatedAt).toBe('2026-12-23T00:00:00.000Z')
+    } finally {
+      h.ctx.sessionController.resolveAgent = origResolve
+    }
   })
 })

@@ -27,16 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-903](BUG-903-pin-memory-omits-confidential-context.md) | P1 | audit | 排查中 | handlePinMemory 遗漏 confidentialContext，机密会话内容被喂给外部 DREAM LLM 并放行入共享记忆 |
-| [BUG-904](BUG-904-resolve-proposal-allows-confidential-into-shared-kb.md) | P1 | audit | 排查中 | resolveProposal 允许将 confidentialContext: true 知识提案确认进 shared 非机密知识库 |
-| [BUG-905](BUG-905-ingest-inbox-missing-containment-and-mutex.md) | P1 | audit | 排查中 | handleGrowth ingest-inbox 缺失 canonical inboxRoot 围栏与 inboxDispatchInFlight 互斥锁 |
-| [BUG-906](BUG-906-dispatch-circuit-broken-settlements-stranded.md) | P1 | audit | 排查中 | 熔断滞留的 pendingSettlements 永不刷新（onHumanMessage 未调用 flushSettlements） |
-| [BUG-907](BUG-907-host-ledgers-corrupt-fail-open-overwrite.md) | P1 | audit | 排查中 | 多宿主账本（conflicts/memory-proposals/routines/matters）损坏时按 [] 覆盖活文件 |
-| [BUG-908](BUG-908-noop-applied-proposal-revert-deletes-standing-memory.md) | P1 | audit | 排查中 | 重复确认/remember_preference noop 仍标 applied 且无 applyRecord，revert 误删既有常驻记忆 |
-| [BUG-910](BUG-910-delete-routine-sync-race-orphan-schedule.md) | P1 | audit | 排查中 | deleteRoutine 未与 runSyncRoutineSchedules 串行化，竞态留下永不消失的孤儿原生 ctx.schedule 任务 |
-| [BUG-911](BUG-911-legacy-async-dispatch-followup-throw-sticks-active.md) | P1 | audit | 排查中 | 旧版根会话异步 cabinet_ask 在 followup() 同步抛错时无回滚，派单永久卡死 queued/running |
-| [BUG-912](BUG-912-dream-coordinator-truncated-apply-history-window.md) | P1 | audit | 排查中 | DreamCoordinator 仍以 listRecentApplies(100/200) 截断历史，导致旧 needs_attention 消失与 revertRunApplies 假成功 |
-| [BUG-913](BUG-913-matter-answer-pending-post-await-archived-race.md) | P1 | audit | 排查中 | MatterCoordinator.answerMatterPendingItems 在 await resolveAgent 后未复检 status === archived |
 | [BUG-935](BUG-935-dream-tab-optional-growth-drops-risk-warning.md) | P1 | audit | 排查中 | dream-tab.tsx 可选成长提案丢失全部 untrusted/confidential 警示，单点即激活 |
 | [BUG-936](BUG-936-ambient-dock-untrusted-memory-truncated-32-chars.md) | P1 | audit | 排查中 | ambient-dock.tsx 将外源不可信记忆提案截断至 32 字，双击即可不看全文写入 USER.md/MEMORY.md |
 | [BUG-937](BUG-937-chat-growth-card-bypasses-risk-confirm-modal.md) | P1 | audit | 排查中 | 对话内联 GrowthProposalCard 对外源/涉密建议绕过 NRiskConfirm 必填泄露确认勾选框 |

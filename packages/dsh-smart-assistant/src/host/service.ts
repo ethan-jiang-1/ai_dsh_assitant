@@ -552,7 +552,12 @@ export class CabinetHostService extends Service {
    * @returns The persisted `MatterRecord`.
    */
   commitMatter(matter: MatterRecord): MatterRecord {
-    const next = upsertMatter(this.mattersCache, matter)
+    const disk = loadMatters(this.dataDir)
+    if (disk.kind !== 'ok' && disk.kind !== 'absent') {
+      throw new Error(`matters.json is ${disk.kind}; refusing to overwrite`)
+    }
+    const base = disk.kind === 'ok' ? disk.value : this.mattersCache
+    const next = upsertMatter(base, matter)
     saveMatters(this.dataDir, next)
     this.mattersCache = trimMatterRecords(next)
     if (matter.specialistChildren !== undefined) {
@@ -570,9 +575,14 @@ export class CabinetHostService extends Service {
    * @returns `true` if a record was removed.
    */
   removeMatter(matterId: string): boolean {
-    const target = findMatterById(this.mattersCache, matterId)
+    const disk = loadMatters(this.dataDir)
+    if (disk.kind !== 'ok' && disk.kind !== 'absent') {
+      throw new Error(`matters.json is ${disk.kind}; refusing to overwrite`)
+    }
+    const base = disk.kind === 'ok' ? disk.value : this.mattersCache
+    const target = findMatterById(base, matterId)
     if (target === undefined) return false
-    const next = this.mattersCache.filter(m => m.matterId !== matterId)
+    const next = base.filter(m => m.matterId !== matterId)
     saveMatters(this.dataDir, next)
     this.mattersCache = next
     if (target.specialistChildren !== undefined) {

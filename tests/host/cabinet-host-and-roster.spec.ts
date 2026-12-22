@@ -645,6 +645,9 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(followups).toHaveLength(2)
 
     emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '继续查一下' }] })
+    await new Promise(r => setTimeout(r, 80))
+    // BUG-906: starting a new human turn flushes the circuit-breaker-parked `r2` settlement immediately.
+    expect(followups).toHaveLength(3)
     env.host.taint.clear(primarySid)
     const r3Res = await execTool(env.ctx, primaryAgent, 'ask-r3', 'cabinet_ask', { to: extSeat.id, title: '重置后任务', brief: 'After reset' })
     expect(r3Res.isError).toBe(false)
@@ -655,7 +658,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     emitWithSeq(env.ctx, extAgent.session, 'assistant/message', syntheticAssistantPayload('Post-reset summary', 3, 1))
     emitWithSeq(env.ctx, extAgent.session, 'turn/end', { turn: 3 })
     await new Promise(r => setTimeout(r, 80))
-    expect(followups).toHaveLength(3)
+    expect(followups).toHaveLength(4)
   }, 30_000)
 
   it('BUG-095/096/105 & BUG-184: subagent write overflow degrades with audit, rejected verdict dedupes without waking, and archiving keeps late settle interrupted', async () => {
