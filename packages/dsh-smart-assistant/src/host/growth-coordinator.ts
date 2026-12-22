@@ -825,6 +825,7 @@ export class CabinetGrowthCoordinator {
    * @param id - Target growth proposal identifier.
    * @param decision - Lifecycle resolution action (`confirm`, `dismiss`, or `revert`).
    * @param edits - Optional user edits applied before confirming the proposal.
+   * @param confirmFlags - Explicit human risk-acknowledgement flags required for untrusted or confidential proposals.
    * @returns Updated record and active proposal list, or refusal error.
    */
   async resolveProposal(
@@ -837,9 +838,13 @@ export class CabinetGrowthCoordinator {
       readonly classification?: KnowledgeClassification
       readonly supersedeOld?: boolean
     },
+    confirmFlags?: {
+      readonly confirmUntrusted?: boolean
+      readonly confirmConfidential?: boolean
+    },
   ): Promise<
     | { readonly ok: true; readonly record: GrowthProposalRecord; readonly proposals: readonly GrowthProposalRecord[] }
-    | { readonly ok: false; readonly statusCode?: number; readonly error: string }
+    | { readonly ok: false; readonly statusCode?: number; readonly errorCode?: string; readonly error: string }
   > {
     return this.host.withBrainWriteLock('brain:all', () => {
       const listRes = loadGrowthProposals(this.host.dataDir)
@@ -860,6 +865,25 @@ export class CabinetGrowthCoordinator {
           ok: false as const,
           statusCode: 409,
           error: `Growth proposal "${id}" cannot be ${decision} while ${target.status} (kind: ${target.kind}); allowed: ${allowedActions.join(', ') || 'none'}.`,
+        }
+      }
+
+      if (decision === 'confirm') {
+        if (target.untrustedContext && confirmFlags?.confirmUntrusted !== true) {
+          return {
+            ok: false as const,
+            statusCode: 409,
+            errorCode: 'confirm_untrusted_required',
+            error: 'Confirm untrusted context before activating this growth proposal.',
+          }
+        }
+        if (target.confidentialContext === true && confirmFlags?.confirmConfidential !== true) {
+          return {
+            ok: false as const,
+            statusCode: 409,
+            errorCode: 'confirm_confidential_required',
+            error: 'Confirm confidential context before activating this growth proposal.',
+          }
         }
       }
 

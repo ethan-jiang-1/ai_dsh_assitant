@@ -25,7 +25,6 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const [lang, t] = useT()
     const state = useCabinetState(store)
     const [busy, lock] = useBusyLock()
-    const [riskPropId, setRiskPropId] = useState<string>()
     const [revertArm, setRevertArm] = useState<string>()
     const [dockErr, setDockErr] = useState<string>()
     const [, bumpSeen] = useState(0)
@@ -161,7 +160,11 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           <>{NIcon('Warning', 14)}{conflictTxt}</>,
           pendingConflicts.length > 1 ? cnt('dsha-dock-conflict-count', `1/${pendingConflicts.length}`) : null,
           dBtn(topConflict.untrusted ? t('前往核对', 'Review') : t('采纳', 'Accept'), () => {
-            if (topConflict.untrusted) { openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr); return }
+            if (topConflict.untrusted) {
+              store.requestMemoryFocus({ tab: 'remembered' })
+              openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr)
+              return
+            }
             run(store.resolveConflict(topConflict.id, 'accept_proposed'))
           }, 'dsha-dock-conflict-accept', { dis: busy }),
           dBtn(t('保留原样', 'Keep'), () => { run(store.resolveConflict(topConflict.id, 'keep_existing')) }, 'dsha-dock-conflict-keep', { ghost: true, dis: busy }),
@@ -196,16 +199,16 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           <>{topProp.status === 'pending' ? NIcon('Think', 14) : NIcon('Check', 14)}{propTxt}</>,
           topProp.status === 'pending' && pend.length > 1 ? cnt('dsha-dock-memory-count', `1/${pend.length}`) : null,
           topProp.status === 'pending' ? dBtn(
-            topProp.untrustedContext
-              ? (riskPropId === topProp.id ? t('确认写入', 'Write anyway') : t('核对', 'Review'))
-              : t('确认', 'Confirm'),
+            topProp.untrustedContext ? t('前往核对', 'Review') : t('确认', 'Confirm'),
             () => {
-              if (topProp.untrustedContext && riskPropId !== topProp.id) {
-                setRiskPropId(topProp.id)
-                setDockErr(t('该记忆来自外源内容，已展开二次核对；再次点击确认写入。', 'This memory came from external content; click again to confirm writing it.'))
+              if (topProp.untrustedContext) {
+                store.requestMemoryFocus({ tab: 'remembered' })
+                openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr)
                 return
               }
-              run(store.resolveMemoryProposal(topProp.id, 'confirm', topProp.untrustedContext).then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入。', 'Frozen as a memory conflict; nothing was written.')) }))
+              run(store.resolveMemoryProposal(topProp.id, 'confirm').then((r) => {
+                if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入。', 'Frozen as a memory conflict; nothing was written.'))
+              }))
             },
             'dsha-dock-mem-confirm',
             { dis: busy },
@@ -230,6 +233,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           pendingGrowth.length > 1 ? cnt('dsha-dock-growth-count', `1/${pendingGrowth.length}`) : null,
           dBtn(topGrowth.untrustedContext || topGrowth.confidentialContext === true ? t('前往核对', 'Review') : t('批准', 'Approve'), () => {
             if (topGrowth.untrustedContext || topGrowth.confidentialContext === true) {
+              store.requestMemoryFocus({ tab: 'remembered' })
               openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr)
               return
             }

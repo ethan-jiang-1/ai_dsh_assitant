@@ -131,7 +131,7 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
 
   const summaryNodes = showSummary ? (
     <>
-      {!wideView && !isHostVerified ? (
+      {(!wideView || !hasVerHead) && !isHostVerified ? (
         <div
           key="trust-warn"
           data-testid="dsha-reader-trust-warn"

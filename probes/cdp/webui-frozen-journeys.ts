@@ -492,18 +492,33 @@ try {
       await page.click('[data-testid="dsha-header-back-primary"]', 'J3 back to Lobby session')
       await delay(200)
     }
-    await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-dock-mem-confirm"]\'))', 'J3 AmbientDock confirm proposal button', 15_000)
-    await page.click('[data-testid="dsha-dock-mem-confirm"]', 'J3 confirm pending memory proposal')
-    await delay(120)
-    if (await page.evaluate('Boolean(document.querySelector(\'[data-testid="dsha-dock-mem-confirm"]\'))', false)) {
-      await page.click('[data-testid="dsha-dock-mem-confirm"]', 'J3 acknowledge untrusted memory proposal')
-    }
-    await page.waitFor('return !document.querySelector(\'[data-testid="dsha-dock-mem-confirm"]\')', 'J3 pending proposal banner dismissed', 15_000)
+    await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-dock-mem-confirm"]\'))', 'J3 AmbientDock review proposal button', 15_000)
+    await page.click('[data-testid="dsha-dock-mem-confirm"]', 'J3 route untrusted memory proposal to Memory Hub')
+    // BUG-936: untrusted proposals never double-click-write from the truncated 32-char AmbientDock pill;
+    // they open Memory Hub with full text and require explicit NRiskConfirm acknowledgement.
+    await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-memhub-proposals"] button[aria-label^="确认记住"]\'))', 'J3 Memory Hub full proposal confirm button', 15_000)
+    await page.click('[data-testid="dsha-memhub-proposals"] button[aria-label^="确认记住"]', 'J3 open NRiskConfirm modal for untrusted memory proposal')
+    await page.waitFor('return Boolean(document.querySelector(\'[role="dialog"] input[type="checkbox"], input[type="checkbox"]\'))', 'J3 NRiskConfirm acknowledgement checkbox', 10_000)
+    await page.click('input[type="checkbox"]', 'J3 acknowledge untrusted memory risk')
+    await page.waitFor(`
+      const modalBtn = [...document.querySelectorAll('button')].find(b => (b.textContent || '').trim() === '确认记住' && b.closest('[role="dialog"]'))
+        || [...document.querySelectorAll('button')].find(b => (b.textContent || '').trim() === '确认记住' && !b.hasAttribute('aria-label') && !b.disabled)
+      return Boolean(modalBtn && !modalBtn.disabled)
+    `, 'J3 enabled modal confirm button', 10_000)
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('button')].find(b => (b.textContent || '').trim() === '确认记住' && b.closest('[role="dialog"]') && !b.disabled)
+        || [...document.querySelectorAll('button')].find(b => (b.textContent || '').trim() === '确认记住' && !b.hasAttribute('aria-label') && !b.disabled)
+      if (!btn) throw new Error('J3 modal confirm button missing')
+      btn.click()
+      return true
+    })()`, false)
     await waitForDiskCondition('J3 USER.md + memory-proposals.json applied', () => {
       const hasBullet = readUserMdDisk().includes(MEMORY_BULLET)
       const applied = readProposalsDisk().find(p => p.id === PROPOSAL_ID && p.status === 'applied')
       return hasBullet && applied !== undefined ? applied : undefined
     })
+    await page.click('[data-testid="dsha-memhub-back-primary"]', 'J3 return to Lobby session')
+    await page.waitFor('return !document.querySelector(\'[data-testid="dsha-dock-mem-confirm"]\')', 'J3 pending proposal banner dismissed', 15_000)
     await assertApiCabinetState(page, 'J3 proposal no longer pending', `
       return (st.memoryProposals || []).every(p => !(p.id === ${JSON.stringify(PROPOSAL_ID)} && p.status === 'pending'))
     `)

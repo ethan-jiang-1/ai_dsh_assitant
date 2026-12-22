@@ -28,7 +28,7 @@ import {
 } from 'cabinet-core'
 import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
 import { readRecentHostLogFile } from '../../packages/dsh-smart-assistant/src/host/observability.ts'
-import { handleMemoryProposal, handlePinMemory } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
+import { handleFile, handleMemoryItem, handleMemoryProposal, handlePinMemory } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
 import { handleGrowth } from '../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
@@ -949,7 +949,13 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       sourceFileName: 'secret-904.md',
       classification: 'internal',
     }])
-    const downgradeRes = await growth.resolveProposal('gp-904', 'confirm', { classification: 'internal' })
+    const unconfirmedConf = await growth.resolveProposal('gp-904', 'confirm', { classification: 'internal' })
+    expect(unconfirmedConf.ok).toBe(false)
+    if (!unconfirmedConf.ok) {
+      expect(unconfirmedConf.statusCode).toBe(409)
+      expect(unconfirmedConf.errorCode).toBe('confirm_confidential_required')
+    }
+    const downgradeRes = await growth.resolveProposal('gp-904', 'confirm', { classification: 'internal' }, { confirmConfidential: true })
     expect(downgradeRes.ok).toBe(false)
     if (!downgradeRes.ok) expect(downgradeRes.statusCode).toBe(400)
     // Also reject confidential-origin downgrade to a non-shared internal seat (edits: undefined).
@@ -968,9 +974,42 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       sourceFileName: 'secret-904.md',
       classification: 'internal',
     }])
-    const seatDowngradeRes = await growth.resolveProposal('gp-904-seat', 'confirm')
+    const seatDowngradeRes = await growth.resolveProposal('gp-904-seat', 'confirm', undefined, { confirmConfidential: true })
     expect(seatDowngradeRes.ok).toBe(false)
     if (!seatDowngradeRes.ok) expect(seatDowngradeRes.statusCode).toBe(400)
+
+    // BUG-938: brain-routes handleFile & handleMemoryItem reject explicit empty expectedSha256 (fail-closed)
+    const emptyShaFileRes = await handleFile(h.host, new Request('http://local/api/cabinet.file', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: 'USER.md', content: '- updated\n', expectedSha256: '' }),
+    }))
+    expect(emptyShaFileRes.status).toBe(400)
+    const emptyShaItemRes = await handleMemoryItem(h.ctx, h.host, new Request('http://local/api/cabinet.memory-item', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'add', targetFile: 'USER.md', bullet: 'No empty sha', expectedSha256: '   ' }),
+    }))
+    expect(emptyShaItemRes.status).toBe(400)
+    const nullShaFileRes = await handleFile(h.host, new Request('http://local/api/cabinet.file', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: 'USER.md', content: '- updated\n', expectedSha256: null }),
+    }))
+    expect(nullShaFileRes.status).toBe(400)
+    const numShaFileRes = await handleFile(h.host, new Request('http://local/api/cabinet.file', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: 'USER.md', content: '- updated\n', expectedSha256: 123 }),
+    }))
+    expect(numShaFileRes.status).toBe(400)
+    // HTTP growth-routes rejects non-boolean string "true" for confirmConfidential
+    const strConfirmRes = await handleGrowth(h.ctx, h.host, roster, new Request('http://local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', id: 'gp-904-seat', decision: 'confirm', confirmConfidential: 'true' }),
+    }))
+    expect(strConfirmRes.status).toBe(409)
 
     // BUG-905: ingest-inbox refuses traversal AND symlinked <deskDir>/inbox directory
     const outsideDir = join(h.tempRoot, 'outside-inbox-905')

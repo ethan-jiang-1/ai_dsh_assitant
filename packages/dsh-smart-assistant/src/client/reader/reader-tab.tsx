@@ -10,7 +10,7 @@ import {
   CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, decodeReaderResource, encodeReaderResource, openDeliverableInReader,
   openRightTabForSession, RESOURCE_PREFIX, type ReaderOpenParams,
 } from '../contract/navigation'
-import { cabBetween as between, cabCard as card, rdrBtn, smBtn, toastOk } from '../contract/primitives'
+import { cabBetween as between, cabCard as card, rdrBtn, smBtn, toastOk, toastWarn } from '../contract/primitives'
 import { mountedSid } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './reader.module.css'
@@ -114,9 +114,8 @@ export function createReaderTabBody(
       }, (err: unknown) => {
         if (delivReqRef.current !== rid) return
         if (err instanceof CabinetApiError && err.status === 404) setTargetCache(targetKey)
-        setLive(prev => (prev.target.dir === tgt.dir
-          ? { ...prev, target: tgt, error: fmtErr(err, lang) }
-          : { target: tgt, scriptLines: [], sourceLines: [], error: fmtErr(err, lang) }))
+        sourceReqRef.current += 1
+        setLive({ target: tgt, scriptLines: [], sourceLines: [], error: fmtErr(err, lang) })
       })
     }
 
@@ -181,7 +180,7 @@ export function createReaderTabBody(
         title: target.title,
         ...(delivMeta?.authorSeatId ? { seatId: delivMeta.authorSeatId } : {}),
       }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }, (e: unknown) => {
-        setLive(prev => ({ ...prev, error: fmtErr(e, lang) }))
+        toastWarn(fmtErr(e, lang))
       })
     }
 
@@ -313,7 +312,7 @@ export function createRightSidebarGuide(
                       dir: item.dir,
                       title: item.title,
                       ...(item.authorSeatId ? { seatId: item.authorSeatId } : {}),
-                    }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }, () => {})
+                    }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }, (err: unknown) => { toastWarn(fmtErr(err, lang)) })
                   },
                 },
               }))}

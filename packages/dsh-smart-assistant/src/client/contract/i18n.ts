@@ -73,6 +73,8 @@ const ERROR_CODE_LABELS: Readonly<Record<string, readonly [zh: string, en: strin
   conflict_not_found: ['未找到该条冲突记录，可能已处理。', 'Conflict record not found; it may already be resolved.'],
   conflict_resolved: ['该冲突已处理完毕，请刷新列表。', 'This conflict has already been resolved.'],
   confirm_untrusted_required: ['该内容来自外部网页或不可信来源，请勾选确认后再采纳。', 'Untrusted external source: confirm acknowledgement before accepting.'],
+  confirm_confidential_required: ['该内容含涉密上下文，请勾选确认不含未脱敏机密后再采纳。', 'Confidential context: confirm no unredacted secrets leak before accepting.'],
+  invalid_expected_sha256: ['文件校验值无效，请重新载入后再保存。', 'Invalid expected file checksum; reload before saving again.'],
   proposal_not_found: ['未找到该条建议，可能已处理或移除。', 'Proposal not found; it may have been processed.'],
   proposal_not_pending: ['该建议当前不在待处理状态，请刷新后查看。', 'This proposal is no longer pending.'],
   message_not_found: ['未找到对应的回复消息。', 'Original assistant message was not found.'],

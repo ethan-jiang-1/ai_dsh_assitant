@@ -423,7 +423,13 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     expect(ingestedUntrusted.proposal.untrustedContext).toBe(true)
     expect(ingestedUntrusted.proposal.trust).toBe('external-untrusted')
 
-    const confirmed = await growth.resolveProposal(ingestedUntrusted.proposal.id, 'confirm')
+    const unconfirmed = await growth.resolveProposal(ingestedUntrusted.proposal.id, 'confirm')
+    expect(unconfirmed.ok).toBe(false)
+    if (!unconfirmed.ok) {
+      expect(unconfirmed.statusCode).toBe(409)
+      expect(unconfirmed.errorCode).toBe('confirm_untrusted_required')
+    }
+    const confirmed = await growth.resolveProposal(ingestedUntrusted.proposal.id, 'confirm', undefined, { confirmUntrusted: true })
     expect(confirmed.ok).toBe(true)
     // BUG-660: trust is registered per document, so the curated handbook collection is NOT demoted.
     const sharedIndex = readFileSync(join(sharedKbDir, 'index.yaml'), 'utf8')

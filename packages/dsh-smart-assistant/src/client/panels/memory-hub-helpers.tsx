@@ -51,6 +51,8 @@ export interface MemoryDraftCache {
   quickText?: string | undefined
   editingKey?: string | undefined
   draftText?: string | undefined
+  rawKey?: 'USER.md' | 'shared/MEMORY.md' | undefined
+  draftShas?: Readonly<Record<string, string>> | undefined
   inlineEdit?: { key: string; lineIndex: number; value: string; original: string; rawTarget: string } | undefined
   editSkill?: EditSkillState | undefined
   lens?: HubLens | undefined
@@ -180,31 +182,38 @@ export function MemoryHubRiskModal(props: {
   const isP = riskModal?.kind === 'proposal'
   const gi = isG ? riskModal.item : undefined
   const giConfOnly = gi !== undefined && !gi.untrustedContext && gi.confidentialContext === true
+  const giBoth = gi !== undefined && gi.untrustedContext && gi.confidentialContext === true
   const ci = riskModal?.kind === 'conflict' ? riskModal.item : undefined
   const pi = isP ? riskModal.item : undefined
   return (
     <NRiskConfirm
       open={riskModal != null}
       title={gi
-        ? (giConfOnly
-          ? t('确认批准含涉密上下文的能力建议？', 'Approve growth proposal from confidential context?')
-          : t('确认批准含外源上下文的能力建议？', 'Approve growth proposal from external context?'))
+        ? (giBoth
+          ? t('确认批准含外源与涉密上下文的能力建议？', 'Approve growth proposal from external & confidential context?')
+          : giConfOnly
+            ? t('确认批准含涉密上下文的能力建议？', 'Approve growth proposal from confidential context?')
+            : t('确认批准含外源上下文的能力建议？', 'Approve growth proposal from external context?'))
         : isP
           ? t('确认记住来自外源的内容？', 'Remember content from an external source?')
           : t('确认采纳外部来源的记忆覆盖？', 'Overwrite memory from external source?')}
       description={gi
-        ? (giConfOnly
-          ? t(`该能力建议「${gi.title}」来源于涉密上下文，且目标范围/密级发生降级：${gi.summary}`, `Confidential context: approving "${gi.title}" affects a lower-clearance target: ${gi.summary}`)
-          : t(`该能力建议「${gi.title}」来源于含外部网页/不可信内容的会话：${gi.summary}`, `Untrusted context: approving "${gi.title}" will activate: ${gi.summary}`))
+        ? (giBoth
+          ? t(`该能力建议「${gi.title}」同时含外源不可信内容与涉密上下文，批准生效可能带来注入或涉密泄露风险：${gi.summary}`, `External & confidential context: approving "${gi.title}" carries both untrusted-input and confidential-leak risk: ${gi.summary}`)
+          : giConfOnly
+            ? t(`该能力建议「${gi.title}」来源于涉密上下文，且目标范围/密级发生降级：${gi.summary}`, `Confidential context: approving "${gi.title}" affects a lower-clearance target: ${gi.summary}`)
+            : t(`该能力建议「${gi.title}」来源于含外部网页/不可信内容的会话：${gi.summary}`, `Untrusted context: approving "${gi.title}" will activate: ${gi.summary}`))
         : pi
           ? t(`该记忆条目来自外部网页/不可信来源：将写入「${pi.bullet}」。`, `This memory came from untrusted external content: writes "${pi.bullet}".`)
           : ci
             ? t(`该更新来自外部网页/不可信来源：将覆盖「${ci.existingClaim}」为「${ci.proposedClaim}」。`, `Untrusted provenance: replaces "${ci.existingClaim}" with "${ci.proposedClaim}".`)
             : ''}
       acknowledgeLabel={gi
-        ? (giConfOnly
-          ? t('我已核对不含未脱敏机密信息，确认批准生效', 'I verified no unredacted confidential data leaks and confirm activating it')
-          : t('我已核对提案内容可信，确认批准生效', 'I reviewed this draft and confirm activating it'))
+        ? (giBoth
+          ? t('我已核对提案内容可信且不含未脱敏机密信息，确认批准生效', 'I reviewed this draft for trustworthiness and verified no unredacted confidential data leaks')
+          : giConfOnly
+            ? t('我已核对不含未脱敏机密信息，确认批准生效', 'I verified no unredacted confidential data leaks and confirm activating it')
+            : t('我已核对提案内容可信，确认批准生效', 'I reviewed this draft and confirm activating it'))
         : isP
           ? t('我已核实该外源内容可信，确认写入长期记忆', 'I verified this external content and confirm writing it')
           : t('我已核实该外部信息可信，确认写入长期记忆', 'I verified this external claim and confirm writing it to memory')}

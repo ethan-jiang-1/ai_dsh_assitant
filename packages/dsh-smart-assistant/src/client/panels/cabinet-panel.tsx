@@ -46,7 +46,7 @@ const deskWarnText = (r: { warnings?: readonly string[]; warningCodes?: readonly
 const panelDrafts: {
   tab: 'seats' | 'brain' | 'audit'
   fileKey: string
-  files: Map<string, { draft: string; base: string }>
+  files: Map<string, { draft: string; base: string; baseSha?: string | undefined }>
   seatDraft?: SeatDraft | undefined
 } = { tab: 'seats', fileKey: '', files: new Map() }
 
@@ -257,10 +257,21 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       field(label, inp(draft?.[key] ?? '', setD(key), { className: cls(sharedStyles.cabIn, styles.inFull), placeholder }), { flex: '1', minWidth })
     const setTab = (k: 'seats' | 'brain' | 'audit'): void => { panelDrafts.tab = k; setTabState(k) }
     const setFileKey = (k: string): void => { panelDrafts.fileKey = k; setFileKeyState(k); setFileConflict(false) }
+    const diskShaRef = useRef<string | undefined>(undefined)
     const onEditFile = (v: string): void => {
       setFileText(v)
-      if (v !== savedText) panelDrafts.files.set(fileKeyRef.current, { draft: v, base: savedText })
-      else panelDrafts.files.delete(fileKeyRef.current)
+      if (v !== savedText) {
+        const existing = panelDrafts.files.get(fileKeyRef.current)
+        panelDrafts.files.set(fileKeyRef.current, {
+          draft: v,
+          base: existing?.base ?? savedText,
+          baseSha: existing?.baseSha ?? savedSha,
+        })
+      } else {
+        panelDrafts.files.delete(fileKeyRef.current)
+        setFileConflict(false)
+        setSavedSha(diskShaRef.current)
+      }
     }
 
     const fileKeys = state.manifest.seats.map(s => `advisors/${s.id}/SOUL.md`)
@@ -286,6 +297,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
 
     const applyFile = (key: string, r: { content: string; sha256?: string }, overwriteText: boolean): void => {
       panelDrafts.files.delete(key)
+      diskShaRef.current = r.sha256
       setSavedText(r.content)
       setSavedSha(r.sha256)
       setFileLoad({ state: 'ready', key })
@@ -316,14 +328,18 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       void store.readFile(activeFileKey).then((r) => {
         if (off || !aliveRef.current) return
         const cached = panelDrafts.files.get(activeFileKey)
+        diskShaRef.current = r.sha256
         if (cached == null) applyFile(activeFileKey, r, true)
         else {
+          const diskChanged = cached.base !== r.content
           setSavedText(r.content)
-          setSavedSha(r.sha256)
+          // Preserve the draft baseline SHA so saving against a modified disk file triggers 409 instead of overwriting.
+          setSavedSha(diskChanged ? cached.baseSha : (cached.baseSha ?? r.sha256))
           setFileLoad({ state: 'ready', key: activeFileKey })
           setFileText(cached.draft)
-          if (cached.base !== r.content) {
-            setNotice({ text: latestText.current.t('磁盘文件在离开期间已被更新，已保留你未保存的草稿（可保存覆盖或点放弃修改）。', 'Disk file changed while away; kept your unsaved draft.'), tone: 'warn' })
+          if (diskChanged) {
+            setFileConflict(true)
+            setNotice({ text: latestText.current.t('磁盘文件在离开期间已被更新，已保留你未保存的草稿；请先载入最新内容核对后再保存，或放弃修改。', 'Disk file changed while away; kept your unsaved draft. Reload the latest version before saving or discard your draft.'), tone: 'warn' })
           }
         }
       }, (e: unknown) => { if (!off && aliveRef.current) { setFileLoad({ state: 'error' }); latestText.current.setErr(e) } })
@@ -948,8 +964,10 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                     const saveContent = fileText
                     return store.saveFile(saveKey, saveContent, savedSha).then(async () => {
                       const r = await store.readFile(saveKey).catch(() => undefined)
+                      const nextSha = r?.sha256 ?? savedSha
                       if (fileKeyRef.current === saveKey) {
-                        applyFile(saveKey, { content: saveContent, ...(r?.sha256 ? { sha256: r.sha256 } : {}) }, false)
+                        setFileConflict(false)
+                        applyFile(saveKey, { content: saveContent, ...(nextSha ? { sha256: nextSha } : {}) }, false)
                       } else panelDrafts.files.delete(saveKey)
                       setOk(t('文件已保存。', 'File saved.'))
                     }, (e: unknown) => {

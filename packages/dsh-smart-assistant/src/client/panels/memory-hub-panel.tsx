@@ -48,7 +48,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const { files, ready: fileReady, shas } = fileState
     const [lens, setLens] = useState<HubLens>(() => memoryDrafts(store).lens ?? 'remembered')
     const [subView, setSubView] = useState<HubSubView>(() => memoryDrafts(store).subView ?? 'main')
-    const [rawKey, setRawKey] = useState<'USER.md' | 'shared/MEMORY.md'>('USER.md')
+    const [rawKey, setRawKey] = useState<'USER.md' | 'shared/MEMORY.md'>(() => memoryDrafts(store).rawKey ?? 'USER.md')
     const [query, setQuery] = useState('')
     const [quickText, setQuickText] = useState(() => memoryDrafts(store).quickText ?? '')
     const [quickTarget, setQuickTarget] = useState<'USER.md' | 'shared/MEMORY.md'>('USER.md')
@@ -86,7 +86,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [growthDrafts, setGrowthDrafts] = useState<Readonly<Record<string, string>>>({})
     const [pruneArm, setPruneArm] = useState<string>()
     const [revertArm, setRevertArm] = useState<string>()
-    const [draftShas, setDraftShas] = useState<Readonly<Record<string, string>>>({})
+    const [draftShas, setDraftShas] = useState<Readonly<Record<string, string>>>(() => memoryDrafts(store).draftShas ?? {})
     const [exportMd, setExportMd] = useState<string>()
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const loadSeqRef = useRef(0)
@@ -97,11 +97,13 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       cache.quickText = quickText
       cache.editingKey = editingKey
       cache.draftText = draftText
+      cache.rawKey = rawKey
+      cache.draftShas = draftShas
       cache.inlineEdit = inlineEdit
       cache.editSkill = editSkill
       cache.lens = lens
       cache.subView = subView
-    }, [quickText, editingKey, draftText, inlineEdit, editSkill, lens, subView])
+    }, [quickText, editingKey, draftText, rawKey, draftShas, inlineEdit, editSkill, lens, subView])
 
     const applyFiles = (next: FileLoadMap): void => {
       setFileState(prev => ({
@@ -116,9 +118,15 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const isReady = (k: string): boolean => fileReady[k] === true
     const failedKeys = HUB_KEYS.filter(k => fileReady[k] === false)
     const notReadyErr = (): void => { toastWarn(t('原文件未加载完成，请先重试再保存。', 'File not loaded; retry first.'), { holdMs: 4500 }) }
-    const loadAll = (): Promise<void> => {
+    const loadAll = (): Promise<FileLoadMap | undefined> => {
       const seq = ++loadSeqRef.current
-      return loadFilesStatus(store, HUB_KEYS).then((map) => { if (aliveRef.current && seq === loadSeqRef.current) applyFiles(map) })
+      return loadFilesStatus(store, HUB_KEYS).then((map) => {
+        if (aliveRef.current && seq === loadSeqRef.current) {
+          applyFiles(map)
+          return map
+        }
+        return undefined
+      })
     }
     const loadSkills = (): void => {
       setSkillsState('loading')
@@ -156,10 +164,16 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }, [memFocus])
 
     const onErr = (e: unknown, holdMs?: number): void => { toastWarn(fmtErr(e, lang), holdMs ? { holdMs } : undefined) }
-    const run = (work: Promise<unknown> | (() => Promise<unknown>), okMsg: string, undo?: () => void): void => {
+    const run = (
+      work: Promise<unknown> | (() => Promise<unknown>),
+      okMsg: string,
+      undo?: () => void,
+      afterLoad?: (fresh: FileLoadMap | undefined) => void,
+    ): void => {
       lock(() =>
         (typeof work === 'function' ? work() : work).then(async () => {
-          await loadAll()
+          const fresh = await loadAll()
+          afterLoad?.(fresh)
           toastOk(okMsg, undo ? { actions: [{ prefix: ' · ', label: t('撤销', 'Undo'), onClick: undo }] } : undefined)
         }, (e: unknown) => {
           if (e instanceof CabinetApiError && e.status === 409) {
@@ -248,19 +262,59 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         }))
     }
 
-    const saveWithUndo = (key: string, nextContent: string, okMsg: string, onDone?: () => void, expectedShaOverride?: string): void => {
+    const clearDraftSha = (key: string): void => {
+      setDraftShas((prev) => {
+        if (!(key in prev)) return prev
+        const { [key]: _drop, ...rest } = prev
+        return rest
+      })
+    }
+    const recordDraftSha = (key: string, shaOverride?: string): void => {
+      const sha = shaOverride ?? shas?.[key]
+      setDraftShas((prev) => {
+        if (typeof sha === 'string' && sha.trim() !== '') return { ...prev, [key]: sha.trim() }
+        if (!(key in prev)) return prev
+        const { [key]: _drop, ...rest } = prev
+        return rest
+      })
+    }
+    const readExpectedSha = (key: string): string | undefined => {
+      const d = draftShas[key]
+      if (typeof d === 'string' && d.trim() !== '') return d.trim()
+      const s = shas?.[key]
+      return typeof s === 'string' && s.trim() !== '' ? s.trim() : undefined
+    }
+
+    const saveWithUndo = (
+      key: string,
+      nextContent: string,
+      okMsg: string,
+      onDone?: (fresh: FileLoadMap | undefined) => void,
+      expectedShaOverride?: string,
+    ): void => {
       if (!isReady(key)) { notReadyErr(); return }
       const prev = files[key] ?? ''
-      const expectedSha = expectedShaOverride ?? draftShas[key] ?? shas?.[key]
-      run(() => store.saveFile(key, nextContent, expectedSha).then(() => onDone?.()), okMsg, () => {
-        void store.readFile(key).then((cur) => {
-          if (cur.content !== nextContent) {
-            toastWarn(t('文件已有新改动，无法自动一键撤销。', 'File changed since edit; cannot auto-undo.'))
-            return undefined
-          }
-          return store.saveFile(key, prev, cur.sha256).then(() => loadAll()).then(() => { toastOk(t('已撤销修改', 'Reverted')) })
-        }).catch((e: unknown) => { onErr(e) })
-      })
+      const override = typeof expectedShaOverride === 'string' && expectedShaOverride.trim() !== ''
+        ? expectedShaOverride.trim()
+        : undefined
+      const expectedSha = override ?? readExpectedSha(key)
+      run(
+        () => store.saveFile(key, nextContent, expectedSha),
+        okMsg,
+        () => {
+          void store.readFile(key).then((cur) => {
+            if (cur.content !== nextContent) {
+              toastWarn(t('文件已有新改动，无法自动一键撤销。', 'File changed since edit; cannot auto-undo.'))
+              return undefined
+            }
+            return store.saveFile(key, prev, cur.sha256).then(() => loadAll()).then(() => { toastOk(t('已撤销修改', 'Reverted')) })
+          }).catch((e: unknown) => { onErr(e) })
+        },
+        (fresh) => {
+          clearDraftSha(key)
+          onDone?.(fresh)
+        },
+      )
     }
 
     const submitQuickRemember = (replaces?: string): void => {
@@ -294,12 +348,14 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }
 
     const sourceDirty = editingKey != null && draftText !== (files[editingKey] ?? '')
-    const applySwitchEdit = (target: string | undefined): void => {
+    const applySwitchEdit = (target: string | undefined, fresh?: FileLoadMap): void => {
       setDiscardTarget(undefined)
       setInlineEdit(undefined)
+      if (editingKey != null && editingKey !== target) clearDraftSha(editingKey)
       setEditingKey(target)
-      setDraftText(target != null ? (files[target] ?? '') : '')
-      if (target != null) setDraftShas(prev => ({ ...prev, [target]: shas?.[target] ?? '' }))
+      const nextText = target != null ? ((fresh?.ready[target] ? fresh.files[target] : files[target]) ?? '') : ''
+      setDraftText(nextText)
+      if (target != null) recordDraftSha(target, fresh?.ready[target] ? fresh.shas?.[target] : undefined)
     }
     const startEdit = (key: string): void => {
       if (!isReady(key)) notReadyErr()
@@ -319,12 +375,15 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       }
       setInlineDiscardTarget(undefined)
       setInlineEdit({ key, lineIndex, value, original: value, rawTarget })
-      setDraftShas(prev => ({ ...prev, [key]: shas?.[key] ?? '' }))
+      recordDraftSha(key)
     }
     const discardInlineEdit = (): void => {
       const target = inlineDiscardTarget
       setInlineDiscardTarget(undefined)
-      if (target != null) setInlineEdit({ ...target, original: target.value })
+      if (target != null) {
+        setInlineEdit({ ...target, original: target.value })
+        recordDraftSha(target.key)
+      }
     }
     const saveInlineLine = (): void => {
       const edit = inlineEdit
@@ -333,7 +392,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         toastWarn(t('内容不能为空；如需删除请点「忘掉」或用「编辑原文」。', 'Cannot be empty; use Forget or Edit source to delete.'))
         return
       }
-      const expectedSha256 = draftShas[edit.key] ?? shas?.[edit.key]
+      const expectedSha256 = readExpectedSha(edit.key)
       runMemoryMutation(
         () => store.memoryItem({
           action: 'edit',
@@ -363,12 +422,24 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       run(() => store.resolveConflict(c.id, 'accept_proposed', true), t('已采纳新约定', 'Accepted new rule'))
     }
 
-    const resolveGrowthProposal = (p: GrowthProposalRecord, decision: 'confirm' | 'dismiss' | 'revert', bodyDraft?: string): void => {
+    const resolveGrowthProposal = (
+      p: GrowthProposalRecord,
+      decision: 'confirm' | 'dismiss' | 'revert',
+      bodyDraft?: string,
+      confirmFlags?: { readonly confirmUntrusted?: boolean; readonly confirmConfidential?: boolean },
+    ): void => {
       const edits = p.kind === 'skill' && decision === 'confirm' && bodyDraft != null && bodyDraft !== (p.skillBody ?? '')
         ? { body: bodyDraft }
         : undefined
       run(
-        () => store.growthOp({ action: 'resolve', id: p.id, decision, ...(edits ? { edits } : {}) }).then(() => {
+        () => store.growthOp({
+          action: 'resolve',
+          id: p.id,
+          decision,
+          ...(edits ? { edits } : {}),
+          ...(confirmFlags?.confirmUntrusted ? { confirmUntrusted: true } : {}),
+          ...(confirmFlags?.confirmConfidential ? { confirmConfidential: true } : {}),
+        }).then(() => {
           if (lens === 'playbooks') loadSkills()
         }),
         decision === 'confirm'
@@ -526,9 +597,20 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }
 
     const openRawEditor = (key: 'USER.md' | 'shared/MEMORY.md' = 'USER.md'): void => {
+      if (!isReady(key)) { notReadyErr(); return }
+      if (inlineDirty) {
+        toastWarn(t('当前有未保存的行内修改，请先保存或取消后再打开原始文件。', 'Save or cancel your inline edit before opening raw files.'))
+        return
+      }
+      if (sourceDirty && editingKey !== key) {
+        if (editingKey === 'USER.md' || editingKey === 'shared/MEMORY.md') setRawKey(editingKey)
+        setSubView('raw')
+        setDiscardTarget(key)
+        return
+      }
       setRawKey(key)
       setSubView('raw')
-      applySwitchEdit(key)
+      if (editingKey !== key) applySwitchEdit(key)
     }
 
     return pageShell(
@@ -601,9 +683,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                 'Edit',
                 t('原始文件（高级）', 'Raw Files (Advanced)'),
                 row([
-                  smBtn(rawKey === 'USER.md' ? 'primary' : 'ghost', 'USER.md', () => { openRawEditor('USER.md') }),
-                  smBtn(rawKey === 'shared/MEMORY.md' ? 'primary' : 'ghost', 'shared/MEMORY.md', () => { openRawEditor('shared/MEMORY.md') }),
-                  smBtn('ghost', t('返回', 'Back'), () => { setSubView('main'); applySwitchEdit(undefined) }, mId('raw-back')),
+                  smBtn(rawKey === 'USER.md' ? 'primary' : 'ghost', 'USER.md', () => { openRawEditor('USER.md') }, { key: 'u' }),
+                  smBtn(rawKey === 'shared/MEMORY.md' ? 'primary' : 'ghost', 'shared/MEMORY.md', () => { openRawEditor('shared/MEMORY.md') }, { key: 's' }),
+                  smBtn('ghost', t('返回', 'Back'), () => {
+                    if (sourceDirty) setDiscardTarget('__close__')
+                    else { setSubView('main'); applySwitchEdit(undefined) }
+                  }, mId('raw-back', { key: 'b' })),
                 ]),
               ),
               card([
@@ -626,11 +711,24 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                     dirtyMsg: t('有未保存的修改', 'Unsaved changes'),
                     cleanMsg: rawKey,
                     onKeep: () => { setDiscardTarget(undefined) },
-                    onCancel: () => { applySwitchEdit(undefined); setSubView('main') },
-                    onDiscard: () => { applySwitchEdit(undefined); setSubView('main') },
+                    onCancel: () => {
+                      if (sourceDirty) setDiscardTarget('__close__')
+                      else { applySwitchEdit(undefined); setSubView('main') }
+                    },
+                    onDiscard: () => {
+                      if (discardTarget != null && discardTarget !== '__close__') {
+                        if (discardTarget === 'USER.md' || discardTarget === 'shared/MEMORY.md') setRawKey(discardTarget)
+                        applySwitchEdit(discardTarget)
+                      } else {
+                        applySwitchEdit(undefined)
+                        setSubView('main')
+                      }
+                    },
                     onSave: () => {
                       const content = editingKey === rawKey ? draftText : (files[rawKey] ?? '')
-                      saveWithUndo(rawKey, content, t('已保存原始文件', 'Raw file saved'), () => { applySwitchEdit(rawKey) })
+                      saveWithUndo(rawKey, content, t('已保存原始文件', 'Raw file saved'), (fresh) => {
+                        applySwitchEdit(rawKey, fresh)
+                      })
                     },
                     saveLabel: t('保存修改', 'Save'),
                     saveDisabled: busy || !isReady(rawKey),
@@ -883,7 +981,10 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           setRiskModal(undefined)
           setRiskAck(false)
           if (target.kind === 'growth') {
-            resolveGrowthProposal(target.item, 'confirm', target.bodyDraft)
+            resolveGrowthProposal(target.item, 'confirm', target.bodyDraft, {
+              ...(target.item.untrustedContext ? { confirmUntrusted: true } : {}),
+              ...(target.item.confidentialContext === true ? { confirmConfidential: true } : {}),
+            })
           } else if (target.kind === 'proposal') {
             run(() => store.resolveMemoryProposal(target.item.id, 'confirm', true).then((r) => {
               if (r.conflictQueued) {

@@ -137,8 +137,12 @@ export async function handleGrowth(
     const parsedEdits = parseGrowthEdits(body.edits)
     if (!parsedEdits.ok) return jsonError(parsedEdits.error, 400)
     const edits = parsedEdits.edits
-    const res = await growth.resolveProposal(id, decision, edits)
-    if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
+    const confirmFlags = {
+      ...(body.confirmUntrusted === true ? { confirmUntrusted: true } : {}),
+      ...(body.confirmConfidential === true ? { confirmConfidential: true } : {}),
+    }
+    const res = await growth.resolveProposal(id, decision, edits, confirmFlags)
+    if (!res.ok) return jsonError(res.error, res.statusCode ?? 400, res.errorCode)
     return jsonOk({
       record: toGrowthProposalViews([res.record])[0],
       growthProposals: toGrowthProposalViews(res.proposals),

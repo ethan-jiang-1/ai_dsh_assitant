@@ -181,9 +181,21 @@ describe('V6 Slice 2 growth client slots', () => {
     fireEvent.click(view.getByTestId('dsha-growth-confirm-gp-risky'))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body.action === 'resolve')).toBe(false)
-    fireEvent.click(view.getByTestId('dsha-growth-confirm-gp-risky'))
+    expect(view.getByText('确认批准含外源与涉密上下文的能力建议？')).toBeTruthy()
+    expect(view.getByText(/可信且不含未脱敏机密信息/)).toBeTruthy()
+    const ackBox = view.getByRole('checkbox') as HTMLInputElement
+    const confirmModalBtn = view.getByText('确认批准') as HTMLButtonElement
+    expect(confirmModalBtn.disabled).toBe(true)
+    fireEvent.click(ackBox)
+    expect(confirmModalBtn.disabled).toBe(false)
+    fireEvent.click(confirmModalBtn)
     await waitFor(() => {
-      expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body.action === 'resolve' && c.body.id === 'gp-risky' && c.body.decision === 'confirm')).toBe(true)
+      expect(calls.some(c => c.url === 'api/cabinet.growth'
+        && c.body.action === 'resolve'
+        && c.body.id === 'gp-risky'
+        && c.body.decision === 'confirm'
+        && c.body.confirmUntrusted === true
+        && c.body.confirmConfidential === true)).toBe(true)
     })
   })
 

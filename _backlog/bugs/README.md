@@ -27,18 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-935](BUG-935-dream-tab-optional-growth-drops-risk-warning.md) | P1 | audit | 排查中 | dream-tab.tsx 可选成长提案丢失全部 untrusted/confidential 警示，单点即激活 |
-| [BUG-936](BUG-936-ambient-dock-untrusted-memory-truncated-32-chars.md) | P1 | audit | 排查中 | ambient-dock.tsx 将外源不可信记忆提案截断至 32 字，双击即可不看全文写入 USER.md/MEMORY.md |
-| [BUG-937](BUG-937-chat-growth-card-bypasses-risk-confirm-modal.md) | P1 | audit | 排查中 | 对话内联 GrowthProposalCard 对外源/涉密建议绕过 NRiskConfirm 必填泄露确认勾选框 |
-| [BUG-938](BUG-938-memory-hub-empty-draft-sha-disables-409.md) | P1 | audit | 排查中 | memory-hub-panel.tsx 捕获 draftShas[key] = "" 永久禁用 409 file_modified 乐观并发校验 |
-| [BUG-939](BUG-939-persona-editor-overwrites-saved-sha-on-disk-update.md) | P1 | audit | 排查中 | cabinet-panel.tsx 人设编辑器在磁盘已更新为 v2 时保留 v1 草稿却静默把 savedSha 改为 sha256(v2) |
-| [BUG-940](BUG-940-memory-hub-open-raw-editor-discards-dirty-draft.md) | P1 | audit | 排查中 | openRawEditor 绕过脏草稿保护与 isReady 守卫，切换页签/打开原始文件静默丢弃编辑 |
-| [BUG-941](BUG-941-dream-tab-conflict-queued-shows-false-success.md) | P1 | audit | 排查中 | dream-tab.tsx 忽略 conflictQueued: true 返回值，无写入却弹绿色「已采纳整理建议」 |
-| [BUG-942](BUG-942-dream-tab-optional-actions-swallow-errors.md) | P1 | audit | 排查中 | dream-tab.tsx 4 个可选建议操作走 useBusyLock 无 catch，失败静默为 unhandled rejection |
-| [BUG-943](BUG-943-reader-tab-keeps-stale-host-recomputed-on-error.md) | P1 | audit | 排查中 | reader-tab.tsx 重载/切文件失败时仍保留旧 host-recomputed 绿标、算术表与旧正文 |
-| [BUG-944](BUG-944-reader-wide-view-hides-unverified-warning.md) | P1 | audit | 排查中 | SourceLinkedReader 宽屏/全屏模式在无 verification 元数据时隐藏「未经系统复算」警示 |
-| [BUG-945](BUG-945-reader-guide-mark-golden-swallows-errors.md) | P1 | audit | 排查中 | 右栏交付指引「设为范例」静默吞掉全部写入错误（() => {}） |
-| [BUG-946](BUG-946-dream-tab-batch-run-id-mismatch.md) | P1 | audit | 排查中 | dream-tab.tsx batchRunId 在仅有 optionalGrowth 时错指 lastRun.runId，批量忽略静默 0 命中却报成功 |
 | [BUG-947](BUG-947-handoff-scan-skips-large-shipped-js-bundles.md) | P1 | toolchain | 排查中 | handoff-scan.ts 512 KB 上限静默跳过两个最大发布 JS 产物，发版凭据扫描假绿 |
 | [BUG-948](BUG-948-e2e-world-runtime-e2e-symlink-bypass.md) | P1 | contract | 排查中 | assertIsolatedE2ePath 对 expected.root 执行 realpath 仍被 runtime/e2e 自身软链绕过（BUG-870 残留） |
 | [BUG-949](BUG-949-stage-isolated-credentials-follows-symlink.md) | P1 | toolchain | 排查中 | stageIsolatedCredentials 写入 live .credentials.yaml 时跟随既有软链并修改目标权限为 0600 |

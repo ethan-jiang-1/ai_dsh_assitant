@@ -7,7 +7,7 @@ import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
 import { localizeSkillName } from '../contract/i18n-labels'
 import {
-  NIcon, cabBetween as between, cabCard as card, cabRow as row, cls, nTag, onVal, smBtn, toastOk,
+  NIcon, NRiskConfirm, cabBetween as between, cabCard as card, cabRow as row, cls, nTag, onVal, smBtn, toastOk,
   toastWarn, useBusyLock,
 } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
@@ -64,14 +64,25 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
   const [lang, t] = useT()
   const [bodyDraft, setBodyDraft] = useState(proposal.skillBody ?? '')
   const [revertArm, setRevertArm] = useState(false)
-  const [riskArm, setRiskArm] = useState(false)
+  const [riskOpen, setRiskOpen] = useState(false)
+  const [riskAck, setRiskAck] = useState(false)
   const [busy, lock] = useBusyLock()
-  const act = (decision: 'confirm' | 'dismiss' | 'revert'): void => {
+  const act = (
+    decision: 'confirm' | 'dismiss' | 'revert',
+    confirmFlags?: { readonly confirmUntrusted?: boolean; readonly confirmConfidential?: boolean },
+  ): void => {
     lock(() => {
       const edits = proposal.kind === 'skill' && decision === 'confirm' && bodyDraft !== (proposal.skillBody ?? '')
         ? { body: bodyDraft }
         : undefined
-      return store.growthOp({ action: 'resolve', id: proposal.id, decision, ...(edits ? { edits } : {}) }).then(
+      return store.growthOp({
+        action: 'resolve',
+        id: proposal.id,
+        decision,
+        ...(edits ? { edits } : {}),
+        ...(confirmFlags?.confirmUntrusted ? { confirmUntrusted: true } : {}),
+        ...(confirmFlags?.confirmConfidential ? { confirmConfidential: true } : {}),
+      }).then(
         () => {
           toastOk(
             decision === 'confirm'
@@ -87,16 +98,14 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
   }
   const pending = proposal.status === 'pending'
   const risky = proposal.untrustedContext || proposal.confidentialContext === true
+  const confOnly = !proposal.untrustedContext && proposal.confidentialContext === true
+  const bothRisks = proposal.untrustedContext && proposal.confidentialContext === true
   const requestConfirm = (): void => {
-    if (risky && !riskArm) {
-      setRiskArm(true)
-      toastWarn(t(
-        '该建议含外源或涉密上下文，请核对后再次点击确认批准。',
-        'This proposal carries untrusted or confidential context; review it and click again to confirm.',
-      ))
+    if (risky) {
+      setRiskAck(false)
+      setRiskOpen(true)
       return
     }
-    setRiskArm(false)
     act('confirm')
   }
   return card([
@@ -119,7 +128,7 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
         ? smBtn(
           'primary',
           risky
-            ? (riskArm ? t('再次点击确认批准', 'Click again to approve') : t('核对并批准', 'Review & approve'))
+            ? t('核对并批准', 'Review & approve')
             : (proposal.kind === 'skill' ? t('批准并生效', 'Approve & apply') : t('确认存入', 'Confirm ingest')),
           () => { requestConfirm() },
           { key: 'cf', 'data-testid': `dsha-growth-confirm-${proposal.id}`, disabled: busy },
@@ -130,6 +139,40 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
         ? smBtn('outline', revertArm ? t('再次点击确认撤回', 'Click again to revert') : t('撤回', 'Revert'), () => { if (!revertArm) { setRevertArm(true); toastWarn(t('撤回会删除已生效的技能文件；再次点击确认。', 'Revert deletes the applied skill file; click again to confirm.')); return } setRevertArm(false); act('revert') }, { key: 'rv', disabled: busy })
         : null,
     ], { key: 'acts' }),
+    <NRiskConfirm
+      key="risk"
+      open={riskOpen}
+      title={bothRisks
+        ? t('确认批准含外源与涉密上下文的能力建议？', 'Approve growth proposal from external & confidential context?')
+        : confOnly
+          ? t('确认批准含涉密上下文的能力建议？', 'Approve growth proposal from confidential context?')
+          : t('确认批准含外源上下文的能力建议？', 'Approve growth proposal from external context?')}
+      description={bothRisks
+        ? t(`该能力建议「${proposal.title}」同时含外源不可信内容与涉密上下文，批准生效可能带来注入或涉密泄露风险：${proposal.summary}`, `External & confidential context: approving "${proposal.title}" carries both untrusted-input and confidential-leak risk: ${proposal.summary}`)
+        : confOnly
+          ? t(`该能力建议「${proposal.title}」来源于涉密上下文，且目标范围/密级发生降级：${proposal.summary}`, `Confidential context: approving "${proposal.title}" affects a lower-clearance target: ${proposal.summary}`)
+          : t(`该能力建议「${proposal.title}」来源于含外部网页/不可信内容的会话：${proposal.summary}`, `Untrusted context: approving "${proposal.title}" will activate: ${proposal.summary}`)}
+      acknowledgeLabel={bothRisks
+        ? t('我已核对提案内容可信且不含未脱敏机密信息，确认批准生效', 'I reviewed this draft for trustworthiness and verified no unredacted confidential data leaks')
+        : confOnly
+          ? t('我已核对不含未脱敏机密信息，确认批准生效', 'I verified no unredacted confidential data leaks and confirm activating it')
+          : t('我已核对提案内容可信，确认批准生效', 'I reviewed this draft and confirm activating it')}
+      cancelLabel={t('取消', 'Cancel')}
+      closeLabel={t('关闭', 'Close')}
+      confirmLabel={t('确认批准', 'Confirm approve')}
+      acknowledged={riskAck}
+      disabled={busy}
+      onAcknowledgedChange={setRiskAck}
+      onCancel={() => { setRiskOpen(false); setRiskAck(false) }}
+      onConfirm={() => {
+        setRiskOpen(false)
+        setRiskAck(false)
+        act('confirm', {
+          ...(proposal.untrustedContext ? { confirmUntrusted: true } : {}),
+          ...(proposal.confidentialContext === true ? { confirmConfidential: true } : {}),
+        })
+      }}
+    />,
   ], { 'data-testid': `dsha-growth-card-${proposal.id}` })
 }
 
