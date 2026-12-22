@@ -1186,9 +1186,9 @@ try {
       const activeMatters = (state.matters || []).filter(m => m.status !== 'archived').length
       const boardMatterCount = [...document.querySelectorAll('[data-testid^="dsha-board-item-"]')]
         .filter(el => el.closest('[data-dsha-board-arch-list]') === null).length
-      const pendingProposals = (state.memoryProposals || []).filter(p => p.status === 'pending').length
+      const pendingProposals = (state.memoryProposals || []).filter(p => p.status === 'pending' && (p.attention ?? 'decision') === 'decision').length
       const openConflicts = (state.conflicts || []).filter(c => c.status === 'pending').length
-      const pendingGrowthProposals = (state.growthProposals || []).filter(g => g.status === 'pending').length
+      const pendingGrowthProposals = (state.growthProposals || []).filter(g => g.status === 'pending' && (g.attention ?? 'decision') === 'decision').length
       const badgeEl = document.querySelector('[data-testid="dsha-nav-memory-badge"]')
       const badgeRaw = badgeEl ? (badgeEl.textContent || '').trim() : ''
       const memoryBadgeCount = badgeRaw === '' ? 0 : (/^\\d+$/.test(badgeRaw) ? Number(badgeRaw) : null)

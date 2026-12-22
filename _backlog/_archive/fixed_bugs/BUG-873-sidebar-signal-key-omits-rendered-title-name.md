@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-873：侧栏 leading 的 `useCabinetSignal` 键漏掉它渲染的字段：matter 改名/席位改名后标题与徽章保持旧值
 
-> 严重级别：P2（派生 signal 键不变则 `useCabinetSignal` 的 `Object.is` 判等为 no-op；渲染的 `matter.title`、`seat.displayName` 不在键里）｜发现：2026-12-22（Round-5 对抗审计）｜状态：排查中
+> 严重级别：P2（派生 signal 键不变则 `useCabinetSignal` 的 `Object.is` 判等为 no-op；渲染的 `matter.title`、`seat.displayName` 不在键里）｜发现：2026-12-22（Round-5 对抗审计）｜状态：已修 ｜ 审查：agent — tests/client/round5-s7-client-attention.spec.ts 15/15 绿（修前 10 红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -42,3 +42,10 @@ signal 键是手写的「渲染字段摘要」，新增的 `displayName` / `titl
 - 方案 A：把 `matter.title`、`seat.displayName` 加进两个 signal 字符串。代价：小，但下一个新渲染字段又容易漏（已第二次）。
 - 方案 B：这些 slot 改用 `useCabinetState(store)`，任何 snapshot 发布都重渲染。代价：每次 store 发布侧栏行都重渲染。
 - 方案 C：抽一个 `seatLeadingView(state, sessionId)` 投影，signal 与 render 共用同一投影（SSOT）。代价：小重构。
+
+## 修好定义
+
+- 值域：matter 改名（同状态、改 title）后 leading slot 的 title 属性更新为新标题；seat 改名后 title 与徽章回退同步更新。`it('BUG-873 值域: matter 改名后 leading title 更新')`
+- 表示：leading 的 useCabinetSignal 派生键包含被渲染的 `matter.title` 与 `seat.displayName`（以及 pendingItems 计数）。`it('BUG-873 表示: seat 改名后 title 与徽章回退更新')`
+- 时序：store refresh 后（同一 signal 旧值）leading 不陈旧。`it('BUG-873 时序: refresh 后 leading 不陈旧')`
+- 相反证据：`tests/client/round4-r9-client-state.spec.ts` 的 BUG-777 派生键规则；渲染字段必须进 signal key。

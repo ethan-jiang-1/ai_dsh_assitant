@@ -27,10 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-873](BUG-873-sidebar-signal-key-omits-rendered-title-name.md) | P2 | audit | 排查中 | 侧栏 leading 的 `useCabinetSignal` 键漏掉它渲染的字段：matter 改名/席位改名后标题与徽章保持旧值 |
-| [BUG-874](BUG-874-sidebar-leading-dot-ignores-pending-items.md) | P2 | audit | 排查中 | 侧栏 leading 圆点不认 `pendingItems` / `pendingQuestion`：看板说「等你拍板」，圆点仍是中性 |
-| [BUG-875](BUG-875-header-collapsed-pill-misses-dispatch-alert.md) | P2 | audit | 排查中 | 主页顶栏折叠后的「等你拍板」胶囊只数 `matterView.awaiting`：interrupted 派单的 matter 不进计数（BUG-778 邻格） |
-| [BUG-876](BUG-876-header-pending-count-footer-badge-divergence.md) | P2 | audit | 排查中 | 顶栏待确认数与页脚记忆徽章不是同一谓词：只算 optional memory、不算 growth，导致两个表面各自报数 |
 | [BUG-877](BUG-877-dream-memory-op-deletes-headings.md) | P2 | audit | 排查中 | DREAM 的 `applyMemoryOperation` 可按 targetLines 删除/改写 `#` 标题：bullet-only 守卫只加在 consolidate 一侧 |
 | [BUG-878](BUG-878-replaces-substring-match-overwrites-wrong-bullet.md) | P2 | audit | 排查中 | `applyMemoryBullet` 的 `replaces` 用 `includes` 子串匹配先命中别的 bullet：accept_conflict 覆盖错行、冻结的 existingClaim 还在 |
 | [BUG-879](BUG-879-growth-active-proposals-slice-hides-oldest-pending.md) | P2 | audit | 排查中 | `selectActiveGrowthProposals` 的 `.slice(-8)` 截掉最老的 pending：第 9 条起在 state/growth 路由里永久消失 |

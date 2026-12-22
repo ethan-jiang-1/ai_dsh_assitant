@@ -227,6 +227,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-870](BUG-870-e2e-world-symlink-isolation-lexical-only.md) | `e2e-world` 隔离检查只看词法路径：`runtime/e2e/runs` 是指向 harness-home 的符号链也通过，run home 写进 dev home | 2026-12-22 |
 | [BUG-871](BUG-871-init-seat-primary-creates-second-primary.md) | `cabinet:init-seat --primary` 在已有 primary 的 pack 上报成功，却写出第二个 primary，pack 立刻校验失败 | 2026-12-22 |
 | [BUG-872](BUG-872-sweep-ignores-unknown-flags.md) | `pnpm sweep` 静默忽略未知 flag 与 `--flag=value`：`--min-age-minutes=0` 不生效仍 exit 0 | 2026-12-22 |
+| [BUG-873](BUG-873-sidebar-signal-key-omits-rendered-title-name.md) | 侧栏 leading 的 `useCabinetSignal` 键漏掉它渲染的字段：matter 改名/席位改名后标题与徽章保持旧值 | 2026-12-23 |
+| [BUG-874](BUG-874-sidebar-leading-dot-ignores-pending-items.md) | 侧栏 leading 圆点不认 `pendingItems` / `pendingQuestion`：看板说「等你拍板」，圆点仍是中性 | 2026-12-23 |
+| [BUG-875](BUG-875-header-collapsed-pill-misses-dispatch-alert.md) | 主页顶栏折叠后的「等你拍板」胶囊只数 `matterView.awaiting`：interrupted 派单的 matter 不进计数（BUG-778 邻格） | 2026-12-23 |
+| [BUG-876](BUG-876-header-pending-count-footer-badge-divergence.md) | 顶栏待确认数与页脚记忆徽章不是同一谓词：只算 optional memory、不算 growth，导致两个表面各自报数 | 2026-12-23 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

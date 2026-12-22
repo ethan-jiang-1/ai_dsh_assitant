@@ -3,12 +3,12 @@ import type { SeatStarterSpec } from '../../core/types.ts'
 import { seatInk } from '../contract/cards'
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import {
-  findMatterBySession, findPrimarySeat, findSeatBySession, getMatterDispatchAttention, isDispatchAlert, isDispatchRunning,
-  isMatterUnread, isPrimaryTopicSession, isSeatRunning, pendingOf, useCabinetSignal, useCabinetState,
+  findMatterBySession, findPrimarySeat, findSeatBySession, getMatterDispatchAttention, isDecisionProposal, isDispatchAlert,
+  isDispatchRunning, isMatterUnread, isPrimaryTopicSession, isSeatRunning, pendingOf, useCabinetSignal, useCabinetState,
   type CabinetClientStore,
 } from '../contract/api'
 import {
-  archiveMatterWithToast, archiveTopicWithToast, clearanceLabel, fmtScheduleAt, injectSlots, lobbyAwaitingTotals,
+  archiveMatterWithToast, archiveTopicWithToast, clearanceLabel, fmtScheduleAt, injectSlots,
   matterDeliverableDirs, matterView, safeOpenSession, seatBadge, svgBox, tierLabel,
 } from '../contract/cards'
 import { openSeatDirectAndClose, openSessionAndClose, openSubagentPreview } from '../contract/navigation'
@@ -32,9 +32,9 @@ export function createSeatLeading(store: CabinetClientStore): (props: { sessionI
     const [, t] = useT()
     const signal = useCabinetSignal(store, (s) => {
       const seat = findSeatBySession(s, sessionId)
-      if (seat != null) return `seat:${seat.id}:${String(seat.disabled)}:${String(s.rotatingSeatId === seat.id)}:${String(isSeatRunning(s, seat.id))}:${seat.color}:${seat.badge}`
+      if (seat != null) return `seat:${seat.id}:${String(seat.disabled)}:${String(s.rotatingSeatId === seat.id)}:${String(isSeatRunning(s, seat.id))}:${seat.color}:${seat.badge}:${seat.displayName}`
       const matter = findMatterBySession(s, sessionId)
-      if (matter != null) return `matter:${matter.matterId}:${matter.status}:${String(isMatterUnread(matter))}:${String(matter.pendingQuestion != null)}:${getMatterDispatchAttention(s, matter).signalKey}`
+      if (matter != null) return `matter:${matter.matterId}:${matter.status}:${String(isMatterUnread(matter))}:${String(matter.pendingQuestion === true)}:${(matter.pendingItems ?? []).length}:${matter.title}:${getMatterDispatchAttention(s, matter).signalKey}`
       return `topic:${sessionId}:${findPrimarySeat(s)?.id ?? ''}`
     })
     void signal
@@ -44,7 +44,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { sessionI
       const matter = findMatterBySession(state, sessionId)
       if (matter != null) {
         const attn = getMatterDispatchAttention(state, matter)
-        const waiting = matter.status === 'waiting_approval' || attn.hasAlert
+        const waiting = matterView(matter, 'zh').awaiting || attn.hasAlert
         const unread = isMatterUnread(matter)
         const titleTail = matter.pendingQuestion ? t(' · 待你回答', ' · Awaiting your answer')
           : waiting ? t(' · 等待你确认', ' · Needs your review')
@@ -116,7 +116,7 @@ export function createSeatHover(store: CabinetClientStore): (props: { sessionId:
         return `seat:${seat.id}:${seat.displayName}:${seat.roleSummary}:${seat.preset}:${seat.badge}:${String(seat.disabled)}:${seat.clearance}:${seat.authorizedDirs.length}:${String(isSeatRunning(s, seat.id))}:${nextSched ? `${nextSched.scheduledAt ?? ''}:${nextSched.title}` : ''}`
       }
       const matter = findMatterBySession(s, sessionId)
-      if (matter != null) return `matter:${matter.matterId}:${matter.status}:${String(isMatterUnread(matter))}:${String(matter.pendingQuestion != null)}:${String(matterDeliverableDirs(s, matter).length)}:${matter.summary ?? ''}:${Object.keys(matter.specialistChildren ?? {}).length}:${getMatterDispatchAttention(s, matter).signalKey}`
+      if (matter != null) return `matter:${matter.matterId}:${matter.status}:${String(isMatterUnread(matter))}:${String(matter.pendingQuestion === true)}:${String(matterDeliverableDirs(s, matter).length)}:${matter.summary ?? ''}:${Object.keys(matter.specialistChildren ?? {}).length}:${getMatterDispatchAttention(s, matter).signalKey}`
       return `none:${sessionId}`
     })
     void signal
@@ -626,13 +626,24 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
 
     const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
     const pendingConflicts = pendingOf(state.conflicts).length
-    const pendingProposals = pendingOf(state.memoryProposals).length
+    const pendingProposals = pendingOf(state.memoryProposals).filter(isDecisionProposal).length
+    const pendingGrowthProposals = pendingOf(state.growthProposals).filter(isDecisionProposal).length
     const dispatches = state.activeDispatches ?? []
     const waitingCount = dispatches.filter(isDispatchAlert).length
     const runningCount = new Set(dispatches.filter(isDispatchRunning).map(d => d.toSeatId)).size
-    const awaitingTotals = lobbyAwaitingTotals(state.matters)
-    const topWaitingMatter = (state.matters ?? []).find(m => m.status !== 'archived' && matterView(m, lang).awaiting)
-    const nonMatterAlerts = pendingConflicts + pendingProposals + waitingCount
+    // BUG-875: an interrupted/alert dispatch is「等候主人」too — include it in the collapsed pill.
+    const awaitingMatters = (state.matters ?? []).filter(m =>
+      m.status !== 'archived' && (matterView(m, lang).awaiting || getMatterDispatchAttention(state, m).hasAlert))
+    const awaitingTotals = {
+      matters: awaitingMatters.length,
+      items: awaitingMatters.reduce((sum, m) => sum
+        + Math.max(matterView(m, lang).pendingCount,
+          m.status === 'waiting_approval' || m.status === 'pending_confirm' ? 1 : 0), 0),
+    }
+    const topWaitingMatter = awaitingMatters[0]
+    // BUG-876: one canonical decision count — decision-only memory + growth + conflicts (optional
+    // DREAM suggestions are not "pending confirmation").
+    const nonMatterAlerts = pendingConflicts + pendingProposals + pendingGrowthProposals + waitingCount
     const dot = nonMatterAlerts > 0 ? <span className={styles.utilDot} data-testid="dsha-header-alert-dot" /> : null
     const isPrimaryMain = primary?.currentSessionId != null && activeSid === primary.currentSessionId
 
@@ -658,7 +669,7 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
 
     if (!isPrimaryMain && primary?.currentSessionId != null) {
       const mv = matter != null ? matterView(matter, lang) : undefined
-      const otherWaiting = (state.matters ?? []).filter(m => m.status !== 'archived' && m.matterId !== matter?.matterId && matterView(m, lang).awaiting)
+      const otherWaiting = awaitingMatters.filter(m => m.matterId !== matter?.matterId)
       const onArchive = (): void => { if (matter != null) lockArchive(() => archiveMatterWithToast(ctx, store, matter, lang, true)) }
       const openMatterPending = (): void => {
         if (typeof document === 'undefined' || matter == null) return
@@ -867,7 +878,10 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
         : state.error != null ? t('幕僚 · 数据不可用', 'Team · unavailable')
           : !state.ready ? t('幕僚 · 加载中', 'Team · loading')
             : t(`幕僚 · ${specialists.length} 位待命`, `Team · ${specialists.length} ready`)
-    const targetPanelId = waitingCount === 0 && (pendingConflicts > 0 || pendingProposals > 0) ? CABINET_MEMORY_PANEL_ID : CABINET_PANEL_ID
+    const targetPanelId = waitingCount === 0
+      && (pendingConflicts > 0 || pendingProposals > 0 || pendingGrowthProposals > 0)
+      ? CABINET_MEMORY_PANEL_ID
+      : CABINET_PANEL_ID
     return (
       <span className={styles.headerUtils} data-dsha-header-utils="1">
         {collapsedPill(awaitingTotals.matters, topWaitingMatter)}
