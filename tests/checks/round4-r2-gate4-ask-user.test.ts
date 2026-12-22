@@ -2,8 +2,13 @@
  * Round-4 R2 BUG-825 Gate 4 negative control: `dsh-tool-ask-user` belongs to cabinet-general
  * only, so the Gate 4 forbidden-slug table must flag it on cabinet-external / cabinet-sealed.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { presetIsolationProblems } from '../../checks/gates/architecture-boundary.ts'
+import { compositionHygieneProblems } from '../../checks/gates/composition.ts'
+import { HEADLESS_CODING_ROWS } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
+import { repoRoot } from '../../tools/dev/tmp.ts'
 
 function presetBlock(tier: string, plugins: string[]): string {
   const lines = [
@@ -53,5 +58,39 @@ describe('Round-4 R2 Gate 4 tier forbidden slug', () => {
     })
     expect(control.some(p => p.includes('cabinet-external: forbidden plugin @deepseek-ai/dsh-tool-schedule')))
       .toBe(true)
+  })
+
+  it('BUG-955 Gate 4: dsh-command-compact, dsh-tool-jobs, dsh-tool-workflow, dsh-tool-agent-team, and dsh-plan-mode are forbidden on all 3 tiers', () => {
+    for (const slug of ['dsh-command-compact', 'dsh-tool-jobs', 'dsh-tool-workflow', 'dsh-tool-agent-team', 'dsh-plan-mode']) {
+      const pkg = `@deepseek-ai/${slug}`
+      for (const tier of ['cabinet-general', 'cabinet-external', 'cabinet-sealed'] as const) {
+        const problems = presetIsolationProblems({ patchText: tierPatch({ [tier]: [pkg] }) })
+        expect(problems.some(p => p.includes(`${tier}: forbidden plugin ${pkg}`)), `${tier} must forbid ${pkg}`).toBe(true)
+      }
+    }
+  })
+
+  it('BUG-953 Gate 8: removing any HEADLESS_CODING_ROWS entry from headless.patch.yml fails Gate 8', () => {
+    const pkgDir = join(repoRoot, 'packages/dsh-smart-assistant')
+    const corePatch = readFileSync(join(pkgDir, 'patches/cabinet-core.patch.yml'), 'utf8')
+    const execPatch = readFileSync(join(pkgDir, 'patches/executive-shell.patch.yml'), 'utf8')
+    const headless = readFileSync(join(pkgDir, 'headless.patch.yml'), 'utf8')
+    const manifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as Record<string, unknown>
+    const productDocText = readFileSync(join(repoRoot, 'docs/contracts/product.md'), 'utf8')
+    for (const rowId of HEADLESS_CODING_ROWS) {
+      const strippedHeadless = headless.replace(new RegExp(`- id: ${rowId}\\n\\s+disabled: true\\n`, 'u'), '')
+      const problems = compositionHygieneProblems({
+        yamlFiles: [],
+        patchFiles: [
+          { path: 'patches/cabinet-core.patch.yml', text: corePatch },
+          { path: 'patches/executive-shell.patch.yml', text: execPatch },
+        ],
+        headlessText: strippedHeadless,
+        packageManifest: manifest,
+        productDocText,
+        packageDir: pkgDir,
+      })
+      expect(problems.some(p => p.includes(`must disable "${rowId}"`)), `removing ${rowId} must fail Gate 8`).toBe(true)
+    }
   })
 })

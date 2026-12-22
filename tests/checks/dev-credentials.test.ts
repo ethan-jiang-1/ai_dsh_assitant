@@ -2,7 +2,7 @@
  * Unit tests for DSH-native credential resolution and isolated `0600` staging
  * (`tools/dev/lib/dev-credentials.ts` over `@deepseek-ai/dsh-credentials-local`).
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -183,5 +183,37 @@ describe('DSH-native live credential resolution (tools/dev/lib/dev-credentials.t
       .toBe(join(root, 'runtime', 'harness-home'))
     expect(resolveDevDshHome({ repoRoot: root, env: { ASSISTANT_DSH_HOME: customHome, DSH_HOME: '/ignored' } }))
       .toBe(customHome)
+  })
+
+  it('BUG-949: stageIsolatedCredentials refuses symlink target without mutating target contents or mode', () => {
+    const root = makeTempDir('dsh-cred-sym-')
+    const targetHome = join(root, 'target-home')
+    mkdirSync(targetHome, { recursive: true })
+    const outsideFile = join(root, 'outside.txt')
+    writeFileSync(outsideFile, 'KEEP_INTACT\n', { encoding: 'utf8', mode: 0o644 })
+    symlinkSync(outsideFile, join(targetHome, '.credentials.yaml'))
+
+    expect(() => stageIsolatedCredentials(targetHome, {
+      provider: 'deepseek-official',
+      defaultModel: DEFAULT_DEEPSEEK_MODEL,
+      source: 'env',
+      apiKey: 'sk-should-not-leak-to-symlink',
+    })).toThrow(/symlink/u)
+    expect(readFileSync(outsideFile, 'utf8')).toBe('KEEP_INTACT\n')
+    if (process.platform !== 'win32') {
+      expect(statSync(outsideFile).mode & 0o777).toBe(0o644)
+    }
+
+    // Trailing slash on a symlinked targetDshHome must still be rejected.
+    const realDir = join(root, 'real-dir')
+    const symHome = join(root, 'sym-home')
+    mkdirSync(realDir, { recursive: true })
+    symlinkSync(realDir, symHome)
+    expect(() => stageIsolatedCredentials(`${symHome}/`, {
+      provider: 'deepseek-official',
+      defaultModel: DEFAULT_DEEPSEEK_MODEL,
+      source: 'env',
+      apiKey: 'sk-should-not-stage-into-symlink-dir',
+    })).toThrow(/symlink/u)
   })
 })

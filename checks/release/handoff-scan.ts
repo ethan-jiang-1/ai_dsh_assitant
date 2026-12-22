@@ -30,8 +30,11 @@ if (!existsSync(abs)) {
   process.exit(2)
 }
 
-const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.json', '.jsonl', '.yml', '.yaml', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.css', '.html', '.sh', '.toml', '.ini', '.cfg', '.conf'])
-const MAX_TEXT_BYTES = 512 * 1024
+const TEXT_EXTENSIONS = new Set([
+  '.md', '.txt', '.json', '.jsonl', '.yml', '.yaml', '.js', '.mjs', '.cjs', '.map',
+  '.ts', '.tsx', '.css', '.html', '.svg', '.xml', '.patch', '.sh', '.toml', '.ini', '.cfg', '.conf', '.npmrc',
+])
+const MAX_TEXT_BYTES = 16 * 1024 * 1024
 const entries: string[] = []
 const files: HandoffFileInput[] = []
 const extraProblems: string[] = []
@@ -51,9 +54,13 @@ function scanTree(root: string, prefix = ''): void {
     const filePath = join(root, rel)
     const info = statSync(filePath)
     const extension = extname(entry.name).toLowerCase()
-    if (info.size > MAX_TEXT_BYTES || (extension !== '' && !TEXT_EXTENSIONS.has(extension))) continue
+    const isTextCandidate = extension === '' || TEXT_EXTENSIONS.has(extension) || entry.name.startsWith('.env.')
+    if (!isTextCandidate) continue
+    if (info.size > MAX_TEXT_BYTES) {
+      extraProblems.push(`${rel} exceeds text scan limit (${info.size} > ${MAX_TEXT_BYTES} bytes); refusing to skip uninspected artifact`)
+      continue
+    }
     const bytes = readFileSync(filePath)
-    if (bytes.includes(0)) continue
     files.push({ path: rel, text: bytes.toString('utf8') })
   }
 }

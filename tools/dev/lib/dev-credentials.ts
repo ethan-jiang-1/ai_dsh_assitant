@@ -22,7 +22,8 @@
  *
  * @module tools/dev/lib/dev-credentials
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import yaml from 'yaml'
@@ -273,8 +274,18 @@ export function resolveDshLiveCredentials(options: {
  * ever writing back to `runtime/harness-home/.credentials.yaml` or carrying unrelated secrets.
  */
 export function stageIsolatedCredentials(targetDshHome: string, creds: ResolvedDshLiveCredentials): string {
-  mkdirSync(targetDshHome, { recursive: true, mode: 0o700 })
-  const targetPath = join(targetDshHome, CREDENTIALS_FILENAME)
+  // Normalize so a trailing slash cannot bypass POSIX `lstatSync(...).isSymbolicLink()`.
+  const normalizedHome = resolve(targetDshHome)
+  mkdirSync(normalizedHome, { recursive: true, mode: 0o700 })
+  if (lstatSync(normalizedHome).isSymbolicLink()) {
+    throw new Error(`stageIsolatedCredentials: refusing to stage into symlinked directory "${normalizedHome}"`)
+  }
+  const targetPath = join(normalizedHome, CREDENTIALS_FILENAME)
+  let existingIsSymlink = false
+  try { existingIsSymlink = lstatSync(targetPath).isSymbolicLink() } catch { /* absent */ }
+  if (existingIsSymlink) {
+    throw new Error(`stageIsolatedCredentials: refusing to overwrite symlink "${targetPath}"`)
+  }
   const doc: Record<string, unknown> = { version: DOCUMENT_VERSION }
   if (creds.provider === 'deepseek-account' && creds.accountGrantRecord !== undefined) {
     doc.records = {
@@ -291,9 +302,16 @@ export function stageIsolatedCredentials(targetDshHome: string, creds: ResolvedD
     throw new Error(`stageIsolatedCredentials: missing credential payload for provider "${creds.provider}"`)
   }
   const serialized = yaml.stringify(doc)
-  writeFileSync(targetPath, serialized, { encoding: 'utf8', mode: 0o600 })
-  if (process.platform !== 'win32') {
-    chmodSync(targetPath, 0o600)
+  // BUG-949: atomic exclusive temp file + rename so we never follow or chmod a symlink target.
+  const tmpPath = `${targetPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+  try {
+    writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    if (process.platform !== 'win32') {
+      chmodSync(tmpPath, 0o600)
+    }
+    renameSync(tmpPath, targetPath)
+  } finally {
+    if (existsSync(tmpPath)) rmSync(tmpPath, { force: true })
   }
   return targetPath
 }

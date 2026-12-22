@@ -60,8 +60,8 @@
 | 档位 | `RESTRICTABLE_NATIVE_TOOLS_BY_TIER` 数量 | Gate 4 禁止原生插件（`@deepseek-ai/<slug>`） |
 |---|---:|---|
 | `cabinet-general` | 21 | 无（仅禁通用 `tool-subagent.agentPreset`） |
-| `cabinet-external` | 18 | `dsh-tool-bash`, `dsh-tool-pwsh`, `dsh-tool-session-query`, `dsh-browser-use`, `dsh-tool-goal`, `dsh-command-goal`, `dsh-tool-schedule`, `dsh-tool-ask-user` |
-| `cabinet-sealed` | 16 | `dsh-tool-web`, `dsh-tool-bash`, `dsh-tool-pwsh`, `dsh-tool-session-query`, `dsh-browser-use`, `dsh-tool-goal`, `dsh-command-goal`, `dsh-tool-schedule`, `dsh-tool-ask-user` |
+| `cabinet-external` | 18 | `dsh-tool-bash`, `dsh-tool-pwsh`, `dsh-tool-jobs`, `dsh-tool-workflow`, `dsh-tool-agent-team`, `dsh-plan-mode`, `dsh-tool-session-query`, `dsh-browser-use`, `dsh-tool-goal`, `dsh-command-goal`, `dsh-command-compact`, `dsh-tool-ask-user`, `dsh-tool-schedule` |
+| `cabinet-sealed` | 16 | `dsh-tool-web`, `dsh-tool-bash`, `dsh-tool-pwsh`, `dsh-tool-jobs`, `dsh-tool-workflow`, `dsh-tool-agent-team`, `dsh-plan-mode`, `dsh-tool-session-query`, `dsh-browser-use`, `dsh-tool-goal`, `dsh-command-goal`, `dsh-command-compact`, `dsh-tool-ask-user`, `dsh-tool-schedule` |
 
 ## 二、模型可见 Prompt 组装面与 Schema `[metadata-only / not injected]` 口径
 

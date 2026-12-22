@@ -733,11 +733,15 @@ export function isMcpMutatingToolName(toolName: string): boolean {
 const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [
   'dsh-tool-bash',
   'dsh-tool-pwsh',
+  'dsh-tool-jobs',
+  'dsh-tool-workflow',
+  'dsh-tool-agent-team',
+  'dsh-plan-mode',
   'dsh-tool-session-query',
   'dsh-browser-use',
   'dsh-tool-goal',
   'dsh-command-goal',
-  'dsh-tool-schedule',
+  'dsh-command-compact',
   // BUG-825: tool-ask-user is cabinet-general only (presets.md matrix) — Gate 4 must catch it.
   'dsh-tool-ask-user',
 ] as const
@@ -749,9 +753,28 @@ const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [
  */
 export const TIER_FORBIDDEN_PLUGIN_SLUGS: Readonly<Record<'cabinet-general' | 'cabinet-external' | 'cabinet-sealed', ReadonlySet<string>>> = {
   'cabinet-general': new Set([
-    'dsh-tool-web', 'dsh-tool-bash', 'dsh-tool-pwsh', 'dsh-browser-use',
-    'dsh-tool-session-query', 'dsh-tool-goal', 'dsh-command-goal',
+    'dsh-tool-web', 'dsh-tool-bash', 'dsh-tool-pwsh', 'dsh-tool-jobs', 'dsh-tool-workflow',
+    'dsh-tool-agent-team', 'dsh-plan-mode', 'dsh-browser-use', 'dsh-tool-session-query',
+    'dsh-tool-goal', 'dsh-command-goal', 'dsh-command-compact',
   ]),
-  'cabinet-external': new Set(EXTERNAL_FORBIDDEN_PLUGIN_SLUGS),
-  'cabinet-sealed': new Set(['dsh-tool-web', ...EXTERNAL_FORBIDDEN_PLUGIN_SLUGS]),
+  'cabinet-external': new Set([...EXTERNAL_FORBIDDEN_PLUGIN_SLUGS, 'dsh-tool-schedule']),
+  'cabinet-sealed': new Set(['dsh-tool-web', ...EXTERNAL_FORBIDDEN_PLUGIN_SLUGS, 'dsh-tool-schedule']),
 }
+
+/**
+ * Coding rows `./headless.patch.yml` disables (shared SSOT between `headless-guard.ts` and Gate 8).
+ * Lives beside `TIER_FORBIDDEN_PLUGIN_SLUGS` so pure Node 24 strip-only checks can import it directly.
+ */
+export const HEADLESS_CODING_ROWS = [
+  'tool-bash',
+  'tool-pwsh',
+  'tool-jobs',
+  'tool-web',
+  'plan-mode',
+  'tool-subagent-fork',
+  'tool-workflow',
+  'tool-goal',
+  'command-goal',
+  'command-compact',
+  'tool-agent-team',
+] as const

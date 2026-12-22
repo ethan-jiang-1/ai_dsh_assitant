@@ -20,7 +20,7 @@
  *   - 清理命令只删测试区，缺少本模块写的 marker 时拒绝（不删来源不明的数据）。
  */
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
@@ -81,14 +81,30 @@ function isInside(parent: string, candidate: string): boolean {
  * Resolve a path to its physical spelling for containment checks: the nearest existing ancestor
  * is realpath'd (symlinks resolved), then the missing suffix is re-appended lexically.
  */
-function canonicalForContainment(target: string): string {
+function canonicalForContainment(target: string, depth = 0): string {
+  if (depth > 32) return resolve(target)
   let current = resolve(target)
   const missing: string[] = []
-  while (!existsSync(current)) {
-    const parent = dirname(current)
-    if (parent === current) break
-    missing.unshift(basename(current))
-    current = parent
+  while (true) {
+    let stat: ReturnType<typeof lstatSync> | undefined
+    try {
+      stat = lstatSync(current)
+    } catch {
+      const parent = dirname(current)
+      if (parent === current) break
+      missing.unshift(basename(current))
+      current = parent
+      continue
+    }
+    if (stat.isSymbolicLink()) {
+      try {
+        const linkTarget = resolve(dirname(current), readlinkSync(current))
+        return canonicalForContainment(missing.length === 0 ? linkTarget : join(linkTarget, ...missing), depth + 1)
+      } catch {
+        break
+      }
+    }
+    break
   }
   try { current = realpathSync(current) } catch { /* keep lexical */ }
   return missing.length === 0 ? current : join(current, ...missing)
@@ -102,9 +118,16 @@ function canonicalForContainment(target: string): string {
 export function assertIsolatedE2ePath(target: string, runtimeBase: string = runtimeRoot): void {
   const expected = e2ePaths(runtimeBase)
   const devHome = join(resolve(runtimeBase), 'harness-home')
+  let rootIsSymlink = false
+  try { rootIsSymlink = lstatSync(expected.root).isSymbolicLink() } catch { /* absent */ }
+  if (rootIsSymlink) {
+    throw new Error(`refusing to use a symlinked runtime/e2e root: ${expected.root}`)
+  }
   const resolved = canonicalForContainment(target)
   const canonicalDevHome = canonicalForContainment(devHome)
-  const canonicalRoot = canonicalForContainment(expected.root)
+  // BUG-948: anchor containment to the lexical `<canonical(runtimeBase)>/e2e` directory, never
+  // realpath(expected.root), so a symlinked `runtime/e2e` cannot redirect outside containment.
+  const canonicalRoot = join(canonicalForContainment(runtimeBase), E2E_ZONE_NAME)
   if (resolved === canonicalDevHome) {
     throw new Error(`refusing to use the dev home as an E2E target: ${resolved}`)
   }

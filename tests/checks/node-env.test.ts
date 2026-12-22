@@ -117,6 +117,47 @@ describe('Node floor self-heal layer', () => {
     expect(result.stderr).toBe('')
   })
 
+  it('BUG-954: rejects 24.22.2, 25.x, and 26.13.0 while accepting 24.22.3 and 26.13.1 (including when node is absent from PATH)', () => {
+    const root = mkTmpDir('vitest', 'node-env-range-')
+    const emptyNvm = join(root, 'nvm')
+    mkdirSync(emptyNvm, { recursive: true })
+    for (const bad of ['24.22.2', '25.0.0', '26.13.0']) {
+      const bin = nodeShim(root, bad)
+      const res = sourceLayer({
+        HOME: root,
+        NVM_DIR: emptyNvm,
+        PATH: `${bin}:/usr/bin:/bin`,
+        ASSISTANT_REPO: repoRoot,
+        ASSISTANT_NODE_NO_NVM: '1',
+      })
+      expect(res.status, `Node ${bad} must be rejected`).not.toBe(0)
+    }
+    for (const good of ['24.22.3', '26.13.1']) {
+      const bin = nodeShim(root, good)
+      const res = sourceLayer({
+        HOME: root,
+        NVM_DIR: emptyNvm,
+        PATH: `${bin}:/usr/bin:/bin`,
+        ASSISTANT_REPO: repoRoot,
+        ASSISTANT_NODE_NO_NVM: '1',
+      })
+      expect(res.status, `Node ${good} must be accepted`).toBe(0)
+    }
+    // No node anywhere on PATH -> still adopts a matching candidate (26.13.1) while skipping 25.0.0.
+    const cand25 = nodeShim(root, '25.0.0')
+    const cand26 = nodeShim(root, '26.13.1')
+    const noNodeRes = sourceLayer({
+      HOME: root,
+      NVM_DIR: emptyNvm,
+      PATH: '/usr/bin:/bin',
+      ASSISTANT_REPO: repoRoot,
+      ASSISTANT_NODE_NO_NVM: '1',
+      ASSISTANT_NODE_SEARCH_DIRS: `${cand25}:${cand26}`,
+    })
+    expect(noNodeRes.status).toBe(0)
+    expect(noNodeRes.stdout).toContain(`ADOPTED=${cand26}`)
+  })
+
   it('is wired into both entry scripts and the install guard', () => {
     const envSh = readFileSync(join(repoRoot, 'tools/dev/env.sh'), 'utf8')
     const startSh = readFileSync(join(repoRoot, 'tools/dev/start.sh'), 'utf8')

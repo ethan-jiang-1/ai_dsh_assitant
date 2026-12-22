@@ -13,7 +13,8 @@
  * @module dsh-smart-assistant/host/headless-guard
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { formatThreePartRefusal, isCabinetPreset } from '../core/index.ts'
+import { formatThreePartRefusal, HEADLESS_CODING_ROWS, isCabinetPreset } from '../core/index.ts'
+export { HEADLESS_CODING_ROWS }
 import { getOptionalCtxService } from './observability.ts'
 
 /** Cordis service provided by DSH's Headless startup row. */
@@ -25,20 +26,6 @@ const AGENT_PRESETS_SERVICE = 'agentPresets'
 /** Marker phrase of the persona shipped by `./headless.patch.yml` (mirrored from that file). */
 const HEADLESS_PERSONA_MARKER = "principal's long-lived personal advisor"
 
-/** Coding rows `./headless.patch.yml` disables; any still-active row means the overlay is incomplete. */
-export const HEADLESS_CODING_ROWS = [
-  'tool-bash',
-  'tool-pwsh',
-  'tool-jobs',
-  'tool-web',
-  'plan-mode',
-  'tool-subagent-fork',
-  'tool-workflow',
-  'tool-goal',
-  'command-goal',
-  'command-compact',
-  'tool-agent-team',
-] as const
 const HEADLESS_CODING_ROW_SET: ReadonlySet<string> = new Set(HEADLESS_CODING_ROWS)
 
 /**

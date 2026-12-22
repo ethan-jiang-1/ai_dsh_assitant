@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:f
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkTmpDir, normalizePurpose, scratchDir, tmpDir } from '../../tools/dev/tmp.ts'
-import { applySweep, planSweep, runReportsSweep, runSweep } from '../../tools/maintenance/sweep.ts'
+import { applySweep, collectOpenPaths, planSweep, runReportsSweep, runSweep } from '../../tools/maintenance/sweep.ts'
 
 const createdRoots: string[] = []
 
@@ -178,5 +178,28 @@ describe('tools/maintenance/sweep.ts nested buckets & protection', () => {
       .find(e => e.name === 'host')
     expect(hostEntry?.action).toBe('keep')
     expect(hostEntry?.reason).toBe('min-age')
+  })
+
+  it('BUG-952: collectOpenPaths fails closed on maxBuffer, signal termination, status>1 with empty stderr, and ENOENT', () => {
+    const root = makeTestRoot()
+    expect(collectOpenPaths(root, () => {
+      throw Object.assign(new Error('no matches'), { status: 1, stderr: '', stdout: '' })
+    })).toEqual([])
+    expect(() => collectOpenPaths(root, () => {
+      throw Object.assign(new Error('maxBuffer exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', status: null, stderr: '' })
+    })).toThrow(/lsof 扫描失败/u)
+    expect(() => collectOpenPaths(root, () => {
+      throw Object.assign(new Error('killed'), { status: null, signal: 'SIGTERM', stderr: '' })
+    })).toThrow(/lsof 扫描失败/u)
+    expect(() => collectOpenPaths(root, () => {
+      throw Object.assign(new Error('bad exit'), { status: 2, stderr: '' })
+    })).toThrow(/lsof 扫描失败/u)
+    expect(() => collectOpenPaths(root, () => {
+      throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+    })).toThrow(/lsof 不可用/u)
+    expect(() => collectOpenPaths(root, () => {
+      throw Object.assign(new Error('warning'), { status: 1, stderr: 'lsof: permission denied', stdout: '' })
+    })).toThrow(/lsof 扫描失败/u)
+    expect(collectOpenPaths(root, () => 'n/a\nn/b\nn/a\n')).toEqual(['/a', '/b'])
   })
 })

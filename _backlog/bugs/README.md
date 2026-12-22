@@ -27,15 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-947](BUG-947-handoff-scan-skips-large-shipped-js-bundles.md) | P1 | toolchain | 排查中 | handoff-scan.ts 512 KB 上限静默跳过两个最大发布 JS 产物，发版凭据扫描假绿 |
-| [BUG-948](BUG-948-e2e-world-runtime-e2e-symlink-bypass.md) | P1 | contract | 排查中 | assertIsolatedE2ePath 对 expected.root 执行 realpath 仍被 runtime/e2e 自身软链绕过（BUG-870 残留） |
-| [BUG-949](BUG-949-stage-isolated-credentials-follows-symlink.md) | P1 | toolchain | 排查中 | stageIsolatedCredentials 写入 live .credentials.yaml 时跟随既有软链并修改目标权限为 0600 |
-| [BUG-950](BUG-950-bootstrap-cleanup-legacy-path-traversal.md) | P1 | contract | 排查中 | bootstrap.mjs --cleanup-legacy 绕过 PROFILE_NAME 与目录包含校验，可穿越重写任意 cordis.patch.yml |
-| [BUG-951](BUG-951-bootstrap-windows-shell-true-command-injection.md) | P1 | toolchain | 排查中 | bootstrap.mjs Windows 下 shell: true + 无效 "" 转义与未转义 command 导致命令注入 |
-| [BUG-952](BUG-952-sweep-collect-open-paths-fails-open.md) | P1 | toolchain | 排查中 | sweep.ts collectOpenPaths 在 lsof 超缓冲/信号终止/status > 1 且空 stderr 时 fail-open 返回空列表 |
-| [BUG-953](BUG-953-gate8-misses-headless-coding-rows.md) | P1 | gate | 排查中 | Gate 8（composition.ts）漏检 headless.patch.yml 的 tool-bash/tool-web/tool-workflow/tool-subagent-fork 等核心隔离行 |
-| [BUG-954](BUG-954-env-sh-and-bootstrap-node-range-drift.md) | P1 | toolchain | 排查中 | tools/dev/env.sh 与 bootstrap.mjs 放行不满足 engines.node（^24.22.3 || >=26.13.1）的 Node 版本 |
-| [BUG-955](BUG-955-gate4-tier-forbidden-plugin-slugs-incomplete.md) | P1 | gate | 排查中 | TIER_FORBIDDEN_PLUGIN_SLUGS 漏列 dsh-command-compact 与 dsh-tool-jobs/workflow/agent-team，Gate 4 拦不住回加 |
 
 ## 缺陷卡模板
 

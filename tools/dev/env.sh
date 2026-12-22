@@ -26,6 +26,42 @@ export ASSISTANT_REPO
 #   4. 都不行                 → 非零退出，并打印一条**可原样执行**的命令
 # 只搬 PATH：不改版本声明、不碰日用 ~/.dsh、不写文件。测试钩子（tests/checks/node-env.test.ts）：
 # `ASSISTANT_NODE_SEARCH_DIRS`（冒号分隔的 bin 目录）与 `ASSISTANT_NODE_NO_NVM=1`。
+_assistant_node_satisfies() { # <have> <range> [nodeBin]：按 package.json 的完整 SemVer range（含 || / ^ / ~ / >=，拒预发布与空分支）校验
+  local node_bin="${3:-node}"
+  "$node_bin" -e '
+    const haveRaw = String(process.argv[1] || "").trim().replace(/^v/, "");
+    const rangeRaw = String(process.argv[2] || "").trim();
+    const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(haveRaw);
+    if (!m || !rangeRaw) process.exit(1);
+    const have = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const cmp = (a, b) => a[0] !== b[0] ? a[0] - b[0] : (a[1] !== b[1] ? a[1] - b[1] : a[2] - b[2]);
+    const matchTok = (tok) => {
+      const t = tok.trim();
+      const cm = /^(\^|~|>=|<=|>|<|=)?(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(t);
+      if (!cm) return false;
+      const op = cm[1] || "=";
+      const v = [Number(cm[2]), Number(cm[3] || 0), Number(cm[4] || 0)];
+      if (op === ">=") return cmp(have, v) >= 0;
+      if (op === ">") return cmp(have, v) > 0;
+      if (op === "<=") return cmp(have, v) <= 0;
+      if (op === "<") return cmp(have, v) < 0;
+      if (op === "=") return cmp(have, v) === 0;
+      if (op === "~") return have[0] === v[0] && have[1] === v[1] && cmp(have, v) >= 0;
+      if (op === "^") {
+        if (cmp(have, v) < 0) return false;
+        if (v[0] > 0) return have[0] === v[0];
+        if (v[1] > 0) return have[0] === 0 && have[1] === v[1];
+        return cmp(have, v) === 0;
+      }
+      return false;
+    };
+    const branches = rangeRaw.split("||").map(b => b.trim());
+    if (branches.some(b => b === "")) process.exit(1);
+    const ok = branches.some(branch => branch.split(/\s+/).every(matchTok));
+    process.exit(ok ? 0 : 1);
+  ' "$1" "$2" 2>/dev/null
+}
+
 _assistant_node_ge() { # <have> <need>：have >= need 返回 0；容忍 `24.22.3-rc.5` 这类后缀
   awk -v a="$1" -v b="$2" 'BEGIN {
     split(a, A, "."); split(b, B, ".")
@@ -38,29 +74,34 @@ _assistant_node_ge() { # <have> <need>：have >= need 返回 0；容忍 `24.22.3
 
 _assistant_node_current() { node --version 2>/dev/null | sed 's/^v//' || true; }
 
-# 候选 bin 目录（一行一个）：测试钩子优先，否则扫 nvm 的 v<major>* 布局。
-_assistant_node_candidates() { # <major>
-  local major="$1" dir root
+# 候选 bin 目录（一行一个）：测试钩子优先，否则扫 nvm 的 v<major>* 布局（纯 shell 提取全部主版本，不依赖 PATH 上有 node）。
+_assistant_node_candidates() { # <range>
+  local range="$1" dir root majors m
   if [ -n "${ASSISTANT_NODE_SEARCH_DIRS:-}" ]; then
     printf '%s\n' "$ASSISTANT_NODE_SEARCH_DIRS" | tr ':' '\n'
     return 0
   fi
   root="${NVM_DIR:-$HOME/.nvm}"
-  for dir in "$root"/versions/node/v"$major"*/bin; do
-    [ -x "$dir/node" ] && printf '%s\n' "$dir"
+  majors="$(printf '%s\n' "$range" | grep -oE '[0-9]+\.' | tr -d '.' | sort -u | tr '\n' ' ')" || true
+  for m in ${majors:-24}; do
+    for dir in "$root"/versions/node/v"$m"*/bin; do
+      [ -x "$dir/node" ] && printf '%s\n' "$dir"
+    done
   done
   return 0
 }
 
-# 候选里挑 Node 版本最高的一个 bin 目录（没有则输出空）。
-_assistant_node_pick() {
-  local dir version pick='' pick_version=''
+# 候选里挑满足 range 且版本最高的一个 bin 目录（使用候选自身 node 执行校验，不依赖 PATH 上有 node）。
+_assistant_node_pick() { # <range>
+  local range="$1" dir version pick='' pick_version=''
   while IFS= read -r dir; do
     [ -n "$dir" ] && [ -x "$dir/node" ] || continue
     version="$("$dir/node" --version 2>/dev/null | sed 's/^v//')" || true
     [ -n "$version" ] || continue
-    if [ -z "$pick" ] || _assistant_node_ge "$version" "$pick_version"; then
-      pick="$dir"; pick_version="$version"
+    if _assistant_node_satisfies "$version" "$range" "$dir/node"; then
+      if [ -z "$pick" ] || _assistant_node_ge "$version" "$pick_version"; then
+        pick="$dir"; pick_version="$version"
+      fi
     fi
   done
   [ -n "$pick" ] && printf '%s\n' "$pick"
@@ -68,17 +109,19 @@ _assistant_node_pick() {
 }
 
 node_floor_check() {
-  local floor have major before picked after
-  floor="$(node -e 'process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).engines?.node ?? ""))' \
-    "$ASSISTANT_REPO/package.json" 2>/dev/null)" || true
-  # `engines.node` 是范围（`^24.22.3 || >=26.13.1`），比较前去掉前导非数字 —— 否则 awk 把 ">=24" 当 0，
-  # Node 22 会被判成达标（负例见 tests/checks/node-env.test.ts）。
-  floor="${floor#"${floor%%[0-9]*}"}"
-  # 读不到 package.json 时退回钉住的下界，绝不因为解析失败而静默放行。
-  case "$floor" in [0-9]*) : ;; *) floor='24.22.3' ;; esac
-  major="${floor%%.*}"
+  local range major have before picked after
+  if command -v node >/dev/null 2>&1; then
+    range="$(node -e 'process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).engines?.node ?? ""))' \
+      "$ASSISTANT_REPO/package.json" 2>/dev/null)" || true
+  else
+    range="$(sed -n 's/.*"node"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ASSISTANT_REPO/package.json" 2>/dev/null | head -n 1)" || true
+  fi
+  # 读不到 package.json 时退回钉住的完整 range，绝不因为解析失败而静默放行。
+  if [ -z "$range" ]; then range='^24.22.3 || >=26.13.1'; fi
+  major="$(printf '%s\n' "$range" | grep -oE '[0-9]+' | head -n 1)" || true
+  if [ -z "$major" ]; then major='24'; fi
   have="$(_assistant_node_current)" || true
-  if [ -n "$have" ] && _assistant_node_ge "$have" "$floor"; then return 0; fi
+  if [ -n "$have" ] && _assistant_node_satisfies "$have" "$range"; then return 0; fi
   before="$have"
 
   # 2. nvm：非交互 shell 里它不是命令，正是要补的那一刀。
@@ -91,40 +134,40 @@ node_floor_check() {
   if [ -z "${ASSISTANT_NODE_NO_NVM:-}" ] && command -v nvm >/dev/null 2>&1; then
     nvm use "$major" >/dev/null 2>&1 || nvm use >/dev/null 2>&1 || true
     after="$(_assistant_node_current)" || true
-    if [ -n "$after" ] && _assistant_node_ge "$after" "$floor"; then
-      printf '▸ Node %s → v%s adopted via nvm (floor >=%s)\n' "${before:-none}" "$after" "$floor" >&2
+    if [ -n "$after" ] && _assistant_node_satisfies "$after" "$range"; then
+      printf '▸ Node %s → v%s adopted via nvm (engines.node %s)\n' "${before:-none}" "$after" "$range" >&2
       return 0
     fi
   fi
 
   # 3. 没有 nvm（或 nvm 里没有这一档）时直接前插 PATH，效果等价于 nvm use。
-  picked="$(_assistant_node_candidates "$major" | _assistant_node_pick)" || true
+  picked="$(_assistant_node_candidates "$range" | _assistant_node_pick "$range")" || true
   if [ -n "$picked" ]; then
     PATH="$picked:$PATH"
     export PATH
     export ASSISTANT_NODE_ADOPTED="$picked"
     after="$(_assistant_node_current)" || true
-    if [ -n "$after" ] && _assistant_node_ge "$after" "$floor"; then
-      printf '▸ Node %s → v%s adopted from %s (floor >=%s)\n' "${before:-none}" "$after" "$picked" "$floor" >&2
+    if [ -n "$after" ] && _assistant_node_satisfies "$after" "$range"; then
+      printf '▸ Node %s → v%s adopted from %s (engines.node %s)\n' "${before:-none}" "$after" "$picked" "$range" >&2
       return 0
     fi
   fi
 
   # 4. 拒绝。命令必须能原样执行 —— 这正是旧版 "Run nvm use" 文案的失败点。
-  printf '✗ Node %s is below this repo floor (>=%s), and no Node %s was found.\n' \
-    "${before:-unknown}" "$floor" "$major" >&2
+  printf '✗ Node %s is below this repo floor (engines.node %s), and no matching Node was found.\n' \
+    "${before:-unknown}" "$range" >&2
   printf '  Activate one and retry (copy-pasteable):\n' >&2
   printf '    source "${NVM_DIR:-$HOME/.nvm}/nvm.sh" && nvm use %s\n' "$major" >&2
-  printf '  or put a Node %s bin dir first on PATH, then rerun.\n' "$major" >&2
+  printf '  or put a matching Node bin dir first on PATH, then rerun.\n' >&2
   return 1
 }
 
 if ! node_floor_check; then
-  unset -f node_floor_check _assistant_node_ge _assistant_node_current _assistant_node_candidates _assistant_node_pick
+  unset -f node_floor_check _assistant_node_satisfies _assistant_node_ge _assistant_node_current _assistant_node_candidates _assistant_node_pick
   # Sourced from a script: return non-zero so `set -e` aborts. Executed directly: exit.
   if [ "${BASH_SOURCE[0]}" = "$0" ]; then exit 1; else return 1; fi
 fi
-unset -f node_floor_check _assistant_node_ge _assistant_node_current _assistant_node_candidates _assistant_node_pick
+unset -f node_floor_check _assistant_node_satisfies _assistant_node_ge _assistant_node_current _assistant_node_candidates _assistant_node_pick
 
 export DSH_HOME="${ASSISTANT_DSH_HOME:-$ASSISTANT_REPO/runtime/harness-home}"
 export ASSISTANT_PRESETS_DIR="$ASSISTANT_REPO/packages/dsh-smart-assistant/presets"

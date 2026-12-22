@@ -49,24 +49,40 @@ const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typ
 
 /**
  * `lsof +D <root>` 收集 root 下的打开路径集（机器可读形态 `-Fn`）。
+ * 仅在 `status === 0` 或合法空结果（`status === 1` 且无 `signal`/`code`/stderr）时放行；
+ * 其余错误（`ENOENT`、`ERR_CHILD_PROCESS_STDIO_MAXBUFFER`、信号终止、`status > 1` 等）一律 fail-closed 抛错。
  */
-export function collectOpenPaths(root: string): string[] {
+export function collectOpenPaths(
+  root: string,
+  runLsof: (args: readonly string[]) => Buffer | string = args => execFileSync('lsof', args, { maxBuffer: 64 * 1024 * 1024 }),
+): string[] {
   const rootPath = resolve(root)
   if (!existsSync(rootPath)) throw new Error(`lsof 无从扫描：根目录不存在（${rootPath}）`)
   let stdout = ''
   let stderr = ''
   try {
-    stdout = execFileSync('lsof', ['-Fn', '+D', rootPath], { maxBuffer: 64 * 1024 * 1024 }).toString('utf8')
+    stdout = runLsof(['-Fn', '+D', rootPath]).toString('utf8')
   } catch (error) {
-    if (isRecord(error) && error.code === 'ENOENT') {
+    if (!isRecord(error)) {
+      throw new Error(`lsof 扫描失败：${String(error)}`)
+    }
+    if (error.code === 'ENOENT') {
       throw new Error('lsof 不可用：系统里没有 lsof 二进制')
     }
-    if (isRecord(error)) {
-      stdout = typeof error.stdout === 'string' ? error.stdout : Buffer.isBuffer(error.stdout) ? error.stdout.toString('utf8') : ''
-      stderr = typeof error.stderr === 'string' ? error.stderr : Buffer.isBuffer(error.stderr) ? error.stderr.toString('utf8') : ''
+    stdout = typeof error.stdout === 'string' ? error.stdout : Buffer.isBuffer(error.stdout) ? error.stdout.toString('utf8') : ''
+    stderr = typeof error.stderr === 'string' ? error.stderr : Buffer.isBuffer(error.stderr) ? error.stderr.toString('utf8') : ''
+    const isCleanEmptyExit = error.status === 1 && error.signal == null && error.code == null && stderr === ''
+    if (!isCleanEmptyExit) {
+      const fmt = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v))
+      const detail = [
+        error.code != null ? `code=${fmt(error.code)}` : '',
+        error.status != null ? `status=${fmt(error.status)}` : '',
+        error.signal != null ? `signal=${fmt(error.signal)}` : '',
+        stderr !== '' ? `stderr=${stderr.slice(0, 200)}` : '',
+      ].filter(Boolean).join(', ')
+      throw new Error(`lsof 扫描失败（${detail || 'unknown error'}）`)
     }
   }
-  if (stderr !== '') throw new Error(`lsof 扫描失败（stderr: ${stderr.slice(0, 200)}）`)
   return [...new Set(stdout.split('\n').filter(line => line.startsWith('n')).map(line => line.slice(1)).filter(Boolean))]
 }
 

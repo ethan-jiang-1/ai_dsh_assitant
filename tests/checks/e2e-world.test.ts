@@ -5,7 +5,7 @@
  * never accepted as a target, per-run homes are unique and marked, and cleanup accepts only a
  * marked test zone while leaving the dev home untouched.
  */
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -109,6 +109,30 @@ describe('e2e-world isolated test home', () => {
       expect(existsSync(join(fakeHome, 'not-ours.txt'))).toBe(true)
     } finally {
       rmSync(runtimeBase, { recursive: true, force: true })
+    }
+  })
+
+  it('BUG-948: refuses a symlinked runtime/e2e root (both live and dangling targets)', () => {
+    const base = mkTmpDir('vitest/e2e-world-test', 'symlink-')
+    try {
+      const rt = join(base, 'runtime')
+      const ext = join(base, 'outside')
+      mkdirSync(rt, { recursive: true })
+      mkdirSync(ext, { recursive: true })
+      symlinkSync(ext, join(rt, 'e2e'))
+      expect(() => { assertIsolatedE2ePath(e2ePaths(rt).home, rt) }).toThrow(/symlinked runtime\/e2e root/u)
+
+      rmSync(join(rt, 'e2e'), { force: true })
+      symlinkSync(join(base, 'does-not-exist'), join(rt, 'e2e'))
+      expect(() => { assertIsolatedE2ePath(e2ePaths(rt).home, rt) }).toThrow(/symlinked runtime\/e2e root/u)
+
+      // Dangling child symlink pointing into harness-home must also be rejected.
+      rmSync(join(rt, 'e2e'), { force: true })
+      mkdirSync(join(rt, 'e2e'), { recursive: true })
+      symlinkSync(join(rt, 'harness-home', 'future-session'), join(rt, 'e2e', 'home'))
+      expect(() => { assertIsolatedE2ePath(e2ePaths(rt).home, rt) }).toThrow(/dev home/u)
+    } finally {
+      rmSync(base, { recursive: true, force: true })
     }
   })
 })

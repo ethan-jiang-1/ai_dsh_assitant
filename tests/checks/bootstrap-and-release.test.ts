@@ -1,17 +1,23 @@
 /**
  * Pure unit tests for V2 `bootstrap.mjs` legacy/V2 preset cleanup and `checks/release/*` judges.
  */
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   OWNED_PRESET_IDS,
   RETIRED_PRESET_IDS,
+  buildWindowsSpawnSpec,
   checkNodeFloor,
   hasWorkspaceProtocol,
   inspectProfileManifest,
   recordedPid,
+  satisfiesNodeRange,
   stripLegacyPatchBlock,
   stripPresetSelection,
 } from '../../packages/dsh-smart-assistant/bootstrap.mjs'
+import { mkTmpDir, repoRoot } from '../../tools/dev/tmp.ts'
 import { isPluginSubcommand, resolveSessionCwd } from '../../tools/dev/launch-mode.ts'
 import { handoffProblems } from '../../checks/release/handoff-core.ts'
 import { manualBootstrapUnpackProblems, manualProfileCreateProblems, manifestShapeProblems } from '../../checks/release/publish-shape.ts'
@@ -101,8 +107,18 @@ describe('checks/release pure judges', () => {
 
     expect(checkNodeFloor('22.19.0').ok).toBe(false)
     expect(checkNodeFloor('24.8.9').ok).toBe(false)
-    expect(checkNodeFloor('24.9.0').ok).toBe(true)
+    expect(checkNodeFloor('24.22.2').ok).toBe(false)
+    expect(checkNodeFloor('24.22.3').ok).toBe(true)
     expect(checkNodeFloor('24.23.0').ok).toBe(true)
+    expect(checkNodeFloor('25.0.0').ok).toBe(false)
+    expect(checkNodeFloor('26.13.0').ok).toBe(false)
+    expect(checkNodeFloor('26.13.1').ok).toBe(true)
+    expect(satisfiesNodeRange('24.22.2', '^24.22.3 || >=26.13.1')).toBe(false)
+    expect(satisfiesNodeRange('24.22.3-rc.1', '^24.22.3 || >=26.13.1')).toBe(false)
+    expect(satisfiesNodeRange('1.0.0', '>=24.22.3 || ')).toBe(false)
+    expect(satisfiesNodeRange('24.22.3foo', '^24.22.3')).toBe(false)
+    expect(satisfiesNodeRange('25.4.0', '^24.22.3 || >=26.13.1')).toBe(false)
+    expect(satisfiesNodeRange('26.13.1', '^24.22.3 || >=26.13.1')).toBe(true)
   })
 })
 
@@ -142,5 +158,67 @@ describe('BUG-205 & BUG-207 launcher guards', () => {
     expect(resolveSessionCwd({ ...base, forwardedArgs: ['--profile', 'dev', '--port', '0'] })).toBe('/tmp/harness-home/cabinet/desk')
     expect(resolveSessionCwd({ ...base, forwardedArgs: ['plugin', '--profile', 'dev', 'add', 'packages/dsh-smart-assistant'] })).toBe('/tmp/repo')
     expect(resolveSessionCwd({ ...base, explicitCwd: '/tmp/custom-desk', forwardedArgs: ['--profile', 'dev-task', 'ping'] })).toBe('/tmp/custom-desk')
+  })
+})
+
+describe('S8 toolchain/installer hardening (BUG-947/950/951)', () => {
+  it('BUG-947: handoff-scan inspects JS bundles >512 KB and NUL-padded text files, catching embedded secrets', () => {
+    const dir = mkTmpDir('vitest/handoff-scan', 'big-')
+    try {
+      const payload = `${'x'.repeat(650 * 1024)}\n\0\nconst k = "sk-1234567890abcdef1234"\n`
+      writeFileSync(join(dir, 'large-bundle.js'), payload, 'utf8')
+      const res = spawnSync(process.execPath, [join(repoRoot, 'checks/release/handoff-scan.ts'), dir], { encoding: 'utf8' })
+      expect(res.status).toBe(1)
+      expect(`${res.stdout}\n${res.stderr}`).toContain('live secret')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('BUG-950: bootstrap --cleanup-legacy rejects path traversal, reserved profiles, and symlinked patches', () => {
+    const root = mkTmpDir('vitest/bootstrap-legacy', 'trav-')
+    try {
+      const victimDir = join(root, 'victim')
+      const homeDir = join(root, 'bhome')
+      mkdirSync(victimDir, { recursive: true })
+      mkdirSync(join(homeDir, 'profiles', 'assistant'), { recursive: true })
+      writeFileSync(join(victimDir, 'cordis.patch.yml'), '# victim\n[]\n', 'utf8')
+      const bootstrapPath = join(repoRoot, 'packages/dsh-smart-assistant/bootstrap.mjs')
+
+      const trav = spawnSync(process.execPath, [bootstrapPath, '--cleanup-legacy', '--home', homeDir, '--profile', '../../victim'], { encoding: 'utf8' })
+      expect(trav.status).toBe(2)
+      expect(trav.stderr).toContain('invalid profile name')
+
+      const reserved = spawnSync(process.execPath, [bootstrapPath, '--cleanup-legacy', '--home', homeDir, '--profile', 'web'], { encoding: 'utf8' })
+      expect(reserved.status).toBe(2)
+      expect(reserved.stderr).toContain('refusing shipped profile')
+
+      const linkPath = join(homeDir, 'profiles', 'assistant', 'cordis.patch.yml')
+      symlinkSync(join(victimDir, 'cordis.patch.yml'), linkPath)
+      const symRes = spawnSync(process.execPath, [bootstrapPath, '--cleanup-legacy', '--home', homeDir, '--profile', 'assistant'], { encoding: 'utf8' })
+      expect(symRes.status).toBe(2)
+      expect(symRes.stderr).toContain('symlinked profile patch')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('BUG-951: buildWindowsSpawnSpec bypasses shell for JS entries and rejects cmd.exe metacharacters on shims', () => {
+    const jsSpec = buildWindowsSpawnSpec('C:\\tools\\dsh\\cli.js', ['--home', 'C:\\dir & %TEMP%'], 'C:\\node.exe')
+    expect(jsSpec.shell).toBe(false)
+    expect(jsSpec.command).toBe('C:\\node.exe')
+    expect(jsSpec.args[0]).toBe('C:\\tools\\dsh\\cli.js')
+
+    expect(() => buildWindowsSpawnSpec('dsh.cmd', ['--home', 'C:\\x & calc.exe'])).toThrow(/metacharacters/u)
+    expect(() => buildWindowsSpawnSpec('dsh.cmd', ['--home', '%COMSPEC%'])).toThrow(/metacharacters/u)
+    expect(() => buildWindowsSpawnSpec('dsh.cmd', ['--home', 'C:\\x"y'])).toThrow(/metacharacters/u)
+    expect(() => buildWindowsSpawnSpec('dsh&evil.cmd', ['--version'])).toThrow(/unsafe Windows command/u)
+
+    const safeCmd = buildWindowsSpawnSpec('dsh.cmd', ['--profile', 'assistant'])
+    expect(safeCmd.shell).toBe(true)
+    expect(safeCmd.args).toEqual(['"--profile"', '"assistant"'])
+
+    const trailingSlash = buildWindowsSpawnSpec('dsh.cmd', ['--home', 'C:\\dir\\'])
+    expect(trailingSlash.args).toEqual(['"--home"', '"C:\\dir\\\\"'])
   })
 })

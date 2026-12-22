@@ -8,6 +8,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { Script } from 'node:vm'
 import ts from 'typescript'
+import { HEADLESS_CODING_ROWS } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
 import {
   CordisJsExpr,
   guardDirectExecution,
@@ -402,7 +403,7 @@ export function compositionHygieneProblems(input: {
             problems.push(`headless overlay: \`${sectionId}.config\` has drifted from \`preset-cabinet-general\``)
           }
         }
-        for (const removedId of ['tool-goal', 'command-goal', 'command-compact', 'tool-agent-team']) {
+        for (const removedId of HEADLESS_CODING_ROWS) {
           const presetHasIt = presetPlugins.some(r => r.id === removedId && r.disabled !== true)
           if (!presetHasIt && !allHeadlessRows.some(r => r.id === removedId && r.disabled === true)) {
             problems.push(`headless overlay: must disable "${removedId}" to match preset-cabinet-general`)

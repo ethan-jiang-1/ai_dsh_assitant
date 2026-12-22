@@ -37,6 +37,7 @@ import {
   closeSync,
   constants as fsConstants,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -78,30 +79,167 @@ export function stripLegacyPatchBlock(text) {
 export const RETIRED_PRESET_IDS = ['assistant', 'standard', 'ptc', 'minimal', 'cordis']
 export const OWNED_PRESET_IDS = ['assistant', 'cabinet-general', 'cabinet-external', 'cabinet-sealed']
 
-export const MIN_NODE = [24, 9, 0]
+export const DEFAULT_NODE_RANGE = '^24.22.3 || >=26.13.1'
 
 /**
- * Verify Node.js meets the DSH 0.2.2+ runtime floor (`>= 24.9.0`; Node 22 is no longer supported).
+ * Pure dependency-free SemVer range check supporting `||`, whitespace AND comparators,
+ * `^`, `~`, `>=`, `>`, `<=`, `<`, `=`, and exact `x.y.z` (matches Gate 6 / `package.json`).
+ * @param {string} nodeVersion
+ * @param {string} range
+ * @returns {boolean}
+ */
+export function satisfiesNodeRange(nodeVersion, range) {
+  const vm = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(nodeVersion).trim())
+  const rangeText = String(range ?? '').trim()
+  if (vm === null || rangeText === '') return false
+  /** @param {readonly [number, number, number]} a @param {readonly [number, number, number]} b */
+  const cmp = (a, b) => (a[0] !== b[0] ? a[0] - b[0] : (a[1] !== b[1] ? a[1] - b[1] : a[2] - b[2]))
+  /** @type {readonly [number, number, number]} */
+  const have = [Number(vm[1]), Number(vm[2]), Number(vm[3])]
+  /** @param {string} token */
+  const matchToken = (token) => {
+    const t = token.trim()
+    const cm = /^(\^|~|>=|<=|>|<|=)?(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(t)
+    if (cm === null) return false
+    const op = cm[1] ?? '='
+    /** @type {readonly [number, number, number]} */
+    const v = [Number(cm[2]), Number(cm[3] ?? 0), Number(cm[4] ?? 0)]
+    if (op === '>=') return cmp(have, v) >= 0
+    if (op === '>') return cmp(have, v) > 0
+    if (op === '<=') return cmp(have, v) <= 0
+    if (op === '<') return cmp(have, v) < 0
+    if (op === '=') return cmp(have, v) === 0
+    if (op === '~') return have[0] === v[0] && have[1] === v[1] && cmp(have, v) >= 0
+    if (op === '^') {
+      if (cmp(have, v) < 0) return false
+      if (v[0] > 0) return have[0] === v[0]
+      if (v[1] > 0) return have[0] === 0 && have[1] === v[1]
+      return cmp(have, v) === 0
+    }
+    return false
+  }
+  const branches = rangeText.split('||').map(b => b.trim())
+  if (branches.some(b => b === '')) return false
+  return branches.some(branch => branch.split(/\s+/).every(matchToken))
+}
+
+/**
+ * Verify Node.js satisfies `engines.node` (read from `packageManifest` when provided, else `DEFAULT_NODE_RANGE`).
  * Exported so unit tests can prove-it-red without spawning old Node runtimes.
  * @param {string} [nodeVersion]
+ * @param {string} [requiredRange]
  * @returns {{ ok: boolean, message?: string }}
  */
-export function checkNodeFloor(nodeVersion = process.versions.node) {
+export function checkNodeFloor(nodeVersion = process.versions.node, requiredRange = DEFAULT_NODE_RANGE) {
+  const effectiveRange = typeof requiredRange === 'string' && requiredRange.trim() !== ''
+    ? requiredRange.trim()
+    : DEFAULT_NODE_RANGE
   const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(nodeVersion).trim())
   if (match === null) {
-    return { ok: false, message: `Node.js ${String(nodeVersion)} is unparseable; DSH >=0.2.2-rc.5 requires Node.js >= 24.9.0.` }
+    return { ok: false, message: `Node.js ${String(nodeVersion)} is unparseable; required engines.node range is ${effectiveRange}.` }
   }
-  const parsed = [Number(match[1]), Number(match[2]), Number(match[3])]
-  for (let i = 0; i < MIN_NODE.length; i += 1) {
-    const a = parsed[i] ?? 0
-    const b = MIN_NODE[i] ?? 0
-    if (a !== b) {
-      return a > b
-        ? { ok: true }
-        : { ok: false, message: `Node.js ${String(nodeVersion)} is too old; DSH >=0.2.2-rc.5 requires Node.js >= 24.9.0 (Node 22 is no longer supported).` }
-    }
+  if (!satisfiesNodeRange(String(nodeVersion), effectiveRange)) {
+    return { ok: false, message: `Node.js ${String(nodeVersion)} is outside required engines.node range ${effectiveRange}.` }
   }
   return { ok: true }
+}
+
+const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const RESERVED_PROFILES = new Set(['web', 'headless', 'sdk', 'sdk-minimal', 'acp', 'desktop'])
+
+/**
+ * True when `child` equals `parent` or sits beneath it.
+ * @param {string} parent
+ * @param {string} child
+ */
+function isInsideOrEqual(parent, child) {
+  const nested = relative(parent, child)
+  return nested === '' || (!nested.startsWith('..') && !isAbsolute(nested))
+}
+
+/**
+ * Validate profile name and containment under `<home>/profiles`.
+ * Shared between `--cleanup-legacy` early branch and main install pipeline (BUG-950).
+ * @param {string} profileName
+ * @param {string} homePath
+ * @returns {{ ok: true, profilesRoot: string, profileDir: string } | { ok: false, message: string }}
+ */
+export function validateProfileTarget(profileName, homePath) {
+  if (!PROFILE_NAME.test(profileName)) {
+    return {
+      ok: false,
+      message: `invalid profile name ${JSON.stringify(profileName)}; use letters, digits, dot, dash, underscore, starting with a letter or digit`,
+    }
+  }
+  if (RESERVED_PROFILES.has(profileName)) {
+    return { ok: false, message: `refusing shipped profile "${profileName}" — the product owns a custom profile` }
+  }
+  const profilesRoot = join(homePath, 'profiles')
+  const profileDir = resolve(profilesRoot, profileName)
+  if (!isInsideOrEqual(profilesRoot, profileDir) || profilesRoot === profileDir) {
+    return { ok: false, message: `profile path escapes the home: ${profileDir}` }
+  }
+  try {
+    if (lstatSync(profilesRoot).isSymbolicLink()) {
+      return { ok: false, message: `refusing symlinked profiles root: ${profilesRoot}` }
+    }
+  } catch { /* absent */ }
+  try {
+    if (lstatSync(profileDir).isSymbolicLink()) {
+      return { ok: false, message: `refusing symlinked profile directory: ${profileDir}` }
+    }
+  } catch { /* absent */ }
+  return { ok: true, profilesRoot, profileDir }
+}
+
+const WIN_CMD_UNSAFE_RE = /[&|<>^%!"\r\n]/u
+
+/**
+ * Build a safe Windows spawn invocation (BUG-951):
+ * - Direct `.js`/`.cjs`/`.mjs` entrypoints bypass `cmd.exe` completely (`shell: false`).
+ * - `.cmd` shims strictly reject `cmd.exe` metacharacters (`&|<>^%!"\r\n`) in both command and args.
+ * @param {string} command
+ * @param {readonly string[]} args
+ * @param {string} [execPath]
+ * @returns {{ command: string, args: string[], shell: boolean }}
+ */
+export function buildWindowsSpawnSpec(command, args, execPath = process.execPath) {
+  const cmdStr = String(command)
+  if (/\.(?:js|cjs|mjs)$/iu.test(cmdStr)) {
+    return { command: execPath, args: [cmdStr, ...args.map(String)], shell: false }
+  }
+  if (WIN_CMD_UNSAFE_RE.test(cmdStr)) {
+    throw new Error(`Refusing unsafe Windows command token: ${JSON.stringify(cmdStr)}`)
+  }
+  const quoted = args.map((argument) => {
+    const s = String(argument)
+    if (WIN_CMD_UNSAFE_RE.test(s)) {
+      throw new Error(`Refusing unsafe Windows argument containing cmd.exe metacharacters: ${JSON.stringify(s)}`)
+    }
+    // Double trailing backslashes so cmd/CRT argv parsing never treats the closing quote as escaped.
+    return `"${s.replace(/\\+$/u, '$&$&')}"`
+  })
+  return { command: cmdStr, args: quoted, shell: true }
+}
+
+/**
+ * Atomically write `content` to `filePath` without following an existing symlink.
+ * @param {string} filePath
+ * @param {string} content
+ */
+function writePatchAtomically(filePath, content) {
+  let isSymlink = false
+  try { isSymlink = lstatSync(filePath).isSymbolicLink() } catch { /* absent */ }
+  if (isSymlink) {
+    throw new Error(`refusing to write symlinked profile patch at ${filePath}`)
+  }
+  const tmpPath = `${filePath}.${process.pid}.tmp`
+  try {
+    writeFileSync(tmpPath, content, { encoding: 'utf8', flag: 'w' })
+    renameSync(tmpPath, filePath)
+  } finally {
+    if (existsSync(tmpPath)) rmSync(tmpPath, { force: true })
+  }
 }
 
 /**
@@ -213,8 +351,19 @@ const earlyValue = (name) => {
 // still sits in the release directory and can remove the block it once wrote.
 if (argvEarly.includes('--cleanup-legacy')) {
   const profile = earlyValue('--profile') ?? 'assistant'
-  const home = earlyValue('--home') ?? join(homedir(), '.dsh-smart-assistant')
-  const patchPath = join(home, 'profiles', profile, 'cordis.patch.yml')
+  const home = resolve(earlyValue('--home') ?? join(homedir(), '.dsh-smart-assistant'))
+  const validated = validateProfileTarget(profile, home)
+  if (!validated.ok) {
+    console.error(`bootstrap: ${validated.message}`)
+    process.exit(2)
+  }
+  const patchPath = join(validated.profileDir, 'cordis.patch.yml')
+  let patchIsSymlink = false
+  try { patchIsSymlink = lstatSync(patchPath).isSymbolicLink() } catch { /* absent */ }
+  if (patchIsSymlink) {
+    console.error(`bootstrap: refusing symlinked profile patch at ${patchPath}`)
+    process.exit(2)
+  }
   if (!existsSync(patchPath)) {
     console.error(`bootstrap: no profile patch at ${patchPath}; pass --home/--profile or check the install path`)
     process.exit(2)
@@ -231,7 +380,7 @@ if (argvEarly.includes('--cleanup-legacy')) {
   }
   const patched = selection.text
   const hasRow = patched.split('\n').some(line => line.trim() !== '' && !line.trim().startsWith('#'))
-  writeFileSync(patchPath, hasRow ? patched : `${patched.trimEnd()}${patched.trim() === '' ? '' : '\n'}[]\n`, 'utf8')
+  writePatchAtomically(patchPath, hasRow ? patched : `${patched.trimEnd()}${patched.trim() === '' ? '' : '\n'}[]\n`)
   if (result.action === 'removed') console.log(`bootstrap: removed the pre-0.2.0 default-preset block from ${patchPath}`)
   if (selection.action === 'removed') console.log(`bootstrap: removed package-owned preset selection (assistant / cabinet-*) from ${patchPath}`)
   process.exit(0)
@@ -253,27 +402,17 @@ const isWindows = process.platform === 'win32'
  * spaces survive. POSIX keeps the direct spawn (no shell, no quoting ambiguity). Windows with a
  * space-containing `--dsh` path is not claimed: use a PATH command or a wrapper.
  */
-/** @param {readonly string[]} args */
-function toolArgs(args) {
-  return isWindows ? args.map(argument => `"${String(argument).replaceAll('"', '""')}"`) : [...args]
-}
-
-/**
- * @template {object} T
- * @param {T} options
- * @returns {T & { shell?: boolean; windowsHide?: boolean }}
- */
-function toolOptions(options) {
-  return isWindows ? { ...options, shell: true, windowsHide: true } : options
-}
-
 /**
  * @param {string} command
  * @param {readonly string[]} args
  * @param {import('node:child_process').SpawnSyncOptionsWithStringEncoding | import('node:child_process').SpawnSyncOptions} [options]
  */
 function spawnToolSync(command, args, options = {}) {
-  return spawnSync(command, toolArgs(args), toolOptions(options))
+  if (isWindows) {
+    const spec = buildWindowsSpawnSpec(command, args)
+    return spawnSync(spec.command, spec.args, { ...options, shell: spec.shell, windowsHide: true })
+  }
+  return spawnSync(command, [...args], options)
 }
 
 /**
@@ -282,7 +421,11 @@ function spawnToolSync(command, args, options = {}) {
  * @param {import('node:child_process').SpawnOptions} [options]
  */
 function spawnTool(command, args, options = {}) {
-  return spawn(command, toolArgs(args), toolOptions(options))
+  if (isWindows) {
+    const spec = buildWindowsSpawnSpec(command, args)
+    return spawn(spec.command, spec.args, { ...options, shell: spec.shell, windowsHide: true })
+  }
+  return spawn(command, [...args], options)
 }
 
 /**
@@ -363,32 +506,10 @@ const profile = option('--profile') ?? (product ? 'assistant' : 'assistant-stand
 const profilesRoot = join(home, 'profiles')
 const profileDir = resolve(profilesRoot, profile)
 
-/**
- * True when `child` equals `parent` or sits beneath it.
- * @param {string} parent
- * @param {string} child
- */
-function isInsideOrEqual(parent, child) {
-  const nested = relative(parent, child)
-  return nested === '' || (!nested.startsWith('..') && !isAbsolute(nested))
-}
-
-// A profile is a directory name, never a path: reject separators, traversal, and the shipped
-// profile names. The containment check is defence in depth; the recursive profile repair below
-// must never be able to reach outside `<home>/profiles`.
-const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-const RESERVED_PROFILES = new Set(['web', 'headless', 'sdk', 'sdk-minimal', 'acp', 'desktop'])
 if (!stop) {
-  if (!PROFILE_NAME.test(profile)) {
-    console.error(`bootstrap: invalid profile name ${JSON.stringify(profile)}; use letters, digits, dot, dash, underscore, starting with a letter or digit`)
-    process.exit(2)
-  }
-  if (RESERVED_PROFILES.has(profile)) {
-    console.error(`bootstrap: refusing shipped profile "${profile}" — the product owns a custom profile`)
-    process.exit(2)
-  }
-  if (!isInsideOrEqual(profilesRoot, profileDir) || profilesRoot === profileDir) {
-    console.error(`bootstrap: profile path escapes the home: ${profileDir}`)
+  const validated = validateProfileTarget(profile, home)
+  if (!validated.ok) {
+    console.error(`bootstrap: ${validated.message}`)
     process.exit(2)
   }
 }
@@ -441,8 +562,11 @@ function versionAtLeast(version, minimum) {
 }
 
 if (!stop) {
-  const nodeFloor = checkNodeFloor(process.versions.node)
-  if (!nodeFloor.ok) fail(nodeFloor.message ?? 'Node.js >= 24.9.0 is required')
+  const requiredNodeRange = typeof packageManifest?.engines?.node === 'string' && packageManifest.engines.node.trim() !== ''
+    ? packageManifest.engines.node.trim()
+    : DEFAULT_NODE_RANGE
+  const nodeFloor = checkNodeFloor(process.versions.node, requiredNodeRange)
+  if (!nodeFloor.ok) fail(nodeFloor.message ?? `Node.js matching ${requiredNodeRange} is required`)
   const pnpmVersion = toolVersion('pnpm')
   if (pnpmVersion === undefined) {
     fail('pnpm was not found on PATH; install pnpm >= 10.6.0 (or enable corepack) and retry')
@@ -676,7 +800,7 @@ const retiredSelection = stripPresetSelection(legacy.text, { presetIds: RETIRED_
 if (legacy.action === 'removed' || retiredSelection.action === 'removed') {
   const cleaned = retiredSelection.text
   const hasRow = cleaned.split('\n').some(line => line.trim() !== '' && !line.trim().startsWith('#'))
-  writeFileSync(patchPath, hasRow ? cleaned : `${cleaned.trimEnd()}${cleaned.trim() === '' ? '' : '\n'}[]\n`, 'utf8')
+  writePatchAtomically(patchPath, hasRow ? cleaned : `${cleaned.trimEnd()}${cleaned.trim() === '' ? '' : '\n'}[]\n`)
   if (legacy.action === 'removed') console.log('bootstrap: removed the pre-0.2.0 default-preset block; the bundle patch owns the default now')
   if (retiredSelection.action === 'removed') console.log('bootstrap: stripped retired V1 "assistant" preset selection so V2 default (cabinet-general) applies cleanly')
 }
