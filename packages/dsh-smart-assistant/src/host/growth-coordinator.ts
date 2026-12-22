@@ -708,7 +708,9 @@ export class CabinetGrowthCoordinator {
       if (input.signal?.aborted) {
         throw new Error('ingest_knowledge aborted before persistence.')
       }
-      const superseded = findSupersededKnowledgeFile(ingestTarget.dir, input.fileName)
+      // BUG-882: an explicit creation-time supersedeOld:false must not claim (or later perform)
+      // a supersede that the caller opted out of.
+      const superseded = input.supersedeOld === false ? undefined : findSupersededKnowledgeFile(ingestTarget.dir, input.fileName)
       let writtenAbsPath: string | undefined
       let writtenRelPath: string | undefined
       let archivedAbsPath: string | undefined
@@ -765,6 +767,7 @@ export class CabinetGrowthCoordinator {
         ...(superseded !== undefined ? { supersededRelPath: superseded } : {}),
         ...(archivedRelPath !== undefined ? { archivedRelPath } : {}),
         ...(writtenRelPath !== undefined ? { writtenRelPath } : {}),
+        ...(input.supersedeOld !== undefined ? { supersedeOld: input.supersedeOld } : {}),
         chunkCount: readability.chunkCount,
         tocCount: readability.toc.length,
         ...(readability.warning !== undefined ? { readabilityWarning: readability.warning } : {}),
@@ -906,8 +909,9 @@ export class CabinetGrowthCoordinator {
           ...(target.sourceRef !== undefined ? { sourceRef: target.sourceRef } : {}),
           ...(target.sourceCoordinate !== undefined ? { sourceCoordinate: target.sourceCoordinate } : {}),
           sourceAnchor: this.host.deskDir,
-          // BUG-809: the pending→confirm path must apply the same supersede semantics as apply-now.
-          ...(edits?.supersedeOld !== false ? { supersedeStemSibling: true } : {}),
+          // BUG-809 + BUG-882: pending→confirm supersedes by default, but an explicit creation-time
+          // `supersedeOld:false` is remembered on the record; confirm-time edits override it.
+          ...((edits?.supersedeOld ?? target.supersedeOld) !== false ? { supersedeStemSibling: true } : {}),
           indexMeta: {
             id: ingestTarget.collectionId,
             title: target.targetScope === 'shared' ? '全员共享资料库' : `${targetSeat?.displayName ?? target.targetScope}专属资料库`,
@@ -927,6 +931,7 @@ export class CabinetGrowthCoordinator {
           classification: cls,
           targetCollectionId: ingestTarget.collectionId,
           writtenRelPath: relative(this.host.dataDir, res.targetAbsPath).replaceAll('\\', '/'),
+          ...(edits?.supersedeOld !== undefined ? { supersedeOld: edits.supersedeOld } : {}),
           ...(res.supersededRelPath !== undefined ? { supersededRelPath: res.supersededRelPath } : {}),
           ...(res.archivedAbsPath !== undefined ? { archivedRelPath: relative(this.host.dataDir, res.archivedAbsPath).replaceAll('\\', '/') } : {}),
         }

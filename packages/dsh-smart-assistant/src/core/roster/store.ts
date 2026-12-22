@@ -528,7 +528,9 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
 
   // Safe clone strips local `mount` paths and any `confidential` collection when cloning to internal/external.
   const clonedKnowledge = source.knowledge
-    ?.filter(k => k.scope !== 'mount' && (clearance === 'confidential' || k.classification !== 'confidential'))
+    ?.filter(k => k.scope !== 'mount'
+      && !(overrides.dropSeatKnowledge === true && k.scope === 'seat')
+      && (clearance === 'confidential' || k.classification !== 'confidential'))
   const clonedIntegrations = sanitizeRecommendedIntegrations(source.recommendedIntegrations)
 
   return {

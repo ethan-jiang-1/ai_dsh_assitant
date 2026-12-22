@@ -229,4 +229,6 @@ export interface CloneSeatOverrides {
   readonly preset?: CabinetPresetId
   readonly clearance?: ClearanceLevel
   readonly routing?: SeatRoutingContract
+  /** Drop `scope:'seat'` knowledge declarations (the clone route copies no seat knowledge files). */
+  readonly dropSeatKnowledge?: boolean
 }

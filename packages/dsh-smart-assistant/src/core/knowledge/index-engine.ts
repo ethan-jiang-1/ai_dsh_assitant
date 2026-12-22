@@ -4,7 +4,7 @@
  * Mirrors `@deepseek-ai/dsh-session-query-sqlite` (`openAt: 'first-search'`):
  * - Lazily imports Node 24 built-in `node:sqlite` (`DatabaseSync`) on first search — zero external
  *   npm dependencies, zero startup cost when unused.
- * - Uses `PRAGMA application_id` (`0x4341424B` = 'CABK') and `PRAGMA user_version` (`4`) to protect
+ * - Uses `PRAGMA application_id` (`0x4341424B` = 'CABK') and `PRAGMA user_version` (`5`) to protect
  *   unrelated databases and auto-rebuild on schema upgrade or corruption.
  * - Extracts full logical lines via `extractDocumentLines` (no 1,000-line / 64 KB preview clamp),
  *   detects unextractable PDFs honestly (`extractable: false`), builds deterministic 0-token L1
@@ -29,7 +29,7 @@ export type { KnowledgeSearchHit } from '../types.ts'
 
 /** SQLite application id ('CABK') identifying disposable Cabinet KB derived caches. */
 export const CABINET_KB_SQLITE_APPLICATION_ID = 0x4341424B
-export const CABINET_KB_SQLITE_SCHEMA_VERSION = 4
+export const CABINET_KB_SQLITE_SCHEMA_VERSION = 5
 
 /** Raised when the configured kb-index path is a database this package must not touch (BUG-702). */
 class ForeignKnowledgeIndexError extends Error {}
@@ -298,9 +298,24 @@ export function inspectKnowledgeDocumentReadability(absolutePath: string): Knowl
   }
 }
 
-/** Build TF-preserving space-separated CJK 2-gram + ASCII token stream for FTS5 indexing (BUG-443). */
+const INDEX_CJK_RUN_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/gu
+
+/**
+ * BUG-857: the query side emits a single-char token for a one-character CJK run, while the
+ * indexing stream only stored 2-grams. Add CJK unigrams to the index stream so `税` can match
+ * `增值税` (both FTS5 and the pure-JS fallback consume this same stream).
+ */
+function knowledgeIndexTokens(text: string): readonly string[] {
+  const tokens = [...tokenizeLexicalStream(text)]
+  for (const match of text.matchAll(INDEX_CJK_RUN_RE)) {
+    for (const ch of match[0]) tokens.push(ch)
+  }
+  return tokens
+}
+
+/** Build TF-preserving space-separated CJK 2-gram + unigram + ASCII token stream for FTS5 indexing (BUG-443/857). */
 function toFtsTokens(text: string): string {
-  return tokenizeLexicalStream(text).join(' ')
+  return knowledgeIndexTokens(text).join(' ')
 }
 
 const MAX_FTS_QUERY_TERMS = 24
@@ -772,7 +787,7 @@ export class CabinetKnowledgeIndex {
       if (!extracted.ok || isUnextractablePdfLines(extracted.format, extracted.lines)) continue
       const { chunks } = chunkDocumentLines(extracted.lines, extracted.format)
       for (const chunk of chunks) {
-        const stream = tokenizeLexicalStream(`${file.relativePath} ${file.collection.title} ${chunk.sectionPath} ${chunk.text}`)
+        const stream = knowledgeIndexTokens(`${file.relativePath} ${file.collection.title} ${chunk.sectionPath} ${chunk.text}`)
         let tfMatches = 0
         const matchedUnique = new Set<string>()
         for (const tok of stream) {

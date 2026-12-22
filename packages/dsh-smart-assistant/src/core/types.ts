@@ -197,6 +197,8 @@ export interface GrowthProposalRecord {
   readonly trust?: KnowledgeTrust
   readonly supersededRelPath?: string
   readonly archivedRelPath?: string
+  /** Creation-time `supersedeOld` choice kept through pending → confirm (BUG-882). */
+  readonly supersedeOld?: boolean
   readonly chunkCount?: number
   readonly tocCount?: number
   readonly readabilityWarning?: string

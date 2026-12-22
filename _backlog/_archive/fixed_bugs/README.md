@@ -209,6 +209,11 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-849](BUG-849-accounting-paren-currency-unit-negative-missed.md) | 会计括号内带单位字（`(500元)`）不被当作负数：负声明永远对不上，正声明反被证明 | 2026-12-22 |
 | [BUG-850](BUG-850-receipt-row-tolocalestring-tiny-value-shows-zero.md) | host-recomputed 回执行用 `toLocaleString` 把 1e-21 显示成 `0`：绿色复算表数值与正文不符 | 2026-12-22 |
 | [BUG-851](BUG-851-citation-path-spelling-check-read-parity.md) | `checkCitations` 接受 `./a.md` / `sub/../a.md` / 绝对路径 / `//` / 反斜杠，`readCitedSource` 一律 `invalid` | 2026-12-22 |
+| [BUG-855](BUG-855-knowledge-walk-default-depth-six-hides-docs.md) | `walkKnowledgeDirectoryTree` 默认 maxDepth=6 静默隐藏 7 层及更深的文档：kb_search 搜不到、docCount 少算 | 2026-12-22 |
+| [BUG-856](BUG-856-duplicate-collection-root-self-excludes.md) | 两个 `collections[]` 条目指向同一根目录会互相把对方根加入 excludedRoots：整目录搜不到 | 2026-12-22 |
+| [BUG-857](BUG-857-cjk-single-char-query-never-matches.md) | 单字中文查询永远 0 命中：查询侧发单字 token，FTS 索引只有 CJK 2-gram | 2026-12-22 |
+| [BUG-860](BUG-860-import-seat-keeps-source-knowledge-path.md) | importSeatPackage 保留源席 `scope:seat` 知识 path（`advisors/<旧id>/knowledge`）：文件拷到新席目录，声明在解析时被静默丢弃 | 2026-12-22 |
+| [BUG-882](BUG-882-pending-knowledge-confirm-forgets-supersede-optout.md) | 待确认 knowledge 提案忘记创建时 `supersedeOld:false`：确认（无 edits）仍把旧版 sibling 归档 | 2026-12-22 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

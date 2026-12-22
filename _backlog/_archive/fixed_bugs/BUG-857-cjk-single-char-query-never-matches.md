@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-857：单字中文查询永远 0 命中：查询侧发单字 token，FTS 索引只有 CJK 2-gram
 
-> 严重级别：P2（`kb_search` 查单个汉字（如「税」）永远 0 命中，尽管文档含「增值税」；两种后端同病）｜发现：2026-12-22（Round-5 对抗审计）｜状态：排查中
+> 严重级别：P2（`kb_search` 查单个汉字（如「税」）永远 0 命中，尽管文档含「增值税」；两种后端同病）｜发现：2026-12-22（Round-5 对抗审计）｜状态：已修 ｜ 审查：agent — tests/core/round5-s3-knowledge-residual.spec.ts + tests/host/round5-s3-pending-supersede.spec.ts 17/17 绿（修前 11 红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -45,3 +45,10 @@ indexed CJK stream for 增值税 (first 8): [ '增值', '值税' ]
 - 方案 A：索引 stream 也发 CJK 单字（fallback set 同步），并 bump schema 版本触发重索引。代价：FTS 索引变大，BM25 长度归一变化。
 - 方案 B：搜索时若 query 全是单字 CJK，则走 chunk 文本 `LIKE '%税%'` 的子串扫描。代价：单独代码路径 + 扫描成本。
 - 方案 C：把 1 字查询扩展成包含它的所有 2-gram。代价：不可行（组合爆炸），仅作否决记录。
+
+## 修好定义
+
+- 值域：单字 CJK 查询（`税`）命中；多字 CJK（`增值税`）与英文查询不受影响。`it('BUG-857 值域: 单字 CJK 查询命中')`
+- 表示：`tokenizeLexical` 查询侧不变（单字仍单字、多字仍 2-gram），索引侧补 CJK 单字 stream；两后端同结果。`it('BUG-857 表示: 多字 CJK 与英文查询不受影响')`
+- 时序：`rebuild()` 后单字查询仍命中（schema version 4→5 自动重建旧库）。`it('BUG-857 时序: 重建索引后单字查询仍命中')`
+- 相反证据：`docs/contracts/data-model.md:17` kb_search 合同；`host/verify-tool.ts:873` 的 query 描述；旧 recall 测试保持绿。

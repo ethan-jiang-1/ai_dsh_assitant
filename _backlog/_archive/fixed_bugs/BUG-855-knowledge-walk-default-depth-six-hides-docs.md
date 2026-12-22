@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-855：`walkKnowledgeDirectoryTree` 默认 maxDepth=6 静默隐藏 7 层及更深的文档：kb_search 搜不到、docCount 少算
 
-> 严重级别：P2（无 warning/sentinel 的静默截断：深度 ≥7 的知识文档永远不可检索）｜发现：2026-12-22（Round-5 对抗审计）｜状态：排查中
+> 严重级别：P2（无 warning/sentinel 的静默截断：深度 ≥7 的知识文档永远不可检索）｜发现：2026-12-22（Round-5 对抗审计）｜状态：已修 ｜ 审查：agent — tests/core/round5-s3-knowledge-residual.spec.ts + tests/host/round5-s3-pending-supersede.spec.ts 17/17 绿（修前 11 红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -43,3 +43,10 @@ collections: [ { id: 'handbook', docCount: 1, ... } ]
 - 方案 A：知识遍历去掉默认深度上限（或 `collectFilesForCollection` 显式传大值）；walker 已跳过 symlink，无环风险。代价：极深目录每次搜索的 stat 成本。
 - 方案 B：保留上限但把截断事实 surface 出来（search 返回 `truncated` / 集合带 warning）。代价：诚实但文档仍搜不到。
 - 方案 C：默认提到 24 并加 B 的 sentinel。代价：折中。
+
+## 修好定义
+
+- 值域：深度 7 的文档计入 `docCount` 并可被 `kb_search` 命中；深度 6 对照仍命中；`docCount` 不再少算。`it('BUG-855 值域: 7 层文档计入 docCount 并可检索')`
+- 表示：不传 `maxDepth` 时无默认深度截断；显式 `maxDepth` 仍限制遍历（既有选项语义保留）。`it('BUG-855 表示: 显式 maxDepth 仍限制遍历')`
+- 时序：初始搜索后新增深度 7 文档 → 再次 `resolveSeatKnowledgeCollections` + search 命中。`it('BUG-855 时序: 深文档加入后重新搜索可命中')`
+- 相反证据：`docs/contracts/data-model.md:17`（shared/knowledge 可由 kb_search 检索）合同赢；无旧断言依赖 6 层截断。

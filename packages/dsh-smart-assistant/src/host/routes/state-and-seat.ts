@@ -620,6 +620,9 @@ export async function handlePostSeat(
       const cloned = cloneSeatSafe(source, {
         id: newId,
         displayName,
+        // The clone route copies no seat-private knowledge files, so a `scope:'seat'` declaration
+        // pointing at the source seat's knowledge dir would be a dead path (BUG-860 sibling).
+        dropSeatKnowledge: true,
         ...(typeof body.roleSummary === 'string' && body.roleSummary.trim() !== '' ? { roleSummary: body.roleSummary.trim() } : {}),
         ...(typeof body.badge === 'string' && body.badge.trim() !== '' ? { badge: sliceBadge(body.badge) } : {}),
         ...(typeof body.color === 'string' && body.color.trim() !== '' ? { color: body.color.trim() } : {}),

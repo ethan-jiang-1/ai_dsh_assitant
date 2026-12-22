@@ -304,11 +304,31 @@ export function importSeatPackage(options: {
     return corrupt(`seat "${targetId}" already exists in "${dataDir}" (pass --id <new-id> to rename)`)
   }
 
+  // BUG-860: files are copied to `advisors/<targetId>/knowledge`, so a portable seat's
+  // `scope:seat` knowledge path that still names the SOURCE seat id must be rewritten to the
+  // target id (otherwise the resolver silently drops the declaration).
+  const sourceSeatId = typeof rawRec.id === 'string' ? rawRec.id.trim() : ''
+  const rewriteSeatKnowledge = (knowledge: SeatSpec['knowledge']): SeatSpec['knowledge'] => {
+    if (knowledge === undefined || sourceSeatId === '' || sourceSeatId === targetId) return knowledge
+    const oldPrefix = `advisors/${sourceSeatId}/knowledge`
+    const newPrefix = `advisors/${targetId}/knowledge`
+    return knowledge.map((entry) => {
+      if (entry.scope !== 'seat') return entry
+      const normalized = entry.path.replaceAll('\\', '/').replace(/^\.\//u, '')
+      if (normalized === oldPrefix) return { ...entry, path: newPrefix }
+      if (normalized.startsWith(`${oldPrefix}/`)) {
+        return { ...entry, path: `${newPrefix}${normalized.slice(oldPrefix.length)}` }
+      }
+      return entry
+    })
+  }
   // BUG-687: imported packages may not carry delegation authority or local runtime identity. These
   // fields belong to the local principal's topology, never to a distributable seat template.
   const { retiredSessionIds: _retiredSessionIds, ...importedWithoutRuntime } = parsed.value.seat
+  const importedKnowledge = rewriteSeatKnowledge(importedWithoutRuntime.knowledge)
   const importedSeat: SeatSpec = {
     ...importedWithoutRuntime,
+    ...(importedKnowledge !== undefined ? { knowledge: importedKnowledge } : {}),
     canDispatch: false,
     canConsult: [],
   }

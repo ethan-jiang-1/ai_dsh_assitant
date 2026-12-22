@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-882：待确认 knowledge 提案忘记创建时 `supersedeOld:false`：确认（无 edits）仍把旧版 sibling 归档
 
-> 严重级别：P2（创建期显式 `supersedeOld:false` 的 pending 提案，确认时不带 edits 仍按默认 supersede 归档旧文件）｜发现：2026-12-22（Round-5 对抗审计）｜状态：排查中
+> 严重级别：P2（创建期显式 `supersedeOld:false` 的 pending 提案，确认时不带 edits 仍按默认 supersede 归档旧文件）｜发现：2026-12-22（Round-5 对抗审计）｜状态：已修 ｜ 审查：agent — tests/core/round5-s3-knowledge-residual.spec.ts + tests/host/round5-s3-pending-supersede.spec.ts 17/17 绿（修前 11 红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -46,3 +46,10 @@ after confirm: old still exists=false
 - 方案 A：在 `GrowthProposalRecord` 持久化创建期 `supersedeOld`，confirm 取 `edits?.supersedeOld ?? target.supersedeOld ?? true`。代价：新持久字段要加校验/加载/往返与预览展示。
 - 方案 B：把 `supersedeOld` 定为 confirm-time-only（创建期忽略并在 schema/UI 说明）。代价：改变已文档化的调用方契约。
 - 方案 C：确认时只归档创建期快照的 `supersededRelPath`，除非 `edits.supersedeOld === true`。代价：错过创建后新增的 sibling，但兑现创建期 false 且预览真实。
+
+## 修好定义
+
+- 值域：创建 pending 时显式 `supersedeOld:false` → 确认（无 edits）后旧版 sibling 仍存在（不再被归档）。`it('BUG-882 值域: 创建期 supersedeOld:false 在确认后仍保留旧版')`
+- 表示：确认时 `edits.supersedeOld:true` 可覆盖创建期的 false → 旧版被归档；创建期缺省仍按默认 true。`it('BUG-882 表示: 创建期 false 可被确认 edits.supersedeOld:true 覆盖')`
+- 时序：未给 `supersedeOld` 的 pending 确认仍按默认归档旧版（BUG-809 行为保持）。`it('BUG-882 时序: 未给 supersedeOld 时确认仍按默认归档旧版')`
+- 相反证据：BUG-809 回归（`resolveProposal(id,'confirm',{supersedeOld:false})`）保留；`docs/contracts/data-model.md:17` 的 supersede 语义合同。

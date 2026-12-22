@@ -27,12 +27,8 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-855](BUG-855-knowledge-walk-default-depth-six-hides-docs.md) | P2 | audit | 排查中 | `walkKnowledgeDirectoryTree` 默认 maxDepth=6 静默隐藏 7 层及更深的文档：kb_search 搜不到、docCount 少算 |
-| [BUG-856](BUG-856-duplicate-collection-root-self-excludes.md) | P2 | audit | 排查中 | 两个 `collections[]` 条目指向同一根目录会互相把对方根加入 excludedRoots：整目录搜不到 |
-| [BUG-857](BUG-857-cjk-single-char-query-never-matches.md) | P2 | audit | 排查中 | 单字中文查询永远 0 命中：查询侧发单字 token，FTS 索引只有 CJK 2-gram |
 | [BUG-858](BUG-858-routine-cron-canonicalization-sync-churn.md) | P2 | audit | 排查中 | DSH 规范化 cron 表达式后 `routineScheduleMatchesSpec` 原样字符串比较：每次 sync 都删除重建日程 |
 | [BUG-859](BUG-859-routine-fractional-time-sync-churn.md) | P2 | audit | 排查中 | `09:00:00.5` 这类小数秒 routine time 被 DSH 存成 `.500`：matcher 只剥 `.000` → 每次 sync 删除重建 |
-| [BUG-860](BUG-860-import-seat-keeps-source-knowledge-path.md) | P2 | audit | 排查中 | importSeatPackage 保留源席 `scope:seat` 知识 path（`advisors/<旧id>/knowledge`）：文件拷到新席目录，声明在解析时被静默丢弃 |
 | [BUG-861](BUG-861-routine-timezone-accepted-but-dsh-rejects.md) | P2 | audit | 排查中 | parseRoutineSpec 接受 DSH 会拒的时区拼写（EST/CET/GMT/+08:00）与 cron 别名（mon-fri）：创建保存后同步抛错回滚 |
 | [BUG-862](BUG-862-node-runtime-range-check-ignores-patch-disjuncts.md) | P2 | gate | 排查中 | `nodeRuntimeProblems` 只比首个 major.minor：Node 24.22.2 / 25.0.0 / 26.13.0 都不满足 `engines.node` 却判绿 |
 | [BUG-863](BUG-863-verify-fast-skips-gate07-static-checks.md) | P2 | gate | 排查中 | `pnpm verify --fast` 整条跳过 Gate 07，连便宜的 `clientScriptSafetyProblems` 静态门也一并丢 |
@@ -53,7 +49,6 @@
 | [BUG-879](BUG-879-growth-active-proposals-slice-hides-oldest-pending.md) | P2 | audit | 排查中 | `selectActiveGrowthProposals` 的 `.slice(-8)` 截掉最老的 pending：第 9 条起在 state/growth 路由里永久消失 |
 | [BUG-880](BUG-880-corrupt-growth-proposals-loads-empty-then-wipes.md) | P2 | audit | 排查中 | 损坏的 `growth-proposals.json` 静默 load 成 `[]`、下一次 save 覆盖全部旧提案（无 quarantine / fail-closed） |
 | [BUG-881](BUG-881-utf16-truncation-lone-surrogate-emoji-bullet.md) | P2 | audit | 排查中 | 记忆提案溯源按 UTF-16 code unit 截断：`sourceQuote` 留存孤立代理项，111 个 emoji 的 bullet 被 220 上限拒绝 |
-| [BUG-882](BUG-882-pending-knowledge-confirm-forgets-supersede-optout.md) | P2 | contract | 排查中 | 待确认 knowledge 提案忘记创建时 `supersedeOld:false`：确认（无 edits）仍把旧版 sibling 归档 |
 
 ## 缺陷卡模板
 

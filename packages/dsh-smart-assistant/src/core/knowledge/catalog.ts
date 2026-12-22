@@ -304,7 +304,8 @@ export function walkKnowledgeDirectoryTree(
     readonly onFile: (fullPath: string, name: string, st: Stats) => void
   },
 ): void {
-  const maxDepth = opts.maxDepth ?? 6
+  // BUG-855: no silent default depth cap — a knowledge collection's whole tree is searchable.
+  const maxDepth = opts.maxDepth ?? Number.POSITIVE_INFINITY
   const walk = (dir: string, depth: number): void => {
     if (depth > maxDepth || opts.shouldStop?.() === true) return
     let entries
@@ -446,10 +447,30 @@ export function discoverKnowledgeDirectory(
           })
         }
         if (out.length > 0) {
+          // BUG-856 follow-up: two entries with the same normalized root must not weaken each
+          // other's metadata. Merge equal-root classification/trust/untrustedFiles to the
+          // strictest declaration before computing nested exclusions (a public alias must not
+          // mask a confidential sibling).
+          const byRoot = new Map<string, ResolvedKnowledgeCollection[]>()
+          for (const col of out) byRoot.set(col.rootPath, [...(byRoot.get(col.rootPath) ?? []), col])
+          const mergedOut = out.map((col) => {
+            const group = byRoot.get(col.rootPath) ?? [col]
+            if (group.length < 2) return col
+            const strictest: KnowledgeClassification = group.some(c => c.classification === 'confidential')
+              ? 'confidential'
+              : group.some(c => c.classification === 'internal') ? 'internal' : 'public'
+            const anyUntrusted = group.some(c => c.trust === 'external-untrusted')
+            return {
+              ...col,
+              classification: strictest,
+              trust: anyUntrusted ? ('external-untrusted' as const) : col.trust,
+              untrustedFiles: [...new Set(group.flatMap(c => c.untrustedFiles))],
+            }
+          })
           // BUG-677: a parent collection (e.g. path ".") must not enumerate nested collections.
-          return out.map((col) => {
-            const excludedRoots = out
-              .filter(other => other !== col && isInsideDir(other.rootPath, col.rootPath))
+          return mergedOut.map((col) => {
+            const excludedRoots = mergedOut
+              .filter(other => other !== col && other.rootPath !== col.rootPath && isInsideDir(other.rootPath, col.rootPath))
               .map(other => other.rootPath)
             return excludedRoots.length > 0 ? { ...col, excludedRoots } : col
           })
