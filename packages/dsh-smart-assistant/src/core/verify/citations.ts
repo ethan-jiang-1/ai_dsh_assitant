@@ -13,6 +13,7 @@
  *
  * @module src/core/verify/citations
  */
+import { existsSync } from 'node:fs'
 import { extname, isAbsolute, join, relative } from 'node:path'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
@@ -130,6 +131,44 @@ export function citationPathCandidates(filePath: string): readonly string[] {
   }
 }
 
+/**
+ * Resolve one citation path candidate to a workspace-relative branded path (BUG-851).
+ * Shared by `checkCitations` and `readCitedSource` so both accept the same path spellings:
+ * `./a.md`, `sub/../a.md`, `sub//inner.md`, workspace-absolute and backslash spellings.
+ *
+ * @param workspace - Absolute workspace root.
+ * @param candidate - A candidate from {@link citationPathCandidates}.
+ * @returns The relative branded path, or undefined when outside/invalid.
+ */
+export function resolveCitationCandidate(workspace: string, candidate: string): RelativePath | undefined {
+  const absolute = isAbsolute(candidate) ? candidate : join(workspace, candidate)
+  const rel = relative(workspace, absolute)
+  // Only an actual parent-directory escape (`..` or `../…`), not a legal file name like `..hidden.md`.
+  if (rel === '..' || rel.startsWith('../') || rel.startsWith('..\\')) return undefined
+  const relativePath = asRelativePath(rel.split('\\').join('/'))
+  return relativePath.kind === 'ok' ? relativePath.value : undefined
+}
+
+/**
+ * Resolve a citation's raw file path to an absolute workspace path using the same spelling
+ * candidates as {@link checkCitations} / `readCitedSource` (BUG-851 SSOT for verify-tool's
+ * hard-guard and confidential-taint path consumers).
+ *
+ * @param workspace - Absolute workspace root.
+ * @param filePath - Raw citation file path.
+ * @returns Absolute path, or undefined when no candidate stays inside the workspace.
+ */
+export function resolveCitationWorkspacePath(workspace: string, filePath: string): string | undefined {
+  const valid: string[] = []
+  for (const candidate of citationPathCandidates(filePath)) {
+    const resolved = resolveCitationCandidate(workspace, candidate)
+    if (resolved !== undefined) valid.push(join(workspace, resolved))
+  }
+  // Prefer a candidate that actually exists (BUG-797/804: `%20` decodes to a real file; a literal
+  // `%` filename also stays readable). Fall back to the first syntactically valid candidate.
+  return valid.find(path => existsSync(path)) ?? valid[0]
+}
+
 function normalizeSectionToken(raw: string): string {
   return safeDecodeFragment(raw)
     .replace(/^#/, '')
@@ -179,18 +218,12 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
     let sawOutside = false
     let sawUnreadable = false
     for (const candidate of citationPathCandidates(locator.filePath)) {
-      const absolute = isAbsolute(candidate) ? candidate : join(workspace, candidate)
-      const rel = relative(workspace, absolute)
-      if (rel.startsWith('..')) {
+      const relativePath = resolveCitationCandidate(workspace, candidate)
+      if (relativePath === undefined) {
         sawOutside = true
         continue
       }
-      const relativePath = asRelativePath(rel.split('\\').join('/'))
-      if (relativePath.kind !== 'ok') {
-        sawOutside = true
-        continue
-      }
-      const fileRes = fs.resolveRegularFile(relativePath.value)
+      const fileRes = fs.resolveRegularFile(relativePath)
       if (fileRes.kind === 'absent') continue
       if (fileRes.kind === 'escaped') {
         sawOutside = true
@@ -200,7 +233,7 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
         sawUnreadable = true
         continue
       }
-      branded = relativePath.value
+      branded = relativePath
       resolvedFile = fileRes.value
       break
     }

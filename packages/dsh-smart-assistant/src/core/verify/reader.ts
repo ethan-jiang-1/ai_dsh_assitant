@@ -9,7 +9,7 @@
 import { extname } from 'node:path'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath, type RelativePath } from '../safety/paths.ts'
-import { citationPathCandidates, parseCitationLocator } from './citations.ts'
+import { citationPathCandidates, parseCitationLocator, resolveCitationCandidate } from './citations.ts'
 import { extractDocumentLines, extractDocumentText, formatDocumentLineWindow, isBinaryDocumentExtension } from './document-reader.ts'
 import type { DeliverableBundleView, DeliverableFileView } from '../types.ts'
 
@@ -273,9 +273,13 @@ export function readCitedSource(
   const relativeCandidates: RelativePath[] = []
   let invalidReason: string | undefined
   for (const candidate of citationPathCandidates(parsed.file)) {
+    const resolvedPath = resolveCitationCandidate(workspace, candidate)
+    if (resolvedPath !== undefined) {
+      relativeCandidates.push(resolvedPath)
+      continue
+    }
     const rel = asRelativePath(candidate)
-    if (rel.kind === 'ok') relativeCandidates.push(rel.value)
-    else invalidReason ??= rel.reason
+    if (rel.kind !== 'ok') invalidReason ??= rel.reason
   }
   if (relativeCandidates.length === 0) {
     return { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${invalidReason ?? parsed.file}` }

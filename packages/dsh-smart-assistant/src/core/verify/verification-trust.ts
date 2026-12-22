@@ -52,9 +52,19 @@ const AFTER_YI_COMPOUND_RE = /^[\d兆万千百十]/u
  * - Branch 3 captures optional minus, unsigned mantissa (with optional comma groups & fraction),
  *   and optional tight scientific exponent (`1e-21`, `12.5e3`).
  */
+const DATE_TIME_SUFFIX = String.raw`(?:(?:T\s*)?\s*\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?|\s*(?:上午|下午|凌晨|早上|晚上|中午)?\s*\d{1,2}\s*[时点時]\s*(?:\d{1,2}\s*分?)?(?:\s*\d{1,2}\s*秒)?)?`
+
 const DOCUMENT_NUMBER_SCAN_RE = new RegExp(
   [
     String.raw`\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?!\d|\.\d)`,
+    // BUG-848: CJK dates (`2026年12月3日`, `2026年度`, `2026年12月3号`) and slash dates
+    // (`2026/12/03`, `2026 / 12 / 03`, full-width `／`) are dates, not numeric evidence.
+    // Bare month/day fragments (`12月`, `3日`) are matched too; a preceding-digit lookbehind
+    // keeps `500 日元` / `3 个月` / `5 年` out of the date branches.
+    String.raw`(?<!\d)\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?${DATE_TIME_SUFFIX}`,
+    String.raw`\d{4}\s*[/／]\s*\d{1,2}(?:\s*[/／]\s*\d{1,2})?${DATE_TIME_SUFFIX}(?!\d|\.\d)`,
+    String.raw`(?<!\d)\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?`,
+    String.raw`(?<!\d)\d{1,2}\s*(?:日|号)(?!\p{L})`,
     String.raw`\d+(?:\.\d+){2,}`,
     String.raw`(-?)(\d+(?:,\d+)*(?:\.\d+)?)([eE][+-]?\d+)?`,
   ].join('|'),
@@ -69,7 +79,7 @@ function normalizeForNumberScan(text: string): string {
   norm = norm.replace(/[$¥€£￥]\s*-\s*(?=\d)/gu, '-')
   // Accounting parentheses denote negation in both directions (`(500) 万元` = -5,000,000, `(500e3)` = -500,000).
   // Keep a leading space to isolate from preceding digits and no trailing space so post-paren units attach.
-  norm = norm.replace(/[（(]\s*[$¥€£￥]?\s*(\d+(?:,\d+)*(?:\.\d+)?(?:[eE][+-]?\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, ' -$1')
+  norm = norm.replace(/[（(]\s*[$¥€£￥]?\s*(\d+(?:,\d+)*(?:\.\d+)?(?:[eE][+-]?\d+)?(?:\s*(?:[万亿兆千百十](?:\s*(?:人民币|美元|港元|欧元|日元|英镑|元|圆|块))?|人民币|美元|港元|欧元|日元|英镑|元|圆|块))?)\s*[)）]/gu, ' -$1')
   return norm
 }
 
@@ -138,6 +148,24 @@ export function numbersMatchWithinTolerance(actual: number, expected: number): b
   if (actual === 0) return false
   if (Math.sign(actual) !== Math.sign(expected)) return false
   return Math.abs(actual - expected) <= Math.abs(expected) * RELATIVE_TOLERANCE
+}
+
+/**
+ * Format a host-verified number for a receipt/verification row (BUG-850). `toLocaleString`
+ * rounds tiny non-zero values to "0" — if the formatted string does not round-trip back to the
+ * value within the same tolerance, fall back to the exact `String(value)`.
+ *
+ * @param value - Verified numeric value.
+ * @returns Display string that still denotes the verified value.
+ */
+export function formatVerifiedNumber(value: number): string {
+  if (!Number.isFinite(value)) return String(value)
+  const formatted = value.toLocaleString('en-US')
+  const parsed = Number(formatted.replaceAll(',', ''))
+  if (!Number.isFinite(parsed)) return String(value)
+  if (parsed === 0 && value !== 0) return String(value)
+  if (Math.abs(parsed - value) > Math.abs(value) * RELATIVE_TOLERANCE) return String(value)
+  return formatted
 }
 
 /**

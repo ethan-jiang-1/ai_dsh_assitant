@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-849：会计括号内带单位字（`(500元)`）不被当作负数：负声明永远对不上，正声明反被证明
 
-> 严重级别：P2（`(500元)` 仍按 +500 入账，负声明判不通过、正声明被判 host-recomputed）｜发现：2026-12-22（Round-5 对抗审计）｜状态：排查中
+> 严重级别：P2（`(500元)` 仍按 +500 入账，负声明判不通过、正声明被判 host-recomputed）｜发现：2026-12-22（Round-5 对抗审计）｜状态：已修 ｜ 审查：agent — tests/core/round5-s2-verify-trust.spec.ts + tests/host/round5-s2-verify-receipt-formatter.spec.ts 20/20 绿（修前 11 红），fresh-context 对抗复核 PASS（残余歧义已记录） ｜ 去向：none
 
 ## 抓法
 
@@ -44,3 +44,10 @@ DIFF paren+currency+元 -1200: text="亏损 (¥1,200元)" value=-1200 actual=fal
 - 方案 A：把常见货币/单位字（`元|圆|块|人民币|美元|港元|欧元`）加进 `verification-trust.ts:72` 括号内的单位交替。代价：清单维护，未知字仍漏。
 - 方案 B：对「可选货币 + 数字 + 可选单位词」的括号组统一归一化为 `-` 前缀并丢弃右括号。代价：要避免把 `(见 500 页)` 这类散文括号当负数。
 - 方案 C：抽一个小 tokenizer 读括号内数字表达式（尾部单位按白名单），同一 tokenizer 可顺带修 BUG-848。代价：代码量更大。
+
+## 修好定义
+
+- 值域：括号内带 `元/圆/块/万元/人民币/美元/港元/欧元` 的数字按负数解析；`(500元)` 对 -500 为 true、对 +500 为 false；`(500万元)` → -5,000,000；`(¥1,200元)` → -1200。`it('BUG-849 值域: 括号内带单位仍按负数')`
+- 表示：括号内单位（元/万元/人民币）与括号外单位（`(500) 万元`）同判。`it('BUG-849 表示: 括号内外单位写法同判')`
+- 时序：`crossCheckDeclaredNumbers` 对负声明给 verified、对正声明给 mismatch。`it('BUG-849 时序: 括号带单位的负声明可被 host-recomputed 接受')`
+- 相反证据：`tests/core/round4-r4-verify-numbers.spec.ts:125/135` 的 BUG-801 不变量保留并扩展，不改旧断言。

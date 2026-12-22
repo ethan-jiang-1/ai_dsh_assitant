@@ -11,6 +11,7 @@ import {
   DELIVERABLES_ROOT,
   assessSeatVerification,
   checkArithmetic,
+  formatVerifiedNumber,
   isBinaryDocumentExtension,
   parseCitationLocator,
   readCitedSource,
@@ -310,8 +311,8 @@ export function parseDeliverableVerification(
           : []),
       ]
       : [arithmetic.kind === 'corrupt' ? `算术复核无法执行：${arithmetic.reason}` : `算术复核结论：${arithmetic.kind}`]
-  for (const entry of totals) internalRows.push({ label: entry.label, value: entry.value.toLocaleString('en-US'), source: 'total' })
-  for (const entry of figures) internalRows.push({ label: entry.label, value: entry.value.toLocaleString('en-US'), source: 'figure' })
+  for (const entry of totals) internalRows.push({ label: entry.label, value: formatVerifiedNumber(entry.value), source: 'total' })
+  for (const entry of figures) internalRows.push({ label: entry.label, value: formatVerifiedNumber(entry.value), source: 'figure' })
   if (internalRows.length === 0 && malformedProblems.length === 0) return undefined
   // BUG-116/135/367: the host re-derives what it can; seat-written `checks[]` never earn `ok: true`
   // even when sharing a label with a verified figure, `rec.summary` never overrides host header, and

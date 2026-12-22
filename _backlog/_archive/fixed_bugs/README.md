@@ -205,6 +205,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-853](BUG-853-backslash-collection-path-drops-untrusted-files.md) | index.yaml 用反斜杠拼写集合路径时 ingest 丢失 `untrustedFiles` 登记：不可信文档变 curated | 2026-12-22 |
 | [BUG-854](BUG-854-ingest-slug-last-two-dir-collision-supersedes.md) | ingest 来源 slug 只哈希末两级目录 + 叶子：两个深层来源撞 slug，后者把前者当同源更新覆盖归档 | 2026-12-22 |
 | [BUG-868](BUG-868-export-seat-stale-outdir-leaks-other-seat-skill.md) | `cabinet:export-seat` 复用旧 outDir 时静默合并陈旧文件：别的席位私有 skill 泄进本次「已剥离」的导出包 | 2026-12-22 |
+| [BUG-848](BUG-848-cn-slash-date-year-counts-as-number-evidence.md) | 中文/斜杠日期不被数字扫描器跳过：日期里的年份、月、日能当交付数字证据 | 2026-12-22 |
+| [BUG-849](BUG-849-accounting-paren-currency-unit-negative-missed.md) | 会计括号内带单位字（`(500元)`）不被当作负数：负声明永远对不上，正声明反被证明 | 2026-12-22 |
+| [BUG-850](BUG-850-receipt-row-tolocalestring-tiny-value-shows-zero.md) | host-recomputed 回执行用 `toLocaleString` 把 1e-21 显示成 `0`：绿色复算表数值与正文不符 | 2026-12-22 |
+| [BUG-851](BUG-851-citation-path-spelling-check-read-parity.md) | `checkCitations` 接受 `./a.md` / `sub/../a.md` / 绝对路径 / `//` / 反斜杠，`readCitedSource` 一律 `invalid` | 2026-12-22 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

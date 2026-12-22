@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-850：host-recomputed 回执行用 `toLocaleString` 把 1e-21 显示成 `0`：绿色复算表数值与正文不符
 
-> 严重级别：P2（宿主已复算通过，但回执/绿表把通过的值显示成 0）｜发现：2026-12-22（Round-5 对抗审计）｜状态：排查中
+> 严重级别：P2（宿主已复算通过，但回执/绿表把通过的值显示成 0）｜发现：2026-12-22（Round-5 对抗审计）｜状态：已修 ｜ 审查：agent — tests/core/round5-s2-verify-trust.spec.ts + tests/host/round5-s2-verify-receipt-formatter.spec.ts 20/20 绿（修前 11 红），fresh-context 对抗复核 PASS（残余歧义已记录） ｜ 去向：none
 
 ## 抓法
 
@@ -46,3 +46,10 @@ document text declares 1e-21; receipt row value = "0"
 - 方案 A：格式化后回读校验——`Number(formatted)` 与原值超出 1e-9 相对误差则回退 `String(value)`。代价：行里出现科学计数法。
 - 方案 B：在 core 加唯一 `formatVerifiedNumber(value)`，两条 rows 路径共用，覆盖 0 / 1e-21 / 大数 / 负数。代价：小 helper + 导入，但 SSOT 修两处。
 - 方案 C：row 契约保留原始 number，由客户端格式化。代价：公共类型变更 + 客户端测试面改动。
+
+## 修好定义
+
+- 值域：`formatVerifiedNumber(1e-21) === String(1e-21)`（不回 0）；0 → "0"；普通 1234.5 → "1,234.5"；非有限值原样字符串。`it('BUG-850 值域: 1e-21 回执值保留原值')`
+- 表示：deliverable 路由的 rows 与 verify_deliverable receipt rows 共用同一 formatter、同输出。`it('BUG-850 表示: 两处回执行同一 formatter')`
+- 时序：`parseDeliverableVerification` 对 1e-21 交付 trust=host-recomputed 且 row value 不为 "0"。`it('BUG-850 时序: host-recomputed 绿表显示真值')`
+- 相反证据：`tests/core/round4-r4-verify-numbers.spec.ts:104` 的 BUG-799 只覆盖比对方向；旧断言不改。

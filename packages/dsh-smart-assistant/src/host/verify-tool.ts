@@ -39,12 +39,14 @@ import {
   crossCheckDeclaredNumbers,
   extractDocumentText,
   extractLexicalSnippet,
+  formatVerifiedNumber,
   isForbiddenAuthorizedDir,
   isMatterWithinContinuationWindow,
   missingMemoSectionMessage,
   parseCitationLocator,
   queryHasCjk,
   resolveCanonicalSync,
+  resolveCitationWorkspacePath,
   resolveEffectiveCapabilities,
   runOfflineCalc,
   scoreLexicalText,
@@ -437,7 +439,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       if (/^https?:/iu.test(target)) return true
       const loc = parseCitationLocator(target)
       if (/^[a-z][a-z0-9+.-]*:/iu.test(loc.filePath)) return true
-      const absCited = isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath)
+      const absCited = resolveCitationWorkspacePath(baseWorkspace, loc.filePath)
+        ?? (isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath))
       const denied = checkHardGuardSync(guardCtx, 'read', { file_path: absCited })
       if (denied !== undefined) {
         issues.push(`citation "${c.target}" refused by hard guard: ${denied}`)
@@ -1093,7 +1096,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           if (/^https?:/iu.test(target)) continue
           const loc = parseCitationLocator(target)
           if (/^[a-z][a-z0-9+.-]*:/iu.test(loc.filePath)) continue
-          const absCited = isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath)
+          const absCited = resolveCitationWorkspacePath(baseWorkspace, loc.filePath)
+            ?? (isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath))
           if (checkHardGuardSync(guardCtx, 'read', { file_path: absCited }) !== undefined) continue
           const canonicalCited = resolveCanonicalSync(absCited, baseWorkspace)
           if (host.isConfidentialReadTarget(canonicalCited, cwd, seat.id)) {
@@ -1188,8 +1192,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             && builtinArithmetic.recomputed === declaredTotal) {
             // Persist host-owned receipt outside <deskDir> keyed by content SHA-256 (Slice 2 structural defense).
             const verifiedRows = [
-              ...totList.map(t => ({ label: t.label, value: t.value.toLocaleString('en-US'), ok: true as const })),
-              ...figList.map(f => ({ label: f.label, value: f.value.toLocaleString('en-US'), ok: true as const })),
+              ...totList.map(t => ({ label: t.label, value: formatVerifiedNumber(t.value), ok: true as const })),
+              ...figList.map(f => ({ label: f.label, value: formatVerifiedNumber(f.value), ok: true as const })),
             ]
             recordHostVerificationReceipt(host.dataDir, host.deskDir, resolvedTarget, {
               documentText: markdown,

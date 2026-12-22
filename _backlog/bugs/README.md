@@ -27,10 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-848](BUG-848-cn-slash-date-year-counts-as-number-evidence.md) | P2 | audit | 排查中 | 中文/斜杠日期不被数字扫描器跳过：日期里的年份、月、日能当交付数字证据 |
-| [BUG-849](BUG-849-accounting-paren-currency-unit-negative-missed.md) | P2 | contract | 排查中 | 会计括号内带单位字（`(500元)`）不被当作负数：负声明永远对不上，正声明反被证明 |
-| [BUG-850](BUG-850-receipt-row-tolocalestring-tiny-value-shows-zero.md) | P2 | audit | 排查中 | host-recomputed 回执行用 `toLocaleString` 把 1e-21 显示成 `0`：绿色复算表数值与正文不符 |
-| [BUG-851](BUG-851-citation-path-spelling-check-read-parity.md) | P2 | contract | 排查中 | `checkCitations` 接受 `./a.md` / `sub/../a.md` / 绝对路径 / `//` / 反斜杠，`readCitedSource` 一律 `invalid` |
 | [BUG-855](BUG-855-knowledge-walk-default-depth-six-hides-docs.md) | P2 | audit | 排查中 | `walkKnowledgeDirectoryTree` 默认 maxDepth=6 静默隐藏 7 层及更深的文档：kb_search 搜不到、docCount 少算 |
 | [BUG-856](BUG-856-duplicate-collection-root-self-excludes.md) | P2 | audit | 排查中 | 两个 `collections[]` 条目指向同一根目录会互相把对方根加入 excludedRoots：整目录搜不到 |
 | [BUG-857](BUG-857-cjk-single-char-query-never-matches.md) | P2 | audit | 排查中 | 单字中文查询永远 0 命中：查询侧发单字 token，FTS 索引只有 CJK 2-gram |
