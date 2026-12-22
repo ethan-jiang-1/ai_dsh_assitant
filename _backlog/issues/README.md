@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261223-round6-defect-remediation](261223-round6-defect-remediation.md) | Task | 待落地 | Round-6 73 项 P0/P1 缺陷（BUG-883–BUG-955）按 8 大根因分 S1–S9 系统性修复计划 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

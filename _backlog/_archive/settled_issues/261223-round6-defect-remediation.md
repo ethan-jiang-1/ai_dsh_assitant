@@ -1,12 +1,12 @@
 ---
-status: 待落地
+status: 已完成
 opened: 2026-12-23
 ---
 
 # 收口：Round-6 73 项 P0/P1 缺陷（BUG-883–BUG-955）系统性修复
 
-> 立卡：2026-12-23 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
-> 说明：本卡仅记录系统性修复计划，尚未开始改代码；待用户启动 `/goal` 授权后按 `## 切片台账` 静默自主推进（包含 8 张 P0 及触及 `docs/` 合同 / 门禁 / 公开行为的例外面）。
+> 立卡：2026-12-23 ｜ 状态：已完成 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：是
+> 说明：S1–S9 全部完成，73/73 张 P0/P1 缺陷卡（8 P0 + 65 P1）已逐片完成 4-shot 独立对抗复核与红绿回归并归档至 `_backlog/_archive/fixed_bugs/`。
 
 ## 外部结果三要素
 
@@ -43,7 +43,7 @@ opened: 2026-12-23
 | S6 Host 路由、协调器与并发状态机 | 已完成 | `BUG-903, 904, 905, 906, 907, 908, 910, 911, 912, 913`（10 P1） | `host/routes/{brain,growth,workflow}-routes.ts`、`host/{brain-hooks,growth-coordinator,dispatch-coordinator,dream-coordinator,routine-coordinator,matter-coordinator,memory-write-facade,service}.ts` | 10 卡已归档；4 枪复核抓 #1–#10 全修齐 → 4 组宿主套件 + lint + typecheck 5/5 + verify 绿 |
 | S7 Client UI 风险闸门、乐观并发与双投影 | 已完成 | `BUG-935, 936, 937, 938, 939, 940, 941, 942, 943, 944, 945, 946`（12 P1） | `client/panels/{dream-tab,memory-hub-panel,memory-hub-helpers,cabinet-panel}.tsx`、`client/conversation/{ambient-dock,growth-slots}.tsx`、`client/reader/{reader-tab,source-linked-reader}.tsx`、`client/contract/i18n.ts`、`host/growth-coordinator.ts`、`host/routes/{brain,growth}-routes.ts`、`probes/cdp/webui-frozen-journeys.ts` | 12 卡已归档；4 枪复核抓 P1-1..P1-3 & P2-1..P2-7 全修齐 → `ui-risk-and-concurrency-invariants` 5/5 + `typecheck` 5/5 + `lint` + `cdp:journeys` 12/12 + `verify:fast` 16/17 绿（仅 Gate 11 延后 S9） |
 | S8 工具链、安装器与门禁 SSOT 收口 | 已完成 | `BUG-947, 948, 949, 950, 951, 952, 953, 954, 955`（9 P1） | `checks/release/handoff-scan.ts`、`checks/gates/composition.ts`、`core/ifc/tool-catalog.ts`、`host/headless-guard.ts`、`tools/dev/{e2e-world,env.sh,lib/dev-credentials.ts}`、`tools/maintenance/sweep.ts`、`packages/dsh-smart-assistant/bootstrap.mjs`、`package.json` | 9 卡已归档；4 枪复核抓 P1-1..P1-6 & P2-7..P2-10 全修齐 → 7 组 `tests/checks/` 94/94 + `typecheck` 5/5 + `lint` + `verify:fast` 16/17 绿（仅 Gate 11 交 S9） |
-| S9 全量收口与发布面验证 | 进行中 | 73/73 归档与总验证 | `_backlog/`、`_dist/` 安装手册 | `pnpm check` + `pnpm check:ui` + `pnpm export-dist` + `vendor/dsh` 零改动核对 |
+| S9 全量收口与发布面验证 | 已完成 | 73/73 归档与总验证 | `_backlog/`、`_dist/` 安装手册 | `export-dist` 全绿（含 16MB `handoff-scan`）+ `vendor/dsh` 零改动 + `pnpm check` 17/17 绿 |
 
 ## 已知与未决
 

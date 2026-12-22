@@ -4,6 +4,7 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261223-round6-defect-remediation.md](261223-round6-defect-remediation.md) | 做现在 · Round-6 73 项 P0/P1 缺陷（BUG-883–BUG-955，8 P0 + 65 P1）全量修复：S1–S8 八片 + S9 收口，每片均经独立 fresh-context 4-shot 对抗复核并当场修齐；73/73 归档；`pnpm export-dist` 重导（含 16 MB `handoff-scan`）；`vendor/dsh` 零改动 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-23 |
 | [261222-round5-adversarial-audit.md](261222-round5-adversarial-audit.md) | 做现在 · Round-5 对抗审计：产出 35 张缺陷卡（BUG-848–882，0 P0 + 4 P1 + 31 P2），全部修复归档；`pnpm check` 1358/1358 + 17/17 · 去向：none | 2026-12-23 |
 | [261222-round5-defect-remediation.md](261222-round5-defect-remediation.md) | 做现在 · Round-5 35 项缺陷（BUG-848–BUG-882）全量修复：S1–S8 八片 + S9 收口；8 个新 spec 文件 / 139 个 `it()`（另 1 host 回归）；`pnpm check` 1358/1358 + 17/17；`_dist` 重导 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-23 |
 | [261222-headless-guard-green-remediation.md](261222-headless-guard-green-remediation.md) | 做现在 · 独立复核 31/36 → **36/36**：修 Headless guard 对共享 `tool-subagent` 的误判（fork 才 coding、缺失/畸形 config fail-closed），补真实 base+headless+assistant+overlay boot/read 正负控与独立期望清单；清 66/1998 计数歧义；`pnpm check:ci` 1218/1218 + 17/17、`pnpm e2e:release` 9/9、CI 50910671315 success；`_dist` 重导 · 去向：none | 2026-12-22 |
