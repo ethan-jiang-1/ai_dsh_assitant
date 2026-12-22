@@ -214,6 +214,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-857](BUG-857-cjk-single-char-query-never-matches.md) | 单字中文查询永远 0 命中：查询侧发单字 token，FTS 索引只有 CJK 2-gram | 2026-12-22 |
 | [BUG-860](BUG-860-import-seat-keeps-source-knowledge-path.md) | importSeatPackage 保留源席 `scope:seat` 知识 path（`advisors/<旧id>/knowledge`）：文件拷到新席目录，声明在解析时被静默丢弃 | 2026-12-22 |
 | [BUG-882](BUG-882-pending-knowledge-confirm-forgets-supersede-optout.md) | 待确认 knowledge 提案忘记创建时 `supersedeOld:false`：确认（无 edits）仍把旧版 sibling 归档 | 2026-12-22 |
+| [BUG-858](BUG-858-routine-cron-canonicalization-sync-churn.md) | DSH 规范化 cron 表达式后 `routineScheduleMatchesSpec` 原样字符串比较：每次 sync 都删除重建日程 | 2026-12-22 |
+| [BUG-859](BUG-859-routine-fractional-time-sync-churn.md) | `09:00:00.5` 这类小数秒 routine time 被 DSH 存成 `.500`：matcher 只剥 `.000` → 每次 sync 删除重建 | 2026-12-22 |
+| [BUG-861](BUG-861-routine-timezone-accepted-but-dsh-rejects.md) | parseRoutineSpec 接受 DSH 会拒的时区拼写（EST/CET/GMT/+08:00）与 cron 别名（mon-fri）：创建保存后同步抛错回滚 | 2026-12-22 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

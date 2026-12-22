@@ -42,7 +42,7 @@ opened: 2026-12-22
 | S1 P1 隔离与泄漏（BUG-852, 853, 854, 868） | 已完成 | knowledge catalog/ingest-target、host-fs-gateway、portability | 4 卡已修归档；tests/core/round5-s1-knowledge-isolation.spec.ts 15/15（修前 12 红），对抗复核 PASS |
 | S2 verify 信任链（BUG-848, 849, 850, 851） | 已完成 | core/verify/{verification-trust,citations,reader}、host/verify-tool、deliverable-routes | 4 卡已修归档；tests/core/round5-s2-verify-trust.spec.ts + tests/host/round5-s2-verify-receipt-formatter.spec.ts 20/20（修前 11 红），对抗复核 PASS（残余歧义已记录） |
 | S3 knowledge 残余（BUG-855, 856, 857, 860, 882） | 已完成 | core/knowledge/*、core/brain/recall、core/roster/portability、host/growth-coordinator | 5 卡已修归档；tests/core/round5-s3-knowledge-residual.spec.ts + tests/host/round5-s3-pending-supersede.spec.ts 17/17（修前 11 红），对抗复核 PASS |
-| S4 routine 时间语义（BUG-858, 859, 861） | 待推进 | core/roster/routines、host/routine-coordinator | |
+| S4 routine 时间语义（BUG-858, 859, 861） | 已完成 | core/roster/routines、host/routine-coordinator | 3 卡已修归档；tests/core/round5-s4-routine-time.spec.ts + tests/host/round5-s4-routine-canonical.spec.ts 10/10（修前 7 红），对抗复核 PASS |
 | S5 gate 元验证（BUG-862–866） | 待推进 | checks/gates/{resolution,architecture-boundary,build-freshness}、checks/verify/run、checks/test/preload | |
 | S6 toolchain 围栏（BUG-867, 869, 870, 871, 872） | 待推进 | tools/maintenance/{backlog-history,sweep}、tools/dev/e2e-world、core/roster/{portability,scaffold} | |
 | S7 client 投影（BUG-873–876） | 待推进 | client/conversation/sidebar-slots、client/board/action-board、client/contract/{api,cards}、probes/cdp/geometry-invariants | |

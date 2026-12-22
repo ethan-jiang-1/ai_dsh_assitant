@@ -34,7 +34,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 const VALID_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?$/u
-const FIVE_FIELD_CRON_RE = /^\S+(?:\s+\S+){4}$/u
+const FIVE_FIELD_CRON_RE = /^[\d*\/,\-]+(?:\s+[\d*\/,\-]+){4}$/u
+const IANA_TIME_ZONE_RE = /^[A-Za-z][A-Za-z0-9_+.-]*(?:\/[A-Za-z0-9_+.-]+)+$/u
 
 /** Normalize `HH:mm` into `HH:mm:ss` required by `@deepseek-ai/dsh-schedule` (`localClockTime`). */
 export function normalizeClockTime(raw: string): string {
@@ -42,8 +43,12 @@ export function normalizeClockTime(raw: string): string {
 }
 
 function isValidTimeZone(tz: string): boolean {
+  // BUG-861: mirror DSH's canonicalizeTimeZone acceptance — UTC or an IANA Area/Location name.
+  // Intl alone also accepts abbreviations/offsets (EST, CET, GMT, +08:00) that the scheduler rejects.
+  if (tz === 'UTC') return true
+  if (!IANA_TIME_ZONE_RE.test(tz)) return false
   try {
-    Intl.DateTimeFormat(undefined, { timeZone: tz })
+    Intl.DateTimeFormat('en-US', { timeZone: tz })
     return true
   } catch {
     return false
@@ -198,15 +203,26 @@ export function sameTimeZone(left: string | undefined, right: string | undefined
 
 type RoutineScheduleField = Exclude<keyof RoutineScheduleSpec, 'kind'>
 
+/** Parse `HH:mm[:ss[.SSS]]` into milliseconds since midnight (BUG-859 numeric time comparison). */
+function clockTimeToMs(raw: string): number | undefined {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d{1,3}))?)?$/u.exec(raw.trim())
+  if (match === null) return undefined
+  const ms = (match[4] ?? '').padEnd(3, '0')
+  return ((Number(match[1]) * 60 + Number(match[2])) * 60 + Number(match[3] ?? '0')) * 1000 + Number(ms)
+}
+
 const ROUTINE_SCHEDULE_FIELD_MATCHERS: {
   readonly [K in RoutineScheduleField]: (row: LiveRoutineScheduleRow, sched: RoutineScheduleSpec) => boolean
 } = {
   time: (row, sched) => {
+    if (row.time === undefined || row.time === '') return true
     const expectedTime = sched.time ?? ''
+    const actual = clockTimeToMs(row.time)
+    const expected = clockTimeToMs(expectedTime)
+    if (actual !== undefined && expected !== undefined) return actual === expected
+    // Fallback for any non-canonical spelling: keep the historical string normalization.
     const norm = (t: string): string => normalizeClockTime(t.replace(/\.000$/u, ''))
-    const normRowTime = row.time !== undefined && row.time !== '' ? norm(row.time) : ''
-    const normExpTime = expectedTime !== '' ? norm(expectedTime) : ''
-    return normRowTime === '' || normRowTime === normExpTime
+    return norm(row.time) === norm(expectedTime)
   },
   weekdays: (row, sched) => {
     if (row.weekdays === undefined) return true

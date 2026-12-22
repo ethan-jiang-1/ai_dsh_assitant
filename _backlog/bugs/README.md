@@ -27,9 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-858](BUG-858-routine-cron-canonicalization-sync-churn.md) | P2 | audit | 排查中 | DSH 规范化 cron 表达式后 `routineScheduleMatchesSpec` 原样字符串比较：每次 sync 都删除重建日程 |
-| [BUG-859](BUG-859-routine-fractional-time-sync-churn.md) | P2 | audit | 排查中 | `09:00:00.5` 这类小数秒 routine time 被 DSH 存成 `.500`：matcher 只剥 `.000` → 每次 sync 删除重建 |
-| [BUG-861](BUG-861-routine-timezone-accepted-but-dsh-rejects.md) | P2 | audit | 排查中 | parseRoutineSpec 接受 DSH 会拒的时区拼写（EST/CET/GMT/+08:00）与 cron 别名（mon-fri）：创建保存后同步抛错回滚 |
 | [BUG-862](BUG-862-node-runtime-range-check-ignores-patch-disjuncts.md) | P2 | gate | 排查中 | `nodeRuntimeProblems` 只比首个 major.minor：Node 24.22.2 / 25.0.0 / 26.13.0 都不满足 `engines.node` 却判绿 |
 | [BUG-863](BUG-863-verify-fast-skips-gate07-static-checks.md) | P2 | gate | 排查中 | `pnpm verify --fast` 整条跳过 Gate 07，连便宜的 `clientScriptSafetyProblems` 静态门也一并丢 |
 | [BUG-864](BUG-864-deprecated-file-level-suppression-not-ratcheted.md) | P2 | gate | 排查中 | `deprecatedSuppressionProblems` 只认 `oxlint-disable-next-line`：文件级 `// oxlint-disable typescript/no-deprecated` 绕过棘轮 |

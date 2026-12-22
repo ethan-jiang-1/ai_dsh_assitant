@@ -11,6 +11,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { canonicalizeCronExpression } from '@deepseek-ai/dsh-schedule'
 import type { ScheduleCatalogEntry } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
@@ -34,6 +35,25 @@ import {
   scheduleTargetSessionId,
   setScheduleActive,
 } from './schedule-helpers.ts'
+
+/**
+ * BUG-858: DSH canonicalizes cron expressions on create (`0 9 * * 1,3,5` → `0 9 * * 1-5/2`).
+ * Normalize a declarative routine through the same canonicalizer before matching/saving so a
+ * just-created schedule is not considered stale on every sync (delete+create churn).
+ */
+function normalizeRoutineSchedule(routine: RoutineSpec): RoutineSpec {
+  if (routine.trigger !== 'schedule' || routine.schedule?.kind !== 'cron') return routine
+  const expression = routine.schedule.expression
+  if (expression === undefined || expression === '') return routine
+  try {
+    const canonical = canonicalizeCronExpression(expression)
+    return canonical === expression
+      ? routine
+      : { ...routine, schedule: { ...routine.schedule, expression: canonical } }
+  } catch {
+    return routine
+  }
+}
 
 export interface RoutineCoordinatorDeps {
   readonly ctx: Context
@@ -255,7 +275,7 @@ export class RoutineCoordinator {
       this.log.warn(`routines.json is unreadable (${loadedRoutines.kind}); skipping routine schedule sync`)
       return syncErrors
     }
-    const routines = this.recoverStaleRunningRoutines(loadedRoutines.value)
+    const routines = this.recoverStaleRunningRoutines(loadedRoutines.value).map(normalizeRoutineSchedule)
     const seatSessions = new Set<string>()
     // BUG-380: also scan disabled seats' currentSessionId so toggling a seat off cleans its native schedules.
     for (const s of manifest.seats) {
@@ -491,9 +511,24 @@ export class RoutineCoordinator {
   /** P4: Create a new declarative routine (validated by `parseRoutineSpec`) and sync schedules if enabled. */
   async createRoutine(raw: unknown): Promise<RoutineSpec> {
     const host = this.ctx.cabinetHost
-    const spec = parseRoutineSpec(raw)
-    if (spec === undefined) {
+    const parsed = parseRoutineSpec(raw)
+    if (parsed === undefined) {
       throw new CabinetDomainError('INVALID', 400, 'Invalid routine specification (id, title, trigger, and prompt are required).')
+    }
+    const spec = normalizeRoutineSchedule(parsed)
+    // BUG-861: a schedule-trigger routine whose schedule failed validation (e.g. a DSH-rejected
+    // time zone or cron) must be refused before saving rather than saved-then-rolled-back 422.
+    if (spec.trigger === 'schedule' && spec.schedule === undefined) {
+      throw new CabinetDomainError('INVALID', 400, 'Invalid routine schedule: check time, timeZone, and cron expression.')
+    }
+    if (spec.trigger === 'schedule' && spec.schedule?.kind === 'cron') {
+      // The character-class regex cannot check numeric bounds (hour 99, weekday 8, */0 …): let
+      // DSH's canonicalizer reject those here so create returns 400 before any save.
+      try {
+        canonicalizeCronExpression(spec.schedule.expression ?? '')
+      } catch (error) {
+        throw new CabinetDomainError('INVALID', 400, `Invalid cron expression: ${error instanceof Error ? error.message : String(error)}`)
+      }
     }
     if (spec.seatId !== undefined && host.getSeatById(spec.seatId) === undefined) {
       throw new CabinetDomainError('NOT_FOUND', 404, `Unknown seatId: ${spec.seatId}`)
