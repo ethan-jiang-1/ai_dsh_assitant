@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261222-round5-adversarial-audit](261222-round5-adversarial-audit.md) | Task | 待落地 | Round-5 动态探针（差分/性质/变异）+ 最近修复面 + 长尾交互对抗审计（目标 ≥20 张） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
