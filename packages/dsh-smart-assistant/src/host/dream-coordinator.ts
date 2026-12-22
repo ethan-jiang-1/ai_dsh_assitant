@@ -450,8 +450,9 @@ export class DreamCoordinator {
         saveMemoryProposals(this.host.dataDir, nextMp)
       }
 
-      const gpList = loadGrowthProposals(this.host.dataDir)
-      if (gpList.some(g => g.dreamRunId === runId && g.status === 'pending')) {
+      const gpLoaded = loadGrowthProposals(this.host.dataDir)
+      const gpList = gpLoaded.kind === 'ok' ? gpLoaded.value : []
+      if (gpLoaded.kind === 'ok' && gpList.some(g => g.dreamRunId === runId && g.status === 'pending')) {
         const nextGp = gpList.map((g) => {
           if (g.dreamRunId === runId && g.status === 'pending') {
             dismissedCount += 1
@@ -526,9 +527,10 @@ export class DreamCoordinator {
     const optionalMemoryCount = mpRes.kind === 'ok'
       ? mpRes.value.filter(p => p.status === 'pending' && p.attention === 'optional').length
       : 0
-    const optionalGrowthCount = loadGrowthProposals(dataDir)
-      .filter(g => g.status === 'pending' && g.attention === 'optional')
-      .length
+    const optionalGrowthLoaded = loadGrowthProposals(dataDir)
+    const optionalGrowthCount = optionalGrowthLoaded.kind === 'ok'
+      ? optionalGrowthLoaded.value.filter(g => g.status === 'pending' && g.attention === 'optional').length
+      : 0
 
     return {
       indexCorrupt: corruption.corrupt,
@@ -867,33 +869,36 @@ export class DreamCoordinator {
       saveMemoryProposals(dataDir, nextMp)
 
       // 2. Publish optional growth proposals (idempotent by opKey + runId, keeping prior `decision` intact).
-      const existingGp = loadGrowthProposals(dataDir)
-      const nextGp = [...supersedePriorOptionalGrowthProposals(existingGp, runId)]
-      const existingGpOpKeys = new Set(
-        nextGp.flatMap(g => ((g.status === 'pending' || g.status === 'applied') && g.opKey !== undefined ? [g.opKey] : [])),
-      )
+      const gpLoaded = loadGrowthProposals(dataDir)
       const publishedGrowthIds: string[] = []
-      for (const gp of plan.growthProposals) {
-        const key = gp.opKey ?? computeDreamOpKey({ kind: 'growth', targetFile: gp.targetScope, operation: gp.kind, bullet: gp.title })
-        if (suppressedKeys.has(key)) continue
-        const alreadyInRun = nextGp.find(g => g.dreamRunId === runId && g.opKey === key)
-        if (alreadyInRun !== undefined) {
-          publishedGrowthIds.push(alreadyInRun.id)
-          continue
+      if (gpLoaded.kind === 'ok') {
+        const existingGp = gpLoaded.value
+        const nextGp = [...supersedePriorOptionalGrowthProposals(existingGp, runId)]
+        const existingGpOpKeys = new Set(
+          nextGp.flatMap(g => ((g.status === 'pending' || g.status === 'applied') && g.opKey !== undefined ? [g.opKey] : [])),
+        )
+        for (const gp of plan.growthProposals) {
+          const key = gp.opKey ?? computeDreamOpKey({ kind: 'growth', targetFile: gp.targetScope, operation: gp.kind, bullet: gp.title })
+          if (suppressedKeys.has(key)) continue
+          const alreadyInRun = nextGp.find(g => g.dreamRunId === runId && g.opKey === key)
+          if (alreadyInRun !== undefined) {
+            publishedGrowthIds.push(alreadyInRun.id)
+            continue
+          }
+          if (existingGpOpKeys.has(key)) continue
+          const withMeta: GrowthProposalRecord = {
+            ...gp,
+            attention: 'optional',
+            dreamRunId: runId,
+            opKey: key,
+          }
+          nextGp.push(withMeta)
+          existingGpOpKeys.add(key)
+          publishedGrowthIds.push(withMeta.id)
         }
-        if (existingGpOpKeys.has(key)) continue
-        const withMeta: GrowthProposalRecord = {
-          ...gp,
-          attention: 'optional',
-          dreamRunId: runId,
-          opKey: key,
+        if (nextGp.length !== existingGp.length || publishedGrowthIds.length > 0) {
+          saveGrowthProposals(dataDir, nextGp)
         }
-        nextGp.push(withMeta)
-        existingGpOpKeys.add(key)
-        publishedGrowthIds.push(withMeta.id)
-      }
-      if (nextGp.length !== existingGp.length || publishedGrowthIds.length > 0) {
-        saveGrowthProposals(dataDir, nextGp)
       }
 
       // 3. Enqueue detected contradictions into `conflicts.json` (`enqueueConflict` is idempotent).
@@ -1092,7 +1097,8 @@ export class DreamCoordinator {
     // BUG-806: confidentialRead-derived proposals are as tainted as untrusted ones for DREAM's
     // external model prompt, evidence corpus and source fingerprint.
     const cleanProposals = allMemoryProposals.filter(p => !p.untrustedContext && !p.confidentialContext && p.dreamRunId === undefined)
-    const existingGrowthProposals = loadGrowthProposals(dataDir)
+    const growthProposalsLoaded = loadGrowthProposals(dataDir)
+    const existingGrowthProposals = growthProposalsLoaded.kind === 'ok' ? growthProposalsLoaded.value : []
     const growthSvc = this.ctx.get('cabinetGrowth')
     const allSkills = growthSvc?.listCabinetSkills() ?? []
     // BUG-681: `listCabinetSkills` is the management-panel listing (all seats). DREAM's read-only

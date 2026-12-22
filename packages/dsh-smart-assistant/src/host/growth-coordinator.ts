@@ -295,7 +295,9 @@ export class CabinetGrowthCoordinator {
   ): Promise<readonly GrowthProposalRecord[]> {
     if (this.disposed) return []
     return this.host.withBrainWriteLock('brain:all', () => {
-      const existingProposals = loadGrowthProposals(this.host.dataDir)
+      const existingGrowthRes = loadGrowthProposals(this.host.dataDir)
+      if (existingGrowthRes.kind !== 'ok') return []
+      const existingProposals = existingGrowthRes.value
       const mpRes = loadMemoryProposals(this.host.dataDir)
       const seatMemories = this.host.getManifest().seats
         .filter(s => s.disabled !== true && s.preset !== 'cabinet-sealed' && s.clearance !== 'confidential')
@@ -386,7 +388,8 @@ export class CabinetGrowthCoordinator {
    * @returns Filtered active `GrowthProposalRecord` list.
    */
   getActiveProposals(): readonly GrowthProposalRecord[] {
-    return selectActiveGrowthProposals(loadGrowthProposals(this.host.dataDir))
+    const res = loadGrowthProposals(this.host.dataDir)
+    return res.kind === 'ok' ? selectActiveGrowthProposals(res.value) : []
   }
 
   /**
@@ -394,7 +397,8 @@ export class CabinetGrowthCoordinator {
    * @returns Complete `GrowthProposalRecord` list.
    */
   getAllProposals(): readonly GrowthProposalRecord[] {
-    return loadGrowthProposals(this.host.dataDir)
+    const res = loadGrowthProposals(this.host.dataDir)
+    return res.kind === 'ok' ? res.value : []
   }
 
   /**
@@ -495,8 +499,9 @@ export class CabinetGrowthCoordinator {
       if (input.signal?.aborted) {
         throw new Error('propose_skill aborted before persistence.')
       }
-      const list = loadGrowthProposals(this.host.dataDir)
-      saveGrowthProposals(this.host.dataDir, [...list, proposal])
+      const listRes = loadGrowthProposals(this.host.dataDir)
+      if (listRes.kind !== 'ok') throw new Error(`growth-proposals.json is ${listRes.kind}; refusing to overwrite`)
+      saveGrowthProposals(this.host.dataDir, [...listRes.value, proposal])
     })
     return { ok: true, proposal }
   }
@@ -774,8 +779,9 @@ export class CabinetGrowthCoordinator {
       }
 
       try {
-        const list = loadGrowthProposals(this.host.dataDir)
-        saveGrowthProposals(this.host.dataDir, [...list, rec])
+        const listRes = loadGrowthProposals(this.host.dataDir)
+        if (listRes.kind !== 'ok') throw new Error(`growth-proposals.json is ${listRes.kind}; refusing to overwrite`)
+        saveGrowthProposals(this.host.dataDir, [...listRes.value, rec])
       } catch (err) {
         // Roll back newly staged knowledge file and restore archived predecessor on proposal write failure (S1).
         if (writtenAbsPath !== undefined && existsSync(writtenAbsPath)) {
@@ -831,7 +837,11 @@ export class CabinetGrowthCoordinator {
     | { readonly ok: false; readonly statusCode?: number; readonly error: string }
   > {
     return this.host.withBrainWriteLock('brain:all', () => {
-      const list = loadGrowthProposals(this.host.dataDir)
+      const listRes = loadGrowthProposals(this.host.dataDir)
+      if (listRes.kind !== 'ok') {
+        return { ok: false as const, statusCode: 500, error: `growth-proposals.json is ${listRes.kind}; refusing to modify it` }
+      }
+      const list = listRes.value
       const idx = list.findIndex(p => p.id === id)
       const target = idx !== -1 ? list[idx] : undefined
       if (target === undefined) {

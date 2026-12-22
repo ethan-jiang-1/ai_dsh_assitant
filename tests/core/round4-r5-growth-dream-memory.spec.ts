@@ -309,7 +309,9 @@ describe('Round-4 R5 core: proposal save trim protects pending (BUG-812)', () =>
       untrustedContext: false,
     }))
     saveGrowthProposals(dir, pending)
-    const after = loadGrowthProposals(dir)
+    const afterRes = loadGrowthProposals(dir)
+    expect(afterRes.kind).toBe('ok')
+    const after = afterRes.kind === 'ok' ? afterRes.value : []
     expect(after).toHaveLength(201)
     expect(after[0]?.id).toBe('gp-0')
   })
@@ -351,7 +353,9 @@ describe('Round-4 R5 core: proposal save trim protects pending (BUG-812)', () =>
       createdAt: '2026-12-21T00:00:00.000Z', targetScope: 'shared', title: `已忽略 ${i}`, summary: 'x', untrustedContext: false,
     }))
     saveGrowthProposals(dir, [...growthPending, ...growthDismissed])
-    const growthAfter = loadGrowthProposals(dir)
+    const growthAfterRes = loadGrowthProposals(dir)
+    expect(growthAfterRes.kind).toBe('ok')
+    const growthAfter = growthAfterRes.kind === 'ok' ? growthAfterRes.value : []
     expect(growthAfter).toHaveLength(2 + 60)
     expect(growthAfter.filter(p => p.status === 'pending')).toHaveLength(2)
   })

@@ -673,3 +673,29 @@ describe('Round-4 R5 host: invalid DREAM output does not advance the source wate
     expect(h.llmCalls).toHaveLength(0)
   })
 })
+
+describe('Round-5 S8 BUG-880 timing: DREAM reports its published growth proposal ids', () => {
+  it('a growth-only DREAM run reports the published growthProposalIds (no shadowed array)', async () => {
+    const h = await createR5Host()
+    saveMemoryProposals(h.dataDir, [
+      createMemoryProposal({
+        targetFile: 'USER.md',
+        bullet: '今后所有周报必须先写三行结论再附风险表格',
+        sourceQuote: '今后所有周报必须先写三行结论再附风险表格',
+        origin: 'user-explicit', status: 'applied', untrustedContext: false,
+        sessionId: 'sess-sleep-a', nowIso: '2026-12-01T10:00:00Z',
+      }),
+      createMemoryProposal({
+        targetFile: 'USER.md',
+        bullet: '以后每次写周报必须先写三行结论再附风险表格',
+        sourceQuote: '以后每次写周报必须先写三行结论再附风险表格',
+        origin: 'user-explicit', status: 'applied', untrustedContext: false,
+        sessionId: 'sess-sleep-b', nowIso: '2026-12-05T10:00:00Z',
+      }),
+    ])
+    const req = await h.dream.requestDream('manual', { force: true })
+    await req.runPromise
+    const runs = listDreamRuns(h.dataDir)
+    expect(runs.some(r => (r.result?.growthProposalIds.length ?? 0) > 0)).toBe(true)
+  })
+})

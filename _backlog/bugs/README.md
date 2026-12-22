@@ -27,11 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-877](BUG-877-dream-memory-op-deletes-headings.md) | P2 | audit | 排查中 | DREAM 的 `applyMemoryOperation` 可按 targetLines 删除/改写 `#` 标题：bullet-only 守卫只加在 consolidate 一侧 |
-| [BUG-878](BUG-878-replaces-substring-match-overwrites-wrong-bullet.md) | P2 | audit | 排查中 | `applyMemoryBullet` 的 `replaces` 用 `includes` 子串匹配先命中别的 bullet：accept_conflict 覆盖错行、冻结的 existingClaim 还在 |
-| [BUG-879](BUG-879-growth-active-proposals-slice-hides-oldest-pending.md) | P2 | audit | 排查中 | `selectActiveGrowthProposals` 的 `.slice(-8)` 截掉最老的 pending：第 9 条起在 state/growth 路由里永久消失 |
-| [BUG-880](BUG-880-corrupt-growth-proposals-loads-empty-then-wipes.md) | P2 | audit | 排查中 | 损坏的 `growth-proposals.json` 静默 load 成 `[]`、下一次 save 覆盖全部旧提案（无 quarantine / fail-closed） |
-| [BUG-881](BUG-881-utf16-truncation-lone-surrogate-emoji-bullet.md) | P2 | audit | 排查中 | 记忆提案溯源按 UTF-16 code unit 截断：`sourceQuote` 留存孤立代理项，111 个 emoji 的 bullet 被 220 上限拒绝 |
 
 ## 缺陷卡模板
 

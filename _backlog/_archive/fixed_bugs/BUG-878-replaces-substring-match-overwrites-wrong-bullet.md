@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-878：`applyMemoryBullet` 的 `replaces` 用 `includes` 子串匹配先命中别的 bullet：accept_conflict 覆盖错行、冻结的 existingClaim 还在
 
-> 严重级别：P2（矛盾冻结记录说 `existingClaim = - 预算口径：100 万`，accept 后改的是更早的 `- 2024 年预算口径：100 万`，原冲突行仍在）｜发现：2026-12-22（Round-5 对抗审计）｜状态：排查中
+> 严重级别：P2（矛盾冻结记录说 `existingClaim = - 预算口径：100 万`，accept 后改的是更早的 `- 2024 年预算口径：100 万`，原冲突行仍在）｜发现：2026-12-22（Round-5 对抗审计）｜状态：已修 ｜ 审查：agent — tests/core/round5-s8-memory-boundaries.spec.ts 23/23 绿（修前 13 红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -43,3 +43,10 @@ C2-replaces-wrong-line {"ok":true,"nextText":"- 预算口径：200 万\n- 预算
 - 方案 A：先做归一化后的精确匹配（bullet 前缀 + 空白 + 小写），无精确命中且子串候选唯一才回退。代价：旧 fuzzy 调用行为变化。
 - 方案 B：多个候选即报错/交主人，不 `findIndex`。代价：部分 accept-conflict 流程需重新裁决。
 - 方案 C：入队时把目标行索引/规范化内容存进 conflict 记录并传给 `applyMemoryBullet`。代价：conflicts.json schema/迁移。
+
+## 修好定义
+
+- 值域：两行都含 `预算口径：100 万`，replaces 传第二行精确内容时覆盖第二行（replacedLine = 第二行），第一行保持。`it('BUG-878 值域: replaces 精确命中的行被覆盖')`
+- 表示：精确匹配优先；仅当无精确命中且子串候选唯一才回退，多候选不抢先命中。`it('BUG-878 表示: 子串歧义不抢先命中')`
+- 时序：accept 冲突后冻结的 existingClaim 行消失、其他行不动。`it('BUG-878 时序: accept 冲突只动 frozen 行')`
+- 相反证据：`core/brain/conflicts.ts:187-210` 的 existingClaim 传参；docstring「matches an existing bullet line」。

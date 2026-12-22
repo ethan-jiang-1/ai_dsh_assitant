@@ -423,7 +423,8 @@ describe('persistence round-trip, corrupt fail-closed, and cap invariants', () =
       untrustedContext: false,
     }
     saveGrowthProposals(dataDir, [growthProp])
-    expect(loadGrowthProposals(dataDir)).toEqual([growthProp])
+    const loadedGrowth = loadGrowthProposals(dataDir)
+    expect(loadedGrowth.kind === 'ok' ? loadedGrowth.value : []).toEqual([growthProp])
 
     // Corrupt payloads fail closed for every ReadResult store.
     writeFileSync(join(dataDir, 'shared', 'matters.json'), '{not-json', 'utf8')
@@ -483,7 +484,8 @@ describe('persistence round-trip, corrupt fail-closed, and cap invariants', () =
       untrustedContext: false,
     }))
     saveGrowthProposals(dataDir, pendingGrowth)
-    expect(loadGrowthProposals(dataDir)).toHaveLength(205)
+    const loadedPendingGrowth = loadGrowthProposals(dataDir)
+    expect(loadedPendingGrowth.kind === 'ok' ? loadedPendingGrowth.value : []).toHaveLength(205)
 
     // mergePendingItems caps at 20 items.
     const manyPending = Array.from({ length: 30 }, (_, i) => ({

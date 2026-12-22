@@ -46,7 +46,7 @@ opened: 2026-12-22
 | S5 gate 元验证（BUG-862–866） | 已完成 | checks/gates/{resolution,architecture-boundary,build-freshness}、checks/verify/{run,gate07}、checks/test/preload | 5 卡已修归档；tests/checks/round5-s5-gate-meta.test.ts 20/20，对抗复核 PASS |
 | S6 toolchain 围栏（BUG-867, 869, 870, 871, 872） | 已完成 | tools/maintenance/{backlog-history,sweep}、tools/dev/e2e-world、core/roster/{portability,scaffold} | 5 卡已修归档；tests/checks/round5-s6-toolchain.test.ts 19/19，对抗复核 PASS |
 | S7 client 投影（BUG-873–876） | 已完成 | client/conversation/sidebar-slots、client/board/action-board、client/contract/{api,cards}、probes/cdp/geometry-invariants | 4 卡已修归档；tests/client/round5-s7-client-attention.spec.ts 15/15（修前 10 红），对抗复核 PASS；atlas 已重生 |
-| S8 memory/growth/dream（BUG-877–881） | 待推进 | core/dream/clean-and-patch、core/brain/proposals、core/growth/proposals | |
+| S8 memory/growth/dream（BUG-877–881） | 已完成 | core/dream/clean-and-patch、core/brain/proposals、core/growth/proposals、host/{dream,growth}-coordinator | 5 卡已修归档；tests/core/round5-s8-memory-boundaries.spec.ts 23/23（修前 13 红）+ host DREAM growthProposalIds 回归，对抗复核 PASS |
 | S9 全量收口 | 待推进 | 35/35 归档 + `pnpm check` + verify | |
 
 ## 验收标准

@@ -22,7 +22,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { extname, join, basename, resolve, sep } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { applyMemoryBullet, revertMemoryBullet } from '../brain/proposals.ts'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
+import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
 import type { CabinetPresetId } from '../roster/types.ts'
 import type { GrowthProposalRecord, GrowthProposalView } from '../types.ts'
@@ -226,17 +227,92 @@ export function createGrowthProposalId(seed: string): string {
   return `gp-${createHash('sha256').update(`${seed}:${Date.now()}:${Math.random()}`).digest('hex').slice(0, 10)}`
 }
 
-export function loadGrowthProposals(dataDir: string): readonly GrowthProposalRecord[] {
+const GROWTH_PROPOSAL_ORIGINS = new Set([
+  'user-explicit', 'deliverable-distill', 'correction-distill',
+  'sleep-escalation', 'sleep-patch', 'sleep-prune', 'sleep-align',
+])
+const GROWTH_PROPOSAL_STATUSES = new Set(['pending', 'applied', 'dismissed', 'reverted', 'superseded'])
+const GROWTH_ATTENTIONS = new Set(['decision', 'optional'])
+const GROWTH_PRESET_IDS = new Set(['cabinet-general', 'cabinet-external', 'cabinet-sealed'])
+const GROWTH_CLASSIFICATIONS = new Set(['public', 'internal', 'confidential'])
+const GROWTH_TRUSTS = new Set(['curated', 'external-untrusted'])
+const GROWTH_SKILL_MODES = new Set(['create', 'patch'])
+const GROWTH_SOURCE_KINDS = new Set(['attachment', 'inbox', 'deliverable'])
+
+const isOneOf = (value: unknown, allowed: ReadonlySet<string>): boolean =>
+  typeof value === 'string' && allowed.has(value)
+const isOptionalString = (value: unknown): boolean => value === undefined || typeof value === 'string'
+const isOptionalBoolean = (value: unknown): boolean => value === undefined || typeof value === 'boolean'
+const isOptionalNumber = (value: unknown): boolean =>
+  value === undefined || (typeof value === 'number' && Number.isFinite(value))
+const isOptionalStringArray = (value: unknown): boolean =>
+  value === undefined || (Array.isArray(value) && value.every(item => typeof item === 'string'))
+const isOptionalSubset = (value: unknown, allowed: ReadonlySet<string>): boolean =>
+  value === undefined || (Array.isArray(value) && value.every(item => isOneOf(item, allowed)))
+
+/**
+ * Exhaustive shape check for one persisted growth proposal record (BUG-880) — mirrors
+ * memory's `isProposalRecord`: base + every optional field type, plus enum domains.
+ */
+function isGrowthProposalRecord(value: unknown): value is GrowthProposalRecord {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const r = value as Record<string, unknown>
+  return typeof r.id === 'string'
+    // Unknown future kinds stay loadable so the lifecycle can still dismiss them (data-model:14).
+    && typeof r.kind === 'string'
+    && isOneOf(r.origin, GROWTH_PROPOSAL_ORIGINS)
+    && isOneOf(r.status, GROWTH_PROPOSAL_STATUSES)
+    && typeof r.createdAt === 'string'
+    && typeof r.targetScope === 'string'
+    && typeof r.title === 'string'
+    && typeof r.summary === 'string'
+    && typeof r.untrustedContext === 'boolean'
+    && isOptionalString(r.resolvedAt)
+    && isOptionalString(r.sessionId)
+    && (r.attention === undefined || isOneOf(r.attention, GROWTH_ATTENTIONS))
+    && isOptionalString(r.opKey)
+    && isOptionalString(r.dreamRunId)
+    && isOptionalBoolean(r.confidentialContext)
+    && isOptionalStringArray(r.evidence)
+    && isOptionalString(r.skillSlug)
+    && isOptionalString(r.skillDescription)
+    && isOptionalString(r.skillBody)
+    && (r.skillMode === undefined || isOneOf(r.skillMode, GROWTH_SKILL_MODES))
+    && isOptionalString(r.patchFailureMode)
+    && isOptionalSubset(r.targetTiers, GROWTH_PRESET_IDS)
+    && isOptionalStringArray(r.targetSeats)
+    && isOptionalString(r.previousContent)
+    && isOptionalString(r.writtenRelPath)
+    && isOptionalString(r.sourceFileName)
+    && (r.sourceKind === undefined || isOneOf(r.sourceKind, GROWTH_SOURCE_KINDS))
+    && isOptionalString(r.sourceRef)
+    && isOptionalString(r.sourceCoordinate)
+    && isOptionalString(r.targetCollectionId)
+    && (r.classification === undefined || isOneOf(r.classification, GROWTH_CLASSIFICATIONS))
+    && (r.trust === undefined || isOneOf(r.trust, GROWTH_TRUSTS))
+    && isOptionalString(r.supersededRelPath)
+    && isOptionalString(r.archivedRelPath)
+    && isOptionalBoolean(r.supersedeOld)
+    && isOptionalNumber(r.chunkCount)
+    && isOptionalNumber(r.tocCount)
+    && isOptionalString(r.readabilityWarning)
+    && isOptionalString(r.targetFile)
+    && isOptionalString(r.lineText)
+    && isOptionalString(r.appliedBullet)
+    && isOptionalString(r.previousLine)
+    && isOptionalBoolean(r.appliedNoop)
+}
+
+export function loadGrowthProposals(dataDir: string): ReadResult<readonly GrowthProposalRecord[]> {
   const abs = join(dataDir, GROWTH_PROPOSALS_REL)
-  if (!existsSync(abs)) return []
+  if (!existsSync(abs)) return ok([])
   try {
-    const raw = JSON.parse(readFileSync(abs, 'utf8')) as unknown
-    if (!Array.isArray(raw)) return []
-    return raw.filter((r): r is GrowthProposalRecord =>
-      r !== null && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string' && typeof (r as { kind?: unknown }).kind === 'string',
-    )
-  } catch {
-    return []
+    const raw: unknown = JSON.parse(readFileSync(abs, 'utf8'))
+    if (!Array.isArray(raw)) return corrupt('growth-proposals.json must be a JSON array')
+    if (!raw.every(isGrowthProposalRecord)) return corrupt('growth-proposals.json contains malformed records')
+    return ok(raw)
+  } catch (error) {
+    return corrupt(`growth-proposals.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -270,6 +346,12 @@ export function saveGrowthProposals(dataDir: string, records: readonly GrowthPro
   // BUG-812: never re-trim protected pending records with a trailing hard cap.
   const trimmed = records.filter((_, i) => !dropped.has(i))
   mkdirSync(join(dataDir, 'shared'), { recursive: true })
+  // BUG-880: never overwrite a damaged growth-proposals ledger silently — reuse the loader
+  // verdict (covers malformed array elements as well as invalid JSON) and quarantine first.
+  const loaded = loadGrowthProposals(dataDir)
+  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
+    quarantineCorruptFile(join(dataDir, GROWTH_PROPOSALS_REL))
+  }
   atomicWriteFileSync(join(dataDir, GROWTH_PROPOSALS_REL), `${JSON.stringify(trimmed, null, 2)}\n`)
 }
 
@@ -298,16 +380,27 @@ export function selectActiveGrowthProposals(
   nowMs = Date.now(),
   receiptTtlMs = 10 * 60_000,
 ): readonly GrowthProposalRecord[] {
-  return records
-    .filter((r) => {
-      if (r.status === 'pending') return true
-      if (r.status === 'applied') {
-        const ts = Date.parse(r.resolvedAt ?? r.createdAt)
-        return Number.isFinite(ts) && nowMs - ts <= receiptTtlMs
-      }
+  const active = records.filter((r) => {
+    if (r.status === 'pending') return true
+    if (r.status === 'applied') {
+      const ts = Date.parse(r.resolvedAt ?? r.createdAt)
+      return Number.isFinite(ts) && nowMs - ts <= receiptTtlMs
+    }
+    return false
+  })
+  if (active.length <= 8) return active
+  // BUG-879: never truncate pending proposals with a trailing slice(-8); only the newest eight
+  // applied receipts are capped. All pending records stay visible (BUG-812 protection).
+  const receipts = active.filter(r => r.status !== 'pending')
+  const excess = Math.min(receipts.length, active.length - 8)
+  let dropped = 0
+  return active.filter((r) => {
+    if (r.status !== 'pending' && dropped < excess) {
+      dropped += 1
       return false
-    })
-    .slice(-8)
+    }
+    return true
+  })
 }
 
 const SAFE_SCOPE_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/u

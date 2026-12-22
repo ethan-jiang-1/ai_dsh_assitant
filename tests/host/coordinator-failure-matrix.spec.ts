@@ -790,6 +790,6 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     expect(existsSync(join(h.dataDir, 'shared', 'knowledge', 'orphan-rollback-test.md'))).toBe(false)
     // Verify normal list works when directory removed (just keep test clean)
     saveGrowthProposals(join(h.dataDir, 'shared', 'nonexistent-check'), [])
-    expect(loadGrowthProposals(join(h.dataDir, 'shared', 'nonexistent-check'))).toEqual([])
+    expect(loadGrowthProposals(join(h.dataDir, 'shared', 'nonexistent-check'))).toEqual({ kind: 'ok', value: [] })
   })
 })

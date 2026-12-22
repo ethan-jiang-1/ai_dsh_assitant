@@ -231,6 +231,11 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-874](BUG-874-sidebar-leading-dot-ignores-pending-items.md) | 侧栏 leading 圆点不认 `pendingItems` / `pendingQuestion`：看板说「等你拍板」，圆点仍是中性 | 2026-12-23 |
 | [BUG-875](BUG-875-header-collapsed-pill-misses-dispatch-alert.md) | 主页顶栏折叠后的「等你拍板」胶囊只数 `matterView.awaiting`：interrupted 派单的 matter 不进计数（BUG-778 邻格） | 2026-12-23 |
 | [BUG-876](BUG-876-header-pending-count-footer-badge-divergence.md) | 顶栏待确认数与页脚记忆徽章不是同一谓词：只算 optional memory、不算 growth，导致两个表面各自报数 | 2026-12-23 |
+| [BUG-877](BUG-877-dream-memory-op-deletes-headings.md) | DREAM 的 `applyMemoryOperation` 可按 targetLines 删除/改写 `#` 标题：bullet-only 守卫只加在 consolidate 一侧 | 2026-12-23 |
+| [BUG-878](BUG-878-replaces-substring-match-overwrites-wrong-bullet.md) | `applyMemoryBullet` 的 `replaces` 用 `includes` 子串匹配先命中别的 bullet：accept_conflict 覆盖错行、冻结的 existingClaim 还在 | 2026-12-23 |
+| [BUG-879](BUG-879-growth-active-proposals-slice-hides-oldest-pending.md) | `selectActiveGrowthProposals` 的 `.slice(-8)` 截掉最老的 pending：第 9 条起在 state/growth 路由里永久消失 | 2026-12-23 |
+| [BUG-880](BUG-880-corrupt-growth-proposals-loads-empty-then-wipes.md) | 损坏的 `growth-proposals.json` 静默 load 成 `[]`、下一次 save 覆盖全部旧提案（无 quarantine / fail-closed） | 2026-12-23 |
+| [BUG-881](BUG-881-utf16-truncation-lone-surrogate-emoji-bullet.md) | 记忆提案溯源按 UTF-16 code unit 截断：`sourceQuote` 留存孤立代理项，111 个 emoji 的 bullet 被 220 上限拒绝 | 2026-12-23 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

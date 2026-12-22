@@ -79,10 +79,57 @@ export function normalizeMemoryBullet(
     .replace(/^\s*[-*•]\s+/u, '')
     .trim()
   if (cleaned === '') return { ok: false, error: 'Memory bullet must be non-empty.' }
-  if (cleaned.length > 220) return { ok: false, error: 'Memory bullet exceeds 220 characters.' }
+  if (codePointLength(cleaned) > 220) return { ok: false, error: 'Memory bullet exceeds 220 characters.' }
   const unsafe = validateMemoryTextSafety(cleaned, options)
   if (unsafe !== undefined) return { ok: false, error: unsafe }
   return { ok: true, bullet: cleaned }
+}
+
+/** Code-point length (not UTF-16 units): never double-count or split surrogate pairs (BUG-881). */
+function codePointLength(text: string): number {
+  return Array.from(text).length
+}
+
+/** Truncate to at most `max` code points, appending an ellipsis when shortened (BUG-881). */
+function truncateCodePoints(text: string, max: number): string {
+  const chars = Array.from(text)
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join('')}…`
+}
+
+/**
+ * Locate the existing bullet line a `replaces` hint targets (BUG-878): an exact normalized match
+ * wins; only a UNIQUE substring candidate falls back to the older fuzzy behaviour.
+ * @param lines - Existing file lines.
+ * @param replaces - Trimmed (lower-cased) replaces hint.
+ * @returns Index in `lines`, or -1 (no match or ambiguous).
+ */
+function lookupReplacesLine(lines: readonly string[], replaces: string): { readonly index: number; readonly ambiguous: boolean } {
+  const needle = replaces.trim().toLowerCase()
+  if (needle === '') return { index: -1, ambiguous: false }
+  const bullets = lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => /^\s*[-*•]\s+/u.test(line))
+  const bodyOf = (line: string): string => line.replace(/^\s*[-*•]\s+/u, '').trim().toLowerCase()
+  // Pass 1: literal (case/space/bullet-prefix normalized) exact line/body match.
+  const exact = bullets.filter(({ line }) => line.trim().toLowerCase() === needle || bodyOf(line) === needle)
+  if (exact.length > 1) return { index: -1, ambiguous: true }
+  const exactOnly = exact[0]
+  if (exactOnly !== undefined) return { index: exactOnly.index, ambiguous: false }
+  // Pass 2: provenance/whitespace-normalized exact match.
+  const normalizedNeedle = stripMemoryProvenance(needle)
+  const normalized = bullets.filter(({ line }) => stripMemoryProvenance(bodyOf(line)) === normalizedNeedle)
+  if (normalized.length > 1) return { index: -1, ambiguous: true }
+  const normalizedOnly = normalized[0]
+  if (normalizedOnly !== undefined) return { index: normalizedOnly.index, ambiguous: false }
+  // Pass 3: unique substring candidate (legacy fuzzy hint); ambiguous means no match.
+  const candidates = bullets.filter(({ line }) => line.toLowerCase().includes(needle) || bodyOf(line).includes(needle))
+  const candidateOnly = candidates[0]
+  if (candidateOnly !== undefined && candidates.length === 1) return { index: candidateOnly.index, ambiguous: false }
+  return { index: -1, ambiguous: candidates.length > 1 }
+}
+
+function findReplacesLineIndex(lines: readonly string[], replaces: string): number {
+  return lookupReplacesLine(lines, replaces).index
 }
 
 /**
@@ -116,10 +163,16 @@ export function applyMemoryBullet(
   const replacesNeedle = options.replaces?.trim().toLowerCase()
   const newHeading = extractBulletHeading(norm.bullet)?.toLowerCase()
   let replaceIdx = -1
-  if (replacesNeedle !== undefined && replacesNeedle.length > 0) {
-    replaceIdx = existingLines.findIndex(l => /^\s*[-*•]\s+/u.test(l) && l.toLowerCase().includes(replacesNeedle))
+  const hasReplacesHint = replacesNeedle !== undefined && replacesNeedle.length > 0
+  let ambiguousReplacesHint = false
+  if (hasReplacesHint) {
+    const lookup = lookupReplacesLine(existingLines, replacesNeedle)
+    replaceIdx = lookup.index
+    ambiguousReplacesHint = lookup.ambiguous
   }
-  if (replaceIdx === -1 && newHeading !== undefined) {
+  // Same-heading supersede still applies when the hint simply did not match (docstring contract);
+  // it is suppressed only when the hint was AMBIGUOUS and chose no target (BUG-878).
+  if (replaceIdx === -1 && !ambiguousReplacesHint && newHeading !== undefined) {
     replaceIdx = existingLines.findIndex((l) => {
       if (!/^\s*[-*•]\s+/u.test(l)) return false
       const existingHeading = extractBulletHeading(l.replace(/^\s*[-*•]\s+/u, ''))?.toLowerCase()
@@ -183,7 +236,7 @@ export function createMemoryProposal(input: CreateMemoryProposalInput): MemoryPr
   const trimTo = (value: string | undefined, max: number): string | undefined => {
     const trimmed = value?.trim()
     if (trimmed === undefined || trimmed === '') return undefined
-    return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed
+    return truncateCodePoints(trimmed, max)
   }
   const sourceQuote = trimTo(input.sourceQuote, 220)
   const synthesis = trimTo(input.synthesis, 220)
@@ -265,16 +318,16 @@ export function composeMemoryBullet(input: {
   const quote = input.sourceQuote?.trim()
   const synthesis = input.synthesis?.trim()
   const parts = [
-    quote !== undefined && quote !== '' ? `原话：「${quote.slice(0, 60)}」` : undefined,
-    synthesis !== undefined && synthesis !== '' ? `引申：${synthesis.slice(0, 70)}` : undefined,
+    quote !== undefined && quote !== '' ? `原话：「${Array.from(quote).slice(0, 60).join('')}」` : undefined,
+    synthesis !== undefined && synthesis !== '' ? `引申：${Array.from(synthesis).slice(0, 70).join('')}` : undefined,
   ].filter((part): part is string => part !== undefined)
   if (parts.length === 0) return bullet
   // BUG-158: the persisted line must respect the same 220-char limit the bullet was validated
   // against; the old 320 budget produced lines the normalizer would reject.
   const compose = (items: readonly string[]): string => items.length === 0 ? bullet : `${bullet}${PROVENANCE_SEPARATOR}${items.join(' ｜ ')}`
   let line = compose(parts)
-  if (line.length > MAX_MEMORY_BULLET) line = compose(parts.slice(0, 1))
-  return line.length > MAX_MEMORY_BULLET ? `${line.slice(0, MAX_MEMORY_BULLET - 1)}…` : line
+  if (codePointLength(line) > MAX_MEMORY_BULLET) line = compose(parts.slice(0, 1))
+  return truncateCodePoints(line, MAX_MEMORY_BULLET)
 }
 
 /**
@@ -296,7 +349,7 @@ export function sanitizeProvenance(
       : stripInvisibleMemoryChars(value).replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim()
     if (trimmed === undefined || trimmed === '') return undefined
     if (validateMemoryTextSafety(trimmed, options) !== undefined) return undefined
-    return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed
+    return truncateCodePoints(trimmed, max)
   }
   const sourceQuote = clean(input.sourceQuote, 120)
   const synthesis = clean(input.synthesis, 160)
@@ -379,9 +432,10 @@ export function findReplacementTargetLine(
   const needle = replaces?.trim().toLowerCase()
   if (needle !== undefined && needle.length > 0) {
     const target = stripMemoryProvenance(norm.bullet)
-    for (const line of currentText.split(/\r?\n/)) {
-      if (!/^\s*[-*•]\s+/u.test(line)) continue
-      if (!line.toLowerCase().includes(needle)) continue
+    const lines = currentText.split(/\r?\n/)
+    const index = findReplacesLineIndex(lines, needle)
+    if (index !== -1) {
+      const line = lines[index] ?? ''
       const body = line.replace(/^\s*[-*•]\s+/u, '').trim()
       return stripMemoryProvenance(body) !== target ? body : undefined
     }

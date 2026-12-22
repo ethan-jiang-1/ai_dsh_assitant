@@ -294,8 +294,11 @@ function findTargetIndices(lines: readonly string[], targets: readonly string[])
     const normTarget = normalizeBulletForComparison(trimmedTarget).toLowerCase()
     const idx = lines.findIndex((line, i) => {
       if (used.has(i)) return false
+      // BUG-877: DREAM memory operations only ever touch bullet lines. An exact match on a
+      // heading/prose line must not become a delete/rewrite target.
+      if (!BULLET_RE.test(line)) return false
       if (line.trim() === trimmedTarget) return true
-      return BULLET_RE.test(line) && normalizeBulletForComparison(line).toLowerCase() === normTarget
+      return normalizeBulletForComparison(line).toLowerCase() === normTarget
     })
     if (idx === -1) return undefined
     used.add(idx)
