@@ -49,7 +49,7 @@ export function nodeRuntimeProblems(input: {
   const major = input.actual.split('.')[0] ?? input.actual
   return [
     `running Node ${input.actual} is below or outside engines.node ${input.required} — this repo does not support Node `
-      + `${String(major)} (see README 运行前提). Run \`nvm use\`: the repo-root .nvmrc pins `
+      + `${major} (see README 运行前提). Run \`nvm use\`: the repo-root .nvmrc pins `
       + 'the supported Node. Until then no other gate verdict here is representative.',
   ]
 }
