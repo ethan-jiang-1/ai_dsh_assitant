@@ -110,7 +110,7 @@ function headlessOverlayLoaderProblem(ctx: Context): string | undefined {
   } catch {
     return 'the composition loader could not be read, so the overlay cannot be verified'
   }
-  let sawSystemPrompt = false
+  let activeSystemPromptCount = 0
   let personaMatches = false
   const activeCodingRows: string[] = []
   for (const entry of loadedEntries) {
@@ -118,19 +118,22 @@ function headlessOverlayLoaderProblem(ctx: Context): string | undefined {
     if (options === undefined) continue
     const rowId = typeof options.id === 'string' ? options.id : ''
     const packageName = typeof options.name === 'string' ? options.name : ''
-    if (rowId === 'system-prompt' || packageName === HEADLESS_SYSTEM_PROMPT_PACKAGE) {
-      sawSystemPrompt = true
+    if ((rowId === 'system-prompt' || packageName === HEADLESS_SYSTEM_PROMPT_PACKAGE) && options.disabled !== true) {
+      activeSystemPromptCount += 1
       const config = options.config
       if (config !== null && typeof config === 'object' && 'personaPrefix' in config) {
         const persona = (config as { readonly personaPrefix?: unknown }).personaPrefix
         personaMatches = typeof persona === 'string' && persona.includes(HEADLESS_PERSONA_MARKER)
+      } else {
+        personaMatches = false
       }
     }
     if (isHeadlessCodingEntry(options) && options.disabled !== true) {
       activeCodingRows.push(rowId !== '' ? rowId : packageName)
     }
   }
-  if (!sawSystemPrompt) return 'the system-prompt row is missing, so the cabinet persona cannot be verified'
+  if (activeSystemPromptCount === 0) return 'the active system-prompt row is missing, so the cabinet persona cannot be verified'
+  if (activeSystemPromptCount > 1) return `multiple active system-prompt rows detected (${String(activeSystemPromptCount)}), so the cabinet persona cannot be verified uniquely`
   if (!personaMatches) return 'the cabinet persona is not applied to the root system prompt'
   if (activeCodingRows.length > 0) return `coding rows are still active: ${activeCodingRows.join(', ')}`
   return undefined

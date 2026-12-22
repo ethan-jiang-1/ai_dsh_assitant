@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P0
 opened: 2026-12-23
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-889：matter.specialistChildren[to] 未随降档/撤权/轮转失效，cabinet_ask 仍复用旧档位存活子代理（RES-REM）
 
-> 严重级别：P0（RES-REM 撤权失效 / 跨档复用）｜发现：2026-12-23（Round-6 对抗审计 · audit）｜状态：排查中
+> 严重级别：P0（RES-REM 撤权失效 / 跨档复用）｜发现：2026-12-23（Round-6 对抗审计 · audit）｜状态：已修 ｜ 审查：agent — S3 4-shot 对抗复核抓出 F1–F10（非 HTTP MCP URI 回归、inbox/attachments/untrustedFiles 反向包含、ws:/协议相对/ftps/ldaps/gophers 与 //TODO 误报、通配符 producesUntrusted、preAuthorizedOverflow 预留、looksLikeLocalPath 复用 isSensitiveEnvBasename、authorizedDirs/knowledge 签名与清理、纯空白 patch 头、corrupt 告警、假绿断言）已全部当场修齐 ｜ 去向：none
 
 ## 抓法
 应用 RE-31 Ch.07 权限撤除变异（`RES-REM`）审计 `src/host/dispatch-coordinator.ts:888-892` 并全仓 `git grep specialistChildren`。
@@ -28,3 +28,9 @@ source: audit
 ## 修复方案（候选，未选定）
 - 方案 A：在 `specialistChildren` 记录或运行时校验 `preset/clearance/capSignature` 并在 `handlePostSeat`/`rotateSeat` 时清理不匹配绑定，发现不匹配即新起子代理（代价：降档后专事失去旧子代理对话续接，但符合安全撤权契约）。
 - 方案 B：在 `dispatch-coordinator.ts` 复用前仅校验 `childAgent.session.header.agentPreset === seat.preset`（代价：仅修档位切换，不覆盖 `fsMode`/`disableNativeTools`/密级收紧）。
+
+## 修好定义
+- 值域：`tests/host/coordinator-failure-matrix.spec.ts` `BUG-889: does not reuse a live matter specialist child after target seat preset or capability changes` — 覆盖 fsMode 降权与 authorizedDirs 变更。
+- 表示：冷启动缺失签名或签名不一致均强制 spawn 新子席。
+- 时序：同上 `it()` — 等待前一次异步结算后再变更新签并验证第 2/3 次必新派、未变更才复用。
+- 相反证据：不变更时 `sendCalls === 1` 正常续聊。

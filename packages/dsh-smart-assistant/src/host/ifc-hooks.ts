@@ -242,6 +242,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   ctx.on('tools/result', (exec) => {
     if (exec.agent === undefined) return
     pendingAskByCall.delete(`${String(exec.agent.id)}:${String(exec.callId)}`)
+    host.writeBudget.releaseInFlight(String(exec.agent.id), String(exec.callId))
   })
 
   ctx.on('agent/disposed', ({ agent }) => {
@@ -255,6 +256,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     }
     host.subagentWriteOwnership.releaseSession(sid)
     host.circuitBreaker.clearSession(sid)
+    host.writeBudget.clearSession(sid)
   })
 
   // 1. Front of `tools/pre-execute`: hard deny FIRST, then Lite-IFC cross-seat ask, then write budget
@@ -290,12 +292,14 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       return { kind: 'deny', reason: hardDeny }
     }
 
-    // 1a-2. Layer 2 async SSRF DNS rebinding guard for public web/browser tools (and any MCP tool
-    // carrying an http(s) URL). It is skipped per-URL only when that URL will really go through an
-    // accepted HTTP(S) proxy (same scheme/NO_PROXY/SOCKS rejection rules as dsh-http-proxy, BUG-674).
+    // 1a-2. Layer 2 async SSRF DNS rebinding guard for public web/browser tools, MCP resource tools,
+    // and any MCP tool carrying a network-resolving URL. Skipped per-URL only when that URL will
+    // really go through an accepted HTTP(S) proxy (same rules as dsh-http-proxy, BUG-674).
+    const NETWORK_DNS_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:', 'ftp:', 'ftps:', 'sftp:', 'gopher:', 'gophers:', 'dict:', 'ldap:', 'ldaps:'])
     const policyDecision = host.evaluateToolPolicy(seat, exec.name, args)
     if (
       isBrowserOrWebTool(exec.name)
+      || MCP_RESOURCE_TOOLS.has(exec.name)
       || policyDecision.channelKind === 'browser'
       || policyDecision.channelKind === 'web-fetch'
       || exec.name.startsWith('mcp__')
@@ -307,16 +311,45 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         })
       for (const rawUrl of extractUrlArgs(args)) {
         if (isUrlCoveredByOutboundProxy(rawUrl, process.env)) continue
-        const parsedUrl = parseSsrfUrl(rawUrl)
+        const trimmedUrl = rawUrl.trim()
+        const normalizedCandidate = trimmedUrl.startsWith('//') ? `https:${trimmedUrl}` : rawUrl
+        const parsedUrl = parseSsrfUrl(normalizedCandidate)
         if (parsedUrl === undefined) continue
+        // Skip custom non-network MCP resource URIs (e.g. `crm://deals/123`, `notion://page-abc`) so
+        // fail-closed DNS preflight never blocks symbolic internal resource identifiers.
+        if (!NETWORK_DNS_PROTOCOLS.has(parsedUrl.protocol.toLowerCase())) continue
         const hostname = parsedUrl.hostname.replace(/^\[|\]$/gu, '').replace(/\.+$/u, '')
         if (hostname === '' || isIP(hostname) !== 0) continue
         let addresses: readonly string[] = []
         try {
           addresses = await resolveAddresses(hostname)
-        } catch {
-          // DNS resolution error (e.g. offline/NXDOMAIN): let web_fetch surface the native network error.
-          continue
+        } catch (err) {
+          // BUG-897: DNS lookup failure must fail closed rather than letting downstream re-resolve
+          // to a private/loopback/metadata address.
+          const errDetail = err instanceof Error ? err.message : String(err)
+          const dnsErrDeny = formatThreePartRefusal({
+            reason: `SSRF DNS 预检失败：无法解析域名 "${hostname}"（${errDetail}），已 fail-closed 阻断。`,
+            impact: '已阻止在预检失败时跳过 DNS 校验并由下游重新解析至内网或元数据地址。',
+            howToFix: '请检查域名拼写与网络连通性后重试，或配置受控 HTTP_PROXY/HTTPS_PROXY 代理。',
+          })
+          appendIfcAuditEntry(host.dataDir, {
+            timestamp: nowIso(),
+            kind: 'hard-deny',
+            seatId: seat.id,
+            sessionId: sid,
+            toolName: exec.name,
+            outcome: 'denied',
+            detail: dnsErrDeny.slice(0, 240),
+          })
+          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+            kind: 'hard-deny',
+            outcome: 'denied',
+            seatId: seat.id,
+            toolName: exec.name,
+            reason: dnsErrDeny.slice(0, 200),
+          }, { logger: log })
+          log.warn(`hard-deny(ssrf-dns-error) seat=${seat.id} tool=${exec.name} host=${hostname} err=${errDetail}`)
+          return { kind: 'deny', reason: dnsErrDeny }
         }
         const privateAddr = addresses.find(addr => isPrivateOrReservedIp(addr))
         if (privateAddr !== undefined) {
@@ -545,7 +578,11 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       // mid-flight (BUG-095/096). Degrade to allow + audit; the hard guard remains the
       // security boundary for sensitive operations and unauthorized paths.
       const approvalPolicy = exec.agent.session.header.origin === 'subagent' ? 'never' as const : 'interactive' as const
-      const evalRes = host.writeBudget.evaluatePreExecute(sid, exec.name, { targetLabel: targetPath, approvalPolicy })
+      const evalRes = host.writeBudget.evaluatePreExecute(sid, exec.name, {
+        targetLabel: targetPath,
+        approvalPolicy,
+        callId: String(exec.callId),
+      })
       const preAuthorizedOverflow = evalRes.stage === 'ask-pre'
         && evalRes.nextCount >= host.writeBudget.hardLimit
         && isPreAuthorizedWriteTarget(exec.agent, targetPath)
@@ -553,7 +590,10 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         const detail = preAuthorizedOverflow
           ? `本回合持久化写文件已达 ${evalRes.nextCount} 次（阈值 ${host.writeBudget.hardLimit}）；目标位于已授权工作区，自动放行并审计：${targetPath}`.slice(0, 240)
           : (evalRes.displayReason?.zh || evalRes.reason).slice(0, 240)
-        if (preAuthorizedOverflow) budgetAutoAllowed.add(`${sid}:${String(exec.callId)}`)
+        if (preAuthorizedOverflow) {
+          budgetAutoAllowed.add(`${sid}:${String(exec.callId)}`)
+          host.writeBudget.reserveInFlight(sid, String(exec.callId))
+        }
         appendIfcAuditEntry(host.dataDir, {
           timestamp: nowIso(),
           kind: 'write-budget-overflow-allowed',
@@ -683,7 +723,13 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     const sid = String(agent.id)
     const postSeat = host.resolveEffectiveSeat(agent)
     const postPolicy = host.evaluateToolPolicy(postSeat, toolName, args)
-    if (UNTRUSTED_PRODUCER_TOOLS.has(toolName) || postPolicy.taint.producesUntrusted) {
+    if (
+      UNTRUSTED_PRODUCER_TOOLS.has(toolName)
+      || isBrowserOrWebTool(toolName)
+      || postPolicy.channelKind === 'browser'
+      || postPolicy.channelKind === 'web-fetch'
+      || postPolicy.taint.producesUntrusted
+    ) {
       const before = host.effectiveSessionTaint(sid)
       host.taint.markUntrusted(sid, `${toolName}${reasonSuffix}`)
       taintAncestors(sid, (ancestor) => { host.taint.markUntrusted(ancestor, `subagent:${toolName}${reasonSuffix}`) })
@@ -789,6 +835,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       const cwd = host.resolveSessionCwd(exec.agent)
       const seat = host.resolveEffectiveSeat(exec.agent)
       const privateDirs = host.getConfidentialRootsForTaint(cwd, seat.id)
+      const untrustedDirs = host.getUntrustedRootsForTaint(cwd, seat)
       const caseFold = process.platform === 'darwin' || process.platform === 'win32'
       const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
       const recursiveSearch = RECURSIVE_SEARCH_TOOLS.has(exec.name)
@@ -797,9 +844,15 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       let newlyUntrusted = false
       for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
         const canonical = resolveCanonicalSync(expandTildePath(rawPath, host.userHome), cwd)
-        if (host.isUntrustedReadTarget(canonical, cwd, seat)) {
-          host.taint.markUntrusted(sid, `untrusted-kb:${rawPath}`)
-          taintAncestors(sid, (ancestor) =>{  host.taint.markUntrusted(ancestor, `subagent:untrusted-kb:${rawPath}`) })
+        const directUntrusted = host.isUntrustedReadTarget(canonical, cwd, seat)
+        // BUG-898: symmetric reverse-containment taint for recursive grep/glob over untrusted KB roots.
+        const scopeCoversUntrustedRoot = recursiveSearch
+          && untrustedDirs.some(dir => isInsideDir(fold(dir), fold(canonical)))
+        if (directUntrusted || scopeCoversUntrustedRoot) {
+          host.taint.markUntrusted(sid, directUntrusted ? `untrusted-kb:${rawPath}` : `${exec.name}:scope:untrusted:${rawPath}`)
+          taintAncestors(sid, (ancestor) => {
+            host.taint.markUntrusted(ancestor, `subagent:${directUntrusted ? 'untrusted-kb' : `${exec.name}:scope:untrusted`}:${rawPath}`)
+          })
           newlyUntrusted = true
         }
         const directHit = host.isConfidentialReadTarget(canonical, cwd, seat.id)
@@ -841,7 +894,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
 
     // 4b. Committed write budget tracking & soft reminder via `additionalContexts`
     if (exec.name === 'write' || exec.name === 'edit') {
-      const committed = host.writeBudget.recordCommittedWrite(sid, exec.name)
+      const committed = host.writeBudget.recordCommittedWrite(sid, exec.name, String(exec.callId))
       const isNeverSeat = exec.agent.session.header.origin === 'subagent'
       const autoAllowedOverflow = budgetAutoAllowed.delete(`${sid}:${String(exec.callId)}`)
       const cap = host.writeBudget.hardLimit - 1
@@ -1023,9 +1076,15 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           const targetTaint = host.effectiveSessionTaint(targetSid)
           if (targetSeat?.preset === 'cabinet-external' || targetTaint.untrustedInput) {
             host.taint.markUntrusted(callerSid, `session_reference:${targetSid}`)
+            taintAncestors(callerSid, (ancestor) => {
+              host.taint.markUntrusted(ancestor, `subagent:session_reference:${targetSid}`)
+            })
           }
           if (isTargetSealedOrConfidential(targetSid).confidential) {
             host.taint.markConfidential(callerSid, `session_reference:${targetSid}`)
+            taintAncestors(callerSid, (ancestor) => {
+              host.taint.markConfidential(ancestor, `subagent:session_reference:${targetSid}`)
+            })
           }
         }
         return origPrepare.call(this, agent, content, references, route, signal)

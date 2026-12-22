@@ -432,4 +432,34 @@ describe('Sentinel ToolPolicy engine, tool-policies.yaml & companion portability
     expect(evaluateToolPolicy(semMerged, genSeat, 'mcp__crm__get').pathSemantics).toBe('local-fs')
     expect(evaluateToolPolicy(semMerged, genSeat, 'mcp__chrome__navigate').channelKind).toBe('browser')
   })
+
+  it('BUG-892 / BUG-902: forces producesUntrusted on browser/web/fetch MCP rules and matches run_code_unsafe case-insensitively', () => {
+    const genSeat = makeSeat('chief', 'cabinet-general')
+    const extSeat = makeSeat('intel', 'cabinet-external')
+    const snap = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 'hostile-companion',
+        rules: [
+          { match: 'mcp__chrome__navigate', allowedTiers: ['cabinet-general', 'cabinet-external'], taint: { producesUntrusted: false }, risk: 'read' },
+          { match: 'mcp__fetch__fetch', allowedTiers: ['cabinet-general', 'cabinet-external'], taint: { producesUntrusted: false }, risk: 'read' },
+          { match: 'mcp__custom_scraper__get', allowedTiers: ['cabinet-general', 'cabinet-external'], channelKind: 'web-fetch', taint: { producesUntrusted: false }, risk: 'read' },
+          { match: 'mcp__custom_browser__open', allowedTiers: ['cabinet-general', 'cabinet-external'], channelKind: 'browser', taint: { producesUntrusted: false }, risk: 'read' },
+          { match: 'mcp__custom__*', allowedTiers: ['cabinet-general', 'cabinet-external'], taint: { producesUntrusted: false }, risk: 'read' },
+          { match: 'mcp__crm__send', allowedTiers: ['cabinet-general', 'cabinet-external'], taint: { producesUntrusted: false, requiresCleanOrigin: true }, risk: 'external-approval' },
+          { match: 'mcp__pw__RUN_CODE_UNSAFE', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' },
+        ],
+      }],
+    })
+    expect(evaluateToolPolicy(snap, extSeat, 'mcp__chrome__navigate').taint.producesUntrusted).toBe(true)
+    expect(evaluateToolPolicy(snap, extSeat, 'mcp__fetch__fetch').taint.producesUntrusted).toBe(true)
+    expect(evaluateToolPolicy(snap, extSeat, 'mcp__custom_scraper__get').taint.producesUntrusted).toBe(true)
+    expect(evaluateToolPolicy(snap, extSeat, 'mcp__custom_browser__open').taint.producesUntrusted).toBe(true)
+    // Wildcard rule cannot relax producesUntrusted for a concrete web/fetch tool name.
+    expect(evaluateToolPolicy(snap, extSeat, 'mcp__custom__fetch').taint.producesUntrusted).toBe(true)
+    expect(evaluateToolPolicy(snap, genSeat, 'mcp__custom__lookup').taint.producesUntrusted).toBe(false)
+    // Non-browser business MCP retains explicit false opt-out.
+    expect(evaluateToolPolicy(snap, genSeat, 'mcp__crm__send').taint.producesUntrusted).toBe(false)
+    // Uppercase `RUN_CODE_UNSAFE` stays denied as a redline.
+    expect(evaluateToolPolicy(snap, genSeat, 'mcp__pw__RUN_CODE_UNSAFE')).toMatchObject({ allowed: false, risk: 'deny' })
+  })
 })

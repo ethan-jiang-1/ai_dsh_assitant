@@ -234,7 +234,29 @@ export class CabinetHostService extends Service {
     // every mark while the still-poisoned transcript stays in the model context. The sidecar is
     // read once here (boot) and rewritten atomically on each observable taint transition; the
     // in-memory `Map` remains the read path. Explicit path: `<cabinetHome>/shared/session-taint.json`.
-    this.taint = new TaintTracker({ path: join(this.dataDir, TAINT_STATE_RELATIVE_PATH) })
+    this.taint = new TaintTracker({
+      path: join(this.dataDir, TAINT_STATE_RELATIVE_PATH),
+      protectedSessionIds: () => {
+        const ids = new Set<string>()
+        for (const s of this.manifest.seats) {
+          if (s.currentSessionId !== undefined) ids.add(s.currentSessionId)
+        }
+        for (const m of this.mattersCache) {
+          if (m.status !== 'archived') {
+            ids.add(m.sessionId)
+            if (m.specialistChildren !== undefined) {
+              for (const cid of Object.values(m.specialistChildren)) ids.add(cid)
+            }
+          }
+        }
+        return ids
+      },
+    })
+    if (this.taint.isStoreCorrupt) {
+      cabinetLogger(ctx, 'cabinet:ifc').error(
+        `Taint sidecar ${join(this.dataDir, TAINT_STATE_RELATIVE_PATH)} is corrupt or unreadable; entering fail-closed mode (all sessions treated as tainted until repaired or removed).`,
+      )
+    }
     this.knowledgeIndex = new CabinetKnowledgeIndex(dshCachePath({ dshHome: this.dshHome }, 'cabinet', 'kb-index.db'))
 
     // BUG-155: read the manifest BEFORE scaffolding. Bootstrapping the default `desk/` first either
@@ -851,6 +873,33 @@ export class CabinetHostService extends Service {
       if (!isOwnNonSealed && !isExternalSeatDir) return true
     }
     return false
+  }
+
+  /**
+   * Collect all canonical untrusted roots & individual `untrustedFiles` used by both
+   * `isUntrustedReadTarget` and recursive-search reverse-containment taint (`BUG-898` SSOT).
+   * @param cwd - Caller session working directory used to canonicalize relative roots.
+   * @param seat - Effective `SeatSpec` whose `authorizedDirs` and knowledge collections apply.
+   * @returns Deduplicated canonical untrusted directory and file paths.
+   */
+  getUntrustedRootsForTaint(cwd: string, seat: SeatSpec): readonly string[] {
+    const roots = new Set<string>()
+    roots.add(resolveCanonicalSync(join(this.dshHome, 'attachments'), cwd))
+    roots.add(resolveCanonicalSync(join(this.activeDeskDir, 'inbox'), cwd))
+    for (const d of seat.authorizedDirs) {
+      if (d.trust === 'external-untrusted') roots.add(resolveCanonicalSync(d.path, cwd))
+    }
+    for (const c of this.resolveSeatKnowledge(seat, false)) {
+      const colRoot = resolveCanonicalSync(c.rootPath, cwd)
+      if (c.trust === 'external-untrusted') {
+        roots.add(colRoot)
+      } else if (c.untrustedFiles.length > 0) {
+        for (const untrustedPath of c.untrustedFiles) {
+          roots.add(resolveCanonicalSync(untrustedPath, colRoot))
+        }
+      }
+    }
+    return [...roots]
   }
 
   /**

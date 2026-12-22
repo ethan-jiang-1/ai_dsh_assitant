@@ -20,6 +20,7 @@ import {
   loadDispatchRecords,
   markInterruptedDispatchesOnBoot,
   resolveDeliveredStatus,
+  effectiveCapabilityRotationSignature,
   resolveEffectiveCapabilities,
   saveDispatchRecords,
   trimDispatchRecords,
@@ -130,6 +131,7 @@ export class DispatchCoordinator {
 
   private readonly dispatches = new Map<string, DispatchRecord>()
   private readonly asyncDispatchIds = new Set<string>()
+  private readonly specialistChildSignatures = new Map<string, string>()
   private readonly subagentActivationDispatchIds = new Set<string>()
   private readonly activeDispatchBySession = new Map<string, string>()
   private readonly latestReplyByDispatch = new Map<string, string>()
@@ -168,8 +170,14 @@ export class DispatchCoordinator {
     }
   }
 
+  /** Release ephemeral per-session tracking when an agent disposes (`BUG-889`). */
+  onSessionDisposed(sessionId: string): void {
+    this.specialistChildSignatures.delete(sessionId)
+  }
+
   dispose(): void {
     this.disposed = true
+    this.specialistChildSignatures.clear()
     for (const [dispatchId, record] of this.dispatches) {
       if (record.status === 'queued' || record.status === 'running' || record.status === 'waiting_approval') {
         this.interruptLiveDispatchChild(dispatchId, record.childSessionId)
@@ -886,9 +894,32 @@ export class DispatchCoordinator {
         const subagents = this.ctx.get('subagents')
         if (subagents !== undefined && typeof subagents.startActivation === 'function') {
           const existingChildId = matter?.specialistChildren?.[to]
+          const existingChildAgent = existingChildId !== undefined
+            ? this.ctx.agents.list().find(a => String(a.id) === existingChildId)
+            : undefined
+          const authDirsSig = targetSeat.authorizedDirs
+            .map(d => `${d.mode}:${d.trust ?? 'trusted'}:${d.path}`)
+            .sort()
+            .join(',')
+          const knowledgeSig = (targetSeat.knowledge ?? [])
+            .map(k => `${k.id}:${k.scope}:${k.classification}:${k.trust}:${k.path}`)
+            .sort()
+            .join(',')
+          const targetChildSig = [
+            targetSeat.preset,
+            targetSeat.clearance,
+            effectiveCapabilityRotationSignature(resolveEffectiveCapabilities(targetSeat)),
+            authDirsSig,
+            knowledgeSig,
+          ].join('|')
+          // BUG-889 (RES-REM): only reuse a live specialist child when its spawned preset AND
+          // full clearance/capability signature still match the live SeatSpec. Any downgrade,
+          // capability revocation, or cold-restart signature absence forces a fresh child spawn.
           const existingChildLive = existingChildId !== undefined
+            && existingChildAgent !== undefined
             && !this.activeDispatchBySession.has(existingChildId)
-            && this.ctx.agents.list().some(a => String(a.id) === existingChildId)
+            && existingChildAgent.session.header.agentPreset === targetSeat.preset
+            && this.specialistChildSignatures.get(existingChildId) === targetChildSig
           if (existingChildLive && typeof subagents.sendMessage === 'function') {
             try {
               const now = nowIso()
@@ -992,6 +1023,10 @@ export class DispatchCoordinator {
           const childSid = randomUUID()
           const childId = SessionId(childSid)
           const prevBoundChild = matter?.specialistChildren?.[to]
+          if (prevBoundChild !== undefined && prevBoundChild !== childSid) {
+            this.specialistChildSignatures.delete(prevBoundChild)
+          }
+          this.specialistChildSignatures.set(childSid, targetChildSig)
           host.bindSubagentSeat(childSid, targetSeat.id, matter?.matterId)
           if (matter !== undefined) {
             const latestMatter = host.getMatterById(matter.matterId) ?? matter
@@ -1235,6 +1270,7 @@ export class DispatchCoordinator {
           } catch (err) {
             exec.signal.removeEventListener('abort', onExecAbortForStart)
             this.cleanupDispatchTracking(dispatchId, childSid)
+            this.specialistChildSignatures.delete(childSid)
             this.dispatches.delete(dispatchId)
             this.persistDispatches()
             host.unbindSubagentSeat(childSid)

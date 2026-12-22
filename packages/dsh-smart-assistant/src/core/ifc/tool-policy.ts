@@ -350,7 +350,7 @@ function isRedlineTarget(match: string): boolean {
     match === 'working_directory'
     || match === 'change_working_directory'
     || UNSAFE_MCP_TOOLS.has(match)
-    || match.includes('run_code_unsafe')
+    || match.toLowerCase().includes('run_code_unsafe')
     || SHELL_TOOLS.has(match)
     || WORKFLOW_TOOLS.has(match)
     || match.startsWith('terminal_')
@@ -375,9 +375,15 @@ function clampToPhysicalCeiling(
   let tiers = dedupeTiers(rule.allowedTiers)
 
   // Any MCP rule defaults `producesUntrusted` to true (note: cabinet-sealed allows zero MCP channels).
+  // BUG-892: browser / public web / fetch channels ALWAYS force `producesUntrusted = true` and
+  // can never be relaxed to `false` by a companion plugin or user YAML. Non-browser business MCP
+  // tools (e.g. `mcp__crm__send`) may explicitly set `producesUntrusted: false` when needed.
   const defaultUntrusted = UNTRUSTED_PRODUCER_TOOLS.has(rule.match) || mcpLike
-  let producesUntrusted = rule.taint?.producesUntrusted ?? defaultUntrusted
-  if (UNTRUSTED_PRODUCER_TOOLS.has(rule.match)) producesUntrusted = true
+  const forceUntrusted = UNTRUSTED_PRODUCER_TOOLS.has(rule.match)
+    || isBrowserOrWebTool(rule.match)
+    || rule.channelKind === 'browser'
+    || rule.channelKind === 'web-fetch'
+  const producesUntrusted = forceUntrusted ? true : (rule.taint?.producesUntrusted ?? defaultUntrusted)
   const readsConfidential = rule.taint?.readsConfidential ?? false
   const requiresCleanOrigin = rule.taint?.requiresCleanOrigin ?? false
 
@@ -489,6 +495,7 @@ function mergeMatchingEntries(
   matched: readonly ResolvedToolPolicyEntry[],
   preset: CabinetPresetId,
   subjectLabel: string,
+  concreteToolName?: string,
 ): ToolPolicyDecision {
   let allowedTiers = new Set<CabinetPresetId>(CABINET_PRESET_IDS)
   let risk: ToolPolicyRisk = 'read'
@@ -507,6 +514,19 @@ function mergeMatchingEntries(
     if (entry.taint.readsConfidential) readsConfidential = true
     if (entry.taint.requiresCleanOrigin) requiresCleanOrigin = true
     channelKind = stricterChannelKind(channelKind, entry.channelKind)
+  }
+  // BUG-892: wildcard rules (`mcp__custom__*`) must still force `producesUntrusted = true` when
+  // evaluated against a concrete browser / web-fetch tool name.
+  if (
+    concreteToolName !== undefined
+    && (
+      UNTRUSTED_PRODUCER_TOOLS.has(concreteToolName)
+      || isBrowserOrWebTool(concreteToolName)
+      || channelKind === 'browser'
+      || channelKind === 'web-fetch'
+    )
+  ) {
+    producesUntrusted = true
   }
 
   const pathSemantics: ToolPolicyPathSemantics = matched.length > 0 && matched.every(e => e.pathSemantics === 'remote-route')
@@ -783,7 +803,7 @@ export function evaluateToolPolicy(
     const denyMatches = matched.filter(e => e.risk === 'deny')
     const serverGrants = matched.filter(e => e.risk !== 'deny' && isServerScoped(e))
     if (denyMatches.length > 0) {
-      return mergeMatchingEntries(matched, seat.preset, `工具 ${toolName}`)
+      return mergeMatchingEntries(matched, seat.preset, `工具 ${toolName}`, toolName)
     }
     if (serverGrants.length === 0) {
       return {
@@ -794,7 +814,7 @@ export function evaluateToolPolicy(
         reason: `外部 MCP 工具 ${toolName} 未列入 Sentinel ToolPolicy 的具名服务策略（fail-closed），已拒绝执行。`,
       }
     }
-    return mergeMatchingEntries(serverGrants, seat.preset, `工具 ${toolName}`)
+    return mergeMatchingEntries(serverGrants, seat.preset, `工具 ${toolName}`, toolName)
   }
 
   // BUG-825: TOOL_CATALOG.tiers is the physical tier ceiling for known native tools. The old

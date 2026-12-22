@@ -27,17 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-889](BUG-889-matter-specialist-child-cross-tier-reuse.md) | P0 | audit | 排查中 | matter.specialistChildren[to] 未随降档/撤权/轮转失效，cabinet_ask 仍复用旧档位存活子代理（RES-REM） |
-| [BUG-892](BUG-892-tool-policy-allows-disabling-untrusted-on-web-mcp.md) | P1 | contract | 排查中 | ToolPolicy clampToPhysicalCeiling 允许伴生插件/用户规则将浏览器/Web/MCP 设为 producesUntrusted: false |
-| [BUG-893](BUG-893-mcp-unkeyed-relative-path-bypass.md) | P1 | contract | 排查中 | looksLikeLocalPath 漏检相对敏感路径，非键名参数 MCP 工具可绕过 5a/5a-2/5b/5c/5d 全部路径围栏 |
-| [BUG-894](BUG-894-mcp-non-http-schemes-bypass-ssrf-and-confidential-gate.md) | P1 | contract | 排查中 | 非浏览器 MCP 遗漏 ws://、wss://、ftp:// 等协议，绕过 SSRF 与 confidentialRead 外联硬拒 |
-| [BUG-896](BUG-896-taint-tracker-eviction-and-corrupt-fail-open.md) | P1 | contract | 排查中 | TaintTracker 200 条驱逐静默抹除活跃根会话污点，且 session-taint.json 损坏时 fail-open 返回空 Map |
-| [BUG-897](BUG-897-ssrf-layer2-dns-error-fails-open.md) | P1 | audit | 排查中 | ifc-hooks.ts Layer 2 SSRF 在 dnsLookup 抛错时静默 continue fail-open |
-| [BUG-898](BUG-898-recursive-search-misses-untrusted-reverse-containment.md) | P1 | audit | 排查中 | ifc-hooks.ts 递归 grep/glob 仅对 confidential 根做反向包含污点，遗漏 untrusted 知识集合 |
-| [BUG-899](BUG-899-turn-write-budget-parallel-bypass.md) | P1 | audit | 排查中 | TurnWriteBudget 缺失在途预留，单步并发 10 个 write/edit 可整体绕过 hardLimit 与审批 |
-| [BUG-900](BUG-900-session-ref-and-verify-taint-upward-gap.md) | P1 | audit | 排查中 | sessionReferenceResolver.prepare 漏向上传播污点，且 read_document 漏 expandTildePath / verify_deliverable 漏检自身目标污点 |
-| [BUG-901](BUG-901-headless-guard-accepts-disabled-system-prompt.md) | P1 | audit | 排查中 | headless-guard.ts 接受 disabled: true 的 system-prompt 行作为人设替换证据 |
-| [BUG-902](BUG-902-apply-patch-path-not-trimmed-and-run-code-unsafe-case.md) | P1 | contract | 排查中 | scanApplyPatchPaths 未 trim 路径前导空白，且 guard.ts 仅按大小写敏感拦截 run_code_unsafe |
 | [BUG-903](BUG-903-pin-memory-omits-confidential-context.md) | P1 | audit | 排查中 | handlePinMemory 遗漏 confidentialContext，机密会话内容被喂给外部 DREAM LLM 并放行入共享记忆 |
 | [BUG-904](BUG-904-resolve-proposal-allows-confidential-into-shared-kb.md) | P1 | audit | 排查中 | resolveProposal 允许将 confidentialContext: true 知识提案确认进 shared 非机密知识库 |
 | [BUG-905](BUG-905-ingest-inbox-missing-containment-and-mutex.md) | P1 | audit | 排查中 | handleGrowth ingest-inbox 缺失 canonical inboxRoot 围栏与 inboxDispatchInFlight 互斥锁 |

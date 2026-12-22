@@ -792,4 +792,118 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     saveGrowthProposals(join(h.dataDir, 'shared', 'nonexistent-check'), [])
     expect(loadGrowthProposals(join(h.dataDir, 'shared', 'nonexistent-check'))).toEqual({ kind: 'ok', value: [] })
   })
+
+  it('BUG-889: does not reuse a live matter specialist child after target seat preset or capability changes', async () => {
+    const { h, roster } = await bootRealRoster()
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    const opened = await roster.openMatter({
+      title: '跨档位复用检查',
+      brief: '核验专事子席复用签名',
+      originSessionId: primarySid,
+    })
+    const matterResolved = await h.ctx.sessionController.resolveAgent(SessionId(opened.matter.sessionId))
+    if ('error' in matterResolved) throw new Error(matterResolved.error.message)
+    const matterAgent = matterResolved.agent
+
+    const subagents = h.ctx.subagents
+    const spawnCalls: Array<{ childId: string; preset: string | undefined }> = []
+    const resolvers: Array<(res: { stopReason: string; output: unknown[] }) => void> = []
+    let sendCalls = 0
+    Reflect.set(subagents, 'startActivation', async (spec: { childId?: unknown; agentPreset?: string }) => {
+      const cid = typeof spec.childId === 'string' ? spec.childId : 'sub-gen'
+      spawnCalls.push({ childId: cid, preset: spec.agentPreset })
+      await h.createAgent({
+        sessionId: cid,
+        cwd: h.deskDir,
+        presetId: spec.agentPreset ?? 'cabinet-general',
+        meta: { origin: 'subagent', parentSession: matterAgent.id },
+      })
+      return {
+        result: new Promise<{ stopReason: string; output: unknown[] }>((resolve) => {
+          resolvers.push(resolve)
+        }),
+      }
+    })
+    Reflect.set(subagents, 'sendMessage', async () => {
+      sendCalls += 1
+    })
+
+    // 1. Spawn initial research specialist child and settle it so it stays live & idle.
+    const firstRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('bug889-spawn-1'),
+      name: 'cabinet_ask',
+      arguments: { to: 'research', title: '初查', brief: '收集公开数据', wait: false },
+      agent: matterAgent,
+      signal: new AbortController().signal,
+    })
+    expect(firstRes.isError).toBe(false)
+    expect(spawnCalls).toHaveLength(1)
+    const firstChildId = spawnCalls[0]!.childId
+    resolvers[0]!({ stopReason: 'completed', output: [{ type: 'text', text: 'done 1' }] })
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    // 2. Revoke capability on `research` -> MUST spawn a fresh child (sendCalls stays 0).
+    const m = h.host.getManifest()
+    h.host.commitManifest({
+      ...m,
+      seats: m.seats.map(s => (
+        s.id === 'research'
+          ? { ...s, capabilities: { ...(s.capabilities ?? {}), tools: { ...(s.capabilities?.tools ?? {}), fsMode: 'read-only' as const } } }
+          : s
+      )),
+    }, m.revision)
+    const freshRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('bug889-spawn-2'),
+      name: 'cabinet_ask',
+      arguments: { to: 'research', title: '降权后复查', brief: '确认新子席', wait: false },
+      agent: matterAgent,
+      signal: new AbortController().signal,
+    })
+    expect(freshRes.isError).toBe(false)
+    expect(spawnCalls).toHaveLength(2)
+    expect(sendCalls).toBe(0)
+    const secondChildId = spawnCalls[1]!.childId
+    expect(secondChildId).not.toBe(firstChildId)
+    resolvers[1]!({ stopReason: 'completed', output: [{ type: 'text', text: 'done 2' }] })
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    // 3. Changing `authorizedDirs` invalidates the live second child and spawns a third child (sendCalls stays 0).
+    const m3 = h.host.getManifest()
+    const extraDir = join(h.tempRoot, 'bug889-extra-dir')
+    mkdirSync(extraDir, { recursive: true })
+    h.host.commitManifest({
+      ...m3,
+      seats: m3.seats.map(s => (
+        s.id === 'research'
+          ? { ...s, authorizedDirs: [...s.authorizedDirs, { path: extraDir, mode: 'read' as const, classification: 'public' as const, trust: 'external-untrusted' as const }] }
+          : s
+      )),
+    }, m3.revision)
+    const freshAfterDir = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('bug889-spawn-3'),
+      name: 'cabinet_ask',
+      arguments: { to: 'research', title: '目录变更后派单', brief: '确认签名含 authorizedDirs', wait: false },
+      agent: matterAgent,
+      signal: new AbortController().signal,
+    })
+    expect(freshAfterDir.isError).toBe(false)
+    expect(spawnCalls).toHaveLength(3)
+    expect(sendCalls).toBe(0)
+    const thirdChildId = spawnCalls[2]!.childId
+    expect(thirdChildId).not.toBe(secondChildId)
+    resolvers[2]!({ stopReason: 'completed', output: [{ type: 'text', text: 'done 3' }] })
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    // 4. Unchanged preset + clearance + capabilities + dirs/knowledge on `research` -> reuses third child via sendMessage.
+    const reuseRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('bug889-reuse-ok'),
+      name: 'cabinet_ask',
+      arguments: { to: 'research', title: '续查', brief: '补充来源', wait: false },
+      agent: matterAgent,
+      signal: new AbortController().signal,
+    })
+    expect(reuseRes.isError).toBe(false)
+    expect(sendCalls).toBe(1)
+    expect(spawnCalls).toHaveLength(3)
+  })
 })

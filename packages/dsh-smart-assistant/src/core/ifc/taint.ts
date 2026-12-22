@@ -48,8 +48,10 @@ export const TAINT_STATE_RELATIVE_PATH = 'shared/session-taint.json'
 export interface TaintStoreOptions {
   /** Absolute path of the JSON sidecar. */
   readonly path: string
-  /** Hard bound on persisted sessions, newest `updatedAt` first (default 200). */
+  /** Hard bound on persisted non-protected sessions, newest `updatedAt` first (default 200). */
   readonly maxSessions?: number
+  /** Active/root session IDs exempt from LRU eviction (BUG-896). */
+  readonly protectedSessionIds?: () => ReadonlySet<string>
 }
 
 interface MutableTaintEntry {
@@ -85,24 +87,32 @@ function readSourceList(value: unknown): readonly string[] {
   return out
 }
 
-/** Best-effort read: an absent, corrupt, or partially hostile sidecar hydrates whatever is valid. */
-function readPersistedTaint(path: string): ReadonlyMap<string, PersistedTaintEntry> {
+/** Read outcome distinguishing absent sidecar from corrupt/unreadable (BUG-896 fail-closed). */
+function readPersistedTaint(path: string): {
+  readonly entries: ReadonlyMap<string, PersistedTaintEntry>
+  readonly corrupt: boolean
+} {
   const out = new Map<string, PersistedTaintEntry>()
   let raw: string
   try {
     raw = readFileSync(path, 'utf8')
-  } catch {
-    return out
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? String((err as { code?: unknown }).code) : undefined
+    return { entries: out, corrupt: code !== 'ENOENT' }
   }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return out
+    return { entries: out, corrupt: true }
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return out
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { entries: out, corrupt: true }
+  }
   const sessions = (parsed as Record<string, unknown>).sessions
-  if (sessions === null || typeof sessions !== 'object' || Array.isArray(sessions)) return out
+  if (sessions === null || typeof sessions !== 'object' || Array.isArray(sessions)) {
+    return { entries: out, corrupt: true }
+  }
   for (const [sessionId, value] of Object.entries(sessions as Record<string, unknown>)) {
     if (sessionId.trim() === '') continue
     if (value === null || typeof value !== 'object' || Array.isArray(value)) continue
@@ -118,8 +128,15 @@ function readPersistedTaint(path: string): ReadonlyMap<string, PersistedTaintEnt
       updatedAt: typeof entry.updatedAt === 'string' && entry.updatedAt !== '' ? entry.updatedAt : '',
     })
   }
-  return out
+  return { entries: out, corrupt: false }
 }
+
+const CORRUPT_STORE_TAINT: SessionTaintState = Object.freeze({
+  untrustedInput: true,
+  confidentialRead: true,
+  untrustedSources: ['corrupt-taint-store'],
+  confidentialSources: ['corrupt-taint-store'],
+})
 
 /**
  * Per-session taint tracker that propagates parent root advisor taint down to delegated
@@ -131,15 +148,28 @@ export class TaintTracker {
   private readonly states = new Map<string, MutableTaintEntry>()
   private readonly storePath: string | undefined
   private readonly maxPersistedSessions: number
+  private readonly protectedSessionIds: (() => ReadonlySet<string>) | undefined
+  private corruptStore = false
 
-  constructor(options?: TaintStoreOptions  ) {
+  constructor(options?: TaintStoreOptions) {
     this.storePath = options?.path
     this.maxPersistedSessions = options?.maxSessions ?? MAX_PERSISTED_SESSIONS
+    this.protectedSessionIds = options?.protectedSessionIds
     if (this.storePath !== undefined) this.hydrate(this.storePath)
   }
 
+  /** Whether the durable taint sidecar was corrupt or unreadable on boot (fail-closed mode). */
+  get isStoreCorrupt(): boolean {
+    return this.corruptStore
+  }
+
   private hydrate(path: string): void {
-    for (const [sessionId, persisted] of readPersistedTaint(path)) {
+    const read = readPersistedTaint(path)
+    if (read.corrupt) {
+      this.corruptStore = true
+      return
+    }
+    for (const [sessionId, persisted] of read.entries) {
       const entry = this.ensure(sessionId)
       if (persisted.untrustedInput) entry.untrustedInput = true
       if (persisted.confidentialRead) entry.confidentialRead = true
@@ -203,19 +233,34 @@ export class TaintTracker {
         changed = true
       }
     }
+    // Refresh recency in memory even when sources are capped so active sessions stay newest.
+    entry.updatedAt = new Date().toISOString()
     // Only observable transitions hit the disk: the common `effective()` read path stays
     // allocation-free and a repeated identical mark never rewrites the sidecar.
     if (!changed) return
-    entry.updatedAt = new Date().toISOString()
     this.persist()
   }
 
   private snapshot(): PersistedTaintFile {
+    const protectedIds = this.protectedSessionIds?.()
     const tainted = [...this.states.entries()]
       .filter(([, entry]) => entry.untrustedInput || entry.confidentialRead)
       .sort((a, b) => (a[1].updatedAt < b[1].updatedAt ? 1 : a[1].updatedAt > b[1].updatedAt ? -1 : 0))
+    const keep = new Map<string, MutableTaintEntry>()
+    if (protectedIds !== undefined) {
+      for (const [id, entry] of tainted) {
+        if (protectedIds.has(id)) keep.set(id, entry)
+      }
+    }
+    let nonProtectedCount = 0
+    for (const [id, entry] of tainted) {
+      if (keep.has(id)) continue
+      if (nonProtectedCount >= this.maxPersistedSessions) break
+      keep.set(id, entry)
+      nonProtectedCount += 1
+    }
     const sessions: Record<string, PersistedTaintEntry> = {}
-    for (const [sessionId, entry] of tainted.slice(0, this.maxPersistedSessions)) {
+    for (const [sessionId, entry] of keep) {
       sessions[sessionId] = {
         untrustedInput: entry.untrustedInput,
         confidentialRead: entry.confidentialRead,
@@ -229,7 +274,8 @@ export class TaintTracker {
 
   private persist(): void {
     const path = this.storePath
-    if (path === undefined) return
+    // BUG-896: never overwrite a corrupt sidecar with an empty/partial snapshot before recovery.
+    if (path === undefined || this.corruptStore) return
     try {
       atomicWriteFileSync(path, `${JSON.stringify(this.snapshot(), null, 2)}\n`)
     } catch {
@@ -243,6 +289,7 @@ export class TaintTracker {
    * subagent so delegated children can NEVER launder parent taint.
    */
   effective(sessionId: string, parentChain: readonly string[] = []): SessionTaintState {
+    if (this.corruptStore) return CORRUPT_STORE_TAINT
     const ids = [sessionId, ...parentChain]
     let untrustedInput = false
     let confidentialRead = false

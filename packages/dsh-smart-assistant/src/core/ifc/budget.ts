@@ -39,6 +39,7 @@ export class TurnWriteBudget {
   readonly freeLimit: number
   readonly hardLimit: number
   private readonly counts = new Map<string, number>()
+  private readonly inFlight = new Map<string, Set<string>>()
 
   constructor(config: TurnWriteBudgetConfig = {}) {
     this.freeLimit = config.freeLimit ?? 3
@@ -48,16 +49,46 @@ export class TurnWriteBudget {
   /** Reset counter when a fresh principal user turn begins on `sessionId`. */
   resetTurn(sessionId: string): void {
     this.counts.set(sessionId, 0)
+    this.inFlight.delete(sessionId)
   }
 
-  /** Current persistent write count for `sessionId` in the open turn. */
+  /** Release an in-flight write reservation when a call settles or aborts (`BUG-899`). */
+  releaseInFlight(sessionId: string, callId: string): void {
+    const set = this.inFlight.get(sessionId)
+    if (set === undefined) return
+    set.delete(callId)
+    if (set.size === 0) this.inFlight.delete(sessionId)
+  }
+
+  /** Explicitly reserve an in-flight write call (e.g. `preAuthorizedOverflow` or approved `ask-pre`, `BUG-899`). */
+  reserveInFlight(sessionId: string, callId: string): void {
+    let set = this.inFlight.get(sessionId)
+    if (set === undefined) {
+      set = new Set<string>()
+      this.inFlight.set(sessionId, set)
+    }
+    set.add(callId)
+  }
+
+  /** Clear all per-session state when an agent disposes. */
+  clearSession(sessionId: string): void {
+    this.counts.delete(sessionId)
+    this.inFlight.delete(sessionId)
+  }
+
+  /** Current committed persistent write count for `sessionId` in the open turn. */
   currentCount(sessionId: string): number {
     return this.counts.get(sessionId) ?? 0
   }
 
+  /** Current reserved in-flight write count for `sessionId` in the open turn. */
+  inFlightCount(sessionId: string): number {
+    return this.inFlight.get(sessionId)?.size ?? 0
+  }
+
   /**
-   * Evaluate the pre-execute stage for a write call (WITHOUT mutating the count yet — count
-   * increments on commit via `recordCommittedWrite`).
+   * Evaluate the pre-execute stage for a write call, counting already-reserved parallel in-flight
+   * calls so a batch of writes in one step cannot bypass `hardLimit` (`BUG-899`).
    * Sensitive operations always return `'ask-pre'` regardless of remaining free budget;
    * `never`-approval sessions (delegated subagents) degrade the hard-limit ask to
    * `'overflow-allow'` so the adapter can pass the write through with an audit entry.
@@ -69,12 +100,24 @@ export class TurnWriteBudget {
       readonly sensitive?: boolean
       readonly targetLabel?: string
       readonly approvalPolicy?: WriteBudgetApprovalPolicy
+      readonly callId?: string
     } = {},
   ): WriteBudgetEvaluation {
     const current = this.currentCount(sessionId)
-    const nextCount = current + 1
+    const reserved = this.inFlightCount(sessionId)
+    const alreadyReserved = options.callId !== undefined && (this.inFlight.get(sessionId)?.has(options.callId) ?? false)
+    const nextCount = current + reserved + (alreadyReserved ? 0 : 1)
     const target = options.targetLabel ?? toolName
     const approvalPolicy = options.approvalPolicy ?? 'interactive'
+    const reserveIfAllowed = (): void => {
+      if (options.callId === undefined) return
+      let set = this.inFlight.get(sessionId)
+      if (set === undefined) {
+        set = new Set<string>()
+        this.inFlight.set(sessionId, set)
+      }
+      set.add(options.callId)
+    }
 
     if (options.sensitive === true) {
       return {
@@ -94,6 +137,7 @@ export class TurnWriteBudget {
 
     if (nextCount >= this.hardLimit) {
       if (approvalPolicy === 'never') {
+        reserveIfAllowed()
         return {
           stage: 'overflow-allow',
           nextCount,
@@ -115,6 +159,7 @@ export class TurnWriteBudget {
       }
     }
 
+    reserveIfAllowed()
     if (nextCount > this.freeLimit) {
       return {
         stage: 'warn-post',
@@ -127,7 +172,8 @@ export class TurnWriteBudget {
   }
 
   /** Record a committed write after tool execution succeeds. */
-  recordCommittedWrite(sessionId: string, toolName: string): number {
+  recordCommittedWrite(sessionId: string, toolName: string, callId?: string): number {
+    if (callId !== undefined) this.releaseInFlight(sessionId, callId)
     if (!WRITE_TOOLS.has(toolName)) return this.currentCount(sessionId)
     const next = this.currentCount(sessionId) + 1
     this.counts.set(sessionId, next)

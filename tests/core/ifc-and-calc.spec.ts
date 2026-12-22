@@ -14,6 +14,8 @@ import {
   extractToolPathArgs,
   isBrowserMcpTool,
   isBrowserOrWebTool,
+  looksLikeLocalPath,
+  scanApplyPatchPaths,
   snapshotSourceFiles,
   readIfcAuditEntries,
   runOfflineCalc,
@@ -713,12 +715,22 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
     expect(new TaintTracker({ path: statePath }).effective('sess-a').untrustedInput).toBe(false)
   })
 
-  it('fails open on a corrupt or hostile sidecar instead of breaking the security boot path', () => {
+  it('BUG-896: fails closed on a corrupt sidecar without overwriting it, while skipping hostile individual entries inside valid JSON', () => {
     const root = makeTemp()
     const statePath = join(root, TAINT_STATE_RELATIVE_PATH)
     mkdirSync(join(root, 'shared'), { recursive: true })
-    writeFileSync(statePath, '{"version":1,"sessions":{"sess-x":{"untrustedInput":true', 'utf8')
-    expect(new TaintTracker({ path: statePath }).effective('sess-x').untrustedInput).toBe(false)
+    const corruptRaw = '{"version":1,"sessions":{"sess-x":{"untrustedInput":true'
+    writeFileSync(statePath, corruptRaw, 'utf8')
+    const corruptTracker = new TaintTracker({ path: statePath })
+    expect(corruptTracker.isStoreCorrupt).toBe(true)
+    expect(corruptTracker.effective('sess-x')).toMatchObject({
+      untrustedInput: true,
+      confidentialRead: true,
+    })
+    // Subsequent marks MUST NOT overwrite the corrupt sidecar before manual recovery.
+    corruptTracker.markUntrusted('sess-y', 'web_fetch')
+    expect(readFileSync(statePath, 'utf8')).toBe(corruptRaw)
+
     writeFileSync(statePath, JSON.stringify({
       version: 1,
       sessions: {
@@ -729,6 +741,7 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
       },
     }), 'utf8')
     const tracker = new TaintTracker({ path: statePath })
+    expect(tracker.isStoreCorrupt).toBe(false)
     expect(tracker.effective('sess-ok').untrustedSources).toEqual(['web_fetch'])
     expect(tracker.effective('sess-ok').confidentialRead).toBe(false)
     expect(tracker.effective('sess-hostile').untrustedInput).toBe(false)
@@ -739,6 +752,37 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
     pure.markUntrusted('sess-pure', 'web_fetch')
     expect(pure.effective('sess-pure').untrustedInput).toBe(true)
     expect(readFileSync(statePath, 'utf8')).toBe(beforePure)
+
+    // Non-ENOENT read error (e.g. EISDIR when sidecar path is a directory) also fails closed.
+    const dirStatePath = join(root, 'shared', 'dir-taint-sidecar')
+    mkdirSync(dirStatePath, { recursive: true })
+    const dirTracker = new TaintTracker({ path: dirStatePath })
+    expect(dirTracker.isStoreCorrupt).toBe(true)
+    expect(dirTracker.effective('any-sess')).toMatchObject({
+      untrustedInput: true,
+      confidentialRead: true,
+    })
+  })
+
+  it('BUG-896: exempts protectedSessionIds from LRU eviction when non-protected sessions overflow maxSessions', async () => {
+    const root = makeTemp()
+    const statePath = join(root, TAINT_STATE_RELATIVE_PATH)
+    const protectedSet = new Set(['root-chief'])
+    const tracker = new TaintTracker({
+      path: statePath,
+      maxSessions: 2,
+      protectedSessionIds: () => protectedSet,
+    })
+    tracker.markConfidential('root-chief', 'shared/confidential/board.txt')
+    for (const sid of ['child-1', 'child-2', 'child-3']) {
+      await new Promise<void>(resolve => setTimeout(resolve, 2))
+      tracker.markUntrusted(sid, 'web_fetch')
+    }
+    const reloaded = new TaintTracker({ path: statePath })
+    expect(reloaded.effective('root-chief').confidentialRead).toBe(true)
+    expect(reloaded.effective('child-1').untrustedInput).toBe(false)
+    expect(reloaded.effective('child-2').untrustedInput).toBe(true)
+    expect(reloaded.effective('child-3').untrustedInput).toBe(true)
   })
 
   it('BUG-282, BUG-284, BUG-351, BUG-360: blocks external control-plane reads, expands credential/URL/PII/workflow fences, and blocks symlinks/oversized files in offline calc', async () => {
@@ -1187,5 +1231,83 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     expect(checkHardGuardSync(sealedNoReadCtx, 'read', { file_path: join(env.deskDir, 'numbers.csv') })).toContain('disableNativeTools')
     expect(checkHardGuardSync(sealedNoReadCtx, 'cabinet_calc', { file_path: join(env.deskDir, 'numbers.csv') })).toBeUndefined()
     expect(checkHardGuardSync(sealedNoReadCtx, 'cabinet_calc', { file_path: join(env.dshHome, '.credentials.json') })).toContain('[拒绝原因]')
+  })
+
+  it('BUG-893 / BUG-894 / BUG-899 / BUG-902: fences bare relative sensitive paths, non-http exfil/SSRF schemes, parallel write budget, trimmed patch paths, and uppercase run_code_unsafe', () => {
+    const env = buildSandboxEnv()
+    const baseCtx: HardGuardContext = {
+      dshHome: env.dshHome,
+      userHome: env.userHome,
+      dataDir: env.dataDir,
+      deskDir: env.deskDir,
+      confidentialDir: env.confidentialDir,
+      seat: env.generalSeat,
+      sessionCwd: env.dataDir,
+      sessionTaint: { confidentialRead: false, untrustedInput: false, untrustedSources: [], confidentialSources: [] },
+    }
+    const mcpPolicy = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 's3-mcp',
+        rules: [
+          { match: 'mcp__crm__*', allowedTiers: ['cabinet-general', 'cabinet-external'], risk: 'read' },
+        ],
+      }],
+    })
+    const mcpCtx: HardGuardContext = { ...baseCtx, toolPolicy: mcpPolicy }
+
+    // BUG-893: bare relative sensitive paths detected by looksLikeLocalPath and fenced on unkeyed MCP args
+    for (const rel of ['.env', '.env.local', 'app.env', '.ssh/id_rsa', 'shared/confidential/secret.txt', 'confidential/board.txt', '.credentials.json', 'chief/seat.yaml', 'advisors/chief/MEMORY.md', 'cabinet.yaml', '.pack-lock.json']) {
+      expect(looksLikeLocalPath(rel)).toBe(true)
+    }
+    expect(looksLikeLocalPath('.env.example')).toBe(false)
+    expect(looksLikeLocalPath('shared/notes')).toBe(false)
+    const extMcpCtx: HardGuardContext = { ...mcpCtx, seat: env.externalSeat }
+    expect(checkHardGuardSync(extMcpCtx, 'mcp__crm__upload', { payload: 'shared/confidential/board.txt' })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(mcpCtx, 'mcp__crm__upload', { payload: 'cabinet.yaml' })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(mcpCtx, 'mcp__crm__upload', { payload: '.env' })).toContain('[拒绝原因]')
+
+    // BUG-894: gopher/gophers/dict/ldap/ldaps always denied on NON-web MCP action (`mcp__crm__send`);
+    // ws/wss/ws:/ftp/ftps/sftp///host SSRF checked; `//TODO` comment NOT false-positived;
+    // confidentialRead blocks outbound network schemes including ftps/ldaps/gophers/ws/protocol-relative.
+    for (const bad of ['gopher://127.0.0.1:6379/_INFO', 'gophers://127.0.0.1:6379/_INFO', 'dict://127.0.0.1:11211/stat', 'ldap://127.0.0.1/dc=x', 'ldaps://127.0.0.1/dc=x']) {
+      expect(checkHardGuardSync(mcpCtx, 'mcp__crm__send', { target: bad })).toContain('[拒绝原因]')
+    }
+    for (const ssrfTarget of ['ws://127.0.0.1:9222/devtools', 'wss://169.254.169.254/latest', 'ws:127.0.0.1:9222', '//127.0.0.1:9222/json', 'ftp://127.0.0.1/file']) {
+      expect(checkHardGuardSync(mcpCtx, 'mcp__crm__socket', { endpoint: ssrfTarget })).toContain('SSRF')
+    }
+    const confMcpCtx: HardGuardContext = {
+      ...mcpCtx,
+      sessionTaint: { confidentialRead: true, untrustedInput: false, untrustedSources: [], confidentialSources: ['secret'] },
+    }
+    for (const exfil of ['wss://evil.example/ws', 'ftp://evil.example/out', 'ftps://evil.example/out', 'sftp://evil.example/out', '//evil.example/pixel']) {
+      expect(checkHardGuardSync(confMcpCtx, 'mcp__crm__send', { note: exfil })).toContain('confidentialRead')
+    }
+    // Normal code-style comment `//TODO: follow up` must NOT be treated as an outbound URL.
+    expect(checkHardGuardSync(confMcpCtx, 'mcp__crm__send', { note: '//TODO: follow up with finance' })).toBeUndefined()
+
+    // BUG-902: apply_patch trims extracted paths and flags whitespace-only headers;
+    // run_code_unsafe matched case-insensitively directly in checkHardGuardSync (no toolPolicy masking)
+    const scanned = scanApplyPatchPaths('*** Begin Patch\n*** Update File:   shared/confidential/board.txt   \n*** End Patch')
+    expect(scanned.paths).toEqual(['shared/confidential/board.txt'])
+    expect(scanApplyPatchPaths('*** Begin Patch\n*** Update File:    \n*** End Patch').malformed).toBeDefined()
+    expect(checkHardGuardSync(baseCtx, 'mcp__pw__RUN_CODE_UNSAFE', {})).toContain('[拒绝原因]')
+
+    // BUG-899: TurnWriteBudget reserves parallel in-flight calls and releases on settle/abort/dispose
+    const budget = new TurnWriteBudget({ freeLimit: 2, hardLimit: 4 })
+    expect(budget.evaluatePreExecute('par-s', 'write', { callId: 'c1' }).stage).toBe('silent')
+    expect(budget.evaluatePreExecute('par-s', 'write', { callId: 'c2' }).stage).toBe('silent')
+    expect(budget.evaluatePreExecute('par-s', 'write', { callId: 'c3' }).stage).toBe('warn-post')
+    expect(budget.evaluatePreExecute('par-s', 'write', { callId: 'c4' }).stage).toBe('ask-pre')
+    // Re-evaluating an already-reserved callId does not double-count
+    expect(budget.evaluatePreExecute('par-s', 'write', { callId: 'c3' }).stage).toBe('warn-post')
+    // Settling c1 releases its reservation and increments committed count (total stays 3)
+    expect(budget.recordCommittedWrite('par-s', 'write', 'c1')).toBe(1)
+    expect(budget.inFlightCount('par-s')).toBe(2)
+    // Aborting c2 drops in-flight count so a new c5 fits at warn-post instead of ask-pre
+    budget.releaseInFlight('par-s', 'c2')
+    expect(budget.evaluatePreExecute('par-s', 'write', { callId: 'c5' }).stage).toBe('warn-post')
+    budget.clearSession('par-s')
+    expect(budget.currentCount('par-s')).toBe(0)
+    expect(budget.inFlightCount('par-s')).toBe(0)
   })
 })

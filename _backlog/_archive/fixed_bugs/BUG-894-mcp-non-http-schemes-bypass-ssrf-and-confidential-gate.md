@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-894：非浏览器 MCP 遗漏 ws://、wss://、ftp:// 等协议，绕过 SSRF 与 confidentialRead 外联硬拒
 
-> 严重级别：P1（SSRF / 机密外联绕过）｜发现：2026-12-23（Round-6 对抗审计 · contract）｜状态：排查中
+> 严重级别：P1（SSRF / 机密外联绕过）｜发现：2026-12-23（Round-6 对抗审计 · contract）｜状态：已修 ｜ 审查：agent — S3 4-shot 对抗复核抓出 F1–F10（非 HTTP MCP URI 回归、inbox/attachments/untrustedFiles 反向包含、ws:/协议相对/ftps/ldaps/gophers 与 //TODO 误报、通配符 producesUntrusted、preAuthorizedOverflow 预留、looksLikeLocalPath 复用 isSensitiveEnvBasename、authorizedDirs/knowledge 签名与清理、纯空白 patch 头、corrupt 告警、假绿断言）已全部当场修齐 ｜ 去向：none
 
 ## 抓法
 读码审计 `src/core/ifc/guard.ts:326,459` 与 `src/core/ifc/paths.ts:623`，并实跑 `checkHardGuardSync` 探针。
@@ -27,3 +27,9 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A：扩展 `EMBEDDED_SCHEME_RE` / `hasHttpUrlArg` 覆盖 `ws:`/`wss:`/`ftp:`/`sftp:`/`gopher:`/`dict:`/`ldap:` 与协议相对 URL `//host`，并在 `confidentialRead` 下同步硬拒、对 `ws(s)://` 复用 SSRF 主机/IP 检查（代价：若有合法内网 WebSocket MCP 业务参数需在 `tool-policies.yaml` 显式豁免）。
 - 方案 B：在 `confidentialRead` 下禁止一切无豁免 MCP URL 协议（代价：可能误伤 `crm://` 等自定义纯标识符 URI）。
+
+## 修好定义
+- 值域：`tests/core/ifc-and-calc.spec.ts` `BUG-893 / BUG-894 / BUG-899 / BUG-902` — 使用非 Web 动作名 `mcp__crm__send` 直击 `FORBIDDEN_RESOURCE_SCHEME_RE`。
+- 表示：覆盖 `gopher://`、`gophers://`、`dict://`、`ldap://`、`ldaps://`、`ws://`、`wss://`、`ws:`、`//127.0.0.1:9222/json`、`ftp://`、`ftps://`、`sftp://`、`//evil.example/pixel`。
+- 时序：不适用 + 理由：纯同步硬拒。
+- 相反证据：`confidentialRead: true` 下 `//TODO: follow up with finance` 正常放行。

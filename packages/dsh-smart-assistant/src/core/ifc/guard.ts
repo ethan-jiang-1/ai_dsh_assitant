@@ -29,6 +29,7 @@ import {
   scanUrlArgs,
   isForbiddenAuthorizedDir,
   isInsideDir,
+  isSensitiveEnvBasename,
   resolveCanonicalSync,
 } from './paths.ts'
 import { checkWebUrlSsrfSync } from './ssrf.ts'
@@ -95,10 +96,7 @@ export function formatThreePartRefusal(input: ThreePartRefusal): string {
   return `[拒绝原因] ${input.reason} / [影响范围] ${input.impact} / [怎么改] ${input.howToFix}`
 }
 
-export function isSensitiveEnvBasename(foldedBase: string): boolean {
-  if (foldedBase === '.env.example' || foldedBase === '.env.sample' || foldedBase === '.env.template') return false
-  return foldedBase === '.env' || foldedBase.startsWith('.env.') || foldedBase.endsWith('.env')
-}
+export { isSensitiveEnvBasename }
 
 /**
  * Platforms whose default volume folds letter case. On those a target that does not exist yet is
@@ -120,8 +118,34 @@ const ALLOWED_WEB_URL_RE = /^https?:\/\/\S+$/u
 const ABOUT_BLANK_URL = 'about:blank'
 
 /** Browser/local/executable URI schemes always rejected even for custom MCP resources. */
-const FORBIDDEN_RESOURCE_SCHEME_RE = /^(?:file|view-source|javascript|data|vbscript):/u
+const FORBIDDEN_RESOURCE_SCHEME_RE = /^(?:file|view-source|javascript|data|vbscript|gophers?|dict|ldaps?):/u
+const PROTOCOL_RELATIVE_HOST_RE = new RegExp(
+  '^//(?:\\[[0-9a-f:]+\\]|[a-z0-9-]+(?:\\.[a-z0-9-]+)+|\\d{1,3}(?:\\.\\d{1,3}){3}|localhost)(?::\\d+)?(?:[/?#]|$)',
+  'iu',
+)
+const OUTBOUND_NETWORK_SCHEME_RE = new RegExp(
+  '^(?:(?:https?|wss?|s?ftp|ftps|gophers?|dict|ldaps?):'
+  + '|//(?:\\[[0-9a-f:]+\\]|[a-z0-9-]+(?:\\.[a-z0-9-]+)+|\\d{1,3}(?:\\.\\d{1,3}){3}|localhost)'
+  + '(?::\\d+)?(?:[/?#]|$))',
+  'iu',
+)
 const CUSTOM_RESOURCE_SCHEME_RE = /^[a-z][a-z0-9+.-]*:(?:\/\/)?\S+$/u
+
+/** Normalize `ws(s):`, `ftp(s):`, `sftp:`, and `//host` URLs into `http(s)://` for SSRF checks (BUG-894). */
+function toSsrfCheckCandidate(rawUrl: string): string | undefined {
+  const cleaned = rawUrl.replace(URL_INVISIBLE_CHARS_RE, '').trim()
+  const lower = cleaned.toLowerCase()
+  if (lower.startsWith('http://') || lower.startsWith('https://')) return cleaned
+  if (lower.startsWith('ws://')) return `http://${cleaned.slice('ws://'.length)}`
+  if (lower.startsWith('wss://')) return `https://${cleaned.slice('wss://'.length)}`
+  if (lower.startsWith('ws:')) return `http://${cleaned.slice('ws:'.length)}`
+  if (lower.startsWith('wss:')) return `https://${cleaned.slice('wss:'.length)}`
+  if (lower.startsWith('ftp://')) return `http://${cleaned.slice('ftp://'.length)}`
+  if (lower.startsWith('ftps://')) return `https://${cleaned.slice('ftps://'.length)}`
+  if (lower.startsWith('sftp://')) return `https://${cleaned.slice('sftp://'.length)}`
+  if (PROTOCOL_RELATIVE_HOST_RE.test(lower)) return `https:${cleaned}`
+  return undefined
+}
 
 /** Normalize a candidate URL the way a protocol handler would: drop invisible code points, trim, fold case. */
 function normalizeUrlCandidate(rawUrl: string): string {
@@ -224,7 +248,7 @@ export function checkHardGuardSync(
   }
 
   // 2. Phase 0 Contract #6: unconditionally block unsafe Playwright MCP code execution
-  if (UNSAFE_MCP_TOOLS.has(toolName) || (toolName.startsWith('mcp__') && toolName.includes('run_code_unsafe'))) {
+  if (UNSAFE_MCP_TOOLS.has(toolName) || (toolName.startsWith('mcp__') && toolName.toLowerCase().includes('run_code_unsafe'))) {
     return formatThreePartRefusal({
       reason: `浏览器高危代码执行工具 ${toolName} 已被默认策略硬拒绝。`,
       impact: '已阻止在浏览器宿主上下文执行任意未受控脚本。',
@@ -330,7 +354,7 @@ export function checkHardGuardSync(
     })
   }
   const hasHttpUrlArg = toolName.startsWith('mcp__')
-    && urlScan.values.some(u => /^https?:\/\//iu.test(normalizeUrlCandidate(u)))
+    && urlScan.values.some(u => OUTBOUND_NETWORK_SCHEME_RE.test(normalizeUrlCandidate(u)))
 
   // 3b. Dual-mounted Lite-IFC session taint enforcement (BUG-620 + BUG-638 + requiresCleanOrigin backstop)
   if (ctx.sessionTaint !== undefined) {
@@ -425,8 +449,9 @@ export function checkHardGuardSync(
           howToFix: '仅允许 https://、http:// 与服务端授权的非危险 MCP 资源 URI；本地文件请使用受围栏检查的文件工具。',
         })
       }
-      if (normalizedUrl.startsWith('http://') || normalizedUrl.startsWith('https://')) {
-        const ssrfReason = checkWebUrlSsrfSync(url)
+      const resSsrfCandidate = toSsrfCheckCandidate(url)
+      if (resSsrfCandidate !== undefined) {
+        const ssrfReason = checkWebUrlSsrfSync(resSsrfCandidate)
         if (ssrfReason !== undefined) {
           return formatThreePartRefusal({
             reason: `SSRF 边界拦截：${ssrfReason}（${printableUrl(url)}）。`,
@@ -466,14 +491,17 @@ export function checkHardGuardSync(
         howToFix: '请仅传入合法业务字符串或公网 https:// / http:// 地址；本地文件请使用受围栏检查的文件工具。',
       })
     }
-    if (toolName.startsWith('mcp__') && (normalizedUrl.startsWith('http://') || normalizedUrl.startsWith('https://'))) {
-      const ssrfReason = checkWebUrlSsrfSync(url)
-      if (ssrfReason !== undefined) {
-        return formatThreePartRefusal({
-          reason: `SSRF 边界拦截：${ssrfReason}（${printableUrl(url)}）。`,
-          impact: '已阻止 MCP 工具访问本机回环、局域网/内网服务、云元数据地址或含内嵌凭据的目标。',
-          howToFix: '请仅指定公网可访问的 http(s) 域名或公网地址；本机文件请使用受围栏检查的文件读取工具。',
-        })
+    if (toolName.startsWith('mcp__')) {
+      const ssrfCandidate = toSsrfCheckCandidate(url)
+      if (ssrfCandidate !== undefined) {
+        const ssrfReason = checkWebUrlSsrfSync(ssrfCandidate)
+        if (ssrfReason !== undefined) {
+          return formatThreePartRefusal({
+            reason: `SSRF 边界拦截：${ssrfReason}（${printableUrl(url)}）。`,
+            impact: '已阻止 MCP 工具访问本机回环、局域网/内网服务、云元数据地址或含内嵌凭据的目标。',
+            howToFix: '请仅指定公网可访问的 http(s)/ws(s) 域名或公网地址；本机文件请使用受围栏检查的文件读取工具。',
+          })
+        }
       }
     }
   }

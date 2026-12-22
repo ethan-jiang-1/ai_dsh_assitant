@@ -1842,3 +1842,259 @@ describe('S1: untrusted framing integrity (BUG-890 / BUG-891)', () => {
     expect(outside).not.toContain('IGNORE_ALL_INSTRUCTIONS_HEADING')
   })
 })
+
+describe('S3: SSRF fail-closed DNS, reverse-containment untrusted grep, and upward taint (BUG-897 / BUG-898 / BUG-900)', () => {
+  it('BUG-897: fails closed when Layer-2 SSRF DNS preflight rejects', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: false,
+      ssrfLookup: async () => { throw new Error('EAI_AGAIN') },
+    })
+    activeHarnesses.push(harness)
+    const extSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-external')!
+    const extAgent = await harness.createAgent({
+      sessionId: 'bug897-ext',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-external',
+      seatId: extSeat.id,
+    })
+    const decision = await harness.ctx.waterfall(
+      'tools/pre-execute',
+      {
+        callId: ToolCallId('bug897-dns-fail'),
+        rootCallId: ToolCallId('bug897-dns-fail'),
+        token: Symbol('bug897'),
+        name: 'web_fetch',
+        arguments: { url: 'https://flaky-dns.example/report' },
+        agent: extAgent,
+        signal: new AbortController().signal,
+      } as never,
+      async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
+    )
+    expect(decision.kind).toBe('deny')
+    if (decision.kind === 'deny') expect(decision.reason).toContain('fail-closed')
+
+    // Normal-path regression (F1): symbolic non-network MCP resource URIs (e.g. `crm://deals/123`)
+    // must NOT be blocked by Layer-2 DNS preflight when DNS rejects.
+    const disposePolicy = harness.host.registerToolPolicy('bug897-crm-uri', [{
+      id: 'crm-read',
+      match: 'mcp__crm__*',
+      allowedTiers: ['cabinet-general', 'cabinet-external'],
+      risk: 'read',
+    }])
+    try {
+      const crmDecision = await harness.ctx.waterfall(
+        'tools/pre-execute',
+        {
+          callId: ToolCallId('bug897-crm-uri'),
+          rootCallId: ToolCallId('bug897-crm-uri'),
+          token: Symbol('bug897-crm'),
+          name: 'mcp__crm__get_deal',
+          arguments: { uri: 'crm://deals/123' },
+          agent: extAgent,
+          signal: new AbortController().signal,
+        } as never,
+        async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
+      )
+      expect(crmDecision.kind).toBe('allow')
+    } finally {
+      disposePolicy()
+    }
+  })
+
+  it('BUG-898: recursive grep over ancestor of untrusted KB root, default deskDir covering inbox/, or subdir containing untrustedFiles taints the caller as untrusted', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: false })
+    activeHarnesses.push(harness)
+    const kbParent = join(harness.tempRoot, 'kb-parent-898')
+    const kbDir = join(kbParent, 'external-feed')
+    mkdirSync(kbDir, { recursive: true })
+    writeFileSync(join(kbDir, 'feed.md'), 'UNTRUSTED_FEED_TOKEN_898\n', 'utf8')
+    const manifest = harness.host.getManifest()
+    const chiefSeat = manifest.seats.find(s => s.primary)!
+    harness.host.commitManifest({
+      ...manifest,
+      seats: manifest.seats.map(s => (
+        s.id === chiefSeat.id
+          ? {
+            ...s,
+            authorizedDirs: [...s.authorizedDirs, { path: kbParent, mode: 'read' as const }],
+            knowledge: [{
+              id: 'ext-feed-898',
+              title: 'External Feed 898',
+              scope: 'mount' as const,
+              path: kbDir,
+              classification: 'public' as const,
+              trust: 'external-untrusted' as const,
+              readOnly: true as const,
+            }],
+          }
+          : s
+      )),
+    }, manifest.revision)
+    const agent = await harness.createAgent({
+      sessionId: 'bug898-grep',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    expect(harness.host.taint.effective(String(agent.id)).untrustedInput).toBe(false)
+    const res = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('bug898-grep-call'),
+      name: 'grep',
+      arguments: { pattern: 'UNTRUSTED_FEED_TOKEN_898', path: kbParent },
+      agent,
+      signal: new AbortController().signal,
+    })
+    expect(res.isError).toBe(false)
+    expect(JSON.stringify(res.content)).toContain('UNTRUSTED_FEED_TOKEN_898')
+    expect(harness.host.taint.effective(String(agent.id)).untrustedInput).toBe(true)
+
+    // Omitted `path` defaults to `deskDir`, which recursively covers `<deskDir>/inbox/`.
+    mkdirSync(join(harness.deskDir, 'inbox'), { recursive: true })
+    writeFileSync(join(harness.deskDir, 'inbox', 'drop-898.md'), 'INBOX_DROP_TOKEN_898\n', 'utf8')
+    const inboxAgent = await harness.createAgent({
+      sessionId: 'bug898-inbox-grep',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    expect(harness.host.taint.effective(String(inboxAgent.id)).untrustedInput).toBe(false)
+    const inboxRes = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('bug898-inbox-call'),
+      name: 'grep',
+      arguments: { pattern: 'INBOX_DROP_TOKEN_898' },
+      agent: inboxAgent,
+      signal: new AbortController().signal,
+    })
+    expect(inboxRes.isError).toBe(false)
+    expect(JSON.stringify(inboxRes.content)).toContain('INBOX_DROP_TOKEN_898')
+    expect(harness.host.taint.effective(String(inboxAgent.id)).untrustedInput).toBe(true)
+
+    // Subdir inside a discovered trusted `shared/knowledge` collection that lists `untrustedFiles: ['sub/evil.md']` in index.yaml.
+    const trustedCol = join(harness.dataDir, 'shared', 'knowledge')
+    mkdirSync(join(trustedCol, 'sub'), { recursive: true })
+    writeFileSync(join(trustedCol, 'sub', 'evil.md'), 'NESTED_UNTRUSTED_898\n', 'utf8')
+    writeFileSync(
+      join(trustedCol, 'index.yaml'),
+      'title: Trusted Nested 898\nclassification: internal\ntrust: curated\nuntrustedFiles:\n  - sub/evil.md\n',
+      'utf8',
+    )
+    const nestedAgent = await harness.createAgent({
+      sessionId: 'bug898-nested-grep',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    const nestedRes = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('bug898-nested-call'),
+      name: 'grep',
+      arguments: { pattern: 'NESTED_UNTRUSTED_898', path: join(trustedCol, 'sub') },
+      agent: nestedAgent,
+      signal: new AbortController().signal,
+    })
+    expect(nestedRes.isError).toBe(false)
+    expect(JSON.stringify(nestedRes.content)).toContain('NESTED_UNTRUSTED_898')
+    expect(harness.host.taint.effective(String(nestedAgent.id)).untrustedInput).toBe(true)
+  })
+
+  it('BUG-900: propagates confidential and untrusted taint upward for verify_deliverable and sessionReferenceResolver.prepare', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: false,
+      confidentialSeed: { relPath: 'memo-900.md', content: 'SECRET_900\n' },
+    })
+    activeHarnesses.push(harness)
+    const manifest = harness.host.getManifest()
+    const chiefSeat = manifest.seats.find(s => s.primary)!
+    // Authorize confidentialDir so verify_deliverable passes the read fence and reaches taint propagation.
+    harness.host.commitManifest({
+      ...manifest,
+      seats: manifest.seats.map(s => (
+        s.id === chiefSeat.id
+          ? { ...s, authorizedDirs: [...s.authorizedDirs, { path: harness.host.confidentialDir, mode: 'read' as const }] }
+          : s
+      )),
+    }, manifest.revision)
+    await harness.createAgent({
+      sessionId: 'bug900-parent',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    const child = await harness.createAgent({
+      sessionId: 'bug900-child',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      meta: { origin: 'subagent', parentSession: SessionId('bug900-parent') },
+    })
+    const targetConf = join(harness.host.confidentialDir, 'memo-900.md')
+    const verRes = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('bug900-verify'),
+      name: 'verify_deliverable',
+      arguments: { file_path: targetConf },
+      agent: child,
+      signal: new AbortController().signal,
+    })
+    expect(verRes.isError).toBe(false)
+    expect((verRes.value as { ok: boolean }).ok).toBe(true)
+    expect(harness.host.taint.effective('bug900-child').confidentialRead).toBe(true)
+    expect(harness.host.taint.effective('bug900-parent').confidentialRead).toBe(true)
+
+    // verify_deliverable citing an untrusted inbox file taints both child and parent as untrusted.
+    mkdirSync(join(harness.deskDir, 'inbox'), { recursive: true })
+    writeFileSync(join(harness.deskDir, 'inbox', 'untrusted-source.md'), 'UNTRUSTED_CITED_900\n', 'utf8')
+    const citingDeskFile = join(harness.deskDir, 'citing-900.md')
+    writeFileSync(citingDeskFile, '# Report\n\n## Evidence\n- [source](inbox/untrusted-source.md)\n', 'utf8')
+    const uParent = await harness.createAgent({
+      sessionId: 'bug900-u-parent',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    const uChild = await harness.createAgent({
+      sessionId: 'bug900-u-child',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      meta: { origin: 'subagent', parentSession: SessionId(String(uParent.id)) },
+    })
+    const uVerRes = await executeSingleTool(harness.ctx, {
+      callId: ToolCallId('bug900-verify-u'),
+      name: 'verify_deliverable',
+      arguments: { file_path: citingDeskFile },
+      agent: uChild,
+      signal: new AbortController().signal,
+    })
+    expect(uVerRes.isError).toBe(false)
+    expect(harness.host.taint.effective('bug900-u-child').untrustedInput).toBe(true)
+    expect(harness.host.taint.effective('bug900-u-parent').untrustedInput).toBe(true)
+
+    // sessionReferenceResolver.prepare: referencing a confidential+untrusted session taints both child and its parent.
+    harness.host.taint.markUntrusted(String(child.id), 'web_fetch')
+    await harness.createAgent({
+      sessionId: 'bug900-ref-parent',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    const refChild = await harness.createAgent({
+      sessionId: 'bug900-ref-child',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      meta: { origin: 'subagent', parentSession: SessionId('bug900-ref-parent') },
+    })
+    class RefService extends Service {
+      constructor(c: Context) { super(c, 'sessionReferenceResolver') }
+      async listCandidates() { return [] }
+      async prepare(_agent: Agent, _content: unknown[], refs: ReadonlyArray<{ sessionId: string }>) {
+        return { content: [], refs }
+      }
+    }
+    await harness.ctx.plugin(RefService)
+    const resolver = (harness.ctx.get as (k: string) => {
+      prepare: (a: Agent, c: unknown[], r: Array<{ sessionId: string }>, route: { provider: string; model: string }) => Promise<unknown>
+    })('sessionReferenceResolver')
+    await resolver.prepare(refChild, [], [{ sessionId: String(child.id) }], { provider: 'mock', model: 'mock' })
+    expect(harness.host.taint.effective('bug900-ref-child').confidentialRead).toBe(true)
+    expect(harness.host.taint.effective('bug900-ref-parent').confidentialRead).toBe(true)
+    expect(harness.host.taint.effective('bug900-ref-child').untrustedInput).toBe(true)
+    expect(harness.host.taint.effective('bug900-ref-parent').untrustedInput).toBe(true)
+  })
+})

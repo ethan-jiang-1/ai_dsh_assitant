@@ -434,6 +434,11 @@ export interface ApplyPatchPathScan {
  * @param input - Raw `apply_patch` `input` argument.
  * @returns Scanned target paths and an optional malformed reason.
  */
+export function isSensitiveEnvBasename(foldedBase: string): boolean {
+  if (foldedBase === '.env.example' || foldedBase === '.env.sample' || foldedBase === '.env.template') return false
+  return foldedBase === '.env' || foldedBase.startsWith('.env.') || foldedBase.endsWith('.env')
+}
+
 export function scanApplyPatchPaths(input: unknown): ApplyPatchPathScan {
   if (typeof input !== 'string' || input.trim() === '') {
     return { paths: [], malformed: 'apply_patch 的 input 必须是非空的补丁文本' }
@@ -451,11 +456,11 @@ export function scanApplyPatchPaths(input: unknown): ApplyPatchPathScan {
   }
   const paths: string[] = []
   for (let i = 1; i < lines.length - 1; i += 1) {
-    const line = (lines[i] ?? '').trim()
+    const line = (lines[i] ?? '').trimStart()
     for (const prefix of APPLY_PATCH_PATH_PREFIXES) {
       if (!line.startsWith(prefix)) continue
-      const path = line.slice(prefix.length)
-      if (path.trim() === '') return { paths, malformed: `补丁头 "${prefix.trim()}" 缺少目标路径` }
+      const path = line.slice(prefix.length).trim()
+      if (path === '') return { paths, malformed: `补丁头 "${prefix.trim()}" 缺少目标路径` }
       paths.push(path)
       break
     }
@@ -539,13 +544,35 @@ const TILDE_PREFIX_RE = /^~($|[\\/])/u
  * @param value - Candidate argument value.
  * @returns True when the value should be fenced as a local filesystem path.
  */
+const CABINET_RELATIVE_PATH_PREFIX_RE = new RegExp(
+  '^(?:shared[\\\\/](?:confidential|dream|knowledge|session-taint\\.json|conflicts\\.json'
+  + '|matters\\.json|routines\\.json|growth-)|advisors[\\\\/]|audit[\\\\/]|confidential[\\\\/]'
+  + '|dream[\\\\/]|sessions[\\\\/]|skills[\\\\/])',
+  'iu',
+)
+const CABINET_RELATIVE_CONTROL_FILE_RE = new RegExp(
+  '^(?:cabinet\\.yaml|pack\\.yaml|seat\\.yaml|tool-policies\\.yaml|\\.pack-lock\\.json'
+  + '|\\.credentials\\.json|dispatches\\.json|session-taint\\.json|conflicts\\.json'
+  + '|matters\\.json|routines\\.json|growth-proposals\\.json|growth-telemetry\\.json|user\\.md'
+  + '|[^\\\\/]+[\\\\/](?:seat\\.yaml|memory\\.md|soul\\.md))$',
+  'iu',
+)
+
 export function looksLikeLocalPath(value: string): boolean {
   const trimmed = value.trim()
   if (trimmed === '') return false
   if (ABSOLUTE_POSIX_RE.test(trimmed) || ABSOLUTE_WIN_RE.test(trimmed)) return true
   if (TILDE_PREFIX_RE.test(trimmed)) return true
   if (trimmed.startsWith('./') || trimmed.startsWith('.\\')) return true
-  return trimmed.split(/[\\/]+/u).some(segment => segment === '..')
+  const segments = trimmed.split(/[\\/]+/u)
+  if (segments.some(segment => segment === '..')) return true
+  // BUG-893: bare relative sensitive paths (`.env`, `.ssh/id_rsa`, `shared/confidential/x`, `cabinet.yaml`,
+  // `confidential/board.txt`, `chief/seat.yaml`) must also be fenced when passed via an unkeyed MCP parameter name.
+  if (segments.some(segment => CREDENTIAL_PATH_SEGMENTS.includes(segment.toLowerCase()))) return true
+  const leaf = (segments[segments.length - 1] ?? '').toLowerCase()
+  if (isSensitiveEnvBasename(leaf)) return true
+  if (CABINET_RELATIVE_PATH_PREFIX_RE.test(trimmed) || CABINET_RELATIVE_CONTROL_FILE_RE.test(trimmed)) return true
+  return false
 }
 
 /**
@@ -616,7 +643,12 @@ export function scanUnkeyedPathCandidates(
 const URL_KEYS = new Set([
   'url', 'uri', 'href', 'startUrl', 'targetUrl', 'target', 'pageUrl', 'link', 'src', 'address', 'endpoint', 'navigationUrl',
 ])
-const EMBEDDED_SCHEME_RE = /^(?:file|view-source|javascript|data|vbscript|about|https?):/iu
+const EMBEDDED_SCHEME_RE = new RegExp(
+  '^(?:(?:file|view-source|javascript|data|vbscript|about|https?|wss?|s?ftp|ftps|gophers?|dict|ldaps?):'
+  + '|//(?:\\[[0-9a-f:]+\\]|[a-z0-9-]+(?:\\.[a-z0-9-]+)+|\\d{1,3}(?:\\.\\d{1,3}){3}|localhost)'
+  + '(?::\\d+)?(?:[/?#]|$))',
+  'iu',
+)
 const INVISIBLE_URL_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/gu
 
 /** Extract URL-like arguments (direct keys plus nested URL-schemed strings, BUG-351). */

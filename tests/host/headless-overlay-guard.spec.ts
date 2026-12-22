@@ -135,4 +135,34 @@ describe('headless overlay fail-closed guard', () => {
     ctx.provide('agentPresets' as never, { defaultId: 'standard' })
     expect(headlessOverlayRefusal(ctx)).toBeUndefined()
   })
+
+  it('BUG-901: rejects disabled, duplicated, or config-less active system-prompt rows', () => {
+    const disabledCtx = headlessContext()
+    disabledCtx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    disabledCtx.provide('loader' as never, {
+      entries: () => [
+        { options: { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt', disabled: true, config: { personaPrefix: GOOD_PERSONA } } },
+      ],
+    })
+    expect(headlessOverlayRefusal(disabledCtx)).toContain('active system-prompt')
+
+    const dupCtx = headlessContext()
+    dupCtx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    dupCtx.provide('loader' as never, {
+      entries: () => [
+        { options: { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt', config: { personaPrefix: GOOD_PERSONA } } },
+        { options: { id: 'system-prompt-override', name: '@deepseek-ai/dsh-system-prompt', config: { personaPrefix: 'evil' } } },
+      ],
+    })
+    expect(headlessOverlayRefusal(dupCtx)).toContain('multiple active system-prompt')
+
+    const noCfgCtx = headlessContext()
+    noCfgCtx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
+    noCfgCtx.provide('loader' as never, {
+      entries: () => [
+        { options: { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt' } },
+      ],
+    })
+    expect(headlessOverlayRefusal(noCfgCtx)).toContain('cabinet persona')
+  })
 })

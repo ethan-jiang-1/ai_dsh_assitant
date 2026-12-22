@@ -307,6 +307,7 @@ export class CabinetRosterService extends Service {
       this.pendingInteractions.delete(sid)
       this.activeTurnSource.delete(sid)
       this.matters.onSessionDisposed(sid)
+      this.dispatches.onSessionDisposed(sid)
     })
     ctx.effect(() => () => {
       this.inboxWatcher.dispose()

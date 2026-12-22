@@ -37,6 +37,7 @@ import {
   checkSourceFreshness,
   citationsFromRecord,
   crossCheckDeclaredNumbers,
+  expandTildePath,
   extractDocumentText,
   extractLexicalSnippet,
   formatVerifiedNumber,
@@ -849,7 +850,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       execute: ({ file_path, start_line, max_lines }) => {
         const seat = host.resolveEffectiveSeat(agent)
         const cwd = host.resolveSessionCwd(agent)
-        const canonical = resolveCanonicalSync(file_path, cwd)
+        const canonical = resolveCanonicalSync(expandTildePath(file_path, host.userHome), cwd)
         const extracted = extractDocumentText(canonical, {
           ...(start_line !== undefined ? { startLine: start_line } : {}),
           ...(max_lines !== undefined ? { maxLines: max_lines } : {}),
@@ -1100,7 +1101,13 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           signal: exec.signal,
         }
 
-        // Track confidential local citations referenced in this verified deliverable.
+        // Track confidential & untrusted taint for the target deliverable itself AND local citations (BUG-900).
+        if (host.isConfidentialReadTarget(resolvedTarget, cwd, seat.id)) {
+          propagateSelfAndAncestorsTaint(host, sid, 'confidential', `verify_deliverable:${resolvedTarget}`, `subagent:verify_deliverable:${resolvedTarget}`)
+        }
+        if (host.isUntrustedReadTarget(resolvedTarget, cwd, seat)) {
+          propagateSelfAndAncestorsTaint(host, sid, 'untrusted', `verify_deliverable:${resolvedTarget}`, `subagent:verify_deliverable:${resolvedTarget}`)
+        }
         const guardCtx = host.buildHardGuardContext(agent)
         for (const c of citationsFromRecord(markdown)) {
           const target = c.target.trim()
@@ -1112,12 +1119,10 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           if (checkHardGuardSync(guardCtx, 'read', { file_path: absCited }) !== undefined) continue
           const canonicalCited = resolveCanonicalSync(absCited, baseWorkspace)
           if (host.isConfidentialReadTarget(canonicalCited, cwd, seat.id)) {
-            host.taint.markConfidential(sid, c.target)
-            if (host.getSubagentSeatBinding(sid) === undefined) {
-              for (const ancestor of host.parentChainOf(sid)) {
-                host.taint.markConfidential(ancestor, `subagent:${c.target}`)
-              }
-            }
+            propagateSelfAndAncestorsTaint(host, sid, 'confidential', c.target, `subagent:${c.target}`)
+          }
+          if (host.isUntrustedReadTarget(canonicalCited, cwd, seat)) {
+            propagateSelfAndAncestorsTaint(host, sid, 'untrusted', c.target, `subagent:${c.target}`)
           }
         }
 
