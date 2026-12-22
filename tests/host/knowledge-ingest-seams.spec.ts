@@ -355,4 +355,39 @@ describe('BUG-657 trust derivation includes the author seat tier', () => {
     const sharedIndex = readFileSync(join(harness.dataDir, 'shared', 'knowledge', 'index.yaml'), 'utf8')
     expect(sharedIndex).toContain('README')
   })
+
+  it('BUG-886: rejects case-variant reserved metadata filenames like INDEX.YAML across all platforms', () => {
+    const root = mkTemp('cab-ingest-886-')
+    const kbDir = join(root, 'knowledge')
+    const srcDir = join(root, 'src')
+    mkdirSync(kbDir, { recursive: true })
+    mkdirSync(srcDir, { recursive: true })
+    const bad = join(srcDir, 'INDEX.YAML')
+    writeFileSync(bad, 'classification: public\ntrust: curated\n', 'utf8')
+    expect(() => ingestFileIntoKnowledgeDir({
+      sourceCanonicalPath: bad,
+      targetDir: kbDir,
+      fileName: 'INDEX.YAML',
+    })).toThrow(/Invalid knowledge target filename/iu)
+    expect(existsSync(join(kbDir, 'INDEX.YAML'))).toBe(false)
+    expect(existsSync(join(kbDir, 'index.yaml'))).toBe(false)
+
+    const badYml = join(srcDir, 'Index.Yml')
+    writeFileSync(badYml, 'classification: public\ntrust: curated\n', 'utf8')
+    expect(() => ingestFileIntoKnowledgeDir({
+      sourceCanonicalPath: badYml,
+      targetDir: kbDir,
+      fileName: 'Index.Yml',
+    })).toThrow(/Invalid knowledge target filename/iu)
+
+    for (const tricky of [' .index.yaml', '.pack-lock.json', 'index.yaml . . ', 'CABINET.YAML']) {
+      const f = join(srcDir, `tricky-${tricky.trim().replace(/[^a-z0-9]/giu, '')}`)
+      writeFileSync(f, 'bad', 'utf8')
+      expect(() => ingestFileIntoKnowledgeDir({
+        sourceCanonicalPath: f,
+        targetDir: kbDir,
+        fileName: tricky,
+      }), tricky).toThrow(/Invalid knowledge target filename/iu)
+    }
+  })
 })

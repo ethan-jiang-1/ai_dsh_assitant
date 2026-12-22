@@ -293,3 +293,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 ## 冷史归档（L1 / L2）
 
 更早已出树缺陷的区间索引与切分锚点见 [`../ledger.json`](../ledger.json)；按需读取原文请执行 `pnpm backlog:history BUG-<编号>`（或 `pnpm backlog:history -- --list`）。
+| [BUG-883](BUG-883-growth-skill-yaml-frontmatter-injection.md) | composeSkillMarkdown 改用 yaml Document + Scalar 安全序列化并校验 targetSeats/targetTiers；HTTP save-skill 与 isGrowthProposalRecord 拒收非法/空串 seatId（`BUG-883`） | 2026-12-23 |
+| [BUG-884](BUG-884-growth-prune-symlink-and-arbitrary-advisor-delete.md) | resolveContainedPath 改为逐段 lstatSync/realpathSync 拒软链并移除读侧 mkdirSync 副作用；导出 resolveContainedSkillFilePath 限定 SKILL.md 并复用至 proposeSkill(mode: patch)（`BUG-884`） | 2026-12-23 |
+| [BUG-885](BUG-885-growth-lint-cf-and-scheme-bypass.md) | 统一复用 core/brain/proposals.ts 的 stripInvisibleMemoryChars（补 U+034F CGJ）、PROMPT_INJECTION_RE（补 </system> 与 rm -rf）与 UNTRUSTED_URL_RE（不误伤 data: 散文），落盘前剥离隐形字符（`BUG-885`） | 2026-12-23 |
+| [BUG-886](BUG-886-ingest-knowledge-case-variant-index-yaml-overwrite.md) | ingestFileIntoKnowledgeDir 改为先 trim 再折小拦截保留名（index.yaml/index.yml/.pack-lock.json/cabinet.yaml 等）；同步修复 findSupersededKnowledgeFile 与 getKnowledgeGaps 大小写折小（`BUG-886`） | 2026-12-23 |
+| [BUG-890](BUG-890-untrusted-wrapper-closing-tag-breakout.md) | wrapUntrustedExternalContent 中和载荷内大小写/空白变体的 <untrusted_external_data / </untrusted_external_data 标签并清洗 sourceLabel 的 \r\n\t 与 <>"（`BUG-890`） | 2026-12-23 |
+| [BUG-891](BUG-891-kb-search-unframed-path-and-section-heading.md) | kb_search 将 untrusted 命中的 relativePath、sectionPath 与 snippet 整行纳入 wrapUntrustedExternalContent（`BUG-891`） | 2026-12-23 |

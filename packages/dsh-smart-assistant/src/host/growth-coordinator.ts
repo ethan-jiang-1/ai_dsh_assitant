@@ -46,6 +46,7 @@ import {
   recordGrowthHit,
   recordGrowthNegativeFeedback,
   recordKnowledgeGap,
+  resolveContainedSkillFilePath,
   resolveKnowledgeIngestTarget,
   resolvePrimarySeat,
   resolveSkillProposalRelPath,
@@ -362,7 +363,8 @@ export class CabinetGrowthCoordinator {
       if (existsSync(c.rootPath)) {
         try {
           for (const entry of readdirSync(c.rootPath)) {
-            if (!entry.startsWith('.') && entry !== 'index.yaml') indexedDocumentNames.push(entry)
+            const lowerEntry = entry.toLowerCase()
+            if (!entry.startsWith('.') && lowerEntry !== 'index.yaml' && lowerEntry !== 'index.yml') indexedDocumentNames.push(entry)
           }
         } catch {
           // ignore unreadable collection dir
@@ -452,7 +454,10 @@ export class CabinetGrowthCoordinator {
 
     if (mode === 'patch') {
       const rel = resolveSkillProposalRelPath(resolvedTargetScope, slug)
-      const abs = join(this.host.dataDir, rel)
+      const abs = resolveContainedSkillFilePath(this.host.dataDir, rel)
+      if (abs === undefined) {
+        return { ok: false, error: `Cannot patch skill "${slug}": target path is invalid or traverses a symlink.` }
+      }
       if (!existsSync(abs)) {
         return { ok: false, error: `Cannot patch skill "${slug}": file "${rel}" does not exist.` }
       }

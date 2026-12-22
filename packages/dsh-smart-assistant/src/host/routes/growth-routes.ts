@@ -265,11 +265,25 @@ export async function handleGrowth(
     const description = typeof body.description === 'string' ? body.description.trim() : ''
     const skillBody = typeof body.body === 'string' ? body.body.trim() : ''
     const targetScope = typeof body.targetScope === 'string' && body.targetScope.trim() !== '' ? body.targetScope.trim() : 'shared'
-    const targetSeats = Array.isArray(body.seats) ? body.seats.filter((s): s is string => typeof s === 'string' && s.trim() !== '') : undefined
+    let targetSeats: string[] | undefined
+    if (body.seats !== undefined) {
+      if (!Array.isArray(body.seats) || !body.seats.every((s): s is string => typeof s === 'string')) {
+        return jsonError('seats must be an array of valid seat IDs.', 400)
+      }
+      const trimmedSeats = body.seats.map(s => s.trim())
+      if (!trimmedSeats.every(s => isSafeSkillTargetScope(s) && s !== 'shared')) {
+        return jsonError('Invalid seat ID in seats (must match safe lowercase identifier without newlines or metacharacters).', 400)
+      }
+      targetSeats = trimmedSeats
+    }
     const validTiers = new Set<CabinetPresetId>(['cabinet-general', 'cabinet-external', 'cabinet-sealed'])
-    const targetTiers = Array.isArray(body.tiers)
-      ? body.tiers.filter((t): t is CabinetPresetId => typeof t === 'string' && validTiers.has(t as CabinetPresetId))
-      : undefined
+    let targetTiers: CabinetPresetId[] | undefined
+    if (body.tiers !== undefined) {
+      if (!Array.isArray(body.tiers) || !body.tiers.every((t): t is CabinetPresetId => typeof t === 'string' && validTiers.has(t as CabinetPresetId))) {
+        return jsonError('tiers must be an array of valid cabinet preset IDs.', 400)
+      }
+      targetTiers = [...body.tiers]
+    }
     if (slug === '' || description === '' || skillBody === '') {
       return jsonError('slug, description, and body are required.', 400)
     }

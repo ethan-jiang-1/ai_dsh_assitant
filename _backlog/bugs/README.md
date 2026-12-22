@@ -27,15 +27,9 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-883](BUG-883-growth-skill-yaml-frontmatter-injection.md) | P0 | contract | 排查中 | composeSkillMarkdown 未校验 seats/tiers 换行，HTTP save-skill 可注入任意 YAML frontmatter |
-| [BUG-884](BUG-884-growth-prune-symlink-and-arbitrary-advisor-delete.md) | P0 | contract | 排查中 | growth/proposals.ts resolveContainedPath 零软链校验且 pruneLearnedSkillOnDisk 可删除 advisors/<id>/MEMORY.md |
-| [BUG-885](BUG-885-growth-lint-cf-and-scheme-bypass.md) | P0 | contract | 排查中 | growth/proposals.ts 防注入与禁 URL 过滤被 \p{Cf} 隐形字符与无 :// 协议绕过 |
-| [BUG-886](BUG-886-ingest-knowledge-case-variant-index-yaml-overwrite.md) | P0 | contract | 排查中 | ingestFileIntoKnowledgeDir 大小写敏感拦截 index.yaml，macOS/Windows 可入库 INDEX.YAML 成为安全元数据 |
 | [BUG-887](BUG-887-kb-search-cross-seat-confidential-mount-leak.md) | P0 | contract | 排查中 | 跨席 kb_search 漏算他席机密挂载 excludedRoots，external 席可零污点读取 confidential 内容 |
 | [BUG-888](BUG-888-seat-knowledge-downgrades-pack-or-sibling-mount.md) | P0 | contract | 排查中 | seat.knowledge 可将 pack.yaml 或兄弟 seat.knowledge 的 confidential/external-untrusted 挂载降级并丢弃 untrustedFiles |
 | [BUG-889](BUG-889-matter-specialist-child-cross-tier-reuse.md) | P0 | audit | 排查中 | matter.specialistChildren[to] 未随降档/撤权/轮转失效，cabinet_ask 仍复用旧档位存活子代理（RES-REM） |
-| [BUG-890](BUG-890-untrusted-wrapper-closing-tag-breakout.md) | P0 | contract | 排查中 | wrapUntrustedExternalContent 未中和闭合标签 </untrusted_external_data>，全链路外源隔离框可逃逸 |
-| [BUG-891](BUG-891-kb-search-unframed-path-and-section-heading.md) | P1 | audit | 排查中 | kb_search 将不可信文档的 relativePath 与 sectionPath 置于 <untrusted_external_data> 隔离框之外 |
 | [BUG-892](BUG-892-tool-policy-allows-disabling-untrusted-on-web-mcp.md) | P1 | contract | 排查中 | ToolPolicy clampToPhysicalCeiling 允许伴生插件/用户规则将浏览器/Web/MCP 设为 producesUntrusted: false |
 | [BUG-893](BUG-893-mcp-unkeyed-relative-path-bypass.md) | P1 | contract | 排查中 | looksLikeLocalPath 漏检相对敏感路径，非键名参数 MCP 工具可绕过 5a/5a-2/5b/5c/5d 全部路径围栏 |
 | [BUG-894](BUG-894-mcp-non-http-schemes-bypass-ssrf-and-confidential-gate.md) | P1 | contract | 排查中 | 非浏览器 MCP 遗漏 ws://、wss://、ftp:// 等协议，绕过 SSRF 与 confidentialRead 外联硬拒 |

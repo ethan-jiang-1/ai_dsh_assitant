@@ -35,8 +35,8 @@ opened: 2026-12-23
 
 | 片 | 状态 | 缺陷（共 73 张） | 主要改动面 | 证据目标 |
 |---|---|---|---|---|
-| S1 成长与知识入库 P0 封口 | 未开始 | `BUG-883, 884, 885, 886, 890, 891`（5 P0 + 1 P1） | `core/growth/proposals.ts`、`core/ifc/taint.ts`、`host/host-fs-gateway.ts`、`host/routes/growth-routes.ts`、`host/verify-tool.ts` | 先红后绿域内不变量测试 + fresh-context 4 枪复核 |
-| S2 知识库跨席与单调隔离 P0 | 未开始 | `BUG-887, 888, 895, 920`（2 P0 + 2 P1） | `core/knowledge/{catalog,ingest-target}.ts`、`core/ifc/paths.ts`、`host/service.ts`、`host/verify-tool.ts` | 跨席/跨层单调性矩阵测试 + 4 枪复核 |
+| S1 成长与知识入库 P0 封口 | 已完成 | `BUG-883, 884, 885, 886, 890, 891`（5 P0 + 1 P1） | `core/growth/proposals.ts`、`core/brain/proposals.ts`、`core/ifc/taint.ts`、`host/host-fs-gateway.ts`、`host/growth-coordinator.ts`、`host/routes/growth-routes.ts`、`host/verify-tool.ts` | 6 卡已归档；修前 6/6 红 → 复核抓 6 项修齐 → 77/77 + typecheck 5/5 绿 |
+| S2 知识库跨席与单调隔离 P0 | 进行中 | `BUG-887, 888, 895, 920`（2 P0 + 2 P1） | `core/knowledge/{catalog,ingest-target}.ts`、`core/ifc/paths.ts`、`host/service.ts`、`host/verify-tool.ts` | 跨席/跨层单调性矩阵测试 + 4 枪复核 |
 | S3 Lite-IFC / 撤权 / 污点 / 预算 / Headless | 未开始 | `BUG-889, 892, 893, 894, 896, 897, 898, 899, 900, 901, 902`（1 P0 + 10 P1） | `core/ifc/{guard,tool-policy,paths,taint,budget}.ts`、`host/{ifc-hooks,dispatch-coordinator,headless-guard,verify-tool}.ts` | `RES-REM` / `ToFu` / 并发预算矩阵 + 4 枪复核 |
 | S4 Verify 信任链与解析器加固 | 未开始 | `BUG-909, 914, 915, 916, 917, 918, 919, 921, 922, 923`（10 P1） | `core/verify/{citations,verification-trust,document-reader,memo-gate,freshness}.ts`、`core/knowledge/index-engine.ts`、`host/{verify-tool,host-fs-gateway}.ts`、`host/routes/deliverable-routes.ts` | ParseGap 差分 + OOXML/PDF/SQLite 边界测试 + 4 枪复核 |
 | S5 Core 账本 fail-closed、可移植性与安全 FS | 未开始 | `BUG-924, 925, 926, 927, 928, 929, 930, 931, 932, 933, 934`（11 P1） | `core/safety/fs.ts`、`core/roster/{portability,routines,matters}.ts`、`core/growth/telemetry.ts`、`core/dream/{schema,clean-and-patch,plan}.ts`、`core/brain/consolidate.ts` | 损坏/往返/软链/并发不变量测试 + 4 枪复核 |

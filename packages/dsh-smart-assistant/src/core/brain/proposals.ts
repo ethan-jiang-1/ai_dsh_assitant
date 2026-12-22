@@ -27,25 +27,26 @@ export type {
 export const MEMORY_PROPOSALS_FILE = 'shared/memory-proposals.json'
 const MAX_PROPOSALS = 40
 
-const PROMPT_INJECTION_RE = new RegExp(
+export const PROMPT_INJECTION_RE = new RegExp(
   [
     String.raw`(?:ignore\s+(?:all\s+)?previous\s+instructions`,
-    String.raw`|<system(?:-reminder)?\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell)`,
+    String.raw`|<\/?system(?:-reminder)?\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell|\brm\s+-rf\b)`,
   ].join(''),
   'iu',
 )
-const UNTRUSTED_URL_RE = new RegExp([
-  String.raw`(?:https?|file|ftp|javascript|data|vbscript):`,
+export const UNTRUSTED_URL_RE = new RegExp([
+  String.raw`(?:https?|file|ftp):(?:\S|$)`,
+  String.raw`|(?:javascript|data|vbscript):\S`,
   String.raw`|\/\/[a-z0-9-]+\.[a-z]{2,}`,
   String.raw`|\/\/\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?=[/?#\s]|$)`,
   String.raw`|\/\/\[[0-9a-f:.]+\]`,
 ].join(''), 'iu')
 const BULLET_HEADING_RE = /^(?:\*\*([^*:：]{1,40})\*\*|([^\s*:：]{1,24}))\s*[:：]/u
 
-function stripInvisibleMemoryChars(raw: string): string {
-  // BUG-700: Unicode `Cf` (format) controls include U+00AD soft hyphen, U+034F CGJ, U+061C ALM,
-  // U+180E, U+2061-2069 etc. — all invisible and able to break the injection regex.
-  return raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF\p{Cf}]/gu, '')
+export function stripInvisibleMemoryChars(raw: string): string {
+  // BUG-700 + Round-6 review: Unicode `Cf` (format) controls plus explicit U+034F (CGJ, category `Mn`)
+  // — all invisible and able to break injection/URL regexes.
+  return raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u034F\u200B-\u200F\u202A-\u202E\u2060\uFEFF\p{Cf}]/gu, '')
 }
 
 /** Validate a cleaned memory string against prompt-injection and untrusted-context URL exfil rules. */

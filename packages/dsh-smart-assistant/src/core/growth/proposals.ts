@@ -18,10 +18,16 @@
  * @module src/core/growth/proposals
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { extname, join, basename, resolve, sep } from 'node:path'
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { applyMemoryBullet, revertMemoryBullet } from '../brain/proposals.ts'
+import { Document, parse as parseYaml, Scalar, stringify as stringifyYaml } from 'yaml'
+import {
+  PROMPT_INJECTION_RE,
+  UNTRUSTED_URL_RE,
+  applyMemoryBullet,
+  revertMemoryBullet,
+  stripInvisibleMemoryChars,
+} from '../brain/proposals.ts'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
@@ -52,18 +58,8 @@ export type SkillLintResult =
   | { readonly ok: true; readonly lineCount: number }
   | { readonly ok: false; readonly reason: string }
 
-const INJECTION_RE = new RegExp(
-  [
-    String.raw`(?:ignore\s+(?:all\s+)?previous\s+instructions`,
-    String.raw`|<\/?system\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell|\brm\s+-rf\b)`,
-  ].join(''),
-  'iu',
-)
-const EXTERNAL_URL_RE = /(?:https?|file|ftp|javascript|data|vbscript):\/\/|\/\/[a-z0-9.-]+\.[a-z]{2,}/iu
-const INVISIBLE_BIDI_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu
-
 export function stripInvisibleControls(text: string): string {
-  return text.replace(INVISIBLE_BIDI_RE, '').trim()
+  return stripInvisibleMemoryChars(text).trim()
 }
 
 /** Generate a strict DSH-compliant ASCII kebab-case skill slug (`SKILL_NAME_RE`). */
@@ -84,6 +80,7 @@ export function slugifySkillName(raw: string, fallbackPrefix = 'playbook'): stri
 /** Deterministic security & budget lint for a proposed `SKILL.md` (P0-1 + anti-poisoning + anti-bloat). */
 export function lintSkillProposal(input: SkillLintInput): SkillLintResult {
   const name = stripInvisibleControls(input.name)
+  const title = stripInvisibleControls(input.title ?? '')
   const desc = stripInvisibleControls(input.description)
   const body = stripInvisibleControls(input.body)
   if (!SKILL_NAME_RE.test(name)) {
@@ -102,22 +99,27 @@ export function lintSkillProposal(input: SkillLintInput): SkillLintResult {
   if (lineCount > MAX_LEARNED_SKILL_LINES) {
     return { ok: false, reason: `Skill body has ${lineCount} lines, exceeding the ${MAX_LEARNED_SKILL_LINES}-line anti-bloat budget. Compact older rules before adding new ones.` }
   }
-  const combined = `${input.title ?? ''}\n${desc}\n${body}`
-  if (INJECTION_RE.test(combined)) {
+  const combined = `${title}\n${desc}\n${body}`
+  if (PROMPT_INJECTION_RE.test(combined)) {
     return { ok: false, reason: 'Skill proposal rejected by static anti-injection guard.' }
   }
-  if (input.untrustedContext && EXTERNAL_URL_RE.test(combined)) {
+  if (input.untrustedContext && UNTRUSTED_URL_RE.test(combined)) {
     return { ok: false, reason: 'Skill proposal originating from untrusted external context cannot embed external URLs.' }
   }
   return { ok: true, lineCount }
 }
 
-function yamlQuote(value: string): string {
-  const clean = value.replace(/[\r\n]+/gu, ' ').trim()
-  return JSON.stringify(clean)
+/** Validate a skill `targetSeats` array (no newlines, YAML metacharacters, or traversal segments). */
+export function areValidSkillTargetSeats(seats: readonly string[]): boolean {
+  return seats.every(s => SAFE_SCOPE_RE.test(s))
 }
 
-/** Compose a self-contained DSH-compatible `SKILL.md` document. */
+/** Validate a skill `targetTiers` array against canonical cabinet presets. */
+export function areValidSkillTargetTiers(tiers: readonly string[]): tiers is readonly CabinetPresetId[] {
+  return tiers.every(t => GROWTH_PRESET_IDS.has(t))
+}
+
+/** Compose a self-contained DSH-compatible `SKILL.md` document via safe YAML serialization. */
 export function composeSkillMarkdown(input: {
   readonly name: string
   readonly title?: string
@@ -126,26 +128,37 @@ export function composeSkillMarkdown(input: {
   readonly tiers?: readonly CabinetPresetId[]
   readonly seats?: readonly string[]
 }): string {
-  const metaLines: string[] = []
-  if (input.title !== undefined && input.title.trim() !== '') {
-    metaLines.push(`  title: ${yamlQuote(input.title)}`)
+  const cleanName = stripInvisibleControls(input.name)
+  if (!SKILL_NAME_RE.test(cleanName)) {
+    throw new Error(`Invalid skill name "${cleanName}".`)
   }
-  if (input.tiers !== undefined && input.tiers.length > 0) {
-    metaLines.push('  tiers:')
-    for (const t of input.tiers) metaLines.push(`    - ${t}`)
+  const cleanTitle = input.title !== undefined ? stripInvisibleControls(input.title).replace(/[\r\n]+/gu, ' ').trim() : ''
+  const cleanDesc = stripInvisibleControls(input.description).replace(/[\r\n]+/gu, ' ').trim()
+  const cleanBody = stripInvisibleControls(input.body)
+  if (input.tiers !== undefined && !areValidSkillTargetTiers(input.tiers)) {
+    throw new Error('Invalid skill targetTiers entry.')
   }
-  if (input.seats !== undefined && input.seats.length > 0) {
-    metaLines.push('  seats:')
-    for (const s of input.seats) metaLines.push(`    - ${s}`)
+  if (input.seats !== undefined && !areValidSkillTargetSeats(input.seats)) {
+    throw new Error('Invalid skill targetSeats entry.')
   }
-  const fm = [
-    '---',
-    `name: ${input.name}`,
-    `description: ${yamlQuote(input.description)}`,
-    ...(metaLines.length > 0 ? ['metadata:', ...metaLines] : []),
-    '---',
-  ].join('\n')
-  return `${fm}\n\n${input.body.trim()}\n`
+  const doc = new Document()
+  doc.set('name', cleanName)
+  const descScalar = new Scalar(cleanDesc)
+  descScalar.type = Scalar.QUOTE_DOUBLE
+  doc.set('description', descScalar)
+  if (cleanTitle !== '' || (input.tiers !== undefined && input.tiers.length > 0) || (input.seats !== undefined && input.seats.length > 0)) {
+    const metadata: Record<string, unknown> = {}
+    if (cleanTitle !== '') {
+      const titleScalar = new Scalar(cleanTitle)
+      titleScalar.type = Scalar.QUOTE_DOUBLE
+      metadata.title = titleScalar
+    }
+    if (input.tiers !== undefined && input.tiers.length > 0) metadata.tiers = [...input.tiers]
+    if (input.seats !== undefined && input.seats.length > 0) metadata.seats = [...input.seats]
+    doc.set('metadata', metadata)
+  }
+  const fm = doc.toString({ lineWidth: 0 }).trimEnd()
+  return `---\n${fm}\n---\n\n${cleanBody}\n`
 }
 
 /**
@@ -159,8 +172,8 @@ export function applyFailureModePatch(
 ): { readonly ok: true; readonly nextMarkdown: string; readonly changed: boolean } | { readonly ok: false; readonly reason: string } {
   const clean = stripInvisibleControls(failureModeLine).replace(/^[-*•]\s*/u, '').trim()
   if (clean === '') return { ok: false, reason: 'Failure mode text cannot be empty.' }
-  if (INJECTION_RE.test(clean)) return { ok: false, reason: 'Failure mode patch rejected by static anti-injection guard.' }
-  if (opts?.untrustedContext === true && EXTERNAL_URL_RE.test(clean)) {
+  if (PROMPT_INJECTION_RE.test(clean)) return { ok: false, reason: 'Failure mode patch rejected by static anti-injection guard.' }
+  if (opts?.untrustedContext === true && UNTRUSTED_URL_RE.test(clean)) {
     return { ok: false, reason: 'Failure mode patch containing external URLs is blocked when derived from untrusted context.' }
   }
 
@@ -215,7 +228,8 @@ export function findSupersededKnowledgeFile(targetDir: string, incomingFileName:
     return undefined
   }
   for (const entry of entries) {
-    if (!entry.isFile() || entry.name.startsWith('.') || entry.name === 'index.yaml') continue
+    const lowerName = entry.name.toLowerCase()
+    if (!entry.isFile() || entry.name.startsWith('.') || lowerName === 'index.yaml' || lowerName === 'index.yml') continue
     if (entry.name === incomingBase) return entry.name
     const existingNorm = normalizeKnowledgeDocStem(entry.name)
     if (existingNorm !== '' && existingNorm === incomingNorm) return entry.name
@@ -280,7 +294,7 @@ function isGrowthProposalRecord(value: unknown): value is GrowthProposalRecord {
     && (r.skillMode === undefined || isOneOf(r.skillMode, GROWTH_SKILL_MODES))
     && isOptionalString(r.patchFailureMode)
     && isOptionalSubset(r.targetTiers, GROWTH_PRESET_IDS)
-    && isOptionalStringArray(r.targetSeats)
+    && (r.targetSeats === undefined || (Array.isArray(r.targetSeats) && r.targetSeats.every(item => typeof item === 'string' && SAFE_SCOPE_RE.test(item))))
     && isOptionalString(r.previousContent)
     && isOptionalString(r.writtenRelPath)
     && isOptionalString(r.sourceFileName)
@@ -404,27 +418,58 @@ export function selectActiveGrowthProposals(
 }
 
 const SAFE_SCOPE_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/u
+const SKILL_FILE_REL_RE = new RegExp(
+  '^(?:skills/[a-z0-9][a-z0-9-]{0,63}/SKILL\\.md'
+  + '|advisors/[a-z0-9][a-z0-9_-]{0,63}/skills/[a-z0-9][a-z0-9-]{0,63}/SKILL\\.md)$',
+  'u',
+)
 
 /** Check whether a skill `targetScope` is safe (`"shared"` or a single safe seat ID segment). */
 export function isSafeSkillTargetScope(targetScope: string): boolean {
   return targetScope === 'shared' || SAFE_SCOPE_RE.test(targetScope)
 }
 
-/** Resolve a relative path under `dataDir`, rejecting traversal or escape outside allowed prefixes. */
+/**
+ * Resolve a relative path under `dataDir`, rejecting traversal, symlinks in ANY segment
+ * (existing ancestors or leaf), and paths outside `allowedPrefixes` (BUG-884).
+ */
 function resolveContainedPath(
   dataDir: string,
   relPath: string,
   allowedPrefixes: readonly string[],
 ): string | undefined {
   const norm = relPath.replaceAll('\\', '/').trim()
-  if (norm === '' || norm.startsWith('/') || norm.split('/').some(seg => seg === '..' || seg === '')) {
+  if (norm === '' || norm.startsWith('/') || norm.split('/').some(seg => seg === '..' || seg === '.' || seg === '')) {
     return undefined
   }
   if (!allowedPrefixes.some(prefix => norm.startsWith(prefix))) return undefined
-  const rootAbs = resolve(dataDir)
-  const targetAbs = resolve(rootAbs, norm)
-  if (targetAbs !== rootAbs && !targetAbs.startsWith(`${rootAbs}${sep}`)) return undefined
+  let rootReal: string
+  try {
+    rootReal = existsSync(dataDir) ? realpathSync(dataDir) : resolve(dataDir)
+  } catch {
+    return undefined
+  }
+  let walked = rootReal
+  for (const segment of norm.split('/')) {
+    walked = join(walked, segment)
+    try {
+      const st = lstatSync(walked, { throwIfNoEntry: false })
+      if (st !== undefined && st.isSymbolicLink()) return undefined
+      if (st === undefined) continue
+    } catch {
+      return undefined
+    }
+  }
+  const targetAbs = resolve(rootReal, norm)
+  if (targetAbs !== rootReal && !targetAbs.startsWith(`${rootReal}${sep}`)) return undefined
   return targetAbs
+}
+
+/** Resolve a skill file path strictly matching `skills/<slug>/SKILL.md` or `advisors/<seat>/skills/<slug>/SKILL.md`. */
+export function resolveContainedSkillFilePath(dataDir: string, relPath: string): string | undefined {
+  const norm = relPath.replaceAll('\\', '/').trim()
+  if (!SKILL_FILE_REL_RE.test(norm)) return undefined
+  return resolveContainedPath(dataDir, norm, ['skills/', 'advisors/'])
 }
 
 /** Resolve the relative skill file path inside `<dataDir>` for a skill proposal. */
@@ -504,14 +549,24 @@ export function applySkillProposalOnDisk(
   if (!SKILL_NAME_RE.test(slug)) {
     return { ok: false, reason: `Invalid skill slug "${slug}".` }
   }
-  const title = (edits?.title ?? proposal.title).trim()
-  const description = (edits?.description ?? proposal.skillDescription ?? '').trim()
-  const body = (edits?.body ?? proposal.skillBody ?? '').trim()
+  const title = stripInvisibleControls(edits?.title ?? proposal.title)
+  const description = stripInvisibleControls(edits?.description ?? proposal.skillDescription ?? '')
+  const body = stripInvisibleControls(edits?.body ?? proposal.skillBody ?? '')
+  if (proposal.targetTiers !== undefined && !areValidSkillTargetTiers(proposal.targetTiers)) {
+    return { ok: false, reason: 'Invalid skill targetTiers entry.' }
+  }
+  if (proposal.targetSeats !== undefined && !areValidSkillTargetSeats(proposal.targetSeats)) {
+    return { ok: false, reason: 'Invalid skill targetSeats entry.' }
+  }
 
   const relPath = resolveSkillProposalRelPath(proposal.targetScope, slug)
-  const absPath = resolveContainedPath(dataDir, relPath, ['skills/', 'advisors/'])
-  if (absPath === undefined) return { ok: false, reason: `Skill target path escapes cabinet home: "${relPath}".` }
-  const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : undefined
+  const absPath = resolveContainedSkillFilePath(dataDir, relPath)
+  if (absPath === undefined) return { ok: false, reason: `Skill target path escapes cabinet home or traverses a symlink: "${relPath}".` }
+  const prevStat = lstatSync(absPath, { throwIfNoEntry: false })
+  if (prevStat !== undefined && (prevStat.isSymbolicLink() || !prevStat.isFile())) {
+    return { ok: false, reason: `Skill target path is not a regular file: "${relPath}".` }
+  }
+  const prevContent = prevStat !== undefined ? readFileSync(absPath, 'utf8') : undefined
 
   let finalMarkdown: string
   if (proposal.skillMode === 'patch' && prevContent !== undefined && edits?.body === undefined && proposal.patchFailureMode !== undefined) {
@@ -567,7 +622,12 @@ export function applySkillProposalOnDisk(
 }
 
 function removeFileAndEmptyParent(absPath: string): void {
-  if (!existsSync(absPath)) return
+  try {
+    const st = lstatSync(absPath, { throwIfNoEntry: false })
+    if (st === undefined || st.isSymbolicLink() || !st.isFile()) return
+  } catch {
+    return
+  }
   rmSync(absPath, { force: true })
   const dir = resolve(absPath, '..')
   try {
@@ -594,8 +654,8 @@ export function revertSkillProposalOnDisk(
 ): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
   const relPath = resolveExistingProposalRelPath(proposal.writtenRelPath, proposal)
   if (relPath === undefined) return { ok: false, reason: 'Missing written skill path to revert.' }
-  const absPath = resolveContainedPath(dataDir, relPath, ['skills/', 'advisors/'])
-  if (absPath === undefined) return { ok: false, reason: `Skill revert path escapes cabinet home: "${relPath}".` }
+  const absPath = resolveContainedSkillFilePath(dataDir, relPath)
+  if (absPath === undefined) return { ok: false, reason: `Skill revert path is invalid or traverses a symlink: "${relPath}".` }
   if (proposal.previousContent !== undefined) {
     mkdirSync(resolve(absPath, '..'), { recursive: true })
     atomicWriteFileSync(absPath, proposal.previousContent)
@@ -619,9 +679,13 @@ export function pruneLearnedSkillOnDisk(
 ): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
   const relPath = resolveExistingProposalRelPath(proposal.targetFile, proposal)
   if (relPath === undefined) return { ok: false, reason: 'Missing target skill path to prune.' }
-  const absPath = resolveContainedPath(dataDir, relPath, ['skills/', 'advisors/'])
-  if (absPath === undefined) return { ok: false, reason: `Skill prune path escapes cabinet home: "${relPath}".` }
-  const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : undefined
+  const absPath = resolveContainedSkillFilePath(dataDir, relPath)
+  if (absPath === undefined) return { ok: false, reason: `Skill prune path is not a valid SKILL.md target or traverses a symlink: "${relPath}".` }
+  const prevStat = lstatSync(absPath, { throwIfNoEntry: false })
+  if (prevStat !== undefined && (prevStat.isSymbolicLink() || !prevStat.isFile())) {
+    return { ok: false, reason: `Skill prune target is not a regular file: "${relPath}".` }
+  }
+  const prevContent = prevStat !== undefined ? readFileSync(absPath, 'utf8') : undefined
   removeFileAndEmptyParent(absPath)
   return {
     ok: true,
@@ -648,7 +712,7 @@ export function applyRuleProposalOnDisk(
   if (absPath === undefined) return { ok: false, reason: `Rule target path escapes cabinet home: "${relPath}".` }
   const rawLine = stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s*/u, '').trim()
   if (rawLine === '') return { ok: false, reason: 'Rule proposal lineText is empty.' }
-  if (INJECTION_RE.test(rawLine)) return { ok: false, reason: 'Rule proposal rejected by static anti-injection guard.' }
+  if (PROMPT_INJECTION_RE.test(rawLine)) return { ok: false, reason: 'Rule proposal rejected by static anti-injection guard.' }
 
   const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : ''
   const applied = applyMemoryBullet(prevContent, rawLine, relPath, {

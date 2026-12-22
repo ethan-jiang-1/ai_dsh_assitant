@@ -393,13 +393,21 @@ function readStringMap(raw: unknown): Record<string, string> {
   return out
 }
 
+const RESERVED_KNOWLEDGE_FILENAMES = new Set([
+  'index.yaml', 'index.yml', 'cabinet.yaml', 'pack.yaml', 'seat.yaml', 'tool-policies.yaml', '.pack-lock.json',
+])
+
 export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): IngestKnowledgeFileResult {
   const srcStat = lstatSync(input.sourceCanonicalPath)
   if (srcStat.isSymbolicLink() || !srcStat.isFile()) {
     throw new Error(`Refusing non-regular source file: ${input.sourceCanonicalPath}`)
   }
-  const sanitized = input.fileName.replace(/[/\\:\0]/gu, '_').replace(/^\.+/u, '').trim()
-  if (sanitized === '' || sanitized === 'index.yaml') {
+  const trimmedName = input.fileName.replace(/[/\\:\0]/gu, '_').trim().replace(/[. ]+$/u, '')
+  if (trimmedName === '' || RESERVED_KNOWLEDGE_FILENAMES.has(trimmedName.toLowerCase())) {
+    throw new Error(`Invalid knowledge target filename: "${input.fileName}"`)
+  }
+  const sanitized = trimmedName.replace(/^\.+/u, '').trim()
+  if (sanitized === '' || RESERVED_KNOWLEDGE_FILENAMES.has(sanitized.toLowerCase())) {
     throw new Error(`Invalid knowledge target filename: "${input.fileName}"`)
   }
 

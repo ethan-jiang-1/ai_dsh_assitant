@@ -940,11 +940,12 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         for (const hit of res.hits) {
           if (hit.classification === 'confidential') touchedConfidential = true
           if (hit.trust === 'external-untrusted') touchedUntrusted = true
-          const body = hit.trust === 'external-untrusted'
-            ? wrapUntrustedExternalContent(`kb:${hit.collectionId}/${hit.relativePath}`, hit.snippet)
-            : hit.snippet
           const sectionTag = hit.sectionPath !== undefined && hit.sectionPath !== '' ? ` · §${hit.sectionPath}` : ''
-          lines.push(`- [${hit.collectionId}] ${hit.relativePath}:L${hit.lineStart}-L${hit.lineEnd}${sectionTag} (${hit.format} | ${hit.classification}/${hit.trust})\n${body}`)
+          const line = `- [${hit.collectionId}] ${hit.relativePath}:L${hit.lineStart}-L${hit.lineEnd}${sectionTag} (${hit.format} | ${hit.classification}/${hit.trust})\n${hit.snippet}`
+          // BUG-891: keep attacker-controlled relativePath and sectionPath inside the untrusted frame.
+          lines.push(hit.trust === 'external-untrusted'
+            ? wrapUntrustedExternalContent(`kb:${hit.collectionId}`, line)
+            : line)
         }
         if (touchedConfidential) {
           const reason = `kb_search:${query.slice(0, 60)}`
