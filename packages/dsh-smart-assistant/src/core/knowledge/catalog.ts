@@ -534,8 +534,23 @@ export interface ResolveSeatKnowledgeOptions {
   readonly boundaries?: ExternalRootBoundaries
   /** Optional shared collections from `pack.yaml`. */
   readonly sharedKnowledge?: readonly KnowledgeCollectionSpec[]
+  /**
+   * Optional `scope: 'mount'` declarations from OTHER seats in the manifest (BUG-887):
+   * included solely as monotonic floor & nested `excludedRoots` inputs, never exposed to `seat`.
+   */
+  readonly otherSeatsKnowledge?: readonly KnowledgeCollectionSpec[]
   /** When true, also includes writable `advisors/<seatId>/topics/` as `${seat.id}-topics` for unified `kb_search`. */
   readonly includeTopics?: boolean
+}
+
+const CLASSIFICATION_RANK: Readonly<Record<KnowledgeClassification, number>> = {
+  public: 0,
+  internal: 1,
+  confidential: 2,
+}
+
+function stricterClassification(a: KnowledgeClassification, b: KnowledgeClassification): KnowledgeClassification {
+  return CLASSIFICATION_RANK[b] > CLASSIFICATION_RANK[a] ? b : a
 }
 
 /**
@@ -545,16 +560,15 @@ export interface ResolveSeatKnowledgeOptions {
 export function resolveSeatKnowledgeCollections(
   options: ResolveSeatKnowledgeOptions,
 ): readonly ResolvedKnowledgeCollection[] {
-  const { dataDir, seat, sharedKnowledge, includeTopics = false, boundaries } = options
+  const { dataDir, seat, sharedKnowledge, otherSeatsKnowledge, includeTopics = false, boundaries } = options
   const byId = new Map<string, ResolvedKnowledgeCollection>()
-  const discoveredCollections: ResolvedKnowledgeCollection[] = []
-  // Every resolved collection — including ones this seat's clearance filters out — is kept so the
-  // exit can recompute exclusion surfaces from all roots (BUG-782): a nested confidential
-  // collection must stay an exclusion for its parent even though the seat cannot see it.
-  const resolvedCollections: ResolvedKnowledgeCollection[] = []
-  const addIfPermitted = (col: ResolvedKnowledgeCollection): void => {
-    resolvedCollections.push(col)
-    if (!isPermittedForSeat(seat, col.classification)) return
+  // Every discovered / pack / seat / other-seat collection participates in the order-independent
+  // monotonic floor and `excludedRoots` pass at the single exit (BUG-782, BUG-846, BUG-887, BUG-888).
+  const floorCollections: ResolvedKnowledgeCollection[] = []
+  const registerEntry = (col: ResolvedKnowledgeCollection): void => {
+    floorCollections.push(col)
+    const existing = byId.get(col.id)
+    if (existing?.source === 'pack' && col.source === 'seat') return
     byId.set(col.id, col)
   }
 
@@ -568,8 +582,7 @@ export function resolveSeatKnowledgeCollections(
     defaultClassification: 'internal',
     defaultTrust: 'curated',
   })) {
-    discoveredCollections.push(col)
-    addIfPermitted(col)
+    registerEntry(col)
   }
 
   // BUG-652: validation is the UX gate; this is the enforcement gate. Historic `cabinet.yaml`,
@@ -594,29 +607,6 @@ export function resolveSeatKnowledgeCollections(
       const seatKnowledgeRoot = resolveCanonicalSync(join(dataDir, 'advisors', seat.id, 'knowledge'), dataDir)
       if (!isInsideDir(canonicalAbs, seatKnowledgeRoot)) return undefined
     }
-    // Merge disk-side metadata for the same root: an explicit declaration can raise but never
-    // downgrade classification, trust, or drop per-document untrustedFiles (BUG-678).
-    const discoveredMatch = discoveredCollections.find(c => c.rootPath === canonicalAbs)
-    // BUG-846: a declaration that points INSIDE a discovered collection (not the same root) must
-    // inherit that ancestor's floor too — otherwise an explicit sub-directory declared `public`
-    // re-opened the same leak BUG-782 closed for the same-root spelling.
-    const discoveredAncestors = discoveredCollections.filter(
-      c => c.rootPath !== canonicalAbs && isInsideDir(canonicalAbs, c.rootPath),
-    )
-    const inherited = discoveredMatch !== undefined ? [discoveredMatch, ...discoveredAncestors] : discoveredAncestors
-    const mergedClassification: KnowledgeClassification = inherited.reduce<KnowledgeClassification>(
-      (acc, c) => (c.classification === 'confidential' || (c.classification === 'internal' && acc === 'public')
-        ? c.classification : acc),
-      spec.classification,
-    )
-    const mergedTrust: KnowledgeTrust = spec.trust === 'external-untrusted'
-      || inherited.some(c => c.trust === 'external-untrusted')
-      ? 'external-untrusted'
-      : spec.trust
-    const mergedUntrustedFiles = [...new Set([
-      ...(discoveredMatch?.untrustedFiles ?? []),
-      ...discoveredAncestors.flatMap(c => c.untrustedFiles),
-    ])]
     return {
       id: spec.id,
       title: spec.title,
@@ -624,9 +614,9 @@ export function resolveSeatKnowledgeCollections(
       scope: spec.scope,
       path: spec.path,
       rootPath: canonicalAbs,
-      classification: mergedClassification,
-      trust: mergedTrust,
-      untrustedFiles: mergedUntrustedFiles,
+      classification: spec.classification,
+      trust: spec.trust,
+      untrustedFiles: [],
       readOnly: true,
       docCount: countKnowledgeDocuments(abs),
       source,
@@ -636,7 +626,7 @@ export function resolveSeatKnowledgeCollections(
   // 2. Explicit pack-level shared collections (if any)
   for (const spec of sharedKnowledge ?? []) {
     const col = toExplicitCollection(spec, 'pack')
-    if (col !== undefined) addIfPermitted(col)
+    if (col !== undefined) registerEntry(col)
   }
 
   // 3. Discovered seat-private `advisors/<seatId>/knowledge/`
@@ -650,14 +640,20 @@ export function resolveSeatKnowledgeCollections(
     defaultClassification: seat.clearance === 'confidential' ? 'confidential' : 'internal',
     defaultTrust: 'curated',
   })) {
-    discoveredCollections.push(col)
-    addIfPermitted(col)
+    registerEntry(col)
   }
 
   // 4. Explicit `seat.knowledge` declarations (may override metadata or mount external read-only dirs)
   for (const spec of seat.knowledge ?? []) {
     const col = toExplicitCollection(spec, 'seat')
-    if (col !== undefined) addIfPermitted(col)
+    if (col !== undefined) registerEntry(col)
+  }
+
+  // 4b. Other seats' `mount` / `shared` declarations contribute ONLY to floor/exclusion calculation.
+  for (const spec of otherSeatsKnowledge ?? []) {
+    if (spec.scope !== 'mount' && spec.scope !== 'shared') continue
+    const col = toExplicitCollection(spec, 'seat')
+    if (col !== undefined) floorCollections.push(col)
   }
 
   // 5. Optional seat-private `advisors/<seatId>/topics/` folded into unified `kb_search`.
@@ -670,7 +666,7 @@ export function resolveSeatKnowledgeCollections(
     if (topicsStat !== undefined && !topicsStat.isSymbolicLink() && topicsStat.isDirectory()) {
       const docCount = countKnowledgeDocuments(topicsAbs)
       if (docCount > 0) {
-        addIfPermitted({
+        registerEntry({
           id: `${seat.id}-topics`,
           title: `${seat.displayName}主题档案`,
           description: '席位长期主题笔记（topics/*.md）。',
@@ -688,19 +684,40 @@ export function resolveSeatKnowledgeCollections(
     }
   }
 
-  // BUG-782: every collection root is an exclusion surface for any collection that contains it —
-  // not only for discovered collections. The explicit-merge path rebuilt a same-root collection
-  // without `excludedRoots`, so an external seat could index a nested confidential collection
-  // under the explicit id and get its hits labelled `public`. Recompute at this single exit from
-  // all resolved roots (including clearance-filtered ones, see `resolvedCollections`).
-  const allRoots = [...new Set(resolvedCollections.map(c => c.rootPath))]
-  return [...byId.values()].map((col) => {
+  // Single order-independent exit pass (BUG-782 / BUG-846 / BUG-887 / BUG-888):
+  // - Inherit classification, trust, and untrustedFiles from ALL same-root or ancestor collections
+  //   across discovered, pack, sibling seat, and other-seat mounts.
+  // - Filter by seat clearance AFTER raising floors (so a public entry sharing a confidential root
+  //   or nested inside one can never reach an external/internal seat).
+  // - Recompute `excludedRoots` from ALL resolved roots (including clearance-filtered & other-seat mounts).
+  const allRoots = [...new Set(floorCollections.map(c => c.rootPath))]
+  const result: ResolvedKnowledgeCollection[] = []
+  for (const col of byId.values()) {
+    const covering = floorCollections.filter(
+      other => other.rootPath === col.rootPath || isInsideDir(col.rootPath, other.rootPath),
+    )
+    const mergedClassification = covering.reduce<KnowledgeClassification>(
+      (acc, other) => stricterClassification(acc, other.classification),
+      col.classification,
+    )
+    if (!isPermittedForSeat(seat, mergedClassification)) continue
+    const mergedTrust: KnowledgeTrust = covering.some(other => other.trust === 'external-untrusted')
+      ? 'external-untrusted'
+      : col.trust
+    const mergedUntrustedFiles = [...new Set(covering.flatMap(other => other.untrustedFiles))]
     const excluded = new Set<string>(col.excludedRoots ?? [])
     for (const root of allRoots) {
       if (root !== col.rootPath && isInsideDir(root, col.rootPath)) excluded.add(root)
     }
-    return excluded.size === 0 ? col : { ...col, excludedRoots: [...excluded].sort() }
-  })
+    result.push({
+      ...col,
+      classification: mergedClassification,
+      trust: mergedTrust,
+      untrustedFiles: mergedUntrustedFiles,
+      ...(excluded.size === 0 ? {} : { excludedRoots: [...excluded].sort() }),
+    })
+  }
+  return result
 }
 
 /**

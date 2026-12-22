@@ -20,6 +20,7 @@ import {
   discoverKnowledgeDirectory,
   effectiveCapabilityRotationSignature,
   evaluateToolPolicy,
+  isForbiddenAuthorizedDir,
   isInsideDir,
   loadDispatchRecords,
   loadGrowthProposals,
@@ -618,5 +619,132 @@ describe('compile-time exhaustive signature contracts', () => {
       { prompt: 'Ping', kind: 'cron', expression: '0 9 * * 1-5', timeZone: 'Asia/Shanghai' },
       cron,
     )).toBe(false)
+  })
+})
+
+describe('S2: cross-seat & cross-layer knowledge monotonicity and forbidden roots (BUG-887, 888, 895)', () => {
+  it('BUG-887: cross-seat confidential nested mount is excluded from external parent mount', () => {
+    const root = makeTempDir('s2-887-')
+    const dataDir = join(root, 'cabinet')
+    const dshHome = join(root, 'dsh')
+    const userHome = join(root, 'user')
+    const corp = join(root, 'corp')
+    const secret = join(corp, 'secret')
+    mkdirSync(secret, { recursive: true })
+    writeFileSync(join(corp, 'public.md'), 'PUBLIC\n', 'utf8')
+    writeFileSync(join(secret, 'plan.md'), 'SECRET\n', 'utf8')
+
+    const extSeat = makeSeat('cabinet-external', 'internal', [{
+      id: 'corp-pub',
+      title: 'Corp Pub',
+      scope: 'mount',
+      path: corp,
+      classification: 'public',
+      trust: 'curated',
+      readOnly: true,
+    }])
+    const sealedMount: KnowledgeCollectionSpec = {
+      id: 'corp-sec',
+      title: 'Corp Sec',
+      scope: 'mount',
+      path: secret,
+      classification: 'confidential',
+      trust: 'external-untrusted',
+      readOnly: true,
+    }
+    const cols = resolveSeatKnowledgeCollections({
+      dataDir,
+      seat: extSeat,
+      otherSeatsKnowledge: [sealedMount],
+      boundaries: { userHome, dshHome, dataDir },
+    })
+    const pub = cols.find(c => c.id === 'corp-pub')
+    expect(pub).toBeDefined()
+    expect(pub?.excludedRoots?.some(r => r.endsWith('/corp/secret') || r.endsWith('\\corp\\secret'))).toBe(true)
+
+    // Cross-seat scope: 'shared' floor also propagates to external seat
+    const sharedBoardDir = join(dataDir, 'shared', 'knowledge', 'board')
+    mkdirSync(sharedBoardDir, { recursive: true })
+    writeFileSync(join(sharedBoardDir, 'memo.md'), 'BOARD\n', 'utf8')
+    const extWithBoard = makeSeat('cabinet-external', 'internal', [{
+      id: 'board-pub',
+      title: 'Board Pub',
+      scope: 'shared',
+      path: 'shared/knowledge/board',
+      classification: 'public',
+      trust: 'curated',
+      readOnly: true,
+    }])
+    const peerConfBoard: KnowledgeCollectionSpec = {
+      id: 'board-conf',
+      title: 'Board Conf',
+      scope: 'shared',
+      path: 'shared/knowledge/board',
+      classification: 'confidential',
+      trust: 'external-untrusted',
+      readOnly: true,
+    }
+    const colsShared = resolveSeatKnowledgeCollections({
+      dataDir,
+      seat: extWithBoard,
+      otherSeatsKnowledge: [peerConfBoard],
+      boundaries: { userHome, dshHome, dataDir },
+    })
+    expect(colsShared.some(c => c.id === 'board-pub')).toBe(false)
+  })
+
+  it('BUG-888: seat.knowledge cannot downgrade pack.yaml or sibling mount classification/trust regardless of order', () => {
+    const root = makeTempDir('s2-888-')
+    const dataDir = join(root, 'cabinet')
+    const dshHome = join(root, 'dsh')
+    const userHome = join(root, 'user')
+    const corp = join(root, 'corp')
+    const sub = join(corp, 'sub')
+    mkdirSync(sub, { recursive: true })
+    writeFileSync(join(sub, 'doc.md'), 'DOC\n', 'utf8')
+
+    const packMount: KnowledgeCollectionSpec = {
+      id: 'pack-corp',
+      title: 'Pack Corp',
+      scope: 'mount',
+      path: corp,
+      classification: 'confidential',
+      trust: 'external-untrusted',
+      readOnly: true,
+    }
+    const extSeat = makeSeat('cabinet-external', 'internal', [
+      { id: 'seat-pub', title: 'Pub', scope: 'mount', path: corp, classification: 'public', trust: 'curated', readOnly: true },
+      { id: 'seat-sub', title: 'Sub', scope: 'mount', path: sub, classification: 'public', trust: 'curated', readOnly: true },
+    ])
+    const cols = resolveSeatKnowledgeCollections({
+      dataDir,
+      seat: extSeat,
+      sharedKnowledge: [packMount],
+      boundaries: { userHome, dshHome, dataDir },
+    })
+    expect(cols.some(c => c.id === 'seat-pub' || c.id === 'seat-sub')).toBe(false)
+
+    // Same-seat reversed order: permissive listed BEFORE confidential
+    const genSeat = makeSeat('cabinet-general', 'confidential', [
+      { id: 'first-pub', title: 'First', scope: 'mount', path: corp, classification: 'public', trust: 'curated', readOnly: true },
+      { id: 'second-sec', title: 'Second', scope: 'mount', path: corp, classification: 'confidential', trust: 'external-untrusted', readOnly: true },
+    ])
+    const genCols = resolveSeatKnowledgeCollections({
+      dataDir,
+      seat: genSeat,
+      boundaries: { userHome, dshHome, dataDir },
+    })
+    expect(genCols.find(c => c.id === 'first-pub')?.classification).toBe('confidential')
+    expect(genCols.find(c => c.id === 'first-pub')?.trust).toBe('external-untrusted')
+  })
+
+  it('BUG-895: isForbiddenAuthorizedDir rejects advisors/<other> and audit/ while preserving BUG-783 shared/knowledge alias', () => {
+    const root = makeTempDir('s2-895-')
+    const dataDir = join(root, 'cabinet')
+    const bounds = { userHome: join(root, 'user'), dshHome: join(root, 'dsh'), dataDir }
+    expect(isForbiddenAuthorizedDir(join(dataDir, 'advisors', 'finance'), bounds)).toBeDefined()
+    expect(isForbiddenAuthorizedDir(join(dataDir, 'audit'), bounds)).toBeDefined()
+    expect(isForbiddenAuthorizedDir(join(dataDir, 'audit', 'ifc-approvals.jsonl'), bounds)).toBeDefined()
+    expect(isForbiddenAuthorizedDir(join(dataDir, 'shared', 'knowledge'), bounds)).toBeUndefined()
   })
 })

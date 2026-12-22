@@ -66,12 +66,14 @@ function readIndexCollections(indexPath: string): {
   let parsed: unknown
   try {
     const res = parseYamlDocument<unknown>(readFileSync(indexPath, 'utf8'), (v): v is unknown => v !== undefined)
-    if (res.kind !== 'ok') return undefined
+    if (res.kind !== 'ok') return { entries: [], invalidShape: true }
     parsed = res.value
   } catch {
-    return undefined
+    return { entries: [], invalidShape: true }
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { entries: [], invalidShape: true }
+  }
   const doc = parsed as Record<string, unknown>
   // BUG-852: same fail-closed shape rule as discovery — a present-but-non-array `collections`
   // key is an unparseable declaration, never "no collections" (single-layout fallback).
@@ -90,6 +92,10 @@ function readIndexCollections(indexPath: string): {
     id: entry.id,
     path: entry.path,
   }))
+  // BUG-920: empty or all-invalid `collections[]` matches catalog.ts `lockedDown()`.
+  if (Array.isArray(doc.collections) && entries.length === 0) {
+    return { entries: [], invalidShape: true }
+  }
   return { ...(id !== undefined ? { id } : {}), entries }
 }
 

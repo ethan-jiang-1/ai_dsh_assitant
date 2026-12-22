@@ -536,7 +536,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }
         const permittedKnowledgeRoots = host
           .resolveSeatKnowledge(seat, true)
-          .filter(c => isForbiddenAuthorizedDir(c.rootPath, {
+          .filter(c => c.scope !== 'mount' || isForbiddenAuthorizedDir(c.rootPath, {
             userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir,
           }) === undefined)
           .map(c => c.rootPath)
@@ -902,7 +902,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           }
         }
         const seat = host.resolveEffectiveSeat(agent)
-        const collections = host.resolveSeatKnowledge(seat, true).filter(c => isForbiddenAuthorizedDir(c.rootPath, {
+        const collections = host.resolveSeatKnowledge(seat, true).filter(c => c.scope !== 'mount' || isForbiddenAuthorizedDir(c.rootPath, {
           userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir,
         }) === undefined)
         if (collections.length === 0) {
@@ -937,13 +937,23 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         let touchedConfidential = false
         let touchedUntrusted = false
         const lines: string[] = []
+        const cwd = host.resolveSessionCwd(agent)
+        const colsById = new Map(collections.map(c => [c.id, c]))
         for (const hit of res.hits) {
-          if (hit.classification === 'confidential') touchedConfidential = true
-          if (hit.trust === 'external-untrusted') touchedUntrusted = true
+          const hitCol = colsById.get(hit.collectionId)
+          const hitAbs = hitCol !== undefined ? join(hitCol.rootPath, hit.relativePath) : undefined
+          const isConfHit = hit.classification === 'confidential'
+            || (hitAbs !== undefined && host.isConfidentialReadTarget(hitAbs, cwd, seat.id))
+          const isUntrustedHit = hit.trust === 'external-untrusted'
+            || (hitAbs !== undefined && host.isUntrustedReadTarget(hitAbs, cwd, seat))
+          if (isConfHit) touchedConfidential = true
+          if (isUntrustedHit) touchedUntrusted = true
+          const effectiveCls = isConfHit ? 'confidential' : hit.classification
+          const effectiveTrust = isUntrustedHit ? 'external-untrusted' : hit.trust
           const sectionTag = hit.sectionPath !== undefined && hit.sectionPath !== '' ? ` · §${hit.sectionPath}` : ''
-          const line = `- [${hit.collectionId}] ${hit.relativePath}:L${hit.lineStart}-L${hit.lineEnd}${sectionTag} (${hit.format} | ${hit.classification}/${hit.trust})\n${hit.snippet}`
+          const line = `- [${hit.collectionId}] ${hit.relativePath}:L${hit.lineStart}-L${hit.lineEnd}${sectionTag} (${hit.format} | ${effectiveCls}/${effectiveTrust})\n${hit.snippet}`
           // BUG-891: keep attacker-controlled relativePath and sectionPath inside the untrusted frame.
-          lines.push(hit.trust === 'external-untrusted'
+          lines.push(isUntrustedHit
             ? wrapUntrustedExternalContent(`kb:${hit.collectionId}`, line)
             : line)
         }

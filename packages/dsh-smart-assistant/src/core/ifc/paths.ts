@@ -286,9 +286,15 @@ export function isForbiddenAuthorizedDir(
       || covers(cleanNorm, resolve(boundaries.dataDir, 'shared', 'dream'))) {
       return `DREAM control-plane directory "${clean}" cannot be added to authorizedDirs`
     }
-    // BUG-678: a candidate that CONTAINS these protected subtrees (e.g. <dataDir>/shared or
-    // <dataDir>/advisors) is equally a grant over private content and must be rejected.
-    if (covers(cleanNorm, resolve(boundaries.dataDir, 'advisors'))) {
+    // BUG-678 + BUG-895: reject both containing AND nested paths inside protected cabinet trees
+    // (`advisors/`, `audit/`). Note: `shared/knowledge/` mount aliases remain permitted per BUG-782/783
+    // and are read-only fenced by `isReservedKnowledgeDir` plus monotonic floor merging.
+    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'audit'))
+      || covers(cleanNorm, resolve(boundaries.dataDir, 'audit'))) {
+      return `cabinet audit log directory "${clean}" cannot be added to authorizedDirs`
+    }
+    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'advisors'))
+      || covers(cleanNorm, resolve(boundaries.dataDir, 'advisors'))) {
       return `cabinet advisors directory "${clean}" cannot be added to authorizedDirs`
     }
   }

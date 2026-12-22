@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P0
 opened: 2026-12-23
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-887：跨席 kb_search 漏算他席机密挂载 excludedRoots，external 席可零污点读取 confidential 内容
 
-> 严重级别：P0（跨席机密泄漏 / Lite-IFC 绕过）｜发现：2026-12-23（Round-6 对抗审计 · contract）｜状态：排查中
+> 严重级别：P0（跨席机密泄漏 / Lite-IFC 绕过）｜发现：2026-12-23（Round-6 对抗审计 · contract）｜状态：已修 ｜ 审查：agent — S2 4-shot 对抗复核抓出 3 项（collections:[] / scope:shared 跨席 / pack.ts 同步）已当场修齐 · 相关 112/112 + typecheck 5/5 绿 ｜ 去向：none
 
 ## 抓法
 读码审计 `src/core/knowledge/catalog.ts` 与 `src/host/verify-tool.ts`，并实跑 `resolveSeatKnowledgeCollections` 探针验证 `excludedRoots` 缺失。
@@ -28,3 +28,9 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A：在 `service.ts` 汇总全名册（含 `pack.yaml` 与全部席位）的 `confidential`/`external-untrusted` 挂载根作为全局 `excludedRoots`/升降级下限传入 `resolveSeatKnowledgeCollections`，并在 `kb_search` 命中后按真实绝对路径复核 `isConfidentialReadTarget` / `isUntrustedReadTarget`（代价：需确保全局集合元数据变动失效缓存）。
 - 方案 B：在 `cabinet.yaml` 校验期禁止不同席位挂载存在祖先/后代关系的 `scope: mount` 路径（代价：无法约束已有配置或动态挂载，且可能影响合理分域场景）。
+
+## 修好定义
+- 值域：`tests/core/knowledge-and-policy-invariants.spec.ts` `BUG-887: cross-seat confidential nested mount is excluded from external parent mount` — 覆盖跨席 `mount` 与 `shared`。
+- 表示：同上 `it()` — 嵌套子目录经 `resolveCanonicalSync` 统一归一进 `excludedRoots`。
+- 时序：不适用 + 理由：每次解析现读当前名册与磁盘元数据，无陈旧缓存。
+- 相反证据：既有 `round4-r1-knowledge-excluded-roots.spec.ts` 与 `host/ifc-taint-hardening.spec.ts` 全绿。

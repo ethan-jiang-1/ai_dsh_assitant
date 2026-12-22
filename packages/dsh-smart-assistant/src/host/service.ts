@@ -779,13 +779,17 @@ export class CabinetHostService extends Service {
   resolveSeatKnowledge(seat: SeatSpec, includeTopics = false): readonly ResolvedKnowledgeCollection[] {
     const packLoaded = loadHomePackManifest(this.dataDir)
     const sharedKnowledge = packLoaded.kind === 'ok' ? packLoaded.value.knowledge : undefined
+    const otherSeatsKnowledge = this.manifest.seats
+      .filter(s => s.id !== seat.id)
+      .flatMap(s => (s.knowledge ?? []).filter(k => k.scope === 'mount' || k.scope === 'shared'))
     return resolveSeatKnowledgeCollections({
       dataDir: this.dataDir,
       seat,
       boundaries: { userHome: this.userHome, dshHome: this.dshHome, dataDir: this.dataDir },
       ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
+      ...(otherSeatsKnowledge.length > 0 ? { otherSeatsKnowledge } : {}),
       includeTopics,
-    }).filter(c => isForbiddenAuthorizedDir(c.rootPath, {
+    }).filter(c => c.scope !== 'mount' || isForbiddenAuthorizedDir(c.rootPath, {
       userHome: this.userHome, dshHome: this.dshHome, dataDir: this.dataDir,
     }) === undefined)
   }

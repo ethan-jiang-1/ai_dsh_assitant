@@ -910,11 +910,15 @@ function inspectManifestSeats(params: {
     const skillCheck = validateSeatSkillsAgainstCatalog(seat, skillDirs)
     errors.push(...skillCheck.errors)
     warnings.push(...skillCheck.warnings)
+    const otherSeatsKnowledge = manifest.seats
+      .filter(s => s.id !== seat.id)
+      .flatMap(s => (s.knowledge ?? []).filter(k => k.scope === 'mount' || k.scope === 'shared'))
     const knowledgeCollections = resolveSeatKnowledgeCollections({
       dataDir: rootDir,
       seat,
       boundaries: boundaries ?? { dataDir: rootDir },
       ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
+      ...(otherSeatsKnowledge.length > 0 ? { otherSeatsKnowledge } : {}),
     })
     return {
       id: seat.id,
@@ -1177,11 +1181,15 @@ export function buildPromptPreviewReport(options: {
   }
 
   const deskDir = resolve(options.deskDir ?? manifest.deskDir ?? join(rootDir, 'desk'))
+  const otherSeatsKnowledge = manifest.seats
+    .filter(s => s.id !== seat.id)
+    .flatMap(s => (s.knowledge ?? []).filter(k => k.scope === 'mount' || k.scope === 'shared'))
   const knowledgeCollections = resolveSeatKnowledgeCollections({
     dataDir: rootDir,
     seat,
     boundaries: options.boundaries ?? { dataDir: rootDir },
     ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
+    ...(otherSeatsKnowledge.length > 0 ? { otherSeatsKnowledge } : {}),
   })
   const frozenSnapshot = buildFrozenPromptSnapshot({
     dataDir: rootDir,

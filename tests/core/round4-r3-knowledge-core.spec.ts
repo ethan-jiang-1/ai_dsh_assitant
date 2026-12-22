@@ -667,3 +667,20 @@ describe('Round-4 R3 BUG-794 lexical query term cap drops CJK', () => {
     expect(res.hits[0]?.relativePath).toBe('latin.md')
   })
 })
+
+describe('S2 BUG-920: ingest-target fails closed on corrupt/unreadable/all-invalid index.yaml', () => {
+  it('BUG-920: refuses corrupt YAML, scalar root, and all-invalid collections[] arrays', () => {
+    const cases = [
+      { label: 'corrupt yaml', yaml: 'collections: [unclosed' },
+      { label: 'scalar root', yaml: 'just a string' },
+      { label: 'empty collections', yaml: 'collections: []\n' },
+      { label: 'all-invalid collections', yaml: 'collections:\n  - id: bad\n    title: Bad\n    path: ../escape\n' },
+    ]
+    for (const c of cases) {
+      const root = tempRoot('s2-920-')
+      const { dataDir } = sharedKb(root, c.yaml)
+      const res = resolveKnowledgeIngestTarget({ dataDir, scope: 'shared' })
+      expect(res.ok, c.label).toBe(false)
+    }
+  })
+})
