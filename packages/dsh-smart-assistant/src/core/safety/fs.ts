@@ -139,7 +139,12 @@ export class SafeBoundaryFs {
   remove(path: RelativePath): ReadResult<void> {
     const inside = this.resolveInside(path)
     if (inside.kind !== 'ok') return inside
-    const info = lstatSync(inside.value, { throwIfNoEntry: false })
+    let info: ReturnType<typeof lstatSync>
+    try {
+      info = lstatSync(inside.value, { throwIfNoEntry: false })
+    } catch (error) {
+      return unreadable(`cannot stat ${path}: ${reasonOf(error)}`)
+    }
     if (info === undefined) return ABSENT
     if (info.isSymbolicLink()) return this.escapedBy(path, 'the target is a symbolic link')
     try {
@@ -154,7 +159,12 @@ export class SafeBoundaryFs {
   list(path: RelativePath): ReadResult<string[]> {
     const inside = this.resolveInside(path)
     if (inside.kind !== 'ok') return inside
-    const info = lstatSync(inside.value, { throwIfNoEntry: false })
+    let info: ReturnType<typeof lstatSync>
+    try {
+      info = lstatSync(inside.value, { throwIfNoEntry: false })
+    } catch (error) {
+      return unreadable(`cannot stat ${path}: ${reasonOf(error)}`)
+    }
     if (info === undefined) return ABSENT
     if (info.isSymbolicLink()) return this.escapedBy(path, 'the directory is a symbolic link')
     if (!info.isDirectory()) return unreadable(`${path} is not a directory`)
@@ -174,7 +184,12 @@ export class SafeBoundaryFs {
     for (const segment of path.split('/')) {
       if (segment === '' || segment === '.') continue
       walked = join(walked, segment)
-      const stat = lstatSync(walked, { throwIfNoEntry: false })
+      let stat: ReturnType<typeof lstatSync>
+      try {
+        stat = lstatSync(walked, { throwIfNoEntry: false })
+      } catch (error) {
+        return unreadable(`cannot stat ${path}: ${reasonOf(error)}`)
+      }
       if (stat === undefined) break
       if (stat.isSymbolicLink()) {
         return this.escapedBy(path, walked === target ? 'the final path segment is a symbolic link' : 'a parent segment is a symbolic link')

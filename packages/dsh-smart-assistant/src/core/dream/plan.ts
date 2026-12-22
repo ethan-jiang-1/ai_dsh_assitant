@@ -158,7 +158,13 @@ export function validateDreamModelOutput(input: {
     input.sharedMd,
     input.primarySeatMemoryMd,
     ...input.cleanProposals
-      .filter(p => !p.untrustedContext && !p.confidentialContext && p.dreamRunId === undefined)
+      .filter(p => (
+        !p.untrustedContext
+        && !p.confidentialContext
+        && p.dreamRunId === undefined
+        && p.status !== 'dismissed'
+        && p.status !== 'reverted'
+      ))
       .flatMap(p => [p.bullet, p.sourceQuote ?? '']),
   ].join('\n'))
 
@@ -201,8 +207,16 @@ export function validateDreamModelOutput(input: {
       continue
     }
 
-    // 1. Evidence grounding gate: every cited snippet must appear in gathered clean inputs
-    const evidenceGrounded = rawEvidence.every(ev => corpus.includes(normalizeCorpusText(ev)))
+    // 1. Evidence grounding gate: every cited snippet must contain substantive content (>= 4 CJK chars
+    // or >= 6 alphanumeric chars — never punctuation/whitespace noise like `"------"` or `"A B"`) AND
+    // appear in gathered clean inputs (`BUG-933`).
+    const evidenceGrounded = rawEvidence.every((ev) => {
+      const normEv = normalizeCorpusText(ev)
+      const cjkCount = (ev.match(/[\u4e00-\u9fff]/gu) ?? []).length
+      const alnumCount = (ev.match(/[a-z0-9]/giu) ?? []).length
+      const isSubstantive = cjkCount >= 4 || alnumCount >= 6 || (cjkCount >= 2 && alnumCount >= 2)
+      return isSubstantive && normEv !== '' && corpus.includes(normEv)
+    })
     if (!evidenceGrounded) {
       degraded = true
       droppedCount += 1
@@ -253,9 +267,20 @@ export function validateDreamModelOutput(input: {
     }
     seenKeys.add(opKey)
 
-    // 5. Conflict detection -> route contradictions to conflicts (`decision`) instead of overwriting
+    // 5. Conflict detection -> route contradictions to conflicts (`decision`) instead of overwriting.
+    // BUG-933: explicit `contradicts` claim MUST exist on disk in `targetFile` (no fabricated conflicts).
     const contradicts = typeof item.contradicts === 'string' ? item.contradicts.trim() : ''
     const existingText = targetTexts[targetFile]
+    if (contradicts !== '') {
+      const diskSet = diskLineSets[targetFile]
+      const contradictsOnDisk = diskSet.has(contradicts)
+        || diskSet.has(normalizeBulletForComparison(contradicts).toLowerCase())
+      if (!contradictsOnDisk) {
+        degraded = true
+        droppedCount += 1
+        continue
+      }
+    }
     const headingConflict = operation === 'append' ? findConflictingLine(existingText, normalizedBullet) : undefined
     const explicitConflict = contradicts !== '' ? contradicts : headingConflict
     if (explicitConflict !== undefined) {

@@ -68,24 +68,48 @@ export function computeDeterministicLosslessClean(
   const trailingNewline = normalizedInput.endsWith('\n')
   const rawLines = (trailingNewline ? normalizedInput.slice(0, -1) : normalizedInput).split('\n')
 
+  // BUG-931: scope duplicate detection to (sectionHeading, parentBulletPath, exact-case normalized text)
+  // so identical child bullets under different parents or sections (e.g. Project A vs Project B) or
+  // distinct case are never silently deleted.
   const seenBullets = new Set<string>()
   const kept: string[] = []
   const removed: string[] = []
   let duplicateCount = 0
   let placeholderCount = 0
+  let currentSection = ''
+  const indentStack: Array<{ readonly indent: number; readonly text: string }> = []
 
   for (const line of rawLines) {
     const trimmed = line.trim()
-    if (!BULLET_RE.test(trimmed)) {
+    if (/^#{1,6}\s+/u.test(trimmed)) {
+      currentSection = trimmed
+      indentStack.length = 0
       kept.push(line)
       continue
     }
+    if (!BULLET_RE.test(trimmed)) {
+      if (trimmed !== '') {
+        const proseIndent = line.length - line.trimStart().length
+        while (indentStack.length > 0 && (indentStack[indentStack.length - 1]?.indent ?? -1) >= proseIndent) {
+          indentStack.pop()
+        }
+      }
+      kept.push(line)
+      continue
+    }
+    const indent = line.length - line.trimStart().length
+    while (indentStack.length > 0 && (indentStack[indentStack.length - 1]?.indent ?? -1) >= indent) {
+      indentStack.pop()
+    }
+    const parentPath = indentStack.map(item => item.text).join('\u0001')
+    const normalizedText = normalizeBulletForComparison(trimmed)
+    indentStack.push({ indent, text: normalizedText })
     if (isKnownSeedPlaceholderLine(trimmed)) {
       removed.push(line)
       placeholderCount += 1
       continue
     }
-    const key = normalizeBulletForComparison(trimmed).toLowerCase()
+    const key = `${currentSection}\u0000${parentPath}\u0000${normalizedText}`
     if (seenBullets.has(key)) {
       removed.push(line)
       duplicateCount += 1
@@ -242,12 +266,24 @@ export function applyInverseLinePatch(
       if (line !== undefined) nextLines.push(line)
     }
   } else {
-    // BUG-698: a lossless auto-clean that removed a DUPLICATE leaves the identical text on disk, so
-    // the old `existingSet` filter turned the undo into a silent no-op. Re-insert every removed
-    // line; the apply-record status transition (committed -> reverted) is what makes undo single-shot.
+    // BUG-698 + BUG-931: re-insert each removed duplicate directly beside its matching surviving line
+    // (using lastIndexOf so grouped duplicates in later sections stay near their parent) rather than
+    // dumping every line at EOF.
     const toRestore = linePatch.removedLines
     const filteredBase = lines.filter(l => l.trim() !== `- ${EMPTY_PLACEHOLDER_BODY}` && l.trim() !== EMPTY_PLACEHOLDER_BODY)
-    nextLines = [...filteredBase, ...toRestore]
+    nextLines = [...filteredBase]
+    for (const removedLine of toRestore) {
+      let siblingIdx = -1
+      for (let i = nextLines.length - 1; i >= 0; i -= 1) {
+        const cand = nextLines[i]
+        if (cand !== undefined && (cand === removedLine || cand.trim() === removedLine.trim())) {
+          siblingIdx = i
+          break
+        }
+      }
+      if (siblingIdx >= 0) nextLines.splice(siblingIdx + 1, 0, removedLine)
+      else nextLines.push(removedLine)
+    }
   }
 
   let joined = nextLines.join('\n').replace(/\n+$/u, '')

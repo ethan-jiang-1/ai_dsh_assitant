@@ -5,7 +5,7 @@
  * - BUG-815: negated / pending deliverable state markers are not a confirmed self-declaration.
  * - BUG-817: mergePendingItems must respect MAX_PENDING_ITEMS so save → load is stable.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -14,6 +14,7 @@ import {
   extractPendingItems,
   isDeliverableClosedOrVoid,
   loadMatters,
+  loadRoutines,
   MAX_MATTERS,
   mergePendingItems,
   saveMatters,
@@ -222,5 +223,33 @@ describe('Round-4 R6 roster: mergePendingItems cap (BUG-817)', () => {
     const merged = mergePendingItems(prevOne, next, false)
     expect(merged).toHaveLength(1)
     expect(merged[0]?.id).toBe('pi-keep')
+  })
+
+  it('BUG-926 / BUG-927: loadRoutines and loadMatters return corrupt instead of stripping invalid schedules or skipping malformed rows', () => {
+    const dir = mkTemp('r6-s5-corrupt-')
+    mkdirSync(join(dir, 'shared'), { recursive: true })
+    writeFileSync(join(dir, 'shared', 'routines.json'), JSON.stringify([
+      {
+        id: 'rtn-bad-tz',
+        title: 'Bad TZ',
+        trigger: 'schedule',
+        prompt: 'Run report',
+        enabled: true,
+        schedule: { kind: 'cron', expression: '0 9 * * *', timeZone: 'GMT' },
+      },
+    ]), 'utf8')
+    expect(loadRoutines(dir).kind).toBe('corrupt')
+    // Valid + invalid mixed array must also return corrupt rather than silently dropping the bad item.
+    writeFileSync(join(dir, 'shared', 'routines.json'), JSON.stringify([
+      { id: 'rtn-ok', title: 'OK', trigger: 'manual', prompt: 'Do ok', enabled: true },
+      { id: 'rtn-missing-sched', title: 'Missing', trigger: 'schedule', prompt: 'Bad', enabled: true },
+    ]), 'utf8')
+    expect(loadRoutines(dir).kind).toBe('corrupt')
+
+    writeFileSync(join(dir, 'shared', 'matters.json'), JSON.stringify([
+      mk(1, 'active', '2026-12-21T00:00:00.000Z'),
+      { ...mk(2, 'active', '2026-12-21T00:00:00.000Z'), status: 'typo_status' },
+    ]), 'utf8')
+    expect(loadMatters(dir).kind).toBe('corrupt')
   })
 })

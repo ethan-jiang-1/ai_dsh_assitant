@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-932：parseAndApplyConsolidation 误删非 bullet 正文/标题（BUG-699 绕过）且 append 漏检冲突冻结
 
-> 严重级别：P1（守卫绕过 / 矛盾未冻结）｜发现：2026-12-23（Round-6 对抗审计 · contract）｜状态：排查中
+> 严重级别：P1（守卫绕过 / 矛盾未冻结）｜发现：2026-12-23（Round-6 对抗审计 · contract）｜状态：已修 ｜ 审查：agent — S5 4-shot 对抗复核抓出 #1–#10（未索引同级机密目录、目标 skills/knowledge 软链与 boundaries、routines/matters 软链与 EACCES、telemetry 恶意字段形状、散文隔开缩进父子与重复 Undo 定位、标点噪声与 4 字中文证据、DREAM_JOURNAL_LIMIT 死常量、假绿测试加固）已当场修齐；#10（addDreamSuppression 调用顺序）纳入紧邻的 S6 统一前置守卫 ｜ 去向：none
 
 ## 抓法
 读码审计 `src/core/brain/consolidate.ts:246-260,297-317` 并实跑 Node 24 探针。
@@ -27,3 +27,9 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A：仅删除命中的单个 bullet 行（同时校验 `isBullet(line)` 且只删匹配行号），并在 `append` 分支接入 `findConflictingLine` 冲突冻结（代价：极小）。
 - 方案 B：仅给 `.filter` 回调补 `!/^\s*[-*•]\s+/` 排除非 bullet（代价：仍可能一次删多条重复 bullet 且漏 `append` 冲突检查）。
+
+## 修好定义
+- 值域：`tests/core/dream-core.spec.ts` — 验证 `# M\n- Foo\nFoo\n` 仅删 `- Foo` 保留正文 `Foo`，且冲突 append 冻结至 `newConflicts`。
+- 表示：同上 `it()`。
+- 时序：不适用 + 理由：单步纯变换。
+- 相反证据：既有 `BUG-167/194/699` 记忆巩固测试全绿。

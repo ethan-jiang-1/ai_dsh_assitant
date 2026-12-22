@@ -24,6 +24,7 @@ import {
   loadGrowthTelemetry,
   parseSkillFrontmatterMeta,
   pruneLearnedSkillOnDisk,
+  readGrowthTelemetry,
   recordGrowthHit,
   recordGrowthNegativeFeedback,
   revertRuleProposalOnDisk,
@@ -175,6 +176,20 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     const g2 = toggleGoldenDeliverable(dir, { dir: '2026-12-06-q4-cashflow', title: 'Q4 Cashflow' })
     expect(g2.marked).toBe(false)
     expect(loadGrowthTelemetry(dir).goldenDeliverables.length).toBe(0)
+
+    // BUG-928: corrupt JSON or array-shaped telemetry returns corrupt & refuses destructive overwrite.
+    const corruptDir = makeTempDir('v6-telemetry-corrupt-')
+    mkdirSync(join(corruptDir, 'shared'), { recursive: true })
+    writeFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), '{bad', 'utf8')
+    expect(readGrowthTelemetry(corruptDir).kind).toBe('corrupt')
+    recordGrowthHit(corruptDir, 'skills', 'foo')
+    expect(readFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), 'utf8')).toBe('{bad')
+    writeFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), '[]', 'utf8')
+    expect(readGrowthTelemetry(corruptDir).kind).toBe('corrupt')
+    writeFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), JSON.stringify({ schemaVersion: 1, skills: [] }), 'utf8')
+    expect(readGrowthTelemetry(corruptDir).kind).toBe('corrupt')
+    expect(toggleGoldenDeliverable(corruptDir, { dir: 'd1', title: 't1' }).marked).toBe(false)
+    expect(readFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), 'utf8')).toContain('"skills":[]')
   })
 
   it('blocks path traversal in skill apply/revert/prune, blocks external URLs in untrusted failure-mode patches, and persists/reverts rule proposals', () => {

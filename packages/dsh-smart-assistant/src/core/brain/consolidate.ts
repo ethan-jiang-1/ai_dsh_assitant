@@ -14,7 +14,7 @@
  */
 import { checkMemoryCap } from './memory-guard.ts'
 import type { NewConflictInput } from './conflicts.ts'
-import { normalizeMemoryBullet } from './proposals.ts'
+import { findConflictingLine, normalizeMemoryBullet } from './proposals.ts'
 
 export interface ReflectionPromptInput {
   readonly seatDisplayName: string
@@ -254,6 +254,18 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
         working.split(/\r?\n/).map(line => line.trim().replace(/^[-*•]\s+/u, '')),
       )
       if (existingBullets.has(norm.bullet)) continue
+      // BUG-932: check heading/topic conflict on append (parity with rewrite & dream/plan.ts).
+      const conflictLine = findConflictingLine(working, norm.bullet)
+      if (conflictLine !== undefined) {
+        newConflicts.push({
+          targetFile: input.targetFile,
+          existingClaim: conflictLine,
+          proposedClaim: norm.bullet,
+          sourceSessionId: input.sessionId,
+          untrusted: false,
+        })
+        continue
+      }
       const bullet = `- ${norm.bullet}`
       candidate = working.trimEnd() === '' ? `${bullet}\n` : `${working.trimEnd()}\n${bullet}\n`
     } else if (op === 'rewrite') {
@@ -292,28 +304,23 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
       })
       continue
     } else {
-      // Delete ONLY the addressed line (BUG-167 + BUG-194): match exact trimmed line or exact
-      // bullet body without prefix — NEVER `!line.includes(targetText)`, which wiped siblings.
+      // Delete ONLY the single addressed bullet line (BUG-167 + BUG-194 + BUG-699 + BUG-932):
+      // never wipe matching non-bullet headings/prose lines or sibling duplicates.
       const normalizedTarget = targetText.trim().replace(/^[-*•]\s+/u, '')
       const isTargetLine = (line: string): boolean => {
         const trimmed = line.trim()
         return trimmed === targetText.trim() || trimmed.replace(/^[-*•]\s+/u, '') === normalizedTarget
       }
+      const isBulletLine = (line: string): boolean => /^\s*[-*•]\s+/u.test(line)
       const lines = working.split(/\r?\n/)
-      if (!lines.some(isTargetLine)) {
-        skippedCount += 1
-        degraded = true
-        continue
-      }
-      // BUG-699: never allow a delete to remove a heading or other non-bullet structure line.
-      const targetLine = lines.find(isTargetLine) ?? ''
-      if (!/^\s*[-*•]\s+/u.test(targetLine)) {
+      const matchIdx = lines.findIndex(line => isTargetLine(line) && isBulletLine(line))
+      if (matchIdx === -1) {
         skippedCount += 1
         degraded = true
         continue
       }
       candidate = lines
-        .filter(line => !isTargetLine(line))
+        .filter((_, idx) => idx !== matchIdx)
         .join('\n')
     }
 

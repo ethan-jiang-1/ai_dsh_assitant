@@ -176,4 +176,72 @@ describe('P4 Portable Seat Export/Import & 3-Way Pack Upgrade Diff', () => {
     expect(seatYamlAfter).toContain('primary-morning-sync')
     expect(seatYamlAfter).toContain('tax-auditor')
   })
+
+  it('BUG-924 / BUG-925: skips confidential seat knowledge without index.yaml on export, refuses symlinks/overwrites & non-ok routines on import', () => {
+    const root = mkTemp('cabinet-p4-s5-')
+    const srcHome = join(root, 'src-home')
+    const dstHome = join(root, 'dst-home')
+    const pkgDir = join(root, 'exported-pkg')
+
+    bootstrapCabinetHome({ dataDir: srcHome, deskDir: join(root, 'src-desk'), showcaseSeedDir: DEFAULT_PACK_DIR })
+    bootstrapCabinetHome({ dataDir: dstHome, deskDir: join(root, 'dst-desk'), showcaseSeedDir: DEFAULT_PACK_DIR })
+
+    // BUG-924: declare confidential seat-scoped knowledge on `secretary` even when disk `index.yaml` says `internal`.
+    const privateDir = join(srcHome, 'advisors', 'secretary', 'knowledge', 'private')
+    mkdirSync(privateDir, { recursive: true })
+    writeFileSync(join(privateDir, 'secret.md'), 'CONFIDENTIAL_EXPORT_LEAK_924\n', 'utf8')
+    writeFileSync(
+      join(srcHome, 'advisors', 'secretary', 'knowledge', 'index.yaml'),
+      'title: Public Lookalike\nclassification: internal\ntrust: curated\n',
+      'utf8',
+    )
+    const srcManifest = loadEffectiveCabinetManifest(srcHome)
+    expect(srcManifest.kind).toBe('ok')
+    if (srcManifest.kind !== 'ok') return
+    const secretary = srcManifest.value.seats.find(s => s.id === 'secretary')!
+    const secretarySeatPath = join(srcHome, 'advisors', 'secretary', SEAT_MANIFEST_FILE)
+    writeFileSync(secretarySeatPath, serializeSeatYaml({
+      ...secretary,
+      knowledge: [{
+        id: 'sec-local',
+        title: 'Secret Local',
+        scope: 'seat',
+        path: 'advisors/secretary/knowledge/private',
+        classification: 'confidential',
+        trust: 'curated',
+        readOnly: true,
+      }],
+    }), 'utf8')
+
+    const exp = exportSeatPackage({ dataDir: srcHome, seatId: 'secretary', outDir: pkgDir })
+    expect(exp.kind).toBe('ok')
+    if (exp.kind === 'ok') {
+      expect(exp.value.manifest.includesKnowledge).toBe(false)
+      expect(existsSync(join(pkgDir, 'knowledge'))).toBe(false)
+    }
+
+    // BUG-925: refuse importing into a symlinked target directory or over existing MEMORY.md
+    const outside = join(root, 'outside-target')
+    mkdirSync(outside, { recursive: true })
+    symlinkSync(outside, join(dstHome, 'advisors', 'sym-seat'))
+    const impSym = importSeatPackage({ dataDir: dstHome, packageDir: pkgDir, newSeatId: 'sym-seat' })
+    expect(impSym.kind).toBe('corrupt')
+    if (impSym.kind === 'corrupt') expect(impSym.reason).toContain('symlink')
+
+    const existingDir = join(dstHome, 'advisors', 'legacy-seat')
+    mkdirSync(existingDir, { recursive: true })
+    writeFileSync(join(existingDir, 'MEMORY.md'), '# Precious legacy memory\n', 'utf8')
+    const impOverwrite = importSeatPackage({ dataDir: dstHome, packageDir: pkgDir, newSeatId: 'legacy-seat' })
+    expect(impOverwrite.kind).toBe('corrupt')
+    if (impOverwrite.kind === 'corrupt') expect(impOverwrite.reason).toContain('overwrite')
+    expect(readFileSync(join(existingDir, 'MEMORY.md'), 'utf8')).toBe('# Precious legacy memory\n')
+
+    // Symlinked destination skills/ subdir must also be refused before writing.
+    const symSkillsDir = join(dstHome, 'advisors', 'sym-skills-seat')
+    mkdirSync(symSkillsDir, { recursive: true })
+    symlinkSync(outside, join(symSkillsDir, 'skills'))
+    const impSymSkills = importSeatPackage({ dataDir: dstHome, packageDir: pkgDir, newSeatId: 'sym-skills-seat' })
+    expect(impSymSkills.kind).toBe('corrupt')
+    if (impSymSkills.kind === 'corrupt') expect(impSymSkills.reason).toContain('symlink')
+  })
 })

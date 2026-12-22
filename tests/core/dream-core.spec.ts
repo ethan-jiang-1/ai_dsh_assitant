@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   addDreamSuppression,
+  appendDreamJournal,
   applyInverseLinePatch,
   applyMemoryOperation,
   buildDreamReconciliationPrompt,
@@ -18,8 +19,10 @@ import {
   loadDreamState,
   loadDreamSuppressions,
   loadMemoryProposals,
+  parseAndApplyConsolidation,
   pruneDreamRetention,
   quarantineCorruptDreamState,
+  readDreamJournal,
   rebuildDreamStateFromDisk,
   saveDreamRun,
   saveDreamState,
@@ -542,5 +545,165 @@ describe('D1: pure core DREAM contract, dual-bucket retention & line-level undo'
     pruneDreamRetention(dataDir, '2026-12-15T02:00:00.000Z')
     expect(existsSync(join(dataDir, 'shared', 'dream', 'applies', 'op-old-committed.json'))).toBe(false)
     expect(existsSync(join(dataDir, 'shared', 'dream', 'applies', 'op-old-attention.json'))).toBe(true)
+  })
+
+  it('BUG-929 / BUG-930 / BUG-931 / BUG-932 / BUG-933: fail-closed dream ledgers, skip degraded rebuild, scoped lossless clean, single-bullet delete & grounded plan', () => {
+    const dataDir = makeTempDir()
+    mkdirSync(join(dataDir, 'shared', 'dream', 'snapshots'), { recursive: true })
+    mkdirSync(join(dataDir, 'shared', 'dream', 'applies'), { recursive: true })
+
+    // BUG-929: corrupt suppressions throws instead of wiping; appendDreamJournal keeps prior corrupt lines;
+    // pruneDreamRetention skips snapshot deletion when any apply file is unparseable.
+    writeFileSync(join(dataDir, 'shared', 'dream', 'suppressions.json'), '{broken', 'utf8')
+    expect(() => addDreamSuppression(dataDir, 'k1', 'dismissed')).toThrow()
+    writeFileSync(join(dataDir, 'shared', 'dream', 'journal.jsonl'), '{partial-line\n', 'utf8')
+    appendDreamJournal(dataDir, { timestamp: '2026-12-23T00:00:00.000Z', kind: 'test', detail: 'ok' })
+    expect(readFileSync(join(dataDir, 'shared', 'dream', 'journal.jsonl'), 'utf8')).toContain('{partial-line')
+    expect(readDreamJournal(dataDir)).toHaveLength(1)
+    writeFileSync(join(dataDir, 'shared', 'dream', 'snapshots', 'keep-me.txt'), 'snap', 'utf8')
+    writeFileSync(join(dataDir, 'shared', 'dream', 'applies', 'corrupt-apply.json'), '{broken', 'utf8')
+    pruneDreamRetention(dataDir, '2026-12-23T00:00:00.000Z')
+    expect(existsSync(join(dataDir, 'shared', 'dream', 'snapshots', 'keep-me.txt'))).toBe(true)
+
+    // BUG-930: degraded run does NOT advance lastSourceFingerprint during rebuild.
+    saveDreamRun(dataDir, {
+      version: 1,
+      runId: 'run-good',
+      trigger: 'manual',
+      status: 'completed',
+      stage: 'done',
+      createdAt: '2026-12-10T00:00:00.000Z',
+      updatedAt: '2026-12-10T00:01:00.000Z',
+      completedAt: '2026-12-10T00:01:00.000Z',
+      attempts: { model: 1, restart: 0 },
+      lease: { owner: 'u1', generation: 1, expiresAt: '2026-12-10T00:05:00.000Z' },
+      sourceFingerprint: 'fp-good',
+    })
+    saveDreamRun(dataDir, {
+      version: 1,
+      runId: 'run-degraded',
+      trigger: 'manual',
+      status: 'completed',
+      result: {
+        degraded: true,
+        autoCleanedCount: 0,
+        memoryProposalIds: [],
+        growthProposalIds: [],
+        conflictIds: [],
+      },
+      stage: 'done',
+      createdAt: '2026-12-20T00:00:00.000Z',
+      updatedAt: '2026-12-20T00:01:00.000Z',
+      completedAt: '2026-12-20T00:01:00.000Z',
+      attempts: { model: 1, restart: 0 },
+      lease: { owner: 'u2', generation: 2, expiresAt: '2026-12-20T00:05:00.000Z' },
+      sourceFingerprint: 'fp-degraded',
+    })
+    expect(rebuildDreamStateFromDisk(dataDir).lastSourceFingerprint).toBe('fp-good')
+
+    // BUG-931: identical bullets under different parents/sections (even with prose between parent & child)
+    // or different case are preserved; undo restores duplicate beside its sibling instead of EOF.
+    const hierarchical = '- **Project A**\n  context note\n  - Budget: 10k\n- **Project B**\n  other note\n  - Budget: 10k\n'
+    expect(computeDeterministicLosslessClean('shared/MEMORY.md', hierarchical).changed).toBe(false)
+    const withDup = '## Sec 1\n- Rule X\n- Rule X\n## Sec 2\n- Tail\n'
+    const cleaned = computeDeterministicLosslessClean('shared/MEMORY.md', withDup)
+    expect(cleaned.changed).toBe(true)
+    const undone = applyInverseLinePatch(cleaned.nextText, cleaned.linePatch, 'shared/MEMORY.md')
+    expect(undone.ok).toBe(true)
+    if (undone.ok) {
+      expect(undone.nextText.indexOf('- Rule X', undone.nextText.indexOf('- Rule X') + 1)).toBeLessThan(
+        undone.nextText.indexOf('## Sec 2'),
+      )
+    }
+
+    // BUG-932: delete removes ONLY the addressed bullet (never non-bullet prose), and append detects conflict.
+    const delRes = parseAndApplyConsolidation({
+      rawOutput: JSON.stringify({ operations: [{ op: 'delete', targetText: 'Foo', importance: 0.5 }] }),
+      currentMemory: '# M\n- Foo\nFoo\n',
+      targetFile: 'USER.md',
+      sessionId: 's1',
+      untrustedInput: false,
+    })
+    expect(delRes.nextMemory).toBe('# M\nFoo\n')
+    const appendConflict = parseAndApplyConsolidation({
+      rawOutput: JSON.stringify({ operations: [{ op: 'append', text: '**报告格式**：Markdown 表格', importance: 0.7 }] }),
+      currentMemory: '# M\n- **报告格式**：PDF 文档\n',
+      targetFile: 'USER.md',
+      sessionId: 's1',
+      untrustedInput: false,
+    })
+    expect(appendConflict.newConflicts).toHaveLength(1)
+
+    // BUG-933: rejects 1-char evidence, ungrounded contradicts, and dismissed proposal corpus.
+    const dismissedProp: MemoryProposalRecord = {
+      id: 'mp-dis',
+      targetFile: 'shared/MEMORY.md',
+      bullet: '已被拒绝的规则内容测试',
+      sourceQuote: '已被拒绝的规则内容测试',
+      origin: 'user-explicit',
+      sessionId: 's1',
+      untrustedContext: false,
+      status: 'dismissed',
+      createdAt: '2026-12-10T00:00:00.000Z',
+    }
+    const planOut = validateDreamModelOutput({
+      rawOutput: JSON.stringify({
+        operations: [
+          {
+            targetFile: 'shared/MEMORY.md',
+            operation: 'append',
+            bullet: '短证据绕过测试规则',
+            evidence: ['a'],
+            reason: 'too short',
+          },
+          {
+            targetFile: 'shared/MEMORY.md',
+            operation: 'append',
+            bullet: '伪造冲突测试规则内容',
+            evidence: ['客户演示一律附带数据来源页码'],
+            contradicts: '根本不在磁盘上的旧规则',
+            reason: 'fake conflict',
+          },
+          {
+            targetFile: 'shared/MEMORY.md',
+            operation: 'append',
+            bullet: '标点噪声绕过测试规则',
+            evidence: ['------'],
+            reason: 'punctuation only',
+          },
+          {
+            targetFile: 'shared/MEMORY.md',
+            operation: 'append',
+            bullet: '双单字绕过测试规则',
+            evidence: ['A B'],
+            reason: 'tiny tokens',
+          },
+          {
+            targetFile: 'shared/MEMORY.md',
+            operation: 'append',
+            bullet: '已拒绝提案复活测试',
+            evidence: ['已被拒绝的规则内容测试'],
+            reason: 'revive dismissed',
+          },
+          {
+            targetFile: 'shared/MEMORY.md',
+            operation: 'append',
+            bullet: '有效短中文规则测试',
+            evidence: ['不发微信'],
+            reason: 'valid 4-char CJK rule',
+          },
+        ],
+      }),
+      userMd: '- 客户演示一律附带数据来源页码\n- ------ A B\n- 不发微信\n',
+      sharedMd: '',
+      primarySeatMemoryMd: '',
+      cleanProposals: [dismissedProp],
+      suppressions: [],
+      runId: 'run-933',
+      nowIso: '2026-12-23T00:00:00.000Z',
+    })
+    expect(planOut.memoryOps.map(op => op.bullet)).toEqual(['有效短中文规则测试'])
+    expect(planOut.conflicts).toHaveLength(0)
+    expect(planOut.droppedCount).toBe(5)
   })
 })

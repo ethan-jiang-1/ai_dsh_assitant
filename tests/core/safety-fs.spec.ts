@@ -132,4 +132,14 @@ describe('cabinet-core SafeBoundaryFs', () => {
     expect(isOk({ kind: 'ok', value: 1 })).toBe(true)
     expect(() => assertNever('unexpected' as never)).toThrow(/unhandled/)
   })
+
+  it('BUG-934: returns typed unreadable ReadResult on ENOTDIR instead of throwing uncaught exceptions', () => {
+    const root = temp('enotdir-')
+    const fs = openRoot(root)
+    // Create a regular file where a directory segment is expected -> triggers ENOTDIR on lstatSync.
+    writeFileSync(join(root, 'blocker'), 'not a dir', 'utf8')
+    expect(fs.readText(relative('blocker/child.md')).kind).toBe('unreadable')
+    expect(fs.list(relative('blocker/child')).kind).toBe('unreadable')
+    expect(fs.remove(relative('blocker/child.md')).kind).toBe('unreadable')
+  })
 })

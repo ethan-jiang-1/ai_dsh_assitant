@@ -7,10 +7,10 @@
  *
  * @module src/core/roster/routines
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import type { ReadResult } from '../safety/result.ts'
+import { escaped, type ReadResult } from '../safety/result.ts'
 import type {
   RoutineScheduleSpec,
   RoutineSpec,
@@ -110,6 +110,9 @@ export function parseRoutineSpec(item: unknown, defaultSeatId?: string): Routine
     ? item.triggerLabel.trim()
     : (trigger === 'schedule' ? '定时触发' : trigger === 'desk-inbox' ? '收件箱新文件' : '手动触发')
   const sched = parseSchedule(item.schedule)
+  // BUG-926: never silently strip an invalid schedule (e.g. unsupported timezone `GMT` or malformed cron).
+  if (item.schedule !== undefined && sched === undefined) return undefined
+  if (trigger === 'schedule' && item.enabled === true && sched === undefined) return undefined
   const resolvedSeat = typeof item.seatId === 'string' && item.seatId.trim() !== ''
     ? item.seatId.trim()
     : defaultSeatId
@@ -142,14 +145,30 @@ export function parseRoutineSpec(item: unknown, defaultSeatId?: string): Routine
 
 export function loadRoutines(dataDir: string): ReadResult<readonly RoutineSpec[]> {
   const path = join(dataDir, ROUTINES_RELATIVE_PATH)
-  if (!existsSync(path)) return { kind: 'ok', value: [] }
+  let stat: ReturnType<typeof lstatSync>
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown
+    stat = lstatSync(path, { throwIfNoEntry: false })
+  } catch (err) {
+    return { kind: 'unreadable', reason: err instanceof Error ? err.message : String(err) }
+  }
+  if (stat === undefined) return { kind: 'ok', value: [] }
+  if (stat.isSymbolicLink()) return escaped('cabinet home', ROUTINES_RELATIVE_PATH)
+  let raw: string
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch (err) {
+    return { kind: 'unreadable', reason: err instanceof Error ? err.message : String(err) }
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return { kind: 'corrupt', reason: 'routines.json must be a JSON array' }
     const out: RoutineSpec[] = []
-    for (const item of parsed) {
-      const spec = parseRoutineSpec(item)
-      if (spec !== undefined) out.push(spec)
+    for (let i = 0; i < parsed.length; i += 1) {
+      const spec = parseRoutineSpec(parsed[i])
+      if (spec === undefined) {
+        return { kind: 'corrupt', reason: `routines.json[${String(i)}] is invalid or has an unsupported schedule` }
+      }
+      out.push(spec)
     }
     return { kind: 'ok', value: out }
   } catch (err) {
@@ -159,7 +178,10 @@ export function loadRoutines(dataDir: string): ReadResult<readonly RoutineSpec[]
 
 export function saveRoutines(dataDir: string, routines: readonly RoutineSpec[]): void {
   const loaded = loadRoutines(dataDir)
-  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(dataDir, ROUTINES_RELATIVE_PATH))
+  if (loaded.kind === 'corrupt') quarantineCorruptFile(join(dataDir, ROUTINES_RELATIVE_PATH))
+  else if (loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
+    throw new Error(`refusing to overwrite ${loaded.kind} ${ROUTINES_RELATIVE_PATH}`)
+  }
   atomicWriteFileSync(join(dataDir, ROUTINES_RELATIVE_PATH), `${JSON.stringify(routines, null, 2)}\n`)
 }
 

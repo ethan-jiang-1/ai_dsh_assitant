@@ -5,8 +5,8 @@
  * @module src/core/dream/schema
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { isRecord } from '../safety/parse.ts'
@@ -459,6 +459,10 @@ export function addDreamSuppression(
   ttlDays = DREAM_SUPPRESSION_DAYS,
 ): readonly DreamSuppressionEntry[] {
   const loaded = loadDreamSuppressions(dataDir, nowIso)
+  // BUG-929: never collapse a corrupt/unreadable suppressions ledger to `[]` and wipe 90-day suppressions.
+  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
+    throw new Error(`refusing to overwrite ${loaded.kind} ${DREAM_SUPPRESSIONS_REL}`)
+  }
   const current = loaded.kind === 'ok' ? loaded.value : []
   const nowMs = Date.parse(nowIso)
   const expiresMs = (Number.isFinite(nowMs) ? nowMs : Date.now()) + ttlDays * 24 * 60 * 60 * 1000
@@ -483,12 +487,11 @@ export function isOpKeySuppressed(
   })
 }
 
-/** Append one audit line to `shared/dream/journal.jsonl`, trimming atomically to the newest 500 entries. */
+/** Append one audit line to `shared/dream/journal.jsonl` without rewriting or dropping corrupt lines (`BUG-929`). */
 export function appendDreamJournal(dataDir: string, entry: DreamJournalEntry): void {
-  const existing = readDreamJournal(dataDir)
-  const next = [...existing, entry].slice(-DREAM_JOURNAL_LIMIT)
-  const body = `${next.map(item => JSON.stringify(item)).join('\n')}\n`
-  atomicWriteFileSync(join(resolve(dataDir), DREAM_JOURNAL_REL), body)
+  const abs = join(resolve(dataDir), DREAM_JOURNAL_REL)
+  mkdirSync(dirname(abs), { recursive: true })
+  appendFileSync(abs, `${JSON.stringify(entry)}\n`, 'utf8')
 }
 
 /** Read parsed audit journal entries from `shared/dream/journal.jsonl` (oldest to newest). */
@@ -521,7 +524,7 @@ export function readDreamJournal(dataDir: string): readonly DreamJournalEntry[] 
       // Skip partial/corrupt trailing journal lines cleanly
     }
   }
-  return out
+  return out.slice(-DREAM_JOURNAL_LIMIT)
 }
 
 /**
@@ -534,7 +537,10 @@ export function rebuildDreamStateFromDisk(dataDir: string, nowIso = new Date().t
   for (const run of runs) {
     if (run.lease.generation > maxGen) maxGen = run.lease.generation
   }
-  const lastTerminal = runs.find(r => r.status === 'completed' || r.status === 'empty')
+  // BUG-930: ignore degraded completions (parity with BUG-811) and rank by completedAt/updatedAt, not createdAt.
+  const lastTerminal = runs
+    .filter(r => (r.status === 'completed' || r.status === 'empty') && r.result?.degraded !== true)
+    .sort((a, b) => (Date.parse(b.completedAt ?? b.updatedAt) || 0) - (Date.parse(a.completedAt ?? a.updatedAt) || 0))[0]
   const activeOrInterrupted = runs.find(r => r.status === 'running' || r.status === 'interrupted')
   const rebuilt: DreamStateIndex = {
     version: 1,
@@ -564,22 +570,33 @@ export function pruneDreamRetention(dataDir: string, nowIso = new Date().toISOSt
   const applyCutoffMs = (Number.isFinite(nowMs) ? nowMs : Date.now()) - DREAM_APPLY_RETENTION_DAYS * 24 * 60 * 60 * 1000
 
   // 1. Prune terminal applies older than 30 days (NEVER prune `intent` or `needs_attention`),
-  // then delete unreferenced snapshots.
+  // then delete unreferenced snapshots — skipping snapshot deletion whenever any apply file on disk
+  // failed to parse (`BUG-929` fail-closed).
+  const appliesDir = join(resolve(dataDir), DREAM_APPLIES_DIR)
+  let rawApplyFileCount = 0
+  if (existsSync(appliesDir)) {
+    try {
+      rawApplyFileCount = readdirSync(appliesDir).filter(f => f.endsWith('.json')).length
+    } catch {
+      rawApplyFileCount = -1
+    }
+  }
   const applies = listMemoryApplies(dataDir)
+  const sawUnparsedApply = rawApplyFileCount < 0 || applies.length < rawApplyFileCount
   const keptSnapshotNames = new Set<string>()
   for (const rec of applies) {
     const isProtectedStatus = rec.status === 'intent' || rec.status === 'needs_attention'
     const ts = Date.parse(rec.updatedAt || rec.createdAt)
     const expired = !isProtectedStatus && Number.isFinite(ts) && ts < applyCutoffMs
     if (expired) {
-      rmSync(join(resolve(dataDir), DREAM_APPLIES_DIR, `${rec.opId}.json`), { force: true })
+      rmSync(join(appliesDir, `${rec.opId}.json`), { force: true })
     } else {
       const snapName = rec.beforeSnapshot.split('/').pop()
       if (snapName !== undefined && snapName !== '') keptSnapshotNames.add(snapName)
     }
   }
   const snapDir = join(resolve(dataDir), DREAM_SNAPSHOTS_DIR)
-  if (existsSync(snapDir)) {
+  if (!sawUnparsedApply && existsSync(snapDir)) {
     try {
       for (const file of readdirSync(snapDir)) {
         if (file.endsWith('.txt') && !keptSnapshotNames.has(file)) {

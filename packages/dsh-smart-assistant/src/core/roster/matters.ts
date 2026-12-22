@@ -8,10 +8,10 @@
  *
  * @module src/core/roster/matters
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import type { ReadResult } from '../safety/result.ts'
+import { escaped, type ReadResult } from '../safety/result.ts'
 import { scanMarkdownLines } from '../verify/markdown-scan.ts'
 import { isDeliverableClosedOrVoid, type DeliverableContractState } from './deliverable-contract.ts'
 import type { MatterPendingItem, MatterRecord, MatterStatus } from '../types.ts'
@@ -91,13 +91,29 @@ function pendingItemsOf(raw: unknown): readonly MatterPendingItem[] | undefined 
 
 export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]> {
   const path = join(dataDir, MATTERS_RELATIVE_PATH)
-  if (!existsSync(path)) return { kind: 'ok', value: [] }
+  let stat: ReturnType<typeof lstatSync>
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown
+    stat = lstatSync(path, { throwIfNoEntry: false })
+  } catch (err) {
+    return { kind: 'unreadable', reason: err instanceof Error ? err.message : String(err) }
+  }
+  if (stat === undefined) return { kind: 'ok', value: [] }
+  if (stat.isSymbolicLink()) return escaped('cabinet home', MATTERS_RELATIVE_PATH)
+  let raw: string
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch (err) {
+    return { kind: 'unreadable', reason: err instanceof Error ? err.message : String(err) }
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return { kind: 'corrupt', reason: 'matters.json must be a JSON array' }
     const out: MatterRecord[] = []
-    for (const item of parsed) {
-      if (!isRecord(item)) continue
+    for (let i = 0; i < parsed.length; i += 1) {
+      const item: unknown = parsed[i]
+      if (!isRecord(item)) {
+        return { kind: 'corrupt', reason: `matters.json[${String(i)}] must be an object` }
+      }
       const matterId = typeof item.matterId === 'string' ? item.matterId.trim() : ''
       const title = typeof item.title === 'string' ? item.title.trim() : ''
       const originSessionId = typeof item.originSessionId === 'string' ? item.originSessionId.trim() : ''
@@ -105,7 +121,12 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
       const status = normalizeMatterStatus(item.status)
       const createdAt = typeof item.createdAt === 'string' ? item.createdAt : ''
       const updatedAt = typeof item.updatedAt === 'string' ? item.updatedAt : createdAt
-      if (!matterId || !title || !originSessionId || !sessionId || status === undefined || !createdAt) continue
+      if (!matterId || !title || !originSessionId || !sessionId || status === undefined || !createdAt) {
+        return {
+          kind: 'corrupt',
+          reason: `matters.json[${String(i)}]${matterId ? ` (${matterId})` : ''} has missing required fields or invalid status`,
+        }
+      }
       const specialistChildren = stringMap(item.specialistChildren)
       const pendingItems = pendingItemsOf(item.pendingItems)
       const optionalTimestamp = (v: unknown): string | undefined =>
@@ -168,7 +189,10 @@ export function trimMatterRecords(matters: readonly MatterRecord[], maxMatters =
 export function saveMatters(dataDir: string, matters: readonly MatterRecord[]): void {
   const trimmed = trimMatterRecords(matters)
   const loaded = loadMatters(dataDir)
-  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(dataDir, MATTERS_RELATIVE_PATH))
+  if (loaded.kind === 'corrupt') quarantineCorruptFile(join(dataDir, MATTERS_RELATIVE_PATH))
+  else if (loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
+    throw new Error(`refusing to overwrite ${loaded.kind} ${MATTERS_RELATIVE_PATH}`)
+  }
   atomicWriteFileSync(join(dataDir, MATTERS_RELATIVE_PATH), `${JSON.stringify(trimmed, null, 2)}\n`)
 }
 

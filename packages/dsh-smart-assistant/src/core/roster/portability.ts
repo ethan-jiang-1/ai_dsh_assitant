@@ -17,6 +17,7 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
+import type { ExternalRootBoundaries } from '../ifc/paths.ts'
 import { discoverKnowledgeDirectory } from '../knowledge/catalog.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
@@ -143,10 +144,11 @@ export function exportSeatPackage(options: {
   readonly seatId: string
   readonly outDir: string
   readonly includePublicKnowledge?: boolean
+  readonly boundaries?: ExternalRootBoundaries
 }): ReadResult<ExportSeatPackageResult> {
   const dataDir = resolve(options.dataDir)
   const outDir = resolve(options.outDir)
-  const loaded = loadEffectiveCabinetManifest(dataDir)
+  const loaded = loadEffectiveCabinetManifest(dataDir, options.boundaries)
   if (loaded.kind !== 'ok') return loaded
 
   const source = loaded.value.seats.find(s => s.id === options.seatId)
@@ -233,10 +235,30 @@ export function exportSeatPackage(options: {
       defaultClassification: source.clearance === 'confidential' ? 'confidential' : 'internal',
       defaultTrust: 'curated',
     })
+    // BUG-924: combine disk `index.yaml` AND declarative `source.knowledge` classifications, and copy
+    // ONLY safe discovered collection roots (never blind-copy the whole `knowledge/` tree where an
+    // unindexed sibling `priv/secret.md` might sit).
+    const declaredConfidential = (source.knowledge ?? []).some(
+      k => k.scope === 'seat' && k.classification === 'confidential',
+    )
+    const kbBase = resolve(join(dataDir, 'advisors', source.id, 'knowledge'))
     const safeCols = discovered.filter(c => c.classification !== 'confidential')
-    if (safeCols.length > 0 && safeCols.length === discovered.length) {
+    if (!declaredConfidential && safeCols.length > 0 && safeCols.length === discovered.length) {
       const beforeKb = written.length
-      copySafeTree(join(dataDir, 'advisors', source.id, 'knowledge'), join(outDir, 'knowledge'), 'knowledge', written)
+      if (existsSync(join(kbBase, 'index.yaml'))) {
+        const indexDest = join(outDir, 'knowledge', 'index.yaml')
+        mkdirSync(dirname(indexDest), { recursive: true })
+        copyFileSync(join(kbBase, 'index.yaml'), indexDest)
+        written.push('knowledge/index.yaml')
+      }
+      for (const col of safeCols) {
+        const rel = relative(kbBase, col.rootPath).replaceAll('\\', '/')
+        if (rel === '' || rel === '.') {
+          copySafeTree(col.rootPath, join(outDir, 'knowledge'), 'knowledge', written)
+        } else if (!rel.startsWith('..')) {
+          copySafeTree(col.rootPath, join(outDir, 'knowledge', rel), `knowledge/${rel}`, written)
+        }
+      }
       includesKnowledge = written.length > beforeKb
     }
   }
@@ -265,6 +287,7 @@ export function importSeatPackage(options: {
   readonly packageDir: string
   readonly newSeatId?: string
   readonly autoConnectPrimary?: boolean
+  readonly boundaries?: ExternalRootBoundaries
 }): ReadResult<ImportSeatPackageResult> {
   const dataDir = resolve(options.dataDir)
   const packageDir = resolve(options.packageDir)
@@ -298,13 +321,18 @@ export function importSeatPackage(options: {
     return corrupt('portable seat package cannot bind local host mount knowledge paths')
   }
 
-  // BUG-869: a corrupt shared/routines.json is NOT an empty routine list (BUG-837). Refuse the
-  // import (before any write) when the imported package would need to merge into it.
-  if (parsed.value.routines.length > 0 && loadRoutines(dataDir).kind === 'corrupt') {
-    return corrupt('shared/routines.json is corrupt — repair or quarantine it before importing a seat that carries routines')
+  // BUG-869 / BUG-925: ANY non-ok/non-absent shared/routines.json (corrupt, unreadable, escaped)
+  // is NOT an empty routine list — refuse the import before touching disk.
+  if (parsed.value.routines.length > 0) {
+    const existingRoutinesCheck = loadRoutines(dataDir)
+    if (existingRoutinesCheck.kind !== 'ok' && existingRoutinesCheck.kind !== 'absent') {
+      return corrupt(
+        `shared/routines.json is ${existingRoutinesCheck.kind} — repair or quarantine it before importing a seat that carries routines`,
+      )
+    }
   }
 
-  const loaded = loadEffectiveCabinetManifest(dataDir)
+  const loaded = loadEffectiveCabinetManifest(dataDir, options.boundaries)
   if (loaded.kind !== 'ok') return loaded
   if (loaded.value.seats.some(s => s.id === targetId)) {
     return corrupt(`seat "${targetId}" already exists in "${dataDir}" (pass --id <new-id> to rename)`)
@@ -357,10 +385,40 @@ export function importSeatPackage(options: {
   }
 
   const candidate = { ...loaded.value, seats: nextSeats }
-  const validated = validateCabinetManifest(candidate)
+  const validated = validateCabinetManifest(candidate, options.boundaries)
   if (validated.kind !== 'ok') return validated
 
-  const advisorDir = join(dataDir, 'advisors', targetId)
+  const advisorsRoot = join(dataDir, 'advisors')
+  const advisorDir = join(advisorsRoot, targetId)
+  // BUG-925: refuse symlinked `advisors/`, `advisors/<targetId>/`, or destination `skills/`/`knowledge/`
+  // subdirs, and never silently overwrite leftover `SOUL.md`, `MEMORY.md`, or `seat.yaml`.
+  for (const checkPath of [
+    advisorsRoot,
+    advisorDir,
+    join(advisorDir, 'skills'),
+    join(advisorDir, 'knowledge'),
+  ]) {
+    try {
+      if (lstatSync(checkPath).isSymbolicLink()) {
+        return corrupt(`refusing to import into symlinked directory "${checkPath}"`)
+      }
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'ENOENT') {
+        return corrupt(`cannot inspect target directory "${checkPath}": ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }
+  for (const existingName of [SEAT_MANIFEST_FILE, 'SOUL.md', 'MEMORY.md']) {
+    const existingPath = join(advisorDir, existingName)
+    try {
+      lstatSync(existingPath)
+      return corrupt(`refusing to overwrite existing "${existingPath}" during seat import`)
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'ENOENT') {
+        return corrupt(`cannot inspect target file "${existingPath}": ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }
   mkdirSync(advisorDir, { recursive: true })
   const written: string[] = []
   const importedRoutines = parsed.value.routines.map(r => ({ ...r, seatId: targetId, enabled: false }))
@@ -392,6 +450,9 @@ export function importSeatPackage(options: {
   const addedRoutineIds: string[] = []
   if (importedRoutines.length > 0) {
     const existingRoutinesRes = loadRoutines(dataDir)
+    if (existingRoutinesRes.kind !== 'ok' && existingRoutinesRes.kind !== 'absent') {
+      return corrupt(`shared/routines.json became ${existingRoutinesRes.kind} before merging imported routines`)
+    }
     const existingRoutines = existingRoutinesRes.kind === 'ok' ? [...existingRoutinesRes.value] : []
     const existingIds = new Set(existingRoutines.map(r => r.id))
     for (const r of importedRoutines) {

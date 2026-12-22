@@ -1,10 +1,4 @@
 {
-  "packages/dsh-smart-assistant/src/core/roster/matters.ts": {
-    "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
-  },
-  "packages/dsh-smart-assistant/src/core/roster/routines.ts": {
-    "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
-  },
   "packages/dsh-smart-assistant/src/host/diagnostics-command.ts": {
     "38a7cf3dfd5da2f739390f5b233b97731f3bfa1ac3a51fdb8e1594735764bb80": 1
   },

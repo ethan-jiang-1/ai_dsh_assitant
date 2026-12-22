@@ -37,17 +37,6 @@
 | [BUG-911](BUG-911-legacy-async-dispatch-followup-throw-sticks-active.md) | P1 | audit | 排查中 | 旧版根会话异步 cabinet_ask 在 followup() 同步抛错时无回滚，派单永久卡死 queued/running |
 | [BUG-912](BUG-912-dream-coordinator-truncated-apply-history-window.md) | P1 | audit | 排查中 | DreamCoordinator 仍以 listRecentApplies(100/200) 截断历史，导致旧 needs_attention 消失与 revertRunApplies 假成功 |
 | [BUG-913](BUG-913-matter-answer-pending-post-await-archived-race.md) | P1 | audit | 排查中 | MatterCoordinator.answerMatterPendingItems 在 await resolveAgent 后未复检 status === archived |
-| [BUG-924](BUG-924-export-seat-leaks-confidential-seat-knowledge.md) | P1 | audit | 排查中 | exportSeatPackage 忽略 seat.yaml 中的 confidential 声明，整树泄漏席位本地机密知识库 |
-| [BUG-925](BUG-925-import-seat-symlink-memory-overwrite-and-routines-wipe.md) | P1 | audit | 排查中 | importSeatPackage 零软链校验、静默覆写遗留 MEMORY/SOUL，且 unreadable/escaped routines 回落 [] 清空 |
-| [BUG-926](BUG-926-routines-silent-strip-schedule-and-drop.md) | P1 | contract | 排查中 | loadRoutines/parseRoutineSpec 静默剥离非法 schedule（含 GMT/+08:00）并丢弃畸形元素（BUG-861 邻格） |
-| [BUG-927](BUG-927-matters-load-silently-drops-malformed-records.md) | P1 | contract | 排查中 | loadMatters 静默跳过字段异常条目，下次 saveMatters 无隔离永久删除专事 |
-| [BUG-928](BUG-928-growth-telemetry-corrupt-fail-open-wipe.md) | P1 | contract | 排查中 | growth/telemetry.ts 损坏或数组 JSON fail-open 为空库，任意写操作无隔离清空全部遥测与范例 |
-| [BUG-929](BUG-929-dream-schema-corrupt-wipes-suppressions-journal-snapshots.md) | P1 | audit | 排查中 | dream/schema.ts 损坏/异常时静默清空 90 天屏蔽、审计 journal 与 apply 备份快照 |
-| [BUG-930](BUG-930-dream-rebuild-state-advances-watermark-on-degraded.md) | P1 | audit | 排查中 | rebuildDreamStateFromDisk 用 degraded 轮次推进 lastSourceFingerprint（绕过 BUG-811） |
-| [BUG-931](BUG-931-dream-lossless-clean-deletes-nested-bullets-and-misplaces-undo.md) | P1 | contract | 排查中 | computeDeterministicLosslessClean 静默删除不同父节点/章节或大小写不同的 bullet 且 Undo 错放文末 |
-| [BUG-932](BUG-932-consolidate-delete-prose-bypass-and-append-no-conflict.md) | P1 | contract | 排查中 | parseAndApplyConsolidation 误删非 bullet 正文/标题（BUG-699 绕过）且 append 漏检冲突冻结 |
-| [BUG-933](BUG-933-dream-validator-weak-evidence-and-ungrounded-contradicts.md) | P1 | audit | 排查中 | validateDreamModelOutput 放行 1 字符 evidence、未核验 contradicts 存在且纳入已拒绝提案 |
-| [BUG-934](BUG-934-safe-boundary-fs-throws-enotdir-eacces.md) | P1 | audit | 排查中 | SafeBoundaryFs 在 ENOTDIR/EACCES 下直接抛未捕获异常，违背全类型化 ReadResult 契约 |
 | [BUG-935](BUG-935-dream-tab-optional-growth-drops-risk-warning.md) | P1 | audit | 排查中 | dream-tab.tsx 可选成长提案丢失全部 untrusted/confidential 警示，单点即激活 |
 | [BUG-936](BUG-936-ambient-dock-untrusted-memory-truncated-32-chars.md) | P1 | audit | 排查中 | ambient-dock.tsx 将外源不可信记忆提案截断至 32 字，双击即可不看全文写入 USER.md/MEMORY.md |
 | [BUG-937](BUG-937-chat-growth-card-bypasses-risk-confirm-modal.md) | P1 | audit | 排查中 | 对话内联 GrowthProposalCard 对外源/涉密建议绕过 NRiskConfirm 必填泄露确认勾选框 |
