@@ -7,10 +7,10 @@
  *
  * @module src/core/roster/routines
  */
-import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { escaped, type ReadResult } from '../safety/result.ts'
+import { readJsonArrayLedger } from '../safety/fs.ts'
+import type { ReadResult } from '../safety/result.ts'
 import type {
   RoutineScheduleSpec,
   RoutineSpec,
@@ -144,36 +144,18 @@ export function parseRoutineSpec(item: unknown, defaultSeatId?: string): Routine
 }
 
 export function loadRoutines(dataDir: string): ReadResult<readonly RoutineSpec[]> {
-  const path = join(dataDir, ROUTINES_RELATIVE_PATH)
-  let stat: ReturnType<typeof lstatSync>
-  try {
-    stat = lstatSync(path, { throwIfNoEntry: false })
-  } catch (err) {
-    return { kind: 'unreadable', reason: err instanceof Error ? err.message : String(err) }
-  }
-  if (stat === undefined) return { kind: 'ok', value: [] }
-  if (stat.isSymbolicLink()) return escaped('cabinet home', ROUTINES_RELATIVE_PATH)
-  let raw: string
-  try {
-    raw = readFileSync(path, 'utf8')
-  } catch (err) {
-    return { kind: 'unreadable', reason: err instanceof Error ? err.message : String(err) }
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return { kind: 'corrupt', reason: 'routines.json must be a JSON array' }
-    const out: RoutineSpec[] = []
-    for (let i = 0; i < parsed.length; i += 1) {
-      const spec = parseRoutineSpec(parsed[i])
-      if (spec === undefined) {
-        return { kind: 'corrupt', reason: `routines.json[${String(i)}] is invalid or has an unsupported schedule` }
-      }
-      out.push(spec)
+  const loaded = readJsonArrayLedger(dataDir, ROUTINES_RELATIVE_PATH, 'routines.json')
+  if (loaded.kind !== 'ok') return loaded
+  const parsed = loaded.value
+  const out: RoutineSpec[] = []
+  for (let i = 0; i < parsed.length; i += 1) {
+    const spec = parseRoutineSpec(parsed[i])
+    if (spec === undefined) {
+      return { kind: 'corrupt', reason: `routines.json[${String(i)}] is invalid or has an unsupported schedule` }
     }
-    return { kind: 'ok', value: out }
-  } catch (err) {
-    return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
+    out.push(spec)
   }
+  return { kind: 'ok', value: out }
 }
 
 export function saveRoutines(dataDir: string, routines: readonly RoutineSpec[]): void {

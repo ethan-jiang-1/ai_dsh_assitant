@@ -8,10 +8,10 @@
  *
  * @module src/core/roster/matters
  */
-import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { escaped, type ReadResult } from '../safety/result.ts'
+import { readJsonArrayLedger } from '../safety/fs.ts'
+import type { ReadResult } from '../safety/result.ts'
 import { scanMarkdownLines } from '../verify/markdown-scan.ts'
 import { isDeliverableClosedOrVoid, type DeliverableContractState } from './deliverable-contract.ts'
 import type { MatterPendingItem, MatterRecord, MatterStatus } from '../types.ts'
@@ -90,24 +90,10 @@ function pendingItemsOf(raw: unknown): readonly MatterPendingItem[] | undefined 
 }
 
 export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]> {
-  const path = join(dataDir, MATTERS_RELATIVE_PATH)
-  let stat: ReturnType<typeof lstatSync>
+  const loaded = readJsonArrayLedger(dataDir, MATTERS_RELATIVE_PATH, 'matters.json')
+  if (loaded.kind !== 'ok') return loaded
+  const parsed = loaded.value
   try {
-    stat = lstatSync(path, { throwIfNoEntry: false })
-  } catch (err) {
-    return { kind: 'unreadable', reason: err instanceof Error ? err.message : String(err) }
-  }
-  if (stat === undefined) return { kind: 'ok', value: [] }
-  if (stat.isSymbolicLink()) return escaped('cabinet home', MATTERS_RELATIVE_PATH)
-  let raw: string
-  try {
-    raw = readFileSync(path, 'utf8')
-  } catch (err) {
-    return { kind: 'unreadable', reason: err instanceof Error ? err.message : String(err) }
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return { kind: 'corrupt', reason: 'matters.json must be a JSON array' }
     const out: MatterRecord[] = []
     for (let i = 0; i < parsed.length; i += 1) {
       const item: unknown = parsed[i]

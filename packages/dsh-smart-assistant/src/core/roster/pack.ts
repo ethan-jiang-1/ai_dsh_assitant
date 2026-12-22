@@ -881,6 +881,25 @@ export function inspectCabinetWorkspace(options: {
   }
 }
 
+function resolveSeatKnowledgeWithSiblings(input: {
+  readonly dataDir: string
+  readonly manifest: CabinetManifest
+  readonly seat: SeatSpec
+  readonly boundaries?: ExternalRootBoundaries | undefined
+  readonly sharedKnowledge?: readonly KnowledgeCollectionSpec[] | undefined
+}): ReturnType<typeof resolveSeatKnowledgeCollections> {
+  const otherSeatsKnowledge = input.manifest.seats
+    .filter(s => s.id !== input.seat.id)
+    .flatMap(s => (s.knowledge ?? []).filter(k => k.scope === 'mount' || k.scope === 'shared'))
+  return resolveSeatKnowledgeCollections({
+    dataDir: input.dataDir,
+    seat: input.seat,
+    boundaries: input.boundaries ?? { dataDir: input.dataDir },
+    ...(input.sharedKnowledge !== undefined ? { sharedKnowledge: input.sharedKnowledge } : {}),
+    ...(otherSeatsKnowledge.length > 0 ? { otherSeatsKnowledge } : {}),
+  })
+}
+
 function inspectManifestSeats(params: {
   readonly rootDir: string
   readonly manifest: CabinetManifest
@@ -910,15 +929,12 @@ function inspectManifestSeats(params: {
     const skillCheck = validateSeatSkillsAgainstCatalog(seat, skillDirs)
     errors.push(...skillCheck.errors)
     warnings.push(...skillCheck.warnings)
-    const otherSeatsKnowledge = manifest.seats
-      .filter(s => s.id !== seat.id)
-      .flatMap(s => (s.knowledge ?? []).filter(k => k.scope === 'mount' || k.scope === 'shared'))
-    const knowledgeCollections = resolveSeatKnowledgeCollections({
+    const knowledgeCollections = resolveSeatKnowledgeWithSiblings({
       dataDir: rootDir,
+      manifest,
       seat,
-      boundaries: boundaries ?? { dataDir: rootDir },
-      ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
-      ...(otherSeatsKnowledge.length > 0 ? { otherSeatsKnowledge } : {}),
+      boundaries,
+      sharedKnowledge,
     })
     return {
       id: seat.id,
@@ -1181,15 +1197,12 @@ export function buildPromptPreviewReport(options: {
   }
 
   const deskDir = resolve(options.deskDir ?? manifest.deskDir ?? join(rootDir, 'desk'))
-  const otherSeatsKnowledge = manifest.seats
-    .filter(s => s.id !== seat.id)
-    .flatMap(s => (s.knowledge ?? []).filter(k => k.scope === 'mount' || k.scope === 'shared'))
-  const knowledgeCollections = resolveSeatKnowledgeCollections({
+  const knowledgeCollections = resolveSeatKnowledgeWithSiblings({
     dataDir: rootDir,
+    manifest,
     seat,
-    boundaries: options.boundaries ?? { dataDir: rootDir },
-    ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
-    ...(otherSeatsKnowledge.length > 0 ? { otherSeatsKnowledge } : {}),
+    boundaries: options.boundaries,
+    sharedKnowledge,
   })
   const frozenSnapshot = buildFrozenPromptSnapshot({
     dataDir: rootDir,

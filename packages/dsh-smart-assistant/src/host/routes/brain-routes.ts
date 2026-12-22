@@ -53,6 +53,19 @@ function fileSha256(content: string): string {
   return createHash('sha256').update(content, 'utf8').digest('hex')
 }
 
+function parseExpectedSha256(raw: unknown):
+  | { readonly ok: true; readonly value: string | undefined }
+  | { readonly ok: false; readonly response: Response } {
+  if (raw === undefined) return { ok: true, value: undefined }
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return {
+      ok: false,
+      response: jsonRes({ ok: false, errorCode: 'invalid_expected_sha256', error: 'expectedSha256 must be a non-empty string when provided.' }, 400),
+    }
+  }
+  return { ok: true, value: raw.trim() }
+}
+
 export async function handleFile(host: CabinetHostService, request: Request): Promise<Response> {
   if (request.method === 'GET') {
     const rawKey = new URL(request.url).searchParams.get('key') ?? ''
@@ -69,13 +82,9 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
   }
   const canonicalKey = resolveEditableBrainKey(host, body.key)
   if (canonicalKey === undefined) return jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `File key not allowed: ${body.key}` }, 403)
-  let expectedSha256: string | undefined
-  if (body.expectedSha256 !== undefined) {
-    if (typeof body.expectedSha256 !== 'string' || body.expectedSha256.trim() === '') {
-      return jsonRes({ ok: false, errorCode: 'invalid_expected_sha256', error: 'expectedSha256 must be a non-empty string when provided.' }, 400)
-    }
-    expectedSha256 = body.expectedSha256.trim()
-  }
+  const parsedSha = parseExpectedSha256(body.expectedSha256)
+  if (!parsedSha.ok) return parsedSha.response
+  const expectedSha256 = parsedSha.value
   const content = body.content
   if ((canonicalKey === 'USER.md' || canonicalKey === 'shared/commitments.md' || canonicalKey.endsWith('/SOUL.md')) && content.trim() === '') {
     return jsonRes({ ok: false, errorCode: 'empty_file', error: `${canonicalKey} cannot be empty.` }, 400)
@@ -463,13 +472,9 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
     return jsonRes({ ok: false, error: `Memory target file not allowed: ${rawTarget}` }, 403)
   }
 
-  let expectedSha256: string | undefined
-  if (body.expectedSha256 !== undefined) {
-    if (typeof body.expectedSha256 !== 'string' || body.expectedSha256.trim() === '') {
-      return jsonRes({ ok: false, errorCode: 'invalid_expected_sha256', error: 'expectedSha256 must be a non-empty string when provided.' }, 400)
-    }
-    expectedSha256 = body.expectedSha256.trim()
-  }
+  const parsedSha = parseExpectedSha256(body.expectedSha256)
+  if (!parsedSha.ok) return parsedSha.response
+  const expectedSha256 = parsedSha.value
 
   const itemAction = body.action
   if (itemAction !== 'add' && itemAction !== 'edit' && itemAction !== 'delete') {

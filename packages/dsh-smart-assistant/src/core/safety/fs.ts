@@ -135,8 +135,7 @@ export class SafeBoundaryFs {
     }
   }
 
-  /** Remove a regular file inside the root. */
-  remove(path: RelativePath): ReadResult<void> {
+  private statEntryNoFollow(path: RelativePath, symlinkReason: string): ReadResult<string | undefined> {
     const inside = this.resolveInside(path)
     if (inside.kind !== 'ok') return inside
     let info: ReturnType<typeof lstatSync>
@@ -145,10 +144,18 @@ export class SafeBoundaryFs {
     } catch (error) {
       return unreadable(`cannot stat ${path}: ${reasonOf(error)}`)
     }
-    if (info === undefined) return ABSENT
-    if (info.isSymbolicLink()) return this.escapedBy(path, 'the target is a symbolic link')
+    if (info === undefined) return ok(undefined)
+    if (info.isSymbolicLink()) return this.escapedBy(path, symlinkReason)
+    return ok(inside.value)
+  }
+
+  /** Remove a regular file inside the root. */
+  remove(path: RelativePath): ReadResult<void> {
+    const target = this.statEntryNoFollow(path, 'the target is a symbolic link')
+    if (target.kind !== 'ok') return target
+    if (target.value === undefined) return ABSENT
     try {
-      rmSync(inside.value, { force: true })
+      rmSync(target.value, { force: true })
       return ok(undefined)
     } catch (error) {
       return unreadable(`cannot remove ${path}: ${reasonOf(error)}`)
@@ -157,19 +164,12 @@ export class SafeBoundaryFs {
 
   /** List entries of a directory inside the root, sorted. */
   list(path: RelativePath): ReadResult<string[]> {
-    const inside = this.resolveInside(path)
-    if (inside.kind !== 'ok') return inside
-    let info: ReturnType<typeof lstatSync>
+    const target = this.statEntryNoFollow(path, 'the directory is a symbolic link')
+    if (target.kind !== 'ok') return target
+    if (target.value === undefined) return ABSENT
+    if (!lstatSync(target.value).isDirectory()) return unreadable(`${path} is not a directory`)
     try {
-      info = lstatSync(inside.value, { throwIfNoEntry: false })
-    } catch (error) {
-      return unreadable(`cannot stat ${path}: ${reasonOf(error)}`)
-    }
-    if (info === undefined) return ABSENT
-    if (info.isSymbolicLink()) return this.escapedBy(path, 'the directory is a symbolic link')
-    if (!info.isDirectory()) return unreadable(`${path} is not a directory`)
-    try {
-      return ok(readdirSync(inside.value).sort())
+      return ok(readdirSync(target.value).sort())
     } catch (error) {
       return unreadable(`cannot list ${path}: ${reasonOf(error)}`)
     }
@@ -235,4 +235,37 @@ function reasonOf(error: unknown): string {
   const code = codeOf(error)
   const message = error instanceof Error ? error.message : String(error)
   return code === undefined ? message : `${code}: ${message}`
+}
+
+/**
+ * Fail-closed JSON-array ledger reader shared by `matters.ts` and `routines.ts`:
+ * rejects symlinks (`escaped`), unreadable IO errors (`unreadable`), and non-array/invalid JSON (`corrupt`).
+ */
+export function readJsonArrayLedger(
+  dataDir: string,
+  relativePath: string,
+  label: string,
+): ReadResult<readonly unknown[]> {
+  const path = join(dataDir, relativePath)
+  let stat: ReturnType<typeof lstatSync>
+  try {
+    stat = lstatSync(path, { throwIfNoEntry: false })
+  } catch (err) {
+    return unreadable(err instanceof Error ? err.message : String(err))
+  }
+  if (stat === undefined) return ok([])
+  if (stat.isSymbolicLink()) return escaped('cabinet home', relativePath)
+  let raw: string
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch (err) {
+    return unreadable(err instanceof Error ? err.message : String(err))
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return { kind: 'corrupt', reason: `${label} must be a JSON array` }
+    return ok(parsed)
+  } catch (err) {
+    return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
+  }
 }
