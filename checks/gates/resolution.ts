@@ -2,9 +2,17 @@
  * Gate 6 (tsconfig resolution, language discipline, public JSDoc) & Gate wiring self-check.
  */
 import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { guardDirectExecution, stripCodeComments, type SourceFileInput } from './shared.ts'
+
+interface SemverRangeApi {
+  validRange(range: string): string | null
+  satisfies(version: string, range: string): boolean
+}
+
+const semverRange = createRequire(new URL('../../packages/dsh-smart-assistant/package.json', import.meta.url))('semver') as SemverRangeApi
 
 export const PERMANENT_NON_TS_ALLOWLIST = new Set([
   'packages/dsh-smart-assistant/bootstrap.mjs',
@@ -15,25 +23,6 @@ export const PERMANENT_NON_TS_ALLOWLIST = new Set([
   'tools/dev/setup.sh',
   'tools/dev/start.sh',
 ])
-
-/** A `major[.minor]` pair lifted out of an `engines.node` range or a concrete version string. */
-interface VersionFloor {
-  readonly major: number
-  readonly minor: number
-}
-
-/**
- * Parse the leading `major[.minor]` of an `engines.node` style range (`^24.22.3 || >=26.13.1`, `^24`, `24.22.3`).
- * @returns `undefined` when the text carries no numeric component, so callers report a bad
- * declaration instead of silently treating it as satisfied.
- */
-function parseVersionFloor(text: string): VersionFloor | undefined {
-  const match = /(\d+)(?:\.(\d+))?/.exec(text)
-  const major = match?.[1]
-  if (major === undefined) return undefined
-  const minor = match?.[2]
-  return { major: Number(major), minor: minor === undefined ? 0 : Number(minor) }
-}
 
 /**
  * The Node actually executing this run satisfies the `engines.node` floor the repo declares.
@@ -50,20 +39,18 @@ export function nodeRuntimeProblems(input: {
   /** The version actually running, e.g. `process.versions.node` (`24.23.0`). */
   actual: string
 }): string[] {
-  const floor = parseVersionFloor(input.required)
-  if (floor === undefined) {
+  // BUG-862: evaluate the WHOLE semver range (patch component + all `||` disjuncts), not just
+  // the first major.minor number. Node 24.22.2 / 25.0.0 / 26.13.0 all fail this declaration.
+  const required = input.required.trim()
+  if (required === '' || semverRange.validRange(required) === null) {
     return [`engines.node (${input.required}) carries no parseable major/minor floor`]
   }
-  const running = parseVersionFloor(input.actual)
-  if (running === undefined) {
-    return [`cannot parse the running Node version (${input.actual})`]
-  }
-  const behind = running.major < floor.major || (running.major === floor.major && running.minor < floor.minor)
-  if (!behind) return []
+  if (semverRange.satisfies(input.actual, required)) return []
+  const major = input.actual.split('.')[0] ?? input.actual
   return [
-    `running Node ${input.actual} is below engines.node ${input.required} — this repo does not support Node `
-      + `${String(running.major)} (see README 运行前提). Run \`nvm use\`: the repo-root .nvmrc pins `
-      + `${String(floor.major)}. Until then no other gate verdict here is representative.`,
+    `running Node ${input.actual} is below or outside engines.node ${input.required} — this repo does not support Node `
+      + `${String(major)} (see README 运行前提). Run \`nvm use\`: the repo-root .nvmrc pins `
+      + 'the supported Node. Until then no other gate verdict here is representative.',
   ]
 }
 

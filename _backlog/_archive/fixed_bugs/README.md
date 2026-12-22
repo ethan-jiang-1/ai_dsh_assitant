@@ -217,6 +217,11 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-858](BUG-858-routine-cron-canonicalization-sync-churn.md) | DSH 规范化 cron 表达式后 `routineScheduleMatchesSpec` 原样字符串比较：每次 sync 都删除重建日程 | 2026-12-22 |
 | [BUG-859](BUG-859-routine-fractional-time-sync-churn.md) | `09:00:00.5` 这类小数秒 routine time 被 DSH 存成 `.500`：matcher 只剥 `.000` → 每次 sync 删除重建 | 2026-12-22 |
 | [BUG-861](BUG-861-routine-timezone-accepted-but-dsh-rejects.md) | parseRoutineSpec 接受 DSH 会拒的时区拼写（EST/CET/GMT/+08:00）与 cron 别名（mon-fri）：创建保存后同步抛错回滚 | 2026-12-22 |
+| [BUG-862](BUG-862-node-runtime-range-check-ignores-patch-disjuncts.md) | `nodeRuntimeProblems` 只比首个 major.minor：Node 24.22.2 / 25.0.0 / 26.13.0 都不满足 `engines.node` 却判绿 | 2026-12-22 |
+| [BUG-863](BUG-863-verify-fast-skips-gate07-static-checks.md) | `pnpm verify --fast` 整条跳过 Gate 07，连便宜的 `clientScriptSafetyProblems` 静态门也一并丢 | 2026-12-22 |
+| [BUG-864](BUG-864-deprecated-file-level-suppression-not-ratcheted.md) | `deprecatedSuppressionProblems` 只认 `oxlint-disable-next-line`：文件级 `// oxlint-disable typescript/no-deprecated` 绕过棘轮 | 2026-12-22 |
+| [BUG-865](BUG-865-build-freshness-accepts-stale-extra-lib.md) | Gate 7 构建新鲜度只比 scratch→lib：`lib/` 里多出的陈旧文件被接受并随包发布（client 只比 index.js） | 2026-12-22 |
+| [BUG-866](BUG-866-models-listing-guard-exact-url-only.md) | `installOfficialListingGuard` 只按字面 URL 相等拦截：`/models?limit=10`、`/models/`、`http://…/models` 都放行 | 2026-12-22 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

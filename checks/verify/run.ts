@@ -29,6 +29,7 @@ import { existsSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runChecks, type GateCheckSpec } from './run-gates.ts'
+import { gate07Problems } from './gate07.ts'
 import * as gateCores from './verify-checks.ts'
 import {
   corePurityAndSeatHardcodingProblems,
@@ -51,8 +52,6 @@ import {
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
-  packageBuildFreshnessProblems,
-  clientScriptSafetyProblems,
   importResolutionProblems,
   runtimeTsconfigProblems,
   nodeRuntimeProblems,
@@ -95,6 +94,7 @@ import {
   nonEmptyCorpusProblems,
   read,
   resolveBundlePatchFiles,
+  stripCodeComments,
   walk,
   type SourceFileInput,
 } from '../gates/shared.ts'
@@ -116,6 +116,7 @@ const coreDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'src', 'core')
 const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
 const vendorExperimentalPackages = collectVendorExperimentalPackages(join(repoRoot, 'vendor', 'dsh', 'packages', 'experimental'))
 const fast = process.argv.includes('--fast')
+const only = parseGateFilter(process.argv)
 
 /**
  * Parse `--gate <n>`, `--gate <n>,<m>` and `--gate=<n>` into gate numbers.
@@ -162,8 +163,15 @@ const check = (name: string, run: () => string[], { slow = false }: { readonly s
 }
 
 // Meta-wiring check: every gate core exported by verify-checks.ts must run here.
-check('wiring: all exported V2 gate cores are wired', () =>
-  gateWiringProblems({ exportedCores: gateCores, verifySource: read(fileURLToPath(import.meta.url)) }))
+check('wiring: all exported V2 gate cores are wired', () => {
+  const runSource = read(fileURLToPath(import.meta.url))
+  const helperSource = read(fileURLToPath(new URL('./gate07.ts', import.meta.url)))
+  // BUG-863: gate 07's two build-freshness cores now live in gate07.ts (fast skips only the
+  // scratch rebuild). Only credit that helper's calls when gate07Problems is actually wired
+  // into run.ts — otherwise deleting the gate-07 check would keep the wiring gate green.
+  const helperWired = /\bgate07Problems\s*\(/.test(stripCodeComments(runSource, 'run.ts'))
+  return gateWiringProblems({ exportedCores: gateCores, verifySource: helperWired ? `${runSource}\n${helperSource}` : runSource })
+})
 
 // ── Group A: Architecture Boundary (Gates 1–4) ──────────────────────────────────────────────
 
@@ -329,17 +337,11 @@ check('gate 06: tsconfig resolution, peer dependency pose, running Node floor, -
   }),
 ])
 
-check('gate 07: dual-end tsdown build freshness (Node + Browser) & classic-script safety', () => [
-  ...packageBuildFreshnessProblems({
-    packageDir,
-    scratchDir: tmpDir('verify-bundle'),
-    label: 'packages/dsh-smart-assistant',
-  }),
-  ...clientScriptSafetyProblems({
-    clientDir: join(packageDir, 'src', 'client'),
-    bundlePath: join(packageDir, 'lib', 'client', 'index.js'),
-  }),
-], { slow: true })
+check('gate 07: dual-end tsdown build freshness (Node + Browser) & classic-script safety', () => gate07Problems({
+  packageDir,
+  scratchDir: tmpDir('verify-bundle'),
+  fast: fast && only === undefined,
+}))
 
 check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rules, override ledger, power-user overlay, SlotMap & style tokens', () => {
   const packageManifest = JSON.parse(read(join(packageDir, 'package.json'))) as PackageManifestJson & {
@@ -516,7 +518,7 @@ check('gate 12: published package self-containment, publication closure & bare N
         .filter(f => /\.(?:d\.ts|d\.mts|d\.cts)$/.test(f.path))
         .map(f => ({ path: relative(repoRoot, f.path), text: f.text })),
       scratchDir: tmpDir('build-check'),
-      runTsc: !fast,
+      runTsc: !fast || only !== undefined,
     }),
   ]
 })
@@ -686,6 +688,5 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
   ]
 })
 
-const only = parseGateFilter(process.argv)
 const code = runChecks(checks, (line) =>{  console.log(line) }, { fast, ...(only !== undefined ? { only } : {}) })
 process.exit(code)

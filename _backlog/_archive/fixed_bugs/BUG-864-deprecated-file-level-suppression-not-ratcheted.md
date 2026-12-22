@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: gate
@@ -7,7 +7,7 @@ source: gate
 
 # BUG-864：`deprecatedSuppressionProblems` 只认 `oxlint-disable-next-line`：文件级 `// oxlint-disable typescript/no-deprecated` 绕过棘轮
 
-> 严重级别：P2（文件级 oxlint 禁用被 oxlint 真正生效，但棘轮指纹为空 → 新增弃用调用零记账、零报红）｜发现：2026-12-22（Round-5 门禁元验证）｜状态：排查中
+> 严重级别：P2（文件级 oxlint 禁用被 oxlint 真正生效，但棘轮指纹为空 → 新增弃用调用零记账、零报红）｜发现：2026-12-22（Round-5 门禁元验证）｜状态：已修 ｜ 审查：agent — tests/checks/round5-s5-gate-meta.test.ts 20/20 绿（审计探针红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -46,3 +46,10 @@ oxlint baseline control → exit 1: error typescript(no-explicit-any) …
 - 方案 A：指令扫描同时匹配文件级 `oxlint-disable\b` 对本规则，直接报 problem（不允许 baseline 豁免）。代价：不能豁免文件级，但现存为 0。
 - 方案 B：枚举文件级指令所覆盖的每一行并逐条指纹，再棘轮化。代价：要写指令作用域解析（block comment、enable/disable 区间）。
 - 方案 C：用 lint 配置/另一门禁禁止文件级形式。代价：`reportUnusedDisableDirectives` 只报未使用，不禁用。
+
+## 修好定义
+
+- 值域：文件级 `// oxlint-disable typescript/no-deprecated` → `deprecatedSuppressionProblems` 报 problem（无 baseline 豁免）。`it('BUG-864 值域: 文件级 oxlint-disable 报红')`
+- 表示：next-line 抑制仍按 fingerprint baseline 记账（既有控制）。`it('BUG-864 表示: next-line 抑制仍按 baseline 记账')`
+- 时序：baseline 为空时 next-line 新增抑制仍报「new suppressed deprecated call」。`it('BUG-864 时序: next-line 新增仍报新抑制调用')`
+- 相反证据：`docs/policy.md:10` 棘轮合同；既有 next-line 用例保留。

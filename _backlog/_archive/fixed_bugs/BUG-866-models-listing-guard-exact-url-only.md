@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: gate
@@ -7,7 +7,7 @@ source: gate
 
 # BUG-866：`installOfficialListingGuard` 只按字面 URL 相等拦截：`/models?limit=10`、`/models/`、`http://…/models` 都放行
 
-> 严重级别：P2（非 live 车道的官方 `/models` 生产网络绊线可被 query/尾斜杠/http 拼写绕过）｜发现：2026-12-22（Round-5 门禁元验证）｜状态：排查中
+> 严重级别：P2（非 live 车道的官方 `/models` 生产网络绊线可被 query/尾斜杠/http 拼写绕过）｜发现：2026-12-22（Round-5 门禁元验证）｜状态：已修 ｜ 审查：agent — tests/checks/round5-s5-gate-meta.test.ts 20/20 绿（审计探针红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -44,3 +44,10 @@ PROBE http://api.deepseek.com/models -> forwarded=1 NOT_BLOCKED
 - 方案 A：`new URL(url)`，比 `hostname === 'api.deepseek.com'` 且 pathname 归一 `/models`（允许尾斜杠），忽略 query/protocol（或限 https）。代价：镜像 host 不拦。
 - 方案 B：正则 `/^https?:\/\/api\.deepseek\.com\/models(?:\/|\?|#|$)/`。代价：userinfo/编码/大小写拼写不如 URL parser 稳。
 - 方案 C：任何 `Request`/`URL`/字符串形态先取 URL 再比 hostname+pathname。代价：略宽，但这是测试绊线不是安全边界。
+
+## 修好定义
+
+- 值域：非 live 下 `https://api.deepseek.com/models?limit=10`、`/models/`、`http://api.deepseek.com/models`、`https://api.deepseek.com/models` 都被拦。`it('BUG-866 值域: /models 拼写变体全部被拦')`
+- 表示：query / 尾斜杠 / scheme 拼写同判拦截（URL parse 归一）。`it('BUG-866 表示: 同 endpoint 拼写同判拦截')`
+- 时序：非 live 拦截（fetch 不被转发）；live 模式放行（isLiveRun true → forwarded）。`it('BUG-866 时序: 非 live 拦截 live 放行')`
+- 相反证据：`docs/testing.md:12` 的 /models 绊线合同；既有 exact URL 用例保留。

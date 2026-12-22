@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: gate
@@ -7,7 +7,7 @@ source: gate
 
 # BUG-862：`nodeRuntimeProblems` 只比首个 major.minor：Node 24.22.2 / 25.0.0 / 26.13.0 都不满足 `engines.node` 却判绿
 
-> 严重级别：P2（Gate 6 运行前提门漏判：低于 patch 下界或落在范围空洞的 Node 仍「ok gate 06」，全部 16 门结论失真）｜发现：2026-12-22（Round-5 门禁元验证）｜状态：排查中
+> 严重级别：P2（Gate 6 运行前提门漏判：低于 patch 下界或落在范围空洞的 Node 仍「ok gate 06」，全部 16 门结论失真）｜发现：2026-12-22（Round-5 门禁元验证）｜状态：已修 ｜ 审查：agent — tests/checks/round5-s5-gate-meta.test.ts 20/20 绿（审计探针红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -44,3 +44,10 @@ actual=24.23.0 satisfies(required)=true nodeRuntimeProblems=[]
 - 方案 A：直接用 semver 求值 `satisfies(actual, required, {includePrerelease:true})`（gates 已能 `createRequire` 到 semver，见 `vendor-release.ts:12`）。代价：range 解析失败要 map 成 problem。
 - 方案 B：解析全部 disjunct、取 `semver.minVersion` 只比下界。代价：修不了 25.0.0（>=24.22.3 但不满足 range）。
 - 方案 C：继续用正则但补 patch 比较。代价：仍忽略分支成员关系，只修 24.22.2。
+
+## 修好定义
+
+- 值域：`24.22.2` / `25.0.0` / `26.13.0` 对 `^24.22.3 || >=26.13.1` 全部报问题；`24.23.0` 通过。`it('BUG-862 值域: semver range 不满足的版本全部报红')`
+- 表示：patch 与 `||` 分支参与判定；非法/空 range 仍报问题（不静默通过）。`it('BUG-862 表示: range 解析失败仍报问题')`
+- 时序：当前 `process.versions.node` 在声明 range 内时 `nodeRuntimeProblems` 为空（现状保持）。`it('BUG-862 时序: 当前 Node 满足声明 range')`
+- 相反证据：`docs/policy.md:14` 合同赢；既有 `>=24.9.0` 断言保留。

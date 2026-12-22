@@ -1009,7 +1009,42 @@ export function unknownCastRatchetProblems(input: {
  * Kept as a pattern (not a literal) so this module never matches itself when the working-tree
  * corpus is scanned.
  */
-const DEPRECATED_SUPPRESSION_RE = /oxlint-disable-next-line\s+typescript\/no-deprecated\b/u
+/**
+ * Normalize one TS comment token (// or /* … *\/) into one directive body string: per-line
+ * leading `*` decoration is stripped and lines are joined with a space, so a multi-line block
+ * directive's rule list is evaluated as one list (BUG-864).
+ */
+function normalizedCommentBody(raw: string): string {
+  const inner = raw.startsWith('//') ? raw.slice(2) : raw.replace(/^\/\*/u, '').replace(/\*\/$/u, '')
+  return inner.split(/\r?\n/u).map(line => line.replace(/^\s*\*?\s?/u, '').trim()).filter(Boolean).join(' ')
+}
+
+/**
+ * Collect every comment range in a source text via the TypeScript parser (robust to template
+ * literals, strings and regexes, unlike a bare token scanner). Dedupes leading/trailing ranges.
+ */
+function collectCommentRanges(text: string, tsx = false): readonly { readonly pos: number; readonly raw: string }[] {
+  const sf = ts.createSourceFile(
+    tsx ? 'source.tsx' : 'source.ts',
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    tsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  )
+  const seen = new Map<number, string>()
+  const add = (ranges: readonly ts.CommentRange[] | undefined): void => {
+    for (const range of ranges ?? []) seen.set(range.pos, text.slice(range.pos, range.end))
+  }
+  const visit = (node: ts.Node): void => {
+    add(ts.getLeadingCommentRanges(text, node.getFullStart()))
+    add(ts.getTrailingCommentRanges(text, node.getEnd()))
+    // `getChildren(sf)` includes punctuation tokens (e.g. a `}` whose leading trivia carries a
+    // comment before a closing brace) which `forEachChild` skips.
+    for (const child of node.getChildren(sf)) visit(child)
+  }
+  visit(sf)
+  return [...seen.entries()].map(([pos, raw]) => ({ pos, raw })).sort((a, b) => a.pos - b.pos)
+}
 
 /** Collapse whitespace so indentation and spacing changes do not move a fingerprint. */
 function normalizeSuppressedCode(code: string): string {
@@ -1043,14 +1078,18 @@ export function deprecatedSuppressionFingerprints(
   for (const f of files) {
     const file = f.path.replaceAll('\\', '/').replace(/^\.\//, '')
     const lines = f.text.split(/\r?\n/u)
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index] ?? ''
-      if (!DEPRECATED_SUPPRESSION_RE.test(line)) continue
-      const target = nextSuppressedCodeLine(lines, index + 1)
+    for (const comment of collectCommentRanges(f.text, f.path.endsWith('.tsx'))) {
+      const body = normalizedCommentBody(comment.raw)
+      const directive = /^(?:eslint|oxlint)-disable-next-line\b(.*)$/u.exec(body)
+      if (directive === null) continue
+      const rules = (directive[1] ?? '').split('--')[0] ?? ''
+      if (!/(?:^|[,\s])typescript\/no-deprecated(?=$|[,\s])/u.test(rules)) continue
+      const endLineZero = f.text.slice(0, comment.pos + comment.raw.length).split('\n').length - 1
+      const target = nextSuppressedCodeLine(lines, endLineZero + 1)
       if (target === undefined) continue
       found.push({
         file,
-        line: index + 1,
+        line: f.text.slice(0, comment.pos).split('\n').length,
         fingerprint: createHash('sha256').update(normalizeSuppressedCode(target.text)).digest('hex'),
       })
     }
@@ -1076,6 +1115,29 @@ export function deprecatedSuppressionProblems(input: {
     return ['deprecated-suppressions.baseline.json must be a file-to-counts object']
   }
   const remaining = parseFingerprintBaseline('deprecated-suppressions.baseline.json', baseline, problems)
+
+  // BUG-864: oxlint also honours file-level, inline and `-line` disable comments for this rule.
+  // Only the fingerprinted next-line spelling is allowed; use the TS scanner so prose in
+  // comments / string literals never counts.
+  for (const file of files) {
+    const rel = file.path.replaceAll('\\', '/').replace(/^\.\//u, '')
+    const text = file.text
+    for (const comment of collectCommentRanges(text, file.path.endsWith('.tsx'))) {
+      const lineNo = text.slice(0, comment.pos).split('\n').length
+      const body = normalizedCommentBody(comment.raw)
+      const directive = /^(?:eslint|oxlint)-disable(?:-(next-line|line))?\b(.*)$/u.exec(body)
+      if (directive === null) continue
+      const mode = directive[1]
+      const ruleList = ((directive[2] ?? '').split('--')[0] ?? '').trim()
+      const mentionsDeprecated = /(?:^|[,\s])typescript\/no-deprecated(?=$|[,\s])/u.test(ruleList)
+      if (!(mode === 'next-line' && mentionsDeprecated) && (mentionsDeprecated || ruleList === '')) {
+        problems.push(
+          `${rel}:${lineNo}: file-level eslint/oxlint disable suppression is forbidden — `
+            + 'use a per-line suppression with a baseline fingerprint instead',
+        )
+      }
+    }
+  }
 
   for (const suppressed of deprecatedSuppressionFingerprints(files)) {
     const counts = remaining[suppressed.file]

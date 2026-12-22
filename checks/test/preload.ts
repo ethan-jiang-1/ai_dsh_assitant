@@ -28,6 +28,26 @@ export const PROXY_ENV_VARS = Object.freeze([
 
 export const OFFICIAL_MODEL_LISTING_URL = 'https://api.deepseek.com/models'
 
+/**
+ * Whether a fetch URL targets the official `/models` listing endpoint (BUG-866). Compares the
+ * parsed hostname+pathname so query / trailing-slash / scheme spellings of the same endpoint
+ * are all caught.
+ * @param url - Fetch input URL string.
+ * @returns True when the URL is the official models listing endpoint.
+ */
+export function isOfficialModelListingUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    const host = parsed.hostname.toLowerCase().replace(/\.$/u, '')
+    let pathname = parsed.pathname
+    try { pathname = decodeURIComponent(pathname) } catch { /* literal percent path */ }
+    return host === 'api.deepseek.com' && (pathname === '/models' || pathname === '/models/')
+  } catch {
+    return false
+  }
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /**
@@ -64,7 +84,7 @@ export function installOfficialListingGuard(
   })
   const guardedFetch: typeof fetch = (input, init) => {
     const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input
-    if (url === OFFICIAL_MODEL_LISTING_URL && !isLive()) {
+    if (isOfficialModelListingUrl(url) && !isLive()) {
       return Promise.reject(
         new TypeError(`unit suites must not reach ${OFFICIAL_MODEL_LISTING_URL}; answer it with a fetch stub`),
       )

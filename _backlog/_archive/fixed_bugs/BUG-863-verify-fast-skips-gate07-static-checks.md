@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: gate
@@ -7,7 +7,7 @@ source: gate
 
 # BUG-863：`pnpm verify --fast` 整条跳过 Gate 07，连便宜的 `clientScriptSafetyProblems` 静态门也一并丢
 
-> 严重级别：P2（`--fast` / `check:quick` / `check:ui` 会静默不跑 CSS `!important=0`、平台模块白名单、`node:*` 导入、纯 ESM 入口等 Gate 7b 静态检查）｜发现：2026-12-22（Round-5 门禁元验证）｜状态：排查中
+> 严重级别：P2（`--fast` / `check:quick` / `check:ui` 会静默不跑 CSS `!important=0`、平台模块白名单、`node:*` 导入、纯 ESM 入口等 Gate 7b 静态检查）｜发现：2026-12-22（Round-5 门禁元验证）｜状态：已修 ｜ 审查：agent — tests/checks/round5-s5-gate-meta.test.ts 20/20 绿（审计探针红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -46,3 +46,10 @@ exit=0
 - 方案 B：拆成两条 check（fast 静态 + slow rebuild），同步更新 `checks/verify/gates.baseline.json`、`docs/policy.md`、`tests/checks/protection-floor.test.ts`。代价：动冻结门禁基线。
 - 方案 C：把 `clientScriptSafetyProblems` 挪进一个常开门（如 gate 12）。代价：语义错位 + 文档。
 - 方案 D：给 GateCheckSpec 加独立 `slowRun` 子概念。代价：runner API 改动。
+
+## 修好定义
+
+- 值域：`--fast` 下 `clientScriptSafetyProblems` 仍执行（bad CSS `!important` 报红）；只跳过 `packageBuildFreshnessProblems`。`it('BUG-863 值域: --fast 仍跑 Gate 7b 静态检查')`
+- 表示：fast 与全量对同一 client CSS 违规同判报红。`it('BUG-863 表示: fast 与全量对静态违规同判')`
+- 时序：全量路径仍含 build freshness（slow 分支未被删）；fast 不调用 scratch rebuild。`it('BUG-863 时序: 全量路径仍含 build freshness')`
+- 相反证据：`checks/verify/README.md:5` 只承诺 --fast 跳过双端 scratch 构建比对。

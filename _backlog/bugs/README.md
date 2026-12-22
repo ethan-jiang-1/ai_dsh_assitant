@@ -27,11 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-862](BUG-862-node-runtime-range-check-ignores-patch-disjuncts.md) | P2 | gate | 排查中 | `nodeRuntimeProblems` 只比首个 major.minor：Node 24.22.2 / 25.0.0 / 26.13.0 都不满足 `engines.node` 却判绿 |
-| [BUG-863](BUG-863-verify-fast-skips-gate07-static-checks.md) | P2 | gate | 排查中 | `pnpm verify --fast` 整条跳过 Gate 07，连便宜的 `clientScriptSafetyProblems` 静态门也一并丢 |
-| [BUG-864](BUG-864-deprecated-file-level-suppression-not-ratcheted.md) | P2 | gate | 排查中 | `deprecatedSuppressionProblems` 只认 `oxlint-disable-next-line`：文件级 `// oxlint-disable typescript/no-deprecated` 绕过棘轮 |
-| [BUG-865](BUG-865-build-freshness-accepts-stale-extra-lib.md) | P2 | gate | 排查中 | Gate 7 构建新鲜度只比 scratch→lib：`lib/` 里多出的陈旧文件被接受并随包发布（client 只比 index.js） |
-| [BUG-866](BUG-866-models-listing-guard-exact-url-only.md) | P2 | gate | 排查中 | `installOfficialListingGuard` 只按字面 URL 相等拦截：`/models?limit=10`、`/models/`、`http://…/models` 都放行 |
 | [BUG-867](BUG-867-backlog-history-slug-path-traversal.md) | P2 | toolchain | 排查中 | `backlog:history` 的 slug 查询无围栏：`../../docs/reference/commands` 可读出任意仓内 Markdown |
 | [BUG-869](BUG-869-import-seat-corrupt-routines-overwritten.md) | P2 | toolchain | 排查中 | `cabinet:import-seat` 把损坏的 `shared/routines.json` 当空列表，用「只含导入例程」的新账本覆盖 |
 | [BUG-870](BUG-870-e2e-world-symlink-isolation-lexical-only.md) | P2 | toolchain | 排查中 | `e2e-world` 隔离检查只看词法路径：`runtime/e2e/runs` 是指向 harness-home 的符号链也通过，run home 写进 dev home |

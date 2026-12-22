@@ -106,6 +106,18 @@ export function packageBuildFreshnessProblems(input: {
         problems.push(`\`${label}/lib/${rel}\` is stale compared to fresh Node tsdown build — run \`pnpm build\``)
       }
     }
+    // BUG-865: the loop above is one-directional (scratch → lib). A leftover file in lib/ that
+    // no fresh build produces must also be reported, otherwise a stale chunk still ships.
+    if (nodeFiles.length > 0) {
+      const scratchSet = new Set(nodeFiles)
+      const libNodeFiles = listFiles(libDir).filter(rel =>
+        !rel.startsWith('client/') && !rel.endsWith('.map') && !rel.endsWith('.tsbuildinfo'))
+      for (const rel of libNodeFiles) {
+        if (!scratchSet.has(rel)) {
+          problems.push(`\`${label}/lib/${rel}\` is a stale extra file not produced by a fresh Node build — run \`pnpm build\``)
+        }
+      }
+    }
   }
 
   const clientEntry = join(packageDir, 'src', 'client', 'index.ts')
@@ -127,6 +139,19 @@ export function packageBuildFreshnessProblems(input: {
       problems.push(`\`${label}/lib/client/index.js\` is missing — run \`pnpm build\``)
     } else if (!readFileSync(rebuilt).equals(readFileSync(clientBuilt))) {
       problems.push(`\`${label}/lib/client/index.js\` is stale compared to fresh browser tsdown build — run \`pnpm build\``)
+    }
+    // BUG-865 (client half): compare the whole client output set, not only index.js.
+    const clientScratchSet = new Set(listFiles(clientScratch).filter(rel => !rel.endsWith('.map')))
+    for (const rel of listFiles(join(libDir, 'client')).filter(rel => !rel.endsWith('.map'))) {
+      if (!clientScratchSet.has(rel)) {
+        problems.push(`\`${label}/lib/client/${rel}\` is a stale extra file not produced by a fresh browser build — run \`pnpm build\``)
+      }
+    }
+  } else {
+    // BUG-865 (client half): leftover lib/client files are stale extras even when the source
+    // client entry is gone (there is nothing to rebuild or compare against).
+    for (const rel of listFiles(join(libDir, 'client')).filter(rel => !rel.endsWith('.map'))) {
+      problems.push(`\`${label}/lib/client/${rel}\` is a stale extra file but src/client/index.ts is missing — run \`pnpm build\``)
     }
   }
 
