@@ -158,12 +158,26 @@ export function resolveCitationCandidate(workspace: string, candidate: string): 
  * @param filePath - Raw citation file path.
  * @returns Absolute path, or undefined when no candidate stays inside the workspace.
  */
-export function resolveCitationWorkspacePath(workspace: string, filePath: string): string | undefined {
-  const valid: string[] = []
+/**
+ * Return EVERY syntactically valid workspace path candidate for a citation spelling (`BUG-914`
+ * ParseGap closure: guard & taint checks must cover all candidates `checkCitations` may probe,
+ * not just the first `existsSync`-matching directory).
+ *
+ * @param workspace - Absolute workspace root.
+ * @param filePath - Raw citation file path.
+ * @returns Deduplicated candidate absolute paths inside the workspace.
+ */
+export function resolveCitationWorkspacePaths(workspace: string, filePath: string): readonly string[] {
+  const valid = new Set<string>()
   for (const candidate of citationPathCandidates(filePath)) {
     const resolved = resolveCitationCandidate(workspace, candidate)
-    if (resolved !== undefined) valid.push(join(workspace, resolved))
+    if (resolved !== undefined) valid.add(join(workspace, resolved))
   }
+  return [...valid]
+}
+
+export function resolveCitationWorkspacePath(workspace: string, filePath: string): string | undefined {
+  const valid = resolveCitationWorkspacePaths(workspace, filePath)
   // Prefer a candidate that actually exists (BUG-797/804: `%20` decodes to a real file; a literal
   // `%` filename also stays readable). Fall back to the first syntactically valid candidate.
   return valid.find(path => existsSync(path)) ?? valid[0]
@@ -317,7 +331,7 @@ function headingTitle(raw: string): string {
 
 /** Does this line open an evidence list (`## Evidence`, `## 事实与依据`, `### 2. 证据：` …)? */
 function isEvidenceHeading(line: string): boolean {
-  if (!/^#{1,3}\s+/u.test(line)) return false
+  if (!/^#{1,4}\s+/u.test(line)) return false
   const title = headingTitle(line).toLowerCase()
   if (title === '') return false
   // Compound headings count: `事实与依据`, `证据、附录`, `Evidence & Sources`.
@@ -327,76 +341,142 @@ function isEvidenceHeading(line: string): boolean {
     || EVIDENCE_HEADINGS_PREFIX.some(prefix => part.startsWith(prefix)))
 }
 
+const KNOWN_CITATION_EXT = '(?:md|txt|csv|tsv|json|ya?ml|pdf|docx?|xlsx?|pptx?|sql|xml|html?|env)'
+const TABLE_CELL_FILE_RE = new RegExp(
+  '(?:https?://[^\\s|]+'
+  + '|(?<![a-z0-9_])(?:[a-z0-9_.%\\u4e00-\\u9fa5-]+/[a-z0-9_.%\\u4e00-\\u9fa5/-]*\\.[a-z0-9]{1,8}'
+  + '|[a-z0-9_.%\\u4e00-\\u9fa5-]+\\.' + KNOWN_CITATION_EXT + ')'
+  + '(?::L\\d+(?:-L?\\d+)?|#[^\\s|]+)?)',
+  'giu',
+)
+
+function extractCitationsFromText(text: string, fallbackAsBody: boolean): readonly Citation[] {
+  const out: Citation[] = []
+  const linkMatches = [...text.matchAll(/\[([^\]]+)\]\(([^)\n]+)\)/gu)]
+  if (linkMatches.length > 0) {
+    // BUG-922: extract EVERY markdown link on a line AND any trailing plain/backticked file ref outside links.
+    let stripped = ''
+    let cursor = 0
+    for (const m of linkMatches) {
+      stripped += `${text.slice(cursor, m.index)} `
+      cursor = m.index + m[0].length
+      let rawTarget = (m[2] ?? '').trim().replace(/\s+(?:"[^"]*"|'[^']*')\s*$/u, '').trim()
+      if (rawTarget.startsWith('<') && rawTarget.endsWith('>')) rawTarget = rawTarget.slice(1, -1).trim()
+      const target = cleanTarget(rawTarget)
+      if (target === '') continue
+      const claim = (m[1] ?? target).trim()
+      out.push({ target, claim: claim === '' ? target : claim })
+    }
+    stripped += text.slice(cursor)
+    for (const m of stripped.matchAll(TABLE_CELL_FILE_RE)) {
+      const target = cleanTarget(m[0])
+      if (target !== '') out.push({ target, claim: target })
+    }
+    return out
+  }
+  if (!fallbackAsBody) return out
+  let rawTarget: string | undefined
+  let claim = text
+  const dashLead = new RegExp(
+    [
+      '^((?:`[^`]+`|\\*\\*[^*]+\\*\\*|https?://\\S+',
+      '|[\\p{L}\\p{N}_./-]+\\.[A-Za-z0-9]{1,8}(?:(?::L\\d+(?:-L?\\d+)?|#[^\\s]+))?',
+      '|[\\p{L}\\p{N}_./-]+))\\s+[—–-]\\s+(.+)$',
+    ].join(''),
+    'u',
+  ).exec(text)
+  if (dashLead !== null) {
+    rawTarget = dashLead[1] ?? text
+    claim = (dashLead[2] ?? rawTarget).trim()
+  } else {
+    const colonMatch = new RegExp(
+      [
+        '^((?:`[^`]+`|\\*\\*[^*]+\\*\\*|https?://[^\\s:]+',
+        '|(?:[\\p{L}\\p{N}_./-]+/[\\p{L}\\p{N}_./-]+|[\\p{L}\\p{N}_./-]+\\.[A-Za-z0-9]{1,8})',
+        '(?:(?::L\\d+(?:-L?\\d+)?|#[^\\s:：]+))?))\\s*[:：]\\s*(.+)$',
+      ].join(''),
+      'iu',
+    ).exec(text)
+    if (colonMatch !== null) {
+      rawTarget = colonMatch[1] ?? text
+      claim = (colonMatch[2] ?? rawTarget).trim()
+    } else {
+      const backtickTarget = new RegExp(
+        '`((?:https?://[^`\\s]+|[\\p{L}\\p{N}_./-]+\\.[A-Za-z0-9]{1,8}(?:(?::L\\d+(?:-L?\\d+)?|#[^\\s`]+))?))`',
+        'u',
+      ).exec(text)
+      if (backtickTarget !== null) {
+        rawTarget = backtickTarget[1] ?? text
+      } else {
+        const urlTarget = /(https?:\/\/[^\s)）\]>]+)/iu.exec(text)
+        rawTarget = urlTarget?.[1] ?? text
+      }
+    }
+  }
+  const target = cleanTarget(rawTarget)
+  if (target !== '') out.push({ target, claim: claim === '' ? target : claim })
+  return out
+}
+
 /**
  * Read the citations a deliverable declares under its evidence heading(s).
  *
  * Every evidence section is read, not only the first one: with several accepted aliases a document
  * can legitimately carry more than one, and a second `## 证据` must not become a place to park
- * unchecked citations. A section ends at the next level 1–3 heading.
+ * unchecked citations. Supports H1–H4 evidence headings, multiple markdown links per bullet, and
+ * Markdown table rows inside evidence sections (`BUG-922`).
  */
 export function citationsFromRecord(record: string): readonly Citation[] {
   const citations: Citation[] = []
   let inEvidenceSection = false
+  let evidenceLevel = 0
+  let inTableAfterHeader = false
   for (const entry of scanMarkdownLines(record)) {
     if (entry.inFence) continue
-    if (/^#{1,3}\s+/u.test(entry.trimmed)) {
-      inEvidenceSection = isEvidenceHeading(entry.trimmed)
+    const headingMatch = /^(#{1,5})\s+/u.exec(entry.trimmed)
+    if (headingMatch !== null) {
+      const level = (headingMatch[1] ?? '#').length
+      inTableAfterHeader = false
+      if (level <= 4 && isEvidenceHeading(entry.trimmed)) {
+        inEvidenceSection = true
+        evidenceLevel = level
+      } else if (level <= evidenceLevel) {
+        inEvidenceSection = false
+        evidenceLevel = 0
+      }
       continue
     }
     if (!inEvidenceSection) continue
     const bullet = /^\s*(?:[-*•]|\d+[.)])\s+(.+)$/u.exec(entry.raw)
-    if (bullet === null) continue
-    const body = bullet[1]?.trim() ?? ''
-    if (body === '') continue
-
-    let rawTarget: string | undefined
-    let claim = body
-    const linkMatch = /\[([^\]]+)\]\(([^)\n]+)\)/u.exec(body)
-    if (linkMatch !== null) {
-      rawTarget = (linkMatch[2] ?? '').trim().replace(/\s+(?:"[^"]*"|'[^']*')\s*$/u, '').trim()
-      if (rawTarget.startsWith('<') && rawTarget.endsWith('>')) rawTarget = rawTarget.slice(1, -1).trim()
-      claim = (linkMatch[1] ?? rawTarget).trim()
-    } else {
-      const dashLead = new RegExp(
-        [
-          '^((?:`[^`]+`|\\*\\*[^*]+\\*\\*|https?://\\S+',
-          '|[\\p{L}\\p{N}_./-]+\\.[A-Za-z0-9]{1,8}(?:(?::L\\d+(?:-L?\\d+)?|#[^\\s]+))?',
-          '|[\\p{L}\\p{N}_./-]+))\\s+[—–-]\\s+(.+)$',
-        ].join(''),
-        'u',
-      ).exec(body)
-      if (dashLead !== null) {
-        rawTarget = dashLead[1] ?? body
-        claim = (dashLead[2] ?? rawTarget).trim()
-      } else {
-        const colonMatch = new RegExp(
-          [
-            '^((?:`[^`]+`|\\*\\*[^*]+\\*\\*|https?://[^\\s:]+',
-            '|(?:[\\p{L}\\p{N}_./-]+/[\\p{L}\\p{N}_./-]+|[\\p{L}\\p{N}_./-]+\\.[A-Za-z0-9]{1,8})',
-            '(?:(?::L\\d+(?:-L?\\d+)?|#[^\\s:：]+))?))\\s*[:：]\\s*(.+)$',
-          ].join(''),
-          'iu',
-        ).exec(body)
-        if (colonMatch !== null) {
-          rawTarget = colonMatch[1] ?? body
-          claim = (colonMatch[2] ?? rawTarget).trim()
+    if (bullet !== null) {
+      inTableAfterHeader = false
+      const body = bullet[1]?.trim() ?? ''
+      if (body === '') continue
+      citations.push(...extractCitationsFromText(body, true))
+      continue
+    }
+    if (entry.trimmed.startsWith('|') && entry.trimmed.includes('|', 1)) {
+      const cells = entry.trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim())
+      if (cells.length >= 2 && cells.every(c => /^:?-{2,}:?$/u.test(c))) {
+        inTableAfterHeader = true
+        continue
+      }
+      if (!inTableAfterHeader) continue
+      const rowClaim = cells[0] ?? ''
+      for (const cell of cells) {
+        const cellLinks = extractCitationsFromText(cell, false)
+        if (cellLinks.length > 0) {
+          citations.push(...cellLinks)
         } else {
-          const backtickTarget = new RegExp(
-            '`((?:https?://[^`\\s]+|[\\p{L}\\p{N}_./-]+\\.[A-Za-z0-9]{1,8}(?:(?::L\\d+(?:-L?\\d+)?|#[^\\s`]+))?))`',
-            'u',
-          ).exec(body)
-          if (backtickTarget !== null) {
-            rawTarget = backtickTarget[1] ?? body
-          } else {
-            const urlTarget = /(https?:\/\/[^\s)）\]>]+)/iu.exec(body)
-            rawTarget = urlTarget?.[1] ?? body
+          for (const m of cell.matchAll(TABLE_CELL_FILE_RE)) {
+            const target = cleanTarget(m[0])
+            if (target !== '') citations.push({ target, claim: rowClaim === '' ? target : rowClaim })
           }
         }
       }
+      continue
     }
-    const target = cleanTarget(rawTarget)
-    if (target === '') continue
-    citations.push({ target, claim: claim === '' ? target : claim })
+    inTableAfterHeader = false
   }
   return citations
 }

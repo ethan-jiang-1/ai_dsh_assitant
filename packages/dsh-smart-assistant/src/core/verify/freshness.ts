@@ -7,8 +7,42 @@
  * @module src/core/verify/freshness
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
 import { isInsideDir, resolveCanonicalSync } from '../ifc/paths.ts'
+
+const MAX_FRESHNESS_HASH_BYTES = 16 * 1024 * 1024
+const FRESHNESS_CHUNK_BYTES = 64 * 1024
+
+function sha256FileBounded(
+  absPath: string,
+): { readonly ok: true; readonly hash: string } | { readonly ok: false; readonly reason: string } {
+  let fd: number | undefined
+  try {
+    const st = statSync(absPath)
+    if (!st.isFile()) return { ok: false, reason: 'not a regular file' }
+    if (st.size > MAX_FRESHNESS_HASH_BYTES) {
+      return { ok: false, reason: `file exceeds ${String(MAX_FRESHNESS_HASH_BYTES)} byte hash limit` }
+    }
+    fd = openSync(absPath, 'r')
+    const hash = createHash('sha256')
+    const buf = Buffer.allocUnsafe(FRESHNESS_CHUNK_BYTES)
+    let total = 0
+    while (total <= MAX_FRESHNESS_HASH_BYTES) {
+      const n = readSync(fd, buf, 0, FRESHNESS_CHUNK_BYTES, null)
+      if (n <= 0) break
+      total += n
+      if (total > MAX_FRESHNESS_HASH_BYTES) return { ok: false, reason: `file grew beyond ${String(MAX_FRESHNESS_HASH_BYTES)} byte hash limit` }
+      hash.update(buf.subarray(0, n))
+    }
+    return { ok: true, hash: hash.digest('hex') }
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd) } catch { /* ignore */ }
+    }
+  }
+}
 
 /** File fingerprint recorded at analysis time for deliverable source freshness verification. */
 export interface SourceFingerprint {
@@ -52,8 +86,9 @@ export function snapshotSourceFiles(workspace: string, paths: readonly string[])
     try {
       const st = statSync(abs)
       if (!st.isFile()) continue
-      const sha256 = createHash('sha256').update(readFileSync(abs)).digest('hex')
-      out.push({ path: p, mtimeMs: Math.trunc(st.mtimeMs), sha256 })
+      const hashed = sha256FileBounded(abs)
+      if (!hashed.ok) continue
+      out.push({ path: p, mtimeMs: Math.trunc(st.mtimeMs), sha256: hashed.hash })
     } catch {
       // Unreadable or vanished mid-scan: skip snapshotting safely.
     }
@@ -82,7 +117,13 @@ export function checkSourceFreshness(
         staleCount += 1
         continue
       }
-      const currentSha256 = createHash('sha256').update(readFileSync(abs)).digest('hex')
+      const hashed = sha256FileBounded(abs)
+      if (!hashed.ok) {
+        entries.push({ path: snap.path, status: 'unreadable', reason: hashed.reason })
+        staleCount += 1
+        continue
+      }
+      const currentSha256 = hashed.hash
       if (currentSha256 !== snap.sha256) {
         entries.push({ path: snap.path, status: 'modified', currentSha256 })
         staleCount += 1

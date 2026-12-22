@@ -9,15 +9,21 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { deflateSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CabinetKnowledgeIndex,
   assessSeatVerification,
   checkCitations,
+  checkDecisionMemo,
+  citationsFromRecord,
   crossCheckDeclaredNumbers,
   documentPrintsNumber,
   extractDocumentNumbers,
+  extractDocumentText,
   numbersMatchWithinTolerance,
   readCitedSource,
+  resolveCitationWorkspacePaths,
 } from 'cabinet-core'
 import { createMulberry32, pickOne, randInt } from './helpers/seeded-prng.ts'
 
@@ -179,5 +185,210 @@ describe('verify number trust invariants (parse-and-compare)', () => {
       expect(readRes.ok, `readCitedSource(${c.target})`).toBe(c.expectedOk)
       expect(citeOk, `parity(${c.target})`).toBe(readRes.ok)
     }
+  })
+
+  it('BUG-915 / BUG-916 / BUG-917: rejects lowercase/compound SI suffixes, guards paren footnotes & (-500)万元, and bounds slash/YM/US dates', () => {
+    // BUG-915: shorthand suffixes never prove the bare mantissa
+    for (const text of ['$5k', '$5m', '$5b', '$5T', '$5bn', '$5mn', '$5MM']) {
+      expect(extractDocumentNumbers(`营收 ${text}`), text).toEqual([])
+      expect(assessSeatVerification({
+        documentText: `营收 ${text}`,
+        declared: [{ label: 'rev', value: 5, kind: 'figure' }],
+      }).trust, text).toBe('seat-declared')
+    }
+
+    // BUG-916: (-500)万元 -> -5,000,000; footnote/appendix references ignored (incl. signed/chained)
+    expect(extractDocumentNumbers('(-500)万元')).toEqual([-5_000_000])
+    expect(extractDocumentNumbers('详见注(1)，参考附录(2)，表(3)，注(-1)，Note (-1)，注(1)至(2)')).toEqual([])
+
+    // BUG-917: YYYY-MM (with optional clock) and MM/DD/YYYY suppressed; 1200/12 ratio preserved
+    expect(extractDocumentNumbers('2026-12')).toEqual([])
+    expect(extractDocumentNumbers('2026-12 12:00')).toEqual([])
+    expect(extractDocumentNumbers('12/31/2026')).toEqual([])
+    expect(extractDocumentNumbers('单价 1200/12 = 100')).toEqual([1200, 12, 100])
+  })
+
+  it('BUG-914 / BUG-922 / BUG-923: returns all citation candidates, extracts multi-link/table/H4 citations, and inspects every placeholder on a line', () => {
+    // BUG-914: resolveCitationWorkspacePaths returns both literal `%20` and decoded space candidates
+    const base = mkdtempSync(join(tmpdir(), 'verify-s4-'))
+    tempDirs.push(base)
+    mkdirSync(join(base, 'dir%20a'), { recursive: true })
+    writeFileSync(join(base, 'dir a'), 'line 1\nline 2\n', 'utf8')
+    const candidates = resolveCitationWorkspacePaths(base, 'dir%20a')
+    expect(candidates).toContain(join(base, 'dir%20a'))
+    expect(candidates).toContain(join(base, 'dir a'))
+
+    // BUG-922: multi-link + mixed plain file, Markdown tables (incl. %20, excluding prose tokens), and #### / #####
+    const multiCits = citationsFromRecord([
+      '## Evidence',
+      '- [ok](a.md) and [fake](missing.md) plus trailing.md',
+      '#### 证据明细',
+      '| Claim | Value | Source |',
+      '|---|---|---|',
+      '| Growth | Node.js U.S. example.com | dir%20a/.env:L1-L1 |',
+      '#### After Evidence',
+      '- [ignored](after-h4.md)',
+    ].join('\n'))
+    expect(multiCits.map(c => c.target)).toEqual(['a.md', 'missing.md', 'trailing.md', 'dir%20a/.env:L1-L1'])
+
+    // BUG-923: independent clause check — leading bare X%, two-clause TBD/待补, and compliant TBD citing TODO
+    const memo = checkDecisionMemo([
+      '# T',
+      '## 事实',
+      'fact',
+      '## 假设',
+      'assumption',
+      '## 备选方案',
+      'options',
+      '## 建议',
+      'TBD: 缺 2025 年总额，需财务补；另外利润率 X%，TODO',
+      'X% 利润率 TBD: 缺 2025 总额，由财务补',
+      'TBD: 缺数据；待补：需财务补齐下周交',
+      'TBD: 缺 2025 年总额，由财务补（详见 TODO 清单）',
+      '## 未决问题',
+      'questions',
+    ].join('\n'))
+    expect(memo.kind).toBe('ok')
+    if (memo.kind === 'ok') {
+      expect(memo.value.backfills.map(b => b.line)).toEqual([9, 10, 11, 12])
+      expect(memo.value.placeholders.map(p => [p.line, p.match])).toEqual([
+        [9, 'X%'],
+        [9, 'TODO'],
+        [10, 'X%'],
+        [11, 'TBD'],
+      ])
+    }
+  })
+
+  it('BUG-918 / BUG-919 / BUG-921: parses unclosed XML in linear time, keeps PDF budget across stray 0x78 stream, and sets SQLite busy_timeout without deleting DB on busy', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'verify-s4-io-'))
+    tempDirs.push(base)
+
+    // BUG-919: invalid payload with a valid RFC 1950 zlib header (0x78 0x9c) MUST hit inflateWithinBudget
+    // and NOT poison the document budget so Page 2 FlateDecode still extracts.
+    const page2Compressed = deflateSync(Buffer.from('BT (Secret Page 2) Tj ET', 'latin1'))
+    const pdfBuf = Buffer.concat([
+      Buffer.from('%PDF-1.4\n1 0 obj\n<< /Length 7 >>\nstream\n', 'latin1'),
+      Buffer.from([0x78, 0x9c, 0xff, 0xff, 0x01, 0x02, 0x03]),
+      Buffer.from('\nendstream\nendobj\n2 0 obj\n<< /Filter /FlateDecode /Length ', 'latin1'),
+      Buffer.from(`${page2Compressed.length} >>\nstream\n`, 'latin1'),
+      page2Compressed,
+      Buffer.from('\nendstream\nendobj\n%%EOF\n', 'latin1'),
+    ])
+    const pdfPath = join(base, 'stray-x.pdf')
+    writeFileSync(pdfPath, pdfBuf)
+    const pdfRes = extractDocumentText(pdfPath)
+    expect(pdfRes.ok).toBe(true)
+    if (pdfRes.ok) expect(pdfRes.content).toContain('Secret Page 2')
+
+    // BUG-921: CabinetKnowledgeIndex sets PRAGMA busy_timeout = 5000 and does NOT unlink DB on SQLITE_BUSY
+    const dbPath = join(base, 'kb.db')
+    const colDir = join(base, 'col')
+    mkdirSync(colDir, { recursive: true })
+    writeFileSync(join(colDir, 'doc.md'), '# Note\nBounded streaming hash verification token.\n', 'utf8')
+    const index = new CabinetKnowledgeIndex(dbPath)
+    try {
+      const search = await index.search({
+        query: 'Bounded streaming hash',
+        collections: [{
+          id: 'c1',
+          title: 'Col',
+          description: '',
+          scope: 'mount',
+          path: colDir,
+          rootPath: colDir,
+          classification: 'internal',
+          trust: 'curated',
+          untrustedFiles: [],
+          readOnly: true,
+          docCount: 1,
+          source: 'seat',
+        }],
+      })
+      expect(search.backend).toBe('sqlite-fts5')
+      expect(search.hits.length).toBeGreaterThan(0)
+    } finally {
+      index.close()
+    }
+    const { DatabaseSync } = await import('node:sqlite')
+    const blocker = new DatabaseSync(dbPath)
+    try {
+      blocker.exec('BEGIN EXCLUSIVE')
+      // A fresh reader must survive lock contention without deleting kb.db.
+      const reader = new CabinetKnowledgeIndex(dbPath)
+      try {
+        const res = await reader.search({
+          query: 'Bounded',
+          collections: [{
+            id: 'c1',
+            title: 'Col',
+            description: '',
+            scope: 'mount',
+            path: colDir,
+            rootPath: colDir,
+            classification: 'internal',
+            trust: 'curated',
+            untrustedFiles: [],
+            readOnly: true,
+            docCount: 1,
+            source: 'seat',
+          }],
+        })
+        expect(res.hits.length).toBeGreaterThan(0)
+      } finally {
+        reader.close()
+      }
+      const row = blocker.prepare('PRAGMA application_id').get() as { application_id?: number }
+      expect(row.application_id).toBe(0x4341424B)
+    } finally {
+      try { blocker.exec('ROLLBACK') } catch { /* ignore */ }
+      blocker.close()
+    }
+    // BUG-918: unclosed `<c>` tags in an OOXML sheet must finish in linear time (not O(N^2))
+    const makeStoredZip = (entries: ReadonlyArray<{ readonly name: string; readonly data: Buffer }>): Buffer => {
+      const locals: Buffer[] = []
+      const central: Buffer[] = []
+      let offset = 0
+      for (const e of entries) {
+        const nameBuf = Buffer.from(e.name, 'utf8')
+        const lh = Buffer.alloc(30)
+        lh.writeUInt32LE(0x04034b50, 0)
+        lh.writeUInt16LE(20, 4)
+        lh.writeUInt32LE(e.data.length, 18)
+        lh.writeUInt32LE(e.data.length, 22)
+        lh.writeUInt16LE(nameBuf.length, 26)
+        locals.push(lh, nameBuf, e.data)
+        const ch = Buffer.alloc(46)
+        ch.writeUInt32LE(0x02014b50, 0)
+        ch.writeUInt16LE(20, 4)
+        ch.writeUInt16LE(20, 6)
+        ch.writeUInt32LE(e.data.length, 20)
+        ch.writeUInt32LE(e.data.length, 24)
+        ch.writeUInt16LE(nameBuf.length, 28)
+        ch.writeUInt32LE(offset, 42)
+        central.push(ch, nameBuf)
+        offset += 30 + nameBuf.length + e.data.length
+      }
+      const cdSize = central.reduce((s, b) => s + b.length, 0)
+      const eocd = Buffer.alloc(22)
+      eocd.writeUInt32LE(0x06054b50, 0)
+      eocd.writeUInt16LE(entries.length, 8)
+      eocd.writeUInt16LE(entries.length, 10)
+      eocd.writeUInt32LE(cdSize, 12)
+      eocd.writeUInt32LE(offset, 16)
+      return Buffer.concat([...locals, ...central, eocd])
+    }
+    const xlsxPath = join(base, 'unclosed.xlsx')
+    writeFileSync(xlsxPath, makeStoredZip([
+      {
+        name: 'xl/worksheets/sheet1.xml',
+        data: Buffer.from(`<worksheet><sheetData><row r="1">${'<c>'.repeat(30_000)}</row></sheetData></worksheet>`, 'utf8'),
+      },
+    ]))
+    const t0 = performance.now()
+    const xlsxRes = extractDocumentText(xlsxPath)
+    const elapsedMs = performance.now() - t0
+    expect(xlsxRes.ok).toBe(true)
+    expect(elapsedMs).toBeLessThan(250)
   })
 })

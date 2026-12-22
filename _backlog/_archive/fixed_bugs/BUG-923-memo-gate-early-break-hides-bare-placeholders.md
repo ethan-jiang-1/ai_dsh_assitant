@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-923：checkDecisionMemo 同行首个占位匹配即 break，合规 TBD 回填掩盖同行裸 X% / TODO
 
-> 严重级别：P1（核验门禁漏检 / 假绿）｜发现：2026-12-23（Round-6 对抗审计 · contract）｜状态：排查中
+> 严重级别：P1（核验门禁漏检 / 假绿）｜发现：2026-12-23（Round-6 对抗审计 · contract）｜状态：已修 ｜ 审查：agent — S4 4-shot 对抗复核抓出 #1–#9（1200/12 年份约束、openDbInner busy_timeout 与数字 errcode、多 md 列表假降级、TABLE_CELL_FILE_RE %20 与散文误报及 H5、memo-gate 前向掩盖与 TODO、注(-1)/注(1)至(2)、dictSlice 1024B、假绿测试加固）已当场修齐 ｜ 去向：none
 
 ## 抓法
 读码审计 `packages/dsh-smart-assistant/src/core/verify/memo-gate.ts:178-189` 并实跑 Node 24 探针。
@@ -26,3 +26,9 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A：移除 `break` 并用全局正则逐个匹配、逐个独立判定（仅被回填说明覆盖的具体匹配计入 `backfills`，其余计入 `placeholders`）（代价：需确认同一子串不被多重正则重复报）。
 - 方案 B：保持单次 `break` 但要求同行不得出现第二个占位模式（代价：报错定位不如逐项准确）。
+
+## 修好定义
+- 值域：`tests/core/verify-invariants.spec.ts` — 覆盖前置裸 `X%`、双分句 `TBD: 缺数据；待补：...` 与合规 `TBD:` 引用 `TODO` 清单。
+- 表示：同上 `it()`。
+- 时序：不适用 + 理由：纯行级结构检查。
+- 相反证据：既有 `round4-r4-verify-memo.spec.ts` 全绿。

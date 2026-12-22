@@ -16,7 +16,7 @@
  * @module src/core/knowledge/index-engine
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, closeSync, readSync, rmSync, statSync } from 'node:fs'
 import { dirname, extname, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { tokenizeLexical, tokenizeLexicalStream } from '../brain/recall.ts'
@@ -30,6 +30,45 @@ export type { KnowledgeSearchHit } from '../types.ts'
 /** SQLite application id ('CABK') identifying disposable Cabinet KB derived caches. */
 export const CABINET_KB_SQLITE_APPLICATION_ID = 0x4341424B
 export const CABINET_KB_SQLITE_SCHEMA_VERSION = 5
+
+const MAX_HASH_BYTES = 16 * 1024 * 1024
+const HASH_CHUNK_BYTES = 64 * 1024
+
+function hashFileBoundedSync(filePath: string): string | undefined {
+  let fd: number | undefined
+  try {
+    const st = statSync(filePath)
+    if (!st.isFile() || st.size > MAX_HASH_BYTES) return undefined
+    fd = openSync(filePath, 'r')
+    const hash = createHash('sha256')
+    const buf = Buffer.allocUnsafe(HASH_CHUNK_BYTES)
+    let total = 0
+    while (total <= MAX_HASH_BYTES) {
+      const read = readSync(fd, buf, 0, HASH_CHUNK_BYTES, null)
+      if (read <= 0) break
+      total += read
+      if (total > MAX_HASH_BYTES) return undefined
+      hash.update(buf.subarray(0, read))
+    }
+    return hash.digest('hex')
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd) } catch { /* ignore */ }
+    }
+  }
+}
+
+function isSqliteCorruptionError(err: unknown): boolean {
+  const errcode = err instanceof Error && 'errcode' in err ? (err as { errcode?: unknown }).errcode : undefined
+  // node:sqlite exposes numeric errcode: 11 = SQLITE_CORRUPT, 26 = SQLITE_NOTADB (5 = SQLITE_BUSY).
+  if (errcode === 11 || errcode === 26) return true
+  if (errcode === 5 || errcode === 6) return false
+  const codeText = typeof errcode === 'string' ? errcode : ''
+  const msg = err instanceof Error ? err.message : String(err)
+  return /SQLITE_CORRUPT|SQLITE_NOTADB|database disk image is malformed|file is not a database/iu.test(`${codeText} ${msg}`)
+}
 
 /** Raised when the configured kb-index path is a database this package must not touch (BUG-702). */
 class ForeignKnowledgeIndexError extends Error {}
@@ -463,6 +502,10 @@ export class CabinetKnowledgeIndex {
       }
       const db = new DatabaseSyncCtor(this.dbPath)
       try {
+        if (this.dbPath !== ':memory:') {
+          // Set busy_timeout FIRST so initial PRAGMA/sqlite_master reads wait instead of throwing SQLITE_BUSY.
+          db.exec('PRAGMA busy_timeout = 5000')
+        }
         const appRow = db.prepare('PRAGMA application_id').get() as { application_id?: number } | undefined
         const verRow = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined
         const appId = appRow?.application_id ?? 0
@@ -551,7 +594,7 @@ export class CabinetKnowledgeIndex {
         this.sqliteUnavailable = true
         return undefined
       }
-      if (this.dbPath !== ':memory:') {
+      if (this.dbPath !== ':memory:' && isSqliteCorruptionError(error)) {
         removeDbFiles(this.dbPath)
         try {
           return adopt(tryInit())
@@ -609,15 +652,12 @@ export class CabinetKnowledgeIndex {
       currentKeys.add(docKey)
       const prev = existing.get(docKey)
       // BUG-788: mtime/size are not content proof (same-length rewrites with a restored mtime never
-      // re-indexed). Compare the content hash so an externally rewritten document self-heals.
-      let contentHash: string
-      try {
-        contentHash = createHash('sha256').update(readFileSync(file.absolutePath)).digest('hex')
-      } catch {
-        contentHash = ''
-      }
+      // re-indexed). Compare the bounded streaming content hash so an externally rewritten document
+      // self-heals without loading arbitrarily large files into memory (BUG-921).
+      const contentHash = hashFileBoundedSync(file.absolutePath) ?? ''
       if (
         prev !== undefined
+        && contentHash !== ''
         && prev.absPath === file.absolutePath
         && prev.contentHash === contentHash
       ) {
@@ -770,9 +810,13 @@ export class CabinetKnowledgeIndex {
           })
         }
         return { backend: 'sqlite-fts5', indexedFiles: files.length, hits }
-      } catch {
-        this.close()
-        removeDbFiles(this.dbPath)
+      } catch (err) {
+        // BUG-921: only unlink the WAL database on actual corruption — never delete a live DB on
+        // transient SQLITE_BUSY / lock contention or I/O errors.
+        if (isSqliteCorruptionError(err)) {
+          this.close()
+          removeDbFiles(this.dbPath)
+        }
       }
     }
 

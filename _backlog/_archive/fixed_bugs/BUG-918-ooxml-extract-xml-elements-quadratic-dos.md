@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-918：extractXmlElements 面对未闭合 OOXML 标签存在 O(N²) 同步正则 DoS
 
-> 严重级别：P1（DoS / 事件循环冻结）｜发现：2026-12-23（Round-6 对抗审计 · contract）｜状态：排查中
+> 严重级别：P1（DoS / 事件循环冻结）｜发现：2026-12-23（Round-6 对抗审计 · contract）｜状态：已修 ｜ 审查：agent — S4 4-shot 对抗复核抓出 #1–#9（1200/12 年份约束、openDbInner busy_timeout 与数字 errcode、多 md 列表假降级、TABLE_CELL_FILE_RE %20 与散文误报及 H5、memo-gate 前向掩盖与 TODO、注(-1)/注(1)至(2)、dictSlice 1024B、假绿测试加固）已当场修齐 ｜ 去向：none
 
 ## 抓法
 读码审计 `src/core/verify/document-reader.ts:255-262` 并由 Squad B 在 Node 24 基准实测。
@@ -27,3 +27,9 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A：对每个 tag 改用单遍 O(N) 扫描（若某 `tag` 从当前位置往后未见任何 `</tag>`，直接提前结束循环）（代价：极小且彻底根治）。
 - 方案 B：叠加最大标签数预算上限（代价：仍对恶意中等文件浪费 CPU）。
+
+## 修好定义
+- 值域：`tests/core/verify-invariants.spec.ts` — 合成真实 stored `.xlsx` 含 30,000 个未闭合 `<c>` 标签，实测耗时远低于 250 ms。
+- 表示：同上 `it()`。
+- 时序：不适用 + 理由：单遍 O(N) 扫描。
+- 相反证据：既有 `round4-r4-verify-reader.spec.ts` 与 `document-reader-limits.spec.ts` 全绿。

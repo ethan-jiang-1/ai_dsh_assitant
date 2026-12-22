@@ -12,7 +12,7 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { readMatchingHostVerificationReceipt } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
-import { listDeliverableBundles } from '../../packages/dsh-smart-assistant/src/host/routes/deliverable-routes.ts'
+import { handleDeliverable, listDeliverableBundles } from '../../packages/dsh-smart-assistant/src/host/routes/deliverable-routes.ts'
 import { readDeliverableFile } from 'cabinet-core'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
@@ -115,5 +115,55 @@ describe('Round-4 R4 verify host receipts', () => {
     const item = listed.find(entry => entry.dir === 'deliverables/r4-bigseat')
     expect(item?.verificationTrust).toBe('host-recomputed')
     expect(item?.verified).toBe(true)
+  })
+
+  it('BUG-909: handleDeliverable does not stamp README.md host-recomputed receipt onto another unverified file in the same dir', async () => {
+    const { h, agent } = await harnessWithChief()
+    const dir = join(h.deskDir, 'deliverables', 'r6-909')
+    mkdirSync(dir, { recursive: true })
+    const readme = '# Verified README\n\n营收 1,500 万元。\n'
+    const draft = '# Unverified Appendix\n\n伪造数字 999,999 元。\n'
+    writeFileSync(join(dir, 'README.md'), readme, 'utf8')
+    writeFileSync(join(dir, 'appendix-draft.md'), draft, 'utf8')
+
+    const res = await verify(h, agent, 'r6-909-verify', {
+      file_path: 'deliverables/r6-909/README.md',
+      figures: [{ label: '营收', value: 15_000_000, script: '10000000+5000000' }],
+    })
+    expect((res.value as { ok: boolean }).ok).toBe(true)
+
+    const readmeResp = handleDeliverable(h.host, new Request('http://local/api/cabinet.deliverable?dir=deliverables/r6-909&file=README.md'))
+    const readmeJson = await readmeResp.json() as { verification?: { trust?: string } }
+    expect(readmeJson.verification?.trust).toBe('host-recomputed')
+
+    const draftResp = handleDeliverable(h.host, new Request('http://local/api/cabinet.deliverable?dir=deliverables/r6-909&file=appendix-draft.md'))
+    const draftJson = await draftResp.json() as { verification?: { trust?: string } }
+    expect(draftJson.verification).toBeUndefined()
+
+    // Normal-path regression: listDeliverableBundles keeps the verified badge on multi-markdown bundles.
+    const listed = listDeliverableBundles(h.host.dataDir, h.host.deskDir, h.host.getManifest().seats)
+    const entry = listed.find(item => item.dir === 'deliverables/r6-909')
+    expect(entry?.verified).toBe(true)
+    expect(entry?.verificationTrust).toBe('host-recomputed')
+  })
+
+  it('BUG-914: verify_deliverable guards ALL decoded citation candidates when dir%20a directory masks dir a file', async () => {
+    const { h, agent } = await harnessWithChief()
+    const dir = join(h.deskDir, 'deliverables', 'r6-914')
+    mkdirSync(join(dir, 'dir%20a'), { recursive: true })
+    // Place a sensitive `.env` inside `dir a` (Wait: hard guard denies `.env` reads for all seats!)
+    mkdirSync(join(dir, 'dir a'), { recursive: true })
+    writeFileSync(join(dir, 'dir a', '.env'), 'SECRET=1\n', 'utf8')
+    writeFileSync(
+      join(dir, 'README.md'),
+      '# Report\n\n## Evidence\n| Claim | Source |\n|---|---|\n| secret | dir%20a/.env:L1-L1 |\n',
+      'utf8',
+    )
+    const res = await verify(h, agent, 'r6-914-verify', {
+      file_path: 'deliverables/r6-914/README.md',
+    })
+    const val = res.value as { ok: boolean; issues: string[] }
+    expect(val.ok).toBe(false)
+    expect(val.issues.join('\n')).toContain('refused by hard guard')
   })
 })

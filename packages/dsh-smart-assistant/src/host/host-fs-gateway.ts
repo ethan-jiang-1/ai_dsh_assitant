@@ -299,12 +299,20 @@ export function readMatchingHostVerificationReceipt(
   dir: string,
   currentDocumentTexts: string | readonly string[],
   readVerifiedFile?: (fileName: string) => string | undefined,
+  activeFileName?: string,
 ): HostVerificationReceipt | undefined {
   const key = normalizeReceiptDir(dir)
   if (key === '') return undefined
   const ledger = loadReceiptsMap(dataDir)
   const entry = ledger[key]
   if (entry === undefined || !Array.isArray(entry.rows) || entry.rows.length === 0) return undefined
+  // BUG-909: never stamp a receipt recorded for README.md onto a different file (e.g. appendix-draft.md)
+  // in the same deliverable directory.
+  if (entry.fileName !== undefined && activeFileName !== undefined) {
+    const normEntry = entry.fileName.replaceAll('\\', '/').replace(/^\.\/+/, '')
+    const normActive = activeFileName.replaceAll('\\', '/').replace(/^\.\/+/, '')
+    if (normEntry !== normActive) return undefined
+  }
   if (entry.fileName !== undefined && readVerifiedFile !== undefined) {
     const exactText = readVerifiedFile(entry.fileName)
     if (exactText !== undefined) {

@@ -40,7 +40,7 @@ const RELATIVE_TOLERANCE = 1e-9
 const VALID_COMMA_GROUPING_RE = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/u
 const LEADING_GAP_RE = /^[ \t\u00A0\u3000]*/u
 const SPACED_EXPONENT_RE = /^[eE][+-]?\d/u
-const SI_FINANCE_SUFFIX_RE = /^[KMB](?![A-Za-z])/u
+const SI_FINANCE_SUFFIX_RE = /^(?:[kmbt]|mn|bn|mm)(?![a-z])/iu
 const OTHER_CN_MAGNITUDE_RE = /^[兆千百十]/u
 const AFTER_WAN_COMPOUND_RE = /^[\d亿兆千百十]/u
 const AFTER_YI_COMPOUND_RE = /^[\d兆万千百十]/u
@@ -57,12 +57,17 @@ const DATE_TIME_SUFFIX = String.raw`(?:(?:T\s*)?\s*\d{1,2}:\d{2}(?::\d{2}(?:\.\d
 const DOCUMENT_NUMBER_SCAN_RE = new RegExp(
   [
     String.raw`\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?!\d|\.\d)`,
+    // BUG-917: ISO year-month (`2026-12`) must not leak year/month/time as numeric evidence.
+    String.raw`(?<!\d)(?:19|20|21)\d{2}-(?:0?[1-9]|1[0-2])${DATE_TIME_SUFFIX}(?!\d|-\d)`,
     // BUG-848: CJK dates (`2026年12月3日`, `2026年度`, `2026年12月3号`) and slash dates
     // (`2026/12/03`, `2026 / 12 / 03`, full-width `／`) are dates, not numeric evidence.
     // Bare month/day fragments (`12月`, `3日`) are matched too; a preceding-digit lookbehind
     // keeps `500 日元` / `3 个月` / `5 年` out of the date branches.
     String.raw`(?<!\d)\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?${DATE_TIME_SUFFIX}`,
-    String.raw`\d{4}\s*[/／]\s*\d{1,2}(?:\s*[/／]\s*\d{1,2})?${DATE_TIME_SUFFIX}(?!\d|\.\d)`,
+    // BUG-917: constrain slash-date years to 1900..2199, months to 1..12, days to 1..31 so ratios
+    // like `1200/12` stay intact, and also match US `MM/DD/YYYY` dates.
+    String.raw`(?<!\d)(?:19|20|21)\d{2}\s*[/／]\s*(?:0?[1-9]|1[0-2])(?:\s*[/／]\s*(?:0?[1-9]|[12]\d|3[01]))?${DATE_TIME_SUFFIX}(?!\d|\.\d)`,
+    String.raw`(?<!\d)(?:0?[1-9]|1[0-2])\s*[/／]\s*(?:0?[1-9]|[12]\d|3[01])\s*[/／]\s*(?:19|20|21)\d{2}${DATE_TIME_SUFFIX}(?!\d|\.\d)`,
     String.raw`(?<!\d)\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?`,
     String.raw`(?<!\d)\d{1,2}\s*(?:日|号)(?!\p{L})`,
     String.raw`\d+(?:\.\d+){2,}`,
@@ -77,9 +82,29 @@ function normalizeForNumberScan(text: string): string {
   // (`$100-$500`, `100-¥500`) remain attached to the preceding digit and stay rejected.
   norm = norm.replace(/-\s*[$¥€£￥]\s*(?=\d)/gu, '-')
   norm = norm.replace(/[$¥€£￥]\s*-\s*(?=\d)/gu, '-')
-  // Accounting parentheses denote negation in both directions (`(500) 万元` = -5,000,000, `(500e3)` = -500,000).
-  // Keep a leading space to isolate from preceding digits and no trailing space so post-paren units attach.
-  norm = norm.replace(/[（(]\s*[$¥€£￥]?\s*(\d+(?:,\d+)*(?:\.\d+)?(?:[eE][+-]?\d+)?(?:\s*(?:[万亿兆千百十](?:\s*(?:人民币|美元|港元|欧元|日元|英镑|元|圆|块))?|人民币|美元|港元|欧元|日元|英镑|元|圆|块))?)\s*[)）]/gu, ' -$1')
+  // BUG-916: skip footnote/reference prefixes (`注(1)`, `注(-1)`, `注(1)至(2)`, `附录(2)`, `表(3)`,
+  // `Note (-1)`), preserve explicit minus signs (`(-500)万元` -> ` -500万元`), and keep trailing units
+  // attached so `(-500)万元` and `(500) 万元` both evaluate to `-5,000,000`.
+  const NON_FINANCE_PAREN_PREFIX_RE = new RegExp(
+    '(?:注|表|图|附录|式|条|项|第|\\b(?:note|fig|figure|table|eq|appendix|sec|section))'
+    + '(?:\\s*(?:[（(]-?\\d+[)）]|至|到|和|及|、|,|，|-|~))*\\s*$',
+    'iu',
+  )
+  const PAREN_NUMBER_RE = new RegExp(
+    '[（(]\\s*(-?)\\s*[$¥€£￥]?\\s*(-?)\\s*'
+    + '(\\d+(?:,\\d+)*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?'
+    + '(?:\\s*(?:[万亿兆千百十](?:\\s*(?:人民币|美元|港元|欧元|日元|英镑|元|圆|块))?'
+    + '|人民币|美元|港元|欧元|日元|英镑|元|圆|块))?)\\s*[)）]',
+    'gu',
+  )
+  norm = norm.replace(
+    PAREN_NUMBER_RE,
+    (_full: string, _signA: string, _signB: string, inner: string, offset: number, source: string) => {
+      const before = source.slice(Math.max(0, offset - 24), offset)
+      if (NON_FINANCE_PAREN_PREFIX_RE.test(before)) return ' '
+      return ` -${inner}`
+    },
+  )
   return norm
 }
 

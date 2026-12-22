@@ -179,13 +179,50 @@ export function checkDecisionMemo(text: string): ReadResult<MemoVerdict> {
   const backfills: Backfill[] = []
   scanned.forEach((entry) => {
     if (entry.inFence) return
+    // BUG-923: collect EVERY placeholder hit sorted by offset, and evaluate each clause independently
+    // (bounded by the next `;`/`；` or next placeholder start) so a trailing compliant `TBD:` can never
+    // mask an earlier bare `X%`, and a compliant `TBD:` citing a `TODO` list in its reason stays valid.
+    const hits: Array<{ readonly start: number; readonly end: number; readonly text: string }> = []
     for (const pattern of PLACEHOLDER_PATTERNS) {
-      const match = pattern.exec(entry.raw)
-      if (match === null) continue
-      const backfill = classifyPlaceholder(entry.raw, match[0])
-      if (backfill !== undefined) backfills.push({ ...backfill, line: entry.lineNumber })
-      else placeholders.push({ line: entry.lineNumber, text: entry.trimmed, match: match[0] })
-      break
+      const globalFlags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`
+      const globalRe = new RegExp(pattern.source, globalFlags)
+      for (const match of entry.raw.matchAll(globalRe)) {
+        const start = match.index
+        const text = match[0]
+        const end = start + text.length
+        if (hits.some(h => start < h.end && end > h.start)) continue
+        hits.push({ start, end, text })
+      }
+    }
+    hits.sort((a, b) => a.start - b.start)
+    let skipUntil = -1
+    for (let i = 0; i < hits.length; i += 1) {
+      const hit = hits[i]
+      if (hit === undefined || hit.start < skipUntil) continue
+      const semiRel = entry.raw.slice(hit.end).search(/[;；]/u)
+      const clauseEnd = semiRel >= 0 ? hit.end + semiRel : entry.raw.length
+      const nextHit = hits[i + 1]
+      const candidateEnd = nextHit !== undefined && nextHit.start < clauseEnd ? nextHit.start : clauseEnd
+      const clauseText = entry.raw.slice(hit.start, clauseEnd)
+      const hasLeadingColon = entry.raw.slice(hit.end, hit.end + 2).includes(':')
+        || entry.raw.slice(hit.end, hit.end + 2).includes('：')
+      // If a marker itself opens a colon-delimited backfill in the same clause (no intervening `;`/`；`),
+      // accept it and consume embedded markers inside that clause's reason (e.g. `TBD: 缺总额，由财务补（详见 TODO 清单）`).
+      if (hasLeadingColon) {
+        const fullClauseBackfill = classifyPlaceholder(clauseText, hit.text)
+        if (fullClauseBackfill !== undefined) {
+          backfills.push({ ...fullClauseBackfill, line: entry.lineNumber })
+          skipUntil = clauseEnd
+          continue
+        }
+      }
+      // Otherwise classify strictly before the next placeholder (so `X% 利润率 TBD: ...` still fails X%).
+      const strictBackfill = classifyPlaceholder(entry.raw.slice(hit.start, candidateEnd), hit.text)
+      if (strictBackfill !== undefined) {
+        backfills.push({ ...strictBackfill, line: entry.lineNumber })
+        continue
+      }
+      placeholders.push({ line: entry.lineNumber, text: entry.trimmed, match: hit.text })
     }
   })
   return ok({ sectionsFound, headings: headingLines.map(entry => entry.raw), placeholders, backfills })

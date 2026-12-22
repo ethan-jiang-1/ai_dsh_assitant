@@ -33,20 +33,10 @@
 | [BUG-906](BUG-906-dispatch-circuit-broken-settlements-stranded.md) | P1 | audit | 排查中 | 熔断滞留的 pendingSettlements 永不刷新（onHumanMessage 未调用 flushSettlements） |
 | [BUG-907](BUG-907-host-ledgers-corrupt-fail-open-overwrite.md) | P1 | audit | 排查中 | 多宿主账本（conflicts/memory-proposals/routines/matters）损坏时按 [] 覆盖活文件 |
 | [BUG-908](BUG-908-noop-applied-proposal-revert-deletes-standing-memory.md) | P1 | audit | 排查中 | 重复确认/remember_preference noop 仍标 applied 且无 applyRecord，revert 误删既有常驻记忆 |
-| [BUG-909](BUG-909-deliverable-receipt-stamped-on-other-bundle-file.md) | P1 | audit | 排查中 | handleDeliverable 把 README.md 的 host-recomputed 收据错盖到同包内未核验的其他文件 |
 | [BUG-910](BUG-910-delete-routine-sync-race-orphan-schedule.md) | P1 | audit | 排查中 | deleteRoutine 未与 runSyncRoutineSchedules 串行化，竞态留下永不消失的孤儿原生 ctx.schedule 任务 |
 | [BUG-911](BUG-911-legacy-async-dispatch-followup-throw-sticks-active.md) | P1 | audit | 排查中 | 旧版根会话异步 cabinet_ask 在 followup() 同步抛错时无回滚，派单永久卡死 queued/running |
 | [BUG-912](BUG-912-dream-coordinator-truncated-apply-history-window.md) | P1 | audit | 排查中 | DreamCoordinator 仍以 listRecentApplies(100/200) 截断历史，导致旧 needs_attention 消失与 revertRunApplies 假成功 |
 | [BUG-913](BUG-913-matter-answer-pending-post-await-archived-race.md) | P1 | audit | 排查中 | MatterCoordinator.answerMatterPendingItems 在 await resolveAgent 后未复检 status === archived |
-| [BUG-914](BUG-914-citation-resolve-vs-check-parsegap.md) | P1 | contract | 排查中 | resolveCitationWorkspacePath 与 checkCitations 存在 ParseGap，dir%20a 目录可掩护 dir a 文件绕过硬拒与污点 |
-| [BUG-915](BUG-915-verification-trust-si-finance-suffix-spoof.md) | P1 | contract | 排查中 | extractDocumentNumbers 将 $5k/$5m/$5b/$5T/$5bn/$5mn/$5MM 误解析为 5，假数字获 host-recomputed |
-| [BUG-916](BUG-916-verification-trust-paren-unit-and-note-marker.md) | P1 | contract | 排查中 | extractDocumentNumbers 将 (-500)万元 错判为 -500 且将 注(1)/附录(2) 改写为负数 |
-| [BUG-917](BUG-917-verification-trust-ym-usdate-and-ratio-parse.md) | P1 | contract | 排查中 | extractDocumentNumbers 从 YYYY-MM 与 MM/DD/YYYY 漏出年份/数字，且将 1200/12 吞作日期 |
-| [BUG-918](BUG-918-ooxml-extract-xml-elements-quadratic-dos.md) | P1 | contract | 排查中 | extractXmlElements 面对未闭合 OOXML 标签存在 O(N²) 同步正则 DoS |
-| [BUG-919](BUG-919-pdf-non-zlib-0x78-stream-poisons-inflate-budget.md) | P1 | contract | 排查中 | PDF 中单个以 0x78 ("x") 开头的非 zlib 流毒死 InflateBudget，静默丢弃后续全部页面 |
-| [BUG-921](BUG-921-kb-index-unbounded-read-and-wal-unlink.md) | P1 | audit | 排查中 | CabinetKnowledgeIndex.syncFiles 与 freshness.ts 无界同步 readFileSync 致 OOM，且 SQLITE_BUSY 时删除活 WAL 库 |
-| [BUG-922](BUG-922-citations-from-record-drops-links-tables-h4.md) | P1 | contract | 排查中 | citationsFromRecord 丢弃同条第 2 个起链接且忽略 Markdown 表格与 #### 证据子节 |
-| [BUG-923](BUG-923-memo-gate-early-break-hides-bare-placeholders.md) | P1 | contract | 排查中 | checkDecisionMemo 同行首个占位匹配即 break，合规 TBD 回填掩盖同行裸 X% / TODO |
 | [BUG-924](BUG-924-export-seat-leaks-confidential-seat-knowledge.md) | P1 | audit | 排查中 | exportSeatPackage 忽略 seat.yaml 中的 confidential 声明，整树泄漏席位本地机密知识库 |
 | [BUG-925](BUG-925-import-seat-symlink-memory-overwrite-and-routines-wipe.md) | P1 | audit | 排查中 | importSeatPackage 零软链校验、静默覆写遗留 MEMORY/SOUL，且 unreadable/escaped routines 回落 [] 清空 |
 | [BUG-926](BUG-926-routines-silent-strip-schedule-and-drop.md) | P1 | contract | 排查中 | loadRoutines/parseRoutineSpec 静默剥离非法 schedule（含 GMT/+08:00）并丢弃畸形元素（BUG-861 邻格） |

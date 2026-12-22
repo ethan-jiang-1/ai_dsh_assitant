@@ -115,7 +115,16 @@ export function listDeliverableBundles(
       const fullReadmeContent = bundle.readmeContent === undefined
         ? undefined
         : readFullBundleText(deskDir, dirRel, 'README.md', bundle.readmeContent)
-      const verify = parseDeliverableVerification(dataDir, deskDir, dirRel, bundle.files, fullPrimaryText, fullReadmeContent)
+      // Bundle list view represents the bundle as a whole (do not filter out a README.md receipt when
+      // another markdown appendix sits alphabetically ahead of it).
+      const verify = parseDeliverableVerification(
+        dataDir,
+        deskDir,
+        dirRel,
+        bundle.files,
+        fullPrimaryText,
+        fullReadmeContent,
+      )
       const matchedById = verify?.authorSeatId ? seats.find(s => s.id === verify.authorSeatId) : undefined
       const matchedByLabel = verify?.authorLabel ? seats.find(s => s.displayName === verify.authorLabel) : undefined
       const authorSeatId = matchedById?.id ?? matchedByLabel?.id ?? verify?.authorSeatId
@@ -149,6 +158,7 @@ export function parseDeliverableVerification(
   files: readonly string[],
   documentText: string,
   readmeContent?: string,
+  activeFileName?: string,
 ): {
   readonly header?: string
   readonly rows: readonly DeliverableVerifyRow[]
@@ -163,7 +173,7 @@ export function parseDeliverableVerification(
   const hostReceipt = readMatchingHostVerificationReceipt(dataDir, dir, candidates, (fileName) => {
     const f = readDeliverableFileExact(deskDir, dir, fileName)
     return f.ok ? f.content : undefined
-  })
+  }, activeFileName)
   // BUG-409: an intact cryptographic host receipt outranks self-declared verification.json metadata.
   if (hostReceipt !== undefined) {
     let authorSeatId: string | undefined
@@ -356,7 +366,17 @@ export function handleDeliverable(host: CabinetHostService, request: Request): R
   const fullReadmeContent = bundle.readmeContent === undefined
     ? undefined
     : readFullBundleText(host.deskDir, dir, 'README.md', bundle.readmeContent)
-  const verification = parseDeliverableVerification(host.dataDir, host.deskDir, dir, bundle.files, fullPrimaryText, fullReadmeContent)
+  // Explicit `?file=` requests strictly enforce receipt fileName parity (`BUG-909`); default bundle
+  // opens pass `reqFile` (`undefined`) so multi-markdown bundles retain a verified README.md badge.
+  const verification = parseDeliverableVerification(
+    host.dataDir,
+    host.deskDir,
+    dir,
+    bundle.files,
+    fullPrimaryText,
+    fullReadmeContent,
+    reqFile,
+  )
   return jsonRes({
     ok: true,
     bundle,

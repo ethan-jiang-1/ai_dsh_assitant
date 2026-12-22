@@ -47,7 +47,7 @@ import {
   parseCitationLocator,
   queryHasCjk,
   resolveCanonicalSync,
-  resolveCitationWorkspacePath,
+  resolveCitationWorkspacePaths,
   resolveEffectiveCapabilities,
   runOfflineCalc,
   scoreLexicalText,
@@ -440,12 +440,18 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       if (/^https?:/iu.test(target)) return true
       const loc = parseCitationLocator(target)
       if (/^[a-z][a-z0-9+.-]*:/iu.test(loc.filePath)) return true
-      const absCited = resolveCitationWorkspacePath(baseWorkspace, loc.filePath)
-        ?? (isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath))
-      const denied = checkHardGuardSync(guardCtx, 'read', { file_path: absCited })
-      if (denied !== undefined) {
-        issues.push(`citation "${c.target}" refused by hard guard: ${denied}`)
-        return false
+      // BUG-914: guard EVERY candidate spelling `checkCitations` may probe, never just the first
+      // `existsSync` hit (a `dir%20a/` directory must never mask a fenced `dir a` file).
+      const candidatePaths = resolveCitationWorkspacePaths(baseWorkspace, loc.filePath)
+      const pathsToCheck = candidatePaths.length > 0
+        ? candidatePaths
+        : [isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath)]
+      for (const absCited of pathsToCheck) {
+        const denied = checkHardGuardSync(guardCtx, 'read', { file_path: absCited })
+        if (denied !== undefined) {
+          issues.push(`citation "${c.target}" refused by hard guard: ${denied}`)
+          return false
+        }
       }
       return true
     })
@@ -1114,15 +1120,19 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           if (/^https?:/iu.test(target)) continue
           const loc = parseCitationLocator(target)
           if (/^[a-z][a-z0-9+.-]*:/iu.test(loc.filePath)) continue
-          const absCited = resolveCitationWorkspacePath(baseWorkspace, loc.filePath)
-            ?? (isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath))
-          if (checkHardGuardSync(guardCtx, 'read', { file_path: absCited }) !== undefined) continue
-          const canonicalCited = resolveCanonicalSync(absCited, baseWorkspace)
-          if (host.isConfidentialReadTarget(canonicalCited, cwd, seat.id)) {
-            propagateSelfAndAncestorsTaint(host, sid, 'confidential', c.target, `subagent:${c.target}`)
-          }
-          if (host.isUntrustedReadTarget(canonicalCited, cwd, seat)) {
-            propagateSelfAndAncestorsTaint(host, sid, 'untrusted', c.target, `subagent:${c.target}`)
+          const candidatePaths = resolveCitationWorkspacePaths(baseWorkspace, loc.filePath)
+          const pathsToCheck = candidatePaths.length > 0
+            ? candidatePaths
+            : [isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath)]
+          for (const absCited of pathsToCheck) {
+            if (checkHardGuardSync(guardCtx, 'read', { file_path: absCited }) !== undefined) continue
+            const canonicalCited = resolveCanonicalSync(absCited, baseWorkspace)
+            if (host.isConfidentialReadTarget(canonicalCited, cwd, seat.id)) {
+              propagateSelfAndAncestorsTaint(host, sid, 'confidential', c.target, `subagent:${c.target}`)
+            }
+            if (host.isUntrustedReadTarget(canonicalCited, cwd, seat)) {
+              propagateSelfAndAncestorsTaint(host, sid, 'untrusted', c.target, `subagent:${c.target}`)
+            }
           }
         }
 

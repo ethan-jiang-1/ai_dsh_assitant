@@ -78,7 +78,11 @@ function createInflateBudget(): InflateBudget {
  * (flagged on the budget). The zip central directory may lie about sizes, so `maxOutputLength`
  * is the authoritative backstop.
  */
-export function inflateWithinBudget(payload: Buffer, budget: InflateBudget): Buffer | undefined {
+export function inflateWithinBudget(
+  payload: Buffer,
+  budget: InflateBudget,
+  options: { readonly chargeOnDecodeError?: boolean } = {},
+): Buffer | undefined {
   if (budget.remaining <= 0) {
     budget.exceeded = true
     return undefined
@@ -89,10 +93,15 @@ export function inflateWithinBudget(payload: Buffer, budget: InflateBudget): Buf
     budget.remaining -= data.length
     return data
   } catch (error) {
-    if ((error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') budget.exceeded = true
-    // BUG-683: a failed inflate still consumed the attempt. Charge the whole remaining budget so
-    // N hostile members cannot make us repeat this work N times (ERR_BUFFER_TOO_LARGE loop).
-    budget.remaining = 0
+    if ((error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') {
+      budget.exceeded = true
+      budget.remaining = 0
+      return undefined
+    }
+    // BUG-683: zip-entry decode failures still charge the remaining budget to prevent N× retry loops.
+    // BUG-919: PDF speculative zlib probes pass `chargeOnDecodeError: false` so one stray `0x78` byte
+    // in an uncompressed stream never poisons the entire document's budget.
+    if (options.chargeOnDecodeError !== false) budget.remaining = 0
     return undefined
   }
 }
@@ -257,8 +266,8 @@ function extractXmlElements(
     closeRe.lastIndex = openEnd + 1
     const close = closeRe.exec(xml)
     if (close === null) {
-      cursor = openEnd + 1
-      continue
+      // BUG-918: no closing tag exists anywhere to EOF — stopping immediately keeps scanning O(N).
+      break
     }
     out.push({ attrs, body: xml.slice(openEnd + 1, close.index) })
     cursor = close.index + close[0].length
@@ -447,6 +456,13 @@ function extractPdfTextFromBlock(body: string): string[] {
   return out
 }
 
+function hasValidZlibHeader(rawBuf: Buffer): boolean {
+  if (rawBuf.length <= 2) return false
+  const b0 = rawBuf[0] ?? 0
+  const b1 = rawBuf[1] ?? 0
+  return (b0 & 0x0f) === 8 && (b0 >> 4) <= 7 && (b1 & 0x20) === 0 && (b0 * 256 + b1) % 31 === 0
+}
+
 function extractPdfLines(buf: Buffer, budget: InflateBudget): string[] {
   const latin = buf.toString('latin1')
   const chunks: string[] = []
@@ -458,10 +474,20 @@ function extractPdfLines(buf: Buffer, budget: InflateBudget): string[] {
     const start = m.index + m[0].indexOf('\n') + 1
     const rawStr = m[1] ?? ''
     const rawBuf = buf.subarray(start, start + rawStr.length)
-    if (rawBuf.length > 2 && rawBuf[0] === 0x78) {
-      const inflated = inflateWithinBudget(rawBuf.subarray(2), budget)
-      if (inflated !== undefined) textBlobs.push(inflated.toString('latin1'))
-    } else if (rawStr.includes('BT')) {
+    const objMarker = latin.lastIndexOf('obj', m.index)
+    const dictStart = objMarker >= 0 && m.index - objMarker <= 1024 ? objMarker : Math.max(0, m.index - 1024)
+    const dictSlice = latin.slice(dictStart, m.index)
+    const declaresFlate = /\/FlateDecode\b/u.test(dictSlice)
+    // BUG-919: only probe zlib when the stream declares /FlateDecode or passes RFC 1950 header check,
+    // and never poison the whole document budget on a non-zlib decode error.
+    if (hasValidZlibHeader(rawBuf) && (declaresFlate || !/\/Filter\b/u.test(dictSlice))) {
+      const inflated = inflateWithinBudget(rawBuf.subarray(2), budget, { chargeOnDecodeError: false })
+      if (inflated !== undefined) {
+        textBlobs.push(inflated.toString('latin1'))
+        continue
+      }
+    }
+    if (rawStr.includes('BT')) {
       textBlobs.push(rawStr)
     }
   }
