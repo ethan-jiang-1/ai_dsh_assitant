@@ -722,6 +722,7 @@ export class CabinetGrowthCoordinator {
           fileName: input.fileName,
           sourceRef: input.sourceRef,
           ...(input.sourceCoordinate !== undefined ? { sourceCoordinate: input.sourceCoordinate } : {}),
+          sourceAnchor: this.host.deskDir,
           ...(input.supersedeOld !== false ? { supersedeStemSibling: true } : {}),
           indexMeta: {
             id: ingestTarget.collectionId,
@@ -904,6 +905,7 @@ export class CabinetGrowthCoordinator {
           fileName,
           ...(target.sourceRef !== undefined ? { sourceRef: target.sourceRef } : {}),
           ...(target.sourceCoordinate !== undefined ? { sourceCoordinate: target.sourceCoordinate } : {}),
+          sourceAnchor: this.host.deskDir,
           // BUG-809: the pending→confirm path must apply the same supersede semantics as apply-now.
           ...(edits?.supersedeOld !== false ? { supersedeStemSibling: true } : {}),
           indexMeta: {

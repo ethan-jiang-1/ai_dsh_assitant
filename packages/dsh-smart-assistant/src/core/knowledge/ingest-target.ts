@@ -23,6 +23,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
+import { resolveCanonicalSync } from '../ifc/paths.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
 import type { CabinetPresetId, KnowledgeTrust } from '../roster/types.ts'
 import {
@@ -56,7 +57,11 @@ interface CollectionsEntry {
   readonly path: string
 }
 
-function readIndexCollections(indexPath: string): { readonly id?: string; readonly entries: readonly CollectionsEntry[] } | undefined {
+function readIndexCollections(indexPath: string): {
+  readonly id?: string
+  readonly entries: readonly CollectionsEntry[]
+  readonly invalidShape?: boolean
+} | undefined {
   if (!existsSync(indexPath)) return undefined
   let parsed: unknown
   try {
@@ -68,9 +73,17 @@ function readIndexCollections(indexPath: string): { readonly id?: string; readon
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
   const doc = parsed as Record<string, unknown>
-  // BUG-786: invalid enum values fail closed exactly as in discovery — no permissive fallback.
-  if (hasUnknownKnowledgeEnum(doc)) return undefined
-  if (Array.isArray(doc.collections) && doc.collections.some(item => hasUnknownKnowledgeEnum(item))) return undefined
+  // BUG-852: same fail-closed shape rule as discovery — a present-but-non-array `collections`
+  // key is an unparseable declaration, never "no collections" (single-layout fallback).
+  if (Object.hasOwn(doc, 'collections') && !Array.isArray(doc.collections)) {
+    return { entries: [], invalidShape: true }
+  }
+  // BUG-786 + BUG-852 sibling parity: invalid enum values are present-but-unparseable too —
+  // the ingest seam must refuse (not fall through to the permissive single-layout branch).
+  if (hasUnknownKnowledgeEnum(doc)) return { entries: [], invalidShape: true }
+  if (Array.isArray(doc.collections) && doc.collections.some(item => hasUnknownKnowledgeEnum(item))) {
+    return { entries: [], invalidShape: true }
+  }
   const id = typeof doc.id === 'string' && KNOWLEDGE_ID_RE.test(doc.id.trim()) ? doc.id.trim() : undefined
   // BUG-790: discovery and ingest-target now read the SAME parsed entries (id regex, title, path).
   const entries: CollectionsEntry[] = parseKnowledgeIndexCollections(doc, dirname(indexPath)).map(entry => ({
@@ -103,6 +116,13 @@ export function resolveKnowledgeIngestTarget(input: {
   const indexPath = join(root, KNOWLEDGE_INDEX_FILE)
   const doc = readIndexCollections(indexPath)
   const requested = input.collectionId?.trim() ?? ''
+  if (doc?.invalidShape === true) {
+    return {
+      ok: false,
+      error: `${shared ? 'shared/knowledge' : `advisors/${input.scope}/knowledge`} index.yaml is unparseable `
+        + '(malformed `collections` shape or unknown classification/trust enum); refusing to ingest into an unparseable index until it is repaired.',
+    }
+  }
 
   if (doc === undefined || doc.entries.length === 0) {
     // BUG-790: an index with only invalid `collections[]` entries falls back to the single-layout
@@ -197,19 +217,46 @@ export function classifyIngestSourceKind(deskDir: string, resolvedTarget: string
 function sourceContextDigest(segments: readonly string[], tail: string, query: string): string {
   // A URL's query is part of its identity (e.g. a present.open action URL identifies the bundle
   // through sessionId/seq), so it participates in the digest while plain path spellings ignore it.
-  const context = [...segments.slice(-2), tail].join('/').toLowerCase() + (query === '' ? '' : `?${query}`)
+  const context = [...segments, tail].join('/').toLowerCase() + (query === '' ? '' : `?${query}`)
   return createHash('sha256').update(context, 'utf8').digest('hex').slice(0, 6)
 }
 
-/** Normalize a source coordinate (deliverable directory, inbox file, URL) into a filename slug. */
-export function slugifyIngestSource(sourceRef: string | undefined, fallback = ''): string {
+/**
+ * BUG-854: express a filesystem-like source coordinate relative to the cabinet desk root so
+ * absolute/relative spellings of the same deliverable agree while the FULL path after the desk
+ * (not just its last two directories) participates in the digest. Returns undefined when the
+ * coordinate is outside the anchor root (e.g. an authorizedDirs source).
+ */
+function anchoredSourcePath(pathPart: string, anchorRoot: string): string | undefined {
+  // The source coordinate is canonicalized (resolveCanonicalSync) while the desk root is only
+  // lexically resolved; on macOS `/var` → `/private/var` they differ. Canonicalize both sides
+  // before the containment/relative check so the same file still gets one slug.
+  const canonicalAnchor = resolveCanonicalSync(anchorRoot, anchorRoot)
+  const absolute = pathPart.startsWith('/') || /^[a-zA-Z]:/u.test(pathPart)
+    ? pathPart
+    : resolve(canonicalAnchor, pathPart)
+  const canonicalAbsolute = resolveCanonicalSync(absolute, canonicalAnchor)
+  const rel = relative(canonicalAnchor, canonicalAbsolute)
+  if (rel === '' || rel.startsWith('..') || rel.startsWith('/')) return undefined
+  return rel.replaceAll('\\', '/')
+}
+
+/**
+ * Normalize a source coordinate (deliverable directory, inbox file, URL) into a filename slug.
+ * @param sourceRef - Source coordinate string.
+ * @param fallback - Leaf fallback when the coordinate has no path tail.
+ * @param anchorRoot - Optional cabinet desk root used to normalize a filesystem source path and
+ *   hash its full desk-relative path (BUG-854). Without it the historical last-two-segment window
+ *   is kept for absolute/relative spelling parity (BUG-784).
+ */
+export function slugifyIngestSource(sourceRef: string | undefined, fallback = '', anchorRoot?: string): string {
   const raw = (sourceRef ?? '').trim()
   const hashless = raw.split('#')[0] ?? ''
   const queryAt = hashless.indexOf('?')
   const pathPart = (queryAt === -1 ? hashless : hashless.slice(0, queryAt)).replaceAll('\\', '/')
   const query = queryAt === -1 ? '' : hashless.slice(queryAt + 1)
   const segments = pathPart.split('/').filter(Boolean)
-  const tail = segments.pop() ?? ''
+  let tail = segments.pop() ?? ''
   if (tail === '') {
     return fallback
       .replace(/\.[a-z0-9]{1,8}$/iu, '')
@@ -228,7 +275,24 @@ export function slugifyIngestSource(sourceRef: string | undefined, fallback = ''
     .replace(/[^a-z0-9\u4e00-\u9fff-]+/giu, '-')
     .replace(/^-+|-+$/gu, '')
     .toLowerCase()
-  const digest = sourceContextDigest(segments, tail, query)
+  // BUG-854: with a desk anchor hash the full desk-relative path (deep deliverable trees no
+  // longer collide on their last two directory names). Without an anchor keep the historical
+  // last-two-segment window so absolute/relative spellings still agree (BUG-784).
+  let contextSegments = segments.slice(-2)
+  if (anchorRoot !== undefined) {
+    const anchored = anchoredSourcePath(pathPart, anchorRoot)
+    if (anchored === undefined) {
+      contextSegments = segments
+    } else {
+      const anchoredSegments = anchored.split('/').filter(Boolean)
+      const anchoredTail = anchoredSegments.pop()
+      if (anchoredTail !== undefined && anchoredTail !== '') {
+        tail = anchoredTail
+        contextSegments = anchoredSegments
+      }
+    }
+  }
+  const digest = sourceContextDigest(contextSegments, tail, query)
   const prefix = readable.slice(0, 48 - 7).replace(/-+$/u, '')
   return prefix === '' ? digest : `${prefix}-${digest}`
 }

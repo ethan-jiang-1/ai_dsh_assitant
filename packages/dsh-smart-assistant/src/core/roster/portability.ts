@@ -190,6 +190,16 @@ export function exportSeatPackage(options: {
     'canConsult',
     'retiredSessionIds',
   ]
+  // BUG-868: exporting into a reused directory used to merge stale files (another seat's
+  // private skill could remain after `seat-package.yaml` was rewritten for this seat). Require
+  // an absent or empty directory instead of silently merging package-owned trees.
+  if (existsSync(outDir)) {
+    const st = lstatSync(outDir)
+    if (!st.isDirectory() || st.isSymbolicLink()) return corrupt(`export directory is not a plain directory: "${outDir}"`)
+    if (readdirSync(outDir).length > 0) {
+      return corrupt(`export directory must be empty (got existing files in "${outDir}"); choose a new or empty directory`)
+    }
+  }
   mkdirSync(outDir, { recursive: true })
   const written: string[] = []
 

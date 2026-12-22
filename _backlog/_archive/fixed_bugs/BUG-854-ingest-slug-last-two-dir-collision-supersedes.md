@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-22
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-854：ingest 来源 slug 只哈希末两级目录 + 叶子：两个深层来源撞 slug，后者把前者当同源更新覆盖归档
 
-> 严重级别：P1（不同来源的同名文件被当「同来源更新版」，第一份被 archive 覆盖；与 BUG-784 的「不同来源绝不覆盖」合同相悖）｜发现：2026-12-22（Round-5 对抗审计）｜状态：排查中
+> 严重级别：P1（不同来源的同名文件被当「同来源更新版」，第一份被 archive 覆盖；与 BUG-784 的「不同来源绝不覆盖」合同相悖）｜发现：2026-12-22（Round-5 对抗审计）｜状态：已修 ｜ 审查：agent — tests/core/round5-s1-knowledge-isolation.spec.ts 15/15 绿（修前 12 红→修后 15），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -51,3 +51,10 @@ slug equal: true
 - 方案 A：digest 改用完整归一化来源坐标（保留可读前缀）。代价：旧 slug 会失效，新入库重新限定（只影响新 ingest）。
 - 方案 B：保留现 digest，但写入时检测「同 stem 已有不同 fileSources 所有者」则追加序号/限定。代价：逻辑更复杂、依赖 fileSources 表。
 - 方案 C：把来源稳定身份（deliverable dir id / inbox arrival id）纳入 slug。代价：所有调用方要新传参数。
+
+## 修好定义
+
+- 值域：末两级目录 + 叶子相同、前缀不同的两个来源坐标 → slug 不同；完全相同坐标 → 仍同 slug（幂等）；query 差异仍参与 digest。`it('BUG-854 值域: 完整坐标参与 digest')`
+- 表示：同一坐标的绝对/相对拼写仍同 slug；不同前缀的来源不再共享 slug。`it('BUG-854 表示: 末两级相同的前缀差异不再撞 slug')`
+- 时序：先后 ingest 两个异源同名文件 → 第二个不 supersede 第一个，两份内容都在、`fileSources` 各自登记。`it('BUG-854 时序: 异源同名不互覆')`
+- 相反证据：BUG-784 的一级父目录回归仍绿；`docs/contracts/data-model.md:17`（不同来源同名加限定名，绝不覆盖）合同赢。

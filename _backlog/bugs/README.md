@@ -27,41 +27,37 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-848-cn-slash-date-year-counts-as-number-evidence](BUG-848-cn-slash-date-year-counts-as-number-evidence.md) | P2 | audit | 排查中 | 中文/斜杠日期不被数字扫描器跳过：日期里的年份、月、日能当交付数字证据 |
-| [BUG-849-accounting-paren-currency-unit-negative-missed](BUG-849-accounting-paren-currency-unit-negative-missed.md) | P2 | contract | 排查中 | 会计括号内带单位字（`(500元)`）不被当作负数：负声明永远对不上，正声明反被证明 |
-| [BUG-850-receipt-row-tolocalestring-tiny-value-shows-zero](BUG-850-receipt-row-tolocalestring-tiny-value-shows-zero.md) | P2 | audit | 排查中 | host-recomputed 回执行用 `toLocaleString` 把 1e-21 显示成 `0`：绿色复算表数值与正文不符 |
-| [BUG-851-citation-path-spelling-check-read-parity](BUG-851-citation-path-spelling-check-read-parity.md) | P2 | contract | 排查中 | `checkCitations` 接受 `./a.md` / `sub/../a.md` / 绝对路径 / `//` / 反斜杠，`readCitedSource` 一律 `invalid` |
-| [BUG-852-malformed-collections-shape-falls-back-permissive](BUG-852-malformed-collections-shape-falls-back-permissive.md) | P1 | audit | 排查中 | index.yaml 的 `collections` 是 mapping/字符串时静默回落单集合 internal/curated 默认：external 席读到机密内容 |
-| [BUG-853-backslash-collection-path-drops-untrusted-files](BUG-853-backslash-collection-path-drops-untrusted-files.md) | P1 | audit | 排查中 | index.yaml 用反斜杠拼写集合路径时 ingest 丢失 `untrustedFiles` 登记：不可信文档变 curated |
-| [BUG-854-ingest-slug-last-two-dir-collision-supersedes](BUG-854-ingest-slug-last-two-dir-collision-supersedes.md) | P1 | audit | 排查中 | ingest 来源 slug 只哈希末两级目录 + 叶子：两个深层来源撞 slug，后者把前者当同源更新覆盖归档 |
-| [BUG-855-knowledge-walk-default-depth-six-hides-docs](BUG-855-knowledge-walk-default-depth-six-hides-docs.md) | P2 | audit | 排查中 | `walkKnowledgeDirectoryTree` 默认 maxDepth=6 静默隐藏 7 层及更深的文档：kb_search 搜不到、docCount 少算 |
-| [BUG-856-duplicate-collection-root-self-excludes](BUG-856-duplicate-collection-root-self-excludes.md) | P2 | audit | 排查中 | 两个 `collections[]` 条目指向同一根目录会互相把对方根加入 excludedRoots：整目录搜不到 |
-| [BUG-857-cjk-single-char-query-never-matches](BUG-857-cjk-single-char-query-never-matches.md) | P2 | audit | 排查中 | 单字中文查询永远 0 命中：查询侧发单字 token，FTS 索引只有 CJK 2-gram |
-| [BUG-858-routine-cron-canonicalization-sync-churn](BUG-858-routine-cron-canonicalization-sync-churn.md) | P2 | audit | 排查中 | DSH 规范化 cron 表达式后 `routineScheduleMatchesSpec` 原样字符串比较：每次 sync 都删除重建日程 |
-| [BUG-859-routine-fractional-time-sync-churn](BUG-859-routine-fractional-time-sync-churn.md) | P2 | audit | 排查中 | `09:00:00.5` 这类小数秒 routine time 被 DSH 存成 `.500`：matcher 只剥 `.000` → 每次 sync 删除重建 |
-| [BUG-860-import-seat-keeps-source-knowledge-path](BUG-860-import-seat-keeps-source-knowledge-path.md) | P2 | audit | 排查中 | importSeatPackage 保留源席 `scope:seat` 知识 path（`advisors/<旧id>/knowledge`）：文件拷到新席目录，声明在解析时被静默丢弃 |
-| [BUG-861-routine-timezone-accepted-but-dsh-rejects](BUG-861-routine-timezone-accepted-but-dsh-rejects.md) | P2 | audit | 排查中 | parseRoutineSpec 接受 DSH 会拒的时区拼写（EST/CET/GMT/+08:00）与 cron 别名（mon-fri）：创建保存后同步抛错回滚 |
-| [BUG-862-node-runtime-range-check-ignores-patch-disjuncts](BUG-862-node-runtime-range-check-ignores-patch-disjuncts.md) | P2 | gate | 排查中 | `nodeRuntimeProblems` 只比首个 major.minor：Node 24.22.2 / 25.0.0 / 26.13.0 都不满足 `engines.node` 却判绿 |
-| [BUG-863-verify-fast-skips-gate07-static-checks](BUG-863-verify-fast-skips-gate07-static-checks.md) | P2 | gate | 排查中 | `pnpm verify --fast` 整条跳过 Gate 07，连便宜的 `clientScriptSafetyProblems` 静态门也一并丢 |
-| [BUG-864-deprecated-file-level-suppression-not-ratcheted](BUG-864-deprecated-file-level-suppression-not-ratcheted.md) | P2 | gate | 排查中 | `deprecatedSuppressionProblems` 只认 `oxlint-disable-next-line`：文件级 `// oxlint-disable typescript/no-deprecated` 绕过棘轮 |
-| [BUG-865-build-freshness-accepts-stale-extra-lib](BUG-865-build-freshness-accepts-stale-extra-lib.md) | P2 | gate | 排查中 | Gate 7 构建新鲜度只比 scratch→lib：`lib/` 里多出的陈旧文件被接受并随包发布（client 只比 index.js） |
-| [BUG-866-models-listing-guard-exact-url-only](BUG-866-models-listing-guard-exact-url-only.md) | P2 | gate | 排查中 | `installOfficialListingGuard` 只按字面 URL 相等拦截：`/models?limit=10`、`/models/`、`http://…/models` 都放行 |
-| [BUG-867-backlog-history-slug-path-traversal](BUG-867-backlog-history-slug-path-traversal.md) | P2 | toolchain | 排查中 | `backlog:history` 的 slug 查询无围栏：`../../docs/reference/commands` 可读出任意仓内 Markdown |
-| [BUG-868-export-seat-stale-outdir-leaks-other-seat-skill](BUG-868-export-seat-stale-outdir-leaks-other-seat-skill.md) | P1 | toolchain | 排查中 | `cabinet:export-seat` 复用旧 outDir 时静默合并陈旧文件：别的席位私有 skill 泄进本次「已剥离」的导出包 |
-| [BUG-869-import-seat-corrupt-routines-overwritten](BUG-869-import-seat-corrupt-routines-overwritten.md) | P2 | toolchain | 排查中 | `cabinet:import-seat` 把损坏的 `shared/routines.json` 当空列表，用「只含导入例程」的新账本覆盖 |
-| [BUG-870-e2e-world-symlink-isolation-lexical-only](BUG-870-e2e-world-symlink-isolation-lexical-only.md) | P2 | toolchain | 排查中 | `e2e-world` 隔离检查只看词法路径：`runtime/e2e/runs` 是指向 harness-home 的符号链也通过，run home 写进 dev home |
-| [BUG-871-init-seat-primary-creates-second-primary](BUG-871-init-seat-primary-creates-second-primary.md) | P2 | toolchain | 排查中 | `cabinet:init-seat --primary` 在已有 primary 的 pack 上报成功，却写出第二个 primary，pack 立刻校验失败 |
-| [BUG-872-sweep-ignores-unknown-flags](BUG-872-sweep-ignores-unknown-flags.md) | P2 | toolchain | 排查中 | `pnpm sweep` 静默忽略未知 flag 与 `--flag=value`：`--min-age-minutes=0` 不生效仍 exit 0 |
-| [BUG-873-sidebar-signal-key-omits-rendered-title-name](BUG-873-sidebar-signal-key-omits-rendered-title-name.md) | P2 | audit | 排查中 | 侧栏 leading 的 `useCabinetSignal` 键漏掉它渲染的字段：matter 改名/席位改名后标题与徽章保持旧值 |
-| [BUG-874-sidebar-leading-dot-ignores-pending-items](BUG-874-sidebar-leading-dot-ignores-pending-items.md) | P2 | audit | 排查中 | 侧栏 leading 圆点不认 `pendingItems` / `pendingQuestion`：看板说「等你拍板」，圆点仍是中性 |
-| [BUG-875-header-collapsed-pill-misses-dispatch-alert](BUG-875-header-collapsed-pill-misses-dispatch-alert.md) | P2 | audit | 排查中 | 主页顶栏折叠后的「等你拍板」胶囊只数 `matterView.awaiting`：interrupted 派单的 matter 不进计数（BUG-778 邻格） |
-| [BUG-876-header-pending-count-footer-badge-divergence](BUG-876-header-pending-count-footer-badge-divergence.md) | P2 | audit | 排查中 | 顶栏待确认数与页脚记忆徽章不是同一谓词：只算 optional memory、不算 growth，导致两个表面各自报数 |
-| [BUG-877-dream-memory-op-deletes-headings](BUG-877-dream-memory-op-deletes-headings.md) | P2 | audit | 排查中 | DREAM 的 `applyMemoryOperation` 可按 targetLines 删除/改写 `#` 标题：bullet-only 守卫只加在 consolidate 一侧 |
-| [BUG-878-replaces-substring-match-overwrites-wrong-bullet](BUG-878-replaces-substring-match-overwrites-wrong-bullet.md) | P2 | audit | 排查中 | `applyMemoryBullet` 的 `replaces` 用 `includes` 子串匹配先命中别的 bullet：accept_conflict 覆盖错行、冻结的 existingClaim 还在 |
-| [BUG-879-growth-active-proposals-slice-hides-oldest-pending](BUG-879-growth-active-proposals-slice-hides-oldest-pending.md) | P2 | audit | 排查中 | `selectActiveGrowthProposals` 的 `.slice(-8)` 截掉最老的 pending：第 9 条起在 state/growth 路由里永久消失 |
-| [BUG-880-corrupt-growth-proposals-loads-empty-then-wipes](BUG-880-corrupt-growth-proposals-loads-empty-then-wipes.md) | P2 | audit | 排查中 | 损坏的 `growth-proposals.json` 静默 load 成 `[]`、下一次 save 覆盖全部旧提案（无 quarantine / fail-closed） |
-| [BUG-881-utf16-truncation-lone-surrogate-emoji-bullet](BUG-881-utf16-truncation-lone-surrogate-emoji-bullet.md) | P2 | audit | 排查中 | 记忆提案溯源按 UTF-16 code unit 截断：`sourceQuote` 留存孤立代理项，111 个 emoji 的 bullet 被 220 上限拒绝 |
-| [BUG-882-pending-knowledge-confirm-forgets-supersede-optout](BUG-882-pending-knowledge-confirm-forgets-supersede-optout.md) | P2 | contract | 排查中 | 待确认 knowledge 提案忘记创建时 `supersedeOld:false`：确认（无 edits）仍把旧版 sibling 归档 |
+| [BUG-848](BUG-848-cn-slash-date-year-counts-as-number-evidence.md) | P2 | audit | 排查中 | 中文/斜杠日期不被数字扫描器跳过：日期里的年份、月、日能当交付数字证据 |
+| [BUG-849](BUG-849-accounting-paren-currency-unit-negative-missed.md) | P2 | contract | 排查中 | 会计括号内带单位字（`(500元)`）不被当作负数：负声明永远对不上，正声明反被证明 |
+| [BUG-850](BUG-850-receipt-row-tolocalestring-tiny-value-shows-zero.md) | P2 | audit | 排查中 | host-recomputed 回执行用 `toLocaleString` 把 1e-21 显示成 `0`：绿色复算表数值与正文不符 |
+| [BUG-851](BUG-851-citation-path-spelling-check-read-parity.md) | P2 | contract | 排查中 | `checkCitations` 接受 `./a.md` / `sub/../a.md` / 绝对路径 / `//` / 反斜杠，`readCitedSource` 一律 `invalid` |
+| [BUG-855](BUG-855-knowledge-walk-default-depth-six-hides-docs.md) | P2 | audit | 排查中 | `walkKnowledgeDirectoryTree` 默认 maxDepth=6 静默隐藏 7 层及更深的文档：kb_search 搜不到、docCount 少算 |
+| [BUG-856](BUG-856-duplicate-collection-root-self-excludes.md) | P2 | audit | 排查中 | 两个 `collections[]` 条目指向同一根目录会互相把对方根加入 excludedRoots：整目录搜不到 |
+| [BUG-857](BUG-857-cjk-single-char-query-never-matches.md) | P2 | audit | 排查中 | 单字中文查询永远 0 命中：查询侧发单字 token，FTS 索引只有 CJK 2-gram |
+| [BUG-858](BUG-858-routine-cron-canonicalization-sync-churn.md) | P2 | audit | 排查中 | DSH 规范化 cron 表达式后 `routineScheduleMatchesSpec` 原样字符串比较：每次 sync 都删除重建日程 |
+| [BUG-859](BUG-859-routine-fractional-time-sync-churn.md) | P2 | audit | 排查中 | `09:00:00.5` 这类小数秒 routine time 被 DSH 存成 `.500`：matcher 只剥 `.000` → 每次 sync 删除重建 |
+| [BUG-860](BUG-860-import-seat-keeps-source-knowledge-path.md) | P2 | audit | 排查中 | importSeatPackage 保留源席 `scope:seat` 知识 path（`advisors/<旧id>/knowledge`）：文件拷到新席目录，声明在解析时被静默丢弃 |
+| [BUG-861](BUG-861-routine-timezone-accepted-but-dsh-rejects.md) | P2 | audit | 排查中 | parseRoutineSpec 接受 DSH 会拒的时区拼写（EST/CET/GMT/+08:00）与 cron 别名（mon-fri）：创建保存后同步抛错回滚 |
+| [BUG-862](BUG-862-node-runtime-range-check-ignores-patch-disjuncts.md) | P2 | gate | 排查中 | `nodeRuntimeProblems` 只比首个 major.minor：Node 24.22.2 / 25.0.0 / 26.13.0 都不满足 `engines.node` 却判绿 |
+| [BUG-863](BUG-863-verify-fast-skips-gate07-static-checks.md) | P2 | gate | 排查中 | `pnpm verify --fast` 整条跳过 Gate 07，连便宜的 `clientScriptSafetyProblems` 静态门也一并丢 |
+| [BUG-864](BUG-864-deprecated-file-level-suppression-not-ratcheted.md) | P2 | gate | 排查中 | `deprecatedSuppressionProblems` 只认 `oxlint-disable-next-line`：文件级 `// oxlint-disable typescript/no-deprecated` 绕过棘轮 |
+| [BUG-865](BUG-865-build-freshness-accepts-stale-extra-lib.md) | P2 | gate | 排查中 | Gate 7 构建新鲜度只比 scratch→lib：`lib/` 里多出的陈旧文件被接受并随包发布（client 只比 index.js） |
+| [BUG-866](BUG-866-models-listing-guard-exact-url-only.md) | P2 | gate | 排查中 | `installOfficialListingGuard` 只按字面 URL 相等拦截：`/models?limit=10`、`/models/`、`http://…/models` 都放行 |
+| [BUG-867](BUG-867-backlog-history-slug-path-traversal.md) | P2 | toolchain | 排查中 | `backlog:history` 的 slug 查询无围栏：`../../docs/reference/commands` 可读出任意仓内 Markdown |
+| [BUG-869](BUG-869-import-seat-corrupt-routines-overwritten.md) | P2 | toolchain | 排查中 | `cabinet:import-seat` 把损坏的 `shared/routines.json` 当空列表，用「只含导入例程」的新账本覆盖 |
+| [BUG-870](BUG-870-e2e-world-symlink-isolation-lexical-only.md) | P2 | toolchain | 排查中 | `e2e-world` 隔离检查只看词法路径：`runtime/e2e/runs` 是指向 harness-home 的符号链也通过，run home 写进 dev home |
+| [BUG-871](BUG-871-init-seat-primary-creates-second-primary.md) | P2 | toolchain | 排查中 | `cabinet:init-seat --primary` 在已有 primary 的 pack 上报成功，却写出第二个 primary，pack 立刻校验失败 |
+| [BUG-872](BUG-872-sweep-ignores-unknown-flags.md) | P2 | toolchain | 排查中 | `pnpm sweep` 静默忽略未知 flag 与 `--flag=value`：`--min-age-minutes=0` 不生效仍 exit 0 |
+| [BUG-873](BUG-873-sidebar-signal-key-omits-rendered-title-name.md) | P2 | audit | 排查中 | 侧栏 leading 的 `useCabinetSignal` 键漏掉它渲染的字段：matter 改名/席位改名后标题与徽章保持旧值 |
+| [BUG-874](BUG-874-sidebar-leading-dot-ignores-pending-items.md) | P2 | audit | 排查中 | 侧栏 leading 圆点不认 `pendingItems` / `pendingQuestion`：看板说「等你拍板」，圆点仍是中性 |
+| [BUG-875](BUG-875-header-collapsed-pill-misses-dispatch-alert.md) | P2 | audit | 排查中 | 主页顶栏折叠后的「等你拍板」胶囊只数 `matterView.awaiting`：interrupted 派单的 matter 不进计数（BUG-778 邻格） |
+| [BUG-876](BUG-876-header-pending-count-footer-badge-divergence.md) | P2 | audit | 排查中 | 顶栏待确认数与页脚记忆徽章不是同一谓词：只算 optional memory、不算 growth，导致两个表面各自报数 |
+| [BUG-877](BUG-877-dream-memory-op-deletes-headings.md) | P2 | audit | 排查中 | DREAM 的 `applyMemoryOperation` 可按 targetLines 删除/改写 `#` 标题：bullet-only 守卫只加在 consolidate 一侧 |
+| [BUG-878](BUG-878-replaces-substring-match-overwrites-wrong-bullet.md) | P2 | audit | 排查中 | `applyMemoryBullet` 的 `replaces` 用 `includes` 子串匹配先命中别的 bullet：accept_conflict 覆盖错行、冻结的 existingClaim 还在 |
+| [BUG-879](BUG-879-growth-active-proposals-slice-hides-oldest-pending.md) | P2 | audit | 排查中 | `selectActiveGrowthProposals` 的 `.slice(-8)` 截掉最老的 pending：第 9 条起在 state/growth 路由里永久消失 |
+| [BUG-880](BUG-880-corrupt-growth-proposals-loads-empty-then-wipes.md) | P2 | audit | 排查中 | 损坏的 `growth-proposals.json` 静默 load 成 `[]`、下一次 save 覆盖全部旧提案（无 quarantine / fail-closed） |
+| [BUG-881](BUG-881-utf16-truncation-lone-surrogate-emoji-bullet.md) | P2 | audit | 排查中 | 记忆提案溯源按 UTF-16 code unit 截断：`sourceQuote` 留存孤立代理项，111 个 emoji 的 bullet 被 220 上限拒绝 |
+| [BUG-882](BUG-882-pending-knowledge-confirm-forgets-supersede-optout.md) | P2 | contract | 排查中 | 待确认 knowledge 提案忘记创建时 `supersedeOld:false`：确认（无 edits）仍把旧版 sibling 归档 |
 
 ## 缺陷卡模板
 

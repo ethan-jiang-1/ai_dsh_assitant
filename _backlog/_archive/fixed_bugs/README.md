@@ -201,6 +201,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-831](BUG-831-confirm-conflict-dismisses-dream-optional-without-suppression.md) | memory-proposal confirm 命中同标题冲突把 DREAM optional 提案标 dismissed 却不写 dream suppression → 下次再提案 | 2026-12-21 |
 | [BUG-832](BUG-832-proposal-revert-only-looks-at-last-100-applies.md) | 提案 revert 只查最近 100 条 apply：窗口外退化成文本回退且留下 committed 记录，之后 undo 升级 needs_attention 幽灵 | 2026-12-21 |
 | [BUG-833](BUG-833-memory-item-add-same-heading-skips-advisor-memory.md) | memory-item add 同标题冲突保护只覆盖 USER.md/shared MEMORY.md：advisor 席位 MEMORY.md 同标题新条静默替换 | 2026-12-21 |
+| [BUG-852](BUG-852-malformed-collections-shape-falls-back-permissive.md) | index.yaml 的 `collections` 是 mapping/字符串时静默回落单集合 internal/curated 默认：external 席读到机密内容 | 2026-12-22 |
+| [BUG-853](BUG-853-backslash-collection-path-drops-untrusted-files.md) | index.yaml 用反斜杠拼写集合路径时 ingest 丢失 `untrustedFiles` 登记：不可信文档变 curated | 2026-12-22 |
+| [BUG-854](BUG-854-ingest-slug-last-two-dir-collision-supersedes.md) | ingest 来源 slug 只哈希末两级目录 + 叶子：两个深层来源撞 slug，后者把前者当同源更新覆盖归档 | 2026-12-22 |
+| [BUG-868](BUG-868-export-seat-stale-outdir-leaks-other-seat-skill.md) | `cabinet:export-seat` 复用旧 outDir 时静默合并陈旧文件：别的席位私有 skill 泄进本次「已剥离」的导出包 | 2026-12-22 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

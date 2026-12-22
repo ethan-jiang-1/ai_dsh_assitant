@@ -401,6 +401,10 @@ export function discoverKnowledgeDirectory(
     }
     if (rawParsed !== undefined) {
       const raw = rawParsed
+      // BUG-852: a present-but-wrong-shape `collections` key is a present-but-unparseable
+      // declaration, not "no collections". Lock the whole index down (same as BUG-786) instead
+      // of falling through to the permissive single-collection internal/curated defaults.
+      if (Object.hasOwn(raw, 'collections') && !Array.isArray(raw.collections)) return lockedDown()
       if (Array.isArray(raw.collections)) {
         // BUG-786: a present-but-invalid enum is an unparseable declaration — lock the whole index
         // down rather than silently falling back to the permissive internal/curated defaults.

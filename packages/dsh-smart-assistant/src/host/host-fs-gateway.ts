@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { findSupersededKnowledgeFile, findSymlinkBelowRoot, isInsideDir, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
+import { findSupersededKnowledgeFile, findSymlinkBelowRoot, isInsideDir, normalizeSafeRelativeSubpath, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
 
 export interface FencedDeliverableReadInput {
   readonly filePath: string
@@ -333,6 +333,11 @@ export interface IngestKnowledgeFileInput {
   /** Filesystem-ish coordinate used for filename disambiguation (deliverable dir, inbox path). */
   readonly sourceCoordinate?: string
   /**
+   * Cabinet desk root for normalizing a filesystem source coordinate to its desk-relative path
+   * (BUG-854: the full path after the desk participates in the source digest).
+   */
+  readonly sourceAnchor?: string
+  /**
    * Treat an UNRECORDED sibling with the same normalized stem (`budget-policy-v1.md` for
    * `budget-policy-v2.md`) as an older version and archive it. Recorded siblings are never treated
    * this way, so two different sources that share a name cannot clobber each other (BUG-658).
@@ -405,6 +410,7 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
   const sourceSlug = slugifyIngestSource(
     input.sourceCoordinate ?? input.sourceRef ?? input.sourceCanonicalPath,
     basename(input.sourceCanonicalPath),
+    input.sourceAnchor,
   )
 
   // Read the owning index ONCE: it carries both the per-file trust registry and the source registry.
@@ -545,12 +551,18 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
           if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
           const itemRec = item as Record<string, unknown>
           const itemId = typeof itemRec.id === 'string' ? itemRec.id.trim() : ''
-          const itemPath = typeof itemRec.path === 'string' ? itemRec.path.trim() : '.'
-          const owns = wantedEntryId !== '' ? itemId === wantedEntryId : itemPath === '.' || itemPath === './'
+          // BUG-853: discovery normalizes backslash / dot-segment spellings via
+          // normalizeSafeRelativeSubpath; the trust-root computation must use the same value or a
+          // `market\docs` collection records an escaped `../market/docs/...` untrustedFiles path
+          // that discovery then drops.
+          const rawItemPath = typeof itemRec.path === 'string' && itemRec.path.trim() !== '' ? itemRec.path.trim() : '.'
+          const itemPath = normalizeSafeRelativeSubpath(rawItemPath)
+          if (itemPath === undefined) continue
+          const owns = wantedEntryId !== '' ? itemId === wantedEntryId : itemPath === '.'
           if (!owns) continue
           ratchetClassification(itemRec)
           trustEntry = itemRec
-          trustRoot = itemPath === '.' || itemPath === './' ? indexDir : resolve(indexDir, itemPath)
+          trustRoot = itemPath === '.' ? indexDir : resolve(indexDir, itemPath)
         }
       } else {
         ratchetClassification(doc)
