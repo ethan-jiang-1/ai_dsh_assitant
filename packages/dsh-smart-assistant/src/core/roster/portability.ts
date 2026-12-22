@@ -298,6 +298,12 @@ export function importSeatPackage(options: {
     return corrupt('portable seat package cannot bind local host mount knowledge paths')
   }
 
+  // BUG-869: a corrupt shared/routines.json is NOT an empty routine list (BUG-837). Refuse the
+  // import (before any write) when the imported package would need to merge into it.
+  if (parsed.value.routines.length > 0 && loadRoutines(dataDir).kind === 'corrupt') {
+    return corrupt('shared/routines.json is corrupt — repair or quarantine it before importing a seat that carries routines')
+  }
+
   const loaded = loadEffectiveCabinetManifest(dataDir)
   if (loaded.kind !== 'ok') return loaded
   if (loaded.value.seats.some(s => s.id === targetId)) {

@@ -20,9 +20,9 @@
  *   - 清理命令只删测试区，缺少本模块写的 marker 时拒绝（不删来源不明的数据）。
  */
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
   describeCredentialSource,
   resolveDshLiveCredentials,
@@ -78,17 +78,40 @@ function isInside(parent: string, candidate: string): boolean {
 }
 
 /**
- * 测试区路径必须位于 `runtime/e2e/` 之内，且永远不能是用户的 `runtime/harness-home`。
+ * Resolve a path to its physical spelling for containment checks: the nearest existing ancestor
+ * is realpath'd (symlinks resolved), then the missing suffix is re-appended lexically.
+ */
+function canonicalForContainment(target: string): string {
+  let current = resolve(target)
+  const missing: string[] = []
+  while (!existsSync(current)) {
+    const parent = dirname(current)
+    if (parent === current) break
+    missing.unshift(basename(current))
+    current = parent
+  }
+  try { current = realpathSync(current) } catch { /* keep lexical */ }
+  return missing.length === 0 ? current : join(current, ...missing)
+}
+
+/**
+ * 测试区路径必须位于 `runtime/e2e/` 之内，且永远不能是（或位于）用户的 `runtime/harness-home`。
+ * 用 realpath 物理拼写比较：`runtime/e2e/runs` 是指向 harness-home 的符号链时也要拒绝。
  * 任一条件不成立就抛错（fail-closed），调用方不要捕获后继续启动。
  */
 export function assertIsolatedE2ePath(target: string, runtimeBase: string = runtimeRoot): void {
   const expected = e2ePaths(runtimeBase)
   const devHome = join(resolve(runtimeBase), 'harness-home')
-  const resolved = resolve(target)
-  if (resolved === resolve(devHome)) {
+  const resolved = canonicalForContainment(target)
+  const canonicalDevHome = canonicalForContainment(devHome)
+  const canonicalRoot = canonicalForContainment(expected.root)
+  if (resolved === canonicalDevHome) {
     throw new Error(`refusing to use the dev home as an E2E target: ${resolved}`)
   }
-  if (!isInside(expected.root, resolved)) {
+  if (isInside(canonicalDevHome, resolved)) {
+    throw new Error(`refusing to use a path inside the dev home as an E2E target: ${resolved}`)
+  }
+  if (!isInside(canonicalRoot, resolved)) {
     throw new Error(`refusing to use a path outside runtime/e2e: ${resolved}`)
   }
 }

@@ -219,6 +219,13 @@ export function lookupBacklogHistory({
   const resolvedRoot = resolve(repoRoot)
   const backlogRoot = join(resolvedRoot, '_backlog')
   const parsedQuery = normalizeHistoryQuery(query)
+  // BUG-867: a slug is a flat id, never a path. Reject separators / dot-segments so
+  // `_backlog/issues/../../docs/x.md` cannot escape the backlog corpus.
+  if (parsedQuery.kind === 'slug'
+    && (parsedQuery.slug === '.' || parsedQuery.slug === '..'
+      || parsedQuery.slug.includes('/') || parsedQuery.slug.includes('\\'))) {
+    return { found: false, reason: `invalid backlog slug: ${parsedQuery.slug}` }
+  }
   const requestedFile = file ?? (parsedQuery.kind === 'slug' ? parsedQuery.subfile : undefined)
   const safeSubfile = requestedFile !== undefined ? sanitizeSubfile(requestedFile) : undefined
   if (requestedFile !== undefined && safeSubfile === undefined) {

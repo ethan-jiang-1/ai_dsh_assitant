@@ -7,7 +7,7 @@
  *
  * @module src/core/roster/scaffold
  */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
@@ -90,6 +90,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+/**
+ * Find an existing primary seat in a pack (organization.primarySeatId or a seat.yaml `primary: true`),
+ * ignoring `exceptSeatId`. Used by BUG-871 to refuse creating a second primary.
+ */
+function findExistingPrimarySeat(packDir: string, exceptSeatId: string): string | undefined {
+  const packYamlPath = join(packDir, PACK_MANIFEST_FILE)
+  let listedSeats: ReadonlySet<string> | undefined
+  if (existsSync(packYamlPath)) {
+    try {
+      const parsed: unknown = parseYaml(readFileSync(packYamlPath, 'utf8'))
+      if (isRecord(parsed)) {
+        if (isRecord(parsed.organization)) {
+          const id = parsed.organization.primarySeatId
+          if (typeof id === 'string' && id !== '' && id !== exceptSeatId) return id
+        }
+        if (Array.isArray(parsed.seats)) {
+          listedSeats = new Set(parsed.seats.filter((s): s is string => typeof s === 'string'))
+        }
+      }
+    } catch { /* malformed pack.yaml is reported elsewhere */ }
+  }
+  const advisorsDir = join(packDir, 'advisors')
+  if (existsSync(advisorsDir)) {
+    for (const name of readdirSync(advisorsDir)) {
+      if (name === exceptSeatId) continue
+      // scaffoldPackDirectory(force) rewrites pack.seats before scaffolding; ignore seats the
+      // just-written pack no longer lists (otherwise a forced re-scaffold rejects its own draft).
+      if (listedSeats !== undefined && !listedSeats.has(name)) continue
+      const seatYamlPath = join(advisorsDir, name, SEAT_MANIFEST_FILE)
+      if (!existsSync(seatYamlPath)) continue
+      try {
+        const record: unknown = parseYaml(readFileSync(seatYamlPath, 'utf8'))
+        if (isRecord(record) && record.primary === true) return name
+      } catch { /* ignore unreadable seat yaml */ }
+    }
+  }
+  return undefined
+}
+
 function defaultSoulTemplate(displayName: string, preset: CabinetPresetId, primary: boolean): string {
   const roleNote = primary
     ? 'Coordinate incoming tasks, delegate specialized work via `cabinet_ask`, and open dedicated Matters via `cabinet_open_matter` when multi-step follow-up helps.'
@@ -130,6 +169,13 @@ export function scaffoldSeatFiles(options: ScaffoldSeatOptions): ReadResult<Scaf
   const primary = options.primary === true
   if (primary && preset !== 'cabinet-general') {
     return corrupt(`scaffoldSeatFiles: primary seat must use preset "cabinet-general" (got "${preset}")`)
+  }
+  if (primary) {
+    // BUG-871: a pack may declare at most one primary seat; refuse to write a second one.
+    const existingPrimary = findExistingPrimarySeat(packDir, seatId)
+    if (existingPrimary !== undefined) {
+      return corrupt(`scaffoldSeatFiles: pack already has a primary seat "${existingPrimary}" — clear it before adding another`)
+    }
   }
   const clearance: ClearanceLevel = options.clearance
     ?? (preset === 'cabinet-sealed' ? 'confidential' : 'internal')

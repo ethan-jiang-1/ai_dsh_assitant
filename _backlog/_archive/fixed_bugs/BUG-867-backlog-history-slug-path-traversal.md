@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: toolchain
@@ -7,7 +7,7 @@ source: toolchain
 
 # BUG-867：`backlog:history` 的 slug 查询无围栏：`../../docs/reference/commands` 可读出任意仓内 Markdown
 
-> 严重级别：P2（本地只读 CLI 的 slug 可 `..` 穿越，越出 `_backlog/` 读任意 Markdown；非目录路径还会 uncaught ENOTDIR）｜发现：2026-12-22（Round-5 工具链自测）｜状态：排查中
+> 严重级别：P2（本地只读 CLI 的 slug 可 `..` 穿越，越出 `_backlog/` 读任意 Markdown；非目录路径还会 uncaught ENOTDIR）｜发现：2026-12-22（Round-5 工具链自测）｜状态：已修 ｜ 审查：agent — tests/checks/round5-s6-toolchain.test.ts 19/19 绿（审计探针红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -46,3 +46,10 @@ slug 来源未校验、sink 未做 `resolve` 后 containment（也无 `..` 段�
 
 - 方案 A：sink containment——所有候选路径（含 research 目录）`resolve` 后必须在 `backlogRoot` 内，可选 `realpath` 拒符号链。代价：要覆盖两个分支。
 - 方案 B：在 `normalizeHistoryQuery` 后拒绝含 `/`、`\`、`..` 段的 slug（普通 slug 限 `^[A-Za-z0-9._-]+$`）。代价：收窄合法 slug 拼写。
+
+## 修好定义
+
+- 值域：`lookupBacklogHistory({query:'../../docs/target'})` → `found:false`（不再读越界文件）；合法 slug 仍 found。`it('BUG-867 值域: slug 穿越被拒')`
+- 表示：带 `/`、`\`、`.`/`..` 段的 slug 被拒；合法 slug / `_backlog/issues/<slug>.md` 路径同判可用。`it('BUG-867 表示: 非法 slug 与合法 slug 同判')`
+- 时序：合法 BUG 编号与 `--file` 子文件查询行为不变（no regression）。`it('BUG-867 时序: 合法查询仍可还原')`
+- 相反证据：`docs/reference/commands.md:71` 的 slug 查询合同（只查 backlog 卡）；既有 normalizeHistoryQuery 测试保留。

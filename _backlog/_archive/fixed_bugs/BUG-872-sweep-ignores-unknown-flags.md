@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: toolchain
@@ -7,7 +7,7 @@ source: toolchain
 
 # BUG-872：`pnpm sweep` 静默忽略未知 flag 与 `--flag=value`：`--min-age-minutes=0` 不生效仍 exit 0
 
-> 严重级别：P2（CLI 自述 exit 2 = 参数错，但未知 flag/等号写法都被忽略：窗口仍是 60 分钟、keep 白名单静默不生效）｜发现：2026-12-22（Round-5 工具链自测）｜状态：排查中
+> 严重级别：P2（CLI 自述 exit 2 = 参数错，但未知 flag/等号写法都被忽略：窗口仍是 60 分钟、keep 白名单静默不生效）｜发现：2026-12-22（Round-5 工具链自测）｜状态：已修 ｜ 审查：agent — tests/checks/round5-s6-toolchain.test.ts 19/19 绿（审计探针红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -46,3 +46,10 @@ ad-hoc 的 includes/indexOf 解析只认精确 token，不消费未知 token、�
 - 方案 A：改成逐个消费 token 的严格 parser，支持 `--flag=value`，未知/缺值 exit 2。代价：中等解析代码。
 - 方案 B：最小 gate——任何以 `-` 开头且不在已知 flag 集合（也不是 value flag 的值）的 token → exit 2；仍不支持等号。代价：等号写法需文档明确拒绝。
 - 方案 C：`node:util parseArgs({strict:true})`。代价：要保留现有 `--` 语义并检查布尔选项行为。
+
+## 修好定义
+
+- 值域：未知 flag 返回错误；`--min-age-minutes=0` / `--keep=x` 等号写法被接受。`it('BUG-872 值域: 未知 flag 与等号写法')`
+- 表示：`--min-age-minutes=0` 与 `--min-age-minutes 0` 归一为同一 argv。`it('BUG-872 表示: 等号与空格写法同判')`
+- 时序：main 见到未知 flag → 退出码 2，且不进入清扫（不删任何条目）。`it('BUG-872 时序: 未知 flag 退出 2 不执行清扫')`
+- 相反证据：`tools/maintenance/sweep.ts:25`「退出码 2 = 参数错」；既有 sweep 核心测试保留。

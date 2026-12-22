@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: toolchain
@@ -7,7 +7,7 @@ source: toolchain
 
 # BUG-870：`e2e-world` 隔离检查只看词法路径：`runtime/e2e/runs` 是指向 harness-home 的符号链也通过，run home 写进 dev home
 
-> 严重级别：P2（预置符号链即可让 e2e 的 run home 落进用户 dev home，违反「任何测试数据不得写 runtime/harness-home」）｜发现：2026-12-22（Round-5 工具链自测）｜状态：排查中
+> 严重级别：P2（预置符号链即可让 e2e 的 run home 落进用户 dev home，违反「任何测试数据不得写 runtime/harness-home」）｜发现：2026-12-22（Round-5 工具链自测）｜状态：已修 ｜ 审查：agent — tests/checks/round5-s6-toolchain.test.ts 19/19 绿（审计探针红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -45,3 +45,10 @@ harness-home entries now= ["USER_SENTINEL.txt","symlink-probe-…"]
 - 方案 A：对 runtime/e2e 根与目标做 `realpathSync`（不存在的目标取最近已存在祖先）再 containment。代价：要处理目标尚未创建。
 - 方案 B：从 runtimeBase 逐段 lstat，拒绝任何符号链组件。代价：对符号链 workspace 根更严。
 - 方案 C：mkdir/mkdtemp 之前预检 e2e、e2e/home、e2e/runs 是真实目录；创建后再 realpath 复核。代价：post-check 失败可能留目录。
+
+## 修好定义
+
+- 值域：`runtime/e2e/runs` 是指向 `runtime/harness-home` 的符号链时 `createE2eRunHome` 抛错（不再写入 harness-home）。`it('BUG-870 值域: 符号链 runs 指向 harness-home 时拒绝')`
+- 表示：符号链（任意目标）被拒，真实目录仍通过；realpath containment。`it('BUG-870 表示: 符号链与真实目录不同判')`
+- 时序：拒绝后 harness-home 没有新增任何文件/目录。`it('BUG-870 时序: 拒绝后 harness-home 不被写入')`
+- 相反证据：`docs/testing.md`「不得写 runtime/harness-home」；既有 e2e-world 隔离测试保留。

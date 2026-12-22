@@ -222,6 +222,11 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-864](BUG-864-deprecated-file-level-suppression-not-ratcheted.md) | `deprecatedSuppressionProblems` 只认 `oxlint-disable-next-line`：文件级 `// oxlint-disable typescript/no-deprecated` 绕过棘轮 | 2026-12-22 |
 | [BUG-865](BUG-865-build-freshness-accepts-stale-extra-lib.md) | Gate 7 构建新鲜度只比 scratch→lib：`lib/` 里多出的陈旧文件被接受并随包发布（client 只比 index.js） | 2026-12-22 |
 | [BUG-866](BUG-866-models-listing-guard-exact-url-only.md) | `installOfficialListingGuard` 只按字面 URL 相等拦截：`/models?limit=10`、`/models/`、`http://…/models` 都放行 | 2026-12-22 |
+| [BUG-867](BUG-867-backlog-history-slug-path-traversal.md) | `backlog:history` 的 slug 查询无围栏：`../../docs/reference/commands` 可读出任意仓内 Markdown | 2026-12-22 |
+| [BUG-869](BUG-869-import-seat-corrupt-routines-overwritten.md) | `cabinet:import-seat` 把损坏的 `shared/routines.json` 当空列表，用「只含导入例程」的新账本覆盖 | 2026-12-22 |
+| [BUG-870](BUG-870-e2e-world-symlink-isolation-lexical-only.md) | `e2e-world` 隔离检查只看词法路径：`runtime/e2e/runs` 是指向 harness-home 的符号链也通过，run home 写进 dev home | 2026-12-22 |
+| [BUG-871](BUG-871-init-seat-primary-creates-second-primary.md) | `cabinet:init-seat --primary` 在已有 primary 的 pack 上报成功，却写出第二个 primary，pack 立刻校验失败 | 2026-12-22 |
+| [BUG-872](BUG-872-sweep-ignores-unknown-flags.md) | `pnpm sweep` 静默忽略未知 flag 与 `--flag=value`：`--min-age-minutes=0` 不生效仍 exit 0 | 2026-12-22 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

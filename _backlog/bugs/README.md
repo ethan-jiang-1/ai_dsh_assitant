@@ -27,11 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-867](BUG-867-backlog-history-slug-path-traversal.md) | P2 | toolchain | 排查中 | `backlog:history` 的 slug 查询无围栏：`../../docs/reference/commands` 可读出任意仓内 Markdown |
-| [BUG-869](BUG-869-import-seat-corrupt-routines-overwritten.md) | P2 | toolchain | 排查中 | `cabinet:import-seat` 把损坏的 `shared/routines.json` 当空列表，用「只含导入例程」的新账本覆盖 |
-| [BUG-870](BUG-870-e2e-world-symlink-isolation-lexical-only.md) | P2 | toolchain | 排查中 | `e2e-world` 隔离检查只看词法路径：`runtime/e2e/runs` 是指向 harness-home 的符号链也通过，run home 写进 dev home |
-| [BUG-871](BUG-871-init-seat-primary-creates-second-primary.md) | P2 | toolchain | 排查中 | `cabinet:init-seat --primary` 在已有 primary 的 pack 上报成功，却写出第二个 primary，pack 立刻校验失败 |
-| [BUG-872](BUG-872-sweep-ignores-unknown-flags.md) | P2 | toolchain | 排查中 | `pnpm sweep` 静默忽略未知 flag 与 `--flag=value`：`--min-age-minutes=0` 不生效仍 exit 0 |
 | [BUG-873](BUG-873-sidebar-signal-key-omits-rendered-title-name.md) | P2 | audit | 排查中 | 侧栏 leading 的 `useCabinetSignal` 键漏掉它渲染的字段：matter 改名/席位改名后标题与徽章保持旧值 |
 | [BUG-874](BUG-874-sidebar-leading-dot-ignores-pending-items.md) | P2 | audit | 排查中 | 侧栏 leading 圆点不认 `pendingItems` / `pendingQuestion`：看板说「等你拍板」，圆点仍是中性 |
 | [BUG-875](BUG-875-header-collapsed-pill-misses-dispatch-alert.md) | P2 | audit | 排查中 | 主页顶栏折叠后的「等你拍板」胶囊只数 `matterView.awaiting`：interrupted 派单的 matter 不进计数（BUG-778 邻格） |

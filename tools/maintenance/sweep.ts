@@ -406,8 +406,59 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   'open-handle': '有打开句柄（lsof）',
 }
 
+export type SweepArgvResult =
+  | { readonly ok: true; readonly argv: readonly string[] }
+  | { readonly ok: false; readonly error: string }
+
+/**
+ * BUG-872: strict flag normalization. Unknown flags / stray positionals are rejected (exit 2),
+ * and `--flag=value` is accepted for the value flags (`--flag value` normal form).
+ * @param argv - Raw CLI arguments.
+ * @returns Normalized argv or an error message.
+ */
+export function normalizeSweepArgv(argv: readonly string[]): SweepArgvResult {
+  const booleanFlags = new Set(['--apply', '--scratch', '--all-tmp', '--reports'])
+  const valueFlags = new Set(['--root', '--min-age-minutes', '--keep', '--keep-reports'])
+  const out: string[] = []
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === undefined) continue
+    const eq = arg.indexOf('=')
+    const hasEq = arg.startsWith('--') && eq > 0
+    const name = hasEq ? arg.slice(0, eq) : arg
+    const inline = hasEq ? arg.slice(eq + 1) : undefined
+    if (booleanFlags.has(name)) {
+      if (hasEq) return { ok: false, error: `${name} does not take a value` }
+      out.push(name)
+      continue
+    }
+    if (valueFlags.has(name)) {
+      let value: string | undefined = inline
+      if (value === undefined) {
+        const next = argv[i + 1]
+        // A dash-prefixed next token is another flag, not a value (standard strict parsing).
+        if (next === undefined || next.startsWith('-')) return { ok: false, error: `${name} requires a value` }
+        value = next
+        i += 1
+      }
+      if (value === undefined || value === '') return { ok: false, error: `${name} requires a value` }
+      out.push(name, value)
+      continue
+    }
+    if (arg.startsWith('-')) return { ok: false, error: `unknown flag: ${arg}` }
+    return { ok: false, error: `unexpected argument: ${arg}` }
+  }
+  return { ok: true, argv: out }
+}
+
 /** CLI：解析参数 -> runSweep / runReportsSweep -> 打印。 */
 function main(argv: readonly string[] = process.argv.slice(2)): void {
+  const normalized = normalizeSweepArgv(argv)
+  if (!normalized.ok) {
+    console.error(`sweep: ${normalized.error}`)
+    process.exit(2)
+  }
+  argv = normalized.argv
   const apply = argv.includes('--apply')
   const scratchOnly = argv.includes('--scratch')
   const allTmp = argv.includes('--all-tmp')

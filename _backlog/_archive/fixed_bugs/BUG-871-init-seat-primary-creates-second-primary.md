@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-22
 source: toolchain
@@ -7,7 +7,7 @@ source: toolchain
 
 # BUG-871：`cabinet:init-seat --primary` 在已有 primary 的 pack 上报成功，却写出第二个 primary，pack 立刻校验失败
 
-> 严重级别：P2（`--primary` 不检查/不降级既有 primary，也不更新 organization.primarySeatId → `compilePackDirectory` 报「more than one primary seat」）｜发现：2026-12-22（Round-5 工具链自测）｜状态：排查中
+> 严重级别：P2（`--primary` 不检查/不降级既有 primary，也不更新 organization.primarySeatId → `compilePackDirectory` 报「more than one primary seat」）｜发现：2026-12-22（Round-5 工具链自测）｜状态：已修 ｜ 审查：agent — tests/checks/round5-s6-toolchain.test.ts 19/19 绿（审计探针红），fresh-context 对抗复核 PASS ｜ 去向：none
 
 ## 抓法
 
@@ -47,3 +47,10 @@ scaffold 把 `primary:true` 当单席字段写，没处理 pack 级唯一性；`
 - 方案 A：已有 primary 时 `--primary` 直接 `corrupt`（提示先清旧 primary / 改 pack）。代价：用户要两次手工编辑。
 - 方案 B：`--primary` 时原子降级旧 primary（删 `primary:true`）并更新 `organization.primarySeatId` 与分组。代价：写面更大。
 - 方案 C：写完后 compile pack，失败回滚文件。代价：事务回滚复杂，B 更有用。
+
+## 修好定义
+
+- 值域：已有 primary（`organization.primarySeatId` / 某席 `primary:true`）的 pack 上 `scaffoldSeatFiles({primary:true})` 返回 corrupt。`it('BUG-871 值域: 已有 primary 时 --primary 被拒')`
+- 表示：无 primary 的 pack 仍允许 scaffold 一个 primary；`--primary` 只在唯一性成立时生效。`it('BUG-871 表示: 无 primary 的 pack 可设 primary')`
+- 时序：被拒时不写 seat.yaml/SOUL/MEMORY、不改 pack.yaml（无半成品）。`it('BUG-871 时序: 拒绝后不留半成品')`
+- 相反证据：`docs/contracts/data-model.md` 的 primary 唯一性（最多 1 席）；既有 scaffold 用例不改。
