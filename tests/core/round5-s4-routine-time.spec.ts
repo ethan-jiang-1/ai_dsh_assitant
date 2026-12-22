@@ -32,15 +32,13 @@ describe('Round-5 S4 BUG-861 routine validation parity', () => {
     return parseRoutineSpec({ id: 'r-x', title: 'X', prompt: 'Ping', trigger: 'schedule', schedule })
   }
 
-  it('BUG-861 值域: DSH 会拒的时区/cron 在 parse 期被丢弃 schedule', () => {
+  it('BUG-861/926 值域: DSH 会拒的时区/cron 在 parse 期 fail-closed 返回 undefined', () => {
     for (const timeZone of ['EST', 'CET', 'GMT', '+08:00']) {
       const parsed = scheduleRoutine({ kind: 'daily', time: '09:00', timeZone })
-      expect(parsed, timeZone).toBeDefined()
-      expect(parsed?.schedule, timeZone).toBeUndefined()
+      expect(parsed, timeZone).toBeUndefined()
     }
     const badCron = scheduleRoutine({ kind: 'cron', expression: '0 9 * * mon-fri', timeZone: 'UTC' })
-    expect(badCron).toBeDefined()
-    expect(badCron?.schedule).toBeUndefined()
+    expect(badCron).toBeUndefined()
   })
 
   it('BUG-861 表示: 合法时区与 cron 仍接受', () => {

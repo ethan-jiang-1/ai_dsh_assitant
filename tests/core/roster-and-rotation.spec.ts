@@ -891,10 +891,8 @@ describe('BUG-163 path hardening', () => {
         schedule: badSchedule,
       }]), 'utf8')
       const loaded = loadRoutines(routDir)
-      expect(loaded.kind).toBe('ok')
-      if (loaded.kind === 'ok') {
-        expect(loaded.value[0]?.schedule).toBeUndefined()
-      }
+      // BUG-926: invalid schedule must fail closed as corrupt rather than silently stripping schedule.
+      expect(loaded.kind).toBe('corrupt')
     }
   })
 })

@@ -435,7 +435,8 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       agent: primaryAgent,
       signal: new AbortController().signal,
     })
-    expect((secondPref.value as { status: string }).status).toBe('applied')
+    // BUG-908: exact duplicate preference reports `already_present` without creating a bogus applied record.
+    expect((secondPref.value as { status: string }).status).toBe('already_present')
 
     // BUG-194: untrusted consolidation delete & advisor-private draft must NOT become shared/MEMORY.md add proposals
     const extSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-external')!

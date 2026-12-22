@@ -52,7 +52,8 @@ describe('cabinet-core checkDecisionMemo', () => {
     const bad = '## Facts\n\nrevenue TBD and X%\n\n## Assumptions\n\n[fill this]\n'
     const badVerdict = checkDecisionMemo(bad)
     if (badVerdict.kind !== 'ok') throw new Error('unexpected corrupt')
-    expect(badVerdict.value.placeholders.map(p => p.line)).toEqual([3, 7])
+    // BUG-923: line 3 carries two distinct placeholders (`TBD` and `X%`); both must be reported.
+    expect(badVerdict.value.placeholders.map(p => p.line)).toEqual([3, 3, 7])
     expect(checkDecisionMemo('   ').kind).toBe('corrupt')
   })
 

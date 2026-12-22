@@ -66,7 +66,7 @@ describe('Round-5 S3 BUG-882 pending knowledge supersedeOld option', () => {
     expect(ingested.ok).toBe(true)
     if (!ingested.ok) return
     expect(existsSync(oldPath)).toBe(true)
-    const confirmed = await growth.resolveProposal(ingested.proposal.id, 'confirm')
+    const confirmed = await growth.resolveProposal(ingested.proposal.id, 'confirm', undefined, { confirmUntrusted: true })
     expect(confirmed.ok).toBe(true)
     expect(existsSync(oldPath)).toBe(true)
   })
@@ -87,7 +87,7 @@ describe('Round-5 S3 BUG-882 pending knowledge supersedeOld option', () => {
     })
     expect(ingested.ok).toBe(true)
     if (!ingested.ok) return
-    const confirmed = await growth.resolveProposal(ingested.proposal.id, 'confirm', { supersedeOld: true })
+    const confirmed = await growth.resolveProposal(ingested.proposal.id, 'confirm', { supersedeOld: true }, { confirmUntrusted: true })
     expect(confirmed.ok).toBe(true)
     expect(existsSync(oldPath)).toBe(false)
   })
@@ -107,7 +107,7 @@ describe('Round-5 S3 BUG-882 pending knowledge supersedeOld option', () => {
     })
     expect(ingested.ok).toBe(true)
     if (!ingested.ok) return
-    const confirmed = await growth.resolveProposal(ingested.proposal.id, 'confirm')
+    const confirmed = await growth.resolveProposal(ingested.proposal.id, 'confirm', undefined, { confirmUntrusted: true })
     expect(confirmed.ok).toBe(true)
     expect(existsSync(oldPath)).toBe(false)
   })

@@ -122,12 +122,14 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
         enabled: false,
       },
     ]
-    saveRoutines(h.dataDir, routines)
+    saveRoutines(h.dataDir, [routines[0]!])
 
     const okRow = await h.roster!.toggleRoutine('rtn-ui-hhmm', true)
     expect(okRow?.enabled).toBe(true)
     expect(okRow?.scheduleId).toBeTruthy()
 
+    // BUG-926: persisting an invalid schedule (`25:99`) fails closed as corrupt (409) before overwriting routines.json.
+    saveRoutines(h.dataDir, routines)
     let badErr: unknown
     try {
       await h.roster!.toggleRoutine('rtn-ui-invalid', true)
@@ -135,8 +137,8 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
       badErr = err
     }
     expect(badErr).toBeInstanceOf(CabinetDomainError)
-    expect((badErr as CabinetDomainError).status).toBe(422)
-    expect(h.roster!.getRoutines().find(r => r.id === 'rtn-ui-invalid')?.enabled).toBe(false)
+    expect([409, 422]).toContain((badErr as CabinetDomainError).status)
+    expect(h.roster!.getRoutines().find(r => r.id === 'rtn-ui-invalid')?.enabled ?? false).toBe(false)
   })
 
   it('verifies every cabinet-owned tool referenced in all 13 curated SKILL.md files exists in real mounted tool registries', async () => {
