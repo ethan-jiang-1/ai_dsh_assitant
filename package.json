@@ -82,7 +82,8 @@
     "install-hooks": "node tools/maintenance/install-hooks.ts",
     "probe:gates": "node tools/maintenance/probe-gates.ts",
     "repair-vendor": "TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm tools/maintenance/repair-vendor-artifacts.ts",
-    "mistake:classes": "node tools/maintenance/mistake-classes.ts"
+    "mistake:classes": "node tools/maintenance/mistake-classes.ts",
+    "rule:enforcement": "node tools/maintenance/rule-enforcement.ts"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
