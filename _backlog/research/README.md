@@ -77,6 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
+| [逃逸率取证与错误类别归并](261223-escape-rate-and-mistake-classes/README.md) | 七轮 343 张缺陷卡里机械防线抓到了几张？同类问题为什么跨轮复发？修复为什么制造新缺陷？ | [261223-mistake-class-registry-and-fix-discipline.md](../issues/261223-mistake-class-registry-and-fix-discipline.md) | [261223-escape-rate-forensics.md](261223-escape-rate-and-mistake-classes/261223-escape-rate-forensics.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

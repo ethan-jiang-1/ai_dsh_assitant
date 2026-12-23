@@ -42,6 +42,7 @@ import {
   clientAntiPatternProblems,
   privateMockRegressionProblems,
   hostFsGatewayProblems,
+  rawFsImportRatchetProblems,
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
@@ -223,6 +224,7 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     .map(p => ({ path: p, text: read(join(repoRoot, p)) }))
   const unknownCastBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'unknown-casts.baseline.json'))) as Record<string, Record<string, number>>
   const deprecatedSuppressionBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'deprecated-suppressions.baseline.json'))) as Record<string, Record<string, number>>
+  const rawFsImportBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'raw-fs-imports.baseline.json'))) as Record<string, Record<string, number>>
   return [
     ...nonEmptyCorpusProblems('gate 02 clientSources', clientSources),
     ...nonEmptyCorpusProblems('gate 02 hostSources', hostSources),
@@ -255,6 +257,8 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ...clientAntiPatternProblems({ clientSources }),
     ...privateMockRegressionProblems({ testSources }),
     ...hostFsGatewayProblems({ hostSources }),
+    ...nonEmptyCorpusProblems('gate 02 raw fs scan', pkgAndCoreSources),
+    ...rawFsImportRatchetProblems({ sources: pkgAndCoreSources, baseline: rawFsImportBaseline }),
   ]
 })
 

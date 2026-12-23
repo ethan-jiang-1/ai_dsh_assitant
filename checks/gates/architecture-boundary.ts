@@ -733,6 +733,126 @@ export function hostFsGatewayProblems(input: { hostSources: readonly SourceFileI
   return problems
 }
 
+/**
+ * The modules that own a boundary and may therefore import `node:fs` / `node:fs/promises`
+ * directly. Everything else must reach the filesystem through `SafeBoundaryFs` /
+ * `host-fs-gateway.ts`, so a symlink escape or containment check can never be skipped by a
+ * caller that rolled its own read.
+ *
+ * Paths are relative to `packages/dsh-smart-assistant/src/`, POSIX separators.
+ */
+const FS_BOUNDARY_OWNERS: readonly string[] = [
+  'core/safety/fs.ts',
+  'core/safety/atomic-write.ts',
+  'core/ifc/paths.ts',
+  'core/ifc/audit.ts',
+  'host/host-fs-gateway.ts',
+  'host/observability.ts',
+]
+
+/** A `node:fs` / `node:fs/promises` module specifier, without matching `node:fs-extra` & friends. */
+function isNodeFsSpecifier(specifier: string): boolean {
+  return /^(?:node:)?fs(?:\/promises)?$/.test(specifier)
+}
+
+/** Imported binding names from `node:fs`, or `['<namespace>']` for `import * as fs`. */
+function nodeFsImportBindings(stmt: ts.ImportDeclaration): string[] {
+  if (!ts.isStringLiteral(stmt.moduleSpecifier) || !isNodeFsSpecifier(stmt.moduleSpecifier.text)) return []
+  const clause = stmt.importClause
+  if (clause === undefined) return []
+  const names: string[] = []
+  if (clause.name !== undefined) names.push(clause.name.text)
+  const bindings = clause.namedBindings
+  if (bindings !== undefined) {
+    if (ts.isNamespaceImport(bindings)) names.push(`* as ${bindings.name.text}`)
+    else for (const element of bindings.elements) names.push((element.propertyName ?? element.name).text)
+  }
+  return names
+}
+
+function fsRatchetFingerprint(names: readonly string[]): string {
+  return createHash('sha256').update(JSON.stringify([...names].sort())).digest('hex')
+}
+
+/** One `node:fs` import site outside a boundary owner, with the fingerprint the ratchet keys on. */
+export interface RawFsImport {
+  /** Repo-relative POSIX path of the importing module. */
+  readonly file: string
+  /** Imported binding names, in source order. */
+  readonly names: readonly string[]
+  /** SHA-256 over the sorted names; the baseline key. */
+  readonly fingerprint: string
+}
+
+/**
+ * Collect every `node:fs` / `node:fs/promises` import in `packages/dsh-smart-assistant/src/`
+ * that is not in {@link FS_BOUNDARY_OWNERS}. Shared by the gate and by the baseline generator so
+ * the two can never disagree about what a fingerprint means.
+ */
+export function collectRawFsImports(sources: readonly SourceFileInput[]): RawFsImport[] {
+  const srcPrefix = 'packages/dsh-smart-assistant/src/'
+  const found: RawFsImport[] = []
+  for (const file of sources) {
+    const norm = file.path.replaceAll('\\', '/').replace(/^\.\//, '')
+    if (!norm.startsWith(srcPrefix)) continue
+    if (FS_BOUNDARY_OWNERS.includes(norm.slice(srcPrefix.length))) continue
+    const sf = ts.createSourceFile(norm, file.text, ts.ScriptTarget.Latest, true, scriptKindFor(norm))
+    const names: string[] = []
+    for (const stmt of sf.statements) {
+      if (!ts.isImportDeclaration(stmt)) continue
+      names.push(...nodeFsImportBindings(stmt))
+    }
+    if (names.length === 0) continue
+    found.push({ file: norm, names, fingerprint: fsRatchetFingerprint(names) })
+  }
+  return found
+}
+
+/**
+ * Gate 2 (single-capability FS boundary, mistake class M3).
+ *
+ * Every `node:fs` import in `packages/dsh-smart-assistant/src/` outside {@link FS_BOUNDARY_OWNERS}
+ * is a place where symlink refusal, ancestor containment and the five-state `ReadResult` can be
+ * bypassed. The guard is a **ratchet**: the historical offenders live in
+ * `checks/gates/raw-fs-imports.baseline.json` as `file → { fingerprint: count }`, new offenders
+ * fail immediately, and a retired entry that no longer matches must be pruned.
+ *
+ * `nonEmptyCorpusProblems` on the caller side keeps an empty scan from passing as a clean one.
+ */
+export function rawFsImportRatchetProblems(input: {
+  sources: readonly SourceFileInput[]
+  baseline: Record<string, Record<string, number>>
+}): string[] {
+  const { sources, baseline } = input
+  const problems: string[] = []
+  if (!isRecord(baseline)) {
+    return ['raw-fs-imports.baseline.json must be a file-to-counts object']
+  }
+  const remaining = parseFingerprintBaseline('raw-fs-imports.baseline.json', baseline, problems)
+
+  for (const hit of collectRawFsImports(sources)) {
+    const counts = remaining[hit.file]
+    const allowance = counts?.[hit.fingerprint] ?? 0
+    if (counts !== undefined && allowance > 0) {
+      counts[hit.fingerprint] = allowance - 1
+    } else {
+      problems.push(
+        `${hit.file}: imports ${hit.names.join(', ')} from node:fs outside a boundary owner — `
+        + 'route it through SafeBoundaryFs / host-fs-gateway.ts, or add a boundary owner if this module genuinely owns a fence',
+      )
+    }
+  }
+
+  for (const [file, counts] of Object.entries(remaining)) {
+    for (const [fingerprint, left] of Object.entries(counts)) {
+      if (left > 0) {
+        problems.push(`${file} (${fingerprint}): retired raw node:fs import still in checks/gates/raw-fs-imports.baseline.json (count ${left}) — prune stale entry`)
+      }
+    }
+  }
+  return problems
+}
+
 const NODE_LOADER_FIELDS = new Set(['name', 'inject', 'Config', 'reusable', 'apply'])
 const CLIENT_FACTORY_FIELDS = new Set(['name', 'inject', 'Config', 'reusable', 'apply'])
 

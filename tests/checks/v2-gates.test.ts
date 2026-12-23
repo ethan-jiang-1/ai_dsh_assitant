@@ -10,7 +10,7 @@ import { encodeBucketDir, loadBucketSessions } from '../../probes/diagnose/diagn
 import { runChecks, type GateCheckSpec } from '../../checks/verify/run-gates.ts'
 // Not in the verify-checks barrel on purpose: the barrel is the `wiring` registry, and this is a
 // helper (the ratchet core itself stays in the barrel and is invoked by gate 2).
-import { deprecatedSuppressionFingerprints } from '../../checks/gates/architecture-boundary.ts'
+import { collectRawFsImports, deprecatedSuppressionFingerprints } from '../../checks/gates/architecture-boundary.ts'
 // Same reason: the parser is a helper of Gate 11d, not a wired core of its own.
 import { recordedReleaseCommit } from '../../checks/gates/commit-safety.ts'
 import { collectVendorExperimentalPackages } from '../../checks/gates/shared.ts'
@@ -25,6 +25,7 @@ import {
   clientAntiPatternProblems,
   privateMockRegressionProblems,
   hostFsGatewayProblems,
+  rawFsImportRatchetProblems,
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
@@ -415,6 +416,41 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(problems.every(p => p.includes('imports @deepseek-ai/*'))).toBe(true)
   })
 
+  it('gate 2 rawFsImportRatchetProblems is a ratchet: allowance is consumed, a retired entry must be pruned, and an empty baseline never hides an offender', () => {
+    const offender = { path: 'packages/dsh-smart-assistant/src/host/brain-hooks.ts', text: "import { existsSync } from 'node:fs'\n" }
+    const [hit] = collectRawFsImports([offender])
+    expect(hit?.names).toEqual(['existsSync'])
+
+    // No allowance: the offender is reported.
+    expect(rawFsImportRatchetProblems({ sources: [offender], baseline: {} })).toHaveLength(1)
+
+    // Matching allowance: silent.
+    const baseline = { [hit!.file]: { [hit!.fingerprint]: 1 } }
+    expect(rawFsImportRatchetProblems({ sources: [offender], baseline })).toEqual([])
+
+    // Allowance present but the module migrated off node:fs: the stale entry must be pruned.
+    const migrated = { path: 'packages/dsh-smart-assistant/src/host/brain-hooks.ts', text: "import { readText } from '../core/safety/fs.ts'\n" }
+    const stale = rawFsImportRatchetProblems({ sources: [migrated], baseline: { [hit!.file]: { [hit!.fingerprint]: 1 } } })
+    expect(stale).toHaveLength(1)
+    expect(stale[0]).toContain('prune stale entry')
+
+    // A widened import in the same file has a different fingerprint, so a one-entry allowance
+    // cannot cover an added binding — and the now-unmatched entry must be pruned too.
+    const widened = { path: 'packages/dsh-smart-assistant/src/host/brain-hooks.ts', text: "import { existsSync, readFileSync } from 'node:fs'\n" }
+    const widenedProblems = rawFsImportRatchetProblems({ sources: [widened], baseline })
+    expect(widenedProblems).toHaveLength(2)
+    expect(widenedProblems.some(p => p.includes('existsSync, readFileSync') && p.includes('outside a boundary owner'))).toBe(true)
+    expect(widenedProblems.some(p => p.includes('prune stale entry'))).toBe(true)
+
+    // A malformed baseline entry fails loudly instead of reading as "no offenders".
+    const malformed = rawFsImportRatchetProblems({ sources: [offender], baseline: { 'a/b.ts': {} } })
+    expect(malformed.some(p => p.includes('raw-fs-imports.baseline.json: invalid entry for "a/b.ts"'))).toBe(true)
+    expect(malformed.some(p => p.includes('outside a boundary owner'))).toBe(true)
+
+    // The boundary owners stay exempt even when they widen their own imports.
+    expect(collectRawFsImports([{ path: 'packages/dsh-smart-assistant/src/core/safety/fs.ts', text: "import { lstatSync, rmSync } from 'node:fs'\n" }])).toEqual([])
+  })
+
   it('gate 2 hostFsGatewayProblems blocks raw readFileSync/lstatSync in verify-tool.ts and raw writeFileSync/appendFileSync outside gateway/observability', () => {
     const clean = hostFsGatewayProblems({
       hostSources: [
@@ -435,6 +471,26 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(bad.some(p => p.includes('verify-tool.ts') && p.includes('host-fs-gateway'))).toBe(true)
     expect(bad.some(p => p.includes('brain-hooks.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
     expect(bad.some(p => p.includes('cabinet-routes.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
+
+    const fenceBad = rawFsImportRatchetProblems({
+      sources: [
+        { path: 'packages/dsh-smart-assistant/src/host/brain-hooks.ts', text: "import { existsSync, readFileSync } from 'node:fs'\n" },
+        { path: 'packages/dsh-smart-assistant/src/core/safety/fs.ts', text: "import { lstatSync } from 'node:fs'\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/panel.tsx', text: "import { readFileSync } from 'node:fs'\n" },
+        { path: 'checks/gates/architecture-boundary.ts', text: "import { readFileSync } from 'node:fs'\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/clean.ts', text: "import { readFileSync } from 'node:fs/promises'\n" },
+      ],
+      baseline: {},
+    })
+    // Three offenders: everything under `src/` that is not a boundary owner, including a client
+    // module and a `node:fs/promises` specifier. `core/safety/fs.ts` is a boundary owner and
+    // `checks/` is outside `src/`, so neither is reported.
+    expect(fenceBad).toHaveLength(3)
+    expect(fenceBad.some(p => p.includes('brain-hooks.ts') && p.includes('existsSync, readFileSync'))).toBe(true)
+    expect(fenceBad.some(p => p.includes('client/panel.tsx'))).toBe(true)
+    expect(fenceBad.some(p => p.includes('host/clean.ts'))).toBe(true)
+    expect(fenceBad.some(p => p.includes('core/safety/fs.ts'))).toBe(false)
+    expect(fenceBad.some(p => p.includes('checks/gates/architecture-boundary.ts'))).toBe(false)
 
     const clientMockBad = privateMockRegressionProblems({
       testSources: [

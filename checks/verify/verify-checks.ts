@@ -13,6 +13,7 @@ export {
   clientAntiPatternProblems,
   privateMockRegressionProblems,
   hostFsGatewayProblems,
+  rawFsImportRatchetProblems,
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
