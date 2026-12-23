@@ -277,6 +277,14 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1011](BUG-1011-gate04-preset-isolation-outside-insert-bypass.md) | Gate 4 `presetIsolationProblems` 忽略 `insert:` 之外的 preset 定义与顶层覆盖 | 2026-12-23 |
 | [BUG-1012](BUG-1012-gate05-vendor-status-fail-open.md) | Gate 5a `pinProblems` 在 `vendor/dsh` 的 `git status --porcelain` 失败时 fail-open 视作干净 | 2026-12-23 |
 | [BUG-1013](BUG-1013-gates-01-09-10-regex-and-suffix-bypass.md) | Gate 1 / Gate 9 / Gate 10 存在反引号动态导入、裸 `'/tmp'`、别名 `env` 与 `.endsWith()` 后缀白名单绕过 | 2026-12-23 |
+| [BUG-988](BUG-988-growth-list-skills-follows-symlink.md) | `listCabinetSkills()` 跟随软链 `SKILL.md` / `.md`，绕过 BUG-701 软链拒读防线 | 2026-12-23 |
+| [BUG-989](BUG-989-growth-ingest-dedup-rollback-deletes-existing-file.md) | `ingestKnowledgeFile()` 在 `res.deduped === true` 时的回滚分支会永久删除既有知识库文件 | 2026-12-23 |
+| [BUG-990](BUG-990-dispatch-onconsult-resurrects-terminal.md) | `onConsultMessage()` 将终态（`interrupted`/`done`/`error`）及已取消派单复活为 `running`，永久锁死 `activeDispatchBySession` | 2026-12-23 |
+| [BUG-991](BUG-991-dispatch-flush-drops-on-wake-failure.md) | `runFlushSettlements()` 在 `resolveAgent` 失败或 `followup` 抛错前就弹出队列，永久丢失已完成的派单结果 | 2026-12-23 |
+| [BUG-992](BUG-992-dispatch-sync-missing-taint-provenance.md) | `settleSyncDispatchRecord()` 未更新 `taintProvenance`，同步 `cabinet_ask(wait: true)` 染污后仍落盘 `'local-trusted'` | 2026-12-23 |
+| [BUG-993](BUG-993-pin-memory-misses-external-preset-taint.md) | `handlePinMemory()` 计算 `untrustedContext` 漏了 `cabinet-external` 预设回退，可洗白外源污点并保留裸外链 | 2026-12-23 |
+| [BUG-994](BUG-994-routine-sync-delete-before-create.md) | `runSyncRoutineSchedules()` 在创建新日程前先删除旧日程（失败时还重复删除两次并留悬垂 `scheduleId`） | 2026-12-23 |
+| [BUG-995](BUG-995-roster-tool-result-clears-pending-question.md) | 无关 `tool/result` 在内存 `pendingInteractions` 无 `question:` 键时会误清 `matter.pendingQuestion = false` | 2026-12-23 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

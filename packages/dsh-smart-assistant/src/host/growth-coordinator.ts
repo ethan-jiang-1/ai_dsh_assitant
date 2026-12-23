@@ -21,7 +21,7 @@
  *
  * @module dsh-smart-assistant/host/growth-coordinator
  */
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -718,6 +718,11 @@ export class CabinetGrowthCoordinator {
       if (input.signal?.aborted) {
         throw new Error('ingest_knowledge aborted before persistence.')
       }
+      // BUG-989: pre-check proposal ledger readability before staging any knowledge file or index.yaml mutation.
+      const precheckProposals = loadGrowthProposals(this.host.dataDir)
+      if (precheckProposals.kind !== 'ok') {
+        throw new Error(`growth-proposals.json is ${precheckProposals.kind}; refusing to overwrite`)
+      }
       // BUG-882: an explicit creation-time supersedeOld:false must not claim (or later perform)
       // a supersede that the caller opted out of.
       const superseded = input.supersedeOld === false ? undefined : findSupersededKnowledgeFile(ingestTarget.dir, input.fileName)
@@ -744,7 +749,8 @@ export class CabinetGrowthCoordinator {
             trust: effectiveTrust,
           },
         })
-        writtenAbsPath = res.targetAbsPath
+        // BUG-989: never unlink a pre-existing knowledge file on rollback when dedupe hit without writing.
+        writtenAbsPath = res.deduped === true ? undefined : res.targetAbsPath
         writtenRelPath = relative(this.host.dataDir, res.targetAbsPath).replaceAll('\\', '/')
         if (res.archivedAbsPath !== undefined) {
           archivedAbsPath = res.archivedAbsPath
@@ -1063,18 +1069,23 @@ export class CabinetGrowthCoordinator {
     const telemetry = loadGrowthTelemetry(this.host.dataDir)
     const out: ListedCabinetSkill[] = []
     const scan = (dir: string, scope: 'bundled' | 'shared' | 'seat', ownerSeatId?: string): void => {
-      if (!existsSync(dir)) return
+      // BUG-988: enforce BUG-701 symlink/non-regular file rejection on both skill root and file entry.
+      const dirStat = lstatSync(dir, { throwIfNoEntry: false })
+      if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return
       for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-        if (entry.name.startsWith('.')) continue
-        const filePath = entry.isDirectory() ? join(dir, entry.name, 'SKILL.md') : (entry.isFile() && entry.name.endsWith('.md') ? join(dir, entry.name) : undefined)
-        if (filePath === undefined || !existsSync(filePath)) continue
+        if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue
+        const filePath = entry.isDirectory()
+          ? join(dir, entry.name, 'SKILL.md')
+          : (entry.isFile() && entry.name.endsWith('.md') ? join(dir, entry.name) : undefined)
+        if (filePath === undefined) continue
+        const fileStat = lstatSync(filePath, { throwIfNoEntry: false })
+        if (fileStat === undefined || fileStat.isSymbolicLink() || !fileStat.isFile()) continue
         let raw: string
         try { raw = readFileSync(filePath, 'utf8') } catch { continue }
         const meta = parseSkillFrontmatterMeta(raw)
         if (meta === undefined) continue
         const stats = telemetry.skills[meta.name]
-        let updatedAtMs: number | undefined
-        try { updatedAtMs = statSync(filePath).mtimeMs } catch { updatedAtMs = undefined }
+        const updatedAtMs = fileStat.mtimeMs
         const relPath = scope !== 'bundled' ? relative(this.host.dataDir, filePath).replaceAll('\\', '/') : undefined
         out.push({
           slug: meta.name,
@@ -1090,7 +1101,7 @@ export class CabinetGrowthCoordinator {
           body: stripFrontmatterBody(raw),
           hits: stats?.hits ?? 0,
           negativeCount: stats?.negativeCount ?? 0,
-          ...(updatedAtMs !== undefined ? { updatedAtMs } : {}),
+          updatedAtMs,
           ...(relPath !== undefined ? { relPath } : {}),
         })
       }

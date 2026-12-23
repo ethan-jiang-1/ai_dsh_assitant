@@ -304,6 +304,23 @@ export class RoutineCoordinator {
     for (const r of routines) titleCounts.set(r.title, (titleCounts.get(r.title) ?? 0) + 1)
     const hasUniqueTitle = (r: RoutineSpec): boolean => (titleCounts.get(r.title) ?? 0) === 1
     const deletedRowIds = new Set<string>()
+    const failedOldDeletes = new Map<string, string>()
+    const tryDeleteSchedule = async (id: string): Promise<boolean> => {
+      if (deletedRowIds.has(id)) return true
+      if (typeof schedSvc.edit !== 'function') return false
+      try {
+        const res = await deleteScheduleById(schedSvc, id)
+        if (res.deleted) {
+          deletedRowIds.add(id)
+          return true
+        }
+        this.log.warn(`routine schedule delete returned deleted=false id=${id}`)
+        return false
+      } catch (err) {
+        this.log.warn(`routine schedule delete failed id=${id}: ${err instanceof Error ? err.message : String(err)}`)
+        return false
+      }
+    }
 
     for (const r of routines) {
       if (r.trigger !== 'schedule') {
@@ -361,10 +378,7 @@ export class RoutineCoordinator {
             const sameId = r.scheduleId !== undefined && String(row.id) === r.scheduleId
             const legacyTitle = r.scheduleId === undefined && hasUniqueTitle(r) && row.title === expectedTitle
             if (otherSid !== targetSid && (sameId || legacyTitle)) {
-              if (typeof schedSvc.edit === 'function') {
-                await deleteScheduleById(schedSvc, String(row.id)).catch(() => {})
-              }
-              deletedRowIds.add(String(row.id))
+              await tryDeleteSchedule(String(row.id))
             }
           }
         }
@@ -385,10 +399,7 @@ export class RoutineCoordinator {
             next.push(r)
           }
         } else {
-          if (matched !== undefined && typeof schedSvc.edit === 'function') {
-            await deleteScheduleById(schedSvc, String(matched.id)).catch(() => {})
-            deletedRowIds.add(String(matched.id))
-          }
+          // BUG-994: create replacement schedule before deleting old one so backend failures keep the live schedule intact.
           const payload = toRoutineSchedulePayload(r)
           if (payload !== undefined) {
             try {
@@ -397,16 +408,30 @@ export class RoutineCoordinator {
               const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
               claimed.add(cid)
               claimedRowIdsBySession.set(targetSid, claimed)
+              if (matched !== undefined && String(matched.id) !== cid) {
+                const deleted = await tryDeleteSchedule(String(matched.id))
+                if (!deleted) failedOldDeletes.set(String(matched.id), r.id)
+              }
               next.push({ ...r, scheduleId: cid })
               dirty = true
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err)
               syncErrors.set(r.id, msg)
               this.log.warn(`routine schedule create failed id=${r.id}: ${msg}`)
+              if (matched !== undefined) {
+                const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
+                claimed.add(String(matched.id))
+                claimedRowIdsBySession.set(targetSid, claimed)
+              }
               next.push(r)
             }
           } else {
             syncErrors.set(r.id, 'Invalid routine schedule configuration.')
+            if (matched !== undefined) {
+              const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
+              claimed.add(String(matched.id))
+              claimedRowIdsBySession.set(targetSid, claimed)
+            }
             next.push(r)
           }
         }
@@ -417,10 +442,7 @@ export class RoutineCoordinator {
             const sameId = r.scheduleId !== undefined && String(row.id) === r.scheduleId
             const legacyTitle = r.scheduleId === undefined && hasUniqueTitle(r) && row.title === expectedTitle
             if (sameId || legacyTitle) {
-              if (typeof schedSvc.edit === 'function') {
-                await deleteScheduleById(schedSvc, String(row.id)).catch(() => {})
-              }
-              deletedRowIds.add(String(row.id))
+              await tryDeleteSchedule(String(row.id))
             }
           }
         }
@@ -440,8 +462,12 @@ export class RoutineCoordinator {
         const claimed = claimedRowIdsBySession.get(sid) ?? new Set<string>()
         for (const row of rows) {
           const rid = String(row.id)
-          if (typeof row.title === 'string' && row.title.startsWith('[Routine] ') && !claimed.has(rid)) {
-            await deleteScheduleById(schedSvc, rid).catch(() => {})
+          if (typeof row.title === 'string' && row.title.startsWith('[Routine] ') && !claimed.has(rid) && !deletedRowIds.has(rid)) {
+            const deleted = await tryDeleteSchedule(rid)
+            const failedRoutineId = failedOldDeletes.get(rid)
+            if (!deleted && failedRoutineId !== undefined && !syncErrors.has(failedRoutineId)) {
+              syncErrors.set(failedRoutineId, `Failed to delete replaced schedule ${rid}.`)
+            }
           }
         }
       }

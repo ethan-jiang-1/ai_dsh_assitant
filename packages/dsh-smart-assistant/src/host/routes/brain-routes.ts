@@ -679,9 +679,9 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
   }
 
   const sessionTaint = host.effectiveSessionTaint(sessionId)
-  const untrustedContext = sessionTaint.untrustedInput
-  // BUG-903: propagate `confidentialContext` from taint OR a `cabinet-sealed` source session so DREAM
-  // never feeds confidential pinned memories to an external reconciliation LLM.
+  // BUG-903 + BUG-993: propagate origin flags from taint OR the source session's physical preset
+  // (`cabinet-external` -> untrustedContext, `cabinet-sealed` -> confidentialContext) so cold or
+  // untracked sessions never launder external URLs or feed confidential memories to an external LLM.
   const liveAgentPreset = ctx.agents.list().find(a => String(a.id) === sessionId)?.session.header.agentPreset
   const boundSeatId = host.getSubagentSeatBinding(sessionId)?.seatId
   const boundSeatPreset = (
@@ -689,6 +689,9 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
       ? host.getSeatById(boundSeatId)
       : host.getManifest().seats.find(s => s.currentSessionId === sessionId || s.retiredSessionIds?.includes(sessionId))
   )?.preset
+  const untrustedContext = sessionTaint.untrustedInput
+    || liveAgentPreset === 'cabinet-external'
+    || boundSeatPreset === 'cabinet-external'
   const confidentialContext = sessionTaint.confidentialRead
     || liveAgentPreset === 'cabinet-sealed'
     || boundSeatPreset === 'cabinet-sealed'

@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-989：`ingestKnowledgeFile()` 在 `res.deduped === true` 时的回滚分支会永久删除既有知识库文件
 
-> 严重级别：P1（入库内容幂等去重命中后若后续写 `growth-proposals.json` 失败，已存在的合法知识文件会被 `unlinkSync` 永久抹除）｜发现：2026-12-23（Round-7 对抗审计 · Squad 4 · Host/Growth）｜状态：排查中
+> 严重级别：P1（入库内容幂等去重命中后若后续写 `growth-proposals.json` 失败，已存在的合法知识文件会被 `unlinkSync` 永久抹除）｜发现：2026-12-23（Round-7 对抗审计 · Squad 4 · Host/Growth）｜状态：已修｜审查：agent — fresh-context 4 枪对抗复核（9f82a5fa）检出 5 项问题并已全部原地修绿（oxlint 零警告 + 5 文件 54/54）｜去向：none
 
 ## 抓法
 审计 `growth-coordinator.ts:747-752,786-798` 回滚路径 vs `host-fs-gateway.ts:520` `deduped: true` + 实跑 `PROBE2_DEDUP_ROLLBACK`。
@@ -26,3 +26,9 @@ source: audit
 ## 修复方案（候选，未选定）
 - 方案 A（推荐）：`writtenAbsPath = res.deduped === true ? undefined : res.targetAbsPath`，并在调用 `ingestFileIntoKnowledgeDir()` 前预检 `loadGrowthProposals` 可读性（对齐 BUG-907）。（代价：既防误删也防提前污染 `index.yaml`。）
 - 方案 B：仅加 `res.deduped === true` 判定。（代价：补丁更小，但损坏账本时仍可能先改 `index.yaml`。）
+
+## 修好定义
+- 值域：`ingestKnowledgeFile()` 命中 `res.deduped === true` 且后续步骤失败回滚时，绝不删除既有知识库文件（`tests/host/v6-slice2-growth-coordinator.spec.ts` BUG-989）。
+- 表示：仅对本次新落盘非去重文件执行回滚删除。
+- 时序：区分新建文件所有权与去重命中引用。
+- 相反证据：既有 `v6-slice2-growth-coordinator.spec.ts` 全绿（含 S3 `BUG-644` 补齐 `sourceKind: "user_chat"` 对齐，9/9）。

@@ -1120,4 +1120,149 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       h.ctx.sessionController.resolveAgent = origResolve
     }
   })
+
+  it('BUG-990/991/992: DispatchCoordinator guards terminal onConsultMessage, preserves settlements on wake failure, and stamps sync taintProvenance', async () => {
+    const { h, roster } = await bootRealRoster()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+    const generalSeat = h.host.getManifest().seats.find(s => s.preset === 'cabinet-general' && s.primary !== true)
+      ?? h.host.getSeatById('research')
+      ?? h.host.getManifest().seats[0]!
+    const resSid = await roster.ensureSeatSession(generalSeat.id)
+
+    const dispatches = Reflect.get(roster, 'dispatches') as {
+      dispatches: Map<string, Record<string, unknown>>
+      activeDispatchBySession: Map<string, string>
+      asyncDispatchIds: Set<string>
+      pendingSettlements: Map<string, Array<{ record: Record<string, unknown>; reply: string; preset?: string }>>
+      consecutiveWakes: Map<string, number>
+      onConsultMessage(sessionId: string, dispatchId: string): void
+      runFlushSettlements(fromSessionId: string): Promise<void>
+      settleSyncDispatchRecord(record: Record<string, unknown>, rawReply: string, sessionId: string): void
+      getDispatches(): ReadonlyArray<Record<string, unknown>>
+    }
+
+    // BUG-990: onConsultMessage must only transition queued -> running; never resurrect terminal
+    // states or clobber running / waiting_approval / startedAt / steps.
+    const baseRecord = {
+      dispatchId: 'dsp-990-term',
+      fromSeatId: 'chief',
+      fromSessionId: chiefSid,
+      toSeatId: generalSeat.id,
+      toDisplayName: generalSeat.displayName,
+      toSessionId: resSid,
+      title: '终态防复活',
+      status: 'interrupted',
+      queuedAt: '2026-12-23T00:00:00.000Z',
+      startedAt: '2026-12-23T00:00:10.000Z',
+      steps: [{ label: '已派发', status: 'done', at: '2026-12-23T00:00:00.000Z' }],
+    }
+    for (const status of ['interrupted', 'done', 'error', 'waiting_approval', 'running'] as const) {
+      const id = `dsp-990-${status}`
+      dispatches.dispatches.set(id, { ...baseRecord, dispatchId: id, status })
+      dispatches.onConsultMessage(resSid, id)
+      const after = dispatches.dispatches.get(id)!
+      expect(after.status).toBe(status)
+      expect(after.startedAt).toBe('2026-12-23T00:00:10.000Z')
+      expect((after.steps as unknown[]).length).toBe(1)
+      expect(dispatches.activeDispatchBySession.get(resSid)).toBeUndefined()
+    }
+
+    dispatches.onConsultMessage(resSid, 'dsp-990-unknown')
+    expect(dispatches.activeDispatchBySession.get(resSid)).toBeUndefined()
+
+    // Positive control: queued dispatch transitions to running normally.
+    dispatches.dispatches.set('dsp-990-live', { ...baseRecord, dispatchId: 'dsp-990-live', status: 'queued' })
+    dispatches.onConsultMessage(resSid, 'dsp-990-live')
+    expect(dispatches.dispatches.get('dsp-990-live')?.status).toBe('running')
+    expect(dispatches.activeDispatchBySession.get(resSid)).toBe('dsp-990-live')
+
+    // BUG-991: runFlushSettlements keeps batch and wake counter on transient resolveAgent error
+    // or followup throw, and drops batch on permanent 'session/not-found' error.
+    const doneRecord = { ...baseRecord, dispatchId: 'dsp-991-done', status: 'done', finishedAt: '2026-12-23T00:01:00.000Z' }
+    dispatches.dispatches.set('dsp-991-done', doneRecord)
+    dispatches.pendingSettlements.set(chiefSid, [{ record: doneRecord, reply: '完成回传', preset: generalSeat.preset }])
+    dispatches.consecutiveWakes.set(chiefSid, 0)
+
+    const origResolve = h.ctx.sessionController.resolveAgent.bind(h.ctx.sessionController)
+    h.ctx.sessionController.resolveAgent = (async () => ({ error: { code: 'gateway/internal', message: 'transient store error' } } as never))
+    await dispatches.runFlushSettlements(chiefSid)
+    expect(dispatches.pendingSettlements.get(chiefSid)?.length).toBe(1)
+    expect(dispatches.consecutiveWakes.get(chiefSid)).toBe(0)
+
+    h.ctx.sessionController.resolveAgent = origResolve
+    const chiefAgent = h.ctx.agents.get(SessionId(chiefSid))!
+    const origFollowup = chiefAgent.followup.bind(chiefAgent)
+    chiefAgent.followup = (() => { throw new Error('transient followup failure') })
+    await dispatches.runFlushSettlements(chiefSid)
+    expect(dispatches.pendingSettlements.get(chiefSid)?.length).toBe(1)
+    expect(dispatches.consecutiveWakes.get(chiefSid)).toBe(0)
+
+    let delivered = 0
+    chiefAgent.followup = ((msg: Parameters<typeof origFollowup>[0]) => {
+      delivered += 1
+      origFollowup(msg)
+    })
+    await dispatches.runFlushSettlements(chiefSid)
+    expect(delivered).toBe(1)
+    expect(dispatches.pendingSettlements.get(chiefSid)).toBeUndefined()
+    expect(dispatches.consecutiveWakes.get(chiefSid)).toBe(1)
+
+    // Permanent resolveAgent error ('session/not-found') drops the batch instead of retrying forever.
+    dispatches.pendingSettlements.set(chiefSid, [{ record: doneRecord, reply: '永久失败回传', preset: generalSeat.preset }])
+    h.ctx.sessionController.resolveAgent = (async () => ({ error: { code: 'session/not-found', message: 'session missing' } } as never))
+    await dispatches.runFlushSettlements(chiefSid)
+    expect(dispatches.pendingSettlements.get(chiefSid)).toBeUndefined()
+    expect(dispatches.consecutiveWakes.get(chiefSid)).toBe(1)
+    h.ctx.sessionController.resolveAgent = origResolve
+
+    // BUG-992: settleSyncDispatchRecord mirrors settleAsyncDispatch taintProvenance / toPreset projection.
+    const syncClean = {
+      ...baseRecord,
+      dispatchId: 'dsp-992-clean',
+      status: 'running',
+      taintProvenance: 'local-trusted',
+    }
+    dispatches.settleSyncDispatchRecord(syncClean, 'clean reply', resSid)
+    expect(dispatches.getDispatches().find(d => d.dispatchId === 'dsp-992-clean')?.taintProvenance).toBe('local-trusted')
+
+    h.host.taint.markUntrusted(resSid, 'web_fetch')
+    const syncTainted = {
+      ...baseRecord,
+      dispatchId: 'dsp-992-tainted',
+      status: 'running',
+      taintProvenance: 'local-trusted',
+    }
+    dispatches.settleSyncDispatchRecord(syncTainted, 'tainted reply', resSid)
+    const persisted = loadDispatchRecords(h.dataDir)
+    const taintedRec = persisted.kind === 'ok'
+      ? persisted.value.find(d => d.dispatchId === 'dsp-992-tainted')
+      : undefined
+    expect(taintedRec?.taintProvenance).toBe('web-tainted')
+    expect(taintedRec?.toPreset).toBe(generalSeat.preset)
+
+    // Monotonic non-downgrade: an already web-tainted record never downgrades to local-trusted on clean session.
+    const cleanGeneralSid = 'clean-sync-992'
+    dispatches.settleSyncDispatchRecord({
+      ...baseRecord,
+      dispatchId: 'dsp-992-monotonic',
+      status: 'running',
+      taintProvenance: 'web-tainted',
+    }, 'already tainted', cleanGeneralSid)
+    expect(dispatches.getDispatches().find(d => d.dispatchId === 'dsp-992-monotonic')?.taintProvenance).toBe('web-tainted')
+
+    // cabinet-external target seat marks web-tainted even with clean runtime taint.
+    const externalSeat = h.host.getManifest().seats.find(s => s.preset === 'cabinet-external')
+    expect(externalSeat).toBeDefined()
+    dispatches.settleSyncDispatchRecord({
+      ...baseRecord,
+      dispatchId: 'dsp-992-external',
+      toSeatId: externalSeat!.id,
+      toDisplayName: externalSeat!.displayName,
+      status: 'running',
+      taintProvenance: 'local-trusted',
+    }, 'external reply', 'clean-ext-992')
+    const extRec = dispatches.getDispatches().find(d => d.dispatchId === 'dsp-992-external')
+    expect(extRec?.taintProvenance).toBe('web-tainted')
+    expect(extRec?.toPreset).toBe('cabinet-external')
+  })
 })

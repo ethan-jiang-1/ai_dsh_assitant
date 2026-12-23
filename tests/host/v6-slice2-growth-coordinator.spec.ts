@@ -7,7 +7,7 @@
  * - End-to-end `ingest_knowledge` with `.archive/` v1 superseding + honest refusal on scanned PDF.
  * - P0-4: deterministic hit telemetry recorded on `tools/result` for `skill` / `kb_search`.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -464,6 +464,7 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
       bullet: '今后所有外部调研必须附带公开披露日期与原文链接说明',
       sourceQuote: '今后所有外部调研必须附带公开披露日期与原文链接说明',
       origin: 'user-explicit',
+      sourceKind: 'user_chat',
       status: 'applied',
       untrustedContext: false,
       createdAt: '2026-12-12T00:00:00Z',
@@ -699,5 +700,123 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     })
     expect(modelDenied.ok).toBe(false)
     if (!modelDenied.ok) expect(modelDenied.statusCode).toBe(403)
+  })
+
+  it('BUG-988 listCabinetSkills refuses symlinked SKILL.md, symlinked .md, and symlinked skill dirs', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+    const growth = harness.ctx.cabinetGrowth!
+
+    // Place a secret file with valid skill frontmatter outside cabinetHome.
+    const outsideDir = join(harness.tempRoot, 'outside-b988')
+    mkdirSync(outsideDir, { recursive: true })
+    const secretFile = join(outsideDir, 'secret.md')
+    writeFileSync(
+      secretFile,
+      '---\nname: secret-leak\ndescription: Leaked secret skill.\n---\nTOP_SECRET_TOKEN_12345\n',
+      'utf8',
+    )
+    const outsideSkillDir = join(outsideDir, 'dir-secret')
+    mkdirSync(outsideSkillDir, { recursive: true })
+    writeFileSync(
+      join(outsideSkillDir, 'SKILL.md'),
+      '---\nname: dir-secret-leak\ndescription: Leaked dir skill.\n---\nTOP_SECRET_DIR_67890\n',
+      'utf8',
+    )
+
+    const skillsRoot = join(harness.dataDir, 'skills')
+    const evilSubdir = join(skillsRoot, 'evil')
+    mkdirSync(evilSubdir, { recursive: true })
+    symlinkSync(secretFile, join(evilSubdir, 'SKILL.md'))
+    symlinkSync(secretFile, join(skillsRoot, 'linked.md'))
+    symlinkSync(outsideSkillDir, join(skillsRoot, 'linked-dir'))
+
+    // Positive control: a legitimate regular skill file must still be listed.
+    const validDir = join(skillsRoot, 'legit-skill')
+    mkdirSync(validDir, { recursive: true })
+    writeFileSync(
+      join(validDir, 'SKILL.md'),
+      '---\nname: legit-skill\ndescription: Safe regular skill.\n---\nSafe body.\n',
+      'utf8',
+    )
+
+    const listed = growth.listCabinetSkills()
+    expect(listed.map(s => s.slug)).not.toContain('secret-leak')
+    expect(listed.map(s => s.slug)).not.toContain('dir-secret-leak')
+    expect(listed.map(s => s.slug)).toContain('legit-skill')
+  })
+
+  it('BUG-989 ingestKnowledgeFile pre-checks growth-proposals.json and never deletes pre-existing file on dedup rollback', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+    const growth = harness.ctx.cabinetGrowth!
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary === true) ?? harness.host.getManifest().seats[0]!
+
+    const kbDir = join(harness.dataDir, 'shared', 'knowledge')
+    mkdirSync(kbDir, { recursive: true })
+    const preExistingKb = join(kbDir, 'policy.md')
+    const content = '# Policy\n\nByte-identical policy content.\n'
+    writeFileSync(preExistingKb, content, 'utf8')
+
+    const delivDir = join(harness.deskDir, 'deliverables', 'd1')
+    mkdirSync(delivDir, { recursive: true })
+    const sourceFile = join(delivDir, 'policy.md')
+    writeFileSync(sourceFile, content, 'utf8')
+
+    const proposalsPath = join(harness.dataDir, 'shared', 'growth-proposals.json')
+    writeFileSync(proposalsPath, '{corrupt', 'utf8')
+    const indexPath = join(kbDir, 'index.yaml')
+    const indexBefore = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : undefined
+
+    await expect(growth.ingestKnowledgeFile({
+      sourceAbsPath: sourceFile,
+      fileName: 'policy.md',
+      sourceKind: 'deliverable',
+      sourceRef: 'deliverables/d1/policy.md',
+      callerSeat: primarySeat,
+      scope: 'shared',
+      confirm: true,
+    })).rejects.toThrow(/growth-proposals\.json is corrupt/)
+
+    // Pre-existing knowledge file must remain intact and index.yaml must not be mutated.
+    expect(existsSync(preExistingKb)).toBe(true)
+    expect(readFileSync(preExistingKb, 'utf8')).toBe(content)
+    expect(existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : undefined).toBe(indexBefore)
+    expect(readFileSync(proposalsPath, 'utf8')).toBe('{corrupt')
+
+    // Post-precheck saveGrowthProposals failure (shared/ read-only while readable):
+    // 1) deduped ingest MUST preserve pre-existing KB file; 2) non-deduped ingest MUST unlink newly staged orphan.
+    writeFileSync(proposalsPath, '[]', 'utf8')
+    const sharedDir = join(harness.dataDir, 'shared')
+    const freshSource = join(delivDir, 'fresh-orphan.md')
+    writeFileSync(freshSource, '# Fresh\n\nNew content for rollback unlink check.\n', 'utf8')
+    const freshKbPath = join(kbDir, 'fresh-orphan.md')
+    chmodSync(sharedDir, 0o555)
+    try {
+      await expect(growth.ingestKnowledgeFile({
+        sourceAbsPath: sourceFile,
+        fileName: 'policy.md',
+        sourceKind: 'deliverable',
+        sourceRef: 'deliverables/d1/policy.md',
+        callerSeat: primarySeat,
+        scope: 'shared',
+        confirm: true,
+      })).rejects.toThrow()
+      expect(existsSync(preExistingKb)).toBe(true)
+      expect(readFileSync(preExistingKb, 'utf8')).toBe(content)
+
+      await expect(growth.ingestKnowledgeFile({
+        sourceAbsPath: freshSource,
+        fileName: 'fresh-orphan.md',
+        sourceKind: 'deliverable',
+        sourceRef: 'deliverables/d1/fresh-orphan.md',
+        callerSeat: primarySeat,
+        scope: 'shared',
+        confirm: true,
+      })).rejects.toThrow()
+      expect(existsSync(freshKbPath)).toBe(false)
+    } finally {
+      chmodSync(sharedDir, 0o755)
+    }
   })
 })

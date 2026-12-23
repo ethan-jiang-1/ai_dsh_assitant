@@ -345,4 +345,97 @@ describe('Round-4 R8: routine coordinator', () => {
     expect(defaultRows).toHaveLength(1)
     expect((defaultRows[0]?.target as { sessionId?: string } | undefined)?.sessionId).toBe(primary.currentSessionId)
   }, 30_000)
+
+  it('BUG-994 syncRoutineSchedules creates replacement before deleting old schedule and never double-deletes', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const primary = h.host.getManifest().seats.find(s => s.primary === true)!
+    const created = await h.roster!.createRoutine({
+      id: 'rtn-994', title: '原子替换例程', prompt: '旧提示词', trigger: 'schedule',
+      triggerLabel: '每天 09:00', schedule: { kind: 'daily', time: '09:00' }, seatId: primary.id, enabled: true,
+    })
+    const oldId = created.scheduleId!
+    expect(oldId).toBeTruthy()
+
+    // Change prompt so routineScheduleMatchesSpec returns false and triggers replacement.
+    saveRoutines(h.dataDir, h.roster!.getRoutines().map(r => (
+      r.id === 'rtn-994' ? { ...r, prompt: '新提示词' } : r
+    )))
+
+    const ops: string[] = []
+    const origCreate = h.ctx.schedule.create.bind(h.ctx.schedule)
+    const origEdit = h.ctx.schedule.edit.bind(h.ctx.schedule)
+    h.ctx.schedule.create = (async () => {
+      ops.push('create:fail')
+      throw new Error('schedule backend temporarily unavailable')
+    })
+    h.ctx.schedule.edit = (async (req: Parameters<typeof origEdit>[0]) => {
+      if ((req as { action?: string }).action === 'delete') {
+        ops.push(`delete:${String((req as { id?: unknown }).id)}`)
+      }
+      return origEdit(req)
+    })
+
+    const errors = await h.roster!.syncRoutineSchedules()
+    expect(errors.get('rtn-994')).toContain('schedule backend temporarily unavailable')
+    // Old schedule must stay alive and undeleted, with no dangling scheduleId.
+    expect(ops).toEqual(['create:fail'])
+    expect(h.roster!.getRoutines().find(r => r.id === 'rtn-994')?.scheduleId).toBe(oldId)
+    expect((await routineRows(h, '原子替换例程')).map(row => String(row.id))).toEqual([oldId])
+
+    // Once create succeeds, replacement must be created BEFORE deleting old schedule (exactly once).
+    ops.length = 0
+    h.ctx.schedule.create = (async (req: Parameters<typeof origCreate>[0]) => {
+      ops.push('create:ok')
+      return origCreate(req)
+    })
+    const errorsAfter = await h.roster!.syncRoutineSchedules()
+    expect(errorsAfter.size).toBe(0)
+    const newId = h.roster!.getRoutines().find(r => r.id === 'rtn-994')?.scheduleId
+    expect(newId).toBeTruthy()
+    expect(newId).not.toBe(oldId)
+    expect(ops).toEqual(['create:ok', `delete:${oldId}`])
+    expect((await routineRows(h, '原子替换例程')).map(row => String(row.id))).toEqual([newId])
+
+    // When create succeeds and delete of the replaced row fails, orphan pruning retries deletion.
+    // If delete fails transiently on the first attempt, the orphan pass deletes it (no duplicate left, no stale error).
+    saveRoutines(h.dataDir, h.roster!.getRoutines().map(r => (
+      r.id === 'rtn-994' ? { ...r, prompt: '第三次提示词' } : r
+    )))
+    let failFirstDelete = true
+    const retryOps: string[] = []
+    h.ctx.schedule.edit = (async (req: Parameters<typeof origEdit>[0]) => {
+      if ((req as { action?: string }).action === 'delete') {
+        const id = String((req as { id?: unknown }).id)
+        if (failFirstDelete) {
+          failFirstDelete = false
+          retryOps.push(`delete-fail:${id}`)
+          throw new Error('transient delete error')
+        }
+        retryOps.push(`delete-ok:${id}`)
+      }
+      return origEdit(req)
+    })
+    const errorsTransient = await h.roster!.syncRoutineSchedules()
+    expect(errorsTransient.size).toBe(0)
+    const thirdId = h.roster!.getRoutines().find(r => r.id === 'rtn-994')?.scheduleId
+    expect(thirdId).toBeTruthy()
+    expect(thirdId).not.toBe(newId)
+    expect(retryOps).toEqual([`delete-fail:${newId}`, `delete-ok:${newId}`])
+    expect((await routineRows(h, '原子替换例程')).map(row => String(row.id))).toEqual([thirdId])
+
+    // When delete fails persistently (both immediate and orphan retry), syncErrors surfaces it.
+    saveRoutines(h.dataDir, h.roster!.getRoutines().map(r => (
+      r.id === 'rtn-994' ? { ...r, prompt: '第四次提示词' } : r
+    )))
+    h.ctx.schedule.edit = (async (req: Parameters<typeof origEdit>[0]) => {
+      if ((req as { action?: string }).action === 'delete') {
+        throw new Error('persistent delete error')
+      }
+      return origEdit(req)
+    })
+    const errorsPersistent = await h.roster!.syncRoutineSchedules()
+    expect(errorsPersistent.get('rtn-994')).toContain(`Failed to delete replaced schedule ${thirdId}`)
+    h.ctx.schedule.edit = origEdit
+  }, 30_000)
 })

@@ -239,18 +239,21 @@ export class DispatchCoordinator {
   }
 
   onConsultMessage(sessionId: string, dispatchId: string): void {
-    this.activeDispatchBySession.set(sessionId, dispatchId)
+    // BUG-990: only transition queued dispatches to running; never resurrect terminal states
+    // or clobber running / waiting_approval (startedAt / duplicate steps).
     const existing = this.dispatches.get(dispatchId)
-    if (existing !== undefined) {
-      const now = nowIso()
-      this.dispatches.set(dispatchId, {
-        ...existing,
-        status: 'running',
-        startedAt: now,
-        steps: appendDispatchStep(existing, `${existing.toDisplayName} 执行中`, 'running', now),
-      })
-      this.persistDispatches()
+    if (existing === undefined || existing.status !== 'queued') {
+      return
     }
+    this.activeDispatchBySession.set(sessionId, dispatchId)
+    const now = nowIso()
+    this.dispatches.set(dispatchId, {
+      ...existing,
+      status: 'running',
+      startedAt: now,
+      steps: appendDispatchStep(existing, `${existing.toDisplayName} 执行中`, 'running', now),
+    })
+    this.persistDispatches()
   }
 
   onAssistantMessage(sessionId: string, text: string): void {
@@ -738,18 +741,31 @@ export class DispatchCoordinator {
       return
     }
 
-    const latestQueue = this.pendingSettlements.get(fromSessionId) ?? []
-    const batch = latestQueue.filter(e => batchIds.has(e.record.dispatchId))
-    const remaining = latestQueue.filter(e => !batchIds.has(e.record.dispatchId))
-    if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
-    else this.pendingSettlements.set(fromSessionId, remaining)
-
     if ('error' in resolved) {
+      const errCode = (resolved.error as { readonly code?: unknown }).code
+      const errMessage = resolved.error.message
+      const isPermanent = errCode === 'session/not-found'
+        || (errCode === 'session/agent-busy' && errMessage.includes('owned by subagent routing'))
+      if (isPermanent) {
+        const latestQueue = this.pendingSettlements.get(fromSessionId) ?? []
+        const remaining = latestQueue.filter(e => !batchIds.has(e.record.dispatchId))
+        if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
+        else this.pendingSettlements.set(fromSessionId, remaining)
+        this.dispatchLog.warn(
+          `dropping settlement batch for unreachable caller session ${fromSessionId} (${errCode}): ${errMessage}`,
+        )
+        return
+      }
+      // BUG-991: keep queued settlements on transient resolveAgent failure so the next human turn can retry.
       this.dispatchLog.warn(
-        `could not wake caller session ${fromSessionId} for dispatch callback: ${resolved.error.message}`,
+        `could not wake caller session ${fromSessionId} for dispatch callback: ${errMessage}`,
       )
       return
     }
+
+    const latestQueue = this.pendingSettlements.get(fromSessionId) ?? []
+    const batch = latestQueue.filter(e => batchIds.has(e.record.dispatchId))
+    const remaining = latestQueue.filter(e => !batchIds.has(e.record.dispatchId))
 
     const { deliveredBatch, sections, summary, envelope } = composeSettlementWakeupBatch({
       batch,
@@ -757,19 +773,33 @@ export class DispatchCoordinator {
       deskDir: this.ctx.cabinetHost.deskDir,
       warn: (msg) => { this.dispatchLog.warn(msg) },
     })
-    if (sections.length === 0) return
+    if (sections.length === 0) {
+      if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
+      else this.pendingSettlements.set(fromSessionId, remaining)
+      return
+    }
 
+    try {
+      resolved.agent.followup(createUserMessage({
+        content: [{ type: 'text', text: envelope }],
+        source: {
+          kind: DISPATCH_RESULT_SOURCE_KIND,
+          form: 'notice',
+          summary: summary.slice(0, 120),
+          dispatchIds: deliveredBatch.map(b => b.record.dispatchId),
+        },
+      }))
+    } catch (err) {
+      // BUG-991: preserve batch and wake counter if followup delivery throws.
+      this.dispatchLog.warn(
+        `could not deliver followup to caller session ${fromSessionId} for dispatch callback: ${err instanceof Error ? err.message : String(err)}`,
+      )
+      return
+    }
+
+    if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
+    else this.pendingSettlements.set(fromSessionId, remaining)
     this.consecutiveWakes.set(fromSessionId, wakes + 1)
-
-    resolved.agent.followup(createUserMessage({
-      content: [{ type: 'text', text: envelope }],
-      source: {
-        kind: DISPATCH_RESULT_SOURCE_KIND,
-        form: 'notice',
-        summary: summary.slice(0, 120),
-        dispatchIds: deliveredBatch.map(b => b.record.dispatchId),
-      },
-    }))
     const firstDelivered = deliveredBatch[0]
     if (firstDelivered !== undefined) {
       const first = firstDelivered.record
@@ -1505,6 +1535,13 @@ export class DispatchCoordinator {
   }
 
   private settleSyncDispatchRecord(record: DispatchRecord, rawReply: string, sessionId: string): void {
+    // BUG-992: mirror settleAsyncDispatch taintProvenance / toPreset projection monotonically.
+    const host = this.ctx.get('cabinetHost')
+    if (host === undefined) return
+    const targetSeat = host.getSeatById(record.toSeatId)
+    const tainted = record.taintProvenance === 'web-tainted'
+      || targetSeat?.preset === 'cabinet-external'
+      || host.taint.effective(sessionId).untrustedInput
     const now = nowIso()
     const deliverableDir = this.observedDeliverableDirs(sessionId)[0]
       ?? this.observedDeliverableDirs(record.childSessionId)[0]
@@ -1514,6 +1551,8 @@ export class DispatchCoordinator {
       status: 'done',
       finishedAt: now,
       replyPreview: rawReply.slice(0, 240),
+      ...(targetSeat !== undefined ? { toPreset: targetSeat.preset } : {}),
+      taintProvenance: tainted ? 'web-tainted' : 'local-trusted',
       ...(deliverableDir !== undefined ? { deliverableDir } : {}),
       steps: appendDispatchStep(record, '复核完成', 'done', now),
     }

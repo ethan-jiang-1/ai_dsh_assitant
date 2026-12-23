@@ -1328,4 +1328,64 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect((taintRes.value as { status?: string }).status).toBe('rejected')
     expect(readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')).toContain('先写结论再写背景')
   }, 30_000)
+
+  it('BUG-995: unrelated tool/result never clears matter.pendingQuestion or resumes waiting dispatch', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+    const roster = harness.roster!
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary === true)!
+    const primarySid = primarySeat.currentSessionId!
+    const opened = await roster.openMatter({
+      title: '待拍板保护验证',
+      brief: '验证无关工具结果不会误清 pendingQuestion',
+      originSessionId: primarySid,
+    })
+    const matterSid = opened.matter.sessionId
+    const matterAgent = harness.ctx.agents.get(SessionId(matterSid))!
+
+    // Simulate post-restart state where matters.json has pendingQuestion: true but in-memory pendingInteractions is empty.
+    harness.host.commitMatter({
+      ...harness.host.getMatterById(opened.matter.matterId)!,
+      pendingQuestion: true,
+    })
+
+    const dispatches = Reflect.get(roster, 'dispatches') as {
+      maybeResumeRunningAfterInteraction(sid: string, outcome: string): void
+    }
+    const resumeSpy = vi.spyOn(dispatches, 'maybeResumeRunningAfterInteraction')
+
+    harness.ctx.emit('session/event', matterAgent.session as never, {
+      type: 'tool/result',
+      seq: matterAgent.session.seq,
+      time: Date.now(),
+      data: { message: { role: 'tool', toolCallId: ToolCallId('read-1'), content: [{ type: 'text', text: 'file contents' }] } },
+    } as never)
+    expect(harness.host.getMatterById(opened.matter.matterId)?.pendingQuestion).toBe(true)
+    expect(resumeSpy).not.toHaveBeenCalled()
+
+    // Positive control: a tracked ask_user_question call cleared by its own tool/result DOES clear pendingQuestion and resume.
+    harness.ctx.emit('session/event', matterAgent.session as never, {
+      type: 'tool/call',
+      seq: matterAgent.session.seq,
+      time: Date.now(),
+      data: { name: 'ask_user_question', callId: 'q-995', arguments: {} },
+    } as never)
+    harness.ctx.emit('session/event', matterAgent.session as never, {
+      type: 'tool/result',
+      seq: matterAgent.session.seq,
+      time: Date.now(),
+      data: { message: { role: 'tool', toolCallId: ToolCallId('read-2'), content: [{ type: 'text', text: 'other output' }] } },
+    } as never)
+    expect(harness.host.getMatterById(opened.matter.matterId)?.pendingQuestion).toBe(true)
+    expect(resumeSpy).not.toHaveBeenCalled()
+
+    harness.ctx.emit('session/event', matterAgent.session as never, {
+      type: 'tool/result',
+      seq: matterAgent.session.seq,
+      time: Date.now(),
+      data: { message: { role: 'tool', toolCallId: ToolCallId('q-995'), content: [{ type: 'text', text: 'answered' }] } },
+    } as never)
+    expect(harness.host.getMatterById(opened.matter.matterId)?.pendingQuestion).toBe(false)
+    expect(resumeSpy).toHaveBeenCalledWith(matterSid, 'answered')
+  }, 30_000)
 })

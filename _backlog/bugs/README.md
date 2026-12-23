@@ -27,14 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-988](BUG-988-growth-list-skills-follows-symlink.md) | P1 | contract | 排查中 | `listCabinetSkills()` 跟随软链 `SKILL.md` / `.md`，绕过 BUG-701 软链拒读防线 |
-| [BUG-989](BUG-989-growth-ingest-dedup-rollback-deletes-existing-file.md) | P1 | audit | 排查中 | `ingestKnowledgeFile()` 在 `res.deduped === true` 时的回滚分支会永久删除既有知识库文件 |
-| [BUG-990](BUG-990-dispatch-onconsult-resurrects-terminal.md) | P1 | audit | 排查中 | `onConsultMessage()` 将终态（`interrupted`/`done`/`error`）及已取消派单复活为 `running`，永久锁死 `activeDispatchBySession` |
-| [BUG-991](BUG-991-dispatch-flush-drops-on-wake-failure.md) | P1 | audit | 排查中 | `runFlushSettlements()` 在 `resolveAgent` 失败或 `followup` 抛错前就弹出队列，永久丢失已完成的派单结果 |
-| [BUG-992](BUG-992-dispatch-sync-missing-taint-provenance.md) | P1 | audit | 排查中 | `settleSyncDispatchRecord()` 未更新 `taintProvenance`，同步 `cabinet_ask(wait: true)` 染污后仍落盘 `'local-trusted'` |
-| [BUG-993](BUG-993-pin-memory-misses-external-preset-taint.md) | P1 | contract | 排查中 | `handlePinMemory()` 计算 `untrustedContext` 漏了 `cabinet-external` 预设回退，可洗白外源污点并保留裸外链 |
-| [BUG-994](BUG-994-routine-sync-delete-before-create.md) | P1 | audit | 排查中 | `runSyncRoutineSchedules()` 在创建新日程前先删除旧日程（失败时还重复删除两次并留悬垂 `scheduleId`） |
-| [BUG-995](BUG-995-roster-tool-result-clears-pending-question.md) | P1 | audit | 排查中 | 无关 `tool/result` 在内存 `pendingInteractions` 无 `question:` 键时会误清 `matter.pendingQuestion = false` |
 | [BUG-996](BUG-996-memory-parse-nested-and-fence-wrong-delete.md) | P1 | audit | 排查中 | `memory-parse.ts` 忽视代码围栏并拍平缩进，行内删改会删错嵌套兄弟项并破坏层级 |
 | [BUG-997](BUG-997-memhub-409-load-latest-stale-draftsha.md) | P1 | audit | 排查中 | Memory Hub 遇 `409` 点击「载入最新」未更新 `draftShas`/`draftText`，陷入永久 409 死循环 |
 | [BUG-998](BUG-998-cabinet-panel-savefile-stale-sha-and-draft-loss.md) | P1 | audit | 排查中 | `cabinet-panel.tsx` `saveFile` 丢弃服务端返回的 `sha256` 且在途键入会被无条件清空 |

@@ -247,10 +247,13 @@ export class CabinetRosterService extends Service {
           && (isPendingQuestionResult(event.data.message.content) || errCode === 'TOOL_OUTCOME_UNKNOWN')
         this.dispatches.noteDispatchToolResult(sid, event.data.message)
         if (isPendingTimed) return
-        pendingSet?.delete(`question:${callId}`)
-        const hasRemainingQuestion = pendingSet !== undefined && [...pendingSet].some(k => k.startsWith('question:'))
-        if (!hasRemainingQuestion) this.matters.clearMatterPendingQuestion(sid)
-        this.dispatches.maybeResumeRunningAfterInteraction(sid, 'answered')
+        // BUG-995: only clear pendingQuestion / resume when this tool/result closed a tracked question call.
+        const wasQuestion = pendingSet?.delete(`question:${callId}`) === true
+        if (wasQuestion) {
+          const hasRemainingQuestion = [...pendingSet].some(k => k.startsWith('question:'))
+          if (!hasRemainingQuestion) this.matters.clearMatterPendingQuestion(sid)
+          this.dispatches.maybeResumeRunningAfterInteraction(sid, 'answered')
+        }
         return
       }
 
