@@ -56,6 +56,51 @@ function statusLine(text: string): string | undefined {
   return text.split('\n').find(line => line.startsWith('> ') && line.includes('状态：'))
 }
 
+/**
+ * Mistake classes whose defect is a state/timing failure, so a `时序` axis answered "not
+ * applicable" is a contradiction rather than a judgement call. R6 answered it that way on 56 of 73
+ * cards while concurrency defects kept arriving.
+ */
+const TIMING_SENSITIVE_CLASSES = new Set(['M7', 'M9'])
+
+/** Frontmatter `classes: [M4, M8]`, or undefined when the field is absent. */
+function cardClasses(text: string): string[] | undefined {
+  const frontmatter = /^---\n([\s\S]*?)\n---\n/u.exec(text)?.[1]
+  if (frontmatter === undefined) return undefined
+  const line = /^classes:\s*(.+)$/mu.exec(frontmatter)?.[1]
+  if (line === undefined) return undefined
+  const inline = /^\[(.*)\]$/u.exec(line.trim())
+  const body = inline !== null ? inline[1]! : line
+  return body.split(',').map(part => part.trim().replace(/^['"]|['"]$/gu, '')).filter(part => part !== '')
+}
+
+/** The `## 修好定义` body, comments stripped. */
+function fixedDefinitionBody(text: string): string {
+  const start = text.indexOf('## 修好定义\n')
+  if (start < 0) return ''
+  const bodyStart = start + '## 修好定义\n'.length
+  const next = text.indexOf('\n## ', bodyStart)
+  return text.slice(bodyStart, next < 0 ? undefined : next).replace(/<!--[\s\S]*?-->/gu, '')
+}
+
+/**
+ * The fifth axis: why the next layer up could not have prevented this. Its absence is how a fix
+ * lands as a local patch while the class keeps recurring.
+ */
+function hasEscalationAxis(body: string): boolean {
+  const match = /^\s*[-*]\s*(?:升维|为什么更高一层行不通)[^\n]*/mu.exec(body)
+  if (match === null) return false
+  const value = match[0].replace(/^\s*[-*]\s*(?:升维|为什么更高一层行不通)\s*[:：]?\s*/u, '')
+  return value.replace(/[\s.。—–-]/gu, '').length > 0
+}
+
+/** True when the `时序` axis is answered with an exemption rather than a test id or a reason. */
+function timingAxisExempted(body: string): boolean {
+  const match = /^\s*[-*]\s*时序\s*[:：]\s*([^\n]*)$/mu.exec(body)
+  if (match === null) return false
+  return /不适用|无(?:适用)?|N\/A|不涉及/iu.test(match[1] ?? '')
+}
+
 function hasNonEmptySection(text: string, heading: string): boolean {
   const start = text.indexOf(`${heading}\n`)
   if (start < 0) return false
@@ -79,6 +124,19 @@ export function closeBugMarkdown(text: string): string {
   if (!line.includes('审查：')) throw new Error('status line must record `审查：` before closeout')
   if (!line.includes('去向：')) throw new Error('status line must record `去向：` before closeout')
   if (!hasNonEmptySection(text, '## 修好定义')) throw new Error('`## 修好定义` must be non-empty before closeout')
+
+  const definition = fixedDefinitionBody(text)
+  const classes = cardClasses(text)
+  if (classes === undefined || classes.length === 0) {
+    throw new Error('frontmatter must declare `classes: [M<n>, …]` (or `未归类`) — see _backlog/mistake-classes.md')
+  }
+  if (!hasEscalationAxis(definition)) {
+    throw new Error('`## 修好定义` must answer the fifth axis `- 升维：为什么更高一层行不通` — a fix that cannot say why a higher layer could not have prevented it is a local patch')
+  }
+  const timingSensitive = classes.some(id => TIMING_SENSITIVE_CLASSES.has(id))
+  if (timingSensitive && timingAxisExempted(definition)) {
+    throw new Error(`this card is class ${classes.join('/')}, so \`时序\` may not be answered "不适用" — name the it() id or the concrete reason`)
+  }
 
   const withFrontmatter = text.replace(/^status: 修复落地$/mu, 'status: 已修')
   const nextLine = line.replace('状态：修复落地', '状态：已修')
