@@ -17,6 +17,7 @@
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { cardClasses } from './bug-card.ts'
 
 export interface CloseBugInput {
   readonly repoRoot: string
@@ -62,17 +63,6 @@ function statusLine(text: string): string | undefined {
  * cards while concurrency defects kept arriving.
  */
 const TIMING_SENSITIVE_CLASSES = new Set(['M7', 'M9'])
-
-/** Frontmatter `classes: [M4, M8]`, or undefined when the field is absent. */
-function cardClasses(text: string): string[] | undefined {
-  const frontmatter = /^---\n([\s\S]*?)\n---\n/u.exec(text)?.[1]
-  if (frontmatter === undefined) return undefined
-  const line = /^classes:\s*(.+)$/mu.exec(frontmatter)?.[1]
-  if (line === undefined) return undefined
-  const inline = /^\[(.*)\]$/u.exec(line.trim())
-  const body = inline !== null ? inline[1]! : line
-  return body.split(',').map(part => part.trim().replace(/^['"]|['"]$/gu, '')).filter(part => part !== '')
-}
 
 /** The `## 修好定义` body, comments stripped. */
 function fixedDefinitionBody(text: string): string {

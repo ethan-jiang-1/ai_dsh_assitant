@@ -19,6 +19,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { UNCLASSIFIED, cardClasses } from './bug-card.ts'
 
 export interface MistakeClass {
   readonly id: string
@@ -43,7 +44,6 @@ const CLASS_RULES: Record<string, RegExp> = {
   M12: /断言.*(错行为|期望|锁)|夹具|假绿测试|测试.*(从未|漏|没跑)|\.skip|快照刷绿|旧断言/iu,
 }
 
-const UNCLASSIFIED = '未归类'
 
 /**
  * Cards at or below this id predate the registry; they are counted by the keyword rules instead of
@@ -67,17 +67,6 @@ export function readRegistry(registryPath: string): MistakeClass[] {
     })
   }
   return classes
-}
-
-/** Frontmatter `classes: [M4, M8]` or `classes: [未归类]`, as a list of ids. */
-export function cardClasses(text: string): string[] | undefined {
-  const frontmatter = /^---\n([\s\S]*?)\n---\n/u.exec(text)?.[1]
-  if (frontmatter === undefined) return undefined
-  const line = /^classes:\s*(.+)$/mu.exec(frontmatter)?.[1]
-  if (line === undefined) return undefined
-  const inline = /^\[(.*)\]$/u.exec(line.trim())
-  const body = inline !== null ? inline[1]! : line
-  return body.split(',').map(part => part.trim().replace(/^['"]|['"]$/gu, '')).filter(part => part !== '')
 }
 
 /** Historical recount using the forensics keyword rules over each card's root-cause prose. */
