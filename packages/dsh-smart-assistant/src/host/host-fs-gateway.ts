@@ -273,7 +273,7 @@ function loadReceiptsMap(dataDir: string): ReceiptsLoadResult {
     return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
   }
   try {
-    const raw = JSON.parse(rawText) as unknown
+    const raw: unknown = JSON.parse(rawText)
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
       return { kind: 'corrupt', reason: 'verification-receipts.json must be a JSON object' }
     }

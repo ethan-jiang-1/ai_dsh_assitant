@@ -369,7 +369,8 @@ describe('UX Contract 4: Host-seam shortcuts, brand home guard & depth-toggle ma
       if (url === 'api/cabinet.state') return Response.json(makeBaseState())
       if (url === 'api/cabinet.turn-intent') {
         posted = parseBodyJson(init)
-        return Response.json({ ok: true, turnIntentBySession: { 'sess-chief': { depthMode: posted.depthMode, explicitDepth: true } } })
+        const intent = { depthMode: posted.depthMode, explicitDepth: true }
+        return Response.json({ ok: true, sessionId: 'sess-chief', intent, turnIntentBySession: { 'sess-chief': intent } })
       }
       return Response.json({ ok: true })
     })

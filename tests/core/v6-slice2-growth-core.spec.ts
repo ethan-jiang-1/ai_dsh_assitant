@@ -548,7 +548,7 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
 
     mkdirSync(join(telDir, 'shared'), { recursive: true })
     const baseTel = { schemaVersion: 1, skills: {}, knowledge: {}, memories: {}, goldenDeliverables: [], knowledgeGaps: [] }
-    const badTelPayloads = [
+    const badTelPayloads: unknown[] = [
       { ...baseTel, schemaVersion: 2 },
       { skills: {}, knowledge: {}, memories: {}, goldenDeliverables: [], knowledgeGaps: [] },
       { ...baseTel, skills: { ok: { hits: -4, negativeCount: 0 } } },
@@ -575,7 +575,7 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     symlinkSync(symParentOutside, join(symParentRoot, 'shared'))
     expect(readGrowthTelemetry(symParentRoot).kind).toBe('escaped')
     expect(loadGrowthProposals(symParentRoot).kind).toBe('escaped')
-    expect(() => saveGrowthProposals(symParentRoot, [])).toThrow(/escaped/)
+    expect(() => { saveGrowthProposals(symParentRoot, []) }).toThrow(/escaped/)
 
     // BUG-975: loadGrowthProposals refuses symlinked ledger, saveGrowthProposals throws without touching target,
     // and applyFailureModePatch folds multiline headings.
@@ -586,7 +586,7 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     mkdirSync(join(symRoot, 'shared'), { recursive: true })
     symlinkSync(outsideFile, join(symRoot, 'shared', 'growth-proposals.json'))
     expect(loadGrowthProposals(symRoot).kind).toBe('escaped')
-    expect(() => saveGrowthProposals(symRoot, [])).toThrow(/escaped/)
+    expect(() => { saveGrowthProposals(symRoot, []) }).toThrow(/escaped/)
     expect(readFileSync(outsideFile, 'utf8')).toBe('[]')
     expect(loadGrowthProposals(join(symRoot, 'does-not-exist')).kind).toBe('ok')
 

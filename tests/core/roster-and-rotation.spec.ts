@@ -1303,7 +1303,8 @@ describe('P1 explicit blueprint packs, .pack-lock.json anti-resurrection, struct
     for (const d of [userHome, join(dshHome, 'sessions'), join(dshHome, 'attachments'), join(dshHome, 'agents'), join(dshHome, '.credentials'), dataDir]) {
       mkdirSync(d, { recursive: true })
     }
-    const baseSeat: SeatSpec = { ...SAMPLE_SEAT, id: 'alpha', authorizedDirs: [], canDispatch: false, canConsult: [], currentSessionId: undefined }
+    const { currentSessionId: _unusedSid, ...sampleSeatRest } = SAMPLE_SEAT
+    const baseSeat: SeatSpec = { ...sampleSeatRest, id: 'alpha', authorizedDirs: [], canDispatch: false, canConsult: [] }
     expect(() => saveCabinetManifest(dataDir, {
       schemaVersion: 1,
       revision: 0,

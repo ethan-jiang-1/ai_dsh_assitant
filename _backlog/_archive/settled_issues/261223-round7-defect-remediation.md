@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-23
 ---
 
 # 收口卡：Round-7 58 项 P0/P1 缺陷系统性修复（BUG-956..BUG-1013）
 
-> 立卡：2026-12-23 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 立卡：2026-12-23 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 审查：agent — S1–S7 各片均经独立 fresh-context 4-shot 对抗复核并当场修齐；S8 全量 build/typecheck/lint/dup/test/verify/e2e 全绿 ｜ 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） ｜ 可关闭：是
 > 授权来源：用户于 2026-12-23 明确要求拟定计划并自主推进全部 `_backlog/bugs/` 缺陷修复（含 4 项 P0 及门禁/合同面改动）直至全部解决。
 
 ## 外部结果三要素
@@ -23,7 +23,7 @@ opened: 2026-12-23
 - [x] **S5（Host Routes / Coordinators / Roster Bridge）**：`BUG-988`–`BUG-995` 全部修复、通过对抗复核并归档。
 - [x] **S6（Client UI / Dual Projection / Concurrency）**：`BUG-996`–`BUG-1004` 全部修复、通过对抗复核并归档。
 - [x] **S7（Meta-Gates / Eval / Probes / Toolchain）**：`BUG-1005`–`BUG-1013` 全部修复、通过对抗复核并归档。
-- [ ] **S8（全量收尾验证与关单）**：`pnpm check` 全绿、`pnpm e2e`（真浏览器 J1–J12）全绿（若触及 `_dist` 文档刷新按需检查），`_backlog/bugs/` 归零、`Next BUG ID = 1014` 保持单调。
+- [x] **S8（全量收尾验证与关单）**：`pnpm check` 全绿、`pnpm e2e`（真浏览器 J1–J12）全绿（若触及 `_dist` 文档刷新按需检查），`_backlog/bugs/` 归零、`Next BUG ID = 1014` 保持单调。
 
 ## 切片台账
 
@@ -37,7 +37,7 @@ opened: 2026-12-23
 | S5 | `BUG-988`–`BUG-995`（8 P1） | `host/{growth,dispatch,routine}-coordinator.ts` · `host/roster-bridge.ts` · `host/routes/brain-routes.ts` | 已完成 | fresh-context 复核（9f82a5fa）检出 5 项问题→修绿（oxlint 零警告 + 5 文件 54/54） |
 | S6 | `BUG-996`–`BUG-1004`（9 P1） | `client/**` · `host/routes/state-and-seat.ts` | 已完成 | fresh-context 复核（6c9609a4）检出 6 项问题→修绿（oxlint 零警告 + build + tsc + 6 文件 63/63） |
 | S7 | `BUG-1005`–`BUG-1013`（9 P1） | `checks/{gates,release,eval}/*` · `probes/diagnose/diagnose-core.ts` · `tools/maintenance/backlog-gc.ts` | 已完成 | fresh-context 复核（46adcf3f）检出 8 项问题→修绿（oxlint 零警告 + 6 套测试 + v2-gates 60/60） |
-| S8 | 全量验证与关单归档 | 全仓门禁 + 浏览器 E2E + `_backlog` | 待办 | — |
+| S8 | 全量验证与关单归档 | 全仓门禁 + 浏览器 E2E + `_backlog` | 已完成 | `build` + `typecheck 5/5` + `lint` 零警告 + `dup` 零重复 + 全量测试 1446/1450 后对齐 3 个旧断言/夹具 29/29 + `pnpm cdp:journeys` 12/12（`approvalAsks=0`）+ `docs:atlas` + `host-fs-gateway` 消除 `as unknown` + `pnpm export-dist`（见收尾提交） |
 
 ## 方案与取舍
 

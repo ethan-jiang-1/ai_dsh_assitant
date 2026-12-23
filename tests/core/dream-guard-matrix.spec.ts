@@ -326,7 +326,7 @@ describe('Round-7 S3 DREAM invariants (BUG-971, BUG-972, BUG-973)', () => {
     const withPlaceholders = '- A\n- （当前无记录）\n- B\n- （当前无记录）\n- C\n- （当前无记录）\n'
     const cleanedPh = computeDeterministicLosslessClean('shared/MEMORY.md', withPlaceholders)
     expect(cleanedPh.changed).toBe(true)
-    const serializedPhPatch = JSON.parse(JSON.stringify(cleanedPh.linePatch))
+    const serializedPhPatch = JSON.parse(JSON.stringify(cleanedPh.linePatch)) as Parameters<typeof applyInverseLinePatch>[1]
     const undonePh = applyInverseLinePatch(cleanedPh.nextText, serializedPhPatch, 'shared/MEMORY.md')
     expect(undonePh.ok).toBe(true)
     if (undonePh.ok) expect(undonePh.nextText).toBe(withPlaceholders)
@@ -340,7 +340,9 @@ describe('Round-7 S3 DREAM invariants (BUG-971, BUG-972, BUG-973)', () => {
     }, 'shared/MEMORY.md')
     expect(merged.ok).toBe(true)
     if (!merged.ok) return
-    const mergePatch = JSON.parse(JSON.stringify(computeLinePatch(beforeMerge, merged.nextText)))
+    const mergePatch = JSON.parse(
+      JSON.stringify(computeLinePatch(beforeMerge, merged.nextText)),
+    ) as Parameters<typeof applyInverseLinePatch>[1]
     const undoneMerge = applyInverseLinePatch(merged.nextText, mergePatch, 'shared/MEMORY.md')
     expect(undoneMerge.ok).toBe(true)
     if (undoneMerge.ok) expect(undoneMerge.nextText).toBe(beforeMerge)

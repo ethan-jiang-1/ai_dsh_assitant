@@ -88,19 +88,18 @@ function findInlineCodeSpanEnd(line: string, start: number): number {
  * Replace CommonMark inline code spans (matching variable backtick run lengths) with spaces,
  * preserving character offsets while preventing code examples from being parsed as links.
  */
-export function stripInlineCode(line: string): string {
-  if (!line.includes('`')) return line
+function replaceInlineCodeSpans(line: string, replaceSpan: (span: string) => string): string {
   let out = ''
   let i = 0
   while (i < line.length) {
     if (line[i] !== '`') {
-      out += line[i]
+      out += line[i] ?? ''
       i += 1
       continue
     }
     const spanEnd = findInlineCodeSpanEnd(line, i)
     if (spanEnd >= 0) {
-      out += ' '.repeat(spanEnd - i)
+      out += replaceSpan(line.slice(i, spanEnd))
       i = spanEnd
     } else {
       let tickEnd = i
@@ -112,6 +111,11 @@ export function stripInlineCode(line: string): string {
   return out
 }
 
+export function stripInlineCode(line: string): string {
+  if (!line.includes('`')) return line
+  return replaceInlineCodeSpans(line, span => ' '.repeat(span.length))
+}
+
 const CODE_MARKDOWN_LINK_RE = /\[[^\]]*\](?:\([^)\n]+\)|\[[^\]]*\])/u
 
 /**
@@ -120,27 +124,7 @@ const CODE_MARKDOWN_LINK_RE = /\[[^\]]*\](?:\([^)\n]+\)|\[[^\]]*\])/u
  */
 export function stripInlineCodeMarkdownLinks(line: string): string {
   if (!line.includes('`') || !line.includes('[')) return line
-  let out = ''
-  let i = 0
-  while (i < line.length) {
-    if (line[i] !== '`') {
-      out += line[i]
-      i += 1
-      continue
-    }
-    const spanEnd = findInlineCodeSpanEnd(line, i)
-    if (spanEnd >= 0) {
-      const span = line.slice(i, spanEnd)
-      out += CODE_MARKDOWN_LINK_RE.test(span) ? ' '.repeat(span.length) : span
-      i = spanEnd
-    } else {
-      let tickEnd = i
-      while (tickEnd < line.length && line[tickEnd] === '`') tickEnd += 1
-      out += line.slice(i, tickEnd)
-      i = tickEnd
-    }
-  }
-  return out
+  return replaceInlineCodeSpans(line, span => (CODE_MARKDOWN_LINK_RE.test(span) ? ' '.repeat(span.length) : span))
 }
 
 /** Find closing `-->` across unfenced lines starting at `(lineIdx, col)`. Returns `undefined` if unclosed. */
@@ -217,7 +201,7 @@ export function stripHtmlCommentsFromLines(lines: readonly ScannedMarkdownLine[]
         jumpedTo = { lineIdx: closer.lineIdx, col: 0 }
         break
       }
-      result += raw[col]
+      result += raw[col] ?? ''
       col += 1
     }
     out[i] = result

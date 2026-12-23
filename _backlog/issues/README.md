@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261223-round7-defect-remediation](261223-round7-defect-remediation.md) | Task | 待落地 | Round-7 58 项 P0/P1 缺陷（BUG-956..BUG-1013）分片系统性修复台账 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

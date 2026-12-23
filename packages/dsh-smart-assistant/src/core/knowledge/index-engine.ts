@@ -647,11 +647,11 @@ export class CabinetKnowledgeIndex {
     }
 
     const currentKeys = new Set<string>()
-    let inTx = false
+    const txState = { active: false }
     const ensureTx = (): void => {
-      if (!inTx) {
+      if (!txState.active) {
         db.exec('BEGIN IMMEDIATE')
-        inTx = true
+        txState.active = true
       }
     }
     try {
@@ -736,12 +736,12 @@ export class CabinetKnowledgeIndex {
           deleteFtsStmt.run(staleKey)
         }
       }
-      if (inTx) {
+      if (txState.active) {
         db.exec('COMMIT')
-        inTx = false
+        txState.active = false
       }
     } catch (err) {
-      if (inTx) {
+      if (txState.active) {
         try { db.exec('ROLLBACK') } catch { /* ignore rollback errors */ }
       }
       throw err

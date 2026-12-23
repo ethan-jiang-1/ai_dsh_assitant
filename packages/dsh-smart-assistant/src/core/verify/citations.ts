@@ -436,7 +436,7 @@ function extractCitationsFromText(
       } else {
         const urlTarget = /(https?:\/\/[^\s)）\]>]+)/iu.exec(stripInlineCode(text))
         if (urlTarget !== null) {
-          rawTarget = urlTarget[1]
+          rawTarget = urlTarget[1] ?? text
         } else {
           // BUG-987: if inline code contained a link example (matched or dangling unmatched backtick)
           // and no real path/URL matched above, do not emit the prose as a citation.

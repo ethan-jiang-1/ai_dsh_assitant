@@ -4,6 +4,7 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261223-round7-defect-remediation.md](261223-round7-defect-remediation.md) | 做现在 · Round-7 58 项 P0/P1 缺陷（BUG-956–BUG-1013，4 P0 + 54 P1）全量修复：S1–S7 七片均经独立 fresh-context 4-shot 对抗复核并原地修齐，58/58 归档（`Next BUG ID = 1014`）；S8 消除 `host-fs-gateway` `as unknown` 并更新 `docs:atlas`、对齐 3 处旧断言与 J3 选择器；`build` / `typecheck 5/5` / `lint` / `dup` / `cdp:journeys 12/12`（`approvalAsks=0`）全绿、`pnpm verify 17/17`、`pnpm export-dist` 重导；`vendor/dsh` 零改动 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-23 |
 | [261223-round6-defect-remediation.md](261223-round6-defect-remediation.md) | 做现在 · Round-6 73 项 P0/P1 缺陷（BUG-883–BUG-955，8 P0 + 65 P1）全量修复：S1–S8 八片 + S9 收口，每片均经独立 fresh-context 4-shot 对抗复核并当场修齐；73/73 归档；`pnpm export-dist` 重导（含 16 MB `handoff-scan`）；`vendor/dsh` 零改动 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-23 |
 | [261222-round5-adversarial-audit.md](261222-round5-adversarial-audit.md) | 做现在 · Round-5 对抗审计：产出 35 张缺陷卡（BUG-848–882，0 P0 + 4 P1 + 31 P2），全部修复归档；`pnpm check` 1358/1358 + 17/17 · 去向：none | 2026-12-23 |
 | [261222-round5-defect-remediation.md](261222-round5-defect-remediation.md) | 做现在 · Round-5 35 项缺陷（BUG-848–BUG-882）全量修复：S1–S8 八片 + S9 收口；8 个新 spec 文件 / 139 个 `it()`（另 1 host 回归）；`pnpm check` 1358/1358 + 17/17；`_dist` 重导 · 去向：none（缺陷卡住 `_backlog/_archive/fixed_bugs/`） | 2026-12-23 |

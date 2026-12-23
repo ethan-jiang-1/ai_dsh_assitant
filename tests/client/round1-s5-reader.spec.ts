@@ -26,11 +26,12 @@ function readerWithTrust(trust: 'host-recomputed' | 'seat-declared' | undefined)
 }
 
 describe('Round-1 S5 reader trust', () => {
-  it('BUG-709: undefined trust fails closed and does not render green pass rows', () => {
+  it('BUG-709 / BUG-1003: undefined trust fails closed with 未复算 (never green pass or false 失败)', () => {
     const html = renderToStaticMarkup(readerWithTrust(undefined))
     expect(html).toContain('幕僚自报')
     expect(html).not.toContain('系统复算结果')
-    expect(html).toContain('失败')
+    expect(html).toContain('未复算')
+    expect(html).not.toContain('失败')
     const host = renderToStaticMarkup(readerWithTrust('host-recomputed'))
     expect(host).toContain('系统复算结果')
     expect(host).toContain('通过')

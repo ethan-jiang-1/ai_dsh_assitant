@@ -371,7 +371,7 @@ export function presetIsolationProblems(input: {
         || (isAgentPreset && cfgId !== undefined && cfgId.startsWith('cabinet-'))
       if (isCabinetPresetRow) {
         if (insideInsert && isAgentPreset && cfgId !== undefined) {
-          const plugins = collectPresetPlugins(item.config.plugins)
+          const plugins = collectPresetPlugins(isRecord(item.config) ? item.config.plugins : undefined)
           if (presets.has(cfgId)) {
             problems.push(`bundle patches: duplicate agent-preset definition for "${cfgId}"`)
           } else {

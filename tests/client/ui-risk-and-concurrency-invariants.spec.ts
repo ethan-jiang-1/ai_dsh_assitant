@@ -174,7 +174,7 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
       parentBusy: false,
       onBack: () => {},
       onJumpToConflicts: () => {},
-      onUndoApply: async () => {},
+      onUndoApply: () => Promise.resolve(),
     }))
     await waitFor(() => { expect(view.getByTestId('dsha-dream-opt-gp-opt-risky')).toBeTruthy() })
 
@@ -481,7 +481,7 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
   })
 
   it('BUG-956: AmbientDock and MemoryHubPanel gate confidentialContext MemoryProposalRecord behind explicit review & confirmConfidential', async () => {
-    bindLocaleSource(() => 'zh')
+    bindLocaleSource({ register: () => () => {}, getSnapshot: () => ({ active: 'zh' }) })
     const memPosts: Array<Record<string, unknown>> = []
     const confProposal = {
       id: 'mp-conf-1',
@@ -566,7 +566,10 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
       state: dreamStore.getSnapshot(),
       lang: 'zh',
       t: (zh: string) => zh,
+      parentBusy: false,
       onBack: () => {},
+      onJumpToConflicts: () => {},
+      onUndoApply: () => Promise.resolve(),
     }))
     await waitFor(() => { expect(dTab.getByTestId('dsha-dream-opt-accept-mp-conf-1')).toBeTruthy() })
     expect(dTab.getByTestId('dsha-dream-opt-mp-conf-1').textContent).toContain('涉密上下文')

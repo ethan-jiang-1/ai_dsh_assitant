@@ -496,8 +496,8 @@ try {
     await page.click('[data-testid="dsha-dock-mem-confirm"]', 'J3 route untrusted memory proposal to Memory Hub')
     // BUG-936: untrusted proposals never double-click-write from the truncated 32-char AmbientDock pill;
     // they open Memory Hub with full text and require explicit NRiskConfirm acknowledgement.
-    await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-memhub-proposals"] button[aria-label^="确认记住"]\'))', 'J3 Memory Hub full proposal confirm button', 15_000)
-    await page.click('[data-testid="dsha-memhub-proposals"] button[aria-label^="确认记住"]', 'J3 open NRiskConfirm modal for untrusted memory proposal')
+    await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-memhub-proposals"] button[aria-label^="核对并记住"]\'))', 'J3 Memory Hub full proposal confirm button', 15_000)
+    await page.click('[data-testid="dsha-memhub-proposals"] button[aria-label^="核对并记住"]', 'J3 open NRiskConfirm modal for untrusted memory proposal')
     await page.waitFor('return Boolean(document.querySelector(\'[role="dialog"] input[type="checkbox"], input[type="checkbox"]\'))', 'J3 NRiskConfirm acknowledgement checkbox', 10_000)
     await page.click('input[type="checkbox"]', 'J3 acknowledge untrusted memory risk')
     await page.waitFor(`

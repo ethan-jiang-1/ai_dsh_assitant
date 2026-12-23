@@ -475,7 +475,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
                         const res = await store.resolveMemoryProposal(
                           p.id,
                           'confirm',
-                          p.untrustedContext === true,
+                          p.untrustedContext,
                           p.confidentialContext === true,
                         )
                         await refreshDetails()

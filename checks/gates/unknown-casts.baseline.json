@@ -2,9 +2,6 @@
   "packages/dsh-smart-assistant/src/host/diagnostics-command.ts": {
     "38a7cf3dfd5da2f739390f5b233b97731f3bfa1ac3a51fdb8e1594735764bb80": 1
   },
-  "packages/dsh-smart-assistant/src/host/host-fs-gateway.ts": {
-    "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
-  },
   "packages/dsh-smart-assistant/src/host/observability.ts": {
     "031328b033a3374da7448a10034f031372320226b2ffa6f2cc9abf283241d602": 1,
     "750789a30e84b9761ea2ebbeb8c75d8e0588312d46b89e738e30eda86e778d9a": 1,

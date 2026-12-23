@@ -2107,7 +2107,14 @@ describe('S3: SSRF fail-closed DNS, reverse-containment untrusted grep, and upwa
 
 describe('Round-7 Slice S2 host hooks (BUG-961, BUG-964)', () => {
   it('BUG-961: Layer 2 DNS lookup runs for invisible-prefixed //host and double-dot NO_PROXY hosts', async () => {
-    const harness = await createRealCabinetHarness({ reconcileRoster: false })
+    const lookedUp: string[] = []
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: false,
+      ssrfLookup: async (host) => {
+        lookedUp.push(host)
+        return ['127.0.0.1']
+      },
+    })
     activeHarnesses.push(harness)
     const disposePolicy = harness.host.registerToolPolicy('bug961-notes', [{
       id: 'notes-allow',
@@ -2115,11 +2122,6 @@ describe('Round-7 Slice S2 host hooks (BUG-961, BUG-964)', () => {
       allowedTiers: ['cabinet-general'],
       risk: 'read',
     }])
-    const lookedUp: string[] = []
-    harness.host.ssrfLookup = async (host) => {
-      lookedUp.push(host)
-      return ['127.0.0.1']
-    }
     const chief = await harness.createAgent({
       sessionId: 'bug961-chief',
       cwd: harness.deskDir,

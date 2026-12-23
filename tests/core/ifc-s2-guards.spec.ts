@@ -554,12 +554,12 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     const targetFile = join(delivDir, 'README.md')
     writeFileSync(targetFile, '# d1\n', 'utf8')
 
-    expect(() => recordHostVerificationReceipt(dataDir, deskDir, targetFile, {
+    expect(() => { recordHostVerificationReceipt(dataDir, deskDir, targetFile, {
       documentText: '# d1\n',
       seatId: 'chief',
       header: '1/1',
       rows: [{ label: 'a', value: '1', ok: true }],
-    })).toThrow(/corrupt/i)
+    }) }).toThrow(/corrupt/i)
     expect(readFileSync(receiptPath, 'utf8')).toBe(corruptContent)
     expect(readMatchingHostVerificationReceipt(dataDir, 'deliverables/d1', '# d1\n')).toBeUndefined()
 
@@ -658,22 +658,22 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     const outsideReceipt = join(symOutside, 'receipts.json')
     writeFileSync(outsideReceipt, '{}', 'utf8')
     symlinkSync(outsideReceipt, join(symDataDir, 'shared', 'verification-receipts.json'))
-    expect(() => recordHostVerificationReceipt(symDataDir, deskDir, targetFile, {
+    expect(() => { recordHostVerificationReceipt(symDataDir, deskDir, targetFile, {
       documentText: '# d1\n',
       seatId: 'chief',
       header: '1/1',
       rows: [{ label: 'a', value: '1', ok: true }],
-    })).toThrow(/symbolic link/i)
+    }) }).toThrow(/symbolic link/i)
 
     const symParentDataDir = join(root, 'sym-parent-cabinet')
     mkdirSync(symParentDataDir, { recursive: true })
     symlinkSync(symOutside, join(symParentDataDir, 'shared'))
-    expect(() => recordHostVerificationReceipt(symParentDataDir, deskDir, targetFile, {
+    expect(() => { recordHostVerificationReceipt(symParentDataDir, deskDir, targetFile, {
       documentText: '# d1\n',
       seatId: 'chief',
       header: '1/1',
       rows: [{ label: 'a', value: '1', ok: true }],
-    })).toThrow(/symbolic link/i)
+    }) }).toThrow(/symbolic link/i)
 
     const symKb = join(root, 'sym-kb')
     mkdirSync(symKb, { recursive: true })
