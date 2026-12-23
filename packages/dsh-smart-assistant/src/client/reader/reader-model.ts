@@ -41,9 +41,16 @@ const BARE_LINE_RE = new RegExp(
   ].join(''),
   'u',
 )
+const UNSAFE_SCHEME_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu
+const LOCAL_FILE_LINE_RE = /^[^/\\:*?"<>|]+\.[A-Za-z][A-Za-z0-9]{0,7}:L\d+(?:-L?\d+)?$/u
+const FENCE_OPEN_RE = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/u
+const FENCE_CLOSE_RE = /^[ ]{0,3}(`{3,}|~{3,})\s*$/u
+
 const validLocal = (f?: string): string | undefined => {
   const c = f?.trim()
-  return c && !c.includes('..') && !c.startsWith('/') ? c : undefined
+  if (!c || c.includes('..') || c.startsWith('/')) return undefined
+  if (UNSAFE_SCHEME_RE.test(c) && !LOCAL_FILE_LINE_RE.test(c)) return undefined
+  return c
 }
 function extractCitation(rawBody: string): string | undefined {
   for (const m of rawBody.matchAll(/`([^`]+)`/gu)) {
@@ -54,12 +61,16 @@ function extractCitation(rawBody: string): string | undefined {
   }
   for (const m of rawBody.matchAll(/\[[^\]\n]+\]\(((?:[^()\s]|\([^)\s]*\))+)\)/gu)) {
     const h = m[1]
-    if (h != null && !/^https?:\/\//iu.test(h)) {
+    if (h != null) {
       const f = validLocal(h)
       if (f) return f
     }
   }
-  const p = rawBody.replace(/https?:\/\/\S+/gu, ' ')
+  const strippedLinks = rawBody.replace(
+    /\[([^\]\n]+)\]\(((?:[^()\s]|\([^)\s]*\))+)\)/gu,
+    (full, lbl: string, h: string) => (validLocal(h) != null ? full : lbl),
+  )
+  const p = strippedLinks.replace(/(?:\/\/|(?<![\w./-])[a-z][a-z0-9+.-]*:(?!L\d))\S+/giu, ' ')
   return validLocal(BARE_PATH_RE.exec(p)?.[1] ?? BARE_LINE_RE.exec(p)?.[1])
 }
 
@@ -72,7 +83,9 @@ export interface ParsedDeliverableSections {
 
 export function parseDeliverableSections(markdown: string): ParsedDeliverableSections {
   const facts: Array<Omit<V4ReaderFact, 'active'>> = [], lists: [string[], string[]] = [[], []], extra: string[] = []
-  let section: 'facts' | 'assumptions' | 'recommendations' | undefined, inFence = false, lastHeading = ''
+  let section: 'facts' | 'assumptions' | 'recommendations' | undefined
+  let fence: { char: '`' | '~'; len: number } | undefined
+  let lastHeading = ''
   const appendList = (k: 'assumptions' | 'recommendations', txt: string, join: boolean): void => {
     const arr = k === 'assumptions' ? lists[0] : lists[1], prev = arr.at(-1)
     if (join && prev != null) arr[arr.length - 1] = `${prev}\n${txt}`; else arr.push(txt)
@@ -80,8 +93,18 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
   const body = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, '')
   for (const rawLine of body.split('\n')) {
     const line = rawLine.trim()
-    if (/^```/u.test(line)) { inFence = !inFence; extra.push(rawLine); continue }
-    if (inFence) { extra.push(rawLine); continue }
+    if (fence != null) {
+      const close = FENCE_CLOSE_RE.exec(rawLine)
+      if (close?.[1] != null && close[1][0] === fence.char && close[1].length >= fence.len) fence = undefined
+      extra.push(rawLine)
+      continue
+    }
+    const open = FENCE_OPEN_RE.exec(rawLine)
+    if (open?.[1] != null && (open[1][0] !== '`' || !(open[2] ?? '').includes('`'))) {
+      fence = { char: open[1][0] as '`' | '~', len: open[1].length }
+      extra.push(rawLine)
+      continue
+    }
     if (line === '') { if (extra.length > 0 && extra.at(-1) !== '') extra.push(''); continue }
     if (/^(?:---+|\*\*\*+|___+)$/u.test(line)) continue
     if (/^#{1,4}\s+/u.test(line)) {

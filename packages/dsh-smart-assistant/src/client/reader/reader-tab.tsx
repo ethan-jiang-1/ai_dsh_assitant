@@ -113,9 +113,16 @@ export function createReaderTabBody(
         })
       }, (err: unknown) => {
         if (delivReqRef.current !== rid) return
+        const msg = fmtErr(err, lang)
+        if (file != null) {
+          setLive(prev => (prev.bundle != null && prev.bundle.dir === dir
+            ? { ...prev, error: msg }
+            : { target: tgt, scriptLines: [], sourceLines: [], error: msg }))
+          return
+        }
         if (err instanceof CabinetApiError && err.status === 404) setTargetCache(targetKey)
         sourceReqRef.current += 1
-        setLive({ target: tgt, scriptLines: [], sourceLines: [], error: fmtErr(err, lang) })
+        setLive({ target: tgt, scriptLines: [], sourceLines: [], error: msg })
       })
     }
 
@@ -166,6 +173,7 @@ export function createReaderTabBody(
           ...prev,
           ...(factId ? { activeFactId: factId } : {}),
           sourceTitle: citation,
+          sourceTruncated: undefined,
           sourceLines: [{ text: missing ? t(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`) : m }],
         }))
       })

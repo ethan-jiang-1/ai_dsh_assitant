@@ -15,6 +15,7 @@ import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client
 import { createCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
 import { DreamRecoveryTab } from '../../packages/dsh-smart-assistant/src/client/panels/dream-tab'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
+import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
 import { createReaderTabBody, createRightSidebarGuide } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/reader/source-linked-reader'
 
@@ -498,7 +499,7 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
       if (url === 'api/cabinet.state') return jsonRes(baseState({ memoryProposals: [confProposal] }))
       if (url === 'api/cabinet.file') return jsonRes({ ok: true, key: 'USER.md', content: '# USER\n', sha256: 'sha-1' })
       if (url === 'api/cabinet.memory-proposal') {
-        memPosts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        memPosts.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>)
         return jsonRes({ ok: true })
       }
       return jsonRes({ ok: true })
@@ -554,7 +555,7 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
         },
       })
       if (url === 'api/cabinet.memory-proposal') {
-        dreamPosts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        dreamPosts.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>)
         return jsonRes({ ok: true })
       }
       return jsonRes({ ok: true })
@@ -562,7 +563,7 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     await dreamStore.refresh()
     const dTab = render(React.createElement(DreamRecoveryTab, {
       store: dreamStore,
-      state: dreamStore.getSnapshot()!,
+      state: dreamStore.getSnapshot(),
       lang: 'zh',
       t: (zh: string) => zh,
       onBack: () => {},
@@ -575,5 +576,321 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     await waitFor(() => { expect(dreamPosts).toHaveLength(1) })
     expect(dreamPosts[0]).toEqual({ id: 'mp-conf-1', action: 'confirm', confirmConfidential: true })
     dTab.unmount()
+  })
+
+  it('BUG-997: MemoryHub 409 Load latest refreshes draftShas so subsequent save does not loop 409', async () => {
+    const unmountToast = mountRealToastOverlay()
+    let diskContent = '- Pref V1\n'
+    let diskSha = 'sha-v1'
+    const sentShas: Array<unknown> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        const key = new URL(`http://local/${url}`).searchParams.get('key') ?? 'USER.md'
+        return jsonRes({ ok: true, key, content: key === 'USER.md' ? diskContent : '', sha256: key === 'USER.md' ? diskSha : 'sha-s' })
+      }
+      if (url === 'api/cabinet.memory-item' && init?.method === 'POST') {
+        sentShas.push(body.expectedSha256)
+        if (body.expectedSha256 !== diskSha) {
+          return jsonRes({ ok: false, errorCode: 'file_modified', error: 'changed externally' }, 409)
+        }
+        diskContent = `- ${String(body.bullet)}\n`
+        diskSha = 'sha-v3'
+        return jsonRes({ ok: true, key: 'USER.md', changed: true, content: diskContent, sha256: diskSha })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Hub))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-user').textContent).toContain('Pref V1') })
+
+    // Open inline edit (locks draftShas['USER.md'] = 'sha-v1')
+    fireEvent.click(view.getByTestId('dsha-memhub-user-edit-0'))
+    const ta = view.container.querySelector('textarea') as HTMLTextAreaElement
+    fireEvent.change(ta, { target: { value: 'Pref V1 local' } })
+
+    // External update bumps disk SHA to sha-v2
+    diskContent = '- Pref V2 external\n'
+    diskSha = 'sha-v2'
+    fireEvent.click(view.getByTestId('dsha-memhub-user-inline-save'))
+    await waitFor(() => { expect(document.body.textContent).toContain('载入最新') })
+    expect(sentShas[0]).toBe('sha-v1')
+
+    // Click "Load latest" — must refresh draftShas['USER.md'] to sha-v2 while keeping dirty draft
+    const loadLatestBtn = [...document.body.querySelectorAll('button')].find(b => b.textContent === '载入最新')!
+    fireEvent.click(loadLatestBtn)
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('已更新文件基线版本并保留你的未保存草稿')
+    })
+    expect((view.container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Pref V1 local')
+
+    // Subsequent save sends sha-v2 (no permanent 409 loop)
+    fireEvent.click(view.getByTestId('dsha-memhub-user-inline-save'))
+    await waitFor(() => { expect(sentShas).toHaveLength(2) })
+    expect(sentShas[1]).toBe('sha-v2')
+    view.unmount()
+    unmountToast()
+  })
+
+  it('BUG-998 & BUG-999: CabinetPanel uses saveFile response sha256 without readFile, preserves in-flight typing, and sends expectedRevision', async () => {
+    let getFileCalls = 0
+    let resolveSave: ((r: Response) => void) | undefined
+    const fileSaves: Array<Record<string, unknown>> = []
+    const seatPayloads: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState({ manifest: { ...baseState().manifest, revision: 7 } }))
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        getFileCalls += 1
+        return jsonRes({ ok: true, key: 'advisors/chief/SOUL.md', content: '# Soul v1\n', sha256: 'sha-s1' })
+      }
+      if (url === 'api/cabinet.file' && init?.method === 'POST') {
+        fileSaves.push(body)
+        if (fileSaves.length === 1) {
+          return new Promise<Response>((res) => { resolveSave = res })
+        }
+        return jsonRes({ ok: true, key: 'advisors/chief/SOUL.md', sha256: 'sha-s3' })
+      }
+      if (url === 'api/cabinet.seat' && init?.method === 'POST') {
+        seatPayloads.push(body)
+        return jsonRes({ ok: false, errorCode: 'revision_conflict', error: 'revision mismatch' }, 409)
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Panel = createCabinetPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Panel))
+
+    // BUG-999: open edit draft and submit -> must include expectedRevision: 7 and show conflict notice
+    fireEvent.click(view.getByLabelText('更多操作'))
+    await waitFor(() => { expect(view.getByText('编辑席位')).toBeTruthy() })
+    fireEvent.click(view.getByText('编辑席位'))
+    fireEvent.click(view.getByTestId('dsha-seat-submit'))
+    await waitFor(() => { expect(seatPayloads).toHaveLength(1) })
+    expect(seatPayloads[0]?.expectedRevision).toBe(7)
+    await waitFor(() => {
+      expect(view.getByTestId('dsha-cab-notice').textContent).toContain('席位配置已被其他标签页或操作更新')
+    })
+
+    // BUG-998: persona editor save uses returned sha256 without extra readFile & keeps in-flight typing
+    fireEvent.click(view.getByTestId('dsha-cab-tab-brain'))
+    await waitFor(() => {
+      expect((view.getByTestId('dsha-file-editor') as HTMLTextAreaElement).value).toBe('# Soul v1\n')
+    })
+    const readsAfterOpen = getFileCalls
+    fireEvent.change(view.getByTestId('dsha-file-editor'), { target: { value: '# Soul v2\n' } })
+    fireEvent.click(view.getByTestId('dsha-file-save'))
+    await waitFor(() => { expect(resolveSave).toBeDefined() })
+
+    // Continue typing while save is still in flight
+    fireEvent.change(view.getByTestId('dsha-file-editor'), { target: { value: '# Soul v2 + typed\n' } })
+    await act(async () => {
+      resolveSave!(jsonRes({ ok: true, key: 'advisors/chief/SOUL.md', sha256: 'sha-s2' }))
+      await Promise.resolve()
+    })
+    await waitFor(() => { expect(view.getByTestId('dsha-cab-notice').textContent).toContain('文件已保存') })
+    expect(getFileCalls).toBe(readsAfterOpen)
+    expect((view.getByTestId('dsha-file-editor') as HTMLTextAreaElement).value).toBe('# Soul v2 + typed\n')
+    expect(view.getByTestId('dsha-file-dirty')).toBeTruthy()
+
+    // Second save must send the server-returned sha-s2 (never stale sha-s1 or undefined)
+    fireEvent.click(view.getByTestId('dsha-file-save'))
+    await waitFor(() => { expect(fileSaves).toHaveLength(2) })
+    expect(fileSaves[1]?.expectedSha256).toBe('sha-s2')
+    view.unmount()
+  })
+
+  it('BUG-1000: setTurnIntent serializes per-session calls and isolates cross-session responses', async () => {
+    const pending: Array<{ body: Record<string, unknown>; resolve: (r: Response) => void }> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url === 'api/cabinet.turn-intent') {
+        const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>
+        return new Promise<Response>((resolve) => { pending.push({ body, resolve }) })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+
+    // (a) Same-session double failure: A fails (403), then B fails (500) -> no rejected delegateSeatId stuck
+    const pA = store.setTurnIntent('s1', { delegateSeatId: 'legal' }).catch(() => 'failed-A')
+    const pB = store.setTurnIntent('s1', { depthMode: 'deep' }).catch(() => 'failed-B')
+    // B must wait for A before issuing its fetch
+    expect(pending).toHaveLength(1)
+    pending[0]!.resolve(jsonRes({ ok: false, error: 'forbidden' }, 403))
+    expect(await pA).toBe('failed-A')
+    await waitFor(() => { expect(pending).toHaveLength(2) })
+    expect(pending[1]!.body).toEqual({ sessionId: 's1', depthMode: 'deep' })
+    pending[1]!.resolve(jsonRes({ ok: false, error: 'server error' }, 500))
+    expect(await pB).toBe('failed-B')
+    expect(store.getSnapshot().turnIntentBySession?.s1).toBeUndefined()
+
+    // (b) Same-session overlapping successes: serialized strictly in order so final server commit wins
+    pending.length = 0
+    const sA = store.setTurnIntent('s1', { delegateSeatId: 'legal' })
+    const sB = store.setTurnIntent('s1', { depthMode: 'deep' })
+    expect(pending).toHaveLength(1)
+    pending[0]!.resolve(jsonRes({
+      ok: true,
+      intent: { depthMode: 'quick', delegateSeatId: 'legal' },
+      turnIntentBySession: { s1: { depthMode: 'quick', delegateSeatId: 'legal' } },
+    }))
+    await sA
+    await waitFor(() => { expect(pending).toHaveLength(2) })
+    pending[1]!.resolve(jsonRes({
+      ok: true,
+      intent: { depthMode: 'deep', delegateSeatId: 'legal' },
+      turnIntentBySession: { s1: { depthMode: 'deep', delegateSeatId: 'legal' } },
+    }))
+    await sB
+    expect(store.getSnapshot().turnIntentBySession?.s1).toEqual({ depthMode: 'deep', delegateSeatId: 'legal' })
+
+    // (c) Cross-session overlap: D (s1) started first, C (s2) finishes first, then D returns stale full map
+    pending.length = 0
+    const pD = store.setTurnIntent('s1', { depthMode: 'quick' })
+    const pC = store.setTurnIntent('s2', { depthMode: 'deep' })
+    expect(pending).toHaveLength(2)
+    pending[1]!.resolve(jsonRes({
+      ok: true,
+      intent: { depthMode: 'deep' },
+      turnIntentBySession: { s2: { depthMode: 'deep' } },
+    }))
+    await pC
+    pending[0]!.resolve(jsonRes({
+      ok: true,
+      intent: { depthMode: 'quick' },
+      turnIntentBySession: { s1: { depthMode: 'quick' } },
+    }))
+    await pD
+    expect(store.getSnapshot().turnIntentBySession).toEqual({
+      s1: { depthMode: 'quick' },
+      s2: { depthMode: 'deep' },
+    })
+  })
+
+  it('BUG-1001: RoutinesPanel surfaces alert error banner with retry when commitments read fails', async () => {
+    let failCommitments = true
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url.startsWith('api/cabinet.file') && url.includes('commitments.md')) {
+        if (failCommitments) return jsonRes({ ok: false, error: 'Disk read denied' }, 403)
+        return jsonRes({ ok: true, key: 'shared/commitments.md', content: '（当前无记录）\n' })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Panel = createRoutinesPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Panel))
+    await waitFor(() => { expect(view.getByTestId('dsha-routines-commitments-error')).toBeTruthy() })
+    expect(view.container.textContent).not.toContain('暂无待跟踪的承诺事项。')
+    failCommitments = false
+    fireEvent.click(view.getByTestId('dsha-routines-commitments-retry'))
+    await waitFor(() => {
+      expect(view.queryByTestId('dsha-routines-commitments-error')).toBeNull()
+      expect(view.container.textContent).toContain('暂无待跟踪的承诺事项。')
+    })
+    view.unmount()
+  })
+
+  it('BUG-1002 & BUG-1003: ReaderTab clears stale sourceTruncated, preserves bundle tabs on sub-file error, and reports honest sr-only labels', async () => {
+    // BUG-1003: seat-declared and neutral rows never announce "Fail"/"失败"
+    const sView = render(React.createElement(SourceLinkedReader, {
+      reader: {
+        title: 'Trust Labels',
+        facts: [],
+        assumptions: [],
+        recommendations: [],
+        verificationTrust: 'seat-declared',
+        verificationRows: [
+          { label: 'Neutral', value: '100' },
+          { label: 'Claimed Ok', value: '200', ok: true },
+          { label: 'Declared Bad', value: '300', ok: false },
+        ],
+        scriptLines: [],
+        sourceLines: [],
+        onSelectFact: () => {},
+      },
+      wide: true,
+    }))
+    const srText = sView.container.textContent ?? ''
+    expect(srText).toContain('未复算')
+    expect(srText).toContain('自报未通过（未复算）')
+    expect(srText).not.toContain('失败')
+    sView.unmount()
+
+    // BUG-1003: host-recomputed rows distinguish Pass / Fail / Unchecked accurately
+    const hView = render(React.createElement(SourceLinkedReader, {
+      reader: {
+        title: 'Host Verified Labels',
+        facts: [],
+        assumptions: [],
+        recommendations: [],
+        verificationTrust: 'host-recomputed',
+        verificationRows: [
+          { label: 'Neutral', value: '100' },
+          { label: 'Passed', value: '200', ok: true },
+          { label: 'Failed', value: '300', ok: false },
+        ],
+        scriptLines: [],
+        sourceLines: [],
+        onSelectFact: () => {},
+      },
+      wide: true,
+    }))
+    const hostSrText = hView.container.textContent ?? ''
+    expect(hostSrText).toContain('未判定')
+    expect(hostSrText).toContain('通过')
+    expect(hostSrText).toContain('失败')
+    hView.unmount()
+
+    // BUG-1002: sub-file failure preserves bundle tab bar; source error clears stale sourceTruncated
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url.startsWith('api/cabinet.deliverable')) {
+        const file = new URL(`http://local/${url}`).searchParams.get('file')
+        if (file === 'broken.md') return jsonRes({ ok: false, error: 'Not found' }, 404)
+        return jsonRes({
+          ok: true,
+          bundle: {
+            dir: 'd-multi',
+            primaryFile: 'memo.md',
+            primaryContent: '## 事实\n- Fact A (`a.txt:L1`)\n- Fact B (`b.txt:L1`)\n',
+            files: ['memo.md', 'broken.md'],
+          },
+        })
+      }
+      if (url.startsWith('api/cabinet.source')) {
+        const target = new URL(`http://local/${url}`).searchParams.get('target')
+        if (target === 'b.txt:L1') return jsonRes({ ok: false, errorCode: 'not_found', error: 'missing' }, 404)
+        return jsonRes({ ok: true, path: 'a.txt', content: 'line 1', truncated: true })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Reader = createReaderTabBody(store)
+    const tabInfo = () => ({
+      sidebar: { fullscreen: true },
+      tab: { id: 't-multi', contentId: undefined, navigation: { revision: 1, params: { dir: 'd-multi', title: 'Multi' } } },
+    })
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-files')).toBeTruthy() })
+
+    // Open truncated citation, then open missing citation -> stale truncated banner disappears
+    fireEvent.click(view.getByTestId('dsha-reader-fact-fact-0'))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-src-truncated')).toBeTruthy() })
+    fireEvent.click(view.getByTestId('dsha-reader-fact-fact-1'))
+    await waitFor(() => {
+      expect(view.getByTestId('dsha-reader-src-code').textContent).toContain('未找到引用的原文文件')
+    })
+    expect(view.queryByTestId('dsha-reader-src-truncated')).toBeNull()
+
+    // Click broken sub-file tab -> error shown while multi-file tab switcher remains intact
+    fireEvent.click(view.getByTestId('dsha-reader-file-broken.md'))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-error')).toBeTruthy() })
+    expect(view.getByTestId('dsha-reader-files')).toBeTruthy()
+    expect(view.getByTestId('dsha-reader-file-memo.md')).toBeTruthy()
+    view.unmount()
   })
 })

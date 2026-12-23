@@ -30,7 +30,7 @@ import {
   type RiskModalState,
 } from './memory-hub-helpers'
 import { DreamRecoveryTab } from './dream-tab'
-import type { ParsedMemoryEntry } from './memory-parse'
+import { isMemoryEntryInlineEditable, parseMemoryEntries, type ParsedMemoryEntry } from './memory-parse'
 import { MemoryPlaybooksView } from './memory-playbooks-view'
 import { MemoryRememberedView } from './memory-remembered-view'
 import styles from './panels.module.css'
@@ -163,12 +163,46 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       store.consumeMemoryFocus()
     }, [memFocus])
 
+    const editorRef = useRef({ editingKey, draftText, files, inlineEdit })
+    editorRef.current = { editingKey, draftText, files, inlineEdit }
+
+    const loadLatestForConflict = async (targetKey?: string): Promise<void> => {
+      const fresh = await loadAll()
+      if (!aliveRef.current || fresh == null || targetKey == null || !fresh.ready[targetKey]) return
+      const nextSha = fresh.shas?.[targetKey]
+      const nextContent = fresh.files[targetKey] ?? ''
+      if (typeof nextSha === 'string' && nextSha.trim() !== '') recordDraftSha(targetKey, nextSha)
+      else clearDraftSha(targetKey)
+      setSameHeadingConflict((prev) => {
+        if (prev == null || prev.targetFile !== targetKey) return prev
+        const { expectedSha256: _old, ...rest } = prev
+        return nextSha != null && nextSha.trim() !== '' ? { ...rest, expectedSha256: nextSha.trim() } : rest
+      })
+      const cur = editorRef.current
+      let preservedDirty = false
+      if (cur.editingKey === targetKey) {
+        if (cur.draftText === (cur.files[targetKey] ?? '')) setDraftText(nextContent)
+        else preservedDirty = true
+      }
+      if (cur.inlineEdit != null && cur.inlineEdit.key === targetKey) {
+        if (cur.inlineEdit.value === cur.inlineEdit.original) setInlineEdit(undefined)
+        else preservedDirty = true
+      }
+      if (preservedDirty) {
+        toastWarn(t(
+          '已更新文件基线版本并保留你的未保存草稿；如需查看最新原文请取消编辑。',
+          'Updated the file baseline while keeping your unsaved draft; cancel editing to view the latest disk text.',
+        ), { holdMs: 4500 })
+      }
+    }
+
     const onErr = (e: unknown, holdMs?: number): void => { toastWarn(fmtErr(e, lang), holdMs ? { holdMs } : undefined) }
     const run = (
       work: Promise<unknown> | (() => Promise<unknown>),
       okMsg: string,
       undo?: () => void,
       afterLoad?: (fresh: FileLoadMap | undefined) => void,
+      conflictKey?: string,
     ): void => {
       lock(() =>
         (typeof work === 'function' ? work() : work).then(async () => {
@@ -178,7 +212,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         }, (e: unknown) => {
           if (e instanceof CabinetApiError && e.status === 409) {
             toastWarn(t('文件已被外部修改；请先载入最新内容再保存。', 'The file changed externally; load the latest version before saving.'), {
-              actions: [{ label: t('载入最新', 'Load latest'), onClick: () => { void loadAll() } }],
+              actions: [{ label: t('载入最新', 'Load latest'), onClick: () => { void loadLatestForConflict(conflictKey) } }],
             })
             return
           }
@@ -254,7 +288,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               return
             }
             toastWarn(t('文件已被外部修改；请先载入最新内容再保存。', 'The file changed externally; load the latest version before saving.'), {
-              actions: [{ label: t('载入最新', 'Load latest'), onClick: () => { void loadAll() } }],
+              actions: [{ label: t('载入最新', 'Load latest'), onClick: () => { void loadLatestForConflict(fallbackKey) } }],
             })
             return
           }
@@ -314,6 +348,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           clearDraftSha(key)
           onDone?.(fresh)
         },
+        key,
       )
     }
 
@@ -404,6 +439,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         edit.key,
         t('已更新该条记忆', 'Memory updated'),
         () => {
+          clearDraftSha(edit.key)
           setInlineEdit(undefined)
           setInlineDiscardTarget(undefined)
         },
@@ -580,7 +616,14 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
     const forgetEntry = (key: string, entry: ParsedMemoryEntry, matched?: MemoryProposalRecord): void => {
       if (matched?.status === 'applied') {
-        run(store.resolveMemoryProposal(matched.id, 'revert'), t('已忘掉这条记忆', 'Forgotten'))
+        run(store.resolveMemoryProposal(matched.id, 'revert'), t('已忘掉这条记忆', 'Forgotten'), undefined, undefined, key)
+        return
+      }
+      if (!isMemoryEntryInlineEditable(entry, parseMemoryEntries(files[key]))) {
+        toastWarn(t(
+          '嵌套、重复或与代码块同名的条目请用「编辑原文」修改或删除。',
+          'Edit or delete nested, duplicate, or fenced-collision items in Edit source.',
+        ), { holdMs: 4500 })
         return
       }
       const expectedSha256 = shas?.[key]
@@ -989,7 +1032,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             run(() => store.resolveMemoryProposal(
               target.item.id,
               'confirm',
-              target.item.untrustedContext === true,
+              target.item.untrustedContext,
               target.item.confidentialContext === true,
             ).then((r) => {
               if (r.conflictQueued) {

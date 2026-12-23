@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-1000：`api.ts` `setTurnIntent` 并发回滚与整表覆盖竞态会静默抹掉已提交意图
 
-> 严重级别：P1（快速切换深度模式/指派幕僚或跨会话并发请求时，已成功的 `depthMode`/`delegateSeatId` 被旧响应或失败回滚覆盖）｜发现：2026-12-23（Round-7 对抗审计 · Squad 5 · Client/API）｜状态：排查中
+> 严重级别：P1（快速切换深度模式/指派幕僚或跨会话并发请求时，已成功的 `depthMode`/`delegateSeatId` 被旧响应或失败回滚覆盖）｜发现：2026-12-23（Round-7 对抗审计 · Squad 5 · Client/API）｜状态：已修｜审查：agent — fresh-context 4 枪对抗复核（6c9609a4）检出 6 项问题并已全部原地修绿（oxlint 零警告 + build + tsc + 6 文件 63/63）｜去向：none
 
 ## 抓法
 异步竞态审计 + `pnpm exec tsx -e` 实跑乱序模拟探针。
@@ -26,3 +26,9 @@ source: audit
 ## 修复方案（候选，未选定）
 - 方案 A（推荐）：维护按会话 `turnIntentSeq`，成功只更新 `[sessionId]: res.intent` 且仅在 `seq === currentSeq[sessionId]` 时回滚。（代价：极小改动，彻底消除乱序覆盖。）
 - 方案 B：按会话串行队列化请求且禁用整表覆盖。（代价：增加轻微延迟，同样安全。）
+
+## 修好定义
+- 值域：同会话并发 `setTurnIntent` 失败回滚（A 403 → B 500 不残留被拒 `delegateSeatId`）、同会话串行成功及跨会话隔离互不覆写均成立（`tests/client/ui-risk-and-concurrency-invariants.spec.ts` BUG-1000）。
+- 表示：改为按会话 FIFO Promise 链 `turnIntentQueues`（首调用同步执行零额外微任务），跨会话单键提交。
+- 时序：同会话前序结算后再捕获 `prev` 并发出后序请求。
+- 相反证据：既有 UI 并发不变量测试全绿。

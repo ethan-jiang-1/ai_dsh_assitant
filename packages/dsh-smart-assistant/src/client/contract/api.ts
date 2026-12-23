@@ -199,6 +199,7 @@ export class CabinetClientStore {
   private snapshot: CabinetStateSnapshot = EMPTY_STATE
   private readonly listeners = new Set<() => void>()
   private readonly probedSids = new Map<string, number>()
+  private readonly turnIntentQueues = new Map<string, Promise<unknown>>()
   private mutationEpoch = 0; private activeMutations = 0; private droppedRefresh = false; private refreshSeq = 0
   private focusSeq = 0
   constructor(private readonly fetchFn: FetchLike = (input, init) => fetch(input, init)) {}
@@ -398,29 +399,53 @@ export class CabinetClientStore {
     })
   }
   setTurnIntent(sessionId: string, patch: { depthMode?: 'quick' | 'deep'; delegateSeatId?: string | null }): Promise<SessionTurnIntentView> {
-    const prevMap = this.snapshot.turnIntentBySession ?? {}, hadPrev = Object.prototype.hasOwnProperty.call(prevMap, sessionId), prev = prevMap[sessionId] ?? { depthMode: 'quick' as const }
-    const optimistic: SessionTurnIntentView = { depthMode: patch.depthMode ?? prev.depthMode,
-      ...(patch.delegateSeatId === null ? {} : patch.delegateSeatId !== undefined ? { delegateSeatId: patch.delegateSeatId }
-        : (prev.delegateSeatId ? { delegateSeatId: prev.delegateSeatId } : {})) }
-    this.publish({ ...this.snapshot, turnIntentBySession: { ...prevMap, [sessionId]: optimistic } })
-    return this.trackMutation(async () => {
-      try {
-        const res = await callJson<{ intent: SessionTurnIntentView; turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>> }>(this.fetchFn, 'turn-intent', { sessionId, ...patch })
-        this.publish({
-          ...this.snapshot,
-          turnIntentBySession: res.turnIntentBySession ?? { ...(this.snapshot.turnIntentBySession ?? {}), [sessionId]: res.intent },
-        })
-        return res.intent
-      } catch (err) {
-        const { [sessionId]: _drop, ...rest } = this.snapshot.turnIntentBySession ?? {}
-        const rolled = hadPrev ? { ...rest, [sessionId]: prev } : rest
-        this.publish({ ...this.snapshot, turnIntentBySession: rolled }); throw err
+    const execute = (): Promise<SessionTurnIntentView> => {
+      const prevMap = this.snapshot.turnIntentBySession ?? {}
+      const hadPrev = Object.prototype.hasOwnProperty.call(prevMap, sessionId)
+      const prev = prevMap[sessionId] ?? { depthMode: 'quick' as const }
+      const optimistic: SessionTurnIntentView = {
+        depthMode: patch.depthMode ?? prev.depthMode,
+        ...(patch.delegateSeatId === null
+          ? {}
+          : patch.delegateSeatId !== undefined
+            ? { delegateSeatId: patch.delegateSeatId }
+            : (prev.delegateSeatId ? { delegateSeatId: prev.delegateSeatId } : {})),
       }
-    })
+      this.publish({ ...this.snapshot, turnIntentBySession: { ...prevMap, [sessionId]: optimistic } })
+      return this.trackMutation(async () => {
+        try {
+          const res = await callJson<{
+            intent: SessionTurnIntentView
+            turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>
+          }>(
+            this.fetchFn,
+            'turn-intent',
+            { sessionId, ...patch },
+          )
+          this.publish({
+            ...this.snapshot,
+            turnIntentBySession: { ...(this.snapshot.turnIntentBySession ?? {}), [sessionId]: res.intent },
+          })
+          return res.intent
+        } catch (err) {
+          const { [sessionId]: _drop, ...rest } = this.snapshot.turnIntentBySession ?? {}
+          const rolled = hadPrev ? { ...rest, [sessionId]: prev } : rest
+          this.publish({ ...this.snapshot, turnIntentBySession: rolled })
+          throw err
+        }
+      })
+    }
+    const prevQueue = this.turnIntentQueues.get(sessionId)
+    const run = prevQueue == null ? execute() : prevQueue.catch(() => undefined).then(execute)
+    this.turnIntentQueues.set(sessionId, run)
+    void run.finally(() => {
+      if (this.turnIntentQueues.get(sessionId) === run) this.turnIntentQueues.delete(sessionId)
+    }).catch(() => undefined)
+    return run
   }
   readFile(key: string): Promise<{ key: string; content: string; sha256?: string }> { return callJson(this.fetchFn, `file?${new URLSearchParams({ key })}`) }
-  saveFile(key: string, content: string, expectedSha256?: string): Promise<void> {
-    return this.postRef('file', { key, content, ...(expectedSha256 != null ? { expectedSha256 } : {}) }).then(() => undefined)
+  saveFile(key: string, content: string, expectedSha256?: string): Promise<{ key?: string; sha256?: string }> {
+    return this.postRef<{ key?: string; sha256?: string }>('file', { key, content, ...(expectedSha256 != null ? { expectedSha256 } : {}) })
   }
   resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed', confirmUntrusted = false): Promise<{ writtenFileKey?: string }> {
     return this.postRef('conflict', { id, resolution, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }, false)

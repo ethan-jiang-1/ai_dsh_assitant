@@ -184,4 +184,64 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
     h.roster!.syncDispatchTools()
     expect(disposers.has(sid)).toBe(true)
   }, 120_000)
+
+  it('BUG-999: seat mutate rejects stale or malformed expectedRevision with 409/400 without overwriting security boundaries', async () => {
+    const h = await setup()
+    const created = await postSeat(h, {
+      action: 'create',
+      id: 'rev-seat',
+      displayName: '并发席',
+      preset: 'cabinet-general',
+      clearance: 'confidential',
+    })
+    expect(created.status).toBe(200)
+    const revBefore = h.host.getManifest().revision
+
+    const tightened = await postSeat(h, {
+      action: 'update',
+      seatId: 'rev-seat',
+      expectedRevision: revBefore,
+      clearance: 'internal',
+    })
+    expect(tightened.status).toBe(200)
+    expect(h.host.getSeatById('rev-seat')?.clearance).toBe('internal')
+
+    const stale = await postSeat(h, {
+      action: 'update',
+      seatId: 'rev-seat',
+      expectedRevision: revBefore,
+      clearance: 'confidential',
+    })
+    expect(stale.status).toBe(409)
+    expect(stale.json.errorCode).toBe('revision_conflict')
+    expect(h.host.getSeatById('rev-seat')?.clearance).toBe('internal')
+
+    const malformed = await postSeat(h, {
+      action: 'update',
+      seatId: 'rev-seat',
+      expectedRevision: -1,
+      displayName: '坏版本号',
+    })
+    expect(malformed.status).toBe(400)
+    expect(malformed.json.errorCode).toBe('invalid_expected_revision')
+
+    for (const badRev of ['1', 1.5, null]) {
+      const bad = await postSeat(h, {
+        action: 'update',
+        seatId: 'rev-seat',
+        expectedRevision: badRev,
+        displayName: '非法类型版本号',
+      })
+      expect(bad.status).toBe(400)
+      expect(bad.json.errorCode).toBe('invalid_expected_revision')
+    }
+
+    const omitted = await postSeat(h, {
+      action: 'update',
+      seatId: 'rev-seat',
+      displayName: '省略版本号兼容',
+    })
+    expect(omitted.status).toBe(200)
+    expect(h.host.getSeatById('rev-seat')?.displayName).toBe('省略版本号兼容')
+  }, 120_000)
 })

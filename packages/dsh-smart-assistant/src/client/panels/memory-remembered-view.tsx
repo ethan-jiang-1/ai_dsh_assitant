@@ -21,7 +21,9 @@ import {
   describeCarryBudget, emptyRow, formatApplySourceLabel, formatMemoryTargetLabel,
   memoryBadge, sec, secHead,
 } from './memory-hub-helpers'
-import { formatShortDate, groupMemoryEntries, parseMemoryEntries, type ParsedMemoryEntry } from './memory-parse'
+import {
+  formatShortDate, groupMemoryEntries, isMemoryEntryInlineEditable, parseMemoryEntries, type ParsedMemoryEntry,
+} from './memory-parse'
 import styles from './panels.module.css'
 
 export interface RememberedViewProps {
@@ -131,6 +133,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
   const renderEntryRow = (
     item: ParsedMemoryEntry,
     key: 'USER.md' | 'shared/MEMORY.md',
+    allEntries: readonly ParsedMemoryEntry[],
     testId: string,
     title: string,
     cardReady: boolean,
@@ -138,6 +141,12 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
   ): ReactElement => {
     const mTid = (sub: string, extra?: Record<string, unknown>) => tid(`${testId}-${sub}`, extra)
     const isInline = inlineEdit?.key === key && inlineEdit.lineIndex === item.lineIndex
+    const inlineEditable = cardReady && isMemoryEntryInlineEditable(item, allEntries)
+    const rawOnlyHint = item.indent.length > 0
+      ? t('嵌套子项请用「编辑原文」修改或删除', 'Edit or delete nested items in Edit source')
+      : item.fencedCollision === true
+        ? t('代码块内含同名条目，请用「编辑原文」精确定位', 'Matches a bullet inside a code block; use Edit source')
+        : t('存在重复条目，请用「编辑原文」精确定位', 'Duplicate entry; use Edit source to edit safely')
     const proposal = matchMemoryProposal(history, item.text, key) ?? matchMemoryProposal(history, item.rawText, key)
     const provKey = `${key}:${item.lineIndex}`
     const expanded = expandedProv.includes(provKey)
@@ -207,7 +216,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
               {renderInlineBold(shownText)}
             </span>
           ),
-          !isInline && cardReady ? (
+          !isInline && inlineEditable ? (
             <span key="pen" className={sharedStyles.memPencil} data-dsha-mem-pencil="1">
               {smBtn('ghost', NIcon('Edit', 13), () => { onBeginInlineEdit(key, item.lineIndex, item.rawText, rawTarget) }, {
                 'aria-label': t(`行内编辑：${item.text.slice(0, 24)}`, `Edit item: ${item.text.slice(0, 24)}`),
@@ -218,6 +227,9 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
         ], { style: { gap: '8px', alignItems: 'flex-start' } })}
         <div className={styles.memProv} data-dsha-mem-prov="1" data-testid={`${testId}-prov-${item.lineIndex}`}>
           {nTag(badge.tone, badge.label)}
+          {cardReady && !inlineEditable
+            ? nTag('quiet', t('请用编辑原文', 'Use Edit source'), `${testId}-raw-hint-${item.lineIndex}`)
+            : null}
           <span className={sharedStyles.viewMuted}>
             {isManualEdited
               ? t(`你于 ${editDate || '最近'} 手动修改`, `Edited by you${editDate ? ` (${editDate})` : ''}`)
@@ -235,13 +247,15 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
               : null}
             {smBtn('ghost', t('改', 'Edit'), () => { onBeginInlineEdit(key, item.lineIndex, item.rawText, rawTarget) }, mTid(`edit-${item.lineIndex}`, {
               key: 'ed',
-              disabled: busy || isInline || !cardReady,
+              disabled: busy || isInline || !inlineEditable,
+              ...(cardReady && !inlineEditable ? { title: rawOnlyHint } : {}),
               'aria-label': t(`改：${item.text.slice(0, 24)}`, `Edit: ${item.text.slice(0, 24)}`),
             }))}
             {cardReady
               ? smBtn('ghost', t('忘掉', 'Forget'), () => { onForgetEntry(key, item, proposal) }, mTid(`forget-${item.lineIndex}`, {
                 key: 'fg',
-                disabled: busy || isInline,
+                disabled: busy || isInline || !inlineEditable,
+                ...(!inlineEditable ? { title: rawOnlyHint } : {}),
                 'aria-label': t(`忘掉：${item.text.slice(0, 24)}`, `Forget: ${item.text.slice(0, 24)}`),
               }))
               : null}
@@ -366,14 +380,14 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
                             {nTag('quiet', String(block.items.length))}
                           </summary>
                           <ul className={cls(styles.memList, styles.memGroupBody)}>
-                            {block.items.map(it => renderEntryRow(it, key, testId, title, cardReady, true))}
+                            {block.items.map(it => renderEntryRow(it, key, allEntries, testId, title, cardReady, true))}
                           </ul>
                         </details>
                       )
                     }
                     return (
                       <ul key={`flat:${String(block.item.lineIndex)}`} className={styles.memList}>
-                        {renderEntryRow(block.item, key, testId, title, cardReady, false)}
+                        {renderEntryRow(block.item, key, allEntries, testId, title, cardReady, false)}
                       </ul>
                     )
                   })}

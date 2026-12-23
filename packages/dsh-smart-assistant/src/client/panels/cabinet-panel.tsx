@@ -58,6 +58,13 @@ export function resetCabinetPanelDrafts(): void {
 }
 
 const fmtSeatErr = (e: unknown, lang: 'zh' | 'en'): string => {
+  if (e instanceof CabinetApiError && e.errorCode === 'revision_conflict') {
+    return tr(
+      '席位配置已被其他标签页或操作更新，请刷新核对后再保存。',
+      'Seat settings changed in another tab or operation; refresh and review before saving.',
+      lang,
+    )
+  }
   const m = fmtErr(e, lang)
   if (/invalid authorizeddirs/iu.test(m)) {
     return tr('授权目录路径不合法或指向受禁目录，请使用有效的绝对路径（支持 ~/）。', 'Invalid or forbidden authorized directory; use a valid absolute path.', lang)
@@ -88,6 +95,7 @@ const dirClassLabel = (c: KnowledgeClassification | undefined, lang: 'zh' | 'en'
 interface SeatDraft {
   mode: 'create' | 'edit' | 'clone'
   sourceSeatId?: string
+  baseRevision?: number | undefined
   id: string
   displayName: string
   roleSummary: string
@@ -279,12 +287,14 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const fileReady = activeFileKey !== '' && fileLoad.state === 'ready' && fileLoad.key === activeFileKey
     const fileDirty = fileReady && fileText !== savedText
     const fileKeyRef = useRef(activeFileKey)
+    const fileTextRef = useRef(fileText)
     const fileDirtyRef = useRef(fileDirty)
     const openingRef = useRef<string | undefined>(undefined)
     const aliveRef = useRef(true)
     const relocStopRef = useRef<(() => void) | undefined>(undefined)
     const relocTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     fileKeyRef.current = activeFileKey
+    fileTextRef.current = fileText
     fileDirtyRef.current = fileDirty
 
     useEffect(() => () => {
@@ -506,6 +516,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         : {
           action: draft.mode === 'edit' ? 'update' : 'create',
           [draft.mode === 'edit' ? 'seatId' : 'id']: sid,
+          ...(draft.mode === 'edit' && draft.baseRevision !== undefined ? { expectedRevision: draft.baseRevision } : {}),
           displayName: dname,
           roleSummary: role,
           preset: draft.preset,
@@ -618,7 +629,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         }
         else if (id === 'edit' || id === 'clone') openDraft({
           mode: id,
-          ...(id === 'clone' ? { sourceSeatId: seat.id } : {}),
+          ...(id === 'clone' ? { sourceSeatId: seat.id } : { baseRevision: state.manifest.revision }),
           id: id === 'clone' ? `${seat.id}-copy` : seat.id,
           displayName: id === 'clone' ? `${seat.displayName} ${t('(副本)', '(Copy)')}` : seat.displayName,
           roleSummary: seat.roleSummary,
@@ -962,16 +973,35 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                     clearErr()
                     const saveKey = activeFileKey
                     const saveContent = fileText
-                    return store.saveFile(saveKey, saveContent, savedSha).then(async () => {
-                      const r = await store.readFile(saveKey).catch(() => undefined)
-                      const nextSha = r?.sha256 ?? savedSha
-                      if (fileKeyRef.current === saveKey) {
+                    return store.saveFile(saveKey, saveContent, savedSha).then(async (res) => {
+                      const returnedSha = typeof res.sha256 === 'string' && res.sha256.trim() !== '' ? res.sha256.trim() : undefined
+                      const refreshedSha = returnedSha ?? (await store.readFile(saveKey).catch(() => undefined))?.sha256?.trim()
+                      const nextSha = refreshedSha != null && refreshedSha !== '' ? refreshedSha : savedSha
+                      const currentDraft = panelDrafts.files.get(saveKey)
+                      const typedInFlight = fileKeyRef.current === saveKey
+                        ? fileTextRef.current !== saveContent
+                        : (currentDraft != null && currentDraft.draft !== saveContent)
+                      if (typedInFlight) {
+                        const latestText = fileKeyRef.current === saveKey ? fileTextRef.current : (currentDraft?.draft ?? saveContent)
+                        panelDrafts.files.set(saveKey, { draft: latestText, base: saveContent, baseSha: nextSha })
+                        if (aliveRef.current && fileKeyRef.current === saveKey) {
+                          diskShaRef.current = nextSha
+                          setSavedText(saveContent)
+                          setSavedSha(nextSha)
+                          setFileConflict(false)
+                        }
+                      } else if (aliveRef.current && fileKeyRef.current === saveKey) {
                         setFileConflict(false)
-                        applyFile(saveKey, { content: saveContent, ...(nextSha ? { sha256: nextSha } : {}) }, false)
-                      } else panelDrafts.files.delete(saveKey)
-                      setOk(t('文件已保存。', 'File saved.'))
+                        applyFile(saveKey, { content: saveContent, ...(nextSha != null ? { sha256: nextSha } : {}) }, false)
+                      } else {
+                        panelDrafts.files.delete(saveKey)
+                      }
+                      if (aliveRef.current) setOk(t('文件已保存。', 'File saved.'))
                     }, (e: unknown) => {
-                      if (e instanceof CabinetApiError && e.errorCode === 'file_modified') setFileConflict(true)
+                      if (!aliveRef.current) return
+                      if (e instanceof CabinetApiError && e.errorCode === 'file_modified' && fileKeyRef.current === saveKey) {
+                        setFileConflict(true)
+                      }
                       warnErr(e)
                     })
                   })

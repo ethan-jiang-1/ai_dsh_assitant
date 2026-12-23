@@ -285,6 +285,15 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-993](BUG-993-pin-memory-misses-external-preset-taint.md) | `handlePinMemory()` 计算 `untrustedContext` 漏了 `cabinet-external` 预设回退，可洗白外源污点并保留裸外链 | 2026-12-23 |
 | [BUG-994](BUG-994-routine-sync-delete-before-create.md) | `runSyncRoutineSchedules()` 在创建新日程前先删除旧日程（失败时还重复删除两次并留悬垂 `scheduleId`） | 2026-12-23 |
 | [BUG-995](BUG-995-roster-tool-result-clears-pending-question.md) | 无关 `tool/result` 在内存 `pendingInteractions` 无 `question:` 键时会误清 `matter.pendingQuestion = false` | 2026-12-23 |
+| [BUG-996](BUG-996-memory-parse-nested-and-fence-wrong-delete.md) | `memory-parse.ts` 忽视代码围栏并拍平缩进，行内删改会删错嵌套兄弟项并破坏层级 | 2026-12-23 |
+| [BUG-997](BUG-997-memhub-409-load-latest-stale-draftsha.md) | Memory Hub 遇 `409` 点击「载入最新」未更新 `draftShas`/`draftText`，陷入永久 409 死循环 | 2026-12-23 |
+| [BUG-998](BUG-998-cabinet-panel-savefile-stale-sha-and-draft-loss.md) | `cabinet-panel.tsx` `saveFile` 丢弃服务端返回的 `sha256` 且在途键入会被无条件清空 | 2026-12-23 |
+| [BUG-999](BUG-999-seat-mutate-missing-expected-revision.md) | 席位修改请求缺失 `expectedRevision`，陈旧页签保存会静默覆写他端收紧的安全边界 | 2026-12-23 |
+| [BUG-1000](BUG-1000-api-set-turn-intent-concurrency-race.md) | `api.ts` `setTurnIntent` 并发回滚与整表覆盖竞态会静默抹掉已提交意图 | 2026-12-23 |
+| [BUG-1001](BUG-1001-routines-commitments-silent-error-empty-lie.md) | `routines-panel.tsx` `refreshCommitments` 吞掉全部读取错误并谎报「暂无待跟踪的承诺事项」 | 2026-12-23 |
+| [BUG-1002](BUG-1002-reader-tab-stale-truncated-and-subfile-wipe.md) | `reader-tab.tsx` 源读取失败残留旧 `sourceTruncated` 警告；子文件错误销毁多文件 tab 切换栏并清缓存 | 2026-12-23 |
+| [BUG-1003](BUG-1003-reader-sr-only-false-fail-label.md) | `source-linked-reader.tsx` 向无障碍树把所有 `seat-declared` 与中性行朗读为「失败 / Fail」 | 2026-12-23 |
+| [BUG-1004](BUG-1004-reader-model-unsafe-scheme-and-tilde-fence.md) | `reader-model.ts` 把 `javascript:`/`data:`/`vbscript:`/`file:` 当作本地引用提取，且忽略 `~~~` 波浪号围栏 | 2026-12-23 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

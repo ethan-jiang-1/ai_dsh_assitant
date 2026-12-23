@@ -232,11 +232,16 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
                 <tbody>
                   {reader.verificationRows.map((row, i) => {
                     const rowOk = isHostVerified && row.ok === true
+                    const srStatus = rowOk
+                      ? t('通过', 'Pass')
+                      : row.ok === false
+                        ? (isHostVerified ? t('失败', 'Fail') : t('自报未通过（未复算）', 'Declared fail (unverified)'))
+                        : (isHostVerified ? t('未判定', 'Unchecked') : t('未复算', 'Unverified'))
                     return (
                       <tr key={String(i)}>
                         <td>{rowOk ? <strong>{row.label}</strong> : row.label}</td>
                         <td className={cls(sharedStyles.readerMono, styles.taR, rowOk && styles.cOk)}>
-                          <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>{rowOk ? t('通过', 'Pass') : t('失败', 'Fail')}</span>
+                          <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>{srStatus}</span>
                           {row.value}
                         </td>
                       </tr>

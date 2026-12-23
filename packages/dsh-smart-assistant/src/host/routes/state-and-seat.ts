@@ -595,6 +595,20 @@ export async function handlePostSeat(
   if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
   const action = body.action
   const manifest = host.getManifest()
+  let expectedRevision: number | undefined
+  if ('expectedRevision' in body && body.expectedRevision !== undefined) {
+    if (typeof body.expectedRevision !== 'number' || !Number.isInteger(body.expectedRevision) || body.expectedRevision < 0) {
+      return jsonRes({ ok: false, errorCode: 'invalid_expected_revision', error: 'expectedRevision must be a non-negative integer.' }, 400)
+    }
+    expectedRevision = body.expectedRevision
+  }
+  if (expectedRevision !== undefined && expectedRevision !== manifest.revision) {
+    return jsonRes({
+      ok: false,
+      errorCode: 'revision_conflict',
+      error: `Cabinet manifest revision mismatch: expected ${expectedRevision}, current ${manifest.revision}.`,
+    }, 409)
+  }
   // BUG-652: every seat-level knowledge declaration clears the host boundaries before it is written.
   const seatBoundaries = { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir }
 
@@ -861,7 +875,7 @@ export async function handlePostSeat(
       const nextSeats = manifest.seats.map(s => (s.id === seatId ? updated : s))
       const rejection = seatCandidateRejection({ ...manifest, seats: nextSeats })
       if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
-      host.commitManifest({ ...manifest, seats: nextSeats }, manifest.revision)
+      host.commitManifest({ ...manifest, seats: nextSeats }, expectedRevision ?? manifest.revision)
       try {
         syncSeatYamlIfTracked(host.dataDir, updated)
       } catch (err) {
@@ -927,7 +941,7 @@ export async function handlePostSeat(
     return jsonRes({ ok: false, error: `Unsupported seat action: ${String(action)}` }, 400)
   } catch (error) {
     if (error instanceof RevisionConflictError) {
-      return jsonRes({ ok: false, error: error.message }, 409)
+      return jsonRes({ ok: false, errorCode: 'revision_conflict', error: error.message }, 409)
     }
     const msg = errorMessage(error)
     return routeErrorResponse(error, /corrupt cabinet\.yaml|EACCES|EPERM/iu.test(msg) ? 500 : 409)

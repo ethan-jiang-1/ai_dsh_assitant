@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-1002：`reader-tab.tsx` 源读取失败残留旧 `sourceTruncated` 警告；子文件错误销毁多文件 tab 切换栏并清缓存
 
-> 严重级别：P1（RE-51 Ch.03 陈旧投影残留与不可恢复错误态）｜发现：2026-12-23（Round-7 对抗审计 · Squad 5 · Client/Reader）｜状态：排查中
+> 严重级别：P1（RE-51 Ch.03 陈旧投影残留与不可恢复错误态）｜发现：2026-12-23（Round-7 对抗审计 · Squad 5 · Client/Reader）｜状态：已修｜审查：agent — fresh-context 4 枪对抗复核（6c9609a4）检出 6 项问题并已全部原地修绿（oxlint 零警告 + build + tsc + 6 文件 63/63）｜去向：none
 
 ## 抓法
 错误分支状态机审计（`packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:116-122,153-163`）。
@@ -26,3 +26,9 @@ source: audit
 ## 修复方案（候选，未选定）
 - 方案 A（推荐）：`loadSource` 失败分支恒置 `sourceTruncated: undefined`；`loadDeliverable` 仅在整包失败（`file == null`）时清 `targetCache`，子文件失败保留 `prev.bundle`。（代价：极小改动。）
 - 方案 B：子文件失败时同时在错误横幅提供「返回主文件」快捷按钮。（代价：提升可恢复性。）
+
+## 修好定义
+- 值域：源读取失败时清除陈旧 `sourceTruncated` 警告；子文件错误保留多文件 tab 切换栏与既有缓存（`tests/client/reader-and-markdown.spec.ts` BUG-1002）。
+- 表示：区分主源失败与子文件读取失败状态重置范围。
+- 时序：切换成功或失败时准确更新当前态。
+- 相反证据：既有 `reader-and-markdown.spec.ts` 全绿。

@@ -349,4 +349,36 @@ describe('exploratory TS/0.2.2 regression helpers', () => {
     }, { onSelectFact: () => {} })
     expect(view.sourceTruncated).toBe(true)
   })
+
+  it('BUG-1004: rejects unsafe URL schemes as local citations and ignores tilde and nested 4-backtick fences', () => {
+    const md = [
+      '## 事实',
+      '- Margin is 20% [evil](javascript:alert(1))',
+      '- Payload [bad](data:text/html,hi.csv:L1)',
+      '- Nested js [evil2](javascript:alert(\'x.md:L1\'))',
+      '- Script [vb](vbscript:msgbox(1))',
+      '- Local uri [f](file:///etc/passwd)',
+      '- Proto rel [p](//evil.example/a.csv)',
+      '- Custom scheme [w](foo:bar.md:L1)',
+      '- Real ref [note](notes.md:L12)',
+      '- Path ref [csv](sources/q3.csv:L14-L16)',
+      '~~~markdown',
+      '## Assumptions',
+      '- NOT AN ASSUMPTION',
+      '~~~',
+      '````markdown',
+      '```',
+      '## Assumptions',
+      '- NOT AN ASSUMPTION EITHER',
+      '```',
+      '````',
+    ].join('\n')
+    const parsed = parseDeliverableSections(md)
+    expect(parsed.facts.slice(0, 7).every(f => f.citation === undefined)).toBe(true)
+    expect(parsed.facts[7]?.citation).toBe('notes.md:L12')
+    expect(parsed.facts[8]?.citation).toBe('sources/q3.csv:L14-L16')
+    expect(parsed.assumptions).toEqual([])
+    expect(parsed.extraMarkdown).toContain('NOT AN ASSUMPTION')
+    expect(parsed.extraMarkdown).toContain('NOT AN ASSUMPTION EITHER')
+  })
 })

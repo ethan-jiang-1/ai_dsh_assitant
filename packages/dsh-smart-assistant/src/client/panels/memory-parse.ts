@@ -6,9 +6,13 @@
 
 export interface ParsedMemoryEntry {
   readonly lineIndex: number
+  readonly indent: string
+  readonly rawLine: string
+  readonly parentPath: readonly string[]
   readonly rawText: string
   readonly text: string
   readonly displayBody: string
+  readonly fencedCollision?: boolean
   readonly topic?: string
   readonly inlineQuote?: string
   readonly inlineSynthesis?: string
@@ -19,6 +23,33 @@ export type MemoryDisplayBlock =
   | { readonly kind: 'item'; readonly item: ParsedMemoryEntry }
 
 const BULLET_LINE_RE = /^\s*[-*•]\s+/u
+const FENCE_OPEN_RE = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/u
+const FENCE_CLOSE_RE = /^[ ]{0,3}(`{3,}|~{3,})\s*$/u
+
+const visualIndent = (indent: string): number => indent.replace(/\t/gu, '  ').length
+const normalizeEntryKey = (rawText: string): string => rawText.replace(/\s+/gu, ' ').trim().toLowerCase()
+
+/**
+ * Returns `false` for indented nested bullets (host `targetLine` trims and rewrite drops indent),
+ * bullets colliding with a bullet inside a fenced code block, or entries whose normalized text
+ * collides with another parsed bullet (ambiguous first-match).
+ */
+export function isMemoryEntryInlineEditable(
+  entry: ParsedMemoryEntry,
+  allEntries: readonly ParsedMemoryEntry[],
+): boolean {
+  if (entry.indent.length > 0 || entry.fencedCollision === true) return false
+  const key = normalizeEntryKey(entry.rawText)
+  if (key === '') return false
+  let count = 0
+  for (const item of allEntries) {
+    if (normalizeEntryKey(item.rawText) === key) {
+      count += 1
+      if (count > 1) return false
+    }
+  }
+  return true
+}
 const TOPIC_HEADING_RE = /^(?:\*\*([^*:：]{2,40})\*\*|([^\s*:：/]{2,24}))\s*[:：]\s*(.+)$/u
 const INLINE_PROV_SPLIT_RE = /\s+[｜|]\s+(?=(?:原话|引申|Quote|Synthesis)\s*[:：])/u
 
@@ -77,13 +108,45 @@ function extractTopicAndBody(text: string): { readonly topic?: string; readonly 
   return { topic: label, displayBody: rest }
 }
 
-/** Parse bullet lines from a Markdown memory file, dropping factory placeholders and stripping inline provenance tags. */
+/** Parse bullet lines from a Markdown memory file, ignoring code fences, tracking nesting, and stripping inline provenance tags. */
 export function parseMemoryEntries(raw?: string): readonly ParsedMemoryEntry[] {
   const out: ParsedMemoryEntry[] = []
+  const fencedBulletKeys = new Set<string>()
+  const parentStack: Array<{ readonly width: number; readonly label: string }> = []
+  let fence: { readonly char: '`' | '~'; readonly len: number } | undefined
   ;(raw ?? '').split(/\r?\n/u).forEach((line, lineIndex) => {
+    if (fence != null) {
+      const close = FENCE_CLOSE_RE.exec(line)
+      if (close?.[1] != null && close[1][0] === fence.char && close[1].length >= fence.len) {
+        fence = undefined
+        return
+      }
+      const fencedTrimmed = line.trim()
+      if (BULLET_LINE_RE.test(fencedTrimmed)) {
+        const key = normalizeEntryKey(fencedTrimmed.replace(BULLET_LINE_RE, ''))
+        if (key !== '') fencedBulletKeys.add(key)
+      }
+      return
+    }
+    const open = FENCE_OPEN_RE.exec(line)
+    if (open?.[1] != null) {
+      const marker = open[1]
+      const info = open[2] ?? ''
+      if (marker[0] !== '`' || !info.includes('`')) {
+        fence = { char: marker[0] as '`' | '~', len: marker.length }
+        return
+      }
+    }
     const trimmed = line.trim()
     if (trimmed === '' || trimmed.startsWith('#') || trimmed.startsWith('>')) return
     if (!BULLET_LINE_RE.test(trimmed)) return
+    const indentMatch = /^(\s*)/u.exec(line)
+    const indent = indentMatch?.[1] ?? ''
+    const width = visualIndent(indent)
+    while (parentStack.length > 0 && (parentStack.at(-1)?.width ?? 0) >= width) {
+      parentStack.pop()
+    }
+    const parentPath = parentStack.map(p => p.label)
     const rawText = trimmed.replace(BULLET_LINE_RE, '').trim()
     if (isClientSeedPlaceholder(rawText)) return
     const { text, inlineQuote, inlineSynthesis } = splitInlineProvenance(rawText)
@@ -91,6 +154,9 @@ export function parseMemoryEntries(raw?: string): readonly ParsedMemoryEntry[] {
     const { topic, displayBody } = extractTopicAndBody(text)
     out.push({
       lineIndex,
+      indent,
+      rawLine: line,
+      parentPath,
       rawText,
       text,
       displayBody,
@@ -98,8 +164,14 @@ export function parseMemoryEntries(raw?: string): readonly ParsedMemoryEntry[] {
       ...(inlineQuote != null ? { inlineQuote } : {}),
       ...(inlineSynthesis != null ? { inlineSynthesis } : {}),
     })
+    parentStack.push({ width, label: text })
   })
-  return out
+  if (fencedBulletKeys.size === 0) return out
+  return out.map(entry => (
+    fencedBulletKeys.has(normalizeEntryKey(entry.rawText))
+      ? { ...entry, fencedCollision: true }
+      : entry
+  ))
 }
 
 /**

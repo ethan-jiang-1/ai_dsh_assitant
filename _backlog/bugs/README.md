@@ -27,15 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-996](BUG-996-memory-parse-nested-and-fence-wrong-delete.md) | P1 | audit | 排查中 | `memory-parse.ts` 忽视代码围栏并拍平缩进，行内删改会删错嵌套兄弟项并破坏层级 |
-| [BUG-997](BUG-997-memhub-409-load-latest-stale-draftsha.md) | P1 | audit | 排查中 | Memory Hub 遇 `409` 点击「载入最新」未更新 `draftShas`/`draftText`，陷入永久 409 死循环 |
-| [BUG-998](BUG-998-cabinet-panel-savefile-stale-sha-and-draft-loss.md) | P1 | audit | 排查中 | `cabinet-panel.tsx` `saveFile` 丢弃服务端返回的 `sha256` 且在途键入会被无条件清空 |
-| [BUG-999](BUG-999-seat-mutate-missing-expected-revision.md) | P1 | audit | 排查中 | 席位修改请求缺失 `expectedRevision`，陈旧页签保存会静默覆写他端收紧的安全边界 |
-| [BUG-1000](BUG-1000-api-set-turn-intent-concurrency-race.md) | P1 | audit | 排查中 | `api.ts` `setTurnIntent` 并发回滚与整表覆盖竞态会静默抹掉已提交意图 |
-| [BUG-1001](BUG-1001-routines-commitments-silent-error-empty-lie.md) | P1 | audit | 排查中 | `routines-panel.tsx` `refreshCommitments` 吞掉全部读取错误并谎报「暂无待跟踪的承诺事项」 |
-| [BUG-1002](BUG-1002-reader-tab-stale-truncated-and-subfile-wipe.md) | P1 | audit | 排查中 | `reader-tab.tsx` 源读取失败残留旧 `sourceTruncated` 警告；子文件错误销毁多文件 tab 切换栏并清缓存 |
-| [BUG-1003](BUG-1003-reader-sr-only-false-fail-label.md) | P1 | audit | 排查中 | `source-linked-reader.tsx` 向无障碍树把所有 `seat-declared` 与中性行朗读为「失败 / Fail」 |
-| [BUG-1004](BUG-1004-reader-model-unsafe-scheme-and-tilde-fence.md) | P1 | audit | 排查中 | `reader-model.ts` 把 `javascript:`/`data:`/`vbscript:`/`file:` 当作本地引用提取，且忽略 `~~~` 波浪号围栏 |
 
 ## 缺陷卡模板
 

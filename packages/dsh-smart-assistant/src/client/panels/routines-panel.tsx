@@ -1,5 +1,5 @@
 /** Routines panel (Switch toggles, native Schedule bridge, 1-click run + Toast; opened from the sidebar footer utilities). */
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { findPrimarySeat, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { CommitmentLedgerSection, autoSlug, flattenSchedules, fmtLocalDateTime, fmtRoutineReason, fmtRoutineTrigger, openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge, fmtScheduleAt } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
@@ -32,13 +32,29 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
     const [formError, setFormError] = useState<'title' | 'prompt' | 'id' | undefined>()
     const [advancedOpen, setAdvancedOpen] = useState(false)
     const [commitmentsMd, setCommitmentsMd] = useState('')
-    const refreshCommitments = (): void => {
+    const [commitmentsError, setCommitmentsError] = useState<string>()
+    const aliveRef = useRef(true)
+    const commitmentsSeqRef = useRef(0)
+    const langRef = useRef(lang)
+    langRef.current = lang
+    const refreshCommitments = useCallback((): void => {
+      const seq = ++commitmentsSeqRef.current
       void store.readFile('shared/commitments.md').then((r) => {
+        if (!aliveRef.current || seq !== commitmentsSeqRef.current) return
+        setCommitmentsError(undefined)
         if (typeof r.content === 'string') setCommitmentsMd(r.content)
-      }, () => {})
-    }
+      }, (e: unknown) => {
+        if (!aliveRef.current || seq !== commitmentsSeqRef.current) return
+        setCommitmentsError(fmtErr(e, langRef.current))
+      })
+    }, [])
 
-    useEffect(() => { void store.refresh(true); refreshCommitments() }, [])
+    useEffect(() => {
+      aliveRef.current = true
+      void store.refresh(true)
+      refreshCommitments()
+      return () => { aliveRef.current = false }
+    }, [refreshCommitments])
     const primary = findPrimarySeat(state)
     const routines = state.routines ?? []
     const schedules = flattenSchedules(state)
@@ -285,16 +301,23 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
             <strong key="t" className={sharedStyles.f14}>{t('承诺待办与到期跟踪', 'Commitments & Due Items')}</strong>,
             smBtn('ghost', NIcon('Refresh', 13), () => { refreshCommitments(); void store.refresh(true) }, { key: 'rc', 'aria-label': t('刷新承诺', 'Refresh commitments') }),
           ])}
-          <CommitmentLedgerSection
-            markdown={commitmentsMd}
-            ctx={ctx}
-            store={store}
-            state={state}
-            lang={lang}
-            overdueTestId="dsha-routines-overdue"
-            onAfterMutate={() => { refreshCommitments(); return store.refresh(true) }}
-            emptyHint={t('暂无待跟踪的承诺事项。', 'No open commitments yet.')}
-          />
+          {commitmentsError != null ? (
+            <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-routines-commitments-error">
+              <span>{t(`承诺待办读取失败：${commitmentsError}`, `Failed to load commitments: ${commitmentsError}`)}</span>
+              {smBtn('outline', t('重试加载', 'Retry'), refreshCommitments, tid('dsha-routines-commitments-retry', { key: 'retry' }))}
+            </div>
+          ) : (
+            <CommitmentLedgerSection
+              markdown={commitmentsMd}
+              ctx={ctx}
+              store={store}
+              state={state}
+              lang={lang}
+              overdueTestId="dsha-routines-overdue"
+              onAfterMutate={() => { refreshCommitments(); return store.refresh(true) }}
+              emptyHint={t('暂无待跟踪的承诺事项。', 'No open commitments yet.')}
+            />
+          )}
         </section>,
       ],
       <NModal

@@ -14,7 +14,9 @@ import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/
 import { clearCabinetToast, registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
 import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/conversation/ambient-dock'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
-import { groupMemoryEntries, parseMemoryEntries } from '../../packages/dsh-smart-assistant/src/client/panels/memory-parse'
+import {
+  groupMemoryEntries, isMemoryEntryInlineEditable, parseMemoryEntries,
+} from '../../packages/dsh-smart-assistant/src/client/panels/memory-parse'
 
 afterEach(() => {
   clearCabinetToast()
@@ -671,6 +673,123 @@ describe('M2 Memory Parse & Dual-Lens Memory Hub', () => {
       fireEvent.click(view.getByTestId('dsha-dock-mem-why'))
       expect(selectedPanels).toEqual([CABINET_MEMORY_PANEL_ID])
       expect(store.getSnapshot().memoryFocus?.tab).toBe('remembered')
+      view.unmount()
+    } finally {
+      unbind()
+    }
+  })
+
+  it('BUG-996: ignores code fences, preserves indent/rawLine/parentPath, and disables inline edit/forget on nested, duplicate, or fenced-collision bullets', async () => {
+    const md = [
+      '# USER',
+      '```markdown',
+      '- FAKE BULLET IN BACKTICK FENCE',
+      '- Fenced collision rule',
+      '```',
+      '~~~',
+      '- FAKE BULLET IN TILDE FENCE',
+      '~~~',
+      '- Project A',
+      '  - Deadline: Friday',
+      '- Project B',
+      '  - Deadline: Friday',
+      '- Unique top-level rule',
+      '- Fenced collision rule',
+      '- Duplicate top-level',
+      '- Duplicate top-level',
+    ].join('\n')
+
+    const parsed = parseMemoryEntries(md)
+    expect(parsed.map(p => p.text)).toEqual([
+      'Project A',
+      'Deadline: Friday',
+      'Project B',
+      'Deadline: Friday',
+      'Unique top-level rule',
+      'Fenced collision rule',
+      'Duplicate top-level',
+      'Duplicate top-level',
+    ])
+    expect(parsed[1]?.indent).toBe('  ')
+    expect(parsed[1]?.rawLine).toBe('  - Deadline: Friday')
+    expect(parsed[1]?.parentPath).toEqual(['Project A'])
+    expect(parsed[3]?.indent).toBe('  ')
+    expect(parsed[3]?.parentPath).toEqual(['Project B'])
+    expect(parsed[4]?.indent).toBe('')
+    expect(parsed[4]?.parentPath).toEqual([])
+    expect(parsed[5]?.fencedCollision).toBe(true)
+    expect(isMemoryEntryInlineEditable(parsed[1]!, parsed)).toBe(false)
+    expect(isMemoryEntryInlineEditable(parsed[3]!, parsed)).toBe(false)
+    expect(isMemoryEntryInlineEditable(parsed[4]!, parsed)).toBe(true)
+    expect(isMemoryEntryInlineEditable(parsed[5]!, parsed)).toBe(false)
+    expect(isMemoryEntryInlineEditable(parsed[6]!, parsed)).toBe(false)
+    expect(isMemoryEntryInlineEditable(parsed[7]!, parsed)).toBe(false)
+
+    const fetchMock = vi.fn(async (input: string) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return jsonRes({
+          ok: true,
+          dataDir: '/tmp/d',
+          deskDir: '/tmp/desk',
+          manifest: {
+            schemaVersion: 1,
+            revision: 1,
+            seats: [{
+              id: 'chief',
+              primary: true,
+              displayName: 'Chief',
+              roleSummary: 'Lead',
+              preset: 'cabinet-general',
+              clearance: 'internal',
+              badge: 'C',
+              color: '#0f766e',
+              canDispatch: true,
+              canConsult: [],
+              skills: [],
+              authorizedDirs: [],
+              currentSessionId: 's-1',
+            }],
+          },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+        })
+      }
+      if (input.startsWith('api/cabinet.file')) {
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? 'USER.md'
+        return jsonRes({ ok: true, key, content: key === 'USER.md' ? md : '', sha256: 'sha-996' })
+      }
+      return jsonRes({ ok: true })
+    })
+
+    const unbind = bindLocaleSource({
+      register: () => () => {},
+      getSnapshot: () => ({ active: 'zh-CN' }),
+      subscribe: () => () => {},
+    })
+    try {
+      const store = new CabinetClientStore(fetchMock)
+      await store.refresh()
+      const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+      const view = render(React.createElement(Hub))
+      await waitFor(() => {
+        expect(view.getByTestId('dsha-memhub-user').textContent).toContain('Unique top-level rule')
+      })
+      expect(view.getByTestId('dsha-memhub-user').textContent).not.toContain('FAKE BULLET')
+      // Nested child (lineIndex 9), fenced collision (lineIndex 13), and duplicate top-level (lineIndex 14) disable edit/forget
+      expect((view.getByTestId('dsha-memhub-user-edit-9') as HTMLButtonElement).disabled).toBe(true)
+      expect((view.getByTestId('dsha-memhub-user-forget-9') as HTMLButtonElement).disabled).toBe(true)
+      expect(view.getByTestId('dsha-memhub-user-raw-hint-9')).toBeTruthy()
+      expect((view.getByTestId('dsha-memhub-user-edit-13') as HTMLButtonElement).disabled).toBe(true)
+      expect((view.getByTestId('dsha-memhub-user-forget-13') as HTMLButtonElement).disabled).toBe(true)
+      expect(view.getByTestId('dsha-memhub-user-raw-hint-13')).toBeTruthy()
+      expect((view.getByTestId('dsha-memhub-user-edit-14') as HTMLButtonElement).disabled).toBe(true)
+      expect((view.getByTestId('dsha-memhub-user-forget-14') as HTMLButtonElement).disabled).toBe(true)
+      // Unique top-level entry (lineIndex 12) stays inline-editable
+      expect((view.getByTestId('dsha-memhub-user-edit-12') as HTMLButtonElement).disabled).toBe(false)
+      expect((view.getByTestId('dsha-memhub-user-forget-12') as HTMLButtonElement).disabled).toBe(false)
+      expect(view.queryByTestId('dsha-memhub-user-raw-hint-12')).toBeNull()
       view.unmount()
     } finally {
       unbind()
