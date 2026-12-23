@@ -856,6 +856,172 @@ export function rawFsImportRatchetProblems(input: {
 const NODE_LOADER_FIELDS = new Set(['name', 'inject', 'Config', 'reusable', 'apply'])
 const CLIENT_FACTORY_FIELDS = new Set(['name', 'inject', 'Config', 'reusable', 'apply'])
 
+/**
+ * One site where a five-state {@link ReadResult} failure branch is collapsed to "empty"
+ * (mistake class M4). The failure branch is the interesting half: `absent`, `corrupt`,
+ * `unreadable` and `escaped` all become indistinguishable from "there is nothing here", which is
+ * how a corrupted ledger gets overwritten with an empty one.
+ */
+export interface FailOpenCollapse {
+  /** Repo-relative POSIX path. */
+  readonly file: string
+  /** 1-based line of the conditional expression. */
+  readonly line: number
+  /** The empty value the failure branch yields, as written. */
+  readonly empty: string
+  /** SHA-256 over the expression's token sequence; survives line moves, changes when the code does. */
+  readonly fingerprint: string
+  /** A valid, unexpired `fail-open-ok` exemption covering this site, if one is present. */
+  readonly exemption: FailOpenExemption | undefined
+  /** Why the exemption is rejected, when one is present but malformed or expired. */
+  readonly exemptionProblem: string | undefined
+}
+
+/** A parsed `// fail-open-ok: <reason> | owner: <who> | expires: <YYYY-MM-DD>` directive. */
+export interface FailOpenExemption {
+  readonly reason: string
+  readonly owner: string
+  readonly expires: string
+}
+
+/** Literal spellings that mean "nothing here" in a failure branch. */
+function emptyBranchText(expr: ts.Expression): string | undefined {
+  const text = expr.getText()
+  if (text === '[]' || text === '{}' || text === 'undefined' || text === 'null') return text
+  if (/^new (?:Map|Set)\(\)$/.test(text)) return text
+  return undefined
+}
+
+/** True when the condition discriminates a `ReadResult` on its `kind`. */
+function testsReadResultOk(condition: ts.Expression): 'ok' | 'not-ok' | undefined {
+  const text = condition.getText()
+  // The trailing quote already delimits the literal, so no `\b` anchor (a `\b` between `'`
+  // and `)` never matches and silently empties the corpus).
+  if (/\.kind\s*===\s*'ok'/.test(text)) return 'ok'
+  if (/\.kind\s*!==\s*'ok'/.test(text)) return 'not-ok'
+  return undefined
+}
+
+const FAIL_OPEN_DIRECTIVE = /\bfail-open-ok:\s*(.+?)\s*\|\s*owner:\s*(\S+)\s*\|\s*expires:\s*(\d{4}-\d{2}-\d{2})\s*$/
+
+/** Parse one exemption directive body, or explain what is missing. */
+export function parseFailOpenExemption(body: string): { readonly exemption?: FailOpenExemption; readonly problem?: string } {
+  const match = FAIL_OPEN_DIRECTIVE.exec(body.trim())
+  if (match === null) {
+    return { problem: 'a `fail-open-ok` directive must read `fail-open-ok: <reason> | owner: <who> | expires: <YYYY-MM-DD>`' }
+  }
+  const [, reason, owner, expires] = match
+  if (reason === undefined || reason.trim() === '') return { problem: '`fail-open-ok` is missing a reason' }
+  if (owner === undefined || owner.trim() === '') return { problem: '`fail-open-ok` is missing an owner' }
+  if (expires === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(expires)) return { problem: '`fail-open-ok` needs an `expires: YYYY-MM-DD` date' }
+  if (Number.isNaN(Date.parse(`${expires}T00:00:00Z`))) return { problem: `\`fail-open-ok\` has an unparseable expires date: ${expires}` }
+  return { exemption: { reason: reason.trim(), owner: owner.trim(), expires } }
+}
+
+/**
+ * Collect every read-result collapse in `packages/dsh-smart-assistant/src/`, together with the
+ * `fail-open-ok` exemption that covers it (same line or the line above). Shared by the gate and by
+ * the baseline generator so the two cannot disagree about what a fingerprint means.
+ */
+export function collectFailOpenCollapses(
+  sources: readonly SourceFileInput[],
+  today: string,
+): FailOpenCollapse[] {
+  const srcPrefix = 'packages/dsh-smart-assistant/src/'
+  const found: FailOpenCollapse[] = []
+  for (const file of sources) {
+    const norm = file.path.replaceAll('\\', '/').replace(/^\.\//, '')
+    if (!norm.startsWith(srcPrefix)) continue
+    const lines = file.text.split('\n')
+    const sf = ts.createSourceFile(norm, file.text, ts.ScriptTarget.Latest, true, scriptKindFor(norm))
+    const visit = (node: ts.Node): void => {
+      if (ts.isConditionalExpression(node)) {
+        const sense = testsReadResultOk(node.condition)
+        if (sense !== undefined) {
+          const failureBranch = sense === 'ok' ? node.whenFalse : node.whenTrue
+          const empty = emptyBranchText(failureBranch)
+          if (empty !== undefined) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+            let exemption: FailOpenExemption | undefined
+            let exemptionProblem: string | undefined
+            for (const candidate of [lines[line - 1], lines[line - 2]]) {
+              if (candidate === undefined || !candidate.includes('fail-open-ok')) continue
+              const parsed = parseFailOpenExemption(candidate.slice(candidate.indexOf('fail-open-ok')))
+              if (parsed.exemption !== undefined) {
+                if (parsed.exemption.expires < today) {
+                  exemptionProblem = `\`fail-open-ok\` expired on ${parsed.exemption.expires} — renew it or collapse no longer`
+                } else {
+                  exemption = parsed.exemption
+                  exemptionProblem = undefined
+                }
+              } else {
+                exemptionProblem = parsed.problem
+              }
+              break
+            }
+            found.push({ file: norm, line, empty, fingerprint: unknownCastFingerprint(node, sf), exemption, exemptionProblem })
+          }
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  return found
+}
+
+/**
+ * Gate 2 (no silent fail-open on a five-state read result, mistake class M4).
+ *
+ * Collapsing `corrupt` / `unreadable` / `escaped` / `absent` to "empty" is how a corrupted ledger
+ * gets overwritten with an empty one — 69 cards across seven rounds, every round. The rule is
+ * "justify it, do not merely allow it": a new collapse must carry a
+ * `// fail-open-ok: <reason> | owner: <who> | expires: <YYYY-MM-DD>` directive on its own line or
+ * the line above, and an expired directive fails until it is renewed or the collapse is removed.
+ *
+ * The historical sites live in `checks/gates/fail-open-collapses.baseline.json` as
+ * `file → { fingerprint: count }`, so the count can only fall and a retired entry must be pruned.
+ */
+export function failOpenCollapseRatchetProblems(input: {
+  sources: readonly SourceFileInput[]
+  baseline: Record<string, Record<string, number>>
+  today: string
+}): string[] {
+  const { sources, baseline, today } = input
+  const problems: string[] = []
+  if (!isRecord(baseline)) {
+    return ['fail-open-collapses.baseline.json must be a file-to-counts object']
+  }
+  const remaining = parseFingerprintBaseline('fail-open-collapses.baseline.json', baseline, problems)
+
+  for (const hit of collectFailOpenCollapses(sources, today)) {
+    if (hit.exemption !== undefined) continue
+    const counts = remaining[hit.file]
+    const allowance = counts?.[hit.fingerprint] ?? 0
+    if (counts !== undefined && allowance > 0) {
+      counts[hit.fingerprint] = allowance - 1
+      continue
+    }
+    const why = hit.exemptionProblem !== undefined
+      ? ` (${hit.exemptionProblem})`
+      : ' (no `fail-open-ok` directive on this line or the line above)'
+    problems.push(
+      `${hit.file}:${hit.line}: collapses a read-result failure to ${hit.empty} without an exemption${why} — `
+      + 'handle corrupt/unreadable/escaped explicitly, or add '
+      + '`// fail-open-ok: <why this cannot lose data> | owner: <who> | expires: <YYYY-MM-DD>`',
+    )
+  }
+
+  for (const [file, counts] of Object.entries(remaining)) {
+    for (const [fingerprint, left] of Object.entries(counts)) {
+      if (left > 0) {
+        problems.push(`${file} (${fingerprint}): retired fail-open collapse still in checks/gates/fail-open-collapses.baseline.json (count ${left}) — prune stale entry`)
+      }
+    }
+  }
+  return problems
+}
+
 function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some(m => m.kind === kind) ?? false)
 }

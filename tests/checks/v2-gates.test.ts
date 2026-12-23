@@ -10,7 +10,12 @@ import { encodeBucketDir, loadBucketSessions } from '../../probes/diagnose/diagn
 import { runChecks, type GateCheckSpec } from '../../checks/verify/run-gates.ts'
 // Not in the verify-checks barrel on purpose: the barrel is the `wiring` registry, and this is a
 // helper (the ratchet core itself stays in the barrel and is invoked by gate 2).
-import { collectRawFsImports, deprecatedSuppressionFingerprints } from '../../checks/gates/architecture-boundary.ts'
+import {
+  collectFailOpenCollapses,
+  collectRawFsImports,
+  deprecatedSuppressionFingerprints,
+  parseFailOpenExemption,
+} from '../../checks/gates/architecture-boundary.ts'
 // Same reason: the parser is a helper of Gate 11d, not a wired core of its own.
 import { recordedReleaseCommit } from '../../checks/gates/commit-safety.ts'
 import { collectVendorExperimentalPackages } from '../../checks/gates/shared.ts'
@@ -26,6 +31,7 @@ import {
   privateMockRegressionProblems,
   hostFsGatewayProblems,
   rawFsImportRatchetProblems,
+  failOpenCollapseRatchetProblems,
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
@@ -414,6 +420,73 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     })
     expect(problems).toHaveLength(4)
     expect(problems.every(p => p.includes('imports @deepseek-ai/*'))).toBe(true)
+  })
+
+  it('gate 2 failOpenCollapseRatchetProblems demands a justified, unexpired exemption for every read-result collapse (M4)', () => {
+    const file = 'packages/dsh-smart-assistant/src/core/roster/store.ts'
+    const collapse = "const a = r.kind === 'ok' ? r.value : []\n"
+    const justified = "// fail-open-ok: display-only, nothing is written back | owner: @lead | expires: 2027-06-01\nconst a = r.kind === 'ok' ? r.value : []\n"
+    const expired = "// fail-open-ok: display-only | owner: @lead | expires: 2026-01-01\nconst a = r.kind === 'ok' ? r.value : []\n"
+    const malformed = "// fail-open-ok: display-only\nconst a = r.kind === 'ok' ? r.value : []\n"
+    const today = '2026-12-23'
+
+    // Unjustified collapse is reported and names the remedy.
+    const bare = failOpenCollapseRatchetProblems({ sources: [{ path: file, text: collapse }], baseline: {}, today })
+    expect(bare).toHaveLength(1)
+    expect(bare[0]).toContain('collapses a read-result failure to []')
+    expect(bare[0]).toContain('no `fail-open-ok` directive')
+
+    // A malformed directive is reported with the required shape, not silently accepted.
+    const bad = failOpenCollapseRatchetProblems({ sources: [{ path: file, text: malformed }], baseline: {}, today })
+    expect(bad).toHaveLength(1)
+    expect(bad[0]).toContain('must read `fail-open-ok: <reason> | owner: <who> | expires: <YYYY-MM-DD>`')
+
+    // An expired directive fails until it is renewed or the collapse is removed.
+    const stale = failOpenCollapseRatchetProblems({ sources: [{ path: file, text: expired }], baseline: {}, today })
+    expect(stale).toHaveLength(1)
+    expect(stale[0]).toContain('expired on 2026-01-01')
+
+    // A complete, unexpired directive passes without touching the baseline.
+    expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: justified }], baseline: {}, today })).toEqual([])
+
+    // The directive is read from the line above as well as the same line.
+    const sameLine = "const a = r.kind === 'ok' ? r.value : [] // fail-open-ok: same line | owner: @lead | expires: 2027-06-01\n"
+    expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: sameLine }], baseline: {}, today })).toEqual([])
+
+    // Ratchet: a grandfathered fingerprint is consumed, and a retired entry must be pruned.
+    const [hit] = collectFailOpenCollapses([{ path: file, text: collapse }], today)
+    expect(hit?.empty).toBe('[]')
+    const baseline = { [hit!.file]: { [hit!.fingerprint]: 1 } }
+    expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: collapse }], baseline, today })).toEqual([])
+    const fixed = "const a = r.kind === 'ok' ? r.value : fallbackValue\n"
+    const pruned = failOpenCollapseRatchetProblems({
+      sources: [{ path: file, text: fixed }],
+      baseline: { [hit!.file]: { [hit!.fingerprint]: 1 } },
+      today,
+    })
+    expect(pruned).toHaveLength(1)
+    expect(pruned[0]).toContain('prune stale entry')
+
+    // The other empty spellings and the inverted condition are all caught.
+    for (const [text, empty] of [
+      ["const a = r.kind === 'ok' ? r.value : {}\n", '{}'],
+      ["const a = r.kind === 'ok' ? r.value : undefined\n", 'undefined'],
+      ["const a = r.kind === 'ok' ? r.value : new Map()\n", 'new Map()'],
+      ["const a = r.kind !== 'ok' ? [] : r.value\n", '[]'],
+    ] as const) {
+      const hits = collectFailOpenCollapses([{ path: file, text }], today)
+      expect(hits).toHaveLength(1)
+      expect(hits[0]?.empty).toBe(empty)
+    }
+
+    // A non-empty failure branch is not a collapse and is left alone.
+    expect(collectFailOpenCollapses([{ path: file, text: "const a = r.kind === 'ok' ? r.value : fallbackValue\n" }], today)).toEqual([])
+    // A file outside `src/` is not scanned.
+    expect(collectFailOpenCollapses([{ path: 'checks/gates/x.ts', text: collapse }], today)).toEqual([])
+
+    expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | expires: 2027-01-01').exemption)
+      .toEqual({ reason: 'why', owner: '@a', expires: '2027-01-01' })
+    expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | expires: not-a-date').problem).toContain('expires')
   })
 
   it('gate 2 rawFsImportRatchetProblems is a ratchet: allowance is consumed, a retired entry must be pruned, and an empty baseline never hides an offender', () => {

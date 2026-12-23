@@ -14,6 +14,7 @@ export {
   privateMockRegressionProblems,
   hostFsGatewayProblems,
   rawFsImportRatchetProblems,
+  failOpenCollapseRatchetProblems,
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
