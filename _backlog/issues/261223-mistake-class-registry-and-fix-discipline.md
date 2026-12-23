@@ -58,6 +58,20 @@ opened: 2026-12-23
 
 ## 方案与取舍
 
+### 一条否决：M5 表示变体的 L2 规则不做
+
+S7 原计划给 M5（表示变体，47 张）也装一条 L2 规则。实测后**否决**：
+
+「比较扩展名/文件名之前必须 `toLowerCase()`」这条规则在 `src/` + `checks/` + `tools/` + `probes/`
+命中 **63 处，逐条看全部是合法用法**——仓内文件按约定小写、构建产物路径比对、以及 BUG-1007
+那处已经修成 `lowerName`。真正的 M5 缺陷只在「输入不可信」的面上成立（tarball 内容扫描、
+路径白名单），而「这个输入可不可信」是每个面各自的领域判断，机械规则判不了。
+
+按 12-05 Owner 二阶诊断给过的判据——**「它能不能在物理上让一整类产品级 Bug 再也写不出来？
+否则一律不做」**——以及 `notes/rejected/testing/2026-11-29-…` 已否决「高误报检查直入 PR 阻断门」
+的先例，这条规则不做。M5 的杠杆在 L3：`tests/fixtures/adversarial-input-corpus.ts` 只有 1 个
+消费者、`tests/host/fence-parameter-inventory.spec.ts` 零消费者——那是资产采用问题，不是缺规则。
+
 ### 核心判断（拍板）
 
 问题不是「防线不够」，而是**防线和缺陷不在同一条轨道上**。16 道门 + 1 道元门全部是静态文本/AST/YAML/git/构建产物比对，零运行态行为；缺陷是表示变体、fail-open 与并发。门禁是「按已知形状写死」的，缺陷是「换形状」来的——BUG-1011 的顶层裸 `- id:` 覆盖、BUG-1013 的反引号动态导入与 `.endsWith()` 后缀白名单都是形状绕过。
@@ -126,6 +140,7 @@ opened: 2026-12-23
 | S4 | **高危面对抗复核 + contract 依据进 pre-push**：`Adversarial-Review:` / `Contract:` trailer，2026-12-24 起的新 commit 强制 | 已完成 | `03c8794`；临时仓端到端红证 exit=1 / 补 trailer 后 exit=0；`tests/checks/commit-evidence.test.ts` 18/18 |
 | S5 | **规则↔强制器对照表 + 减法**：29 条规则，3 条「无强制且已翻车」；修正 `docs/policy.md` 声称存在实则不存在的 `new Function` 检查 | 已完成 | `72f2747`；`tests/checks/rule-enforcement.test.ts` 5/5 |
 | S6 | **立即项**：本地跑 `pnpm check:ci` 取回 CI 地板对 R5–R7 树的信号（**不推远程**） | 已完成 | `pnpm check:ci` exit 0：`walk:dirty` 全 6 视口 + 英文暗色叠加 green、`pack-parity` 55 文件一致、`release-smoke` 干净 profile 装/卸/覆盖全绿、`upgrade-smoke` 数据存活全绿 |
+| S7c | **M5 表示变体：L2 形态经实测否决**（不建规则） | 已完成（否决） | 「扩展名比较前必须 `toLowerCase()`」命中 63 处，逐条看全部合法；真缺陷只在输入不可信面上成立，机械判不了。记入 `_backlog/mistake-classes.md` M5 行的已知缺口 |
 | S8 | 按 B 表结算（**kill criterion 需 3 轮后裁决，本轮只记可测部分**） | 部分完成 | 见下方 `## B 表中期结算` |
 
 ## 已知与未决
