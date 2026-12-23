@@ -1,5 +1,5 @@
 /**
- * Negative controls for `_backlog/rule-enforcement.md` and its audit.
+ * Negative controls for `_backlog/ledgers/rule-enforcement.md` and its audit.
  *
  * The table is only worth keeping if its two iron rules are enforceable: a rule that is both
  * unenforced and already recurring must be upgraded or deleted, and a rule an enforcement layer has

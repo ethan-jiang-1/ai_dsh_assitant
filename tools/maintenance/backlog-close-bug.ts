@@ -118,7 +118,7 @@ export function closeBugMarkdown(text: string): string {
   const definition = fixedDefinitionBody(text)
   const classes = cardClasses(text)
   if (classes === undefined || classes.length === 0) {
-    throw new Error('frontmatter must declare `classes: [M<n>, …]` (or `未归类`) — see _backlog/mistake-classes.md')
+    throw new Error('frontmatter must declare `classes: [M<n>, …]` (or `未归类`) — see _backlog/ledgers/mistake-classes.md')
   }
   if (!hasEscalationAxis(definition)) {
     throw new Error('`## 修好定义` must answer the fifth axis `- 升维：为什么更高一层行不通` — a fix that cannot say why a higher layer could not have prevented it is a local patch')

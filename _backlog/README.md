@@ -23,6 +23,7 @@
 | 看一张卡的下一步 | [五道门与状态机](AGENTS.md) |
 | 看还有哪些问题没结束 | [问题清单](issues/README.md) |
 | 记录这次不修的缺陷 | [缺陷清单与模板](bugs/README.md) |
+| 查同类缺陷的第几次出现与熔断、或某条规则由哪层强制 | [对账账本](ledgers/) |
 | 查事实或阅读依据 | 从卡片链接进入 [调研](research/README.md) |
 | 澄清需求、比较方案或准备验收 | [方法导航](methods/README.md) |
 | 查看工作中遇到什么条件需要重新讨论 | [触发条件索引](triggers.md) |
@@ -66,6 +67,7 @@ frontmatter `status` 是当前阶段的唯一家——一个值，只在带守�
 | [bugs/](bugs/README.md) | 这次不修的缺陷 | `BUG-<编号>-<slug>.md`（整数编号，999 之后照常进四位）；下一个号在其 README |
 | [research/](research/README.md) | 卡片需要的较长依据 | 按研究题分目录 `YYMMDD-<slug>/`；题名页带 `status`/`opened` 与 `> 状态 / 问题 / 消费者 / 产出的卡 / 结论`，材料 `YYMMDD-<slug>.md` |
 | [methods/](methods/README.md) | 各步骤按需使用的方法 | 留在原处，持续改进 |
+| [ledgers/](ledgers/) | 机械对账的活账本，不是卡、不设生命周期 | [错误类别注册表](ledgers/mistake-classes.md) · [规则↔强制器对照表](ledgers/rule-enforcement.md)；`pnpm mistake:classes` / `pnpm rule:enforcement` 对账 |
 | [triggers.md](triggers.md) | 工作里会自然遇到的重新讨论条件 | 延后不自动加行，按该表规则收录 |
 | [_archive/](_archive/README.md) | 已离开活跃区的卡片和调研（L0 热窗 + L1 `ledger.json` + L2 Git 历史按需还原） | 子目录区分有结论、叫停、已修和待修 |
 

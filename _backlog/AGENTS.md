@@ -5,7 +5,7 @@
 
 ## 这里有什么
 
-问题卡 `issues/`（推敲 + 收口卡）、缺陷卡 `bugs/`、调研 `research/`、方法 `methods/`、触发器账本 `triggers.md`、出口 `_archive/`（三层代谢宪章见 [`_archive/AGENTS.md`](_archive/AGENTS.md)）。
+问题卡 `issues/`（推敲 + 收口卡）、缺陷卡 `bugs/`、调研 `research/`、方法 `methods/`、对账账本 `ledgers/`、触发器账本 `triggers.md`、出口 `_archive/`（三层代谢宪章见 [`_archive/AGENTS.md`](_archive/AGENTS.md)）。
 
 ## 核心铁律
 

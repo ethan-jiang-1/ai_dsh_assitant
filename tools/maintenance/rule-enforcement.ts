@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `pnpm rule:enforcement` — audit `_backlog/rule-enforcement.md` against the two iron rules that
+ * `pnpm rule:enforcement` — audit `_backlog/ledgers/rule-enforcement.md` against the two iron rules that
  * make the table worth keeping.
  *
  * The table exists so that "this rule failed again" becomes a mechanical action rather than a
@@ -134,7 +134,7 @@ function main(): number {
     return 2
   }
   const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
-  const report = auditRuleEnforcement(join(repoRoot, '_backlog', 'rule-enforcement.md'))
+  const report = auditRuleEnforcement(join(repoRoot, '_backlog', 'ledgers', 'rule-enforcement.md'))
 
   if (args.includes('--json')) {
     console.log(JSON.stringify({

@@ -8,10 +8,10 @@
 >    （架构 → 类型/lint/门禁 → 行为测试 → Eval → 文档），或删除。
 > 2. **已被架构消灭的规则，直接从表里删掉**，不留两份事实源。
 >
-> 审计：`pnpm rule:enforcement`（[`tools/maintenance/rule-enforcement.ts`](../tools/maintenance/rule-enforcement.ts)）
+> 审计：`pnpm rule:enforcement`（[`tools/maintenance/rule-enforcement.ts`](../../tools/maintenance/rule-enforcement.ts)）
 > 会报出「强制手段 = 无 且已有复发记录」的行——那是必须处理的，不是可选的。
 >
-> 数据底座见 [逃逸率取证与错误类别归并](research/261223-escape-rate-and-mistake-classes/261223-escape-rate-forensics.md)。
+> 数据底座见 [逃逸率取证与错误类别归并](../research/261223-escape-rate-and-mistake-classes/261223-escape-rate-forensics.md)。
 > **本表是账本，不是合同**：现态契约住 `docs/`，决定理由住 `notes/`。
 
 ## 强制层
@@ -52,7 +52,7 @@
 | §五 矩阵行义务（安全/信任/权限类修复补笛卡尔矩阵行） | **无** | — | 409 张在盘卡里只有 7 张命中 |
 | §五 三轴 + 相反证据 | **部分**：`backlog:close-bug` 机械拦第五轴与 M7/M9 的时序豁免（`b14f715`） | L2 | 值域/表示/相反证据三轴仍无守卫 |
 | §五.3 分级提交前 fresh-context 对抗复核 | **已装**：`pre-push` 要求 `Adversarial-Review:` trailer（`03c8794`） | L2 | trailer 可被伪造；无法证明复核真的发生 |
-| §五.4 小提交与二犯必重构 | **部分**：错误类别注册表的熔断阈值（`_backlog/mistake-classes.md`） | L5 | 熔断靠 `pnpm mistake:classes` 报警，无机械阻断 |
+| §五.4 小提交与二犯必重构 | **部分**：错误类别注册表的熔断阈值（`_backlog/ledgers/mistake-classes.md`） | L5 | 熔断靠 `pnpm mistake:classes` 报警，无机械阻断 |
 | §五 停止按轮次堆叠 `roundN-*` 补丁测试 | **已装**：`checks/test/lanes.ts` `assetDisciplineProblems` AST 棘轮（`36925b0`） | L2 | 74 个 round 文件 + 657 个 BUG 标题 `it()` 在棘轮里，只降不升 |
 | §七 负控是义务，新门禁必配红测 | **无** | — | `protection-floor` 只锁门与探针集合，不锁「每门有负例」；新增 Gate 17 只需改 `gates.baseline.json` |
 | §七 金样 refresh 每个 diff 必须人工过目 | 部分：跑器阻断 refresh 环境变量 | L2 部分 | 「看了 diff」无守卫 |

@@ -107,7 +107,7 @@ S7 原计划给 M5（表示变体，47 张）也装一条 L2 规则。实测后*
 
 | 片 | 行为 | 类 | 通过/失败信号 | 反例/互补态 | 证据归属 |
 |---|---|---|---|---|---|
-| S1 | 错误类别注册表存在，12 类各有代表卡、已出现次数、当前最高强制层、已知缺口 | 确定性 | 注册表逐类可点开代表卡；新卡建卡时能机械判定属哪一类 | 29 张未归类卡须显式记为「未归类」而非强行归类 | `_backlog/mistake-classes.md` + `pnpm verify` |
+| S1 | 错误类别注册表存在，12 类各有代表卡、已出现次数、当前最高强制层、已知缺口 | 确定性 | 注册表逐类可点开代表卡；新卡建卡时能机械判定属哪一类 | 29 张未归类卡须显式记为「未归类」而非强行归类 | `_backlog/ledgers/mistake-classes.md` + `pnpm verify` |
 | S2 | `## 修好定义` 增加第五轴「为什么更高一层行不通」；并发类缺陷不得把时序轴答「不适用」 | 确定性 | 模板含第五轴；并发类卡片的时序轴豁免被机械拦截 | 非并发类卡片的时序轴豁免仍允许（防误伤） | `_backlog/bugs/README.md` 模板 + `pnpm verify` |
 | S3 | 新增测试的 `it()` 标题以 `BUG-` 开头的比例 < 30%（现 95%） | 确定性 | 统计脚本可复算；`ui-risk-and-concurrency-invariants.spec.ts` 11 个 `it()` 改为类别级不变量命名 | 纯复现型测试允许保留 BUG 号作注释而非标题 | 统计脚本 + `pnpm test:spec` |
 | S4 | 高危面提交前必须存在 fresh-context 复核证据；一个 commit 不得同时修缺陷与改旧断言 | 编排 | pre-push `SURFACE_RULES` 含高危面；改旧断言的 commit 必须引用合同条款 | 纯文档/样式/文案改动豁免 | `tools/maintenance/install-hooks.ts` + `tests/checks/` |
@@ -134,14 +134,15 @@ S7 原计划给 M5（表示变体，47 张）也装一条 L2 规则。实测后*
 | S0 | 立卡 + 取证落盘（本卡 + 研究题） | 已完成 | `_backlog/research/261223-escape-rate-and-mistake-classes/` + `pnpm verify` |
 | S7a | **M3 路径围栏 L2 封死**：Gate 2 新增 `rawFsImportRatchetProblems`——`src/` 内 `node:fs` 导入须在 6 个边界拥有者之内，38 个历史文件进只降不升棘轮 | 已完成 | `37718cd`；先红后绿 3 模式（新增绑定 / 全新文件 / 边界拥有者豁免）；`tests/checks/v2-gates.test.ts` 61/61 |
 | S7b | **M4 fail-open 静默回落 L2 封死**：Gate 2 新增 `failOpenCollapseRatchetProblems`——`ReadResult` 失败分支折叠为空必须带 `fail-open-ok: 原因 \| owner \| expires`，过期即红；49 个历史站点进棘轮 | 已完成 | `f3b1462`；先红后绿 4 模式（无豁免 / 缺字段 / 已过期 / 完整未过期）；`tests/checks/v2-gates.test.ts` 62/62；`pnpm verify` 17/17 |
-| S1 | **错误类别注册表**（`_backlog/mistake-classes.md`，M1–M12）+ `pnpm mistake:classes` 审计（不进 `pnpm verify`，守住 Gate 13–16 冻结） | 已完成 | `b14f715` + `1878349`；`--recount` 逐项复现取证表（M2 148 / M3 108 / M9 82 / M4 69 / M8 64 / M6 62 / M11 57 / M7 52 / M10 48 / M5 47 / M1 37 / M12 30） |
+| S1 | **错误类别注册表**（`_backlog/ledgers/mistake-classes.md`，M1–M12）+ `pnpm mistake:classes` 审计（不进 `pnpm verify`，守住 Gate 13–16 冻结） | 已完成 | `b14f715` + `1878349`；`--recount` 逐项复现取证表（M2 148 / M3 108 / M9 82 / M4 69 / M8 64 / M6 62 / M11 57 / M7 52 / M10 48 / M5 47 / M1 37 / M12 30） |
 | S2 | **修好定义第五轴 + 时序轴豁免收紧**：`pnpm backlog:close-bug` 机械拦三项（无 `classes:` / 缺 `升维` 轴 / M7·M9 的 `时序` 答不适用） | 已完成 | `b14f715`；`tests/checks/backlog-close-bug.test.ts` 8/8（覆盖 `未归类` 逃生口、长写法、同 commit 混合） |
 | S3 | **给 12-21 决定装机械守卫**：`checks/test/lanes.ts` `assetDisciplineProblems` AST 棘轮（禁新 `round*-*` 文件、BUG 标题 `it()` 计数只降不升） | 已完成 | `36925b0`；先红后绿 2 模式；`tests/checks/test-runner.test.ts` 18/18；基线 74 文件 + 657 标题 |
 | S4 | **高危面对抗复核 + contract 依据进 pre-push**：`Adversarial-Review:` / `Contract:` trailer，2026-12-24 起的新 commit 强制 | 已完成 | `03c8794`；临时仓端到端红证 exit=1 / 补 trailer 后 exit=0；`tests/checks/commit-evidence.test.ts` 18/18 |
 | S5 | **规则↔强制器对照表 + 减法**：29 条规则，3 条「无强制且已翻车」；修正 `docs/policy.md` 声称存在实则不存在的 `new Function` 检查 | 已完成 | `72f2747`；`tests/checks/rule-enforcement.test.ts` 5/5 |
 | S6 | **立即项**：本地跑 `pnpm check:ci` 取回 CI 地板对 R5–R7 树的信号（**不推远程**） | 已完成 | `pnpm check:ci` exit 0：`walk:dirty` 全 6 视口 + 英文暗色叠加 green、`pack-parity` 55 文件一致、`release-smoke` 干净 profile 装/卸/覆盖全绿、`upgrade-smoke` 数据存活全绿 |
-| S7c | **M5 表示变体：L2 形态经实测否决**（不建规则） | 已完成（否决） | 「扩展名比较前必须 `toLowerCase()`」命中 63 处，逐条看全部合法；真缺陷只在输入不可信面上成立，机械判不了。记入 `_backlog/mistake-classes.md` M5 行的已知缺口 |
+| S7c | **M5 表示变体：L2 形态经实测否决**（不建规则） | 已完成（否决） | 「扩展名比较前必须 `toLowerCase()`」命中 63 处，逐条看全部合法；真缺陷只在输入不可信面上成立，机械判不了。记入 `_backlog/ledgers/mistake-classes.md` M5 行的已知缺口 |
 | S8 | 按 B 表结算（**kill criterion 需 3 轮后裁决，本轮只记可测部分**） | 部分完成 | 见下方 `## B 表中期结算` |
+| S9 | 两份活账本从 `_backlog/` 根迁入 `_backlog/ledgers/`：目录接缝归位（账本 ≠ 卡 ≠ 方法），工具路径×2、close-bug 报错、bugs/README 链接、本卡三处路径与三处入口链声明（根 AGENTS.md / _backlog 门牌与 README）同步 | 已完成 | `mistake:classes --recount` 绿（注册表一致，取证计数 M1–M12 逐项复现）；`rule:enforcement` 三条 MUST HANDLE 与 HEAD 旧内容对拍逐字相同（存量发现，非搬迁回归）；`tests/checks/rule-enforcement.test.ts` 5/5；Gate 15 绿 |
 
 ## 已知与未决
 

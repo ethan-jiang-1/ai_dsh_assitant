@@ -4,9 +4,9 @@
 > **这一类问题已经出现几次、当前被哪一层挡住、还缺什么、第几次出现必须停止打补丁。**
 >
 > 归并方法、判据与复算命令见
-> [逃逸率取证与错误类别归并](research/261223-escape-rate-and-mistake-classes/261223-escape-rate-forensics.md)。
+> [逃逸率取证与错误类别归并](../research/261223-escape-rate-and-mistake-classes/261223-escape-rate-forensics.md)。
 > 历史计数是 2026-12-23 对 BUG-671–BUG-1013（343 张，七轮）的关键词归并结果；新卡在 frontmatter
-> 用 `classes:` 声明归属，由 [`pnpm mistake:classes`](../tools/maintenance/mistake-classes.ts) 复算。
+> 用 `classes:` 声明归属，由 [`pnpm mistake:classes`](../../tools/maintenance/mistake-classes.ts) 复算。
 
 ## 怎么用
 

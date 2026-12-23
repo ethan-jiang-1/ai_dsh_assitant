@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `pnpm mistake:classes` — keep `_backlog/mistake-classes.md` honest against the cards on disk.
+ * `pnpm mistake:classes` — keep `_backlog/ledgers/mistake-classes.md` honest against the cards on disk.
  *
  * The registry is a ledger, not a gate: adding a gate for it would be exactly the mistake the
  * seven-round forensics recorded (16 gates, zero product defects caught). What this command does
@@ -84,7 +84,7 @@ export interface RegistryReport {
 }
 
 export function auditRegistry(repoRoot: string, options: { readonly recount: boolean }): RegistryReport {
-  const registryPath = join(repoRoot, '_backlog', 'mistake-classes.md')
+  const registryPath = join(repoRoot, '_backlog', 'ledgers', 'mistake-classes.md')
   const problems: string[] = []
   const warnings: string[] = []
   const classes = readRegistry(registryPath)
@@ -128,7 +128,7 @@ export function auditRegistry(repoRoot: string, options: { readonly recount: boo
       }
       for (const id of declared) {
         if (id !== UNCLASSIFIED && !known.has(id)) {
-          problems.push(`${name}: declares unknown class ${id} — add it to _backlog/mistake-classes.md or fix the typo`)
+          problems.push(`${name}: declares unknown class ${id} — add it to _backlog/ledgers/mistake-classes.md or fix the typo`)
         }
         counts.set(id, (counts.get(id) ?? 0) + 1)
       }
