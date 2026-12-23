@@ -20,6 +20,9 @@
  *   3. Classifies changed paths in pushed refs and prints supplemental
  *      high-blast-radius commands (`pnpm cdp:journeys`, `pnpm pack-parity`, etc.).
  *      When `CABINET_HOOK_STRICT=1`, executes those supplemental commands too.
+ *   4. Feeds every pushed commit to `tools/maintenance/commit-evidence-cli.ts`, which blocks a
+ *      commit that touches a high-risk surface without an `Adversarial-Review:` trailer, or that
+ *      changes both `src/` and `tests/` without a `Contract:` trailer.
  */
 import {
   accessSync,
@@ -259,6 +262,29 @@ if [ -n "$extra_cmds" ]; then
   done
   if [ "\${CABINET_HOOK_STRICT:-0}" != "1" ]; then
     echo "[pre-push] hint: set CABINET_HOOK_STRICT=1 to auto-run supplemental checks on push"
+  fi
+fi
+
+# Commit-shape evidence: a high-risk surface needs a fresh-context review record, and a commit that
+# changes behaviour while re-aligning an existing test must name the contract that wins.
+evidence_input="$(
+  printf '%s\n' "$push_refs" | {
+    while IFS=' ' read -r local_ref local_sha remote_ref remote_sha; do
+      [ -n "\${local_sha:-}" ] || continue
+      [ "$local_sha" = "$zero_sha" ] && continue
+      if [ "\${remote_sha:-$zero_sha}" = "$zero_sha" ]; then
+        range="$local_sha"
+      else
+        range="$remote_sha..$local_sha"
+      fi
+      git rev-list --reverse "$range" 2>/dev/null || true
+    done
+  } | sort -u
+)"
+if [ -n "$evidence_input" ]; then
+  if ! printf '%s\n' "$evidence_input" | node tools/maintenance/commit-evidence-cli.ts; then
+    echo "[pre-push] BLOCKED: commit evidence is missing (see the messages above)." >&2
+    exit 1
   fi
 fi
 `
