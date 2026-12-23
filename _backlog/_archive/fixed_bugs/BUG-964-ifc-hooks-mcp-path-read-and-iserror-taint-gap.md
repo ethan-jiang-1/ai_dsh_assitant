@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-964：`tools/post-execute` 对 `mcp__*` 路径读取与 `READ_TOOLS` 的 `isError: true` 返回均跳过路径污点传导
 
-> 严重级别：P1（高权限席经伴生 MCP 读取 `shared/confidential/` 后 `confidentialRead` 仍为 `false`，向 `cabinet-external` 外发无需审批卡）｜发现：2026-12-23（Round-7 对抗审计 · Squad 1 · Host/IFC）｜状态：排查中
+> 严重级别：P1（高权限席经伴生 MCP 读取 `shared/confidential/` 后 `confidentialRead` 仍为 `false`，向 `cabinet-external` 外发无需审批卡）｜发现：2026-12-23（Round-7 对抗审计 · Squad 1 · Host/IFC）｜状态：已修｜审查：agent — fresh-context 4 枪对抗复核（24362a27）检出 F1-F7 并已全部原地修绿；同步收口 host-fs-gateway readIndexDocument 软链对账与 service.ts commitManifest 边界透传｜去向：none
 
 ## 抓法
 对照 `packages/dsh-smart-assistant/src/host/ifc-hooks.ts:783-789,828-856` 与 `tool-catalog.ts:593`（`READ_TOOLS`）及 `docs/contracts/security.md` §1.5/§1.8。
@@ -27,3 +27,8 @@ source: audit
 ## 修复方案（候选，未选定）
 - 方案 A（推荐）：抽出 `markPathReadTaint(exec, args)`，对 `READ_TOOLS.has(exec.name) || exec.name.startsWith('mcp__')`（含 `scanUnkeyedPathCandidates`）且包括已分发的 `result.isError === true` 均执行路径污点判定。（代价：每次 MCP 调用多一次轻量路径检查。）
 - 方案 B：在 `tools/pre-execute` 阶段对非 `remote-route` 的 `mcp__*` 命中机密路径即预标 `confidentialRead`。（代价：更早阻断并发竞态，但拒执行的调用可能保守多染污。）
+## 修好定义
+- 值域：`mcp__*`（keyed 与 unkeyed）及已分发的 `READ_TOOLS`/`mcp__*` `isError: true` 返回均传导 `confidentialRead`/`untrustedInput`（`tests/host/ifc-taint-hardening.spec.ts` BUG-964）。
+- 表示：共享 `markPathReadTaint` 处理 `READ_TOOLS` 与非 `remote-route` MCP 路径。
+- 时序：pre-execute 硬拒调用不误染污；已分发调用即使 `isError: true` 仍单调置位。
+- 相反证据：对齐 `security.md` §1.5/§1.8。

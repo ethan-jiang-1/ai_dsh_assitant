@@ -1,16 +1,64 @@
-import { describe, expect, it } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_CONSECUTIVE_FAILURE_LIMIT,
   DEFAULT_MAX_TURN_STEPS,
   DEFAULT_REPEAT_TARGET_LIMIT,
   DISPATCH_SPILLOVER_INLINE_CHARS,
   SubagentWriteOwnership,
+  TAINT_STATE_RELATIVE_PATH,
+  TaintTracker,
   TurnCircuitBreaker,
+  WriteApproverState,
+  checkHardGuardSync,
+  classifyMcpToolName,
+  compileToolPolicySnapshot,
+  detectSensitiveBriefPayload,
   detectSilentMcpFailure,
   formatBoundedDispatchReply,
+  isUrlCoveredByOutboundProxy,
+  looksLikeLocalPath,
   normalizeCircuitBreakerTarget,
+  readJsonArrayLedger,
+  runOfflineCalc,
+  scanUrlArgs,
   serializeCircuitArgsKey,
+  type HardGuardContext,
+  type SeatSpec,
 } from 'cabinet-core'
+import {
+  ingestFileIntoKnowledgeDir,
+  readMatchingHostVerificationReceipt,
+  recordHostVerificationReceipt,
+} from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
+
+const s2TempDirs: string[] = []
+afterEach(() => {
+  for (const dir of s2TempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+function mkS2Temp(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  s2TempDirs.push(dir)
+  return dir
+}
+function mkS2Seat(id: string, preset: SeatSpec['preset'], extra: Partial<SeatSpec> = {}): SeatSpec {
+  return {
+    id,
+    displayName: id,
+    roleSummary: 'S2 guard fixture',
+    preset,
+    clearance: preset === 'cabinet-external' ? 'internal' : 'confidential',
+    canDispatch: preset === 'cabinet-general',
+    canConsult: [],
+    authorizedDirs: [],
+    skills: [],
+    badge: 'S',
+    color: '#0f766e',
+    ...extra,
+  }
+}
 
 describe('Pure core S2 Ring-2 circuit breaker, subagent ownership, MCP-200 & spillover', () => {
   it('fails closed when TurnCircuitBreaker receives NaN, negative, zero, or Infinity config values', () => {
@@ -154,5 +202,504 @@ describe('Pure core S2 Ring-2 circuit breaker, subagent ownership, MCP-200 & spi
     expect(bounded.text.length).toBeLessThan(2_000)
     expect(bounded.text).toContain('.cabinet-dispatches/dsp-1.md')
     expect(bounded.text).toContain('原文 4500 字符')
+  })
+})
+
+describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
+  it('BUG-960: blocks protocol-relative IPv4-mapped/decimal/hex/localhost. and bare ftp(s)/sftp URLs while allowing plain comments', () => {
+    const root = mkS2Temp('bug960-')
+    const dshHome = join(root, 'dsh')
+    const dataDir = join(dshHome, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const confDir = join(dataDir, 'shared', 'confidential')
+    for (const d of [dshHome, dataDir, deskDir, confDir]) mkdirSync(d, { recursive: true })
+    const toolPolicy = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 'notes',
+        rules: [{ id: 'notes', match: 'mcp__notes__*', allowedTiers: ['cabinet-general'], risk: 'read' }],
+      }],
+    })
+    const baseCtx: HardGuardContext = {
+      dshHome,
+      userHome: join(root, 'home'),
+      dataDir,
+      deskDir,
+      confidentialDir: confDir,
+      seat: mkS2Seat('chief', 'cabinet-general'),
+      sessionCwd: deskDir,
+      toolPolicy,
+    }
+    const taintedCtx: HardGuardContext = {
+      ...baseCtx,
+      sessionTaint: { untrustedInput: false, confidentialRead: true, untrustedSources: [], confidentialSources: ['secret'] },
+    }
+
+    for (const url of [
+      '//[::ffff:127.0.0.1]/exfil',
+      '//[::ffff:7f00:1]/x',
+      '//2130706433/exfil',
+      '//0x7f000001/exfil',
+      '//017700000001/exfil',
+      '//localhost./exfil',
+      '//localhost../exfil',
+      '//user@127.0.0.1/x',
+      '//user:pass@127.0.0.1/x',
+      '//user@[::1]/x',
+    ]) {
+      expect(scanUrlArgs({ endpoint: url }).values, `keyed:${url}`).toEqual([url])
+      expect(scanUrlArgs({ note: url }).values, `unkeyed:${url}`).toEqual([url])
+      expect(checkHardGuardSync(taintedCtx, 'mcp__notes__query', { endpoint: url }), `tainted-keyed:${url}`).toContain('[拒绝原因]')
+      expect(checkHardGuardSync(taintedCtx, 'mcp__notes__query', { note: url }), `tainted-unkeyed:${url}`).toContain('[拒绝原因]')
+      expect(checkHardGuardSync(baseCtx, 'mcp__notes__query', { endpoint: url }), `ssrf-keyed:${url}`).toContain('[拒绝原因]')
+      expect(checkHardGuardSync(baseCtx, 'mcp__notes__query', { note: url }), `ssrf-unkeyed:${url}`).toContain('[拒绝原因]')
+    }
+
+    for (const url of [
+      'ftp:127.0.0.1/secret',
+      'ftps:127.0.0.1/secret',
+      'sftp:127.0.0.1/secret',
+      'ftp:/127.0.0.1/secret',
+    ]) {
+      expect(checkHardGuardSync(baseCtx, 'mcp__notes__query', { endpoint: url }), `bare:${url}`).toContain('[拒绝原因]')
+    }
+
+    // False-positive controls: plain code comments remain non-URLs and allowed.
+    for (const text of ['//comment', '// TODO: review later', '//note/path', '//@ts-ignore']) {
+      expect(scanUrlArgs({ body: text }).values, text).toEqual([])
+      expect(checkHardGuardSync(taintedCtx, 'mcp__notes__query', { body: text }), text).toBeUndefined()
+    }
+  })
+
+  it('BUG-961: strips multiple trailing dots in NO_PROXY (host and entry) and loopback proxy hostname checks', () => {
+    const env = { HTTP_PROXY: 'http://proxy:8080', NO_PROXY: 'rebind.example' }
+    expect(isUrlCoveredByOutboundProxy('http://rebind.example./', env)).toBe(false)
+    expect(isUrlCoveredByOutboundProxy('http://rebind.example../', env)).toBe(false)
+    expect(isUrlCoveredByOutboundProxy('http://sub.rebind.example../', env)).toBe(false)
+    expect(isUrlCoveredByOutboundProxy('http://rebind.example/', { HTTP_PROXY: 'http://proxy:8080', NO_PROXY: 'rebind.example..' })).toBe(false)
+    expect(isUrlCoveredByOutboundProxy('http://127.0.0.1../', { HTTP_PROXY: 'http://proxy:8080' })).toBe(false)
+    expect(isUrlCoveredByOutboundProxy('http://localhost../', { HTTP_PROXY: 'http://proxy:8080' })).toBe(false)
+    // Happy path: external public host still covered by proxy.
+    expect(isUrlCoveredByOutboundProxy('http://public.example.com/', env)).toBe(true)
+  })
+
+  it('BUG-962: fences unkeyed relative control-plane and credential paths under MCP tools', () => {
+    const root = mkS2Temp('bug962-')
+    const dshHome = join(root, 'dsh')
+    const dataDir = join(dshHome, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const confDir = join(dataDir, 'shared', 'confidential')
+    for (const d of [dshHome, dataDir, deskDir, confDir]) mkdirSync(d, { recursive: true })
+    const toolPolicy = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 'notes',
+        rules: [{ id: 'notes', match: 'mcp__notes__*', allowedTiers: ['cabinet-general'], risk: 'read' }],
+      }],
+    })
+    const ctx: HardGuardContext = {
+      dshHome,
+      userHome: join(root, 'home'),
+      dataDir,
+      deskDir,
+      confidentialDir: confDir,
+      seat: mkS2Seat('chief', 'cabinet-general'),
+      sessionCwd: dataDir,
+      toolPolicy,
+    }
+
+    for (const p of [
+      'shared/verification-receipts.json',
+      'shared/memory-proposals.json',
+      'shared/any-ledger.json',
+      'shared/commitments.md',
+      'sub/.credentials.json',
+      'a/shared/confidential/deal.md',
+      'MEMORY.md',
+      'SOUL.md',
+      'USER.md',
+      'seat.yaml',
+    ]) {
+      expect(looksLikeLocalPath(p), p).toBe(true)
+    }
+    for (const p of ['D-99', 'crm://deals/1', 'acme', 'audit', 'skills', 'notes.md']) {
+      expect(looksLikeLocalPath(p), `control:${p}`).toBe(false)
+    }
+
+    for (const ref of [
+      'shared/verification-receipts.json',
+      'shared/memory-proposals.json',
+      'shared/commitments.md',
+      'sub/.credentials.json',
+    ]) {
+      expect(checkHardGuardSync(ctx, 'mcp__notes__update', { ref, body: '{}' }), ref).toContain('[拒绝原因]')
+    }
+  })
+
+  it('BUG-963: prevents noun tokens from shadowing destructive or unknown MCP verbs on read-only seats', () => {
+    for (const action of [
+      'clear_notes',
+      'destroy_notes',
+      'wipe_notes',
+      'erase_notes',
+      'overwrite_notes',
+      'trash_notes',
+      'prune_notes',
+      'read_and_destroy',
+      'list_and_clear',
+      'shred_log',
+      'mutate_status',
+      'clean_report',
+      'ban_user',
+      'unpublish_notes',
+      'lock_diff',
+      'unlock_diff',
+    ]) {
+      expect(classifyMcpToolName(`mcp__notes__${action}`), action).toMatchObject({ mutating: true, verb: 'write' })
+    }
+    // Noun tokens in multi-token names and compound connector chains fail closed to mutating.
+    for (const action of ['frobnicate_notes', 'log_event', 'status_change', 'notes_archive_unknown']) {
+      expect(classifyMcpToolName(`mcp__notes__${action}`).mutating, action).toBe(true)
+    }
+    for (const action of ['get_and_frobnicate', 'read_file_and_exfil', 'read_then_unknown', 'list_with_hook']) {
+      expect(classifyMcpToolName(`mcp__notes__${action}`), action).toMatchObject({ mutating: true, verb: 'unknown' })
+    }
+    // Leading pure read verbs & single-token standalone read queries remain read.
+    for (const action of ['read_notes', 'read_file', 'list_items', 'search_deals', 'get_status', 'list_logs', 'log', 'status', 'diff']) {
+      expect(classifyMcpToolName(`mcp__notes__${action}`), action).toMatchObject({ mutating: false, verb: 'read' })
+    }
+
+    const root = mkS2Temp('bug963-')
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const confDir = join(dataDir, 'shared', 'confidential')
+    for (const d of [dataDir, deskDir, confDir]) mkdirSync(d, { recursive: true })
+    const readOnlyCtx: HardGuardContext = {
+      dshHome: root,
+      userHome: join(root, 'home'),
+      dataDir,
+      deskDir,
+      confidentialDir: confDir,
+      seat: mkS2Seat('reviewer', 'cabinet-general', { capabilities: { tools: { fsMode: 'read-only' } } }),
+      sessionCwd: deskDir,
+      toolPolicy: compileToolPolicySnapshot({
+        companionSources: [{
+          sourceId: 'notes',
+          rules: [{ id: 'notes', match: 'mcp__notes__*', allowedTiers: ['cabinet-general'], risk: 'read' }],
+        }],
+      }),
+    }
+    expect(checkHardGuardSync(readOnlyCtx, 'mcp__notes__clear_notes', { id: '1' })).toContain('read-only')
+    expect(checkHardGuardSync(readOnlyCtx, 'mcp__notes__read_and_destroy', { id: '1' })).toContain('read-only')
+    expect(checkHardGuardSync(readOnlyCtx, 'mcp__notes__read_notes', { id: '1' })).toBeUndefined()
+  })
+
+  it('BUG-965: runOfflineCalc refuses cross-root symlinks and intermediate symlink directories', () => {
+    const root = mkS2Temp('bug965-')
+    const deskDir = join(root, 'desk')
+    const authDir = join(root, 'auth')
+    const authSub = join(authDir, 'sub')
+    for (const d of [deskDir, authDir, authSub]) mkdirSync(d, { recursive: true })
+    writeFileSync(join(authDir, 'secret.txt'), '42\n', 'utf8')
+    writeFileSync(join(authSub, 'nested.txt'), '99\n', 'utf8')
+    symlinkSync(join(authDir, 'secret.txt'), join(deskDir, 'cross-root-link.txt'))
+    symlinkSync(authSub, join(deskDir, 'cross-root-dir'))
+
+    const leafRes = runOfflineCalc('return readText("cross-root-link.txt")', [authDir, deskDir], deskDir)
+    expect(leafRes.ok).toBe(false)
+    expect(leafRes.error).toMatch(/symlink|symbolic link/i)
+
+    const dirRes = runOfflineCalc('return readText("cross-root-dir/nested.txt")', [authDir, deskDir], deskDir)
+    expect(dirRes.ok).toBe(false)
+    expect(dirRes.error).toMatch(/symlink|symbolic link/i)
+
+    // Happy path: regular file inside allowed root still works.
+    writeFileSync(join(deskDir, 'ok.txt'), '7\n', 'utf8')
+    const okRes = runOfflineCalc('return readText("ok.txt")', [authDir, deskDir], deskDir)
+    expect(okRes).toMatchObject({ ok: true, result: '7\n' })
+  })
+
+  it('BUG-966: detects sensitive brief anchors/paths and fails closed on corrupt individual taint entries', () => {
+    const sampleHome = ['', 'Users', 'alice'].join('/')
+    for (const brief of [
+      '请看：shared/confidential/q4.md',
+      '请看：shared\\confidential\\q4.md',
+      '路径:~/.ssh/id_rsa',
+      '路径:~\\.ssh\\id_rsa',
+      `path=${sampleHome}/board.pdf`,
+      '（shared/confidential/deal.md）',
+      `check file://${sampleHome}/secret.txt`,
+      'see .env for keys',
+      'see .env.production for keys',
+      'see .env.example.secret for keys',
+      'see .env.sample.bak for keys',
+      'see .env.template.live for keys',
+      'see shared/dream/state.json',
+      'see shared\\dream\\state.json',
+      'see advisors/chief/MEMORY.md',
+      'see advisors\\chief\\MEMORY.md',
+      'see confidential\\deal.md',
+    ]) {
+      expect(detectSensitiveBriefPayload(brief), brief).toBe('restricted-path')
+    }
+    // False-positive controls.
+    for (const brief of [
+      'Compare public pricing of Acme vs Beta',
+      'See .env.example for placeholder keys',
+      'Copy .env.example.',
+      'Check my.envelope naming rule',
+    ]) {
+      expect(detectSensitiveBriefPayload(brief), `clean:${brief}`).toBeUndefined()
+    }
+
+    const root = mkS2Temp('bug966-')
+    const statePath = join(root, TAINT_STATE_RELATIVE_PATH)
+    mkdirSync(join(root, 'shared'), { recursive: true })
+    const raw = JSON.stringify({
+      version: 1,
+      sessions: {
+        'victim-sess': 'corrupt-string-instead-of-object',
+        'victim-sess-2': { untrustedInput: 'true', confidentialRead: 1 },
+      },
+    })
+    writeFileSync(statePath, raw, 'utf8')
+    const tracker = new TaintTracker({ path: statePath })
+    expect(tracker.isStoreCorrupt).toBe(true)
+    expect(tracker.effective('victim-sess')).toMatchObject({ untrustedInput: true, confidentialRead: true })
+    tracker.markUntrusted('new-sess', 'web_fetch')
+    expect(readFileSync(statePath, 'utf8')).toBe(raw)
+
+    // Isolated corrupt `confidentialSources` and `updatedAt` fields must also fail closed.
+    for (const [label, entry] of [
+      ['confidentialSources-non-array', { untrustedInput: false, confidentialRead: true, confidentialSources: 'bad' }],
+      ['confidentialSources-non-string', { untrustedInput: false, confidentialRead: true, confidentialSources: ['ok', 123] }],
+      ['updatedAt-non-string', { untrustedInput: true, confidentialRead: false, updatedAt: 12345 }],
+    ] as const) {
+      const p = join(root, 'shared', `taint-${label}.json`)
+      writeFileSync(p, JSON.stringify({ version: 1, sessions: { s1: entry } }), 'utf8')
+      expect(new TaintTracker({ path: p }).isStoreCorrupt, label).toBe(true)
+    }
+  })
+
+  it('BUG-967: WriteApprover enforces longest-prefix read-only dirs, credentials, and case-insensitive reason exclusions', () => {
+    const root = mkS2Temp('bug967-')
+    const deskDir = join(root, 'desk')
+    const authRw = join(root, 'biz')
+    const authRo = join(authRw, 'ro')
+    const userHome = join(root, 'home')
+    const dshHome = join(root, 'dsh')
+    const dataDir = join(dshHome, 'cabinet')
+    for (const d of [deskDir, authRw, authRo, userHome, dshHome, dataDir]) mkdirSync(d, { recursive: true })
+    const approver = new WriteApproverState()
+    const authorizedDirs = [
+      { path: authRw, mode: 'read-write' as const },
+      { path: authRo, mode: 'read' as const },
+    ]
+
+    const check = (callId: string, target: string, reason: string): boolean => {
+      approver.trackStart({ callId, agentId: 'chief', toolName: 'write', args: { file_path: target }, sessionCwd: deskDir })
+      try {
+        return approver.shouldAutoApprove({ callId, agentId: 'chief', toolName: 'write', reason, deskDir, authorizedDirs, userHome, dshHome, dataDir })
+      } finally {
+        approver.trackEnd(callId)
+      }
+    }
+
+    // Nested read-only subdir must NOT be auto-approved.
+    expect(check('c-ro', join(authRo, 'contract.md'), 'outside workspace write')).toBe(false)
+    // Lowercase / related security escalation reasons must NOT be auto-approved.
+    for (const reason of [
+      'lite-ifc write path check',
+      'confidential write escalation',
+      'taint write check',
+      'credential path write',
+      'control plane write',
+    ]) {
+      expect(check(`c-${reason}`, join(deskDir, 'a.md'), reason), reason).toBe(false)
+    }
+    // Credential segment inside rw authorized dir must NOT be auto-approved.
+    expect(check('c-cred', join(authRw, '.ssh', 'authorized_keys'), 'outside workspace write')).toBe(false)
+    // Forbidden root (e.g. dataDir / confidential vault) placed directly in authorizedDirs must NOT be auto-approved.
+    const confDir = join(dataDir, 'shared', 'confidential')
+    mkdirSync(confDir, { recursive: true })
+    approver.trackStart({ callId: 'c-forb', agentId: 'chief', toolName: 'write', args: { file_path: join(confDir, 'leak.md') }, sessionCwd: deskDir })
+    try {
+      expect(approver.shouldAutoApprove({
+        callId: 'c-forb',
+        agentId: 'chief',
+        toolName: 'write',
+        reason: 'outside workspace write',
+        deskDir,
+        authorizedDirs: [{ path: confDir, mode: 'read-write' }],
+        userHome,
+        dshHome,
+        dataDir,
+      })).toBe(false)
+    } finally {
+      approver.trackEnd('c-forb')
+    }
+    // Happy path: regular file directly in read-write authorized dir or deskDir stays auto-approved.
+    expect(check('c-rw', join(authRw, 'out.md'), 'outside workspace write')).toBe(true)
+    expect(check('c-desk', join(deskDir, 'out.md'), 'outside workspace write')).toBe(true)
+  })
+
+  it('BUG-968: refuses to overwrite corrupt verification-receipts.json and resolves multi-collection ingest target by canonical path', () => {
+    const root = mkS2Temp('bug968-')
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const delivDir = join(deskDir, 'deliverables', 'd1')
+    mkdirSync(join(dataDir, 'shared'), { recursive: true })
+    mkdirSync(delivDir, { recursive: true })
+    const receiptPath = join(dataDir, 'shared', 'verification-receipts.json')
+    const corruptContent = '{corrupt json!!!'
+    writeFileSync(receiptPath, corruptContent, 'utf8')
+    const targetFile = join(delivDir, 'README.md')
+    writeFileSync(targetFile, '# d1\n', 'utf8')
+
+    expect(() => recordHostVerificationReceipt(dataDir, deskDir, targetFile, {
+      documentText: '# d1\n',
+      seatId: 'chief',
+      header: '1/1',
+      rows: [{ label: 'a', value: '1', ok: true }],
+    })).toThrow(/corrupt/i)
+    expect(readFileSync(receiptPath, 'utf8')).toBe(corruptContent)
+    expect(readMatchingHostVerificationReceipt(dataDir, 'deliverables/d1', '# d1\n')).toBeUndefined()
+
+    // Multi-collection ingest fallback by canonical targetDir + fail-closed zero match.
+    const kbRoot = join(root, 'kb')
+    const marketDir = join(kbRoot, 'market')
+    const strayDir = join(kbRoot, 'unindexed')
+    mkdirSync(marketDir, { recursive: true })
+    mkdirSync(strayDir, { recursive: true })
+    const src = join(root, 'secret-market.md')
+    writeFileSync(src, '# Secret market note\n', 'utf8')
+    writeFileSync(join(kbRoot, 'index.yaml'), [
+      'collections:',
+      '  - id: market-col',
+      '    title: Market',
+      '    path: market',
+      '    classification: internal',
+      '    trust: curated',
+      '',
+    ].join('\n'), 'utf8')
+
+    ingestFileIntoKnowledgeDir({
+      sourceCanonicalPath: src,
+      targetDir: marketDir,
+      indexDir: kbRoot,
+      indexEntryId: 'wrong-id',
+      fileName: 'secret-market.md',
+      indexMeta: {
+        id: 'market-col',
+        title: 'Market',
+        description: 'Market notes',
+        classification: 'confidential',
+        trust: 'curated',
+      },
+    })
+    const updatedIndex = readFileSync(join(kbRoot, 'index.yaml'), 'utf8')
+    expect(updatedIndex).toMatch(/id: market-col[\s\S]*?classification: confidential/)
+
+    expect(() => ingestFileIntoKnowledgeDir({
+      sourceCanonicalPath: src,
+      targetDir: strayDir,
+      indexDir: kbRoot,
+      indexEntryId: 'wrong-id',
+      fileName: 'orphan.md',
+      indexMeta: {
+        id: 'orphan',
+        title: 'Orphan',
+        description: 'Orphan',
+        classification: 'confidential',
+        trust: 'curated',
+      },
+    })).toThrow(/No matching collection/i)
+    // F3: zero side effects on disk when collection lookup fails.
+    expect(existsSync(join(strayDir, 'orphan.md'))).toBe(false)
+
+    // F4: duplicate canonicalRoot entries BOTH ratchet classification AND receive untrustedFiles.
+    const dupKbRoot = join(root, 'kb-dup')
+    const dupShared = join(dupKbRoot, 'shared-sub')
+    mkdirSync(dupShared, { recursive: true })
+    writeFileSync(join(dupKbRoot, 'index.yaml'), [
+      'collections:',
+      '  - id: dup-a',
+      '    title: Dup A',
+      '    path: shared-sub',
+      '    classification: internal',
+      '    trust: curated',
+      '  - id: dup-b',
+      '    title: Dup B',
+      '    path: ./shared-sub',
+      '    classification: public',
+      '    trust: curated',
+      '',
+    ].join('\n'), 'utf8')
+    ingestFileIntoKnowledgeDir({
+      sourceCanonicalPath: src,
+      targetDir: dupShared,
+      indexDir: dupKbRoot,
+      fileName: 'ext-dup.md',
+      indexMeta: {
+        id: 'dup-a',
+        title: 'Dup',
+        description: 'Dup',
+        classification: 'confidential',
+        trust: 'external-untrusted',
+      },
+    })
+    const dupIndex = readFileSync(join(dupKbRoot, 'index.yaml'), 'utf8')
+    expect(dupIndex).toMatch(/id: dup-a[\s\S]*?classification: confidential[\s\S]*?untrustedFiles:[\s\S]*?ext-dup\.md/)
+    expect(dupIndex).toMatch(/id: dup-b[\s\S]*?classification: confidential[\s\S]*?untrustedFiles:[\s\S]*?ext-dup\.md/)
+
+    // F7: symlinked verification-receipts.json, symlinked parent dir, and symlinked/dangling index.yaml fail closed.
+    const symDataDir = join(root, 'sym-cabinet')
+    const symOutside = join(root, 'sym-outside')
+    mkdirSync(join(symDataDir, 'shared'), { recursive: true })
+    mkdirSync(symOutside, { recursive: true })
+    const outsideReceipt = join(symOutside, 'receipts.json')
+    writeFileSync(outsideReceipt, '{}', 'utf8')
+    symlinkSync(outsideReceipt, join(symDataDir, 'shared', 'verification-receipts.json'))
+    expect(() => recordHostVerificationReceipt(symDataDir, deskDir, targetFile, {
+      documentText: '# d1\n',
+      seatId: 'chief',
+      header: '1/1',
+      rows: [{ label: 'a', value: '1', ok: true }],
+    })).toThrow(/symbolic link/i)
+
+    const symParentDataDir = join(root, 'sym-parent-cabinet')
+    mkdirSync(symParentDataDir, { recursive: true })
+    symlinkSync(symOutside, join(symParentDataDir, 'shared'))
+    expect(() => recordHostVerificationReceipt(symParentDataDir, deskDir, targetFile, {
+      documentText: '# d1\n',
+      seatId: 'chief',
+      header: '1/1',
+      rows: [{ label: 'a', value: '1', ok: true }],
+    })).toThrow(/symbolic link/i)
+
+    const symKb = join(root, 'sym-kb')
+    mkdirSync(symKb, { recursive: true })
+    symlinkSync(join(symOutside, 'does-not-exist.yaml'), join(symKb, 'index.yaml'))
+    expect(() => ingestFileIntoKnowledgeDir({
+      sourceCanonicalPath: src,
+      targetDir: symKb,
+      indexDir: symKb,
+      fileName: 'blocked.md',
+      indexMeta: { id: 'sym', title: 'Sym', description: 'Sym', classification: 'internal', trust: 'curated' },
+    })).toThrow(/corrupt/i)
+    expect(existsSync(join(symKb, 'blocked.md'))).toBe(false)
+  })
+
+  it('BUG-969: readJsonArrayLedger rejects symlinked parent directories via SafeBoundaryFs', () => {
+    const root = mkS2Temp('bug969-')
+    const dataDir = join(root, 'cabinet')
+    const outsideDir = join(root, 'outside')
+    mkdirSync(dataDir, { recursive: true })
+    mkdirSync(outsideDir, { recursive: true })
+    writeFileSync(join(outsideDir, 'matters.json'), JSON.stringify([{ id: 'fake' }]), 'utf8')
+    symlinkSync(outsideDir, join(dataDir, 'shared'))
+
+    const res = readJsonArrayLedger(dataDir, 'shared/matters.json', 'matters.json')
+    expect(res.kind).toBe('escaped')
+    // Absent dataDir continues to return ok([]).
+    expect(readJsonArrayLedger(join(root, 'does-not-exist'), 'shared/matters.json', 'matters.json')).toEqual({ kind: 'ok', value: [] })
   })
 })

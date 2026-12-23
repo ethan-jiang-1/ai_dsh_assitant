@@ -613,32 +613,47 @@ const WEB_SERVICE_TOKENS = new Set([
 /** Action names that are unambiguously a web/browser channel even on a business-named server. */
 const WEB_ACTION_NAMES = new Set(['fetch', 'fetch_url', 'web_search', 'http_fetch', 'navigate', 'goto', 'open_url'])
 
-/** MCP action verbs that only ever read or query; a tool whose action carries one of these is read-only. */
+/** MCP action verbs that only ever read or query (first verb only; BUG-963). */
 const MCP_READ_VERBS = new Set([
   'read', 'get', 'list', 'search', 'query', 'find', 'describe', 'show', 'inspect', 'preview',
-  'count', 'status', 'diff', 'log', 'logs', 'fetch', 'lookup', 'recall',
-  'summary', 'summarize', 'tree', 'head', 'tail', 'open', 'resolve', 'check', 'view', 'notes',
-  'stats', 'metrics', 'report', 'explain', 'validate', 'render', 'scroll',
+  'count', 'fetch', 'lookup', 'recall',
+  'summarize', 'open', 'resolve', 'check', 'view',
+  'explain', 'validate', 'render', 'scroll',
 ])
 /**
- * MCP action verbs with write / mutate / execute semantics (BUG-655). The list is a HINT, not the
- * contract: an action carrying none of `MCP_READ_VERBS` is treated as mutating (fail-closed), so a
- * verb this table has never seen cannot slip past the write fences the way `commit`/`push` did.
+ * Single-token standalone read queries (e.g. `mcp__git__log` / `status` / `diff`). Never matched
+ * in multi-token compound names so nouns cannot shadow unknown or destructive verbs (BUG-963).
+ */
+const MCP_STANDALONE_READ_NOUNS = new Set([
+  'log', 'logs', 'status', 'diff', 'tree', 'stats', 'metrics',
+])
+/**
+ * MCP action verbs with write / mutate / execute semantics (BUG-655, BUG-963). The list is a HINT,
+ * not the contract: an action whose leading verb is not in `MCP_READ_VERBS` is treated as mutating
+ * (fail-closed), so a verb this table has never seen cannot slip past the write fences.
  */
 const MCP_WRITE_VERBS = new Set([
   'write', 'edit', 'patch', 'create', 'update', 'delete', 'remove', 'unlink', 'rmdir', 'mkdir',
   'move', 'rename', 'copy', 'append', 'put', 'set', 'save', 'upsert', 'modify', 'truncate',
   'chmod', 'chown', 'replace', 'commit', 'push', 'store', 'insert', 'add', 'apply', 'upload',
-  'send', 'post', 'publish', 'import', 'reset', 'restore', 'merge', 'run', 'execute', 'exec',
+  'send', 'post', 'publish', 'unpublish', 'import', 'reset', 'restore', 'merge', 'run', 'execute', 'exec',
   'archive', 'tag', 'checkout', 'deploy', 'install', 'uninstall', 'drop', 'revoke', 'grant',
   'approve', 'reject', 'submit', 'assign', 'close', 'reopen', 'label', 'comment', 'reply',
   'transfer', 'sync', 'flush', 'purge', 'migrate', 'seed', 'cancel', 'retry', 'trigger', 'invoke',
   'call', 'notify', 'webhook', 'dispatch', 'emit', 'signal', 'kill', 'start', 'stop', 'restart',
   // BUG-691: these verbs write a local file / capture a screenshot even though they look read-ish.
   'download', 'export', 'screenshot', 'dump',
+  // BUG-963: destructive/mutating verbs previously shadowed by noun tokens in `MCP_READ_VERBS`.
+  'clear', 'destroy', 'wipe', 'erase', 'overwrite', 'trash', 'prune', 'shred', 'mutate', 'clean',
+  'ban', 'lock', 'unlock', 'empty', 'nuke', 'revert', 'rollback', 'quarantine', 'disable', 'enable', 'toggle',
 ])
 
-/** Splitting a name into `[-_]`-separated tokens is how MCP services name their server and actions. */
+/**
+ * Compound-action connectors (`read_file_and_exfil`, `get_and_frobnicate`, `list_with_hook`).
+ * When present without a known write verb, classification fails closed to `'unknown'` (mutating)
+ * so a leading read verb can never mask a chained action (F5 / BUG-963).
+ */
+const MCP_COMPOUND_CONNECTORS = new Set(['and', 'then', 'with'])
 function nameTokens(value: string): readonly string[] {
   // BUG-691: camelCase/PascalCase names (`writeFile`, `webFetch`) must split on case boundaries
   // as well as separators — otherwise the action's verb is never found and fail-closed misses it.
@@ -693,11 +708,18 @@ export function classifyMcpToolName(toolName: string): McpToolClassification {
     || serverTokens.some(token => WEB_SERVICE_TOKENS.has(token))
     || WEB_ACTION_NAMES.has(actionLower)
   const actionTokens = nameTokens(parts.action)
+  const firstToken = actionTokens[0]
+  const hasCompoundConnector = actionTokens.some(token => MCP_COMPOUND_CONNECTORS.has(token))
   const verb: McpActionVerb = actionTokens.some(token => MCP_WRITE_VERBS.has(token))
     ? 'write'
-    : actionTokens.some(token => MCP_READ_VERBS.has(token))
-      ? 'read'
-      : 'unknown'
+    : hasCompoundConnector
+      ? 'unknown'
+      : firstToken !== undefined && (
+        MCP_READ_VERBS.has(firstToken)
+        || (actionTokens.length === 1 && MCP_STANDALONE_READ_NOUNS.has(firstToken))
+      )
+        ? 'read'
+        : 'unknown'
   return { browser, web, mutating: verb !== 'read', verb }
 }
 

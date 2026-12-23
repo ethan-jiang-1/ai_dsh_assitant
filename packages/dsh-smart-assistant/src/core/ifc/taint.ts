@@ -114,11 +114,33 @@ function readPersistedTaint(path: string): {
     return { entries: out, corrupt: true }
   }
   for (const [sessionId, value] of Object.entries(sessions as Record<string, unknown>)) {
-    if (sessionId.trim() === '') continue
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) continue
+    // BUG-966: any malformed individual session entry must fail closed (corrupt: true) instead of
+    // silently skipping and laundering taint state (closes BUG-896 partial fix).
+    if (sessionId.trim() === '') return { entries: new Map(), corrupt: true }
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      return { entries: new Map(), corrupt: true }
+    }
     const entry = value as Record<string, unknown>
-    const untrustedInput = entry.untrustedInput === true
-    const confidentialRead = entry.confidentialRead === true
+    if (typeof entry.untrustedInput !== 'boolean' || typeof entry.confidentialRead !== 'boolean') {
+      return { entries: new Map(), corrupt: true }
+    }
+    if (
+      entry.untrustedSources !== undefined
+      && (!Array.isArray(entry.untrustedSources) || entry.untrustedSources.some(s => typeof s !== 'string'))
+    ) {
+      return { entries: new Map(), corrupt: true }
+    }
+    if (
+      entry.confidentialSources !== undefined
+      && (!Array.isArray(entry.confidentialSources) || entry.confidentialSources.some(s => typeof s !== 'string'))
+    ) {
+      return { entries: new Map(), corrupt: true }
+    }
+    if (entry.updatedAt !== undefined && typeof entry.updatedAt !== 'string') {
+      return { entries: new Map(), corrupt: true }
+    }
+    const untrustedInput = entry.untrustedInput
+    const confidentialRead = entry.confidentialRead
     if (!untrustedInput && !confidentialRead) continue
     out.set(sessionId, {
       untrustedInput,
@@ -334,10 +356,18 @@ export type CrossSeatTransferDecision =
     readonly escalationKey: string
   }
 
+const RESTRICTED_PATH_RE = new RegExp([
+  String.raw`(?:^|[\s"'` + '`' + String.raw`(（:：=,、，]|file:\/\/|[/\\])`,
+  String.raw`(?:~[\\/]\.(?:ssh|aws|gnupg|config[\\/]gh)|\/Users\/|\/home\/|[a-z]:\\`,
+  String.raw`|shared[\\/]confidential(?:[\\/]|$)|shared[\\/]dream(?:[\\/]|$)|advisors[\\/]|confidential[\\/]|\.credentials`,
+  String.raw`|\.env(?!\.(?:example|sample|template)(?=$|[\s"'` + '`' + String.raw`)）,，。;；:：/\\]|\.(?![a-z0-9_-])))`,
+  String.raw`(?:\.[a-z0-9_-]+)*(?=$|[\s"'` + '`' + String.raw`)）,.，。;；:：/\\]))`,
+].join(''), 'iu')
+
 const SENSITIVE_BRIEF_PATTERNS: readonly { readonly label: string; readonly re: RegExp }[] = [
   { label: 'credential-or-secret-token', re: /\b(?:AKIA[0-9A-Z]{16}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|Bearer\s+[A-Za-z0-9._-]{16,})\b|BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY/u },
   { label: 'personal-identity-pii', re: /(?:^|[\s"'`(/:：=])(?:[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]|1[3-9]\d{9})(?=$|[\s"'`),.，。;；])/u },
-  { label: 'restricted-path', re: /(?:^|[\s"'`(])(?:~\/\.(?:ssh|aws|gnupg|config\/gh)|\/Users\/|\/home\/|[a-z]:\\|shared\/confidential\/|confidential\/|\.credentials)/iu },
+  { label: 'restricted-path', re: RESTRICTED_PATH_RE },
   { label: 'confidential-marker', re: /(?:绝密|机密文件|内部财报原件|内部底稿|strictly confidential)/iu },
 ]
 

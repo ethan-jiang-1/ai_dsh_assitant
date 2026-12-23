@@ -715,7 +715,7 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
     expect(new TaintTracker({ path: statePath }).effective('sess-a').untrustedInput).toBe(false)
   })
 
-  it('BUG-896: fails closed on a corrupt sidecar without overwriting it, while skipping hostile individual entries inside valid JSON', () => {
+  it('BUG-896/966: fails closed on a corrupt sidecar or malformed individual session entry without overwriting it', () => {
     const root = makeTemp()
     const statePath = join(root, TAINT_STATE_RELATIVE_PATH)
     mkdirSync(join(root, 'shared'), { recursive: true })
@@ -731,7 +731,9 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
     corruptTracker.markUntrusted('sess-y', 'web_fetch')
     expect(readFileSync(statePath, 'utf8')).toBe(corruptRaw)
 
-    writeFileSync(statePath, JSON.stringify({
+    // BUG-966: individual malformed session entries inside otherwise valid JSON must fail closed
+    // instead of silently laundering taint flags back to false.
+    const hostileRaw = JSON.stringify({
       version: 1,
       sessions: {
         'sess-ok': { untrustedInput: true, untrustedSources: ['web_fetch', 42, ''], confidentialRead: 'yes' },
@@ -739,13 +741,20 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
         'sess-empty': { untrustedInput: false, confidentialRead: false },
         '': { untrustedInput: true },
       },
-    }), 'utf8')
+    })
+    writeFileSync(statePath, hostileRaw, 'utf8')
     const tracker = new TaintTracker({ path: statePath })
-    expect(tracker.isStoreCorrupt).toBe(false)
-    expect(tracker.effective('sess-ok').untrustedSources).toEqual(['web_fetch'])
-    expect(tracker.effective('sess-ok').confidentialRead).toBe(false)
-    expect(tracker.effective('sess-hostile').untrustedInput).toBe(false)
-    expect(tracker.effective('sess-empty').untrustedInput).toBe(false)
+    expect(tracker.isStoreCorrupt).toBe(true)
+    expect(tracker.effective('sess-hostile')).toMatchObject({
+      untrustedInput: true,
+      confidentialRead: true,
+    })
+    expect(tracker.effective('sess-ok')).toMatchObject({
+      untrustedInput: true,
+      confidentialRead: true,
+    })
+    tracker.markUntrusted('sess-new', 'web_fetch')
+    expect(readFileSync(statePath, 'utf8')).toBe(hostileRaw)
     // A tracker without an explicit path never touches the disk (pure in-memory default).
     const beforePure = readFileSync(statePath, 'utf8')
     const pure = new TaintTracker()

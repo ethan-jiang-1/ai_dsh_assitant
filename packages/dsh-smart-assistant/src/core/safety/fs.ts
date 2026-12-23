@@ -13,8 +13,8 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, 
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { atomicWriteFile } from './atomic-write.ts'
 import { ABSENT, escaped, ok, unreadable, type ReadResult } from './result.ts'
-import { parseJson, parseYamlDocument, type ShapeGuard } from './parse.ts'
-import type { RelativePath } from './paths.ts'
+import { parseJson, parseYamlDocument, isUnknownArray, type ShapeGuard } from './parse.ts'
+import { asRelativePath, type RelativePath } from './paths.ts'
 
 /** Options for one bounded filesystem instance. */
 export interface BoundaryOptions {
@@ -239,33 +239,32 @@ function reasonOf(error: unknown): string {
 
 /**
  * Fail-closed JSON-array ledger reader shared by `matters.ts` and `routines.ts`:
- * rejects symlinks (`escaped`), unreadable IO errors (`unreadable`), and non-array/invalid JSON (`corrupt`).
+ * delegates to `SafeBoundaryFs` so symlinked parent directories and leaves are both rejected
+ * (`escaped`), unreadable IO errors return `unreadable`, and non-array/invalid JSON returns
+ * `corrupt` (BUG-969).
  */
 export function readJsonArrayLedger(
   dataDir: string,
   relativePath: string,
   label: string,
 ): ReadResult<readonly unknown[]> {
-  const path = join(dataDir, relativePath)
-  let stat: ReturnType<typeof lstatSync>
-  try {
-    stat = lstatSync(path, { throwIfNoEntry: false })
-  } catch (err) {
-    return unreadable(err instanceof Error ? err.message : String(err))
+  const rel = asRelativePath(relativePath)
+  if (rel.kind !== 'ok') return rel
+  if (isAbsolute(dataDir)) {
+    let info: ReturnType<typeof lstatSync>
+    try {
+      info = lstatSync(dataDir, { throwIfNoEntry: false })
+    } catch (err) {
+      return unreadable(err instanceof Error ? err.message : String(err))
+    }
+    if (info === undefined) return ok([])
   }
-  if (stat === undefined) return ok([])
-  if (stat.isSymbolicLink()) return escaped('cabinet home', relativePath)
-  let raw: string
-  try {
-    raw = readFileSync(path, 'utf8')
-  } catch (err) {
-    return unreadable(err instanceof Error ? err.message : String(err))
+  const boundary = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet home' })
+  if (boundary.kind !== 'ok') return boundary
+  const result = boundary.value.readJson(rel.value, isUnknownArray)
+  if (result.kind === 'absent') return ok([])
+  if (result.kind === 'corrupt') {
+    return { kind: 'corrupt', reason: `${label}: ${result.reason}` }
   }
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return { kind: 'corrupt', reason: `${label} must be a JSON array` }
-    return ok(parsed)
-  } catch (err) {
-    return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
-  }
+  return result
 }

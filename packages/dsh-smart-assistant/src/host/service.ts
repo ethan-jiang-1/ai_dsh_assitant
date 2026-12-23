@@ -391,7 +391,11 @@ export class CabinetHostService extends Service {
    * @returns Committed `CabinetManifest` with incremented revision.
    */
   commitManifest(next: CabinetManifest, expectedRevision: number): CabinetManifest {
-    const committed = saveCabinetManifest(this.dataDir, next, expectedRevision)
+    const committed = saveCabinetManifest(this.dataDir, next, expectedRevision, {
+      userHome: this.userHome,
+      dshHome: this.dshHome,
+      dataDir: this.dataDir,
+    })
     this.manifest = committed
     if (committed.deskDir !== undefined) {
       this.activeDeskDir = resolve(committed.deskDir)

@@ -542,17 +542,17 @@ export function runOfflineCalc(
       throw new Error('readText requires a non-empty file path')
     }
     const rawTarget = resolve(cwd, relPath)
-    // Reject symlinks anywhere along the path before resolving canonical target (BUG-284/BUG-694).
-    // Match the candidate against the CANONICAL root so host aliases (macOS /var -> /private/var)
-    // cannot make relative() escape and skip the segment walk.
-    const canonicalTargetForWalk = resolveCanonicalSync(relPath, cwd)
-    const walkRoot = canonicalRoots.find(r => inside(canonicalTargetForWalk, r))
-    if (walkRoot !== undefined) {
+    // Reject symlinks unconditionally BEFORE resolving canonical targets (BUG-284/BUG-694/BUG-965).
+    // Walk every allowed canonical root (plus canonical `cwd`) so a cross-root symlink such as
+    // `deskDir/link -> authDir/secret.txt` can never bypass the lexical symlink check.
+    if (lstatSync(rawTarget, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+      throw new Error(`calculation target must be a regular non-symlink file: ${relPath}`)
+    }
+    const walkRoots = [...new Set([...canonicalRoots, resolveCanonicalSync(cwd, cwd)])]
+    for (const walkRoot of walkRoots) {
       if (findSymlinkBelowRoot(walkRoot, relPath, cwd) !== undefined) {
         throw new Error(`calculation target must not traverse symbolic links: ${relPath}`)
       }
-    } else if (lstatSync(rawTarget, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
-      throw new Error(`calculation target must be a regular non-symlink file: ${relPath}`)
     }
     const canonical = resolveCanonicalSync(relPath, cwd)
     const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical, fold, inside)

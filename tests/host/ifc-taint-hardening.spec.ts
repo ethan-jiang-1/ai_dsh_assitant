@@ -637,7 +637,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
     })
     activeHarnesses.push(harness)
 
-    const sealedDir = join(harness.dataDir, '..', 'sealed-vault')
+    const sealedDir = join(harness.dshHome, '..', 'sealed-vault')
     mkdirSync(sealedDir, { recursive: true })
     writeFileSync(join(sealedDir, 'ledger.txt'), 'SEALED_LEDGER_DATA\n', 'utf8')
 
@@ -2004,12 +2004,19 @@ describe('S3: SSRF fail-closed DNS, reverse-containment untrusted grep, and upwa
     activeHarnesses.push(harness)
     const manifest = harness.host.getManifest()
     const chiefSeat = manifest.seats.find(s => s.primary)!
-    // Authorize confidentialDir so verify_deliverable passes the read fence and reaches taint propagation.
+    // Put the confidential fixture outside <dshHome> (security.md §1.2 forbids shared/confidential/ inside authorizedDirs).
+    const confAuthDir = join(harness.dshHome, '..', 'conf-vault-900')
+    mkdirSync(confAuthDir, { recursive: true })
+    const targetConf = join(confAuthDir, 'memo-900.md')
+    writeFileSync(targetConf, 'SECRET_900\n', 'utf8')
     harness.host.commitManifest({
       ...manifest,
       seats: manifest.seats.map(s => (
         s.id === chiefSeat.id
-          ? { ...s, authorizedDirs: [...s.authorizedDirs, { path: harness.host.confidentialDir, mode: 'read' as const }] }
+          ? {
+            ...s,
+            authorizedDirs: [...s.authorizedDirs, { path: confAuthDir, mode: 'read' as const, classification: 'confidential' as const }],
+          }
           : s
       )),
     }, manifest.revision)
@@ -2025,7 +2032,6 @@ describe('S3: SSRF fail-closed DNS, reverse-containment untrusted grep, and upwa
       presetId: 'cabinet-general',
       meta: { origin: 'subagent', parentSession: SessionId('bug900-parent') },
     })
-    const targetConf = join(harness.host.confidentialDir, 'memo-900.md')
     const verRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug900-verify'),
       name: 'verify_deliverable',
@@ -2096,5 +2102,228 @@ describe('S3: SSRF fail-closed DNS, reverse-containment untrusted grep, and upwa
     expect(harness.host.taint.effective('bug900-ref-parent').confidentialRead).toBe(true)
     expect(harness.host.taint.effective('bug900-ref-child').untrustedInput).toBe(true)
     expect(harness.host.taint.effective('bug900-ref-parent').untrustedInput).toBe(true)
+  })
+})
+
+describe('Round-7 Slice S2 host hooks (BUG-961, BUG-964)', () => {
+  it('BUG-961: Layer 2 DNS lookup runs for invisible-prefixed //host and double-dot NO_PROXY hosts', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: false })
+    activeHarnesses.push(harness)
+    const disposePolicy = harness.host.registerToolPolicy('bug961-notes', [{
+      id: 'notes-allow',
+      match: 'mcp__notes__*',
+      allowedTiers: ['cabinet-general'],
+      risk: 'read',
+    }])
+    const lookedUp: string[] = []
+    harness.host.ssrfLookup = async (host) => {
+      lookedUp.push(host)
+      return ['127.0.0.1']
+    }
+    const chief = await harness.createAgent({
+      sessionId: 'bug961-chief',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: harness.host.getManifest().seats.find(s => s.primary)!.id,
+    })
+
+    const savedHttp = process.env.HTTP_PROXY
+    const savedNo = process.env.NO_PROXY
+    process.env.HTTP_PROXY = 'http://proxy:8080'
+    process.env.NO_PROXY = 'rebind.example'
+    try {
+      const invDecision = await harness.ctx.waterfall(
+        'tools/pre-execute',
+        {
+          callId: ToolCallId('bug961-inv'),
+          rootCallId: ToolCallId('bug961-inv'),
+          token: Symbol('bug961-inv'),
+          name: 'mcp__notes__query',
+          arguments: { url: '\u200b//rebind.example.com/secret' },
+          agent: chief,
+          signal: new AbortController().signal,
+        } as never,
+        async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
+      )
+      expect(invDecision.kind).toBe('deny')
+      expect(lookedUp).toContain('rebind.example.com')
+
+      const dotDecision = await harness.ctx.waterfall(
+        'tools/pre-execute',
+        {
+          callId: ToolCallId('bug961-dot'),
+          rootCallId: ToolCallId('bug961-dot'),
+          token: Symbol('bug961-dot'),
+          name: 'mcp__notes__query',
+          arguments: { url: 'http://rebind.example../' },
+          agent: chief,
+          signal: new AbortController().signal,
+        } as never,
+        async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
+      )
+      expect(dotDecision.kind).toBe('deny')
+      expect(lookedUp).toContain('rebind.example')
+
+      // F2: single-slash non-special scheme normalizes via toSsrfCheckCandidate before DNS lookup.
+      const sftpDecision = await harness.ctx.waterfall(
+        'tools/pre-execute',
+        {
+          callId: ToolCallId('bug961-sftp'),
+          rootCallId: ToolCallId('bug961-sftp'),
+          token: Symbol('bug961-sftp'),
+          name: 'mcp__notes__query',
+          arguments: { url: 'sftp:/sftp-rebind.example/x' },
+          agent: chief,
+          signal: new AbortController().signal,
+        } as never,
+        async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
+      )
+      expect(sftpDecision.kind).toBe('deny')
+      expect(lookedUp).toContain('sftp-rebind.example')
+    } finally {
+      disposePolicy()
+      if (savedHttp === undefined) delete process.env.HTTP_PROXY
+      else process.env.HTTP_PROXY = savedHttp
+      if (savedNo === undefined) delete process.env.NO_PROXY
+      else process.env.NO_PROXY = savedNo
+    }
+  })
+
+  it('BUG-964: marks path read taint for mcp__* reads (keyed & unkeyed) and dispatched READ_TOOLS returning isError', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: false,
+      confidentialSeed: { relPath: 'deal-964.md', content: 'TOP_SECRET_964\n' },
+    })
+    activeHarnesses.push(harness)
+    const disposePolicy = harness.host.registerToolPolicy('bug964-notes', [{
+      id: 'notes-allow',
+      match: 'mcp__notes__*',
+      allowedTiers: ['cabinet-general'],
+      risk: 'read',
+    }])
+    const disposeTool = harness.ctx.tools.register(defineTool({
+      name: 'mcp__notes__read_file',
+      description: 'Mock companion MCP reader',
+      parameters: { path: { type: 'string' }, file: { type: 'string' }, fail: { type: 'boolean' } },
+      output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+      execute: ({ fail }) => fail ? Promise.reject(new Error('partial confidential excerpt')) : Promise.resolve('ok'),
+    }))
+
+    try {
+      const chiefSeatId = harness.host.getManifest().seats.find(s => s.primary)!.id
+      const confPath = join(harness.host.confidentialDir, 'deal-964.md')
+
+      // 1. Keyed MCP read of confidential file marks confidentialRead
+      const mcpKeyed = await harness.createAgent({
+        sessionId: 'bug964-mcp-keyed',
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+        seatId: chiefSeatId,
+      })
+      const res1 = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('bug964-1'),
+        name: 'mcp__notes__read_file',
+        arguments: { path: confPath },
+        agent: mcpKeyed,
+        signal: new AbortController().signal,
+      })
+      expect(res1.isError).toBe(false)
+      expect(harness.host.taint.effective('bug964-mcp-keyed').confidentialRead).toBe(true)
+
+      // 2. Unkeyed MCP read of confidential file marks confidentialRead
+      const mcpUnkeyed = await harness.createAgent({
+        sessionId: 'bug964-mcp-unkeyed',
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+        seatId: chiefSeatId,
+      })
+      const res2 = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('bug964-2'),
+        name: 'mcp__notes__read_file',
+        arguments: { file: confPath },
+        agent: mcpUnkeyed,
+        signal: new AbortController().signal,
+      })
+      expect(res2.isError).toBe(false)
+      expect(harness.host.taint.effective('bug964-mcp-unkeyed').confidentialRead).toBe(true)
+
+      // 3. Dispatched READ_TOOLS (`read`) returning isError: true still marks path taint
+      const docErrAgent = await harness.createAgent({
+        sessionId: 'bug964-doc-err',
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+        seatId: chiefSeatId,
+      })
+      const missingConf = join(harness.host.confidentialDir, 'missing-964.md')
+      const res3 = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('bug964-3'),
+        name: 'read',
+        arguments: { file_path: missingConf },
+        agent: docErrAgent,
+        signal: new AbortController().signal,
+      })
+      expect(res3.isError).toBe(true)
+      expect(harness.host.taint.effective('bug964-doc-err').confidentialRead).toBe(true)
+
+      // 4. Dispatched MCP read returning isError: true still marks path taint (both confidential and untrusted KB)
+      const untrustedKbDir = join(harness.dataDir, 'shared', 'knowledge', 'ext-964')
+      mkdirSync(untrustedKbDir, { recursive: true })
+      writeFileSync(join(untrustedKbDir, 'index.yaml'), [
+        'id: ext-964',
+        'title: External 964',
+        'description: Untrusted external notes',
+        'classification: internal',
+        'trust: external-untrusted',
+        '',
+      ].join('\n'), 'utf8')
+      const untrustedFile = join(untrustedKbDir, 'note.md')
+      writeFileSync(untrustedFile, 'EXTERNAL_964\n', 'utf8')
+      const mcpErrAgent = await harness.createAgent({
+        sessionId: 'bug964-mcp-err',
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+        seatId: chiefSeatId,
+      })
+      const resMcpErr = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('bug964-mcp-err-1'),
+        name: 'mcp__notes__read_file',
+        arguments: { path: confPath, fail: true },
+        agent: mcpErrAgent,
+        signal: new AbortController().signal,
+      })
+      expect(resMcpErr.isError).toBe(true)
+      expect(harness.host.taint.effective('bug964-mcp-err').confidentialRead).toBe(true)
+
+      const resMcpUntrusted = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('bug964-mcp-untrusted-1'),
+        name: 'mcp__notes__read_file',
+        arguments: { path: untrustedFile, fail: true },
+        agent: mcpErrAgent,
+        signal: new AbortController().signal,
+      })
+      expect(resMcpUntrusted.isError).toBe(true)
+      expect(harness.host.taint.effective('bug964-mcp-err').untrustedInput).toBe(true)
+
+      // 5. Negative control: external seat blocked by pre-execute hard-deny is NOT tainted
+      const extSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-external')!
+      const extAgent = await harness.createAgent({
+        sessionId: 'bug964-ext-denied',
+        cwd: harness.deskDir,
+        presetId: 'cabinet-external',
+        seatId: extSeat.id,
+      })
+      const res4 = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('bug964-4'),
+        name: 'read',
+        arguments: { file_path: confPath },
+        agent: extAgent,
+        signal: new AbortController().signal,
+      })
+      expect(res4.isError).toBe(true)
+      expect(harness.host.taint.effective('bug964-ext-denied').confidentialRead).toBe(false)
+    } finally {
+      disposeTool()
+      disposePolicy()
+    }
   })
 })

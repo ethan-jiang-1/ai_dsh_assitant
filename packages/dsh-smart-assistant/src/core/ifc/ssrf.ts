@@ -17,7 +17,7 @@
  * @module src/core/ifc/ssrf
  */
 
-const URL_INVISIBLE_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/gu
+import { URL_INVISIBLE_CHARS_RE } from './paths.ts'
 
 const LOCAL_HOSTNAME_SUFFIXES = [
   '.localhost',
@@ -206,7 +206,7 @@ function splitNoProxyHostPort(entry: string): { readonly host: string; readonly 
 }
 
 function bypassesNoProxy(noProxy: string, url: URL): boolean {
-  const host = url.hostname.replace(/^\[|\]$/gu, '').replace(/\.$/u, '').toLowerCase()
+  const host = url.hostname.replace(/^\[|\]$/gu, '').replace(/\.+$/u, '').toLowerCase()
   const port = url.port !== '' ? url.port : url.protocol === 'https:' ? '443' : '80'
   for (const raw of noProxy.split(/[,\s]+/u)) {
     const entry = raw.trim().toLowerCase()
@@ -214,7 +214,7 @@ function bypassesNoProxy(noProxy: string, url: URL): boolean {
     if (entry === '*') return true
     const split = splitNoProxyHostPort(entry)
     if (split.port !== undefined && split.port !== port) continue
-    const candidate = split.host.replace(/^\*?\./u, '').replace(/\.$/u, '')
+    const candidate = split.host.replace(/^\*?\./u, '').replace(/\.+$/u, '')
     if (candidate === '') continue
     if (host === candidate || host.endsWith(`.${candidate}`)) return true
   }
@@ -222,7 +222,7 @@ function bypassesNoProxy(noProxy: string, url: URL): boolean {
 }
 
 function isLoopbackProxyHostname(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/gu, '').replace(/\.$/u, '').toLowerCase()
+  const host = hostname.replace(/^\[|\]$/gu, '').replace(/\.+$/u, '').toLowerCase()
   if (host === 'localhost' || host.endsWith('.localhost')) return true
   if (host === '::1' || host === '::' || host === '0.0.0.0') return true
   const mappedHigh = /^::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}$/u.exec(host)?.[1]

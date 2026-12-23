@@ -20,7 +20,10 @@ import {
 import { resolveEffectiveCapabilities } from '../roster/capabilities.ts'
 import type { SeatSpec } from '../roster/types.ts'
 import {
+  PROTOCOL_RELATIVE_HOST_PATTERN,
+  PROTOCOL_RELATIVE_HOST_RE,
   SENSITIVE_USER_ENTRIES,
+  URL_INVISIBLE_CHARS_RE,
   credentialSegmentOf,
   expandTildePath,
   extractToolPathArgs,
@@ -105,12 +108,6 @@ export { isSensitiveEnvBasename }
  */
 const CASE_FOLDING_PLATFORMS = new Set<NodeJS.Platform>(['darwin', 'win32'])
 
-/**
- * Code points a URL parser or a browser handler ignores but a naive prefix test does not. Stripping
- * them is what turns `\0file:` / `view-source:\tfile:` back into the local-protocol read they are.
- */
-const URL_INVISIBLE_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/gu
-
 /** The only web protocols a browsing/fetching tool may open (BUG-168: blocklist → allowlist). */
 const ALLOWED_WEB_URL_RE = /^https?:\/\/\S+$/u
 
@@ -119,31 +116,23 @@ const ABOUT_BLANK_URL = 'about:blank'
 
 /** Browser/local/executable URI schemes always rejected even for custom MCP resources. */
 const FORBIDDEN_RESOURCE_SCHEME_RE = /^(?:file|view-source|javascript|data|vbscript|gophers?|dict|ldaps?):/u
-const PROTOCOL_RELATIVE_HOST_RE = new RegExp(
-  '^//(?:\\[[0-9a-f:]+\\]|[a-z0-9-]+(?:\\.[a-z0-9-]+)+|\\d{1,3}(?:\\.\\d{1,3}){3}|localhost)(?::\\d+)?(?:[/?#]|$)',
-  'iu',
-)
 const OUTBOUND_NETWORK_SCHEME_RE = new RegExp(
-  '^(?:(?:https?|wss?|s?ftp|ftps|gophers?|dict|ldaps?):'
-  + '|//(?:\\[[0-9a-f:]+\\]|[a-z0-9-]+(?:\\.[a-z0-9-]+)+|\\d{1,3}(?:\\.\\d{1,3}){3}|localhost)'
-  + '(?::\\d+)?(?:[/?#]|$))',
+  `^(?:(?:https?|wss?|s?ftp|ftps|gophers?|dict|ldaps?):|${PROTOCOL_RELATIVE_HOST_PATTERN})`,
   'iu',
 )
 const CUSTOM_RESOURCE_SCHEME_RE = /^[a-z][a-z0-9+.-]*:(?:\/\/)?\S+$/u
 
-/** Normalize `ws(s):`, `ftp(s):`, `sftp:`, and `//host` URLs into `http(s)://` for SSRF checks (BUG-894). */
-function toSsrfCheckCandidate(rawUrl: string): string | undefined {
+/** Normalize `http(s):`, `ws(s):`, `ftp(s):`, `sftp:`, and `//host` URLs into `http(s)://` for SSRF checks (BUG-894, BUG-960). */
+export function toSsrfCheckCandidate(rawUrl: string): string | undefined {
   const cleaned = rawUrl.replace(URL_INVISIBLE_CHARS_RE, '').trim()
-  const lower = cleaned.toLowerCase()
-  if (lower.startsWith('http://') || lower.startsWith('https://')) return cleaned
-  if (lower.startsWith('ws://')) return `http://${cleaned.slice('ws://'.length)}`
-  if (lower.startsWith('wss://')) return `https://${cleaned.slice('wss://'.length)}`
-  if (lower.startsWith('ws:')) return `http://${cleaned.slice('ws:'.length)}`
-  if (lower.startsWith('wss:')) return `https://${cleaned.slice('wss:'.length)}`
-  if (lower.startsWith('ftp://')) return `http://${cleaned.slice('ftp://'.length)}`
-  if (lower.startsWith('ftps://')) return `https://${cleaned.slice('ftps://'.length)}`
-  if (lower.startsWith('sftp://')) return `https://${cleaned.slice('sftp://'.length)}`
-  if (PROTOCOL_RELATIVE_HOST_RE.test(lower)) return `https:${cleaned}`
+  const schemeMatch = /^(https?|wss?|s?ftp|ftps):(.*)$/iu.exec(cleaned)
+  if (schemeMatch !== null) {
+    const scheme = (schemeMatch[1] ?? '').toLowerCase()
+    const rest = (schemeMatch[2] ?? '').replace(/^[/\\]+/u, '')
+    if (scheme === 'http' || scheme === 'https') return cleaned
+    return `${scheme === 'ws' || scheme === 'ftp' ? 'http' : 'https'}://${rest}`
+  }
+  if (PROTOCOL_RELATIVE_HOST_RE.test(cleaned)) return `https:${cleaned}`
   return undefined
 }
 
@@ -175,7 +164,7 @@ function isAllowedMcpResourceUri(rawUrl: string): boolean {
 }
 
 /** One authorized directory resolved to its canonical spelling, keeping the declared mode. */
-interface CanonicalAuthorizedDir {
+export interface CanonicalAuthorizedDir {
   readonly canonical: string
   readonly mode: 'read' | 'read-write'
   readonly raw: string
@@ -209,7 +198,7 @@ export function matchesCredentialPath(
  * nested `read` sub-directory can never be shadowed by a broader `read-write` parent (BUG-168).
  * Equal-length roots resolve to the stricter `read` mode.
  */
-function matchAuthorizedDir(
+export function matchAuthorizedDir(
   authorized: readonly CanonicalAuthorizedDir[],
   canonicalTarget: string,
   fold: (value: string) => string,

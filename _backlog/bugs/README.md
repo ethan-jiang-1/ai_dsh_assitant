@@ -27,16 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-960](BUG-960-protocol-relative-and-bare-ftp-ssrf-confidential-bypass.md) | P1 | contract | 排查中 | 协议相对 IPv4-mapped/十进制/十六进制/`localhost.` URL 与裸 `ftp:`/`ftps:`/`sftp:` 绕过 SSRF 与 `confidentialRead` 门控 |
-| [BUG-961](BUG-961-ssrf-layer2-invisible-proto-rel-and-double-dot-no-proxy-bypass.md) | P1 | contract | 排查中 | `//host` 前置隐形字符静默跳过 SSRF Layer 2 DNS 检查，双尾点 `example..` 绕过 `NO_PROXY` 匹配 |
-| [BUG-962](BUG-962-mcp-unkeyed-relative-control-plane-bypass.md) | P1 | contract | 排查中 | `looksLikeLocalPath` 漏认 `shared/verification-receipts.json`、`memory-proposals.json`、`commitments.md` 等相对路径，绕过 MCP 控制面写围栏 |
-| [BUG-963](BUG-963-mcp-destructive-verbs-shadowed-by-read-verbs.md) | P1 | contract | 排查中 | `classifyMcpToolName` 中宽泛读词掩蔽 `clear`/`destroy`/`wipe`/`erase`/`overwrite` 等破坏性动词，绕过 `fsMode: read-only` |
-| [BUG-964](BUG-964-ifc-hooks-mcp-path-read-and-iserror-taint-gap.md) | P1 | audit | 排查中 | `tools/post-execute` 对 `mcp__*` 路径读取与 `READ_TOOLS` 的 `isError: true` 返回均跳过路径污点传导 |
-| [BUG-965](BUG-965-calc-cross-root-symlink-traversal-bypass.md) | P1 | contract | 排查中 | `runOfflineCalc` 跟随从一个允许根指向另一允许根的软链，绕过自身软链拒读防线 |
-| [BUG-966](BUG-966-taint-detect-sensitive-brief-anchor-and-corrupt-entry-fail-open.md) | P1 | contract | 排查中 | `detectSensitiveBriefPayload` 漏检中文冒号/括号/等号/`file://`/`.env` 敏感路径；`TaintTracker` 静默丢弃单条损坏会话污点 |
-| [BUG-967](BUG-967-write-approver-nested-readonly-and-case-sensitive-lite-ifc.md) | P1 | contract | 排查中 | `WriteApproverState` 自动放行写入嵌套 `read` 只读授权子目录，且对小写 `lite-ifc` 升级原因静默放行 |
-| [BUG-968](BUG-968-host-fs-gateway-corrupt-receipts-overwrite-and-multi-col-miss.md) | P1 | contract | 排查中 | `recordHostVerificationReceipt` 静默覆写损坏的 `verification-receipts.json`；`ingestFileIntoKnowledgeDir` 多集合未命中 `indexEntryId` 时漏棘轮 |
-| [BUG-969](BUG-969-read-json-array-ledger-parent-symlink-escape.md) | P1 | contract | 排查中 | `readJsonArrayLedger` 仅 `lstat` 叶子文件，软链 `shared/` 目录可逃逸 `<cabinetHome>` |
 | [BUG-979](BUG-979-export-symlink-index-yaml-leak.md) | P1 | contract | 排查中 | `exportSeatPackage` 跟随软链 `knowledge/index.yaml` 并将外部目标文件全文打进导出包 |
 | [BUG-980](BUG-980-markdown-scan-indented-backtick-fence-bypass.md) | P1 | audit | 排查中 | `scanMarkdownLines` 将 4 空格缩进反引号误判为围栏起始，静默吞没后续全部核验（死链/占位符/引用） |
 | [BUG-981](BUG-981-verification-trust-endash-range-and-paren-forgery.md) | P1 | contract | 排查中 | `extractDocumentNumbers` 把 en-dash 价格区间与非财务括号（`编号(100)`/`例(50)`）伪造成负数，签发假 `host-recomputed` |

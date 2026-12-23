@@ -545,16 +545,17 @@ const TILDE_PREFIX_RE = /^~($|[\\/])/u
  * @returns True when the value should be fenced as a local filesystem path.
  */
 const CABINET_RELATIVE_PATH_PREFIX_RE = new RegExp(
-  '^(?:shared[\\\\/](?:confidential|dream|knowledge|session-taint\\.json|conflicts\\.json'
-  + '|matters\\.json|routines\\.json|growth-)|advisors[\\\\/]|audit[\\\\/]|confidential[\\\\/]'
-  + '|dream[\\\\/]|sessions[\\\\/]|skills[\\\\/])',
+  '(?:^|[\\\\/])(?:shared[\\\\/](?:confidential|dream|knowledge)(?:[\\\\/]|$)'
+  + '|shared[\\\\/]commitments\\.md$'
+  + '|shared[\\\\/].+\\.json$'
+  + '|(?:advisors|audit|confidential|dream|sessions|skills)[\\\\/])',
   'iu',
 )
 const CABINET_RELATIVE_CONTROL_FILE_RE = new RegExp(
-  '^(?:cabinet\\.yaml|pack\\.yaml|seat\\.yaml|tool-policies\\.yaml|\\.pack-lock\\.json'
-  + '|\\.credentials\\.json|dispatches\\.json|session-taint\\.json|conflicts\\.json'
-  + '|matters\\.json|routines\\.json|growth-proposals\\.json|growth-telemetry\\.json|user\\.md'
-  + '|[^\\\\/]+[\\\\/](?:seat\\.yaml|memory\\.md|soul\\.md))$',
+  '(?:^|[\\\\/])(?:cabinet\\.yaml|pack\\.yaml|seat\\.yaml|tool-policies\\.yaml|\\.pack-lock\\.json'
+  + '|\\.credentials[^\\\\/]*|dispatches\\.json|session-taint\\.json|conflicts\\.json'
+  + '|matters\\.json|routines\\.json|growth-proposals\\.json|growth-telemetry\\.json'
+  + '|user\\.md|memory\\.md|soul\\.md)$',
   'iu',
 )
 
@@ -640,16 +641,32 @@ export function scanUnkeyedPathCandidates(
   return { values: out, truncated }
 }
 
+/**
+ * Code points a URL parser or browser handler ignores but a naive prefix test does not (SSOT
+ * shared by `paths.ts`, `ssrf.ts`, `guard.ts`, and `ifc-hooks.ts`).
+ */
+export const URL_INVISIBLE_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/gu
+
+/**
+ * Protocol-relative authority (`//host...`) pattern shared by `paths.ts` and `guard.ts` (BUG-960).
+ * Covers IPv6 (including dotted IPv4-mapped forms like `[::ffff:127.0.0.1]`), dotted hostnames/IPv4
+ * (with optional trailing dot(s)), single-segment hex/decimal/octal IPv4 literals, and `localhost`
+ * (with optional trailing dot(s)), while leaving ordinary comments such as `//comment` unmatched.
+ */
+export const PROTOCOL_RELATIVE_HOST_PATTERN =
+  '//(?:[^/?#@\\s]+@)?(?:\\[[0-9a-f:.]+\\]|[a-z0-9-]+(?:\\.[a-z0-9-]+)+\\.*|\\d{1,3}(?:\\.\\d{1,3}){3}\\.*|0x[0-9a-f]+\\.*|\\d+\\.*|localhost\\.*)'
+  + '(?::\\d+)?(?:[/?#]|$)'
+
+/** Anchored protocol-relative URL matcher (SSOT). */
+export const PROTOCOL_RELATIVE_HOST_RE = new RegExp(`^${PROTOCOL_RELATIVE_HOST_PATTERN}`, 'iu')
+
 const URL_KEYS = new Set([
   'url', 'uri', 'href', 'startUrl', 'targetUrl', 'target', 'pageUrl', 'link', 'src', 'address', 'endpoint', 'navigationUrl',
 ])
 const EMBEDDED_SCHEME_RE = new RegExp(
-  '^(?:(?:file|view-source|javascript|data|vbscript|about|https?|wss?|s?ftp|ftps|gophers?|dict|ldaps?):'
-  + '|//(?:\\[[0-9a-f:]+\\]|[a-z0-9-]+(?:\\.[a-z0-9-]+)+|\\d{1,3}(?:\\.\\d{1,3}){3}|localhost)'
-  + '(?::\\d+)?(?:[/?#]|$))',
+  `^(?:(?:file|view-source|javascript|data|vbscript|about|https?|wss?|s?ftp|ftps|gophers?|dict|ldaps?):|${PROTOCOL_RELATIVE_HOST_PATTERN})`,
   'iu',
 )
-const INVISIBLE_URL_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/gu
 
 /** Extract URL-like arguments (direct keys plus nested URL-schemed strings, BUG-351). */
 export function extractUrlArgs(args: Record<string, unknown>): readonly string[] {
@@ -685,7 +702,7 @@ export function scanUrlArgs(
     const { node, inUrlKey } = entry
     if (node === null || node === undefined) continue
     if (typeof node === 'string') {
-      const normalized = node.replace(INVISIBLE_URL_CHARS, '').trim()
+      const normalized = node.replace(URL_INVISIBLE_CHARS_RE, '').trim()
       if (inUrlKey || EMBEDDED_SCHEME_RE.test(normalized)) {
         push(node)
       }

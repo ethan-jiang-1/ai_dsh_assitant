@@ -40,13 +40,16 @@ import {
   normalizeCircuitBreakerTarget,
   parseSsrfUrl,
   resolveCanonicalSync,
+  scanUnkeyedPathCandidates,
   serializeCircuitArgsKey,
+  toSsrfCheckCandidate,
   DISPATCH_RESULT_SOURCE_KIND,
   MCP_RESOURCE_TOOLS,
   MEMORY_NOTICE_SOURCE_KIND,
   READ_TOOLS,
   RECURSIVE_SEARCH_TOOLS,
   UNTRUSTED_PRODUCER_TOOLS,
+  URL_INVISIBLE_CHARS_RE,
 } from '../core/index.ts'
 import { cabinetLogger, getOptionalCtxService, recordCabinetTrace } from './observability.ts'
 import { headlessOverlayRefusal } from './headless-guard.ts'
@@ -311,8 +314,8 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         })
       for (const rawUrl of extractUrlArgs(args)) {
         if (isUrlCoveredByOutboundProxy(rawUrl, process.env)) continue
-        const trimmedUrl = rawUrl.trim()
-        const normalizedCandidate = trimmedUrl.startsWith('//') ? `https:${trimmedUrl}` : rawUrl
+        const cleanedUrl = rawUrl.replace(URL_INVISIBLE_CHARS_RE, '').trim()
+        const normalizedCandidate = toSsrfCheckCandidate(cleanedUrl) ?? cleanedUrl
         const parsedUrl = parseSsrfUrl(normalizedCandidate)
         if (parsedUrl === undefined) continue
         // Skip custom non-network MCP resource URIs (e.g. `crm://deals/123`, `notion://page-abc`) so
@@ -687,6 +690,8 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       deskDir: host.deskDir,
       authorizedDirs: seat.authorizedDirs,
       userHome: host.userHome,
+      dshHome: host.dshHome,
+      dataDir: host.dataDir,
     })
     if (ok) {
       appendIfcAuditEntry(host.dataDir, {
@@ -761,6 +766,79 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     }
   }
 
+  const markPathReadTaint = (
+    agent: NonNullable<ToolExecution['agent']>,
+    toolName: string,
+    args: Record<string, unknown>,
+    reasonSuffix: string,
+  ): void => {
+    const isMcp = toolName.startsWith('mcp__')
+    if (!READ_TOOLS.has(toolName) && !isMcp) return
+    const sid = String(agent.id)
+    const cwd = host.resolveSessionCwd(agent)
+    const seat = host.resolveEffectiveSeat(agent)
+    const privateDirs = host.getConfidentialRootsForTaint(cwd, seat.id)
+    const untrustedDirs = host.getUntrustedRootsForTaint(cwd, seat)
+    const caseFold = process.platform === 'darwin' || process.platform === 'win32'
+    const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
+    const policy = isMcp ? host.evaluateToolPolicy(seat, toolName, args) : undefined
+    const recursiveSearch = RECURSIVE_SEARCH_TOOLS.has(toolName)
+      || (isMcp && policy?.pathSemantics !== 'remote-route')
+    const keyed = extractToolPathArgs(toolName, args, cwd)
+    const pathCandidates = isMcp
+      ? [...new Set([...keyed, ...scanUnkeyedPathCandidates(args).values])]
+      : keyed
+    const before = host.effectiveSessionTaint(sid)
+    let newlyMarked = false
+    let newlyUntrusted = false
+    for (const rawPath of pathCandidates) {
+      const canonical = resolveCanonicalSync(expandTildePath(rawPath, host.userHome), cwd)
+      const directUntrusted = host.isUntrustedReadTarget(canonical, cwd, seat)
+      // BUG-898: symmetric reverse-containment taint for recursive grep/glob over untrusted KB roots.
+      const scopeCoversUntrustedRoot = recursiveSearch
+        && untrustedDirs.some(dir => isInsideDir(fold(dir), fold(canonical)))
+      if (directUntrusted || scopeCoversUntrustedRoot) {
+        host.taint.markUntrusted(sid, directUntrusted ? `untrusted-kb:${rawPath}${reasonSuffix}` : `${toolName}:scope:untrusted:${rawPath}${reasonSuffix}`)
+        taintAncestors(sid, (ancestor) => {
+          host.taint.markUntrusted(ancestor, `subagent:${directUntrusted ? 'untrusted-kb' : `${toolName}:scope:untrusted`}:${rawPath}${reasonSuffix}`)
+        })
+        newlyUntrusted = true
+      }
+      const directHit = host.isConfidentialReadTarget(canonical, cwd, seat.id)
+      // BUG-144(a) + BUG-374: `grep`/`glob` walk the WHOLE subtree they are rooted at. An ancestor of
+      // `shared/confidential/`, any seat's confidential `authorizedDirs`, confidential knowledge
+      // collections, non-external `advisors/<id>/`, or `<dshHome>/sessions/` can surface private content.
+      const scopeCoversSecretRoot = recursiveSearch
+        && privateDirs.some(dir => isInsideDir(fold(dir), fold(canonical)))
+      if (!directHit && !scopeCoversSecretRoot) continue
+      const source = directHit
+        ? `${rawPath}${reasonSuffix}`
+        : `${toolName}:scope:${rawPath}${reasonSuffix}`
+      host.taint.markConfidential(sid, source)
+      taintAncestors(sid, (ancestor) => { host.taint.markConfidential(ancestor, `subagent:${source}`) })
+      newlyMarked = true
+    }
+    if (newlyMarked && !before.confidentialRead) {
+      recordCabinetTrace(agent.session, 'plugin:cabinet/ifc-gate', {
+        kind: 'taint',
+        outcome: 'confidential-marked',
+        seatId: seat.id,
+        toolName,
+        confidentialRead: true,
+        untrustedInput: before.untrustedInput || newlyUntrusted,
+      }, { logger: log })
+    } else if (newlyUntrusted && !before.untrustedInput) {
+      recordCabinetTrace(agent.session, 'plugin:cabinet/ifc-gate', {
+        kind: 'taint',
+        outcome: 'untrusted-marked',
+        seatId: seat.id,
+        toolName,
+        confidentialRead: before.confidentialRead || newlyMarked,
+        untrustedInput: true,
+      }, { logger: log })
+    }
+  }
+
   // 4. Post-execute: taint propagation + write budget in-turn correction (NEVER agent.inject())
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
@@ -781,10 +859,11 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       || errInfo?.code === 'ABORTED_BEFORE_DISPATCH'
 
     if (result.isError) {
-      // BUG-629: remote untrusted tools returning HTTP 4xx/5xx or error payloads enter LLM context.
-      // Propagate taint iff the call actually dispatched (`tools/execute` ran) and was not aborted/missing.
+      // BUG-629 + BUG-964: dispatched tools returning errors still enter LLM context (e.g. HTTP
+      // 4xx/5xx or file-read error excerpts). Propagate both policy and path taint iff dispatched.
       if (dispatchedExecs.has(exec) && !isNonDispatchedLocalError) {
         applyPolicyTaint(exec.agent, exec.name, args, ':error')
+        markPathReadTaint(exec.agent, exec.name, args, ':error')
       }
     }
 
@@ -829,66 +908,9 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       return decision
     }
 
-    // 4a. Taint tracking (native catalog + Sentinel ToolPolicy + path-based read fences)
+    // 4a. Taint tracking (native catalog + Sentinel ToolPolicy + path-based read fences, incl. `mcp__*`)
     applyPolicyTaint(exec.agent, exec.name, args, '')
-    if (READ_TOOLS.has(exec.name)) {
-      const cwd = host.resolveSessionCwd(exec.agent)
-      const seat = host.resolveEffectiveSeat(exec.agent)
-      const privateDirs = host.getConfidentialRootsForTaint(cwd, seat.id)
-      const untrustedDirs = host.getUntrustedRootsForTaint(cwd, seat)
-      const caseFold = process.platform === 'darwin' || process.platform === 'win32'
-      const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
-      const recursiveSearch = RECURSIVE_SEARCH_TOOLS.has(exec.name)
-      const before = host.effectiveSessionTaint(sid)
-      let newlyMarked = false
-      let newlyUntrusted = false
-      for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
-        const canonical = resolveCanonicalSync(expandTildePath(rawPath, host.userHome), cwd)
-        const directUntrusted = host.isUntrustedReadTarget(canonical, cwd, seat)
-        // BUG-898: symmetric reverse-containment taint for recursive grep/glob over untrusted KB roots.
-        const scopeCoversUntrustedRoot = recursiveSearch
-          && untrustedDirs.some(dir => isInsideDir(fold(dir), fold(canonical)))
-        if (directUntrusted || scopeCoversUntrustedRoot) {
-          host.taint.markUntrusted(sid, directUntrusted ? `untrusted-kb:${rawPath}` : `${exec.name}:scope:untrusted:${rawPath}`)
-          taintAncestors(sid, (ancestor) => {
-            host.taint.markUntrusted(ancestor, `subagent:${directUntrusted ? 'untrusted-kb' : `${exec.name}:scope:untrusted`}:${rawPath}`)
-          })
-          newlyUntrusted = true
-        }
-        const directHit = host.isConfidentialReadTarget(canonical, cwd, seat.id)
-        // BUG-144(a) + BUG-374: `grep`/`glob` walk the WHOLE subtree they are rooted at. An ancestor of
-        // `shared/confidential/`, any seat's confidential `authorizedDirs`, confidential knowledge
-        // collections, non-external `advisors/<id>/`, or `<dshHome>/sessions/` can surface private content.
-        const scopeCoversSecretRoot = recursiveSearch
-          && privateDirs.some(dir => isInsideDir(fold(dir), fold(canonical)))
-        if (!directHit && !scopeCoversSecretRoot) continue
-        const source = directHit
-          ? rawPath
-          : `${exec.name}:scope:${rawPath}`
-        host.taint.markConfidential(sid, source)
-        taintAncestors(sid, (ancestor) =>{  host.taint.markConfidential(ancestor, `subagent:${source}`) })
-        newlyMarked = true
-      }
-      if (newlyMarked && !before.confidentialRead) {
-        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
-          kind: 'taint',
-          outcome: 'confidential-marked',
-          seatId: seat.id,
-          toolName: exec.name,
-          confidentialRead: true,
-          untrustedInput: before.untrustedInput || newlyUntrusted,
-        }, { logger: log })
-      } else if (newlyUntrusted && !before.untrustedInput) {
-        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
-          kind: 'taint',
-          outcome: 'untrusted-marked',
-          seatId: seat.id,
-          toolName: exec.name,
-          confidentialRead: before.confidentialRead || newlyMarked,
-          untrustedInput: true,
-        }, { logger: log })
-      }
-    }
+    markPathReadTaint(exec.agent, exec.name, args, '')
 
     const extraPostContexts: Array<ReturnType<typeof createUserMessage>> = []
 

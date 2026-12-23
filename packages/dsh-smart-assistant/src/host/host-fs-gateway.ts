@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { findSupersededKnowledgeFile, findSymlinkBelowRoot, isInsideDir, normalizeSafeRelativeSubpath, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
+import { atomicWriteFileSync, findSupersededKnowledgeFile, findSymlinkBelowRoot, isInsideDir, normalizeSafeRelativeSubpath, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
 
 export interface FencedDeliverableReadInput {
   readonly filePath: string
@@ -235,15 +235,51 @@ export function sha256Text(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
-function loadReceiptsMap(dataDir: string): Record<string, HostVerificationReceipt> {
+type ReceiptsLoadResult =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ok'; readonly map: Record<string, HostVerificationReceipt> }
+  | { readonly kind: 'corrupt'; readonly reason: string }
+
+function loadReceiptsMap(dataDir: string): ReceiptsLoadResult {
   const path = receiptsLedgerPath(dataDir)
-  if (!existsSync(path)) return {}
+  let parentStat: ReturnType<typeof lstatSync>
   try {
-    const raw = JSON.parse(readFileSync(path, 'utf8')) as unknown
-    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
-    return raw as Record<string, HostVerificationReceipt>
-  } catch {
-    return {}
+    parentStat = lstatSync(dirname(path), { throwIfNoEntry: false })
+  } catch (err) {
+    return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
+  }
+  if (parentStat?.isSymbolicLink() === true) {
+    return { kind: 'corrupt', reason: 'verification-receipts.json parent directory is a symbolic link' }
+  }
+  let fileStat: ReturnType<typeof lstatSync>
+  try {
+    fileStat = lstatSync(path, { throwIfNoEntry: false })
+  } catch (err) {
+    return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
+  }
+  if (fileStat === undefined) return { kind: 'absent' }
+  if (fileStat.isSymbolicLink()) {
+    return { kind: 'corrupt', reason: 'verification-receipts.json is a symbolic link' }
+  }
+  if (!fileStat.isFile()) {
+    return { kind: 'corrupt', reason: 'verification-receipts.json is not a regular file' }
+  }
+  let rawText: string
+  try {
+    rawText = readFileSync(path, 'utf8')
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? String((err as { code?: unknown }).code) : undefined
+    if (code === 'ENOENT') return { kind: 'absent' }
+    return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
+  }
+  try {
+    const raw = JSON.parse(rawText) as unknown
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { kind: 'corrupt', reason: 'verification-receipts.json must be a JSON object' }
+    }
+    return { kind: 'ok', map: raw as Record<string, HostVerificationReceipt> }
+  } catch (err) {
+    return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
   }
 }
 
@@ -270,7 +306,13 @@ export function recordHostVerificationReceipt(
   if (relDir === '' || relDir.startsWith('..')) return
 
   const fileName = normalizeReceiptDir(relative(targetDirCanonical, resolvedTargetFile))
-  const ledger = loadReceiptsMap(dataDir)
+  const loaded = loadReceiptsMap(dataDir)
+  if (loaded.kind === 'corrupt') {
+    throw new Error(
+      `verification-receipts.json is corrupt (${loaded.reason}); refusing to overwrite historical receipts until repaired.`,
+    )
+  }
+  const ledger: Record<string, HostVerificationReceipt> = loaded.kind === 'ok' ? { ...loaded.map } : {}
   ledger[relDir] = {
     dir: relDir,
     ...(fileName !== '' && !fileName.startsWith('..') ? { fileName } : {}),
@@ -286,10 +328,7 @@ export function recordHostVerificationReceipt(
   const bounded = Object.fromEntries(entries)
 
   const path = receiptsLedgerPath(dataDir)
-  mkdirSync(dirname(path), { recursive: true })
-  const tmp = `${path}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify(bounded, null, 2)}\n`, 'utf8')
-  renameSync(tmp, path)
+  atomicWriteFileSync(path, `${JSON.stringify(bounded, null, 2)}\n`)
   verificationReceiptsEpoch += 1
 }
 
@@ -303,8 +342,9 @@ export function readMatchingHostVerificationReceipt(
 ): HostVerificationReceipt | undefined {
   const key = normalizeReceiptDir(dir)
   if (key === '') return undefined
-  const ledger = loadReceiptsMap(dataDir)
-  const entry = ledger[key]
+  const loaded = loadReceiptsMap(dataDir)
+  if (loaded.kind !== 'ok') return undefined
+  const entry = loaded.map[key]
   if (entry === undefined || !Array.isArray(entry.rows) || entry.rows.length === 0) return undefined
   // BUG-909: never stamp a receipt recorded for README.md onto a different file (e.g. appendix-draft.md)
   // in the same deliverable directory.
@@ -381,7 +421,11 @@ type IndexDocumentRead =
   | { readonly kind: 'corrupt' }
 
 function readIndexDocument(indexPath: string): IndexDocumentRead {
-  if (!existsSync(indexPath)) return { kind: 'absent' }
+  const parentStat = lstatSync(dirname(indexPath), { throwIfNoEntry: false })
+  if (parentStat?.isSymbolicLink() === true) return { kind: 'corrupt' }
+  const st = lstatSync(indexPath, { throwIfNoEntry: false })
+  if (st === undefined) return { kind: 'absent' }
+  if (st.isSymbolicLink() || !st.isFile()) return { kind: 'corrupt' }
   try {
     const parsed: unknown = parseYaml(readFileSync(indexPath, 'utf8'))
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { kind: 'corrupt' }
@@ -419,7 +463,6 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
     throw new Error(`Invalid knowledge target filename: "${input.fileName}"`)
   }
 
-  mkdirSync(input.targetDir, { recursive: true })
   const indexDir = input.indexDir ?? input.targetDir
   const indexPath = join(indexDir, 'index.yaml')
   const sourceHash = createHash('sha256').update(readFileSync(input.sourceCanonicalPath)).digest('hex')
@@ -437,6 +480,55 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
     throw new Error(`Knowledge index.yaml is corrupt (${indexPath}); refusing to ingest until the index is repaired.`)
   }
   const indexDoc = indexRead.kind === 'ok' ? indexRead : undefined
+
+  // F3 / BUG-968: resolve & validate matching multi-collection entries BEFORE creating dirs,
+  // archiving superseded files, or writing/renaming targetAbsPath onto disk.
+  interface CollectionMatch {
+    readonly itemRec: Record<string, unknown>
+    readonly itemId: string
+    readonly root: string
+    readonly canonicalRoot: string
+  }
+  let matchedCollections: CollectionMatch[] | undefined
+  if (indexDoc !== undefined && input.indexMeta !== undefined && Array.isArray(indexDoc.doc.collections)) {
+    const candidates: CollectionMatch[] = []
+    for (const item of indexDoc.doc.collections) {
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+      const itemRec = item as Record<string, unknown>
+      const itemId = typeof itemRec.id === 'string' ? itemRec.id.trim() : ''
+      // BUG-853: discovery normalizes backslash / dot-segment spellings via
+      // normalizeSafeRelativeSubpath; the trust-root computation must use the same value or a
+      // `market\docs` collection records an escaped `../market/docs/...` untrustedFiles path
+      // that discovery then drops.
+      const rawItemPath = typeof itemRec.path === 'string' && itemRec.path.trim() !== '' ? itemRec.path.trim() : '.'
+      const itemPath = normalizeSafeRelativeSubpath(rawItemPath)
+      if (itemPath === undefined) continue
+      const root = itemPath === '.' ? indexDir : resolve(indexDir, itemPath)
+      candidates.push({ itemRec, itemId, root, canonicalRoot: resolveCanonicalSync(root, indexDir) })
+    }
+    const wantedEntryId = input.indexEntryId ?? ''
+    const idMatches = wantedEntryId !== ''
+      ? candidates.filter(c => c.itemId === wantedEntryId)
+      : []
+    matchedCollections = idMatches
+    if (matchedCollections.length === 0) {
+      // BUG-968: fall back to the deepest canonical collection containing `targetDir`; refuse
+      // fail-closed when neither ID nor canonical path matches any declared collection entry.
+      const targetCanonical = resolveCanonicalSync(input.targetDir, indexDir)
+      const containing = candidates.filter(c => isInsideDir(targetCanonical, c.canonicalRoot))
+      if (containing.length > 0) {
+        const maxLen = Math.max(...containing.map(c => c.canonicalRoot.length))
+        matchedCollections = containing.filter(c => c.canonicalRoot.length === maxLen)
+      }
+    }
+    if (matchedCollections.length === 0) {
+      throw new Error(
+        `No matching collection found in ${indexPath} for indexEntryId="${wantedEntryId}" targetDir="${input.targetDir}"; refusing to ingest without ratcheting classification.`,
+      )
+    }
+  }
+
+  mkdirSync(input.targetDir, { recursive: true })
   const relOf = (abs: string): string => relative(indexDir, abs).replaceAll('\\', '/')
   const fileSources = readStringMap(indexDoc?.doc.fileSources)
   const ext = extname(sanitized)
@@ -559,40 +651,34 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
           changed = true
         }
       }
-      const wantedEntryId = input.indexEntryId ?? ''
-      let trustEntry: Record<string, unknown> = doc
-      let trustRoot = indexDir
-      if (Array.isArray(doc.collections)) {
-        for (const item of doc.collections) {
-          if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
-          const itemRec = item as Record<string, unknown>
-          const itemId = typeof itemRec.id === 'string' ? itemRec.id.trim() : ''
-          // BUG-853: discovery normalizes backslash / dot-segment spellings via
-          // normalizeSafeRelativeSubpath; the trust-root computation must use the same value or a
-          // `market\docs` collection records an escaped `../market/docs/...` untrustedFiles path
-          // that discovery then drops.
-          const rawItemPath = typeof itemRec.path === 'string' && itemRec.path.trim() !== '' ? itemRec.path.trim() : '.'
-          const itemPath = normalizeSafeRelativeSubpath(rawItemPath)
-          if (itemPath === undefined) continue
-          const owns = wantedEntryId !== '' ? itemId === wantedEntryId : itemPath === '.'
-          if (!owns) continue
-          ratchetClassification(itemRec)
-          trustEntry = itemRec
-          trustRoot = itemPath === '.' ? indexDir : resolve(indexDir, itemPath)
+      if (matchedCollections !== undefined) {
+        // F4 / BUG-968: update EVERY matching entry (including duplicate canonical roots).
+        for (const entry of matchedCollections) {
+          ratchetClassification(entry.itemRec)
+          if (meta.trust === 'external-untrusted') {
+            // BUG-676: multi-collection indexes read `untrustedFiles` from the owning entry, relative
+            // to that entry's collection root (not the index root).
+            const ownerRelative = relative(entry.root, targetAbsPath).replaceAll('\\', '/')
+            const existing = Array.isArray(entry.itemRec.untrustedFiles)
+              ? entry.itemRec.untrustedFiles.filter((v): v is string => typeof v === 'string')
+              : []
+            if (!existing.includes(ownerRelative)) {
+              entry.itemRec.untrustedFiles = [...existing, ownerRelative]
+              changed = true
+            }
+          }
         }
       } else {
         ratchetClassification(doc)
-      }
-      if (meta.trust === 'external-untrusted') {
-        // BUG-676: multi-collection indexes read `untrustedFiles` from the owning entry, relative
-        // to that entry's collection root (not the index root).
-        const ownerRelative = relative(trustRoot, targetAbsPath).replaceAll('\\', '/')
-        const existing = Array.isArray(trustEntry.untrustedFiles)
-          ? trustEntry.untrustedFiles.filter((v): v is string => typeof v === 'string')
-          : []
-        if (!existing.includes(ownerRelative)) {
-          trustEntry.untrustedFiles = [...existing, ownerRelative]
-          changed = true
+        if (meta.trust === 'external-untrusted') {
+          const ownerRelative = relative(indexDir, targetAbsPath).replaceAll('\\', '/')
+          const existing = Array.isArray(doc.untrustedFiles)
+            ? doc.untrustedFiles.filter((v): v is string => typeof v === 'string')
+            : []
+          if (!existing.includes(ownerRelative)) {
+            doc.untrustedFiles = [...existing, ownerRelative]
+            changed = true
+          }
         }
       }
       // BUG-793: a byte-identical dedupe is NOT an ownership transfer. Writing fileSources here let

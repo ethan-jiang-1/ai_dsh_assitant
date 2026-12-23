@@ -249,6 +249,16 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-976](BUG-976-kb-index-stale-empty-collection-and-nontransactional-sync.md) | `CabinetKnowledgeIndex.search` 在集合变空时残留旧索引行；`syncFiles` 非事务提前提交 `content_hash` | 2026-12-23 |
 | [BUG-977](BUG-977-sleep-escalation-feeds-on-model-synthesized-memory.md) | `analyzeCrossMatterEscalation` 未排除 `dream`/`reflection` 来源，模型自产记忆可跨轮自我放大为 `SKILL.md` | 2026-12-23 |
 | [BUG-978](BUG-978-snapshot-clamp-splits-surrogate-pairs.md) | `brain/snapshot.ts` 的 `clampSection` 按 UTF-16 码元截断，向冻结系统提示注入孤立高代理对 | 2026-12-23 |
+| [BUG-960](BUG-960-protocol-relative-and-bare-ftp-ssrf-confidential-bypass.md) | 协议相对 IPv4-mapped/十进制/十六进制/`localhost.` URL 与裸 `ftp:`/`ftps:`/`sftp:` 绕过 SSRF 与 `confidentialRead` 门控 | 2026-12-23 |
+| [BUG-961](BUG-961-ssrf-layer2-invisible-proto-rel-and-double-dot-no-proxy-bypass.md) | `//host` 前置隐形字符静默跳过 SSRF Layer 2 DNS 检查，双尾点 `example..` 绕过 `NO_PROXY` 匹配 | 2026-12-23 |
+| [BUG-962](BUG-962-mcp-unkeyed-relative-control-plane-bypass.md) | `looksLikeLocalPath` 漏认 `shared/verification-receipts.json`、`memory-proposals.json`、`commitments.md` 等相对路径，绕过 MCP 控制面写围栏 | 2026-12-23 |
+| [BUG-963](BUG-963-mcp-destructive-verbs-shadowed-by-read-verbs.md) | `classifyMcpToolName` 中宽泛读词掩蔽 `clear`/`destroy`/`wipe`/`erase`/`overwrite` 等破坏性动词，绕过 `fsMode: read-only` | 2026-12-23 |
+| [BUG-964](BUG-964-ifc-hooks-mcp-path-read-and-iserror-taint-gap.md) | `tools/post-execute` 对 `mcp__*` 路径读取与 `READ_TOOLS` 的 `isError: true` 返回均跳过路径污点传导 | 2026-12-23 |
+| [BUG-965](BUG-965-calc-cross-root-symlink-traversal-bypass.md) | `runOfflineCalc` 跟随从一个允许根指向另一允许根的软链，绕过自身软链拒读防线 | 2026-12-23 |
+| [BUG-966](BUG-966-taint-detect-sensitive-brief-anchor-and-corrupt-entry-fail-open.md) | `detectSensitiveBriefPayload` 漏检中文冒号/括号/等号/`file://`/`.env` 敏感路径；`TaintTracker` 静默丢弃单条损坏会话污点 | 2026-12-23 |
+| [BUG-967](BUG-967-write-approver-nested-readonly-and-case-sensitive-lite-ifc.md) | `WriteApproverState` 自动放行写入嵌套 `read` 只读授权子目录，且对小写 `lite-ifc` 升级原因静默放行 | 2026-12-23 |
+| [BUG-968](BUG-968-host-fs-gateway-corrupt-receipts-overwrite-and-multi-col-miss.md) | `recordHostVerificationReceipt` 静默覆写损坏的 `verification-receipts.json`；`ingestFileIntoKnowledgeDir` 多集合未命中 `indexEntryId` 时漏棘轮 | 2026-12-23 |
+| [BUG-969](BUG-969-read-json-array-ledger-parent-symlink-escape.md) | `readJsonArrayLedger` 仅 `lstat` 叶子文件，软链 `shared/` 目录可逃逸 `<cabinetHome>` | 2026-12-23 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |
