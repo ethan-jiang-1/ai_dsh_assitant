@@ -22,8 +22,10 @@ import { fileURLToPath } from 'node:url'
 import {
   LANES,
   discover,
+  assetDisciplineProblems,
   laneViolations,
   testDirectiveProblems,
+  type AssetDisciplineBaseline,
   type TestLane,
 } from './lanes.ts'
 
@@ -444,6 +446,16 @@ function main(): void {
   if (violations.length > 0) {
     fail(`the lane grammar is broken:\n${violations.map(v => `  ${v.rel} (${v.reason})`).join('\n')}`)
     return
+  }
+  // Whole-tree, not per-selection: a new round-named suite in an unselected lane must still fail.
+  const baselinePath = path.join(workspaceRoot, 'checks', 'test', 'asset-discipline.baseline.json')
+  if (fs.existsSync(baselinePath)) {
+    const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8')) as AssetDisciplineBaseline
+    const discipline = assetDisciplineProblems(workspaceRoot, baseline)
+    if (discipline.length > 0) {
+      fail(`test assets must name the invariant they guard:\n${discipline.map(p => `  ${p}`).join('\n')}`)
+      return
+    }
   }
 
   if (options.list) {

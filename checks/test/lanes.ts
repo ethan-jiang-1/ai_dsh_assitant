@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import ts from 'typescript'
 
 export interface TestLane {
   readonly id: string
@@ -440,6 +441,99 @@ export function testDirectiveProblems(rel: string, text: string): string[] {
   }
   if (/\b(?:eslint|oxlint)-disable\b(?!-(?:next-line|line)\b)/.test(comments)) {
     problems.push(`${rel}: forbids file-level eslint/oxlint-disable suppression`)
+  }
+  return problems
+}
+
+/** A suite filename that names an audit round instead of the domain it guards. */
+const ROUND_NAMED = /(?:^|\/)round\d+-[^/]*\.(?:spec|test)\.tsx?$/u
+
+/**
+ * Count `it(...)` / `test(...)` call expressions whose first argument is a string or template
+ * literal starting with a defect id.
+ *
+ * This is an AST walk on purpose. A regex over the source cannot tell a real `it('BUG-123: …')`
+ * call from the same text inside a fixture string that a test writes to disk, so it either
+ * false-positives on fixtures or misses real titles once string literals are blanked. The AST
+ * sees call expressions, so fixture data is inert and every real anchor counts.
+ */
+export function bugAnchoredTitleCount(text: string, fileName: string): number {
+  const sf = ts.createSourceFile(
+    fileName,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  )
+  let count = 0
+  // `it.each([…])('title', fn)` puts the title on the *outer* call, so walk down through chained
+  // calls and property accesses to find whether the root callee is `it` or `test`.
+  const rootedAtTest = (expr: ts.Expression): boolean => {
+    let current: ts.Expression = expr
+    for (;;) {
+      if (ts.isIdentifier(current)) return current.text === 'it' || current.text === 'test'
+      if (ts.isPropertyAccessExpression(current)) { current = current.expression; continue }
+      if (ts.isCallExpression(current)) { current = current.expression; continue }
+      return false
+    }
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const [first] = node.arguments
+      if (rootedAtTest(node.expression) && first !== undefined) {
+        const literal = ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)
+          ? first.text
+          : undefined
+        if (literal !== undefined && /^BUG-\d+/u.test(literal)) count += 1
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return count
+}
+
+/** The on-disk shape `assetDisciplineProblems` compares against. */
+export interface AssetDisciplineBaseline {
+  /** Suite paths whose filename names an audit round rather than a domain. */
+  readonly roundFiles: readonly string[]
+  /** `path → how many it()/test() titles start with a BUG id`. */
+  readonly bugTitledTests: Readonly<Record<string, number>>
+}
+
+export function assetDisciplineProblems(
+  root: string,
+  baseline: AssetDisciplineBaseline,
+): string[] {
+  const problems: string[] = []
+  const allowedRound = new Set(baseline.roundFiles)
+  const remainingBugTitled = new Map(Object.entries(baseline.bugTitledTests))
+
+  for (const rel of walkTests(root)) {
+    if (ROUND_NAMED.test(rel) && !allowedRound.has(rel)) {
+      problems.push(`${rel}: a suite filename must name the domain it guards, not an audit round — rename it and record the round in a comment`)
+    }
+    const titled = bugAnchoredTitleCount(fs.readFileSync(path.join(root, rel), 'utf8'), rel)
+    if (titled === 0) continue
+    const allowance = remainingBugTitled.get(rel) ?? 0
+    if (titled > allowance) {
+      problems.push(
+        `${rel}: ${titled} test title(s) start with a BUG id (baseline allows ${allowance}) — `
+        + 'name the invariant the test guards and keep the defect id in a comment',
+      )
+    }
+    remainingBugTitled.set(rel, Math.max(0, allowance - titled))
+  }
+
+  for (const [rel, left] of remainingBugTitled) {
+    if (left > 0) {
+      problems.push(`${rel}: baseline still allows ${left} BUG-titled test(s) that no longer exist — prune checks/test/asset-discipline.baseline.json`)
+    }
+  }
+  for (const rel of baseline.roundFiles) {
+    if (!fs.existsSync(path.join(root, rel))) {
+      problems.push(`${rel}: round-named suite in checks/test/asset-discipline.baseline.json no longer exists — prune the entry`)
+    }
   }
   return problems
 }

@@ -3,11 +3,11 @@
  */
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { installDefectConsoleGuard, takeDefectConsoleHits } from '../../checks/test/preload.ts'
-import { afterEach, describe, expect, it } from 'vitest'
-import { misdeclaration, testCount, testDirectiveProblems } from '../../checks/test/lanes.ts'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { assetDisciplineProblems, misdeclaration, testCount, testDirectiveProblems } from '../../checks/test/lanes.ts'
 import {
   builtPackageStalenessProblems,
   evaluateVitestReport,
@@ -361,5 +361,101 @@ describe('defect-shaped console guard', () => {
 
     uninstall()
     expect(takeDefectConsoleHits()).toEqual([])
+  })
+})
+
+describe('asset discipline ratchet (test assets name invariants, not rounds or defect ids)', () => {
+  const TMP_BASE = fileURLToPath(new URL('../../runtime/tmp/vitest/asset-discipline', import.meta.url))
+  let root = ''
+  beforeEach(() => {
+    mkdirSync(TMP_BASE, { recursive: true })
+    root = mkdtempSync(join(TMP_BASE, 'discipline-'))
+  })
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const write = (rel: string, text: string): void => {
+    const full = join(root, rel)
+    mkdirSync(dirname(full), { recursive: true })
+    writeFileSync(full, text, 'utf8')
+    return undefined
+  }
+  const empty = { roundFiles: [] as string[], bugTitledTests: {} as Record<string, number> }
+
+  it('flags a new round-named suite and an instance-anchored title', () => {
+    write('tests/core/round9-thing.spec.ts', "it('works', () => {})\n")
+    write('tests/core/domain.spec.ts', "it('BUG-123: repro', () => {})\n")
+    const problems = assetDisciplineProblems(root, empty)
+    expect(problems.some(p => p.includes('round9-thing.spec.ts') && p.includes('not an audit round'))).toBe(true)
+    expect(problems.some(p => p.includes('domain.spec.ts') && p.includes('1 test title(s) start with a BUG id'))).toBe(true)
+  })
+
+  it('accepts a domain-named suite whose defect id lives in a comment', () => {
+    write('tests/core/domain.spec.ts', "// guards BUG-123\nit('rejects an unknown enum', () => {})\n")
+    expect(assetDisciplineProblems(root, empty)).toEqual([])
+  })
+
+  it('lets a grandfathered entry through, then demands it be pruned once the title is gone', () => {
+    write('tests/core/round1-legacy.spec.ts', "it('BUG-1: x', () => {})\n")
+    const live = { roundFiles: ['tests/core/round1-legacy.spec.ts'], bugTitledTests: { 'tests/core/round1-legacy.spec.ts': 1 } }
+    expect(assetDisciplineProblems(root, live)).toEqual([])
+
+    write('tests/core/round1-legacy.spec.ts', "it('rejects an unknown enum', () => {})\n")
+    const pruned = assetDisciplineProblems(root, live)
+    expect(pruned.some(p => p.includes('baseline still allows 1 BUG-titled test(s)'))).toBe(true)
+  })
+
+  it('flags a baseline entry whose suite no longer exists', () => {
+    write('tests/core/keep.spec.ts', "it('works', () => {})\n")
+    const stale = { roundFiles: ['tests/core/gone.spec.ts'], bugTitledTests: {} }
+    expect(assetDisciplineProblems(root, stale).some(p => p.includes('no longer exists'))).toBe(true)
+  })
+
+  it('ignores an id in the middle of a title and a commented-out one, and counts only the leading anchor', () => {
+    write('tests/core/domain.spec.ts', [
+      "// it('BUG-1: commented out', () => {})",
+      "it('rejects BUG-1 shaped input', () => {})",
+      "it('guards the fence', () => {})",
+      '',
+    ].join('\n'))
+    expect(assetDisciplineProblems(root, empty)).toEqual([])
+
+    // One anchored title is still one problem; the middle-of-title id above is not an anchor.
+    write('tests/core/domain.spec.ts', "it('BUG-7: anchored', () => {})\nit('mentions BUG-7 mid title', () => {})\n")
+    const anchored = assetDisciplineProblems(root, empty)
+    expect(anchored).toHaveLength(1)
+    expect(anchored[0]).toContain('1 test title(s) start with a BUG id')
+  })
+
+  it('counts an anchor inside a template or double-quoted title, not just single quotes', () => {
+    write('tests/core/domain.spec.ts', 'it("BUG-3: double", () => {})\nit(`BUG-4: template`, () => {})\n')
+    expect(assetDisciplineProblems(root, empty)).toHaveLength(1)
+  })
+
+  it('does not mistake an anchored title written as fixture data for a real test title', () => {
+    // This file itself contains these strings; a regex over the source counts them, an AST does not.
+    write('tests/core/domain.spec.ts', [
+      "const fixture = \"it('BUG-9: written to disk', () => {})\"",
+      "it('guards the fence', () => {})",
+      '',
+    ].join('\n'))
+    expect(assetDisciplineProblems(root, empty)).toEqual([])
+  })
+
+  it('counts a real anchor that sits next to fixture data in the same file', () => {
+    write('tests/core/domain.spec.ts', [
+      "const fixture = \"it('BUG-9: written to disk', () => {})\"",
+      "it('BUG-8: a real anchored title', () => {})",
+      '',
+    ].join('\n'))
+    const problems = assetDisciplineProblems(root, empty)
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('1 test title(s) start with a BUG id')
+  })
+
+  it('counts it.each / test.for anchors too', () => {
+    write('tests/core/domain.spec.ts', "it.each([1, 2])('BUG-5: %i', () => {})\ntest.for([1])('BUG-6: %i', () => {})\n")
+    expect(assetDisciplineProblems(root, empty)).toHaveLength(1)
   })
 })
