@@ -10,7 +10,13 @@
 import { existsSync } from 'node:fs'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
-import { isForbiddenAuthorizedDir, resolveCanonicalSync, type ExternalRootBoundaries } from '../ifc/paths.ts'
+import {
+  credentialSegmentOf,
+  isForbiddenAuthorizedDir,
+  resolveCanonicalSync,
+  SENSITIVE_USER_ENTRIES,
+  type ExternalRootBoundaries,
+} from '../ifc/paths.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
@@ -39,6 +45,28 @@ import {
 export const CABINET_MANIFEST_FILE = 'cabinet.yaml'
 
 export const SEAT_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/u
+const PACKAGE_PACK_SPEC_RE = /^(@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*|[a-z0-9][a-z0-9._-]*)(?::([a-z0-9][a-z0-9-]{0,47}))?$/u
+
+/** Parsed `<pkgName>` or `<pkgName>:<pack-id>` companion blueprint pack spec (shared by store & pack). */
+export interface ParsedPackagePackSpec {
+  readonly packageName: string
+  readonly packId?: string
+}
+
+/**
+ * Parse a companion npm package blueprint pack specification (`@scope/pkg`, `@scope/pkg:pack-id`,
+ * or `pkg:pack-id`; unscoped bare `pkg` is permitted only when `allowUnscoped` is true).
+ */
+export function parsePackagePackSpec(raw: string, allowUnscoped = false): ParsedPackagePackSpec | undefined {
+  if (!allowUnscoped && !raw.startsWith('@') && !raw.includes(':')) return undefined
+  if (raw.includes('..') || raw.includes('\\')) return undefined
+  const m = PACKAGE_PACK_SPEC_RE.exec(raw)
+  if (m?.[1] === undefined) return undefined
+  return {
+    packageName: m[1],
+    ...(m[2] !== undefined ? { packId: m[2] } : {}),
+  }
+}
 const MANIFEST_KEYS = new Set(['schemaVersion', 'revision', 'activePack', 'deskDir', 'seats', '$schema'])
 const SEAT_KEYS = new Set([
   '$schema',
@@ -377,8 +405,14 @@ export function validateCabinetManifest(
   if (typeof raw.revision !== 'number' || !Number.isSafeInteger(raw.revision) || raw.revision < 0) {
     return corrupt('cabinet.yaml revision must be a non-negative safe integer')
   }
-  if (raw.activePack !== undefined && (typeof raw.activePack !== 'string' || !SEAT_ID_RE.test(raw.activePack.trim()))) {
-    return corrupt('cabinet.yaml activePack must be a valid kebab-case identifier when specified')
+  if (raw.activePack !== undefined) {
+    const trimmedPack = typeof raw.activePack === 'string' ? raw.activePack.trim() : ''
+    if (
+      trimmedPack === ''
+      || (!SEAT_ID_RE.test(trimmedPack) && parsePackagePackSpec(trimmedPack, false) === undefined)
+    ) {
+      return corrupt('cabinet.yaml activePack must be a valid kebab-case identifier or <pkg>[:<pack-id>] package spec when specified')
+    }
   }
   if (raw.deskDir !== undefined && (typeof raw.deskDir !== 'string' || raw.deskDir.trim() === '' || !isAbsolute(raw.deskDir))) {
     return corrupt('cabinet.yaml deskDir must be an absolute path when specified')
@@ -454,17 +488,21 @@ export class RevisionConflictError extends Error {
 /**
  * Atomically persist `<dataDir>/cabinet.yaml` guarded by optimistic concurrency (`expectedRevision`).
  * Increments `revision` by 1 on commit. Refuses to overwrite a corrupt manifest on disk.
+ * Enforces `boundaries` (defaulting to `{ dataDir: resolve(dataDir) }`, matching
+ * `loadEffectiveCabinetManifest`) so invalid roots cannot be persisted (BUG-983).
  */
 export function saveCabinetManifest(
   dataDir: string,
   nextManifest: CabinetManifest,
   expectedRevision: number,
+  boundaries?: ExternalRootBoundaries,
 ): CabinetManifest {
-  const validated = validateCabinetManifest(nextManifest)
+  const scoped: ExternalRootBoundaries = boundaries ?? { dataDir: resolve(dataDir) }
+  const validated = validateCabinetManifest(nextManifest, scoped)
   if (validated.kind !== 'ok') {
     throw new Error(`refusing to write invalid cabinet.yaml: ${validated.kind === 'corrupt' ? validated.reason : validated.kind}`)
   }
-  const existing = loadCabinetManifest(dataDir)
+  const existing = loadCabinetManifest(dataDir, scoped)
   if (existing.kind === 'corrupt') {
     throw new Error(`refusing to overwrite corrupt cabinet.yaml: ${existing.reason}`)
   }
@@ -562,9 +600,16 @@ function canonicalOrResolved(inputPath: string): string {
   return resolveCanonicalSync(inputPath, process.cwd())
 }
 
+function normalizePathForCompare(p: string): string {
+  const abs = resolve(p)
+  return process.platform === 'darwin' || process.platform === 'win32' ? abs.toLowerCase() : abs
+}
+
 function isSameOrInside(target: string, root: string): boolean {
-  const normalizedRoot = root.endsWith(sep) ? root.slice(0, -1) : root
-  return target === normalizedRoot || target.startsWith(`${normalizedRoot}${sep}`)
+  const t = normalizePathForCompare(target)
+  const r = normalizePathForCompare(root)
+  const normalizedRoot = r.endsWith(sep) && r.length > 1 ? r.slice(0, -1) : r
+  return t === normalizedRoot || t.startsWith(`${normalizedRoot}${sep}`)
 }
 
 export interface ValidateDeskDirContext {
@@ -614,7 +659,8 @@ export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirConte
   const dshHome = canonicalOrResolved(ctx.dshHome)
   const userHome = canonicalOrResolved(ctx.userHome)
 
-  if (canonical === userHome || canonical === dshHome) {
+  const canonicalNorm = normalizePathForCompare(canonical)
+  if (canonicalNorm === normalizePathForCompare(userHome) || canonicalNorm === normalizePathForCompare(dshHome)) {
     return {
       ok: false,
       errorCode: 'root_home',
@@ -623,11 +669,21 @@ export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirConte
     }
   }
 
-  const forbiddenRoots: Array<{ root: string; label: string; reason: 'sessions' | 'credentials' | 'plugin_package' }> = [
+  const forbiddenRoots: Array<{
+    root: string
+    label: string
+    reason: 'sessions' | 'credentials' | 'plugin_package' | 'reserved_subdir'
+  }> = [
     { root: join(dshHome, 'sessions'), label: 'DSH sessions directory', reason: 'sessions' },
-    { root: join(userHome, '.ssh'), label: 'SSH credentials directory (~/.ssh)', reason: 'credentials' },
-    { root: join(userHome, '.aws'), label: 'AWS credentials directory (~/.aws)', reason: 'credentials' },
-    { root: join(userHome, '.gnupg'), label: 'GPG credentials directory (~/.gnupg)', reason: 'credentials' },
+    // BUG-984: DSH runtime subdirectories and `.credentials*` are never valid desk workspaces.
+    { root: join(dshHome, 'attachments'), label: 'DSH attachments directory', reason: 'reserved_subdir' },
+    { root: join(dshHome, 'agents'), label: 'DSH agents directory', reason: 'reserved_subdir' },
+    { root: join(dshHome, '.credentials'), label: 'DSH credentials path (<dshHome>/.credentials*)', reason: 'credentials' },
+    ...SENSITIVE_USER_ENTRIES.map(entry => ({
+      root: join(userHome, entry.rel),
+      label: `credentials path (${entry.label})`,
+      reason: 'credentials' as const,
+    })),
   ]
   if (ctx.packageDir !== undefined) {
     forbiddenRoots.push({ root: canonicalOrResolved(ctx.packageDir), label: 'plugin package directory', reason: 'plugin_package' })
@@ -645,10 +701,25 @@ export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirConte
     }
   }
 
+  // BUG-984: reject credential path segments anywhere (`.ssh`, `.aws`, `.gnupg`, `.netrc`, etc.)
+  // and `.credentials*` (case-insensitive) such as `<dshHome>/.credentials.json` or `.credentials-bak`.
+  const credSeg = credentialSegmentOf(canonical)
+  const hasDotCredentials = canonical.split(/[/\\]/u).some(seg => seg.toLowerCase().startsWith('.credentials'))
+  if (credSeg !== undefined || hasDotCredentials) {
+    const label = credSeg ?? '.credentials*'
+    return {
+      ok: false,
+      errorCode: 'forbidden_root',
+      forbiddenReason: 'credentials',
+      error: `Desk directory "${candidatePath}" conflicts with forbidden credential path "${label}". Choose a dedicated clean directory.`,
+      warnings: [],
+    }
+  }
+
   // BUG-161: the desk workspace must be disjoint from the cabinet data directory. Adopting
   // `<cabinetHome>` (or its ancestor) would hand every seat the confidential vault as its cwd.
   const cabinetHome = canonicalOrResolved(ctx.dataDir ?? join(dshHome, 'cabinet'))
-  if (canonical === cabinetHome || isSameOrInside(cabinetHome, canonical)) {
+  if (canonicalNorm === normalizePathForCompare(cabinetHome) || isSameOrInside(cabinetHome, canonical)) {
     return {
       ok: false,
       errorCode: 'forbidden_root',

@@ -7,6 +7,7 @@
  *
  * @module src/core/roster/deliverable-contract
  */
+import { scanMarkdownLines } from '../verify/markdown-scan.ts'
 import { DELIVERABLES_ROOT } from '../verify/reader.ts'
 import type { DeliverableContractState } from '../types.ts'
 
@@ -70,16 +71,42 @@ function stripNegatedTerminalMarkers(text: string): string {
   return text.replace(NEGATED_TERMINAL_CN_RE, ' ').replace(NEGATED_TERMINAL_EN_RE, ' ')
 }
 
+function extractUnfencedText(text: string): { readonly full: string; readonly header: string } {
+  const unfenced: string[] = []
+  const header: string[] = []
+  let pastHeader = false
+  let seenContent = false
+  for (const entry of scanMarkdownLines(text)) {
+    if (entry.inFence) continue
+    unfenced.push(entry.raw)
+    if (!pastHeader) {
+      if (seenContent && /^#{1,6}\s+/u.test(entry.trimmed)) pastHeader = true
+      else {
+        header.push(entry.raw)
+        if (entry.trimmed !== '') seenContent = true
+      }
+    }
+  }
+  return { full: unfenced.join('\n'), header: header.join('\n') }
+}
+
 /**
- * BUG-452: True when a deliverable explicitly declares itself closed, archived, voided, or
- * superseded (either on its primary `状态:` line or via a self-voiding banner). Closed/voided
- * bundles must never stay in `review` or feed stale rows into「等你拍板」.
+ * BUG-452 / BUG-982: True when a deliverable explicitly declares itself closed, archived, voided,
+ * or superseded (on its header `状态:` line or via a header-level self-voiding banner outside
+ * fenced code blocks). An explicit `draft`/`review` header declaration is never overridden by a
+ * void banner in body prose or historical notes, and a body `状态：草稿` line never suppresses a
+ * header void banner.
  */
 export function isDeliverableClosedOrVoid(text: string): boolean {
   if (text.trim() === '') return false
-  const explicit = STATE_LINE_RE.exec(text)?.[1]
-  if (explicit !== undefined && CLOSED_STATE_RE.test(stripNegatedTerminalMarkers(explicit))) return true
-  return CLOSED_BANNER_RE.test(text)
+  const { header } = extractUnfencedText(text)
+  const explicit = STATE_LINE_RE.exec(header)?.[1]
+  if (explicit !== undefined) {
+    if (CLOSED_STATE_RE.test(stripNegatedTerminalMarkers(explicit))) return true
+    const explicitState = classifySnippet(explicit, true)
+    if (explicitState === 'draft' || explicitState === 'review') return false
+  }
+  return CLOSED_BANNER_RE.test(header)
 }
 
 function classifySnippet(text: string, allowBareReviewWord: boolean): DeliverableContractState | undefined {
@@ -107,12 +134,13 @@ function classifySnippet(text: string, allowBareReviewWord: boolean): Deliverabl
 export function classifyDeliverableText(text: string): DeliverableContractState | undefined {
   if (text.trim() === '') return undefined
   if (isDeliverableClosedOrVoid(text)) return 'confirmed'
-  const explicit = STATE_LINE_RE.exec(text)?.[1]
+  const { full } = extractUnfencedText(text)
+  const explicit = STATE_LINE_RE.exec(full)?.[1]
   if (explicit !== undefined) {
     const fromLine = classifySnippet(explicit, true)
     if (fromLine !== undefined) return fromLine
   }
-  return classifySnippet(text, false)
+  return classifySnippet(full, false)
 }
 
 /**

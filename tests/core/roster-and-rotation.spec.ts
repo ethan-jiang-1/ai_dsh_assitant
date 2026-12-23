@@ -10,6 +10,7 @@ import {
   bootstrapCabinetHome,
   buildFrozenPromptSnapshot,
   checkHardGuardSync,
+  classifyDeliverableText,
   cloneSeatSafe,
   compilePackDirectory,
   executeDeskRelocation,
@@ -18,6 +19,7 @@ import {
   findMatterBySessionId,
   findRoutineByQuery,
   findSeatBindingInMatters,
+  isDeliverableClosedOrVoid,
   isMatterWithinContinuationWindow,
   MATTER_ARCHIVE_WINDOW_MS,
   formatCabinetInspection,
@@ -1275,5 +1277,152 @@ describe('P1 explicit blueprint packs, .pack-lock.json anti-resurrection, struct
     expect(isMatterWithinContinuationWindow(outside, baseMs)).toBe(false)
     expect(isMatterWithinContinuationWindow(activeOld, baseMs)).toBe(true)
     expect(isMatterWithinContinuationWindow(mk(4, 'archived', 'not-a-date'), baseMs)).toBe(false)
+  })
+
+  it('BUG-982..986: protects draft state from void banners, enforces save boundaries & package activePack, blocks DSH runtime desks, preserves routines on drift, and retires disabled seat sessions on relocation', async () => {
+    // BUG-982: fenced or historical "作废" must not override explicit 状态：草稿
+    const fencedDraft = '状态：草稿\n\n```\n本方案已作废\n```\n'
+    const historyDraft = '状态：草稿\n\n## 历史说明\n本方案已作废（旧版），当前为新草案待主人拍板。\n'
+    expect(isDeliverableClosedOrVoid(fencedDraft)).toBe(false)
+    expect(classifyDeliverableText(fencedDraft)).toBe('draft')
+    expect(isDeliverableClosedOrVoid(historyDraft)).toBe(false)
+    expect(classifyDeliverableText(historyDraft)).toBe('draft')
+    // Review fix (5): header void banner beats body `状态：草稿`; frontmatter `状态：草稿` stays draft
+    const headerBannerBodyDraft = '# 标题\n⛔ 本方案已作废\n\n## 历史记录\n状态：草稿\n'
+    expect(isDeliverableClosedOrVoid(headerBannerBodyDraft)).toBe(true)
+    expect(classifyDeliverableText(headerBannerBodyDraft)).toBe('confirmed')
+    const frontmatterDraft = '---\n状态：草稿\n---\n# 标题\n⛔ 本方案已作废\n'
+    expect(isDeliverableClosedOrVoid(frontmatterDraft)).toBe(false)
+    expect(classifyDeliverableText(frontmatterDraft)).toBe('draft')
+
+    // BUG-983: saveCabinetManifest enforces boundaries, and validateCabinetManifest accepts package activePack
+    const root = makeTemp()
+    const userHome = join(root, 'user')
+    const dshHome = join(root, 'dsh')
+    const dataDir = join(dshHome, 'cabinet')
+    for (const d of [userHome, join(dshHome, 'sessions'), join(dshHome, 'attachments'), join(dshHome, 'agents'), join(dshHome, '.credentials'), dataDir]) {
+      mkdirSync(d, { recursive: true })
+    }
+    const baseSeat: SeatSpec = { ...SAMPLE_SEAT, id: 'alpha', authorizedDirs: [], canDispatch: false, canConsult: [], currentSessionId: undefined }
+    expect(() => saveCabinetManifest(dataDir, {
+      schemaVersion: 1,
+      revision: 0,
+      seats: [{ ...baseSeat, authorizedDirs: [{ path: join(dshHome, 'sessions'), mode: 'read-write' }] }],
+    }, 0, { userHome, dshHome, dataDir })).toThrow(/sessions/i)
+    expect(() => saveCabinetManifest(dataDir, {
+      schemaVersion: 1,
+      revision: 0,
+      seats: [{ ...baseSeat, authorizedDirs: [{ path: join(dataDir, 'advisors'), mode: 'read' }] }],
+    }, 0)).toThrow(/advisors/i)
+
+    expect(validateCabinetManifest({
+      schemaVersion: 1,
+      revision: 0,
+      activePack: '@acme/my-cabinet:exec',
+      seats: [baseSeat],
+    }).kind).toBe('ok')
+    expect(validateCabinetManifest({
+      schemaVersion: 1,
+      revision: 0,
+      activePack: 'my-pkg:exec',
+      seats: [baseSeat],
+    }).kind).toBe('ok')
+    expect(validateCabinetManifest({
+      schemaVersion: 1,
+      revision: 0,
+      activePack: '../evil',
+      seats: [baseSeat],
+    }).kind).toBe('corrupt')
+
+    // BUG-984: validateDeskDir blocks attachments, agents, .credentials*, and all SENSITIVE_USER_ENTRIES
+    const deskCtx = { dshHome, userHome, dataDir }
+    expect(validateDeskDir(join(dshHome, 'attachments'), deskCtx).ok).toBe(false)
+    expect(validateDeskDir(join(dshHome, 'agents'), deskCtx).ok).toBe(false)
+    expect(validateDeskDir(join(dshHome, '.credentials'), deskCtx).ok).toBe(false)
+    expect(validateDeskDir(join(dshHome, '.credentials.json'), deskCtx).ok).toBe(false)
+    expect(validateDeskDir(join(userHome, '.netrc'), deskCtx).ok).toBe(false)
+    expect(validateDeskDir(join(userHome, '.config', 'gh'), deskCtx).ok).toBe(false)
+    // Review fix (3): case-insensitive rejection for nonexistent uppercase paths on macOS/Windows
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      expect(validateDeskDir(join(dshHome, 'AGENTS'), deskCtx).ok).toBe(false)
+      expect(validateDeskDir(join(dshHome, 'SESSIONS'), deskCtx).ok).toBe(false)
+      expect(validateDeskDir(join(userHome, '.CONFIG', 'GH'), deskCtx).ok).toBe(false)
+      expect(validateDeskDir(join(userHome, '.DOCKER', 'CONFIG.JSON'), deskCtx).ok).toBe(false)
+    }
+
+    // BUG-985: writeSeatYaml preserves valid embedded routines even when existing seat.yaml has an unknown field
+    const seatDir = join(dataDir, 'advisors', 'alpha')
+    mkdirSync(seatDir, { recursive: true })
+    writeFileSync(join(seatDir, 'seat.yaml'), [
+      'id: alpha',
+      'displayName: Alpha',
+      'roleSummary: Analyst',
+      'preset: cabinet-general',
+      'clearance: internal',
+      'canDispatch: false',
+      'canConsult: []',
+      'authorizedDirs: []',
+      'skills: []',
+      'badge: A',
+      'color: "#2563eb"',
+      'unknownCustomField: 123',
+      'routines:',
+      '  - id: daily-brief',
+      '    title: Daily Brief',
+      '    trigger: manual',
+      '    triggerLabel: Manual',
+      '    prompt: Summarize today.',
+      '    enabled: false',
+      '',
+    ].join('\n'), 'utf8')
+    writeSeatYaml(dataDir, baseSeat)
+    expect(readFileSync(join(seatDir, 'seat.yaml'), 'utf8')).toContain('daily-brief')
+
+    // BUG-986: executeDeskRelocation appends disabled seat currentSessionId to retiredSessionIds in BOTH branches
+    const makeRelocPorts = () => {
+      let saved: CabinetManifest | undefined
+      let nextIdx = 0
+      const ports: RotationPorts = {
+        ensureWorkspace: async () => ({ id: 'ws-new' }),
+        createSession: async () => ({ sessionId: `s-new-${++nextIdx}` }),
+        renameSession: async () => {},
+        pinSession: async () => {},
+        listSchedules: async () => [],
+        createSchedule: async () => ({ id: 'sch-1' }),
+        deleteSchedule: async () => ({ deleted: true }),
+        archiveSession: async () => {},
+        saveManifest: (m) => { saved = { ...m, revision: m.revision + 1 }; return saved },
+      }
+      return { ports, getSaved: () => saved }
+    }
+
+    const activePlusDisabled: CabinetManifest = {
+      schemaVersion: 1,
+      revision: 1,
+      seats: [
+        { ...baseSeat, id: 'act', currentSessionId: 's-act-old', retiredSessionIds: ['s-act-old'], primary: true },
+        { ...baseSeat, id: 'dis', disabled: true, currentSessionId: 's-disabled-old', retiredSessionIds: ['s-older'] },
+      ],
+    }
+    const r1 = makeRelocPorts()
+    await executeDeskRelocation(r1.ports, { manifest: activePlusDisabled, targetDeskDir: join(root, 'new-desk-1') })
+    const actAfter1 = r1.getSaved()?.seats.find(s => s.id === 'act')
+    expect(actAfter1?.retiredSessionIds).toEqual(['s-act-old'])
+    const disAfter1 = r1.getSaved()?.seats.find(s => s.id === 'dis')
+    expect(disAfter1?.currentSessionId).toBeUndefined()
+    expect(disAfter1?.retiredSessionIds).toEqual(['s-older', 's-disabled-old'])
+
+    const onlyDisabled: CabinetManifest = {
+      schemaVersion: 1,
+      revision: 2,
+      seats: [
+        { ...baseSeat, id: 'dis', disabled: true, currentSessionId: 's-disabled-only' },
+      ],
+    }
+    const r2 = makeRelocPorts()
+    await executeDeskRelocation(r2.ports, { manifest: onlyDisabled, targetDeskDir: join(root, 'new-desk-2') })
+    const disAfter2 = r2.getSaved()?.seats.find(s => s.id === 'dis')
+    expect(disAfter2?.currentSessionId).toBeUndefined()
+    expect(disAfter2?.retiredSessionIds).toEqual(['s-disabled-only'])
   })
 })

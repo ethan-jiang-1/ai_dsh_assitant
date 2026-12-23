@@ -261,6 +261,18 @@ export function exportSeatPackage(options: {
     'canConsult',
     'retiredSessionIds',
   ]
+  // BUG-979: refuse symlinked or non-regular knowledge/index.yaml BEFORE creating outDir so a
+  // refused export never leaks external file contents or leaves a partial package directory behind.
+  if (options.includePublicKnowledge !== false) {
+    const rawKbDir = resolve(join(dataDir, 'advisors', source.id, 'knowledge'))
+    const kbBasePre = resolveCanonicalSync(rawKbDir, dataDir)
+    const rootIndexPre = join(kbBasePre, 'index.yaml')
+    const rootIdxSt = lstatSync(rootIndexPre, { throwIfNoEntry: false })
+    if (rootIdxSt !== undefined && (rootIdxSt.isSymbolicLink() || !rootIdxSt.isFile())) {
+      return corrupt(`refusing to export symlink or non-regular knowledge/index.yaml for seat "${source.id}"`)
+    }
+  }
+
   // BUG-868: exporting into a reused directory used to merge stale files (another seat's
   // private skill could remain after `seat-package.yaml` was rewritten for this seat). Require
   // an absent or empty directory instead of silently merging package-owned trees.
@@ -318,7 +330,11 @@ export function exportSeatPackage(options: {
       // Copy root index.yaml only after at least one non-excluded collection file is exported
       // (avoid dangling knowledge/index.yaml with includesKnowledge: true when all subtrees are excluded).
       const rootIndex = join(kbBase, 'index.yaml')
-      const hasRootIndex = existsSync(rootIndex)
+      const rootIndexSt = lstatSync(rootIndex, { throwIfNoEntry: false })
+      if (rootIndexSt !== undefined && (rootIndexSt.isSymbolicLink() || !rootIndexSt.isFile())) {
+        return corrupt(`refusing to export symlink or non-regular knowledge/index.yaml for seat "${source.id}"`)
+      }
+      const hasRootIndex = rootIndexSt !== undefined
       const copyExcluded = hasRootIndex
         ? new Set([...excludedDirs, normExcludedKey(rootIndex)])
         : excludedDirs
@@ -521,7 +537,7 @@ export function importSeatPackage(options: {
   copySafeTree(join(packageDir, 'skills'), join(advisorDir, 'skills'), `advisors/${targetId}/skills`, written)
   copySafeTree(join(packageDir, 'knowledge'), join(advisorDir, 'knowledge'), `advisors/${targetId}/knowledge`, written)
 
-  saveCabinetManifest(dataDir, validated.value, loaded.value.revision)
+  saveCabinetManifest(dataDir, validated.value, loaded.value.revision, options.boundaries)
   if (connectedToPrimary && primary !== undefined) {
     const updatedPrimary = nextSeats.find(s => s.id === primary.id)
     if (updatedPrimary !== undefined && existsSync(join(dataDir, 'advisors', primary.id, SEAT_MANIFEST_FILE))) {

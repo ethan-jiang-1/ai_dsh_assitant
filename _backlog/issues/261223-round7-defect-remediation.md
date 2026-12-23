@@ -19,7 +19,7 @@ opened: 2026-12-23
 - [x] **S1（4 项 P0 隔离与元门禁）**：`BUG-956`、`BUG-957`、`BUG-958`、`BUG-959` 全部修复、通过对抗复核并归档。
 - [x] **S2（IFC / SSRF / Calc / ToolPolicy / Safety）**：`BUG-960`–`BUG-969` 全部修复、通过对抗复核并归档。
 - [x] **S3（Brain / Dream / Growth / Knowledge）**：`BUG-970`–`BUG-978` 全部修复、通过对抗复核并归档。
-- [ ] **S4（Roster / Portability / Pack / Verify）**：`BUG-979`–`BUG-987` 全部修复、通过对抗复核并归档。
+- [x] **S4（Roster / Portability / Pack / Verify）**：`BUG-979`–`BUG-987` 全部修复、通过对抗复核并归档。
 - [ ] **S5（Host Routes / Coordinators / Roster Bridge）**：`BUG-988`–`BUG-995` 全部修复、通过对抗复核并归档。
 - [ ] **S6（Client UI / Dual Projection / Concurrency）**：`BUG-996`–`BUG-1004` 全部修复、通过对抗复核并归档。
 - [ ] **S7（Meta-Gates / Eval / Probes / Toolchain）**：`BUG-1005`–`BUG-1013` 全部修复、通过对抗复核并归档。
@@ -33,7 +33,7 @@ opened: 2026-12-23
 | S1 | `BUG-956`–`BUG-959`（4 P0） | `brain-routes` · `brain-hooks` · `client` · `core/knowledge` · `core/roster/portability` · `probes/diagnose/nightly-invariants` | 已完成 | fresh-context 对抗复核（dc9c0c95）发现 6 项问题→修绿→5 套不变量测试全绿；`host-fs-gateway.ts` `readIndexDocument` 软链对账并入 S2 收口 |
 | S2 | `BUG-960`–`BUG-969`（10 P1） | `core/ifc/*` · `core/safety/fs.ts` · `host/ifc-hooks.ts` · `host/host-fs-gateway.ts` · `host/service.ts` | 已完成 | fresh-context 复核（24362a27）检出 F1-F7→修绿；含 `readIndexDocument` 软链与 `service.ts:394` 边界透传；103/104 + `BUG-372`/`BUG-900` 4/4 |
 | S3 | `BUG-970`–`BUG-978`（9 P1） | `core/brain/*` · `core/dream/*` · `core/growth/*` · `core/knowledge/index-engine.ts` | 已完成 | fresh-context 复核（42c9d3c4）检出 6 项问题→修绿（76/76 + `round4-r5-growth-dream-memory` 10/10 + `tsc --noEmit`） |
-| S4 | `BUG-979`–`BUG-987`（9 P1） | `core/roster/*` · `core/verify/*` | 待办 | — |
+| S4 | `BUG-979`–`BUG-987`（9 P1） | `core/roster/*` · `core/verify/*` | 已完成 | fresh-context 复核（bcc67cdc）检出 7 项问题→修绿（12 文件 135/135 + `tsc --noEmit`） |
 | S5 | `BUG-988`–`BUG-995`（8 P1） | `host/{growth,dispatch,routine}-coordinator.ts` · `host/roster-bridge.ts` · `host/routes/brain-routes.ts` | 待办 | — |
 | S6 | `BUG-996`–`BUG-1004`（9 P1） | `client/**` · `host/routes/state-and-seat.ts` | 待办 | — |
 | S7 | `BUG-1005`–`BUG-1013`（9 P1） | `checks/{gates,release,eval}/*` · `probes/diagnose/diagnose-core.ts` · `tools/maintenance/backlog-gc.ts` | 待办 | — |

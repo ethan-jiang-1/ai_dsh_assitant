@@ -77,19 +77,30 @@ const DOCUMENT_NUMBER_SCAN_RE = new RegExp(
 )
 
 function normalizeForNumberScan(text: string): string {
-  let norm = text.replace(/[\u2212\u2013\uFF0D]/gu, '-')
+  // BUG-981: treat en-dash / em-dash / double-hyphen between numbers (and spaced ` - ` range
+  // separators) as non-space `;` range delimiters so both positive bounds remain intact and
+  // `100万 - 200万` / `100亿 - 200亿` never trigger compound CJK rejection.
+  // Single tight ASCII `-` is left untouched so ISO dates (`2026-12-03`) stay intact.
+  let norm = text.replace(/(\d(?:[ \t]*[%万亿])?)[ \t]*(?:--|\u2013|\u2014)[ \t]*(?=[$¥€£￥]?[ \t]*\d)/gu, '$1 ; ')
+  norm = norm.replace(/(\d(?:[ \t]*[%万亿])?)[ \t]+-[ \t]+(?=[$¥€£￥]?[ \t]*\d)/gu, '$1 ; ')
+  norm = norm.replace(/[\u2212\u2013\uFF0D]/gu, '-')
   // Move currency-adjacent signs next to digits without inserting whitespace so range hyphens
   // (`$100-$500`, `100-¥500`) remain attached to the preceding digit and stay rejected.
   norm = norm.replace(/-\s*[$¥€£￥]\s*(?=\d)/gu, '-')
   norm = norm.replace(/[$¥€£￥]\s*-\s*(?=\d)/gu, '-')
-  // BUG-916: skip footnote/reference prefixes (`注(1)`, `注(-1)`, `注(1)至(2)`, `附录(2)`, `表(3)`,
-  // `Note (-1)`), preserve explicit minus signs (`(-500)万元` -> ` -500万元`), and keep trailing units
-  // attached so `(-500)万元` and `(500) 万元` both evaluate to `-5,000,000`.
+  // BUG-916 / BUG-981: skip footnote/reference prefixes (`注(1)`, `注(-1)`, `注(1)至(2)`,
+  // `附录(2)`, `表(3)`, `编号(100)`, `例(50)`, `见(10)`, `Note (-1)`), and require an explicit
+  // minus sign, currency symbol, financial unit, or tight loss cue directly preceding the paren
+  // (never broad words like `成本`/`利润`/`总计` with digits between) before negating.
   const NON_FINANCE_PAREN_PREFIX_RE = new RegExp(
-    '(?:注|表|图|附录|式|条|项|第|\\b(?:note|fig|figure|table|eq|appendix|sec|section))'
+    '(?:注|表|图|附录|式|条|项|第|编号|序号|示例|例|参见|详见|参考|见|章|节|款|目|页|行|列'
+    + '|\\b(?:note|fig|figure|table|eq|appendix|sec|section|ref|ex|example|see|item|no|num|number|page|row|col|line|ch|chapter|part|step))'
     + '(?:\\s*(?:[（(]-?\\d+[)）]|至|到|和|及|、|,|，|-|~))*\\s*$',
     'iu',
   )
+  const ACCOUNTING_PAREN_CUE_RE = /(?:亏损|净亏|赤字|扣减|净流出|\b(?:loss|deficit|net[ \t]+loss|outflow))[ \t:：]*$/iu
+  const FINANCE_UNIT_RE = /(?:[万亿兆千百十]|人民币|美元|港元|欧元|日元|英镑|元|圆|块)/u
+  const TRAILING_FINANCE_UNIT_RE = /^[ \t\u00A0\u3000]*(?:[万亿兆千百十]|人民币|美元|港元|欧元|日元|英镑|元|圆|块)/u
   const PAREN_NUMBER_RE = new RegExp(
     '[（(]\\s*(-?)\\s*[$¥€£￥]?\\s*(-?)\\s*'
     + '(\\d+(?:,\\d+)*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?'
@@ -99,10 +110,18 @@ function normalizeForNumberScan(text: string): string {
   )
   norm = norm.replace(
     PAREN_NUMBER_RE,
-    (_full: string, _signA: string, _signB: string, inner: string, offset: number, source: string) => {
+    (full: string, signA: string, signB: string, inner: string, offset: number, source: string) => {
       const before = source.slice(Math.max(0, offset - 24), offset)
       if (NON_FINANCE_PAREN_PREFIX_RE.test(before)) return ' '
-      return ` -${inner}`
+      const hasExplicitMinus = signA === '-' || signB === '-'
+      const hasCurrency = /[$¥€£￥]/u.test(full)
+      const hasInnerUnit = FINANCE_UNIT_RE.test(inner)
+      const hasTrailingUnit = TRAILING_FINANCE_UNIT_RE.test(source.slice(offset + full.length))
+      const hasAccountingCue = ACCOUNTING_PAREN_CUE_RE.test(before)
+      if (hasExplicitMinus || hasCurrency || hasInnerUnit || hasTrailingUnit || hasAccountingCue) {
+        return ` -${inner}`
+      }
+      return ' '
     },
   )
   return norm
@@ -145,6 +164,9 @@ export function extractDocumentNumbers(text: string): readonly number[] {
     const negative = match[1] === '-'
     const prev = match.index > 0 ? normText[match.index - 1] ?? '' : ''
     if (prev !== '' && (negative ? /[\d.,]/u : /[\d.,-]/u).test(prev)) continue
+    // Reject digits following a CJK magnitude char (tight `100万3` or spaced `100万 3`, BUG-981).
+    // Ranges (`100万 - 200万`) are separated by `;` during normalization so both bounds stay valid.
+    if (/[万亿兆千百十][ \t\u00A0\u3000]*$/u.test(normText.slice(Math.max(0, match.index - 8), match.index))) continue
     if (mantissa.includes(',') && !VALID_COMMA_GROUPING_RE.test(mantissa)) continue
     const rest = normText.slice(match.index + match[0].length)
     const multiplier = resolveMagnitudeMultiplier(rest)

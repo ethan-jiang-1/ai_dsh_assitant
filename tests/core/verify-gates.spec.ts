@@ -514,4 +514,122 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
       expect(memoVerdict.value.placeholders).toEqual([])
     }
   })
+
+  it('BUG-980 & BUG-987: rejects 4-space indented backtick fences, flags / and file: links, resolves ref links, and strips inline code & HTML comments', () => {
+    // BUG-980: 4-space indented backticks are indented code lines per CommonMark, never fences
+    const indentedFenceMemo = [
+      '## 事实',
+      'ok',
+      '    ```',
+      '## 假设',
+      'x',
+      '## 备选方案',
+      'x',
+      '## 建议',
+      'x',
+      '## 未决问题',
+      'TBD',
+    ].join('\n')
+    const memoVerdict = checkDecisionMemo(indentedFenceMemo)
+    expect(memoVerdict.kind).toBe('ok')
+    if (memoVerdict.kind === 'ok') {
+      expect(memoVerdict.value.headings).toEqual(['事实', '假设', '备选方案', '建议', '未决问题'])
+      expect(memoVerdict.value.placeholders.map(p => p.match)).toEqual(['TBD'])
+    }
+
+    const base = mkdtempSync(join(tmpdir(), 'bug980-987-'))
+    dirs.push(base)
+    writeFileSync(join(base, 'ok.md'), '# ok\n', 'utf8')
+    const linkRes = checkRelativeLinks([
+      '    ```',
+      '[broken](missing.md)',
+      '[abs1](/etc/passwd)',
+      '[abs2](file:///etc/passwd)',
+      '[abs3](/no/such/file.md)',
+      '[ref-bad][missing-ref]',
+      '[ref-ok][good-ref]',
+      '[mail](mailto:ops@example.com)',
+      '[web](https://example.com)',
+      'Inline `[ignored](code-missing.md)` and <!-- [commented](comment-missing.md) -->',
+      '',
+      '[missing-ref]: ref-target-missing.md',
+      '[good-ref]: ok.md',
+    ].join('\n'), base)
+    expect(linkRes.problems).toEqual([
+      { line: 2, label: 'broken', target: 'missing.md', reason: 'missing' },
+      { line: 3, label: 'abs1', target: '/etc/passwd', reason: 'missing' },
+      { line: 4, label: 'abs2', target: 'file:///etc/passwd', reason: 'missing' },
+      { line: 5, label: 'abs3', target: '/no/such/file.md', reason: 'missing' },
+      { line: 6, label: 'ref-bad', target: 'ref-target-missing.md', reason: 'missing' },
+    ])
+
+    // BUG-987: citationsFromRecord handles prose links, reference links, inline code, and multi-line HTML comments
+    const parsedCitations = citationsFromRecord([
+      '## 证据',
+      '详见 [报告](missing.md) 了解详情。',
+      '- [Claim][ref]',
+      '- Example: `[fake](missing-code.md)`',
+      '<!-- [fake2](missing2.md) -->',
+      '<!--',
+      '- [fake3](missing3.md)',
+      '-->',
+      '',
+      '[ref]: ref-missing.md',
+    ].join('\n'))
+    expect(parsedCitations).toEqual([
+      { target: 'missing.md', claim: '报告' },
+      { target: 'ref-missing.md', claim: 'Claim' },
+    ])
+
+    // Review fixes (1, 2, 6, 7):
+    // - Backticked evidence paths in bullets-with-links and table cells stay extracted while
+    //   backticked markdown links stay ignored; dangling unmatched backtick is never emitted raw.
+    // - `<!--` inside inline code and unclosed `<!--` do NOT swallow subsequent links.
+    // - Angle-bracket destinations with `)` (`<a(b).md>`) are parsed cleanly.
+    // - `javascript:`, `data:`, `<missing.md>`, 3-space fences, and tab fences are handled accurately.
+    const richCitations = citationsFromRecord([
+      '## 证据',
+      '- [ok](a.md) and `inbox/q4.csv:L2-L5` plus `[fake](code-link.md)`',
+      '- Example: `unclosed prose with dangling backtick',
+      '- Real link after stray backtick: `[real-after-dangling](after-dangling.md)',
+      '- Inline `<!--` must not swallow [after-code-comment](after.md)',
+      '<!-- unclosed comment starts here',
+      '- [after-unclosed](unclosed-visible.md)',
+      '| Claim | Source |',
+      '|---|---|',
+      '| Rev | `sources/rev.csv:L1` `[fake](tbl-fake.md)` |',
+    ].join('\n'))
+    expect(richCitations.map(c => c.target)).toEqual([
+      'a.md',
+      'inbox/q4.csv:L2-L5',
+      'after-dangling.md',
+      'after.md',
+      'unclosed-visible.md',
+      'sources/rev.csv:L1',
+    ])
+
+    writeFileSync(join(base, 'a(b).md'), '# paren file\n', 'utf8')
+    const extraLinks = checkRelativeLinks([
+      '[angle-paren](<a(b).md>)',
+      '[angle-missing](<missing.md>)',
+      '[js](javascript:alert(1))',
+      '[data](data:text/plain;base64,YQ==)',
+      '   ```',
+      '[inside-3space-fence](ignored-3space.md)',
+      '   ```',
+      '\t```',
+      '[after-tab-fence](after-tab-missing.md)',
+      'Inline `<!--` then [after-code](after-code-missing.md)',
+      '<!-- unclosed',
+      '[after-unclosed](after-unclosed-missing.md)',
+    ].join('\n'), base)
+    expect(extraLinks.problems).toEqual([
+      { line: 2, label: 'angle-missing', target: 'missing.md', reason: 'missing' },
+      { line: 3, label: 'js', target: 'javascript:alert(1', reason: 'missing' },
+      { line: 4, label: 'data', target: 'data:text/plain;base64,YQ==', reason: 'missing' },
+      { line: 9, label: 'after-tab-fence', target: 'after-tab-missing.md', reason: 'missing' },
+      { line: 10, label: 'after-code', target: 'after-code-missing.md', reason: 'missing' },
+      { line: 12, label: 'after-unclosed', target: 'after-unclosed-missing.md', reason: 'missing' },
+    ])
+  })
 })

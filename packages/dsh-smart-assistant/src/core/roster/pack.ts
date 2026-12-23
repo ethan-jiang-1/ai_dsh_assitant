@@ -37,10 +37,12 @@ import { loadRoutines, parseRoutineSpec, type RoutineSpec } from './routines.ts'
 import {
   CABINET_MANIFEST_FILE,
   loadCabinetManifest,
+  parsePackagePackSpec,
   resolvePrimarySeat,
   SEAT_ID_RE,
   validateCabinetManifest,
   validateSeatEntry,
+  type ParsedPackagePackSpec,
 } from './store.ts'
 import type {
   CabinetManifest,
@@ -65,24 +67,6 @@ export interface ResolvedBlueprintPackLocation {
   readonly source?: 'user-home' | 'bundled' | 'package' | 'fallback-default'
   readonly packageName?: string
   readonly warning?: string
-}
-
-const PACKAGE_PACK_SPEC_RE = /^(@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*|[a-z0-9][a-z0-9._-]*)(?::([a-z0-9][a-z0-9-]{0,47}))?$/u
-
-interface ParsedPackagePackSpec {
-  readonly packageName: string
-  readonly packId?: string
-}
-
-function parsePackagePackSpec(raw: string, allowUnscoped = false): ParsedPackagePackSpec | undefined {
-  if (!allowUnscoped && !raw.startsWith('@') && !raw.includes(':')) return undefined
-  if (raw.includes('..') || raw.includes('\\')) return undefined
-  const m = PACKAGE_PACK_SPEC_RE.exec(raw)
-  if (m?.[1] === undefined) return undefined
-  return {
-    packageName: m[1],
-    ...(m[2] !== undefined ? { packId: m[2] } : {}),
-  }
 }
 
 function resolvePackageRootDir(packageName: string, searchBases: readonly string[]): string | undefined {
@@ -672,6 +656,19 @@ export function writeSeatYaml(dataDir: string, seat: SeatSpec): void {
           const parsed = parseAndValidateSeatYaml(raw.value, seat.id)
           if (parsed.kind === 'ok' && parsed.value.routines.length > 0) {
             existingRoutines = parsed.value.routines
+          } else if (isPlainRecord(raw.value) && Array.isArray(raw.value.routines)) {
+            // BUG-985: preserve valid embedded routines even when an unrelated seat.yaml field
+            // fails validation (e.g. unknown custom field / schema drift) so saving never wipes them.
+            const recovered: RoutineSpec[] = []
+            const seenIds = new Set<string>()
+            for (const entry of raw.value.routines) {
+              const r = parseRoutineSpec(entry, seat.id)
+              if (r !== undefined && !seenIds.has(r.id)) {
+                seenIds.add(r.id)
+                recovered.push(r)
+              }
+            }
+            if (recovered.length > 0) existingRoutines = recovered
           }
         }
       } else if (readRes.kind === 'escaped') {

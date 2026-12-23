@@ -19,7 +19,15 @@ import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { extractDocumentLines, isBinaryDocumentExtension } from './document-reader.ts'
-import { scanMarkdownLines } from './markdown-scan.ts'
+import {
+  collectMarkdownLinkDefinitions,
+  extractMarkdownLinks,
+  isLinkDefinitionLine,
+  scanMarkdownLines,
+  stripHtmlCommentsFromLines,
+  stripInlineCode,
+  stripInlineCodeMarkdownLinks,
+} from './markdown-scan.ts'
 
 /** One citation declared in a deliverable. */
 export interface Citation {
@@ -350,25 +358,43 @@ const TABLE_CELL_FILE_RE = new RegExp(
   'giu',
 )
 
-function extractCitationsFromText(text: string, fallbackAsBody: boolean): readonly Citation[] {
+function extractMarkdownLinkCitations(
+  cleanLine: string,
+  linkDefs: ReadonlyMap<string, string>,
+): readonly Citation[] {
   const out: Citation[] = []
-  const linkMatches = [...text.matchAll(/\[([^\]]+)\]\(([^)\n]+)\)/gu)]
-  if (linkMatches.length > 0) {
-    // BUG-922: extract EVERY markdown link on a line AND any trailing plain/backticked file ref outside links.
+  for (const link of extractMarkdownLinks(cleanLine, linkDefs)) {
+    const target = cleanTarget(link.target)
+    if (target === '') continue
+    const claim = link.label.trim()
+    out.push({ target, claim: claim === '' ? target : claim })
+  }
+  return out
+}
+
+function extractCitationsFromText(
+  text: string,
+  linkDefs: ReadonlyMap<string, string>,
+  fallbackAsBody: boolean,
+): readonly Citation[] {
+  const out: Citation[] = []
+  const links = extractMarkdownLinks(text, linkDefs)
+  if (links.length > 0) {
+    // BUG-922 / BUG-987: extract EVERY inline or reference markdown link on a line AND any
+    // trailing plain file ref outside links (after stripping inline code so code examples are ignored).
     let stripped = ''
     let cursor = 0
-    for (const m of linkMatches) {
-      stripped += `${text.slice(cursor, m.index)} `
-      cursor = m.index + m[0].length
-      let rawTarget = (m[2] ?? '').trim().replace(/\s+(?:"[^"]*"|'[^']*')\s*$/u, '').trim()
-      if (rawTarget.startsWith('<') && rawTarget.endsWith('>')) rawTarget = rawTarget.slice(1, -1).trim()
-      const target = cleanTarget(rawTarget)
+    for (const link of links) {
+      stripped += `${text.slice(cursor, link.rawStart)} `
+      cursor = link.rawEnd
+      const target = cleanTarget(link.target)
       if (target === '') continue
-      const claim = (m[1] ?? target).trim()
+      const claim = link.label.trim()
       out.push({ target, claim: claim === '' ? target : claim })
     }
     stripped += text.slice(cursor)
-    for (const m of stripped.matchAll(TABLE_CELL_FILE_RE)) {
+    const strippedSafe = stripInlineCodeMarkdownLinks(stripped)
+    for (const m of strippedSafe.matchAll(TABLE_CELL_FILE_RE)) {
       const target = cleanTarget(m[0])
       if (target !== '') out.push({ target, claim: target })
     }
@@ -408,8 +434,16 @@ function extractCitationsFromText(text: string, fallbackAsBody: boolean): readon
       if (backtickTarget !== null) {
         rawTarget = backtickTarget[1] ?? text
       } else {
-        const urlTarget = /(https?:\/\/[^\s)）\]>]+)/iu.exec(text)
-        rawTarget = urlTarget?.[1] ?? text
+        const urlTarget = /(https?:\/\/[^\s)）\]>]+)/iu.exec(stripInlineCode(text))
+        if (urlTarget !== null) {
+          rawTarget = urlTarget[1]
+        } else {
+          // BUG-987: if inline code contained a link example (matched or dangling unmatched backtick)
+          // and no real path/URL matched above, do not emit the prose as a citation.
+          const withoutCode = stripInlineCode(text).trim()
+          if (withoutCode !== text.trim() || text.includes('`')) return out
+          rawTarget = text
+        }
       }
     }
   }
@@ -423,21 +457,27 @@ function extractCitationsFromText(text: string, fallbackAsBody: boolean): readon
  *
  * Every evidence section is read, not only the first one: with several accepted aliases a document
  * can legitimately carry more than one, and a second `## 证据` must not become a place to park
- * unchecked citations. Supports H1–H4 evidence headings, multiple markdown links per bullet, and
- * Markdown table rows inside evidence sections (`BUG-922`).
+ * unchecked citations. Supports H1–H4 evidence headings, multiple inline/reference markdown links
+ * per bullet or prose paragraph, and Markdown table rows inside evidence sections (`BUG-922`, `BUG-987`).
  */
 export function citationsFromRecord(record: string): readonly Citation[] {
   const citations: Citation[] = []
+  const scanned = scanMarkdownLines(record)
+  const uncommented = stripHtmlCommentsFromLines(scanned)
+  const linkDefs = collectMarkdownLinkDefinitions(scanned, uncommented)
   let inEvidenceSection = false
   let evidenceLevel = 0
   let inTableAfterHeader = false
-  for (const entry of scanMarkdownLines(record)) {
-    if (entry.inFence) continue
-    const headingMatch = /^(#{1,5})\s+/u.exec(entry.trimmed)
+  for (let i = 0; i < scanned.length; i += 1) {
+    const entry = scanned[i]
+    if (entry === undefined || entry.inFence) continue
+    const cleanLine = uncommented[i] ?? ''
+    const cleanTrimmed = cleanLine.trim()
+    const headingMatch = /^(#{1,5})\s+/u.exec(cleanTrimmed)
     if (headingMatch !== null) {
       const level = (headingMatch[1] ?? '#').length
       inTableAfterHeader = false
-      if (level <= 4 && isEvidenceHeading(entry.trimmed)) {
+      if (level <= 4 && isEvidenceHeading(cleanTrimmed)) {
         inEvidenceSection = true
         evidenceLevel = level
       } else if (level <= evidenceLevel) {
@@ -447,16 +487,20 @@ export function citationsFromRecord(record: string): readonly Citation[] {
       continue
     }
     if (!inEvidenceSection) continue
-    const bullet = /^\s*(?:[-*•]|\d+[.)])\s+(.+)$/u.exec(entry.raw)
+    if (cleanTrimmed === '') {
+      inTableAfterHeader = false
+      continue
+    }
+    const bullet = /^\s*(?:[-*•]|\d+[.)])\s+(.+)$/u.exec(cleanLine)
     if (bullet !== null) {
       inTableAfterHeader = false
       const body = bullet[1]?.trim() ?? ''
       if (body === '') continue
-      citations.push(...extractCitationsFromText(body, true))
+      citations.push(...extractCitationsFromText(body, linkDefs, true))
       continue
     }
-    if (entry.trimmed.startsWith('|') && entry.trimmed.includes('|', 1)) {
-      const cells = entry.trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim())
+    if (cleanTrimmed.startsWith('|') && cleanTrimmed.includes('|', 1)) {
+      const cells = cleanTrimmed.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim())
       if (cells.length >= 2 && cells.every(c => /^:?-{2,}:?$/u.test(c))) {
         inTableAfterHeader = true
         continue
@@ -464,11 +508,11 @@ export function citationsFromRecord(record: string): readonly Citation[] {
       if (!inTableAfterHeader) continue
       const rowClaim = cells[0] ?? ''
       for (const cell of cells) {
-        const cellLinks = extractCitationsFromText(cell, false)
+        const cellLinks = extractCitationsFromText(cell, linkDefs, false)
         if (cellLinks.length > 0) {
           citations.push(...cellLinks)
         } else {
-          for (const m of cell.matchAll(TABLE_CELL_FILE_RE)) {
+          for (const m of stripInlineCodeMarkdownLinks(cell).matchAll(TABLE_CELL_FILE_RE)) {
             const target = cleanTarget(m[0])
             if (target !== '') citations.push({ target, claim: rowClaim === '' ? target : rowClaim })
           }
@@ -477,6 +521,9 @@ export function citationsFromRecord(record: string): readonly Citation[] {
       continue
     }
     inTableAfterHeader = false
+    if (isLinkDefinitionLine(cleanLine)) continue
+    // BUG-987: extract inline and reference markdown links inside evidence-section prose paragraphs.
+    citations.push(...extractMarkdownLinkCitations(cleanLine, linkDefs))
   }
   return citations
 }

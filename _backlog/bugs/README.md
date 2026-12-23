@@ -27,15 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-979](BUG-979-export-symlink-index-yaml-leak.md) | P1 | contract | 排查中 | `exportSeatPackage` 跟随软链 `knowledge/index.yaml` 并将外部目标文件全文打进导出包 |
-| [BUG-980](BUG-980-markdown-scan-indented-backtick-fence-bypass.md) | P1 | audit | 排查中 | `scanMarkdownLines` 将 4 空格缩进反引号误判为围栏起始，静默吞没后续全部核验（死链/占位符/引用） |
-| [BUG-981](BUG-981-verification-trust-endash-range-and-paren-forgery.md) | P1 | contract | 排查中 | `extractDocumentNumbers` 把 en-dash 价格区间与非财务括号（`编号(100)`/`例(50)`）伪造成负数，签发假 `host-recomputed` |
-| [BUG-982](BUG-982-deliverable-contract-void-banner-overrides-draft.md) | P1 | contract | 排查中 | `isDeliverableClosedOrVoid` 在代码块或历史说明命中“作废”字样时覆写显式 `状态：草稿`，误标为 `delivered` |
-| [BUG-983](BUG-983-save-cabinet-manifest-missing-boundaries.md) | P1 | contract | 排查中 | `saveCabinetManifest` 缺失 `boundaries` 校验可写入 `<dshHome>/sessions`；`validateCabinetManifest` 拒绝包格式 `activePack` |
-| [BUG-984](BUG-984-validate-desk-dir-allows-dsh-runtime-dirs.md) | P1 | contract | 排查中 | `validateDeskDir` 放行 `<dshHome>/attachments`、`<dshHome>/agents` 与 `<dshHome>/.credentials` 作为工作台 |
-| [BUG-985](BUG-985-write-seat-yaml-silent-routine-wipe.md) | P1 | audit | 排查中 | `writeSeatYaml` 在既有 `seat.yaml` 含任一非 routine 校验错误时静默抹除全部内嵌 `routines` |
-| [BUG-986](BUG-986-desk-relocation-disabled-seat-drops-retired-id.md) | P1 | audit | 排查中 | `executeDeskRelocation` 搬家时丢弃禁用席位的 `currentSessionId` 且未记入 `retiredSessionIds` |
-| [BUG-987](BUG-987-links-citations-parse-gaps.md) | P1 | audit | 排查中 | `checkRelativeLinks`、`citationsFromRecord` 与 `checkCitations` 存在 5 处 Markdown 链接 ParseGap |
 | [BUG-988](BUG-988-growth-list-skills-follows-symlink.md) | P1 | contract | 排查中 | `listCabinetSkills()` 跟随软链 `SKILL.md` / `.md`，绕过 BUG-701 软链拒读防线 |
 | [BUG-989](BUG-989-growth-ingest-dedup-rollback-deletes-existing-file.md) | P1 | audit | 排查中 | `ingestKnowledgeFile()` 在 `res.deduped === true` 时的回滚分支会永久删除既有知识库文件 |
 | [BUG-990](BUG-990-dispatch-onconsult-resurrects-terminal.md) | P1 | audit | 排查中 | `onConsultMessage()` 将终态（`interrupted`/`done`/`error`）及已取消派单复活为 `running`，永久锁死 `activeDispatchBySession` |

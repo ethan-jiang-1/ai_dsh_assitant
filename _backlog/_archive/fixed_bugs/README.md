@@ -259,6 +259,15 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-967](BUG-967-write-approver-nested-readonly-and-case-sensitive-lite-ifc.md) | `WriteApproverState` 自动放行写入嵌套 `read` 只读授权子目录，且对小写 `lite-ifc` 升级原因静默放行 | 2026-12-23 |
 | [BUG-968](BUG-968-host-fs-gateway-corrupt-receipts-overwrite-and-multi-col-miss.md) | `recordHostVerificationReceipt` 静默覆写损坏的 `verification-receipts.json`；`ingestFileIntoKnowledgeDir` 多集合未命中 `indexEntryId` 时漏棘轮 | 2026-12-23 |
 | [BUG-969](BUG-969-read-json-array-ledger-parent-symlink-escape.md) | `readJsonArrayLedger` 仅 `lstat` 叶子文件，软链 `shared/` 目录可逃逸 `<cabinetHome>` | 2026-12-23 |
+| [BUG-979](BUG-979-export-symlink-index-yaml-leak.md) | `exportSeatPackage` 跟随软链 `knowledge/index.yaml` 并将外部目标文件全文打进导出包 | 2026-12-23 |
+| [BUG-980](BUG-980-markdown-scan-indented-backtick-fence-bypass.md) | `scanMarkdownLines` 将 4 空格缩进反引号误判为围栏起始，静默吞没后续全部核验（死链/占位符/引用） | 2026-12-23 |
+| [BUG-981](BUG-981-verification-trust-endash-range-and-paren-forgery.md) | `extractDocumentNumbers` 把 en-dash 价格区间与非财务括号（`编号(100)`/`例(50)`）伪造成负数，签发假 `host-recomputed` | 2026-12-23 |
+| [BUG-982](BUG-982-deliverable-contract-void-banner-overrides-draft.md) | `isDeliverableClosedOrVoid` 在代码块或历史说明命中“作废”字样时覆写显式 `状态：草稿`，误标为 `delivered` | 2026-12-23 |
+| [BUG-983](BUG-983-save-cabinet-manifest-missing-boundaries.md) | `saveCabinetManifest` 缺失 `boundaries` 校验可写入 `<dshHome>/sessions`；`validateCabinetManifest` 拒绝包格式 `activePack` | 2026-12-23 |
+| [BUG-984](BUG-984-validate-desk-dir-allows-dsh-runtime-dirs.md) | `validateDeskDir` 放行 `<dshHome>/attachments`、`<dshHome>/agents` 与 `<dshHome>/.credentials` 作为工作台 | 2026-12-23 |
+| [BUG-985](BUG-985-write-seat-yaml-silent-routine-wipe.md) | `writeSeatYaml` 在既有 `seat.yaml` 含任一非 routine 校验错误时静默抹除全部内嵌 `routines` | 2026-12-23 |
+| [BUG-986](BUG-986-desk-relocation-disabled-seat-drops-retired-id.md) | `executeDeskRelocation` 搬家时丢弃禁用席位的 `currentSessionId` 且未记入 `retiredSessionIds` | 2026-12-23 |
+| [BUG-987](BUG-987-links-citations-parse-gaps.md) | `checkRelativeLinks`、`citationsFromRecord` 与 `checkCitations` 存在 5 处 Markdown 链接 ParseGap | 2026-12-23 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

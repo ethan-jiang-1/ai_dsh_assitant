@@ -384,6 +384,18 @@ export interface DeskRelocationInput {
 }
 
 /**
+ * Retire a disabled seat's stale `currentSessionId` into `retiredSessionIds` (BUG-986),
+ * preserving the Round-2 BUG-726 invariant across both relocation branches.
+ */
+function retireDisabledSeatSession(seat: SeatSpec): SeatSpec {
+  if (seat.disabled !== true || seat.currentSessionId === undefined) return seat
+  const { currentSessionId: staleSid, ...rest } = seat
+  const prevRetired = seat.retiredSessionIds ?? []
+  const retiredSessionIds = prevRetired.includes(staleSid) ? prevRetired : [...prevRetired, staleSid]
+  return { ...rest, retiredSessionIds }
+}
+
+/**
  * Atomically relocate ALL active (non-disabled) seats to a new clean `deskDir`:
  * 0. Run pre-rotation memory consolidation in parallel across active seats BEFORE mutating any
  *    workspace, session, or `cabinet.yaml` (eliminating multi-second dual-workspace split windows);
@@ -410,13 +422,7 @@ export async function executeDeskRelocation(
   if (activeSeats.length === 0) {
     await ports.ensureWorkspace(input.targetDeskDir)
     const nextSeats = disabledSeatSessions.length > 0
-      ? input.manifest.seats.map((seat) => {
-        if (seat.disabled === true && seat.currentSessionId !== undefined) {
-          const { currentSessionId: _stale, ...rest } = seat
-          return rest
-        }
-        return seat
-      })
+      ? input.manifest.seats.map(retireDisabledSeatSession)
       : input.manifest.seats
     await ports.saveManifest({ ...input.manifest, deskDir: input.targetDeskDir, seats: nextSeats }, input.manifest.revision)
     for (const staleSessionId of disabledSeatSessions) {
@@ -517,12 +523,14 @@ export async function executeDeskRelocation(
       const nextSid = newSidBySeatId.get(seat.id)
       if (nextSid !== undefined) {
         const oldSid = seat.currentSessionId
-        const retired = oldSid !== undefined ? [...(seat.retiredSessionIds ?? []), oldSid] : undefined
+        const prevRetired = seat.retiredSessionIds ?? []
+        const retired = oldSid !== undefined
+          ? (prevRetired.includes(oldSid) ? prevRetired : [...prevRetired, oldSid])
+          : undefined
         return { ...seat, currentSessionId: nextSid, ...(retired !== undefined ? { retiredSessionIds: retired } : {}) }
       }
       if (seat.disabled === true && seat.currentSessionId !== undefined) {
-        const { currentSessionId: _stale, ...rest } = seat
-        return rest
+        return retireDisabledSeatSession(seat)
       }
       return seat
     })

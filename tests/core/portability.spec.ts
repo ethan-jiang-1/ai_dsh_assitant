@@ -339,4 +339,39 @@ describe('P4 Portable Seat Export/Import & 3-Way Pack Upgrade Diff', () => {
       expect(existsSync(join(outDir3, 'knowledge', 'index.yaml'))).toBe(false)
     }
   })
+
+  it('BUG-979: refuses symlinked advisors/<seat>/knowledge/index.yaml without leaking external content or leaving partial outDir', () => {
+    const root = mkTemp('cab-export-symlink-index-')
+    const dataDir = join(root, 'cabinet')
+    const kbDir = join(dataDir, 'advisors', 'alpha', 'knowledge')
+    const outDir = join(root, 'out-pkg')
+    const externalSecret = join(root, 'secret-index.yaml')
+    mkdirSync(kbDir, { recursive: true })
+    writeFileSync(externalSecret, '# SECRET_TOKEN=sk-abcdef\nid: alpha-pub\ntitle: Pub\nclassification: public\ntrust: curated\n', 'utf8')
+    writeFileSync(join(kbDir, 'public.md'), '# Public doc\n', 'utf8')
+    symlinkSync(externalSecret, join(kbDir, 'index.yaml'))
+    writeFileSync(join(dataDir, 'advisors', 'alpha', 'SOUL.md'), '# Alpha\n', 'utf8')
+    saveCabinetManifest(dataDir, {
+      schemaVersion: 1,
+      revision: 0,
+      seats: [{
+        id: 'alpha',
+        displayName: 'Alpha',
+        roleSummary: 'Analyst',
+        preset: 'cabinet-general',
+        clearance: 'internal',
+        badge: 'A',
+        color: '#2563eb',
+        canDispatch: false,
+        canConsult: [],
+        authorizedDirs: [],
+        skills: [],
+      }],
+    }, 0)
+
+    const res = exportSeatPackage({ dataDir, seatId: 'alpha', outDir })
+    expect(res.kind).toBe('corrupt')
+    if (res.kind === 'corrupt') expect(res.reason).toContain('knowledge/index.yaml')
+    expect(existsSync(outDir)).toBe(false)
+  })
 })

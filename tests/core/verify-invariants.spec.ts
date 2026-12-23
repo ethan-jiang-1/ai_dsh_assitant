@@ -206,6 +206,42 @@ describe('verify number trust invariants (parse-and-compare)', () => {
     expect(extractDocumentNumbers('2026-12 12:00')).toEqual([])
     expect(extractDocumentNumbers('12/31/2026')).toEqual([])
     expect(extractDocumentNumbers('单价 1200/12 = 100')).toEqual([1200, 12, 100])
+
+    // BUG-981: en-dash/double-hyphen ranges stay positive; non-finance parens never forge negatives;
+    // compound `100万3` never leaks `3`.
+    expect(extractDocumentNumbers('预算 ¥ 100 – ¥ 200')).toEqual([100, 200])
+    expect(assessSeatVerification({
+      documentText: '预计采购成本区间 ¥ 100 – ¥ 200',
+      declared: [{ label: 'deficit', value: -200, kind: 'figure' }],
+    }).trust).toBe('seat-declared')
+    expect(assessSeatVerification({
+      documentText: '预计采购成本区间 ¥ 100 – ¥ 200',
+      declared: [{ label: 'upper', value: 200, kind: 'figure' }],
+    }).trust).toBe('host-recomputed')
+    expect(extractDocumentNumbers('预算 100–200 元')).toEqual([100, 200])
+    expect(extractDocumentNumbers('详见编号(100)及例(50)说明')).toEqual([])
+    expect(assessSeatVerification({
+      documentText: '详见编号(100)及例(50)说明',
+      declared: [{ label: 'neg', value: -100, kind: 'figure' }],
+    }).trust).toBe('seat-declared')
+    expect(extractDocumentNumbers('见(10)')).toEqual([])
+    expect(extractDocumentNumbers('100--500')).toEqual([100, 500])
+    expect(extractDocumentNumbers('100万3')).toEqual([])
+    expect(extractDocumentNumbers('100万 3')).toEqual([])
+    expect(extractDocumentNumbers('合同甲(100)')).toEqual([])
+    expect(extractDocumentNumbers('预算 $100 - $200')).toEqual([100, 200])
+    // Review fixes (4a, 4b, 4c): CJK magnitude ranges keep both positive bounds; broad cues do
+    // not negate paren numbers; explicit loss/minus/currency/unit negatives still parse.
+    expect(extractDocumentNumbers('100万 - 200万')).toEqual([1_000_000, 2_000_000])
+    expect(extractDocumentNumbers('100万–200万')).toEqual([1_000_000, 2_000_000])
+    expect(extractDocumentNumbers('100亿 - 200亿')).toEqual([10_000_000_000, 20_000_000_000])
+    expect(extractDocumentNumbers('成本 100 元(2)')).toEqual([100])
+    expect(extractDocumentNumbers('利润 100（2025）')).toEqual([100])
+    expect(extractDocumentNumbers('总计 500 万 (100)')).toEqual([5_000_000])
+    expect(extractDocumentNumbers('亏损 (500)')).toEqual([-500])
+    expect(extractDocumentNumbers('亏损 (500e3)')).toEqual([-500_000])
+    expect(extractDocumentNumbers('(-500)万元')).toEqual([-5_000_000])
+    expect(extractDocumentNumbers('($500)')).toEqual([-500])
   })
 
   it('BUG-914 / BUG-922 / BUG-923: returns all citation candidates, extracts multi-link/table/H4 citations, and inspects every placeholder on a line', () => {

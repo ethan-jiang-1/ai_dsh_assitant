@@ -13,7 +13,13 @@
  */
 import { existsSync, statSync } from 'node:fs'
 import { isInsideDir, resolveCanonicalSync } from '../ifc/paths.ts'
-import { scanMarkdownLines } from './markdown-scan.ts'
+import {
+  collectMarkdownLinkDefinitions,
+  extractMarkdownLinks,
+  isLinkDefinitionLine,
+  scanMarkdownLines,
+  stripHtmlCommentsFromLines,
+} from './markdown-scan.ts'
 
 export interface LinkProblem {
   /** 1-based line number inside the checked markdown file. */
@@ -23,8 +29,10 @@ export interface LinkProblem {
   readonly reason: 'missing' | 'mismatch'
 }
 
-const INLINE_LINK_RE = /\[([^\]]*)\]\(([^)\n]+)\)/gu
-const EXTERNAL_TARGET_RE = /^(?:[a-z][a-z0-9+.-]*:|#|\/)/iu
+// BUG-987: only http(s):, mailto:, and same-document #anchors are external/exempt.
+// `file:`, other schemes, and absolute `/...` paths must never be silently skipped.
+const EXTERNAL_TARGET_RE = /^(?:https?:|mailto:|#)/iu
+const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/iu
 const LABEL_NUMBER_RE = /^(\d{2})\s*[-—–_]\s*/
 const FILE_NUMBER_RE = /^(\d{2})[-—–_]/
 
@@ -47,17 +55,22 @@ function safeDecode(value: string): string {
 export function checkRelativeLinks(markdown: string, baseDir: string): { readonly problems: readonly LinkProblem[] } {
   const problems: LinkProblem[] = []
   const scanned = scanMarkdownLines(markdown)
+  const uncommented = stripHtmlCommentsFromLines(scanned)
+  const linkDefs = collectMarkdownLinkDefinitions(scanned, uncommented)
   const root = resolveCanonicalSync(baseDir, '/')
-  for (const entry of scanned) {
-    if (entry.inFence) continue
-    INLINE_LINK_RE.lastIndex = 0
-    const scanLine = entry.raw.replace(/`[^`]*`/gu, '')
-    for (const m of scanLine.matchAll(INLINE_LINK_RE)) {
-      const label = m[1] ?? ''
-      const rawSpec = (m[2] ?? '').trim().replace(/\s+(?:"[^"]*"|'[^']*')\s*$/u, '').trim()
-      const unwrapped = rawSpec.startsWith('<') && rawSpec.endsWith('>') ? rawSpec.slice(1, -1).trim() : rawSpec
-      const raw = (unwrapped.split('#')[0]?.split('?')[0] ?? '').replace(/:L\d+(?:-L?\d+)?$/iu, '')
+  for (let i = 0; i < scanned.length; i += 1) {
+    const entry = scanned[i]
+    if (entry === undefined || entry.inFence) continue
+    const scanLine = uncommented[i] ?? ''
+    if (isLinkDefinitionLine(scanLine)) continue
+    for (const link of extractMarkdownLinks(scanLine, linkDefs)) {
+      const label = link.label
+      const raw = (link.target.split('#')[0]?.split('?')[0] ?? '').replace(/:L\d+(?:-L?\d+)?$/iu, '')
       if (raw === '' || EXTERNAL_TARGET_RE.test(raw)) continue
+      if (URI_SCHEME_RE.test(raw)) {
+        problems.push({ line: entry.lineNumber, label, target: raw, reason: 'missing' })
+        continue
+      }
       const target = safeDecode(raw)
       const resolved = resolveCanonicalSync(target, root)
       // A link that leaves the bundle via `..` or symlink (or points to a directory) is not a shipped file (BUG-141, BUG-192).
