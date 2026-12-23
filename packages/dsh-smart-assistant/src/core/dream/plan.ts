@@ -281,7 +281,8 @@ export function validateDreamModelOutput(input: {
         continue
       }
     }
-    const headingConflict = operation === 'append' ? findConflictingLine(existingText, normalizedBullet) : undefined
+    // BUG-971: apply same-heading conflict freeze to rewrite and merge as well as append (BUG-699).
+    const headingConflict = operation !== 'delete' ? findConflictingLine(existingText, normalizedBullet) : undefined
     const explicitConflict = contradicts !== '' ? contradicts : headingConflict
     if (explicitConflict !== undefined) {
       conflicts.push({

@@ -647,27 +647,72 @@ export class CabinetKnowledgeIndex {
     }
 
     const currentKeys = new Set<string>()
-    for (const file of files) {
-      const docKey = `${file.collection.id}:${collectionRootHash(file.collection.rootPath)}:${file.relativePath}`
-      currentKeys.add(docKey)
-      const prev = existing.get(docKey)
-      // BUG-788: mtime/size are not content proof (same-length rewrites with a restored mtime never
-      // re-indexed). Compare the bounded streaming content hash so an externally rewritten document
-      // self-heals without loading arbitrarily large files into memory (BUG-921).
-      const contentHash = hashFileBoundedSync(file.absolutePath) ?? ''
-      if (
-        prev !== undefined
-        && contentHash !== ''
-        && prev.absPath === file.absolutePath
-        && prev.contentHash === contentHash
-      ) {
-        continue
+    let inTx = false
+    const ensureTx = (): void => {
+      if (!inTx) {
+        db.exec('BEGIN IMMEDIATE')
+        inTx = true
       }
-      const extracted = safeExtractDocumentLines(file.absolutePath)
-      deleteChunksStmt.run(docKey)
-      deleteFtsStmt.run(docKey)
+    }
+    try {
+      for (const file of files) {
+        const docKey = `${file.collection.id}:${collectionRootHash(file.collection.rootPath)}:${file.relativePath}`
+        currentKeys.add(docKey)
+        const prev = existing.get(docKey)
+        // BUG-788: mtime/size are not content proof (same-length rewrites with a restored mtime never
+        // re-indexed). Compare the bounded streaming content hash so an externally rewritten document
+        // self-heals without loading arbitrarily large files into memory (BUG-921).
+        const contentHash = hashFileBoundedSync(file.absolutePath) ?? ''
+        if (
+          prev !== undefined
+          && contentHash !== ''
+          && prev.absPath === file.absolutePath
+          && prev.contentHash === contentHash
+        ) {
+          continue
+        }
+        const extracted = safeExtractDocumentLines(file.absolutePath)
+        ensureTx()
+        deleteChunksStmt.run(docKey)
+        deleteFtsStmt.run(docKey)
 
-      if (!extracted.ok || isUnextractablePdfLines(extracted.format, extracted.lines)) {
+        if (!extracted.ok || isUnextractablePdfLines(extracted.format, extracted.lines)) {
+          upsertDocStmt.run(
+            docKey,
+            file.collection.id,
+            file.collection.rootPath,
+            file.relativePath,
+            file.absolutePath,
+            extracted.format,
+            file.mtimeMs,
+            file.size,
+            contentHash,
+            0,
+            '[]',
+          )
+          continue
+        }
+
+        const { chunks, toc } = chunkDocumentLines(extracted.lines, extracted.format)
+        for (const chunk of chunks) {
+          const chunkKey = `${docKey}#${chunk.chunkIndex}`
+          const tokens = toFtsTokens(`${file.relativePath} ${file.collection.title} ${chunk.sectionPath} ${chunk.text}`)
+          insertChunkStmt.run(
+            chunkKey,
+            docKey,
+            file.collection.id,
+            file.collection.rootPath,
+            file.relativePath,
+            file.absolutePath,
+            extracted.format,
+            chunk.sectionPath,
+            chunk.lineStart,
+            chunk.lineEnd,
+            chunk.text,
+          )
+          insertFtsStmt.run(chunkKey, docKey, file.collection.id, tokens)
+        }
+        // Commit kb_docs content_hash only after every chunk & FTS row is written inside the tx (BUG-976).
         upsertDocStmt.run(
           docKey,
           file.collection.id,
@@ -678,53 +723,28 @@ export class CabinetKnowledgeIndex {
           file.mtimeMs,
           file.size,
           contentHash,
-          0,
-          '[]',
+          chunks.length > 0 ? 1 : 0,
+          JSON.stringify(toc),
         )
-        continue
       }
 
-      const { chunks, toc } = chunkDocumentLines(extracted.lines, extracted.format)
-      upsertDocStmt.run(
-        docKey,
-        file.collection.id,
-        file.collection.rootPath,
-        file.relativePath,
-        file.absolutePath,
-        extracted.format,
-        file.mtimeMs,
-        file.size,
-        contentHash,
-        chunks.length > 0 ? 1 : 0,
-        JSON.stringify(toc),
-      )
-
-      for (const chunk of chunks) {
-        const chunkKey = `${docKey}#${chunk.chunkIndex}`
-        const tokens = toFtsTokens(`${file.relativePath} ${file.collection.title} ${chunk.sectionPath} ${chunk.text}`)
-        insertChunkStmt.run(
-          chunkKey,
-          docKey,
-          file.collection.id,
-          file.collection.rootPath,
-          file.relativePath,
-          file.absolutePath,
-          extracted.format,
-          chunk.sectionPath,
-          chunk.lineStart,
-          chunk.lineEnd,
-          chunk.text,
-        )
-        insertFtsStmt.run(chunkKey, docKey, file.collection.id, tokens)
+      for (const staleKey of existing.keys()) {
+        if (!currentKeys.has(staleKey)) {
+          ensureTx()
+          deleteDocStmt.run(staleKey)
+          deleteChunksStmt.run(staleKey)
+          deleteFtsStmt.run(staleKey)
+        }
       }
-    }
-
-    for (const staleKey of existing.keys()) {
-      if (!currentKeys.has(staleKey)) {
-        deleteDocStmt.run(staleKey)
-        deleteChunksStmt.run(staleKey)
-        deleteFtsStmt.run(staleKey)
+      if (inTx) {
+        db.exec('COMMIT')
+        inTx = false
       }
+    } catch (err) {
+      if (inTx) {
+        try { db.exec('ROLLBACK') } catch { /* ignore rollback errors */ }
+      }
+      throw err
     }
   }
 
@@ -757,6 +777,23 @@ export class CabinetKnowledgeIndex {
       files.push(...collectFilesForCollection(col))
     }
     if (files.length === 0) {
+      // BUG-976: when scoped collections become empty, still purge stale rows if the DB already
+      // exists or is open — without eagerly creating a brand-new DB for never-indexed workspaces.
+      if (this.db !== undefined || (this.dbPath !== ':memory:' && existsSync(this.dbPath))) {
+        const existingDb = await this.openDb()
+        if (existingDb !== undefined) {
+          try {
+            this.syncFiles(existingDb, [], scopedCols)
+          } catch (err) {
+            if (isSqliteCorruptionError(err)) {
+              this.close()
+              removeDbFiles(this.dbPath)
+            } else {
+              throw err
+            }
+          }
+        }
+      }
       return { backend: this.sqliteUnavailable ? 'lexical-fallback' : 'sqlite-fts5', indexedFiles: 0, hits: [] }
     }
 

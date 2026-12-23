@@ -35,18 +35,38 @@ export const PROMPT_INJECTION_RE = new RegExp(
   'iu',
 )
 export const UNTRUSTED_URL_RE = new RegExp([
-  String.raw`(?:https?|file|ftp):(?:\S|$)`,
-  String.raw`|(?:javascript|data|vbscript):\S`,
-  String.raw`|\/\/[a-z0-9-]+\.[a-z]{2,}`,
-  String.raw`|\/\/\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?=[/?#\s]|$)`,
-  String.raw`|\/\/\[[0-9a-f:.]+\]`,
+  String.raw`(?:https?|file|ftps?|sftp|wss?):(?:\S|$)`,
+  String.raw`|(?:javascript|data|vbscript|mailto):\S`,
+  String.raw`|\/\/(?:[^/\s?#]*@)?localhost(?::\d+)?(?=[/?#\s]|$)`,
+  String.raw`|\/\/(?:[^/\s?#]*@)?[a-z0-9-]+\.[a-z]{2,}`,
+  String.raw`|\/\/(?:[^/\s?#]*@)?(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}(?::\d+)?(?=[/?#\s]|$)`,
+  String.raw`|\/\/(?:[^/\s?#]*@)?\[[0-9a-f:.]+\]`,
+  String.raw`|\/\/(?:[^/\s?#]*@)?[a-z0-9-]+:\d+(?=[/?#\s]|$)`,
 ].join(''), 'iu')
 const BULLET_HEADING_RE = /^(?:\*\*([^*:：]{1,40})\*\*|([^\s*:：]{1,24}))\s*[:：]/u
 
+const INVISIBLE_MEMORY_CHAR_CLASS = [
+  String.raw`\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F`,
+  String.raw`\u034F\u115F\u1160\u17B4\u17B5\u200B-\u200F\u202A-\u202E\u2060`,
+  String.raw`\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\u{E0100}-\u{E01EF}\p{Cf}`,
+].join('')
+const INVISIBLE_MEMORY_CHAR_RE = new RegExp(`[${INVISIBLE_MEMORY_CHAR_CLASS}]`, 'gu')
+const INVISIBLE_OR_SEP_CHAR_RE = new RegExp(`[${INVISIBLE_MEMORY_CHAR_CLASS}\\u2028\\u2029]`, 'gu')
+
 export function stripInvisibleMemoryChars(raw: string): string {
-  // BUG-700 + Round-6 review: Unicode `Cf` (format) controls plus explicit U+034F (CGJ, category `Mn`)
-  // — all invisible and able to break injection/URL regexes.
-  return raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u034F\u200B-\u200F\u202A-\u202E\u2060\uFEFF\p{Cf}]/gu, '')
+  // BUG-700 + Round-6 review + BUG-970: strip Unicode `Cf` format controls, C1 controls,
+  // CGJ (U+034F), Braille blank (U+2800), Hangul fillers, Khmer inherent vowels, and variation
+  // selectors; fold Unicode line/paragraph separators (U+2028/U+2029) to spaces so they cannot
+  // split tokens or inject synthetic Markdown lines.
+  return raw
+    .replace(/[\u2028\u2029]+/gu, ' ')
+    .replace(INVISIBLE_MEMORY_CHAR_RE, '')
+}
+
+/** True when a raw string contains an untrusted URL after NFKC normalization and stripping invisible/separator chars. */
+export function hasUntrustedUrl(raw: string): boolean {
+  const normalized = raw.normalize('NFKC').replace(INVISIBLE_OR_SEP_CHAR_RE, '')
+  return UNTRUSTED_URL_RE.test(normalized)
 }
 
 /** Validate a cleaned memory string against prompt-injection and untrusted-context URL exfil rules. */
@@ -54,11 +74,12 @@ export function validateMemoryTextSafety(
   cleaned: string,
   options: { readonly untrustedContext?: boolean } = {},
 ): string | undefined {
-  if (PROMPT_INJECTION_RE.test(cleaned)) {
+  const safetyCopy = stripInvisibleMemoryChars(cleaned).normalize('NFKC')
+  if (PROMPT_INJECTION_RE.test(safetyCopy)) {
     return 'Rejected suspicious instruction-like pattern in memory bullet.'
   }
-  // Every scheme that can exfiltrate or execute, plus protocol-relative hosts (BUG-158).
-  if (options.untrustedContext === true && UNTRUSTED_URL_RE.test(cleaned)) {
+  // Every scheme that can exfiltrate or execute, plus protocol-relative hosts (BUG-158, BUG-970).
+  if (options.untrustedContext === true && (UNTRUSTED_URL_RE.test(safetyCopy) || hasUntrustedUrl(cleaned))) {
     return 'Untrusted context memory proposals may not embed raw URLs.'
   }
   return undefined
@@ -81,6 +102,9 @@ export function normalizeMemoryBullet(
     .trim()
   if (cleaned === '') return { ok: false, error: 'Memory bullet must be non-empty.' }
   if (codePointLength(cleaned) > 220) return { ok: false, error: 'Memory bullet exceeds 220 characters.' }
+  if (options.untrustedContext === true && hasUntrustedUrl(raw)) {
+    return { ok: false, error: 'Untrusted context memory proposals may not embed raw URLs.' }
+  }
   const unsafe = validateMemoryTextSafety(cleaned, options)
   if (unsafe !== undefined) return { ok: false, error: unsafe }
   return { ok: true, bullet: cleaned }

@@ -240,6 +240,15 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-957](BUG-957-kb-index-dropped-sibling-leaks-confidential.md) | `index.yaml` `collections[]` 丢弃非法兄弟项后丢失 `excludedRoots`，机密子目录以 `public` 泄漏给外联席 | 2026-12-23 |
 | [BUG-958](BUG-958-export-nested-confidential-kb-leak.md) | `exportSeatPackage` 泄漏嵌套 `confidential` 子知识集合（并在软链 `dataDir` 下静默丢文件） | 2026-12-23 |
 | [BUG-959](BUG-959-nightly-invariants-tool-result-parse-gap.md) | `nightly-invariants` 的 `checkTraceInvariants` 对真实 DSH v4 `tool/result` 结构 100% 失明且 `approvalCredits` 不绑定调用 | 2026-12-23 |
+| [BUG-970](BUG-970-memory-guard-variation-selector-url-bypass.md) | `stripInvisibleMemoryChars` 与 `UNTRUSTED_URL_RE` 被变体选择符 `\uFE0F`、C1 控制符与 `//localhost` 等绕过 | 2026-12-23 |
+| [BUG-971](BUG-971-dream-rewrite-merge-skips-heading-conflict.md) | `validateDreamModelOutput` 对 `rewrite` 与 `merge` 跳过 `findConflictingLine`，允许 DREAM 静默覆盖或制造重复冲突规则 | 2026-12-23 |
+| [BUG-972](BUG-972-dream-clean-codefence-reparent-and-undo-reorder.md) | `computeDeterministicLosslessClean` 篡改代码围栏并重挂嵌套子项；`applyInverseLinePatch` 破坏合并/占位行撤销往返 | 2026-12-23 |
+| [BUG-973](BUG-973-dream-schema-corrupt-suppression-and-rebuild-fail-open.md) | `loadDreamSuppressions` 静默丢弃损坏 `expiresAt` 条目；`rebuildDreamStateFromDisk` 跳过损坏 `runs/*.json`；`isDreamStagingPlan` 缺元素校验 | 2026-12-23 |
+| [BUG-974](BUG-974-growth-telemetry-prototype-key-and-shape-crash.md) | `growth/telemetry.ts` 允许原型键（`toString`/`constructor`）写入 `NaN→null` 并在畸形数组元素上抛出未捕获 `TypeError` | 2026-12-23 |
+| [BUG-975](BUG-975-growth-proposals-symlink-load-and-patch-heading-injection.md) | `loadGrowthProposals` 跟随软链读取外部文件；`applyFailureModePatch` 允许注入多行 Markdown 标题 | 2026-12-23 |
+| [BUG-976](BUG-976-kb-index-stale-empty-collection-and-nontransactional-sync.md) | `CabinetKnowledgeIndex.search` 在集合变空时残留旧索引行；`syncFiles` 非事务提前提交 `content_hash` | 2026-12-23 |
+| [BUG-977](BUG-977-sleep-escalation-feeds-on-model-synthesized-memory.md) | `analyzeCrossMatterEscalation` 未排除 `dream`/`reflection` 来源，模型自产记忆可跨轮自我放大为 `SKILL.md` | 2026-12-23 |
+| [BUG-978](BUG-978-snapshot-clamp-splits-surrogate-pairs.md) | `brain/snapshot.ts` 的 `clampSection` 按 UTF-16 码元截断，向冻结系统提示注入孤立高代理对 | 2026-12-23 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

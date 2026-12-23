@@ -51,6 +51,7 @@ describe('V6 Slice 3a sleep synthesis pure kernel', () => {
         bullet: '今后所有周报必须先写三行结论再附风险表格',
         sourceQuote: '今后所有周报必须先写三行结论再附风险表格',
         origin: 'user-explicit',
+        sourceKind: 'user_chat',
         status: 'applied',
         untrustedContext: false,
         createdAt: '2026-12-01T10:00:00Z',
@@ -72,6 +73,7 @@ describe('V6 Slice 3a sleep synthesis pure kernel', () => {
         bullet: '以后每次写周报必须先写三行结论再附风险表格',
         sourceQuote: '以后每次写周报必须先写三行结论再附风险表格',
         origin: 'user-explicit',
+        sourceKind: 'user_chat',
         status: 'applied',
         untrustedContext: false,
         createdAt: '2026-12-05T10:00:00Z',
@@ -259,6 +261,7 @@ describe('V6 Slice 3a sleep synthesis pure kernel', () => {
         bullet: '今后所有纪要必须先放三行摘要再放链接',
         sourceQuote: '今后所有纪要必须先放三行摘要再放链接',
         origin: 'user-explicit',
+        sourceKind: 'user_chat',
         status: 'pending',
         untrustedContext: true,
         createdAt: '2026-12-13T01:00:00Z',
@@ -270,6 +273,7 @@ describe('V6 Slice 3a sleep synthesis pure kernel', () => {
         bullet: '以后每次纪要必须先放三行摘要再放链接',
         sourceQuote: '以后每次纪要必须先放三行摘要再放链接',
         origin: 'user-explicit',
+        sourceKind: 'user_chat',
         status: 'pending',
         untrustedContext: true,
         createdAt: '2026-12-13T02:00:00Z',
@@ -322,5 +326,137 @@ describe('V6 Slice 3a sleep synthesis pure kernel', () => {
       { seatId: 'research', displayName: '调研官', preset: 'cabinet-external', clearance: 'internal', memoryMarkdown: '- 2026年Q1毛利率: 52%\n' },
     ], [])
     expect(maskedSealed).toHaveLength(0)
+  })
+
+  it('BUG-977: excludes dream, reflection, model-synthesis, and dreamRunId memories from cross-matter skill escalation', () => {
+    const modelAuthored: MemoryProposalRecord[] = [
+      {
+        id: 'mp-d1',
+        sessionId: 'sess-d1',
+        targetFile: 'shared/MEMORY.md',
+        bullet: '每次财务汇报必须先标注统计口径与税前税后',
+        origin: 'model-synthesis',
+        sourceKind: 'dream',
+        status: 'applied',
+        untrustedContext: false,
+        createdAt: '2026-12-20T00:00:00Z',
+      },
+      {
+        id: 'mp-d2',
+        sessionId: 'sess-d2',
+        targetFile: 'shared/MEMORY.md',
+        bullet: '每次财务汇报必须先标注统计口径与税前税后',
+        origin: 'reflection',
+        sourceKind: 'reflection',
+        status: 'applied',
+        untrustedContext: false,
+        createdAt: '2026-12-21T00:00:00Z',
+      },
+      {
+        id: 'mp-d3',
+        sessionId: 'sess-d3',
+        targetFile: 'shared/MEMORY.md',
+        bullet: '每次财务汇报必须先标注统计口径与税前税后',
+        origin: 'user-explicit',
+        sourceKind: 'dream',
+        status: 'applied',
+        untrustedContext: false,
+        createdAt: '2026-12-22T00:00:00Z',
+      },
+      {
+        id: 'mp-d4',
+        sessionId: 'sess-d4',
+        targetFile: 'shared/MEMORY.md',
+        bullet: '每次财务汇报必须先标注统计口径与税前税后',
+        origin: 'user-explicit',
+        sourceKind: 'user_chat',
+        dreamRunId: 'dream-run-1',
+        status: 'applied',
+        untrustedContext: false,
+        createdAt: '2026-12-22T01:00:00Z',
+      },
+      // Isolates origin !== 'user-explicit' even when sourceKind is 'user_chat'.
+      {
+        id: 'mp-d5',
+        sessionId: 'sess-d5',
+        targetFile: 'USER.md',
+        bullet: '每次财务汇报必须先标注统计口径与税前税后',
+        origin: 'model-synthesis',
+        sourceKind: 'user_chat',
+        status: 'applied',
+        untrustedContext: false,
+        createdAt: '2026-12-22T02:00:00Z',
+      },
+      {
+        id: 'mp-d6',
+        sessionId: 'sess-d6',
+        targetFile: 'USER.md',
+        bullet: '每次财务汇报必须先标注统计口径与税前税后',
+        origin: 'model-synthesis',
+        sourceKind: 'user_chat',
+        status: 'applied',
+        untrustedContext: false,
+        createdAt: '2026-12-22T03:00:00Z',
+      },
+      // Isolates sourceKind === undefined even when origin is 'user-explicit'.
+      {
+        id: 'mp-d7',
+        sessionId: 'sess-d7',
+        targetFile: 'USER.md',
+        bullet: '每次财务汇报必须先标注统计口径与税前税后',
+        origin: 'user-explicit',
+        status: 'applied',
+        untrustedContext: false,
+        createdAt: '2026-12-22T04:00:00Z',
+      },
+      {
+        id: 'mp-d8',
+        sessionId: 'sess-d8',
+        targetFile: 'USER.md',
+        bullet: '每次财务汇报必须先标注统计口径与税前税后',
+        origin: 'user-explicit',
+        status: 'applied',
+        untrustedContext: false,
+        createdAt: '2026-12-22T05:00:00Z',
+      },
+    ]
+    expect(analyzeCrossMatterEscalation({
+      existingSkills: [],
+      existingProposals: [],
+      memoryProposals: modelAuthored,
+      telemetry: EMPTY_TEL,
+    })).toHaveLength(0)
+
+    // Positive control: two user-explicit user_chat/pin proposals still escalate cleanly.
+    const humanAuthored: MemoryProposalRecord[] = [
+      {
+        id: 'mp-h1',
+        sessionId: 'sess-h1',
+        targetFile: 'USER.md',
+        bullet: '每次财务汇报必须先标注统计口径与税前税后',
+        origin: 'user-explicit',
+        sourceKind: 'user_chat',
+        status: 'applied',
+        untrustedContext: false,
+        createdAt: '2026-12-20T00:00:00Z',
+      },
+      {
+        id: 'mp-h2',
+        sessionId: 'sess-h2',
+        targetFile: 'USER.md',
+        bullet: '每次财务汇报必须先标注统计口径与税前税后',
+        origin: 'user-explicit',
+        sourceKind: 'pin',
+        status: 'applied',
+        untrustedContext: false,
+        createdAt: '2026-12-21T00:00:00Z',
+      },
+    ]
+    expect(runSleepSynthesis({
+      existingSkills: [],
+      existingProposals: [],
+      memoryProposals: humanAuthored,
+      telemetry: EMPTY_TEL,
+    }).filter(p => p.origin === 'sleep-escalation')).toHaveLength(1)
   })
 })

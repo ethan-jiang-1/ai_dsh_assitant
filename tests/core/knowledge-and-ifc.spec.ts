@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CabinetKnowledgeIndex,
@@ -374,5 +375,87 @@ describe('P3 Knowledge Collections & Refined Lite-IFC (core)', () => {
     expect(res.backend).toBe('sqlite-fts5')
     expect(existsSync(dbPath)).toBe(true)
     expect(res.hits.some(h => h.relativePath === 'healthy.md')).toBe(true)
+  })
+
+  it('BUG-976: cleans stale SQLite rows when a collection becomes empty and rolls back failed sync transactions atomically', async () => {
+    const root = mkTemp('cabinet-b976-kb-')
+    const dataDir = join(root, 'cabinet')
+    const dbPath = join(root, 'cache', 'kb-index.db')
+    const kbDir = join(dataDir, 'shared', 'knowledge')
+    mkdirSync(kbDir, { recursive: true })
+    writeFileSync(join(kbDir, 'index.yaml'), 'id: handbook\ntitle: 规范\nclassification: internal\ntrust: curated\n', 'utf8')
+    const doc1 = join(kbDir, 'doc1.md')
+    const doc2 = join(kbDir, 'doc2.md')
+    writeFileSync(doc1, '# One\nSTALE_CHECK_TOKEN_976\n', 'utf8')
+    writeFileSync(doc2, '# Two\nSTALE_CHECK_TOKEN_976\n', 'utf8')
+
+    const idx = new CabinetKnowledgeIndex(dbPath)
+    indexes.push(idx)
+    const cols = resolveSeatKnowledgeCollections({ dataDir, seat: SEALED_SEAT, includeTopics: false })
+
+    const initial = await idx.search({ query: 'STALE_CHECK_TOKEN_976', collections: cols })
+    expect(initial.hits).toHaveLength(2)
+
+    // Delete all indexable docs and search again -> kb_docs, kb_chunks, kb_chunks_fts MUST be empty.
+    rmSync(doc1)
+    rmSync(doc2)
+    const afterEmpty = await idx.search({ query: 'STALE_CHECK_TOKEN_976', collections: cols })
+    expect(afterEmpty.hits).toHaveLength(0)
+
+    const inspectDb = new DatabaseSync(dbPath, { readOnly: true })
+    try {
+      expect((inspectDb.prepare('SELECT COUNT(*) AS n FROM kb_docs').get() as { n: number }).n).toBe(0)
+      expect((inspectDb.prepare('SELECT COUNT(*) AS n FROM kb_chunks').get() as { n: number }).n).toBe(0)
+      expect((inspectDb.prepare('SELECT COUNT(*) AS n FROM kb_chunks_fts').get() as { n: number }).n).toBe(0)
+    } finally {
+      inspectDb.close()
+    }
+
+    // (a) Empty never-indexed workspace must NOT eagerly create kb-index.db on disk.
+    const emptyRoot = mkTemp('cabinet-b976-empty-')
+    const emptyDataDir = join(emptyRoot, 'cabinet')
+    const emptyDbPath = join(emptyRoot, 'cache', 'kb-index.db')
+    const emptyKbDir = join(emptyDataDir, 'shared', 'knowledge')
+    mkdirSync(emptyKbDir, { recursive: true })
+    writeFileSync(join(emptyKbDir, 'index.yaml'), 'id: empty\ntitle: 空库\nclassification: internal\ntrust: curated\n', 'utf8')
+    const emptyIdx = new CabinetKnowledgeIndex(emptyDbPath)
+    indexes.push(emptyIdx)
+    const emptyCols = resolveSeatKnowledgeCollections({ dataDir: emptyDataDir, seat: SEALED_SEAT, includeTopics: false })
+    const emptyRes = await emptyIdx.search({ query: 'anything', collections: emptyCols })
+    expect(emptyRes.hits).toHaveLength(0)
+    expect(existsSync(emptyDbPath)).toBe(false)
+
+    // (b) Multi-file mid-loop failure: fail on the 2nd file's kb_docs insert and verify the 1st file
+    // AND 2nd file are BOTH rolled back cleanly across kb_docs, kb_chunks, and kb_chunks_fts.
+    const doc3 = join(kbDir, 'doc3.md')
+    const doc4 = join(kbDir, 'doc4.md')
+    writeFileSync(doc3, '# Three\nTX_ATOMIC_TOKEN_976\n', 'utf8')
+    writeFileSync(doc4, '# Four\nTX_ATOMIC_TOKEN_976\n', 'utf8')
+    const triggerDb = new DatabaseSync(dbPath)
+    triggerDb.exec(`
+      CREATE TRIGGER fail_second_doc BEFORE INSERT ON kb_docs
+      WHEN NEW.rel_path = 'doc4.md'
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated mid-loop crash');
+      END;
+    `)
+    triggerDb.close()
+
+    const duringCrash = await idx.search({ query: 'TX_ATOMIC_TOKEN_976', collections: cols })
+    expect(duringCrash.backend).toBe('lexical-fallback')
+
+    const afterCrashDb = new DatabaseSync(dbPath)
+    try {
+      expect((afterCrashDb.prepare('SELECT COUNT(*) AS n FROM kb_docs').get() as { n: number }).n).toBe(0)
+      expect((afterCrashDb.prepare('SELECT COUNT(*) AS n FROM kb_chunks').get() as { n: number }).n).toBe(0)
+      expect((afterCrashDb.prepare('SELECT COUNT(*) AS n FROM kb_chunks_fts').get() as { n: number }).n).toBe(0)
+      afterCrashDb.exec('DROP TRIGGER fail_second_doc')
+    } finally {
+      afterCrashDb.close()
+    }
+
+    const healed = await idx.search({ query: 'TX_ATOMIC_TOKEN_976', collections: cols })
+    expect(healed.backend).toBe('sqlite-fts5')
+    expect(healed.hits.map(h => h.relativePath).sort()).toEqual(['doc3.md', 'doc4.md'])
   })
 })

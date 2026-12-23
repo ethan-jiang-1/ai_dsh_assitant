@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-974：`growth/telemetry.ts` 允许原型键（`toString`/`constructor`）写入 `NaN→null` 并在畸形数组元素上抛出未捕获 `TypeError`
 
-> 严重级别：P1（BUG-928 半修复：损坏计数静默传播，畸形 `goldenDeliverables`/`knowledgeGaps` 直接崩溃调用方）｜发现：2026-12-23（Round-7 对抗审计 · Squad 2 · Growth）｜状态：排查中
+> 严重级别：P1（BUG-928 半修复：损坏计数静默传播，畸形 `goldenDeliverables`/`knowledgeGaps` 直接崩溃调用方）｜发现：2026-12-23（Round-7 对抗审计 · Squad 2 · Growth）｜状态：已修｜审查：agent — fresh-context 4 枪对抗复核（42c9d3c4）检出 6 项问题并已全部原地修绿（76/76 + 10/10）｜去向：none
 
 ## 抓法
 RE-31 属性/边界探针（原型键、负数/字符串计数、`[null]` 数组元素）。
@@ -28,3 +28,8 @@ RE-31 属性/边界探针（原型键、负数/字符串计数、`[null]` 数组
 ## 修复方案（候选，未选定）
 - 方案 A（推荐）：`readGrowthTelemetry` 完整校验全部计数条目（有限非负整数）与数组元素结构，违者返回 `corrupt(...)`；`bumpCounter` 使用 `Object.hasOwn` 并拒绝 `__proto__`/`constructor`/`prototype`。（代价：与 BUG-928 fail-closed 契约一致。）
 - 方案 B：在各 mutator 内静默跳过/清洗坏元素。（代价：掩盖文件损坏。）
+## 修好定义
+- 值域：`schemaVersion !== 1`、负数/字符串/浮点计数、`[null]` 数组元素均返回 `corrupt`（`tests/core/v6-slice2-growth-core.spec.ts` BUG-974）。
+- 表示：拒绝 `__proto__`/`constructor`/`prototype` 及 `Object.prototype` 原型键；`bumpCounter` 使用 `Object.hasOwn`。
+- 时序：迁移 `readGrowthTelemetry` 至 `SafeBoundaryFs.open`，父目录 `shared/` 软链返回 `escaped` 且不崩溃下游 mutator。
+- 相反证据：对齐 BUG-928 fail-closed 合同。

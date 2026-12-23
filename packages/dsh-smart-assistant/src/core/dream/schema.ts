@@ -33,6 +33,7 @@ import type {
   MemoryWriteSourceKind,
 } from '../types.ts'
 import type { NewConflictInput } from '../brain/conflicts.ts'
+import { isGrowthProposalRecord } from '../growth/proposals.ts'
 
 export const DREAM_ROOT_REL = 'shared/dream'
 export const DREAM_STATE_REL = 'shared/dream/state.json'
@@ -194,6 +195,34 @@ export function isDreamRunRecord(value: unknown): value is DreamRunRecord {
   return true
 }
 
+function isMemoryLinePatchHunk(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  return typeof value.afterStart === 'number'
+    && Number.isInteger(value.afterStart)
+    && value.afterStart >= 0
+    && isStringArray(value.insertedLines)
+    && isStringArray(value.removedLines)
+    && (value.prevLine === undefined || typeof value.prevLine === 'string')
+    && (value.nextLine === undefined || typeof value.nextLine === 'string')
+}
+
+function isMemoryLinePatch(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  return isStringArray(value.insertedLines)
+    && isStringArray(value.removedLines)
+    && (value.hunks === undefined || (Array.isArray(value.hunks) && value.hunks.every(isMemoryLinePatchHunk)))
+}
+
+function isNewConflictInput(value: unknown): value is NewConflictInput {
+  if (!isRecord(value)) return false
+  return (value.targetFile === 'USER.md' || value.targetFile === 'shared/MEMORY.md')
+    && typeof value.existingClaim === 'string'
+    && typeof value.proposedClaim === 'string'
+    && typeof value.sourceSessionId === 'string'
+    && typeof value.untrusted === 'boolean'
+    && (value.nowIso === undefined || typeof value.nowIso === 'string')
+}
+
 /** Validate a `MemoryApplyRecord` payload strictly. */
 export function isMemoryApplyRecord(value: unknown): value is MemoryApplyRecord {
   if (!isRecord(value)) return false
@@ -208,7 +237,7 @@ export function isMemoryApplyRecord(value: unknown): value is MemoryApplyRecord 
   if (typeof value.beforeHash !== 'string' || typeof value.afterHash !== 'string' || typeof value.beforeSnapshot !== 'string') {
     return false
   }
-  if (!isRecord(value.linePatch) || !isStringArray(value.linePatch.insertedLines) || !isStringArray(value.linePatch.removedLines)) {
+  if (!isMemoryLinePatch(value.linePatch)) {
     return false
   }
   if (value.summary !== undefined && typeof value.summary !== 'string') return false
@@ -236,9 +265,7 @@ function isStagingAutoClean(value: unknown): value is StagedDreamAutoClean {
     && typeof value.summary === 'string'
     && typeof value.expectedBeforeHash === 'string'
     && typeof value.nextText === 'string'
-    && isRecord(value.linePatch)
-    && isStringArray(value.linePatch.insertedLines)
-    && isStringArray(value.linePatch.removedLines)
+    && isMemoryLinePatch(value.linePatch)
 }
 
 function isDreamStagingPlan(value: unknown): value is DreamStagingPlan {
@@ -252,7 +279,9 @@ function isDreamStagingPlan(value: unknown): value is DreamStagingPlan {
     && Array.isArray(value.memoryOps)
     && value.memoryOps.every(isStagingMemoryOp)
     && Array.isArray(value.growthProposals)
+    && value.growthProposals.every(isGrowthProposalRecord)
     && Array.isArray(value.conflicts)
+    && value.conflicts.every(isNewConflictInput)
     && Array.isArray(value.autoCleans)
     && value.autoCleans.every(isStagingAutoClean)
 }
@@ -263,6 +292,7 @@ function isSuppressionEntry(value: unknown): value is DreamSuppressionEntry {
     && (value.reason === 'dismissed' || value.reason === 'reverted')
     && typeof value.createdAt === 'string'
     && typeof value.expiresAt === 'string'
+    && Number.isFinite(Date.parse(value.expiresAt))
 }
 
 function safeIdOrThrow(id: string, kind: string): string {
@@ -532,7 +562,23 @@ export function readDreamJournal(dataDir: string): readonly DreamJournalEntry[] 
  * Never modifies `USER.md`, `shared/MEMORY.md`, or advisor `MEMORY.md` files.
  */
 export function rebuildDreamStateFromDisk(dataDir: string, nowIso = new Date().toISOString()): DreamStateIndex {
+  // BUG-973 (parity with BUG-929): fail closed if any runs/*.json file is corrupt or unreadable
+  // instead of computing a regressed monotonic `generation` / watermark from a partial view.
+  const runsDir = join(resolve(dataDir), DREAM_RUNS_DIR)
+  let rawRunFileCount = 0
+  if (existsSync(runsDir)) {
+    try {
+      rawRunFileCount = readdirSync(runsDir).filter(f => f.endsWith('.json')).length
+    } catch (err) {
+      throw new Error(`refusing to rebuild DREAM state: cannot read ${DREAM_RUNS_DIR}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
   const runs = listDreamRuns(dataDir)
+  if (runs.length < rawRunFileCount) {
+    throw new Error(
+      `refusing to rebuild DREAM state: ${rawRunFileCount - runs.length} corrupt or unreadable run file(s) in ${DREAM_RUNS_DIR}`,
+    )
+  }
   let maxGen = 0
   for (const run of runs) {
     if (run.lease.generation > maxGen) maxGen = run.lease.generation

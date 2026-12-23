@@ -3,11 +3,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  addDreamSuppression,
+  applyInverseLinePatch,
+  applyMemoryOperation,
   assertAllowedExternalRoot,
   checkHardGuardSync,
   compileToolPolicySnapshot,
+  computeDeterministicLosslessClean,
+  computeLinePatch,
   isForbiddenAuthorizedDir,
+  loadDreamStaging,
+  loadDreamSuppressions,
+  rebuildDreamStateFromDisk,
   runOfflineCalc,
+  saveDreamRun,
+  validateDreamModelOutput,
   type HardGuardContext,
   type SeatSpec,
 } from 'cabinet-core'
@@ -217,5 +227,227 @@ describe('D2: whole-subtree hard security fence on <dataDir>/shared/dream', () =
     })
     expect(calcSnap.ok).toBe(false)
     expect(calcSnap.error).toContain('control-plane')
+  })
+})
+
+describe('Round-7 S3 DREAM invariants (BUG-971, BUG-972, BUG-973)', () => {
+  it('BUG-971: freezes same-heading conflicts on rewrite and merge just like append', () => {
+    const sharedMd = '- **Budget**: $100k\n- **Timeline**: Q3\n'
+    const res = validateDreamModelOutput({
+      rawOutput: JSON.stringify({
+        operations: [
+          {
+            targetFile: 'shared/MEMORY.md',
+            operation: 'rewrite',
+            targetLines: ['- **Timeline**: Q3'],
+            bullet: '**Budget**: $999k',
+            evidence: ['Budget'],
+            reason: 'rewrite colliding with Budget heading',
+          },
+          {
+            targetFile: 'shared/MEMORY.md',
+            operation: 'merge',
+            targetLines: ['- **Timeline**: Q3'],
+            bullet: '**Budget**: $888k',
+            evidence: ['Timeline'],
+            reason: 'merge colliding with Budget heading',
+          },
+        ],
+      }),
+      userMd: '',
+      sharedMd,
+      primarySeatMemoryMd: '',
+      cleanProposals: [],
+      suppressions: [],
+      runId: 'dream-971',
+      nowIso: '2026-12-23T00:00:00.000Z',
+    })
+    expect(res.memoryOps).toHaveLength(0)
+    expect(res.conflicts).toHaveLength(2)
+    expect(res.conflicts[0]?.existingClaim).toBe('**Budget**: $100k')
+    expect(res.conflicts[1]?.existingClaim).toBe('**Budget**: $100k')
+
+    // Positive control: updating a line to a distinct non-colliding heading still stages normally.
+    const clean = validateDreamModelOutput({
+      rawOutput: JSON.stringify({
+        operations: [
+          {
+            targetFile: 'shared/MEMORY.md',
+            operation: 'rewrite',
+            targetLines: ['- **Timeline**: Q3'],
+            bullet: '**Schedule**: Q4 delivery',
+            evidence: ['Timeline'],
+            reason: 'rename heading cleanly',
+          },
+        ],
+      }),
+      userMd: '',
+      sharedMd,
+      primarySeatMemoryMd: '',
+      cleanProposals: [],
+      suppressions: [],
+      runId: 'dream-971-ok',
+      nowIso: '2026-12-23T00:00:00.000Z',
+    })
+    expect(clean.conflicts).toHaveLength(0)
+    expect(clean.memoryOps).toHaveLength(1)
+  })
+
+  it('BUG-972: preserves fenced code blocks and nested parent bullets; roundtrips placeholders and non-adjacent merges losslessly', () => {
+    const withFence = [
+      '# Notes',
+      '```md',
+      '- item',
+      '- item',
+      '# heading',
+      '- item',
+      '```',
+      '~~~txt',
+      '- （当前无记录）',
+      '- dup',
+      '- dup',
+      '~~~',
+      '- real',
+      '- real',
+      '',
+    ].join('\n')
+    const cleanedFence = computeDeterministicLosslessClean('shared/MEMORY.md', withFence)
+    expect(cleanedFence.removedLines).toEqual(['- real'])
+    expect(cleanedFence.nextText).toContain('```md\n- item\n- item\n# heading\n- item\n```')
+    expect(cleanedFence.nextText).toContain('~~~txt\n- （当前无记录）\n- dup\n- dup\n~~~')
+
+    // Nested parent bullet with children must never be deleted (would reparent children under sibling).
+    const nested = '- Note A\n- Note B\n  - child B\n- Note A\n  - child of second A\n'
+    const cleanedNested = computeDeterministicLosslessClean('shared/MEMORY.md', nested)
+    expect(cleanedNested.changed).toBe(false)
+    expect(cleanedNested.nextText).toBe(nested)
+
+    // Multi-site placeholder removal roundtrips EXACTLY (both in-memory and after JSON serialization).
+    const withPlaceholders = '- A\n- （当前无记录）\n- B\n- （当前无记录）\n- C\n- （当前无记录）\n'
+    const cleanedPh = computeDeterministicLosslessClean('shared/MEMORY.md', withPlaceholders)
+    expect(cleanedPh.changed).toBe(true)
+    const serializedPhPatch = JSON.parse(JSON.stringify(cleanedPh.linePatch))
+    const undonePh = applyInverseLinePatch(cleanedPh.nextText, serializedPhPatch, 'shared/MEMORY.md')
+    expect(undonePh.ok).toBe(true)
+    if (undonePh.ok) expect(undonePh.nextText).toBe(withPlaceholders)
+
+    // Non-adjacent merge roundtrips EXACTLY in original order (including after appending unrelated line).
+    const beforeMerge = '- A\n- B\n- C\n'
+    const merged = applyMemoryOperation(beforeMerge, {
+      operation: 'merge',
+      targetLines: ['- A', '- C'],
+      bullet: 'A + C',
+    }, 'shared/MEMORY.md')
+    expect(merged.ok).toBe(true)
+    if (!merged.ok) return
+    const mergePatch = JSON.parse(JSON.stringify(computeLinePatch(beforeMerge, merged.nextText)))
+    const undoneMerge = applyInverseLinePatch(merged.nextText, mergePatch, 'shared/MEMORY.md')
+    expect(undoneMerge.ok).toBe(true)
+    if (undoneMerge.ok) expect(undoneMerge.nextText).toBe(beforeMerge)
+
+    const undoneWithTail = applyInverseLinePatch(`${merged.nextText}- D\n`, mergePatch, 'shared/MEMORY.md')
+    expect(undoneWithTail.ok).toBe(true)
+    if (undoneWithTail.ok) expect(undoneWithTail.nextText).toBe('- A\n- B\n- C\n- D\n')
+
+    // CommonMark: 4-space indented backticks neither open nor close a fenced code block.
+    const fourSpaceFence = [
+      '    ```md',
+      '- dup4',
+      '- dup4',
+      '- tail',
+      '    ```',
+      '```md',
+      '    ```',
+      '- still-in-fence',
+      '- still-in-fence',
+      '```',
+      '',
+    ].join('\n')
+    const cleanedFourSpace = computeDeterministicLosslessClean('shared/MEMORY.md', fourSpaceFence)
+    expect(cleanedFourSpace.removedLines).toEqual(['- dup4'])
+    expect(cleanedFourSpace.nextText).toContain('```md\n    ```\n- still-in-fence\n- still-in-fence\n```')
+
+    // Context-aware hunk resolution: unrelated duplicate line prepended above the hunk is preserved.
+    const ctxBefore = '- H\n- X\n- Y\n'
+    const ctxAfter = '- H\n- Z\n- Y\n'
+    const ctxPatch = computeLinePatch(ctxBefore, ctxAfter)
+    const ctxUndone = applyInverseLinePatch('- Z\n- H\n- Z\n- Y\n', ctxPatch, 'shared/MEMORY.md')
+    expect(ctxUndone.ok).toBe(true)
+    if (ctxUndone.ok) expect(ctxUndone.nextText).toBe('- Z\n- H\n- X\n- Y\n')
+
+    // Legacy patch without hunks never strips surviving placeholder lines from non-empty docs.
+    const legacyRes = applyInverseLinePatch(
+      '- Keep\n- （当前无记录）\n- Tail\n',
+      { insertedLines: [], removedLines: ['- Keep'] },
+      'shared/MEMORY.md',
+    )
+    expect(legacyRes.ok).toBe(true)
+    if (legacyRes.ok) {
+      expect(legacyRes.nextText).toBe('- Keep\n- Keep\n- （当前无记录）\n- Tail\n')
+    }
+  })
+
+  it('BUG-973: fails closed on invalid suppression expiresAt, corrupt runs/*.json during rebuild, and malformed staging elements', () => {
+    const env = makeEnv()
+
+    // 1. Corrupt expiresAt must return `corrupt` and refuse overwrite in addDreamSuppression.
+    const badSup = JSON.stringify([
+      { opKey: 'dk-abc', reason: 'dismissed', createdAt: '2026-12-01T00:00:00.000Z', expiresAt: 'NOT_A_DATE' },
+    ])
+    writeFileSync(join(env.dreamDir, 'suppressions.json'), badSup, 'utf8')
+    expect(loadDreamSuppressions(env.dataDir, '2026-12-23T00:00:00.000Z').kind).toBe('corrupt')
+    expect(() => addDreamSuppression(env.dataDir, 'dk-new', 'dismissed', '2026-12-23T00:00:00.000Z')).toThrow()
+
+    // 2. Corrupt runs/*.json causes rebuildDreamStateFromDisk to throw instead of regressing generation.
+    writeFileSync(join(env.dreamDir, 'runs', 'r1.json'), '{broken json', 'utf8')
+    saveDreamRun(env.dataDir, {
+      version: 1,
+      runId: 'run-ok',
+      trigger: 'manual',
+      status: 'completed',
+      stage: 'done',
+      createdAt: '2026-12-20T00:00:00.000Z',
+      updatedAt: '2026-12-20T00:01:00.000Z',
+      completedAt: '2026-12-20T00:01:00.000Z',
+      attempts: { model: 1, restart: 0 },
+      lease: { owner: 'u1', generation: 5, expiresAt: '2026-12-20T00:05:00.000Z' },
+      sourceFingerprint: 'fp-ok',
+    })
+    expect(() => rebuildDreamStateFromDisk(env.dataDir)).toThrow(/corrupt or unreadable/i)
+
+    // 3. Malformed staging plan elements return `corrupt`.
+    mkdirSync(join(env.dreamDir, 'staging'), { recursive: true })
+    writeFileSync(join(env.dreamDir, 'staging', 'run-bad.json'), JSON.stringify({
+      version: 1,
+      runId: 'run-bad',
+      sourceFingerprint: 'fp',
+      createdAt: '2026-12-23T00:00:00.000Z',
+      degraded: false,
+      memoryOps: [],
+      growthProposals: [null, { evil: 1 }],
+      conflicts: ['not-an-object'],
+      autoCleans: [],
+    }), 'utf8')
+    expect(loadDreamStaging(env.dataDir, 'run-bad').kind).toBe('corrupt')
+
+    // 4. Conflict entry with traversal targetFile must return `corrupt`.
+    writeFileSync(join(env.dreamDir, 'staging', 'run-trav.json'), JSON.stringify({
+      version: 1,
+      runId: 'run-trav',
+      sourceFingerprint: 'fp',
+      createdAt: '2026-12-23T00:00:00.000Z',
+      degraded: false,
+      memoryOps: [],
+      growthProposals: [],
+      conflicts: [{
+        targetFile: '../../etc/passwd',
+        existingClaim: 'a',
+        proposedClaim: 'b',
+        sourceSessionId: 's1',
+        untrusted: false,
+      }],
+      autoCleans: [],
+    }), 'utf8')
+    expect(loadDreamStaging(env.dataDir, 'run-trav').kind).toBe('corrupt')
   })
 })

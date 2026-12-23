@@ -75,7 +75,13 @@ function readOptionalText(fs: SafeBoundaryFs, relPath: string): string {
 
 function clampSection(text: string, limit: number): string {
   if (text.length <= limit) return text
-  return `${text.slice(0, Math.max(0, limit - 24)).trimEnd()}\n… [truncated to budget]`
+  // BUG-978: never slice through the middle of a UTF-16 surrogate pair (lone high surrogate).
+  let end = Math.max(0, limit - 24)
+  if (end > 0) {
+    const lastUnit = text.charCodeAt(end - 1)
+    if (lastUnit >= 0xD800 && lastUnit <= 0xDBFF) end -= 1
+  }
+  return `${text.slice(0, end).trimEnd()}\n… [truncated to budget]`
 }
 
 /**

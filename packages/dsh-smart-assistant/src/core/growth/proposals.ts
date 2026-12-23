@@ -25,11 +25,14 @@ import {
   PROMPT_INJECTION_RE,
   UNTRUSTED_URL_RE,
   applyMemoryBullet,
+  hasUntrustedUrl,
   revertMemoryBullet,
   stripInvisibleMemoryChars,
 } from '../brain/proposals.ts'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import { SafeBoundaryFs } from '../safety/fs.ts'
+import { asRelativePath } from '../safety/paths.ts'
+import { ok, type ReadResult } from '../safety/result.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
 import type { CabinetPresetId } from '../roster/types.ts'
 import type { GrowthProposalRecord, GrowthProposalView } from '../types.ts'
@@ -100,10 +103,11 @@ export function lintSkillProposal(input: SkillLintInput): SkillLintResult {
     return { ok: false, reason: `Skill body has ${lineCount} lines, exceeding the ${MAX_LEARNED_SKILL_LINES}-line anti-bloat budget. Compact older rules before adding new ones.` }
   }
   const combined = `${title}\n${desc}\n${body}`
-  if (PROMPT_INJECTION_RE.test(combined)) {
+  const combinedRaw = `${input.title ?? ''}\n${input.description}\n${input.body}`
+  if (PROMPT_INJECTION_RE.test(combined.normalize('NFKC'))) {
     return { ok: false, reason: 'Skill proposal rejected by static anti-injection guard.' }
   }
-  if (input.untrustedContext && UNTRUSTED_URL_RE.test(combined)) {
+  if (input.untrustedContext && (UNTRUSTED_URL_RE.test(combined.normalize('NFKC')) || hasUntrustedUrl(combinedRaw))) {
     return { ok: false, reason: 'Skill proposal originating from untrusted external context cannot embed external URLs.' }
   }
   return { ok: true, lineCount }
@@ -170,10 +174,16 @@ export function applyFailureModePatch(
   failureModeLine: string,
   opts?: { readonly untrustedContext?: boolean },
 ): { readonly ok: true; readonly nextMarkdown: string; readonly changed: boolean } | { readonly ok: false; readonly reason: string } {
-  const clean = stripInvisibleControls(failureModeLine).replace(/^[-*•]\s*/u, '').trim()
+  // BUG-975: fold line/paragraph breaks so failure-mode bullets can never inject new Markdown headings.
+  const clean = stripInvisibleControls(failureModeLine)
+    .replace(/[\r\n\u2028\u2029]+/gu, ' ')
+    .replace(/^[-*•]\s*/u, '')
+    .trim()
   if (clean === '') return { ok: false, reason: 'Failure mode text cannot be empty.' }
-  if (PROMPT_INJECTION_RE.test(clean)) return { ok: false, reason: 'Failure mode patch rejected by static anti-injection guard.' }
-  if (opts?.untrustedContext === true && UNTRUSTED_URL_RE.test(clean)) {
+  if (PROMPT_INJECTION_RE.test(clean.normalize('NFKC'))) {
+    return { ok: false, reason: 'Failure mode patch rejected by static anti-injection guard.' }
+  }
+  if (opts?.untrustedContext === true && (UNTRUSTED_URL_RE.test(clean.normalize('NFKC')) || hasUntrustedUrl(failureModeLine))) {
     return { ok: false, reason: 'Failure mode patch containing external URLs is blocked when derived from untrusted context.' }
   }
 
@@ -268,7 +278,7 @@ const isOptionalSubset = (value: unknown, allowed: ReadonlySet<string>): boolean
  * Exhaustive shape check for one persisted growth proposal record (BUG-880) — mirrors
  * memory's `isProposalRecord`: base + every optional field type, plus enum domains.
  */
-function isGrowthProposalRecord(value: unknown): value is GrowthProposalRecord {
+export function isGrowthProposalRecord(value: unknown): value is GrowthProposalRecord {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const r = value as Record<string, unknown>
   return typeof r.id === 'string'
@@ -318,16 +328,20 @@ function isGrowthProposalRecord(value: unknown): value is GrowthProposalRecord {
 }
 
 export function loadGrowthProposals(dataDir: string): ReadResult<readonly GrowthProposalRecord[]> {
-  const abs = join(dataDir, GROWTH_PROPOSALS_REL)
-  if (!existsSync(abs)) return ok([])
-  try {
-    const raw: unknown = JSON.parse(readFileSync(abs, 'utf8'))
-    if (!Array.isArray(raw)) return corrupt('growth-proposals.json must be a JSON array')
-    if (!raw.every(isGrowthProposalRecord)) return corrupt('growth-proposals.json contains malformed records')
-    return ok(raw)
-  } catch (error) {
-    return corrupt(`growth-proposals.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}`)
-  }
+  // BUG-975: enforce SafeBoundaryFs so symlinked shared/ or growth-proposals.json returns `escaped`
+  // instead of reading outside the cabinet data directory.
+  const absRoot = resolve(dataDir)
+  if (lstatSync(absRoot, { throwIfNoEntry: false }) === undefined) return ok([])
+  const opened = SafeBoundaryFs.open({ root: absRoot, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(GROWTH_PROPOSALS_REL)
+  if (rel.kind !== 'ok') return rel
+  const parsed = opened.value.readJson<readonly GrowthProposalRecord[]>(
+    rel.value,
+    (v): v is readonly GrowthProposalRecord[] => Array.isArray(v) && v.every(isGrowthProposalRecord),
+  )
+  if (parsed.kind === 'absent') return ok([])
+  return parsed
 }
 
 /** Mark untouched `optional` growth proposals from earlier DREAM runs as `superseded`. */
@@ -359,10 +373,13 @@ export function saveGrowthProposals(dataDir: string, records: readonly GrowthPro
   const dropped = new Set<number>(trimmableIndices.slice(0, dropCount))
   // BUG-812: never re-trim protected pending records with a trailing hard cap.
   const trimmed = records.filter((_, i) => !dropped.has(i))
-  mkdirSync(join(dataDir, 'shared'), { recursive: true })
-  // BUG-880: never overwrite a damaged growth-proposals ledger silently — reuse the loader
-  // verdict (covers malformed array elements as well as invalid JSON) and quarantine first.
+  // BUG-880 + S3 review: check loader BEFORE mkdir/write; fail closed (throw) on symlink escapes
+  // or unreadable ledgers instead of quarantining or writing through an escaped path.
   const loaded = loadGrowthProposals(dataDir)
+  if (loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
+    throw new Error(`refusing to overwrite ${loaded.kind} ${GROWTH_PROPOSALS_REL}`)
+  }
+  mkdirSync(join(dataDir, 'shared'), { recursive: true })
   if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
     quarantineCorruptFile(join(dataDir, GROWTH_PROPOSALS_REL))
   }

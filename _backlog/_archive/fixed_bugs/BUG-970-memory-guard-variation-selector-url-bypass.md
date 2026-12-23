@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-970：`stripInvisibleMemoryChars` 与 `UNTRUSTED_URL_RE` 被变体选择符 `\uFE0F`、C1 控制符与 `//localhost` 等绕过
 
-> 严重级别：P1（跨 `brain/` 与 `growth/` 共享的提示注入与不可信 URL 外发防线同时失守（BUG-158/700 邻格漏修））｜发现：2026-12-23（Round-7 对抗审计 · Squad 2 · Brain/Growth）｜状态：排查中
+> 严重级别：P1（跨 `brain/` 与 `growth/` 共享的提示注入与不可信 URL 外发防线同时失守（BUG-158/700 邻格漏修））｜发现：2026-12-23（Round-7 对抗审计 · Squad 2 · Brain/Growth）｜状态：已修｜审查：agent — fresh-context 4 枪对抗复核（42c9d3c4）检出 6 项问题并已全部原地修绿（76/76 + 10/10）｜去向：none
 
 ## 抓法
 RE-31 Unicode/URL ParseGap 模糊探测（`pnpm exec tsx -e`）。
@@ -27,3 +27,8 @@ RE-31 Unicode/URL ParseGap 模糊探测（`pnpm exec tsx -e`）。
 ## 修复方案（候选，未选定）
 - 方案 A（推荐）：扩展 `stripInvisibleMemoryChars` 覆盖上述 `Mn`/`Lo`/`Cc` 范围并将 `U+2028/2029` 归一为空格；`UNTRUSTED_URL_RE` 与 `ifc/paths.ts` 共享 scheme 与 host 模式。（代价：记忆条中的 emoji 变体选择符会被剥离。）
 - 方案 B：原串保留 emoji，另在激进剥离 + NFKC 副本上执行安全校验。（代价：保留显示细节，代码略增。）
+## 修好定义
+- 值域：`\uFE00-\uFE0F`、`\uE0100-\uE01EF`、`\u17B4-\u17B5`、`\u115F/1160/3164/FFA0`、`\u0080-\u009F`、`\u2028/\u2029`、`\u2800` 及畸形 URL 全部阻断（`tests/core/brain-and-verify.spec.ts`、`tests/core/v6-slice2-growth-core.spec.ts` BUG-970）。
+- 表示：安全检测副本先经 NFKC 归一并剥离隐形/分隔符，覆盖 `//user@localhost:8080`、`//evil:80`、全角 `ｊａｖａｓｃｒｉｐｔ:` 与 `javascript\u2028:`，同时保留正常中文与 emoji。
+- 时序：`lintSkillProposal`、`applyFailureModePatch`、`normalizeMemoryBullet`、`validateMemoryTextSafety` 共享同一 `hasUntrustedUrl` 判定。
+- 相反证据：不适用（既有测试全绿，安全收紧符合 `security.md` §1.6）。

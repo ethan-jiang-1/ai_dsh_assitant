@@ -94,15 +94,21 @@ function alreadyProposedKey(proposals: readonly GrowthProposalRecord[], kind: st
   )
 }
 
+const ALLOWED_ESCALATION_SOURCE_KINDS = new Set(['user_chat', 'pin', 'manual_edit'])
+
 /**
  * Job 1: Cross-matter escalation — promote repeated user corrections/procedural preferences
  * observed across `>= 2` distinct sessions into one `pending` skill draft.
+ * Strictly excludes model-synthesized / reflection / DREAM-originated memories (`BUG-977`).
  */
 export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readonly GrowthProposalRecord[] {
   const nowIso = input.nowIso ?? new Date().toISOString()
   const samples: SleepCorrectionSample[] = []
   for (const mp of input.memoryProposals) {
     if (mp.status !== 'applied') continue
+    if (mp.origin !== 'user-explicit') continue
+    if (mp.dreamRunId !== undefined) continue
+    if (mp.sourceKind === undefined || !ALLOWED_ESCALATION_SOURCE_KINDS.has(mp.sourceKind)) continue
     const text = (mp.sourceQuote ?? mp.bullet).trim()
     if (text.length < 10 || !PROCEDURAL_HINT_RE.test(text)) continue
     samples.push({

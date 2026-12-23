@@ -89,6 +89,7 @@ function escalationProposal(over: Partial<Parameters<typeof createMemoryProposal
     attention: 'decision',
     status: 'applied',
     sessionId: 'sess-a',
+    sourceKind: 'user_chat',
     sourceQuote: CONFIDENTIAL_RULE,
     nowIso: '2026-12-21T00:00:00.000Z',
     ...over,

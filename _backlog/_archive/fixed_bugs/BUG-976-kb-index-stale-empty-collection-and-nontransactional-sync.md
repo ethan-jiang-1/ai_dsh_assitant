@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: audit
@@ -7,7 +7,7 @@ source: audit
 
 # BUG-976：`CabinetKnowledgeIndex.search` 在集合变空时残留旧索引行；`syncFiles` 非事务提前提交 `content_hash`
 
-> 严重级别：P1（已删/新排除文档长期滞留 FTS5 库，且同步中断会导致 `kb_docs` 与 `kb_chunks_fts` 永久失步无法自愈）｜发现：2026-12-23（Round-7 对抗审计 · Squad 2 · Knowledge）｜状态：排查中
+> 严重级别：P1（已删/新排除文档长期滞留 FTS5 库，且同步中断会导致 `kb_docs` 与 `kb_chunks_fts` 永久失步无法自愈）｜发现：2026-12-23（Round-7 对抗审计 · Squad 2 · Knowledge）｜状态：已修｜审查：agent — fresh-context 4 枪对抗复核（42c9d3c4）检出 6 项问题并已全部原地修绿（76/76 + 10/10）｜去向：none
 
 ## 抓法
 RE-31 文件删除守恒探针 + `syncFiles` 崩溃原子性读码审计。
@@ -27,3 +27,8 @@ RE-31 文件删除守恒探针 + `syncFiles` 崩溃原子性读码审计。
 ## 修复方案（候选，未选定）
 - 方案 A（推荐）：按文档或整批 `syncFiles` 包裹 `BEGIN IMMEDIATE`/`COMMIT`/`ROLLBACK`，且当 DB 已打开而 `files.length === 0` 时仍清理 `scopedCols` 过期行。（代价：批量同步反而更快且保证原子性。）
 - 方案 B：将 `upsertDocStmt.run` 移至 chunk 插入之后并在 `extractable = 1` 时核对 chunk 数>0 作为自愈条件。（代价：额外一次轻量校验。）
+## 修好定义
+- 值域：空集合且未建库时不创建 `kb-index.db`；已建库后删光文件会清理 `kb_docs`/`kb_chunks`/`kb_chunks_fts`（`tests/core/knowledge-and-ifc.spec.ts` BUG-976）。
+- 表示：不适用（SQLite 派生索引内部事务）。
+- 时序：`syncFiles` 包裹 `BEGIN IMMEDIATE`/`COMMIT`/`ROLLBACK` 且 `upsertDocStmt` 移至 chunk/FTS 插入之后；多文件中途失败整批回滚并可复用实例自愈；空集合仅忽略缺失/损坏错误，非损坏错误显式抛出。
+- 相反证据：对齐 BUG-788 派生索引自愈契约。

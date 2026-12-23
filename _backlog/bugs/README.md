@@ -37,15 +37,6 @@
 | [BUG-967](BUG-967-write-approver-nested-readonly-and-case-sensitive-lite-ifc.md) | P1 | contract | 排查中 | `WriteApproverState` 自动放行写入嵌套 `read` 只读授权子目录，且对小写 `lite-ifc` 升级原因静默放行 |
 | [BUG-968](BUG-968-host-fs-gateway-corrupt-receipts-overwrite-and-multi-col-miss.md) | P1 | contract | 排查中 | `recordHostVerificationReceipt` 静默覆写损坏的 `verification-receipts.json`；`ingestFileIntoKnowledgeDir` 多集合未命中 `indexEntryId` 时漏棘轮 |
 | [BUG-969](BUG-969-read-json-array-ledger-parent-symlink-escape.md) | P1 | contract | 排查中 | `readJsonArrayLedger` 仅 `lstat` 叶子文件，软链 `shared/` 目录可逃逸 `<cabinetHome>` |
-| [BUG-970](BUG-970-memory-guard-variation-selector-url-bypass.md) | P1 | contract | 排查中 | `stripInvisibleMemoryChars` 与 `UNTRUSTED_URL_RE` 被变体选择符 `\uFE0F`、C1 控制符与 `//localhost` 等绕过 |
-| [BUG-971](BUG-971-dream-rewrite-merge-skips-heading-conflict.md) | P1 | contract | 排查中 | `validateDreamModelOutput` 对 `rewrite` 与 `merge` 跳过 `findConflictingLine`，允许 DREAM 静默覆盖或制造重复冲突规则 |
-| [BUG-972](BUG-972-dream-clean-codefence-reparent-and-undo-reorder.md) | P1 | audit | 排查中 | `computeDeterministicLosslessClean` 篡改代码围栏并重挂嵌套子项；`applyInverseLinePatch` 破坏合并/占位行撤销往返 |
-| [BUG-973](BUG-973-dream-schema-corrupt-suppression-and-rebuild-fail-open.md) | P1 | audit | 排查中 | `loadDreamSuppressions` 静默丢弃损坏 `expiresAt` 条目；`rebuildDreamStateFromDisk` 跳过损坏 `runs/*.json`；`isDreamStagingPlan` 缺元素校验 |
-| [BUG-974](BUG-974-growth-telemetry-prototype-key-and-shape-crash.md) | P1 | audit | 排查中 | `growth/telemetry.ts` 允许原型键（`toString`/`constructor`）写入 `NaN→null` 并在畸形数组元素上抛出未捕获 `TypeError` |
-| [BUG-975](BUG-975-growth-proposals-symlink-load-and-patch-heading-injection.md) | P1 | audit | 排查中 | `loadGrowthProposals` 跟随软链读取外部文件；`applyFailureModePatch` 允许注入多行 Markdown 标题 |
-| [BUG-976](BUG-976-kb-index-stale-empty-collection-and-nontransactional-sync.md) | P1 | audit | 排查中 | `CabinetKnowledgeIndex.search` 在集合变空时残留旧索引行；`syncFiles` 非事务提前提交 `content_hash` |
-| [BUG-977](BUG-977-sleep-escalation-feeds-on-model-synthesized-memory.md) | P1 | audit | 排查中 | `analyzeCrossMatterEscalation` 未排除 `dream`/`reflection` 来源，模型自产记忆可跨轮自我放大为 `SKILL.md` |
-| [BUG-978](BUG-978-snapshot-clamp-splits-surrogate-pairs.md) | P1 | audit | 排查中 | `brain/snapshot.ts` 的 `clampSection` 按 UTF-16 码元截断，向冻结系统提示注入孤立高代理对 |
 | [BUG-979](BUG-979-export-symlink-index-yaml-leak.md) | P1 | contract | 排查中 | `exportSeatPackage` 跟随软链 `knowledge/index.yaml` 并将外部目标文件全文打进导出包 |
 | [BUG-980](BUG-980-markdown-scan-indented-backtick-fence-bypass.md) | P1 | audit | 排查中 | `scanMarkdownLines` 将 4 空格缩进反引号误判为围栏起始，静默吞没后续全部核验（死链/占位符/引用） |
 | [BUG-981](BUG-981-verification-trust-endash-range-and-paren-forgery.md) | P1 | contract | 排查中 | `extractDocumentNumbers` 把 en-dash 价格区间与非财务括号（`编号(100)`/`例(50)`）伪造成负数，签发假 `host-recomputed` |

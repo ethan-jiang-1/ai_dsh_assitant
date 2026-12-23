@@ -9,10 +9,12 @@
  *
  * @module src/core/growth/telemetry
  */
-import { lstatSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { lstatSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
-import { corrupt, escaped, ok, unreadable, type ReadResult } from '../safety/result.ts'
+import { SafeBoundaryFs } from '../safety/fs.ts'
+import { asRelativePath } from '../safety/paths.ts'
+import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import type { GrowthTelemetryStore, TelemetryCounter } from '../types.ts'
 
 export type {
@@ -33,59 +35,108 @@ const EMPTY_TELEMETRY: GrowthTelemetryStore = {
   knowledgeGaps: [],
 }
 
+const FORBIDDEN_COUNTER_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === 'string'
+}
+
+function isSafeCounterKey(key: string): boolean {
+  return key !== '' && !FORBIDDEN_COUNTER_KEYS.has(key) && !(key in Object.prototype)
+}
+
+function isTelemetryCounter(value: unknown): value is TelemetryCounter {
+  if (!isPlainRecord(value)) return false
+  return isNonNegativeInt(value.hits)
+    && isNonNegativeInt(value.negativeCount)
+    && isOptionalString(value.lastHitAt)
+    && isOptionalString(value.lastNegativeAt)
+    && isOptionalString(value.lastNote)
+}
+
+function isValidCounterMap(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!isPlainRecord(value)) return false
+  for (const [k, v] of Object.entries(value)) {
+    if (!isSafeCounterKey(k) || !isTelemetryCounter(v)) return false
+  }
+  return true
+}
+
+function isGoldenDeliverableEntry(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false
+  return typeof value.dir === 'string'
+    && typeof value.title === 'string'
+    && typeof value.markedAt === 'string'
+    && isOptionalString(value.seatId)
+}
+
+function isKnowledgeGapEntry(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false
+  return typeof value.topic === 'string'
+    && isNonNegativeInt(value.count)
+    && typeof value.lastSeenAt === 'string'
+    && isOptionalString(value.seatId)
+}
+
 /**
- * Read `<dataDir>/shared/growth-telemetry.json` with strict three-state `ReadResult` semantics
- * (`BUG-928`: corrupt, array-shaped, unreadable, or symlinked files never collapse silently to empty).
+ * Read `<dataDir>/shared/growth-telemetry.json` via `SafeBoundaryFs` with strict three-state
+ * `ReadResult` semantics (`BUG-928` + `BUG-974`: corrupt, bad `schemaVersion`, prototype-keyed,
+ * malformed-element, unreadable, or symlinked parent/leaf files never collapse silently to empty).
  */
 export function readGrowthTelemetry(dataDir: string): ReadResult<GrowthTelemetryStore> {
-  const abs = join(dataDir, GROWTH_TELEMETRY_REL)
-  let stat: ReturnType<typeof lstatSync>
-  try {
-    stat = lstatSync(abs, { throwIfNoEntry: false })
-  } catch (err) {
-    return unreadable(`cannot stat ${GROWTH_TELEMETRY_REL}: ${err instanceof Error ? err.message : String(err)}`)
+  const absRoot = resolve(dataDir)
+  if (lstatSync(absRoot, { throwIfNoEntry: false }) === undefined) return ok(EMPTY_TELEMETRY)
+  const opened = SafeBoundaryFs.open({ root: absRoot, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(GROWTH_TELEMETRY_REL)
+  if (rel.kind !== 'ok') return rel
+  const parsedRes = opened.value.readJson<unknown>(rel.value, (v): v is unknown => v !== undefined)
+  if (parsedRes.kind === 'absent') return ok(EMPTY_TELEMETRY)
+  if (parsedRes.kind !== 'ok') return parsedRes
+  const parsed = parsedRes.value
+  if (!isPlainRecord(parsed)) {
+    return corrupt(`${GROWTH_TELEMETRY_REL} must be a JSON object`)
   }
-  if (stat === undefined) return ok(EMPTY_TELEMETRY)
-  if (stat.isSymbolicLink()) return escaped('growth telemetry', GROWTH_TELEMETRY_REL)
-  let raw: string
-  try {
-    raw = readFileSync(abs, 'utf8')
-  } catch (err) {
-    return unreadable(`cannot read ${GROWTH_TELEMETRY_REL}: ${err instanceof Error ? err.message : String(err)}`)
+  if (parsed.schemaVersion !== 1) {
+    return corrupt(`${GROWTH_TELEMETRY_REL} must have schemaVersion === 1`)
   }
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return corrupt(`${GROWTH_TELEMETRY_REL} must be a JSON object`)
-    }
-    const rec = parsed as Record<string, unknown>
-    const isPlainObjOrUndef = (v: unknown): boolean =>
-      v === undefined || (v !== null && typeof v === 'object' && !Array.isArray(v))
-    const isArrOrUndef = (v: unknown): boolean => v === undefined || Array.isArray(v)
-    if (
-      !isPlainObjOrUndef(rec.skills)
-      || !isPlainObjOrUndef(rec.knowledge)
-      || !isPlainObjOrUndef(rec.memories)
-      || !isArrOrUndef(rec.goldenDeliverables)
-      || !isArrOrUndef(rec.knowledgeGaps)
-    ) {
-      return corrupt(`${GROWTH_TELEMETRY_REL} contains invalid field shapes`)
-    }
-    return ok({
-      schemaVersion: 1,
-      skills: (rec.skills as Record<string, TelemetryCounter> | undefined) ?? {},
-      knowledge: (rec.knowledge as Record<string, TelemetryCounter> | undefined) ?? {},
-      memories: (rec.memories as Record<string, TelemetryCounter> | undefined) ?? {},
-      goldenDeliverables: Array.isArray(rec.goldenDeliverables)
-        ? (rec.goldenDeliverables as GrowthTelemetryStore['goldenDeliverables']).slice(-40)
-        : [],
-      knowledgeGaps: Array.isArray(rec.knowledgeGaps)
-        ? (rec.knowledgeGaps as GrowthTelemetryStore['knowledgeGaps']).slice(-30)
-        : [],
-    })
-  } catch (err) {
-    return corrupt(`${GROWTH_TELEMETRY_REL} is corrupt JSON: ${err instanceof Error ? err.message : String(err)}`)
+  const rec = parsed
+  if (
+    !isValidCounterMap(rec.skills)
+    || !isValidCounterMap(rec.knowledge)
+    || !isValidCounterMap(rec.memories)
+    || (
+      rec.goldenDeliverables !== undefined
+      && (!Array.isArray(rec.goldenDeliverables) || !rec.goldenDeliverables.every(isGoldenDeliverableEntry))
+    )
+    || (
+      rec.knowledgeGaps !== undefined
+      && (!Array.isArray(rec.knowledgeGaps) || !rec.knowledgeGaps.every(isKnowledgeGapEntry))
+    )
+  ) {
+    return corrupt(`${GROWTH_TELEMETRY_REL} contains invalid field shapes`)
   }
+  return ok({
+    schemaVersion: 1,
+    skills: (rec.skills as Record<string, TelemetryCounter> | undefined) ?? {},
+    knowledge: (rec.knowledge as Record<string, TelemetryCounter> | undefined) ?? {},
+    memories: (rec.memories as Record<string, TelemetryCounter> | undefined) ?? {},
+    goldenDeliverables: Array.isArray(rec.goldenDeliverables)
+      ? (rec.goldenDeliverables as GrowthTelemetryStore['goldenDeliverables']).slice(-40)
+      : [],
+    knowledgeGaps: Array.isArray(rec.knowledgeGaps)
+      ? (rec.knowledgeGaps as GrowthTelemetryStore['knowledgeGaps']).slice(-30)
+      : [],
+  })
 }
 
 export function loadGrowthTelemetry(dataDir: string): GrowthTelemetryStore {
@@ -106,7 +157,8 @@ function bumpCounter(
   key: string,
   update: { readonly hit?: boolean; readonly negative?: boolean; readonly note?: string; readonly nowIso: string },
 ): Readonly<Record<string, TelemetryCounter>> {
-  const prev = map[key] ?? { hits: 0, negativeCount: 0 }
+  // BUG-974: never read prototype properties (toString/constructor/__proto__) via bracket lookup.
+  const prev = Object.hasOwn(map, key) ? (map[key] ?? { hits: 0, negativeCount: 0 }) : { hits: 0, negativeCount: 0 }
   return {
     ...map,
     [key]: {
@@ -132,7 +184,7 @@ function applyCounterUpdate(
   const prevRes = readGrowthTelemetry(dataDir)
   if (prevRes.kind !== 'ok') return EMPTY_TELEMETRY
   const cleanKey = key.trim()
-  if (cleanKey === '') return prevRes.value
+  if (!isSafeCounterKey(cleanKey)) return prevRes.value
   const prev = prevRes.value
   const next: GrowthTelemetryStore = {
     ...prev,
