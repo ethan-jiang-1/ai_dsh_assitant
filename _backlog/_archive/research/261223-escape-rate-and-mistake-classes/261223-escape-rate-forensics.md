@@ -53,7 +53,7 @@ intent: 用本仓七轮缺陷档案、git 历史与门禁/测试资产实测，�
 
 **这 16 张的抓法都是「Agent 写变异/绕过探针打门禁」**，不是门禁自己红的。自动地板历史上只产出过 5 张卡（BUG-615 J9 flake、BUG-616 `walk:dirty` 误报、BUG-617 E2E 缺 secret、BUG-665 J9 复发、BUG-670 e2e 成功后挂住），全部是测试基础设施自身的缺陷。
 
-团队自己的两次复盘已写过同一结论：[Round-1 复盘](../../_archive/research/261220-round1-remediation-retro/261220-round1-remediation-retro.md)「43 张 source=gate 为 0」、[quality-at-commit](../../_archive/research/261221-quality-at-commit/261221-quality-at-commit.md)「174/177 来自 contract+audit，gate 仅 2 张」。**结论被写过两次，防线预算没有跟着改。**
+团队自己的两次复盘已写过同一结论：[Round-1 复盘](../261220-round1-remediation-retro/261220-round1-remediation-retro.md)「43 张 source=gate 为 0」、[quality-at-commit](../261221-quality-at-commit/261221-quality-at-commit.md)「174/177 来自 contract+audit，gate 仅 2 张」。**结论被写过两次，防线预算没有跟着改。**
 
 ### 1.3 修复面本身就是下一轮的审计面
 

@@ -11,7 +11,7 @@
 > 审计：`pnpm rule:enforcement`（[`tools/maintenance/rule-enforcement.ts`](../../tools/maintenance/rule-enforcement.ts)）
 > 会报出「强制手段 = 无 且已有复发记录」的行——那是必须处理的，不是可选的。
 >
-> 数据底座见 [逃逸率取证与错误类别归并](../research/261223-escape-rate-and-mistake-classes/261223-escape-rate-forensics.md)。
+> 数据底座见 [逃逸率取证与错误类别归并](../_archive/research/261223-escape-rate-and-mistake-classes/261223-escape-rate-forensics.md)。
 > **本表是账本，不是合同**：现态契约住 `docs/`，决定理由住 `notes/`。
 
 ## 强制层

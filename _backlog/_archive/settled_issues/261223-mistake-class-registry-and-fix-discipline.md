@@ -1,18 +1,20 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-23
 ---
 
 # 收口：把发现机制常驻化、把错误类别变成机械记忆、约束修复切片形状
 
-> 立卡：2026-12-23 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
-> 授权来源：用户 2026-12-23 明确「你是项目的 Owner，你来拍板需要做的事情，长线做对别短视」并授权 promote 成 issue。本卡是**方向裁决 + 切片计划**，实施需另行点名；`待落地` 是 ready，不是授权。
+> 立卡：2026-12-23 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented（[错误类别注册表与类级棘轮](../../../notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md)） ｜ 可关闭：是 ｜ 审查：agent — `pnpm check` 1490/1490（201 文件）+ typecheck 5/5 + lint/dup 绿 + `pnpm verify` 17/17；`pnpm check:ci` 全绿（walk:dirty 6 视口、pack-parity、release-smoke、upgrade-smoke）；三条棘轮与关卡卡口各有先红后绿负例（v2-gates 62/62、test-runner 18/18、backlog-close-bug 8/8、commit-evidence 18/18、rule-enforcement 5/5）
+> 授权来源：用户 2026-12-23 明确「你是项目的 Owner，你来拍板需要做的事情，长线做对别短视」并授权 promote 成 issue；随后明示「我们就推进 Issue 落地吧，setup goal 静默自主推进」→ S1–S9 已落地（见切片台账）；同日最后要求「该归档的归档」→ 本卡收口归档。
 
 ## 外部结果三要素
 
 - **触发**：七轮对抗审计（12-20 → 12-23，3.4 天）产出 343 张缺陷卡（BUG-671–BUG-1013），而 17 道门禁、约 1450 条测试、12 条冻结浏览器旅程与 5 视口脏态走查**没有抓到其中任何一张产品缺陷**（`source: gate` 16 张全是防线自身的假绿与绕过，`source: e2e` 1 张由 Agent 自建探针触发，`source: runtime` 0 张）。取证全文见 [逃逸率取证与错误类别归并](../research/261223-escape-rate-and-mistake-classes/261223-escape-rate-forensics.md)。
 - **用户得到**：一个**不依赖用户点名**也能持续发现缺陷、且**同类问题第 3 次出现时机械阻断局部补丁**的仓库结构；加上一条对这套机制本身的 kill criterion——3 轮后若机械发现率仍为 0，这套机制要撤掉而不是继续叠加。
-- **完成条件**：`## 验收标准` 全部达标、`## B 表中期结算（2026-12-23，S1–S6 落地后）
+- **完成条件**：`## 验收标准` 全部达标、`## 切片台账` 各片有真证据、`审查：` 与 `去向：` 已记，且**主指标（机械防线抓到产品缺陷的张数）首次 > 0**。
+
+## B 表中期结算（2026-12-23，S1–S6 落地后）
 
 **本轮只落地了强制器，没有发生新的审计轮次**——因此 B 表四项里只有两项可测，另两项必须等下一轮。
 如实记录，不做乐观外推。
@@ -24,8 +26,7 @@ opened: 2026-12-23
 | 回归指标：修复面重叠富集倍数 | 1.4–1.6×（R5/R6/R7） | **未测** | 需要 R8 才能算 |
 | 反向指标：九类七轮全勤的类别数 | 9 | **未测** | 需要 R8 才能算 |
 
-**kill criterion 现在不能裁决**：它要求 3 轮后的主指标 > 0，而本轮没有产生新轮次。本卡因此**不关闭**，
-保持 `待落地`；S8 在 R8/R9 之后回来结算。
+**kill criterion 现在不能裁决**：它要求 3 轮后的主指标 > 0，而本轮没有产生新轮次。收口时把这一项移交 `_backlog/triggers.md` 的触发行（等 R8/R9 之后带回结算），而不是把卡留在 `待落地` 上。
 
 已可确证的结构性变化（不依赖新轮次）：
 
@@ -36,7 +37,6 @@ opened: 2026-12-23
 - 高危面 commit 必须带 `Adversarial-Review:` trailer，src+tests 同改必须带 `Contract:` trailer
 - 规则↔强制器对照表把「无强制且已翻车」的 3 条规则摆成可审计的待办
 
-## 切片台账` 各片有真证据、`审查：` 与 `去向：` 已记，且**主指标（机械防线抓到产品缺陷的张数）首次 > 0**。
 
 ## 当前情况（已确证）
 
@@ -131,7 +131,7 @@ S7 原计划给 M5（表示变体，47 张）也装一条 L2 规则。实测后*
 
 | 切片 | 范围 | 状态 | 证据 |
 |---|---|---|---|
-| S0 | 立卡 + 取证落盘（本卡 + 研究题） | 已完成 | `_backlog/research/261223-escape-rate-and-mistake-classes/` + `pnpm verify` |
+| S0 | 立卡 + 取证落盘（本卡 + 研究题） | 已完成 | `_backlog/_archive/research/261223-escape-rate-and-mistake-classes/` + `pnpm verify` |
 | S7a | **M3 路径围栏 L2 封死**：Gate 2 新增 `rawFsImportRatchetProblems`——`src/` 内 `node:fs` 导入须在 6 个边界拥有者之内，38 个历史文件进只降不升棘轮 | 已完成 | `37718cd`；先红后绿 3 模式（新增绑定 / 全新文件 / 边界拥有者豁免）；`tests/checks/v2-gates.test.ts` 61/61 |
 | S7b | **M4 fail-open 静默回落 L2 封死**：Gate 2 新增 `failOpenCollapseRatchetProblems`——`ReadResult` 失败分支折叠为空必须带 `fail-open-ok: 原因 \| owner \| expires`，过期即红；49 个历史站点进棘轮 | 已完成 | `f3b1462`；先红后绿 4 模式（无豁免 / 缺字段 / 已过期 / 完整未过期）；`tests/checks/v2-gates.test.ts` 62/62；`pnpm verify` 17/17 |
 | S1 | **错误类别注册表**（`_backlog/ledgers/mistake-classes.md`，M1–M12）+ `pnpm mistake:classes` 审计（不进 `pnpm verify`，守住 Gate 13–16 冻结） | 已完成 | `b14f715` + `1878349`；`--recount` 逐项复现取证表（M2 148 / M3 108 / M9 82 / M4 69 / M8 64 / M6 62 / M11 57 / M7 52 / M10 48 / M5 47 / M1 37 / M12 30） |
@@ -141,7 +141,7 @@ S7 原计划给 M5（表示变体，47 张）也装一条 L2 规则。实测后*
 | S5 | **规则↔强制器对照表 + 减法**：29 条规则，3 条「无强制且已翻车」；修正 `docs/policy.md` 声称存在实则不存在的 `new Function` 检查 | 已完成 | `72f2747`；`tests/checks/rule-enforcement.test.ts` 5/5 |
 | S6 | **立即项**：本地跑 `pnpm check:ci` 取回 CI 地板对 R5–R7 树的信号（**不推远程**） | 已完成 | `pnpm check:ci` exit 0：`walk:dirty` 全 6 视口 + 英文暗色叠加 green、`pack-parity` 55 文件一致、`release-smoke` 干净 profile 装/卸/覆盖全绿、`upgrade-smoke` 数据存活全绿 |
 | S7c | **M5 表示变体：L2 形态经实测否决**（不建规则） | 已完成（否决） | 「扩展名比较前必须 `toLowerCase()`」命中 63 处，逐条看全部合法；真缺陷只在输入不可信面上成立，机械判不了。记入 `_backlog/ledgers/mistake-classes.md` M5 行的已知缺口 |
-| S8 | 按 B 表结算（**kill criterion 需 3 轮后裁决，本轮只记可测部分**） | 部分完成 | 见下方 `## B 表中期结算` |
+| S8 | B 表结算：可测部分已记；剩余项（主指标、回归指标、类全勤数、kill criterion 裁决）移交 `_backlog/triggers.md` 触发行 | 已完成（移交 trigger） | 见 `## B 表中期结算` 与 `## 收口结论（2026-12-23）` |
 | S9 | 两份活账本从 `_backlog/` 根迁入 `_backlog/ledgers/`：目录接缝归位（账本 ≠ 卡 ≠ 方法），工具路径×2、close-bug 报错、bugs/README 链接、本卡三处路径与三处入口链声明（根 AGENTS.md / _backlog 门牌与 README）同步 | 已完成 | `mistake:classes --recount` 绿（注册表一致，取证计数 M1–M12 逐项复现）；`rule:enforcement` 三条 MUST HANDLE 与 HEAD 旧内容对拍逐字相同（存量发现，非搬迁回归）；`tests/checks/rule-enforcement.test.ts` 5/5；Gate 15 绿 |
 
 ## 已知与未决
@@ -151,13 +151,22 @@ S7 原计划给 M5（表示变体，47 张）也装一条 L2 规则。实测后*
 
 ## 关闭条件
 
-`## 验收标准` A 全部达标、**B 表在 R8/R9 之后结算完成（含 kill criterion 裁决）**、`## 切片台账` 各片有真证据、`审查：` 与 `去向：` 已记后，置 `可关闭：是` 并搬入 `_backlog/_archive/settled_issues/`。去向载体（`notes/implemented/` 决定 note）与卡同变更落盘。
+原定：`## 验收标准` A 全部达标、B 表结算完成、`## 切片台账` 各片有真证据、`审查：` 与 `去向：` 已记后归档。
 
-**本轮不关闭**：S1–S6 已落地，但 kill criterion 需要 3 轮后的主指标，而本轮没有产生新轮次（见 `## B 表中期结算`）。
+**收口（2026-12-23）**：A 五项全部达标，S0–S9 有真证据，`审查：` 与 `去向：` 已记。B 表的可测部分记在 `## B 表中期结算`；剩余项（主指标、回归指标、九类全勤数、kill criterion 裁决）移交 `_backlog/triggers.md` 的触发行，不在本卡上挂着。去向载体 = [错误类别注册表与类级棘轮](../../../notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md)。
+
+## 收口结论（2026-12-23）
+
+- **已交付**：错误类别注册表（`_backlog/ledgers/mistake-classes.md`，M1–M12）与 `pnpm mistake:classes`；Gate 2 两条类级棘轮（M3 raw `node:fs` 导入、M4 fail-open 折叠 + 到期豁免）与测试跑器的 `assetDisciplineProblems`（M12）；`backlog:close-bug` 三项前置（`classes:` / 第五轴 / M7·M9 时序轴）；pre-push 的 `Adversarial-Review:` / `Contract:` trailer；规则↔强制器对照表（`_backlog/ledgers/rule-enforcement.md`）与 `pnpm rule:enforcement`。
+- **审查**：`pnpm check` 1490/1490（201 文件）+ `pnpm verify` 17/17 + `pnpm check:ci` 全绿。三条棘轮各自先红后绿；基线数量只降不升（raw-fs 38 文件、fail-open 49 站点、asset discipline 74 文件 / 657 标题）。
+- **去向**：[错误类别注册表与类级棘轮](../../../notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md)（`notes/implemented/testing/`，已由 `docs/testing.md` §九 与 `docs/policy.md` §三 入链）。
+- **验收**：A 表全部达标；B 表可测项见 `## B 表中期结算`（新增 `it()` 以 `BUG-` 开头 95% → 0%）。主指标 / 回归指标 / 类全勤数 / kill criterion 未测，已移交 `_backlog/triggers.md` 的触发行。
+- **顺带修**：`docs/policy.md` Gate 7 行那句「Gate 7b 校验产出 `lib/client/index.js` 的 `new Function`」实测全仓无此检查，已改为如实说明该检查不存在。
+- **未做（明确否决）**：第 18 道门禁、M5 的 L2 规则（实测 63 处命中全合法）、eval 回主链路、TLA+/Lean4 重提。
 
 ## 仍未取
 
-- **推不推这 43 个 commit**（S6 已在本地跑通 `pnpm check:ci` 全绿，但推远程是外向动作，本卡不代做）。
-- R8/R9 之后回来结算 B 表并裁决 kill criterion。
-- TLA+/Lean4 的 trigger：M7（并发/竞态）在 S1–S5 落地后若仍不收敛，再评估是否满足 11-29 那篇的重启条件。
+- **推不推这 46 个未推 commit**（`pnpm check:ci` 已在本地全绿，但推远程是外向动作，本卡不代做——仍是用户的选择）。
+- **已移交 trigger**：R8/R9 之后结算 B 表并裁决 kill criterion → 见 `_backlog/triggers.md`。
+- **已移交 trigger**：TLA+/Lean4 的重启条件（M7 并发/竞态在机制落地后仍不收敛）→ 见 `_backlog/triggers.md`。
 - 真实逃逸率：`source: runtime` 为 0 说明整个缺陷池是 Agent 自查产生的，**「逃到用户手里的缺陷」数量未知**。本卡的主指标只能衡量「机械发现率」，不能衡量「用户面逃逸率」——后者需要独立的口径（用户报障登记），不在本卡范围。

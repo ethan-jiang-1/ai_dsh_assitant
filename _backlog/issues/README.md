@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261223-mistake-class-registry-and-fix-discipline.md](261223-mistake-class-registry-and-fix-discipline.md) | Task | 待落地 | 七轮 343 张缺陷卡里机械防线抓到 0 张产品缺陷；把发现机制常驻化、把错误类别变成机械记忆、约束修复切片形状 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
