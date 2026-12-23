@@ -410,6 +410,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
           ...optionalMemories.map((p) => {
             const expanded = whyIds.includes(p.id)
             const oldClaim = p.previousLine ?? p.replaces
+            const risky = p.untrustedContext || p.confidentialContext === true
             return card([
               between([
                 <span key="tg">{nTag('info', formatMemoryTargetLabel(p.targetFile, lang))}</span>,
@@ -418,6 +419,8 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
                   'aria-expanded': expanded,
                 })),
               ], { key: 'hd' }),
+              p.untrustedContext ? <span key="u">{nTag('warning', t('含外源上下文 · 须人工确认', 'Untrusted context · confirm required'))}</span> : null,
+              p.confidentialContext === true ? <span key="c">{nTag('warning', t('涉密上下文 · 须人工确认', 'Confidential context · confirm required'))}</span> : null,
               <div key="diff" className={styles.dreamDiffGrid}>
                 {oldClaim != null && oldClaim !== '' ? (
                   <div className={styles.diffBox}>
@@ -448,21 +451,33 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
                   })
                 }, dId(`opt-dismiss-${p.id}`, { key: 'dis', disabled: isBusy })),
                 smBtn('primary',
-                  p.untrustedContext
+                  risky
                     ? (untrustedArm === p.id ? t('再次点击确认写入', 'Click again to confirm') : t('核对并采纳', 'Review & accept'))
                     : t('采纳', 'Apply'),
                   () => {
-                    if (p.untrustedContext && untrustedArm !== p.id) {
+                    if (risky && untrustedArm !== p.id) {
                       setUntrustedArm(p.id)
-                      toastWarn(t(
-                        '该建议来自外源内容，请核对后再次点击确认写入。',
-                        'This suggestion came from external content; review it and click again to confirm.',
-                      ))
+                      toastWarn(
+                        p.confidentialContext === true
+                          ? t(
+                            '该建议来自涉密或外源上下文，写入共享记忆后所有席位可见；请核对后再次点击确认。',
+                            'This suggestion came from confidential or external context and will be shared across seats; review it and click again to confirm.',
+                          )
+                          : t(
+                            '该建议来自外源内容，请核对后再次点击确认写入。',
+                            'This suggestion came from external content; review it and click again to confirm.',
+                          ),
+                      )
                       return
                     }
                     runDreamTask(async () => {
                       try {
-                        const res = await store.resolveMemoryProposal(p.id, 'confirm', p.untrustedContext)
+                        const res = await store.resolveMemoryProposal(
+                          p.id,
+                          'confirm',
+                          p.untrustedContext === true,
+                          p.confidentialContext === true,
+                        )
                         await refreshDetails()
                         if (res.conflictQueued === true) {
                           toastWarn(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.'))

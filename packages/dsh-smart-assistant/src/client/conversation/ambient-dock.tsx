@@ -199,9 +199,9 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           <>{topProp.status === 'pending' ? NIcon('Think', 14) : NIcon('Check', 14)}{propTxt}</>,
           topProp.status === 'pending' && pend.length > 1 ? cnt('dsha-dock-memory-count', `1/${pend.length}`) : null,
           topProp.status === 'pending' ? dBtn(
-            topProp.untrustedContext ? t('前往核对', 'Review') : t('确认', 'Confirm'),
+            topProp.untrustedContext || topProp.confidentialContext === true ? t('前往核对', 'Review') : t('确认', 'Confirm'),
             () => {
-              if (topProp.untrustedContext) {
+              if (topProp.untrustedContext || topProp.confidentialContext === true) {
                 store.requestMemoryFocus({ tab: 'remembered' })
                 openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr)
                 return

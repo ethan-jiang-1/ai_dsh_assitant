@@ -17,8 +17,8 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
-import type { ExternalRootBoundaries } from '../ifc/paths.ts'
-import { discoverKnowledgeDirectory } from '../knowledge/catalog.ts'
+import { resolveCanonicalSync, type ExternalRootBoundaries } from '../ifc/paths.ts'
+import { discoverKnowledgeDirectory, hasUnknownKnowledgeEnum } from '../knowledge/catalog.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
@@ -92,24 +92,93 @@ export interface PackUpgradePlan {
   readonly summary: Readonly<Record<PackUpgradeAction, number>>
 }
 
-function copySafeTree(srcDir: string, dstDir: string, relPrefix: string, written: string[]): void {
+const normExcludedKey = (p: string): string => {
+  const abs = resolve(p)
+  return process.platform === 'darwin' || process.platform === 'win32' ? abs.toLowerCase() : abs
+}
+
+function copySafeTree(
+  srcDir: string,
+  dstDir: string,
+  relPrefix: string,
+  written: string[],
+  excludedDirs: ReadonlySet<string> = new Set(),
+): void {
   const rootSt = lstatSync(srcDir, { throwIfNoEntry: false })
   if (rootSt === undefined || rootSt.isSymbolicLink() || !rootSt.isDirectory()) return
   for (const name of readdirSync(srcDir).sort()) {
     if (name.startsWith('.')) continue
     const src = join(srcDir, name)
+    if (excludedDirs.has(normExcludedKey(src))) continue
     const dst = join(dstDir, name)
     const st = lstatSync(src, { throwIfNoEntry: false })
     if (st === undefined || st.isSymbolicLink()) continue
     const rel = `${relPrefix}/${name}`
     if (st.isDirectory()) {
-      copySafeTree(src, dst, rel, written)
+      copySafeTree(src, dst, rel, written, excludedDirs)
     } else if (st.isFile()) {
+      if (written.includes(rel)) continue
       mkdirSync(dirname(dst), { recursive: true })
       copyFileSync(src, dst)
       written.push(rel)
     }
   }
+}
+
+/**
+ * BUG-958: `discoverKnowledgeDirectory` only parses the root `index.yaml`, so a nested
+ * `<kb>/sub/index.yaml` marked `confidential` (or unreadable/symlinked/invalid enum/malformed
+ * `collections[]`) would be blind-copied into the exported seat package.
+ */
+function findUnsafeNestedKnowledgeDirs(rootDir: string): Set<string> {
+  const excluded = new Set<string>()
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 8) {
+      excluded.add(normExcludedKey(dir))
+      return
+    }
+    const dirSt = lstatSync(dir, { throwIfNoEntry: false })
+    if (dirSt === undefined || dirSt.isSymbolicLink() || !dirSt.isDirectory()) return
+    for (const name of readdirSync(dir).sort()) {
+      if (name.startsWith('.')) continue
+      const child = join(dir, name)
+      const st = lstatSync(child, { throwIfNoEntry: false })
+      if (st === undefined || st.isSymbolicLink() || !st.isDirectory()) continue
+      const nestedIndex = join(child, 'index.yaml')
+      const idxSt = lstatSync(nestedIndex, { throwIfNoEntry: false })
+      if (idxSt !== undefined) {
+        if (idxSt.isSymbolicLink() || !idxSt.isFile()) {
+          excluded.add(normExcludedKey(child))
+          continue
+        }
+        try {
+          const parsed = parseYamlDocument<unknown>(readFileSync(nestedIndex, 'utf8'), (v): v is unknown => v !== undefined)
+          if (parsed.kind !== 'ok' || parsed.value === null || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
+            excluded.add(normExcludedKey(child))
+            continue
+          }
+          const rec = parsed.value as Record<string, unknown>
+          const badShape = Object.hasOwn(rec, 'collections') && !Array.isArray(rec.collections)
+          const badTopEnum = hasUnknownKnowledgeEnum(rec)
+          const topConf = rec.classification === 'confidential'
+          const nestedColsUnsafe = Array.isArray(rec.collections) && rec.collections.some((c) => {
+            if (c === null || typeof c !== 'object' || Array.isArray(c)) return true
+            return hasUnknownKnowledgeEnum(c) || (c as Record<string, unknown>).classification === 'confidential'
+          })
+          if (badShape || badTopEnum || topConf || nestedColsUnsafe) {
+            excluded.add(normExcludedKey(child))
+            continue
+          }
+        } catch {
+          excluded.add(normExcludedKey(child))
+          continue
+        }
+      }
+      walk(child, depth + 1)
+    }
+  }
+  walk(rootDir, 0)
+  return excluded
 }
 
 function validateNoSymlinksOrForbiddenFiles(rootDir: string): string | undefined {
@@ -241,25 +310,38 @@ export function exportSeatPackage(options: {
     const declaredConfidential = (source.knowledge ?? []).some(
       k => k.scope === 'seat' && k.classification === 'confidential',
     )
-    const kbBase = resolve(join(dataDir, 'advisors', source.id, 'knowledge'))
+    const kbBase = resolveCanonicalSync(resolve(join(dataDir, 'advisors', source.id, 'knowledge')), dataDir)
     const safeCols = discovered.filter(c => c.classification !== 'confidential')
     if (!declaredConfidential && safeCols.length > 0 && safeCols.length === discovered.length) {
+      const excludedDirs = findUnsafeNestedKnowledgeDirs(kbBase)
       const beforeKb = written.length
-      if (existsSync(join(kbBase, 'index.yaml'))) {
-        const indexDest = join(outDir, 'knowledge', 'index.yaml')
-        mkdirSync(dirname(indexDest), { recursive: true })
-        copyFileSync(join(kbBase, 'index.yaml'), indexDest)
-        written.push('knowledge/index.yaml')
-      }
+      // Copy root index.yaml only after at least one non-excluded collection file is exported
+      // (avoid dangling knowledge/index.yaml with includesKnowledge: true when all subtrees are excluded).
+      const rootIndex = join(kbBase, 'index.yaml')
+      const hasRootIndex = existsSync(rootIndex)
+      const copyExcluded = hasRootIndex
+        ? new Set([...excludedDirs, normExcludedKey(rootIndex)])
+        : excludedDirs
       for (const col of safeCols) {
+        if (excludedDirs.has(normExcludedKey(col.rootPath))) continue
         const rel = relative(kbBase, col.rootPath).replaceAll('\\', '/')
         if (rel === '' || rel === '.') {
-          copySafeTree(col.rootPath, join(outDir, 'knowledge'), 'knowledge', written)
+          copySafeTree(col.rootPath, join(outDir, 'knowledge'), 'knowledge', written, copyExcluded)
         } else if (!rel.startsWith('..')) {
-          copySafeTree(col.rootPath, join(outDir, 'knowledge', rel), `knowledge/${rel}`, written)
+          copySafeTree(col.rootPath, join(outDir, 'knowledge', rel), `knowledge/${rel}`, written, copyExcluded)
         }
       }
-      includesKnowledge = written.length > beforeKb
+      if (written.length > beforeKb) {
+        if (hasRootIndex && !written.includes('knowledge/index.yaml')) {
+          const indexDest = join(outDir, 'knowledge', 'index.yaml')
+          mkdirSync(dirname(indexDest), { recursive: true })
+          copyFileSync(rootIndex, indexDest)
+          written.push('knowledge/index.yaml')
+        }
+        includesKnowledge = true
+      } else {
+        includesKnowledge = false
+      }
     }
   }
 

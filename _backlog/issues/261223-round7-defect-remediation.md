@@ -16,7 +16,7 @@ opened: 2026-12-23
 
 ## 验收标准
 
-- [ ] **S1（4 项 P0 隔离与元门禁）**：`BUG-956`、`BUG-957`、`BUG-958`、`BUG-959` 全部修复、通过对抗复核并归档。
+- [x] **S1（4 项 P0 隔离与元门禁）**：`BUG-956`、`BUG-957`、`BUG-958`、`BUG-959` 全部修复、通过对抗复核并归档。
 - [ ] **S2（IFC / SSRF / Calc / ToolPolicy / Safety）**：`BUG-960`–`BUG-969` 全部修复、通过对抗复核并归档。
 - [ ] **S3（Brain / Dream / Growth / Knowledge）**：`BUG-970`–`BUG-978` 全部修复、通过对抗复核并归档。
 - [ ] **S4（Roster / Portability / Pack / Verify）**：`BUG-979`–`BUG-987` 全部修复、通过对抗复核并归档。
@@ -29,8 +29,8 @@ opened: 2026-12-23
 
 | 切片 | 缺陷范围 | 触及面 | 状态 | 证据 |
 |---|---|---|---|---|
-| S0 | 立卡锚点（`BUG-956`–`BUG-1013`） | `_backlog/bugs/*` · `_backlog/issues/*` | 进行中 | `node checks/verify/run.ts --fast`（17 checks passed） |
-| S1 | `BUG-956`–`BUG-959`（4 P0） | `brain-routes` · `client` · `core/knowledge` · `core/roster/portability` · `probes/diagnose/nightly-invariants` | 待办 | — |
+| S0 | 立卡锚点（`BUG-956`–`BUG-1013`） | `_backlog/bugs/*` · `_backlog/issues/*` | 已完成 | `0c6376e`（`verify: 17 checks passed`） |
+| S1 | `BUG-956`–`BUG-959`（4 P0） | `brain-routes` · `brain-hooks` · `client` · `core/knowledge` · `core/roster/portability` · `probes/diagnose/nightly-invariants` | 已完成 | fresh-context 对抗复核（dc9c0c95）发现 6 项问题→修绿→5 套不变量测试全绿；`host-fs-gateway.ts` `readIndexDocument` 软链对账并入 S2 收口 |
 | S2 | `BUG-960`–`BUG-969`（10 P1） | `core/ifc/*` · `core/safety/fs.ts` · `host/ifc-hooks.ts` · `host/host-fs-gateway.ts` | 待办 | — |
 | S3 | `BUG-970`–`BUG-978`（9 P1） | `core/brain/*` · `core/dream/*` · `core/growth/*` · `core/knowledge/index-engine.ts` | 待办 | — |
 | S4 | `BUG-979`–`BUG-987`（9 P1） | `core/roster/*` · `core/verify/*` | 待办 | — |

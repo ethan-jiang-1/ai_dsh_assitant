@@ -328,7 +328,19 @@ export class CabinetClientStore {
     }).catch((err: unknown) => { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err })
   }
   openSeatDirect(seatId: string): Promise<string> { return this.postRef<{ sessionId: string }>('seat-direct', { seatId }).then(r => r.sessionId) }
-  resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss', confirmUntrusted = false): Promise<{ conflictQueued?: boolean }> { return this.postRef('memory-proposal', { id, action, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }) }
+  resolveMemoryProposal(
+    id: string,
+    action: 'confirm' | 'revert' | 'dismiss',
+    confirmUntrusted = false,
+    confirmConfidential = false,
+  ): Promise<{ conflictQueued?: boolean }> {
+    return this.postRef('memory-proposal', {
+      id,
+      action,
+      ...(confirmUntrusted ? { confirmUntrusted: true } : {}),
+      ...(confirmConfidential ? { confirmConfidential: true } : {}),
+    })
+  }
   commitmentsOp(payload: { action: 'postpone' | 'cancel' | 'edit'; id: string; days?: number; text?: string }): Promise<void> { return this.postRef('commitments', payload).then(() => undefined) }
   inboxOp(id: string, action: 'dismiss' | 'dispatch', prompt?: string): Promise<{ sessionId?: string }> { return this.postRef('inbox', { id, action, ...(prompt ? { prompt } : {}) }) }
   dismissDispatch(dispatchId: string): Promise<void> { return this.postRef('dispatch', { dispatchId, action: 'dismiss' }).then(() => undefined) }

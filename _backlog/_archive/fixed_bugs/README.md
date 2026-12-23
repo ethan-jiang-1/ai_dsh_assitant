@@ -236,6 +236,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-879](BUG-879-growth-active-proposals-slice-hides-oldest-pending.md) | `selectActiveGrowthProposals` 的 `.slice(-8)` 截掉最老的 pending：第 9 条起在 state/growth 路由里永久消失 | 2026-12-23 |
 | [BUG-880](BUG-880-corrupt-growth-proposals-loads-empty-then-wipes.md) | 损坏的 `growth-proposals.json` 静默 load 成 `[]`、下一次 save 覆盖全部旧提案（无 quarantine / fail-closed） | 2026-12-23 |
 | [BUG-881](BUG-881-utf16-truncation-lone-surrogate-emoji-bullet.md) | 记忆提案溯源按 UTF-16 code unit 截断：`sourceQuote` 留存孤立代理项，111 个 emoji 的 bullet 被 220 上限拒绝 | 2026-12-23 |
+| [BUG-956](BUG-956-mem-proposal-confidential-gate-bypass.md) | `MemoryProposalRecord` 确认路径全端缺失 `confidentialContext` 二次确认门禁，可跨档泄漏至外联席 | 2026-12-23 |
+| [BUG-957](BUG-957-kb-index-dropped-sibling-leaks-confidential.md) | `index.yaml` `collections[]` 丢弃非法兄弟项后丢失 `excludedRoots`，机密子目录以 `public` 泄漏给外联席 | 2026-12-23 |
+| [BUG-958](BUG-958-export-nested-confidential-kb-leak.md) | `exportSeatPackage` 泄漏嵌套 `confidential` 子知识集合（并在软链 `dataDir` 下静默丢文件） | 2026-12-23 |
+| [BUG-959](BUG-959-nightly-invariants-tool-result-parse-gap.md) | `nightly-invariants` 的 `checkTraceInvariants` 对真实 DSH v4 `tool/result` 结构 100% 失明且 `approvalCredits` 不绑定调用 | 2026-12-23 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

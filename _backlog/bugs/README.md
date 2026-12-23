@@ -27,10 +27,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-956](BUG-956-mem-proposal-confidential-gate-bypass.md) | P0 | contract | 排查中 | `MemoryProposalRecord` 确认路径全端缺失 `confidentialContext` 二次确认门禁，可跨档泄漏至外联席 |
-| [BUG-957](BUG-957-kb-index-dropped-sibling-leaks-confidential.md) | P0 | contract | 排查中 | `index.yaml` `collections[]` 丢弃非法兄弟项后丢失 `excludedRoots`，机密子目录以 `public` 泄漏给外联席 |
-| [BUG-958](BUG-958-export-nested-confidential-kb-leak.md) | P0 | contract | 排查中 | `exportSeatPackage` 泄漏嵌套 `confidential` 子知识集合（并在软链 `dataDir` 下静默丢文件） |
-| [BUG-959](BUG-959-nightly-invariants-tool-result-parse-gap.md) | P0 | audit | 排查中 | `nightly-invariants` 的 `checkTraceInvariants` 对真实 DSH v4 `tool/result` 结构 100% 失明且 `approvalCredits` 不绑定调用 |
 | [BUG-960](BUG-960-protocol-relative-and-bare-ftp-ssrf-confidential-bypass.md) | P1 | contract | 排查中 | 协议相对 IPv4-mapped/十进制/十六进制/`localhost.` URL 与裸 `ftp:`/`ftps:`/`sftp:` 绕过 SSRF 与 `confidentialRead` 门控 |
 | [BUG-961](BUG-961-ssrf-layer2-invisible-proto-rel-and-double-dot-no-proxy-bypass.md) | P1 | contract | 排查中 | `//host` 前置隐形字符静默跳过 SSRF Layer 2 DNS 检查，双尾点 `example..` 绕过 `NO_PROXY` 匹配 |
 | [BUG-962](BUG-962-mcp-unkeyed-relative-control-plane-bypass.md) | P1 | contract | 排查中 | `looksLikeLocalPath` 漏认 `shared/verification-receipts.json`、`memory-proposals.json`、`commitments.md` 等相对路径，绕过 MCP 控制面写围栏 |

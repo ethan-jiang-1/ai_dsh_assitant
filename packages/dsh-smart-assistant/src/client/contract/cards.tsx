@@ -955,15 +955,24 @@ export function renderProposalsCard(
         {tr(`待确认的新记忆（${proposals.length}）`, `Pending Memories (${proposals.length})`, lang)}
       </span>
     </div>,
-    stack(proposals.map(p => (
-      <div key={p.id} className={sharedStyles.memItem} data-dsha-mem-item="1">
-        <span style={{ flex: 1, minWidth: 0 }}>{p.bullet}</span>
-        {row([
-          smBtn('ghost', tr('忽略', 'Ignore', lang), () => { onDismiss(p.id) }, { key: 'ig', disabled: busy, 'aria-label': tr(`忽略：${p.bullet.slice(0, 40)}`, `Ignore: ${p.bullet.slice(0, 40)}`, lang) }),
-          smBtn('primary', tr('确认记住', 'Confirm', lang), () => { onConfirm(p.id) }, { key: 'ok', disabled: busy, 'aria-label': tr(`确认记住：${p.bullet.slice(0, 40)}`, `Confirm: ${p.bullet.slice(0, 40)}`, lang) }),
-        ], { style: { flexShrink: 0 } })}
-      </div>
-    )), { key: 'st' }),
+    stack(proposals.map((p) => {
+      const risky = p.untrustedContext || p.confidentialContext === true
+      return (
+        <div key={p.id} className={sharedStyles.memItem} data-dsha-mem-item="1">
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {risky ? row([
+              p.untrustedContext ? <span key="u">{nTag('warning', tr('含外源上下文 · 须人工确认', 'Untrusted context · confirm required', lang))}</span> : null,
+              p.confidentialContext === true ? <span key="c">{nTag('warning', tr('涉密上下文 · 须人工确认', 'Confidential context · confirm required', lang))}</span> : null,
+            ]) : null}
+            <span>{p.bullet}</span>
+          </div>
+          {row([
+            smBtn('ghost', tr('忽略', 'Ignore', lang), () => { onDismiss(p.id) }, { key: 'ig', disabled: busy, 'aria-label': tr(`忽略：${p.bullet.slice(0, 40)}`, `Ignore: ${p.bullet.slice(0, 40)}`, lang) }),
+            smBtn('primary', risky ? tr('核对并记住', 'Review & confirm', lang) : tr('确认记住', 'Confirm', lang), () => { onConfirm(p.id) }, { key: 'ok', disabled: busy, 'aria-label': risky ? tr(`核对并记住：${p.bullet.slice(0, 40)}`, `Review & confirm: ${p.bullet.slice(0, 40)}`, lang) : tr(`确认记住：${p.bullet.slice(0, 40)}`, `Confirm: ${p.bullet.slice(0, 40)}`, lang) }),
+          ], { style: { flexShrink: 0 } })}
+        </div>
+      )
+    }), { key: 'st' }),
   ], tid(testId))
 }
 /** Pick a readable foreground for an arbitrary seat hex color (white-on-white seat dots). */

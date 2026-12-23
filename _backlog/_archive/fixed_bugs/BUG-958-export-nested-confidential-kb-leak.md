@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P0
 opened: 2026-12-23
 source: contract
@@ -7,7 +7,7 @@ source: contract
 
 # BUG-958：`exportSeatPackage` 泄漏嵌套 `confidential` 子知识集合（并在软链 `dataDir` 下静默丢文件）
 
-> 严重级别：P0（导出可移植席位包时将机密子集合正文原样打进外发包，违反导出安全红线）｜发现：2026-12-23（Round-7 对抗审计 · Squad 3 · Roster/Portability）｜状态：排查中
+> 严重级别：P0（导出可移植席位包时将机密子集合正文原样打进外发包，违反导出安全红线）｜发现：2026-12-23（Round-7 对抗审计 · Squad 3 · Roster/Portability）｜状态：已修｜审查：agent — fresh-context 4 枪对抗复核（dc9c0c95）检出嵌套未知/大写枚举、非数组 `collections`、全部排除时悬垂 `index.yaml` 与大小写归一并已全部修绿｜去向：none
 
 ## 抓法
 `pnpm exec tsx -e` 实跑 `PROBE A2`（嵌套 `confidential` 子目录）与 `PROBE L`（软链 `dataDir`）。
@@ -27,3 +27,9 @@ source: contract
 ## 修复方案（候选，未选定）
 - 方案 A（推荐）：导出前递归扫描 `col.rootPath` 下所有嵌套 `index.yaml`，凡声明 `confidential` 或损坏/不可解析的子树一律排除或中止导出；同时对 `kbBase` 做 `resolveCanonicalSync` 并去除 `knowledge/index.yaml` 重复写入。（代价：导出多一次目录扫描，彻底堵死嵌套泄漏。）
 - 方案 B：若存在任意嵌套 `index.yaml` 即拒绝导出 `knowledge/`，要求扁平 `collections[]`。（代价：最简单，但会阻断合法嵌套公开资料的导出。）
+
+## 修好定义
+- 值域：嵌套 `index.yaml` 含 `confidential`、未知/大写枚举（`CONFIDENTIAL`）、非数组 `collections`、非对象元素或不可解析 YAML/软链时整棵子目录被排除（`tests/core/portability.spec.ts` BUG-958 用例）。
+- 表示：导出先 `resolveCanonicalSync` 归一 `kbBase`（兼容软链 `dataDir`），`excludedDirs` 在 `darwin`/`win32` 上大小写归一，`knowledge/index.yaml` 不重复写入。
+- 时序：当全部声明集合均被排除时，`includesKnowledge: false` 且不生成悬垂 `knowledge/index.yaml`。
+- 相反证据：既有 `tests/core/portability.spec.ts` 全绿，严格落实 `security.md` §1.5 与 `portability.ts` 导出安全契约。

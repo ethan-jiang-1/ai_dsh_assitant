@@ -254,6 +254,9 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
       if (target.untrustedContext && body.confirmUntrusted !== true) {
         return jsonRes({ ok: false, errorCode: 'confirm_untrusted_required', error: 'This proposal came from an untrusted external source; confirm it explicitly first.' }, 409)
       }
+      if (target.confidentialContext === true && body.confirmConfidential !== true) {
+        return jsonRes({ ok: false, errorCode: 'confirm_confidential_required', error: 'This proposal came from a confidential context; confirm it explicitly first.' }, 409)
+      }
       const targetDoc = openEditableBrainTarget(host, canonicalKey)
       if (!targetDoc.ok) return targetDoc.response
       const { boundary, currentText: current } = targetDoc

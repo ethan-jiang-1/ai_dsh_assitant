@@ -244,4 +244,99 @@ describe('P4 Portable Seat Export/Import & 3-Way Pack Upgrade Diff', () => {
     expect(impSymSkills.kind).toBe('corrupt')
     if (impSymSkills.kind === 'corrupt') expect(impSymSkills.reason).toContain('symlink')
   })
+
+  it('BUG-958: excludes nested confidential sub-collections, deduplicates knowledge/index.yaml, and handles symlinked dataDir', () => {
+    const root = mkdtempSync(join(tmpdir(), 'cab-export-nested-'))
+    tempDirs.push(root)
+    const realHome = join(root, 'real-cabinet')
+    const linkHome = join(root, 'link-cabinet')
+    const outDir = join(root, 'out-pkg')
+    const kbDir = join(realHome, 'advisors', 'alpha', 'knowledge')
+    const secretSub = join(kbDir, 'secret-sub')
+    const pubSub = join(kbDir, 'pub-sub')
+    mkdirSync(secretSub, { recursive: true })
+    mkdirSync(pubSub, { recursive: true })
+    writeFileSync(join(kbDir, 'index.yaml'), 'id: alpha-pub\ntitle: Pub\nclassification: public\ntrust: curated\n', 'utf8')
+    writeFileSync(join(kbDir, 'public.md'), '# Public doc\n', 'utf8')
+    writeFileSync(join(secretSub, 'index.yaml'), 'id: alpha-sec\ntitle: Sec\nclassification: confidential\ntrust: curated\n', 'utf8')
+    writeFileSync(join(secretSub, 'secret.md'), '# TOP SECRET\n', 'utf8')
+    writeFileSync(join(pubSub, 'index.yaml'), 'id: alpha-sub-pub\ntitle: SubPub\nclassification: public\ntrust: curated\n', 'utf8')
+    writeFileSync(join(pubSub, 'guide.md'), '# Public guide\n', 'utf8')
+    writeFileSync(join(realHome, 'advisors', 'alpha', 'SOUL.md'), '# Alpha\n', 'utf8')
+    saveCabinetManifest(realHome, {
+      schemaVersion: 1,
+      revision: 0,
+      seats: [{
+        id: 'alpha',
+        displayName: 'Alpha',
+        roleSummary: 'Analyst',
+        preset: 'cabinet-general',
+        clearance: 'internal',
+        badge: 'A',
+        color: '#2563eb',
+        canDispatch: false,
+        canConsult: [],
+        authorizedDirs: [],
+        skills: [],
+      }],
+    }, 0)
+    symlinkSync(realHome, linkHome)
+
+    const res = exportSeatPackage({ dataDir: linkHome, seatId: 'alpha', outDir })
+    expect(res.kind).toBe('ok')
+    if (res.kind !== 'ok') return
+    expect(existsSync(join(outDir, 'knowledge', 'public.md'))).toBe(true)
+    expect(existsSync(join(outDir, 'knowledge', 'pub-sub', 'guide.md'))).toBe(true)
+    expect(existsSync(join(outDir, 'knowledge', 'secret-sub', 'secret.md'))).toBe(false)
+    expect(existsSync(join(outDir, 'knowledge', 'secret-sub', 'index.yaml'))).toBe(false)
+    expect(res.value.files.filter(f => f === 'knowledge/index.yaml')).toHaveLength(1)
+
+    // Unknown/wrong-case nested enums & malformed collections[] must also be excluded
+    const badEnumSub = join(kbDir, 'bad-enum-sub')
+    const badColsSub = join(kbDir, 'bad-cols-sub')
+    mkdirSync(badEnumSub, { recursive: true })
+    mkdirSync(badColsSub, { recursive: true })
+    writeFileSync(join(badEnumSub, 'index.yaml'), 'id: x\ntitle: X\nclassification: CONFIDENTIAL\ntrust: curated\n', 'utf8')
+    writeFileSync(join(badEnumSub, 'leak1.md'), '# LEAK 1\n', 'utf8')
+    writeFileSync(join(badColsSub, 'index.yaml'), 'collections: "not-an-array"\n', 'utf8')
+    writeFileSync(join(badColsSub, 'leak2.md'), '# LEAK 2\n', 'utf8')
+    const outDir2 = join(root, 'out-pkg-2')
+    const res2 = exportSeatPackage({ dataDir: realHome, seatId: 'alpha', outDir: outDir2 })
+    expect(res2.kind).toBe('ok')
+    expect(existsSync(join(outDir2, 'knowledge', 'bad-enum-sub', 'leak1.md'))).toBe(false)
+    expect(existsSync(join(outDir2, 'knowledge', 'bad-cols-sub', 'leak2.md'))).toBe(false)
+
+    // When every declared collection is excluded, do not emit dangling knowledge/index.yaml
+    const onlyConfHome = join(root, 'only-conf-home')
+    const onlyConfKb = join(onlyConfHome, 'advisors', 'beta', 'knowledge')
+    mkdirSync(join(onlyConfKb, 'sub'), { recursive: true })
+    writeFileSync(join(onlyConfKb, 'index.yaml'), 'collections:\n  - id: sub-pub\n    title: Sub\n    path: sub\n    classification: public\n    trust: curated\n', 'utf8')
+    writeFileSync(join(onlyConfKb, 'sub', 'index.yaml'), 'id: sub-sec\ntitle: Sec\nclassification: confidential\ntrust: curated\n', 'utf8')
+    writeFileSync(join(onlyConfKb, 'sub', 'secret.md'), '# ONLY SECRET\n', 'utf8')
+    writeFileSync(join(onlyConfHome, 'advisors', 'beta', 'SOUL.md'), '# Beta\n', 'utf8')
+    saveCabinetManifest(onlyConfHome, {
+      schemaVersion: 1,
+      revision: 0,
+      seats: [{
+        id: 'beta',
+        displayName: 'Beta',
+        roleSummary: 'Analyst',
+        preset: 'cabinet-general',
+        clearance: 'internal',
+        badge: 'B',
+        color: '#2563eb',
+        canDispatch: false,
+        canConsult: [],
+        authorizedDirs: [],
+        skills: [],
+      }],
+    }, 0)
+    const outDir3 = join(root, 'out-pkg-3')
+    const res3 = exportSeatPackage({ dataDir: onlyConfHome, seatId: 'beta', outDir: outDir3 })
+    expect(res3.kind).toBe('ok')
+    if (res3.kind === 'ok') {
+      expect(res3.value.manifest.includesKnowledge).toBe(false)
+      expect(existsSync(join(outDir3, 'knowledge', 'index.yaml'))).toBe(false)
+    }
+  })
 })

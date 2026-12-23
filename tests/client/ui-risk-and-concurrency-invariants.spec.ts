@@ -478,4 +478,102 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     gView.unmount()
     unmountToast()
   })
+
+  it('BUG-956: AmbientDock and MemoryHubPanel gate confidentialContext MemoryProposalRecord behind explicit review & confirmConfidential', async () => {
+    bindLocaleSource(() => 'zh')
+    const memPosts: Array<Record<string, unknown>> = []
+    const confProposal = {
+      id: 'mp-conf-1',
+      targetFile: 'USER.md',
+      bullet: '涉密财务目标 9000 万',
+      sessionId: 's-sealed',
+      status: 'pending',
+      untrustedContext: false,
+      confidentialContext: true,
+      origin: 'model-synthesis',
+      sourceKind: 'pin',
+      createdAt: '2026-12-23T00:00:00Z',
+    }
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url === 'api/cabinet.state') return jsonRes(baseState({ memoryProposals: [confProposal] }))
+      if (url === 'api/cabinet.file') return jsonRes({ ok: true, key: 'USER.md', content: '# USER\n', sha256: 'sha-1' })
+      if (url === 'api/cabinet.memory-proposal') {
+        memPosts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        return jsonRes({ ok: true })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+
+    // AmbientDock shows Review button and opens Memory Hub instead of confirming directly
+    const Dock = createAmbientDock({ layout: { selectPanel: () => {} } } as never, store)
+    const dView = render(React.createElement(Dock, { sessionId: 's-1' }))
+    await act(async () => {
+      fireEvent.click(dView.getByTestId('dsha-dock-mem-confirm'))
+      await Promise.resolve()
+    })
+    expect(memPosts).toHaveLength(0)
+    expect(dView.getByTestId('dsha-dock-mem-confirm').textContent).toContain('前往核对')
+    dView.unmount()
+
+    // MemoryHubPanel requires risk modal acknowledgement and sends confirmConfidential: true
+    const Hub = createMemoryHubPanel({} as never, store)
+    const hView = render(React.createElement(Hub))
+    await waitFor(() => { expect(hView.getByTestId('dsha-memhub-proposals')).toBeTruthy() })
+    expect(hView.getByTestId('dsha-memhub-proposals').textContent).toContain('涉密上下文')
+    const confirmBtn = hView.getByRole('button', { name: /核对并记住：涉密财务目标/ })
+    await act(async () => { fireEvent.click(confirmBtn) })
+    expect(memPosts).toHaveLength(0)
+    await waitFor(() => { expect(document.body.textContent).toContain('确认将涉密来源内容写入全局共享记忆') })
+    const ackCheckbox = document.querySelector('input[type="checkbox"]') as HTMLInputElement
+    await act(async () => { fireEvent.click(ackCheckbox) })
+    const modalConfirm = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === '确认记住')!
+    await act(async () => { fireEvent.click(modalConfirm) })
+    await waitFor(() => { expect(memPosts).toHaveLength(1) })
+    expect(memPosts[0]).toEqual({ id: 'mp-conf-1', action: 'confirm', confirmConfidential: true })
+    hView.unmount()
+
+    // DreamRecoveryTab also enforces two-step confirmation for confidential optional memory proposals
+    const dreamPosts: Array<Record<string, unknown>> = []
+    const dreamStore = new CabinetClientStore(async (url, init) => {
+      if (url === 'api/cabinet.state') return jsonRes(baseState({ memoryProposals: [{ ...confProposal, attention: 'optional' }] }))
+      if (url === 'api/cabinet.dream') return jsonRes({
+        ok: true,
+        runs: [],
+        needsAttention: [],
+        status: {
+          indexCorrupt: false,
+          running: false,
+          needsAttention: [],
+          budget: {
+            user: { chars: 0, limitChars: 2500, pressure: false, exceeded: false, truncatedBulletCount: 0 },
+            shared: { chars: 0, limitChars: 3000, pressure: false, exceeded: false, truncatedBulletCount: 0 },
+            anyPressure: false,
+            anyExceeded: false,
+          },
+        },
+      })
+      if (url === 'api/cabinet.memory-proposal') {
+        dreamPosts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        return jsonRes({ ok: true })
+      }
+      return jsonRes({ ok: true })
+    })
+    await dreamStore.refresh()
+    const dTab = render(React.createElement(DreamRecoveryTab, {
+      store: dreamStore,
+      state: dreamStore.getSnapshot()!,
+      lang: 'zh',
+      t: (zh: string) => zh,
+      onBack: () => {},
+    }))
+    await waitFor(() => { expect(dTab.getByTestId('dsha-dream-opt-accept-mp-conf-1')).toBeTruthy() })
+    expect(dTab.getByTestId('dsha-dream-opt-mp-conf-1').textContent).toContain('涉密上下文')
+    await act(async () => { fireEvent.click(dTab.getByTestId('dsha-dream-opt-accept-mp-conf-1')) })
+    expect(dreamPosts).toHaveLength(0)
+    await act(async () => { fireEvent.click(dTab.getByTestId('dsha-dream-opt-accept-mp-conf-1')) })
+    await waitFor(() => { expect(dreamPosts).toHaveLength(1) })
+    expect(dreamPosts[0]).toEqual({ id: 'mp-conf-1', action: 'confirm', confirmConfidential: true })
+    dTab.unmount()
+  })
 })

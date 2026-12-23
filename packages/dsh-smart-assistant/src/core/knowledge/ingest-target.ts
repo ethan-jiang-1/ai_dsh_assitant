@@ -21,7 +21,7 @@
  * @module src/core/knowledge/ingest-target
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { resolveCanonicalSync } from '../ifc/paths.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
@@ -62,7 +62,9 @@ function readIndexCollections(indexPath: string): {
   readonly entries: readonly CollectionsEntry[]
   readonly invalidShape?: boolean
 } | undefined {
-  if (!existsSync(indexPath)) return undefined
+  const indexSt = lstatSync(indexPath, { throwIfNoEntry: false })
+  if (indexSt === undefined) return undefined
+  if (indexSt.isSymbolicLink() || !indexSt.isFile()) return { entries: [], invalidShape: true }
   let parsed: unknown
   try {
     const res = parseYamlDocument<unknown>(readFileSync(indexPath, 'utf8'), (v): v is unknown => v !== undefined)
@@ -87,15 +89,16 @@ function readIndexCollections(indexPath: string): {
     return { entries: [], invalidShape: true }
   }
   const id = typeof doc.id === 'string' && KNOWLEDGE_ID_RE.test(doc.id.trim()) ? doc.id.trim() : undefined
-  // BUG-790: discovery and ingest-target now read the SAME parsed entries (id regex, title, path).
-  const entries: CollectionsEntry[] = parseKnowledgeIndexCollections(doc, dirname(indexPath)).map(entry => ({
+  // BUG-790 / BUG-957: discovery and ingest-target share the exact same parser and fail closed on
+  // any malformed sibling entry.
+  const parsedCols = parseKnowledgeIndexCollections(doc, dirname(indexPath))
+  if (Array.isArray(doc.collections) && (parsedCols.invalidCount > 0 || parsedCols.entries.length === 0)) {
+    return { entries: [], invalidShape: true }
+  }
+  const entries: CollectionsEntry[] = parsedCols.entries.map(entry => ({
     id: entry.id,
     path: entry.path,
   }))
-  // BUG-920: empty or all-invalid `collections[]` matches catalog.ts `lockedDown()`.
-  if (Array.isArray(doc.collections) && entries.length === 0) {
-    return { entries: [], invalidShape: true }
-  }
   return { ...(id !== undefined ? { id } : {}), entries }
 }
 

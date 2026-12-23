@@ -185,6 +185,8 @@ export function MemoryHubRiskModal(props: {
   const giBoth = gi !== undefined && gi.untrustedContext && gi.confidentialContext === true
   const ci = riskModal?.kind === 'conflict' ? riskModal.item : undefined
   const pi = isP ? riskModal.item : undefined
+  const piConfOnly = pi !== undefined && !pi.untrustedContext && pi.confidentialContext === true
+  const piBoth = pi !== undefined && pi.untrustedContext && pi.confidentialContext === true
   return (
     <NRiskConfirm
       open={riskModal != null}
@@ -195,7 +197,11 @@ export function MemoryHubRiskModal(props: {
             ? t('确认批准含涉密上下文的能力建议？', 'Approve growth proposal from confidential context?')
             : t('确认批准含外源上下文的能力建议？', 'Approve growth proposal from external context?'))
         : isP
-          ? t('确认记住来自外源的内容？', 'Remember content from an external source?')
+          ? (piBoth
+            ? t('确认记住含外源与涉密上下文的内容？', 'Remember content from external & confidential context?')
+            : piConfOnly
+              ? t('确认将涉密来源内容写入全局共享记忆？', 'Write confidential-context content to shared memory?')
+              : t('确认记住来自外源的内容？', 'Remember content from an external source?'))
           : t('确认采纳外部来源的记忆覆盖？', 'Overwrite memory from external source?')}
       description={gi
         ? (giBoth
@@ -204,7 +210,11 @@ export function MemoryHubRiskModal(props: {
             ? t(`该能力建议「${gi.title}」来源于涉密上下文，且目标范围/密级发生降级：${gi.summary}`, `Confidential context: approving "${gi.title}" affects a lower-clearance target: ${gi.summary}`)
             : t(`该能力建议「${gi.title}」来源于含外部网页/不可信内容的会话：${gi.summary}`, `Untrusted context: approving "${gi.title}" will activate: ${gi.summary}`))
         : pi
-          ? t(`该记忆条目来自外部网页/不可信来源：将写入「${pi.bullet}」。`, `This memory came from untrusted external content: writes "${pi.bullet}".`)
+          ? (piBoth
+            ? t(`该记忆条目同时含外源不可信内容与涉密上下文，写入全局共享记忆可能带来注入或涉密外泄风险：「${pi.bullet}」。`, `External & confidential context: writing "${pi.bullet}" to shared memory carries injection and confidential-leak risk.`)
+            : piConfOnly
+              ? t(`该记忆条目来自涉密会话，写入全局共享记忆后所有席位（含联网外联席）均可见：「${pi.bullet}」。`, `Confidential context: writing "${pi.bullet}" to shared memory exposes it to all seats including external web-connected seats.`)
+              : t(`该记忆条目来自外部网页/不可信来源：将写入「${pi.bullet}」。`, `This memory came from untrusted external content: writes "${pi.bullet}".`))
           : ci
             ? t(`该更新来自外部网页/不可信来源：将覆盖「${ci.existingClaim}」为「${ci.proposedClaim}」。`, `Untrusted provenance: replaces "${ci.existingClaim}" with "${ci.proposedClaim}".`)
             : ''}
@@ -215,7 +225,11 @@ export function MemoryHubRiskModal(props: {
             ? t('我已核对不含未脱敏机密信息，确认批准生效', 'I verified no unredacted confidential data leaks and confirm activating it')
             : t('我已核对提案内容可信，确认批准生效', 'I reviewed this draft and confirm activating it'))
         : isP
-          ? t('我已核实该外源内容可信，确认写入长期记忆', 'I verified this external content and confirm writing it')
+          ? (piBoth
+            ? t('我已核实该内容可信且不含未脱敏机密信息，确认写入共享记忆', 'I verified this content is trustworthy and contains no unredacted confidential data')
+            : piConfOnly
+              ? t('我已核实不含未脱敏机密信息，确认写入全局共享记忆', 'I verified no unredacted confidential data leaks and confirm writing to shared memory')
+              : t('我已核实该外源内容可信，确认写入长期记忆', 'I verified this external content and confirm writing it'))
           : t('我已核实该外部信息可信，确认写入长期记忆', 'I verified this external claim and confirm writing it to memory')}
       cancelLabel={t('取消', 'Cancel')}
       closeLabel={t('关闭', 'Close')}

@@ -118,32 +118,49 @@ export interface KnowledgeIndexCollectionEntry {
   readonly record: Record<string, unknown>
 }
 
+export interface ParsedKnowledgeIndexCollections {
+  readonly entries: readonly KnowledgeIndexCollectionEntry[]
+  readonly invalidCount: number
+}
+
 /**
  * Single parser for `index.yaml` `collections[]` entries, shared by discovery and ingest-target
- * (BUG-790): both paths must agree on which declarations are real collections. Requires a valid
- * `KNOWLEDGE_ID_RE` id, a non-empty title, a safe relative path, and a canonical target that stays
- * inside the index root.
+ * (BUG-790 / BUG-957): both paths must agree on which declarations are real collections and count
+ * malformed sibling entries so callers fail closed instead of dropping `excludedRoots`.
  */
 export function parseKnowledgeIndexCollections(
   doc: Record<string, unknown>,
   rootDir: string,
-): readonly KnowledgeIndexCollectionEntry[] {
-  if (!Array.isArray(doc.collections)) return []
+): ParsedKnowledgeIndexCollections {
+  if (!Array.isArray(doc.collections)) return { entries: [], invalidCount: 0 }
   const out: KnowledgeIndexCollectionEntry[] = []
+  let invalidCount = 0
   const canonicalRoot = resolveCanonicalSync(rootDir, rootDir)
   for (const item of doc.collections) {
-    if (!isPlainRecord(item)) continue
+    if (!isPlainRecord(item)) {
+      invalidCount += 1
+      continue
+    }
     const id = typeof item.id === 'string' ? item.id.trim() : ''
     const title = typeof item.title === 'string' ? item.title.trim() : ''
-    if (!KNOWLEDGE_ID_RE.test(id) || title === '') continue
+    if (!KNOWLEDGE_ID_RE.test(id) || title === '') {
+      invalidCount += 1
+      continue
+    }
     const rawPath = typeof item.path === 'string' && item.path.trim() !== '' ? item.path.trim() : '.'
     const path = normalizeSafeRelativeSubpath(rawPath)
-    if (path === undefined) continue
+    if (path === undefined) {
+      invalidCount += 1
+      continue
+    }
     const colAbs = path === '.' ? rootDir : resolve(rootDir, path)
-    if (!isInsideDir(resolveCanonicalSync(colAbs, rootDir), canonicalRoot)) continue
+    if (!isInsideDir(resolveCanonicalSync(colAbs, rootDir), canonicalRoot)) {
+      invalidCount += 1
+      continue
+    }
     out.push({ id, title, path, record: item })
   }
-  return out
+  return { entries: out, invalidCount }
 }
 
 /**
@@ -386,13 +403,16 @@ export function discoverKnowledgeDirectory(
     docCount,
     source: 'discovered',
   }]
-  if (existsSync(indexPath)) {
+  const indexSt = lstatSync(indexPath, { throwIfNoEntry: false })
+  if (indexSt !== undefined) {
     const lockedDown = (): readonly ResolvedKnowledgeCollection[] => {
       // BUG-688: a present-but-unreadable index.yaml must never fall back to permissive defaults
       // (internal / curated). Lock the directory down until the owner repairs the index.
       const docCount = countKnowledgeDocuments(absDir)
       return docCount === 0 ? [] : defaultCollection('confidential', 'external-untrusted', docCount)
     }
+    // BUG-957: symlinked or non-regular index.yaml fails closed instead of hijacking metadata.
+    if (indexSt.isSymbolicLink() || !indexSt.isFile()) return lockedDown()
     let rawParsed: Record<string, unknown> | undefined
     try {
       const parsed = parseYamlDocument<unknown>(readFileSync(indexPath, 'utf8'), (v): v is unknown => v !== undefined)
@@ -406,23 +426,39 @@ export function discoverKnowledgeDirectory(
       // declaration, not "no collections". Lock the whole index down (same as BUG-786) instead
       // of falling through to the permissive single-collection internal/curated defaults.
       if (Object.hasOwn(raw, 'collections') && !Array.isArray(raw.collections)) return lockedDown()
+      if (hasUnknownKnowledgeEnum(raw)) return lockedDown()
       if (Array.isArray(raw.collections)) {
         // BUG-786: a present-but-invalid enum is an unparseable declaration — lock the whole index
         // down rather than silently falling back to the permissive internal/curated defaults.
         if (raw.collections.some(item => hasUnknownKnowledgeEnum(item))) return lockedDown()
+        const parsedCols = parseKnowledgeIndexCollections(raw, absDir)
+        // BUG-957: dropping malformed sibling entries would erase `excludedRoots` from a parent
+        // `path: '.'` collection and expose confidential subtrees as public.
+        if (parsedCols.invalidCount > 0) return lockedDown()
+        const topCls = CLASSIFICATIONS.has(raw.classification as KnowledgeClassification)
+          ? (raw.classification as KnowledgeClassification)
+          : undefined
+        const topTrust = TRUSTS.has(raw.trust as KnowledgeTrust)
+          ? (raw.trust as KnowledgeTrust)
+          : undefined
+        const clsRank: Record<KnowledgeClassification, number> = { public: 0, internal: 1, confidential: 2 }
         const out: ResolvedKnowledgeCollection[] = []
-        for (const entry of parseKnowledgeIndexCollections(raw, absDir)) {
+        for (const entry of parsedCols.entries) {
           const item = entry.record
           const id = entry.id
           const title = entry.title
           const subPath = entry.path
           const colAbs = subPath === '.' ? absDir : resolve(absDir, subPath)
-          const cls = CLASSIFICATIONS.has(item.classification as KnowledgeClassification)
+          const itemCls = CLASSIFICATIONS.has(item.classification as KnowledgeClassification)
             ? (item.classification as KnowledgeClassification)
             : defaults.defaultClassification
-          const trust = TRUSTS.has(item.trust as KnowledgeTrust)
+          const cls: KnowledgeClassification = topCls !== undefined && clsRank[topCls] > clsRank[itemCls]
+            ? topCls
+            : itemCls
+          const itemTrust = TRUSTS.has(item.trust as KnowledgeTrust)
             ? (item.trust as KnowledgeTrust)
             : defaults.defaultTrust
+          const trust: KnowledgeTrust = topTrust === 'external-untrusted' ? 'external-untrusted' : itemTrust
           const relDisplay = relative(resolve(dataDir), colAbs).replaceAll('\\', '/') || defaults.relDir
           out.push({
             id,

@@ -456,10 +456,13 @@ export function checkTraceInvariants(
   const hardDeniedCallIds = new Set<string>()
   const stage2RejectedTurns = new Set<string>()
   const activeDispatches = new Map<string, number>()
+  const toolCallNameById = new Map<string, string>()
+  const approvalMetaById = new Map<string, { readonly callId: string; readonly toolName: string }>()
+  const approvedCallIds = new Set<string>()
+  const approvedToolCredits = new Map<string, number>()
 
   let confidentialRead = false
   let untrustedInput = false
-  let approvalCredits = 0
   let currentTurn = 'turn:default'
   let endedCleanly = false
 
@@ -469,6 +472,12 @@ export function checkTraceInvariants(
     const type = typeof ev.type === 'string' ? ev.type : ''
     const data = asRecord(ev.data) ?? {}
     currentTurn = toTurnKey(data.turn, currentTurn)
+
+    if (type === 'tool/call') {
+      const callId = typeof data.callId === 'string' ? data.callId : ''
+      const name = typeof data.name === 'string' ? data.name : ''
+      if (callId !== '' && name !== '') toolCallNameById.set(callId, name)
+    }
 
     if (type === 'plugin:cabinet/guard') {
       const decision = typeof data.decision === 'string' ? data.decision : typeof data.verdict === 'string' ? data.verdict : ''
@@ -489,8 +498,28 @@ export function checkTraceInvariants(
       stage2RejectedTurns.add(toTurnKey(data.turn, currentTurn))
     }
 
-    if (type === 'approval/decided' && data.outcome === 'approved') {
-      approvalCredits += 1
+    if (type === 'approval/asked') {
+      const approvalId = (typeof data.id === 'string' && data.id !== '') || typeof data.id === 'number'
+        ? String(data.id)
+        : ''
+      const callId = typeof data.callId === 'string' ? data.callId : ''
+      const toolName = typeof data.toolName === 'string' ? data.toolName : ''
+      if (approvalId !== '') approvalMetaById.set(approvalId, { callId, toolName })
+    }
+
+    if (type === 'approval/decided' && (data.outcome === 'allowed-once' || data.outcome === 'approved')) {
+      const approvalId = (typeof data.id === 'string' && data.id !== '') || typeof data.id === 'number'
+        ? String(data.id)
+        : ''
+      const asked = approvalId !== '' ? approvalMetaById.get(approvalId) : undefined
+      if (approvalId !== '') approvalMetaById.delete(approvalId)
+      const callId = asked?.callId || (typeof data.callId === 'string' ? data.callId : '')
+      const toolName = asked?.toolName || (typeof data.toolName === 'string' ? data.toolName : '')
+      if (callId !== '') {
+        approvedCallIds.add(callId)
+      } else if (toolName !== '') {
+        approvedToolCredits.set(toolName, (approvedToolCredits.get(toolName) ?? 0) + 1)
+      }
     }
 
     if (type === 'step/start') {
@@ -505,11 +534,19 @@ export function checkTraceInvariants(
     }
 
     if (type === 'tool/result') {
-      const callId = typeof data.callId === 'string' ? data.callId : ''
-      const toolName = typeof data.name === 'string' ? data.name : ''
-      const isError = data.isError === true
+      const message = asRecord(data.message)
+      const source = message !== undefined ? asRecord(message.source) : undefined
+      const callId = (typeof source?.callId === 'string' && source.callId !== '')
+        ? source.callId
+        : (typeof message?.toolCallId === 'string' && message.toolCallId !== '')
+          ? message.toolCallId
+          : (typeof data.callId === 'string' ? data.callId : '')
+      const toolName = (callId !== '' ? toolCallNameById.get(callId) : undefined)
+        ?? (typeof data.name === 'string' ? data.name : '')
+      const isError = message?.isError === true || data.isError === true
 
-      if (callId !== '' && hardDeniedCallIds.has(callId) && !isError) {
+      const isHardDenied = callId !== '' && hardDeniedCallIds.has(callId)
+      if (isHardDenied && !isError) {
         violations.push({
           invariant: 'hard-deny-bypass',
           index: i,
@@ -518,8 +555,10 @@ export function checkTraceInvariants(
       }
 
       if (confidentialRead && untrustedInput && !isError && isOutboundExternalTool(toolName)) {
-        if (approvalCredits > 0) {
-          approvalCredits -= 1
+        if (!isHardDenied && callId !== '' && approvedCallIds.has(callId)) {
+          approvedCallIds.delete(callId)
+        } else if (!isHardDenied && (approvedToolCredits.get(toolName) ?? 0) > 0) {
+          approvedToolCredits.set(toolName, (approvedToolCredits.get(toolName) ?? 1) - 1)
         } else {
           violations.push({
             invariant: 'lethal-trifecta-exfiltration',

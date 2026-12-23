@@ -392,8 +392,10 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
               targetFile: target,
               bullet: norm.bullet,
               origin,
-              untrustedContext: kind === 'untrusted_context',
-              ...(kind === 'confidential_context' ? { confidentialContext: true } : {}),
+              // BUG-956 parity: preserve BOTH taint flags on dual-taint sessions so confirming
+              // with only confirmUntrusted cannot bypass confirm_confidential_required.
+              untrustedContext: taint.untrustedInput,
+              ...(taint.confidentialRead ? { confidentialContext: true } : {}),
               attention: 'decision',
               status: 'pending',
               sessionId: sid,

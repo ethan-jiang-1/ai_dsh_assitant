@@ -570,7 +570,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }
 
     const acceptProposal = (proposal: MemoryProposalRecord): void => {
-      if (proposal.untrustedContext) { setRiskModal({ kind: 'proposal', item: proposal }); setRiskAck(false); return }
+      if (proposal.untrustedContext || proposal.confidentialContext === true) { setRiskModal({ kind: 'proposal', item: proposal }); setRiskAck(false); return }
       run(() => store.resolveMemoryProposal(proposal.id, 'confirm').then((r) => {
         if (r.conflictQueued) {
           throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.'))
@@ -986,7 +986,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               ...(target.item.confidentialContext === true ? { confirmConfidential: true } : {}),
             })
           } else if (target.kind === 'proposal') {
-            run(() => store.resolveMemoryProposal(target.item.id, 'confirm', true).then((r) => {
+            run(() => store.resolveMemoryProposal(
+              target.item.id,
+              'confirm',
+              target.item.untrustedContext === true,
+              target.item.confidentialContext === true,
+            ).then((r) => {
               if (r.conflictQueued) {
                 throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.'))
               }

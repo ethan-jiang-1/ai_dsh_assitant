@@ -9,7 +9,7 @@
  * 5. Exhaustive-signature contract tests for `effectiveCapabilityRotationSignature` and
  *    `routineScheduleMatchesSpec`.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -746,5 +746,77 @@ describe('S2: cross-seat & cross-layer knowledge monotonicity and forbidden root
     expect(isForbiddenAuthorizedDir(join(dataDir, 'audit'), bounds)).toBeDefined()
     expect(isForbiddenAuthorizedDir(join(dataDir, 'audit', 'ifc-approvals.jsonl'), bounds)).toBeDefined()
     expect(isForbiddenAuthorizedDir(join(dataDir, 'shared', 'knowledge'), bounds)).toBeUndefined()
+  })
+
+  it('BUG-957: malformed sibling in collections[], unknown top-level enum, and symlinked index.yaml fail closed in both discovery and ingest-target', () => {
+    const root = makeTempDir('s1-957-')
+    const dataDir = join(root, 'cabinet')
+    const sharedKb = join(dataDir, 'shared', 'knowledge')
+    mkdirSync(join(sharedKb, 'secret'), { recursive: true })
+    writeFileSync(join(sharedKb, 'secret', 'board.md'), '# BOARD SECRET\n', 'utf8')
+    writeFileSync(join(sharedKb, 'index.yaml'), [
+      'collections:',
+      '  - id: root-pub',
+      '    title: Root Public',
+      '    path: .',
+      '    classification: public',
+      '    trust: curated',
+      '  - id: Secret_Board',
+      '    title: Secret Board',
+      '    path: secret',
+      '    classification: confidential',
+      '    trust: curated',
+    ].join('\n'), 'utf8')
+
+    const extSeat = makeSeat('cabinet-external', 'internal')
+    const cols = resolveSeatKnowledgeCollections({ dataDir, seat: extSeat })
+    expect(cols).toEqual([])
+    const ingestRes = resolveKnowledgeIngestTarget({ dataDir, scope: 'shared', collectionId: 'root-pub' })
+    expect(ingestRes.ok).toBe(false)
+
+    // Top-level classification/trust acts as monotonic floor for valid sub-collections
+    writeFileSync(join(sharedKb, 'index.yaml'), [
+      'classification: confidential',
+      'trust: external-untrusted',
+      'collections:',
+      '  - id: sub-a',
+      '    title: Sub A',
+      '    path: secret',
+      '    classification: internal',
+      '    trust: curated',
+    ].join('\n'), 'utf8')
+    const disc = discoverKnowledgeDirectory(dataDir, {
+      defaultId: 'shared-kb',
+      defaultTitle: 'Shared',
+      defaultDescription: '',
+      scope: 'shared',
+      relDir: 'shared/knowledge',
+      defaultClassification: 'internal',
+      defaultTrust: 'curated',
+    })
+    expect(disc[0]?.classification).toBe('confidential')
+    expect(disc[0]?.trust).toBe('external-untrusted')
+
+    // Unknown top-level enum in collections[] mode must fail closed
+    writeFileSync(join(sharedKb, 'index.yaml'), [
+      'classification: secret-typo',
+      'collections:',
+      '  - id: sub-a',
+      '    title: Sub A',
+      '    path: secret',
+      '    classification: public',
+      '    trust: curated',
+    ].join('\n'), 'utf8')
+    expect(resolveSeatKnowledgeCollections({ dataDir, seat: extSeat })).toEqual([])
+    expect(resolveKnowledgeIngestTarget({ dataDir, scope: 'shared' }).ok).toBe(false)
+
+    // Symlinked index.yaml must fail closed
+    const outsideIdx = join(root, 'outside-index.yaml')
+    writeFileSync(outsideIdx, 'id: hijacked\ntitle: Hijacked\nclassification: public\ntrust: curated\n', 'utf8')
+    rmSync(join(sharedKb, 'index.yaml'))
+    symlinkSync(outsideIdx, join(sharedKb, 'index.yaml'))
+    const symDisc = resolveSeatKnowledgeCollections({ dataDir, seat: extSeat })
+    expect(symDisc).toEqual([])
+    expect(resolveKnowledgeIngestTarget({ dataDir, scope: 'shared' }).ok).toBe(false)
   })
 })

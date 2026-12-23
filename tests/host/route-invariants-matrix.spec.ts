@@ -397,4 +397,50 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
       await h.cleanup()
     }
   })
+
+  it('BUG-956: POST /api/cabinet.memory-proposal requires explicit confirmConfidential: true for confidentialContext proposals', async () => {
+    const h = await createRouteMatrixHarness()
+    try {
+      const proposal = createMemoryProposal({
+        targetFile: 'USER.md',
+        bullet: '董事会机密预算上限 5000 万',
+        sessionId: 'session-sealed-1',
+        status: 'pending',
+        untrustedContext: false,
+        confidentialContext: true,
+        origin: 'model-synthesis',
+        sourceKind: 'pin',
+      })
+      saveMemoryProposals(h.dataDir, [proposal])
+
+      const userMdPath = join(h.dataDir, 'USER.md')
+      const beforeUserMd = existsSync(userMdPath) ? readFileSync(userMdPath, 'utf8') : undefined
+      const denied = await h.call('/api/cabinet.memory-proposal', 'POST', {
+        id: proposal.id,
+        action: 'confirm',
+      })
+      expect(denied.status).toBe(409)
+      const deniedJson = await denied.json() as { errorCode?: string }
+      expect(deniedJson.errorCode).toBe('confirm_confidential_required')
+      expect(existsSync(userMdPath) ? readFileSync(userMdPath, 'utf8') : undefined).toBe(beforeUserMd)
+
+      const strFlagDenied = await h.call('/api/cabinet.memory-proposal', 'POST', {
+        id: proposal.id,
+        action: 'confirm',
+        confirmConfidential: 'true',
+      })
+      expect(strFlagDenied.status).toBe(409)
+      expect(existsSync(userMdPath) ? readFileSync(userMdPath, 'utf8') : undefined).toBe(beforeUserMd)
+
+      const allowed = await h.call('/api/cabinet.memory-proposal', 'POST', {
+        id: proposal.id,
+        action: 'confirm',
+        confirmConfidential: true,
+      })
+      expect(allowed.status).toBe(200)
+      expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).toContain('董事会机密预算上限 5000 万')
+    } finally {
+      await h.cleanup()
+    }
+  })
 })
