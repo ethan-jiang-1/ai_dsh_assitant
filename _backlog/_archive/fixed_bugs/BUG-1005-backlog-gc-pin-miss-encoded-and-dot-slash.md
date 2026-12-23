@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-23
 source: toolchain
@@ -7,7 +7,7 @@ source: toolchain
 
 # BUG-1005：`backlog-gc` 漏钉百分号编码链接与 `./_backlog/_archive/` 反引号活引用，`--apply` 会误删归档卡
 
-> 严重级别：P1（静默数据丢失：活文档引用的中文文件名或 `./` 前缀归档卡会被判定未置顶并清除）｜发现：2026-12-23（Round-7 对抗审计 · Squad 6 · Toolchain）｜状态：排查中
+> 严重级别：P1（静默数据丢失：活文档引用的中文文件名或 `./` 前缀归档卡会被判定未置顶并清除）｜发现：2026-12-23（Round-7 对抗审计 · Squad 6 · Toolchain）｜状态：已修｜审查：agent — fresh-context 4 枪对抗复核（46adcf3f）检出 8 项问题并已全部原地修绿（6 套测试 + oxlint 零警告 + v2-gates 60/60）｜去向：none
 
 ## 抓法
 审计 `collectLiveArchivePins` + `planBacklogGc`（`tools/maintenance/backlog-gc.ts:146-158`）并实跑隔离临时仓探针。
@@ -28,3 +28,9 @@ source: toolchain
 ## 修复方案（候选，未选定）
 - 方案 A（推荐）：`resolve()` 前安全执行 `decodeURIComponent`（`URIError` 时回退原串），反引号分支剥离前导 `./` 并支持相对于 `fileDir` 的归档路径。（代价：极小改动，消除误删风险。）
 - 方案 B：`applyBacklogGc` 前额外校核无法落盘命中的 `livePins` 键并 fail-closed 中止。（代价：连带捕获未来归一化失步，可能因真断链中止 GC。）
+
+## 修好定义
+- 值域：百分号编码链接、`./_backlog/_archive/` 反引号路径、查询串/锚点 `?ref=1`/`:12#sec` 均被正确解码并钉住（`tests/checks/backlog-metabolism.test.ts` BUG-1005）。
+- 表示：先剥离 `[?#].*$` 再剥 `:(d+)` 行号并执行 `safeDecodeUriComponent()`；`degradePrunedCrossPoolLinks` 同步归一。
+- 时序：GC 裁剪前完成活引用扫描，归档卡被引用时绝不误删。
+- 相反证据：既有 `backlog-metabolism.test.ts` 全绿。

@@ -120,6 +120,14 @@ function pinKeyFromArchiveRel(rel: string): string | undefined {
   return undefined
 }
 
+function safeDecodeUriComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
 /**
  * Scan every live (non-archive) Markdown file in `repoRoot` and collect archive entries
  * referenced by relative Markdown link or backticked repo path.
@@ -145,15 +153,21 @@ export function collectLiveArchivePins(repoRoot: string): Map<string, string[]> 
     const fileDir = dirname(filePath)
     for (const { target } of extractMarkdownLinks(raw)) {
       if (target === '' || hasUriScheme(target)) continue
-      addPin(resolve(fileDir, target), referrerRel)
+      const targetPath = safeDecodeUriComponent(target.split(/[?#]/)[0] ?? '')
+      if (targetPath === '') continue
+      addPin(resolve(fileDir, targetPath), referrerRel)
     }
     for (const span of extractInlineCodeSpans(raw)) {
-      const clean = span.trim().replace(/[.,;:）)]+$/, '').replace(/:(\d+)(?:-\d+)?$/, '').replace(/#.*$/, '')
+      const clean = span.trim().replace(/[.,;:）)]+$/, '').replace(/[?#].*$/, '').replace(/:(\d+)(?:-\d+)?$/, '')
       if (/[*?<>|{}]/.test(clean) || clean.includes('...') || clean.includes('…')) continue
-      if (clean.startsWith('_backlog/_archive/')) {
-        addPin(join(resolvedRoot, clean), referrerRel)
-      } else if (clean.startsWith('_archive/') && referrerRel.startsWith('_backlog/')) {
-        addPin(join(resolvedRoot, '_backlog', clean), referrerRel)
+      const decoded = safeDecodeUriComponent(clean)
+      const stripped = decoded.replace(/^(?:\.\/)+/, '')
+      if (stripped.startsWith('_backlog/_archive/')) {
+        addPin(join(resolvedRoot, stripped), referrerRel)
+      } else if (stripped.startsWith('_archive/') && referrerRel.startsWith('_backlog/')) {
+        addPin(join(resolvedRoot, '_backlog', stripped), referrerRel)
+      } else if (decoded.startsWith('./') || decoded.startsWith('../')) {
+        addPin(resolve(fileDir, decoded), referrerRel)
       }
     }
   }
@@ -266,7 +280,7 @@ export function degradePrunedCrossPoolLinks(
 ): string {
   if (!text.includes('](')) return text
   return text.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (full, rawLabel: string, rawTarget: string) => {
-    const targetFile = rawTarget.split('#')[0] ?? ''
+    const targetFile = safeDecodeUriComponent(rawTarget.split(/[?#]/)[0] ?? '')
     if (targetFile === '' || hasUriScheme(targetFile)) return full
     const abs = resolve(poolDir, targetFile)
     if (existsSync(abs)) return full

@@ -868,4 +868,58 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     const clean = summarizeCabinetSession(base, { seatId: 'chief', seatDisplayName: '幕僚长' })
     expect(clean.smells.some(s => s.code === 'mcp-silent-failure')).toBe(false)
   })
+
+  it('BUG-1008: redacts command args and JSON/KV/prefix/private-key secrets in both structured report and formatted text', () => {
+    const jsonPayload = JSON.stringify({
+      token: 'SECRET_JSON_TOKEN_999',
+      api_key: 'SECRET_API_KEY_888',
+      password: 'SECRET_PASSWORD_777',
+    })
+    const redactedJson = redactDiagnosticText(jsonPayload)
+    expect(redactedJson).not.toContain('SECRET_JSON_TOKEN_999')
+    expect(redactedJson).not.toContain('SECRET_API_KEY_888')
+    expect(redactedJson).not.toContain('SECRET_PASSWORD_777')
+
+    const redactedPrefixes = redactDiagnosticText(
+      'api_key=K123 secret=S456 password=P789 ghp_1234567890123456789012 AKIAIOSFODNN7EXAMPLE',
+    )
+    expect(redactedPrefixes).not.toContain('K123')
+    expect(redactedPrefixes).not.toContain('S456')
+    expect(redactedPrefixes).not.toContain('P789')
+    expect(redactedPrefixes).not.toContain('ghp_1234567890123456789012')
+    expect(redactedPrefixes).not.toContain('AKIAIOSFODNN7EXAMPLE')
+
+    const redactedKey = redactDiagnosticText('-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG\n-----END PRIVATE KEY-----')
+    expect(redactedKey).not.toContain('MIIEvgIBADANBgkqhkiG')
+    expect(redactedKey).toContain('<redacted-private-key>')
+
+    const summary = summarizeCabinetSession([
+      { type: 'session', version: 4, id: 'sess-redact', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      {
+        type: 'command/run',
+        time: 1010,
+        data: { commandId: 'cmd-sec', name: 'login', args: '--token=SUPER_SECRET_TOKEN sk-1234567890abcdef' },
+      },
+      { type: 'command/done', time: 1020, data: { commandId: 'cmd-sec', kind: 'ok' } },
+      {
+        type: 'plugin:cabinet/ifc-gate',
+        ignorable: true,
+        seq: 3,
+        time: 1030,
+        data: { token: 'SECRET_JSON_TOKEN_999', api_key: 'SECRET_API_KEY_888' },
+      },
+    ])
+    expect(summary.commands[0]?.args).not.toContain('SUPER_SECRET_TOKEN')
+    expect(summary.commands[0]?.args).not.toContain('sk-1234567890abcdef')
+    expect(JSON.stringify(summary.pluginTraces)).not.toContain('SECRET_JSON_TOKEN_999')
+    expect(JSON.stringify(summary.pluginTraces)).not.toContain('SECRET_API_KEY_888')
+    const escapedKv = redactDiagnosticText('token="abc\\"def_SECRET" api_key=\'x\\\'y_SECRET\'')
+    expect(escapedKv).not.toContain('def_SECRET')
+    expect(escapedKv).not.toContain('y_SECRET')
+    const text = formatDiagnosisText(summary)
+    expect(text).not.toContain('SUPER_SECRET_TOKEN')
+    expect(text).not.toContain('sk-1234567890abcdef')
+    expect(text).not.toContain('SECRET_JSON_TOKEN_999')
+    expect(text).not.toContain('SECRET_API_KEY_888')
+  })
 })

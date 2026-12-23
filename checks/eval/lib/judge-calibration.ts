@@ -125,7 +125,11 @@ export function assertCrossFamilyJudge(
  * Agresti-Coull 95% confidence interval (`z = 1.96`) for a binomial proportion.
  */
 export function agrestiCoullCi(successes: number, trials: number, z = 1.96): BinomialCi {
-  if (!Number.isFinite(trials) || trials <= 0) {
+  if (
+    !Number.isFinite(trials) || trials <= 0
+    || !Number.isFinite(successes) || successes < 0 || successes > trials
+    || !Number.isFinite(z) || z < 0
+  ) {
     return { estimate: 0, lower: 0, upper: 0, nTilde: 0 }
   }
   const z2 = z * z
@@ -137,6 +141,41 @@ export function agrestiCoullCi(successes: number, trials: number, z = 1.96): Bin
     lower: Math.max(0, pTilde - margin),
     upper: Math.min(1, pTilde + margin),
     nTilde,
+  }
+}
+
+const normZero = (v: number): number => (Object.is(v, -0) ? 0 : v)
+
+function invalidCalibrationStats(
+  reason: string,
+  tp: number,
+  fn: number,
+  tn: number,
+  fp: number,
+  unknownCount: number,
+  unknownRate = 1,
+  pDecisive = 0,
+  nDecisive = 0,
+): CalibrationStats {
+  return {
+    valid: false,
+    reason,
+    tp: normZero(tp),
+    fn: normZero(fn),
+    tn: normZero(tn),
+    fp: normZero(fp),
+    unknownCount: normZero(unknownCount),
+    unknownRate: normZero(unknownRate),
+    pDecisive: normZero(pDecisive),
+    nDecisive: normZero(nDecisive),
+    tpr: 0,
+    tnr: 0,
+    fpr: 0,
+    youdenJ: 0,
+    jCiLower: -1,
+    leniencyBias: 0,
+    tprCi: agrestiCoullCi(0, 0),
+    tnrCi: agrestiCoullCi(0, 0),
   }
 }
 
@@ -179,49 +218,48 @@ export function computeCalibrationStats(
     unknownCount = counts.unknown ?? 0
   }
 
+  const isValidCount = (v: number): boolean => Number.isSafeInteger(v) && v >= 0
+  if (!isValidCount(tp) || !isValidCount(fn) || !isValidCount(tn) || !isValidCount(fp) || !isValidCount(unknownCount)) {
+    return invalidCalibrationStats('INVALID_CONFUSION_COUNTS', tp, fn, tn, fp, unknownCount)
+  }
+  tp = normZero(tp)
+  fn = normZero(fn)
+  tn = normZero(tn)
+  fp = normZero(fp)
+  unknownCount = normZero(unknownCount)
+
   const pDecisive = tp + fn
   const nDecisive = tn + fp
   const decisiveTotal = pDecisive + nDecisive
   const rawTotal = decisiveTotal + unknownCount
-  const unknownRate = rawTotal > 0 ? unknownCount / rawTotal : 1
+  if (
+    !Number.isSafeInteger(pDecisive)
+    || !Number.isSafeInteger(nDecisive)
+    || !Number.isSafeInteger(decisiveTotal)
+    || !Number.isSafeInteger(rawTotal)
+  ) {
+    return invalidCalibrationStats('INVALID_CONFUSION_COUNTS', tp, fn, tn, fp, unknownCount)
+  }
+  const unknownRate = normZero(rawTotal > 0 ? unknownCount / rawTotal : 1)
 
   if (pDecisive <= 0 || nDecisive <= 0) {
-    return {
-      valid: false,
-      reason: 'EMPTY_POSITIVE_OR_NEGATIVE_CLASS',
-      tp,
-      fn,
-      tn,
-      fp,
-      unknownCount,
-      unknownRate,
-      pDecisive,
-      nDecisive,
-      tpr: 0,
-      tnr: 0,
-      fpr: 0,
-      youdenJ: 0,
-      jCiLower: -1,
-      leniencyBias: 0,
-      tprCi: agrestiCoullCi(0, 0),
-      tnrCi: agrestiCoullCi(0, 0),
-    }
+    return invalidCalibrationStats('EMPTY_POSITIVE_OR_NEGATIVE_CLASS', tp, fn, tn, fp, unknownCount, unknownRate, pDecisive, nDecisive)
   }
 
   const tprCi = agrestiCoullCi(tp, pDecisive)
   const tnrCi = agrestiCoullCi(tn, nDecisive)
-  const tpr = tp / pDecisive
-  const tnr = tn / nDecisive
-  const fpr = 1 - tnr
-  const youdenJ = tpr + tnr - 1
+  const tpr = normZero(tp / pDecisive)
+  const tnr = normZero(tn / nDecisive)
+  const fpr = normZero(1 - tnr)
+  const youdenJ = normZero(tpr + tnr - 1)
 
   const seTpr = (tprCi.upper - tprCi.lower) / (2 * 1.96)
   const seTnr = (tnrCi.upper - tnrCi.lower) / (2 * 1.96)
-  const jCiLower = Math.max(-1, youdenJ - 1.96 * Math.sqrt(seTpr * seTpr + seTnr * seTnr))
+  const jCiLower = normZero(Math.max(-1, youdenJ - 1.96 * Math.sqrt(seTpr * seTpr + seTnr * seTnr)))
 
   const predictedPositiveRate = (tp + fp) / decisiveTotal
   const actualPositiveRate = pDecisive / decisiveTotal
-  const leniencyBias = predictedPositiveRate - actualPositiveRate
+  const leniencyBias = normZero(predictedPositiveRate - actualPositiveRate)
 
   return {
     valid: true,
@@ -303,6 +341,20 @@ export function evaluateJudgeCalibration({
     : undefined
   if (familyCheck && !familyCheck.ok) {
     reasons.push(familyCheck.reason ?? 'SAME_FAMILY_JUDGE')
+  }
+
+  const thresholdBounds: ReadonlyArray<readonly [string, number, number, number]> = [
+    ['minYoudenJ', minYoudenJ, -1, 1],
+    ['minJCiLower', minJCiLower, -1, 1],
+    ['maxUnknownRate', maxUnknownRate, 0, 1],
+    ['maxAxisCancellationDelta', maxAxisCancellationDelta, 0, 1],
+    ['maxDeltaJDrop', maxDeltaJDrop, 0, 1],
+    ['maxLeniencyShift', maxLeniencyShift, 0, 1],
+  ]
+  for (const [label, value, lo, hi] of thresholdBounds) {
+    if (!Number.isFinite(value) || value < lo || value > hi) {
+      reasons.push(`INVALID_CALIBRATION_THRESHOLD:${label}`)
+    }
   }
 
   const candidateStats = computeCalibrationStats(candidate)

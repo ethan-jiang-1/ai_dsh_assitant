@@ -336,4 +336,56 @@ describe('Conservative Offline Calibrated Judge Diagnostic Gate (TE-S5 / AC-10)'
     expect(unknownOverflow.verdict).toBe(JUDGE_VERDICT_REJECT)
     expect(unknownOverflow.reasons.some(r => r.startsWith('TOO_MANY_UNKNOWNS:'))).toBe(true)
   })
+
+  it('BUG-1010: rejects negative, NaN, float, or unsafe confusion counts and non-finite thresholds', () => {
+    const neg = evaluateJudgeCalibration({
+      candidate: { tp: 10, fn: -5, tn: 10, fp: -5 },
+    })
+    expect(neg.verdict).toBe(JUDGE_VERDICT_REJECT)
+    expect(neg.candidateStats.valid).toBe(false)
+    expect(neg.candidateStats.reason).toBe('INVALID_CONFUSION_COUNTS')
+    expect(neg.reasons).toContain('INVALID_CONFUSION_COUNTS')
+
+    const nanCount = computeCalibrationStats({ tp: Number.NaN, fn: 5, tn: 5, fp: 0 })
+    expect(nanCount.valid).toBe(false)
+    expect(nanCount.reason).toBe('INVALID_CONFUSION_COUNTS')
+
+    const floatCount = computeCalibrationStats({ tp: 10.5, fn: 1, tn: 10, fp: 1 })
+    expect(floatCount.valid).toBe(false)
+    expect(floatCount.reason).toBe('INVALID_CONFUSION_COUNTS')
+
+    const negUnknown = computeCalibrationStats({ tp: 10, fn: 0, tn: 10, fp: 0, unknown: -1 })
+    expect(negUnknown.valid).toBe(false)
+    expect(negUnknown.reason).toBe('INVALID_CONFUSION_COUNTS')
+
+    const nanThreshold = evaluateJudgeCalibration({
+      candidate: { tp: 38, fn: 2, tn: 38, fp: 2 },
+      minYoudenJ: Number.NaN,
+    })
+    expect(nanThreshold.verdict).toBe(JUDGE_VERDICT_REJECT)
+    expect(nanThreshold.reasons.some(r => r.includes('INVALID_CALIBRATION_THRESHOLD:minYoudenJ'))).toBe(true)
+
+    const overflow = computeCalibrationStats({
+      tp: Number.MAX_SAFE_INTEGER,
+      fn: 1,
+      tn: 10,
+      fp: 0,
+    })
+    expect(overflow.valid).toBe(false)
+    expect(overflow.reason).toBe('INVALID_CONFUSION_COUNTS')
+
+    const negZero = computeCalibrationStats({ tp: 10, fn: 0, tn: 10, fp: 0, unknown: -0 })
+    expect(negZero.valid).toBe(true)
+    expect(Object.is(negZero.unknownCount, -0)).toBe(false)
+    expect(Object.is(negZero.fpr, -0)).toBe(false)
+
+    const outOfBounds = evaluateJudgeCalibration({
+      candidate: { tp: 38, fn: 2, tn: 38, fp: 2 },
+      minYoudenJ: 1.5,
+      maxUnknownRate: 1.2,
+    })
+    expect(outOfBounds.verdict).toBe(JUDGE_VERDICT_REJECT)
+    expect(outOfBounds.reasons.some(r => r.includes('INVALID_CALIBRATION_THRESHOLD:minYoudenJ'))).toBe(true)
+    expect(outOfBounds.reasons.some(r => r.includes('INVALID_CALIBRATION_THRESHOLD:maxUnknownRate'))).toBe(true)
+  })
 })

@@ -32,6 +32,7 @@ import { evaluateJudgeCalibration, type CalibrationCounts, type CalibrationSampl
 import { assessMetamorphicCase, type MetamorphicCaseAssessment, type MetamorphicRunRecord } from './lib/metamorphic.ts'
 import {
   evaluateMigrationGate,
+  parseEvalBaselineCases,
   summarizeCaseStats,
   summarizeSuiteReport,
   type CaseStatsSummary,
@@ -356,8 +357,7 @@ async function main(): Promise<void> {
   let migrationGate: MigrationGateResult | undefined
   if (opts.baselinePath) {
     const baselineDoc: unknown = JSON.parse(readFileSync(opts.baselinePath, 'utf8'))
-    const docSummary = isRecord(baselineDoc) && isRecord(baselineDoc.summary) ? baselineDoc.summary : undefined
-    const baselineCases = Array.isArray(docSummary?.cases) ? (docSummary.cases as CaseStatsSummary[]) : []
+    const baselineCases = parseEvalBaselineCases(baselineDoc, `--baseline "${opts.baselinePath}"`)
     migrationGate = evaluateMigrationGate({
       baselineCases,
       candidateCases: caseSummaries,

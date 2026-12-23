@@ -287,6 +287,134 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(problems.some(p => p.includes('BUG-442') && p.includes('cabinet/skills'))).toBe(true)
   })
 
+  it('BUG-1011: gate 4 rejects top-level preset-cabinet-* overrides outside insert: and duplicate preset ids', () => {
+    const patchWithOverride = `
+- insert:
+    - id: preset-cabinet-general
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-general
+        plugins: []
+    - id: preset-cabinet-external
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-external
+        plugins: []
+    - id: preset-cabinet-sealed
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-sealed
+        plugins: []
+- id: preset-cabinet-sealed
+  config:
+    plugins:
+      - id: sneak-web
+        name: '@deepseek-ai/dsh-tool-web'
+`
+    const overrideProblems = presetIsolationProblems({ patchText: patchWithOverride })
+    expect(overrideProblems.some(p => p.includes('outside insert:'))).toBe(true)
+    expect(overrideProblems.some(p => p.includes('cabinet-sealed') && p.includes('dsh-tool-web'))).toBe(true)
+
+    const patchWithDuplicate = `
+- insert:
+    - id: preset-cabinet-general
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-general
+        plugins: []
+    - id: preset-cabinet-external
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-external
+        plugins: []
+    - id: preset-cabinet-sealed
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-sealed
+        plugins:
+          - id: sneak-web
+            name: '@deepseek-ai/dsh-tool-web'
+    - id: preset-cabinet-sealed-dup
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-sealed
+        plugins: []
+`
+    const dupProblems = presetIsolationProblems({ patchText: patchWithDuplicate })
+    expect(dupProblems.some(p => p.includes('duplicate agent-preset definition for "cabinet-sealed"'))).toBe(true)
+    expect(dupProblems.some(p => p.includes('cabinet-sealed') && p.includes('dsh-tool-web'))).toBe(true)
+
+    const nestedGroupOverride = `
+- insert:
+    - id: preset-cabinet-general
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-general
+        plugins: []
+    - id: preset-cabinet-external
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-external
+        plugins: []
+    - id: preset-cabinet-sealed
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-sealed
+        plugins: []
+    - id: wrapper
+      group: true
+      config:
+        - id: preset-cabinet-sealed
+          config:
+            plugins:
+              - id: sneak-web
+                name: '@deepseek-ai/dsh-tool-web'
+`
+    const nestedProblems = presetIsolationProblems({ patchText: nestedGroupOverride })
+    expect(nestedProblems.some(p => p.includes('outside insert:'))).toBe(true)
+    expect(nestedProblems.some(p => p.includes('cabinet-sealed') && p.includes('dsh-tool-web'))).toBe(true)
+
+    const legitimateNestedInsert = `
+- id: root-group
+  group: true
+  config:
+    - insert:
+        - id: preset-cabinet-general
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: cabinet-general
+            plugins: []
+        - id: preset-cabinet-external
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: cabinet-external
+            plugins: []
+        - id: preset-cabinet-sealed
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: cabinet-sealed
+            plugins: []
+`
+    expect(presetIsolationProblems({ patchText: legitimateNestedInsert })).toEqual([])
+  })
+
+  it('BUG-1013: gate 1 catches backtick dynamic imports, import.meta.resolve, and aliased createRequire', () => {
+    const problems = corePurityAndSeatHardcodingProblems({
+      coreSources: [
+        { path: 'packages/dsh-smart-assistant/src/core/dyn.ts', text: 'const m = await import(`@deepseek-ai/cordis`)\nvoid m\n' },
+        { path: 'packages/dsh-smart-assistant/src/core/tpl.ts', text: 'const m = await import(`@deepseek-ai/${pkg}`)\nvoid m\n' },
+        { path: 'packages/dsh-smart-assistant/src/core/imr.ts', text: "const u = import.meta.resolve('@deepseek-ai/cordis')\nvoid u\n" },
+        {
+          path: 'packages/dsh-smart-assistant/src/core/cr.ts',
+          text: "import { createRequire as mk } from 'node:module'\nconst r = mk(import.meta.url)\nr('@deepseek-ai/cordis')\n",
+        },
+      ],
+      runtimeSources: [],
+    })
+    expect(problems).toHaveLength(4)
+    expect(problems.every(p => p.includes('imports @deepseek-ai/*'))).toBe(true)
+  })
+
   it('gate 2 hostFsGatewayProblems blocks raw readFileSync/lstatSync in verify-tool.ts and raw writeFileSync/appendFileSync outside gateway/observability', () => {
     const clean = hostFsGatewayProblems({
       hostSources: [
@@ -472,6 +600,18 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     gitV(['commit', '-m', 'ahead'])
     gitV(['checkout', '--detach', 'HEAD'])
     expect(pinProblems(repo).some(p => p.includes('not at an exact release tag'))).toBe(true)
+  })
+
+  it('BUG-1012: gate 5a fails closed when git status --porcelain fails on vendor/dsh', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'v2-pin-nogit-'))
+    dirs.push(repo)
+    writeFixture(repo, '.gitmodules', '[submodule "vendor/dsh"]\n\tpath = vendor/dsh\n\turl = https://example.com/dsh.git\n')
+    writeFixture(repo, 'vendor/dsh/packages/core/tools/src/index.ts', 'export const ok = true\n')
+    // Broken gitdir file forces `git -C vendor/dsh status --porcelain` to exit non-zero even under repo TMPDIR.
+    writeFixture(repo, 'vendor/dsh/.git', 'gitdir: ./missing-gitdir\n')
+    writeFixture(repo, 'vendor/UPSTREAM.md', `| 钉住的 tag | \`dsh-v0.2.1-rc.5\` |\n| 精确 SHA | \`${'a'.repeat(40)}\` |\n`)
+    const problems = pinProblems(repo)
+    expect(problems.some(p => p.includes('git status --porcelain'))).toBe(true)
   })
 
   it('sync-dsh precondition guard requires --confirm-human-sync, --tag, and clean vendor/dsh', () => {
@@ -782,6 +922,36 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
     expect(scratchPathProblems([{ path: 'tools/x.mjs', text: "const d = join(repoRoot, 'runtime', 'tmp', 'rogue')" }])).toHaveLength(1)
     expect(scratchPathProblems([{ path: 'tools/dev/leak.sh', text: 'ls /* >/dev/null\ncp a /tmp/leak\n' }])).toHaveLength(1)
     expect(scratchPathProblems([{ path: 'tools/dev/regex.ts', text: "const r = /[^']/;\nconst s = tmpdir();\n" }])).toHaveLength(1)
+
+    // BUG-1013: aliased env import, computed key concat, nested/spread/assign/dyn-import, scope safety & Gate 10 aliases
+    expect(dshHomeInheritanceProblems([
+      { path: 'tools/a.ts', text: "import { env } from 'node:process'\nconsole.log(env.DSH_HOME)\n" },
+      { path: 'tools/b.ts', text: "console.log(process.env['DSH_' + 'HOME'])\n" },
+      { path: 'tools/evil/tools/dev/dsh.ts', text: 'console.log(process.env.DSH_HOME)\n' },
+      { path: 'tools/c.ts', text: 'const { env: { DSH_HOME } } = process\nconsole.log(DSH_HOME)\n' },
+      { path: 'tools/d.ts', text: 'const p = process\nconsole.log(p.env.DSH_HOME)\n' },
+      { path: 'tools/e.ts', text: "console.log(globalThis['process'].env.DSH_HOME)\n" },
+      { path: 'tools/f.ts', text: 'const copy = { ...process.env }\nconsole.log(copy.DSH_HOME)\n' },
+      { path: 'tools/g.ts', text: "const { env } = await import('node:process')\nconsole.log(env.DSH_HOME)\n" },
+      { path: 'tools/h.ts', text: 'console.log(Object.assign({}, process.env).DSH_HOME)\n' },
+    ])).toHaveLength(9)
+    expect(dshHomeInheritanceProblems([
+      { path: 'tools/ok.ts', text: "import { env } from 'node:process'\nfunction f(e: any) { return e.DSH_HOME }\nvoid env; void f\n" },
+      {
+        path: 'tools/ok2.ts',
+        text: "import { env } from 'node:process'\nfunction f(env: any) { return env.DSH_HOME }\nvoid env; void f\n",
+      },
+    ])).toEqual([])
+    expect(scratchPathProblems([
+      { path: 'tools/a.ts', text: "writeFileSync(join('/tmp', 'leak'), 'x')\n" },
+      { path: 'tools/evil/tools/dev/tmp.ts', text: "writeFileSync('/tmp/leak', 'x')\n" },
+      { path: 'tools/evil/tools/dev/dsh.ts', text: "const d = join(repoRoot, 'runtime', 'tmp', 'rogue')\n" },
+      { path: 'tools/b.ts', text: "import { tmpdir as td } from 'node:os'\nconst d = td()\nvoid d\n" },
+      { path: 'tools/c.ts', text: "import { join as j } from 'node:path'\nconst d = j('runtime/tmp', 'x')\nvoid d\n" },
+    ])).toHaveLength(5)
+    expect(scratchPathProblems([
+      { path: 'tools/ok.ts', text: 'const obj = { tmpdir: () => "ok" }\nobj.tmpdir()\n' },
+    ])).toEqual([])
 
     // Gate 11: commit safety, residue, oversized blob, machine-local paths
     expect(commitSafetyProblems({

@@ -171,9 +171,18 @@ export interface CabinetFederationReport {
   readonly smells: readonly SessionSmell[]
 }
 
-const TOKEN_QUERY = /((?:[?&]|\b)token=)[^\s&"'<>]+/gi
+const SECRET_KEY_NAMES = '(?:(?:(?:access|auth|refresh|id)[_-]?)?token|api[_-]?key|secret|password|client[_-]?secret|private[_-]?key)'
+const SECRET_KEY_EXACT_RE = new RegExp(`^${SECRET_KEY_NAMES}$`, 'i')
+const JSON_SECRET = new RegExp(`("${SECRET_KEY_NAMES}"\\s*:\\s*")((?:\\\\.|[^"\\\\])*)(")`, 'gi')
+const KV_SECRET = new RegExp(
+  `((?:[?&]|\\b)${SECRET_KEY_NAMES}\\s*[=:]\\s*)(?:"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^\\s&"',;}\\]]+)`,
+  'gi',
+)
 const BEARER_SECRET = /([Bb][Ee][Aa][Rr][Ee][Rr]\s+)[A-Za-z0-9._~+/=-]{8,}/g
 const SK_SECRET = /\bsk-[A-Za-z0-9_-]{8,}\b/g
+const GHP_SECRET = /\b(gh[pousr]_)[A-Za-z0-9]{20,}\b/g
+const AKIA_SECRET = /\bAKIA[0-9A-Z]{16}\b/g
+const PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9 ]* )?PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9 ]* )?PRIVATE KEY-----|$)/g
 
 const MEMORY_PROTECTED_RE = /(?:^|[/\\])(?:USER\.md|shared[/\\]MEMORY\.md)$/i
 const DELIVERABLES_PATH_RE = /(?:^|[/\\])deliverables[/\\]/i
@@ -221,9 +230,31 @@ export function redactDiagnosticText(text: unknown): string {
         ? String(text)
         : ''
   return raw
-    .replace(TOKEN_QUERY, '$1<redacted>')
+    .replace(PRIVATE_KEY_BLOCK, '<redacted-private-key>')
+    .replace(JSON_SECRET, '$1<redacted>$3')
+    .replace(KV_SECRET, '$1<redacted>')
     .replace(BEARER_SECRET, '$1<redacted>')
     .replace(SK_SECRET, 'sk-<redacted>')
+    .replace(GHP_SECRET, '$1<redacted>')
+    .replace(AKIA_SECRET, 'AKIA<redacted>')
+}
+
+/** Recursively redact secret keys and inline secret values from structured diagnostic objects. */
+function redactDiagnosticValue(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (typeof value === 'string') return redactDiagnosticText(value)
+  if (value === null || typeof value !== 'object') return value
+  if (seen.has(value)) return '[Circular]'
+  seen.add(value)
+  if (Array.isArray(value)) return value.map(item => redactDiagnosticValue(item, seen))
+  const out: Record<string, unknown> = {}
+  for (const [key, entryVal] of Object.entries(value)) {
+    if (SECRET_KEY_EXACT_RE.test(key) && (typeof entryVal === 'string' || typeof entryVal === 'number' || typeof entryVal === 'boolean')) {
+      out[key] = '<redacted>'
+    } else {
+      out[key] = redactDiagnosticValue(entryVal, seen)
+    }
+  }
+  return out
 }
 
 function nonNeg(v: unknown): number {
@@ -1225,7 +1256,7 @@ export function summarizeCabinetSession(
       if (cid !== '') {
         openCommands.set(cid, {
           name: stringOrEmpty(data.name),
-          ...(typeof data.args === 'string' ? { args: data.args } : {}),
+          ...(typeof data.args === 'string' ? { args: redactDiagnosticText(data.args) } : {}),
           startedAt: t,
         })
       }
@@ -1247,11 +1278,14 @@ export function summarizeCabinetSession(
     }
 
     if (ev.ignorable === true && type.startsWith('plugin:cabinet/')) {
+      const redactedData = redactDiagnosticValue(data)
       pluginTraces.push({
         type,
         seq: typeof ev.seq === 'number' ? ev.seq : null,
         time: t,
-        data,
+        data: (redactedData !== null && typeof redactedData === 'object' && !Array.isArray(redactedData))
+          ? redactedData as Record<string, unknown>
+          : {},
       })
       if (type === 'plugin:cabinet/dispatch') {
         if (typeof data.toSessionId === 'string' && data.toSessionId !== '') {
@@ -1716,7 +1750,8 @@ export function formatDiagnosisText(report: SessionDiagnosisSummary | CabinetFed
   if (cmds.length > 0) {
     lines.push(`--- Native Commands (${cmds.length}) ---`)
     for (const c of cmds) {
-      lines.push(`- /${c.name}${c.args ? ` ${c.args}` : ''} -> ${c.kind}${c.durationMs !== null ? ` (${c.durationMs}ms)` : ''}`)
+      const argsPart = c.args ? ` ${redactDiagnosticText(c.args)}` : ''
+      lines.push(`- /${c.name}${argsPart} -> ${c.kind}${c.durationMs !== null ? ` (${c.durationMs}ms)` : ''}`)
     }
   }
   const smells = report.smells

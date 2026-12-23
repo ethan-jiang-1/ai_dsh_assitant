@@ -22,7 +22,7 @@ opened: 2026-12-23
 - [x] **S4（Roster / Portability / Pack / Verify）**：`BUG-979`–`BUG-987` 全部修复、通过对抗复核并归档。
 - [ ] **S5（Host Routes / Coordinators / Roster Bridge）**：`BUG-988`–`BUG-995` 全部修复、通过对抗复核并归档。
 - [ ] **S6（Client UI / Dual Projection / Concurrency）**：`BUG-996`–`BUG-1004` 全部修复、通过对抗复核并归档。
-- [ ] **S7（Meta-Gates / Eval / Probes / Toolchain）**：`BUG-1005`–`BUG-1013` 全部修复、通过对抗复核并归档。
+- [x] **S7（Meta-Gates / Eval / Probes / Toolchain）**：`BUG-1005`–`BUG-1013` 全部修复、通过对抗复核并归档。
 - [ ] **S8（全量收尾验证与关单）**：`pnpm check` 全绿、`pnpm e2e`（真浏览器 J1–J12）全绿（若触及 `_dist` 文档刷新按需检查），`_backlog/bugs/` 归零、`Next BUG ID = 1014` 保持单调。
 
 ## 切片台账
@@ -36,7 +36,7 @@ opened: 2026-12-23
 | S4 | `BUG-979`–`BUG-987`（9 P1） | `core/roster/*` · `core/verify/*` | 已完成 | fresh-context 复核（bcc67cdc）检出 7 项问题→修绿（12 文件 135/135 + `tsc --noEmit`） |
 | S5 | `BUG-988`–`BUG-995`（8 P1） | `host/{growth,dispatch,routine}-coordinator.ts` · `host/roster-bridge.ts` · `host/routes/brain-routes.ts` | 待办 | — |
 | S6 | `BUG-996`–`BUG-1004`（9 P1） | `client/**` · `host/routes/state-and-seat.ts` | 待办 | — |
-| S7 | `BUG-1005`–`BUG-1013`（9 P1） | `checks/{gates,release,eval}/*` · `probes/diagnose/diagnose-core.ts` · `tools/maintenance/backlog-gc.ts` | 待办 | — |
+| S7 | `BUG-1005`–`BUG-1013`（9 P1） | `checks/{gates,release,eval}/*` · `probes/diagnose/diagnose-core.ts` · `tools/maintenance/backlog-gc.ts` | 已完成 | fresh-context 复核（46adcf3f）检出 8 项问题→修绿（oxlint 零警告 + 6 套测试 + v2-gates 60/60） |
 | S8 | 全量验证与关单归档 | 全仓门禁 + 浏览器 E2E + `_backlog` | 待办 | — |
 
 ## 方案与取舍

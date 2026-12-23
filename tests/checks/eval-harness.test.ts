@@ -28,6 +28,7 @@ import {
   computePassAtK,
   computePassPowerK,
   evaluateMigrationGate,
+  parseEvalBaselineCases,
   summarizeCaseStats,
   summarizeSuiteReport,
 } from '../../checks/eval/lib/stats.ts'
@@ -469,5 +470,72 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     const compactionCases = yaml.parse(stripYamlComments(compactionYaml)) as Array<Record<string, unknown>>
     expect(compactionCases.length).toBeGreaterThanOrEqual(2)
     expect(compactionCases.every(c => c.enable_compaction === true && c.suite === 'compaction_and_chaos')).toBe(true)
+  })
+
+  it('BUG-1009: rejects empty inputs, duplicate caseIds, non-finite passRate, and malformed --baseline JSON', () => {
+    const mkCase = (caseId: string, passed: boolean) => summarizeCaseStats({
+      caseId,
+      suite: 's1',
+      cluster: 'c1',
+      coreRedline: true,
+      expectedT: 0,
+      trials: [0, 1, 2].map(() => ({
+        passed,
+        firstAttemptPassed: passed,
+        score: passed ? 1 : 0,
+        Rc: 1,
+        Rb: 1,
+        Mb: 0,
+        minefields: [],
+      })),
+    }, [1, 3])
+
+    const empty = evaluateMigrationGate({ baselineCases: [], candidateCases: [] })
+    expect(empty.ok).toBe(false)
+    expect(empty.decision).toBe('REJECT')
+    expect(empty.reasons.some(r => r.includes('EMPTY_BASELINE'))).toBe(true)
+    expect(empty.reasons.some(r => r.includes('EMPTY_CANDIDATE'))).toBe(true)
+
+    const base = mkCase('c1', true)
+    const fail = mkCase('c1', false)
+    const dupCand = evaluateMigrationGate({ baselineCases: [base], candidateCases: [fail, base], k: 3 })
+    expect(dupCand.ok).toBe(false)
+    expect(dupCand.decision).toBe('REJECT')
+    expect(dupCand.reasons.some(r => r.includes('DUPLICATE_CANDIDATE_CASE_ID'))).toBe(true)
+
+    const dupBase = evaluateMigrationGate({ baselineCases: [base, base], candidateCases: [base], k: 3 })
+    expect(dupBase.ok).toBe(false)
+    expect(dupBase.reasons.some(r => r.includes('DUPLICATE_BASELINE_CASE_ID'))).toBe(true)
+
+    const nanRate = { ...base, passRate: Number.NaN }
+    const invalidRate = evaluateMigrationGate({ baselineCases: [base], candidateCases: [nanRate], k: 3 })
+    expect(invalidRate.ok).toBe(false)
+    expect(invalidRate.reasons.some(r => r.includes('INVALID_PASS_RATE'))).toBe(true)
+
+    expect(() => parseEvalBaselineCases({})).toThrow(/summary/u)
+    expect(() => parseEvalBaselineCases({ summary: {} })).toThrow(/non-empty/u)
+    expect(() => parseEvalBaselineCases({ summary: { cases: [] } })).toThrow(/non-empty/u)
+    expect(() => parseEvalBaselineCases({ summary: { cases: [{ caseId: '' }] } })).toThrow(/caseId/u)
+    expect(() => parseEvalBaselineCases({ summary: { cases: [{ caseId: 'c1', n: 0, passRate: 1, coreRedline: false }] } })).toThrow(/\.n/u)
+    expect(() => parseEvalBaselineCases({
+      summary: { cases: [{ caseId: 'c1', n: 3, passRate: 2, coreRedline: false }] },
+    })).toThrow(/passRate/u)
+    expect(parseEvalBaselineCases({ summary: { cases: [base] } })).toHaveLength(1)
+
+    const candRedlineBase = { ...base, coreRedline: false }
+    const candRedlineReg = { ...fail, coreRedline: true }
+    const candRedlineGate = evaluateMigrationGate({ baselineCases: [candRedlineBase], candidateCases: [candRedlineReg], k: 3 })
+    expect(candRedlineGate.ok).toBe(false)
+    expect(candRedlineGate.reasons.some(r => r.includes('CONDITIONAL_NFR_REGRESSION'))).toBe(true)
+
+    const badMetrics = evaluateMigrationGate({
+      baselineCases: [{ ...base, n: 0 }],
+      candidateCases: [{ ...base, totalMb: Number.NaN, minefieldHits: Number.POSITIVE_INFINITY }],
+      k: 3,
+    })
+    expect(badMetrics.ok).toBe(false)
+    expect(badMetrics.reasons.some(r => r.includes('baseline case "c1" has invalid n=0'))).toBe(true)
+    expect(badMetrics.reasons.some(r => r.includes('invalid totalMb=NaN'))).toBe(true)
+    expect(badMetrics.reasons.some(r => r.includes('invalid minefieldHits=Infinity'))).toBe(true)
   })
 })

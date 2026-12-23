@@ -44,15 +44,6 @@
 | [BUG-1002](BUG-1002-reader-tab-stale-truncated-and-subfile-wipe.md) | P1 | audit | 排查中 | `reader-tab.tsx` 源读取失败残留旧 `sourceTruncated` 警告；子文件错误销毁多文件 tab 切换栏并清缓存 |
 | [BUG-1003](BUG-1003-reader-sr-only-false-fail-label.md) | P1 | audit | 排查中 | `source-linked-reader.tsx` 向无障碍树把所有 `seat-declared` 与中性行朗读为「失败 / Fail」 |
 | [BUG-1004](BUG-1004-reader-model-unsafe-scheme-and-tilde-fence.md) | P1 | audit | 排查中 | `reader-model.ts` 把 `javascript:`/`data:`/`vbscript:`/`file:` 当作本地引用提取，且忽略 `~~~` 波浪号围栏 |
-| [BUG-1005](BUG-1005-backlog-gc-pin-miss-encoded-and-dot-slash.md) | P1 | toolchain | 排查中 | `backlog-gc` 漏钉百分号编码链接与 `./_backlog/_archive/` 反引号活引用，`--apply` 会误删归档卡 |
-| [BUG-1006](BUG-1006-handoff-scan-skips-outside-package-dir.md) | P1 | gate | 排查中 | `handoff-scan.ts` 静默跳过 tarball 内 `package/` 目录之外的全部条目 |
-| [BUG-1007](BUG-1007-handoff-core-case-sensitive-secret-names.md) | P1 | gate | 排查中 | `handoff-core.ts` 凭据与私钥文件名检查区分大小写，可被 `.ENV`、`.PEM`、`.CREDENTIALS.YAML` 绕过 |
-| [BUG-1008](BUG-1008-diagnose-core-secret-leakage.md) | P1 | toolchain | 排查中 | `diagnose-core.ts` 泄漏原始命令参数 `c.args` 与 JSON 格式的 `token`/`api_key` 明文 |
-| [BUG-1009](BUG-1009-eval-migration-gate-empty-and-duplicate-bypass.md) | P1 | gate | 排查中 | `evaluateMigrationGate` 在空基线或重复 `caseId` 下误判 `PROMOTE`；`eval/run.ts` 吞掉畸形 `--baseline` |
-| [BUG-1010](BUG-1010-judge-calibration-negative-counts-pass.md) | P1 | gate | 排查中 | `evaluateJudgeCalibration` 接受负数混淆矩阵并返回 `ADVISORY_PASS`（`TPR=2, TNR=2, FPR=-1, Youden J=3`） |
-| [BUG-1011](BUG-1011-gate04-preset-isolation-outside-insert-bypass.md) | P1 | gate | 排查中 | Gate 4 `presetIsolationProblems` 忽略 `insert:` 之外的 preset 定义与顶层覆盖 |
-| [BUG-1012](BUG-1012-gate05-vendor-status-fail-open.md) | P1 | gate | 排查中 | Gate 5a `pinProblems` 在 `vendor/dsh` 的 `git status --porcelain` 失败时 fail-open 视作干净 |
-| [BUG-1013](BUG-1013-gates-01-09-10-regex-and-suffix-bypass.md) | P1 | gate | 排查中 | Gate 1 / Gate 9 / Gate 10 存在反引号动态导入、裸 `'/tmp'`、别名 `env` 与 `.endsWith()` 后缀白名单绕过 |
 
 ## 缺陷卡模板
 

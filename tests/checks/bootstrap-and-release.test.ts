@@ -221,4 +221,66 @@ describe('S8 toolchain/installer hardening (BUG-947/950/951)', () => {
     const trailingSlash = buildWindowsSpawnSpec('dsh.cmd', ['--home', 'C:\\dir\\'])
     expect(trailingSlash.args).toEqual(['"--home"', '"C:\\dir\\\\"'])
   })
+
+  it('BUG-1006: handoff-scan inspects entries outside tarball package/ root and fails on sidecar secrets', () => {
+    const root = mkTmpDir('vitest/handoff-scan', 'sidecar-')
+    try {
+      mkdirSync(join(root, 'package'), { recursive: true })
+      mkdirSync(join(root, 'evil-sidecar'), { recursive: true })
+      writeFileSync(join(root, 'package', 'index.js'), 'export const ok = true\n', 'utf8')
+      writeFileSync(join(root, 'evil-sidecar', '.env'), 'OPENAI_API_KEY=sk-1234567890abcdef1234\n', 'utf8')
+      const tgz = join(root, 'test.tgz')
+      const packed = spawnSync('tar', ['-czf', tgz, '-C', root, 'package', 'evil-sidecar'], { encoding: 'utf8' })
+      expect(packed.status).toBe(0)
+
+      const res = spawnSync(process.execPath, [join(repoRoot, 'checks/release/handoff-scan.ts'), tgz], { encoding: 'utf8' })
+      expect(res.status).toBe(1)
+      const output = `${res.stdout}\n${res.stderr}`
+      expect(output).toContain('evil-sidecar')
+      expect(output).toContain('outside tarball package/ root')
+      expect(output).toContain('aborted before extraction')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('BUG-1006: handoff-scan aborts before extraction and handoff-core rejects traversal/leading /', () => {
+    const root = mkTmpDir('vitest/handoff-scan', 'trav-')
+    try {
+      mkdirSync(join(root, 'package'), { recursive: true })
+      writeFileSync(join(root, 'package', 'index.js'), 'export const ok = true\n', 'utf8')
+      writeFileSync(join(root, 'evil.txt'), 'secret payload\n', 'utf8')
+      const tgz = join(root, 'evil.tgz')
+      const packed = spawnSync('tar', ['-czf', tgz, '-C', root, 'package', 'evil.txt'], { encoding: 'utf8' })
+      expect(packed.status).toBe(0)
+
+      const res = spawnSync(process.execPath, [join(repoRoot, 'checks/release/handoff-scan.ts'), tgz], { encoding: 'utf8' })
+      expect(res.status).toBe(1)
+      const output = `${res.stdout}\n${res.stderr}`
+      expect(output).toContain('evil.txt')
+      expect(output).toContain('aborted before extraction')
+      expect(output).toContain('0 entries, 0 text file(s) inspected')
+
+      const pathErrs = handoffProblems({
+        entries: ['/etc/passwd', 'a/../b.txt'],
+        files: [],
+      })
+      expect(pathErrs.some(p => p.includes('/etc/passwd') && p.includes('escapes'))).toBe(true)
+      expect(pathErrs.some(p => p.includes('a/../b.txt') && p.includes('escapes'))).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('BUG-1007: handoffProblems catches uppercase/mixed-case credential, env, and key filenames', () => {
+    const problems = handoffProblems({
+      entries: ['.ENV', 'server.PEM', 'tls.KEY', '.CREDENTIALS.YAML', 'Cabinet/shared/MEMORY.md'],
+      files: [],
+    })
+    expect(problems.some(p => p.includes('.ENV') && p.includes('credentials/env file'))).toBe(true)
+    expect(problems.some(p => p.includes('server.PEM') && p.includes('key/certificate file'))).toBe(true)
+    expect(problems.some(p => p.includes('tls.KEY') && p.includes('key/certificate file'))).toBe(true)
+    expect(problems.some(p => p.includes('.CREDENTIALS.YAML') && p.includes('credentials/env file'))).toBe(true)
+    expect(problems.some(p => p.includes('Cabinet/shared/MEMORY.md') && p.includes('runtime/user data'))).toBe(true)
+  })
 })

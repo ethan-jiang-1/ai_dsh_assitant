@@ -77,8 +77,12 @@ export function pinProblems(repoRoot: string): string[] {
   if (tag === undefined) problems.push('vendor/UPSTREAM.md does not record the pinned tag')
   if (sha === undefined) problems.push('vendor/UPSTREAM.md does not record the exact SHA')
 
-  const status = tryGit(['status', '--porcelain'], vendorDsh) ?? ''
-  problems.push(...vendorStatusProblems(status))
+  const status = tryGit(['status', '--porcelain'], vendorDsh)
+  if (status === undefined) {
+    problems.push('could not read vendor/dsh git status --porcelain — refusing to treat working tree as clean')
+  } else {
+    problems.push(...vendorStatusProblems(status))
+  }
 
   const head = tryGit(['rev-parse', 'HEAD'], vendorDsh)
   if (head === undefined) problems.push('could not read the submodule HEAD')

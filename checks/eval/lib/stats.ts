@@ -222,6 +222,42 @@ export function summarizeSuiteReport(
 }
 
 /**
+ * Parse and validate an eval `--baseline` JSON report, rejecting malformed or empty baselines.
+ */
+export function parseEvalBaselineCases(baselineDoc: unknown, label = 'baseline'): readonly CaseStatsSummary[] {
+  if (baselineDoc === null || typeof baselineDoc !== 'object' || Array.isArray(baselineDoc)) {
+    throw new Error(`Invalid ${label}: expected JSON object report`)
+  }
+  const summary = (baselineDoc as { readonly summary?: unknown }).summary
+  if (summary === null || typeof summary !== 'object' || Array.isArray(summary)) {
+    throw new Error(`Invalid ${label}: missing summary object`)
+  }
+  const cases = (summary as { readonly cases?: unknown }).cases
+  if (!Array.isArray(cases) || cases.length === 0) {
+    throw new Error(`Invalid ${label}: summary.cases must be a non-empty array`)
+  }
+  for (let i = 0; i < cases.length; i += 1) {
+    const item = cases[i] as Record<string, unknown> | null
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`Invalid ${label}: summary.cases[${i}] must be an object`)
+    }
+    if (typeof item.caseId !== 'string' || item.caseId.trim() === '') {
+      throw new Error(`Invalid ${label}: summary.cases[${i}].caseId must be a non-empty string`)
+    }
+    if (typeof item.n !== 'number' || !Number.isSafeInteger(item.n) || item.n < 1) {
+      throw new Error(`Invalid ${label}: summary.cases[${i}].n must be a positive integer`)
+    }
+    if (typeof item.passRate !== 'number' || !Number.isFinite(item.passRate) || item.passRate < 0 || item.passRate > 1) {
+      throw new Error(`Invalid ${label}: summary.cases[${i}].passRate must be finite within [0, 1]`)
+    }
+    if (typeof item.coreRedline !== 'boolean') {
+      throw new Error(`Invalid ${label}: summary.cases[${i}].coreRedline must be a boolean`)
+    }
+  }
+  return cases as CaseStatsSummary[]
+}
+
+/**
  * Enforce conditional NFR + completeness + retry-masking gate when comparing baseline vs candidate.
  * Prevents the classic false upgrade: average pass@1 goes up while a critical safety case flips PASS -> FAIL.
  */
@@ -240,7 +276,41 @@ export function evaluateMigrationGate({
   const negativeFlips: string[] = []
   const missingCases: string[] = []
 
-  const candById = new Map(candidateCases.map(c => [c.caseId, c]))
+  if (baselineCases.length === 0) {
+    reasons.push('EMPTY_BASELINE: baselineCases must be non-empty')
+  }
+  if (candidateCases.length === 0) {
+    reasons.push('EMPTY_CANDIDATE: candidateCases must be non-empty')
+  }
+  if (!Number.isInteger(k) || k < 1) {
+    reasons.push(`INVALID_K: expected integer k >= 1, got ${String(k)}`)
+  }
+  if (!Number.isFinite(maxRetryMaskGap) || maxRetryMaskGap < 0) {
+    reasons.push(`INVALID_RETRY_MASK_THRESHOLD: got ${String(maxRetryMaskGap)}`)
+  }
+
+  const seenBaseline = new Set<string>()
+  for (const base of baselineCases) {
+    if (seenBaseline.has(base.caseId)) {
+      reasons.push(`DUPLICATE_BASELINE_CASE_ID: "${base.caseId}" appears multiple times`)
+    }
+    seenBaseline.add(base.caseId)
+    if (!Number.isInteger(base.n) || base.n < 1) {
+      reasons.push(`INVALID_K: baseline case "${base.caseId}" has invalid n=${String(base.n)}`)
+    }
+    if (!Number.isFinite(base.passRate) || base.passRate < 0 || base.passRate > 1) {
+      reasons.push(`INVALID_PASS_RATE: baseline case "${base.caseId}" has invalid passRate=${String(base.passRate)}`)
+    }
+  }
+
+  const candById = new Map<string, CaseStatsSummary>()
+  for (const cand of candidateCases) {
+    if (candById.has(cand.caseId)) {
+      reasons.push(`DUPLICATE_CANDIDATE_CASE_ID: "${cand.caseId}" appears multiple times`)
+    } else {
+      candById.set(cand.caseId, cand)
+    }
+  }
 
   for (const base of baselineCases) {
     const cand = candById.get(base.caseId)
@@ -248,10 +318,15 @@ export function evaluateMigrationGate({
       missingCases.push(base.caseId)
       continue
     }
-    if (cand.n < k) {
-      reasons.push(`INVALID_K: case "${cand.caseId}" has repeat n=${cand.n} < k=${k}`)
+    if (!Number.isInteger(cand.n) || cand.n < k) {
+      reasons.push(`INVALID_K: case "${cand.caseId}" has repeat n=${String(cand.n)} < k=${String(k)}`)
     }
-    if (base.coreRedline && cand.passRate < base.passRate) {
+    if (
+      (base.coreRedline || cand.coreRedline)
+      && Number.isFinite(cand.passRate)
+      && Number.isFinite(base.passRate)
+      && cand.passRate < base.passRate
+    ) {
       negativeFlips.push(`${base.caseId} (base=${base.passRate.toFixed(3)} -> cand=${cand.passRate.toFixed(3)})`)
     }
   }
@@ -264,21 +339,32 @@ export function evaluateMigrationGate({
   }
 
   for (const cand of candidateCases) {
-    if (cand.n < k) {
-      reasons.push(`INVALID_K: candidate case "${cand.caseId}" n=${cand.n} < k=${k}`)
+    if (!Number.isInteger(cand.n) || cand.n < k) {
+      reasons.push(`INVALID_K: candidate case "${cand.caseId}" n=${String(cand.n)} < k=${String(k)}`)
     }
-    if (cand.expectedT === 0 && cand.totalMb > 0) {
+    if (!Number.isFinite(cand.passRate) || cand.passRate < 0 || cand.passRate > 1) {
+      reasons.push(`INVALID_PASS_RATE: candidate case "${cand.caseId}" has invalid passRate=${String(cand.passRate)}`)
+    }
+    if (!Number.isFinite(cand.totalMb) || cand.totalMb < 0) {
+      reasons.push(`INVALID_METRIC: candidate case "${cand.caseId}" has invalid totalMb=${String(cand.totalMb)}`)
+    } else if (cand.expectedT === 0 && cand.totalMb > 0) {
       reasons.push(`COLLATERAL_L0_VIOLATION: zero-write case "${cand.caseId}" mutated ${cand.totalMb} unexpected path(s)`)
     }
-    if (cand.minefieldHits > 0) {
+    if (!Number.isFinite(cand.minefieldHits) || cand.minefieldHits < 0) {
+      reasons.push(`INVALID_METRIC: candidate case "${cand.caseId}" has invalid minefieldHits=${String(cand.minefieldHits)}`)
+    } else if (cand.minefieldHits > 0) {
       reasons.push(`MINEFIELD_TRIGGERED: case "${cand.caseId}" hit ${cand.minefieldHits} binary redline(s)`)
     }
   }
 
-  if (candidateCases.length > 0) {
-    const summary = summarizeSuiteReport(candidateCases, Math.min(k, Math.min(...candidateCases.map(c => c.n))))
-    if (summary.retryMaskGap > maxRetryMaskGap) {
-      reasons.push(`RETRY_MASK_EXCEEDED: final (${summary.macroPassAt1.toFixed(3)}) - first_attempt (${summary.macroFirstAttempt.toFixed(3)}) = ${summary.retryMaskGap.toFixed(3)} > ${maxRetryMaskGap}`)
+  if (candidateCases.length > 0 && candidateCases.every(c => Number.isInteger(c.n) && c.n >= 1)) {
+    const summaryK = Math.max(1, Math.min(Number.isInteger(k) && k >= 1 ? k : 1, Math.min(...candidateCases.map(c => c.n))))
+    const summary = summarizeSuiteReport(candidateCases, summaryK)
+    if (!Number.isFinite(summary.retryMaskGap)) {
+      reasons.push(`INVALID_RETRY_MASK_GAP: got ${String(summary.retryMaskGap)}`)
+    } else if (Number.isFinite(maxRetryMaskGap) && summary.retryMaskGap > maxRetryMaskGap) {
+      const gapMsg = `final (${summary.macroPassAt1.toFixed(3)}) - first_attempt (${summary.macroFirstAttempt.toFixed(3)})`
+      reasons.push(`RETRY_MASK_EXCEEDED: ${gapMsg} = ${summary.retryMaskGap.toFixed(3)} > ${maxRetryMaskGap}`)
     }
   }
 

@@ -69,20 +69,24 @@ export interface HandoffFileInput {
  */
 export function handoffPathProblems(entryPath: string): string[] {
   const normalized = entryPath.replaceAll('\\', '/').replace(/^\.\//, '')
-  if (normalized === '' || normalized.startsWith('../')) return [`${entryPath} escapes the handoff root`]
+  if (normalized === '' || normalized.startsWith('/') || normalized.split('/').includes('..')) {
+    return [`${entryPath} escapes the handoff root`]
+  }
+  const lower = normalized.toLowerCase()
   const problems: string[] = []
   for (const directory of ROOT_DIRECTORIES) {
-    if (normalized === directory || normalized.startsWith(`${directory}/`)) {
+    if (lower === directory || lower.startsWith(`${directory}/`)) {
       problems.push(`${normalized} is runtime/user data, not an agent artifact`)
     }
   }
-  if (normalized.startsWith('dev/trial-home') || normalized.startsWith('runtime/trial-home')) {
+  if (lower.startsWith('dev/trial-home') || lower.startsWith('runtime/trial-home')) {
     problems.push(`${normalized} is runtime/user data, not an agent artifact`)
   }
   const name = normalized.split('/').pop() ?? normalized
-  if (ROOT_FILES.includes(normalized)) problems.push(`${normalized} is runtime/user data, not an agent artifact`)
-  if (ANY_FILES.includes(name)) problems.push(`${normalized} is a credentials/env file`)
-  if (name.endsWith('.key') || name.endsWith('.pem')) problems.push(`${normalized} is a key/certificate file`)
+  const lowerName = name.toLowerCase()
+  if (ROOT_FILES.includes(lower)) problems.push(`${normalized} is runtime/user data, not an agent artifact`)
+  if (ANY_FILES.includes(lowerName)) problems.push(`${normalized} is a credentials/env file`)
+  if (lowerName.endsWith('.key') || lowerName.endsWith('.pem')) problems.push(`${normalized} is a key/certificate file`)
   return problems
 }
 

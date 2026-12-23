@@ -18,7 +18,107 @@ import { TIER_FORBIDDEN_PLUGIN_SLUGS } from '../../packages/dsh-smart-assistant/
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 
-const SHOWCASE_SEAT_LITERAL = /['"](?:chief|secretary|research|finance)['"]/g
+const SHOWCASE_SEAT_IDS = new Set(['chief', 'secretary', 'research', 'finance'])
+
+function scriptKindFor(filePath: string): ts.ScriptKind {
+  if (filePath.endsWith('.tsx')) return ts.ScriptKind.TSX
+  if (filePath.endsWith('.jsx')) return ts.ScriptKind.JSX
+  if (/\.[cm]?js$/.test(filePath)) return ts.ScriptKind.JS
+  return ts.ScriptKind.TS
+}
+
+function leadingStaticString(expr: ts.Expression): string | undefined {
+  if (ts.isParenthesizedExpression(expr)) return leadingStaticString(expr.expression)
+  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text
+  if (ts.isTemplateExpression(expr)) return expr.head.text
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = leadingStaticString(expr.left)
+    const right = leadingStaticString(expr.right)
+    if (left !== undefined && right !== undefined) return left + right
+    return left
+  }
+  return undefined
+}
+
+const MODULE_SPECIFIERS = new Set(['module', 'node:module'])
+
+function isCreateRequireCall(expr: ts.Expression, createReqBindings: ReadonlySet<string>): boolean {
+  return ts.isCallExpression(expr)
+    && ts.isIdentifier(expr.expression)
+    && createReqBindings.has(expr.expression.text)
+}
+
+function hasDeepseekAiModuleRef(sourceText: string, filePath: string): boolean {
+  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, scriptKindFor(filePath))
+  const createReqBindings = new Set<string>()
+  const requireBindings = new Set<string>(['require'])
+
+  const collectModuleBindings = (node: ts.Node): void => {
+    if (
+      ts.isImportDeclaration(node)
+      && ts.isStringLiteral(node.moduleSpecifier)
+      && MODULE_SPECIFIERS.has(node.moduleSpecifier.text)
+      && node.importClause?.namedBindings !== undefined
+      && ts.isNamedImports(node.importClause.namedBindings)
+    ) {
+      for (const el of node.importClause.namedBindings.elements) {
+        if ((el.propertyName ?? el.name).text === 'createRequire') {
+          createReqBindings.add(el.name.text)
+        }
+      }
+    } else if (ts.isVariableDeclaration(node) && node.initializer !== undefined && ts.isIdentifier(node.name)) {
+      if (ts.isIdentifier(node.initializer) && createReqBindings.has(node.initializer.text)) {
+        createReqBindings.add(node.name.text)
+      } else if (isCreateRequireCall(node.initializer, createReqBindings)) {
+        requireBindings.add(node.name.text)
+      } else if (ts.isIdentifier(node.initializer) && requireBindings.has(node.initializer.text)) {
+        requireBindings.add(node.name.text)
+      }
+    }
+    ts.forEachChild(node, collectModuleBindings)
+  }
+  collectModuleBindings(sf)
+
+  let found = false
+  const checkExpr = (expr: ts.Expression | undefined): void => {
+    if (found || expr === undefined) return
+    const text = leadingStaticString(expr)
+    if (text !== undefined && text.startsWith('@deepseek-ai/')) found = true
+  }
+  const visit = (node: ts.Node): void => {
+    if (found) return
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
+      checkExpr(node.moduleSpecifier)
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      checkExpr(node.moduleReference.expression)
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+      if (node.argument.literal.text.startsWith('@deepseek-ai/')) found = true
+    } else if (ts.isCallExpression(node)) {
+      const callee = node.expression
+      const isDynImport = callee.kind === ts.SyntaxKind.ImportKeyword
+      const isImportMetaResolve = ts.isPropertyAccessExpression(callee)
+        && ts.isMetaProperty(callee.expression)
+        && callee.expression.keywordToken === ts.SyntaxKind.ImportKeyword
+        && callee.expression.name.text === 'meta'
+        && callee.name.text === 'resolve'
+      const isRequire = ts.isIdentifier(callee) && requireBindings.has(callee.text)
+      const isRequireResolve = ts.isPropertyAccessExpression(callee)
+        && ts.isIdentifier(callee.expression)
+        && requireBindings.has(callee.expression.text)
+        && callee.name.text === 'resolve'
+      const isDirectCreateRequire = ts.isPropertyAccessExpression(callee)
+        && isCreateRequireCall(callee.expression, createReqBindings)
+        && callee.name.text === 'resolve'
+      const isInlineCreateRequireCall = isCreateRequireCall(callee, createReqBindings)
+      if (isDynImport || isImportMetaResolve || isRequire || isRequireResolve || isDirectCreateRequire || isInlineCreateRequireCall) {
+        checkExpr(node.arguments[0])
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return found
+}
 
 /**
  * Gate 1: `src/core` has zero `@deepseek-ai/*` imports, and runtime code has zero hardcoded
@@ -35,16 +135,23 @@ export function corePurityAndSeatHardcodingProblems(input: {
   const { coreSources, runtimeSources } = input
   const problems: string[] = []
   for (const file of coreSources) {
-    const code = stripCodeComments(file.text)
-    if (/['"]@deepseek-ai\/[^'"]+['"]/.test(code)) {
+    if (hasDeepseekAiModuleRef(file.text, file.path)) {
       problems.push(`${file.path}: imports @deepseek-ai/* — src/core must remain 100% DSH-independent`)
     }
   }
   for (const file of runtimeSources) {
-    const code = stripCodeComments(file.text)
-    const hits = [...new Set([...code.matchAll(SHOWCASE_SEAT_LITERAL)].map(m => m[0]))]
-    if (hits.length > 0) {
-      problems.push(`${file.path}: hardcodes showcase seat ID(s) ${hits.join(', ')} — showcase names belong only in packs/executive-cabinet/`)
+    const sf = ts.createSourceFile(file.path, file.text, ts.ScriptTarget.Latest, true, scriptKindFor(file.path))
+    const hits = new Set<string>()
+    const visit = (node: ts.Node): void => {
+      if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && SHOWCASE_SEAT_IDS.has(node.text)) {
+        hits.add(`'${node.text}'`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    if (hits.size > 0) {
+      const msg = `hardcodes showcase seat ID(s) ${[...hits].join(', ')} — showcase names belong only in packs/executive-cabinet/`
+      problems.push(`${file.path}: ${msg}`)
     }
   }
   return problems
@@ -244,42 +351,82 @@ export function presetIsolationProblems(input: {
     problems.push('bundle patches: must disable global `tool-working-directory` (`disabled: true`)')
   }
 
-  const inserted = rows.flatMap(r => (isRecord(r) && Array.isArray(r.insert) ? collectCordisRows(r.insert) : []))
+  const requiredTiers = ['cabinet-general', 'cabinet-external', 'cabinet-sealed'] as const
+  const tierRowIds = new Map<string, string>(requiredTiers.map(t => [`preset-${t}`, t]))
   const presets = new Map<string, Record<string, unknown>[]>()
-  for (const row of inserted) {
-    if (isRecord(row) && row.name === '@deepseek-ai/dsh-agent-preset' && isRecord(row.config) && typeof row.config.id === 'string') {
-      presets.set(row.config.id, collectPresetPlugins(row.config.plugins))
+  const auditEntries: Array<{ readonly tier: string; readonly plugins: Record<string, unknown>[] }> = []
+
+  const visitPresetTree = (items: unknown, insideInsert: boolean): void => {
+    if (!Array.isArray(items)) return
+    for (const item of items) {
+      if (!isRecord(item)) continue
+      if (Array.isArray(item.insert)) {
+        visitPresetTree(item.insert, true)
+        continue
+      }
+      const rowId = typeof item.id === 'string' ? item.id : undefined
+      const cfgId = isRecord(item.config) && typeof item.config.id === 'string' ? item.config.id : undefined
+      const isAgentPreset = item.name === '@deepseek-ai/dsh-agent-preset'
+      const isCabinetPresetRow = (rowId !== undefined && (tierRowIds.has(rowId) || rowId.startsWith('preset-cabinet-')))
+        || (isAgentPreset && cfgId !== undefined && cfgId.startsWith('cabinet-'))
+      if (isCabinetPresetRow) {
+        if (insideInsert && isAgentPreset && cfgId !== undefined) {
+          const plugins = collectPresetPlugins(item.config.plugins)
+          if (presets.has(cfgId)) {
+            problems.push(`bundle patches: duplicate agent-preset definition for "${cfgId}"`)
+          } else {
+            presets.set(cfgId, plugins)
+          }
+          auditEntries.push({ tier: cfgId, plugins })
+        } else {
+          const label = rowId ?? cfgId ?? 'unknown'
+          problems.push(`bundle patches: cabinet preset "${label}" must not be defined or overridden outside insert:`)
+          const matchedTier = cfgId ?? (rowId !== undefined ? tierRowIds.get(rowId) : undefined)
+          if (matchedTier !== undefined && isRecord(item.config) && 'plugins' in item.config) {
+            auditEntries.push({ tier: matchedTier, plugins: collectPresetPlugins(item.config.plugins) })
+          }
+        }
+        continue
+      }
+      // Descending into a group's nested config/plugins exits the enclosing `insert:` context so
+      // `insert: -> group: -> config:` overrides are caught, while `group: -> config: -> insert:`
+      // re-enters `insideInsert = true` cleanly on the nested `insert:`.
+      if (Array.isArray(item.plugins)) visitPresetTree(item.plugins, false)
+      if (item.group === true && Array.isArray(item.config)) {
+        visitPresetTree(item.config, false)
+      } else if (isRecord(item.config) && Array.isArray(item.config.plugins)) {
+        visitPresetTree(item.config.plugins, false)
+      }
     }
   }
+  visitPresetTree(rows, false)
 
-  for (const tier of ['cabinet-general', 'cabinet-external', 'cabinet-sealed']) {
+  for (const tier of requiredTiers) {
     if (!presets.has(tier)) problems.push(`bundle patches: missing required tier preset "${tier}"`)
   }
 
   // BUG-770: cabinet-general also has a physical matrix (no tool-web / shell / goal / session query).
-  const generalForbidden = new Set([...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-general']].map(s => `@deepseek-ai/${s}`))
-  for (const plugin of presets.get('cabinet-general') ?? []) {
-    if (typeof plugin.name === 'string' && generalForbidden.has(plugin.name)) {
-      problems.push(`cabinet-general: forbidden plugin ${plugin.name} breaks physical capability isolation`)
-    }
-  }
+  const forbiddenByTier = new Map<string, { readonly slugs: ReadonlySet<string>; readonly reason: string }>([
+    ['cabinet-general', {
+      slugs: new Set([...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-general']].map(s => `@deepseek-ai/${s}`)),
+      reason: 'breaks physical capability isolation',
+    }],
+    ['cabinet-external', {
+      slugs: new Set([...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-external']].map(s => `@deepseek-ai/${s}`)),
+      reason: 'breaks physical capability isolation',
+    }],
+    ['cabinet-sealed', {
+      slugs: new Set([...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-sealed']].map(s => `@deepseek-ai/${s}`)),
+      reason: 'breaks sealed no-network isolation',
+    }],
+  ])
 
-  const externalForbidden = new Set([...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-external']].map(s => `@deepseek-ai/${s}`))
-  for (const plugin of presets.get('cabinet-external') ?? []) {
-    if (typeof plugin.name === 'string' && externalForbidden.has(plugin.name)) {
-      problems.push(`cabinet-external: forbidden plugin ${plugin.name} breaks physical capability isolation`)
-    }
-  }
-
-  const sealedForbidden = new Set([...TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-sealed']].map(s => `@deepseek-ai/${s}`))
-  for (const plugin of presets.get('cabinet-sealed') ?? []) {
-    if (typeof plugin.name === 'string' && sealedForbidden.has(plugin.name)) {
-      problems.push(`cabinet-sealed: forbidden plugin ${plugin.name} breaks sealed no-network isolation`)
-    }
-  }
-
-  for (const [tier, plugins] of presets) {
+  for (const { tier, plugins } of auditEntries) {
+    const rule = forbiddenByTier.get(tier)
     for (const plugin of plugins) {
+      if (rule !== undefined && typeof plugin.name === 'string' && rule.slugs.has(plugin.name)) {
+        problems.push(`${tier}: forbidden plugin ${plugin.name} ${rule.reason}`)
+      }
       if (plugin.name === '@deepseek-ai/dsh-tool-subagent' && isRecord(plugin.config)) {
         if ('agentPreset' in plugin.config || 'allowedAgentPresets' in plugin.config) {
           problems.push(`${tier}: tool-subagent must not declare agentPreset/allowedAgentPresets (prevents tier escape)`)
@@ -289,7 +436,8 @@ export function presetIsolationProblems(input: {
         const dirs = Array.isArray(plugin.config.customSkillDirs) ? (plugin.config.customSkillDirs as unknown[]) : []
         for (const dir of dirs) {
           if (typeof dir === 'string' && /(?:['"]cabinet['"]\s*,\s*['"]skills['"]|cabinet[/\\]skills)/.test(dir)) {
-            problems.push(`${tier}: skill-filesystem customSkillDirs must not mount cabinet/skills (bypasses cabinet-host tier/seat scoping and hot-reload, BUG-442)`)
+            const msg = 'customSkillDirs must not mount cabinet/skills (bypasses cabinet-host tier/seat scoping and hot-reload, BUG-442)'
+            problems.push(`${tier}: skill-filesystem ${msg}`)
           }
         }
       }

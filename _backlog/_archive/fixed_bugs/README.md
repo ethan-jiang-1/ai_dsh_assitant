@@ -268,6 +268,15 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-985](BUG-985-write-seat-yaml-silent-routine-wipe.md) | `writeSeatYaml` 在既有 `seat.yaml` 含任一非 routine 校验错误时静默抹除全部内嵌 `routines` | 2026-12-23 |
 | [BUG-986](BUG-986-desk-relocation-disabled-seat-drops-retired-id.md) | `executeDeskRelocation` 搬家时丢弃禁用席位的 `currentSessionId` 且未记入 `retiredSessionIds` | 2026-12-23 |
 | [BUG-987](BUG-987-links-citations-parse-gaps.md) | `checkRelativeLinks`、`citationsFromRecord` 与 `checkCitations` 存在 5 处 Markdown 链接 ParseGap | 2026-12-23 |
+| [BUG-1005](BUG-1005-backlog-gc-pin-miss-encoded-and-dot-slash.md) | `backlog-gc` 漏钉百分号编码链接与 `./_backlog/_archive/` 反引号活引用，`--apply` 会误删归档卡 | 2026-12-23 |
+| [BUG-1006](BUG-1006-handoff-scan-skips-outside-package-dir.md) | `handoff-scan.ts` 静默跳过 tarball 内 `package/` 目录之外的全部条目 | 2026-12-23 |
+| [BUG-1007](BUG-1007-handoff-core-case-sensitive-secret-names.md) | `handoff-core.ts` 凭据与私钥文件名检查区分大小写，可被 `.ENV`、`.PEM`、`.CREDENTIALS.YAML` 绕过 | 2026-12-23 |
+| [BUG-1008](BUG-1008-diagnose-core-secret-leakage.md) | `diagnose-core.ts` 泄漏原始命令参数 `c.args` 与 JSON 格式的 `token`/`api_key` 明文 | 2026-12-23 |
+| [BUG-1009](BUG-1009-eval-migration-gate-empty-and-duplicate-bypass.md) | `evaluateMigrationGate` 在空基线或重复 `caseId` 下误判 `PROMOTE`；`eval/run.ts` 吞掉畸形 `--baseline` | 2026-12-23 |
+| [BUG-1010](BUG-1010-judge-calibration-negative-counts-pass.md) | `evaluateJudgeCalibration` 接受负数混淆矩阵并返回 `ADVISORY_PASS`（`TPR=2, TNR=2, FPR=-1, Youden J=3`） | 2026-12-23 |
+| [BUG-1011](BUG-1011-gate04-preset-isolation-outside-insert-bypass.md) | Gate 4 `presetIsolationProblems` 忽略 `insert:` 之外的 preset 定义与顶层覆盖 | 2026-12-23 |
+| [BUG-1012](BUG-1012-gate05-vendor-status-fail-open.md) | Gate 5a `pinProblems` 在 `vendor/dsh` 的 `git status --porcelain` 失败时 fail-open 视作干净 | 2026-12-23 |
+| [BUG-1013](BUG-1013-gates-01-09-10-regex-and-suffix-bypass.md) | Gate 1 / Gate 9 / Gate 10 存在反引号动态导入、裸 `'/tmp'`、别名 `env` 与 `.endsWith()` 后缀白名单绕过 | 2026-12-23 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

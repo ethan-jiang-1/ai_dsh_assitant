@@ -13,7 +13,7 @@
  * Exit 0 = clean; 1 = findings; 2 = usage/read failure.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import { handoffProblems, type HandoffFileInput } from './handoff-core.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
@@ -39,22 +39,28 @@ const entries: string[] = []
 const files: HandoffFileInput[] = []
 const extraProblems: string[] = []
 
-function scanTree(root: string, prefix = ''): void {
+function scanTree(root: string, prefix = '', stripPackagePrefix = false): void {
   for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
-    const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`
-    entries.push(rel)
+    const rawRel = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+    const isTopLevel = prefix === ''
+    const isPackageRoot = stripPackagePrefix && isTopLevel && entry.name === 'package'
+    if (isTopLevel && stripPackagePrefix && entry.name !== 'package') {
+      extraProblems.push(`${rawRel} is outside tarball package/ root; unexpected sidecar entry`)
+    }
+    const rel = stripPackagePrefix && rawRel.startsWith('package/') ? rawRel.slice('package/'.length) : rawRel
+    if (!isPackageRoot) entries.push(rel)
     if (entry.isSymbolicLink()) {
       extraProblems.push(`${rel} is a symlink; handoff artifacts must be plain files`)
       continue
     }
     if (entry.isDirectory()) {
-      scanTree(root, rel)
+      scanTree(root, rawRel, stripPackagePrefix)
       continue
     }
-    const filePath = join(root, rel)
+    const filePath = join(root, rawRel)
     const info = statSync(filePath)
     const extension = extname(entry.name).toLowerCase()
-    const isTextCandidate = extension === '' || TEXT_EXTENSIONS.has(extension) || entry.name.startsWith('.env.')
+    const isTextCandidate = extension === '' || TEXT_EXTENSIONS.has(extension) || entry.name.toLowerCase().startsWith('.env.')
     if (!isTextCandidate) continue
     if (info.size > MAX_TEXT_BYTES) {
       extraProblems.push(`${rel} exceeds text scan limit (${info.size} > ${MAX_TEXT_BYTES} bytes); refusing to skip uninspected artifact`)
@@ -65,20 +71,42 @@ function scanTree(root: string, prefix = ''): void {
   }
 }
 
-let scanRoot = abs
 let tempDir: string | undefined
 try {
   if (statSync(abs).isFile()) {
+    const listed = spawnSync('tar', ['-tzf', abs], { encoding: 'utf8' })
+    if (listed.status !== 0) {
+      console.error(`handoff-scan: cannot list ${abs}: ${(listed.stderr ?? '').trim()}`)
+      process.exit(2)
+    }
+    for (const rawLine of (listed.stdout ?? '').split(/\r?\n/u)) {
+      const member = rawLine.trim()
+      if (member === '') continue
+      const normalizedMember = member.replaceAll('\\', '/').replace(/^\.\//, '')
+      if (normalizedMember.startsWith('/') || normalizedMember.split('/').includes('..')) {
+        extraProblems.push(`${member} escapes tarball extraction root`)
+      } else if (normalizedMember !== 'package' && !normalizedMember.startsWith('package/')) {
+        extraProblems.push(`${member} is outside tarball package/ root; unexpected sidecar entry`)
+      }
+    }
+    if (extraProblems.length > 0) {
+      console.log(`handoff-scan: ${abs}`)
+      console.log('  0 entries, 0 text file(s) inspected (aborted before extraction)')
+      for (const problem of extraProblems) console.error(`  FAIL ${problem}`)
+      process.exit(1)
+    }
     tempDir = mkTmpDir('release/handoff-scan', 'scan-')
     const extracted = spawnSync('tar', ['-xzf', abs, '-C', tempDir], { encoding: 'utf8' })
     if (extracted.status !== 0) {
       console.error(`handoff-scan: cannot extract ${abs}: ${(extracted.stderr ?? '').trim()}`)
       process.exit(2)
     }
-    scanRoot = join(tempDir, 'package')
-    if (!existsSync(scanRoot)) scanRoot = tempDir
+    const pkgDir = join(tempDir, 'package')
+    const hasPackageDir = existsSync(pkgDir) && !lstatSync(pkgDir).isSymbolicLink() && statSync(pkgDir).isDirectory()
+    scanTree(tempDir, '', hasPackageDir)
+  } else {
+    scanTree(abs)
   }
-  scanTree(scanRoot)
 } finally {
   if (tempDir !== undefined) rmSync(tempDir, { recursive: true, force: true })
 }

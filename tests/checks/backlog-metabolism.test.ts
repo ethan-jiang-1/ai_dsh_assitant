@@ -576,4 +576,71 @@ describe('backlog-gc & backlog-history: planning, fail-closed guards & real Git 
       .toBe('[typo](../fixed_bugs/BUG-888-typo.md)')
     expect(backlogConsistencyProblems(join(root, '_backlog')).some(p => p.includes('BUG-888-typo.md'))).toBe(true)
   })
+
+  it('BUG-1005: pins percent-encoded archive links and ./-prefixed or relative backtick references', () => {
+    const root = makeTempRepo()
+    const bugHead = '---\nstatus: 已修\nseverity: P1\nopened: 2026-12-01\n---\n'
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-100-中文缺陷.md', `${bugHead}# BUG-100：中文\n`)
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-101-ascii.md', `${bugHead}# BUG-101：ascii\n`)
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-102-rel.md', `${bugHead}# BUG-102：rel\n`)
+    writeText(
+      root,
+      'docs/live.md',
+      [
+        '# Live doc',
+        '',
+        'See [encoded](../_backlog/_archive/fixed_bugs/BUG-100-%E4%B8%AD%E6%96%87%E7%BC%BA%E9%99%B7.md)',
+        'and `./_backlog/_archive/fixed_bugs/BUG-101-ascii.md`',
+        'and `../_backlog/_archive/fixed_bugs/BUG-102-rel.md`.',
+        'Bad encoding [raw](../_backlog/_archive/fixed_bugs/BUG-103-%E0%A4%A.md) does not throw.',
+      ].join('\n'),
+    )
+
+    const pins = collectLiveArchivePins(root)
+    expect(pins.get('fixed_bugs/BUG-100-中文缺陷.md')).toEqual(['docs/live.md'])
+    expect(pins.get('fixed_bugs/BUG-101-ascii.md')).toEqual(['docs/live.md'])
+    expect(pins.get('fixed_bugs/BUG-102-rel.md')).toEqual(['docs/live.md'])
+
+    const plan = planBacklogGc({ repoRoot: root, pools: ['fixed_bugs'], keepBugs: 0, today: '2026-12-23' })
+    expect(plan.items.every(i => i.action === 'keep' && i.reason === 'pinned')).toBe(true)
+
+    // Query string, line+fragment suffix, percent-encoded backtick, and degradePrunedCrossPoolLinks
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-104-qs.md', `${bugHead}# BUG-104：qs\n`)
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-105-frag.md', `${bugHead}# BUG-105：frag\n`)
+    writeText(root, '_backlog/_archive/fixed_bugs/BUG-106-中文.md', `${bugHead}# BUG-106：中文\n`)
+    writeText(
+      root,
+      'docs/live-extra.md',
+      [
+        'Query [qs](../_backlog/_archive/fixed_bugs/BUG-104-qs.md?ref=1)',
+        'Line+frag `_backlog/_archive/fixed_bugs/BUG-105-frag.md:12#sec`',
+        'Encoded backtick `_backlog/_archive/fixed_bugs/BUG-106-%E4%B8%AD%E6%96%87.md`',
+      ].join('\n'),
+    )
+    const pins2 = collectLiveArchivePins(root)
+    expect(pins2.get('fixed_bugs/BUG-104-qs.md')).toEqual(['docs/live-extra.md'])
+    expect(pins2.get('fixed_bugs/BUG-105-frag.md')).toEqual(['docs/live-extra.md'])
+    expect(pins2.get('fixed_bugs/BUG-106-中文.md')).toEqual(['docs/live-extra.md'])
+
+    const prunedLedger: BacklogArchiveLedger = {
+      version: 1,
+      watermark: { maxPrunedBugId: 10 },
+      epochs: [{
+        id: 'epoch-001',
+        date: '2026-12-23',
+        parentSha: VALID_SHA_A,
+        counts: { fixed_bugs: 1, settled_issues: 0, research: 0 },
+        bugIntervals: [[10, 10]],
+        settledIssues: [],
+        researchSummaries: [],
+      }],
+    }
+    const degraded = degradePrunedCrossPoolLinks(
+      '[old](../fixed_bugs/BUG-010-%E4%B8%AD%E6%96%87.md?ref=1#sec)',
+      join(root, '_backlog/_archive/settled_issues'),
+      join(root, '_backlog/_archive'),
+      prunedLedger,
+    )
+    expect(degraded).toBe('old（`BUG-10`）')
+  })
 })
