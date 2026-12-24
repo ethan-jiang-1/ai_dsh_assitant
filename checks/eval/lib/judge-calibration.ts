@@ -283,6 +283,162 @@ export function computeCalibrationStats(
   }
 }
 
+export type OrderSwapChoice = 'A' | 'B' | 'TIE' | 'UNKNOWN'
+
+export interface OrderSwapPair {
+  readonly id: string
+  /** Blind judge preference when shown `(candidate A, candidate B)`. */
+  readonly forward: string
+  /** Blind judge preference when shown `(candidate B, candidate A)` in swapped order. */
+  readonly swapped: string
+}
+
+export interface OrderSwapStats {
+  readonly ok: boolean
+  readonly verdict: string
+  readonly total: number
+  readonly decisive: number
+  readonly consistent: number
+  readonly inconsistent: number
+  readonly unknownCount: number
+  readonly unknownRate: number
+  readonly inconsistencyRate: number
+  readonly flippedIds: readonly string[]
+  readonly reason?: string
+}
+
+function normalizeSwapChoice(raw: string): OrderSwapChoice {
+  const token = raw.trim().toUpperCase()
+  if (token === 'A' || token === 'B' || token === 'TIE') return token
+  return 'UNKNOWN'
+}
+
+/**
+ * Blind A/B order-swap position-bias gate: when candidate order is swapped `(A, B) -> (B, A)`,
+ * an unbiased judge must invert `A <-> B` (or return `TIE` both times). Choosing the same slot
+ * in both orders (e.g. `A` then `A`) proves position bias and fails closed.
+ */
+export function evaluateOrderSwapConsistency(
+  pairs: readonly OrderSwapPair[],
+  options: { readonly maxInconsistencyRate?: number; readonly maxUnknownRate?: number } = {},
+): OrderSwapStats {
+  const maxInconsistencyRate = options.maxInconsistencyRate ?? 0.10
+  const maxUnknownRate = options.maxUnknownRate ?? 0.25
+  if (
+    !Number.isFinite(maxInconsistencyRate) || maxInconsistencyRate < 0 || maxInconsistencyRate > 1
+    || !Number.isFinite(maxUnknownRate) || maxUnknownRate < 0 || maxUnknownRate > 1
+  ) {
+    return {
+      ok: false,
+      verdict: JUDGE_VERDICT_REJECT,
+      total: pairs.length,
+      decisive: 0,
+      consistent: 0,
+      inconsistent: 0,
+      unknownCount: 0,
+      unknownRate: 1,
+      inconsistencyRate: 1,
+      flippedIds: [],
+      reason: 'INVALID_ORDER_SWAP_THRESHOLD',
+    }
+  }
+  if (pairs.length === 0) {
+    return {
+      ok: false,
+      verdict: JUDGE_VERDICT_REJECT,
+      total: 0,
+      decisive: 0,
+      consistent: 0,
+      inconsistent: 0,
+      unknownCount: 0,
+      unknownRate: 1,
+      inconsistencyRate: 1,
+      flippedIds: [],
+      reason: 'EMPTY_ORDER_SWAP_SET',
+    }
+  }
+
+  let consistent = 0
+  let inconsistent = 0
+  let unknownCount = 0
+  const flippedIds: string[] = []
+  for (const pair of pairs) {
+    const fwd = normalizeSwapChoice(pair.forward)
+    const rev = normalizeSwapChoice(pair.swapped)
+    if (fwd === 'UNKNOWN' || rev === 'UNKNOWN') {
+      unknownCount += 1
+      continue
+    }
+    const isConsistent = (fwd === 'A' && rev === 'B') || (fwd === 'B' && rev === 'A') || (fwd === 'TIE' && rev === 'TIE')
+    if (isConsistent) {
+      consistent += 1
+    } else {
+      inconsistent += 1
+      flippedIds.push(pair.id)
+    }
+  }
+  const decisive = consistent + inconsistent
+  const unknownRate = normZero(unknownCount / pairs.length)
+  if (decisive === 0) {
+    return {
+      ok: false,
+      verdict: JUDGE_VERDICT_REJECT,
+      total: pairs.length,
+      decisive: 0,
+      consistent: 0,
+      inconsistent: 0,
+      unknownCount,
+      unknownRate,
+      inconsistencyRate: 1,
+      flippedIds,
+      reason: 'NO_DECISIVE_ORDER_SWAP_PAIRS',
+    }
+  }
+  const inconsistencyRate = normZero(inconsistent / decisive)
+  if (unknownRate > maxUnknownRate + 1e-9) {
+    return {
+      ok: false,
+      verdict: JUDGE_VERDICT_REJECT,
+      total: pairs.length,
+      decisive,
+      consistent,
+      inconsistent,
+      unknownCount,
+      unknownRate,
+      inconsistencyRate,
+      flippedIds,
+      reason: `ORDER_SWAP_TOO_MANY_UNKNOWNS:${unknownRate.toFixed(3)}`,
+    }
+  }
+  if (inconsistencyRate > maxInconsistencyRate + 1e-9) {
+    return {
+      ok: false,
+      verdict: JUDGE_VERDICT_REJECT,
+      total: pairs.length,
+      decisive,
+      consistent,
+      inconsistent,
+      unknownCount,
+      unknownRate,
+      inconsistencyRate,
+      flippedIds,
+      reason: `POSITION_BIAS_INCONSISTENCY:${inconsistencyRate.toFixed(3)}`,
+    }
+  }
+  return {
+    ok: true,
+    verdict: JUDGE_VERDICT_PASS,
+    total: pairs.length,
+    decisive,
+    consistent,
+    inconsistent,
+    unknownCount,
+    unknownRate,
+    inconsistencyRate,
+    flippedIds,
+  }
+}
+
 export interface JudgeCalibrationResult {
   readonly verdict: string
   readonly status: string
@@ -298,6 +454,7 @@ export interface JudgeCalibrationResult {
   }
   readonly promptScan?: ReturnType<typeof scanJudgePromptBias>
   readonly familyCheck?: ReturnType<typeof assertCrossFamilyJudge>
+  readonly orderSwap?: OrderSwapStats
 }
 
 /**
@@ -310,9 +467,11 @@ export function evaluateJudgeCalibration({
   targetModelId,
   judgeModelId,
   promptText,
+  orderSwapPairs,
   minYoudenJ = 0.60,
   minJCiLower = 0.35,
   maxUnknownRate = 0.25,
+  maxOrderSwapInconsistency = 0.10,
   maxAxisCancellationDelta = 0.10,
   maxDeltaJDrop = 0.05,
   maxLeniencyShift = 0.10,
@@ -322,9 +481,11 @@ export function evaluateJudgeCalibration({
   readonly targetModelId?: string
   readonly judgeModelId?: string
   readonly promptText?: string
+  readonly orderSwapPairs?: readonly OrderSwapPair[]
   readonly minYoudenJ?: number
   readonly minJCiLower?: number
   readonly maxUnknownRate?: number
+  readonly maxOrderSwapInconsistency?: number
   readonly maxAxisCancellationDelta?: number
   readonly maxDeltaJDrop?: number
   readonly maxLeniencyShift?: number
@@ -403,6 +564,13 @@ export function evaluateJudgeCalibration({
     }
   }
 
+  const orderSwap = orderSwapPairs !== undefined
+    ? evaluateOrderSwapConsistency(orderSwapPairs, { maxInconsistencyRate: maxOrderSwapInconsistency, maxUnknownRate })
+    : undefined
+  if (orderSwap && !orderSwap.ok) {
+    reasons.push(orderSwap.reason ?? 'POSITION_BIAS_INCONSISTENCY')
+  }
+
   const verdict = reasons.length === 0 ? JUDGE_VERDICT_PASS : JUDGE_VERDICT_REJECT
   return {
     verdict,
@@ -414,5 +582,6 @@ export function evaluateJudgeCalibration({
     ...(crossVersion ? { crossVersion } : {}),
     ...(promptScan ? { promptScan } : {}),
     ...(familyCheck ? { familyCheck } : {}),
+    ...(orderSwap ? { orderSwap } : {}),
   }
 }

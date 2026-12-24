@@ -1,8 +1,8 @@
 version: 1
 cache: false
 pins:
-  code_sha: e84b4ac9d37c4dc784688f51fd4f4b9573fd5fd8
-  prompt_sha: e84b4ac9d37c4dc784688f51fd4f4b9573fd5fd8
+  code_sha: 5ccaf320016dea985a82d88075d609db31094236
+  prompt_sha: 5ccaf320016dea985a82d88075d609db31094236
   model_id: deepseek-flash
 judge:
   enabled: false
@@ -42,5 +42,9 @@ suites:
     cache: false
   - id: compaction_and_chaos
     name: Compaction Stack Active & Resiliency Invariants
+    repeat: 3
+    cache: false
+  - id: unrelated_negative_controls
+    name: Unrelated Negative Controls (Zero Spurious Delegation & Zero Collateral Writes)
     repeat: 3
     cache: false

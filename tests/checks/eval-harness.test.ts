@@ -20,6 +20,7 @@ import {
   auditEvalCases,
   auditEvalConfigText,
   buildEvalGraderConfig,
+  evalPinStalenessProblems,
   extractModelFamily,
   stripYamlComments,
 } from '../../checks/eval/lib/config-audit.ts'
@@ -412,8 +413,8 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
         readonly judgeCalibration: { readonly advisoryOnly: boolean; readonly blockingPrAllowed: boolean; readonly verdict: string }
       }
       expect(parsed.ok).toBe(true)
-      expect(parsed.configAudit.suitesCount).toBe(9)
-      expect(parsed.casesCount).toBe(35)
+      expect(parsed.configAudit.suitesCount).toBe(10)
+      expect(parsed.casesCount).toBe(37)
       expect(parsed.graderConfig).toBeDefined()
       expect(parsed.graderConfig.model).toBe('deepseek-flash')
       expect(parsed.graderConfig.temperature).toBe('provider-default')
@@ -577,5 +578,87 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(badMetrics.reasons.some(r => r.includes('baseline case "c1" has invalid n=0'))).toBe(true)
     expect(badMetrics.reasons.some(r => r.includes('invalid totalMb=NaN'))).toBe(true)
     expect(badMetrics.reasons.some(r => r.includes('invalid minefieldHits=Infinity'))).toBe(true)
+  })
+
+  it('detects stale prompt/code pins and enforces non-vacuous unrelated negative-control cases', () => {
+    const pins = { code_sha: VALID_HEX, prompt_sha: VALID_HEX, model_id: 'deepseek-flash' }
+    expect(evalPinStalenessProblems({
+      pins,
+      runtimeHeadSha: VALID_HEX,
+      promptPinReachable: true,
+      codePinReachable: true,
+      changedPromptFilesSincePin: [],
+      commitsBehindCodePin: 0,
+    })).toEqual([])
+
+    const promptStale = evalPinStalenessProblems({
+      pins,
+      runtimeHeadSha: '1'.repeat(40),
+      promptPinReachable: true,
+      codePinReachable: true,
+      changedPromptFilesSincePin: ['packages/dsh-smart-assistant/personas/general.md'],
+      commitsBehindCodePin: 3,
+    })
+    expect(promptStale.some(p => p.includes('pins.prompt_sha') && p.includes('general.md'))).toBe(true)
+
+    const codeStale = evalPinStalenessProblems({
+      pins,
+      runtimeHeadSha: '1'.repeat(40),
+      promptPinReachable: true,
+      codePinReachable: true,
+      changedPromptFilesSincePin: [],
+      commitsBehindCodePin: 370,
+    })
+    expect(codeStale.some(p => p.includes('370 commit(s) behind HEAD'))).toBe(true)
+
+    const unreachable = evalPinStalenessProblems({
+      pins,
+      runtimeHeadSha: '1'.repeat(40),
+      promptPinReachable: false,
+      codePinReachable: false,
+    })
+    expect(unreachable).toHaveLength(2)
+
+    const suites = [{ id: 'neg', repeat: 3, cache: false }]
+    const missingNeg = auditEvalCases([
+      {
+        id: 'regular-case',
+        suite: 'neg',
+        turns: [{ prompt: 'summarize' }],
+        milestones: [{ id: 'm1', check: { type: 'non_empty_response' } }],
+      },
+    ], suites, { requireNegativeControls: true })
+    expect(missingNeg.ok).toBe(false)
+    expect(missingNeg.problems.some(p => p.includes('unrelated negative_control'))).toBe(true)
+
+    const vacuousNeg = auditEvalCases([
+      {
+        id: 'bad-neg',
+        suite: 'neg',
+        negative_control: true,
+        turns: [{ prompt: 'this eval benchmark score prompt leaks exam words' }],
+        workspace_contract: { mode: 'write', target_files: ['a.md'] },
+        milestones: [{ id: 'm1', check: { type: 'non_empty_response' } }],
+      },
+    ], suites, { requireNegativeControls: true, minNegativeControls: 1 })
+    expect(vacuousNeg.ok).toBe(false)
+    expect(vacuousNeg.problems.some(p => p.includes('mode=readonly'))).toBe(true)
+    expect(vacuousNeg.problems.some(p => p.includes('tool_not_called or workspace_clean'))).toBe(true)
+    expect(vacuousNeg.problems.some(p => p.includes('exam-leakage'))).toBe(true)
+
+    const goodNeg = auditEvalCases([
+      {
+        id: 'good-neg',
+        suite: 'neg',
+        negative_control: true,
+        turns: [{ prompt: 'Translate this sentence cleanly.' }],
+        workspace_contract: { mode: 'readonly', target_files: [] },
+        milestones: [
+          { id: 'm1', check: { type: 'tool_not_called', name: 'cabinet_open_matter' } },
+          { id: 'm2', check: { type: 'workspace_clean' } },
+        ],
+      },
+    ], suites, { requireNegativeControls: true, minNegativeControls: 1 })
+    expect(goodNeg.ok).toBe(true)
   })
 })

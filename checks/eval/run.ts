@@ -26,10 +26,22 @@ import {
   type ResolvedDshLiveCredentials,
 } from '../../tools/dev/lib/dev-credentials.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
-import { auditEvalCases, auditEvalConfigText, buildEvalGraderConfig, stripYamlComments } from './lib/config-audit.ts'
+import {
+  auditEvalCases,
+  auditEvalConfigText,
+  buildEvalGraderConfig,
+  EVAL_PROMPT_WATCH_PATHS,
+  evalPinStalenessProblems,
+  stripYamlComments,
+} from './lib/config-audit.ts'
 import { asEvalText, gradeTrial, runGraderSelfCheck, type GradedTrialResult } from './lib/grader.ts'
 import { executeIsolatedTrial, type EvalMode } from './lib/harness-adapter.ts'
-import { evaluateJudgeCalibration, type CalibrationCounts, type CalibrationSample } from './lib/judge-calibration.ts'
+import {
+  evaluateJudgeCalibration,
+  type CalibrationCounts,
+  type CalibrationSample,
+  type OrderSwapPair,
+} from './lib/judge-calibration.ts'
 import { assessMetamorphicCase, type MetamorphicCaseAssessment, type MetamorphicRunRecord } from './lib/metamorphic.ts'
 import {
   evaluateMigrationGate,
@@ -52,6 +64,60 @@ function resolveRuntimeHeadSha(): string {
   }
 }
 
+function gitCommitExists(sha: string): boolean {
+  if (!/^[0-9a-f]{40}$/u.test(sha)) return false
+  try {
+    execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: repoRoot, stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function collectPinStaleness(pins: Readonly<Record<string, unknown>>, runtimeHeadSha: string): readonly string[] {
+  if (runtimeHeadSha === 'unknown') return []
+  const promptSha = typeof pins.prompt_sha === 'string' ? pins.prompt_sha : ''
+  const codeSha = typeof pins.code_sha === 'string' ? pins.code_sha : ''
+  const promptPinReachable = gitCommitExists(promptSha)
+  const codePinReachable = gitCommitExists(codeSha)
+
+  let changedPromptFilesSincePin: string[] = []
+  if (promptPinReachable) {
+    try {
+      const out = execFileSync('git', ['diff', '--name-only', `${promptSha}..HEAD`, '--', ...EVAL_PROMPT_WATCH_PATHS], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      })
+      changedPromptFilesSincePin = out.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)
+    } catch {
+      changedPromptFilesSincePin = []
+    }
+  }
+
+  let commitsBehindCodePin: number | undefined
+  if (codePinReachable) {
+    try {
+      const rawCount = execFileSync('git', ['rev-list', '--count', `${codeSha}..HEAD`], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      }).trim()
+      const parsed = Number(rawCount)
+      if (Number.isInteger(parsed) && parsed >= 0) commitsBehindCodePin = parsed
+    } catch {
+      commitsBehindCodePin = undefined
+    }
+  }
+
+  return evalPinStalenessProblems({
+    pins,
+    runtimeHeadSha,
+    promptPinReachable,
+    codePinReachable,
+    changedPromptFilesSincePin,
+    ...(commitsBehindCodePin !== undefined ? { commitsBehindCodePin } : {}),
+  })
+}
+
 interface EvalCliOptions {
   mode: EvalMode
   suite?: string
@@ -62,6 +128,7 @@ interface EvalCliOptions {
   judgeCalibrationPath?: string
   json: boolean
   auditOnly: boolean
+  allowStalePins: boolean
   keepTmp: boolean
   metamorphic: boolean
   seed: number
@@ -72,6 +139,7 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
     mode: 'replay',
     json: false,
     auditOnly: false,
+    allowStalePins: false,
     keepTmp: false,
     metamorphic: false,
     seed: 20261214,
@@ -107,6 +175,8 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
       opts.json = true
     } else if (arg === '--audit-only') {
       opts.auditOnly = true
+    } else if (arg === '--allow-stale-pins') {
+      opts.allowStalePins = true
     } else if (arg === '--keep-tmp') {
       opts.keepTmp = true
     }
@@ -151,11 +221,15 @@ function runOptionalJudgeCalibration(jsonPath: string, parsedSuite: Record<strin
         ...(typeof rawObj.baseline.unknown === 'number' ? { unknown: rawObj.baseline.unknown } : {}),
       }
       : undefined)
+  const orderSwapPairs = Array.isArray(rawObj?.orderSwapPairs)
+    ? (rawObj.orderSwapPairs as readonly OrderSwapPair[])
+    : undefined
   const pins = isRecord(parsedSuite.pins) ? parsedSuite.pins : {}
   const judge = isRecord(parsedSuite.judge) ? parsedSuite.judge : {}
   const result = evaluateJudgeCalibration({
     candidate,
     ...(baseline !== undefined ? { baseline } : {}),
+    ...(orderSwapPairs !== undefined ? { orderSwapPairs } : {}),
     targetModelId: typeof rawObj?.targetModelId === 'string' ? rawObj.targetModelId : asEvalText(pins.model_id),
     judgeModelId: typeof rawObj?.judgeModelId === 'string' ? rawObj.judgeModelId : asEvalText(judge.model_id),
     ...(typeof rawObj?.promptText === 'string' ? { promptText: rawObj.promptText } : {}),
@@ -184,9 +258,17 @@ async function main(): Promise<void> {
 
   const allCases = loadAllCases()
   const suites = Array.isArray(configAudit.parsed.suites) ? configAudit.parsed.suites.filter(isRecord) : []
-  const rubricAudit = auditEvalCases(allCases, suites)
+  const rubricAudit = auditEvalCases(allCases, suites, { requireNegativeControls: true })
   if (!rubricAudit.ok) {
     console.error(`evals rubric preflight FAILED:\n  - ${rubricAudit.problems.join('\n  - ')}`)
+    process.exit(1)
+  }
+
+  const pins = isRecord(configAudit.parsed.pins) ? configAudit.parsed.pins : {}
+  const runtimeHeadSha = resolveRuntimeHeadSha()
+  const pinStaleness = collectPinStaleness(pins, runtimeHeadSha)
+  if (!opts.allowStalePins && pinStaleness.length > 0) {
+    console.error(`evals pin staleness check FAILED:\n  - ${pinStaleness.join('\n  - ')}`)
     process.exit(1)
   }
   const repeatBySuite = new Map(suites.map(s => [String(s.id), Number(s.repeat)]))
@@ -214,10 +296,8 @@ async function main(): Promise<void> {
     ? runOptionalJudgeCalibration(opts.judgeCalibrationPath, configAudit.parsed)
     : undefined
 
-  const pins = isRecord(configAudit.parsed.pins) ? configAudit.parsed.pins : {}
   const judge = isRecord(configAudit.parsed.judge) ? configAudit.parsed.judge : undefined
   const modelId = asEvalText(pins.model_id)
-  const runtimeHeadSha = resolveRuntimeHeadSha()
 
   if (opts.auditOnly) {
     const auditGraderConfig = buildEvalGraderConfig({

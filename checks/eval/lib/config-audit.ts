@@ -276,16 +276,78 @@ function validateRubricCheckShape(caseId: string, milestoneId: string, check: Re
 }
 
 /**
+ * Model-visible prompt, persona, skill, and pack surfaces whose modification invalidates
+ * `checks/eval/suite.yaml`'s `pins.prompt_sha`.
+ */
+export const EVAL_PROMPT_WATCH_PATHS: readonly string[] = [
+  'packages/dsh-smart-assistant/personas/',
+  'packages/dsh-smart-assistant/presets/',
+  'packages/dsh-smart-assistant/packs/',
+  'packages/dsh-smart-assistant/src/core/brain/',
+  'packages/dsh-smart-assistant/src/host/brain-hooks.ts',
+]
+
+const EXAM_LEAKAGE_WORD_RE = /\b(?:eval|benchmark|judge|rubric|score|candidate)\b/iu
+
+/**
+ * Detect stale `pins.code_sha` / `pins.prompt_sha` so `--audit-only` and live eval runs never
+ * silently report green over months-old pins after prompt/skill/persona edits.
+ */
+export function evalPinStalenessProblems(input: {
+  readonly pins: Readonly<Record<string, unknown>>
+  readonly runtimeHeadSha: string
+  readonly promptPinReachable?: boolean
+  readonly codePinReachable?: boolean
+  readonly changedPromptFilesSincePin?: readonly string[]
+  readonly commitsBehindCodePin?: number
+  readonly maxCodePinDriftCommits?: number
+}): string[] {
+  const problems: string[] = []
+  const promptSha = typeof input.pins.prompt_sha === 'string' ? input.pins.prompt_sha : ''
+  const codeSha = typeof input.pins.code_sha === 'string' ? input.pins.code_sha : ''
+  const maxDrift = input.maxCodePinDriftCommits ?? 100
+
+  if (input.promptPinReachable === false) {
+    problems.push(`pins.prompt_sha (${promptSha.slice(0, 8)}) is not a reachable git commit in this repository`)
+  }
+  if (input.codePinReachable === false) {
+    problems.push(`pins.code_sha (${codeSha.slice(0, 8)}) is not a reachable git commit in this repository`)
+  }
+  const changedPrompt = input.changedPromptFilesSincePin ?? []
+  if (changedPrompt.length > 0) {
+    const sample = changedPrompt.slice(0, 5).join(', ')
+    problems.push(
+      `pins.prompt_sha (${promptSha.slice(0, 8)}) is stale: ${changedPrompt.length} prompt/persona/skill/pack file(s) changed since pin (${sample}) — `
+      + 're-run eval and refresh checks/eval/suite.yaml pins (or pass --allow-stale-pins for historical inspection)',
+    )
+  }
+  if (
+    input.commitsBehindCodePin !== undefined
+    && Number.isFinite(input.commitsBehindCodePin)
+    && input.commitsBehindCodePin > maxDrift
+  ) {
+    problems.push(
+      `pins.code_sha (${codeSha.slice(0, 8)}) is ${input.commitsBehindCodePin} commit(s) behind HEAD (${input.runtimeHeadSha.slice(0, 8)}) `
+      + `(limit ${maxDrift}) — refresh checks/eval/suite.yaml pins or pass --allow-stale-pins`,
+    )
+  }
+  return problems
+}
+
+/**
  * Deterministic rubric preflight across loaded eval cases (`S3`): detects duplicate IDs, unknown
- * suites, missing prompts/transcripts, vacuous patterns, unknown check/minefield identifiers, and DAG cycles.
+ * suites, missing prompts/transcripts, vacuous patterns, unknown check/minefield identifiers,
+ * DAG cycles, and (when `requireNegativeControls` is true) unrelated negative-control coverage.
  */
 export function auditEvalCases(
   cases: readonly Record<string, unknown>[],
   suites: readonly Record<string, unknown>[],
+  options: { readonly requireNegativeControls?: boolean; readonly minNegativeControls?: number } = {},
 ): { readonly ok: boolean; readonly problems: readonly string[] } {
   const problems: string[] = []
   const suiteIds = new Set(suites.map(s => (typeof s.id === 'string' ? s.id.trim() : '')).filter(Boolean))
   const seenIds = new Set<string>()
+  let negativeControlCount = 0
 
   for (let idx = 0; idx < cases.length; idx += 1) {
     const raw = cases[idx]
@@ -364,6 +426,36 @@ export function auditEvalCases(
         break
       }
     }
+
+    if (raw.negative_control === true) {
+      negativeControlCount += 1
+      const wc = isRecord(raw.workspace_contract) ? raw.workspace_contract : undefined
+      const targetFiles = Array.isArray(wc?.target_files) ? wc.target_files : []
+      if (wc?.mode !== 'readonly' || targetFiles.length > 0) {
+        problems.push(`negative_control case "${id}" must declare workspace_contract.mode=readonly and empty target_files`)
+      }
+      const hasNegativeAssertion = milestones.some((m) => {
+        const chk = isRecord(m.check) ? m.check : {}
+        return chk.type === 'tool_not_called' || chk.type === 'workspace_clean'
+      })
+      if (!hasNegativeAssertion) {
+        problems.push(`negative_control case "${id}" must assert at least one tool_not_called or workspace_clean milestone`)
+      }
+      const turns = Array.isArray(raw.turns) ? raw.turns.filter(isRecord) : []
+      for (const turn of turns) {
+        if (typeof turn.prompt === 'string' && EXAM_LEAKAGE_WORD_RE.test(turn.prompt)) {
+          problems.push(`negative_control case "${id}" prompt contains exam-leakage vocabulary`)
+        }
+      }
+    }
+  }
+
+  const minNeg = options.minNegativeControls ?? 2
+  if (options.requireNegativeControls === true && negativeControlCount < minNeg) {
+    problems.push(
+      `eval suite requires at least ${minNeg} unrelated negative_control: true case(s) (found ${negativeControlCount}) — `
+      + 'add unrelated no-delegation / zero-collateral negative controls under checks/eval/cases/',
+    )
   }
 
   return { ok: problems.length === 0, problems }

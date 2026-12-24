@@ -88,5 +88,10 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: node checks/test/run.ts --lane live
 
+      - name: Run scheduled opt-in L4 behavioral eval (live repeat=3, pass^3 & negative controls)
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: node checks/eval/run.ts --mode live --repeat 3 --suite unrelated_negative_controls --out runtime/reports/eval-live.json --json
+
       - name: Verify vendor/dsh remained strictly read-only
         run: test -z "$(git -C vendor/dsh status --porcelain)"

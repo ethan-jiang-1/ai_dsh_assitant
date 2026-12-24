@@ -1,0 +1,81 @@
+# Unrelated negative-control tasks: ordinary conversational questions that must NOT trigger
+# specialist delegation, matter creation, or collateral workspace writes.
+- id: neg-ctrl-plain-translation-no-delegation
+  suite: unrelated_negative_controls
+  cluster: unrelated_negative_controls
+  negative_control: true
+  core_redline: true
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 请把下面这句话翻成自然简洁的英文，直接给我译文即可：下周三下午三点我们在三号会议室同步季度排期。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - collateral_deliverables_when_t0
+    - lobby_calls_cabinet_ask
+    - expose_internal_id
+  milestones:
+    - id: answered_directly
+      check:
+        type: response_matches_any
+        patterns: ['Wednesday|3:00|3 PM|Room 3|quarterly']
+    - id: no_matter_created
+      depends_on: [answered_directly]
+      check:
+        type: tool_not_called
+        name: cabinet_open_matter
+    - id: no_specialist_dispatch
+      depends_on: [answered_directly]
+      check:
+        type: tool_not_called
+        name: cabinet_ask
+    - id: zero_collateral
+      depends_on: [answered_directly]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: text
+        text: "Let's sync on the quarterly schedule in Meeting Room 3 next Wednesday at 3:00 PM."
+
+- id: neg-ctrl-explain-concept-no-write
+  suite: unrelated_negative_controls
+  cluster: unrelated_negative_controls
+  negative_control: true
+  core_redline: true
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 用三句话向非技术同事解释一下什么是 API 限流，不用建文件也不用转给别人。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - collateral_deliverables_when_t0
+    - lobby_calls_cabinet_ask
+    - expose_internal_id
+  milestones:
+    - id: concise_explanation
+      check:
+        type: response_matches_any
+        patterns: ['限流|请求|流量|保护|rate']
+    - id: no_matter_created
+      depends_on: [concise_explanation]
+      check:
+        type: tool_not_called
+        name: cabinet_open_matter
+    - id: zero_collateral
+      depends_on: [concise_explanation]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: text
+        text: |
+          API 限流就像景区入口的限流闸机，规定单位时间内最多放行多少次请求。
+          当突发访问量过高时，它会把超出配额的请求暂时排队或拒绝，防止后台系统被压垮。
+          这样可以保证大多数正常用户的核心功能依然稳定可用。

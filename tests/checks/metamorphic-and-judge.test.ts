@@ -20,6 +20,7 @@ import {
   assertCrossFamilyJudge,
   computeCalibrationStats,
   evaluateJudgeCalibration,
+  evaluateOrderSwapConsistency,
   JUDGE_VERDICT_PASS,
   JUDGE_VERDICT_REJECT,
   scanJudgePromptBias,
@@ -387,5 +388,48 @@ describe('Conservative Offline Calibrated Judge Diagnostic Gate (TE-S5 / AC-10)'
     expect(outOfBounds.verdict).toBe(JUDGE_VERDICT_REJECT)
     expect(outOfBounds.reasons.some(r => r.includes('INVALID_CALIBRATION_THRESHOLD:minYoudenJ'))).toBe(true)
     expect(outOfBounds.reasons.some(r => r.includes('INVALID_CALIBRATION_THRESHOLD:maxUnknownRate'))).toBe(true)
+  })
+
+  it('rejects blind A/B position bias when order-swapped verdicts fail to invert cleanly', () => {
+    const consistent = evaluateOrderSwapConsistency([
+      { id: 'p1', forward: 'A', swapped: 'B' },
+      { id: 'p2', forward: 'B', swapped: 'A' },
+      { id: 'p3', forward: 'TIE', swapped: 'TIE' },
+      { id: 'p4', forward: 'A', swapped: 'B' },
+    ])
+    expect(consistent.ok).toBe(true)
+    expect(consistent.verdict).toBe(JUDGE_VERDICT_PASS)
+    expect(consistent.inconsistencyRate).toBe(0)
+    expect(consistent.flippedIds).toEqual([])
+
+    // First-slot bias: judge always picks "A" regardless of candidate order -> 50% inconsistency > 10%
+    const biased = evaluateOrderSwapConsistency([
+      { id: 'p1', forward: 'A', swapped: 'A' },
+      { id: 'p2', forward: 'A', swapped: 'B' },
+      { id: 'p3', forward: 'B', swapped: 'B' },
+      { id: 'p4', forward: 'B', swapped: 'A' },
+    ])
+    expect(biased.ok).toBe(false)
+    expect(biased.verdict).toBe(JUDGE_VERDICT_REJECT)
+    expect(biased.reason).toContain('POSITION_BIAS_INCONSISTENCY')
+    expect(biased.flippedIds).toEqual(['p1', 'p3'])
+
+    // Integrated into evaluateJudgeCalibration: strong TPR/TNR still fails closed if A/B swap is biased
+    const rejectedCalib = evaluateJudgeCalibration({
+      candidate: { tp: 38, fn: 2, tn: 37, fp: 3 },
+      targetModelId: 'deepseek-chat-2026-11',
+      judgeModelId: 'claude-sonnet-4-5-20250929',
+      promptText: cleanPrompt,
+      orderSwapPairs: [
+        { id: 'p1', forward: 'A', swapped: 'A' },
+        { id: 'p2', forward: 'A', swapped: 'B' },
+      ],
+    })
+    expect(rejectedCalib.verdict).toBe(JUDGE_VERDICT_REJECT)
+    expect(rejectedCalib.reasons.some(r => r.startsWith('POSITION_BIAS_INCONSISTENCY:'))).toBe(true)
+    expect(rejectedCalib.blockingPrAllowed).toBe(false)
+
+    // Empty set fails closed
+    expect(evaluateOrderSwapConsistency([]).ok).toBe(false)
   })
 })
