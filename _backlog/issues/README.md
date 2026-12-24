@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261224-gap-remediation-campaign.md](261224-gap-remediation-campaign.md) | Task | 待落地 | 15 维健康度体检 GAP 全面弥补专项（S1–S7：封堵 3 条破壁、清零 MUST HANDLE、L1 断根、基线 TTL、去 sleep 与校准 L4 Eval） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

@@ -1,16 +1,17 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-24
+closed: 2026-12-24
 ---
 
 # 收口：15 维体检 GAP 全面弥补专项（S1–S7）
 
-> 立卡：2026-12-24 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-24 ｜ 结案：2026-12-24 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent ｜ 可关闭：是
 
 **问题与期望结果：** 2026-12-24 对 commit `00c11c5` 执行 15 维健康度与防腐体检（视角 A / L1 漏斗）发现 2 项红灯（#13 历史复发流与前提熔断、#15 L4 概率行为防线）与 9 项黄灯，并实证 3/3 定向破壁成立（M4 `if` 折叠漏 14 处、M3 动态 fs/`rmSync` 逃逸、`pre-push` 高危面门禁未入 CI 且漏返工热点）、`rule:enforcement` 退出码 1（3 条 MUST HANDLE）、5 份无到期基线 863 项永久豁免及 `eval --audit-only` 滞后 370 提交假绿。用户明确要求自主推进全面弥补全部 GAP。
-**当前情况：** 已完成 15 维只读取证与 3 条破壁核查，确认所有既有 ADR 边界（Gate 1–16 闭集、Gate 13–16 词法冻结、`vendor/dsh` 严格只读、Eval 保持 opt-in 不阻塞普通代码 PR）。
-**未决问题：** 落地后需通过全量 `pnpm check`、`pnpm probe:gates`、`pnpm rule:enforcement`、`pnpm eval -- --mode replay --metamorphic`、`pnpm cdp:journeys`、`pnpm walk:dirty` 与 `pnpm e2e:release` 验证。
-**下一步：** 按 `## 切片台账` 顺序推进 S1–S7，每片垂直交付（代码 + 负例/域测试 + 契约），高危切片执行 fresh-context 对抗复核，全部绿灯后归档收口。
+**当前情况：** S1–S7 全部落地并经全量地板验真（含 S1/S3/S4 独立 fresh-context 4-shot 对抗复核与原地修绿）：3 条破壁全部封死并经先红后绿负例验证；`rule:enforcement` 退出码 0（0 MUST HANDLE）；M6/M2/M13 完成 L1 结构断根与熔断；5 份棘轮基线全部带 `_meta` TTL 且 `src/client/` 零 `as never`；`webui-ux-walk.ts` 消除固定 `sleep`；零 stub 真 DSH Web-plane 接缝测试落地；L4 Eval 消灭 370 提交滞后假绿、补齐 2 例不相关负向控制与 A/B 换序位置偏置校验并接入 `e2e.yml` 定时任务。
+**未决问题：** 无。
+**下一步：** 已归档收口。
 
 ## 外部结果三要素
 
@@ -20,7 +21,7 @@ opened: 2026-12-24
 
 ## 已知与未决
 
-- **历史 ADR 与否决边界核对**：已核 [`docs/policy.md`](../../docs/policy.md)、[`docs/testing.md`](../../docs/testing.md)、[`notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md`](../../notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md)、[`notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md`](../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) 与 [`_backlog/triggers.md`](../triggers.md)：
+- **历史 ADR 与否决边界核对**：已核 [`docs/policy.md`](../../../docs/policy.md)、[`docs/testing.md`](../../../docs/testing.md)、[`notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md`](../../../notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md)、[`notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md`](../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) 与 [`_backlog/triggers.md`](../../triggers.md)：
   1. 不新增 Gate 17/18，新 AST/边界守卫挂在现有 Gate 2、`checks/test/lanes.ts` 与 `tests/checks/protection-floor.test.ts`；
   2. 不扩容 Gate 13–16 词法规则；
   3. 严禁修改 `vendor/dsh/`；
@@ -51,7 +52,7 @@ opened: 2026-12-24
 | S4 | 5 份基线 TTL 元数据化、客户端状态互斥联合化与历史基线/`roundN-*` 减债 | 已完成 | 5 份棘轮基线全部补齐 `_meta`（reason/owner/approver/expires）并在 Gate 2 / `lanes.ts` / 生成器强校验（禁 `__proto__` 与非法日期）；`SlotComponent` 消除 `src/client/` 全部 19 处 `as never` 且 Gate 2 禁增；`projectCabinetLifecycle` / `project*State` 互斥联合并接入 6 处客户端视图；合并 2 份 `roundN-*` 套件（74→72、BUG 标题 657→654）；fresh-context 4-shot 审出 2 P1 + 3 P2 全修绿（7 套件 148/148 + Gate 2 + 5 工程 typecheck + 0 告警 lint + 0 克隆 dup） |
 | S5 | 清理 `webui-ux-walk.ts` 固定 `sleep` 为条件等待 + 真实 DSH Controller 宿主接缝 spec | 已完成 | `probes/cdp/probe-utils.ts` 新增 `waitForCondition`、`webui-ux-walk.ts` 全量消除固定 `sleep`/`wait` 改用条件轮询 + `waitForLayoutStable`（`pnpm walk:dirty` 18/18 真 Chrome 绿）；新增 `tests/host/cabinet-real-controller-seams.spec.ts`（零 stub 真启 DSH Web 平面 `sessionController`/`workspaceRegistry`/`sessionQuery`/`schedule`/`cabinet-roster`，3/3 绿；Gate 2 + 5 工程 typecheck + 0 告警 lint + 0 克隆 dup） |
 | S6 | 校准 L4 Eval（SHA 漂移拦截 + 不相关负向控制 + A/B 换序校验 + 定时 `e2e.yml` + 刷新 pins） | 已完成 | `config-audit.ts` 新增 `evalPinStalenessProblems`（提示词面变动或 code_sha 漂移超限即红，`--allow-stale-pins` 显式放行）与 `requireNegativeControls`（强制 >=2 例只读无考场词负向控制）；新增 `cluster_unrelated_negative_controls.yaml`（2 例）；`judge-calibration.ts` 新增 `evaluateOrderSwapConsistency` 盲测 A/B 换序位置偏置拦截；刷新 `suite.yaml` pins 至 `5ccaf32`；`.github/workflows/e2e.yml` 接入定时 `eval --mode live --repeat 3`；`eval --audit-only` + `eval --mode replay --metamorphic`(37/37 `pass^3=1.00`, 6/6 MR0 0% flaky) + 31/31 单测 + 5 工程 typecheck + 0 告警 lint + 0 克隆 dup |
-| S7 | 刷新 `_dist/安装手册.md`、全量门禁/CDP/发版冒烟验收、15 维复评与归档收口 | 待开始 | — |
+| S7 | 刷新 `_dist/安装手册.md`、全量门禁/CDP/发版冒烟验收、15 维复评与归档收口 | 已完成 | `pnpm docs:atlas` 同步图谱；`pnpm export-dist` 刷新 `_dist/安装手册.md`；`pnpm verify` 17/17、`pnpm rule:enforcement` 0 MUST HANDLE、`pnpm probe:gates` 29/29、全量 Vitest `1519/1519`（201 文件）、`pnpm cdp:journeys` 12/12（`approvalAsks=0`）、`pnpm walk:dirty` 18/18、`pnpm eval -- --mode replay --metamorphic` 37/37（`pass^3=1.00`）、`pnpm e2e:release` 9/9 全绿；`vendor/dsh` 严格零改动 |
 
 ## 关闭条件
 
