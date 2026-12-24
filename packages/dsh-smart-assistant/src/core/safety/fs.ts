@@ -9,7 +9,7 @@
  * @module src/core/safety/fs
  */
 
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { atomicWriteFile } from './atomic-write.ts'
 import { ABSENT, escaped, ok, unreadable, type ReadResult } from './result.ts'
@@ -159,6 +159,38 @@ export class SafeBoundaryFs {
       return ok(undefined)
     } catch (error) {
       return unreadable(`cannot remove ${path}: ${reasonOf(error)}`)
+    }
+  }
+
+  /** Remove a directory inside the root only if it exists, is not a symlink, and is atomically empty. */
+  removeEmptyDir(path: RelativePath): ReadResult<boolean> {
+    const target = this.statEntryNoFollow(path, 'the directory is a symbolic link')
+    if (target.kind !== 'ok') return target
+    if (target.value === undefined) return ok(false)
+    try {
+      const info = lstatSync(target.value, { throwIfNoEntry: false })
+      if (info === undefined) return ok(false)
+      if (info.isSymbolicLink()) return this.escapedBy(path, 'the directory is a symbolic link')
+      if (!info.isDirectory()) return unreadable(`${path} is not a directory`)
+      rmdirSync(target.value)
+      return ok(true)
+    } catch (error) {
+      const code = codeOf(error)
+      if (code === 'ENOENT' || code === 'ENOTEMPTY' || code === 'EEXIST') return ok(false)
+      return unreadable(`cannot remove empty directory ${path}: ${reasonOf(error)}`)
+    }
+  }
+
+  /** Remove a non-symlink directory tree contained inside the root. */
+  removeTree(path: RelativePath): ReadResult<void> {
+    const target = this.statEntryNoFollow(path, 'the directory is a symbolic link')
+    if (target.kind !== 'ok') return target
+    if (target.value === undefined) return ABSENT
+    try {
+      rmSync(target.value, { recursive: true, force: true })
+      return ok(undefined)
+    } catch (error) {
+      return unreadable(`cannot remove directory tree ${path}: ${reasonOf(error)}`)
     }
   }
 

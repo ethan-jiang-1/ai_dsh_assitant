@@ -4,7 +4,7 @@
  *
  * @module dsh-smart-assistant/host/routes/state-and-seat
  */
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -18,7 +18,6 @@ import {
   RevisionConflictError,
   SEAT_ID_RE,
   SEAT_MANIFEST_FILE,
-  atomicWriteFileSync,
   cloneSeatSafe,
   computeMemoryPromptBudget,
   effectiveCapabilityRotationSignature,
@@ -38,7 +37,6 @@ import {
   validateSeatKnowledge,
   writeSeatYaml,
   type AuthorizedDir,
-  loadMemoryProposals,
   type CabinetManifest,
   type CabinetPresetId,
   type ClearanceLevel,
@@ -49,6 +47,11 @@ import {
   type SeatRoutingContract,
   type SeatSpec,
 } from '../../core/index.ts'
+import {
+  rollbackSeatArtifactsOnDisk,
+  stageSeatArtifacts,
+  type SeatArtifactSnapshot,
+} from '../host-fs-gateway.ts'
 import { cabinetLogger } from '../observability.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
@@ -60,8 +63,7 @@ import {
   readBrainFile,
   readJsonBody,
   routeErrorResponse,
-  selectActiveMemoryProposals,
-  selectMemoryProposalHistory,
+  selectMemoryProposalView,
 } from './shared.ts'
 
 const PRESETS = new Set<CabinetPresetId>(['cabinet-general', 'cabinet-external', 'cabinet-sealed'])
@@ -222,33 +224,9 @@ function seatCandidateRejection(candidate: unknown): string | undefined {
   return `refusing to write invalid cabinet.yaml: ${validated.kind === 'corrupt' ? validated.reason : validated.kind}`
 }
 
-interface SeatArtifactSnapshot {
-  readonly advisorDir: string
-  readonly dirExisted: boolean
-  readonly files: readonly { readonly path: string; readonly previous: string | undefined }[]
-}
-
-/** Stage `<cabinetHome>/advisors/<id>/*`, remembering prior bytes so a failed commit can undo it. */
-function writeSeatArtifacts(advisorDir: string, files: Readonly<Record<string, string>>): SeatArtifactSnapshot {
-  const dirExisted = existsSync(advisorDir)
-  mkdirSync(advisorDir, { recursive: true })
-  const snapshots: Array<{ path: string; previous: string | undefined }> = []
-  for (const [name, content] of Object.entries(files)) {
-    const path = join(advisorDir, name)
-    const previous = existsSync(path) ? readFileSync(path, 'utf8') : undefined
-    atomicWriteFileSync(path, content)
-    snapshots.push({ path, previous })
-  }
-  return { advisorDir, dirExisted, files: snapshots }
-}
-
-function rollbackSeatArtifacts(ctx: Context, seatId: string, snapshot: SeatArtifactSnapshot): void {
+function rollbackSeatArtifacts(ctx: Context, host: CabinetHostService, seatId: string, snapshot: SeatArtifactSnapshot): void {
   try {
-    for (const file of snapshot.files) {
-      if (file.previous === undefined) rmSync(file.path, { force: true })
-      else atomicWriteFileSync(file.path, file.previous)
-    }
-    if (!snapshot.dirExisted) rmSync(snapshot.advisorDir, { recursive: true, force: true })
+    rollbackSeatArtifactsOnDisk(host.dataDir, snapshot)
   } catch (err) {
     cabinetLogger(ctx, 'routes').error(`seat artifact rollback failed for seat=${seatId}: ${errorMessage(err)}`)
   }
@@ -269,17 +247,16 @@ async function commitNewSeatWithArtifacts(params: {
   const candidate = { ...manifest, seats: connected.seats }
   const rejection = seatCandidateRejection(candidate)
   if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
-  const advisorDir = join(host.dataDir, 'advisors', newSeat.id)
   let snapshot: SeatArtifactSnapshot
   try {
-    snapshot = writeSeatArtifacts(advisorDir, stagedFiles)
+    snapshot = stageSeatArtifacts(host.dataDir, newSeat.id, stagedFiles)
   } catch (err) {
     return jsonRes({ ok: false, error: errorMessage(err) }, 500)
   }
   try {
     host.commitManifest(candidate, manifest.revision)
   } catch (err) {
-    rollbackSeatArtifacts(ctx, newSeat.id, snapshot)
+    rollbackSeatArtifacts(ctx, host, newSeat.id, snapshot)
     if (err instanceof RevisionConflictError) throw err
     return jsonRes({ ok: false, error: errorMessage(err) }, 500)
   }
@@ -365,11 +342,9 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const primarySeatId = resolvePrimarySeat(manifest)?.id
   const activeDispatches = roster.getActiveDispatches()
   const recentDispatches = roster.getDispatches().slice(-10).reverse()
-  const memoryProposalsError = loadMemoryProposals(host.dataDir).kind !== 'ok'
-  const memoryProposals = selectActiveMemoryProposals(host.dataDir)
   // BUG-112: provenance survives the transient receipt — the panel reads the full recent history,
   // so「为什么记这个」still answers hours later instead of expiring after 10 minutes.
-  const memoryProposalHistory = selectMemoryProposalHistory(host.dataDir)
+  const { memoryProposals, memoryProposalHistory, memoryProposalsError } = selectMemoryProposalView(host.dataDir)
   const inboxArrivals = roster.getInboxArrivals()
   const ignoredInboxFiles = roster.getIgnoredInboxFiles()
 
@@ -509,7 +484,9 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const userRead = readBrainFile(brainBoundary, 'USER.md')
   const sharedRead = readBrainFile(brainBoundary, 'shared/MEMORY.md')
   const memoryBudget = computeMemoryPromptBudget(
+    // fail-open-ok: read-only prompt budget projection never writes back | owner: cabinet-host | expires: 2027-06-30
     userRead.kind === 'ok' ? userRead.content : '',
+    // fail-open-ok: read-only prompt budget projection never writes back | owner: cabinet-host | expires: 2027-06-30
     sharedRead.kind === 'ok' ? sharedRead.content : '',
   )
   const dream = ctx.get('cabinetDream')

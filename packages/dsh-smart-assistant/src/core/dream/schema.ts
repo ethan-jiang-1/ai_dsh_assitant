@@ -5,7 +5,7 @@
  * @module src/core/dream/schema
  */
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
@@ -353,8 +353,10 @@ export function saveDreamRun(dataDir: string, run: DreamRunRecord): void {
 export function listDreamRuns(dataDir: string): readonly DreamRunRecord[] {
   const boundary = openDataDirIfPresent(dataDir)
   const dirRel = asRelativePath(DREAM_RUNS_DIR)
+  // fail-open-ok: read-only listing of dream runs (never written back directly) | owner: cabinet-core | expires: 2027-06-30
   if (boundary === undefined || dirRel.kind !== 'ok') return []
   const listed = boundary.list(dirRel.value)
+  // fail-open-ok: read-only listing of dream runs (absent dir or unreadable returns empty list) | owner: cabinet-core | expires: 2027-06-30
   if (listed.kind !== 'ok') return []
   const out: DreamRunRecord[] = []
   for (const name of listed.value) {
@@ -388,7 +390,9 @@ export function saveDreamStaging(dataDir: string, plan: DreamStagingPlan): void 
 /** Remove a completed/obsolete staging plan from `shared/dream/staging/<runId>.json`. */
 export function deleteDreamStaging(dataDir: string, runId: string): void {
   const cleanId = safeIdOrThrow(runId, 'staging')
-  rmSync(join(resolve(dataDir), DREAM_STAGING_DIR, `${cleanId}.json`), { force: true })
+  const boundary = openDataDirIfPresent(dataDir)
+  const rel = asRelativePath(`${DREAM_STAGING_DIR}/${cleanId}.json`)
+  if (boundary !== undefined && rel.kind === 'ok') boundary.remove(rel.value)
 }
 
 /** Load a single write-facade apply record from `shared/dream/applies/<opId>.json`. */
@@ -413,8 +417,10 @@ export function saveMemoryApply(dataDir: string, record: MemoryApplyRecord): voi
 export function listMemoryApplies(dataDir: string): readonly MemoryApplyRecord[] {
   const boundary = openDataDirIfPresent(dataDir)
   const dirRel = asRelativePath(DREAM_APPLIES_DIR)
+  // fail-open-ok: read-only memory apply listing (prune checks rawApplyFileCount) | owner: cabinet-core | expires: 2027-06-30
   if (boundary === undefined || dirRel.kind !== 'ok') return []
   const listed = boundary.list(dirRel.value)
+  // fail-open-ok: read-only memory apply listing (prune checks rawApplyFileCount) | owner: cabinet-core | expires: 2027-06-30
   if (listed.kind !== 'ok') return []
   const out: MemoryApplyRecord[] = []
   for (const name of listed.value) {
@@ -627,6 +633,7 @@ export function pruneDreamRetention(dataDir: string, nowIso = new Date().toISOSt
       rawApplyFileCount = -1
     }
   }
+  const boundary = openDataDirIfPresent(dataDir)
   const applies = listMemoryApplies(dataDir)
   const sawUnparsedApply = rawApplyFileCount < 0 || applies.length < rawApplyFileCount
   const keptSnapshotNames = new Set<string>()
@@ -635,18 +642,20 @@ export function pruneDreamRetention(dataDir: string, nowIso = new Date().toISOSt
     const ts = Date.parse(rec.updatedAt || rec.createdAt)
     const expired = !isProtectedStatus && Number.isFinite(ts) && ts < applyCutoffMs
     if (expired) {
-      rmSync(join(appliesDir, `${rec.opId}.json`), { force: true })
+      const applyRel = asRelativePath(`${DREAM_APPLIES_DIR}/${rec.opId}.json`)
+      if (boundary !== undefined && applyRel.kind === 'ok') boundary.remove(applyRel.value)
     } else {
       const snapName = rec.beforeSnapshot.split('/').pop()
       if (snapName !== undefined && snapName !== '') keptSnapshotNames.add(snapName)
     }
   }
   const snapDir = join(resolve(dataDir), DREAM_SNAPSHOTS_DIR)
-  if (!sawUnparsedApply && existsSync(snapDir)) {
+  if (!sawUnparsedApply && boundary !== undefined && existsSync(snapDir)) {
     try {
       for (const file of readdirSync(snapDir)) {
         if (file.endsWith('.txt') && !keptSnapshotNames.has(file)) {
-          rmSync(join(snapDir, file), { force: true })
+          const snapRel = asRelativePath(`${DREAM_SNAPSHOTS_DIR}/${file}`)
+          if (snapRel.kind === 'ok') boundary.remove(snapRel.value)
         }
       }
     } catch {
@@ -658,7 +667,8 @@ export function pruneDreamRetention(dataDir: string, nowIso = new Date().toISOSt
   const runs = listDreamRuns(dataDir)
   const terminal = runs.filter(r => r.status === 'completed' || r.status === 'empty' || r.status === 'failed')
   for (const staleRun of terminal.slice(DREAM_TERMINAL_RUNS_LIMIT)) {
-    rmSync(join(resolve(dataDir), DREAM_RUNS_DIR, `${staleRun.runId}.json`), { force: true })
+    const runRel = asRelativePath(`${DREAM_RUNS_DIR}/${staleRun.runId}.json`)
+    if (boundary !== undefined && runRel.kind === 'ok') boundary.remove(runRel.value)
     deleteDreamStaging(dataDir, staleRun.runId)
   }
 

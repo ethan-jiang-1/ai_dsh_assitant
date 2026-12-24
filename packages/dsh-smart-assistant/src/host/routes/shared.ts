@@ -136,25 +136,18 @@ export async function writeBrainFile(
   }
 }
 
-/** BUG-112 + D3: preserve all live `applied` provenance records plus newest historical records. */
-export function selectMemoryProposalHistory(dataDir: string): readonly MemoryProposalRecord[] {
-  const loaded = loadMemoryProposals(dataDir)
-  if (loaded.kind !== 'ok') return []
-  const records = loaded.value
+function projectMemoryProposalHistory(records: readonly MemoryProposalRecord[]): readonly MemoryProposalRecord[] {
   const tailIndices = new Set<number>()
   const start = Math.max(0, records.length - MEMORY_HISTORY_LIMIT)
   for (let i = start; i < records.length; i += 1) tailIndices.add(i)
   return records.filter((p, i) => p.status === 'applied' || tailIndices.has(i))
 }
 
-/** Dual-bucket active proposal selector: `decision` & recent receipts + bounded `optional` items. */
-export function selectActiveMemoryProposals(dataDir: string): readonly MemoryProposalRecord[] {
-  const loaded = loadMemoryProposals(dataDir)
-  if (loaded.kind !== 'ok') return []
+function projectActiveMemoryProposals(records: readonly MemoryProposalRecord[]): readonly MemoryProposalRecord[] {
   const now = Date.now()
   const primaryItems: MemoryProposalRecord[] = []
   const optionalItems: MemoryProposalRecord[] = []
-  for (const p of loaded.value) {
+  for (const p of records) {
     if (p.status === 'pending') {
       if (p.attention === 'optional') optionalItems.push(p)
       else primaryItems.push(p)
@@ -166,4 +159,31 @@ export function selectActiveMemoryProposals(dataDir: string): readonly MemoryPro
     }
   }
   return [...primaryItems, ...optionalItems.slice(-6)]
+}
+
+export interface MemoryProposalView {
+  readonly memoryProposals: readonly MemoryProposalRecord[]
+  readonly memoryProposalHistory: readonly MemoryProposalRecord[]
+  readonly memoryProposalsError: boolean
+}
+
+/**
+ * Single-read fail-observable selector for active & historical memory proposals.
+ * Never hides a corrupt/unreadable ledger behind an unflagged empty list: callers always receive
+ * `memoryProposalsError: true` alongside empty arrays so the UI surfaces an explicit error banner.
+ */
+export function selectMemoryProposalView(dataDir: string): MemoryProposalView {
+  const loaded = loadMemoryProposals(dataDir)
+  if (loaded.kind !== 'ok') {
+    return {
+      memoryProposals: [],
+      memoryProposalHistory: [],
+      memoryProposalsError: true,
+    }
+  }
+  return {
+    memoryProposals: projectActiveMemoryProposals(loaded.value),
+    memoryProposalHistory: projectMemoryProposalHistory(loaded.value),
+    memoryProposalsError: false,
+  }
 }

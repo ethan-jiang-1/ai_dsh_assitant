@@ -5,24 +5,23 @@
  * @module dsh-smart-assistant/host/seat-lifecycle
  */
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   RevisionConflictError,
   ensureDeskBoundaryMarker,
+  ensureWorkspaceDirectory,
   executeDeskRelocation,
   executeSeatRotation,
-  isInsideDir,
   resolvePrimarySeat,
-  resolveCanonicalSync,
   validateDeskDir,
   type SeatRotationOutcome,
   type SeatSpec,
 } from '../core/index.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
+import { migrateDeskContents } from './host-fs-gateway.ts'
+export { migrateDeskContents } from './host-fs-gateway.ts'
 import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import { RELOCATE_CONSOLIDATE_TIMEOUT_MS } from './roster-shared.ts'
 import {
@@ -115,7 +114,7 @@ export class SeatLifecycleCoordinator {
     let manifest = host.getManifest()
     if (manifest.seats.length === 0) return
 
-    mkdirSync(host.deskDir, { recursive: true })
+    ensureWorkspaceDirectory(host.deskDir)
     ensureDeskBoundaryMarker(host.deskDir)
     const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
 
@@ -262,7 +261,7 @@ export class SeatLifecycleCoordinator {
       return initial.currentSessionId
     }
 
-    mkdirSync(host.deskDir, { recursive: true })
+    ensureWorkspaceDirectory(host.deskDir)
     ensureDeskBoundaryMarker(host.deskDir)
     const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
     const preSid = SessionId(`session-${randomUUID()}`)
@@ -314,8 +313,8 @@ export class SeatLifecycleCoordinator {
   private async pruneStaleCabinetWorkspaces(keepWorkspaceId: string): Promise<void> {
     const wsReg = this.ctx.workspaceRegistry as unknown as {
       list?: () => readonly { readonly id: unknown; readonly title?: string; readonly sessionIds?: readonly unknown[] }[]
-      delete?: (id: never) => Promise<boolean>
-      unpinSession?: (id: never) => Promise<unknown>
+      delete?: (id: unknown) => Promise<boolean>
+      unpinSession?: (id: unknown) => Promise<unknown>
       archivedSessionIds?: readonly unknown[]
       pinnedSessionIds?: readonly unknown[]
     }
@@ -334,13 +333,19 @@ export class SeatLifecycleCoordinator {
       if (typeof wsReg.unpinSession === 'function') {
         for (const sid of sids) {
           if (sid !== primarySid && pinned.has(sid)) {
-            await wsReg.unpinSession(SessionId(sid) as never).catch(() => false)
+            await wsReg.unpinSession(SessionId(sid)).catch((err: unknown) => {
+              this.log.warn(`failed to unpin stale session=${sid}: ${err instanceof Error ? err.message : String(err)}`)
+              return false
+            })
           }
         }
       }
       if (wsId === keepWorkspaceId || typeof wsReg.delete !== 'function') continue
       if (!sids.some(sid => activeSeatSids.has(sid)) && sids.every(sid => archived.has(sid))) {
-        await wsReg.delete(ws.id as never).catch(() => false)
+        await wsReg.delete(ws.id).catch((err: unknown) => {
+          this.log.warn(`failed to delete stale workspace=${wsId}: ${err instanceof Error ? err.message : String(err)}`)
+          return false
+        })
       }
     }
   }
@@ -480,7 +485,7 @@ export class SeatLifecycleCoordinator {
       if (!check.ok || check.canonicalPath === undefined) {
         throw new Error(check.error ?? `Invalid desk directory: ${destDir}`)
       }
-      mkdirSync(check.canonicalPath, { recursive: true })
+      ensureWorkspaceDirectory(check.canonicalPath)
       ensureDeskBoundaryMarker(check.canonicalPath)
 
       const canonicalTarget = check.canonicalPath
@@ -593,7 +598,7 @@ export class SeatLifecycleCoordinator {
       }
     }
 
-    mkdirSync(canonicalPath, { recursive: true })
+    ensureWorkspaceDirectory(canonicalPath)
     this.lastDeskMigration = this.migrateDeskContents(host.deskDir, canonicalPath)
     ensureDeskBoundaryMarker(canonicalPath)
     let targetWorkspaceId: string | undefined
@@ -636,53 +641,4 @@ export class SeatLifecycleCoordinator {
     })
     return outcomes
   }
-}
-
-/**
- * Copy the desk contents into a new desk without overwriting anything there (BUG-437). Symlinks
- * and non-file entries count as skipped; the old desk stays as a recoverable snapshot.
- *
- * Both roots are canonicalized before the containment check so host path aliases (macOS
- * `/var` -> `/private/var`) cannot turn a nested target into `sub/sub/...` recursion (BUG-713).
- *
- * @param oldDeskDir - Current desk directory (may be an un-canonicalized host spelling).
- * @param newDeskDir - Destination desk directory.
- * @returns Counts of copied files and skipped (symlink/conflict) entries.
- */
-export function migrateDeskContents(
-  oldDeskDir: string,
-  newDeskDir: string,
-): { readonly migratedFiles: number; readonly skippedConflicts: number } {
-  const sourceRoot = resolveCanonicalSync(oldDeskDir, oldDeskDir)
-  const targetRoot = resolveCanonicalSync(newDeskDir, newDeskDir)
-  if (sourceRoot === targetRoot || !existsSync(sourceRoot)) return { migratedFiles: 0, skippedConflicts: 0 }
-  let migratedFiles = 0
-  let skippedConflicts = 0
-  const fold = (value: string): string =>
-    process.platform === 'darwin' || process.platform === 'win32' ? value.toLowerCase() : value
-  const targetInsideSource = isInsideDir(fold(targetRoot), fold(sourceRoot))
-  const walk = (rel: string): void => {
-    const src = join(sourceRoot, rel)
-    const dst = join(targetRoot, rel)
-    // Never recurse into a target nested inside the source desk.
-    if (targetInsideSource && isInsideDir(fold(src), fold(targetRoot))) return
-    let stat: ReturnType<typeof lstatSync>
-    try { stat = lstatSync(src) } catch { return }
-    if (stat.isSymbolicLink()) { skippedConflicts += 1; return }
-    if (stat.isDirectory()) {
-      mkdirSync(dst, { recursive: true })
-      for (const name of readdirSync(src)) walk(rel === '' ? name : join(rel, name))
-      return
-    }
-    if (!stat.isFile()) { skippedConflicts += 1; return }
-    if (existsSync(dst)) { skippedConflicts += 1; return }
-    mkdirSync(dirname(dst), { recursive: true })
-    copyFileSync(src, dst)
-    migratedFiles += 1
-  }
-  for (const name of readdirSync(sourceRoot)) {
-    if (name === '.cabinet-desk') continue
-    walk(name)
-  }
-  return { migratedFiles, skippedConflicts }
 }

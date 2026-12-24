@@ -18,8 +18,8 @@
  * @module src/core/growth/proposals
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { extname, join, basename, resolve, sep } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { dirname, extname, join, basename, resolve, sep } from 'node:path'
 import { Document, parse as parseYaml, Scalar, stringify as stringifyYaml } from 'yaml'
 import {
   PROMPT_INJECTION_RE,
@@ -638,19 +638,18 @@ export function applySkillProposalOnDisk(
   }
 }
 
-function removeFileAndEmptyParent(absPath: string): void {
-  try {
-    const st = lstatSync(absPath, { throwIfNoEntry: false })
-    if (st === undefined || st.isSymbolicLink() || !st.isFile()) return
-  } catch {
-    return
-  }
-  rmSync(absPath, { force: true })
-  const dir = resolve(absPath, '..')
-  try {
-    if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
-  } catch {
-    // ignore cleanup error
+function removeFileAndEmptyParent(dataDir: string, relPath: string): void {
+  const opened = SafeBoundaryFs.open({ root: resolve(dataDir), label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return
+  const rel = asRelativePath(relPath)
+  if (rel.kind !== 'ok') return
+  const resolved = opened.value.resolveRegularFile(rel.value)
+  if (resolved.kind !== 'ok') return
+  opened.value.remove(rel.value)
+  const parentRelStr = dirname(rel.value).replaceAll('\\', '/')
+  if (parentRelStr !== '' && parentRelStr !== '.') {
+    const parentRel = asRelativePath(parentRelStr)
+    if (parentRel.kind === 'ok') opened.value.removeEmptyDir(parentRel.value)
   }
 }
 
@@ -677,7 +676,7 @@ export function revertSkillProposalOnDisk(
     mkdirSync(resolve(absPath, '..'), { recursive: true })
     atomicWriteFileSync(absPath, proposal.previousContent)
   } else {
-    removeFileAndEmptyParent(absPath)
+    removeFileAndEmptyParent(dataDir, relPath)
   }
   return {
     ok: true,
@@ -703,7 +702,7 @@ export function pruneLearnedSkillOnDisk(
     return { ok: false, reason: `Skill prune target is not a regular file: "${relPath}".` }
   }
   const prevContent = prevStat !== undefined ? readFileSync(absPath, 'utf8') : undefined
-  removeFileAndEmptyParent(absPath)
+  removeFileAndEmptyParent(dataDir, relPath)
   return {
     ok: true,
     record: {

@@ -12,10 +12,10 @@
     "6cf64ee0ba80f44d3e759908b1bdb2e5aee6d9cfd1ca1e8c9ae11c1244b0be2b": 1
   },
   "packages/dsh-smart-assistant/src/core/dream/schema.ts": {
-    "efa668a645cc2a7d80725ae3d0f041305b7029cb9ad579aabcb4772e14eb0065": 1
+    "0977b42fc1e774b13381c872b56ee56e2c32a544d6f814fbd6add26a22836d2d": 1
   },
   "packages/dsh-smart-assistant/src/core/growth/proposals.ts": {
-    "d5e1b51c5932726313a4c581ee553a92c250ae83d7f10a56c0dc0145080919d3": 1
+    "1ea05e666fb23767f475999a03fc2f94c214d27cd62ef2e1b7b083933b9a6008": 1
   },
   "packages/dsh-smart-assistant/src/core/growth/telemetry.ts": {
     "46b9e55080bc0d76a717ef68cdbb7954a573fc84dfd299f1d956334a7cd8978b": 1
@@ -36,7 +36,7 @@
     "00c63290c742932261454b49ea0778573112d1a4989069fcd1c2861f839e2bd6": 1
   },
   "packages/dsh-smart-assistant/src/core/knowledge/index-engine.ts": {
-    "a1449ae8863c4f8d3e26266239463a8b9d2776e3bb3d4d0156e30f30b9bf2924": 1
+    "f9e8f56b6aaa03cd21fb2c497ca091d6a34e80571378557557048c29ccaa9be2": 1
   },
   "packages/dsh-smart-assistant/src/core/knowledge/ingest-target.ts": {
     "611d7c857961a3e792f27172294843f1a3f968c09614bd6f944a9e7797b8e56b": 1
@@ -75,7 +75,7 @@
     "a45d2c257513ae4f125c387c5f1b2e7a58efe2f338a476d69633f1245e05f645": 1
   },
   "packages/dsh-smart-assistant/src/host/growth-coordinator.ts": {
-    "b4fc20b91b69fbd44ba22894931cfff68f0ddac0c4e60395196e3d7ab39b653f": 1
+    "ec79fd4171f3ebb33752c777beaf5cb128287e3bf1890ea6c9a5418f3cc58e03": 1
   },
   "packages/dsh-smart-assistant/src/host/ifc-hooks.ts": {
     "65563d8b503c0d3ae806be5fa36218f7fb2bca1656a78d119d16d24bf35e0ac2": 1
@@ -93,16 +93,13 @@
     "66cd9a10ef15d8ca013e4ab3e68705c9c443192919a9bb504c732e6224033f50": 1
   },
   "packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts": {
-    "173d627b3fc8380d6f7b2034283daa6e035b7ee973741ccf325e1737da08e736": 1
+    "86d4baf160029daf0f479035d85ae207d2d8cc757987fabc1a9fe056faa8d8ad": 1
   },
   "packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts": {
     "46b9e55080bc0d76a717ef68cdbb7954a573fc84dfd299f1d956334a7cd8978b": 1
   },
   "packages/dsh-smart-assistant/src/host/routine-coordinator.ts": {
     "64d0d17bf7c936d98d71f704dc27aa1a281f13f974d8e5e79d1394be4d4de812": 1
-  },
-  "packages/dsh-smart-assistant/src/host/seat-lifecycle.ts": {
-    "000f422c65c0216ec78e8daa81e477ac148c9d927a6f7329120f4e0fdcc600e4": 1
   },
   "packages/dsh-smart-assistant/src/host/service.ts": {
     "9b24e820ad8c4cbbc35feea4f915861c338d5124d2a3a06ba12b399d606e1521": 1

@@ -44,8 +44,7 @@ import {
   readJsonBody,
   resolveEditableBrainKey,
   seatIdFromBrainKey,
-  selectActiveMemoryProposals,
-  selectMemoryProposalHistory,
+  selectMemoryProposalView,
   writeBrainFile,
 } from './shared.ts'
 
@@ -73,7 +72,7 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
     if (canonicalKey === undefined) return jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `File key not allowed: ${rawKey}` }, 403)
     const read = readBrainFile(openBrainBoundary(host, false), canonicalKey)
     if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
-    const content = read.kind === 'ok' ? read.content : ''
+    const content = read.kind === 'absent' ? '' : read.content
     return jsonRes({ ok: true, key: canonicalKey, content, sha256: fileSha256(content) })
   }
   const body = await readJsonBody(request)
@@ -97,7 +96,7 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
     if (boundary === undefined) return jsonRes({ ok: false, errorCode: 'storage_unavailable', error: 'cabinet data directory unavailable.' }, 500)
     const current = readBrainFile(boundary, canonicalKey)
     if (current.kind === 'refused') return jsonRes({ ok: false, error: current.error }, current.status)
-    const currentText = current.kind === 'ok' ? current.content : ''
+    const currentText = current.kind === 'absent' ? '' : current.content
     if (expectedSha256 !== undefined && fileSha256(currentText) !== expectedSha256) {
       return jsonRes({ ok: false, errorCode: 'file_modified', error: `${canonicalKey} changed on disk while editing; reload before saving.` }, 409)
     }
@@ -217,7 +216,7 @@ function openEditableBrainTarget(
   if (read.kind === 'refused') {
     return { ok: false, response: jsonRes({ ok: false, error: read.error }, read.status) }
   }
-  return { ok: true, canonicalKey, boundary, currentText: read.kind === 'ok' ? read.content : '' }
+  return { ok: true, canonicalKey, boundary, currentText: read.kind === 'absent' ? '' : read.content }
 }
 
 export async function handleMemoryProposal(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
@@ -295,12 +294,14 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
           if (target.opKey !== undefined) addDreamSuppression(host.dataDir, target.opKey, 'dismissed')
           updated = { ...target, status: 'dismissed' }
           saveMemoryProposals(host.dataDir, loaded.value.map((p, i) => (i === idx ? updated : p)))
+          const propView = selectMemoryProposalView(host.dataDir)
           return jsonRes({
             ok: true,
             conflictQueued: true,
             proposal: updated,
             conflict: queued[queued.length - 1],
-            memoryProposals: selectActiveMemoryProposals(host.dataDir),
+            memoryProposals: propView.memoryProposals,
+            memoryProposalsError: propView.memoryProposalsError,
           })
         }
       }
@@ -383,7 +384,7 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
         const boundary = openBrainBoundary(host, false)
         const read = readBrainFile(boundary, canonicalKey)
         if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
-        const current = read.kind === 'ok' ? read.content : ''
+        const current = read.kind === 'absent' ? '' : read.content
         const reverted = revertMemoryBullet(current, target.bullet, target.previousLine)
         // BUG-167: claiming「已撤回」without touching the file is a lie; if the bullet is no longer on
         // disk, say so instead of marking the proposal reverted.
@@ -418,8 +419,7 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
       ok: true,
       proposal: updated,
       ...(applyRecord !== undefined ? { applyRecord } : {}),
-      memoryProposals: selectActiveMemoryProposals(host.dataDir),
-      memoryProposalHistory: selectMemoryProposalHistory(host.dataDir),
+      ...selectMemoryProposalView(host.dataDir),
       ...(facade !== undefined ? { recentMemoryApplies: facade.listRecentApplies(30) } : {}),
     })
   })
@@ -462,8 +462,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
       content: undone.text,
       sha256: undone.sha256,
       record: undone.record,
-      memoryProposals: selectActiveMemoryProposals(host.dataDir),
-      memoryProposalHistory: selectMemoryProposalHistory(host.dataDir),
+      ...selectMemoryProposalView(host.dataDir),
       recentMemoryApplies: facade.listRecentApplies(30),
       ...(conflictsRes.kind === 'ok' ? { conflicts: conflictsRes.value } : {}),
     })
@@ -502,7 +501,8 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
 
     if (itemAction === 'add' && replaces === undefined && isEditableMemoryOnlyKey(canonicalKey)) {
       const read = readBrainFile(openBrainBoundary(host, false), canonicalKey)
-      const currentText = read.kind === 'ok' ? read.content : ''
+      if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+      const currentText = read.kind === 'absent' ? '' : read.content
       const conflicting = findConflictingLine(currentText, bullet)
       if (conflicting !== undefined) {
         return jsonRes({
@@ -579,8 +579,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
       content: applied.text,
       sha256: applied.sha256,
       ...(applied.record !== undefined ? { record: applied.record } : {}),
-      memoryProposals: selectActiveMemoryProposals(host.dataDir),
-      memoryProposalHistory: selectMemoryProposalHistory(host.dataDir),
+      ...selectMemoryProposalView(host.dataDir),
       recentMemoryApplies: facade.listRecentApplies(30),
     })
   })
@@ -734,7 +733,8 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
       sessionId,
     }
     saveMemoryProposals(host.dataDir, [...existing, proposal])
-    return jsonRes({ ok: true, proposal, memoryProposals: selectActiveMemoryProposals(host.dataDir) })
+    const propView = selectMemoryProposalView(host.dataDir)
+    return jsonRes({ ok: true, proposal, memoryProposals: propView.memoryProposals, memoryProposalsError: propView.memoryProposalsError })
   })
 }
 
@@ -767,7 +767,7 @@ export async function handleCommitments(host: CabinetHostService, request: Reque
     const boundary = openBrainBoundary(host, false)
     const read = readBrainFile(boundary, 'shared/commitments.md')
     if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
-    const current = read.kind === 'ok' ? read.content : ''
+    const current = read.kind === 'absent' ? '' : read.content
     const entries = parseCommitmentsMarkdown(current)
     const target = entries.find(entry => entry.id === id)
     if (target === undefined) return jsonRes({ ok: false, error: `Commitment not found: ${id}` }, 404)

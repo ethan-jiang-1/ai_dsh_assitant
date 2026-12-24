@@ -353,7 +353,7 @@ export class MemoryWriteFacade {
         })
         continue
       }
-      const currentText = read.kind === 'ok' ? read.content : ''
+      const currentText = read.kind === 'absent' ? '' : read.content
       const currentHash = sha256TextHex(currentText)
       if (currentHash === rec.beforeHash) {
         saveMemoryApply(dataDir, {
@@ -505,7 +505,7 @@ export class MemoryWriteFacade {
     if (read.kind === 'refused') {
       return { ok: false, status: read.status, error: read.error }
     }
-    const currentText = read.kind === 'ok' ? read.content : ''
+    const currentText = read.kind === 'absent' ? '' : read.content
     const currentSha = sha256TextHex(currentText)
     if (input.expectedSha256 !== undefined && input.expectedSha256 !== currentSha) {
       return {
@@ -669,7 +669,7 @@ export class MemoryWriteFacade {
       ok: true,
       record: rec,
       boundary,
-      currentText: read.kind === 'ok' ? read.content : '',
+      currentText: read.kind === 'absent' ? '' : read.content,
     }
   }
 

@@ -467,17 +467,53 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(pruned).toHaveLength(1)
     expect(pruned[0]).toContain('prune stale entry')
 
-    // The other empty spellings and the inverted condition are all caught.
+    // The other empty spellings, double/template quotes, negated/compound/nested if/else, switch, and inverted conditions are all caught.
     for (const [text, empty] of [
       ["const a = r.kind === 'ok' ? r.value : {}\n", '{}'],
+      ["const a = r.kind === 'ok' ? r.value : ''\n", "''"],
+      ['const a = r.kind === "ok" ? r.value : ""\n', "''"],
       ["const a = r.kind === 'ok' ? r.value : undefined\n", 'undefined'],
       ["const a = r.kind === 'ok' ? r.value : new Map()\n", 'new Map()'],
       ["const a = r.kind !== 'ok' ? [] : r.value\n", '[]'],
+      ["function f(r: any) { if (r.kind !== 'ok') return [] }\n", '[]'],
+      ['function f(r: any) { if (r.kind !== "ok") { return "" } }\n', "''"],
+      ['function f(r: any) { if (r.kind !== `ok`) return [] }\n', '[]'],
+      ["function f(r: any) { if (!(r.kind === 'ok')) return [] }\n", '[]'],
+      ["function f(a: any, b: any) { if (a.kind === 'ok' && b.kind !== 'ok') return [] }\n", '[]'],
+      ["function f(r: any) { if (r.kind !== 'ok') { if (true) return []; log() } }\n", '[]'],
+      ["function f(r: any) { if (r.kind !== 'ok') return }\n", 'undefined'],
+      ["function f(r: any) { if (r.kind === 'ok') return r.value; else return undefined }\n", 'undefined'],
+      ["function f(r: any, flag: boolean) { if (r.kind === 'ok') return r.value; else if (flag) return [] }\n", '[]'],
+      ["function f(r: any) { switch (r.kind) { case 'ok': return r.value; default: return [] } }\n", '[]'],
+      ["function f(r: any) { switch (r.kind) { case 'ok': return r.value; default: { if (true) return [] } } }\n", '[]'],
     ] as const) {
       const hits = collectFailOpenCollapses([{ path: file, text }], today)
-      expect(hits).toHaveLength(1)
-      expect(hits[0]?.empty).toBe(empty)
+      expect(hits, text).toHaveLength(1)
+      expect(hits[0]?.empty, text).toBe(empty)
     }
+
+    // Fail-closed guards (separating absent from corrupt, or unrelated non-ReadResult switches) are NOT flagged.
+    for (const safeText of [
+      "function f(r: any) { if (r.kind !== 'ok' && r.kind !== 'absent') return undefined }\n",
+      "function f(r: any) { switch (r.kind) { case 'ok': return r.value; case 'absent': return []; default: throw new Error('bad') } }\n",
+      "function f(ev: any) { switch (ev.kind) { case 'a': return 1; default: return undefined } }\n",
+    ]) {
+      expect(collectFailOpenCollapses([{ path: file, text: safeText }], today), safeText).toEqual([])
+    }
+
+    // Justified `if` collapse passes when unexpired, and fails when expired or malformed.
+    const justifiedIf = [
+      'function f(r: any) {',
+      '  // fail-open-ok: read-only display fallback | owner: @a | expires: 2027-06-30',
+      "  if (r.kind !== 'ok') return []",
+      '  return r.value',
+      '}',
+    ].join('\n')
+    expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: justifiedIf }], baseline: {}, today })).toEqual([])
+    const expiredIf = justifiedIf.replace('2027-06-30', '2026-01-01')
+    expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: expiredIf }], baseline: {}, today })[0]).toContain('expired')
+    const badIf = justifiedIf.replace('| owner: @a | expires: 2027-06-30', '')
+    expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: badIf }], baseline: {}, today })[0]).toContain('must read')
 
     // A non-empty failure branch is not a collapse and is left alone.
     expect(collectFailOpenCollapses([{ path: file, text: "const a = r.kind === 'ok' ? r.value : fallbackValue\n" }], today)).toEqual([])
@@ -522,6 +558,27 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
 
     // The boundary owners stay exempt even when they widen their own imports.
     expect(collectRawFsImports([{ path: 'packages/dsh-smart-assistant/src/core/safety/fs.ts', text: "import { lstatSync, rmSync } from 'node:fs'\n" }])).toEqual([])
+
+    // Dynamic import(), getBuiltinModule() (dot/bracket/destructured),
+    // createRequire() (hoisted/aliased/parenthesized), and re-exports cannot bypass the ratchet.
+    for (const bypassText of [
+      "export { readFileSync } from 'node:fs'\n",
+      "async function f() { return await import('node:fs/promises') }\n",
+      "const fsMod = process.getBuiltinModule('node:fs')\n",
+      "const fsMod = process['getBuiltinModule']('node:fs')\n",
+      "const { getBuiltinModule } = process\nconst fsMod = getBuiltinModule('node:fs')\n",
+      "import { createRequire } from 'node:module'\nconst req = createRequire(import.meta.url)\nconst fsMod = req('node:fs')\n",
+      "import { createRequire } from 'node:module'\nfunction load() { return req('node:fs') }\nconst req = createRequire(import.meta.url)\n",
+      "import { createRequire as mkReq } from 'node:module'\nconst req = mkReq(import.meta.url)\nconst fsMod = req('node:fs')\n",
+      "import { createRequire } from 'node:module'\nconst fsMod = (createRequire(import.meta.url))('fs')\n",
+    ]) {
+      const bypass = rawFsImportRatchetProblems({
+        sources: [{ path: 'packages/dsh-smart-assistant/src/host/bypass.ts', text: bypassText }],
+        baseline: {},
+      })
+      expect(bypass, bypassText).toHaveLength(1)
+      expect(bypass[0], bypassText).toContain('outside a boundary owner')
+    }
   })
 
   it('gate 2 hostFsGatewayProblems blocks raw readFileSync/lstatSync in verify-tool.ts and raw writeFileSync/appendFileSync outside gateway/observability', () => {
@@ -539,11 +596,21 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
         { path: 'packages/dsh-smart-assistant/src/host/verify-tool.ts', text: "import { readFileSync, lstatSync } from 'node:fs'\nconst x = readFileSync(p, 'utf8')\n" },
         { path: 'packages/dsh-smart-assistant/src/host/brain-hooks.ts', text: "appendFileSync(draftPath, line, 'utf8')\n" },
         { path: 'packages/dsh-smart-assistant/src/host/cabinet-routes.ts', text: "writeFileSync(userMd, content, 'utf8')\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts', text: 'rmSync(path, { force: true })\n' },
+        { path: 'packages/dsh-smart-assistant/src/host/growth-coordinator.ts', text: 'renameSync(a, b)\n' },
+        { path: 'packages/dsh-smart-assistant/src/host/extra.ts', text: 'unlinkSync(a)\n' },
+        { path: 'packages/dsh-smart-assistant/src/host/async-write.ts', text: 'await writeFile(a, b)\n' },
+        { path: 'packages/dsh-smart-assistant/src/host/copy-mut.ts', text: 'copyFileSync(a, b)\n' },
       ],
     })
     expect(bad.some(p => p.includes('verify-tool.ts') && p.includes('host-fs-gateway'))).toBe(true)
     expect(bad.some(p => p.includes('brain-hooks.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
     expect(bad.some(p => p.includes('cabinet-routes.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
+    expect(bad.some(p => p.includes('state-and-seat.ts') && p.includes('rmSync'))).toBe(true)
+    expect(bad.some(p => p.includes('growth-coordinator.ts') && p.includes('renameSync'))).toBe(true)
+    expect(bad.some(p => p.includes('extra.ts') && p.includes('unlinkSync'))).toBe(true)
+    expect(bad.some(p => p.includes('async-write.ts') && p.includes('writeFile'))).toBe(true)
+    expect(bad.some(p => p.includes('copy-mut.ts') && p.includes('copyFileSync'))).toBe(true)
 
     const fenceBad = rawFsImportRatchetProblems({
       sources: [

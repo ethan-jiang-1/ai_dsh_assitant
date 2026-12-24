@@ -13,10 +13,22 @@
  * @module dsh-smart-assistant/host/host-fs-gateway
  */
 import { createHash } from 'node:crypto'
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { atomicWriteFileSync, findSupersededKnowledgeFile, findSymlinkBelowRoot, isInsideDir, normalizeSafeRelativeSubpath, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
+import { SafeBoundaryFs, asRelativePath, atomicWriteFileSync, describeFailure, findSupersededKnowledgeFile, findSymlinkBelowRoot, isInsideDir, normalizeSafeRelativeSubpath, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
 
 export interface FencedDeliverableReadInput {
   readonly filePath: string
@@ -343,6 +355,7 @@ export function readMatchingHostVerificationReceipt(
   const key = normalizeReceiptDir(dir)
   if (key === '') return undefined
   const loaded = loadReceiptsMap(dataDir)
+  // fail-open-ok: undefined is fail-closed for verification trust (unverified) | owner: cabinet-host | expires: 2027-06-30
   if (loaded.kind !== 'ok') return undefined
   const entry = loaded.map[key]
   if (entry === undefined || !Array.isArray(entry.rows) || entry.rows.length === 0) return undefined
@@ -700,4 +713,169 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
     ...(supersededRelPath !== undefined ? { supersededRelPath } : {}),
     ...(deduped ? { deduped: true } : {}),
   }
+}
+
+export interface SeatArtifactSnapshot {
+  readonly seatId: string
+  readonly dirExisted: boolean
+  readonly files: readonly { readonly relPath: string; readonly previous: string | undefined }[]
+}
+
+/** Stage `<cabinetHome>/advisors/<seatId>/*` inside SafeBoundaryFs, keeping prior bytes for rollback. */
+export function stageSeatArtifacts(
+  dataDir: string,
+  seatId: string,
+  files: Readonly<Record<string, string>>,
+): SeatArtifactSnapshot {
+  const advisorsParentRel = asRelativePath('advisors')
+  const advisorRel = asRelativePath(`advisors/${seatId}`)
+  if (advisorsParentRel.kind !== 'ok') throw new Error(advisorsParentRel.reason)
+  if (advisorRel.kind !== 'ok') throw new Error(advisorRel.reason)
+  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') throw new Error(describeFailure(opened) ?? 'cabinet data directory unavailable')
+
+  // Verify `advisors` and `advisors/<seatId>` are never symlinks or escapes before touching disk.
+  const parentCheck = opened.value.list(advisorsParentRel.value)
+  if (parentCheck.kind !== 'ok' && parentCheck.kind !== 'absent') {
+    throw new Error(describeFailure(parentCheck) ?? 'advisors directory is not safely contained')
+  }
+  const listed = opened.value.list(advisorRel.value)
+  if (listed.kind !== 'ok' && listed.kind !== 'absent') {
+    throw new Error(describeFailure(listed) ?? `advisors/${seatId} is not safely contained`)
+  }
+  const dirExisted = listed.kind === 'ok'
+
+  // Pre-validate every target entry before writing a single byte so partial failures are avoided.
+  const planned: Array<{ readonly relPath: string; readonly content: string; readonly previous: string | undefined }> = []
+  for (const [name, content] of Object.entries(files)) {
+    const fileRel = asRelativePath(`advisors/${seatId}/${name}`)
+    if (fileRel.kind !== 'ok') throw new Error(fileRel.reason)
+    const prevRead = opened.value.readText(fileRel.value)
+    if (prevRead.kind !== 'ok' && prevRead.kind !== 'absent') {
+      throw new Error(describeFailure(prevRead) ?? `cannot inspect existing advisor file ${fileRel.value}`)
+    }
+    planned.push({ relPath: fileRel.value, content, previous: prevRead.kind === 'absent' ? undefined : prevRead.value })
+  }
+
+  const advisorDir = join(opened.value.root, advisorRel.value)
+  const snapshots: Array<{ relPath: string; previous: string | undefined }> = []
+  try {
+    mkdirSync(advisorDir, { recursive: true })
+    for (const entry of planned) {
+      atomicWriteFileSync(join(opened.value.root, entry.relPath), entry.content)
+      snapshots.push({ relPath: entry.relPath, previous: entry.previous })
+    }
+  } catch (err) {
+    try {
+      rollbackSeatArtifactsOnDisk(dataDir, { seatId, dirExisted, files: snapshots })
+    } catch {
+      // Preserve primary staging error
+    }
+    throw err
+  }
+  return { seatId, dirExisted, files: snapshots }
+}
+
+/** Roll back staged advisor files via SafeBoundaryFs without following symlinks outside `<cabinetHome>`. */
+export function rollbackSeatArtifactsOnDisk(dataDir: string, snapshot: SeatArtifactSnapshot): void {
+  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') throw new Error(describeFailure(opened) ?? 'cabinet data directory unavailable')
+  for (const file of snapshot.files) {
+    const rel = asRelativePath(file.relPath)
+    if (rel.kind !== 'ok') continue
+    if (file.previous === undefined) {
+      opened.value.remove(rel.value)
+    } else {
+      const checked = opened.value.resolveRegularFile(rel.value)
+      if (checked.kind !== 'ok' && checked.kind !== 'absent') {
+        throw new Error(describeFailure(checked) ?? `refusing unsafe rollback write to ${file.relPath}`)
+      }
+      atomicWriteFileSync(join(opened.value.root, rel.value), file.previous)
+    }
+  }
+  if (!snapshot.dirExisted) {
+    const advisorRel = asRelativePath(`advisors/${snapshot.seatId}`)
+    if (advisorRel.kind === 'ok') opened.value.removeTree(advisorRel.value)
+  }
+}
+
+function relativeToBoundaryRoot(logicalRoot: string, realRoot: string, absPath: string): string {
+  const resolved = resolve(absPath)
+  const fromReal = relative(realRoot, resolved).replaceAll('\\', '/')
+  if (fromReal !== '' && !fromReal.startsWith('..') && !isAbsolute(fromReal)) return fromReal
+  return relative(resolve(logicalRoot), resolved).replaceAll('\\', '/')
+}
+
+/** Best-effort fenced rollback of a newly staged knowledge file and its archived predecessor. */
+export function rollbackIngestedKnowledgeFile(input: {
+  readonly targetDir: string
+  readonly writtenAbsPath?: string
+  readonly archivedAbsPath?: string
+  readonly supersededFileName?: string
+}): void {
+  const opened = SafeBoundaryFs.open({ root: input.targetDir, label: 'knowledge target directory' })
+  if (opened.kind !== 'ok') return
+  const rootReal = opened.value.root
+  if (input.writtenAbsPath !== undefined) {
+    const relWritten = relativeToBoundaryRoot(input.targetDir, rootReal, input.writtenAbsPath)
+    const branded = asRelativePath(relWritten)
+    if (branded.kind === 'ok') opened.value.remove(branded.value)
+  }
+  if (input.archivedAbsPath !== undefined && input.supersededFileName !== undefined) {
+    const relArchived = relativeToBoundaryRoot(input.targetDir, rootReal, input.archivedAbsPath)
+    const archivedBranded = asRelativePath(relArchived)
+    const restoreBranded = asRelativePath(basename(input.supersededFileName))
+    if (archivedBranded.kind === 'ok' && restoreBranded.kind === 'ok') {
+      const src = opened.value.resolveRegularFile(archivedBranded.value)
+      const dst = opened.value.resolveRegularFile(restoreBranded.value)
+      if (src.kind === 'ok' && dst.kind === 'absent') {
+        try {
+          renameSync(src.value, join(rootReal, restoreBranded.value))
+        } catch {
+          // Best-effort restoration before rethrowing primary persistence error
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Copy regular files from an old desk directory into a new desk directory without following symlinks
+ * or recursing into a nested target (BUG-713).
+ */
+export function migrateDeskContents(
+  oldDeskDir: string,
+  newDeskDir: string,
+): { readonly migratedFiles: number; readonly skippedConflicts: number } {
+  const sourceRoot = resolveCanonicalSync(oldDeskDir, oldDeskDir)
+  const targetRoot = resolveCanonicalSync(newDeskDir, newDeskDir)
+  if (sourceRoot === targetRoot || !existsSync(sourceRoot)) return { migratedFiles: 0, skippedConflicts: 0 }
+  let migratedFiles = 0
+  let skippedConflicts = 0
+  const fold = (value: string): string =>
+    process.platform === 'darwin' || process.platform === 'win32' ? value.toLowerCase() : value
+  const targetInsideSource = isInsideDir(fold(targetRoot), fold(sourceRoot))
+  const walk = (rel: string): void => {
+    const src = join(sourceRoot, rel)
+    const dst = join(targetRoot, rel)
+    if (targetInsideSource && isInsideDir(fold(src), fold(targetRoot))) return
+    let stat: ReturnType<typeof lstatSync>
+    try { stat = lstatSync(src) } catch { return }
+    if (stat.isSymbolicLink()) { skippedConflicts += 1; return }
+    if (stat.isDirectory()) {
+      mkdirSync(dst, { recursive: true })
+      for (const name of readdirSync(src)) walk(rel === '' ? name : join(rel, name))
+      return
+    }
+    if (!stat.isFile()) { skippedConflicts += 1; return }
+    if (existsSync(dst)) { skippedConflicts += 1; return }
+    mkdirSync(dirname(dst), { recursive: true })
+    copyFileSync(src, dst)
+    migratedFiles += 1
+  }
+  for (const name of readdirSync(sourceRoot)) {
+    if (name === '.cabinet-desk') continue
+    walk(name)
+  }
+  return { migratedFiles, skippedConflicts }
 }

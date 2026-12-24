@@ -16,11 +16,13 @@
  * @module src/core/knowledge/index-engine
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, openSync, closeSync, readSync, rmSync, statSync } from 'node:fs'
-import { dirname, extname, relative, resolve } from 'node:path'
+import { existsSync, mkdirSync, openSync, closeSync, readSync, statSync } from 'node:fs'
+import { basename, dirname, extname, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { tokenizeLexical, tokenizeLexicalStream } from '../brain/recall.ts'
 import { isInsideDir } from '../ifc/paths.ts'
+import { SafeBoundaryFs } from '../safety/fs.ts'
+import { asRelativePath } from '../safety/paths.ts'
 import { extractDocumentLines, type DocumentLinesResult } from '../verify/document-reader.ts'
 import { fileTrustForCollection, walkKnowledgeDirectoryTree, type ResolvedKnowledgeCollection } from './catalog.ts'
 import type { KnowledgeSearchHit } from '../types.ts'
@@ -445,12 +447,13 @@ function createOwnerOnlyFile(filePath: string): void {
 
 function removeDbFiles(dbPath: string): void {
   if (dbPath === ':memory:') return
+  const resolvedDb = resolve(dbPath)
+  const opened = SafeBoundaryFs.open({ root: dirname(resolvedDb), label: 'knowledge index directory' })
+  if (opened.kind !== 'ok') return
+  const base = basename(resolvedDb)
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
-    try {
-      rmSync(`${dbPath}${suffix}`, { force: true })
-    } catch {
-      // Best-effort cleanup before rebuild
-    }
+    const rel = asRelativePath(`${base}${suffix}`)
+    if (rel.kind === 'ok') opened.value.remove(rel.value)
   }
 }
 

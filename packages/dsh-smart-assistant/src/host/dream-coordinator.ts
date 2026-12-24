@@ -942,7 +942,8 @@ export class DreamCoordinator {
         }
         const boundary = openBrainBoundary(this.host, false)
         const currentRead = readBrainFile(boundary, clean.targetFile)
-        const currentText = currentRead.kind === 'ok' ? currentRead.content : ''
+        if (currentRead.kind === 'refused') continue
+        const currentText = currentRead.kind === 'absent' ? '' : currentRead.content
         if (sha256TextHex(currentText) !== clean.expectedBeforeHash) {
           // File changed concurrently while DREAM was running; skip auto-clean safely instead of clobbering.
           continue
@@ -1093,6 +1094,7 @@ export class DreamCoordinator {
     const boundary = openBrainBoundary(this.host, false)
     const readText = (relKey: string): string => {
       const res = readBrainFile(boundary, relKey)
+      // fail-open-ok: read-only DREAM gathering omits refused files; writes check hashes | owner: cabinet-host | expires: 2027-06-30
       return res.kind === 'ok' ? res.content : ''
     }
 

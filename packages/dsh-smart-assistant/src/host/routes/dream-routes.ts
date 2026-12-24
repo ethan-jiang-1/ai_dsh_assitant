@@ -6,7 +6,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { CabinetHostService } from '../service.ts'
-import { jsonRes, readJsonBody, selectActiveMemoryProposals } from './shared.ts'
+import { jsonRes, readJsonBody, selectMemoryProposalView } from './shared.ts'
 
 export async function handleDream(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   if (request.method === 'GET') {
@@ -53,11 +53,13 @@ export async function handleDream(ctx: Context, host: CabinetHostService, reques
       const runId = typeof body.runId === 'string' ? body.runId.trim() : ''
       if (runId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'runId is required.' }, 400)
       const res = await dream.dismissRunProposals(runId)
+      const propView = selectMemoryProposalView(host.dataDir)
       return jsonRes({
         ...res,
         status: dream.getStatusSummary(),
         details: dream.getDetailsView(),
-        memoryProposals: selectActiveMemoryProposals(host.dataDir),
+        memoryProposals: propView.memoryProposals,
+        memoryProposalsError: propView.memoryProposalsError,
       })
     }
 
@@ -65,12 +67,14 @@ export async function handleDream(ctx: Context, host: CabinetHostService, reques
       const runId = typeof body.runId === 'string' ? body.runId.trim() : ''
       if (runId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'runId is required.' }, 400)
       const res = await dream.revertRunApplies(runId)
+      const propView = selectMemoryProposalView(host.dataDir)
       return jsonRes(
         {
           ...res,
           status: dream.getStatusSummary(),
           details: dream.getDetailsView(),
-          memoryProposals: selectActiveMemoryProposals(host.dataDir),
+          memoryProposals: propView.memoryProposals,
+          memoryProposalsError: propView.memoryProposalsError,
         },
         res.ok ? 200 : 409,
       )

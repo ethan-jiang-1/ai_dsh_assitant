@@ -712,6 +712,12 @@ export function topLevelAwaitProblems(input: { sources: readonly SourceFileInput
   return problems
 }
 
+const HOST_RAW_FS_MUTATORS = [
+  'writeFileSync', 'appendFileSync', 'rmSync', 'renameSync', 'unlinkSync',
+  'rmdirSync', 'copyFileSync', 'truncateSync', 'writeFile', 'appendFile', 'copyFile',
+] as const
+const HOST_RAW_FS_MUTATOR_RE = new RegExp(`\\b(?:${HOST_RAW_FS_MUTATORS.join('|')})\\b`)
+
 /**
  * Gate 2 (host single-capability FS & memory-write gateway guard, Slice 2).
  */
@@ -726,8 +732,12 @@ export function hostFsGatewayProblems(input: { hostSources: readonly SourceFileI
       }
     }
     const allowedRawWriters = norm.endsWith('/host/host-fs-gateway.ts') || norm.endsWith('/host/observability.ts')
-    if (!allowedRawWriters && /\b(?:writeFileSync|appendFileSync)\b/.test(code)) {
-      problems.push(`${file.path}: forbids raw writeFileSync/appendFileSync outside host-fs-gateway.ts / observability.ts — route durable writes through src/core or host-fs-gateway.ts`)
+    if (!allowedRawWriters && HOST_RAW_FS_MUTATOR_RE.test(code)) {
+      problems.push(
+        `${file.path}: forbids raw FS mutators `
+        + '(writeFileSync/appendFileSync/rmSync/renameSync/unlinkSync/rmdirSync/copyFileSync/truncateSync/writeFile/appendFile/copyFile) '
+        + 'outside host-fs-gateway.ts / observability.ts — route durable writes and deletes through src/core SafeBoundaryFs or host-fs-gateway.ts',
+      )
     }
   }
   return problems
@@ -784,10 +794,25 @@ export interface RawFsImport {
   readonly fingerprint: string
 }
 
+function unwrapParens(expr: ts.Expression): ts.Expression {
+  let cur = expr
+  while (ts.isParenthesizedExpression(cur)) cur = cur.expression
+  return cur
+}
+
+function stringLiteralValue(node: ts.Node | undefined): string | undefined {
+  if (node === undefined) return undefined
+  const cur = ts.isExpression(node) ? unwrapParens(node) : node
+  if (ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)) return cur.text
+  return undefined
+}
+
 /**
- * Collect every `node:fs` / `node:fs/promises` import in `packages/dsh-smart-assistant/src/`
- * that is not in {@link FS_BOUNDARY_OWNERS}. Shared by the gate and by the baseline generator so
- * the two can never disagree about what a fingerprint means.
+ * Collect every `node:fs` / `node:fs/promises` reference in `packages/dsh-smart-assistant/src/`
+ * that is not in {@link FS_BOUNDARY_OWNERS}: static imports, re-exports, dynamic `import()`,
+ * `require()`, `process.getBuiltinModule()` (including bracket & destructured aliases), and
+ * `createRequire(...)()` bindings (including aliased imports and hoisted references). Shared by the
+ * gate and by the baseline generator so the two can never disagree about what a fingerprint means.
  */
 export function collectRawFsImports(sources: readonly SourceFileInput[]): RawFsImport[] {
   const srcPrefix = 'packages/dsh-smart-assistant/src/'
@@ -798,10 +823,82 @@ export function collectRawFsImports(sources: readonly SourceFileInput[]): RawFsI
     if (FS_BOUNDARY_OWNERS.includes(norm.slice(srcPrefix.length))) continue
     const sf = ts.createSourceFile(norm, file.text, ts.ScriptTarget.Latest, true, scriptKindFor(norm))
     const names: string[] = []
-    for (const stmt of sf.statements) {
-      if (!ts.isImportDeclaration(stmt)) continue
-      names.push(...nodeFsImportBindings(stmt))
+    const createRequireAliases = new Set<string>(['createRequire'])
+    const createRequireVars = new Set<string>()
+    const builtinLoaderVars = new Set<string>()
+
+    const isCreateRequireExpr = (expr: ts.Expression): boolean => {
+      const cur = unwrapParens(expr)
+      if (ts.isIdentifier(cur)) return createRequireAliases.has(cur.text)
+      if (ts.isPropertyAccessExpression(cur)) return cur.name.text === 'createRequire'
+      if (ts.isElementAccessExpression(cur)) return stringLiteralValue(cur.argumentExpression) === 'createRequire'
+      return false
     }
+
+    const isBuiltinModuleExpr = (expr: ts.Expression): boolean => {
+      const cur = unwrapParens(expr)
+      if (ts.isIdentifier(cur)) return builtinLoaderVars.has(cur.text)
+      if (ts.isPropertyAccessExpression(cur)) return cur.name.text === 'getBuiltinModule'
+      if (ts.isElementAccessExpression(cur)) return stringLiteralValue(cur.argumentExpression) === 'getBuiltinModule'
+      return false
+    }
+
+    // Pass 1: gather import aliases and variable bindings (supports hoisted references).
+    const collectBindings = (node: ts.Node): void => {
+      if (ts.isImportDeclaration(node) && node.importClause?.namedBindings !== undefined) {
+        const nb = node.importClause.namedBindings
+        if (ts.isNamedImports(nb)) {
+          for (const el of nb.elements) {
+            if ((el.propertyName ?? el.name).text === 'createRequire') createRequireAliases.add(el.name.text)
+          }
+        }
+      } else if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
+        const init = unwrapParens(node.initializer)
+        if (ts.isIdentifier(node.name)) {
+          if (ts.isCallExpression(init) && isCreateRequireExpr(init.expression)) {
+            createRequireVars.add(node.name.text)
+          } else if (isBuiltinModuleExpr(init)) {
+            builtinLoaderVars.add(node.name.text)
+          } else if (isCreateRequireExpr(init)) {
+            createRequireAliases.add(node.name.text)
+          }
+        } else if (ts.isObjectBindingPattern(node.name)) {
+          for (const el of node.name.elements) {
+            const prop = el.propertyName !== undefined ? el.propertyName.getText(sf).replaceAll(/['"]/gu, '') : el.name.getText(sf)
+            if (prop === 'getBuiltinModule' && ts.isIdentifier(el.name)) builtinLoaderVars.add(el.name.text)
+            if (prop === 'createRequire' && ts.isIdentifier(el.name)) createRequireAliases.add(el.name.text)
+          }
+        }
+      }
+      ts.forEachChild(node, collectBindings)
+    }
+    collectBindings(sf)
+
+    // Pass 2: collect every static and dynamic `node:fs` module reference.
+    const visit = (node: ts.Node): void => {
+      if (ts.isImportDeclaration(node)) {
+        names.push(...nodeFsImportBindings(node))
+      } else if (ts.isExportDeclaration(node)) {
+        const spec = stringLiteralValue(node.moduleSpecifier)
+        if (spec !== undefined && isNodeFsSpecifier(spec)) names.push(`export:${spec}`)
+      } else if (ts.isCallExpression(node)) {
+        const spec = stringLiteralValue(node.arguments[0])
+        if (spec !== undefined && isNodeFsSpecifier(spec)) {
+          const callee = unwrapParens(node.expression)
+          if (callee.kind === ts.SyntaxKind.ImportKeyword) {
+            names.push(`import(${spec})`)
+          } else if (ts.isIdentifier(callee) && (callee.text === 'require' || createRequireVars.has(callee.text))) {
+            names.push(`${callee.text}(${spec})`)
+          } else if (isBuiltinModuleExpr(callee)) {
+            names.push(`getBuiltinModule(${spec})`)
+          } else if (ts.isCallExpression(callee) && isCreateRequireExpr(callee.expression)) {
+            names.push(`createRequire(${spec})`)
+          }
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
     if (names.length === 0) continue
     found.push({ file: norm, names, fingerprint: fsRatchetFingerprint(names) })
   }
@@ -886,20 +983,142 @@ export interface FailOpenExemption {
 
 /** Literal spellings that mean "nothing here" in a failure branch. */
 function emptyBranchText(expr: ts.Expression): string | undefined {
-  const text = expr.getText()
+  const unwrapped = unwrapParens(expr)
+  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
+    return unwrapped.text === '' ? "''" : undefined
+  }
+  const text = unwrapped.getText()
   if (text === '[]' || text === '{}' || text === 'undefined' || text === 'null') return text
   if (/^new (?:Map|Set)\(\)$/.test(text)) return text
   return undefined
 }
 
-/** True when the condition discriminates a `ReadResult` on its `kind`. */
-function testsReadResultOk(condition: ts.Expression): 'ok' | 'not-ok' | undefined {
-  const text = condition.getText()
-  // The trailing quote already delimits the literal, so no `\b` anchor (a `\b` between `'`
-  // and `)` never matches and silently empties the corpus).
-  if (/\.kind\s*===\s*'ok'/.test(text)) return 'ok'
-  if (/\.kind\s*!==\s*'ok'/.test(text)) return 'not-ok'
+function isKindPropertyAccess(expr: ts.Expression): boolean {
+  const cur = unwrapParens(expr)
+  return ts.isPropertyAccessExpression(cur) && cur.name.text === 'kind'
+}
+
+/** Matches `x.kind === '<val>'` or `x.kind !== '<val>'` (single, double, or template literal). */
+function kindComparison(expr: ts.Expression): { readonly op: '===' | '!=='; readonly value: string } | undefined {
+  const cur = unwrapParens(expr)
+  if (!ts.isBinaryExpression(cur)) return undefined
+  const op = cur.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+    ? '==='
+    : cur.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+      ? '!=='
+      : undefined
+  if (op === undefined) return undefined
+  if (isKindPropertyAccess(cur.left)) {
+    const val = stringLiteralValue(cur.right)
+    if (val !== undefined) return { op, value: val }
+  }
+  if (isKindPropertyAccess(cur.right)) {
+    const val = stringLiteralValue(cur.left)
+    if (val !== undefined) return { op, value: val }
+  }
   return undefined
+}
+
+/** AST check: whether `condition` guards on a `ReadResult` `.kind === 'ok'` / `!== 'ok'` collapse. */
+function testsReadResultOk(condition: ts.Expression): 'ok' | 'not-ok' | undefined {
+  const cur = unwrapParens(condition)
+  if (ts.isPrefixUnaryExpression(cur) && cur.operator === ts.SyntaxKind.ExclamationToken) {
+    const inner = testsReadResultOk(cur.operand)
+    return inner === 'ok' ? 'not-ok' : inner === 'not-ok' ? 'ok' : undefined
+  }
+  const direct = kindComparison(cur)
+  if (direct !== undefined && direct.value === 'ok') {
+    return direct.op === '===' ? 'ok' : 'not-ok'
+  }
+  if (ts.isBinaryExpression(cur)) {
+    const token = cur.operatorToken.kind
+    if (token === ts.SyntaxKind.AmpersandAmpersandToken) {
+      // `r.kind !== 'ok' && r.kind !== 'absent'` explicitly separates corrupt/unreadable/escaped
+      // from absent (fail-closed guard, not a fail-open collapse).
+      const leftCmp = kindComparison(cur.left)
+      const rightCmp = kindComparison(cur.right)
+      if (
+        (leftCmp?.op === '!==' && leftCmp.value === 'absent')
+        || (rightCmp?.op === '!==' && rightCmp.value === 'absent')
+      ) {
+        return undefined
+      }
+      const left = testsReadResultOk(cur.left)
+      const right = testsReadResultOk(cur.right)
+      if (left === 'not-ok' || right === 'not-ok') return 'not-ok'
+      if (left === 'ok' || right === 'ok') return 'ok'
+    } else if (token === ts.SyntaxKind.BarBarToken) {
+      const left = testsReadResultOk(cur.left)
+      const right = testsReadResultOk(cur.right)
+      if (left === 'not-ok' || right === 'not-ok') return 'not-ok'
+    }
+  }
+  return undefined
+}
+
+function isEnclosingVoidFunction(node: ts.Node): boolean {
+  let cur: ts.Node | undefined = node.parent
+  while (cur !== undefined) {
+    if (ts.isFunctionLike(cur)) {
+      const rt = cur.type
+      if (rt === undefined) return false
+      if (rt.kind === ts.SyntaxKind.VoidKeyword) return true
+      if (
+        ts.isTypeReferenceNode(rt)
+        && ts.isIdentifier(rt.typeName)
+        && rt.typeName.text === 'Promise'
+        && rt.typeArguments?.length === 1
+        && rt.typeArguments[0]?.kind === ts.SyntaxKind.VoidKeyword
+      ) {
+        return true
+      }
+      return false
+    }
+    cur = cur.parent
+  }
+  return false
+}
+
+/** Collect every empty-value `return` reachable inside a failure branch (including nested blocks/ifs). */
+function returnedEmptiesInStatement(
+  stmt: ts.Statement,
+): readonly { readonly empty: string; readonly returnNode: ts.ReturnStatement }[] {
+  const hits: Array<{ readonly empty: string; readonly returnNode: ts.ReturnStatement }> = []
+  const walk = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node)) return
+    if (ts.isReturnStatement(node)) {
+      if (node.expression === undefined) {
+        if (!isEnclosingVoidFunction(node)) hits.push({ empty: 'undefined', returnNode: node })
+      } else {
+        const empty = emptyBranchText(node.expression)
+        if (empty !== undefined) hits.push({ empty, returnNode: node })
+      }
+      return
+    }
+    ts.forEachChild(node, walk)
+  }
+  walk(stmt)
+  return hits
+}
+
+function readFailOpenExemption(
+  lines: readonly string[],
+  candidateLines: readonly number[],
+  today: string,
+): { readonly exemption?: FailOpenExemption; readonly exemptionProblem?: string } {
+  for (const lineNo of candidateLines) {
+    const candidate = lines[lineNo - 1]
+    if (candidate === undefined || !candidate.includes('fail-open-ok')) continue
+    const parsed = parseFailOpenExemption(candidate.slice(candidate.indexOf('fail-open-ok')))
+    if (parsed.exemption !== undefined) {
+      if (parsed.exemption.expires < today) {
+        return { exemptionProblem: `\`fail-open-ok\` expired on ${parsed.exemption.expires} — renew it or collapse no longer` }
+      }
+      return { exemption: parsed.exemption }
+    }
+    return parsed.problem !== undefined ? { exemptionProblem: parsed.problem } : {}
+  }
+  return {}
 }
 
 const FAIL_OPEN_DIRECTIVE = /\bfail-open-ok:\s*(.+?)\s*\|\s*owner:\s*(\S+)\s*\|\s*expires:\s*(\d{4}-\d{2}-\d{2})\s*$/
@@ -942,24 +1161,59 @@ export function collectFailOpenCollapses(
           const empty = emptyBranchText(failureBranch)
           if (empty !== undefined) {
             const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-            let exemption: FailOpenExemption | undefined
-            let exemptionProblem: string | undefined
-            for (const candidate of [lines[line - 1], lines[line - 2]]) {
-              if (candidate === undefined || !candidate.includes('fail-open-ok')) continue
-              const parsed = parseFailOpenExemption(candidate.slice(candidate.indexOf('fail-open-ok')))
-              if (parsed.exemption !== undefined) {
-                if (parsed.exemption.expires < today) {
-                  exemptionProblem = `\`fail-open-ok\` expired on ${parsed.exemption.expires} — renew it or collapse no longer`
-                } else {
-                  exemption = parsed.exemption
-                  exemptionProblem = undefined
-                }
-              } else {
-                exemptionProblem = parsed.problem
-              }
-              break
-            }
+            const { exemption, exemptionProblem } = readFailOpenExemption(lines, [line, line - 1], today)
             found.push({ file: norm, line, empty, fingerprint: unknownCastFingerprint(node, sf), exemption, exemptionProblem })
+          }
+        }
+      } else if (ts.isIfStatement(node)) {
+        const sense = testsReadResultOk(node.expression)
+        const branch = sense === 'not-ok'
+          ? node.thenStatement
+          : sense === 'ok'
+            ? node.elseStatement
+            : undefined
+        if (branch !== undefined) {
+          const ifLine = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          for (const ret of returnedEmptiesInStatement(branch)) {
+            const retLine = sf.getLineAndCharacterOfPosition(ret.returnNode.getStart(sf)).line + 1
+            const { exemption, exemptionProblem } = readFailOpenExemption(lines, [retLine, retLine - 1, ifLine, ifLine - 1], today)
+            found.push({
+              file: norm,
+              line: retLine,
+              empty: ret.empty,
+              fingerprint: unknownCastFingerprint(ret.returnNode, sf),
+              exemption,
+              exemptionProblem,
+            })
+          }
+        }
+      } else if (ts.isSwitchStatement(node) && isKindPropertyAccess(node.expression)) {
+        const hasOkCase = node.caseBlock.clauses.some(
+          clause => ts.isCaseClause(clause) && stringLiteralValue(clause.expression) === 'ok',
+        )
+        if (hasOkCase) {
+          for (const clause of node.caseBlock.clauses) {
+            const caseVal = ts.isCaseClause(clause) ? stringLiteralValue(clause.expression) : undefined
+            if (caseVal === 'ok' || caseVal === 'absent') continue
+            const clauseLine = sf.getLineAndCharacterOfPosition(clause.getStart(sf)).line + 1
+            for (const stmt of clause.statements) {
+              for (const ret of returnedEmptiesInStatement(stmt)) {
+                const retLine = sf.getLineAndCharacterOfPosition(ret.returnNode.getStart(sf)).line + 1
+                const { exemption, exemptionProblem } = readFailOpenExemption(
+                  lines,
+                  [retLine, retLine - 1, clauseLine, clauseLine - 1],
+                  today,
+                )
+                found.push({
+                  file: norm,
+                  line: retLine,
+                  empty: ret.empty,
+                  fingerprint: unknownCastFingerprint(ret.returnNode, sf),
+                  exemption,
+                  exemptionProblem,
+                })
+              }
+            }
           }
         }
       }

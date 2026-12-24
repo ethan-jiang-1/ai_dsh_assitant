@@ -14,7 +14,14 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { discoverKnowledgeDirectory, fileTrustForCollection } from '../../packages/dsh-smart-assistant/src/core/knowledge/catalog.ts'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts'
-import { ingestFileIntoKnowledgeDir, isSafeRegularFileInDir } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
+import {
+  ingestFileIntoKnowledgeDir,
+  isSafeRegularFileInDir,
+  rollbackIngestedKnowledgeFile,
+  rollbackSeatArtifactsOnDisk,
+  stageSeatArtifacts,
+} from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
+import { selectMemoryProposalView } from '../../packages/dsh-smart-assistant/src/host/routes/shared.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
@@ -187,5 +194,86 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     expect(multiAfter).toMatch(/id: sub-col[\s\S]*?classification: public/)
     expect(multiAfter.match(/trust: curated/gu)?.length).toBe(2)
     expect(multiAfter).toContain('untrusted.md')
+  })
+
+  it('refuses symlink targets in stageSeatArtifacts, rolls back cleanly, and flags corrupt memory-proposals ledgers', async () => {
+    const h = await createRealCabinetHarness()
+    harnesses.push(h)
+
+    // 1. stageSeatArtifacts + rollbackSeatArtifactsOnDisk removes newly staged dir cleanly AND restores prior bytes
+    const staged = stageSeatArtifacts(h.dataDir, 'new-advisor', { 'SOUL.md': '# Soul\n', 'MEMORY.md': '# Mem\n' })
+    const advisorDir = join(h.dataDir, 'advisors', 'new-advisor')
+    expect(existsSync(join(advisorDir, 'SOUL.md'))).toBe(true)
+    rollbackSeatArtifactsOnDisk(h.dataDir, staged)
+    expect(existsSync(advisorDir)).toBe(false)
+
+    mkdirSync(advisorDir, { recursive: true })
+    writeFileSync(join(advisorDir, 'SOUL.md'), 'PRIOR_SOUL', 'utf8')
+    const overwriteSnap = stageSeatArtifacts(h.dataDir, 'new-advisor', { 'SOUL.md': 'NEXT_SOUL', 'MEMORY.md': 'NEXT_MEM' })
+    expect(readFileSync(join(advisorDir, 'SOUL.md'), 'utf8')).toBe('NEXT_SOUL')
+    rollbackSeatArtifactsOnDisk(h.dataDir, overwriteSnap)
+    expect(readFileSync(join(advisorDir, 'SOUL.md'), 'utf8')).toBe('PRIOR_SOUL')
+    expect(existsSync(join(advisorDir, 'MEMORY.md'))).toBe(false)
+
+    // 2. stageSeatArtifacts refuses symlinked leaf without leaving partial files on disk
+    const outsideSecret = join(h.tempRoot, 'outside-soul.md')
+    writeFileSync(outsideSecret, 'ORIGINAL_OUTSIDE_SECRET', 'utf8')
+    const symAdvisorDir = join(h.dataDir, 'advisors', 'sym-advisor')
+    mkdirSync(symAdvisorDir, { recursive: true })
+    symlinkSync(outsideSecret, join(symAdvisorDir, 'MEMORY.md'))
+    expect(() => stageSeatArtifacts(h.dataDir, 'sym-advisor', { 'seat.yaml': 'partial', 'MEMORY.md': 'OVERWRITTEN' })).toThrow(/symbolic link|escaped/i)
+    expect(readFileSync(outsideSecret, 'utf8')).toBe('ORIGINAL_OUTSIDE_SECRET')
+    expect(existsSync(join(symAdvisorDir, 'seat.yaml'))).toBe(false)
+
+    // 3. stageSeatArtifacts refuses a symlinked `advisors/` parent dir without creating directories outside dataDir
+    const outsideAdvisorsRoot = join(h.tempRoot, 'outside-advisors')
+    const symDataDir = join(h.tempRoot, 'sym-data-dir')
+    mkdirSync(outsideAdvisorsRoot, { recursive: true })
+    mkdirSync(symDataDir, { recursive: true })
+    symlinkSync(outsideAdvisorsRoot, join(symDataDir, 'advisors'))
+    expect(() => stageSeatArtifacts(symDataDir, 'escaped-seat', { 'SOUL.md': 'x' })).toThrow(/symbolic link|escaped/i)
+    expect(existsSync(join(outsideAdvisorsRoot, 'escaped-seat'))).toBe(false)
+
+    // 4. rollbackIngestedKnowledgeFile works via symlinked ancestor dir (e.g. macOS /tmp -> /private/tmp)
+    //    AND refuses deleting an outside file pointed to by a symlinked leaf
+    const realKbParent = join(h.tempRoot, 'real-kb-parent')
+    const symlinkedParent = join(h.tempRoot, 'sym-kb-parent')
+    const kbDirReal = join(realKbParent, 'kb-rollback')
+    const archiveDirReal = join(kbDirReal, '.archive')
+    mkdirSync(archiveDirReal, { recursive: true })
+    symlinkSync(realKbParent, symlinkedParent)
+    const kbDirViaLink = join(symlinkedParent, 'kb-rollback')
+    const stagedFileViaLink = join(kbDirViaLink, 'policy.md')
+    const archivedFileViaLink = join(kbDirViaLink, '.archive', '2026-policy.md')
+    writeFileSync(join(kbDirReal, 'policy.md'), 'NEW_VERSION', 'utf8')
+    writeFileSync(join(archiveDirReal, '2026-policy.md'), 'OLD_VERSION', 'utf8')
+    rollbackIngestedKnowledgeFile({
+      targetDir: kbDirViaLink,
+      writtenAbsPath: stagedFileViaLink,
+      archivedAbsPath: archivedFileViaLink,
+      supersededFileName: 'policy.md',
+    })
+    expect(readFileSync(join(kbDirReal, 'policy.md'), 'utf8')).toBe('OLD_VERSION')
+    expect(existsSync(join(archiveDirReal, '2026-policy.md'))).toBe(false)
+
+    // Outside file linked into kbDir must NOT be deleted by rollbackIngestedKnowledgeFile
+    const outsideVictim = join(h.tempRoot, 'victim.md')
+    writeFileSync(outsideVictim, 'MUST_SURVIVE', 'utf8')
+    symlinkSync(outsideVictim, join(kbDirReal, 'sym-leaf.md'))
+    rollbackIngestedKnowledgeFile({
+      targetDir: kbDirReal,
+      writtenAbsPath: join(kbDirReal, 'sym-leaf.md'),
+    })
+    expect(readFileSync(outsideVictim, 'utf8')).toBe('MUST_SURVIVE')
+
+    // 5. selectMemoryProposalView reports memoryProposalsError: false on valid/absent ledger and true on corrupt ledger
+    const cleanView = selectMemoryProposalView(h.dataDir)
+    expect(cleanView.memoryProposalsError).toBe(false)
+    const proposalsPath = join(h.dataDir, 'shared', 'memory-proposals.json')
+    writeFileSync(proposalsPath, '{corrupt json', 'utf8')
+    const corruptView = selectMemoryProposalView(h.dataDir)
+    expect(corruptView.memoryProposalsError).toBe(true)
+    expect(corruptView.memoryProposals).toEqual([])
+    expect(corruptView.memoryProposalHistory).toEqual([])
   })
 })

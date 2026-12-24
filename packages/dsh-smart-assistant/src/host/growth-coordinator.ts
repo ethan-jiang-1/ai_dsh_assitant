@@ -21,15 +21,17 @@
  *
  * @module dsh-smart-assistant/host/growth-coordinator
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
+  SafeBoundaryFs,
   applyFailureModePatch,
   applyRuleProposalOnDisk,
   applySkillProposalOnDisk,
+  asRelativePath,
   createGrowthProposalId,
   exportDesensitizedSkillsBundle,
   extractKnowledgeGapCandidates,
@@ -72,6 +74,7 @@ import {
 import {
   ingestFileIntoKnowledgeDir,
   resolveAndReadFencedDeliverableTarget,
+  rollbackIngestedKnowledgeFile,
 } from './host-fs-gateway.ts'
 import { cabinetLogger, getOptionalCtxService } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
@@ -297,15 +300,30 @@ export class CabinetGrowthCoordinator {
     if (this.disposed) return []
     return this.host.withBrainWriteLock('brain:all', () => {
       const existingGrowthRes = loadGrowthProposals(this.host.dataDir)
-      if (existingGrowthRes.kind !== 'ok') return []
+      if (existingGrowthRes.kind !== 'ok') {
+        if (existingGrowthRes.kind !== 'absent') {
+          cabinetLogger(this.ctx, 'growth').warn(`sleep cycle aborted: growth-proposals.json is ${existingGrowthRes.kind}`)
+        }
+        // fail-open-ok: read-only abort on non-ok growth ledger (no overwrite) | owner: cabinet-host | expires: 2027-06-30
+        return []
+      }
       const existingProposals = existingGrowthRes.value
       const mpRes = loadMemoryProposals(this.host.dataDir)
+      const boundary = SafeBoundaryFs.open({ root: this.host.dataDir, label: 'cabinet data directory' })
       const seatMemories = this.host.getManifest().seats
         .filter(s => s.disabled !== true && s.preset !== 'cabinet-sealed' && s.clearance !== 'confidential')
         .map((s) => {
-          const p = join(this.host.dataDir, 'advisors', s.id, 'MEMORY.md')
           let memoryMarkdown = ''
-          try { if (existsSync(p)) memoryMarkdown = readFileSync(p, 'utf8') } catch { memoryMarkdown = '' }
+          if (boundary.kind === 'ok') {
+            const rel = asRelativePath(`advisors/${s.id}/MEMORY.md`)
+            if (rel.kind === 'ok') {
+              const read = boundary.value.readText(rel.value)
+              if (read.kind === 'ok') memoryMarkdown = read.value
+              else if (read.kind !== 'absent') {
+                cabinetLogger(this.ctx, 'growth').warn(`sleep cycle skipped unreadable MEMORY.md for seat=${s.id}: ${read.kind}`)
+              }
+            }
+          }
           return { seatId: s.id, displayName: s.displayName, memoryMarkdown, preset: s.preset, clearance: s.clearance }
         })
       const generated = runSleepSynthesis({
@@ -795,23 +813,12 @@ export class CabinetGrowthCoordinator {
         saveGrowthProposals(this.host.dataDir, [...listRes.value, rec])
       } catch (err) {
         // Roll back newly staged knowledge file and restore archived predecessor on proposal write failure (S1).
-        if (writtenAbsPath !== undefined && existsSync(writtenAbsPath)) {
-          try {
-            unlinkSync(writtenAbsPath)
-          } catch {
-            // Best-effort cleanup of orphan file before rethrowing primary persistence error
-          }
-        }
-        if (archivedAbsPath !== undefined && superseded !== undefined && existsSync(archivedAbsPath)) {
-          const restorePath = join(ingestTarget.dir, basename(superseded))
-          if (!existsSync(restorePath)) {
-            try {
-              renameSync(archivedAbsPath, restorePath)
-            } catch {
-              // Best-effort restoration before rethrowing primary persistence error
-            }
-          }
-        }
+        rollbackIngestedKnowledgeFile({
+          targetDir: ingestTarget.dir,
+          ...(writtenAbsPath !== undefined ? { writtenAbsPath } : {}),
+          ...(archivedAbsPath !== undefined ? { archivedAbsPath } : {}),
+          ...(superseded !== undefined ? { supersededFileName: superseded } : {}),
+        })
         throw err
       }
       if (shouldApplyNow) {

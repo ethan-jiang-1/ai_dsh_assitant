@@ -172,6 +172,7 @@ export interface MemoryItemMutationResult {
   record?: MemoryApplyRecord
   memoryProposals?: readonly MemoryProposalRecord[]
   memoryProposalHistory?: readonly MemoryProposalRecord[]
+  memoryProposalsError?: boolean
   recentMemoryApplies?: readonly MemoryApplyRecord[]
   conflicts?: readonly MemoryConflict[]
   memoryBudget?: MemoryBudgetReport
@@ -243,8 +244,17 @@ export class CabinetClientStore {
       if (this.activeMutations === 0 && this.droppedRefresh) { this.droppedRefresh = false; void this.refresh(true) }
     }
   }
-  private applyOrRefresh(key: 'memoryProposals' | 'routines' | 'matters', val: unknown): Promise<void> {
-    if (val == null) return this.refresh(true); this.publish({ ...this.snapshot, [key]: val }); return Promise.resolve()
+  private applyOrRefresh(
+    key: 'memoryProposals' | 'routines' | 'matters',
+    val: unknown,
+    res?: Readonly<Record<string, unknown>>,
+  ): Promise<void> {
+    if (val == null) return this.refresh(true)
+    const errPatch = key === 'memoryProposals' && typeof res?.memoryProposalsError === 'boolean'
+      ? { memoryProposalsError: res.memoryProposalsError }
+      : {}
+    this.publish({ ...this.snapshot, [key]: val, ...errPatch })
+    return Promise.resolve()
   }
   private postRef<T>(url: string, body: unknown, silent = true): Promise<T> {
     return this.postMut(url, body, () => this.refresh(silent))
@@ -254,7 +264,7 @@ export class CabinetClientStore {
     body: unknown,
     key: 'memoryProposals' | 'routines' | 'matters',
   ): Promise<T> {
-    return this.postMut(url, body, res => this.applyOrRefresh(key, res[key]))
+    return this.postMut(url, body, res => this.applyOrRefresh(key, res[key], res))
   }
   private postMut<T>(url: string, body: unknown, sync: (res: T) => Promise<void>): Promise<T> {
     return this.trackMutation(async () => { const res = await callJson<T>(this.fetchFn, url, body); await sync(res); return res })
@@ -461,6 +471,7 @@ export class CabinetClientStore {
         ...this.snapshot,
         ...(res.memoryProposals != null ? { memoryProposals: res.memoryProposals } : {}),
         ...(res.memoryProposalHistory != null ? { memoryProposalHistory: res.memoryProposalHistory } : {}),
+        ...(typeof res.memoryProposalsError === 'boolean' ? { memoryProposalsError: res.memoryProposalsError } : {}),
         ...(res.recentMemoryApplies != null ? { recentMemoryApplies: res.recentMemoryApplies } : {}),
         ...(res.conflicts != null ? { conflicts: res.conflicts } : {}),
         ...(res.memoryBudget != null ? { memoryBudget: res.memoryBudget } : {}),

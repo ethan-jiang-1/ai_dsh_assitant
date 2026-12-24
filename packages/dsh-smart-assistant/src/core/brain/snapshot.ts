@@ -68,8 +68,10 @@ function formatPeerDirectoryLine(peerId: string, peerMap: ReadonlyMap<string, Se
 
 function readOptionalText(fs: SafeBoundaryFs, relPath: string): string {
   const branded = asRelativePath(relPath)
+  // fail-open-ok: read-only prompt snapshot omits invalid relative path | owner: cabinet-core | expires: 2027-06-30
   if (branded.kind !== 'ok') return ''
   const res = fs.readText(branded.value)
+  // fail-open-ok: read-only prompt snapshot omits unreadable/absent optional files | owner: cabinet-core | expires: 2027-06-30
   return res.kind === 'ok' ? res.value.trim() : ''
 }
 
@@ -90,6 +92,7 @@ function clampSection(text: string, limit: number): string {
  */
 export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   const opened = SafeBoundaryFs.open({ root: input.dataDir, label: 'cabinet data directory' })
+  // fail-open-ok: read-only prompt snapshot returns empty when dataDir is unavailable | owner: cabinet-core | expires: 2027-06-30
   if (opened.kind !== 'ok') return ''
   const fs = opened.value
   const maxChars = input.maxChars ?? 14_000
