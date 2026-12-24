@@ -11,6 +11,7 @@
 | `prepare.sh` | 构建/补齐 `vendor/dsh` 产物，消费 `vendor-artifacts.ts --stage` 判定阶段完整性并用 `vendor-stamp.ts` 管理钉位内容寻址印记 |
 | `vendor-stamp.ts` | 在 `runtime/state/vendor-artifacts.stamp.json` 读写/校验 `vendor/dsh` 钉位、锁文件摘要与平台/Node 内容寻址印记 |
 | `check-vendor-ready.ts` | `pnpm typecheck` 前调用单一正本 `checks/release/vendor-artifacts.ts` 校验 `vendor/dsh` 全树就绪 |
+| `ready.ts` | `pnpm ready`：只读检查 `vendor/dsh` 产物与本包 `lib/` 是否在盘；缺件立刻失败并打印下一步。不碰 `~/.dsh` |
 | `setup.sh` | 在目标 `DSH_HOME` 建立 `dev` / `dev-task` profile、清理淘汰 V1 默认预设并挂载 `--patch` overlay |
 | `ensure-build.ts` | 启动前复核包构建新鲜度并按需补 build |
 | `home.ts` | 解析隔离 dev home 路径（`runtime/harness-home`） |

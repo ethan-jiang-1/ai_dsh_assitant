@@ -37,6 +37,19 @@ const BUILT_DTS_OUTPUTS = [
 ] as const
 
 /**
+ * Return an actionable clean-clone hint when built declaration outputs required by `checks/eval`
+ * have not been emitted by `pnpm build` yet.
+ */
+export function missingBuiltDtsHint(
+  repoRoot = DEFAULT_REPO_ROOT,
+  pathExists: (path: string) => boolean = existsSync,
+): string | undefined {
+  const missing = BUILT_DTS_OUTPUTS.filter(rel => !pathExists(join(repoRoot, rel)))
+  if (missing.length === 0) return undefined
+  return `typecheck: missing built declaration outputs (${missing.join(', ')}) required by checks/eval — run \`pnpm build\` once on a clean clone, then retry.`
+}
+
+/**
  * Return an actionable clean-clone hint when `tsconfig.scripts.json` fails because `checks/eval`
  * imports built declaration outputs that have not been emitted by `pnpm build` yet.
  */
@@ -47,9 +60,7 @@ export function missingBuiltLibHint(
 ): string | undefined {
   const touchedScripts = failedProjects.some(result => result.project.endsWith('tsconfig.scripts.json'))
   if (!touchedScripts) return undefined
-  const missing = BUILT_DTS_OUTPUTS.filter(rel => !pathExists(join(repoRoot, rel)))
-  if (missing.length === 0) return undefined
-  return `typecheck: missing built declaration outputs (${missing.join(', ')}) required by checks/eval — run \`pnpm build\` once on a clean clone, then retry.`
+  return missingBuiltDtsHint(repoRoot, pathExists)
 }
 
 /**
@@ -114,6 +125,12 @@ async function main(): Promise<void> {
 
   if (!existsSync(DEFAULT_TSC_BIN)) {
     console.error('typecheck: node_modules/typescript/bin/tsc not found (run pnpm install)')
+    process.exit(1)
+  }
+
+  const missingLib = missingBuiltDtsHint()
+  if (missingLib !== undefined) {
+    console.error(missingLib)
     process.exit(1)
   }
 

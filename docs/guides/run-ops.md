@@ -51,6 +51,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 | 旧 V1 profile 升级后报 `agent-preset/not-found` | 运行 `bash tools/dev/setup.sh`（dev）或 `node packages/dsh-smart-assistant/bootstrap.mjs --cleanup-legacy` 清理旧 `selectedDefault: assistant` |
 | 界面不跟随浏览器深浅色（深色浏览器里仍是浅色） | 该 profile 的 `cordis.patch.yml` 存了一条显式外观偏好（`ui-theme` 的 `preference: light`/`dark`），它会一比一压过 `prefers-color-scheme`；交接块「外观：」与 preflight 的 `theme:` 行会说明这一点。在 Settings → 外观 选「跟随系统」即回到跟随——这是持久化选择，不是启动参数 |
 | `vendor/dsh` 产物缺失导致起不来 | 执行 `bash tools/dev/prepare.sh`（或 `pnpm repair-vendor`） |
+| `pnpm typecheck` / `pnpm ready` 报缺 `lib/` | 干净 clone 尚未 `pnpm build`：执行 `pnpm build` 后再跑。`pnpm ready` 只读检查 vendor 产物与本包 `lib/`，不碰 `~/.dsh` |
 | `dsh plugin add` 报 `ERR_PNPM_UNEXPECTED_STORE` | profile 的 `node_modules` 记录的 pnpm store 与 `setup.sh` 钉的 `<repo>/.pnpm-store` 不一致（例如上一次装来自全局 store）。`bash tools/dev/setup.sh` 重装前会自动 `pnpm install --force --config.store-dir=<repo>/.pnpm-store` 对齐；手工修法同上 |
 
 ## 四、`runtime/` 目录布局与清扫规程

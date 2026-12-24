@@ -14,3 +14,5 @@
 | `checks/` | V2 16 条精兵门禁与 `bootstrap.mjs` / `publish-shape.ts` / `NodeNext` `.d.ts` 策略负例夹具（`*.test.ts`） |
 
 > **客户端单测硬规则（S4 冻结）**：存量手写 `MockCtx` 测试文件已**全面冻结**（禁止继续扩展旧 `MockCtx` 夹具）。所有新增客户端单测**必须**基于 `@deepseek-ai/dsh-client-test-runtime`（`SlotTestRuntime`）与 `@deepseek-ai/dsh-remote-mock`（`RemoteMock` / `tests/client/helpers/dsh-client-contract-harness.ts`）挂载真实插件导出并断言状态转换。
+
+> **测试资产棘轮**：存量 `roundN-*` 文件名与以 `BUG-` 开头的 `it()` 标题由 [`checks/test/asset-discipline.baseline.json`](../checks/test/asset-discipline.baseline.json) 冻结，只降不升。新套件文件名必须命名所守的域。`tests/client/matter-attention-parity.spec.ts` 只给 `createAmbientDock` 提供 `ClientContext.effect` 结构存根，用来断言 store 驱动的文案与可见性；它不是可扩展的 MockCtx 夹具。

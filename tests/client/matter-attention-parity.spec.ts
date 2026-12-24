@@ -84,7 +84,8 @@ function makeState(activeDispatches: readonly DispatchRecord[]): CabinetStateSna
   }
 }
 
-function makeMockCtx(): ClientContext {
+/** Structural stand-in: this matrix only needs the required `effect` field to construct the dock. */
+function ambientDockCtx(): ClientContext {
   return {
     effect: () => () => {},
   }
@@ -229,7 +230,7 @@ describe('client matter-dispatch attention parity matrix', () => {
       }
       leadingView.unmount()
 
-      const Dock = createAmbientDock(makeMockCtx(), store)
+      const Dock = createAmbientDock(ambientDockCtx(), store)
       const dockView = await mount(React.createElement(Dock, { sessionId: MATTER.sessionId }))
       if (row.expectDockVisible === false) {
         expect(dockView.el.querySelector('[data-testid="dsha-ambient-dock"]'), `${row.label} dock hidden`).toBeNull()
@@ -262,7 +263,7 @@ describe('client matter-dispatch attention parity matrix', () => {
     const lobbySnap = makeState([makeDispatch('d-done', 'done'), makeDispatch('d-err', 'error')])
     const lobbyStore = new CabinetClientStore(async () => Response.json(lobbySnap))
     await lobbyStore.refresh()
-    const Dock = createAmbientDock(makeMockCtx(), lobbyStore)
+    const Dock = createAmbientDock(ambientDockCtx(), lobbyStore)
     const lobbyDock = await mount(React.createElement(Dock, { sessionId: PRIMARY_SEAT.currentSessionId }))
     expect(lobbyDock.el.querySelector('[data-testid="dsha-ambient-dock"]')).toBeNull()
     lobbyDock.unmount()

@@ -3,6 +3,16 @@
 > 本文件是本仓的**常驻质量宪法与最小可信证据地图**。
 > 本仓同时具备双重身份：**Coding Agent 参与维护的 TS/Cordis 插件仓库**，以及**有状态、多席位、带安全隔离红线的生产级 AI Agent 应用**。测试与评测纪律因此覆盖四条正交平面，并始终坚持 **DSH-First、反假绿、减法先行**。
 
+## 接手先看
+
+| 你要确认什么 | 跑什么 |
+|---|---|
+| 干净 clone 是否就绪 | `pnpm ready`（只读检查 `vendor/dsh` 产物与本包 `lib/`；不碰 `~/.dsh`） |
+| 类型是否干净 | `pnpm typecheck`（缺 `lib/*.d.ts` 立刻失败，先 `pnpm build`） |
+| 改了哪一面该跑什么 | 下文 §三；完整命令清单见 [`reference/commands.md`](reference/commands.md) |
+| 收尾地板 | `pnpm check` |
+| 运行态会话排障 | `pnpm diagnose` / `pnpm diagnose --live`（查会话与活态进程，不查 clone 缺件） |
+
 ---
 
 ## 一、五条质量宪法（不可违背的工程底线）
@@ -117,7 +127,7 @@
 
 **提交时构造防呆与高危对抗复核（2026-12-21）**：四轮缺陷复盘表明，仅靠事后审计与单格补丁测试无法在提交时刻拦住整类回归。高危面（安全/IFC、知识隔离、核验、持久化/同步/迁移、状态机/并发路由、跨表面共享状态）执行四条常驻纪律：
 1. **动手前四条构造铁律**：① **SSOT**——规则、解析器、快捷键与状态谓词全仓只留一份权威定义；② **编译期穷尽**——变更检测、同步比对与枚举映射用 `Record<keyof T, ...>` 或 `never` 穷尽检查，让 `tsc` 在新增字段时直接报红；③ **Fail-Closed 与解析归一化**——损坏文件经 `ReadResult` fail-closed，敏感数据在入口隔离，多写法比对一律「单遍解析归一化 → 语义比对」而非正向拼字符串变体；④ **不变量优先**——用一句话写出模块不变量并直接表达，不靠叠加特判 `if`。
-2. **永久域内不变量套件直进 `spec` 车道**：停止按轮次堆叠 `roundN-*` 补丁测试文件；双路差分对拍（如 `checkCitations` vs `readCitedSource`、`resolveKnowledgeIngestTarget` vs `discoverKnowledgeDirectory`、`evaluateToolPolicy` vs `TOOL_CATALOG`）、持久化往返/损坏/上限边界、确定性 `Mulberry32` 随机属性检验与单源 UI 矩阵直接落入 `tests/{core,host,client}/` 常驻运行（随每次 `pnpm test:spec` 拦截）。
+2. **永久域内不变量套件直进 `spec` 车道**：停止按轮次堆叠 `roundN-*` 补丁测试文件。存量 `roundN-*` 文件名由 [`checks/test/asset-discipline.baseline.json`](../checks/test/asset-discipline.baseline.json) 棘轮冻结，只降不升；新文件必须命名所守的域，不得再以审计轮次命名。双路差分对拍（如 `checkCitations` vs `readCitedSource`、`resolveKnowledgeIngestTarget` vs `discoverKnowledgeDirectory`、`evaluateToolPolicy` vs `TOOL_CATALOG`）、持久化往返/损坏/上限边界、确定性 `Mulberry32` 随机属性检验与单源 UI 矩阵直接落入 `tests/{core,host,client}/` 常驻运行（随每次 `pnpm test:spec` 拦截）。
 3. **分级提交前 fresh-context 对抗复核**：触及高危面或 P0/P1 修复时，提交前按 [commit-adversarial-review](../.agents/skills/commit-adversarial-review/SKILL.md) 另起无作者上下文的只读 subagent，仅喂 `git diff` + 合同 + 调用方，执行 4 枪证伪（正常路径回归 / 同源漏改表面 / 边界与嵌套反例 / fault-enforcing 断言审计）。纯文档、样式与文案改动豁免。
 4. **小提交与二犯必重构**：避免把数十个无关缺陷打包进单个提交；同一根因类第二次出现缺陷时，禁止再叠 `if` 补丁，必须重构其模型或单一事实源。
 
