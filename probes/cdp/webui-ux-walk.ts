@@ -42,7 +42,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launchCdpBrowser, type CdpBrowserHandle } from './cdp-driver.ts'
-import { asRecord } from './probe-utils.ts'
+import { asRecord, waitForCondition } from './probe-utils.ts'
 import { registerProbeTeardown, startProbeService, stopStaleProbeServices, type StartedProbeService } from './probe-service.ts'
 import {
   DIRTY_SEED_IDS,
@@ -129,10 +129,68 @@ const walkSchemeRaw = flag('scheme') ?? 'light'
 const walkScheme = walkSchemeRaw === 'dark' ? 'dark' : 'light'
 const viewportsFlag = flag('viewports')
 const geometryViewports = dirtySeed || viewportsFlag !== undefined ? parseViewportMatrix(viewportsFlag) : []
-const settleMs = Number(flag('settle') ?? '1200')
+const settleTimeoutMs = Math.max(1200, Number(flag('settle') ?? '1200') * 3)
 mkdirSync(outDir, { recursive: true })
 
-const sleep = (ms: number): Promise<void> => new Promise((resolvePromise) => { setTimeout(resolvePromise, ms) })
+/** Page-side helpers injected into async evaluations: animation-frame settle & condition polling. */
+const PAGE_WAIT_HELPERS = `
+  const waitFrames = (n = 2) => new Promise(res => {
+    const step = k => (k <= 0 ? res() : requestAnimationFrame(() => step(k - 1)))
+    step(n)
+  })
+  const waitUntil = async (fn, timeoutMs = ${settleTimeoutMs}, intervalMs = 50) => {
+    const deadline = Date.now() + timeoutMs
+    let val = fn()
+    while (!val && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, intervalMs))
+      val = fn()
+    }
+    return val
+  }
+`
+
+async function waitForFrames(frames = 2): Promise<void> {
+  await activeBrowser().evaluate(`new Promise(res => {
+    const step = k => (k <= 0 ? res(true) : requestAnimationFrame(() => step(k - 1)))
+    step(${frames})
+  })`)
+}
+
+async function waitForDom(expression: string, timeoutMs = settleTimeoutMs): Promise<boolean> {
+  return waitForCondition(
+    async () => Boolean(await activeBrowser().evaluate(`Boolean(${expression})`)),
+    { timeoutMs, intervalMs: 60 },
+  )
+}
+
+/**
+ * Wait until CSS transitions/animations finish and `selector`'s bounding box stops shifting
+ * across consecutive animation frames (deterministic replacement for fixed animation sleeps).
+ */
+async function waitForLayoutStable(selector: string, timeoutMs = settleTimeoutMs): Promise<void> {
+  await activeBrowser().evaluate(`(async () => {
+    const deadline = Date.now() + ${timeoutMs}
+    const rectKey = () => {
+      const el = document.querySelector(${JSON.stringify(selector)})
+      if (el === null) return null
+      const r = el.getBoundingClientRect()
+      return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join(',')
+    }
+    const nextFrame = () => new Promise(res => requestAnimationFrame(() => res()))
+    let prev = rectKey()
+    let stable = 0
+    while (Date.now() < deadline && stable < 4) {
+      await nextFrame()
+      const anims = typeof document.getAnimations === 'function'
+        ? document.getAnimations().filter(a => a.playState === 'running').length
+        : 0
+      const cur = rectKey()
+      if (cur !== null && cur === prev && anims === 0) stable += 1
+      else stable = 0
+      prev = cur
+    }
+  })()`)
+}
 
 /** Screens the walk must reach for the product to be navigable at all. */
 const steps: WalkStep[] = []
@@ -430,10 +488,11 @@ async function checkDockPillOpacity(
   record(step, { name: 'no-translucent-dock-warn-pill', ...evaluated, requireWarnPill, ok })
 }
 
-async function clickAndWait(target: string): Promise<Record<string, unknown> | undefined> {
+async function clickAndWait(target: string, readyExpr?: string): Promise<Record<string, unknown> | undefined> {
   const res = asRecord(await activeBrowser().evaluate(target))
   if (res === undefined || res.ok !== true) return res
-  await sleep(settleMs)
+  if (readyExpr !== undefined) await waitForDom(readyExpr, settleTimeoutMs)
+  await waitForFrames(3)
   return res
 }
 
@@ -480,29 +539,34 @@ try {
     lang: walkLang === 'en' ? 'en-US' : 'zh-CN',
     scheme: walkScheme,
   })
-  // Boot: the app is interactive when the sidebar nav rows exist.
-  for (let i = 0; i < 60; i += 1) {
-    const rows = await browser.evaluate('document.querySelectorAll(\'[class*="panelRow"]\').length')
-    if (typeof rows === 'number' && rows > 0) break
-    await sleep(500)
-  }
-  await sleep(settleMs)
+  // Boot: the app is interactive when the sidebar nav rows and cabinet home/composer are mounted.
+  await waitForDom('document.querySelectorAll(\'[class*="panelRow"]\').length > 0', 30_000)
+  await waitForDom(
+    'document.querySelector(\'[data-testid="dsha-home-anchor"], [data-composer-input][contenteditable="true"]\') !== null',
+    10_000,
+  )
+  await waitForFrames(3)
 
   // Dismiss DSH's one-time first-run preview notice modal ("预览版说明" -> "继续") if shown on a
   // fresh Chrome profile, otherwise its full-viewport mask blocks hit-tests and modal checks.
-  const dismissedPreview = await browser.evaluate(`(() => {
-    const btns = [...document.querySelectorAll('button')]
-    const cont = btns.find(b => {
-      const txt = (b.textContent ?? '').trim()
-      return (txt === '继续' || txt === 'Continue') && b.closest('[role="dialog"], dialog, [aria-modal="true"]') !== null
-    }) ?? btns.find(b => {
-      const txt = (b.textContent ?? '').trim()
-      return txt === '继续' && (document.body?.innerText ?? '').includes('预览版说明')
-    })
-    if (cont) { cont.click(); return true }
-    return false
+  // The modal mounts asynchronously after the shell renders, so poll briefly until either the
+  // notice appears and is dismissed or the home anchor is hit-testable unobstructed.
+  await browser.evaluate(`(async () => {
+    ${PAGE_WAIT_HELPERS}
+    const findContinue = () => {
+      const btns = [...document.querySelectorAll('button')]
+      return btns.find(b => {
+        const txt = (b.textContent ?? '').trim()
+        return (txt === '继续' || txt === 'Continue') && b.closest('[role="dialog"], dialog, [aria-modal="true"]') !== null
+      }) ?? btns.find(b => (b.textContent ?? '').trim() === '继续' && (document.body?.innerText ?? '').includes('预览版说明')) ?? null
+    }
+    const cont = await waitUntil(findContinue, 2000, 60)
+    if (cont instanceof HTMLElement) {
+      cont.click()
+      await waitUntil(() => findContinue() === null && document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]') === null, 3000, 50)
+      await waitFrames(2)
+    }
   })()`)
-  if (dismissedPreview === true) await sleep(500)
 
   const primaryNavName = await browser.evaluate(`(async () => {
     try {
@@ -527,9 +591,12 @@ try {
       if (rect !== undefined && typeof rect.x === 'number' && typeof rect.y === 'number') {
         await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1 })
         await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1 })
-        await sleep(150)
+        await waitForFrames(2)
         await browser.send('Input.insertText', { text: '汇报当前待办' })
-        await sleep(300)
+        await waitForDom(
+          `(document.querySelector(${JSON.stringify(composerSel)})?.textContent || '').includes('汇报当前待办')`,
+          3_000,
+        )
         const clickedSend = await browser.evaluate(`(() => {
           const btn = document.querySelector('button[aria-label="发送消息"], button[aria-label="Send message"], button[aria-label="排队发送"], button[aria-label="Send"]')
           if (btn instanceof HTMLButtonElement && !btn.disabled) { btn.click(); return true }
@@ -539,12 +606,12 @@ try {
           await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
           await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
         }
-        for (let i = 0; i < 40; i += 1) {
-          const ready = await browser.evaluate('(() => [...document.querySelectorAll(\'[role="tab"], button\')].some(el => (el.textContent || \'\').trim() === \'进展与成果\'))()')
-          if (ready === true) break
-          await sleep(300)
-        }
-        await sleep(settleMs)
+        await waitForDom(
+          '[...document.querySelectorAll(\'[role="tab"], button\')].some(el => (el.textContent || \'\').trim() === \'进展与成果\')',
+          15_000,
+        )
+        await waitForDom('document.querySelector(\'[data-dsha-dock-pill]\') !== null', 5_000)
+        await waitForFrames(3)
       }
     }
   }
@@ -565,7 +632,7 @@ try {
   })()`)
   // BUG-129: the toggle must move the native effort row, not only a hidden intent.
   await check(lobby, 'depth-toggle-agrees-with-native', `(async () => {
-    const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+    ${PAGE_WAIT_HELPERS}
     const labelOf = () => {
       const el = [...document.querySelectorAll('button')].find(node => /High|Low|Off|Max/.test(node.textContent || '') && /DeepSeek|Claude|GPT|Qwen|Kimi/i.test(node.textContent || ''))
       return el === undefined ? null : (el.textContent || '').replace(/\\s+/g, ' ').trim()
@@ -574,9 +641,13 @@ try {
     const quick = document.querySelector('[data-testid="dsha-input-depth-quick"]')
     if (deep === null || quick === null || labelOf() === null) return { ok: true, note: 'no depth toggle / native model label on this screen' }
     const stateOf = () => ({ label: labelOf(), toggle: document.querySelector('[data-testid="dsha-input-depth-toggle"]')?.getAttribute('data-depth') ?? null })
-    deep.click(); await wait(1200)
+    deep.click()
+    await waitUntil(() => /High/i.test(labelOf() || ''), 4000)
+    await waitFrames(2)
     const afterDeep = stateOf()
-    quick.click(); await wait(1200)
+    quick.click()
+    await waitUntil(() => /Low/i.test(labelOf() || '') && stateOf().toggle === 'quick', 4000)
+    await waitFrames(2)
     const afterQuick = stateOf()
     const deepOk = /High/i.test(afterDeep.label || '') || (afterDeep.toggle === 'quick' && /Low/i.test(afterDeep.label || ''))
     const quickOk = /Low/i.test(afterQuick.label || '') && afterQuick.toggle === 'quick'
@@ -585,7 +656,10 @@ try {
   if (dirtySeed && seeded !== undefined) {
     // BUG-169 & BUG-473: clicking Review on an untrusted conflict in AmbientDock navigates to Memory & Vault
     // for 2-step risk confirmation instead of a dead-end error, and must never overwrite USER.md directly.
-    const clickedConflict = await clickAndWait(clickExactTestId('dsha-dock-conflict-accept'))
+    const clickedConflict = await clickAndWait(
+      clickExactTestId('dsha-dock-conflict-accept'),
+      'document.querySelector(\'[data-testid="dsha-memory-hub-panel"]\') !== null',
+    )
     const landedInMemHub = await browser.evaluate('Boolean(document.querySelector(\'[data-testid="dsha-memory-hub-panel"]\'))')
     const userAfterConflict = readFileSync(seeded.userMdPath, 'utf8')
     record(lobby, {
@@ -597,10 +671,17 @@ try {
       landedInMemHub,
       userOverwritten: userAfterConflict.includes(DIRTY_SEED_IDS.untrustedProposedClaim),
     })
-    await clickAndWait(clickExactTestId('dsha-memhub-back-primary'))
+    await clickAndWait(
+      clickExactTestId('dsha-memhub-back-primary'),
+      'document.querySelector(\'[data-testid="dsha-dock-mem-confirm"], [data-composer-input][contenteditable="true"]\') !== null',
+    )
 
     // BUG-171: 1-click proposal confirm in AmbientDock writes USER.md on disk (and must reflect in「TA 记得的」).
     const clickedConfirm = await clickAndWait(clickExactTestId('dsha-dock-mem-confirm'))
+    await waitForCondition(
+      () => readFileSync(seeded.userMdPath, 'utf8').includes(DIRTY_SEED_IDS.proposalBullet),
+      { timeoutMs: settleTimeoutMs, intervalMs: 50 },
+    )
     const userAfterConfirm = readFileSync(seeded.userMdPath, 'utf8')
     record(lobby, {
       name: 'proposal-confirm-writes-disk',
@@ -623,14 +704,16 @@ try {
     return { ok: leak === undefined && effortHidden && meterHidden && depthOk, leak: leak?.textContent?.slice(0, 40) ?? null, effortHidden, meterHidden, depthOk }
   })()`)
   const slashScan = await browser.evaluate(`(async () => {
-    const wait = ms => new Promise(r => setTimeout(r, ms))
+    ${PAGE_WAIT_HELPERS}
     const input = document.querySelector('[data-composer-input][contenteditable="true"]')
     if (!(input instanceof HTMLElement)) return { ok: false, reason: 'composer input missing', count: 0, bad: [] }
     input.focus()
     document.execCommand('insertText', false, '/')
-    await wait(350)
-    const items = [...document.querySelectorAll('[role="listbox"] [role="option"], [role="menu"] [role="menuitem"], [data-composer-card] [role="option"]')]
+    const readItems = () => [...document.querySelectorAll('[role="listbox"] [role="option"], [role="menu"] [role="menuitem"], [data-composer-card] [role="option"]')]
       .map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim())
+    await waitUntil(() => readItems().length > 0, 2000)
+    await waitFrames(2)
+    const items = readItems()
     // BUG-447: DSH 0.2.2 slash menu renders command names without a leading \`/\` (e.g. "权限 permission ...");
     // match both leading-slash and bare command tokens so leaked commands can never false-green.
     const bad = items.filter(t => /(?:^|[\\s/])(goal|compact|permission|export|cabinet-diagnostics|feedback|skill)\\b|切换权限预设/i.test(t))
@@ -638,7 +721,7 @@ try {
   })()`)
   await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
   await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
-  await sleep(80)
+  await waitForFrames(2)
   for (let i = 0; i < 4; i += 1) {
     const remaining = await browser.evaluate(`(() => {
       const el = document.querySelector('[data-composer-input][contenteditable="true"]')
@@ -657,10 +740,9 @@ try {
     if (remaining === '') break
     await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 })
     await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 })
-    await sleep(40)
+    await waitForFrames(2)
   }
-  await sleep(150)
-  const slashCleared = asRecord(await browser.evaluate(`(() => {
+  const slashClearedExpr = `(() => {
     const el = document.querySelector('[data-composer-input][contenteditable="true"]')
     const empty = el instanceof HTMLElement && (el.textContent || '').trim() === ''
     const openPopup = [...document.querySelectorAll('[role="listbox"], [role="menu"]')].some(node => {
@@ -669,7 +751,9 @@ try {
       return r.width > 0 && r.height > 0
     })
     return { empty, openPopup, cleared: empty && !openPopup }
-  })()`))
+  })()`
+  await waitForDom(`(${slashClearedExpr}).cleared`, 2_000)
+  const slashCleared = asRecord(await browser.evaluate(slashClearedExpr))
   const slashResult = asRecord(slashScan) ?? { ok: false, count: 0, bad: [] }
   const clearedOk = slashCleared?.cleared === true
   record(lobby, {
@@ -683,19 +767,16 @@ try {
 
   const rightGuide = newStep('右栏 · 成果速览接管')
   const expandedRight = asRecord(await browser.evaluate(`(async () => {
-    const wait = ms => new Promise(r => setTimeout(r, ms))
+    ${PAGE_WAIT_HELPERS}
     if (document.querySelector('[data-testid="dsha-right-guide"]')) return { ok: true, already: true }
     const btn = document.querySelector('button[aria-label="打开右侧边栏"], button[aria-label="Open right sidebar"]')
     if (!(btn instanceof HTMLElement)) return { ok: false, reason: 'expand right sidebar button missing' }
     btn.click()
-    for (let i = 0; i < 20; i += 1) {
-      if (document.querySelector('[data-testid="dsha-right-guide"]')) return { ok: true }
-      await wait(150)
-    }
-    return { ok: false, reason: 'dsha-right-guide did not mount' }
+    const mounted = await waitUntil(() => Boolean(document.querySelector('[data-testid="dsha-right-guide"]')), 3000)
+    return mounted ? { ok: true } : { ok: false, reason: 'dsha-right-guide did not mount' }
   })()`))
   const guideStatus = asRecord(await browser.evaluate(`(async () => {
-    const wait = ms => new Promise(r => setTimeout(r, ms))
+    ${PAGE_WAIT_HELPERS}
     const guide = document.querySelector('[data-testid="dsha-right-guide"]')
     const shipped = document.querySelector('[data-sidebar-right-guide]')
     const openFilesBtn = document.querySelector('[data-testid="dsha-guide-open-files"]')
@@ -704,13 +785,14 @@ try {
     let openedFiles = false
     if (openFilesBtn instanceof HTMLElement) {
       openFilesBtn.click()
-      for (let i = 0; i < 15; i += 1) {
-        if (!document.querySelector('[data-testid="dsha-right-guide"]')) { openedFiles = true; break }
-        await wait(120)
-      }
+      openedFiles = Boolean(await waitUntil(() => !document.querySelector('[data-testid="dsha-right-guide"]'), 2500))
     }
     const collapseBtn = document.querySelector('button[aria-label="收起右侧边栏"], button[aria-label="Close right sidebar"]')
-    if (collapseBtn instanceof HTMLElement) { collapseBtn.click(); await wait(250) }
+    if (collapseBtn instanceof HTMLElement) {
+      collapseBtn.click()
+      await waitUntil(() => !document.querySelector('button[aria-label="收起右侧边栏"], button[aria-label="Close right sidebar"]'), 2000)
+      await waitFrames(2)
+    }
     return { ok: hasGuide && compassGone && openedFiles, hasGuide, compassGone, openedFiles }
   })()`))
   record(rightGuide, {
@@ -722,7 +804,7 @@ try {
   closeStep(rightGuide)
 
   const progress = newStep('lobby · 进展与成果')
-  await clickAndWait(clickText('进展与成果', TAB, true))
+  await clickAndWait(clickText('进展与成果', TAB, true), 'document.querySelector(\'[data-testid^="dsha-view-"]\') !== null')
   await check(progress, 'tab-opens-at-top', scrollAncestor('[data-testid^="dsha-view-"]'))
   await check(progress, 'dsha-classes-defined', classesProbe)
   await check(progress, 'no-truncated-session-id', truncationProbe)
@@ -731,7 +813,7 @@ try {
   if (dirtySeed) {
     // BUG-174: controlled pending-item input on the Progress Board must echo keystrokes across React re-renders.
     await check(progress, 'board-pending-input-echoes-keystrokes', `(async () => {
-      const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+      ${PAGE_WAIT_HELPERS}
       const selector = '[data-testid="dsha-board-matter-${DIRTY_SEED_IDS.matterId}"] [data-testid^="dsha-board-pending-input-"]'
       const input = document.querySelector(selector)
       if (!(input instanceof HTMLInputElement)) return { ok: false, reason: 'pending input missing', selector }
@@ -741,7 +823,7 @@ try {
       input.focus()
       setter.call(input, want)
       input.dispatchEvent(new Event('input', { bubbles: true }))
-      await wait(200)
+      await waitFrames(3)
       return { ok: input.value === want, testId: input.getAttribute('data-testid'), want, actual: input.value }
     })()`)
   }
@@ -762,7 +844,10 @@ try {
   closeStep(progress)
 
   const memoryPanel = newStep('左栏 · 记忆')
-  await clickAndWait(clickExactTestId('dsha-footer-memory'))
+  await clickAndWait(
+    clickExactTestId('dsha-footer-memory'),
+    'document.querySelector(\'[data-testid="dsha-memory-hub-panel"]\') !== null',
+  )
   await check(memoryPanel, 'dsha-classes-defined', classesProbe)
   await check(memoryPanel, 'no-truncated-session-id', truncationProbe)
   await checkNoHtmlCommentLeak(memoryPanel)
@@ -771,6 +856,10 @@ try {
   await checkSurfacePhysics(memoryPanel)
   if (dirtySeed && seeded !== undefined) {
     // BUG-171: confirmed proposal from AmbientDock appears cleanly in `关于你` (`它记得的`) without page reload.
+    await waitForDom(
+      `(document.querySelector('[data-testid="dsha-memhub-user"]')?.innerText || '').includes(${JSON.stringify(DIRTY_SEED_IDS.proposalBullet)})`,
+      settleTimeoutMs,
+    )
     const hubText = await browser.evaluate('document.querySelector(\'[data-testid="dsha-memhub-user"]\')?.innerText || \'\'')
     const str = typeof hubText === 'string' ? hubText : ''
     record(memoryPanel, {
@@ -781,17 +870,16 @@ try {
 
     // BUG-169: untrusted conflict Accept in Memory Hub must open NRiskConfirm dialog and NOT silently write USER.md.
     const riskRes = asRecord(await browser.evaluate(`(async () => {
-      const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+      ${PAGE_WAIT_HELPERS}
       const acceptBtn = document.querySelector('[data-testid="dsha-memhub-conflict-accept-${DIRTY_SEED_IDS.untrustedConflictId}"]')
       if (!(acceptBtn instanceof HTMLElement)) return { ok: false, reason: 'conflict accept button missing' }
       acceptBtn.click()
-      await wait(300)
-      const dialog = document.querySelector('[role="dialog"]')
+      const dialog = await waitUntil(() => document.querySelector('[role="dialog"]'), 2500)
       const dialogVisible = dialog !== null
       const cancelBtn = dialog ? [...dialog.querySelectorAll('button')].find(b => /取消|Cancel/i.test(b.textContent || '')) : undefined
       cancelBtn?.click()
-      await wait(250)
-      return { ok: dialogVisible, dialogVisible, closed: document.querySelector('[role="dialog"]') === null }
+      const closed = Boolean(await waitUntil(() => document.querySelector('[role="dialog"]') === null, 2500))
+      return { ok: dialogVisible, dialogVisible, closed }
     })()`))
     const userAfterMemhubClick = readFileSync(seeded.userMdPath, 'utf8')
     record(memoryPanel, {
@@ -811,8 +899,9 @@ try {
   closeStep(memoryPanel)
 
   const routines = newStep('左栏 · 例行事务')
-  const openedRoutines = await clickAndWait(clickText('例行事务', NAV, false))
-  if (openedRoutines?.ok !== true) await clickAndWait(clickExactTestId('dsha-footer-routines'))
+  const routinesReadyExpr = 'document.querySelector(\'[data-testid="dsha-routines-panel"]\') !== null'
+  const openedRoutines = await clickAndWait(clickText('例行事务', NAV, false), routinesReadyExpr)
+  if (openedRoutines?.ok !== true) await clickAndWait(clickExactTestId('dsha-footer-routines'), routinesReadyExpr)
   await check(routines, 'dsha-classes-defined', classesProbe)
   await check(routines, 'no-truncated-session-id', truncationProbe)
   await checkNoHtmlCommentLeak(routines)
@@ -821,35 +910,47 @@ try {
     if (seeded !== undefined) {
       // BUG-151: overdue commitment restate moved to Routines closes inline editor, persists to disk, and Undo reverts disk.
       const restateRes = asRecord(await browser.evaluate(`(async () => {
-        const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+        ${PAGE_WAIT_HELPERS}
         const btn = document.querySelector('[data-testid="dsha-overdue-restate-${DIRTY_SEED_IDS.overdueCommitId}"]')
         if (!(btn instanceof HTMLElement)) return { ok: false, reason: 'restate button missing' }
         btn.click()
-        await wait(250)
-        const card = document.querySelector('[data-testid="dsha-overdue-${DIRTY_SEED_IDS.overdueCommitId}"]')
-        const ta = card?.querySelector('textarea')
+        const cardSelector = '[data-testid="dsha-overdue-${DIRTY_SEED_IDS.overdueCommitId}"]'
+        const ta = await waitUntil(() => document.querySelector(cardSelector)?.querySelector('textarea') ?? null, 2500)
         if (!(ta instanceof HTMLTextAreaElement)) return { ok: false, reason: 'inline editor textarea did not open' }
         const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
         const nextText = ${JSON.stringify(DIRTY_SEED_IDS.overdueCommitRestated)}
         ta.focus()
         setter?.call(ta, nextText)
         ta.dispatchEvent(new Event('input', { bubbles: true }))
-        await wait(150)
+        await waitFrames(2)
         ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
-        await wait(900)
-        const stillOpen = card?.querySelector('textarea') !== null
-        return { ok: !stillOpen, stillOpen }
+        const closed = Boolean(await waitUntil(() => document.querySelector(cardSelector)?.querySelector('textarea') === null, 3500))
+        return { ok: closed, stillOpen: !closed }
       })()`))
+      await waitForCondition(
+        () => readFileSync(seeded.commitmentsPath, 'utf8').includes(DIRTY_SEED_IDS.overdueCommitRestated),
+        { timeoutMs: settleTimeoutMs, intervalMs: 50 },
+      )
       const commitmentsAfterRestate = readFileSync(seeded.commitmentsPath, 'utf8')
       const restatedOnDisk = commitmentsAfterRestate.includes(DIRTY_SEED_IDS.overdueCommitRestated)
       const undoClick = asRecord(await browser.evaluate(`(async () => {
-        const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
-        const btn = [...document.querySelectorAll('button')].find(el => /^(撤销|Undo)$/i.test((el.textContent || '').trim()))
-        if (btn === undefined) return { found: false }
+        ${PAGE_WAIT_HELPERS}
+        const btn = await waitUntil(
+          () => [...document.querySelectorAll('button')].find(el => /^(撤销|Undo)$/i.test((el.textContent || '').trim())) ?? null,
+          2500,
+        )
+        if (!(btn instanceof HTMLElement)) return { found: false }
         btn.click()
-        await wait(900)
+        await waitFrames(2)
         return { found: true }
       })()`))
+      await waitForCondition(
+        () => {
+          const text = readFileSync(seeded.commitmentsPath, 'utf8')
+          return text.includes(DIRTY_SEED_IDS.overdueCommitOriginal) && !text.includes(DIRTY_SEED_IDS.overdueCommitRestated)
+        },
+        { timeoutMs: settleTimeoutMs, intervalMs: 50 },
+      )
       const commitmentsAfterUndo = readFileSync(seeded.commitmentsPath, 'utf8')
       const undoRevertedOnDisk = undoClick?.found === true
         && commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitOriginal)
@@ -874,18 +975,21 @@ try {
     })
   }
   await check(routines, 'v55-routines-purified', `(async () => {
-    const wait = ms => new Promise(r => setTimeout(r, ms))
+    ${PAGE_WAIT_HELPERS}
     const cards = [...document.querySelectorAll('[data-testid^="dsha-routine-card-"]')]
     const cliTag = cards.find(c => /\\/routine\\s+/i.test(c.textContent || ''))
     const hasSchedulesSection = document.querySelector('[data-testid="dsha-routines-schedules-section"]') !== null
     let advCollapsed = false
     const addBtn = document.querySelector('[data-testid="dsha-routine-add"]')
     if (addBtn instanceof HTMLElement) {
-      addBtn.click(); await wait(150)
-      const adv = document.querySelector('[data-testid="dsha-routine-form-advanced"]')
+      addBtn.click()
+      const adv = await waitUntil(() => document.querySelector('[data-testid="dsha-routine-form-advanced"]'), 2000)
       advCollapsed = adv instanceof HTMLDetailsElement && adv.open === false
       const cancel = [...document.querySelectorAll('[data-testid="dsha-routine-form"] button')].find(b => /取消|Cancel/.test(b.textContent || ''))
-      if (cancel instanceof HTMLElement) { cancel.click(); await wait(100) }
+      if (cancel instanceof HTMLElement) {
+        cancel.click()
+        await waitUntil(() => document.querySelector('[data-testid="dsha-routine-form"]') === null, 2000)
+      }
     }
     return { ok: cards.length > 0 && cliTag === undefined && hasSchedulesSection && advCollapsed, cards: cards.length, hasSchedulesSection, advCollapsed }
   })()`)
@@ -897,13 +1001,17 @@ try {
     const nav = document.querySelector('nav[class*="panelList"]')
     return { ok: nav === null || nav.getBoundingClientRect().width === 0, hidden: nav === null || nav.getBoundingClientRect().width === 0 }
   })()`)
-  await clickAndWait(clickExactTestId('dsha-routines-open-schedules'))
+  await clickAndWait(
+    clickExactTestId('dsha-routines-open-schedules'),
+    'document.querySelector(\'[data-testid="dsha-routines-panel"]\') === null',
+  )
   await check(schedules, 'dsha-classes-defined', classesProbe)
   await shot(schedules, 'panel-schedules')
   closeStep(schedules)
 
   const cabinet = newStep('左栏 · 我的幕僚')
-  await clickAndWait(clickText('我的幕僚', NAV, false))
+  const cabinetReadyExpr = 'document.querySelector(\'[data-testid="dsha-cabinet-panel"]\') !== null'
+  await clickAndWait(clickText('我的幕僚', NAV, false), cabinetReadyExpr)
   await check(cabinet, 'dsha-classes-defined', classesProbe)
   await checkNoHtmlCommentLeak(cabinet)
   await checkSurfacePhysics(cabinet)
@@ -918,16 +1026,19 @@ try {
     await clickAndWait(clickExactTestId('dsha-cab-tab-seats'))
   }
   await check(cabinet, 'v55-cabinet-orthogonal-and-form', `(async () => {
-    const wait = ms => new Promise(r => setTimeout(r, ms))
+    ${PAGE_WAIT_HELPERS}
     const dupDelivTab = document.querySelector('[data-testid="dsha-cab-tab-deliverables"]')
     let formCollapsed = false
     const addBtn = document.querySelector('[data-testid="dsha-seat-add"]')
     if (addBtn instanceof HTMLElement) {
-      addBtn.click(); await wait(150)
-      const adv = document.querySelector('[data-testid="dsha-seat-form-advanced"]')
+      addBtn.click()
+      const adv = await waitUntil(() => document.querySelector('[data-testid="dsha-seat-form-advanced"]'), 2000)
       formCollapsed = adv instanceof HTMLDetailsElement && adv.open === false
       const cancel = [...document.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => /取消|Cancel/.test(b.textContent || ''))
-      if (cancel instanceof HTMLElement) { cancel.click(); await wait(100) }
+      if (cancel instanceof HTMLElement) {
+        cancel.click()
+        await waitUntil(() => document.querySelector('[data-testid="dsha-seat-form"]') === null, 2000)
+      }
     }
     return { ok: dupDelivTab === null && formCollapsed, dupDelivRemoved: dupDelivTab === null, formCollapsed }
   })()`)
@@ -936,7 +1047,7 @@ try {
 
   const settingsStep = newStep('设置 · 消费级双栏净化')
   const settingsCheck = asRecord(await browser.evaluate(`(async () => {
-    const wait = ms => new Promise(r => setTimeout(r, ms))
+    ${PAGE_WAIT_HELPERS}
     const visible = ${VISIBLE}
     const buttons = [...document.querySelectorAll('button')].filter(visible)
     const directTrigger = buttons.find(b =>
@@ -948,16 +1059,11 @@ try {
       const accountLauncher = buttons.find(b => b.getAttribute('aria-haspopup') === 'menu' && (b.hasAttribute('data-signed-out') || b.closest('[data-slot="settings.launcher"]')))
       if (!(accountLauncher instanceof HTMLElement)) return { ok: false, reason: 'settings launcher button missing' }
       accountLauncher.click()
-      let settingsItem
-      for (let i = 0; i < 20; i += 1) {
-        settingsItem = [...document.querySelectorAll('[role="menuitem"]')].filter(visible)
-          .find(m => {
-            const label = (m.querySelector('span[class*="itemLabel"]')?.textContent || m.textContent || '').trim()
-            return /^(设置|Settings)/i.test(label)
-          })
-        if (settingsItem) break
-        await wait(100)
-      }
+      const settingsItem = await waitUntil(() =>
+        [...document.querySelectorAll('[role="menuitem"]')].filter(visible).find(m => {
+          const label = (m.querySelector('span[class*="itemLabel"]')?.textContent || m.textContent || '').trim()
+          return /^(设置|Settings)/i.test(label)
+        }) ?? null, 2500)
       if (!(settingsItem instanceof HTMLElement)) {
         return {
           ok: false,
@@ -967,14 +1073,10 @@ try {
       }
       settingsItem.click()
     }
-    let dialog = null
-    for (let i = 0; i < 20; i += 1) {
-      dialog = document.querySelector('[data-shortcut-modal="settings"][role="dialog"]')
-      if (dialog) break
-      await wait(120)
-    }
+    const dialog = await waitUntil(() => document.querySelector('[data-shortcut-modal="settings"][role="dialog"]'), 2500)
     if (!dialog) return { ok: false, reason: 'settings dialog did not open' }
-    await wait(250)
+    await waitUntil(() => [...dialog.querySelectorAll('nav button')].filter(visible).length > 0, 2000)
+    await waitFrames(2)
     const actChildren = [...dialog.querySelectorAll('[data-slot="settings.action"] > *, [data-slot="settings.action"] button')].filter(visible)
     const openDocBtn = [...dialog.querySelectorAll('button')].filter(visible).find(b => /打开配置文件|Open configuration file/i.test((b.textContent || '').trim()))
     const actHidden = actChildren.length === 0 && openDocBtn === undefined
@@ -985,10 +1087,7 @@ try {
     const closeBtn = [...dialog.querySelectorAll('button')].find(b => /^(关闭|Close)$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()))
     if (closeBtn instanceof HTMLElement) closeBtn.click()
     else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    for (let i = 0; i < 15; i += 1) {
-      if (!document.querySelector('[data-shortcut-modal="settings"]')) break
-      await wait(100)
-    }
+    await waitUntil(() => !document.querySelector('[data-shortcut-modal="settings"]'), 2000)
     return { ok: actHidden && devHidden && navLabels.length > 0 && devTabs.length === 0, actHidden, devHidden, navLabels, devTabs }
   })()`)) ?? { ok: false }
   record(settingsStep, { name: 'v55-settings-two-pane-purified', ...settingsCheck })
@@ -1060,12 +1159,14 @@ try {
     openedReader = await clickAndWait(clickTestIdPrefix('dsha-view-deliv-'))
   }
   if (openedReader?.ok === true) {
-    // Poll briefly for async deliverable fetch + SourceLinkedReader mount.
-    for (let i = 0; i < 20; i += 1) {
-      const ready = await browser.evaluate('(document.querySelector(\'[data-dsha-reader]\')?.innerText || \'\').includes(\'0 < margin\')')
-      if (ready === true) break
-      await sleep(250)
-    }
+    // Poll until async deliverable fetch + SourceLinkedReader mount and right-pane slide-in finish.
+    await waitForDom(
+      dirtySeed
+        ? '(document.querySelector(\'[data-dsha-reader]\')?.innerText || \'\').includes(\'0 < margin\')'
+        : 'document.querySelector(\'[data-dsha-reader]\') !== null',
+      5_000,
+    )
+    await waitForLayoutStable('[data-dsha-reader]')
     await check(reader, 'dsha-classes-defined', classesProbe)
     await checkNoHtmlCommentLeak(reader)
     await checkSurfacePhysics(reader, { includeFocusSweep: true })
@@ -1099,7 +1200,8 @@ try {
       const wantNarrowRail = vp.height <= 600 && vp.width >= 768
       const geoStep = newStep(`视口几何 · ${vp.label}${wantNarrowRail ? ' (窄轨)' : vp.width < 768 ? ' (抽屉)' : ''}`)
       await browser.setViewport(vp.width, vp.height)
-      await sleep(350)
+      await waitForDom(`window.innerWidth === ${vp.width} && window.innerHeight === ${vp.height}`, 3_000)
+      await waitForFrames(3)
 
       if (wantNarrowRail) {
         const isCollapsed = await browser.evaluate('Boolean(document.querySelector(\'[data-testid="dsha-action-board-rail"]\'))')
@@ -1109,12 +1211,8 @@ try {
             if (btn instanceof HTMLElement) { btn.click(); return true }
             return false
           })()`)
-          for (let i = 0; i < 15; i += 1) {
-            const railReady = await browser.evaluate('Boolean(document.querySelector(\'[data-testid="dsha-action-board-rail"]\'))')
-            if (railReady === true) break
-            await sleep(100)
-          }
-          await sleep(250)
+          await waitForDom('document.querySelector(\'[data-testid="dsha-action-board-rail"]\') !== null', 2_500)
+          await waitForFrames(3)
         }
       } else {
         const isCollapsed = await browser.evaluate('Boolean(document.querySelector(\'[data-testid="dsha-action-board-rail"]\'))')
@@ -1124,7 +1222,8 @@ try {
             if (btn instanceof HTMLElement) { btn.click(); return true }
             return false
           })()`)
-          await sleep(400)
+          await waitForDom('document.querySelector(\'[data-testid="dsha-action-board-rail"]\') === null', 2_500)
+          await waitForFrames(3)
         }
       }
 
@@ -1155,10 +1254,32 @@ try {
     const mobileVp = parseViewportSize(MOBILE_VIEWPORT_SPEC)
     const mobileStep = newStep(`视口几何 · ${mobileVp.label} (移动端记忆面板)`)
     await browser.setViewport(1280, 800)
-    await sleep(250)
-    await clickAndWait(clickExactTestId('dsha-footer-memory'))
+    await waitForDom('window.innerWidth === 1280 && window.innerHeight === 800', 3_000)
+    // Collapse the right-sidebar reader opened for desktop geometry steps so it cannot overlay 390x844.
+    const closedRight = await browser.evaluate(`(() => {
+      const btn = document.querySelector('button[aria-label="收起右侧边栏"], button[aria-label="Close right sidebar"]')
+      if (btn instanceof HTMLElement) { btn.click(); return true }
+      return false
+    })()`)
+    if (closedRight === true) {
+      await waitForDom('document.querySelector(\'[data-dsha-reader]\') === null', 3_000)
+      await waitForFrames(2)
+    }
+    await waitForDom(
+      '(() => { const el = document.querySelector(\'[data-testid="dsha-footer-memory"]\'); return el !== null && el.getBoundingClientRect().width > 0 })()',
+      3_000,
+    )
+    await clickAndWait(
+      clickExactTestId('dsha-footer-memory'),
+      'document.querySelector(\'[data-testid="dsha-memory-hub-panel"]\') !== null',
+    )
     await browser.setViewport(mobileVp.width, mobileVp.height)
-    await sleep(350)
+    await waitForDom(`window.innerWidth === ${mobileVp.width} && window.innerHeight === ${mobileVp.height}`, 3_000)
+    await waitForDom(
+      '(() => [...document.querySelectorAll(\'[data-testid="dsha-memory-hub-panel"] input\')].some(el => el.getBoundingClientRect().width > 0))()',
+      3_000,
+    )
+    await waitForLayoutStable('[data-testid="dsha-memory-hub-panel"]')
     const mobileAudit = await auditCurrentPage(browser, { allowCjk: true, includeFocusSweep: true })
     const mobileInputsChecked = mobileAudit.geometry.checks.mobileInputCrushing.checked
     record(mobileStep, {
@@ -1176,9 +1297,16 @@ try {
   if (dirtySeed) {
     // Restore desktop viewport cleanly, switch to Lobby, and audit cross-panel counts + dark mode
     await browser.setViewport(1280, 800)
-    await sleep(250)
-    await clickAndWait(clickExactTestId('dsha-home-anchor'))
-    await sleep(300)
+    await waitForDom('window.innerWidth === 1280 && window.innerHeight === 800', 3_000)
+    await waitForDom(
+      '(() => { const el = document.querySelector(\'[data-testid="dsha-home-anchor"]\'); return el !== null && el.getBoundingClientRect().width > 0 })()',
+      3_000,
+    )
+    await clickAndWait(
+      clickExactTestId('dsha-home-anchor'),
+      'document.querySelector(\'[data-testid="dsha-memory-hub-panel"]\') === null',
+    )
+    await waitForFrames(3)
 
     const crossStep = newStep('跨面板一致 · 角标对账与深色主题')
     const crossDataRec = asRecord(await browser.evaluate(`(async () => {
@@ -1218,7 +1346,8 @@ try {
     record(crossStep, { name: 'cross-panel-badge-and-board-sync', ...consistency })
 
     await browser.setColorScheme('dark')
-    await sleep(350)
+    await waitForDom('window.matchMedia("(prefers-color-scheme: dark)").matches', 3_000)
+    await waitForFrames(3)
     await check(crossStep, 'dark-scheme-dsha-classes-defined', classesProbe)
     await checkDockPillOpacity(crossStep, { requireWarnPill: false })
     await checkSurfacePhysics(crossStep)
@@ -1228,7 +1357,7 @@ try {
     // Switch live UI language to English via Settings -> General -> Language while keeping dark scheme
     const enStep = newStep('英文与暗色叠加 · Cabinet Chrome 零中文与物理一致')
     const switchedToEn = asRecord(await browser.evaluate(`(async () => {
-      const wait = ms => new Promise(r => setTimeout(r, ms))
+      ${PAGE_WAIT_HELPERS}
       const visible = ${VISIBLE}
       const buttons = [...document.querySelectorAll('button')].filter(visible)
       const directTrigger = buttons.find(b =>
@@ -1240,48 +1369,30 @@ try {
         const accountLauncher = buttons.find(b => b.getAttribute('aria-haspopup') === 'menu' && (b.hasAttribute('data-signed-out') || b.closest('[data-slot="settings.launcher"]')))
         if (!(accountLauncher instanceof HTMLElement)) return { ok: false, reason: 'settings launcher missing' }
         accountLauncher.click()
-        let settingsItem
-        for (let i = 0; i < 20; i += 1) {
-          settingsItem = [...document.querySelectorAll('[role="menuitem"]')].filter(visible)
-            .find(m => /^(设置|Settings)/i.test((m.querySelector('span[class*="itemLabel"]')?.textContent || m.textContent || '').trim()))
-          if (settingsItem) break
-          await wait(100)
-        }
+        const settingsItem = await waitUntil(() =>
+          [...document.querySelectorAll('[role="menuitem"]')].filter(visible).find(m =>
+            /^(设置|Settings)/i.test((m.querySelector('span[class*="itemLabel"]')?.textContent || m.textContent || '').trim()),
+          ) ?? null, 2500)
         if (!(settingsItem instanceof HTMLElement)) return { ok: false, reason: 'settings menuitem missing' }
         settingsItem.click()
       }
-      let dialog = null
-      for (let i = 0; i < 20; i += 1) {
-        dialog = document.querySelector('[data-shortcut-modal="settings"][role="dialog"]')
-        if (dialog) break
-        await wait(120)
-      }
+      const dialog = await waitUntil(() => document.querySelector('[data-shortcut-modal="settings"][role="dialog"]'), 2500)
       if (!dialog) return { ok: false, reason: 'settings dialog did not open' }
-      await wait(200)
-      const langTrigger = [...dialog.querySelectorAll('button[aria-haspopup="menu"]')]
-        .find(b => /简体中文|中文|Chinese/i.test((b.textContent || '').trim()))
+      const langTrigger = await waitUntil(() =>
+        [...dialog.querySelectorAll('button[aria-haspopup="menu"]')]
+          .find(b => /简体中文|中文|Chinese/i.test((b.textContent || '').trim())) ?? null, 2500)
       if (!(langTrigger instanceof HTMLElement)) return { ok: false, reason: 'language selector button missing' }
       langTrigger.click()
-      let enItem
-      for (let i = 0; i < 20; i += 1) {
-        enItem = [...document.querySelectorAll('[role="menuitem"]')]
-          .find(m => /^English$/i.test((m.textContent || '').trim()))
-        if (enItem) break
-        await wait(100)
-      }
+      const enItem = await waitUntil(() =>
+        [...document.querySelectorAll('[role="menuitem"]')]
+          .find(m => /^English$/i.test((m.textContent || '').trim())) ?? null, 2500)
       if (!(enItem instanceof HTMLElement)) return { ok: false, reason: 'English menuitem missing' }
       enItem.click()
-      for (let i = 0; i < 25; i += 1) {
-        if (document.documentElement.lang === 'en') break
-        await wait(100)
-      }
+      await waitUntil(() => document.documentElement.lang === 'en', 3000)
       const closeBtn = [...dialog.querySelectorAll('button')].find(b => /^(关闭|Close)$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()))
       if (closeBtn instanceof HTMLElement) closeBtn.click()
       else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-      for (let i = 0; i < 15; i += 1) {
-        if (!document.querySelector('[data-shortcut-modal="settings"]')) break
-        await wait(100)
-      }
+      await waitUntil(() => !document.querySelector('[data-shortcut-modal="settings"]'), 2000)
       return { ok: document.documentElement.lang === 'en', htmlLang: document.documentElement.lang }
     })()`))
 
@@ -1306,18 +1417,24 @@ try {
         .join(' | ')
     })()`)
 
-    await clickAndWait(clickExactTestId('dsha-home-anchor'))
-    await sleep(350)
+    await clickAndWait(
+      clickExactTestId('dsha-home-anchor'),
+      'document.querySelector(\'[data-testid="dsha-memory-hub-panel"]\') === null',
+    )
     const lobbyChromeRaw = await readChromeText(browser)
     const lobbyChrome = typeof lobbyChromeRaw === 'string' ? lobbyChromeRaw : ''
     const lobbyAudit = await auditCurrentPage(browser, { allowCjk: false, checkTextPurity: false })
-    await clickAndWait(clickExactTestId('dsha-footer-memory'))
-    await sleep(400)
+    await clickAndWait(
+      clickExactTestId('dsha-footer-memory'),
+      'document.querySelector(\'[data-testid="dsha-memory-hub-panel"]\') !== null',
+    )
     const memChromeRaw = await readChromeText(browser)
     const memChrome = typeof memChromeRaw === 'string' ? memChromeRaw : ''
     const memAudit = await auditCurrentPage(browser, { allowCjk: false, checkTextPurity: false })
-    await clickAndWait(clickExactTestId('dsha-footer-team'))
-    await sleep(400)
+    await clickAndWait(
+      clickExactTestId('dsha-footer-team'),
+      'document.querySelector(\'[data-testid="dsha-cabinet-panel"]\') !== null',
+    )
     const teamChromeRaw = await readChromeText(browser)
     const teamChrome = typeof teamChromeRaw === 'string' ? teamChromeRaw : ''
 

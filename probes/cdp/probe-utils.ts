@@ -26,6 +26,25 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, ms) })
 }
 
+/**
+ * Poll `predicate` until it returns a truthy value or `timeoutMs` elapses.
+ * Returns the first truthy result (or the final falsy value on timeout).
+ */
+export async function waitForCondition<T>(
+  predicate: () => T | Promise<T>,
+  options: { readonly timeoutMs?: number; readonly intervalMs?: number } = {},
+): Promise<T> {
+  const timeoutMs = options.timeoutMs ?? 4_000
+  const intervalMs = options.intervalMs ?? 50
+  const deadline = Date.now() + timeoutMs
+  let last = await predicate()
+  while (!last && Date.now() < deadline) {
+    await sleep(Math.min(intervalMs, Math.max(10, deadline - Date.now())))
+    last = await predicate()
+  }
+  return last
+}
+
 /** Narrow an unknown value to a plain object record. */
 export function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
