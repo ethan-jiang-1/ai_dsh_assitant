@@ -42,6 +42,7 @@ interface ParsedTestArgs {
   coverage: boolean
   list: boolean
   repeat: number
+  shuffle: boolean
   allowEmpty: boolean
   quiet: boolean
   allowSkipOnly: boolean
@@ -58,6 +59,7 @@ function parse(argv: readonly string[]): ParsedTestArgs {
     coverage: false,
     list: false,
     repeat: 1,
+    shuffle: false,
     allowEmpty: false,
     quiet: false,
     allowSkipOnly: false,
@@ -78,6 +80,7 @@ function parse(argv: readonly string[]): ParsedTestArgs {
       out.repeat = count
       i += 1
     }
+    else if (arg === '--shuffle') out.shuffle = true
     else if (arg === '--allow-empty') out.allowEmpty = true
     else if (arg === '--quiet' || arg === '-q') out.quiet = true
     else if (arg === '--forbid-skip-only') out.allowSkipOnly = false
@@ -113,7 +116,7 @@ function fail(message: string): void {
 
 function usage(): void {
   process.stdout.write([
-    'usage: pnpm exec tsx checks/test/run.ts [--all | --lane <id>]... [--quiet] [--coverage] [--list] [--repeat <n>] [--allow-empty] [--forbid-skip-only | --allow-skip-only] [--allow-snapshot-refresh] [--root <dir>] [filters...]',
+    'usage: pnpm exec tsx checks/test/run.ts [--all | --lane <id>]... [--quiet] [--coverage] [--list] [--repeat <n>] [--shuffle] [--allow-empty] [--forbid-skip-only | --allow-skip-only] [--allow-snapshot-refresh] [--root <dir>] [filters...]',
     `lanes: ${LANES.map(lane => `${lane.id} (${lane.owner ?? lane.suffixes.join('|')})`).join(', ')}`,
     '',
   ].join('\n'))
@@ -335,6 +338,7 @@ export function slowestVitestFiles(report: unknown, workspaceRoot = ROOT, limit 
 
 export interface VitestRepeatSummary {
   readonly attempts: number
+  readonly missingAttempts: number
   readonly testCount: number
   readonly firstAttemptPassed: number
   readonly passAll: number
@@ -380,6 +384,7 @@ export function summarizeRepeatOutcomes(
   reports: readonly unknown[],
   workspaceRoot = ROOT,
 ): VitestRepeatSummary {
+  const missingAttempts = reports.filter(report => !isRecord(report)).length
   const attempts = reports.map(report => collectRepeatTestOutcomes(report, workspaceRoot))
   const keys = new Set<string>()
   const labels = new Map<string, string>()
@@ -395,18 +400,68 @@ export function summarizeRepeatOutcomes(
   const alwaysFailed: string[] = []
   for (const key of keys) {
     const statuses = attempts.map(attempt => attempt.get(key)?.status ?? 'missing')
+    const hasPassed = statuses.includes('passed')
+    const hasFailedOrMissing = statuses.some(status => status === 'failed' || status === 'missing')
     if (statuses[0] === 'passed') firstAttemptPassed += 1
     if (statuses.length > 0 && statuses.every(status => status === 'passed')) passAll += 1
-    else if (statuses.every(status => status === 'failed')) alwaysFailed.push(labels.get(key) ?? key)
-    else if (statuses.includes('passed') && statuses.includes('failed')) flaky.push(labels.get(key) ?? key)
+    else if (!hasPassed && hasFailedOrMissing) alwaysFailed.push(labels.get(key) ?? key)
+    else if (hasPassed && hasFailedOrMissing) flaky.push(labels.get(key) ?? key)
   }
   return {
     attempts: reports.length,
+    missingAttempts,
     testCount: keys.size,
     firstAttemptPassed,
     passAll,
     flaky,
     alwaysFailed,
+  }
+}
+
+export interface PersistFailureReportInput {
+  readonly workspaceRoot: string
+  readonly reportDir: string
+  readonly attempt: number
+  readonly report: unknown
+  readonly status: number | null
+  readonly signal: NodeJS.Signals | null
+  readonly reportExists: boolean
+  readonly targets: readonly string[]
+  readonly problems: readonly string[]
+}
+
+/**
+ * Write a failing attempt's Vitest JSON report — or a crash fallback JSON when the worker exited
+ * before producing a report — so CI failure artifacts always contain actionable evidence.
+ */
+export function persistFailureReport(input: PersistFailureReportInput): {
+  readonly kind: 'report' | 'crash'
+  readonly relPath: string
+} {
+  fs.mkdirSync(input.reportDir, { recursive: true })
+  if (isRecord(input.report)) {
+    const saved = path.join(input.reportDir, `vitest-report-attempt-${input.attempt}.json`)
+    fs.writeFileSync(saved, `${JSON.stringify(input.report, null, 2)}\n`, 'utf8')
+    return {
+      kind: 'report',
+      relPath: path.relative(input.workspaceRoot, saved).split(path.sep).join('/'),
+    }
+  }
+  const saved = path.join(input.reportDir, `worker-crash-attempt-${input.attempt}.json`)
+  const crashPayload = {
+    event: 'vitest_worker_abnormal_exit',
+    attempt: input.attempt,
+    status: input.status,
+    signal: input.signal,
+    reportExists: input.reportExists,
+    targetCount: input.targets.length,
+    sampleTargets: input.targets.slice(0, 8),
+    problems: input.problems,
+  }
+  fs.writeFileSync(saved, `${JSON.stringify(crashPayload, null, 2)}\n`, 'utf8')
+  return {
+    kind: 'crash',
+    relPath: path.relative(input.workspaceRoot, saved).split(path.sep).join('/'),
   }
 }
 
@@ -677,6 +732,7 @@ function main(): void {
       `--outputFile.json=${reportPath}`,
     ]
     if (options.coverage) args.push('--coverage')
+    if (options.shuffle) args.push('--sequence.shuffle')
     args.push(...targets)
 
     const started = Date.now()
@@ -759,18 +815,26 @@ function main(): void {
           process.stderr.write(`test: ${problem}\n`)
         }
       }
-      process.stdout.write(`\ntest: ${reportEval.executed} executed (${reportEval.passed} passed, ${reportEval.failed} failed) across ${targets.length} file(s) ${options.coverage ? 'with coverage ' : ''}(${laneCounts}) in ${wall.toFixed(1)}s\n`)
+      process.stdout.write(`\ntest: ${reportEval.executed} executed (${reportEval.passed} passed, ${reportEval.failed} failed) across ${targets.length} file(s) ${options.coverage ? 'with coverage ' : ''}${options.shuffle ? '(shuffled) ' : ''}(${laneCounts}) in ${wall.toFixed(1)}s\n`)
       const slowest = slowestVitestFiles(report, workspaceRoot)
       if (slowest.length > 0) {
         process.stdout.write(`test: slowest files: ${slowest.map(entry => `${entry.file} ${(entry.durationMs / 1000).toFixed(1)}s`).join(' · ')}\n`)
       }
     }
 
-    if (!passedAll && isRecord(report)) {
-      fs.mkdirSync(reportDir, { recursive: true })
-      const saved = path.join(reportDir, `vitest-report-attempt-${attempt}.json`)
-      fs.writeFileSync(saved, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
-      process.stdout.write(`test: failure report saved: ${path.relative(workspaceRoot, saved).split(path.sep).join('/')}\n`)
+    if (!passedAll) {
+      const saved = persistFailureReport({
+        workspaceRoot,
+        reportDir,
+        attempt,
+        report,
+        status,
+        signal: exitSignal,
+        reportExists,
+        targets,
+        problems: reportEval.problems,
+      })
+      process.stdout.write(`test: ${saved.kind === 'crash' ? 'crash report' : 'failure report'} saved: ${saved.relPath}\n`)
     }
 
     if (skipAllowed && reportEval.skipped > 0) {
@@ -782,11 +846,12 @@ function main(): void {
   if (repeat > 1) {
     const repeatSummary = summarizeRepeatOutcomes(reports, workspaceRoot)
     const last = evaluations[evaluations.length - 1]
+    const missingPart = repeatSummary.missingAttempts > 0 ? `; missing-attempts ${repeatSummary.missingAttempts}` : ''
     process.stdout.write(
       `test: repeat ${repeat} attempt(s): first-attempt ${repeatSummary.firstAttemptPassed}/${repeatSummary.testCount} passed; `
       + `last-attempt ${last?.passed ?? 0}/${last?.executed ?? 0} passed; `
       + `pass^${repeat} ${repeatSummary.passAll}/${repeatSummary.testCount}; `
-      + `flaky ${repeatSummary.flaky.length}; always-failed ${repeatSummary.alwaysFailed.length}\n`,
+      + `flaky ${repeatSummary.flaky.length}; always-failed ${repeatSummary.alwaysFailed.length}${missingPart}\n`,
     )
     for (const name of repeatSummary.flaky.slice(0, 5)) process.stdout.write(`  flaky: ${name}\n`)
     for (const name of repeatSummary.alwaysFailed.slice(0, 5)) process.stdout.write(`  always-failed: ${name}\n`)

@@ -30,43 +30,53 @@ function payload(overrides: Record<string, unknown> = {}) {
 
 describe('Round-3 R5: client matter ordering and sidebar/preview neighbours', () => {
   it('BUG-751 a late-arriving fresher matters response is applied (updatedAt merge, not client seq)', async () => {
+    let releaseM1!: () => void
+    const m1Gate = new Promise<void>((resolve) => { releaseM1 = resolve })
     const store = new CabinetClientStore(async (input, init) => {
       if (typeof input === 'string' && input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
         const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { matterId?: string }
         if (body.matterId === 'm1') {
-          await new Promise((resolve) => { setTimeout(resolve, 60) })
+          await m1Gate
           const both = ms.map(m => ({ ...m, status: 'archived', updatedAt: m.matterId === 'm1' ? '2026-12-03T04:00:01Z' : '2026-12-03T04:00:00Z' }))
           return Response.json({ ok: true, matter: both[0], matters: both })
         }
-        await new Promise((resolve) => { setTimeout(resolve, 10) })
         const onlyM2 = ms.map(m => (m.matterId === 'm2' ? { ...m, status: 'archived', updatedAt: '2026-12-03T04:00:00Z' } : m))
         return Response.json({ ok: true, matter: onlyM2[1], matters: onlyM2 })
       }
       return Response.json(payload())
     })
     await store.refresh()
-    await Promise.all([store.closeMatter('m1'), store.closeMatter('m2')])
+    const pM1 = store.closeMatter('m1')
+    const pM2 = store.closeMatter('m2')
+    await pM2
+    releaseM1()
+    await pM1
     expect(store.getSnapshot().matters?.find(m => m.matterId === 'm1')?.status).toBe('archived')
     expect(store.getSnapshot().matters?.find(m => m.matterId === 'm2')?.status).toBe('archived')
   })
 
   it('BUG-766 a late markMatterSeen snapshot cannot clobber a newer archive (updatedAt merge)', async () => {
+    let releaseSeen!: () => void
+    const seenGate = new Promise<void>((resolve) => { releaseSeen = resolve })
     const store = new CabinetClientStore(async (input, init) => {
       if (typeof input === 'string' && input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
         const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { action?: string; matterId?: string }
         if (body.action === 'seen') {
-          await new Promise((resolve) => { setTimeout(resolve, 60) })
+          await seenGate
           const stale = ms.map(m => (m.matterId === 'm1' ? { ...m, lastSeenAt: '2026-12-03T05:00:00Z' } : m))
           return Response.json({ ok: true, matter: stale[0], matters: stale })
         }
-        await new Promise((resolve) => { setTimeout(resolve, 10) })
         const archived = ms.map(m => (m.matterId === 'm1' ? { ...m, status: 'archived', updatedAt: '2026-12-03T04:00:00Z' } : m))
         return Response.json({ ok: true, matter: archived[0], matters: archived })
       }
       return Response.json(payload())
     })
     await store.refresh()
-    await Promise.all([store.closeMatter('m1'), store.markMatterSeen('m1')])
+    const pSeen = store.markMatterSeen('m1')
+    const pClose = store.closeMatter('m1')
+    await pClose
+    releaseSeen()
+    await pSeen
     expect(store.getSnapshot().matters?.find(m => m.matterId === 'm1')?.status).toBe('archived')
   })
 

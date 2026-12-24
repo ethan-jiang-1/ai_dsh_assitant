@@ -382,9 +382,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       .unary('cabinet/getState', ok({ revision: 7, matterCount: 1 }))
       .stream('cabinet/events', openStream())
 
-    const origFetch = globalThis.fetch
     const stateFixture = makeCabinetStateFixture(true)
-    globalThis.fetch = (async (input: string | URL | Request) => {
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       if (url.endsWith('api/cabinet.state')) return Response.json(stateFixture)
       return Response.json({ ok: true })
@@ -462,7 +461,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       await runtime.flush()
       expect(brand.container.textContent).toBe('')
     } finally {
-      globalThis.fetch = origFetch
+      vi.unstubAllGlobals()
       vi.restoreAllMocks()
     }
   })
@@ -471,9 +470,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     const runtime = await SlotTestRuntime.create()
     runtimes.push(runtime)
 
-    const origFetch = globalThis.fetch
     const stateFixture = makeCabinetStateFixture(true)
-    globalThis.fetch = (async (input: string | URL | Request) => {
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       if (url.endsWith('api/cabinet.state')) return Response.json(stateFixture)
       return Response.json({ ok: true })
@@ -649,16 +647,15 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       await uqFiber2.dispose()
       await runtime.flush()
     } finally {
-      globalThis.fetch = origFetch
+      vi.unstubAllGlobals()
       vi.restoreAllMocks()
     }
   })
 
   it('BUG-398: root client poller stays active across management panels and 1v1 chats, pausing when document.hidden', async () => {
     vi.useFakeTimers()
-    const origFetch = globalThis.fetch
     let statePolls = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.startsWith('api/cabinet.state')) {
         statePolls += 1
@@ -689,7 +686,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         })
       }
       return Response.json({ ok: true })
-    })
+    }))
 
     let hiddenFlag = false
     const origHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
@@ -744,13 +741,12 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       vi.useRealTimers()
       if (origHidden) Object.defineProperty(document, 'hidden', origHidden)
       else delete (document as { hidden?: unknown }).hidden
-      globalThis.fetch = origFetch
+      vi.unstubAllGlobals()
       vi.restoreAllMocks()
     }
   })
 
   it('UX Contract 1 (English Locale Purity): all mounted client surfaces emit zero CJK, raw ISO UTC, or internal slugs under en-US', async () => {
-    const origFetch = globalThis.fetch
     const enState = {
       ok: true,
       dataDir: '/runtime/cabinet',
@@ -891,7 +887,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       'shared/MEMORY.md': '- Fiscal year starts January\n',
       'shared/commitments.md': '- [ ] `cm-1` Send Q4 ledger <!-- due=2020-01-01 | quote=By Friday | session=sess-chief-en -->\n',
     }
-    globalThis.fetch = (async (input: string | URL | Request) => {
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       if (url.endsWith('api/cabinet.state')) return Response.json(enState)
       if (url.includes('api/cabinet.file')) {
@@ -1044,13 +1040,12 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       await handle.dispose()
       await runtime.flush()
     } finally {
-      globalThis.fetch = origFetch
+      vi.unstubAllGlobals()
       vi.restoreAllMocks()
     }
   })
 
   it('Rung 3/4 (HMR safety): sidebar.right.tab.guide mounts via real renderSlotChain, receives useTabInfo, and restores shipped fallback on dispose', async () => {
-    const origFetch = globalThis.fetch
     const enState = {
       ok: true,
       dataDir: '/runtime/cabinet',
@@ -1163,19 +1158,18 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       expect(rootView.container.querySelector('[data-testid="dsha-right-guide"]')).toBeNull()
       expect(rootView.container.querySelector('[data-testid="shipped-guide-fallback"]')).not.toBeNull()
     } finally {
-      globalThis.fetch = origFetch
+      vi.unstubAllGlobals()
       vi.restoreAllMocks()
     }
   })
 
   it('BUG-454: built lib/client/index.js natively shadows settings.general.group.display.item developer-tools to null across all locales and restores on dispose', async () => {
-    const origFetch = globalThis.fetch
-    globalThis.fetch = async () => Response.json({
+    vi.stubGlobal('fetch', async () => Response.json({
       ok: true, dataDir: '/tmp/cab', deskDir: '/tmp/desk', primarySeatId: 'chief',
       manifest: { schemaVersion: 1, revision: 1, seats: [] },
       conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
       matters: [], memoryProposals: [], routines: [],
-    })
+    }))
 
     const runtime = await SlotTestRuntime.create()
     runtimes.push(runtime)
@@ -1220,7 +1214,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       await runtime.flush()
       expect(settingsView.container.querySelector('[data-testid="native-dev-tools-row"]')).not.toBeNull()
     } finally {
-      globalThis.fetch = origFetch
+      vi.unstubAllGlobals()
       vi.restoreAllMocks()
     }
   })

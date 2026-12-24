@@ -12,6 +12,7 @@ import {
   builtPackageStalenessProblems,
   evaluateVitestReport,
   formatWorkerCrashDiagnostic,
+  persistFailureReport,
   slowestVitestFiles,
   snapshotRefreshEnvProblems,
   summarizeRepeatOutcomes,
@@ -189,6 +190,10 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     // suites from different files in the same process and let one leak into another.
     expect(config).toMatch(/\n\s*pool:\s*'forks',/)
     expect(config).toMatch(/\n\s*isolate:\s*true,/)
+    expect(config).toMatch(/\n\s*fileParallelism:\s*true,/)
+    expect(config).toMatch(/\n\s*restoreMocks:\s*true,/)
+    expect(config).toMatch(/\n\s*unstubGlobals:\s*true,/)
+    expect(config).toMatch(/\n\s*unstubEnvs:\s*true,/)
     expect(config).toMatch(/\n\s*maxWorkers:\s*2,/)
   })
 
@@ -282,11 +287,76 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     ], '/w')
     expect(repeatSummary).toMatchObject({
       attempts: 3,
+      missingAttempts: 0,
       testCount: 1,
       firstAttemptPassed: 0,
       passAll: 0,
       flaky: ['tests/a.spec.ts > flakes'],
       alwaysFailed: [],
+    })
+
+    // Missing report attempts (e.g. worker OOM/crash) stay visible in flaky / alwaysFailed instead of vanishing.
+    const crashThenPass = summarizeRepeatOutcomes([
+      null,
+      { testResults: [{ name: '/w/tests/a.spec.ts', assertionResults: [{ fullName: 'crashes', status: 'passed' }] }] },
+      { testResults: [{ name: '/w/tests/a.spec.ts', assertionResults: [{ fullName: 'crashes', status: 'passed' }] }] },
+    ], '/w')
+    expect(crashThenPass).toMatchObject({
+      attempts: 3,
+      missingAttempts: 1,
+      testCount: 1,
+      firstAttemptPassed: 0,
+      passAll: 0,
+      flaky: ['tests/a.spec.ts > crashes'],
+      alwaysFailed: [],
+    })
+    const crashAndFail = summarizeRepeatOutcomes([
+      null,
+      { testResults: [{ name: '/w/tests/a.spec.ts', assertionResults: [{ fullName: 'broken', status: 'failed' }] }] },
+    ], '/w')
+    expect(crashAndFail).toMatchObject({
+      attempts: 2,
+      missingAttempts: 1,
+      testCount: 1,
+      firstAttemptPassed: 0,
+      passAll: 0,
+      flaky: [],
+      alwaysFailed: ['tests/a.spec.ts > broken'],
+    })
+
+    // persistFailureReport handles both structured Vitest JSON reports and crash fallbacks.
+    const wsPersist = makeWorkspace()
+    const persistDir = join(wsPersist, 'runtime', 'reports', 'test')
+    const savedReport = persistFailureReport({
+      workspaceRoot: wsPersist,
+      reportDir: persistDir,
+      attempt: 1,
+      report: { numFailedTests: 1 },
+      status: 1,
+      signal: null,
+      reportExists: true,
+      targets: ['tests/checks/a.test.ts'],
+      problems: ['failed'],
+    })
+    expect(savedReport).toEqual({ kind: 'report', relPath: 'runtime/reports/test/vitest-report-attempt-1.json' })
+    expect(JSON.parse(readFileSync(join(wsPersist, savedReport.relPath), 'utf8'))).toMatchObject({ numFailedTests: 1 })
+    const savedCrash = persistFailureReport({
+      workspaceRoot: wsPersist,
+      reportDir: persistDir,
+      attempt: 2,
+      report: null,
+      status: null,
+      signal: 'SIGKILL',
+      reportExists: false,
+      targets: ['tests/checks/a.test.ts'],
+      problems: ['Vitest JSON execution report is missing or invalid'],
+    })
+    expect(savedCrash).toEqual({ kind: 'crash', relPath: 'runtime/reports/test/worker-crash-attempt-2.json' })
+    expect(JSON.parse(readFileSync(join(wsPersist, savedCrash.relPath), 'utf8'))).toMatchObject({
+      event: 'vitest_worker_abnormal_exit',
+      attempt: 2,
+      signal: 'SIGKILL',
+      reportExists: false,
     })
 
     // A real failing run leaves its JSON report behind for artifact upload.
@@ -348,6 +418,54 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     })
     expect(badRepeat.status).toBe(2)
     expect(`${badRepeat.stdout}${badRepeat.stderr}`).toContain('--repeat needs an integer from 1 to 20')
+
+    // --shuffle passes Vitest --sequence.shuffle and still executes every test in the suite.
+    const wsShuffle = makeWorkspace()
+    mkdirSync(join(wsShuffle, 'tests', 'checks'), { recursive: true })
+    writeFileSync(join(wsShuffle, 'tests', 'checks', 'shuffle.test.ts'), [
+      "import { it, expect } from 'vitest'",
+      "it('alpha', () => { expect(1).toBe(1) })",
+      "it('beta', () => { expect(2).toBe(2) })",
+      '',
+    ].join('\n'), 'utf8')
+    const shuffleRes = spawnSync(
+      process.execPath,
+      [runnerScript, '--root', wsShuffle, '--lane', 'checks', '--shuffle'],
+      { cwd: repoRoot, encoding: 'utf8' },
+    )
+    expect(shuffleRes.status).toBe(0)
+    expect(shuffleRes.stdout).toContain('2 executed (2 passed, 0 failed)')
+    expect(shuffleRes.stdout).toContain('(shuffled)')
+
+    // Intra-file isolation: leaked spy, global stub, env stub, and fake timers are reset before the next test.
+    const wsHygiene = makeWorkspace()
+    mkdirSync(join(wsHygiene, 'tests', 'checks'), { recursive: true })
+    writeFileSync(join(wsHygiene, 'tests', 'checks', 'hygiene.test.ts'), [
+      "import { it, expect, vi } from 'vitest'",
+      'const target = { greet: () => "real" }',
+      "it('leaks mocks globals env and fake timers without cleanup', () => {",
+      "  vi.spyOn(target, 'greet').mockReturnValue('mocked')",
+      "  expect(target.greet()).toBe('mocked')",
+      "  vi.stubGlobal('__CABINET_LEAK_PROBE__', 'leaked')",
+      "  vi.stubEnv('__CABINET_ENV_PROBE__', 'leaked')",
+      '  vi.useFakeTimers()',
+      '  expect(vi.isFakeTimers()).toBe(true)',
+      '})',
+      "it('sees clean spy global env and real timers', () => {",
+      "  expect(target.greet()).toBe('real')",
+      "  expect(Reflect.get(globalThis, '__CABINET_LEAK_PROBE__')).toBeUndefined()",
+      '  expect(process.env.__CABINET_ENV_PROBE__).toBeUndefined()',
+      '  expect(vi.isFakeTimers()).toBe(false)',
+      '})',
+      '',
+    ].join('\n'), 'utf8')
+    const hygieneRes = spawnSync(
+      process.execPath,
+      [runnerScript, '--root', wsHygiene, '--lane', 'checks', '--quiet'],
+      { cwd: repoRoot, encoding: 'utf8' },
+    )
+    expect(hygieneRes.status).toBe(0)
+    expect(hygieneRes.stdout).toContain('2 passed across 1 file(s)')
   }, 180_000)
 
   it('rejects missing or stale lib/client/index.js & lib/roster.js when running built-dependent suites', () => {

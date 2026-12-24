@@ -163,8 +163,7 @@ async function setupRuntimeWithPlugin(
     .unary('cabinet/getState', ok({ revision: 3, matterCount: 0 }))
     .stream('cabinet/events', openStream())
 
-  const origFetch = globalThis.fetch
-  globalThis.fetch = fetchImpl
+  vi.stubGlobal('fetch', fetchImpl)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 
   const runtime = await SlotTestRuntime.create()
@@ -212,7 +211,7 @@ async function setupRuntimeWithPlugin(
     mock,
     handle,
     restore: () => {
-      globalThis.fetch = origFetch
+      vi.unstubAllGlobals()
       vi.restoreAllMocks()
     },
   }

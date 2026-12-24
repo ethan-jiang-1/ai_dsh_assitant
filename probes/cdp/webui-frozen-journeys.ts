@@ -37,6 +37,7 @@ import {
   launchFrozenCdpPage,
   prepareIsolatedProbeHome,
   verifyFrozenJourneyDiskAndLogs,
+  writeFrozenJourneyFailureEvidence,
   type FrozenCdpPage,
 } from './frozen-journeys-core.ts'
 
@@ -921,6 +922,13 @@ try {
   const consoleProblems = [...page.consoleProblems]
   const exceptions = [...page.exceptions]
   const failedRequests = filterUnexpectedFailedRequests(page.failedRequests)
+  const capturedRequests = [...page.requests]
+  let preSettleScreenshot: Buffer | undefined
+  if (consoleProblems.length > 0 || exceptions.length > 0 || failedRequests.length > 0) {
+    try {
+      preSettleScreenshot = await page.captureScreenshot()
+    } catch { /* best-effort failure screenshot */ }
+  }
   await page.settle()
   page = undefined
   await proxy.close()
@@ -962,6 +970,23 @@ try {
     problems,
   }
 
+  if (problems.length > 0) {
+    try {
+      const evidence = writeFrozenJourneyFailureEvidence({
+        probeHome,
+        journeys: journeyResults,
+        problems,
+        consoleProblems,
+        exceptions,
+        failedRequests,
+        requests: capturedRequests,
+        diskSummary: diskAudit.summary,
+        ...(preSettleScreenshot !== undefined ? { screenshotPng: preSettleScreenshot } : {}),
+      })
+      console.error(`failure evidence saved: ${evidence.dir}`)
+    } catch { /* never mask the primary verdict */ }
+  }
+
   if (wantJson) {
     console.log(JSON.stringify(report, null, 2))
   } else {
@@ -976,10 +1001,13 @@ try {
 
   if (problems.length > 0) process.exitCode = 1
 } catch (err) {
-  console.error(`webui-frozen-journeys: FAIL — ${err instanceof Error ? err.stack ?? err.message : String(err)}`)
+  const errText = err instanceof Error ? err.stack ?? err.message : String(err)
+  console.error(`webui-frozen-journeys: FAIL — ${errText}`)
   if (page !== undefined) {
+    let domDiag: string | undefined
+    let screenshotPng: Buffer | undefined
     try {
-      const domDiag = await page.evaluate(`JSON.stringify({
+      const evaluated = await page.evaluate(`JSON.stringify({
         title: document.title,
         text: (document.body?.innerText ?? '').slice(0, 1200),
         hasComposer: Boolean(document.querySelector('[data-composer-input][contenteditable="true"]')),
@@ -987,8 +1015,26 @@ try {
         menuItems: [...document.querySelectorAll('[role="menuitem"], [role="option"]')].map(e => e.textContent),
         testids: [...document.querySelectorAll('[data-testid]')].slice(0, 30).map(e => e.getAttribute('data-testid')),
       })`, false)
-      console.error(`dom diag: ${String(domDiag)}`)
+      domDiag = typeof evaluated === 'string' ? evaluated : String(evaluated)
+      console.error(`dom diag: ${domDiag}`)
     } catch {}
+    try {
+      screenshotPng = await page.captureScreenshot()
+    } catch { /* best-effort failure screenshot */ }
+    try {
+      const evidence = writeFrozenJourneyFailureEvidence({
+        probeHome,
+        error: errText,
+        journeys: journeyResults,
+        consoleProblems: [...page.consoleProblems],
+        exceptions: [...page.exceptions],
+        failedRequests: [...page.failedRequests],
+        requests: [...page.requests],
+        ...(domDiag !== undefined ? { domDiag } : {}),
+        ...(screenshotPng !== undefined ? { screenshotPng } : {}),
+      })
+      console.error(`failure evidence saved: ${evidence.dir}`)
+    } catch { /* never mask the primary error */ }
     if (page.consoleProblems.length > 0) console.error(`consoleProblems: ${page.consoleProblems.join(' | ')}`)
     if (page.exceptions.length > 0) console.error(`exceptions: ${page.exceptions.join(' | ')}`)
     if (page.failedRequests.length > 0) console.error(`failedRequests: ${page.failedRequests.join(' | ')}`)

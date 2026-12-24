@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { transform } from 'lightningcss'
 import * as React from 'react'
 import { act } from 'react'
+import { waitFor } from '@testing-library/react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { classifyMatterForBoard, createActionBoard, createFooterUtilities, registerActionBoard, type ActionBoardProps } from '../../packages/dsh-smart-assistant/src/client/board/action-board'
@@ -148,6 +149,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  clearCabinetToast()
   delete document.documentElement.dataset.dshaSurface
   document.body.innerHTML = ''
 })
@@ -1702,11 +1704,12 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
         }))
       })
       await act(async () => { (el.querySelector('[data-testid="dsha-reader-tab-evidence"]') as HTMLButtonElement).click() })
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
-      const highlight = el.querySelector('[data-dsha-src-hl="true"]')
-      expect(highlight).not.toBeNull()
-      expect(calls.length).toBeGreaterThan(0)
-      expect(calls.at(-1)).toBe(highlight)
+      await waitFor(() => {
+        const highlight = el.querySelector('[data-dsha-src-hl="true"]')
+        expect(highlight).not.toBeNull()
+        expect(calls.length).toBeGreaterThan(0)
+        expect(calls.at(-1)).toBe(highlight)
+      }, { timeout: 2_000 })
     } finally {
       if (original === undefined) delete proto.scrollIntoView
       else proto.scrollIntoView = original
@@ -1765,10 +1768,11 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       // 2. With drawer CLOSED ([inert] + wide=true), Alt+Meta+K MUST expand the drawer and mount + focus search!
       await act(async () => {
         expect(fireKey({ code: 'KeyK', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
-        await new Promise(resolve => setTimeout(resolve, 60))
       })
-      expect(expandedCalls).toBe(1)
-      expect(drawerNode.querySelector('[data-testid="dsha-board-search"]')).not.toBeNull()
+      await waitFor(() => {
+        expect(expandedCalls).toBe(1)
+        expect(drawerNode.querySelector('[data-testid="dsha-board-search"]')).not.toBeNull()
+      }, { timeout: 2_000 })
 
       // 3. Once drawer IS OPEN (aria-modal="true", non-inert), global shortcuts yield to the modal drawer!
       expect(fireKey({ code: 'KeyA', metaKey: true, altKey: true }).defaultPrevented).toBe(false)

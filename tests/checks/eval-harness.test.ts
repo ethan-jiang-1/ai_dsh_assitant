@@ -19,6 +19,7 @@ import yaml from 'yaml'
 import {
   auditEvalCases,
   auditEvalConfigText,
+  buildEvalGraderConfig,
   extractModelFamily,
   stripYamlComments,
 } from '../../checks/eval/lib/config-audit.ts'
@@ -397,15 +398,54 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
         readonly ok: boolean
         readonly configAudit: { readonly suitesCount: number }
         readonly casesCount: number
+        readonly graderConfig: {
+          readonly mode: string
+          readonly model: string
+          readonly provider: string
+          readonly temperature: string
+          readonly reasoningEffort: string
+          readonly seed: number
+          readonly epochs: { readonly min: number; readonly bySuite: Readonly<Record<string, number>> }
+          readonly judge: { readonly enabled: boolean; readonly modelId: string | null }
+          readonly runtimeHeadSha: string
+        }
         readonly judgeCalibration: { readonly advisoryOnly: boolean; readonly blockingPrAllowed: boolean; readonly verdict: string }
       }
       expect(parsed.ok).toBe(true)
       expect(parsed.configAudit.suitesCount).toBe(9)
       expect(parsed.casesCount).toBe(35)
+      expect(parsed.graderConfig).toBeDefined()
+      expect(parsed.graderConfig.model).toBe('deepseek-flash')
+      expect(parsed.graderConfig.temperature).toBe('provider-default')
+      expect(parsed.graderConfig.seed).toBe(20261214)
+      expect(parsed.graderConfig.epochs.min).toBeGreaterThanOrEqual(3)
+      expect(parsed.graderConfig.runtimeHeadSha).toMatch(/^[0-9a-f]{40}$/u)
       expect(parsed.judgeCalibration).toBeDefined()
       expect(parsed.judgeCalibration.advisoryOnly).toBe(true)
       expect(parsed.judgeCalibration.blockingPrAllowed).toBe(false)
       expect(parsed.judgeCalibration.verdict).toBe('REJECT_FALLBACK_HUMAN_OR_CODE')
+
+      const built = buildEvalGraderConfig({
+        mode: 'live',
+        modelId: 'deepseek-flash',
+        provider: 'deepseek-account',
+        seed: 42,
+        repeatBySuite: new Map([['suite_b', 5], ['suite_a', 3]]),
+        judge: { enabled: true, model_id: 'claude-sonnet-4-5-20250929' },
+        reasoningEffort: 'low',
+        runtimeHeadSha: VALID_HEX,
+      })
+      expect(built).toEqual({
+        mode: 'live',
+        model: 'deepseek-flash',
+        provider: 'deepseek-account',
+        temperature: 'provider-default',
+        reasoningEffort: 'low',
+        seed: 42,
+        epochs: { min: 3, bySuite: { suite_a: 3, suite_b: 5 } },
+        judge: { enabled: true, modelId: 'claude-sonnet-4-5-20250929' },
+        runtimeHeadSha: VALID_HEX,
+      })
     } finally {
       try { unlinkSync(calibPath) } catch { /* ignore */ }
     }

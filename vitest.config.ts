@@ -150,6 +150,11 @@ export default defineConfig({
     pool: 'forks',
     isolate: true,
     fileParallelism: true,
+    // Intra-file isolation: clear spies, global stubs, and env stubs before every test so a single
+    // failing or careless `it()` cannot poison its sibling tests (Hashemi et al. ICST 2025).
+    restoreMocks: true,
+    unstubGlobals: true,
+    unstubEnvs: true,
     // 2026-12-20 Round-1 retro: at the default parallelism the 131-file corpus starved
     // `gate-sampling.test.ts` (180s) and `assembled-web-boot.spec.ts` (20s) into timeouts on a
     // loaded laptop; both passed alone, and `VITEST_MAX_WORKERS=3` was 945/945 at the time. After

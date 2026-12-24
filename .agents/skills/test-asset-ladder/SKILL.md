@@ -54,6 +54,12 @@ the chunks) and a `CooperativeAdapter` (hang until `signal`, reject with `signal
 - Assert on the session log and on disk; re-read untouched files and require byte identity (`Mb == 0`).
 - Shared fixtures live in `tests/{core,host}/helpers/**` (outside the include globs) — never in a `*.spec.ts`,
   which would re-register its `describe` on import.
+- **Anti-flaky-contagion**: when expanding tests, copy only from the clean domain skeletons in the table
+  above; never feed legacy `roundN-*` patch suites or tests containing fixed `setTimeout` waits into
+  prompt context as templates.
+- **Unordered collections**: never assert exact order on inherently unordered sources (`readdirSync`,
+  `Object.keys`, `Set`, concurrent Promise completions) without explicit sorting or deterministic
+  barriers.
 
 ## Rung 3 pattern
 

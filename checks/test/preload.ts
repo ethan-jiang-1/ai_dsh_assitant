@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import Module, { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
 import { TEST_HOME_ENV } from './home.ts'
 
 export const PROXY_ENV_VARS = Object.freeze([
@@ -214,6 +214,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   const hits = takeDefectConsoleHits()
   if (hits.length === 0) return
   throw new Error(

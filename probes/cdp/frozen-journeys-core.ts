@@ -51,6 +51,7 @@ export interface FrozenCdpPage {
   setColorScheme(scheme: ColorSchemePreference): Promise<CdpSendResponse>
   getNavigations(): number
   resetNavigations(): void
+  captureScreenshot(): Promise<Buffer>
   send(method: string, params?: Record<string, unknown>): Promise<CdpSendResponse>
   readonly consoleProblems: string[]
   readonly exceptions: string[]
@@ -947,6 +948,7 @@ export async function launchFrozenCdpPage({
       setColorScheme: driver.setColorScheme,
       getNavigations: driver.getNavigations,
       resetNavigations: driver.resetNavigations,
+      captureScreenshot: driver.captureScreenshot,
       send,
       submitComposerPrompt,
       pressShortcut,
@@ -961,4 +963,55 @@ export async function launchFrozenCdpPage({
     await driver.settle()
     throw err
   }
+}
+
+export interface FrozenJourneyFailureEvidenceInput {
+  readonly probeHome: string
+  readonly error?: string
+  readonly journeys: readonly { readonly id: string; readonly title: string; readonly ok: boolean; readonly detail: string }[]
+  readonly problems?: readonly string[]
+  readonly consoleProblems: readonly string[]
+  readonly exceptions: readonly string[]
+  readonly failedRequests: readonly string[]
+  readonly requests: readonly CdpRequestRecord[]
+  readonly domDiag?: string
+  readonly diskSummary?: Record<string, unknown>
+  readonly screenshotPng?: Buffer
+}
+
+export interface FrozenJourneyFailureEvidenceResult {
+  readonly dir: string
+  readonly diagnosticsPath: string
+  readonly screenshotPath?: string
+}
+
+/**
+ * Persist browser-side failure evidence (diagnostics JSON + optional screenshot PNG) into
+ * `<probeHome>/failure-evidence/` so CI failure artifacts stay self-diagnosable.
+ */
+export function writeFrozenJourneyFailureEvidence(
+  input: FrozenJourneyFailureEvidenceInput,
+): FrozenJourneyFailureEvidenceResult {
+  const dir = join(input.probeHome, 'failure-evidence')
+  mkdirSync(dir, { recursive: true })
+  const diagnosticsPath = join(dir, 'diagnostics.json')
+  const payload = {
+    capturedAt: new Date().toISOString(),
+    ...(input.error !== undefined ? { error: input.error } : {}),
+    journeys: input.journeys,
+    problems: input.problems ?? [],
+    consoleProblems: input.consoleProblems,
+    exceptions: input.exceptions,
+    failedRequests: input.failedRequests,
+    requests: input.requests.slice(-200),
+    ...(input.domDiag !== undefined ? { domDiag: input.domDiag } : {}),
+    ...(input.diskSummary !== undefined ? { diskSummary: input.diskSummary } : {}),
+  }
+  writeFileSync(diagnosticsPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+  if (input.screenshotPng !== undefined && input.screenshotPng.length > 0) {
+    const screenshotPath = join(dir, 'failure-screenshot.png')
+    writeFileSync(screenshotPath, input.screenshotPng)
+    return { dir, diagnosticsPath, screenshotPath }
+  }
+  return { dir, diagnosticsPath }
 }

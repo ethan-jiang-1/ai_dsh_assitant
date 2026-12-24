@@ -15,6 +15,7 @@
  *   node checks/eval/run.ts [--mode replay|noop|live] [--suite <id>] [--case <id>]
  *     [--repeat <n>] [--baseline <report.json>] [--out <file>] [--metamorphic] [--json] [--audit-only]
  */
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +26,7 @@ import {
   type ResolvedDshLiveCredentials,
 } from '../../tools/dev/lib/dev-credentials.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
-import { auditEvalCases, auditEvalConfigText, stripYamlComments } from './lib/config-audit.ts'
+import { auditEvalCases, auditEvalConfigText, buildEvalGraderConfig, stripYamlComments } from './lib/config-audit.ts'
 import { asEvalText, gradeTrial, runGraderSelfCheck, type GradedTrialResult } from './lib/grader.ts'
 import { executeIsolatedTrial, type EvalMode } from './lib/harness-adapter.ts'
 import { evaluateJudgeCalibration, type CalibrationCounts, type CalibrationSample } from './lib/judge-calibration.ts'
@@ -42,6 +43,14 @@ import {
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+function resolveRuntimeHeadSha(): string {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim() || 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
 
 interface EvalCliOptions {
   mode: EvalMode
@@ -205,12 +214,29 @@ async function main(): Promise<void> {
     ? runOptionalJudgeCalibration(opts.judgeCalibrationPath, configAudit.parsed)
     : undefined
 
+  const pins = isRecord(configAudit.parsed.pins) ? configAudit.parsed.pins : {}
+  const judge = isRecord(configAudit.parsed.judge) ? configAudit.parsed.judge : undefined
+  const modelId = asEvalText(pins.model_id)
+  const runtimeHeadSha = resolveRuntimeHeadSha()
+
   if (opts.auditOnly) {
+    const auditGraderConfig = buildEvalGraderConfig({
+      mode: opts.mode,
+      modelId,
+      provider: 'deepseek-official',
+      seed: opts.seed,
+      repeatBySuite,
+      ...(opts.repeatOverride !== undefined ? { repeatOverride: opts.repeatOverride } : {}),
+      ...(judge !== undefined ? { judge } : {}),
+      reasoningEffort: 'low',
+      runtimeHeadSha,
+    })
     const auditOut = {
       ok: true,
       selfCheck,
       configAudit: { ok: true, suitesCount: suites.length, pins: configAudit.parsed.pins },
       rubricAudit: { ok: rubricAudit.ok, checkedCount: allCases.length },
+      graderConfig: auditGraderConfig,
       seed: opts.seed,
       casesCount: selectedCases.length,
       notTestedCount: notTested.length,
@@ -232,9 +258,19 @@ async function main(): Promise<void> {
     }
   }
 
+  const graderConfig = buildEvalGraderConfig({
+    mode: opts.mode,
+    modelId,
+    provider: opts.mode === 'live' && liveCreds?.provider ? liveCreds.provider : 'deepseek-official',
+    seed: opts.seed,
+    repeatBySuite,
+    ...(opts.repeatOverride !== undefined ? { repeatOverride: opts.repeatOverride } : {}),
+    ...(judge !== undefined ? { judge } : {}),
+    reasoningEffort: 'low',
+    runtimeHeadSha,
+  })
+
   const runTmpRoot = mkTmpDir('evals', `run-${opts.mode}-`)
-  const pins = isRecord(configAudit.parsed.pins) ? configAudit.parsed.pins : {}
-  const modelId = asEvalText(pins.model_id)
   const caseSummaries: CaseStatsSummary[] = []
   const metamorphicResults: MetamorphicCaseAssessment[] = []
 
@@ -372,6 +408,7 @@ async function main(): Promise<void> {
     mode: opts.mode,
     timestamp: new Date().toISOString(),
     pins: configAudit.parsed.pins,
+    graderConfig,
     selfCheck,
     summary,
     ...(opts.metamorphic ? { metamorphic: metamorphicResults } : {}),

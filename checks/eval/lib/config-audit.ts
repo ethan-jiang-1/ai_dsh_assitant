@@ -368,3 +368,77 @@ export function auditEvalCases(
 
   return { ok: problems.length === 0, problems }
 }
+
+export interface EvalGraderConfig {
+  readonly mode: 'replay' | 'noop' | 'live'
+  readonly model: string
+  readonly provider: string
+  readonly temperature: 'provider-default'
+  readonly reasoningEffort: string
+  readonly seed: number
+  readonly epochs: {
+    readonly min: number
+    readonly override?: number
+    readonly bySuite: Readonly<Record<string, number>>
+  }
+  readonly judge: {
+    readonly enabled: boolean
+    readonly modelId: string | null
+  }
+  readonly runtimeHeadSha: string
+}
+
+/**
+ * Record the effective grader/runtime configuration emitted into both `--audit-only` and full
+ * eval JSON reports so nondeterministic runs stay traceable to exact model, seed, epochs, and HEAD.
+ */
+export function buildEvalGraderConfig({
+  mode,
+  modelId,
+  provider,
+  seed,
+  repeatBySuite,
+  repeatOverride,
+  judge,
+  reasoningEffort,
+  runtimeHeadSha,
+}: {
+  readonly mode: 'replay' | 'noop' | 'live'
+  readonly modelId: string
+  readonly provider: string
+  readonly seed: number
+  readonly repeatBySuite: ReadonlyMap<string, number>
+  readonly repeatOverride?: number
+  readonly judge?: Readonly<Record<string, unknown>>
+  readonly reasoningEffort: string
+  readonly runtimeHeadSha: string
+}): EvalGraderConfig {
+  const bySuite: Record<string, number> = {}
+  for (const [suiteId, count] of [...repeatBySuite.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    bySuite[suiteId] = count
+  }
+  const counts = Object.values(bySuite)
+  const effectiveMin = repeatOverride !== undefined
+    ? repeatOverride
+    : (counts.length > 0 ? Math.min(...counts) : 0)
+  const judgeEnabled = judge !== undefined && judge.enabled === true
+  const rawJudgeModel = judge !== undefined && typeof judge.model_id === 'string' ? judge.model_id.trim() : ''
+  return {
+    mode,
+    model: modelId,
+    provider,
+    temperature: 'provider-default',
+    reasoningEffort,
+    seed,
+    epochs: {
+      min: effectiveMin,
+      ...(repeatOverride !== undefined ? { override: repeatOverride } : {}),
+      bySuite,
+    },
+    judge: {
+      enabled: judgeEnabled,
+      modelId: rawJudgeModel !== '' ? rawJudgeModel : null,
+    },
+    runtimeHeadSha: runtimeHeadSha.trim() !== '' ? runtimeHeadSha.trim() : 'unknown',
+  }
+}

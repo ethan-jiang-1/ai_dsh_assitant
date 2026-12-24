@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { connect as netConnect } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { Script } from 'node:vm'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
@@ -21,6 +21,7 @@ import {
   filterUnexpectedFailedRequests,
   stageIsolatedDevProfile,
   verifyFrozenJourneyDiskAndLogs,
+  writeFrozenJourneyFailureEvidence,
 } from '../../probes/cdp/frozen-journeys-core.ts'
 import { startPrefixProxy } from '../../probes/cdp/prefix-proxy.ts'
 
@@ -325,5 +326,56 @@ describe('frozen CDP journeys core', () => {
       await proxy.close()
       await new Promise<void>((resolve) => { upstream.close(() => { resolve() }) })
     }
+  })
+
+  it('writeFrozenJourneyFailureEvidence persists capped diagnostics JSON and optional screenshot PNG', () => {
+    const home = mkHome('failure-evidence')
+    const manyRequests = Array.from({ length: 210 }, (_, idx) => ({
+      url: `http://127.0.0.1:9999/dsh/api/req-${idx}`,
+      method: 'GET',
+      timestamp: 1_700_000_000_000 + idx,
+    }))
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+    const withPng = writeFrozenJourneyFailureEvidence({
+      probeHome: home,
+      error: 'boom on J5',
+      journeys: [{ id: 'J1', title: 'first', ok: true, detail: 'ok' }],
+      problems: ['p1'],
+      consoleProblems: ['c1'],
+      exceptions: ['e1'],
+      failedRequests: ['http 500: /dsh/api/cabinet.state'],
+      requests: manyRequests,
+      domDiag: '{"title":"Cabinet"}',
+      diskSummary: { approvalAsks: 0 },
+      screenshotPng: pngBytes,
+    })
+    expect(existsSync(withPng.diagnosticsPath)).toBe(true)
+    expect(withPng.screenshotPath).toBeDefined()
+    expect(existsSync(withPng.screenshotPath!)).toBe(true)
+    expect(readFileSync(withPng.screenshotPath!)).toEqual(pngBytes)
+    const parsed = JSON.parse(readFileSync(withPng.diagnosticsPath, 'utf8')) as {
+      readonly error?: string
+      readonly requests: readonly { readonly url: string }[]
+      readonly domDiag?: string
+      readonly diskSummary?: { readonly approvalAsks: number }
+    }
+    expect(parsed.error).toBe('boom on J5')
+    expect(parsed.requests).toHaveLength(200)
+    expect(parsed.requests[0]?.url).toContain('req-10')
+    expect(parsed.domDiag).toBe('{"title":"Cabinet"}')
+    expect(parsed.diskSummary?.approvalAsks).toBe(0)
+
+    const noPngHome = mkHome('failure-evidence-no-png')
+    const withoutPng = writeFrozenJourneyFailureEvidence({
+      probeHome: noPngHome,
+      journeys: [],
+      consoleProblems: [],
+      exceptions: [],
+      failedRequests: [],
+      requests: [],
+    })
+    expect(existsSync(withoutPng.diagnosticsPath)).toBe(true)
+    expect(withoutPng.screenshotPath).toBeUndefined()
+    expect(existsSync(join(withoutPng.dir, 'failure-screenshot.png'))).toBe(false)
   })
 })

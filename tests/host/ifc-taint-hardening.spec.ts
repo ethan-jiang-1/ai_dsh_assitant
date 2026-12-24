@@ -1598,42 +1598,50 @@ describe('Reversible archive & dual-channel recall (261221)', () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
     const llm = harness.ctx.get('llm') as { prepareCall: (...args: unknown[]) => Promise<unknown> }
+    let releaseStream!: () => void
+    const streamGate = new Promise<void>((resolve) => { releaseStream = resolve })
     const prepareSpy = vi.spyOn(llm, 'prepareCall').mockImplementation(async () => ({
       config: {},
       stream: async function* () {
-        await new Promise(r => setTimeout(r, 30))
+        await streamGate
         yield { type: 'text-delta', text: '{"operations":[]}' }
       },
     }))
 
-    const blankTopic = await harness.createAgent({
-      sessionId: 'topic-blank-arch',
-      cwd: harness.deskDir,
-      presetId: 'cabinet-general',
-    })
-    const liveTopic = await harness.createAgent({
-      sessionId: 'topic-live-arch',
-      cwd: harness.deskDir,
-      presetId: 'cabinet-general',
-    })
-    // Inject one real human utterance so liveTopic is eligible
-    liveTopic.session.append(
-      'user/message',
-      createUserMessage({ content: [{ type: 'text', text: '以后季度总结请优先列现金流变化。' }], source: { kind: 'user' } }),
-      { surfaceOp: 'append' },
-    )
+    try {
+      const blankTopic = await harness.createAgent({
+        sessionId: 'topic-blank-arch',
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+      })
+      const liveTopic = await harness.createAgent({
+        sessionId: 'topic-live-arch',
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+      })
+      // Inject one real human utterance so liveTopic is eligible
+      liveTopic.session.append(
+        'user/message',
+        createUserMessage({ content: [{ type: 'text', text: '以后季度总结请优先列现金流变化。' }], source: { kind: 'user' } }),
+        { surfaceOp: 'append' },
+      )
 
-    // Blank / rolled-back orphan session must NEVER trigger consolidation
-    harness.ctx.emit('workspace/session-archived', { sessionId: blankTopic.id } as never)
-    await new Promise(r => setTimeout(r, 25))
-    expect(prepareSpy).toHaveBeenCalledTimes(0)
+      // Blank / rolled-back orphan session must NEVER trigger consolidation
+      harness.ctx.emit('workspace/session-archived', { sessionId: blankTopic.id } as never)
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+      expect(prepareSpy).toHaveBeenCalledTimes(0)
 
-    // Two back-to-back archive events for the same live topic deduplicate to a single LLM call
-    harness.ctx.emit('workspace/session-archived', { sessionId: liveTopic.id } as never)
-    harness.ctx.emit('workspace/session-archived', { sessionId: liveTopic.id } as never)
-    await new Promise(r => setTimeout(r, 80))
-    expect(prepareSpy).toHaveBeenCalledTimes(1)
-    prepareSpy.mockRestore()
+      // Two back-to-back archive events for the same live topic deduplicate to a single LLM call
+      harness.ctx.emit('workspace/session-archived', { sessionId: liveTopic.id } as never)
+      harness.ctx.emit('workspace/session-archived', { sessionId: liveTopic.id } as never)
+      await vi.waitFor(() => { expect(prepareSpy).toHaveBeenCalledTimes(1) }, { timeout: 2_000 })
+      releaseStream()
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+      expect(prepareSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      releaseStream()
+      prepareSpy.mockRestore()
+    }
   })
 
   it('excludes the calling session and recovers archived CJK matters/topics/external/sealed hits with full taint preservation', async () => {

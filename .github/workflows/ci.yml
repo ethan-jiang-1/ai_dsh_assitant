@@ -127,5 +127,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload failed browser E2E evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cdp-failure-evidence
+          path: |
+            runtime/e2e/runs/
+            runtime/tmp/cdp/ux-walk-dirty-out/
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Verify vendor/dsh remained strictly read-only
         run: test -z "$(git -C vendor/dsh status --porcelain)"

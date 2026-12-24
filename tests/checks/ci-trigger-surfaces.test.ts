@@ -150,4 +150,17 @@ describe('CI trigger surfaces', () => {
     expect(upload?.with?.['if-no-files-found']).toBe('ignore')
     expect(upload?.with?.name).toBe('vitest-failure-report')
   })
+
+  it('uploads failed browser E2E evidence covering both cdp:journeys runs and walk:dirty output', () => {
+    const steps = Object.values(readWorkflow('ci.yml').jobs ?? {}).flatMap(job => job.steps ?? [])
+    const upload = steps.find(step => step.name === 'Upload failed browser E2E evidence')
+    expect(upload).toBeDefined()
+    expect(upload?.uses).toBe('actions/upload-artifact@v4')
+    expect(upload?.if).toBe('failure()')
+    expect(upload?.with?.name).toBe('cdp-failure-evidence')
+    expect(upload?.with?.['if-no-files-found']).toBe('ignore')
+    const pathText = typeof upload?.with?.path === 'string' ? upload.with.path : ''
+    expect(pathText).toContain('runtime/e2e/runs/')
+    expect(pathText).toContain('runtime/tmp/cdp/ux-walk-dirty-out/')
+  })
 })

@@ -24,7 +24,7 @@
 | `pnpm test:e2e` | 仅跑 `e2e` lane（裸 Node ESM 加载与运行时导出子进程校验） |
 | `node checks/test/run.ts --lane live` | 仅跑 `live` lane（真模型顾问冒烟；直读 DSH 原生 `runtime/harness-home/.credentials.yaml` / `$ASSISTANT_DSH_HOME` 或 `DEEPSEEK_API_KEY`，无凭据或 `ASSISTANT_SKIP_LIVE=1` 时自跳并打印 SKIP） |
 | `pnpm test:checks` | 仅跑 `checks` lane（V2 门禁负例 + bootstrap/release 纯逻辑） |
-| `node checks/test/run.ts --repeat 3 <filters...>` | 显式 opt-in 的 flake 诊断：连跑 N 次并输出 first-attempt、`pass^k` 与 flaky 名单；任一轮失败仍非零，默认 `pnpm test` 仍单跑且 retry=0。失败时保留 Vitest JSON 报告（CI 失败才上传 `vitest-failure-report` artifact） |
+| `node checks/test/run.ts --repeat 3 [--shuffle] <filters...>` | 显式 opt-in 的 flake 与顺序依赖诊断：连跑 N 次并输出 first-attempt、`pass^k`、flaky/always-failed 与缺报告轮次；`--shuffle` 透传 `--sequence.shuffle`；任一轮失败仍非零，默认 `pnpm test` 仍单跑且 retry=0。失败时保留 Vitest JSON 报告或崩溃兜底 `worker-crash-attempt-N.json`（CI 失败时上传 `vitest-failure-report` 与 `cdp-failure-evidence` artifact） |
 | `pnpm verify` | 跑全量 V2 精兵门禁（总表见 `docs/policy.md`） |
 | `pnpm verify:fast` | 跳过慢速重建门禁的快速校验 |
 | `pnpm verify-notes-archive` | 只读校验 `notes/archived/manifest.json` 封条；加 `--write` 先证明旧封条仍匹配再追加新文件哈希 |
