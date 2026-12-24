@@ -1,0 +1,34 @@
+---
+status: 排查中
+severity: P2
+opened: 2026-12-25
+source: audit
+classes: [M10]
+---
+
+# BUG-1084：`omittedCells` 哨兵在 `maxChars` 用满后仍追加——输出超过声明上限
+
+> 严重级别：P2（`document-reader.ts` 模块文档与函数注释承诺「numbered output never exceeds maxChars」；xlsx 单元格预算截断且正文已接近上限时多出约 50 字符）｜发现：2026-12-25（Round-8 对抗审计 · r8-verify-roster）｜状态：排查中
+
+## 抓法
+直接调导出的 `formatDocumentLineWindow`，给一行长度正好填满 `maxChars` 的文本 + `omittedCells: 3`，量 `content.length`。
+
+## 现象与现场证据
+```
+len= 545 maxChars=500 clipped= true truncated= true
+tail= "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n…[+3 cells omitted by the document cell budget]"
+```
+探针输入：`formatDocumentLineWindow(['x'.repeat(493)], { maxChars: 500, maxLines: 5, omittedCells: 3 })`。
+
+## 根因（读码确认）
+`core/verify/document-reader.ts:616-659` 的循环里每行用 `room = maxChars - chars - 1 - prefix.length` 保证 `chars` 不超；但循环结束后 `:653-657` 的 `if (omittedCells > 0) numbered.push('…[+N cells omitted...]')` 没有扣 `chars`/`maxChars`，也没有用 `room` 截断哨兵。`chars` 只在循环里维护。
+
+## 复现
+1. 运行上面的 `formatDocumentLineWindow` 调用。
+2. 观察 `content.length === 545`、`maxChars === 500`。
+3. 真实 xlsx：宽表超 `MAX_XLSX_CELLS_PER_DOCUMENT` 预算且首屏文本接近 24,000 字符时，`extractDocumentText` 也会返回 >24,000 的内容。
+
+## 修复方案（候选，未选定）
+- 方案 A（推荐）：把哨兵长度计入预算：在追加前检查 `chars + 1 + sentinel.length <= maxChars`；不够就把哨兵本身截断/换成固定短标记，或先预留哨兵长度。代价：小。
+- 方案 B：哨兵作为「伪行」参与同一循环的 `room` 计算；若没有空间，则用 `truncated` 标志代替行内哨兵。代价：小。
+- 方案 C：放宽合同，把 `maxChars` 定义为「正文不含省略标记」的上限并在注释/测试里写清。代价：改合同，不推荐。
