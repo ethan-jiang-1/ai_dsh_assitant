@@ -1,15 +1,15 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-24
 ---
 
 # 落地：测试 flake 治理 —— 观测仪表、等待面收敛与时间预算复测
 
-> 立卡：2026-12-24 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 立卡：2026-12-24 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：是 ｜ 审查：agent — S1–S4 逐片证据见切片台账；`pnpm test` 1497/1497、typecheck 5/5、lint、dup、`pnpm verify` 17/17
 > 授权：用户 2026-12-24 确认「可以的」启动，并要求所有想做的收在同一张 issue 内。
 > 去向说明：只改测试跑器、测试资产与 CI artifact，不引入持久架构契约；证据住本卡。
 
-**问题与期望结果：** [测试资产 flake 与 CI 成本评估](../research/261224-test-asset-flakiness-cost/261224-test-asset-assessment.md) 测得 202 文件 / 1494 用例 / 一次全量 436.56s，并用已知事故和静态扫描指出：这套测试的防线强，但 flake 没有仪表（无 repeat、无失败 JSON 留档、无耗时趋势），当前时间预算（`maxWorkers: 2`、60s/600s/30s）是 2026-12-20 负载事故后的补偿。期望得到：**下一次 CI 红或抖动时，能回答“是不是 flake、哪个用例、第一次与重复跑的结果、谁在什么时候到期前修掉”**；同时不牺牲本仓已经成立的“无 retry、skip 不绿、空跑不绿”底线。
+**问题与期望结果：** [测试资产 flake 与 CI 成本评估](../../research/261224-test-asset-flakiness-cost/261224-test-asset-assessment.md) 测得 202 文件 / 1494 用例 / 一次全量 436.56s，并用已知事故和静态扫描指出：这套测试的防线强，但 flake 没有仪表（无 repeat、无失败 JSON 留档、无耗时趋势），当前时间预算（`maxWorkers: 2`、60s/600s/30s）是 2026-12-20 负载事故后的补偿。期望得到：**下一次 CI 红或抖动时，能回答“是不是 flake、哪个用例、第一次与重复跑的结果、谁在什么时候到期前修掉”**；同时不牺牲本仓已经成立的“无 retry、skip 不绿、空跑不绿”底线。
 
 **当前情况：** 评估已定性；外部同题调研（用户提供 topic-07，2026-12-24）已吸收 quarantine 的 owner/数量/期限边界、first-attempt 通过率优先、运行态证据与按簇修根因。探索到此为止——本卡不再留待答问题，下面全是已定决策与实施切片。
 
@@ -26,7 +26,7 @@ opened: 2026-12-24
 
 ## 已知与未决
 
-- 历史 ADR / 禁区已核：`docs/testing.md` §八「全层禁 retry」与「不做覆盖率 KPI」；[261220-round1-retro-hardening](../_archive/settled_issues/261220-round1-retro-hardening.md) 已用 `maxWorkers: 2` + 等待余量止血；[为缩短墙钟拆探针车道被否决](../../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md) 的重启条件（连续 3 次暖跑中位数 ≥50% 墙钟且 ≥15s）本次实测未满足（`gate-sampling` 占 20.8%，且无三次中位证据），不得重提。
+- 历史 ADR / 禁区已核：`docs/testing.md` §八「全层禁 retry」与「不做覆盖率 KPI」；[261220-round1-retro-hardening](261220-round1-retro-hardening.md) 已用 `maxWorkers: 2` + 等待余量止血；[为缩短墙钟拆探针车道被否决](../../../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md) 的重启条件（连续 3 次暖跑中位数 ≥50% 墙钟且 ≥15s）本次实测未满足（`gate-sampling` 占 20.8%，且无三次中位证据），不得重提。
 - 外部同题证据（用户提供 topic-07，2026-12-24）：隔离必须同时有 owner/数量上限/期限；first-attempt 起步，不先上选测模型；E2E 需要运行态证据；按共现簇修根因；确定性 flake 与 `checks/eval` 的概率方差分轨。本仓的 `checks/eval` 已独立 opt-in，这条不改变它的门禁地位。
 - **未决问题：无。** 新的 flake 事实 → 开新 BUG 卡（带现场），不改变本卡的既定边界。
 
@@ -45,8 +45,15 @@ opened: 2026-12-24
 |---|---|---|---|
 | S1 观测仪表 | 已完成 | 失败 JSON 留档 + top-N 慢文件 + `--repeat` 诊断 + CI artifact + 红绿测试 | `b9a350d`；`pnpm test` 1496/1496（435.7s，slowest 输出生效）、`typecheck` 5/5、lint/dup、`verify` 17/17；新增 `--repeat`/报告守卫 25 用例通过 |
 | S2 等待面收敛 | 已完成 | 5 文件 57 处固定睡眠 → 条件等待，不做全仓替换 | `0af5b68`；五文件 `setTimeout/sleep` 命中 57→14、`await setTimeout` 44→9（剩下的是 5 处负向安静窗口、2 处模拟延迟与 timer 拦截）；五文件 87/87 通过，typecheck 5/5、lint |
-| S3 时间预算复测 | 待推进 | 3 次暖机全量的中位数与 top-N，再裁预算 | — |
-| S4 CI 成本查账与收口 | 待推进 | `Prepare` 81–111s 的 stage；文档对齐；收口 | — |
+| S3 时间预算复测 | 已完成 | 3 次暖机全量的中位数与 top-N，再裁预算 | 三次 1496/1496：Vitest 455.55 / 363.07 / 430.01s，中位 430.01s（均值 416.21s）；top-1 始终是 `gate-sampling` 90.3 / 90.2 / 102.9s（占 19.8–24.8%）；`maxWorkers: 2` / `testTimeout: 60s` / 600s 上限维持，不调大 timeout、不拆车道 |
+| S4 CI 成本查账与收口 | 已完成 | `Prepare` 81–111s 的 stage；文档对齐；收口 | `f4d029b`；run 44 日志：cache 49MB hit 后仍判 host/client libs missing/stale，重跑 build:lib（约 70s）。1788 个 lib 期望中 6 个 vendor/im 包、14 个文件不在 cache 覆盖；ci/e2e 补 `vendor/dsh/vendor/im/*/lib` + key v1→v2，派生守卫与负控进 `tests/checks/vendor-artifact-cache.test.ts`（12/12） |
+
+## 收口（2026-12-24）
+
+- S1–S4 全部完成，台账全绿。终局 `pnpm test` **1497/1497**（Vitest 425.53s）、`pnpm typecheck` 5/5、`pnpm lint` clean、`pnpm dup` 0 clones、`pnpm verify` 17/17；`vendor/dsh` 未改动；默认 retry 仍 0，skip/空跑仍 fail。
+- S3 三次暖机：455.55 / 363.07 / 430.01s（中位 430.01s），`gate-sampling` 90.3 / 90.2 / 102.9s（19.8–24.8%，未达拆车道 50% 重启条件）；预算维持，不调大 timeout。
+- S4 根因：CI cache 命中 49MB 后 `vendor/dsh/vendor/im/*` 六包的 14 个 lib 输出不在 cache path，`vendor-artifacts --stage lib` 判缺后重跑全量 `build:lib`（约 70s），加 deps 安装约 10s，正好解释 81–111s。已补 path、把 cache key 从 v1 升 v2 以失效旧 cache、补派生守卫测试（workspace 每个 lib 输出都须被 cache path 覆盖）；未拆 job。
+- quarantine 未做，按决策留待真实 flake 数据的新卡。边界：本轮未 push，因此尚未再跑真实 CI；本地终局全量与门禁已绿。
 
 ## 验收标准
 

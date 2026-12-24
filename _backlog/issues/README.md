@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261224-flake-observability-and-quarantine](261224-flake-observability-and-quarantine.md) | Task | 待落地 | 从已定性评估转出：观测仪表、等待面收敛、预算复测与 CI 成本查账（quarantine 等有真数据再议） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
