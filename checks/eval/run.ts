@@ -26,6 +26,7 @@ import {
   type ResolvedDshLiveCredentials,
 } from '../../tools/dev/lib/dev-credentials.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
+import { applyBudgetedToolEnv, lowerProcessPriority } from '../test/cpu-budget.ts'
 import {
   auditEvalCases,
   auditEvalConfigText,
@@ -243,6 +244,8 @@ function runOptionalJudgeCalibration(jsonPath: string, parsedSuite: Record<strin
 
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2))
+  lowerProcessPriority()
+  applyBudgetedToolEnv(process.env)
 
   // 1. On-duty self-check MUST run before trusting any grading output
   const selfCheck = runGraderSelfCheck()

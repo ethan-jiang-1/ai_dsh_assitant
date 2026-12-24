@@ -105,6 +105,7 @@ import { pathsFreshnessProblems } from '../../tools/build/gen-paths.ts'
 import { ATLAS_REL_PATH, renderCustomizationAtlas } from '../../tools/build/gen-customization-atlas.ts'
 import { generatedPersonaProblems, readPersonaInputs } from '../../tools/build/gen-personas.ts'
 import { tmpDir } from '../../tools/dev/tmp.ts'
+import { applyBudgetedToolEnv, lowerProcessPriority } from '../test/cpu-budget.ts'
 
 interface PackageManifestJson {
   readonly name?: string
@@ -702,5 +703,7 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
   ]
 })
 
+lowerProcessPriority()
+applyBudgetedToolEnv(process.env)
 const code = runChecks(checks, (line) =>{  console.log(line) }, { fast, ...(only !== undefined ? { only } : {}) })
 process.exit(code)

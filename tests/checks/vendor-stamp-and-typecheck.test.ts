@@ -134,6 +134,23 @@ describe('checks/verify/typecheck.ts: parallel --noEmit runner', () => {
     expect(summary.results.map(r => r.project)).toEqual(['a', 'b', 'c'])
     expect(summary.results.map(r => r.ok)).toEqual([true, false, true])
 
+    let inFlight = 0
+    let maxInFlight = 0
+    const bounded = await runTypecheckProjects(
+      ['a', 'b', 'c', 'd', 'e'],
+      async (project): Promise<TypecheckProjectResult> => {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, project === 'a' ? 35 : 15))
+        inFlight -= 1
+        return { project, ok: true, status: 0, output: '', durationMs: 1 }
+      },
+      { concurrency: 2 },
+    )
+    expect(bounded.ok).toBe(true)
+    expect(maxInFlight).toBe(2)
+    expect(bounded.results.map(r => r.project)).toEqual(['a', 'b', 'c', 'd', 'e'])
+
     const scriptsFailure: TypecheckProjectResult[] = [{
       project: 'tsconfig.scripts.json', ok: false, status: 2, output: 'TS2307', durationMs: 1,
     }]

@@ -146,6 +146,15 @@
 - **flake 诊断只读。** `node checks/test/run.ts --repeat N` 是显式 opt-in 的 flake 诊断，不是 retry：默认 `pnpm test` 仍单跑且 retry=0，任何一轮失败仍非零；它报 first-attempt 与 `pass^k`（含缺报告崩溃轮次 `missingAttempts`），不把重复当门禁放宽；可叠加 `--shuffle` 透传 Vitest `--sequence.shuffle` 排查同文件顺序依赖。`vitest.config.ts` 显式开启同文件 `restoreMocks` / `unstubGlobals` / `unstubEnvs`，`checks/test/preload.ts` 的 `afterEach` 复位 `vi.useRealTimers()`。失败时跑器保留 Vitest JSON 报告（无报告崩退时写 `worker-crash-attempt-N.json`；CI 失败时上传 `vitest-failure-report` 与浏览器 E2E 证据 `cdp-failure-evidence` artifact），成功时只输出 top-N 慢文件耗时。
 - **mock 白名单。** 只 mock LLM（`installLlmReplay` / `MockLlmServer`）、外网、时钟；`ctx.provide('tools' | 'agents' | 'systemPrompt', 假对象)`、客户端测试在共享夹具外散装 `ctx.provide('sessions' | 'remote' | 'modelDirectories', 假对象)` 与手搓 `FakeAgent` 是私域脆 Mock，全仓 `tests/` 机械禁止（门禁 2）。
 
+### 共享宿主机 CPU 预算与优先级让路
+
+多仓共用开发机时，测试与重型校验**主动让路**（不是性能优化，是为了不饿死日用 `dsh web`、编辑器与浏览器）。单一事实源是 [`checks/test/cpu-budget.ts`](../checks/test/cpu-budget.ts)：
+
+- **Vitest 并发上限**：`max(1, min(2, floor(cores / 2)))`（10 核机 = `2`；2026-12-20 实测 `3` 会偶发超时、`2` 全量绿）。[`vitest.config.ts`](../vitest.config.ts) 继承同一预算，[`checks/test/run.ts`](../checks/test/run.ts) 无条件传 `--maxWorkers=<N>` 并从子环境剥离 `VITEST_MAX_WORKERS`（防止 Vitest 内部 `parseInt` 把无效值/`0` 变成 `NaN`/`0` 而静默回落到 `cores - 1`）。`maxWorkers` 约束并发任务数，在 `isolate: true` 切换文件异步停旧 worker 时瞬时存活进程数可能略高。
+- **`typecheck` 与重型分析器上限**：[`checks/verify/typecheck.ts`](../checks/verify/typecheck.ts) 默认封顶 `2` 个并发 `tsc`；[`checks/verify/run-budgeted.ts`](../checks/verify/run-budgeted.ts) 为 `oxlint` / `jscpd` 注入 `max(1, min(4, floor(cores / 2)))` 的 `--threads` / `--workers`，并默认 `GOMAXPROCS`（`tsgolint`）与 `RAYON_NUM_THREADS`（`tsdown`）。
+- **调度优先级让路**：测试、门禁、`probe-gates`、`eval` 与 CDP 探针均幂等调用原生 `os.setPriority(0, PRIORITY_BELOW_NORMAL)`（POSIX `nice=10`，子进程继承且嵌套不叠加）；不给交互式 `pnpm start` / `pnpm dsh` / `pnpm e2e:ui` 降权。
+- **覆写环境变量**：`ASSISTANT_TEST_WORKERS`（优先于 `VITEST_MAX_WORKERS`）、`ASSISTANT_TYPECHECK_WORKERS`（优先于 `ASSISTANT_TOOL_WORKERS`）、`ASSISTANT_TOOL_WORKERS`、`ASSISTANT_TEST_NICE=0|false|off|1..19`。
+
 ## 八、有意分歧登记
 
 与 DSH 原生做法不同、且经拍板维持的本仓立场（改立场先改这一节）：
@@ -161,5 +170,5 @@
 
 ## 九、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **测试与评测决策正本**：[错误类别注册表与类级棘轮：把七轮复发的缺陷类别变成机械记忆](../notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md) · [提交时质量前移：构造性防错、域内不变量套件与分级对抗复核](../notes/implemented/testing/2026-12-21-quality-at-commit-constructive-invariants-and-adversarial-review.md) · [双系统运行态熔断护栏与研发态 Harness 硬化](../notes/implemented/architecture/2026-12-14-runtime-circuit-breakers-and-harness-hardening.md) · [四平面 DSH-First 测试工程与 Opt-in 评测](../notes/implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) · [插件测试五级台阶内化](../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md) · [提交的多轮会话转录归一化不动点](../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [CI 环境前置断言、按钉位缓存与收尾去重](../notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md)
+- **测试与评测决策正本**：[共享宿主机 CPU 预算与进程优先级让路](../notes/implemented/testing/2026-12-24-shared-host-cpu-budget-and-priority-yielding.md) · [错误类别注册表与类级棘轮：把七轮复发的缺陷类别变成机械记忆](../notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md) · [提交时质量前移：构造性防错、域内不变量套件与分级对抗复核](../notes/implemented/testing/2026-12-21-quality-at-commit-constructive-invariants-and-adversarial-review.md) · [双系统运行态熔断护栏与研发态 Harness 硬化](../notes/implemented/architecture/2026-12-14-runtime-circuit-breakers-and-harness-hardening.md) · [四平面 DSH-First 测试工程与 Opt-in 评测](../notes/implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) · [插件测试五级台阶内化](../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md) · [提交的多轮会话转录归一化不动点](../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [CI 环境前置断言、按钉位缓存与收尾去重](../notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md)
 - **已否决禁区（重提前先读重启条件）**：[重型外部 Eval 框架 / 行覆盖 KPI 与 CI retry / 在线浏览器与未校准 VLM 进 PR 阻断门](../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) · [为缩短套件墙钟拆出探针表车道](../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md)（A/B 证明收益落在负载噪声内；重启条件是「连续 3 次暖跑中位数里该文件 ≥50% 且 ≥15s」）。

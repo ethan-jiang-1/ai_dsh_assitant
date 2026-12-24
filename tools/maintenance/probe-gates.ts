@@ -34,6 +34,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { delimiter, dirname, join } from 'node:path'
 
 import { repoRoot, tmpDir } from '../dev/tmp.ts'
+import { applyBudgetedToolEnv, lowerProcessPriority } from '../../checks/test/cpu-budget.ts'
 
 const VERBOSE = process.argv.includes('--verbose')
 
@@ -585,6 +586,8 @@ interface ProbeRunRow {
 }
 
 function main(): number {
+  lowerProcessPriority()
+  applyBudgetedToolEnv(process.env)
   const root = tmpDir('gate-probes')
   let dir: string
   let delta: WorktreeDelta

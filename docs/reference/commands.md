@@ -11,14 +11,14 @@
 | `pnpm gen-personas` | 从唯一源 `packages/dsh-smart-assistant/personas/general.md` 生成 core/headless 两份 persona YAML 标量块（`pnpm gen-personas:check` 只读检验新鲜度） |
 | `pnpm docs:atlas` | 从源码 / Schema / Patch / 客户端 AST 自动生成 [`docs/reference/customization-atlas.generated.md`](customization-atlas.generated.md)（加 `pnpm docs:atlas:check` 只读检验新鲜度） |
 | `pnpm ready` | 只读检查干净 clone 是否就绪：`vendor/dsh` 产物与 `packages/dsh-smart-assistant/lib/` 是否在盘；缺件立刻失败并打印 `prepare.sh` 或 `pnpm build`。不碰 `~/.dsh` |
-| `pnpm typecheck` | 纯 `--noEmit` 并行类型检查（先运行 `vendor-artifacts` 全树就绪前置，缺 `lib/index.d.ts` / `lib/roster.d.ts` 立刻失败，再并发跑 `packages/dsh-smart-assistant/tsconfig.core.json` + `host` + `client` + `tests` + `scripts`；干净 clone 须先 `pnpm build` 以供 `checks/eval` 解析 `lib/` 类型） |
-| `pnpm lint` | 全仓类型感知静态检查（`oxlint --type-aware --disable-nested-config .`，含 `sonarjs` 与 `@stylistic`） |
-| `pnpm lint:fix` | 自动修复全仓可修格式与静态规则问题（`oxlint --type-aware --disable-nested-config --fix .`） |
+| `pnpm typecheck` | 纯 `--noEmit` 有界并发类型检查（先运行 `vendor-artifacts` 全树就绪前置，缺 `lib/index.d.ts` / `lib/roster.d.ts` 立刻失败，再以有界池默认 `2` 并发且降权跑 `packages/dsh-smart-assistant/tsconfig.core.json` + `host` + `client` + `tests` + `scripts`，可用 `ASSISTANT_TYPECHECK_WORKERS` / `ASSISTANT_TOOL_WORKERS` 覆写；干净 clone 须先 `pnpm build` 以供 `checks/eval` 解析 `lib/` 类型） |
+| `pnpm lint` | 全仓类型感知静态检查（经 `checks/verify/run-budgeted.ts` 以默认上限 `4` 线程、`GOMAXPROCS`/`RAYON_NUM_THREADS` 与 `nice=10` 运行 `oxlint --type-aware --disable-nested-config .`，含 `sonarjs` 与 `@stylistic`，可用 `ASSISTANT_TOOL_WORKERS` 覆写） |
+| `pnpm lint:fix` | 自动修复全仓可修格式与静态规则问题（同 `pnpm lint` 预算封装，附加 `--fix`） |
 | `pnpm lint:staged` | 对显式文件运行无类型推导极速 Lint（`oxlint --config .oxlintrc.staged.json --disable-nested-config`，供 `pre-commit` Hook 复用） |
-| `pnpm dup` | 检测 `packages` `checks` `tools` `probes` 的 TypeScript 精确克隆（`jscpd --config .jscpd.json packages checks tools probes`）；`tests/` 按 `.jscpd.json` 的 `ignore` 显式排除（夹具样板，实测纳入会产生 80 处克隆） |
+| `pnpm dup` | 检测 `packages` `checks` `tools` `probes` 的 TypeScript 精确克隆（经 `checks/verify/run-budgeted.ts` 以默认上限 `4` worker 与 `nice=10` 运行 `jscpd --config .jscpd.json`，可用 `ASSISTANT_TOOL_WORKERS` 覆写）；`tests/` 按 `.jscpd.json` 的 `ignore` 显式排除（夹具样板，实测纳入会产生 80 处克隆） |
 | `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 打包 `src/core` + Browser CJS 模块工厂 `__ModuleLoader__.load`） |
 | `pnpm clean` | 清除 `packages/dsh-smart-assistant/lib` |
-| `pnpm test` | `pnpm build` + Vitest 全量运行（默认 `maxWorkers: 2`，可用 `VITEST_MAX_WORKERS` 显式覆写；防并发负载把绿树误判红） |
+| `pnpm test` | `pnpm build` + Vitest 全量运行（默认 `max(1, min(2, floor(cores/2)))` = `2`，无条件传 `--maxWorkers` 并消毒 `VITEST_MAX_WORKERS`，幂等 `os.setPriority` 让路 `nice=10`；可用 `ASSISTANT_TEST_WORKERS` / `VITEST_MAX_WORKERS` / `ASSISTANT_TEST_NICE` 显式覆写） |
 | `pnpm test:coverage` | `pnpm build` + Vitest 全量覆盖率报告 |
 | `pnpm test:spec` | 仅跑 `spec` lane（纯核、宿主、客户端与组合单测） |
 | `pnpm test:e2e` | 仅跑 `e2e` lane（裸 Node ESM 加载与运行时导出子进程校验） |

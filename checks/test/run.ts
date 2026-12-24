@@ -17,9 +17,16 @@
  *   pnpm exec tsx checks/test/run.ts tests/core
  */
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import {
+  buildBudgetedToolEnv,
+  lowerProcessPriority,
+  toolThreadBudget,
+  vitestWorkerBudget,
+} from './cpu-budget.ts'
 import {
   LANES,
   discover,
@@ -718,6 +725,16 @@ function main(): void {
   const reports: unknown[] = []
   const evaluations: VitestReportEvaluation[] = []
   const attemptExitCodes: number[] = []
+  const priority = lowerProcessPriority()
+  const maxWorkers = vitestWorkerBudget()
+  const toolThreads = toolThreadBudget()
+  if (!options.quiet) {
+    const niceLabel = priority.effective !== undefined ? `nice=${priority.effective}` : `nice=${priority.reason}`
+    process.stdout.write(
+      `test: vitest maxWorkers=${maxWorkers} (availableParallelism=${os.availableParallelism()}; ${niceLabel}; `
+      + 'ASSISTANT_TEST_WORKERS / VITEST_MAX_WORKERS overrides)\n',
+    )
+  }
 
   for (let attempt = 1; attempt <= repeat; attempt += 1) {
     if (repeat > 1) process.stdout.write(`\ntest: attempt ${attempt}/${repeat}\n`)
@@ -734,6 +751,9 @@ function main(): void {
       '--reporter=json',
       `--outputFile.json=${reportPath}`,
     ]
+    // Always pass the validated worker budget: Vitest defaults to `availableParallelism() - 1`
+    // forks, and child-spawning suites starve the shared host if left uncapped.
+    args.push(`--maxWorkers=${maxWorkers}`)
     if (options.coverage) args.push('--coverage')
     if (options.shuffle) args.push('--sequence.shuffle')
     args.push(...targets)
@@ -744,19 +764,23 @@ function main(): void {
     let reportExists = false
     let report: unknown = null
     let captured = { stdout: '', stderr: '' }
+    const childEnv: NodeJS.ProcessEnv = {
+      ...buildBudgetedToolEnv(process.env, toolThreads),
+      DSH_HOME: parentHome,
+      ASSISTANT_VITEST_RUN_DIR: parentHome,
+      TMPDIR: TMP_ROOT,
+      TMP: TMP_ROOT,
+      TEMP: TMP_ROOT,
+    }
+    // Vitest's internal config resolver overwrites resolved.maxWorkers with parseInt(process.env.VITEST_MAX_WORKERS),
+    // turning invalid strings or '0' into NaN/0 and silently falling back to availableParallelism()-1.
+    Reflect.deleteProperty(childEnv, 'VITEST_MAX_WORKERS')
     try {
       const result = spawnSync(VITEST_BIN, args, {
         cwd: workspaceRoot,
         encoding: 'utf8',
         stdio: options.quiet ? ['ignore', 'pipe', 'pipe'] : 'inherit',
-        env: {
-          ...process.env,
-          DSH_HOME: parentHome,
-          ASSISTANT_VITEST_RUN_DIR: parentHome,
-          TMPDIR: TMP_ROOT,
-          TMP: TMP_ROOT,
-          TEMP: TMP_ROOT,
-        },
+        env: childEnv,
       })
       status = result.status ?? 1
       exitSignal = result.signal

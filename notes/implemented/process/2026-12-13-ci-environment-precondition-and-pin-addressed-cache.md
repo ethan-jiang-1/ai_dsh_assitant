@@ -25,7 +25,7 @@ Status: implemented
 3. **诚实触发面分离（[`.github/workflows/e2e.yml`](../../../.github/workflows/e2e.yml)）**：
    - 将真模型工作流触发面收窄为 `schedule` + `workflow_dispatch` 并保留首步 fail-loud `Preflight`，不再把密钥配置缺口计为每次提交的红色噪音（由 [`tests/checks/ci-trigger-surfaces.test.ts`](../../../tests/checks/ci-trigger-surfaces.test.ts) 双向守住 `ci.yml` 与 `e2e.yml`）。
 4. **收尾去重与保持精兵门禁串行（[`checks/verify/typecheck.ts`](../../../checks/verify/typecheck.ts) + [`package.json`](../../../package.json)）**：
-   - 新增只读并发 `--noEmit` 跑器 `checks/verify/typecheck.ts`，通过 `Promise.all` 并行执行 5 份相互独立的 `tsconfig`（保序输出、空输入与任一工程失败均 fail closed），保留独立 `packages/dsh-smart-assistant/tsconfig.core.json` 校验满足 Gate 6。
+   - 新增只读并发 `--noEmit` 跑器 `checks/verify/typecheck.ts`，通过 `Promise.all` 并行执行 5 份相互独立的 `tsconfig`（保序输出、空输入与任一工程失败均 fail closed），保留独立 `packages/dsh-smart-assistant/tsconfig.core.json` 校验满足 Gate 6（后续无界 `Promise.all` 已收敛为有界 worker 池，见 [共享宿主机 CPU 预算与进程优先级让路](../testing/2026-12-24-shared-host-cpu-budget-and-priority-yielding.md)）。
    - `pnpm check` 直接调用 `tsx checks/test/run.ts` 消除二次 `pnpm build`；`pnpm check:ci` 显式前置 `pnpm vendor-artifacts` 并移除 `pnpm check` 之后重复的 `pnpm probe:gates`（由 `tests/checks/gate-sampling.test.ts` 在 `pnpm check` 内覆盖）。
    - V2 16 条精兵门禁（[`checks/verify/run-gates.ts`](../../../checks/verify/run-gates.ts)）保持同步串行，不引入子进程并发池复杂性，重开门槛登记在触发器账本。
 

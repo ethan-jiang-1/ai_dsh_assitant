@@ -63,6 +63,7 @@ import {
 import { auditCurrentPage } from './explore-kit.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import { createE2eRunHome } from '../../tools/dev/e2e-world.ts'
+import { lowerProcessPriority } from '../../checks/test/cpu-budget.ts'
 
 interface WalkStepCheck {
   readonly name: string
@@ -121,6 +122,7 @@ if ((!dirtySeed && positionalUrl === undefined) || argv.includes('--help') || ar
   console.error('   or: node probes/cdp/webui-ux-walk.ts --dirty-seed [--out <dir>] [--size <WxH>] [--viewports <W1xH1,...>] [--lang <zh|en>] [--scheme <light|dark>] [--settle <ms>] [--json] [--keep-tmp]')
   process.exit(2)
 }
+lowerProcessPriority()
 
 const outDir = flag('out') ?? mkTmpDir(dirtySeed ? 'cdp/ux-walk-dirty-out' : 'cdp/ux-walk', 'run-')
 const size = flag('size') ?? '1600x1000'

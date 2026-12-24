@@ -206,7 +206,7 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     expect(config).toMatch(/\n\s*restoreMocks:\s*true,/)
     expect(config).toMatch(/\n\s*unstubGlobals:\s*true,/)
     expect(config).toMatch(/\n\s*unstubEnvs:\s*true,/)
-    expect(config).toMatch(/\n\s*maxWorkers:\s*2,/)
+    expect(config).toMatch(/\n\s*maxWorkers:\s*vitestWorkerBudget\(\),/)
   })
 
   it('blocks empty/RegExp.test-only and .skip suites in real subprocess runs, and supports --quiet backpressure', () => {

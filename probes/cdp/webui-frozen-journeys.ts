@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createE2eRunHome } from '../../tools/dev/e2e-world.ts'
+import { lowerProcessPriority } from '../../checks/test/cpu-budget.ts'
 import { findChromeBinary } from './cdp-driver.ts'
 import { startPrefixProxy, type PrefixProxyHandle } from './prefix-proxy.ts'
 import { asRecord, asRecordList } from './probe-utils.ts'
@@ -64,6 +65,7 @@ if (chromeBin === undefined) {
   console.error('webui-frozen-journeys: BLOCKED — no Chrome binary found (set DSH_PROBE_CHROME or CHROME_BIN)')
   process.exit(2)
 }
+lowerProcessPriority()
 
 const probeHome = createE2eRunHome('cdp-journeys')
 const fixtureDir = join(probeHome, 'fixtures')

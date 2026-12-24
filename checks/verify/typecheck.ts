@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
- * Concurrent read-only `--noEmit` TypeScript runner (`pnpm typecheck`).
+ * Bounded concurrent read-only `--noEmit` TypeScript runner (`pnpm typecheck`).
  *
  * Why this exists: `pnpm typecheck` checks five independent tsconfig graphs (`core`, `host`,
  * `client`, `test`, `scripts`). Running them serially pays the sum of all five compiler startups
- * and graph parses (~18s locally, ~22s on CI); running them concurrently via `Promise.all` keeps
- * every check identical (`--noEmit`, zero writes to `lib/`) while cutting wall time to ~max(tsc).
+ * (~18s locally, ~22s on CI), while an unbounded `Promise.all` spawns 5 heavy `tsc` processes at
+ * once on a shared host. A bounded worker pool (default `max(1, min(2, floor(cores/2)))`, overridden
+ * by `ASSISTANT_TYPECHECK_WORKERS` / `ASSISTANT_TOOL_WORKERS`) plus lowered scheduling priority keeps
+ * every check identical (`--noEmit`, zero writes to `lib/`) while yielding CPU/memory to the host.
  *
  * Usage: node checks/verify/typecheck.ts <tsconfig1> [<tsconfig2> ...]
  * Exit 0 = every tsconfig compiled cleanly; 1 = at least one failed; 2 = invalid CLI usage.
@@ -14,6 +16,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { lowerProcessPriority, typecheckWorkerBudget } from '../test/cpu-budget.ts'
 
 export interface TypecheckProjectResult {
   readonly project: string
@@ -64,17 +67,33 @@ export function missingBuiltLibHint(
 }
 
 /**
- * Check all `projects` concurrently and fail closed when `projects` is empty or any project fails.
+ * Check all `projects` with a bounded worker pool and fail closed when `projects` is empty or any project fails.
  * Results always preserve the caller's declaration order regardless of completion order.
  */
 export async function runTypecheckProjects(
   projects: readonly string[],
   runOne: (project: string) => Promise<TypecheckProjectResult>,
+  options: { readonly concurrency?: number } = {},
 ): Promise<{ readonly ok: boolean; readonly results: readonly TypecheckProjectResult[] }> {
   if (projects.length === 0) {
     return { ok: false, results: [] }
   }
-  const results = await Promise.all(projects.map(runOne))
+  const rawLimit = options.concurrency ?? typecheckWorkerBudget()
+  const limit = Number.isFinite(rawLimit)
+    ? Math.max(1, Math.min(projects.length, Math.floor(rawLimit)))
+    : 1
+  const results = new Array<TypecheckProjectResult>(projects.length)
+  let nextIndex = 0
+  const worker = async (): Promise<void> => {
+    while (nextIndex < projects.length) {
+      const index = nextIndex
+      nextIndex += 1
+      const project = projects[index]
+      if (project === undefined) return
+      results[index] = await runOne(project)
+    }
+  }
+  await Promise.all(Array.from({ length: limit }, worker))
   return {
     ok: results.every(result => result.ok),
     results,
@@ -134,8 +153,14 @@ async function main(): Promise<void> {
     process.exit(1)
   }
 
+  lowerProcessPriority()
+  const concurrency = typecheckWorkerBudget()
   const started = Date.now()
-  const summary = await runTypecheckProjects(projects, project => spawnProject(project, DEFAULT_REPO_ROOT, DEFAULT_TSC_BIN))
+  const summary = await runTypecheckProjects(
+    projects,
+    project => spawnProject(project, DEFAULT_REPO_ROOT, DEFAULT_TSC_BIN),
+    { concurrency },
+  )
   const wallMs = Date.now() - started
 
   for (const result of summary.results) {
@@ -151,13 +176,13 @@ async function main(): Promise<void> {
       const trimmed = result.output.trim()
       if (trimmed !== '') console.error(trimmed)
     }
-    console.error(`\ntypecheck: ${failed.length} of ${summary.results.length} project(s) failed in ${(wallMs / 1000).toFixed(2)}s`)
+    console.error(`\ntypecheck: ${failed.length} of ${summary.results.length} project(s) failed in ${(wallMs / 1000).toFixed(2)}s (concurrency=${concurrency})`)
     const libHint = missingBuiltLibHint(failed)
     if (libHint !== undefined) console.error(libHint)
     process.exit(1)
   }
 
-  console.log(`typecheck: ${summary.results.length} project(s) passed in ${(wallMs / 1000).toFixed(2)}s`)
+  console.log(`typecheck: ${summary.results.length} project(s) passed in ${(wallMs / 1000).toFixed(2)}s (concurrency=${concurrency})`)
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
