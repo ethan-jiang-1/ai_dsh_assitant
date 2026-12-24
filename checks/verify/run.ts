@@ -90,6 +90,7 @@ import {
   liveNotePointerProblems,
   noteArchiveProblems,
 } from './verify-checks.ts'
+import type { FingerprintRatchetBaseline } from '../gates/architecture-boundary.ts'
 import {
   collectVendorExperimentalPackages,
   MAINTENANCE_SCAN_ROOTS,
@@ -223,10 +224,11 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
       && !p.includes('node_modules/')
       && /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(p))
     .map(p => ({ path: p, text: read(join(repoRoot, p)) }))
-  const unknownCastBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'unknown-casts.baseline.json'))) as Record<string, Record<string, number>>
-  const deprecatedSuppressionBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'deprecated-suppressions.baseline.json'))) as Record<string, Record<string, number>>
-  const rawFsImportBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'raw-fs-imports.baseline.json'))) as Record<string, Record<string, number>>
-  const failOpenBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'fail-open-collapses.baseline.json'))) as Record<string, Record<string, number>>
+  const unknownCastBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'unknown-casts.baseline.json'))) as FingerprintRatchetBaseline
+  const deprecatedSuppressionBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'deprecated-suppressions.baseline.json'))) as FingerprintRatchetBaseline
+  const rawFsImportBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'raw-fs-imports.baseline.json'))) as FingerprintRatchetBaseline
+  const failOpenBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'fail-open-collapses.baseline.json'))) as FingerprintRatchetBaseline
+  const today = new Date().toISOString().slice(0, 10)
   return [
     ...nonEmptyCorpusProblems('gate 02 clientSources', clientSources),
     ...nonEmptyCorpusProblems('gate 02 hostSources', hostSources),
@@ -241,8 +243,8 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ...topLevelAwaitProblems({ sources: pkgAndCoreSources }),
     ...functionPluginExportShapeProblems({ entries: pluginEntries }),
     ...pluginEntryExtraExportProblems({ repoRoot, entries: pluginEntries, ...(clientEntry !== undefined ? { clientEntry } : {}) }),
-    ...unknownCastRatchetProblems({ files: castScanFiles, baseline: unknownCastBaseline }),
-    ...deprecatedSuppressionProblems({ files: castScanFiles, baseline: deprecatedSuppressionBaseline }),
+    ...unknownCastRatchetProblems({ files: castScanFiles, baseline: unknownCastBaseline, requireMeta: true, today }),
+    ...deprecatedSuppressionProblems({ files: castScanFiles, baseline: deprecatedSuppressionBaseline, requireMeta: true, today }),
     ...clientDomainGraphProblems({ clientSources }),
     ...contractMirrorProblems({
       mirrorText: read(join(packageDir, 'src', 'client', 'contract', 'contracts.ts')),
@@ -260,11 +262,12 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ...privateMockRegressionProblems({ testSources }),
     ...hostFsGatewayProblems({ hostSources }),
     ...nonEmptyCorpusProblems('gate 02 raw fs scan', pkgAndCoreSources),
-    ...rawFsImportRatchetProblems({ sources: pkgAndCoreSources, baseline: rawFsImportBaseline }),
+    ...rawFsImportRatchetProblems({ sources: pkgAndCoreSources, baseline: rawFsImportBaseline, requireMeta: true, today }),
     ...failOpenCollapseRatchetProblems({
       sources: pkgAndCoreSources,
       baseline: failOpenBaseline,
-      today: new Date().toISOString().slice(0, 10),
+      requireMeta: true,
+      today,
     }),
   ]
 })

@@ -2,7 +2,7 @@
 import type { SeatSpec } from '../../core/types.ts'
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
-  findPrimarySeat, scopeDeliverablesForSession, scopeSessionContext,
+  findPrimarySeat, projectSchedulesState, scopeDeliverablesForSession, scopeSessionContext,
   useCabinetState, type CabinetClientStore,
 } from '../contract/api'
 import {
@@ -419,7 +419,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         {showCommitmentsCard ? mvCard(
           'dsha-view-commitments',
           <strong>{t('承诺待办与日程提醒', 'Commitments & Schedules')}</strong>,
-          state.schedulesError === true
+          projectSchedulesState(state).status === 'error'
             ? <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-view-schedules-error">
               <span>{t('日程提醒加载失败，当前列表可能不完整。', 'Schedules failed to load; this list may be incomplete.')}</span>
               {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() }, { key: 'sched-retry' })}
@@ -451,6 +451,6 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
 export function registerSessionViews(ctx: ClientContext, store: CabinetClientStore): void {
   injectSlots(ctx, 'cabinet-client: conversation companion views', slots => [
     slots.inject('conversation.view', () =>
-      slots.register({ name: 'conversation.view', id: CABINET_PROGRESS_VIEW_ID, order: 10, label: () => tr('进展与成果', 'Progress & Files') }, createProgressView(ctx, store) as never)),
+      slots.register({ name: 'conversation.view', id: CABINET_PROGRESS_VIEW_ID, order: 10, label: () => tr('进展与成果', 'Progress & Files') }, createProgressView(ctx, store))),
   ])
 }

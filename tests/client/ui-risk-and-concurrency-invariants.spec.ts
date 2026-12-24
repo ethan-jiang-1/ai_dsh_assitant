@@ -6,8 +6,17 @@
  */
 import * as React from 'react'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { CabinetApiError, CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  CabinetApiError,
+  CabinetClientStore,
+  projectCabinetLifecycle,
+  projectConflictsState,
+  projectMemoryProposalsState,
+  projectSchedulesState,
+} from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { archiveReadyMattersBatch } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
+import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/contract/ids'
 import { clearCabinetToast, registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
@@ -895,5 +904,134 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     expect(view.getByTestId('dsha-reader-files')).toBeTruthy()
     expect(view.getByTestId('dsha-reader-file-memo.md')).toBeTruthy()
     view.unmount()
+  })
+
+  it('projects mutually-exclusive cabinet lifecycle and sub-resource states from snapshots without dropping payloads or empty errors', () => {
+    expect(projectCabinetLifecycle({ ready: false, loading: false })).toEqual({ phase: 'idle' })
+    expect(projectCabinetLifecycle({ ready: false, loading: true })).toEqual({ phase: 'booting' })
+    expect(projectCabinetLifecycle({ ready: false, loading: false, error: '' })).toEqual({ phase: 'boot_error', error: '' })
+    expect(projectCabinetLifecycle({ ready: false, loading: true, error: 'network down' })).toEqual({
+      phase: 'boot_error',
+      error: 'network down',
+    })
+    expect(projectCabinetLifecycle({ ready: true, loading: false, error: 'refresh failed' })).toEqual({
+      phase: 'ready',
+      refreshing: false,
+      error: 'refresh failed',
+    })
+    expect(projectCabinetLifecycle({ ready: true, loading: true, error: '' })).toEqual({
+      phase: 'ready',
+      refreshing: true,
+      error: '',
+    })
+    expect(projectCabinetLifecycle({ ready: true, loading: false })).toEqual({
+      phase: 'ready',
+      refreshing: false,
+    })
+
+    const sampleProposal = {
+      id: 'mp-1',
+      status: 'pending' as const,
+      origin: 'user-explicit' as const,
+      untrustedContext: false,
+      sessionId: 'sess-1',
+      targetFile: 'shared/MEMORY.md' as const,
+      bullet: 'Keep cash reserve above 6 months',
+      createdAt: '2026-12-24T00:00:00Z',
+    }
+    const sampleConflict = {
+      id: 'mc-1',
+      status: 'pending' as const,
+      targetFile: 'shared/MEMORY.md' as const,
+      existingClaim: 'old',
+      proposedClaim: 'new',
+      sourceSessionId: 'sess-1',
+      untrusted: false,
+      detectedAt: '2026-12-24T00:00:00Z',
+    }
+    const sampleSchedules = { chief: [{ id: 'sch-1', title: 'Weekly review' }] }
+
+    expect(projectMemoryProposalsState({ ready: false })).toEqual({ status: 'uninitialized' })
+    expect(projectMemoryProposalsState({ ready: false, memoryProposals: [sampleProposal], memoryProposalsError: true })).toEqual({
+      status: 'error',
+      fallback: [sampleProposal],
+    })
+    expect(projectMemoryProposalsState({ ready: true, memoryProposals: [sampleProposal] })).toEqual({
+      status: 'ready',
+      data: [sampleProposal],
+    })
+    expect(projectMemoryProposalsState({ ready: true })).toEqual({ status: 'ready', data: [] })
+
+    expect(projectConflictsState({ ready: false, conflicts: [sampleConflict] })).toEqual({ status: 'uninitialized' })
+    expect(projectConflictsState({ ready: false, conflicts: [sampleConflict], conflictsError: true })).toEqual({
+      status: 'error',
+      fallback: [sampleConflict],
+    })
+    expect(projectConflictsState({ ready: true, conflicts: [sampleConflict] })).toEqual({
+      status: 'ready',
+      data: [sampleConflict],
+    })
+
+    expect(projectSchedulesState({ ready: false, schedulesBySeat: sampleSchedules })).toEqual({ status: 'uninitialized' })
+    expect(projectSchedulesState({ ready: false, schedulesBySeat: sampleSchedules, schedulesError: true })).toEqual({
+      status: 'error',
+      fallback: sampleSchedules,
+    })
+    expect(projectSchedulesState({ ready: true, schedulesBySeat: sampleSchedules })).toEqual({
+      status: 'ready',
+      data: sampleSchedules,
+    })
+  })
+
+  // Consolidated from round2-r5-batch-response-order (BUG-735 / BUG-751):
+  it('prevents an out-of-order stale matters batch response from undoing a newer archive state', async () => {
+    const ms = [
+      { matterId: 'm1', title: 'One', originSessionId: 'chief', sessionId: 'sess-1', status: 'delivered', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T03:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+      { matterId: 'm2', title: 'Two', originSessionId: 'chief', sessionId: 'sess-2', status: 'delivered', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+    ]
+    const statePayload = {
+      ok: true, dataDir: '/tmp', deskDir: '/tmp', manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp', seats: [] },
+      matters: ms, deliverables: [], conflicts: [], auditTail: [], schedulesBySeat: {}, primaryTopicSessionIds: [],
+      activeDispatches: [], recentDispatches: [], memoryProposals: [], growthProposals: [], routines: [], inboxArrivals: [],
+    }
+    let releaseM1!: () => void
+    const m1Gate = new Promise<void>((resolve) => { releaseM1 = resolve })
+    let m2Applied = false
+    const store = new CabinetClientStore(async (input, init) => {
+      if (typeof input === 'string' && input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
+        const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { matterId?: string }
+        const snapA = ms.map(m => (m.matterId === 'm1' ? { ...m, status: 'archived', updatedAt: '2026-12-03T04:00:00Z' } : m))
+        const snapB = ms.map(m => ({ ...m, status: 'archived', updatedAt: m.matterId === 'm1' ? '2026-12-03T04:00:00Z' : '2026-12-03T04:00:01Z' }))
+        if (body.matterId === 'm1') {
+          await m1Gate
+          return Response.json({ ok: true, matter: snapA[0], matters: snapA })
+        }
+        return Response.json({ ok: true, matter: snapB[1], matters: snapB })
+      }
+      return Response.json(statePayload)
+    })
+    await store.refresh()
+    const origCloseMatter = store.closeMatter.bind(store)
+    vi.spyOn(store, 'closeMatter').mockImplementation(async (matterId) => {
+      const res = await origCloseMatter(matterId)
+      if (matterId === 'm2') {
+        m2Applied = true
+        releaseM1()
+      }
+      return res
+    })
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      uiWorkspace: { openSession: () => {}, archiveSession: async () => {} },
+    }
+    await archiveReadyMattersBatch(ctx, store, [
+      { matterId: 'm1', sessionId: 'sess-1', title: 'One' },
+      { matterId: 'm2', sessionId: 'sess-2', title: 'Two' },
+    ], 'en')
+    expect(m2Applied).toBe(true)
+    const snapshot = store.getSnapshot()
+    expect(snapshot.matters?.find(m => m.matterId === 'm2')?.status).toBe('archived')
+    expect(snapshot.matters?.find(m => m.matterId === 'm1')?.status).toBe('archived')
   })
 })

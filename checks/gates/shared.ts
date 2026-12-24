@@ -240,5 +240,63 @@ export function stripCodeComments(source: string, filePath = ''): string {
   return out
 }
 
+/**
+ * TTL & governance metadata required on every non-empty ratchet baseline file so grandfathered
+ * exemptions cannot linger indefinitely without an owner, approver, reason, and expiration date.
+ */
+export interface RatchetBaselineMeta {
+  readonly reason: string
+  readonly owner: string
+  readonly approver: string
+  readonly expires: string
+}
+
+const META_PLACEHOLDER_RE = /^(?:tbd|todo|n\/a|none|unknown|无|待定|不适用|-+)$/iu
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u
+
+function isValidIsoCalendarDate(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false
+  const parsed = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
+/**
+ * Validate `_meta` on a ratchet baseline JSON file. Rejects missing, malformed, placeholder,
+ * invalid-calendar, or expired TTL metadata.
+ */
+export function validateRatchetBaselineMeta(
+  label: string,
+  meta: unknown,
+  today: string = new Date().toISOString().slice(0, 10),
+): string[] {
+  if (!isValidIsoCalendarDate(today)) {
+    return [`${label}: invalid comparison date "${today}" — expected YYYY-MM-DD`]
+  }
+  if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) {
+    return [
+      `${label}: missing or invalid _meta block — non-empty ratchet baselines must declare `
+      + '_meta: { reason, owner, approver, expires: "YYYY-MM-DD" }',
+    ]
+  }
+  const rec = meta as Record<string, unknown>
+  const problems: string[] = []
+  for (const field of ['reason', 'owner', 'approver'] as const) {
+    const raw = rec[field]
+    if (typeof raw !== 'string' || raw.trim() === '' || META_PLACEHOLDER_RE.test(raw.trim())) {
+      problems.push(`${label}: _meta.${field} must be a non-empty real value (not blank or placeholder)`)
+    }
+  }
+  const expires = rec.expires
+  if (typeof expires !== 'string' || !isValidIsoCalendarDate(expires)) {
+    problems.push(`${label}: _meta.expires must be a valid calendar date in YYYY-MM-DD format`)
+  } else if (expires < today) {
+    problems.push(
+      `${label}: _meta.expires (${expires}) expired before ${today} — `
+      + 'retire remaining baseline entries or explicitly renew _meta with owner & approver review',
+    )
+  }
+  return problems
+}
+
 // 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
 guardDirectExecution(import.meta.url)

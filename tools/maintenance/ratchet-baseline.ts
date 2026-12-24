@@ -4,9 +4,9 @@
  * Both generators must see exactly the corpus their gate sees, so the walk and the path
  * normalisation live here once rather than in each script.
  */
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import type { SourceFileInput } from '../../checks/gates/shared.ts'
+import { validateRatchetBaselineMeta, type SourceFileInput } from '../../checks/gates/shared.ts'
 
 /** Absolute path of the repository root, derived from this module's own location. */
 export const repoRoot = resolve(import.meta.dirname, '..', '..')
@@ -32,15 +32,34 @@ export function readPackageSources(): SourceFileInput[] {
   }))
 }
 
-/** Write a `file → { fingerprint: count }` baseline with stable key order, or verify it is current. */
+function readExistingMeta(baselinePath: string): unknown {
+  if (!existsSync(baselinePath)) return undefined
+  try {
+    const parsed = JSON.parse(readFileSync(baselinePath, 'utf8')) as { readonly _meta?: unknown }
+    return parsed._meta
+  } catch {
+    return undefined
+  }
+}
+
+/** Write a `file → { fingerprint: count }` baseline with stable key order (preserving & validating `_meta`), or verify it is current. */
 export function emitRatchetBaseline(
   baselinePath: string,
   baseline: Record<string, Record<string, number>>,
   options: { readonly check: boolean; readonly label: string; readonly summary: string },
 ): void {
-  const ordered = Object.fromEntries(
-    Object.entries(baseline).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-  )
+  const orderedEntries = Object.entries(baseline).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const existingMeta = orderedEntries.length > 0 ? readExistingMeta(baselinePath) : undefined
+  if (orderedEntries.length > 0) {
+    const metaProblems = validateRatchetBaselineMeta(options.label, existingMeta)
+    if (metaProblems.length > 0) {
+      for (const problem of metaProblems) console.error(problem)
+      process.exit(1)
+    }
+  }
+  const ordered: Record<string, unknown> = existingMeta !== undefined
+    ? { _meta: existingMeta, ...Object.fromEntries(orderedEntries) }
+    : Object.fromEntries(orderedEntries)
   const next = `${JSON.stringify(ordered, null, 2)}\n`
   if (!options.check) {
     writeFileSync(baselinePath, next)

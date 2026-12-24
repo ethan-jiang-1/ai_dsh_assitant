@@ -303,7 +303,7 @@ export function registerComposerControls(ctx: ClientContext, store: CabinetClien
   }
   injectSlots(ctx, 'cabinet-client: composer controls', s => [
     s.inject('conversation.input.left', () =>
-      s.register({ name: 'conversation.input.left', id: 'dsh-smart-assistant.composer-controls', order: 10 }, createComposerControls(ctx, store) as never)),
+      s.register({ name: 'conversation.input.left', id: 'dsh-smart-assistant.composer-controls', order: 10 }, createComposerControls(ctx, store))),
   ])
 }
 

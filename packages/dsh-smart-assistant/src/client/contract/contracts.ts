@@ -1,7 +1,13 @@
+/**
+ * Bivariant component signature for DSH UI slot registrations: accepts any React function component
+ * regardless of its slot-specific props type while rejecting non-callable values without `as never`.
+ */
+export type SlotComponent = { bivarianceHack(props: unknown): unknown }['bivarianceHack']
+
 /** Type-only structural mirrors of vendor client contracts (erased at emit; zero bundle cost). */
 export interface SlotsRegistry {
   inject(name: string, contribute: () => unknown): unknown
-  register(declaration: { name: string; [key: string]: unknown }, component: (props: never) => unknown): unknown
+  register(declaration: { name: string; [key: string]: unknown }, component: SlotComponent): unknown
 }
 export interface SidebarRightGuideEntry {
   id: string

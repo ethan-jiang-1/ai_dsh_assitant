@@ -2504,4 +2504,106 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       localStorage.clear()
     }
   })
+
+  // Consolidated from round4-r9-shortcut (BUG-776):
+  it('aligns the global search shortcut handler and search button hint across web (Ctrl+Alt+K) and desktop (⌘K)', async () => {
+    const boardState = {
+      ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/desk',
+      manifest: {
+        schemaVersion: 1,
+        revision: 1,
+        seats: [{
+          id: 'chief', displayName: '私人主理人', roleSummary: '总入口', preset: 'cabinet-general',
+          clearance: 'confidential', primary: true, canDispatch: true, canConsult: [], authorizedDirs: [],
+          skills: [], badge: '首', color: '#2563eb', currentSessionId: 'sess-chief',
+        }],
+      },
+      conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+      matters: [{
+        matterId: 'm1', title: '事项', originSessionId: 'sess-chief', sessionId: 'sess-m1', status: 'active',
+        createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [],
+      }],
+      primaryTopicSessionIds: [], activeDispatches: [], recentDispatches: [],
+      memoryProposals: [], memoryProposalHistory: [], growthProposals: [], inboxArrivals: [], routines: [],
+    }
+    const fireKey = (opts: KeyboardEventInit): void => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', bubbles: true, cancelable: true, ...opts }))
+    }
+    let count = 0
+    const onSearch = (): void => { count += 1 }
+    window.addEventListener('dsha:board-search', onSearch)
+    const registerHandler = (): (() => void) => {
+      const store = new CabinetClientStore(async () => Response.json(boardState))
+      const cleanups: Array<() => void> = []
+      const ctx: ClientContext = {
+        root: {},
+        effect: (fn) => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
+        layout: {
+          panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+          selectPanel: () => {},
+        },
+      }
+      registerBrandAndHome(ctx, store)
+      return () => { for (const c of cleanups) c() }
+    }
+
+    let unregister = registerHandler()
+    try {
+      delete document.documentElement.dataset.platform
+      fireKey({ altKey: true })
+      expect(count, 'bare Alt+K is not accepted on the web').toBe(0)
+      fireKey({ ctrlKey: true, altKey: true })
+      expect(count).toBe(1)
+      fireKey({ metaKey: true })
+      expect(count).toBe(1)
+      unregister()
+
+      document.documentElement.dataset.platform = 'darwin'
+      unregister = registerHandler()
+      fireKey({ metaKey: true })
+      expect(count).toBe(2)
+      fireKey({ ctrlKey: true, altKey: true })
+      expect(count).toBe(3)
+      fireKey({ altKey: true })
+      expect(count).toBe(3)
+      unregister()
+
+      const store = new CabinetClientStore(async () => Response.json(boardState))
+      await store.refresh(true)
+      const boardCtx: ClientContext = {
+        root: {},
+        effect: () => () => {},
+        layout: {
+          panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+          selectPanel: () => {},
+        },
+        uiWorkspace: { openSession: () => {} },
+      }
+      const Board = createActionBoard(boardCtx, store) as React.FC<ActionBoardProps>
+
+      delete document.documentElement.dataset.platform
+      const webMount = mount(React.createElement(Board, { wide: true }))
+      try {
+        await waitFor(() => { expect(webMount.el.querySelector('[data-testid="dsha-board-search-btn"]')).not.toBeNull() })
+        expect(webMount.el.querySelector('[data-testid="dsha-board-search-btn"]')?.getAttribute('title') ?? '').toContain('Ctrl+Alt+K')
+      } finally {
+        webMount.unmount()
+      }
+
+      document.documentElement.dataset.platform = 'darwin'
+      const macMount = mount(React.createElement(Board, { wide: true }))
+      try {
+        await waitFor(() => { expect(macMount.el.querySelector('[data-testid="dsha-board-search-btn"]')).not.toBeNull() })
+        const macBtn = macMount.el.querySelector('[data-testid="dsha-board-search-btn"]')
+        expect(macBtn?.getAttribute('title') ?? '').toContain('⌘K')
+        expect(macBtn?.textContent ?? '').toContain('⌘K')
+      } finally {
+        macMount.unmount()
+      }
+    } finally {
+      unregister()
+      window.removeEventListener('dsha:board-search', onSearch)
+      delete document.documentElement.dataset.platform
+    }
+  })
 })

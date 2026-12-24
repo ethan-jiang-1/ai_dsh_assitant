@@ -11,7 +11,15 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
-import { guardDirectExecution, parseCordisYaml, parseCordisYamlWithJsMarkers, stripCodeComments, type SourceFileInput } from './shared.ts'
+import {
+  guardDirectExecution,
+  parseCordisYaml,
+  parseCordisYamlWithJsMarkers,
+  stripCodeComments,
+  validateRatchetBaselineMeta,
+  type RatchetBaselineMeta,
+  type SourceFileInput,
+} from './shared.ts'
 import { collectCordisRows } from './composition.ts'
 import { TIER_FORBIDDEN_PLUGIN_SLUGS } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
 
@@ -612,6 +620,31 @@ export function clientAntiPatternProblems(input: { clientSources: readonly Sourc
     if (surfaceRe.test(code)) {
       surfaceWriters.push(file.path)
     }
+    const sfClient = ts.createSourceFile(
+      file.path,
+      file.text,
+      ts.ScriptTarget.Latest,
+      true,
+      file.path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    )
+    const assertsNeverType = (type: ts.TypeNode): boolean => {
+      if (ts.isParenthesizedTypeNode(type)) return assertsNeverType(type.type)
+      if (type.kind === ts.SyntaxKind.NeverKeyword) return true
+      if (ts.isIntersectionTypeNode(type)) return type.types.some(assertsNeverType)
+      if (ts.isUnionTypeNode(type)) return type.types.length > 0 && type.types.every(assertsNeverType)
+      return false
+    }
+    const visitNeverCast = (node: ts.Node): void => {
+      if ((ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && assertsNeverType(node.type)) {
+        const line = sfClient.getLineAndCharacterOfPosition(node.type.getStart(sfClient)).line + 1
+        problems.push(
+          `${file.path}:${line}: forbids \`as never\` cast in client code — `
+          + 'use SlotComponent or proper generic parameter typing instead',
+        )
+      }
+      ts.forEachChild(node, visitNeverCast)
+    }
+    visitNeverCast(sfClient)
     problems.push(...clientRouteResolutionProblems(file.path, file.text))
   }
   if (surfaceWriters.length > 1) {
@@ -916,18 +949,22 @@ export function collectRawFsImports(sources: readonly SourceFileInput[]): RawFsI
  *
  * `nonEmptyCorpusProblems` on the caller side keeps an empty scan from passing as a clean one.
  */
+/** On-disk shape of fingerprint ratchet baselines: optional `_meta` TTL + `file → { fingerprint: count }`. */
+export type FingerprintRatchetBaseline = Readonly<
+  Record<string, Readonly<Record<string, number>> | RatchetBaselineMeta | undefined>
+>
+
 export function rawFsImportRatchetProblems(input: {
   sources: readonly SourceFileInput[]
-  baseline: Record<string, Record<string, number>>
+  baseline: FingerprintRatchetBaseline
+  requireMeta?: boolean
+  today?: string
 }): string[] {
-  const { sources, baseline } = input
   const problems: string[] = []
-  if (!isRecord(baseline)) {
-    return ['raw-fs-imports.baseline.json must be a file-to-counts object']
-  }
-  const remaining = parseFingerprintBaseline('raw-fs-imports.baseline.json', baseline, problems)
+  const remaining = parseFingerprintBaseline('raw-fs-imports.baseline.json', input, problems)
+  if (remaining === undefined) return problems
 
-  for (const hit of collectRawFsImports(sources)) {
+  for (const hit of collectRawFsImports(input.sources)) {
     const counts = remaining[hit.file]
     const allowance = counts?.[hit.fingerprint] ?? 0
     if (counts !== undefined && allowance > 0) {
@@ -1238,17 +1275,15 @@ export function collectFailOpenCollapses(
  */
 export function failOpenCollapseRatchetProblems(input: {
   sources: readonly SourceFileInput[]
-  baseline: Record<string, Record<string, number>>
+  baseline: FingerprintRatchetBaseline
   today: string
+  requireMeta?: boolean
 }): string[] {
-  const { sources, baseline, today } = input
   const problems: string[] = []
-  if (!isRecord(baseline)) {
-    return ['fail-open-collapses.baseline.json must be a file-to-counts object']
-  }
-  const remaining = parseFingerprintBaseline('fail-open-collapses.baseline.json', baseline, problems)
+  const remaining = parseFingerprintBaseline('fail-open-collapses.baseline.json', input, problems)
+  if (remaining === undefined) return problems
 
-  for (const hit of collectFailOpenCollapses(sources, today)) {
+  for (const hit of collectFailOpenCollapses(input.sources, input.today)) {
     if (hit.exemption !== undefined) continue
     const counts = remaining[hit.file]
     const allowance = counts?.[hit.fingerprint] ?? 0
@@ -1630,22 +1665,31 @@ function findUnknownCastsInFiles(files: readonly SourceFileInput[]): { file: str
 }
 
 /**
- * Validate a `file → { fingerprint: count }` baseline and return a mutable working copy.
- * Both ratchets in gate 2 share this shape, so the validation (and its error wording) lives once.
+ * Validate a `file → { fingerprint: count }` baseline (plus optional/required `_meta` TTL block)
+ * and return a mutable working copy. All four ratchets in gate 2 share this shape.
  */
 function parseFingerprintBaseline(
   label: string,
-  baseline: Record<string, Record<string, number>>,
+  input: { readonly baseline: FingerprintRatchetBaseline; readonly requireMeta?: boolean; readonly today?: string },
   problems: string[],
-): Record<string, Record<string, number>> {
-  const remaining: Record<string, Record<string, number>> = {}
+): Record<string, Record<string, number>> | undefined {
+  const { baseline, requireMeta, today } = input
+  if (!isRecord(baseline)) {
+    problems.push(`${label} must be a file-to-counts object`)
+    return undefined
+  }
+  const remaining = Object.create(null) as Record<string, Record<string, number>>
+  const forbiddenKeys = new Set(['__proto__', 'constructor', 'prototype'])
+  let entryCount = 0
   for (const [file, counts] of Object.entries(baseline)) {
-    if (file.startsWith('/') || file.includes('\\') || file.split('/').includes('..')
+    if (file === '_meta') continue
+    entryCount += 1
+    if (forbiddenKeys.has(file) || file.startsWith('/') || file.includes('\\') || file.split('/').includes('..')
       || !isRecord(counts) || Object.keys(counts).length === 0) {
       problems.push(`${label}: invalid entry for "${file}"`)
       continue
     }
-    const bucket: Record<string, number> = {}
+    const bucket = Object.create(null) as Record<string, number>
     for (const [fingerprint, count] of Object.entries(counts)) {
       if (!/^[a-f0-9]{64}$/u.test(fingerprint) || typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0) {
         problems.push(`${label}: invalid count for ${file}:${fingerprint}`)
@@ -1655,6 +1699,10 @@ function parseFingerprintBaseline(
     }
     remaining[file] = bucket
   }
+  const rawMeta = baseline._meta
+  if (rawMeta !== undefined || (requireMeta === true && entryCount > 0)) {
+    problems.push(...validateRatchetBaselineMeta(label, rawMeta, today))
+  }
   return remaining
 }
 
@@ -1663,16 +1711,15 @@ function parseFingerprintBaseline(
  */
 export function unknownCastRatchetProblems(input: {
   files: readonly SourceFileInput[]
-  baseline: Record<string, Record<string, number>>
+  baseline: FingerprintRatchetBaseline
+  requireMeta?: boolean
+  today?: string
 }): string[] {
-  const { files, baseline } = input
   const problems: string[] = []
-  if (!isRecord(baseline)) {
-    return ['unknown-casts.baseline.json must be a file-to-counts object']
-  }
-  const remaining = parseFingerprintBaseline('unknown-casts.baseline.json', baseline, problems)
+  const remaining = parseFingerprintBaseline('unknown-casts.baseline.json', input, problems)
+  if (remaining === undefined) return problems
 
-  const casts = findUnknownCastsInFiles(files)
+  const casts = findUnknownCastsInFiles(input.files)
   for (const cast of casts) {
     const counts = remaining[cast.file]
     const allowance = counts?.[cast.fingerprint] ?? 0
@@ -1795,14 +1842,14 @@ export function deprecatedSuppressionFingerprints(
  */
 export function deprecatedSuppressionProblems(input: {
   files: readonly SourceFileInput[]
-  baseline: Record<string, Record<string, number>>
+  baseline: FingerprintRatchetBaseline
+  requireMeta?: boolean
+  today?: string
 }): string[] {
-  const { files, baseline } = input
+  const { files } = input
   const problems: string[] = []
-  if (!isRecord(baseline)) {
-    return ['deprecated-suppressions.baseline.json must be a file-to-counts object']
-  }
-  const remaining = parseFingerprintBaseline('deprecated-suppressions.baseline.json', baseline, problems)
+  const remaining = parseFingerprintBaseline('deprecated-suppressions.baseline.json', input, problems)
+  if (remaining === undefined) return problems
 
   // BUG-864: oxlint also honours file-level, inline and `-line` disable comments for this rule.
   // Only the fingerprinted next-line spelling is allowed; use the TS scanner so prose in

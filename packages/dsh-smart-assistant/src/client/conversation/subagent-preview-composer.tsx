@@ -126,7 +126,7 @@ export function registerSubagentPreviewComposer(ctx: ClientContext, store: Cabin
       id: 'dsh-smart-assistant.subagent-preview',
       priority: 5,
       select: (owner: SubagentPreviewComposerOwner) => selectCabinetSubagentPreview(store, owner),
-    }, Component as never))
+    }, Component))
     return typeof dispose === 'function' ? (dispose as () => void) : undefined
   }
   ctx.effect(() => {

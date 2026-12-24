@@ -1,6 +1,9 @@
 /** Right-sidebar two-phase registration for `SourceLinkedReader` + P1-2 cross-panel handoff. */
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { CabinetApiError, findPrimarySeat, scopeDeliverablesForSession, scopeSessionContext, useCabinetState, type CabinetClientStore } from '../contract/api'
+import {
+  CabinetApiError, findPrimarySeat, projectCabinetLifecycle, scopeDeliverablesForSession, scopeSessionContext,
+  useCabinetState, type CabinetClientStore,
+} from '../contract/api'
 import { injectSlots, renderDeliverableCard } from '../contract/cards'
 import type { ClientContext, SidebarRightTabInfo } from '../contract/contracts'
 import { useLatest } from '../contract/hooks'
@@ -278,18 +281,23 @@ export function createRightSidebarGuide(
         </div>
       )
     }
+    const lifecycle = projectCabinetLifecycle(state)
     return (
       <div className={styles.rightGuide} data-testid="dsha-right-guide">
         {between([
           <strong key="h">{heading}</strong>,
           deliverables.length > 0 ? <span key="c" className={sharedStyles.viewMuted}>{String(deliverables.length)}</span> : null,
         ])}
-        {!state.ready ? (
-          <div className={sharedStyles.viewMuted} data-testid="dsha-guide-loading" role={state.error ? 'alert' : 'status'}>
-            {state.error
+        {lifecycle.phase !== 'ready' ? (
+          <div
+            className={sharedStyles.viewMuted}
+            data-testid="dsha-guide-loading"
+            role={lifecycle.phase === 'boot_error' ? 'alert' : 'status'}
+          >
+            {lifecycle.phase === 'boot_error'
               ? t('成果速览加载失败，请重试。', 'Failed to load deliverables; please retry.')
               : t('正在加载成果速览…', 'Loading deliverables…')}
-            {state.error ? rdrBtn(t('重试加载', 'Retry'), () => { void store.refresh() }, { testId: 'dsha-guide-retry' }) : null}
+            {lifecycle.phase === 'boot_error' ? rdrBtn(t('重试加载', 'Retry'), () => { void store.refresh() }, { testId: 'dsha-guide-retry' }) : null}
           </div>
         ) : !deliverables.length ? (
           <div className={sharedStyles.viewMuted} data-testid="dsha-guide-empty">
@@ -359,7 +367,7 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
     }
   injectSlots(ctx, 'cabinet-client: right-sidebar tab body', slots => [
     slots.inject('sidebar.right.pane.tab', () =>
-      slots.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet) as never)),
+      slots.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet))),
     slots.inject('sidebar.right.pane.tab.title', () =>
       slots.register({ name: 'sidebar.right.pane.tab.title', key: CABINET_READER_ID }, createReaderTabTitle())),
     slots.inject('sidebar.right.tab.guide', () =>
@@ -368,6 +376,6 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
         id: CABINET_GUIDE_ID,
         order: 10,
         select: () => true,
-      }, createRightSidebarGuide(ctx, store) as never)),
+      }, createRightSidebarGuide(ctx, store))),
   ])
 }

@@ -674,4 +674,23 @@ describe('asset discipline ratchet (test assets name invariants, not rounds or d
     write('tests/core/domain.spec.ts', "it.each([1, 2])('BUG-5: %i', () => {})\ntest.for([1])('BUG-6: %i', () => {})\n")
     expect(assetDisciplineProblems(root, empty)).toHaveLength(1)
   })
+
+  it('enforces _meta TTL metadata on non-empty asset-discipline baselines when requireMeta is true', () => {
+    write('tests/core/round9-temp.spec.ts', "it('checks invariant', () => {})\n")
+    write('tests/core/domain-titled.spec.ts', "it('BUG-1: legacy title', () => {})\n")
+    const roundBase = { roundFiles: ['tests/core/round9-temp.spec.ts'], bugTitledTests: {} }
+    const bugOnlyBase = { roundFiles: [], bugTitledTests: { 'tests/core/domain-titled.spec.ts': 1 } }
+    expect(assetDisciplineProblems(root, roundBase, { requireMeta: true, today: '2026-12-24' })[0]).toContain('missing or invalid _meta')
+    expect(assetDisciplineProblems(root, bugOnlyBase, { requireMeta: true, today: '2026-12-24' })[0]).toContain('missing or invalid _meta')
+    expect(assetDisciplineProblems(root, {
+      ...roundBase,
+      _meta: { reason: 'Legacy debt', owner: 'team', approver: 'arch', expires: '2026-12-23' },
+    }, { requireMeta: true, today: '2026-12-24' })[0]).toContain('expired before 2026-12-24')
+    expect(assetDisciplineProblems(root, {
+      ...roundBase,
+      bugTitledTests: { 'tests/core/domain-titled.spec.ts': 1 },
+      _meta: { reason: 'Legacy debt', owner: 'team', approver: 'arch', expires: '2026-12-24' },
+    }, { requireMeta: true, today: '2026-12-24' })).toEqual([])
+    expect(assetDisciplineProblems(root, empty, { requireMeta: true, today: '2026-12-24' }).every(p => !p.includes('_meta'))).toBe(true)
+  })
 })

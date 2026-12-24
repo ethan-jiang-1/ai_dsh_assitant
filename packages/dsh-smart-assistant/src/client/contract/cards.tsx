@@ -3,7 +3,7 @@ import type { DispatchRecord, MatterPendingItem, MatterRecord, MemoryConflict, M
 import { useState, type ReactElement, type ReactNode, type SVGProps } from 'react'
 import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapshot } from './api'
 import { findPrimarySeat, isMatterUnread } from './api'
-import type { ClientContext } from './contracts'
+import type { ClientContext, SlotComponent } from './contracts'
 import { fmtErr, pluralEn, tr } from './i18n'
 import {
   openDeliverableInReader,
@@ -551,8 +551,8 @@ export const archiveReadyMattersBatch = async (
   return succeeded.length
 }
 
-export const registerNavPanel = (ctx: ClientContext, id: string, body: unknown, effectLabel: string): void => {
-  injectSlots(ctx, effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: id }, body as never))])
+export const registerNavPanel = (ctx: ClientContext, id: string, body: SlotComponent, effectLabel: string): void => {
+  injectSlots(ctx, effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: id }, body))])
 }
 
 export const navBadgeIcon = (

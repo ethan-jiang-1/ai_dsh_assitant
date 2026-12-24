@@ -1,4 +1,10 @@
 {
+  "_meta": {
+    "reason": "Legacy ReadResult failure collapses frozen under M4 ratchet while migrating callers to explicit error surfacing",
+    "owner": "cabinet-maintainers",
+    "approver": "architecture-review",
+    "expires": "2027-06-30"
+  },
   "packages/dsh-smart-assistant/src/core/brain/seed.ts": {
     "8fd36a325df27fc13495c09bcaac7e643ed690faa319df8bf902de7041c5a6b1": 1
   },

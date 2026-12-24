@@ -1,4 +1,10 @@
 {
+  "_meta": {
+    "reason": "Legacy direct unknown casts frozen for monotonic retirement as host/client boundaries are narrowed",
+    "owner": "cabinet-maintainers",
+    "approver": "architecture-review",
+    "expires": "2027-06-30"
+  },
   "packages/dsh-smart-assistant/src/host/diagnostics-command.ts": {
     "38a7cf3dfd5da2f739390f5b233b97731f3bfa1ac3a51fdb8e1594735764bb80": 1
   },

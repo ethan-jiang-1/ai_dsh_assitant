@@ -798,7 +798,7 @@ export function registerToastOverlay(ctx: ClientContext): void {
     )
   }
   ctx.effect(() => {
-    const d = slots.inject('shell.overlay', () => slots.register({ name: 'shell.overlay', id: 'dsh-smart-assistant.toast' }, CabinetToastOverlay as never))
+    const d = slots.inject('shell.overlay', () => slots.register({ name: 'shell.overlay', id: 'dsh-smart-assistant.toast' }, CabinetToastOverlay))
     return () => {
       clearCabinetToast()
       if (typeof d === 'function') (d as () => void)()

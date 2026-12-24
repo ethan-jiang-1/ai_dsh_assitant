@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactElement } fr
 import type { CabinetClientStore, CabinetStateSnapshot } from '../contract/api'
 import {
   countAlertDispatches, findPrimarySeat, findSeatBySession, getMatterDispatchAttention, isDecisionProposal,
-  isMatterUnread, isPrimaryTopicSession, pendingOf, useCabinetState,
+  isMatterUnread, isPrimaryTopicSession, pendingOf, projectCabinetLifecycle, useCabinetState,
 } from '../contract/api'
 import {
   archiveMatterWithToast, archiveReadyMattersBatch, archiveTopicWithToast, injectSlots,
@@ -649,19 +649,25 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           )
         ) : null}
         <div ref={scroller.bindScrollerRef} className={styles.boardScroll}>
-          {state.error != null ? (
-            <div className={styles.boardEmpty} role="alert" data-testid="dsha-board-error">
-              <span>{tr('看板数据加载失败，当前可能不是最新。', 'Board data failed to load; this view may be stale.', lang)}</span>
-              <button type="button" className={styles.boardClearBtn} onClick={() => { void store.refresh() }}>
-                {tr('重试加载', 'Retry', lang)}
-              </button>
-            </div>
-          ) : null}
-          {!state.ready && state.error == null ? (
-            <div className={styles.boardEmpty} aria-live="polite" data-testid="dsha-board-loading">
-              {tr('正在加载看板…', 'Loading board…', lang)}
-            </div>
-          ) : null}
+          {(() => {
+            const lifecycle = projectCabinetLifecycle(state)
+            const hasErr = lifecycle.phase === 'boot_error' || (lifecycle.phase === 'ready' && lifecycle.error != null)
+            return <>
+              {hasErr ? (
+                <div className={styles.boardEmpty} role="alert" data-testid="dsha-board-error">
+                  <span>{tr('看板数据加载失败，当前可能不是最新。', 'Board data failed to load; this view may be stale.', lang)}</span>
+                  <button type="button" className={styles.boardClearBtn} onClick={() => { void store.refresh() }}>
+                    {tr('重试加载', 'Retry', lang)}
+                  </button>
+                </div>
+              ) : null}
+              {lifecycle.phase === 'idle' || lifecycle.phase === 'booting' ? (
+                <div className={styles.boardEmpty} aria-live="polite" data-testid="dsha-board-loading">
+                  {tr('正在加载看板…', 'Loading board…', lang)}
+                </div>
+              ) : null}
+            </>
+          })()}
           {noSearchMatch ? (
             <div className={styles.boardEmpty} data-testid="dsha-board-search-empty">
               <span>{tr('没有匹配的事项、分话题或角色', 'No matching matters, topics, or roles', lang)}</span>
@@ -1011,7 +1017,7 @@ export function createFooterUtilities(
 
 export function registerActionBoard(ctx: ClientContext, store: CabinetClientStore): void {
   injectSlots(ctx, 'cabinet-client: action board & footer utilities', slots => [
-    slots.inject('sidebar.workspaces', () => slots.register({ name: 'sidebar.workspaces', priority: -10 }, createActionBoard(ctx, store) as never)),
-    slots.inject('sidebar.footer.action', () => slots.register({ name: 'sidebar.footer.action', id: 'dsh-smart-assistant.footer-utils', order: 10 }, createFooterUtilities(ctx, store) as never)),
+    slots.inject('sidebar.workspaces', () => slots.register({ name: 'sidebar.workspaces', priority: -10 }, createActionBoard(ctx, store))),
+    slots.inject('sidebar.footer.action', () => slots.register({ name: 'sidebar.footer.action', id: 'dsh-smart-assistant.footer-utils', order: 10 }, createFooterUtilities(ctx, store))),
   ])
 }

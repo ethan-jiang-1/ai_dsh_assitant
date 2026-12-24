@@ -1,4 +1,10 @@
 {
+  "_meta": {
+    "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
+    "owner": "cabinet-maintainers",
+    "approver": "architecture-review",
+    "expires": "2027-06-30"
+  },
   "packages/dsh-smart-assistant/src/core/brain/memory-guard.ts": {
     "86d4baf160029daf0f479035d85ae207d2d8cc757987fabc1a9fe056faa8d8ad": 1
   },

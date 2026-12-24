@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
+import { validateRatchetBaselineMeta, type RatchetBaselineMeta } from '../gates/shared.ts'
 
 export interface TestLane {
   readonly id: string
@@ -505,6 +506,8 @@ export function bugAnchoredTitleCount(text: string, fileName: string): number {
 
 /** The on-disk shape `assetDisciplineProblems` compares against. */
 export interface AssetDisciplineBaseline {
+  /** TTL & governance metadata required when the baseline retains grandfathered entries. */
+  readonly _meta?: RatchetBaselineMeta
   /** Suite paths whose filename names an audit round rather than a domain. */
   readonly roundFiles: readonly string[]
   /** `path → how many it()/test() titles start with a BUG id`. */
@@ -514,8 +517,13 @@ export interface AssetDisciplineBaseline {
 export function assetDisciplineProblems(
   root: string,
   baseline: AssetDisciplineBaseline,
+  options: { readonly requireMeta?: boolean; readonly today?: string } = {},
 ): string[] {
   const problems: string[] = []
+  const hasDebt = baseline.roundFiles.length > 0 || Object.keys(baseline.bugTitledTests).length > 0
+  if (baseline._meta !== undefined || (options.requireMeta === true && hasDebt)) {
+    problems.push(...validateRatchetBaselineMeta('asset-discipline.baseline.json', baseline._meta, options.today))
+  }
   const allowedRound = new Set(baseline.roundFiles)
   const remainingBugTitled = new Map(Object.entries(baseline.bugTitledTests))
 

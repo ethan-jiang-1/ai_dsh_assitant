@@ -249,6 +249,6 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
 export function registerAmbientDock(ctx: ClientContext, store: CabinetClientStore): void {
   injectSlots(ctx, 'cabinet-client: ambient dock', slots => [
     slots.inject('conversation.input.dock', () =>
-      slots.register({ name: 'conversation.input.dock', id: 'dsh-smart-assistant.ambient-dock', order: 20 }, createAmbientDock(ctx, store) as never)),
+      slots.register({ name: 'conversation.input.dock', id: 'dsh-smart-assistant.ambient-dock', order: 20 }, createAmbientDock(ctx, store))),
   ])
 }

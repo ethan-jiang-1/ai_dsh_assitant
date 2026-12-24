@@ -71,6 +71,6 @@ export function registerAssistantActions(ctx: ClientContext, store: CabinetClien
         id: 'dsh-smart-assistant.pin-memory',
         order: 25,
         inject: (sessionId: string) => ({ sessionId }),
-      }, createAssistantPinAction(ctx, store) as never)),
+      }, createAssistantPinAction(ctx, store))),
   ])
 }

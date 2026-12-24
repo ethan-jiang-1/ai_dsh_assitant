@@ -1,4 +1,10 @@
 {
+  "_meta": {
+    "reason": "Legacy round-named test files and BUG-prefixed test titles frozen for gradual consolidation into domain suites",
+    "owner": "cabinet-maintainers",
+    "approver": "architecture-review",
+    "expires": "2027-06-30"
+  },
   "roundFiles": [
     "tests/checks/round1-retro-gate-variants.test.ts",
     "tests/checks/round1-s9-gates.test.ts",
@@ -10,13 +16,11 @@
     "tests/checks/round5-s6-toolchain.test.ts",
     "tests/client/round1-s5-reader.spec.ts",
     "tests/client/round2-r5-archive-undo.spec.ts",
-    "tests/client/round2-r5-batch-response-order.spec.ts",
     "tests/client/round2-r6-board-projection.spec.ts",
     "tests/client/round3-r5-client-order.spec.ts",
     "tests/client/round3-r6-zh-render.spec.ts",
     "tests/client/round4-r9-client-state.spec.ts",
     "tests/client/round4-r9-memory-footer.spec.ts",
-    "tests/client/round4-r9-shortcut.spec.ts",
     "tests/client/round5-s7-client-attention.spec.ts",
     "tests/core/round1-retro-adversarial-corpus.spec.ts",
     "tests/core/round1-s10-skill-and-lock.spec.ts",
@@ -100,13 +104,11 @@
     "tests/client/reader-and-markdown.spec.ts": 11,
     "tests/client/round1-s5-reader.spec.ts": 1,
     "tests/client/round2-r5-archive-undo.spec.ts": 3,
-    "tests/client/round2-r5-batch-response-order.spec.ts": 1,
     "tests/client/round2-r6-board-projection.spec.ts": 4,
     "tests/client/round3-r5-client-order.spec.ts": 4,
     "tests/client/round3-r6-zh-render.spec.ts": 4,
     "tests/client/round4-r9-client-state.spec.ts": 6,
     "tests/client/round4-r9-memory-footer.spec.ts": 3,
-    "tests/client/round4-r9-shortcut.spec.ts": 2,
     "tests/client/round5-s7-client-attention.spec.ts": 15,
     "tests/client/slot-runtime-integration.spec.ts": 2,
     "tests/client/ui-risk-and-concurrency-invariants.spec.ts": 11,

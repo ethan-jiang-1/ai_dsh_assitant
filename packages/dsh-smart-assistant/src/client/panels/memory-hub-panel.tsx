@@ -2,7 +2,7 @@
 import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import {
-  CabinetApiError, findPrimarySeat, isDecisionProposal, pendingOf,
+  CabinetApiError, findPrimarySeat, isDecisionProposal, pendingOf, projectConflictsState, projectMemoryProposalsState,
   useCabinetState, type CabinetClientStore, type MemoryItemMutationResult,
 } from '../contract/api'
 import {
@@ -865,13 +865,13 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             </div>
           </div>,
 
-          state.memoryProposalsError === true ? (
+          projectMemoryProposalsState(state).status === 'error' ? (
             <div key="perr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-proposals-error">
               <span>{t('待确认记忆队列读取失败；提案可能未显示。', 'The pending-memory queue could not be read; proposals may be missing.')}</span>
               {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() })}
             </div>
           ) : null,
-          state.conflictsError === true ? (
+          projectConflictsState(state).status === 'error' ? (
             <div key="cerr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-conflicts-error">
               <span>{t('记忆冲突队列读取失败；待裁决项可能未显示。', 'The memory conflict queue could not be read; pending decisions may be missing.')}</span>
               {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() })}

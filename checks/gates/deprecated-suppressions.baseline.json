@@ -1,4 +1,10 @@
 {
+  "_meta": {
+    "reason": "Grandfathered @deprecated upstream DSH reader calls allowed until next pinned DSH migration",
+    "owner": "cabinet-maintainers",
+    "approver": "architecture-review",
+    "expires": "2027-06-30"
+  },
   "packages/dsh-smart-assistant/src/host/brain-hooks.ts": {
     "ce1935178dd855fbae589c0a8e4f915a2b61abee481ee16a89272ad01b0d98ab": 1
   },

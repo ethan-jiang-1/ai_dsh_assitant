@@ -4,15 +4,15 @@ import { seatInk } from '../contract/cards'
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import {
   findMatterBySession, findPrimarySeat, findSeatBySession, getMatterDispatchAttention, isDecisionProposal, isDispatchAlert,
-  isDispatchRunning, isMatterUnread, isPrimaryTopicSession, isSeatRunning, pendingOf, useCabinetSignal, useCabinetState,
-  type CabinetClientStore,
+  isDispatchRunning, isMatterUnread, isPrimaryTopicSession, isSeatRunning, pendingOf, projectCabinetLifecycle,
+  useCabinetSignal, useCabinetState, type CabinetClientStore,
 } from '../contract/api'
 import {
   archiveMatterWithToast, archiveTopicWithToast, clearanceLabel, fmtScheduleAt, injectSlots,
   matterDeliverableDirs, matterView, safeOpenSession, seatBadge, svgBox, tierLabel,
 } from '../contract/cards'
 import { openSeatDirectAndClose, openSessionAndClose, openSubagentPreview } from '../contract/navigation'
-import type { ClientContext } from '../contract/contracts'
+import type { ClientContext, SlotComponent } from '../contract/contracts'
 import { fmtErr, pluralEn, tr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
 import { NIcon, NMenu, NStateDot, cabTag as smTag, cls, keyed, smBtn, tailSlots, toastWarn, useBusyLock } from '../contract/primitives'
@@ -872,11 +872,13 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
       )
     }
 
+    const lifecycle = projectCabinetLifecycle(state)
     const liveLabel = runningCount > 0
       ? t(`${runningCount} 位幕僚办理中`, `${runningCount} working`)
       : nonMatterAlerts > 0 ? t(`${nonMatterAlerts} 项待确认`, `${nonMatterAlerts} needs review`)
-        : state.error != null ? t('幕僚 · 数据不可用', 'Team · unavailable')
-          : !state.ready ? t('幕僚 · 加载中', 'Team · loading')
+        : lifecycle.phase === 'boot_error' || (lifecycle.phase === 'ready' && lifecycle.error != null)
+          ? t('幕僚 · 数据不可用', 'Team · unavailable')
+          : lifecycle.phase !== 'ready' ? t('幕僚 · 加载中', 'Team · loading')
             : t(`幕僚 · ${specialists.length} 位待命`, `Team · ${specialists.length} ready`)
     const targetPanelId = waitingCount === 0
       && (pendingConflicts > 0 || pendingProposals > 0 || pendingGrowthProposals > 0)
@@ -909,7 +911,7 @@ export function registerSidebarSlots(ctx: ClientContext, store: CabinetClientSto
     const u2 = ctx.sidebarRight?.mounted?.subscribe?.(sync)
     return () => { u1(); u2?.(); if (typeof document !== 'undefined') delete document.documentElement.dataset.dshaSurface }
   }, 'cabinet-client: surface dataset owner')
-  const defs: ReadonlyArray<readonly [name: string, id: string, order: number, comp: unknown]> = [
+  const defs: ReadonlyArray<readonly [name: string, id: string, order: number, comp: SlotComponent]> = [
     ['sidebar.session.row.leading', 'dsh-smart-assistant.seat-leading', 10, createSeatLeading(store)],
     ['sidebar.session.row.hover', 'dsh-smart-assistant.seat-hover', 10, createSeatHover(store)],
     ['sidebar.workspaces.session.menu.item', 'dsh-smart-assistant.close-matter', 340, createCloseMatterMenuItem(store, openSession)],
@@ -919,5 +921,5 @@ export function registerSidebarSlots(ctx: ClientContext, store: CabinetClientSto
     ['conversation.session.header.utilities', 'dsh-smart-assistant.header-cabinet', 30, createHeaderUtility(ctx, store)],
   ]
   injectSlots(ctx, 'cabinet-client: sidebar slots', slots =>
-    defs.map(([name, id, order, comp]) => slots.inject(name, () => slots.register({ name, id, order }, comp as never))))
+    defs.map(([name, id, order, comp]) => slots.inject(name, () => slots.register({ name, id, order }, comp))))
 }

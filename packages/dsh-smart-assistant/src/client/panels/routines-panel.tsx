@@ -1,6 +1,8 @@
 /** Routines panel (Switch toggles, native Schedule bridge, 1-click run + Toast; opened from the sidebar footer utilities). */
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
-import { findPrimarySeat, useCabinetState, type CabinetClientStore } from '../contract/api'
+import {
+  findPrimarySeat, projectCabinetLifecycle, projectSchedulesState, useCabinetState, type CabinetClientStore,
+} from '../contract/api'
 import { CommitmentLedgerSection, autoSlug, flattenSchedules, fmtLocalDateTime, fmtRoutineReason, fmtRoutineTrigger, openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge, fmtScheduleAt } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
@@ -135,6 +137,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
       }))
     }
 
+    const lifecycle = projectCabinetLifecycle(state)
     return pageShell(
       'dsha-routines-panel',
       t('例行事务', 'Routines'),
@@ -154,7 +157,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
           : null,
       ]),
       [
-        state.schedulesError === true ? row([
+        projectSchedulesState(state).status === 'error' ? row([
           <span key="se" className={sharedStyles.cabWarn}>{t('定时提醒加载失败，当前列表可能不完整。', 'Schedules failed to load; this list may be incomplete.')}</span>,
           smBtn('outline', t('重试加载', 'Retry'), () => { void store.refresh() }, tid('dsha-routines-schedules-retry', { key: 'retry' })),
         ], { key: 'sched-err' }) : null,
@@ -217,9 +220,9 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
             smBtn('outline', t('取消', 'Cancel'), () => { setCreating(false); setAdvancedOpen(false); setFormError(undefined) }, { key: 'c' }),
           ], { key: 'act' }),
         ], tid('dsha-routine-form', { key: 'create-form' })) : null,
-        !state.ready && state.error == null ? (
+        lifecycle.phase === 'idle' || lifecycle.phase === 'booting' ? (
           <div key="loading" className={sharedStyles.emptyRow} aria-live="polite">{t('正在加载例行事务…', 'Loading routines…')}</div>
-        ) : state.error != null ? (
+        ) : lifecycle.phase === 'boot_error' || lifecycle.error != null ? (
           <div key="err" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-routines-state-error">
             <span>{t('例行事务加载失败，当前可能不是最新。', 'Routines failed to load; this view may be stale.')}</span>
             {smBtn('outline', t('重试加载', 'Retry'), () => { void store.refresh() })}

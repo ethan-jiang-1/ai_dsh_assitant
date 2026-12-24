@@ -619,7 +619,10 @@ function main(): void {
   const baselinePath = path.join(workspaceRoot, 'checks', 'test', 'asset-discipline.baseline.json')
   if (fs.existsSync(baselinePath)) {
     const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8')) as AssetDisciplineBaseline
-    const discipline = assetDisciplineProblems(workspaceRoot, baseline)
+    const discipline = assetDisciplineProblems(workspaceRoot, baseline, {
+      requireMeta: true,
+      today: new Date().toISOString().slice(0, 10),
+    })
     if (discipline.length > 0) {
       fail(`test assets must name the invariant they guard:\n${discipline.map(p => `  ${p}`).join('\n')}`)
       return

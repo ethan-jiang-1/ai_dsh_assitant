@@ -2569,6 +2569,130 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
       baseline: matchingBaseline,
     })
     expect(staleBaseline.some(p => p.includes('retired unknown cast still in checks/gates/unknown-casts.baseline.json'))).toBe(true)
+
+    // TTL _meta enforcement when requireMeta is enabled: missing, placeholder, invalid date, expired,
+    // prototype keys, and invalid comparison date fail; exact expiry day and valid _meta pass.
+    const missingMeta = unknownCastRatchetProblems({
+      files: baselineFile,
+      baseline: matchingBaseline,
+      requireMeta: true,
+      today: '2026-12-24',
+    })
+    expect(missingMeta.some(p => p.includes('missing or invalid _meta block'))).toBe(true)
+
+    const expiredMeta = unknownCastRatchetProblems({
+      files: baselineFile,
+      baseline: {
+        _meta: { reason: 'Legacy debt', owner: 'team', approver: 'arch', expires: '2026-12-23' },
+        ...matchingBaseline,
+      },
+      requireMeta: true,
+      today: '2026-12-24',
+    })
+    expect(expiredMeta.some(p => p.includes('expired before 2026-12-24'))).toBe(true)
+
+    const exactExpiryDay = unknownCastRatchetProblems({
+      files: baselineFile,
+      baseline: {
+        _meta: { reason: 'Legacy debt', owner: 'team', approver: 'arch', expires: '2026-12-24' },
+        ...matchingBaseline,
+      },
+      requireMeta: true,
+      today: '2026-12-24',
+    })
+    expect(exactExpiryDay).toEqual([])
+
+    const badDateMeta = unknownCastRatchetProblems({
+      files: baselineFile,
+      baseline: {
+        _meta: { reason: 'TBD', owner: 'N/A', approver: '无', expires: '2027-02-31' },
+        ...matchingBaseline,
+      },
+      today: '2026-12-24',
+    })
+    expect(badDateMeta.some(p => p.includes('_meta.reason'))).toBe(true)
+    expect(badDateMeta.some(p => p.includes('_meta.owner'))).toBe(true)
+    expect(badDateMeta.some(p => p.includes('_meta.approver'))).toBe(true)
+    expect(badDateMeta.some(p => p.includes('_meta.expires'))).toBe(true)
+
+    const badToday = unknownCastRatchetProblems({
+      files: baselineFile,
+      baseline: {
+        _meta: { reason: 'Legacy debt', owner: 'team', approver: 'arch', expires: '2020-01-01' },
+        ...matchingBaseline,
+      },
+      requireMeta: true,
+      today: '',
+    })
+    expect(badToday.some(p => p.includes('invalid comparison date'))).toBe(true)
+
+    const protoBaseline = JSON.parse(
+      `{"__proto__": {"${'a'.repeat(64)}": 1}, "_meta": {"reason": "r", "owner": "o", "approver": "a", "expires": "2027-06-30"}}`,
+    ) as Record<string, Record<string, number>>
+    const protoProblems = unknownCastRatchetProblems({
+      files: [{ path: 'a.ts', text: 'const x = 1\n' }],
+      baseline: protoBaseline,
+      requireMeta: true,
+      today: '2026-12-24',
+    })
+    expect(protoProblems.some(p => p.includes('invalid entry for "__proto__"'))).toBe(true)
+
+    // Empty baseline with requireMeta: true requires no _meta
+    expect(unknownCastRatchetProblems({ files: [{ path: 'a.ts', text: 'const x = 1\n' }], baseline: {}, requireMeta: true, today: '2026-12-24' })).toEqual([])
+
+    // All sibling ratchet gates forward requireMeta/today
+    expect(rawFsImportRatchetProblems({
+      sources: [{ path: 'packages/dsh-smart-assistant/src/core/x.ts', text: 'export const a = 1\n' }],
+      baseline: { 'packages/dsh-smart-assistant/src/core/x.ts': { ['a'.repeat(64)]: 1 } },
+      requireMeta: true,
+      today: '2026-12-24',
+    }).some(p => p.includes('missing or invalid _meta block'))).toBe(true)
+    expect(failOpenCollapseRatchetProblems({
+      sources: [{ path: 'packages/dsh-smart-assistant/src/core/x.ts', text: 'export const a = 1\n' }],
+      baseline: { 'packages/dsh-smart-assistant/src/core/x.ts': { ['a'.repeat(64)]: 1 } },
+      requireMeta: true,
+      today: '2026-12-24',
+    }).some(p => p.includes('missing or invalid _meta block'))).toBe(true)
+    expect(deprecatedSuppressionProblems({
+      files: [{ path: 'packages/dsh-smart-assistant/src/host/x.ts', text: 'export const a = 1\n' }],
+      baseline: { 'packages/dsh-smart-assistant/src/host/x.ts': { ['a'.repeat(64)]: 1 } },
+      requireMeta: true,
+      today: '2026-12-24',
+    }).some(p => p.includes('missing or invalid _meta block'))).toBe(true)
+  })
+
+  it('clientAntiPatternProblems forbids as never / intersection-to-never casts in src/client/ without false positives', () => {
+    const bad = clientAntiPatternProblems({
+      clientSources: [
+        {
+          path: 'packages/dsh-smart-assistant/src/client/sample.tsx',
+          text: [
+            'export const a = fn as never',
+            'export const b = fn as (never & object)',
+            'export const c = fn as (string & never)',
+            'export const d = fn as (never | never)',
+          ].join('\n'),
+        },
+        {
+          path: 'packages/dsh-smart-assistant/src/client/angle.ts',
+          text: 'export const e = <never>fn\n',
+        },
+      ],
+    })
+    expect(bad.filter(p => p.includes('forbids `as never` cast'))).toHaveLength(5)
+
+    const clean = clientAntiPatternProblems({
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/sample.tsx',
+        text: [
+          'export const a = ({} as Record<string, never>)',
+          'export const b = ((() => {}) as (p: never) => void)',
+          'export const c = ("ok" as string | never)',
+          'export const d: () => null = () => null',
+        ].join('\n'),
+      }],
+    })
+    expect(clean).toEqual([])
   })
 
   it('deprecatedSuppressionProblems ratchets swallowed deprecations and prunes stale baseline entries', () => {

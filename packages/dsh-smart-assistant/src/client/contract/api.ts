@@ -108,6 +108,70 @@ export interface CabinetStateSnapshot {
   relocatedAt?: number | undefined
   rotatingSeatId?: string | undefined
 }
+
+/**
+ * Mutually-exclusive store lifecycle phase projected from {@link CabinetStateSnapshot} so UI
+ * surfaces never reason over contradictory `{ ready, loading, error }` boolean combinations.
+ */
+export type CabinetLifecyclePhase =
+  | { readonly phase: 'idle' }
+  | { readonly phase: 'booting' }
+  | { readonly phase: 'boot_error'; readonly error: string }
+  | { readonly phase: 'ready'; readonly refreshing: boolean; readonly error?: string }
+
+/**
+ * Mutually-exclusive state projection for an independently-failable backend sub-resource
+ * (`memoryProposals`, `conflicts`, `schedules`).
+ */
+export type AsyncResourceState<T> =
+  | { readonly status: 'uninitialized' }
+  | { readonly status: 'error'; readonly fallback: T }
+  | { readonly status: 'ready'; readonly data: T }
+
+export function projectCabinetLifecycle(
+  state: Pick<CabinetStateSnapshot, 'ready' | 'loading' | 'error'>,
+): CabinetLifecyclePhase {
+  if (state.ready) {
+    return {
+      phase: 'ready',
+      refreshing: state.loading,
+      ...(state.error != null ? { error: state.error } : {}),
+    }
+  }
+  if (state.error != null) return { phase: 'boot_error', error: state.error }
+  if (state.loading) return { phase: 'booting' }
+  return { phase: 'idle' }
+}
+
+export function projectMemoryProposalsState(
+  state: Pick<CabinetStateSnapshot, 'ready' | 'memoryProposals' | 'memoryProposalsError'>,
+): AsyncResourceState<readonly MemoryProposalRecord[]> {
+  if (state.memoryProposalsError === true) {
+    return { status: 'error', fallback: state.memoryProposals ?? [] }
+  }
+  if (!state.ready) return { status: 'uninitialized' }
+  return { status: 'ready', data: state.memoryProposals ?? [] }
+}
+
+export function projectConflictsState(
+  state: Pick<CabinetStateSnapshot, 'ready' | 'conflicts' | 'conflictsError'>,
+): AsyncResourceState<readonly MemoryConflict[]> {
+  if (state.conflictsError === true) {
+    return { status: 'error', fallback: state.conflicts }
+  }
+  if (!state.ready) return { status: 'uninitialized' }
+  return { status: 'ready', data: state.conflicts }
+}
+
+export function projectSchedulesState(
+  state: Pick<CabinetStateSnapshot, 'ready' | 'schedulesBySeat' | 'schedulesError'>,
+): AsyncResourceState<Readonly<Record<string, readonly CabinetScheduleSummary[]>>> {
+  if (state.schedulesError === true) {
+    return { status: 'error', fallback: state.schedulesBySeat }
+  }
+  if (!state.ready) return { status: 'uninitialized' }
+  return { status: 'ready', data: state.schedulesBySeat }
+}
 const EMPTY_STATE: CabinetStateSnapshot = {
   ready: false,
   loading: false,
