@@ -442,6 +442,16 @@ export function testDirectiveProblems(rel: string, text: string): string[] {
   if (/\b(?:eslint|oxlint)-disable\b(?!-(?:next-line|line)\b)/.test(comments)) {
     problems.push(`${rel}: forbids file-level eslint/oxlint-disable suppression`)
   }
+  // docs/testing.md §八: forbid test retries across all lanes (masking flakes violates anti-false-green).
+  if (/\bvi\s*\.\s*retryTimes\s*\(/.test(code)) {
+    problems.push(`${rel}: forbids vi.retryTimes() — fix the flake or diagnose with --repeat instead (docs/testing.md §八)`)
+  }
+  const retryOptRe = /\b(?:describe|suite|it|test)\s*\([^)]*\{[^}]*\b(?:retry|retries)\s*:\s*([1-9]\d*)\b/gu
+  for (const match of code.matchAll(retryOptRe)) {
+    problems.push(
+      `${rel}: forbids test-level retry (${match[1]}) — fix the flake or diagnose with --repeat instead (docs/testing.md §八)`,
+    )
+  }
   return problems
 }
 

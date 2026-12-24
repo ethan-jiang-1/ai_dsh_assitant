@@ -50,8 +50,13 @@ describe('high-risk surfaces demand an adversarial-review record', () => {
     ['packages/dsh-smart-assistant/src/core/knowledge/catalog.ts', 'core-knowledge'],
     ['packages/dsh-smart-assistant/src/core/verify/verification-trust.ts', 'core-verify'],
     ['packages/dsh-smart-assistant/src/core/roster/matters.ts', 'core-roster-state'],
+    ['packages/dsh-smart-assistant/src/core/roster/portability.ts', 'core-roster-state'],
+    ['packages/dsh-smart-assistant/src/core/roster/store.ts', 'core-roster-state'],
     ['packages/dsh-smart-assistant/src/host/routes/brain-routes.ts', 'host-routes'],
     ['packages/dsh-smart-assistant/src/host/growth-coordinator.ts', 'host-coordinators'],
+    ['packages/dsh-smart-assistant/src/host/verify-tool.ts', 'host-core-surfaces'],
+    ['packages/dsh-smart-assistant/src/host/service.ts', 'host-core-surfaces'],
+    ['packages/dsh-smart-assistant/src/host/ifc-hooks.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/host-fs-gateway.ts', 'host-fs-gateway'],
     ['packages/dsh-smart-assistant/src/client/contract/api.ts', 'client-cross-surface'],
   ]
@@ -117,5 +122,29 @@ describe('a commit that changes behaviour and re-aligns a test must name the con
       files: ['packages/dsh-smart-assistant/src/core/ifc/guard.ts', 'tests/core/ifc-and-calc.spec.ts'],
     }))
     expect(problems).toHaveLength(2)
+  })
+})
+
+describe('Hard Rule 6: multi-file code commits (>= 3 code files) require a backlog card or Card trailer', () => {
+  const threeCodeFiles = [
+    'checks/gates/a.ts',
+    'tools/maintenance/b.ts',
+    'probes/cdp/c.ts',
+  ]
+
+  it('flags >= 3 code files with neither a backlog card edit nor a Card trailer', () => {
+    const problems = commitEvidenceProblems(commit({ files: threeCodeFiles }))
+    expect(problems).toHaveLength(1)
+    expect(problems[0]?.message).toContain('Card:')
+  })
+
+  it('passes when the commit updates a card under _backlog/issues/ or provides a Card trailer', () => {
+    expect(commitEvidenceProblems(commit({
+      files: [...threeCodeFiles, '_backlog/issues/261224-gap-remediation-campaign.md'],
+    }))).toEqual([])
+    expect(commitEvidenceProblems(commit({
+      files: threeCodeFiles,
+      body: 'Card: _backlog/issues/261224-gap-remediation-campaign.md\n',
+    }))).toEqual([])
   })
 })

@@ -33,7 +33,7 @@
 | 3 | ADR 三步找法 | Gate 16 `adrDiscoveryGuardProblems`（只校验入口文档提到 `notes/rejected/` 与 `.rgignore`） | L2 部分 | 「真的做了检索」无守卫 |
 | 4 | 窄证据 / DSH-First / 反假绿 | Gate 2 `privateMockRegressionProblems` + 跑器禁 `.skip`/`.only`/空跑/快照刷绿 | L2 部分 | 共享 harness 内的手写 stub 与 `vi.mock` 不受管；5 个 legacy 文件永久白名单 |
 | 5 | 物理分层与零硬编码 | Gate 1/2/3/4 | L2 | 席位 ID 只查 4 个固定字面量 |
-| 6 | 先立卡（跨面 / ≥3 文件） | **无** | — | Gate 15 只在卡已标 `可关闭：是` 时校验台账无未竟项；没有任何机制要求动源码前先有卡 |
+| 6 | 先立卡（跨面 / ≥3 文件） | `commit-evidence.ts`（`pre-push` + CI）：改动 `>= 3` 个代码文件须同提交更新 `_backlog/{issues,bugs}/` 或带 `Card:` trailer | L2 | trailer 可指向已有活跃卡；是否严格在写第一行码前立卡仍靠作者自律 |
 | 7 | 步步为营、死路回退留负知识 | **无** | — | 「死路是否留了 note」无守卫 |
 | 8 | 生态只借思路、不装重包 | Gate 6/8 `dependencyPoseProblems` + `compositionHygieneProblems` | L2 部分 | 「不引入重型 eval 框架」无守卫（靠 `notes/rejected/` 的否决记忆） |
 | 9 | 临时文件只落 `runtime/tmp/`、测试数据只落 `runtime/e2e/` | Gate 10 `scratchPathProblems` | L2 部分 | 取样 = `checks`/`probes`/`tools`；脚本搬到 `packages/` 或 `tests/` 即逃逸；BUG-121 绕过 |
@@ -49,14 +49,13 @@
 | §一.2 拒绝行覆盖率 KPI | 设计上无阈值 | — | 等价于「未覆盖代码可静默发版」（有意分歧，见 §八） |
 | §一.3 Plane 4 行为评测 | **无**（opt-in，不在 `check`/`check:ci`/CI） | — | `pins.code_sha` 落后 HEAD 346 提交；`--metamorphic` 只覆盖 6/35 题 |
 | §一.5 探索必经分诊再冻结 | **无** | — | 靠人排期 |
-| §五 矩阵行义务（安全/信任/权限类修复补笛卡尔矩阵行） | **无** | — | 409 张在盘卡里只有 7 张命中 |
 | §五 三轴 + 相反证据 | **部分**：`backlog:close-bug` 机械拦第五轴与 M7/M9 的时序豁免（`b14f715`） | L2 | 值域/表示/相反证据三轴仍无守卫 |
-| §五.3 分级提交前 fresh-context 对抗复核 | **已装**：`pre-push` 要求 `Adversarial-Review:` trailer（`03c8794`） | L2 | trailer 可被伪造；无法证明复核真的发生 |
+| §五.3 分级提交前 fresh-context 对抗复核 | **已装**：`pre-push` + `.github/workflows/ci.yml` 要求 `Adversarial-Review:` trailer（覆盖 `core/{ifc,knowledge,verify,roster 状态+portability/store}`、`host/{routes,coordinators,core-surfaces,fs-gateway}`、`client/api`） | L2 | trailer 可被伪造；无法证明复核真的发生 |
 | §五.4 小提交与二犯必重构 | **部分**：错误类别注册表的熔断阈值（`_backlog/ledgers/mistake-classes.md`） | L5 | 熔断靠 `pnpm mistake:classes` 报警，无机械阻断 |
 | §五 停止按轮次堆叠 `roundN-*` 补丁测试 | **已装**：`checks/test/lanes.ts` `assetDisciplineProblems` AST 棘轮（`36925b0`） | L2 | 74 个 round 文件 + 657 个 BUG 标题 `it()` 在棘轮里，只降不升 |
-| §七 负控是义务，新门禁必配红测 | **无** | — | `protection-floor` 只锁门与探针集合，不锁「每门有负例」；新增 Gate 17 只需改 `gates.baseline.json` |
+| §七 负控是义务，新门禁必配红测 | **已装**：`tests/checks/protection-floor.test.ts` 校验 16/16 道门每门核心 `*Problems()` 均在 `tests/checks/*.test.ts` 有负例调用 | L2 | 仅核存在核心调用，不静态证明每个分支均看过红 |
 | §七 金样 refresh 每个 diff 必须人工过目 | 部分：跑器阻断 refresh 环境变量 | L2 部分 | 「看了 diff」无守卫 |
-| §八 全层禁 retry | **无** | — | 无门禁扫测试里的 retry |
+| §八 全层禁 retry | **已装**：`checks/test/lanes.ts` `testDirectiveProblems` 机械拦截 `vi.retryTimes()` 与测试级 `{ retry/retries: >0 }` | L2 | 不覆盖 `vitest.config.ts` 手改（靠 review） |
 | §三 改动面 → 最小必跑命令 | **无** | — | `pnpm check` 不按改动面强制附加 `check:ui` / `cdp:journeys` / `pack-parity` |
 
 ## `docs/policy.md` 关键条文
@@ -64,9 +63,9 @@
 | 条文 | 强制手段 | 层 | 已知缺口 / 复发 |
 |---|---|---|---|
 | §二.5 冻结 Gate 13–16 词法扩容 | 靠人不改（无机械守卫） | — | 方向是「不再长」 |
-| §二.5 新增门禁必须消灭可复现的产品级缺陷类 + 先红后绿负例 | **无** | — | 改 `gates.baseline.json` 即可全绿 |
+| §二.5 新增门禁必须消灭可复现的产品级缺陷类 + 先红后绿负例 | **部分**：`tests/checks/protection-floor.test.ts` 强制每道门在 `tests/checks/*.test.ts` 配核心函数测试 | L2 部分 | 缺陷类可复现性仍靠评审判断 |
 | §二.6 门禁退役三处同步 | 部分：`protection-floor` 强制改 baseline | L2 部分 | `docs/policy.md` 与 `notes/rejected/process/` 登记无守卫 |
-| §一 表头「全部配备负例单测」 | **无** | — | 负例存在性不受检 |
+| §一 表头「全部配备负例单测」 | **已装**：`tests/checks/protection-floor.test.ts` 校验 16/16 门核心函数负例覆盖 | L2 | 仅核存在核心调用 |
 
 ## 本轮新增的强制器（2026-12-23）
 
@@ -77,7 +76,9 @@
 | 错误类别注册表 + `mistake:classes` | 全部 12 类 | `b14f715` | 账本 + 审计脚本（不进 `pnpm verify`，守住 Gate 13–16 冻结） |
 | `backlog:close-bug` 三项前置 | M7/M9 时序豁免、缺第五轴 | `b14f715` | 关卡卡点（工具，不是门禁） |
 | `assetDisciplineProblems` | M12 测试锁实例（30 张） | `36925b0` | 跑器 AST 棘轮：74 文件 + 657 标题只降不升 |
-| `pre-push` commit evidence | 高危面复核被跳过 | `03c8794` | hook：`Adversarial-Review:` / `Contract:` trailer |
+| `pre-push` + CI `commit-evidence` | 高危面复核跳过 / 多文件无卡 | `03c8794` / S2 | `pre-push` + `ci.yml`：`Adversarial-Review:` / `Contract:` / `Card:`（覆盖返工热点） |
+| `protection-floor` 16/16 门负例地板 | M1 门禁缺负例 | S2 | `tests/checks/protection-floor.test.ts` 核心 `*Problems()` 覆盖校验 |
+| `testDirectiveProblems` 禁 retry | M12 测试 retry 掩盖 flake | S2 | `checks/test/lanes.ts` 拦截 `vi.retryTimes()` 与测试级 `{ retry > 0 }` |
 
 ## 无强制且已翻车 —— 必须处理
 
@@ -85,6 +86,3 @@
 
 | 规则 | 复发证据 | 建议方向 |
 |---|---|---|
-| 硬规则 6「跨面 / ≥3 文件先立卡」 | 七轮每轮都是「先改源码后补卡」（R1–R7 的收口卡都是修复完成后才立） | 要么承认它只是约定并从硬规则降级为指南，要么给 `pre-push` 加「本次改动须有活跃 issue 卡」检查 |
-| §七「负控是义务，新门禁必配红测」 | Gate 13–16 四道门占门实现体 29%，负例覆盖参差 | 给 `protection-floor` 加「每个 gate 编号必须在 `tests/checks/` 有对应负例 describe」断言 |
-| §五「矩阵行义务」 | 409 张在盘卡只有 7 张命中 | 已由错误类别注册表部分替代（按类归并而非按矩阵行）；可从 `docs/testing.md` 删掉这条已被取代的规则 |

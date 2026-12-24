@@ -29,7 +29,16 @@ export interface HighRiskSurface {
 }
 
 const ROSTER_STATE_FILES =
-  /^packages\/dsh-smart-assistant\/src\/core\/roster\/(?:matters|dispatches|rotation|pack|capabilities|routines)\.ts$/u
+  /^packages\/dsh-smart-assistant\/src\/core\/roster\/(?:matters|dispatches|rotation|pack|capabilities|routines|portability|store)\.ts$/u
+
+const HOST_CORE_SURFACE_NAMES = [
+  'service', 'roster-bridge', 'ifc-hooks', 'brain-hooks',
+  'verify-tool', 'seat-lifecycle', 'tool-policy-hooks', 'memory-write-facade',
+] as const
+const HOST_CORE_SURFACE_FILES = new RegExp(
+  `^packages/dsh-smart-assistant/src/host/(?:${HOST_CORE_SURFACE_NAMES.join('|')})\\.ts$`,
+  'u',
+)
 
 export const HIGH_RISK_SURFACE_RULES: readonly HighRiskSurface[] = [
   { id: 'core-ifc', match: p => p.startsWith('packages/dsh-smart-assistant/src/core/ifc/') },
@@ -41,6 +50,7 @@ export const HIGH_RISK_SURFACE_RULES: readonly HighRiskSurface[] = [
   },
   { id: 'host-routes', match: p => p.startsWith('packages/dsh-smart-assistant/src/host/routes/') },
   { id: 'host-coordinators', match: p => /^packages\/dsh-smart-assistant\/src\/host\/[\w-]+-coordinator\.ts$/u.test(p) },
+  { id: 'host-core-surfaces', match: p => HOST_CORE_SURFACE_FILES.test(p) },
   { id: 'host-fs-gateway', match: p => p === 'packages/dsh-smart-assistant/src/host/host-fs-gateway.ts' },
   { id: 'client-cross-surface', match: p => p === 'packages/dsh-smart-assistant/src/client/contract/api.ts' },
 ]
@@ -62,6 +72,9 @@ export interface EvidenceProblem {
 
 const REVIEW_TRAILER = /^Adversarial-Review:\s*\S.*$/mu
 const CONTRACT_TRAILER = /^Contract:\s*\S.*$/mu
+const CARD_TRAILER = /^Card:\s*\S.*$/mu
+const TRACKED_CODE_FILE_RE = /^(?:packages\/dsh-smart-assistant\/src|checks|tools|probes)\/.*\.tsx?$/u
+const BACKLOG_CARD_FILE_RE = /^_backlog\/(?:issues|bugs|_archive)\/.+\.md$/u
 
 /** True when the commit is new enough for the trailers to be required. */
 export function requiresEvidence(date: string): boolean {
@@ -98,6 +111,20 @@ export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[
       message:
         'changes both `packages/dsh-smart-assistant/src/` and `tests/` without a `Contract: <clause that wins>` trailer — '
         + 'when a behaviour change re-aligns an existing assertion, name the contract that makes the new expectation correct',
+    })
+  }
+
+  // Hard Rule 6: multi-file code changes (>= 3 .ts/.tsx files) must link to an active issue/bug card
+  // either by updating the card in the same commit or via a `Card: _backlog/...` trailer.
+  const touchedCodeFiles = commit.files.filter(p => TRACKED_CODE_FILE_RE.test(p))
+  const touchedBacklogCard = commit.files.some(p => BACKLOG_CARD_FILE_RE.test(p))
+  if (touchedCodeFiles.length >= 3 && !touchedBacklogCard && !CARD_TRAILER.test(commit.body)) {
+    problems.push({
+      sha: commit.sha,
+      subject: commit.subject,
+      message:
+        `modifies ${touchedCodeFiles.length} code files without updating a card under _backlog/{issues,bugs}/ or naming a `
+        + '`Card: _backlog/issues/<card>.md` trailer (AGENTS.md Hard Rule 6)',
     })
   }
   return problems

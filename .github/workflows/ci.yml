@@ -90,6 +90,21 @@ jobs:
         id: chrome
         uses: browser-actions/setup-chrome@v1
 
+      - name: Verify commit evidence trailers on CI (mirrors pre-push, cannot be bypassed by --no-verify)
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          zero_sha="0000000000000000000000000000000000000000"
+          if [ -n "${PR_BASE_SHA}" ] && [ "${PR_BASE_SHA}" != "${zero_sha}" ]; then
+            range="${PR_BASE_SHA}..HEAD"
+          elif [ -n "${PUSH_BEFORE_SHA}" ] && [ "${PUSH_BEFORE_SHA}" != "${zero_sha}" ]; then
+            range="${PUSH_BEFORE_SHA}..HEAD"
+          else
+            range="HEAD~1..HEAD"
+          fi
+          git rev-list --reverse --no-merges "${range}" | node tools/maintenance/commit-evidence-cli.ts
+
       # The blocking floor is one command so local and CI cannot drift: `pnpm check:ci` prepares
       # vendor/dsh artifacts, asserts them, runs the full check (build + typecheck + lint + dup +
       # Vitest incl. `gate-sampling.test.ts` which executes `probe:gates` + verify 17 gates/wiring),

@@ -94,6 +94,18 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     expect(problems.some(p => p.includes('.only()'))).toBe(true)
     expect(problems.some(p => p.includes('@ts-nocheck'))).toBe(true)
     expect(problems.some(p => p.includes('eslint/oxlint-disable'))).toBe(true)
+
+    // Forbids test-level retry / vi.retryTimes() while allowing retry: 0 and string literals
+    const retryClean = "it('ok', { retry: 0 }, () => { const s = 'vi.retryTimes(2)' })"
+    expect(testDirectiveProblems('tests/checks/retry-ok.test.ts', retryClean)).toEqual([])
+    const retryDirty = [
+      'vi.retryTimes(2)',
+      "it('flaky', { retry: 2 }, () => {})",
+    ].join('\n')
+    const retryProblems = testDirectiveProblems('tests/checks/retry-bad.test.ts', retryDirty)
+    expect(retryProblems).toHaveLength(2)
+    expect(retryProblems.some(p => p.includes('vi.retryTimes'))).toBe(true)
+    expect(retryProblems.some(p => p.includes('test-level retry (2)'))).toBe(true)
   })
 
   it('rejects 0-executed-test Vitest reports and per-file 0-test suites', () => {

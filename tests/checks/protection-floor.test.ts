@@ -21,7 +21,7 @@
  * an explicit "unreadable" message instead of passing over zero targets — the same rule §七 of the
  * testing charter states for every other corpus.
  */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -47,6 +47,45 @@ const GATE_NAME_RE = /^check\('gate (\d{2}):/gmu
 const META_NAME_RE = /^check\('(wiring):/gmu
 const PROBE_ID_RE = /^\s{2,6}id: '([^']+)',$/gmu
 const PROBE_GATE_PREFIX_RE = /^gate-(\d{2})-/u
+const GATE_CORE_CALL_RE = /\b([A-Za-z0-9_]+Problems)\s*\(/gu
+
+/** Map each gate number in `checks/verify/run.ts` to the `*Problems()` cores invoked in its body. */
+function extractGateCoreCalls(source: string): Map<number, string[]> {
+  const matches = [...source.matchAll(GATE_NAME_RE)]
+  const byGate = new Map<number, string[]>()
+  for (let i = 0; i < matches.length; i += 1) {
+    const match = matches[i]!
+    const gateNo = Number(match[1])
+    const start = match.index ?? 0
+    const end = i + 1 < matches.length ? (matches[i + 1]!.index ?? source.length) : source.length
+    const block = source.slice(start, end)
+    const cores = [...new Set([...block.matchAll(GATE_CORE_CALL_RE)].map(m => m[1]!).filter(c => c !== 'nonEmptyCorpusProblems'))]
+    byGate.set(gateNo, cores)
+  }
+  return byGate
+}
+
+/** Verify every gate number has at least one of its core functions exercised in `tests/checks/*.test.ts`. */
+function gateNegativeCoverageProblems(
+  gateCores: ReadonlyMap<number, readonly string[]>,
+  testCorpus: string,
+): string[] {
+  const problems: string[] = []
+  for (const [gateNo, cores] of gateCores) {
+    if (cores.length === 0) {
+      problems.push(`gate ${String(gateNo).padStart(2, '0')}: extracted 0 *Problems() core calls in checks/verify/run.ts`)
+      continue
+    }
+    const covered = cores.some(core => new RegExp(`\\b${core}\\s*\\(`, 'u').test(testCorpus))
+    if (!covered) {
+      problems.push(
+        `gate ${String(gateNo).padStart(2, '0')}: none of its core function(s) [${cores.join(', ')}] `
+        + 'are exercised in tests/checks/*.test.ts — add a negative-control test before registering the gate (docs/testing.md §七)',
+      )
+    }
+  }
+  return problems
+}
 
 /** Pull the declared gate numbers and meta-gate names out of the runner's `check(...)` calls. */
 function extractRegistry(source: string): GuardBaseline {
@@ -148,5 +187,26 @@ describe('protection floor: negative-control probes', () => {
     expect(setProblems('probes', ['a', 'b', 'c'], ['a', 'b'])).toEqual([
       'probes: entries not registered in the baseline (added?): c',
     ])
+  })
+})
+
+describe('protection floor: every gate has negative-control test coverage (docs/testing.md §七)', () => {
+  it('verifies every registered gate (1..16) has at least one core function exercised in tests/checks/*.test.ts', () => {
+    const gateCores = extractGateCoreCalls(read('checks/verify/run.ts'))
+    expect(gateCores.size).toBeGreaterThanOrEqual(16)
+    const checksDir = join(repoRoot, 'tests', 'checks')
+    const corpus = readdirSync(checksDir)
+      .filter(name => name.endsWith('.test.ts') && name !== 'protection-floor.test.ts')
+      .map(name => readFileSync(join(checksDir, name), 'utf8'))
+      .join('\n')
+    expect(gateNegativeCoverageProblems(gateCores, corpus)).toEqual([])
+  })
+
+  it('rejects a newly added gate whose core function has no negative-control test in tests/checks/', () => {
+    const fakeGate = new Map<number, readonly string[]>([[17, ['imaginaryGate17Problems']]])
+    const problems = gateNegativeCoverageProblems(fakeGate, "it('unrelated', () => { expect(1).toBe(1) })")
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('gate 17')
+    expect(problems[0]).toContain('imaginaryGate17Problems')
   })
 })
