@@ -2,7 +2,7 @@
  * Negative-control & subprocess proof tests for `checks/test/lanes.ts` & `checks/test/run.ts` (AC-01).
  */
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { installDefectConsoleGuard, takeDefectConsoleHits } from '../../checks/test/preload.ts'
@@ -12,7 +12,9 @@ import {
   builtPackageStalenessProblems,
   evaluateVitestReport,
   formatWorkerCrashDiagnostic,
+  slowestVitestFiles,
   snapshotRefreshEnvProblems,
+  summarizeRepeatOutcomes,
 } from '../../checks/test/run.ts'
 import { clearAmbientProxyEnv, installOfficialListingGuard, OFFICIAL_MODEL_LISTING_URL } from '../../checks/test/preload.ts'
 
@@ -263,6 +265,90 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     expect(combinedFail).toContain('intentional failure')
     expect(combinedFail).toContain('99')
   }, 120_000)
+
+  it('keeps a failed Vitest report, prints the slowest files, and reports repeat outcomes without masking a red', () => {
+    // Pure report helpers: file durations come from the suite timestamps; repeat status is per test.
+    const slow = slowestVitestFiles({
+      testResults: [
+        { name: '/w/tests/a.spec.ts', startTime: 1_000, endTime: 3_500, assertionResults: [] },
+        { name: '/w/tests/b.spec.ts', startTime: 1_000, endTime: 1_500, assertionResults: [] },
+      ],
+    }, '/w', 1)
+    expect(slow).toEqual([{ file: 'tests/a.spec.ts', durationMs: 2_500 }])
+    const repeatSummary = summarizeRepeatOutcomes([
+      { testResults: [{ name: '/w/tests/a.spec.ts', assertionResults: [{ fullName: 'flakes', status: 'failed' }] }] },
+      { testResults: [{ name: '/w/tests/a.spec.ts', assertionResults: [{ fullName: 'flakes', status: 'passed' }] }] },
+      { testResults: [{ name: '/w/tests/a.spec.ts', assertionResults: [{ fullName: 'flakes', status: 'passed' }] }] },
+    ], '/w')
+    expect(repeatSummary).toMatchObject({
+      attempts: 3,
+      testCount: 1,
+      firstAttemptPassed: 0,
+      passAll: 0,
+      flaky: ['tests/a.spec.ts > flakes'],
+      alwaysFailed: [],
+    })
+
+    // A real failing run leaves its JSON report behind for artifact upload.
+    const wsFail = makeWorkspace()
+    mkdirSync(join(wsFail, 'tests', 'checks'), { recursive: true })
+    writeFileSync(join(wsFail, 'tests', 'checks', 'fail.test.ts'), "import { it, expect } from 'vitest'\nit('intentional failure', () => { expect(1).toBe(99) })\n", 'utf8')
+    const failRes = spawnSync(process.execPath, [runnerScript, '--root', wsFail, '--lane', 'checks', '--quiet'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    expect(failRes.status).not.toBe(0)
+    const failedReportPath = join(wsFail, 'runtime', 'reports', 'test', 'vitest-report-attempt-1.json')
+    expect(existsSync(failedReportPath)).toBe(true)
+    expect(JSON.parse(readFileSync(failedReportPath, 'utf8'))).toMatchObject({ numFailedTests: 1 })
+    expect(failRes.stdout).toContain('test: failure report saved: runtime/reports/test/vitest-report-attempt-1.json')
+
+    // A clean run prints top-N file timings and does not keep a stale prior report.
+    const wsOk = makeWorkspace()
+    mkdirSync(join(wsOk, 'tests', 'checks'), { recursive: true })
+    mkdirSync(join(wsOk, 'runtime', 'reports', 'test'), { recursive: true })
+    writeFileSync(join(wsOk, 'runtime', 'reports', 'test', 'stale-from-last-failure.json'), '{}', 'utf8')
+    writeFileSync(join(wsOk, 'tests', 'checks', 'ok.test.ts'), "import { it, expect } from 'vitest'\nit('real assertion', () => { expect(2 + 2).toBe(4) })\n", 'utf8')
+    const okRes = spawnSync(process.execPath, [runnerScript, '--root', wsOk, '--lane', 'checks'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    expect(okRes.status).toBe(0)
+    expect(okRes.stdout).toContain('test: slowest files:')
+    expect(okRes.stdout).toContain('tests/checks/ok.test.ts')
+    expect(existsSync(join(wsOk, 'runtime', 'reports', 'test'))).toBe(false)
+
+    // --repeat is opt-in: a first-attempt failure stays a non-zero exit even when later attempts pass.
+    const wsRepeat = makeWorkspace()
+    mkdirSync(join(wsRepeat, 'tests', 'checks'), { recursive: true })
+    const flag = join(wsRepeat, '.failed-once')
+    writeFileSync(join(wsRepeat, 'tests', 'checks', 'flake.test.ts'), [
+      "import { existsSync, writeFileSync } from 'node:fs'",
+      "import { it, expect } from 'vitest'",
+      "it('fails once then passes', () => {",
+      `  if (!existsSync(${JSON.stringify(flag)})) { writeFileSync(${JSON.stringify(flag)}, '1', 'utf8'); expect(1).toBe(2) }`,
+      '  expect(2).toBe(2)',
+      '})',
+      '',
+    ].join('\n'), 'utf8')
+    const repeatRes = spawnSync(
+      process.execPath,
+      [runnerScript, '--root', wsRepeat, '--lane', 'checks', '--quiet', '--repeat', '3'],
+      { cwd: repoRoot, encoding: 'utf8' },
+    )
+    expect(repeatRes.status).not.toBe(0)
+    expect(repeatRes.stdout).toContain('test: repeat 3 attempt(s): first-attempt 0/1 passed;')
+    expect(repeatRes.stdout).toContain('last-attempt 1/1 passed; pass^3 0/1; flaky 1; always-failed 0')
+    expect(repeatRes.stdout).toContain('  flaky: tests/checks/flake.test.ts > fails once then passes')
+    expect(existsSync(join(wsRepeat, 'runtime', 'reports', 'test', 'vitest-report-attempt-1.json'))).toBe(true)
+
+    const badRepeat = spawnSync(process.execPath, [runnerScript, '--repeat', '0', '--list'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    expect(badRepeat.status).toBe(2)
+    expect(`${badRepeat.stdout}${badRepeat.stderr}`).toContain('--repeat needs an integer from 1 to 20')
+  }, 180_000)
 
   it('rejects missing or stale lib/client/index.js & lib/roster.js when running built-dependent suites', () => {
     const ws = makeWorkspace()

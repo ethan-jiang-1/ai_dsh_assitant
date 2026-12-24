@@ -113,5 +113,17 @@ jobs:
           echo "::error title=CI floor failed::${summary}"
           exit 1
 
+      # The test runner keeps a failing run's Vitest JSON report under this path. Upload it
+      # only on failure (a pass leaves no report) so a flaky/timing red is diagnosable from the
+      # run's artifacts instead of the last 40 log lines alone.
+      - name: Upload failed Vitest report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-failure-report
+          path: runtime/reports/test/
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Verify vendor/dsh remained strictly read-only
         run: test -z "$(git -C vendor/dsh status --porcelain)"

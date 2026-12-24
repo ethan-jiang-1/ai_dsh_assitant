@@ -28,7 +28,15 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 
 interface WorkflowDoc {
   readonly on?: unknown
-  readonly jobs?: Record<string, { readonly steps?: ReadonlyArray<{ readonly name?: string; readonly run?: string }> }>
+  readonly jobs?: Record<string, {
+    readonly steps?: ReadonlyArray<{
+      readonly name?: string
+      readonly run?: string
+      readonly uses?: string
+      readonly if?: string
+      readonly with?: Record<string, unknown>
+    }>
+  }>
 }
 
 function readWorkflow(file: string): WorkflowDoc {
@@ -130,5 +138,16 @@ describe('CI trigger surfaces', () => {
   it('negative control: narrowing the blocking floor off pull_request is reported', () => {
     expect(ciProblems({ file: 'ci.yml', events: ['push'], stepNames: [] }).join('\n'))
       .toContain('must keep the `pull_request` trigger')
+  })
+
+  it('uploads a failed run Vitest report artifact and ignores passes/absent files', () => {
+    const steps = Object.values(readWorkflow('ci.yml').jobs ?? {}).flatMap(job => job.steps ?? [])
+    const upload = steps.find(step => step.name === 'Upload failed Vitest report')
+    expect(upload).toBeDefined()
+    expect(upload?.uses).toBe('actions/upload-artifact@v4')
+    expect(upload?.if).toBe('failure()')
+    expect(upload?.with?.path).toBe('runtime/reports/test/')
+    expect(upload?.with?.['if-no-files-found']).toBe('ignore')
+    expect(upload?.with?.name).toBe('vitest-failure-report')
   })
 })
