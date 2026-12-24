@@ -77,7 +77,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [测试资产的 flake 暴露与 CI 成本](261224-test-asset-flakiness-cost/README.md) | 测试资产的 flake 风险与 CI/测试成本落在哪里，下一笔钱该花在哪 | [docs/testing.md](../../docs/testing.md) | [评估正文](261224-test-asset-flakiness-cost/261224-test-asset-assessment.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
