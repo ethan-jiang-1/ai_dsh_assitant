@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   RevisionConflictError,
   appendIfcAuditEntry,
@@ -569,15 +569,16 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }, m.revision)
     const roster = new CabinetRosterService(ctx)
     registerCabinetRoutes(ctx, host, roster)
-    await new Promise(resolve => setTimeout(resolve, 20))
 
     try {
       const route = routes.get('/api/cabinet.state')!
-      const res = await route.fetch(new Request('http://127.0.0.1/api/cabinet.state'))
-      const json = await res.json() as Record<string, unknown>
-      expect(json.ok).toBe(true)
-      expect(json.reconcileError).toContain('workspace registry offline')
-      expect(warnings.some(w => w.includes('schedule.list failed') && w.includes('schedule store locked'))).toBe(true)
+      await vi.waitFor(async () => {
+        const res = await route.fetch(new Request('http://127.0.0.1/api/cabinet.state'))
+        const json = await res.json() as Record<string, unknown>
+        expect(json.ok).toBe(true)
+        expect(json.reconcileError).toContain('workspace registry offline')
+        expect(warnings.some(w => w.includes('schedule.list failed') && w.includes('schedule store locked'))).toBe(true)
+      }, { timeout: 2_000 })
     } finally {
       await ctx.fiber.dispose()
     }
@@ -644,7 +645,13 @@ describe('authenticated /api/cabinet.* host routes', () => {
       writeFileSync(join(h.deskDir, 'inbox', '.DS_Store'), 'junk', 'utf8')
       writeFileSync(join(h.deskDir, 'inbox', 'partial.tmp'), 'partial', 'utf8')
       writeFileSync(join(h.deskDir, 'inbox', 'q4-ledger.csv'), 'item,amount\nrev,3420\n', 'utf8')
-      await new Promise(r => setTimeout(r, 80))
+      await vi.waitFor(async () => {
+        const probe = await h.call('/api/cabinet.state')
+        const probeArrivals = probe.json.inboxArrivals as Array<{ fileName: string; relativePath: string }>
+        expect(probeArrivals).toHaveLength(1)
+        expect(probeArrivals[0]?.fileName).toBe('q4-ledger.csv')
+        expect(probeArrivals[0]?.relativePath).toBe('inbox/q4-ledger.csv')
+      }, { timeout: 3_000 })
 
       const st1 = await h.call('/api/cabinet.state')
       const arrivals = st1.json.inboxArrivals as Array<{ id: string; fileName: string; relativePath: string }>
@@ -672,7 +679,10 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const reloc = await h.call('/api/cabinet.desk', 'POST', { action: 'relocate', deskDir: newDesk })
       expect(reloc.status).toBe(200)
       writeFileSync(join(newDesk, 'inbox', 'new-sheet.csv'), 'k,v\na,1\n', 'utf8')
-      await new Promise(r => setTimeout(r, 80))
+      await vi.waitFor(async () => {
+        const probe = await h.call('/api/cabinet.state')
+        expect((probe.json.inboxArrivals as Array<{ fileName: string }>).some(a => a.fileName === 'new-sheet.csv')).toBe(true)
+      }, { timeout: 3_000 })
       const st2 = await h.call('/api/cabinet.state')
       const arrivals2 = st2.json.inboxArrivals as Array<{ id: string; fileName: string }>
       expect(arrivals2.some(a => a.fileName === 'new-sheet.csv')).toBe(true)
@@ -1365,8 +1375,9 @@ describe('authenticated /api/cabinet.* host routes', () => {
       })
       h.archivedSessionIds.push(matter.sessionId)
       ;(h.ctx as unknown as { emit: (name: string, payload: unknown) => void }).emit('domain/changed', { domain: 'workspace', table: '', operation: 'put', value: {} })
-      await new Promise(resolve => setTimeout(resolve, 25))
-      expect(h.host.getMatterById(matter.matterId)?.status).toBe('archived')
+      await vi.waitFor(() => {
+        expect(h.host.getMatterById(matter.matterId)?.status).toBe('archived')
+      }, { timeout: 2_000 })
 
       // BUG-232: commitments edit rejects empty/whitespace text with 400
       const blankEditRes = await h.call('/api/cabinet.commitments', 'POST', { action: 'edit', id: 'c1', text: '   ' })
@@ -1737,8 +1748,9 @@ describe('authenticated /api/cabinet.* host routes', () => {
       // BUG-396/415: runtime domain/changed unarchives protected seat; pre-existing archived seat is cleared/rebuilt on reconcileSeats
       await wsReg.archiveSession(primarySid)
       h.ctx.emit('domain/changed', { domain: 'workspace', table: '', operation: 'put' } as never)
-      await new Promise(r => setTimeout(r, 20))
-      expect(h.archivedSessionIds.includes(primarySid)).toBe(false)
+      await vi.waitFor(() => {
+        expect(h.archivedSessionIds.includes(primarySid)).toBe(false)
+      }, { timeout: 2_000 })
 
       // Pre-archived state before boot reconcileSeats: primary rebuilds, specialist resets to lazy standby
       h.archivedSessionIds.push(primarySid, financeAfter.currentSessionId!)

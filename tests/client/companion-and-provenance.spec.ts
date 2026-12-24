@@ -16,6 +16,7 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { waitFor } from '@testing-library/react'
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
@@ -214,7 +215,7 @@ describe('BUG-126 companion tab scroll anchor', () => {
     expect(scrollTop).toBe(0)
 
     // Let the one follow-up animation frame settle before simulating a deliberate user scroll.
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
+    await act(async () => { await new Promise<void>((resolve) => { requestAnimationFrame(() => { resolve() }) }) })
     scrollTop = 900
     await act(async () => { root.render(React.createElement(View, { sessionId: SEAT.currentSessionId })); await Promise.resolve() })
     expect(scrollTop).toBe(900)
@@ -779,27 +780,24 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     // User selects a cited fact while the same-target deliverable refresh is still in flight.
     const factDuringRefresh = m.el.querySelector('[data-testid^="dsha-reader-fact-"]') as HTMLButtonElement | null
     expect(factDuringRefresh?.tagName).toBe('BUTTON')
-    await act(async () => {
-      factDuringRefresh!.click()
-      await new Promise(resolve => setTimeout(resolve, 40))
-    })
-    expect(sourceCalls).toBe(1)
-    expect(m.el.textContent).toContain('SAME_TARGET_SOURCE')
+    await act(async () => { factDuringRefresh!.click() })
+    await waitFor(() => {
+      expect(sourceCalls).toBe(1)
+      expect(m.el.textContent).toContain('SAME_TARGET_SOURCE')
+    }, { timeout: 2_000 })
 
     // The refresh completes with identical content: the user's source selection must survive.
-    await act(async () => {
-      resolveRefresh!(Response.json({ ok: true, bundle: initialBundle }))
-      await new Promise(resolve => setTimeout(resolve, 40))
-    })
-    expect(m.el.textContent).toContain('SAME_TARGET_SOURCE')
+    await act(async () => { resolveRefresh!(Response.json({ ok: true, bundle: initialBundle })) })
+    await waitFor(() => {
+      expect(m.el.textContent).toContain('SAME_TARGET_SOURCE')
+    }, { timeout: 2_000 })
 
     // Negative control: a same-target refresh with changed content must still clear the old source.
     rev = 3
-    await act(async () => {
-      m.root.render(React.createElement(Reader, makeProps()))
-      await new Promise(resolve => setTimeout(resolve, 40))
-    })
-    expect(m.el.textContent).not.toContain('SAME_TARGET_SOURCE')
+    await act(async () => { m.root.render(React.createElement(Reader, makeProps())) })
+    await waitFor(() => {
+      expect(m.el.textContent).not.toContain('SAME_TARGET_SOURCE')
+    }, { timeout: 2_000 })
     m.unmount()
   })
 
@@ -840,28 +838,24 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(firstFact?.tagName).toBe('BUTTON')
 
     // Click the citation while the J9 reopen is about to start a same-target revision refresh.
-    await act(async () => {
-      firstFact!.click()
-      await new Promise(resolve => setTimeout(resolve, 40))
-    })
-    expect(pendingSources).toHaveLength(1)
+    await act(async () => { firstFact!.click() })
+    await waitFor(() => {
+      expect(pendingSources).toHaveLength(1)
+    }, { timeout: 2_000 })
 
     rev = 2
-    await act(async () => {
-      m.root.render(React.createElement(Reader, makeProps()))
-      for (let i = 0; i < 6 && deliverableCalls < 2; i += 1) await Promise.resolve()
-    })
-    expect(deliverableCalls).toBe(2)
-    expect(resolveRefresh).toBeTypeOf('function')
-    await act(async () => {
-      resolveRefresh!(Response.json({ ok: true, bundle: initialBundle }))
-      await new Promise(resolve => setTimeout(resolve, 40))
-    })
+    await act(async () => { m.root.render(React.createElement(Reader, makeProps())) })
+    await waitFor(() => {
+      expect(deliverableCalls).toBe(2)
+      expect(resolveRefresh).toBeTypeOf('function')
+    }, { timeout: 2_000 })
+    await act(async () => { resolveRefresh!(Response.json({ ok: true, bundle: initialBundle })) })
     await act(async () => {
       pendingSources[0]!(Response.json({ ok: true, path: 'inbox/same.csv', content: 'header\nSAME_TARGET_SOURCE', highlightLines: [2, 2], truncated: false }))
-      await new Promise(resolve => setTimeout(resolve, 40))
     })
-    expect(m.el.textContent).toContain('SAME_TARGET_SOURCE')
+    await waitFor(() => {
+      expect(m.el.textContent).toContain('SAME_TARGET_SOURCE')
+    }, { timeout: 2_000 })
     m.unmount()
   })
 
@@ -897,22 +891,21 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     const fact = m.el.querySelector('[data-testid^="dsha-reader-fact-"]') as HTMLButtonElement | null
     expect(fact?.tagName).toBe('BUTTON')
-    await act(async () => {
-      fact!.click()
-      await new Promise(resolve => setTimeout(resolve, 40))
-    })
-    expect(resolveSource).toBeTypeOf('function')
+    await act(async () => { fact!.click() })
+    await waitFor(() => {
+      expect(resolveSource).toBeTypeOf('function')
+    }, { timeout: 2_000 })
     rev = 2
-    await act(async () => {
-      m.root.render(React.createElement(Reader, makeProps()))
-      await new Promise(resolve => setTimeout(resolve, 40))
-    })
-    expect(deliverableCalls).toBe(2)
+    await act(async () => { m.root.render(React.createElement(Reader, makeProps())) })
+    await waitFor(() => {
+      expect(deliverableCalls).toBe(2)
+    }, { timeout: 2_000 })
     await act(async () => {
       resolveSource!(Response.json({ ok: true, path: 'inbox/same.csv', content: 'header\nSAME_TARGET_SOURCE', highlightLines: [2, 2], truncated: false }))
-      await new Promise(resolve => setTimeout(resolve, 40))
     })
-    expect(m.el.textContent).not.toContain('SAME_TARGET_SOURCE')
+    await waitFor(() => {
+      expect(m.el.textContent).not.toContain('SAME_TARGET_SOURCE')
+    }, { timeout: 2_000 })
     m.unmount()
   })
 
@@ -1680,8 +1673,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const lb = await mount(React.createElement(Prog, { sessionId: SEAT.currentSessionId }))
     expect(lb.el.querySelector('[data-testid="dsha-view-inbox"]')).not.toBeNull()
     expect(lb.el.textContent).toContain('提交周报')
-    await act(async () => { (lb.el.querySelector('[data-testid="dsha-board-deliv-m-1-deliv-sec"] button') as HTMLButtonElement).click(); await new Promise(r => setTimeout(r, 25)) })
-    expect(readerOpens[0]?.title).toBe('机密财务报告')
+    await act(async () => { (lb.el.querySelector('[data-testid="dsha-board-deliv-m-1-deliv-sec"] button') as HTMLButtonElement).click() })
+    await waitFor(() => { expect(readerOpens[0]?.title).toBe('机密财务报告') }, { timeout: 2_000 })
     commitmentsText = '- [ ] `c-1` 新承诺条目 <!-- due=2026-12-08 | session=sess-1 -->'
     const refreshBtn = Array.from(lb.el.querySelectorAll('[data-testid="dsha-handoff-rail"] button')).find(b => b.textContent === '刷新' || b.textContent === 'Refresh') as HTMLButtonElement
     await act(async () => { refreshBtn.click(); await Promise.resolve(); await Promise.resolve() })
@@ -1704,9 +1697,10 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
         },
       },
     }, RESEARCH.currentSessionId, { dir: 'deliverables/q3', title: 'Q3报告', authorLabel: '调研官' })
-    await new Promise(r => setTimeout(r, 80))
-    expect(openedResources).toHaveLength(1)
-    expect(openedResources[0]?.addr).toBe(encodeReaderResource({ dir: 'deliverables/q3', title: 'Q3报告', authorLabel: '调研官' }))
+    await waitFor(() => {
+      expect(openedResources).toHaveLength(1)
+      expect(openedResources[0]?.addr).toBe(encodeReaderResource({ dir: 'deliverables/q3', title: 'Q3报告', authorLabel: '调研官' }))
+    }, { timeout: 2_000 })
 
     let scrolledIntoView = 0
     const ReaderComp = createReaderTabBody(new CabinetClientStore(async (input) => {
@@ -1738,8 +1732,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       await act(async () => { await Promise.resolve(); await Promise.resolve() })
       expect(reloaded.el.querySelector('[data-testid="dsha-reader-empty"]')).toBeNull()
       expect(reloaded.el.querySelector('[data-testid="dsha-reader-files"]')).not.toBeNull()
-      await act(async () => { (reloaded.el.querySelector('[data-testid="dsha-reader-fact-fact-0"]') as HTMLButtonElement).click(); await new Promise(r => setTimeout(r, 40)) })
-      expect(scrolledIntoView).toBeGreaterThanOrEqual(1)
+      await act(async () => { (reloaded.el.querySelector('[data-testid="dsha-reader-fact-fact-0"]') as HTMLButtonElement).click() })
+      await waitFor(() => { expect(scrolledIntoView).toBeGreaterThanOrEqual(1) }, { timeout: 2_000 })
       reloaded.unmount()
     } finally {
       if (origScrollDesc) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', origScrollDesc)
@@ -1786,9 +1780,10 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
             },
           },
         }, RESEARCH.currentSessionId, { dir: 'deliverables/q3', title: 'Q3报告' })
-        await new Promise(r => setTimeout(r, 150))
-        expect(openCalls).toBe(2)
-        expect(liveExpanded).toBe(true)
+        await vi.waitFor(() => {
+          expect(openCalls).toBe(2)
+          expect(liveExpanded).toBe(true)
+        }, { timeout: 2_000 })
       } finally {
         panelEl.remove()
       }
@@ -1950,8 +1945,10 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     }))
     expect(gMtr.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/mtr-pack"]')).not.toBeNull()
     expect(gMtr.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/other-pack"]')).toBeNull()
-    await act(async () => { (gMtr.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/mtr-pack"] button') as HTMLButtonElement).click(); await new Promise(r => setTimeout(r, 35)) })
-    expect(openedResources.some(r => r.addr.includes('deliverables%2Fmtr-pack'))).toBe(true)
+    await act(async () => { (gMtr.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/mtr-pack"] button') as HTMLButtonElement).click() })
+    await waitFor(() => {
+      expect(openedResources.some(r => r.addr.includes('deliverables%2Fmtr-pack'))).toBe(true)
+    }, { timeout: 2_000 })
     await act(async () => { (gMtr.el.querySelector('[data-testid="dsha-guide-open-files"]') as HTMLButtonElement).click() })
     expect(openTabReplaced).toEqual([{ kind: 'files', opts: { replaceTab: true } }])
     gMtr.unmount()
@@ -2006,9 +2003,11 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await act(async () => { await Promise.resolve() })
     expect(mRout.el.querySelector('[data-testid="dsha-routine-card-morning-brief"]')?.textContent).not.toContain('/routine morning-brief')
     expect(mRout.el.querySelector('[data-testid="dsha-routines-schedules-section"]')?.textContent).toContain('每周五经营复盘')
-    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-sched-sch-fri"]') as HTMLButtonElement).click(); await new Promise(r => setTimeout(r, 45)) })
-    expect(openedSessions).toContain('sess-lobby')
-    expect(openedRightTabs.some(t => t.kind === 'scheduleTask' && (t.opts as { params?: { id?: string } })?.params?.id === 'sch-fri')).toBe(true)
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-sched-sch-fri"]') as HTMLButtonElement).click() })
+    await waitFor(() => {
+      expect(openedSessions).toContain('sess-lobby')
+      expect(openedRightTabs.some(t => t.kind === 'scheduleTask' && (t.opts as { params?: { id?: string } })?.params?.id === 'sch-fri')).toBe(true)
+    }, { timeout: 2_000 })
     await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-add"]') as HTMLButtonElement).click() })
     expect((mRout.el.querySelector('[data-testid="dsha-routine-form-advanced"]') as HTMLDetailsElement).open).toBe(false)
     const rtTitle = mRout.el.querySelector('[data-testid="dsha-routine-title"]') as HTMLInputElement
@@ -2102,9 +2101,11 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const schedSec = mR.el.querySelector('[data-testid="dsha-routines-schedules-section"]')?.textContent ?? ''
     expect(schedSec).toContain('SLA 复核 · SLA 专项')
     expect(schedSec).not.toContain('2026-12-09T02:30:00.000Z')
-    await act(async () => { (mR.el.querySelector('[data-testid="dsha-routine-sched-sch-m"]') as HTMLButtonElement).click(); await new Promise(r => setTimeout(r, 40)) })
-    expect(openedSessions).toContain('sess-mtr-1')
-    expect(openedRightTabs.some(t => t.kind === 'scheduleTask' && (t.opts as { params?: { sessionId?: string } })?.params?.sessionId === 'sess-mtr-1')).toBe(true)
+    await act(async () => { (mR.el.querySelector('[data-testid="dsha-routine-sched-sch-m"]') as HTMLButtonElement).click() })
+    await waitFor(() => {
+      expect(openedSessions).toContain('sess-mtr-1')
+      expect(openedRightTabs.some(t => t.kind === 'scheduleTask' && (t.opts as { params?: { sessionId?: string } })?.params?.sessionId === 'sess-mtr-1')).toBe(true)
+    }, { timeout: 2_000 })
     await act(async () => { (mR.el.querySelector('[data-testid="dsha-routine-sched-sch-new"]') as HTMLButtonElement).click() })
     expect(openedPanels).toContain('schedules')
     mR.unmount()

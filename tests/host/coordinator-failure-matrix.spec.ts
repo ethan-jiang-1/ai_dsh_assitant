@@ -11,7 +11,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import {
@@ -89,17 +89,22 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     const { h, roster } = await bootRealRoster()
     let createCalls = 0
     const origCreate = h.ctx.sessionController.create.bind(h.ctx.sessionController)
+    let releaseCreate!: () => void
+    const createGate = new Promise<void>((resolve) => { releaseCreate = resolve })
     h.ctx.sessionController.create = (async (req: Parameters<typeof origCreate>[0]) => {
       createCalls += 1
-      await new Promise(resolve => setTimeout(resolve, 25))
+      await createGate
       return origCreate(req)
     })
 
-    const [sidA, sidB, sidC] = await Promise.all([
+    const concurrent = Promise.all([
       roster.ensureSeatSession('research'),
       roster.ensureSeatSession('research'),
       roster.ensureSeatSession('research'),
     ])
+    await vi.waitFor(() => { expect(createCalls).toBe(1) })
+    releaseCreate()
+    const [sidA, sidB, sidC] = await concurrent
     h.ctx.sessionController.create = origCreate
     expect(createCalls).toBe(1)
     expect(sidA).toBe(sidB)
@@ -132,7 +137,6 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     ) => {
       createCount += 1
       if (shouldFail) throw new Error('injected_schedule_reject')
-      await new Promise(resolve => setTimeout(resolve, 20))
       return origCreate(req, actorSid, signal)
     })
 
@@ -426,7 +430,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     try {
       await h.rosterFiber!.dispose()
       resolveLate({ output: [{ role: 'assistant', content: [{ type: 'text', text: 'late output' }] }], stopReason: 'completed' })
-      await new Promise(resolve => setTimeout(resolve, 30))
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
       expect(rejections).toHaveLength(0)
     } finally {
       process.off('unhandledRejection', onRejection)
@@ -639,7 +643,12 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     })
     const d2Val = d2.value as { dispatchId: string; sessionId: string }
     settleAbortedChild({ stopReason: 'aborted', output: [] })
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await vi.waitFor(() => {
+      const stored = loadDispatchRecords(h.dataDir)
+      expect(stored.kind).toBe('ok')
+      if (stored.kind !== 'ok') return
+      expect(stored.value.find(r => r.dispatchId === d2Val.dispatchId)?.status).toBe('error')
+    }, { timeout: 2_000 })
 
     const storedD2 = loadDispatchRecords(h.dataDir)
     expect(storedD2.kind).toBe('ok')
@@ -843,8 +852,12 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     expect(firstRes.isError).toBe(false)
     expect(spawnCalls).toHaveLength(1)
     const firstChildId = spawnCalls[0]!.childId
+    const firstDispatchId = (firstRes.value as { dispatchId?: string }).dispatchId
+    expect(firstDispatchId).toBeTruthy()
     resolvers[0]!({ stopReason: 'completed', output: [{ type: 'text', text: 'done 1' }] })
-    await new Promise(resolve => setTimeout(resolve, 20))
+    await vi.waitFor(() => {
+      expect(roster.getDispatches().find(d => d.dispatchId === firstDispatchId)?.status).toBe('done')
+    }, { timeout: 2_000 })
 
     // 2. Revoke capability on `research` -> MUST spawn a fresh child (sendCalls stays 0).
     const m = h.host.getManifest()
@@ -868,8 +881,12 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     expect(sendCalls).toBe(0)
     const secondChildId = spawnCalls[1]!.childId
     expect(secondChildId).not.toBe(firstChildId)
+    const secondDispatchId = (freshRes.value as { dispatchId?: string }).dispatchId
+    expect(secondDispatchId).toBeTruthy()
     resolvers[1]!({ stopReason: 'completed', output: [{ type: 'text', text: 'done 2' }] })
-    await new Promise(resolve => setTimeout(resolve, 20))
+    await vi.waitFor(() => {
+      expect(roster.getDispatches().find(d => d.dispatchId === secondDispatchId)?.status).toBe('done')
+    }, { timeout: 2_000 })
 
     // 3. Changing `authorizedDirs` invalidates the live second child and spawns a third child (sendCalls stays 0).
     const m3 = h.host.getManifest()
@@ -895,8 +912,12 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     expect(sendCalls).toBe(0)
     const thirdChildId = spawnCalls[2]!.childId
     expect(thirdChildId).not.toBe(secondChildId)
+    const thirdDispatchId = (freshAfterDir.value as { dispatchId?: string }).dispatchId
+    expect(thirdDispatchId).toBeTruthy()
     resolvers[2]!({ stopReason: 'completed', output: [{ type: 'text', text: 'done 3' }] })
-    await new Promise(resolve => setTimeout(resolve, 20))
+    await vi.waitFor(() => {
+      expect(roster.getDispatches().find(d => d.dispatchId === thirdDispatchId)?.status).toBe('done')
+    }, { timeout: 2_000 })
 
     // 4. Unchanged preset + clearance + capabilities + dirs/knowledge on `research` -> reuses third child via sendMessage.
     const reuseRes = await executeSingleTool(h.ctx, {

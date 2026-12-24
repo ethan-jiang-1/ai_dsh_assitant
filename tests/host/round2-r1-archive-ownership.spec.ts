@@ -4,7 +4,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
   executeSeatRotation,
@@ -18,8 +18,6 @@ const harnesses: RealCabinetHarness[] = []
 afterEach(async () => {
   await Promise.all(harnesses.splice(0).map(h => h.dispose()))
 })
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) })
 
 describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
   it('BUG-714 retired seat chapter is bound-seat and never consolidated into primary memory', async () => {
@@ -45,7 +43,10 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
       }
     })
     const outcome = await h.roster!.rotateSeat('secretary')
-    await sleep(500)
+    await vi.waitFor(() => { expect(calls).toBe(1) }, { timeout: 2_000 })
+    // Negative: no second (archive-event) consolidation may run; wait out the event window.
+    await new Promise(r => setTimeout(r, 500))
+    expect(calls).toBe(1)
     const oldAgent = h.ctx.agents.get(String(outcome.oldSessionId) as never)
     expect(oldAgent).toBeDefined()
     expect(h.host.classifySessionRole(oldAgent!)).toBe('bound-seat')
@@ -140,7 +141,9 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     })
     await captured!.dispose()
     await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
-    await sleep(500)
+    await vi.waitFor(() => { expect(calls).toBe(1) }, { timeout: 2_000 })
+    // Negative: a cold archived topic must not consolidate twice.
+    await new Promise(r => setTimeout(r, 500))
     expect(calls).toBe(1)
   })
 
@@ -178,17 +181,19 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
       return { config: {}, stream: async function* () { yield { type: 'text-delta', text: '{"operations":[]}' } } }
     })
     await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
-    await sleep(300)
+    await vi.waitFor(() => { expect(calls).toBe(1) }, { timeout: 2_000 })
+    // Negative: the same seq must not consolidate again before a new human message.
+    await new Promise(r => setTimeout(r, 300))
     expect(calls).toBe(1)
     await h.ctx.workspaceRegistry.unarchiveSession(a.id)
     await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
-    await sleep(300)
+    await new Promise(r => setTimeout(r, 300))
     expect(calls).toBe(1)
     // A new human message advances seq → consolidation is allowed again.
     await h.ctx.workspaceRegistry.unarchiveSession(a.id)
     appendUser('补充：季度末以人民币复核。')
     await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
-    await sleep(300)
+    await vi.waitFor(() => { expect(calls).toBe(2) }, { timeout: 2_000 })
     expect(calls).toBe(2)
   })
 
@@ -221,13 +226,14 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     }) as never
     try {
       await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
-      await sleep(300)
+      await vi.waitFor(() => { expect(attempts).toBe(1) }, { timeout: 2_000 })
+      await new Promise(r => setTimeout(r, 300))
       expect(attempts).toBe(1)
       await h.ctx.workspaceRegistry.unarchiveSession(a.id)
       h.ctx.emit('agent/status', { agent: a, status: 'idle' } as never)
       expect(idleTimers.length).toBe(1)
       idleTimers[0]!()
-      await sleep(300)
+      await vi.waitFor(() => { expect(attempts).toBe(2) }, { timeout: 2_000 })
       expect(attempts).toBe(2)
     } finally {
       globalThis.setTimeout = realSetTimeout

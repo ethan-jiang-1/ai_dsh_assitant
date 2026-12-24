@@ -26,6 +26,7 @@ import {
 } from './helpers/real-cabinet-harness.ts'
 
 const activeHarnesses: RealCabinetHarness[] = []
+const nextMacrotask = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve) })
 
 afterEach(async () => {
   await Promise.all(activeHarnesses.splice(0).map(h => h.dispose()))
@@ -622,8 +623,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       source: { kind: 'cabinet-consult', form: 'relay', dispatchId: f1.dispatchId, fromSeatId: primarySeat.id }, content: [],
     })
     emitWithSeq(env.ctx, sealedAgent.session, 'approval/asked', { id: 'ap-s2', toolName: 'write' })
-    await new Promise(r => setTimeout(r, 20))
-    expect(followups).toHaveLength(1)
+    await vi.waitFor(() => { expect(followups).toHaveLength(1) }, { timeout: 2_000 })
 
     emitWithSeq(env.ctx, sealedAgent.session, 'approval/decided', { id: 'ap-s2', outcome: 'allowed-once' })
     emitWithSeq(env.ctx, extAgent.session, 'assistant/message', syntheticAssistantPayload('External public summary', 1, 1))
@@ -631,8 +631,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     emitWithSeq(env.ctx, sealedAgent.session, 'assistant/message', syntheticAssistantPayload('Verified Q4 margin: 38.0%', 2, 1))
     emitWithSeq(env.ctx, sealedAgent.session, 'turn/end', { turn: 2 })
     expect(env.host.taint.effective(primarySid)).toMatchObject({ confidentialRead: true, untrustedInput: true })
-    await new Promise(r => setTimeout(r, 80))
-    expect(followups).toHaveLength(2)
+    await vi.waitFor(() => { expect(followups).toHaveLength(2) }, { timeout: 2_000 })
     expect((followups[1] as { source: { dispatchIds: string[] } }).source.dispatchIds).toEqual([r1.dispatchId, f1.dispatchId])
 
     // Circuit breaker (`maxConsecutiveWakes = 2`): r2 suppresses wakeup until human user/message resets counter
@@ -641,13 +640,16 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     })
     emitWithSeq(env.ctx, extAgent.session, 'assistant/message', syntheticAssistantPayload('Suppressed wake summary', 2, 1))
     emitWithSeq(env.ctx, extAgent.session, 'turn/end', { turn: 2 })
+    await vi.waitFor(() => {
+      expect(env.roster.getDispatches().find(d => d.dispatchId === r2.dispatchId)?.status).toBe('done')
+    }, { timeout: 2_000 })
+    // Negative: no wake may appear after the coalesce window. A quiet window is the only way to prove absence.
     await new Promise(r => setTimeout(r, 80))
     expect(followups).toHaveLength(2)
 
     emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '继续查一下' }] })
-    await new Promise(r => setTimeout(r, 80))
     // BUG-906: starting a new human turn flushes the circuit-breaker-parked `r2` settlement immediately.
-    expect(followups).toHaveLength(3)
+    await vi.waitFor(() => { expect(followups).toHaveLength(3) }, { timeout: 2_000 })
     env.host.taint.clear(primarySid)
     const r3Res = await execTool(env.ctx, primaryAgent, 'ask-r3', 'cabinet_ask', { to: extSeat.id, title: '重置后任务', brief: 'After reset' })
     expect(r3Res.isError).toBe(false)
@@ -657,8 +659,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     })
     emitWithSeq(env.ctx, extAgent.session, 'assistant/message', syntheticAssistantPayload('Post-reset summary', 3, 1))
     emitWithSeq(env.ctx, extAgent.session, 'turn/end', { turn: 3 })
-    await new Promise(r => setTimeout(r, 80))
-    expect(followups).toHaveLength(4)
+    await vi.waitFor(() => { expect(followups).toHaveLength(4) }, { timeout: 2_000 })
   }, 30_000)
 
   it('BUG-095/096/105 & BUG-184: subagent write overflow degrades with audit, rejected verdict dedupes without waking, and archiving keeps late settle interrupted', async () => {
@@ -732,14 +733,16 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       env.ctx.emit('session/event', childAgent.session as never, { type: 'approval/asked', seq: idx * 2 + 1, time: Date.now(), data: { id: `ap-sub-${idx}`, toolName } } as never)
       env.ctx.emit('session/event', childAgent.session as never, { type: 'approval/decided', seq: idx * 2 + 2, time: Date.now(), data: { id: `ap-sub-${idx}`, outcome: 'rejected' } } as never)
     }
-    await new Promise(r => setTimeout(r, 30))
-    expect([...(dispatchRecord().steps ?? [])].filter(s => s.label === '审批被拒，按拒绝继续（该席位无审批通道）')).toHaveLength(1)
-    expect(primaryFollowups.length).toBe(beforeWakes)
+    await vi.waitFor(() => {
+      expect([...(dispatchRecord().steps ?? [])].filter(s => s.label === '审批被拒，按拒绝继续（该席位无审批通道）')).toHaveLength(1)
+      expect(primaryFollowups.length).toBe(beforeWakes)
+    }, { timeout: 2_000 })
 
     env.spawnResolvers[0]!.resolve({ output: [{ type: 'text', text: '8 份文件全部落盘。' }], stopReason: 'completed' })
-    for (let i = 0; i < 40 && (dispatchRecord().status !== 'done' || primaryFollowups.length < beforeWakes + 1); i += 1) await new Promise(r => setTimeout(r, 25))
-    expect(dispatchRecord().status).toBe('done')
-    expect(primaryFollowups.length).toBe(beforeWakes + 1)
+    await vi.waitFor(() => {
+      expect(dispatchRecord().status).toBe('done')
+      expect(primaryFollowups.length).toBe(beforeWakes + 1)
+    }, { timeout: 5_000, interval: 25 })
 
     // BUG-184: archiving a matter interrupts dispatch and refuses late settle overwrite
     const { matter } = await env.roster.openMatter({ title: '归档中专事', brief: '后台子代理跑一半被归档', originSessionId: primarySid })
@@ -752,6 +755,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(env.roster.getDispatches().find(d => d.dispatchId === archDid)?.status).toBe('interrupted')
 
     env.spawnResolvers[1]!.resolve({ output: [], stopReason: 'completed' })
+    // Negative: the late settlement must be ignored after archive; wait out the settlement window.
     await new Promise(r => setTimeout(r, 40))
     const persisted = loadDispatchRecords(env.dataDir)
     expect(persisted.kind === 'ok' && persisted.value.find(d => d.dispatchId === archDid)?.status).toBe('interrupted')
@@ -780,14 +784,15 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     })
     emitWithSeq(env.ctx, targetAgent.session, 'approval/asked', { id: 'ap-int-1', toolName: 'write' })
     emitWithSeq(env.ctx, targetAgent.session, 'approval/decided', { id: 'ap-int-1', outcome: 'rejected' })
-    await new Promise(r => setTimeout(r, 50))
-    expect(followups).toHaveLength(1)
-    expect((followups[0] as { content: Array<{ text: string }> }).content[0]?.text).toContain('审批已有结果（审批被拒')
+    await vi.waitFor(() => {
+      expect(followups).toHaveLength(1)
+      expect((followups[0] as { content: Array<{ text: string }> }).content[0]?.text).toContain('审批已有结果（审批被拒')
+    }, { timeout: 2_000 })
 
     emitWithSeq(env.ctx, targetAgent.session, 'approval/asked', { id: 'ap-int-2', toolName: 'edit' })
-    await new Promise(r => setTimeout(r, 50))
-    expect(followups).toHaveLength(2)
+    await vi.waitFor(() => { expect(followups).toHaveLength(2) }, { timeout: 2_000 })
     emitWithSeq(env.ctx, targetAgent.session, 'approval/asked', { id: 'ap-int-3', toolName: 'write' })
+    // Negative: a second pending approval must not add another wake; wait out the coalesce window.
     await new Promise(r => setTimeout(r, 50))
     expect(followups).toHaveLength(2)
 
@@ -795,8 +800,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     emitWithSeq(env.ctx, targetAgent.session, 'approval/decided', { id: 'ap-int-3', outcome: 'allowed-once' })
     emitWithSeq(env.ctx, targetAgent.session, 'assistant/message', syntheticAssistantPayload('Public filings verified: 3 matches.', 1, 1))
     emitWithSeq(env.ctx, targetAgent.session, 'turn/end', { turn: 1 })
-    await new Promise(r => setTimeout(r, 50))
-    expect(followups).toHaveLength(3)
+    await vi.waitFor(() => { expect(followups).toHaveLength(3) }, { timeout: 2_000 })
 
     // BUG-208: FIFO Task 1 events emitted BEFORE Task 2's turn/start never unblock wait=true Task 2
     const t1Res = await execTool(env.ctx, primaryAgent, 'ask-208-1', 'cabinet_ask', { to: extSeat.id, title: 'Task 1', brief: 'BG 1', wait: false })
@@ -810,11 +814,12 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       settled = true
       return r.value as { status: string; reply?: string }
     })
-    await new Promise(r => setTimeout(r, 15))
+    await nextMacrotask()
     emitWithSeq(env.ctx, targetAgent.session, 'turn/start', { turn: 2 })
     emitWithSeq(env.ctx, targetAgent.session, 'approval/asked', { id: 'ap-t1', toolName: 'write' })
     emitWithSeq(env.ctx, targetAgent.session, 'tool/call', { name: 'ask_user_question', callId: 'q-t1' })
     emitWithSeq(env.ctx, targetAgent.session, 'turn/end', { turn: 2 })
+    // Negative: Task 1's events must not settle Task 2; wait out the coalesce window.
     await new Promise(r => setTimeout(r, 20))
     expect(settled).toBe(false)
 
@@ -1244,11 +1249,9 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const resolver = env.spawnResolvers.find(r => r.childId === dispatched.sessionId)
     expect(resolver).toBeDefined()
     resolver!.resolve({ output: [{ type: 'text', text: '已完成。' }], stopReason: 'completed' })
-    for (let i = 0; i < 80; i += 1) {
-      if (env.roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)?.status === 'done') break
-      await new Promise(r => setTimeout(r, 25))
-    }
-    expect(env.roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)?.status).toBe('done')
+    await vi.waitFor(() => {
+      expect(env.roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)?.status).toBe('done')
+    }, { timeout: 5_000, interval: 25 })
     expect(env.host.subagentWriteOwnership.ownerOf(path)).toBeUndefined()
   }, 30_000)
 
