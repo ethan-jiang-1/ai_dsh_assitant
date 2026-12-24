@@ -8,7 +8,7 @@ opened: 2026-12-24
 > 状态：已定性 ｜ 立题：2026-12-24
 > 问题：当前 `tests/`、门禁采样与浏览器探针这套测试资产，flake 风险和 CI/测试成本实际落在哪里，下一笔钱最该花在什么地方？
 > 消费者：[docs/testing.md](../../../docs/testing.md)（现行测试宪法的下一次修订）
-> 产出的卡：[261224-flake-observability-and-quarantine（推敲中）](../../issues/261224-flake-observability-and-quarantine.md)
+> 产出的卡：[261224-flake-observability-and-quarantine（待落地）](../../issues/261224-flake-observability-and-quarantine.md)
 > 结论：测试设计本身是强项（1494 条、五级台阶、负控成体系），短板在 flake 的**观测与预算**：没有失败现场报告、重复运行或耗时趋势；已知事故的处置是降并发（`maxWorkers: 2`）和把等待预算从 5–20 秒抬到 30–60 秒。先补高频失败面的条件等待与 flake 仪表，再谈拆车道/加机器。
 > 审查：agent — 2026-12-24，`pnpm verify` 17/17 通过；一次全量 `pnpm test` 1494/1494 通过。局限：单次样本，未再走 CI 的 CDP/release 面。
 
