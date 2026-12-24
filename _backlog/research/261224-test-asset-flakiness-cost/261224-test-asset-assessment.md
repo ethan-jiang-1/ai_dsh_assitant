@@ -144,3 +144,16 @@ curl -s https://api.github.com/repos/ethan-jiang-1/ai_dsh_assitant/actions/runs?
 GitHub 侧证据：[run 44（成功，6.9m）](https://github.com/ethan-jiang-1/ai_dsh_assitant/actions/runs/50916595748)、[run 42（成功，9.0m）](https://github.com/ethan-jiang-1/ai_dsh_assitant/actions/runs/50827707786)、[run 33（失败，gate 11）](https://github.com/ethan-jiang-1/ai_dsh_assitant/actions/runs/49617015968)、[run 34（失败，J9）](https://github.com/ethan-jiang-1/ai_dsh_assitant/actions/runs/49619620746)。
 
 局限：一次全量运行、单个本机；没有重复采样；HEAD 未走 CI。数字能用于排序“先做什么”，不能写成长期 flake 率。
+
+## 8. 对照外部同题证据（2026-12-24 读用户提供的 topic-07）
+
+用户提供的外部同题调研（`ai_dev_harness_testing` 的 topic-07-flaky-and-ci-cost-governance，2026-12-24 已核证·已裁定）把经典 flaky 治理谱系（Fowler 2011、Google 2016、DeFlaker 2018、iDFlakies 2019、Meta PTS/PFS、2025 系统簇与顺序依赖研究、2026 运行态证据与 LLM 生成测试）收在一处。对本仓最有用的不是它的数字，而是四条能直接约束下一步设计的边界：
+
+1. **隔离区不是垃圾桶**：quarantine 要有 owner、数量上限（如 ≤8 条）与到期时间（如 ≤1 周）。本仓当前没有任何 quarantine 机制；将来若有真 flake，每一次“临时跳过”必须带到期日和主人，否则会吃掉 `skipped → fail` 的可信度。没有数据前不应先发明一张豁免表。
+2. **first-attempt 起步，不先上 ML**：先从 first-attempt 通过率 / `pass^k` 与失败现场起步；外部经验显示 Meta PTS 的 2× 成本下降以干净的 flake 历史为前提，flaky 数据会毒化预测选测。本仓没有历史执行序列，DeFlaker 式变更覆盖率或 PTS 都还早。
+3. **运行态证据优先于静态猜**：外部扫描的 E2E flake 中约 58% 不能只凭代码和日志解释，需要运行时证据。对应到本仓：失败时只留 Vitest JSON 和最后 40 行 CI annotation 不够，还要保留 CDP 的 DOM diag、失败的 `runtime/e2e/runs` 现场和请求/控制台绊线（本地已有部分，CI 要显式上传 artifact）。
+4. **按簇修根因，不逐条打补丁**：外部研究里 75% flake 属于共现簇。本仓的候选簇是五文件的 `sleep 后断言`（57 处）、CDP 条件等待与超时预算、单文件 90.8s 的 `gate-sampling`；先按簇归因，再决定修法。
+5. **别把两条轨混在一起**：确定性测试的 flake 是缺陷；`checks/eval` 里模型固有方差是概率评估，应该用独立车道和 `pass@k`/`pass^k` 报。不能用 eval 的重复方差来合理化 PR 门里的随机假红。
+6. **LLM 扩写测试会继承 flake 上下文**：外部的 LLM 生成测试研究提示已确认 flaky 的断言会经 prompt 传染。将来若让 agent 扩写测试，不要把 known-flaky 清单喂给扩写 prompt；这条暂不进本仓规则，只留在建议里。
+
+不照搬的：Playwright 的 retry 三态和 `--shard`（本仓不用 Playwright，且 `docs/testing.md` 明禁 retry）；Testcontainers reuse（无容器测试）；PTS/DeFlaker/PFS（需要长期执行历史，本仓只有一次评估）；也不把“flaky 天然存在”当成放宽断言的理由。结论仍是本报告第 6 节的顺序：**先仪表、再条件等待、再预算复测**，quarantine 只有在出现真实 flake 数据后按有期限政策讨论。

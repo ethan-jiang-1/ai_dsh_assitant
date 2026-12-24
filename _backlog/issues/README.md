@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261224-flake-observability-and-quarantine](261224-flake-observability-and-quarantine.md) | Task | 推敲中 | 从已定性评估转出：first-attempt 观测 + repeat 诊断，quarantine 等有真数据再议 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
