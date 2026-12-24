@@ -63,6 +63,7 @@ jobs:
         with:
           path: |
             vendor/dsh/vendor/*/lib
+            vendor/dsh/vendor/im/*/lib
             vendor/dsh/packages/*/*/lib
             vendor/dsh/apps/*/lib
             vendor/dsh/apps/web/dist
@@ -70,7 +71,8 @@ jobs:
             vendor/dsh/native/system/packages/*/bin
             vendor/dsh/*.tsbuildinfo
             runtime/state/vendor-artifacts.stamp.json
-          key: vendor-build-v1-${{ runner.os }}-${{ runner.arch }}-node24-${{ steps.vendor.outputs.sha }}-${{ hashFiles('vendor/dsh/pnpm-lock.yaml') }}
+          # v2: the path list gained vendor/dsh/vendor/im/*/lib; a cache layout change must invalidate v1.
+          key: vendor-build-v2-${{ runner.os }}-${{ runner.arch }}-node24-${{ steps.vendor.outputs.sha }}-${{ hashFiles('vendor/dsh/pnpm-lock.yaml') }}
 
       # Idempotent: builds only what the cache did not restore. Running it here rather than only
       # inside `pnpm check:ci` keeps the assertion below meaningful on a cold runner too.

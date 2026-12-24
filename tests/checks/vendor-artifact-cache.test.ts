@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 import { parse as parseYaml } from 'yaml'
+import { scanVendorArtifacts } from '../../checks/release/vendor-artifacts.ts'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -42,6 +43,7 @@ function workflowSteps(file: string): readonly WorkflowStep[] {
 
 const REQUIRED_CACHE_PATHS = [
   'vendor/dsh/vendor/*/lib',
+  'vendor/dsh/vendor/im/*/lib',
   'vendor/dsh/packages/*/*/lib',
   'vendor/dsh/apps/*/lib',
   'vendor/dsh/apps/web/dist',
@@ -49,6 +51,39 @@ const REQUIRED_CACHE_PATHS = [
   'vendor/dsh/native/system/packages/*/bin',
   'runtime/state/vendor-artifacts.stamp.json',
 ] as const
+
+function globToRegExp(pattern: string): RegExp {
+  const escaped = pattern
+    .split('*')
+    .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[^/]+')
+  return new RegExp(`^${escaped}(?:/|$)`)
+}
+
+/**
+ * Derived guard for the hand-maintained list above: every `lib/...` artifact the pinned vendor
+ * workspace declares must be covered by a restored cache path. A new workspace root (such as
+ * `vendor/im/*`, whose libs a hand list missed) turns this red without editing the list.
+ */
+function cacheCoverageProblems(pathText: string): string[] {
+  const patterns = pathText
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(globToRegExp)
+  const scan = scanVendorArtifacts(
+    join(repoRoot, 'vendor', 'dsh'),
+    { platform: 'linux', arch: 'x64', libc: 'glibc' },
+    { stage: 'lib' },
+  )
+  const uncovered = new Set<string>()
+  for (const artifact of scan.expected) {
+    if (!artifact.path.startsWith('lib/')) continue
+    const full = `vendor/dsh/${artifact.packageDir}/${artifact.path}`
+    if (!patterns.some(pattern => pattern.test(full))) uncovered.add(artifact.packageDir)
+  }
+  return [...uncovered].sort().map(packageDir => `cache path does not cover ${packageDir}/lib`)
+}
 
 /** `actions/setup-node` pnpm store cache must track both root and vendored lockfiles. */
 export function setupNodeCacheProblems(label: string, steps: readonly WorkflowStep[]): string[] {
@@ -149,6 +184,22 @@ describe('CI vendored build-artifact cache', () => {
   it('keeps prepare + the unconditional assertion between the restore and the consumer in both workflows', () => {
     expect(environmentStepProblems('ci.yml', workflowSteps('ci.yml'), 'pnpm check:ci')).toEqual([])
     expect(environmentStepProblems('e2e.yml', workflowSteps('e2e.yml'), 'pnpm build')).toEqual([])
+  })
+
+  it('derives lib coverage from the pinned vendor workspace, not only from the hand list', () => {
+    for (const file of ['ci.yml', 'e2e.yml'] as const) {
+      const cache = workflowSteps(file).find(step => step.uses?.startsWith('actions/cache') === true)
+      expect(cacheCoverageProblems(typeof cache?.with?.path === 'string' ? cache.with.path : '')).toEqual([])
+    }
+    const withoutNestedVendorIm = [
+      'vendor/dsh/vendor/*/lib',
+      'vendor/dsh/packages/*/*/lib',
+      'vendor/dsh/apps/*/lib',
+      'vendor/dsh/apps/web/dist',
+      'vendor/dsh/native/system/packages/*/lib',
+      'vendor/dsh/native/system/packages/*/bin',
+    ].join('\n')
+    expect(cacheCoverageProblems(withoutNestedVendorIm).join('\n')).toContain('vendor/im/core/lib')
   })
 
   it('negative control: missing pin, restore-keys, missing vendor/*/lib, missing stamp, or missing lockfile in setup-node are reported', () => {
