@@ -44,7 +44,7 @@ opened: 2026-12-24
 | 片 | 状态 | 范围 | 证据 |
 |---|---|---|---|
 | S1 观测仪表 | 已完成 | 失败 JSON 留档 + top-N 慢文件 + `--repeat` 诊断 + CI artifact + 红绿测试 | `b9a350d`；`pnpm test` 1496/1496（435.7s，slowest 输出生效）、`typecheck` 5/5、lint/dup、`verify` 17/17；新增 `--repeat`/报告守卫 25 用例通过 |
-| S2 等待面收敛 | 已完成 | 5 文件 57 处固定睡眠 → 条件等待，不做全仓替换 | `0af5b68`；五文件 `setTimeout/sleep` 命中 57→14、`await setTimeout` 44→9（剩下的是 5 处负向安静窗口、2 处模拟延迟与 timer 拦截）；五文件 87/87 通过，typecheck 5/5、lint |
+| S2 等待面收敛 | 已完成 | 5 文件 57 处固定睡眠 → 条件等待，不做全仓替换 | `0af5b68`；五文件 `setTimeout/sleep` 命中 57→14、`await setTimeout` 44→9（剩下的是 9 处负向安静窗口：host 4 + archive-ownership 5；另有 2 处模拟延迟与 timer 拦截）；五文件 87/87 通过，typecheck 5/5、lint |
 | S3 时间预算复测 | 已完成 | 3 次暖机全量的中位数与 top-N，再裁预算 | 三次 1496/1496：Vitest 455.55 / 363.07 / 430.01s，中位 430.01s（均值 416.21s）；top-1 始终是 `gate-sampling` 90.3 / 90.2 / 102.9s（占 19.8–24.8%）；`maxWorkers: 2` / `testTimeout: 60s` / 600s 上限维持，不调大 timeout、不拆车道 |
 | S4 CI 成本查账与收口 | 已完成 | `Prepare` 81–111s 的 stage；文档对齐；收口 | `f4d029b`；run 44 日志：cache 49MB hit 后仍判 host/client libs missing/stale，重跑 build:lib（约 70s）。1788 个 lib 期望中 6 个 vendor/im 包、14 个文件不在 cache 覆盖；ci/e2e 补 `vendor/dsh/vendor/im/*/lib` + key v1→v2，派生守卫与负控进 `tests/checks/vendor-artifact-cache.test.ts`（12/12） |
 
