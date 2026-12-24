@@ -17,7 +17,8 @@
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cardClasses } from './bug-card.ts'
+import { cardClasses, UNCLASSIFIED } from './bug-card.ts'
+import { REGISTRY_WATERMARK, readRegistry } from './mistake-classes.ts'
 
 export interface CloseBugInput {
   readonly repoRoot: string
@@ -101,8 +102,92 @@ function hasNonEmptySection(text: string, heading: string): boolean {
   return stripped.length > 0
 }
 
+/** Default mistake-class circuit breaker threshold (overridden per class from `_backlog/ledgers/mistake-classes.md`). */
+export const CIRCUIT_BREAKER_THRESHOLD = 3
+
+const REFACTOR_EXEMPTION_RE = /^(?:无|不适用|无适用|N\/A|不涉及|暂无|none)(?=$|[\s(（，,。.;；:：—–-])/iu
+
+/** True when `## 修好定义` records at least one non-exempt L1 structural refactor declaration. */
+function hasStructuralRefactorDeclaration(body: string): boolean {
+  const re = /^\s*[-*]\s*(?:L1重构|L1-Refactor|结构根治)\s*[:：]?\s*([^\n]*)$/gimu
+  for (const match of body.matchAll(re)) {
+    const raw = (match[1] ?? '').trim()
+    if (raw === '' || REFACTOR_EXEMPTION_RE.test(raw)) continue
+    if (raw.replace(/[\s.。—–-]/gu, '').length > 0) return true
+  }
+  return false
+}
+
+/**
+ * Pure circuit-breaker check: once a mistake class hits its registry threshold (default 3)
+ * in post-watermark cards (excluding `未归类`), closing another card in the same class requires an
+ * explicit non-exempt `- L1重构：` / `- 结构根治：` declaration in `## 修好定义` (M13).
+ */
+export function checkCircuitBreakerForCloseout(input: {
+  readonly classes: readonly string[]
+  readonly definition: string
+  readonly priorCountsByClass: Readonly<Record<string, number>>
+  readonly threshold?: number
+  readonly thresholdsByClass?: Readonly<Record<string, number>>
+}): string | undefined {
+  const defaultThreshold = input.threshold ?? CIRCUIT_BREAKER_THRESHOLD
+  const uniqueClasses = [...new Set(input.classes)]
+  const tripped = uniqueClasses.filter((cls) => {
+    if (cls === UNCLASSIFIED) return false
+    const limit = input.thresholdsByClass?.[cls] ?? defaultThreshold
+    return (input.priorCountsByClass[cls] ?? 0) + 1 >= limit
+  })
+  if (tripped.length === 0) return undefined
+  if (hasStructuralRefactorDeclaration(input.definition)) return undefined
+  const detail = tripped
+    .map(cls => `${cls} (threshold ${String(input.thresholdsByClass?.[cls] ?? defaultThreshold)})`)
+    .join(', ')
+  return (
+    `circuit breaker tripped for class(es) ${detail} — `
+    + 'stop adding local patches: perform an L1 structural refactor and record '
+    + '`- L1重构：<how the class was eliminated structurally>` in `## 修好定义` '
+    + '(see _backlog/ledgers/mistake-classes.md)'
+  )
+}
+
+function collectPostWatermarkClassCounts(
+  bugsDir: string,
+  archiveDir: string,
+  excludeBugId: string,
+): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const dir of [bugsDir, archiveDir]) {
+    if (!existsSync(dir)) continue
+    for (const name of readdirSync(dir)) {
+      const m = /^BUG-(\d+)-.+\.md$/u.exec(name)
+      if (m === null) continue
+      const num = Number(m[1])
+      if (num <= REGISTRY_WATERMARK) continue
+      if (`BUG-${String(num)}` === excludeBugId) continue
+      const uniqueCls = [...new Set(cardClasses(readText(join(dir, name))) ?? [])]
+      for (const c of uniqueCls) counts[c] = (counts[c] ?? 0) + 1
+    }
+  }
+  return counts
+}
+
+function loadRegistryBreakerThresholds(repoRoot: string): Record<string, number> | undefined {
+  const registryPath = join(repoRoot, '_backlog', 'ledgers', 'mistake-classes.md')
+  if (!existsSync(registryPath)) return undefined
+  const entries = readRegistry(registryPath)
+  if (entries.length === 0) return undefined
+  return Object.fromEntries(entries.map(entry => [entry.id, entry.breaker]))
+}
+
 /** Update the frontmatter status (the authority) and its status-line mirror together. */
-export function closeBugMarkdown(text: string): string {
+export function closeBugMarkdown(
+  text: string,
+  options: {
+    readonly priorCountsByClass?: Readonly<Record<string, number>>
+    readonly threshold?: number
+    readonly thresholdsByClass?: Readonly<Record<string, number>>
+  } = {},
+): string {
   if (!/^---\n[\s\S]*?\n---\n/u.test(text)) throw new Error('bug card has no frontmatter')
   const frontmatter = /^---\n([\s\S]*?)\n---\n/u.exec(text)?.[0]
   if (frontmatter === undefined) throw new Error('bug card has no frontmatter')
@@ -126,6 +211,16 @@ export function closeBugMarkdown(text: string): string {
   const timingSensitive = classes.some(id => TIMING_SENSITIVE_CLASSES.has(id))
   if (timingSensitive && timingAxisExempted(definition)) {
     throw new Error(`this card is class ${classes.join('/')}, so \`时序\` may not be answered "不适用" — name the it() id or the concrete reason`)
+  }
+  if (options.priorCountsByClass !== undefined) {
+    const breakerErr = checkCircuitBreakerForCloseout({
+      classes,
+      definition,
+      priorCountsByClass: options.priorCountsByClass,
+      ...(options.threshold !== undefined ? { threshold: options.threshold } : {}),
+      ...(options.thresholdsByClass !== undefined ? { thresholdsByClass: options.thresholdsByClass } : {}),
+    })
+    if (breakerErr !== undefined) throw new Error(breakerErr)
   }
 
   const withFrontmatter = text.replace(/^status: 修复落地$/mu, 'status: 已修')
@@ -182,7 +277,16 @@ export function closeBug(input: CloseBugInput): CloseBugResult {
   const to = join(archiveDir, fileName)
   if (existsSync(to)) throw new Error(`archive target already exists: ${to}`)
 
-  const archivedText = closeBugMarkdown(readText(from))
+  const bugNum = Number(bugId.slice(4))
+  const closeOptions = bugNum > REGISTRY_WATERMARK
+    ? {
+      priorCountsByClass: collectPostWatermarkClassCounts(bugsDir, archiveDir, bugId),
+      ...(loadRegistryBreakerThresholds(repoRoot) !== undefined
+        ? { thresholdsByClass: loadRegistryBreakerThresholds(repoRoot) }
+        : {}),
+    }
+    : {}
+  const archivedText = closeBugMarkdown(readText(from), closeOptions)
   const activeIndex = join(bugsDir, 'README.md')
   const archiveIndex = join(archiveDir, 'README.md')
   const updatedActiveIndex = updateActiveIndex(readText(activeIndex), bugId)

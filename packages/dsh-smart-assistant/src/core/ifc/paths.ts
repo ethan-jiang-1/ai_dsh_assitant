@@ -668,6 +668,91 @@ const EMBEDDED_SCHEME_RE = new RegExp(
   'iu',
 )
 
+/** Result of extracting values for declarative ToolPolicy `pathArgs` keys (shared by guard & taint). */
+export interface DeclaredPathArgsScan {
+  readonly values: readonly string[]
+  readonly error?: string
+}
+
+/**
+ * Extract trimmed local path strings for every declared ToolPolicy `pathArgs` key/dot-path.
+ * Shared between `guard.ts` and `host/ifc-hooks.ts` (`markPathReadTaint`) so guard fences and
+ * read-taint propagation never diverge on custom MCP argument names:
+ * - Always `.trim()`s extracted strings (blocks leading-space bypass of `isAbsolute`/`~`/`..`).
+ * - Traverses arrays of objects along intermediate dot-path segments (e.g. `items.path`) under a
+ *   bounded node budget.
+ * - Fails closed (`error` set) when an intermediate segment is a non-object primitive, a leaf holds
+ *   a non-string/non-array value, or the node budget is exhausted.
+ */
+export function extractDeclaredPathArgs(
+  args: Record<string, unknown>,
+  declaredKeys: readonly string[] | undefined,
+  nodeBudget = ARG_WALK_NODE_BUDGET,
+): DeclaredPathArgsScan {
+  if (declaredKeys === undefined || declaredKeys.length === 0) return { values: [] }
+  const out: string[] = []
+  const seen = new Set<string>()
+  let visited = 0
+
+  const pushTrimmed = (raw: string): void => {
+    const trimmed = raw.trim()
+    if (trimmed !== '' && !seen.has(trimmed)) {
+      seen.add(trimmed)
+      out.push(trimmed)
+    }
+  }
+
+  const walk = (
+    current: unknown,
+    segments: readonly string[],
+    idx: number,
+    fullKey: string,
+  ): string | undefined => {
+    visited += 1
+    if (visited > nodeBudget) {
+      return `声明的路径参数 "${fullKey}" 嵌套节点超出预算，无法完成路径围栏检查（fail-closed）`
+    }
+    if (current === null || current === undefined) return undefined
+    if (idx === segments.length) {
+      if (typeof current === 'string') {
+        pushTrimmed(current)
+        return undefined
+      }
+      if (Array.isArray(current)) {
+        for (const elem of current) {
+          if (typeof elem === 'string') {
+            pushTrimmed(elem)
+          } else if (elem !== null && elem !== undefined) {
+            return `声明的路径参数 "${fullKey}" 含非字符串元素，无法完成路径围栏检查（fail-closed）`
+          }
+        }
+        return undefined
+      }
+      return `声明的路径参数 "${fullKey}" 不是字符串或字符串数组，无法完成路径围栏检查（fail-closed）`
+    }
+    if (Array.isArray(current)) {
+      for (const elem of current) {
+        const err = walk(elem, segments, idx, fullKey)
+        if (err !== undefined) return err
+      }
+      return undefined
+    }
+    if (typeof current !== 'object') {
+      return `声明的路径参数 "${fullKey}" 中间段为非对象标量，无法完成路径围栏检查（fail-closed）`
+    }
+    const rec = current as Record<string, unknown>
+    const seg = segments[idx]
+    if (seg === undefined || !Object.prototype.hasOwnProperty.call(rec, seg)) return undefined
+    return walk(rec[seg], segments, idx + 1, fullKey)
+  }
+
+  for (const declaredKey of declaredKeys) {
+    const err = walk(args, declaredKey.split('.'), 0, declaredKey)
+    if (err !== undefined) return { values: out, error: err }
+  }
+  return { values: out }
+}
+
 /** Extract URL-like arguments (direct keys plus nested URL-schemed strings, BUG-351). */
 export function extractUrlArgs(args: Record<string, unknown>): readonly string[] {
   return scanUrlArgs(args).values

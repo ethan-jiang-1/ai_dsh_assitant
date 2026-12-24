@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { closeBug } from '../../tools/maintenance/backlog-close-bug.ts'
+import { checkCircuitBreakerForCloseout, closeBug } from '../../tools/maintenance/backlog-close-bug.ts'
 
 const TMP_BASE = fileURLToPath(new URL('../../runtime/tmp/vitest/backlog-close-bug', import.meta.url))
 const roots: string[] = []
@@ -140,5 +140,63 @@ describe('mistake-class preconditions on closeout', () => {
     expect(closeBug({ repoRoot: f.root, bugId: 'BUG-900', dryRun: true }).changed).toBe(false)
     expect(existsSync(f.card)).toBe(true)
     expect(existsSync(f.archive)).toBe(false)
+  })
+
+  it('trips the mechanical circuit breaker end-to-end via closeBug() at threshold 3 unless 修好定义 records a non-exempt L1 refactor', () => {
+    // End-to-end fixture with 2 prior post-watermark archived cards in M6 (BUG-1014, BUG-1015)
+    // and a 3rd active card (BUG-1016) to prove closeBug() wiring + collectPostWatermarkClassCounts().
+    const makePostWatermarkFixture = (definition: string, bugId = 'BUG-1016'): { root: string; card: string; archive: string } => {
+      const f = makeFixture({ classes: 'classes: [M6]', definition })
+      const bugsDir = join(f.root, '_backlog', 'bugs')
+      const archDir = join(f.root, '_backlog', '_archive', 'fixed_bugs')
+      const ledgersDir = join(f.root, '_backlog', 'ledgers')
+      mkdirSync(ledgersDir, { recursive: true })
+      writeFileSync(join(ledgersDir, 'mistake-classes.md'), '| M6 | ParseGap | 62 | L3 | gap | 3 |\n', 'utf8')
+      for (const priorId of ['BUG-1014', 'BUG-1015']) {
+        writeFileSync(
+          join(archDir, `${priorId}-prior.md`),
+          `---\nstatus: 已修\nseverity: P1\nopened: 2026-12-24\nsource: audit\nclasses: [M6, M6]\n---\n# ${priorId}\n`,
+          'utf8',
+        )
+      }
+      writeFileSync(
+        join(bugsDir, 'README.md'),
+        `| 卡 | 严重级 | 来源 | 状态 | 一句话 |\n|---|---|---|---|---|\n| [${bugId}](./${bugId}-sample.md) | P1 | audit | 修复落地 | third M6 bug |\n`,
+        'utf8',
+      )
+      writeFileSync(
+        join(bugsDir, `${bugId}-sample.md`),
+        `---\nstatus: 修复落地\nseverity: P1\nopened: 2026-12-24\nsource: audit\nclasses: [M6, M6]\n---\n\n# ${bugId}：sample\n\n> 严重级别：P1（test）｜发现：2026-12-24（test）｜状态：修复落地 ｜ 审查：agent — test ｜ 去向：none\n\n${definition}`,
+        'utf8',
+      )
+      return { root: f.root, card: join(bugsDir, `${bugId}-sample.md`), archive: join(archDir, `${bugId}-sample.md`) }
+    }
+
+    // Without L1重构 -> closeBug() refuses and leaves card open
+    const blocked = makePostWatermarkFixture(VALID_DEFINITION)
+    expect(() => closeBug({ repoRoot: blocked.root, bugId: 'BUG-1016', date: '2026-12-24' })).toThrow(/circuit breaker tripped.*M6/u)
+    expect(existsSync(blocked.card)).toBe(true)
+
+    // Exemption placeholders (`无`, `不适用`, `N/A`) must NOT bypass the circuit breaker
+    for (const placeholder of ['- L1重构：无\n', '- L1重构：不适用\n', '- L1重构：N/A\n']) {
+      const f = makePostWatermarkFixture(`${VALID_DEFINITION}${placeholder}`)
+      expect(() => closeBug({ repoRoot: f.root, bugId: 'BUG-1016', date: '2026-12-24' }), placeholder).toThrow('circuit breaker tripped')
+    }
+
+    // Real L1 refactor passes even if preceded by an empty L1重构 line
+    const allowed = makePostWatermarkFixture(`${VALID_DEFINITION}- L1重构：\n- 结构根治：合并三处私有 JSON fence 解析至 core/safety/parse.ts 单源\n`)
+    expect(closeBug({ repoRoot: allowed.root, bugId: 'BUG-1016', date: '2026-12-24' }).changed).toBe(true)
+    expect(existsSync(allowed.archive)).toBe(true)
+
+    // Pre-watermark cards (<= 1013) remain exempt even when post-watermark M6 count >= 2
+    const preWatermark = makePostWatermarkFixture(VALID_DEFINITION, 'BUG-900')
+    expect(closeBug({ repoRoot: preWatermark.root, bugId: 'BUG-900', date: '2026-12-24' }).changed).toBe(true)
+
+    // Pure check deduplicates repeated class tags and exempts 未归类
+    expect(checkCircuitBreakerForCloseout({
+      classes: ['未归类'],
+      definition: VALID_DEFINITION,
+      priorCountsByClass: { 未归类: 10 },
+    })).toBeUndefined()
   })
 })

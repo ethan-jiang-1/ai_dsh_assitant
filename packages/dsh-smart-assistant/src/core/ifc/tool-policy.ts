@@ -68,6 +68,8 @@ export interface ToolPolicyRuleInput {
   readonly risk: ToolPolicyRisk
   /** Optional path argument semantics (`local-fs` default runs full FS fences; `remote-route` skips virtual non-local paths). */
   readonly pathSemantics?: ToolPolicyPathSemantics
+  /** Optional explicit argument keys (or dot-paths) declared to carry local filesystem paths (fenced as keyed targets). */
+  readonly pathArgs?: readonly string[]
   /** Optional explicit channel kind (`browser` | `web-fetch` | `external-api` | `local`). */
   readonly channelKind?: ToolPolicyChannelKind
   /** Optional human-readable rationale for diagnostics and policy inspection. */
@@ -90,6 +92,8 @@ export interface ResolvedToolPolicyEntry {
   readonly risk: ToolPolicyRisk
   /** Resolved path semantics (`local-fs` unless explicitly marked `remote-route`). */
   readonly pathSemantics: ToolPolicyPathSemantics
+  /** Declarative argument keys carrying local filesystem paths (monotonically unioned across matching rules). */
+  readonly pathArgs?: readonly string[]
   /** Optional channel kind clamped monotonically against tool-name classification. */
   readonly channelKind?: ToolPolicyChannelKind
   /** Layer from which this entry originated. */
@@ -124,6 +128,8 @@ export interface ToolPolicyDecision {
   readonly taint: ResolvedToolPolicyTaint
   /** Merged path semantics (`local-fs` wins monotonically over `remote-route`). */
   readonly pathSemantics?: ToolPolicyPathSemantics
+  /** Monotonic union of declared local path argument keys across matching rules. */
+  readonly pathArgs?: readonly string[]
   /** Strictest declared/inferred channel kind across matching entries. */
   readonly channelKind?: ToolPolicyChannelKind
   /**
@@ -157,7 +163,16 @@ const CHANNEL_KIND_ORDER: Readonly<Record<ToolPolicyChannelKind, number>> = {
   'web-fetch': 2,
   browser: 3,
 }
-const VALID_RULE_KEYS = new Set(['id', 'match', 'mcpServer', 'allowedTiers', 'taint', 'risk', 'pathSemantics', 'channelKind', 'description'])
+const VALID_RULE_KEYS = new Set([
+  'id', 'match', 'mcpServer', 'allowedTiers', 'taint', 'risk', 'pathSemantics', 'pathArgs', 'channelKind', 'description',
+])
+const SAFE_PATH_ARG_KEY_RE = /^(?:[a-zA-Z0-9_-]+)(?:\.[a-zA-Z0-9_-]+)*$/u
+const FORBIDDEN_PATH_ARG_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function isValidPathArgKey(raw: string): boolean {
+  if (raw.length === 0 || raw.length > 80 || !SAFE_PATH_ARG_KEY_RE.test(raw)) return false
+  return raw.split('.').every(seg => !FORBIDDEN_PATH_ARG_SEGMENTS.has(seg))
+}
 const VALID_TAINT_KEYS = new Set(['producesUntrusted', 'readsConfidential', 'requiresCleanOrigin'])
 const VALID_DOC_KEYS = new Set(['$schema', 'schemaVersion', 'rules'])
 const SAFE_MATCH_RE = /^[a-zA-Z0-9_.:*-]{1,120}$/u
@@ -428,6 +443,15 @@ function clampToPhysicalCeiling(
     ? 'remote-route'
     : 'local-fs'
 
+  const normalizedPathArgs = Array.isArray(rule.pathArgs)
+    ? [...new Set(
+      rule.pathArgs
+        .filter((k): k is string => typeof k === 'string')
+        .map(k => k.trim())
+        .filter(isValidPathArgKey),
+    )]
+    : undefined
+
   return {
     id: rule.id ?? `${sourceKind}:${sourceId}#${String(fallbackIndex)}`,
     match: rule.match,
@@ -442,6 +466,7 @@ function clampToPhysicalCeiling(
     },
     risk,
     pathSemantics,
+    ...(normalizedPathArgs !== undefined && normalizedPathArgs.length > 0 ? { pathArgs: normalizedPathArgs } : {}),
     ...(channelKind !== undefined ? { channelKind } : {}),
     sourceKind,
     sourceId,
@@ -503,6 +528,7 @@ function mergeMatchingEntries(
   let readsConfidential = false
   let requiresCleanOrigin = false
   let channelKind: ToolPolicyChannelKind | undefined
+  const pathArgSet = new Set<string>()
   const matchedRuleIds: string[] = []
 
   for (const entry of matched) {
@@ -514,6 +540,7 @@ function mergeMatchingEntries(
     if (entry.taint.readsConfidential) readsConfidential = true
     if (entry.taint.requiresCleanOrigin) requiresCleanOrigin = true
     channelKind = stricterChannelKind(channelKind, entry.channelKind)
+    for (const key of entry.pathArgs ?? []) pathArgSet.add(key)
   }
   // BUG-892: wildcard rules (`mcp__custom__*`) must still force `producesUntrusted = true` when
   // evaluated against a concrete browser / web-fetch tool name.
@@ -546,6 +573,7 @@ function mergeMatchingEntries(
     risk: tierAllowed ? risk : 'deny',
     taint: { producesUntrusted, readsConfidential, requiresCleanOrigin },
     pathSemantics,
+    ...(pathArgSet.size > 0 ? { pathArgs: [...pathArgSet] } : {}),
     ...(channelKind !== undefined ? { channelKind } : {}),
     ...(readOnlyIntent ? { readOnlyIntent: true } : {}),
     matchedRuleIds,
@@ -664,7 +692,9 @@ function evaluateMcpResourceTool(
   if (!merged.allowed) return merged
   // BUG-826: MCP resource content is untrusted external data whatever the rule spelling is
   // (`read_mcp_resource` does not start with `mcp__`, so the compile-time mcpLike default missed it).
-  return { ...merged, taint: { ...merged.taint, producesUntrusted: true } }
+  // Strip per-tool `pathArgs` inherited from server tool wildcards: `read_mcp_resource` takes `{ server, uri }`.
+  const { pathArgs: _dropToolPathArgs, ...resourceDecision } = merged
+  return { ...resourceDecision, taint: { ...merged.taint, producesUntrusted: true } }
 }
 
 /**
@@ -1006,6 +1036,21 @@ export function validateToolPolicyRuleInput(raw: unknown, label: string): ReadRe
     pathSemantics = raw.pathSemantics as ToolPolicyPathSemantics
   }
 
+  let pathArgs: string[] | undefined
+  if (raw.pathArgs !== undefined) {
+    if (!Array.isArray(raw.pathArgs)) return corrupt(`${label}.pathArgs must be an array of argument key names`)
+    const seen = new Set<string>()
+    for (let i = 0; i < raw.pathArgs.length; i += 1) {
+      const item: unknown = raw.pathArgs[i]
+      const trimmed = typeof item === 'string' ? item.trim() : ''
+      if (typeof item !== 'string' || !isValidPathArgKey(trimmed)) {
+        return corrupt(`${label}.pathArgs[${String(i)}] must be a valid non-prototype dot-path key (<= 80 chars)`)
+      }
+      seen.add(trimmed)
+    }
+    pathArgs = [...seen]
+  }
+
   let channelKind: ToolPolicyChannelKind | undefined
   if (raw.channelKind !== undefined) {
     if (typeof raw.channelKind !== 'string' || !VALID_CHANNEL_KINDS.has(raw.channelKind)) {
@@ -1033,6 +1078,7 @@ export function validateToolPolicyRuleInput(raw: unknown, label: string): ReadRe
     ...(taint !== undefined ? { taint } : {}),
     risk,
     ...(pathSemantics !== undefined ? { pathSemantics } : {}),
+    ...(pathArgs !== undefined && pathArgs.length > 0 ? { pathArgs } : {}),
     ...(channelKind !== undefined ? { channelKind } : {}),
     ...(description !== undefined ? { description } : {}),
   })

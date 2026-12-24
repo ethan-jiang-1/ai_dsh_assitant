@@ -51,7 +51,7 @@
 | §一.5 探索必经分诊再冻结 | **无** | — | 靠人排期 |
 | §五 三轴 + 相反证据 | **部分**：`backlog:close-bug` 机械拦第五轴与 M7/M9 的时序豁免（`b14f715`） | L2 | 值域/表示/相反证据三轴仍无守卫 |
 | §五.3 分级提交前 fresh-context 对抗复核 | **已装**：`pre-push` + `.github/workflows/ci.yml` 要求 `Adversarial-Review:` trailer（覆盖 `core/{ifc,knowledge,verify,roster 状态+portability/store}`、`host/{routes,coordinators,core-surfaces,fs-gateway}`、`client/api`） | L2 | trailer 可被伪造；无法证明复核真的发生 |
-| §五.4 小提交与二犯必重构 | **部分**：错误类别注册表的熔断阈值（`_backlog/ledgers/mistake-classes.md`） | L5 | 熔断靠 `pnpm mistake:classes` 报警，无机械阻断 |
+| §五.4 小提交与二犯必重构 | **已装**：`backlog:close-bug` 机械熔断（`checkCircuitBreakerForCloseout`：同类达阈值 3 无 `- L1重构：` 阻断关单） | L2 | 仅守 BUG-1014+ 新卡关单，不拦截未立卡的直接提交 |
 | §五 停止按轮次堆叠 `roundN-*` 补丁测试 | **已装**：`checks/test/lanes.ts` `assetDisciplineProblems` AST 棘轮（`36925b0`） | L2 | 74 个 round 文件 + 657 个 BUG 标题 `it()` 在棘轮里，只降不升 |
 | §七 负控是义务，新门禁必配红测 | **已装**：`tests/checks/protection-floor.test.ts` 校验 16/16 道门每门核心 `*Problems()` 均在 `tests/checks/*.test.ts` 有负例调用 | L2 | 仅核存在核心调用，不静态证明每个分支均看过红 |
 | §七 金样 refresh 每个 diff 必须人工过目 | 部分：跑器阻断 refresh 环境变量 | L2 部分 | 「看了 diff」无守卫 |

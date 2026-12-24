@@ -46,6 +46,15 @@
             "enum": ["local-fs", "remote-route"],
             "description": "Path argument semantics for non-browser companion MCP tools (`local-fs` default enforces full FS fences; `remote-route` skips virtual API route paths not targeting local files)."
           },
+          "pathArgs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^(?:[a-zA-Z0-9_-]+)(?:\\.[a-zA-Z0-9_-]+)*$"
+            },
+            "description": "Explicit argument key names or dot-paths that carry local filesystem paths on this tool (enforced as first-class keyed path targets even before the file exists)."
+          },
           "channelKind": {
             "enum": ["browser", "web-fetch", "external-api", "local"],
             "description": "Optional explicit outbound channel classification (`browser` and `web-fetch` tighten URL/confidentiality fences; cannot relax known web/browser tools)."

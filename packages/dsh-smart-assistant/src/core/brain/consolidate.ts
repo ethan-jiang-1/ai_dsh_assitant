@@ -12,6 +12,7 @@
  *
  * @module src/core/brain/consolidate
  */
+import { parseFencedJson } from '../safety/parse.ts'
 import { checkMemoryCap } from './memory-guard.ts'
 import type { NewConflictInput } from './conflicts.ts'
 import { findConflictingLine, normalizeMemoryBullet } from './proposals.ts'
@@ -99,10 +100,9 @@ export function buildReflectionPrompt(input: ReflectionPromptInput): string {
 }
 
 function extractJsonPayload(rawOutput: string): unknown {
-  const trimmed = rawOutput.trim()
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed)
-  const candidate = fenced !== null ? (fenced[1] ?? '').trim() : trimmed
-  return JSON.parse(candidate)
+  const parsed = parseFencedJson(rawOutput)
+  if (parsed.kind !== 'ok') throw new Error(parsed.kind === 'corrupt' ? parsed.reason : parsed.kind)
+  return parsed.value
 }
 
 function normalizeImportance(raw: unknown, untrustedInput: boolean): number {

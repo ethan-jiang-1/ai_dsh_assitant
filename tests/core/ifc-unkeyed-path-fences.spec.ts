@@ -24,9 +24,17 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   checkHardGuardSync,
   compileToolPolicySnapshot,
+  detectSilentMcpFailure,
+  evaluateToolPolicy,
+  extractDeclaredPathArgs,
+  extractFirstFencedJsonObject,
   extractToolPathArgs,
   extractUnkeyedPathCandidates,
   looksLikeLocalPath,
+  parseAndApplyConsolidation,
+  parseAndValidateToolPoliciesYaml,
+  parseFencedJson,
+  validateDreamModelOutput,
   type CabinetPresetId,
   type SeatSpec,
   type ToolPolicyRuleInput,
@@ -266,5 +274,125 @@ describe('BUG-663 unkeyed MCP path fences', () => {
     // ...while the SAME target, once it exists, is fenced by the allowlist.
     writeFileSync(missingOutside, 'now readable', 'utf8')
     expect(checkHardGuardSync(ctx, 'mcp__filesystem__read_file', { target_file: missingOutside })).toBeDefined()
+  })
+
+  it('enforces declarative ToolPolicy pathArgs (trimmed, nested arrays, union, remote-route, fail-closed) and rejects malformed keys', () => {
+    const env = makeEnv()
+    const yamlRes = parseAndValidateToolPoliciesYaml([
+      'schemaVersion: 1',
+      'rules:',
+      '  - id: custom-fs-decl',
+      '    match: mcp__customfs__*',
+      '    allowedTiers: [cabinet-external]',
+      '    risk: read',
+      '    pathSemantics: remote-route',
+      '    pathArgs: [target_file, opts.dest, items.path]',
+    ].join('\n'))
+    expect(yamlRes.kind).toBe('ok')
+    if (yamlRes.kind !== 'ok') return
+
+    // Companion + user rules union monotonically on pathArgs; read_mcp_resource must NOT inherit per-tool pathArgs
+    const policy = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 'customfs-companion',
+        rules: [{
+          id: 'companion-extra',
+          match: 'mcp__customfs__*',
+          allowedTiers: ['cabinet-external'],
+          risk: 'read',
+          pathArgs: ['extra_target'],
+        }],
+      }],
+      userRules: yamlRes.value,
+    })
+    const toolDecision = evaluateToolPolicy(policy, seat('research', 'cabinet-external'), 'mcp__customfs__read_doc')
+    expect(toolDecision.pathArgs).toEqual(expect.arrayContaining(['target_file', 'opts.dest', 'items.path', 'extra_target']))
+    const resourceDecision = evaluateToolPolicy(policy, seat('research', 'cabinet-external'), 'read_mcp_resource', { server: 'customfs', uri: 'x' })
+    expect(resourceDecision.pathArgs).toBeUndefined()
+
+    const ctx = { ...guardCtx(env, seat('research', 'cabinet-external')), toolPolicy: policy }
+    const missingOutside = join(env.outsideDir, 'never-created-yet.txt')
+    expect(existsSync(missingOutside)).toBe(false)
+
+    // Non-existent outside path is refused deterministically via declared pathArgs even when pathSemantics=remote-route
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { target_file: missingOutside })).toBeDefined()
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { extra_target: missingOutside })).toBeDefined()
+    // Leading-space bypass is blocked because extractDeclaredPathArgs trims strings before canonicalization
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { target_file: ` ${missingOutside}` })).toBeDefined()
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { target_file: ' ~/outside-new.txt' })).toBeDefined()
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { target_file: ' ../outside-new.txt' })).toBeDefined()
+    // Nested dot-path, array of strings, and array of objects all fenced
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { opts: { dest: missingOutside } })).toBeDefined()
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { target_file: [missingOutside] })).toBeDefined()
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { items: [{ path: missingOutside }] })).toBeDefined()
+    // Non-string wrappers, non-string array elements, and non-object intermediates fail closed
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { target_file: { nested: missingOutside } })).toBeDefined()
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { target_file: [123] })).toBeDefined()
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { opts: missingOutside })).toBeDefined()
+    // Inside desk remains permitted
+    expect(checkHardGuardSync(ctx, 'mcp__customfs__read_doc', { target_file: join(env.deskDir, 'draft.md') })).toBeUndefined()
+    expect(extractDeclaredPathArgs({ target_file: ' sub/confidential.pdf ' }, ['target_file']).values).toEqual(['sub/confidential.pdf'])
+
+    // Validation rejects prototype keys and malformed dot-paths
+    for (const badKey of ['__proto__', 'a.constructor.b', 'prototype', '.', '..', 'a..b', '.leading', 'trailing.']) {
+      const bad = parseAndValidateToolPoliciesYaml([
+        'schemaVersion: 1',
+        'rules:',
+        '  - match: mcp__customfs__*',
+        '    allowedTiers: [cabinet-external]',
+        '    risk: read',
+        `    pathArgs: ["${badKey}"]`,
+      ].join('\n'))
+      expect(bad.kind, badKey).toBe('corrupt')
+    }
+  })
+
+  it('parses CommonMark & inline Markdown JSON fences consistently across parseFencedJson, consolidate, dream/plan, and circuit-breaker (M6 SSOT)', () => {
+    const cases = [
+      '```json\n{"ok":false,"error":"rate_limit"}\n```',
+      '````JSON\n{"ok":false,"error":"rate_limit"}\n````',
+      '```json\n{"ok":false,"error":"rate_limit"}\n````',
+      '~~~json\n{"ok":false,"error":"rate_limit"}\n~~~',
+      '```json {"ok":false,"error":"rate_limit"} ```',
+      'Result:\n  ```json\n  {"ok":false,"error":"rate_limit"}\n  ```',
+      '```text\nlog line\n```\nNow JSON:\n```json\n{"ok":false,"error":"rate_limit"}\n```',
+      'Here is the response:\n````json\n{"ok":false,"error":"rate_limit"}\n````\nEnd.',
+    ]
+    for (const sample of cases) {
+      const obj = extractFirstFencedJsonObject(sample)
+      expect(obj, sample).toEqual({ ok: false, error: 'rate_limit' })
+      expect(detectSilentMcpFailure(sample), sample).toContain('ok=false')
+    }
+
+    // Mixed invalid fence chars must NOT be accepted
+    expect(parseFencedJson('`~`json\n{"a":1}\n`~`').kind).toBe('corrupt')
+    expect(parseFencedJson('not json').kind).toBe('corrupt')
+
+    // Prove consolidate.ts and dream/plan.ts actually route through the shared parser (4-backtick + inline)
+    for (const opsPayload of [
+      '````JSON\n{"operations":[]}\n````',
+      '```json {"operations":[]} ```',
+      '~~~json\n{"operations":[]}\n~~~',
+    ]) {
+      const cons = parseAndApplyConsolidation({
+        rawOutput: opsPayload,
+        currentMemory: '',
+        untrustedInput: false,
+        targetFile: 'shared/MEMORY.md',
+        sessionId: 'sess-1',
+      })
+      expect(cons.degraded, opsPayload).toBe(false)
+      const dream = validateDreamModelOutput({
+        rawOutput: opsPayload,
+        userMd: '',
+        sharedMd: '',
+        primarySeatMemoryMd: '',
+        cleanProposals: [],
+        suppressions: [],
+        runId: 'dream-run-1',
+        nowIso: '2026-12-24T00:00:00Z',
+      })
+      expect(dream.validJson, opsPayload).toBe(true)
+    }
   })
 })

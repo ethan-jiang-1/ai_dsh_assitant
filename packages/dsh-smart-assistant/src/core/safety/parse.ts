@@ -52,3 +52,120 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value)
 }
+
+const INLINE_FENCED_JSON_RE = /^(`{3,}|~{3,})(?:json)?(?:[ \t]+|\r?\n)([\s\S]*?)[ \t]*\1$/iu
+const OPEN_FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/u
+
+function isJsonOrPlainInfoString(info: string): boolean {
+  const token = info.trim().split(/\s+/u)[0]?.toLowerCase() ?? ''
+  return token === '' || token === 'json' || token === 'jsonc'
+}
+
+/**
+ * Extract fenced Markdown code blocks using a CommonMark §4.5 stateful line scanner:
+ * - Homogeneous fence chars only (all `` ` `` or all `~`, never mixed `` `~` ``).
+ * - Closing fence uses the SAME char with length >= opening length and up to 3 leading spaces.
+ * - Also falls back to single-line / inline-closed fences (` ```json {...} ``` `) when no
+ *   multi-line block matched, preserving backward compatibility with compact LLM output.
+ */
+function collectFencedJsonBlocks(raw: string): readonly { readonly body: string; readonly coversWhole: boolean }[] {
+  const trimmed = raw.trim()
+  if (trimmed === '') return []
+  const lines = raw.split(/\r?\n/u)
+  const blocks: Array<{ readonly body: string; readonly coversWhole: boolean }> = []
+  let openChar: '`' | '~' | undefined
+  let openLen = 0
+  let openIsJson = false
+  let openLine = -1
+  let bodyLines: string[] = []
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? ''
+    if (openChar === undefined) {
+      const m = OPEN_FENCE_LINE_RE.exec(line)
+      if (m === null) continue
+      const marker = m[1] ?? ''
+      const info = m[2] ?? ''
+      // CommonMark §4.5: backtick info strings cannot contain backticks (prevents inline fences
+      // like `` ```json {"a":1} ``` `` from mis-opening a multi-line block).
+      if (marker.startsWith('`') && info.includes('`')) continue
+      openChar = marker.startsWith('`') ? '`' : '~'
+      openLen = marker.length
+      openIsJson = isJsonOrPlainInfoString(info)
+      openLine = i
+      bodyLines = []
+    } else {
+      const closeRe = openChar === '`' ? /^ {0,3}(`{3,})[ \t]*$/u : /^ {0,3}(~{3,})[ \t]*$/u
+      const cm = closeRe.exec(line)
+      if (cm !== null && (cm[1]?.length ?? 0) >= openLen) {
+        if (openIsJson) {
+          const beforeEmpty = lines.slice(0, openLine).every(l => l.trim() === '')
+          const afterEmpty = lines.slice(i + 1).every(l => l.trim() === '')
+          blocks.push({ body: bodyLines.join('\n').trim(), coversWhole: beforeEmpty && afterEmpty })
+        }
+        openChar = undefined
+        openLen = 0
+        openIsJson = false
+        openLine = -1
+        bodyLines = []
+      } else {
+        bodyLines.push(line)
+      }
+    }
+  }
+
+  if (blocks.length === 0) {
+    const inline = INLINE_FENCED_JSON_RE.exec(trimmed)
+    if (inline?.[2] !== undefined) {
+      blocks.push({ body: inline[2].trim(), coversWhole: true })
+    }
+  }
+  return blocks
+}
+
+/**
+ * Strip a wrapping Markdown code fence (CommonMark §4.5 backtick/tilde fences or inline single-line
+ * fence, optional `json` tag) around a JSON payload. Single authoritative fence parser shared by
+ * consolidation, DREAM, and silent-MCP-failure detection (M6 SSOT).
+ */
+export function stripJsonCodeFence(raw: string): string {
+  const trimmed = raw.trim()
+  const blocks = collectFencedJsonBlocks(raw)
+  const whole = blocks.find(b => b.coversWhole)
+  return whole !== undefined ? whole.body : trimmed
+}
+
+/** Parse a raw or Markdown-fenced JSON payload into a typed {@link ReadResult}. */
+export function parseFencedJson(raw: string): ReadResult<unknown> {
+  const candidate = stripJsonCodeFence(raw)
+  try {
+    return ok(JSON.parse(candidate))
+  } catch (error) {
+    return corrupt(`invalid JSON: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/**
+ * Extract the first valid plain JSON object from raw text or any embedded Markdown JSON fence.
+ * Used for inspecting tool responses that may wrap JSON inside prose or variable-length fences.
+ */
+export function extractFirstFencedJsonObject(raw: string): Record<string, unknown> | undefined {
+  const trimmed = raw.trim()
+  if (trimmed === '') return undefined
+  const candidates: string[] = [trimmed]
+  for (const block of collectFencedJsonBlocks(raw)) {
+    if (block.body !== '' && !candidates.includes(block.body)) {
+      candidates.push(block.body)
+    }
+  }
+  for (const candidate of candidates) {
+    if (!candidate.startsWith('{')) continue
+    try {
+      const parsed: unknown = JSON.parse(candidate)
+      if (isRecord(parsed)) return parsed
+    } catch {
+      // Ignore prose that happens to begin with `{`
+    }
+  }
+  return undefined
+}

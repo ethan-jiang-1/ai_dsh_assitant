@@ -20,6 +20,8 @@
  * @module src/core/ifc/circuit-breaker
  */
 
+import { extractFirstFencedJsonObject } from '../safety/parse.ts'
+
 export const DEFAULT_MAX_TURN_STEPS = 24
 export const DEFAULT_REPEAT_TARGET_LIMIT = 4
 export const DEFAULT_CONSECUTIVE_FAILURE_LIMIT = 4
@@ -386,35 +388,13 @@ export class SubagentWriteOwnership {
   }
 }
 
-function extractFirstJsonObject(text: string): Record<string, unknown> | undefined {
-  const trimmed = text.trim()
-  if (trimmed === '') return undefined
-  const candidates = [trimmed]
-  const fencedMatch = /```(?:json)?\s*([\s\S]*?)\s*```/iu.exec(trimmed)
-  if (fencedMatch?.[1] !== undefined) {
-    candidates.push(fencedMatch[1].trim())
-  }
-  for (const raw of candidates) {
-    if (!raw.startsWith('{')) continue
-    try {
-      const parsed: unknown = JSON.parse(raw)
-      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>
-      }
-    } catch {
-      // Ignore prose that happens to begin with `{`
-    }
-  }
-  return undefined
-}
-
 /**
  * Detect HTTP-200 silent failure payloads returned inside external `mcp__*` / shared resource tool outputs
  * where transport status succeeded (`isError: false`) but JSON body reports `ok: false`, `partial_success`,
  * `truncated: true`, or a non-empty `error` field.
  */
 export function detectSilentMcpFailure(resultText: string): string | undefined {
-  const obj = extractFirstJsonObject(resultText)
+  const obj = extractFirstFencedJsonObject(resultText)
   if (obj === undefined) return undefined
 
   if (obj.ok === false) return 'JSON payload reported ok=false despite HTTP-200 transport success'

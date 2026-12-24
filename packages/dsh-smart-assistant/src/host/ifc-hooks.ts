@@ -30,6 +30,7 @@ import {
   detectSilentMcpFailure,
   evaluateCrossSeatTransfer,
   expandTildePath,
+  extractDeclaredPathArgs,
   extractToolPathArgs,
   extractUrlArgs,
   formatThreePartRefusal,
@@ -785,8 +786,9 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     const recursiveSearch = RECURSIVE_SEARCH_TOOLS.has(toolName)
       || (isMcp && policy?.pathSemantics !== 'remote-route')
     const keyed = extractToolPathArgs(toolName, args, cwd)
+    const declared = isMcp ? extractDeclaredPathArgs(args, policy?.pathArgs).values : []
     const pathCandidates = isMcp
-      ? [...new Set([...keyed, ...scanUnkeyedPathCandidates(args).values])]
+      ? [...new Set([...keyed, ...declared, ...scanUnkeyedPathCandidates(args).values])]
       : keyed
     const before = host.effectiveSessionTaint(sid)
     let newlyMarked = false

@@ -6,6 +6,7 @@
  * @module src/core/dream/plan
  */
 import { createHash } from 'node:crypto'
+import { parseFencedJson } from '../safety/parse.ts'
 import type { NewConflictInput } from '../brain/conflicts.ts'
 import { checkMemoryCap } from '../brain/memory-guard.ts'
 import { findConflictingLine, normalizeMemoryBullet } from '../brain/proposals.ts'
@@ -98,10 +99,9 @@ export function buildDreamReconciliationPrompt(input: DreamPromptInput): string 
 }
 
 function extractJsonObject(raw: string): unknown {
-  const trimmed = raw.trim()
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/iu.exec(trimmed)
-  const candidate = fenced !== null ? (fenced[1] ?? '').trim() : trimmed
-  return JSON.parse(candidate)
+  const parsed = parseFencedJson(raw)
+  if (parsed.kind !== 'ok') throw new Error(parsed.kind === 'corrupt' ? parsed.reason : parsed.kind)
+  return parsed.value
 }
 
 function normalizeCorpusText(text: string): string {

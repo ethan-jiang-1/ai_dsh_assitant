@@ -26,6 +26,7 @@ import {
   URL_INVISIBLE_CHARS_RE,
   credentialSegmentOf,
   expandTildePath,
+  extractDeclaredPathArgs,
   extractToolPathArgs,
   scanApplyPatchPaths,
   scanUnkeyedPathCandidates,
@@ -497,6 +498,15 @@ export function checkHardGuardSync(
 
   // 5. Path checks for path-bearing tools (with omitted path defaulting to sessionCwd!)
   const keyedPathArgs = extractToolPathArgs(toolName, args, ctx.sessionCwd)
+  const declaredScan = isMcpTool ? extractDeclaredPathArgs(args, policyDecision.pathArgs) : { values: [] as readonly string[] }
+  if (declaredScan.error !== undefined) {
+    return formatThreePartRefusal({
+      reason: `工具 ${toolName}：${declaredScan.error}。`,
+      impact: '已同步阻断本次调用，避免非字符串或超限嵌套包装绕过声明式路径围栏。',
+      howToFix: '请将声明的路径参数传为单个合法路径字符串或路径字符串数组后重试。',
+    })
+  }
+  const declaredPathSet = new Set(declaredScan.values)
   // BUG-824: `apply_patch` paths live in the free-form `input` patch text. A patch the scanner
   // cannot read must fail closed here instead of reaching the patch executor with zero fence
   // targets (the keyed extractor alone would return [] and skip every path fence below).
@@ -529,11 +539,12 @@ export function checkHardGuardSync(
     })
   }
   const unkeyedPathArgs = isMcpTool
-    ? unkeyedScan.values.filter(candidate => !keyedPathArgs.includes(candidate))
+    ? unkeyedScan.values.filter(candidate => !keyedPathArgs.includes(candidate) && !declaredPathSet.has(candidate))
     : []
-  const fenceTargets: ReadonlyArray<{ readonly raw: string; readonly unkeyed: boolean }> = [
-    ...keyedPathArgs.map(raw => ({ raw, unkeyed: false })),
-    ...unkeyedPathArgs.map(raw => ({ raw, unkeyed: true })),
+  const fenceTargets: ReadonlyArray<{ readonly raw: string; readonly unkeyed: boolean; readonly declared: boolean }> = [
+    ...declaredScan.values.map(raw => ({ raw, unkeyed: false, declared: true })),
+    ...keyedPathArgs.filter(raw => !declaredPathSet.has(raw)).map(raw => ({ raw, unkeyed: false, declared: false })),
+    ...unkeyedPathArgs.map(raw => ({ raw, unkeyed: true, declared: false })),
   ]
   const isWrite = WRITE_TOOLS.has(toolName) || isMcpMutating
   const isRecursiveSearch = RECURSIVE_SEARCH_TOOLS.has(toolName)
@@ -555,7 +566,7 @@ export function checkHardGuardSync(
         : /[/\\]seat\.yaml$/u.test(canonical)))
   }
 
-  for (const { raw: rawPath, unkeyed } of fenceTargets) {
+  for (const { raw: rawPath, unkeyed, declared } of fenceTargets) {
     const canonical = resolveCanonicalSync(expandTildePath(rawPath, ctx.userHome), ctx.sessionCwd)
     const foldedCanonical = fold(canonical)
     // The authorized dir that OWNS this target (longest prefix, BUG-168); reused by every fence.
@@ -610,6 +621,7 @@ export function checkHardGuardSync(
     // non-read risk never earns the exemption.
     if (
       !unkeyed
+      && !declared
       && isNonBrowserMcp
       && policyDecision.pathSemantics === 'remote-route'
       && !isWrite

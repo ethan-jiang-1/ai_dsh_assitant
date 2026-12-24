@@ -47,7 +47,7 @@ opened: 2026-12-24
 |---|---|---|---|
 | S1 | 封堵 M3/M4 破壁、收口非边界写删与 `routes/shared.ts` 损坏透传、清零 `src/` `as never` | 已完成 | `pnpm check:quick` + `v2-gates.test.ts`(62/62) + 6 host/client spec(59/59)；fresh-context 4-shot 审出 4 P1 + 3 P2 全部当场修绿；`raw-fs-imports.baseline.json` 38→37 |
 | S2 | 封堵 `pre-push`/CI 破壁、补齐 16/16 门负例地板、清零 `rule:enforcement` 3 条 MUST HANDLE 与测试禁 retry | 已完成 | `pnpm rule:enforcement` 退出码 0（0 MUST HANDLE）；`ci.yml` 接入 `commit-evidence-cli`；4 套 checks 单测 57/57 + 5 工程 typecheck + 0 告警 lint + 0 克隆 dup |
-| S3 | L1 断根 M6 单一 JSON fence 解析器、M2 MCP 声明式路径契约与 M13 熔断卡口 | 待开始 | — |
+| S3 | L1 断根 M6 单一 JSON fence 解析器、M2 MCP 声明式路径契约与 M13 熔断卡口 | 已完成 | `safety/parse.ts` CommonMark §4.5 单源解析取代 3 处正则；`ToolPolicy.pathArgs` + `extractDeclaredPathArgs` 同源覆盖 `guard.ts`/`ifc-hooks.ts`；`backlog:close-bug` 机械熔断；fresh-context 4-shot 审出 5 P1 + 3 P2 全修绿（7 spec 120/120 + checks 9/9） |
 | S4 | 5 份基线 TTL 元数据化、客户端状态互斥联合化与历史基线/`roundN-*` 减债 | 待开始 | — |
 | S5 | 清理 `webui-ux-walk.ts` 固定 `sleep` 为条件等待 + 真实 DSH Controller 宿主接缝 spec | 待开始 | — |
 | S6 | 校准 L4 Eval（SHA 漂移拦截 + 不相关负向控制 + A/B 换序校验 + 定时 `e2e.yml` + 刷新 pins） | 待开始 | — |
