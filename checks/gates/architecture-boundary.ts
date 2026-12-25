@@ -1265,6 +1265,7 @@ function isEnclosingVoidFunction(node: ts.Node): boolean {
 /** Collect every empty-value `return` reachable inside a failure branch (including nested blocks/ifs). */
 function returnedEmptiesInStatement(
   stmt: ts.Statement,
+  kindAliases: ReadonlySet<string> = new Set(),
 ): readonly { readonly empty: string; readonly returnNode: ts.ReturnStatement }[] {
   const hits: Array<{ readonly empty: string; readonly returnNode: ts.ReturnStatement }> = []
   const walk = (node: ts.Node): void => {
@@ -1274,7 +1275,12 @@ function returnedEmptiesInStatement(
         if (!isEnclosingVoidFunction(node)) hits.push({ empty: 'undefined', returnNode: node })
       } else {
         const empty = emptyBranchText(node.expression)
-        if (empty !== undefined) hits.push({ empty, returnNode: node })
+        if (empty !== undefined) {
+          hits.push({ empty, returnNode: node })
+        } else {
+          const conditionalEmpty = emptyConditionalFailure(node.expression, kindAliases)
+          if (conditionalEmpty !== undefined) hits.push({ empty: conditionalEmpty, returnNode: node })
+        }
       }
       return
     }
@@ -1282,6 +1288,17 @@ function returnedEmptiesInStatement(
   }
   walk(stmt)
   return hits
+}
+
+function emptyConditionalFailure(expr: ts.Expression, kindAliases: ReadonlySet<string>): string | undefined {
+  const cur = unwrapParens(expr)
+  if (!ts.isConditionalExpression(cur)) return undefined
+  const comparison = kindComparison(cur.condition, kindAliases)
+  if (comparison === undefined) return undefined
+  const failureBranch = comparison.value === 'ok'
+    ? (comparison.op === '===' ? cur.whenFalse : cur.whenTrue)
+    : (comparison.op === '===' ? cur.whenTrue : cur.whenFalse)
+  return emptyBranchText(failureBranch)
 }
 
 function readFailOpenExemption(
@@ -1387,7 +1404,7 @@ export function collectFailOpenCollapses(
             : undefined
         if (branch !== undefined) {
           const ifLine = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-          for (const ret of returnedEmptiesInStatement(branch)) recordCollapse(ret, ifLine)
+          for (const ret of returnedEmptiesInStatement(branch, kindAliases)) recordCollapse(ret, ifLine)
         } else if (
           sense === 'ok'
           && node.elseStatement === undefined
@@ -1403,7 +1420,7 @@ export function collectFailOpenCollapses(
           for (let i = index + 1; i < siblings.length; i += 1) {
             const sibling = siblings[i]
             if (sibling === undefined) continue
-            for (const ret of returnedEmptiesInStatement(sibling)) recordCollapse(ret, ifLine)
+            for (const ret of returnedEmptiesInStatement(sibling, kindAliases)) recordCollapse(ret, ifLine)
           }
         }
       } else if (ts.isSwitchStatement(node) && isKindReadResultExpression(node.expression, kindAliases)) {
@@ -1416,7 +1433,7 @@ export function collectFailOpenCollapses(
             if (caseVal === 'ok' || caseVal === 'absent') continue
             const clauseLine = sf.getLineAndCharacterOfPosition(clause.getStart(sf)).line + 1
             for (const stmt of clause.statements) {
-              for (const ret of returnedEmptiesInStatement(stmt)) recordCollapse(ret, clauseLine)
+              for (const ret of returnedEmptiesInStatement(stmt, kindAliases)) recordCollapse(ret, clauseLine)
             }
           }
         }

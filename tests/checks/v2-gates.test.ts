@@ -532,6 +532,8 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
       // Local alias and destructuring must not hide the same ReadResult decision.
       ["function f(r: any) { const kind = r.kind; if (kind !== 'ok') return []; return r.value }\n", '[]'],
       ["function f(r: any) { const { kind } = r; if (kind !== 'ok') return []; return r.value }\n", '[]'],
+      ["function f(r: any) { if (r.kind === 'ok') return r.value; return r.kind === 'absent' ? [] : r.value }\n", '[]'],
+      ["function f(r: any) { const kind = r.kind; if (kind === 'ok') return r.value; return kind === 'absent' ? [] : r.value }\n", '[]'],
     ] as const) {
       const hits = collectFailOpenCollapses([{ path: file, text }], today)
       expect(hits, text).toHaveLength(1)
