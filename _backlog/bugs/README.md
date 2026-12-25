@@ -29,10 +29,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-1090](BUG-1090-checks-v2-gates-timeout-under-load.md) | P2 | gate | 排查中 | 共享主机负载下 test:checks 的 v2-gates 一例 116s 超时，单文件重跑 65/65 通过 |
-| [BUG-1089](BUG-1089-j12-double-click-single-flight-has-no-assertion.md) | P2 | e2e | 排查中 | J12 的「double-click single-flight」只记绿没有断言，元素缺失也照样 ok |
-| [BUG-1087](BUG-1087-walk-dirty-session-reference-released.md) | P1 | e2e | 排查中 | walk:dirty 专席 1v1 后回主场失败（session reference is released），reader/geometry 级联失败 |
-| [BUG-1088](BUG-1088-matters-corrupt-state-silent-empty.md) | P1 | e2e | 排查中 | matters.json 损坏重启后状态 API 200 返回 matters: []，界面静默空账 |
 
 
 

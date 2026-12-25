@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-25
 source: e2e
@@ -8,7 +8,7 @@ classes: [M4]
 
 # BUG-1088：matters.json 损坏重启后状态 API 200 返回 matters: []，界面静默空账
 
-> 严重级别：P1（用户事项整表静默消失，无任何错误提示）｜发现：2026-12-25（e2e）｜状态：排查中
+> 严重级别：P1（用户事项整表静默消失，无任何错误提示）｜发现：2026-12-25（e2e）｜状态：已修 ｜ 审查：agent — 修在 state 投影 + client 错误态；host spec 与 SC-01 双证 ｜ 去向：none
 
 ## 抓法
 
@@ -44,3 +44,20 @@ Story Charter SC-01（M4 fail-closed）的隔离 e2e pilot：dirty-seed 世界�
 - 方案 A：`state-and-seat.ts` 加 `mattersError: true`（与 `growthProposalsError` 同形），客户端显示可读的损坏提示并保留空态降级。代价：要补 client UI + 测试。
 - 方案 B：`reloadMattersAndBindings` 保留 `loadMatters` 的 kind，在 state 投影里出错误；同时确认写侧仍拒绝覆盖。
 - 方案 C：把 `matters.json` 损坏当 `absent` 自动重建（否决：会静默丢账）。
+
+## 修好定义
+
+- 值域：`matters.json` 为 `ok`/`absent` 时 `mattersError` 不出现；`corrupt`/`escaped`/`unreadable` 时 `mattersError: true`（host spec 断言）。状态仍 200 带旗标，不是 500。
+- 表示：旗标只看 `loadMatters` 的 `kind`（`!== 'ok' && !== 'absent'`）；`matters` 数组仍是 host 缓存（损坏时 `[]`），旗标与空列表同时存在。
+- 时序：损坏 → host 重启 → 读 state → `mattersError: true` → 看板显示「事项账本读取失败；已保存的事项暂时不显示。」+「重试加载」；损坏字节保持原样；写侧 `commitMatter` 仍拒覆盖。
+- 相反证据：`tests/host/growth-state-projection-invariants.spec.ts`（`growthProposalsError` 同形先例）；`reloadMattersAndBindings` 的 `loaded.kind === 'ok' ? loaded.value : []` 折叠是原缺陷；`commitMatter` 已拒绝覆盖。
+- 升维：根因是 host→state 的读投影把 `corrupt` 折叠成 `[]`；修在投影 + 客户端错误态，不是再加 E2E。新增 `tests/host/matters-state-projection-invariants.spec.ts`（host 级）作为最早拦截层。
+- L1重构：把 `loadMatters` 的读结果显式投影为 `mattersError` 状态旗标（`state-and-seat.ts`），client snapshot 透传，看板在 `mattersError` 时出 `dsha-board-matters-error` 错误提示；同形于 `growthProposalsError`。
+
+## 修复落地证据
+
+- 修复：`state-and-seat.ts` 读 `loadMatters(host.dataDir)` → `mattersError`；`api.ts` snapshot 透传（EMPTY_STATE false）；`action-board.tsx` 在 `mattersError` 时显示 `dsha-board-matters-error`（「事项账本读取失败；已保存的事项暂时不显示。」+「重试加载」）。
+- 新 host spec：`tests/host/matters-state-projection-invariants.spec.ts` 1 passed（105.95s，含 import）。
+- 端到端复验 SC-01（修后）：`errorKeys` 含 `mattersError`；DOM 出现「事项账本读取失败；已保存的事项暂时不显示。」；`mattersCount` 0；`ledgerUnchanged` true。
+- `pnpm typecheck` 5/5；`pnpm lint` 0；`pnpm cdp:journeys` 12/12。
+- 审查：agent — 修在 state 投影 + client 错误态；host spec 与 SC-01 双证。

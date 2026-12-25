@@ -661,6 +661,14 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                   </button>
                 </div>
               ) : null}
+              {state.mattersError === true ? (
+                <div className={styles.boardEmpty} role="alert" data-testid="dsha-board-matters-error">
+                  <span>{tr('事项账本读取失败；已保存的事项暂时不显示。', 'Matters ledger could not be read; saved matters are hidden.', lang)}</span>
+                  <button type="button" className={styles.boardClearBtn} onClick={() => { void store.refresh() }}>
+                    {tr('重试加载', 'Retry', lang)}
+                  </button>
+                </div>
+              ) : null}
               {lifecycle.phase === 'idle' || lifecycle.phase === 'booting' ? (
                 <div className={styles.boardEmpty} aria-live="polite" data-testid="dsha-board-loading">
                   {tr('正在加载看板…', 'Loading board…', lang)}

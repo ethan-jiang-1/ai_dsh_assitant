@@ -589,21 +589,47 @@ try {
     const hasProgressTab = await browser.evaluate('(() => [...document.querySelectorAll(\'[role="tab"], button\')].some(el => (el.textContent || \'\').trim() === \'进展与成果\'))()')
     if (hasProgressTab !== true) {
       const composerSel = '[data-composer-input][contenteditable="true"], [contenteditable="true"]'
-      const rect = asRecord(await browser.evaluate(`(() => {
-        const el = document.querySelector(${JSON.stringify(composerSel)})
-        if (!(el instanceof HTMLElement)) return null
-        const r = el.getBoundingClientRect()
-        return { x: Math.round(r.left + Math.max(8, r.width / 2)), y: Math.round(r.top + Math.max(8, r.height / 2)) }
-      })()`))
-      if (rect !== undefined && typeof rect.x === 'number' && typeof rect.y === 'number') {
-        await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1 })
-        await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1 })
+      const prompt = '汇报当前待办'
+      const tabReady = '[...document.querySelectorAll(\'[role="tab"], button\')].some(el => (el.textContent || \'\').trim() === \'进展与成果\')'
+      const deadline = Date.now() + 15_000
+      let landed = false
+      while (Date.now() < deadline && !landed) {
+        const rect = asRecord(await browser.evaluate(`(() => {
+          const el = document.querySelector(${JSON.stringify(composerSel)})
+          if (!(el instanceof HTMLElement)) return null
+          const r = el.getBoundingClientRect()
+          return { x: Math.round(r.left + Math.max(8, r.width / 2)), y: Math.round(r.top + Math.max(8, r.height / 2)) }
+        })()`))
+        if (rect !== undefined && typeof rect.x === 'number' && typeof rect.y === 'number') {
+          await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1 })
+          await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1 })
+        }
+        // BUG-1087 follow-up: a lost pointer focus drops Input.insertText; focus through the DOM and
+        // verify the text landed before sending (same retry shape as the frozen journeys).
+        await browser.evaluate(`(() => {
+          const el = document.querySelector(${JSON.stringify(composerSel)})
+          if (!(el instanceof HTMLElement)) return false
+          el.focus()
+          const sel = window.getSelection()
+          if (sel) { const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); sel.removeAllRanges(); sel.addRange(r) }
+          return document.activeElement === el
+        })()`)
         await waitForFrames(2)
-        await browser.send('Input.insertText', { text: '汇报当前待办' })
-        await waitForDom(
-          `(document.querySelector(${JSON.stringify(composerSel)})?.textContent || '').includes('汇报当前待办')`,
-          3_000,
-        )
+        await browser.evaluate(`(() => {
+          const el = document.querySelector(${JSON.stringify(composerSel)})
+          if (!el) return false
+          el.focus(); document.execCommand('selectAll', false); document.execCommand('delete', false); return true
+        })()`)
+        await browser.send('Input.insertText', { text: prompt })
+        await waitForFrames(2)
+        landed = await browser.evaluate(`(document.querySelector(${JSON.stringify(composerSel)})?.innerText || '').includes(${JSON.stringify(prompt)})`) === true
+        if (!landed) {
+          await browser.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(composerSel)}); if (!el) return false; el.focus(); document.execCommand('insertText', false, ${JSON.stringify(prompt)}); return true })()`)
+          await waitForFrames(2)
+          landed = await browser.evaluate(`(document.querySelector(${JSON.stringify(composerSel)})?.innerText || '').includes(${JSON.stringify(prompt)})`) === true
+        }
+      }
+      if (landed) {
         const clickedSend = await browser.evaluate(`(() => {
           const btn = document.querySelector('button[aria-label="发送消息"], button[aria-label="Send message"], button[aria-label="排队发送"], button[aria-label="Send"]')
           if (btn instanceof HTMLButtonElement && !btn.disabled) { btn.click(); return true }
@@ -613,10 +639,7 @@ try {
           await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
           await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
         }
-        await waitForDom(
-          '[...document.querySelectorAll(\'[role="tab"], button\')].some(el => (el.textContent || \'\').trim() === \'进展与成果\')',
-          15_000,
-        )
+        await waitForDom(tabReady, 20_000)
         await waitForDom('document.querySelector(\'[data-dsha-dock-pill]\') !== null', 5_000)
         await waitForFrames(3)
       }
@@ -1107,8 +1130,15 @@ try {
   for (const testId of Array.isArray(seatIds) ? seatIds.slice(0, 4) : []) {
     const opened = await clickAndWait(clickTestIdPrefix(String(testId)))
     if (opened?.ok !== true) continue
+    // BUG-1087: switching sessions before the seat surface is actually loaded retires the native
+    // Sidebar Session reference while its `ready` is still pending → console.error. Wait for the
+    // specialist surface + hero before checking or switching again.
+    await waitForDom('document.documentElement.dataset.dshaSurface === "specialist"', 10_000)
+    await waitForDom('document.querySelector(\'[data-testid="dsha-hero-seat"], [data-testid="dsha-specialist-onboarding"]\') !== null', 10_000)
+    await waitForFrames(2)
     if (await browser.evaluate('document.querySelector(\'[data-testid="dsha-specialist-onboarding"]\') !== null') === true) break
     await clickAndWait(clickText('我的幕僚', NAV, false))
+    await waitForDom('document.querySelector(\'[data-testid="dsha-cabinet-panel"]\') !== null', 5_000)
   }
   if (await browser.evaluate('document.querySelector(\'[data-testid^="dsha-hero-seat"], [data-testid="dsha-hero-wrap"]\') !== null') === true) {
     await check(seat, 'hero-grid-single-row', heroProbe)
@@ -1125,10 +1155,22 @@ try {
   closeStep(seat)
 
   // Matter view: reachable when the home has at least one active matter.
+  // BUG-1087: a click that returns without the primary lobby actually rendered used to leak the
+  // specialist surface into the reader/geometry steps. Wait for the surface, fall back once, then
+  // fail loud instead of cascading.
+  const waitPrimaryLobby = (): Promise<boolean> => waitForDom('document.documentElement.dataset.dshaSurface === "lobby"', 10_000)
   const backPrimary = await clickAndWait(clickExactTestId('dsha-home-anchor'))
-  if (backPrimary?.ok !== true) {
-    const byName = await clickAndWait(clickText(typeof primaryNavName === 'string' && primaryNavName !== '' ? primaryNavName : '私人主理人', NAV, false))
-    if (byName?.ok !== true) await clickAndWait(clickText('私人主理人', NAV, false))
+  let backPrimaryOk = await waitPrimaryLobby()
+  if (!backPrimaryOk) {
+    await clickAndWait(clickText(typeof primaryNavName === 'string' && primaryNavName !== '' ? primaryNavName : '私人主理人', NAV, false))
+    backPrimaryOk = await waitPrimaryLobby()
+  }
+  if (!backPrimaryOk) {
+    await clickAndWait(clickText('私人主理人', NAV, false))
+    backPrimaryOk = await waitPrimaryLobby()
+  }
+  if (!backPrimaryOk) {
+    throw new Error(`walk: could not return to the primary lobby after the seat loop (backPrimary=${JSON.stringify(backPrimary ?? null)})`)
   }
   const hasBoardMatter = await browser.evaluate('document.querySelector(\'[data-testid^="dsha-board-open-"]\') !== null') === true
   const matter = newStep('专事 · 进展与成果与交接轨', { optional: !hasBoardMatter })

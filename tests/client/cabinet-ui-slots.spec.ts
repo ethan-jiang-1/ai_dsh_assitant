@@ -2118,6 +2118,16 @@ describe('Phase 3 native desktop UI slots', () => {
     const betaOpt = [...mPri.el.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes('财务与数据官')) as HTMLButtonElement
     await act(async () => { betaOpt.click(); await Promise.resolve(); await Promise.resolve() })
     expect(intentCalls.at(-1)).toEqual({ sessionId: 'sess-alpha', delegateSeatId: 'advisor-beta' })
+
+    // BUG-1089: two synchronous clicks on the same depth toggle must single-flight (one POST).
+    intentCalls.length = 0
+    await act(async () => { deepBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(intentCalls).toHaveLength(1)
+    intentCalls.length = 0
+    await act(async () => { quickBtn.click(); quickBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(intentCalls).toHaveLength(1)
+    expect(intentCalls[0]).toMatchObject({ sessionId: 'sess-alpha', depthMode: 'quick' })
+
     mPri.unmount()
   })
 

@@ -156,13 +156,13 @@
 | `shell.overlay` | `packages/dsh-smart-assistant/src/client/contract/primitives.tsx:801` |
 | `sidebar.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:171` |
 | `sidebar.brand.name` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:172` |
-| `sidebar.footer.action` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:1021` |
+| `sidebar.footer.action` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:1029` |
 | `sidebar.right.pane.tab` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:370`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:371` |
 | `sidebar.right.pane.tab.title` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:372`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:373` |
 | `sidebar.right.tab.guide` | `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:374`, `packages/dsh-smart-assistant/src/client/reader/reader-tab.tsx:376` |
 | `sidebar.session.row.hover` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:916` |
 | `sidebar.session.row.leading` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:915` |
-| `sidebar.workspaces` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:1020` |
+| `sidebar.workspaces` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:1028` |
 | `sidebar.workspaces.session.menu.item` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:917`, `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:918` |
 | `tool.call.toolview` | `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:486`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:487` |
 

@@ -92,6 +92,7 @@ export interface CabinetStateSnapshot {
   seatBlankById?: Readonly<Record<string, boolean>>
   primaryTopicSessionIds?: readonly string[]
   matters?: readonly MatterRecord[]
+  mattersError?: boolean
   turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>
   activeDispatches?: readonly DispatchRecord[]
   recentDispatches?: readonly DispatchRecord[]
@@ -197,6 +198,7 @@ const EMPTY_STATE: CabinetStateSnapshot = {
   schedulesError: false,
   primaryTopicSessionIds: [],
   matters: [],
+  mattersError: false,
   turnIntentBySession: {},
   activeDispatches: [],
   recentDispatches: [],

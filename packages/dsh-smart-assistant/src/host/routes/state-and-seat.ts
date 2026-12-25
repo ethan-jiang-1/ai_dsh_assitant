@@ -24,6 +24,7 @@ import {
   expandHomePrefix,
   isForbiddenAuthorizedDir,
   loadConflicts,
+  loadMatters,
   readIfcAuditEntries,
   resolveCanonicalSync,
   resolveEffectiveCapabilities,
@@ -351,6 +352,10 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const seatBlankById: Record<string, boolean> = {}
   const primaryTopicSessionIds: string[] = []
   const matters = host.getMatters()
+  // BUG-1088: a corrupt matters.json must not read as an empty account. `host.getMatters()` is the
+  // in-memory projection ([] on a failed reload); the read result is the honest source for the flag.
+  const loadedMatters = loadMatters(host.dataDir)
+  const mattersError = loadedMatters.kind !== 'ok' && loadedMatters.kind !== 'absent'
   const matterSessionIds = new Set(matters.map(m => m.sessionId))
   const boundSessionIds = new Set(
     manifest.seats
@@ -511,6 +516,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     seatBlankById,
     primaryTopicSessionIds,
     matters,
+    ...(mattersError ? { mattersError: true } : {}),
     turnIntentBySession: host.getAllTurnIntents(),
     activeDispatches,
     recentDispatches,

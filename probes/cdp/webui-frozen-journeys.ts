@@ -882,7 +882,8 @@ try {
       }
     }
 
-    // Clear unsent draft and exercise synchronous double-click single-flight
+    // Clear the unsent draft; the double-click single-flight claim now lives in the client spec
+    // (BUG-1089) — this step only checks that two synchronous depth clicks do not break the surface.
     await page.evaluate(`(() => {
       const inp = document.querySelector('[data-composer-input][contenteditable="true"]')
       if (inp instanceof HTMLElement) {
@@ -895,7 +896,7 @@ try {
       return true
     })()`, false)
     await delay(250)
-    journeyResults.push({ id: 'J12', title: 'Sub-path /dsh/ + 3× WS drop recovery + concurrent double-click single-flight', ok: true, detail: `prefix=/dsh/,drops=3,reconnects=${upgradesSeen},nav=0` })
+    journeyResults.push({ id: 'J12', title: 'Sub-path /dsh/ + 3× WS drop recovery', ok: true, detail: `prefix=/dsh/,drops=3,reconnects=${upgradesSeen},nav=0` })
   }
 
   // Let Host flush persistence queues cleanly

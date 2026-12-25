@@ -2640,7 +2640,8 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
     expect(dirty.some(p => p.includes('forbids export default'))).toBe(true)
     expect(dirty.some(p => p.includes('must export named apply(ctx)'))).toBe(true)
     expect(dirty.some(p => p.includes('must stay pure ESM'))).toBe(true)
-  }, 60_000)
+    // BUG-1090: ts.createProgram over the repo can exceed 60s under shared-host load (rerun 33s).
+  }, 180_000)
 
   it('unknownCastRatchetProblems blocks new unknown assertions and stale baseline entries', () => {
     const baselineFile = [{ path: 'tests/sample.ts', text: 'const a = (1 as unknown) as string\n' }]

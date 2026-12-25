@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-25
 source: e2e
@@ -8,7 +8,7 @@ classes: [未归类]
 
 # BUG-1087：walk:dirty 专席 1v1 后回主场失败（session reference is released），reader/geometry 级联失败
 
-> 严重级别：P1（CI 阻塞的 walk:dirty 失败）｜发现：2026-12-25（e2e）｜状态：排查中
+> 严重级别：P1（CI 阻塞的 walk:dirty 失败）｜发现：2026-12-25（e2e）｜状态：已修 ｜ 审查：agent — 读码确认 DSH SidebarSessionViews release 竞态 + walk 不等 surface 就切席；修后 walk 3/3 绿 ｜ 去向：none
 
 ## 抓法
 
@@ -42,3 +42,19 @@ classes: [未归类]
 - 方案 A（先确认）：在 `openPrimaryAssistant` 加失败回退（`store.openSeatDirect(primary.id)`）或处理 released session；先确认这是不是产品 bug。
 - 方案 B（测试侧）：walk 点 home anchor 后等待主理人 surface；失败即记录明确错误，不把错状态带进后续步骤。
 - 方案 C：若确认是 DSH 原生 reference 失效，转上游 / 适配层绕行。
+
+## 修好定义
+
+- 值域：`data-dsha-surface` 三值 `lobby | specialist | matter`；点开专席后等 `specialist` + seat hero（`dsha-hero-seat` / `dsha-specialist-onboarding`）再检查/切换；回主场等 `lobby`，回不去就带 `backPrimary` 诊断 throw，不再把专席 surface 带进 reader/geometry。
+- 表示：就绪判据是 `document.documentElement.dataset.dshaSurface` 与 seat hero 元素；不是固定 sleep。
+- 时序：点 seat → 等 specialist + hero → 看 onboarding → 回「我的幕僚」→ 下一个 seat；循环结束点 `dsha-home-anchor` → 等 lobby → 失败则按名导航重试 → 仍失败 fail-loud。原实现 clickAndWait 只等 3 帧。
+- 相反证据：`SidebarSessionViews.select()`（vendor `ui-sidebar-right/src/client/session-views.ts`）每次前景会话变化都会淘汰旧 view；旧 view 的 `reference.ready` 仍 pending 时 release 会 reject → `SidebarSessionView` 打 `console.error('Sidebar Session opening failed:', ...)`（vendor `session-view.ts:34`）。原 walk 的 seat 循环不等 surface 就切下一个；`openPrimaryAssistant` 的返回值也没被消费。
+- 升维：不是产品缺陷（DSH 原生在快速切换时会打这个 console.error），也不改 vendor。把「切席/回主场」做成显式就绪等待 + fail-loud，而不是加 sleep 或吞 console。
+- 证据：修后 `pnpm walk:dirty` green（`run-WRiIMJ`，1m06s）；typecheck 5/5、lint 0。
+
+## 修复落地证据
+
+- 修复 1（seat 切换就绪）：`probes/cdp/webui-ux-walk.ts` seat 循环点开专席后等 `data-dsha-surface === "specialist"` + seat hero/onboarding 再检查/切换；回「我的幕僚」等 cabinet panel；循环后 `dsha-home-anchor` → 等 `data-dsha-surface === "lobby"` → 按名导航重试 → 仍失败 fail-loud。
+- 修复 2（复验时发现 composer 发送仍会丢字）：把 frozen journey 的「DOM focus + 验字 + execCommand fallback + 重试」形状搬进 dirty walk 的「汇报当前待办」发送（之前只 click 一次 + insertText + 不等落字）。两次修后失败（run-0wRLL4 / run-1TrNDt）的 session 日志均无「汇报当前待办」→ 确认是丢字而非 replay。
+- 绿：修后 `pnpm walk:dirty` 3/3 green（run-Z04qth 1m43s / run-OOhQiV / run-eSH44J）；更早的 run-WRiIMJ 也绿。`pnpm cdp:journeys` 12/12（2m15s）；`pnpm typecheck` 5/5（106.94s）；`pnpm lint` 0。
+- 审查：agent — 读码确认 DSH `SidebarSessionViews.select()` 的 release 竞态 + walk 不等 surface 就切席；修后 3/3 绿。
