@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261225-story-driven-e2e-exploration-and-downshift](261225-story-driven-e2e-exploration-and-downshift.md) | Task | 推敲中 | Story Charter 端到端探索 + E2E 下沉试点 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

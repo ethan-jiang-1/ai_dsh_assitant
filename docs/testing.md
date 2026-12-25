@@ -127,6 +127,13 @@
 3. **分级提交前 fresh-context 对抗复核**：触及高危面或 P0/P1 修复时，提交前按 [commit-adversarial-review](../.agents/skills/commit-adversarial-review/SKILL.md) 另起无作者上下文的只读 subagent，仅喂 `git diff` + 合同 + 调用方，执行 4 枪证伪（正常路径回归 / 同源漏改表面 / 边界与嵌套反例 / fault-enforcing 断言审计）。纯文档、样式与文案改动豁免。
 4. **小提交与二犯必重构**：避免把数十个无关缺陷打包进单个提交；同一根因类第二次出现缺陷时，禁止再叠 `if` 补丁，必须重构其模型或单一事实源。
 
+### 端到端探索与下沉（2026-12-25 Story Charter pilot）
+
+- **探索与回归分轨**：Story Charter 探索是低频、隔离（`runtime/e2e/`）、**不进 PR 阻断门**的通道；探索发现用 `BUG-NNN`（`source: e2e`）留证，再按五级台阶下沉成确定性资产。PR 阻断门仍零 LLM。
+- **下沉优先**：新增 E2E 断言前先回答「为什么更低一层看不见这个失败类」；能落到 core spec / host / client happy-dom / in-process boot 的，不留在 CDP。J1–J12 的审计见 2026-12-25 Story Charter pilot 记录。
+- **冷启动就绪是显式边界**：onboarding 退场期 `#root` 仍 `inert`；CDP 入口在点 composer / 开菜单前必须 `waitForAppInteractive()`（`probes/cdp/app-ready.ts`），不要用固定 delay 赌（BUG-1085 / BUG-1086）。
+- **BUG 卡记「最早可拦截层」**：探索发现的缺陷写清本来该由哪一层接住；找到就补那一层的确定性资产（例：BUG-1088 → host 状态投影的 `mattersError`），找不到就写为什么只能 E2E。
+
 ## 六、按插件类型选级
 
 | 本仓面 | 类型 | 必选台阶 | 当前载体 |
