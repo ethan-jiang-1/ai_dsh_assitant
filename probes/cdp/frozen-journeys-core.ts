@@ -12,6 +12,7 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchCdpBrowser, type CdpRequestRecord, type CdpSendResponse, type ColorSchemePreference } from './cdp-driver.ts'
+import { waitForAppInteractive } from './app-ready.ts'
 import { asRecord, asRecordList } from './probe-utils.ts'
 
 export interface ReplayChunk extends Record<string, unknown> {
@@ -658,11 +659,7 @@ export async function dismissFirstRunNotice(page: FrozenCdpPage): Promise<'dismi
     if (status === 'clicked') { clicked = true; break }
     await delay(120)
   }
-  await page.waitFor(
-    'const root = document.getElementById(\'root\'); return root !== null && !root.hasAttribute(\'inert\')',
-    'app root interactive (not inert)',
-    15_000,
-  )
+  await waitForAppInteractive(page, 15_000)
   return clicked ? 'dismissed' : 'absent'
 }
 

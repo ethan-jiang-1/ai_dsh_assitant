@@ -42,6 +42,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launchCdpBrowser, type CdpBrowserHandle } from './cdp-driver.ts'
+import { waitForAppInteractive } from './app-ready.ts'
 import { asRecord, waitForCondition } from './probe-utils.ts'
 import { registerProbeTeardown, startProbeService, stopStaleProbeServices, type StartedProbeService } from './probe-service.ts'
 import {
@@ -569,6 +570,10 @@ try {
       await waitFrames(2)
     }
   })()`)
+
+  // Onboarding keeps #root inert through its exit fade; a CDP click on the composer while inert is
+  // lost and the inserted text goes nowhere (BUG-1086). Wait for the shared readiness boundary.
+  await waitForAppInteractive(activeBrowser())
 
   const primaryNavName = await browser.evaluate(`(async () => {
     try {
