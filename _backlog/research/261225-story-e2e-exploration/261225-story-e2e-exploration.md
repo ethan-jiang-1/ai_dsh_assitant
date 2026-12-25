@@ -30,7 +30,43 @@ intent: Story Charter 端到端探索 pilot 的设计、执行记录与下沉审
 
 ## Story Charter（先写后跑）
 
-（待填）
+> 以下 4 条在跑之前写定；来源是 `docs/contracts/*.md` 与错误类别账本，不是现行实现。`derived_from_sut_code: false`。
+
+### SC-01 · 账本损坏后重新打开幕僚台（M4 fail-closed）
+
+- **前置状态**：隔离 e2e home 有 2 个活跃事项（`matters.json` 合法），应用已进入主理人首屏。
+- **动作**：① 模拟断电把 `cabinet/shared/matters.json` 写坏（截断 / 非法 JSON）；② 刷新页面，看左栏「手头的事」与主屏；③ 再尝试一次会写 matters 的操作（例如打开一个事项后归档）。
+- **前端可见预期**：出现可读的损坏提示 / 错误态，不把损坏显示成「没有事项」。
+- **后端只读真态**：`api/cabinet.state` 的 `matters` 不是静默空数组，或响应带错误；`matters.json` 的损坏字节不被空快照覆盖。
+- **对抗变体**：`matters.json` 为 `null`、`[]`、合法 JSON 但 `matters` 字段不是数组。
+- **依据**：data-model「matters.json 六档状态」+ M4「损坏账本/解析失败 fail-open 静默回落」历史类；`commitMatter` 已有拒绝覆盖的读码线索。
+
+### SC-02 · 两个窗口改同一条记忆（M7 乐观锁）
+
+- **前置状态**：`USER.md` 有一条可编辑记忆；同一 e2e home 开两个页面。
+- **动作**：① 窗口 A 改这条并保存；② 窗口 B 仍持旧 revision 改同一条并保存。
+- **可见预期**：B 收到冲突提示 / 可重载，不是静默覆盖。
+- **领域真态**：最终 `USER.md` 不存在未提示的丢失更新。
+- **对抗变体**：B 在 A 保存后立刻再保存；A 连续保存两次。
+- **依据**：data-model「`revision` 乐观并发锁」+ M7。
+
+### SC-03 · 空收件箱的 desk-inbox 例程「立即试跑」（M9 时序/副作用）
+
+- **前置状态**：`routines.json` 里一条 `trigger: desk-inbox` 的例程；`desk/inbox/` 为空。
+- **动作**：① 打开例行面板；② 点「立即试跑」；③ 再点一次。
+- **可见预期**：提示「收件箱当前为空」，不启动专席。
+- **领域真态**：不新增专席会话 / 运行记录；`lastTrigger` 是空收件箱的手动试跑。
+- **对抗变体**：inbox 里放一个空文件后再试跑。
+- **依据**：data-model「desk-inbox 类例程在 inbox/ 为空时不唤醒专席」。
+
+### SC-04 · 归档带待拍板项的事项（M9 / M11）
+
+- **前置状态**：dirty seed 的 active 事项 `mat-dirty-q4` 带 1 个 `pendingItem`；左栏「等你拍板」计数 1。
+- **动作**：① 在事项卡点「办完归档」；② 展开「已归档」并重新打开该事项。
+- **可见预期**：归档后「等你拍板」计数下降、不再出现在「手头的事」；恢复后计数回来。
+- **领域真态**：`matters.json` status 与 `pendingItems` 一致，`api/cabinet.state` 的活跃事项不含它。
+- **对抗变体**：归档后刷新页面；归档后立刻点另一个事项。
+- **依据**：product P1 / data-model 状态机。
 
 ## 探索记录
 
