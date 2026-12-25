@@ -70,7 +70,25 @@ intent: Story Charter 端到端探索 pilot 的设计、执行记录与下沉审
 
 ## 探索记录
 
-（待填）
+### SC-01 · 账本损坏后重开（2026-12-25）
+
+- 第 1 次（错误方法）：只 `page.reload()`，host 进程没重启，`matters` 仍 3 条 —— 读的是内存缓存，没测到损坏路径。作废。
+- 第 2 次（正确）：停 host → 把 `shared/matters.json` 写坏 51 字节 → 重启 host → 新页面。
+  - 损坏前：HTTP 200，matters 3，errorKeys []。
+  - 损坏后：HTTP 200，matters 0，errorKeys []；DOM 无错误字样；左栏「手头的事」消失；文件未被覆盖。
+  - 判定：静默空账 → **BUG-1088**（P1，source: e2e，M4，排查中）。
+  - 报告：`runtime/tmp/scratch/story-pilot/out/sc01-report.json`；现场 `runtime/e2e/runs/story-sc01-20261225075903-fp59Nr`。
+- 这条发现的最早可拦截层是 host 状态投影（`mattersError`）+ 客户端错误态；后续该补 host spec，而不是加 E2E。
+
+### 跑现有 E2E 门禁时的附带发现（同一轮，非 Story Charter）
+
+- BUG-1085（已修归档）：`pnpm e2e` J6 在 onboarding 退出期 inert 下菜单被关；默认 nice 12 次 9 次失败；修后 3/3 绿。
+- BUG-1086（已修归档）：`pnpm walk:dirty` 冷启动点 composer 丢字；共享 `waitForAppInteractive()`；红 3/3 → 绿。
+- BUG-1087（排查中）：walk:dirty 专席 1v1 后回主场失败 / session reference released。
+
+### SC-02 / SC-03 / SC-04
+
+尚未执行（下一轮）。
 
 ## 下沉审计
 
