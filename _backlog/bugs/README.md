@@ -8,7 +8,7 @@
 
 **成组修，成组收。** 同一机制的活跃 bug 先合成一组（分组法见 [`bug-to-fix`](../methods/bug-to-fix.md) §2）：一次 change 共享一个 owner 修复，每张卡仍各自带复现与 `## 修好定义`；修好后同 change 一起归档（[`AGENTS` 收口节](../AGENTS.md#收口即归档)）。不同机制不硬凑一组。
 
-**下一个缺陷号**：已分配到 BUG-1090，Next BUG ID = 1091。**日常报 bug 只需直接读取并自增这一行的 `Next BUG ID`**（绝不需要打开或修改 `_backlog/_archive/ledger.json`，也无需翻扫归档目录）；本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md)、[`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 与 `_backlog/_archive/ledger.json`（已出树冷水位线 `watermark.maxPrunedBugId`）四者取最大号加一，是 `pnpm verify`（Gate 15）在校验阶段自动执行的防回退兜底；`ledger.json` 仅在定期执行 `pnpm backlog:gc -- --apply` 时原子更新。编号是十进制整数、不设位数上限：`<编号>` 越过 999 后照常进四位（BUG-999 的下一张就是 BUG-1000），文件名、索引行与 Gate 15 校验一律按整数值比对，无三位封顶、无翻号或重排动作。
+**下一个缺陷号**：已分配到 BUG-1091，Next BUG ID = 1092。**日常报 bug 只需直接读取并自增这一行的 `Next BUG ID`**（绝不需要打开或修改 `_backlog/_archive/ledger.json`，也无需翻扫归档目录）；本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md)、[`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 与 `_backlog/_archive/ledger.json`（已出树冷水位线 `watermark.maxPrunedBugId`）四者取最大号加一，是 `pnpm verify`（Gate 15）在校验阶段自动执行的防回退兜底；`ledger.json` 仅在定期执行 `pnpm backlog:gc -- --apply` 时原子更新。编号是十进制整数、不设位数上限：`<编号>` 越过 999 后照常进四位（BUG-999 的下一张就是 BUG-1000），文件名、索引行与 Gate 15 校验一律按整数值比对，无三位封顶、无翻号或重排动作。
 
 ## 来源分类
 
@@ -29,6 +29,7 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
+| [BUG-1091](BUG-1091-shared-host-load-full-check-flakes.md) | P2 | gate | 排查中 | 共享主机重负载下全量 check 每次 1–2 例不同测试 flake，单文件重跑均绿 |
 
 
 
