@@ -43,6 +43,7 @@ Trigger: two or more active bug cards share a suspected mechanism, contract fami
 2. **Group by mechanism, not file or wave.** Test the grouping by checking whether one single rule/owner fix makes every member's reproduction pass. Split out any card with a different contract or requiring `等人拍板`.
 3. **One owner fix, per-card regressions.** Fix the shared owner once, but add a distinct regression case naming each card's symptom so every card carries its own red/green proof.
 4. **Non-bugs & duplicates.** Close with `去向：none` and clear reason/pointer; no speculative code edits.
+5. **Close the group as one change.** Once the shared fix and every member's regression are green, flip all fixed cards to `已修` and `git mv` the whole group to `_archive/fixed_bugs/` in the same change, updating both indexes. Any sibling that no longer belongs to the cluster gets its own disposition; never leave a fixed sibling active.
 
 ## 3. Reproduce at the lowest real boundary (`排查中`)
 
@@ -83,7 +84,7 @@ Build the smallest deterministic reproduction at the chosen boundary and run it:
    - The fix establishes a rule whose rationale code, tests, and current docs cannot carry — a class-level boundary, a new single owner, a persistent design rule → `implemented` note in the same change (linked from its live owner doc per Gate 16). A shared-root-cause fix that the tests alone explain is still `none`.
    - Investigation empirically falsifies a tempting workaround, architectural shortcut, or upstream assumption that future sessions would retry → update the owning note's `## Alternatives considered` / `## Negative knowledge`, or emit a `notes/rejected/{class}/` note with a live `docs/` inbound pointer (see [notes/rejected/AGENTS](../../notes/rejected/AGENTS.md) & [issue-to-note](issue-to-note.md)).
    - Deliberate follow-up/re-evaluation threshold → `deferred` pointer in `_backlog/triggers.md`.
-3. **Archive.** Update `status: 已修` (or `待修` if unfixed/non-defect with explicit first-line reason), `git mv` to `_backlog/_archive/fixed_bugs/` (or `suspended_bugs/`), update both indexes, and keep code/tests/guard/note in the same change. Never reopen a closed `已修` card (a recurrence opens a new card referencing the old one).
+3. **Archive.** Update `status: 已修` (or `待修` if unfixed/non-defect with explicit first-line reason), `git mv` to `_backlog/_archive/fixed_bugs/` (or `suspended_bugs/`), update both indexes, and keep code/tests/guard/note in the same change. A bug cluster closes as a group (see §2 step 5): every fixed member archives in this change. Never reopen a closed `已修` card (a recurrence opens a new card referencing the old one).
 
 ## Stop conditions
 

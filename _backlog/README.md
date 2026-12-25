@@ -4,13 +4,19 @@
 
 **backlog 和 notes 不是一条管道，是两个下游。** backlog 把问题想清楚，再把结论路由到 work 或 memory：work 走 proposed/收口卡（切片台账、验收证据、开放 work 在 `_backlog`），memory 走 note 或 trigger。[notes](../notes/README.md) 只接收 memory 那一半；不是每张 issue 都会成为 note。work 由另立收口卡承载时，本卡记下去向即可按关闭条件结束，不等待实施完成；本卡自己转收口卡时，`待落地` 到交付。凡选择了 memory 去向载体（`implemented` / `proposed` / `rejected` note 或 trigger 行），均须与卡归档在同一次改动里落盘（见[关闭条件](#关闭条件)与 [`notes/AGENTS.md`](../notes/AGENTS.md)）。
 
+**收口是完成的一部分。** 触发与完成判据见 [`_backlog/AGENTS.md`](AGENTS.md#收口即归档)。**issue 不是 note**：issue 负责把事做出来并留下证据，note 只接代码、测试与现行文档都解释不了的持久决策理由；准入与收件分别照 [`notes/README.md`](../notes/README.md) 与 [`notes/AGENTS.md`](../notes/AGENTS.md)，路由见 [`issue-to-note`](methods/issue-to-note.md)，默认 `none`。
+
 ## 入场票
 
 **两轨共用一张入场票**：问题清楚（什么情况引出、期望什么结果、怎么算完成）+ 验收手段（决定做的事项按 [验收设计](methods/validation-design.md) 写 `## 验收标准`；缺陷卡在翻到修复就绪前写 `## 修好定义`）。票由格式承载，不由记忆承载——缺了哪半张，卡就还不算立起来。
 
-五道门、状态机、翻转守卫、审查记录与 `去向` = [AGENTS.md](AGENTS.md)；本文件拥有入场票、关闭条件、生命周期与目录约定。推敲步骤按需查 [方法导航](methods/README.md)，路由结论见 [路由结论](methods/issue-to-note.md)。
+五道门、状态机、翻转守卫、审查记录与 `去向` = [AGENTS.md](AGENTS.md)；本文件拥有入场票、关闭条件、生命周期与目录约定，收口触发与出口守卫归 [AGENTS 的收口即归档](AGENTS.md#收口即归档)。推敲步骤按需查 [方法导航](methods/README.md)，路由结论见 [路由结论](methods/issue-to-note.md)。
 
 卡上的状态、方案或建议都不授予实施权限。已由用户授权的工作按授权范围继续，不重复请求批准。**例外（2026-10-12 拍板，带范围）**：修复就绪的缺陷卡自带修复授权——除非该缺陷是 P0，或其修复触及 [缺陷卡规则](bugs/README.md)「修复通道与授权」的例外面，那些翻 `等人拍板` 走本人，或并进问题卡。例外面清单与严重级的消费方都只有一份正文，在那个文件里，此处不重列。
+
+## 调研先行
+
+需要预研、调研、实验才能想清楚的工作，默认先开 [`research/`](research/README.md) 研究题，不先开一张承诺落地的 issue。开题就给研究题一个活消费者——通常是尚在 `推敲中` 的问题卡，或 trigger、方向判据；没有活消费者的 research 不能留在活跃区（Gate 15）。吃透后在题名页 `> 产出的卡：` 显性 promote 成 issue：把那张推敲卡送入 `待落地`，或新开一张落地 issue 并改记历史消费者；结论不是「做」就按[关闭条件](#关闭条件)落 bug、note、rejected、none。不要越过还缺的调研直接写实现。
 
 ## 缺陷怎么走
 

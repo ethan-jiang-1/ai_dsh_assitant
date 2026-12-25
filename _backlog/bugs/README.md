@@ -6,6 +6,8 @@
 
 提交只改这个目录：新建 `BUG-<编号>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
+**成组修，成组收。** 同一机制的活跃 bug 先合成一组（分组法见 [`bug-to-fix`](../methods/bug-to-fix.md) §2）：一次 change 共享一个 owner 修复，每张卡仍各自带复现与 `## 修好定义`；修好后同 change 一起归档（[`AGENTS` 收口节](../AGENTS.md#收口即归档)）。不同机制不硬凑一组。
+
 **下一个缺陷号**：已分配到 BUG-1084，Next BUG ID = 1085。**日常报 bug 只需直接读取并自增这一行的 `Next BUG ID`**（绝不需要打开或修改 `_backlog/_archive/ledger.json`，也无需翻扫归档目录）；本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md)、[`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 与 `_backlog/_archive/ledger.json`（已出树冷水位线 `watermark.maxPrunedBugId`）四者取最大号加一，是 `pnpm verify`（Gate 15）在校验阶段自动执行的防回退兜底；`ledger.json` 仅在定期执行 `pnpm backlog:gc -- --apply` 时原子更新。编号是十进制整数、不设位数上限：`<编号>` 越过 999 后照常进四位（BUG-999 的下一张就是 BUG-1000），文件名、索引行与 Gate 15 校验一律按整数值比对，无三位封顶、无翻号或重排动作。
 
 ## 来源分类

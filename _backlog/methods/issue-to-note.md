@@ -29,6 +29,10 @@ handoffs:
 The work handoff's receiver is the closure/implementation, not the notes shelf. The memory handoff's
 receiver is a future decision-maker reading the note. Neither handoff creates the other's artifact.
 
+**An issue is not a note.** The issue owns the work and its evidence; a note owns only the lasting
+decision rationale that code, tests, and current docs cannot explain. Do not convert the card into a
+note: close the card, and let the conclusion produce the note (or `none`) when the admission test holds.
+
 ## 0. Answer "is a note even needed" before routing
 
 The default destination is `none`; a note is the exception (local provenance: [Note intake owner-first](../../notes/implemented/process/2026-11-30-note-intake-owner-first.md)). Default `none` blocks redundant positive summaries — it **never** blocks durable negative knowledge that prevents future sessions from re-walking a falsified path. Before choosing a `去向`, run the **3-step ADR discovery protocol** (owning `docs/` contract links → scan [`notes/rejected/`](../../notes/rejected/AGENTS.md) & [`_backlog/triggers.md`](../triggers.md) → default-scoped grep of active `notes/` under `.rgignore`), read the hits, then answer **does an existing note already own this decision?**
@@ -120,6 +124,11 @@ requirements are resolved. Keep the remaining evidence gaps and human decisions 
 implementation alone as acceptance. Open acceptance that outlives the note's graduation moves to a live
 work card; the note keeps only a pointer. `可关闭：是` is set only in the archive change; active cards
 stay `可关闭：否`.
+
+Closeout follows [`_backlog/AGENTS.md`](../AGENTS.md#收口即归档): the same change that proves the
+conclusion also archives the card (and a supporting research topic whose last live consumer leaves).
+Do not stop to ask whether to archive; all existing exit guards still apply, including review,
+destination, business acceptance when required, and every repo-designated user-only gate.
 
 **Finish:** another reader can tell what backlog concluded, why, which downstream received it (work and
 memory), which review layer ran or was skipped, and whether the card is closed or exactly what still

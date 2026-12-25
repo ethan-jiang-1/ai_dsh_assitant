@@ -59,7 +59,7 @@ opened: YYYY-MM-DD
 
 ## 关闭或叫停
 
-按 [入口的关闭条件](../README.md#关闭条件) 检查。需要后续处理的，按结论路由到 work（proposed/收口卡）或 memory（note/trigger）；卡上记录结论、`毕业`、`去向` 与审查/跳过。满足条件后，头部写 `可关闭：是` 并在同次改动中归档，不留在活跃清单；卡与去向载体同变更。
+按 [入口的关闭条件](../README.md#关闭条件) 检查。需要后续处理的，按结论路由到 work（proposed/收口卡）或 memory（note/trigger）；卡上记录结论、`毕业`、`去向` 与审查/跳过。满足条件后，头部写 `可关闭：是` 并在同次改动中归档，不留在活跃清单；卡与去向载体同变更。**落地即收口**：完成后按 [`_backlog/AGENTS.md` 的「收口即归档」](../AGENTS.md#收口即归档) 在同次改动里归档，不等用户点名。
 
 - 有结论：用 `git mv` 进 [settled_issues](../_archive/settled_issues/README.md)，`status` 改为 `已结`，状态行补结论、审查与去向。
 - 被用户明确叫停、尚无结论：进 [suspended_issues](../_archive/suspended_issues/README.md)，`status` 改为 `叫停`。重新讨论需要用户明确的新决定。

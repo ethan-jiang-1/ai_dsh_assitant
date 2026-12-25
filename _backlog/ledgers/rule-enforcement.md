@@ -24,7 +24,7 @@
 | L4 | 盲测行为 Eval（概率性轨道专属） |
 | L5 | Prompt / Skill / 规则文档——最末位兜底，跳过它不会有任何东西报错 |
 
-## 根 `AGENTS.md` 十二条硬规则
+## 根 `AGENTS.md` 十四条硬规则
 
 | # | 规则 | 强制手段 | 层 | 已知缺口 / 复发 |
 |---|---|---|---|---|
@@ -40,6 +40,8 @@
 | 10 | 入库边界 / 仓根闭集 | Gate 11 `rootLayoutProblems` + `trackedContentProblems` | L2 | gitignored 新根目录不可见；BUG-120 绕过 |
 | 11 | 决策记忆的家 | Gate 16 `noteOwnerProblems`（只管「写了之后格式/入链对不对」） | L2 部分 | 「该不该写这条 note」被明确否决为门禁（`notes/rejected/process/2026-11-30-…`） |
 | 12 | 静默运行（零自找授权） | CDP 冻结旅程的零 `approval/asked` 回归断言 | L3 部分 | 只覆盖 12 条被脚本化的旅程 |
+| 13 | 调研先行（先 research 后 issue） | 无 | — | 默认建议靠语义审查；`research/` 题名页的「产出的卡」与 Gate 15 活消费者是两侧兜底 |
+| 14 | 收口即归档（issue / bug / research 自动退场） | Gate 15 拦已结滞留与无活消费者 research；触发点靠常驻规则 + `backlog-closeout` skill | L2 部分 | 「已经落地却还没翻状态」没有机械信号，只能靠语义审查 |
 
 ## `docs/testing.md` 关键条文
 
