@@ -77,6 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
+| [Story Charter 端到端探索与 E2E 下沉](261225-story-e2e-exploration/README.md) | 隔离 E2E 故事探索能否找到审计漏掉的产品缺陷；找到后最低沉到哪层 | [261225-story-driven-e2e-exploration-and-downshift](../issues/261225-story-driven-e2e-exploration-and-downshift.md) | [261225-story-e2e-exploration.md](261225-story-e2e-exploration/261225-story-e2e-exploration.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
