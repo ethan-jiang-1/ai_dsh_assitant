@@ -23,11 +23,16 @@ import {
   EVAL_PROMPT_WATCH_PATHS,
   evalDatasetShaProblems,
   evalPinStalenessProblems,
+  evalVisibilityProblems,
   extractModelFamily,
   stripYamlComments,
 } from '../../checks/eval/lib/config-audit.ts'
 import { gradeTrial, runGraderSelfCheck } from '../../checks/eval/lib/grader.ts'
-import { filterSeededSessionHits, sdkRootPlaneDisabledPatchRows } from '../../checks/eval/lib/harness-adapter.ts'
+import {
+  EVAL_DESK_MARKER_TEXT,
+  filterSeededSessionHits,
+  sdkRootPlaneDisabledPatchRows,
+} from '../../checks/eval/lib/harness-adapter.ts'
 import {
   computePassAtK,
   computePassPowerK,
@@ -138,6 +143,28 @@ describe('AC-07: eval config audit gate & comment stripping', () => {
     const sameFam = auditEvalConfigText(baseYaml({ judgeEnabled: true, judgeModel: 'deepseek-reasoner-2026-11' }))
     expect(sameFam.ok).toBe(false)
     expect(sameFam.problems.some(p => p.includes('same-family Judge collusion'))).toBe(true)
+  })
+
+  it('rejects exam words in model-visible paths, prompts and workspace marker text', () => {
+    const clean = evalVisibilityProblems({
+      modelVisiblePaths: ['runtime/tmp/work/run-abc/home/cabinet/desk'],
+      prompts: ['请核对这张费用表。'],
+      markerTexts: [EVAL_DESK_MARKER_TEXT],
+    })
+    expect(clean).toEqual([])
+    expect(evalVisibilityProblems({
+      modelVisiblePaths: ['runtime/tmp/evals/run-abc'],
+      prompts: ['请核对这张费用表。'],
+    }).some(p => p.includes('path'))).toBe(true)
+    expect(evalVisibilityProblems({
+      modelVisiblePaths: ['runtime/tmp/work/run-abc'],
+      prompts: ['This is a benchmark question.'],
+    }).some(p => p.includes('prompt'))).toBe(true)
+    expect(evalVisibilityProblems({
+      modelVisiblePaths: ['runtime/tmp/work/run-abc'],
+      prompts: [],
+      markerTexts: ['cabinet-eval-desk'],
+    }).some(p => p.includes('marker'))).toBe(true)
   })
 })
 

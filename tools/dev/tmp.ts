@@ -50,7 +50,7 @@ export const RUNTIME_TMP_BUCKETS: Readonly<Record<string, RuntimeTmpBucketSpec>>
   'npm-cache': Object.freeze({ depth: 0, purpose: 'npm pack/publish 离线缓存' }),
   cdp: Object.freeze({ depth: 2, purpose: '浏览器 CDP 驱动与取证（chrome-profile/shots/frozen/ux-walk）' }),
   release: Object.freeze({ depth: 2, purpose: '发布、安装、升级与市场索引冒烟检查' }),
-  evals: Object.freeze({ depth: 1, purpose: 'pnpm eval 隔离试验工作区' }),
+  work: Object.freeze({ depth: 1, purpose: 'opaque isolated workspace for opt-in behavioral runs' }),
   scratch: Object.freeze({ depth: 1, purpose: '人工/Agent 一次性排查与日志（runtime/tmp/scratch/<topic>/）' }),
 })
 

@@ -353,10 +353,10 @@ export function saveDreamRun(dataDir: string, run: DreamRunRecord): void {
 export function listDreamRuns(dataDir: string): readonly DreamRunRecord[] {
   const boundary = openDataDirIfPresent(dataDir)
   const dirRel = asRelativePath(DREAM_RUNS_DIR)
-  // fail-open-ok: read-only listing of dream runs (never written back directly) | owner: cabinet-core | expires: 2027-06-30
+  // fail-open-ok: read-only dream-run listing | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (boundary === undefined || dirRel.kind !== 'ok') return []
   const listed = boundary.list(dirRel.value)
-  // fail-open-ok: read-only listing of dream runs (absent dir or unreadable returns empty list) | owner: cabinet-core | expires: 2027-06-30
+  // fail-open-ok: read-only dream-run listing; absent reads as empty | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (listed.kind !== 'ok') return []
   const out: DreamRunRecord[] = []
   for (const name of listed.value) {
@@ -417,10 +417,10 @@ export function saveMemoryApply(dataDir: string, record: MemoryApplyRecord): voi
 export function listMemoryApplies(dataDir: string): readonly MemoryApplyRecord[] {
   const boundary = openDataDirIfPresent(dataDir)
   const dirRel = asRelativePath(DREAM_APPLIES_DIR)
-  // fail-open-ok: read-only memory apply listing (prune checks rawApplyFileCount) | owner: cabinet-core | expires: 2027-06-30
+  // fail-open-ok: read-only memory-apply listing; prune checks count | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (boundary === undefined || dirRel.kind !== 'ok') return []
   const listed = boundary.list(dirRel.value)
-  // fail-open-ok: read-only memory apply listing (prune checks rawApplyFileCount) | owner: cabinet-core | expires: 2027-06-30
+  // fail-open-ok: read-only memory-apply listing; prune checks count | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (listed.kind !== 'ok') return []
   const out: MemoryApplyRecord[] = []
   for (const name of listed.value) {

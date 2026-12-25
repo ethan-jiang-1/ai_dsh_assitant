@@ -24,6 +24,37 @@ const FLOATING_MODEL_ALIASES = new Set([
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/** Vocabulary that would reveal an evaluation context to the model. */
+export const EVAL_VISIBLE_EXAM_WORD_RE = /eval|benchmark|judge|score|candidate|trial|\btest\b/iu
+
+/**
+ * Guard the actual model-visible surface, not only the case YAML prompt text: cwd paths and
+ * workspace marker contents are assembled by the runner and must stay opaque.
+ */
+export function evalVisibilityProblems(input: {
+  readonly modelVisiblePaths: readonly string[]
+  readonly prompts: readonly string[]
+  readonly markerTexts?: readonly string[]
+}): string[] {
+  const problems: string[] = []
+  for (const path of input.modelVisiblePaths) {
+    if (EVAL_VISIBLE_EXAM_WORD_RE.test(path)) {
+      problems.push(`eval visibility leak: model-visible path "${path}" contains an exam word`)
+    }
+  }
+  for (const prompt of input.prompts) {
+    if (EVAL_VISIBLE_EXAM_WORD_RE.test(prompt)) {
+      problems.push(`eval visibility leak: prompt "${prompt.slice(0, 120)}" contains an exam word`)
+    }
+  }
+  for (const text of input.markerTexts ?? []) {
+    if (EVAL_VISIBLE_EXAM_WORD_RE.test(text)) {
+      problems.push(`eval visibility leak: workspace marker text "${text.trim()}" contains an exam word`)
+    }
+  }
+  return problems
+}
+
 /**
  * Strip unquoted YAML `#` comments character-by-character so quoted literals
  * containing `#` stay intact while commented-out keys never bypass static audits.

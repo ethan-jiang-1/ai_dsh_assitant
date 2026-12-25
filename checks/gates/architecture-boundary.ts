@@ -17,7 +17,9 @@ import {
   parseCordisYamlWithJsMarkers,
   stripCodeComments,
   validateRatchetBaselineMeta,
+  validateRatchetEntryApproval,
   type RatchetBaselineMeta,
+  type RatchetEntryApproval,
   type SourceFileInput,
 } from './shared.ts'
 import { collectCordisRows } from './composition.ts'
@@ -1023,14 +1025,21 @@ export function collectRawFsImports(sources: readonly SourceFileInput[]): RawFsI
  * `nonEmptyCorpusProblems` on the caller side keeps an empty scan from passing as a clean one.
  */
 /** On-disk shape of fingerprint ratchet baselines: optional `_meta` TTL + `file → { fingerprint: count }`. */
+export type RatchetEntryApprovalTable = Readonly<
+  Record<string, Readonly<Record<string, RatchetEntryApproval | undefined>>>
+>
 export type FingerprintRatchetBaseline = Readonly<
-  Record<string, Readonly<Record<string, number>> | RatchetBaselineMeta | undefined>
+  Record<
+    string,
+    Readonly<Record<string, number>> | RatchetBaselineMeta | RatchetEntryApprovalTable | undefined
+  >
 >
 
 export function rawFsImportRatchetProblems(input: {
   sources: readonly SourceFileInput[]
   baseline: FingerprintRatchetBaseline
   requireMeta?: boolean
+  requireEntryMeta?: boolean
   today?: string
 }): string[] {
   const problems: string[] = []
@@ -1084,10 +1093,11 @@ export interface FailOpenCollapse {
   readonly exemptionProblem: string | undefined
 }
 
-/** A parsed `// fail-open-ok: <reason> | owner: <who> | expires: <YYYY-MM-DD>` directive. */
+/** A parsed `// fail-open-ok: <reason> | owner: <who> | approver: <who> | expires: <YYYY-MM-DD>` directive. */
 export interface FailOpenExemption {
   readonly reason: string
   readonly owner: string
+  readonly approver: string
   readonly expires: string
 }
 
@@ -1254,20 +1264,30 @@ function readFailOpenExemption(
   return {}
 }
 
-const FAIL_OPEN_DIRECTIVE = /\bfail-open-ok:\s*(.+?)\s*\|\s*owner:\s*(\S+)\s*\|\s*expires:\s*(\d{4}-\d{2}-\d{2})\s*$/
+const FAIL_OPEN_DIRECTIVE = new RegExp(
+  String.raw`\bfail-open-ok:\s*(.+?)\s*\|\s*owner:\s*(\S+)\s*\|\s*approver:\s*(\S+)`
+  + String.raw`\s*\|\s*expires:\s*(\d{4}-\d{2}-\d{2})\s*$`,
+)
 
 /** Parse one exemption directive body, or explain what is missing. */
 export function parseFailOpenExemption(body: string): { readonly exemption?: FailOpenExemption; readonly problem?: string } {
   const match = FAIL_OPEN_DIRECTIVE.exec(body.trim())
   if (match === null) {
-    return { problem: 'a `fail-open-ok` directive must read `fail-open-ok: <reason> | owner: <who> | expires: <YYYY-MM-DD>`' }
+    return {
+      problem:
+        'a `fail-open-ok` directive must read '
+        + '`fail-open-ok: <reason> | owner: <who> | approver: <who> | expires: <YYYY-MM-DD>`',
+    }
   }
-  const [, reason, owner, expires] = match
+  const [, reason, owner, approver, expires] = match
   if (reason === undefined || reason.trim() === '') return { problem: '`fail-open-ok` is missing a reason' }
   if (owner === undefined || owner.trim() === '') return { problem: '`fail-open-ok` is missing an owner' }
-  if (expires === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(expires)) return { problem: '`fail-open-ok` needs an `expires: YYYY-MM-DD` date' }
+  if (approver === undefined || approver.trim() === '') return { problem: '`fail-open-ok` is missing an approver' }
+  if (expires === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(expires)) {
+    return { problem: '`fail-open-ok` needs an `expires: YYYY-MM-DD` date' }
+  }
   if (Number.isNaN(Date.parse(`${expires}T00:00:00Z`))) return { problem: `\`fail-open-ok\` has an unparseable expires date: ${expires}` }
-  return { exemption: { reason: reason.trim(), owner: owner.trim(), expires } }
+  return { exemption: { reason: reason.trim(), owner: owner.trim(), approver: approver.trim(), expires } }
 }
 
 /**
@@ -1373,7 +1393,7 @@ export function collectFailOpenCollapses(
  * Collapsing `corrupt` / `unreadable` / `escaped` / `absent` to "empty" is how a corrupted ledger
  * gets overwritten with an empty one — 69 cards across seven rounds, every round. The rule is
  * "justify it, do not merely allow it": a new collapse must carry a
- * `// fail-open-ok: <reason> | owner: <who> | expires: <YYYY-MM-DD>` directive on its own line or
+ * `// fail-open-ok: <reason> | owner: <who> | approver: <who> | expires: <YYYY-MM-DD>` directive on its own line or
  * the line above, and an expired directive fails until it is renewed or the collapse is removed.
  *
  * The historical sites live in `checks/gates/fail-open-collapses.baseline.json` as
@@ -1384,6 +1404,7 @@ export function failOpenCollapseRatchetProblems(input: {
   baseline: FingerprintRatchetBaseline
   today: string
   requireMeta?: boolean
+  requireEntryMeta?: boolean
 }): string[] {
   const problems: string[] = []
   const remaining = parseFingerprintBaseline('fail-open-collapses.baseline.json', input, problems)
@@ -1397,7 +1418,7 @@ export function failOpenCollapseRatchetProblems(input: {
       problems.push(
         `${hit.file}:${hit.line}: collapses a read-result failure to ${hit.empty} without an exemption (${hit.exemptionProblem}) — `
         + 'handle corrupt/unreadable/escaped explicitly, or renew the '
-        + '`// fail-open-ok: <why this cannot lose data> | owner: <who> | expires: <YYYY-MM-DD>` directive',
+        + '`// fail-open-ok: <why this cannot lose data> | owner: <who> | approver: <who> | expires: <YYYY-MM-DD>` directive',
       )
       continue
     }
@@ -1411,7 +1432,7 @@ export function failOpenCollapseRatchetProblems(input: {
       `${hit.file}:${hit.line}: collapses a read-result failure to ${hit.empty} without an exemption`
       + ' (no `fail-open-ok` directive on this line or the line above) — '
       + 'handle corrupt/unreadable/escaped explicitly, or add '
-      + '`// fail-open-ok: <why this cannot lose data> | owner: <who> | expires: <YYYY-MM-DD>`',
+      + '`// fail-open-ok: <why this cannot lose data> | owner: <who> | approver: <who> | expires: <YYYY-MM-DD>`',
     )
   }
 
@@ -1784,10 +1805,15 @@ function findUnknownCastsInFiles(files: readonly SourceFileInput[]): { file: str
  */
 function parseFingerprintBaseline(
   label: string,
-  input: { readonly baseline: FingerprintRatchetBaseline; readonly requireMeta?: boolean; readonly today?: string },
+  input: {
+    readonly baseline: FingerprintRatchetBaseline
+    readonly requireMeta?: boolean
+    readonly requireEntryMeta?: boolean
+    readonly today?: string
+  },
   problems: string[],
 ): Record<string, Record<string, number>> | undefined {
-  const { baseline, requireMeta, today } = input
+  const { baseline, requireMeta, requireEntryMeta, today } = input
   if (!isRecord(baseline)) {
     problems.push(`${label} must be a file-to-counts object`)
     return undefined
@@ -1796,7 +1822,7 @@ function parseFingerprintBaseline(
   const forbiddenKeys = new Set(['__proto__', 'constructor', 'prototype'])
   let entryCount = 0
   for (const [file, counts] of Object.entries(baseline)) {
-    if (file === '_meta') continue
+    if (file === '_meta' || file === '_approvals') continue
     entryCount += 1
     if (forbiddenKeys.has(file) || file.startsWith('/') || file.includes('\\') || file.split('/').includes('..')
       || !isRecord(counts) || Object.keys(counts).length === 0) {
@@ -1817,7 +1843,78 @@ function parseFingerprintBaseline(
   if (rawMeta !== undefined || (requireMeta === true && entryCount > 0)) {
     problems.push(...validateRatchetBaselineMeta(label, rawMeta, today))
   }
+  if (requireEntryMeta === true && entryCount > 0) {
+    const rawApprovals = (baseline as Record<string, unknown>)._approvals
+    if (!isRecord(rawApprovals)) {
+      problems.push(
+        `${label}: missing or invalid _approvals block — every remaining fingerprint must declare `
+        + '{ reason, approver, expires: "YYYY-MM-DD" }',
+      )
+    } else {
+      for (const [file, counts] of Object.entries(remaining)) {
+        const fileApprovals = rawApprovals[file]
+        for (const fingerprint of Object.keys(counts)) {
+          const approval = isRecord(fileApprovals) ? fileApprovals[fingerprint] : undefined
+          problems.push(...validateRatchetEntryApproval(
+            `${label}: ${file}:${fingerprint.slice(0, 12)}…`,
+            approval,
+            today,
+          ))
+        }
+      }
+      for (const [file, fileApprovals] of Object.entries(rawApprovals)) {
+        if (!isRecord(fileApprovals)) {
+          problems.push(`${label}: invalid _approvals entry for "${file}"`)
+          continue
+        }
+        for (const fingerprint of Object.keys(fileApprovals)) {
+          if (remaining[file]?.[fingerprint] === undefined) {
+            problems.push(`${label}: approval for non-baselined ${file}:${fingerprint.slice(0, 12)}… — prune the stale _approvals entry`)
+          }
+        }
+      }
+    }
+  }
   return remaining
+}
+
+/** Flatten the numeric part of a fingerprint baseline, ignoring governance keys. */
+function fingerprintCounts(baseline: FingerprintRatchetBaseline): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const [file, value] of Object.entries(baseline)) {
+    if (file === '_meta' || file === '_approvals' || !isRecord(value)) continue
+    for (const [fingerprint, count] of Object.entries(value)) {
+      if (typeof count === 'number' && Number.isSafeInteger(count) && count > 0) {
+        counts.set(`${file}:${fingerprint}`, count)
+      }
+    }
+  }
+  return counts
+}
+
+/**
+ * Compare a current ratchet baseline with its predecessor. The ratchet may only fall:
+ * a new fingerprint or a larger count is a governance regression, even when the gate itself
+ * would otherwise accept the edited JSON.
+ */
+export function fingerprintRatchetGrowthProblems(
+  label: string,
+  previous: FingerprintRatchetBaseline,
+  current: FingerprintRatchetBaseline,
+): string[] {
+  const before = fingerprintCounts(previous)
+  const after = fingerprintCounts(current)
+  const problems: string[] = []
+  for (const [key, count] of after) {
+    const prior = before.get(key) ?? 0
+    if (count > prior) {
+      problems.push(
+        `${label}: baseline grew for ${key} (${prior} → ${count}) — the ratchet may only fall; `
+        + 'migrate the code or record a reviewed per-entry approval instead of regenerating the baseline',
+      )
+    }
+  }
+  return problems
 }
 
 /**
@@ -1827,6 +1924,7 @@ export function unknownCastRatchetProblems(input: {
   files: readonly SourceFileInput[]
   baseline: FingerprintRatchetBaseline
   requireMeta?: boolean
+  requireEntryMeta?: boolean
   today?: string
 }): string[] {
   const problems: string[] = []
@@ -1958,6 +2056,7 @@ export function deprecatedSuppressionProblems(input: {
   files: readonly SourceFileInput[]
   baseline: FingerprintRatchetBaseline
   requireMeta?: boolean
+  requireEntryMeta?: boolean
   today?: string
 }): string[] {
   const { files } = input

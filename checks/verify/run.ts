@@ -90,7 +90,10 @@ import {
   liveNotePointerProblems,
   noteArchiveProblems,
 } from './verify-checks.ts'
-import type { FingerprintRatchetBaseline } from '../gates/architecture-boundary.ts'
+import {
+  fingerprintRatchetGrowthProblems,
+  type FingerprintRatchetBaseline,
+} from '../gates/architecture-boundary.ts'
 import {
   collectVendorExperimentalPackages,
   MAINTENANCE_SCAN_ROOTS,
@@ -156,6 +159,20 @@ function repoWorkingTreeFiles(): string[] {
     .split('\0')
     .filter(p => Boolean(p) && existsSync(join(repoRoot, p)) && statSync(join(repoRoot, p)).isFile())
   return cachedRepoFiles
+}
+
+function ratchetBaselineAt(ref: string, relativePath: string): FingerprintRatchetBaseline | undefined {
+  try {
+    const text = execFileSync('git', ['show', `${ref}:${relativePath}`], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 8 * 1024 * 1024,
+    })
+    return JSON.parse(text) as FingerprintRatchetBaseline
+  } catch {
+    return undefined
+  }
 }
 
 const readFileObjs = (paths: readonly string[]): SourceFileInput[] =>
@@ -230,6 +247,21 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
   const rawFsImportBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'raw-fs-imports.baseline.json'))) as FingerprintRatchetBaseline
   const failOpenBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'fail-open-collapses.baseline.json'))) as FingerprintRatchetBaseline
   const today = new Date().toISOString().slice(0, 10)
+  const ratchetHistory = [
+    ['checks/gates/unknown-casts.baseline.json', unknownCastBaseline],
+    ['checks/gates/deprecated-suppressions.baseline.json', deprecatedSuppressionBaseline],
+    ['checks/gates/raw-fs-imports.baseline.json', rawFsImportBaseline],
+    ['checks/gates/fail-open-collapses.baseline.json', failOpenBaseline],
+  ] as const
+  const ratchetGrowth = ratchetHistory.flatMap(([path, current]) => {
+    const head = ratchetBaselineAt('HEAD', path)
+    if (head === undefined) return []
+    const parent = ratchetBaselineAt('HEAD^', path)
+    return [
+      ...fingerprintRatchetGrowthProblems(path, head, current),
+      ...(parent === undefined ? [] : fingerprintRatchetGrowthProblems(path, parent, head)),
+    ]
+  })
   return [
     ...nonEmptyCorpusProblems('gate 02 clientSources', clientSources),
     ...nonEmptyCorpusProblems('gate 02 hostSources', hostSources),
@@ -244,8 +276,20 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ...topLevelAwaitProblems({ sources: pkgAndCoreSources }),
     ...functionPluginExportShapeProblems({ entries: pluginEntries }),
     ...pluginEntryExtraExportProblems({ repoRoot, entries: pluginEntries, ...(clientEntry !== undefined ? { clientEntry } : {}) }),
-    ...unknownCastRatchetProblems({ files: castScanFiles, baseline: unknownCastBaseline, requireMeta: true, today }),
-    ...deprecatedSuppressionProblems({ files: castScanFiles, baseline: deprecatedSuppressionBaseline, requireMeta: true, today }),
+    ...unknownCastRatchetProblems({
+      files: castScanFiles,
+      baseline: unknownCastBaseline,
+      requireMeta: true,
+      requireEntryMeta: true,
+      today,
+    }),
+    ...deprecatedSuppressionProblems({
+      files: castScanFiles,
+      baseline: deprecatedSuppressionBaseline,
+      requireMeta: true,
+      requireEntryMeta: true,
+      today,
+    }),
     ...clientDomainGraphProblems({ clientSources }),
     ...contractMirrorProblems({
       mirrorText: read(join(packageDir, 'src', 'client', 'contract', 'contracts.ts')),
@@ -263,13 +307,21 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ...privateMockRegressionProblems({ testSources }),
     ...hostFsGatewayProblems({ hostSources }),
     ...nonEmptyCorpusProblems('gate 02 raw fs scan', pkgAndCoreSources),
-    ...rawFsImportRatchetProblems({ sources: pkgAndCoreSources, baseline: rawFsImportBaseline, requireMeta: true, today }),
+    ...rawFsImportRatchetProblems({
+      sources: pkgAndCoreSources,
+      baseline: rawFsImportBaseline,
+      requireMeta: true,
+      requireEntryMeta: true,
+      today,
+    }),
     ...failOpenCollapseRatchetProblems({
       sources: pkgAndCoreSources,
       baseline: failOpenBaseline,
       requireMeta: true,
+      requireEntryMeta: true,
       today,
     }),
+    ...ratchetGrowth,
   ]
 })
 

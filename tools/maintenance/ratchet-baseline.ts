@@ -6,7 +6,11 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { validateRatchetBaselineMeta, type SourceFileInput } from '../../checks/gates/shared.ts'
+import {
+  validateRatchetBaselineMeta,
+  validateRatchetEntryApproval,
+  type SourceFileInput,
+} from '../../checks/gates/shared.ts'
 
 /** Absolute path of the repository root, derived from this module's own location. */
 export const repoRoot = resolve(import.meta.dirname, '..', '..')
@@ -32,11 +36,15 @@ export function readPackageSources(): SourceFileInput[] {
   }))
 }
 
-function readExistingMeta(baselinePath: string): unknown {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readExistingBaseline(baselinePath: string): Record<string, unknown> | undefined {
   if (!existsSync(baselinePath)) return undefined
   try {
-    const parsed = JSON.parse(readFileSync(baselinePath, 'utf8')) as { readonly _meta?: unknown }
-    return parsed._meta
+    const parsed: unknown = JSON.parse(readFileSync(baselinePath, 'utf8'))
+    return isRecord(parsed) ? parsed : undefined
   } catch {
     return undefined
   }
@@ -49,7 +57,8 @@ export function emitRatchetBaseline(
   options: { readonly check: boolean; readonly label: string; readonly summary: string },
 ): void {
   const orderedEntries = Object.entries(baseline).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  const existingMeta = orderedEntries.length > 0 ? readExistingMeta(baselinePath) : undefined
+  const existing = orderedEntries.length > 0 ? readExistingBaseline(baselinePath) : undefined
+  const existingMeta = existing?._meta
   if (orderedEntries.length > 0) {
     const metaProblems = validateRatchetBaselineMeta(options.label, existingMeta)
     if (metaProblems.length > 0) {
@@ -57,9 +66,35 @@ export function emitRatchetBaseline(
       process.exit(1)
     }
   }
-  const ordered: Record<string, unknown> = existingMeta !== undefined
-    ? { _meta: existingMeta, ...Object.fromEntries(orderedEntries) }
-    : Object.fromEntries(orderedEntries)
+  const existingApprovals = isRecord(existing?._approvals) ? existing._approvals : undefined
+  const approvals: Record<string, Record<string, unknown>> = {}
+  for (const [file, counts] of orderedEntries) {
+    const fileApprovals = existingApprovals !== undefined && isRecord(existingApprovals[file])
+      ? existingApprovals[file]
+      : undefined
+    for (const fingerprint of Object.keys(counts)) {
+      const approval = fileApprovals?.[fingerprint]
+      const approvalProblems = validateRatchetEntryApproval(
+        `${options.label}: ${file}:${fingerprint.slice(0, 12)}…`,
+        approval,
+      )
+      if (approvalProblems.length > 0) {
+        for (const problem of approvalProblems) console.error(problem)
+        console.error(
+          'ratchet-baseline: new or unapproved entries cannot be generated into the baseline — '
+          + 'migrate the code or add an explicit per-entry { reason, approver, expires } review first',
+        )
+        process.exit(1)
+      }
+      approvals[file] ??= {}
+      approvals[file]![fingerprint] = approval
+    }
+  }
+  const ordered: Record<string, unknown> = {
+    ...(existingMeta !== undefined ? { _meta: existingMeta } : {}),
+    ...(Object.keys(approvals).length > 0 ? { _approvals: approvals } : {}),
+    ...Object.fromEntries(orderedEntries),
+  }
   const next = `${JSON.stringify(ordered, null, 2)}\n`
   if (!options.check) {
     writeFileSync(baselinePath, next)

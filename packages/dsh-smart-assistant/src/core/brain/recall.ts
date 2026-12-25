@@ -217,7 +217,7 @@ export function readAdvisorTopics(dataDir: string, seatId: string): readonly Top
   const topicsDir = join(dataDir, 'advisors', seatId, 'topics')
   if (!existsSync(topicsDir)) return []
   const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
-  // fail-open-ok: read-only topic listing returns empty list when dataDir cannot be opened | owner: cabinet-core | expires: 2027-06-30
+  // fail-open-ok: read-only topic listing; empty if dataDir unreadable | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (opened.kind !== 'ok') return []
   const fs = opened.value
   const entries: TopicEntry[] = []

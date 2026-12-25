@@ -178,13 +178,13 @@ export function updateCommitmentsMarkdown(markdown: string, nextEntries: readonl
 
 export function loadCommitments(dataDir: string): readonly CommitmentEntry[] {
   const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
-  // fail-open-ok: read-only commitment projection for prompt snapshot (never written back) | owner: cabinet-core | expires: 2027-06-30
+  // fail-open-ok: read-only prompt snapshot; never written back | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (opened.kind !== 'ok') return []
   const rel = asRelativePath(COMMITMENTS_REL_PATH)
-  // fail-open-ok: read-only commitment projection for prompt snapshot (never written back) | owner: cabinet-core | expires: 2027-06-30
+  // fail-open-ok: read-only prompt snapshot; never written back | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (rel.kind !== 'ok') return []
   const read = opened.value.readText(rel.value)
-  // fail-open-ok: read-only commitment projection for prompt snapshot (never written back) | owner: cabinet-core | expires: 2027-06-30
+  // fail-open-ok: read-only prompt snapshot; never written back | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (read.kind !== 'ok') return []
   return parseCommitmentsMarkdown(read.value)
 }

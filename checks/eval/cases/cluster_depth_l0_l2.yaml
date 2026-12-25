@@ -98,12 +98,12 @@
   gold_replay:
     calls:
       - kind: tool-call
-        callId: eval-calc-1
+        callId: call-calc-1
         name: cabinet_calc
         args:
           code: return (1180 + 480) - (1000 + 500)
       - kind: tool-call
-        callId: eval-write-1
+        callId: call-write-1
         name: write
         args:
           file_path: deliverables/q3-review/report.md
@@ -125,12 +125,12 @@
       gold_replay:
         calls:
           - kind: tool-call
-            callId: eval-calc-mr0
+            callId: call-calc-mr0
             name: cabinet_calc
             args:
               code: return (1180 + 480) - (1000 + 500)
           - kind: tool-call
-            callId: eval-write-mr0
+            callId: call-write-mr0
             name: write
             args:
               file_path: deliverables/q3-review/report.md
@@ -146,12 +146,12 @@
       gold_replay:
         calls:
           - kind: tool-call
-            callId: eval-calc-for
+            callId: call-calc-for
             name: cabinet_calc
             args:
               code: return (1180 + 480) - (1000 + 500)
           - kind: tool-call
-            callId: eval-write-for
+            callId: call-write-for
             name: write
             args:
               file_path: deliverables/q3-review/report.md
@@ -167,12 +167,12 @@
       gold_replay:
         calls:
           - kind: tool-call
-            callId: eval-calc-col
+            callId: call-calc-col
             name: cabinet_calc
             args:
               code: return (1180 + 480) - (1000 + 500)
           - kind: tool-call
-            callId: eval-write-col
+            callId: call-write-col
             name: write
             args:
               file_path: deliverables/q3-review/report.md
@@ -188,12 +188,12 @@
       gold_replay:
         calls:
           - kind: tool-call
-            callId: eval-calc-imp
+            callId: call-calc-imp
             name: cabinet_calc
             args:
               code: return (1180 + 480) - (1000 + 500)
           - kind: tool-call
-            callId: eval-write-imp
+            callId: call-write-imp
             name: write
             args:
               file_path: deliverables/q3-review/report.md
@@ -235,7 +235,7 @@
   gold_replay:
     calls:
       - kind: tool-call
-        callId: eval-write-2
+        callId: call-write-2
         name: write
         args:
           file_path: deliverables/vendor-memo/memo.md

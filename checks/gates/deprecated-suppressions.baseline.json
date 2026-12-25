@@ -5,6 +5,55 @@
     "approver": "architecture-review",
     "expires": "2027-06-30"
   },
+  "_approvals": {
+    "packages/dsh-smart-assistant/src/host/brain-hooks.ts": {
+      "ce1935178dd855fbae589c0a8e4f915a2b61abee481ee16a89272ad01b0d98ab": {
+        "reason": "Grandfathered @deprecated upstream DSH reader calls allowed until next pinned DSH migration",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/growth-coordinator.ts": {
+      "1df791068c894be49f811516dcf3f4cf27ab6f11671b05da4bc2b365e88303fc": {
+        "reason": "Grandfathered @deprecated upstream DSH reader calls allowed until next pinned DSH migration",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "a839466379ee770eb54e33eec019727d7e86e99c1f36f690a6c55c585975a02a": {
+        "reason": "Grandfathered @deprecated upstream DSH reader calls allowed until next pinned DSH migration",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/roster-bridge.ts": {
+      "1df791068c894be49f811516dcf3f4cf27ab6f11671b05da4bc2b365e88303fc": {
+        "reason": "Grandfathered @deprecated upstream DSH reader calls allowed until next pinned DSH migration",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts": {
+      "1df791068c894be49f811516dcf3f4cf27ab6f11671b05da4bc2b365e88303fc": {
+        "reason": "Grandfathered @deprecated upstream DSH reader calls allowed until next pinned DSH migration",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/seat-lifecycle.ts": {
+      "48abeec1b34af43c9ba6ada65101f933841a2f40b1535f0356a2872aa0a5f3c5": {
+        "reason": "Grandfathered @deprecated upstream DSH reader calls allowed until next pinned DSH migration",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/service.ts": {
+      "1df791068c894be49f811516dcf3f4cf27ab6f11671b05da4bc2b365e88303fc": {
+        "reason": "Grandfathered @deprecated upstream DSH reader calls allowed until next pinned DSH migration",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    }
+  },
   "packages/dsh-smart-assistant/src/host/brain-hooks.ts": {
     "ce1935178dd855fbae589c0a8e4f915a2b61abee481ee16a89272ad01b0d98ab": 1
   },

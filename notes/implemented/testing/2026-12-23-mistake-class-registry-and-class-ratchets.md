@@ -15,7 +15,7 @@ Status: implemented
 1. **错误类别注册表（活账本）**：12 个类别 M1–M12，每类记历史计数、当前最高强制层、已知缺口，以及第 3 次出现即熔断的阈值。`pnpm mistake:classes` 是账本的审计器而不是门禁：`--recount` 用取证的关键词规则复算七轮窗口（BUG-671–BUG-1013）并与表对账。历史卡不补 `classes:`——把 409 张卡手工回填只是把猜测当数据——水位线是 BUG-1013；其后的新卡必须在 frontmatter 声明 `classes: [M…]` 或显式的 `未归类`。
 2. **类级棘轮，挂在现有 Gate 2 与测试跑器上**（不新增门禁编号）：
    - `rawFsImportRatchetProblems`：`src/` 里 `node:fs` / `node:fs/promises` 的导入必须落在 6 个边界拥有者之内；38 个历史文件进 `checks/gates/raw-fs-imports.baseline.json`（M3 路径围栏，108 张）。
-   - `failOpenCollapseRatchetProblems`：`ReadResult` 五态结果被折叠成 `[]` / `{}` / `undefined` / `new Map()` 时必须带 `// fail-open-ok: <原因> | owner: <谁> | expires: <YYYY-MM-DD>`；缺字段或过期即红。49 个历史站点进 `checks/gates/fail-open-collapses.baseline.json`（M4 fail-open，69 张）。
+   - `failOpenCollapseRatchetProblems`：`ReadResult` 五态结果被折叠成 `[]` / `{}` / `undefined` / `new Map()` 时必须带 `// fail-open-ok: <原因> | owner: <谁> | approver: <谁> | expires: <YYYY-MM-DD>`；缺字段或过期即红。历史站点进 `checks/gates/fail-open-collapses.baseline.json`（M4 fail-open，69 张）。
    - `assetDisciplineProblems`：测试文件名不得命名审计轮次，`it()` 标题不得以 `BUG-` 锚定缺陷实例；计数走 AST 而不是正则，夹具字符串里的同名文字不算。74 个 round 文件与 657 个标题进 `checks/test/asset-discipline.baseline.json`。
    三道棘轮都只能降不能升，陈旧条目必须剪掉，且各有先红后绿负例。
 3. **关卡与提交前的卡口**：`pnpm backlog:close-bug` 拒收没有 `classes:`、`## 修好定义` 缺第五轴「升维：为什么更高一层行不通」、以及 M7 / M9 把「时序」答成「不适用」的卡。`pre-push` 把推送的 commit 送进 `tools/maintenance/commit-evidence.ts`：高危面（core ifc / knowledge / verify、roster 状态文件、host routes / coordinators / fs-gateway、client/api）要 `Adversarial-Review:` trailer；同时改 `src/` 与 `tests/` 要 `Contract:` trailer。2026-12-24 之前的 commit 由水位线豁免。

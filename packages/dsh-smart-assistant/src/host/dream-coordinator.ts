@@ -1094,7 +1094,7 @@ export class DreamCoordinator {
     const boundary = openBrainBoundary(this.host, false)
     const readText = (relKey: string): string => {
       const res = readBrainFile(boundary, relKey)
-      // fail-open-ok: read-only DREAM gathering omits refused files; writes check hashes | owner: cabinet-host | expires: 2027-06-30
+      // fail-open-ok: read-only DREAM gather omits refused files | owner: cabinet-host | approver: arch | expires: 2027-06-30
       return res.kind === 'ok' ? res.content : ''
     }
 

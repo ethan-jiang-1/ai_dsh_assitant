@@ -5,7 +5,7 @@
  * 规矩：
  *   - `runtime/harness-home/`（隔离开发态 home）与 `runtime/state/`（活实例账本）永不被本工具触碰；
  *   - `runtime/tmp/` 全部视为可回收 scratch，按两层纪律清扫：
- *       · 多跑次工具槽（`vitest/`、`evals/`、`scratch/` 展开一层；`cdp/`、`release/` 展开两层）
+ *       · 多跑次工具槽（`vitest/`、`work/`、`scratch/` 展开一层；`cdp/`、`release/` 展开两层）
  *         按各自子项单独判定 mtime 与 lsof，避免"刚跑过一次测试/CDP 就整桶永久保活"；
  *       · 删完过期子项后自动修剪空容器目录；
  *   - `--reports` 可选清扫 `runtime/reports/evals/`（按最新 N 份保留，默认 5 份）。

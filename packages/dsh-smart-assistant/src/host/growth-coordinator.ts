@@ -304,7 +304,7 @@ export class CabinetGrowthCoordinator {
         if (existingGrowthRes.kind !== 'absent') {
           cabinetLogger(this.ctx, 'growth').warn(`sleep cycle aborted: growth-proposals.json is ${existingGrowthRes.kind}`)
         }
-        // fail-open-ok: read-only abort on non-ok growth ledger (no overwrite) | owner: cabinet-host | expires: 2027-06-30
+        // fail-open-ok: read-only growth ledger; no overwrite | owner: cabinet-host | approver: arch | expires: 2027-06-30
         return []
       }
       const existingProposals = existingGrowthRes.value

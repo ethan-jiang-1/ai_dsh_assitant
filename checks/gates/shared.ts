@@ -251,6 +251,13 @@ export interface RatchetBaselineMeta {
   readonly expires: string
 }
 
+/** Per-entry approval carried by every remaining grandfather allowance. */
+export interface RatchetEntryApproval {
+  readonly reason: string
+  readonly approver: string
+  readonly expires: string
+}
+
 const META_PLACEHOLDER_RE = /^(?:tbd|todo|n\/a|none|unknown|无|待定|不适用|-+)$/iu
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u
 
@@ -294,6 +301,41 @@ export function validateRatchetBaselineMeta(
       `${label}: _meta.expires (${expires}) expired before ${today} — `
       + 'retire remaining baseline entries or explicitly renew _meta with owner & approver review',
     )
+  }
+  return problems
+}
+
+/**
+ * Validate one per-entry approval. The file-level `_meta` explains the migration campaign;
+ * this record is what makes each remaining line independently reviewable and expiring.
+ */
+export function validateRatchetEntryApproval(
+  label: string,
+  meta: unknown,
+  today: string = new Date().toISOString().slice(0, 10),
+): string[] {
+  if (!isValidIsoCalendarDate(today)) {
+    return [`${label}: invalid comparison date "${today}" — expected YYYY-MM-DD`]
+  }
+  if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) {
+    return [
+      `${label}: missing or invalid per-entry approval — expected `
+      + '{ reason, approver, expires: "YYYY-MM-DD" }',
+    ]
+  }
+  const rec = meta as Record<string, unknown>
+  const problems: string[] = []
+  for (const field of ['reason', 'approver'] as const) {
+    const raw = rec[field]
+    if (typeof raw !== 'string' || raw.trim() === '' || META_PLACEHOLDER_RE.test(raw.trim())) {
+      problems.push(`${label}: ${field} must be a non-empty real value (not blank or placeholder)`)
+    }
+  }
+  const expires = rec.expires
+  if (typeof expires !== 'string' || !isValidIsoCalendarDate(expires)) {
+    problems.push(`${label}: expires must be a valid calendar date in YYYY-MM-DD format`)
+  } else if (expires < today) {
+    problems.push(`${label}: expired on ${expires} before ${today} — renew or remove the exemption`)
   }
   return problems
 }

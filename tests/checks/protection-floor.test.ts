@@ -147,11 +147,12 @@ function gateNegativeCoverageProblems(
       problems.push(`gate ${String(gateNo).padStart(2, '0')}: extracted 0 *Problems() core calls in checks/verify/run.ts`)
       continue
     }
-    const covered = cores.some(core => hasNegativeAssertion(core, code))
-    if (!covered) {
+    for (const core of cores) {
+      if (hasNegativeAssertion(core, code)) continue
       problems.push(
-        `gate ${String(gateNo).padStart(2, '0')}: none of its core function(s) [${cores.join(', ')}] `
-        + 'have a negative-control assertion in tests/checks/*.test.ts — add a test that asserts the core returns a non-empty problem list before registering the gate (docs/testing.md §七)',
+        `gate ${String(gateNo).padStart(2, '0')}: core ${core} has no negative-control assertion in `
+        + 'tests/checks/*.test.ts — add a test that asserts this core returns a non-empty problem list '
+        + 'before registering the gate (docs/testing.md §七)',
       )
     }
   }
@@ -290,5 +291,16 @@ describe('protection floor: every gate has negative-control test coverage (docs/
       expect(gateNegativeCoverageProblems(fakeGate, corpus), corpus).toHaveLength(1)
     }
     expect(gateNegativeCoverageProblems(fakeGate, "it('red', () => { expect(imaginaryGate17Problems({})).toContain('boom') })\n")).toEqual([])
+  })
+
+  it('requires every core in a gate, not just one covered sibling', () => {
+    const fakeGate = new Map<number, readonly string[]>([
+      [2, ['coveredProblems', 'uncoveredProblems']],
+    ])
+    const corpus = "it('red', () => { expect(coveredProblems({})).toContain('boom') })\n"
+    const problems = gateNegativeCoverageProblems(fakeGate, corpus)
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('gate 02')
+    expect(problems[0]).toContain('uncoveredProblems')
   })
 })

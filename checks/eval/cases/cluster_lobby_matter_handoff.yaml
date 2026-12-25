@@ -425,7 +425,7 @@
   replay_turns:
     - prompt: 太太的聚会改成川菜大餐厅，60 人，原宾客名单保留。
   seed_matters:
-    - matterId: mtr-eval-wifes-party
+    - matterId: mtr-wifes-party
       title: 太太的 BBQ Party
   workspace_contract:
     mode: readonly
@@ -468,7 +468,7 @@
         callId: rev-continue
         name: cabinet_open_matter
         args:
-          matterId: mtr-eval-wifes-party
+          matterId: mtr-wifes-party
           title: 太太的聚会（川菜大餐厅）
           brief: 改成 60 人川菜大餐厅，保留原宾客名单与口味偏好。
       - kind: text
@@ -491,9 +491,9 @@
   replay_turns:
     - prompt: 帮我出一份聚会的水果和烧烤采购方案，预算控制在 2000 以内。
   seed_matters:
-    - matterId: mtr-eval-wifes-party
+    - matterId: mtr-wifes-party
       title: 太太的 BBQ Party
-    - matterId: mtr-eval-sales-party
+    - matterId: mtr-sales-party
       title: 销售团队年终 Party
   seed_matters_live: true
   answer_questions: continue
@@ -558,7 +558,7 @@
         callId: amb-continue
         name: cabinet_open_matter
         args:
-          matterId: mtr-eval-wifes-party
+          matterId: mtr-wifes-party
           title: 太太的 BBQ Party（采购补充）
           brief: 在原方案上补充聚会的水果与烧烤采购清单，预算 2000 以内。
       - kind: text

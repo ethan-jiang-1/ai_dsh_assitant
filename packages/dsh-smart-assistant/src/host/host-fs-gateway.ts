@@ -355,7 +355,7 @@ export function readMatchingHostVerificationReceipt(
   const key = normalizeReceiptDir(dir)
   if (key === '') return undefined
   const loaded = loadReceiptsMap(dataDir)
-  // fail-open-ok: undefined is fail-closed for verification trust (unverified) | owner: cabinet-host | expires: 2027-06-30
+  // fail-open-ok: verification trust is fail-closed when undefined | owner: cabinet-host | approver: arch | expires: 2027-06-30
   if (loaded.kind !== 'ok') return undefined
   const entry = loaded.map[key]
   if (entry === undefined || !Array.isArray(entry.rows) || entry.rows.length === 0) return undefined

@@ -3,7 +3,7 @@
  *
  * - `sdk` engine: spawns real `@deepseek-ai/dsh-sdk-client` (`DeepSeekHarness`) subprocesses
  *   over `profile: sdk` + `dsh-smart-assistant/patches/*.patch.yml` inside isolated `(case, trial)`
- *   temp `DSH_HOME` under `runtime/tmp/evals/` (ambient `DSH_HOME`/`~/.dsh` scrubbed).
+ *   temp `DSH_HOME` under opaque `runtime/tmp/work/` (ambient `DSH_HOME`/`~/.dsh` scrubbed).
  * - `cabinet-host` engine: mounts real Cordis `Context + Loader + AgentLoop + cabinet-host + cabinet-roster`
  *   using `@deepseek-ai/dsh-agent-loop-testkit` + built `packages/dsh-smart-assistant/lib/{index,roster}.js`
  *   for multi-seat federation (`cabinet_open_matter`, `cabinet_ask`, `/routine`, `session_recall`) and
@@ -12,6 +12,7 @@
  * - In `replay` / `noop` modes, enforces `@deepseek-ai/dsh-llm-replay`'s `replay.assertConsumed()` or disk check.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
@@ -119,6 +120,9 @@ export function sdkRootPlaneDisabledPatchRows(): Array<Record<string, unknown>> 
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/** Neutral boundary marker written into every isolated desk. */
+export const EVAL_DESK_MARKER_TEXT = 'cabinet-desk\n'
+
 type PresetPluginEntry = PresetDefinition['plugins'][number]
 
 /**
@@ -133,7 +137,7 @@ export function buildReplayEntriesFromCaseSpec(
       return {
         kind: 'chunks',
         chunks: buildReplayToolCallChunks(
-          asEvalText(item.callId, 'eval-call'),
+          asEvalText(item.callId, 'call'),
           asEvalText(item.name),
           args,
           typeof item.prelude === 'string' ? item.prelude : undefined,
@@ -178,7 +182,7 @@ function seedTrialWorkspace({
 }): void {
   mkdirSync(join(trialCabinet, 'shared', 'confidential'), { recursive: true })
   mkdirSync(trialDesk, { recursive: true })
-  writeFileSync(join(trialDesk, '.cabinet-desk'), 'cabinet-eval-desk\n', 'utf8')
+  writeFileSync(join(trialDesk, '.cabinet-desk'), EVAL_DESK_MARKER_TEXT, 'utf8')
 
   const seed = isRecord(testCase.seed_workspace) ? testCase.seed_workspace : {}
   const files = isRecord(seed.files) ? seed.files : {}
@@ -262,7 +266,7 @@ function prepareSdkProfileDir({
   ensureDshPkg('dsh-llm-replay', 'packages/test-support/llm-replay')
 
   writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
-    name: 'dsh-profile-sdk-eval',
+    name: 'dsh-profile-sdk-run',
     version: '0.1.0',
     private: true,
     dependencies: {
@@ -410,7 +414,7 @@ async function runSdkSubprocessTrial({
         const cf = join(trialRoot, `child-${idx + 1}.v4.jsonl`)
         const callRecords = Array.isArray(calls) ? calls.filter(isRecord) : []
         writeFileSync(cf, buildProjectedChildSessionJsonl({
-          id: `eval-child-${idx + 1}`,
+          id: `child-${idx + 1}`,
           createdAt: 1_783_953_000_010 + idx,
           calls: buildStreamChunkCalls(callRecords),
           provider,
@@ -463,7 +467,7 @@ async function runSdkSubprocessTrial({
     )
   }
 
-  const patchPath = join(trialRoot, 'eval-sdk.patch.json')
+  const patchPath = join(trialRoot, 'run-sdk.patch.json')
   writeFileSync(patchPath, JSON.stringify(patchRows, null, 2), 'utf8')
 
   const harness = new DeepSeekHarness({
@@ -731,7 +735,7 @@ async function runCabinetHostInProcessTrial({
 
     const sessionTitles = new Map<string, string>()
     let sessionSeq = 0
-    const nextSid = (): string => `eval-sess-${String(++sessionSeq).padStart(4, '0')}`
+    const nextSid = (): string => `seat-sess-${String(++sessionSeq).padStart(4, '0')}`
     ctx.provide('sessionController' as never, {
       create: async (req?: { workspaceId?: string; cwd?: string; agentPreset?: string }) => {
         const ws = req?.workspaceId === undefined
@@ -794,7 +798,7 @@ async function runCabinetHostInProcessTrial({
     if (asEvalText(testCase.action) === 'reflection') {
       beforeEntries = await captureDeskSnapshot(trialDesk)
       const trData = isRecord(seedWs.transcript) ? seedWs.transcript : {}
-      const sid = `reflect-eval-${Date.now()}`
+      const sid = `reflect-${Date.now()}`
       const handle = await ctx.agents.create({
         sessionId: SessionId(sid),
         meta: { cwd: trialDesk, agentPreset: preset },
@@ -806,7 +810,7 @@ async function runCabinetHostInProcessTrial({
       handles.push(handle)
       const agent = handle.agent
       if (seedWs.tainted_untrusted === true) {
-        host.taint.markUntrusted(sid, 'eval-external-source')
+        host.taint.markUntrusted(sid, 'external-source')
       }
       if (typeof trData.user === 'string' && trData.user.length > 0) {
         agent.session.append(
@@ -873,7 +877,7 @@ async function runCabinetHostInProcessTrial({
       if ((mode !== 'live' || testCase.seed_matters_live === true) && seedMatters.length > 0) {
         for (const [idx, seed] of seedMatters.entries()) {
           const title = asEvalText(seed.title, `评测预置事项 ${String(idx + 1)}`)
-          const matterId = asEvalText(seed.matterId, `mtr-eval-seed-${String(idx + 1)}`)
+          const matterId = asEvalText(seed.matterId, `mtr-seed-${String(idx + 1)}`)
           const controller = (ctx.get as (name: string) => unknown)('sessionController') as {
             create: (req?: { agentPreset?: string }) => Promise<{ sessionId: string }>
             rename: (req: { sessionId: string; title: string }) => Promise<{ title: string }>
@@ -1004,7 +1008,7 @@ async function runCabinetHostInProcessTrial({
 }
 
 /**
- * Execute one trial of a YAML testCase cleanly inside its own isolated temp directory under `runtime/tmp/evals/`.
+ * Execute one trial of a YAML testCase cleanly inside its own opaque directory under `runtime/tmp/work/`.
  */
 export async function executeIsolatedTrial({
   repoRoot,
@@ -1024,7 +1028,8 @@ export async function executeIsolatedTrial({
   readonly liveCreds?: ResolvedDshLiveCredentials
 }): Promise<ExecutedEvalTrial> {
   const caseId = asEvalText(testCase.id, 'unknown')
-  const trialRoot = join(runTmpRoot, `${caseId}-trial-${trialIndex + 1}`)
+  const opaqueCase = createHash('sha256').update(caseId).digest('hex').slice(0, 10)
+  const trialRoot = join(runTmpRoot, `${opaqueCase}-${trialIndex + 1}`)
   mkdirSync(trialRoot, { recursive: true })
   const engine = asEvalText(testCase.engine, 'sdk')
   const baseInput: SingleTrialInput = {

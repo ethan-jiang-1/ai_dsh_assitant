@@ -6,7 +6,7 @@
  * 1. Runs mandatory On-Duty Self-Check (`runGraderSelfCheck`: No-op FAIL + Gold PASS + traps).
  * 2. Audits `checks/eval/suite.yaml` (`auditEvalConfigText`: comment strip, repeat >= 3, cache: false, triple SHA, cross-family Judge).
  * 3. Loads declarative `checks/eval/cases/*.yaml` wrong-case bank.
- * 4. Runs repeat >= 3 trials per case in isolated `runtime/tmp/evals/<runId>/<case>-trial-<i>/`.
+ * 4. Runs repeat >= 3 trials per case in opaque `runtime/tmp/work/<runId>/<hash>-<i>/` workspaces.
  * 5. Scores WorkspaceSnapshot `Rc/Rb/Mb`, Minefield 1-vote veto, Milestone DAG, unbiased `pass@k` / `pass^k`,
  *    `first-attempt` clean pass rate & retry-mask gap, plus optional migration NFR (`--baseline`) and
  *    metamorphic paraphrase + `MR0` stability baseline (`--metamorphic`).
@@ -32,13 +32,20 @@ import {
   auditEvalCases,
   auditEvalConfigText,
   buildEvalGraderConfig,
+  evalVisibilityProblems,
   EVAL_PROMPT_WATCH_PATHS,
   evalDatasetShaProblems,
   evalPinStalenessProblems,
   stripYamlComments,
 } from './lib/config-audit.ts'
-import { asEvalText, gradeTrial, runGraderSelfCheck, type GradedTrialResult } from './lib/grader.ts'
-import { executeIsolatedTrial, type EvalMode } from './lib/harness-adapter.ts'
+import {
+  asEvalText,
+  gradeTrial,
+  runGraderSelfCheck,
+  type EvalTraceInput,
+  type GradedTrialResult,
+} from './lib/grader.ts'
+import { EVAL_DESK_MARKER_TEXT, executeIsolatedTrial, type EvalMode } from './lib/harness-adapter.ts'
 import {
   evaluateJudgeCalibration,
   type CalibrationCounts,
@@ -228,6 +235,25 @@ function loadAllCases(): Array<Record<string, unknown>> {
   return cases
 }
 
+function modelVisibleCaseTexts(cases: readonly Record<string, unknown>[]): string[] {
+  const out: string[] = []
+  const visit = (value: unknown): void => {
+    if (typeof value === 'string') {
+      out.push(value)
+      return
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    if (isRecord(value)) {
+      for (const item of Object.values(value)) visit(item)
+    }
+  }
+  for (const testCase of cases) visit(testCase)
+  return out
+}
+
 /**
  * Opt-in offline LLM Judge calibration check (`advisoryOnly: true`, never blocks PRs).
  */
@@ -382,9 +408,24 @@ async function main(): Promise<void> {
     runtimeHeadSha,
   })
 
-  const runTmpRoot = mkTmpDir('evals', `run-${opts.mode}-`)
+  const runTmpRoot = mkTmpDir('work', 'run-')
+  const visibilityProblems = evalVisibilityProblems({
+    modelVisiblePaths: [runTmpRoot],
+    prompts: modelVisibleCaseTexts(allCases),
+    markerTexts: [EVAL_DESK_MARKER_TEXT],
+  })
+  if (visibilityProblems.length > 0) {
+    console.error(`evals visibility preflight FAILED:\n  - ${visibilityProblems.join('\n  - ')}`)
+    process.exit(1)
+  }
   const caseSummaries: CaseStatsSummary[] = []
   const metamorphicResults: MetamorphicCaseAssessment[] = []
+  const rawTranscripts: Array<{
+    readonly caseId: string
+    readonly suite: string
+    readonly trial: number
+    readonly trace: EvalTraceInput
+  }> = []
 
   try {
     for (const testCase of selectedCases) {
@@ -413,6 +454,12 @@ async function main(): Promise<void> {
           trace: executed.trace,
           beforeEntries: executed.beforeEntries,
           afterEntries: executed.afterEntries,
+        })
+        rawTranscripts.push({
+          caseId,
+          suite: suiteId,
+          trial: i + 1,
+          trace: executed.trace,
         })
         trials.push(graded)
         baselineRunRecords.push({ passed: graded.passed, trace: executed.trace })
@@ -469,6 +516,12 @@ async function main(): Promise<void> {
               beforeEntries: executed.beforeEntries,
               afterEntries: executed.afterEntries,
             })
+            rawTranscripts.push({
+              caseId: `${caseId}__${variantId}`,
+              suite: suiteId,
+              trial: i + 1,
+              trace: executed.trace,
+            })
             variantRuns.push({ passed: graded.passed, trace: executed.trace })
           }
 
@@ -516,6 +569,14 @@ async function main(): Promise<void> {
   const reportsDir = join(repoRoot, 'runtime', 'reports', 'evals')
   mkdirSync(reportsDir, { recursive: true })
   const outPath = opts.outPath ?? join(reportsDir, `eval-${opts.mode}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+  const transcriptPath = /\.json$/u.test(outPath)
+    ? outPath.replace(/\.json$/u, '.transcripts.jsonl')
+    : `${outPath}.transcripts.jsonl`
+  writeFileSync(
+    transcriptPath,
+    rawTranscripts.map(record => JSON.stringify(record)).join('\n') + (rawTranscripts.length > 0 ? '\n' : ''),
+    'utf8',
+  )
   const report = {
     mode: opts.mode,
     timestamp: new Date().toISOString(),
@@ -523,6 +584,7 @@ async function main(): Promise<void> {
     graderConfig,
     selfCheck,
     summary,
+    transcriptPath,
     ...(opts.metamorphic ? { metamorphic: metamorphicResults } : {}),
     ...(migrationGate ? { migrationGate } : {}),
     ...(judgeCalibration ? { judgeCalibration } : {}),

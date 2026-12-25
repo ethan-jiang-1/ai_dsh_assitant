@@ -28,7 +28,7 @@ Status: implemented
    - 人工与 Agent 的一次性排查、日志、对比脚本一律进 `runtime/tmp/scratch/<topic>/`（[`tools/dev/tmp.ts`](../../../tools/dev/tmp.ts) 提供 `scratchDir(topic)`）；
    - 测试与 CDP 泄漏源同步封口：[`checks/test/run.ts`](../../../checks/test/run.ts) 在每轮结束兜底回收超时遗留的 `assistant-test-home-*` 空目录；[`tests/host/helpers/real-cabinet-harness.ts`](../../../tests/host/helpers/real-cabinet-harness.ts) 与 [`tests/core/safety-chaos.spec.ts`](../../../tests/core/safety-chaos.spec.ts) 收进 `vitest/`；[`probes/cdp/cdp-driver.ts`](../../../probes/cdp/cdp-driver.ts) 在 `close()` 与 `exit` 兜底回收 `profileDir`，[`probes/cdp/webui-frozen-journeys.ts`](../../../probes/cdp/webui-frozen-journeys.ts) 改用 `settle()` 退场。
 3. **`tools/maintenance/sweep.ts` 升级为容器展开 + 分级清扫（配单测 [`tests/checks/sweep.test.ts`](../../../tests/checks/sweep.test.ts)）**：
-   - 对多跑次容器桶（`vitest/`、`evals/`、`scratch/` 展开 1 层；`cdp/`、`release/` 展开 2 层）按各自子项单独判定 mtime 与 `lsof`，删后自动修剪空父容器；
+   - 对多跑次容器桶（`vitest/`、`work/`、`scratch/` 展开 1 层；`cdp/`、`release/` 展开 2 层）按各自子项单独判定 mtime 与 `lsof`，删后自动修剪空父容器；
    - 提供确定命令档位：`pnpm sweep`（dry-run）、`--apply`、`--scratch`、`--all-tmp` 与 `--reports [--keep-reports N]`，保留 `lsof` fail-closed 防误删。
 
 ## Alternatives considered

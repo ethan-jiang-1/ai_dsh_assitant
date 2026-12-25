@@ -68,7 +68,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 
 `runtime/tmp/` 内部只允许两类目录，**禁止直接往 `runtime/tmp/` 根部丢散装 `.log`/`.txt` 文件或随机名目录**：
 
-- **固定工具槽**（登记于 [`tools/dev/tmp.ts`](../../tools/dev/tmp.ts) `RUNTIME_TMP_BUCKETS`，Gate 10 禁止脚本绕过手拼）：`vitest/`（测试 `TMPDIR` 与 worker home）、`host/`（`pnpm dsh` `TMPDIR`）、`build-check/`、`verify-bundle/`、`gate-probes/`、`cdp/`（`chrome-profile/`、`shots/`、`ux-walk/` 等）、`release/`、`evals/`、`npm-cache/`；
+- **固定工具槽**（登记于 [`tools/dev/tmp.ts`](../../tools/dev/tmp.ts) `RUNTIME_TMP_BUCKETS`，Gate 10 禁止脚本绕过手拼）：`vitest/`（测试 `TMPDIR` 与 worker home）、`host/`（`pnpm dsh` `TMPDIR`）、`build-check/`、`verify-bundle/`、`gate-probes/`、`cdp/`（`chrome-profile/`、`shots/`、`ux-walk/` 等）、`release/`、`work/`（不透明行为运行工作区）、`npm-cache/`；
 - **手工 / Agent 临时排查槽**：`runtime/tmp/scratch/<topic>/`（脚本里通过 `scratchDir('<topic>')` 获取）。
 
 日常清扫套路：

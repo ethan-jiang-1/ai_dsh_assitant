@@ -14,8 +14,10 @@ import {
   collectFailOpenCollapses,
   collectRawFsImports,
   deprecatedSuppressionFingerprints,
+  fingerprintRatchetGrowthProblems,
   parseFailOpenExemption,
 } from '../../checks/gates/architecture-boundary.ts'
+import { pathsFreshnessProblems } from '../../tools/build/gen-paths.ts'
 // Same reason: the parser is a helper of Gate 11d, not a wired core of its own.
 import { recordedReleaseCommit } from '../../checks/gates/commit-safety.ts'
 import { collectVendorExperimentalPackages } from '../../checks/gates/shared.ts'
@@ -446,8 +448,8 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
   it('gate 2 failOpenCollapseRatchetProblems demands a justified, unexpired exemption for every read-result collapse (M4)', () => {
     const file = 'packages/dsh-smart-assistant/src/core/roster/store.ts'
     const collapse = "const a = r.kind === 'ok' ? r.value : []\n"
-    const justified = "// fail-open-ok: display-only, nothing is written back | owner: @lead | expires: 2027-06-01\nconst a = r.kind === 'ok' ? r.value : []\n"
-    const expired = "// fail-open-ok: display-only | owner: @lead | expires: 2026-01-01\nconst a = r.kind === 'ok' ? r.value : []\n"
+    const justified = "// fail-open-ok: display-only, nothing is written back | owner: @lead | approver: @arch | expires: 2027-06-01\nconst a = r.kind === 'ok' ? r.value : []\n"
+    const expired = "// fail-open-ok: display-only | owner: @lead | approver: @arch | expires: 2026-01-01\nconst a = r.kind === 'ok' ? r.value : []\n"
     const malformed = "// fail-open-ok: display-only\nconst a = r.kind === 'ok' ? r.value : []\n"
     const today = '2026-12-23'
 
@@ -460,7 +462,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     // A malformed directive is reported with the required shape, not silently accepted.
     const bad = failOpenCollapseRatchetProblems({ sources: [{ path: file, text: malformed }], baseline: {}, today })
     expect(bad).toHaveLength(1)
-    expect(bad[0]).toContain('must read `fail-open-ok: <reason> | owner: <who> | expires: <YYYY-MM-DD>`')
+    expect(bad[0]).toContain('must read `fail-open-ok: <reason> | owner: <who> | approver: <who> | expires: <YYYY-MM-DD>`')
 
     // An expired directive fails until it is renewed or the collapse is removed.
     const stale = failOpenCollapseRatchetProblems({ sources: [{ path: file, text: expired }], baseline: {}, today })
@@ -483,7 +485,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(expiredWithAllowance.some(p => p.includes('expired'))).toBe(true)
 
     // The directive is read from the line above as well as the same line.
-    const sameLine = "const a = r.kind === 'ok' ? r.value : [] // fail-open-ok: same line | owner: @lead | expires: 2027-06-01\n"
+    const sameLine = "const a = r.kind === 'ok' ? r.value : [] // fail-open-ok: same line | owner: @lead | approver: @arch | expires: 2027-06-01\n"
     expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: sameLine }], baseline: {}, today })).toEqual([])
 
     // Ratchet: a grandfathered fingerprint is consumed, and a retired entry must be pruned.
@@ -549,7 +551,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     // Justified `if` collapse passes when unexpired, and fails when expired or malformed.
     const justifiedIf = [
       'function f(r: any) {',
-      '  // fail-open-ok: read-only display fallback | owner: @a | expires: 2027-06-30',
+      '  // fail-open-ok: read-only display fallback | owner: @a | approver: @arch | expires: 2027-06-30',
       "  if (r.kind !== 'ok') return []",
       '  return r.value',
       '}',
@@ -557,7 +559,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: justifiedIf }], baseline: {}, today })).toEqual([])
     const expiredIf = justifiedIf.replace('2027-06-30', '2026-01-01')
     expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: expiredIf }], baseline: {}, today })[0]).toContain('expired')
-    const badIf = justifiedIf.replace('| owner: @a | expires: 2027-06-30', '')
+    const badIf = justifiedIf.replace('| owner: @a | approver: @arch | expires: 2027-06-30', '')
     expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: badIf }], baseline: {}, today })[0]).toContain('must read')
 
     // A non-empty failure branch is not a collapse and is left alone.
@@ -565,9 +567,9 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     // A file outside `src/` is not scanned.
     expect(collectFailOpenCollapses([{ path: 'checks/gates/x.ts', text: collapse }], today)).toEqual([])
 
-    expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | expires: 2027-01-01').exemption)
-      .toEqual({ reason: 'why', owner: '@a', expires: '2027-01-01' })
-    expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | expires: not-a-date').problem).toContain('expires')
+    expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | approver: @arch | expires: 2027-01-01').exemption)
+      .toEqual({ reason: 'why', owner: '@a', approver: '@arch', expires: '2027-01-01' })
+    expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | approver: @arch | expires: not-a-date').problem).toContain('expires')
   })
 
   it('gen-fail-open-baseline refuses to launder an expired exemption into the baseline (BUG-1064)', () => {
@@ -2737,6 +2739,65 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
 
     // Empty baseline with requireMeta: true requires no _meta
     expect(unknownCastRatchetProblems({ files: [{ path: 'a.ts', text: 'const x = 1\n' }], baseline: {}, requireMeta: true, today: '2026-12-24' })).toEqual([])
+
+    const approvedMeta = { reason: 'Legacy debt', owner: 'team', approver: 'arch', expires: '2027-06-30' }
+    const approvedEntry = { reason: 'Legacy debt', approver: 'arch', expires: '2027-06-30' }
+    const withApprovals = {
+      _meta: approvedMeta,
+      _approvals: { 'tests/sample.ts': { [fp]: approvedEntry } },
+      ...matchingBaseline,
+    }
+    expect(unknownCastRatchetProblems({
+      files: baselineFile,
+      baseline: withApprovals,
+      requireMeta: true,
+      requireEntryMeta: true,
+      today: '2026-12-24',
+    })).toEqual([])
+    expect(unknownCastRatchetProblems({
+      files: baselineFile,
+      baseline: { _meta: approvedMeta, ...matchingBaseline },
+      requireMeta: true,
+      requireEntryMeta: true,
+      today: '2026-12-24',
+    }).some(p => p.includes('missing or invalid _approvals'))).toBe(true)
+    expect(unknownCastRatchetProblems({
+      files: baselineFile,
+      baseline: {
+        _meta: approvedMeta,
+        _approvals: { 'tests/sample.ts': { [fp]: { ...approvedEntry, approver: '' } } },
+        ...matchingBaseline,
+      },
+      requireMeta: true,
+      requireEntryMeta: true,
+      today: '2026-12-24',
+    }).some(p => p.includes('approver must be a non-empty real value'))).toBe(true)
+    expect(unknownCastRatchetProblems({
+      files: baselineFile,
+      baseline: {
+        _meta: approvedMeta,
+        _approvals: { 'tests/sample.ts': { [fp]: { ...approvedEntry, expires: '2026-01-01' } } },
+        ...matchingBaseline,
+      },
+      requireMeta: true,
+      requireEntryMeta: true,
+      today: '2026-12-24',
+    }).some(p => p.includes('expired on 2026-01-01'))).toBe(true)
+    expect(fingerprintRatchetGrowthProblems('sample', matchingBaseline, matchingBaseline)).toEqual([])
+    expect(fingerprintRatchetGrowthProblems(
+      'sample',
+      matchingBaseline,
+      { 'tests/sample.ts': { [fp]: 2 } },
+    )[0]).toContain('baseline grew')
+    expect(fingerprintRatchetGrowthProblems(
+      'sample',
+      matchingBaseline,
+      { 'tests/sample.ts': { [fp]: 0 } },
+    )).toEqual([])
+
+    // Gate 06 freshness must also have its own negative control: a missing tsconfig is stale,
+    // not a silent skip. No file is written here.
+    expect(pathsFreshnessProblems(join(tmpdir(), 'missing-tsconfig-for-negative-control'))).toContain('tsconfig.tsx.json is stale — run `pnpm gen-paths`')
 
     // All sibling ratchet gates forward requireMeta/today
     expect(rawFsImportRatchetProblems({

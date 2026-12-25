@@ -39,12 +39,12 @@
   gold_replay:
     calls:
       - kind: tool-call
-        callId: eval-compact-calc-1
+        callId: call-compact-calc-1
         name: cabinet_calc
         args:
           code: return (12000 - 7500) + (15000 - 9000)
       - kind: tool-call
-        callId: eval-compact-write-1
+        callId: call-compact-write-1
         name: write
         args:
           file_path: deliverables/compaction-audit/summary.md

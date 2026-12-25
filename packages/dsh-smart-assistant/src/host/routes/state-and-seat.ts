@@ -491,9 +491,9 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const userRead = readBrainFile(brainBoundary, 'USER.md')
   const sharedRead = readBrainFile(brainBoundary, 'shared/MEMORY.md')
   const memoryBudget = computeMemoryPromptBudget(
-    // fail-open-ok: read-only prompt budget projection never writes back | owner: cabinet-host | expires: 2027-06-30
+    // fail-open-ok: read-only prompt budget projection | owner: cabinet-host | approver: arch | expires: 2027-06-30
     userRead.kind === 'ok' ? userRead.content : '',
-    // fail-open-ok: read-only prompt budget projection never writes back | owner: cabinet-host | expires: 2027-06-30
+    // fail-open-ok: read-only prompt budget projection | owner: cabinet-host | approver: arch | expires: 2027-06-30
     sharedRead.kind === 'ok' ? sharedRead.content : '',
   )
   const dream = ctx.get('cabinetDream')
