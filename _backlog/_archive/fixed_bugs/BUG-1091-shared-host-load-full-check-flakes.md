@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-25
 source: gate
@@ -8,7 +8,7 @@ classes: [M12]
 
 # BUG-1091：共享主机重负载下全量 check 每次 1–2 例不同测试 flake，单文件重跑均绿
 
-> 严重级别：P2（测试 flake，非产品缺陷）｜发现：2026-12-25（gate）｜状态：排查中
+> 严重级别：P2（测试 flake，非产品缺陷）｜发现：2026-12-25（gate）｜状态：已修 ｜ 审查：agent — 有界等待可观察结果，断言未放宽 ｜ 去向：none
 
 ## 抓法
 
@@ -43,3 +43,18 @@ classes: [M12]
 - 方案 A：给这两处加有界等待（如 chaos 等 `requests.length === 2`；controller-seams 等 sessionQuery 就绪）而不是一次性断言。
 - 方案 B：全量跑时降低 worker 数 / 把重 SQLite 用例串行化。
 - 方案 C：认定为环境负载 flake，记录观察；不在本轮修。
+
+## 修好定义
+
+- 值域：chaos exhausted-retry 用例在 whenIdle 后最多等 5s 让 `failServer.requests.length === 2` 落地；controller-seams 的 owner recall 在 10s 内最多 50 次（200ms 间隔）重试直到 `allowedText.includes(secretToken)`；仍不满足则断言失败。
+- 表示：等待的是可观察结果（requests 数量 / recall 文本含 token），不是固定 sleep 或放宽断言。
+- 时序：whenIdle 可能早于 retry 请求落地；SQLite persistence observation 可能在重负载下失败一次 → 有界等待 / 重试。
+- 相反证据：两次全量 check 的单次失败、单文件重跑全绿；原断言是一次性的 `toHaveLength(2)` 与 `toContain(secretToken)`。
+- 升维：测试稳健性 / 共享主机预算层；不改产品代码、不新增门禁。
+- L1重构：把两处一次性时序断言改成有界等待 / 重试（可观察结果收敛），不是加 sleep 或 retry 掩盖逻辑失败。
+
+## 修复落地证据
+
+- 修复：chaos exhausted-retry 用例 whenIdle 后加 5s 有界等待直到 `failServer.requests.length === 2`；controller-seams owner recall 加 10s 有界重试（最多 50 次 / 200ms）直到 recall 文本含 `COBALT_SECRET_LEDGER_9481`。
+- 绿：两文件合跑 19/19 passed（42.9s；chaos 25.7s、controller-seams 4.1s）。
+- 审查：agent — 有界等待可观察结果，断言未放宽。

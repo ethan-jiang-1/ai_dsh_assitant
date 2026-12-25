@@ -29,7 +29,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-1091](BUG-1091-shared-host-load-full-check-flakes.md) | P2 | gate | 排查中 | 共享主机重负载下全量 check 每次 1–2 例不同测试 flake，单文件重跑均绿 |
 
 
 

@@ -374,6 +374,9 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       source: { kind: 'user' },
     }))
     await failAgent.whenIdle()
+    // BUG-1091: under shared-host load whenIdle can resolve before the retry request lands.
+    const retryDeadline = Date.now() + 5_000
+    while (failServer.requests.length < 2 && Date.now() < retryDeadline) await new Promise(resolve => setTimeout(resolve, 25))
 
     expect(failServer.requests).toHaveLength(2)
     expect(failAgent.session.snapshotEvents().some(e => e.type === 'assistant/message')).toBe(false)

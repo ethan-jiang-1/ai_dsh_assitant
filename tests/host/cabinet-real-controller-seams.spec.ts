@@ -265,14 +265,22 @@ describe('real DSH Web-plane controller seams (zero sessionController/workspaceR
     const deniedText = deniedRecall.content.map(part => ('text' in part ? part.text : '')).join('\n')
     expect(deniedText).not.toContain(secretToken)
 
-    const allowedRecall = await executeSingleTool(ctx, {
-      callId: ToolCallId('real-ctrl-recall-owner'),
-      name: 'session_recall',
-      arguments: { query: secretToken },
-      agent: confAgent!,
-      signal: new AbortController().signal,
-    })
-    const allowedText = allowedRecall.content.map(part => ('text' in part ? part.text : '')).join('\n')
+    // BUG-1091: under shared-host load the real SQLite persistence observation can fail once;
+    // retry the recall within a bounded window before asserting the positive control.
+    let allowedText = ''
+    const recallDeadline = Date.now() + 10_000
+    for (let attempt = 0; attempt < 50 && !allowedText.includes(secretToken); attempt += 1) {
+      const allowedRecall = await executeSingleTool(ctx, {
+        callId: ToolCallId(`real-ctrl-recall-owner-${String(attempt)}`),
+        name: 'session_recall',
+        arguments: { query: secretToken },
+        agent: confAgent!,
+        signal: new AbortController().signal,
+      })
+      allowedText = allowedRecall.content.map(part => ('text' in part ? part.text : '')).join('\n')
+      if (!allowedText.includes(secretToken)) await new Promise(resolve => setTimeout(resolve, 200))
+      if (Date.now() > recallDeadline) break
+    }
     expect(allowedText).toContain(secretToken)
   }, 30_000)
 })
