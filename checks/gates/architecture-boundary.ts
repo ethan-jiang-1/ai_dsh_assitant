@@ -1132,8 +1132,45 @@ function isKindPropertyAccess(expr: ts.Expression): boolean {
   return ts.isPropertyAccessExpression(cur) && cur.name.text === 'kind'
 }
 
+function isKindReadResultExpression(expr: ts.Expression, kindAliases: ReadonlySet<string>): boolean {
+  const cur = unwrapParens(expr)
+  return isKindPropertyAccess(cur) || (ts.isIdentifier(cur) && kindAliases.has(cur.text))
+}
+
+/**
+ * Resolve local aliases and object destructuring of a ReadResult `.kind` value. A gate that only
+ * understands `r.kind` lets a short-sighted refactor hide the same decision behind `const kind = r.kind`.
+ */
+function collectKindAliases(sf: ts.SourceFile): Set<string> {
+  const aliases = new Set<string>()
+  const addBinding = (name: ts.BindingName): void => {
+    if (ts.isIdentifier(name)) aliases.add(name.text)
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node)) {
+      if (ts.isObjectBindingPattern(node.name)) {
+        for (const element of node.name.elements) {
+          const property = element.propertyName
+          const propertyIsKind = property === undefined
+            ? ts.isIdentifier(element.name) && element.name.text === 'kind'
+            : ts.isIdentifier(property) && property.text === 'kind'
+          if (propertyIsKind) addBinding(element.name)
+        }
+      } else if (node.initializer !== undefined && isKindPropertyAccess(node.initializer)) {
+        addBinding(node.name)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return aliases
+}
+
 /** Matches `x.kind === '<val>'` or `x.kind !== '<val>'` (single, double, or template literal). */
-function kindComparison(expr: ts.Expression): { readonly op: '===' | '!=='; readonly value: string } | undefined {
+function kindComparison(
+  expr: ts.Expression,
+  kindAliases: ReadonlySet<string>,
+): { readonly op: '===' | '!=='; readonly value: string } | undefined {
   const cur = unwrapParens(expr)
   if (!ts.isBinaryExpression(cur)) return undefined
   const op = cur.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
@@ -1144,11 +1181,11 @@ function kindComparison(expr: ts.Expression): { readonly op: '===' | '!=='; read
       ? '!=='
       : undefined
   if (op === undefined) return undefined
-  if (isKindPropertyAccess(cur.left)) {
+  if (isKindReadResultExpression(cur.left, kindAliases)) {
     const val = stringLiteralValue(cur.right)
     if (val !== undefined) return { op, value: val }
   }
-  if (isKindPropertyAccess(cur.right)) {
+  if (isKindReadResultExpression(cur.right, kindAliases)) {
     const val = stringLiteralValue(cur.left)
     if (val !== undefined) return { op, value: val }
   }
@@ -1156,13 +1193,16 @@ function kindComparison(expr: ts.Expression): { readonly op: '===' | '!=='; read
 }
 
 /** AST check: whether `condition` guards on a `ReadResult` `.kind === 'ok'` / `!== 'ok'` collapse. */
-function testsReadResultOk(condition: ts.Expression): 'ok' | 'not-ok' | undefined {
+function testsReadResultOk(
+  condition: ts.Expression,
+  kindAliases: ReadonlySet<string> = new Set(),
+): 'ok' | 'not-ok' | undefined {
   const cur = unwrapParens(condition)
   if (ts.isPrefixUnaryExpression(cur) && cur.operator === ts.SyntaxKind.ExclamationToken) {
-    const inner = testsReadResultOk(cur.operand)
+    const inner = testsReadResultOk(cur.operand, kindAliases)
     return inner === 'ok' ? 'not-ok' : inner === 'not-ok' ? 'ok' : undefined
   }
-  const direct = kindComparison(cur)
+  const direct = kindComparison(cur, kindAliases)
   if (direct !== undefined && direct.value === 'ok') {
     return direct.op === '===' ? 'ok' : 'not-ok'
   }
@@ -1173,13 +1213,13 @@ function testsReadResultOk(condition: ts.Expression): 'ok' | 'not-ok' | undefine
       // follows it may `throw`/`quarantine` (safe) or `return undefined` (a real collapse). We
       // no longer blanket-exempt the compound condition (BUG-1067); the IfStatement walker
       // inspects the branch and only flags empty returns.
-      const left = testsReadResultOk(cur.left)
-      const right = testsReadResultOk(cur.right)
+      const left = testsReadResultOk(cur.left, kindAliases)
+      const right = testsReadResultOk(cur.right, kindAliases)
       if (left === 'not-ok' || right === 'not-ok') return 'not-ok'
       if (left === 'ok' || right === 'ok') return 'ok'
     } else if (token === ts.SyntaxKind.BarBarToken) {
-      const left = testsReadResultOk(cur.left)
-      const right = testsReadResultOk(cur.right)
+      const left = testsReadResultOk(cur.left, kindAliases)
+      const right = testsReadResultOk(cur.right, kindAliases)
       if (left === 'not-ok' || right === 'not-ok') return 'not-ok'
     }
   }
@@ -1306,6 +1346,7 @@ export function collectFailOpenCollapses(
     if (!norm.startsWith(srcPrefix)) continue
     const lines = file.text.split('\n')
     const sf = ts.createSourceFile(norm, file.text, ts.ScriptTarget.Latest, true, scriptKindFor(norm))
+    const kindAliases = collectKindAliases(sf)
     const recordedReturnStarts = new Set<number>()
     const recordCollapse = (
       ret: { readonly empty: string; readonly returnNode: ts.ReturnStatement },
@@ -1327,7 +1368,7 @@ export function collectFailOpenCollapses(
     }
     const visit = (node: ts.Node): void => {
       if (ts.isConditionalExpression(node)) {
-        const sense = testsReadResultOk(node.condition)
+        const sense = testsReadResultOk(node.condition, kindAliases)
         if (sense !== undefined) {
           const failureBranch = sense === 'ok' ? node.whenFalse : node.whenTrue
           const empty = emptyBranchText(failureBranch)
@@ -1338,7 +1379,7 @@ export function collectFailOpenCollapses(
           }
         }
       } else if (ts.isIfStatement(node)) {
-        const sense = testsReadResultOk(node.expression)
+        const sense = testsReadResultOk(node.expression, kindAliases)
         const branch = sense === 'not-ok'
           ? node.thenStatement
           : sense === 'ok'
@@ -1365,7 +1406,7 @@ export function collectFailOpenCollapses(
             for (const ret of returnedEmptiesInStatement(sibling)) recordCollapse(ret, ifLine)
           }
         }
-      } else if (ts.isSwitchStatement(node) && isKindPropertyAccess(node.expression)) {
+      } else if (ts.isSwitchStatement(node) && isKindReadResultExpression(node.expression, kindAliases)) {
         const hasOkCase = node.caseBlock.clauses.some(
           clause => ts.isCaseClause(clause) && stringLiteralValue(clause.expression) === 'ok',
         )

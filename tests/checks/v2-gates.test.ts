@@ -529,6 +529,9 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
       ["const a = r.kind === 'ok' ? r.value : ([] as string[])\n", '[]'],
       ["const a = r.kind === 'ok' ? r.value : ([] satisfies string[])\n", '[]'],
       ["const a = r.kind === 'ok' ? r.value : []!\n", '[]'],
+      // Local alias and destructuring must not hide the same ReadResult decision.
+      ["function f(r: any) { const kind = r.kind; if (kind !== 'ok') return []; return r.value }\n", '[]'],
+      ["function f(r: any) { const { kind } = r; if (kind !== 'ok') return []; return r.value }\n", '[]'],
     ] as const) {
       const hits = collectFailOpenCollapses([{ path: file, text }], today)
       expect(hits, text).toHaveLength(1)
@@ -544,6 +547,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     for (const safeText of [
       "function f(r: any) { switch (r.kind) { case 'ok': return r.value; case 'absent': return []; default: throw new Error('bad') } }\n",
       "function f(ev: any) { switch (ev.kind) { case 'a': return 1; default: return undefined } }\n",
+      "function f(raw: any) { const kind = raw.kind; if (kind !== 'daily') return undefined }\n",
     ]) {
       expect(collectFailOpenCollapses([{ path: file, text: safeText }], today), safeText).toEqual([])
     }
