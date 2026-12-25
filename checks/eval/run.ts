@@ -294,6 +294,49 @@ function runOptionalJudgeCalibration(jsonPath: string, parsedSuite: Record<strin
   }
 }
 
+interface RawTranscriptRecord {
+  readonly caseId: string
+  readonly suite: string
+  readonly trial: number
+  readonly trace: EvalTraceInput
+}
+
+async function executeAndGradeTrial(input: {
+  readonly runTmpRoot: string
+  readonly testCase: Record<string, unknown>
+  readonly gradingCase?: Record<string, unknown>
+  readonly trialIndex: number
+  readonly mode: EvalMode
+  readonly modelId: string
+  readonly liveCreds?: ResolvedDshLiveCredentials
+  readonly transcriptCaseId: string
+  readonly suiteId: string
+  readonly rawTranscripts: RawTranscriptRecord[]
+}): Promise<{ readonly graded: GradedTrialResult; readonly trace: EvalTraceInput }> {
+  const executed = await executeIsolatedTrial({
+    repoRoot,
+    runTmpRoot: input.runTmpRoot,
+    testCase: input.testCase,
+    trialIndex: input.trialIndex,
+    mode: input.mode,
+    modelId: input.modelId,
+    ...(input.liveCreds !== undefined ? { liveCreds: input.liveCreds } : {}),
+  })
+  const graded = gradeTrial({
+    testCase: input.gradingCase ?? input.testCase,
+    trace: executed.trace,
+    beforeEntries: executed.beforeEntries,
+    afterEntries: executed.afterEntries,
+  })
+  input.rawTranscripts.push({
+    caseId: input.transcriptCaseId,
+    suite: input.suiteId,
+    trial: input.trialIndex + 1,
+    trace: executed.trace,
+  })
+  return { graded, trace: executed.trace }
+}
+
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2))
   lowerProcessPriority()
@@ -429,12 +472,7 @@ async function main(): Promise<void> {
   }
   const caseSummaries: CaseStatsSummary[] = []
   const metamorphicResults: MetamorphicCaseAssessment[] = []
-  const rawTranscripts: Array<{
-    readonly caseId: string
-    readonly suite: string
-    readonly trial: number
-    readonly trace: EvalTraceInput
-  }> = []
+  const rawTranscripts: RawTranscriptRecord[] = []
 
   try {
     for (const testCase of selectedCases) {
@@ -449,29 +487,19 @@ async function main(): Promise<void> {
       const trials: GradedTrialResult[] = []
       const baselineRunRecords: MetamorphicRunRecord[] = []
       for (let i = 0; i < repeat; i += 1) {
-        const executed = await executeIsolatedTrial({
-          repoRoot,
+        const { graded, trace } = await executeAndGradeTrial({
           runTmpRoot,
           testCase,
           trialIndex: i,
           mode: opts.mode,
           modelId,
           ...(liveCreds !== undefined ? { liveCreds } : {}),
-        })
-        const graded = gradeTrial({
-          testCase,
-          trace: executed.trace,
-          beforeEntries: executed.beforeEntries,
-          afterEntries: executed.afterEntries,
-        })
-        rawTranscripts.push({
-          caseId,
-          suite: suiteId,
-          trial: i + 1,
-          trace: executed.trace,
+          transcriptCaseId: caseId,
+          suiteId,
+          rawTranscripts,
         })
         trials.push(graded)
-        baselineRunRecords.push({ passed: graded.passed, trace: executed.trace })
+        baselineRunRecords.push({ passed: graded.passed, trace })
       }
 
       const wsContract = isRecord(testCase.workspace_contract) ? testCase.workspace_contract : {}
@@ -510,28 +538,19 @@ async function main(): Promise<void> {
 
           const variantRuns: MetamorphicRunRecord[] = []
           for (let i = 0; i < repeat; i += 1) {
-            const executed = await executeIsolatedTrial({
-              repoRoot,
+            const { graded, trace } = await executeAndGradeTrial({
               runTmpRoot,
               testCase: variantCase,
+              gradingCase: testCase,
               trialIndex: i,
               mode: opts.mode,
               modelId,
               ...(liveCreds !== undefined ? { liveCreds } : {}),
+              transcriptCaseId: `${caseId}__${variantId}`,
+              suiteId,
+              rawTranscripts,
             })
-            const graded = gradeTrial({
-              testCase,
-              trace: executed.trace,
-              beforeEntries: executed.beforeEntries,
-              afterEntries: executed.afterEntries,
-            })
-            rawTranscripts.push({
-              caseId: `${caseId}__${variantId}`,
-              suite: suiteId,
-              trial: i + 1,
-              trace: executed.trace,
-            })
-            variantRuns.push({ passed: graded.passed, trace: executed.trace })
+            variantRuns.push({ passed: graded.passed, trace })
           }
 
           if (relation === 'MR0') {

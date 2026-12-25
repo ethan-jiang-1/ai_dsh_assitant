@@ -267,6 +267,40 @@ function isValidIsoCalendarDate(value: string): boolean {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 
+function validateRatchetMetaRecord(input: {
+  readonly label: string
+  readonly meta: unknown
+  readonly today: string
+  readonly fields: readonly string[]
+  readonly missingMessage: string
+  readonly fieldPrefix: string
+  readonly expiresLabel: string
+  readonly expired: (expires: string, today: string) => string
+}): string[] {
+  const { label, meta, today, fields, missingMessage, fieldPrefix, expiresLabel, expired } = input
+  if (!isValidIsoCalendarDate(today)) {
+    return [`${label}: invalid comparison date "${today}" — expected YYYY-MM-DD`]
+  }
+  if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) {
+    return [missingMessage]
+  }
+  const rec = meta as Record<string, unknown>
+  const problems: string[] = []
+  for (const field of fields) {
+    const raw = rec[field]
+    if (typeof raw !== 'string' || raw.trim() === '' || META_PLACEHOLDER_RE.test(raw.trim())) {
+      problems.push(`${label}: ${fieldPrefix}${field} must be a non-empty real value (not blank or placeholder)`)
+    }
+  }
+  const expires = rec.expires
+  if (typeof expires !== 'string' || !isValidIsoCalendarDate(expires)) {
+    problems.push(`${label}: ${expiresLabel} must be a valid calendar date in YYYY-MM-DD format`)
+  } else if (expires < today) {
+    problems.push(`${label}: ${expired(expires, today)}`)
+  }
+  return problems
+}
+
 /**
  * Validate `_meta` on a ratchet baseline JSON file. Rejects missing, malformed, placeholder,
  * invalid-calendar, or expired TTL metadata.
@@ -276,33 +310,19 @@ export function validateRatchetBaselineMeta(
   meta: unknown,
   today: string = new Date().toISOString().slice(0, 10),
 ): string[] {
-  if (!isValidIsoCalendarDate(today)) {
-    return [`${label}: invalid comparison date "${today}" — expected YYYY-MM-DD`]
-  }
-  if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) {
-    return [
-      `${label}: missing or invalid _meta block — non-empty ratchet baselines must declare `
+  return validateRatchetMetaRecord({
+    label,
+    meta,
+    today,
+    fields: ['reason', 'owner', 'approver'],
+    missingMessage: `${label}: missing or invalid _meta block — non-empty ratchet baselines must declare `
       + '_meta: { reason, owner, approver, expires: "YYYY-MM-DD" }',
-    ]
-  }
-  const rec = meta as Record<string, unknown>
-  const problems: string[] = []
-  for (const field of ['reason', 'owner', 'approver'] as const) {
-    const raw = rec[field]
-    if (typeof raw !== 'string' || raw.trim() === '' || META_PLACEHOLDER_RE.test(raw.trim())) {
-      problems.push(`${label}: _meta.${field} must be a non-empty real value (not blank or placeholder)`)
-    }
-  }
-  const expires = rec.expires
-  if (typeof expires !== 'string' || !isValidIsoCalendarDate(expires)) {
-    problems.push(`${label}: _meta.expires must be a valid calendar date in YYYY-MM-DD format`)
-  } else if (expires < today) {
-    problems.push(
-      `${label}: _meta.expires (${expires}) expired before ${today} — `
+    fieldPrefix: '_meta.',
+    expiresLabel: '_meta.expires',
+    expired: (expires, day) =>
+      `_meta.expires (${expires}) expired before ${day} — `
       + 'retire remaining baseline entries or explicitly renew _meta with owner & approver review',
-    )
-  }
-  return problems
+  })
 }
 
 /**
@@ -314,30 +334,17 @@ export function validateRatchetEntryApproval(
   meta: unknown,
   today: string = new Date().toISOString().slice(0, 10),
 ): string[] {
-  if (!isValidIsoCalendarDate(today)) {
-    return [`${label}: invalid comparison date "${today}" — expected YYYY-MM-DD`]
-  }
-  if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) {
-    return [
-      `${label}: missing or invalid per-entry approval — expected `
+  return validateRatchetMetaRecord({
+    label,
+    meta,
+    today,
+    fields: ['reason', 'approver'],
+    missingMessage: `${label}: missing or invalid per-entry approval — expected `
       + '{ reason, approver, expires: "YYYY-MM-DD" }',
-    ]
-  }
-  const rec = meta as Record<string, unknown>
-  const problems: string[] = []
-  for (const field of ['reason', 'approver'] as const) {
-    const raw = rec[field]
-    if (typeof raw !== 'string' || raw.trim() === '' || META_PLACEHOLDER_RE.test(raw.trim())) {
-      problems.push(`${label}: ${field} must be a non-empty real value (not blank or placeholder)`)
-    }
-  }
-  const expires = rec.expires
-  if (typeof expires !== 'string' || !isValidIsoCalendarDate(expires)) {
-    problems.push(`${label}: expires must be a valid calendar date in YYYY-MM-DD format`)
-  } else if (expires < today) {
-    problems.push(`${label}: expired on ${expires} before ${today} — renew or remove the exemption`)
-  }
-  return problems
+    fieldPrefix: '',
+    expiresLabel: 'expires',
+    expired: (expires, day) => `expired on ${expires} before ${day} — renew or remove the exemption`,
+  })
 }
 
 // 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
