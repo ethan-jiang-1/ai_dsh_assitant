@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261225-harness-quality-gap-closure](261225-harness-quality-gap-closure.md) | Task | 待落地 | 修复审计 D6/D7/D8/D9/D10/D11/D13/D14/D15 九项缺口 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

@@ -15,4 +15,4 @@
 - `lib/metamorphic.ts`：蜕变等价触发回归 + `MR0` 去 flaky 基线（比对工具序列、专事数量与 `cabinet_ask`/`cabinet_calc`/`write` 参数签名，捕获参数漂移）。
 - `lib/judge-calibration.ts`：克制离线校准评委诊断门禁（零惩罚倍数提示词扫描、跨云前缀家族归一化、Agresti-Coull 95% CI、TPR/TNR/leniency/Youden J + `ΔJ/ΔTPR/ΔTNR` 防抵消门禁、`UNKNOWN` 逃生口与零正负例 fail-closed `REJECT_FALLBACK_HUMAN_OR_CODE`；绝不阻断 PR）。`judge.enabled=true` 不是已接线路径，配置审计会直接拒绝；本轮 L4 只用确定性 rubric + repeat 3。
 - `lib/harness-adapter.ts`：`DeepSeekHarness`（`dsh-sdk-client`）与真实 `AgentLoop + cabinet-host + cabinet-roster` 隔离运行适配器。
-- `run.ts`：`pnpm eval` 主入口（支持 `--mode replay|noop|live`、`--metamorphic`、`--baseline`、`--judge-calibration <json>`、`--audit-only`、`--json`；`judge-calibration` 仅输出离线建议报告 `blockingPrAllowed: false`，绝不阻断 PR）。
+- `run.ts`：`pnpm eval` 主入口（支持 `--mode replay|noop|live`、`--metamorphic`、`--baseline`、`--judge-calibration <json>`、`--audit-only`、`--json`；`judge-calibration` 仅输出离线建议报告 `blockingPrAllowed: false`，绝不阻断 PR）；`suite.yaml` 的 `acceptance` 预注册淘汰线先于运行锁定，报告写 `acceptanceFailures`，每次 trial 的原始 trace 写到同目录 `*.transcripts.jsonl` 并记入 `transcriptPath`。

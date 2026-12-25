@@ -51,7 +51,7 @@
 | §五.3 分级提交前 fresh-context 对抗复核 | **已装**：`pre-push` + `.github/workflows/ci.yml` 要求 `Adversarial-Review:` trailer（覆盖 `core/{ifc,knowledge,verify,roster 状态+portability/store}`、`host/{routes,coordinators,core-surfaces,fs-gateway}`、`client/api`） | L2 | trailer 可被伪造；无法证明复核真的发生 |
 | §五.4 小提交与二犯必重构 | **已装**：`backlog:close-bug` 机械熔断（`checkCircuitBreakerForCloseout`：同类达阈值 3 无 `- L1重构：` 阻断关单） | L2 | 仅守 BUG-1014+ 新卡关单，不拦截未立卡的直接提交 |
 | §五 停止按轮次堆叠 `roundN-*` 补丁测试 | **已装**：`checks/test/lanes.ts` `assetDisciplineProblems` AST 棘轮（`36925b0`） | L2 | 历史 round 文件与 BUG 标题 `it()` 已清零，基线保持为空；新增即红 |
-| §七 负控是义务，新门禁必配红测 | **已装**：`tests/checks/protection-floor.test.ts` 校验 16/16 道门每门核心 `*Problems()` 均在 `tests/checks/*.test.ts` 有负例调用 | L2 | 仅核存在核心调用，不静态证明每个分支均看过红 |
+| §七 负控是义务，新门禁必配红测 | **已装**：`tests/checks/protection-floor.test.ts` 逐 core 校验每个 `*Problems()` 都在 `tests/checks/*.test.ts` 有负例调用 | L2 | 每个分支仍可能未看过红；逐 core 地板不是逐分支证明 |
 | §七 金样 refresh 每个 diff 必须人工过目 | 部分：跑器阻断 refresh 环境变量 | L2 部分 | 「看了 diff」无守卫 |
 | §八 全层禁 retry | **已装**：`checks/test/lanes.ts` `testDirectiveProblems` 机械拦截 `vi.retryTimes()` 与测试级 `{ retry/retries: >0 }` | L2 | 不覆盖 `vitest.config.ts` 手改（靠 review） |
 
@@ -67,7 +67,7 @@
 | §二.5 冻结 Gate 13–16 词法扩容 | 靠人不改（无机械守卫） | — | 方向是「不再长」 |
 | §二.5 新增门禁必须消灭可复现的产品级缺陷类 + 先红后绿负例 | **部分**：`tests/checks/protection-floor.test.ts` 强制每道门在 `tests/checks/*.test.ts` 配核心函数测试 | L2 部分 | 缺陷类可复现性仍靠评审判断 |
 | §二.6 门禁退役三处同步 | 部分：`protection-floor` 强制改 baseline | L2 部分 | `docs/policy.md` 与 `notes/rejected/process/` 登记无守卫 |
-| §一 表头「全部配备负例单测」 | **已装**：`tests/checks/protection-floor.test.ts` 校验 16/16 门核心函数负例覆盖 | L2 | 仅核存在核心调用 |
+| §一 表头「全部配备负例单测」 | **已装**：`tests/checks/protection-floor.test.ts` 逐 core 校验 16/16 门核心函数负例覆盖 | L2 | 每个分支仍可能未看过红 |
 
 ## 本轮新增的强制器（2026-12-23）
 

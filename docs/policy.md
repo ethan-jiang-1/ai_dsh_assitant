@@ -25,6 +25,8 @@
 
 外加 1 条元门禁（`wiring`）：确保 `checks/verify/verify-checks.ts` 导出的每个门禁核都被 `checks/verify/run.ts` 真实调用，绝无空转死门禁。日常质量底线同时由 `.oxlintrc.json`（`pnpm lint`）、`.oxlintrc.staged.json`（`pnpm install-hooks` 托管 `pre-commit`）与 `.jscpd.json`（`pnpm dup`）把守。
 
+> 棘轮治理：每条仍留存的 `file → fingerprint → count` 基线都必须有逐条 `_approvals: { reason, approver, expires }`；Gate 2 同时与 `HEAD` 及 `HEAD^` 比较，条目数只许下降，禁止通过重跑 generator 自行加额度。`fail-open-ok` inline 豁免同样要求 `owner + approver + expires`。
+
 ## 二、DSH 平台偏离与适配原则
 
 1. **`vendor/dsh` 绝对只读与唯一人类上游同步铁律（最高宪章）**：严禁修改、新增、删除、打补丁、切出分支或私动 `vendor/dsh/` 内任何文件与子模块 `HEAD`；上游限制只能在本仓适配层绕行或记录上游反馈。**任何对 `vendor/dsh/` 钉位的调整，必须由人类维护者明确、确定性、显性化提出要求，且唯一允许的手段是执行 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步**（由 Gate 5 与 `sync-dsh` 机械阻断）；
