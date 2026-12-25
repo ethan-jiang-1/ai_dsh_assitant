@@ -86,8 +86,8 @@ export function emitRatchetBaseline(
         )
         process.exit(1)
       }
-      approvals[file] ??= {}
-      approvals[file]![fingerprint] = approval
+      const bucket = approvals[file] ?? (approvals[file] = {})
+      bucket[fingerprint] = approval
     }
   }
   const ordered: Record<string, unknown> = {
