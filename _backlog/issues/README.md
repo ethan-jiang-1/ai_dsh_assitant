@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261225-round8-defect-remediation](261225-round8-defect-remediation.md) | Task | 待落地 | Round-8 71 项 P1/P2 缺陷（BUG-1014–1084）分批修复与归档 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
