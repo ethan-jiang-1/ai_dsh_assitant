@@ -18,6 +18,9 @@ classes: [未归类]
 
 ## 现象与现场证据
 
+**最早可拦截层**：`webui-ux-walk.ts` 在 `clickExactTestId('dsha-home-anchor')` 后没有等主理人 surface；client 侧 `openPrimaryAssistant` 的失败返回值也没被消费。一条 client spec 或 walk 自检可接住；若确认是 session reference 被释放的产品问题，则修在 host/client 状态层。
+
+
 - `run-WP4uZf`：step 2–9 全过（BUG-1086 的冷启动已修好），step 10 reader 失败；geometry 从 1440 起都报 `dsha-hero-back-primary width 93`（专席 hero 里出现的主理人返回 pill，被 `data-dsha-hero-starter` 当作网格卡）。
 - `run-Tsbyek`：7 failures，含 `Sidebar Session opening failed: ... is released`。
 - 对照：`run-8QHyZb`（BUG-1086 修后）全绿；这些失败是间歇的，不是稳定复现。
