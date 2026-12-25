@@ -26,6 +26,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
+import { stripNonCode } from '../../checks/test/lanes.ts'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -65,22 +66,92 @@ function extractGateCoreCalls(source: string): Map<number, string[]> {
   return byGate
 }
 
+/**
+ * A negative assertion is an assertion that the core's result is NON-empty / red. Positive
+ * assertions (`expect(fooProblems(good)).toEqual([])`) prove the gate is quiet, not that it can
+ * fire; comments and string literals prove nothing at all (BUG-1037).
+ */
+const NEGATIVE_ASSERTION_RE = new RegExp([
+  String.raw`\.toContain\(`,
+  String.raw`\.toHaveLength\(\s*[1-9]`,
+  String.raw`\.not\.toEqual\(\s*\[\s*\]`,
+  String.raw`\.toBeGreaterThan\(\s*0`,
+  String.raw`\.toThrow\(`,
+  String.raw`\.toBe\(true\)`,
+].join('|'), 'u')
+
+function matchingParen(text: string, open: number): number {
+  let depth = 0
+  for (let i = open; i < text.length; i += 1) {
+    if (text[i] === '(') depth += 1
+    else if (text[i] === ')') {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+/** The `expect(...).matcher(...)` window starting at a match, so unrelated assertions don't count. */
+function expectWindows(block: string, start: number): readonly string[] {
+  const open = block.indexOf('(', start)
+  if (open < 0) return []
+  const close = matchingParen(block, open)
+  if (close < 0) return []
+  // Only the matcher chain of this `expect(...)` counts (up to the statement boundary); a later,
+  // unrelated assertion in the same test block must not satisfy the negative floor.
+  const rest = block.slice(close + 1)
+  const stop = rest.search(/[;\n]/u)
+  return [block.slice(start, close + 1 + (stop === -1 ? rest.length : stop))]
+}
+
+function hasNegativeAssertion(core: string, code: string): boolean {
+  const blocks = code.split(/\n\s*(?:it|test)\s*\(/u)
+  for (const block of blocks) {
+    if (!new RegExp(`\\b${core}\\s*\\(`, 'u').test(block)) continue
+    // Variables assigned from the core call, so `const problems = core(); expect(problems).toContain(...)`
+    // is tied to the core's result. An unrelated `expect([1]).toContain(1)` in the same block must not count.
+    const variables = new Set<string>()
+    const assignRe = new RegExp(
+      `(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=\\n]+)?=\\s*(?:await\\s+)?${core}\\s*\\(`,
+      'gu',
+    )
+    for (const match of block.matchAll(assignRe)) variables.add(match[1] ?? '')
+    for (const match of block.matchAll(new RegExp(`expect\\s*\\(\\s*${core}\\s*\\(`, 'gu'))) {
+      for (const window of expectWindows(block, match.index ?? 0)) {
+        if (NEGATIVE_ASSERTION_RE.test(window)) return true
+      }
+    }
+    for (const variable of variables) {
+      for (const match of block.matchAll(new RegExp(`expect\\s*\\([^\\n]*\\b${variable}\\b`, 'gu'))) {
+        for (const window of expectWindows(block, match.index ?? 0)) {
+          if (NEGATIVE_ASSERTION_RE.test(window)) return true
+        }
+      }
+    }
+  }
+  return false
+}
+
 /** Verify every gate number has at least one of its core functions exercised in `tests/checks/*.test.ts`. */
 function gateNegativeCoverageProblems(
   gateCores: ReadonlyMap<number, readonly string[]>,
   testCorpus: string,
 ): string[] {
   const problems: string[] = []
+  // Blank comments and string literals before searching: a `// fooProblems()` or a fixture
+  // string must never count as coverage (BUG-1037).
+  const code = stripNonCode(testCorpus)
   for (const [gateNo, cores] of gateCores) {
     if (cores.length === 0) {
       problems.push(`gate ${String(gateNo).padStart(2, '0')}: extracted 0 *Problems() core calls in checks/verify/run.ts`)
       continue
     }
-    const covered = cores.some(core => new RegExp(`\\b${core}\\s*\\(`, 'u').test(testCorpus))
+    const covered = cores.some(core => hasNegativeAssertion(core, code))
     if (!covered) {
       problems.push(
         `gate ${String(gateNo).padStart(2, '0')}: none of its core function(s) [${cores.join(', ')}] `
-        + 'are exercised in tests/checks/*.test.ts — add a negative-control test before registering the gate (docs/testing.md §七)',
+        + 'have a negative-control assertion in tests/checks/*.test.ts — add a test that asserts the core returns a non-empty problem list before registering the gate (docs/testing.md §七)',
       )
     }
   }
@@ -208,5 +279,16 @@ describe('protection floor: every gate has negative-control test coverage (docs/
     expect(problems).toHaveLength(1)
     expect(problems[0]).toContain('gate 17')
     expect(problems[0]).toContain('imaginaryGate17Problems')
+
+    // A comment, a string literal, or a positive-only call must not satisfy the negative floor.
+    for (const corpus of [
+      '// imaginaryGate17Problems()\n',
+      'const s = \'imaginaryGate17Problems()\'\n',
+      'it(\'quiet\', () => { expect(imaginaryGate17Problems({})).toEqual([]) })\n',
+      'it(\'unrelated\', () => { expect(imaginaryGate17Problems({})).toEqual([]); expect([1]).toContain(1) })\n',
+    ]) {
+      expect(gateNegativeCoverageProblems(fakeGate, corpus), corpus).toHaveLength(1)
+    }
+    expect(gateNegativeCoverageProblems(fakeGate, "it('red', () => { expect(imaginaryGate17Problems({})).toContain('boom') })\n")).toEqual([])
   })
 })

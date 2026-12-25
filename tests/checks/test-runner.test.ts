@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { installDefectConsoleGuard, takeDefectConsoleHits } from '../../checks/test/preload.ts'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { assetDisciplineProblems, misdeclaration, testCount, testDirectiveProblems } from '../../checks/test/lanes.ts'
+import { assetDisciplineProblems, isDefaultRepoRoot, missingAssetDisciplineBaselineProblems, misdeclaration, testCount, testDirectiveProblems } from '../../checks/test/lanes.ts'
 import {
   builtPackageStalenessProblems,
   evaluateVitestReport,
@@ -106,6 +106,19 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     expect(retryProblems).toHaveLength(2)
     expect(retryProblems.some(p => p.includes('vi.retryTimes'))).toBe(true)
     expect(retryProblems.some(p => p.includes('test-level retry (2)'))).toBe(true)
+
+    // Chainable TestAPI forms put the options object after the title; they must still be caught.
+    const chainedRetry = "it.each([1])('flaky %i', { retry: 2 }, () => {})"
+    expect(testDirectiveProblems('tests/checks/retry-each.test.ts', chainedRetry)).toHaveLength(1)
+    const concurrentRetry = "test.concurrent('flaky', { retries: 3 }, async () => {})"
+    expect(testDirectiveProblems('tests/checks/retry-concurrent.test.ts', concurrentRetry)).toHaveLength(1)
+    const typedRetry = "it('flaky', { retry: 1 as number }, () => {})"
+    expect(testDirectiveProblems('tests/checks/retry-typed.test.ts', typedRetry)).toHaveLength(1)
+    const zeroEach = "it.each([1])('fine %i', { retry: 0 }, () => {})"
+    expect(testDirectiveProblems('tests/checks/retry-each-zero.test.ts', zeroEach)).toEqual([])
+    // Wrapped options and a const-bound options object must still be caught (review F3).
+    expect(testDirectiveProblems('tests/checks/retry-as-const.test.ts', "it('flaky', { retry: 2 } as const, () => {})")).toHaveLength(1)
+    expect(testDirectiveProblems('tests/checks/retry-const-obj.test.ts', "const opts = { retry: 2 }; it('flaky', opts, () => {})")).toHaveLength(1)
   })
 
   it('rejects 0-executed-test Vitest reports and per-file 0-test suites', () => {
@@ -673,6 +686,15 @@ describe('asset discipline ratchet (test assets name invariants, not rounds or d
   it('counts it.each / test.for anchors too', () => {
     write('tests/core/domain.spec.ts', "it.each([1, 2])('BUG-5: %i', () => {})\ntest.for([1])('BUG-6: %i', () => {})\n")
     expect(assetDisciplineProblems(root, empty)).toHaveLength(1)
+  })
+
+  it('requires the asset-discipline baseline on the default repo root but allows a --root fixture to omit it', () => {
+    expect(missingAssetDisciplineBaselineProblems({ baselineExists: false, usingDefaultRoot: true })).toHaveLength(1)
+    expect(missingAssetDisciplineBaselineProblems({ baselineExists: true, usingDefaultRoot: true })).toEqual([])
+    expect(missingAssetDisciplineBaselineProblems({ baselineExists: false, usingDefaultRoot: false })).toEqual([])
+    expect(isDefaultRepoRoot('/repo', '/repo')).toBe(true)
+    expect(isDefaultRepoRoot('/repo/', '/repo')).toBe(true)
+    expect(isDefaultRepoRoot('/repo/sub', '/repo')).toBe(false)
   })
 
   it('enforces _meta TTL metadata on non-empty asset-discipline baselines when requireMeta is true', () => {

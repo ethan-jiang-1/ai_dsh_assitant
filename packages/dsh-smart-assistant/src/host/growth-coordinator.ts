@@ -408,8 +408,18 @@ export class CabinetGrowthCoordinator {
    * @returns Filtered active `GrowthProposalRecord` list.
    */
   getActiveProposals(): readonly GrowthProposalRecord[] {
+    return this.getActiveProposalsView().proposals
+  }
+
+  /**
+   * BUG-1061: fail-observable active-proposal read. A corrupt / unreadable / escaped ledger is
+   * reported via `error: true` instead of masquerading as "no active proposals".
+   * @returns Active proposals plus whether the ledger could not be read.
+   */
+  getActiveProposalsView(): { readonly proposals: readonly GrowthProposalRecord[]; readonly error: boolean } {
     const res = loadGrowthProposals(this.host.dataDir)
-    return res.kind === 'ok' ? selectActiveGrowthProposals(res.value) : []
+    if (res.kind !== 'ok') return { proposals: [], error: true }
+    return { proposals: selectActiveGrowthProposals(res.value), error: false }
   }
 
   /**

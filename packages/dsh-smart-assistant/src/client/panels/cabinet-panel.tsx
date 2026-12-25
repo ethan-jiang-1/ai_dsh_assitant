@@ -4,7 +4,7 @@
  */
 import { seatInk } from '../contract/cards'
 import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, KnowledgeClassification, SeatReasoningEffort, SeatSpec } from '../../core/types.ts'
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { CabinetApiError, findPrimarySeat, isSeatRunning, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { autoSlug, clearanceLabel, registerNavPanel, seatBadge, tierLabel } from '../contract/cards'
 import type { ClientContext, DirectoryListingView } from '../contract/contracts'
@@ -256,7 +256,10 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const [fileConflict, setFileConflict] = useState(false)
     const [fileReloadTick, setFileReloadTick] = useState(0)
 
-    const setDraft = (next: SeatDraft | undefined): void => { panelDrafts.seatDraft = next; setDraftState(next) }
+    const setDraft = useCallback((next: SeatDraft | undefined): void => {
+      panelDrafts.seatDraft = next
+      setDraftState(next)
+    }, [])
     const setD = <K extends keyof SeatDraft>(k: K) => (v: SeatDraft[K]): void => {
       if (panelDrafts.seatDraft != null) setDraft({ ...panelDrafts.seatDraft, [k]: v })
     }
@@ -304,6 +307,29 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     }, [])
     useEffect(() => { void store.refresh() }, [])
     useEffect(() => { if (state.deskDir) setDeskInput(state.deskDir) }, [state.deskDir])
+
+    // BUG-1033: an open seat edit draft must follow the manifest baseline after a refresh/409,
+    // otherwise every retry keeps sending the stale expectedRevision and can never save.
+    const rebindSeatDraftRevision = useCallback((nextRevision: number): boolean => {
+      const cur = panelDrafts.seatDraft
+      if (cur?.mode !== 'edit' || cur.baseRevision === nextRevision) return false
+      const from = cur.baseRevision
+      setDraft({ ...cur, baseRevision: nextRevision })
+      setNotice({
+        text: t(
+          `席位配置已被其他标签页或操作更新，已载入最新基线（rev ${String(from ?? '?')} → ${String(nextRevision)}）；请核对草稿后再次保存。`,
+          `Seat settings changed in another tab or operation; baseline updated (rev ${String(from ?? '?')} → ${String(nextRevision)}). Review your draft and save again.`,
+        ),
+        tone: 'warn',
+      })
+      return true
+    }, [setDraft, t])
+    const manifestRevisionRef = useRef(state.manifest.revision)
+    useEffect(() => {
+      const prev = manifestRevisionRef.current
+      manifestRevisionRef.current = state.manifest.revision
+      if (prev !== state.manifest.revision) rebindSeatDraftRevision(state.manifest.revision)
+    }, [state.manifest.revision, rebindSeatDraftRevision])
 
     const applyFile = (key: string, r: { content: string; sha256?: string }, overwriteText: boolean): void => {
       panelDrafts.files.delete(key)
@@ -538,7 +564,13 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           setOk(res.rotated === true
             ? t('席位已保存，已自动开启新篇章并迁移日程以切换能力档位。', 'Seat saved; rotated to a fresh session for the new tier.')
             : t('席位已保存。', 'Seat saved.'))
-        }, (e: unknown) => { setNotice({ text: fmtSeatErr(e, lang), tone: 'err' }) })
+        }, async (e: unknown) => {
+          setNotice({ text: fmtSeatErr(e, lang), tone: 'err' })
+          if (e instanceof CabinetApiError && e.errorCode === 'revision_conflict') {
+            await store.refresh()
+            if (aliveRef.current) rebindSeatDraftRevision(store.getSnapshot().manifest.revision)
+          }
+        })
       })
     }
 

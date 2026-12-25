@@ -782,14 +782,16 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     const untrustedDirs = host.getUntrustedRootsForTaint(cwd, seat)
     const caseFold = process.platform === 'darwin' || process.platform === 'win32'
     const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
-    const policy = isMcp ? host.evaluateToolPolicy(seat, toolName, args) : undefined
+    // BUG-1026: ToolPolicy.pathArgs applies to any tool the principal declared it for, not just
+    // `mcp__*`; evaluate the policy for native read tools too so their declared path keys taint.
+    const policy = host.evaluateToolPolicy(seat, toolName, args)
     const recursiveSearch = RECURSIVE_SEARCH_TOOLS.has(toolName)
-      || (isMcp && policy?.pathSemantics !== 'remote-route')
+      || (isMcp && policy.pathSemantics !== 'remote-route')
     const keyed = extractToolPathArgs(toolName, args, cwd)
-    const declared = isMcp ? extractDeclaredPathArgs(args, policy?.pathArgs).values : []
+    const declared = extractDeclaredPathArgs(args, policy.pathArgs).values
     const pathCandidates = isMcp
       ? [...new Set([...keyed, ...declared, ...scanUnkeyedPathCandidates(args).values])]
-      : keyed
+      : [...new Set([...keyed, ...declared])]
     const before = host.effectiveSessionTaint(sid)
     let newlyMarked = false
     let newlyUntrusted = false

@@ -199,9 +199,10 @@ export function MemoryPlaybooksView(props: PlaybooksViewProps): ReactElement {
           </div>,
           kbMeta != null && kbMeta !== '' ? <div key="kbm" className={cls(sharedStyles.viewMuted, styles.mt6)}>{kbMeta}</div> : null,
           kbHits.length > 0 ? stack(kbHits.map((h, i) => (
-            <div key={`${h.relativePath}:${String(h.lineStart)}:${String(i)}`} className={sharedStyles.viewItem} data-dsha-view-item="1">
+            <div key={`${h.collectionId}:${h.relativePath}:${String(h.lineStart)}:${String(i)}`} className={sharedStyles.viewItem} data-dsha-view-item="1">
               {row([
                 <strong key="p">{`${h.relativePath}:L${h.lineStart}`}</strong>,
+                h.collectionTitle ? <span key="c">{nTag('outline', h.collectionTitle)}</span> : null,
                 h.sectionPath ? <span key="s">{nTag('quiet', h.sectionPath)}</span> : null,
               ])}
               {muted(h.snippet)}

@@ -661,6 +661,18 @@ export function CommitmentLedgerSection(props: {
     return emptyHint ? muted(emptyHint) : null
   }
 
+  // One confirmation state machine for both overdue and regular commitment rows (BUG-1047).
+  const cancelCommitment = (id: string, okMsg: string): void => {
+    if (cancelArm !== id) {
+      setCancelArm(id)
+      toastWarn(t('再次点击确认作废该承诺。', 'Click again to cancel this commitment.'))
+      return
+    }
+    setCancelArm(undefined)
+    runCommit(() => store.commitmentsOp({ action: 'cancel', id }), okMsg)
+  }
+  const cancelCommitLabel = (id: string): string => cancelArm === id ? t('再次点击作废', 'Click again to cancel') : t('作废', 'Cancel')
+
   const renderRestateEditor = (id: string, origText: string, compactPrefix: string): ReactElement | null => {
     if (restating?.id !== id) return null
     const editing = restating
@@ -723,8 +735,8 @@ export function CommitmentLedgerSection(props: {
               }, tid(`dsha-overdue-postpone-${entry.id}`, { key: 'p', disabled: busy })),
               smBtn('ghost', t('改口径', 'Restate'), () => { setRestating({ id: entry.id, text: entry.text, original: entry.text }) },
                 tid(`dsha-overdue-restate-${entry.id}`, { key: 'r', disabled: busy })),
-              smBtn('ghost', t('作废', 'Cancel'), () => {
-                runCommit(() => store.commitmentsOp({ action: 'cancel', id: entry.id }), t('已作废并留痕', 'Cancelled with a trace'))
+              smBtn('ghost', cancelCommitLabel(entry.id), () => {
+                cancelCommitment(entry.id, t('已作废并留痕', 'Cancelled with a trace'))
               }, tid(`dsha-overdue-cancel-${entry.id}`, { key: 'c', disabled: busy })),
               entry.sourceSessionId !== 'unknown' && ctx.uiWorkspace != null
                 ? smBtn('ghost', t('来源会话', 'Source chat'), () => { openSessionAndClose(ctx, entry.sourceSessionId) }, { key: 's' })
@@ -751,10 +763,8 @@ export function CommitmentLedgerSection(props: {
                 {smBtn('ghost', t('延期 1 天', '+1 day'), () => {
                   runCommit(() => store.commitmentsOp({ action: 'postpone', id: r.id, days: 1 }), t('已延期一天', 'Postponed one day'))
                 }, tid(`dsha-commit-postpone-${r.id}`, { key: 'p', disabled: busy }))}
-                {smBtn('ghost', cancelArm === r.id ? t('再次点击作废', 'Click again to cancel') : t('作废', 'Cancel'), () => {
-                  if (cancelArm !== r.id) { setCancelArm(r.id); toastWarn(t('再次点击确认作废该承诺。', 'Click again to cancel this commitment.')); return }
-                  setCancelArm(undefined)
-                  runCommit(() => store.commitmentsOp({ action: 'cancel', id: r.id }), t('已作废', 'Cancelled'))
+                {smBtn('ghost', cancelCommitLabel(r.id), () => {
+                  cancelCommitment(r.id, t('已作废', 'Cancelled'))
                 }, tid(`dsha-commit-cancel-op-${r.id}`, { key: 'x', disabled: busy }))}
                 {r.sourceSessionId !== 'unknown' && ctx.uiWorkspace != null
                   ? smBtn('ghost', t('来源会话', 'From chat'), () => { openSessionAndClose(ctx, r.sourceSessionId) }, { key: 'src', title: readableSessionRef(state, r.sourceSessionId) })

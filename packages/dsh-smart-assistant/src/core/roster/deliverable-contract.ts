@@ -99,13 +99,17 @@ function extractUnfencedText(text: string): { readonly full: string; readonly he
  */
 export function isDeliverableClosedOrVoid(text: string): boolean {
   if (text.trim() === '') return false
-  const { header } = extractUnfencedText(text)
-  const explicit = STATE_LINE_RE.exec(header)?.[1]
-  if (explicit !== undefined) {
-    if (CLOSED_STATE_RE.test(stripNegatedTerminalMarkers(explicit))) return true
-    const explicitState = classifySnippet(explicit, true)
+  const { full, header } = extractUnfencedText(text)
+  const headerExplicit = STATE_LINE_RE.exec(header)?.[1]
+  if (headerExplicit !== undefined) {
+    if (CLOSED_STATE_RE.test(stripNegatedTerminalMarkers(headerExplicit))) return true
+    const explicitState = classifySnippet(headerExplicit, true)
     if (explicitState === 'draft' || explicitState === 'review') return false
   }
+  // BUG-1083: an explicit `状态:` line in the body (e.g. under `## 状态`) is the same terminal
+  // declaration. The earliest state line wins; banners stay header-scoped (BUG-982).
+  const explicit = STATE_LINE_RE.exec(full)?.[1]
+  if (explicit !== undefined && CLOSED_STATE_RE.test(stripNegatedTerminalMarkers(explicit))) return true
   return CLOSED_BANNER_RE.test(header)
 }
 
@@ -218,5 +222,57 @@ export function collectDeliverableDirs(value: unknown, deskDir: string): readonl
     for (const item of Object.values(node as Record<string, unknown>)) walk(item, depth + 1)
   }
   walk(value, 0)
+  return [...found].sort()
+}
+
+/**
+ * BUG-1021: the only argument fields that can prove a call produced/declared a deliverable.
+ * A path that merely appears in a read/glob/grep argument, or inside free text such as
+ * `verify_deliverable.workspace` / `figures[].script`, is an input, never ownership evidence.
+ */
+const DELIVERABLE_TOOL_ARG_FIELDS: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  write: [['file_path']],
+  edit: [['file_path']],
+  verify_deliverable: [['file_path']],
+  present: [['files', 'path']],
+}
+
+function valuesAtFieldPath(value: unknown, fieldPath: readonly string[]): unknown[] {
+  let nodes: unknown[] = [value]
+  for (const key of fieldPath) {
+    const next: unknown[] = []
+    for (const node of nodes) {
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          if (item !== null && typeof item === 'object') next.push((item as Record<string, unknown>)[key])
+        }
+      } else if (node !== null && typeof node === 'object') {
+        next.push((node as Record<string, unknown>)[key])
+      }
+    }
+    nodes = next
+  }
+  return nodes
+}
+
+/**
+ * Collect desk-relative deliverable directories from a single `tool/call` argument object,
+ * honouring only the tool's producing fields (BUG-1021). Unknown tools yield no attribution.
+ */
+export function collectDeliverableDirsForToolCall(
+  toolName: string,
+  value: unknown,
+  deskDir: string,
+): readonly string[] {
+  const fieldPaths = DELIVERABLE_TOOL_ARG_FIELDS[toolName]
+  if (fieldPaths === undefined) return []
+  const found = new Set<string>()
+  for (const fieldPath of fieldPaths) {
+    for (const node of valuesAtFieldPath(value, fieldPath)) {
+      if (typeof node !== 'string') continue
+      const dir = toDeskDeliverableDir(node, deskDir)
+      if (dir !== undefined) found.add(dir)
+    }
+  }
   return [...found].sort()
 }

@@ -126,6 +126,13 @@ export function auditRegistry(repoRoot: string, options: { readonly recount: boo
         }
         continue
       }
+      // `classes: []` is a present-but-empty declaration, not an absent one (BUG-1070).
+      if (declared.length === 0) {
+        if (id > REGISTRY_WATERMARK) {
+          problems.push(`${name}: frontmatter has an empty \`classes: []\` — every card above BUG-${REGISTRY_WATERMARK} must name its mistake class (or ${UNCLASSIFIED})`)
+        }
+        continue
+      }
       for (const id of declared) {
         if (id !== UNCLASSIFIED && !known.has(id)) {
           problems.push(`${name}: declares unknown class ${id} — add it to _backlog/ledgers/mistake-classes.md or fix the typo`)

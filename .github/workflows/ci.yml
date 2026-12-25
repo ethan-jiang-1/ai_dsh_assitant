@@ -101,9 +101,13 @@ jobs:
           elif [ -n "${PUSH_BEFORE_SHA}" ] && [ "${PUSH_BEFORE_SHA}" != "${zero_sha}" ]; then
             range="${PUSH_BEFORE_SHA}..HEAD"
           else
-            range="HEAD~1..HEAD"
+            # A new branch's first push has an all-zero `before`; checking only HEAD~1..HEAD
+            # skips every earlier commit in the push (BUG-1017). Fall back to all reachable
+            # history — the 2026-12-24 watermark grandfathers old commits.
+            range="HEAD"
           fi
-          git rev-list --reverse --no-merges "${range}" | node tools/maintenance/commit-evidence-cli.ts
+          # Do not pass --no-merges: merge commits must be checked too (BUG-1018).
+          git rev-list --reverse "${range}" | node tools/maintenance/commit-evidence-cli.ts
 
       # The blocking floor is one command so local and CI cannot drift: `pnpm check:ci` prepares
       # vendor/dsh artifacts, asserts them, runs the full check (build + typecheck + lint + dup +

@@ -35,7 +35,9 @@
         "path": { "type": "string" },
         "classification": { "enum": ["public", "internal", "confidential"] },
         "trust": { "enum": ["curated", "external-untrusted"] },
-        "readOnly": { "const": true }
+        "readOnly": { "const": true },
+        "untrustedFiles": { "type": "array", "items": { "type": "string" } },
+        "fileSources": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     },
     {
@@ -56,10 +58,13 @@
               "description": { "type": "string" },
               "path": { "type": "string" },
               "classification": { "enum": ["public", "internal", "confidential"] },
-              "trust": { "enum": ["curated", "external-untrusted"] }
+              "trust": { "enum": ["curated", "external-untrusted"] },
+              "untrustedFiles": { "type": "array", "items": { "type": "string" } }
             }
           }
-        }
+        },
+        "untrustedFiles": { "type": "array", "items": { "type": "string" } },
+        "fileSources": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     }
   ]

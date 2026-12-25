@@ -862,13 +862,22 @@ export function migrateDeskContents(
     let stat: ReturnType<typeof lstatSync>
     try { stat = lstatSync(src) } catch { return }
     if (stat.isSymbolicLink()) { skippedConflicts += 1; return }
+    // BUG-1038: the destination tree may pre-date the move and contain symlinks. `mkdirSync` and
+    // `copyFileSync` follow them, so a pre-existing `newDesk/deliverables -> outside` link would
+    // write confidential deliverables outside the desk. lstat (not existsSync) the destination
+    // before every write: any existing symlink/non-directory destination is a skipped conflict.
+    const dstStat = lstatSync(dst, { throwIfNoEntry: false })
     if (stat.isDirectory()) {
+      if (dstStat !== undefined && (dstStat.isSymbolicLink() || !dstStat.isDirectory())) {
+        skippedConflicts += 1
+        return
+      }
       mkdirSync(dst, { recursive: true })
       for (const name of readdirSync(src)) walk(rel === '' ? name : join(rel, name))
       return
     }
     if (!stat.isFile()) { skippedConflicts += 1; return }
-    if (existsSync(dst)) { skippedConflicts += 1; return }
+    if (dstStat !== undefined) { skippedConflicts += 1; return }
     mkdirSync(dirname(dst), { recursive: true })
     copyFileSync(src, dst)
     migratedFiles += 1

@@ -2,7 +2,8 @@
 import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import {
-  CabinetApiError, findPrimarySeat, isDecisionProposal, pendingOf, projectConflictsState, projectMemoryProposalsState,
+  CabinetApiError, findPrimarySeat, isDecisionProposal, pendingOf, projectConflictsState, projectGrowthProposalsState,
+  projectMemoryProposalsState,
   useCabinetState, type CabinetClientStore, type MemoryItemMutationResult,
 } from '../contract/api'
 import {
@@ -30,7 +31,7 @@ import {
   type RiskModalState,
 } from './memory-hub-helpers'
 import { DreamRecoveryTab } from './dream-tab'
-import { isMemoryEntryInlineEditable, parseMemoryEntries, type ParsedMemoryEntry } from './memory-parse'
+import { findInlineEditAnchor, isMemoryEntryInlineEditable, parseMemoryEntries, type ParsedMemoryEntry } from './memory-parse'
 import { MemoryPlaybooksView } from './memory-playbooks-view'
 import { MemoryRememberedView } from './memory-remembered-view'
 import styles from './panels.module.css'
@@ -90,6 +91,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [exportMd, setExportMd] = useState<string>()
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const loadSeqRef = useRef(0)
+    const kbSeqRef = useRef(0)
     const aliveRef = useRef(true)
 
     useEffect(() => {
@@ -180,15 +182,37 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       })
       const cur = editorRef.current
       let preservedDirty = false
+      let inlineDropped = false
       if (cur.editingKey === targetKey) {
         if (cur.draftText === (cur.files[targetKey] ?? '')) setDraftText(nextContent)
         else preservedDirty = true
       }
       if (cur.inlineEdit != null && cur.inlineEdit.key === targetKey) {
-        if (cur.inlineEdit.value === cur.inlineEdit.original) setInlineEdit(undefined)
-        else preservedDirty = true
+        const edit = cur.inlineEdit
+        if (edit.value === edit.original) {
+          setInlineEdit(undefined)
+        } else {
+          // BUG-1034: re-anchor the inline target after an external rewrite (same text moved, or
+          // the bullet at the same line was rewritten) so the next save cannot loop target_missing.
+          const anchor = findInlineEditAnchor(nextContent, edit)
+          if (anchor == null) {
+            setInlineEdit(undefined)
+            setInlineDiscardTarget(undefined)
+            inlineDropped = true
+          } else if (edit.value === anchor.rawText) {
+            setInlineEdit(undefined)
+          } else {
+            setInlineEdit({ ...edit, lineIndex: anchor.lineIndex, original: anchor.rawText, rawTarget: anchor.rawTarget })
+            preservedDirty = true
+          }
+        }
       }
-      if (preservedDirty) {
+      if (inlineDropped) {
+        toastWarn(t(
+          '该条记忆已被外部改写或删除，已载入最新内容；请重新打开行内编辑。',
+          'That memory line was changed or removed externally; loaded the latest file. Reopen inline edit to try again.',
+        ), { holdMs: 4500 })
+      } else if (preservedDirty) {
         toastWarn(t(
           '已更新文件基线版本并保留你的未保存草稿；如需查看最新原文请取消编辑。',
           'Updated the file baseline while keeping your unsaved draft; cancel editing to view the latest disk text.',
@@ -505,14 +529,16 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const runKbSearch = (): void => {
       const term = kbQuery.trim()
       if (!term || busy || kbLoading) return
+      const seq = ++kbSeqRef.current
       setKbLoading(true)
       const seatIds = Object.entries(state.knowledgeBySeat ?? {}).filter(([, cols]) => cols.length > 0).map(([sid]) => sid)
       const requests = seatIds.length > 0 ? seatIds.map(sid => store.searchKnowledge(term, sid)) : [store.searchKnowledge(term)]
       void Promise.all(requests).then((rows) => {
-        if (!aliveRef.current) return
+        if (!aliveRef.current || seq !== kbSeqRef.current) return
         const seen = new Set<string>()
         const hits = rows.flatMap(r => r.hits).filter((h) => {
-          const key = `${h.relativePath}:${h.lineStart}`
+          // BUG-1079: hits from different collections may share a path/line; keep both.
+          const key = `${h.collectionId}:${h.relativePath}:${h.lineStart}`
           if (seen.has(key)) return false
           seen.add(key)
           return true
@@ -523,7 +549,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           `「${term}」命中 ${hits.length} 条（索引 ${indexedFiles} 份）`,
           `"${term}": ${pluralEn(hits.length, 'hit', 'hits')} / ${pluralEn(indexedFiles, 'file', 'files')}`,
         ))
-      }, onErr).finally(() => { if (aliveRef.current) setKbLoading(false) })
+      }, (e: unknown) => { if (seq === kbSeqRef.current) onErr(e) }).finally(() => {
+        if (aliveRef.current && seq === kbSeqRef.current) setKbLoading(false)
+      })
     }
 
     const skillDirty = editSkill != null
@@ -871,6 +899,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() })}
             </div>
           ) : null,
+          projectGrowthProposalsState(state).status === 'error' ? (
+            <div key="gerr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-growth-proposals-error">
+              <span>{t('能力建议队列读取失败；建议可能未显示。', 'The growth-proposal queue could not be read; proposals may be missing.')}</span>
+              {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() })}
+            </div>
+          ) : null,
           projectConflictsState(state).status === 'error' ? (
             <div key="cerr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-conflicts-error">
               <span>{t('记忆冲突队列读取失败；待裁决项可能未显示。', 'The memory conflict queue could not be read; pending decisions may be missing.')}</span>
@@ -998,7 +1032,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               onKeepSkill={() => { setSkillDiscard(undefined) }}
               onDiscardSkill={() => { if (skillDiscard != null) applySkillTarget(skillDiscard) }}
               onSaveSkill={saveSkillEdit}
-              onKbQueryChange={(v) => { setKbQuery(v); setKbHits([]); setKbMeta(undefined) }}
+              onKbQueryChange={(v) => { kbSeqRef.current += 1; setKbQuery(v); setKbHits([]); setKbMeta(undefined); setKbLoading(false) }}
               onRunKbSearch={runKbSearch}
             />
           ),

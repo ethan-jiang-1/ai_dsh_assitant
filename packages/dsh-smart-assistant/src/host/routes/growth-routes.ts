@@ -143,9 +143,11 @@ export async function handleGrowth(
     }
     const res = await growth.resolveProposal(id, decision, edits, confirmFlags)
     if (!res.ok) return jsonError(res.error, res.statusCode ?? 400, res.errorCode)
+    const proposalView = growth.getActiveProposalsView()
     return jsonOk({
       record: toGrowthProposalViews([res.record])[0],
-      growthProposals: toGrowthProposalViews(res.proposals),
+      growthProposals: toGrowthProposalViews(proposalView.proposals),
+      growthProposalsError: proposalView.error,
     })
   }
 
@@ -168,10 +170,12 @@ export async function handleGrowth(
       principalInitiated: true,
     })
     if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
+    const proposalView = growth.getActiveProposalsView()
     return jsonOk({
       status: res.status,
       proposal: res.proposal,
-      growthProposals: toGrowthProposalViews(growth.getActiveProposals()),
+      growthProposals: toGrowthProposalViews(proposalView.proposals),
+      growthProposalsError: proposalView.error,
     })
   }
 
@@ -199,9 +203,11 @@ export async function handleGrowth(
       evidence: [resolved.fileName],
     })
     if (!res.ok) return jsonError(res.error, 400)
+    const proposalView = growth.getActiveProposalsView()
     return jsonOk({
       proposal: toGrowthProposalViews([res.proposal])[0],
-      growthProposals: toGrowthProposalViews(growth.getActiveProposals()),
+      growthProposals: toGrowthProposalViews(proposalView.proposals),
+      growthProposalsError: proposalView.error,
     })
   }
 
@@ -246,10 +252,12 @@ export async function handleGrowth(
       })
       if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
       roster.dismissInboxArrival(arrival.id)
+      const proposalView = growth.getActiveProposalsView()
       return jsonOk({
         status: res.status,
         proposal: res.proposal,
-        growthProposals: toGrowthProposalViews(growth.getActiveProposals()),
+        growthProposals: toGrowthProposalViews(proposalView.proposals),
+        growthProposalsError: proposalView.error,
         inboxArrivals: roster.getInboxArrivals(),
       })
     } finally {

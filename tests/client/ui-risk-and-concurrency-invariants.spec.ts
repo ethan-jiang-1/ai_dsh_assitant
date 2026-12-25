@@ -12,6 +12,7 @@ import {
   CabinetClientStore,
   projectCabinetLifecycle,
   projectConflictsState,
+  projectGrowthProposalsState,
   projectMemoryProposalsState,
   projectSchedulesState,
 } from '../../packages/dsh-smart-assistant/src/client/contract/api'
@@ -981,6 +982,48 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
       status: 'ready',
       data: sampleSchedules,
     })
+
+    const sampleGrowth = {
+      id: 'gp-1',
+      kind: 'skill' as const,
+      origin: 'user-explicit' as const,
+      status: 'pending' as const,
+      createdAt: '2026-12-24T00:00:00Z',
+      targetScope: 'finance',
+      title: 'Growth sample',
+      summary: 'Sample growth proposal',
+      untrustedContext: false,
+    }
+    expect(projectGrowthProposalsState({ ready: false })).toEqual({ status: 'uninitialized' })
+    expect(projectGrowthProposalsState({ ready: false, growthProposals: [sampleGrowth], growthProposalsError: true })).toEqual({
+      status: 'error',
+      fallback: [sampleGrowth],
+    })
+    expect(projectGrowthProposalsState({ ready: true, growthProposals: [sampleGrowth] })).toEqual({
+      status: 'ready',
+      data: [sampleGrowth],
+    })
+    expect(projectGrowthProposalsState({ ready: true })).toEqual({ status: 'ready', data: [] })
+  })
+
+  it('surfaces growthProposalsError as a memory-hub alert banner like the memory proposal queue', async () => {
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes(baseState({ growthProposals: [], growthProposalsError: true }))
+      }
+      if (url.startsWith('api/cabinet.file')) {
+        const key = new URL(`http://local/${url}`).searchParams.get('key') ?? 'USER.md'
+        return jsonRes({ ok: true, key, content: '', sha256: 'sha-empty' })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Hub))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-growth-proposals-error')).toBeTruthy() })
+    expect(view.container.textContent).toContain('能力建议队列读取失败')
+    expect(view.queryByTestId('dsha-memhub-proposals-error')).toBeNull()
+    view.unmount()
   })
 
   // Consolidated from round2-r5-batch-response-order (BUG-735 / BUG-751):
@@ -1033,5 +1076,316 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     const snapshot = store.getSnapshot()
     expect(snapshot.matters?.find(m => m.matterId === 'm2')?.status).toBe('archived')
     expect(snapshot.matters?.find(m => m.matterId === 'm1')?.status).toBe('archived')
+  })
+
+  it('seat edit revision conflict refreshes, rebinds the baseline and keeps the typed draft', async () => {
+    let revision = 7
+    const seatPayloads: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes({ ...baseState(), manifest: { ...baseState().manifest, revision } })
+      }
+      if (url === 'api/cabinet.seat' && init?.method === 'POST') {
+        seatPayloads.push(body)
+        if (body.expectedRevision !== revision) {
+          return jsonRes({ ok: false, errorCode: 'revision_conflict', error: 'revision mismatch' }, 409)
+        }
+        return jsonRes({ ok: true })
+      }
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({ ok: true, key: 'advisors/chief/SOUL.md', content: '# Soul\n', sha256: 'sha-1' })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Panel = createCabinetPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Panel))
+    fireEvent.click(view.getByLabelText('更多操作'))
+    await waitFor(() => { expect(view.getByText('编辑席位')).toBeTruthy() })
+    fireEvent.click(view.getByText('编辑席位'))
+    fireEvent.change(view.getByTestId('dsha-seat-display-name'), { target: { value: 'Chief Updated' } })
+
+    // Another tab saved; the host revision is now 8 while this tab still holds 7.
+    revision = 8
+    fireEvent.click(view.getByTestId('dsha-seat-submit'))
+    await waitFor(() => { expect(seatPayloads).toHaveLength(1) })
+    expect(seatPayloads[0]?.expectedRevision).toBe(7)
+    await waitFor(() => {
+      expect(view.getByTestId('dsha-cab-notice').textContent).toContain('已载入最新基线')
+    })
+    expect((view.getByTestId('dsha-seat-display-name') as HTMLInputElement).value).toBe('Chief Updated')
+    await waitFor(() => { expect((view.getByTestId('dsha-seat-submit') as HTMLButtonElement).disabled).toBe(false) })
+    fireEvent.click(view.getByTestId('dsha-seat-submit'))
+    await waitFor(() => { expect(seatPayloads).toHaveLength(2) })
+    expect(seatPayloads[1]?.expectedRevision).toBe(8)
+    await waitFor(() => { expect(view.queryByTestId('dsha-seat-form')).toBeNull() })
+    view.unmount()
+  })
+
+  it('panel refresh rebinds an open seat edit draft so the next save uses the fresh revision', async () => {
+    let revision = 7
+    const seatPayloads: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes({ ...baseState(), manifest: { ...baseState().manifest, revision } })
+      }
+      if (url === 'api/cabinet.seat' && init?.method === 'POST') {
+        seatPayloads.push(body)
+        if (body.expectedRevision !== revision) {
+          return jsonRes({ ok: false, errorCode: 'revision_conflict', error: 'revision mismatch' }, 409)
+        }
+        return jsonRes({ ok: true })
+      }
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({ ok: true, key: 'advisors/chief/SOUL.md', content: '# Soul\n', sha256: 'sha-1' })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Panel = createCabinetPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Panel))
+    fireEvent.click(view.getByLabelText('更多操作'))
+    await waitFor(() => { expect(view.getByText('编辑席位')).toBeTruthy() })
+    fireEvent.click(view.getByText('编辑席位'))
+    fireEvent.change(view.getByTestId('dsha-seat-display-name'), { target: { value: 'Chief Updated' } })
+
+    // The host moved to revision 8 after another tab saved; this tab still holds 7.
+    revision = 8
+    fireEvent.click(view.getByLabelText('刷新'))
+    await waitFor(() => { expect(store.getSnapshot().manifest.revision).toBe(8) })
+    await waitFor(() => {
+      expect(view.getByTestId('dsha-cab-notice').textContent).toContain('已载入最新基线')
+    })
+    expect((view.getByTestId('dsha-seat-display-name') as HTMLInputElement).value).toBe('Chief Updated')
+    fireEvent.click(view.getByTestId('dsha-seat-submit'))
+    await waitFor(() => { expect(seatPayloads).toHaveLength(1) })
+    expect(seatPayloads[0]?.expectedRevision).toBe(8)
+    view.unmount()
+  })
+
+  it('inline edit Load latest re-anchors a rewritten target and the retry saves without target_missing', async () => {
+    const unmountToast = mountRealToastOverlay()
+    let diskContent = '- Pref V1\n'
+    let diskSha = 'sha-v1'
+    const sent: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        const key = new URL(`http://local/${url}`).searchParams.get('key') ?? 'USER.md'
+        return jsonRes({
+          ok: true, key,
+          content: key === 'USER.md' ? diskContent : '',
+          sha256: key === 'USER.md' ? diskSha : 'sha-shared',
+        })
+      }
+      if (url === 'api/cabinet.memory-item' && init?.method === 'POST') {
+        sent.push(body)
+        if (body.expectedSha256 !== diskSha) {
+          return jsonRes({ ok: false, errorCode: 'file_modified', error: 'changed externally' }, 409)
+        }
+        const target = typeof body.targetLine === 'string' ? body.targetLine.trim() : ''
+        if ((body.action === 'edit' || body.action === 'delete') && target !== ''
+          && !diskContent.split('\n').some(l => l.trim() === target)) {
+          return jsonRes({ ok: false, errorCode: 'target_missing', error: 'Target line(s) no longer present in USER.md.' }, 409)
+        }
+        diskContent = `- ${String(body.bullet)}\n`
+        diskSha = 'sha-v3'
+        return jsonRes({ ok: true, key: 'USER.md', changed: true, content: diskContent, sha256: diskSha })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Hub))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-user').textContent).toContain('Pref V1') })
+
+    fireEvent.click(view.getByTestId('dsha-memhub-user-edit-0'))
+    fireEvent.change(view.container.querySelector('textarea') as HTMLTextAreaElement, { target: { value: 'Pref V1 local' } })
+    diskContent = '- Pref V2 external\n'
+    diskSha = 'sha-v2'
+    fireEvent.click(view.getByTestId('dsha-memhub-user-inline-save'))
+    await waitFor(() => { expect(document.body.textContent).toContain('载入最新') })
+    expect(sent[0]).toMatchObject({ action: 'edit', targetLine: '- Pref V1', expectedSha256: 'sha-v1' })
+
+    const loadLatest = [...document.body.querySelectorAll('button')].find(b => b.textContent === '载入最新')!
+    fireEvent.click(loadLatest)
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('已更新文件基线版本并保留你的未保存草稿')
+    })
+    expect((view.container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Pref V1 local')
+
+    fireEvent.click(view.getByTestId('dsha-memhub-user-inline-save'))
+    await waitFor(() => { expect(sent).toHaveLength(2) })
+    expect(sent[1]).toMatchObject({
+      action: 'edit',
+      targetLine: '- Pref V2 external',
+      expectedSha256: 'sha-v2',
+      bullet: 'Pref V1 local',
+    })
+    await waitFor(() => { expect(document.body.textContent).toContain('已更新该条记忆') })
+    expect(view.queryByTestId('dsha-memhub-user-inline-save')).toBeNull()
+    view.unmount()
+    unmountToast()
+  })
+
+  it('inline edit Load latest closes the editor when the target bullet disappeared', async () => {
+    const unmountToast = mountRealToastOverlay()
+    let diskContent = '- Pref V1\n'
+    let diskSha = 'sha-v1'
+    const sent: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        const key = new URL(`http://local/${url}`).searchParams.get('key') ?? 'USER.md'
+        return jsonRes({
+          ok: true, key,
+          content: key === 'USER.md' ? diskContent : '',
+          sha256: key === 'USER.md' ? diskSha : 'sha-shared',
+        })
+      }
+      if (url === 'api/cabinet.memory-item' && init?.method === 'POST') {
+        sent.push(body)
+        return jsonRes({ ok: false, errorCode: 'file_modified', error: 'changed externally' }, 409)
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Hub))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-user').textContent).toContain('Pref V1') })
+
+    fireEvent.click(view.getByTestId('dsha-memhub-user-edit-0'))
+    fireEvent.change(view.container.querySelector('textarea') as HTMLTextAreaElement, { target: { value: 'Pref V1 local' } })
+    diskContent = '# User\n- Another line\n'
+    diskSha = 'sha-v2'
+    fireEvent.click(view.getByTestId('dsha-memhub-user-inline-save'))
+    await waitFor(() => { expect(document.body.textContent).toContain('载入最新') })
+
+    const loadLatest = [...document.body.querySelectorAll('button')].find(b => b.textContent === '载入最新')!
+    fireEvent.click(loadLatest)
+    await waitFor(() => { expect(document.body.textContent).toContain('该条记忆已被外部改写或删除') })
+    expect(view.queryByTestId('dsha-memhub-user-inline-save')).toBeNull()
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-user').textContent).toContain('Another line') })
+    expect(sent).toHaveLength(1)
+    view.unmount()
+    unmountToast()
+  })
+
+  it('ignores an in-flight KB search response after the query changed and lets the new query search', async () => {
+    let resolveAlpha: ((r: Response) => void) | undefined
+    const searched: string[] = []
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes(baseState({
+          knowledgeBySeat: { chief: [{ id: 'c1', title: '资料库', docCount: 1, classification: 'internal', trust: 'curated' }] },
+        }))
+      }
+      if (url === 'api/cabinet.growth' && body.action === 'kb-search') {
+        searched.push(String(body.query))
+        if (body.query === 'alpha') return new Promise<Response>((res) => { resolveAlpha = res })
+        return jsonRes({
+          ok: true, backend: 'fts', indexedFiles: 1,
+          hits: [{
+            collectionId: 'c1', collectionTitle: '资料库', relativePath: 'beta.md', absolutePath: '/tmp/beta.md',
+            format: 'md', lineStart: 1, lineEnd: 1, snippet: 'BETA-HIT', score: 1,
+            classification: 'internal', trust: 'curated',
+          }],
+        })
+      }
+      if (url === 'api/cabinet.growth' && body.action === 'list-skills') return jsonRes({ ok: true, skills: [] })
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({ ok: true, key: 'USER.md', content: '', sha256: 'sha-x' })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Hub))
+    fireEvent.click(view.getByTestId('dsha-memhub-tab-playbooks'))
+    const input = view.getByTestId('dsha-memhub-kb-input') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'alpha' } })
+    fireEvent.click(view.getByTestId('dsha-memhub-kb-search'))
+    await waitFor(() => { expect(searched).toEqual(['alpha']) })
+    expect(resolveAlpha).toBeDefined()
+
+    fireEvent.change(input, { target: { value: 'beta' } })
+    expect(input.value).toBe('beta')
+    expect(view.queryByTestId('dsha-memhub-kb-hits')).toBeNull()
+    await act(async () => {
+      resolveAlpha!(jsonRes({
+        ok: true, backend: 'fts', indexedFiles: 1,
+        hits: [{
+          collectionId: 'c1', collectionTitle: '资料库', relativePath: 'alpha-only.md', absolutePath: '/tmp/alpha-only.md',
+          format: 'md', lineStart: 1, lineEnd: 1, snippet: 'ALPHA-ONLY-HIT', score: 1,
+          classification: 'internal', trust: 'curated',
+        }],
+      }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(view.queryByTestId('dsha-memhub-kb-hits')).toBeNull()
+    expect(view.container.textContent).not.toContain('ALPHA-ONLY-HIT')
+
+    // The changed query is not blocked by the stale in-flight request.
+    fireEvent.click(view.getByTestId('dsha-memhub-kb-search'))
+    await waitFor(() => { expect(searched).toEqual(['alpha', 'beta']) })
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-kb-hits').textContent).toContain('BETA-HIT') })
+    expect(view.container.textContent).not.toContain('ALPHA-ONLY-HIT')
+    view.unmount()
+  })
+
+  it('reader error banner Retry reloads the failed sub-file instead of the previous primary', async () => {
+    const requestedFiles: Array<string | null> = []
+    let failBroken = true
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes(baseState({
+          deliverables: [{ dir: 'd-multi', title: 'Multi', files: ['memo.md', 'broken.md'], updatedAt: '2026-12-20T00:00:00Z' }],
+        }))
+      }
+      if (url.startsWith('api/cabinet.deliverable')) {
+        const file = new URL(`http://local/${url}`).searchParams.get('file')
+        requestedFiles.push(file)
+        if (file === 'broken.md' && failBroken) return jsonRes({ ok: false, error: 'Not found' }, 404)
+        const primary = file ?? 'memo.md'
+        return jsonRes({
+          ok: true,
+          bundle: {
+            dir: 'd-multi', primaryFile: primary,
+            primaryContent: `## 事实\n- Fact from ${primary}\n`,
+            files: ['memo.md', 'broken.md'],
+          },
+        })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Reader = createReaderTabBody(store)
+    const tabInfo = () => ({
+      sidebar: { fullscreen: true },
+      tab: { id: 't-multi', contentId: undefined, navigation: { revision: 1, params: { dir: 'd-multi', title: 'Multi' } } },
+    })
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-files')).toBeTruthy() })
+    requestedFiles.length = 0
+
+    fireEvent.click(view.getByTestId('dsha-reader-file-broken.md'))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-error')).toBeTruthy() })
+    expect(requestedFiles).toEqual(['broken.md'])
+
+    const retry = [...view.container.querySelectorAll('button')].find(b => b.textContent === '重试')
+    expect(retry).toBeTruthy()
+    failBroken = false
+    fireEvent.click(retry!)
+    await waitFor(() => { expect(requestedFiles.length).toBeGreaterThanOrEqual(2) })
+    expect(requestedFiles[1]).toBe('broken.md')
+    await waitFor(() => { expect(view.queryByTestId('dsha-reader-error')).toBeNull() })
+    expect(view.container.textContent).toContain('Fact from broken.md')
+    view.unmount()
   })
 })

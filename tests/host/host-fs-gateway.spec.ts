@@ -7,7 +7,8 @@
  *   SHA-256 mismatch (never leaves a stale green tick);
  * - Symlinked `verification.json` or symlinked deliverable paths are deterministically refused.
  */
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -17,6 +18,7 @@ import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/ho
 import {
   ingestFileIntoKnowledgeDir,
   isSafeRegularFileInDir,
+  migrateDeskContents,
   rollbackIngestedKnowledgeFile,
   rollbackSeatArtifactsOnDisk,
   stageSeatArtifacts,
@@ -275,5 +277,33 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     expect(corruptView.memoryProposalsError).toBe(true)
     expect(corruptView.memoryProposals).toEqual([])
     expect(corruptView.memoryProposalHistory).toEqual([])
+  })
+})
+
+describe('Desk migration destination containment (BUG-1038)', () => {
+  it('never follows a pre-existing destination symlink when migrating desk contents', () => {
+    const root = mkdtempSync(join(tmpdir(), 'cabinet-migrate-'))
+    try {
+      const oldDesk = join(root, 'old-desk')
+      const newDesk = join(root, 'new-desk')
+      const outside = join(root, 'outside')
+      mkdirSync(join(oldDesk, 'deliverables'), { recursive: true })
+      mkdirSync(newDesk, { recursive: true })
+      mkdirSync(outside, { recursive: true })
+      writeFileSync(join(oldDesk, 'deliverables', 'secret.md'), 'CONFIDENTIAL DELIVERABLE', 'utf8')
+      writeFileSync(join(oldDesk, 'top.md'), 'TOP SECRET', 'utf8')
+      writeFileSync(join(oldDesk, 'clean.md'), 'ok', 'utf8')
+      symlinkSync(outside, join(newDesk, 'deliverables'))
+      symlinkSync(join(outside, 'victim.md'), join(newDesk, 'top.md'))
+
+      const result = migrateDeskContents(oldDesk, newDesk)
+      expect(existsSync(join(outside, 'secret.md'))).toBe(false)
+      expect(existsSync(join(outside, 'victim.md'))).toBe(false)
+      expect(result.migratedFiles).toBe(1)
+      expect(result.skippedConflicts).toBeGreaterThanOrEqual(2)
+      expect(readFileSync(join(newDesk, 'clean.md'), 'utf8')).toBe('ok')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

@@ -625,7 +625,8 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
     ].join('\n'), base)
     expect(extraLinks.problems).toEqual([
       { line: 2, label: 'angle-missing', target: 'missing.md', reason: 'missing' },
-      { line: 3, label: 'js', target: 'javascript:alert(1', reason: 'missing' },
+      // BUG-1028: balanced parentheses are part of the destination, so the full scheme is reported.
+      { line: 3, label: 'js', target: 'javascript:alert(1)', reason: 'missing' },
       { line: 4, label: 'data', target: 'data:text/plain;base64,YQ==', reason: 'missing' },
       { line: 9, label: 'after-tab-fence', target: 'after-tab-missing.md', reason: 'missing' },
       { line: 10, label: 'after-code', target: 'after-code-missing.md', reason: 'missing' },

@@ -17,6 +17,7 @@ import {
   collectMarkdownLinkDefinitions,
   extractMarkdownLinks,
   isLinkDefinitionLine,
+  maskMultilineInlineCodeSpans,
   scanMarkdownLines,
   stripHtmlCommentsFromLines,
 } from './markdown-scan.ts'
@@ -56,12 +57,14 @@ export function checkRelativeLinks(markdown: string, baseDir: string): { readonl
   const problems: LinkProblem[] = []
   const scanned = scanMarkdownLines(markdown)
   const uncommented = stripHtmlCommentsFromLines(scanned)
-  const linkDefs = collectMarkdownLinkDefinitions(scanned, uncommented)
+  const { definitions: linkDefs, consumedLineIndices } = collectMarkdownLinkDefinitions(scanned, uncommented)
+  const visibleLines = maskMultilineInlineCodeSpans(uncommented)
   const root = resolveCanonicalSync(baseDir, '/')
   for (let i = 0; i < scanned.length; i += 1) {
     const entry = scanned[i]
     if (entry === undefined || entry.inFence) continue
-    const scanLine = uncommented[i] ?? ''
+    if (consumedLineIndices.has(i)) continue
+    const scanLine = visibleLines[i] ?? ''
     if (isLinkDefinitionLine(scanLine)) continue
     for (const link of extractMarkdownLinks(scanLine, linkDefs)) {
       const label = link.label

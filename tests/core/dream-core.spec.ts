@@ -706,4 +706,40 @@ describe('D1: pure core DREAM contract, dual-bucket retention & line-level undo'
     expect(planOut.conflicts).toHaveLength(0)
     expect(planOut.droppedCount).toBe(5)
   })
+
+  it('auto-clean is a fixed point on duplicated nested bullets and its undo patch restores the pre-clean file', () => {
+    // BUG-1041: one pass deleted the duplicated child but kept the duplicated parent (ownsChildren),
+    // so a second DREAM run deleted the parent as a duplicate — the same file lost two layers.
+    const original = '- z\n  - child\n- z\n  - child\n'
+    const once = computeDeterministicLosslessClean('shared/MEMORY.md', original)
+    expect(once.changed).toBe(true)
+    expect(once.nextText).toBe('- z\n  - child\n')
+    const twice = computeDeterministicLosslessClean('shared/MEMORY.md', once.nextText)
+    expect(twice.changed).toBe(false)
+    expect(twice.nextText).toBe(once.nextText)
+
+    // The one merged hunk must invert the whole multi-layer removal, not just one line.
+    const undone = applyInverseLinePatch(
+      once.nextText,
+      JSON.parse(JSON.stringify(once.linePatch)) as Parameters<typeof applyInverseLinePatch>[1],
+      'shared/MEMORY.md',
+    )
+    expect(undone.ok).toBe(true)
+    if (undone.ok) expect(undone.nextText).toBe(original)
+
+    // Fixed-point property across nested duplicate shapes: a second invocation never finds more work.
+    const cases = [
+      '- p\n  - c\n    - g\n- p\n  - c\n    - g\n',
+      '- a\n  - b\n- a\n  - b\n- a\n  - b\n',
+      '# H\n- x\n- x\n- y\n  - x\n- y\n  - x\n',
+      '- keep\n  - child\n- dup\n- dup\n',
+      '- （当前无记录）\n- real\n- real\n',
+    ]
+    for (const input of cases) {
+      const first = computeDeterministicLosslessClean('shared/MEMORY.md', input)
+      const second = computeDeterministicLosslessClean('shared/MEMORY.md', first.nextText)
+      expect(second.changed, input).toBe(false)
+      expect(second.nextText, input).toBe(first.nextText)
+    }
+  })
 })

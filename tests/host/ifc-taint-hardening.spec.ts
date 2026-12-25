@@ -252,6 +252,46 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
   })
 })
 
+describe('non-MCP ToolPolicy pathArgs read taint (BUG-1026)', () => {
+  it('marks confidentialRead from a declared pathArg on a native read tool, not only mcp__*', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: false,
+      confidentialSeed: { relPath: 'deal-1026.md', content: 'TOP_SECRET_1026\n' },
+    })
+    activeHarnesses.push(harness)
+    const disposePolicy = harness.host.registerToolPolicy('non-mcp-pathargs', [{
+      id: 'read-document-extra-path',
+      match: 'read_document',
+      allowedTiers: ['cabinet-general'],
+      risk: 'read',
+      pathArgs: ['extra_file'],
+    }])
+    try {
+      const chiefSeatId = harness.host.getManifest().seats.find(s => s.primary)!.id
+      const agent = await harness.createAgent({
+        sessionId: 'bug1026-read-document',
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+        seatId: chiefSeatId,
+      })
+      const deskDoc = join(harness.deskDir, 'plain-1026.md')
+      writeFileSync(deskDoc, '# Plain\n', 'utf8')
+      const confPath = join(harness.host.confidentialDir, 'deal-1026.md')
+      const res = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('bug1026-1'),
+        name: 'read_document',
+        arguments: { file_path: deskDoc, extra_file: confPath },
+        agent,
+        signal: new AbortController().signal,
+      })
+      expect(res.isError).toBe(false)
+      expect(harness.host.taint.effective('bug1026-read-document').confidentialRead).toBe(true)
+    } finally {
+      disposePolicy()
+    }
+  })
+})
+
 describe('BUG-145: session taint survives a service restart / HMR reload', () => {
   it('writes an explicit atomic sidecar and a fresh CabinetHostService boots tainted', async () => {
     const harness = await createRealCabinetHarness({

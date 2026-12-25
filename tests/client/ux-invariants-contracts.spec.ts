@@ -12,6 +12,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { CommitmentLedgerSection } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
 import { createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
 import { createCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
@@ -647,5 +648,43 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     expect(mToast.el.querySelector('[data-testid="dsha-toast-fallback"]')?.hasAttribute('data-window-drag-exclude')).toBe(true)
     mToast.unmount()
     clearCabinetToast()
+  })
+})
+
+describe('UX Contract 6: destructive confirmation parity', () => {
+  it('overdue commitment cancel arms on the first click and cancels only on the second', async () => {
+    const posts: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url === 'api/cabinet.commitments') { posts.push(body); return Response.json({ ok: true }) }
+      return Response.json({ ok: true })
+    })
+    const md = [
+      '- [ ] `od1` Overdue rent <!-- due=2020-01-01T00:00:00.000Z|quote=pay|session=s1 -->',
+      '- [ ] `n1` Future task <!-- due=2099-01-01T00:00:00.000Z|quote=later|session=s2 -->',
+    ].join('\n')
+    const m = mount(React.createElement(CommitmentLedgerSection, {
+      markdown: md,
+      ctx: { root: {}, effect: () => () => {} },
+      store,
+      state: { manifest: { schemaVersion: 1, revision: 1, seats: [] } } as never,
+      lang: 'zh',
+      overdueTestId: 'dsha-overdue',
+      emptyHint: 'empty',
+    }))
+    try {
+      await act(async () => { await Promise.resolve() })
+      const first = m.el.querySelector('[data-testid="dsha-overdue-cancel-od1"]') as HTMLButtonElement | null
+      expect(first).not.toBeNull()
+      expect(first?.textContent).toBe('作废')
+      await act(async () => { first!.click(); await Promise.resolve() })
+      expect(posts).toHaveLength(0)
+      const armed = m.el.querySelector('[data-testid="dsha-overdue-cancel-od1"]') as HTMLButtonElement
+      expect(armed.textContent).toContain('再次点击作废')
+      await act(async () => { armed.click(); await Promise.resolve(); await Promise.resolve() })
+      expect(posts).toEqual([{ action: 'cancel', id: 'od1' }])
+    } finally {
+      m.unmount()
+    }
   })
 })

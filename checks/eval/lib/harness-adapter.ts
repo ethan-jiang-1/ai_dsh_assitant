@@ -95,6 +95,28 @@ function initTrialPaths(trialRoot: string): {
   return { trialHome, trialCabinet, trialDesk }
 }
 
+/**
+ * Root-plane coding/web/office tools that the `sdk` eval profile would otherwise inherit from
+ * `dsh-base` (BUG-448). Exported as rows so tests can assert the actual `disabled: true` value
+ * instead of just the id string (BUG-1071).
+ */
+export const SDK_ROOT_PLANE_DISABLED_IDS = [
+  'tool-bash',
+  'tool-pwsh',
+  'tool-web',
+  'tool-workflow',
+  'tool-goal',
+  'tool-subagent-fork',
+  'tool-plugin-manager',
+  'tool-office',
+  'skill-office',
+  'tool-agent-team',
+] as const
+
+export function sdkRootPlaneDisabledPatchRows(): Array<Record<string, unknown>> {
+  return SDK_ROOT_PLANE_DISABLED_IDS.map(id => ({ id, disabled: true }))
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 type PresetPluginEntry = PresetDefinition['plugins'][number]
@@ -342,18 +364,13 @@ async function runSdkSubprocessTrial({
       ],
     },
     { id: 'cabinet-roster', disabled: true },
+    ...sdkRootPlaneDisabledPatchRows(),
     // BUG-448: DSH `sdk` profile layers over `dsh-base` without disabling root-plane coding/web/office
     // tools the way `web-app` does; strip them here so `cabinet-sealed` / `cabinet-external` /
     // `cabinet-general` eval trials match real Web three-tier physical tool isolation.
-    { id: 'tool-bash', disabled: true },
-    { id: 'tool-pwsh', disabled: true },
     { id: 'tool-jobs', disabled: true },
-    { id: 'tool-web', disabled: true },
-    { id: 'tool-workflow', disabled: true },
-    { id: 'tool-goal', disabled: true },
     { id: 'command-goal', disabled: true },
     { id: 'plan-mode', disabled: true },
-    { id: 'tool-subagent-fork', disabled: true },
     { id: 'tool-subagent', disabled: true },
     { id: 'tool-subagent-control', disabled: true },
     { id: 'tool-todo', disabled: true },
@@ -367,10 +384,6 @@ async function runSdkSubprocessTrial({
         { id: 'tool-result-pruner', disabled: true },
       ]
       : []),
-    { id: 'tool-plugin-manager', disabled: true },
-    { id: 'tool-office', disabled: true },
-    { id: 'skill-office', disabled: true },
-    { id: 'tool-agent-team', disabled: true },
     { id: 'tool-schedule', disabled: true },
     { id: 'tool-ask-user', disabled: true },
     { id: 'present', disabled: true },

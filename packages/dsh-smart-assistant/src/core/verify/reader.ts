@@ -49,7 +49,11 @@ function validateBundleDir(dir: string): { readonly ok: true; readonly normalize
 
 function truncateText(text: string): { readonly content: string; readonly truncated: boolean } {
   if (text.length <= MAX_READ_CHARS) return { content: text, truncated: false }
-  return { content: `${text.slice(0, MAX_READ_CHARS)}\n\n[truncated at ${String(MAX_READ_CHARS)} chars]`, truncated: true }
+  let end = MAX_READ_CHARS
+  // BUG-1051: never slice through the middle of a UTF-16 surrogate pair (lone high surrogate).
+  const lastUnit = text.charCodeAt(end - 1)
+  if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) end -= 1
+  return { content: `${text.slice(0, end)}\n\n[truncated at ${String(MAX_READ_CHARS)} chars]`, truncated: true }
 }
 
 /** Extract candidate workspace-relative file citations from markdown backticks and links. */
@@ -120,7 +124,13 @@ export function readDeliverableBundle(
 
   const readmePath = asRelativePath(`${normalizedDir}/${README_NAME}`)
   const readmeRead = readmePath.kind === 'ok' ? fs.readText(readmePath.value) : undefined
-  const readmeContent = readmeRead?.kind === 'ok' ? truncateText(readmeRead.value).content : undefined
+  let readmeContent: string | undefined
+  let primaryTruncated = false
+  if (readmeRead?.kind === 'ok') {
+    const bounded = truncateText(readmeRead.value)
+    readmeContent = bounded.content
+    primaryTruncated = bounded.truncated
+  }
 
   const preferred = requestedFile !== undefined && files.includes(requestedFile) ? requestedFile : undefined
   const primaryFile = preferred
@@ -134,16 +144,26 @@ export function readDeliverableBundle(
     if (isBinaryDocumentExtension(ext)) {
       const abs = resolvedFiles.get(primaryFile)
       const extracted = abs ? extractDocumentText(abs, { maxLines: 200, maxChars: 24_000 }) : undefined
-      primaryContent = extracted?.ok && extracted.content !== ''
-        ? truncateText(extracted.content).content
-        : `[Binary document: ${primaryFile}]`
+      if (extracted?.ok && extracted.content !== '') {
+        const bounded = truncateText(extracted.content)
+        primaryContent = bounded.content
+        primaryTruncated = extracted.truncated || bounded.truncated
+      } else {
+        primaryContent = `[Binary document: ${primaryFile}]`
+        primaryTruncated = false
+      }
     } else if (OPAQUE_BINARY_EXTENSIONS.has(ext)) {
       primaryContent = `[Binary file: ${primaryFile}]`
+      primaryTruncated = false
     } else {
       const p = asRelativePath(`${normalizedDir}/${primaryFile}`)
       if (p.kind === 'ok') {
         const r = fs.readText(p.value)
-        if (r.kind === 'ok') primaryContent = truncateText(r.value).content
+        if (r.kind === 'ok') {
+          const bounded = truncateText(r.value)
+          primaryContent = bounded.content
+          primaryTruncated = bounded.truncated
+        }
       }
     }
   }
@@ -155,6 +175,7 @@ export function readDeliverableBundle(
     files,
     primaryFile,
     primaryContent,
+    truncated: primaryTruncated,
     ...(readmeContent === undefined ? {} : { readmeContent }),
     citations,
   }

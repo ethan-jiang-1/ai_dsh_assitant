@@ -15,7 +15,7 @@ import { clearCabinetToast, registerToastOverlay } from '../../packages/dsh-smar
 import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/conversation/ambient-dock'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
 import {
-  groupMemoryEntries, isMemoryEntryInlineEditable, parseMemoryEntries,
+  findInlineEditAnchor, groupMemoryEntries, isMemoryEntryInlineEditable, parseMemoryEntries,
 } from '../../packages/dsh-smart-assistant/src/client/panels/memory-parse'
 
 afterEach(() => {
@@ -794,5 +794,112 @@ describe('M2 Memory Parse & Dual-Lens Memory Hub', () => {
     } finally {
       unbind()
     }
+  })
+
+  it('re-anchors an inline edit to the moved or rewritten bullet and reports a lost target', () => {
+    expect(findInlineEditAnchor('- New line\n- Pref V1\n', { lineIndex: 0, original: 'Pref V1' }))
+      .toEqual({ lineIndex: 1, rawText: 'Pref V1', rawTarget: '- Pref V1' })
+    expect(findInlineEditAnchor('- Pref V2 external\n', { lineIndex: 0, original: 'Pref V1' }))
+      .toEqual({ lineIndex: 0, rawText: 'Pref V2 external', rawTarget: '- Pref V2 external' })
+    expect(findInlineEditAnchor('- Something else\n', { lineIndex: 3, original: 'Pref V1' })).toBeUndefined()
+    expect(findInlineEditAnchor('- Pref V1\n- Pref V1\n', { lineIndex: 0, original: 'Pref V1' })).toBeUndefined()
+  })
+
+  it('keeps KB search hits from different collections that share a path and line', async () => {
+    const chiefSeat = {
+      id: 'chief', primary: true, displayName: 'Chief', roleSummary: 'Lead', preset: 'cabinet-general',
+      clearance: 'confidential', badge: 'C', color: '#0f766e', canDispatch: true, canConsult: [],
+      skills: [], authorizedDirs: [], currentSessionId: 's-1',
+    }
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (input.startsWith('api/cabinet.state')) {
+        return jsonRes({
+          ok: true, dataDir: '/tmp/d', deskDir: '/tmp/desk',
+          manifest: { schemaVersion: 1, revision: 1, seats: [chiefSeat] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+          knowledgeBySeat: {
+            chief: [{ id: 'c1', title: '库A', docCount: 1, classification: 'internal', trust: 'curated' }],
+            analyst: [{ id: 'c2', title: '库B', docCount: 1, classification: 'internal', trust: 'curated' }],
+          },
+        })
+      }
+      if (input === 'api/cabinet.growth' && body.action === 'kb-search') {
+        const fromChief = body.seatId === 'chief'
+        return jsonRes({
+          ok: true, backend: 'fts', indexedFiles: 1,
+          hits: [{
+            collectionId: fromChief ? 'c1' : 'c2', collectionTitle: fromChief ? '库A' : '库B',
+            relativePath: 'notes.md', absolutePath: `/tmp/${fromChief ? 'chief' : 'analyst'}/notes.md`,
+            format: 'md', lineStart: 3, lineEnd: 3,
+            snippet: fromChief ? 'HIT-FROM-CHIEF' : 'HIT-FROM-ANALYST', score: 1,
+            classification: 'internal', trust: 'curated',
+          }],
+        })
+      }
+      if (input === 'api/cabinet.growth' && body.action === 'list-skills') return jsonRes({ ok: true, skills: [] })
+      if (input.startsWith('api/cabinet.file')) return jsonRes({ ok: true, key: 'USER.md', content: '', sha256: 'sha-x' })
+      return jsonRes({ ok: true })
+    })
+    const store = new CabinetClientStore(fetchMock)
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Hub))
+    fireEvent.click(view.getByTestId('dsha-memhub-tab-playbooks'))
+    fireEvent.change(view.getByTestId('dsha-memhub-kb-input'), { target: { value: 'notes' } })
+    fireEvent.click(view.getByTestId('dsha-memhub-kb-search'))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-kb-hits')).toBeTruthy() })
+    const hits = view.getByTestId('dsha-memhub-kb-hits').textContent ?? ''
+    expect(hits).toContain('HIT-FROM-CHIEF')
+    expect(hits).toContain('HIT-FROM-ANALYST')
+    expect(hits).toContain('库A')
+    expect(hits).toContain('库B')
+    expect(view.container.textContent).toContain('命中 2 条')
+    view.unmount()
+  })
+
+  it('shows both untrusted and confidential badges on a growth proposal carrying both risks', async () => {
+    const chiefSeat = {
+      id: 'chief', primary: true, displayName: 'Chief', roleSummary: 'Lead', preset: 'cabinet-general',
+      clearance: 'confidential', badge: 'C', color: '#0f766e', canDispatch: true, canConsult: [],
+      skills: [], authorizedDirs: [], currentSessionId: 's-1',
+    }
+    const both = {
+      id: 'gp-both', kind: 'skill', status: 'pending', title: 'Both-risk skill', summary: 'Both-risk summary',
+      origin: 'model-synthesis', createdAt: '2026-12-24T00:00:00Z', targetScope: 'shared',
+      untrustedContext: true, confidentialContext: true, skillBody: 'body', allowedActions: ['confirm', 'dismiss'],
+    }
+    const plain = {
+      id: 'gp-plain', kind: 'skill', status: 'pending', title: 'Plain skill', summary: 'Plain summary',
+      origin: 'model-synthesis', createdAt: '2026-12-24T00:00:00Z', targetScope: 'shared',
+      untrustedContext: false, skillBody: 'body', allowedActions: ['confirm', 'dismiss'],
+    }
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (input.startsWith('api/cabinet.state')) {
+        return jsonRes({
+          ok: true, dataDir: '/tmp/d', deskDir: '/tmp/desk',
+          manifest: { schemaVersion: 1, revision: 1, seats: [chiefSeat] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+          growthProposals: [both, plain],
+        })
+      }
+      if (input === 'api/cabinet.growth' && body.action === 'list-skills') return jsonRes({ ok: true, skills: [] })
+      if (input.startsWith('api/cabinet.file')) return jsonRes({ ok: true, key: 'USER.md', content: '', sha256: 'sha-x' })
+      return jsonRes({ ok: true })
+    })
+    const store = new CabinetClientStore(fetchMock)
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Hub))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-growth-gp-both')).toBeTruthy() })
+    const bothText = view.getByTestId('dsha-memhub-growth-gp-both').textContent ?? ''
+    expect(bothText).toContain('外源上下文')
+    expect(bothText).toContain('涉密上下文')
+    expect(bothText).not.toContain('待批准')
+    const plainText = view.getByTestId('dsha-memhub-growth-gp-plain').textContent ?? ''
+    expect(plainText).toContain('待批准')
+    expect(plainText).not.toContain('外源上下文')
+    view.unmount()
   })
 })

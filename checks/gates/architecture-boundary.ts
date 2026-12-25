@@ -95,6 +95,13 @@ function hasDeepseekAiModuleRef(sourceText: string, filePath: string): boolean {
   }
   const visit = (node: ts.Node): void => {
     if (found) return
+    // Constant-assignment bypass: `const spec = '@deepseek-ai/dsh-agent'; await import(spec)`
+    // hides the package name in a plain string literal that the call-site evaluator cannot see
+    // (BUG-1077). Any string literal naming the package inside src/core is a purity violation.
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && node.text.startsWith('@deepseek-ai')) {
+      found = true
+      return
+    }
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
       checkExpr(node.moduleSpecifier)
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
@@ -803,12 +810,19 @@ function nodeFsImportBindings(stmt: ts.ImportDeclaration): string[] {
   if (!ts.isStringLiteral(stmt.moduleSpecifier) || !isNodeFsSpecifier(stmt.moduleSpecifier.text)) return []
   const clause = stmt.importClause
   if (clause === undefined) return []
+  // `import type { Stats } from 'node:fs'` carries no runtime FS capability (BUG-1069).
+  if (clause.phaseModifier === ts.SyntaxKind.TypeKeyword) return []
   const names: string[] = []
   if (clause.name !== undefined) names.push(clause.name.text)
   const bindings = clause.namedBindings
   if (bindings !== undefined) {
     if (ts.isNamespaceImport(bindings)) names.push(`* as ${bindings.name.text}`)
-    else for (const element of bindings.elements) names.push((element.propertyName ?? element.name).text)
+    else {
+      for (const element of bindings.elements) {
+        if (element.isTypeOnly) continue
+        names.push((element.propertyName ?? element.name).text)
+      }
+    }
   }
   return names
 }
@@ -859,6 +873,8 @@ export function collectRawFsImports(sources: readonly SourceFileInput[]): RawFsI
     const createRequireAliases = new Set<string>(['createRequire'])
     const createRequireVars = new Set<string>()
     const builtinLoaderVars = new Set<string>()
+    const constInitializers = new Map<string, ts.Expression>()
+    const ambiguousInitializers = new Set<string>()
 
     const isCreateRequireExpr = (expr: ts.Expression): boolean => {
       const cur = unwrapParens(expr)
@@ -888,6 +904,12 @@ export function collectRawFsImports(sources: readonly SourceFileInput[]): RawFsI
       } else if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
         const init = unwrapParens(node.initializer)
         if (ts.isIdentifier(node.name)) {
+          const declarationList = node.parent
+          const isConst = ts.isVariableDeclarationList(declarationList) && (declarationList.flags & ts.NodeFlags.Const) !== 0
+          if (isConst) {
+            if (constInitializers.has(node.name.text)) ambiguousInitializers.add(node.name.text)
+            else constInitializers.set(node.name.text, node.initializer)
+          }
           if (ts.isCallExpression(init) && isCreateRequireExpr(init.expression)) {
             createRequireVars.add(node.name.text)
           } else if (isBuiltinModuleExpr(init)) {
@@ -907,26 +929,77 @@ export function collectRawFsImports(sources: readonly SourceFileInput[]): RawFsI
     }
     collectBindings(sf)
 
+    // Static string evaluator: literal / no-substitution template / template with static spans /
+    // `+` concatenation / a const-bound identifier (BUG-1068). Non-literal dynamic specifiers
+    // still cannot be evaluated; the import must then be obvious to the caller.
+    const staticStringValue = (expr: ts.Expression | undefined, seen: Set<string> = new Set()): string | undefined => {
+      if (expr === undefined) return undefined
+      const cur = unwrapParens(expr)
+      if (ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)) return cur.text
+      if (ts.isTemplateExpression(cur)) {
+        let out = cur.head.text
+        for (const span of cur.templateSpans) {
+          const value = staticStringValue(span.expression, seen)
+          if (value === undefined) return undefined
+          out += value + span.literal.text
+        }
+        return out
+      }
+      if (ts.isBinaryExpression(cur) && cur.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const left = staticStringValue(cur.left, seen)
+        const right = staticStringValue(cur.right, seen)
+        return left !== undefined && right !== undefined ? left + right : undefined
+      }
+      if (ts.isIdentifier(cur)) {
+        if (seen.has(cur.text) || ambiguousInitializers.has(cur.text)) return undefined
+        const initializer = constInitializers.get(cur.text)
+        if (initializer === undefined) return undefined
+        seen.add(cur.text)
+        const value = staticStringValue(initializer, seen)
+        seen.delete(cur.text)
+        return value
+      }
+      if (ts.isAsExpression(cur) || ts.isSatisfiesExpression(cur) || ts.isNonNullExpression(cur) || ts.isTypeAssertionExpression(cur)) {
+        return staticStringValue(cur.expression, seen)
+      }
+      return undefined
+    }
+
     // Pass 2: collect every static and dynamic `node:fs` module reference.
     const visit = (node: ts.Node): void => {
       if (ts.isImportDeclaration(node)) {
         names.push(...nodeFsImportBindings(node))
+      } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+        if (!node.isTypeOnly) {
+          const spec = staticStringValue(node.moduleReference.expression)
+          if (spec !== undefined && isNodeFsSpecifier(spec)) names.push(`import=require(${spec})`)
+        }
       } else if (ts.isExportDeclaration(node)) {
         const spec = stringLiteralValue(node.moduleSpecifier)
-        if (spec !== undefined && isNodeFsSpecifier(spec)) names.push(`export:${spec}`)
+        const named = node.exportClause !== undefined && ts.isNamedExports(node.exportClause) ? node.exportClause.elements : undefined
+        const onlyTypeExports = named !== undefined && named.length > 0 && named.every(element => element.isTypeOnly)
+        if (spec !== undefined && isNodeFsSpecifier(spec) && !node.isTypeOnly && !onlyTypeExports) names.push(`export:${spec}`)
       } else if (ts.isCallExpression(node)) {
-        const spec = stringLiteralValue(node.arguments[0])
+        const spec = staticStringValue(node.arguments[0])
+        const callee = unwrapParens(node.expression)
+        const isDynamicImport = callee.kind === ts.SyntaxKind.ImportKeyword
+        const isRequireCall = ts.isIdentifier(callee) && (callee.text === 'require' || createRequireVars.has(callee.text))
+        const isModuleRequire = ts.isPropertyAccessExpression(callee)
+          && ts.isIdentifier(callee.expression)
+          && callee.expression.text === 'module'
+          && callee.name.text === 'require'
+        const isBuiltin = isBuiltinModuleExpr(callee)
+        const isCreateRequireCall = ts.isCallExpression(callee) && isCreateRequireExpr(callee.expression)
         if (spec !== undefined && isNodeFsSpecifier(spec)) {
-          const callee = unwrapParens(node.expression)
-          if (callee.kind === ts.SyntaxKind.ImportKeyword) {
-            names.push(`import(${spec})`)
-          } else if (ts.isIdentifier(callee) && (callee.text === 'require' || createRequireVars.has(callee.text))) {
-            names.push(`${callee.text}(${spec})`)
-          } else if (isBuiltinModuleExpr(callee)) {
-            names.push(`getBuiltinModule(${spec})`)
-          } else if (ts.isCallExpression(callee) && isCreateRequireExpr(callee.expression)) {
-            names.push(`createRequire(${spec})`)
-          }
+          if (isDynamicImport) names.push(`import(${spec})`)
+          else if (isRequireCall) names.push(`${callee.text}(${spec})`)
+          else if (isModuleRequire) names.push(`module.require(${spec})`)
+          else if (isBuiltin) names.push(`getBuiltinModule(${spec})`)
+          else if (isCreateRequireCall) names.push(`createRequire(${spec})`)
+        } else if (spec === undefined && (isDynamicImport || isRequireCall || isModuleRequire || isBuiltin || isCreateRequireCall)) {
+          // A non-static module specifier cannot be proven not to be node:fs; fail closed
+          // (BUG-1068 / review F4). Use a static literal or a const-bound string instead.
+          names.push('unresolved-dynamic-module-specifier')
         }
       }
       ts.forEachChild(node, visit)
@@ -1020,7 +1093,21 @@ export interface FailOpenExemption {
 
 /** Literal spellings that mean "nothing here" in a failure branch. */
 function emptyBranchText(expr: ts.Expression): string | undefined {
-  const unwrapped = unwrapParens(expr)
+  let unwrapped = unwrapParens(expr)
+  // `[] as string[]`, `[] satisfies T`, `[]!` and `<T>[]` are the same empty value as `[]`
+  // (BUG-1066). Strip the assertion wrappers before reading the literal.
+  for (;;) {
+    if (
+      ts.isAsExpression(unwrapped)
+      || ts.isSatisfiesExpression(unwrapped)
+      || ts.isNonNullExpression(unwrapped)
+      || ts.isTypeAssertionExpression(unwrapped)
+    ) {
+      unwrapped = unwrapParens(unwrapped.expression)
+      continue
+    }
+    break
+  }
   if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
     return unwrapped.text === '' ? "''" : undefined
   }
@@ -1040,8 +1127,10 @@ function kindComparison(expr: ts.Expression): { readonly op: '===' | '!=='; read
   const cur = unwrapParens(expr)
   if (!ts.isBinaryExpression(cur)) return undefined
   const op = cur.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+    || cur.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken
     ? '==='
     : cur.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+      || cur.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken
       ? '!=='
       : undefined
   if (op === undefined) return undefined
@@ -1070,16 +1159,10 @@ function testsReadResultOk(condition: ts.Expression): 'ok' | 'not-ok' | undefine
   if (ts.isBinaryExpression(cur)) {
     const token = cur.operatorToken.kind
     if (token === ts.SyntaxKind.AmpersandAmpersandToken) {
-      // `r.kind !== 'ok' && r.kind !== 'absent'` explicitly separates corrupt/unreadable/escaped
-      // from absent (fail-closed guard, not a fail-open collapse).
-      const leftCmp = kindComparison(cur.left)
-      const rightCmp = kindComparison(cur.right)
-      if (
-        (leftCmp?.op === '!==' && leftCmp.value === 'absent')
-        || (rightCmp?.op === '!==' && rightCmp.value === 'absent')
-      ) {
-        return undefined
-      }
+      // `r.kind !== 'ok' && r.kind !== 'absent'` is still a `not-ok` guard: the branch that
+      // follows it may `throw`/`quarantine` (safe) or `return undefined` (a real collapse). We
+      // no longer blanket-exempt the compound condition (BUG-1067); the IfStatement walker
+      // inspects the branch and only flags empty returns.
       const left = testsReadResultOk(cur.left)
       const right = testsReadResultOk(cur.right)
       if (left === 'not-ok' || right === 'not-ok') return 'not-ok'
@@ -1091,6 +1174,19 @@ function testsReadResultOk(condition: ts.Expression): 'ok' | 'not-ok' | undefine
     }
   }
   return undefined
+}
+
+/** True when a statement always leaves the current function (so the following statements are a failure path). */
+function statementAlwaysExits(stmt: ts.Statement): boolean {
+  if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) return true
+  if (ts.isBlock(stmt)) {
+    const last = stmt.statements[stmt.statements.length - 1]
+    return last !== undefined && statementAlwaysExits(last)
+  }
+  if (ts.isIfStatement(stmt) && stmt.elseStatement !== undefined) {
+    return statementAlwaysExits(stmt.thenStatement) && statementAlwaysExits(stmt.elseStatement)
+  }
+  return false
 }
 
 function isEnclosingVoidFunction(node: ts.Node): boolean {
@@ -1190,6 +1286,25 @@ export function collectFailOpenCollapses(
     if (!norm.startsWith(srcPrefix)) continue
     const lines = file.text.split('\n')
     const sf = ts.createSourceFile(norm, file.text, ts.ScriptTarget.Latest, true, scriptKindFor(norm))
+    const recordedReturnStarts = new Set<number>()
+    const recordCollapse = (
+      ret: { readonly empty: string; readonly returnNode: ts.ReturnStatement },
+      ifLine: number,
+    ): void => {
+      const returnStart = ret.returnNode.getStart(sf)
+      if (recordedReturnStarts.has(returnStart)) return
+      recordedReturnStarts.add(returnStart)
+      const retLine = sf.getLineAndCharacterOfPosition(returnStart).line + 1
+      const { exemption, exemptionProblem } = readFailOpenExemption(lines, [retLine, retLine - 1, ifLine, ifLine - 1], today)
+      found.push({
+        file: norm,
+        line: retLine,
+        empty: ret.empty,
+        fingerprint: unknownCastFingerprint(ret.returnNode, sf),
+        exemption,
+        exemptionProblem,
+      })
+    }
     const visit = (node: ts.Node): void => {
       if (ts.isConditionalExpression(node)) {
         const sense = testsReadResultOk(node.condition)
@@ -1211,17 +1326,23 @@ export function collectFailOpenCollapses(
             : undefined
         if (branch !== undefined) {
           const ifLine = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-          for (const ret of returnedEmptiesInStatement(branch)) {
-            const retLine = sf.getLineAndCharacterOfPosition(ret.returnNode.getStart(sf)).line + 1
-            const { exemption, exemptionProblem } = readFailOpenExemption(lines, [retLine, retLine - 1, ifLine, ifLine - 1], today)
-            found.push({
-              file: norm,
-              line: retLine,
-              empty: ret.empty,
-              fingerprint: unknownCastFingerprint(ret.returnNode, sf),
-              exemption,
-              exemptionProblem,
-            })
+          for (const ret of returnedEmptiesInStatement(branch)) recordCollapse(ret, ifLine)
+        } else if (
+          sense === 'ok'
+          && node.elseStatement === undefined
+          && statementAlwaysExits(node.thenStatement)
+          && ts.isBlock(node.parent)
+        ) {
+          // `if (r.kind === 'ok') return r.value; return []` — the failure path is the code after
+          // the early return in the same block (BUG-1016). Only look past it when the then-branch
+          // is guaranteed to leave the function, so ordinary ifs are not treated as collapses.
+          const ifLine = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          const siblings = node.parent.statements
+          const index = siblings.indexOf(node)
+          for (let i = index + 1; i < siblings.length; i += 1) {
+            const sibling = siblings[i]
+            if (sibling === undefined) continue
+            for (const ret of returnedEmptiesInStatement(sibling)) recordCollapse(ret, ifLine)
           }
         }
       } else if (ts.isSwitchStatement(node) && isKindPropertyAccess(node.expression)) {
@@ -1234,22 +1355,7 @@ export function collectFailOpenCollapses(
             if (caseVal === 'ok' || caseVal === 'absent') continue
             const clauseLine = sf.getLineAndCharacterOfPosition(clause.getStart(sf)).line + 1
             for (const stmt of clause.statements) {
-              for (const ret of returnedEmptiesInStatement(stmt)) {
-                const retLine = sf.getLineAndCharacterOfPosition(ret.returnNode.getStart(sf)).line + 1
-                const { exemption, exemptionProblem } = readFailOpenExemption(
-                  lines,
-                  [retLine, retLine - 1, clauseLine, clauseLine - 1],
-                  today,
-                )
-                found.push({
-                  file: norm,
-                  line: retLine,
-                  empty: ret.empty,
-                  fingerprint: unknownCastFingerprint(ret.returnNode, sf),
-                  exemption,
-                  exemptionProblem,
-                })
-              }
+              for (const ret of returnedEmptiesInStatement(stmt)) recordCollapse(ret, clauseLine)
             }
           }
         }
@@ -1285,17 +1391,25 @@ export function failOpenCollapseRatchetProblems(input: {
 
   for (const hit of collectFailOpenCollapses(input.sources, input.today)) {
     if (hit.exemption !== undefined) continue
+    // A malformed or expired directive never buys an allowance from the baseline (BUG-1048):
+    // TTL expiry must fail even when a historical allowance exists for the same fingerprint.
+    if (hit.exemptionProblem !== undefined) {
+      problems.push(
+        `${hit.file}:${hit.line}: collapses a read-result failure to ${hit.empty} without an exemption (${hit.exemptionProblem}) — `
+        + 'handle corrupt/unreadable/escaped explicitly, or renew the '
+        + '`// fail-open-ok: <why this cannot lose data> | owner: <who> | expires: <YYYY-MM-DD>` directive',
+      )
+      continue
+    }
     const counts = remaining[hit.file]
     const allowance = counts?.[hit.fingerprint] ?? 0
     if (counts !== undefined && allowance > 0) {
       counts[hit.fingerprint] = allowance - 1
       continue
     }
-    const why = hit.exemptionProblem !== undefined
-      ? ` (${hit.exemptionProblem})`
-      : ' (no `fail-open-ok` directive on this line or the line above)'
     problems.push(
-      `${hit.file}:${hit.line}: collapses a read-result failure to ${hit.empty} without an exemption${why} — `
+      `${hit.file}:${hit.line}: collapses a read-result failure to ${hit.empty} without an exemption`
+      + ' (no `fail-open-ok` directive on this line or the line above) — '
       + 'handle corrupt/unreadable/escaped explicitly, or add '
       + '`// fail-open-ok: <why this cannot lose data> | owner: <who> | expires: <YYYY-MM-DD>`',
     )

@@ -182,13 +182,44 @@ describe('customization JSON Schema ⇄ core validator sync', () => {
     expect(taintNode?.additionalProperties).toBe(false)
   })
 
-  it('knowledge-index.schema $defs.collectionSpec and single-collection branch == COLLECTION_KEYS', () => {
+  it('knowledge-index.schema $defs.collectionSpec and both index.yaml branches match core key sets plus host-written provenance', () => {
     const schema = readSchema('knowledge-index.schema.json')
     const collectionKeys = coreKeys('knowledge/catalog.ts', 'COLLECTION_KEYS')
+    // host-fs-gateway writes these per-document provenance registries into both index.yaml forms.
+    const provenanceKeys = new Set(['untrustedFiles', 'fileSources'])
     const single = schema.oneOf?.[0]
     if (single === undefined) throw new Error('knowledge-index schema must declare oneOf[0]')
-    expect(propKeys(single)).toEqual(collectionKeys)
+    expect(propKeys(single)).toEqual(new Set([...collectionKeys, ...provenanceKeys]))
     expect(single.additionalProperties).toBe(false)
+
+    const multi = schema.oneOf?.[1]
+    if (multi === undefined) throw new Error('knowledge-index schema must declare oneOf[1]')
+    // Host-written multi-collection indexes put the shared provenance registries at the ROOT
+    // (host-fs-gateway reads/writes `doc.fileSources`, and catalog unions legacy root
+    // `untrustedFiles`), never on the collection entries.
+    expect(propKeys(multi)).toEqual(new Set(['$schema', 'collections', 'untrustedFiles', 'fileSources']))
+    expect(multi.additionalProperties).toBe(false)
+    const multiItem = propNode(multi, 'collections')?.items
+    if (multiItem === undefined) throw new Error('knowledge-index schema must declare collections.items')
+    // `collections[]` entries are collectionSpec minus the seat/mount-only fields, plus their
+    // own per-document `untrustedFiles`; entry-level `fileSources` is not a host-written shape.
+    expect(propKeys(multiItem)).toEqual(new Set([
+      ...[...collectionKeys].filter(k => k !== '$schema' && k !== 'scope' && k !== 'readOnly'),
+      'untrustedFiles',
+    ]))
+    expect(multiItem.additionalProperties).toBe(false)
+    expect(new Set(multiItem.required ?? [])).toEqual(new Set(['id', 'title']))
+    expect(propKeys(multiItem).has('fileSources')).toBe(false)
+
+    // The host's multi-collection ingest shape (root fileSources + per-entry untrustedFiles)
+    // must be fully described by the multi branch: no unknown key at either level.
+    const hostWrittenMulti = {
+      collections: [{ id: 'market', title: 'Market', path: 'market', classification: 'internal', trust: 'curated', untrustedFiles: ['memo.md'] }],
+      fileSources: { 'market/memo.md': 'inbox-memo-md' },
+    }
+    expect(Object.keys(hostWrittenMulti).every(k => propKeys(multi).has(k))).toBe(true)
+    expect(Object.keys(hostWrittenMulti.collections[0] ?? {}).every(k => propKeys(multiItem).has(k))).toBe(true)
+    expect(multi.required ?? []).toContain('collections')
 
     const defSpec = schema.$defs?.collectionSpec
     if (defSpec === undefined) throw new Error('knowledge-index schema must declare $defs.collectionSpec')

@@ -8,7 +8,7 @@ import { injectSlots, openSpecialistTarget, openUntrustedConflict } from '../con
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
-import { NIcon, NStateDot, NTextShimmer, cls, tailSlots, useBusyLock } from '../contract/primitives'
+import { NIcon, NStateDot, NTextShimmer, cls, tailSlots, toastWarn, useBusyLock } from '../contract/primitives'
 import { mountedSid } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './conversation.module.css'
@@ -26,6 +26,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const state = useCabinetState(store)
     const [busy, lock] = useBusyLock()
     const [revertArm, setRevertArm] = useState<string>()
+    const [pruneArm, setPruneArm] = useState<string>()
     const [dockErr, setDockErr] = useState<string>()
     const [, bumpSeen] = useState(0)
     const activeSid = sessionId ?? mountedSid(ctx)
@@ -231,14 +232,33 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           topGrowth.summary,
           <>{NIcon('Think', 14)}{t(`能力建议「${clipText(topGrowth.title, 24)}」`, `Growth draft "${clipText(topGrowth.title, 24)}"`)}</>,
           pendingGrowth.length > 1 ? cnt('dsha-dock-growth-count', `1/${pendingGrowth.length}`) : null,
-          dBtn(topGrowth.untrustedContext || topGrowth.confidentialContext === true ? t('前往核对', 'Review') : t('批准', 'Approve'), () => {
-            if (topGrowth.untrustedContext || topGrowth.confidentialContext === true) {
-              store.requestMemoryFocus({ tab: 'remembered' })
-              openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr)
-              return
-            }
-            run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'confirm' }))
-          }, 'dsha-dock-growth-confirm', { dis: busy }),
+          dBtn(
+            topGrowth.untrustedContext || topGrowth.confidentialContext === true
+              ? t('前往核对', 'Review')
+              : topGrowth.kind === 'prune' && pruneArm === topGrowth.id
+                ? t('再次点击确认删除', 'Click again to delete')
+                : t('批准', 'Approve'),
+            () => {
+              if (topGrowth.untrustedContext || topGrowth.confidentialContext === true) {
+                store.requestMemoryFocus({ tab: 'remembered' })
+                openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr)
+                return
+              }
+              if (topGrowth.kind === 'prune' && pruneArm !== topGrowth.id) {
+                // BUG-1035: pruning deletes a skill file; match Memory Hub's second-confirm arm.
+                setPruneArm(topGrowth.id)
+                toastWarn(
+                  t(`「${topGrowth.title}」将被退役并删除技能文件；再次点击确认。`, `"${topGrowth.title}" will be retired and deleted; click again to confirm.`),
+                  { holdMs: 4200 },
+                )
+                return
+              }
+              setPruneArm(undefined)
+              run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'confirm' }))
+            },
+            'dsha-dock-growth-confirm',
+            { dis: busy },
+          ),
           dBtn(t('忽略', 'Dismiss'), () => { run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'dismiss' })) }, 'dsha-dock-growth-dismiss', { ghost: true, dis: busy }),
         ) : null}
       </div>

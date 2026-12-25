@@ -14,7 +14,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   classifyDeliverableTexts,
-  collectDeliverableDirs,
+  collectDeliverableDirsForToolCall,
   ensureDeskBoundaryMarker,
   extractPendingItems,
   isActionablePendingLine,
@@ -335,14 +335,16 @@ export class MatterCoordinator {
     return dirs.some(d => this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, d)))
   }
 
-  noteDeliverableArgs(sessionId: string, raw: unknown): readonly string[] {
+  noteDeliverableArgs(sessionId: string, raw: unknown, toolName: string): readonly string[] {
     if (raw === undefined) return []
     let payload: unknown = raw
     if (typeof raw === 'string') {
       if (raw.trim() === '') return []
       try { payload = JSON.parse(raw) } catch { return [] }
     }
-    const dirs = collectDeliverableDirs(payload, this.ctx.cabinetHost.deskDir)
+    // BUG-1021: only the named tool's producing fields may attribute a deliverable; a path that
+    // merely appears in a read/glob/grep argument (or free text) is not ownership evidence.
+    const dirs = collectDeliverableDirsForToolCall(toolName, payload, this.ctx.cabinetHost.deskDir)
       .filter(dir => this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, dir)))
     if (dirs.length === 0) return []
     const known = this.sessionDeliverableDirs.get(sessionId) ?? []

@@ -334,17 +334,10 @@ export class DispatchCoordinator {
         }
       }
     }
-    if (clearedSid !== undefined && !this.activeDispatchBySession.has(clearedSid)) {
-      for (const rec of this.dispatches.values()) {
-        if (rec.toSessionId === clearedSid && rec.dispatchId !== dispatchId && rec.status === 'queued') {
-          const startedAt = nowIso()
-          this.activeDispatchBySession.set(clearedSid, rec.dispatchId)
-          this.setActiveTurnSource(clearedSid, 'cabinet-consult')
-          this.dispatches.set(rec.dispatchId, { ...rec, status: 'running', startedAt })
-          break
-        }
-      }
-    }
+    // BUG-1031: never pre-promote the next queued dispatch here. The DSH inbox may claim an
+    // earlier human / routine message for the next turn, so the only legitimate queued → running
+    // transition is the dispatch's own `cabinet-consult` user/message (`onConsultMessage`).
+    // A dispatch that is really next stays `queued` until that claim arrives.
     // A dispatch-scoped write claim ends with the dispatch, not with the child session's later
     // disposal: a reusable specialist must not keep blocking other writers after it has settled.
     this.releaseDispatchWriteOwnership(sessionId)
@@ -507,6 +500,10 @@ export class DispatchCoordinator {
     this.dispatches.set(dispatchId, resumed)
     this.persistDispatches()
     this.syncMatterFromDispatch(resumed)
+    // BUG-1045: this waiting_approval round has been answered. Clear the notice marker so a
+    // later waiting_approval (after running again) wakes the caller once more. The early return
+    // on `existing.status === 'waiting_approval'` still dedupes repeated asks in one round.
+    this.waitingNoticeSent.delete(dispatchId)
     this.retargetQueuedSettlement(resumed, resolution === 'answered' ? 'answered' : resolution)
   }
 
@@ -799,7 +796,10 @@ export class DispatchCoordinator {
 
     if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
     else this.pendingSettlements.set(fromSessionId, remaining)
-    this.consecutiveWakes.set(fromSessionId, wakes + 1)
+    // BUG-1049: `onHumanMessage` may reset the counter while `resolveAgent` was awaited. Advance
+    // whatever value is current now instead of writing the stale pre-await reading + 1.
+    const currentWakes = this.consecutiveWakes.get(fromSessionId) ?? 0
+    this.consecutiveWakes.set(fromSessionId, currentWakes + 1)
     const firstDelivered = deliveredBatch[0]
     if (firstDelivered !== undefined) {
       const first = firstDelivered.record
@@ -1510,18 +1510,11 @@ export class DispatchCoordinator {
             this.dispatches.set(dispatchId, waitingRec)
             this.persistDispatches()
             this.syncMatterFromDispatch(waitingRec)
-          } else {
-            this.cleanupDispatchTracking(dispatchId, targetSid)
-            const timedOut: DispatchRecord = {
-              ...rootRecord,
-              status: syncOutcome.reason === 'caller_aborted' ? 'interrupted' : 'error',
-              reason: syncOutcome.reason ?? 'timeout',
-              finishedAt: nowIso(),
-            }
-            this.dispatches.set(dispatchId, timedOut)
-            this.persistDispatches()
-            this.syncMatterFromDispatch(timedOut)
           }
+          // BUG-1040: on `wait_timeout_90s` / `caller_aborted` the advisor's turn is still
+          // running. Do NOT write a terminal record or drop the active mapping here — align with
+          // the subagent wait path: keep it running (asyncDispatchIds was added above) and let
+          // the real turn/end settle it via `handleAsyncTurnEnd`.
         } else if (syncOutcome.status === 'error') {
           this.cleanupDispatchTracking(dispatchId, targetSid)
           const errRec: DispatchRecord = { ...rootRecord, status: 'error', reason: syncOutcome.reason ?? 'error', finishedAt: nowIso() }

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import ts from 'typescript'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { createRealCabinetHarness, REPO_ROOT, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
@@ -43,9 +44,28 @@ function discoverDeclaredHostToolNames(): string[] {
   const names = new Set<string>()
   for (const file of files) {
     const src = readFileSync(join(hostDir, file), 'utf8')
-    for (const m of src.matchAll(/defineTool\(\{\s*name:\s*'([a-z0-9_]+)'/gu)) {
-      if (m[1] !== undefined) names.add(m[1])
+    // AST, not a name-first single-quote regex: a new tool written with double quotes or another
+    // property order must still be discovered by the 100% inventory (BUG-1074).
+    const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'defineTool') {
+        const arg = node.arguments[0]
+        if (arg !== undefined && ts.isObjectLiteralExpression(arg)) {
+          for (const prop of arg.properties) {
+            if (
+              ts.isPropertyAssignment(prop)
+              && ts.isIdentifier(prop.name)
+              && prop.name.text === 'name'
+              && ts.isStringLiteral(prop.initializer)
+            ) {
+              names.add(prop.initializer.text)
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit)
     }
+    visit(sf)
   }
   return [...names].sort()
 }

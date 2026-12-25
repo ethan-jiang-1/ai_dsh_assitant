@@ -576,7 +576,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const searchShortcutHint = getSearchShortcutHint()
     const searchBtnTitle = tr(
       `搜索事项、分话题与角色（${searchShortcutHint}）`,
-      'Search matters, topics & roles',
+      `Search matters, topics & roles (${searchShortcutHint})`,
       lang,
     )
 

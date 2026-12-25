@@ -2606,4 +2606,52 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       delete document.documentElement.dataset.platform
     }
   })
+
+  it('keeps the search shortcut hint in the English search button title', async () => {
+    delete document.documentElement.dataset.platform
+    const unbindEn = bindLocaleSource({ register: () => () => {}, getSnapshot: () => ({ active: 'en-US' }), subscribe: () => () => {} })
+    try {
+      const store = new CabinetClientStore(async () => Response.json({
+        ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/desk',
+        manifest: {
+          schemaVersion: 1, revision: 1,
+          seats: [{
+            id: 'chief', displayName: 'Chief', roleSummary: 'Lead', preset: 'cabinet-general',
+            clearance: 'confidential', primary: true, canDispatch: true, canConsult: [], authorizedDirs: [],
+            skills: [], badge: 'C', color: '#2563eb', currentSessionId: 'sess-chief',
+          }],
+        },
+        conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+        matters: [{
+          matterId: 'm1', title: 'Matter', originSessionId: 'sess-chief', sessionId: 'sess-m1', status: 'active',
+          createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [],
+        }],
+        primaryTopicSessionIds: [], activeDispatches: [], recentDispatches: [],
+        memoryProposals: [], memoryProposalHistory: [], growthProposals: [], inboxArrivals: [], routines: [],
+      }))
+      await store.refresh(true)
+      const ctx: ClientContext = {
+        root: {},
+        effect: () => () => {},
+        layout: {
+          panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+          selectPanel: () => {},
+        },
+        uiWorkspace: { openSession: () => {} },
+      }
+      const Board = createActionBoard(ctx, store) as React.FC<ActionBoardProps>
+      const m = mount(React.createElement(Board, { wide: true }))
+      try {
+        await waitFor(() => { expect(m.el.querySelector('[data-testid="dsha-board-search-btn"]')).not.toBeNull() })
+        const title = m.el.querySelector('[data-testid="dsha-board-search-btn"]')?.getAttribute('title') ?? ''
+        expect(title).toContain('Search matters, topics & roles')
+        expect(title).toContain('Ctrl+Alt+K')
+      } finally {
+        m.unmount()
+      }
+    } finally {
+      unbindEn()
+      delete document.documentElement.dataset.platform
+    }
+  })
 })

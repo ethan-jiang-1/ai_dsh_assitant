@@ -26,6 +26,8 @@ export interface V4SourceLinkedReader {
   scriptLines: readonly V4ReaderScriptLine[]
   sourceTitle?: string | undefined
   sourceTruncated?: boolean | undefined
+  /** The bundle's primary preview was cut at the host character cap. */
+  contentTruncated?: boolean | undefined
   sourceLines: readonly V4ReaderSourceLine[]
   onSelectFact: (factId: string) => void
   onOpenCitation?: ((citation: string) => void) | undefined

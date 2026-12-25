@@ -4,6 +4,7 @@ description: How to work the money view of a quote, budget, or project proposal 
 whenToUse: A quote, budget, or project proposal needs the finance lens — price, cost, margin, cash. Comes after the criteria layer of management-breakdown; standing judgement criteria live in the principal's reference notes.
 metadata:
   tiers: [cabinet-general, cabinet-sealed]
+  requires-tools: [cabinet_calc]
 ---
 
 # Project economics

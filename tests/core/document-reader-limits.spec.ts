@@ -12,7 +12,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
-import { checkCitations, extractDocumentLines, extractDocumentText, readCitedSource } from 'cabinet-core'
+import {
+  checkCitations,
+  extractDocumentLines,
+  extractDocumentText,
+  formatDocumentLineWindow,
+  readCitedSource,
+} from 'cabinet-core'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -568,5 +574,23 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     const normalRes = extractDocumentLines(normalGapPath)
     expect(normalRes.ok).toBe(true)
     if (normalRes.ok) expect(normalRes.lines[1]).toBe('1\t\t3')
+  })
+})
+
+describe('document reader maxChars budget: omitted-cell sentinel is inside the budget (BUG-1084)', () => {
+  it('never appends the omitted-cells sentinel past maxChars', () => {
+    const res = formatDocumentLineWindow(['x'.repeat(493)], { maxChars: 500, maxLines: 5, omittedCells: 3 })
+    expect(res.truncated).toBe(true)
+    expect(res.clipped).toBe(true)
+    expect(res.content.length).toBeLessThanOrEqual(500)
+    expect(res.content).toContain('cells omitted by the document cell budget')
+    expect(res.content.endsWith('cells omitted by the document cell budget]')).toBe(true)
+  })
+
+  it('keeps the hard cap for tiny budgets and still reports truncation', () => {
+    const tiny = formatDocumentLineWindow(['x'.repeat(100)], { maxChars: 10, maxLines: 2, omittedCells: 3 })
+    expect(tiny.truncated).toBe(true)
+    expect(tiny.clipped).toBe(true)
+    expect(tiny.content.length).toBeLessThanOrEqual(10)
   })
 })

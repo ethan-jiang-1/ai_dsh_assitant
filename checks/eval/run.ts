@@ -16,6 +16,7 @@
  *     [--repeat <n>] [--baseline <report.json>] [--out <file>] [--metamorphic] [--json] [--audit-only]
  */
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,6 +33,7 @@ import {
   auditEvalConfigText,
   buildEvalGraderConfig,
   EVAL_PROMPT_WATCH_PATHS,
+  evalDatasetShaProblems,
   evalPinStalenessProblems,
   stripYamlComments,
 } from './lib/config-audit.ts'
@@ -75,6 +77,19 @@ function gitCommitExists(sha: string): boolean {
   }
 }
 
+function computeEvalDatasetSha(): string {
+  const casesDir = join(repoRoot, 'checks', 'eval', 'cases')
+  const files = readdirSync(casesDir).filter(name => name.endsWith('.yaml') || name.endsWith('.yml')).sort()
+  const hash = createHash('sha256')
+  for (const file of files) {
+    hash.update(file)
+    hash.update('\0')
+    hash.update(readFileSync(join(casesDir, file)))
+    hash.update('\0')
+  }
+  return hash.digest('hex')
+}
+
 function collectPinStaleness(pins: Readonly<Record<string, unknown>>, runtimeHeadSha: string): readonly string[] {
   if (runtimeHeadSha === 'unknown') return []
   const promptSha = typeof pins.prompt_sha === 'string' ? pins.prompt_sha : ''
@@ -89,7 +104,18 @@ function collectPinStaleness(pins: Readonly<Record<string, unknown>>, runtimeHea
         cwd: repoRoot,
         encoding: 'utf8',
       })
-      changedPromptFilesSincePin = out.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)
+      const committed = out.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)
+      // Uncommitted prompt/skill edits are the normal local loop state; `git diff A..B` only sees
+      // committed trees (BUG-1062). Merge the working-tree view from `git status`.
+      const status = execFileSync('git', ['status', '--porcelain', '--', ...EVAL_PROMPT_WATCH_PATHS], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      })
+      const working = status.split(/\r?\n/u)
+        .map(line => line.slice(3).trim())
+        .map(line => line.includes(' -> ') ? line.slice(line.indexOf(' -> ') + 4).trim() : line)
+        .filter(Boolean)
+      changedPromptFilesSincePin = [...new Set([...committed, ...working])]
     } catch {
       changedPromptFilesSincePin = []
     }
@@ -269,7 +295,10 @@ async function main(): Promise<void> {
 
   const pins = isRecord(configAudit.parsed.pins) ? configAudit.parsed.pins : {}
   const runtimeHeadSha = resolveRuntimeHeadSha()
-  const pinStaleness = collectPinStaleness(pins, runtimeHeadSha)
+  const pinStaleness = [
+    ...collectPinStaleness(pins, runtimeHeadSha),
+    ...evalDatasetShaProblems(pins, computeEvalDatasetSha()),
+  ]
   if (!opts.allowStalePins && pinStaleness.length > 0) {
     console.error(`evals pin staleness check FAILED:\n  - ${pinStaleness.join('\n  - ')}`)
     process.exit(1)

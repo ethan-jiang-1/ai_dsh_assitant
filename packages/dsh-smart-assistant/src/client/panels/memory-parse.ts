@@ -50,6 +50,31 @@ export function isMemoryEntryInlineEditable(
   }
   return true
 }
+export interface InlineEditAnchor {
+  readonly lineIndex: number
+  readonly rawText: string
+  readonly rawTarget: string
+}
+
+/**
+ * Re-anchor an open inline edit after the memory file changed on disk (BUG-1034).
+ * Prefers the uniquely matching original bullet text (the entry moved); otherwise falls back to
+ * the bullet now occupying the same line index (the entry was rewritten in place). Returns
+ * `undefined` when neither is still an inline-editable bullet.
+ */
+export function findInlineEditAnchor(
+  content: string,
+  edit: { readonly lineIndex: number; readonly original: string },
+): InlineEditAnchor | undefined {
+  const entries = parseMemoryEntries(content)
+  const key = normalizeEntryKey(edit.original)
+  const byText = key === '' ? [] : entries.filter(e => normalizeEntryKey(e.rawText) === key)
+  const sameLine = entries.find(e => e.lineIndex === edit.lineIndex)
+  const match = byText.length === 1 ? byText[0] : byText.length === 0 ? sameLine : undefined
+  if (match == null || !isMemoryEntryInlineEditable(match, entries)) return undefined
+  return { lineIndex: match.lineIndex, rawText: match.rawText, rawTarget: `- ${match.rawText}` }
+}
+
 const TOPIC_HEADING_RE = /^(?:\*\*([^*:：]{2,40})\*\*|([^\s*:：/]{2,24}))\s*[:：]\s*(.+)$/u
 const INLINE_PROV_SPLIT_RE = /\s+[｜|]\s+(?=(?:原话|引申|Quote|Synthesis)\s*[:：])/u
 

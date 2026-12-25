@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest'
 import { bindLocaleSource, currentProductLang, fmtErr, resolveProductLang, tr } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
 import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/contract/markdown-safe'
+import { maskMultilineInlineCodeSpans, scanMarkdownFenceLines } from '../../packages/dsh-smart-assistant/src/client/contract/markdown-fence'
+import { maskMultilineInlineCodeSpans as hostMaskMultilineInlineCodeSpans, scanMarkdownLines } from '../../packages/dsh-smart-assistant/src/core/verify/markdown-scan'
 import { parseMemoryItems, updateMemoryLine } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
 import {
   buildReaderViewProps,
@@ -199,7 +201,7 @@ describe('salvaged client primitives', () => {
     expect(noFactsProps.recommendations).toEqual(['推进方案 A'])
     expect(noFactsProps.fallbackMarkdown ?? '').not.toContain('推进方案 A')
 
-    const preserved = stripUnsafeHtml('用 `deliverables/<slug>/` 与 ```ts\nconst x: Array<string> = []\n``` 及 <b>ignored</b>')
+    const preserved = stripUnsafeHtml('用 `deliverables/<slug>/` 与 ```ts\nconst x: Array<string> = []\n```\n及 <b>ignored</b>')
     expect(preserved).toContain('deliverables/<slug>/')
     expect(preserved).toContain('Array<string>')
     expect(preserved).not.toContain('<b>')
@@ -350,6 +352,43 @@ describe('exploratory TS/0.2.2 regression helpers', () => {
     expect(view.sourceTruncated).toBe(true)
   })
 
+  it('surfaces bundle.truncated as a content-truncated banner in the reader view', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const truncated = buildReaderViewProps({
+      target: { title: 't', dir: 'd' },
+      bundle: {
+        ok: true,
+        dir: 'd',
+        files: ['README.md'],
+        primaryFile: 'README.md',
+        primaryContent: '## 事实\n- 已截断的内容\n',
+        truncated: true,
+        citations: [],
+      },
+      scriptLines: [],
+      sourceLines: [],
+    }, { onSelectFact: () => {} })
+    expect(truncated.contentTruncated).toBe(true)
+    const html = renderToStaticMarkup(React.createElement(SourceLinkedReader, { reader: truncated, wide: true }))
+    expect(html).toContain('内容已截断')
+    expect(html).toContain('dsha-reader-content-truncated')
+
+    const complete = buildReaderViewProps({
+      target: { title: 't', dir: 'd' },
+      bundle: {
+        ok: true,
+        dir: 'd',
+        files: ['README.md'],
+        primaryFile: 'README.md',
+        primaryContent: '## 事实\n- 完整内容\n',
+        citations: [],
+      },
+      scriptLines: [],
+      sourceLines: [],
+    }, { onSelectFact: () => {} })
+    expect(complete.contentTruncated).toBeUndefined()
+  })
+
   it('BUG-1004: rejects unsafe URL schemes as local citations and ignores tilde and nested 4-backtick fences', () => {
     const md = [
       '## 事实',
@@ -380,5 +419,119 @@ describe('exploratory TS/0.2.2 regression helpers', () => {
     expect(parsed.assumptions).toEqual([])
     expect(parsed.extraMarkdown).toContain('NOT AN ASSUMPTION')
     expect(parsed.extraMarkdown).toContain('NOT AN ASSUMPTION EITHER')
+  })
+})
+
+describe('reader markdown projection parity', () => {
+  it('renders tilde and long fences as code blocks instead of live markdown', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const tilde = renderToStaticMarkup(React.createElement(MarkdownSafe, {
+      content: '~~~markdown\n# NOT A HEADING\n- not a bullet\n<div>x</div>\n~~~\n',
+    }))
+    expect(tilde).toContain('<pre')
+    expect(tilde).not.toContain('<h3')
+    expect(tilde).not.toContain('<li')
+    expect(tilde).toContain('&lt;div&gt;x&lt;/div&gt;')
+
+    const long = renderToStaticMarkup(React.createElement(MarkdownSafe, {
+      content: '````\n```js\n# NOT A HEADING\n```\n````\n',
+    }))
+    expect(long).toContain('<pre')
+    expect(long).not.toContain('<h3')
+
+    const nestedTilde = renderToStaticMarkup(React.createElement(MarkdownSafe, {
+      content: '~~~~\n~~~\n# still code\n~~~~\n# after\n',
+    }))
+    expect(nestedTilde).toContain('<h3')
+    expect(nestedTilde).toContain('after')
+    expect(nestedTilde).toContain('still code')
+  })
+
+  it('renders 4-space indented code and list-indented fences as code, never as headings or lists', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const indentedFence = renderToStaticMarkup(React.createElement(MarkdownSafe, {
+      content: '    ```\n    # NOT A HEADING\n    ```\n',
+    }))
+    expect(indentedFence).toContain('<pre')
+    expect(indentedFence).not.toContain('<h3')
+    expect(indentedFence).toContain('# NOT A HEADING')
+
+    const inList = renderToStaticMarkup(React.createElement(MarkdownSafe, {
+      content: '- item\n\n    ```\n    # NOT A HEADING\n    ```\n',
+    }))
+    expect(inList).toContain('<pre')
+    expect(inList).not.toContain('<h3')
+
+    const indentedCode = renderToStaticMarkup(React.createElement(MarkdownSafe, {
+      content: '    const x = "<div>"\n    # still code\n',
+    }))
+    expect(indentedCode).toContain('<pre')
+    expect(indentedCode).not.toContain('<h3')
+    expect(indentedCode).toContain('&lt;div&gt;')
+  })
+
+  it('closes a fence only on a whole fence line, not on an inline backtick run inside code', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const input = '```\ncode ``` <div>kept?</div>\n```\n'
+    expect(stripUnsafeHtml(input)).toBe(input)
+    const html = renderToStaticMarkup(React.createElement(MarkdownSafe, { content: input }))
+    expect(html).toContain('&lt;div&gt;kept?&lt;/div&gt;')
+
+    const closed = stripUnsafeHtml('```\ncode ``` <div>kept?</div>\n```\n<b>drop</b>')
+    expect(closed).toContain('<div>kept?</div>')
+    expect(closed).not.toContain('<b>')
+  })
+
+  it('keeps angle brackets inside tilde and long fences when stripping unsafe HTML', () => {
+    expect(stripUnsafeHtml('~~~\n<div>code</div>\n~~~\n')).toBe('~~~\n<div>code</div>\n~~~\n')
+    expect(stripUnsafeHtml('````\n```\n<Map<string, number>>\n```\n````\n')).toContain('<Map<string, number>>')
+    expect(stripUnsafeHtml('~~~\n<b>kept</b>\n~~~\n<b>dropped</b>')).toBe('~~~\n<b>kept</b>\n~~~\ndropped')
+  })
+
+  it('aligns blockquote/list fences and multiline inline code with the host markdown scanner', () => {
+    const blockquoteFence = '## 事实\n- 真事实\n\n> ```\n> <!-- KEEP-IN-CODE -->\n> ```\n'
+    const parsedBq = parseDeliverableSections(blockquoteFence)
+    expect(parsedBq.facts.map(f => f.text)).toEqual(['真事实'])
+    expect(parsedBq.extraMarkdown ?? '').toContain('<!-- KEEP-IN-CODE -->')
+
+    const listFence = '## 事实\n- 真事实\n\n- ```\n  <!-- KEEP-IN-LIST -->\n  ```\n'
+    const parsedList = parseDeliverableSections(listFence)
+    expect(parsedList.facts.map(f => f.text)).toEqual(['真事实'])
+    expect(parsedList.extraMarkdown ?? '').toContain('<!-- KEEP-IN-LIST -->')
+
+    // Parity: the client fence state machine agrees with the host scanner on containers.
+    for (const md of [blockquoteFence, listFence, '    indented code\n    # not a heading\n']) {
+      expect(scanMarkdownFenceLines(md).map(l => l.inFence), md).toEqual(scanMarkdownLines(md).map(l => l.inFence))
+    }
+
+    // A multi-line inline code span protects its `<!--` from comment stripping.
+    const multilineCode = '## 事实\n- 例子 `<!--\n  hidden\n  -->` 结束\n'
+    const parsedCode = parseDeliverableSections(multilineCode)
+    expect(parsedCode.facts[0]?.text).toContain('<!--')
+    expect(parsedCode.facts[0]?.text).toContain('hidden')
+    expect(maskMultilineInlineCodeSpans(multilineCode.split('\n')))
+      .toEqual(hostMaskMultilineInlineCodeSpans(multilineCode.split('\n')))
+  })
+
+  it('strips HTML comments from extracted reader facts but leaves inline-code and fenced comments alone', () => {
+    const plain = parseDeliverableSections('## 事实\n- 收入 100 万\n<!-- 已审计：全部数字已复核 -->\n')
+    expect(plain.facts.map(f => f.text)).toEqual(['收入 100 万'])
+    expect(plain.facts[0]?.text).not.toContain('已审计')
+
+    const multiline = parseDeliverableSections(['## 事实', '- 利润 50 万 <!--', '内部草稿 999 万', '-->'].join('\n'))
+    expect(multiline.facts[0]?.text).toBe('利润 50 万')
+    expect(multiline.facts[0]?.text).not.toContain('999')
+
+    const inline = parseDeliverableSections([
+      '## 事实',
+      '- 保留 `<!-- literal -->` 字样',
+      '- 真正的事实 <!-- hidden -->',
+    ].join('\n'))
+    expect(inline.facts[0]?.text).toContain('<!-- literal -->')
+    expect(inline.facts[1]?.text).toBe('真正的事实')
+
+    const fenced = parseDeliverableSections(['## 事实', '- 真事实', '~~~', '<!-- not a comment -->', '~~~'].join('\n'))
+    expect(fenced.facts.map(f => f.text)).toEqual(['真事实'])
+    expect(fenced.extraMarkdown ?? '').toContain('<!-- not a comment -->')
   })
 })

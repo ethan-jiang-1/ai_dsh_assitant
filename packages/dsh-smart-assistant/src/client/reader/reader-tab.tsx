@@ -111,6 +111,7 @@ export function createReaderTabBody(
               sourceLines: [],
               activeFactId: undefined,
             }),
+            retryFile: undefined,
             error: undefined,
           }
         })
@@ -119,8 +120,8 @@ export function createReaderTabBody(
         const msg = fmtErr(err, lang)
         if (file != null) {
           setLive(prev => (prev.bundle != null && prev.bundle.dir === dir
-            ? { ...prev, error: msg }
-            : { target: tgt, scriptLines: [], sourceLines: [], error: msg }))
+            ? { ...prev, error: msg, retryFile: file }
+            : { target: tgt, scriptLines: [], sourceLines: [], error: msg, retryFile: file }))
           return
         }
         if (err instanceof CabinetApiError && err.status === 404) setTargetCache(targetKey)
@@ -207,7 +208,7 @@ export function createReaderTabBody(
             onOpenCitation: (citation) => { loadSource(citation) },
             onSelectFile: (f) => { loadDeliverable(target.dir, target, f) },
             onClose: () => { setTargetCache(targetKey); tab.actions.close() },
-            onRetry: () => { loadDeliverable(target.dir, target, live.bundle?.primaryFile) },
+            onRetry: () => { loadDeliverable(target.dir, target, live.retryFile ?? live.bundle?.primaryFile) },
           }),
           headerExtra: smBtn(
             'ghost',

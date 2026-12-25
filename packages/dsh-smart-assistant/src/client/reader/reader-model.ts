@@ -1,5 +1,6 @@
 /** Pure data transformations for `SourceLinkedReader`. */
 import type { DeliverableBundleView, DeliverableFileView, Figure, FigureTotal } from '../../core/types.ts'
+import { maskMultilineInlineCodeSpans, scanMarkdownFenceLines } from '../contract/markdown-fence'
 import { currentProductLang, tr } from '../contract/i18n'
 import { localizeVerifyMetaZh } from '../contract/i18n-labels'
 import type {
@@ -43,8 +44,6 @@ const BARE_LINE_RE = new RegExp(
 )
 const UNSAFE_SCHEME_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu
 const LOCAL_FILE_LINE_RE = /^[^/\\:*?"<>|]+\.[A-Za-z][A-Za-z0-9]{0,7}:L\d+(?:-L?\d+)?$/u
-const FENCE_OPEN_RE = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/u
-const FENCE_CLOSE_RE = /^[ ]{0,3}(`{3,}|~{3,})\s*$/u
 
 const validLocal = (f?: string): string | undefined => {
   const c = f?.trim()
@@ -74,6 +73,80 @@ function extractCitation(rawBody: string): string | undefined {
   return validLocal(BARE_PATH_RE.exec(p)?.[1] ?? BARE_LINE_RE.exec(p)?.[1])
 }
 
+function findInlineCodeSpanEnd(line: string, start: number): number {
+  let tickEnd = start
+  while (line[tickEnd] === '`') tickEnd += 1
+  const closer = new RegExp(`(?<!\`)\`{${tickEnd - start}}(?!\`)`, 'gu')
+  closer.lastIndex = tickEnd
+  const match = closer.exec(line)
+  return match === null ? -1 : match.index + match[0].length
+}
+
+/**
+ * Blank closed HTML comments (`<!-- ... -->`) across unfenced lines while preserving line count
+ * and column offsets. Mirrors the host gate (`core/verify/markdown-scan.ts`): `<!--` inside an
+ * inline code span is left alone and an unclosed `<!--` stays verbatim (BUG-1053).
+ */
+function stripHtmlCommentsOutsideFences(lines: readonly string[]): string[] {
+  const out = [...lines]
+  // Host-parity fence state: blockquote/list containers and indented code (BUG-1019/1082).
+  const inFence = scanMarkdownFenceLines(lines.join('\n')).map(state => state.inFence)
+  // Inline code spans may cross a line break; comments inside them are literal text.
+  const masked = maskMultilineInlineCodeSpans(lines)
+  const findEnd = (fromLine: number, fromCol: number): { line: number; col: number } | undefined => {
+    for (let l = fromLine; l < lines.length; l += 1) {
+      if (inFence[l] === true) continue
+      const scan = masked[l] ?? ''
+      const idx = scan.indexOf('-->', l === fromLine ? fromCol : 0)
+      if (idx >= 0) return { line: l, col: idx + 3 }
+    }
+    return undefined
+  }
+  let i = 0
+  while (i < lines.length) {
+    if (inFence[i] === true) { i += 1; continue }
+    const raw = out[i] ?? ''
+    const scan = masked[i] ?? raw
+    if (!scan.includes('<!--')) { i += 1; continue }
+    let result = ''
+    let col = 0
+    let jumpedTo: number | undefined
+    while (col < raw.length) {
+      if (scan[col] === '`') {
+        const spanEnd = findInlineCodeSpanEnd(scan, col)
+        if (spanEnd >= 0) { result += raw.slice(col, spanEnd); col = spanEnd; continue }
+        let tickEnd = col
+        while (scan[tickEnd] === '`') tickEnd += 1
+        result += raw.slice(col, tickEnd)
+        col = tickEnd
+        continue
+      }
+      if (scan.startsWith('<!--', col)) {
+        const closer = findEnd(i, col + 4)
+        if (closer === undefined) { result += '<!--'; col += 4; continue }
+        if (closer.line === i) {
+          result += ' '.repeat(closer.col - col)
+          col = closer.col
+          continue
+        }
+        result += ' '.repeat(raw.length - col)
+        for (let mid = i + 1; mid < closer.line; mid += 1) {
+          if (inFence[mid] !== true) out[mid] = ' '.repeat((out[mid] ?? '').length)
+        }
+        const closeLine = out[closer.line] ?? ''
+        out[closer.line] = ' '.repeat(closer.col) + closeLine.slice(closer.col)
+        jumpedTo = closer.line
+        break
+      }
+      result += raw[col] ?? ''
+      col += 1
+    }
+    out[i] = result
+    i = jumpedTo ?? i + 1
+  }
+  return out
+}
+
 export interface ParsedDeliverableSections {
   facts: ReadonlyArray<Omit<V4ReaderFact, 'active'>>
   assumptions: readonly string[]
@@ -84,27 +157,19 @@ export interface ParsedDeliverableSections {
 export function parseDeliverableSections(markdown: string): ParsedDeliverableSections {
   const facts: Array<Omit<V4ReaderFact, 'active'>> = [], lists: [string[], string[]] = [[], []], extra: string[] = []
   let section: 'facts' | 'assumptions' | 'recommendations' | undefined
-  let fence: { char: '`' | '~'; len: number } | undefined
   let lastHeading = ''
   const appendList = (k: 'assumptions' | 'recommendations', txt: string, join: boolean): void => {
     const arr = k === 'assumptions' ? lists[0] : lists[1], prev = arr.at(-1)
     if (join && prev != null) arr[arr.length - 1] = `${prev}\n${txt}`; else arr.push(txt)
   }
   const body = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, '')
-  for (const rawLine of body.split('\n')) {
+  const rawLines = body.split('\n')
+  const fenceState = scanMarkdownFenceLines(body)
+  const lines = stripHtmlCommentsOutsideFences(rawLines)
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const rawLine = lines[lineIndex] ?? ''
     const line = rawLine.trim()
-    if (fence != null) {
-      const close = FENCE_CLOSE_RE.exec(rawLine)
-      if (close?.[1] != null && close[1][0] === fence.char && close[1].length >= fence.len) fence = undefined
-      extra.push(rawLine)
-      continue
-    }
-    const open = FENCE_OPEN_RE.exec(rawLine)
-    if (open?.[1] != null && (open[1][0] !== '`' || !(open[2] ?? '').includes('`'))) {
-      fence = { char: open[1][0] as '`' | '~', len: open[1].length }
-      extra.push(rawLine)
-      continue
-    }
+    if (fenceState[lineIndex]?.inFence === true) { extra.push(rawLine); continue }
     if (line === '') { if (extra.length > 0 && extra.at(-1) !== '') extra.push(''); continue }
     if (/^(?:---+|\*\*\*+|___+)$/u.test(line)) continue
     if (/^#{1,4}\s+/u.test(line)) {
@@ -173,6 +238,8 @@ export interface LiveReaderSession {
   sourceLines: readonly V4ReaderSourceLine[]
   sourceTitle?: string | undefined
   sourceTruncated?: boolean | undefined
+  /** Sub-file whose read failed; the error banner's Retry must reload this file (BUG-1057). */
+  retryFile?: string | undefined
   error?: string | undefined
 }
 
@@ -256,6 +323,7 @@ export function buildReaderViewProps(
     ? session.verificationRows
     : buildVerifyRows(session.target)
   const hasExtracted = facts.length > 0 || parsed.assumptions.length > 0 || parsed.recommendations.length > 0
+  const contentTruncated = session.bundle?.truncated === true
   const fallbackMarkdown = !hasExtracted
     ? (session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang))
     : parsed.extraMarkdown
@@ -283,6 +351,7 @@ export function buildReaderViewProps(
     scriptLines: session.scriptLines,
     ...ifDef('sourceTitle', session.sourceTitle),
     ...ifDef('sourceTruncated', session.sourceTruncated),
+    ...(contentTruncated ? { contentTruncated: true } : {}),
     sourceLines: session.sourceLines,
     onSelectFact: (factId) => { callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation) },
     ...ifDef('onOpenCitation', callbacks.onOpenCitation),

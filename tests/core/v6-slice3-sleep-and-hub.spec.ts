@@ -459,4 +459,39 @@ describe('V6 Slice 3a sleep synthesis pure kernel', () => {
       telemetry: EMPTY_TEL,
     }).filter(p => p.origin === 'sleep-escalation')).toHaveLength(1)
   })
+
+  it('reclaims single-session clusters so a later cross-session pair escalates regardless of input order', () => {
+    // BUG-1046: A1/A2 share session A; B1 is session B. A1~A2 and A2~B1 cross the 0.4 threshold,
+    // while A1~B1 is zero. The old greedy pass consumed A1/A2 in a same-session cluster and lost them.
+    const record = (id: string, sessionId: string, text: string): MemoryProposalRecord => ({
+      id,
+      sessionId,
+      targetFile: 'USER.md',
+      bullet: text,
+      sourceQuote: text,
+      origin: 'user-explicit',
+      sourceKind: 'user_chat',
+      status: 'applied',
+      untrustedContext: false,
+      createdAt: '2026-12-20T00:00:00Z',
+    })
+    const a1 = record('mp-cluster-a1', 'sess-cluster-a', '按 p1 p2 p3 p4 p5')
+    const a2 = record('mp-cluster-a2', 'sess-cluster-a', '先 p1 p2 p3 p4 p5 q1 q2 q3 q4 q5')
+    const b1 = record('mp-cluster-b1', 'sess-cluster-b', '再 q1 q2 q3 q4 q5')
+    const base = { existingSkills: [], existingProposals: [], telemetry: EMPTY_TEL }
+
+    expect(analyzeCrossMatterEscalation({ ...base, memoryProposals: [a2, b1] })).toHaveLength(1)
+
+    const permutations = [
+      [a1, a2, b1], [a1, b1, a2], [a2, a1, b1],
+      [a2, b1, a1], [b1, a1, a2], [b1, a2, a1],
+    ]
+    for (const memoryProposals of permutations) {
+      const escalated = analyzeCrossMatterEscalation({ ...base, memoryProposals })
+      expect(escalated, memoryProposals.map(m => m.id).join(',')).toHaveLength(1)
+      expect(escalated[0]?.origin).toBe('sleep-escalation')
+      expect(escalated[0]?.evidence?.join(' ')).toContain('sess-cluster-a')
+      expect(escalated[0]?.evidence?.join(' ')).toContain('sess-cluster-b')
+    }
+  })
 })

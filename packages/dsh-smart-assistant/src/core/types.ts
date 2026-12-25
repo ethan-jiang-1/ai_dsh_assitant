@@ -446,6 +446,8 @@ export interface DeliverableBundleView {
   readonly files: readonly string[]
   readonly primaryFile: string
   readonly primaryContent: string
+  /** True when `primaryContent` was cut at the preview character cap. */
+  readonly truncated?: boolean
   readonly readmeContent?: string
   readonly citations: readonly string[]
 }

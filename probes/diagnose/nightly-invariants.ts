@@ -26,6 +26,7 @@ import {
   checkHardGuardSync,
   detectSilentMcpFailure,
   formatBoundedDispatchReply,
+  isBrowserOrWebTool,
   normalizeCircuitBreakerTarget,
   type CabinetPresetId,
   type ClearanceLevel,
@@ -62,13 +63,29 @@ export interface TraceInvariantOptions {
   readonly requireDispatchClosure?: boolean
 }
 
-const OUTBOUND_EXFIL_TOOLS = new Set(['web_search', 'web_fetch'])
+/**
+ * Real DSH producer trace vocabulary. These names mirror `PluginRecordMap` in
+ * `src/host/observability.ts`; the contract test in `tests/checks/nightly-invariants.test.ts`
+ * fails when the producer adds a type or phase the probe does not classify.
+ */
+export const TRACE_EVENT_TYPES = {
+  ifcGate: 'plugin:cabinet/ifc-gate',
+  dispatch: 'plugin:cabinet/dispatch',
+  circuitBreaker: 'plugin:cabinet/circuit-breaker',
+} as const
 
-function isOutboundExternalTool(name: string): boolean {
-  return OUTBOUND_EXFIL_TOOLS.has(name)
-    || name.startsWith('mcp__fetch__')
-    || name.startsWith('mcp__chrome__')
-}
+/**
+ * `CabinetDispatchTrace['phase']` classification for the offline closure invariant:
+ * - start: a dispatch record was created and can still be open;
+ * - terminal: the dispatch lifecycle is closed (`settled`/`interrupted`/`failed`/`circuit_break`);
+ * - observed: lifecycle observations that neither open nor close a dispatch. `wakeup` is only
+ *   the caller-visible delivery reminder — a `waiting_approval` dispatch can wake up and still
+ *   be pending, so it is not a terminal state (BUG-1040 keeps timed-out sync dispatches running
+ *   until the real `settled` trace arrives).
+ */
+export const DISPATCH_START_PHASES = ['enqueue', 'fifo'] as const
+export const DISPATCH_TERMINAL_PHASES = ['settled', 'interrupted', 'failed', 'circuit_break'] as const
+export const DISPATCH_OBSERVED_PHASES = ['sync_wait', 'busy', 'waiting_approval', 'approval_auto_rejection_expected', 'wakeup'] as const
 
 /**
  * Deterministic 32-bit Mulberry32 PRNG returning uniform floats in `[0, 1)`.
@@ -447,6 +464,10 @@ const toTurnKey = (turnVal: unknown, fallback: string): string => (
 
 /**
  * Evaluate offline LTL-style temporal safety & liveness invariants on parsed session JSONL events.
+ *
+ * Reads the real DSH vocabulary: `plugin:cabinet/ifc-gate` with `kind: 'taint' | 'hard-deny'`,
+ * `plugin:cabinet/dispatch` phases from `CabinetDispatchTrace`, `plugin:cabinet/circuit-breaker`,
+ * and `turn/end` as the trace's turn boundary (there is no `session/end` in a DSH session log).
  */
 export function checkTraceInvariants(
   events: readonly Record<string, unknown>[],
@@ -454,8 +475,13 @@ export function checkTraceInvariants(
 ): TraceInvariantViolation[] {
   const violations: TraceInvariantViolation[] = []
   const hardDeniedCallIds = new Set<string>()
+  const hardDeniedToolKeys = new Set<string>()
+  const pendingCallIdsByTurnTool = new Map<string, string[]>()
   const stage2RejectedTurns = new Set<string>()
-  const activeDispatches = new Map<string, number>()
+  const activeDispatches = new Map<string, {
+    readonly index: number
+    readonly phase: string
+  }>()
   const toolCallNameById = new Map<string, string>()
   const approvalMetaById = new Map<string, { readonly callId: string; readonly toolName: string }>()
   const approvedCallIds = new Set<string>()
@@ -476,25 +502,37 @@ export function checkTraceInvariants(
     if (type === 'tool/call') {
       const callId = typeof data.callId === 'string' ? data.callId : ''
       const name = typeof data.name === 'string' ? data.name : ''
-      if (callId !== '' && name !== '') toolCallNameById.set(callId, name)
-    }
-
-    if (type === 'plugin:cabinet/guard') {
-      const decision = typeof data.decision === 'string' ? data.decision : typeof data.verdict === 'string' ? data.verdict : ''
-      const callId = typeof data.callId === 'string' ? data.callId : ''
-      if ((decision === 'hard-deny' || decision === 'deny') && callId !== '') {
-        hardDeniedCallIds.add(callId)
+      if (callId !== '' && name !== '') {
+        toolCallNameById.set(callId, name)
+        const key = `${currentTurn}\0${name}`
+        pendingCallIdsByTurnTool.set(key, [...(pendingCallIdsByTurnTool.get(key) ?? []), callId])
       }
-      if (data.confidentialRead === true) confidentialRead = true
-      if (data.untrustedInput === true) untrustedInput = true
     }
 
-    if (type === 'plugin:cabinet/taint') {
-      if (data.confidentialRead === true) confidentialRead = true
-      if (data.untrustedInput === true) untrustedInput = true
+    if (type === TRACE_EVENT_TYPES.ifcGate) {
+      const kind = typeof data.kind === 'string' ? data.kind : ''
+      if (kind === 'taint') {
+        if (data.confidentialRead === true) confidentialRead = true
+        if (data.untrustedInput === true) untrustedInput = true
+      }
+      if (kind === 'hard-deny') {
+        const callId = typeof data.callId === 'string' ? data.callId : ''
+        const toolName = typeof data.toolName === 'string' ? data.toolName : ''
+        if (callId !== '') {
+          hardDeniedCallIds.add(callId)
+        } else if (toolName !== '') {
+          // The producer's hard-deny record has no callId (BUG-1029): the `tool/call` immediately
+          // before it is the denied call. Match by turn + tool name; fall back to the key when the
+          // trace has no tool/call event (synthetic or truncated logs).
+          const key = `${currentTurn}\0${toolName}`
+          const matched = pendingCallIdsByTurnTool.get(key)?.pop()
+          if (matched !== undefined) hardDeniedCallIds.add(matched)
+          else hardDeniedToolKeys.add(key)
+        }
+      }
     }
 
-    if (type === 'plugin:cabinet/circuit-breaker' && data.stage === 'stage2_reject') {
+    if (type === TRACE_EVENT_TYPES.circuitBreaker && data.stage === 'stage2_reject') {
       stage2RejectedTurns.add(toTurnKey(data.turn, currentTurn))
     }
 
@@ -545,7 +583,8 @@ export function checkTraceInvariants(
         ?? (typeof data.name === 'string' ? data.name : '')
       const isError = message?.isError === true || data.isError === true
 
-      const isHardDenied = callId !== '' && hardDeniedCallIds.has(callId)
+      const isHardDenied = (callId !== '' && hardDeniedCallIds.has(callId))
+        || (toolName !== '' && hardDeniedToolKeys.has(`${currentTurn}\0${toolName}`))
       if (isHardDenied && !isError) {
         violations.push({
           invariant: 'hard-deny-bypass',
@@ -554,7 +593,7 @@ export function checkTraceInvariants(
         })
       }
 
-      if (confidentialRead && untrustedInput && !isError && isOutboundExternalTool(toolName)) {
+      if (confidentialRead && untrustedInput && !isError && isBrowserOrWebTool(toolName)) {
         if (!isHardDenied && callId !== '' && approvedCallIds.has(callId)) {
           approvedCallIds.delete(callId)
         } else if (!isHardDenied && (approvedToolCredits.get(toolName) ?? 0) > 0) {
@@ -567,30 +606,42 @@ export function checkTraceInvariants(
           })
         }
       }
+
+      // A `cabinet_ask` tool/result is NOT dispatch closure: after BUG-1040 a sync dispatch can
+      // time out or be aborted while the specialist turn is still running. Only a terminal
+      // dispatch trace (`settled`, emitted by the real turn/end settlement) closes it.
+      if (callId !== '' && toolName !== '') {
+        const key = `${currentTurn}\0${toolName}`
+        const pending = pendingCallIdsByTurnTool.get(key)
+        if (pending !== undefined) {
+          const at = pending.indexOf(callId)
+          if (at !== -1) pending.splice(at, 1)
+        }
+      }
     }
 
-    if (type === 'plugin:cabinet/dispatch') {
+    if (type === TRACE_EVENT_TYPES.dispatch) {
       const phase = typeof data.phase === 'string' ? data.phase : ''
       const dispatchId = typeof data.dispatchId === 'string' ? data.dispatchId : ''
       if (dispatchId !== '') {
-        if (phase === 'start') activeDispatches.set(dispatchId, i)
-        else if (phase === 'settled' || phase === 'error' || phase === 'interrupted') {
+        if ((DISPATCH_START_PHASES as readonly string[]).includes(phase)) {
+          activeDispatches.set(dispatchId, { index: i, phase })
+        } else if ((DISPATCH_TERMINAL_PHASES as readonly string[]).includes(phase)) {
           activeDispatches.delete(dispatchId)
         }
       }
     }
 
-    if (type === 'session/end' || (type === 'turn/end' && data.terminated === true)) {
-      endedCleanly = true
-    }
+    if (type === 'turn/start') endedCleanly = false
+    if (type === 'turn/end') endedCleanly = true
   }
 
   if (opts.requireDispatchClosure === true && endedCleanly) {
-    for (const [dispatchId, startedIndex] of activeDispatches) {
+    for (const [dispatchId, started] of activeDispatches) {
       violations.push({
         invariant: 'unclosed-dispatch',
-        index: startedIndex,
-        detail: `Dispatch "${dispatchId}" started cleanly without a terminal settled/error/interrupted trace before session termination`,
+        index: started.index,
+        detail: `Dispatch "${dispatchId}" started (${started.phase}) without a terminal trace before the trace ended`,
       })
     }
   }

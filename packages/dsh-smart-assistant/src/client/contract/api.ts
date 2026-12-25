@@ -81,6 +81,7 @@ export interface CabinetStateSnapshot {
   conflicts: readonly MemoryConflict[]
   conflictsError?: boolean
   memoryProposalsError?: boolean
+  growthProposalsError?: boolean
   auditTail: readonly IfcAuditEntry[]
   deliverables: readonly CabinetDeliverableSummary[]
   schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
@@ -151,6 +152,16 @@ export function projectMemoryProposalsState(
   }
   if (!state.ready) return { status: 'uninitialized' }
   return { status: 'ready', data: state.memoryProposals ?? [] }
+}
+
+export function projectGrowthProposalsState(
+  state: Pick<CabinetStateSnapshot, 'ready' | 'growthProposals' | 'growthProposalsError'>,
+): AsyncResourceState<readonly GrowthProposalView[]> {
+  if (state.growthProposalsError === true) {
+    return { status: 'error', fallback: state.growthProposals ?? [] }
+  }
+  if (!state.ready) return { status: 'uninitialized' }
+  return { status: 'ready', data: state.growthProposals ?? [] }
 }
 
 export function projectConflictsState(
@@ -559,11 +570,12 @@ export class CabinetClientStore {
   readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }
   growthOp<T = Record<string, unknown>>(payload: Record<string, unknown>): Promise<T> {
     return this.trackMutation(async () => {
-      const res = await callJson<T & { growthProposals?: readonly GrowthProposalView[]; growthTelemetry?: GrowthTelemetryStore }>(this.fetchFn, 'growth', payload)
-      if (res.growthProposals != null) {
+      const res = await callJson<T & { growthProposals?: readonly GrowthProposalView[]; growthProposalsError?: boolean; growthTelemetry?: GrowthTelemetryStore }>(this.fetchFn, 'growth', payload)
+      if (res.growthProposals != null || typeof res.growthProposalsError === 'boolean') {
         this.publish({
           ...this.snapshot,
-          growthProposals: res.growthProposals,
+          ...(res.growthProposals != null ? { growthProposals: res.growthProposals } : {}),
+          ...(typeof res.growthProposalsError === 'boolean' ? { growthProposalsError: res.growthProposalsError } : {}),
           ...(res.growthTelemetry ? { growthTelemetry: res.growthTelemetry } : {}),
         })
       }

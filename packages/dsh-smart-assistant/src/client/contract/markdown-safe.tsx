@@ -3,6 +3,7 @@
  * @module dsh-smart-assistant/client/contract/markdown-safe
  */
 import type { ReactElement, ReactNode } from 'react'
+import { closesMarkdownFence, openMarkdownFence, type MarkdownFence } from './markdown-fence'
 import styles from './markdown.module.css'
 
 /**
@@ -17,9 +18,85 @@ const stripTagMarkup = (seg: string): string => seg
   .replace(/<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/giu, '')
   .replace(/javascript\s*:/giu, '')
 
+const findInlineCodeEnd = (raw: string, from: number, tickLen: number): number => {
+  let j = from
+  while (j < raw.length) {
+    if (raw[j] === '\n') return -1
+    if (raw[j] !== '`') { j += 1; continue }
+    let runEnd = j
+    while (raw[runEnd] === '`') runEnd += 1
+    if (runEnd - j === tickLen) return runEnd
+    j = runEnd
+  }
+  return -1
+}
+
+function stripInlineAndOpenFence(line: string): { readonly text: string; readonly openedFence?: MarkdownFence } {
+  let out = ''
+  let plain = ''
+  const flushPlain = (): void => {
+    if (plain === '') return
+    out += stripTagMarkup(plain)
+    plain = ''
+  }
+  let i = 0
+  while (i < line.length) {
+    const c = line[i] ?? ''
+    if (c === '`' || c === '~') {
+      let runEnd = i
+      while (line[runEnd] === c) runEnd += 1
+      const runLen = runEnd - i
+      if (runLen >= 3) {
+        // Preserve the historical lenient opening (a fence may start mid-line); only the
+        // closing side is a whole-line CommonMark fence.
+        flushPlain()
+        out += line.slice(i)
+        return { text: out, openedFence: { char: c, len: runLen } }
+      }
+      if (c === '`') {
+        const close = findInlineCodeEnd(line, runEnd, runLen)
+        if (close >= 0) {
+          flushPlain()
+          out += line.slice(i, close)
+          i = close
+          continue
+        }
+      }
+      plain += line.slice(i, runEnd)
+      i = runEnd
+      continue
+    }
+    plain += c
+    i += 1
+  }
+  flushPlain()
+  return { text: out }
+}
+
 export function stripUnsafeHtml(raw: string): string {
-  // BUG-306: preserve generic/placeholder angle brackets inside fenced code or inline backticks.
-  return raw.split(/(```[\s\S]*?```|`[^`\n]+`)/gu).map((part, i) => (i % 2 === 1 ? part : stripTagMarkup(part))).join('')
+  // BUG-306 + BUG-1052: preserve angle brackets inside code spans (inline backticks and
+  // backtick/tilde fences of any length >= 3); only strip tag-shaped markup from plain prose.
+  // The fence state is line-based: a run of >= fence.len markers inside a code line is NOT a
+  // closing fence unless it is a whole fence line (host `closesMarkdownFence` rule).
+  const lines = raw.split('\n')
+  let out = ''
+  let fence: MarkdownFence | undefined
+  for (let li = 0; li < lines.length; li += 1) {
+    const line = lines[li] ?? ''
+    if (fence != null) {
+      out += line
+      if (closesMarkdownFence(line, fence)) fence = undefined
+    } else if (/^ {4}/u.test(line)) {
+      // CommonMark indented code block: keep its angle brackets verbatim.
+      out += line
+    } else {
+      const stripped = stripInlineAndOpenFence(line)
+      out += stripped.text
+      if (stripped.openedFence !== undefined) fence = stripped.openedFence
+    }
+    if (li < lines.length - 1) out += '\n'
+  }
+  return out
 }
 
 function renderInline(line: string, prefix: string, onOpenCitation?: (target: string) => void): ReactNode[] {
@@ -103,10 +180,22 @@ export function MarkdownSafe(props: MarkdownSafeProps): ReactElement {
   while (i < lines.length) {
     const trimmed = (lines[i] ?? '').trim()
     if (trimmed === '') { i++; continue }
-    if (trimmed.startsWith('```')) {
+    // CommonMark indented code (including a fence-looking line indented by 4 spaces, which
+    // `openMarkdownFence` deliberately rejects): render it as code so `#` inside stays literal.
+    if (/^ {4}/u.test(lines[i] ?? '')) {
+      const code: string[] = []
+      while (i < lines.length && /^ {4}/u.test(lines[i] ?? '')) {
+        code.push((lines[i] ?? '').slice(4))
+        i++
+      }
+      blocks.push(<pre key={`pre:${bk++}`} className={styles.mdPre}><code>{code.join('\n')}</code></pre>)
+      continue
+    }
+    const openedFence = openMarkdownFence(lines[i] ?? '')
+    if (openedFence != null) {
       const code: string[] = []
       i++
-      while (i < lines.length && !(lines[i] ?? '').trim().startsWith('```')) { code.push(lines[i] ?? ''); i++ }
+      while (i < lines.length && !closesMarkdownFence(lines[i] ?? '', openedFence)) { code.push(lines[i] ?? ''); i++ }
       if (i < lines.length) i++
       blocks.push(<pre key={`pre:${bk++}`} className={styles.mdPre}><code>{code.join('\n')}</code></pre>)
       continue

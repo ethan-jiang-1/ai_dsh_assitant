@@ -304,6 +304,24 @@ function scanScratchAst(filePath: string, sourceText: string): { tmpdirCall: boo
   const tmpdirBindings = new Set<string>(['tmpdir'])
   const pathBindings = new Set<string>(['path'])
   const joinResolveBindings = new Set<string>(['join', 'resolve'])
+  const stringConsts = new Map<string, string>()
+
+  const moduleSpecifierOf = (expr: ts.Expression | undefined): string | undefined => {
+    if (expr === undefined) return undefined
+    let cur: ts.Expression = expr
+    while (ts.isParenthesizedExpression(cur) || ts.isAwaitExpression(cur) || ts.isAsExpression(cur)) cur = cur.expression
+    if (!ts.isCallExpression(cur)) return undefined
+    const callee = cur.expression
+    const isRequire = ts.isIdentifier(callee) && callee.text === 'require'
+    const isImport = callee.kind === ts.SyntaxKind.ImportKeyword
+    if (!isRequire && !isImport) return undefined
+    const arg = cur.arguments[0]
+    if (arg === undefined) return undefined
+    const direct = evalStaticString(arg)
+    if (direct !== undefined) return direct
+    const unwrappedArg = unwrapExpr(arg)
+    return ts.isIdentifier(unwrappedArg) ? stringConsts.get(unwrappedArg.text) : undefined
+  }
 
   const collectImports = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -328,6 +346,37 @@ function scanScratchAst(filePath: string, sourceText: string): { tmpdirCall: boo
               const imp = (el.propertyName ?? el.name).text
               if (imp === 'join' || imp === 'resolve') joinResolveBindings.add(el.name.text)
             }
+          }
+        }
+      }
+    } else if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
+      if (ts.isIdentifier(node.name)) {
+        const value = evalStaticString(node.initializer)
+        const list = node.parent
+        const isConst = ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) !== 0
+        if (value !== undefined && isConst) stringConsts.set(node.name.text, value)
+        const init = unwrapExpr(node.initializer)
+        if (ts.isIdentifier(init)) {
+          if (osBindings.has(init.text)) osBindings.add(node.name.text)
+          if (pathBindings.has(init.text)) pathBindings.add(node.name.text)
+          if (tmpdirBindings.has(init.text)) tmpdirBindings.add(node.name.text)
+          if (joinResolveBindings.has(init.text)) joinResolveBindings.add(node.name.text)
+        }
+      }
+      // `const o = require('node:os')` / `const o = await import('node:os')` (BUG-1076).
+      const spec = moduleSpecifierOf(node.initializer)
+      if (spec !== undefined && (OS_SPECIFIERS.has(spec) || PATH_SPECIFIERS.has(spec))) {
+        const isOs = OS_SPECIFIERS.has(spec)
+        const namespaceSet = isOs ? osBindings : pathBindings
+        const namedSet = isOs ? tmpdirBindings : joinResolveBindings
+        if (ts.isIdentifier(node.name)) {
+          namespaceSet.add(node.name.text)
+        } else if (ts.isObjectBindingPattern(node.name)) {
+          for (const el of node.name.elements) {
+            if (!ts.isIdentifier(el.name)) continue
+            const prop = (el.propertyName ?? el.name).getText(sf).replaceAll(/['"]/gu, '')
+            if (isOs && prop === 'tmpdir') namedSet.add(el.name.text)
+            if (!isOs && (prop === 'join' || prop === 'resolve')) namedSet.add(el.name.text)
           }
         }
       }

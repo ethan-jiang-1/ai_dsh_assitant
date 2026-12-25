@@ -32,6 +32,8 @@ import {
   discover,
   assetDisciplineProblems,
   laneViolations,
+  isDefaultRepoRoot,
+  missingAssetDisciplineBaselineProblems,
   testDirectiveProblems,
   type AssetDisciplineBaseline,
   type TestLane,
@@ -624,7 +626,16 @@ function main(): void {
   }
   // Whole-tree, not per-selection: a new round-named suite in an unselected lane must still fail.
   const baselinePath = path.join(workspaceRoot, 'checks', 'test', 'asset-discipline.baseline.json')
-  if (fs.existsSync(baselinePath)) {
+  const baselineExists = fs.existsSync(baselinePath)
+  const baselinePresence = missingAssetDisciplineBaselineProblems({
+    baselineExists,
+    usingDefaultRoot: isDefaultRepoRoot(workspaceRoot, ROOT),
+  })
+  if (baselinePresence.length > 0) {
+    fail(baselinePresence.join('\n'))
+    return
+  }
+  if (baselineExists) {
     const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8')) as AssetDisciplineBaseline
     const discipline = assetDisciplineProblems(workspaceRoot, baseline, {
       requireMeta: true,

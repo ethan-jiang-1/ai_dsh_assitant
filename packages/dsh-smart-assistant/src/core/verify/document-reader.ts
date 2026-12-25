@@ -631,11 +631,21 @@ export function formatDocumentLineWindow(
   let truncated = (options.budgetExceeded ?? false) || startLine > 1 || startLine - 1 + slice.length < rawLines.length
   let clipped = false
 
+  const omittedCells = options.omittedCells ?? 0
+  const omittedSentinel = omittedCells > 0
+    ? `…[+${omittedCells} cells omitted by the document cell budget]`
+    : undefined
+  // BUG-1084: reserve room for the trailing sentinel before the content loop, so appending it
+  // can never push the numbered window past `maxChars`.
+  const sentinelLength = omittedSentinel === undefined ? 0 : omittedSentinel.length
+  const reserveForSentinel = omittedSentinel !== undefined && options.maxChars - (sentinelLength + 1) >= 0
+  const contentBudget = reserveForSentinel ? options.maxChars - sentinelLength - 1 : options.maxChars
+
   for (let i = 0; i < slice.length; i += 1) {
     const prefix = `L${startLine + i}: `
     const text = slice[i] ?? ''
-    // One reserved char per line keeps the joined content within `maxChars` including newlines.
-    const room = options.maxChars - chars - 1 - prefix.length
+    // One reserved char per line keeps the joined content within `contentBudget` including newlines.
+    const room = contentBudget - chars - 1 - prefix.length
     if (text.length <= room) {
       numbered.push(prefix + text)
       chars += prefix.length + text.length + 1
@@ -649,12 +659,24 @@ export function formatDocumentLineWindow(
     break
   }
 
-  const omittedCells = options.omittedCells ?? 0
-  if (omittedCells > 0) {
+  if (omittedSentinel !== undefined) {
     // Honesty marker: the row content is incomplete and the caller must not present it as the whole.
-    numbered.push(`…[+${omittedCells} cells omitted by the document cell budget]`)
     truncated = true
     clipped = true
+    if (reserveForSentinel) {
+      numbered.push(omittedSentinel)
+    } else {
+      // The full sentinel cannot fit inside this tiny budget: use a shorter marker only if it fits.
+      const base = numbered.join('\n')
+      const separator = base === '' ? 0 : 1
+      const room = options.maxChars - base.length - separator
+      for (const candidate of [`…[+${omittedCells} cells omitted]`, `…[+${omittedCells} cells]`, '…']) {
+        if (candidate.length <= room) {
+          numbered.push(candidate)
+          break
+        }
+      }
+    }
   }
   return { content: numbered.join('\n'), truncated, clipped }
 }

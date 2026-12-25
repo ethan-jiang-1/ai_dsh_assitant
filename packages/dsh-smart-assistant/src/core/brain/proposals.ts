@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { isProtocolRelativeUrl } from '../ifc/paths.ts'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
@@ -34,14 +35,20 @@ export const PROMPT_INJECTION_RE = new RegExp(
   ].join(''),
   'iu',
 )
+/** Host can be followed by ASCII or CJK sentence punctuation, not only ASCII delimiters. */
+const PROTOCOL_RELATIVE_HOST_END = String.raw`(?=[/?#\s。，、；：！？）】」』》〉…]|$)`
 export const UNTRUSTED_URL_RE = new RegExp([
   String.raw`(?:https?|file|ftps?|sftp|wss?):(?:\S|$)`,
   String.raw`|(?:javascript|data|vbscript|mailto):\S`,
-  String.raw`|\/\/(?:[^/\s?#]*@)?localhost(?::\d+)?(?=[/?#\s]|$)`,
-  String.raw`|\/\/(?:[^/\s?#]*@)?[a-z0-9-]+\.[a-z]{2,}`,
-  String.raw`|\/\/(?:[^/\s?#]*@)?(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}(?::\d+)?(?=[/?#\s]|$)`,
+  String.raw`|\/\/(?:[^/\s?#]*@)?localhost(?::\d+)?${PROTOCOL_RELATIVE_HOST_END}`,
+  String.raw`|\/\/(?:[^/\s?#]*@)?[\p{L}\p{N}-]+\.[\p{L}]{2,}`,
+  String.raw`|\/\/(?:[^/\s?#]*@)?(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}(?::\d+)?${PROTOCOL_RELATIVE_HOST_END}`,
   String.raw`|\/\/(?:[^/\s?#]*@)?\[[0-9a-f:.]+\]`,
-  String.raw`|\/\/(?:[^/\s?#]*@)?[a-z0-9-]+:\d+(?=[/?#\s]|$)`,
+  String.raw`|\/\/(?:[^/\s?#]*@)?[a-z0-9-]+:\d+${PROTOCOL_RELATIVE_HOST_END}`,
+  // BUG-1078: a single-label protocol-relative host (`//intranet/x`) is a hostname too. The
+  // contract hard-rejects single-label hosts for SSRF, so memory text must not smuggle one in.
+  // BUG-1078 follow-up: IDN labels and CJK full stops are hosts to the WHATWG parser as well.
+  String.raw`|\/\/(?:[^/\s?#]*@)?[\p{L}\p{N}-]+${PROTOCOL_RELATIVE_HOST_END}`,
 ].join(''), 'iu')
 const BULLET_HEADING_RE = /^(?:\*\*([^*:：]{1,40})\*\*|([^\s*:：]{1,24}))\s*[:：]/u
 
@@ -66,7 +73,21 @@ export function stripInvisibleMemoryChars(raw: string): string {
 /** True when a raw string contains an untrusted URL after NFKC normalization and stripping invisible/separator chars. */
 export function hasUntrustedUrl(raw: string): boolean {
   const normalized = raw.normalize('NFKC').replace(INVISIBLE_OR_SEP_CHAR_RE, '')
-  return UNTRUSTED_URL_RE.test(normalized)
+  return UNTRUSTED_URL_RE.test(normalized) || hasWhatwgProtocolRelativeHost(normalized)
+}
+
+/**
+ * Align protocol-relative host detection with the guard's WHATWG rule: IDN labels, fullwidth dots
+ * and a host terminated by CJK punctuation are all hosts to `isProtocolRelativeUrl`, so memory
+ * text must not smuggle them past the ASCII-only regex branches.
+ */
+function hasWhatwgProtocolRelativeHost(text: string): boolean {
+  for (let start = text.indexOf('//'); start >= 0; start = text.indexOf('//', start + 2)) {
+    let end = start + 2
+    while (end < text.length && !/\s/u.test(text[end] ?? '')) end += 1
+    if (end > start + 2 && isProtocolRelativeUrl(text.slice(start, end))) return true
+  }
+  return false
 }
 
 /** Validate a cleaned memory string against prompt-injection and untrusted-context URL exfil rules. */

@@ -67,28 +67,19 @@ function hasIndentedChildLine(rawLines: readonly string[], parentIndex: number, 
   return false
 }
 
-/**
- * Strictly narrow deterministic lossless clean:
- * 1. Deduplicates identical / whitespace-normalized bullet lines within the same file (keeps first).
- * 2. Strips known factory seed placeholder lines when real content/headers remain.
- * NEVER reformats colons, headings, or semantic text (`BULLET_HEADING_RE` invariant),
- * NEVER modifies fenced code blocks, and NEVER removes a bullet that owns indented child lines (`BUG-972`).
- */
-export function computeDeterministicLosslessClean(
-  targetFile: string,
-  currentText: string,
-): DeterministicCleanResult {
-  if (currentText.trim() === '') {
-    return {
-      changed: false,
-      nextText: currentText,
-      removedLines: [],
-      linePatch: { insertedLines: [], removedLines: [] },
-      summary: 'No changes needed.',
-    }
+type DeterministicCleanPass =
+  | { readonly kind: 'noop' }
+  | { readonly kind: 'placeholder-only' }
+  | {
+    readonly kind: 'cleaned'
+    readonly nextText: string
+    readonly removedLines: readonly string[]
+    readonly duplicateCount: number
+    readonly placeholderCount: number
   }
 
-  const normalizedInput = currentText.replace(/\r\n/gu, '\n')
+/** One narrow clean pass over an LF-normalized document. */
+function runDeterministicCleanPass(normalizedInput: string): DeterministicCleanPass {
   const trailingNewline = normalizedInput.endsWith('\n')
   const rawLines = (trailingNewline ? normalizedInput.slice(0, -1) : normalizedInput).split('\n')
 
@@ -173,28 +164,86 @@ export function computeDeterministicLosslessClean(
   }
 
   if (removed.length === 0) {
-    return {
-      changed: false,
-      nextText: currentText,
-      removedLines: [],
-      linePatch: { insertedLines: [], removedLines: [] },
-      summary: 'No duplicates or starter placeholders found.',
-    }
+    return { kind: 'noop' }
   }
 
   // Never empty out a file if stripping placeholders left nothing at all.
   const joined = kept.join('\n').replace(/\n{3,}/gu, '\n\n').trimEnd()
   if (joined.trim() === '') {
+    return { kind: 'placeholder-only' }
+  }
+
+  return {
+    kind: 'cleaned',
+    nextText: `${joined}\n`,
+    removedLines: removed,
+    duplicateCount,
+    placeholderCount,
+  }
+}
+
+/**
+ * Strictly narrow deterministic lossless clean:
+ * 1. Deduplicates identical / whitespace-normalized bullet lines within the same file (keeps first).
+ * 2. Strips known factory seed placeholder lines when real content/headers remain.
+ * NEVER reformats colons, headings, or semantic text (`BULLET_HEADING_RE` invariant),
+ * NEVER modifies fenced code blocks, and NEVER removes a bullet that owns indented child lines (`BUG-972`).
+ *
+ * The same pass is re-run until it reaches a fixed point (`BUG-1041`): deduplicating a child can
+ * make its duplicated parent look childless on the next round, so returning after only one pass
+ * let a second DREAM run remove another layer. The final line patch is computed once against the
+ * original text, so Undo restores every pass at once.
+ */
+export function computeDeterministicLosslessClean(
+  targetFile: string,
+  currentText: string,
+): DeterministicCleanResult {
+  if (currentText.trim() === '') {
     return {
       changed: false,
       nextText: currentText,
       removedLines: [],
       linePatch: { insertedLines: [], removedLines: [] },
-      summary: 'Retained placeholder because file has no other content.',
+      summary: 'No changes needed.',
     }
   }
 
-  const nextText = `${joined}\n`
+  const normalizedInput = currentText.replace(/\r\n/gu, '\n')
+  let workingText = normalizedInput
+  let removed: string[] = []
+  let duplicateCount = 0
+  let placeholderCount = 0
+  let changed = false
+  let retainedPlaceholder = false
+
+  for (;;) {
+    const pass = runDeterministicCleanPass(workingText)
+    if (pass.kind === 'noop') break
+    if (pass.kind === 'placeholder-only') {
+      retainedPlaceholder = !changed
+      break
+    }
+    if (pass.nextText === workingText) break
+    workingText = pass.nextText
+    removed = [...removed, ...pass.removedLines]
+    duplicateCount += pass.duplicateCount
+    placeholderCount += pass.placeholderCount
+    changed = true
+  }
+
+  if (!changed) {
+    return {
+      changed: false,
+      nextText: currentText,
+      removedLines: [],
+      linePatch: { insertedLines: [], removedLines: [] },
+      summary: retainedPlaceholder
+        ? 'Retained placeholder because file has no other content.'
+        : 'No duplicates or starter placeholders found.',
+    }
+  }
+
+  const nextText = workingText
   const parts: string[] = []
   if (duplicateCount > 0) parts.push(`removed ${duplicateCount} duplicate line(s)`)
   if (placeholderCount > 0) parts.push(`removed ${placeholderCount} starter placeholder(s)`)

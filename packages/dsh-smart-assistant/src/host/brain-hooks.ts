@@ -54,6 +54,7 @@ import {
 } from '../core/index.ts'
 import { appendQuarantineDrafts } from './host-fs-gateway.ts'
 import { cabinetLogger, recordCabinetTrace } from './observability.ts'
+import { CabinetDomainError } from './roster-shared.ts'
 import type { CabinetHostService } from './service.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -697,12 +698,16 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             const proposal = createMemoryProposal({
               targetFile: target,
               bullet: normalized,
-              origin: 'user-explicit',
+              // BUG-1022: `newBullet` is authored by the model through this tool, not a verbatim
+              // principal quote, so it must not claim `user-explicit` (and pass the cross-matter
+              // sleep escalation gate). Record the rewritten rule as model synthesis instead.
+              origin: 'model-synthesis',
               untrustedContext: false,
               attention: 'decision',
               status: 'applied',
               sessionId: sid,
               sourceKind: 'manual_edit',
+              synthesis: normalized,
               editedAt: nowIso,
               nowIso,
               previousLine: matchedLine,
@@ -939,8 +944,13 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           // `shared/MEMORY.md` (BUG-194).
           const loadedProps = loadMemoryProposals(host.dataDir)
           if (loadedProps.kind !== 'ok' && loadedProps.kind !== 'absent') {
-            log.warn(`memory-proposals.json is ${loadedProps.kind}; skipping background consolidation proposal write`)
-            return
+            // Fail loud instead of silently skipping the pending-draft surfacing: a corrupt
+            // ledger must not look like a successful consolidation with zero new proposals.
+            throw new CabinetDomainError(
+              'CONFLICT',
+              409,
+              `memory-proposals.json is ${loadedProps.kind}; refusing background consolidation so pending drafts are not silently dropped.`,
+            )
           }
           const nextProps = loadedProps.kind === 'ok' ? [...loadedProps.value] : []
           let addedProposal = false
@@ -1005,7 +1015,9 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       if (!isActive()) return
       if (agent.status !== 'idle') return
       // The watermark advances inside consolidateSessionNow after a successful persist.
-      void consolidateSessionNow(agent)
+      void consolidateSessionNow(agent).catch((err: unknown) => {
+        log.warn(`background memory consolidation failed (session=${sid}): ${err instanceof Error ? err.message : String(err)}`)
+      })
     }, IDLE_DEBOUNCE_MS)
     if (typeof timer.unref === 'function') timer.unref()
     idleTimers.set(sid, timer)

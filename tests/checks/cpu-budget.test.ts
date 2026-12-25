@@ -9,6 +9,7 @@ import os from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import ts from 'typescript'
 import {
   DEFAULT_PRIORITY_TARGET,
   buildBudgetedToolEnv,
@@ -23,6 +24,18 @@ import { buildBudgetedToolInvocation } from '../../checks/verify/run-budgeted.ts
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const tmpBase = join(repoRoot, 'runtime', 'tmp', 'vitest')
 const runnerScript = join(repoRoot, 'checks', 'test', 'run.ts')
+
+/** True only for a real CallExpression named `name`; comments and strings do not count (BUG-1072). */
+function callsFunction(source: string, name: string): boolean {
+  const sf = ts.createSourceFile('wiring.ts', source, ts.ScriptTarget.Latest, true)
+  let found = false
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) found = true
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return found
+}
 const budgetedScript = join(repoRoot, 'checks', 'verify', 'run-budgeted.ts')
 
 const temps: string[] = []
@@ -209,7 +222,7 @@ describe('budgeted analyzer wrapper and runner wiring contracts', () => {
     expect(capIndex).toBeGreaterThanOrEqual(0)
     expect(covIndex).toBeGreaterThan(capIndex)
     expect(runner).toContain("Reflect.deleteProperty(childEnv, 'VITEST_MAX_WORKERS')")
-    expect(runner).toContain('lowerProcessPriority()')
+    expect(callsFunction(runner, 'lowerProcessPriority')).toBe(true)
 
     for (const rel of [
       'checks/verify/typecheck.ts',
@@ -220,7 +233,7 @@ describe('budgeted analyzer wrapper and runner wiring contracts', () => {
       'probes/cdp/webui-ux-walk.ts',
     ]) {
       const source = readFileSync(join(repoRoot, rel), 'utf8')
-      expect(source, `${rel} must call lowerProcessPriority()`).toContain('lowerProcessPriority()')
+      expect(callsFunction(source, 'lowerProcessPriority'), `${rel} must call lowerProcessPriority()`).toBe(true)
     }
 
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {

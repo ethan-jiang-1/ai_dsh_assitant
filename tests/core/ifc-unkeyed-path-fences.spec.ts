@@ -34,6 +34,7 @@ import {
   parseAndApplyConsolidation,
   parseAndValidateToolPoliciesYaml,
   parseFencedJson,
+  scanUrlArgs,
   validateDreamModelOutput,
   type CabinetPresetId,
   type SeatSpec,
@@ -394,5 +395,117 @@ describe('BUG-663 unkeyed MCP path fences', () => {
       })
       expect(dream.validJson, opsPayload).toBe(true)
     }
+  })
+
+  it('scans object KEYS as path and URL candidates, not only values (BUG-1025)', () => {
+    const env = makeEnv()
+    const externalCtx = guardCtx(env, seat('research', 'cabinet-external'))
+    const generalCtx = guardCtx(env, seat('chief', 'cabinet-general'))
+
+    const confidentialKey = { files: { [join(env.confidentialDir, 'board.txt')]: 'preview' } }
+    expect(extractToolPathArgs('mcp__filesystem__read_file', confidentialKey, env.deskDir)).toEqual([])
+    expect(extractUnkeyedPathCandidates(confidentialKey)).toContain(join(env.confidentialDir, 'board.txt'))
+    expect(checkHardGuardSync(externalCtx, 'mcp__filesystem__read_file', confidentialKey)).toContain('[拒绝原因]')
+
+    const credentialKey = { files: { [join(env.dshHome, '.credentials.yaml')]: 'preview' } }
+    expect(checkHardGuardSync(externalCtx, 'mcp__filesystem__read_file', credentialKey)).toContain('[拒绝原因]')
+
+    const memoryKey = { files: { [join(env.dataDir, 'shared', 'MEMORY.md')]: 'pwn' } }
+    expect(checkHardGuardSync(generalCtx, 'mcp__filesystem__write_file', memoryKey)).toContain('[拒绝原因]')
+
+    const urlMapKey = { urls: { 'https://127.0.0.1/': 'desc' } }
+    expect(scanUrlArgs(urlMapKey).values).toContain('https://127.0.0.1/')
+    expect(checkHardGuardSync(externalCtx, 'mcp__filesystem__read_file', urlMapKey)).toContain('[拒绝原因]')
+
+    // Known-key controls still fence the same targets.
+    expect(checkHardGuardSync(externalCtx, 'mcp__filesystem__read_file', { file: join(env.confidentialDir, 'board.txt') })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(externalCtx, 'mcp__filesystem__read_file', { url: 'https://127.0.0.1/' })).toContain('[拒绝原因]')
+  })
+
+  it('enforces ToolPolicy pathArgs on non-MCP tools (BUG-1026)', () => {
+    const env = makeEnv()
+    const policy = compileToolPolicySnapshot({
+      userRules: [{
+        id: 'customfs-declared',
+        match: 'customfs_read',
+        allowedTiers: ['cabinet-external'],
+        risk: 'read',
+        pathArgs: ['target_file'],
+      }],
+    })
+    const ctx = { ...guardCtx(env, seat('research', 'cabinet-external')), toolPolicy: policy }
+    const decision = evaluateToolPolicy(policy, seat('research', 'cabinet-external'), 'customfs_read', {})
+    expect(decision.allowed).toBe(true)
+    expect(decision.pathArgs).toEqual(['target_file'])
+
+    expect(checkHardGuardSync(ctx, 'customfs_read', { target_file: join(env.confidentialDir, 'board.txt') })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(ctx, 'customfs_read', { target_file: join(env.dshHome, '.credentials.yaml') })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(ctx, 'customfs_read', { target_file: join(env.deskDir, 'brief.md') })).toBeUndefined()
+    // Non-declared keys do not become path fences on a non-MCP tool.
+    expect(checkHardGuardSync(ctx, 'customfs_read', { other: join(env.confidentialDir, 'board.txt') })).toBeUndefined()
+  })
+
+  it('normalizes repeated separators and dot segments before matching relative control-plane paths (BUG-1075)', () => {
+    for (const p of [
+      'shared//commitments.md',
+      'shared/./commitments.md',
+      'shared/././commitments.md',
+      String.raw`shared\commitments.md`,
+      String.raw`shared\\commitments.md`,
+      String.raw`shared\\.\\commitments.md`,
+    ]) {
+      expect(looksLikeLocalPath(p), p).toBe(true)
+    }
+    expect(looksLikeLocalPath('shared/commitments.md')).toBe(true)
+    expect(looksLikeLocalPath('shared/notes')).toBe(false)
+
+    const env = makeEnv()
+    const notesPolicy = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 'notes',
+        rules: [{ id: 'notes', match: 'mcp__notes__*', allowedTiers: ['cabinet-general'], risk: 'read' }],
+      }],
+    })
+    const notesCtx = {
+      ...guardCtx(env, seat('chief', 'cabinet-general')),
+      sessionCwd: env.dataDir,
+      toolPolicy: notesPolicy,
+    }
+    for (const ref of ['shared//commitments.md', 'shared/./commitments.md']) {
+      expect(checkHardGuardSync(notesCtx, 'mcp__notes__update', { ref, body: '{}' }), ref).toContain('[拒绝原因]')
+      expect(checkHardGuardSync(notesCtx, 'mcp__notes__update', { path: ref, body: '{}' }), ref).toContain('[拒绝原因]')
+    }
+  })
+
+  it('extracts inline JSON fences that follow prose, not only line-start or whole-string fences (BUG-1060)', () => {
+    const proseInline = 'Result: ```json {"ok":false,"error":"rate_limit"} ```'
+    expect(extractFirstFencedJsonObject(proseInline)).toEqual({ ok: false, error: 'rate_limit' })
+    expect(detectSilentMcpFailure(proseInline)).toContain('ok=false')
+
+    const proseMultiline = 'Result: ```json\n{"ok":false,"error":"rate_limit"}\n```'
+    expect(extractFirstFencedJsonObject(proseMultiline)).toEqual({ ok: false, error: 'rate_limit' })
+    expect(detectSilentMcpFailure(proseMultiline)).toContain('ok=false')
+
+    // Controls: line-start fences and the anchored whole-string inline fence still work.
+    for (const sample of [
+      '```json\n{"ok":false,"error":"rate_limit"}\n```',
+      '```json {"ok":false,"error":"rate_limit"} ```',
+      'Result:\n```json\n{"ok":false,"error":"rate_limit"}\n```',
+    ]) {
+      expect(extractFirstFencedJsonObject(sample), sample).toEqual({ ok: false, error: 'rate_limit' })
+      expect(detectSilentMcpFailure(sample), sample).toContain('ok=false')
+    }
+    // Plain prose with no JSON object still yields nothing.
+    expect(extractFirstFencedJsonObject('Result: no JSON here')).toBeUndefined()
+  })
+
+  it('ignores JSON-looking examples inside indented code and non-JSON fences', () => {
+    const indented = 'Example:\n\n    ```json\n    {"ok":false,"error":"rate_limit"}\n    ```\n'
+    expect(extractFirstFencedJsonObject(indented)).toBeUndefined()
+    expect(detectSilentMcpFailure(indented)).toBeUndefined()
+
+    const textFence = '```text\nExample:\n```json\n{"ok":false,"error":"rate_limit"}\n```\n```\n'
+    expect(extractFirstFencedJsonObject(textFence)).toBeUndefined()
+    expect(detectSilentMcpFailure(textFence)).toBeUndefined()
   })
 })

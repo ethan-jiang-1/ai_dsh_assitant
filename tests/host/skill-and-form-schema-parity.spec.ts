@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createDailyScheduleRecord, ScheduleId } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { saveRoutines, type RoutineSpec } from 'cabinet-core'
+import { buildPromptPreviewReport, parseSkillFrontmatterMeta, saveRoutines, type RoutineSpec } from 'cabinet-core'
 import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
 import { listAllSchedules, listSchedulesForSession, retargetScheduleToSession } from '../../packages/dsh-smart-assistant/src/host/schedule-helpers.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
@@ -173,6 +173,24 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
     for (const toolName of referencedTools) {
       expect(mountedTools.has(toolName), `tool "${toolName}" referenced in SKILL.md must exist in real mounted tool registries`).toBe(true)
     }
+  })
+
+  it('keeps a curated skill that names cabinet_calc visible only to seats whose effective tools include it', () => {
+    const packDir = join(REPO_ROOT, 'packages', 'dsh-smart-assistant', 'packs', 'executive-cabinet')
+    const projectEconomicsRaw = readFileSync(join(SKILLS_DIR, 'project-economics', 'SKILL.md'), 'utf8')
+    expect(projectEconomicsRaw).toContain('cabinet_calc')
+    expect(parseSkillFrontmatterMeta(projectEconomicsRaw)?.requiresTools).toContain('cabinet_calc')
+
+    const chief = buildPromptPreviewReport({ rootDir: packDir, seatId: 'chief', curatedSkillsDir: SKILLS_DIR })
+    expect(chief.ok).toBe(true)
+    expect(chief.effectiveTools).not.toContain('cabinet_calc')
+    expect(chief.visibleSkills.map(s => s.name)).not.toContain('project-economics')
+
+    // Opposite control: the cabinet-sealed finance seat mounts cabinet_calc and still sees the skill.
+    const finance = buildPromptPreviewReport({ rootDir: packDir, seatId: 'finance', curatedSkillsDir: SKILLS_DIR })
+    expect(finance.ok).toBe(true)
+    expect(finance.effectiveTools).toContain('cabinet_calc')
+    expect(finance.visibleSkills.map(s => s.name)).toContain('project-economics')
   })
 
   it('losslessly reads 0.2.1 v1 persisted schedule.json rows (sessionId -> target.kind=session) and retargets them in place', async () => {

@@ -23,6 +23,7 @@ import {
   collectMarkdownLinkDefinitions,
   extractMarkdownLinks,
   isLinkDefinitionLine,
+  maskMultilineInlineCodeSpans,
   scanMarkdownLines,
   stripHtmlCommentsFromLines,
   stripInlineCode,
@@ -201,11 +202,17 @@ function normalizeSectionToken(raw: string): string {
     .replace(/[\s_-]+/gu, ' ')
 }
 
-function documentHasSection(lines: readonly string[], section: string): boolean {
+function documentHasSection(
+  lines: readonly string[],
+  section: string,
+  inFence?: readonly boolean[],
+): boolean {
   const target = normalizeSectionToken(section)
   if (target === '') return false
   const targetSlug = target.replace(/\s+/gu, '-')
-  for (const raw of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    if (inFence?.[index] === true) continue
+    const raw = lines[index] ?? ''
     const trimmed = raw.replace(/^L\d+:\s*/u, '').trim()
     if (trimmed === '') continue
     const headingMatch = /^#{1,6}\s+(.+)$/u.exec(trimmed)
@@ -270,6 +277,8 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
     const ext = extname(resolvedFile).toLowerCase()
     let lines: string[] = []
     let totalLines = 0
+    let sectionLines: readonly string[] | undefined
+    let sectionInFence: readonly boolean[] | undefined
     if (isBinaryDocumentExtension(ext)) {
       const extracted = extractDocumentLines(resolvedFile)
       if (!extracted.ok) {
@@ -286,6 +295,9 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
       }
       lines = read.value.split(/\r?\n/u)
       totalLines = lines.length
+      const scanned = scanMarkdownLines(read.value)
+      sectionLines = maskMultilineInlineCodeSpans(stripHtmlCommentsFromLines(scanned))
+      sectionInFence = scanned.map(entry => entry.inFence)
     }
 
     if (locator.startLine !== undefined) {
@@ -304,7 +316,7 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
         continue
       }
     }
-    if (locator.section !== undefined && !documentHasSection(lines, locator.section)) {
+    if (locator.section !== undefined && !documentHasSection(sectionLines ?? lines, locator.section, sectionInFence)) {
       problems.push({ citation, reason: 'section-not-found' })
     }
   }
@@ -464,14 +476,16 @@ export function citationsFromRecord(record: string): readonly Citation[] {
   const citations: Citation[] = []
   const scanned = scanMarkdownLines(record)
   const uncommented = stripHtmlCommentsFromLines(scanned)
-  const linkDefs = collectMarkdownLinkDefinitions(scanned, uncommented)
+  const { definitions: linkDefs, consumedLineIndices } = collectMarkdownLinkDefinitions(scanned, uncommented)
+  const visibleLines = maskMultilineInlineCodeSpans(uncommented)
   let inEvidenceSection = false
   let evidenceLevel = 0
   let inTableAfterHeader = false
   for (let i = 0; i < scanned.length; i += 1) {
     const entry = scanned[i]
     if (entry === undefined || entry.inFence) continue
-    const cleanLine = uncommented[i] ?? ''
+    if (consumedLineIndices.has(i)) continue
+    const cleanLine = visibleLines[i] ?? ''
     const cleanTrimmed = cleanLine.trim()
     const headingMatch = /^(#{1,5})\s+/u.exec(cleanTrimmed)
     if (headingMatch !== null) {

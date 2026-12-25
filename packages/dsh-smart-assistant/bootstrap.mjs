@@ -20,7 +20,7 @@
  *   node bootstrap.mjs --workspace <dir> [--home <dir>] [--profile <name>] [--dsh <command>] [--offline]
  *   node bootstrap.mjs --product [--home <dir>] [--profile <name>] [--dsh <command>] [--offline]
  *   node bootstrap.mjs [--home <dir>] [--profile <name>] [--dsh <command>] [--offline]   # standalone
- *   node bootstrap.mjs --stop [--home <dir>] [--product]
+ *   node bootstrap.mjs --stop [--force] [--home <dir>] [--product]
  *   node bootstrap.mjs --no-start [--workspace <dir> | --product] [--home <dir>]
  *   node bootstrap.mjs --cleanup-legacy [--home <dir>] [--profile <name>]
  *
@@ -31,6 +31,7 @@
  * recreated while the data directories stay.
  */
 import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
   accessSync,
   chmodSync,
@@ -40,7 +41,9 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -271,6 +274,42 @@ export function recordedPid(raw) {
   return Number.isInteger(pid) && pid > 0 ? pid : undefined
 }
 
+/** Env var carrying the per-launch identity token into the detached dsh child (BUG-1027). */
+export const INSTANCE_TOKEN_ENV = 'DSH_BOOTSTRAP_INSTANCE_TOKEN'
+
+/**
+ * Parse the identity-bearing part of `bootstrap.json` (BUG-1027). Only a record that carries both
+ * a positive integer pid and a non-empty launch token can authorize `--stop` to signal a process;
+ * anything else is treated as stale/unverified rather than as a reason to kill.
+ * @param {string} raw
+ * @returns {{ pid: number, instanceToken: string } | undefined}
+ */
+export function parseBootstrapState(raw) {
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  const record = /** @type {Record<string, unknown>} */ (parsed)
+  const pid = typeof record.pid === 'number' && Number.isInteger(record.pid) && record.pid > 0 ? record.pid : undefined
+  const instanceToken = typeof record.instanceToken === 'string' && record.instanceToken !== '' ? record.instanceToken : undefined
+  return pid !== undefined && instanceToken !== undefined ? { pid, instanceToken } : undefined
+}
+
+/**
+ * True when a process environment block (NUL-separated from `/proc`, whitespace-separated from
+ * `ps eww`) carries the exact per-launch token recorded for this instance.
+ * @param {string} environ
+ * @param {string} instanceToken
+ * @returns {boolean}
+ */
+export function environmentCarriesInstanceToken(environ, instanceToken) {
+  if (instanceToken === '') return false
+  return environ.split(/[\0\s]+/u).includes(`${INSTANCE_TOKEN_ENV}=${instanceToken}`)
+}
+
 /**
  * Inspect an existing profile `package.json` without crashing on JSON primitives like `null`
  * or `[]` (BUG-207), returning whether it is corrupt, missing its linked tarball, foreign, or owned.
@@ -455,7 +494,7 @@ const usage = `usage:
   node bootstrap.mjs --workspace <dir> [--home <dir>] [--profile <name>] [--dsh <command>] [--offline]
   node bootstrap.mjs --product [--home <dir>] [--profile <name>] [--dsh <command>] [--offline]
   node bootstrap.mjs [--home <dir>] [--profile <name>] [--dsh <command>] [--offline]   # standalone
-  node bootstrap.mjs --stop [--home <dir>] [--product]
+  node bootstrap.mjs --stop [--force] [--home <dir>] [--product]
   node bootstrap.mjs --no-start [--workspace <dir> | --product] [--home <dir>]`
 
 if (flag('--help')) {
@@ -633,6 +672,105 @@ function processAlive(pid) {
   }
 }
 
+/**
+ * Read another process's environment block when the OS allows it: `/proc/<pid>/environ` on Linux,
+ * `ps eww` on macOS/BSD. Returns undefined when the platform/OS refuses, so the caller can fall
+ * back to a weaker handle-based identity rather than treating "unreadable" as "matched".
+ * @param {number} pid
+ * @returns {string | undefined}
+ */
+function readProcessEnvironment(pid) {
+  if (isWindows) return undefined
+  if (process.platform === 'linux') {
+    try {
+      return readFileSync(`/proc/${pid}/environ`, 'utf8')
+    } catch {
+      return undefined
+    }
+  }
+  const result = spawnToolSync('ps', ['eww', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000, maxBuffer: 1024 * 1024 })
+  if (result.error !== undefined || result.status !== 0) return undefined
+  return String(result.stdout ?? '')
+}
+
+/**
+ * Weaker identity used when the environment cannot be read: the detached child owns this home's
+ * bootstrap log as its stdout/stderr, so a live pid that still holds that file open is ours.
+ * @param {number} pid
+ * @returns {boolean}
+ */
+function processHoldsBootstrapLog(pid) {
+  if (isWindows) return false
+  let canonicalLog = logFile
+  try {
+    canonicalLog = realpathSync(logFile)
+  } catch { /* the log is written at startup; a missing file just means "no match" */ }
+  const matchesLog = (/** @type {string} */ path) => path === logFile || path === canonicalLog
+  if (process.platform === 'linux') {
+    try {
+      for (const entry of readdirSync(`/proc/${pid}/fd`)) {
+        try {
+          if (matchesLog(readlinkSync(`/proc/${pid}/fd/${entry}`))) return true
+        } catch { /* fd closed while scanning */ }
+      }
+    } catch { /* unreadable /proc */ }
+    return false
+  }
+  const result = spawnToolSync('lsof', ['-p', String(pid), '-Fn'], { encoding: 'utf8', timeout: 5_000, maxBuffer: 1024 * 1024 })
+  if (result.error !== undefined || result.status !== 0) return false
+  return String(result.stdout ?? '').split('\n').some(line => line.startsWith('n') && matchesLog(line.slice(1)))
+}
+
+/**
+ * Windows cannot expose another process's environment (`/proc` and `ps eww` do not exist). Fall
+ * back to the process command line: our detached child always carries this profile's
+ * `--profile <name> --port 0 --no-open` invocation. This keeps `--stop` working on Windows while
+ * still refusing an unrelated PID (review F1).
+ * @param {number} pid
+ * @returns {boolean}
+ */
+function windowsCommandLineLooksLikeOurInstance(pid) {
+  if (!isWindows) return false
+  const script = `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`
+  const result = spawnToolSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    timeout: 5_000,
+    maxBuffer: 1024 * 1024,
+  })
+  if (result.error !== undefined || result.status !== 0) return false
+  const commandLine = String(result.stdout ?? '')
+  return commandLine.includes('--profile') && commandLine.includes(profile)
+    && commandLine.includes('--port') && commandLine.includes('--no-open')
+}
+
+/** Read the recorded launch identity; undefined when the state file is absent or malformed. */
+function readRecordedState() {
+  if (!existsSync(stateFile)) return undefined
+  try {
+    return parseBootstrapState(readFileSync(stateFile, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * True when the recorded pid is alive AND provably the instance this home launched (BUG-1027):
+ * the per-launch token in its environment, or (when the OS will not expose the environment) the
+ * home's bootstrap log held open by that pid. A reused PID matches neither and is never signalled.
+ * @param {number} pid
+ * @returns {boolean}
+ */
+function recordedInstanceMatches(pid) {
+  if (!processAlive(pid)) return false
+  const state = readRecordedState()
+  if (state === undefined || state.pid !== pid) return false
+  const environ = readProcessEnvironment(pid)
+  if (environ !== undefined) return environmentCarriesInstanceToken(environ, state.instanceToken)
+  // On Windows the environment block is not readable; use the command line (profile + port args).
+  if (isWindows) return windowsCommandLineLooksLikeOurInstance(pid)
+  return processHoldsBootstrapLog(pid)
+}
+
 /** A launch token in a URL is a secret; logs and error tails carry its redacted form. */
 const URL_TOKEN = /(\?token=)[A-Za-z0-9_-]+/g
 
@@ -665,6 +803,20 @@ async function stopInstance() {
     rmSync(pidFile, { force: true })
     rmSync(stateFile, { force: true })
     console.log(`bootstrap: removed invalid pid file ${pidFile}`)
+    return
+  }
+  if (flag('--force')) {
+    console.log(`bootstrap: --force skips instance identity verification for pid ${pid}`)
+  } else if (!recordedInstanceMatches(pid)) {
+    // BUG-1027: a live pid can be a recycled PID unrelated to this home. Never signal it; drop
+    // the stale record so the next start is not blocked by it either.
+    rmSync(pidFile, { force: true })
+    rmSync(stateFile, { force: true })
+    if (processAlive(pid)) {
+      console.log(`bootstrap: pid ${pid} is not the recorded instance (stale pid file); not signalling it`)
+    } else {
+      console.log(`bootstrap: removed stale pid file ${pidFile} (process ${pid} is no longer running)`)
+    }
     return
   }
   terminateTree(pid)
@@ -820,13 +972,11 @@ if (noStart) {
 
 if (existsSync(pidFile)) {
   const old = recordedPid(readFileSync(pidFile, 'utf8'))
-  if (old !== undefined) {
-    try {
-      process.kill(old, 0)
-      fail(`another instance is already recorded at ${pidFile}; run --stop first`)
-    } catch { /* stale pid: continue */ }
+  if (old !== undefined && recordedInstanceMatches(old)) {
+    fail(`another instance is already recorded at ${pidFile}; run --stop first`)
   }
   rmSync(pidFile, { force: true })
+  rmSync(stateFile, { force: true })
 }
 
 // Reset the log on every start: URL discovery reads the whole file, and an append-only log made
@@ -835,9 +985,10 @@ if (existsSync(pidFile)) {
 writeFileSync(logFile, '', { encoding: 'utf8', mode: 0o600 })
 chmodSync(logFile, 0o600)
 const logFd = openSync(logFile, 'a')
+const instanceToken = randomBytes(16).toString('hex')
 const child = spawnTool(dsh, ['--profile', profile, '--port', '0', '--no-open'], {
   cwd: workspace,
-  env,
+  env: { ...env, [INSTANCE_TOKEN_ENV]: instanceToken },
   detached: true,
   stdio: ['ignore', logFd, logFd],
 })
@@ -877,7 +1028,7 @@ if (url === undefined) {
 // log is not. Redact it in place so a log copied into a support thread carries no live token.
 redactLogFile()
 
-writeFileSync(stateFile, `${JSON.stringify({ pid: child.pid, url, profile, home, mode: product ? 'product' : 'standalone', startedAt: new Date().toISOString() }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+writeFileSync(stateFile, `${JSON.stringify({ pid: child.pid, url, profile, home, mode: product ? 'product' : 'standalone', startedAt: new Date().toISOString(), instanceToken }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
 chmodSync(stateFile, 0o600)
 console.log('')
 console.log(`✅ ${product ? 'product' : 'standalone'} instance ready`)

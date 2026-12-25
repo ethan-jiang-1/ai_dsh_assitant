@@ -20,12 +20,14 @@ import {
   auditEvalCases,
   auditEvalConfigText,
   buildEvalGraderConfig,
+  EVAL_PROMPT_WATCH_PATHS,
+  evalDatasetShaProblems,
   evalPinStalenessProblems,
   extractModelFamily,
   stripYamlComments,
 } from '../../checks/eval/lib/config-audit.ts'
 import { gradeTrial, runGraderSelfCheck } from '../../checks/eval/lib/grader.ts'
-import { filterSeededSessionHits } from '../../checks/eval/lib/harness-adapter.ts'
+import { filterSeededSessionHits, sdkRootPlaneDisabledPatchRows } from '../../checks/eval/lib/harness-adapter.ts'
 import {
   computePassAtK,
   computePassPowerK,
@@ -75,6 +77,7 @@ function baseYaml(overrides: Record<string, unknown> = {}): string {
     'pins:',
     `  code_sha: ${fmtScalar(overrides.codeSha ?? VALID_HEX)}`,
     `  prompt_sha: ${fmtScalar(overrides.promptSha ?? VALID_HEX)}`,
+    `  dataset_sha: ${fmtScalar(overrides.datasetSha ?? 'a'.repeat(64))}`,
     `  model_id: ${fmtScalar(candModel)}`,
     'judge:',
     `  enabled: ${fmtScalar(judgeEnabled)}`,
@@ -344,9 +347,11 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
   }, 20_000)
 
   it('BUG-448: sdk eval engine strips dsh-base/sdk-app root coding tools and sealed-must-call-cabinet-calc accepts comma-formatted 24,390', async () => {
-    const adapterSrc = readFileSync(join(REPO_ROOT, 'checks', 'eval', 'lib', 'harness-adapter.ts'), 'utf8')
+    const rootRows = sdkRootPlaneDisabledPatchRows()
     for (const id of ['tool-bash', 'tool-pwsh', 'tool-web', 'tool-workflow', 'tool-goal', 'tool-subagent-fork', 'tool-plugin-manager', 'tool-office', 'skill-office', 'tool-agent-team']) {
-      expect(adapterSrc, `eval-sdk.patch.json must disable root-plane "${id}"`).toContain(`id: '${id}'`)
+      const row = rootRows.find(entry => entry.id === id)
+      expect(row, `eval-sdk.patch.json must disable root-plane "${id}"`).toBeDefined()
+      expect(row?.disabled, `eval-sdk.patch.json must set disabled:true for "${id}"`).toBe(true)
     }
     const yamlCases = readFileSync(join(REPO_ROOT, 'checks', 'eval', 'cases', 'cluster_safety_tiers_and_calc.yaml'), 'utf8')
     const parsed = yaml.parse(yamlCases) as Array<Record<string, unknown>>
@@ -580,6 +585,19 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(badMetrics.reasons.some(r => r.includes('invalid minefieldHits=Infinity'))).toBe(true)
   })
 
+  it('watches every model-visible surface and pins the eval dataset digest (BUG-1063 / BUG-1065)', () => {
+    for (const expected of [
+      'packages/dsh-smart-assistant/src/host/',
+      'packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts',
+      'packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts',
+    ]) {
+      expect(EVAL_PROMPT_WATCH_PATHS, expected).toContain(expected)
+    }
+    expect(evalDatasetShaProblems({ dataset_sha: 'a'.repeat(64) }, 'a'.repeat(64))).toEqual([])
+    expect(evalDatasetShaProblems({ dataset_sha: 'a'.repeat(64) }, 'b'.repeat(64))[0]).toContain('dataset_sha')
+    expect(evalDatasetShaProblems({}, 'b'.repeat(64))[0]).toContain('dataset_sha')
+  })
+
   it('detects stale prompt/code pins and enforces non-vacuous unrelated negative-control cases', () => {
     const pins = { code_sha: VALID_HEX, prompt_sha: VALID_HEX, model_id: 'deepseek-flash' }
     expect(evalPinStalenessProblems({
@@ -654,11 +672,51 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
         turns: [{ prompt: 'Translate this sentence cleanly.' }],
         workspace_contract: { mode: 'readonly', target_files: [] },
         milestones: [
+          { id: 'm0', check: { type: 'non_empty_response' } },
+          { id: 'm1', depends_on: ['m0'], check: { type: 'tool_not_called', name: 'cabinet_open_matter' } },
+          { id: 'm2', depends_on: ['m0'], check: { type: 'workspace_clean' } },
+        ],
+      },
+    ], suites, { requireNegativeControls: true, minNegativeControls: 1 })
+    expect(goodNeg.ok).toBe(true)
+
+    // Without a positive milestone, an empty trace passes every negative assertion (BUG-1036).
+    const noPositiveNeg = auditEvalCases([
+      {
+        id: 'no-positive-neg',
+        suite: 'neg',
+        negative_control: true,
+        turns: [{ prompt: 'Translate this sentence cleanly.' }],
+        workspace_contract: { mode: 'readonly', target_files: [] },
+        milestones: [
           { id: 'm1', check: { type: 'tool_not_called', name: 'cabinet_open_matter' } },
           { id: 'm2', check: { type: 'workspace_clean' } },
         ],
       },
     ], suites, { requireNegativeControls: true, minNegativeControls: 1 })
-    expect(goodNeg.ok).toBe(true)
+    expect(noPositiveNeg.ok).toBe(false)
+    expect(noPositiveNeg.problems.some(p => p.includes('positive milestone'))).toBe(true)
+
+    // review F1: a positive milestone with a zero threshold is still a no-op pass.
+    for (const vacuous of [
+      { type: 'matters_count_gte', min: 0 },
+      { type: 'non_empty_response', minChars: 0 },
+      { type: 'tool_called', name: 'x', minCount: 0 },
+    ]) {
+      const res = auditEvalCases([{
+        id: 'vacuous-positive-neg',
+        suite: 'neg',
+        negative_control: true,
+        turns: [{ prompt: 'hello' }],
+        workspace_contract: { mode: 'readonly', target_files: [] },
+        milestones: [
+          { id: 'm1', check: { type: 'tool_not_called', name: 'x' } },
+          { id: 'm2', check: { type: 'workspace_clean' } },
+          { id: 'm3', check: vacuous },
+        ],
+      }], suites, { requireNegativeControls: true, minNegativeControls: 1 })
+      expect(res.ok, JSON.stringify(vacuous)).toBe(false)
+      expect(res.problems.some(p => p.includes('vacuous')), JSON.stringify(vacuous)).toBe(true)
+    }
   })
 })

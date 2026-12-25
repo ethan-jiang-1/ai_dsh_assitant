@@ -572,8 +572,19 @@ export function looksLikeLocalPath(value: string): boolean {
   if (segments.some(segment => CREDENTIAL_PATH_SEGMENTS.includes(segment.toLowerCase()))) return true
   const leaf = (segments[segments.length - 1] ?? '').toLowerCase()
   if (isSensitiveEnvBasename(leaf)) return true
-  if (CABINET_RELATIVE_PATH_PREFIX_RE.test(trimmed) || CABINET_RELATIVE_CONTROL_FILE_RE.test(trimmed)) return true
+  // BUG-1075: `shared//commitments.md` and `shared/./commitments.md` resolve to the same file as
+  // `shared/commitments.md`. Normalize separator runs and `.` segments before the cabinet regexes
+  // so a spelling variant cannot skip the relative-path fence.
+  const normalized = normalizeRelativePathSpelling(trimmed)
+  if (CABINET_RELATIVE_PATH_PREFIX_RE.test(normalized) || CABINET_RELATIVE_CONTROL_FILE_RE.test(normalized)) return true
   return false
+}
+
+/** Collapse separator runs and `/./` segments for relative-path shape matching (BUG-1075). */
+function normalizeRelativePathSpelling(value: string): string {
+  return value
+    .replace(/[\\/]+/gu, '/')
+    .replace(/(?:\/\.)+(?=\/|$)/gu, '')
 }
 
 /**
@@ -635,7 +646,12 @@ export function scanUnkeyedPathCandidates(
       continue
     }
     if (node !== null && typeof node === 'object') {
-      for (const value of Object.values(node as Record<string, unknown>)) queue.push(value)
+      // BUG-1025: a map keyed by path (`{ files: { '<secret>': 'preview' } }`) names a file just as
+      // much as a value does. Enqueue BOTH so a keyed map cannot bypass the path fences.
+      for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+        queue.push(key)
+        queue.push(value)
+      }
     }
   }
   return { values: out, truncated }
@@ -648,23 +664,29 @@ export function scanUnkeyedPathCandidates(
 export const URL_INVISIBLE_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/gu
 
 /**
- * Protocol-relative authority (`//host...`) pattern shared by `paths.ts` and `guard.ts` (BUG-960).
- * Covers IPv6 (including dotted IPv4-mapped forms like `[::ffff:127.0.0.1]`), dotted hostnames/IPv4
- * (with optional trailing dot(s)), single-segment hex/decimal/octal IPv4 literals, and `localhost`
- * (with optional trailing dot(s)), while leaving ordinary comments such as `//comment` unmatched.
+ * True when a bare argument value is a protocol-relative URL that WHATWG resolves to a host.
+ *
+ * BUG-960's hand-written authority regex only accepted dotted ASCII hosts, one `@`, and `[/?#]`
+ * after the host — so IDN / fullwidth / percent-encoded / underscore hosts, empty userinfo and
+ * backslash variants fell through to "not a URL" and skipped SSRF entirely (BUG-1024). Parsing the
+ * value the same way the URL consumer will is the only faithful test; the trailing-host rules
+ * (single-label hosts, `.local`, loopback, private IPs) stay in `checkWebUrlSsrfSync`.
  */
-export const PROTOCOL_RELATIVE_HOST_PATTERN =
-  '//(?:[^/?#@\\s]+@)?(?:\\[[0-9a-f:.]+\\]|[a-z0-9-]+(?:\\.[a-z0-9-]+)+\\.*|\\d{1,3}(?:\\.\\d{1,3}){3}\\.*|0x[0-9a-f]+\\.*|\\d+\\.*|localhost\\.*)'
-  + '(?::\\d+)?(?:[/?#]|$)'
-
-/** Anchored protocol-relative URL matcher (SSOT). */
-export const PROTOCOL_RELATIVE_HOST_RE = new RegExp(`^${PROTOCOL_RELATIVE_HOST_PATTERN}`, 'iu')
+export function isProtocolRelativeUrl(value: string): boolean {
+  const cleaned = value.replace(URL_INVISIBLE_CHARS_RE, '').trim()
+  if (!cleaned.startsWith('//')) return false
+  try {
+    return new URL(`https:${cleaned}`).hostname !== ''
+  } catch {
+    return false
+  }
+}
 
 const URL_KEYS = new Set([
   'url', 'uri', 'href', 'startUrl', 'targetUrl', 'target', 'pageUrl', 'link', 'src', 'address', 'endpoint', 'navigationUrl',
 ])
 const EMBEDDED_SCHEME_RE = new RegExp(
-  `^(?:(?:file|view-source|javascript|data|vbscript|about|https?|wss?|s?ftp|ftps|gophers?|dict|ldaps?):|${PROTOCOL_RELATIVE_HOST_PATTERN})`,
+  '^(?:file|view-source|javascript|data|vbscript|about|https?|wss?|s?ftp|ftps|gophers?|dict|ldaps?):',
   'iu',
 )
 
@@ -788,7 +810,7 @@ export function scanUrlArgs(
     if (node === null || node === undefined) continue
     if (typeof node === 'string') {
       const normalized = node.replace(URL_INVISIBLE_CHARS_RE, '').trim()
-      if (inUrlKey || EMBEDDED_SCHEME_RE.test(normalized)) {
+      if (inUrlKey || EMBEDDED_SCHEME_RE.test(normalized) || isProtocolRelativeUrl(normalized)) {
         push(node)
       }
       continue
@@ -799,6 +821,9 @@ export function scanUrlArgs(
     }
     if (typeof node === 'object') {
       for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        // BUG-1025: a URL used as a map key (`{ urls: { 'https://127.0.0.1/': 'desc' } }`) must be
+        // scanned like the same URL in a value position.
+        queue.push({ node: k, inUrlKey })
         queue.push({ node: v, inUrlKey: URL_KEYS.has(k) })
       }
     }

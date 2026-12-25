@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { SeatSpec } from '../roster/types.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { CREDENTIAL_PATH_SEGMENTS } from './paths.ts'
 
 export interface SessionTaintState {
   readonly untrustedInput: boolean
@@ -356,9 +357,14 @@ export type CrossSeatTransferDecision =
     readonly escalationKey: string
   }
 
+const CREDENTIAL_SEGMENT_PATTERN = CREDENTIAL_PATH_SEGMENTS
+  .map(segment => segment.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
+  .join('|')
+
 const RESTRICTED_PATH_RE = new RegExp([
   String.raw`(?:^|[\s"'` + '`' + String.raw`(（:：=,、，]|file:\/\/|[/\\])`,
-  String.raw`(?:~[\\/]\.(?:ssh|aws|gnupg|config[\\/]gh)|\/Users\/|\/home\/|[a-z]:\\`,
+  String.raw`(?:~[\\/](?:\.config[\\/]gh|${CREDENTIAL_SEGMENT_PATTERN})(?:[\\/]|$)|\/Users\/|\/home\/|\/root\/|[a-z]:\\`,
+  String.raw`|(?:${CREDENTIAL_SEGMENT_PATTERN})(?:[\\/]|$)`,
   String.raw`|shared[\\/]confidential(?:[\\/]|$)|shared[\\/]dream(?:[\\/]|$)|advisors[\\/]|confidential[\\/]|\.credentials`,
   String.raw`|\.env(?!\.(?:example|sample|template)(?=$|[\s"'` + '`' + String.raw`)）,，。;；:：/\\]|\.(?![a-z0-9_-])))`,
   String.raw`(?:\.[a-z0-9_-]+)*(?=$|[\s"'` + '`' + String.raw`)）,.，。;；:：/\\]))`,
@@ -373,8 +379,11 @@ const SENSITIVE_BRIEF_PATTERNS: readonly { readonly label: string; readonly re: 
 
 /** Inspect an outbound brief for embedded paths, secret tokens, or confidential markers. */
 export function detectSensitiveBriefPayload(brief: string): string | undefined {
+  // BUG-1039: `$HOME` / `${HOME}` / `%USERPROFILE%` name the same home as `~`; fold them to the
+  // spelling the path patterns already understand before testing (case-insensitive on Windows).
+  const normalized = brief.replace(/\$(?:\{HOME\}|HOME)(?=[\\/])|%USERPROFILE%(?=[\\/])/giu, '~')
   for (const rule of SENSITIVE_BRIEF_PATTERNS) {
-    if (rule.re.test(brief)) return rule.label
+    if (rule.re.test(normalized)) return rule.label
   }
   return undefined
 }

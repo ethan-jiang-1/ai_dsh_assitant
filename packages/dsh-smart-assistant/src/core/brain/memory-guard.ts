@@ -74,6 +74,18 @@ export function checkMemoryCap(currentContent: string, nextContent: string, file
   return undefined
 }
 
+function normalizeNewlines(text: string): string {
+  return text.replaceAll('\r\n', '\n')
+}
+
+/** Same leading-sample majority rule as DSH `file-operations` `crlfOf`. */
+function usesCrlfLineEndings(raw: string): boolean {
+  const sample = raw.slice(0, 4096)
+  const crlf = sample.split('\r\n').length - 1
+  const lf = sample.split('\n').length - 1
+  return crlf > lf - crlf
+}
+
 function simulateEditReplacement(current: string, args: Record<string, unknown>): string | undefined {
   const oldStr = typeof args.old_string === 'string'
     ? args.old_string
@@ -83,11 +95,23 @@ function simulateEditReplacement(current: string, args: Record<string, unknown>)
     : (typeof args.newText === 'string' ? args.newText : undefined)
   if (oldStr === undefined || newStr === undefined) return undefined
   const replaceAll = args.replace_all === true || args.replaceAll === true
-  if (oldStr === '') return `${current}${newStr}`
-  if (replaceAll) return current.split(oldStr).join(newStr)
-  const idx = current.indexOf(oldStr)
-  if (idx < 0) return current
-  return `${current.slice(0, idx)}${newStr}${current.slice(idx + oldStr.length)}`
+  // DSH `edit` normalizes content and edit strings to LF before matching, then restores CRLF on
+  // write. Mirror that: otherwise an LF old_string against a CRLF file is "not found" here while
+  // the real edit succeeds, and the guard treats an oversized write as a no-op (BUG-1042).
+  const normalizedCurrent = normalizeNewlines(current)
+  const normalizedOld = normalizeNewlines(oldStr)
+  const normalizedNew = normalizeNewlines(newStr)
+  let next: string
+  if (normalizedOld === '') {
+    next = `${normalizedCurrent}${normalizedNew}`
+  } else if (replaceAll) {
+    next = normalizedCurrent.split(normalizedOld).join(normalizedNew)
+  } else {
+    const idx = normalizedCurrent.indexOf(normalizedOld)
+    if (idx < 0) return current
+    next = `${normalizedCurrent.slice(0, idx)}${normalizedNew}${normalizedCurrent.slice(idx + normalizedOld.length)}`
+  }
+  return usesCrlfLineEndings(current) ? next.split('\n').join('\r\n') : next
 }
 
 /**

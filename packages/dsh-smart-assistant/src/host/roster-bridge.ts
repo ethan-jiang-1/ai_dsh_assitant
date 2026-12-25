@@ -227,14 +227,16 @@ export class CabinetRosterService extends Service {
       }
 
       if ((event as { type: string }).type === 'deliverables/presented') {
-        this.matters.noteDeliverableArgs(sid, (event.data as { files?: unknown }).files)
+        // BUG-1021: the presented payload is `present`'s files array; attribute only those paths.
+        this.matters.noteDeliverableArgs(sid, { files: (event.data as { files?: unknown }).files }, 'present')
         return
       }
 
       if (event.type === 'tool/call') {
         const callData = event.data as { readonly name?: unknown; readonly arguments?: unknown }
-        const observed = this.matters.noteDeliverableArgs(sid, callData.arguments)
         const toolName = typeof callData.name === 'string' ? callData.name : ''
+        // BUG-1021: attribute only the producing tool's path fields, never a read/glob argument.
+        const observed = this.matters.noteDeliverableArgs(sid, callData.arguments, toolName)
         this.dispatches.noteDispatchMilestone(sid, toolName, observed.length > 0)
         return
       }

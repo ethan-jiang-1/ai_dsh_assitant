@@ -149,6 +149,27 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(problems.some(p => p.includes('imports @deepseek-ai/*'))).toBe(true)
     expect(problems.some(p => p.includes("'chief'") && p.includes("'finance'"))).toBe(true)
     expect(problems.some(p => p.includes('ok.ts'))).toBe(false)
+
+    // BUG-1077: variable/template specifiers must not bypass the purity scan.
+    for (const text of [
+      "const spec = '@deepseek-ai/dsh-agent'\nawait import(spec)\n",
+      "const spec = '@deepseek-ai/dsh-agent'\nrequire(spec)\n",
+      "const spec = '@deepseek-ai/dsh-agent'\nawait import(`${spec}`)\n",
+    ]) {
+      expect(corePurityAndSeatHardcodingProblems({
+        coreSources: [{ path: 'packages/dsh-smart-assistant/src/core/variable.ts', text }],
+        runtimeSources: [],
+      }), text).toHaveLength(1)
+    }
+    // review F5: a split prefix literal must not hide the DSH package name.
+    const splitPrefix = corePurityAndSeatHardcodingProblems({
+      coreSources: [{
+        path: 'packages/dsh-smart-assistant/src/core/split.ts',
+        text: "const prefix = '@deepseek-ai'\nawait import(prefix + '/dsh-agent')\n",
+      }],
+      runtimeSources: [],
+    })
+    expect(splitPrefix).toHaveLength(1)
   })
 
   // New directory-seam barrel guard (replaces the retired package `exports` resolution-layer discipline).
@@ -449,6 +470,18 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     // A complete, unexpired directive passes without touching the baseline.
     expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: justified }], baseline: {}, today })).toEqual([])
 
+    // BUG-1048: an expired directive must still fail even when the baseline holds an allowance
+    // for the same fingerprint.
+    const [expiredHit] = collectFailOpenCollapses([{ path: file, text: expired }], today)
+    expect(expiredHit).toBeDefined()
+    const expiredAllowance = { [file]: { [expiredHit!.fingerprint]: 1 } }
+    const expiredWithAllowance = failOpenCollapseRatchetProblems({
+      sources: [{ path: file, text: expired }],
+      baseline: expiredAllowance,
+      today,
+    })
+    expect(expiredWithAllowance.some(p => p.includes('expired'))).toBe(true)
+
     // The directive is read from the line above as well as the same line.
     const sameLine = "const a = r.kind === 'ok' ? r.value : [] // fail-open-ok: same line | owner: @lead | expires: 2027-06-01\n"
     expect(failOpenCollapseRatchetProblems({ sources: [{ path: file, text: sameLine }], baseline: {}, today })).toEqual([])
@@ -482,19 +515,31 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
       ["function f(a: any, b: any) { if (a.kind === 'ok' && b.kind !== 'ok') return [] }\n", '[]'],
       ["function f(r: any) { if (r.kind !== 'ok') { if (true) return []; log() } }\n", '[]'],
       ["function f(r: any) { if (r.kind !== 'ok') return }\n", 'undefined'],
+      ["function f(r: any) { if (r.kind !== 'ok' && r.kind !== 'absent') return undefined }\n", 'undefined'],
       ["function f(r: any) { if (r.kind === 'ok') return r.value; else return undefined }\n", 'undefined'],
       ["function f(r: any, flag: boolean) { if (r.kind === 'ok') return r.value; else if (flag) return [] }\n", '[]'],
       ["function f(r: any) { switch (r.kind) { case 'ok': return r.value; default: return [] } }\n", '[]'],
       ["function f(r: any) { switch (r.kind) { case 'ok': return r.value; default: { if (true) return [] } } }\n", '[]'],
+      // BUG-1016: early-return failure path.
+      ["function f(r: any) { if (r.kind === 'ok') return r.value; return [] }\n", '[]'],
+      ["function f(r: any) { if (r.kind === 'ok') { return r.value } return undefined }\n", 'undefined'],
+      // BUG-1066: type-asserted empty values.
+      ["const a = r.kind === 'ok' ? r.value : ([] as string[])\n", '[]'],
+      ["const a = r.kind === 'ok' ? r.value : ([] satisfies string[])\n", '[]'],
+      ["const a = r.kind === 'ok' ? r.value : []!\n", '[]'],
     ] as const) {
       const hits = collectFailOpenCollapses([{ path: file, text }], today)
       expect(hits, text).toHaveLength(1)
       expect(hits[0]?.empty, text).toBe(empty)
     }
 
-    // Fail-closed guards (separating absent from corrupt, or unrelated non-ReadResult switches) are NOT flagged.
+    // review F8: the same empty return reached through two overlapping guards is one site.
+    const duplicateEarlyReturn = "function f(r: any) { if (r.kind === 'ok') return r.value; if (r.kind !== 'ok') return [] }\n"
+    expect(collectFailOpenCollapses([{ path: file, text: duplicateEarlyReturn }], today)).toHaveLength(1)
+
+    // Unrelated non-ReadResult switches are NOT flagged; a compound `not ok && not absent` guard that
+    // still returns an empty value IS a collapse (BUG-1067) and lives in the flagged list above.
     for (const safeText of [
-      "function f(r: any) { if (r.kind !== 'ok' && r.kind !== 'absent') return undefined }\n",
       "function f(r: any) { switch (r.kind) { case 'ok': return r.value; case 'absent': return []; default: throw new Error('bad') } }\n",
       "function f(ev: any) { switch (ev.kind) { case 'a': return 1; default: return undefined } }\n",
     ]) {
@@ -523,6 +568,38 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | expires: 2027-01-01').exemption)
       .toEqual({ reason: 'why', owner: '@a', expires: '2027-01-01' })
     expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | expires: not-a-date').problem).toContain('expires')
+  })
+
+  it('gen-fail-open-baseline refuses to launder an expired exemption into the baseline (BUG-1064)', () => {
+    const repoRoot = resolve(import.meta.dirname, '..', '..')
+    let status = 0
+    let stderr = ''
+    try {
+      execFileSync(process.execPath, [
+        '--import', 'tsx/esm', 'tools/maintenance/gen-fail-open-baseline.ts', '--check', '--today', '2027-07-01',
+      ], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (error) {
+      const e = error as { status?: number; stderr?: string }
+      status = e.status ?? -1
+      stderr = e.stderr ?? ''
+    }
+    expect(status).toBe(1)
+    expect(stderr).toContain('expired')
+  })
+
+  it('raw-fs collector fails closed on unresolved dynamic specifiers and ignores type-only import= (review F4/F6)', () => {
+    const file = 'packages/dsh-smart-assistant/src/host/probe.ts'
+    // let-reassigned specifier cannot be proven static -> unresolved dynamic load is reported.
+    expect(collectRawFsImports([{ path: file, text: "let spec = 'safe'\nspec = 'node:fs'\nasync function f() { return import(spec) }\n" }])).toHaveLength(1)
+    // shadowed const names are ambiguous -> unresolved dynamic load is reported.
+    expect(collectRawFsImports([{
+      path: file,
+      text: "function a() { const spec = 'node:fs'; return import(spec) }\nfunction b() { const spec = 'safe'; return import(spec) }\n",
+    }])).toHaveLength(1)
+    // angle-bracket type assertion is unwrapped.
+    expect(collectRawFsImports([{ path: file, text: "const spec = <const>'node:fs'\nimport(spec)\n" }])).toHaveLength(1)
+    // type-only import-equals is not a runtime capability.
+    expect(collectRawFsImports([{ path: file, text: "import type fs = require('node:fs')\n" }])).toEqual([])
   })
 
   it('gate 2 rawFsImportRatchetProblems is a ratchet: allowance is consumed, a retired entry must be pruned, and an empty baseline never hides an offender', () => {
@@ -559,6 +636,10 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     // The boundary owners stay exempt even when they widen their own imports.
     expect(collectRawFsImports([{ path: 'packages/dsh-smart-assistant/src/core/safety/fs.ts', text: "import { lstatSync, rmSync } from 'node:fs'\n" }])).toEqual([])
 
+    // BUG-1069: type-only imports carry no runtime FS capability and must not be flagged.
+    expect(collectRawFsImports([{ path: 'packages/dsh-smart-assistant/src/host/type-only.ts', text: "import type { Stats } from 'node:fs'\n" }])).toEqual([])
+    expect(collectRawFsImports([{ path: 'packages/dsh-smart-assistant/src/host/type-only.ts', text: "import { type Stats } from 'node:fs'\n" }])).toEqual([])
+
     // Dynamic import(), getBuiltinModule() (dot/bracket/destructured),
     // createRequire() (hoisted/aliased/parenthesized), and re-exports cannot bypass the ratchet.
     for (const bypassText of [
@@ -571,6 +652,11 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
       "import { createRequire } from 'node:module'\nfunction load() { return req('node:fs') }\nconst req = createRequire(import.meta.url)\n",
       "import { createRequire as mkReq } from 'node:module'\nconst req = mkReq(import.meta.url)\nconst fsMod = req('node:fs')\n",
       "import { createRequire } from 'node:module'\nconst fsMod = (createRequire(import.meta.url))('fs')\n",
+      // BUG-1068: non-literal specifiers, module.require and import=require.
+      "const spec = 'node:fs'\nasync function f() { return await import(spec) }\n",
+      "async function f() { return await import(`node:${'fs'}`) }\n",
+      "const fsMod = module.require('node:fs')\n",
+      "import fsMod = require('node:fs')\n",
     ]) {
       const bypass = rawFsImportRatchetProblems({
         sources: [{ path: 'packages/dsh-smart-assistant/src/host/bypass.ts', text: bypassText }],
@@ -1148,6 +1234,17 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
     expect(scratchPathProblems([
       { path: 'tools/ok.ts', text: 'const obj = { tmpdir: () => "ok" }\nobj.tmpdir()\n' },
     ])).toEqual([])
+    // BUG-1076: require/dynamic-import aliases of node:os must still be caught.
+    expect(scratchPathProblems([
+      { path: 'tools/r1.ts', text: "const o = require('node:os')\nconsole.log(o.tmpdir())\n" },
+      { path: 'tools/r2.ts', text: "const o = await import('node:os')\nconsole.log(o.tmpdir())\n" },
+      { path: 'tools/r3.ts', text: "const { tmpdir: t } = require('node:os')\nconsole.log(t())\n" },
+    ])).toHaveLength(3)
+    // review F7: a const-bound specifier and an os alias must still be caught.
+    expect(scratchPathProblems([
+      { path: 'tools/s1.ts', text: "const spec = 'node:os'\nconst o = require(spec)\nconsole.log(o.tmpdir())\n" },
+      { path: 'tools/s2.ts', text: "const o = require('node:os')\nconst p = o\nconsole.log(p.tmpdir())\n" },
+    ])).toHaveLength(2)
 
     // Gate 11: commit safety, residue, oversized blob, machine-local paths
     expect(commitSafetyProblems({

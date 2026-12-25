@@ -467,13 +467,11 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
                       ? t(`📌 口径合并：${gp.title}`, `📌 Merge rule: ${gp.title}`)
                       : t(`📚 资料入库：${gp.title}`, `📚 KB ingest: ${gp.title}`)}
               </strong>,
-              <span key="tg">
-                {gp.untrustedContext
-                  ? nTag('warning', t('外源上下文 · 须二次核对', 'Untrusted · confirm required'))
-                  : gp.confidentialContext === true
-                    ? nTag('warning', t('涉密上下文 · 须二次核对', 'Confidential · confirm required'))
-                    : nTag('info', t('待批准', 'Pending'))}
-              </span>,
+              row([
+                gp.untrustedContext ? <span key="u">{nTag('warning', t('外源上下文 · 须二次核对', 'Untrusted · confirm required'))}</span> : null,
+                gp.confidentialContext === true ? <span key="c">{nTag('warning', t('涉密上下文 · 须二次核对', 'Confidential · confirm required'))}</span> : null,
+                !gp.untrustedContext && gp.confidentialContext !== true ? <span key="p">{nTag('info', t('待批准', 'Pending'))}</span> : null,
+              ], { key: 'tg' }),
             ], { key: 'h' }),
             <div key="m" className={sharedStyles.viewMuted}>{gp.summary}</div>,
             gp.kind === 'skill' && gp.skillBody ? (

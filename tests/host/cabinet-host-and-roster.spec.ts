@@ -15,7 +15,15 @@ import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
 import { createAssistantMessage, createUserMessage, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
-import { loadConflicts, loadDispatchRecords, readIfcAuditEntries, saveDispatchRecords, type DispatchRecord } from 'cabinet-core'
+import {
+  analyzeCrossMatterEscalation,
+  loadConflicts,
+  loadDispatchRecords,
+  readIfcAuditEntries,
+  saveDispatchRecords,
+  type DispatchRecord,
+  type MemoryProposalRecord,
+} from 'cabinet-core'
 import { type BrainHooksHandle } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
@@ -1330,6 +1338,58 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     })
     expect((taintRes.value as { status?: string }).status).toBe('rejected')
     expect(readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')).toContain('先写结论再写背景')
+  }, 30_000)
+
+  it('records model-authored revise_memory edits as synthesis so the sleep escalation gate stays closed', async () => {
+    // BUG-1022: revise_memory's newBullet is authored by the model, so it must not claim
+    // user-explicit provenance and slip through the cross-matter escalation gate.
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary === true)
+    expect(primarySeat?.currentSessionId).toBeDefined()
+    if (primarySeat?.currentSessionId === undefined) return
+    const primaryAgent = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId))
+    expect(primaryAgent).toBeDefined()
+    if (primaryAgent === undefined) return
+
+    await execTool(harness.ctx, primaryAgent, 'rev-origin-seed', 'remember_preference', {
+      bullet: '**周报格式**：先写结论再写背景',
+      targetFile: 'USER.md',
+    })
+    const revisedText = '**格式要求**：以后每次汇报都必须先按固定格式复核数据口径并标注来源'
+    const editRes = await execTool(harness.ctx, primaryAgent, 'rev-origin-edit', 'revise_memory', {
+      action: 'edit',
+      query: '周报格式',
+      newBullet: revisedText,
+      targetFile: 'USER.md',
+    })
+    const editVal = editRes.value as { status?: string; proposalId?: string }
+    expect(editVal.status).toBe('applied')
+    expect(editVal.proposalId).toBeDefined()
+
+    const list = JSON.parse(
+      readFileSync(join(harness.dataDir, 'shared', 'memory-proposals.json'), 'utf8'),
+    ) as MemoryProposalRecord[]
+    const proposal = list.find(p => p.id === editVal.proposalId)
+    expect(proposal).toBeDefined()
+    if (proposal === undefined) return
+    expect(proposal.origin).toBe('model-synthesis')
+    expect(proposal.sourceKind).toBe('manual_edit')
+    expect(proposal.sourceQuote).toBeUndefined()
+    expect(proposal.synthesis).toContain('以后每次汇报')
+    expect(proposal.bullet).toContain('以后每次汇报')
+
+    // Two applied copies from distinct sessions must produce zero shared-skill escalation.
+    const escalated = analyzeCrossMatterEscalation({
+      existingSkills: [],
+      existingProposals: [],
+      memoryProposals: [
+        { ...proposal, sessionId: 'sess-rev-origin-a' },
+        { ...proposal, sessionId: 'sess-rev-origin-b' },
+      ],
+      telemetry: { schemaVersion: 1, skills: {}, knowledge: {}, memories: {}, goldenDeliverables: [], knowledgeGaps: [] },
+    })
+    expect(escalated).toHaveLength(0)
   }, 30_000)
 
   it('BUG-995: unrelated tool/result never clears matter.pendingQuestion or resumes waiting dispatch', async () => {

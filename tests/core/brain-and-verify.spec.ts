@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   UNTRUSTED_MAX_IMPORTANCE,
+  MEMORY_MAX_BYTES,
+  MEMORY_MAX_LINES,
   applyMemoryBullet,
   atomicWriteFile,
   bootstrapCabinetHome,
@@ -25,6 +27,7 @@ import {
   extractPendingItems,
   findConflictingLine,
   findProposalForLine,
+  hasUntrustedUrl,
   loadCabinetManifest,
   loadCommitments,
   loadConflicts,
@@ -59,6 +62,7 @@ import {
   transitionCommitment,
   updateCommitmentsMarkdown,
   validateProvenanceSafety,
+  validateMemoryTextSafety,
   type MemoryProposalRecord,
 } from 'cabinet-core'
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -144,6 +148,54 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
     expect(checkMemoryToolMutationSync(memPath, 'edit', {
       old_string: '- line 206\n- line 207\n- line 208\n- line 209\n- line 210',
       new_string: '- consolidated',
+    })).toBeUndefined()
+  })
+
+  it('normalizes CRLF exactly like the edit tool before enforcing the MEMORY.md cap', () => {
+    // BUG-1042: DSH edit normalizes CRLF content and old/new strings to LF before matching, then
+    // restores CRLF. Reading exposed LF text, so an LF old_string matched on disk but not in the guard.
+    const dir = makeTemp()
+    const crlfLines = ['# MEMORY', ...Array.from({ length: 10 }, (_, i) => `- item ${i}`)]
+    const crlf = `${crlfLines.join('\r\n')}\r\n`
+    const crlfPath = join(dir, 'MEMORY.md')
+    writeFileSync(crlfPath, crlf, 'utf8')
+
+    const tooMany = ['# MEMORY', ...Array.from({ length: 250 }, (_, i) => `- added ${i}`)].join('\n')
+    expect(checkMemoryToolMutationSync(crlfPath, 'edit', {
+      old_string: '# MEMORY\n- item 0\n- item 1',
+      new_string: tooMany,
+    })).toContain('[拒绝原因]')
+
+    // LF twin: same verdict, so the guard no longer depends on on-disk line endings.
+    const lfDir = join(dir, 'lf')
+    mkdirSync(lfDir)
+    const lfPath = join(lfDir, 'MEMORY.md')
+    writeFileSync(lfPath, `${crlfLines.join('\n')}\n`, 'utf8')
+    expect(checkMemoryToolMutationSync(lfPath, 'edit', {
+      old_string: '# MEMORY\n- item 0\n- item 1',
+      new_string: tooMany,
+    })).toContain('[拒绝原因]')
+
+    // Byte headroom: a write stays under 25 KB in LF but DSH restores the file to CRLF, which
+    // pushes the real bytes over the cap. The guard must measure the bytes actually written.
+    const byteDir = join(dir, 'bytes')
+    mkdirSync(byteDir)
+    const bytePath = join(byteDir, 'MEMORY.md')
+    writeFileSync(bytePath, crlf, 'utf8')
+    const wide = Array.from({ length: 187 }, () => `- ${'x'.repeat(133)}`).join('\n')
+    const nextLf = `${crlfLines.join('\n')}\n`.replace('- item 0', wide)
+    expect(nextLf.split('\n').length - 1).toBeLessThanOrEqual(MEMORY_MAX_LINES)
+    expect(Buffer.byteLength(nextLf, 'utf8')).toBeLessThanOrEqual(MEMORY_MAX_BYTES)
+    expect(Buffer.byteLength(nextLf.replaceAll('\n', '\r\n'), 'utf8')).toBeGreaterThan(MEMORY_MAX_BYTES)
+    expect(checkMemoryToolMutationSync(bytePath, 'edit', {
+      old_string: '- item 0',
+      new_string: wide,
+    })).toContain('[拒绝原因]')
+
+    // An in-bounds CRLF edit is still allowed (the fix must not turn into an all-CRLF denial).
+    expect(checkMemoryToolMutationSync(crlfPath, 'edit', {
+      old_string: '- item 5',
+      new_string: '- item 5 updated',
     })).toBeUndefined()
   })
 
@@ -1028,5 +1080,28 @@ describe('consolidation and commitments ledger', () => {
       maxChars: 14_000,
     })
     expect(snap).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+  })
+
+  it('treats single-label protocol-relative hosts as untrusted URLs in memory text (BUG-1078)', () => {
+    for (const text of [
+      '见 //intranet/x',
+      '见 //user@intranet/x',
+      '见 //intranet:8080/x',
+      '见 //intranet/secret',
+      '见 //例え.local/',
+      '见 //例え.com/x',
+      '见 //intranet。',
+      '见 //intranet。 请查',
+    ]) {
+      expect(hasUntrustedUrl(text), text).toBe(true)
+      expect(validateMemoryTextSafety(text, { untrustedContext: true }), text)
+        .toBe('Untrusted context memory proposals may not embed raw URLs.')
+      expect(normalizeMemoryBullet(`- ${text}`, { untrustedContext: true }).ok, text).toBe(false)
+    }
+    // Scheme and comment controls.
+    expect(hasUntrustedUrl('见 https://intranet/x')).toBe(true)
+    expect(hasUntrustedUrl('见 // TODO: review later')).toBe(false)
+    expect(hasUntrustedUrl('plain preference')).toBe(false)
+    expect(normalizeMemoryBullet('plain preference', { untrustedContext: true }).ok).toBe(true)
   })
 })

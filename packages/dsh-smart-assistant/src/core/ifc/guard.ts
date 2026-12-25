@@ -20,8 +20,6 @@ import {
 import { resolveEffectiveCapabilities } from '../roster/capabilities.ts'
 import type { SeatSpec } from '../roster/types.ts'
 import {
-  PROTOCOL_RELATIVE_HOST_PATTERN,
-  PROTOCOL_RELATIVE_HOST_RE,
   SENSITIVE_USER_ENTRIES,
   URL_INVISIBLE_CHARS_RE,
   credentialSegmentOf,
@@ -33,10 +31,11 @@ import {
   scanUrlArgs,
   isForbiddenAuthorizedDir,
   isInsideDir,
+  isProtocolRelativeUrl,
   isSensitiveEnvBasename,
   resolveCanonicalSync,
 } from './paths.ts'
-import { checkWebUrlSsrfSync } from './ssrf.ts'
+import { checkWebUrlSsrfSync, parseSsrfUrl } from './ssrf.ts'
 import {
   EXTERNAL_WEB_TOOLS,
   HOST_OWN_TOOLS,
@@ -118,22 +117,47 @@ const ABOUT_BLANK_URL = 'about:blank'
 /** Browser/local/executable URI schemes always rejected even for custom MCP resources. */
 const FORBIDDEN_RESOURCE_SCHEME_RE = /^(?:file|view-source|javascript|data|vbscript|gophers?|dict|ldaps?):/u
 const OUTBOUND_NETWORK_SCHEME_RE = new RegExp(
-  `^(?:(?:https?|wss?|s?ftp|ftps|gophers?|dict|ldaps?):|${PROTOCOL_RELATIVE_HOST_PATTERN})`,
+  '^(?:https?|wss?|s?ftp|ftps|gophers?|dict|ldaps?):',
   'iu',
 )
 const CUSTOM_RESOURCE_SCHEME_RE = /^[a-z][a-z0-9+.-]*:(?:\/\/)?\S+$/u
 
-/** Normalize `http(s):`, `ws(s):`, `ftp(s):`, `sftp:`, and `//host` URLs into `http(s)://` for SSRF checks (BUG-894, BUG-960). */
+/** Build a checkable `https://` candidate that keeps the host WHATWG parsed from the original. */
+function ssrfCandidateFromParsedUrl(parsed: URL): string {
+  const credentials = parsed.username !== '' || parsed.password !== ''
+    ? `${parsed.username}${parsed.password !== '' ? `:${parsed.password}` : ''}@`
+    : ''
+  return `https://${credentials}${parsed.host}/`
+}
+
+/** Normalize `http(s):`, `ws(s):`, `ftp(s):`, `sftp:`, and `//host` URLs into `http(s)://` for SSRF checks (BUG-894, BUG-960, BUG-1023, BUG-1024). */
 export function toSsrfCheckCandidate(rawUrl: string): string | undefined {
   const cleaned = rawUrl.replace(URL_INVISIBLE_CHARS_RE, '').trim()
+  if (cleaned.startsWith('//')) {
+    // Let WHATWG normalize the authority (IDN / fullwidth / percent / underscore / userinfo) and
+    // keep that exact spelling for `checkWebUrlSsrfSync`, which owns the host verdict.
+    return isProtocolRelativeUrl(cleaned) ? `https:${cleaned}` : undefined
+  }
   const schemeMatch = /^(https?|wss?|s?ftp|ftps):(.*)$/iu.exec(cleaned)
   if (schemeMatch !== null) {
     const scheme = (schemeMatch[1] ?? '').toLowerCase()
-    const rest = (schemeMatch[2] ?? '').replace(/^[/\\]+/u, '')
     if (scheme === 'http' || scheme === 'https') return cleaned
-    return `${scheme === 'ws' || scheme === 'ftp' ? 'http' : 'https'}://${rest}`
+    // BUG-1023: `ftps`/`sftp` are non-special schemes. Rewriting them to `https:` changes the
+    // special-scheme authority grammar (a backslash leaves userinfo), so a URL whose parsed host
+    // is 127.0.0.1 could be re-parsed with host evil.com. Check the host of the ORIGINAL spelling.
+    const parsedOriginal = parseSsrfUrl(cleaned)
+    if (parsedOriginal !== undefined && parsedOriginal.hostname !== '') {
+      return ssrfCandidateFromParsedUrl(parsedOriginal)
+    }
+    // Single-slash forms (`ftp:127.0.0.1/x`, `ftps:127.0.0.1/x`) carry no authority for WHATWG;
+    // normalize the slash spelling and let https parse the host.
+    const rest = (schemeMatch[2] ?? '').replace(/^[/\\]+/u, '')
+    if (rest === '') return undefined
+    const normalized = parseSsrfUrl(`https://${rest}`)
+    return normalized !== undefined && normalized.hostname !== ''
+      ? ssrfCandidateFromParsedUrl(normalized)
+      : undefined
   }
-  if (PROTOCOL_RELATIVE_HOST_RE.test(cleaned)) return `https:${cleaned}`
   return undefined
 }
 
@@ -344,7 +368,7 @@ export function checkHardGuardSync(
     })
   }
   const hasHttpUrlArg = toolName.startsWith('mcp__')
-    && urlScan.values.some(u => OUTBOUND_NETWORK_SCHEME_RE.test(normalizeUrlCandidate(u)))
+    && urlScan.values.some(u => OUTBOUND_NETWORK_SCHEME_RE.test(normalizeUrlCandidate(u)) || isProtocolRelativeUrl(u))
 
   // 3b. Dual-mounted Lite-IFC session taint enforcement (BUG-620 + BUG-638 + requiresCleanOrigin backstop)
   if (ctx.sessionTaint !== undefined) {
@@ -498,7 +522,9 @@ export function checkHardGuardSync(
 
   // 5. Path checks for path-bearing tools (with omitted path defaulting to sessionCwd!)
   const keyedPathArgs = extractToolPathArgs(toolName, args, ctx.sessionCwd)
-  const declaredScan = isMcpTool ? extractDeclaredPathArgs(args, policyDecision.pathArgs) : { values: [] as readonly string[] }
+  // BUG-1026: ToolPolicy.pathArgs is documented for ANY tool; gating it on `mcp__*` silently
+  // dropped a principal's declared path keys on non-MCP tools.
+  const declaredScan = extractDeclaredPathArgs(args, policyDecision.pathArgs)
   if (declaredScan.error !== undefined) {
     return formatThreePartRefusal({
       reason: `工具 ${toolName}：${declaredScan.error}。`,

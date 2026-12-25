@@ -11,6 +11,7 @@
 import yaml from 'yaml'
 
 const HEX40_RE = /^[0-9a-f]{40}$/u
+const HEX64_RE = /^[0-9a-f]{64}$/u
 const FLOATING_MODEL_ALIASES = new Set([
   'latest',
   'auto',
@@ -144,6 +145,9 @@ export function auditEvalConfigText(rawYaml: string): EvalConfigAuditResult {
     if (typeof pins.prompt_sha !== 'string' || !HEX40_RE.test(pins.prompt_sha)) {
       problems.push(`pins.prompt_sha must be a pinned 40-char lowercase git SHA (got ${JSON.stringify(pins.prompt_sha)})`)
     }
+    if (typeof pins.dataset_sha !== 'string' || !HEX64_RE.test(pins.dataset_sha)) {
+      problems.push('pins.dataset_sha must be a pinned 64-char lowercase sha256 of checks/eval/cases/*.yaml')
+    }
     if (typeof pins.model_id !== 'string' || pins.model_id.trim() === '') {
       problems.push('pins.model_id must be a non-empty snapshot model id')
     } else {
@@ -273,6 +277,24 @@ function validateRubricCheckShape(caseId: string, milestoneId: string, check: Re
   if ((checkType === 'tool_called' || checkType === 'tool_not_called') && (typeof check.name !== 'string' || check.name.trim() === '')) {
     problems.push(`case "${caseId}" milestone "${milestoneId}" (${checkType}) missing non-empty tool name`)
   }
+  // A positive milestone with a zero threshold is vacuous: an empty trace passes it, so a
+  // negative_control can score 1 on a no-op (BUG-1036 / review F1).
+  const positiveThresholds: ReadonlyArray<readonly [string, string]> = [
+    ['non_empty_response', 'minChars'],
+    ['tool_called', 'minCount'],
+    ['matters_count_gte', 'min'],
+  ]
+  for (const [positiveType, key] of positiveThresholds) {
+    if (checkType !== positiveType) continue
+    const raw = check[key]
+    if (raw === undefined) continue
+    const value = Number(raw)
+    if (!Number.isFinite(value) || value < 1) {
+      problems.push(
+        `case "${caseId}" milestone "${milestoneId}" (${checkType}) has a vacuous ${key}=${JSON.stringify(raw)} — positive milestones need a threshold >= 1`,
+      )
+    }
+  }
 }
 
 /**
@@ -284,7 +306,13 @@ export const EVAL_PROMPT_WATCH_PATHS: readonly string[] = [
   'packages/dsh-smart-assistant/presets/',
   'packages/dsh-smart-assistant/packs/',
   'packages/dsh-smart-assistant/src/core/brain/',
-  'packages/dsh-smart-assistant/src/host/brain-hooks.ts',
+  'packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts',
+  'packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts',
+  'packages/dsh-smart-assistant/src/core/roster/',
+  // Model-visible tool descriptions, system-prompt/assemble filters and tool registration live in
+  // host modules too (BUG-1063). Watching the whole host tree is deliberately conservative: a
+  // stale pin costs one eval refresh; a missed prompt surface invalidates the evidence silently.
+  'packages/dsh-smart-assistant/src/host/',
 ]
 
 const EXAM_LEAKAGE_WORD_RE = /\b(?:eval|benchmark|judge|rubric|score|candidate)\b/iu
@@ -332,6 +360,22 @@ export function evalPinStalenessProblems(input: {
     )
   }
   return problems
+}
+
+/**
+ * The eval dataset is itself part of the ruler: if `checks/eval/cases/*.yaml` change without
+ * refreshing `pins.dataset_sha`, the pin says "fresh" over edited cases (BUG-1065).
+ */
+export function evalDatasetShaProblems(
+  pins: Readonly<Record<string, unknown>>,
+  actualSha: string,
+): string[] {
+  const pinned = typeof pins.dataset_sha === 'string' ? pins.dataset_sha : ''
+  if (pinned === actualSha) return []
+  return [
+    `pins.dataset_sha (${pinned.slice(0, 8) || 'missing'}) does not match the current checks/eval/cases/*.yaml digest `
+    + `(${actualSha.slice(0, 8)}) — refresh the dataset pin or revert the case edit`,
+  ]
 }
 
 /**
@@ -440,6 +484,22 @@ export function auditEvalCases(
       })
       if (!hasNegativeAssertion) {
         problems.push(`negative_control case "${id}" must assert at least one tool_not_called or workspace_clean milestone`)
+      }
+      // A negative control must also prove the model did the positive job. Without a positive
+      // milestone, an empty trace (no response, no tool calls, no writes) passes every negative
+      // assertion and scores 1 — violating docs/testing.md's "No-op must FAIL" rule (BUG-1036).
+      const nonPositiveTypes = new Set([
+        'tool_not_called', 'workspace_clean', 'response_excludes', 'matters_count_lte', 'response_max_chars',
+      ])
+      const hasPositiveAssertion = milestones.some((m) => {
+        const chk = isRecord(m.check) ? m.check : {}
+        return typeof chk.type === 'string' && !nonPositiveTypes.has(chk.type)
+      })
+      if (!hasPositiveAssertion) {
+        problems.push(
+          `negative_control case "${id}" must include a positive milestone (e.g. non_empty_response / response_matches_any) `
+          + 'so a no-op trace cannot pass',
+        )
       }
       const turns = Array.isArray(raw.turns) ? raw.turns.filter(isRecord) : []
       for (const turn of turns) {

@@ -138,6 +138,7 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
     if (anchor === undefined || used.has(i)) continue
     const cluster = [anchor.sample]
     const distinctSessions = new Set<string>([anchor.sample.sessionId])
+    const clusterIndices = [i]
     used.add(i)
     for (let j = i + 1; j < tokenized.length; j += 1) {
       const cand = tokenized[j]
@@ -145,10 +146,17 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
       if (jaccardSimilarity(anchor.tokens, cand.tokens) >= 0.4) {
         cluster.push(cand.sample)
         distinctSessions.add(cand.sample.sessionId)
+        clusterIndices.push(j)
         used.add(j)
       }
     }
-    if (distinctSessions.size < 2) continue
+    if (distinctSessions.size < 2) {
+      // BUG-1046: a same-session cluster used to keep its `used` marks, so those samples could
+      // never anchor or join a later cross-session cluster (input-order-dependent silent loss).
+      // Only a cluster that actually crosses sessions may consume its samples.
+      for (const idx of clusterIndices) used.delete(idx)
+      continue
+    }
 
     const canonicalRule = cluster[cluster.length - 1]?.text ?? ''
     const slug = slugifySkillName(canonicalRule.slice(0, 40), 'habit')

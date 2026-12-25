@@ -13,10 +13,12 @@ import {
   TurnCircuitBreaker,
   WriteApproverState,
   checkHardGuardSync,
+  checkWebUrlSsrfSync,
   classifyMcpToolName,
   compileToolPolicySnapshot,
   detectSensitiveBriefPayload,
   detectSilentMcpFailure,
+  evaluateCrossSeatTransfer,
   formatBoundedDispatchReply,
   isUrlCoveredByOutboundProxy,
   looksLikeLocalPath,
@@ -25,6 +27,7 @@ import {
   runOfflineCalc,
   scanUrlArgs,
   serializeCircuitArgsKey,
+  toSsrfCheckCandidate,
   type HardGuardContext,
   type SeatSpec,
 } from 'cabinet-core'
@@ -263,8 +266,15 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
       expect(checkHardGuardSync(baseCtx, 'mcp__notes__query', { endpoint: url }), `bare:${url}`).toContain('[拒绝原因]')
     }
 
-    // False-positive controls: plain code comments remain non-URLs and allowed.
-    for (const text of ['//comment', '// TODO: review later', '//note/path', '//@ts-ignore']) {
+    // BUG-1024 (contract §1.1 wins): a bare single-label protocol-relative token is now parsed as a
+    // host, because the same shape is the `//intranet/secret` bypass. Single-label hosts are
+    // hard-rejected, so comment-shaped tokens without whitespace fail closed. A real comment still
+    // starts with `// ` and stays non-URL prose.
+    for (const text of ['//comment', '//note/path', '//@ts-ignore']) {
+      expect(scanUrlArgs({ body: text }).values, text).toEqual([text])
+      expect(checkHardGuardSync(taintedCtx, 'mcp__notes__query', { body: text }), text).toContain('[拒绝原因]')
+    }
+    for (const text of ['// TODO: review later', '// comment about the deal']) {
       expect(scanUrlArgs({ body: text }).values, text).toEqual([])
       expect(checkHardGuardSync(taintedCtx, 'mcp__notes__query', { body: text }), text).toBeUndefined()
     }
@@ -701,5 +711,139 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     expect(res.kind).toBe('escaped')
     // Absent dataDir continues to return ok([]).
     expect(readJsonArrayLedger(join(root, 'does-not-exist'), 'shared/matters.json', 'matters.json')).toEqual({ kind: 'ok', value: [] })
+  })
+})
+
+describe('IFC SSRF authority normalization invariants (BUG-1023, BUG-1024)', () => {
+  const urlGuardCtx = (): HardGuardContext => {
+    const root = mkS2Temp('ifc-url-')
+    const dshHome = join(root, 'dsh')
+    const dataDir = join(dshHome, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const confDir = join(dataDir, 'shared', 'confidential')
+    for (const d of [dshHome, dataDir, deskDir, confDir]) mkdirSync(d, { recursive: true })
+    return {
+      dshHome,
+      userHome: join(root, 'home'),
+      dataDir,
+      deskDir,
+      confidentialDir: confDir,
+      seat: mkS2Seat('chief', 'cabinet-general'),
+      sessionCwd: deskDir,
+      toolPolicy: compileToolPolicySnapshot({
+        companionSources: [{
+          sourceId: 'notes',
+          rules: [{ id: 'notes', match: 'mcp__notes__*', allowedTiers: ['cabinet-general'], risk: 'read' }],
+        }],
+      }),
+    }
+  }
+
+  it('checks the WHATWG host of non-http schemes instead of re-parsing a scheme-swapped URL', () => {
+    const ctx = urlGuardCtx()
+    for (const url of [
+      'ftps://evil.com\\@127.0.0.1/',
+      'sftp://evil.com\\@127.0.0.1/',
+      'ftps://evil.com\\@localhost/',
+      'sftp://evil.com\\@[::1]/',
+    ]) {
+      const whatwgHost = new URL(url).hostname
+      const candidate = toSsrfCheckCandidate(url)
+      expect(candidate, url).toBeDefined()
+      // The invariant: the candidate must name the SAME host the URL parser resolves the
+      // original spelling to. Swapping `ftps:` to `https:` changes special-scheme parsing and
+      // moves a backslash-containing userinfo out of the authority.
+      expect(new URL(candidate!).hostname, url).toBe(whatwgHost)
+      expect(checkWebUrlSsrfSync(candidate!), url).toBeDefined()
+      expect(checkHardGuardSync(ctx, 'mcp__notes__query', { endpoint: url }), url).toContain('[拒绝原因]')
+    }
+    // A public host survives the normalization and stays allowed.
+    const publicCandidate = toSsrfCheckCandidate('ftps://public.example.com/file')
+    expect(publicCandidate).toBeDefined()
+    expect(new URL(publicCandidate!).hostname).toBe('public.example.com')
+    expect(checkHardGuardSync(ctx, 'mcp__notes__query', { endpoint: 'ftps://public.example.com/file' })).toBeUndefined()
+  })
+
+  it('normalizes protocol-relative hosts through WHATWG (IDN, fullwidth, percent, underscore, multi-@, backslash)', () => {
+    const ctx = urlGuardCtx()
+    for (const url of [
+      '//例え.local/',
+      '//my_host/',
+      '//127。0。0。1/',
+      '//１２７.０.０.１/',
+      '//%31%32%37.0.0.1/',
+      '//a@b@127.0.0.1/',
+      '//@127.0.0.1/secret',
+      '//127.0.0.1\\secret',
+      '//intranet/secret',
+      '//user@intranet/x',
+    ]) {
+      const candidate = toSsrfCheckCandidate(url)
+      expect(candidate, url).toBeDefined()
+      expect(new URL(candidate!).hostname, url).toBe(new URL(`https:${url}`).hostname)
+      expect(checkWebUrlSsrfSync(candidate!), url).toBeDefined()
+      expect(scanUrlArgs({ endpoint: url }).values, url).toEqual([url])
+      expect(scanUrlArgs({ note: url }).values, url).toEqual([url])
+      expect(checkHardGuardSync(ctx, 'mcp__notes__query', { endpoint: url }), url).toContain('[拒绝原因]')
+      expect(checkHardGuardSync(ctx, 'mcp__notes__query', { note: url }), url).toContain('[拒绝原因]')
+    }
+  })
+})
+
+describe('Cross-seat brief path variants (BUG-1039)', () => {
+  it('detects $HOME / %USERPROFILE% / /root and bare credential segments in outbound briefs', () => {
+    const briefs = [
+      'read $HOME/.ssh/id_rsa',
+      'read ${HOME}/.ssh/id_rsa',
+      'read %USERPROFILE%\\.ssh\\id_rsa',
+      'read ~/.npmrc',
+      'read ~/.netrc',
+      'read ~/.pypirc',
+      'read ~/.config/gh/hosts.yml',
+      'read $HOME/.config/gh/hosts.yml',
+      'read %USERPROFILE%\\.config\\gh\\hosts.yml',
+      'read /root/.ssh/id_rsa',
+      'read .ssh/id_rsa',
+      'read .npmrc',
+      'read .netrc',
+      'read .pypirc',
+      'read $HOME/.npmrc',
+    ]
+    for (const brief of briefs) {
+      expect(detectSensitiveBriefPayload(brief), brief).toBe('restricted-path')
+    }
+    // False-positive controls keep working.
+    for (const brief of [
+      'Compare public pricing of Acme vs Beta',
+      'See .env.example for placeholder keys',
+      'Check my.envelope naming rule',
+    ]) {
+      expect(detectSensitiveBriefPayload(brief), `clean:${brief}`).toBeUndefined()
+    }
+
+    const fromSeat = mkS2Seat('chief', 'cabinet-general', { canConsult: ['research'] })
+    const toSeat = mkS2Seat('research', 'cabinet-external')
+    const fromTaint = { untrustedInput: false, confidentialRead: false, untrustedSources: [], confidentialSources: [] }
+    for (const brief of [
+      'please read $HOME/.ssh/id_rsa',
+      'please read ~/.npmrc',
+      'please read /root/.ssh/id_rsa',
+      'please read ~/.config/gh/hosts.yml',
+      'please read $HOME/.config/gh/hosts.yml',
+      'please read %USERPROFILE%\\.config\\gh\\hosts.yml',
+    ]) {
+      expect(
+        evaluateCrossSeatTransfer({ fromSeat, fromTaint, toSeat, brief, contextFiles: [] }),
+        brief,
+      ).toMatchObject({ kind: 'ask' })
+    }
+    // The clean-query fast path still exists for an ordinary public request.
+    expect(evaluateCrossSeatTransfer({
+      fromSeat,
+      fromTaint,
+      toSeat,
+      brief: 'Compare public pricing of Acme vs Beta',
+      contextFiles: [],
+    })).toMatchObject({ kind: 'allow', cleanQuery: true })
   })
 })

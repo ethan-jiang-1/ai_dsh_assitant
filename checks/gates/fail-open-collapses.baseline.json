@@ -30,8 +30,7 @@
     "ca6897b52c3400c0a2f864e9876385f590bdad89538c36134f2cc01282f0eff3": 1
   },
   "packages/dsh-smart-assistant/src/core/verify/reader.ts": {
-    "07a61ff7bca7b67ab48e237daa1da3c7456e62e2b7685e0bdfe7888815565864": 1,
-    "cbf7a06ed25c55d543d5b688608ede87944efecbf2838b1bbca84e09530d0837": 1
+    "07a61ff7bca7b67ab48e237daa1da3c7456e62e2b7685e0bdfe7888815565864": 1
   },
   "packages/dsh-smart-assistant/src/host/brain-hooks.ts": {
     "2abd5f483985e1d2b5927ac0dee17131e78d2e6e38de9f5c10f05b5c4fa14b06": 2,
@@ -50,7 +49,6 @@
   },
   "packages/dsh-smart-assistant/src/host/growth-coordinator.ts": {
     "01c5bf99a34564fffac6f885eab641489c6e6d3ca8db514e693349c9c1533f0b": 1,
-    "0ab3ae9d1d1554bf31d2fd84343ed9583982cf6b411bd8a1294b6b2e505ae106": 1,
     "797f49fe1ed21aebf7b7f0fada7e3d6fcb488ef7d2bd023ea0414507b07252cf": 1
   },
   "packages/dsh-smart-assistant/src/host/host-fs-gateway.ts": {

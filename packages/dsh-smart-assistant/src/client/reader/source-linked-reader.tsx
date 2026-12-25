@@ -306,6 +306,11 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
           ) : null}
         </div>
       ) : null}
+      {reader.contentTruncated === true ? (
+        <div className={sharedStyles.cabNotice} role="status" data-testid="dsha-reader-content-truncated">
+          <span>{t('内容已截断：这里只显示前 262,144 字符的预览，请打开原文件查看完整内容。', 'Content truncated: only the first 262,144 characters are shown. Open the original file for the full content.')}</span>
+        </div>
+      ) : null}
       {!wideView && hasEvidence ? (
         <div className={styles.readerTabs} role="tablist" aria-label={t('阅读器视图', 'Reader views')}>
           {tabBtn(pane === 'summary', 'dsha-reader-tab-summary', () => { selectPane('summary') }, t('核验结论与事实', 'Facts & Conclusions'))}

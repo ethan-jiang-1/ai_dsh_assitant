@@ -13,6 +13,7 @@ import { fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
+import { clearCabinetToast } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/contract/ids'
 import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/conversation/ambient-dock'
 import {
@@ -466,5 +467,69 @@ describe('V6 Slice 2 growth client slots', () => {
     // A knowledge receipt cannot be reverted server-side, so it offers no undo button.
     expect(hubView.queryByTestId('dsha-memhub-growth-revert-gp-applied-kb')).toBeNull()
     hubView.unmount()
+  })
+
+  it('ambient dock requires a second click before approving a prune growth proposal', async () => {
+    const growthPosts: Array<Record<string, unknown>> = []
+    const prune = {
+      id: 'gp-prune-1', kind: 'prune', origin: 'sleep-prune', status: 'pending',
+      createdAt: '2026-12-24T00:00:00Z', targetScope: 'shared',
+      title: '瘦身建议：周报模板', summary: '超过 60 天未被调用，建议归档以保持提示词清爽',
+      untrustedContext: false, evidence: ['hits=0'], skillSlug: 'weekly-report',
+    }
+    const fetchMock = async (input: string, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (input.startsWith('api/cabinet.state')) {
+        return makeJsonResponse({
+          ok: true, dataDir: '/tmp/cab', deskDir: '/tmp/cab/desk',
+          manifest: {
+            schemaVersion: 1, revision: 1,
+            seats: [{ id: 'chief', primary: true, displayName: 'Chief', roleSummary: 'Lead', preset: 'cabinet-general', clearance: 'confidential', badge: 'C', color: '#0f766e', canDispatch: true, canConsult: [], skills: [], authorizedDirs: [], currentSessionId: 's-1' }],
+          },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+          memoryProposals: [], growthProposals: [prune],
+        })
+      }
+      if (input === 'api/cabinet.growth' && body.action === 'resolve') {
+        growthPosts.push(body)
+        return makeJsonResponse({ ok: true, growthProposals: [] })
+      }
+      return makeJsonResponse({ ok: true })
+    }
+    const store = new CabinetClientStore(fetchMock)
+    await store.refresh()
+    const Dock = createAmbientDock({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Dock, { sessionId: 's-1' }))
+    try {
+      await waitFor(() => { expect(view.getByTestId('dsha-dock-growth-confirm')).toBeTruthy() })
+      expect(view.getByTestId('dsha-dock-growth-confirm').textContent).toBe('批准')
+      fireEvent.click(view.getByTestId('dsha-dock-growth-confirm'))
+      await waitFor(() => {
+        expect(view.getByTestId('dsha-dock-growth-confirm').textContent).toContain('再次点击确认删除')
+      })
+      expect(growthPosts).toHaveLength(0)
+      fireEvent.click(view.getByTestId('dsha-dock-growth-confirm'))
+      await waitFor(() => { expect(growthPosts).toHaveLength(1) })
+      expect(growthPosts[0]).toMatchObject({ action: 'resolve', id: 'gp-prune-1', decision: 'confirm' })
+    } finally {
+      view.unmount()
+      clearCabinetToast()
+    }
+  })
+
+  it('keeps the growthProposalsError flag in sync with growthOp responses', async () => {
+    let error = true
+    const store = new CabinetClientStore(async (input) => {
+      if (input === 'api/cabinet.growth') {
+        return makeJsonResponse({ ok: true, growthProposals: [], growthProposalsError: error })
+      }
+      return makeJsonResponse({ ok: true })
+    })
+    await store.growthOp({ action: 'feedback', kind: 'skills', key: 'x' })
+    expect(store.getSnapshot().growthProposals).toEqual([])
+    expect(store.getSnapshot().growthProposalsError).toBe(true)
+    error = false
+    await store.growthOp({ action: 'feedback', kind: 'skills', key: 'x' })
+    expect(store.getSnapshot().growthProposalsError).toBe(false)
   })
 })

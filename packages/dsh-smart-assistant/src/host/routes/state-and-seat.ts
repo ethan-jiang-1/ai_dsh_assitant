@@ -478,7 +478,9 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
 
   const reconcileError = roster.getReconcileError()
   const growth = ctx.get('cabinetGrowth')
-  const growthProposals = toGrowthProposalViews(growth?.getActiveProposals() ?? [])
+  // BUG-1061: corrupt growth-proposals.json must surface growthProposalsError, not an empty list.
+  const growthProposalView = growth?.getActiveProposalsView()
+  const growthProposals = toGrowthProposalViews(growthProposalView?.proposals ?? [])
   const growthTelemetry = growth?.getTelemetry()
   const brainBoundary = openBrainBoundary(host, false)
   const userRead = readBrainFile(brainBoundary, 'USER.md')
@@ -519,6 +521,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     ...(dreamStatus !== undefined ? { dreamStatus } : {}),
     recentMemoryApplies,
     growthProposals,
+    ...(growthProposalView?.error === true ? { growthProposalsError: true } : {}),
     ...(growthTelemetry !== undefined ? { growthTelemetry } : {}),
     inboxArrivals,
     ...(ignoredInboxFiles.length > 0 ? { ignoredInboxFiles } : {}),

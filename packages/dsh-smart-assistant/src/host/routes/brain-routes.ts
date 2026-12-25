@@ -28,6 +28,7 @@ import {
   sanitizeCommitmentText,
   saveConflicts,
   saveMemoryProposals,
+  scanMarkdownLines,
   updateCommitmentsMarkdown,
   type MemoryApplyRecord,
   type MemoryProposalRecord,
@@ -694,9 +695,14 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
   const confidentialContext = sessionTaint.confidentialRead
     || liveAgentPreset === 'cabinet-sealed'
     || boundSeatPreset === 'cabinet-sealed'
+  // BUG-1050: strip fenced code through the shared CommonMark line scanner so tilde fences and
+  // variable-length (4+) backtick fences are honoured instead of a triple-backtick regex.
+  const unfenced = scanMarkdownLines(rawText)
+    .filter(entry => !entry.inFence)
+    .map(entry => entry.raw)
+    .join('\n')
   // BUG-422: preserve `[label](url)` link text as `label` and strip untrusted bare URLs before normalization.
-  const withoutLinks = rawText
-    .replace(/```[\s\S]*?```/gu, ' ')
+  const withoutLinks = unfenced
     .replace(/\[([^\]]*)\]\([^)]*\)?/gu, '$1')
   const sanitized = untrustedContext
     ? withoutLinks.replace(/(?:https?:\/\/|www\.)\S+/giu, ' ')

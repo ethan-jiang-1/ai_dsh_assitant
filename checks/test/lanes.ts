@@ -447,12 +447,80 @@ export function testDirectiveProblems(rel: string, text: string): string[] {
   if (/\bvi\s*\.\s*retryTimes\s*\(/.test(code)) {
     problems.push(`${rel}: forbids vi.retryTimes() — fix the flake or diagnose with --repeat instead (docs/testing.md §八)`)
   }
-  const retryOptRe = /\b(?:describe|suite|it|test)\s*\([^)]*\{[^}]*\b(?:retry|retries)\s*:\s*([1-9]\d*)\b/gu
-  for (const match of code.matchAll(retryOptRe)) {
-    problems.push(
-      `${rel}: forbids test-level retry (${match[1]}) — fix the flake or diagnose with --repeat instead (docs/testing.md §八)`,
-    )
+  // Chainable TestAPI (`it.each(...)`, `test.for(...)`, `it.concurrent(...)`) puts the options
+  // object after the title, so a regex anchored on `it(` misses it (BUG-1014). Walk the AST and
+  // look for any call rooted at describe/suite/it/test whose direct arguments include an object
+  // literal with a positive integer `retry`/`retries`.
+  const retrySource = ts.createSourceFile(
+    rel,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  )
+  const rootedAtTestCall = (expr: ts.Expression): boolean => {
+    let current: ts.Expression = expr
+    for (;;) {
+      if (ts.isIdentifier(current)) {
+        return current.text === 'describe' || current.text === 'suite' || current.text === 'it' || current.text === 'test'
+      }
+      if (ts.isPropertyAccessExpression(current)) { current = current.expression; continue }
+      if (ts.isCallExpression(current)) { current = current.expression; continue }
+      return false
+    }
   }
+  const unwrapRetryValue = (expr: ts.Expression): ts.Expression => {
+    let current = expr
+    for (;;) {
+      if (
+        ts.isParenthesizedExpression(current)
+        || ts.isAsExpression(current)
+        || ts.isSatisfiesExpression(current)
+        || ts.isNonNullExpression(current)
+      ) {
+        current = current.expression
+        continue
+      }
+      return current
+    }
+  }
+  const positiveRetryCount = (expr: ts.Expression): number | undefined => {
+    const value = unwrapRetryValue(expr)
+    if (!ts.isNumericLiteral(value)) return undefined
+    const count = Number(value.text)
+    return Number.isInteger(count) && count > 0 ? count : undefined
+  }
+  const retryOptionObjects = new Map<string, ts.ObjectLiteralExpression>()
+  const collectRetryOptionObjects = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
+      const init = unwrapRetryValue(node.initializer)
+      if (ts.isObjectLiteralExpression(init)) retryOptionObjects.set(node.name.text, init)
+    }
+    ts.forEachChild(node, collectRetryOptionObjects)
+  }
+  collectRetryOptionObjects(retrySource)
+  const visitRetry = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && rootedAtTestCall(node.expression)) {
+      for (const argument of node.arguments) {
+        const unwrapped = unwrapRetryValue(argument)
+        const optionObject = ts.isIdentifier(unwrapped) ? retryOptionObjects.get(unwrapped.text) : unwrapped
+        if (optionObject === undefined || !ts.isObjectLiteralExpression(optionObject)) continue
+        for (const property of optionObject.properties) {
+          if (!ts.isPropertyAssignment(property)) continue
+          const name = ts.isIdentifier(property.name) ? property.name.text : undefined
+          if (name !== 'retry' && name !== 'retries') continue
+          const count = positiveRetryCount(property.initializer)
+          if (count !== undefined) {
+            problems.push(
+              `${rel}: forbids test-level retry (${count}) — fix the flake or diagnose with --repeat instead (docs/testing.md §八)`,
+            )
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visitRetry)
+  }
+  visitRetry(retrySource)
   return problems
 }
 
@@ -554,4 +622,25 @@ export function assetDisciplineProblems(
     }
   }
   return problems
+}
+
+/**
+ * The asset-discipline baseline is a ratchet; deleting it must not switch the ratchet off.
+ * The default repo root must always carry the baseline (BUG-1015). A `--root` test workspace may
+ * omit it because those workspaces intentionally build tiny fixtures.
+ */
+export function missingAssetDisciplineBaselineProblems(input: {
+  readonly baselineExists: boolean
+  readonly usingDefaultRoot: boolean
+}): string[] {
+  if (input.baselineExists || !input.usingDefaultRoot) return []
+  return [
+    'checks/test/asset-discipline.baseline.json is missing — the asset-discipline ratchet must not silently switch off; '
+      + 'restore the baseline (docs/testing.md §五.2)',
+  ]
+}
+
+/** True when the resolved workspace root is the repo root (even when `--root` spelled it out). */
+export function isDefaultRepoRoot(workspaceRoot: string, repoRoot: string): boolean {
+  return path.resolve(workspaceRoot) === path.resolve(repoRoot)
 }

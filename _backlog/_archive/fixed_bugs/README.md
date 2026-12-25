@@ -294,6 +294,77 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1002](BUG-1002-reader-tab-stale-truncated-and-subfile-wipe.md) | `reader-tab.tsx` 源读取失败残留旧 `sourceTruncated` 警告；子文件错误销毁多文件 tab 切换栏并清缓存 | 2026-12-23 |
 | [BUG-1003](BUG-1003-reader-sr-only-false-fail-label.md) | `source-linked-reader.tsx` 向无障碍树把所有 `seat-declared` 与中性行朗读为「失败 / Fail」 | 2026-12-23 |
 | [BUG-1004](BUG-1004-reader-model-unsafe-scheme-and-tilde-fence.md) | `reader-model.ts` 把 `javascript:`/`data:`/`vbscript:`/`file:` 当作本地引用提取，且忽略 `~~~` 波浪号围栏 | 2026-12-23 |
+| [BUG-1014](BUG-1014-retry-each-bypasses-static-guard.md) | `it.each` 等链式调用的 `{ retry: N }` 逃过禁 retry 静态守卫，失败重试后整轮报绿 | 2026-12-25 |
+| [BUG-1015](BUG-1015-asset-discipline-baseline-missing-fail-open.md) | `asset-discipline.baseline.json` 缺失时资产棘轮整段被跳过，删基线即关掉守卫 | 2026-12-25 |
+| [BUG-1016](BUG-1016-fail-open-ratchet-misses-early-return-shape.md) | fail-open 棘轮只认显式 `else`/三元，`if (kind === 'ok') return value` 后接空 `return` 的常见形状完全漏检 | 2026-12-25 |
+| [BUG-1017](BUG-1017-ci-commit-evidence-first-push-only-last-commit.md) | CI 首次推送新分支时 commit-evidence 只检查 `HEAD~1..HEAD`，同批更早提交不查 | 2026-12-25 |
+| [BUG-1018](BUG-1018-merge-commit-bypasses-commit-evidence.md) | merge commit 绕过 commit-evidence——CLI 的 `git show --name-only` 对合并提交返回空文件表，CI 又用 `--no-merges` 跳过 | 2026-12-25 |
+| [BUG-1019](BUG-1019-markdown-comment-fence-swallows-verification.md) | HTML 注释里的围栏起始行会开启永不闭合的围栏，吞掉之后的断链、占位符与 memo 结构 | 2026-12-25 |
+| [BUG-1020](BUG-1020-markdown-multiline-link-ref-definition-false-green.md) | CommonMark 跨行链接引用定义不被识别，坏引用式链接静默假绿 | 2026-12-25 |
+| [BUG-1021](BUG-1021-deliverable-attribution-from-any-tool-args.md) | 任意工具参数里的 deliverable 路径都被当「产出归属」证据，读一下别事项的交付包就错归给自己 | 2026-12-25 |
+| [BUG-1022](BUG-1022-revise-memory-user-explicit-origin-bypass.md) | `revise_memory` 把模型改写文本标成 `origin: 'user-explicit'`，绕过 BUG-977 的 sleep 升级来源闸门 | 2026-12-25 |
+| [BUG-1023](BUG-1023-ftps-sftp-backslash-authority-ssrf-bypass.md) | `ftps:`/`sftp:` 反斜杠 authority 在改写成 `https:` 后换主机，绕过 SSRF 双层检查 | 2026-12-25 |
+| [BUG-1024](BUG-1024-protocol-relative-idn-fullwidth-percent-host-ssrf.md) | 协议相对 URL 的主机正则漏掉 WHATWG 归一化后的 IDN/全角/百分号编码/下划线主机，SSRF 层 1/2 均跳过 | 2026-12-25 |
+| [BUG-1025](BUG-1025-unkeyed-path-scan-ignores-object-keys.md) | 未键名路径/URL 扫描只看 `Object.values`，敏感路径放在对象 key 即绕过 5a/5c/5d 与 SSRF | 2026-12-25 |
+| [BUG-1026](BUG-1026-tool-policy-pathargs-ignored-on-non-mcp-tools.md) | `ToolPolicy.pathArgs` 只在 `mcp__*` 工具上生效，非 MCP 工具声明了也被静默忽略 | 2026-12-25 |
+| [BUG-1027](BUG-1027-bootstrap-stop-stale-pid-kills-unrelated-process-group.md) | bootstrap `--stop` 只信 pid 文件、不校验进程身份——重启后 PID 复用会 SIGTERM 无关进程组 | 2026-12-25 |
+| [BUG-1034](BUG-1034-memory-inline-edit-load-latest-targetline-stale.md) | Memory Hub 行内编辑「载入最新」只换 SHA、不重锚 `targetLine`，之后每次保存都 409 `target_missing` | 2026-12-25 |
+| [BUG-1028](BUG-1028-markdown-link-regex-commonmark-parse-gaps.md) | `extractMarkdownLinks` 的扁平正则不懂 CommonMark 的嵌套标签/括号目的地/转义，链接门禁既假绿又假红 | 2026-12-25 |
+| [BUG-1029](BUG-1029-nightly-invariants-trace-vocabulary-blind.md) | `nightly-invariants` 的离线 LTL 检查器对真实会话日志失明——事件名/dispatch 相位/结束标记全是自造词 | 2026-12-25 |
+| [BUG-1030](BUG-1030-e2e-eval-shallow-checkout-pin-unreachable.md) | 定时 L4 live eval 在 `actions/checkout` 默认浅克隆下必红——`prompt_sha` 不在对象库，pin 可达性检查 exit 1 | 2026-12-25 |
+| [BUG-1031](BUG-1031-dispatch-fifo-promotion-misattributes-reply.md) | `cleanupDispatchTracking` 把队列里的下一张派单直接升 running 并绑 active，下一回合是真人/例程消息时被写成「已完成」且真回复永久丢失 | 2026-12-25 |
+| [BUG-1032](BUG-1032-routine-disable-swallows-schedule-delete-failure.md) | 停用例程时底层 `schedule.edit(delete)` 失败被吞——`toggleRoutine` 返回成功并丢掉 `scheduleId`，原生定时例程继续触发 | 2026-12-25 |
+| [BUG-1033](BUG-1033-seat-edit-revision-conflict-refresh-never-rebinds.md) | 席位编辑遇 `revision_conflict` 后「刷新」不重绑 `expectedRevision`，永远 409 只能丢草稿 | 2026-12-25 |
+| [BUG-1035](BUG-1035-ambient-dock-prune-approve-one-click.md) | AmbientDock「批准」对 prune 成长提案一键删技能，绕过 Memory Hub 的二次确认 | 2026-12-25 |
+| [BUG-1036](BUG-1036-eval-negative-control-allows-noop-pass.md) | `auditEvalCases` 允许没有正向里程碑的负控——空操作 trace 也能把 negative-control 判成 PASS | 2026-12-25 |
+| [BUG-1037](BUG-1037-protection-floor-negative-coverage-only-grep.md) | 「每道门都有负控覆盖」的 protection-floor 只是 grep 标识符，注释/字符串/正向调用都算覆盖 | 2026-12-25 |
+| [BUG-1038](BUG-1038-migrate-desk-follows-destination-symlink.md) | `migrateDeskContents` 只查源树软链、不查目标目录既有软链——搬家可把机密交付物写到工作台外 | 2026-12-25 |
+| [BUG-1039](BUG-1039-sensitive-brief-home-profile-path-variants-missed.md) | 跨席敏感简报检测漏 `$HOME` / `%USERPROFILE%` / `/root` 路径与 `~/.npmrc` 等凭据名，clean-query 直接放行 | 2026-12-25 |
+| [BUG-1040](BUG-1040-root-fallback-wait-timeout-loses-reply.md) | root-session fallback 的 `wait:true` 同步派单超时/中止后把派单标成终态并清 active——专席仍在跑的回合结束后结果永久丢失 | 2026-12-25 |
+| [BUG-1041](BUG-1041-dream-lossless-clean-not-idempotent.md) | `computeDeterministicLosslessClean` 不幂等——同一文件连续两次 DREAM 自动整理会再删一层 | 2026-12-25 |
+| [BUG-1042](BUG-1042-memory-guard-crlf-bypass.md) | `edit` 的 MEMORY.md 200 行/25KB 守卫不归一化 CRLF——多行 `old_string` 匹配失败即放行超限写入 | 2026-12-25 |
+| [BUG-1043](BUG-1043-citations-section-anchor-accepts-fenced-heading.md) | `checkCitations` 的 `#section=` 锚点校验不认围栏——代码块里的标题也能让引用通过（假绿） | 2026-12-25 |
+| [BUG-1044](BUG-1044-routine-spec-change-leaves-duplicate-live-schedules.md) | 例程规格变更「建新删旧」时删旧失败——新旧两条 `[Routine]` 日程同时 active，例程被触发两次 | 2026-12-25 |
+| [BUG-1045](BUG-1045-second-waiting-approval-does-not-wake-caller.md) | 同一派单第二次进入 `waiting_approval` 时不再唤醒调用者——`waitingNoticeSent` 在 resume 时未清 | 2026-12-25 |
+| [BUG-1046](BUG-1046-sleep-escalation-greedy-cluster-order-dependent.md) | sleep 跨会话升级的贪心聚类先占用同会话样本——本可成立的跨会话规则永不触发（顺序依赖） | 2026-12-25 |
+| [BUG-1047](BUG-1047-overdue-commitment-cancel-one-click-no-confirm.md) | 到期待复审区「作废」一键即取消，普通承诺同操作需二次点击 | 2026-12-25 |
+| [BUG-1048](BUG-1048-expired-fail-open-exemption-silently-allowed.md) | 基线里已有额度的站点上，过期 `fail-open-ok` 被静默放行——TTL 失效 | 2026-12-25 |
+| [BUG-1049](BUG-1049-wake-counter-reset-overwritten-by-inflight-flush.md) | `onHumanMessage` 的唤醒熔断重置被在途 `runFlushSettlements` 覆盖——人类新消息后的下一次回传被误熔断 | 2026-12-25 |
+| [BUG-1050](BUG-1050-pin-memory-tilde-fence-not-stripped.md) | `pin-memory` 的代码块剥离只认三反引号，`~~~` / 4+ 围栏内容仍被钉进记忆 | 2026-12-25 |
+| [BUG-1051](BUG-1051-reader-truncation-splits-surrogate-pair.md) | `readDeliverableFile` 的 262,144 字符截断按 UTF-16 码元切，切出孤立高代理 | 2026-12-25 |
+| [BUG-1052](BUG-1052-markdown-safe-tilde-fence-rendered-as-prose.md) | 客户端 `MarkdownSafe` 只认三反引号围栏，`~~~` / 4+ 围栏内的代码被当正文渲染 | 2026-12-25 |
+| [BUG-1053](BUG-1053-reader-facts-include-html-comment-text.md) | 客户端 reader 的事实抽取不剥 HTML 注释，宿主门禁剥——注释文字被当「事实」展示 | 2026-12-25 |
+| [BUG-1054](BUG-1054-deliverable-bundle-primary-content-truncated-no-flag.md) | `DeliverableBundleView.primaryContent` 静默截断，且投影类型没有 `truncated` 字段 | 2026-12-25 |
+| [BUG-1055](BUG-1055-project-economics-skill-requires-absent-cabinet-calc.md) | `project-economics` 技能在默认 `cabinet-general` 主理人可见，却要求调用该席没有的 `cabinet_calc` | 2026-12-25 |
+| [BUG-1056](BUG-1056-knowledge-index-schema-rejects-host-fields.md) | knowledge-index JSON Schema 把宿主自写的 `index.yaml` 字段 `untrustedFiles` / `fileSources` 判为非法 | 2026-12-25 |
+| [BUG-1057](BUG-1057-reader-retry-reloads-previous-primary-file.md) | Reader 子文件 404 后「重试」重载上一份 primaryFile，不是失败的子文件 | 2026-12-25 |
+| [BUG-1058](BUG-1058-kb-search-stale-response-after-query-change.md) | KB 试搜的旧响应在查询已改后写回——输入框显示新词却展示旧词命中 | 2026-12-25 |
+| [BUG-1059](BUG-1059-growth-card-drops-confidential-badge-when-both-risks.md) | 外源+涉密双风险成长提案在 Memory Hub 卡片只显示外源徽标 | 2026-12-25 |
+| [BUG-1060](BUG-1060-inline-fenced-json-after-prose-regressed.md) | R7 共用 fence 解析器后，散文之后的「行内 JSON 围栏」不再被识别——HTTP-200 静默失败告警回归漏报 | 2026-12-25 |
+| [BUG-1061](BUG-1061-growth-corrupt-ledger-silent-empty-state.md) | `growth-proposals.json` 损坏时 `/api/cabinet.state` 静默投影为 `growthProposals: []` 且无 error 标记 | 2026-12-25 |
+| [BUG-1062](BUG-1062-eval-pin-staleness-ignores-working-tree.md) | eval pin 新鲜度只看 `git diff promptSha..HEAD`（已提交历史），工作区未提交的 prompt/技能改动不触发 pin 过期 | 2026-12-25 |
+| [BUG-1063](BUG-1063-eval-watch-paths-miss-tool-descriptions.md) | `EVAL_PROMPT_WATCH_PATHS` 只有 5 条手写路径，漏掉真正模型可见的 tool description 与 `system-prompt/assemble` 过滤 | 2026-12-25 |
+| [BUG-1064](BUG-1064-gen-fail-open-baseline-launders-expired-exemptions.md) | `gen-fail-open-baseline.ts` 把已过期的 `fail-open-ok` 豁免当历史债务写进基线——续 `_meta` 后跑一次生成器即洗白 | 2026-12-25 |
+| [BUG-1065](BUG-1065-eval-dataset-sha-contract-not-implemented.md) | `docs/testing.md` 的 L4 契约要求 `eval_dataset_sha` 三重钉，但 `suite.yaml` 与 `checks/eval` 完全没有数据集哈希 | 2026-12-25 |
+| [BUG-1066](BUG-1066-fail-open-ratchet-misses-type-asserted-empty-values.md) | fail-open 棘轮不识别 `[] as T` / `[] satisfies T` / `[]!` 等带类型断言的空值 | 2026-12-25 |
+| [BUG-1067](BUG-1067-fail-open-ratchet-exempts-compound-not-absent-guards.md) | 复合条件 `kind !== 'ok' && kind !== 'absent'` 被整类豁免，空返回/undefined 分支不再被棘轮看见 | 2026-12-25 |
+| [BUG-1068](BUG-1068-raw-fs-ratchet-misses-nonliteral-dynamic-imports.md) | raw-fs 棘轮漏掉非字面量说明符的动态 `import()`、`module.require` 与 `import = require` | 2026-12-25 |
+| [BUG-1069](BUG-1069-raw-fs-ratchet-flags-type-only-imports.md) | raw-fs 棘轮把 `import type` / 内联 `type` 说明符当作真实 `node:fs` 导入（假红） | 2026-12-25 |
+| [BUG-1070](BUG-1070-mistake-classes-audit-accepts-empty-classes.md) | `mistake:classes` 对水位线后 `classes: []` 的空声明不报问题（账本审计假绿） | 2026-12-25 |
+| [BUG-1071](BUG-1071-eval-sdk-disabled-assertion-only-checks-id.md) | eval-sdk「剥离根平面工具」的守卫只查 `id: '<tool>'` 字符串，`disabled: true → false` 仍绿 | 2026-12-25 |
+| [BUG-1072](BUG-1072-cpu-budget-wiring-assertion-source-substring.md) | CPU 预算接线断言是源码 `toContain('lowerProcessPriority()')`，删掉真实调用只留注释仍绿 | 2026-12-25 |
+| [BUG-1073](BUG-1073-docs-claim-all-scenarios-have-workspace-expected.md) | docs 宣称 4 条 scenario 都含 `workspace.expected/` 世界核验，实际只有 2/4 有 | 2026-12-25 |
+| [BUG-1074](BUG-1074-host-tool-inventory-regex-only-single-quote-name-first.md) | host-tool-contract-inventory 的「100% 登记」是只认单引号 + name-first 的源码正则，换写法的新工具不可见 | 2026-12-25 |
+| [BUG-1075](BUG-1075-double-slash-commitments-bypasses-unkeyed-fence.md) | `shared//commitments.md` / `shared/./commitments.md` 未识别为本地路径，绕开未键名 MCP 写围栏 | 2026-12-25 |
+| [BUG-1076](BUG-1076-gate10-require-tmpdir-regression.md) | Gate 10 AST 改写退化——`const o = require('node:os')` / 动态 import 的 `o.tmpdir()` 不再被拦 | 2026-12-25 |
+| [BUG-1077](BUG-1077-gate01-variable-spec-dynamic-import-regression.md) | Gate 1 AST 改写退化——变量/模板动态 import 的 `@deepseek-ai/*` 不再被拦 | 2026-12-25 |
+| [BUG-1078](BUG-1078-untrusted-memory-url-misses-single-label-host.md) | `hasUntrustedUrl` 漏单段主机名的协议相对 URL，污点记忆提案可写入裸内网 URL | 2026-12-25 |
+| [BUG-1079](BUG-1079-kb-search-dedupe-ignores-collection-id.md) | KB 试搜去重键忽略 `collectionId`，跨集合同路径同行命中被吞 | 2026-12-25 |
+| [BUG-1080](BUG-1080-english-search-title-drops-shortcut-hint.md) | 英文搜索按钮 title 丢掉快捷键提示 | 2026-12-25 |
+| [BUG-1081](BUG-1081-multiline-inline-code-still-parsed-as-link.md) | 行内代码跨行时仍被当链接——合法文档被 `checkRelativeLinks` 误报断链 | 2026-12-25 |
+| [BUG-1082](BUG-1082-container-fences-and-indented-code-not-modeled.md) | blockquote / 列表内围栏与 4 空格缩进代码未建模——代码示例被当链接，blockquote 引用定义又假绿 | 2026-12-25 |
+| [BUG-1083](BUG-1083-body-status-void-not-recognized-regression.md) | 正文 `## 状态` 下的 `状态：已作废` 不再被判关档（BUG-982 收紧的回退） | 2026-12-25 |
+| [BUG-1084](BUG-1084-omitted-cells-sentinel-exceeds-maxchars.md) | `omittedCells` 哨兵在 `maxChars` 用满后仍追加——输出超过声明上限 | 2026-12-25 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

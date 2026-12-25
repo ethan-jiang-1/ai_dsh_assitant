@@ -23,7 +23,9 @@ function git(args: readonly string[]): string {
 function readCommit(sha: string): CommitEvidence {
   const meta = git(['show', '-s', `--format=%s${SEPARATOR}%ad${SEPARATOR}%B`, '--date=short', sha])
   const [subject = '', date = '', ...rest] = meta.split(SEPARATOR)
-  const files = git(['show', '--name-only', '--pretty=format:', sha])
+  // --first-parent makes a merge commit diff against its first parent. Without it `git show
+  // --name-only` prints the combined diff, which is empty for a clean merge (BUG-1018).
+  const files = git(['show', '--first-parent', '--name-only', '--pretty=format:', sha])
     .split('\n')
     .map(line => line.trim())
     .filter(line => line !== '')

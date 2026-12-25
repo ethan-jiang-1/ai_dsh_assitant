@@ -198,10 +198,18 @@ export class RoutineCoordinator {
     for (const runningRoutine of runningRoutines) {
       const routineNow = this.getRoutines().find(r => r.id === runningRoutine.routineId)
       const baseSummary = routineNow?.lastSummary?.replace(/（执行中）$/u, '') ?? '例行任务执行'
-      this.commitRoutineFields(runningRoutine.routineId, {
-        lastStatus: nextStatus,
-        lastSummary: nextStatus === 'ok' ? `${baseSummary}（已完成）` : `${baseSummary}（执行异常：${endReason}）`,
-      })
+      try {
+        this.commitRoutineFields(runningRoutine.routineId, {
+          lastStatus: nextStatus,
+          lastSummary: nextStatus === 'ok' ? `${baseSummary}（已完成）` : `${baseSummary}（执行异常：${endReason}）`,
+        })
+      } catch (err) {
+        // Event boundary: never let an unreadable routines.json abort the remaining turn/end
+        // listeners (dispatch settlement runs after this). Surface the failure loudly instead.
+        this.log.warn(
+          `could not settle routine ${runningRoutine.routineId} at turn/end: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
     }
   }
 
@@ -408,12 +416,65 @@ export class RoutineCoordinator {
               const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
               claimed.add(cid)
               claimedRowIdsBySession.set(targetSid, claimed)
+              let replacementCommitted = true
               if (matched !== undefined && String(matched.id) !== cid) {
-                const deleted = await tryDeleteSchedule(String(matched.id))
-                if (!deleted) failedOldDeletes.set(String(matched.id), r.id)
+                const oldId = String(matched.id)
+                // BUG-1044: pause the replaced row before deleting it so a failed delete can
+                // never leave old + new both active (duplicate routine firing).
+                let paused = false
+                if (typeof schedSvc.edit === 'function') {
+                  try {
+                    paused = (await setScheduleActive(schedSvc, oldId, false)).updated
+                  } catch (err) {
+                    this.log.warn(`failed to pause replaced routine schedule ${oldId}: ${err instanceof Error ? err.message : String(err)}`)
+                  }
+                }
+                const deleted = await tryDeleteSchedule(oldId)
+                if (!deleted) {
+                  if (paused) {
+                    failedOldDeletes.set(oldId, r.id)
+                  } else {
+                    // Neither pause nor delete worked: roll the new row back so the old live
+                    // schedule remains the only active one, keeping the old scheduleId.
+                    const rolledBack = await tryDeleteSchedule(cid)
+                    if (rolledBack) {
+                      claimed.delete(cid)
+                      claimed.add(oldId)
+                      syncErrors.set(r.id, `Failed to replace schedule ${oldId}.`)
+                      replacementCommitted = false
+                    } else {
+                      // Rollback failed too: never persist the new scheduleId as if the
+                      // replacement succeeded. Keep the old id so the next sync can retry by
+                      // identity, and best-effort pause the replacement row so old + new are
+                      // not both active.
+                      let replacementPaused = false
+                      if (typeof schedSvc.edit === 'function') {
+                        try {
+                          replacementPaused = (await setScheduleActive(schedSvc, cid, false)).updated
+                        } catch (err) {
+                          this.log.warn(`failed to pause replacement routine schedule ${cid}: ${err instanceof Error ? err.message : String(err)}`)
+                        }
+                      }
+                      claimed.delete(cid)
+                      claimed.add(oldId)
+                      failedOldDeletes.set(oldId, r.id)
+                      syncErrors.set(
+                        r.id,
+                        replacementPaused
+                          ? `Failed to replace schedule ${oldId}; the replacement was paused.`
+                          : `Failed to replace schedule ${oldId}.`,
+                      )
+                      replacementCommitted = false
+                    }
+                  }
+                }
               }
-              next.push({ ...r, scheduleId: cid })
-              dirty = true
+              if (replacementCommitted) {
+                next.push({ ...r, scheduleId: cid })
+                dirty = true
+              } else {
+                next.push(r)
+              }
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err)
               syncErrors.set(r.id, msg)
@@ -436,17 +497,31 @@ export class RoutineCoordinator {
           }
         }
       } else {
-        for (const [, rows] of existingBySession) {
+        let failedDeleteId: string | undefined
+        for (const [rowSid, rows] of existingBySession) {
           for (const row of rows) {
             if (deletedRowIds.has(String(row.id))) continue
             const sameId = r.scheduleId !== undefined && String(row.id) === r.scheduleId
             const legacyTitle = r.scheduleId === undefined && hasUniqueTitle(r) && row.title === expectedTitle
             if (sameId || legacyTitle) {
-              await tryDeleteSchedule(String(row.id))
+              const deleted = await tryDeleteSchedule(String(row.id))
+              if (!deleted) {
+                failedDeleteId = String(row.id)
+                // BUG-1032: claim the row so the orphan pass below does not retry (and silently
+                // drop `scheduleId`) in this same sync after a failed delete.
+                const claimed = claimedRowIdsBySession.get(rowSid) ?? new Set<string>()
+                claimed.add(String(row.id))
+                claimedRowIdsBySession.set(rowSid, claimed)
+              }
             }
           }
         }
-        if (r.scheduleId !== undefined) {
+        if (failedDeleteId !== undefined) {
+          // BUG-1032: a failed delete must not look like a successful disable. Keep `scheduleId`
+          // so the next sync can retry by identity, and surface the error to toggleRoutine.
+          syncErrors.set(r.id, `Failed to delete schedule ${failedDeleteId} for disabled routine.`)
+          next.push(r)
+        } else if (r.scheduleId !== undefined) {
           const { scheduleId: _drop, ...rest } = r
           next.push(rest)
           dirty = true
@@ -491,7 +566,10 @@ export class RoutineCoordinator {
   /** Apply one routine's field patch onto the latest `routines.json` (BUG-160 lost-update fix). */
   private commitRoutineFields(id: string, patch: Partial<RoutineSpec>): RoutineSpec | undefined {
     const loaded = loadRoutines(this.ctx.cabinetHost.dataDir)
-    if (loaded.kind !== 'ok' && loaded.kind !== 'absent') return undefined
+    // BUG-1067: a corrupt/unreadable routines.json is an explicit conflict, never an empty list.
+    if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
+      throw new CabinetDomainError('CONFLICT', 409, `routines.json is ${loaded.kind}; refusing to overwrite.`)
+    }
     const latest = loaded.kind === 'ok' ? loaded.value : []
     if (!latest.some(routine => routine.id === id)) return undefined
     const next = latest.map(routine => (routine.id === id ? { ...routine, ...patch } : routine))
@@ -536,6 +614,17 @@ export class RoutineCoordinator {
       })
       saveRoutines(host.dataDir, rolled)
       throw new CabinetDomainError('INVALID', 422, `无法同步例程「${prev.title}」到底层定时服务：${reason}`)
+    }
+    if (
+      !enabled
+      && latest?.trigger === 'schedule'
+      && (latest.scheduleId !== undefined || (errors.get(id)?.startsWith('Failed to delete schedule ') ?? false))
+    ) {
+      // BUG-1032: a disable whose native delete failed must not report success. Roll the toggle
+      // back (like the enable path) and keep `scheduleId` for the next retry.
+      const reason = errors.get(id) ?? `Failed to delete native schedule ${latest.scheduleId}.`
+      this.commitRoutineFields(id, { enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) })
+      throw new CabinetDomainError('INVALID', 422, `无法停用例程「${prev.title}」：${reason}`)
     }
     return latest
   }
