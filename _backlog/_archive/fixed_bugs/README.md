@@ -365,6 +365,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1082](BUG-1082-container-fences-and-indented-code-not-modeled.md) | blockquote / 列表内围栏与 4 空格缩进代码未建模——代码示例被当链接，blockquote 引用定义又假绿 | 2026-12-25 |
 | [BUG-1083](BUG-1083-body-status-void-not-recognized-regression.md) | 正文 `## 状态` 下的 `状态：已作废` 不再被判关档（BUG-982 收紧的回退） | 2026-12-25 |
 | [BUG-1084](BUG-1084-omitted-cells-sentinel-exceeds-maxchars.md) | `omittedCells` 哨兵在 `maxChars` 用满后仍追加——输出超过声明上限 | 2026-12-25 |
+| [BUG-1085](BUG-1085-j6-delegate-menu-closed-during-onboarding-inert.md) | J6 委派菜单在 onboarding 退出期被 inert 关闭，默认 nice 下 pnpm e2e 高频失败 | 2026-12-25 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

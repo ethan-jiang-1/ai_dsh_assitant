@@ -29,7 +29,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-1085](BUG-1085-j6-delegate-menu-closed-during-onboarding-inert.md) | P1 | e2e | 排查中 | J6 委派菜单在 onboarding 退出期被 inert 关闭，默认 nice 下 pnpm e2e 高频失败 |
 
 
 

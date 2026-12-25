@@ -628,6 +628,44 @@ export function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/**
+ * Dismiss the first-run preview notice when it appears, then wait until the app root is no
+ * longer inert. The onboarding surface keeps `#root` inert through its exit fade; a programmatic
+ * click on an inert anchor still dispatches, but the native Menu's anchor-visibility observer
+ * closes the just-opened list (BUG-1085). Every cold-start journey must await this before
+ * interacting with the composer.
+ */
+export async function dismissFirstRunNotice(page: FrozenCdpPage): Promise<'dismissed' | 'absent'> {
+  const deadline = Date.now() + 1_800
+  let clicked = false
+  while (Date.now() < deadline) {
+    const status = await page.evaluate(`(() => {
+      const btns = [...document.querySelectorAll('button')]
+      const cont = btns.find(b => {
+        const txt = (b.textContent ?? '').trim()
+        return (txt === '继续' || txt === 'Continue') && b.closest('[role="dialog"], dialog, [aria-modal="true"]') !== null
+      }) ?? btns.find(b => {
+        const txt = (b.textContent ?? '').trim()
+        return txt === '继续' && (document.body?.innerText ?? '').includes('预览版说明')
+      })
+      if (cont) {
+        cont.click()
+        return 'clicked'
+      }
+      const openDialog = document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]')
+      return openDialog ? 'waiting-dialog' : 'clear'
+    })()`, false)
+    if (status === 'clicked') { clicked = true; break }
+    await delay(120)
+  }
+  await page.waitFor(
+    'const root = document.getElementById(\'root\'); return root !== null && !root.hasAttribute(\'inert\')',
+    'app root interactive (not inert)',
+    15_000,
+  )
+  return clicked ? 'dismissed' : 'absent'
+}
+
 const KNOWN_NATIVE_ANNOUNCEMENT_RE = /^http 404: .*\/api\/changes\.summary\?/
 
 /**

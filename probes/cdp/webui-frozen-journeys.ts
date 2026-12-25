@@ -34,6 +34,7 @@ import {
   buildReplayTextChunks,
   buildReplayToolCallChunks,
   delay,
+  dismissFirstRunNotice,
   filterUnexpectedFailedRequests,
   launchFrozenCdpPage,
   prepareIsolatedProbeHome,
@@ -325,31 +326,10 @@ try {
     }
   }
 
-  // Dismiss first-run preview notice modal ("预览版说明" -> "继续") if it renders shortly after hydration.
-  const modalDeadline = Date.now() + 1_800
-  while (Date.now() < modalDeadline) {
-    const status = await page.evaluate(`(() => {
-      const btns = [...document.querySelectorAll('button')]
-      const cont = btns.find(b => {
-        const txt = (b.textContent ?? '').trim()
-        return (txt === '继续' || txt === 'Continue') && b.closest('[role="dialog"], dialog, [aria-modal="true"]') !== null
-      }) ?? btns.find(b => {
-        const txt = (b.textContent ?? '').trim()
-        return txt === '继续' && (document.body?.innerText ?? '').includes('预览版说明')
-      })
-      if (cont) {
-        cont.click()
-        return 'clicked'
-      }
-      const openDialog = document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]')
-      return openDialog ? 'waiting-dialog' : 'clear'
-    })()`, false)
-    if (status === 'clicked') {
-      await delay(250)
-      break
-    }
-    await delay(120)
-  }
+  // Dismiss the first-run preview notice and wait until #root leaves its onboarding inert
+  // (BUG-1085: the exit fade keeps the composer inert; a programmatic click would open then
+  // immediately close the native delegate menu).
+  await dismissFirstRunNotice(page)
 
   const composerPresent = await page.evaluate('Boolean(document.querySelector(\'[data-composer-input][contenteditable="true"]\'))', false)
   if (!composerPresent) {
