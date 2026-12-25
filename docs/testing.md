@@ -133,6 +133,10 @@
 - **下沉优先**：新增 E2E 断言前先回答「为什么更低一层看不见这个失败类」；能落到 core spec / host / client happy-dom / in-process boot 的，不留在 CDP。J1–J12 的审计见 2026-12-25 Story Charter pilot 记录。
 - **冷启动就绪是显式边界**：onboarding 退场期 `#root` 仍 `inert`；CDP 入口在点 composer / 开菜单前必须 `waitForAppInteractive()`（`probes/cdp/app-ready.ts`），不要用固定 delay 赌（BUG-1085 / BUG-1086）。
 - **BUG 卡记「最早可拦截层」**：探索发现的缺陷写清本来该由哪一层接住；找到就补那一层的确定性资产（例：BUG-1088 → host 状态投影的 `mattersError`），找不到就写为什么只能 E2E。
+- **切片前探索**：用户可见切片 / 重要 UX 改动收口前，至少跑一次 Story Charter 探索（或写明为什么没有）；发现只报 `BUG-NNN`，不进 PR 阻断门。
+- **E2E 预算只降不升**：E2E 的墙钟、断言条数与行数只降不升；新增 E2E 断言先过「为什么更低层看不见」；模型大版本升级后做减法。
+- **四条零**：探索 / 走查的每个页面挂四条零——无 4xx/5xx、无未捕获异常、无未处理 Promise、无 console 报错（复用 CDP driver 的 `failedRequests` / console 绊线）。
+- **`source: e2e` 有 kill criterion**：连续两轮 pilot 无新真 bug 或误报过半，停这条通道。
 
 ## 六、按插件类型选级
 

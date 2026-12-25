@@ -4,6 +4,7 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261225-story-e2e-followups.md](261225-story-e2e-followups.md) | 做现在 · Story E2E follow-ups：SC-02 PASS_CONFLICT（两窗改 USER.md 有冲突提示、不丢更新）、SC-03 PASS（空收件箱 desk-inbox 试跑不唤醒）、SC-04 归档侧 PASS（重开被 dirty seed 缺 session 挡住）；「最早可拦截层」进 bug 模板 + report-bug skill；Story Charter 方法页 + docs 四条流程规则；J12 质量缺口 → BUG-1089；无安全下沉候选维持；`pnpm verify` 17/17 · 去向：none | 2026-12-25 |
 | [261225-story-driven-e2e-exploration-and-downshift.md](261225-story-driven-e2e-exploration-and-downshift.md) | 做现在 · Story Charter E2E 探索 pilot：SC-01 → BUG-1088（matters.json 损坏重启后静默空账，M4，产品缺陷）；另 BUG-1085/1086 已修、BUG-1087 排查中；J1–J12 下沉审计（剩余均为真浏览器接线，未找到可安全删除的断言）；规则进 docs/testing.md §五；`pnpm verify` 17/17 · 去向：none | 2026-12-25 |
 | [261225-backlog-closeout-is-part-of-done.md](261225-backlog-closeout-is-part-of-done.md) | 做现在 · 「调研先行」与「收口即归档」写进根规则 13、14、`_backlog/AGENTS.md` 收口节与 `backlog-closeout` skill：不确定先 research 再显性 promote 成 issue；issue/bug 落地即归档；bug 共享机制成组一次 change 修、一起归档；research 随最后活消费者；用户说「告一段落收口了」触发全扫。新增 process note，不改门禁。`pnpm verify` 17/17；`pnpm check` 1608/1611，3 条 60s 超时单独重跑 3/3 绿 · 去向：[收口即完成](../../../notes/implemented/process/2026-12-25-backlog-closeout-is-part-of-done.md) | 2026-12-25 |
 | [261225-round8-defect-remediation.md](261225-round8-defect-remediation.md) | 做现在 · Round-8 71 项 P1/P2 缺陷（BUG-1014–1084）全量修复并归档：`pnpm check` 1611/1611 + verify 17/17、typecheck 5/5、lint/dup 绿、`pnpm export-dist` 刷新手册；3 支 fresh-context 4-shot 复核的 P1/P2 全部修复；71/71 卡已修、`Next BUG ID = 1085`；`vendor/dsh` 零改动 · 去向：none | 2026-12-25 |
