@@ -193,6 +193,14 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const reopeningRef = useRef(new Set<string>())
     const q = query.trim().toLowerCase()
     const searching = q !== ''
+    const boardNotice = (testId: string, text: string): ReactElement => (
+      <div className={styles.boardEmpty} role="alert" data-testid={testId}>
+        <span>{text}</span>
+        <button type="button" className={styles.boardClearBtn} onClick={() => { void store.refresh() }}>
+          {tr('重试加载', 'Retry', lang)}
+        </button>
+      </div>
+    )
     const toggleFold = (key: keyof BoardFoldState): void => {
       // Round-2 BUG-720: while a search auto-expands the lenses, the fold toggle is a no-op and
       // must not flip the persisted fold state (clearing the search restores the original folds).
@@ -653,22 +661,8 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
             const lifecycle = projectCabinetLifecycle(state)
             const hasErr = lifecycle.phase === 'boot_error' || (lifecycle.phase === 'ready' && lifecycle.error != null)
             return <>
-              {hasErr ? (
-                <div className={styles.boardEmpty} role="alert" data-testid="dsha-board-error">
-                  <span>{tr('看板数据加载失败，当前可能不是最新。', 'Board data failed to load; this view may be stale.', lang)}</span>
-                  <button type="button" className={styles.boardClearBtn} onClick={() => { void store.refresh() }}>
-                    {tr('重试加载', 'Retry', lang)}
-                  </button>
-                </div>
-              ) : null}
-              {state.mattersError === true ? (
-                <div className={styles.boardEmpty} role="alert" data-testid="dsha-board-matters-error">
-                  <span>{tr('事项账本读取失败；已保存的事项暂时不显示。', 'Matters ledger could not be read; saved matters are hidden.', lang)}</span>
-                  <button type="button" className={styles.boardClearBtn} onClick={() => { void store.refresh() }}>
-                    {tr('重试加载', 'Retry', lang)}
-                  </button>
-                </div>
-              ) : null}
+              {hasErr ? boardNotice('dsha-board-error', tr('看板数据加载失败，当前可能不是最新。', 'Board data failed to load; this view may be stale.', lang)) : null}
+              {state.mattersError === true ? boardNotice('dsha-board-matters-error', tr('事项账本读取失败；已保存的事项暂时不显示。', 'Matters ledger could not be read; saved matters are hidden.', lang)) : null}
               {lifecycle.phase === 'idle' || lifecycle.phase === 'booting' ? (
                 <div className={styles.boardEmpty} aria-live="polite" data-testid="dsha-board-loading">
                   {tr('正在加载看板…', 'Loading board…', lang)}
