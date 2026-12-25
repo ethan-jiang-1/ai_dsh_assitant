@@ -14,9 +14,9 @@ Status: implemented
 
 1. **错误类别注册表（活账本）**：12 个类别 M1–M12，每类记历史计数、当前最高强制层、已知缺口，以及第 3 次出现即熔断的阈值。`pnpm mistake:classes` 是账本的审计器而不是门禁：`--recount` 用取证的关键词规则复算七轮窗口（BUG-671–BUG-1013）并与表对账。历史卡不补 `classes:`——把 409 张卡手工回填只是把猜测当数据——水位线是 BUG-1013；其后的新卡必须在 frontmatter 声明 `classes: [M…]` 或显式的 `未归类`。
 2. **类级棘轮，挂在现有 Gate 2 与测试跑器上**（不新增门禁编号）：
-   - `rawFsImportRatchetProblems`：`src/` 里 `node:fs` / `node:fs/promises` 的导入必须落在 6 个边界拥有者之内；38 个历史文件进 `checks/gates/raw-fs-imports.baseline.json`（M3 路径围栏，108 张）。
+   - `rawFsImportRatchetProblems`：`src/` 里 `node:fs` / `node:fs/promises` 的导入必须落在 6 个边界拥有者之内；37 个历史文件进 `checks/gates/raw-fs-imports.baseline.json`（M3 路径围栏，108 张），每条 `_approvals` 带 reason/approver/expires。
    - `failOpenCollapseRatchetProblems`：`ReadResult` 五态结果被折叠成 `[]` / `{}` / `undefined` / `new Map()` 时必须带 `// fail-open-ok: <原因> | owner: <谁> | approver: <谁> | expires: <YYYY-MM-DD>`；缺字段或过期即红。历史站点进 `checks/gates/fail-open-collapses.baseline.json`（M4 fail-open，69 张）。
-   - `assetDisciplineProblems`：测试文件名不得命名审计轮次，`it()` 标题不得以 `BUG-` 锚定缺陷实例；计数走 AST 而不是正则，夹具字符串里的同名文字不算。74 个 round 文件与 657 个标题进 `checks/test/asset-discipline.baseline.json`。
+   - `assetDisciplineProblems`：测试文件名不得命名审计轮次，`it()` 标题不得以 `BUG-` 锚定缺陷实例；计数走 AST 而不是正则，夹具字符串里的同名文字不算。历史 72 个 round 文件与 654 个标题已并域迁移，`checks/test/asset-discipline.baseline.json` 保持为空。
    三道棘轮都只能降不能升，陈旧条目必须剪掉，且各有先红后绿负例。
 3. **关卡与提交前的卡口**：`pnpm backlog:close-bug` 拒收没有 `classes:`、`## 修好定义` 缺第五轴「升维：为什么更高一层行不通」、以及 M7 / M9 把「时序」答成「不适用」的卡。`pre-push` 把推送的 commit 送进 `tools/maintenance/commit-evidence.ts`：高危面（core ifc / knowledge / verify、roster 状态文件、host routes / coordinators / fs-gateway、client/api）要 `Adversarial-Review:` trailer；同时改 `src/` 与 `tests/` 要 `Contract:` trailer。2026-12-24 之前的 commit 由水位线豁免。
 4. **规则 ↔ 强制器对照表（活账本）**：29 条规则逐条标出强制手段与已知缺口；`pnpm rule:enforcement` 把「无强制且已翻车」的 3 条规则报成 MUST HANDLE（退出码 1）。两条铁律：无强制且已翻车的规则不许靠加粗语气重写，必须升维或删除；被架构消灭的规则从表里删掉。
@@ -34,7 +34,7 @@ Status: implemented
 
 ## Consequences
 
-- 三条棘轮锁住的是**增量**：M3 的 38 个历史文件、M4 的 49 个历史站点、M12 的 74 个 round 文件与 657 个标题都只是被记账，数量只许下降。升级或删除基线要用 `tools/maintenance/gen-raw-fs-baseline.ts`、`gen-fail-open-baseline.ts`、`gen-asset-discipline-baseline.ts` 重新生成，基线由与门禁同一个收集器派生，不会漂移。
+- 三条棘轮锁住的是**增量**：M3 的 37 个历史文件、M4 的 47 个历史站点仍被记账，数量只许下降；M12 的 72 个 round 文件与 654 个标题已并域迁移清零。升级或删除基线要用 `tools/maintenance/gen-raw-fs-baseline.ts`、`gen-fail-open-baseline.ts`、`gen-asset-discipline-baseline.ts` 重新生成，基线由与门禁同一个收集器派生，不会漂移。
 - 豁免不烂在树里：`fail-open-ok` 的 `expires` 一过，棘轮就红；`Adversarial-Review:` / `Contract:` 是 commit message 里的 trailer，可被伪造，但它把「跳过复核」从默认静默变成可 grep 的显式动作。
 - 每次 `pnpm backlog:close-bug` 都能挡住缺类别、缺第五轴、时序轴被错误豁免的卡；`pnpm rule:enforcement` 目前仍以退出码 1 报出 3 条 MUST HANDLE 的规则（硬规则 6 先立卡、§七 负控是义务、§五 矩阵行义务）。
 - kill criterion 仍然是未决的效果验收：本轮只落强制器，没有发生新审计轮；主指标（机械发现产品缺陷的张数）基线为 0，尚待 R8 起验证。

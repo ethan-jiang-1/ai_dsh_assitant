@@ -134,7 +134,7 @@ describe('BUG-173 recorded pid parsing', () => {
 })
 
 describe('BUG-205 & BUG-207 launcher guards', () => {
-  it('BUG-207: treats JSON primitives like null or [] as corrupt profile manifests instead of throwing TypeError', () => {
+  it('treats JSON primitives like null or [] as corrupt profile manifests instead of throwing TypeError', () => {
     expect(inspectProfileManifest('null').status).toBe('corrupt')
     expect(inspectProfileManifest('[]').status).toBe('corrupt')
     expect(inspectProfileManifest('123').status).toBe('corrupt')
@@ -144,7 +144,7 @@ describe('BUG-205 & BUG-207 launcher guards', () => {
     expect(inspectProfileManifest(JSON.stringify({ dsh: { profile: { bundles: ['dsh-smart-assistant'] } } })).status).toBe('owned')
   })
 
-  it('BUG-205: skips dev overlay --patch injection for `dsh plugin ...` subcommands', () => {
+  it('skips dev overlay --patch injection for `dsh plugin ...` subcommands', () => {
     expect(isPluginSubcommand(['plugin', 'list'])).toBe(true)
     expect(isPluginSubcommand(['--profile', 'dev-task', 'plugin', 'status'])).toBe(true)
     expect(isPluginSubcommand(['--profile', 'plugin', '--port', '0'])).toBe(false)
@@ -162,7 +162,7 @@ describe('BUG-205 & BUG-207 launcher guards', () => {
 })
 
 describe('S8 toolchain/installer hardening (BUG-947/950/951)', () => {
-  it('BUG-947: handoff-scan inspects JS bundles >512 KB and NUL-padded text files, catching embedded secrets', () => {
+  it('handoff-scan inspects JS bundles >512 KB and NUL-padded text files, catching embedded secrets', () => {
     const dir = mkTmpDir('vitest/handoff-scan', 'big-')
     try {
       const payload = `${'x'.repeat(650 * 1024)}\n\0\nconst k = "sk-1234567890abcdef1234"\n`
@@ -175,7 +175,7 @@ describe('S8 toolchain/installer hardening (BUG-947/950/951)', () => {
     }
   })
 
-  it('BUG-950: bootstrap --cleanup-legacy rejects path traversal, reserved profiles, and symlinked patches', () => {
+  it('bootstrap --cleanup-legacy rejects path traversal, reserved profiles, and symlinked patches', () => {
     const root = mkTmpDir('vitest/bootstrap-legacy', 'trav-')
     try {
       const victimDir = join(root, 'victim')
@@ -203,7 +203,7 @@ describe('S8 toolchain/installer hardening (BUG-947/950/951)', () => {
     }
   })
 
-  it('BUG-951: buildWindowsSpawnSpec bypasses shell for JS entries and rejects cmd.exe metacharacters on shims', () => {
+  it('buildWindowsSpawnSpec bypasses shell for JS entries and rejects cmd.exe metacharacters on shims', () => {
     const jsSpec = buildWindowsSpawnSpec('C:\\tools\\dsh\\cli.js', ['--home', 'C:\\dir & %TEMP%'], 'C:\\node.exe')
     expect(jsSpec.shell).toBe(false)
     expect(jsSpec.command).toBe('C:\\node.exe')
@@ -222,7 +222,7 @@ describe('S8 toolchain/installer hardening (BUG-947/950/951)', () => {
     expect(trailingSlash.args).toEqual(['"--home"', '"C:\\dir\\\\"'])
   })
 
-  it('BUG-1006: handoff-scan inspects entries outside tarball package/ root and fails on sidecar secrets', () => {
+  it('handoff-scan inspects entries outside tarball package/ root and fails on sidecar secrets', () => {
     const root = mkTmpDir('vitest/handoff-scan', 'sidecar-')
     try {
       mkdirSync(join(root, 'package'), { recursive: true })
@@ -244,7 +244,7 @@ describe('S8 toolchain/installer hardening (BUG-947/950/951)', () => {
     }
   })
 
-  it('BUG-1006: handoff-scan aborts before extraction and handoff-core rejects traversal/leading /', () => {
+  it('handoff-scan aborts before extraction and handoff-core rejects traversal/leading /', () => {
     const root = mkTmpDir('vitest/handoff-scan', 'trav-')
     try {
       mkdirSync(join(root, 'package'), { recursive: true })
@@ -272,7 +272,7 @@ describe('S8 toolchain/installer hardening (BUG-947/950/951)', () => {
     }
   })
 
-  it('BUG-1007: handoffProblems catches uppercase/mixed-case credential, env, and key filenames', () => {
+  it('handoffProblems catches uppercase/mixed-case credential, env, and key filenames', () => {
     const problems = handoffProblems({
       entries: ['.ENV', 'server.PEM', 'tls.KEY', '.CREDENTIALS.YAML', 'Cabinet/shared/MEMORY.md'],
       files: [],

@@ -265,7 +265,7 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(lines[3]).toBe('L4: Astral 😀 renders')
   })
 
-  it('BUG-190: ignores self-closing XML tags (<c .../>, <w:t/>, <a:t/>) without swallowing sibling nodes', () => {
+  it('ignores self-closing XML tags (<c .../>, <w:t/>, <a:t/>) without swallowing sibling nodes', () => {
     const dir = tempDir()
     const xlsxPath = join(dir, 'self-closing.xlsx')
     writeFileSync(xlsxPath, buildZip([
@@ -309,7 +309,7 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(docxRes.content).toBe('L1: Real text')
   })
 
-  it('BUG-253/299/357: extracts PDF TJ & multi-page markers, strips XLSX rPh, decodes inlineStr/t=str, keeps formula columns, and rejects corrupt ZIP', () => {
+  it('/299/357: extracts PDF TJ & multi-page markers, strips XLSX rPh, decodes inlineStr/t=str, keeps formula columns, and rejects corrupt ZIP', () => {
     const dir = tempDir()
     // 1. Multi-page PDF with TJ array + Tj across 2 FlateDecode streams
     const p1 = Buffer.concat([
@@ -362,7 +362,7 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(brokenRes.ok).toBe(false)
   })
 
-  it('BUG-368: aligns sparse/self-closing/styled-empty XLSX cells by column coordinate and preserves self-closing <si/> indices', () => {
+  it('aligns sparse/self-closing/styled-empty XLSX cells by column coordinate and preserves self-closing <si/> indices', () => {
     const dir = tempDir()
     const xlsxPath = join(dir, 'sparse-si.xlsx')
     writeFileSync(xlsxPath, buildZip([
@@ -399,7 +399,7 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(lines[5]).toBe('L6: CONFIDENTIAL_LOSS\tNET_PROFIT')
   })
 
-  it('BUG-656: reports omitted cells for a wide legal sheet instead of returning a silent prefix', () => {
+  it('reports omitted cells for a wide legal sheet instead of returning a silent prefix', () => {
     const dir = tempDir()
     const cells = Array.from({ length: 5_000 }, (_, i) => `<c r="${columnName(i)}1"><v>${i}</v></c>`).join('')
     const path = join(dir, 'wide.xlsx')
@@ -421,7 +421,7 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(res.content).toContain('4999')
   })
 
-  it('BUG-656: reports the document cell budget honestly once it is actually reached', () => {
+  it('reports the document cell budget honestly once it is actually reached', () => {
     const dir = tempDir()
     // 26 rows x 16,384 columns = 425,984 non-empty cells, past the 400,000 per-document budget.
     const row = Array.from({ length: 16_384 }, (_, i) => `<c r="${columnName(i)}1"><v>${i}</v></c>`).join('')
@@ -445,7 +445,7 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(res.content).toContain('cells omitted by the document cell budget')
   })
 
-  it('BUG-656: a cell outside the XFD grid is a bad CELL, not a corrupt ZIP archive', () => {
+  it('a cell outside the XFD grid is a bad CELL, not a corrupt ZIP archive', () => {
     const dir = tempDir()
     const path = join(dir, 'bomb.xlsx')
     writeFileSync(path, buildZip([{
@@ -472,7 +472,7 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(brokenRes.error).toContain('Corrupt or invalid')
   })
 
-  it('BUG-656: marks a clamped column gap instead of silently shifting columns', () => {
+  it('marks a clamped column gap instead of silently shifting columns', () => {
     const dir = tempDir()
     const path = join(dir, 'gap.xlsx')
     // 96 empty columns between two filled ones exceeds MAX_XLSX_COL_GAP (64).
@@ -490,7 +490,7 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(res.content).toMatch(/\[\+\d+ cols\]/u)
   })
 
-  it('BUG-371: checkCitations & readCitedSource inspect beyond 1000-line/500-line preview caps and report truncated accurately', () => {
+  it('checkCitations & readCitedSource inspect beyond 1000-line/500-line preview caps and report truncated accurately', () => {
     const ws = tempDir()
     mkdirSync(join(ws, 'sources'), { recursive: true })
     const sheet1Rows = Array.from({ length: 1050 }, (_, i) =>
@@ -529,7 +529,7 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     }
   })
 
-  it('BUG-643: rejects out-of-bounds XLSX column refs (ZZZZZZ1) without RangeError and bounds sparse wide rows (A1..XFD1)', () => {
+  it('rejects out-of-bounds XLSX column refs (ZZZZZZ1) without RangeError and bounds sparse wide rows (A1..XFD1)', () => {
     const dir = tempDir()
     const oomPath = join(dir, 'oom.xlsx')
     writeFileSync(oomPath, buildZip([{

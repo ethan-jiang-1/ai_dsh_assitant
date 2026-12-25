@@ -242,7 +242,7 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     expect(readFileSync(sharedMem, 'utf8')).not.toContain('Q4 调整后毛利率口径统一为 28%')
   })
 
-  it('BUG-650: preserves custom skill frontmatter while updating seats/tiers/title, enforces rule memory 200-line cap, and reverts rules without clobbering concurrent edits', () => {
+  it('preserves custom skill frontmatter while updating seats/tiers/title, enforces rule memory 200-line cap, and reverts rules without clobbering concurrent edits', () => {
     const root = makeTempDir('v6-b650-')
 
     // 1. Seed a learned skill with custom frontmatter fields (`user-invocable`, `metadata.requires-tools`)

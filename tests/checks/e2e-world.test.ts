@@ -112,7 +112,7 @@ describe('e2e-world isolated test home', () => {
     }
   })
 
-  it('BUG-948: refuses a symlinked runtime/e2e root (both live and dangling targets)', () => {
+  it('refuses a symlinked runtime/e2e root (both live and dangling targets)', () => {
     const base = mkTmpDir('vitest/e2e-world-test', 'symlink-')
     try {
       const rt = join(base, 'runtime')

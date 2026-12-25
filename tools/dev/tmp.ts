@@ -38,7 +38,7 @@ export interface RuntimeTmpBucketSpec {
 /**
  * `runtime/tmp/` 唯一受支持的一级槽位注册表（创建与 `pnpm sweep` 清扫共用单一真源）。
  * - `depth: 0`：整个槽位按一个原子条目清扫；
- * - `depth: 1`：按直接子项清扫（`vitest/*`、`evals/*`、`scratch/*`）；
+ * - `depth: 1`：按直接子项清扫（`vitest/*`、`work/*`、`scratch/*`）；
  * - `depth: 2`：按二级子项清扫（`cdp/<tool>/*`、`release/<check>/*`）。
  */
 export const RUNTIME_TMP_BUCKETS: Readonly<Record<string, RuntimeTmpBucketSpec>> = Object.freeze({

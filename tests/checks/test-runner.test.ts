@@ -7,7 +7,15 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { installDefectConsoleGuard, takeDefectConsoleHits } from '../../checks/test/preload.ts'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { assetDisciplineProblems, isDefaultRepoRoot, missingAssetDisciplineBaselineProblems, misdeclaration, testCount, testDirectiveProblems } from '../../checks/test/lanes.ts'
+import {
+  assetDisciplineGrowthProblems,
+  assetDisciplineProblems,
+  isDefaultRepoRoot,
+  missingAssetDisciplineBaselineProblems,
+  misdeclaration,
+  testCount,
+  testDirectiveProblems,
+} from '../../checks/test/lanes.ts'
 import {
   builtPackageStalenessProblems,
   evaluateVitestReport,
@@ -714,5 +722,17 @@ describe('asset discipline ratchet (test assets name invariants, not rounds or d
       _meta: { reason: 'Legacy debt', owner: 'team', approver: 'arch', expires: '2026-12-24' },
     }, { requireMeta: true, today: '2026-12-24' })).toEqual([])
     expect(assetDisciplineProblems(root, empty, { requireMeta: true, today: '2026-12-24' }).every(p => !p.includes('_meta'))).toBe(true)
+  })
+
+  it('rejects asset-discipline baseline growth but allows reductions', () => {
+    const empty = { roundFiles: [], bugTitledTests: {} }
+    const grown = { roundFiles: ['tests/core/round9-new.spec.ts'], bugTitledTests: {} }
+    expect(assetDisciplineGrowthProblems(empty, empty)).toEqual([])
+    expect(assetDisciplineGrowthProblems(empty, grown)[0]).toContain('baseline grew')
+    expect(assetDisciplineGrowthProblems(grown, empty)).toEqual([])
+    expect(assetDisciplineGrowthProblems(
+      { roundFiles: [], bugTitledTests: { 'tests/core/x.spec.ts': 1 } },
+      { roundFiles: [], bugTitledTests: { 'tests/core/x.spec.ts': 2 } },
+    )[0]).toContain('BUG-titled tests')
   })
 })

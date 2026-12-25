@@ -284,7 +284,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     }
   })
 
-  it('BUG-613: cabinet_ask titles the spawned specialist session "<seat> · <task>" (never the CABINET_CONSULT envelope), and a rename failure never fails the dispatch', async () => {
+  it('cabinet_ask titles the spawned specialist session "<seat> · <task>" (never the CABINET_CONSULT envelope), and a rename failure never fails the dispatch', async () => {
     const { h, roster } = await bootRealRoster()
     const primarySid = h.host.getSeatById('chief')!.currentSessionId!
     const opened = await roster.openMatter({ title: '子会话标题', brief: '专席子会话命名', originSessionId: primarySid })
@@ -806,7 +806,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     expect(loadGrowthProposals(join(h.dataDir, 'shared', 'nonexistent-check'))).toEqual({ kind: 'ok', value: [] })
   })
 
-  it('BUG-889: does not reuse a live matter specialist child after target seat preset or capability changes', async () => {
+  it('does not reuse a live matter specialist child after target seat preset or capability changes', async () => {
     const { h, roster } = await bootRealRoster()
     const primarySid = h.host.getSeatById('chief')!.currentSessionId!
     const opened = await roster.openMatter({
@@ -1142,7 +1142,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     }
   })
 
-  it('BUG-990/991/992: DispatchCoordinator guards terminal onConsultMessage, preserves settlements on wake failure, and stamps sync taintProvenance', async () => {
+  it('/991/992: DispatchCoordinator guards terminal onConsultMessage, preserves settlements on wake failure, and stamps sync taintProvenance', async () => {
     const { h, roster } = await bootRealRoster()
     const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
     const generalSeat = h.host.getManifest().seats.find(s => s.preset === 'cabinet-general' && s.primary !== true)

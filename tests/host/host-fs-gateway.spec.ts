@@ -107,7 +107,7 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     expect(body3.verification).toBeUndefined()
   })
 
-  it('BUG-645 & BUG-660: ratchets classification on the collection and trust PER DOCUMENT without downgrading', async () => {
+  it('& BUG-660: ratchets classification on the collection and trust PER DOCUMENT without downgrading', async () => {
     const h = await createRealCabinetHarness()
     harnesses.push(h)
 

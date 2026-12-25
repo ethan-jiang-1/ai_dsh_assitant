@@ -177,7 +177,7 @@ describe('P4 Portable Seat Export/Import & 3-Way Pack Upgrade Diff', () => {
     expect(seatYamlAfter).toContain('tax-auditor')
   })
 
-  it('BUG-924 / BUG-925: skips confidential seat knowledge without index.yaml on export, refuses symlinks/overwrites & non-ok routines on import', () => {
+  it('/ BUG-925: skips confidential seat knowledge without index.yaml on export, refuses symlinks/overwrites & non-ok routines on import', () => {
     const root = mkTemp('cabinet-p4-s5-')
     const srcHome = join(root, 'src-home')
     const dstHome = join(root, 'dst-home')
@@ -245,7 +245,7 @@ describe('P4 Portable Seat Export/Import & 3-Way Pack Upgrade Diff', () => {
     if (impSymSkills.kind === 'corrupt') expect(impSymSkills.reason).toContain('symlink')
   })
 
-  it('BUG-958: excludes nested confidential sub-collections, deduplicates knowledge/index.yaml, and handles symlinked dataDir', () => {
+  it('excludes nested confidential sub-collections, deduplicates knowledge/index.yaml, and handles symlinked dataDir', () => {
     const root = mkdtempSync(join(tmpdir(), 'cab-export-nested-'))
     tempDirs.push(root)
     const realHome = join(root, 'real-cabinet')
@@ -340,7 +340,7 @@ describe('P4 Portable Seat Export/Import & 3-Way Pack Upgrade Diff', () => {
     }
   })
 
-  it('BUG-979: refuses symlinked advisors/<seat>/knowledge/index.yaml without leaking external content or leaving partial outDir', () => {
+  it('refuses symlinked advisors/<seat>/knowledge/index.yaml without leaking external content or leaving partial outDir', () => {
     const root = mkTemp('cab-export-symlink-index-')
     const dataDir = join(root, 'cabinet')
     const kbDir = join(dataDir, 'advisors', 'alpha', 'knowledge')

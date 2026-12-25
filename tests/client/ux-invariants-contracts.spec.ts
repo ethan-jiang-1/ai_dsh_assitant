@@ -383,7 +383,7 @@ describe('UX Contract 4: Host-seam shortcuts, brand home guard & depth-toggle ma
 })
 
 describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () => {
-  it('BUG-478/481/482/488: Memory Hub renders pending growthProposals with untrusted RiskConfirmation, overdue restate Save/Cancel, skills empty/dirty guards, and Per-Seat error retry', async () => {
+  it('/481/482/488: Memory Hub renders pending growthProposals with untrusted RiskConfirmation, overdue restate Save/Cancel, skills empty/dirty guards, and Per-Seat error retry', async () => {
     let failSeatMem = true
     let saveSkillCalls = 0
     let approveGrowthCalls = 0
@@ -533,7 +533,7 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     mHub.unmount()
   })
 
-  it('BUG-479/480: Raw Files double-click save is single-flight and seat form validates authorizedDirs & expands collapsed advanced details', async () => {
+  it('/480: Raw Files double-click save is single-flight and seat form validates authorizedDirs & expands collapsed advanced details', async () => {
     let fileSaveCalls = 0
     let releaseSave!: () => void
     const saveGate = new Promise<void>((r) => { releaseSave = r })
@@ -587,7 +587,7 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     m.unmount()
   })
 
-  it('BUG-484/485/487: /routine decoration obeys primary isolation, fmtVerifyMeta eliminates English CJK leaks, and fallback overlays declare data-window-drag-exclude with valid tokens', async () => {
+  it('/485/487: /routine decoration obeys primary isolation, fmtVerifyMeta eliminates English CJK leaks, and fallback overlays declare data-window-drag-exclude with valid tokens', async () => {
     const store = new CabinetClientStore(async () => Response.json(makeBaseState()))
     await store.refresh()
     const decorated: Array<{ name: string; available: (s: { sessionId?: string }) => boolean }> = []

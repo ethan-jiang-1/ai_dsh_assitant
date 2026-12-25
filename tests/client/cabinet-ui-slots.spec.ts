@@ -3080,7 +3080,7 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(emptyPanels).toEqual(['cabinet-routines'])
   })
 
-  it('BUG-109/110/111/112/113/114: drafts read「待你拍板」from every Lobby surface, pending decisions resolve in place, deliverables open without a mount gate, memory shows provenance, blank specialists onboard themselves, and overdue commitments enter a review queue', async () => {
+  it('/110/111/112/113/114: drafts read「待你拍板」from every Lobby surface, pending decisions resolve in place, deliverables open without a mount gate, memory shows provenance, blank specialists onboard themselves, and overdue commitments enter a review queue', async () => {
     const matters = [{
       matterId: 'mtr-party', title: '户外 Party 采购', summary: '推荐 B 档 15,000 元',
       originSessionId: 'sess-alpha', sessionId: 'sess-mtr-party', status: 'pending_confirm',
@@ -3264,7 +3264,7 @@ describe('Phase 3 native desktop UI slots', () => {
     emptyRowsWide.unmount()
   })
 
-  it('BUG-397/415: focuses primary over unbound blank restore race and routes openDirect via openSeatDirect for archived seat healing', async () => {
+  it('/415: focuses primary over unbound blank restore race and routes openDirect via openSeatDirect for archived seat healing', async () => {
     let directCalls = 0
     const opened: string[] = []
     const store = new CabinetClientStore(async (input) => {
@@ -3331,7 +3331,7 @@ describe('Phase 3 native desktop UI slots', () => {
     m.unmount()
   })
 
-  it('BUG-429: inline memory editing has explicit save/cancel and guards a dirty row switch', async () => {
+  it('inline memory editing has explicit save/cancel and guards a dirty row switch', async () => {
     let user = '# Principal\n- 偏好 A\n- 偏好 B\n'
     const saved: Array<{ readonly key: string; readonly content: string }> = []
     const store = new CabinetClientStore(async (input, init) => {
@@ -3595,7 +3595,7 @@ describe('Phase 3 native desktop UI slots', () => {
     mRout.unmount()
   })
 
-  it('BUG-470: MemoryHubPanel provides a one-click Forget button on manually-added entries without provenance proposals', async () => {
+  it('MemoryHubPanel provides a one-click Forget button on manually-added entries without provenance proposals', async () => {
     let userMd = '# 我的画像\n- 手动输入的临时偏好\n- 长期保留偏好\n'
     const saves: Array<{ key: string; content: string }> = []
     const store = new CabinetClientStore(async (url, init) => {
@@ -3783,7 +3783,7 @@ describe('Phase 3 native desktop UI slots', () => {
     mSpecDefault.unmount()
   })
 
-  it('BUG-649: Seat Editor clamps incompatible tier capabilities (`calc`, `sessionRecall`, tier-specific `disableNativeTools`) on preset switch', async () => {
+  it('Seat Editor clamps incompatible tier capabilities (`calc`, `sessionRecall`, tier-specific `disableNativeTools`) on preset switch', async () => {
     resetCabinetPanelDrafts()
     const calls: Array<{ url: string; method: string; body?: Record<string, unknown> | undefined }> = []
     const fetchFn: FetchLike = async (input, init) => {

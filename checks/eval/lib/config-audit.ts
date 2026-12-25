@@ -192,6 +192,12 @@ export function auditEvalConfigText(rawYaml: string): EvalConfigAuditResult {
   // 3. Cross-family Judge enforcement
   const judge = isRecord(doc.judge) ? doc.judge : undefined
   if (judge !== undefined && judge.enabled !== false) {
+    if (judge.enabled === true) {
+      problems.push(
+        'judge.enabled=true is not supported: no LLM judge runner is wired; '
+        + 'use the deterministic rubric and optional offline --judge-calibration only',
+      )
+    }
     const judgeModel = typeof judge.model_id === 'string' ? judge.model_id.trim() : ''
     const candModel = typeof pins?.model_id === 'string' ? pins.model_id.trim() : ''
     if (judgeModel === '') {
@@ -236,6 +242,21 @@ export function auditEvalConfigText(rawYaml: string): EvalConfigAuditResult {
           }
         }
       }
+    }
+  }
+
+  // Pre-registered elimination line: decided before a run, not after seeing pass rates.
+  const acceptance = doc.acceptance
+  if (!isRecord(acceptance)) {
+    problems.push('missing acceptance block (minPassPowerK, maxMinefieldHits)')
+  } else {
+    const minPass = acceptance.minPassPowerK
+    if (typeof minPass !== 'number' || !Number.isFinite(minPass) || minPass < 0 || minPass > 1) {
+      problems.push(`acceptance.minPassPowerK must be a finite number in [0, 1] (got ${JSON.stringify(minPass)})`)
+    }
+    const maxMine = acceptance.maxMinefieldHits
+    if (typeof maxMine !== 'number' || !Number.isSafeInteger(maxMine) || maxMine < 0) {
+      problems.push(`acceptance.maxMinefieldHits must be a non-negative integer (got ${JSON.stringify(maxMine)})`)
     }
   }
 

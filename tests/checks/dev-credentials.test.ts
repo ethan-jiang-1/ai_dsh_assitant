@@ -185,7 +185,7 @@ describe('DSH-native live credential resolution (tools/dev/lib/dev-credentials.t
       .toBe(customHome)
   })
 
-  it('BUG-949: stageIsolatedCredentials refuses symlink target without mutating target contents or mode', () => {
+  it('stageIsolatedCredentials refuses symlink target without mutating target contents or mode', () => {
     const root = makeTempDir('dsh-cred-sym-')
     const targetHome = join(root, 'target-home')
     mkdirSync(targetHome, { recursive: true })

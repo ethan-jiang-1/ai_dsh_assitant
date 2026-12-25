@@ -857,7 +857,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-110/112/114: answer-pending resolves a matter decision from the Lobby, state carries the long-lived memory provenance, and commitments can be postponed', async () => {
+  it('/112/114: answer-pending resolves a matter decision from the Lobby, state carries the long-lived memory provenance, and commitments can be postponed', async () => {
     const h = await setupRoutesHarness()
     try {
       const seat = h.host.getManifest().seats[0]!
@@ -914,7 +914,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       await h.cleanup()
     }
   })
-  it('BUG-169: an untrusted conflict cannot be accepted without an explicit acknowledgement flag', async () => {
+  it('an untrusted conflict cannot be accepted without an explicit acknowledgement flag', async () => {
     const h = await setupRoutesHarness()
     try {
       const list = enqueueConflict([], {
@@ -936,7 +936,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       await h.cleanup()
     }
   })
-  it('BUG-135: recomputes the bundle arithmetic — a wrong script cannot keep the green mark', async () => {
+  it('recomputes the bundle arithmetic — a wrong script cannot keep the green mark', async () => {
     const h = await setupRoutesHarness()
     try {
       const dir = join(h.deskDir, 'deliverables', '2026-arith-forge')
@@ -958,7 +958,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       await h.cleanup()
     }
   })
-  it('BUG-116: a forged verification.json is downgraded to 席位自报 — no green tick without a host recomputation', async () => {
+  it('a forged verification.json is downgraded to 席位自报 — no green tick without a host recomputation', async () => {
     const h = await setupRoutesHarness()
     try {
       const dir = join(h.deskDir, 'deliverables', '2026-forged')
@@ -991,7 +991,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-146: canonicalizes brain keys so a trailing space cannot bypass the memory cap, and refuses symlinked brain files', async () => {
+  it('canonicalizes brain keys so a trailing space cannot bypass the memory cap, and refuses symlinked brain files', async () => {
     const h = await setupRoutesHarness()
     try {
       const memoryPath = join(h.dataDir, 'shared', 'MEMORY.md')
@@ -1050,7 +1050,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-147: conflict acceptance supersedes in place, deletes [delete] claims, fails 422 at cap, rejects re-accept, and cannot dismiss an applied proposal', async () => {
+  it('conflict acceptance supersedes in place, deletes [delete] claims, fails 422 at cap, rejects re-accept, and cannot dismiss an applied proposal', async () => {
     const h = await setupRoutesHarness()
     try {
       // 1. In-place supersede: the contradicted bullet is replaced, not doubled.
@@ -1134,7 +1134,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-148: seat create/clone validate the candidate manifest before writing advisor files and roll back a failed commit', async () => {
+  it('seat create/clone validate the candidate manifest before writing advisor files and roll back a failed commit', async () => {
     const h = await setupRoutesHarness()
     try {
       // Invalid tier combination: 400 and zero disk side effects.
@@ -1203,7 +1203,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-142: failed preset rotation restores the whole seat spec and never leaves an external seat with confidential clearance', async () => {
+  it('failed preset rotation restores the whole seat spec and never leaves an external seat with confidential clearance', async () => {
     const h = await setupRoutesHarness()
     try {
       const research = h.host.getSeatById('research')!
@@ -1257,7 +1257,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-161: desk validation refuses <cabinetHome> and its reserved subdirectories so the confidential vault can never become the desk', async () => {
+  it('desk validation refuses <cabinetHome> and its reserved subdirectories so the confidential vault can never become the desk', async () => {
     const h = await setupRoutesHarness()
     try {
       for (const candidate of [
@@ -1293,7 +1293,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-185: action=seen never stamps updatedAt, preserves new pendingItems, and confirmed delivery clears stale pendingItems', async () => {
+  it('action=seen never stamps updatedAt, preserves new pendingItems, and confirmed delivery clears stale pendingItems', async () => {
     const h = await setupRoutesHarness()
     try {
       const dirRel = 'deliverables/2026-12-03-seen-test'
@@ -1342,7 +1342,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-223 & BUG-224: protects primary seat authority and syncs native workspace archive into matters.json', async () => {
+  it('& BUG-224: protects primary seat authority and syncs native workspace archive into matters.json', async () => {
     const h = await setupRoutesHarness()
     try {
       const primary = h.host.getManifest().seats.find(s => s.primary === true)!
@@ -1627,7 +1627,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-379/380/381: normalizes HH:mm and rolls back failed toggleRoutine, syncs schedules on toggle-disabled, and avoids split-brain on Step-6 archive error', async () => {
+  it('/380/381: normalizes HH:mm and rolls back failed toggleRoutine, syncs schedules on toggle-disabled, and avoids split-brain on Step-6 archive error', async () => {
     const h = await setupRoutesHarness()
     try {
       // BUG-379: (a) HH:mm is normalized to HH:mm:00 before calling ctx.schedule.create
@@ -1875,7 +1875,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-466: /api/cabinet.state surfaces active Matter schedules and DSH 0.2.2 manual target.kind=new schedules on the primary seat', async () => {
+  it('/api/cabinet.state surfaces active Matter schedules and DSH 0.2.2 manual target.kind=new schedules on the primary seat', async () => {
     const h = await setupRoutesHarness()
     try {
       const opened = await h.call('/api/cabinet.matter', 'POST', { action: 'create', title: 'Q4 采购复盘', brief: '复盘供应商 SLA' })
@@ -1914,7 +1914,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-643: /api/cabinet.source returns 422 unreadable JSON for hostile XLSX column coordinates instead of throwing', async () => {
+  it('/api/cabinet.source returns 422 unreadable JSON for hostile XLSX column coordinates instead of throwing', async () => {
     const h = await setupRoutesHarness()
     try {
       const inboxDir = join(h.deskDir, 'inbox')
@@ -1952,7 +1952,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-647: invalidates deliverable bundleCache immediately when host verification receipt is written and isolates caches across dataDirs', async () => {
+  it('invalidates deliverable bundleCache immediately when host verification receipt is written and isolates caches across dataDirs', async () => {
     const h = await setupRoutesHarness()
     try {
       const dirRel = 'deliverables/2026-12-13-cache-test'
@@ -2003,7 +2003,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-646: freezes untrusted memory-proposal with `replaces` into conflicts.json instead of blind overwrite on confirm', async () => {
+  it('freezes untrusted memory-proposal with `replaces` into conflicts.json instead of blind overwrite on confirm', async () => {
     const h = await setupRoutesHarness()
     try {
       const primary = h.host.getManifest().seats.find(s => s.primary === true) ?? h.host.getManifest().seats[0]!
@@ -2042,7 +2042,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
     }
   })
 
-  it('BUG-649 (host): rejects direct invalid preset+capabilities pairs with 400 while succeeding once clamped', async () => {
+  it('(host): rejects direct invalid preset+capabilities pairs with 400 while succeeding once clamped', async () => {
     const h = await setupRoutesHarness()
     try {
       const badSwitch = await h.call('/api/cabinet.seat', 'POST', {

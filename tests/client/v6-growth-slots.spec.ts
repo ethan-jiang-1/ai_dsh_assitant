@@ -128,7 +128,7 @@ describe('V6 Slice 2 growth client slots', () => {
     })
   })
 
-  it('BUG-710: a risky inline growth card shows the confidential badge and requires a second confirm click', async () => {
+  it('a risky inline growth card shows the confidential badge and requires a second confirm click', async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = []
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
@@ -308,7 +308,7 @@ describe('V6 Slice 2 growth client slots', () => {
     }
   })
 
-  it('BUG-640: AmbientDock routes confidentialContext growth proposals to Memory Hub and MemoryHub requires risk modal confirmation', async () => {
+  it('AmbientDock routes confidentialContext growth proposals to Memory Hub and MemoryHub requires risk modal confirmation', async () => {
     const calls: Array<{ url: string; body?: Record<string, unknown> }> = []
     const selectedPanels: string[] = []
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
@@ -392,7 +392,7 @@ describe('V6 Slice 2 growth client slots', () => {
       unbind()
     }
   })
-  it('BUG-662: an applied growth proposal is offered as a revertable receipt, never as dismiss/approve', async () => {
+  it('an applied growth proposal is offered as a revertable receipt, never as dismiss/approve', async () => {
     const calls: Array<{ url: string; body?: Record<string, unknown> | undefined }> = []
     const fetchMock = async (input: string, init?: RequestInit) => {
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined

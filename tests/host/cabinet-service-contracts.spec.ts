@@ -69,7 +69,7 @@ describe('cabinet service contracts on the real stack', () => {
     expect(workspaces.some(w => w.path === newDesk)).toBe(true)
   }, 30_000)
 
-  it('BUG-437: relocation never overwrites an existing target file and reports the conflict', async () => {
+  it('relocation never overwrites an existing target file and reports the conflict', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
     const oldDesk = harness.deskDir
@@ -108,7 +108,7 @@ describe('cabinet service contracts on the real stack', () => {
     expect(after.currentSessionId).not.toBe(originalSession)
   }, 30_000)
 
-  it('BUG-388: morning-brief/SKILL.md examples use 0.2.2 rrule & schedule_edit and pass real @deepseek-ai/dsh-schedule validation', async () => {
+  it('morning-brief/SKILL.md examples use 0.2.2 rrule & schedule_edit and pass real @deepseek-ai/dsh-schedule validation', async () => {
     const skillPath = join(process.cwd(), 'packages', 'dsh-smart-assistant', 'presets', 'assistant', 'skills', 'morning-brief', 'SKILL.md')
     const md = readFileSync(skillPath, 'utf8')
     expect(md).not.toContain('schedule_update')
@@ -132,7 +132,7 @@ describe('cabinet service contracts on the real stack', () => {
     }
   })
 
-  it('BUG-389: CabinetHostService honors valid ASSISTANT_WORKSPACE when config.deskDir is omitted and refuses unsafe targets', async () => {
+  it('CabinetHostService honors valid ASSISTANT_WORKSPACE when config.deskDir is omitted and refuses unsafe targets', async () => {
     const harness = await createRealCabinetHarness({ mountRoster: false })
     activeHarnesses.push(harness)
     const chosenWs = join(harness.tempRoot, 'bootstrap-chosen-workspace')
@@ -223,7 +223,7 @@ describe('cabinet service contracts on the real stack', () => {
     }
   })
 
-  it('BUG-648: relocateDeskDir blocks unloaded cold active matters persisted on disk and unblocks once archived', async () => {
+  it('relocateDeskDir blocks unloaded cold active matters persisted on disk and unblocks once archived', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
 

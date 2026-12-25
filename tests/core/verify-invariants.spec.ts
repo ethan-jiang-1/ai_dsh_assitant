@@ -187,7 +187,7 @@ describe('verify number trust invariants (parse-and-compare)', () => {
     }
   })
 
-  it('BUG-915 / BUG-916 / BUG-917: rejects lowercase/compound SI suffixes, guards paren footnotes & (-500)万元, and bounds slash/YM/US dates', () => {
+  it('/ BUG-916 / BUG-917: rejects lowercase/compound SI suffixes, guards paren footnotes & (-500)万元, and bounds slash/YM/US dates', () => {
     // BUG-915: shorthand suffixes never prove the bare mantissa
     for (const text of ['$5k', '$5m', '$5b', '$5T', '$5bn', '$5mn', '$5MM']) {
       expect(extractDocumentNumbers(`营收 ${text}`), text).toEqual([])
@@ -244,7 +244,7 @@ describe('verify number trust invariants (parse-and-compare)', () => {
     expect(extractDocumentNumbers('($500)')).toEqual([-500])
   })
 
-  it('BUG-914 / BUG-922 / BUG-923: returns all citation candidates, extracts multi-link/table/H4 citations, and inspects every placeholder on a line', () => {
+  it('/ BUG-922 / BUG-923: returns all citation candidates, extracts multi-link/table/H4 citations, and inspects every placeholder on a line', () => {
     // BUG-914: resolveCitationWorkspacePaths returns both literal `%20` and decoded space candidates
     const base = mkdtempSync(join(tmpdir(), 'verify-s4-'))
     tempDirs.push(base)
@@ -296,7 +296,7 @@ describe('verify number trust invariants (parse-and-compare)', () => {
     }
   })
 
-  it('BUG-918 / BUG-919 / BUG-921: parses unclosed XML in linear time, keeps PDF budget across stray 0x78 stream, and sets SQLite busy_timeout without deleting DB on busy', async () => {
+  it('/ BUG-919 / BUG-921: parses unclosed XML in linear time, keeps PDF budget across stray 0x78 stream, and sets SQLite busy_timeout without deleting DB on busy', async () => {
     const base = mkdtempSync(join(tmpdir(), 'verify-s4-io-'))
     tempDirs.push(base)
 

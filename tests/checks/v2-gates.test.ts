@@ -317,7 +317,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(problems.some(p => p.includes('BUG-442') && p.includes('cabinet/skills'))).toBe(true)
   })
 
-  it('BUG-1011: gate 4 rejects top-level preset-cabinet-* overrides outside insert: and duplicate preset ids', () => {
+  it('gate 4 rejects top-level preset-cabinet-* overrides outside insert: and duplicate preset ids', () => {
     const patchWithOverride = `
 - insert:
     - id: preset-cabinet-general
@@ -428,7 +428,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(presetIsolationProblems({ patchText: legitimateNestedInsert })).toEqual([])
   })
 
-  it('BUG-1013: gate 1 catches backtick dynamic imports, import.meta.resolve, and aliased createRequire', () => {
+  it('gate 1 catches backtick dynamic imports, import.meta.resolve, and aliased createRequire', () => {
     const problems = corePurityAndSeatHardcodingProblems({
       coreSources: [
         { path: 'packages/dsh-smart-assistant/src/core/dyn.ts', text: 'const m = await import(`@deepseek-ai/cordis`)\nvoid m\n' },
@@ -886,7 +886,7 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(pinProblems(repo).some(p => p.includes('not at an exact release tag'))).toBe(true)
   })
 
-  it('BUG-1012: gate 5a fails closed when git status --porcelain fails on vendor/dsh', () => {
+  it('gate 5a fails closed when git status --porcelain fails on vendor/dsh', () => {
     const repo = mkdtempSync(join(tmpdir(), 'v2-pin-nogit-'))
     dirs.push(repo)
     writeFixture(repo, '.gitmodules', '[submodule "vendor/dsh"]\n\tpath = vendor/dsh\n\turl = https://example.com/dsh.git\n')

@@ -714,7 +714,7 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     expect(() => buildDiagnosisReport({ home: makeTemp() })).toThrow(DiagnosisInputError)
   })
 
-  it('BUG-314: canonicalizes symlinked deskDir so topic roots and session buckets match realpath', async () => {
+  it('canonicalizes symlinked deskDir so topic roots and session buckets match realpath', async () => {
     const { symlinkSync, realpathSync } = await import('node:fs')
     const home = makeTemp()
     const realDesk = join(home, 'real-desk')
@@ -869,7 +869,7 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     expect(clean.smells.some(s => s.code === 'mcp-silent-failure')).toBe(false)
   })
 
-  it('BUG-1008: redacts command args and JSON/KV/prefix/private-key secrets in both structured report and formatted text', () => {
+  it('redacts command args and JSON/KV/prefix/private-key secrets in both structured report and formatted text', () => {
     const jsonPayload = JSON.stringify({
       token: 'SECRET_JSON_TOKEN_999',
       api_key: 'SECRET_API_KEY_888',

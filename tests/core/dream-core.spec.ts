@@ -547,7 +547,7 @@ describe('D1: pure core DREAM contract, dual-bucket retention & line-level undo'
     expect(existsSync(join(dataDir, 'shared', 'dream', 'applies', 'op-old-attention.json'))).toBe(true)
   })
 
-  it('BUG-929 / BUG-930 / BUG-931 / BUG-932 / BUG-933: fail-closed dream ledgers, skip degraded rebuild, scoped lossless clean, single-bullet delete & grounded plan', () => {
+  it('/ BUG-930 / BUG-931 / BUG-932 / BUG-933: fail-closed dream ledgers, skip degraded rebuild, scoped lossless clean, single-bullet delete & grounded plan', () => {
     const dataDir = makeTempDir()
     mkdirSync(join(dataDir, 'shared', 'dream', 'snapshots'), { recursive: true })
     mkdirSync(join(dataDir, 'shared', 'dream', 'applies'), { recursive: true })

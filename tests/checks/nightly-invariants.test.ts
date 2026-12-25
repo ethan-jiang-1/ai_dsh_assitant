@@ -113,7 +113,7 @@ describe('S5 nightly-invariants Mulberry32 properties & LTL trace checks', () =>
     expect(violations[0]?.invariant).toBe('lethal-trifecta-exfiltration')
   })
 
-  it('BUG-959: detects hard-deny bypass and lethal-trifecta exfiltration on real DSH v4 tool/result events and binds approval credits to callId/toolName', () => {
+  it('detects hard-deny bypass and lethal-trifecta exfiltration on real DSH v4 tool/result events and binds approval credits to callId/toolName', () => {
     const realDshTrace = [
       { type: 'plugin:cabinet/ifc-gate', data: { kind: 'taint', confidentialRead: true, untrustedInput: true } },
       { type: 'tool/call', data: { turn: 1, step: 1, callId: 'c-1', name: 'web_fetch', arguments: '{}' } },

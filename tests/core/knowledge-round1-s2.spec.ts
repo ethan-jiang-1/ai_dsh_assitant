@@ -48,7 +48,7 @@ function discoverShared(dataDir: string) {
 }
 
 describe('Round-1 S2 knowledge isolation', () => {
-  it('BUG-676: multi-collection untrustedFiles are written and read against the collection root', () => {
+  it('multi-collection untrustedFiles are written and read against the collection root', () => {
     const root = tempRoot('676-')
     const dataDir = join(root, 'cabinet')
     const kb = join(dataDir, 'shared', 'knowledge')
@@ -77,7 +77,7 @@ describe('Round-1 S2 knowledge isolation', () => {
     expect(col ? fileTrustForCollection(col, res.targetAbsPath) : 'missing').toBe('external-untrusted')
   })
 
-  it('BUG-677: nested confidential collections are excluded from the parent collection and not searchable by external seats', async () => {
+  it('nested confidential collections are excluded from the parent collection and not searchable by external seats', async () => {
     const root = tempRoot('677-')
     const dataDir = join(root, 'cabinet')
     const kb = join(dataDir, 'shared', 'knowledge')
@@ -119,7 +119,7 @@ describe('Round-1 S2 knowledge isolation', () => {
     }
   })
 
-  it('BUG-678: protected subtree roots are forbidden and explicit shared/seat scopes cannot escape their roots', () => {
+  it('protected subtree roots are forbidden and explicit shared/seat scopes cannot escape their roots', () => {
     const root = tempRoot('678-')
     const userHome = join(root, 'home')
     const dshHome = join(userHome, '.dsh')
@@ -168,7 +168,7 @@ describe('Round-1 S2 knowledge isolation', () => {
       .toBe('external-untrusted')
   })
 
-  it('BUG-688: special filenames round-trip YAML and an unparseable index.yaml is fail-closed', () => {
+  it('special filenames round-trip YAML and an unparseable index.yaml is fail-closed', () => {
     const root = tempRoot('688-')
     const dataDir = join(root, 'cabinet')
     const kb = join(dataDir, 'shared', 'knowledge')
@@ -192,7 +192,7 @@ describe('Round-1 S2 knowledge isolation', () => {
     expect(broken[0]?.docCount).toBeGreaterThan(0)
   })
 
-  it('BUG-689: a multi-collection name collision stays inside its subcollection and README slugs differ per bundle', () => {
+  it('a multi-collection name collision stays inside its subcollection and README slugs differ per bundle', () => {
     const root = tempRoot('689-')
     const dataDir = join(root, 'cabinet')
     const kb = join(dataDir, 'shared', 'knowledge')
@@ -223,7 +223,7 @@ describe('Round-1 S2 knowledge isolation', () => {
       .not.toBe(slugifyIngestSource('/desk/deliverables/2026-12-20-beta/README.md'))
   })
 
-  it('BUG-702: CabinetKnowledgeIndex never deletes a foreign SQLite database', async () => {
+  it('CabinetKnowledgeIndex never deletes a foreign SQLite database', async () => {
     const root = tempRoot('702-')
     const foreign = join(root, 'foreign.db')
     const seed = new DatabaseSync(foreign)

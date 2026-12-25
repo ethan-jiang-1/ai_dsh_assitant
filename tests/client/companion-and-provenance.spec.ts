@@ -339,7 +339,7 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
     return store
   }
 
-  it('BUG-128: the rail entry carries the primary name and the routines panel states its boundary', async () => {
+  it('the rail entry carries the primary name and the routines panel states its boundary', async () => {
     const store = storeWithRoutines()
     await store.refresh()
     const registered: Array<{ decl: { readonly name?: string }; comp: unknown }> = []
@@ -370,7 +370,7 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
     m.unmount()
   })
 
-  it('BUG-129: 深想 moves the native effort to high and 快答 returns to low', async () => {
+  it('深想 moves the native effort to high and 快答 returns to low', async () => {
     const selections: Array<{ reasoningEffort?: string }> = []
     let effort = 'low'
     const directory = {
@@ -403,7 +403,7 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
     m.unmount()
   })
 
-  it('BUG-151/152: restate closes the editor and its undo really writes back; ledger rows render clean', async () => {
+  it('/152: restate closes the editor and its undo really writes back; ledger rows render clean', async () => {
     let overlay: Promise<{ unmount: () => void }> | undefined
     const ctx: ClientContext = {
       ...makeCtx(),
@@ -488,7 +488,7 @@ describe('client audit batch 2 (BUG-171/174/175)', () => {
     return { store: new CabinetClientStore(fetchFn), setContent: (next: string) => { userContent = next }, setStatus: (next: 'pending' | 'applied') => { proposalStatus = next } }
   }
 
-  it('BUG-171: refetches memory files after a proposal is confirmed', async () => {
+  it('refetches memory files after a proposal is confirmed', async () => {
     const { store, setContent, setStatus } = mutableStore()
     await store.refresh()
     const Panel = createMemoryHubPanel(makeCtx(), store)
@@ -501,7 +501,7 @@ describe('client audit batch 2 (BUG-171/174/175)', () => {
     m.unmount()
   })
 
-  it('BUG-174: a typed pending answer survives a re-render (same composite key)', async () => {
+  it('a typed pending answer survives a re-render (same composite key)', async () => {
     const { store } = mutableStore()
     await store.refresh()
     const View = createProgressView(makeCtx(), store)
@@ -517,7 +517,7 @@ describe('client audit batch 2 (BUG-171/174/175)', () => {
     m.unmount()
   })
 
-  it('BUG-175: warn/err dock pills paint on an opaque base instead of a translucent tint', () => {
+  it('warn/err dock pills paint on an opaque base instead of a translucent tint', () => {
     const convMod = compileClientModuleCss('conversation/conversation.module.css')
     expect(convMod.css).toContain(`.${convMod.exports.dockPill}.${convMod.exports.warn}{background:linear-gradient(var(--dsha-warn-tint), var(--dsha-warn-tint)), var(--dsw-alias-bg-layer-1)`)
     expect(convMod.css).toContain(`.${convMod.exports.dockPill}.${convMod.exports.err}{background:linear-gradient(#ef444417, #ef444417), var(--dsw-alias-bg-layer-1)`)
@@ -571,7 +571,7 @@ describe('BUG-169 client half', () => {
 })
 
 describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)', () => {
-  it('BUG-195/198: rolls back failed turnIntent, ignores stale refresh, and surfaces HTTP status on HTML 502', async () => {
+  it('/198: rolls back failed turnIntent, ignores stale refresh, and surfaces HTTP status on HTML 502', async () => {
     let releaseRefresh!: (res: Response) => void
     let failTurnIntent = true
     const turnMap: Record<string, { depthMode: 'quick' | 'deep' }> = {}
@@ -617,7 +617,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(store.getSnapshot().relocate).toBeUndefined()
   })
 
-  it('BUG-196/202: single-effort low-only model rejects deep mode, hero syncs/rolls back, and scope dispose clears modelDirectories', async () => {
+  it('/202: single-effort low-only model rejects deep mode, hero syncs/rolls back, and scope dispose clears modelDirectories', async () => {
     const cleanups: Array<() => void> = []
     const directory = {
       store: { getSnapshot: () => ({ current: { provider: 'deepseek', model: 'chat', reasoningEffort: 'low' }, groups: [{ models: [{ id: 'chat', reasoning: { efforts: [{ id: 'low' }] } }] }] }) },
@@ -678,7 +678,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(await syncDepthToNative(SEAT.currentSessionId, true)).toEqual({ ok: true })
   })
 
-  it('BUG-197: reader-tab ignores stale source response from a previous deliverable after switching target', async () => {
+  it('reader-tab ignores stale source response from a previous deliverable after switching target', async () => {
     let resolveSourceA!: (res: Response) => void
     const store = new CabinetClientStore(async (input) => {
       if (input.startsWith('api/cabinet.deliverable')) {
@@ -731,7 +731,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     }),
   })
 
-  it('BUG-665: same-target Reader refresh preserves an in-flight citation only while content is unchanged', async () => {
+  it('same-target Reader refresh preserves an in-flight citation only while content is unchanged', async () => {
     const initialBundle = {
       ok: true as const,
       dir: 'deliverables/same-target',
@@ -801,7 +801,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     m.unmount()
   })
 
-  it('BUG-665 recurrence: a same-target refresh must not invalidate an in-flight citation source', async () => {
+  it('recurrence: a same-target refresh must not invalidate an in-flight citation source', async () => {
     const initialBundle = {
       ok: true as const,
       dir: 'deliverables/same-target',
@@ -859,7 +859,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     m.unmount()
   })
 
-  it('BUG-665 recurrence: a changed-content refresh invalidates a pending citation source', async () => {
+  it('recurrence: a changed-content refresh invalidates a pending citation source', async () => {
     const initialBundle = {
       ok: true as const,
       dir: 'deliverables/same-target',
@@ -909,7 +909,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     m.unmount()
   })
 
-  it('BUG-200/201/203: guards dirty flag across file switches, uses composite pending key, and resets view error/notice on session switch', async () => {
+  it('/201/203: guards dirty flag across file switches, uses composite pending key, and resets view error/notice on session switch', async () => {
     let resolveSaveA!: () => void
     const submitted: Array<Record<string, unknown>> = []
     const files: Record<string, string> = { 'USER.md': 'old-user', 'shared/MEMORY.md': 'old-mem', 'shared/commitments.md': '' }
@@ -1017,7 +1017,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     disposeTheme?.()
   })
 
-  it('BUG-226/227/231/232/236/237/238: preserves drafts across unmount, deduplicates overdue+search, locks conflicts, validates forms, scopes dock, and surfaces pin errors', async () => {
+  it('/227/231/232/236/237/238: preserves drafts across unmount, deduplicates overdue+search, locks conflicts, validates forms, scopes dock, and surfaces pin errors', async () => {
     resetCabinetPanelDrafts()
     let userDisk = USER_MEMORY
     let conflictCalls = 0
@@ -1188,7 +1188,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     tm.unmount()
   })
 
-  it('BUG-251, BUG-260(client), BUG-263(dock), BUG-302, BUG-304, BUG-305, BUG-316, BUG-319, BUG-363: protects drafts, inline memory, load locks, conflict refresh, subagent dock, and model effort sync', async () => {
+  it(', BUG-260(client), BUG-263(dock), BUG-302, BUG-304, BUG-305, BUG-316, BUG-319, BUG-363: protects drafts, inline memory, load locks, conflict refresh, subagent dock, and model effort sync', async () => {
     const saves: Array<{ key: string; content: string }> = []
     const confirms: string[] = []
     let readDeferred: ((res: Response) => void) | undefined
@@ -1473,7 +1473,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     tm.unmount()
   })
 
-  it('BUG-417: ignores un-selected catalog default high when modelSelection.next is null, and maps max/off effort cleanly', async () => {
+  it('ignores un-selected catalog default high when modelSelection.next is null, and maps max/off effort cleanly', async () => {
     const intentPosts: unknown[] = []
     const store = new CabinetClientStore(async (input, init) => {
       if (input.startsWith('api/cabinet.turn-intent') && init?.method === 'POST') {
@@ -1576,7 +1576,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     while (cleanups.length > 0) cleanups.pop()!()
   })
 
-  it('BUG-401, BUG-416, BUG-423: renders 3-state provenance without lies, enforces expectedSha256 optimistic concurrency, and isolates progress view by 5 session roles', async () => {
+  it(', BUG-416, BUG-423: renders 3-state provenance without lies, enforces expectedSha256 optimistic concurrency, and isolates progress view by 5 session roles', async () => {
     const cleanups: Array<() => void> = []
     let commitmentsText = '- [ ] `c-1` 提交周报 <!-- due=2026-12-06 | session=sess-1 -->'
     const fileSaves: Array<{ key: string; content: string; expectedSha256?: string }> = []
@@ -2037,7 +2037,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     while (cleanups.length > 0) cleanups.pop()!()
   })
 
-  it('BUG-466 & BUG-473: localizes ISO schedule timestamps, opens matter/manual schedules accurately, and routes untrusted conflicts to Memory & Vault across all 3 surfaces', async () => {
+  it('& BUG-473: localizes ISO schedule timestamps, opens matter/manual schedules accurately, and routes untrusted conflicts to Memory & Vault across all 3 surfaces', async () => {
     const { fmtScheduleAt } = await import('../../packages/dsh-smart-assistant/src/client/contract/cards.tsx')
     const { CABINET_MEMORY_PANEL_ID } = await import('../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel.tsx')
     expect(fmtScheduleAt('每周五 17:00')).toBe('每周五 17:00')

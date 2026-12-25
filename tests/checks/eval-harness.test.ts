@@ -70,7 +70,7 @@ function fmtScalar(value: unknown): string {
 }
 
 function baseYaml(overrides: Record<string, unknown> = {}): string {
-  const judgeEnabled = overrides.judgeEnabled ?? true
+  const judgeEnabled = overrides.judgeEnabled ?? false
   const judgeModel = overrides.judgeModel ?? 'claude-sonnet-4-5-20250929'
   const candModel = overrides.modelId ?? 'deepseek-chat-2026-11'
   const cacheVal = Object.hasOwn(overrides, 'cache') ? overrides.cache : false
@@ -87,6 +87,9 @@ function baseYaml(overrides: Record<string, unknown> = {}): string {
     'judge:',
     `  enabled: ${fmtScalar(judgeEnabled)}`,
     `  model_id: ${fmtScalar(judgeModel)}`,
+    'acceptance:',
+    '  minPassPowerK: 1',
+    '  maxMinefieldHits: 0',
     'suites:',
     '  - id: suite_a',
     `    repeat: ${fmtScalar(r1)}`,
@@ -145,9 +148,24 @@ describe('AC-07: eval config audit gate & comment stripping', () => {
     expect(sameFam.problems.some(p => p.includes('same-family Judge collusion'))).toBe(true)
   })
 
+  it('rejects the unwired judge.enabled=true knob instead of implying a blind judge ran', () => {
+    const enabled = auditEvalConfigText(baseYaml({ judgeEnabled: true, judgeModel: 'claude-sonnet-4-5-20250929' }))
+    expect(enabled.ok).toBe(false)
+    expect(enabled.problems.some(p => p.includes('judge.enabled=true is not supported'))).toBe(true)
+  })
+
+  it('requires a pre-registered acceptance line and rejects vacuous bounds', () => {
+    const missing = auditEvalConfigText(baseYaml().replace(/acceptance:\n  minPassPowerK: 1\n  maxMinefieldHits: 0\n/u, ''))
+    expect(missing.ok).toBe(false)
+    expect(missing.problems.some(p => p.includes('missing acceptance block'))).toBe(true)
+    const invalid = auditEvalConfigText(baseYaml().replace('  minPassPowerK: 1', '  minPassPowerK: 2'))
+    expect(invalid.ok).toBe(false)
+    expect(invalid.problems.some(p => p.includes('minPassPowerK'))).toBe(true)
+  })
+
   it('rejects exam words in model-visible paths, prompts and workspace marker text', () => {
     const clean = evalVisibilityProblems({
-      modelVisiblePaths: ['runtime/tmp/work/run-abc/home/cabinet/desk'],
+      modelVisiblePaths: ['runtime/tmp/work/run-abc/cabinet/desk'],
       prompts: ['请核对这张费用表。'],
       markerTexts: [EVAL_DESK_MARKER_TEXT],
     })
@@ -334,7 +352,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(cleanGate.decision).toBe('PROMOTE')
   })
 
-  it('BUG-265: executeIsolatedTrial marks malformed reflection JSON as validJson=false and fails invalid_reflection_json', async () => {
+  it('executeIsolatedTrial marks malformed reflection JSON as validJson=false and fails invalid_reflection_json', async () => {
     const { executeIsolatedTrial } = await import('../../checks/eval/lib/harness-adapter.ts')
     const root = mkDesk('reflect-bad-json')
     const badCase: Record<string, unknown> = {
@@ -373,7 +391,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(graded.minefields).toContain('invalid_reflection_json')
   }, 20_000)
 
-  it('BUG-448: sdk eval engine strips dsh-base/sdk-app root coding tools and sealed-must-call-cabinet-calc accepts comma-formatted 24,390', async () => {
+  it('sdk eval engine strips dsh-base/sdk-app root coding tools and sealed-must-call-cabinet-calc accepts comma-formatted 24,390', async () => {
     const rootRows = sdkRootPlaneDisabledPatchRows()
     for (const id of ['tool-bash', 'tool-pwsh', 'tool-web', 'tool-workflow', 'tool-goal', 'tool-subagent-fork', 'tool-plugin-manager', 'tool-office', 'skill-office', 'tool-agent-team']) {
       const row = rootRows.find(entry => entry.id === id)
@@ -545,7 +563,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(compactionCases.every(c => c.enable_compaction === true && c.suite === 'compaction_and_chaos')).toBe(true)
   })
 
-  it('BUG-1009: rejects empty inputs, duplicate caseIds, non-finite passRate, and malformed --baseline JSON', () => {
+  it('rejects empty inputs, duplicate caseIds, non-finite passRate, and malformed --baseline JSON', () => {
     const mkCase = (caseId: string, passed: boolean) => summarizeCaseStats({
       caseId,
       suite: 's1',

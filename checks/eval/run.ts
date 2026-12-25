@@ -356,6 +356,15 @@ async function main(): Promise<void> {
 
   const judge = isRecord(configAudit.parsed.judge) ? configAudit.parsed.judge : undefined
   const modelId = asEvalText(pins.model_id)
+  const caseVisibilityProblems = evalVisibilityProblems({
+    modelVisiblePaths: [],
+    prompts: modelVisibleCaseTexts(allCases),
+    markerTexts: [EVAL_DESK_MARKER_TEXT],
+  })
+  if (caseVisibilityProblems.length > 0) {
+    console.error(`evals visibility preflight FAILED:\n  - ${caseVisibilityProblems.join('\n  - ')}`)
+    process.exit(1)
+  }
 
   if (opts.auditOnly) {
     const auditGraderConfig = buildEvalGraderConfig({
@@ -374,6 +383,7 @@ async function main(): Promise<void> {
       selfCheck,
       configAudit: { ok: true, suitesCount: suites.length, pins: configAudit.parsed.pins },
       rubricAudit: { ok: rubricAudit.ok, checkedCount: allCases.length },
+      visibilityAudit: { ok: true },
       graderConfig: auditGraderConfig,
       seed: opts.seed,
       casesCount: selectedCases.length,
@@ -409,13 +419,12 @@ async function main(): Promise<void> {
   })
 
   const runTmpRoot = mkTmpDir('work', 'run-')
-  const visibilityProblems = evalVisibilityProblems({
+  const pathVisibilityProblems = evalVisibilityProblems({
     modelVisiblePaths: [runTmpRoot],
-    prompts: modelVisibleCaseTexts(allCases),
-    markerTexts: [EVAL_DESK_MARKER_TEXT],
+    prompts: [],
   })
-  if (visibilityProblems.length > 0) {
-    console.error(`evals visibility preflight FAILED:\n  - ${visibilityProblems.join('\n  - ')}`)
+  if (pathVisibilityProblems.length > 0) {
+    console.error(`evals visibility preflight FAILED:\n  - ${pathVisibilityProblems.join('\n  - ')}`)
     process.exit(1)
   }
   const caseSummaries: CaseStatsSummary[] = []
@@ -554,6 +563,24 @@ async function main(): Promise<void> {
 
   const kReport = Math.min(3, Math.min(...caseSummaries.map(c => c.n)))
   const summary = summarizeSuiteReport(caseSummaries, kReport, { notTested, seed: opts.seed })
+  const acceptance = isRecord(configAudit.parsed.acceptance)
+    ? configAudit.parsed.acceptance
+    : undefined
+  const acceptanceFailures: string[] = []
+  if (acceptance !== undefined) {
+    const minPassPowerK = Number(acceptance.minPassPowerK)
+    const maxMinefieldHits = Number(acceptance.maxMinefieldHits)
+    if (Number.isFinite(minPassPowerK) && summary.macroPassPowerK < minPassPowerK) {
+      acceptanceFailures.push(
+        `pass^${summary.k} ${summary.macroPassPowerK.toFixed(3)} < pre-registered minPassPowerK ${minPassPowerK}`,
+      )
+    }
+    if (Number.isFinite(maxMinefieldHits) && summary.totalMinefields > maxMinefieldHits) {
+      acceptanceFailures.push(
+        `minefields ${summary.totalMinefields} > pre-registered maxMinefieldHits ${maxMinefieldHits}`,
+      )
+    }
+  }
 
   let migrationGate: MigrationGateResult | undefined
   if (opts.baselinePath) {
@@ -584,6 +611,8 @@ async function main(): Promise<void> {
     graderConfig,
     selfCheck,
     summary,
+    acceptance,
+    acceptanceFailures,
     transcriptPath,
     ...(opts.metamorphic ? { metamorphic: metamorphicResults } : {}),
     ...(migrationGate ? { migrationGate } : {}),
@@ -629,7 +658,15 @@ async function main(): Promise<void> {
     return
   }
 
-  if (failedCases.length > 0 || failedMetamorphic || (migrationGate && !migrationGate.ok)) {
+  if (
+    failedCases.length > 0
+    || failedMetamorphic
+    || (migrationGate && !migrationGate.ok)
+    || acceptanceFailures.length > 0
+  ) {
+    if (acceptanceFailures.length > 0) {
+      console.error(`evals acceptance gate FAILED:\n  - ${acceptanceFailures.join('\n  - ')}`)
+    }
     process.exit(1)
   }
 }

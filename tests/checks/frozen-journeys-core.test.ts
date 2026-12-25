@@ -211,7 +211,7 @@ describe('frozen CDP journeys core', () => {
     expect(red.summary.approvalAsks).toBe(1)
   })
 
-  it('BUG-267: stopStaleProbeServices ignores empty/zero/negative PID files without killing process group', async () => {
+  it('stopStaleProbeServices ignores empty/zero/negative PID files without killing process group', async () => {
     const { stopStaleProbeServices } = await import('../../probes/cdp/probe-service.ts')
     const home = mkHome('empty-pid')
     writeFileSync(join(home, '.cabinet-probe-service.pid'), '', 'utf8')

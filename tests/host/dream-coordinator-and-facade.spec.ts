@@ -941,7 +941,7 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     expect(h.llmCalls).toHaveLength(1)
   })
 
-  it('BUG-681: DREAM input excludes cabinet-sealed private SKILL.md bodies from its skills set', async () => {
+  it('DREAM input excludes cabinet-sealed private SKILL.md bodies from its skills set', async () => {
     const h = await createMinimalDreamContext({
       defaultModel: { provider: 'mock', model: 'mock-low' },
       llmOutput: JSON.stringify({ operations: [] }),
@@ -966,7 +966,7 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     expect(proposals).not.toContain('sealed-playbook')
   })
 
-  it('BUG-696: resolved_force_reverted restores the beforeSnapshot instead of replaying the patch forward', async () => {
+  it('resolved_force_reverted restores the beforeSnapshot instead of replaying the patch forward', async () => {
     const h = await createMinimalDreamContext({ defaultModel: { provider: 'mock', model: 'mock-low' } })
     await h.facade.whenReady()
     const userPath = join(h.dataDir, 'USER.md')
@@ -990,7 +990,7 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     expect(readFileSync(userPath, 'utf8')).toBe(before)
   })
 
-  it('BUG-697: a cancelled run clears its staging checkpoint, ABORTED runs do not resume, and the lease fence checks generation', async () => {
+  it('a cancelled run clears its staging checkpoint, ABORTED runs do not resume, and the lease fence checks generation', async () => {
     const hRef: { current?: Awaited<ReturnType<typeof createMinimalDreamContext>> } = {}
     let cancelRequested = false
     const h = await createMinimalDreamContext({

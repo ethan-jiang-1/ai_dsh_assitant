@@ -117,7 +117,7 @@ describe('Node floor self-heal layer', () => {
     expect(result.stderr).toBe('')
   })
 
-  it('BUG-954: rejects 24.22.2, 25.x, and 26.13.0 while accepting 24.22.3 and 26.13.1 (including when node is absent from PATH)', () => {
+  it('rejects 24.22.2, 25.x, and 26.13.0 while accepting 24.22.3 and 26.13.1 (including when node is absent from PATH)', () => {
     const root = mkTmpDir('vitest', 'node-env-range-')
     const emptyNvm = join(root, 'nvm')
     mkdirSync(emptyNvm, { recursive: true })

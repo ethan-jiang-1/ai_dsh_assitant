@@ -356,7 +356,7 @@ describe('BUG-657 trust derivation includes the author seat tier', () => {
     expect(sharedIndex).toContain('README')
   })
 
-  it('BUG-886: rejects case-variant reserved metadata filenames like INDEX.YAML across all platforms', () => {
+  it('rejects case-variant reserved metadata filenames like INDEX.YAML across all platforms', () => {
     const root = mkTemp('cab-ingest-886-')
     const kbDir = join(root, 'knowledge')
     const srcDir = join(root, 'src')

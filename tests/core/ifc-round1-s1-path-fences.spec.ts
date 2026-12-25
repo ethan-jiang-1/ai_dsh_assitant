@@ -90,7 +90,7 @@ function makeEnv() {
 }
 
 describe('Round-1 S1 path fences', () => {
-  it('BUG-671: tilde paths are expanded before hard-guard fences and WriteApprover auto-approval', () => {
+  it('tilde paths are expanded before hard-guard fences and WriteApprover auto-approval', () => {
     const env = makeEnv()
     const ctx = env.externalCtx
     expect(checkHardGuardSync(ctx, 'read', { file_path: '~/.dsh/cabinet/shared/confidential/secret.md' })).toContain('拒绝原因')
@@ -110,14 +110,14 @@ describe('Round-1 S1 path fences', () => {
     })).toBe(false)
   })
 
-  it('BUG-672: double-slash POSIX spellings are still fenced as local paths', () => {
+  it('double-slash POSIX spellings are still fenced as local paths', () => {
     const env = makeEnv()
     expect(looksLikeLocalPath('//etc/passwd')).toBe(true)
     const doubleSlashSecret = `//${join(env.confidentialDir, 'secret.md').slice(1)}`
     expect(checkHardGuardSync(env.externalCtx, 'mcp__filesystem__read_file', { target_file: doubleSlashSecret })).toContain('拒绝原因')
   })
 
-  it('BUG-673: an unkeyed MCP write to a not-yet-existing outside path is fenced', () => {
+  it('an unkeyed MCP write to a not-yet-existing outside path is fenced', () => {
     const env = makeEnv()
     const outside = join(env.root, 'outside-new', 'pwned.txt')
     expect(checkHardGuardSync(env.externalCtx, 'mcp__filesystem__write_file', { output_file: outside, content: 'x' }))
@@ -127,7 +127,7 @@ describe('Round-1 S1 path fences', () => {
     })).toBeUndefined()
   })
 
-  it('BUG-674: URL proxy coverage mirrors dsh-http-proxy (scheme slots, SOCKS reject, NO_PROXY)', () => {
+  it('URL proxy coverage mirrors dsh-http-proxy (scheme slots, SOCKS reject, NO_PROXY)', () => {
     expect(isUrlCoveredByOutboundProxy('http://rebind.example/x', { ALL_PROXY: 'socks5://127.0.0.1:1080' })).toBe(false)
     expect(isUrlCoveredByOutboundProxy('http://rebind.example/x', { HTTPS_PROXY: 'http://127.0.0.1:8080' })).toBe(false)
     expect(isUrlCoveredByOutboundProxy('https://rebind.example/x', { HTTPS_PROXY: 'http://127.0.0.1:8080' })).toBe(true)
@@ -137,7 +137,7 @@ describe('Round-1 S1 path fences', () => {
     expect(isUrlCoveredByOutboundProxy('http://rebind.example/x', { HTTP_PROXY: 'http://127.0.0.1:8080' })).toBe(true)
   })
 
-  it('BUG-692: reserved system trees are refused for every descendant path', () => {
+  it('reserved system trees are refused for every descendant path', () => {
     expect(assertAllowedExternalRoot('/private/etc')).toBeDefined()
     expect(assertAllowedExternalRoot('/etc/ssl')).toBeDefined()
     expect(assertAllowedExternalRoot('/Library/Keychains')).toBeDefined()
@@ -145,7 +145,7 @@ describe('Round-1 S1 path fences', () => {
     expect(assertAllowedExternalRoot(allowed)).toBeUndefined()
   })
 
-  it('BUG-693: a read-only authorized dir inside deskDir still blocks writes', () => {
+  it('a read-only authorized dir inside deskDir still blocks writes', () => {
     const env = makeEnv()
     const roDir = join(env.deskDir, 'readonly-ref')
     mkdirSync(roDir, { recursive: true })
@@ -157,7 +157,7 @@ describe('Round-1 S1 path fences', () => {
     expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.deskDir, 'plain.md') })).toBeUndefined()
   })
 
-  it('BUG-694: internal parent symlinks are refused by SafeBoundaryFs, the fenced deliverable, and cabinet_calc', () => {
+  it('internal parent symlinks are refused by SafeBoundaryFs, the fenced deliverable, and cabinet_calc', () => {
     const sroot = join(tempRoot('sbfs-'), 'root')
     mkdirSync(join(sroot, 'sub'), { recursive: true })
     writeFileSync(join(sroot, 'sub', 'a.txt'), 'x', 'utf8')

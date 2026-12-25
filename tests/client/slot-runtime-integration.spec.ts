@@ -652,7 +652,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     }
   })
 
-  it('BUG-398: root client poller stays active across management panels and 1v1 chats, pausing when document.hidden', async () => {
+  it('root client poller stays active across management panels and 1v1 chats, pausing when document.hidden', async () => {
     vi.useFakeTimers()
     let statePolls = 0
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -1163,7 +1163,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     }
   })
 
-  it('BUG-454: built lib/client/index.js natively shadows settings.general.group.display.item developer-tools to null across all locales and restores on dispose', async () => {
+  it('built lib/client/index.js natively shadows settings.general.group.display.item developer-tools to null across all locales and restores on dispose', async () => {
     vi.stubGlobal('fetch', async () => Response.json({
       ok: true, dataDir: '/tmp/cab', deskDir: '/tmp/desk', primarySeatId: 'chief',
       manifest: { schemaVersion: 1, revision: 1, seats: [] },

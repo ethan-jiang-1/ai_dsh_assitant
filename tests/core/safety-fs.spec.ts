@@ -133,7 +133,7 @@ describe('cabinet-core SafeBoundaryFs', () => {
     expect(() => assertNever('unexpected' as never)).toThrow(/unhandled/)
   })
 
-  it('BUG-934: returns typed unreadable ReadResult on ENOTDIR instead of throwing uncaught exceptions', () => {
+  it('returns typed unreadable ReadResult on ENOTDIR instead of throwing uncaught exceptions', () => {
     const root = temp('enotdir-')
     const fs = openRoot(root)
     // Create a regular file where a directory segment is expected -> triggers ENOTDIR on lstatSync.

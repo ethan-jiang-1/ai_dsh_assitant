@@ -209,7 +209,7 @@ describe('Pure core S2 Ring-2 circuit breaker, subagent ownership, MCP-200 & spi
 })
 
 describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
-  it('BUG-960: blocks protocol-relative IPv4-mapped/decimal/hex/localhost. and bare ftp(s)/sftp URLs while allowing plain comments', () => {
+  it('blocks protocol-relative IPv4-mapped/decimal/hex/localhost. and bare ftp(s)/sftp URLs while allowing plain comments', () => {
     const root = mkS2Temp('bug960-')
     const dshHome = join(root, 'dsh')
     const dataDir = join(dshHome, 'cabinet')
@@ -280,7 +280,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     }
   })
 
-  it('BUG-961: strips multiple trailing dots in NO_PROXY (host and entry) and loopback proxy hostname checks', () => {
+  it('strips multiple trailing dots in NO_PROXY (host and entry) and loopback proxy hostname checks', () => {
     const env = { HTTP_PROXY: 'http://proxy:8080', NO_PROXY: 'rebind.example' }
     expect(isUrlCoveredByOutboundProxy('http://rebind.example./', env)).toBe(false)
     expect(isUrlCoveredByOutboundProxy('http://rebind.example../', env)).toBe(false)
@@ -292,7 +292,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     expect(isUrlCoveredByOutboundProxy('http://public.example.com/', env)).toBe(true)
   })
 
-  it('BUG-962: fences unkeyed relative control-plane and credential paths under MCP tools', () => {
+  it('fences unkeyed relative control-plane and credential paths under MCP tools', () => {
     const root = mkS2Temp('bug962-')
     const dshHome = join(root, 'dsh')
     const dataDir = join(dshHome, 'cabinet')
@@ -344,7 +344,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     }
   })
 
-  it('BUG-963: prevents noun tokens from shadowing destructive or unknown MCP verbs on read-only seats', () => {
+  it('prevents noun tokens from shadowing destructive or unknown MCP verbs on read-only seats', () => {
     for (const action of [
       'clear_notes',
       'destroy_notes',
@@ -402,7 +402,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     expect(checkHardGuardSync(readOnlyCtx, 'mcp__notes__read_notes', { id: '1' })).toBeUndefined()
   })
 
-  it('BUG-965: runOfflineCalc refuses cross-root symlinks and intermediate symlink directories', () => {
+  it('runOfflineCalc refuses cross-root symlinks and intermediate symlink directories', () => {
     const root = mkS2Temp('bug965-')
     const deskDir = join(root, 'desk')
     const authDir = join(root, 'auth')
@@ -427,7 +427,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     expect(okRes).toMatchObject({ ok: true, result: '7\n' })
   })
 
-  it('BUG-966: detects sensitive brief anchors/paths and fails closed on corrupt individual taint entries', () => {
+  it('detects sensitive brief anchors/paths and fails closed on corrupt individual taint entries', () => {
     const sampleHome = ['', 'Users', 'alice'].join('/')
     for (const brief of [
       '请看：shared/confidential/q4.md',
@@ -489,7 +489,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     }
   })
 
-  it('BUG-967: WriteApprover enforces longest-prefix read-only dirs, credentials, and case-insensitive reason exclusions', () => {
+  it('WriteApprover enforces longest-prefix read-only dirs, credentials, and case-insensitive reason exclusions', () => {
     const root = mkS2Temp('bug967-')
     const deskDir = join(root, 'desk')
     const authRw = join(root, 'biz')
@@ -551,7 +551,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     expect(check('c-desk', join(deskDir, 'out.md'), 'outside workspace write')).toBe(true)
   })
 
-  it('BUG-968: refuses to overwrite corrupt verification-receipts.json and resolves multi-collection ingest target by canonical path', () => {
+  it('refuses to overwrite corrupt verification-receipts.json and resolves multi-collection ingest target by canonical path', () => {
     const root = mkS2Temp('bug968-')
     const dataDir = join(root, 'cabinet')
     const deskDir = join(dataDir, 'desk')
@@ -698,7 +698,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     expect(existsSync(join(symKb, 'blocked.md'))).toBe(false)
   })
 
-  it('BUG-969: readJsonArrayLedger rejects symlinked parent directories via SafeBoundaryFs', () => {
+  it('readJsonArrayLedger rejects symlinked parent directories via SafeBoundaryFs', () => {
     const root = mkS2Temp('bug969-')
     const dataDir = join(root, 'cabinet')
     const outsideDir = join(root, 'outside')

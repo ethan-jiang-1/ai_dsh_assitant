@@ -102,7 +102,7 @@ describe('BUG-159 reconcile keeps what the principal already said', () => {
     expect(loadMatters(dataDir).kind).toBe('ok')
   })
 
-  it('BUG-436/439: reconcile drops globs, empty dirs, and bundles owned by another matter', async () => {
+  it('/439: reconcile drops globs, empty dirs, and bundles owned by another matter', async () => {
     const root = makeTemp()
     const dataDir = join(root, 'cabinet')
     const deskDir = join(dataDir, 'desk')
@@ -133,7 +133,7 @@ describe('BUG-159 reconcile keeps what the principal already said', () => {
     expect(host.getMatterById('mtr-team')?.deliverableDirs).not.toContain(empty)
   })
 
-  it('BUG-451/452: dispatch ownership & date guard reclaim hijacked dirs, and reconcile purges closed/stale pending rows', async () => {
+  it('/452: dispatch ownership & date guard reclaim hijacked dirs, and reconcile purges closed/stale pending rows', async () => {
     const root = makeTemp()
     const dataDir = join(root, 'cabinet')
     const deskDir = join(dataDir, 'desk')
@@ -231,7 +231,7 @@ describe('BUG-159 reconcile keeps what the principal already said', () => {
     expect(roster.reconcileActiveMatters()).toBe(0)
   })
 
-  it('BUG-451: a mis-stamped dispatch on a later matter cannot steal an earlier matter’s dated bundle', async () => {
+  it('a mis-stamped dispatch on a later matter cannot steal an earlier matter’s dated bundle', async () => {
     const root = makeTemp()
     const dataDir = join(root, 'cabinet')
     const deskDir = join(dataDir, 'desk')

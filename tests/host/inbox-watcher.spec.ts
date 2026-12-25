@@ -50,7 +50,7 @@ describe('BUG-157 inbox arrival identity', () => {
     watcher.dispose()
   })
 
-  it('BUG-186: supersedes prior new arrival when the same inbox file is updated or appended', () => {
+  it('supersedes prior new arrival when the same inbox file is updated or appended', () => {
     const root = makeTemp()
     const desk = join(root, 'desk')
     mkdirSync(join(desk, 'inbox'), { recursive: true })
@@ -79,7 +79,7 @@ describe('BUG-157 inbox arrival identity', () => {
     watcher.dispose()
   })
 
-  it('BUG-303 & BUG-257: prunes deleted or 0-byte placeholder inbox entries and notifies again when populated', () => {
+  it('& BUG-257: prunes deleted or 0-byte placeholder inbox entries and notifies again when populated', () => {
     const root = makeTemp()
     const desk = join(root, 'desk')
     mkdirSync(join(desk, 'inbox'), { recursive: true })

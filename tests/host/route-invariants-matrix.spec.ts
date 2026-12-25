@@ -398,7 +398,7 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
     }
   })
 
-  it('BUG-956: POST /api/cabinet.memory-proposal requires explicit confirmConfidential: true for confidentialContext proposals', async () => {
+  it('POST /api/cabinet.memory-proposal requires explicit confirmConfidential: true for confidentialContext proposals', async () => {
     const h = await createRouteMatrixHarness()
     try {
       const proposal = createMemoryProposal({

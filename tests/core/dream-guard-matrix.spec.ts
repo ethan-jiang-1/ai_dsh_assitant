@@ -231,7 +231,7 @@ describe('D2: whole-subtree hard security fence on <dataDir>/shared/dream', () =
 })
 
 describe('Round-7 S3 DREAM invariants (BUG-971, BUG-972, BUG-973)', () => {
-  it('BUG-971: freezes same-heading conflicts on rewrite and merge just like append', () => {
+  it('freezes same-heading conflicts on rewrite and merge just like append', () => {
     const sharedMd = '- **Budget**: $100k\n- **Timeline**: Q3\n'
     const res = validateDreamModelOutput({
       rawOutput: JSON.stringify({
@@ -293,7 +293,7 @@ describe('Round-7 S3 DREAM invariants (BUG-971, BUG-972, BUG-973)', () => {
     expect(clean.memoryOps).toHaveLength(1)
   })
 
-  it('BUG-972: preserves fenced code blocks and nested parent bullets; roundtrips placeholders and non-adjacent merges losslessly', () => {
+  it('preserves fenced code blocks and nested parent bullets; roundtrips placeholders and non-adjacent merges losslessly', () => {
     const withFence = [
       '# Notes',
       '```md',
@@ -389,7 +389,7 @@ describe('Round-7 S3 DREAM invariants (BUG-971, BUG-972, BUG-973)', () => {
     }
   })
 
-  it('BUG-973: fails closed on invalid suppression expiresAt, corrupt runs/*.json during rebuild, and malformed staging elements', () => {
+  it('fails closed on invalid suppression expiresAt, corrupt runs/*.json during rebuild, and malformed staging elements', () => {
     const env = makeEnv()
 
     // 1. Corrupt expiresAt must return `corrupt` and refuse overwrite in addDreamSuppression.

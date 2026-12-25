@@ -43,5 +43,5 @@ Status: implemented
 
 ## Testing
 
-- 永久域内不变量与负控：`tests/core/verify-invariants.spec.ts`（禁用 `SI_FINANCE_SUFFIX_RE` 见红，复核补齐 `$100-$500` / `As of 2026-12-03.` / `2026-12-03T01:00:00Z` / `(500e3)` 先红后绿）、`tests/core/knowledge-and-policy-invariants.spec.ts`（`maxTokens` 改 `rotationBound: false` 与 `weekdays: [1, 1, 3]` 去重均先红后绿）、`tests/client/matter-attention-parity.spec.ts`（终态 `done`/`error` 在专事与主厅 `ambient-dock` 均先红后绿）与 `tests/checks/round3-r6-zh-leak-tokens.test.ts`（独占行 `markdown` 先红后绿）。
+- 永久域内不变量与负控：`tests/core/verify-invariants.spec.ts`（禁用 `SI_FINANCE_SUFFIX_RE` 见红，复核补齐 `$100-$500` / `As of 2026-12-03.` / `2026-12-03T01:00:00Z` / `(500e3)` 先红后绿）、`tests/core/knowledge-and-policy-invariants.spec.ts`（`maxTokens` 改 `rotationBound: false` 与 `weekdays: [1, 1, 3]` 去重均先红后绿）、`tests/client/matter-attention-parity.spec.ts`（终态 `done`/`error` 在专事与主厅 `ambient-dock` 均先红后绿）与 `tests/checks/zh-leak-tokens.test.ts`（独占行 `markdown` 先红后绿）。
 - 真实浏览器与全量地板：`pnpm check`（5 套 tsconfig、lint 零告警、dup 零克隆、186 个测试文件 / 1210 条用例全绿、verify 17/17 门禁全绿）、`pnpm cdp:journeys` 12/12 全绿与 `pnpm walk:dirty` 全绿（含 `390x844` 移动端记忆面板与深色英文走查）。

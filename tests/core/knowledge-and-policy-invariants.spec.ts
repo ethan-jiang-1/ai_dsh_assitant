@@ -623,7 +623,7 @@ describe('compile-time exhaustive signature contracts', () => {
 })
 
 describe('S2: cross-seat & cross-layer knowledge monotonicity and forbidden roots (BUG-887, 888, 895)', () => {
-  it('BUG-887: cross-seat confidential nested mount is excluded from external parent mount', () => {
+  it('cross-seat confidential nested mount is excluded from external parent mount', () => {
     const root = makeTempDir('s2-887-')
     const dataDir = join(root, 'cabinet')
     const dshHome = join(root, 'dsh')
@@ -693,7 +693,7 @@ describe('S2: cross-seat & cross-layer knowledge monotonicity and forbidden root
     expect(colsShared.some(c => c.id === 'board-pub')).toBe(false)
   })
 
-  it('BUG-888: seat.knowledge cannot downgrade pack.yaml or sibling mount classification/trust regardless of order', () => {
+  it('seat.knowledge cannot downgrade pack.yaml or sibling mount classification/trust regardless of order', () => {
     const root = makeTempDir('s2-888-')
     const dataDir = join(root, 'cabinet')
     const dshHome = join(root, 'dsh')
@@ -738,7 +738,7 @@ describe('S2: cross-seat & cross-layer knowledge monotonicity and forbidden root
     expect(genCols.find(c => c.id === 'first-pub')?.trust).toBe('external-untrusted')
   })
 
-  it('BUG-895: isForbiddenAuthorizedDir rejects advisors/<other> and audit/ while preserving BUG-783 shared/knowledge alias', () => {
+  it('isForbiddenAuthorizedDir rejects advisors/<other> and audit/ while preserving BUG-783 shared/knowledge alias', () => {
     const root = makeTempDir('s2-895-')
     const dataDir = join(root, 'cabinet')
     const bounds = { userHome: join(root, 'user'), dshHome: join(root, 'dsh'), dataDir }
@@ -748,7 +748,7 @@ describe('S2: cross-seat & cross-layer knowledge monotonicity and forbidden root
     expect(isForbiddenAuthorizedDir(join(dataDir, 'shared', 'knowledge'), bounds)).toBeUndefined()
   })
 
-  it('BUG-957: malformed sibling in collections[], unknown top-level enum, and symlinked index.yaml fail closed in both discovery and ingest-target', () => {
+  it('malformed sibling in collections[], unknown top-level enum, and symlinked index.yaml fail closed in both discovery and ingest-target', () => {
     const root = makeTempDir('s1-957-')
     const dataDir = join(root, 'cabinet')
     const sharedKb = join(dataDir, 'shared', 'knowledge')

@@ -42,7 +42,7 @@ async function bootVerifier() {
 }
 
 describe('verify_deliverable diagnostics (BUG-610 / BUG-611)', () => {
-  it('BUG-610: a link leaving the bundle is explained as bundle-confined, identically for existing and absent targets', async () => {
+  it('a link leaving the bundle is explained as bundle-confined, identically for existing and absent targets', async () => {
     const { h, verify } = await bootVerifier()
     const a = join(h.deskDir, 'deliverables', 'bundle-a')
     const b = join(h.deskDir, 'deliverables', 'bundle-b')
@@ -62,7 +62,7 @@ describe('verify_deliverable diagnostics (BUG-610 / BUG-611)', () => {
     expect(real).not.toMatch(/: file does not exist$/u)
   })
 
-  it('BUG-611: a tolerance miss shows the full-precision recomputed value, the difference and the tolerance; passing values still pass', async () => {
+  it('a tolerance miss shows the full-precision recomputed value, the difference and the tolerance; passing values still pass', async () => {
     const { h, verify } = await bootVerifier()
     const dir = join(h.deskDir, 'deliverables', 'arith')
     mkdirSync(dir, { recursive: true })

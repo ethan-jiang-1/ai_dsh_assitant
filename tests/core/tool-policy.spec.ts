@@ -433,7 +433,7 @@ describe('Sentinel ToolPolicy engine, tool-policies.yaml & companion portability
     expect(evaluateToolPolicy(semMerged, genSeat, 'mcp__chrome__navigate').channelKind).toBe('browser')
   })
 
-  it('BUG-892 / BUG-902: forces producesUntrusted on browser/web/fetch MCP rules and matches run_code_unsafe case-insensitively', () => {
+  it('/ BUG-902: forces producesUntrusted on browser/web/fetch MCP rules and matches run_code_unsafe case-insensitively', () => {
     const genSeat = makeSeat('chief', 'cabinet-general')
     const extSeat = makeSeat('intel', 'cabinet-external')
     const snap = compileToolPolicySnapshot({

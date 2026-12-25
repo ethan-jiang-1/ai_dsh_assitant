@@ -186,7 +186,7 @@ describe('cabinet-core roster store, safe clone & desk validation', () => {
     expect(cleanCheck.warnings).toEqual([])
   })
 
-  it('BUG-161: refuses <cabinetHome>, its ancestors and its reserved subdirectories as the clean desk', () => {
+  it('refuses <cabinetHome>, its ancestors and its reserved subdirectories as the clean desk', () => {
     const root = makeTemp()
     const dshHome = join(root, 'dsh')
     const userHome = join(root, 'home')
@@ -721,7 +721,7 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
     }
   })
 
-  it('BUG-103: matter summaries cut at sentence terminators and only substantive turns overwrite', () => {
+  it('matter summaries cut at sentence terminators and only substantive turns overwrite', () => {
     // First substantive line wins; the cut lands on a terminator, never mid-sentence.
     expect(summarizeMatterReply('分两处看，我说明白：\n- 第一处…\n- 第二处…')).toBe('分两处看，我说明白：')
     expect(summarizeMatterReply('*推荐西班牙 [Tapas方案](deliverables/2026-11-29-party/README.md) + 自助鸡尾酒吧。\n后续可再调整。'))
@@ -746,7 +746,7 @@ describe('BUG-163 path hardening', () => {
     expect(toDeskDeliverableDir('deliverables/ok/memo.md', '/desk')).toBe('deliverables/ok')
   })
 
-  it('BUG-295, BUG-300, BUG-359: preserves active dispatches/matters on trim, blocks disabled seat rotation, cleans empty relocation & skips expired one-shot schedules', async () => {
+  it(', BUG-300, BUG-359: preserves active dispatches/matters on trim, blocks disabled seat rotation, cleans empty relocation & skips expired one-shot schedules', async () => {
     const dir = makeTemp()
     mkdirSync(join(dir, 'shared'), { recursive: true })
     // BUG-295: active/interrupted dispatches survive >50 terminal tail
@@ -827,7 +827,7 @@ describe('BUG-163 path hardening', () => {
     expect(savedManifest?.seats[0]?.currentSessionId).toBeUndefined()
   })
 
-  it('BUG-276, BUG-352, BUG-362: enforces ISO weekdays 1..7, valid time/tz/cron, and rejects ghost canConsult / bad primary / userHome ancestors', () => {
+  it(', BUG-352, BUG-362: enforces ISO weekdays 1..7, valid time/tz/cron, and rejects ghost canConsult / bad primary / userHome ancestors', () => {
     const dir = makeTemp()
     const baseSeat: SeatSpec = {
       ...SAMPLE_SEAT,
@@ -969,7 +969,7 @@ describe('rotation rollback and disabled-seat relocation', () => {
     expect(p.log).not.toContain('saveManifest')
   })
 
-  it('BUG-183: rolls back mid-seat failures (rename/first schedule) and rolls back staged seats on concurrent rotation', async () => {
+  it('rolls back mid-seat failures (rename/first schedule) and rolls back staged seats on concurrent rotation', async () => {
     const pRename = rotationPorts({ renameSession: async () => { throw new Error('rename mid-seat boom') } })
     await expect(executeDeskRelocation(pRename, {
       manifest: rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-a')]) as never,
@@ -1000,7 +1000,7 @@ describe('rotation rollback and disabled-seat relocation', () => {
     })).rejects.toThrow('concurrently rotated')
   })
 
-  it('BUG-163: strips the disabled seat binding and archives its stale session after relocation', async () => {
+  it('strips the disabled seat binding and archives its stale session after relocation', async () => {
     const p = rotationPorts()
     const outcome = await executeDeskRelocation(p, {
       manifest: rotationManifest([
@@ -1279,7 +1279,7 @@ describe('P1 explicit blueprint packs, .pack-lock.json anti-resurrection, struct
     expect(isMatterWithinContinuationWindow(mk(4, 'archived', 'not-a-date'), baseMs)).toBe(false)
   })
 
-  it('BUG-982..986: protects draft state from void banners, enforces save boundaries & package activePack, blocks DSH runtime desks, preserves routines on drift, and retires disabled seat sessions on relocation', async () => {
+  it('..986: protects draft state from void banners, enforces save boundaries & package activePack, blocks DSH runtime desks, preserves routines on drift, and retires disabled seat sessions on relocation', async () => {
     // BUG-982: fenced or historical "作废" must not override explicit 状态：草稿
     const fencedDraft = '状态：草稿\n\n```\n本方案已作废\n```\n'
     const historyDraft = '状态：草稿\n\n## 历史说明\n本方案已作废（旧版），当前为新草案待主人拍板。\n'

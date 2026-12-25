@@ -338,7 +338,7 @@ describe('Conservative Offline Calibrated Judge Diagnostic Gate (TE-S5 / AC-10)'
     expect(unknownOverflow.reasons.some(r => r.startsWith('TOO_MANY_UNKNOWNS:'))).toBe(true)
   })
 
-  it('BUG-1010: rejects negative, NaN, float, or unsafe confusion counts and non-finite thresholds', () => {
+  it('rejects negative, NaN, float, or unsafe confusion counts and non-finite thresholds', () => {
     const neg = evaluateJudgeCalibration({
       candidate: { tp: 10, fn: -5, tn: 10, fp: -5 },
     })

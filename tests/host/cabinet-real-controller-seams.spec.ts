@@ -24,6 +24,7 @@ import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '../../packages/dsh-smart-assistant/src/host/service.ts'
 import type {} from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
+import { waitForCondition } from './helpers/wait-for-condition.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const BUNDLE_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
@@ -268,19 +269,17 @@ describe('real DSH Web-plane controller seams (zero sessionController/workspaceR
     // BUG-1091: under shared-host load the real SQLite persistence observation can fail once;
     // retry the recall within a bounded window before asserting the positive control.
     let allowedText = ''
-    const recallDeadline = Date.now() + 10_000
-    for (let attempt = 0; attempt < 50 && !allowedText.includes(secretToken); attempt += 1) {
+    await waitForCondition(async () => {
       const allowedRecall = await executeSingleTool(ctx, {
-        callId: ToolCallId(`real-ctrl-recall-owner-${String(attempt)}`),
+        callId: ToolCallId(`real-ctrl-recall-owner-${String(Date.now())}`),
         name: 'session_recall',
         arguments: { query: secretToken },
         agent: confAgent!,
         signal: new AbortController().signal,
       })
       allowedText = allowedRecall.content.map(part => ('text' in part ? part.text : '')).join('\n')
-      if (!allowedText.includes(secretToken)) await new Promise(resolve => setTimeout(resolve, 200))
-      if (Date.now() > recallDeadline) break
-    }
+      return allowedText.includes(secretToken)
+    }, { timeoutMs: 10_000, intervalMs: 200, maxAttempts: 50 })
     expect(allowedText).toContain(secretToken)
   }, 30_000)
 })

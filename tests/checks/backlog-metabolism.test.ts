@@ -577,7 +577,7 @@ describe('backlog-gc & backlog-history: planning, fail-closed guards & real Git 
     expect(backlogConsistencyProblems(join(root, '_backlog')).some(p => p.includes('BUG-888-typo.md'))).toBe(true)
   })
 
-  it('BUG-1005: pins percent-encoded archive links and ./-prefixed or relative backtick references', () => {
+  it('pins percent-encoded archive links and ./-prefixed or relative backtick references', () => {
     const root = makeTempRepo()
     const bugHead = '---\nstatus: 已修\nseverity: P1\nopened: 2026-12-01\n---\n'
     writeText(root, '_backlog/_archive/fixed_bugs/BUG-100-中文缺陷.md', `${bugHead}# BUG-100：中文\n`)

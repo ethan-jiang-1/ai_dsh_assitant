@@ -494,7 +494,7 @@ describe('Sentinel ToolPolicy, MCP 4-surface containment & Reference Companion B
     }
   })
 
-  it('BUG-628: system-prompt/assemble keeps tool:list_mcp_resources when a resource server is allowed and strips it when none is allowed', async () => {
+  it('system-prompt/assemble keeps tool:list_mcp_resources when a resource server is allowed and strips it when none is allowed', async () => {
     const { ctx, host } = await bootCompanionStack({
       label: 'bug628-mcp-res-prompt',
     })

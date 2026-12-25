@@ -251,7 +251,7 @@ describe('V6 Slice 3a sleep synthesis pure kernel', () => {
     expect(gaps.map(g => g.topic)).toEqual(['2026渠道返点政策', '期权归属条款'])
   })
 
-  it('BUG-644: refuses pending untrusted proposals in escalation, propagates untrusted/confidential flags, and excludes sealed/confidential seats from alignment', () => {
+  it('refuses pending untrusted proposals in escalation, propagates untrusted/confidential flags, and excludes sealed/confidential seats from alignment', () => {
     // 1. Unconfirmed (pending) untrusted proposals across >= 2 sessions MUST NOT promote
     const pendingUntrusted: MemoryProposalRecord[] = [
       {
@@ -328,7 +328,7 @@ describe('V6 Slice 3a sleep synthesis pure kernel', () => {
     expect(maskedSealed).toHaveLength(0)
   })
 
-  it('BUG-977: excludes dream, reflection, model-synthesis, and dreamRunId memories from cross-matter skill escalation', () => {
+  it('excludes dream, reflection, model-synthesis, and dreamRunId memories from cross-matter skill escalation', () => {
     const modelAuthored: MemoryProposalRecord[] = [
       {
         id: 'mp-d1',

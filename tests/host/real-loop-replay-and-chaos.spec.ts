@@ -12,6 +12,7 @@ import type {} from '../../packages/dsh-smart-assistant/src/host/observability.t
 import { loadDispatchRecords, loadMatters, loadMemoryProposals, saveRoutines } from 'cabinet-core'
 import { findSessionLogFilesInDir, readSessionLogFile, summarizeCabinetSession } from '../../probes/diagnose/diagnose-core.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
+import { waitForCondition } from './helpers/wait-for-condition.ts'
 import {
   createRealCabinetHarness,
   serializeRawSessionLog,
@@ -375,8 +376,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     }))
     await failAgent.whenIdle()
     // BUG-1091: under shared-host load whenIdle can resolve before the retry request lands.
-    const retryDeadline = Date.now() + 5_000
-    while (failServer.requests.length < 2 && Date.now() < retryDeadline) await new Promise(resolve => setTimeout(resolve, 25))
+    await waitForCondition(() => failServer.requests.length >= 2, { timeoutMs: 5_000, intervalMs: 25 })
 
     expect(failServer.requests).toHaveLength(2)
     expect(failAgent.session.snapshotEvents().some(e => e.type === 'assistant/message')).toBe(false)
@@ -386,7 +386,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     })
   })
 
-  it('BUG-191/193/194: verify_deliverable blocks missing-README dirs & totals-only, remember_preference is idempotent, and untrusted delete stays quarantined', async () => {
+  it('/193/194: verify_deliverable blocks missing-README dirs & totals-only, remember_preference is idempotent, and untrusted delete stays quarantined', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
 
@@ -496,7 +496,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     }
   })
 
-  it('BUG-369/375/392: blocks relative symlink verify_deliverable, locks remember_preference + blocks provenance injection, and injects Turn Intent on Step 1', async () => {
+  it('/375/392: blocks relative symlink verify_deliverable, locks remember_preference + blocks provenance injection, and injects Turn Intent on Step 1', async () => {
     const server = await startMockLlmServer({
       apiKey: 'mock-key',
       sequence: ['success', 'success', 'success', 'success'],

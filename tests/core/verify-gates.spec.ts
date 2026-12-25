@@ -57,7 +57,7 @@ describe('cabinet-core checkDecisionMemo', () => {
     expect(checkDecisionMemo('   ').kind).toBe('corrupt')
   })
 
-  it('BUG-117: judges structure not language — bilingual/numbered/compound headings pass, bare placeholders fail, explained backfills pass', () => {
+  it('judges structure not language — bilingual/numbered/compound headings pass, bare placeholders fail, explained backfills pass', () => {
     const zh = [
       '# 销售团队 Party 三档预算方案',
       '',
@@ -194,7 +194,7 @@ describe('cabinet-core checkRelativeLinks & checkSequenceContinuity (BUG-100/102
     expect(checkSequenceContinuity(['README.md', 'notes.txt']).missing).toEqual([])
   })
 
-  it('BUG-115: `script` is really checked — expressions are evaluated, shipped files must exist, prose is refused', () => {
+  it('`script` is really checked — expressions are evaluated, shipped files must exist, prose is refused', () => {
     // A computable expression that agrees with the declared value passes and is counted as recomputed.
     const exact = checkArithmetic(
       [{ label: 'party', value: 450, script: '360+90' }],
@@ -287,7 +287,7 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
     expect(documentPrintsNumber('金额 1,2345 元', 1234)).toBe(false)
   })
 
-  it('BUG-189: rejects 0亿/0万 rounding bypasses, negative/date false positives, and matches grouped 万/亿', () => {
+  it('rejects 0亿/0万 rounding bypasses, negative/date false positives, and matches grouped 万/亿', () => {
     // 1. Non-zero values < 50 must NEVER round to `0 亿` or `0 万` and pass against `0 亿` text
     const zeroYiMemo = '# Q3 财务简报\n\n- 外部新增融资：0 亿\n- 本期费用：0 万\n'
     const forged = assessSeatVerification({
@@ -369,7 +369,7 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
     expect(result.problems).toEqual([{ line: 3, label: '越界', target: '../../etc/passwd', reason: 'missing' }])
   })
 
-  it('BUG-192: checkRelativeLinks, snapshotSourceFiles, and checkSourceFreshness block symlink escapes and directories', () => {
+  it('checkRelativeLinks, snapshotSourceFiles, and checkSourceFreshness block symlink escapes and directories', () => {
     const base = mkdtempSync(join(tmpdir(), 'bug192-'))
     dirs.push(base)
     const ws = join(base, 'ws')
@@ -400,7 +400,7 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
     expect(freshness.entries[0]?.status).toBe('missing')
   })
 
-  it('BUG-242/252/254/293/294/298/344/345/346: closes verification, citation, arithmetic, link and memo-gate bypasses', () => {
+  it('/252/254/293/294/298/344/345/346: closes verification, citation, arithmetic, link and memo-gate bypasses', () => {
     // BUG-242 & BUG-293 & BUG-370: unit magnitude quantifiers, Unicode/accounting negatives, compound/SI/scientific spoof blocking
     expect(documentPrintsNumber('利润 1234万元', 1234)).toBe(false)
     expect(documentPrintsNumber('总量 5万亿元', 50_000)).toBe(false)
@@ -515,7 +515,7 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
     }
   })
 
-  it('BUG-980 & BUG-987: rejects 4-space indented backtick fences, flags / and file: links, resolves ref links, and strips inline code & HTML comments', () => {
+  it('& BUG-987: rejects 4-space indented backtick fences, flags / and file: links, resolves ref links, and strips inline code & HTML comments', () => {
     // BUG-980: 4-space indented backticks are indented code lines per CommonMark, never fences
     const indentedFenceMemo = [
       '## 事实',

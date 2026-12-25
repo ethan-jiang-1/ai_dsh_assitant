@@ -164,7 +164,7 @@ describe('tools/maintenance/sweep.ts nested buckets & protection', () => {
     expect(existsSync(join(reportsRoot, 'r1.json'))).toBe(false)
   })
 
-  it('BUG-312: keeps an old parent bucket when a nested file inside it is newer than minAgeMinutes', () => {
+  it('keeps an old parent bucket when a nested file inside it is newer than minAgeMinutes', () => {
     const root = makeTestRoot()
     const bucket = join(root, 'host')
     const nestedDir = join(bucket, 'nested')
@@ -180,7 +180,7 @@ describe('tools/maintenance/sweep.ts nested buckets & protection', () => {
     expect(hostEntry?.reason).toBe('min-age')
   })
 
-  it('BUG-952: collectOpenPaths fails closed on maxBuffer, signal termination, status>1 with empty stderr, and ENOENT', () => {
+  it('collectOpenPaths fails closed on maxBuffer, signal termination, status>1 with empty stderr, and ENOENT', () => {
     const root = makeTestRoot()
     expect(collectOpenPaths(root, () => {
       throw Object.assign(new Error('no matches'), { status: 1, stderr: '', stdout: '' })

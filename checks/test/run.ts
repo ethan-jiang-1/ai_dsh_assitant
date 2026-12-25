@@ -30,6 +30,7 @@ import {
 import {
   LANES,
   discover,
+  assetDisciplineGrowthProblems,
   assetDisciplineProblems,
   laneViolations,
   isDefaultRepoRoot,
@@ -644,6 +645,31 @@ function main(): void {
     if (discipline.length > 0) {
       fail(`test assets must name the invariant they guard:\n${discipline.map(p => `  ${p}`).join('\n')}`)
       return
+    }
+    if (isDefaultRepoRoot(workspaceRoot, ROOT)) {
+      const baselineAt = (ref: string): AssetDisciplineBaseline | undefined => {
+        const shown = spawnSync('git', ['show', `${ref}:checks/test/asset-discipline.baseline.json`], {
+          cwd: ROOT,
+          encoding: 'utf8',
+          maxBuffer: 8 * 1024 * 1024,
+        })
+        if (shown.status !== 0 || typeof shown.stdout !== 'string') return undefined
+        try {
+          return JSON.parse(shown.stdout) as AssetDisciplineBaseline
+        } catch {
+          return undefined
+        }
+      }
+      const head = baselineAt('HEAD')
+      const parent = baselineAt('HEAD^')
+      const growth = [
+        ...(head === undefined ? [] : assetDisciplineGrowthProblems(head, baseline)),
+        ...(head === undefined || parent === undefined ? [] : assetDisciplineGrowthProblems(parent, head)),
+      ]
+      if (growth.length > 0) {
+        fail(`test asset baseline grew — only reductions are allowed:\n${growth.map(p => `  ${p}`).join('\n')}`)
+        return
+      }
     }
   }
 

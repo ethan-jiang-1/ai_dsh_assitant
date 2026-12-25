@@ -390,7 +390,7 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     expect(escRes.ok).toBe(false)
   })
 
-  it('BUG-137: hard-contains cabinet_calc — no host realm, no prototype pollution, no this/arguments/Function escape', () => {
+  it('hard-contains cabinet_calc — no host realm, no prototype pollution, no this/arguments/Function escape', () => {
     const env = buildSandboxEnv()
     const calc = (code: string, timeoutMs?: number) => runOfflineCalc(code, [env.deskDir], env.deskDir, {
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -715,7 +715,7 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
     expect(new TaintTracker({ path: statePath }).effective('sess-a').untrustedInput).toBe(false)
   })
 
-  it('BUG-896/966: fails closed on a corrupt sidecar or malformed individual session entry without overwriting it', () => {
+  it('/966: fails closed on a corrupt sidecar or malformed individual session entry without overwriting it', () => {
     const root = makeTemp()
     const statePath = join(root, TAINT_STATE_RELATIVE_PATH)
     mkdirSync(join(root, 'shared'), { recursive: true })
@@ -773,7 +773,7 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
     })
   })
 
-  it('BUG-896: exempts protectedSessionIds from LRU eviction when non-protected sessions overflow maxSessions', async () => {
+  it('exempts protectedSessionIds from LRU eviction when non-protected sessions overflow maxSessions', async () => {
     const root = makeTemp()
     const statePath = join(root, TAINT_STATE_RELATIVE_PATH)
     const protectedSet = new Set(['root-chief'])
@@ -794,7 +794,7 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
     expect(reloaded.effective('child-3').untrustedInput).toBe(true)
   })
 
-  it('BUG-282, BUG-284, BUG-351, BUG-360: blocks external control-plane reads, expands credential/URL/PII/workflow fences, and blocks symlinks/oversized files in offline calc', async () => {
+  it(', BUG-284, BUG-351, BUG-360: blocks external control-plane reads, expands credential/URL/PII/workflow fences, and blocks symlinks/oversized files in offline calc', async () => {
     const env = buildSandboxEnv()
     writeFileSync(join(env.dataDir, 'cabinet.yaml'), 'schemaVersion: 1\nrevision: 1\nseats: []\n', 'utf8')
     writeFileSync(join(env.dataDir, 'dispatches.json'), '[]', 'utf8')
@@ -1242,7 +1242,7 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     expect(checkHardGuardSync(sealedNoReadCtx, 'cabinet_calc', { file_path: join(env.dshHome, '.credentials.json') })).toContain('[拒绝原因]')
   })
 
-  it('BUG-893 / BUG-894 / BUG-899 / BUG-902: fences bare relative sensitive paths, non-http exfil/SSRF schemes, parallel write budget, trimmed patch paths, and uppercase run_code_unsafe', () => {
+  it('/ BUG-894 / BUG-899 / BUG-902: fences bare relative sensitive paths, non-http exfil/SSRF schemes, parallel write budget, trimmed patch paths, and uppercase run_code_unsafe', () => {
     const env = buildSandboxEnv()
     const baseCtx: HardGuardContext = {
       dshHome: env.dshHome,

@@ -625,6 +625,37 @@ export function assetDisciplineProblems(
 }
 
 /**
+ * The asset-discipline baseline is a ratchet too: a working-tree edit that adds a round file
+ * or increases a BUG-title allowance must fail even if the gate would otherwise accept the
+ * edited JSON. Comparing against the parent is what keeps "only down" mechanical.
+ */
+export function assetDisciplineGrowthProblems(
+  previous: AssetDisciplineBaseline,
+  current: AssetDisciplineBaseline,
+): string[] {
+  const problems: string[] = []
+  const previousRound = new Set(previous.roundFiles)
+  for (const file of current.roundFiles) {
+    if (!previousRound.has(file)) {
+      problems.push(
+        `asset-discipline baseline grew by adding round file "${file}" — rename it to the domain it guards; `
+        + 'do not regenerate the baseline for a new legacy exception',
+      )
+    }
+  }
+  for (const [file, count] of Object.entries(current.bugTitledTests)) {
+    const prior = previous.bugTitledTests[file] ?? 0
+    if (count > prior) {
+      problems.push(
+        `asset-discipline baseline grew for "${file}" BUG-titled tests (${prior} → ${count}) — `
+        + 'name the invariant the test guards and keep the defect id in a comment',
+      )
+    }
+  }
+  return problems
+}
+
+/**
  * The asset-discipline baseline is a ratchet; deleting it must not switch the ratchet off.
  * The default repo root must always carry the baseline (BUG-1015). A `--root` test workspace may
  * omit it because those workspaces intentionally build tiny fixtures.

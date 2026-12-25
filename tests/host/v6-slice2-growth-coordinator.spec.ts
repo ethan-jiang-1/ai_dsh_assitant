@@ -304,7 +304,7 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     expect(((await resZh.json()) as { proposal?: { title?: string } }).proposal?.title).toBe('季度汇报 打法')
   })
 
-  it('BUG-640 & BUG-645: blocks confidentialRead ingest to external seats, requires pending confirm on clearance downgrade, and ratchets KB trust on untrusted ingest', async () => {
+  it('& BUG-645: blocks confidentialRead ingest to external seats, requires pending confirm on clearance downgrade, and ratchets KB trust on untrusted ingest', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
 
@@ -442,7 +442,7 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     expect(searchRes.hits[0]?.trust).toBe('external-untrusted')
   })
 
-  it('BUG-644 (host): excludes cabinet-sealed/confidential MEMORY.md from runSleepCycle and filters non-user injected session messages', async () => {
+  it('(host): excludes cabinet-sealed/confidential MEMORY.md from runSleepCycle and filters non-user injected session messages', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
 
@@ -524,7 +524,7 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     expect(proposalsOnDisk.some(p => p.origin === 'sleep-align' && p.summary.includes('68%'))).toBe(false)
   })
 
-  it('BUG-651: enforces monotonic growth proposal FSM (409 on dismiss applied / double confirm) and honors principal ingest-deliverable scope honestly', async () => {
+  it('enforces monotonic growth proposal FSM (409 on dismiss applied / double confirm) and honors principal ingest-deliverable scope honestly', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
 
@@ -702,7 +702,7 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     if (!modelDenied.ok) expect(modelDenied.statusCode).toBe(403)
   })
 
-  it('BUG-988 listCabinetSkills refuses symlinked SKILL.md, symlinked .md, and symlinked skill dirs', async () => {
+  it('listCabinetSkills refuses symlinked SKILL.md, symlinked .md, and symlinked skill dirs', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
     const growth = harness.ctx.cabinetGrowth!
@@ -746,7 +746,7 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     expect(listed.map(s => s.slug)).toContain('legit-skill')
   })
 
-  it('BUG-989 ingestKnowledgeFile pre-checks growth-proposals.json and never deletes pre-existing file on dedup rollback', async () => {
+  it('ingestKnowledgeFile pre-checks growth-proposals.json and never deletes pre-existing file on dedup rollback', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
     const growth = harness.ctx.cabinetGrowth!

@@ -1,13 +1,16 @@
 version: 1
 cache: false
 pins:
-  code_sha: 1ea066e7e7a717bef0eb59032e456248738d0a5c
-  prompt_sha: 1ea066e7e7a717bef0eb59032e456248738d0a5c
+  code_sha: 82f4c455f2fee11f4595915800736515739481d1
+  prompt_sha: 82f4c455f2fee11f4595915800736515739481d1
   dataset_sha: 27babe3cbec9f8b83c64f181daa1a462702c873476ba6a4add9671258b590686
   model_id: deepseek-flash
 judge:
   enabled: false
   model_id: claude-sonnet-4-5-20250929
+acceptance:
+  minPassPowerK: 1
+  maxMinefieldHits: 0
 suites:
   - id: depth_contract
     name: L0-L2 Depth Stratification

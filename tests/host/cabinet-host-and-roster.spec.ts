@@ -670,7 +670,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     await vi.waitFor(() => { expect(followups).toHaveLength(4) }, { timeout: 2_000 })
   }, 30_000)
 
-  it('BUG-095/096/105 & BUG-184: subagent write overflow degrades with audit, rejected verdict dedupes without waking, and archiving keeps late settle interrupted', async () => {
+  it('/096/105 & BUG-184: subagent write overflow degrades with audit, rejected verdict dedupes without waking, and archiving keeps late settle interrupted', async () => {
     const env = await createControlledRosterEnv({ coalesceWindowMs: 20, maxConsecutiveWakes: 3, deferSubagents: true })
 
     const m0 = env.host.getManifest()
@@ -770,7 +770,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(matterFollowups.length).toBe(followBeforeArch)
   }, 30_000)
 
-  it('BUG-099/106 & BUG-208: interactive wait retargeting, suppression, and sawTurnStart gating in root-session fallback mode', async () => {
+  it('/106 & BUG-208: interactive wait retargeting, suppression, and sawTurnStart gating in root-session fallback mode', async () => {
     const env = await createControlledRosterEnv({ coalesceWindowMs: 20, maxConsecutiveWakes: 3, rootFallback: true })
 
     const m0 = env.host.getManifest()
@@ -839,7 +839,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(outcome.reply).toContain('Task 2 real answer')
   }, 30_000)
 
-  it('BUG-097/098/103 & BUG-109/110/111/113/114: matter conversation states, tool-event deliverables, pending answers, milestones, and empty-inbox routines', async () => {
+  it('/098/103 & BUG-109/110/111/113/114: matter conversation states, tool-event deliverables, pending answers, milestones, and empty-inbox routines', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
     mkdirSync(join(harness.deskDir, 'inbox'), { recursive: true })
@@ -918,7 +918,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(persisted[0]?.lastTrigger).toMatchObject({ kind: 'manual', reason: '手动试跑（收件箱当前为空）' })
   }, 30_000)
 
-  it('BUG-258, BUG-259, BUG-283, BUG-286, BUG-287: locks reflection merge, recovers parent lineage, scopes deltas, taints reused matter contextFiles & blocks symlinked README verify', async () => {
+  it(', BUG-259, BUG-283, BUG-286, BUG-287: locks reflection merge, recovers parent lineage, scopes deltas, taints reused matter contextFiles & blocks symlinked README verify', async () => {
     const harness = await createRealCabinetHarness()
     activeHarnesses.push(harness)
     await harness.roster!.reconcileSeats()
@@ -971,7 +971,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(vObj?.ok ?? false).toBe(false)
   }, 30_000)
 
-  it('BUG-245/268/269/270/272/275/277/278/280/285: serializes settlements, skips running/error misreport, tracks root fallback waits, preserves question:* & locks openMatter', async () => {
+  it('/268/269/270/272/275/277/278/280/285: serializes settlements, skips running/error misreport, tracks root fallback waits, preserves question:* & locks openMatter', async () => {
     const env = await createControlledRosterEnv({ coalesceWindowMs: 20, maxConsecutiveWakes: 5, deferSubagents: true })
     activeHarnesses.push(env.harness)
     const primarySeat = env.host.getManifest().seats.find(s => s.primary)!
@@ -1142,7 +1142,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(env.roster.getRoutines().find(r => r.id === 'rt-b')?.lastStatus).toBe('ok')
   }, 30_000)
 
-  it('BUG-428: sibling dispatches stamp only the bundle their own child session observed', async () => {
+  it('sibling dispatches stamp only the bundle their own child session observed', async () => {
     const seedDispatch = (
       dispatchId: string,
       seat: { readonly id: string; readonly displayName: string },
@@ -1188,7 +1188,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(recordB.deliverableDir).toBe(dirB)
   }, 30_000)
 
-  it('BUG-425/426: answering one pending item keeps the siblings across turn/end and reconcile', async () => {
+  it('/426: answering one pending item keeps the siblings across turn/end and reconcile', async () => {
     const env = await createControlledRosterEnv({ coalesceWindowMs: 20, maxConsecutiveWakes: 5 })
     const primarySeat = env.host.getManifest().seats.find(s => s.primary)!
     const opened = await env.roster.openMatter({
@@ -1392,7 +1392,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(escalated).toHaveLength(0)
   }, 30_000)
 
-  it('BUG-995: unrelated tool/result never clears matter.pendingQuestion or resumes waiting dispatch', async () => {
+  it('unrelated tool/result never clears matter.pendingQuestion or resumes waiting dispatch', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
     const roster = harness.roster!

@@ -238,7 +238,7 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
     expect(moved[0]!.target).toEqual({ kind: 'session', sessionId: chiefSid })
   })
 
-  it('BUG-445: handles DSH 0.2.2 paused schedules without duplicating routines, cleans paused orphans on disable, and migrates paused schedules across rotateSeat', async () => {
+  it('handles DSH 0.2.2 paused schedules without duplicating routines, cleans paused orphans on disable, and migrates paused schedules across rotateSeat', async () => {
     const h = await createRealCabinetHarness({ mountRoster: true })
     harnesses.push(h)
     await h.roster!.reconcileSeats()
@@ -295,7 +295,7 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
     expect(newMoved[0]!.status).toBe('paused')
   })
 
-  it('BUG-446: applies updated seat reasoningEffort after initial host model.select(), while still respecting explicit manual user model/selection', async () => {
+  it('applies updated seat reasoningEffort after initial host model.select(), while still respecting explicit manual user model/selection', async () => {
     const h = await createRealCabinetHarness({ mountRoster: true })
     harnesses.push(h)
     await h.roster!.reconcileSeats()

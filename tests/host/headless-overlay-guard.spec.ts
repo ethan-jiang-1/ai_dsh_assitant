@@ -38,13 +38,13 @@ describe('headless overlay fail-closed guard', () => {
     expect(headlessOverlayRefusal(ctx)).toBeUndefined()
   })
 
-  it('BUG-695: refuses fail-closed when the loader service is missing', () => {
+  it('refuses fail-closed when the loader service is missing', () => {
     const ctx = headlessContext()
     ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
     expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
   })
 
-  it('BUG-695: refuses fail-closed when the loader has no system-prompt row', () => {
+  it('refuses fail-closed when the loader has no system-prompt row', () => {
     const ctx = headlessContext()
     ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
     ctx.provide('loader' as never, { entries: () => [{ options: { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: true } }] })
@@ -72,7 +72,7 @@ describe('headless overlay fail-closed guard', () => {
     expect(headlessOverlayRefusal(ctx)).toContain('headless.patch.yml')
   })
 
-  it('BUG-695: detects an active coding plugin by package name behind a renamed row id', () => {
+  it('detects an active coding plugin by package name behind a renamed row id', () => {
     const ctx = headlessContext()
     ctx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
     ctx.provide('loader' as never, {
@@ -136,7 +136,7 @@ describe('headless overlay fail-closed guard', () => {
     expect(headlessOverlayRefusal(ctx)).toBeUndefined()
   })
 
-  it('BUG-901: rejects disabled, duplicated, or config-less active system-prompt rows', () => {
+  it('rejects disabled, duplicated, or config-less active system-prompt rows', () => {
     const disabledCtx = headlessContext()
     disabledCtx.provide('agentPresets' as never, { defaultId: 'cabinet-general' })
     disabledCtx.provide('loader' as never, {

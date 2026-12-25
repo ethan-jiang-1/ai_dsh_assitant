@@ -467,7 +467,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     reused.unmount()
   })
 
-  it('BUG-210/213/214/217: deduplicates matter header & archive button, exposes +N rail overflow, collapsed matter alert, and non-occluding badge CSS', async () => {
+  it('/213/214/217: deduplicates matter header & archive button, exposes +N rail overflow, collapsed matter alert, and non-occluding badge CSS', async () => {
     const manyMatters = Array.from({ length: 8 }, (_, idx) => ({
       matterId: `mtr-${String(idx + 1)}`,
       title: `事项 ${String(idx + 1)}`,
@@ -546,7 +546,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(boardMod.css).toContain(`.${boardMod.exports.railOverflow}{`)
   })
 
-  it('BUG-209 & BUG-211: embeds pendingItems inside Matter ProgressView, routes header badge click, syncs reopenMatter, and catches unknown sessions', async () => {
+  it('& BUG-211: embeds pendingItems inside Matter ProgressView, routes header badge click, syncs reopenMatter, and catches unknown sessions', async () => {
     const matterPosts: unknown[] = []
     const matters = [
       { matterId: 'mtr-pend', title: 'BBQ 筹备', summary: '待拍板', originSessionId: 'sess-chief', sessionId: 'sess-pend', status: 'pending_confirm', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [], pendingItems: [{ id: 'pi-1', label: '预算上限', source: 'deliverable' }] },
@@ -620,7 +620,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     mBoard.unmount()
   })
 
-  it('BUG-212 & BUG-218: intercepts Alt+Meta+N shortcut toward primary assistant with cleanup, and highlights Team footer button in 1v1 specialist session', async () => {
+  it('& BUG-218: intercepts Alt+Meta+N shortcut toward primary assistant with cleanup, and highlights Team footer button in 1v1 specialist session', async () => {
     const store = new CabinetClientStore(async () => Response.json(makeStatePayload()))
     await store.refresh()
 
@@ -662,7 +662,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     mPri.unmount()
   })
 
-  it('BUG-215: eliminates legacy brand & engineering jargon across Team panel, 1v1 hero, empty reader, and redirect panel', async () => {
+  it('eliminates legacy brand & engineering jargon across Team panel, 1v1 hero, empty reader, and redirect panel', async () => {
     const store = new CabinetClientStore(async () => Response.json(makeStatePayload({ seatBlankById: { chief: false, finance: true } })))
     await store.refresh()
     const ctx: ClientContext = {
@@ -702,7 +702,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     mRedir.unmount()
   })
 
-  it('BUG-223/228/234/235: locks primary seat controls, passes stopActivity & surfaces archive error, aligns pendingQuestion view, and retains activeDispatches > 10', async () => {
+  it('/228/234/235: locks primary seat controls, passes stopActivity & surfaces archive error, aligns pendingQuestion view, and retains activeDispatches > 10', async () => {
     const archiveCalls: Array<{ sid: string; opts?: unknown }> = []
     let failArchive = false
     const dispatches = Array.from({ length: 12 }, (_, idx) => ({
@@ -783,7 +783,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     mPanel.unmount()
   })
 
-  it('BUG-219/220/225: reads unmounted userQuestions from sessions.list, handles multiSelect/custom/RemoteResult errors, surfaces topics+search, and guards KeyN modal', async () => {
+  it('/220/225: reads unmounted userQuestions from sessions.list, handles multiSelect/custom/RemoteResult errors, surfaces topics+search, and guards KeyN modal', async () => {
     const store = new CabinetClientStore(async () => Response.json(makeStatePayload({ primaryTopicSessionIds: ['sess-topic-1'] })))
     await store.refresh()
 
@@ -892,7 +892,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     toastEl?.unmount()
   })
 
-  it('BUG-221/230/233/239/240: enforces theme invariants, English localization, collapsed pill fallback, and reader scroll/tab reset', async () => {
+  it('/230/233/239/240: enforces theme invariants, English localization, collapsed pill fallback, and reader scroll/tab reset', async () => {
     const cleanups: Array<() => void> = []
     installThemeVars({ effect: (r) => { const d = r(); cleanups.push(d); return d } })
     const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
@@ -973,7 +973,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     }
   })
 
-  it('BUG-250/256/261/263/307/309/320/358/364: covers rail filter, i18n routine, active-pending label, legacy Q preview, specialist starters, toast fallback stack, KeyN & reader sync', async () => {
+  it('/256/261/263/307/309/320/358/364: covers rail filter, i18n routine, active-pending label, legacy Q preview, specialist starters, toast fallback stack, KeyN & reader sync', async () => {
     // BUG-261: active + pendingItems emits consistent awaiting label (never 'Active' + warn)
     const mv = matterView({
       status: 'active',
@@ -1245,7 +1245,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     mUtilSpec.unmount()
   })
 
-  it('BUG-395/396: intercepts empty-space click on brand <button>, sets aria-label, and blocks leaked archive/fork/rename/add shortcuts', async () => {
+  it('/396: intercepts empty-space click on brand <button>, sets aria-label, and blocks leaked archive/fork/rename/add shortcuts', async () => {
     const opened: string[] = []
     const posted: Array<{ url: string; body: unknown }> = []
     const store = new CabinetClientStore(async (input, init) => {
@@ -1338,7 +1338,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     while (cleanups.length > 0) cleanups.pop()!()
   })
 
-  it('BUG-399/400/424: coalesces overlapping refresh without stuck loading, survives double-archive error + reopen race, and parses cabinet_ask result fallback', async () => {
+  it('/400/424: coalesces overlapping refresh without stuck loading, survives double-archive error + reopen race, and parses cabinet_ask result fallback', async () => {
     // BUG-399: overlapping markMatterSeen during refresh(false) must clear loading and schedule follow-up refresh
     let resolveGet1!: (r: Response) => void
     let resolveSeen!: (r: Response) => void
@@ -1433,7 +1433,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     mDone.unmount()
   })
 
-  it('BUG-402/403/404/405/406/407/408: fixes search clear stretch, sequential native Toasts, unclipped header actions, responsive hero, macOS clearance, English i18n, and scoped seat dir picker', async () => {
+  it('/403/404/405/406/407/408: fixes search clear stretch, sequential native Toasts, unclipped header actions, responsive hero, macOS clearance, English i18n, and scoped seat dir picker', async () => {
     let cleanCss: (() => void) | undefined
     installThemeVars({ effect: (fn) => { cleanCss = fn(); return cleanCss } })
     try {
@@ -1602,7 +1602,7 @@ describe('BUG-427 empty pending_confirm stays out of the awaiting queue', () => 
     expect(lobbyAwaitingTotals([emptyMatter, realMatter])).toEqual({ matters: 1, items: 1 })
   })
 
-  it('BUG-450: idle turned matters never appear in「办理中」, while actively running ones still do', () => {
+  it('idle turned matters never appear in「办理中」, while actively running ones still do', () => {
     const idleWithDeliv = {
       matterId: 'm-turned-deliv', title: 'AI谈判打法', originSessionId: 's', sessionId: 's-td',
       status: 'turned', deliverableState: 'review', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-03T00:00:00Z',
@@ -1657,14 +1657,14 @@ describe('BUG-428/436/439 deliverable rendering gates', () => {
 
 
 describe('BUG-430/432 local time formatting and citation scroll target', () => {
-  it('BUG-430: formats UTC ISO instants as local wall-clock time', () => {
+  it('formats UTC ISO instants as local wall-clock time', () => {
     const iso = '2026-11-30T16:35:50.021Z'
     const d = new Date(iso), pad = (n: number): string => String(n).padStart(2, '0')
     expect(fmtLocalDateTime(iso)).toBe(`${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`)
     expect(fmtLocalDateTime('not-an-iso')).toBe('not-an-iso')
   })
 
-  it('BUG-430: the routines card renders local time rather than the raw UTC slice', async () => {
+  it('the routines card renders local time rather than the raw UTC slice', async () => {
     const store = new CabinetClientStore(async () => Response.json(makeStatePayload({
       routines: [{ id: 'inbox-finance-check', title: '桌台表格离线核验', trigger: 'desk-inbox', triggerLabel: '收件箱新文件', seatId: 'chief', prompt: 'p', enabled: true, lastRunAt: '2026-11-30T16:35:50.021Z', lastStatus: 'ok' }],
     })))
@@ -1683,7 +1683,7 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
     m.unmount()
   })
 
-  it('BUG-432: citation scrolling targets the highlighted line, not the source label', async () => {
+  it('citation scrolling targets the highlighted line, not the source label', async () => {
     const proto = Element.prototype as unknown as { scrollIntoView?: (options?: unknown) => void }
     const original = proto.scrollIntoView
     const calls: Element[] = []
@@ -1718,7 +1718,7 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
     }
   })
 
-  it('BUG-453: closed DSH 0.2.2 narrow drawer ([inert] role="dialog") never disables shortcut guards and Alt+Cmd+K expands the drawer to focus search', async () => {
+  it('closed DSH 0.2.2 narrow drawer ([inert] role="dialog") never disables shortcut guards and Alt+Cmd+K expands the drawer to focus search', async () => {
     const store = new CabinetClientStore(async () => Response.json(makeStatePayload()))
     await store.refresh()
     const opened: string[] = []
@@ -1784,7 +1784,7 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
     }
   })
 
-  it('BUG-460 & BUG-461: blocks header contextmenu/Shift+F10 bypass while keeping body contextmenu live, and routes Automations +New/chat-create back to Primary Assistant without blocking manual create', async () => {
+  it('& BUG-461: blocks header contextmenu/Shift+F10 bypass while keeping body contextmenu live, and routes Automations +New/chat-create back to Primary Assistant without blocking manual create', async () => {
     const store = new CabinetClientStore(async () => Response.json(makeStatePayload()))
     await store.refresh()
     const opened: string[] = []

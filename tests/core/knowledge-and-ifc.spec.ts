@@ -248,7 +248,7 @@ describe('P3 Knowledge Collections & Refined Lite-IFC (core)', () => {
     expect(afterCorrupt.hits.some(h => h.collectionId === 'handbook')).toBe(true)
   })
 
-  it('BUG-639: isolates seat topics and colliding custom collection IDs in shared SQLite index by root_path & abs_path', async () => {
+  it('isolates seat topics and colliding custom collection IDs in shared SQLite index by root_path & abs_path', async () => {
     const root = mkTemp('cabinet-b639-iso-')
     const dataDir = join(root, 'cabinet')
     const dbPath = join(root, 'cache', 'kb-index.db')
@@ -334,7 +334,7 @@ describe('P3 Knowledge Collections & Refined Lite-IFC (core)', () => {
     expect(finAfter.hits.some(h => h.collectionId === 'shared-collision' && h.absolutePath === join(finCustom, 'note.md'))).toBe(true)
   })
 
-  it('BUG-643: corrupt or hostile XLSX in a KB collection does not wipe kb-index.db or break healthy sibling search', async () => {
+  it('corrupt or hostile XLSX in a KB collection does not wipe kb-index.db or break healthy sibling search', async () => {
     const root = mkTemp('cabinet-b643-kb-')
     const dataDir = join(root, 'cabinet')
     const dbPath = join(root, 'cache', 'kb-index.db')
@@ -377,7 +377,7 @@ describe('P3 Knowledge Collections & Refined Lite-IFC (core)', () => {
     expect(res.hits.some(h => h.relativePath === 'healthy.md')).toBe(true)
   })
 
-  it('BUG-976: cleans stale SQLite rows when a collection becomes empty and rolls back failed sync transactions atomically', async () => {
+  it('cleans stale SQLite rows when a collection becomes empty and rolls back failed sync transactions atomically', async () => {
     const root = mkTemp('cabinet-b976-kb-')
     const dataDir = join(root, 'cabinet')
     const dbPath = join(root, 'cache', 'kb-index.db')

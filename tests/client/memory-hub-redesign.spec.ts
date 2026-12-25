@@ -679,7 +679,7 @@ describe('M2 Memory Parse & Dual-Lens Memory Hub', () => {
     }
   })
 
-  it('BUG-996: ignores code fences, preserves indent/rawLine/parentPath, and disables inline edit/forget on nested, duplicate, or fenced-collision bullets', async () => {
+  it('ignores code fences, preserves indent/rawLine/parentPath, and disables inline edit/forget on nested, duplicate, or fenced-collision bullets', async () => {
     const md = [
       '# USER',
       '```markdown',
