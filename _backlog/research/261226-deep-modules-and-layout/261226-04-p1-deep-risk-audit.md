@@ -24,7 +24,7 @@ intent: 在 promote 前把 P1 临时改到工作树，跑全量 spec、typecheck
 | 命令 / 实验 | 结果 |
 |---|---|
 | `pnpm exec vitest run` 那 7 个文件 | **7 passed（72 tests）**，15.70s |
-| `pnpm test:spec` | **162 files / 1217 tests passed，0 failed**，271.9s（涵盖 core/host/client/composition/checks） |
+| `pnpm test:spec` | **162 files / 1217 tests passed，0 failed**，271.9s（spec lane） |
 | `pnpm typecheck` | **5 个程序全过**（core/host/client/test/scripts），13.35s |
 | `pnpm lint`（全仓 oxlint type-aware） | exit 0 |
 | `pnpm verify` | **17/17 checks passed**（含 Gate 07 构建新鲜度、Gate 13–16 文档门禁） |
