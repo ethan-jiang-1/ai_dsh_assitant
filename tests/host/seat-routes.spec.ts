@@ -12,6 +12,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 import { driveOneTurn, postSeat } from './helpers/route-test-calls.ts'
 
@@ -298,12 +299,12 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
 
       // Pending user interaction is busy through the same predicate (not just status === running).
       setStatus('idle')
-      agent!.session.append('approval/asked', { id: 'appr-busy-seat', toolName: 'write' } as never)
+      agent!.session.append('approval/asked', { id: ApprovalRequestId('appr-busy-seat'), toolName: 'write' })
       const pendingBlocked = await postSeat(h, { action: 'toggle-disabled', seatId: 'busy-seat' })
       expect(pendingBlocked.status).toBe(409)
       expect(pendingBlocked.json.errorCode).toBe('seat_busy')
       expect(h.host.getSeatById('busy-seat')?.disabled).not.toBe(true)
-      agent!.session.append('approval/decided', { id: 'appr-busy-seat', outcome: 'rejected' } as never)
+      agent!.session.append('approval/decided', { id: ApprovalRequestId('appr-busy-seat'), outcome: 'rejected' })
 
       // A non-empty actionable inbox is busy too.
       agent!.inbox.append('next-turn', createUserMessage({
@@ -328,7 +329,7 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
       expect(h.host.getSeatById('busy-seat')?.disabled).not.toBe(true)
     } finally {
       if (originalStatus !== undefined) Object.defineProperty(agent!, 'status', originalStatus)
-      else delete (agent as unknown as { status?: unknown }).status
+      else Reflect.deleteProperty(agent!, 'status')
     }
   }, 120_000)
 })
