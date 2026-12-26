@@ -25,6 +25,7 @@ import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
 import DeepSeekAccount from '@deepseek-ai/dsh-deepseek-account'
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import GoalService from '@deepseek-ai/dsh-goal'
 import { createAssistantMessage, createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
@@ -658,6 +659,9 @@ async function runCabinetHostInProcessTrial({
       if (liveCreds !== undefined) {
         const stagedCredPath = stageIsolatedCredentials(trialHome, liveCreds)
         await ctx.plugin(LocalCredentialProvider, { path: stagedCredPath, watch: false })
+        // Both DeepSeek providers inject `deepseekAuth`; the SDK profile gets it from the
+        // shipped base composition, while this in-process trial builder must mount it itself.
+        await ctx.plugin(DeepSeekAuth)
         if (liveCreds.provider === 'deepseek-account') {
           await ctx.plugin(AuthorizationService)
           await ctx.plugin(DeepSeekAccount, {})

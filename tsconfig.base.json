@@ -43,6 +43,7 @@
       "@deepseek-ai/dsh-workspace": ["./vendor/dsh/packages/workspace/workspace/src"],
       "@deepseek-ai/dsh-agent": ["./vendor/dsh/packages/core/agent/src"],
       "@deepseek-ai/dsh-agent-preset-registry": ["./vendor/dsh/packages/preset/agent-preset-registry/src"],
+      "@deepseek-ai/dsh-deepseek-auth": ["./vendor/dsh/packages/account/deepseek-auth/src"],
       "@deepseek-ai/dsh-llm": ["./vendor/dsh/packages/llm/llm/src"],
       "@deepseek-ai/dsh-session": ["./vendor/dsh/packages/core/session/src"],
       "@deepseek-ai/dsh-session-reference": ["./vendor/dsh/packages/context/session-reference/src"],
