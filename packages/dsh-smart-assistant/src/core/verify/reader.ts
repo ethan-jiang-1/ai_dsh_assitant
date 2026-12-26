@@ -123,13 +123,15 @@ export function readDeliverableBundle(
   }
 
   const readmePath = asRelativePath(`${normalizedDir}/${README_NAME}`)
-  const readmeRead = readmePath.kind === 'ok' ? fs.readText(readmePath.value) : undefined
   let readmeContent: string | undefined
   let primaryTruncated = false
-  if (readmeRead?.kind === 'ok') {
-    const bounded = truncateText(readmeRead.value)
-    readmeContent = bounded.content
-    primaryTruncated = bounded.truncated
+  if (readmePath.kind === 'ok') {
+    const readmeRead = fs.readText(readmePath.value)
+    if (readmeRead.kind === 'ok') {
+      const bounded = truncateText(readmeRead.value)
+      readmeContent = bounded.content
+      primaryTruncated = bounded.truncated
+    }
   }
 
   const preferred = requestedFile !== undefined && files.includes(requestedFile) ? requestedFile : undefined

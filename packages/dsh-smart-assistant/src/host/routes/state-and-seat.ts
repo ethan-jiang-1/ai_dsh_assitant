@@ -44,6 +44,7 @@ import {
   type KnowledgeClassification,
   type KnowledgeCollectionSpec,
   type KnowledgeTrust,
+  type MemoryConflict,
   type SeatCapabilitiesSpec,
   type SeatRoutingContract,
   type SeatSpec,
@@ -333,7 +334,8 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const manifest = host.getManifest()
   const loadedConflicts = loadConflicts(host.dataDir)
   const conflictsError = loadedConflicts.kind !== 'ok'
-  const conflicts = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+  let conflicts: readonly MemoryConflict[] = []
+  if (loadedConflicts.kind === 'ok') conflicts = loadedConflicts.value
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
   const deliverables = listDeliverableBundles(host.dataDir, host.deskDir, manifest.seats, ctx)
   roster.scanInboxNow()

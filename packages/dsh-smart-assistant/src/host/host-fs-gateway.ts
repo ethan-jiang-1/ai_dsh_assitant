@@ -542,12 +542,13 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
 
   // Read the owning index ONCE: it carries both the per-file trust registry and the source registry.
   const indexRead = readIndexDocument(indexPath)
-  if (indexRead.kind === 'corrupt') {
+  let indexDoc: Extract<typeof indexRead, { kind: 'ok' }> | undefined
+  if (indexRead.kind === 'ok') indexDoc = indexRead
+  else if (indexRead.kind !== 'absent') {
     // BUG-742: a present-but-unparseable index.yaml is fail-closed (confidential + external-untrusted
     // when discovered). Never treat it as "absent" and overwrite it with a fresh permissive index.
-    throw new Error(`Knowledge index.yaml is corrupt (${indexPath}); refusing to ingest until the index is repaired.`)
+    throw new Error(`Knowledge index.yaml is ${indexRead.kind} (${indexPath}); refusing to ingest until the index is repaired.`)
   }
-  const indexDoc = indexRead.kind === 'ok' ? indexRead : undefined
 
   // F3 / BUG-968: resolve & validate matching multi-collection entries BEFORE creating dirs,
   // archiving superseded files, or writing/renaming targetAbsPath onto disk.

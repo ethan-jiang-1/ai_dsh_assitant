@@ -15,6 +15,7 @@ import {
   checkMemoryCap,
   computeLinePatch,
   describeFailure,
+  readValueOrUndefined,
   listDreamRuns,
   listMemoryApplies,
   loadConflicts,
@@ -240,10 +241,13 @@ export class MemoryWriteFacade {
     return attentionRecords.map((record) => {
       const snap = readDreamSnapshot(this.host.dataDir, record.beforeSnapshot)
       const disk = readBrainFile(boundary, record.targetFile)
+      const beforeText = readValueOrUndefined(snap)
+      let currentText: string | undefined
+      if (disk.kind === 'ok') currentText = disk.content
       return {
         record,
-        ...(snap.kind === 'ok' ? { beforeText: snap.value } : {}),
-        ...(disk.kind === 'ok' ? { currentText: disk.content } : {}),
+        ...(beforeText !== undefined ? { beforeText } : {}),
+        ...(currentText !== undefined ? { currentText } : {}),
       }
     })
   }
@@ -707,12 +711,13 @@ export class MemoryWriteFacade {
           detail: inverse.error,
         })
         const snap = readDreamSnapshot(this.host.dataDir, rec.beforeSnapshot)
+        const beforeText = readValueOrUndefined(snap)
         return {
           ok: false,
           status: 409,
           errorCode: 'needs_attention',
           record: escalated,
-          ...(snap.kind === 'ok' ? { beforeText: snap.value } : {}),
+          ...(beforeText !== undefined ? { beforeText } : {}),
           currentText,
           error: inverse.error,
         }

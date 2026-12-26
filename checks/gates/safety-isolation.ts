@@ -271,10 +271,10 @@ export function dshHomeInheritanceProblems(files: readonly SourceFileInput[]): s
       problems.push(`${file.path}: falls back to daily ~/.dsh when DSH_HOME is unset — pin runtime/harness-home or runtime/tmp instead`)
       continue
     }
-    // The launcher has an explicit override warning; `tools/dev/home.ts` is the single
+    // The launcher has an explicit override warning; `tools/dev/dsh-home-env.ts` is the single
     // scope owner for intentionally swapped, caller-supplied isolated homes. Everything
     // else in checks/tools/probes is scanned by the gate caller.
-    if (normalized === 'tools/dev/dsh.ts' || normalized === 'tools/dev/home.ts') continue
+    if (normalized === 'tools/dev/dsh.ts' || normalized === 'tools/dev/dsh-home-env.ts') continue
     if (JS_TS_FILE_RE.test(normalized)) {
       if (hasDirectDshHomeReadAst(file.path, file.text)) {
         problems.push(`${file.path}: inherits ambient process.env.DSH_HOME directly — use ASSISTANT_DSH_HOME or runtime/harness-home`)

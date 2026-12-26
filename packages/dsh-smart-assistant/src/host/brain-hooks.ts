@@ -31,6 +31,7 @@ import {
   buildReflectionPrompt,
   composeMemoryBullet,
   describeFailure,
+  readValueOrAbsent,
   ensureWorkspaceDirectory,
   sanitizeProvenance,
   createMemoryProposal,
@@ -357,7 +358,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
               reason: `memory-proposals.json is ${loaded.kind}; refusing to overwrite`,
             }
           }
-          const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
+          const existingList = [...readValueOrAbsent(loaded, [])]
 
           // BUG-158/375: provenance reaches disk only through the bounded safety-checked sanitizer.
           const provenance = {
@@ -388,7 +389,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
                 reason: `conflicts.json is ${loadedConflicts.kind}; refusing to overwrite`,
               }
             }
-            const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+            const conflictList = readValueOrAbsent(loadedConflicts, [])
             const queued = enqueueConflict(conflictList, {
               targetFile: target,
               existingClaim: conflicting,
@@ -739,7 +740,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
               return { status: 'rejected', targetFile: target, reason: `memory-proposals.json is ${loaded.kind}; refusing to overwrite` }
             }
-            const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
+            const existingList = [...readValueOrAbsent(loaded, [])]
             const proposal = createMemoryProposal({
               targetFile: target,
               bullet: normalized,
@@ -987,7 +988,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
             log.warn(`conflicts.json is ${loaded.kind}; skipping background consolidation conflict write`)
           } else {
-            let queue = loaded.kind === 'ok' ? loaded.value : []
+            let queue = readValueOrAbsent(loaded, [])
             for (const c of applied.newConflicts) {
               queue = enqueueConflict(queue, c)
               appendIfcAuditEntry(host.dataDir, {
@@ -1023,7 +1024,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
               `memory-proposals.json is ${loadedProps.kind}; refusing background consolidation so pending drafts are not silently dropped.`,
             )
           }
-          const nextProps = loadedProps.kind === 'ok' ? [...loadedProps.value] : []
+          const nextProps = [...readValueOrAbsent(loadedProps, [])]
           let addedProposal = false
           for (const d of applied.pendingDrafts) {
             if (d.op === 'delete') continue

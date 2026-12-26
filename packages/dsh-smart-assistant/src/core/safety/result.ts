@@ -104,3 +104,34 @@ export function describeFailure(result: ReadResult<unknown>): string | undefined
       return assertNever(result)
   }
 }
+
+/**
+ * 取成功值；只有 `absent` 可以使用调用方给的默认值。`corrupt`/`unreadable`/`escaped`
+ * 是可诊断的失败，不能悄悄和「没有文件」合并成同一条空路径。
+ */
+export function readValueOrAbsent<T>(result: ReadResult<T>, absentValue: T): T {
+  switch (result.kind) {
+    case 'ok':
+      return result.value
+    case 'absent':
+      return absentValue
+    case 'escaped':
+    case 'corrupt':
+    case 'unreadable':
+      throw new Error(`refusing to collapse ${describeFailure(result) ?? result.kind} into an absent value`)
+  }
+}
+
+/** 同 `readValueOrAbsent`，但 `absent` 用 `undefined` 表示（可选读的显示/摘要路径）。 */
+export function readValueOrUndefined<T>(result: ReadResult<T>): T | undefined {
+  switch (result.kind) {
+    case 'ok':
+      return result.value
+    case 'absent':
+      return undefined
+    case 'escaped':
+    case 'corrupt':
+    case 'unreadable':
+      throw new Error(`refusing to collapse ${describeFailure(result) ?? result.kind} into undefined`)
+  }
+}

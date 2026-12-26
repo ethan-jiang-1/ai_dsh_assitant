@@ -16,6 +16,8 @@ import {
   isRecord,
   parseJson,
   parseYamlDocument,
+  readValueOrAbsent,
+  readValueOrUndefined,
   underRoot,
   type HomeRootPath,
   type ReadResult,
@@ -130,6 +132,18 @@ describe('cabinet-core SafeBoundaryFs', () => {
     expect(describeFailure({ kind: 'ok', value: 1 })).toBeUndefined()
     expect(describeFailure(ABSENT)).toContain('does not exist')
     expect(isOk({ kind: 'ok', value: 1 })).toBe(true)
+    expect(readValueOrAbsent({ kind: 'ok', value: 'value' }, 'fallback')).toBe('value')
+    expect(readValueOrAbsent(ABSENT, 'fallback')).toBe('fallback')
+    expect(readValueOrUndefined({ kind: 'ok', value: 'value' })).toBe('value')
+    expect(readValueOrUndefined(ABSENT)).toBeUndefined()
+    for (const failure of [
+      { kind: 'corrupt' as const, reason: 'bad' },
+      { kind: 'unreadable' as const, reason: 'denied' },
+      { kind: 'escaped' as const, boundary: 'root', attempted: '../outside' },
+    ]) {
+      expect(() => readValueOrAbsent(failure, 'fallback')).toThrow(/refusing to collapse/)
+      expect(() => readValueOrUndefined(failure)).toThrow(/refusing to collapse/)
+    }
     expect(() => assertNever('unexpected' as never)).toThrow(/unhandled/)
   })
 

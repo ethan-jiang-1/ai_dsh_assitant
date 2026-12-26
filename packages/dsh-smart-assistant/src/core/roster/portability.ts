@@ -21,7 +21,7 @@ import { resolveCanonicalSync, type ExternalRootBoundaries } from '../ifc/paths.
 import { discoverKnowledgeDirectory, hasUnknownKnowledgeEnum } from '../knowledge/catalog.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
-import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import { corrupt, ok, readValueOrAbsent, type ReadResult } from '../safety/result.ts'
 import {
   compilePackDirectory,
   loadEffectiveCabinetManifest,
@@ -243,11 +243,10 @@ export function exportSeatPackage(options: {
   }
 
   const loadedRoutines = loadRoutines(dataDir)
-  const seatRoutines: readonly RoutineSpec[] = loadedRoutines.kind === 'ok'
-    ? loadedRoutines.value
-      .filter(r => r.seatId === source.id)
-      .map(r => ({ ...r, enabled: false }))
-    : []
+  if (loadedRoutines.kind !== 'ok' && loadedRoutines.kind !== 'absent') return loadedRoutines
+  const seatRoutines: readonly RoutineSpec[] = readValueOrAbsent(loadedRoutines, [])
+    .filter(r => r.seatId === source.id)
+    .map(r => ({ ...r, enabled: false }))
 
   const strippedFields = [
     'currentSessionId',
@@ -551,7 +550,7 @@ export function importSeatPackage(options: {
     if (existingRoutinesRes.kind !== 'ok' && existingRoutinesRes.kind !== 'absent') {
       return corrupt(`shared/routines.json became ${existingRoutinesRes.kind} before merging imported routines`)
     }
-    const existingRoutines = existingRoutinesRes.kind === 'ok' ? [...existingRoutinesRes.value] : []
+    const existingRoutines = [...readValueOrAbsent(existingRoutinesRes, [])]
     const existingIds = new Set(existingRoutines.map(r => r.id))
     for (const r of importedRoutines) {
       const uniqueId = existingIds.has(r.id) ? `${targetId}-${r.id}` : r.id
@@ -613,9 +612,9 @@ export function planPackUpgrade(options: {
   }
 
   const manifestLoaded = loadEffectiveCabinetManifest(dataDir)
-  const activeSeatIds = manifestLoaded.kind === 'ok'
-    ? new Set(manifestLoaded.value.seats.map(s => s.id))
-    : undefined
+  if (manifestLoaded.kind !== 'ok' && manifestLoaded.kind !== 'absent') return manifestLoaded
+  let activeSeatIds: Set<string> | undefined
+  if (manifestLoaded.kind === 'ok') activeSeatIds = new Set(manifestLoaded.value.seats.map(s => s.id))
 
   const upstreamFiles = collectPackFiles(packDir)
   // BUG-813: remember which seats the lock has previously seeded. Only those can be

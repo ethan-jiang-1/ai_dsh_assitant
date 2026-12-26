@@ -25,6 +25,8 @@ import {
   computeMemoryPromptBudget,
   deleteDreamStaging,
   describeFailure,
+  readValueOrAbsent,
+  readValueOrUndefined,
   enqueueConflict,
   evaluateDreamDue,
   listDreamRuns,
@@ -481,7 +483,7 @@ export class DreamCoordinator {
       }
 
       const gpLoaded = loadGrowthProposals(this.host.dataDir)
-      const gpList = gpLoaded.kind === 'ok' ? gpLoaded.value : []
+      const gpList = readValueOrAbsent(gpLoaded, [])
       if (gpLoaded.kind === 'ok' && gpList.some(g => g.dreamRunId === runId && g.status === 'pending')) {
         const nextGp = gpList.map((g) => {
           if (g.dreamRunId === runId && g.status === 'pending') {
@@ -547,7 +549,7 @@ export class DreamCoordinator {
     const dataDir = this.host.dataDir
     const corruption = this.facade.getIndexCorruption()
     const stateRes = loadDreamState(dataDir)
-    const state = stateRes.kind === 'ok' ? stateRes.value : undefined
+    const state = readValueOrUndefined(stateRes)
     const runs = listDreamRuns(dataDir)
     const activeRun = runs.find(r => r.status === 'running')
     const lastRun = runs[0]
@@ -695,7 +697,7 @@ export class DreamCoordinator {
     // Compute narrow deterministic lossless auto-clean candidates (exact duplicates & factory seed placeholders ONLY).
     const autoCleans = this.buildAutoCleans(gathered.userMd, gathered.sharedMd)
     const suppressionsRes = loadDreamSuppressions(this.host.dataDir)
-    const suppressions = suppressionsRes.kind === 'ok' ? suppressionsRes.value : []
+    const suppressions = readValueOrAbsent(suppressionsRes, [])
 
     // Compute deterministic sleep growth suggestions scoped strictly to non-sealed primary + shared skills.
     const sleepGrowth = this.buildScopedSleepProposals(gathered, suppressions, runId)
@@ -857,7 +859,7 @@ export class DreamCoordinator {
       if (suppRes.kind !== 'ok' && suppRes.kind !== 'absent') {
         throw new Error(`suppressions.json is ${suppRes.kind}; refusing to publish DREAM plan without suppressions`)
       }
-      const suppressions = suppRes.kind === 'ok' ? suppRes.value : []
+      const suppressions = readValueOrAbsent(suppRes, [])
       const suppressedKeys = new Set(suppressions.map(s => s.opKey))
 
       // 1. Supersede prior untouched `optional` proposals (never touch `decision` or active `applied`!).
@@ -865,7 +867,7 @@ export class DreamCoordinator {
       if (mpLoaded.kind !== 'ok' && mpLoaded.kind !== 'absent') {
         throw new Error(`memory-proposals.json is ${mpLoaded.kind}; refusing to overwrite during DREAM publish`)
       }
-      const existingMp = mpLoaded.kind === 'ok' ? mpLoaded.value : []
+      const existingMp = readValueOrAbsent(mpLoaded, [])
       const nextMp = [...supersedePriorOptionalMemoryProposals(existingMp, runId)]
       const existingMpOpKeys = new Set(
         nextMp.flatMap(p => ((p.status === 'pending' || p.status === 'applied') && p.opKey !== undefined ? [p.opKey] : [])),
@@ -944,7 +946,7 @@ export class DreamCoordinator {
         if (cflLoaded.kind !== 'ok' && cflLoaded.kind !== 'absent') {
           throw new Error(`conflicts.json is ${cflLoaded.kind}; refusing to overwrite during DREAM publish`)
         }
-        let queue = cflLoaded.kind === 'ok' ? cflLoaded.value : []
+        let queue = readValueOrAbsent(cflLoaded, [])
         const beforeIds = new Set(queue.map(c => c.id))
         for (const c of plan.conflicts) {
           queue = enqueueConflict(queue, { ...c, nowIso })
@@ -1134,12 +1136,12 @@ export class DreamCoordinator {
     const primarySeatMemoryMd = primaryAllowed ? readText(`advisors/${primary.id}/MEMORY.md`) : ''
 
     const mpLoaded = loadMemoryProposals(dataDir)
-    const allMemoryProposals = mpLoaded.kind === 'ok' ? mpLoaded.value : []
+    const allMemoryProposals = readValueOrAbsent(mpLoaded, [])
     // BUG-806: confidentialRead-derived proposals are as tainted as untrusted ones for DREAM's
     // external model prompt, evidence corpus and source fingerprint.
     const cleanProposals = allMemoryProposals.filter(p => !p.untrustedContext && !p.confidentialContext && p.dreamRunId === undefined)
     const growthProposalsLoaded = loadGrowthProposals(dataDir)
-    const existingGrowthProposals = growthProposalsLoaded.kind === 'ok' ? growthProposalsLoaded.value : []
+    const existingGrowthProposals = readValueOrAbsent(growthProposalsLoaded, [])
     const growthSvc = this.ctx.get('cabinetGrowth')
     const allSkills = growthSvc?.listCabinetSkills() ?? []
     // BUG-681: `listCabinetSkills` is the management-panel listing (all seats). DREAM's read-only

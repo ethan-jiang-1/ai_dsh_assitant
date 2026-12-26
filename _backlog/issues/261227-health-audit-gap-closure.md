@@ -48,7 +48,7 @@ opened: 2026-12-27
 | 切片 | 范围与交付物 | 状态 | 验收与证据 |
 |---|---|---|---|
 | **S1 · Gate 破壁** | Gate 01 computed import / Gate 09 全源取样 + 红绿负控 + 文档 | 已验收 | `coreBarrelAccessProblems` 以常量/模板/`.join` 静态求值器收口 computed import，并对不可判定动态 import 直接报 `not statically resolvable`；原 5 个构建产物动态 import 改 literal。Gate 9 取样扩到 `checks`/`tools`/`probes` 的 TS/JS/`.sh`，新增 shell 边界检查（须 source `tools/dev/env.sh`）及 `tools/dev/home.ts:swapDshHomeEnv` 单一隔离写入 owner；`preload`/eval harness 已迁入。新增 unit: `v2-gates.test.ts` 65/65；probe: `pnpm probe:gates` 36/36（新增 `gate-01-测试计算动态导入`、`gate-09-checks脚本取样`）；`typecheck` 5/5、`lint`、`test:checks` 50 files / 424 tests、`verify` 17/17。 |
-| **S2 · fail-open 清零** | 41 站点收口、baseline 归零、TTL/只读例外复验 | 待办 | — |
+| **S2 · fail-open 清零** | 41 站点收口、baseline 归零、TTL/只读例外复验 | 已验收 | 新增 core `readValueOrAbsent`/`readValueOrUndefined`，将 `ReadResult` 的 `ok` 与 `absent` 显式分流、其余三态抛错；41 个未豁免站点迁清，`fail-open-collapses.baseline.json` → `{}`（generator `0 files, 0 sites`，`--check` current）；`getRoutines` 仅保留一条逐站点、带 TTL 的 read-only UI `fail-open-ok`。`safety-fs.spec.ts` 新增 ok/absent/corrupt/unreadable/escaped helper 单测；`pnpm test:spec` 162 文件 / 1217 用例、`pnpm build`、`pnpm typecheck` 5/5、`pnpm lint`、`pnpm verify` 17/17 全绿。 |
 | **S3 · 抑制与类型边界** | host/tests `as never` 清零 + 三类 baseline 清零 | 待办 | — |
 | **S4 · 错误类熔断** | M1/M8 L1 样板 + `commit-evidence` 机械接线 | 待办 | — |
 | **S5 · L4 真证据** | live repeat 3、pass^k、transcript、盲评 | 待办 | — |

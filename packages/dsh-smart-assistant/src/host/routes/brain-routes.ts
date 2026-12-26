@@ -15,6 +15,8 @@ import {
   checkMemoryCap,
   createMemoryProposal,
   describeFailure,
+  readValueOrAbsent,
+  readValueOrUndefined,
   enqueueConflict,
   findConflictingLine,
   findProposalForLine,
@@ -296,7 +298,7 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
               return jsonRes({ ok: false, error: `suppressions.json is ${supCheck.kind}; refusing to overwrite.` }, 409)
             }
           }
-          const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+          const conflictList = readValueOrAbsent(loadedConflicts, [])
           const queued = enqueueConflict(conflictList, {
             targetFile: canonicalKey,
             existingClaim: conflicting,
@@ -473,6 +475,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
       }, undone.status)
     }
     const conflictsRes = loadConflicts(host.dataDir)
+    const conflicts = readValueOrUndefined(conflictsRes)
     return jsonRes({
       ok: true,
       key: undone.record.targetFile,
@@ -481,7 +484,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
       record: undone.record,
       ...selectMemoryProposalView(host.dataDir),
       recentMemoryApplies: facade.listRecentApplies(30),
-      ...(conflictsRes.kind === 'ok' ? { conflicts: conflictsRes.value } : {}),
+      ...(conflicts !== undefined ? { conflicts } : {}),
     })
   }
 
@@ -565,7 +568,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
       if (loadedProps.kind !== 'ok' && loadedProps.kind !== 'absent') {
         return jsonRes({ ok: false, error: `memory-proposals.json is ${loadedProps.kind}; refusing to overwrite.` }, 409)
       }
-      const props = loadedProps.kind === 'ok' ? [...loadedProps.value] : []
+      const props = [...readValueOrAbsent(loadedProps, [])]
       if ((itemAction === 'add' || itemAction === 'edit') && applied.normalizedBullet !== undefined) {
         const prior = itemAction === 'edit' ? findProposalForLine(props, targetLine, canonicalKey) : undefined
         const record = createMemoryProposal({
@@ -745,7 +748,7 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
     if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
       return jsonRes({ ok: false, error: `memory-proposals.json is ${loaded.kind}; refusing to overwrite.` }, 409)
     }
-    const existing = loaded.kind === 'ok' ? loaded.value : []
+    const existing = readValueOrAbsent(loaded, [])
     const proposal: MemoryProposalRecord = {
       id: `pin-${randomUUID().slice(0, 8)}`,
       targetFile,

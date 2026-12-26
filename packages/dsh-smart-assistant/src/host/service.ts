@@ -41,6 +41,8 @@ import {
   loadHomePackManifest,
   loadHomeToolPolicies,
   loadMatters,
+  readValueOrAbsent,
+  readValueOrUndefined,
   matchKnowledgeCollectionPath,
   resolveBlueprintPackLocation,
   resolveCanonicalSync,
@@ -295,7 +297,7 @@ export class CabinetHostService extends Service {
       const detail = 'reason' in loaded ? loaded.reason : loaded.kind
       throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${detail})`)
     }
-    const loadedDesk = loaded.kind === 'ok' ? loaded.value.deskDir : undefined
+    const loadedDesk = readValueOrUndefined(loaded)?.deskDir
     const envDeskRaw = config.deskDir === undefined ? process.env.ASSISTANT_WORKSPACE?.trim() : undefined
     let envDesk: string | undefined
     if (envDeskRaw !== undefined && envDeskRaw !== '') {
@@ -621,7 +623,7 @@ export class CabinetHostService extends Service {
 
   private reloadMattersAndBindings(): void {
     const loaded = loadMatters(this.dataDir)
-    this.mattersCache = loaded.kind === 'ok' ? loaded.value : []
+    this.mattersCache = readValueOrAbsent(loaded, [])
     for (const m of this.mattersCache) {
       if (m.specialistChildren === undefined) continue
       for (const [seatId, cid] of Object.entries(m.specialistChildren)) {
@@ -835,7 +837,7 @@ export class CabinetHostService extends Service {
    */
   resolveSeatKnowledge(seat: SeatSpec, includeTopics = false): readonly ResolvedKnowledgeCollection[] {
     const packLoaded = loadHomePackManifest(this.dataDir)
-    const sharedKnowledge = packLoaded.kind === 'ok' ? packLoaded.value.knowledge : undefined
+    const sharedKnowledge = readValueOrUndefined(packLoaded)?.knowledge
     const otherSeatsKnowledge = this.manifest.seats
       .filter(s => s.id !== seat.id)
       .flatMap(s => (s.knowledge ?? []).filter(k => k.scope === 'mount' || k.scope === 'shared'))

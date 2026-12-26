@@ -18,6 +18,7 @@ import {
   findRoutineByQuery,
   loadRoutines,
   parseRoutineSpec,
+  readValueOrAbsent,
   resolvePrimarySeat,
   routineScheduleMatchesSpec,
   saveRoutines,
@@ -217,6 +218,7 @@ export class RoutineCoordinator {
   /** V4-S3: Return declarative Routines from `<cabinetHome>/shared/routines.json`. */
   getRoutines(): readonly RoutineSpec[] {
     const loaded = loadRoutines(this.ctx.cabinetHost.dataDir)
+    // fail-open-ok: read-only UI projection; writes re-read and 409 on corrupt | owner: cabinet-host | approver: arch | expires: 2027-06-30
     return loaded.kind === 'ok' ? loaded.value : []
   }
 
@@ -566,7 +568,7 @@ export class RoutineCoordinator {
     if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
       throw new CabinetDomainError('CONFLICT', 409, `routines.json is ${loaded.kind}; refusing to overwrite.`)
     }
-    return loaded.kind === 'ok' ? loaded.value : []
+    return readValueOrAbsent(loaded, [])
   }
 
   /** Apply one routine's field patch onto the latest `routines.json` (BUG-160 lost-update fix). */

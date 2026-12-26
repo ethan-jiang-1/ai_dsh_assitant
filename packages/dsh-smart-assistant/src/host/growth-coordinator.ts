@@ -32,6 +32,7 @@ import {
   applyRuleProposalOnDisk,
   applySkillProposalOnDisk,
   asRelativePath,
+  readValueOrAbsent,
   createGrowthProposalId,
   exportDesensitizedSkillsBundle,
   extractKnowledgeGapCandidates,
@@ -344,7 +345,7 @@ export class CabinetGrowthCoordinator {
         ...(opts?.staleDays !== undefined ? { staleDays: opts.staleDays } : {}),
         existingSkills: this.sleepInputSkills(),
         existingProposals,
-        memoryProposals: mpRes.kind === 'ok' ? mpRes.value : [],
+        memoryProposals: readValueOrAbsent(mpRes, []),
         ...(extraCorrections !== undefined ? { extraCorrections } : {}),
         seatMemories,
         telemetry: loadGrowthTelemetry(this.host.dataDir),
@@ -441,7 +442,7 @@ export class CabinetGrowthCoordinator {
    */
   getAllProposals(): readonly GrowthProposalRecord[] {
     const res = loadGrowthProposals(this.host.dataDir)
-    return res.kind === 'ok' ? res.value : []
+    return readValueOrAbsent(res, [])
   }
 
   /**

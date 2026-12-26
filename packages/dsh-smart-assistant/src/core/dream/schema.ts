@@ -10,7 +10,7 @@ import { quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { ensureWorkspaceDirectory, openExistingBoundaryOrAbsent, SafeBoundaryFs, writeBoundedTextOrThrow } from '../safety/fs.ts'
 import { isRecord } from '../safety/parse.ts'
 import { asRelativePath } from '../safety/paths.ts'
-import { describeFailure, ok, type ReadResult } from '../safety/result.ts'
+import { describeFailure, ok, readValueOrAbsent, type ReadResult } from '../safety/result.ts'
 import type {
   DreamErrorCode,
   DreamJournalEntry,
@@ -495,7 +495,7 @@ export function addDreamSuppression(
   if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
     throw new Error(`refusing to overwrite ${loaded.kind} ${DREAM_SUPPRESSIONS_REL}`)
   }
-  const current = loaded.kind === 'ok' ? loaded.value : []
+  const current = readValueOrAbsent(loaded, [])
   const nowMs = Date.parse(nowIso)
   const expiresMs = (Number.isFinite(nowMs) ? nowMs : Date.now()) + ttlDays * 24 * 60 * 60 * 1000
   const expiresAt = new Date(expiresMs).toISOString()

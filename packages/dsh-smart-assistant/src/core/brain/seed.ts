@@ -20,6 +20,7 @@ import {
 import { ROUTINES_RELATIVE_PATH } from '../roster/routines.ts'
 import { CABINET_MANIFEST_FILE, loadCabinetManifest } from '../roster/store.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { readValueOrUndefined } from '../safety/result.ts'
 
 /** Boundary marker placed in `<deskDir>` so `dsh-agent-instructions` stops here instead of climbing into an ancestor git repo. */
 export const DESK_BOUNDARY_MARKER = '.cabinet-desk'
@@ -198,9 +199,10 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
       throw new Error(`bootstrapCabinetHome: invalid pack at "${seedRoot}": ${detail}`)
     }
     const existingManifest = existsSync(join(dataDir, CABINET_MANIFEST_FILE)) ? loadCabinetManifest(dataDir) : undefined
-    const existingSeatIds = existingManifest?.kind === 'ok'
-      ? new Set(existingManifest.value.seats.map(s => s.id))
-      : undefined
+    const existingValue = existingManifest === undefined ? undefined : readValueOrUndefined(existingManifest)
+    const existingSeatIds = existingValue === undefined
+      ? undefined
+      : new Set(existingValue.seats.map(s => s.id))
     const packId = compiled?.kind === 'ok' ? compiled.value.pack.id : 'legacy-showcase'
     const { lock, existed: lockExisted, corrupt: lockCorrupt } = loadPackLock(dataDir, packId)
     if (lockCorrupt === true) {

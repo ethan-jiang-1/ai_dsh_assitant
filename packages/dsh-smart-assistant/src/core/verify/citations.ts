@@ -155,7 +155,8 @@ export function resolveCitationCandidate(workspace: string, candidate: string): 
   // Only an actual parent-directory escape (`..` or `../…`), not a legal file name like `..hidden.md`.
   if (rel === '..' || rel.startsWith('../') || rel.startsWith('..\\')) return undefined
   const relativePath = asRelativePath(rel.split('\\').join('/'))
-  return relativePath.kind === 'ok' ? relativePath.value : undefined
+  if ('value' in relativePath) return relativePath.value
+  return undefined
 }
 
 /**

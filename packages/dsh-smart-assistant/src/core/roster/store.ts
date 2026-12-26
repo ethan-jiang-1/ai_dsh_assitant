@@ -20,7 +20,7 @@ import {
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
-import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import { corrupt, ok, readValueOrUndefined, type ReadResult } from '../safety/result.ts'
 import { restrictableNativeToolsForPreset, validateSeatCapabilities } from './capabilities.ts'
 import { sanitizeRecommendedIntegrations, validateRecommendedIntegrations } from './integrations.ts'
 import { validateSeatKnowledge } from '../knowledge/catalog.ts'
@@ -198,7 +198,11 @@ function validateRouting(raw: unknown, label: string): ReadResult<SeatRoutingCon
   if (typicalOutputs !== undefined && typicalOutputs.kind !== 'ok') return typicalOutputs
   const whenToConsult = typeof raw.whenToConsult === 'string' && raw.whenToConsult.trim() !== '' ? raw.whenToConsult.trim() : undefined
   const cannotHandle = typeof raw.cannotHandle === 'string' && raw.cannotHandle.trim() !== '' ? raw.cannotHandle.trim() : undefined
-  const outputs = typicalOutputs?.kind === 'ok' && typicalOutputs.value.length > 0 ? typicalOutputs.value : undefined
+  let outputs: readonly string[] | undefined
+  if (typicalOutputs !== undefined) {
+    const value = readValueOrUndefined(typicalOutputs)
+    if (value !== undefined && value.length > 0) outputs = value
+  }
   if (whenToConsult === undefined && cannotHandle === undefined && outputs === undefined) return ok(undefined)
   return ok({
     ...(whenToConsult !== undefined ? { whenToConsult } : {}),

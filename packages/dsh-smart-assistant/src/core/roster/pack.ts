@@ -835,25 +835,28 @@ export function inspectCabinetWorkspace(options: {
   }
   const manifest = loaded.value
   const packLoaded = loadHomePackManifest(rootDir)
-  if (packLoaded.kind === 'corrupt') {
-    errors.push(`pack.yaml invalid: ${packLoaded.reason}`)
+  if (packLoaded.kind !== 'ok' && packLoaded.kind !== 'absent') {
+    errors.push(`pack.yaml invalid: ${'reason' in packLoaded ? packLoaded.reason : packLoaded.kind}`)
   }
+  let pack: PackManifest | undefined
+  if (packLoaded.kind === 'ok') pack = packLoaded.value
   const routinesLoaded = loadRoutines(rootDir)
-  if (routinesLoaded.kind === 'corrupt') {
-    errors.push(`routines.json invalid: ${routinesLoaded.reason}`)
+  if (routinesLoaded.kind !== 'ok' && routinesLoaded.kind !== 'absent') {
+    errors.push(`routines.json invalid: ${'reason' in routinesLoaded ? routinesLoaded.reason : routinesLoaded.kind}`)
   }
+  let routines: readonly RoutineSpec[] = []
+  if (routinesLoaded.kind === 'ok') routines = routinesLoaded.value
   const policiesLoaded = loadHomeToolPolicies(rootDir)
   if (policiesLoaded.kind !== 'ok') {
     const detail = 'reason' in policiesLoaded ? policiesLoaded.reason : policiesLoaded.kind
     errors.push(`tool-policies.yaml invalid: ${detail}`)
   }
-  const routines = routinesLoaded.kind === 'ok' ? routinesLoaded.value : []
   const primary = resolvePrimarySeat(manifest)
   const seats = inspectManifestSeats({
     rootDir,
     manifest,
     routines,
-    sharedKnowledge: packLoaded.kind === 'ok' ? packLoaded.value.knowledge : undefined,
+    sharedKnowledge: pack?.knowledge,
     ...(options.curatedSkillsDir !== undefined ? { curatedSkillsDir: options.curatedSkillsDir } : {}),
     ...(options.boundaries !== undefined ? { boundaries: options.boundaries } : {}),
     checkLstatSoul: true,
@@ -867,11 +870,11 @@ export function inspectCabinetWorkspace(options: {
     ok: errors.length === 0,
     mode: 'home',
     rootDir,
-    ...(manifest.activePack !== undefined ? { packId: manifest.activePack } : (packLoaded.kind === 'ok' ? { packId: packLoaded.value.id } : {})),
-    topology: packLoaded.kind === 'ok' ? packLoaded.value.organization.topology : 'hub-and-spoke',
+    ...(manifest.activePack !== undefined ? { packId: manifest.activePack } : pack !== undefined ? { packId: pack.id } : {}),
+    topology: pack?.organization.topology ?? 'hub-and-spoke',
     ...(primary !== undefined ? { primarySeatId: primary.id } : {}),
-    autoConnectNewSeatsToPrimary: packLoaded.kind === 'ok' ? packLoaded.value.organization.autoConnectNewSeatsToPrimary : true,
-    groups: packLoaded.kind === 'ok' ? (packLoaded.value.organization.groups ?? []) : [],
+    autoConnectNewSeatsToPrimary: pack?.organization.autoConnectNewSeatsToPrimary ?? true,
+    groups: pack?.organization.groups ?? [],
     errors,
     warnings,
     seats,

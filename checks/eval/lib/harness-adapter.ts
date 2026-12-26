@@ -64,7 +64,7 @@ import {
   stageIsolatedCredentials,
   type ResolvedDshLiveCredentials,
 } from '../../../tools/dev/lib/dev-credentials.ts'
-import { swapDshHomeEnv } from '../../../tools/dev/home.ts'
+import { swapDshHomeEnv } from '../../../tools/dev/dsh-home-env.ts'
 import { asEvalText } from './grader.ts'
 import type { EvalTraceInput } from './grader.ts'
 import { captureDeskSnapshot } from './workspace-diff.ts'

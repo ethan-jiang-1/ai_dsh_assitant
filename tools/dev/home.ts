@@ -22,25 +22,3 @@ export function devHome(explicit?: string): string {
   if (fromEnv !== undefined && fromEnv !== '') return resolve(fromEnv)
   return resolve(join(repoRoot, 'runtime', 'harness-home'))
 }
-
-/**
- * 把一个已经建好的隔离 home 设为当前进程的 DSH_HOME，并返回恢复函数。
- *
- * 这是维护/测试工具里**唯一**允许直接写 `process.env.DSH_HOME` 的边界：caller 必须已经
- * 算出隔离路径（`runtime/tmp/` / 一个 trial 的 `trialHome`）。`tools/dev/dsh.ts` 的显式覆盖
- * 与警告仍然独立存在；本 helper 不读 ambient 值来当默认路径，只负责保存/恢复做作用域。
- */
-export function swapDshHomeEnv(home: string): () => void {
-  const previous = {
-    DSH_HOME: process.env.DSH_HOME,
-    DSH_AGENTS_HOME: process.env.DSH_AGENTS_HOME,
-  }
-  process.env.DSH_HOME = home
-  process.env.DSH_AGENTS_HOME = join(home, 'agents-home')
-  return () => {
-    if (previous.DSH_HOME === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previous.DSH_HOME
-    if (previous.DSH_AGENTS_HOME === undefined) delete process.env.DSH_AGENTS_HOME
-    else process.env.DSH_AGENTS_HOME = previous.DSH_AGENTS_HOME
-  }
-}

@@ -26,7 +26,7 @@
 | M1 | 门禁/评测/发布扫描自身假绿·绕过·fail-open | 37 | L2 `pnpm probe:gates`（29 探针）+ `protection-floor` + lint 配置指纹 | 探针只覆盖 12/16 道门；`protection-floor` 不锁取样范围、不要求每门有负例 | 3 |
 | M2 | 机密/污点/隔离/越权/SSRF | 148 | L2 Gate 2/4 物理三档 + `ifc` 单一入口 | 门禁全静态、零运行态；46/59 host spec 共用 stub 掉 `sessionQuery`/`sessionController` 的 harness | 3 |
 | M3 | 路径围栏：软链/包含校验/穿越/逃逸 | 108 | **L2 `rawFsImportRatchetProblems`（`37718cd`）** | 37 个历史文件仍在棘轮里，只锁增量；边界拥有者自身仍可放宽导入 | 3 |
-| M4 | 损坏账本/解析失败 fail-open 静默回落 | 69 | **L2 `failOpenCollapseRatchetProblems`（`f3b1462`）** | 47 个历史站点仍在棘轮里；折叠点的「同函数是否写回」未静态判定 | 3 |
+| M4 | 损坏账本/解析失败 fail-open 静默回落 | 69 | **L2 `failOpenCollapseRatchetProblems`（`f3b1462`）** | `fail-open-collapses.baseline.json` 0 站点（2026-12-27 全量迁清）；`fail-open-ok` 逐站点 TTL 仍在；折叠点的「同函数是否写回」未静态判定 | 3 |
 | M5 | 表示变体：大小写/编码/别名/全半角/归一化 | 47 | L3 `tests/fixtures/adversarial-input-corpus.ts` | **L2 形态经 2026-12-23 实测不可行**：「扩展名比较前必须 `toLowerCase()`」在 `src/`+`checks/`+`tools/`+`probes/` 命中 63 处，逐条看**全部是合法用法**（仓内文件按约定小写、构建产物比对、且 BUG-1007 那处已修成 `lowerName`）。真正的 M5 缺陷只在「输入不可信」的面上成立（tarball 扫描、路径白名单），而那是每个面各自的领域判断，机械规则判不了。杠杆在 L3：该语料只有 1 个消费者、`fence-parameter-inventory.spec.ts` 零消费者 | 3 |
 | M6 | ParseGap：解析分歧/正则不全/围栏 | 62 | L3 分散在各处 spec | 围栏/scheme/URL 解析器至少三处未共享（BUG-1004 方案 B 未采纳） | 3 |
 | M7 | 并发/竞态/乱序/二次进入/乐观锁 | 52 | L3 `coordinator-failure-matrix.spec.ts` | R6 有 56/73 张卡把「时序」轴答成不适用；12 张并发类卡同样豁免 | 3 |

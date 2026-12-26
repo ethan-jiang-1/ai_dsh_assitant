@@ -12,7 +12,7 @@ import Module, { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, vi } from 'vitest'
-import { swapDshHomeEnv } from '../../tools/dev/home.ts'
+import { swapDshHomeEnv } from '../../tools/dev/dsh-home-env.ts'
 import { TEST_HOME_ENV } from './home.ts'
 
 export const PROXY_ENV_VARS = Object.freeze([
