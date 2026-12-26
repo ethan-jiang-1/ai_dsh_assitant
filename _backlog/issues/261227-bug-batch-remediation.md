@@ -40,7 +40,7 @@ opened: 2026-12-27
 
 | 切片 | 范围与交付物 | 状态 | 验收与证据 |
 |---|---|---|---|
-| B1 · 席位/名册一致性 | BUG-1100, BUG-1106, BUG-1113, BUG-1119 | 已完成 | 4 张卡已归档；边界 spec 25 passed（`cabinet-host-and-roster` / `seat-routes` / `ui-risk-and-concurrency-invariants`）；fresh-context 对抗复核补测后 PASS；详见各卡「修复关联」 |
+| B1 · 席位/名册一致性 | BUG-1100, BUG-1106, BUG-1113, BUG-1119 | 已完成 | 4 张卡已归档；边界 spec 25 passed；fresh-context 对抗复核补测后 PASS；`pnpm check` 全绿（1659 passed，verify 17/17）；详见各卡「修复关联」 |
 | B2 · 宿主生命周期 fail-closed | BUG-1099, BUG-1101, BUG-1104, BUG-1110 | 待推进 | |
 | B3 · DREAM 与记忆状态机 | BUG-1098, BUG-1102, BUG-1103, BUG-1107, BUG-1116 | 待推进 | |
 | B4 · 阅读器与客户端异步反馈 | BUG-1108, BUG-1114, BUG-1115, BUG-1117 | 待推进 | |
