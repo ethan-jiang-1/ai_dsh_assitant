@@ -27,11 +27,13 @@ import {
 import { type BrainHooksHandle } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
+import { handleFile } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
 import {
   createRealCabinetHarness,
   textStreamChunks,
   type RealCabinetHarness,
 } from './helpers/real-cabinet-harness.ts'
+import { postSeat } from './helpers/route-test-calls.ts'
 
 const activeHarnesses: RealCabinetHarness[] = []
 const nextMacrotask = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve) })
@@ -477,6 +479,67 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(g2).toContain('Deep Thinking')
     expect(g2).not.toContain(specSeat.id)
   }, 30_000)
+
+  it('editing the primary charter invalidates frozen snapshots for matter and primary-topic sessions (BUG-1100)', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true)!
+    const nowIso = new Date().toISOString()
+    harness.host.commitMatter({
+      matterId: 'mtr-1100', title: 'Snapshot invalidation', originSessionId: primarySeat.currentSessionId ?? 'sess-primary',
+      sessionId: 'sess-matter-1100', status: 'active', createdAt: nowIso, updatedAt: nowIso,
+      linkedDispatchIds: [], deliverableDirs: [],
+    })
+    const topicAgent = await harness.createAgent({
+      sessionId: 'sess-topic-1100', cwd: harness.deskDir, presetId: 'cabinet-general',
+    })
+    const matterAgent = await harness.createAgent({
+      sessionId: 'sess-matter-1100', cwd: harness.deskDir, presetId: 'cabinet-general',
+    })
+
+    expect(harness.host.classifySessionRole(topicAgent)).toBe('primary-topic')
+    expect(harness.host.classifySessionRole(matterAgent)).toBe('matter')
+    expect(await brainSectionText(harness, topicAgent)).toContain(`Duty: ${primarySeat.roleSummary}`)
+    expect(await brainSectionText(harness, matterAgent)).toContain(`Duty: ${primarySeat.roleSummary}`)
+
+    const updated = await postSeat(harness, {
+      action: 'update', seatId: primarySeat.id, roleSummary: 'Updated primary charter BUG-1100',
+    })
+    expect(updated.status).toBe(200)
+    expect(await brainSectionText(harness, topicAgent)).toContain('Duty: Updated primary charter BUG-1100')
+    expect(await brainSectionText(harness, matterAgent)).toContain('Duty: Updated primary charter BUG-1100')
+
+    // The real SOUL.md save route must invalidate the same matter / primary-topic snapshots.
+    const soulRes = await handleFile(harness.host, new Request('http://127.0.0.1/api/cabinet.file', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        key: `advisors/${primarySeat.id}/SOUL.md`,
+        content: `# ${primarySeat.displayName}\n\nSOUL-CHARTER-BUG-1100\n`,
+      }),
+    }))
+    expect(soulRes.status).toBe(200)
+    expect(await brainSectionText(harness, topicAgent)).toContain('SOUL-CHARTER-BUG-1100')
+    expect(await brainSectionText(harness, matterAgent)).toContain('SOUL-CHARTER-BUG-1100')
+  }, 60_000)
+
+  it('frozen snapshot invalidation is scoped to the edited seat and leaves other owners cached (BUG-1100)', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary === true)!
+
+    expect(harness.host.getOrFreezeSnapshot('sess-1100-primary', primarySeat.id, () => 'primary-v1')).toBe('primary-v1')
+    expect(harness.host.getOrFreezeSnapshot('sess-1100-other', 'secretary', () => 'other-v1')).toBe('other-v1')
+
+    harness.host.refreshSeatSnapshot(primarySeat.id)
+    expect(harness.host.getOrFreezeSnapshot('sess-1100-primary', primarySeat.id, () => 'primary-v2')).toBe('primary-v2')
+    expect(harness.host.getOrFreezeSnapshot('sess-1100-other', 'secretary', () => 'other-v2')).toBe('other-v1')
+
+    harness.host.refreshSeatSnapshot('no-such-seat-1100')
+    expect(harness.host.getOrFreezeSnapshot('sess-1100-other', 'secretary', () => 'other-v3')).toBe('other-v1')
+  }, 60_000)
 
   it('restores drifted blank seat preset after agent/created and prunes stale duplicate cabinet workspaces on relocateDeskDir (S0)', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })

@@ -825,7 +825,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       const seat = host.resolveEffectiveSeat(agent)
       const sessionRole = host.classifySessionRole(agent)
       const { lobbyTriageGuidance } = host.getPackOrganization()
-      return host.getOrFreezeSnapshot(sid, () =>
+      return host.getOrFreezeSnapshot(sid, seat.id, () =>
         buildFrozenPromptSnapshot({
           dataDir: host.dataDir,
           deskDir: host.deskDir,

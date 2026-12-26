@@ -96,6 +96,10 @@ interface SeatDraft {
   mode: 'create' | 'edit' | 'clone'
   sourceSeatId?: string
   baseRevision?: number | undefined
+  /** Canonical SeatSpec snapshot captured when the edit draft opened; detects same-seat remote edits. */
+  baseSeatJson?: string | undefined
+  /** True once the baseline seat changed remotely; saving stays blocked until an explicit reload. */
+  staleBase?: boolean | undefined
   id: string
   displayName: string
   roleSummary: string
@@ -115,6 +119,26 @@ type Notice = { text: string; tone: 'ok' | 'warn' | 'err'; field?: 'display' | '
 const BLANK_DRAFT = (): SeatDraft => ({
   mode: 'create', id: '', displayName: '', roleSummary: '', preset: 'cabinet-general', clearance: 'internal',
   badge: '', color: '#0f766e', canDispatch: false, canConsultText: '', whenToConsult: '', fsMode: 'read-write', reasoningEffort: 'inherit', authorizedDirs: [],
+})
+
+/** Single constructor for an edit draft: carries the full baseline SeatSpec and all hidden fields. */
+const seatDraftFromSeat = (seat: SeatSpec, revision: number): SeatDraft => ({
+  mode: 'edit',
+  baseRevision: revision,
+  baseSeatJson: JSON.stringify(seat),
+  id: seat.id,
+  displayName: seat.displayName,
+  roleSummary: seat.roleSummary,
+  preset: seat.preset,
+  clearance: seat.clearance,
+  badge: seat.badge,
+  color: seat.color,
+  canDispatch: seat.canDispatch,
+  canConsultText: seat.canConsult.join(', '),
+  whenToConsult: seat.routing?.whenToConsult ?? '',
+  fsMode: seat.capabilities?.tools?.fsMode ?? 'read-write',
+  reasoningEffort: seat.capabilities?.modelProfile?.reasoningEffort ?? 'inherit',
+  authorizedDirs: [...seat.authorizedDirs],
 })
 
 const field = (label: string, child: ReactElement, style?: CSSProperties): ReactElement => (
@@ -308,13 +332,27 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     useEffect(() => { void store.refresh() }, [])
     useEffect(() => { if (state.deskDir) setDeskInput(state.deskDir) }, [state.deskDir])
 
-    // BUG-1033: an open seat edit draft must follow the manifest baseline after a refresh/409,
-    // otherwise every retry keeps sending the stale expectedRevision and can never save.
-    const rebindSeatDraftRevision = useCallback((nextRevision: number): boolean => {
+    // BUG-1033 / BUG-1106: rebind an open draft only when the edited seat itself is unchanged.
+    // A same-seat remote edit must keep the stale expectedRevision and block save until reload.
+    const reconcileSeatDraftRevision = useCallback((nextRevision: number): boolean => {
       const cur = panelDrafts.seatDraft
       if (cur?.mode !== 'edit' || cur.baseRevision === nextRevision) return false
+      const latestSeat = store.getSnapshot().manifest.seats.find(s => s.id === cur.id)
+      if (latestSeat === undefined || cur.baseSeatJson === undefined || JSON.stringify(latestSeat) !== cur.baseSeatJson) {
+        if (cur.staleBase !== true) {
+          setDraft({ ...cur, staleBase: true })
+          setNotice({
+            text: t(
+              `席位配置已被其他标签页更新；草稿基线已过期（rev ${String(cur.baseRevision ?? '?')} → ${String(nextRevision)}）。请载入最新配置后再保存。`,
+              `Seat settings were changed in another tab; the draft baseline is stale (rev ${String(cur.baseRevision ?? '?')} → ${String(nextRevision)}). Load the latest settings before saving.`,
+            ),
+            tone: 'warn',
+          })
+        }
+        return true
+      }
       const from = cur.baseRevision
-      setDraft({ ...cur, baseRevision: nextRevision })
+      setDraft({ ...cur, baseRevision: nextRevision, baseSeatJson: JSON.stringify(latestSeat), staleBase: false })
       setNotice({
         text: t(
           `席位配置已被其他标签页或操作更新，已载入最新基线（rev ${String(from ?? '?')} → ${String(nextRevision)}）；请核对草稿后再次保存。`,
@@ -328,8 +366,8 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     useEffect(() => {
       const prev = manifestRevisionRef.current
       manifestRevisionRef.current = state.manifest.revision
-      if (prev !== state.manifest.revision) rebindSeatDraftRevision(state.manifest.revision)
-    }, [state.manifest.revision, rebindSeatDraftRevision])
+      if (prev !== state.manifest.revision) reconcileSeatDraftRevision(state.manifest.revision)
+    }, [state.manifest.revision, reconcileSeatDraftRevision])
 
     const applyFile = (key: string, r: { content: string; sha256?: string }, overwriteText: boolean): void => {
       panelDrafts.files.delete(key)
@@ -486,7 +524,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     }
 
     const submitDraft = (): void => {
-      if (draft == null || saving) return
+      if (draft == null || saving || draft.staleBase === true) return
       const dname = draft.displayName.trim()
       const rawSid = draft.id.trim()
       const sid = draft.mode !== 'edit' && rawSid === '' && dname !== '' ? autoSlug('seat', dname, state.manifest.seats.map(s => s.id), 32) : rawSid
@@ -524,8 +562,13 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         ? [...baseDirs, { path: pendingDir, mode: newDirMode, ...(effDirClass !== 'confidential' ? { classification: effDirClass } : {}) }]
         : baseDirs
       const canConsult = draft.canConsultText.split(',').map(s => s.trim()).filter(Boolean)
-      const routing = draft.whenToConsult.trim() !== '' ? { whenToConsult: draft.whenToConsult.trim() } : undefined
       const existingSeat = draft.mode === 'edit' ? state.manifest.seats.find(s => s.id === draft.id) : undefined
+      // The edit form only exposes whenToConsult; preserve every other declared routing field.
+      const routing: { whenToConsult?: string; cannotHandle?: string; typicalOutputs?: readonly string[] } = {
+        ...(existingSeat?.routing ?? {}),
+      }
+      if (draft.whenToConsult.trim() !== '') routing.whenToConsult = draft.whenToConsult.trim()
+      else delete routing.whenToConsult
       const existingCaps = existingSeat?.capabilities
       // The edit form only renders fsMode, skills and reasoningEffort. Preserve every other
       // declarative capability (calc, sessionRecall, disableNativeTools, modelHint, maxTokens) that
@@ -551,9 +594,9 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           color,
           canDispatch: draft.canDispatch,
           canConsult,
-          // Always send routing: an omitted key means "keep existing" on the host, so clearing
-          // the field must be encoded as an explicit empty object.
-          routing: routing ?? {},
+          // Host replaces the whole routing block when present: send the preserved baseline
+          // fields so clearing whenToConsult cannot wipe cannotHandle / typicalOutputs.
+          routing,
           capabilities,
           authorizedDirs,
         }
@@ -568,7 +611,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           setNotice({ text: fmtSeatErr(e, lang), tone: 'err' })
           if (e instanceof CabinetApiError && e.errorCode === 'revision_conflict') {
             await store.refresh()
-            if (aliveRef.current) rebindSeatDraftRevision(store.getSnapshot().manifest.revision)
+            if (aliveRef.current) reconcileSeatDraftRevision(store.getSnapshot().manifest.revision)
           }
         })
       })
@@ -659,29 +702,30 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             onConfirm: () => { setConfirmDlg(undefined); runAction(store.mutateSeat({ action: 'rotate', seatId: seat.id }), t('已开启新篇章。', 'Rotated.')) },
           })
         }
-        else if (id === 'edit' || id === 'clone') openDraft({
-          mode: id,
-          ...(id === 'clone' ? { sourceSeatId: seat.id } : { baseRevision: state.manifest.revision }),
-          id: id === 'clone' ? `${seat.id}-copy` : seat.id,
-          displayName: id === 'clone' ? `${seat.displayName} ${t('(副本)', '(Copy)')}` : seat.displayName,
+        else if (id === 'edit') openDraft(seatDraftFromSeat(seat, state.manifest.revision))
+        else if (id === 'clone') openDraft({
+          mode: 'clone',
+          sourceSeatId: seat.id,
+          id: `${seat.id}-copy`,
+          displayName: `${seat.displayName} ${t('(副本)', '(Copy)')}`,
           roleSummary: seat.roleSummary,
           preset: seat.preset,
           clearance: seat.clearance,
           badge: seat.badge,
           color: seat.color,
-          canDispatch: id === 'edit' && seat.canDispatch,
-          canConsultText: id === 'edit' ? seat.canConsult.join(', ') : '',
+          canDispatch: false,
+          canConsultText: '',
           whenToConsult: seat.routing?.whenToConsult ?? '',
           fsMode: seat.capabilities?.tools?.fsMode ?? 'read-write',
           reasoningEffort: seat.capabilities?.modelProfile?.reasoningEffort ?? 'inherit',
-          authorizedDirs: id === 'edit' ? [...seat.authorizedDirs] : [],
+          authorizedDirs: [],
         })
         else if (id === 'toggle') {
           setConfirmDlg({
             title: seat.disabled ? t('启用该席位？', 'Enable this seat?') : t('停用该席位？', 'Disable this seat?'),
             desc: seat.disabled
               ? t('启用后席位会重新参与调度，并可按需唤醒新会话。', 'It will rejoin dispatch and can be woken for a new session.')
-              : t('停用会把它从调度中移除；已有会话与档案保留，可随时重新启用。', 'It leaves dispatch; existing sessions and files are kept and it can be re-enabled.'),
+              : t('停用后它不再接新派单；进行中的任务需先完成。已有会话与档案保留，可随时重新启用。', 'It stops taking new dispatches once idle; finish in-flight tasks first. Existing sessions and files are kept and it can be re-enabled.'),
             onConfirm: () => { setConfirmDlg(undefined); runAction(store.mutateSeat({ action: 'toggle-disabled', seatId: seat.id }), t('状态已更新。', 'Updated.')) },
           })
         }
@@ -941,7 +985,13 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   </div>
                 </details>
                 {row([
-                  btn('primary', saving ? t('保存中…', 'Saving…') : t('保存', 'Save'), submitDraft, tid('dsha-seat-submit', { key: 'save', disabled: saving, 'aria-busy': saving })),
+                  draft.mode === 'edit' && draft.staleBase === true ? btn('outline', t('载入最新配置', 'Load latest settings'), () => {
+                    const latest = store.getSnapshot().manifest.seats.find(s => s.id === draft.id)
+                    if (latest === undefined) return
+                    setNotice(undefined)
+                    openDraft(seatDraftFromSeat(latest, store.getSnapshot().manifest.revision))
+                  }, tid('dsha-seat-reload-latest', { key: 'reload' })) : null,
+                  btn('primary', saving ? t('保存中…', 'Saving…') : t('保存', 'Save'), submitDraft, tid('dsha-seat-submit', { key: 'save', disabled: saving || draft.staleBase === true, 'aria-busy': saving })),
                   btn('outline', t('取消', 'Cancel'), () => { openDraft(undefined) }, { key: 'cancel', disabled: saving }),
                 ])}
               </div>

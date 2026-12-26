@@ -10,6 +10,8 @@
  *          `syncDispatchTools()` and never re-bound.
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 import { driveOneTurn, postSeat } from './helpers/route-test-calls.ts'
 
@@ -243,5 +245,90 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
     })
     expect(omitted.status).toBe(200)
     expect(h.host.getSeatById('rev-seat')?.displayName).toBe('省略版本号兼容')
+  }, 120_000)
+
+  it('seat update preserves the full routing contract and explicit empty routing clears it (BUG-1113)', async () => {
+    const h = await setup()
+    const routing = {
+      whenToConsult: '合同审查',
+      cannotHandle: '税务申报',
+      typicalOutputs: ['风险清单', '条款建议'],
+    }
+    const created = await postSeat(h, {
+      action: 'create', id: 'route-seat', displayName: '路由席', preset: 'cabinet-general', clearance: 'internal', routing,
+    })
+    expect(created.status).toBe(200)
+    expect(h.host.getSeatById('route-seat')?.routing).toEqual(routing)
+
+    const updated = await postSeat(h, {
+      action: 'update', seatId: 'route-seat', displayName: '路由席2',
+      routing: { ...routing, whenToConsult: '合规审查' },
+    })
+    expect(updated.status).toBe(200)
+    expect(h.host.getSeatById('route-seat')?.routing).toEqual({ ...routing, whenToConsult: '合规审查' })
+
+    const renamed = await postSeat(h, { action: 'update', seatId: 'route-seat', displayName: '路由席3' })
+    expect(renamed.status).toBe(200)
+    expect(h.host.getSeatById('route-seat')?.routing).toEqual({ ...routing, whenToConsult: '合规审查' })
+
+    const cleared = await postSeat(h, { action: 'update', seatId: 'route-seat', routing: {} })
+    expect(cleared.status).toBe(200)
+    expect(h.host.getSeatById('route-seat')?.routing).toBeUndefined()
+  }, 120_000)
+
+  it('toggle-disabled refuses a busy seat with 409 seat_busy and allows retry after it is idle (BUG-1119)', async () => {
+    const h = await setup()
+    const created = await postSeat(h, {
+      action: 'create', id: 'busy-seat', displayName: '忙碌席', preset: 'cabinet-general', clearance: 'internal',
+    })
+    expect(created.status).toBe(200)
+    const sid = await h.roster!.ensureSeatSession('busy-seat')
+    const agent = h.ctx.agents.get(SessionId(sid))
+    expect(agent).toBeDefined()
+    const originalStatus = Object.getOwnPropertyDescriptor(agent!, 'status')
+    const setStatus = (status: 'running' | 'idle'): void => {
+      Object.defineProperty(agent!, 'status', { get: () => status, configurable: true })
+    }
+    try {
+      setStatus('running')
+      const blocked = await postSeat(h, { action: 'toggle-disabled', seatId: 'busy-seat' })
+      expect(blocked.status).toBe(409)
+      expect(blocked.json.errorCode).toBe('seat_busy')
+      expect(h.host.getSeatById('busy-seat')?.disabled).not.toBe(true)
+
+      // Pending user interaction is busy through the same predicate (not just status === running).
+      setStatus('idle')
+      agent!.session.append('approval/asked', { id: 'appr-busy-seat', toolName: 'write' } as never)
+      const pendingBlocked = await postSeat(h, { action: 'toggle-disabled', seatId: 'busy-seat' })
+      expect(pendingBlocked.status).toBe(409)
+      expect(pendingBlocked.json.errorCode).toBe('seat_busy')
+      expect(h.host.getSeatById('busy-seat')?.disabled).not.toBe(true)
+      agent!.session.append('approval/decided', { id: 'appr-busy-seat', outcome: 'rejected' } as never)
+
+      // A non-empty actionable inbox is busy too.
+      agent!.inbox.append('next-turn', createUserMessage({
+        content: [{ type: 'text', text: 'queued work for busy-seat' }],
+        source: { kind: 'user' },
+      }))
+      const inboxBlocked = await postSeat(h, { action: 'toggle-disabled', seatId: 'busy-seat' })
+      expect(inboxBlocked.status).toBe(409)
+      expect(inboxBlocked.json.errorCode).toBe('seat_busy')
+      expect(h.host.getSeatById('busy-seat')?.disabled).not.toBe(true)
+      agent!.inbox.clear()
+
+      setStatus('idle')
+      const disabled = await postSeat(h, { action: 'toggle-disabled', seatId: 'busy-seat' })
+      expect(disabled.status).toBe(200)
+      expect(h.host.getSeatById('busy-seat')?.disabled).toBe(true)
+
+      // Enabling a disabled seat must not be blocked by its retained session being busy.
+      setStatus('running')
+      const enabled = await postSeat(h, { action: 'toggle-disabled', seatId: 'busy-seat' })
+      expect(enabled.status).toBe(200)
+      expect(h.host.getSeatById('busy-seat')?.disabled).not.toBe(true)
+    } finally {
+      if (originalStatus !== undefined) Object.defineProperty(agent!, 'status', originalStatus)
+      else delete (agent as unknown as { status?: unknown }).status
+    }
   }, 120_000)
 })

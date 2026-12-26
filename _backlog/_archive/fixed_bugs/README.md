@@ -378,6 +378,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1097](BUG-1097-dispatch-note-tool-result-dead-code-and-misclassified-verify-failure.md) | `noteDispatchToolResult` 读取不存在的 `ToolResultMessage.name` 致运行态死代码且误判 `verify_deliverable` 失败态 | 2026-12-26 |
 | [BUG-1095](BUG-1095-eval-exam-word-leak-and-coached-negative-control-prompts.md) | `checks/eval/` 考场词守卫分裂漏词、种子标题泄漏 `评测` 且多条负控/红线题面泄题 | 2026-12-26 |
 | [BUG-1096](BUG-1096-asset-discipline-regex-misses-mid-name-round-slice-and-describe-bug-titles.md) | `asset-discipline` 正则漏检 10 个中间含轮次/切片名测试文件与 `describe('BUG-NNN')` | 2026-12-26 |
+| [BUG-1100](BUG-1100-seat-snapshot-invalidation-misses-matter-threads.md) | refreshSeatSnapshot 只按 sessionSeatId/subagent 绑定清理，matter 与 primary-topic 会话解析到主理人但不在绑定里 | 2026-12-27 |
+| [BUG-1106](BUG-1106-seat-draft-rebase-loses-concurrent-edit.md) | manifest.revision 变化只把 draft.baseRevision 改成新值并保留旧字段；保存用新 revision 通过 optimistic lock | 2026-12-27 |
+| [BUG-1113](BUG-1113-seat-edit-wipes-routing-cannothandle-typicaloutputs.md) | 客户端只从草稿 whenToConsult 重建 routing（只含该字段），还总是发送 routing；host 按整块替换 parseRoutingContract，其它路由字段丢失且 UI 无字段可恢复 | 2026-12-27 |
+| [BUG-1119](BUG-1119-seat-disable-allowed-while-busy.md) | toggle-disabled 分支无 isSeatBusy 校验（update 的安全边界改与 rotate 都有）；停用后已有任务照跑，UI 说「从调度中移除」 | 2026-12-27 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

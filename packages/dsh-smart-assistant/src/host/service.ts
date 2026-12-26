@@ -220,6 +220,7 @@ export class CabinetHostService extends Service {
   private readonly sessionParent = new Map<string, string>()
   private readonly sessionPreset = new Map<string, CabinetPresetId>()
   private readonly frozenSnapshots = new Map<string, string>()
+  private readonly frozenSnapshotSeats = new Map<string, string>()
   private readonly inFlightWrites = new Set<Promise<void>>()
   private readonly skillInvalidators = new Set<(seatId?: string) => void>()
   private memoryRev = 0
@@ -491,7 +492,7 @@ export class CabinetHostService extends Service {
     if (isCabinetPreset(preset)) {
       this.sessionPreset.set(sessionId, preset)
     }
-    this.frozenSnapshots.delete(sessionId)
+    this.dropFrozenSnapshot(sessionId)
     this.notifySessionBindingChange()
   }
 
@@ -504,7 +505,7 @@ export class CabinetHostService extends Service {
   bindSeatSession(seatId: string, sessionId: string, cwd: string): void {
     this.sessionSeatId.set(sessionId, seatId)
     this.sessionCwd.set(sessionId, cwd)
-    this.frozenSnapshots.delete(sessionId)
+    this.dropFrozenSnapshot(sessionId)
     this.notifySessionBindingChange()
   }
 
@@ -519,7 +520,7 @@ export class CabinetHostService extends Service {
       seatId,
       ...(matterId !== undefined ? { matterId } : {}),
     })
-    this.frozenSnapshots.delete(childSessionId)
+    this.dropFrozenSnapshot(childSessionId)
   }
 
   /**
@@ -528,7 +529,7 @@ export class CabinetHostService extends Service {
    */
   unbindSubagentSeat(childSessionId: string): void {
     this.subagentSeatBindings.delete(childSessionId)
-    this.frozenSnapshots.delete(childSessionId)
+    this.dropFrozenSnapshot(childSessionId)
   }
 
   /**
@@ -1481,16 +1482,24 @@ export class CabinetHostService extends Service {
   /**
    * Read or cache the frozen Hot Memory snapshot for a root session (B8 Prompt Cache).
    * @param sessionId - Root or child session identifier.
+   * @param seatId - Seat whose charter owns the snapshot; stored as the sole invalidation key.
    * @param build - Factory invoked once on cache miss to build the frozen snapshot string.
    * @returns Cached or newly built frozen snapshot string.
    */
-  getOrFreezeSnapshot(sessionId: string, build: () => string): string {
+  getOrFreezeSnapshot(sessionId: string, seatId: string, build: () => string): string {
     const existing = this.frozenSnapshots.get(sessionId)
-    if (existing !== undefined) return existing
+    if (existing !== undefined && this.frozenSnapshotSeats.get(sessionId) === seatId) return existing
     const built = build()
     this.frozenSnapshots.set(sessionId, built)
+    this.frozenSnapshotSeats.set(sessionId, seatId)
     this.sessionMemoryRev.set(sessionId, this.memoryRev)
     return built
+  }
+
+  /** Drop both halves of a frozen snapshot entry (text + owning seat). */
+  private dropFrozenSnapshot(sessionId: string): void {
+    this.frozenSnapshots.delete(sessionId)
+    this.frozenSnapshotSeats.delete(sessionId)
   }
 
   /**
@@ -1563,12 +1572,13 @@ export class CabinetHostService extends Service {
       // frozen charter is a safety lie even though it costs a prompt-cache miss.
       if (seatId === undefined && nonBlankSids.has(sid)) continue
       if (seatId === undefined) {
-        this.frozenSnapshots.delete(sid)
+        this.dropFrozenSnapshot(sid)
         continue
       }
-      const boundSeatId = this.sessionSeatId.get(sid) ?? this.subagentSeatBindings.get(sid)?.seatId
-      if (boundSeatId === seatId) {
-        this.frozenSnapshots.delete(sid)
+      // The seat recorded at freeze time is the single owner of snapshot identity: matter,
+      // primary-topic, retired, and bound sessions all invalidate through the same key.
+      if (this.frozenSnapshotSeats.get(sid) === seatId) {
+        this.dropFrozenSnapshot(sid)
       }
     }
     this.invalidateSkillCatalog(seatId)
@@ -1582,7 +1592,7 @@ export class CabinetHostService extends Service {
    * @param sessionId - Session identifier whose cached snapshot and revision cursor are cleared.
    */
   clearSessionSnapshot(sessionId: string): void {
-    this.frozenSnapshots.delete(sessionId)
+    this.dropFrozenSnapshot(sessionId)
     this.sessionMemoryRev.delete(sessionId)
   }
 
@@ -1593,7 +1603,7 @@ export class CabinetHostService extends Service {
    * @param sessionId - Session identifier whose frozen prompt snapshot should be rebuilt.
    */
   invalidateSessionPromptSnapshot(sessionId: string): void {
-    this.frozenSnapshots.delete(sessionId)
+    this.dropFrozenSnapshot(sessionId)
     this.sessionMemoryRev.set(sessionId, this.memoryRev)
   }
 

@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-27
 source: audit
@@ -8,7 +8,7 @@ classes: [M7, M8]
 
 # BUG-1106：席位编辑草稿的 rev 重绑只换 revision 不重载字段，保存覆盖另一标签页的修改
 
-> 严重级别：P1｜发现：2026-12-27（audit）｜状态：排查中
+> 严重级别：P1｜发现：2026-12-27（audit）｜状态：已修 ｜ 审查：agent — fresh-context 对抗复核补测后 PASS（同厂商）｜ 去向：none
 
 ## 抓法
 - 静态审计（2026-12-27）：读 `cabinet-panel.tsx:311-332` 的 `rebindSeatDraftRevision` / revision effect 与 `:545` 的 `expectedRevision` 发送；对照 `docs/contracts/data-model.md` 的 `cabinet.yaml` revision 乐观并发锁。
@@ -36,3 +36,17 @@ classes: [M7, M8]
 - 方案 A：revision 变化时不自动重绑；保存带旧 revision 让 host 409，然后引导用户「载入最新并重新编辑」。代价：取消 BUG-1033 的自动重试体验。
 - 方案 B：保存前先把 disk 最新 seat 字段载入为基线并**真的重载字段**（保留用户改动？需 diff3 合并，复杂）或弹确认。
 - 方案 C：只对「自己 save 的 409」重绑，别对其他标签页的 revision 变化做自动接受。
+
+## 修好定义
+- 值域：`manifest.revision` 变但目标席字段不变 → 自动重绑 `baseRevision` 并保留草稿；目标席字段变 / 被删 → 进入 `staleBase` 冲突态，禁保存、不自动重绑；新建 / 克隆草稿不受影响。
+- 表示：草稿记录完整 `baseSeatJson` 基线；任意字段变化（含表单未暴露字段）同判；`revision` 相同不重复处理。
+- 时序：A 开草稿 → B 改同一席保存（rev N→N+1）→ A 刷新或 409 后不得带 N+1 保存覆盖 B；A 点「载入最新配置」重新装载最新字段后，以 N+1 保存成功；其它席变更导致 revision 变化仍可安全重绑。
+- 相反证据：`tests/client/ui-risk-and-concurrency-invariants.spec.ts` 两条旧测试（`seat edit revision conflict…`、`panel refresh rebinds…`）只模拟 revision 变化、席位字段不变，保留为安全重绑回归；新增 `seat draft blocks overwriting another tab's same-seat edit and reloads latest fields on demand (BUG-1106)` 与 `seat draft treats a remote change to a hidden seat field as a conflict on panel refresh (BUG-1106)` 裁定同席他写合同赢，不放松乐观锁。
+- 升维：乐观锁不能只比 revision，还需校验草稿基线席位内容；客户端以完整基线快照判 stale，host 继续独占 revision 校验。
+- L1重构：草稿携带完整 `baseSeatJson` 基线，统一 `reconcileSeatDraftRevision` 处理刷新 / 409 两条路径；stale 时不再改写 `expectedRevision`，改为显式重载最新字段。
+
+## 修复关联
+- 改动：`src/client/panels/cabinet-panel.tsx` 的 `seatDraftFromSeat` 记录完整 `baseSeatJson`；`reconcileSeatDraftRevision` 仅在目标席字段未变时重绑 revision，同席他写进入 `staleBase` 冲突态并禁用保存，新增 `dsha-seat-reload-latest` 显式重载最新字段。
+- 红：`pnpm exec tsx checks/test/run.ts tests/client/ui-risk-and-concurrency-invariants.spec.ts` → 新增同席他写用例失败（旧实现重绑 rev 后继续保存）。
+- 绿：同命令 → 23 passed，含 `seat draft blocks overwriting another tab's same-seat edit and reloads latest fields on demand (BUG-1106)` 与 `seat draft treats a remote change to a hidden seat field as a conflict on panel refresh (BUG-1106)`（409 与面板刷新两条路径；隐藏 routing 字段）。
+- 兄弟面：原有两条「revision 变但席位未变」安全重绑测试保持绿；仅 edit 草稿进入基线校验，create / clone 不受影响。

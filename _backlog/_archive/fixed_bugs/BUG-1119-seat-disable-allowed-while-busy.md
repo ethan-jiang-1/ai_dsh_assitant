@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-27
 source: audit
@@ -8,7 +8,7 @@ classes: [M7, M9]
 
 # BUG-1119：席位正忙时仍可停用，已排队/在途派单继续执行；停用缺 isSeatBusy 门
 
-> 严重级别：P1｜发现：2026-12-27（audit）｜状态：排查中
+> 严重级别：P1｜发现：2026-12-27（audit）｜状态：已修 ｜ 审查：agent — fresh-context 对抗复核补测后 PASS（同厂商）｜ 去向：none
 
 ## 抓法
 - 静态审计（2026-12-27）：对比 `host/routes/state-and-seat.ts:733-745`（toggle-disabled 无 busy 校验）、`:853-858`（update 的 preset/security 改有 `seat_busy` 门）、`seat-lifecycle.ts:466-475`（rotate 有 `isSeatBusy` 门），以及 `dispatch-coordinator.ts:901-905`（只在派单起始检查 disabled）。
@@ -35,3 +35,17 @@ toggle-disabled 分支少了 isSeatBusy 门（同文件 update 已有）也没�
 - 方案 A：toggle-disabled 向 disabled 时先 `roster.isSeatBusy(seatId)`，busy 则 409，文案指“等待完成后可停用”。
 - 方案 B：停用同时中断该席活动 dispatch 并把 queued 置为 interrupted；需要和取消逻辑复用。
 - 至少：不动手上活的话，确认文案不能声称“从调度中移除”。
+
+## 修好定义
+- 值域：非忙席位 `toggle-disabled`（禁用 / 启用）仍 200；忙席位（running / pending user interaction / non-empty inbox）禁用 → 409 `seat_busy`，`manifest.disabled` 不变；主入口禁用仍 `primary_immutable`；未知 seat 404。
+- 表示：忙判定复用 `roster.isSeatBusy`（与 update 的 preset / security 门、rotate 同一 owner）；`disabled:true` 只表示不再接新派单。
+- 时序：席位有在途 / 排队任务 → 停用被 409 拒绝且任务继续 → 任务结束后重试成功；启用已停用席位不受忙门阻塞。
+- 相反证据：`tests/host/cabinet-routes.spec.ts` 的 toggle-disabled 日程同步测试使用空闲席位，保留；`tests/host/seat-routes.spec.ts` 的 update 409 门保持；新增 `toggle-disabled refuses a busy seat with 409 seat_busy and allows retry after it is idle (BUG-1119)`。
+- 升维：停用不是「中止任务」的替代；与 update / rotate 共用 `isSeatBusy` 单一边界，不再在 toggle 分支漏检；UI 文案同步说明忙时需先完成任务。
+- L1重构：把 toggle-disabled 纳入与 update / rotate 相同的 `isSeatBusy` 门（同一 helper / 同一 409 契约），不再在停用入口维护第二套安全边界。
+
+## 修复关联
+- 改动：`src/host/routes/state-and-seat.ts` 抽出 `seatBusyConflict` 统一 409 契约，`update` 与 `toggle-disabled` 共用；仅禁用方向过门，启用不受阻；`cabinet-panel.tsx` 停用确认文案改为「进行中的任务需先完成」。
+- 红：`pnpm exec tsx checks/test/run.ts tests/host/seat-routes.spec.ts` → 新增用例失败（忙席停用返回 200 而非 409）。
+- 绿：同命令 → 6 passed，含 `toggle-disabled refuses a busy seat with 409 seat_busy and allows retry after it is idle (BUG-1119)`（覆盖 running、pending approval interaction、non-empty inbox 三个 busy 分支及空闲后重试、忙时启用）。
+- 兄弟面：全仓仅 `toggle-disabled` 写 `disabled`；`update` 的 preset / security 忙门复用同一 helper；`rotateSeat` 仍使用同一 `roster.isSeatBusy` 谓词。

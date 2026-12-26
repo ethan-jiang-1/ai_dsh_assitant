@@ -136,6 +136,25 @@ function parseRoutingContract(raw: unknown): SeatRoutingContract | undefined {
   }
 }
 
+/**
+ * Shared busy-seat gate for every seat mutation that would disrupt active work.
+ * One owner for the 409 contract keeps toggle-disabled / update / rotate consistent.
+ */
+function seatBusyConflict(
+  roster: CabinetRosterService,
+  seatId: string,
+  displayName: string,
+  action: string,
+): Response | undefined {
+  const busy = roster.isSeatBusy(seatId)
+  if (!busy.busy) return undefined
+  return jsonRes({
+    ok: false,
+    errorCode: 'seat_busy',
+    error: `席位「${displayName}」正在执行任务或等待审批，请完成后再${action}。`,
+  }, 409)
+}
+
 /** Connect a newly created/cloned specialist seat to the primary coordinator's `canConsult` when pack org policy enables it. */
 function connectSeatToPrimaryIfEnabled(
   host: CabinetHostService,
@@ -734,6 +753,10 @@ export async function handlePostSeat(
         if (existing.primary === true && existing.disabled !== true) {
           return jsonRes({ ok: false, errorCode: 'primary_immutable', error: '主入口席位不可停用。' }, 409)
         }
+        if (existing.disabled !== true) {
+          const busy = seatBusyConflict(roster, seatId, existing.displayName, '停用')
+          if (busy !== undefined) return busy
+        }
         updated = { ...existing, disabled: existing.disabled !== true }
       } else {
         const nextPreset = body.preset === undefined ? existing.preset : (body.preset as CabinetPresetId)
@@ -851,10 +874,8 @@ export async function handlePostSeat(
         || JSON.stringify(updated.capabilities) !== JSON.stringify(existing.capabilities)
         || JSON.stringify(updated.knowledge) !== JSON.stringify(existing.knowledge)
       if ((presetChanged || securityChanged) && updated.disabled !== true && existing.currentSessionId !== undefined) {
-        const busy = roster.isSeatBusy(seatId)
-        if (busy.busy) {
-          return jsonRes({ ok: false, errorCode: 'seat_busy', error: `席位「${existing.displayName}」正在执行任务或等待审批，请完成后再修改能力档位或安全边界。` }, 409)
-        }
+        const busy = seatBusyConflict(roster, seatId, existing.displayName, '修改能力档位或安全边界')
+        if (busy !== undefined) return busy
       }
       let archivedDisabledSid: string | undefined
       if (presetChanged && updated.disabled === true && updated.currentSessionId !== undefined) {

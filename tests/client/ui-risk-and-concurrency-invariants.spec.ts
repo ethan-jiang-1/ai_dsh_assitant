@@ -1165,6 +1165,173 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     view.unmount()
   })
 
+  it('seat draft blocks overwriting another tab\'s same-seat edit and reloads latest fields on demand (BUG-1106)', async () => {
+    let revision = 7
+    let roleSummary = 'Lead'
+    const seatPayloads: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url.startsWith('api/cabinet.state')) {
+        const base = baseState()
+        return jsonRes({
+          ...base,
+          manifest: { ...base.manifest, revision, seats: base.manifest.seats.map(s => ({ ...s, roleSummary })) },
+        })
+      }
+      if (url === 'api/cabinet.seat' && init?.method === 'POST') {
+        seatPayloads.push(body)
+        if (body.expectedRevision !== revision) {
+          return jsonRes({ ok: false, errorCode: 'revision_conflict', error: 'revision mismatch' }, 409)
+        }
+        return jsonRes({ ok: true })
+      }
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({ ok: true, key: 'advisors/chief/SOUL.md', content: '# Soul\n', sha256: 'sha-1' })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Panel = createCabinetPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Panel))
+    fireEvent.click(view.getByLabelText('更多操作'))
+    await waitFor(() => { expect(view.getByText('编辑席位')).toBeTruthy() })
+    fireEvent.click(view.getByText('编辑席位'))
+    fireEvent.change(view.getByTestId('dsha-seat-display-name'), { target: { value: 'Local Edit' } })
+
+    // Another tab saved the same seat: revision 7 -> 8 and roleSummary changed remotely.
+    revision = 8
+    roleSummary = 'Remote Edit'
+    fireEvent.click(view.getByTestId('dsha-seat-submit'))
+    await waitFor(() => { expect(seatPayloads).toHaveLength(1) })
+    expect(seatPayloads[0]?.expectedRevision).toBe(7)
+    await waitFor(() => {
+      expect(view.getByTestId('dsha-cab-notice').textContent).toContain('席位配置已被其他标签页更新')
+    })
+    expect((view.getByTestId('dsha-seat-submit') as HTMLButtonElement).disabled).toBe(true)
+    expect((view.getByTestId('dsha-seat-display-name') as HTMLInputElement).value).toBe('Local Edit')
+
+    fireEvent.click(view.getByTestId('dsha-seat-reload-latest'))
+    await waitFor(() => {
+      expect((view.getByTestId('dsha-seat-display-name') as HTMLInputElement).value).toBe('Chief')
+    })
+    expect((view.getByTestId('dsha-seat-role-summary') as HTMLInputElement).value).toBe('Remote Edit')
+    const retry = view.getByTestId('dsha-seat-submit') as HTMLButtonElement
+    expect(retry.disabled).toBe(false)
+    fireEvent.click(retry)
+    await waitFor(() => { expect(seatPayloads).toHaveLength(2) })
+    expect(seatPayloads[1]?.expectedRevision).toBe(8)
+    expect(seatPayloads[1]?.roleSummary).toBe('Remote Edit')
+    expect(seatPayloads[1]?.displayName).toBe('Chief')
+    view.unmount()
+  })
+
+  it('seat edit payload preserves routing.cannotHandle and routing.typicalOutputs when whenToConsult changes or clears (BUG-1113)', async () => {
+    const seatPayloads: Array<Record<string, unknown>> = []
+    const base = baseState()
+    const routing = { whenToConsult: 'Lead routing', cannotHandle: 'Cannot handle tax', typicalOutputs: ['Decision memo', 'Risk list'] }
+    const state = {
+      ...base,
+      manifest: { ...base.manifest, revision: 4, seats: base.manifest.seats.map(s => ({ ...s, routing })) },
+    }
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.state')) return jsonRes(state)
+      if (url === 'api/cabinet.seat' && init?.method === 'POST') {
+        const body = typeof init.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+        seatPayloads.push(body)
+        return jsonRes({ ok: true })
+      }
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({ ok: true, key: 'advisors/chief/SOUL.md', content: '# Soul\n', sha256: 'sha-1' })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Panel = createCabinetPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Panel))
+    const openEdit = async (): Promise<void> => {
+      fireEvent.click(view.getByLabelText('更多操作'))
+      await waitFor(() => { expect(view.getByText('编辑席位')).toBeTruthy() })
+      fireEvent.click(view.getByText('编辑席位'))
+    }
+    await openEdit()
+    fireEvent.change(view.getByTestId('dsha-seat-display-name'), { target: { value: 'Chief Renamed' } })
+    fireEvent.click(view.getByTestId('dsha-seat-submit'))
+    await waitFor(() => { expect(seatPayloads).toHaveLength(1) })
+    expect(seatPayloads[0]?.routing).toEqual(routing)
+
+    await waitFor(() => { expect(view.queryByTestId('dsha-seat-form')).toBeNull() })
+    await openEdit()
+    const whenInput = view.container.querySelector('input[placeholder="如：合同审查、风险条款核对"]') as HTMLInputElement | null
+    expect(whenInput).not.toBeNull()
+    fireEvent.change(whenInput!, { target: { value: '' } })
+    fireEvent.click(view.getByTestId('dsha-seat-submit'))
+    await waitFor(() => { expect(seatPayloads).toHaveLength(2) })
+    expect(seatPayloads[1]?.routing).toEqual({
+      cannotHandle: routing.cannotHandle,
+      typicalOutputs: routing.typicalOutputs,
+    })
+    view.unmount()
+  })
+
+  it('seat draft treats a remote change to a hidden seat field as a conflict on panel refresh (BUG-1106)', async () => {
+    let revision = 7
+    let cannotHandle = 'Old cannot handle'
+    const seatPayloads: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url.startsWith('api/cabinet.state')) {
+        const base = baseState()
+        return jsonRes({
+          ...base,
+          manifest: {
+            ...base.manifest,
+            revision,
+            seats: base.manifest.seats.map(s => ({
+              ...s,
+              routing: { whenToConsult: 'Lead routing', cannotHandle },
+            })),
+          },
+        })
+      }
+      if (url === 'api/cabinet.seat' && init?.method === 'POST') {
+        seatPayloads.push(body)
+        return jsonRes({ ok: true })
+      }
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({ ok: true, key: 'advisors/chief/SOUL.md', content: '# Soul\n', sha256: 'sha-1' })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Panel = createCabinetPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Panel))
+    fireEvent.click(view.getByLabelText('更多操作'))
+    await waitFor(() => { expect(view.getByText('编辑席位')).toBeTruthy() })
+    fireEvent.click(view.getByText('编辑席位'))
+    fireEvent.change(view.getByTestId('dsha-seat-display-name'), { target: { value: 'Local Edit' } })
+
+    // Another tab changes a routing field the edit form never renders.
+    revision = 8
+    cannotHandle = 'Remote cannot handle'
+    fireEvent.click(view.getByLabelText('刷新'))
+    await waitFor(() => { expect(store.getSnapshot().manifest.revision).toBe(8) })
+    await waitFor(() => {
+      expect(view.getByTestId('dsha-cab-notice').textContent).toContain('席位配置已被其他标签页更新')
+    })
+    expect((view.getByTestId('dsha-seat-submit') as HTMLButtonElement).disabled).toBe(true)
+    expect(seatPayloads).toHaveLength(0)
+
+    fireEvent.click(view.getByTestId('dsha-seat-reload-latest'))
+    await waitFor(() => {
+      expect((view.getByTestId('dsha-seat-display-name') as HTMLInputElement).value).toBe('Chief')
+    })
+    fireEvent.click(view.getByTestId('dsha-seat-submit'))
+    await waitFor(() => { expect(seatPayloads).toHaveLength(1) })
+    expect(seatPayloads[0]?.expectedRevision).toBe(8)
+    expect((seatPayloads[0]?.routing as { cannotHandle?: string })?.cannotHandle).toBe('Remote cannot handle')
+    view.unmount()
+  })
+
   it('inline edit Load latest re-anchors a rewritten target and the retry saves without target_missing', async () => {
     const unmountToast = mountRealToastOverlay()
     let diskContent = '- Pref V1\n'
