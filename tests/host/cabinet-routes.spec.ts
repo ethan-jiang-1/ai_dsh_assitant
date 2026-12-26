@@ -1809,8 +1809,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect((pinCold.json.proposal as { bullet: string }).bullet).toContain('财报原文')
       expect((pinCold.json.proposal as { bullet: string }).bullet).not.toContain('https://evil.test')
 
-      // BUG-409: multi-file bundle (README.md + 01-appendix.md) with verification.json keeps
-      // intact hostReceipt as 'host-recomputed', while tampering README invalidates it
+      // BUG-409 / BUG-1114: a multi-file bundle whose primary is 01-appendix.md must not stamp
+      // README's hostReceipt onto the appendix; explicit ?file=README.md still shows it.
       const mfDir = join(h.deskDir, 'deliverables', '2026-multifile-verified')
       mkdirSync(mfDir, { recursive: true })
       const readmeBody = '# 总览\n\n- **总计**：500 万元\n'
@@ -1826,9 +1826,10 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const mfRes = await h.call('/api/cabinet.deliverable?dir=deliverables/2026-multifile-verified')
       expect(mfRes.status).toBe(200)
       expect((mfRes.json.bundle as { primaryFile: string }).primaryFile).toBe('01-appendix.md')
-      expect((mfRes.json.verification as { trust: string; rows: Array<{ ok?: boolean }> }).trust).toBe('host-recomputed')
+      expect((mfRes.json.verification as { trust: string }).trust).toBe('seat-declared')
       const mfReadme = await h.call('/api/cabinet.deliverable?dir=deliverables/2026-multifile-verified&file=README.md')
       expect((mfReadme.json.bundle as { primaryFile: string }).primaryFile).toBe('README.md')
+      expect((mfReadme.json.verification as { trust: string; rows: Array<{ ok?: boolean }> }).trust).toBe('host-recomputed')
       writeFileSync(join(mfDir, 'README.md'), '# 总览\n\n- **总计**：999 万元\n', 'utf8')
       const mfTampered = await h.call('/api/cabinet.deliverable?dir=deliverables/2026-multifile-verified')
       expect((mfTampered.json.verification as { trust: string }).trust).toBe('seat-declared')
