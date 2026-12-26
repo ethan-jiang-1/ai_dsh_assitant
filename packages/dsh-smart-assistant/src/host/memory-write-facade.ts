@@ -318,6 +318,22 @@ export class MemoryWriteFacade {
     saveMemoryApply(this.host.dataDir, { ...loaded.value, proposalId })
   }
 
+  /**
+   * Retire a committed apply record after the principal explicitly forgot its line.
+   * The caller has already deleted the target line while holding `brain:all`; this only closes
+   * the ledger (reverted + linked proposal + DREAM suppression) without restoring a snapshot.
+   * @param opId - Committed apply record identifier.
+   * @returns True when a committed record was retired.
+   */
+  retireCommittedApplyLocked(opId: string): boolean {
+    const loaded = loadMemoryApply(this.host.dataDir, opId)
+    if (loaded.kind !== 'ok' || loaded.value.status !== 'committed') return false
+    const nowIso = new Date().toISOString()
+    saveMemoryApply(this.host.dataDir, { ...loaded.value, status: 'reverted', updatedAt: nowIso })
+    this.revertLinkedMemoryRecords(loaded.value, nowIso)
+    return true
+  }
+
   private recoverOnBootInternal(): void {
     const dataDir = this.host.dataDir
     const nowIso = new Date().toISOString()

@@ -386,6 +386,11 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1101](BUG-1101-delete-routine-ignores-native-schedule-delete-failure.md) | deleteRoutine 先删 routines.json，随后 catch 忽略 schedule.edit(delete) 的 throw/deleted:false 并返回 true | 2026-12-27 |
 | [BUG-1104](BUG-1104-reopen-swallows-unarchive-failure.md) | reopenMatterLocked catch 后继续提交非 archived 状态；state GET 的 reconcileActiveMatters 看到仍 archived 的 session 再归档回来 | 2026-12-27 |
 | [BUG-1110](BUG-1110-native-archive-unarchive-race-rearchives-matter.md) | onWorkspaceArchiveDomainChanged 在读 prevArchivedSids 时提前推进；unarchive 在 consolidation 窗口内不会触发 reopen，pending close 之后仍写 archived | 2026-12-27 |
+| [BUG-1098](BUG-1098-memhub-forget-after-edit-resurrects-old-line.md) | 行内 edit 生成 applied proposal 后，忘掉同名条走 proposal revert 恢复 beforeSnapshot（旧文本），不是删除当前条 | 2026-12-27 |
+| [BUG-1102](BUG-1102-dream-supersede-optional-growth-not-persisted.md) | nextGp.length === existingGp.length 且无新发布时跳过 saveGrowthProposals，只改了 status 的 supersede 丢失 | 2026-12-27 |
+| [BUG-1103](BUG-1103-dream-queued-force-dropped.md) | pendingRequest 不存 force；queued force 丢失，due 评估退化为 unchanged_since_last_run（manual bypass 仍会启动） | 2026-12-27 |
+| [BUG-1107](BUG-1107-playbooks-stale-after-skill-approval.md) | skillsState 只在 idle 时加载；审批路径只在 lens==='playbooks' 时 loadSkills，切过去不刷新 | 2026-12-27 |
+| [BUG-1116](BUG-1116-dream-details-stale-response-overwrites-newer.md) | refreshDetails 只看 aliveRef，而 effect 重跑时 aliveRef 又设 true；前一次在途 GET 晚到会把 running 状态回滚 | 2026-12-27 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

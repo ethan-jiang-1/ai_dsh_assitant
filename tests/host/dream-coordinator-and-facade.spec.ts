@@ -1044,4 +1044,41 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     const run2 = loadDreamRun(h2.dataDir, req2.runId)
     expect(run2.kind === 'ok' && run2.value.error?.code).toBe('LEASE_LOST')
   })
+
+  it('forgetting an applied edit proposal deletes the current line and marks it reverted without restoring previousLine (BUG-1098)', async () => {
+    const h = await createMinimalDreamContext({
+      defaultModel: { provider: 'mock', model: 'mock-low' },
+      llmOutput: JSON.stringify({ operations: [] }),
+    })
+    await h.facade.whenReady()
+    writeFileSync(join(h.dataDir, 'USER.md'), '# Principal\n- 沟通偏好：旧文案\n', 'utf8')
+    const editRes = await handleMemoryItem(h.ctx, h.host, new Request('http://local/api/cabinet.memory-item', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'edit', targetFile: 'USER.md',
+        targetLine: '- 沟通偏好：旧文案', bullet: '沟通偏好：新文案',
+      }),
+    }))
+    expect(editRes.status).toBe(200)
+    const editJson = await editRes.json() as {
+      readonly record: MemoryApplyRecord
+      readonly memoryProposalHistory: ReadonlyArray<{ readonly id: string; readonly bullet: string }>
+    }
+    const proposal = editJson.memoryProposalHistory.find(p => p.bullet.includes('新文案'))
+    expect(proposal).toBeDefined()
+    const res = await handleMemoryProposal(h.ctx, h.host, new Request('http://local/api/cabinet.memory-proposal', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: proposal!.id, action: 'forget' }),
+    }))
+    expect(res.status).toBe(200)
+    const text = readFileSync(join(h.dataDir, 'USER.md'), 'utf8')
+    expect(text).not.toContain('新文案')
+    expect(text).not.toContain('旧文案')
+    const loaded = loadMemoryProposals(h.dataDir)
+    expect(loaded.kind).toBe('ok')
+    if (loaded.kind === 'ok') expect(loaded.value.find(p => p.id === proposal!.id)?.status).toBe('reverted')
+    const apply = loadMemoryApply(h.dataDir, editJson.record.opId)
+    expect(apply.kind).toBe('ok')
+    if (apply.kind === 'ok') expect(apply.value.status).toBe('reverted')
+  }, 30_000)
 })

@@ -308,6 +308,110 @@ describe('V6 Slice 2 growth client slots', () => {
     }
   })
 
+  it('approving a skill proposal invalidates the cached playbooks list (BUG-1107)', async () => {
+    let skills = [{ slug: 'old-skill', title: 'Old Skill', description: 'old', scope: 'shared', body: '# old', hits: 0, negativeCount: 0 }]
+    let growthProposals = [{
+      id: 'gp-skill-1107', allowedActions: ['confirm', 'dismiss'], kind: 'skill', origin: 'user-explicit',
+      status: 'pending', createdAt: '2026-12-27T00:00:00.000Z', targetScope: 'shared',
+      title: '新打法', summary: '新打法摘要', untrustedContext: false,
+      skillSlug: 'new-skill-1107', skillDescription: 'new skill', skillBody: '# new skill\n',
+    }]
+    let listSkillsCalls = 0
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined
+      if (input.startsWith('api/cabinet.state')) {
+        return makeJsonResponse({
+          ok: true, dataDir: '/tmp/d', deskDir: '/tmp/desk',
+          manifest: { schemaVersion: 1, revision: 1, seats: [] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+          growthProposals,
+        })
+      }
+      if (input.startsWith('api/cabinet.file')) return makeJsonResponse({ ok: true, key: 'USER.md', content: '', sha256: 'sha' })
+      if (input === 'api/cabinet.growth') {
+        if (body?.action === 'list-skills') {
+          listSkillsCalls += 1
+          return makeJsonResponse({ ok: true, skills })
+        }
+        if (body?.action === 'resolve') {
+          growthProposals = growthProposals.map(p => p.id === body.id ? { ...p, status: 'applied' } : p)
+          skills = [...skills, { slug: 'new-skill-1107', title: 'New Skill', description: 'new skill', scope: 'shared', body: '# new skill\n', hits: 0, negativeCount: 0 }]
+          return makeJsonResponse({ ok: true, growthProposals })
+        }
+      }
+      return makeJsonResponse({ ok: true })
+    })
+    const store = new CabinetClientStore(fetchMock)
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Hub))
+    fireEvent.click(view.getByTestId('dsha-memhub-tab-playbooks'))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-skill-old-skill')).toBeTruthy() })
+    expect(listSkillsCalls).toBe(1)
+
+    fireEvent.click(view.getByTestId('dsha-memhub-tab-remembered'))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-growth-approve-gp-skill-1107')).toBeTruthy() })
+    fireEvent.click(view.getByTestId('dsha-memhub-growth-approve-gp-skill-1107'))
+    await waitFor(() => { expect(store.getSnapshot().growthProposals?.[0]?.status).toBe('applied') })
+
+    fireEvent.click(view.getByTestId('dsha-memhub-tab-playbooks'))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-skill-new-skill-1107')).toBeTruthy() })
+    expect(listSkillsCalls).toBeGreaterThanOrEqual(2)
+    view.unmount()
+  })
+
+  it('approving a prune proposal invalidates the cached playbooks list (BUG-1107)', async () => {
+    let skills = [{ slug: 'old-skill', title: 'Old Skill', description: 'old', scope: 'shared', body: '# old', hits: 0, negativeCount: 0 }]
+    let growthProposals = [{
+      id: 'gp-prune-1107', allowedActions: ['confirm', 'dismiss'], kind: 'prune', origin: 'sleep-prune',
+      status: 'pending', createdAt: '2026-12-27T00:00:00.000Z', targetScope: 'shared',
+      title: '退役旧打法', summary: '旧打法已过时', untrustedContext: false, skillSlug: 'old-skill',
+    }]
+    let listSkillsCalls = 0
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined
+      if (input.startsWith('api/cabinet.state')) {
+        return makeJsonResponse({
+          ok: true, dataDir: '/tmp/d', deskDir: '/tmp/desk',
+          manifest: { schemaVersion: 1, revision: 1, seats: [] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+          growthProposals,
+        })
+      }
+      if (input.startsWith('api/cabinet.file')) return makeJsonResponse({ ok: true, key: 'USER.md', content: '', sha256: 'sha' })
+      if (input === 'api/cabinet.growth') {
+        if (body?.action === 'list-skills') {
+          listSkillsCalls += 1
+          return makeJsonResponse({ ok: true, skills })
+        }
+        if (body?.action === 'resolve') {
+          growthProposals = growthProposals.map(p => p.id === body.id ? { ...p, status: 'applied' } : p)
+          skills = []
+          return makeJsonResponse({ ok: true, growthProposals })
+        }
+      }
+      return makeJsonResponse({ ok: true })
+    })
+    const store = new CabinetClientStore(fetchMock)
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Hub))
+    fireEvent.click(view.getByTestId('dsha-memhub-tab-playbooks'))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-skill-old-skill')).toBeTruthy() })
+    expect(listSkillsCalls).toBe(1)
+
+    fireEvent.click(view.getByTestId('dsha-memhub-tab-remembered'))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-growth-approve-gp-prune-1107')).toBeTruthy() })
+    fireEvent.click(view.getByTestId('dsha-memhub-growth-approve-gp-prune-1107'))
+    fireEvent.click(view.getByTestId('dsha-memhub-growth-approve-gp-prune-1107'))
+    await waitFor(() => { expect(store.getSnapshot().growthProposals?.[0]?.status).toBe('applied') })
+
+    fireEvent.click(view.getByTestId('dsha-memhub-tab-playbooks'))
+    await waitFor(() => { expect(view.queryByTestId('dsha-memhub-skill-old-skill')).toBeNull() })
+    expect(listSkillsCalls).toBeGreaterThanOrEqual(2)
+    view.unmount()
+  })
+
   it('AmbientDock routes confidentialContext growth proposals to Memory Hub and MemoryHub requires risk modal confirmation', async () => {
     const calls: Array<{ url: string; body?: Record<string, unknown> }> = []
     const selectedPanels: string[] = []

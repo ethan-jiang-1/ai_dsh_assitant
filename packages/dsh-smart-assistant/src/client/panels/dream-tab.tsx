@@ -140,15 +140,17 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
   const [riskAck, setRiskAck] = useState(false)
   const [busy, lock] = useBusyLock()
   const aliveRef = useRef(true)
+  const detailsSeqRef = useRef(0)
 
   const refreshDetails = useCallback((): Promise<void> => {
+    const seq = ++detailsSeqRef.current
     setLoadErr(undefined)
     return store.getDreamDetails().then((data) => {
-      if (!aliveRef.current) return
+      if (!aliveRef.current || seq !== detailsSeqRef.current) return
       setDetails(data)
       setLoading(false)
     }, (err: unknown) => {
-      if (!aliveRef.current) return
+      if (!aliveRef.current || seq !== detailsSeqRef.current) return
       setLoadErr(fmtErr(err, lang))
       setLoading(false)
     })

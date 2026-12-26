@@ -512,6 +512,8 @@ export interface DreamPendingRequest {
   readonly requestedAt: string
   readonly trigger: DreamTriggerKind
   readonly reason?: string
+  /** Manual "Organize now" force survives queueing across an active run. */
+  readonly force?: boolean
   readonly lastAttemptAt?: string
   readonly attempts?: number
 }

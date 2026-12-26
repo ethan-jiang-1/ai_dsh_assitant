@@ -134,6 +134,7 @@ function isPendingRequest(value: unknown): value is DreamPendingRequest {
     && typeof value.trigger === 'string'
     && VALID_TRIGGERS.has(value.trigger as DreamTriggerKind)
     && (value.reason === undefined || typeof value.reason === 'string')
+    && (value.force === undefined || typeof value.force === 'boolean')
     && (value.lastAttemptAt === undefined || typeof value.lastAttemptAt === 'string')
     && (value.attempts === undefined || (typeof value.attempts === 'number' && Number.isFinite(value.attempts)))
 }

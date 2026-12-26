@@ -275,6 +275,7 @@ export class DreamCoordinator {
           requestId: `req-${randomUUID().slice(0, 8)}`,
           requestedAt: nowIso,
           trigger,
+          ...(opts?.force === true ? { force: true } : {}),
           ...(opts?.reason !== undefined ? { reason: opts.reason } : {}),
         }
         saveDreamState(this.host.dataDir, { ...prev, pendingRequest, updatedAt: nowIso })
@@ -341,6 +342,7 @@ export class DreamCoordinator {
     const state = stateRes.kind === 'ok' ? stateRes.value : makeDefaultState(nowIso)
     const pendingRequest = state.pendingRequest
     const pendingManual = pendingRequest?.trigger === 'manual'
+    const effectiveForce = opts?.force === true || pendingRequest?.force === true
     const effectiveTrigger: DreamTriggerKind = pendingManual ? 'manual' : trigger
     const gathered = this.gatherReadOnlyInputs()
     const baselineAt = state.lastDeepRunAt === undefined ? this.resolveBaselineIso(nowIso) : undefined
@@ -352,7 +354,7 @@ export class DreamCoordinator {
       sourceFingerprint: gathered.sourceFingerprint,
       ...(state.lastSourceFingerprint !== undefined ? { lastSourceFingerprint: state.lastSourceFingerprint } : {}),
       budget: gathered.budget,
-      ...(opts?.force === true ? { force: true } : {}),
+      ...(effectiveForce ? { force: true } : {}),
     })
 
     // BUG-810: a coalesced auto (`idle`/`startup`/`external`) pendingRequest must not short-circuit
@@ -936,7 +938,9 @@ export class DreamCoordinator {
           existingGpOpKeys.add(key)
           publishedGrowthIds.push(withMeta.id)
         }
-        if (nextGp.length !== existingGp.length || publishedGrowthIds.length > 0) {
+        const growthChanged = nextGp.length !== existingGp.length
+          || nextGp.some((record, index) => record !== existingGp[index])
+        if (growthChanged || publishedGrowthIds.length > 0) {
           saveGrowthProposals(dataDir, nextGp)
         }
       }

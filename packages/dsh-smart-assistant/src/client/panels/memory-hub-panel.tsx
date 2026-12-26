@@ -38,6 +38,11 @@ import styles from './panels.module.css'
 
 export { CABINET_MEMORY_PANEL_ID }
 
+/** Applied edit proposals rewrite a line; explicit Forget must delete the current line, not undo the snapshot. */
+const isAppliedEditProposal = (p: MemoryProposalRecord | undefined): boolean =>
+  p?.status === 'applied'
+  && (p.previousLine !== undefined || p.operation === 'rewrite' || p.operation === 'merge')
+
 const mId = <T extends Record<string, unknown> = Record<string, never>>(s: string, extra?: T) =>
   tid(`dsha-memhub-${s}`, extra)
 
@@ -142,6 +147,16 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
     const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(',')
     const propSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(',')
+    const skillProposalSig = (state.growthProposals ?? [])
+      .filter(p => p.kind === 'skill' || p.kind === 'prune')
+      .map(p => `${p.id}:${p.status}`)
+      .join(',')
+    const skillProposalSigRef = useRef(skillProposalSig)
+    useEffect(() => {
+      if (skillProposalSigRef.current === skillProposalSig) return
+      skillProposalSigRef.current = skillProposalSig
+      setSkillsState('idle')
+    }, [skillProposalSig])
     useEffect(() => { void store.refresh(true); void loadAll() }, [state.manifest.revision, conflictSig, propSig])
     useEffect(() => { if (lens === 'playbooks' && skillsState === 'idle') loadSkills() }, [lens, skillsState])
     useEffect(() => {
@@ -499,8 +514,6 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           ...(edits ? { edits } : {}),
           ...(confirmFlags?.confirmUntrusted ? { confirmUntrusted: true } : {}),
           ...(confirmFlags?.confirmConfidential ? { confirmConfidential: true } : {}),
-        }).then(() => {
-          if (lens === 'playbooks') loadSkills()
         }),
         decision === 'confirm'
           ? t('已批准并生效', 'Approved and applied')
@@ -644,7 +657,11 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
     const forgetEntry = (key: string, entry: ParsedMemoryEntry, matched?: MemoryProposalRecord): void => {
       if (matched?.status === 'applied') {
-        run(store.resolveMemoryProposal(matched.id, 'revert'), t('已忘掉这条记忆', 'Forgotten'), undefined, undefined, key)
+        if (isAppliedEditProposal(matched)) {
+          run(store.resolveMemoryProposal(matched.id, 'forget'), t('已忘掉这条记忆', 'Forgotten'), undefined, undefined, key)
+        } else {
+          run(store.resolveMemoryProposal(matched.id, 'revert'), t('已忘掉这条记忆', 'Forgotten'), undefined, undefined, key)
+        }
         return
       }
       if (!isMemoryEntryInlineEditable(entry, parseMemoryEntries(files[key]))) {

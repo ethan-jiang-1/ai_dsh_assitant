@@ -647,6 +647,58 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     unmountToast()
   })
 
+  it('forgetting a line produced by an applied edit proposal deletes the current line instead of reverting to the old text (BUG-1098)', async () => {
+    const proposalPosts: Array<Record<string, unknown>> = []
+    const itemPosts: Array<Record<string, unknown>> = []
+    const history = [
+      {
+        id: 'mp-edit-1098a', targetFile: 'USER.md', bullet: '沟通偏好：新文案一', previousLine: '- 沟通偏好：旧文案',
+        origin: 'user-explicit', untrustedContext: false, status: 'applied', createdAt: '2026-12-27T00:00:00Z',
+        sessionId: 'manual', sourceKind: 'manual_edit', editedAt: '2026-12-27T00:01:00Z',
+      },
+      {
+        id: 'mp-edit-1098b', targetFile: 'USER.md', bullet: '沟通偏好：新文案二', operation: 'rewrite',
+        origin: 'user-explicit', untrustedContext: false, status: 'applied', createdAt: '2026-12-27T00:00:00Z',
+        sessionId: 'manual',
+      },
+    ]
+    const store = new CabinetClientStore(async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes(baseState({ memoryProposals: [], memoryProposalHistory: history }))
+      }
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        const key = new URL(`http://local/${url}`).searchParams.get('key') ?? 'USER.md'
+        return jsonRes({
+          ok: true, key,
+          content: key === 'USER.md' ? '- 沟通偏好：新文案一\n- 沟通偏好：新文案二\n' : '',
+          sha256: 'sha-1098',
+        })
+      }
+      if (url === 'api/cabinet.memory-proposal' && init?.method === 'POST') {
+        proposalPosts.push(body)
+        return jsonRes({ ok: true })
+      }
+      if (url === 'api/cabinet.memory-item' && init?.method === 'POST') {
+        itemPosts.push(body)
+        return jsonRes({ ok: true, key: 'USER.md', changed: true, content: '', sha256: 'sha-1098-2' })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Hub))
+    await waitFor(() => { expect(view.getByTestId('dsha-memhub-user-forget-0')).toBeTruthy() })
+    fireEvent.click(view.getByTestId('dsha-memhub-user-forget-0'))
+    await waitFor(() => { expect(proposalPosts.length).toBe(1) })
+    fireEvent.click(view.getByTestId('dsha-memhub-user-forget-1'))
+    await waitFor(() => { expect(proposalPosts.length).toBe(2) })
+    expect(itemPosts).toHaveLength(0)
+    expect(proposalPosts.map(p => p.action)).toEqual(['forget', 'forget'])
+    expect(new Set(proposalPosts.map(p => p.id))).toEqual(new Set(['mp-edit-1098a', 'mp-edit-1098b']))
+    view.unmount()
+  })
+
   it('& BUG-999: CabinetPanel uses saveFile response sha256 without readFile, preserves in-flight typing, and sends expectedRevision', async () => {
     let getFileCalls = 0
     let resolveSave: ((r: Response) => void) | undefined

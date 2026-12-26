@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-27
 source: e2e
@@ -8,7 +8,7 @@ classes: [M9, M11]
 
 # BUG-1098：记忆行内改过后点「忘掉」会复活被改掉的旧内容
 
-> 严重级别：P1｜发现：2026-12-27（e2e）｜状态：排查中
+> 严重级别：P1｜发现：2026-12-27（e2e）｜状态：已修 ｜ 审查：agent — fresh-context 对抗复核补测后 PASS（同厂商）｜ 去向：none
 
 ## 抓法
 - 2026-12-27，`pnpm e2e:ui` 起隔离 e2e home（`runtime/e2e/home`），用 `probes/cdp/cdp-driver.ts` 的
@@ -52,3 +52,17 @@ classes: [M9, M11]
   代价：需要把「用户显式忘掉」与「撤销某次 applied 提案」分开；现有断言要重新裁决。
 - 方案 B（结构性）：host 把 `revert` 的语义改成「撤销该次操作的行补丁」而不是整文件快照，
   edit revert 也只恢复被改行；`forget` 仍应是 delete。代价：大，需审历史快照恢复语义。
+
+## 修好定义
+- 值域：applied edit proposal（`previousLine` 存在或 `operation` 为 rewrite / merge）→「忘掉」调用 proposal `forget`（删除当前行并标 `reverted`，不恢复旧行）；applied append proposal（无 `previousLine`）→ 保持 `resolveMemoryProposal revert`；pending / 无匹配 → 保持现有 `memoryItem delete` 路径。
+- 表示：「忘掉」是显式删除当前行；proposal `revert` 仍保留撤回语义，两条操作不混用；`forget` 与 `revert` 都只对 applied 提案开放。
+- 时序：行内 edit 保存产生 applied edit proposal → 点忘掉 → 当前行被删除、旧行不复活、提案变 `reverted`（AmbientDock 不再显示可撤回的旧回执）；删除失败返回 409 并保留当前行，可重试。
+- 相反证据：`tests/client/cabinet-ui-slots.spec.ts` BUG-112 段对 applied append proposal 断言 `revert`，保留（append 的 revert 等价于删除）；新增 `forgetting a line produced by an applied edit proposal deletes the current line instead of reverting to the old text (BUG-1098)` 与 host `forgetting an applied edit proposal deletes the current line and marks it reverted without restoring previousLine (BUG-1098)`。
+- 升维：`revert` 的整文件快照撤销不能承担「忘掉」；host 新增 `forget` 动作在同一 brain 锁内删除当前行并退役提案，客户端按提案形状选择 forget / revert。
+- L1重构：`handleMemoryProposal` 新增 `forget` owner（删除当前行 + 标 reverted，不读旧快照），`forgetEntry` 对 applied edit 调 `forget`，避免残留 applied 回执与快照复活。
+
+## 修复关联
+- 改动：`src/client/panels/memory-hub-panel.tsx` 新增 applied-edit 判定，edit 提案「忘掉」走 proposal `forget`（append 仍 `revert`）；`src/client/contract/api.ts` 扩展 action；`src/host/routes/brain-routes.ts` 新增 `forget` 分支（删除当前行、要求 linked committed apply、标 `reverted`）；`src/host/memory-write-facade.ts` 新增 `retireCommittedApplyLocked`，复用 `revertLinkedMemoryRecords` 退役 apply + proposal 并写 DREAM suppression。
+- 红：`pnpm exec tsx checks/test/run.ts tests/client/ui-risk-and-concurrency-invariants.spec.ts` → 新增 BUG-1098 用例失败（忘掉发 `revert`，未发 `forget`）。
+- 绿：5 个 B3 spec 文件 71 passed（含 client `forgetting a line produced by an applied edit proposal deletes the current line instead of reverting to the old text (BUG-1098)` 与 host `forgetting an applied edit proposal deletes the current line and marks it reverted without restoring previousLine (BUG-1098)`；host 测试用真实 `handleMemoryItem edit` 生成 linked apply，断言当前行与旧行都不在、proposal/apply 均 reverted）。
+- 兄弟面：`tests/client/cabinet-ui-slots.spec.ts` BUG-112 applied append → `revert` 保持；AmbientDock applied 回执在 `forget` 后随 proposal `reverted` 消失；facade 的 apply ledger/suppression 与正常 undo 共用同一退役 helper。

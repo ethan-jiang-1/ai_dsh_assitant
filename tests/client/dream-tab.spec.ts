@@ -6,7 +6,7 @@
  * - Read-only conflict pointer back to homepage, auto-clean undo, optional 旧/新 diff + batch run actions, en-US CJK-free
  */
 import * as React from 'react'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import { clearCabinetToast } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
@@ -22,6 +22,19 @@ const enT = (_zh: string, en: string): string => en
 
 function jsonRes(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+}
+
+function renderDreamTab(store: CabinetClientStore, state = store.getSnapshot()): React.ReactElement {
+  return React.createElement(DreamRecoveryTab, {
+    store,
+    state,
+    lang: 'zh',
+    t: zhT,
+    parentBusy: false,
+    onBack: () => {},
+    onJumpToConflicts: () => {},
+    onUndoApply: async () => {},
+  })
 }
 
 describe('D4 DreamRecoveryTab', () => {
@@ -205,6 +218,105 @@ describe('D4 DreamRecoveryTab', () => {
       }
       view.unmount()
     }
+  })
+
+  it('a stale getDreamDetails response cannot overwrite a newer refresh (BUG-1116)', async () => {
+    const pending: Array<(res: Response) => void> = []
+    const makeRun = (runId: string, status: string): Record<string, unknown> => ({
+      version: 1, runId, trigger: 'manual', status, stage: status === 'running' ? 'gather' : 'done',
+      createdAt: '2026-12-27T00:00:00Z', updatedAt: '2026-12-27T00:00:01Z',
+      attempts: { model: 0, restart: 0 },
+      lease: { owner: 'o', generation: 1, expiresAt: '2026-12-27T01:00:00Z' },
+      sourceFingerprint: 'fp',
+    })
+    const oldRun = makeRun('drm-old-1116', 'empty')
+    const newRun = makeRun('drm-new-1116', 'running')
+    const makeStatus = (running: boolean, run: Record<string, unknown>): Record<string, unknown> => ({
+      indexCorrupt: false, running, lastRun: run, needsAttentionCount: 0, optionalMemoryCount: 0, optionalGrowthCount: 0,
+    })
+    let dreamStatus = makeStatus(false, oldRun)
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes({
+          ok: true, dataDir: '/tmp/d', deskDir: '/tmp/desk',
+          manifest: { schemaVersion: 1, revision: 1, seats: [] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, dreamStatus,
+        })
+      }
+      if (url === 'api/cabinet.dream' && (!init?.method || init.method === 'GET')) {
+        return new Promise<Response>((resolve) => { pending.push(resolve) })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const view = render(renderDreamTab(store))
+    await waitFor(() => { expect(pending).toHaveLength(1) })
+
+    dreamStatus = makeStatus(true, newRun)
+    await store.refresh()
+    view.rerender(renderDreamTab(store))
+    await waitFor(() => { expect(pending).toHaveLength(2) })
+
+    pending[1]!(jsonRes({
+      ok: true, status: dreamStatus, runs: [newRun], recentApplies: [], needsAttention: [], budget: {}, journal: [],
+    }))
+    await waitFor(() => { expect(view.getByTestId('dsha-dream-run-drm-new-1116')).toBeTruthy() })
+
+    await act(async () => {
+      pending[0]!(jsonRes({
+        ok: true, status: makeStatus(false, oldRun), runs: [], recentApplies: [], needsAttention: [], budget: {}, journal: [],
+      }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(view.queryByTestId('dsha-dream-run-drm-new-1116')).not.toBeNull()
+    view.unmount()
+  })
+
+  it('a stale getDreamDetails error cannot surface over a newer successful refresh (BUG-1116)', async () => {
+    const pending: Array<(res: Response) => void> = []
+    const run = {
+      version: 1, runId: 'drm-new-1116e', trigger: 'manual', status: 'running', stage: 'gather',
+      createdAt: '2026-12-27T00:00:00Z', updatedAt: '2026-12-27T00:00:01Z',
+      attempts: { model: 0, restart: 0 },
+      lease: { owner: 'o', generation: 1, expiresAt: '2026-12-27T01:00:00Z' },
+      sourceFingerprint: 'fp',
+    }
+    let dreamStatus = {
+      indexCorrupt: false, running: false, lastRun: run,
+      needsAttentionCount: 0, optionalMemoryCount: 0, optionalGrowthCount: 0,
+    }
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes({
+          ok: true, dataDir: '/tmp/d', deskDir: '/tmp/desk',
+          manifest: { schemaVersion: 1, revision: 1, seats: [] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, dreamStatus,
+        })
+      }
+      if (url === 'api/cabinet.dream' && (!init?.method || init.method === 'GET')) {
+        return new Promise<Response>((resolve) => { pending.push(resolve) })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const view = render(renderDreamTab(store))
+    await waitFor(() => { expect(pending).toHaveLength(1) })
+    dreamStatus = { ...dreamStatus, running: true }
+    await store.refresh()
+    view.rerender(renderDreamTab(store))
+    await waitFor(() => { expect(pending).toHaveLength(2) })
+
+    pending[1]!(jsonRes({
+      ok: true, status: dreamStatus, runs: [run], recentApplies: [], needsAttention: [], budget: {}, journal: [],
+    }))
+    await waitFor(() => { expect(view.getByTestId('dsha-dream-run-drm-new-1116e')).toBeTruthy() })
+    await act(async () => {
+      pending[0]!(new Response(JSON.stringify({ ok: false, error: 'old details failed' }), { status: 500 }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(view.queryByTestId('dsha-dream-error')).toBeNull()
+    expect(view.getByTestId('dsha-dream-run-drm-new-1116e')).toBeTruthy()
+    view.unmount()
   })
 
   it('handles needs_attention dual exit, read-only conflict pointer, auto-clean undo, optional diffs & en-US', async () => {

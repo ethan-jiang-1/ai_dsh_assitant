@@ -22,6 +22,7 @@ import {
   createMemoryProposal,
   listDreamRuns,
   loadDreamState,
+  readDreamJournal,
   loadGrowthProposals,
   loadMemoryProposals,
   recordGrowthNegativeFeedback,
@@ -30,9 +31,11 @@ import {
   saveDreamRun,
   saveDreamStaging,
   saveDreamState,
+  saveGrowthProposals,
   saveMemoryProposals,
   type DreamRunRecord,
   type DreamStagingPlan,
+  type GrowthProposalRecord,
   type MemoryProposalRecord,
 } from 'cabinet-core'
 import { DreamCoordinator } from '../../packages/dsh-smart-assistant/src/host/dream-coordinator.ts'
@@ -554,6 +557,64 @@ describe('Round-4 R5 host: coalesced auto pending re-evaluates due gate (BUG-810
     await r.runPromise
     expect(h.llmCalls).toHaveLength(2)
   })
+
+  it('timing: a manual force request queued during an active run still runs after the active run (BUG-1103)', async () => {
+    const { h, release } = await gatedHost()
+    const r1 = await h.dream.requestDream('manual', { force: true })
+    expect(r1.started).toBe(true)
+    await waitFor(() => h.llmCalls.length === 1)
+
+    const queued = await h.dream.requestDream('manual', { force: true })
+    expect(queued.queued).toBe(true)
+    const pendingState = loadDreamState(h.dataDir)
+    expect(pendingState.kind).toBe('ok')
+    if (pendingState.kind === 'ok') expect(pendingState.value.pendingRequest?.force).toBe(true)
+
+    release()
+    await r1.runPromise
+    await waitFor(() => h.llmCalls.length === 2)
+    await waitFor(() => {
+      const s = loadDreamState(h.dataDir)
+      return s.kind === 'ok' && s.value.pendingRequest === undefined && s.value.activeRunId === undefined
+    })
+    expect(listDreamRuns(h.dataDir)).toHaveLength(2)
+    const starts = readDreamJournal(h.dataDir).filter(e => e.kind === 'run_started').map(e => e.detail ?? '')
+    expect(starts).toHaveLength(2)
+    expect(starts[1]).toContain('reason=manual_requested')
+  }, 30_000)
+})
+
+describe('DREAM optional growth supersede persistence (BUG-1102)', () => {
+  it('a DREAM publish supersedes prior optional growth proposals even when no new growth is published (BUG-1102)', async () => {
+    const h = await createR5Host()
+    const old: GrowthProposalRecord = {
+      id: 'gp-old-optional-1102',
+      kind: 'rule',
+      origin: 'sleep-align',
+      status: 'pending',
+      attention: 'optional',
+      dreamRunId: 'old-run-1102',
+      opKey: 'k-old-1102',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      targetScope: 'shared',
+      title: '旧可选提案',
+      summary: '旧',
+      untrustedContext: false,
+      targetFile: 'shared/MEMORY.md',
+      lineText: '旧内容',
+    }
+    const decision: GrowthProposalRecord = { ...old, id: 'gp-decision-1102', attention: 'decision', dreamRunId: 'old-decision-run', opKey: 'k-decision-1102' }
+    const applied: GrowthProposalRecord = { ...old, id: 'gp-applied-1102', status: 'applied', attention: 'decision', dreamRunId: 'old-applied-run', opKey: 'k-applied-1102' }
+    saveGrowthProposals(h.dataDir, [old, decision, applied])
+    const req = await h.dream.requestDream('manual', { force: true })
+    await req.runPromise
+    const loaded = loadGrowthProposals(h.dataDir)
+    expect(loaded.kind).toBe('ok')
+    if (loaded.kind !== 'ok') return
+    expect(loaded.value.find(p => p.id === old.id)?.status).toBe('superseded')
+    expect(loaded.value.find(p => p.id === decision.id)?.status).toBe('pending')
+    expect(loaded.value.find(p => p.id === applied.id)?.status).toBe('applied')
+  }, 30_000)
 })
 
 describe('Round-4 R5 host: invalid DREAM output does not advance the source watermark (BUG-811)', () => {

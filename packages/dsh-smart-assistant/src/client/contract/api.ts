@@ -418,7 +418,7 @@ export class CabinetClientStore {
   openSeatDirect(seatId: string): Promise<string> { return this.postRef<{ sessionId: string }>('seat-direct', { seatId }).then(r => r.sessionId) }
   resolveMemoryProposal(
     id: string,
-    action: 'confirm' | 'revert' | 'dismiss',
+    action: 'confirm' | 'revert' | 'dismiss' | 'forget',
     confirmUntrusted = false,
     confirmConfidential = false,
   ): Promise<{ conflictQueued?: boolean }> {

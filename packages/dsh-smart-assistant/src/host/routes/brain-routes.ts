@@ -241,8 +241,8 @@ function openEditableBrainTarget(
 export async function handleMemoryProposal(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const parsed = await readIdAndActionBody(
     request,
-    ['confirm', 'revert', 'dismiss'] as const,
-    'action must be confirm, revert, or dismiss.',
+    ['confirm', 'revert', 'dismiss', 'forget'] as const,
+    'action must be confirm, revert, dismiss, or forget.',
   )
   if (!parsed.ok) return parsed.response
   const { id: proposalId, action, body } = parsed
@@ -373,6 +373,35 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
           }
         }
       }
+    } else if (action === 'forget') {
+      if (target.status !== 'applied') {
+        return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)
+      }
+      const linkedApply = facade?.findCommittedApplyForProposal(target.id)
+      if (facade !== undefined && linkedApply === undefined) {
+        return jsonRes({
+          ok: false,
+          error: `Proposal ${target.id} has no committed apply record; refusing to delete memory without a ledger.`,
+        }, 409)
+      }
+      const boundary = openBrainBoundary(host, true)
+      if (boundary.kind !== 'ok') {
+        return jsonRes({ ok: false, error: 'memory storage unavailable.' }, boundary.kind === 'escaped' ? 403 : 500)
+      }
+      const read = readBrainFile(boundary, canonicalKey)
+      if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+      const current = read.kind === 'absent' ? '' : read.content
+      const reverted = revertMemoryBullet(current, target.bullet)
+      if (!reverted.removed) {
+        return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to forget.` }, 409)
+      }
+      const written = await writeBrainFile(boundary, canonicalKey, reverted.nextText)
+      if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+      if (facade !== undefined && linkedApply !== undefined && !facade.retireCommittedApplyLocked(linkedApply.opId)) {
+        return jsonRes({ ok: false, error: `Apply record ${linkedApply.opId} is no longer committed.` }, 409)
+      }
+      host.recordMemoryChange(`Forgot from ${canonicalKey}: ${target.bullet}`, changeScope)
+      updated = { ...target, status: 'reverted' }
     } else if (action === 'revert') {
       if (target.status !== 'applied') {
         return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)

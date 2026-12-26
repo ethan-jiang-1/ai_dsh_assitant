@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-27
 source: audit
@@ -8,7 +8,7 @@ classes: [M7, M8]
 
 # BUG-1116：DREAM 详情无请求序号守卫，旧 getDreamDetails 响应可覆盖新一轮状态
 
-> 严重级别：P1｜发现：2026-12-27（audit）｜状态：排查中
+> 严重级别：P1｜发现：2026-12-27（audit）｜状态：已修 ｜ 审查：agent — fresh-context 对抗复核补测后 PASS（同厂商）｜ 去向：none
 
 ## 抓法
 - 静态审计（2026-12-27）：读 `client/panels/dream-tab.tsx:144-170` 的 refreshDetails / effect；对照 reader 的 `delivReqRef` seq 与 BUG-1058 KB 搜索的 seq 修法（同类）。
@@ -33,3 +33,17 @@ classes: [M7, M8]
 ## 修复方案（候选，未选定）
 - 方案 A：给 refreshDetails 加 `detailsSeqRef`（或 AbortController）——每次自增，then 里只比当前 seq。
 - 方案 B：像 reader 一样用 unmount + request id；同时去掉「effect 重跑就 aliveRef=true」的假活。
+
+## 修好定义
+- 值域：并发 `refreshDetails` 的旧成功响应 / 旧错误响应晚到时都不得更新 details、loading 或 loadErr；unmount 后响应仍被忽略；每次新请求 seq 单调递增。
+- 表示：用 `detailsSeqRef` 作为唯一新鲜度判据；`aliveRef` 只负责 unmount。
+- 时序：慢的第一次 `getDreamDetails` 未回 → 新 state 触发第二次请求 → 第二次先回并显示新 runs → 第一次旧响应后到 → 页面仍保持新 runs，不回滚。
+- 相反证据：`tests/client/dream-tab.spec.ts` 既有 7 状态与 actions 测试保持；新增 `a stale getDreamDetails response cannot overwrite a newer refresh (BUG-1116)`。
+- 升维：`aliveRef` 只区分 mounted/unmounted，无法区分同组件多轮请求；必须给每次 refresh 分配序号，成功和错误分支都校验。
+- L1重构：`refreshDetails` 引入 `detailsSeqRef` 自增序号，then / reject 都以 `seq === detailsSeqRef.current` 为门。
+
+## 修复关联
+- 改动：`src/client/panels/dream-tab.tsx` 的 `refreshDetails` 每次自增 `detailsSeqRef`，成功与失败回调都校验 `seq === detailsSeqRef.current`；`aliveRef` 只保留 unmount 守卫。
+- 红：`pnpm exec tsx checks/test/run.ts tests/client/dream-tab.spec.ts` → 新增 BUG-1116 用例失败（旧响应晚到覆盖新 runs，新 run 消失）。
+- 绿：同命令 → 4 passed，含 `a stale getDreamDetails response cannot overwrite a newer refresh (BUG-1116)` 与 `a stale getDreamDetails error cannot surface over a newer successful refresh (BUG-1116)`。
+- 兄弟面：既有 7 状态 / actions / needs_attention 测试保持；其他 `getDreamDetails` 调用只有此面板。

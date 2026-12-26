@@ -29,16 +29,11 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-1098](BUG-1098-memhub-forget-after-edit-resurrects-old-line.md) | P1 | e2e | 排查中 | 行内 edit 生成 applied proposal 后，忘掉同名条走 proposal revert 恢复 beforeSnapshot（旧文本），不是删除当前条 |
-| [BUG-1102](BUG-1102-dream-supersede-optional-growth-not-persisted.md) | P1 | audit | 排查中 | nextGp.length === existingGp.length 且无新发布时跳过 saveGrowthProposals，只改了 status 的 supersede 丢失 |
-| [BUG-1103](BUG-1103-dream-queued-force-dropped.md) | P1 | audit | 排查中 | pendingRequest 不存 force；active 结束后以无 force 的 manual 再评估 due，fingerprint 未变即 skipped |
 | [BUG-1105](BUG-1105-bulk-confirm-all-409-when-every-answer-filled.md) | P1 | audit | 排查中 | 循环逐项 answer 后无条件再发零项 bulk answer；宿主对 pendingItems 为 0 抛 409，成功动作以错误 toast 收场 |
-| [BUG-1107](BUG-1107-playbooks-stale-after-skill-approval.md) | P1 | audit | 排查中 | skillsState 只在 idle 时加载；审批路径只在 lens==='playbooks' 时 loadSkills，切过去不刷新 |
 | [BUG-1108](BUG-1108-ambient-dock-action-error-sets-board-load-error.md) | P1 | audit | 排查中 | AmbientDock.run 的 catch 调 store.setError；board/progress 的 state.error 被当数据加载失败展示，直到下一轮轮询 |
 | [BUG-1109](BUG-1109-relocate-post-success-panel-guard-is-disposed.md) | P2 | audit | 排查中 | then 里先 stopGuard?.() 再把它赋回 relocStopRef 并 setTimeout 调用；已退订的订阅不会重新生效 |
 | [BUG-1114](BUG-1114-default-reader-open-misattributes-readme-receipt-to-primary-file.md) | P1 | audit | 排查中 | reqFile 未传时 activeFileName undefined，BUG-909 的文件名对账被绕过；bundle.primaryFile 是另一份 md 却显示 README 的 host-recomputed 行 |
 | [BUG-1115](BUG-1115-reader-reopen-resets-selected-subfile.md) | P1 | audit | 排查中 | navigation.revision 变化时 loadDeliverable(tgt.dir,tgt) 不传当前文件；sameSnapshot 因 primaryFile 不同为 false → 清 sourceLines/activeFactId |
-| [BUG-1116](BUG-1116-dream-details-stale-response-overwrites-newer.md) | P1 | audit | 排查中 | refreshDetails 只看 aliveRef，而 effect 重跑时 aliveRef 又设 true；前一次在途 GET 晚到会把 running 状态回滚 |
 | [BUG-1117](BUG-1117-reader-golden-double-click-cancels-mark.md) | P1 | audit | 排查中 | reader-tab 的 toggleReaderGolden/表头按钮没接收 busy；服务端 toggle-golden 是真翻转，两次 POST 都成功 |
 | [BUG-1118](BUG-1118-header-awaiting-pill-always-shown-with-sidebar-expanded.md) | P1 | e2e | 排查中 | isPrimaryMain 分支无条件渲染 collapsedPill；无 sidebar-collapsed 门；与左栏「手头的事」计数重复 |
 | [BUG-1120](BUG-1120-desk-relocate-noop-reports-six-step-success.md) | P1 | audit | 排查中 | deskOp 忽略 noop:true，仍把 relocate.state 设 done；cabinet-panel 渲染 6 步搬家完成提示与迁移详情 |
