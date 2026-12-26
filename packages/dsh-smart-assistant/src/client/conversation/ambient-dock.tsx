@@ -65,11 +65,9 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const run = (work: Promise<unknown>): void => {
       lock(() => {
         setDockErr(undefined)
-        store.setError(undefined)
         return work.catch((e: unknown) => {
           const m = fmtErr(e, lang)
           setDockErr(m)
-          store.setError(m)
         })
       })
     }
@@ -151,7 +149,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
             role="alert"
           >
             <span className={styles.dockTxt} title={dockErr}>{NIcon('Warning', 14)}{dockErr}</span>
-            {dBtn('×', () => { setDockErr(undefined); store.setError(undefined) }, 'dsha-dock-error-close', { ghost: true, aria: t('关闭提示', 'Dismiss') })}
+            {dBtn('×', () => { setDockErr(undefined) }, 'dsha-dock-error-close', { ghost: true, aria: t('关闭提示', 'Dismiss') })}
           </span>
         ) : null}
         {topConflict ? pill(

@@ -13,7 +13,7 @@ import {
   CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, decodeReaderResource, encodeReaderResource, openDeliverableInReader,
   openRightTabForSession, RESOURCE_PREFIX, type ReaderOpenParams,
 } from '../contract/navigation'
-import { cabBetween as between, cabCard as card, rdrBtn, smBtn, toastOk, toastWarn } from '../contract/primitives'
+import { cabBetween as between, cabCard as card, rdrBtn, smBtn, toastOk, toastWarn, useBusyLock } from '../contract/primitives'
 import { mountedSid } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './reader.module.css'
@@ -74,10 +74,19 @@ export function createReaderTabBody(
       scriptLines: [],
       sourceLines: [],
     }))
+    const [busy, lock] = useBusyLock()
+    const liveRef = useRef(live)
+    liveRef.current = live
+    const selectedFileRef = useRef<{ readonly dir: string; readonly file: string } | undefined>(undefined)
     const sourceReqRef = useRef(0)
     const delivReqRef = useRef(0)
 
-    const loadDeliverable = (dir: string, tgt: ReaderTarget, file?: string): void => {
+    const loadDeliverable = (
+      dir: string,
+      tgt: ReaderTarget,
+      file?: string,
+      opts?: { readonly keepBundleOnError?: boolean },
+    ): void => {
       const rid = ++delivReqRef.current
       void store.readDeliverable(dir, file).then(({ bundle, scriptFile, scriptContent, verification }) => {
         if (delivReqRef.current !== rid) return
@@ -118,9 +127,17 @@ export function createReaderTabBody(
       }, (err: unknown) => {
         if (delivReqRef.current !== rid) return
         const msg = fmtErr(err, lang)
-        if (file != null) {
+        if (file != null && opts?.keepBundleOnError === true) {
           setLive(prev => (prev.bundle != null && prev.bundle.dir === dir
-            ? { ...prev, error: msg, retryFile: file }
+            ? {
+              ...prev,
+              error: msg,
+              retryFile: file,
+              verificationHeader: undefined,
+              verificationRows: undefined,
+              verificationTrust: undefined,
+              verificationTrustReason: undefined,
+            }
             : { target: tgt, scriptLines: [], sourceLines: [], error: msg, retryFile: file }))
           return
         }
@@ -139,7 +156,11 @@ export function createReaderTabBody(
       const tgt = latest.current.target
       if (tgt == null || tgt.dir === '') return undefined
       setLive(prev => prev.target.dir === tgt.dir ? prev : { target: tgt, scriptLines: [], sourceLines: [] })
-      latest.current.loadDeliverable(tgt.dir, tgt)
+      if (selectedFileRef.current !== undefined && selectedFileRef.current.dir !== tgt.dir) selectedFileRef.current = undefined
+      const currentFile = selectedFileRef.current?.dir === tgt.dir
+        ? selectedFileRef.current.file
+        : liveRef.current.bundle?.dir === tgt.dir ? liveRef.current.bundle.primaryFile : undefined
+      latest.current.loadDeliverable(tgt.dir, tgt, currentFile)
       return () => { delivReqRef.current += 1 }
     }, [targetDir, tab.navigation.revision, latest])
     useEffect(() => () => { sourceReqRef.current += 1 }, [])
@@ -186,14 +207,14 @@ export function createReaderTabBody(
     const delivMeta = state.deliverables.find(d => d.dir === target.dir)
     const goldenActive = (state.growthTelemetry?.goldenDeliverables ?? []).some(g => g.dir === target.dir)
     const toggleReaderGolden = (): void => {
-      void store.growthOp({
+      lock(() => store.growthOp({
         action: 'toggle-golden',
         dir: target.dir,
         title: target.title,
         ...(delivMeta?.authorSeatId ? { seatId: delivMeta.authorSeatId } : {}),
       }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }, (e: unknown) => {
         toastWarn(fmtErr(e, lang))
-      })
+      }))
     }
 
     return (
@@ -206,15 +227,22 @@ export function createReaderTabBody(
               if (citation != null) loadSource(citation, factId)
             },
             onOpenCitation: (citation) => { loadSource(citation) },
-            onSelectFile: (f) => { loadDeliverable(target.dir, target, f) },
+            onSelectFile: (f) => {
+              selectedFileRef.current = { dir: target.dir, file: f }
+              loadDeliverable(target.dir, target, f, { keepBundleOnError: true })
+            },
             onClose: () => { setTargetCache(targetKey); tab.actions.close() },
-            onRetry: () => { loadDeliverable(target.dir, target, live.retryFile ?? live.bundle?.primaryFile) },
+            onRetry: () => {
+              loadDeliverable(target.dir, target, live.retryFile ?? live.bundle?.primaryFile, {
+                keepBundleOnError: live.retryFile != null,
+              })
+            },
           }),
           headerExtra: smBtn(
             'ghost',
             goldenActive ? t('★ 已设为范例', '★ Golden benchmark') : t('☆ 设为范例', '☆ Mark golden'),
             toggleReaderGolden,
-            { 'data-testid': `dsha-reader-golden-${target.dir}` },
+            { 'data-testid': `dsha-reader-golden-${target.dir}`, disabled: busy },
           ),
         }}
         wide={sidebar.fullscreen}
@@ -237,6 +265,7 @@ export function createRightSidebarGuide(
 ): (props: { sessionId?: string; useTabInfo?: () => SidebarRightTabInfo }) => ReactElement {
   return function CabinetRightGuide({ sessionId, useTabInfo }) {
     const [lang, t] = useT()
+    const [goldenBusy, lockGolden] = useBusyLock()
     const state = useCabinetState(store)
     const tabInfo = useTabInfo?.()
     const latestState = useLatest(state)
@@ -323,13 +352,17 @@ export function createRightSidebarGuide(
                 golden: {
                   active: goldenDirs.has(item.dir),
                   testId: `dsha-guide-golden-${item.dir}`,
+                  busy: goldenBusy,
                   onToggle: () => {
-                    void store.growthOp({
+                    lockGolden(() => store.growthOp({
                       action: 'toggle-golden',
                       dir: item.dir,
                       title: item.title,
                       ...(item.authorSeatId ? { seatId: item.authorSeatId } : {}),
-                    }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }, (err: unknown) => { toastWarn(fmtErr(err, lang)) })
+                    }).then(
+                      () => { toastOk(t('已更新范例标记', 'Updated golden marker')) },
+                      (err: unknown) => { toastWarn(fmtErr(err, lang)) },
+                    ))
                   },
                 },
               }))}

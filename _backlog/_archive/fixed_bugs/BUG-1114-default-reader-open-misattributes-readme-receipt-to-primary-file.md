@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-27
 source: audit
@@ -8,7 +8,7 @@ classes: [M2, M8]
 
 # BUG-1114：默认打开多文件交付时，把 README 的宿主复算收据盖到另一份 primary 文件上
 
-> 严重级别：P1｜发现：2026-12-27（audit）｜状态：排查中
+> 严重级别：P1｜发现：2026-12-27（audit）｜状态：已修 ｜ 审查：agent — fresh-context 对抗复核补测后 PASS（同厂商）｜ 去向：none
 
 ## 抓法
 - 静态审计（2026-12-27）：读 `host/routes/deliverable-routes.ts:369-388`、`host/host-fs-gateway.ts:414-434` 的 `readMatchingHostVerificationReceipt`，`core/verify/reader.ts:146-149` 的 primaryFile 选择；对照 `docs/contracts/product.md` P3「仅对宿主复算通过的记录展示绿色系统复算表」、BUG-909 的「never stamp a receipt recorded for README.md onto a different file」。
@@ -35,3 +35,17 @@ classes: [M2, M8]
 - 方案 A：default open 时让 activeFileName = bundle.primaryFile；这样 BUG-909 的 parity 生效。若需 README badge，就另给 README 单独绿标（别盖章到正文）。
 - 方案 B：receipt 结果附带 fileName 并在 UI 只当「README 的 receipt」展示，而不是当前文件的 verification。
 - 需回归 `verify-receipts.spec.ts` 的 default open 缺口。
+
+## 修好定义
+- 值域：多文件交付包中 README 有 receipt、primaryFile 为另一份 md → 默认 open（无 `file`）不返回 README 的 verification；显式 `?file=README.md` 仍返回 receipt；显式 `?file=appendix-draft.md` 无 receipt；单 README 包的默认 open 仍返回 receipt。
+- 表示：active file = `reqFile ?? bundle.primaryFile`；parity 以当前实际文件名为准；交付列表的 bundle 级 verified 徽标保持。
+- 时序：verify README → 添加 appendix（primary 变成 appendix）→ 默认打开无绿色复算表；切到 README 才显示；重新加载保持。
+- 相反证据：`tests/host/verify-receipts.spec.ts` 的显式 `?file=` 用例与 `listDeliverableBundles` bundle 徽标用例保留；新增默认 open 断言（多文件不盖章、单 README 仍盖章）。
+- 升维：默认 open 必须把实际 active file 交给 parity 检查，不能以 undefined 绕过 BUG-909；list view 的 bundle 级徽标与文件级正文是两种投影。
+- L1重构：`handleDeliverable` 把 `reqFile ?? bundle.primaryFile` 作为 activeFileName 传给 `parseDeliverableVerification`，文件身份只从这一处取。
+
+## 修复关联
+- 改动：`src/host/routes/deliverable-routes.ts` 的 `handleDeliverable` 把 `reqFile ?? bundle.primaryFile` 传给 `parseDeliverableVerification` 的 activeFileName。
+- 红：`pnpm exec tsx checks/test/run.ts tests/host/verify-receipts.spec.ts` → 新增默认 open 断言失败（appendix primary 仍拿到 README 的 host-recomputed receipt）。
+- 绿：同命令 → 5 passed，含 `handleDeliverable does not stamp README.md host-recomputed receipt onto another unverified file in the same dir` 中新增的默认 open 断言（多文件无 receipt；单 README 默认 open 仍 host-recomputed）。
+- 兄弟面：显式 `?file=README.md` / `?file=appendix-draft.md` 与 `listDeliverableBundles` bundle 级 verified 徽标测试保持绿；`parseDeliverableVerification` 签名未变。

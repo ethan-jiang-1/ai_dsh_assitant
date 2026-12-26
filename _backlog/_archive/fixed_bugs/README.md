@@ -391,6 +391,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1103](BUG-1103-dream-queued-force-dropped.md) | pendingRequest 不存 force；queued force 丢失，due 评估退化为 unchanged_since_last_run（manual bypass 仍会启动） | 2026-12-27 |
 | [BUG-1107](BUG-1107-playbooks-stale-after-skill-approval.md) | skillsState 只在 idle 时加载；审批路径只在 lens==='playbooks' 时 loadSkills，切过去不刷新 | 2026-12-27 |
 | [BUG-1116](BUG-1116-dream-details-stale-response-overwrites-newer.md) | refreshDetails 只看 aliveRef，而 effect 重跑时 aliveRef 又设 true；前一次在途 GET 晚到会把 running 状态回滚 | 2026-12-27 |
+| [BUG-1108](BUG-1108-ambient-dock-action-error-sets-board-load-error.md) | AmbientDock.run 的 catch 调 store.setError；board/progress 的 state.error 被当数据加载失败展示，直到下一轮轮询 | 2026-12-27 |
+| [BUG-1114](BUG-1114-default-reader-open-misattributes-readme-receipt-to-primary-file.md) | reqFile 未传时 activeFileName undefined，BUG-909 的文件名对账被绕过；bundle.primaryFile 是另一份 md 却显示 README 的 host-recomputed 行 | 2026-12-27 |
+| [BUG-1115](BUG-1115-reader-reopen-resets-selected-subfile.md) | navigation.revision 变化时 loadDeliverable(tgt.dir,tgt) 不传当前文件；sameSnapshot 因 primaryFile 不同为 false → 清 sourceLines/activeFactId | 2026-12-27 |
+| [BUG-1117](BUG-1117-reader-golden-double-click-cancels-mark.md) | reader-tab 的 toggleReaderGolden/表头按钮没接收 busy；服务端 toggle-golden 是真翻转，两次 POST 都成功 | 2026-12-27 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

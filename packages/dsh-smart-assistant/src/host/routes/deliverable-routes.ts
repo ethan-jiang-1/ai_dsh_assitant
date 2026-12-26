@@ -366,8 +366,8 @@ export function handleDeliverable(host: CabinetHostService, request: Request): R
   const fullReadmeContent = bundle.readmeContent === undefined
     ? undefined
     : readFullBundleText(host.deskDir, dir, 'README.md', bundle.readmeContent)
-  // Explicit `?file=` requests strictly enforce receipt fileName parity (`BUG-909`); default bundle
-  // opens pass `reqFile` (`undefined`) so multi-markdown bundles retain a verified README.md badge.
+  // BUG-909 / BUG-1114: the active file is reqFile when explicitly selected, otherwise the
+  // bundle's actual primaryFile. Receipt parity must see the file whose text is being shown.
   const verification = parseDeliverableVerification(
     host.dataDir,
     host.deskDir,
@@ -375,7 +375,7 @@ export function handleDeliverable(host: CabinetHostService, request: Request): R
     bundle.files,
     fullPrimaryText,
     fullReadmeContent,
-    reqFile,
+    reqFile ?? bundle.primaryFile,
   )
   return jsonRes({
     ok: true,

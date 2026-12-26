@@ -30,11 +30,7 @@
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
 | [BUG-1105](BUG-1105-bulk-confirm-all-409-when-every-answer-filled.md) | P1 | audit | 排查中 | 循环逐项 answer 后无条件再发零项 bulk answer；宿主对 pendingItems 为 0 抛 409，成功动作以错误 toast 收场 |
-| [BUG-1108](BUG-1108-ambient-dock-action-error-sets-board-load-error.md) | P1 | audit | 排查中 | AmbientDock.run 的 catch 调 store.setError；board/progress 的 state.error 被当数据加载失败展示，直到下一轮轮询 |
 | [BUG-1109](BUG-1109-relocate-post-success-panel-guard-is-disposed.md) | P2 | audit | 排查中 | then 里先 stopGuard?.() 再把它赋回 relocStopRef 并 setTimeout 调用；已退订的订阅不会重新生效 |
-| [BUG-1114](BUG-1114-default-reader-open-misattributes-readme-receipt-to-primary-file.md) | P1 | audit | 排查中 | reqFile 未传时 activeFileName undefined，BUG-909 的文件名对账被绕过；bundle.primaryFile 是另一份 md 却显示 README 的 host-recomputed 行 |
-| [BUG-1115](BUG-1115-reader-reopen-resets-selected-subfile.md) | P1 | audit | 排查中 | navigation.revision 变化时 loadDeliverable(tgt.dir,tgt) 不传当前文件；sameSnapshot 因 primaryFile 不同为 false → 清 sourceLines/activeFactId |
-| [BUG-1117](BUG-1117-reader-golden-double-click-cancels-mark.md) | P1 | audit | 排查中 | reader-tab 的 toggleReaderGolden/表头按钮没接收 busy；服务端 toggle-golden 是真翻转，两次 POST 都成功 |
 | [BUG-1118](BUG-1118-header-awaiting-pill-always-shown-with-sidebar-expanded.md) | P1 | e2e | 排查中 | isPrimaryMain 分支无条件渲染 collapsedPill；无 sidebar-collapsed 门；与左栏「手头的事」计数重复 |
 | [BUG-1120](BUG-1120-desk-relocate-noop-reports-six-step-success.md) | P1 | audit | 排查中 | deskOp 忽略 noop:true，仍把 relocate.state 设 done；cabinet-panel 渲染 6 步搬家完成提示与迁移详情 |
 

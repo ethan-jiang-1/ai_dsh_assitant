@@ -68,6 +68,10 @@ describe('Round-4 R4 verify host receipts', () => {
     expect(right.isError).toBe(false)
     expect((right.value as { ok: boolean }).ok).toBe(true)
     expect(readMatchingHostVerificationReceipt(h.host.dataDir, 'deliverables/r4-unitbug', markdown)).toBeDefined()
+
+    const singleDefault = handleDeliverable(h.host, new Request('http://local/api/cabinet.deliverable?dir=deliverables/r4-unitbug'))
+    const singleJson = await singleDefault.json() as { verification?: { trust?: string } }
+    expect(singleJson.verification?.trust).toBe('host-recomputed')
   })
 
   it('a >262,144-char deliverable still lists as host-recomputed after the host receipt is signed', async () => {
@@ -139,6 +143,12 @@ describe('Round-4 R4 verify host receipts', () => {
     const draftResp = handleDeliverable(h.host, new Request('http://local/api/cabinet.deliverable?dir=deliverables/r6-909&file=appendix-draft.md'))
     const draftJson = await draftResp.json() as { verification?: { trust?: string } }
     expect(draftJson.verification).toBeUndefined()
+
+    // Default open (no ?file=) must use the actual primary file for receipt parity.
+    const defaultResp = handleDeliverable(h.host, new Request('http://local/api/cabinet.deliverable?dir=deliverables/r6-909'))
+    const defaultJson = await defaultResp.json() as { bundle?: { primaryFile?: string }; verification?: { trust?: string } }
+    expect(defaultJson.bundle?.primaryFile).toBe('appendix-draft.md')
+    expect(defaultJson.verification).toBeUndefined()
 
     // Normal-path regression: listDeliverableBundles keeps the verified badge on multi-markdown bundles.
     const listed = listDeliverableBundles(h.host.dataDir, h.host.deskDir, h.host.getManifest().seats)

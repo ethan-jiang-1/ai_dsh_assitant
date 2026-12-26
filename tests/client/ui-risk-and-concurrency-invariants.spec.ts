@@ -490,6 +490,266 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     unmountToast()
   })
 
+  it('a dock action error stays local and never sets the global load error (BUG-1108)', async () => {
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes(baseState({
+          memoryProposals: [{
+            id: 'mp-1108', targetFile: 'USER.md', bullet: '新规则', origin: 'user-explicit',
+            untrustedContext: false, status: 'pending', createdAt: '2026-12-27T00:00:00Z', sessionId: 's-1',
+          }],
+        }))
+      }
+      if (url === 'api/cabinet.memory-proposal' && init?.method === 'POST') {
+        return jsonRes({ ok: true, conflictQueued: true })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Dock = createAmbientDock({ layout: { selectPanel: () => {} } } as never, store)
+    const view = render(React.createElement(Dock, { sessionId: 's-1' }))
+    fireEvent.click(view.getByTestId('dsha-dock-mem-confirm'))
+    await waitFor(() => { expect(view.getByTestId('dsha-dock-error')).toBeTruthy() })
+    expect(store.getSnapshot().error).toBeUndefined()
+    // A genuine load error must survive closing the local dock error.
+    store.setError('load failed')
+    fireEvent.click(view.getByTestId('dsha-dock-error-close'))
+    expect(store.getSnapshot().error).toBe('load failed')
+    view.unmount()
+  })
+
+  it('reopening the same deliverable keeps the selected subfile and active citation (BUG-1115)', async () => {
+    const fileCalls: Array<string | undefined> = []
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes(baseState({
+          deliverables: [{ dir: 'd-1115', title: 'Multi', files: ['memo.md', 'README.md'], updatedAt: '2026-12-27T00:00:00Z' }],
+        }))
+      }
+      if (url.startsWith('api/cabinet.deliverable')) {
+        const file = new URL(`http://local/${url}`).searchParams.get('file') ?? undefined
+        fileCalls.push(file)
+        const primary = file ?? 'memo.md'
+        const readme = '# README selected\n\n## 事实\n- Fact A (`a.txt:L1`)\n'
+        return jsonRes({
+          ok: true,
+          bundle: {
+            dir: 'd-1115',
+            primaryFile: primary,
+            primaryContent: primary === 'README.md' ? readme : '# Memo primary\n',
+            readmeContent: primary === 'README.md' ? undefined : readme,
+            files: ['memo.md', 'README.md'],
+          },
+        })
+      }
+      if (url.startsWith('api/cabinet.source')) {
+        return jsonRes({ ok: true, path: 'a.txt', content: 'line 1', truncated: false })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    let revision = 1
+    const Reader = createReaderTabBody(store)
+    const tabInfo = () => ({
+      sidebar: { fullscreen: true },
+      tab: { id: 't-1115', contentId: undefined, navigation: { revision, params: { dir: 'd-1115', title: 'Multi' } } },
+    })
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-files')).toBeTruthy() })
+    fireEvent.click(view.getByTestId('dsha-reader-file-README.md'))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-fact-fact-0')).toBeTruthy() })
+    fireEvent.click(view.getByTestId('dsha-reader-fact-fact-0'))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-src-code').textContent).toContain('line 1') })
+
+    revision = 2
+    view.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    await waitFor(() => { expect(fileCalls.length).toBeGreaterThanOrEqual(3) })
+    expect(fileCalls.at(-1)).toBe('README.md')
+    expect(view.getByTestId('dsha-reader-fact-fact-0')).toBeTruthy()
+    expect(view.getByTestId('dsha-reader-src-code').textContent).toContain('line 1')
+    view.unmount()
+  })
+
+  it('a same-target reader reload failure wipes stale facts, source and verification (BUG-1115)', async () => {
+    let failRead = false
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes(baseState({
+          deliverables: [{ dir: 'd-1115e', title: 'Multi', files: ['memo.md'], updatedAt: '2026-12-27T00:00:00Z' }],
+        }))
+      }
+      if (url.startsWith('api/cabinet.deliverable')) {
+        if (failRead) return jsonRes({ ok: false, error: 'Read failed' }, 500)
+        return jsonRes({
+          ok: true,
+          bundle: {
+            dir: 'd-1115e', primaryFile: 'memo.md',
+            primaryContent: '# Memo\n\n## 事实\n- Fact A (`a.txt:L1`)\n', files: ['memo.md'],
+          },
+          verification: { trust: 'host-recomputed', header: 'Verified', rows: [{ label: 'Sum', value: 'OK', ok: true }] },
+        })
+      }
+      if (url.startsWith('api/cabinet.source')) {
+        return jsonRes({ ok: true, path: 'a.txt', content: 'line 1', truncated: false })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    let revision = 1
+    const Reader = createReaderTabBody(store)
+    const tabInfo = () => ({
+      sidebar: { fullscreen: true },
+      tab: { id: 't-1115e', contentId: undefined, navigation: { revision, params: { dir: 'd-1115e', title: 'Multi' } } },
+    })
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-fact-fact-0')).toBeTruthy() })
+    fireEvent.click(view.getByTestId('dsha-reader-fact-fact-0'))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-src-code').textContent).toContain('line 1') })
+
+    failRead = true
+    revision = 2
+    view.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-error')).toBeTruthy() })
+    expect(view.queryByTestId('dsha-reader-verification-head')).toBeNull()
+    expect(view.queryByTestId('dsha-reader-fact-fact-0')).toBeNull()
+    expect(view.queryByTestId('dsha-reader-src-code')).toBeNull()
+    view.unmount()
+  })
+
+  it('in-flight subfile selection survives a same-target revision reload (BUG-1115)', async () => {
+    const calls: Array<string | undefined> = []
+    const pending: Array<(res: Response) => void> = []
+    let readmeReads = 0
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes(baseState({
+          deliverables: [{ dir: 'd-1115r', title: 'Multi', files: ['memo.md', 'README.md'], updatedAt: '2026-12-27T00:00:00Z' }],
+        }))
+      }
+      if (url.startsWith('api/cabinet.deliverable')) {
+        const file = new URL(`http://local/${url}`).searchParams.get('file') ?? undefined
+        calls.push(file)
+        if (file === 'README.md') {
+          readmeReads += 1
+          if (readmeReads >= 1) {
+            return new Promise<Response>((resolve) => { pending.push(resolve) })
+          }
+        }
+        return jsonRes({
+          ok: true,
+          bundle: {
+            dir: 'd-1115r', primaryFile: file ?? 'memo.md',
+            primaryContent: file === 'README.md' ? '# README selected\n' : '# Memo primary\n',
+            files: ['memo.md', 'README.md'],
+          },
+        })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    let revision = 1
+    const Reader = createReaderTabBody(store)
+    const tabInfo = () => ({
+      sidebar: { fullscreen: true },
+      tab: { id: 't-1115r', contentId: undefined, navigation: { revision, params: { dir: 'd-1115r', title: 'Multi' } } },
+    })
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-files')).toBeTruthy() })
+    fireEvent.click(view.getByTestId('dsha-reader-file-README.md'))
+    await waitFor(() => { expect(pending).toHaveLength(1) })
+
+    revision = 2
+    view.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    await waitFor(() => { expect(calls.filter(f => f === 'README.md').length).toBeGreaterThanOrEqual(2) })
+    await waitFor(() => { expect(pending).toHaveLength(2) })
+    const readmeResponses = () => jsonRes({
+      ok: true,
+      bundle: { dir: 'd-1115r', primaryFile: 'README.md', primaryContent: '# README selected\n', files: ['memo.md', 'README.md'] },
+    })
+    pending[1]!(readmeResponses())
+    await waitFor(() => { expect(view.container.textContent).toContain('README selected') })
+    await act(async () => {
+      pending[0]!(jsonRes({
+        ok: true,
+        bundle: { dir: 'd-1115r', primaryFile: 'memo.md', primaryContent: '# Memo primary\n', files: ['memo.md', 'README.md'] },
+      }))
+      await Promise.resolve()
+    })
+    expect(view.container.textContent).toContain('README selected')
+    view.unmount()
+  })
+
+  it('rapid double-click on the reader golden button sends only one toggle request (BUG-1117)', async () => {
+    let resolveGrowth: ((res: Response) => void) | undefined
+    const growthPosts: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes(baseState({
+          deliverables: [{ dir: 'd-1117', title: 'Memo', files: ['memo.md'], updatedAt: '2026-12-27T00:00:00Z' }],
+          growthTelemetry: { schemaVersion: 1, skills: {}, knowledge: {}, memories: {}, goldenDeliverables: [], knowledgeGaps: [] },
+        }))
+      }
+      if (url.startsWith('api/cabinet.deliverable')) {
+        return jsonRes({ ok: true, bundle: { dir: 'd-1117', primaryFile: 'memo.md', primaryContent: '# Memo\n', files: ['memo.md'] } })
+      }
+      if (url === 'api/cabinet.growth') {
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+        growthPosts.push(body)
+        if (body.action === 'toggle-golden') return new Promise<Response>((resolve) => { resolveGrowth = resolve })
+        return jsonRes({ ok: true })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Reader = createReaderTabBody(store)
+    const tabInfo = () => ({
+      sidebar: { fullscreen: true },
+      tab: { id: 't-1117', contentId: undefined, navigation: { revision: 1, params: { dir: 'd-1117', title: 'Memo' } } },
+    })
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    await waitFor(() => { expect(view.getByTestId('dsha-reader-golden-d-1117')).toBeTruthy() })
+    const button = view.getByTestId('dsha-reader-golden-d-1117') as HTMLButtonElement
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await waitFor(() => { expect(growthPosts.filter(p => p.action === 'toggle-golden')).toHaveLength(1) })
+    expect(button.disabled).toBe(true)
+    resolveGrowth!(jsonRes({ ok: true }))
+    await waitFor(() => { expect(button.disabled).toBe(false) })
+    view.unmount()
+  })
+
+  it('rapid double-click on the guide golden button also sends only one toggle request (BUG-1117)', async () => {
+    let resolveGrowth: ((res: Response) => void) | undefined
+    const growthPosts: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.state')) {
+        return jsonRes(baseState({
+          deliverables: [{ dir: 'd-1117g', title: 'Memo', files: ['memo.md'], updatedAt: '2026-12-27T00:00:00Z' }],
+          growthTelemetry: { schemaVersion: 1, skills: {}, knowledge: {}, memories: {}, goldenDeliverables: [], knowledgeGaps: [] },
+        }))
+      }
+      if (url === 'api/cabinet.growth') {
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+        growthPosts.push(body)
+        if (body.action === 'toggle-golden') return new Promise<Response>((resolve) => { resolveGrowth = resolve })
+        return jsonRes({ ok: true })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Guide = createRightSidebarGuide({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Guide, { sessionId: 's-1' }))
+    await waitFor(() => { expect(view.getByTestId('dsha-guide-golden-d-1117g')).toBeTruthy() })
+    const button = view.getByTestId('dsha-guide-golden-d-1117g') as HTMLButtonElement
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await waitFor(() => { expect(growthPosts.filter(p => p.action === 'toggle-golden')).toHaveLength(1) })
+    expect(button.disabled).toBe(true)
+    resolveGrowth!(jsonRes({ ok: true }))
+    await waitFor(() => { expect(button.disabled).toBe(false) })
+    view.unmount()
+  })
+
   it('AmbientDock and MemoryHubPanel gate confidentialContext MemoryProposalRecord behind explicit review & confirmConfidential', async () => {
     bindLocaleSource({ register: () => () => {}, getSnapshot: () => ({ active: 'zh' }) })
     const memPosts: Array<Record<string, unknown>> = []
