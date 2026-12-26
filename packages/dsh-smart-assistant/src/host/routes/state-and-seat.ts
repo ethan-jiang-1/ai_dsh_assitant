@@ -335,6 +335,8 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const loadedConflicts = loadConflicts(host.dataDir)
   const conflictsError = loadedConflicts.kind !== 'ok'
   let conflicts: readonly MemoryConflict[] = []
+  // Read-only state projection: the error bit below is part of the response; write routes
+  // re-read and reject corrupt ledgers with 409.
   if (loadedConflicts.kind === 'ok') conflicts = loadedConflicts.value
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
   const deliverables = listDeliverableBundles(host.dataDir, host.deskDir, manifest.seats, ctx)

@@ -267,7 +267,24 @@ function staticModuleSpecifierValue(
 
 function staticStringInitializers(sf: ts.SourceFile): Map<string, ts.Expression> {
   const out = new Map<string, ts.Expression>()
+  const bindingCounts = new Map<string, number>()
+  const countName = (name: ts.BindingName): void => {
+    if (ts.isIdentifier(name)) {
+      bindingCounts.set(name.text, (bindingCounts.get(name.text) ?? 0) + 1)
+      return
+    }
+    for (const element of name.elements) {
+      if (!ts.isOmittedExpression(element)) countName(element.name)
+    }
+  }
   const visit = (node: ts.Node): void => {
+    if (ts.isImportSpecifier(node) || ts.isImportClause(node)) {
+      if (node.name !== undefined) bindingCounts.set(node.name.text, (bindingCounts.get(node.name.text) ?? 0) + 1)
+    } else if (ts.isParameter(node) || ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node)) {
+      if (node.name !== undefined) countName(node.name)
+    } else if (ts.isCatchClause(node) && node.variableDeclaration !== undefined) {
+      countName(node.variableDeclaration.name)
+    }
     if (
       ts.isVariableDeclaration(node)
       && ts.isIdentifier(node.name)
@@ -280,6 +297,9 @@ function staticStringInitializers(sf: ts.SourceFile): Map<string, ts.Expression>
     ts.forEachChild(node, visit)
   }
   visit(sf)
+  for (const name of out.keys()) {
+    if ((bindingCounts.get(name) ?? 0) !== 1) out.delete(name)
+  }
   return out
 }
 

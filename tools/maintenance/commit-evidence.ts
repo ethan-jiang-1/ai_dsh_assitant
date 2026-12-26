@@ -83,8 +83,8 @@ const CONTRACT_TRAILER = /^Contract:\s*\S.*$/mu
 const CARD_TRAILER = /^Card:\s*\S.*$/mu
 const CLASS_PREMISE_TRAILER = /^Class-Premise:\s*M\d+\s+\S.*$/mu
 const GATE_SELF_SCAN_RE = new RegExp(
-  '^(?:checks/(?:gates|verify)/[^/]+\\.ts|tests/checks/v2-gates\\.test\\.ts|'
-  + 'tools/maintenance/(?:probe-gates\\.ts|gen-.*-baseline\\.ts|ratchet-baseline\\.ts))$',
+  '^(?:checks/(?:gates|verify)/[^/]+\\.(?:ts|json)|tests/checks/(?:v2-gates|commit-evidence)\\.test\\.ts|'
+  + 'tools/maintenance/(?:probe-gates|commit-evidence|commit-evidence-cli|gen-.*-baseline|ratchet-baseline)\\.ts)$',
   'u',
 )
 const TRACKED_CODE_FILE_RE = /^(?:packages\/dsh-smart-assistant\/src|checks|tools|probes)\/.*\.tsx?$/u

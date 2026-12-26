@@ -254,6 +254,7 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
   const today = new Date().toISOString().slice(0, 10)
   const ratchetHistory = [
     ['checks/gates/unknown-casts.baseline.json', unknownCastBaseline],
+    ['checks/gates/as-never-casts.baseline.json', asNeverBaseline],
     ['checks/gates/deprecated-suppressions.baseline.json', deprecatedSuppressionBaseline],
     ['checks/gates/raw-fs-imports.baseline.json', rawFsImportBaseline],
     ['checks/gates/fail-open-collapses.baseline.json', failOpenBaseline],

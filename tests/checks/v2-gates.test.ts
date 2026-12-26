@@ -227,6 +227,16 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
       sources: [{ path: 'tests/core/probe.spec.ts', text: 'const p = process.env.PROBE_PATH\nconst m = await import(p)\nvoid m\n' }],
     })
     expect(opaqueDynamic.some(p => p.includes('not statically resolvable'))).toBe(true)
+    const shadowed = coreBarrelAccessProblems({
+      repoRoot,
+      coreDir,
+      sources: [{
+        path: 'tests/core/probe.spec.ts',
+        text: "function a(){ const p = '../../packages/dsh-smart-assistant/src/core/roster/store.ts'; return import(p) }\n"
+          + "function b(){ const p = 'safe'; return import(p) }\nvoid a; void b\n",
+      }],
+    })
+    expect(shadowed.some(p => p.includes('not statically resolvable'))).toBe(true)
     expect(coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host('./roster-shared.ts')] })).toEqual([])
   })
 
@@ -1256,8 +1266,11 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
     ])).toHaveLength(1)
     expect(dshHomeInheritanceProblems([
       { path: 'tools/dev/setup.sh', text: 'source "$repo_root/tools/dev/env.sh"\necho "$DSH_HOME"\n' },
+      { path: 'tools/dev/setup_shadow.sh', text: 'echo "$DSH_HOME"\nsource "$repo_root/tools/dev/env.sh"\n' },
+    ])).toHaveLength(1)
+    expect(dshHomeInheritanceProblems([
       { path: 'checks/test/probe.ts', text: 'process.env.DSH_HOME = isolatedHome\n' },
-    ])).toEqual([])
+    ])).toHaveLength(1)
     expect(dshHomeInheritanceProblems([
       { path: 'tools/ok.ts', text: "import { env } from 'node:process'\nfunction f(e: any) { return e.DSH_HOME }\nvoid env; void f\n" },
       {

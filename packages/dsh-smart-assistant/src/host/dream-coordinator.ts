@@ -468,6 +468,10 @@ export class DreamCoordinator {
       }
 
       const mpRes = loadMemoryProposals(this.host.dataDir)
+      // Read both ledgers before either write: a corrupt growth ledger must not become a
+      // post-commit exception after the memory proposals were already dismissed.
+      const gpLoaded = loadGrowthProposals(this.host.dataDir)
+      const gpList = readValueOrAbsent(gpLoaded, [])
       if (mpRes.kind === 'ok' && mpRes.value.some(p => p.dreamRunId === runId && p.status === 'pending')) {
         const nextMp = mpRes.value.map((p) => {
           if (p.dreamRunId === runId && p.status === 'pending') {
@@ -482,8 +486,6 @@ export class DreamCoordinator {
         saveMemoryProposals(this.host.dataDir, nextMp)
       }
 
-      const gpLoaded = loadGrowthProposals(this.host.dataDir)
-      const gpList = readValueOrAbsent(gpLoaded, [])
       if (gpLoaded.kind === 'ok' && gpList.some(g => g.dreamRunId === runId && g.status === 'pending')) {
         const nextGp = gpList.map((g) => {
           if (g.dreamRunId === runId && g.status === 'pending') {

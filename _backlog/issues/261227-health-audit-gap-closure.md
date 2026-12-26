@@ -53,3 +53,7 @@ opened: 2026-12-27
 | **S4 · 错误类熔断** | M1/M8 L1 样板 + `commit-evidence` 机械接线 | 进行中 | `commit-evidence` 新增 2026-12-28 起生效的 `Class-Premise: M<n> — <被证伪前提；L1 重切>` 强制记录，覆盖高危面 + 门禁自扫描文件（`GATE_SELF_SCAN_RE`），不再仅靠人工关单；`commit-evidence.test.ts` 29/29、typecheck 5/5、lint 绿。M1/M8 的结构前提样板仍待。 |
 | **S5 · L4 真证据** | live repeat 3、pass^k、transcript、盲评 | 待办 | — |
 | **S6 · 收口复验** | check:ci、发布、fresh-context 对抗审、体检复评、归档 | 待办 | — |
+
+## 对抗复核
+
+- 2026-12-27 第一次 fresh-context 4-shot 审阅 `4145f8e..dbc58d1` 后，修复了其 P1/P2：Gate 01 常量映射的作用域/重名污染、Gate 09 赋值豁免与 shell source 顺序、reader/citations 两个以改语法逃过检测的折叠、`as-never` 基线漏进历史棘轮、三处先写后抛的 undo/DREAM 路径、routine 写路径误用 UI 读投影、`Class-Premise` 表面清单漏 gate baseline/自身测试。读侧 corrupt-state 改抛错造成的 500 仍作为 fail-closed 行为待 S6 复评，不再静默吞错。

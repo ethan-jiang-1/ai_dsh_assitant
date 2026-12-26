@@ -123,15 +123,24 @@ export function readDeliverableBundle(
   }
 
   const readmePath = asRelativePath(`${normalizedDir}/${README_NAME}`)
+  if (readmePath.kind !== 'ok') {
+    return { ok: false, reason: `invalid bundle README path: ${readmePath.reason}`, errorCode: 'invalid' }
+  }
   let readmeContent: string | undefined
   let primaryTruncated = false
-  if (readmePath.kind === 'ok') {
-    const readmeRead = fs.readText(readmePath.value)
-    if (readmeRead.kind === 'ok') {
-      const bounded = truncateText(readmeRead.value)
-      readmeContent = bounded.content
-      primaryTruncated = bounded.truncated
+  const readmeRead = fs.readText(readmePath.value)
+  if (readmeRead.kind !== 'ok' && readmeRead.kind !== 'absent') {
+    const detail = 'reason' in readmeRead ? readmeRead.reason : readmeRead.kind
+    return {
+      ok: false,
+      reason: `bundle README.md is ${readmeRead.kind}: ${detail}`,
+      errorCode: readmeRead.kind === 'escaped' ? 'escaped' : 'unreadable',
     }
+  }
+  if (readmeRead.kind === 'ok') {
+    const bounded = truncateText(readmeRead.value)
+    readmeContent = bounded.content
+    primaryTruncated = bounded.truncated
   }
 
   const preferred = requestedFile !== undefined && files.includes(requestedFile) ? requestedFile : undefined

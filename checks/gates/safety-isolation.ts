@@ -232,17 +232,6 @@ function hasDirectDshHomeReadAst(filePath: string, sourceText: string): boolean 
     }
 
     if (ts.isPropertyAccessExpression(node) && node.name.text === 'DSH_HOME' && isEnvObject(node.expression)) {
-      // Writing an already-isolated temp home into the environment is not inheriting one.
-      // `checks/test/preload.ts` and the eval trial harness are the two current writers.
-      const parent = node.parent
-      if (
-        ts.isBinaryExpression(parent)
-        && parent.left === node
-        && parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
-        && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-      ) {
-        return
-      }
       found = true
       return
     }
@@ -283,9 +272,9 @@ export function dshHomeInheritanceProblems(files: readonly SourceFileInput[]): s
     }
     if (SHELL_FILE_RE.test(normalized)) {
       if (normalized === 'tools/dev/env.sh') continue
-      const readsHome = /\bDSH_HOME\b/.test(code)
-      const sourcesEnv = /(?:^|\n)\s*(?:source|\.)\s+[^\n]*tools\/dev\/env\.sh\b/.test(code)
-      if (readsHome && !sourcesEnv) {
+      const firstUse = /\bDSH_HOME\b/.exec(code)
+      const sourceEnv = /(?:^|\n)\s*(?:source|\.)\s+[^\n]*tools\/dev\/env\.sh\b/.exec(code)
+      if (firstUse !== null && (sourceEnv === null || sourceEnv.index > firstUse.index)) {
         problems.push(
           `${file.path}: reads $DSH_HOME without sourcing tools/dev/env.sh — `
           + 'source the canonical isolated-home entry (or use ASSISTANT_DSH_HOME)',

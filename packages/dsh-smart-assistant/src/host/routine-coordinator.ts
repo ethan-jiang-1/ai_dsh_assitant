@@ -547,7 +547,7 @@ export class RoutineCoordinator {
 
     if (!dirty || routines.length === 0) return syncErrors
     await host.withBrainWriteLock('routines:all', () => {
-      const latest = this.getRoutines()
+      const latest = this.loadRoutinesOrThrow()
       const merged = latest.map((routine) => {
         const projected = next.find(entry => entry.id === routine.id)
         if (projected === undefined) return routine
@@ -602,7 +602,7 @@ export class RoutineCoordinator {
         })
         throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
       }
-      const latest = this.getRoutines().find(r => r.id === id)
+      const latest = this.loadRoutinesOrThrow().find(r => r.id === id)
       const assignedSeat = latest?.seatId !== undefined ? host.getSeatById(latest.seatId) : undefined
       // BUG-414: refuse enabling a scheduled routine whose assigned seat is disabled instead of
       // deleting native schedules silently while claiming success.
@@ -616,7 +616,7 @@ export class RoutineCoordinator {
         const reason = errors.get(id) ?? 'Failed to register routine in native ScheduleService.'
         await host.withBrainWriteLock('routines:all', () => {
           this.commitRoutineFields(id, { enabled: false })
-          const rolled = this.getRoutines().map((r) => {
+          const rolled = this.loadRoutinesOrThrow().map((r) => {
             if (r.id !== id) return r
             const { scheduleId: _drop, ...rest } = r
             return { ...rest, enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) }
@@ -676,7 +676,7 @@ export class RoutineCoordinator {
     })
     if (!spec.enabled) {
       await persistNewRoutine()
-      return this.getRoutines().find(r => r.id === spec.id) ?? spec
+      return this.loadRoutinesOrThrow().find(r => r.id === spec.id) ?? spec
     }
     return host.withBrainWriteLock('routines:sync', async () => {
       await persistNewRoutine()
@@ -685,15 +685,15 @@ export class RoutineCoordinator {
         errors = await this.runSyncRoutineSchedulesLocked()
       } catch (err) {
         await host.withBrainWriteLock('routines:all', () => {
-          saveRoutines(host.dataDir, this.getRoutines().filter(r => r.id !== spec.id))
+          saveRoutines(host.dataDir, this.loadRoutinesOrThrow().filter(r => r.id !== spec.id))
         })
         throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
       }
-      const persisted = this.getRoutines().find(r => r.id === spec.id)
+      const persisted = this.loadRoutinesOrThrow().find(r => r.id === spec.id)
       if (errors.has(spec.id) || (spec.trigger === 'schedule' && persisted?.scheduleId === undefined)) {
         const reason = errors.get(spec.id) ?? 'Failed to register routine in native ScheduleService.'
         await host.withBrainWriteLock('routines:all', () => {
-          saveRoutines(host.dataDir, this.getRoutines().filter(r => r.id !== spec.id))
+          saveRoutines(host.dataDir, this.loadRoutinesOrThrow().filter(r => r.id !== spec.id))
         })
         throw new CabinetDomainError('INVALID', 422, `无法同步例程「${spec.title}」到底层定时服务：${reason}`)
       }

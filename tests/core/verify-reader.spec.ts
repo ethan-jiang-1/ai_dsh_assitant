@@ -108,6 +108,21 @@ describe('cabinet-core deliverable reader', () => {
     if (spaced.ok) expect(spaced.content).toContain('r1,100')
     expect(readCitedSource(ws, '..%2Foutside%2Fsecret.txt:L1').ok).toBe(false)
   })
+
+  it('fails loud on a corrupt bundle README instead of collapsing it into an absent file', () => {
+    mkdirSync(tmpRoot, { recursive: true })
+    const root = mkdtempSync(join(tmpRoot, 'core-reader-corrupt-readme-'))
+    dirs.push(root)
+    const ws = join(root, 'ws')
+    const bundleDir = join(ws, 'deliverables', '2026-12-27-corrupt-readme')
+    mkdirSync(bundleDir, { recursive: true })
+    const outside = join(root, 'outside-readme.md')
+    writeFileSync(outside, 'outside')
+    symlinkSync(outside, join(bundleDir, 'README.md'))
+    const result = readDeliverableBundle(ws, 'deliverables/2026-12-27-corrupt-readme')
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.errorCode).toBe('escaped')
+  })
 })
 
 describe('cabinet-core citations evidence & Chinese headings', () => {

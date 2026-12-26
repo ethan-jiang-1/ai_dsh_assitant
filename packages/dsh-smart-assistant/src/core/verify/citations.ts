@@ -155,6 +155,8 @@ export function resolveCitationCandidate(workspace: string, candidate: string): 
   // Only an actual parent-directory escape (`..` or `../…`), not a legal file name like `..hidden.md`.
   if (rel === '..' || rel.startsWith('../') || rel.startsWith('..\\')) return undefined
   const relativePath = asRelativePath(rel.split('\\').join('/'))
+  // Contract: this is a pure path validator, not a filesystem read; an invalid candidate is
+  // legitimately "not a citation", never a corrupt ledger that may be overwritten with empty data.
   if ('value' in relativePath) return relativePath.value
   return undefined
 }

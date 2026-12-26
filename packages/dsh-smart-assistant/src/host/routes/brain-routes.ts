@@ -463,6 +463,10 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
   if (body.action === 'undo') {
     const opId = typeof body.opId === 'string' ? body.opId.trim() : ''
     if (opId === '') return jsonRes({ ok: false, error: 'opId is required for undo.' }, 400)
+    // Read the conflict ledger before the undo mutates memory; a corrupt ledger must fail
+    // before a committed undo, never after it as an opaque 500.
+    const conflictsRes = loadConflicts(host.dataDir)
+    const conflicts = readValueOrUndefined(conflictsRes)
     const undone = await facade.undoApply(opId)
     if (!undone.ok) {
       return jsonRes({
@@ -474,8 +478,6 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
         error: undone.error,
       }, undone.status)
     }
-    const conflictsRes = loadConflicts(host.dataDir)
-    const conflicts = readValueOrUndefined(conflictsRes)
     return jsonRes({
       ok: true,
       key: undone.record.targetFile,

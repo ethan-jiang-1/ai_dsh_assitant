@@ -702,6 +702,10 @@ export class MemoryWriteFacade {
           updatedAt: nowIso,
           lastError: inverse.error,
         }
+        // Resolve the optional recovery snapshot before either durable write; a corrupt snapshot
+        // must not turn a successfully recorded needs_attention state into a failed response.
+        const snap = readDreamSnapshot(this.host.dataDir, rec.beforeSnapshot)
+        const beforeText = readValueOrUndefined(snap)
         saveMemoryApply(this.host.dataDir, escalated)
         appendDreamJournal(this.host.dataDir, {
           timestamp: nowIso,
@@ -710,8 +714,6 @@ export class MemoryWriteFacade {
           targetFile: rec.targetFile,
           detail: inverse.error,
         })
-        const snap = readDreamSnapshot(this.host.dataDir, rec.beforeSnapshot)
-        const beforeText = readValueOrUndefined(snap)
         return {
           ok: false,
           status: 409,
