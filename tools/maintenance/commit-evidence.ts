@@ -83,7 +83,7 @@ const CONTRACT_TRAILER = /^Contract:\s*\S.*$/mu
 const CARD_TRAILER = /^Card:\s*\S.*$/mu
 const CLASS_PREMISE_TRAILER = /^Class-Premise:\s*M\d+\s+\S.*$/mu
 const GATE_SELF_SCAN_RE = new RegExp(
-  '^(?:checks/(?:gates|verify)/[^/]+\\.(?:ts|json)|tests/checks/(?:v2-gates|commit-evidence)\\.test\\.ts|'
+  '^(?:checks/(?:gates|verify|eval|test)/[^/]+\\.(?:ts|json|yaml)|tests/checks/.+\\.test\\.ts|'
   + 'tools/maintenance/(?:probe-gates|commit-evidence|commit-evidence-cli|gen-.*-baseline|ratchet-baseline)\\.ts)$',
   'u',
 )
