@@ -6,11 +6,11 @@ intent: 审计运行时多席委派、交付状态识别、核验杠杆与提示
 # M2 · 运行时派活/回执 Schema、断链杠杆与散文去重
 
 > 对照来源：`pstack/_for_coding_agents/05-shape-data-and-evals/{input-data-and-schema,delegation-and-state-schema}.md`
-> 约束红线：保持 Rung 5 提示词/场景金样可控演进；任何模型可见文本改动须过 [`docs/testing.md`](../../../docs/testing.md) 对应证据（Rung 5 + `pnpm eval -- --mode replay`）。
+> 约束红线：保持 Rung 5 提示词/场景金样可控演进；任何模型可见文本改动须过 [`docs/testing.md`](../../../../docs/testing.md) 对应证据（Rung 5 + `pnpm eval -- --mode replay`）。
 
 ## 一、已有强资产（不重造）
 
-1. **底座人设已极度精炼**：[`personas/general.md`](../../../packages/dsh-smart-assistant/personas/general.md) 仅 7 行且经 `pnpm gen-personas` 单源生成；4 席 `SOUL.md` 各 8–10 行；[`buildFrozenPromptSnapshot`](../../../packages/dsh-smart-assistant/src/core/brain/snapshot.ts) 冻结 14,000 字热头保 Prompt Cache。
+1. **底座人设已极度精炼**：[`personas/general.md`](../../../../packages/dsh-smart-assistant/personas/general.md) 仅 7 行且经 `pnpm gen-personas` 单源生成；4 席 `SOUL.md` 各 8–10 行；[`buildFrozenPromptSnapshot`](../../../../packages/dsh-smart-assistant/src/core/brain/snapshot.ts) 冻结 14,000 字热头保 Prompt Cache。
 2. **宿主侧硬核验与溢写指针已就位**：`cabinet_calc`（离线 `node:vm`）、`verify_deliverable`（纯核重算 + 正文数字交叉比对 + 站外 `contentSha256` 收据）、`spillOversizedDispatchReply`（>4,000 字自动落 `.cabinet-dispatches/<id>.md` 并传路径指针）。
 3. **单跳隔离与污点传导**：专席物理无 `canDispatch`，Lite-IFC 污点在 `settle`/`error`/`timeout`/`abort` 全路径单调传导，且复用专席子会话前校验能力签名（`targetChildSig`）。
 
@@ -19,27 +19,27 @@ intent: 审计运行时多席委派、交付状态识别、核验杠杆与提示
 ### 1. 运行时派活与回执仍是“散文进、散文出”
 
 - **派活入参缺二元验收与证据契约**：
-  - `cabinet_ask`（[`dispatch-coordinator.ts`](../../../packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts) `:867-876`）仅有 `{ to, title?, brief, contextFiles?, wait? }`；`cabinet_open_matter`（[`roster-bridge.ts`](../../../packages/dsh-smart-assistant/src/host/roster-bridge.ts) `:849-861`）与 `routines[].prompt` 同样是纯自由文本。
+  - `cabinet_ask`（[`dispatch-coordinator.ts`](../../../../packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts) `:867-876`）仅有 `{ to, title?, brief, contextFiles?, wait? }`；`cabinet_open_matter`（[`roster-bridge.ts`](../../../../packages/dsh-smart-assistant/src/host/roster-bridge.ts) `:849-861`）与 `routines[].prompt` 同样是纯自由文本。
   - `contextFiles` 仅拼成 `- ${f}` 文本塞入消息（`:897-899`），派发前未校验文件存在性或绑定内容哈希。
 - **专席回执无 Schema 校验、无缺证据重派/`gap` 语义**：
-  - [`dispatch-coordinator.ts`](../../../packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts) `:660-687` 只要 `stopReason === 'completed'` 即置 `status: 'done'`，未校验回执是否满足派发要求（如是否真的跑了 `cabinet_calc` / `verify_deliverable` 或交付物是否落盘）。
-  - [`routine-coordinator.ts`](../../../packages/dsh-smart-assistant/src/host/routine-coordinator.ts) `:190-204` 同样仅凭 `endReason === 'completed'` 记 `lastStatus: 'ok'`。
-  - [`DispatchRecord`](../../../packages/dsh-smart-assistant/src/core/roster/dispatches.ts) 未记录 `verificationReceiptSha256`，仅挂易变路径 `deliverableDir` 与文本截断 `replyPreview`。
+  - [`dispatch-coordinator.ts`](../../../../packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts) `:660-687` 只要 `stopReason === 'completed'` 即置 `status: 'done'`，未校验回执是否满足派发要求（如是否真的跑了 `cabinet_calc` / `verify_deliverable` 或交付物是否落盘）。
+  - [`routine-coordinator.ts`](../../../../packages/dsh-smart-assistant/src/host/routine-coordinator.ts) `:190-204` 同样仅凭 `endReason === 'completed'` 记 `lastStatus: 'ok'`。
+  - [`DispatchRecord`](../../../../packages/dsh-smart-assistant/src/core/roster/dispatches.ts) 未记录 `verificationReceiptSha256`，仅挂易变路径 `deliverableDir` 与文本截断 `replyPreview`。
 - **下游被迫用脆正则从散文里反刮结构**：
-  - [`deliverable-contract.ts`](../../../packages/dsh-smart-assistant/src/core/roster/deliverable-contract.ts) `:16-140` 用 ~160 行中英否定/横幅正则猜 `draft / review / confirmed / closed`，已连续 5 次逃逸（BUG-109 / 452 / 815 / 982 / 1083）。
-  - [`dispatch-coordinator.ts`](../../../packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts) `:496-497, 670` 与 [`matter-coordinator.ts`](../../../packages/dsh-smart-assistant/src/host/matter-coordinator.ts) `:461, 521` 通过正则从工具文本与回复正文里刮 `figures=(\d+)`、`citations=(\d+)` 与 `deliverables/<slug>`。
+  - [`deliverable-contract.ts`](../../../../packages/dsh-smart-assistant/src/core/roster/deliverable-contract.ts) `:16-140` 用 ~160 行中英否定/横幅正则猜 `draft / review / confirmed / closed`，已连续 5 次逃逸（BUG-109 / 452 / 815 / 982 / 1083）。
+  - [`dispatch-coordinator.ts`](../../../../packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts) `:496-497, 670` 与 [`matter-coordinator.ts`](../../../../packages/dsh-smart-assistant/src/host/matter-coordinator.ts) `:461, 521` 通过正则从工具文本与回复正文里刮 `figures=(\d+)`、`citations=(\d+)` 与 `deliverables/<slug>`。
 
 ### 2. 三条断链或缺失的运行态确定性杠杆
 
-1. **脏源指纹断链（最典型）**：`verify_deliverable` 定义了 `source_fingerprints: [{ path, mtimeMs, sha256 }]`（[`verify-tool.ts`](../../../packages/dsh-smart-assistant/src/host/verify-tool.ts) `:1020-1031`），[`freshness.ts`](../../../packages/dsh-smart-assistant/src/core/verify/freshness.ts) `:81` 也写好了 `snapshotSourceFiles()`，但全 `src/` **0 调用方**，且 `read_document`（`verify-tool.ts:835-845`）既不返回 `mtimeMs` 也不返回 `sha256`——无 Shell 的 `cabinet-sealed`/`cabinet-external` 根本填不出该参数，B15 脏源核验在运行态形同虚设。
+1. **脏源指纹断链（最典型）**：`verify_deliverable` 定义了 `source_fingerprints: [{ path, mtimeMs, sha256 }]`（[`verify-tool.ts`](../../../../packages/dsh-smart-assistant/src/host/verify-tool.ts) `:1020-1031`），[`freshness.ts`](../../../../packages/dsh-smart-assistant/src/core/verify/freshness.ts) `:81` 也写好了 `snapshotSourceFiles()`，但全 `src/` **0 调用方**，且 `read_document`（`verify-tool.ts:835-845`）既不返回 `mtimeMs` 也不返回 `sha256`——无 Shell 的 `cabinet-sealed`/`cabinet-external` 根本填不出该参数，B15 脏源核验在运行态形同虚设。
 2. **`cabinet_calc` 与 `verify_deliverable` 未同会话串联**：`finance` 经 `cabinet_calc` 算出结果后，想拿 `host-recomputed` 收据仍须手工把每个数字重抄成标量表达式塞进 `verify_deliverable.figures[].script`。
 3. **承诺与交付状态缺结构写工具**：11 个宿主工具里没有 `set_deliverable_status` 或 `record_commitment`，迫使模型用特定中文排版（`【待办事项 / 原话依据 / 截止时间】`、`状态：草稿`）去迎合正则解析器。
 
 ### 3. 四层重复的“How”编排散文
 
-- **多事项分流 + 防 ID 泄漏**被重复写在 4 处：[`snapshot-defaults.ts`](../../../packages/dsh-smart-assistant/src/core/brain/snapshot-defaults.ts) `:14-15`（~850 字过程段落）、[`decision-routing/SKILL.md`](../../../packages/dsh-smart-assistant/presets/assistant/skills/decision-routing/SKILL.md) `:56-102`（46 行分步流程）、[`roster-bridge.ts`](../../../packages/dsh-smart-assistant/src/host/roster-bridge.ts) `:848, 898-909`（工具描述 + 每次返回 `render()` 注入固定中文话术）、[`dispatch-coordinator.ts`](../../../packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts) `:866, 976, 1087` 与 [`dispatch-settlement.ts`](../../../packages/dsh-smart-assistant/src/host/dispatch-settlement.ts) `:132`。
+- **多事项分流 + 防 ID 泄漏**被重复写在 4 处：[`snapshot-defaults.ts`](../../../../packages/dsh-smart-assistant/src/core/brain/snapshot-defaults.ts) `:14-15`（~850 字过程段落）、[`decision-routing/SKILL.md`](../../../../packages/dsh-smart-assistant/presets/assistant/skills/decision-routing/SKILL.md) `:56-102`（46 行分步流程）、[`roster-bridge.ts`](../../../../packages/dsh-smart-assistant/src/host/roster-bridge.ts) `:848, 898-909`（工具描述 + 每次返回 `render()` 注入固定中文话术）、[`dispatch-coordinator.ts`](../../../../packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts) `:866, 976, 1087` 与 [`dispatch-settlement.ts`](../../../../packages/dsh-smart-assistant/src/host/dispatch-settlement.ts) `:132`。
 - **反问卷与 L0 零空目录**在 `general.md`、`SOUL.md`、技能与例程 prompt 里各重复 5 遍。
-- **用 37 行技能散文绕行工具边界缺陷**：[`workspace-discovery/SKILL.md`](../../../packages/dsh-smart-assistant/presets/assistant/skills/workspace-discovery/SKILL.md) 与 `general.md:7` 教模型躲开上游 `glob` 的 `path + 含 '/' pattern` 静默返空陷阱，而不是在 `tools/pre-execute` 钩子里直接检测并给出纠错提示（不改 `vendor/dsh`，纯宿主适配层可拦截）。
+- **用 37 行技能散文绕行工具边界缺陷**：[`workspace-discovery/SKILL.md`](../../../../packages/dsh-smart-assistant/presets/assistant/skills/workspace-discovery/SKILL.md) 与 `general.md:7` 教模型躲开上游 `glob` 的 `path + 含 '/' pattern` 静默返空陷阱，而不是在 `tools/pre-execute` 钩子里直接检测并给出纠错提示（不改 `vendor/dsh`，纯宿主适配层可拦截）。
 
 ## 三、两套互斥设计形状比对
 
@@ -63,7 +63,7 @@ intent: 审计运行时多席委派、交付状态识别、核验杠杆与提示
 
 ## 五、实现级深研与排雷记录（2026-12-26）
 
-1. **意外实锤 1 条在线死代码缺陷（已修归档 [BUG-1097](../../_archive/fixed_bugs/BUG-1097-dispatch-note-tool-result-dead-code-and-misclassified-verify-failure.md)）**：`dispatch-coordinator.ts:378-408` `noteDispatchToolResult` 查 `payload.name !== 'verify_deliverable'`，但上游 `ToolResultMessage` 无 `name` 属性致永远早退，且用 `payload.isError` 误判 `verify_deliverable` 的 `{ ok: false }` 失败结果。
+1. **意外实锤 1 条在线死代码缺陷（已修归档 [BUG-1097](../../fixed_bugs/BUG-1097-dispatch-note-tool-result-dead-code-and-misclassified-verify-failure.md)）**：`dispatch-coordinator.ts:378-408` `noteDispatchToolResult` 查 `payload.name !== 'verify_deliverable'`，但上游 `ToolResultMessage` 无 `name` 属性致永远早退，且用 `payload.isError` 误判 `verify_deliverable` 的 `{ ok: false }` 失败结果。
 2. **自动脏源指纹的两处实施陷阱**：
    - **BUG-139 工作区围栏**：`freshness.ts:73-77` 对工作区外路径（如 `authorizedDirs` / 知识库）返回 `missing` → 失败；自动合入的缓存指纹必须先过滤 `isInsideDir(canonical, baseWorkspace)`。
    - **读后编辑自误报**：模型按 `tool:edit` 规矩编辑交付物前会先 `read`；自动指纹必须与 `citationsFromRecord(markdown)` 解析出的本地引文路径求交（并排除目标交付物自身），且调用方显式 `source_fingerprints` 优先。

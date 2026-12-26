@@ -10,7 +10,7 @@ closed: 2026-12-26
 
 ## 外部结果三要素
 
-- **触发**：[M1 深度研究](../../research/261226-shape-data-and-evals/261226-01-left-end-schema-and-state.md) 已完成 4 个高频扁平类型的全仓引用审计、3 处 `withBrainWriteLock` 非重入死锁排雷与病毒式品牌 ID 成本量化；Wave 1（M3）Eval 与门禁底座已归档就位。
+- **触发**：[M1 深度研究](../research/261226-shape-data-and-evals/261226-01-left-end-schema-and-state.md) 已完成 4 个高频扁平类型的全仓引用审计、3 处 `withBrainWriteLock` 非重入死锁排雷与病毒式品牌 ID 成本量化；Wave 1（M3）Eval 与门禁底座已归档就位。
 - **用户/维护者得到**：① `GrowthProposalRecord`（4 分支可辨识联合，JSON/lifecycle 边界保留前向兼容未知 `kind` 仅允许 `dismiss`）、`RoutineScheduleSpec`、`DeskPathValidation`、`DreamRequestOutcome` 4 处高痛点类型升级为编译期防非法状态的可辨识联合，消除内部重复判空与防御回退；② `matters.json`（独立键 `'matters:all'` + `reopenMatterLocked` + `seen` 进锁 + `closeAndArchiveMatter` 巩固置锁外）与 `routines.json`（严格两级无死锁锁序 `'routines:sync'` → `'routines:all'` + `runSyncRoutineSchedulesLocked`）全部串行化写入无跨 `await` 丢写、无重入死锁且无定时任务误删竞态；③ `growth-telemetry.json` 损坏时 4 个 mutator 返回 `ReadResult`、HTTP `/api/cabinet.growth` 返回 `409 telemetry_corrupt` 而非假 `200 ok: true`，HTTP 路由（`pin-memory` / `ingest-deliverable` / `ingest-inbox`）与 4 个模型工具（`remember_preference` / `revise_memory` / `propose_skill` / `ingest_knowledge`）对非法 `targetFile`/`scope`/`mode`/`classification` 严格拒收；④ `atomicWriteFileSync` 支持 `Uint8Array` 且 `ingestFileIntoKnowledgeDir` 迁入单次读入 + 原子写（消除 hash-vs-copy TOCTOU），不碰病毒式品牌 ID（1,805 处调用已正式否决）。
 - **完成条件**：S1–S2 全部通过验收标准与独立 fresh-context 4-shot 对抗审阅，零 Rung 5 金样扰动（`defineTool` `enum` 留待 M2-B 统筹），本卡同变更归档。
 

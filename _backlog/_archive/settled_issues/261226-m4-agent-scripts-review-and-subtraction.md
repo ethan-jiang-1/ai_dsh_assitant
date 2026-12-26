@@ -10,7 +10,7 @@ closed: 2026-12-26
 
 ## 外部结果三要素
 
-- **触发**：[M4 深度研究](../../research/261226-shape-data-and-evals/261226-04-coding-agent-middle-and-review.md) 已完成研发态工作流审计：识别 2 处仍靠手工 shell/手改索引的确定性活（`repo-live-probe` 6 步手敲 shell、`report-bug` 手改 `bugs/README.md`）、`commit-adversarial-review` 缺少 `Dropped`/`Unproven`/反口号约束、以及分散在多处的浏览器冷启动踩坑与重复散文。
+- **触发**：[M4 深度研究](../research/261226-shape-data-and-evals/261226-04-coding-agent-middle-and-review.md) 已完成研发态工作流审计：识别 2 处仍靠手工 shell/手改索引的确定性活（`repo-live-probe` 6 步手敲 shell、`report-bug` 手改 `bugs/README.md`）、`commit-adversarial-review` 缺少 `Dropped`/`Unproven`/反口号约束、以及分散在多处的浏览器冷启动踩坑与重复散文。
 - **用户/维护者得到**：① 新增 `pnpm probe:live`（`tools/maintenance/live-probe.ts`，纯 Node `decodeMultiFrameZstd` + `e2ePaths` + `scratchDir('live-probe')`，支持 `--inspect` 离线解包与 `--dry-run`）与 `pnpm backlog:open-bug`（`tools/maintenance/backlog-open-bug.ts`，只读校验归档 `ledger.json` 水位线 + 强制注册 `classes:` + `{ flag: 'wx' }` 独占建卡 + 原子更新 `bugs/README.md`），附 `tests/checks/live-probe-and-open-bug.test.ts`；② 就地升级 `.agents/skills/commit-adversarial-review/SKILL.md`（补 `Attention` / `Dropped` / `Unproven` / `Decision Changed` 反口号与同厂商盲区明标、`bugs included` 迁移保真，保持 `commit-evidence.ts` `REVIEW_TRAILER` 历史兼容）与 `docs/testing.md` §五（子代理反官僚制衡）；③ 将 `probes/cdp/README.md` 整合为 4 节 `feature-map`（`Sub-features / How to get to it / Driving it / Gotchas`，补齐 `app-ready.ts` 与 `#root[inert]`），瘦身 `repo-live-probe` / `report-bug` / `pre-push-evidence`（移除过期高危清单）并同步 `tools/maintenance/README.md` 与 `docs/reference/commands.md`，文档与技能整体净减 **108 行**（`+88 / −196`）。
 - **完成条件**：两把新脚本通过 Vitest 单测及 Gate 9/10/13/14/15/16、`pnpm typecheck` 5/5、`pnpm lint`、`pnpm dup` 全绿，本卡同变更归档。
 

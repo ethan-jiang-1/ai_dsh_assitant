@@ -6,20 +6,20 @@ intent: 评估 pstack 中间底座与执行态机制在本仓研发工作流中�
 # M4 · 研发态脚本杠杆、反官僚派活与审查升级
 
 > 对照来源：`pstack/_for_coding_agents/05-shape-data-and-evals/{BRIEF,delegation-and-state-schema,ideas-and-source-map}.md`
-> 约束红线：冻结 Gate 13–16 文档词法扩容（[`docs/policy.md`](../../../docs/policy.md) §二.5）；净减法优先，禁止为引入新概念而增加常驻文档体积或流程仪式。
+> 约束红线：冻结 Gate 13–16 文档词法扩容（[`docs/policy.md`](../../../../docs/policy.md) §二.5）；净减法优先，禁止为引入新概念而增加常驻文档体积或流程仪式。
 
 ## 一、已有强资产（不重造）
 
 1. **高密度脚本杠杆**：`pnpm diagnose --live`、`pnpm backlog:close-bug`、`pnpm rule:enforcement`、`pnpm mistake:classes`、`pnpm probe:gates`、`pnpm gen-personas`、`pnpm docs:atlas`、`pnpm e2e:clean` 等已把大部分重复维护动作确定性化。
-2. **强制层升维账本**：[`_backlog/ledgers/rule-enforcement.md`](../../ledgers/rule-enforcement.md) 已显式吸收 pstack `correct` 铁律（无强制再翻车禁止加粗重写文档，必须升维或删除），[`_backlog/ledgers/mistake-classes.md`](../../ledgers/mistake-classes.md) 已建 12 类错误注册表与 3 次熔断机制。
-3. **Fresh-context 4 枪对抗复核**：[`.agents/skills/commit-adversarial-review/SKILL.md`](../../../.agents/skills/commit-adversarial-review/SKILL.md) 已实现“仅喂 `git diff` + 合同 + 调用方、剥离作者理由”的独立只读复核，并由 `pre-push` + CI 的 `commit-evidence.ts` 查验 `Adversarial-Review:` trailer。
+2. **强制层升维账本**：[`_backlog/ledgers/rule-enforcement.md`](../../../ledgers/rule-enforcement.md) 已显式吸收 pstack `correct` 铁律（无强制再翻车禁止加粗重写文档，必须升维或删除），[`_backlog/ledgers/mistake-classes.md`](../../../ledgers/mistake-classes.md) 已建 12 类错误注册表与 3 次熔断机制。
+3. **Fresh-context 4 枪对抗复核**：[`.agents/skills/commit-adversarial-review/SKILL.md`](../../../../.agents/skills/commit-adversarial-review/SKILL.md) 已实现“仅喂 `git diff` + 合同 + 调用方、剥离作者理由”的独立只读复核，并由 `pre-push` + CI 的 `commit-evidence.ts` 查验 `Adversarial-Review:` trailer。
 
 ## 二、全仓源码实证缺口
 
 ### 1. 两处仍在教 Coding Agent 徒手跑确定性活的技能（违背 `build-the-lever`）
 
-1. **[`repo-live-probe/SKILL.md`](../../../.agents/skills/repo-live-probe/SKILL.md) `:20-53`**：至今仍要求 Agent 手动串联 6 步 shell + `find > sessions-before.txt` + `comm -13` + `zstd -dc` + 内联 `python3 -c` 解包统计，与已经脚本化的 `dev-tab-diagnose`（`pnpm diagnose --live`）形成鲜明对比。
-2. **[`report-bug/SKILL.md`](../../../.agents/skills/report-bug/SKILL.md)**：关卡已有 [`tools/maintenance/backlog-close-bug.ts`](../../../tools/maintenance/backlog-close-bug.ts) 一键完成，但开卡仍需 Agent 手改 `_backlog/bugs/README.md` 的 `Next BUG ID`、`已分配到`、活跃表行和模板骨架（易出现编号/索引错漏）。
+1. **[`repo-live-probe/SKILL.md`](../../../../.agents/skills/repo-live-probe/SKILL.md) `:20-53`**：至今仍要求 Agent 手动串联 6 步 shell + `find > sessions-before.txt` + `comm -13` + `zstd -dc` + 内联 `python3 -c` 解包统计，与已经脚本化的 `dev-tab-diagnose`（`pnpm diagnose --live`）形成鲜明对比。
+2. **[`report-bug/SKILL.md`](../../../../.agents/skills/report-bug/SKILL.md)**：关卡已有 [`tools/maintenance/backlog-close-bug.ts`](../../../../tools/maintenance/backlog-close-bug.ts) 一键完成，但开卡仍需 Agent 手改 `_backlog/bugs/README.md` 的 `Next BUG ID`、`已分配到`、活跃表行和模板骨架（易出现编号/索引错漏）。
 
 ### 2. 审查与多代理协作的“口号化与仪式膨胀”风险
 
@@ -27,16 +27,16 @@ intent: 评估 pstack 中间底座与执行态机制在本仓研发工作流中�
 - **同厂商复核局限未显式标出**：本仓默认派同模型家族 `research` 子代理做对抗复核，缺少跨厂商复核指引或降级时在 `Attention` 明标同厂商盲区（`reviewed by <model>`）。
 - **缺少子代理反官僚制衡**：本仓拥有 14 条硬规则、16 门禁、12 份 `_backlog/methods/*`、12 个 `.agents/skills/*` 与 3 个 commit trailers，却没有一条等价于 `worker.md` 的“**kickoff 写明的 bar 就是全部 bar，严禁子代理私自加 gate / 问可逆工程选择**”条款。
 - **浏览器冷启动与排障知识分散**：`#root[inert]`、macOS `NSOpenPanel` 冻结选择器、`/dsh/` 前缀反代、`runtime/e2e` 边界等操作踩坑分散在 `docs/testing.md`、`dev-startup`、`dev-tab-diagnose`、`probes/cdp/README.md` 4 处，缺一份 4 节紧凑 `feature-map`（`Sub-features / How to get to it / Driving it / Gotchas`）。
-- **顺手已修一处过期路径**：[`_backlog/methods/bug-to-fix.md`](../../methods/bug-to-fix.md) `:29` 曾残留已退役的 `packages/cabinet-core/src/`，本次已当场更正为 `packages/dsh-smart-assistant/src/core/`。
+- **顺手已修一处过期路径**：[`_backlog/methods/bug-to-fix.md`](../../../methods/bug-to-fix.md) `:29` 曾残留已退役的 `packages/cabinet-core/src/`，本次已当场更正为 `packages/dsh-smart-assistant/src/core/`。
 
 ## 三、明确**不借鉴**清单（ADR 三步核对结果）
 
 | `05-shape-data-and-evals` 条款 | 裁决 | 依据与重启条件 |
 |---|---|---|
-| **外部 Eval 框架 / `fast-check` / Zod 依赖** | **不借** | 硬规则 8 + [`2026-11-29` 否决 Note](../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)；保持核心零重包 |
-| **TLA+ / `statechart` 形式验证** | **不借** | [`_backlog/triggers.md`](../../triggers.md) 已设明确触发条件（R8 起连续 3 轮 M7 仍居首位且现有棘轮不收敛才重议） |
+| **外部 Eval 框架 / `fast-check` / Zod 依赖** | **不借** | 硬规则 8 + [`2026-11-29` 否决 Note](../../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)；保持核心零重包 |
+| **TLA+ / `statechart` 形式验证** | **不借** | [`_backlog/triggers.md`](../../../triggers.md) 已设明确触发条件（R8 起连续 3 轮 M7 仍居首位且现有棘轮不收敛才重议） |
 | **完全取消纸面规划 / 过夜无人 `hillclimb` 自动提交** | **不借** | 本仓涉及安全隔离、多文件状态机与强人类产品品味，硬规则 6/12/14 要求先立卡、静默无自找授权、人工确认方向；仅吸收其局部“冻结谓词 + 单假设回滚”纪律 |
-| **为 `decisions.tsv` 再造新门禁或强制每任务必写** | **不借** | [`docs/policy.md`](../../../docs/policy.md) §二.5 冻结 Gate 13–16 词法扩容；小切片沿用现有 `## 切片台账`，仅在多轮探索/调优冲刺时按需把只追加 TSV 放进 `runtime/tmp/` 或研究目录，绝不强加给每个小 PR |
+| **为 `decisions.tsv` 再造新门禁或强制每任务必写** | **不借** | [`docs/policy.md`](../../../../docs/policy.md) §二.5 冻结 Gate 13–16 词法扩容；小切片沿用现有 `## 切片台账`，仅在多轮探索/调优冲刺时按需把只追加 TSV 放进 `runtime/tmp/` 或研究目录，绝不强加给每个小 PR |
 | **照搬 24 条命名原则清单进 `AGENTS.md`** | **不借** | 避免稀释常驻 `AGENTS.md` 入口链；仅吸收“引用原则必须写出改变了哪一个具体决策”的反口号审计法 |
 
 ## 四、两套互斥设计形状比对（研发态改法）

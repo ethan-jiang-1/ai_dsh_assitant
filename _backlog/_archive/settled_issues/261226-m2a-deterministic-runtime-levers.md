@@ -10,7 +10,7 @@ closed: 2026-12-26
 
 ## 外部结果三要素
 
-- **触发**：[M2 深度研究](../../research/261226-shape-data-and-evals/261226-02-agent-delegation-and-levers.md) 已识别 4 条零提示词/零 Rung 5 金样扰动的运行态确定性杠杆断链（B15 脏源指纹断链、`DispatchRecord` 缺宿主核验收据绑定、上游 `glob(path + '/')` 静默返空缺薄纠偏、交付状态缺 YAML frontmatter 领先解析）；Wave 1（M3）与 Wave 2（M1）均已归档。
+- **触发**：[M2 深度研究](../research/261226-shape-data-and-evals/261226-02-agent-delegation-and-levers.md) 已识别 4 条零提示词/零 Rung 5 金样扰动的运行态确定性杠杆断链（B15 脏源指纹断链、`DispatchRecord` 缺宿主核验收据绑定、上游 `glob(path + '/')` 静默返空缺薄纠偏、交付状态缺 YAML frontmatter 领先解析）；Wave 1（M3）与 Wave 2（M1）均已归档。
 - **用户/维护者得到**：① 会话内经原生 `read`/`write`/`edit`、`read_document` 与 `cabinet_calc` 读写的工作区及 `authorizedDirs` 本地文件自动维护有界 LRU 指纹缓存（随 `agent/disposed` 清理），`verify_deliverable` 自动合入工作区内且与 `citationsFromRecord` 本地引文求交（排除 `resolvedTarget` 自身，显式 `source_fingerprints` 优先）的指纹，彻底接通 B15 脏源核验；② `recordHostVerificationReceipt` 返回 `contentSha256` 经 `VerificationOutcomeEvent` 写入 `DispatchRecord.verificationReceiptSha256`（严格 64 位小写 hex 校验；失败或无收据复核自动清零防过期残留；sync unwind 读活记录防覆盖）；③ `ifc-hooks.ts` `tools/post-execute` 精准拦截 `glob` 非 `.` 子目录 `path` + 含 `/` 且非 `**/`、非 `path/` 前缀的空结果并附加中文恢复提示（不碰 `vendor/dsh`）；④ `deliverable-contract.ts` 领先解析 YAML frontmatter `status: draft | review | confirmed | superseded`（修复空 `---\n---\n` 吞正文并保留无 `status:` 头横幅与老中文块兼容）。
 - **完成条件**：4 条杠杆全部通过永久域内不变量测试、0 Rung 5 提示词快照漂移、独立 fresh-context 4-shot 对抗审阅 6 项发现全修绿，本卡同变更归档。
 

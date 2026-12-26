@@ -6,12 +6,12 @@ intent: 量化本仓核心领域类型、边界解析、fail-open 写路径与�
 # M1 · 左头数据建模、边界校验与并发持久化盘点
 
 > 对照来源：`pstack/_for_coding_agents/05-shape-data-and-evals/input-data-and-schema.md`
-> 约束红线：核心运行期仅保留 `yaml` 依赖（硬规则 8，不引入 Zod 等重包）；保持 `<cabinetHome>` 既有磁盘数据升级不破坏（[`docs/contracts/data-model.md`](../../../docs/contracts/data-model.md)）。
+> 约束红线：核心运行期仅保留 `yaml` 依赖（硬规则 8，不引入 Zod 等重包）；保持 `<cabinetHome>` 既有磁盘数据升级不破坏（[`docs/contracts/data-model.md`](../../../../docs/contracts/data-model.md)）。
 
 ## 一、已有强资产（不重造）
 
-1. **五态边界结果与安全路径**：[`ReadResult<T>`](../../../packages/dsh-smart-assistant/src/core/safety/result.ts)（`ok | absent | escaped | corrupt | unreadable` + `assertNever`）、[`SafeBoundaryFs`](../../../packages/dsh-smart-assistant/src/core/safety/fs.ts) 逐段 `lstatSync` 防软链、[`HomeRootPath` / `WorkspaceRootPath` / `RelativePath`](../../../packages/dsh-smart-assistant/src/core/safety/paths.ts) 品牌路径。
-2. **零 `as any` 与严格棘轮**：生产代码 `as any = 0`、`as unknown` 仅剩宿主 5 处（[`unknown-casts.baseline.json`](../../../checks/gates/unknown-casts.baseline.json)），客户端直接 `import type` 复用 [`src/core/types.ts`](../../../packages/dsh-smart-assistant/src/core/types.ts) 无第二份领域镜像。
+1. **五态边界结果与安全路径**：[`ReadResult<T>`](../../../../packages/dsh-smart-assistant/src/core/safety/result.ts)（`ok | absent | escaped | corrupt | unreadable` + `assertNever`）、[`SafeBoundaryFs`](../../../../packages/dsh-smart-assistant/src/core/safety/fs.ts) 逐段 `lstatSync` 防软链、[`HomeRootPath` / `WorkspaceRootPath` / `RelativePath`](../../../../packages/dsh-smart-assistant/src/core/safety/paths.ts) 品牌路径。
+2. **零 `as any` 与严格棘轮**：生产代码 `as any = 0`、`as unknown` 仅剩宿主 5 处（[`unknown-casts.baseline.json`](../../../../checks/gates/unknown-casts.baseline.json)），客户端直接 `import type` 复用 [`src/core/types.ts`](../../../../packages/dsh-smart-assistant/src/core/types.ts) 无第二份领域镜像。
 3. **高标准持久态先例**：`shared/dream/` 已实现按实体拆文件（`runs/<runId>.json`、`applies/<opId>.json`、`staging/<runId>.json`、内容寻址 `snapshots/<sha256>.txt`）+ lease + 3 分支崩溃恢复；`cabinet.yaml` 具备 `revision` 乐观锁；`verification-receipts.json` 将核验收据绑定至 `contentSha256`。
 
 ## 二、全仓源码实证缺口
@@ -20,32 +20,32 @@ intent: 量化本仓核心领域类型、边界解析、fail-open 写路径与�
 
 | 站点 | 现象与根因 | 风险等级 | 归属 |
 |---|---|---|---|
-| [`src/host/brain-hooks.ts`](../../../packages/dsh-smart-assistant/src/host/brain-hooks.ts) `:122-129, 349, 623, 847-848, 901` | `readSafeUtf8` 绕过 `SafeBoundaryFs` 且 `catch { return '' }`，结果直喂 `remember_preference` / `revise_memory` / `consolidateSessionNow` 写回路径 | **P1（数据覆盖 + 冲突检测绕过）** | 已修归档 [BUG-1092](../../_archive/fixed_bugs/BUG-1092-brain-hooks-read-safe-utf8-silently-empties-write-path.md) |
-| [`src/host/host-fs-gateway.ts`](../../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts) `:288-292` · [`src/core/ifc/audit.ts`](../../../packages/dsh-smart-assistant/src/core/ifc/audit.ts) `:44-48` | `loadReceiptsMap` 零逐条校验直接 `as Record<string, HostVerificationReceipt>`（畸形项在 `:339` 抛 `TypeError`）；`readIfcAuditEntries` 只查 `typeof obj.kind === 'string'`（撒谎型守卫） | **P1（安全与核验边界漏验）** | 已修归档 [BUG-1093](../../_archive/fixed_bugs/BUG-1093-verification-receipts-and-ifc-audit-skip-entry-validation.md) |
-| [`src/core/roster/dispatches.ts`](../../../packages/dsh-smart-assistant/src/core/roster/dispatches.ts) `:120-122` · [`src/core/brain/proposals.ts`](../../../packages/dsh-smart-assistant/src/core/brain/proposals.ts) `:603-605` · [`src/core/brain/conflicts.ts`](../../../packages/dsh-smart-assistant/src/core/brain/conflicts.ts) `:71-73` | 写回前遇 `escaped` / `unreadable` 仍执行 `quarantineCorruptFile` + 覆写，未像 `saveMatters` / `saveRoutines` / `saveGrowthProposals` 一样 fail-closed 抛错 | **P1（边界逃逸/临时不可读被覆写）** | 已修归档 [BUG-1094](../../_archive/fixed_bugs/BUG-1094-ledger-savers-quarantine-instead-of-aborting-on-escaped-or-unreadable.md) |
-| [`src/core/growth/telemetry.ts`](../../../packages/dsh-smart-assistant/src/core/growth/telemetry.ts) `:177, 216, 239` · [`src/host/routes/growth-routes.ts`](../../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts) `:260, 354` | `growth-telemetry.json` 损坏时 mutator 静默回落 `EMPTY_TELEMETRY`，HTTP 路由仍返 `200 ok: true` | P2（假成功） | 纳入左头硬化候选 |
-| [`src/host/routes/brain-routes.ts`](../../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts) `:660` · [`growth-routes.ts`](../../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts) `:154, 234` · [`brain-hooks.ts`](../../../packages/dsh-smart-assistant/src/host/brain-hooks.ts) `:294, 581` · [`growth-coordinator.ts`](../../../packages/dsh-smart-assistant/src/host/growth-coordinator.ts) `:1168-1170, 1215-1219` | HTTP 路由与 `defineTool` 缺 `enum` 校验，拼错 `targetFile` / `scope` / `mode` / `classification` 静默落默认值而非 400 / schema 拒绝 | P2（静默纠偏） | 纳入左头硬化候选 |
+| [`src/host/brain-hooks.ts`](../../../../packages/dsh-smart-assistant/src/host/brain-hooks.ts) `:122-129, 349, 623, 847-848, 901` | `readSafeUtf8` 绕过 `SafeBoundaryFs` 且 `catch { return '' }`，结果直喂 `remember_preference` / `revise_memory` / `consolidateSessionNow` 写回路径 | **P1（数据覆盖 + 冲突检测绕过）** | 已修归档 [BUG-1092](../../fixed_bugs/BUG-1092-brain-hooks-read-safe-utf8-silently-empties-write-path.md) |
+| [`src/host/host-fs-gateway.ts`](../../../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts) `:288-292` · [`src/core/ifc/audit.ts`](../../../../packages/dsh-smart-assistant/src/core/ifc/audit.ts) `:44-48` | `loadReceiptsMap` 零逐条校验直接 `as Record<string, HostVerificationReceipt>`（畸形项在 `:339` 抛 `TypeError`）；`readIfcAuditEntries` 只查 `typeof obj.kind === 'string'`（撒谎型守卫） | **P1（安全与核验边界漏验）** | 已修归档 [BUG-1093](../../fixed_bugs/BUG-1093-verification-receipts-and-ifc-audit-skip-entry-validation.md) |
+| [`src/core/roster/dispatches.ts`](../../../../packages/dsh-smart-assistant/src/core/roster/dispatches.ts) `:120-122` · [`src/core/brain/proposals.ts`](../../../../packages/dsh-smart-assistant/src/core/brain/proposals.ts) `:603-605` · [`src/core/brain/conflicts.ts`](../../../../packages/dsh-smart-assistant/src/core/brain/conflicts.ts) `:71-73` | 写回前遇 `escaped` / `unreadable` 仍执行 `quarantineCorruptFile` + 覆写，未像 `saveMatters` / `saveRoutines` / `saveGrowthProposals` 一样 fail-closed 抛错 | **P1（边界逃逸/临时不可读被覆写）** | 已修归档 [BUG-1094](../../fixed_bugs/BUG-1094-ledger-savers-quarantine-instead-of-aborting-on-escaped-or-unreadable.md) |
+| [`src/core/growth/telemetry.ts`](../../../../packages/dsh-smart-assistant/src/core/growth/telemetry.ts) `:177, 216, 239` · [`src/host/routes/growth-routes.ts`](../../../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts) `:260, 354` | `growth-telemetry.json` 损坏时 mutator 静默回落 `EMPTY_TELEMETRY`，HTTP 路由仍返 `200 ok: true` | P2（假成功） | 纳入左头硬化候选 |
+| [`src/host/routes/brain-routes.ts`](../../../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts) `:660` · [`growth-routes.ts`](../../../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts) `:154, 234` · [`brain-hooks.ts`](../../../../packages/dsh-smart-assistant/src/host/brain-hooks.ts) `:294, 581` · [`growth-coordinator.ts`](../../../../packages/dsh-smart-assistant/src/host/growth-coordinator.ts) `:1168-1170, 1215-1219` | HTTP 路由与 `defineTool` 缺 `enum` 校验，拼错 `targetFile` / `scope` / `mode` / `classification` 静默落默认值而非 400 / schema 拒绝 | P2（静默纠偏） | 纳入左头硬化候选 |
 
 ### 2. 扁平大杂烩类型（非法状态可构造）与裸字符串 ID
 
 - **四处最高杠杆的可辨识联合候选**（均逼迫内部写大量防御 `??` / 二次校验）：
-  1. `GrowthProposalRecord`（[`src/core/types.ts`](../../../packages/dsh-smart-assistant/src/core/types.ts) `:145-201`）：45 字段平铺 + 50 行全可选 `isGrowthProposalRecord`；`applySkillProposalOnDisk` 等函数遍布 `proposal.skillSlug ?? ...`、`proposal.writtenRelPath ?? proposal.targetFile ?? ...`。
-  2. `RoutineScheduleSpec`（[`src/core/types.ts`](../../../packages/dsh-smart-assistant/src/core/types.ts) `:334-339`）：扁平 `{ kind; time?; weekdays?; expression? }` 导致 [`routines.ts`](../../../packages/dsh-smart-assistant/src/core/roster/routines.ts) `:276-315` 二次重验已解析字段。
-  3. `DeskPathValidation`（[`src/core/roster/types.ts`](../../../packages/dsh-smart-assistant/src/core/roster/types.ts) `:207-215`）：`{ ok: boolean; error?; canonicalPath? }` 布尔大杂烩。
-  4. `DreamRequestOutcome`（[`src/host/dream-coordinator.ts`](../../../packages/dsh-smart-assistant/src/host/dream-coordinator.ts) `:81-91`）：4 个独立布尔（`ok / started / queued / skipped`）可同时为真。
-- **领域品牌 ID 缺口**：`seatId` / `matterId` / `dispatchId` / `sessionId` 全为裸 `string`；[`src/host/service.ts`](../../../packages/dsh-smart-assistant/src/host/service.ts) 中 `bindSeatSession(seatId, sessionId, cwd)` 与 `bindSubagentSeat(childSessionId, seatId, matterId)` 参数顺序相反，编译期零防护。
-- **客户端 HTTP API 边界**：[`src/client/contract/api.ts`](../../../packages/dsh-smart-assistant/src/client/contract/api.ts) `:321, 392, 499`（`mutateSeat` / `createRoutine` / `growthOp`）仍以 `Record<string, unknown>` 暴露，而同文件 `DreamActionPayload` 已采用可辨识联合。
+  1. `GrowthProposalRecord`（[`src/core/types.ts`](../../../../packages/dsh-smart-assistant/src/core/types.ts) `:145-201`）：45 字段平铺 + 50 行全可选 `isGrowthProposalRecord`；`applySkillProposalOnDisk` 等函数遍布 `proposal.skillSlug ?? ...`、`proposal.writtenRelPath ?? proposal.targetFile ?? ...`。
+  2. `RoutineScheduleSpec`（[`src/core/types.ts`](../../../../packages/dsh-smart-assistant/src/core/types.ts) `:334-339`）：扁平 `{ kind; time?; weekdays?; expression? }` 导致 [`routines.ts`](../../../../packages/dsh-smart-assistant/src/core/roster/routines.ts) `:276-315` 二次重验已解析字段。
+  3. `DeskPathValidation`（[`src/core/roster/types.ts`](../../../../packages/dsh-smart-assistant/src/core/roster/types.ts) `:207-215`）：`{ ok: boolean; error?; canonicalPath? }` 布尔大杂烩。
+  4. `DreamRequestOutcome`（[`src/host/dream-coordinator.ts`](../../../../packages/dsh-smart-assistant/src/host/dream-coordinator.ts) `:81-91`）：4 个独立布尔（`ok / started / queued / skipped`）可同时为真。
+- **领域品牌 ID 缺口**：`seatId` / `matterId` / `dispatchId` / `sessionId` 全为裸 `string`；[`src/host/service.ts`](../../../../packages/dsh-smart-assistant/src/host/service.ts) 中 `bindSeatSession(seatId, sessionId, cwd)` 与 `bindSubagentSeat(childSessionId, seatId, matterId)` 参数顺序相反，编译期零防护。
+- **客户端 HTTP API 边界**：[`src/client/contract/api.ts`](../../../../packages/dsh-smart-assistant/src/client/contract/api.ts) `:321, 392, 499`（`mutateSeat` / `createRoutine` / `growthOp`）仍以 `Record<string, unknown>` 暴露，而同文件 `DreamActionPayload` 已采用可辨识联合。
 
 ### 3. 三头维护 Schema 与棘轮存量债
 
-- 4 份配置（`pack` / `seat` / `tool-policies` / `knowledge-index`）同时手写 `schema/*.schema.json` + `types.ts` + 命令式守卫；[`tests/core/schema-sync.spec.ts`](../../../tests/core/schema-sync.spec.ts) 目前只用正则对键名集合，不对类型/enum/长度约束。
+- 4 份配置（`pack` / `seat` / `tool-policies` / `knowledge-index`）同时手写 `schema/*.schema.json` + `types.ts` + 命令式守卫；[`tests/core/schema-sync.spec.ts`](../../../../tests/core/schema-sync.spec.ts) 目前只用正则对键名集合，不对类型/enum/长度约束。
 - 7 份持久 JSON（`matters.json`、`dispatches.json`、`routines.json`、`growth-proposals.json`、`memory-proposals.json`、`conflicts.json`、`verification-receipts.json`）无 `schemaVersion` 信封；`matters.ts` 已出现无版本号内联迁移（`done -> delivered`）。
-- 棘轮存量：[`fail-open-collapses.baseline.json`](../../../checks/gates/fail-open-collapses.baseline.json) 47 处（17 文件）、[`raw-fs-imports.baseline.json`](../../../checks/gates/raw-fs-imports.baseline.json) 37 文件。
+- 棘轮存量：[`fail-open-collapses.baseline.json`](../../../../checks/gates/fail-open-collapses.baseline.json) 47 处（17 文件）、[`raw-fs-imports.baseline.json`](../../../../checks/gates/raw-fs-imports.baseline.json) 37 文件。
 
 ### 4. 共享账本并发与原子写不对称
 
 - `matters.json`（`service.ts:558-599`）与 `routines.json`（`routine-coordinator.ts:582-680` `toggleRoutine` / `createRoutine`）的 RMW 未统一经过 `withBrainWriteLock`，跨 `await` 存在丢写窗口。
-- `atomicWriteFileSync` 只 fsync 临时文件不 sync 父目录，且 [`host-fs-gateway.ts`](../../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts) `:624-634`（`ingestFileIntoKnowledgeDir`）绕过 `atomicWriteFileSync` 直接 `copyFileSync`/`renameSync`。
+- `atomicWriteFileSync` 只 fsync 临时文件不 sync 父目录，且 [`host-fs-gateway.ts`](../../../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts) `:624-634`（`ingestFileIntoKnowledgeDir`）绕过 `atomicWriteFileSync` 直接 `copyFileSync`/`renameSync`。
 
 ## 三、两套互斥设计形状（`named data shape`）比对
 

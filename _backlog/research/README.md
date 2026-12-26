@@ -77,7 +77,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261226-shape-data-and-evals](261226-shape-data-and-evals/README.md) | 对照 `05-shape-data-and-evals` 全仓盘点左头 Schema、运行态杠杆、Eval/测试第二刀与研发态中间底座的借鉴边界与 promote 方案 | [261226-shape-data-and-evals-adoption.md](../issues/261226-shape-data-and-evals-adoption.md) | 4 份（左头 Schema 与持久态 / 运行时派活与杠杆 / Eval 净室与测试第二刀 / 研发态中间底座与审查） |
 | [261226-deep-modules-and-layout](261226-deep-modules-and-layout/README.md) | 对照 `02-deep-modules-and-layout` 盘点机械入口边界、热点深模块巡检与 core interface 的三套互斥设计 | [261226-deep-modules-and-layout-adoption.md](../issues/261226-deep-modules-and-layout-adoption.md) | 4 份（边界与测试接缝 / 热点巡检与方法 / Design It Twice 三案 / P1 深潜风险审计） |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
