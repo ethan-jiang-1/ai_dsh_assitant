@@ -4,6 +4,7 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261226-eval-hygiene-explain-number-and-probes.md](261226-eval-hygiene-explain-number-and-probes.md) | 做现在 · Wave 1（M3）四片全落：BUG-1095 Eval 中英考场词单源 + 8 条有机提问重写（37/37 + 6/6 metamorphic）、`explain-the-number`（Agresti-Caffo `INCONCLUSIVE` / `limiters` / judge 长度偏置 / `--pilot` / `--export-blind-pairs`）、BUG-1096 10 文件重命名 + 47 处 `describe` + `-4` unknown casts、Gate 5/6/7b/12 探针（`pnpm probe:gates` 33/33 CATCH、`vendor/dsh` 0 改动） · 去向：none | 2026-12-26 |
 | [261225-harness-quality-gap-closure.md](261225-harness-quality-gap-closure.md) | 做现在 · 审计 D6/D7/D8/D9/D10/D11/D13/D14/D15 九项缺口：逐条基线审批与 monotonic guard、逐 core 保护地板、ReadResult 别名/解构/条件返回识别、Eval 中性 cwd + transcript + acceptance、规则减法、手抄计数清零、72 round/654 标题并域、共享条件等待；`pnpm check` 1617/1617 + verify 17/17 · 去向：none | 2026-12-25 |
 | [261225-story-e2e-followups.md](261225-story-e2e-followups.md) | 做现在 · Story E2E follow-ups：SC-02 PASS_CONFLICT（两窗改 USER.md 有冲突提示、不丢更新）、SC-03 PASS（空收件箱 desk-inbox 试跑不唤醒）、SC-04 归档侧 PASS（重开被 dirty seed 缺 session 挡住）；「最早可拦截层」进 bug 模板 + report-bug skill；Story Charter 方法页 + docs 四条流程规则；J12 质量缺口 → BUG-1089；无安全下沉候选维持；`pnpm verify` 17/17 · 去向：none | 2026-12-25 |
 | [261225-story-driven-e2e-exploration-and-downshift.md](261225-story-driven-e2e-exploration-and-downshift.md) | 做现在 · Story Charter E2E 探索 pilot：SC-01 → BUG-1088（matters.json 损坏重启后静默空账，M4，产品缺陷）；另 BUG-1085/1086 已修、BUG-1087 排查中；J1–J12 下沉审计（剩余均为真浏览器接线，未找到可安全删除的断言）；规则进 docs/testing.md §五；`pnpm verify` 17/17 · 去向：none | 2026-12-25 |

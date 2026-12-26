@@ -407,7 +407,7 @@ check('gate 06: tsconfig resolution, peer dependency pose, running Node floor, -
 check('gate 07: dual-end tsdown build freshness (Node + Browser) & classic-script safety', () => gate07Problems({
   packageDir,
   scratchDir: tmpDir('verify-bundle'),
-  fast: fast && only === undefined,
+  fast,
 }))
 
 check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rules, override ledger, power-user overlay, SlotMap & style tokens', () => {

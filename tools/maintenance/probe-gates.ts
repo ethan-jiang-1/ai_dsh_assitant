@@ -114,14 +114,17 @@ const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typ
  * `gate` 给定时只跑那一道门：一条探针只关心它自己那道门，跑满十六道是纯浪费——实测 18 条探针
  * 每条都跑全量，把这条命令推到 ~194s。基线用 `--fast` 跑全量，因为它要报告「几道门本来就红」。
  */
-function runGates(dir: string, gate?: number): string {
+function runGates(dir: string, gate?: number, fastGate = false): string {
   const nodePath = [
     join(repoRoot, 'packages', 'dsh-smart-assistant', 'node_modules'),
     join(repoRoot, 'node_modules'),
     process.env.NODE_PATH,
   ].filter(Boolean).join(delimiter)
+  const gateArgs = gate === undefined
+    ? ['--fast']
+    : (fastGate ? ['--fast', '--gate', String(gate)] : ['--gate', String(gate)])
   try {
-    return execFileSync(process.execPath, ['checks/verify/run.ts', ...(gate === undefined ? ['--fast'] : ['--gate', String(gate)])], {
+    return execFileSync(process.execPath, ['checks/verify/run.ts', ...gateArgs], {
       cwd: dir,
       encoding: 'utf8',
       stdio: 'pipe',
@@ -172,6 +175,23 @@ function gateLine(output: string, gate: number): string {
 }
 
 /** Assert a table/anchor replacement actually matched instead of silently no-oping. */
+function copyVendorBundleYamls(dir: string): void {
+  const srcBundleRoot = join(repoRoot, 'vendor/dsh/packages/bundle')
+  const dstBundleRoot = join(dir, 'vendor/dsh/packages/bundle')
+  const walkCopy = (srcDir: string, dstDir: string): void => {
+    for (const ent of readdirSync(srcDir, { withFileTypes: true })) {
+      const srcPath = join(srcDir, ent.name)
+      const dstPath = join(dstDir, ent.name)
+      if (ent.isDirectory()) walkCopy(srcPath, dstPath)
+      else if (ent.name.endsWith('.yml')) {
+        mkdirSync(dstDir, { recursive: true })
+        copyFileSync(srcPath, dstPath)
+      }
+    }
+  }
+  if (existsSync(srcBundleRoot)) walkCopy(srcBundleRoot, dstBundleRoot)
+}
+
 function replaceRequired(text: string, target: string, replacement: string, label: string): string {
   if (!text.includes(target)) throw new Error(`probe anchor missing in ${label}: ${JSON.stringify(target)}`)
   return text.replace(target, replacement)
@@ -183,6 +203,7 @@ interface GateProbeSpec {
   readonly expect: 'catch' | 'miss'
   readonly marker: string
   readonly expectPattern?: RegExp
+  readonly fastGate?: boolean
   readonly inject: (dir: string) => void
 }
 
@@ -190,12 +211,9 @@ interface GateProbeSpec {
  * 探针表。`inject` 收到克隆根（锚点缺失直接抛错）；`marker` 与可选 `expectPattern`
  * 仅在**目标门自身输出块**（`gateBlock`）内比对，杜绝跨门串扰或同门无关子检查假绿。
  *
- * 门 5 / 6 / 7 / 12 不在这里设探针，因为它们在本工具的 `git clone --local --shared` 环境里
- * **本来就红**：克隆只有 `vendor/dsh` 的 gitlink（没有真正检出，门 5 的 `pinProblems` 直接早退）
- * 且没有 gitignored 的 `lib/` 构建产物。在这种前提下注入缺陷无法与既有红因区分——假绿与假红一样有害。
- * 这 4 道门的判据由 **core 级单测**兜底（`tests/checks/v2-gates.test.ts` 直接把夹具喂给
- * `pinProblems` / `dependencyPoseProblems` / `packageBuildFreshnessProblems` /
- * `selfContainmentProblems`），本工具负责的是它们看不到的**取样层**回归。
+ * 16 道门均具备取样层探针（Gate 5 / 6 / 7b / 12 仅在临时克隆 `dir/` 内构造隔离夹具，
+ * 绝不触碰真实 `vendor/dsh`；Gate 7a 双端 `tsdown` 重建新鲜度由 `pnpm verify` 与
+ * `tests/checks/v2-gates.test.ts` 兜底）。
  */
 const PROBES: readonly GateProbeSpec[] = [
   {
@@ -443,20 +461,7 @@ const PROBES: readonly GateProbeSpec[] = [
     marker: 'ui-nonexistent-typo',
     expectPattern: /does not exist in vendor\/dsh bundles/,
     inject: (dir) => {
-      const srcBundleRoot = join(repoRoot, 'vendor/dsh/packages/bundle')
-      const dstBundleRoot = join(dir, 'vendor/dsh/packages/bundle')
-      const copyBundleYamls = (srcDir: string, dstDir: string): void => {
-        for (const ent of readdirSync(srcDir, { withFileTypes: true })) {
-          const srcPath = join(srcDir, ent.name)
-          const dstPath = join(dstDir, ent.name)
-          if (ent.isDirectory()) copyBundleYamls(srcPath, dstPath)
-          else if (ent.name.endsWith('.yml')) {
-            mkdirSync(dstDir, { recursive: true })
-            copyFileSync(srcPath, dstPath)
-          }
-        }
-      }
-      if (existsSync(srcBundleRoot)) copyBundleYamls(srcBundleRoot, dstBundleRoot)
+      copyVendorBundleYamls(dir)
       const patchFile = join(dir, 'packages/dsh-smart-assistant/patches/executive-shell.patch.yml')
       writeFileSync(patchFile, `${readFileSync(patchFile, 'utf8')}\n- id: ui-nonexistent-typo\n  disabled: true\n`)
       const prodFile = join(dir, 'docs/contracts/product.md')
@@ -522,6 +527,7 @@ const PROBES: readonly GateProbeSpec[] = [
     marker: 'forbidden plugin',
     expectPattern: /cabinet-sealed: forbidden plugin @deepseek-ai\/dsh-tool-web/,
     inject: (dir) => {
+      copyVendorBundleYamls(dir)
       const patchFile = join(dir, 'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml')
       writeFileSync(patchFile, `${readFileSync(patchFile, 'utf8')}\n- insert:\n    - id: probe-sealed\n      name: '@deepseek-ai/dsh-agent-preset'\n      config:\n        id: cabinet-sealed\n        plugins:\n          - id: probe-web\n            name: '@deepseek-ai/dsh-tool-web'\n`)
     },
@@ -557,6 +563,7 @@ const PROBES: readonly GateProbeSpec[] = [
     expect: 'catch',
     marker: 'cabinet-sealed: forbidden plugin @deepseek-ai/dsh-tool-web',
     inject: (dir) => {
+      copyVendorBundleYamls(dir)
       const patchFile = join(dir, 'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml')
       writeFileSync(patchFile, `${readFileSync(patchFile, 'utf8')}\n- insert:\n    - id: preset-cabinet-sealed\n      name: '@deepseek-ai/dsh-agent-preset'\n      config:\n        id: cabinet-sealed\n        plugins:\n          - id: probe-group\n            name: cordis:group\n            group: true\n            config:\n              plugins:\n                - id: probe-web\n                  name: '@deepseek-ai/dsh-tool-web'\n`)
     },
@@ -572,6 +579,70 @@ const PROBES: readonly GateProbeSpec[] = [
       // trip on its own fixture and mask the signal (same pattern as the probe above).
       const fixture = ['export const probeHome = process.env?.', '[', "'DSH_HOME'", ']', '\n'].join('')
       writeFileSync(join(dir, 'tools/dev/probe-env-read.ts'), fixture)
+    },
+  },
+  {
+    id: 'gate-05-上游子模块脏文件',
+    gate: 5,
+    expect: 'catch',
+    marker: 'probe-dirty-vendor.txt',
+    expectPattern: /vendor\/dsh is read-only and has untracked file\(s\)/,
+    inject: (dir) => {
+      // Strictly inside the isolated temp clone's `vendor/dsh/` — never touches real `vendor/dsh`.
+      const fakeVendor = join(dir, 'vendor', 'dsh')
+      mkdirSync(join(fakeVendor, 'packages', 'core', 'tools', 'src'), { recursive: true })
+      writeFileSync(join(fakeVendor, 'packages', 'core', 'tools', 'src', 'index.ts'), 'export {}\n')
+      execFileSync('git', ['-C', fakeVendor, 'init', '-q'], { stdio: 'pipe' })
+      execFileSync('git', ['-C', fakeVendor, 'config', 'user.email', 'probe@example.invalid'], { stdio: 'pipe' })
+      execFileSync('git', ['-C', fakeVendor, 'config', 'user.name', 'Probe'], { stdio: 'pipe' })
+      execFileSync('git', ['-C', fakeVendor, 'add', '.'], { stdio: 'pipe' })
+      execFileSync('git', ['-C', fakeVendor, 'commit', '-q', '-m', 'init'], { stdio: 'pipe' })
+      writeFileSync(join(fakeVendor, 'probe-dirty-vendor.txt'), 'untracked\n')
+    },
+  },
+  {
+    id: 'gate-06-未登记DSH包导入',
+    gate: 6,
+    expect: 'catch',
+    marker: '@deepseek-ai/dsh-probe-unmapped',
+    expectPattern: /is imported but has no paths entry in tsconfig\.base\.json/,
+    inject: (dir) => {
+      for (const sub of ['packages', 'vendor', 'apps']) {
+        mkdirSync(join(dir, 'vendor', 'dsh', sub), { recursive: true })
+      }
+      writeFileSync(
+        join(dir, 'packages', 'dsh-smart-assistant', 'src', 'host', 'probe-broken-import.ts'),
+        "export { missing } from '@deepseek-ai/dsh-probe-unmapped'\n",
+      )
+    },
+  },
+  {
+    id: 'gate-07-客户端产物流出ESM-export',
+    gate: 7,
+    expect: 'catch',
+    fastGate: true,
+    marker: 'lib/client/index.js',
+    expectPattern: /classic script contains forbidden top-level ESM export/,
+    inject: (dir) => {
+      const clientBundle = join(dir, 'packages', 'dsh-smart-assistant', 'lib', 'client', 'index.js')
+      mkdirSync(dirname(clientBundle), { recursive: true })
+      writeFileSync(
+        clientBundle,
+        'window.__ModuleLoader__.load({ id: "dsh-smart-assistant" });\nexport const probeClientLeak = 1;\n',
+      )
+    },
+  },
+  {
+    id: 'gate-12-发布包引入vendor路径',
+    gate: 12,
+    expect: 'catch',
+    marker: 'probe-vendor-dep.ts',
+    expectPattern: /depends on vendor\//,
+    inject: (dir) => {
+      writeFileSync(
+        join(dir, 'packages', 'dsh-smart-assistant', 'src', 'host', 'probe-vendor-dep.ts'),
+        "import { x } from '../../../../vendor/dsh/probe-leak.ts'\nexport { x }\n",
+      )
     },
   },
 ]
@@ -606,14 +677,16 @@ function main(): number {
 
   const rows: ProbeRunRow[] = []
   for (const probe of PROBES) {
-    // 复位顺序不能换：checkout 把跟踪文件退回 HEAD；clean 扫掉落单文件；
-    // 再 applyWorktreeDelta 一次把工作树差量盖回去——否则第二个探针开始就对着 HEAD 跑。
+    // 复位顺序不能换：先清 temp clone 内的嵌套 `vendor/dsh`（`git clean -fdq` 不删嵌套 `.git`），
+    // 再 checkout 把跟踪文件退回 HEAD、clean 扫掉落单文件，最后 applyWorktreeDelta 把工作树差量盖回去。
+    rmSync(join(dir, 'vendor', 'dsh'), { recursive: true, force: true })
+    mkdirSync(join(dir, 'vendor', 'dsh'), { recursive: true })
     execFileSync('git', ['-C', dir, 'checkout', '--', '.'], { stdio: 'pipe' })
     execFileSync('git', ['-C', dir, 'clean', '-fdq'], { stdio: 'pipe' })
     applyWorktreeDelta(dir, delta)
     probe.inject(dir)
 
-    const output = runGates(dir, probe.gate)
+    const output = runGates(dir, probe.gate, probe.fastGate === true)
     const state = gateStates(output).get(probe.gate) ?? 'absent'
     const block = gateBlock(output, probe.gate)
     const matchingLines = block.split('\n').filter(line => line.includes(probe.marker))
@@ -626,6 +699,8 @@ function main(): number {
     rows.push({ probe, state, marked, caught, ok, line: gateLine(output, probe.gate) })
   }
 
+  rmSync(join(dir, 'vendor', 'dsh'), { recursive: true, force: true })
+  mkdirSync(join(dir, 'vendor', 'dsh'), { recursive: true })
   execFileSync('git', ['-C', dir, 'checkout', '--', '.'], { stdio: 'pipe' })
   execFileSync('git', ['-C', dir, 'clean', '-fdq'], { stdio: 'pipe' })
 

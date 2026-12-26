@@ -28,6 +28,10 @@
     "gate-09-探针回落日用-dsh",
     "gate-03-嵌套组-js禁用",
     "gate-04-组内插件-跨档泄漏",
-    "gate-09-可选链读-DSH_HOME"
+    "gate-09-可选链读-DSH_HOME",
+    "gate-05-上游子模块脏文件",
+    "gate-06-未登记DSH包导入",
+    "gate-07-客户端产物流出ESM-export",
+    "gate-12-发布包引入vendor路径"
   ]
 }

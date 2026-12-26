@@ -8,12 +8,12 @@ opened: 2026-12-26
 > 立卡：2026-12-26 ｜ 状态：推敲中 ｜ 类型：Task ｜ 可关闭：否 ｜ 毕业：未定
 
 **问题与期望结果：** 外部方法包 `pstack/_for_coding_agents/05-shape-data-and-evals` 提出“把 80% 精力押在左头 Data/Schema、中间确定性脚本底座与右头不可作弊行为验收/Eval，放手易折旧的中间 `How`”。本仓虽已有较强的静态门禁、五级插件测试台阶与 `checks/eval/` 骨架，但全仓源码盘点暴露出四类结构债：左头扁平大杂烩类型与边界漏验、运行态派活/回执“散文进散文出”及断链杠杆、Eval 考场词泄漏/提示答案与缺 `explain-the-number` 噪底判定、以及研发态手工脚本与审查口号化风险。期望通过分主题调研做清事实盘点与二选一方案比对，按 ROI 显性 promote 成 2–4 张边界清晰的落地 issue（不值做的明确 `不做`）。
-**当前情况：** 已完成全仓四路源码初扫与**实现级深研排雷**（11 处关键陷阱全部查清，结论已回填至 4 份研究材料）；Batch A（[`BUG-1092`](../_archive/fixed_bugs/BUG-1092-brain-hooks-read-safe-utf8-silently-empties-write-path.md)、[`BUG-1093`](../_archive/fixed_bugs/BUG-1093-verification-receipts-and-ifc-audit-skip-entry-validation.md)、[`BUG-1094`](../_archive/fixed_bugs/BUG-1094-ledger-savers-quarantine-instead-of-aborting-on-escaped-or-unreadable.md)）已完成 L1 修复、新鲜上下文 4 枪对抗复核并归档；已显性 promote Wave 1（M3）落地卡 [`261226-eval-hygiene-explain-number-and-probes.md`](261226-eval-hygiene-explain-number-and-probes.md)（`待落地`）；明确否决病毒式品牌 ID（1,805 处调用，改用具名对象参数），并将 M2 切分为零快照扰动的 **M2-A（可落地）** 与需 live Eval 护航的 **M2-B（延后）**。
+**当前情况：** 已完成全仓四路源码初扫与**实现级深研排雷**（11 处关键陷阱全部查清，结论已回填至 4 份研究材料）；Batch A（`BUG-1092`/`1093`/`1094` + 4 处同族边界邻格）、`BUG-1097` 与 Wave 1（[`261226-eval-hygiene-explain-number-and-probes.md`](../_archive/settled_issues/261226-eval-hygiene-explain-number-and-probes.md)，含 `BUG-1095`/`1096`、`explain-the-number`、33/33 `probe:gates`）均已完成并归档，全仓活跃 bug 清零。明确否决病毒式品牌 ID（1,805 处调用，改用具名对象参数），并将 M2 切分为零快照扰动的 **M2-A（可落地）** 与需 live Eval 护航的 **M2-B（延后）**。
 **未决问题：**
 - 仅剩 **M2-B**（`cabinet_ask` 参数扩展 + 4 层分流散文去重 + 4 个 `defineTool` `enum` 的一次性金样刷新）需等待 M3 Eval 净室与 `explain-the-number` 落地后，以 `--mode live` 对拍定性；其余高信心切片均已具备完整测试与回滚计划。
 **下一步：** 按风险递增顺序分批推进（步步为营、每批独立验证并过对抗复核）：
 1. **Batch A（已完成并归档）**：成组 L1 修复 `BUG-1092` + `BUG-1093` + `BUG-1094`（M3/M4 边界写安全，零快照扰动）；
-2. **Batch B（已 promote → [261226-eval-hygiene-explain-number-and-probes.md](261226-eval-hygiene-explain-number-and-probes.md)）**：M3 Eval 净室（`BUG-1095`）+ `explain-the-number` + `asset-discipline`（`BUG-1096`，同时净减 4 处 `unknown-casts`）+ Gate 5/6/7b/12 探针；
+2. **Batch B（已完成归档 → [261226-eval-hygiene-explain-number-and-probes.md](../_archive/settled_issues/261226-eval-hygiene-explain-number-and-probes.md)）**：M3 Eval 净室（`BUG-1095`）+ `explain-the-number` + `asset-discipline`（`BUG-1096`，同时净减 4 处 `unknown-casts`）+ Gate 5/6/7b/12 探针（33/33）；
 3. **Batch C（随后 promote）**：M1 4 个可辨识联合 + `matters`/`routines` 无死锁写锁 + `telemetry` 409 + HTTP 严格枚举；
 4. **Batch D（随后 promote）**：M2-A 零快照扰动 4 把确定性杠杆（含修 `BUG-1097`）；
 5. **Batch E（随后 promote）**：M4 `pnpm probe:live` + `pnpm backlog:open-bug` + `commit-adversarial-review` 升级 + 净减 ~218 行 `feature-map` 整合；
