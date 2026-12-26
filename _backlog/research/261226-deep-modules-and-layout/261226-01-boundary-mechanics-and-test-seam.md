@@ -58,10 +58,10 @@ intent: 把 02-deep-modules-and-layout 的目录/导入边界路线与现有 Gat
 ### P1（建议做现在）：把 `tests/` 的 core 访问也收到统一入口
 
 - 改 7 个测试文件的 11 条 deep import 到 `core/index.ts`（所有符号已由 barrel 导出；零行为变化）。
-- 在 Gate 01 的 check 里把 tests 语料也送进 `coreBarrelAccessProblems`（或等价的独立子检查），并补一条 prove-it-red 负例。语料是 `tests/**/*.ts`；只约束 core 的入口访问，不约束 host/client internals。
+- 在 Gate 01 的 check 里把 tests 语料也送进 `coreBarrelAccessProblems`（或等价的独立子检查），并补一条 prove-it-red 负例。语料是 `tests/**/*.ts` 与 `*.tsx`；只约束 core 的入口访问，不约束 host/client internals。
 - 预期收益：测试与 host/client 走同一条 seam；内部模块改文件名时，不会让测试跟着耦合到具体文件。成本：一个窄切片 + 一条门禁中负例。
 - 风险/边界：若某个测试失败于符号名冲突或循环导入，先停手回报；不扩大白盒单测面。
-- 这属于结构性整理，不是修复生产 bug；**尚未执行、尚未建 `待落地`**，等本轮推敲结果。
+- 这属于结构性整理，不是修复生产 bug；已由 [M4 深潜审计](261226-04-p1-deep-risk-audit.md) 临时落地实测全绿并回退，**尚未建 `待落地`**，等本轮推敲结果。
 
 ### P2（不做）：照搬 `no-circular`、`tests-folder-is-private`、跨子域入口
 
