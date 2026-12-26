@@ -251,6 +251,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
 
   ctx.on('agent/disposed', ({ agent }) => {
     const sid = String(agent.id)
+    host.clearSessionFileReads(sid)
     const prefix = `${sid}:`
     for (const k of pendingAskByCall.keys()) {
       if (k.startsWith(prefix)) pendingAskByCall.delete(k)
@@ -916,7 +917,58 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     applyPolicyTaint(exec.agent, exec.name, args, '')
     markPathReadTaint(exec.agent, exec.name, args, '')
 
+    // 4a-1. B15 automatic read/write fingerprint capture for native `read` / `write` / `edit`:
+    //   - `read` snapshots initial source state (paired with `read_document` & `cabinet_calc`)
+    //   - `write`/`edit` refreshes the session's own snapshot so multi-file `read -> edit -> verify`
+    //     does not false-positive as external source drift.
+    if (exec.name === 'read' || exec.name === 'write' || exec.name === 'edit') {
+      const cwd = host.resolveSessionCwd(exec.agent)
+      const seatAuthRoots = host.resolveEffectiveSeat(exec.agent).authorizedDirs.map(d => d.path)
+      for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
+        const canonical = resolveCanonicalSync(expandTildePath(rawPath, host.userHome), cwd)
+        host.recordSessionFileRead(sid, canonical, cwd, seatAuthRoots)
+      }
+    }
+
     const extraPostContexts: Array<ReturnType<typeof createUserMessage>> = []
+
+    // 4a-2. M2-A deterministic `glob(path + '/')` empty-result recovery hint (without patching vendor/dsh).
+    // Only fires when `path` is a non-`.` subdirectory AND `pattern` contains `/` without `**/` or
+    // repeating `path/` (the exact ripgrep root-prefix mismatch that silently returns 0 matches).
+    if (exec.name === 'glob') {
+      const globPath = typeof args.path === 'string' ? args.path.trim() : ''
+      const globPattern = typeof args.pattern === 'string' ? args.pattern.trim() : ''
+      const normPath = globPath.replaceAll('\\', '/').replace(/^\.\//u, '').replace(/\/+$/u, '')
+      const isPrefixMismatchPattern = normPath !== ''
+        && normPath !== '.'
+        && globPattern.includes('/')
+        && !globPattern.startsWith('**/')
+        && !globPattern.startsWith(`${normPath}/`)
+      if (isPrefixMismatchPattern) {
+        const rawValue = (result as { readonly value?: { readonly paths?: unknown } }).value
+        const text = result.content
+          .filter((b): b is { readonly type: 'text'; readonly text: string } => b.type === 'text' && typeof b.text === 'string')
+          .map(b => b.text)
+          .join('\n')
+          .trim()
+        const isEmpty = Array.isArray(rawValue?.paths)
+          ? rawValue.paths.length === 0
+          : (text === '' || /^No files found\b/iu.test(text))
+        if (isEmpty) {
+          extraPostContexts.push(createUserMessage({
+            content: [{
+              type: 'text',
+              text: `glob 检索提示：传入 path="${globPath}" 且 pattern="${globPattern}" 含 '/' 时，ripgrep 会按根目录前缀匹配导致 0 命中。请改用不含 '/' 的 pattern（如 "*" 或 "*.md"）配合 path="${globPath}"，或省略 path 直接把相对路径写进 pattern。`,
+            }],
+            source: {
+              kind: MEMORY_NOTICE_SOURCE_KIND,
+              form: 'notice',
+              summary: `glob 路径匹配提示（${globPath}）`,
+            },
+          }))
+        }
+      }
+    }
 
     // 4b. Committed write budget tracking & soft reminder via `additionalContexts`
     if (exec.name === 'write' || exec.name === 'edit') {

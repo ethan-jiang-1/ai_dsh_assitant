@@ -49,6 +49,7 @@ import {
   resolveSeatKnowledgeCollections,
   saveCabinetManifest,
   saveMatters,
+  snapshotSourceFiles,
   trimMatterRecords,
   upsertMatter,
   validateDeskDir,
@@ -71,6 +72,7 @@ import {
   type RecommendedIntegrationSpec,
   type ResolvedKnowledgeCollection,
   type SeatSpec,
+  type SourceFingerprint,
   type ToolPolicyDecision,
   type ToolPolicyRuleInput,
   type ToolPolicySnapshot,
@@ -169,6 +171,8 @@ export interface VerificationOutcomeEvent {
   readonly recomputedCount: number
   readonly citationsCount: number
   readonly issuesCount: number
+  /** Host-owned receipt content SHA-256 when `verify_deliverable` persisted an arithmetic receipt. */
+  readonly receiptSha256?: string
   readonly aborted?: boolean
 }
 
@@ -228,6 +232,7 @@ export class CabinetHostService extends Service {
   private readonly packSources = new Map<string, CabinetPackSource>()
   private readonly deliverableVerifiers = new Map<string, DeliverableVerifier>()
   private readonly restrictionFailedSessions = new Set<string>()
+  private readonly sessionReadFingerprints = new Map<string, Map<string, SourceFingerprint>>()
   /** Optional Layer 2 DNS lookup override used by tests for SSRF guards. */
   readonly ssrfLookup?: (hostname: string) => Promise<readonly string[]>
   private readonly lastGuidedTurnSeq = new Map<string, string | number>()
@@ -358,6 +363,7 @@ export class CabinetHostService extends Service {
       this.toolPolicySnapshot = compileToolPolicySnapshot({ userRules: this.userToolPolicies })
       this.toolPolicyListeners.clear()
       this.verificationOutcomeListeners.clear()
+      this.sessionReadFingerprints.clear()
       this.packSources.clear()
       this.deliverableVerifiers.clear()
       this.restrictionFailedSessions.clear()
@@ -1276,6 +1282,51 @@ export class CabinetHostService extends Service {
   onVerificationOutcome(listener: (event: VerificationOutcomeEvent) => void): () => void {
     this.verificationOutcomeListeners.add(listener)
     return () => { this.verificationOutcomeListeners.delete(listener) }
+  }
+
+  /**
+   * Snapshot and cache a workspace- or authorized-dir-contained file read/write during `sessionId`
+   * so `verify_deliverable` can automatically detect source drift (B15) without manual hashes.
+   */
+  recordSessionFileRead(
+    sessionId: string,
+    canonicalPath: string,
+    workspace?: string,
+    extraRoots?: readonly string[],
+  ): void {
+    const candidates: string[] = []
+    if (workspace !== undefined) candidates.push(resolveCanonicalSync(workspace, '/'))
+    candidates.push(resolveCanonicalSync(this.activeDeskDir, '/'))
+    for (const extra of extraRoots ?? []) {
+      candidates.push(resolveCanonicalSync(extra, '/'))
+    }
+    const root = candidates.find(dir => isInsideDir(canonicalPath, dir))
+    if (root === undefined) return
+    const snaps = snapshotSourceFiles(root, [canonicalPath])
+    const snap = snaps[0]
+    if (snap === undefined) return
+    let bucket = this.sessionReadFingerprints.get(sessionId)
+    if (bucket === undefined) {
+      bucket = new Map<string, SourceFingerprint>()
+      this.sessionReadFingerprints.set(sessionId, bucket)
+    }
+    // Maintain bounded LRU insertion order (cap 128 files per session).
+    bucket.delete(canonicalPath)
+    bucket.set(canonicalPath, snap)
+    if (bucket.size > 128) {
+      const oldest = bucket.keys().next().value
+      if (oldest !== undefined) bucket.delete(oldest)
+    }
+  }
+
+  /** Return all cached read fingerprints for `sessionId` keyed by canonical file path. */
+  getSessionFileReads(sessionId: string): ReadonlyMap<string, SourceFingerprint> | undefined {
+    return this.sessionReadFingerprints.get(sessionId)
+  }
+
+  /** Release cached read fingerprints when a session/agent is disposed. */
+  clearSessionFileReads(sessionId: string): void {
+    this.sessionReadFingerprints.delete(sessionId)
   }
 
   /**

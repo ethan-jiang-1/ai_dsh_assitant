@@ -1584,4 +1584,257 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     })
     expect(toolText(badIngest)).toContain('Invalid classification')
   }, 60_000)
+
+  it('M2-A levers: auto B15 source freshness across read/read_document/cabinet_calc, DispatchRecord receiptSha256 binding, and glob(path+/) hint', async () => {
+    const { h, roster } = await bootRealRoster()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+    const financeSeat = h.host.getSeatById('finance')!
+    const finSid = await roster.ensureSeatSession(financeSeat.id)
+    const finRes = await h.ctx.sessionController.resolveAgent(finSid as never)
+    if ('error' in finRes) throw new Error(finRes.error.message)
+    const finAgent = finRes.agent
+
+    const toolText = (r: Awaited<ReturnType<typeof executeSingleTool>>): string =>
+      r.content.map(b => (b.type === 'text' ? b.text : '')).join('\n')
+
+    // 1. Auto source-file freshness (B15): read_document + cabinet_calc record session fingerprints;
+    //    mutating a cited source before verify_deliverable fails automatically without manual source_fingerprints.
+    const srcDir = join(h.deskDir, 'sources')
+    const delivDir = join(h.deskDir, 'deliverables', 'm2a-freshness')
+    mkdirSync(srcDir, { recursive: true })
+    mkdirSync(delivDir, { recursive: true })
+    const csvPath = join(srcDir, 'q4-rev.csv')
+    const calcSrcPath = join(srcDir, 'q4-cost.txt')
+    writeFileSync(csvPath, 'metric,value\nrev,1000\n', 'utf8')
+    writeFileSync(calcSrcPath, '400\n', 'utf8')
+    const reportPath = join(delivDir, 'report.md')
+    writeFileSync(
+      reportPath,
+      '# Q4 财务核验\n\n## 事实与依据\n- 营收 1000 元 (`sources/q4-rev.csv:L2-L2`)\n- 成本 400 元 (`sources/q4-cost.txt:L1-L1`)\n- 自引 (`deliverables/m2a-freshness/report.md:L1-L1`)\n\n## 结论\n- 毛利 600 元\n',
+      'utf8',
+    )
+
+    // Read csv via read_document, read cost via real cabinet_calc `readText` helper, and read the deliverable itself.
+    const rdRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('m2a-rd-csv'),
+      name: 'read_document',
+      arguments: { file_path: 'sources/q4-rev.csv' },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    expect(rdRes.isError).toBe(false)
+    const calcRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('m2a-calc-cost'),
+      name: 'cabinet_calc',
+      arguments: { code: 'return Number(readText("sources/q4-cost.txt").trim())' },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    expect(calcRes.isError).toBe(false)
+    expect(toolText(calcRes)).toContain('400')
+    expect(h.host.getSessionFileReads(finSid)?.size ?? 0).toBe(2)
+
+    const rdSelf = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('m2a-rd-self'),
+      name: 'read_document',
+      arguments: { file_path: 'deliverables/m2a-freshness/report.md' },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    expect(rdSelf.isError).toBe(false)
+
+    // Self-edit guard: modifying a deliverable that cites itself must NOT trigger stale-source false positive.
+    writeFileSync(
+      reportPath,
+      '# Q4 财务核验（修订）\n\n## 事实与依据\n- 营收 1000 元 (`sources/q4-rev.csv:L2-L2`)\n- 成本 400 元 (`sources/q4-cost.txt:L1-L1`)\n- 自引 (`deliverables/m2a-freshness/report.md:L1-L1`)\n\n## 结论\n- 毛利 600 元\n',
+      'utf8',
+    )
+
+    // Bind an active dispatch on finance so we also test DispatchRecord.verificationReceiptSha256!
+    const dispatches = Reflect.get(roster, 'dispatches') as {
+      dispatches: Map<string, Record<string, unknown>>
+      activeDispatchBySession: Map<string, string>
+      settleSyncDispatchRecord(record: Record<string, unknown>, rawReply: string, sessionId: string): void
+      getDispatches(): ReadonlyArray<Record<string, unknown>>
+    }
+    const dspBase = {
+      dispatchId: 'dsp-m2a-receipt',
+      fromSeatId: 'chief',
+      fromSessionId: chiefSid,
+      toSeatId: financeSeat.id,
+      toDisplayName: financeSeat.displayName,
+      toSessionId: finSid,
+      title: 'M2-A 核验绑定',
+      status: 'running',
+      queuedAt: '2026-12-26T00:00:00.000Z',
+      startedAt: '2026-12-26T00:00:01.000Z',
+      steps: [{ label: '已派发', status: 'done', at: '2026-12-26T00:00:00.000Z' }],
+    }
+    dispatches.dispatches.set('dsp-m2a-receipt', { ...dspBase })
+    dispatches.activeDispatchBySession.set(finSid, 'dsp-m2a-receipt')
+
+    // Fresh verify_deliverable succeeds AND binds 64-hex verificationReceiptSha256 onto DispatchRecord.
+    const freshVerify = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('m2a-verify-fresh'),
+      name: 'verify_deliverable',
+      arguments: {
+        file_path: 'deliverables/m2a-freshness/report.md',
+        figures: [
+          { label: '营收', value: 1000, script: '1000' },
+          { label: '成本', value: 400, script: '400' },
+          { label: '毛利', value: 600, script: '1000-400' },
+        ],
+      },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    expect(toolText(freshVerify)).toContain('VERIFIED OK')
+    const boundSha = dispatches.getDispatches().find(d => d.dispatchId === 'dsp-m2a-receipt')?.verificationReceiptSha256
+    expect(typeof boundSha).toBe('string')
+    expect(boundSha).toMatch(/^[a-f0-9]{64}$/u)
+
+    // Persisted dispatches.json passes strict schema load with verificationReceiptSha256 intact.
+    const loadedDsp = loadDispatchRecords(h.dataDir)
+    expect(loadedDsp.kind).toBe('ok')
+    if (loadedDsp.kind === 'ok') {
+      expect(loadedDsp.value.find(d => d.dispatchId === 'dsp-m2a-receipt')?.verificationReceiptSha256).toBe(boundSha)
+    }
+
+    // Citations-only verify_deliverable (no host arithmetic receipt) must clear stale verificationReceiptSha256.
+    const citeOnlyVerify = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('m2a-verify-cite-only'),
+      name: 'verify_deliverable',
+      arguments: { file_path: 'deliverables/m2a-freshness/report.md' },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    expect(toolText(citeOnlyVerify)).toContain('VERIFIED OK')
+    expect(dispatches.getDispatches().find(d => d.dispatchId === 'dsp-m2a-receipt')?.verificationReceiptSha256).toBeUndefined()
+
+    // Mutate the cabinet_calc-read source (`q4-cost.txt`) WITHOUT re-reading -> auto-detects drift!
+    writeFileSync(calcSrcPath, '450\n', 'utf8')
+    const staleCalcVerify = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('m2a-verify-stale-calc'),
+      name: 'verify_deliverable',
+      arguments: {
+        file_path: 'deliverables/m2a-freshness/report.md',
+        figures: [{ label: '营收', value: 1000, script: '1000' }],
+      },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    expect(toolText(staleCalcVerify)).toContain('VERIFICATION FAILED')
+    expect(toolText(staleCalcVerify)).toContain('stale evidence source')
+
+    // Re-read via cabinet_calc, then verify same-session `edit` updates snapshot (multi-file read -> edit -> verify passes).
+    await executeSingleTool(h.ctx, {
+      callId: ToolCallId('m2a-calc-cost-refresh'),
+      name: 'cabinet_calc',
+      arguments: { code: 'return Number(readText("sources/q4-cost.txt").trim())' },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    writeFileSync(csvPath, 'metric,value\nrev,1200\n', 'utf8')
+    await h.ctx.waterfall(
+      'tools/post-execute',
+      {
+        callId: ToolCallId('m2a-self-edit-csv'),
+        rootCallId: ToolCallId('m2a-self-edit-csv'),
+        token: Symbol('m2a-self-edit-csv') as never,
+        name: 'edit',
+        arguments: { file_path: 'sources/q4-rev.csv' },
+        agent: finAgent,
+        signal: new AbortController().signal,
+      },
+      { isError: false, value: {}, content: [{ type: 'text', text: 'edited' }] },
+      async () => ({ kind: 'accept' as const }),
+    )
+    h.host.circuitBreaker.resetTurn(finSid)
+    const reVerified = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('m2a-verify-refreshed'),
+      name: 'verify_deliverable',
+      arguments: {
+        file_path: 'deliverables/m2a-freshness/report.md',
+        figures: [{ label: '营收', value: 1000, script: '1000' }],
+      },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    expect(toolText(reVerified)).toContain('VERIFIED OK')
+    const refreshedSha = dispatches.getDispatches().find(d => d.dispatchId === 'dsp-m2a-receipt')?.verificationReceiptSha256
+    expect(refreshedSha).toBe(boundSha)
+    dispatches.settleSyncDispatchRecord(dspBase, '核验已完成', finSid)
+    expect(dispatches.getDispatches().find(d => d.dispatchId === 'dsp-m2a-receipt')?.verificationReceiptSha256).toBe(boundSha)
+
+    // 2. Native `glob(path + '/')` empty-result recovery hint (fires on root-prefix mismatch, stays quiet on `**/` or `path: '.'` or hits)
+    const chiefAgentRes = await h.ctx.sessionController.resolveAgent(chiefSid as never)
+    if ('error' in chiefAgentRes) throw new Error(chiefAgentRes.error.message)
+    const chiefAgent = chiefAgentRes.agent
+    const postDecisionEmpty = await h.ctx.waterfall(
+      'tools/post-execute',
+      {
+        callId: ToolCallId('m2a-glob-empty'),
+        rootCallId: ToolCallId('m2a-glob-empty'),
+        token: Symbol('m2a-glob-empty') as never,
+        name: 'glob',
+        arguments: { path: 'deliverables', pattern: 'm2a-freshness/*.md' },
+        agent: chiefAgent,
+        signal: new AbortController().signal,
+      },
+      { isError: false, value: { root: 'deliverables', paths: [] }, content: [{ type: 'text', text: 'No files found' }] },
+      async () => ({ kind: 'accept' as const }),
+    )
+    const hintText = (postDecisionEmpty.additionalContexts ?? [])
+      .flatMap(m => m.content)
+      .map(c => (c.type === 'text' ? c.text : ''))
+      .join('\n')
+    expect(hintText).toContain('glob 检索提示')
+
+    // Valid `**/` pattern, `path: '.'`, already-prefixed pattern, or non-empty hit must NOT emit a spurious recovery hint.
+    for (const [id, globArgs, paths, text] of [
+      ['m2a-glob-starstar', { path: 'deliverables', pattern: '**/*.pdf' }, [], 'No files found'],
+      ['m2a-glob-dot', { path: '.', pattern: 'deliverables/*.pdf' }, [], 'No files found'],
+      ['m2a-glob-prefixed', { path: 'deliverables', pattern: 'deliverables/*.pdf' }, [], 'No files found'],
+      ['m2a-glob-hit', { path: 'deliverables', pattern: 'm2a-freshness/*.md' }, ['deliverables/m2a-freshness/report.md'], 'deliverables/m2a-freshness/report.md'],
+    ] as const) {
+      h.host.circuitBreaker.resetTurn(chiefSid)
+      const dec = await h.ctx.waterfall(
+        'tools/post-execute',
+        {
+          callId: ToolCallId(id),
+          rootCallId: ToolCallId(id),
+          token: Symbol(id) as never,
+          name: 'glob',
+          arguments: globArgs,
+          agent: chiefAgent,
+          signal: new AbortController().signal,
+        },
+        { isError: false, value: { root: globArgs.path, paths: [...paths] }, content: [{ type: 'text', text }] },
+        async () => ({ kind: 'accept' as const }),
+      )
+      expect(dec.additionalContexts ?? [], id).toHaveLength(0)
+    }
+
+    // Native `read` records session read fingerprint via tools/post-execute.
+    await h.ctx.waterfall(
+      'tools/post-execute',
+      {
+        callId: ToolCallId('m2a-native-read'),
+        rootCallId: ToolCallId('m2a-native-read'),
+        token: Symbol('m2a-native-read') as never,
+        name: 'read',
+        arguments: { file_path: 'sources/q4-rev.csv' },
+        agent: chiefAgent,
+        signal: new AbortController().signal,
+      },
+      { isError: false, value: {}, content: [{ type: 'text', text: 'metric,value\nrev,1200\n' }] },
+      async () => ({ kind: 'accept' as const }),
+    )
+    expect(h.host.getSessionFileReads(chiefSid)?.size ?? 0).toBe(1)
+
+    // 3. agent/disposed clears session read fingerprint cache
+    expect(h.host.getSessionFileReads(finSid)?.size ?? 0).toBeGreaterThan(0)
+    h.ctx.emit('agent/disposed', { agent: finAgent })
+    expect(h.host.getSessionFileReads(finSid)).toBeUndefined()
+  }, 60_000)
 })

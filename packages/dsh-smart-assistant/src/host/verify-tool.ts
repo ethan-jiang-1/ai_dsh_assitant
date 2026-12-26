@@ -14,7 +14,7 @@
  * @module dsh-smart-assistant/host/verify-tool
  */
 import { readdirSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
@@ -42,6 +42,7 @@ import {
   extractLexicalSnippet,
   formatVerifiedNumber,
   isForbiddenAuthorizedDir,
+  isInsideDir,
   isMatterWithinContinuationWindow,
   missingMemoSectionMessage,
   parseCitationLocator,
@@ -565,7 +566,9 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           checkPath: canonical => checkHardGuardSync(guardCtx, 'cabinet_calc', { file_path: canonical }),
         })
         let touchedUntrusted = false
+        const seatAuthRoots = seat.authorizedDirs.map(d => d.path)
         for (const readFile of res.filesRead) {
+          host.recordSessionFileRead(sid, readFile, cwd, seatAuthRoots)
           if (host.isConfidentialReadTarget(readFile, cwd, seat.id)) {
             propagateSelfAndAncestorsTaint(host, sid, 'confidential', `cabinet_calc:${readFile}`, `subagent:cabinet_calc:${readFile}`)
           }
@@ -861,6 +864,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           ...(start_line !== undefined ? { startLine: start_line } : {}),
           ...(max_lines !== undefined ? { maxLines: max_lines } : {}),
         })
+        if (extracted.ok) host.recordSessionFileRead(sid, canonical, cwd, seat.authorizedDirs.map(d => d.path))
         const isUntrusted = extracted.ok && host.isUntrustedReadTarget(canonical, cwd, seat)
         return Promise.resolve({
           ok: extracted.ok,
@@ -1116,20 +1120,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           sha256: s.sha256,
         }))
 
-        const vCtx: DeliverableVerificationContext = {
-          targetFile,
-          baseWorkspace,
-          markdown,
-          seat,
-          deskDir: host.deskDir,
-          checkMemoStructure: check_memo_structure === true,
-          figures: figList,
-          totals: totList,
-          sourceFingerprints: snaps,
-          signal: exec.signal,
-        }
-
-        // Track confidential & untrusted taint for the target deliverable itself AND local citations (BUG-900).
+        // Track confidential & untrusted taint for the target deliverable itself AND local citations (BUG-900),
+        // and auto-inject session-captured read fingerprints for cited in-workspace sources (B15 / M2-A).
         if (host.isConfidentialReadTarget(resolvedTarget, cwd, seat.id)) {
           propagateSelfAndAncestorsTaint(host, sid, 'confidential', `verify_deliverable:${resolvedTarget}`, `subagent:verify_deliverable:${resolvedTarget}`)
         }
@@ -1138,6 +1130,11 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }
         const guardCtx = host.buildHardGuardContext(agent)
         const citations = citationsFromRecord(markdown)
+        const baseWorkspaceCanonical = resolveCanonicalSync(baseWorkspace, '/')
+        const sessionReads = host.getSessionFileReads(sid)
+        const explicitCanonicals = new Set(snaps.map(s => resolveCanonicalSync(s.path, baseWorkspaceCanonical)))
+        const seenAutoCanonicals = new Set<string>()
+        const autoSnaps: SourceFingerprint[] = []
         for (const c of citations) {
           const target = c.target.trim()
           if (/^https?:/iu.test(target)) continue
@@ -1156,7 +1153,37 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             if (host.isUntrustedReadTarget(canonicalCited, cwd, seat)) {
               propagateSelfAndAncestorsTaint(host, sid, 'untrusted', c.target, `subagent:${c.target}`)
             }
+            if (
+              sessionReads !== undefined
+              && isInsideDir(canonicalCited, baseWorkspaceCanonical)
+              && canonicalCited !== resolvedTarget
+              && !explicitCanonicals.has(canonicalCited)
+              && !seenAutoCanonicals.has(canonicalCited)
+            ) {
+              const cached = sessionReads.get(canonicalCited)
+              if (cached !== undefined) {
+                seenAutoCanonicals.add(canonicalCited)
+                autoSnaps.push({
+                  path: relative(baseWorkspaceCanonical, canonicalCited).replaceAll('\\', '/') || loc.filePath,
+                  mtimeMs: cached.mtimeMs,
+                  sha256: cached.sha256,
+                })
+              }
+            }
           }
+        }
+
+        const vCtx: DeliverableVerificationContext = {
+          targetFile,
+          baseWorkspace,
+          markdown,
+          seat,
+          deskDir: host.deskDir,
+          checkMemoStructure: check_memo_structure === true,
+          figures: figList,
+          totals: totList,
+          sourceFingerprints: autoSnaps.length > 0 ? [...snaps, ...autoSnaps] : snaps,
+          signal: exec.signal,
         }
 
         const issues: string[] = []
@@ -1243,6 +1270,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           dirtySource,
           summary: summary.slice(0, 160),
         }, { logger: log })
+        let receiptSha256: string | undefined
         if (issues.length > 0) {
           log.warn(`verify_deliverable failed seat=${seat.id} issues=${issues.length}: ${issues[0] ?? ''}`)
         } else if (figList.length > 0 || totList.length > 0) {
@@ -1255,7 +1283,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
               ...totList.map(t => ({ label: t.label, value: formatVerifiedNumber(t.value), ok: true as const })),
               ...figList.map(f => ({ label: f.label, value: formatVerifiedNumber(f.value), ok: true as const })),
             ]
-            recordHostVerificationReceipt(host.dataDir, host.deskDir, resolvedTarget, {
+            receiptSha256 = recordHostVerificationReceipt(host.dataDir, host.deskDir, resolvedTarget, {
               documentText: markdown,
               seatId: seat.id,
               rows: verifiedRows,
@@ -1278,6 +1306,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           recomputedCount: builtinArithmetic?.recomputed ?? 0,
           citationsCount: citations.length,
           issuesCount: issues.length,
+          ...(receiptSha256 !== undefined ? { receiptSha256 } : {}),
           aborted: false,
         })
         return { ok: issues.length === 0, filePath: targetFile, summary, issues, warnings }
@@ -1292,6 +1321,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
   const offCreated = ctx.on('agent/created', ({ agent }) => { bindAgent(agent) })
   const offDisposed = ctx.on('agent/disposed', ({ agent }) => {
     const sid = String(agent.id)
+    host.clearSessionFileReads(sid)
     agentDisposers.delete(sid)
     calcDisposers.get(sid)?.()
     calcDisposers.delete(sid)

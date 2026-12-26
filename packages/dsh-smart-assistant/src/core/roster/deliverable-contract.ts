@@ -7,11 +7,39 @@
  *
  * @module src/core/roster/deliverable-contract
  */
+import { parse as parseYaml } from 'yaml'
 import { scanMarkdownLines } from '../verify/markdown-scan.ts'
 import { DELIVERABLES_ROOT } from '../verify/reader.ts'
 import type { DeliverableContractState } from '../types.ts'
 
 export type { DeliverableContractState } from '../types.ts'
+
+type FrontmatterContractStatus = DeliverableContractState | 'superseded'
+
+const FRONTMATTER_BLOCK_RE = /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/u
+
+/**
+ * Leading YAML frontmatter `status:` parser (M2-A): takes precedence over free-text heuristics
+ * when set to one of the four structured contract states (`draft | review | confirmed | superseded`).
+ */
+function parseFrontmatterStatus(text: string): FrontmatterContractStatus | undefined {
+  const match = FRONTMATTER_BLOCK_RE.exec(text)
+  if (match?.[1] === undefined) return undefined
+  let parsed: unknown
+  try {
+    parsed = parseYaml(match[1])
+  } catch {
+    return undefined
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  const raw = (parsed as Record<string, unknown>).status
+  if (typeof raw !== 'string') return undefined
+  const norm = raw.trim().toLowerCase()
+  if (norm === 'draft' || norm === 'review' || norm === 'confirmed' || norm === 'superseded') {
+    return norm
+  }
+  return undefined
+}
 
 /** Explicit declaration line, e.g. `**状态**：已定稿` or `Status: for review`. */
 const STATE_LINE_RE = /(?:^|\n)[ \t>*_-]*(?:\*\*|__)?(?:交付状态|状态|status)(?:\*\*|__)?[ \t]*[:：][ \t]*([^\n]{1,90})/iu
@@ -71,12 +99,31 @@ function stripNegatedTerminalMarkers(text: string): string {
   return text.replace(NEGATED_TERMINAL_CN_RE, ' ').replace(NEGATED_TERMINAL_EN_RE, ' ')
 }
 
+/**
+ * Strip a leading YAML frontmatter block when falling back to prose scanning ONLY if the block
+ * carries no legacy classifiable state line (like `---\n状态：草稿\n---`). This keeps header
+ * banners beneath `---\ntitle: Q4\n---` inside `header` and prevents malformed/unknown YAML
+ * `status:` lines from shadowing a body `状态：` line, without breaking legacy Chinese blocks.
+ */
+function textForProseFallback(text: string): string {
+  const match = FRONTMATTER_BLOCK_RE.exec(text)
+  if (match === null) return text
+  const fmBody = match[1] ?? ''
+  const line = STATE_LINE_RE.exec(fmBody)?.[1]
+  if (line !== undefined) {
+    if (CLOSED_STATE_RE.test(stripNegatedTerminalMarkers(line)) || classifySnippet(line, true) !== undefined) {
+      return text
+    }
+  }
+  return text.slice(match[0].length)
+}
+
 function extractUnfencedText(text: string): { readonly full: string; readonly header: string } {
   const unfenced: string[] = []
   const header: string[] = []
   let pastHeader = false
   let seenContent = false
-  for (const entry of scanMarkdownLines(text)) {
+  for (const entry of scanMarkdownLines(textForProseFallback(text))) {
     if (entry.inFence) continue
     unfenced.push(entry.raw)
     if (!pastHeader) {
@@ -99,6 +146,8 @@ function extractUnfencedText(text: string): { readonly full: string; readonly he
  */
 export function isDeliverableClosedOrVoid(text: string): boolean {
   if (text.trim() === '') return false
+  const fmStatus = parseFrontmatterStatus(text)
+  if (fmStatus !== undefined) return fmStatus === 'superseded'
   const { full, header } = extractUnfencedText(text)
   const headerExplicit = STATE_LINE_RE.exec(header)?.[1]
   if (headerExplicit !== undefined) {
@@ -137,6 +186,8 @@ function classifySnippet(text: string, allowBareReviewWord: boolean): Deliverabl
  */
 export function classifyDeliverableText(text: string): DeliverableContractState | undefined {
   if (text.trim() === '') return undefined
+  const fmStatus = parseFrontmatterStatus(text)
+  if (fmStatus !== undefined) return fmStatus === 'superseded' ? 'confirmed' : fmStatus
   if (isDeliverableClosedOrVoid(text)) return 'confirmed'
   const { full } = extractUnfencedText(text)
   const explicit = STATE_LINE_RE.exec(full)?.[1]

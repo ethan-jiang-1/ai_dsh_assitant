@@ -362,6 +362,8 @@ export interface DispatchRecord {
   readonly replyPreview?: string
   readonly taintProvenance?: 'local-trusted' | 'web-tainted'
   readonly deliverableDir?: string
+  /** Host-verified arithmetic receipt content SHA-256 captured from `verify_deliverable` (M2-A). */
+  readonly verificationReceiptSha256?: string
   readonly steps?: readonly DispatchStep[]
   readonly matterId?: string
   readonly executionMode?: 'subagent' | 'root-session'

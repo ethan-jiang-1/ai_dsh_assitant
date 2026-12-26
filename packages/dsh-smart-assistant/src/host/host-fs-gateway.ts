@@ -361,12 +361,12 @@ export function recordHostVerificationReceipt(
     readonly rows: readonly HostVerificationRow[]
     readonly header: string
   },
-): void {
+): string | undefined {
   const deskCanonical = resolveCanonicalSync(deskDir, '/')
   const targetDirCanonical = dirname(resolvedTargetFile)
-  if (!isInsideDir(targetDirCanonical, deskCanonical)) return
+  if (!isInsideDir(targetDirCanonical, deskCanonical)) return undefined
   const relDir = normalizeReceiptDir(relative(deskCanonical, targetDirCanonical))
-  if (relDir === '' || relDir.startsWith('..') || FORBIDDEN_RECEIPT_KEYS.has(relDir)) return
+  if (relDir === '' || relDir.startsWith('..') || FORBIDDEN_RECEIPT_KEYS.has(relDir)) return undefined
 
   const fileName = normalizeReceiptDir(relative(targetDirCanonical, resolvedTargetFile))
   const loaded = loadReceiptsMap(dataDir)
@@ -377,10 +377,11 @@ export function recordHostVerificationReceipt(
   }
   const ledger = Object.create(null) as Record<string, HostVerificationReceipt>
   if (loaded.kind === 'ok') Object.assign(ledger, loaded.map)
+  const contentSha256 = sha256Text(input.documentText)
   ledger[relDir] = {
     dir: relDir,
     ...(fileName !== '' && !fileName.startsWith('..') ? { fileName } : {}),
-    contentSha256: sha256Text(input.documentText),
+    contentSha256,
     verifiedAt: new Date().toISOString(),
     seatId: input.seatId,
     header: input.header,
@@ -394,6 +395,7 @@ export function recordHostVerificationReceipt(
   const path = receiptsLedgerPath(dataDir)
   atomicWriteFileSync(path, `${JSON.stringify(bounded, null, 2)}\n`)
   verificationReceiptsEpoch += 1
+  return contentSha256
 }
 
 /** Read a host-owned receipt for `dir` ONLY when its SHA-256 matches the verified file's current text byte-for-byte. */

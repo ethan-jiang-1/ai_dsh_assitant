@@ -64,6 +64,12 @@ function isDispatchRecord(value: unknown): value is DispatchRecord {
   if (r.steps !== undefined && (!Array.isArray(r.steps) || !r.steps.every(isDispatchStep))) return false
   if (!isOptionalString(r.toSessionId) || !isOptionalString(r.startedAt) || !isOptionalString(r.finishedAt)) return false
   if (!isOptionalString(r.reason) || !isOptionalString(r.replyPreview) || !isOptionalString(r.deliverableDir)) return false
+  if (
+    r.verificationReceiptSha256 !== undefined
+    && (typeof r.verificationReceiptSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(r.verificationReceiptSha256))
+  ) {
+    return false
+  }
   if (!isOptionalString(r.matterId) || !isOptionalString(r.childSessionId)) return false
   if (r.toPreset !== undefined && (typeof r.toPreset !== 'string' || !VALID_PRESETS.has(r.toPreset))) return false
   if (r.taintProvenance !== undefined && (typeof r.taintProvenance !== 'string' || !VALID_TAINT_PROVENANCE.has(r.taintProvenance))) return false

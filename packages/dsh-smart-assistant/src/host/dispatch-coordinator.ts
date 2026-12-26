@@ -391,7 +391,13 @@ export class DispatchCoordinator {
       ].filter((part): part is string => part !== undefined).join(' · ')
       if (detail !== '') label = `交付核验通过（${detail}）`
     }
-    this.dispatches.set(dispatchId, { ...record, steps: appendDispatchStep(record, label, event.ok ? 'done' : 'warn', nowIso()) })
+    const { verificationReceiptSha256: _prevReceiptSha, ...recordBase } = record
+    const nextReceiptSha = event.ok ? event.receiptSha256 : undefined
+    this.dispatches.set(dispatchId, {
+      ...recordBase,
+      ...(nextReceiptSha !== undefined ? { verificationReceiptSha256: nextReceiptSha } : {}),
+      steps: appendDispatchStep(record, label, event.ok ? 'done' : 'warn', nowIso()),
+    })
     this.persistDispatches()
   }
 
@@ -1016,22 +1022,11 @@ export class DispatchCoordinator {
               } else if (syncOutcome.status === 'awaiting_principal_in_advisor_session') {
                 this.asyncDispatchIds.add(dispatchId)
                 if (syncOutcome.reason === 'ask_user_question') {
-                  const waitingRec: DispatchRecord = {
-                    ...record,
-                    status: 'waiting_approval',
-                    reason: syncOutcome.reason,
-                    steps: appendDispatchStep(record, '等待人工审批确认', 'warn', nowIso()),
-                  }
-                  this.dispatches.set(dispatchId, waitingRec)
-                  this.persistDispatches()
-                  this.syncMatterFromDispatch(waitingRec)
+                  this.recordWaitingQuestionDispatch(dispatchId, record, syncOutcome.reason)
                 }
               } else if (syncOutcome.status === 'error') {
                 this.cleanupDispatchTracking(dispatchId, existingChildId)
-                const errRec: DispatchRecord = { ...record, status: 'error', reason: syncOutcome.reason ?? 'error', finishedAt: nowIso() }
-                this.dispatches.set(dispatchId, errRec)
-                this.persistDispatches()
-                this.syncMatterFromDispatch(errRec)
+                this.recordErroredDispatch(dispatchId, record, syncOutcome.reason ?? 'error')
               }
               return syncOutcome
             } catch (err) {
@@ -1489,15 +1484,7 @@ export class DispatchCoordinator {
           if (syncOutcome.reason?.startsWith('approval_asked:')) {
             this.handleAsyncWaitingApproval(targetSid, syncOutcome.reason)
           } else if (syncOutcome.reason === 'ask_user_question') {
-            const waitingRec: DispatchRecord = {
-              ...rootRecord,
-              status: 'waiting_approval',
-              reason: syncOutcome.reason,
-              steps: appendDispatchStep(rootRecord, '等待人工审批确认', 'warn', nowIso()),
-            }
-            this.dispatches.set(dispatchId, waitingRec)
-            this.persistDispatches()
-            this.syncMatterFromDispatch(waitingRec)
+            this.recordWaitingQuestionDispatch(dispatchId, rootRecord, syncOutcome.reason)
           }
           // BUG-1040: on `wait_timeout_90s` / `caller_aborted` the advisor's turn is still
           // running. Do NOT write a terminal record or drop the active mapping here — align with
@@ -1505,14 +1492,32 @@ export class DispatchCoordinator {
           // the real turn/end settle it via `handleAsyncTurnEnd`.
         } else if (syncOutcome.status === 'error') {
           this.cleanupDispatchTracking(dispatchId, targetSid)
-          const errRec: DispatchRecord = { ...rootRecord, status: 'error', reason: syncOutcome.reason ?? 'error', finishedAt: nowIso() }
-          this.dispatches.set(dispatchId, errRec)
-          this.persistDispatches()
-          this.syncMatterFromDispatch(errRec)
+          this.recordErroredDispatch(dispatchId, rootRecord, syncOutcome.reason ?? 'error')
         }
         return syncOutcome
       },
     }))
+  }
+
+  private recordWaitingQuestionDispatch(dispatchId: string, fallback: DispatchRecord, reason: string): void {
+    const liveRec = this.dispatches.get(dispatchId) ?? fallback
+    const waitingRec: DispatchRecord = {
+      ...liveRec,
+      status: 'waiting_approval',
+      reason,
+      steps: appendDispatchStep(liveRec, '等待人工审批确认', 'warn', nowIso()),
+    }
+    this.dispatches.set(dispatchId, waitingRec)
+    this.persistDispatches()
+    this.syncMatterFromDispatch(waitingRec)
+  }
+
+  private recordErroredDispatch(dispatchId: string, fallback: DispatchRecord, reason: string): void {
+    const liveRec = this.dispatches.get(dispatchId) ?? fallback
+    const errRec: DispatchRecord = { ...liveRec, status: 'error', reason, finishedAt: nowIso() }
+    this.dispatches.set(dispatchId, errRec)
+    this.persistDispatches()
+    this.syncMatterFromDispatch(errRec)
   }
 
   private settleSyncDispatchRecord(record: DispatchRecord, rawReply: string, sessionId: string): void {
