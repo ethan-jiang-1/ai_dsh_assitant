@@ -97,7 +97,7 @@ export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[
       subject: commit.subject,
       message:
         `touches high-risk surface(s) ${touchedHighRisk.map(rule => rule.id).join(', ')} without an `
-        + '`Adversarial-Review: <what the fresh-context reviewer was given and what it found>` trailer — '
+        + '`Adversarial-Review: <decision changed / defects caught or risks dropped>` trailer — '
         + 'run .agents/skills/commit-adversarial-review before pushing (docs/testing.md §五.3)',
     })
   }

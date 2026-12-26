@@ -6,50 +6,22 @@ whenToUse: 发现缺陷且这次不修，或被要求报 bug / 登记 / 列清�
 
 # 报 bug = 建卡
 
-## 一句话
+**「报 bug」在本仓只有一个意思：`_backlog/bugs/` 里多一张 `BUG-<编号>-<slug>.md`，并在 [`_backlog/bugs/README.md`](../../../_backlog/bugs/README.md) 活跃清单里多一行。** 对话总结和 `runtime/tmp/` 报告都不算报 bug。
 
-**「报 bug」在本仓只有一个意思：`_backlog/bugs/` 里多一张 `BUG-<编号>-<slug>.md`，并在 [`README.md`](../../../_backlog/bugs/README.md) 的活跃清单里多一行。**
+格式、状态机与授权边界唯一权威在 [`_backlog/bugs/README.md`](../../../_backlog/bugs/README.md) 与 [`_backlog/AGENTS.md`](../../../_backlog/AGENTS.md)。
 
-对话里的总结不是报 bug，`runtime/tmp/` 下的报告文件也不是——前者随上下文滚掉，后者随会话消失，而卡会留下。
+## 一键开卡（优先走脚本，勿手改索引）
 
-## 先读权威，本技能不复述格式
+```sh
+pnpm backlog:open-bug -- --severity P1 --source audit --classes M4,M8 --slug short-kebab --title "一句话标题"
+```
 
-- 格式、字段顺序、状态机、修复授权边界：[`_backlog/bugs/README.md`](../../../_backlog/bugs/README.md)
-- 五道门、翻转守卫、审查与去向：[`_backlog/AGENTS.md`](../../../_backlog/AGENTS.md)
+脚本自动只读校核 `Next BUG ID` 与 `_backlog/_archive/ledger.json` 水位线（绝不改 `ledger.json`）、校验 `classes:` 非空且已注册、以独占 `wx` 写入合规骨架并原子更新 `_backlog/bugs/README.md`（支持 `--dry-run`）。
 
-本技能只记**最容易踩错的判断**。
+随后补全卡内实证节（`## 抓法` / `## 最早可拦截层`（`source: e2e` 必填）/ `## 现象与现场证据`（没跑过的不写）/ `## 根因` / `## 复现` / `## 修复方案（候选）`），跑 `pnpm verify:fast` 并自查卡内相对链接。
 
 ## 最容易错的判断
 
-1. **号从本行取，不翻归档也不碰 `ledger.json`**：直接读取并自增 [`_backlog/bugs/README.md`](../../../_backlog/bugs/README.md) 的 `Next BUG ID`（以及 `已分配到 BUG-N`）即可——**绝不要为报 bug 去读取或修改 `_backlog/_archive/ledger.json`，也不要手动扫描 `_archive/` 目录**。本目录 + `_archive/fixed_bugs` + `_archive/suspended_bugs` + `_archive/ledger.json` 水位线四者取最大，只是 `pnpm verify`（Gate 15）自动执行的防回退兜底；`ledger.json` 只有定期跑 `pnpm backlog:gc -- --apply` 才会写。
-2. **开卡停在 `排查中`**，不是 `修复就绪`。`修复就绪` 要求根因有证据 + 修法已选 + `## 修好定义` 非空，而**翻过去就自带修复授权**。被要求「先报不修」时，写 `## 修复方案（候选，未选定）` 就够。
-3. **`## 修好定义` 是判据，不是计划**。在 `排查中` 写它，等于替未来把验收标准定了；没到 `修复就绪` 就别写。
-4. **当场修掉的不建卡**。建卡本身就表示「发现时决定这次不修」。已经改了代码再补一张卡，是两份会漂移的事实。
-5. **一条发现一张卡**。合并的前提是同一根因，不是「看着像一类」。
-6. **严重级只有 `P0` / `P1` / `P2`**。自造 `P3`/`P4` 说明没读规矩。
-
-## 卡里必须有什么
-
-- frontmatter：`status` / `severity` / `opened` / `source`（来源闭集与定义见 README「来源分类」）
-- 一行状态行：`> 严重级别：P2（…）｜发现：<日期>（证据来源）｜状态：排查中`
-- `## 抓法`——怎么抓到的（`source` 写来源类别，这里写具体手段）
-- `## 最早可拦截层`——`source: e2e` 的卡必填：这个问题本来该由哪一层接住（core spec / host / client happy-dom / in-process boot / 只能 E2E），写该层的确定性资产；找不到就写为什么只能 E2E
-- `## 现象与现场证据`——读过什么、跑过什么命令、看到什么输出。**没跑过的不写。**
-- `## 根因（读码确认）`，或诚实写 `（假设）`；被证伪的假设留在卡上，不擦掉。
-- `## 复现`——第 1/2/3 步，下一个人能独立重放。
-- `## 修复方案（候选，未选定）`——至少两条，写清选哪条要付什么代价。
-- `## 修好定义`（翻 `修复就绪` 时）：不只贴原始复现——按 [`_backlog/bugs/README.md`](../../../_backlog/bugs/README.md) 的四轴逐条写：值域（undefined/null/[]/""/未知枚举/错类型/解析失败）、表示（别名/包装/大小写/全半角/编码）、时序（失败/取消/撤销/重试/重启后的状态与副作用）、相反证据（`rg` 找到的既有测试/合同；改旧断言写依据）。每轴给 `it()` id 或“不适用 + 理由”。
-
-## 收尾
-
-1. 更新 `_backlog/bugs/README.md`：`Next BUG ID` + 活跃清单一行。
-2. 跑 `node checks/verify/run.ts --fast`（或 `pnpm verify`）。
-3. **自查卡内链接**：Gate 11/15 会直接扫描工作树中的未跟踪新卡，但 Gate 13 不扫描单张缺陷卡正文；提交前请自行核对卡内相对路径与链接全部真实存在。
-4. 没有用户点名，不从卡清单自行开工——卡上的方案不授予实施权限。
-
-## 反模式
-
-- ❌ 把问题写在对话里，指望人记住。
-- ❌ 往 `runtime/tmp/` 写一份 `BUG-REPORT.md` 当交付——那是 scratch，不进仓。
-- ❌ 一边说「只报不修」一边顺手改了：修了就不该有卡，有卡就不该已经修。
-- ❌ 自造严重级或缺陷号。
+1. **开卡停在 `排查中`**，不是 `修复就绪`——翻到 `修复就绪`（需根因实证 + 选定修法 + 非空五轴 `## 修好定义`）即自带 P1/P2 修复授权；被要求「先报不修」时留候选方案即可。
+2. **当场修掉的不建卡**；一条独立根因一张卡；严重级闭集只有 `P0` / `P1` / `P2`（严禁自造 `P3`）。
+3. **没有用户点名，不从卡清单自行开工**。

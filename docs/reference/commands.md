@@ -71,6 +71,8 @@
 | `pnpm sweep` | 分级巡检/清理 `runtime/tmp/` 与 `runtime/reports/evals/`（加 `--apply`、`--scratch`、`--all-tmp`、`--reports`） |
 | `pnpm backlog:gc` | `_backlog/_archive/` 三层物理代谢 GC（默认 `--dry-run`；`--apply` 落盘并写 `_backlog/_archive/ledger.json`，`--include-research` 处理超期调研，`--sync-readmes` 只同步归档索引，`suspended_*` 与 `notes/` 豁免） |
 | `pnpm backlog:history` | 只读查询 L1 `ledger.json`（`--list`）或按编号/slug 从 L0 工作树或 L2 Git 历史按需还原已出树卡片（`BUG-<id>` / `<slug>`，支持 `--file` / `--path-only`） |
+| `pnpm backlog:open-bug` | 单入口开缺陷卡：只读校核 `Next BUG ID` 与 `ledger.json` 水位线、强制已注册 `classes:`、`wx` 独占写入合规骨架并原子更新 `_backlog/bugs/README.md`（支持 `--dry-run`） |
 | `pnpm backlog:close-bug -- BUG-NNN` | 单入口收口缺陷卡：验证 `修复落地` + `审查：`/`去向：` + 非空 `## 修好定义` 后，同一次操作翻 frontmatter + 状态行为 `已修`、搬进 `_archive/fixed_bugs/` 并改两处索引；`--dry-run` 只验证，重复调用幂等 |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |
-| `pnpm probe:gates` | 闸门反向对照：在一次性克隆里按 [`gate-probes.baseline.json`](../../tools/maintenance/gate-probes.baseline.json) 注入门内缺陷，验证目标门**能被抓住**。取样层覆盖 Gate 1 / 2 / 3 / 4 / 8 / 9 / 10 / 11 / 13–16 共 12 道门；Gate 5 / 6 / 7 / 12 在克隆里本来就红（只有 `vendor/dsh` gitlink、没有 `lib/` 构建产物），注入无法与既有红因区分，其判据由 core 级单测兜底（详见 [`tools/maintenance/README.md`](../../tools/maintenance/README.md)）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |
+| `pnpm probe:live` | 隔离 `runtime/e2e/home` 一键无头实机探针与纯 Node 多帧 `.jsonl.zstd` 解包统计（`--inspect <log>` 离线解包，`--dry-run` 仅预览路径） |
+| `pnpm probe:gates` | 闸门反向对照：在一次性克隆里按 [`gate-probes.baseline.json`](../../tools/maintenance/gate-probes.baseline.json) 注入门内缺陷，验证目标门**能被抓住**（覆盖全量 Gate 1–16；Gate 7a 双端 `tsdown` 重建由 `pnpm verify` 与 core 单测兜底，详见 [`tools/maintenance/README.md`](../../tools/maintenance/README.md)） |

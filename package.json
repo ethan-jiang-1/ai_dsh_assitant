@@ -78,10 +78,12 @@
     "cabinet:upgrade-preview": "TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm tools/maintenance/cabinet-cli.ts upgrade-preview",
     "sweep": "node tools/maintenance/sweep.ts",
     "backlog:gc": "node tools/maintenance/backlog-gc.ts",
+    "backlog:open-bug": "node tools/maintenance/backlog-open-bug.ts",
     "backlog:close-bug": "node tools/maintenance/backlog-close-bug.ts",
     "backlog:history": "node tools/maintenance/backlog-history.ts",
     "install-hooks": "node tools/maintenance/install-hooks.ts",
     "probe:gates": "node tools/maintenance/probe-gates.ts",
+    "probe:live": "node tools/maintenance/live-probe.ts",
     "repair-vendor": "TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm tools/maintenance/repair-vendor-artifacts.ts",
     "mistake:classes": "node tools/maintenance/mistake-classes.ts",
     "rule:enforcement": "node tools/maintenance/rule-enforcement.ts"

@@ -53,17 +53,23 @@ count as completion.
 3. **Boundary & nested counterexample** — Probe at least one concrete adversarial case against the
    diff's invariant: nested/ancestor paths, concurrent RMW, corrupt JSON/wrong shapes, unknown enums,
    alternate encodings/whitespace, or cap/trim boundaries.
-4. **Fault-enforcing test audit** — Inspect every new or modified assertion against the **contract**
-   (not the implementation). Flag tests that lock in misleading fallback behavior, test only a single
-   PoC cell, or pass even when the target guard is disabled.
+4. **Fault-enforcing test audit & migration fidelity** — Inspect every new or modified assertion
+   against the **contract** (not the implementation). Flag tests that lock in misleading fallback
+   behavior, test only a single PoC cell, or pass even when the target guard is disabled. For any
+   refactor or migration, verify edge-case fidelity (`bugs included` check: did extracting/moving
+   code drop or invert an existing guard across two halves?).
 
-## Completion bar
+## Completion bar & anti-slogan report contract
 
-- **PASS**: every shot lists the exact files/lines inspected, grep queries run, and counterexamples
+- **PASS**: every shot lists exact files/lines inspected, grep queries run, and counterexamples
   checked, with zero open defects.
 - **FAIL**: list each concrete defect with severity, `file:line`, and minimal reproduction. Fix
-  in-slice with a red→green assertion in the permanent domain invariant suite, or file a card via
-  [report-bug](../report-bug/SKILL.md) if deferred.
-
-Do **not** add rubber-stamp checkbox lines to bug cards. The evidence is the caught defect, the
-red→green invariant test, or the specific probes recorded in the commit/review output.
+  in-slice with a red→green assertion in the permanent domain invariant suite, or file via
+  [report-bug](../report-bug/SKILL.md) (`pnpm backlog:open-bug`) if deferred.
+- **Required output sections** (replaces rubber-stamp slogans):
+  - `Attention`: note any review-scope blind spot, including same-vendor reviewer limitations
+    (`reviewed by <model>`) when no cross-vendor model was used.
+  - `Dropped`: investigated-and-disproved risks with concrete reasons (returns veto power to the human).
+  - `Unproven`: hypotheses that could not be reproduced locally — never claim unproven items passed.
+  - `Decision Changed`: in the commit's `Adversarial-Review:` trailer, state which concrete defect
+    was caught/changed or which specific risk was disproved — never write bare "4 shots passed".
