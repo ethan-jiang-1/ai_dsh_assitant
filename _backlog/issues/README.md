@@ -7,6 +7,7 @@
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
 | [261226-shape-data-and-evals-adoption.md](261226-shape-data-and-evals-adoption.md) | Task | 推敲中 | 借鉴 `05-shape-data-and-evals` 收口两头 Schema、运行态杠杆与 Eval/测试防线 |
+| [261226-deep-modules-and-layout-adoption.md](261226-deep-modules-and-layout-adoption.md) | Task | 推敲中 | 借鉴 `02-deep-modules-and-layout` 的机械入口边界与 core interface 取舍 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
