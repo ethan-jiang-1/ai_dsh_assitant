@@ -1287,6 +1287,10 @@ export class CabinetHostService extends Service {
   /**
    * Snapshot and cache a workspace- or authorized-dir-contained file read/write during `sessionId`
    * so `verify_deliverable` can automatically detect source drift (B15) without manual hashes.
+   * @param sessionId - Active session identifier owning the read/write observation.
+   * @param canonicalPath - Canonical absolute path of the read or written file.
+   * @param workspace - Optional active session working directory allowed as a containment root.
+   * @param extraRoots - Optional seat `authorizedDirs` paths allowed as containment roots.
    */
   recordSessionFileRead(
     sessionId: string,
@@ -1319,12 +1323,19 @@ export class CabinetHostService extends Service {
     }
   }
 
-  /** Return all cached read fingerprints for `sessionId` keyed by canonical file path. */
+  /**
+   * Return all cached read fingerprints for `sessionId` keyed by canonical file path.
+   * @param sessionId - Target session identifier.
+   * @returns Read-only map from canonical path to `SourceFingerprint`, or `undefined` when empty.
+   */
   getSessionFileReads(sessionId: string): ReadonlyMap<string, SourceFingerprint> | undefined {
     return this.sessionReadFingerprints.get(sessionId)
   }
 
-  /** Release cached read fingerprints when a session/agent is disposed. */
+  /**
+   * Release cached read fingerprints when a session/agent is disposed.
+   * @param sessionId - Disposed session identifier.
+   */
   clearSessionFileReads(sessionId: string): void {
     this.sessionReadFingerprints.delete(sessionId)
   }

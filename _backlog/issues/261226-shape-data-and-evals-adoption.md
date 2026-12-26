@@ -8,16 +8,15 @@ opened: 2026-12-26
 > 立卡：2026-12-26 ｜ 状态：推敲中 ｜ 类型：Task ｜ 可关闭：否 ｜ 毕业：未定
 
 **问题与期望结果：** 外部方法包 `pstack/_for_coding_agents/05-shape-data-and-evals` 提出“把 80% 精力押在左头 Data/Schema、中间确定性脚本底座与右头不可作弊行为验收/Eval，放手易折旧的中间 `How`”。本仓虽已有较强的静态门禁、五级插件测试台阶与 `checks/eval/` 骨架，但全仓源码盘点暴露出四类结构债：左头扁平大杂烩类型与边界漏验、运行态派活/回执“散文进散文出”及断链杠杆、Eval 考场词泄漏/提示答案与缺 `explain-the-number` 噪底判定、以及研发态手工脚本与审查口号化风险。期望通过分主题调研做清事实盘点与二选一方案比对，按 ROI 显性 promote 成 2–4 张边界清晰的落地 issue（不值做的明确 `不做`）。
-**当前情况：** 已完成全仓四路源码初扫与**实现级深研排雷**（11 处关键陷阱全部查清，结论已回填至 4 份研究材料）；Batch A（`BUG-1092`/`1093`/`1094` + 4 处同族边界邻格）、`BUG-1097` 与 Wave 1（[`261226-eval-hygiene-explain-number-and-probes.md`](../_archive/settled_issues/261226-eval-hygiene-explain-number-and-probes.md)，含 `BUG-1095`/`1096`、`explain-the-number`、33/33 `probe:gates`）均已完成并归档，全仓活跃 bug 清零。明确否决病毒式品牌 ID（1,805 处调用，改用具名对象参数），并将 M2 切分为零快照扰动的 **M2-A（可落地）** 与需 live Eval 护航的 **M2-B（延后）**。
+**当前情况：** Batch A–E（Waves 1–4）已全部落地、通过独立 fresh-context 4-shot 对抗审阅并归档，全仓活跃 bug 清零：
+- **Batch A（已完成并归档）**：成组 L1 修复 `BUG-1092`/`1093`/`1094` + 4 处同族边界邻格（−5 raw-fs、−3 fail-open）与 `BUG-1097`；
+- **Wave 1 / Batch B（已归档 → [`261226-eval-hygiene-explain-number-and-probes.md`](../_archive/settled_issues/261226-eval-hygiene-explain-number-and-probes.md)）**：`BUG-1095` Eval 净室 + `explain-the-number` + `BUG-1096` `asset-discipline`（−4 unknown casts）+ Gate 5/6/7b/12 探针（33/33）；
+- **Wave 2 / Batch C（已归档 → [`261226-m1-schema-unions-and-write-locks.md`](../_archive/settled_issues/261226-m1-schema-unions-and-write-locks.md)）**：4 个可辨识联合 + `matters:all` / `routines:sync -> routines:all` 无死锁写锁（−3 fail-open）+ `telemetry` 409 + HTTP/工具严格枚举 + 知识入库原子写；
+- **Wave 3 / Batch D（已归档 → [`261226-m2a-deterministic-runtime-levers.md`](../_archive/settled_issues/261226-m2a-deterministic-runtime-levers.md)）**：M2-A 4 条零快照运行态确定性杠杆（B15 自动脏源指纹、`DispatchRecord.verificationReceiptSha256`、`glob(path + '/')` 恢复提示、YAML frontmatter 领先交付状态）；
+- **Wave 4 / Batch E（已归档 → [`261226-m4-agent-scripts-review-and-subtraction.md`](../_archive/settled_issues/261226-m4-agent-scripts-review-and-subtraction.md)）**：`pnpm probe:live` + `pnpm backlog:open-bug` + 反口号对抗审查协议 + `probes/cdp/README.md` 4 节 `feature-map` + 技能/文档净减 108 行。
 **未决问题：**
-- 仅剩 **M2-B**（`cabinet_ask` 参数扩展 + 4 层分流散文去重 + 4 个 `defineTool` `enum` 的一次性金样刷新）需等待 M3 Eval 净室与 `explain-the-number` 落地后，以 `--mode live` 对拍定性；其余高信心切片均已具备完整测试与回滚计划。
-**下一步：** 按风险递增顺序分批推进（步步为营、每批独立验证并过对抗复核）：
-1. **Batch A（已完成并归档）**：成组 L1 修复 `BUG-1092` + `BUG-1093` + `BUG-1094`（M3/M4 边界写安全，零快照扰动）；
-2. **Batch B（已完成归档 → [261226-eval-hygiene-explain-number-and-probes.md](../_archive/settled_issues/261226-eval-hygiene-explain-number-and-probes.md)）**：M3 Eval 净室（`BUG-1095`）+ `explain-the-number` + `asset-discipline`（`BUG-1096`，同时净减 4 处 `unknown-casts`）+ Gate 5/6/7b/12 探针（33/33）；
-3. **Batch C（随后 promote）**：M1 4 个可辨识联合 + `matters`/`routines` 无死锁写锁 + `telemetry` 409 + HTTP 严格枚举；
-4. **Batch D（随后 promote）**：M2-A 零快照扰动 4 把确定性杠杆（含修 `BUG-1097`）；
-5. **Batch E（随后 promote）**：M4 `pnpm probe:live` + `pnpm backlog:open-bug` + `commit-adversarial-review` 升级 + 净减 ~218 行 `feature-map` 整合；
-6. **Batch F（M2-B，延后）**：用升级后的 Eval 尺子护航 `cabinet_ask` / 分流散文去重 / 工具 `enum` 一次性金样演进。
+- 仅剩 **Batch F（M2-B）**（`cabinet_ask` 参数扩展 + 4 层分流散文去重 + 4 个 `defineTool` `enum` 的一次性 Rung 5 金样演进）待配备可用真模型 API Key 后，以升级后的 `pnpm eval -- --mode live`（`explain-the-number` / `--pilot` / `--export-blind-pairs`）对拍定性再单独 promote。
+**下一步：** 等待具备真模型 Key 的 `--mode live` 窗口启动 Batch F（M2-B）评估；如明确放弃 M2-B，可同步结案本卡并将 `261226-shape-data-and-evals` 研究目录随迁归档。
 
 ## 已知与未决
 
