@@ -633,6 +633,7 @@ export class CabinetHostService extends Service {
         `matters.json is ${loaded.kind}; continuing with an empty matters projection until repaired (state reports mattersError).`,
       )
     }
+    // fail-open-ok: boot stays ACTIVE + mattersError; writes refuse corrupt | owner: cabinet-host | approver: arch | expires: 2027-06-30
     this.mattersCache = loaded.kind === 'ok' ? loaded.value : []
     for (const m of this.mattersCache) {
       if (m.specialistChildren === undefined) continue
