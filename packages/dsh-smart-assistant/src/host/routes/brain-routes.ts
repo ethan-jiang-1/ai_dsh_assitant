@@ -238,6 +238,32 @@ function openEditableBrainTarget(
   return { ok: true, canonicalKey, boundary, currentText: read.kind === 'absent' ? '' : read.content }
 }
 
+type AppliedProposalLedger =
+  | { readonly ok: true; readonly linkedApply: MemoryApplyRecord | undefined }
+  | { readonly ok: false; readonly response: Response }
+
+/** Shared applied-proposal guard for forget/revert: both require a committed linked apply when the facade exists. */
+function appliedProposalLedger(
+  facade: MemoryWriteFacade | undefined,
+  target: MemoryProposalRecord,
+  missingMessage: string,
+): AppliedProposalLedger {
+  if (target.status !== 'applied') {
+    return { ok: false, response: jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409) }
+  }
+  const linkedApply = facade?.findCommittedApplyForProposal(target.id)
+  if (facade !== undefined && linkedApply === undefined) {
+    return {
+      ok: false,
+      response: jsonRes({
+        ok: false,
+        error: `Proposal ${target.id} has no committed apply record; refusing to delete memory without ${missingMessage}.`,
+      }, 409),
+    }
+  }
+  return { ok: true, linkedApply }
+}
+
 export async function handleMemoryProposal(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const parsed = await readIdAndActionBody(
     request,
@@ -374,16 +400,9 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
         }
       }
     } else if (action === 'forget') {
-      if (target.status !== 'applied') {
-        return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)
-      }
-      const linkedApply = facade?.findCommittedApplyForProposal(target.id)
-      if (facade !== undefined && linkedApply === undefined) {
-        return jsonRes({
-          ok: false,
-          error: `Proposal ${target.id} has no committed apply record; refusing to delete memory without a ledger.`,
-        }, 409)
-      }
+      const ledger = appliedProposalLedger(facade, target, 'a ledger')
+      if (!ledger.ok) return ledger.response
+      const linkedApply = ledger.linkedApply
       const boundary = openBrainBoundary(host, true)
       if (boundary.kind !== 'ok') {
         return jsonRes({ ok: false, error: 'memory storage unavailable.' }, boundary.kind === 'escaped' ? 403 : 500)
@@ -403,19 +422,11 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
       host.recordMemoryChange(`Forgot from ${canonicalKey}: ${target.bullet}`, changeScope)
       updated = { ...target, status: 'reverted' }
     } else if (action === 'revert') {
-      if (target.status !== 'applied') {
-        return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)
-      }
+      const ledger = appliedProposalLedger(facade, target, 'a snapshot')
+      if (!ledger.ok) return ledger.response
       // BUG-832: search the whole apply history by proposal id; a recent-100 window silently
       // skipped the linked record after enough unrelated memory writes and left it committed.
-      const linkedApply = facade?.findCommittedApplyForProposal(target.id)
-      if (facade !== undefined && linkedApply === undefined) {
-        // BUG-908: never fall back to bare `revertMemoryBullet` bypassing snapshot/audit when no apply record exists.
-        return jsonRes({
-          ok: false,
-          error: `Proposal ${target.id} has no committed apply record; refusing to delete memory without a snapshot.`,
-        }, 409)
-      }
+      const linkedApply = ledger.linkedApply
       if (facade !== undefined && linkedApply !== undefined) {
         const undoRes = await facade.undoApply(linkedApply.opId, { lockHeld: true })
         if (!undoRes.ok) {
