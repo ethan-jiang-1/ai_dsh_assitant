@@ -8,8 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { isProtocolRelativeUrl } from '../ifc/paths.ts'
-import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { assertLedgerWritableOrQuarantine, openExistingBoundaryOrAbsent } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
 import type { MemoryProposalRecord } from '../types.ts'
@@ -511,7 +511,8 @@ export function findProposalForLine(  proposals: readonly MemoryProposalRecord[]
 }
 
 export function loadMemoryProposals(dataDir: string): ReadResult<readonly MemoryProposalRecord[]> {
-  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind === 'absent') return ok([])
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(MEMORY_PROPOSALS_FILE)
   if (rel.kind !== 'ok') return rel
@@ -600,7 +601,7 @@ export function saveMemoryProposals(dataDir: string, records: readonly MemoryPro
   // BUG-812: pending / live-provenance records are protected and may legitimately exceed
   // MAX_PROPOSALS; the trailing hard cap used to evict the oldest protected records again.
   const trimmed = records.filter((_, i) => !dropped.has(i))
-  const loaded = loadMemoryProposals(dataDir)
-  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(resolve(dataDir), MEMORY_PROPOSALS_FILE))
-  atomicWriteFileSync(join(resolve(dataDir), MEMORY_PROPOSALS_FILE), `${JSON.stringify(trimmed, null, 2)}\n`)
+  const target = join(resolve(dataDir), MEMORY_PROPOSALS_FILE)
+  assertLedgerWritableOrQuarantine(loadMemoryProposals(dataDir), target, MEMORY_PROPOSALS_FILE)
+  atomicWriteFileSync(target, `${JSON.stringify(trimmed, null, 2)}\n`)
 }

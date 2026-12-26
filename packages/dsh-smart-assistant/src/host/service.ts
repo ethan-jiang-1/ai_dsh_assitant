@@ -431,7 +431,8 @@ export class CabinetHostService extends Service {
    */
   trackDiskWrite(work: Promise<void>): void {
     this.inFlightWrites.add(work)
-    void work.finally(() => { this.inFlightWrites.delete(work) })
+    const cleanup = (): void => { this.inFlightWrites.delete(work) }
+    void work.then(cleanup, cleanup)
   }
 
   /**

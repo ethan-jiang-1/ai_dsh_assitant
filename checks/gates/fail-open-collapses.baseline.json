@@ -157,11 +157,6 @@
       }
     },
     "packages/dsh-smart-assistant/src/host/host-fs-gateway.ts": {
-      "f271fbc543e70dc44120e7747a889d5e3b4038b542dc197530688998a0e14bd5": {
-        "reason": "Legacy ReadResult failure collapses frozen under M4 ratchet while migrating callers to explicit error surfacing",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      },
       "c40905a5c66246caf0e99d127f68fb90fc46c4172225cf68def27d4883bdf77c": {
         "reason": "Legacy ReadResult failure collapses frozen under M4 ratchet while migrating callers to explicit error surfacing",
         "approver": "architecture-review",
@@ -293,7 +288,6 @@
     "797f49fe1ed21aebf7b7f0fada7e3d6fcb488ef7d2bd023ea0414507b07252cf": 1
   },
   "packages/dsh-smart-assistant/src/host/host-fs-gateway.ts": {
-    "f271fbc543e70dc44120e7747a889d5e3b4038b542dc197530688998a0e14bd5": 1,
     "c40905a5c66246caf0e99d127f68fb90fc46c4172225cf68def27d4883bdf77c": 1
   },
   "packages/dsh-smart-assistant/src/host/memory-write-facade.ts": {

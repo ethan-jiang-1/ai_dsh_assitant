@@ -6,8 +6,8 @@
  * @module src/core/roster/dispatches
  */
 import { join, resolve } from 'node:path'
-import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { assertLedgerWritableOrQuarantine, openExistingBoundaryOrAbsent } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
 import type { DispatchRecord, DispatchStep } from '../types.ts'
@@ -72,7 +72,8 @@ function isDispatchRecord(value: unknown): value is DispatchRecord {
 }
 
 export function loadDispatchRecords(dataDir: string): ReadResult<readonly DispatchRecord[]> {
-  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind === 'absent') return ok([])
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(CABINET_DISPATCHES_FILE)
   if (rel.kind !== 'ok') return rel
@@ -117,9 +118,9 @@ export function trimDispatchRecords(records: readonly DispatchRecord[], maxRecor
 
 export function saveDispatchRecords(dataDir: string, records: readonly DispatchRecord[]): void {
   const trimmed = trimDispatchRecords(records)
-  const loaded = loadDispatchRecords(dataDir)
-  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(resolve(dataDir), CABINET_DISPATCHES_FILE))
-  atomicWriteFileSync(join(resolve(dataDir), CABINET_DISPATCHES_FILE), `${JSON.stringify(trimmed, null, 2)}\n`)
+  const target = join(resolve(dataDir), CABINET_DISPATCHES_FILE)
+  assertLedgerWritableOrQuarantine(loadDispatchRecords(dataDir), target, CABINET_DISPATCHES_FILE)
+  atomicWriteFileSync(target, `${JSON.stringify(trimmed, null, 2)}\n`)
 }
 
 /**

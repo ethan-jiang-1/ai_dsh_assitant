@@ -8,8 +8,8 @@
  * @module src/core/roster/routines
  */
 import { join } from 'node:path'
-import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { readJsonArrayLedger } from '../safety/fs.ts'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { assertLedgerWritableOrQuarantine, readJsonArrayLedger } from '../safety/fs.ts'
 import type { ReadResult } from '../safety/result.ts'
 import type {
   RoutineScheduleSpec,
@@ -159,12 +159,9 @@ export function loadRoutines(dataDir: string): ReadResult<readonly RoutineSpec[]
 }
 
 export function saveRoutines(dataDir: string, routines: readonly RoutineSpec[]): void {
-  const loaded = loadRoutines(dataDir)
-  if (loaded.kind === 'corrupt') quarantineCorruptFile(join(dataDir, ROUTINES_RELATIVE_PATH))
-  else if (loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
-    throw new Error(`refusing to overwrite ${loaded.kind} ${ROUTINES_RELATIVE_PATH}`)
-  }
-  atomicWriteFileSync(join(dataDir, ROUTINES_RELATIVE_PATH), `${JSON.stringify(routines, null, 2)}\n`)
+  const target = join(dataDir, ROUTINES_RELATIVE_PATH)
+  assertLedgerWritableOrQuarantine(loadRoutines(dataDir), target, ROUTINES_RELATIVE_PATH)
+  atomicWriteFileSync(target, `${JSON.stringify(routines, null, 2)}\n`)
 }
 
 export function findRoutineByQuery(routines: readonly RoutineSpec[], query: string): RoutineSpec | undefined {

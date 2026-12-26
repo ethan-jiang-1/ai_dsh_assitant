@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { ensureWorkspaceDirectory, SafeBoundaryFs } from '../safety/fs.ts'
 import { isRecord } from '../safety/parse.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ABSENT, ok, type ReadResult } from '../safety/result.ts'
@@ -525,9 +525,28 @@ export function isOpKeySuppressed(
 
 /** Append one audit line to `shared/dream/journal.jsonl` without rewriting or dropping corrupt lines (`BUG-929`). */
 export function appendDreamJournal(dataDir: string, entry: DreamJournalEntry): void {
-  const abs = join(resolve(dataDir), DREAM_JOURNAL_REL)
-  mkdirSync(dirname(abs), { recursive: true })
-  appendFileSync(abs, `${JSON.stringify(entry)}\n`, 'utf8')
+  const ensured = ensureWorkspaceDirectory(resolve(dataDir))
+  if (ensured.kind !== 'ok') return
+  const opened = SafeBoundaryFs.open({ root: ensured.value, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return
+  const sharedRel = asRelativePath('shared')
+  const dreamDirRel = asRelativePath('shared/dream')
+  const journalRel = asRelativePath(DREAM_JOURNAL_REL)
+  if (sharedRel.kind !== 'ok' || dreamDirRel.kind !== 'ok' || journalRel.kind !== 'ok') return
+  const sharedCheck = opened.value.list(sharedRel.value)
+  if (sharedCheck.kind !== 'ok' && sharedCheck.kind !== 'absent') return
+  const dreamDirCheck = opened.value.list(dreamDirRel.value)
+  if (dreamDirCheck.kind !== 'ok' && dreamDirCheck.kind !== 'absent') return
+  const fileCheck = opened.value.resolveRegularFile(journalRel.value)
+  if (fileCheck.kind !== 'ok' && fileCheck.kind !== 'absent') return
+
+  const abs = join(opened.value.root, DREAM_JOURNAL_REL)
+  try {
+    mkdirSync(dirname(abs), { recursive: true })
+    appendFileSync(abs, `${JSON.stringify(entry)}\n`, 'utf8')
+  } catch {
+    // Fail closed without crashing boot recovery or dream orchestration on unwritable journal paths
+  }
 }
 
 /** Read parsed audit journal entries from `shared/dream/journal.jsonl` (oldest to newest). */

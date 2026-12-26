@@ -372,6 +372,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1089](BUG-1089-j12-double-click-single-flight-has-no-assertion.md) | J12 的「double-click single-flight」只记绿没有断言，元素缺失也照样 ok | 2026-12-25 |
 | [BUG-1090](BUG-1090-checks-v2-gates-timeout-under-load.md) | 共享主机负载下 test:checks 的 v2-gates 一例 116s 超时，单文件重跑 65/65 通过 | 2026-12-25 |
 | [BUG-1091](BUG-1091-shared-host-load-full-check-flakes.md) | 共享主机重负载下全量 check 每次 1–2 例不同测试 flake，单文件重跑均绿 | 2026-12-25 |
+| [BUG-1092](BUG-1092-brain-hooks-read-safe-utf8-silently-empties-write-path.md) | `brain-hooks.ts` `readSafeUtf8` 在写路径上把读错/软链失败静默折叠为空串 | 2026-12-26 |
+| [BUG-1093](BUG-1093-verification-receipts-and-ifc-audit-skip-entry-validation.md) | `loadReceiptsMap` 与 `readIfcAuditEntries` 磁盘边界缺少字段级校验（盲 cast / 撒谎守卫） | 2026-12-26 |
+| [BUG-1094](BUG-1094-ledger-savers-quarantine-instead-of-aborting-on-escaped-or-unreadable.md) | `saveDispatchRecords` / `saveMemoryProposals` / `saveConflicts` 对 `escaped` / `unreadable` 未 fail-closed 抛错 | 2026-12-26 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

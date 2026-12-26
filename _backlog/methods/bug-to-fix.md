@@ -26,7 +26,7 @@ Fixing or testing at a lower boundary than the failure is a **false green**. Fol
 
 | Symptom surface | Owning surface | Lowest real boundary | Typical false green |
 |---|---|---|---|
-| Pure core (safety, verify, roster, brain, IFC) | `packages/cabinet-core/src/` | `pnpm test:spec` (`tests/core/*.spec.ts`) | Mocking the parser or testing an unused helper |
+| Pure core (safety, verify, roster, brain, IFC) | `packages/dsh-smart-assistant/src/core/` | `pnpm test:spec` (`tests/core/*.spec.ts`) | Mocking the parser or testing an unused helper |
 | Host services, hooks, `/api/cabinet.*` routes | `packages/dsh-smart-assistant/src/host/` | `pnpm test:spec` (`tests/host/*.spec.ts`) | Calling pure core logic without Cordis / disk / auth cookie |
 | Model prompts, curated skills, three-tier presets | `packages/dsh-smart-assistant/presets/` + `patches/*.patch.yml` | `pnpm build` → `pnpm verify` + `repo-live-probe` (`pnpm e2e:dsh --profile dev-task`, test home only) | Unit-testing prompt strings without checking assembled prompt/tools; probing the user's dev home |
 | Browser slots, Cabinet panel, SourceLinkedReader | `packages/dsh-smart-assistant/src/client/` | `pnpm test:spec` (`tests/client/*.spec.ts`) + `pnpm e2e:ui` (`pnpm preflight`) + `pnpm shots` | Testing React shim alone for DOM/layout/boot bugs; writing test data into `runtime/harness-home` |

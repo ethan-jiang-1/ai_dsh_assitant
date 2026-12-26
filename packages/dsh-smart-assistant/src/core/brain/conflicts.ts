@@ -8,8 +8,8 @@
  */
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
-import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { assertLedgerWritableOrQuarantine, openExistingBoundaryOrAbsent } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import type { ConflictResolution, MemoryConflict } from '../types.ts'
@@ -57,7 +57,8 @@ function validateConflictList(raw: unknown): ReadResult<readonly MemoryConflict[
 }
 
 export function loadConflicts(dataDir: string): ReadResult<readonly MemoryConflict[]> {
-  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind === 'absent') return ok([])
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(CONFLICTS_REL_PATH)
   if (rel.kind !== 'ok') return rel
@@ -68,9 +69,9 @@ export function loadConflicts(dataDir: string): ReadResult<readonly MemoryConfli
 }
 
 export function saveConflicts(dataDir: string, conflicts: readonly MemoryConflict[]): void {
-  const loaded = loadConflicts(dataDir)
-  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(resolve(dataDir), CONFLICTS_REL_PATH))
-  atomicWriteFileSync(join(resolve(dataDir), CONFLICTS_REL_PATH), `${JSON.stringify(conflicts, null, 2)}\n`)
+  const target = join(resolve(dataDir), CONFLICTS_REL_PATH)
+  assertLedgerWritableOrQuarantine(loadConflicts(dataDir), target, CONFLICTS_REL_PATH)
+  atomicWriteFileSync(target, `${JSON.stringify(conflicts, null, 2)}\n`)
 }
 
 export interface NewConflictInput {

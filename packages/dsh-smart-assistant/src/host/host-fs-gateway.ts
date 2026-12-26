@@ -28,7 +28,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { SafeBoundaryFs, asRelativePath, atomicWriteFileSync, describeFailure, findSupersededKnowledgeFile, findSymlinkBelowRoot, isInsideDir, normalizeSafeRelativeSubpath, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
+import { SafeBoundaryFs, asRelativePath, atomicWriteFileSync, describeFailure, ensureWorkspaceDirectory, findSupersededKnowledgeFile, findSymlinkBelowRoot, isInsideDir, normalizeSafeRelativeSubpath, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
 
 export interface FencedDeliverableReadInput {
   readonly filePath: string
@@ -186,15 +186,35 @@ export function isSafeRegularFileInDir(dirCanonical: string, relPath: string): b
 /** Append untrusted reflection drafts into an advisor's quarantine log under `<cabinetHome>/advisors/<seatId>/`. */
 export function appendQuarantineDrafts(dataDir: string, seatId: string, lines: readonly string[]): void {
   if (lines.length === 0) return
-  const draftPath = join(dataDir, 'advisors', seatId, 'pending-drafts.md')
-  mkdirSync(dirname(draftPath), { recursive: true })
+  if (seatId.includes('/') || seatId.includes('\\') || seatId === '' || seatId === '.' || seatId === '..') return
+  const ensured = ensureWorkspaceDirectory(resolve(dataDir))
+  if (ensured.kind !== 'ok') return
+  const opened = SafeBoundaryFs.open({ root: ensured.value, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return
+  const advisorsRel = asRelativePath('advisors')
+  const seatDirRel = asRelativePath(`advisors/${seatId}`)
+  const draftRel = asRelativePath(`advisors/${seatId}/pending-drafts.md`)
+  if (advisorsRel.kind !== 'ok' || seatDirRel.kind !== 'ok' || draftRel.kind !== 'ok') return
+  const advisorsCheck = opened.value.list(advisorsRel.value)
+  if (advisorsCheck.kind !== 'ok' && advisorsCheck.kind !== 'absent') return
+  const seatDirCheck = opened.value.list(seatDirRel.value)
+  if (seatDirCheck.kind !== 'ok' && seatDirCheck.kind !== 'absent') return
+  const fileCheck = opened.value.resolveRegularFile(draftRel.value)
+  if (fileCheck.kind !== 'ok' && fileCheck.kind !== 'absent') return
+
+  const draftPath = join(opened.value.root, 'advisors', seatId, 'pending-drafts.md')
   try {
-    if (statSync(draftPath).size > 256 * 1024) {
+    mkdirSync(dirname(draftPath), { recursive: true })
+    const st = lstatSync(draftPath, { throwIfNoEntry: false })
+    if (st !== undefined && (st.isSymbolicLink() || !st.isFile())) return
+    if (st !== undefined && statSync(draftPath).size > 256 * 1024) {
       const tail = readFileSync(draftPath, 'utf8').slice(-128 * 1024)
       writeFileSync(draftPath, tail, 'utf8')
     }
-  } catch { /* missing file */ }
-  appendFileSync(draftPath, `${lines.join('\n')}\n`, 'utf8')
+    appendFileSync(draftPath, `${lines.join('\n')}\n`, 'utf8')
+  } catch {
+    // Fail closed without throwing on unwritable/read-only quarantine draft logs
+  }
 }
 
 // --- Host-owned verification receipt ledger (physically outside `<deskDir>`) ---
@@ -252,6 +272,26 @@ type ReceiptsLoadResult =
   | { readonly kind: 'ok'; readonly map: Record<string, HostVerificationReceipt> }
   | { readonly kind: 'corrupt'; readonly reason: string }
 
+const FORBIDDEN_RECEIPT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function isHostVerificationRow(value: unknown): value is HostVerificationRow {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const r = value as Record<string, unknown>
+  return typeof r.label === 'string' && typeof r.value === 'string' && r.ok === true
+}
+
+function isHostVerificationReceipt(value: unknown): value is HostVerificationReceipt {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const r = value as Record<string, unknown>
+  return typeof r.dir === 'string' && r.dir.trim() !== ''
+    && (r.fileName === undefined || typeof r.fileName === 'string')
+    && typeof r.contentSha256 === 'string' && r.contentSha256.trim() !== ''
+    && typeof r.verifiedAt === 'string' && r.verifiedAt.trim() !== ''
+    && typeof r.seatId === 'string'
+    && typeof r.header === 'string'
+    && Array.isArray(r.rows) && r.rows.every(isHostVerificationRow)
+}
+
 function loadReceiptsMap(dataDir: string): ReceiptsLoadResult {
   const path = receiptsLedgerPath(dataDir)
   let parentStat: ReturnType<typeof lstatSync>
@@ -289,7 +329,19 @@ function loadReceiptsMap(dataDir: string): ReceiptsLoadResult {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
       return { kind: 'corrupt', reason: 'verification-receipts.json must be a JSON object' }
     }
-    return { kind: 'ok', map: raw as Record<string, HostVerificationReceipt> }
+    const rawRecord = raw as Record<string, unknown>
+    const validated: Record<string, HostVerificationReceipt> = Object.create(null) as Record<string, HostVerificationReceipt>
+    for (const key of Object.getOwnPropertyNames(rawRecord)) {
+      if (FORBIDDEN_RECEIPT_KEYS.has(key)) {
+        return { kind: 'corrupt', reason: `verification-receipts.json contains forbidden key "${key}"` }
+      }
+      const entry = rawRecord[key]
+      if (!isHostVerificationReceipt(entry)) {
+        return { kind: 'corrupt', reason: `verification-receipts.json["${key}"] has invalid receipt shape` }
+      }
+      validated[key] = entry
+    }
+    return { kind: 'ok', map: validated }
   } catch (err) {
     return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
   }
@@ -315,7 +367,7 @@ export function recordHostVerificationReceipt(
   const targetDirCanonical = dirname(resolvedTargetFile)
   if (!isInsideDir(targetDirCanonical, deskCanonical)) return
   const relDir = normalizeReceiptDir(relative(deskCanonical, targetDirCanonical))
-  if (relDir === '' || relDir.startsWith('..')) return
+  if (relDir === '' || relDir.startsWith('..') || FORBIDDEN_RECEIPT_KEYS.has(relDir)) return
 
   const fileName = normalizeReceiptDir(relative(targetDirCanonical, resolvedTargetFile))
   const loaded = loadReceiptsMap(dataDir)
@@ -324,7 +376,8 @@ export function recordHostVerificationReceipt(
       `verification-receipts.json is corrupt (${loaded.reason}); refusing to overwrite historical receipts until repaired.`,
     )
   }
-  const ledger: Record<string, HostVerificationReceipt> = loaded.kind === 'ok' ? { ...loaded.map } : {}
+  const ledger = Object.create(null) as Record<string, HostVerificationReceipt>
+  if (loaded.kind === 'ok') Object.assign(ledger, loaded.map)
   ledger[relDir] = {
     dir: relDir,
     ...(fileName !== '' && !fileName.startsWith('..') ? { fileName } : {}),

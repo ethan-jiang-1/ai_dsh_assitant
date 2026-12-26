@@ -29,8 +29,8 @@ import {
   revertMemoryBullet,
   stripInvisibleMemoryChars,
 } from '../brain/proposals.ts'
-import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { assertLedgerWritableOrQuarantine, openExistingBoundaryOrAbsent, SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
@@ -330,9 +330,8 @@ export function isGrowthProposalRecord(value: unknown): value is GrowthProposalR
 export function loadGrowthProposals(dataDir: string): ReadResult<readonly GrowthProposalRecord[]> {
   // BUG-975: enforce SafeBoundaryFs so symlinked shared/ or growth-proposals.json returns `escaped`
   // instead of reading outside the cabinet data directory.
-  const absRoot = resolve(dataDir)
-  if (lstatSync(absRoot, { throwIfNoEntry: false }) === undefined) return ok([])
-  const opened = SafeBoundaryFs.open({ root: absRoot, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind === 'absent') return ok([])
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(GROWTH_PROPOSALS_REL)
   if (rel.kind !== 'ok') return rel
@@ -375,15 +374,9 @@ export function saveGrowthProposals(dataDir: string, records: readonly GrowthPro
   const trimmed = records.filter((_, i) => !dropped.has(i))
   // BUG-880 + S3 review: check loader BEFORE mkdir/write; fail closed (throw) on symlink escapes
   // or unreadable ledgers instead of quarantining or writing through an escaped path.
-  const loaded = loadGrowthProposals(dataDir)
-  if (loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
-    throw new Error(`refusing to overwrite ${loaded.kind} ${GROWTH_PROPOSALS_REL}`)
-  }
-  mkdirSync(join(dataDir, 'shared'), { recursive: true })
-  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
-    quarantineCorruptFile(join(dataDir, GROWTH_PROPOSALS_REL))
-  }
-  atomicWriteFileSync(join(dataDir, GROWTH_PROPOSALS_REL), `${JSON.stringify(trimmed, null, 2)}\n`)
+  const target = join(dataDir, GROWTH_PROPOSALS_REL)
+  assertLedgerWritableOrQuarantine(loadGrowthProposals(dataDir), target, GROWTH_PROPOSALS_REL)
+  atomicWriteFileSync(target, `${JSON.stringify(trimmed, null, 2)}\n`)
 }
 
 import { allowedGrowthActions } from './lifecycle.ts'

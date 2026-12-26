@@ -322,13 +322,15 @@ export class MemoryWriteFacade {
     const loadedState = loadDreamState(dataDir)
     if (loadedState.kind === 'corrupt' || loadedState.kind === 'escaped' || loadedState.kind === 'unreadable') {
       const detail = describeFailure(loadedState) ?? loadedState.kind
-      quarantineCorruptDreamState(dataDir)
+      if (loadedState.kind === 'corrupt') quarantineCorruptDreamState(dataDir)
       this.indexCorrupt = true
       this.indexCorruptReason = detail
       appendDreamJournal(dataDir, {
         timestamp: nowIso,
         kind: 'index_corrupt',
-        detail: `Quarantined corrupt shared/dream/state.json during boot recovery: ${detail}`,
+        detail: loadedState.kind === 'corrupt'
+          ? `Quarantined corrupt shared/dream/state.json during boot recovery: ${detail}`
+          : `Refused to quarantine ${loadedState.kind} shared/dream/state.json during boot recovery: ${detail}`,
       })
     }
 

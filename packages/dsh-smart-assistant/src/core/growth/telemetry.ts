@@ -9,10 +9,9 @@
  *
  * @module src/core/growth/telemetry
  */
-import { lstatSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { openExistingBoundaryOrAbsent } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import type { GrowthTelemetryStore, TelemetryCounter } from '../types.ts'
@@ -93,9 +92,8 @@ function isKnowledgeGapEntry(value: unknown): boolean {
  * malformed-element, unreadable, or symlinked parent/leaf files never collapse silently to empty).
  */
 export function readGrowthTelemetry(dataDir: string): ReadResult<GrowthTelemetryStore> {
-  const absRoot = resolve(dataDir)
-  if (lstatSync(absRoot, { throwIfNoEntry: false }) === undefined) return ok(EMPTY_TELEMETRY)
-  const opened = SafeBoundaryFs.open({ root: absRoot, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind === 'absent') return ok(EMPTY_TELEMETRY)
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(GROWTH_TELEMETRY_REL)
   if (rel.kind !== 'ok') return rel

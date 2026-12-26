@@ -9,8 +9,8 @@
  * @module src/core/roster/matters
  */
 import { join } from 'node:path'
-import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { readJsonArrayLedger } from '../safety/fs.ts'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { assertLedgerWritableOrQuarantine, readJsonArrayLedger } from '../safety/fs.ts'
 import type { ReadResult } from '../safety/result.ts'
 import { scanMarkdownLines } from '../verify/markdown-scan.ts'
 import { isDeliverableClosedOrVoid, type DeliverableContractState } from './deliverable-contract.ts'
@@ -174,12 +174,9 @@ export function trimMatterRecords(matters: readonly MatterRecord[], maxMatters =
 
 export function saveMatters(dataDir: string, matters: readonly MatterRecord[]): void {
   const trimmed = trimMatterRecords(matters)
-  const loaded = loadMatters(dataDir)
-  if (loaded.kind === 'corrupt') quarantineCorruptFile(join(dataDir, MATTERS_RELATIVE_PATH))
-  else if (loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
-    throw new Error(`refusing to overwrite ${loaded.kind} ${MATTERS_RELATIVE_PATH}`)
-  }
-  atomicWriteFileSync(join(dataDir, MATTERS_RELATIVE_PATH), `${JSON.stringify(trimmed, null, 2)}\n`)
+  const target = join(dataDir, MATTERS_RELATIVE_PATH)
+  assertLedgerWritableOrQuarantine(loadMatters(dataDir), target, MATTERS_RELATIVE_PATH)
+  atomicWriteFileSync(target, `${JSON.stringify(trimmed, null, 2)}\n`)
 }
 
 export function upsertMatter(list: readonly MatterRecord[], matter: MatterRecord): readonly MatterRecord[] {

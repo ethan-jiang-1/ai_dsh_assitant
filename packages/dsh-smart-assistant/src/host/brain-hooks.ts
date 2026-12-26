@@ -16,8 +16,7 @@
  *
  * @module dsh-smart-assistant/host/brain-hooks
  */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createSystemMessage, createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -27,11 +26,12 @@ import {
   appendIfcAuditEntry,
   applyMemoryBullet,
   applyMemoryOperation,
-  atomicWriteFile,
-  atomicWriteFileSync,
+  asRelativePath,
   buildFrozenPromptSnapshot,
   buildReflectionPrompt,
   composeMemoryBullet,
+  describeFailure,
+  ensureWorkspaceDirectory,
   sanitizeProvenance,
   createMemoryProposal,
   DISPATCH_RESULT_SOURCE_KIND,
@@ -43,6 +43,9 @@ import {
   loadMemoryProposals,
   MEMORY_NOTICE_SOURCE_KIND,
   normalizeMemoryBullet,
+  openExistingBoundaryOrAbsent,
+  SafeBoundaryFs,
+  type ReadResult,
   parseAndApplyConsolidation,
   resolvePrimarySeat,
   saveConflicts,
@@ -119,13 +122,22 @@ function extractTranscriptExcerpt(agent: Agent): string {
   return lines.join('\n')
 }
 
-function readSafeUtf8(path: string): string {
-  if (!existsSync(path)) return ''
-  try {
-    return readFileSync(path, 'utf8')
-  } catch {
-    return ''
-  }
+function readBoundedBrainFile(dataDir: string, relPath: string): ReadResult<string> {
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(relPath)
+  if (rel.kind !== 'ok') return rel
+  return opened.value.readText(rel.value)
+}
+
+async function writeBoundedBrainFile(dataDir: string, relPath: string, content: string): Promise<ReadResult<void>> {
+  const ensured = ensureWorkspaceDirectory(resolve(dataDir))
+  if (ensured.kind !== 'ok') return ensured
+  const opened = SafeBoundaryFs.open({ root: ensured.value, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(relPath)
+  if (rel.kind !== 'ok') return rel
+  return opened.value.writeText(rel.value, content)
 }
 
 export function installBrainHooks(ctx: Context, host: CabinetHostService): BrainHooksHandle {
@@ -345,8 +357,15 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             ...(typeof confidence === 'number' && Number.isFinite(confidence) ? { confidence } : {}),
           }
 
-          const fullPath = join(host.dataDir, target)
-          const currentText = readSafeUtf8(fullPath)
+          const currentRead = readBoundedBrainFile(host.dataDir, target)
+          if (currentRead.kind !== 'ok' && currentRead.kind !== 'absent') {
+            return {
+              status: 'rejected' as const,
+              targetFile: target,
+              reason: describeFailure(currentRead) ?? `${target} is ${currentRead.kind}; refusing to overwrite`,
+            }
+          }
+          const currentText = currentRead.kind === 'absent' ? '' : currentRead.value
           // BUG-112 / BUG-421 / BUG-646: check same-heading conflict BEFORE untrusted queuing so web-tainted
           // proposals or pins can never silently overwrite a standing rule via 1-click confirmation (even with `replaces`).
           const conflicting = replaceHint === undefined
@@ -484,8 +503,10 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
                 replaced: false,
               }
             }
-            mkdirSync(dirname(fullPath), { recursive: true })
-            atomicWriteFileSync(fullPath, applied.nextText)
+            const written = await writeBoundedBrainFile(host.dataDir, target, applied.nextText)
+            if (written.kind !== 'ok') {
+              return rejectRemember(describeFailure(written) ?? `failed to write ${target}`)
+            }
             host.recordMemoryChange(`${target}: ${applied.normalizedBullet}`)
             normalizedBullet = applied.normalizedBullet
             replacedLine = applied.replacedLine
@@ -619,8 +640,15 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             cleanNewBullet = norm.bullet
           }
 
-          const fullPath = join(host.dataDir, target)
-          const currentText = readSafeUtf8(fullPath)
+          const currentRead = readBoundedBrainFile(host.dataDir, target)
+          if (currentRead.kind !== 'ok' && currentRead.kind !== 'absent') {
+            return {
+              status: 'rejected',
+              targetFile: target,
+              reason: describeFailure(currentRead) ?? `${target} is ${currentRead.kind}; refusing to revise`,
+            }
+          }
+          const currentText = currentRead.kind === 'absent' ? '' : currentRead.value
           const candidates = currentText
             .split(/\r?\n/u)
             .map(l => l.trim())
@@ -682,8 +710,10 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
               ...(cleanNewBullet !== undefined ? { bullet: cleanNewBullet } : {}),
             }, target)
             if (!res.ok) return { status: 'rejected', targetFile: target, reason: res.error }
-            mkdirSync(dirname(fullPath), { recursive: true })
-            atomicWriteFileSync(fullPath, res.nextText)
+            const written = await writeBoundedBrainFile(host.dataDir, target, res.nextText)
+            if (written.kind !== 'ok') {
+              return { status: 'rejected', targetFile: target, reason: describeFailure(written) ?? `failed to write ${target}` }
+            }
             host.recordMemoryChange(`${target}: revise ${act}`)
             normalized = res.normalizedBullet ?? cleanNewBullet
           }
@@ -842,10 +872,22 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     try {
       const seat = explicitSeat ?? host.resolveEffectiveSeat(agent)
       const memoryRel = `advisors/${seat.id}/MEMORY.md`
-      const memoryPath = join(host.dataDir, memoryRel)
-      const userPath = join(host.dataDir, 'USER.md')
-      const currentMemory = readSafeUtf8(memoryPath)
-      const currentUser = readSafeUtf8(userPath)
+      const memoryRead = readBoundedBrainFile(host.dataDir, memoryRel)
+      if (memoryRead.kind !== 'ok' && memoryRead.kind !== 'absent') {
+        log.warn(
+          `background memory consolidation aborted before LLM (${memoryRel} is ${memoryRead.kind}: ${describeFailure(memoryRead) ?? 'unreadable'})`,
+        )
+        return EMPTY_CONSOLIDATION
+      }
+      const userRead = readBoundedBrainFile(host.dataDir, 'USER.md')
+      if (userRead.kind !== 'ok' && userRead.kind !== 'absent') {
+        log.warn(
+          `background memory consolidation aborted before LLM (USER.md is ${userRead.kind}: ${describeFailure(userRead) ?? 'unreadable'})`,
+        )
+        return EMPTY_CONSOLIDATION
+      }
+      const currentMemory = memoryRead.kind === 'absent' ? '' : memoryRead.value
+      const currentUser = userRead.kind === 'absent' ? '' : userRead.value
       const taint = host.effectiveSessionTaint(sid)
 
       const prompt = buildReflectionPrompt({
@@ -898,7 +940,15 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
       // Re-read and merge inside shared brain write lock to close TOCTOU overwrite race (BUG-258).
       const persistWork = host.withBrainWriteLock('brain:all', async () => {
-        const freshMemory = readSafeUtf8(memoryPath)
+        const freshRead = readBoundedBrainFile(host.dataDir, memoryRel)
+        if (freshRead.kind !== 'ok' && freshRead.kind !== 'absent') {
+          throw new CabinetDomainError(
+            'CONFLICT',
+            409,
+            `${memoryRel} is ${freshRead.kind}; refusing background consolidation overwrite (${describeFailure(freshRead) ?? 'unreadable'}).`,
+          )
+        }
+        const freshMemory = freshRead.kind === 'absent' ? '' : freshRead.value
         applied = parseAndApplyConsolidation({
           rawOutput,
           currentMemory: freshMemory,
@@ -907,8 +957,14 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           sessionId: sid,
         })
         if (applied.appliedCount > 0 && applied.nextMemory !== freshMemory) {
-          mkdirSync(dirname(memoryPath), { recursive: true })
-          await atomicWriteFile(memoryPath, applied.nextMemory)
+          const written = await writeBoundedBrainFile(host.dataDir, memoryRel, applied.nextMemory)
+          if (written.kind !== 'ok') {
+            throw new CabinetDomainError(
+              'CONFLICT',
+              409,
+              `refusing background consolidation write to ${memoryRel}: ${describeFailure(written) ?? written.kind}`,
+            )
+          }
           host.recordMemoryChange(`${memoryRel}: consolidated ${applied.appliedCount} item(s)`, { seatId: seat.id })
         }
         if (applied.newConflicts.length > 0) {

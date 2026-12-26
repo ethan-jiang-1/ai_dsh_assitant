@@ -48,13 +48,6 @@
         "expires": "2027-06-30"
       }
     },
-    "packages/dsh-smart-assistant/src/core/growth/telemetry.ts": {
-      "46b9e55080bc0d76a717ef68cdbb7954a573fc84dfd299f1d956334a7cd8978b": {
-        "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      }
-    },
     "packages/dsh-smart-assistant/src/core/ifc/calc.ts": {
       "611d7c857961a3e792f27172294843f1a3f968c09614bd6f944a9e7797b8e56b": {
         "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
@@ -162,13 +155,6 @@
     },
     "packages/dsh-smart-assistant/src/core/verify/links.ts": {
       "04c80a12a015633b1b8f35a6a647ac2902bd032a7902f60836dc932c58fe5fe8": {
-        "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      }
-    },
-    "packages/dsh-smart-assistant/src/host/brain-hooks.ts": {
-      "b64f739ce0e1c887765c8c497b961968576dd23ee0dd74b6c0aa0348159921bd": {
         "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
         "approver": "architecture-review",
         "expires": "2027-06-30"
@@ -284,9 +270,6 @@
   "packages/dsh-smart-assistant/src/core/growth/proposals.ts": {
     "1ea05e666fb23767f475999a03fc2f94c214d27cd62ef2e1b7b083933b9a6008": 1
   },
-  "packages/dsh-smart-assistant/src/core/growth/telemetry.ts": {
-    "46b9e55080bc0d76a717ef68cdbb7954a573fc84dfd299f1d956334a7cd8978b": 1
-  },
   "packages/dsh-smart-assistant/src/core/ifc/calc.ts": {
     "611d7c857961a3e792f27172294843f1a3f968c09614bd6f944a9e7797b8e56b": 1
   },
@@ -334,9 +317,6 @@
   },
   "packages/dsh-smart-assistant/src/core/verify/links.ts": {
     "04c80a12a015633b1b8f35a6a647ac2902bd032a7902f60836dc932c58fe5fe8": 1
-  },
-  "packages/dsh-smart-assistant/src/host/brain-hooks.ts": {
-    "b64f739ce0e1c887765c8c497b961968576dd23ee0dd74b6c0aa0348159921bd": 1
   },
   "packages/dsh-smart-assistant/src/host/dream-coordinator.ts": {
     "a45d2c257513ae4f125c387c5f1b2e7a58efe2f338a476d69633f1245e05f645": 1

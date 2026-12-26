@@ -11,7 +11,7 @@
 
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { atomicWriteFile } from './atomic-write.ts'
+import { atomicWriteFile, quarantineCorruptFile } from './atomic-write.ts'
 import { ABSENT, escaped, ok, unreadable, type ReadResult } from './result.ts'
 import { parseJson, parseYamlDocument, isUnknownArray, type ShapeGuard } from './parse.ts'
 import { asRelativePath, type RelativePath } from './paths.ts'
@@ -270,6 +270,22 @@ function reasonOf(error: unknown): string {
 }
 
 /**
+ * Open an existing boundary root, returning `ABSENT` when the root directory does not exist yet
+ * (so fresh homes can initialize cleanly without failing closed as `unreadable`).
+ */
+export function openExistingBoundaryOrAbsent(root: string, label: string): ReadResult<SafeBoundaryFs> {
+  const absRoot = resolve(root)
+  let info: ReturnType<typeof lstatSync>
+  try {
+    info = lstatSync(absRoot, { throwIfNoEntry: false })
+  } catch (error) {
+    return unreadable(`cannot inspect ${label} root: ${reasonOf(error)}`)
+  }
+  if (info === undefined) return ABSENT
+  return SafeBoundaryFs.open({ root: absRoot, label })
+}
+
+/**
  * Fail-closed JSON-array ledger reader shared by `matters.ts` and `routines.ts`:
  * delegates to `SafeBoundaryFs` so symlinked parent directories and leaves are both rejected
  * (`escaped`), unreadable IO errors return `unreadable`, and non-array/invalid JSON returns
@@ -282,16 +298,8 @@ export function readJsonArrayLedger(
 ): ReadResult<readonly unknown[]> {
   const rel = asRelativePath(relativePath)
   if (rel.kind !== 'ok') return rel
-  if (isAbsolute(dataDir)) {
-    let info: ReturnType<typeof lstatSync>
-    try {
-      info = lstatSync(dataDir, { throwIfNoEntry: false })
-    } catch (err) {
-      return unreadable(err instanceof Error ? err.message : String(err))
-    }
-    if (info === undefined) return ok([])
-  }
-  const boundary = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet home' })
+  const boundary = openExistingBoundaryOrAbsent(dataDir, 'cabinet home')
+  if (boundary.kind === 'absent') return ok([])
   if (boundary.kind !== 'ok') return boundary
   const result = boundary.value.readJson(rel.value, isUnknownArray)
   if (result.kind === 'absent') return ok([])
@@ -299,4 +307,23 @@ export function readJsonArrayLedger(
     return { kind: 'corrupt', reason: `${label}: ${result.reason}` }
   }
   return result
+}
+
+/**
+ * Single authoritative pre-write guard shared by all persisted JSON ledger savers:
+ * - Refuses to overwrite (`throws`) when the existing path is `escaped` (symlink) or `unreadable`.
+ * - Quarantines genuinely `corrupt` files so raw bytes are never silently lost before atomic rewrite.
+ * - Allows `ok` and `absent` states to proceed cleanly.
+ */
+export function assertLedgerWritableOrQuarantine(
+  loaded: ReadResult<unknown>,
+  absPath: string,
+  relLabel: string,
+): void {
+  if (loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
+    throw new Error(`refusing to overwrite ${loaded.kind} ${relLabel}`)
+  }
+  if (loaded.kind === 'corrupt') {
+    quarantineCorruptFile(absPath)
+  }
 }
