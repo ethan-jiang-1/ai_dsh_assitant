@@ -16,7 +16,7 @@ import {
   projectMemoryProposalsState,
   projectSchedulesState,
 } from '../../packages/dsh-smart-assistant/src/client/contract/api'
-import { archiveReadyMattersBatch } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
+import { archiveReadyMattersBatch, renderMatterPendingBlock } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
 import type { ClientContext, SidebarRightTabInfo } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/contract/ids'
@@ -751,6 +751,57 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     resolveGrowth!(jsonRes({ ok: true }))
     await waitFor(() => { expect(button.disabled).toBe(false) })
     view.unmount()
+  })
+
+  it('confirm all with every pending answer filled sends no zero-item bulk call (BUG-1105)', async () => {
+    const calls: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url === 'api/cabinet.matter' && init?.method === 'POST') {
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+        calls.push(body)
+        if (body.action === 'answer-pending') {
+          return jsonRes({
+            ok: true,
+            matter: {
+              matterId: 'm-1105', title: 't', originSessionId: 's-1', sessionId: 's-m', status: 'turned',
+              createdAt: '2026-12-27T00:00:00Z', updatedAt: '2026-12-27T00:00:00Z', linkedDispatchIds: [], deliverableDirs: [],
+            },
+            matters: [],
+          })
+        }
+        return jsonRes({ ok: true })
+      }
+      return jsonRes({ ok: true })
+    })
+    const matter = {
+      matterId: 'm-1105',
+      pendingItems: [
+        { id: 'i1', label: 'One', source: 'deliverable' },
+        { id: 'i2', label: 'Two', source: 'deliverable' },
+      ],
+    }
+    const renderBlock = (answers: Readonly<Record<string, string>>): React.ReactElement => {
+      const Wrapper = () => renderMatterPendingBlock({
+        store, matter, lang: 'zh', answers, setAnswers: () => {}, testIdPrefix: 't', run: (work) => { void work },
+      })
+      return React.createElement(Wrapper)
+    }
+    const view = render(renderBlock({ 'm-1105:i1': 'A', 'm-1105:i2': 'B' }))
+    fireEvent.click(view.getByTestId('t-pending-all-m-1105'))
+    await waitFor(() => { expect(calls.some(c => c.itemId === 'i2')).toBe(true) })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(calls.map(c => c.itemId)).toEqual(['i1', 'i2'])
+    view.unmount()
+
+    calls.length = 0
+    const partial = render(renderBlock({ 'm-1105:i1': 'A' }))
+    fireEvent.click(partial.getByTestId('t-pending-all-m-1105'))
+    await waitFor(() => { expect(calls.length).toBe(2) })
+    expect(calls[0]).toMatchObject({ action: 'answer-pending', itemId: 'i1', answer: 'A' })
+    expect(calls[1]).toMatchObject({ action: 'answer-pending', matterId: 'm-1105' })
+    expect(calls[1]?.itemId).toBeUndefined()
+    partial.unmount()
   })
 
   it('AmbientDock and MemoryHubPanel gate confidentialContext MemoryProposalRecord behind explicit review & confirmConfidential', async () => {

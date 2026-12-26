@@ -210,11 +210,16 @@ export function renderMatterPendingBlock(opts: {
             run((async () => {
               // Preserve every answer the principal already typed; only unanswered rows fall
               // through to the server-side default on the final bulk call.
+              let hasUnanswered = false
               for (const item of items) {
                 const answer = (answers[`${matter.matterId}:${item.id}`] ?? '').trim()
-                if (answer !== '') await store.answerMatterPendingItems({ matterId: matter.matterId, itemId: item.id, answer })
+                if (answer !== '') {
+                  await store.answerMatterPendingItems({ matterId: matter.matterId, itemId: item.id, answer })
+                } else {
+                  hasUnanswered = true
+                }
               }
-              await store.answerMatterPendingItems({ matterId: matter.matterId })
+              if (hasUnanswered) await store.answerMatterPendingItems({ matterId: matter.matterId })
             })())
           },
           tid(`${testIdPrefix}-pending-all-${matter.matterId}`, { key: 'all', disabled: busy }),

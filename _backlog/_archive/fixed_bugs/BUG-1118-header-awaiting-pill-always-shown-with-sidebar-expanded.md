@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-27
 source: e2e
@@ -8,7 +8,7 @@ classes: [M11, M8]
 
 # BUG-1118：左栏展开时主页顶栏仍常驻「等你拍板」胶囊，违反单点提醒契约
 
-> 严重级别：P1｜发现：2026-12-27（e2e）｜状态：排查中
+> 严重级别：P1｜发现：2026-12-27（e2e）｜状态：已修 ｜ 审查：agent — fresh-context 对抗复核补测后 PASS（同厂商）｜ 去向：none
 
 ## 抓法
 - 2026-12-27，真浏览器 E2E：在隔离 run home 把 Q4预算复盘 置为 `pending_confirm` + 2 个 reply-source `pendingItems`，起服务开 1600×1000 页面（左栏展开，`[data-sidebar-collapsed]` 不存在）。读 `[data-testid="dsha-header-collapsed-alert"]` 的文本、可见性与 `getClientRects()`。
@@ -35,3 +35,17 @@ classes: [M11, M8]
 - 方案 A：在 sidebar-slots 判左栏折叠状态（如读 `[data-sidebar-collapsed]`/props.collapsed），只有 collapsed 才渲染 collapsedPill。
 - 方案 B：CSS：`.collapsedAlert{display:none}` + 在 `[data-sidebar-collapsed]` 内才 `display:inline-flex`。
 - 需补一条 UX 不变量 spec 防重复提醒。
+
+## 修好定义
+- 值域：左栏展开（无 `[data-sidebar-collapsed]` 祖先）→ 胶囊不可见；左栏折叠（有该属性）→ 胶囊显示；无 awaiting matter → 不渲染；matter header 分支同判。
+- 表示：`.collapsedAlert` 默认 `display:none`，仅 `:global([data-sidebar-collapsed]) .collapsedAlert` 为 `display:inline-flex`；DOM 仍由既有 header 逻辑渲染。
+- 时序：展开态渲染 → 隐藏；折叠侧栏（原生 AppFrame 写属性）→ CSS 显示；再展开 → 隐藏，无需额外 JS 状态。
+- 相反证据：既有 header 胶囊内容测试在 detached DOM 查询节点存在，保留（DOM 仍渲染，仅 CSS 可见性门控）；新增 `header awaiting pill is hidden unless the sidebar is collapsed (BUG-1118)` 断言编译后的 CSS 默认隐藏 + collapsed 选择器显示。
+- 升维：单点提醒降噪的可见性由原生布局的 `data-sidebar-collapsed` 属性驱动，CSS 门是唯一消费者；不复制 JS 折叠状态。
+- L1重构：把 `.collapsedAlert` 默认改为 `display:none`，用 `[data-sidebar-collapsed]` 选择器统一开启 `inline-flex`。
+
+## 修复关联
+- 改动：`src/client/conversation/conversation.module.css` 将 `.collapsedAlert` 默认改 `display:none`，并在 `:global([data-sidebar-collapsed]) .collapsedAlert` 下恢复 `inline-flex`；两个 header 分支继续通过同一 `collapsedPill` helper 带该 class。
+- 红：`pnpm exec tsx checks/test/run.ts tests/client/action-board-and-native-ux.spec.ts` → 新增 BUG-1118 CSS 断言失败（默认仍 inline-flex）。
+- 绿：同命令 → 96 passed，含 `header awaiting pill is hidden unless the sidebar is collapsed (BUG-1118)`（编译 CSS 默认隐藏 + collapsed 选择器显示；真实 header 挂载的 pill className 含 `collapsedAlert`）。
+- 兄弟面：既有 header 胶囊内容测试（detached DOM 查询）保持绿；`AppFrame.tsx` 在 frame 上设置 `[data-sidebar-collapsed]`，header utility 位于其后代；无 awaiting matter 时不渲染胶囊。

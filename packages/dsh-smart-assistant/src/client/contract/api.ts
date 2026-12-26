@@ -267,6 +267,8 @@ type DeskOpResult = { ok: boolean
   error?: string
   errorCode?: string
   forbiddenReason?: string
+  noop?: boolean
+  message?: string
   warnings?: readonly string[]
   warningCodes?: readonly string[]
   deskDir?: string
@@ -392,7 +394,10 @@ export class CabinetClientStore {
       const data = await readJsonPayload<DeskOpResult>(res)
       if (!res.ok &&  data.ok) throw new CabinetApiError(data.error ?? `HTTP ${res.status}`, res.status, data.errorCode)
       if (isReloc) {
-        if (data.ok) {
+        if (data.ok && data.noop === true) {
+          // Host canonicalized the path to the current desk: a successful no-op, not a relocation.
+          this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined })
+        } else if (data.ok) {
           const at = Date.now()
           this.publish({
             ...this.snapshot,

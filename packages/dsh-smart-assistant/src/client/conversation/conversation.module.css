@@ -587,6 +587,10 @@
 }
 
 .collapsedAlert {
+  display: none;
+}
+
+:global([data-sidebar-collapsed]) .collapsedAlert {
   display: inline-flex;
 }
 

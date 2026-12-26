@@ -29,10 +29,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-1105](BUG-1105-bulk-confirm-all-409-when-every-answer-filled.md) | P1 | audit | 排查中 | 循环逐项 answer 后无条件再发零项 bulk answer；宿主对 pendingItems 为 0 抛 409，成功动作以错误 toast 收场 |
-| [BUG-1109](BUG-1109-relocate-post-success-panel-guard-is-disposed.md) | P2 | audit | 排查中 | then 里先 stopGuard?.() 再把它赋回 relocStopRef 并 setTimeout 调用；已退订的订阅不会重新生效 |
-| [BUG-1118](BUG-1118-header-awaiting-pill-always-shown-with-sidebar-expanded.md) | P1 | e2e | 排查中 | isPrimaryMain 分支无条件渲染 collapsedPill；无 sidebar-collapsed 门；与左栏「手头的事」计数重复 |
-| [BUG-1120](BUG-1120-desk-relocate-noop-reports-six-step-success.md) | P1 | audit | 排查中 | deskOp 忽略 noop:true，仍把 relocate.state 设 done；cabinet-panel 渲染 6 步搬家完成提示与迁移详情 |
 
 
 

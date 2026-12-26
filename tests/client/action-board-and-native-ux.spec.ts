@@ -73,6 +73,16 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', async (importOriginal) =
   }
 })
 
+describe('Header awaiting pill visibility (BUG-1118)', () => {
+  it('header awaiting pill is hidden unless the sidebar is collapsed (BUG-1118)', () => {
+    const convMod = compileClientModuleCss('conversation/conversation.module.css')
+    const cls = convMod.exports.collapsedAlert
+    expect(cls).toBeTruthy()
+    expect(convMod.css).toContain(`.${cls}{display:none}`)
+    expect(convMod.css).toMatch(new RegExp(`\\[data-sidebar-collapsed\\][^{]*\\.${cls}\\{display:inline-flex\\}`))
+  })
+})
+
 function compileClientModuleCss(relPath: string): { readonly css: string; readonly exports: Readonly<Record<string, string>> } {
   const code = readFileSync(join(process.cwd(), 'packages', 'dsh-smart-assistant', 'src', 'client', relPath))
   const res = transform({
@@ -523,7 +533,9 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const Util = createHeaderUtility(ctx, store)
     const mMatHdr = mount(React.createElement(Util, { sessionId: 'sess-m-1' }))
     expect(mMatHdr.el.querySelector('[data-testid="dsha-header-cabinet-btn"]')).toBeNull()
-    expect(mMatHdr.el.querySelector('[data-testid="dsha-header-collapsed-alert"]')?.textContent).toContain('1')
+    const mMatPill = mMatHdr.el.querySelector('[data-testid="dsha-header-collapsed-alert"]')
+    expect(mMatPill?.textContent).toContain('1')
+    expect(mMatPill?.className).toContain(convStyles.collapsedAlert)
     mMatHdr.unmount()
 
     const storeSingleWait = new CabinetClientStore(async () => Response.json(makeStatePayload({ matters: [manyMatters[0]] })))

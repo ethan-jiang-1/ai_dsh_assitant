@@ -478,18 +478,38 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       const stopGuard = layout?.panelInfo.subscribe(keepPanel)
       relocStopRef.current = stopGuard
       void store.deskOp({ action: 'relocate', deskDir: deskInput }).then((r) => {
-        stopGuard?.()
-        if (!aliveRef.current) return
-        if (!r.ok) { setNotice({ text: deskErrText(r, lang), tone: 'err' }); return }
+        if (!aliveRef.current) {
+          stopGuard?.()
+          if (relocStopRef.current === stopGuard) relocStopRef.current = undefined
+          return
+        }
+        if (!r.ok) {
+          stopGuard?.()
+          if (relocStopRef.current === stopGuard) relocStopRef.current = undefined
+          setNotice({ text: deskErrText(r, lang), tone: 'err' })
+          return
+        }
+        if (r.noop === true) {
+          stopGuard?.()
+          if (relocStopRef.current === stopGuard) relocStopRef.current = undefined
+          setNotice({ text: t('工作台已经是该目录，无需搬家。', 'The desk already lives in that directory.'), tone: 'warn' })
+          return
+        }
         keepPanel()
         if (stopGuard != null) {
           relocStopRef.current = stopGuard
-          relocTimerRef.current = setTimeout(() => { stopGuard(); relocStopRef.current = undefined }, 600)
+          relocTimerRef.current = setTimeout(() => {
+            stopGuard()
+            if (relocStopRef.current === stopGuard) relocStopRef.current = undefined
+            relocTimerRef.current = undefined
+          }, 600)
+        } else {
+          relocStopRef.current = undefined
         }
       }, (e: unknown) => {
         if (relocTimerRef.current != null) clearTimeout(relocTimerRef.current)
         stopGuard?.()
-        relocStopRef.current = undefined
+        if (relocStopRef.current === stopGuard) relocStopRef.current = undefined
         if (aliveRef.current) setErr(e)
       })
     }

@@ -395,6 +395,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1114](BUG-1114-default-reader-open-misattributes-readme-receipt-to-primary-file.md) | reqFile 未传时 activeFileName undefined，BUG-909 的文件名对账被绕过；bundle.primaryFile 是另一份 md 却显示 README 的 host-recomputed 行 | 2026-12-27 |
 | [BUG-1115](BUG-1115-reader-reopen-resets-selected-subfile.md) | navigation.revision 变化时 loadDeliverable(tgt.dir,tgt) 不传当前文件；sameSnapshot 因 primaryFile 不同为 false → 清 sourceLines/activeFactId | 2026-12-27 |
 | [BUG-1117](BUG-1117-reader-golden-double-click-cancels-mark.md) | reader-tab 的 toggleReaderGolden/表头按钮没接收 busy；服务端 toggle-golden 是真翻转，两次 POST 都成功 | 2026-12-27 |
+| [BUG-1105](BUG-1105-bulk-confirm-all-409-when-every-answer-filled.md) | 循环逐项 answer 后无条件再发零项 bulk answer；宿主对 pendingItems 为 0 抛 409，成功动作以错误 toast 收场 | 2026-12-27 |
+| [BUG-1109](BUG-1109-relocate-post-success-panel-guard-is-disposed.md) | then 里先 stopGuard?.() 再把它赋回 relocStopRef 并 setTimeout 调用；已退订的订阅不会重新生效 | 2026-12-27 |
+| [BUG-1118](BUG-1118-header-awaiting-pill-always-shown-with-sidebar-expanded.md) | isPrimaryMain 分支无条件渲染 collapsedPill；无 sidebar-collapsed 门；与左栏「手头的事」计数重复 | 2026-12-27 |
+| [BUG-1120](BUG-1120-desk-relocate-noop-reports-six-step-success.md) | deskOp 忽略 noop:true，仍把 relocate.state 设 done；cabinet-panel 渲染 6 步搬家完成提示与迁移详情 | 2026-12-27 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

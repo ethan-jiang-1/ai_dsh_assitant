@@ -718,6 +718,138 @@ describe('Phase 3 native desktop UI slots', () => {
     m2.unmount()
   })
 
+  it('post-success relocate guard survives the 600ms window and re-selects the cabinet panel (BUG-1109)', async () => {
+    let deskDir = '/tmp/cabinet/desk'
+    const fetchFn: FetchLike = async (input, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as { action?: string; deskDir?: string } : undefined
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true, dataDir: '/tmp/cabinet', deskDir,
+          manifest: {
+            schemaVersion: 1, revision: 7, deskDir,
+            seats: [{
+              id: 'advisor-alpha', displayName: '战略幕僚', roleSummary: '统筹', preset: 'cabinet-general',
+              clearance: 'confidential', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [],
+              badge: '策', color: '#0f766e', currentSessionId: 'sess-alpha',
+            }],
+          },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+        })
+      }
+      if (input.startsWith('api/cabinet.desk') && body?.action === 'relocate') {
+        deskDir = '/tmp/cabinet/desk-new'
+        return Response.json({ ok: true, deskDir, warnings: [] })
+      }
+      return Response.json({ ok: true })
+    }
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    let activePanelId: string | null = CABINET_PANEL_ID
+    const panelListeners = new Set<() => void>()
+    const setActivePanel = (id: string | null): void => {
+      activePanelId = id
+      for (const fn of [...panelListeners]) fn()
+    }
+    const ctx: ClientContext = {
+      root: {},
+      effect: install => install(),
+      slots: { inject: (_name, contribute) => contribute(), register: () => () => {} },
+      layout: {
+        panelInfo: {
+          getSnapshot: () => ({ activePanelId }),
+          subscribe: (fn) => { panelListeners.add(fn); return () => { panelListeners.delete(fn) } },
+        },
+        selectPanel: (id) => { setActivePanel(id) },
+      },
+    }
+    const Panel = createCabinetPanel(ctx, store)
+    const m = mount(React.createElement(Panel))
+    await act(async () => { await Promise.resolve() })
+    const input = m.el.querySelector('[data-testid="dsha-desk-input"]') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '/tmp/cabinet/desk-new')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-desk-relocate"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => {
+      (m.el.querySelector('[data-testid="dsha-desk-relocate-confirm"]') as HTMLButtonElement).click()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(m.el.querySelector('[data-testid="dsha-relocate-steps"]')).not.toBeNull()
+    expect(panelListeners.size).toBe(1)
+
+    setActivePanel(null)
+    expect(activePanelId).toBe(CABINET_PANEL_ID)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)) })
+    expect(panelListeners.size).toBe(0)
+    setActivePanel(null)
+    expect(activePanelId).toBeNull()
+    m.unmount()
+  })
+
+  it('equivalent desk path noop shows an already-there notice instead of six-step success (BUG-1120)', async () => {
+    const fetchFn: FetchLike = async (input, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as { action?: string } : undefined
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+          manifest: {
+            schemaVersion: 1, revision: 7, deskDir: '/tmp/cabinet/desk',
+            seats: [{
+              id: 'advisor-alpha', displayName: '战略幕僚', roleSummary: '统筹', preset: 'cabinet-general',
+              clearance: 'confidential', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [],
+              badge: '策', color: '#0f766e', currentSessionId: 'sess-alpha',
+            }],
+          },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+        })
+      }
+      if (input.startsWith('api/cabinet.desk') && body?.action === 'relocate') {
+        return Response.json({
+          ok: true, noop: true, deskDir: '/tmp/cabinet/desk',
+          message: '工作台已经是该目录，未做任何搬移。', outcomes: [],
+        })
+      }
+      return Response.json({ ok: true })
+    }
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    const panelListeners = new Set<() => void>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: install => install(),
+      slots: { inject: (_name, contribute) => contribute(), register: () => () => {} },
+      layout: {
+        panelInfo: {
+          getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }),
+          subscribe: (fn) => { panelListeners.add(fn); return () => { panelListeners.delete(fn) } },
+        },
+        selectPanel: () => {},
+      },
+    }
+    const Panel = createCabinetPanel(ctx, store)
+    const m = mount(React.createElement(Panel))
+    await act(async () => { await Promise.resolve() })
+    const input = m.el.querySelector('[data-testid="dsha-desk-input"]') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '/tmp/cabinet/desk/./')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-desk-relocate"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => {
+      (m.el.querySelector('[data-testid="dsha-desk-relocate-confirm"]') as HTMLButtonElement).click()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(m.el.querySelector('[data-testid="dsha-relocate-steps"]')).toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('已经是该目录')
+    expect(store.getSnapshot().relocatedAt).toBeUndefined()
+    expect(store.getSnapshot().relocate).toBeUndefined()
+    expect(panelListeners.size).toBe(0)
+    m.unmount()
+  })
+
   it('immediately syncs memory editor content & line count when accepting a proposed conflict (BUG-080)', async () => {
     const files: Record<string, string> = {
       'USER.md': '# Principal\n',
