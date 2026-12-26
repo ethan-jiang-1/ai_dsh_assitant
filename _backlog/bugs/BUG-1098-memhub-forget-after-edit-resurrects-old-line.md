@@ -1,0 +1,54 @@
+---
+status: 排查中
+severity: P1
+opened: 2026-12-27
+source: e2e
+classes: [M9, M11]
+---
+
+# BUG-1098：记忆行内改过后点「忘掉」会复活被改掉的旧内容
+
+> 严重级别：P1｜发现：2026-12-27（e2e）｜状态：排查中
+
+## 抓法
+- 2026-12-27，`pnpm e2e:ui` 起隔离 e2e home（`runtime/e2e/home`），用 `probes/cdp/cdp-driver.ts` 的
+  headless Chrome 走真实 UI：记忆 → 它记得的 → 对「沟通偏好」点「改」→ 保存为
+  `沟通偏好：改成更短的一句话（E2E-EDIT）` → 该条点「忘掉」。读 `api/cabinet.file?key=USER.md`
+  看到旧文案被恢复。
+- 合同对照：`docs/contracts/product.md` P3「支持行内两步改/忘」；按钮与 aria-label 都是「忘掉」。
+
+## 最早可拦截层
+- 层：client happy-dom。`tests/client` 已能挂 Memory Hub 并点 `dsha-memhub-user-forget-*`
+  （`cabinet-ui-slots.spec.ts` 的 BUG-112 段甚至断言 applied 提案上的忘掉发 `revert`），
+  但没有覆盖「applied 的 edit 提案 + 当前行已被改成新文案」这一格：断言点忘掉后发出的是删除当前行，
+  而不是恢复被 edit 掉的旧行。只需一个带 edit proposal 的 client 测试即可打红。
+
+## 现象与现场证据
+- 编辑保存后 `USER.md` 行：`- 沟通偏好：改成更短的一句话（E2E-EDIT）`。
+- 随后点这一条的「忘掉」，`USER.md` 行变回：
+  `- **沟通偏好**：先给结论与关键依据，再展开细节；涉及数字必须给出计算过程与来源行号。`
+  （旧文案复活，列表也重新显示旧文案，而不是把这条删掉）。
+- 同一个 `api/cabinet.state` 的 `recentMemoryApplies`：最近一条 `manual_edit` 的
+  `status` 从 `committed` 变 `reverted`；文件 sha 回到 edit 前。页面无 console error / 请求失败
+  （除预期的 409 之外本次无）。
+
+## 根因（读码确认 / 假设）
+- `packages/dsh-smart-assistant/src/client/panels/memory-hub-panel.tsx` 的 `forgetEntry`
+  先判 `if (matched?.status === 'applied') { resolveMemoryProposal(matched.id, 'revert') }`。
+  host 的 `revert` 走 `undoApply` → `readDreamSnapshot(beforeSnapshot)` 整文件恢复；
+  对「edit 后」的提案这会把 `beforeSnapshot` 里的旧行放回来，而不是删掉用户此刻看到的新行。
+  同一分支对 append 提案刚好等价于删除，故旧测试/旧路径察觉不到。
+
+## 复现
+1. `pnpm e2e:ui`，打开交接的 URL；进「记忆」→「它记得的」。
+2. 对一条 USER.md 记忆点「改」，改成新文案并保存。
+3. 在新文案那一条点「忘掉」。
+4. 实际：旧文案恢复（内容回滚 + proposal 标 reverted）；期望：该条被删掉，
+   不发生「把已经忘掉修改前内容又放回来」。
+
+## 修复方案（候选，未选定）
+- 方案 A（最小）：`forgetEntry` 对 `matched?.status === 'applied'` 的 edit 不调用 `revert`，
+  对当前行调用 `memoryItem({ action: 'delete', targetLine })`；apply 记录留作最近变化。
+  代价：需要把「用户显式忘掉」与「撤销某次 applied 提案」分开；现有断言要重新裁决。
+- 方案 B（结构性）：host 把 `revert` 的语义改成「撤销该次操作的行补丁」而不是整文件快照，
+  edit revert 也只恢复被改行；`forget` 仍应是 delete。代价：大，需审历史快照恢复语义。
