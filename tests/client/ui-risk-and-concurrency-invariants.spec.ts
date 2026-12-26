@@ -17,7 +17,7 @@ import {
   projectSchedulesState,
 } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import { archiveReadyMattersBatch } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
-import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
+import type { ClientContext, SidebarRightTabInfo } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/contract/ids'
 import { clearCabinetToast, registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
@@ -81,6 +81,21 @@ function baseState(overrides: Record<string, unknown> = {}) {
     growthProposals: [],
     ...overrides,
   }
+}
+
+function readerTabInfo(id: string, revision: number, dir: string, title: string): () => SidebarRightTabInfo {
+  return () => ({
+    sidebar: { expanded: true, fullscreen: true },
+    panel: { id: 'p-1' },
+    tab: {
+      id,
+      kind: 'cabinet-reader',
+      contentId: '',
+      visible: true,
+      navigation: { revision, params: { dir, title } },
+      actions: { close: () => {}, openTab: () => {} },
+    },
+  })
 }
 
 afterEach(() => {
@@ -506,7 +521,7 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
       return jsonRes({ ok: true })
     })
     await store.refresh()
-    const Dock = createAmbientDock({ layout: { selectPanel: () => {} } } as never, store)
+    const Dock = createAmbientDock({ root: {}, effect: () => () => {} }, store)
     const view = render(React.createElement(Dock, { sessionId: 's-1' }))
     fireEvent.click(view.getByTestId('dsha-dock-mem-confirm'))
     await waitFor(() => { expect(view.getByTestId('dsha-dock-error')).toBeTruthy() })
@@ -550,11 +565,8 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     await store.refresh()
     let revision = 1
     const Reader = createReaderTabBody(store)
-    const tabInfo = () => ({
-      sidebar: { fullscreen: true },
-      tab: { id: 't-1115', contentId: undefined, navigation: { revision, params: { dir: 'd-1115', title: 'Multi' } } },
-    })
-    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    const tabInfo = () => readerTabInfo('t-1115', revision, 'd-1115', 'Multi')()
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo }))
     await waitFor(() => { expect(view.getByTestId('dsha-reader-files')).toBeTruthy() })
     fireEvent.click(view.getByTestId('dsha-reader-file-README.md'))
     await waitFor(() => { expect(view.getByTestId('dsha-reader-fact-fact-0')).toBeTruthy() })
@@ -562,7 +574,7 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     await waitFor(() => { expect(view.getByTestId('dsha-reader-src-code').textContent).toContain('line 1') })
 
     revision = 2
-    view.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    view.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo }))
     await waitFor(() => { expect(fileCalls.length).toBeGreaterThanOrEqual(3) })
     expect(fileCalls.at(-1)).toBe('README.md')
     expect(view.getByTestId('dsha-reader-fact-fact-0')).toBeTruthy()
@@ -597,18 +609,15 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     await store.refresh()
     let revision = 1
     const Reader = createReaderTabBody(store)
-    const tabInfo = () => ({
-      sidebar: { fullscreen: true },
-      tab: { id: 't-1115e', contentId: undefined, navigation: { revision, params: { dir: 'd-1115e', title: 'Multi' } } },
-    })
-    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    const tabInfo = () => readerTabInfo('t-1115e', revision, 'd-1115e', 'Multi')()
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo }))
     await waitFor(() => { expect(view.getByTestId('dsha-reader-fact-fact-0')).toBeTruthy() })
     fireEvent.click(view.getByTestId('dsha-reader-fact-fact-0'))
     await waitFor(() => { expect(view.getByTestId('dsha-reader-src-code').textContent).toContain('line 1') })
 
     failRead = true
     revision = 2
-    view.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    view.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo }))
     await waitFor(() => { expect(view.getByTestId('dsha-reader-error')).toBeTruthy() })
     expect(view.queryByTestId('dsha-reader-verification-head')).toBeNull()
     expect(view.queryByTestId('dsha-reader-fact-fact-0')).toBeNull()
@@ -649,17 +658,14 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     await store.refresh()
     let revision = 1
     const Reader = createReaderTabBody(store)
-    const tabInfo = () => ({
-      sidebar: { fullscreen: true },
-      tab: { id: 't-1115r', contentId: undefined, navigation: { revision, params: { dir: 'd-1115r', title: 'Multi' } } },
-    })
-    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    const tabInfo = () => readerTabInfo('t-1115r', revision, 'd-1115r', 'Multi')()
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo }))
     await waitFor(() => { expect(view.getByTestId('dsha-reader-files')).toBeTruthy() })
     fireEvent.click(view.getByTestId('dsha-reader-file-README.md'))
     await waitFor(() => { expect(pending).toHaveLength(1) })
 
     revision = 2
-    view.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    view.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo }))
     await waitFor(() => { expect(calls.filter(f => f === 'README.md').length).toBeGreaterThanOrEqual(2) })
     await waitFor(() => { expect(pending).toHaveLength(2) })
     const readmeResponses = () => jsonRes({
@@ -702,11 +708,8 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     })
     await store.refresh()
     const Reader = createReaderTabBody(store)
-    const tabInfo = () => ({
-      sidebar: { fullscreen: true },
-      tab: { id: 't-1117', contentId: undefined, navigation: { revision: 1, params: { dir: 'd-1117', title: 'Memo' } } },
-    })
-    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    const tabInfo = () => readerTabInfo('t-1117', 1, 'd-1117', 'Memo')()
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo }))
     await waitFor(() => { expect(view.getByTestId('dsha-reader-golden-d-1117')).toBeTruthy() })
     const button = view.getByTestId('dsha-reader-golden-d-1117') as HTMLButtonElement
     fireEvent.click(button)
