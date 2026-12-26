@@ -166,6 +166,9 @@ export class CabinetRosterService extends Service {
       const live = this.ctx.agents.get(SessionId(sid))
       if (live !== undefined) this.syncAgentEffort(live)
     }))
+    ctx.effect(() => this.ctx.cabinetHost.onVerificationOutcome((outcome) => {
+      this.dispatches.noteVerificationOutcome(outcome)
+    }))
 
     ctx.on('session/event', (session, event) => {
       const sid = String(session.id)
@@ -247,7 +250,6 @@ export class CabinetRosterService extends Service {
         const errCode = (event.data as { readonly error?: { readonly code?: unknown } }).error?.code
         const isPendingTimed = pendingSet?.has(`question:${callId}`) === true
           && (isPendingQuestionResult(event.data.message.content) || errCode === 'TOOL_OUTCOME_UNKNOWN')
-        this.dispatches.noteDispatchToolResult(sid, event.data.message)
         if (isPendingTimed) return
         // BUG-995: only clear pendingQuestion / resume when this tool/result closed a tracked question call.
         const wasQuestion = pendingSet?.delete(`question:${callId}`) === true

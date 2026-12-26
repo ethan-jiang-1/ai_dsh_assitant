@@ -42,7 +42,7 @@ import {
   isPendingQuestionCall,
   nowIso,
 } from './roster-shared.ts'
-import type { CabinetHostService } from './service.ts'
+import type { CabinetHostService, VerificationOutcomeEvent } from './service.ts'
 
 interface DispatchToolOutcome {
   readonly status: string
@@ -375,35 +375,23 @@ export class DispatchCoordinator {
     this.persistDispatches()
   }
 
-  noteDispatchToolResult(sessionId: string, message: unknown): void {
-    const dispatchId = this.activeDispatchBySession.get(sessionId)
+  noteVerificationOutcome(event: VerificationOutcomeEvent): void {
+    if (this.disposed || event.aborted === true) return
+    const dispatchId = this.activeDispatchBySession.get(event.sessionId)
     if (dispatchId === undefined) return
     const record = this.dispatches.get(dispatchId)
-    if (record === undefined || record.status === 'done' || record.status === 'error') return
-    const payload = message as {
-      readonly name?: unknown
-      readonly isError?: unknown
-      readonly content?: readonly { readonly type?: unknown; readonly text?: unknown }[]
-    }
-    if (payload.name !== 'verify_deliverable') return
-    const contentBlocks = payload.content
-    const text = contentBlocks !== undefined
-      ? contentBlocks.map(c => (c.type === 'text' && typeof c.text === 'string' ? c.text : '')).join('\n')
-      : ''
-    const failed = payload.isError === true
+    if (record === undefined || (record.status !== 'running' && record.status !== 'waiting_approval')) return
     let label = '交付核验通过'
-    if (failed) {
+    if (!event.ok) {
       label = '交付核验未通过'
     } else {
-      const figures = /figures=(\d+)/u.exec(text)?.[1]
-      const citations = /citations=(\d+)/u.exec(text)?.[1]
       const detail = [
-        figures !== undefined ? `${figures} 项金额` : undefined,
-        citations !== undefined ? `${citations} 处引用` : undefined,
+        event.figuresCount > 0 ? `${String(event.figuresCount)} 项金额` : undefined,
+        event.citationsCount > 0 ? `${String(event.citationsCount)} 处引用` : undefined,
       ].filter((part): part is string => part !== undefined).join(' · ')
       if (detail !== '') label = `交付核验通过（${detail}）`
     }
-    this.dispatches.set(dispatchId, { ...record, steps: appendDispatchStep(record, label, failed ? 'warn' : 'done', nowIso()) })
+    this.dispatches.set(dispatchId, { ...record, steps: appendDispatchStep(record, label, event.ok ? 'done' : 'warn', nowIso()) })
     this.persistDispatches()
   }
 
@@ -1528,32 +1516,34 @@ export class DispatchCoordinator {
   }
 
   private settleSyncDispatchRecord(record: DispatchRecord, rawReply: string, sessionId: string): void {
-    // BUG-992: mirror settleAsyncDispatch taintProvenance / toPreset projection monotonically.
+    // BUG-992: mirror settleAsyncDispatch taintProvenance / toPreset projection monotonically,
+    // and read the latest in-map record so mid-turn tool/verification milestones are preserved.
     const host = this.ctx.get('cabinetHost')
     if (host === undefined) return
-    const targetSeat = host.getSeatById(record.toSeatId)
-    const tainted = record.taintProvenance === 'web-tainted'
+    const current = this.dispatches.get(record.dispatchId) ?? record
+    const targetSeat = host.getSeatById(current.toSeatId)
+    const tainted = current.taintProvenance === 'web-tainted'
       || targetSeat?.preset === 'cabinet-external'
       || host.taint.effective(sessionId).untrustedInput
     const now = nowIso()
     const deliverableDir = this.observedDeliverableDirs(sessionId)[0]
-      ?? this.observedDeliverableDirs(record.childSessionId)[0]
+      ?? this.observedDeliverableDirs(current.childSessionId)[0]
       ?? /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(rawReply)?.[1]
     const updated: DispatchRecord = {
-      ...record,
+      ...current,
       status: 'done',
       finishedAt: now,
       replyPreview: rawReply.slice(0, 240),
       ...(targetSeat !== undefined ? { toPreset: targetSeat.preset } : {}),
       taintProvenance: tainted ? 'web-tainted' : 'local-trusted',
       ...(deliverableDir !== undefined ? { deliverableDir } : {}),
-      steps: appendDispatchStep(record, '复核完成', 'done', now),
+      steps: appendDispatchStep(current, '复核完成', 'done', now),
     }
-    this.dispatches.set(record.dispatchId, updated)
-    if (this.activeDispatchBySession.get(sessionId) === record.dispatchId) {
+    this.dispatches.set(current.dispatchId, updated)
+    if (this.activeDispatchBySession.get(sessionId) === current.dispatchId) {
       this.activeDispatchBySession.delete(sessionId)
     }
-    this.waitingNoticeSent.delete(record.dispatchId)
+    this.waitingNoticeSent.delete(current.dispatchId)
     this.persistDispatches()
     this.syncMatterFromDispatch(updated, rawReply)
   }

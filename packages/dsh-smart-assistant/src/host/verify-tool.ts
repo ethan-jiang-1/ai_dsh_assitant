@@ -1054,6 +1054,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       timeoutMs: host.resolveToolTimeoutMs('verify_deliverable', 30_000),
       execute: async ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }, exec) => {
         if (exec.signal.aborted) {
+          host.emitVerificationOutcome({
+            sessionId: sid,
+            seatId: host.resolveEffectiveSeat(agent).id,
+            ok: false,
+            filePath: file_path,
+            figuresCount: 0,
+            recomputedCount: 0,
+            citationsCount: 0,
+            issuesCount: 1,
+            aborted: true,
+          })
           return {
             ok: false,
             filePath: file_path,
@@ -1072,6 +1083,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           authorizedDirs: seat.authorizedDirs,
         })
         if (!fenced.ok) {
+          host.emitVerificationOutcome({
+            sessionId: sid,
+            seatId: seat.id,
+            ok: false,
+            filePath: fenced.filePath,
+            figuresCount: 0,
+            recomputedCount: 0,
+            citationsCount: 0,
+            issuesCount: 1,
+            aborted: false,
+          })
           return {
             ok: false,
             filePath: fenced.filePath,
@@ -1115,7 +1137,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           propagateSelfAndAncestorsTaint(host, sid, 'untrusted', `verify_deliverable:${resolvedTarget}`, `subagent:verify_deliverable:${resolvedTarget}`)
         }
         const guardCtx = host.buildHardGuardContext(agent)
-        for (const c of citationsFromRecord(markdown)) {
+        const citations = citationsFromRecord(markdown)
+        for (const c of citations) {
           const target = c.target.trim()
           if (/^https?:/iu.test(target)) continue
           const loc = parseCitationLocator(target)
@@ -1187,6 +1210,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }
 
         if (isSignalAborted(exec.signal)) {
+          host.emitVerificationOutcome({
+            sessionId: sid,
+            seatId: seat.id,
+            ok: false,
+            filePath: targetFile,
+            figuresCount: figList.length + totList.length,
+            recomputedCount: builtinArithmetic?.recomputed ?? 0,
+            citationsCount: citations.length,
+            issuesCount: 1,
+            aborted: true,
+          })
           return {
             ok: false,
             filePath: targetFile,
@@ -1235,6 +1269,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             )
           }
         }
+        host.emitVerificationOutcome({
+          sessionId: sid,
+          seatId: seat.id,
+          ok: issues.length === 0,
+          filePath: targetFile,
+          figuresCount: figList.length + totList.length,
+          recomputedCount: builtinArithmetic?.recomputed ?? 0,
+          citationsCount: citations.length,
+          issuesCount: issues.length,
+          aborted: false,
+        })
         return { ok: issues.length === 0, filePath: targetFile, summary, issues, warnings }
       },
     })))

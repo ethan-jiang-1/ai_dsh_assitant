@@ -1286,4 +1286,187 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     expect(extRec?.taintProvenance).toBe('web-tainted')
     expect(extRec?.toPreset).toBe('cabinet-external')
   })
+
+  it('records structured verify_deliverable pass/fail milestones on active dispatches and ignores aborts and terminal dispatches', async () => {
+    const { h, roster } = await bootRealRoster()
+    const chiefSeat = h.host.getManifest().seats.find(s => s.primary)!
+    const financeSeat = h.host.getManifest().seats.find(s => !s.primary && s.preset === 'cabinet-sealed')
+      ?? h.host.getManifest().seats.find(s => !s.primary)!
+    const chiefSid = await roster.ensureSeatSession(chiefSeat.id)
+    const finSid = await roster.ensureSeatSession(financeSeat.id)
+    const finAgent = h.ctx.agents.get(SessionId(finSid))!
+
+    const dispatches = Reflect.get(roster, 'dispatches') as {
+      dispatches: Map<string, Record<string, unknown>>
+      activeDispatchBySession: Map<string, string>
+      settleSyncDispatchRecord(record: Record<string, unknown>, rawReply: string, sessionId: string): void
+      getDispatches(): ReadonlyArray<{
+        readonly dispatchId: string
+        readonly steps?: readonly { readonly label: string; readonly status: string }[]
+      }>
+    }
+
+    const baseDispatch = {
+      dispatchId: 'dsp-verify-live',
+      fromSeatId: chiefSeat.id,
+      fromSessionId: chiefSid,
+      toSeatId: financeSeat.id,
+      toDisplayName: financeSeat.displayName,
+      toSessionId: finSid,
+      title: '核验里程碑实测',
+      status: 'running',
+      queuedAt: '2026-12-26T00:00:00.000Z',
+      startedAt: '2026-12-26T00:00:05.000Z',
+      steps: [{ label: '已派发', status: 'done', at: '2026-12-26T00:00:00.000Z' }],
+    }
+    dispatches.dispatches.set('dsp-verify-live', baseDispatch)
+    dispatches.activeDispatchBySession.set(finSid, 'dsp-verify-live')
+
+    const bundleDir = join(h.deskDir, 'deliverables', 'verify-milestone')
+    mkdirSync(bundleDir, { recursive: true })
+    const sourceFile = join(bundleDir, 'source.txt')
+    writeFileSync(sourceFile, 'Line 1: Q4 budget 300\nLine 2: Ops 200\n', 'utf8')
+
+    // 1. Passing verification with figures + total + citation -> `交付核验通过（2 项金额 · 1 处引用）` (status: done)
+    //    Also register a throwing companion listener to prove emitVerificationOutcome isolates errors.
+    const offThrowing = h.host.onVerificationOutcome(() => { throw new Error('boom-companion-observer') })
+    const passReport = join(bundleDir, 'report-pass.md')
+    writeFileSync(
+      passReport,
+      '# 预算核验\n\n基础预算 300，合计 300。\n\n## 事实与依据\n- `deliverables/verify-milestone/source.txt:L1-L2` — Q4 预算源数据\n',
+      'utf8',
+    )
+    const passRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('verify-pass-1'),
+      name: 'verify_deliverable',
+      arguments: {
+        file_path: 'deliverables/verify-milestone/report-pass.md',
+        figures: [{ label: '基础预算', value: 300, script: '300' }],
+        totals: [{ label: '合计', over: ['基础预算'], value: 300, script: '300' }],
+      },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    offThrowing()
+    expect(JSON.stringify(passRes.content)).toContain('VERIFIED OK')
+    const afterPass = dispatches.getDispatches().find(d => d.dispatchId === 'dsp-verify-live')
+    expect(afterPass?.steps?.at(-1)).toMatchObject({
+      label: '交付核验通过（2 项金额 · 1 处引用）',
+      status: 'done',
+    })
+
+    // 2. Failing verification (wrong total, `isError` is false on ToolResultMessage!) -> `交付核验未通过` (status: warn)
+    const failRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('verify-fail-1'),
+      name: 'verify_deliverable',
+      arguments: {
+        file_path: 'deliverables/verify-milestone/report-pass.md',
+        figures: [{ label: '基础预算', value: 300, script: '300' }],
+        totals: [{ label: '合计', over: ['基础预算'], value: 999, script: '999' }],
+      },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    expect(failRes.isError).not.toBe(true)
+    expect(JSON.stringify(failRes.content)).toContain('VERIFICATION FAILED')
+    const afterFail = dispatches.getDispatches().find(d => d.dispatchId === 'dsp-verify-live')
+    expect(afterFail?.steps?.at(-1)).toMatchObject({
+      label: '交付核验未通过',
+      status: 'warn',
+    })
+
+    // 3. Passing verification with zero figures and zero citations -> plain `交付核验通过`
+    const plainReport = join(bundleDir, 'report-plain.md')
+    writeFileSync(plainReport, '# 简报\n\n纯文字纪要。\n', 'utf8')
+    const plainRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('verify-plain-1'),
+      name: 'verify_deliverable',
+      arguments: { file_path: 'deliverables/verify-milestone/report-plain.md' },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    expect(JSON.stringify(plainRes.content)).toContain('VERIFIED OK')
+    const afterPlain = dispatches.getDispatches().find(d => d.dispatchId === 'dsp-verify-live')
+    expect(afterPlain?.steps?.at(-1)).toMatchObject({
+      label: '交付核验通过',
+      status: 'done',
+    })
+
+    // 4. Fenced missing target failure -> `交付核验未通过` (status: warn)
+    const missingRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('verify-missing-1'),
+      name: 'verify_deliverable',
+      arguments: { file_path: 'deliverables/verify-milestone/does-not-exist.md' },
+      agent: finAgent,
+      signal: new AbortController().signal,
+    })
+    expect(JSON.stringify(missingRes.content)).toContain('VERIFICATION FAILED')
+    const afterMissing = dispatches.getDispatches().find(d => d.dispatchId === 'dsp-verify-live')
+    expect(afterMissing?.steps?.at(-1)).toMatchObject({
+      label: '交付核验未通过',
+      status: 'warn',
+    })
+
+    // 5. Pre-aborted signal must NOT append a false `交付核验未通过` step
+    const stepsBeforeAbort = afterMissing?.steps?.length ?? 0
+    const aborted = new AbortController()
+    aborted.abort()
+    await executeSingleTool(h.ctx, {
+      callId: ToolCallId('verify-aborted-1'),
+      name: 'verify_deliverable',
+      arguments: { file_path: 'deliverables/verify-milestone/report-plain.md' },
+      agent: finAgent,
+      signal: aborted.signal,
+    })
+    expect(dispatches.getDispatches().find(d => d.dispatchId === 'dsp-verify-live')?.steps?.length).toBe(stepsBeforeAbort)
+
+    // 6. Terminal dispatch (`done` / `error` / `interrupted`) ignores late verification outcomes
+    for (const terminalStatus of ['done', 'error', 'interrupted'] as const) {
+      const termId = `dsp-verify-${terminalStatus}`
+      dispatches.dispatches.set(termId, { ...baseDispatch, dispatchId: termId, status: terminalStatus })
+      dispatches.activeDispatchBySession.set(finSid, termId)
+      await executeSingleTool(h.ctx, {
+        callId: ToolCallId(`verify-term-${terminalStatus}`),
+        name: 'verify_deliverable',
+        arguments: { file_path: 'deliverables/verify-milestone/report-plain.md' },
+        agent: finAgent,
+        signal: new AbortController().signal,
+      })
+      expect(dispatches.getDispatches().find(d => d.dispatchId === termId)?.steps?.length).toBe(1)
+    }
+
+    // 7. Sync settlement (`wait: true`) preserves mid-turn verification milestones instead of spreading stale pre-turn steps
+    dispatches.activeDispatchBySession.set(finSid, 'dsp-verify-live')
+    dispatches.settleSyncDispatchRecord(baseDispatch, '已完成核验并提交报告', finSid)
+    const settledSync = dispatches.getDispatches().find(d => d.dispatchId === 'dsp-verify-live')
+    expect(settledSync?.steps?.some(s => s.label === '交付核验通过（2 项金额 · 1 处引用）' && s.status === 'done')).toBe(true)
+    expect(settledSync?.steps?.at(-1)?.label).toBe('复核完成')
+
+    // Persisted dispatches.json reflects the live verification steps
+    const loaded = loadDispatchRecords(h.dataDir)
+    expect(loaded.kind).toBe('ok')
+    if (loaded.kind === 'ok') {
+      const persisted = loaded.value.find(d => d.dispatchId === 'dsp-verify-live')
+      expect(persisted?.steps?.some(s => s.label === '交付核验通过（2 项金额 · 1 处引用）' && s.status === 'done')).toBe(true)
+      expect(persisted?.steps?.some(s => s.label === '交付核验未通过' && s.status === 'warn')).toBe(true)
+    }
+
+    // 8. Disposing roster fiber unsubscribes onVerificationOutcome (no stale mutations after dispose)
+    const liveAfterDispose = { ...baseDispatch, dispatchId: 'dsp-verify-after-dispose', status: 'running' }
+    dispatches.dispatches.set('dsp-verify-after-dispose', liveAfterDispose)
+    dispatches.activeDispatchBySession.set(finSid, 'dsp-verify-after-dispose')
+    const rosterCtx = Reflect.get(roster, 'ctx') as { readonly fiber: { dispose(): Promise<void> } }
+    await rosterCtx.fiber.dispose()
+    h.host.emitVerificationOutcome({
+      sessionId: finSid,
+      seatId: financeSeat.id,
+      ok: true,
+      filePath: 'deliverables/verify-milestone/report-plain.md',
+      figuresCount: 0,
+      recomputedCount: 0,
+      citationsCount: 0,
+      issuesCount: 0,
+    })
+    expect(dispatches.getDispatches().find(d => d.dispatchId === 'dsp-verify-after-dispose')?.steps?.length).toBe(1)
+  })
 })

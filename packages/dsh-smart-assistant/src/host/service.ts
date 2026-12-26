@@ -159,6 +159,19 @@ function anonymousSeatForPreset(sessionId: string, preset: CabinetPresetId): Sea
   }
 }
 
+/** Structured verification outcome emitted by `verify_deliverable` for dispatch milestones and companion observers. */
+export interface VerificationOutcomeEvent {
+  readonly sessionId: string
+  readonly seatId: string
+  readonly ok: boolean
+  readonly filePath: string
+  readonly figuresCount: number
+  readonly recomputedCount: number
+  readonly citationsCount: number
+  readonly issuesCount: number
+  readonly aborted?: boolean
+}
+
 /**
  * Universal V2 host service (`ctx.cabinetHost`) managing manifest state, session bindings,
  * knowledge resolution, Lite-IFC taint/budget state, and host observability.
@@ -344,6 +357,7 @@ export class CabinetHostService extends Service {
       this.companionToolPolicies.clear()
       this.toolPolicySnapshot = compileToolPolicySnapshot({ userRules: this.userToolPolicies })
       this.toolPolicyListeners.clear()
+      this.verificationOutcomeListeners.clear()
       this.packSources.clear()
       this.deliverableVerifiers.clear()
       this.restrictionFailedSessions.clear()
@@ -1252,6 +1266,31 @@ export class CabinetHostService extends Service {
 
   private readonly turnIntentListeners = new Set<(sessionId: string, intent: SessionTurnIntent) => void>()
   private readonly sessionBindingListeners = new Set<() => void>()
+  private readonly verificationOutcomeListeners = new Set<(event: VerificationOutcomeEvent) => void>()
+
+  /**
+   * Subscribe to structured `verify_deliverable` outcomes and return an unsubscribe callback.
+   * @param listener - Callback invoked with the structured verification outcome.
+   * @returns Disposer function removing `listener`.
+   */
+  onVerificationOutcome(listener: (event: VerificationOutcomeEvent) => void): () => void {
+    this.verificationOutcomeListeners.add(listener)
+    return () => { this.verificationOutcomeListeners.delete(listener) }
+  }
+
+  /**
+   * Broadcast a structured `verify_deliverable` outcome to registered host observers.
+   * @param event - Structured outcome produced by `verify_deliverable`.
+   */
+  emitVerificationOutcome(event: VerificationOutcomeEvent): void {
+    for (const listener of [...this.verificationOutcomeListeners]) {
+      try {
+        listener(event)
+      } catch (err) {
+        cabinetLogger(this.ctx, 'host').warn(`verificationOutcome listener failed: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }
 
   /**
    * Subscribe to synchronous seat-session binding mutations and return an unsubscribe callback.

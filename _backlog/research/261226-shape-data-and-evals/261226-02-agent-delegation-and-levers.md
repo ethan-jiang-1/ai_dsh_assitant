@@ -63,7 +63,7 @@ intent: 审计运行时多席委派、交付状态识别、核验杠杆与提示
 
 ## 五、实现级深研与排雷记录（2026-12-26）
 
-1. **意外实锤 1 条在线死代码缺陷（已立 [BUG-1097](../../bugs/BUG-1097-dispatch-note-tool-result-dead-code-and-misclassified-verify-failure.md)）**：`dispatch-coordinator.ts:378-408` `noteDispatchToolResult` 查 `payload.name !== 'verify_deliverable'`，但上游 `ToolResultMessage` 无 `name` 属性致永远早退，且用 `payload.isError` 误判 `verify_deliverable` 的 `{ ok: false }` 失败结果。
+1. **意外实锤 1 条在线死代码缺陷（已修归档 [BUG-1097](../../_archive/fixed_bugs/BUG-1097-dispatch-note-tool-result-dead-code-and-misclassified-verify-failure.md)）**：`dispatch-coordinator.ts:378-408` `noteDispatchToolResult` 查 `payload.name !== 'verify_deliverable'`，但上游 `ToolResultMessage` 无 `name` 属性致永远早退，且用 `payload.isError` 误判 `verify_deliverable` 的 `{ ok: false }` 失败结果。
 2. **自动脏源指纹的两处实施陷阱**：
    - **BUG-139 工作区围栏**：`freshness.ts:73-77` 对工作区外路径（如 `authorizedDirs` / 知识库）返回 `missing` → 失败；自动合入的缓存指纹必须先过滤 `isInsideDir(canonical, baseWorkspace)`。
    - **读后编辑自误报**：模型按 `tool:edit` 规矩编辑交付物前会先 `read`；自动指纹必须与 `citationsFromRecord(markdown)` 解析出的本地引文路径求交（并排除目标交付物自身），且调用方显式 `source_fingerprints` 优先。

@@ -26,7 +26,12 @@ import { installScopedSkillProviders } from './host/skill-provider.ts'
 import { installToolPolicyHooks } from './host/tool-policy-hooks.ts'
 import { installVerifyTools } from './host/verify-tool.ts'
 
-export { CabinetHostService, type CabinetHostConfig, type CabinetPackSource } from './host/service.ts'
+export {
+  CabinetHostService,
+  type CabinetHostConfig,
+  type CabinetPackSource,
+  type VerificationOutcomeEvent,
+} from './host/service.ts'
 export type { DreamCoordinator, DreamCoordinatorOptions, DreamRequestOutcome } from './host/dream-coordinator.ts'
 export type {
   MemoryWriteFacade,
