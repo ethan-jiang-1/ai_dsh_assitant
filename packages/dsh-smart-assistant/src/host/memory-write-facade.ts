@@ -500,8 +500,12 @@ export class MemoryWriteFacade {
 
   private async applyOperationLocked(input: ApplyMemoryWriteInput): Promise<ApplyMemoryWriteResult> {
     const boundary = openBrainBoundary(this.host, true)
-    if (boundary === undefined) {
-      return { ok: false, status: 500, error: 'cabinet data directory unavailable.' }
+    if (boundary.kind !== 'ok') {
+      return {
+        ok: false,
+        status: boundary.kind === 'escaped' ? 403 : 500,
+        error: describeFailure(boundary) ?? 'cabinet data directory unavailable.',
+      }
     }
     const read = readBrainFile(boundary, input.canonicalKey)
     if (read.kind === 'refused') {
@@ -660,8 +664,12 @@ export class MemoryWriteFacade {
       return { ok: false, status: 409, error: `Apply ${rec.opId} cannot transition from status "${rec.status}".` }
     }
     const boundary = openBrainBoundary(this.host, true)
-    if (boundary === undefined) {
-      return { ok: false, status: 500, error: 'cabinet data directory unavailable.' }
+    if (boundary.kind !== 'ok') {
+      return {
+        ok: false,
+        status: boundary.kind === 'escaped' ? 403 : 500,
+        error: describeFailure(boundary) ?? 'cabinet data directory unavailable.',
+      }
     }
     const read = readBrainFile(boundary, rec.targetFile)
     if (read.kind === 'refused') {

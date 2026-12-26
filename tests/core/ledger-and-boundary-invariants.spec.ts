@@ -27,13 +27,21 @@ import {
   readDreamJournal,
   readGrowthTelemetry,
   readIfcAuditEntries,
+  saveCommitments,
   saveConflicts,
   saveDispatchRecords,
+  saveDreamRun,
+  saveDreamStaging,
+  saveDreamState,
+  saveDreamSuppressions,
   saveGrowthProposals,
   saveMatters,
+  saveMemoryApply,
   saveMemoryProposals,
   saveRoutines,
+  TaintTracker,
   unreadable,
+  writeDreamSnapshot,
   type IfcAuditEntry,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
@@ -348,5 +356,139 @@ describe('Lite-IFC audit JSONL boundary validation', () => {
     const relDir = relative(process.cwd(), join(okRoot, 'cabinet'))
     appendDreamJournal(relDir, entry)
     expect(readDreamJournal(relDir)).toEqual([entry])
+  })
+
+  it('fences saveCommitments, DREAM savers/readers, and TaintTracker against symlinks and prototype keys', () => {
+    // 1. saveCommitments refuses symlinked shared/ or commitments.md
+    const cmtRoot = makeRoot('commitments-sym-')
+    const cmtData = join(cmtRoot, 'cabinet')
+    const cmtOut = join(cmtRoot, 'outside')
+    mkdirSync(cmtData, { recursive: true })
+    mkdirSync(cmtOut, { recursive: true })
+    const outsideCmt = join(cmtOut, 'commitments.md')
+    writeFileSync(outsideCmt, 'sentinel-cmt\n', 'utf8')
+    symlinkSync(cmtOut, join(cmtData, 'shared'))
+    expect(() => { saveCommitments(cmtData, []) }).toThrow(/refusing to write/)
+    expect(readFileSync(outsideCmt, 'utf8')).toBe('sentinel-cmt\n')
+
+    // Leaf symlink on shared/commitments.md
+    const cmtLeafRoot = makeRoot('commitments-leaf-sym-')
+    const cmtLeafData = join(cmtLeafRoot, 'cabinet')
+    const cmtLeafOut = join(cmtLeafRoot, 'outside')
+    mkdirSync(join(cmtLeafData, 'shared'), { recursive: true })
+    mkdirSync(cmtLeafOut, { recursive: true })
+    const outLeafCmt = join(cmtLeafOut, 'commitments.md')
+    writeFileSync(outLeafCmt, 'sentinel-leaf-cmt\n', 'utf8')
+    symlinkSync(outLeafCmt, join(cmtLeafData, 'shared', 'commitments.md'))
+    expect(() => { saveCommitments(cmtLeafData, []) }).toThrow(/refusing to write/)
+    expect(readFileSync(outLeafCmt, 'utf8')).toBe('sentinel-leaf-cmt\n')
+
+    // 2. DREAM savers & readDreamJournal refuse symlinked shared/dream
+    const dreamRoot = makeRoot('dream-savers-sym-')
+    const dreamData = join(dreamRoot, 'cabinet')
+    const dreamOut = join(dreamRoot, 'outside')
+    mkdirSync(join(dreamData, 'shared'), { recursive: true })
+    mkdirSync(dreamOut, { recursive: true })
+    writeFileSync(join(dreamOut, 'journal.jsonl'), `${JSON.stringify({ timestamp: '2026-12-26T00:00:00Z', kind: 'index_corrupt', detail: 'outside' })}\n`, 'utf8')
+    symlinkSync(dreamOut, join(dreamData, 'shared', 'dream'))
+
+    expect(readDreamJournal(dreamData)).toEqual([])
+    expect(() => {
+      saveDreamState(dreamData, { version: 1, generation: 1, updatedAt: '2026-12-26T00:00:00Z' })
+    }).toThrow(/refusing to write/)
+    expect(() => {
+      saveDreamSuppressions(dreamData, [])
+    }).toThrow(/refusing to write/)
+    expect(() => {
+      writeDreamSnapshot(dreamData, 'hello')
+    }).toThrow(/refusing to write/)
+    expect(() => {
+      saveDreamRun(dreamData, {
+        version: 1,
+        runId: 'run-1',
+        trigger: 'manual',
+        status: 'completed',
+        stage: 'done',
+        createdAt: '2026-12-26T00:00:00Z',
+        updatedAt: '2026-12-26T00:00:00Z',
+        attempts: { model: 1, restart: 0 },
+        lease: { owner: 'owner-1', generation: 1, expiresAt: '2026-12-26T01:00:00Z' },
+        sourceFingerprint: 'fp-1',
+      })
+    }).toThrow(/refusing to write/)
+    expect(() => {
+      saveDreamStaging(dreamData, {
+        version: 1,
+        runId: 'run-1',
+        createdAt: '2026-12-26T00:00:00Z',
+        sourceFingerprint: 'fp-1',
+        degraded: false,
+        memoryOps: [],
+        growthProposals: [],
+        conflicts: [],
+        autoCleans: [],
+      })
+    }).toThrow(/refusing to write/)
+    expect(() => {
+      saveMemoryApply(dreamData, {
+        version: 1,
+        opId: 'op-1',
+        sourceKind: 'manual_edit',
+        targetFile: 'USER.md',
+        status: 'committed',
+        beforeHash: 'h1',
+        afterHash: 'h2',
+        beforeSnapshot: 'shared/dream/snapshots/h1.txt',
+        linePatch: { insertedLines: ['- b'], removedLines: [] },
+        createdAt: '2026-12-26T00:00:00Z',
+        updatedAt: '2026-12-26T00:00:00Z',
+      })
+    }).toThrow(/refusing to write/)
+    expect(existsSync(join(dreamOut, 'state.json'))).toBe(false)
+
+    // 3. TaintTracker fails closed on symlinked parent dir, symlinked leaf file (read + post-boot TOCTOU persist),
+    //    and prototype/blank keys without evicting valid sessions or self-bricking
+    const taintRoot = makeRoot('taint-boundary-')
+    const taintOut = join(taintRoot, 'outside')
+    mkdirSync(taintOut, { recursive: true })
+    const outTaint = join(taintOut, 'taint-state.json')
+    writeFileSync(outTaint, '{"version":1,"sessions":{}}\n', 'utf8')
+    const symShared = join(taintRoot, 'shared-sym')
+    symlinkSync(taintOut, symShared)
+    const symParentTracker = new TaintTracker({ path: join(symShared, 'taint-state.json') })
+    expect(symParentTracker.isStoreCorrupt).toBe(true)
+
+    // Leaf symlink on read
+    const leafTaintDir = join(taintRoot, 'leaf-read')
+    mkdirSync(leafTaintDir, { recursive: true })
+    symlinkSync(outTaint, join(leafTaintDir, 'taint-state.json'))
+    expect(new TaintTracker({ path: join(leafTaintDir, 'taint-state.json') }).isStoreCorrupt).toBe(true)
+
+    // Clean-boot TOCTOU: swap taint-state.json to symlink AFTER boot (isStoreCorrupt === false)
+    // so persist() actually runs its write boundary check and refuses to overwrite outside target
+    const toctouDir = join(taintRoot, 'toctou-leaf')
+    mkdirSync(toctouDir, { recursive: true })
+    const toctouPath = join(toctouDir, 'taint-state.json')
+    const cleanBootTracker = new TaintTracker({ path: toctouPath })
+    expect(cleanBootTracker.isStoreCorrupt).toBe(false)
+    symlinkSync(outTaint, toctouPath)
+    cleanBootTracker.markUntrusted('sess-toctou', 'external')
+    expect(readFileSync(outTaint, 'utf8')).toBe('{"version":1,"sessions":{}}\n')
+
+    const protoDir = join(taintRoot, 'proto')
+    mkdirSync(protoDir, { recursive: true })
+    const protoPath = join(protoDir, 'taint-state.json')
+    writeFileSync(protoPath, '{"version":1,"sessions":{"__proto__":{"untrustedInput":true,"confidentialRead":false}}}\n', 'utf8')
+    expect(new TaintTracker({ path: protoPath }).isStoreCorrupt).toBe(true)
+
+    // Prototype/blank sessionIds neither self-brick reload nor consume maxSessions LRU slots
+    const cleanPath = join(protoDir, 'clean-taint.json')
+    const safeTracker = new TaintTracker({ path: cleanPath, maxSessions: 1 })
+    safeTracker.markUntrusted('sess-ok', 'external')
+    safeTracker.markUntrusted('__proto__', 'poison')
+    safeTracker.markUntrusted('   ', 'blank')
+    const reloaded = new TaintTracker({ path: cleanPath })
+    expect(reloaded.isStoreCorrupt).toBe(false)
+    expect(reloaded.effective('sess-ok').untrustedInput).toBe(true)
   })
 })

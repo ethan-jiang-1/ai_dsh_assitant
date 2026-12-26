@@ -14,6 +14,7 @@ import {
   applyMemoryBullet,
   checkMemoryCap,
   createMemoryProposal,
+  describeFailure,
   enqueueConflict,
   findConflictingLine,
   findProposalForLine,
@@ -32,7 +33,6 @@ import {
   updateCommitmentsMarkdown,
   type MemoryApplyRecord,
   type MemoryProposalRecord,
-  type SafeBoundaryFs,
 } from '../../core/index.ts'
 import type { MemoryWriteFacade } from '../memory-write-facade.ts'
 import type { CabinetHostService } from '../service.ts'
@@ -94,7 +94,12 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
   }
   return host.withBrainWriteLock('brain:all', async () => {
     const boundary = openBrainBoundary(host, true)
-    if (boundary === undefined) return jsonRes({ ok: false, errorCode: 'storage_unavailable', error: 'cabinet data directory unavailable.' }, 500)
+    if (boundary.kind !== 'ok') {
+      return jsonRes(
+        { ok: false, errorCode: 'storage_unavailable', error: describeFailure(boundary) ?? 'cabinet data directory unavailable.' },
+        boundary.kind === 'escaped' ? 403 : 500,
+      )
+    }
     const current = readBrainFile(boundary, canonicalKey)
     if (current.kind === 'refused') return jsonRes({ ok: false, error: current.error }, current.status)
     const currentText = current.kind === 'absent' ? '' : current.content
@@ -202,7 +207,12 @@ function openEditableBrainTarget(
   host: CabinetHostService,
   rawTargetFile: string,
 ):
-  | { readonly ok: true; readonly canonicalKey: string; readonly boundary: SafeBoundaryFs; readonly currentText: string }
+  | {
+    readonly ok: true
+    readonly canonicalKey: string
+    readonly boundary: ReturnType<typeof openBrainBoundary>
+    readonly currentText: string
+  }
   | { readonly ok: false; readonly response: Response } {
   // BUG-291: unknown/deleted targetFile must be rejected with 403, never degraded to shared/MEMORY.md.
   const canonicalKey = resolveEditableBrainKey(host, rawTargetFile)
@@ -210,8 +220,14 @@ function openEditableBrainTarget(
     return { ok: false, response: jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `Target file not allowed: ${rawTargetFile}` }, 403) }
   }
   const boundary = openBrainBoundary(host, true)
-  if (boundary === undefined) {
-    return { ok: false, response: jsonRes({ ok: false, errorCode: 'storage_unavailable', error: 'cabinet data directory unavailable.' }, 500) }
+  if (boundary.kind !== 'ok') {
+    return {
+      ok: false,
+      response: jsonRes(
+        { ok: false, errorCode: 'storage_unavailable', error: describeFailure(boundary) ?? 'cabinet data directory unavailable.' },
+        boundary.kind === 'escaped' ? 403 : 500,
+      ),
+    }
   }
   const read = readBrainFile(boundary, canonicalKey)
   if (read.kind === 'refused') {
@@ -392,7 +408,7 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
         if (!reverted.removed) {
           return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to revert.` }, 409)
         }
-        const writeBoundary = boundary ?? openBrainBoundary(host, true)
+        const writeBoundary = boundary.kind === 'ok' ? boundary : openBrainBoundary(host, true)
         const written = await writeBrainFile(writeBoundary, canonicalKey, reverted.nextText)
         if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
         host.recordMemoryChange(`Reverted from ${canonicalKey}: ${target.bullet}`, changeScope)
@@ -789,7 +805,7 @@ export async function handleCommitments(host: CabinetHostService, request: Reque
       }
       return { ...entry, text: cleanEditText, updatedAt: nowIso }
     })
-    const writeBoundary = boundary ?? openBrainBoundary(host, true)
+    const writeBoundary = boundary.kind === 'ok' ? boundary : openBrainBoundary(host, true)
     const written = await writeBrainFile(writeBoundary, 'shared/commitments.md', updateCommitmentsMarkdown(current, next))
     if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
     host.recordMemoryChange(`commitments.md: ${action} ${id}`)

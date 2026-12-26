@@ -3,14 +3,17 @@
  *
  * @module dsh-smart-assistant/host/routes/shared
  */
-import { existsSync, mkdirSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {
   SEAT_ID_RE,
   SafeBoundaryFs,
   asRelativePath,
   describeFailure,
+  ensureWorkspaceDirectory,
   loadMemoryProposals,
+  openExistingBoundaryOrAbsent,
   type MemoryProposalRecord,
+  type ReadResult,
 } from '../../core/index.ts'
 import { CabinetDomainError } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
@@ -92,25 +95,27 @@ export type BrainFileRead =
   | { readonly kind: 'absent' }
   | { readonly kind: 'refused'; readonly status: 403 | 500; readonly error: string }
 
-export function openBrainBoundary(host: CabinetHostService, createRoot: boolean): SafeBoundaryFs | undefined {
-  if (!existsSync(host.dataDir)) {
-    if (!createRoot) return undefined
-    try {
-      mkdirSync(host.dataDir, { recursive: true })
-    } catch {
-      return undefined
-    }
+export function openBrainBoundary(host: CabinetHostService, createRoot: boolean): ReadResult<SafeBoundaryFs> {
+  if (!createRoot) {
+    return openExistingBoundaryOrAbsent(host.dataDir, 'cabinet data directory')
   }
-  const opened = SafeBoundaryFs.open({ root: host.dataDir, label: 'cabinet data directory' })
-  return opened.kind === 'ok' ? opened.value : undefined
+  const ensured = ensureWorkspaceDirectory(resolve(host.dataDir))
+  if (ensured.kind !== 'ok') return ensured
+  return SafeBoundaryFs.open({ root: ensured.value, label: 'cabinet data directory' })
 }
 
 /** Read through `SafeBoundaryFs`: a symlinked brain file (or symlinked parent) is a 403, never a leak. */
-export function readBrainFile(boundary: SafeBoundaryFs | undefined, canonicalKey: string): BrainFileRead {
-  if (boundary === undefined) return { kind: 'absent' }
+export function readBrainFile(boundary: ReadResult<SafeBoundaryFs>, canonicalKey: string): BrainFileRead {
+  if (boundary.kind === 'absent') return { kind: 'absent' }
+  if (boundary.kind === 'escaped') {
+    return { kind: 'refused', status: 403, error: describeFailure(boundary) ?? 'cabinet data directory escapes boundary' }
+  }
+  if (boundary.kind !== 'ok') {
+    return { kind: 'refused', status: 500, error: describeFailure(boundary) ?? 'cabinet data directory unavailable.' }
+  }
   const rel = asRelativePath(canonicalKey)
   if (rel.kind !== 'ok') return { kind: 'refused', status: 403, error: rel.reason }
-  const read = boundary.readText(rel.value)
+  const read = boundary.value.readText(rel.value)
   if (read.kind === 'ok') return { kind: 'ok', content: read.value }
   if (read.kind === 'absent') return { kind: 'absent' }
   if (read.kind === 'escaped') {
@@ -120,14 +125,20 @@ export function readBrainFile(boundary: SafeBoundaryFs | undefined, canonicalKey
 }
 
 export async function writeBrainFile(
-  boundary: SafeBoundaryFs | undefined,
+  boundary: ReadResult<SafeBoundaryFs>,
   canonicalKey: string,
   content: string,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly status: 403 | 500; readonly error: string }> {
-  if (boundary === undefined) return { ok: false, status: 500, error: 'cabinet data directory unavailable.' }
+  if (boundary.kind !== 'ok') {
+    return {
+      ok: false,
+      status: boundary.kind === 'escaped' ? 403 : 500,
+      error: describeFailure(boundary) ?? 'cabinet data directory unavailable.',
+    }
+  }
   const rel = asRelativePath(canonicalKey)
   if (rel.kind !== 'ok') return { ok: false, status: 403, error: rel.reason }
-  const written = await boundary.writeText(rel.value, content)
+  const written = await boundary.value.writeText(rel.value, content)
   if (written.kind === 'ok') return { ok: true }
   return {
     ok: false,

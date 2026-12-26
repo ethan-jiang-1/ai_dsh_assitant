@@ -34,13 +34,6 @@
         "expires": "2027-06-30"
       }
     },
-    "packages/dsh-smart-assistant/src/core/dream/schema.ts": {
-      "0977b42fc1e774b13381c872b56ee56e2c32a544d6f814fbd6add26a22836d2d": {
-        "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      }
-    },
     "packages/dsh-smart-assistant/src/core/growth/proposals.ts": {
       "1ea05e666fb23767f475999a03fc2f94c214d27cd62ef2e1b7b083933b9a6008": {
         "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
@@ -57,13 +50,6 @@
     },
     "packages/dsh-smart-assistant/src/core/ifc/guard.ts": {
       "39909703206d86e5be9f01bb9bda36e1fbb19ac1c1f8a443d0056a8e0f23b0a7": {
-        "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      }
-    },
-    "packages/dsh-smart-assistant/src/core/ifc/taint.ts": {
-      "df2c0ec66aaf74cd348088973e0c6f0cece1ee5cec9bf5b27ae87e87a7dbbaab": {
         "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
         "approver": "architecture-review",
         "expires": "2027-06-30"
@@ -202,13 +188,6 @@
         "expires": "2027-06-30"
       }
     },
-    "packages/dsh-smart-assistant/src/host/routes/shared.ts": {
-      "66cd9a10ef15d8ca013e4ab3e68705c9c443192919a9bb504c732e6224033f50": {
-        "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      }
-    },
     "packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts": {
       "86d4baf160029daf0f479035d85ae207d2d8cc757987fabc1a9fe056faa8d8ad": {
         "reason": "Legacy node:fs imports frozen under M3 ratchet while migrating modules onto SafeBoundaryFs and host-fs-gateway",
@@ -264,9 +243,6 @@
   "packages/dsh-smart-assistant/src/core/brain/seed.ts": {
     "6cf64ee0ba80f44d3e759908b1bdb2e5aee6d9cfd1ca1e8c9ae11c1244b0be2b": 1
   },
-  "packages/dsh-smart-assistant/src/core/dream/schema.ts": {
-    "0977b42fc1e774b13381c872b56ee56e2c32a544d6f814fbd6add26a22836d2d": 1
-  },
   "packages/dsh-smart-assistant/src/core/growth/proposals.ts": {
     "1ea05e666fb23767f475999a03fc2f94c214d27cd62ef2e1b7b083933b9a6008": 1
   },
@@ -275,9 +251,6 @@
   },
   "packages/dsh-smart-assistant/src/core/ifc/guard.ts": {
     "39909703206d86e5be9f01bb9bda36e1fbb19ac1c1f8a443d0056a8e0f23b0a7": 1
-  },
-  "packages/dsh-smart-assistant/src/core/ifc/taint.ts": {
-    "df2c0ec66aaf74cd348088973e0c6f0cece1ee5cec9bf5b27ae87e87a7dbbaab": 1
   },
   "packages/dsh-smart-assistant/src/core/ifc/tool-policy-store.ts": {
     "39909703206d86e5be9f01bb9bda36e1fbb19ac1c1f8a443d0056a8e0f23b0a7": 1
@@ -335,9 +308,6 @@
   },
   "packages/dsh-smart-assistant/src/host/routes/deliverable-routes.ts": {
     "4fbface5914e6a4c551b394827b544fa815797ef071a14d96fdb03f2c025cf84": 1
-  },
-  "packages/dsh-smart-assistant/src/host/routes/shared.ts": {
-    "66cd9a10ef15d8ca013e4ab3e68705c9c443192919a9bb504c732e6224033f50": 1
   },
   "packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts": {
     "86d4baf160029daf0f479035d85ae207d2d8cc757987fabc1a9fe056faa8d8ad": 1

@@ -6,10 +6,11 @@
  * @module src/core/ifc/taint
  */
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import type { SeatSpec } from '../roster/types.ts'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { openFileParentBoundary } from '../safety/fs.ts'
 import { CREDENTIAL_PATH_SEGMENTS } from './paths.ts'
+
+const FORBIDDEN_TAINT_SESSION_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
 
 export interface SessionTaintState {
   readonly untrustedInput: boolean
@@ -88,19 +89,19 @@ function readSourceList(value: unknown): readonly string[] {
   return out
 }
 
-/** Read outcome distinguishing absent sidecar from corrupt/unreadable (BUG-896 fail-closed). */
+/** Read outcome distinguishing absent sidecar from corrupt/escaped/unreadable (BUG-896 fail-closed). */
 function readPersistedTaint(path: string): {
   readonly entries: ReadonlyMap<string, PersistedTaintEntry>
   readonly corrupt: boolean
 } {
   const out = new Map<string, PersistedTaintEntry>()
-  let raw: string
-  try {
-    raw = readFileSync(path, 'utf8')
-  } catch (err) {
-    const code = err instanceof Error && 'code' in err ? String((err as { code?: unknown }).code) : undefined
-    return { entries: out, corrupt: code !== 'ENOENT' }
-  }
+  const parent = openFileParentBoundary(path, 'taint state directory', { createParent: false })
+  if (parent.kind === 'absent') return { entries: out, corrupt: false }
+  if (parent.kind !== 'ok') return { entries: out, corrupt: true }
+  const read = parent.value.boundary.readText(parent.value.rel)
+  if (read.kind === 'absent') return { entries: out, corrupt: false }
+  if (read.kind !== 'ok') return { entries: out, corrupt: true }
+  const raw = read.value
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -114,10 +115,14 @@ function readPersistedTaint(path: string): {
   if (sessions === null || typeof sessions !== 'object' || Array.isArray(sessions)) {
     return { entries: out, corrupt: true }
   }
-  for (const [sessionId, value] of Object.entries(sessions as Record<string, unknown>)) {
-    // BUG-966: any malformed individual session entry must fail closed (corrupt: true) instead of
-    // silently skipping and laundering taint state (closes BUG-896 partial fix).
-    if (sessionId.trim() === '') return { entries: new Map(), corrupt: true }
+  const sessionsRec = sessions as Record<string, unknown>
+  for (const sessionId of Object.getOwnPropertyNames(sessionsRec)) {
+    // BUG-966: any malformed or prototype-polluting session entry must fail closed (corrupt: true)
+    // instead of silently skipping and laundering taint state.
+    if (sessionId.trim() === '' || FORBIDDEN_TAINT_SESSION_KEYS.has(sessionId)) {
+      return { entries: new Map(), corrupt: true }
+    }
+    const value = sessionsRec[sessionId]
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
       return { entries: new Map(), corrupt: true }
     }
@@ -267,7 +272,11 @@ export class TaintTracker {
   private snapshot(): PersistedTaintFile {
     const protectedIds = this.protectedSessionIds?.()
     const tainted = [...this.states.entries()]
-      .filter(([, entry]) => entry.untrustedInput || entry.confidentialRead)
+      .filter(([id, entry]) => (
+        id.trim() !== ''
+        && !FORBIDDEN_TAINT_SESSION_KEYS.has(id)
+        && (entry.untrustedInput || entry.confidentialRead)
+      ))
       .sort((a, b) => (a[1].updatedAt < b[1].updatedAt ? 1 : a[1].updatedAt > b[1].updatedAt ? -1 : 0))
     const keep = new Map<string, MutableTaintEntry>()
     if (protectedIds !== undefined) {
@@ -282,7 +291,7 @@ export class TaintTracker {
       keep.set(id, entry)
       nonProtectedCount += 1
     }
-    const sessions: Record<string, PersistedTaintEntry> = {}
+    const sessions = Object.create(null) as Record<string, PersistedTaintEntry>
     for (const [sessionId, entry] of keep) {
       sessions[sessionId] = {
         untrustedInput: entry.untrustedInput,
@@ -299,12 +308,9 @@ export class TaintTracker {
     const path = this.storePath
     // BUG-896: never overwrite a corrupt sidecar with an empty/partial snapshot before recovery.
     if (path === undefined || this.corruptStore) return
-    try {
-      atomicWriteFileSync(path, `${JSON.stringify(this.snapshot(), null, 2)}\n`)
-    } catch {
-      // Best-effort durability: the mark already took effect in memory and a read-only home or a
-      // full disk must never turn a security mark into a tool-call failure.
-    }
+    const parent = openFileParentBoundary(path, 'taint state directory', { createParent: true })
+    if (parent.kind !== 'ok') return
+    parent.value.boundary.writeTextSync(parent.value.rel, `${JSON.stringify(this.snapshot(), null, 2)}\n`)
   }
 
   /**

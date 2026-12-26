@@ -17,6 +17,7 @@ import {
   recordHostVerificationReceipt,
 } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
 import { MemoryWriteFacade } from '../../packages/dsh-smart-assistant/src/host/memory-write-facade.ts'
+import { openBrainBoundary, readBrainFile } from '../../packages/dsh-smart-assistant/src/host/routes/shared.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
@@ -475,5 +476,23 @@ describe('host verification-receipts.json entry validation invariants', () => {
         chmodSync(uState, 0o644)
       }
     }
+  })
+
+  it('openBrainBoundary + readBrainFile returns refused (500) instead of absent when dataDir is not a directory', () => {
+    const root = makeRoot('brain-boundary-nondir-')
+    const regularFile = join(root, 'not-a-directory')
+    writeFileSync(regularFile, 'occupied', 'utf8')
+    const fakeHost = { dataDir: regularFile } as never
+    const boundary = openBrainBoundary(fakeHost, false)
+    expect(boundary.kind).toBe('unreadable')
+    const read = readBrainFile(boundary, 'USER.md')
+    expect(read.kind).toBe('refused')
+    if (read.kind === 'refused') {
+      expect(read.status).toBe(500)
+    }
+
+    // Absent dataDir still cleanly reports absent
+    const missingHost = { dataDir: join(root, 'does-not-exist-yet') } as never
+    expect(readBrainFile(openBrainBoundary(missingHost, false), 'USER.md')).toEqual({ kind: 'absent' })
   })
 })

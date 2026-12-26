@@ -5,13 +5,12 @@
  * @module src/core/dream/schema
  */
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
-import { ensureWorkspaceDirectory, SafeBoundaryFs } from '../safety/fs.ts'
+import { join, resolve } from 'node:path'
+import { quarantineCorruptFile } from '../safety/atomic-write.ts'
+import { ensureWorkspaceDirectory, openExistingBoundaryOrAbsent, SafeBoundaryFs, writeBoundedTextOrThrow } from '../safety/fs.ts'
 import { isRecord } from '../safety/parse.ts'
 import { asRelativePath } from '../safety/paths.ts'
-import { ABSENT, ok, type ReadResult } from '../safety/result.ts'
+import { describeFailure, ok, type ReadResult } from '../safety/result.ts'
 import type {
   DreamErrorCode,
   DreamJournalEntry,
@@ -302,28 +301,23 @@ function safeIdOrThrow(id: string, kind: string): string {
 }
 
 function openDataDirIfPresent(dataDir: string): SafeBoundaryFs | undefined {
-  const abs = resolve(dataDir)
-  if (!existsSync(abs)) return undefined
-  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  // fail-open-ok: read-only listing/cleanup helper | owner: cabinet-core | approver: arch | expires: 2027-06-30
   return opened.kind === 'ok' ? opened.value : undefined
 }
 
 /** Load `shared/dream/state.json` via `SafeBoundaryFs` so corrupt state is surfaced explicitly. */
 export function loadDreamState(dataDir: string): ReadResult<DreamStateIndex> {
-  const abs = resolve(dataDir)
-  if (!existsSync(abs)) return ABSENT
-  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(DREAM_STATE_REL)
   if (rel.kind !== 'ok') return rel
   return opened.value.readJson(rel.value, isDreamStateIndex)
 }
 
-/** Persist `shared/dream/state.json` atomically. */
+/** Persist `shared/dream/state.json` atomically inside `SafeBoundaryFs`. */
 export function saveDreamState(dataDir: string, state: DreamStateIndex): void {
-  const abs = join(resolve(dataDir), DREAM_STATE_REL)
-  mkdirSync(join(resolve(dataDir), DREAM_ROOT_REL), { recursive: true })
-  atomicWriteFileSync(abs, `${JSON.stringify(state, null, 2)}\n`)
+  writeBoundedTextOrThrow(dataDir, DREAM_STATE_REL, `${JSON.stringify(state, null, 2)}\n`)
 }
 
 /** Quarantine a corrupt `shared/dream/state.json` without overwriting memory files. */
@@ -334,9 +328,7 @@ export function quarantineCorruptDreamState(dataDir: string): string | undefined
 /** Load a single DREAM run record from `shared/dream/runs/<runId>.json`. */
 export function loadDreamRun(dataDir: string, runId: string): ReadResult<DreamRunRecord> {
   const cleanId = safeIdOrThrow(runId, 'run')
-  const abs = resolve(dataDir)
-  if (!existsSync(abs)) return ABSENT
-  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(`${DREAM_RUNS_DIR}/${cleanId}.json`)
   if (rel.kind !== 'ok') return rel
@@ -346,7 +338,7 @@ export function loadDreamRun(dataDir: string, runId: string): ReadResult<DreamRu
 /** Persist a DREAM run record atomically under `shared/dream/runs/<runId>.json`. */
 export function saveDreamRun(dataDir: string, run: DreamRunRecord): void {
   const cleanId = safeIdOrThrow(run.runId, 'run')
-  atomicWriteFileSync(join(resolve(dataDir), DREAM_RUNS_DIR, `${cleanId}.json`), `${JSON.stringify(run, null, 2)}\n`)
+  writeBoundedTextOrThrow(dataDir, `${DREAM_RUNS_DIR}/${cleanId}.json`, `${JSON.stringify(run, null, 2)}\n`)
 }
 
 /** Scan `shared/dream/runs/*.json` directly from disk, ordered newest first by `createdAt`. */
@@ -372,9 +364,7 @@ export function listDreamRuns(dataDir: string): readonly DreamRunRecord[] {
 /** Load an immutable staging plan for `runId` if present. */
 export function loadDreamStaging(dataDir: string, runId: string): ReadResult<DreamStagingPlan> {
   const cleanId = safeIdOrThrow(runId, 'staging')
-  const abs = resolve(dataDir)
-  if (!existsSync(abs)) return ABSENT
-  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(`${DREAM_STAGING_DIR}/${cleanId}.json`)
   if (rel.kind !== 'ok') return rel
@@ -384,7 +374,7 @@ export function loadDreamStaging(dataDir: string, runId: string): ReadResult<Dre
 /** Persist an immutable staging plan atomically under `shared/dream/staging/<runId>.json`. */
 export function saveDreamStaging(dataDir: string, plan: DreamStagingPlan): void {
   const cleanId = safeIdOrThrow(plan.runId, 'staging')
-  atomicWriteFileSync(join(resolve(dataDir), DREAM_STAGING_DIR, `${cleanId}.json`), `${JSON.stringify(plan, null, 2)}\n`)
+  writeBoundedTextOrThrow(dataDir, `${DREAM_STAGING_DIR}/${cleanId}.json`, `${JSON.stringify(plan, null, 2)}\n`)
 }
 
 /** Remove a completed/obsolete staging plan from `shared/dream/staging/<runId>.json`. */
@@ -398,9 +388,7 @@ export function deleteDreamStaging(dataDir: string, runId: string): void {
 /** Load a single write-facade apply record from `shared/dream/applies/<opId>.json`. */
 export function loadMemoryApply(dataDir: string, opId: string): ReadResult<MemoryApplyRecord> {
   const cleanId = safeIdOrThrow(opId, 'apply')
-  const abs = resolve(dataDir)
-  if (!existsSync(abs)) return ABSENT
-  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(`${DREAM_APPLIES_DIR}/${cleanId}.json`)
   if (rel.kind !== 'ok') return rel
@@ -410,7 +398,7 @@ export function loadMemoryApply(dataDir: string, opId: string): ReadResult<Memor
 /** Persist a write-facade apply record atomically under `shared/dream/applies/<opId>.json`. */
 export function saveMemoryApply(dataDir: string, record: MemoryApplyRecord): void {
   const cleanId = safeIdOrThrow(record.opId, 'apply')
-  atomicWriteFileSync(join(resolve(dataDir), DREAM_APPLIES_DIR, `${cleanId}.json`), `${JSON.stringify(record, null, 2)}\n`)
+  writeBoundedTextOrThrow(dataDir, `${DREAM_APPLIES_DIR}/${cleanId}.json`, `${JSON.stringify(record, null, 2)}\n`)
 }
 
 /** Scan `shared/dream/applies/*.json` directly from disk, ordered newest first by `updatedAt`/`createdAt`. */
@@ -442,10 +430,19 @@ export function sha256TextHex(text: string): string {
 export function writeDreamSnapshot(dataDir: string, content: string): { readonly hash: string; readonly relPath: string } {
   const hash = sha256TextHex(content)
   const relPath = `${DREAM_SNAPSHOTS_DIR}/${hash}.txt`
-  const absPath = join(resolve(dataDir), relPath)
-  if (!existsSync(absPath)) {
-    atomicWriteFileSync(absPath, content)
+  const existingBoundary = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  const rel = asRelativePath(relPath)
+  if (rel.kind !== 'ok') throw new Error(`refusing to write ${relPath}: ${describeFailure(rel) ?? rel.kind}`)
+  if (existingBoundary.kind === 'ok') {
+    const existing = existingBoundary.value.resolveRegularFile(rel.value)
+    if (existing.kind === 'ok') return { hash, relPath }
+    if (existing.kind !== 'absent') {
+      throw new Error(`refusing to write ${relPath}: ${describeFailure(existing) ?? existing.kind}`)
+    }
+  } else if (existingBoundary.kind !== 'absent') {
+    throw new Error(`refusing to write ${relPath}: ${describeFailure(existingBoundary) ?? existingBoundary.kind}`)
   }
+  writeBoundedTextOrThrow(dataDir, relPath, content)
   return { hash, relPath }
 }
 
@@ -456,16 +453,15 @@ export function readDreamSnapshot(dataDir: string, beforeSnapshot: string): Read
     : `${DREAM_ROOT_REL}/${beforeSnapshot.replace(/^\/+/u, '')}`
   const rel = asRelativePath(normalized)
   if (rel.kind !== 'ok') return rel
-  const boundary = openDataDirIfPresent(dataDir)
-  if (boundary === undefined) return ABSENT
-  return boundary.readText(rel.value)
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind !== 'ok') return opened
+  return opened.value.readText(rel.value)
 }
 
 /** Load active `opKey` cooldown suppressions from `shared/dream/suppressions.json`. */
 export function loadDreamSuppressions(dataDir: string, nowIso?: string): ReadResult<readonly DreamSuppressionEntry[]> {
-  const abs = resolve(dataDir)
-  if (!existsSync(abs)) return ok([])
-  const opened = SafeBoundaryFs.open({ root: abs, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind === 'absent') return ok([])
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(DREAM_SUPPRESSIONS_REL)
   if (rel.kind !== 'ok') return rel
@@ -481,9 +477,9 @@ export function loadDreamSuppressions(dataDir: string, nowIso?: string): ReadRes
   return ok(parsed.value.filter(entry => Date.parse(entry.expiresAt) > nowMs))
 }
 
-/** Persist `opKey` suppressions atomically. */
+/** Persist `opKey` suppressions atomically inside `SafeBoundaryFs`. */
 export function saveDreamSuppressions(dataDir: string, entries: readonly DreamSuppressionEntry[]): void {
-  atomicWriteFileSync(join(resolve(dataDir), DREAM_SUPPRESSIONS_REL), `${JSON.stringify(entries, null, 2)}\n`)
+  writeBoundedTextOrThrow(dataDir, DREAM_SUPPRESSIONS_REL, `${JSON.stringify(entries, null, 2)}\n`)
 }
 
 /** Add or refresh a 90-day suppression entry for a dismissed or reverted DREAM `opKey`. */
@@ -529,36 +525,23 @@ export function appendDreamJournal(dataDir: string, entry: DreamJournalEntry): v
   if (ensured.kind !== 'ok') return
   const opened = SafeBoundaryFs.open({ root: ensured.value, label: 'cabinet data directory' })
   if (opened.kind !== 'ok') return
-  const sharedRel = asRelativePath('shared')
-  const dreamDirRel = asRelativePath('shared/dream')
   const journalRel = asRelativePath(DREAM_JOURNAL_REL)
-  if (sharedRel.kind !== 'ok' || dreamDirRel.kind !== 'ok' || journalRel.kind !== 'ok') return
-  const sharedCheck = opened.value.list(sharedRel.value)
-  if (sharedCheck.kind !== 'ok' && sharedCheck.kind !== 'absent') return
-  const dreamDirCheck = opened.value.list(dreamDirRel.value)
-  if (dreamDirCheck.kind !== 'ok' && dreamDirCheck.kind !== 'absent') return
-  const fileCheck = opened.value.resolveRegularFile(journalRel.value)
-  if (fileCheck.kind !== 'ok' && fileCheck.kind !== 'absent') return
-
-  const abs = join(opened.value.root, DREAM_JOURNAL_REL)
-  try {
-    mkdirSync(dirname(abs), { recursive: true })
-    appendFileSync(abs, `${JSON.stringify(entry)}\n`, 'utf8')
-  } catch {
-    // Fail closed without crashing boot recovery or dream orchestration on unwritable journal paths
-  }
+  if (journalRel.kind !== 'ok') return
+  opened.value.appendTextSync(journalRel.value, `${JSON.stringify(entry)}\n`)
 }
 
 /** Read parsed audit journal entries from `shared/dream/journal.jsonl` (oldest to newest). */
 export function readDreamJournal(dataDir: string): readonly DreamJournalEntry[] {
-  const abs = join(resolve(dataDir), DREAM_JOURNAL_REL)
-  if (!existsSync(abs)) return []
-  let raw: string
-  try {
-    raw = readFileSync(abs, 'utf8')
-  } catch {
-    return []
-  }
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  // fail-open-ok: read-only dream journal viewer | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (opened.kind !== 'ok') return []
+  const journalRel = asRelativePath(DREAM_JOURNAL_REL)
+  // fail-open-ok: constant relative path guard | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (journalRel.kind !== 'ok') return []
+  const read = opened.value.readText(journalRel.value)
+  // fail-open-ok: read-only dream journal viewer | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (read.kind !== 'ok') return []
+  const raw = read.value
   const out: DreamJournalEntry[] = []
   for (const line of raw.split(/\r?\n/u)) {
     const trimmed = line.trim()
@@ -589,13 +572,21 @@ export function readDreamJournal(dataDir: string): readonly DreamJournalEntry[] 
 export function rebuildDreamStateFromDisk(dataDir: string, nowIso = new Date().toISOString()): DreamStateIndex {
   // BUG-973 (parity with BUG-929): fail closed if any runs/*.json file is corrupt or unreadable
   // instead of computing a regressed monotonic `generation` / watermark from a partial view.
-  const runsDir = join(resolve(dataDir), DREAM_RUNS_DIR)
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind !== 'ok' && opened.kind !== 'absent') {
+    throw new Error(`refusing to rebuild DREAM state: ${describeFailure(opened) ?? opened.kind}`)
+  }
   let rawRunFileCount = 0
-  if (existsSync(runsDir)) {
-    try {
-      rawRunFileCount = readdirSync(runsDir).filter(f => f.endsWith('.json')).length
-    } catch (err) {
-      throw new Error(`refusing to rebuild DREAM state: cannot read ${DREAM_RUNS_DIR}: ${err instanceof Error ? err.message : String(err)}`)
+  if (opened.kind === 'ok') {
+    const runsRel = asRelativePath(DREAM_RUNS_DIR)
+    if (runsRel.kind !== 'ok') {
+      throw new Error(`refusing to rebuild DREAM state: ${describeFailure(runsRel) ?? runsRel.kind}`)
+    }
+    const listed = opened.value.list(runsRel.value)
+    if (listed.kind === 'ok') {
+      rawRunFileCount = listed.value.filter(f => f.endsWith('.json')).length
+    } else if (listed.kind !== 'absent') {
+      throw new Error(`refusing to rebuild DREAM state: cannot read ${DREAM_RUNS_DIR}: ${describeFailure(listed) ?? listed.kind}`)
     }
   }
   const runs = listDreamRuns(dataDir)
@@ -643,16 +634,19 @@ export function pruneDreamRetention(dataDir: string, nowIso = new Date().toISOSt
   // 1. Prune terminal applies older than 30 days (NEVER prune `intent` or `needs_attention`),
   // then delete unreferenced snapshots — skipping snapshot deletion whenever any apply file on disk
   // failed to parse (`BUG-929` fail-closed).
-  const appliesDir = join(resolve(dataDir), DREAM_APPLIES_DIR)
+  const boundary = openDataDirIfPresent(dataDir)
   let rawApplyFileCount = 0
-  if (existsSync(appliesDir)) {
-    try {
-      rawApplyFileCount = readdirSync(appliesDir).filter(f => f.endsWith('.json')).length
-    } catch {
-      rawApplyFileCount = -1
+  if (boundary !== undefined) {
+    const appliesRel = asRelativePath(DREAM_APPLIES_DIR)
+    if (appliesRel.kind === 'ok') {
+      const listed = boundary.list(appliesRel.value)
+      if (listed.kind === 'ok') {
+        rawApplyFileCount = listed.value.filter(f => f.endsWith('.json')).length
+      } else if (listed.kind !== 'absent') {
+        rawApplyFileCount = -1
+      }
     }
   }
-  const boundary = openDataDirIfPresent(dataDir)
   const applies = listMemoryApplies(dataDir)
   const sawUnparsedApply = rawApplyFileCount < 0 || applies.length < rawApplyFileCount
   const keptSnapshotNames = new Set<string>()
@@ -668,17 +662,18 @@ export function pruneDreamRetention(dataDir: string, nowIso = new Date().toISOSt
       if (snapName !== undefined && snapName !== '') keptSnapshotNames.add(snapName)
     }
   }
-  const snapDir = join(resolve(dataDir), DREAM_SNAPSHOTS_DIR)
-  if (!sawUnparsedApply && boundary !== undefined && existsSync(snapDir)) {
-    try {
-      for (const file of readdirSync(snapDir)) {
-        if (file.endsWith('.txt') && !keptSnapshotNames.has(file)) {
-          const snapRel = asRelativePath(`${DREAM_SNAPSHOTS_DIR}/${file}`)
-          if (snapRel.kind === 'ok') boundary.remove(snapRel.value)
+  if (!sawUnparsedApply && boundary !== undefined) {
+    const snapDirRel = asRelativePath(DREAM_SNAPSHOTS_DIR)
+    if (snapDirRel.kind === 'ok') {
+      const listedSnaps = boundary.list(snapDirRel.value)
+      if (listedSnaps.kind === 'ok') {
+        for (const file of listedSnaps.value) {
+          if (file.endsWith('.txt') && !keptSnapshotNames.has(file)) {
+            const snapRel = asRelativePath(`${DREAM_SNAPSHOTS_DIR}/${file}`)
+            if (snapRel.kind === 'ok') boundary.remove(snapRel.value)
+          }
         }
       }
-    } catch {
-      // ignore pruning error on snapshots dir
     }
   }
 

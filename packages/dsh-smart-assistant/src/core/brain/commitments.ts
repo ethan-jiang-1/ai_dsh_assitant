@@ -5,9 +5,7 @@
  * @module src/core/brain/commitments
  */
 import { createHash } from 'node:crypto'
-import { join, resolve } from 'node:path'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { openExistingBoundaryOrAbsent, writeBoundedTextOrThrow } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 
 export const COMMITMENTS_REL_PATH = 'shared/commitments.md'
@@ -177,7 +175,7 @@ export function updateCommitmentsMarkdown(markdown: string, nextEntries: readonl
 }
 
 export function loadCommitments(dataDir: string): readonly CommitmentEntry[] {
-  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
   // fail-open-ok: read-only prompt snapshot; never written back | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (opened.kind !== 'ok') return []
   const rel = asRelativePath(COMMITMENTS_REL_PATH)
@@ -190,7 +188,7 @@ export function loadCommitments(dataDir: string): readonly CommitmentEntry[] {
 }
 
 export function saveCommitments(dataDir: string, entries: readonly CommitmentEntry[]): void {
-  atomicWriteFileSync(join(resolve(dataDir), COMMITMENTS_REL_PATH), renderCommitmentsMarkdown(entries))
+  writeBoundedTextOrThrow(dataDir, COMMITMENTS_REL_PATH, renderCommitmentsMarkdown(entries))
 }
 
 /**

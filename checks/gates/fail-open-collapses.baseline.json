@@ -14,11 +14,6 @@
       }
     },
     "packages/dsh-smart-assistant/src/core/dream/schema.ts": {
-      "822498670dd84eab35e186fe72f7f18635810560a8d22a40bfaed2505a5f9b5f": {
-        "reason": "Legacy ReadResult failure collapses frozen under M4 ratchet while migrating callers to explicit error surfacing",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      },
       "d80fd13f7c1673d56cf46ec2c7dcc077e01746b4f7c8db64035a2e7c43464761": {
         "reason": "Legacy ReadResult failure collapses frozen under M4 ratchet while migrating callers to explicit error surfacing",
         "approver": "architecture-review",
@@ -197,13 +192,6 @@
         "expires": "2027-06-30"
       }
     },
-    "packages/dsh-smart-assistant/src/host/routes/shared.ts": {
-      "822498670dd84eab35e186fe72f7f18635810560a8d22a40bfaed2505a5f9b5f": {
-        "reason": "Legacy ReadResult failure collapses frozen under M4 ratchet while migrating callers to explicit error surfacing",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      }
-    },
     "packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts": {
       "2e8ed03086ef0ddd005c8730bd8a0c117af1a874fe373803c689bde80954560b": {
         "reason": "Legacy ReadResult failure collapses frozen under M4 ratchet while migrating callers to explicit error surfacing",
@@ -245,7 +233,6 @@
     "8fd36a325df27fc13495c09bcaac7e643ed690faa319df8bf902de7041c5a6b1": 1
   },
   "packages/dsh-smart-assistant/src/core/dream/schema.ts": {
-    "822498670dd84eab35e186fe72f7f18635810560a8d22a40bfaed2505a5f9b5f": 1,
     "d80fd13f7c1673d56cf46ec2c7dcc077e01746b4f7c8db64035a2e7c43464761": 1
   },
   "packages/dsh-smart-assistant/src/core/roster/pack.ts": {
@@ -299,9 +286,6 @@
     "d6d7ca6f4124eb5d1d8daa755a3cc9c332b30d7a1d07e10e6a27ff1400823845": 1,
     "3ba02f1beeb0fd531c3c658a44533fc9550d2aecf8070231eb41b4ac2b640a60": 1,
     "d80fd13f7c1673d56cf46ec2c7dcc077e01746b4f7c8db64035a2e7c43464761": 1
-  },
-  "packages/dsh-smart-assistant/src/host/routes/shared.ts": {
-    "822498670dd84eab35e186fe72f7f18635810560a8d22a40bfaed2505a5f9b5f": 1
   },
   "packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts": {
     "2e8ed03086ef0ddd005c8730bd8a0c117af1a874fe373803c689bde80954560b": 1

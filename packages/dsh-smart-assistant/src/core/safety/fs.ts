@@ -9,10 +9,10 @@
  * @module src/core/safety/fs
  */
 
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs'
+import { appendFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { atomicWriteFile, quarantineCorruptFile } from './atomic-write.ts'
-import { ABSENT, escaped, ok, unreadable, type ReadResult } from './result.ts'
+import { atomicWriteFile, atomicWriteFileSync, quarantineCorruptFile } from './atomic-write.ts'
+import { ABSENT, describeFailure, escaped, ok, unreadable, type ReadResult } from './result.ts'
 import { parseJson, parseYamlDocument, isUnknownArray, type ShapeGuard } from './parse.ts'
 import { asRelativePath, type RelativePath } from './paths.ts'
 
@@ -89,8 +89,7 @@ export class SafeBoundaryFs {
     return parseYamlDocument(text.value, guard)
   }
 
-  /** Write a text file atomically, verifying every ancestor stays inside the root before mkdir. */
-  async writeText(path: RelativePath, text: string): Promise<ReadResult<void>> {
+  private prepareWriteTarget(path: RelativePath): ReadResult<string> {
     const segments = path.split('/')
     const parentSegments = segments.slice(0, -1)
     let current = this.rootReal
@@ -127,11 +126,43 @@ export class SafeBoundaryFs {
       return unreadable(reasonOf(error))
     }
     if (existing?.isSymbolicLink()) return this.escapedBy(path, 'the target is a symbolic link')
+    if (existing !== undefined && !existing.isFile()) return unreadable(`${path} is not a regular file`)
+    return ok(target)
+  }
+
+  /** Write a text file atomically, verifying every ancestor stays inside the root before mkdir. */
+  async writeText(path: RelativePath, text: string): Promise<ReadResult<void>> {
+    const target = this.prepareWriteTarget(path)
+    if (target.kind !== 'ok') return target
     try {
-      await atomicWriteFile(target, text)
+      await atomicWriteFile(target.value, text)
       return ok(undefined)
     } catch (error) {
       return unreadable(`cannot write ${path}: ${reasonOf(error)}`)
+    }
+  }
+
+  /** Synchronously write a text file atomically inside the verified boundary. */
+  writeTextSync(path: RelativePath, text: string): ReadResult<void> {
+    const target = this.prepareWriteTarget(path)
+    if (target.kind !== 'ok') return target
+    try {
+      atomicWriteFileSync(target.value, text)
+      return ok(undefined)
+    } catch (error) {
+      return unreadable(`cannot write ${path}: ${reasonOf(error)}`)
+    }
+  }
+
+  /** Synchronously append UTF-8 text to a regular file inside the verified boundary. */
+  appendTextSync(path: RelativePath, text: string): ReadResult<void> {
+    const target = this.prepareWriteTarget(path)
+    if (target.kind !== 'ok') return target
+    try {
+      appendFileSync(target.value, text, 'utf8')
+      return ok(undefined)
+    } catch (error) {
+      return unreadable(`cannot append ${path}: ${reasonOf(error)}`)
     }
   }
 
@@ -283,6 +314,66 @@ export function openExistingBoundaryOrAbsent(root: string, label: string): ReadR
   }
   if (info === undefined) return ABSENT
   return SafeBoundaryFs.open({ root: absRoot, label })
+}
+
+/**
+ * Open the immediate parent directory of a file path as a `SafeBoundaryFs`, refusing a symlinked
+ * parent directory (`<cabinetHome>/shared -> outside`) as `escaped`.
+ */
+export function openFileParentBoundary(
+  filePath: string,
+  label: string,
+  options?: { readonly createParent?: boolean },
+): ReadResult<{ readonly boundary: SafeBoundaryFs; readonly rel: RelativePath }> {
+  const absPath = resolve(filePath)
+  const absParent = dirname(absPath)
+  const rel = asRelativePath(basename(absPath))
+  if (rel.kind !== 'ok') return rel
+  let info: ReturnType<typeof lstatSync>
+  try {
+    info = lstatSync(absParent, { throwIfNoEntry: false })
+  } catch (error) {
+    return unreadable(`cannot inspect ${label}: ${reasonOf(error)}`)
+  }
+  if (info !== undefined) {
+    if (info.isSymbolicLink()) return escaped(`${label} (parent directory is a symbolic link)`, absParent)
+    if (!info.isDirectory()) return unreadable(`${label} is not a directory: ${absParent}`)
+  } else {
+    if (options?.createParent !== true) return ABSENT
+    const ensured = ensureWorkspaceDirectory(absParent)
+    if (ensured.kind !== 'ok') return ensured
+  }
+  const opened = SafeBoundaryFs.open({ root: absParent, label })
+  if (opened.kind !== 'ok') return opened
+  return ok({ boundary: opened.value, rel: rel.value })
+}
+
+/**
+ * Synchronously write a UTF-8 file under `dataDir/relPath` through `SafeBoundaryFs`, throwing on
+ * symlink escapes or unreadable boundaries instead of bypassing containment with raw atomic writes.
+ */
+export function writeBoundedTextOrThrow(
+  dataDir: string,
+  relPath: string,
+  content: string,
+  label = 'cabinet data directory',
+): void {
+  const ensured = ensureWorkspaceDirectory(resolve(dataDir))
+  if (ensured.kind !== 'ok') {
+    throw new Error(`refusing to write ${relPath}: ${describeFailure(ensured) ?? ensured.kind}`)
+  }
+  const opened = SafeBoundaryFs.open({ root: ensured.value, label })
+  if (opened.kind !== 'ok') {
+    throw new Error(`refusing to write ${relPath}: ${describeFailure(opened) ?? opened.kind}`)
+  }
+  const rel = asRelativePath(relPath)
+  if (rel.kind !== 'ok') {
+    throw new Error(`refusing to write ${relPath}: ${describeFailure(rel) ?? rel.kind}`)
+  }
+  const written = opened.value.writeTextSync(rel.value, content)
+  if (written.kind !== 'ok') {
+    throw new Error(`refusing to write ${relPath}: ${describeFailure(written) ?? written.kind}`)
+  }
 }
 
 /**
