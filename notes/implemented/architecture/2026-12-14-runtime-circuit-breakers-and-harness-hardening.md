@@ -60,6 +60,6 @@ Status: implemented
 
 ## Testing
 
-- **纯核与诊断负控**：`tests/core/ifc-s2-guards.spec.ts`、`tests/checks/nightly-invariants.test.ts` 与 `probes/diagnose/nightly-invariants.ts --seed 20261214 --runs 200`。
+- **纯核与诊断负控**：`tests/core/ifc-budget-and-taint-guards.spec.ts`、`tests/checks/nightly-invariants.test.ts` 与 `probes/diagnose/nightly-invariants.ts --seed 20261214 --runs 200`。
 - **宿主与清单集成**：`tests/host/coordinator-failure-matrix.spec.ts`、`tests/host/real-loop-replay-and-chaos.spec.ts`、`tests/host/cabinet-host-and-roster.spec.ts`、`tests/host/host-tool-contract-inventory.spec.ts`、`tests/host/prompt-and-schema-snapshot.spec.ts`、`tests/host/session-diagnose.spec.ts`。
 - **防刷绿、Eval、客户端与浏览器**：`tests/checks/test-runner.test.ts`、`tests/checks/eval-harness.test.ts`、`tests/client/cabinet-panels-runtime.spec.ts`、`probes/cdp/webui-frozen-journeys.ts`。

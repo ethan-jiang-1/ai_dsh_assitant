@@ -264,23 +264,35 @@ export function assignLane(rel: string): LaneAssignment {
   return { lane: first }
 }
 
-function walkTests(root: string): string[] {
+function walkTestsTree(
+  root: string,
+  options: { readonly includeHelpers: boolean; readonly includeFile: (name: string) => boolean },
+): string[] {
   const out: string[] = []
+  const testsRoot = path.join(root, 'tests')
   const walk = (dir: string): void => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === 'node_modules' || entry.name === '.git') continue
       const full = path.join(dir, entry.name)
       if (entry.isDirectory()) {
-        if (dir === path.join(root, 'tests') && (entry.name === 'fixtures' || entry.name === 'helpers')) continue
+        const skipTop = dir === testsRoot && (entry.name === 'fixtures' || (!options.includeHelpers && entry.name === 'helpers'))
+        if (skipTop) continue
         walk(full)
-      } else if (isSuiteFile(entry.name)) {
+      } else if (options.includeFile(entry.name)) {
         out.push(path.relative(root, full).split(path.sep).join('/'))
       }
     }
   }
-  const tests = path.join(root, 'tests')
-  if (fs.existsSync(tests)) walk(tests)
+  if (fs.existsSync(testsRoot)) walk(testsRoot)
   return out.sort()
+}
+
+function walkTestCodeFiles(root: string): string[] {
+  return walkTestsTree(root, { includeHelpers: true, includeFile: name => /\.tsx?$/u.test(name) })
+}
+
+function walkTests(root: string): string[] {
+  return walkTestsTree(root, { includeHelpers: false, includeFile: isSuiteFile })
 }
 
 export function discover(root: string): {
@@ -524,12 +536,12 @@ export function testDirectiveProblems(rel: string, text: string): string[] {
   return problems
 }
 
-/** A suite filename that names an audit round instead of the domain it guards. */
-const ROUND_NAMED = /(?:^|\/)round\d+-[^/]*\.(?:spec|test)\.tsx?$/u
+/** A test or helper filename that names an audit round or delivery slice instead of the domain it guards. */
+const ROUND_NAMED = /(?:^|[/-])(?:round\d+|slice\d+|v\d+-slice\d+|s\d+)(?=[-./]|$)/u
 
 /**
- * Count `it(...)` / `test(...)` call expressions whose first argument is a string or template
- * literal starting with a defect id.
+ * Count `describe(...)` / `it(...)` / `test(...)` call expressions whose first argument is a string
+ * or template literal starting with a defect id.
  *
  * This is an AST walk on purpose. A regex over the source cannot tell a real `it('BUG-123: …')`
  * call from the same text inside a fixture string that a test writes to disk, so it either
@@ -546,11 +558,11 @@ export function bugAnchoredTitleCount(text: string, fileName: string): number {
   )
   let count = 0
   // `it.each([…])('title', fn)` puts the title on the *outer* call, so walk down through chained
-  // calls and property accesses to find whether the root callee is `it` or `test`.
+  // calls and property accesses to find whether the root callee is `describe`, `it`, or `test`.
   const rootedAtTest = (expr: ts.Expression): boolean => {
     let current: ts.Expression = expr
     for (;;) {
-      if (ts.isIdentifier(current)) return current.text === 'it' || current.text === 'test'
+      if (ts.isIdentifier(current)) return current.text === 'it' || current.text === 'test' || current.text === 'describe'
       if (ts.isPropertyAccessExpression(current)) { current = current.expression; continue }
       if (ts.isCallExpression(current)) { current = current.expression; continue }
       return false
@@ -595,10 +607,13 @@ export function assetDisciplineProblems(
   const allowedRound = new Set(baseline.roundFiles)
   const remainingBugTitled = new Map(Object.entries(baseline.bugTitledTests))
 
-  for (const rel of walkTests(root)) {
+  for (const rel of walkTestCodeFiles(root)) {
     if (ROUND_NAMED.test(rel) && !allowedRound.has(rel)) {
-      problems.push(`${rel}: a suite filename must name the domain it guards, not an audit round — rename it and record the round in a comment`)
+      problems.push(`${rel}: a test/helper filename must name the domain it guards, not an audit round or slice — rename it and record the round in a comment`)
     }
+  }
+
+  for (const rel of walkTests(root)) {
     const titled = bugAnchoredTitleCount(fs.readFileSync(path.join(root, rel), 'utf8'), rel)
     if (titled === 0) continue
     const allowance = remainingBugTitled.get(rel) ?? 0

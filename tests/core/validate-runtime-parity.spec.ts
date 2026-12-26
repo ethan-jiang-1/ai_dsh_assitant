@@ -87,7 +87,7 @@ function seatWithMount(id: string, preset: CabinetPresetId, mountPath: string): 
   }
 }
 
-describe('BUG-666 validator / inspector / runtime agree on declared data roots', () => {
+describe('validator / inspector / runtime agree on declared data roots (BUG-666)', () => {
   it('drops a mount the dataDir-only answer cannot see, and the guard follows the resolved list', () => {
     const env = makeEnv()
     mkdirSync(join(env.dshHome, 'attachments'), { recursive: true })
@@ -169,7 +169,7 @@ const NON_FILESYSTEM_MUTATORS: Readonly<Record<string, string>> = {
   schedule_edit: 'Mutates the schedule service through its own validated API; no path parameter.',
 }
 
-describe('BUG-666 the catalog write set is complete for mutation-capable natives', () => {
+describe('the catalog write set is complete for mutation-capable natives (BUG-666)', () => {
   it('tags every filesystem-mutating native tool as a write', () => {
     const MUTATOR_RE = /(apply_patch|write|edit|create|delete|move|rename|copy|save)/iu
     const candidates = TOOL_CATALOG

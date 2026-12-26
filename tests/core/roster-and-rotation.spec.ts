@@ -740,7 +740,7 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
   })
 })
 
-describe('BUG-163 path hardening', () => {
+describe('path hardening (BUG-163)', () => {
   it('rejects traversal segments in deliverable dirs and reads', () => {
     expect(toDeskDeliverableDir('deliverables/ok/../../../etc/passwd', '/desk')).toBeUndefined()
     expect(toDeskDeliverableDir('deliverables/ok/memo.md', '/desk')).toBe('deliverables/ok')

@@ -2,7 +2,7 @@
 /**
  * Permanent client risk-gate, optimistic-concurrency, error-surfacing, and stale-state invariants
  * covering BUG-935, 936, 938, 939, 940, 941, 942, 943, 944, 945, and 946.
- * (`BUG-937` is asserted directly in `tests/client/v6-growth-slots.spec.ts`.)
+ * (`BUG-937` is asserted directly in `tests/client/growth-slots.spec.ts`.)
  */
 import * as React from 'react'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'

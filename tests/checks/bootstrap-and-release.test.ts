@@ -122,7 +122,7 @@ describe('checks/release pure judges', () => {
   })
 })
 
-describe('BUG-173 recorded pid parsing', () => {
+describe('recorded pid parsing (BUG-173)', () => {
   it('never turns an empty or malformed pid file into pid 0', () => {
     expect(recordedPid('')).toBeUndefined()
     expect(recordedPid('   \n')).toBeUndefined()
@@ -133,7 +133,7 @@ describe('BUG-173 recorded pid parsing', () => {
   })
 })
 
-describe('BUG-205 & BUG-207 launcher guards', () => {
+describe('launcher guards (BUG-205 & BUG-207)', () => {
   it('treats JSON primitives like null or [] as corrupt profile manifests instead of throwing TypeError', () => {
     expect(inspectProfileManifest('null').status).toBe('corrupt')
     expect(inspectProfileManifest('[]').status).toBe('corrupt')

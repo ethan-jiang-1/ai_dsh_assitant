@@ -62,7 +62,7 @@ async function cabinetAskDecision(harness: RealCabinetHarness, agent: Agent, toS
   )
 }
 
-describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, subagents or sealed recall', () => {
+describe('Lite-IFC taint cannot be laundered through parent scopes, subagents or sealed recall (BUG-144)', () => {
   it('taints on an ancestor-rooted grep, on a subagent confidential read, and on sealed session recall', async () => {
     const harness = await createRealCabinetHarness({
       reconcileRoster: true,
@@ -292,7 +292,7 @@ describe('non-MCP ToolPolicy pathArgs read taint (BUG-1026)', () => {
   })
 })
 
-describe('BUG-145: session taint survives a service restart / HMR reload', () => {
+describe('session taint survives a service restart / HMR reload (BUG-145)', () => {
   it('writes an explicit atomic sidecar and a fresh CabinetHostService boots tainted', async () => {
     const harness = await createRealCabinetHarness({
       reconcileRoster: false,
@@ -347,7 +347,7 @@ describe('BUG-145: session taint survives a service restart / HMR reload', () =>
  * a foreign plugin that mounted earlier) answers every pre-execute with `ask` and every approval
  * with `rejected` — the two shapes the BUG-168 probe used to win by registration order alone.
  */
-describe('BUG-168: the hard guard and WriteApprover keep the front slot across an HMR reload', () => {
+describe('the hard guard and WriteApprover keep the front slot across an HMR reload (BUG-168)', () => {
   it('denies and auto-approves below a gate that registered first', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
@@ -427,7 +427,7 @@ describe('BUG-168: the hard guard and WriteApprover keep the front slot across a
   })
 })
 
-describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and session_recall never launder taint', () => {
+describe('cabinet_open_matter, cabinet-general specialists, and session_recall never launder taint (BUG-179/180/204)', () => {
   it('cabinet_open_matter gates external initialSeat and inherits origin taint onto the new matter', async () => {
     const harness = await createRealCabinetHarness({
       reconcileRoster: true,
@@ -927,7 +927,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
   })
 })
 
-describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation and HMR safety', () => {
+describe('sessionReferenceResolver enforces Cabinet physical isolation and HMR safety (BUG-477)', () => {
   it('blocks cross-session @reference candidates and prepare across external/sealed/ephemeral boundaries and restores methods on dispose', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)

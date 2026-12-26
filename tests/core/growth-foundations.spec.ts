@@ -60,7 +60,7 @@ function sampleSeat(overrides: Partial<SeatSpec> = {}): SeatSpec {
   }
 }
 
-describe('BUG-441 & P1-1: hard guard on skills/, empty knowledge/, and per-session attachment allowlist', () => {
+describe('hard guard on skills/, empty knowledge/, and per-session attachment allowlist (BUG-441 & P1-1)', () => {
   it('hard-denies direct write/edit into skills/ and empty knowledge/ dirs across all tiers while preserving desk and own topics writes', () => {
     const root = makeTempDir('v6-guard-')
     const dshHome = join(root, 'dsh')
@@ -143,7 +143,7 @@ describe('BUG-441 & P1-1: hard guard on skills/, empty knowledge/, and per-sessi
   })
 })
 
-describe('BUG-442: SKILL_NAME validation and metadata.title / metadata.seats parsing', () => {
+describe('SKILL_NAME validation and metadata.title / metadata.seats parsing (BUG-442)', () => {
   it('rejects non-kebab-case names (Chinese, uppercase, underscores) and parses metadata.title + metadata.seats', () => {
     expect(SKILL_NAME_RE.test('cashflow-stress-test')).toBe(true)
     expect(SKILL_NAME_RE.test('财务复核')).toBe(false)
@@ -179,7 +179,7 @@ describe('BUG-442: SKILL_NAME validation and metadata.title / metadata.seats par
   })
 })
 
-describe('BUG-443: KB FTS5 TF preservation, >64KB chunking, L1 ToC, .archive/ skip, and PDF readability', () => {
+describe('KB FTS5 TF preservation, >64KB chunking, L1 ToC, .archive/ skip, and PDF readability (BUG-443)', () => {
   it('preserves repeated term frequency in tokenizeLexicalStream and ranks high-TF document above low-TF document in both FTS5 and JS fallback', async () => {
     const stream = tokenizeLexicalStream('现金流 现金流 现金流')
     expect(stream.filter(t => t === '现金').length).toBe(3)

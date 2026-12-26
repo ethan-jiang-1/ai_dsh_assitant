@@ -33,7 +33,7 @@ function seatOfPreset(harness: RealCabinetHarness, preset: SeatSpec['preset']): 
   return seat
 }
 
-describe('BUG-665 trust derivation is author-tier driven for every source kind', () => {
+describe('trust derivation is author-tier driven for every source kind (BUG-665)', () => {
   it('never vouches for a cabinet-external author, whatever the source shape', () => {
     for (const sourceKind of ['deliverable', 'inbox', 'attachment', undefined] as const) {
       expect(

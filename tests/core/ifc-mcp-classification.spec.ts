@@ -109,7 +109,7 @@ const CRM_RULES: readonly ToolPolicyRuleInput[] = [{
   risk: 'read',
 }]
 
-describe('BUG-653 MCP name classification is server-scoped, not keyword-scoped', () => {
+describe('MCP name classification is server-scoped, not keyword-scoped (BUG-653)', () => {
   it('stops promoting business actions that merely contain a web keyword', () => {
     for (const name of [
       'mcp__crm__search_deals',
@@ -188,7 +188,7 @@ describe('BUG-653 MCP name classification is server-scoped, not keyword-scoped',
   })
 })
 
-describe('BUG-654 remote-route is a principal-only relaxation', () => {
+describe('remote-route is a principal-only relaxation (BUG-654)', () => {
   it('clamps a companion-declared remote-route back to local-fs', () => {
     const companion = compileToolPolicySnapshot({
       companionSources: [{
@@ -241,7 +241,7 @@ describe('BUG-654 remote-route is a principal-only relaxation', () => {
   })
 })
 
-describe('BUG-655 MCP write semantics are an allowlist, not a blacklist', () => {
+describe('MCP write semantics are an allowlist, not a blacklist (BUG-655)', () => {
   it('classifies the verbs that used to escape as writes', () => {
     for (const verb of [
       'commit', 'push', 'store', 'insert', 'add', 'apply', 'upload', 'send', 'post', 'publish',

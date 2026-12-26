@@ -22,7 +22,7 @@ afterEach(() => {
   while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true })
 })
 
-describe('BUG-176: host process with fail-loud unhandledRejection guard survives cabinet_calc rejections', () => {
+describe('host process with fail-loud unhandledRejection guard survives cabinet_calc rejections (BUG-176)', () => {
   it('survives unhandled rejections and infinite-getter rejection payloads with exit code 0', () => {
     const dir = workspace()
     const coreEntry = resolve(process.cwd(), 'packages/dsh-smart-assistant/src/core/index.ts')

@@ -29,7 +29,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-1096](BUG-1096-asset-discipline-regex-misses-mid-name-round-slice-and-describe-bug-titles.md) | P2 | audit | 排查中 | `asset-discipline` 正则漏检 10 个中间含轮次/切片名测试文件与 `describe('BUG-NNN')` |
 
 
 

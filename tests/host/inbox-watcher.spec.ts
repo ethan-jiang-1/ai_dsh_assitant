@@ -20,7 +20,7 @@ afterEach(() => {
   while (temps.length > 0) rmSync(temps.pop()!, { recursive: true, force: true })
 })
 
-describe('BUG-157 inbox arrival identity', () => {
+describe('inbox arrival identity (BUG-157)', () => {
   it('keeps two same-prefix files as two arrivals', () => {
     const root = makeTemp()
     const desk = join(root, 'desk')

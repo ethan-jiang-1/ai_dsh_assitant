@@ -262,7 +262,7 @@ describe('cabinet-core verification trust (BUG-116)', () => {
   })
 })
 
-describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal input and block the bypass', () => {
+describe('arithmetic, numbers, memo and links admit legal input and block the bypass (BUG-134/136/140/141)', () => {
   it('classifies a pure division as an expression, never as a script path', () => {
     expect(classifyScript('120 / 3')).toBe('expression')
     expect(classifyScript('(360+120+90)/100')).toBe('expression')

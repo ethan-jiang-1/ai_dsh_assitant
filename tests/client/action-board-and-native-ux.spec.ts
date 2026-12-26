@@ -1558,7 +1558,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
   })
 })
 
-describe('BUG-427 empty pending_confirm stays out of the awaiting queue', () => {
+describe('empty pending_confirm stays out of the awaiting queue (BUG-427)', () => {
   it('keeps the orange「等你拍板」only when a decision actually exists', () => {
     const emptyReview = matterView({
       status: 'pending_confirm',
@@ -1638,7 +1638,7 @@ describe('BUG-427 empty pending_confirm stays out of the awaiting queue', () => 
 })
 
 
-describe('BUG-428/436/439 deliverable rendering gates', () => {
+describe('deliverable rendering gates (BUG-428/436/439)', () => {
   it('only renders known, owned bundles and never opens a sibling package under a dispatch title', () => {
     const state = {
       deliverables: [
@@ -1656,7 +1656,7 @@ describe('BUG-428/436/439 deliverable rendering gates', () => {
 })
 
 
-describe('BUG-430/432 local time formatting and citation scroll target', () => {
+describe('local time formatting and citation scroll target (BUG-430/432)', () => {
   it('formats UTC ISO instants as local wall-clock time', () => {
     const iso = '2026-11-30T16:35:50.021Z'
     const d = new Date(iso), pad = (n: number): string => String(n).padStart(2, '0')

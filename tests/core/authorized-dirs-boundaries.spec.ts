@@ -73,7 +73,7 @@ function seatRow(authorizedPath: string): Record<string, unknown> {
   }
 }
 
-describe('BUG-664 authorizedDirs boundary seams', () => {
+describe('authorizedDirs boundary seams (BUG-664)', () => {
   it('refuses every host-owned root at the load seam once boundaries are supplied', () => {
     const env = makeEnv()
     const boundaries = { dataDir: env.dataDir, dshHome: env.dshHome, userHome: env.userHome }

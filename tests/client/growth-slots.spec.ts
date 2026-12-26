@@ -104,7 +104,7 @@ describe('V6 Slice 2 growth client slots', () => {
     }
 
     const TurnTail = createGrowthTurnTail(store)
-    const view = render(React.createElement(TurnTail as unknown as React.FC<{ turn: number; useChat: <T>(s: (snap: unknown) => T) => T }>, {
+    const view = render(React.createElement(TurnTail, {
       turn: 1,
       useChat: <T>(sel: (snap: unknown) => T) => sel(fakeSnap),
     }))
@@ -209,7 +209,7 @@ describe('V6 Slice 2 growth client slots', () => {
     const store = new CabinetClientStore(fetchMock)
     const DelivAction = createDeliverableGrowthAction(store)
     const actionUrl = 'api/present.open?sessionId=s-1&seq=12&index=0'
-    const view = render(React.createElement(DelivAction as unknown as React.FC<{ actionUrl: string }>, { actionUrl }))
+    const view = render(React.createElement(DelivAction, { actionUrl }))
 
     fireEvent.click(view.getByText(/收入资料库|Save to KB/))
     await waitFor(() => {

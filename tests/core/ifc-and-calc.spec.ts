@@ -483,7 +483,7 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
   })
 })
 
-describe('BUG-139/143: path extraction, freshness boundary and the host-owned write fence', () => {
+describe('path extraction, freshness boundary and the host-owned write fence (BUG-139/143)', () => {
   it('extracts object-shaped `present` paths and refuses unchecked verification scripts', () => {
     const env = buildSandboxEnv()
     const creds = join(env.dshHome, '.credentials.json')
@@ -524,7 +524,7 @@ describe('BUG-139/143: path extraction, freshness boundary and the host-owned wr
   })
 })
 
-describe('BUG-168: URL allowlist, nested authorized dirs and case-folding filesystems', () => {
+describe('URL allowlist, nested authorized dirs and case-folding filesystems (BUG-168)', () => {
   it('refuses every non-http(s) URL, including view-source:, control-character and script forms', () => {
     const env = buildSandboxEnv()
     const ctx: HardGuardContext = {
@@ -647,7 +647,7 @@ describe('BUG-168: URL allowlist, nested authorized dirs and case-folding filesy
   })
 })
 
-describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on boot)', () => {
+describe('Lite-IFC taint durability (explicit atomic sidecar, reload on boot) (BUG-145)', () => {
   it('persists marks to an explicit sidecar and a fresh tracker hydrates them (restart / HMR)', () => {
     const root = makeTemp()
     const statePath = join(root, TAINT_STATE_RELATIVE_PATH)

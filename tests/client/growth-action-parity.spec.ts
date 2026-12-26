@@ -46,7 +46,7 @@ function proposals(): Array<Record<string, unknown>> {
   return out
 }
 
-describe('BUG-667 memory panel renders only FSM-legal growth actions', () => {
+describe('memory panel renders only FSM-legal growth actions (BUG-667)', () => {
   it('matches the core action matrix for every status × kind', async () => {
     const fetchMock = vi.fn(async (input: string) => {
       if (input === 'api/cabinet.state') {

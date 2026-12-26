@@ -8,7 +8,7 @@ import { mkTmpDir } from '../../tools/dev/tmp.ts'
 
 const repoRoot = join(fileURLToPath(new URL('../..', import.meta.url)))
 
-describe('BUG-266 tools/dev/instance.ts CLI PID guards', () => {
+describe('tools/dev/instance.ts CLI PID guards (BUG-266)', () => {
   it('refuses --print-pid and --verify-pid for non-dsh or non-positive PIDs', () => {
     const fakeHome = mkTmpDir('vitest/instance-cli-test', 'home-')
     const regFile = registryPath(repoRoot, 'dev', fakeHome)

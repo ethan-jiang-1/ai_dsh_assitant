@@ -39,7 +39,7 @@ intent: 审计 checks/eval/、tests/ 与 probes/cdp/ 对照 05-shape-data-and-ev
 
 ### 3. 测试“第二刀（大改内部必绿）”与 `asset-discipline` / `probe:gates` 漏洞
 
-- **`asset-discipline` 10 个漏网文件（已立 [BUG-1096](../../bugs/BUG-1096-asset-discipline-regex-misses-mid-name-round-slice-and-describe-bug-titles.md)）**：[`checks/test/lanes.ts`](../../../checks/test/lanes.ts) `:539` 只匹配开头 `round\d+-`，漏掉 10 个中间带 `-round1-` / `v6-sliceN-` / `ifc-s2-` / `helpers/round4-r7-*` 的文件与 `describe('BUG-NNN')`，使 `asset-discipline.baseline.json` 显示虚假的 `0`。
+- **`asset-discipline` 10 个漏网文件（已修归档 [BUG-1096](../../_archive/fixed_bugs/BUG-1096-asset-discipline-regex-misses-mid-name-round-slice-and-describe-bug-titles.md)）**：[`checks/test/lanes.ts`](../../../checks/test/lanes.ts) `:539` 只匹配开头 `round\d+-`，漏掉 10 个中间带 `-round1-` / `v6-sliceN-` / `ifc-s2-` / `helpers/round4-r7-*` 的文件与 `describe('BUG-NNN')`，使 `asset-discipline.baseline.json` 显示虚假的 `0`。
 - **内部耦合（违背双编辑第二刀）**：
   - 私有字段直戳：`customization-invariants.spec.ts:341`（`sqliteUnavailable`）、`archive-ownership.spec.ts:70`（`Reflect.get(..., 'matters')`）、`cabinet-host-and-roster.spec.ts:1415`（`Reflect.get(..., 'dispatches')`）、`slot-runtime-integration.spec.ts:525,575,622`。
   - 脆弱错误文案断言：`roster-and-rotation.spec.ts` 12 处 `toThrow(/prose/)`、`ifc-round1-s1-path-fences.spec.ts` 多处 `.toContain('拒绝原因')`、`ifc-s2-guards.spec.ts` 4 处 `toThrow(/.../)`。

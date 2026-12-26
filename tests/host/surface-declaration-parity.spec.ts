@@ -39,7 +39,7 @@ const AGENT_TEAM_TOOLS = [
   'wait_agent',
 ] as const
 
-describe('BUG-669 declared seat tools cover the observed surface', () => {
+describe('declared seat tools cover the observed surface (BUG-669)', () => {
   it('declares every agent-team tool as baseline-effective (they are mounted in every preset)', () => {
     for (const name of AGENT_TEAM_TOOLS) {
       expect(BASE_EFFECTIVE_TOOLS_ALL_TIERS, name).toContain(name)

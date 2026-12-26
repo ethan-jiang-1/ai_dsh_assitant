@@ -166,7 +166,7 @@ async function mount(element: React.ReactElement, host?: HTMLElement) {
   return { el, root, unmount: () => { act(() => { root.unmount() }) } }
 }
 
-describe('BUG-131 handoff preview', () => {
+describe('handoff preview (BUG-131)', () => {
   it('strips table separators, cell pipes and a link the 240-char cut left half-written', () => {
     const cleaned = cleanPreview('六份文件的核心要点\n\n| 文件 | 核心（2–3 行） |\n|---|---|\n| [01 一页活动总案](deliverabl')
     expect(cleaned).not.toContain('|')
@@ -190,7 +190,7 @@ describe('BUG-131 handoff preview', () => {
   })
 })
 
-describe('BUG-126 companion tab scroll anchor', () => {
+describe('companion tab scroll anchor (BUG-126)', () => {
   it('resets the inherited scroller on mount and session switch, then leaves the user alone', async () => {
     const store = makeStore()
     await store.refresh()
@@ -228,7 +228,7 @@ describe('BUG-126 companion tab scroll anchor', () => {
   })
 })
 
-describe('BUG-127 memory provenance and CSS coverage', () => {
+describe('memory provenance and CSS coverage (BUG-127)', () => {
   it('names the source session instead of the bare `session-` prefix, and keeps actions visible', async () => {
     let disposeTheme: (() => void) | undefined
     installThemeVars({ effect: (run) => { disposeTheme = run() } })
@@ -276,7 +276,7 @@ describe('BUG-127 memory provenance and CSS coverage', () => {
   })
 })
 
-describe('BUG-130 blank specialist first screen', () => {
+describe('blank specialist first screen (BUG-130)', () => {
   it('gives the explainer a full row, keeps three starters on one line, and never doubles the stop', async () => {
     let disposeTheme: (() => void) | undefined
     installThemeVars({ effect: (run) => { disposeTheme = run() } })
@@ -525,7 +525,7 @@ describe('client audit batch 2 (BUG-171/174/175)', () => {
   })
 })
 
-describe('BUG-169 client half', () => {
+describe('client half (BUG-169)', () => {
   it('routes an untrusted overwrite through the risk acknowledgement and sends confirmUntrusted', async () => {
     const posts: Array<Record<string, unknown>> = []
     const conflict = {

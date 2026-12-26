@@ -54,7 +54,7 @@ async function makeHost(dataDir: string, deskDir: string): Promise<CabinetHostSe
   return new CabinetHostService(ctx, { dataDir, deskDir })
 }
 
-describe('BUG-159 reconcile keeps what the principal already said', () => {
+describe('reconcile keeps what the principal already said (BUG-159)', () => {
   it('keeps a fresh active matter active, preserves pendingQuestion, and uses the delivery watermark', async () => {
     const root = makeTemp()
     const dataDir = join(root, 'cabinet')
@@ -261,7 +261,7 @@ describe('BUG-159 reconcile keeps what the principal already said', () => {
   })
 })
 
-describe('BUG-160 routine projection is single-flight and merge-safe', () => {
+describe('routine projection is single-flight and merge-safe (BUG-160)', () => {
   it('creates one native schedule under concurrent syncs and keeps a single scheduleId', async () => {
     const root = makeTemp()
     const dataDir = join(root, 'cabinet')

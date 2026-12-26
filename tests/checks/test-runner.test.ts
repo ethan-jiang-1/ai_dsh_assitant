@@ -691,9 +691,31 @@ describe('asset discipline ratchet (test assets name invariants, not rounds or d
     expect(problems[0]).toContain('1 test title(s) start with a BUG id')
   })
 
-  it('counts it.each / test.for anchors too', () => {
-    write('tests/core/domain.spec.ts', "it.each([1, 2])('BUG-5: %i', () => {})\ntest.for([1])('BUG-6: %i', () => {})\n")
-    expect(assetDisciplineProblems(root, empty)).toHaveLength(1)
+  it('counts it.each / test.for anchors and describe() BUG-prefixed titles too', () => {
+    write('tests/core/domain.spec.ts', [
+      "describe('BUG-77: group anchor', () => {",
+      "  it.each([1, 2])('BUG-5: %i', () => {})",
+      "  test.for([1])('BUG-6: %i', () => {})",
+      '})',
+      '',
+    ].join('\n'))
+    const problems = assetDisciplineProblems(root, empty)
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('3 test title(s) start with a BUG id')
+  })
+
+  it('catches mid-name round/slice test files and round-named helpers while allowing v2-bundle domain names', () => {
+    write('tests/core/ifc-round9-patch.spec.ts', "it('checks invariant', () => {})\n")
+    write('tests/core/v6-slice2-temp.spec.ts', "it('checks invariant', () => {})\n")
+    write('tests/core/ifc-s2-temp.spec.ts', "it('checks invariant', () => {})\n")
+    write('tests/host/helpers/round4-calls.ts', 'export const ok = true\n')
+    write('tests/composition/v2-bundle.spec.ts', "it('checks v2 bundle', () => {})\n")
+    const problems = assetDisciplineProblems(root, empty)
+    expect(problems.some(p => p.startsWith('tests/core/ifc-round9-patch.spec.ts:'))).toBe(true)
+    expect(problems.some(p => p.startsWith('tests/core/v6-slice2-temp.spec.ts:'))).toBe(true)
+    expect(problems.some(p => p.startsWith('tests/core/ifc-s2-temp.spec.ts:'))).toBe(true)
+    expect(problems.some(p => p.startsWith('tests/host/helpers/round4-calls.ts:'))).toBe(true)
+    expect(problems.some(p => p.startsWith('tests/composition/v2-bundle.spec.ts:'))).toBe(false)
   })
 
   it('requires the asset-discipline baseline on the default repo root but allows a --root fixture to omit it', () => {

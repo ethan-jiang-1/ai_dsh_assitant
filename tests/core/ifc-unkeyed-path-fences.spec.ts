@@ -212,7 +212,7 @@ function contextFor(env: Env, row: FenceRow): Parameters<typeof checkHardGuardSy
   return guardCtx(env, external)
 }
 
-describe('BUG-663 unkeyed MCP path fences', () => {
+describe('unkeyed MCP path fences (BUG-663)', () => {
   it('classifies path VALUES without trusting their key name', () => {
     expect(looksLikeLocalPath('/etc/passwd')).toBe(true)
     expect(looksLikeLocalPath('~/secrets.txt')).toBe(true)

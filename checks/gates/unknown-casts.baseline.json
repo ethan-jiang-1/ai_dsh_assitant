@@ -88,18 +88,6 @@
         "expires": "2027-06-30"
       }
     },
-    "tests/client/v6-growth-slots.spec.ts": {
-      "24f7d0b504b66b0402819706c54fc215c8f3cf0e667410a94603108c37200754": {
-        "reason": "Legacy direct unknown casts frozen for monotonic retirement as host/client boundaries are narrowed",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      },
-      "31aae9bf0c9a7ee138d71df40e1e4e462b96d5c305f60a102ab7eb7340805bd5": {
-        "reason": "Legacy direct unknown casts frozen for monotonic retirement as host/client boundaries are narrowed",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      }
-    },
     "tests/core/customization-invariants.spec.ts": {
       "5010259be504b1831a2d1dde8eb80ef6c33110ff7b2b430ee53ac9d95b6b1b68": {
         "reason": "Legacy direct unknown casts frozen for monotonic retirement as host/client boundaries are narrowed",
@@ -185,13 +173,6 @@
         "approver": "architecture-review",
         "expires": "2027-06-30"
       }
-    },
-    "tests/host/v6-slice2-growth-coordinator.spec.ts": {
-      "213940a39af498d425cdb6b0b65130b79eb6c24f9985ef2847d7bfc0496447d4": {
-        "reason": "Legacy direct unknown casts frozen for monotonic retirement as host/client boundaries are narrowed",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      }
     }
   },
   "packages/dsh-smart-assistant/src/host/diagnostics-command.ts": {
@@ -219,10 +200,6 @@
     "8490128c6445dac373eeb00a26beee7601cfc8faf043a3e908c883917d3bdd11": 1,
     "de229b416edea6f2b025fb1bf13bbcc4972aab7145f199813fc8ae260b374e0a": 1,
     "fdda084b5f3b4cc4b5858b9d7acc760592b750e88d8c92e1871f81f38a164ee4": 3
-  },
-  "tests/client/v6-growth-slots.spec.ts": {
-    "24f7d0b504b66b0402819706c54fc215c8f3cf0e667410a94603108c37200754": 1,
-    "31aae9bf0c9a7ee138d71df40e1e4e462b96d5c305f60a102ab7eb7340805bd5": 1
   },
   "tests/core/customization-invariants.spec.ts": {
     "5010259be504b1831a2d1dde8eb80ef6c33110ff7b2b430ee53ac9d95b6b1b68": 1
@@ -253,8 +230,5 @@
   },
   "tests/host/observability.spec.ts": {
     "655df47f57634158736c0d16658eb239f791571627f854c476450f39e81600e2": 1
-  },
-  "tests/host/v6-slice2-growth-coordinator.spec.ts": {
-    "213940a39af498d425cdb6b0b65130b79eb6c24f9985ef2847d7bfc0496447d4": 2
   }
 }

@@ -15,7 +15,7 @@ afterEach(() => {
   while (tempHomes.length > 0) rmSync(tempHomes.pop()!, { recursive: true, force: true })
 })
 
-describe('BUG-156 & BUG-266 dev instance isolation', () => {
+describe('dev instance isolation (BUG-156 & BUG-266)', () => {
   it('keeps one ledger entry per profile and home', () => {
     const a = registryPath(repoRoot, 'dev', '/home/a')
     const b = registryPath(repoRoot, 'dev', '/home/b')

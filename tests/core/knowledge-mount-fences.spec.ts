@@ -92,7 +92,7 @@ function mountSpec(path: string): Record<string, unknown> {
   }
 }
 
-describe('BUG-652 knowledge mount root fences', () => {
+describe('knowledge mount root fences (BUG-652)', () => {
   it('refuses ~, userHome, credential paths, dshHome, /etc and the filesystem root at validation time', () => {
     const layout = makeLayout()
     const boundaries = { userHome: layout.fakeHome, dshHome: layout.dshHome, dataDir: layout.dataDir }

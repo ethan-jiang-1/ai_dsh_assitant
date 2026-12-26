@@ -21,7 +21,7 @@ afterEach(() => {
   while (temps.length > 0) rmSync(temps.pop()!, { recursive: true, force: true })
 })
 
-describe('BUG-155 desk bootstrap order', () => {
+describe('desk bootstrap order (BUG-155)', () => {
   it('bootstraps the manifest desk, never the abandoned default desk', async () => {
     const root = makeTemp()
     const dataDir = join(root, 'cabinet')

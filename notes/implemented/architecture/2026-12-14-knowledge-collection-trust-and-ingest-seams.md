@@ -37,5 +37,5 @@ Status: implemented
 ## Testing
 
 - `pnpm exec tsx checks/test/run.ts --lane spec tests/host/knowledge-ingest-seams.spec.ts` —— 9/9：容器形态解析与 400 候选、落到真实集合后可被解析（661）；两份 `README.md` 不互相覆盖 / 同源替代 / 幂等复用 / 普通名不加后缀（658）；外源笔记只登记自己、集合保持 `curated`、整集合声明仍生效（660）；`deriveIngestTrust` 矩阵 + 真实 Harness 端到端外部档交付物 `external-untrusted`（657）。
-- `pnpm exec tsx checks/test/run.ts --lane spec tests/core tests/host tests/client` —— 59 文件 537/537（含同步改正的两处旧断言：`tests/host/host-fs-gateway.spec.ts`、`tests/host/v6-slice2-growth-coordinator.spec.ts`）。
+- `pnpm exec tsx checks/test/run.ts --lane spec tests/core tests/host tests/client` —— 59 文件 537/537（含同步改正的两处旧断言：`tests/host/host-fs-gateway.spec.ts`、`tests/host/growth-coordinator.spec.ts`）。
 - `pnpm verify` —— 17 检查全绿；`pnpm lint` 0 error；`pnpm dup` 0 clones。

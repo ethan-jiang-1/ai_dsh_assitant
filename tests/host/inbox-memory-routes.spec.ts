@@ -25,7 +25,7 @@ import {
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { handlePinMemory } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
-import { postInbox, postMemoryItem, postMemoryProposal } from './helpers/round4-r7-route-calls.ts'
+import { postInbox, postMemoryItem, postMemoryProposal } from './helpers/route-test-calls.ts'
 
 const harnesses: RealCabinetHarness[] = []
 afterEach(async () => {

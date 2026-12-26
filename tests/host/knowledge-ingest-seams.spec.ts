@@ -52,7 +52,7 @@ const SEAT: SeatSpec = {
   color: '#0891b2',
 }
 
-describe('BUG-661 ingest target resolution honours the index.yaml shape', () => {
+describe('ingest target resolution honours the index.yaml shape (BUG-661)', () => {
   it('refuses a multi-collection container with no root collection and names the candidates', () => {
     const root = mkTemp('cab-ingest-661-')
     const dataDir = join(root, 'cabinet')
@@ -132,7 +132,7 @@ describe('BUG-661 ingest target resolution honours the index.yaml shape', () => 
   })
 })
 
-describe('BUG-658 filename collisions never clobber a different source', () => {
+describe('filename collisions never clobber a different source (BUG-658)', () => {
   it('qualifies the second README instead of archiving the first', () => {
     const root = mkTemp('cab-ingest-658-')
     const kbDir = join(root, 'knowledge')
@@ -227,7 +227,7 @@ describe('BUG-658 filename collisions never clobber a different source', () => {
   })
 })
 
-describe('BUG-660 trust is per document, not per collection', () => {
+describe('trust is per document, not per collection (BUG-660)', () => {
   it('registers only the external document and leaves the curated handbook trusted', () => {
     const root = mkTemp('cab-ingest-660-')
     const dataDir = join(root, 'cabinet')
@@ -291,7 +291,7 @@ describe('BUG-660 trust is per document, not per collection', () => {
   })
 })
 
-describe('BUG-657 trust derivation includes the author seat tier', () => {
+describe('trust derivation includes the author seat tier (BUG-657)', () => {
   it('derives monotonically from session taint, author tier and the request', () => {
     expect(deriveIngestTrust({ sessionUntrusted: false, sourceKind: 'inbox' })).toBe('curated')
     expect(deriveIngestTrust({ requested: 'curated', sessionUntrusted: false, sourceKind: 'inbox' })).toBe('curated')

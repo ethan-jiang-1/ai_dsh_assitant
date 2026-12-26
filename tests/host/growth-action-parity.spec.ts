@@ -45,7 +45,7 @@ function record(id: string, status: GrowthProposalStatus, kind: GrowthProposalKi
   }
 }
 
-describe('BUG-667 the growth lifecycle matrix is one function', () => {
+describe('the growth lifecycle matrix is one function (BUG-667)', () => {
   it('answers every status × kind pair and never offers an action on a terminal record', () => {
     const expectations: Record<GrowthProposalStatus, Record<GrowthProposalKind, readonly string[]>> = {
       pending: { skill: ['confirm', 'dismiss'], knowledge: ['confirm', 'dismiss'], prune: ['confirm', 'dismiss'], rule: ['confirm', 'dismiss'] },

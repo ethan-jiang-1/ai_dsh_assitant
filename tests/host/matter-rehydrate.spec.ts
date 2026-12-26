@@ -46,7 +46,7 @@ function dispatch(): DispatchRecord {
   }
 }
 
-describe('BUG-125 active-matter rehydration', () => {
+describe('active-matter rehydration (BUG-125)', () => {
   it('re-derives status, dirs, contract state and pending items; leaves archived matters and clean homes alone', async () => {
     const root = makeTemp()
     const dataDir = join(root, 'cabinet')

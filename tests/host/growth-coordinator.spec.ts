@@ -11,6 +11,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileS
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionSeq, type SessionEventMap } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tool-present/types'
 import { saveGrowthProposals, saveMemoryProposals, type GrowthProposalRecord, type MemoryProposalRecord } from 'cabinet-core'
 import { handleGrowth } from '../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts'
@@ -270,11 +271,17 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
 
     // 3. Emit real `compaction/summary` through `primaryAgent.session.append` (triggers real DSH `(session, event)` listener)
     const nextSeq = primaryAgent.session.ownEvents().length
+    const compactionSummary: SessionEventMap['compaction/summary'] = {
+      compactionId: 'stub-compaction' as SessionEventMap['compaction/summary']['compactionId'],
+      summary: [{ type: 'text', text: 'Compacted Q4 review context.' }],
+      shadowedRange: { start: SessionSeq(0), end: SessionSeq(nextSeq) },
+      shadowedSeqs: [],
+      shadowedTokenCount: 0,
+      provider: 'mock',
+      model: 'stub',
+    }
     expect(() => {
-      ;(primaryAgent.session as unknown as { append(type: string, data: Record<string, unknown>): void }).append(
-        'compaction/summary',
-        { summary: 'Compacted Q4 review context.', keptFromSeq: nextSeq },
-      )
+      primaryAgent.session.append('compaction/summary', compactionSummary)
     }).not.toThrow()
 
     // BUG-485: distill-deliverable uses English "Playbook" suffix for ASCII filenames and "打法" for CJK filenames
@@ -284,10 +291,11 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     writeFileSync(enDeliv, '# Q3 Audit\n- Verified cashflow.\n', 'utf8')
     writeFileSync(zhDeliv, '# 季度汇报\n- 已核对现金流。\n', 'utf8')
     const presentSeq = primaryAgent.session.ownEvents().length
-    ;(primaryAgent.session as unknown as { append(type: string, data: Record<string, unknown>): void }).append(
-      'deliverables/presented',
-      { files: [{ path: enDeliv }, { path: zhDeliv }] },
-    )
+    primaryAgent.session.append('deliverables/presented', {
+      turn: 0,
+      callId: ToolCallId('call-b485-present'),
+      files: [{ path: enDeliv }, { path: zhDeliv }],
+    })
     const mkDistillReq = (index: number) => new Request('http://cabinet.local/api/cabinet.growth', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
