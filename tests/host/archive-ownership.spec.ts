@@ -6,12 +6,14 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   executeSeatRotation,
   isMatterWithinContinuationWindow,
   type CabinetManifest,
   type SeatSpec,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
+import type { BrainHooksHandle } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []
@@ -161,6 +163,119 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     expect(after.updatedAt).toBe(before.updatedAt)
     expect(isMatterWithinContinuationWindow(after)).toBe(false)
   })
+
+  it('reopen failure keeps the matter archived and retry succeeds after unarchive is restored (BUG-1104)', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    const opened = await h.roster!.openMatter({
+      title: '恢复失败保持归档', brief: '验证 unarchive 失败不被吞', originSessionId: primarySid,
+    })
+    const matterId = opened.matter.matterId
+    await h.roster!.closeAndArchiveMatter(matterId)
+    expect(h.host.getMatterById(matterId)?.status).toBe('archived')
+
+    const ws = h.ctx.workspaceRegistry
+    const origUnarchive = ws.unarchiveSession.bind(ws)
+    ws.unarchiveSession = async () => { throw new Error('injected_unarchive_fail') }
+    try {
+      await expect(h.roster!.reopenMatter(matterId)).rejects.toThrow('injected_unarchive_fail')
+      expect(h.host.getMatterById(matterId)?.status).toBe('archived')
+      h.roster!.reconcileActiveMatters()
+      expect(h.host.getMatterById(matterId)?.status).toBe('archived')
+    } finally {
+      ws.unarchiveSession = origUnarchive
+    }
+    const reopened = await h.roster!.reopenMatter(matterId)
+    expect(reopened.status).not.toBe('archived')
+  }, 120_000)
+
+  it('archive-unarchive during consolidation leaves the matter active and event sync serialized (BUG-1110)', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    const opened = await h.roster!.openMatter({
+      title: '归档撤销竞态', brief: 'consolidation 窗口内取消归档', originSessionId: primarySid,
+    })
+    const matterId = opened.matter.matterId
+    const sid = SessionId(opened.matter.sessionId)
+
+    const brain = h.ctx.get('cabinetBrain') as BrainHooksHandle
+    const origConsolidate = brain.consolidateSessionNow.bind(brain)
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const enteredP = new Promise<void>((resolve) => { entered = resolve })
+    brain.consolidateSessionNow = async (...args: Parameters<BrainHooksHandle['consolidateSessionNow']>) => {
+      entered()
+      await gate
+      return origConsolidate(...args)
+    }
+
+    const coordinator = Reflect.get(h.roster!, 'matters') as {
+      onWorkspaceArchiveDomainChanged: () => Promise<void>
+      closeAndArchiveMatter: (...args: unknown[]) => Promise<unknown>
+    }
+    let archivedCommits = 0
+    const origCommit = h.host.commitMatter.bind(h.host)
+    h.host.commitMatter = (matter) => {
+      if (matter.matterId === matterId && matter.status === 'archived') archivedCommits += 1
+      return origCommit(matter)
+    }
+    const origClose = coordinator.closeAndArchiveMatter.bind(coordinator)
+    let closePromise: Promise<unknown> | undefined
+    coordinator.closeAndArchiveMatter = (...args: unknown[]) => {
+      const p = origClose(...args)
+      closePromise = p
+      return p
+    }
+    try {
+      await h.ctx.workspaceRegistry.archiveSession(sid, { stopActivity: true })
+      await enteredP
+      await h.ctx.workspaceRegistry.unarchiveSession(sid)
+      release()
+      const closeResult = await closePromise as { readonly status?: string } | undefined
+      await coordinator.onWorkspaceArchiveDomainChanged()
+      expect(archivedCommits).toBe(0)
+      expect(closeResult?.status).not.toBe('archived')
+      expect(h.host.getMatterById(matterId)?.status).not.toBe('archived')
+      expect(h.ctx.workspaceRegistry.archivedSessionIds.map(String)).not.toContain(String(sid))
+    } finally {
+      release()
+      brain.consolidateSessionNow = origConsolidate
+      coordinator.closeAndArchiveMatter = origClose
+      h.host.commitMatter = origCommit
+    }
+  }, 120_000)
+
+  it('native archive and unarchive sync a matter even when its session has no live agent (BUG-1110)', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    const ws = await h.ctx.workspaceRegistry.create(h.deskDir, '私人幕僚台')
+    const created = await h.ctx.sessionController.create({ workspaceId: ws.id, agentPreset: 'cabinet-general' })
+    const sid = SessionId(String(created.sessionId))
+    const nowIso = new Date().toISOString()
+    h.host.commitMatter({
+      matterId: 'mtr-cold-1110', title: '无活代理事项', originSessionId: primarySid, sessionId: String(sid),
+      status: 'active', createdAt: nowIso, updatedAt: nowIso, linkedDispatchIds: [], deliverableDirs: [],
+    })
+
+    await h.ctx.workspaceRegistry.archiveSession(sid, { stopActivity: true })
+    await vi.waitFor(() => { expect(h.host.getMatterById('mtr-cold-1110')?.status).toBe('archived') }, { timeout: 2_000 })
+    await h.ctx.workspaceRegistry.unarchiveSession(sid)
+    await vi.waitFor(() => { expect(h.host.getMatterById('mtr-cold-1110')?.status).not.toBe('archived') }, { timeout: 2_000 })
+  }, 30_000)
+
+  it('healing a protected seat archive uses the domain-change snapshot on a real workspace registry (BUG-1110 sibling)', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    await h.ctx.workspaceRegistry.archiveSession(SessionId(primarySid), { stopActivity: true })
+    await vi.waitFor(() => {
+      expect(h.ctx.workspaceRegistry.archivedSessionIds.map(String)).not.toContain(primarySid)
+    }, { timeout: 2_000 })
+  }, 30_000)
 
   it('archive-unarchive-archive consolidates only once per seq', async () => {
     const h = await createRealCabinetHarness({ reconcileRoster: true })

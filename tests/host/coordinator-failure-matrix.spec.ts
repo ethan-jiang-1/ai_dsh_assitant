@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { ScheduleId } from '@deepseek-ai/dsh-schedule'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import {
   RevisionConflictError,
@@ -173,6 +174,56 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     expect(matching).toHaveLength(1)
     expect(createCount).toBe(1)
   })
+
+  it('deleteRoutine keeps the routine when native schedule delete fails and treats schedule_not_found as idempotent success (BUG-1101)', async () => {
+    const { h, roster } = await bootRealRoster()
+    const routine = await roster.createRoutine({
+      id: 'rtn-delete-fail-1101',
+      title: '删除失败保留例程',
+      trigger: 'schedule',
+      triggerLabel: '每天 09:00',
+      schedule: { kind: 'daily', time: '09:00' },
+      prompt: '测试删除失败',
+      enabled: true,
+    })
+    expect(routine.scheduleId).toBeDefined()
+    const origEdit = h.ctx.schedule.edit.bind(h.ctx.schedule)
+    let failDelete = true
+    h.ctx.schedule.edit = (async (req: Parameters<typeof origEdit>[0]) => {
+      if (failDelete && req.action === 'delete') throw new Error('injected_schedule_delete_fail')
+      return origEdit(req)
+    })
+    try {
+      await expect(roster.deleteRoutine(routine.id)).rejects.toThrow(CabinetDomainError)
+      expect(roster.getRoutines().some(r => r.id === routine.id)).toBe(true)
+      const nativeAfterFail = await h.ctx.schedule.list({ active: true, limit: 200 })
+      expect(nativeAfterFail.items.some(item => String(item.id) === routine.scheduleId)).toBe(true)
+
+      failDelete = false
+      expect(await roster.deleteRoutine(routine.id)).toBe(true)
+      expect(roster.getRoutines().some(r => r.id === routine.id)).toBe(false)
+      const nativeAfterOk = await h.ctx.schedule.list({ active: true, limit: 200 })
+      expect(nativeAfterOk.items.some(item => String(item.id) === routine.scheduleId)).toBe(false)
+
+      // schedule_not_found is idempotent success: the native schedule is already gone.
+      const idempotent = await roster.createRoutine({
+        id: 'rtn-delete-idempotent-1101',
+        title: '已消失定时幂等删除',
+        trigger: 'schedule',
+        triggerLabel: '每天 10:00',
+        schedule: { kind: 'daily', time: '10:00' },
+        prompt: '测试已消失定时',
+        enabled: true,
+      })
+      expect(idempotent.scheduleId).toBeDefined()
+      const gone = await origEdit({ id: ScheduleId(idempotent.scheduleId!), action: 'delete' })
+      expect('deleted' in gone && gone.deleted).toBe(true)
+      expect(await roster.deleteRoutine(idempotent.id)).toBe(true)
+      expect(roster.getRoutines().some(r => r.id === idempotent.id)).toBe(false)
+    } finally {
+      h.ctx.schedule.edit = origEdit
+    }
+  }, 120_000)
 
   it('MatterCoordinator: concurrent openMatter serializes per title and Step-2 rename failure leaves zero ghost matter', async () => {
     const { h, roster } = await bootRealRoster()

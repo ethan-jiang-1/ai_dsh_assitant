@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-27
 source: e2e
@@ -8,7 +8,7 @@ classes: [M4, M11]
 
 # BUG-1099：matters.json 损坏后重启：cabinet-host 构造抛错拒绝激活，整插件失活且 API 404
 
-> 严重级别：P1｜发现：2026-12-27（e2e）｜状态：排查中
+> 严重级别：P1｜发现：2026-12-27（e2e）｜状态：已修 ｜ 审查：agent — fresh-context 对抗复核补测后 PASS（同厂商）｜ 去向：none
 
 ## 抓法
 - 2026-12-27，在 `runtime/e2e/runs/cdp-journeys-*` 隔离 home 上，用 `startProbeService` 真启 DSH 服务，
@@ -61,11 +61,15 @@ classes: [M4, M11]
   投影变成不可达死代码，需明确裁决。
 
 ## 修好定义
-- 值域：`matters.json` absent → 空列表正常；`corrupt` / `unreadable` / `escaped` 重启后
-  host 仍激活、state 200 + `mattersError: true`（或一个明确的可见错误），不得 404 / 悄无声。
-- 表示：同一份损坏文件无论 boot 前损坏还是运行中损坏，都有同一可见错误态。
-- 时序：损坏 → 重启 → 修复文件 → retry/再次刷新可恢复（不需要重启）。
-- 相反证据：`matters-state-projection-invariants.spec.ts` 的运行中损坏断言保持绿；
-  `8713db9` 的「不静默折叠」契约不靠插件失活来实现。
-- 升维：构造期 throw 是所有 fail-closed 站点的同类风险；让 `readValueOrAbsent` 在**启动路径**
-  有显式 catch/降级，比在单一调用点加 try 更合适。
+- 值域：`matters.json` absent → 空列表正常；`corrupt` / `unreadable` / `escaped` 重启后 host 仍激活、state 200 且 `mattersError: true`；`matters` 不冒充完整账本；修复文件后再次 state GET 重新水合并清除 `mattersError`。
+- 表示：同一份损坏文件无论 boot 前损坏还是运行中损坏，都有同一可见错误态；boot 前损坏不得让构造抛错 / 路由 404。
+- 时序：损坏 → 重启 → 修复文件 → 下一次 state 刷新恢复事项列表（无需再重启）；运行中写路由继续 re-read 并 409，不覆盖损坏账本。
+- 相反证据：`tests/host/matters-state-projection-invariants.spec.ts` 的运行中损坏断言保持绿；`8713db9` 的「不静默折叠」契约不靠插件失活来实现；新增 `boots with a corrupt matters ledger, projects mattersError, and recovers after repair (BUG-1099)`。
+- 升维：启动读取与 state 读取共用同一「读取失败投影」策略：cache 置空但不抛，state 以磁盘真实读结果报告 `mattersError`；修复后由 state 读路径重新水合 cache，避免在单一调用点加 try。
+- L1重构：`reloadMattersAndBindings` 不再用会抛的 `readValueOrAbsent`，失败时保留空投影；`handleGetState` 在磁盘 ok 时调用同一 reload 水合，形成「失败可见、修复可恢复」的单一读取 owner。
+
+## 修复关联
+- 改动：`src/host/service.ts` 的 `reloadMattersAndBindings` 对 corrupt / unreadable / escaped 记录告警并置空投影（不再抛）；`src/host/routes/state-and-seat.ts` 在 state 读取时磁盘 ok 即调用同一 reload 水合，损坏期间继续报告 `mattersError`。
+- 红：`pnpm exec tsx checks/test/run.ts tests/host/matters-state-projection-invariants.spec.ts` → 新增 BUG-1099 用例失败（`readValueOrAbsent` 在构造期抛出，harness 起不来）。
+- 绿：同命令 → 2 passed，含 `boots with a corrupt matters ledger, projects mattersError, and recovers after repair (BUG-1099)`（boot 损坏 → state 200 + mattersError → 修文件 → 同进程恢复）。
+- 兄弟面：`tests/host/matters-state-projection-invariants.spec.ts` 运行中损坏用例保持绿；`commitMatter` / `removeMatter` 仍 re-read 并拒绝覆盖损坏账本；测试夹具新增 `seedCabinetFiles` 仅用于 boot 前预埋。

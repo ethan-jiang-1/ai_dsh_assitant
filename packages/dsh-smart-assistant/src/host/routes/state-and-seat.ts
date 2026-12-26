@@ -351,6 +351,10 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const facade = ctx.get('cabinetMemoryWrites')
   if (facade !== undefined) await facade.whenReady()
   const manifest = host.getManifest()
+  const loadedMatters = loadMatters(host.dataDir)
+  const mattersError = loadedMatters.kind !== 'ok' && loadedMatters.kind !== 'absent'
+  // BUG-1099: a repaired ledger must rehydrate the in-memory projection on the next state read.
+  if (loadedMatters.kind === 'ok') host.reloadMattersAndBindings()
   const loadedConflicts = loadConflicts(host.dataDir)
   const conflictsError = loadedConflicts.kind !== 'ok'
   let conflicts: readonly MemoryConflict[] = []
@@ -377,8 +381,6 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const matters = host.getMatters()
   // BUG-1088: a corrupt matters.json must not read as an empty account. `host.getMatters()` is the
   // in-memory projection ([] on a failed reload); the read result is the honest source for the flag.
-  const loadedMatters = loadMatters(host.dataDir)
-  const mattersError = loadedMatters.kind !== 'ok' && loadedMatters.kind !== 'absent'
   const matterSessionIds = new Set(matters.map(m => m.sessionId))
   const boundSessionIds = new Set(
     manifest.seats

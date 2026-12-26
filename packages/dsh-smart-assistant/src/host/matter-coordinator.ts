@@ -148,6 +148,7 @@ export class MatterCoordinator {
   /** Matters created by this tool during the current turn, keyed by the origin session. */
   private readonly turnSiblings = new Map<string, Set<string>>()
   private prevArchivedSids: Set<string>
+  private archiveSyncTail: Promise<void> = Promise.resolve()
 
   constructor(deps: MatterCoordinatorDeps) {
     this.ctx = deps.ctx
@@ -171,16 +172,32 @@ export class MatterCoordinator {
     this.turnSiblings.clear()
   }
 
-  /** Keep `matters.json` synchronized when native workspace shortcuts/menus archive or unarchive a matter session (BUG-224). */
-  onWorkspaceArchiveDomainChanged(): void {
-    const nextArchived = new Set((this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
+  /**
+   * Keep `matters.json` synchronized when native workspace shortcuts/menus archive or unarchive a
+   * matter session (BUG-224). Events are serialized so a fast unarchive can never be overtaken by
+   * an in-flight archive; each run uses the event snapshot when provided because `domain/changed`
+   * is emitted before the registry's own cached state is updated.
+   */
+  onWorkspaceArchiveDomainChanged(archivedSessionIds?: readonly unknown[]): Promise<void> {
+    const run = this.archiveSyncTail.catch(() => undefined).then(() => this.syncWorkspaceArchiveDomain(archivedSessionIds))
+    this.archiveSyncTail = run.catch((err: unknown) => {
+      this.log.warn(`workspace archive sync failed: ${err instanceof Error ? err.message : String(err)}`)
+    })
+    return run
+  }
+
+  private async syncWorkspaceArchiveDomain(providedArchived?: readonly unknown[]): Promise<void> {
+    const nextArchived = new Set((providedArchived ?? this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
     for (const matter of this.ctx.cabinetHost.getMatters()) {
       if (matter.status !== 'archived' && nextArchived.has(matter.sessionId)) {
-        void this.closeAndArchiveMatter(matter.matterId, { skipWorkspaceArchive: true }).catch((err: unknown) => {
+        await this.closeAndArchiveMatter(matter.matterId, {
+          skipWorkspaceArchive: true,
+          requireWorkspaceArchived: true,
+        }).catch((err: unknown) => {
           this.log.warn(`sync archive failed for matter=${matter.matterId}: ${err instanceof Error ? err.message : String(err)}`)
         })
       } else if (matter.status === 'archived' && this.prevArchivedSids.has(matter.sessionId) && !nextArchived.has(matter.sessionId)) {
-        void this.reopenMatter(matter.matterId, { skipWorkspaceUnarchive: true }).catch((err: unknown) => {
+        await this.reopenMatter(matter.matterId, { skipWorkspaceUnarchive: true }).catch((err: unknown) => {
           this.log.warn(`sync reopen failed for matter=${matter.matterId}: ${err instanceof Error ? err.message : String(err)}`)
         })
       }
@@ -1028,7 +1045,10 @@ export class MatterCoordinator {
     return { matter: updated, reused: true }
   }
 
-  async closeAndArchiveMatter(matterId: string, opts?: { readonly skipWorkspaceArchive?: boolean }): Promise<MatterRecord> {
+  async closeAndArchiveMatter(
+    matterId: string,
+    opts?: { readonly skipWorkspaceArchive?: boolean; readonly requireWorkspaceArchived?: boolean },
+  ): Promise<MatterRecord> {
     const host = this.ctx.cabinetHost
     const current = host.getMatterById(matterId)
     if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
@@ -1052,6 +1072,11 @@ export class MatterCoordinator {
       // BUG-752: re-check inside `'matters:all'` after the consolidation await — a concurrent close
       // may have archived it while this call was suspended; committing again would bump updatedAt.
       if (latest.status === 'archived') return { record: latest, didArchive: false }
+      // BUG-1110: a native unarchive that arrived while consolidation was awaiting must win.
+      if (opts?.requireWorkspaceArchived === true) {
+        const archivedNow = new Set((this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
+        if (!archivedNow.has(latest.sessionId)) return { record: latest, didArchive: false }
+      }
       const nextArchived: MatterRecord = {
         ...latest,
         archivedFromStatus: latest.status,
@@ -1085,9 +1110,9 @@ export class MatterCoordinator {
     if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
     if (current.status !== 'archived') return current
     if (opts?.skipWorkspaceUnarchive !== true && typeof this.ctx.get('workspaceRegistry')?.unarchiveSession === 'function') {
-      await this.ctx.workspaceRegistry.unarchiveSession(SessionId(current.sessionId)).catch((err: unknown) => {
-        this.log.warn(`unarchiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
-      })
+      // BUG-1104: never swallow the native unarchive failure — committing a non-archived matter
+      // while the workspace still lists the session archived makes the next state GET re-archive it.
+      await this.ctx.workspaceRegistry.unarchiveSession(SessionId(current.sessionId))
     }
     const latest = host.getMatterById(matterId) ?? current
     if (latest.status !== 'archived') return latest

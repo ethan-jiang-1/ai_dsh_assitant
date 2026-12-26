@@ -30,4 +30,30 @@ describe('matters state projection invariants', () => {
     const corrupt = await corruptRes.json() as { matters?: unknown[]; mattersError?: boolean }
     expect(corrupt.mattersError).toBe(true)
   }, 30_000)
+
+  it('boots with a corrupt matters ledger, projects mattersError, and recovers after repair (BUG-1099)', async () => {
+    const h = await createRealCabinetHarness({
+      reconcileRoster: true,
+      seedCabinetFiles: { 'shared/matters.json': '{"broken": [1,2,' },
+    })
+    harnesses.push(h)
+    expect(h.host).toBeDefined()
+    const first = await handleGetState(h.ctx, h.host, h.roster!)
+    expect(first.status).toBe(200)
+    const firstJson = await first.json() as { matters?: unknown[]; mattersError?: boolean }
+    expect(firstJson.mattersError).toBe(true)
+    expect(firstJson.matters).toEqual([])
+
+    // Repair the ledger; the next state read rehydrates without restarting the host.
+    writeFileSync(join(h.dataDir, 'shared', 'matters.json'), JSON.stringify([{
+      matterId: 'mtr-recovered-1099', title: '修复后恢复', originSessionId: 'chief', sessionId: 'sess-recovered-1099',
+      status: 'turned', createdAt: '2026-12-27T00:00:00.000Z', updatedAt: '2026-12-27T00:00:00.000Z',
+      linkedDispatchIds: [], deliverableDirs: [],
+    }]), 'utf8')
+    const second = await handleGetState(h.ctx, h.host, h.roster!)
+    expect(second.status).toBe(200)
+    const secondJson = await second.json() as { matters?: Array<{ matterId: string }>; mattersError?: boolean }
+    expect(secondJson.mattersError).toBeUndefined()
+    expect(secondJson.matters?.map(m => m.matterId)).toEqual(['mtr-recovered-1099'])
+  }, 60_000)
 })

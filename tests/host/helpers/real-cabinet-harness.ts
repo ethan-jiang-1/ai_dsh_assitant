@@ -131,6 +131,8 @@ export interface RealCabinetHarnessOptions {
   readonly confidentialSeed?: { readonly relPath: string; readonly content: string }
   /** Optional files written under `<storageRoot>` before `StorageJson` / `ScheduleService` mount (e.g. v1 schedule.json). */
   readonly seedStorageFiles?: Record<string, string>
+  /** Optional files written under `<cabinetHome>` before cabinet-host mounts (e.g. corrupt ledgers). */
+  readonly seedCabinetFiles?: Record<string, string>
   /** Optional DNS lookup override passed to `cabinetHost` for Layer 2 SSRF tests. */
   readonly ssrfLookup?: (hostname: string) => Promise<readonly string[]>
   /** Optional per-turn Ring-2 circuit breaker threshold overrides passed to `cabinetHost`. */
@@ -443,6 +445,13 @@ export async function createRealCabinetHarness(
   }
   mkdirSync(sessionsRoot, { recursive: true })
   mkdirSync(replayRoot, { recursive: true })
+  if (options.seedCabinetFiles !== undefined) {
+    for (const [relName, content] of Object.entries(options.seedCabinetFiles)) {
+      const target = join(dataDir, relName)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, content, 'utf8')
+    }
+  }
 
   const savedEnv = {
     DSH_HOME: process.env.DSH_HOME,

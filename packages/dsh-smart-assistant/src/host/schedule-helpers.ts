@@ -116,9 +116,12 @@ export async function createScheduleForSession(
 export async function deleteScheduleById(
   schedSvc: Pick<ScheduleService, 'edit'>,
   id: string,
-): Promise<{ readonly deleted: boolean }> {
+): Promise<{ readonly deleted: boolean; readonly notFound: boolean }> {
   const res = await schedSvc.edit({ id: ScheduleId(id), action: 'delete' })
-  return { deleted: 'deleted' in res &&  res.deleted }
+  return {
+    deleted: 'deleted' in res && res.deleted,
+    notFound: 'code' in res && res.code === 'schedule_not_found',
+  }
 }
 
 /** Atomically retarget an existing Host schedule to `toSessionId` while preserving ScheduleId & history. */

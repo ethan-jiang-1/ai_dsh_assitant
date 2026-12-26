@@ -214,11 +214,11 @@ export class SeatLifecycleCoordinator {
    * Unarchive any active enabled seat session that was archived externally at runtime
    * (e.g. via leaked native shortcuts / IPC), preventing permanent primary/seat lockout (BUG-396).
    */
-  async healProtectedArchivedSeats(): Promise<void> {
+  async healProtectedArchivedSeats(archivedSessionIds?: readonly unknown[]): Promise<void> {
     if (this.relocateInFlight !== undefined) return
     const wsReg = this.ctx.get('workspaceRegistry')
     if (wsReg === undefined) return
-    const archived = new Set(wsReg.archivedSessionIds.map(String))
+    const archived = new Set((archivedSessionIds ?? wsReg.archivedSessionIds).map(String))
     if (archived.size === 0) return
     const manifest = this.ctx.cabinetHost.getManifest()
     const primaryId = resolvePrimarySeat(manifest)?.id

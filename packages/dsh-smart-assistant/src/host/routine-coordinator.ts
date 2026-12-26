@@ -710,25 +710,32 @@ export class RoutineCoordinator {
   async deleteRoutine(id: string): Promise<boolean> {
     const host = this.ctx.cabinetHost
     return host.withBrainWriteLock('routines:sync', async () => {
-      const removed = await host.withBrainWriteLock('routines:all', () => {
-        const list = this.loadRoutinesOrThrow()
-        const target = list.find(r => r.id === id)
-        if (target === undefined) return undefined
-        saveRoutines(host.dataDir, list.filter(r => r.id !== id))
-        return target
-      })
-      if (removed === undefined) return false
-      if (removed.scheduleId !== undefined) {
+      const target = await host.withBrainWriteLock('routines:all', () => this.loadRoutinesOrThrow().find(r => r.id === id))
+      if (target === undefined) return false
+      if (target.scheduleId !== undefined) {
         const schedSvc = this.ctx.get('schedule')
         if (schedSvc !== undefined && typeof schedSvc.edit === 'function') {
           try {
-            await deleteScheduleById(schedSvc, removed.scheduleId)
+            const res = await deleteScheduleById(schedSvc, target.scheduleId)
+            if (!res.deleted && !res.notFound) {
+              this.log.warn(`failed to delete native schedule ${target.scheduleId} for routine ${id}: delete was not confirmed`)
+              throw new CabinetDomainError('CONFLICT', 409, `无法删除例程「${target.title}」：底层定时服务未确认删除，例程记录已保留，可稍后重试。`)
+            }
           } catch (err) {
-            this.log.warn(`failed to delete native schedule ${removed.scheduleId} for routine ${id}: ${err instanceof Error ? err.message : String(err)}`)
+            if (err instanceof CabinetDomainError) throw err
+            this.log.warn(`failed to delete native schedule ${target.scheduleId} for routine ${id}: ${err instanceof Error ? err.message : String(err)}`)
+            throw new CabinetDomainError('CONFLICT', 409, `无法删除例程「${target.title}」：底层定时服务删除失败，例程记录已保留，可稍后重试。`)
           }
         }
       }
-      return true
+      let removed = false
+      await host.withBrainWriteLock('routines:all', () => {
+        const list = this.loadRoutinesOrThrow()
+        if (!list.some(r => r.id === id)) return
+        saveRoutines(host.dataDir, list.filter(r => r.id !== id))
+        removed = true
+      })
+      return removed
     })
   }
 

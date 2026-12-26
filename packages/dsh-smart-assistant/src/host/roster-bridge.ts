@@ -71,6 +71,13 @@ export interface CabinetRosterOptions {
   readonly inboxDebounceMs?: number
 }
 
+/** Extract the archived-session snapshot from a workspace `domain/changed` payload. */
+function archivedSessionIdsFromDomainValue(value: unknown): readonly string[] | undefined {
+  if (value === null || typeof value !== 'object' || !('archivedSessionIds' in value)) return undefined
+  const raw = value.archivedSessionIds
+  return Array.isArray(raw) ? raw.map(String) : undefined
+}
+
 /**
  * Web-only Cordis facade (`ctx.cabinetRoster`) coordinating routines, seat lifecycle,
  * dedicated matters, and cross-seat specialist dispatches.
@@ -155,8 +162,9 @@ export class CabinetRosterService extends Service {
     if (typeof ctx.on === 'function') {
       ctx.on('domain/changed', (change) => {
         if (change.domain !== 'workspace' || change.table !== '' || change.operation !== 'put') return
-        this.matters.onWorkspaceArchiveDomainChanged()
-        void this.seats.healProtectedArchivedSeats()
+        const archivedSessionIds = archivedSessionIdsFromDomainValue(change.value)
+        void this.matters.onWorkspaceArchiveDomainChanged(archivedSessionIds)
+        void this.seats.healProtectedArchivedSeats(archivedSessionIds)
       })
       ctx.on('workspace/session-archived', ({ sessionId }) => {
         this.matters.consolidateArchivedTopic(String(sessionId))
@@ -699,7 +707,10 @@ export class CabinetRosterService extends Service {
    * @param opts - Optional flags controlling native workspace archive sync.
    * @returns Archived `MatterRecord`.
    */
-  closeAndArchiveMatter(matterId: string, opts?: { readonly skipWorkspaceArchive?: boolean }): Promise<MatterRecord> {
+  closeAndArchiveMatter(
+    matterId: string,
+    opts?: { readonly skipWorkspaceArchive?: boolean; readonly requireWorkspaceArchived?: boolean },
+  ): Promise<MatterRecord> {
     return this.matters.closeAndArchiveMatter(matterId, opts)
   }
 

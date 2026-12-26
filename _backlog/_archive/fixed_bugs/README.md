@@ -382,6 +382,10 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1106](BUG-1106-seat-draft-rebase-loses-concurrent-edit.md) | manifest.revision 变化只把 draft.baseRevision 改成新值并保留旧字段；保存用新 revision 通过 optimistic lock | 2026-12-27 |
 | [BUG-1113](BUG-1113-seat-edit-wipes-routing-cannothandle-typicaloutputs.md) | 客户端只从草稿 whenToConsult 重建 routing（只含该字段），还总是发送 routing；host 按整块替换 parseRoutingContract，其它路由字段丢失且 UI 无字段可恢复 | 2026-12-27 |
 | [BUG-1119](BUG-1119-seat-disable-allowed-while-busy.md) | toggle-disabled 分支无 isSeatBusy 校验（update 的安全边界改与 rotate 都有）；停用后已有任务照跑，UI 说「从调度中移除」 | 2026-12-27 |
+| [BUG-1099](BUG-1099-matters-corrupt-startup-kills-cabinet-host.md) | readValueOrAbsent 在启动的 reloadMattersAndBindings 抛出；插件激活失败，上一轮加的 mattersError 提示不可达 | 2026-12-27 |
+| [BUG-1101](BUG-1101-delete-routine-ignores-native-schedule-delete-failure.md) | deleteRoutine 先删 routines.json，随后 catch 忽略 schedule.edit(delete) 的 throw/deleted:false 并返回 true | 2026-12-27 |
+| [BUG-1104](BUG-1104-reopen-swallows-unarchive-failure.md) | reopenMatterLocked catch 后继续提交非 archived 状态；state GET 的 reconcileActiveMatters 看到仍 archived 的 session 再归档回来 | 2026-12-27 |
+| [BUG-1110](BUG-1110-native-archive-unarchive-race-rearchives-matter.md) | onWorkspaceArchiveDomainChanged 在读 prevArchivedSids 时提前推进；unarchive 在 consolidation 窗口内不会触发 reopen，pending close 之后仍写 archived | 2026-12-27 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

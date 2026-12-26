@@ -41,7 +41,6 @@ import {
   loadHomePackManifest,
   loadHomeToolPolicies,
   loadMatters,
-  readValueOrAbsent,
   readValueOrUndefined,
   matchKnowledgeCollectionPath,
   resolveBlueprintPackLocation,
@@ -622,9 +621,19 @@ export class CabinetHostService extends Service {
     return true
   }
 
-  private reloadMattersAndBindings(): void {
+  /**
+   * Reload the persisted matters projection and its subagent bindings.
+   * A corrupt / unreadable ledger must not deactivate the plugin at boot: it projects as an empty
+   * cache while `/api/cabinet.state` reports `mattersError`, and a later read after repair rehydrates.
+   */
+  reloadMattersAndBindings(): void {
     const loaded = loadMatters(this.dataDir)
-    this.mattersCache = readValueOrAbsent(loaded, [])
+    if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
+      cabinetLogger(this.ctx, 'host').warn(
+        `matters.json is ${loaded.kind}; continuing with an empty matters projection until repaired (state reports mattersError).`,
+      )
+    }
+    this.mattersCache = loaded.kind === 'ok' ? loaded.value : []
     for (const m of this.mattersCache) {
       if (m.specialistChildren === undefined) continue
       for (const [seatId, cid] of Object.entries(m.specialistChildren)) {
