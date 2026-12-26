@@ -8,7 +8,6 @@
 |---|---|---|---|
 | [261227-health-audit-gap-closure](261227-health-audit-gap-closure.md) | Task | 待落地 | 关闭 15 维体检确认的 Gate 假绿、fail-open、类型逃避、复发熔断与 L4 证据 gap |
 | [261227-ui-e2e-story-exploration](261227-ui-e2e-story-exploration.md) | Task | 待落地 | 界面调整后的 Story Charter E2E 探索、≥20 张 P0/P1 真缺陷卡与测试资产沉淀 |
-| [261227-bug-batch-remediation](261227-bug-batch-remediation.md) | Task | 待落地 | 活跃缺陷 BUG-1098..1120 按共享机制分五批修复、回归与归档 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
