@@ -42,7 +42,7 @@ opened: 2026-12-27
 |---|---|---|---|
 | B1 · 席位/名册一致性 | BUG-1100, BUG-1106, BUG-1113, BUG-1119 | 已完成 | 4 张卡已归档；边界 spec 25 passed；fresh-context 对抗复核补测后 PASS；`pnpm check` 全绿（1659 passed，verify 17/17）；详见各卡「修复关联」 |
 | B2 · 宿主生命周期 fail-closed | BUG-1099, BUG-1101, BUG-1104, BUG-1110 | 已完成 | 4 张卡已归档；边界 spec 30 passed，sibling host specs 18 passed，host lane 403 passed；fresh-context 对抗复核补测后 PASS；`pnpm check` 全绿（1665 passed，verify 17/17）；详见各卡「修复关联」 |
-| B3 · DREAM 与记忆状态机 | BUG-1098, BUG-1102, BUG-1103, BUG-1107, BUG-1116 | 已完成 | 5 张卡已归档；5 个 B3 spec 文件 71 passed，sibling client/host 复核通过；fresh-context 对抗复核补测后 PASS；`pnpm check` 待 pin/手册刷新后复跑；详见各卡「修复关联」 |
+| B3 · DREAM 与记忆状态机 | BUG-1098, BUG-1102, BUG-1103, BUG-1107, BUG-1116 | 已完成 | 5 张卡已归档；5 个 B3 spec 文件 71 passed，sibling client/host 复核通过；fresh-context 对抗复核补测后 PASS；`pnpm check` 全绿（1673 passed，verify 17/17）；详见各卡「修复关联」 |
 | B4 · 阅读器与客户端异步反馈 | BUG-1108, BUG-1114, BUG-1115, BUG-1117 | 待推进 | |
 | B5 · 客户端面板交互与搬家 | BUG-1105, BUG-1109, BUG-1118, BUG-1120 | 待推进 | |
 | B6 · 收口复验 | 全量 `pnpm check` / `pnpm verify`，活跃 bugs 清零与索引一致 | 待推进 | |
