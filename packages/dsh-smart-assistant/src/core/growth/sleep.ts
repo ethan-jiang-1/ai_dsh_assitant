@@ -25,6 +25,9 @@ import {
   MAX_SKILL_DESCRIPTION_CHARS,
   slugifySkillName,
   type GrowthProposalRecord,
+  type PruneGrowthProposalRecord,
+  type RuleGrowthProposalRecord,
+  type SkillGrowthProposalRecord,
 } from './proposals.ts'
 import type { GrowthTelemetryStore } from './telemetry.ts'
 
@@ -86,12 +89,15 @@ function jaccardSimilarity(a: ReadonlySet<string>, b: ReadonlySet<string>): numb
   return union === 0 ? 0 : inter / union
 }
 
+function proposalKeyMatch(p: GrowthProposalRecord, key: string): boolean {
+  if (p.title === key) return true
+  if ((p.kind === 'skill' || p.kind === 'prune') && p.skillSlug === key) return true
+  if ((p.kind === 'rule' || p.kind === 'prune') && p.targetFile === key) return true
+  return false
+}
+
 function alreadyProposedKey(proposals: readonly GrowthProposalRecord[], kind: string, origin: string, key: string): boolean {
-  return proposals.some(p =>
-    p.kind === kind
-    && p.origin === origin
-    && (p.skillSlug === key || p.targetFile === key || p.title === key),
-  )
+  return proposals.some(p => p.kind === kind && p.origin === origin && proposalKeyMatch(p, key))
 }
 
 const ALLOWED_ESCALATION_SOURCE_KINDS = new Set(['user_chat', 'pin', 'manual_edit'])
@@ -101,7 +107,7 @@ const ALLOWED_ESCALATION_SOURCE_KINDS = new Set(['user_chat', 'pin', 'manual_edi
  * observed across `>= 2` distinct sessions into one `pending` skill draft.
  * Strictly excludes model-synthesized / reflection / DREAM-originated memories (`BUG-977`).
  */
-export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readonly GrowthProposalRecord[] {
+export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readonly SkillGrowthProposalRecord[] {
   const nowIso = input.nowIso ?? new Date().toISOString()
   const samples: SleepCorrectionSample[] = []
   for (const mp of input.memoryProposals) {
@@ -130,7 +136,7 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
 
   const tokenized = samples.map(s => ({ sample: s, tokens: new Set(tokenizeLexical(s.text)) }))
   const used = new Set<number>()
-  const out: GrowthProposalRecord[] = []
+  const out: SkillGrowthProposalRecord[] = []
   const existingSlugs = new Set(input.existingSkills.map(s => s.slug))
 
   for (let i = 0; i < tokenized.length; i += 1) {
@@ -213,9 +219,9 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
  * Job 2: Anti-pattern skill patching — when an existing learned skill receives `>= 2` negative
  * feedback marks ("这次不该用"), draft a targeted `+ Known Failure Mode` patch instead of a new skill.
  */
-export function analyzeAntiPatternPatches(input: SleepSynthesisInput): readonly GrowthProposalRecord[] {
+export function analyzeAntiPatternPatches(input: SleepSynthesisInput): readonly SkillGrowthProposalRecord[] {
   const nowIso = input.nowIso ?? new Date().toISOString()
-  const out: GrowthProposalRecord[] = []
+  const out: SkillGrowthProposalRecord[] = []
   for (const sk of input.existingSkills) {
     if (sk.scope === 'bundled') continue
     const stat = input.telemetry.skills[sk.slug]
@@ -248,11 +254,11 @@ export function analyzeAntiPatternPatches(input: SleepSynthesisInput): readonly 
  * Job 3: Active pruning — flag stale learned skills (`>= staleDays` days without hits) or
  * heavily downvoted skills (`negativeCount >= 3 && negativeCount >= hits`) for retirement.
  */
-export function analyzeActivePruning(input: SleepSynthesisInput): readonly GrowthProposalRecord[] {
+export function analyzeActivePruning(input: SleepSynthesisInput): readonly PruneGrowthProposalRecord[] {
   const nowIso = input.nowIso ?? new Date().toISOString()
   const nowMs = Date.parse(nowIso)
   const staleMs = (input.staleDays ?? 60) * DAY_MS
-  const out: GrowthProposalRecord[] = []
+  const out: PruneGrowthProposalRecord[] = []
 
   for (const sk of input.existingSkills) {
     if (sk.scope === 'bundled') continue
@@ -300,7 +306,8 @@ export function runSleepSynthesis(input: SleepSynthesisInput): readonly GrowthPr
   const seen = new Set<string>()
   const deduped: GrowthProposalRecord[] = []
   for (const item of combined) {
-    const sig = `${item.kind}:${item.origin}:${item.skillSlug ?? item.title}`
+    const slug = item.kind === 'skill' || item.kind === 'prune' ? item.skillSlug : undefined
+    const sig = `${item.kind}:${item.origin}:${slug ?? item.title}`
     if (seen.has(sig)) continue
     seen.add(sig)
     deduped.push(item)
@@ -351,7 +358,7 @@ export function detectCrossSeatAlignmentIssues(
   seatMemories: readonly SleepSeatMemorySnapshot[],
   existingProposals: readonly GrowthProposalRecord[],
   nowIso = new Date().toISOString(),
-): readonly GrowthProposalRecord[] {
+): readonly RuleGrowthProposalRecord[] {
   const eligible = seatMemories.filter(snap => snap.preset !== 'cabinet-sealed' && snap.clearance !== 'confidential')
   if (eligible.length < 2) return []
   const byKey = new Map<string, ParsedMetricClaim[]>()
@@ -363,7 +370,7 @@ export function detectCrossSeatAlignmentIssues(
       byKey.set(k, bucket)
     }
   }
-  const out: GrowthProposalRecord[] = []
+  const out: RuleGrowthProposalRecord[] = []
   for (const [k, list] of byKey) {
     const bySeat = new Map<string, ParsedMetricClaim>()
     for (const c of list) bySeat.set(c.seatId, c)

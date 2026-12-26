@@ -7,15 +7,15 @@
  *
  * @module src/core/growth/lifecycle
  */
-import type { GrowthAction, GrowthProposalKind, GrowthProposalRecord } from '../types.ts'
+import type { GrowthAction, GrowthProposalRecord } from '../types.ts'
 
 export type { GrowthAction }
 
 /** Kinds whose `confirm` writes something; every other kind can only be dismissed. */
-const CONFIRMABLE_GROWTH_KINDS: ReadonlySet<GrowthProposalKind> = new Set(['skill', 'knowledge', 'prune', 'rule'])
+const CONFIRMABLE_GROWTH_KINDS: ReadonlySet<string> = new Set(['skill', 'knowledge', 'prune', 'rule'])
 
 /** Kinds the server can undo after they went live (`knowledge` is already filed into the library). */
-const REVERTABLE_GROWTH_KINDS: ReadonlySet<GrowthProposalKind> = new Set(['skill', 'prune', 'rule'])
+const REVERTABLE_GROWTH_KINDS: ReadonlySet<string> = new Set(['skill', 'prune', 'rule'])
 
 /**
  * The ONE answer to "which lifecycle actions is this proposal eligible for?" (BUG-667).

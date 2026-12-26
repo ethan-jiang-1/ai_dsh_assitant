@@ -482,8 +482,8 @@ export class SeatLifecycleCoordinator {
         packageDir: host.packageDir,
         dataDir: host.dataDir,
       })
-      if (!check.ok || check.canonicalPath === undefined) {
-        throw new Error(check.error ?? `Invalid desk directory: ${destDir}`)
+      if (!check.ok) {
+        throw new Error(check.error)
       }
       ensureWorkspaceDirectory(check.canonicalPath)
       ensureDeskBoundaryMarker(check.canonicalPath)
@@ -566,8 +566,8 @@ export class SeatLifecycleCoordinator {
       packageDir: host.packageDir,
       dataDir: host.dataDir,
     })
-    if (!check.ok || check.canonicalPath === undefined) {
-      throw new Error(check.error ?? `Invalid desk directory: ${newDeskDir}`)
+    if (!check.ok) {
+      throw new Error(check.error)
     }
     const canonicalPath = check.canonicalPath
     const currentDesk = validateDeskDir(host.deskDir, {

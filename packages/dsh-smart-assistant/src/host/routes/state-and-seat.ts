@@ -951,7 +951,7 @@ export async function handlePostDesk(host: CabinetHostService, roster: CabinetRo
     return jsonRes(validation)
   }
   if (body.action === 'relocate') {
-    if (!validation.ok) return jsonRes({ ok: false, error: validation.error ?? 'Invalid desk directory.', errorCode: validation.errorCode, ...(validation.forbiddenReason !== undefined ? { forbiddenReason: validation.forbiddenReason } : {}), warnings: validation.warnings }, 422)
+    if (!validation.ok) return jsonRes({ ok: false, error: validation.error, errorCode: validation.errorCode, ...(validation.errorCode === 'forbidden_root' ? { forbiddenReason: validation.forbiddenReason } : {}), warnings: validation.warnings }, 422)
     const current = validateDeskDir(host.deskDir, {
       dshHome: host.dshHome, userHome: host.userHome, packageDir: host.packageDir, dataDir: host.dataDir,
     })
@@ -959,7 +959,7 @@ export async function handlePostDesk(host: CabinetHostService, roster: CabinetRo
       return jsonRes({ ok: true, noop: true, deskDir: host.deskDir, message: '工作台已经是该目录，未做任何搬移。', outcomes: [], manifest: host.getManifest() })
     }
     try {
-      const outcomes = await roster.relocateDeskDir(validation.canonicalPath ?? target)
+      const outcomes = await roster.relocateDeskDir(validation.canonicalPath)
       const migration = roster.getLastDeskMigration()
       return jsonRes({
         ok: true,

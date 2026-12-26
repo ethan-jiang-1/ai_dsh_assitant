@@ -321,7 +321,7 @@ describe('Round-4 R5 host: sleep never reads cabinet-sealed private skills (BUG-
     const growth = new CabinetGrowthCoordinator(h.ctx, h.host)
     disposers.push(() => { growth.dispose() })
     const generated = await growth.runSleepCycle()
-    expect(generated.map(g => g.skillSlug)).toEqual([sharedSlug])
+    expect(generated.map(g => (g.kind === 'skill' || g.kind === 'prune' ? g.skillSlug : undefined))).toEqual([sharedSlug])
     expect(JSON.stringify(generated)).not.toContain(SEALED_SECRET)
   })
 
@@ -357,7 +357,7 @@ describe('Round-4 R5 host: sleep never reads cabinet-sealed private skills (BUG-
       '',
     ].join('\n'), 'utf8')
     const generated = await growth.runSleepCycle()
-    expect(generated.some(g => g.skillSlug === slug)).toBe(true)
+    expect(generated.some(g => (g.kind === 'skill' || g.kind === 'prune') && g.skillSlug === slug)).toBe(true)
   })
 })
 
@@ -412,6 +412,8 @@ describe('Round-4 R5 host: pending knowledge confirm keeps supersede (BUG-809)',
     expect(existsSync(join(dir, 'quarterly-report.md'))).toBe(false)
     expect(readdirSync(dir)).toContain('quarterly-report-v2.md')
     expect(existsSync(join(dir, '.archive'))).toBe(true)
+    expect(confirmed.record.kind).toBe('knowledge')
+    if (confirmed.record.kind !== 'knowledge') return
     expect(confirmed.record.supersededRelPath).toBe('quarterly-report.md')
     expect(confirmed.record.archivedRelPath).toBeDefined()
     expect(confirmed.record.archivedRelPath?.includes('.archive/')).toBe(true)
@@ -426,6 +428,8 @@ describe('Round-4 R5 host: pending knowledge confirm keeps supersede (BUG-809)',
     if (!confirmed.ok) return
     expect(existsSync(join(dir, 'quarterly-report.md'))).toBe(true)
     expect(existsSync(join(dir, '.archive'))).toBe(false)
+    expect(confirmed.record.kind).toBe('knowledge')
+    if (confirmed.record.kind !== 'knowledge') return
     expect(confirmed.record.supersededRelPath).toBeUndefined()
     expect(confirmed.record.archivedRelPath).toBeUndefined()
   })
@@ -521,7 +525,7 @@ describe('Round-4 R5 host: coalesced auto pending re-evaluates due gate (BUG-810
 
     const r = await h.dream.requestDream('idle')
     expect(r.skipped).toBe(true)
-    expect(r.reason).toBe('fingerprint_unchanged')
+    expect(r.ok ? r.reason : undefined).toBe('fingerprint_unchanged')
     expect(h.llmCalls).toHaveLength(1)
     const after = loadDreamState(h.dataDir)
     expect(after.kind).toBe('ok')
@@ -578,7 +582,7 @@ describe('Round-4 R5 host: invalid DREAM output does not advance the source wate
 
     const r3 = await h.dream.requestDream('manual')
     expect(r3.skipped).toBe(true)
-    expect(r3.reason).toBe('unchanged_since_last_run')
+    expect(r3.ok ? r3.reason : undefined).toBe('unchanged_since_last_run')
   })
 
   it('representation: empty, non-JSON and operations-less outputs all keep the watermark while valid JSON advances it', async () => {
@@ -611,7 +615,7 @@ describe('Round-4 R5 host: invalid DREAM output does not advance the source wate
 
     const idle = await h.dream.requestDream('idle')
     expect(idle.skipped).toBe(true)
-    expect(idle.reason).toBe('auto_cooldown_24h')
+    expect(idle.ok ? idle.reason : undefined).toBe('auto_cooldown_24h')
     expect(h.llmCalls).toHaveLength(1)
 
     const st = loadDreamState(h.dataDir)
@@ -663,7 +667,7 @@ describe('Round-4 R5 host: invalid DREAM output does not advance the source wate
 
     const resumed = await h.dream.requestDream('manual', { force: true })
     expect(resumed.started).toBe(true)
-    expect(resumed.reason).toBe('resumed_from_staging')
+    expect(resumed.ok ? resumed.reason : undefined).toBe('resumed_from_staging')
     await resumed.runPromise
 
     const s = loadDreamState(h.dataDir)

@@ -169,7 +169,8 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     recordGrowthHit(dir, 'skills', 'cashflow-stress-test')
     recordGrowthNegativeFeedback(dir, 'skills', 'cashflow-stress-test', 'Not applicable to HR memo')
     const g1 = toggleGoldenDeliverable(dir, { dir: '2026-12-06-q4-cashflow', title: 'Q4 Cashflow' })
-    expect(g1.marked).toBe(true)
+    expect(g1.kind).toBe('ok')
+    expect(g1.kind === 'ok' ? g1.value.marked : undefined).toBe(true)
 
     const loaded = loadGrowthTelemetry(dir)
     expect(loaded.skills['cashflow-stress-test']?.hits).toBe(2)
@@ -177,7 +178,8 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     expect(loaded.goldenDeliverables.length).toBe(1)
 
     const g2 = toggleGoldenDeliverable(dir, { dir: '2026-12-06-q4-cashflow', title: 'Q4 Cashflow' })
-    expect(g2.marked).toBe(false)
+    expect(g2.kind).toBe('ok')
+    expect(g2.kind === 'ok' ? g2.value.marked : undefined).toBe(false)
     expect(loadGrowthTelemetry(dir).goldenDeliverables.length).toBe(0)
 
     // BUG-928: corrupt JSON or array-shaped telemetry returns corrupt & refuses destructive overwrite.
@@ -185,13 +187,15 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     mkdirSync(join(corruptDir, 'shared'), { recursive: true })
     writeFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), '{bad', 'utf8')
     expect(readGrowthTelemetry(corruptDir).kind).toBe('corrupt')
-    recordGrowthHit(corruptDir, 'skills', 'foo')
+    expect(recordGrowthHit(corruptDir, 'skills', 'foo').kind).toBe('corrupt')
+    expect(recordGrowthNegativeFeedback(corruptDir, 'skills', 'foo', 'bad').kind).toBe('corrupt')
+    expect(recordKnowledgeGap(corruptDir, 'missing topic').kind).toBe('corrupt')
     expect(readFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), 'utf8')).toBe('{bad')
     writeFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), '[]', 'utf8')
     expect(readGrowthTelemetry(corruptDir).kind).toBe('corrupt')
     writeFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), JSON.stringify({ schemaVersion: 1, skills: [] }), 'utf8')
     expect(readGrowthTelemetry(corruptDir).kind).toBe('corrupt')
-    expect(toggleGoldenDeliverable(corruptDir, { dir: 'd1', title: 't1' }).marked).toBe(false)
+    expect(toggleGoldenDeliverable(corruptDir, { dir: 'd1', title: 't1' }).kind).toBe('corrupt')
     expect(readFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), 'utf8')).toContain('"skills":[]')
   })
 

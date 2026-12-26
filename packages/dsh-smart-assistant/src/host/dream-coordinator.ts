@@ -83,17 +83,42 @@ export interface DreamCoordinatorOptions {
 }
 
 /** Immediate outcome returned when scheduling or triggering a DREAM run. */
-export interface DreamRequestOutcome {
-  readonly ok: boolean
-  readonly started?: boolean
-  readonly queued?: boolean
-  readonly skipped?: boolean
-  readonly runId?: string
-  readonly reason?: string
-  readonly errorCode?: DreamErrorCode
-  readonly error?: string
-  readonly runPromise?: Promise<DreamRunRecord | undefined>
-}
+export type DreamRequestOutcome =
+  | {
+    readonly ok: true
+    readonly started: true
+    readonly queued?: undefined
+    readonly skipped?: undefined
+    readonly runId: string
+    readonly reason: string
+    readonly runPromise: Promise<DreamRunRecord | undefined>
+  }
+  | {
+    readonly ok: true
+    readonly queued: true
+    readonly started?: undefined
+    readonly skipped?: undefined
+    readonly runId?: string
+    readonly reason: string
+    readonly runPromise: Promise<DreamRunRecord | undefined>
+  }
+  | {
+    readonly ok: true
+    readonly skipped: true
+    readonly started?: undefined
+    readonly queued?: undefined
+    readonly reason: string
+    readonly runPromise?: undefined
+  }
+  | {
+    readonly ok: false
+    readonly started?: undefined
+    readonly queued?: undefined
+    readonly skipped?: undefined
+    readonly errorCode: DreamErrorCode
+    readonly error: string
+    readonly runPromise?: undefined
+  }
 
 interface GatheredDreamInputs {
   readonly userMd: string

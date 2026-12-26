@@ -62,7 +62,7 @@ function scanTurnGrowth(snap: unknown, turnNum: number): TurnGrowthScan {
 
 function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; proposal: GrowthProposalView }): ReactElement {
   const [lang, t] = useT()
-  const [bodyDraft, setBodyDraft] = useState(proposal.skillBody ?? '')
+  const [bodyDraft, setBodyDraft] = useState(proposal.kind === 'skill' ? (proposal.skillBody ?? '') : '')
   const [revertArm, setRevertArm] = useState(false)
   const [riskOpen, setRiskOpen] = useState(false)
   const [riskAck, setRiskAck] = useState(false)

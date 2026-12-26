@@ -202,8 +202,6 @@ export function sameTimeZone(left: string | undefined, right: string | undefined
   }
 }
 
-type RoutineScheduleField = Exclude<keyof RoutineScheduleSpec, 'kind'>
-
 /** Parse `HH:mm[:ss[.SSS]]` into milliseconds since midnight (BUG-859 numeric time comparison). */
 function clockTimeToMs(raw: string): number | undefined {
   const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d{1,3}))?)?$/u.exec(raw.trim())
@@ -212,48 +210,26 @@ function clockTimeToMs(raw: string): number | undefined {
   return ((Number(match[1]) * 60 + Number(match[2])) * 60 + Number(match[3] ?? '0')) * 1000 + Number(ms)
 }
 
-const ROUTINE_SCHEDULE_FIELD_MATCHERS: {
-  readonly [K in RoutineScheduleField]: (row: LiveRoutineScheduleRow, sched: RoutineScheduleSpec) => boolean
-} = {
-  time: (row, sched) => {
-    if (row.time === undefined || row.time === '') return true
-    const expectedTime = sched.time ?? ''
-    const actual = clockTimeToMs(row.time)
-    const expected = clockTimeToMs(expectedTime)
-    if (actual !== undefined && expected !== undefined) return actual === expected
-    // Fallback for any non-canonical spelling: keep the historical string normalization.
-    const norm = (t: string): string => normalizeClockTime(t.replace(/\.000$/u, ''))
-    return norm(row.time) === norm(expectedTime)
-  },
-  weekdays: (row, sched) => {
-    if (row.weekdays === undefined) return true
-    const a = [...new Set(row.weekdays)].sort((x, y) => x - y).join(',')
-    const b = [...new Set(sched.weekdays ?? [])].sort((x, y) => x - y).join(',')
-    return a === b
-  },
-  expression: (row, sched) => row.expression === undefined || row.expression === sched.expression,
-  timeZone: (row, sched) => row.timeZone === undefined || sameTimeZone(row.timeZone, sched.timeZone),
+function matchClockTime(rowTime: string | undefined, expectedTime: string): boolean {
+  if (rowTime === undefined || rowTime === '') return true
+  const actual = clockTimeToMs(rowTime)
+  const expected = clockTimeToMs(expectedTime)
+  if (actual !== undefined && expected !== undefined) return actual === expected
+  const norm = (t: string): string => normalizeClockTime(t.replace(/\.000$/u, ''))
+  return norm(rowTime) === norm(expectedTime)
 }
 
-function scheduleFieldsForKind(kind: RoutineScheduleSpec['kind']): readonly RoutineScheduleField[] {
-  switch (kind) {
-    case 'daily':
-      return ['time', 'timeZone']
-    case 'weekly':
-      return ['time', 'weekdays', 'timeZone']
-    case 'cron':
-      return ['expression', 'timeZone']
-    default: {
-      const _exhaustive: never = kind
-      return _exhaustive
-    }
-  }
+function matchWeekdays(rowWeekdays: readonly number[] | undefined, expectedWeekdays: readonly number[]): boolean {
+  if (rowWeekdays === undefined) return true
+  const a = [...new Set(rowWeekdays)].sort((x, y) => x - y).join(',')
+  const b = [...new Set(expectedWeekdays)].sort((x, y) => x - y).join(',')
+  return a === b
 }
 
 /**
  * Decide whether a live native scheduler row still matches a declarative {@link RoutineSpec}.
- * Every optional field of {@link RoutineScheduleSpec} is accounted for via a compile-time
- * exhaustive matcher table so newly added schedule fields cannot be silently skipped.
+ * Dispatches exhaustively on the discriminated {@link RoutineScheduleSpec} union so every
+ * schedule variant's required fields are checked directly without optional fallbacks.
  *
  * @param row - Live native schedule snapshot.
  * @param routine - Declarative routine specification.
@@ -267,7 +243,19 @@ export function routineScheduleMatchesSpec(
   if (sched === undefined) return false
   if (row.prompt !== undefined && row.prompt !== routine.prompt) return false
   if (row.kind !== undefined && row.kind !== sched.kind) return false
-  return scheduleFieldsForKind(sched.kind).every(field => ROUTINE_SCHEDULE_FIELD_MATCHERS[field](row, sched))
+  if (row.timeZone !== undefined && !sameTimeZone(row.timeZone, sched.timeZone)) return false
+  switch (sched.kind) {
+    case 'daily':
+      return matchClockTime(row.time, sched.time)
+    case 'weekly':
+      return matchClockTime(row.time, sched.time) && matchWeekdays(row.weekdays, sched.weekdays)
+    case 'cron':
+      return row.expression === undefined || row.expression === sched.expression
+    default: {
+      const _exhaustive: never = sched
+      return _exhaustive
+    }
+  }
 }
 
 /** Convert a declarative RoutineScheduleSpec into a native DSH 0.2.2 ScheduleCreateRequest payload (without target). */
@@ -283,31 +271,37 @@ export function toRoutineSchedulePayload(routine: RoutineSpec): {
   if (routine.trigger !== 'schedule' || sched === undefined) return undefined
   const timeZone = sched.timeZone ?? 'Asia/Shanghai'
   if (!isValidTimeZone(timeZone)) return undefined
-  if (sched.kind === 'daily' && sched.time && VALID_TIME_RE.test(sched.time)) {
-    return {
-      title: `[Routine] ${routine.title}`,
-      prompt: routine.prompt,
-      timing: { kind: 'daily', daily: { time: normalizeClockTime(sched.time), time_zone: timeZone } },
+  switch (sched.kind) {
+    case 'daily':
+      if (!VALID_TIME_RE.test(sched.time)) return undefined
+      return {
+        title: `[Routine] ${routine.title}`,
+        prompt: routine.prompt,
+        timing: { kind: 'daily', daily: { time: normalizeClockTime(sched.time), time_zone: timeZone } },
+      }
+    case 'weekly':
+      if (
+        !VALID_TIME_RE.test(sched.time)
+        || sched.weekdays.length === 0
+        || !sched.weekdays.every(n => Number.isInteger(n) && n >= 1 && n <= 7)
+      ) {
+        return undefined
+      }
+      return {
+        title: `[Routine] ${routine.title}`,
+        prompt: routine.prompt,
+        timing: { kind: 'weekly', weekly: { time: normalizeClockTime(sched.time), weekdays: [...sched.weekdays], time_zone: timeZone } },
+      }
+    case 'cron':
+      if (!FIVE_FIELD_CRON_RE.test(sched.expression)) return undefined
+      return {
+        title: `[Routine] ${routine.title}`,
+        prompt: routine.prompt,
+        timing: { kind: 'cron', cron: { expression: sched.expression, time_zone: timeZone } },
+      }
+    default: {
+      const _exhaustive: never = sched
+      return _exhaustive
     }
   }
-  if (
-    sched.kind === 'weekly'
-    && sched.time && VALID_TIME_RE.test(sched.time)
-    && sched.weekdays && sched.weekdays.length > 0
-    && sched.weekdays.every(n => Number.isInteger(n) && n >= 1 && n <= 7)
-  ) {
-    return {
-      title: `[Routine] ${routine.title}`,
-      prompt: routine.prompt,
-      timing: { kind: 'weekly', weekly: { time: normalizeClockTime(sched.time), weekdays: [...sched.weekdays], time_zone: timeZone } },
-    }
-  }
-  if (sched.kind === 'cron' && sched.expression && FIVE_FIELD_CRON_RE.test(sched.expression)) {
-    return {
-      title: `[Routine] ${routine.title}`,
-      prompt: routine.prompt,
-      timing: { kind: 'cron', cron: { expression: sched.expression, time_zone: timeZone } },
-    }
-  }
-  return undefined
 }

@@ -316,12 +316,15 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
       // BUG-097: viewing a matter thread clears its unread badge (`lastSeenAt`).
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
       if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
-      const current = host.getMatterById(matterId)
-      if (current === undefined) return jsonRes({ ok: false, errorCode: 'matter_not_found', error: `Matter not found: ${matterId}` }, 404)
-      const now = new Date().toISOString()
-      // BUG-185: viewing a matter thread only advances `lastSeenAt` — never overwrite `updatedAt`,
-      // which would masquerade as an answer timestamp in `reconcileActiveMatters`.
-      const matter = host.commitMatter({ ...current, lastSeenAt: now })
+      const matter = await host.withBrainWriteLock('matters:all', () => {
+        const current = host.getMatterById(matterId)
+        if (current === undefined) return undefined
+        const now = new Date().toISOString()
+        // BUG-185: viewing a matter thread only advances `lastSeenAt` — never overwrite `updatedAt`,
+        // which would masquerade as an answer timestamp in `reconcileActiveMatters`.
+        return host.commitMatter({ ...current, lastSeenAt: now })
+      })
+      if (matter === undefined) return jsonRes({ ok: false, errorCode: 'matter_not_found', error: `Matter not found: ${matterId}` }, 404)
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
     }
     if (action === 'answer-pending') {

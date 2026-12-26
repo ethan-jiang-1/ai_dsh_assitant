@@ -28,21 +28,41 @@ const jsonError = (error: string, status = 400, errorCode?: string): Response =>
   jsonRes({ ok: false, ...(errorCode !== undefined ? { errorCode } : {}), error }, status)
 
 /**
- * Forward the optional target collection / classification overrides from the HTTP body.
- * @param body - Parsed request body.
- * @returns Partial ingest options carrying only the fields the caller actually supplied.
+ * Strictly parse optional target scope / collection / classification overrides from an HTTP ingest body.
+ * Invalid enum spellings return a 400 error instead of silently falling back to defaults.
  */
-function ingestOverrides(body: Record<string, unknown>): {
-  readonly collectionId?: string
-  readonly classification?: 'public' | 'internal' | 'confidential'
-} {
+function parseIngestParams(
+  body: Record<string, unknown>,
+  defaultScope: 'shared' | 'seat',
+):
+  | {
+    readonly ok: true
+    readonly scope: 'shared' | 'seat'
+    readonly collectionId?: string
+    readonly classification?: 'public' | 'internal' | 'confidential'
+  }
+  | { readonly ok: false; readonly error: string } {
+  let scope: 'shared' | 'seat' = defaultScope
+  if (body.scope !== undefined) {
+    if (body.scope !== 'shared' && body.scope !== 'seat') {
+      return { ok: false, error: 'scope must be "shared" or "seat".' }
+    }
+    scope = body.scope
+  }
+  let classification: 'public' | 'internal' | 'confidential' | undefined
+  if (body.classification !== undefined) {
+    if (body.classification !== 'public' && body.classification !== 'internal' && body.classification !== 'confidential') {
+      return { ok: false, error: 'classification must be "public", "internal", or "confidential".' }
+    }
+    classification = body.classification
+  }
   return {
+    ok: true,
+    scope,
     ...(typeof body.collectionId === 'string' && body.collectionId.trim() !== ''
       ? { collectionId: body.collectionId.trim() }
       : {}),
-    ...(body.classification === 'public' || body.classification === 'internal' || body.classification === 'confidential'
-      ? { classification: body.classification }
-      : {}),
+    ...(classification !== undefined ? { classification } : {}),
   }
 }
 
@@ -152,6 +172,8 @@ export async function handleGrowth(
   }
 
   if (action === 'ingest-deliverable') {
+    const parsedParams = parseIngestParams(body, 'seat')
+    if (!parsedParams.ok) return jsonError(parsedParams.error, 400, 'invalid_param')
     const picked = resolveDeliverableSeat(host, growth, body)
     if (!picked.ok) return picked.response
     const { actionUrl, resolved, seat } = picked
@@ -163,8 +185,9 @@ export async function handleGrowth(
       sourceCoordinate: resolved.absPath,
       callerSeat: seat,
       sessionId: resolved.sessionId,
-      scope: body.scope === 'shared' ? 'shared' : 'seat',
-      ...ingestOverrides(body),
+      scope: parsedParams.scope,
+      ...(parsedParams.collectionId !== undefined ? { collectionId: parsedParams.collectionId } : {}),
+      ...(parsedParams.classification !== undefined ? { classification: parsedParams.classification } : {}),
       supersedeOld: body.supersedeOld !== false,
       confirm: body.confirm !== false,
       principalInitiated: true,
@@ -212,6 +235,8 @@ export async function handleGrowth(
   }
 
   if (action === 'ingest-inbox') {
+    const parsedParams = parseIngestParams(body, 'shared')
+    if (!parsedParams.ok) return jsonError(parsedParams.error, 400, 'invalid_param')
     const inboxId = typeof body.inboxId === 'string' ? body.inboxId.trim() : ''
     if (inboxId === '' || inboxId.includes('..') || inboxId.startsWith('/')) {
       return jsonError('Inbox path outside workspace boundary.', 403, 'inbox_escaped')
@@ -243,9 +268,10 @@ export async function handleGrowth(
         sourceRef: arrival.relativePath,
         sourceCoordinate: arrival.relativePath,
         callerSeat: primary,
-        scope: body.scope === 'seat' ? 'seat' : 'shared',
+        scope: parsedParams.scope,
         ...(typeof body.targetSeatId === 'string' ? { targetSeatId: body.targetSeatId } : {}),
-        ...ingestOverrides(body),
+        ...(parsedParams.collectionId !== undefined ? { collectionId: parsedParams.collectionId } : {}),
+        ...(parsedParams.classification !== undefined ? { classification: parsedParams.classification } : {}),
         supersedeOld: body.supersedeOld !== false,
         confirm: true,
         principalInitiated: true,
@@ -270,8 +296,11 @@ export async function handleGrowth(
     const key = typeof body.key === 'string' ? body.key.trim() : ''
     if (kind === undefined || key === '') return jsonError('kind (skills|knowledge|memories) and key are required.', 400)
     const note = typeof body.note === 'string' ? body.note : undefined
-    const telemetry = await growth.recordNegativeFeedback(kind, key, note)
-    return jsonOk({ telemetry })
+    const res = await growth.recordNegativeFeedback(kind, key, note)
+    if (res.kind !== 'ok') {
+      return jsonError(`growth-telemetry.json is ${res.kind}; refusing to overwrite.`, 409, 'telemetry_corrupt')
+    }
+    return jsonOk({ telemetry: res.value })
   }
 
   if (action === 'kb-search') {
@@ -356,7 +385,10 @@ export async function handleGrowth(
     const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : undefined
     if (dir === '') return jsonError('dir is required.', 400)
     const res = await growth.toggleGolden(dir, title, seatId)
-    return jsonOk({ marked: res.marked, telemetry: res.store })
+    if (res.kind !== 'ok') {
+      return jsonError(`growth-telemetry.json is ${res.kind}; refusing to overwrite.`, 409, 'telemetry_corrupt')
+    }
+    return jsonOk({ marked: res.value.marked, telemetry: res.value.store })
   }
 
   if (action === 'export-skills') {

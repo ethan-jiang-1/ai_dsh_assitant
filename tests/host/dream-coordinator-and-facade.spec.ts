@@ -424,6 +424,8 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
         defaultModel: { provider: 'mock', model: 'mock-low' },
       })
       const resumed = await h4.dream.requestDream('startup')
+      expect(resumed.ok).toBe(true)
+      if (!resumed.ok) return
       expect(resumed.reason).toBe('resumed_from_staging')
       const finished = await resumed.runPromise
       expect(finished?.status).toBe('completed')
@@ -463,7 +465,7 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
 
     const blocked = await h.dream.requestDream('manual', { force: true })
     expect(blocked.ok).toBe(false)
-    expect(blocked.errorCode).toBe('INDEX_CORRUPT')
+    expect(!blocked.ok ? blocked.errorCode : undefined).toBe('INDEX_CORRUPT')
 
     const runRes = await handleDream(h.ctx, h.host, new Request('http://local/api/cabinet.dream', {
       method: 'POST',
@@ -619,7 +621,7 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     recordGrowthHit(h.dataDir, 'knowledge', 'kb-doc-1')
     const r2 = await h.dream.requestDream('idle')
     expect(r2.skipped).toBe(true)
-    expect(r2.reason).toBe('fingerprint_unchanged')
+    expect(r2.ok ? r2.reason : undefined).toBe('fingerprint_unchanged')
   })
 
   it('isolates decision proposals and live applied provenance across 10 consecutive DREAM cycles (dual-bucket)', async () => {
@@ -702,7 +704,9 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     await req.runPromise
     expect(observedAbort).toBe(true)
 
-    const run = loadDreamRun(h.dataDir, req.runId!)
+    expect(req.started).toBe(true)
+    if (!req.ok || !req.started) return
+    const run = loadDreamRun(h.dataDir, req.runId)
     expect(run.kind === 'ok' && run.value.status).toBe('interrupted')
 
     // Stale lease check: hijack lease.owner mid-run and assert run refuses publish
@@ -928,7 +932,7 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     // Brand-new Day-0 startup skips cleanly without touching USER.md or calling LLM
     const day0Res = await h.dream.requestDream('startup')
     expect(day0Res.skipped).toBe(true)
-    expect(day0Res.reason).toBe('not_yet_due')
+    expect(day0Res.ok ? day0Res.reason : undefined).toBe('not_yet_due')
     expect(h.llmCalls).toHaveLength(0)
     expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).toBe(beforeUser)
 
@@ -936,7 +940,7 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     writeFileSync(join(h.dataDir, 'USER.md'), `# Principal\n- **背景**：${'甲'.repeat(1_900)}\n`, 'utf8')
     const pressureRes = await h.dream.requestDream('startup')
     expect(pressureRes.started).toBe(true)
-    expect(pressureRes.reason).toBe('budget_pressure_75pct')
+    expect(pressureRes.ok ? pressureRes.reason : undefined).toBe('budget_pressure_75pct')
     await pressureRes.runPromise
     expect(h.llmCalls).toHaveLength(1)
   })
@@ -1009,13 +1013,14 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     await h.facade.whenReady()
     const req = await h.dream.requestDream('manual', { force: true })
     expect(req.started).toBe(true)
+    if (!req.ok || !req.started) return
     await req.runPromise
     const runId = req.runId
     expect(runId).toBeDefined()
-    const run = loadDreamRun(h.dataDir, runId!)
+    const run = loadDreamRun(h.dataDir, runId)
     expect(run.kind === 'ok' && run.value.status).toBe('interrupted')
     expect(run.kind === 'ok' && run.value.error?.code).toBe('ABORTED')
-    expect(loadDreamStaging(h.dataDir, runId!).kind).toBe('absent')
+    expect(loadDreamStaging(h.dataDir, runId).kind).toBe('absent')
 
     // Seed a crash-interrupted staging and prove the generation fence stops a stale writer.
     let tampered = false
@@ -1033,8 +1038,10 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
       },
     })
     const req2 = await h2.dream.requestDream('manual', { force: true })
+    expect(req2.started).toBe(true)
+    if (!req2.ok || !req2.started) return
     await req2.runPromise
-    const run2 = loadDreamRun(h2.dataDir, req2.runId!)
+    const run2 = loadDreamRun(h2.dataDir, req2.runId)
     expect(run2.kind === 'ok' && run2.value.error?.code).toBe('LEASE_LOST')
   })
 })

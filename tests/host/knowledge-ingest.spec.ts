@@ -79,7 +79,8 @@ describe('Round-4 R3 BUG-785 pending ingest-deliverable sourceCoordinate', () =>
     expect(existsSync(pathB)).toBe(true)
     expect(readFileSync(pathA, 'utf8')).toContain('ALPHA_785_PAYLOAD')
     expect(readFileSync(pathB, 'utf8')).toContain('BETA_785_PAYLOAD')
-    expect(confirmedB.record.supersededRelPath).toBeUndefined()
+    expect(confirmedB.record.kind).toBe('knowledge')
+    expect(confirmedB.record.kind === 'knowledge' ? confirmedB.record.supersededRelPath : undefined).toBeUndefined()
   }, 60_000)
 
   it('timing: confirm after reload uses the stored sourceCoordinate and same-source v2 supersedes', async () => {
@@ -119,7 +120,7 @@ describe('Round-4 R3 BUG-785 pending ingest-deliverable sourceCoordinate', () =>
     expect(confirmed2.ok).toBe(true)
     if (!confirmed2.ok) return
     expect(confirmed2.record.writtenRelPath).toBe(confirmed.record.writtenRelPath)
-    expect(confirmed2.record.supersededRelPath).toBe('report.md')
+    expect(confirmed2.record.kind === 'knowledge' ? confirmed2.record.supersededRelPath : undefined).toBe('report.md')
     expect(readFileSync(join(harness.dataDir, String(confirmed2.record.writtenRelPath)), 'utf8')).toContain('ALPHA_785_V2')
   }, 60_000)
 })

@@ -343,10 +343,10 @@ export function fmtRoutineTrigger(r: RoutineSpec, lang: 'zh' | 'en'): string {
   const s = r.schedule
   if (!s) return 'Scheduled'
   return s.kind === 'daily'
-    ? `Daily ${(s.time ?? '').slice(0, 5)}`
+    ? `Daily ${s.time.slice(0, 5)}`
     : s.kind === 'weekly'
-      ? `${(s.weekdays ?? []).map(n => EN_WD[n - 1] ?? String(n)).join('/')} ${(s.time ?? '').slice(0, 5)}`
-      : `Cron ${s.expression ?? ''}`
+      ? `${s.weekdays.map(n => EN_WD[n - 1] ?? String(n)).join('/')} ${s.time.slice(0, 5)}`
+      : `Cron ${s.expression}`
 }
 
 export function fmtRoutineReason(r: RoutineSpec, state: CabinetStateSnapshot, lang: 'zh' | 'en'): string {

@@ -48,13 +48,17 @@ export async function atomicWriteFile(path: string, content: string, mode = 0o60
 /**
  * Synchronous atomic replacement (unique sibling temp + fsync + rename) for synchronous state commits.
  */
-export function atomicWriteFileSync(path: string, content: string, mode = 0o600): void {
+export function atomicWriteFileSync(path: string, content: string | Uint8Array, mode = 0o600): void {
   mkdirSync(dirname(path), { recursive: true })
   const temporary = temporaryPathFor(path)
   try {
     const fd = openSync(temporary, 'w', mode)
     try {
-      writeFileSync(fd, content, 'utf8')
+      if (typeof content === 'string') {
+        writeFileSync(fd, content, 'utf8')
+      } else {
+        writeFileSync(fd, content)
+      }
       fsyncSync(fd)
     } finally {
       closeSync(fd)

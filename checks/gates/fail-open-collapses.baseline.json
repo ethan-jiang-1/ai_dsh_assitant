@@ -204,11 +204,6 @@
         "reason": "Legacy ReadResult failure collapses frozen under M4 ratchet while migrating callers to explicit error surfacing",
         "approver": "architecture-review",
         "expires": "2027-06-30"
-      },
-      "b2637253e79bcfdac20ab96aa61532d9e5bc9eb4e7755a1bfd378ff029fbd30b": {
-        "reason": "Legacy ReadResult failure collapses frozen under M4 ratchet while migrating callers to explicit error surfacing",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
       }
     },
     "packages/dsh-smart-assistant/src/host/service.ts": {
@@ -291,8 +286,7 @@
     "2e8ed03086ef0ddd005c8730bd8a0c117af1a874fe373803c689bde80954560b": 1
   },
   "packages/dsh-smart-assistant/src/host/routine-coordinator.ts": {
-    "d80fd13f7c1673d56cf46ec2c7dcc077e01746b4f7c8db64035a2e7c43464761": 3,
-    "b2637253e79bcfdac20ab96aa61532d9e5bc9eb4e7755a1bfd378ff029fbd30b": 2
+    "d80fd13f7c1673d56cf46ec2c7dcc077e01746b4f7c8db64035a2e7c43464761": 2
   },
   "packages/dsh-smart-assistant/src/host/service.ts": {
     "5eaea149f73ad734ae19c71e608db56cd85f1dfd41761f8a362884a94afc36cc": 1,

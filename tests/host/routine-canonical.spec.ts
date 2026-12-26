@@ -39,7 +39,7 @@ describe('Round-5 S4 BUG-858 cron canonicalization', () => {
       id: 'rtn-cron-858-repr', title: 'Cron canonical 858 repr', prompt: 'Ping', trigger: 'schedule', triggerLabel: 'cron',
       schedule: { kind: 'cron', expression: '0 9 * * 1,3,5', timeZone: 'UTC' }, seatId, enabled: true,
     })
-    expect(created.schedule?.expression).toBe('0 9 * * 1-5/2')
+    expect(created.schedule?.kind === 'cron' ? created.schedule.expression : undefined).toBe('0 9 * * 1-5/2')
   })
 
   it('时序: 连续 sync scheduleId 不变', async () => {

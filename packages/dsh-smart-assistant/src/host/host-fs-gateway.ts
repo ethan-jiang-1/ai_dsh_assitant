@@ -22,7 +22,6 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -531,7 +530,8 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
 
   const indexDir = input.indexDir ?? input.targetDir
   const indexPath = join(indexDir, 'index.yaml')
-  const sourceHash = createHash('sha256').update(readFileSync(input.sourceCanonicalPath)).digest('hex')
+  const sourceBytes = readFileSync(input.sourceCanonicalPath)
+  const sourceHash = createHash('sha256').update(sourceBytes).digest('hex')
   const sourceSlug = slugifyIngestSource(
     input.sourceCoordinate ?? input.sourceRef ?? input.sourceCanonicalPath,
     basename(input.sourceCanonicalPath),
@@ -671,24 +671,13 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
   }
 
   if (!deduped) {
-    const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
-    const tmpPath = `${targetAbsPath}.${uniqueSuffix}.tmp`
-    try {
-      copyFileSync(input.sourceCanonicalPath, tmpPath)
-      renameSync(tmpPath, targetAbsPath)
-    } catch (err) {
-      try { rmSync(tmpPath, { force: true }) } catch { /* ignore cleanup */ }
-      throw err
-    }
+    atomicWriteFileSync(targetAbsPath, sourceBytes)
   }
 
   const meta = input.indexMeta
   if (meta !== undefined) {
-    const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
     const writeIndex = (yamlText: string): void => {
-      const idxTmp = `${indexPath}.${uniqueSuffix}.tmp`
-      try { writeFileSync(idxTmp, yamlText, 'utf8'); renameSync(idxTmp, indexPath) }
-      catch (err) { try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }; throw err }
+      atomicWriteFileSync(indexPath, yamlText)
     }
     if (indexDoc === undefined) {
       // BUG-688: never hand-concatenate YAML — a file name like "{q4-secret.md" produced an

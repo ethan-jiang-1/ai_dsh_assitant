@@ -20,6 +20,7 @@ import {
   saveMemoryProposals,
   saveRoutines,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
+import { installGrowthCoordinator } from '../../packages/dsh-smart-assistant/src/host/growth-coordinator'
 import { recordHostVerificationReceipt } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge'
@@ -2076,6 +2077,74 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(st.status).toBe(200)
       expect(st.json.packageVersion).toBe(pkg.version)
     } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('rejects invalid enum params with 400 and surfaces corrupt growth-telemetry.json as 409', async () => {
+    const h = await setupRoutesHarness()
+    const growth = installGrowthCoordinator(h.ctx, h.host)
+    h.ctx.provide('cabinetGrowth', growth)
+    try {
+      const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+
+      // Strict HTTP 400 on unknown targetFile / scope / classification (no silent fallback)
+      const badPin = await h.call('/api/cabinet.pin-memory', 'POST', {
+        sessionId: primarySid,
+        text: '测试规则',
+        targetFile: 'SOUL.md',
+      })
+      expect(badPin.status).toBe(400)
+      expect(badPin.json.errorCode).toBe('invalid_target_file')
+
+      const badDeliverableScope = await h.call('/api/cabinet.growth', 'POST', {
+        action: 'ingest-deliverable',
+        actionUrl: 'api/present.open?sessionId=s&seq=1&index=0',
+        scope: 'global',
+      })
+      expect(badDeliverableScope.status).toBe(400)
+      expect(badDeliverableScope.json.errorCode).toBe('invalid_param')
+
+      const badDeliverableCls = await h.call('/api/cabinet.growth', 'POST', {
+        action: 'ingest-deliverable',
+        actionUrl: 'api/present.open?sessionId=s&seq=1&index=0',
+        classification: 'top-secret',
+      })
+      expect(badDeliverableCls.status).toBe(400)
+      expect(badDeliverableCls.json.errorCode).toBe('invalid_param')
+
+      const badInboxScope = await h.call('/api/cabinet.growth', 'POST', {
+        action: 'ingest-inbox',
+        inboxId: 'any-id',
+        scope: 'team',
+      })
+      expect(badInboxScope.status).toBe(400)
+      expect(badInboxScope.json.errorCode).toBe('invalid_param')
+
+      // Corrupt growth-telemetry.json -> 409 Conflict instead of 200 ok:true, original bytes preserved
+      const telPath = join(h.dataDir, 'shared', 'growth-telemetry.json')
+      mkdirSync(join(h.dataDir, 'shared'), { recursive: true })
+      writeFileSync(telPath, '{corrupt-telemetry', 'utf8')
+
+      const fbRes = await h.call('/api/cabinet.growth', 'POST', {
+        action: 'feedback',
+        kind: 'skills',
+        key: 'budget-check',
+        note: 'should not silently return 200',
+      })
+      expect(fbRes.status).toBe(409)
+      expect(fbRes.json.errorCode).toBe('telemetry_corrupt')
+
+      const goldenRes = await h.call('/api/cabinet.growth', 'POST', {
+        action: 'toggle-golden',
+        dir: 'deliverables/2026-demo',
+        title: 'Demo',
+      })
+      expect(goldenRes.status).toBe(409)
+      expect(goldenRes.json.errorCode).toBe('telemetry_corrupt')
+      expect(readFileSync(telPath, 'utf8')).toBe('{corrupt-telemetry')
+    } finally {
+      growth.dispose()
       await h.cleanup()
     }
   })

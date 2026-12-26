@@ -145,7 +145,7 @@ export type GrowthAction = 'confirm' | 'dismiss' | 'revert'
  * actually accept. The browser renders buttons from this (it may not import core runtime code), so a
  * `409`-only action can never be shown — the same reason `allowedGrowthActions` exists.
  */
-export interface GrowthProposalView extends GrowthProposalRecord {
+export type GrowthProposalView = GrowthProposalRecord & {
   /**
    * Actions the server will accept. Optional only so a browser can tolerate a payload produced by a
    * host that predates the field (the panel then renders no lifecycle button); the current host
@@ -154,9 +154,8 @@ export interface GrowthProposalView extends GrowthProposalRecord {
   readonly allowedActions?: readonly GrowthAction[]
 }
 
-export interface GrowthProposalRecord {
+export interface GrowthProposalBase {
   readonly id: string
-  readonly kind: GrowthProposalKind
   readonly origin: GrowthProposalOrigin
   readonly status: GrowthProposalStatus
   readonly createdAt: string
@@ -175,7 +174,10 @@ export interface GrowthProposalRecord {
   readonly untrustedContext: boolean
   readonly confidentialContext?: boolean
   readonly evidence?: readonly string[]
-  // Skill fields
+}
+
+export interface SkillGrowthProposalRecord extends GrowthProposalBase {
+  readonly kind: 'skill'
   readonly skillSlug?: string
   readonly skillDescription?: string
   readonly skillBody?: string
@@ -185,7 +187,10 @@ export interface GrowthProposalRecord {
   readonly targetSeats?: readonly string[]
   readonly previousContent?: string
   readonly writtenRelPath?: string
-  // Knowledge fields
+}
+
+export interface KnowledgeGrowthProposalRecord extends GrowthProposalBase {
+  readonly kind: 'knowledge'
   readonly sourceFileName?: string
   readonly sourceKind?: 'attachment' | 'inbox' | 'deliverable'
   readonly sourceRef?: string
@@ -202,9 +207,15 @@ export interface GrowthProposalRecord {
   readonly chunkCount?: number
   readonly tocCount?: number
   readonly readabilityWarning?: string
-  // Rule / Prune fields
+  readonly writtenRelPath?: string
+}
+
+export interface RuleGrowthProposalRecord extends GrowthProposalBase {
+  readonly kind: 'rule'
   readonly targetFile?: string
   readonly lineText?: string
+  readonly writtenRelPath?: string
+  readonly previousContent?: string
   /** Normalized bullet persisted by an applied rule proposal for line-level revert (`BUG-650`). */
   readonly appliedBullet?: string
   /** Original bullet line replaced in-place when applying a rule proposal (`BUG-650`). */
@@ -212,6 +223,27 @@ export interface GrowthProposalRecord {
   /** True when the rule bullet was already present and apply made no disk change (`BUG-703`). */
   readonly appliedNoop?: boolean
 }
+
+export interface PruneGrowthProposalRecord extends GrowthProposalBase {
+  readonly kind: 'prune'
+  readonly targetFile?: string
+  readonly lineText?: string
+  readonly skillSlug?: string
+  readonly previousLine?: string
+  readonly writtenRelPath?: string
+  readonly previousContent?: string
+}
+
+/**
+ * Discriminated union over all known growth proposal variants (`kind`).
+ * Persisted forward-compatible unknown kinds remain loadable and dismiss-only at the JSON/lifecycle boundary
+ * (`isGrowthProposalRecord` / `allowedGrowthActions`, `docs/contracts/data-model.md`).
+ */
+export type GrowthProposalRecord =
+  | SkillGrowthProposalRecord
+  | KnowledgeGrowthProposalRecord
+  | RuleGrowthProposalRecord
+  | PruneGrowthProposalRecord
 
 export interface TelemetryCounter {
   readonly hits: number
@@ -387,13 +419,10 @@ export interface MatterRecord {
 
 export type RoutineTriggerKind = 'schedule' | 'desk-inbox' | 'manual'
 
-export interface RoutineScheduleSpec {
-  readonly kind: 'daily' | 'weekly' | 'cron'
-  readonly time?: string
-  readonly weekdays?: readonly number[]
-  readonly expression?: string
-  readonly timeZone?: string
-}
+export type RoutineScheduleSpec =
+  | { readonly kind: 'daily'; readonly time: string; readonly timeZone?: string }
+  | { readonly kind: 'weekly'; readonly time: string; readonly weekdays: readonly number[]; readonly timeZone?: string }
+  | { readonly kind: 'cron'; readonly expression: string; readonly timeZone?: string }
 
 /** Why a routine fired this time (BUG-114): manual trial, an inbox file, or a schedule hit. */
 export interface RoutineTriggerRecord {

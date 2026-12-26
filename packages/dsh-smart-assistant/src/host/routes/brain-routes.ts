@@ -677,6 +677,9 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
   const messageId = typeof body?.messageId === 'string' ? body.messageId.trim() : ''
   const explicitText = typeof body?.text === 'string' ? body.text.trim() : ''
+  if (body?.targetFile !== undefined && body.targetFile !== 'USER.md' && body.targetFile !== 'shared/MEMORY.md') {
+    return jsonRes({ ok: false, errorCode: 'invalid_target_file', error: 'targetFile must be "USER.md" or "shared/MEMORY.md".' }, 400)
+  }
   const targetFile = body?.targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
   if (sessionId === '') return jsonRes({ ok: false, error: 'sessionId is required.' }, 400)
 

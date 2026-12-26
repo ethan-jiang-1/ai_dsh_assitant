@@ -209,15 +209,26 @@ export type DeskForbiddenReason =
   | 'reserved_subdir'
 
 /** Result of validating a candidate clean desk or data directory path. */
-export interface DeskPathValidation {
-  readonly ok: boolean
-  readonly error?: string
-  readonly errorCode?: 'empty_or_relative' | 'forbidden_root' | 'root_home'
-  readonly forbiddenReason?: DeskForbiddenReason
-  readonly canonicalPath?: string
-  readonly warnings: readonly string[]
-  readonly warningCodes?: readonly ('agents_md' | 'git_repo')[]
-}
+export type DeskPathValidation =
+  | {
+    readonly ok: true
+    readonly canonicalPath: string
+    readonly warnings: readonly string[]
+    readonly warningCodes?: readonly ('agents_md' | 'git_repo')[]
+  }
+  | {
+    readonly ok: false
+    readonly error: string
+    readonly errorCode: 'empty_or_relative' | 'root_home'
+    readonly warnings: readonly string[]
+  }
+  | {
+    readonly ok: false
+    readonly error: string
+    readonly errorCode: 'forbidden_root'
+    readonly forbiddenReason: DeskForbiddenReason
+    readonly warnings: readonly string[]
+  }
 
 /** Overrides required/permitted when safely cloning a seat template. */
 export interface CloneSeatOverrides {

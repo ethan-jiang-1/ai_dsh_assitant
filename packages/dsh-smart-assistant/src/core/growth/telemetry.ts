@@ -178,18 +178,18 @@ function applyCounterUpdate(
   kind: 'skills' | 'knowledge' | 'memories',
   key: string,
   update: { readonly hit?: boolean; readonly negative?: boolean; readonly note?: string; readonly nowIso: string },
-): GrowthTelemetryStore {
+): ReadResult<GrowthTelemetryStore> {
   const prevRes = readGrowthTelemetry(dataDir)
-  if (prevRes.kind !== 'ok') return EMPTY_TELEMETRY
+  if (prevRes.kind !== 'ok') return prevRes
   const cleanKey = key.trim()
-  if (!isSafeCounterKey(cleanKey)) return prevRes.value
+  if (!isSafeCounterKey(cleanKey)) return ok(prevRes.value)
   const prev = prevRes.value
   const next: GrowthTelemetryStore = {
     ...prev,
     [kind]: bumpCounter(prev[kind], cleanKey, update),
   }
   saveGrowthTelemetry(dataDir, next)
-  return next
+  return ok(next)
 }
 
 export function recordGrowthHit(
@@ -197,7 +197,7 @@ export function recordGrowthHit(
   kind: 'skills' | 'knowledge' | 'memories',
   key: string,
   nowIso = new Date().toISOString(),
-): GrowthTelemetryStore {
+): ReadResult<GrowthTelemetryStore> {
   return applyCounterUpdate(dataDir, kind, key, { hit: true, nowIso })
 }
 
@@ -207,7 +207,7 @@ export function recordGrowthNegativeFeedback(
   key: string,
   note?: string,
   nowIso = new Date().toISOString(),
-): GrowthTelemetryStore {
+): ReadResult<GrowthTelemetryStore> {
   return applyCounterUpdate(dataDir, kind, key, { negative: true, ...(note !== undefined ? { note } : {}), nowIso })
 }
 
@@ -215,9 +215,9 @@ export function toggleGoldenDeliverable(
   dataDir: string,
   entry: { readonly dir: string; readonly title: string; readonly seatId?: string },
   nowIso = new Date().toISOString(),
-): { readonly marked: boolean; readonly store: GrowthTelemetryStore } {
+): ReadResult<{ readonly marked: boolean; readonly store: GrowthTelemetryStore }> {
   const prevRes = readGrowthTelemetry(dataDir)
-  if (prevRes.kind !== 'ok') return { marked: false, store: EMPTY_TELEMETRY }
+  if (prevRes.kind !== 'ok') return prevRes
   const prev = prevRes.value
   const exists = prev.goldenDeliverables.some(g => g.dir === entry.dir)
   const nextList = exists
@@ -228,7 +228,7 @@ export function toggleGoldenDeliverable(
     ].slice(-40)
   const next: GrowthTelemetryStore = { ...prev, goldenDeliverables: nextList }
   saveGrowthTelemetry(dataDir, next)
-  return { marked: !exists, store: next }
+  return ok({ marked: !exists, store: next })
 }
 
 export function recordKnowledgeGap(
@@ -236,11 +236,11 @@ export function recordKnowledgeGap(
   topic: string,
   seatId?: string,
   nowIso = new Date().toISOString(),
-): GrowthTelemetryStore {
+): ReadResult<GrowthTelemetryStore> {
   const prevRes = readGrowthTelemetry(dataDir)
-  if (prevRes.kind !== 'ok') return EMPTY_TELEMETRY
+  if (prevRes.kind !== 'ok') return prevRes
   const clean = topic.trim().slice(0, 100)
-  if (clean === '') return prevRes.value
+  if (clean === '') return ok(prevRes.value)
   const prev = prevRes.value
   const idx = prev.knowledgeGaps.findIndex(g => g.topic.toLowerCase() === clean.toLowerCase())
   const nextGaps = idx >= 0
@@ -252,5 +252,5 @@ export function recordKnowledgeGap(
     : [...prev.knowledgeGaps, { topic: clean, count: 1, lastSeenAt: nowIso, ...(seatId !== undefined ? { seatId } : {}) }].slice(-30)
   const next: GrowthTelemetryStore = { ...prev, knowledgeGaps: nextGaps }
   saveGrowthTelemetry(dataDir, next)
-  return next
+  return ok(next)
 }

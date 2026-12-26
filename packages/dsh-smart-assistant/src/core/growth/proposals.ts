@@ -35,13 +35,24 @@ import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
 import type { CabinetPresetId } from '../roster/types.ts'
-import type { GrowthProposalRecord, GrowthProposalView } from '../types.ts'
+import type {
+  GrowthProposalRecord,
+  GrowthProposalView,
+  PruneGrowthProposalRecord,
+  RuleGrowthProposalRecord,
+  SkillGrowthProposalRecord,
+} from '../types.ts'
 
 export type {
+  GrowthProposalBase,
   GrowthProposalKind,
   GrowthProposalOrigin,
   GrowthProposalRecord,
   GrowthProposalStatus,
+  KnowledgeGrowthProposalRecord,
+  PruneGrowthProposalRecord,
+  RuleGrowthProposalRecord,
+  SkillGrowthProposalRecord,
 } from '../types.ts'
 
 export const GROWTH_PROPOSALS_REL = 'shared/growth-proposals.json'
@@ -549,9 +560,9 @@ function mergeSkillFrontmatter(
 
 export function applySkillProposalOnDisk(
   dataDir: string,
-  proposal: GrowthProposalRecord,
+  proposal: SkillGrowthProposalRecord,
   edits?: { readonly title?: string; readonly description?: string; readonly body?: string },
-): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+): { readonly ok: true; readonly record: SkillGrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
   if (!isSafeSkillTargetScope(proposal.targetScope)) {
     return { ok: false, reason: `Invalid skill targetScope "${proposal.targetScope}".` }
   }
@@ -648,7 +659,7 @@ function removeFileAndEmptyParent(dataDir: string, relPath: string): void {
 
 function resolveExistingProposalRelPath(
   explicitRel: string | undefined,
-  proposal: GrowthProposalRecord,
+  proposal: SkillGrowthProposalRecord | PruneGrowthProposalRecord,
 ): string | undefined {
   return explicitRel
     ?? (proposal.skillSlug !== undefined && isSafeSkillTargetScope(proposal.targetScope) && SKILL_NAME_RE.test(proposal.skillSlug)
@@ -656,11 +667,13 @@ function resolveExistingProposalRelPath(
       : undefined)
 }
 
-/** Losslessly revert an applied `skill` proposal on disk. */
+/** Losslessly revert an applied `skill` or `prune` proposal on disk. */
 export function revertSkillProposalOnDisk(
   dataDir: string,
-  proposal: GrowthProposalRecord,
-): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+  proposal: SkillGrowthProposalRecord | PruneGrowthProposalRecord,
+):
+  | { readonly ok: true; readonly record: SkillGrowthProposalRecord | PruneGrowthProposalRecord }
+  | { readonly ok: false; readonly reason: string } {
   const relPath = resolveExistingProposalRelPath(proposal.writtenRelPath, proposal)
   if (relPath === undefined) return { ok: false, reason: 'Missing written skill path to revert.' }
   const absPath = resolveContainedSkillFilePath(dataDir, relPath)
@@ -684,8 +697,8 @@ export function revertSkillProposalOnDisk(
 /** Archive/remove a learned skill on disk for a confirmed `prune` proposal, preserving `previousContent` for undo. */
 export function pruneLearnedSkillOnDisk(
   dataDir: string,
-  proposal: GrowthProposalRecord,
-): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+  proposal: PruneGrowthProposalRecord,
+): { readonly ok: true; readonly record: PruneGrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
   const relPath = resolveExistingProposalRelPath(proposal.targetFile, proposal)
   if (relPath === undefined) return { ok: false, reason: 'Missing target skill path to prune.' }
   const absPath = resolveContainedSkillFilePath(dataDir, relPath)
@@ -711,8 +724,8 @@ export function pruneLearnedSkillOnDisk(
 /** Persist an approved `rule` (`sleep-align`) proposal into `shared/MEMORY.md` with 200-line cap & line-level undo (`BUG-650`). */
 export function applyRuleProposalOnDisk(
   dataDir: string,
-  proposal: GrowthProposalRecord,
-): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+  proposal: RuleGrowthProposalRecord,
+): { readonly ok: true; readonly record: RuleGrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
   const relPath = proposal.targetFile ?? 'shared/MEMORY.md'
   if (relPath !== 'shared/MEMORY.md' && relPath !== 'USER.md') {
     return { ok: false, reason: `Unsupported rule target file "${relPath}".` }
@@ -750,8 +763,8 @@ export function applyRuleProposalOnDisk(
 /** Losslessly revert an applied `rule` proposal line-by-line without overwriting concurrent edits (`BUG-650`). */
 export function revertRuleProposalOnDisk(
   dataDir: string,
-  proposal: GrowthProposalRecord,
-): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+  proposal: RuleGrowthProposalRecord,
+): { readonly ok: true; readonly record: RuleGrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
   const relPath = proposal.writtenRelPath ?? proposal.targetFile ?? 'shared/MEMORY.md'
   if (relPath !== 'shared/MEMORY.md' && relPath !== 'USER.md') {
     return { ok: false, reason: `Unsupported rule target file "${relPath}".` }

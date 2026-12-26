@@ -1469,4 +1469,119 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     })
     expect(dispatches.getDispatches().find(d => d.dispatchId === 'dsp-verify-after-dispose')?.steps?.length).toBe(1)
   })
+
+  it('MatterCoordinator & RoutineCoordinator serialize concurrent RMW on dedicated locks without re-entrant or cross-lock deadlocks', async () => {
+    const { h, roster } = await bootRealRoster()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+
+    // 1. Concurrent distinct openMatter calls serialize cleanly on `'matters:all'` with zero lost writes
+    const [m1, m2, m3] = await Promise.all([
+      roster.openMatter({ title: '并发事项甲', brief: '推进甲', originSessionId: chiefSid }),
+      roster.openMatter({ title: '并发事项乙', brief: '推进乙', originSessionId: chiefSid }),
+      roster.openMatter({ title: '并发事项丙', brief: '推进丙', originSessionId: chiefSid }),
+    ])
+    const allIds = new Set(h.host.getMatters().map(m => m.matterId))
+    expect(allIds.has(m1.matter.matterId)).toBe(true)
+    expect(allIds.has(m2.matter.matterId)).toBe(true)
+    expect(allIds.has(m3.matter.matterId)).toBe(true)
+
+    // 2. closeAndArchiveMatter runs consolidation (`'brain:all'`) outside `'matters:all'` (no cross-lock deadlock),
+    //    and openMatter({ matterId }) reopens via `reopenMatterLocked` without re-entrant `'matters:all'` deadlock
+    const archived = await roster.closeAndArchiveMatter(m1.matter.matterId)
+    expect(archived.status).toBe('archived')
+    const continued = await roster.openMatter({
+      matterId: m1.matter.matterId,
+      title: '并发事项甲',
+      brief: '归档后直接续接不死锁',
+      originSessionId: chiefSid,
+    })
+    expect(continued.reused).toBe(true)
+    expect(continued.matter.status).not.toBe('archived')
+
+    // 3. Scheduled routine delete + concurrent same-title enabled createRoutine serialize on `'routines:sync'`
+    //    so the new routine NEVER adopts a dying native schedule about to be deleted by `deleteRoutine`.
+    const rOld = await roster.createRoutine({
+      id: 'rtn-sched-race-1',
+      title: '每日晨报竞争',
+      trigger: 'schedule',
+      triggerLabel: '每天 09:00',
+      schedule: { kind: 'daily', time: '09:00' },
+      prompt: '生成晨报',
+      enabled: true,
+    })
+    expect(rOld.scheduleId).toBeDefined()
+    const origEdit = h.ctx.schedule.edit.bind(h.ctx.schedule)
+    let delStartedResolve!: () => void
+    let releaseDelResolve!: () => void
+    const delStarted = new Promise<void>((resolve) => { delStartedResolve = resolve })
+    const releaseDel = new Promise<void>((resolve) => { releaseDelResolve = resolve })
+    h.ctx.schedule.edit = (async (req: Parameters<typeof origEdit>[0]) => {
+      if (req.action === 'delete' && String(req.id) === rOld.scheduleId) {
+        delStartedResolve()
+        await releaseDel
+      }
+      return origEdit(req)
+    })
+    const delWork = roster.deleteRoutine(rOld.id)
+    await delStarted
+    const createWork = roster.createRoutine({
+      id: 'rtn-sched-race-2',
+      title: '每日晨报竞争',
+      trigger: 'schedule',
+      triggerLabel: '每天 09:00',
+      schedule: { kind: 'daily', time: '09:00' },
+      prompt: '生成晨报',
+      enabled: true,
+    })
+    releaseDelResolve()
+    const [delOk, rNew] = await Promise.all([delWork, createWork])
+    h.ctx.schedule.edit = origEdit
+    expect(delOk).toBe(true)
+    expect(rNew.scheduleId).toBeDefined()
+    expect(rNew.scheduleId).not.toBe(rOld.scheduleId)
+    const liveSchedules = await h.ctx.schedule.list({ active: true, limit: 200 })
+    expect(liveSchedules.items.some(item => String(item.id) === rNew.scheduleId)).toBe(true)
+
+    // 4. Sibling model tools reject invalid enum values instead of silently falling back
+    const chiefAgentRes = await h.ctx.sessionController.resolveAgent(chiefSid as never)
+    if ('error' in chiefAgentRes) throw new Error(chiefAgentRes.error.message)
+    const chiefAgent = chiefAgentRes.agent
+    const toolText = (r: Awaited<ReturnType<typeof executeSingleTool>>): string =>
+      r.content.map(b => (b.type === 'text' ? b.text : '')).join('\n')
+    const badRemember = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('enum-bad-remember'),
+      name: 'remember_preference',
+      arguments: { bullet: '规则', targetFile: 'SOUL.md' },
+      agent: chiefAgent,
+      signal: new AbortController().signal,
+    })
+    expect(toolText(badRemember)).toContain('rejected')
+    const badRevise = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('enum-bad-revise'),
+      name: 'revise_memory',
+      arguments: { action: 'edit', query: '中文', newBullet: '新规则', targetFile: 'SOUL.md' },
+      agent: chiefAgent,
+      signal: new AbortController().signal,
+    })
+    expect(toolText(badRevise)).toContain('rejected')
+    const badPropose = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('enum-bad-propose'),
+      name: 'propose_skill',
+      arguments: { title: 'Test', description: 'Desc', body: '# Body', mode: 'overwrite', scope: 'seat' },
+      agent: chiefAgent,
+      signal: new AbortController().signal,
+    })
+    expect(toolText(badPropose)).toContain('Invalid mode')
+    const badIngestSrc = join(h.deskDir, 'inbox', 'enum-test.md')
+    mkdirSync(join(h.deskDir, 'inbox'), { recursive: true })
+    writeFileSync(badIngestSrc, '# Enum Test\n', 'utf8')
+    const badIngest = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('enum-bad-ingest'),
+      name: 'ingest_knowledge',
+      arguments: { sourcePath: 'inbox/enum-test.md', scope: 'shared', classification: 'CONFIDENTIAL' },
+      agent: chiefAgent,
+      signal: new AbortController().signal,
+    })
+    expect(toolText(badIngest)).toContain('Invalid classification')
+  }, 60_000)
 })

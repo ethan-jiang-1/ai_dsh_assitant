@@ -302,6 +302,14 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         }],
       },
       execute: async ({ bullet, targetFile, replaces, sourceQuote, synthesis, scope, confidence, reviewTrigger }) => {
+        if (targetFile !== undefined && targetFile !== 'USER.md' && targetFile !== 'shared/MEMORY.md') {
+          return {
+            status: 'rejected',
+            targetFile: 'USER.md',
+            bullet: typeof bullet === 'string' ? bullet : '',
+            reason: 'targetFile must be "USER.md" or "shared/MEMORY.md".',
+          }
+        }
         const target: MemoryProposalTarget = targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
         const quote = typeof sourceQuote === 'string' ? sourceQuote.trim() : ''
         const derived = typeof synthesis === 'string' ? synthesis.trim() : ''
@@ -605,6 +613,13 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         }],
       },
       execute: async ({ action, query, newBullet, targetFile }) => {
+        if (targetFile !== undefined && targetFile !== 'USER.md' && targetFile !== 'shared/MEMORY.md') {
+          return {
+            status: 'rejected',
+            targetFile: 'USER.md',
+            reason: 'targetFile must be "USER.md" or "shared/MEMORY.md".',
+          }
+        }
         const target: MemoryProposalTarget = targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
         const act = action === 'delete' ? 'delete' : action === 'edit' ? 'edit' : undefined
         const needle = typeof query === 'string' ? query.trim() : ''

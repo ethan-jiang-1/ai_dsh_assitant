@@ -454,7 +454,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
         'dsha-memhub-growth',
         secHead('Think', t(`需要你决定 · 能力建议（${filteredGrowth.length}）`, `Needs Decision · Growth (${filteredGrowth.length})`)),
         stack(filteredGrowth.map((gp) => {
-          const gDraft = growthDrafts[gp.id] ?? gp.skillBody ?? ''
+          const gDraft = growthDrafts[gp.id] ?? (gp.kind === 'skill' ? (gp.skillBody ?? '') : '')
           const gActions: readonly string[] = gp.allowedActions ?? []
           return card([
             between([

@@ -513,7 +513,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
               </div>,
               expanded ? (
                 <div key="ev" className={cls(sharedStyles.viewMuted, styles.memDetailDrawer)} data-testid={`dsha-dream-opt-detail-${gp.id}`}>
-                  {gp.skillBody ?? gp.summary}
+                  {gp.kind === 'skill' ? (gp.skillBody ?? gp.summary) : gp.summary}
                 </div>
               ) : null,
               row([

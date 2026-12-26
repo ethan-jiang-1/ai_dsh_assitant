@@ -44,7 +44,7 @@ import {
 function normalizeRoutineSchedule(routine: RoutineSpec): RoutineSpec {
   if (routine.trigger !== 'schedule' || routine.schedule?.kind !== 'cron') return routine
   const expression = routine.schedule.expression
-  if (expression === undefined || expression === '') return routine
+  if (expression === '') return routine
   try {
     const canonical = canonicalizeCronExpression(expression)
     return canonical === expression
@@ -109,7 +109,7 @@ export class RoutineCoordinator {
   private readonly log: SubsystemLogger
   private readonly ensureSeatSession: (seatId: string) => Promise<string>
 
-  private routineSyncInFlight: Promise<ReadonlyMap<string, string>> | undefined
+  private queuedRoutineSync: Promise<ReadonlyMap<string, string>> | undefined
   private readonly pendingRoutineRunsBySession = new Map<
     string,
     Array<{ readonly runId: string; readonly routineId: string; readonly matchPrefix: string }>
@@ -126,6 +126,7 @@ export class RoutineCoordinator {
   }
 
   dispose(): void {
+    this.queuedRoutineSync = undefined
     this.pendingRoutineRunsBySession.clear()
     this.currentRoutineRunsBySession.clear()
   }
@@ -247,28 +248,22 @@ export class RoutineCoordinator {
     return next
   }
 
-  private currentRoutineSync(): Promise<ReadonlyMap<string, string>> | undefined {
-    return this.routineSyncInFlight
-  }
-
   /**
    * V4-S3: Project enabled `schedule` routines onto native DSH `ctx.schedule` on the target seat.
-   * Single-flight with one queued rerun (BUG-160).
+   * Serialized on `'routines:sync'` (outer) -> `'routines:all'` (inner disk write) with single-flight
+   * coalescing for queued reruns (BUG-160).
    */
   async syncRoutineSchedules(): Promise<ReadonlyMap<string, string>> {
-    if (this.routineSyncInFlight !== undefined) {
-      await this.routineSyncInFlight.catch(() => {})
-      const pending = this.currentRoutineSync()
-      if (pending !== undefined) return pending
-    }
-    const run = this.runSyncRoutineSchedules().finally(() => {
-      if (this.routineSyncInFlight === run) this.routineSyncInFlight = undefined
+    if (this.queuedRoutineSync !== undefined) return this.queuedRoutineSync
+    const run = this.ctx.cabinetHost.withBrainWriteLock('routines:sync', () => {
+      if (this.queuedRoutineSync === run) this.queuedRoutineSync = undefined
+      return this.runSyncRoutineSchedulesLocked()
     })
-    this.routineSyncInFlight = run
+    this.queuedRoutineSync = run
     return run
   }
 
-  private async runSyncRoutineSchedules(): Promise<ReadonlyMap<string, string>> {
+  private async runSyncRoutineSchedulesLocked(): Promise<ReadonlyMap<string, string>> {
     const syncErrors = new Map<string, string>()
     const host = this.ctx.cabinetHost
     const manifest = host.getManifest()
@@ -549,28 +544,34 @@ export class RoutineCoordinator {
     }
 
     if (!dirty || routines.length === 0) return syncErrors
-    const latest = this.getRoutines()
-    const merged = latest.map((routine) => {
-      const projected = next.find(entry => entry.id === routine.id)
-      if (projected === undefined) return routine
-      if (projected.scheduleId === undefined) {
-        const { scheduleId: _dropped, ...rest } = routine
-        return rest
-      }
-      return routine.scheduleId === projected.scheduleId ? routine : { ...routine, scheduleId: projected.scheduleId }
+    await host.withBrainWriteLock('routines:all', () => {
+      const latest = this.getRoutines()
+      const merged = latest.map((routine) => {
+        const projected = next.find(entry => entry.id === routine.id)
+        if (projected === undefined) return routine
+        if (projected.scheduleId === undefined) {
+          const { scheduleId: _dropped, ...rest } = routine
+          return rest
+        }
+        return routine.scheduleId === projected.scheduleId ? routine : { ...routine, scheduleId: projected.scheduleId }
+      })
+      saveRoutines(host.dataDir, merged)
     })
-    saveRoutines(host.dataDir, merged)
     return syncErrors
   }
 
-  /** Apply one routine's field patch onto the latest `routines.json` (BUG-160 lost-update fix). */
-  private commitRoutineFields(id: string, patch: Partial<RoutineSpec>): RoutineSpec | undefined {
+  private loadRoutinesOrThrow(): readonly RoutineSpec[] {
     const loaded = loadRoutines(this.ctx.cabinetHost.dataDir)
     // BUG-1067: a corrupt/unreadable routines.json is an explicit conflict, never an empty list.
     if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
       throw new CabinetDomainError('CONFLICT', 409, `routines.json is ${loaded.kind}; refusing to overwrite.`)
     }
-    const latest = loaded.kind === 'ok' ? loaded.value : []
+    return loaded.kind === 'ok' ? loaded.value : []
+  }
+
+  /** Apply one routine's field patch onto the latest `routines.json` (BUG-160 lost-update fix). */
+  private commitRoutineFields(id: string, patch: Partial<RoutineSpec>): RoutineSpec | undefined {
+    const latest = this.loadRoutinesOrThrow()
     if (!latest.some(routine => routine.id === id)) return undefined
     const next = latest.map(routine => (routine.id === id ? { ...routine, ...patch } : routine))
     saveRoutines(this.ctx.cabinetHost.dataDir, next)
@@ -580,53 +581,63 @@ export class RoutineCoordinator {
   /** V4-S3: Toggle a routine on/off and sync with native DSH `ctx.schedule` (rolling back on failure, BUG-379). */
   async toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec | undefined> {
     const host = this.ctx.cabinetHost
-    const loaded = loadRoutines(host.dataDir)
-    if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
-      throw new CabinetDomainError('CONFLICT', 409, `routines.json is ${loaded.kind}; refusing to overwrite.`)
-    }
-    const list = loaded.kind === 'ok' ? loaded.value : []
-    const prev = list.find(r => r.id === id)
-    if (prev === undefined) return undefined
-    const updated = list.map(r => (r.id === id ? { ...r, enabled } : r))
-    saveRoutines(host.dataDir, updated)
-    let errors: ReadonlyMap<string, string>
-    try {
-      errors = await this.syncRoutineSchedules()
-    } catch (err) {
-      this.commitRoutineFields(id, { enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) })
-      throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
-    }
-    const latest = this.getRoutines().find(r => r.id === id)
-    const assignedSeat = latest?.seatId !== undefined ? host.getSeatById(latest.seatId) : undefined
-    // BUG-414: refuse enabling a scheduled routine whose assigned seat is disabled instead of
-    // deleting native schedules silently while claiming success.
-    if (enabled && latest?.trigger === 'schedule' && assignedSeat?.disabled === true) {
-      this.commitRoutineFields(id, { enabled: prev.enabled })
-      throw new CabinetDomainError('INVALID', 422, `无法开启「${prev.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
-    }
-    if (enabled && (errors.has(id) || (latest?.trigger === 'schedule' && latest.scheduleId === undefined))) {
-      const reason = errors.get(id) ?? 'Failed to register routine in native ScheduleService.'
-      this.commitRoutineFields(id, { enabled: false })
-      const rolled = this.getRoutines().map((r) => {
-        if (r.id !== id) return r
-        const { scheduleId: _drop, ...rest } = r
-        return { ...rest, enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) }
+    return host.withBrainWriteLock('routines:sync', async () => {
+      const prev = await host.withBrainWriteLock('routines:all', () => {
+        const list = this.loadRoutinesOrThrow()
+        const found = list.find(r => r.id === id)
+        if (found === undefined) return undefined
+        const updated = list.map(r => (r.id === id ? { ...r, enabled } : r))
+        saveRoutines(host.dataDir, updated)
+        return found
       })
-      saveRoutines(host.dataDir, rolled)
-      throw new CabinetDomainError('INVALID', 422, `无法同步例程「${prev.title}」到底层定时服务：${reason}`)
-    }
-    if (
-      !enabled
-      && latest?.trigger === 'schedule'
-      && (latest.scheduleId !== undefined || (errors.get(id)?.startsWith('Failed to delete schedule ') ?? false))
-    ) {
-      // BUG-1032: a disable whose native delete failed must not report success. Roll the toggle
-      // back (like the enable path) and keep `scheduleId` for the next retry.
-      const reason = errors.get(id) ?? `Failed to delete native schedule ${latest.scheduleId}.`
-      this.commitRoutineFields(id, { enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) })
-      throw new CabinetDomainError('INVALID', 422, `无法停用例程「${prev.title}」：${reason}`)
-    }
-    return latest
+      if (prev === undefined) return undefined
+      let errors: ReadonlyMap<string, string>
+      try {
+        errors = await this.runSyncRoutineSchedulesLocked()
+      } catch (err) {
+        await host.withBrainWriteLock('routines:all', () => {
+          this.commitRoutineFields(id, { enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) })
+        })
+        throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
+      }
+      const latest = this.getRoutines().find(r => r.id === id)
+      const assignedSeat = latest?.seatId !== undefined ? host.getSeatById(latest.seatId) : undefined
+      // BUG-414: refuse enabling a scheduled routine whose assigned seat is disabled instead of
+      // deleting native schedules silently while claiming success.
+      if (enabled && latest?.trigger === 'schedule' && assignedSeat?.disabled === true) {
+        await host.withBrainWriteLock('routines:all', () => {
+          this.commitRoutineFields(id, { enabled: prev.enabled })
+        })
+        throw new CabinetDomainError('INVALID', 422, `无法开启「${prev.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
+      }
+      if (enabled && (errors.has(id) || (latest?.trigger === 'schedule' && latest.scheduleId === undefined))) {
+        const reason = errors.get(id) ?? 'Failed to register routine in native ScheduleService.'
+        await host.withBrainWriteLock('routines:all', () => {
+          this.commitRoutineFields(id, { enabled: false })
+          const rolled = this.getRoutines().map((r) => {
+            if (r.id !== id) return r
+            const { scheduleId: _drop, ...rest } = r
+            return { ...rest, enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) }
+          })
+          saveRoutines(host.dataDir, rolled)
+        })
+        throw new CabinetDomainError('INVALID', 422, `无法同步例程「${prev.title}」到底层定时服务：${reason}`)
+      }
+      if (
+        !enabled
+        && latest?.trigger === 'schedule'
+        && (latest.scheduleId !== undefined || (errors.get(id)?.startsWith('Failed to delete schedule ') ?? false))
+      ) {
+        // BUG-1032: a disable whose native delete failed must not report success. Roll the toggle
+        // back (like the enable path) and keep `scheduleId` for the next retry.
+        const reason = errors.get(id) ?? `Failed to delete native schedule ${latest.scheduleId}.`
+        await host.withBrainWriteLock('routines:all', () => {
+          this.commitRoutineFields(id, { enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) })
+        })
+        throw new CabinetDomainError('INVALID', 422, `无法停用例程「${prev.title}」：${reason}`)
+      }
+      return latest
+    })
   }
 
   /** P4: Create a new declarative routine (validated by `parseRoutineSpec`) and sync schedules if enabled. */
@@ -646,7 +657,7 @@ export class RoutineCoordinator {
       // The character-class regex cannot check numeric bounds (hour 99, weekday 8, */0 …): let
       // DSH's canonicalizer reject those here so create returns 400 before any save.
       try {
-        canonicalizeCronExpression(spec.schedule.expression ?? '')
+        canonicalizeCronExpression(spec.schedule.expression)
       } catch (error) {
         throw new CabinetDomainError('INVALID', 400, `Invalid cron expression: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -654,68 +665,69 @@ export class RoutineCoordinator {
     if (spec.seatId !== undefined && host.getSeatById(spec.seatId) === undefined) {
       throw new CabinetDomainError('NOT_FOUND', 404, `Unknown seatId: ${spec.seatId}`)
     }
-    const existingRes = loadRoutines(host.dataDir)
-    if (existingRes.kind !== 'ok' && existingRes.kind !== 'absent') {
-      throw new CabinetDomainError('CONFLICT', 409, `routines.json is ${existingRes.kind}; refusing to overwrite.`)
+    const persistNewRoutine = (): Promise<void> => host.withBrainWriteLock('routines:all', () => {
+      const list = this.loadRoutinesOrThrow()
+      if (list.some(r => r.id === spec.id)) {
+        throw new CabinetDomainError('CONFLICT', 409, `Routine "${spec.id}" already exists.`)
+      }
+      saveRoutines(host.dataDir, [...list, spec])
+    })
+    if (!spec.enabled) {
+      await persistNewRoutine()
+      return this.getRoutines().find(r => r.id === spec.id) ?? spec
     }
-    const list = existingRes.kind === 'ok' ? existingRes.value : []
-    if (list.some(r => r.id === spec.id)) {
-      throw new CabinetDomainError('CONFLICT', 409, `Routine "${spec.id}" already exists.`)
-    }
-    saveRoutines(host.dataDir, [...list, spec])
-    if (spec.enabled) {
+    return host.withBrainWriteLock('routines:sync', async () => {
+      await persistNewRoutine()
       let errors: ReadonlyMap<string, string>
       try {
-        errors = await this.syncRoutineSchedules()
+        errors = await this.runSyncRoutineSchedulesLocked()
       } catch (err) {
-        saveRoutines(host.dataDir, this.getRoutines().filter(r => r.id !== spec.id))
+        await host.withBrainWriteLock('routines:all', () => {
+          saveRoutines(host.dataDir, this.getRoutines().filter(r => r.id !== spec.id))
+        })
         throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
       }
       const persisted = this.getRoutines().find(r => r.id === spec.id)
       if (errors.has(spec.id) || (spec.trigger === 'schedule' && persisted?.scheduleId === undefined)) {
         const reason = errors.get(spec.id) ?? 'Failed to register routine in native ScheduleService.'
-        saveRoutines(host.dataDir, this.getRoutines().filter(r => r.id !== spec.id))
+        await host.withBrainWriteLock('routines:all', () => {
+          saveRoutines(host.dataDir, this.getRoutines().filter(r => r.id !== spec.id))
+        })
         throw new CabinetDomainError('INVALID', 422, `无法同步例程「${spec.title}」到底层定时服务：${reason}`)
       }
-    }
-    return this.getRoutines().find(r => r.id === spec.id) ?? spec
+      return persisted ?? spec
+    })
   }
 
-  /** P4: Delete a routine and cancel any bound native DSH schedule cleanly (serialized with sync, `BUG-910`). */
+  /**
+   * P4: Delete a routine and cancel any bound native DSH schedule cleanly (`BUG-910`).
+   * Holds `'routines:sync'` across native schedule deletion so a concurrent enabled `createRoutine`
+   * or `syncRoutineSchedules` cannot adopt the dying schedule, while releasing `'routines:all'`
+   * immediately after the disk write so disabled/non-schedule creates never block on RPC teardown.
+   */
   async deleteRoutine(id: string): Promise<boolean> {
     const host = this.ctx.cabinetHost
-    while (this.routineSyncInFlight !== undefined) {
-      await this.routineSyncInFlight.catch(() => {})
-    }
-    const run = (async (): Promise<boolean> => {
-      const existingRes = loadRoutines(host.dataDir)
-      if (existingRes.kind !== 'ok' && existingRes.kind !== 'absent') {
-        throw new CabinetDomainError('CONFLICT', 409, `routines.json is ${existingRes.kind}; refusing to overwrite.`)
-      }
-      const list = existingRes.kind === 'ok' ? existingRes.value : []
-      const target = list.find(r => r.id === id)
-      if (target === undefined) return false
-      // Persist removal FIRST (while holding the sync slot) so a trailing sync cannot resurrect it.
-      saveRoutines(host.dataDir, list.filter(r => r.id !== id))
-      if (target.scheduleId !== undefined) {
+    return host.withBrainWriteLock('routines:sync', async () => {
+      const removed = await host.withBrainWriteLock('routines:all', () => {
+        const list = this.loadRoutinesOrThrow()
+        const target = list.find(r => r.id === id)
+        if (target === undefined) return undefined
+        saveRoutines(host.dataDir, list.filter(r => r.id !== id))
+        return target
+      })
+      if (removed === undefined) return false
+      if (removed.scheduleId !== undefined) {
         const schedSvc = this.ctx.get('schedule')
         if (schedSvc !== undefined && typeof schedSvc.edit === 'function') {
           try {
-            await deleteScheduleById(schedSvc, target.scheduleId)
+            await deleteScheduleById(schedSvc, removed.scheduleId)
           } catch (err) {
-            this.log.warn(`failed to delete native schedule ${target.scheduleId} for routine ${id}: ${err instanceof Error ? err.message : String(err)}`)
+            this.log.warn(`failed to delete native schedule ${removed.scheduleId} for routine ${id}: ${err instanceof Error ? err.message : String(err)}`)
           }
         }
       }
       return true
-    })()
-    const sentinel = run.then(() => new Map<string, string>(), () => new Map<string, string>())
-    this.routineSyncInFlight = sentinel
-    try {
-      return await run
-    } finally {
-      if (this.routineSyncInFlight === sentinel) this.routineSyncInFlight = undefined
-    }
+    })
   }
 
   /** Files currently sitting in `<deskDir>/inbox/` (BUG-114: never wake a seat for an empty inbox). */
@@ -757,12 +769,12 @@ export class RoutineCoordinator {
       const files = trigger?.files ?? this.deskInboxFiles()
       if (files.length === 0) {
         const reason = '手动试跑（收件箱当前为空）'
-        const committed = this.commitRoutineFields(routine.id, {
+        const committed = await host.withBrainWriteLock('routines:all', () => this.commitRoutineFields(routine.id, {
           lastRunAt: now,
           lastStatus: 'ok',
           lastSummary: reason,
           lastTrigger: { kind: triggerKind, reason, at: now },
-        }) ?? routine
+        })) ?? routine
         return {
           routine: committed,
           seatId: targetSeat.id,
@@ -791,12 +803,12 @@ export class RoutineCoordinator {
         ? `收到 inbox/${(inboxFiles.length > 0 ? inboxFiles : ['新文件']).slice(0, 3).join('、')}`
         : `手动试跑（本来触发方式：${routine.triggerLabel}）`
     const summary = `${reason} · 已派发至 ${targetSeat.displayName}（执行中）`
-    const committed = this.commitRoutineFields(routine.id, {
+    const committed = await host.withBrainWriteLock('routines:all', () => this.commitRoutineFields(routine.id, {
       lastRunAt: now,
       lastStatus: 'running',
       lastSummary: summary,
       lastTrigger: { kind: triggerKind, reason, at: now, ...(inboxFiles.length > 0 ? { files: inboxFiles } : {}) },
-    }) ?? routine
+    })) ?? routine
 
     const runId = randomUUID().slice(0, 8)
     const pendingRuns = this.pendingRoutineRunsBySession.get(targetSid) ?? []
@@ -815,10 +827,10 @@ export class RoutineCoordinator {
         if (listNow.length === 0) this.pendingRoutineRunsBySession.delete(targetSid)
       }
       const msg = err instanceof Error ? err.message : String(err)
-      this.commitRoutineFields(routine.id, {
+      await host.withBrainWriteLock('routines:all', () => this.commitRoutineFields(routine.id, {
         lastStatus: 'error',
         lastSummary: `${reason} · 派发失败：${msg.slice(0, 120)}`,
-      })
+      }))
       throw err
     }
     return {

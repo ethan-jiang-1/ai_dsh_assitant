@@ -66,9 +66,12 @@ import {
   type GrowthTelemetryStore,
   type KnowledgeClassification,
   type KnowledgeGapCandidate,
+  type KnowledgeGrowthProposalRecord,
   type KnowledgeTrust,
   type MatterRecord,
+  type ReadResult,
   type SeatSpec,
+  type SkillGrowthProposalRecord,
   type SleepCorrectionSample,
 } from '../core/index.ts'
 import {
@@ -192,7 +195,10 @@ export class CabinetGrowthCoordinator {
         const skillName = typeof args.name === 'string' ? args.name.trim() : ''
         if (skillName !== '') {
           void this.host.withBrainWriteLock('brain:all', () => {
-            recordGrowthHit(this.host.dataDir, 'skills', skillName)
+            const res = recordGrowthHit(this.host.dataDir, 'skills', skillName)
+            if (res.kind !== 'ok') {
+              cabinetLogger(this.ctx, 'growth').warn(`telemetry skill hit skipped: growth-telemetry.json is ${res.kind}`)
+            }
           }).catch((err: unknown) => {
             cabinetLogger(this.ctx, 'growth').warn(`telemetry skill hit failed: ${err instanceof Error ? err.message : String(err)}`)
           })
@@ -203,7 +209,11 @@ export class CabinetGrowthCoordinator {
         if (matches.length > 0) {
           void this.host.withBrainWriteLock('brain:all', () => {
             for (const m of matches.slice(0, 6)) {
-              recordGrowthHit(this.host.dataDir, 'knowledge', `${m[1]}:${m[2]}`)
+              const res = recordGrowthHit(this.host.dataDir, 'knowledge', `${m[1]}:${m[2]}`)
+              if (res.kind !== 'ok') {
+                cabinetLogger(this.ctx, 'growth').warn(`telemetry kb hit skipped: growth-telemetry.json is ${res.kind}`)
+                break
+              }
             }
           }).catch((err: unknown) => {
             cabinetLogger(this.ctx, 'growth').warn(`telemetry kb hit failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -212,7 +222,10 @@ export class CabinetGrowthCoordinator {
           const seatId = this.host.resolveEffectiveSeat(exec.agent).id
           const query = args.query.trim()
           void this.host.withBrainWriteLock('brain:all', () => {
-            recordKnowledgeGap(this.host.dataDir, query, seatId)
+            const res = recordKnowledgeGap(this.host.dataDir, query, seatId)
+            if (res.kind !== 'ok') {
+              cabinetLogger(this.ctx, 'growth').warn(`telemetry knowledge gap skipped: growth-telemetry.json is ${res.kind}`)
+            }
           }).catch((err: unknown) => {
             cabinetLogger(this.ctx, 'growth').warn(`telemetry knowledge gap failed: ${err instanceof Error ? err.message : String(err)}`)
           })
@@ -459,7 +472,7 @@ export class CabinetGrowthCoordinator {
     readonly origin?: GrowthProposalOrigin
     readonly evidence?: readonly string[]
     readonly signal?: AbortSignal
-  }): Promise<{ readonly ok: true; readonly proposal: GrowthProposalRecord } | { readonly ok: false; readonly error: string }> {
+  }): Promise<{ readonly ok: true; readonly proposal: SkillGrowthProposalRecord } | { readonly ok: false; readonly error: string }> {
     if (input.signal?.aborted) {
       return { ok: false, error: 'propose_skill aborted before execution.' }
     }
@@ -505,7 +518,7 @@ export class CabinetGrowthCoordinator {
       if (!lint.ok) return { ok: false, error: lint.reason }
     }
 
-    const proposal: GrowthProposalRecord = {
+    const proposal: SkillGrowthProposalRecord = {
       id: createGrowthProposalId(`skill:${resolvedTargetScope}:${slug}`),
       kind: 'skill',
       origin: input.origin ?? 'user-explicit',
@@ -617,7 +630,7 @@ export class CabinetGrowthCoordinator {
     | {
       readonly ok: true
       readonly status: 'applied' | 'pending'
-      readonly proposal: GrowthProposalRecord
+      readonly proposal: KnowledgeGrowthProposalRecord
       readonly readability: ReturnType<typeof inspectKnowledgeDocumentReadability>
     }
     | {
@@ -786,7 +799,7 @@ export class CabinetGrowthCoordinator {
         }
       }
 
-      const rec: GrowthProposalRecord = {
+      const rec: KnowledgeGrowthProposalRecord = {
         id: createGrowthProposalId(`kb:${targetScope}:${input.fileName}`),
         kind: 'knowledge',
         origin: input.sourceKind === 'deliverable' ? 'deliverable-distill' : 'user-explicit',
@@ -1055,7 +1068,7 @@ export class CabinetGrowthCoordinator {
     kind: 'skills' | 'knowledge' | 'memories',
     key: string,
     note?: string,
-  ): Promise<GrowthTelemetryStore> {
+  ): Promise<ReadResult<GrowthTelemetryStore>> {
     return this.host.withBrainWriteLock('brain:all', () =>
       recordGrowthNegativeFeedback(this.host.dataDir, kind, key, note),
     )
@@ -1072,7 +1085,7 @@ export class CabinetGrowthCoordinator {
     dir: string,
     title: string,
     seatId?: string,
-  ): Promise<{ readonly marked: boolean; readonly store: GrowthTelemetryStore }> {
+  ): Promise<ReadResult<{ readonly marked: boolean; readonly store: GrowthTelemetryStore }>> {
     return this.host.withBrainWriteLock('brain:all', () =>
       toggleGoldenDeliverable(this.host.dataDir, { dir, title, ...(seatId !== undefined ? { seatId } : {}) }),
     )
@@ -1167,6 +1180,12 @@ export class CabinetGrowthCoordinator {
         const description = typeof rawArgs.description === 'string' ? rawArgs.description : ''
         const body = typeof rawArgs.body === 'string' ? rawArgs.body : ''
         const slug = typeof rawArgs.slug === 'string' ? rawArgs.slug : undefined
+        if (rawArgs.mode !== undefined && rawArgs.mode !== 'create' && rawArgs.mode !== 'patch') {
+          return { ok: false, error: 'Invalid mode: expected "create" or "patch".' }
+        }
+        if (rawArgs.scope !== undefined && rawArgs.scope !== 'shared' && rawArgs.scope !== 'seat') {
+          return { ok: false, error: 'Invalid scope: expected "shared" or "seat".' }
+        }
         const mode = rawArgs.mode === 'patch' ? 'patch' : 'create'
         const failureMode = typeof rawArgs.failureMode === 'string' ? rawArgs.failureMode : undefined
         const scope = rawArgs.scope === 'shared' ? 'shared' : 'seat'
@@ -1294,6 +1313,18 @@ export class CabinetGrowthCoordinator {
           return { ok: false, error: 'Provide either `attachmentId` or `sourcePath`.' }
         }
 
+        if (rawArgs.scope !== undefined && rawArgs.scope !== 'shared' && rawArgs.scope !== 'seat') {
+          return { ok: false, error: 'Invalid scope: expected "shared" or "seat".', extractable: false }
+        }
+        if (
+          rawArgs.classification !== undefined
+          && rawArgs.classification !== 'public'
+          && rawArgs.classification !== 'internal'
+          && rawArgs.classification !== 'confidential'
+        ) {
+          return { ok: false, error: 'Invalid classification: expected "public", "internal", or "confidential".', extractable: false }
+        }
+
         const res = await this.ingestKnowledgeFile({
           sourceAbsPath: resolvedSource.absPath,
           fileName: resolvedSource.fileName,
@@ -1301,11 +1332,9 @@ export class CabinetGrowthCoordinator {
           sourceRef: attachmentId || sourcePath,
           callerSeat: seat,
           sessionId: sid,
-          ...(rawArgs.scope === 'shared' || rawArgs.scope === 'seat' ? { scope: rawArgs.scope } : {}),
+          ...(rawArgs.scope !== undefined ? { scope: rawArgs.scope } : {}),
           ...(typeof rawArgs.targetSeatId === 'string' ? { targetSeatId: rawArgs.targetSeatId } : {}),
-          ...(rawArgs.classification === 'public' || rawArgs.classification === 'internal' || rawArgs.classification === 'confidential'
-            ? { classification: rawArgs.classification }
-            : {}),
+          ...(rawArgs.classification !== undefined ? { classification: rawArgs.classification } : {}),
           supersedeOld: rawArgs.supersedeOld !== false,
           confirm: rawArgs.confirm === true,
           signal: exec.signal,
