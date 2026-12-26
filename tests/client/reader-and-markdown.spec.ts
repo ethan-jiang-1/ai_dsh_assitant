@@ -8,7 +8,7 @@ import { bindLocaleSource, currentProductLang, fmtErr, resolveProductLang, tr } 
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
 import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/contract/markdown-safe'
 import { maskMultilineInlineCodeSpans, scanMarkdownFenceLines } from '../../packages/dsh-smart-assistant/src/client/contract/markdown-fence'
-import { maskMultilineInlineCodeSpans as hostMaskMultilineInlineCodeSpans, scanMarkdownLines } from '../../packages/dsh-smart-assistant/src/core/verify/markdown-scan'
+import { maskMultilineInlineCodeSpans as hostMaskMultilineInlineCodeSpans, scanMarkdownLines } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { parseMemoryItems, updateMemoryLine } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
 import {
   buildReaderViewProps,

@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { discoverKnowledgeDirectory, fileTrustForCollection } from '../../packages/dsh-smart-assistant/src/core/knowledge/catalog.ts'
+import { discoverKnowledgeDirectory, fileTrustForCollection } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts'
 import {
   ingestFileIntoKnowledgeDir,

@@ -10,10 +10,10 @@ intent: 把 02-deep-modules-and-layout 的目录/导入边界路线与现有 Gat
 
 ## 一、本仓已咬合的齿轮（不重造）
 
-- **Gate 01 的 barrel 纪律已经存在**：[`coreBarrelAccessProblems`](../../../checks/gates/architecture-boundary.ts) 要求 host/client 触达 `src/core` 只能经 [`index.ts`](../../../packages/dsh-smart-assistant/src/core/index.ts) / [`types.ts`](../../../packages/dsh-smart-assistant/src/core/types.ts)，相对深插与 `cabinet-core/*` 别名子路径深插都记问题。它由 [Gate 01 的调用点](../../../checks/verify/run.ts) 以 `nonCoreSources`（package src 去掉 core 自身）为语料执行，属 lint 层而非解析层；这一残余窗口已在 [单包目录接缝 note](../../../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md) 记录在案。
-- **已有 prove-it-red 负例**：[`tests/checks/v2-gates.test.ts`](../../../tests/checks/v2-gates.test.ts) 对相对深插、别名深插、types 深插各有一条负例，并断言 `../core/index.ts` / `../core/types.ts` 两条正例为绿。
-- **客户端域图是另一类 HOW 门禁**：[`clientDomainGraphProblems`](../../../checks/gates/architecture-boundary.ts) 要求 Layer 0 `contract/` 只能被共享、同域可互引、禁止跨兄弟域，装配只许 `index.ts` / `apply.ts`；这条与 barrel 互相独立，证明本仓已有「按层/域、按路径静检」的骨架。
-- **模块自审口径已写明**：[`docs/testing.md`](../../../docs/testing.md) 要求「验收与契约测试只锁公开行为边界，不绑死私有实现符号」；[`docs/architecture.md`](../../../docs/architecture.md) 把 `src/core` 的公开面定义为那两个 barrel。
+- **Gate 01 的 barrel 纪律已经存在**：[`coreBarrelAccessProblems`](../../../../checks/gates/architecture-boundary.ts) 要求 host/client 触达 `src/core` 只能经 [`index.ts`](../../../../packages/dsh-smart-assistant/src/core/index.ts) / [`types.ts`](../../../../packages/dsh-smart-assistant/src/core/types.ts)，相对深插与 `cabinet-core/*` 别名子路径深插都记问题。它由 [Gate 01 的调用点](../../../../checks/verify/run.ts) 以 `nonCoreSources`（package src 去掉 core 自身）为语料执行，属 lint 层而非解析层；这一残余窗口已在 [单包目录接缝 note](../../../../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md) 记录在案。
+- **已有 prove-it-red 负例**：[`tests/checks/v2-gates.test.ts`](../../../../tests/checks/v2-gates.test.ts) 对相对深插、别名深插、types 深插各有一条负例，并断言 `../core/index.ts` / `../core/types.ts` 两条正例为绿。
+- **客户端域图是另一类 HOW 门禁**：[`clientDomainGraphProblems`](../../../../checks/gates/architecture-boundary.ts) 要求 Layer 0 `contract/` 只能被共享、同域可互引、禁止跨兄弟域，装配只许 `index.ts` / `apply.ts`；这条与 barrel 互相独立，证明本仓已有「按层/域、按路径静检」的骨架。
+- **模块自审口径已写明**：[`docs/testing.md`](../../../../docs/testing.md) 要求「验收与契约测试只锁公开行为边界，不绑死私有实现符号」；[`docs/architecture.md`](../../../../docs/architecture.md) 把 `src/core` 的公开面定义为那两个 barrel。
 
 ## 二、五条机械规则逐条映射
 
@@ -47,11 +47,11 @@ intent: 把 02-deep-modules-and-layout 的目录/导入边界路线与现有 Gat
 - **全图（含 type-only）：2 环**，都在同一处：
   - `core/roster/types.ts:10`（`import type { ToolPolicyRuleInput }`）→ `core/ifc/tool-policy.ts:12`（值导入 `CABINET_PRESET_IDS`）→ 回来；
   - 另一条走 `core/ifc/tool-catalog.ts:17`（`import type { CabinetPresetId }`）→ `roster/types.ts`。
-- 含义：若照抄 02 的 `no-circular` 规则，今天必须处理这 2 条纯类型环。它们被 TS 擦除，无运行时后果，既没有产品级缺陷，也不符合 [`docs/policy.md`](../../../docs/policy.md)「新机械门禁必须直接消灭可复现的产品级缺陷类」的门槛。**建议暂不新增循环门禁**；若未来要做，必须先把 type-only 边拆开或明确豁免。拆法可另议（把 `ToolPolicyRuleInput` 的归属移动/内联），但不是本轮可 promote 的项。
+- 含义：若照抄 02 的 `no-circular` 规则，今天必须处理这 2 条纯类型环。它们被 TS 擦除，无运行时后果，既没有产品级缺陷，也不符合 [`docs/policy.md`](../../../../docs/policy.md)「新机械门禁必须直接消灭可复现的产品级缺陷类」的门槛。**建议暂不新增循环门禁**；若未来要做，必须先把 type-only 边拆开或明确豁免。拆法可另议（把 `ToolPolicyRuleInput` 的归属移动/内联），但不是本轮可 promote 的项。
 
 ### E4：barrel 的宽度是一个真问题，但不能用静态指标拍板
 
-[`core/index.ts`](../../../packages/dsh-smart-assistant/src/core/index.ts) 85 行、63 条 export（62 条 `export *` + 1 条 `export type *`）；[`core/types.ts`](../../../packages/dsh-smart-assistant/src/core/types.ts) 671 行；core 共 66 个 `.ts`、约 25.5k 行。host/client 共 40 条 core import，全部经两个 barrel。02 把「把整个实现 `export *` 出去的巨型 barrel」列为伪架构；本仓的 barrel 是**唯一被门禁强制的公开入口**，同时其宽度也确实等于整个 core 的所有导出。它是否该拆成多个更小的入口，是**高杠杆且不确定**的 interface 决策，单靠「文件长/导出多」不能裁决——留给 [M3 的 Design It Twice 实验](261226-03-design-it-twice-core-interface.md)。
+[`core/index.ts`](../../../../packages/dsh-smart-assistant/src/core/index.ts) 85 行、63 条 export（62 条 `export *` + 1 条 `export type *`）；[`core/types.ts`](../../../../packages/dsh-smart-assistant/src/core/types.ts) 671 行；core 共 66 个 `.ts`、约 25.5k 行。host/client 共 40 条 core import，全部经两个 barrel。02 把「把整个实现 `export *` 出去的巨型 barrel」列为伪架构；本仓的 barrel 是**唯一被门禁强制的公开入口**，同时其宽度也确实等于整个 core 的所有导出。它是否该拆成多个更小的入口，是**高杠杆且不确定**的 interface 决策，单靠「文件长/导出多」不能裁决——留给 [M3 的 Design It Twice 实验](261226-03-design-it-twice-core-interface.md)。
 
 ## 四、可 promote 的候选与止损
 
@@ -61,7 +61,7 @@ intent: 把 02-deep-modules-and-layout 的目录/导入边界路线与现有 Gat
 - 在 Gate 01 的 check 里把 tests 语料也送进 `coreBarrelAccessProblems`（或等价的独立子检查），并补一条 prove-it-red 负例。语料是 `tests/**/*.ts` 与 `*.tsx`；只约束 core 的入口访问，不约束 host/client internals。
 - 预期收益：测试与 host/client 走同一条 seam；内部模块改文件名时，不会让测试跟着耦合到具体文件。成本：一个窄切片 + 一条门禁中负例。
 - 风险/边界：若某个测试失败于符号名冲突或循环导入，先停手回报；不扩大白盒单测面。
-- 这属于结构性整理，不是修复生产 bug；已由 [M4 深潜审计](261226-04-p1-deep-risk-audit.md) 临时落地实测全绿并回退，**尚未建 `待落地`**，等本轮推敲结果。
+- 这属于结构性整理，不是修复生产 bug；已由 [M4 深潜审计](261226-04-p1-deep-risk-audit.md) 临时落地实测全绿并回退；随后按产出卡正式落地（含新 gate probe）并在同变更归档。
 
 ### P2（不做）：照搬 `no-circular`、`tests-folder-is-private`、跨子域入口
 

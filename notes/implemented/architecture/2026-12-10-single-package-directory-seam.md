@@ -17,7 +17,7 @@ V2 切代把领域纯核拆成独立 workspace 包（`private: true`，构建期
 **收回包级物理接缝，保留模块级接缝。** 原独立包 `src/` 并入 [`packages/dsh-smart-assistant/src/core/`](../../../packages/dsh-smart-assistant/src/core/)，宿主/客户端改**相对导入**（`../core/index.ts` / `../core/types.ts`）——不是保留 `cabinet-core` 别名：说明符与磁盘结构必须一致，幻影包名会反噬「一眼能懂」的初衷。目录接缝替代包接缝，五条机器保证以目录形式续存：
 
 1. **Gate 01 目录化**：`coreDir` 指向 `src/core/`，收集器随迁；导入扫描是**唯一**纯度守卫（旧的四依赖段 `cabinet-core/package.json` 扫描退役——合并后的 manifest 合法持有 `@deepseek-ai/*` peer deps）。
-2. **barrel 目录门禁**（新增 `coreBarrelAccessProblems`）：host/client 只能经 `src/core/index.ts` / `types.ts` 触达纯核，相对深插与别名子路径深插双拦，配 prove-it-red 负例。
+2. **barrel 目录门禁**（新增 `coreBarrelAccessProblems`）：host/client（并自 2026-12-26 起含 tests）只能经 `src/core/index.ts` / `types.ts` 触达纯核，相对深插与别名子路径深插双拦，配 prove-it-red 负例。
 3. **core 独立 typecheck 道续存**：`tsconfig.core.json`（严格旗标逐字不变）由根 `typecheck` 仍跑独立程序。
 4. **发布自闭改由产物与闭合校验守**：Gate 12 的 `lib/` 零 `cabinet-core` 说明符条款退役（恒真空转），由 `publishedClosureProblems` / `builtEsmExportProblems` / release-smoke / export-dist 承担。
 5. **棘轮基线纯前缀重键**：`unknown-casts.baseline.json` / `deprecated-suppressions.baseline.json` 条目数与指纹多重集模前缀不变。

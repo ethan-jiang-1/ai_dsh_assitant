@@ -4,6 +4,7 @@ V2 纪元已定性且无活跃消费者的研究专题归档索引（L0 热窗�
 
 | 名头 | 结论摘要 | 归档日期 |
 |---|---|---|
+| [261226-deep-modules-and-layout](261226-deep-modules-and-layout/README.md) | 对照 `02-deep-modules-and-layout`：机械入口边界对账、测试 11 条深插清零、value 图 0 环、12 热点巡检 0 候选、Design It Twice 三案后维持两 barrel；P1 测试入口收紧 + Gate 01 扩 tests + `gate-01-测试深插核心子目录` 永久探针（mutation 33/34→34/34）落地 | 2026-12-26 |
 | [261226-shape-data-and-evals](261226-shape-data-and-evals/README.md) | 对照 `05-shape-data-and-evals` 四路盘点：左头 Schema/并发写锁、运行态 M2-A 杠杆、Eval 净室与 explain-the-number、研发态脚本/审查；Wave 1–4 + BUG-1092–1097 全部落地归档，仅 M2-B 停泊待 live Eval 重启 | 2026-12-26 |
 | [261225-story-e2e-exploration](261225-story-e2e-exploration/README.md) | Story Charter E2E pilot：SC-01 找到 BUG-1088（matters.json 损坏重启后 200 + matters: [] 静默空账）；SC-02–04 未跑；J1–J12 下沉审计结论是业务规则几乎都有更低层资产、剩余为真浏览器接线；首批样张 `waitForAppInteractive()` 共享冷启动就绪边界（BUG-1085/1086） | 2026-12-25 |
 | [261224-test-asset-flakiness-cost](261224-test-asset-flakiness-cost/README.md) | 测试资产（202 文件 / 1494 用例 / 全量 436.56s）的 flake 与 CI 成本评估：5 文件 57 处固定等待收敛（`await setTimeout` 44→9）、3 次暖机全量中位 430.01s、`gate-sampling` 20–25% 不达拆车道门槛、CI cache 漏 `vendor/im` 14 个 lib 解释 prepare 81–111s；产出 [261224-flake-observability-and-quarantine.md](../settled_issues/261224-flake-observability-and-quarantine.md) 已结，`pnpm test` 1497/1497、verify 17/17 | 2026-12-24 |

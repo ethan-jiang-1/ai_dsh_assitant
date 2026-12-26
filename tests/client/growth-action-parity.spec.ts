@@ -10,7 +10,7 @@
 import * as React from 'react'
 import { render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { allowedGrowthActions, type GrowthProposalKind, type GrowthProposalStatus } from '../../packages/dsh-smart-assistant/src/core/growth/proposals.ts'
+import { allowedGrowthActions, type GrowthProposalKind, type GrowthProposalStatus } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/contract/api.ts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n.ts'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel.tsx'

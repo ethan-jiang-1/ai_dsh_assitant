@@ -2,7 +2,7 @@
 
 ## 一、物理分层（Q1）
 
-仓库采用单包目录接缝，严格分离纯业务逻辑与 DSH 宿主适配：纯核住 `src/core/`，宿主/客户端只经其 `index.ts` / `types.ts` barrel 触达（Gate 01 守纯度与 barrel 纪律）。
+仓库采用单包目录接缝，严格分离纯业务逻辑与 DSH 宿主适配：纯核住 `src/core/`，宿主/客户端/测试只经其 `index.ts` / `types.ts` barrel 触达（Gate 01 守纯度与 barrel 纪律）。
 
 ```text
 packages/
@@ -30,7 +30,7 @@ packages/
 ```
 
 **发包自闭契约**：
-- 纯核 `packages/dsh-smart-assistant/src/core/` 与宿主同包，无独立 manifest；宿主/客户端经相对导入（`../core/index.ts` / `../core/types.ts`）触达，零 `@deepseek-ai/*` 导入由 Gate 01 硬守；
+- 纯核 `packages/dsh-smart-assistant/src/core/` 与宿主同包，无独立 manifest；宿主/客户端/测试经相对导入（`../core/index.ts` / `../core/types.ts`）触达，零 `@deepseek-ai/*` 导入由 Gate 01 硬守；
 - `pnpm build` 通过 `tsdown.node.config.ts` 将纯核代码与类型声明经相对导入完整打包进 `packages/dsh-smart-assistant/lib/`；
 - `pnpm typecheck` 仅做纯 `--noEmit` 类型检查（含 `packages/dsh-smart-assistant/tsconfig.core.json` 纯核独立程序），绝不覆盖污染 `lib/`；
 - Gate 7 以双端 `tsdown` scratch 字节比对保证 `lib/` 与 `src/` 一致，Gate 12 `publishedClosureProblems` 与 release-smoke / export-dist 产物扫描守住发包自闭。

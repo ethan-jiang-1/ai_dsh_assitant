@@ -12,7 +12,7 @@ import { checkCitations, checkDecisionMemo, checkRelativeLinks, citationsFromRec
 import {
   extractMarkdownLinks,
   scanMarkdownLines,
-} from '../../packages/dsh-smart-assistant/src/core/verify/markdown-scan.ts'
+} from '../../packages/dsh-smart-assistant/src/core/index.ts'
 
 const dirs: string[] = []
 afterEach(() => {

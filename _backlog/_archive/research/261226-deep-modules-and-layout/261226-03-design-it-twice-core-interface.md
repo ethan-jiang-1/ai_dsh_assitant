@@ -17,7 +17,7 @@ intent: 用三个 fresh-context 设计者、同一问题空间、互斥硬约束
 - 单包 `packages/dsh-smart-assistant`；`src/core` 是零 `@deepseek-ai/*` 依赖的纯领域核：66 个 `.ts`、约 25.5k 行、8 个内部领域子目录（safety / verify / roster / knowledge / growth / brain / dream / ifc）。
 - 今天是两个入口：`core/index.ts`（85 行；62 条 `export *` + 1 条 `export type *`）与 `core/types.ts`（671 行）；Gate 01 的 `coreBarrelAccessProblems` 强制 host/client 只准走这两个文件，client 只准 `import type`（Gate 7b）。
 - 40 条 host/client core import 全部走两个入口；22 个测试文件走 barrel；7 个测试文件（11 条 import，26 个符号）深插 core 子目录，26 个符号今天全部已由 barrel 重导出。
-- 约束：不拆新包（[2026-12-10 单包目录接缝 note](../../../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md)）；不新增运行时依赖；不引入 tsconfig alias；core 有独立 `tsconfig.core.json` 严格程序；tsdown 打包 core；发布产物不暴露 core 子路径。
+- 约束：不拆新包（[2026-12-10 单包目录接缝 note](../../../../notes/implemented/architecture/2026-12-10-single-package-directory-seam.md)）；不新增运行时依赖；不引入 tsconfig alias；core 有独立 `tsconfig.core.json` 严格程序；tsdown 打包 core；发布产物不暴露 core 子路径。
 
 **三条互斥硬约束**（每案只给一位设计者）：
 

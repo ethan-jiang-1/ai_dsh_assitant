@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { presetIsolationProblems } from '../../checks/gates/architecture-boundary.ts'
 import { compositionHygieneProblems } from '../../checks/gates/composition.ts'
-import { HEADLESS_CODING_ROWS } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
+import { HEADLESS_CODING_ROWS } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { repoRoot } from '../../tools/dev/tmp.ts'
 
 function presetBlock(tier: string, plugins: string[]): string {

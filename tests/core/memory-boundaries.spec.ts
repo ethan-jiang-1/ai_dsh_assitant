@@ -8,22 +8,22 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { applyMemoryOperation } from '../../packages/dsh-smart-assistant/src/core/dream/clean-and-patch.ts'
+import { applyMemoryOperation } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import {
   applyMemoryBullet,
   composeMemoryBullet,
   createMemoryProposal,
   findReplacementTargetLine,
   normalizeMemoryBullet,
-} from '../../packages/dsh-smart-assistant/src/core/brain/proposals.ts'
-import { applyConflictClaim } from '../../packages/dsh-smart-assistant/src/core/brain/conflicts.ts'
+} from '../../packages/dsh-smart-assistant/src/core/index.ts'
+import { applyConflictClaim } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import {
   allowedGrowthActions,
   loadGrowthProposals,
   saveGrowthProposals,
   selectActiveGrowthProposals,
   type GrowthProposalRecord,
-} from '../../packages/dsh-smart-assistant/src/core/growth/proposals.ts'
+} from '../../packages/dsh-smart-assistant/src/core/index.ts'
 
 const tempDirs: string[] = []
 afterEach(() => {

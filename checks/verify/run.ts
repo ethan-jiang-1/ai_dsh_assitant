@@ -203,12 +203,15 @@ check('gate 01: src/core zero @deepseek-ai/* imports, zero hardcoded showcase se
   const packageSources = walk(join(packageDir, 'src'), ['.ts', '.tsx'])
   const runtimeSources = readFileObjs(packageSources)
   const nonCoreSources = readFileObjs(packageSources.filter(p => !p.startsWith(`${coreDir}/`)))
+  // Tests are consumers of the core's public interface too: reach it only through the barrels.
+  const testSources = readFileObjs(walk(join(repoRoot, 'tests'), ['.ts', '.tsx']))
   return [
     ...nonEmptyCorpusProblems('gate 01 coreSources', coreSources),
     ...nonEmptyCorpusProblems('gate 01 runtimeSources', runtimeSources),
     ...nonEmptyCorpusProblems('gate 01 nonCoreSources', nonCoreSources),
+    ...nonEmptyCorpusProblems('gate 01 testSources', testSources),
     ...corePurityAndSeatHardcodingProblems({ coreSources, runtimeSources }),
-    ...coreBarrelAccessProblems({ repoRoot, coreDir, sources: nonCoreSources }),
+    ...coreBarrelAccessProblems({ repoRoot, coreDir, sources: [...nonCoreSources, ...testSources] }),
   ]
 })
 

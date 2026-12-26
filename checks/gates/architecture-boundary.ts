@@ -1,7 +1,7 @@
 /**
  * V2 Group A — Architecture Boundary Gates (Gates 1–4):
  *   1. `src/core` zero `@deepseek-ai/*` imports + zero hardcoded showcase seat IDs in runtime code
- *      + host/client reach core only through its `index.ts` / `types.ts` barrels.
+ *      + host/client/tests reach core only through its `index.ts` / `types.ts` barrels.
  *   2. 4 DSH cross-version guardrails + anti-session-corruption + v4 `MessageSourceMap & ContextFormed`
  *      + 5th guardrail: function plugin entries named-export `name`/`inject`/`apply` and never `export default`.
  *   3. Native `ui-sidebar` preservation (never `disabled: true`).
@@ -178,8 +178,8 @@ const CORE_BARREL_ALIASES = new Set(['cabinet-core', 'cabinet-core/types'])
 const CORE_TS_EXTENSION_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 
 /**
- * Gate 1 (barrel discipline, single-package merge): host/client may reach `src/core` only through its
- * two barrels (`index.ts` / `types.ts`). Deep relative imports (`../core/roster/store.ts`) and alias
+ * Gate 1 (barrel discipline, single-package merge): host/client/tests may reach `src/core` only through
+ * its two barrels (`index.ts` / `types.ts`). Deep relative imports (`../core/roster/store.ts`) and alias
  * subpath imports (`cabinet-core/roster/store`) bypass the deep-module interface the directory seam
  * preserves. The retired package `exports` map used to enforce this mechanically at the resolution
  * layer; this directory-level guard replaces it (lint-only — see the S1 note for the residual window).
@@ -210,7 +210,7 @@ export function coreBarrelAccessProblems(input: {
       const stripped = target.replace(CORE_TS_EXTENSION_RE, '')
       const normalized = stripped === coreRel ? barrelIndex : stripped
       if (normalized !== barrelIndex && normalized !== barrelTypes) {
-        problems.push(`${file.path} -> ${spec}: deep import into src/core — host/client must reach core only through the index.ts/types.ts barrels`)
+        problems.push(`${file.path} -> ${spec}: deep import into src/core — host/client/tests must reach core only through the index.ts/types.ts barrels`)
       }
     }
   }

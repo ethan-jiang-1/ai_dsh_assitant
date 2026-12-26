@@ -12,8 +12,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { parseAndValidatePackManifest, parseAndValidateSeatYaml } from '../../packages/dsh-smart-assistant/src/core/roster/pack.ts'
-import { validateSeatEntry } from '../../packages/dsh-smart-assistant/src/core/roster/store.ts'
+import { parseAndValidatePackManifest, parseAndValidateSeatYaml } from '../../packages/dsh-smart-assistant/src/core/index.ts'
+import { validateSeatEntry } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 
 const repoRoot = resolve(import.meta.dirname, '..', '..')
 const coreDir = resolve(repoRoot, 'packages/dsh-smart-assistant/src/core')

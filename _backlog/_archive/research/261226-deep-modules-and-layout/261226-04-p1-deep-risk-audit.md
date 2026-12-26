@@ -5,17 +5,17 @@ intent: 在 promote 前把 P1 临时改到工作树，跑全量 spec、typecheck
 
 # M4 · P1 深潜：临时落地实验与风险审计
 
-> 前置：[M1 的 P1](261226-01-boundary-mechanics-and-test-seam.md)。结论前置：**技术上高置信，相关证据全绿；仍等人类拍板是否立规。**
+> 前置：[M1 的 P1](261226-01-boundary-mechanics-and-test-seam.md)。结论前置：**技术上高置信，相关证据全绿。**（落地后记：用户拍板后已按同一方案正式落地并新增永久 gate probe，见[产出卡](../../settled_issues/261226-deep-modules-and-layout-adoption.md)；下述“回退/等拍板”是落地前审计时的状态。）
 > 实验方式：把完整 P1 临时改到工作树（15 个文件），跑完证据后 **`git checkout --` 全部回退**；HEAD 仍是 `49c63a2`，本轮没有留下任何生产/测试代码 diff。临时 patch 存档在 `runtime/tmp/scratch/deep-modules-research/p1-simulated.patch`（ignored，不入树）。
 
 ## 一、实验中的完整改动面（15 文件）
 
 | 面 | 文件 | 改动 |
 |---|---|---|
-| 测试入口 | [`tests/checks/gate4-ask-user.test.ts`](../../../tests/checks/gate4-ask-user.test.ts) · [`tests/client/growth-action-parity.spec.ts`](../../../tests/client/growth-action-parity.spec.ts) · [`tests/client/reader-and-markdown.spec.ts`](../../../tests/client/reader-and-markdown.spec.ts) · [`tests/core/markdown-scan-invariants.spec.ts`](../../../tests/core/markdown-scan-invariants.spec.ts) · [`tests/core/memory-boundaries.spec.ts`](../../../tests/core/memory-boundaries.spec.ts) · [`tests/core/schema-sync.spec.ts`](../../../tests/core/schema-sync.spec.ts) · [`tests/host/host-fs-gateway.spec.ts`](../../../tests/host/host-fs-gateway.spec.ts) | 7 文件、11 条 import 的说明符改为 `core/index.ts`；全部符号已由 barrel 重导出 |
-| 门禁语料 | [`checks/verify/run.ts`](../../../checks/verify/run.ts) | Gate 01 增加 `testSources = walk(repoRoot/tests, ['.ts', '.tsx'])`，加 `nonEmptyCorpusProblems` 空语料自保，把 `[...nonCoreSources, ...testSources]` 送给 `coreBarrelAccessProblems` |
-| 门禁文案 | [`checks/gates/architecture-boundary.ts`](../../../checks/gates/architecture-boundary.ts) | 注释与报错从 host/client 扩为 `host/client/tests`；检查函数本体逻辑未改 |
-| 现态契约 | [`AGENTS.md`](../../../AGENTS.md) · [`checks/gates/README.md`](../../../checks/gates/README.md) · [`docs/architecture.md`](../../../docs/architecture.md) · [`docs/contracts/product.md`](../../../docs/contracts/product.md) · [`docs/policy.md`](../../../docs/policy.md) · [`packages/README.md`](../../../packages/README.md) | 各加「测试」二字/一句，让 barrel 纪律的契约与门禁一致 |
+| 测试入口 | [`tests/checks/gate4-ask-user.test.ts`](../../../../tests/checks/gate4-ask-user.test.ts) · [`tests/client/growth-action-parity.spec.ts`](../../../../tests/client/growth-action-parity.spec.ts) · [`tests/client/reader-and-markdown.spec.ts`](../../../../tests/client/reader-and-markdown.spec.ts) · [`tests/core/markdown-scan-invariants.spec.ts`](../../../../tests/core/markdown-scan-invariants.spec.ts) · [`tests/core/memory-boundaries.spec.ts`](../../../../tests/core/memory-boundaries.spec.ts) · [`tests/core/schema-sync.spec.ts`](../../../../tests/core/schema-sync.spec.ts) · [`tests/host/host-fs-gateway.spec.ts`](../../../../tests/host/host-fs-gateway.spec.ts) | 7 文件、11 条 import 的说明符改为 `core/index.ts`；全部符号已由 barrel 重导出 |
+| 门禁语料 | [`checks/verify/run.ts`](../../../../checks/verify/run.ts) | Gate 01 增加 `testSources = walk(repoRoot/tests, ['.ts', '.tsx'])`，加 `nonEmptyCorpusProblems` 空语料自保，把 `[...nonCoreSources, ...testSources]` 送给 `coreBarrelAccessProblems` |
+| 门禁文案 | [`checks/gates/architecture-boundary.ts`](../../../../checks/gates/architecture-boundary.ts) | 注释与报错从 host/client 扩为 `host/client/tests`；检查函数本体逻辑未改 |
+| 现态契约 | [`AGENTS.md`](../../../../AGENTS.md) · [`checks/gates/README.md`](../../../../checks/gates/README.md) · [`docs/architecture.md`](../../../../docs/architecture.md) · [`docs/contracts/product.md`](../../../../docs/contracts/product.md) · [`docs/policy.md`](../../../../docs/policy.md) · [`packages/README.md`](../../../../packages/README.md) | 各加「测试」二字/一句，让 barrel 纪律的契约与门禁一致 |
 
 **没有改**：`src/core`、`src/host`、`src/client`、`package.json`、任何 tsconfig、任何导出清单、任何磁盘持久化格式。也没有新增依赖。
 

@@ -18,7 +18,7 @@ intent: 记录一次 fresh-context 热门路径只读巡检的真实结论（没
 | `client/sidebar-slots.ts` (42) · `client/cabinet-panel.ts` (38) · `client/session-views.ts` (36) · `client/chrome/theme.ts` (36) · `client/api.ts` (35) | 旧路径在 2026-12-08 TSX/CSS Modules 迁移后已改名；按 `conversation/sidebar-slots.tsx`、`panels/cabinet-panel.tsx`、`conversation/session-views.tsx`、`contract/theme.ts`、`contract/api.ts` 读当前件 |
 | `host/ifc-hooks.ts` (41) · `host/cabinet-routes.ts` (40) · `host/verify-tool.ts` (38) · `host/routes/state-and-seat.ts` (37) | 仍存在，深读 |
 
-巡检先读了 [architecture.md](../../../docs/architecture.md) 的主权表、[packages/README.md](../../../packages/README.md) 与两篇架构 note，按既有决定（2026-12-05 四协调器拆分、2026-12-10 单包 barrel、2026-12-08 client 契约镜像）排除了「把已定设计重提一遍」的候选。
+巡检先读了 [architecture.md](../../../../docs/architecture.md) 的主权表、[packages/README.md](../../../../packages/README.md) 与两篇架构 note，按既有决定（2026-12-05 四协调器拆分、2026-12-10 单包 barrel、2026-12-08 client 契约镜像）排除了「把已定设计重提一遍」的候选。
 
 ## 二、fresh-context 只读巡检：**0 个候选**（唯一推荐：无需动刀）
 
@@ -39,10 +39,10 @@ intent: 记录一次 fresh-context 热门路径只读巡检的真实结论（没
 
 | 方法 | 本仓判断 |
 |---|---|
-| 深模块词表（Module / Interface / Depth / Seam / Adapter / Leverage / Locality） | 概念本仓早已在用（归档的两包接缝审计已讨论过 core 作为深模块）。不必新增 `GLOSSARY.md` 或重抄一份中文章程；按 [docs/AGENTS.md](../../../docs/AGENTS.md) 的文档落位纪律，现有 owner 文档足够。 |
+| 深模块词表（Module / Interface / Depth / Seam / Adapter / Leverage / Locality） | 概念本仓早已在用（归档的两包接缝审计已讨论过 core 作为深模块）。不必新增 `GLOSSARY.md` 或重抄一份中文章程；按 [docs/AGENTS.md](../../../../docs/AGENTS.md) 的文档落位纪律，现有 owner 文档足够。 |
 | `deepening.md` 的 4 类依赖（in-process / local-substitutable / remote-owned / true-external）与 SDK-style Port | 只在真有候选、跨不可控边界时拿来用。本轮热点巡检 0 候选，没有可适用对象；不为它提前造 Port 或新建抽象层。 |
 | `design-it-twice.md` | 已对「core 的公开 interface 应是什么形状」做了一次 fresh-context 三案实验，见 [M3](261226-03-design-it-twice-core-interface.md)；结论是**维持现状 + 只收紧测试入口**，不做激进重切。 |
-| `repo-navigation-and-rules.md`（反 Cache、规则落位、1 跳 pointer） | 本仓已有自己的落位法：[docs/AGENTS.md](../../../docs/AGENTS.md) 管 docs 写作宪法、[docs/README.md](../../../docs/README.md) 是唯一路由、各包/目录 README 就近共置、Gate 13/16 锁链接与 owner 入链。根 [AGENTS.md](../../../AGENTS.md) 是 owner 归属表 + 不可从环境查到的流程规则（如双 home、vendor 只读、临时区），不是可删的「目录树 cache」。没有足够证据为借这条去改根入口；不借。 |
+| `repo-navigation-and-rules.md`（反 Cache、规则落位、1 跳 pointer） | 本仓已有自己的落位法：[docs/AGENTS.md](../../../../docs/AGENTS.md) 管 docs 写作宪法、[docs/README.md](../../../../docs/README.md) 是唯一路由、各包/目录 README 就近共置、Gate 13/16 锁链接与 owner 入链。根 [AGENTS.md](../../../../AGENTS.md) 是 owner 归属表 + 不可从环境查到的流程规则（如双 home、vendor 只读、临时区），不是可删的「目录树 cache」。没有足够证据为借这条去改根入口；不借。 |
 | `hotspot-architecture-scan.md` | 值得作为「大改动前 / 有人点名痛点时」的一次性只读方法（fresh context + 双重过滤 + 一个 Top recommendation + 零代码 diff）。本轮 0 候选恰好演示其防虚报刹车；不建议把它变成常驻门禁或日程任务（没有观察到的复发痛点）。 |
 
 ## 四、留给下一步的判据

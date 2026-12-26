@@ -83,7 +83,7 @@ pnpm check:ci   # CI 阻塞地板：与 .github/workflows/ci.yml 同一份清单
 2. **双 home**：`pnpm dsh`（`tools/dev/dsh.ts`）永远强制 `DSH_HOME=<repo>/runtime/harness-home`（显式出口 `ASSISTANT_DSH_HOME`），绝不碰日用 `~/.dsh`。
 3. **探索路由与 ADR 三步找法**：平台事实读 `vendor/dsh` 源码；查组合用 `pnpm dsh --profile dev --dump-config`；搜代码用 `git grep`（排除 `runtime/`、`lib/`）。查历史决定与否决禁区走三步（[`docs/README.md`](docs/README.md)）：① 读受影响域 `docs/` 原地直链的 `notes/implemented/` 与 `notes/rejected/`；② 扫 [`notes/rejected/`](notes/rejected/AGENTS.md) 与 [`_backlog/triggers.md`](_backlog/triggers.md)；③ 默认检索活跃 `notes/`（`.rgignore` 自动排除 `notes/archived/` 与 `_backlog/_archive/`）。
 4. **窄证据、DSH-First 测试与反假绿**：垂直切片交付（代码 + 测试 + 合同同 diff），遵循 [`docs/testing.md`](docs/testing.md)（测试复用 `vendor/dsh` 原语、按 §五五级台阶交付，写测试前读 [`test-asset-ladder`](.agents/skills/test-asset-ladder/SKILL.md)，function 插件入口禁 `export default`）；报告只列真跑命令；提交只 `git add` 本次改动路径（禁 `git add -A`）。
-5. **物理分层与零硬编码**：`src/core` 零 `@deepseek-ai/*` 依赖、宿主/客户端只经 barrel 触达；核心运行时零示范席位 ID 硬编码；严禁禁用原生 `ui-sidebar`；遵守 5 条 DSH 跨版本护栏（[`docs/policy.md`](docs/policy.md) 门禁 2）。
+5. **物理分层与零硬编码**：`src/core` 零 `@deepseek-ai/*` 依赖、宿主/客户端/测试只经 barrel 触达；核心运行时零示范席位 ID 硬编码；严禁禁用原生 `ui-sidebar`；遵守 5 条 DSH 跨版本护栏（[`docs/policy.md`](docs/policy.md) 门禁 2）。
 6. **先立卡与轮内任务面**：复杂任务先呈批并维护活 checklist；跨面、治理收口或预计修改 `>= 3` 个文件时，动源码前必须先在 [`_backlog/issues/`](_backlog/issues/README.md) 建卡（或锁定已有卡）并维护 `## 切片台账`。纯结构化声明编辑（不碰 `.ts`/`.tsx`、门禁/构建及注入 prompt 的 `roleSummary`/`routing`/`SOUL.md`/`MEMORY.md`/`SKILL.md` 散文）经 `pnpm cabinet:validate` 闭环可免立卡（见 [`cabinet-customization`](.agents/skills/cabinet-customization/SKILL.md)）。
 7. **流程提醒（非硬规则）：步步为营，死路回退**：每阶段达标即落提交锚点；死路回退并留负知识 note，不留半成品。
 8. **生态只借思路，不装重包**：核心 4 支柱零第三方包、零非闭包实验包硬依赖；评测与回放底座直接复用 `vendor/dsh` 原生能力，不引入外部重型 Eval 框架。

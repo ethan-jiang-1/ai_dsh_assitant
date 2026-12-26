@@ -201,6 +201,13 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
       sources: [{ path: 'packages/dsh-smart-assistant/src/client/panels/probe.tsx', text: "import type { T } from '../../core/brain/snapshot.ts'\nvoid T\n" }],
     })
     expect(clientDeep.some(p => p.includes('deep import into src/core'))).toBe(true)
+    // Tests are consumers of the same interface: a test file deep-importing core is caught too.
+    const testDeep = coreBarrelAccessProblems({
+      repoRoot,
+      coreDir,
+      sources: [{ path: 'tests/core/probe.spec.ts', text: "import { x } from '../../packages/dsh-smart-assistant/src/core/roster/store.ts'\nvoid x\n" }],
+    })
+    expect(testDeep.some(p => p.includes('deep import into src/core'))).toBe(true)
     expect(coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host('./roster-shared.ts')] })).toEqual([])
   })
 

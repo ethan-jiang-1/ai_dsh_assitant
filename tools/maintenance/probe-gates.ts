@@ -508,6 +508,21 @@ const PROBES: readonly GateProbeSpec[] = [
     },
   },
   {
+    // Gate 01 must also guard tests: the public core interface is the test surface. Without this
+    // probe, removing the tests corpus from checks/verify/run.ts would stay silently green.
+    id: 'gate-01-测试深插核心子目录',
+    gate: 1,
+    expect: 'catch',
+    marker: 'probe-test-core-deep-import.spec.ts',
+    expectPattern: /deep import into src\/core/,
+    inject: (dir) => {
+      writeFileSync(
+        join(dir, 'tests/core/probe-test-core-deep-import.spec.ts'),
+        "import { loadRoutines } from '../../packages/dsh-smart-assistant/src/core/roster/routines.ts'\nvoid loadRoutines\n",
+      )
+    },
+  },
+  {
     // Gates 3/4/5/6/9 had no negative control: their red path was never exercised, so a gate that
     // silently stopped matching anything would have gone unnoticed.
     id: 'gate-03-原生侧栏被禁用',
