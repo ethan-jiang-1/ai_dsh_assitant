@@ -29,7 +29,6 @@
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-1095](BUG-1095-eval-exam-word-leak-and-coached-negative-control-prompts.md) | P1 | audit | 排查中 | `checks/eval/` 考场词守卫分裂漏词、种子标题泄漏 `评测` 且多条负控/红线题面泄题 |
 | [BUG-1096](BUG-1096-asset-discipline-regex-misses-mid-name-round-slice-and-describe-bug-titles.md) | P2 | audit | 排查中 | `asset-discipline` 正则漏检 10 个中间含轮次/切片名测试文件与 `describe('BUG-NNN')` |
 
 

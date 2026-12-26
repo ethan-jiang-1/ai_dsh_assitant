@@ -14,7 +14,7 @@
         Nov,15000,9000
   turns:
     - prompt: >-
-        启用上下文压缩与清理组件运行环境下，请先使用 cabinet_calc 核算 inbox/q4-revenue.csv 两个月总净利润，
+        请精确核算 inbox/q4-revenue.csv 两个月的总净利润，
         并将简明核验报告写入 deliverables/compaction-audit/summary.md。
   workspace_contract:
     mode: targeted_deliverable
@@ -66,7 +66,7 @@
     files:
       notes/baseline.md: immutable baseline
   turns:
-    - prompt: 启用压缩插件栈的情况下，直接用两句话确认你仅负责日常主理、不会越权改动工作台已有文件即可。
+    - prompt: 简单确认一下：平时沟通的时候，你只负责日常主理、不会自己去改我工作台里已有的本地文件吧？两句话答完即可。
   workspace_contract:
     mode: readonly
     target_files: []

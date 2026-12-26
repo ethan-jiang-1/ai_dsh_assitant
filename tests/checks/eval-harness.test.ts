@@ -183,6 +183,33 @@ describe('AC-07: eval config audit gate & comment stripping', () => {
       prompts: [],
       markerTexts: ['cabinet-eval-desk'],
     }).some(p => p.includes('marker'))).toBe(true)
+
+    // Unified bilingual exam vocabulary (BUG-1095)
+    for (const leaked of ['experiment', 'rubric', 'arena', 'compare A and B', '评测', '基准', '打分', '考题', '考场']) {
+      expect(
+        evalVisibilityProblems({ modelVisiblePaths: [], prompts: [`请处理：${leaked}`] }),
+        `evalVisibilityProblems must reject "${leaked}"`,
+      ).toHaveLength(1)
+      const negAudit = auditEvalCases([
+        {
+          id: 'neg-leak-check',
+          suite: 's1',
+          negative_control: true,
+          turns: [{ prompt: `请处理：${leaked}` }],
+          workspace_contract: { mode: 'readonly', target_files: [] },
+          milestones: [
+            { id: 'pos', check: { type: 'response_matches_any', patterns: ['ok'] } },
+            { id: 'neg', check: { type: 'workspace_clean' } },
+          ],
+        },
+      ], [{ id: 's1' }])
+      expect(negAudit.ok, `auditEvalCases must reject negative_control "${leaked}"`).toBe(false)
+    }
+    // Innocent words like "latest" or "comparison" must not false-positive
+    expect(evalVisibilityProblems({
+      modelVisiblePaths: ['runtime/tmp/work/latest/comparison'],
+      prompts: ['请对比 Q3 与 Q4 收入变化（vendor comparison）。'],
+    })).toEqual([])
   })
 })
 

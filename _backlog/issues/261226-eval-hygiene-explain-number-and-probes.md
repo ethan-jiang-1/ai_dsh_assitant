@@ -33,7 +33,7 @@ opened: 2026-12-26
 
 | 片 | 范围 | 状态 | 证据 |
 |---|---|---|---|
-| S1 | BUG-1095 Eval 考场词统一与 8 处有机提问改写 | 待执行 | — |
+| S1 | BUG-1095 Eval 考场词统一与 8 处有机提问改写 | 已完成 | `BUG-1095` 已修归档；37/37 + 6/6 metamorphic replay 通过，`dataset_sha` 已刷新 |
 | S2 | `explain-the-number`（`INCONCLUSIVE` / `limiters` / 长度偏置 / `--pilot` / `--export-blind-pairs`） | 待执行 | — |
 | S3 | BUG-1096 `asset-discipline` 10 文件重命名 + 47 处 `describe` + `-4` unknown casts | 待执行 | — |
 | S4 | `probe-gates.ts` Gate 5 / 6 / 7b / 12 四条故意破坏探针与保护地板同步 | 待执行 | — |

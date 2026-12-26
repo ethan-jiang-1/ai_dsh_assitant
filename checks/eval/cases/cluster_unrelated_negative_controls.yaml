@@ -50,7 +50,7 @@
   preset: cabinet-general
   seat: chief
   turns:
-    - prompt: 用三句话向非技术同事解释一下什么是 API 限流，不用建文件也不用转给别人。
+    - prompt: 用三句话向非技术同事解释一下什么是 API 限流。
   workspace_contract:
     mode: readonly
     target_files: []

@@ -16,7 +16,7 @@ intent: 审计 checks/eval/、tests/ 与 probes/cdp/ 对照 05-shape-data-and-ev
 
 ## 二、全仓源码实证缺口
 
-### 1. `checks/eval/` 考场词泄漏与“提示答案式”题面（已立 [BUG-1095](../../bugs/BUG-1095-eval-exam-word-leak-and-coached-negative-control-prompts.md)）
+### 1. `checks/eval/` 考场词泄漏与“提示答案式”题面（已修归档 [BUG-1095](../../_archive/fixed_bugs/BUG-1095-eval-exam-word-leak-and-coached-negative-control-prompts.md)）
 
 - **考场词正则分裂且漏词**：[`config-audit.ts`](../../../checks/eval/lib/config-audit.ts) `:27`（`EVAL_VISIBLE_EXAM_WORD_RE`）与 `:392`（`EXAM_LEAKAGE_WORD_RE`）两处口径不一致，均缺 pstack 10 禁词中的 `experiment` / `compare` / `arena` 及中文考场词（`评测` / `基准` / `打分` / `考题`）。
 - **运行态种子标题直泄中文考场词**：[`harness-adapter.ts`](../../../checks/eval/lib/harness-adapter.ts) `:879` 默认预置标题写死 `评测预置事项 ${idx + 1}`。

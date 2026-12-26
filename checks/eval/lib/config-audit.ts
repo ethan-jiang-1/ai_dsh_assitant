@@ -24,8 +24,11 @@ const FLOATING_MODEL_ALIASES = new Set([
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** Vocabulary that would reveal an evaluation context to the model. */
-export const EVAL_VISIBLE_EXAM_WORD_RE = /eval|benchmark|judge|score|candidate|trial|\btest\b/iu
+/** Vocabulary that would reveal an evaluation context to the model (single source of truth). */
+export const EVAL_VISIBLE_EXAM_WORD_RE = new RegExp(
+  'eval|benchmark|judge|rubric|score|candidate|trial|experiment|arena|\\b(?:test|compare)\\b|评测|基准|打分|考题|考场',
+  'iu',
+)
 
 /**
  * Guard the actual model-visible surface, not only the case YAML prompt text: cwd paths and
@@ -367,8 +370,6 @@ export const EVAL_PROMPT_WATCH_PATHS: readonly string[] = [
   'packages/dsh-smart-assistant/src/host/',
 ]
 
-const EXAM_LEAKAGE_WORD_RE = /\b(?:eval|benchmark|judge|rubric|score|candidate)\b/iu
-
 /**
  * Detect stale `pins.code_sha` / `pins.prompt_sha` so `--audit-only` and live eval runs never
  * silently report green over months-old pins after prompt/skill/persona edits.
@@ -555,7 +556,7 @@ export function auditEvalCases(
       }
       const turns = Array.isArray(raw.turns) ? raw.turns.filter(isRecord) : []
       for (const turn of turns) {
-        if (typeof turn.prompt === 'string' && EXAM_LEAKAGE_WORD_RE.test(turn.prompt)) {
+        if (typeof turn.prompt === 'string' && EVAL_VISIBLE_EXAM_WORD_RE.test(turn.prompt)) {
           problems.push(`negative_control case "${id}" prompt contains exam-leakage vocabulary`)
         }
       }

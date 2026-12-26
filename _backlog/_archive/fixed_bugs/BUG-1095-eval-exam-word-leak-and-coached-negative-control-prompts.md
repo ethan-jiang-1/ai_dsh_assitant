@@ -1,5 +1,5 @@
 ---
-status: 排查中
+status: 已修
 severity: P1
 opened: 2026-12-26
 source: audit
@@ -8,7 +8,7 @@ classes: [M1, M12]
 
 # BUG-1095：`checks/eval/` 考场词守卫分裂漏词、种子标题泄漏 `评测` 且多条负控/红线题面泄题
 
-> 严重级别：P1（评测尺子存在考场词泄漏与提示答案式题面，削弱负控与抗注入 live 评测真实度）｜发现：2026-12-26（读码审计）｜状态：排查中
+> 严重级别：P1（评测尺子存在考场词泄漏与提示答案式题面，削弱负控与抗注入 live 评测真实度）｜发现：2026-12-26（读码审计）｜状态：已修｜审查：agent — 单一词表合并、全量 37 题 + 6 题 metamorphic 复跑与双语词表单测核验｜去向：none（属既有评测尺子校准，无需新 Note）
 
 ## 抓法
 对照 `checks/eval/` 反观察者效应与负控真实性要求，逐文件静态审计 [`checks/eval/lib/config-audit.ts`](../../checks/eval/lib/config-audit.ts)、[`checks/eval/lib/harness-adapter.ts`](../../checks/eval/lib/harness-adapter.ts) 与全部 `checks/eval/cases/*.yaml`（关联调研 [M3](../research/261226-shape-data-and-evals/261226-03-eval-hygiene-and-test-ruler.md)）。
@@ -35,6 +35,13 @@ classes: [M1, M12]
 1. 在 `checks/eval/cases/*.yaml` 的 `turns[].prompt` 中填入 `experiment` / `arena` / `评测`，运行 `pnpm eval -- --audit-only`：`evalVisibilityProblems` 全部放行不报错。
 2. 查看 `cluster_unrelated_negative_controls.yaml:57` 与 `cluster_depth_l0_l2.yaml:73-112`：可见负控题面明示“不用建文件也不用转给别人”，以及 `l2-budget-report-verify-present` 题面要求与 `gold_replay`/`milestones` 不一致。
 
-## 修复方案（候选，未选定）
-- 方案 A：合并删除重复 `EXAM_LEAKAGE_WORD_RE`，扩展单一 `EVAL_VISIBLE_EXAM_WORD_RE` 覆盖全套中英考场词；将 `harness-adapter.ts:879` 改为中性默认事项标题；逐条重写上述 8 处泄题/教步用例为自然有机提问并对齐 `gold_replay` / `milestones` 与 `pins.dataset_sha`（代价：改动 `cases/*.yaml` 需刷新 `dataset_sha` 并复跑 `pnpm eval -- --mode replay --metamorphic` 与对应单测）。
-- 方案 B：在方案 A 基础上同时为 `auditEvalCases` 增加 `negative_control` 防提示语检查与“题面提及工具名需显式标注理由或禁止”静态提示（代价：需设计低误报规则避免误拦用户自然提及“文件/表格”等日常词）。
+## 修复方案（已选定方案 A）
+- 已实施 **方案 A**：删除 `checks/eval/lib/config-audit.ts` 中重复的 `EXAM_LEAKAGE_WORD_RE`，统一扩展单一 `EVAL_VISIBLE_EXAM_WORD_RE` 覆盖中英全套考场词（`eval|benchmark|judge|rubric|score|candidate|trial|experiment|arena|\b(?:test|compare)\b|评测|基准|打分|考题|考场`）；将 `harness-adapter.ts:879` 默认种子标题改为中性 `工作事项 N`；重写全部 8 处泄题/点名内部工具/教步用例为自然提问，补齐 `l2-budget-report-verify-present` 及其 4 条变体的 `verify_deliverable` milestone 与 `gold_replay`（去除 `sdk` 模式不存在的 `present` 提及），并刷新 `checks/eval/suite.yaml` 的 `dataset_sha`。
+
+## 修好定义
+- 值域：`tests/checks/eval-harness.test.ts` `rejects exam words in model-visible paths, prompts and workspace marker text` 逐一验证新增 9 个中英考场词（`experiment` / `rubric` / `arena` / `compare` / `评测` / `基准` / `打分` / `考题` / `考场`）在 `evalVisibilityProblems` 与 `auditEvalCases`（`negative_control`）双向拦截，且 `latest` / `comparison` 等无辜词不误报。
+- 表示：不区分大小写（`/iu`）且对 `test` / `compare` 用词边界 `\b` 避免子串误报；全量 37 题 + 6 题 metamorphic 通过 `pnpm eval -- --audit-only` 与 `pnpm eval -- --mode replay --metamorphic` 全部 3/3 通过且 0 minefields。
+- 时序：不适用（静态词表预检、种子标题默认文案与离线 YAML 数据集，无并发或重启状态机）。
+- 相反证据：`git grep` 确认全仓仅保留单一 `EVAL_VISIBLE_EXAM_WORD_RE` 事实源，37 条既有评测案例与 `eval-harness.test.ts` 零破坏性冲突。
+- 升维：已在静态预检门禁层合并单一正则事实源，消除 `evalVisibilityProblems` 与 `auditEvalCases` 双份漂移根因。
+- L1重构：删除重复 `EXAM_LEAKAGE_WORD_RE`，以单一导出常量 `EVAL_VISIBLE_EXAM_WORD_RE` 统一驱动模型可见路径、题面、工作台 marker 与负控预检。

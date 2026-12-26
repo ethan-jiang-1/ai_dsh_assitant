@@ -876,7 +876,7 @@ async function runCabinetHostInProcessTrial({
       const seedMatters = Array.isArray(testCase.seed_matters) ? testCase.seed_matters.filter(isRecord) : []
       if ((mode !== 'live' || testCase.seed_matters_live === true) && seedMatters.length > 0) {
         for (const [idx, seed] of seedMatters.entries()) {
-          const title = asEvalText(seed.title, `评测预置事项 ${String(idx + 1)}`)
+          const title = asEvalText(seed.title, `工作事项 ${String(idx + 1)}`)
           const matterId = asEvalText(seed.matterId, `mtr-seed-${String(idx + 1)}`)
           const controller = (ctx.get as (name: string) => unknown)('sessionController') as {
             create: (req?: { agentPreset?: string }) => Promise<{ sessionId: string }>

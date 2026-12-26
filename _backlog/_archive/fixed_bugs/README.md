@@ -376,6 +376,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1093](BUG-1093-verification-receipts-and-ifc-audit-skip-entry-validation.md) | `loadReceiptsMap` 与 `readIfcAuditEntries` 磁盘边界缺少字段级校验（盲 cast / 撒谎守卫） | 2026-12-26 |
 | [BUG-1094](BUG-1094-ledger-savers-quarantine-instead-of-aborting-on-escaped-or-unreadable.md) | `saveDispatchRecords` / `saveMemoryProposals` / `saveConflicts` 对 `escaped` / `unreadable` 未 fail-closed 抛错 | 2026-12-26 |
 | [BUG-1097](BUG-1097-dispatch-note-tool-result-dead-code-and-misclassified-verify-failure.md) | `noteDispatchToolResult` 读取不存在的 `ToolResultMessage.name` 致运行态死代码且误判 `verify_deliverable` 失败态 | 2026-12-26 |
+| [BUG-1095](BUG-1095-eval-exam-word-leak-and-coached-negative-control-prompts.md) | `checks/eval/` 考场词守卫分裂漏词、种子标题泄漏 `评测` 且多条负控/红线题面泄题 | 2026-12-26 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |
