@@ -21,6 +21,7 @@ import { isIP } from 'node:net'
 import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-reference'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
@@ -1118,7 +1119,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     if (role === 'ephemeral' || seat.preset === 'cabinet-external' || seat.preset === 'cabinet-sealed') return false
     return true
   }
-  ctx.inject(['sessionReferenceResolver' as never], (refCtx) => {
+  ctx.inject(['sessionReferenceResolver'], (refCtx) => {
     const resolver = getOptionalCtxService(refCtx, 'sessionReferenceResolver') as SessionRefResolverLike | undefined
     if (resolver === undefined || typeof resolver.listCandidates !== 'function' || typeof resolver.prepare !== 'function') return
     refCtx.effect(() => {

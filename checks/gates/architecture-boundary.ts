@@ -724,6 +724,14 @@ function clientRouteResolutionProblems(filePath: string, text: string): string[]
 /**
  * Gate 2 (client anti-regression guard): XSS / route resolution / raw toISOString / crypto.randomUUID / single data-dsha-surface writer.
  */
+function assertsNeverType(type: ts.TypeNode): boolean {
+  if (ts.isParenthesizedTypeNode(type)) return assertsNeverType(type.type)
+  if (type.kind === ts.SyntaxKind.NeverKeyword) return true
+  if (ts.isIntersectionTypeNode(type)) return type.types.some(assertsNeverType)
+  if (ts.isUnionTypeNode(type)) return type.types.length > 0 && type.types.every(assertsNeverType)
+  return false
+}
+
 export function clientAntiPatternProblems(input: { clientSources: readonly SourceFileInput[] }): string[] {
   const problems: string[] = []
   const surfaceWriters: string[] = []
@@ -767,13 +775,6 @@ export function clientAntiPatternProblems(input: { clientSources: readonly Sourc
       true,
       file.path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
     )
-    const assertsNeverType = (type: ts.TypeNode): boolean => {
-      if (ts.isParenthesizedTypeNode(type)) return assertsNeverType(type.type)
-      if (type.kind === ts.SyntaxKind.NeverKeyword) return true
-      if (ts.isIntersectionTypeNode(type)) return type.types.some(assertsNeverType)
-      if (ts.isUnionTypeNode(type)) return type.types.length > 0 && type.types.every(assertsNeverType)
-      return false
-    }
     const visitNeverCast = (node: ts.Node): void => {
       if ((ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && assertsNeverType(node.type)) {
         const line = sfClient.getLineAndCharacterOfPosition(node.type.getStart(sfClient)).line + 1
@@ -2134,6 +2135,58 @@ export function unknownCastRatchetProblems(input: {
     for (const [fp, left] of Object.entries(counts)) {
       if (left > 0) {
         problems.push(`${file} (${fp}): retired unknown cast still in checks/gates/unknown-casts.baseline.json (count ${left}) — prune stale entry`)
+      }
+    }
+  }
+  return problems
+}
+
+/**
+ * Gate 2 (test/production type-escape ratchet): `as never` is an unconstrained assertion,
+ * not a generic parameter. Production source is zero; legacy test fixture uses are frozen
+ * by fingerprint and may only fall. New casts must use a typed fixture instead.
+ */
+export function asNeverCastRatchetProblems(input: {
+  files: readonly SourceFileInput[]
+  baseline: FingerprintRatchetBaseline
+  requireMeta?: boolean
+  requireEntryMeta?: boolean
+  today?: string
+}): string[] {
+  const problems: string[] = []
+  const remaining = parseFingerprintBaseline('as-never-casts.baseline.json', input, problems)
+  if (remaining === undefined) return problems
+
+  for (const source of input.files) {
+    const file = source.path.replaceAll('\\', '/').replace(/^\.\//, '')
+    const sf = ts.createSourceFile(file, source.text, ts.ScriptTarget.Latest, true, scriptKindFor(file))
+    const visit = (node: ts.Node): void => {
+      if ((ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && assertsNeverType(node.type)) {
+        const line = sf.getLineAndCharacterOfPosition(node.type.getStart(sf)).line + 1
+        const fingerprint = unknownCastFingerprint(node, sf)
+        const counts = remaining[file]
+        const allowance = counts?.[fingerprint] ?? 0
+        if (counts !== undefined && allowance > 0) {
+          counts[fingerprint] = allowance - 1
+        } else {
+          problems.push(
+            `${file}:${line}: new \`as never\` escape is forbidden (${fingerprint}) — `
+            + 'type the fixture or use a narrow typed adapter',
+          )
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+
+  for (const [file, counts] of Object.entries(remaining)) {
+    for (const [fingerprint, left] of Object.entries(counts)) {
+      if (left > 0) {
+        problems.push(
+          `${file} (${fingerprint}): retired as-never cast still in checks/gates/as-never-casts.baseline.json `
+          + `(count ${left}) — prune stale entry`,
+        )
       }
     }
   }

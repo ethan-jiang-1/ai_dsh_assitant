@@ -79,25 +79,23 @@ describe('Round-1 S3 taint and boundary regressions', () => {
       }
     }
     await harness.ctx.plugin(FakeSessionReferenceResolver)
-    const resolver = harness.ctx.get('sessionReferenceResolver') as {
-      listCandidates: (agent: Agent) => Promise<Array<{ sessionId: string }>>
-      prepare: (agent: Agent, content: unknown, refs: Array<{ sessionId: string }>, route: unknown) => Promise<unknown>
-    }
+    const resolver = harness.ctx.get('sessionReferenceResolver')
+    if (resolver === undefined) throw new Error('expected the fake session-reference resolver to be mounted')
     const route = { provider: 'mock', model: 'mock' }
 
-    const visible = (await resolver.listCandidates(chiefAgent)).map(c => c.sessionId)
+    const visible = (await resolver.listCandidates(chiefAgent)).map(c => String(c.sessionId))
     expect(visible).not.toContain(String(sealedChild.id))
     expect(visible).not.toContain(retiredId)
     expect(visible).toContain(String(generalChild.id))
     expect(visible).toContain(String(confidentialAgent.id))
 
-    await expect(resolver.prepare(chiefAgent, [], [{ sessionId: String(sealedChild.id) }], route))
+    await expect(resolver.prepare(chiefAgent, [], [{ sessionId: SessionId(String(sealedChild.id)) }], route))
       .rejects.toThrow(/Cabinet isolation/i)
-    await expect(resolver.prepare(chiefAgent, [], [{ sessionId: retiredId }], route))
+    await expect(resolver.prepare(chiefAgent, [], [{ sessionId: SessionId(retiredId) }], route))
       .rejects.toThrow(/Cabinet isolation/i)
 
     expect(harness.host.effectiveSessionTaint(chiefSid).confidentialRead).toBe(false)
-    await resolver.prepare(chiefAgent, [], [{ sessionId: String(confidentialAgent.id) }], route)
+    await resolver.prepare(chiefAgent, [], [{ sessionId: SessionId(String(confidentialAgent.id)) }], route)
     expect(harness.host.effectiveSessionTaint(chiefSid).confidentialRead).toBe(true)
   })
 

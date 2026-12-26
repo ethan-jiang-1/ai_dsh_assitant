@@ -1,0 +1,1944 @@
+{
+  "_meta": {
+    "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+    "owner": "cabinet-maintainers",
+    "approver": "architecture-review",
+    "expires": "2027-06-30"
+  },
+  "_approvals": {
+    "checks/eval/lib/harness-adapter.ts": {
+      "970389ffa8b849ac13c285c270f50067e9a72a0c553cb5c99dbcacae48d59718": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d6aa2c4f3fb9c48e37a2820c63f0baa0614107ece9c380b6bd9d3f0a5491b8a2": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "e1686b979deac388ac8f6b71dff8ab8793553b660b1b474e14a64cd5c6fe2dd3": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "999f6b4f06fb83e93d500349567b795f4953171a6edc54eafdaffcf122a1bbce": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "probes/diagnose/diagnose-core.ts": {
+      "38d1d2cc252251762a18bc9e1410fca874eacd5705569d6e052af6335765d4b0": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/checks/cdp-explore-kit.test.ts": {
+      "342dca84a597bb718c4d5a26a527dac96691987b2656376b23beb307662df001": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/checks/live-probe-and-open-bug.test.ts": {
+      "a65491e3e98054b27a775660f10088d4bf952e85c087aa7851801abaf2c6af21": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/client/action-board-and-native-ux.spec.ts": {
+      "fdf15d60b4b5b2540244523ace910cddce42667408db6bc07cda7f39a84a62e3": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "86d1a2ed90b500896bd1d07b26eed704edd8e06b58a5f82bc1007c4385a9da9f": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "e6b4db58405fc5ec6b7fcfb660224b09c30b204cfd0a3eedf63cce81e2b39d77": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "618e4c6fc293b3413b81d913bd5b38f93c7761feb7bcd60daec34336bdb4695e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "96517af457a55ebd7ec36c38b540630059dc3485e8ce05d4cf79976b7a2b32e0": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d226dc47ed9facbf20334321837b36c20d35338b368ad08ec3a5a1b952d36946": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "70b8610ea49d86a6b7ea867d3f01b65709b830550965f277833a88091e740020": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "1a31012026fe30f8b24a04851404047469cb54af967749cf9f4672244160e996": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5ba90ae0eb51632c895d0d4fe7566c8ce9c2c04109dc2311840f0a59197fe2bd": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "4276d5985b8875fcbe6b52587ec0b676d5bb90e4893d4ba000c6135bad122b7f": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "aade4eb7654c606660149bf151ee193633d944824d491d1c4d10823196fa42bc": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "3aa72b6e6f131c47bc2e5778814dcd49308abecdb96bbfe0c1f55b4aea768cbe": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "bbcb539e3aef62bfdff63186d43cbfb72dac80af8099ad9ed5a83c1c24affbc8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/client/cabinet-panels-runtime.spec.ts": {
+      "2db93957dd9a4599999aa14a0bb6fdfc718a062fd67552be4a45008e216934b5": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ea422858762a4bc1cd329c515d42d824fd49a0ecdf6fe2791e6619aeb8c5a121": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "93250bf558341590fe300f0878ea32f198e748552617919a4ba5f09aa380e603": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "9b24ae4bf1ea8b64177d1bfbcd3f370813550116f2567993ccb36b6379803a3d": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "fc000b499ef1701e0fad498f8c824d2d203dc2e05914e84c86b7d117c23bfbd4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "09b0451b890a88a84cc72df29fa80f43de55d546d642a488d842e0250da0abdf": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "1049a0ab78196907d48d83a2f6ecc67acb086394260f80ed2dd272bb4feaa7a2": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "00149d2bf59f7ba4f1b7535b45db539757a59bea74759b02beed9d35ac1303a8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b4c7089e191f3c9ad0e13f1cd4f7ba7f299f95c8f3b99c0462cd447362f86214": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "2d8a7478e8347a6ba9f8d56d2e30f28f1c09aa9da4c6c6b6f7f702f2995977c5": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ba1c62f5cb098d5ff83cd0c0c30d1c2c07a69d18753387cd93980f0ab8f3a514": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b39581849dac92b25765129e24b671530204ad3b9e00b577e18c1d9c1b18d3cc": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5dabee3fc3eca63b1b153f8eecf33fb4f11d2f68568ac91657c72e43c39ae9e7": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "68a1ede8982cc15e1c60c4fea5d30a9b08df919403f45b45b31c0ab937bb6f11": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "6973ef515e5496bfd95538ccb913bc560b3e50892e059f17f941fb900c3f7740": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "e9b5912e8dfc9876d98f09acc2510e639555dbb77a8fd4723760c85cf678e4b5": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/client/cabinet-ui-slots.spec.ts": {
+      "c43e1c47af5ff2bf41f8febc2ca132daed9cedf382e236e45f45095335e9a9d4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ffb3eb3e8a996f2e77e0186dadf3601303170a569dd24e11b928dfceb647ffed": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "f6b3f3e22d2285e57d51c18d7502d4f372c9b70b658c28430da9d771963a8aee": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/client/client-attention.spec.ts": {
+      "12a02e75a497c591c8c23dc9342de343a83cd8e6f519e5707d29944cb32c58a2": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "91c06ae3af0085cc63a50752fbcd1dfc35c458b5bcd434a5e9c28d3ee33887a4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "0a03debdd4b91f271d417e36cb1180a5261f96c895610addadaed73490a4914c": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "bf29ec397c2302e3d866dc6e7b701bed59d1c51843b114c14ac053b05379ff59": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5c0d5fce9f0637b4f734530f4ea816c4bd301b55c2ef8abe830435c27c06f3e4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/client/client-state.spec.ts": {
+      "618796a87645ae023ca17054836082b6b56ec9c71ad13d2515c5051376a5918a": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d5f3df8c742aa5588781f1fcec5def0a76ff106de23e1384775d1238e02e34d8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "6cb77b79f501ee2091511d27f2624717d58d1164bf75d50bdbd4d0a7fd54b8ba": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "39267f5687762cfb5352ac90283d14cbd77f5516ee44f1cfb8ec2b4826f67432": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "2e1f10f9f651897fada7b86ff1fca8485993470991323ae1461a36746de36df9": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/client/companion-and-provenance.spec.ts": {
+      "c857305fef0c2803a34b040f30e22e0e7011ab70b8ffedc89462a511a6ccd91f": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ffb3eb3e8a996f2e77e0186dadf3601303170a569dd24e11b928dfceb647ffed": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/client/slot-runtime-integration.spec.ts": {
+      "2db93957dd9a4599999aa14a0bb6fdfc718a062fd67552be4a45008e216934b5": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5cbe74647b3d93ca4f1704e432ba71152986f148e6b88364cdca4795c8f1bdd3": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "93250bf558341590fe300f0878ea32f198e748552617919a4ba5f09aa380e603": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "9b24ae4bf1ea8b64177d1bfbcd3f370813550116f2567993ccb36b6379803a3d": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "fc000b499ef1701e0fad498f8c824d2d203dc2e05914e84c86b7d117c23bfbd4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "f05434907213a561696e9edb9569094f66728b01a79401f08b6a5dc4bb94fd4a": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "1049a0ab78196907d48d83a2f6ecc67acb086394260f80ed2dd272bb4feaa7a2": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "f1e5d576510e1d2aa390981928d5691392dadf2c2e96f2ef90c377185456f67e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "a7aed55672f54ab61d958e4d9253d49dabd1ffc8d5a31d6bd69e007c72150291": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "2d8a7478e8347a6ba9f8d56d2e30f28f1c09aa9da4c6c6b6f7f702f2995977c5": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ca59c478b4070f4ede309db2d24f78345a616ef86ce5cdce651ff4a19a9fd822": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b39581849dac92b25765129e24b671530204ad3b9e00b577e18c1d9c1b18d3cc": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "e1a102353b2e751cb074b5cb33d9551e6b057c6ed13812923aa70e1294c1818e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b380be0c97439c47c2f7207a5015bac07d00a13779aaef42c82350b1736deb04": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "8e19cf1bb20fbdd8b9010b95ec02aafbbdc8e5a5fc10d5db901f468a3393bafb": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "f3acc734f517ee4cf5424df429d45697c124ba8de4c3943c405e6e95b6a62bbc": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "69540c2b91b157e5c1f1e43df56289471b0f553e02cf1e229944e9d4aec62524": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "24b21b4dfb6d76fb36d10eb730d41afde81ef74f0b6150b51deca539575e6ce1": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "05bb601ff014e59cd23621f7bc4396c5cd9d514c4bb1f4175c3027c4c78b55b8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "9997073a90aef68296a1aacb8f01e857e2ccdd4039450d0c7a95ecdee750b96c": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d4850bd2a4d67f788b9d7bd5e67c904663aaf5b824fb2b63f45a2aa7dc0415b1": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "87a930a6c3068a864bdee8e0d5727a7c060eae22468383cb301668e5ddff66db": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "e9b5912e8dfc9876d98f09acc2510e639555dbb77a8fd4723760c85cf678e4b5": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "49966c8ab3e4ce0f3b47b443b0e2a32981312f481e0fe9bbd7cff92a5d0132fe": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ea422858762a4bc1cd329c515d42d824fd49a0ecdf6fe2791e6619aeb8c5a121": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "09b0451b890a88a84cc72df29fa80f43de55d546d642a488d842e0250da0abdf": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "55ab8658a6e005b8a49d9c8e694e1ab796d47e3daa4aecb2039ad91173e3b15d": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ba1c62f5cb098d5ff83cd0c0c30d1c2c07a69d18753387cd93980f0ab8f3a514": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5dabee3fc3eca63b1b153f8eecf33fb4f11d2f68568ac91657c72e43c39ae9e7": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "41acc81d17d34a24ab0952b739465bbbb71720f0a3fb361d82a9c245c4490948": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "30ca6a8decda18ff4916ab5e9f5e0798f4c97b697bae017f536d477f3fa7f532": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "83ee9a47be7290e1534198b919bc837904ad2948a260383831abd35fb02760ad": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "24d188caf0f78455b10abcc3bfece3ea5f4136f844a5d3b3f4eb00bd8e14796a": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5587f4150d8773bfb416e5f531e957f574e5a675464c9dcc203f2e3c28b93087": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "30cea0ea153af937cc2fc2f36314d201790762f8336c393d5e7be5dab875f676": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "867e0fb4e40c8567258de4b6a67122da415c32098880af32aa7bbc3da65fbc65": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "781b1b5c3bd8a08a169fc67e8f0f70a967233e033d86cc77e901876a00b2b863": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "53c96eecafe80f09e23e86723576747b5f9ed438dc53ce7d3854634a95f15167": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "1227acbb7ed89983c50a17549ef53f97c746898d7324859b7623f4c98dbf1302": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "7b94eec6ae3743149483f3a7c57bed194917a36058508171d0a41354997aedb0": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d2add71226f04377d5179e62aa9d107e4ecf8e4bea0953e45ace01d1daefc8d6": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "17be3176fddc6484172c537eba5975ac3e52e6511c33309cbfa2eab621d9421c": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "319323cf879f0a3a6f62d13cf2339d5ddb7e5a12f0916ac91bba629397615658": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ac36b8c2b2e86caeb600d535d4d288b59ce57e006cd4d1d127789a07f984c562": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "cb15547c7f68fd150a62f197b6fc6ebb5b1c23680992d5d125da1b5eda8161ab": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "8e955ac28131c59a6dcd30c0cf525e583b03e2d0666b6d658ffc95540e5ea8de": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ea7835f55d4885edd75f18d202cab1ebf0e5392799d4e0cfad0b6b40eaf4ad98": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/client/ui-risk-and-concurrency-invariants.spec.ts": {
+      "021d487d9857f9074fa1e66f8356f6dd25215b6e5d19c33b14870a45a96497e4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d841493ea383c08460c4b2a3bf261c99f13643f11488dc5bcb7806c5eca3938a": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "1cdea0dbffcf3429e95afad2629b90857fed4e4e03e70a038e6dcf7969f0665b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "e92b206c683cf51c951b4c372a78b5280ee2ad86864c17640e2efbf75e481d7a": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/client/ux-invariants-contracts.spec.ts": {
+      "c43e1c47af5ff2bf41f8febc2ca132daed9cedf382e236e45f45095335e9a9d4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b8a77f3ba52af75803e8059874ce63100b9d7512516b56c15fef9d440eabef53": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/client/zh-render.spec.ts": {
+      "f64295c7b8ba4fb2b5e40c3765bdb76e1dcefbbebd4ec80528568888627f81d8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/core/brain-and-verify.spec.ts": {
+      "f45dafa28bda39777e51004e00b3a2566c710333a5919c39660a827123b82aa6": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/core/knowledge-isolation.spec.ts": {
+      "53cc3d63d5988ea98f1e9265a1fa83779e8c2e09a22a50c46a4ac403ff886982": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/core/localization.spec.ts": {
+      "b95083666939dced08f3775a7e9672fdd45ced08446b6dd225ce86635fada38d": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/core/roster-and-rotation.spec.ts": {
+      "d373d9549c8b44a65dc6f8855d5f97170de312e48942db5f2e978efe94fc452a": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "f5c4f5ed9ef0eae5242b9160bcf5535aca4871a7ec7019ae26d0c98dd409a367": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ca3086837fa332dbc17558f730101e03774458af21e943c017cd332c92ef1d5b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "1f9b207a647a9e38a1ad8a7a1b649646642a56f5d90bc11f254814db9bbcad46": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ad2ad240ca03d631a57f535b30f1d1e4ebcfe86912bd6f52c0f67409b8af95a3": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ad30cf2e0ed1af0c179c515850d4b6f82552969e40cff19626e9d9cf5d01a731": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5a4efbe5ce54d70a1a887c60e920428394b07242b80d68b2d105814b1aabfedb": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "51e563fdf63420987c501b75c4445655aede189e455bfcd48d83ddef6af33d34": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/core/safety-fs.spec.ts": {
+      "fe0903661650c25df93aaab8aa718031cd8fe1b2ea2d14c64a5a23e81342c4d1": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/core/security-neighbors.spec.ts": {
+      "4f4b56fbafc0d6f1db9c81860b0b3a6abbcf2cc80e356421587c5c4088344159": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/core/validate-runtime-parity.spec.ts": {
+      "db77c4483e8139ad03ca1e1fc58d624004ad96d3bc29e774420901c8a32774b0": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/fixtures/reference-companion-bundle/mock-mcp.ts": {
+      "7e860bcee5c5b123db4c6dc4940149bae394c0e81dcdefed3ecc1d5579b5cbd6": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/archive-neighbors.spec.ts": {
+      "8eafd87392ded501ace63f08e66f922d24b37cfaa4a48f278afd170ecade9b49": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/archive-ownership.spec.ts": {
+      "5f9b676cf5291e611ca7facf95c2b6458319ce00c45f91a110083b4b53401007": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "14110f184a92f668a468d1affcea862da475e29ca36990a9e23da8e77a8b9edb": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "53989c102876c22b1e11044609c03ca60397ceb25c1d80d0104f8222c7f09b0d": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ae70eba07f189d04ae482377e43b54a7d69c66e47272a10161d8a896f80ad006": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "eaac679121edd7624a905abf560279c0510634348898c88961ef0593c081449e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/brain-boundary-and-receipts.spec.ts": {
+      "262802b1f79c94bb06f6af1b69d50b480662fab553022e46e523d01fa4946ed8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "4300e13d748a4778b3a31f610be664c30c67964efa2f5ace14fd4ac2ee068e0f": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b6aa654274df6e67e21d476babb59c21931bd267e898e1c791b19411a40fd3e7": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/cabinet-composition.spec.ts": {
+      "3cc257b91cd6a2892731528d0ffc37a34a0866750e10c6903c5efeff1e158e65": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ac4f44c2cba55f475a06a7ca754263b640a81b4332f9a76973d131f424352bba": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "c79f3a7a474d4e7e904195c930e03628e07ba72d3e8ec1ffed68d1c0192eb57d": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "f62ab44b778b7d2a230ee13530e92c1a462060c1f89e2c0bf5598f265c8942fa": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "9999b8f5d5d88ee3ebbdf35be7c2d3eb14004b93e970ff5ffd8c1cf249b20d63": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/cabinet-host-and-roster.spec.ts": {
+      "4fba52c4621677bbdfaf1d6dff33fffd368694793b466d6feae3f43a9c52824b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ed45ebccbc2b97c51fbd990bd02e6ae634ae35abc2e38909c638f0ba154d6686": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "228ac92752110989fac2ee590f1570f153682e1013e26d8a7a33da1c76c67eff": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "6c93f50d17c70e2eee354c8fd613fb428dfca5053c1063444d7221e43b6e2399": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "a480ceccac6f3ad9b2ad6bb542e2199d3ad0f3db1107bd10b7ac4eaf82f3ff59": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b486e56b359c09b13bde64b12a049aef68a69c5046a8512efc2fae52daa0bb18": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ecd91e2590e2fd886c2d4a334ac3ae6045bbc1f26209fee8b56615dae496c260": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "19e331bcf9f7ceabd01dadea37c40a80fa499c0ca38005c8082c079d57bac28d": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d6be324bfce859fc67b34d0dbc5b524dfe352a49abb21405d234f2f4d09e56f3": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "fd39f335a3060cfbaa8c8fe43c069379285d14c95617af33883570d01b00e689": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "671a03dbcae26aac24b8cff0a235162ba050632aef2c3f71301faaa560d3f806": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "3af1b7fed41b9a7208c92cb3bc8a36fc127927f8f8937743a9268c272fff0ab2": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "54ca5fb590aaa18aeef0e6cbc251d689e86cafd15ae5b482e030c6b1568d4b45": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "aa3a27e406b1b6de7cda527f2a7d2f6160ebbf6ad76785b41974ebb801ee400f": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "1f7034720138ecb1237293471f9c391b9b927d7470312f190e322f17a83fb1c2": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "13b34f92db1dfcd50cec48297f91cb368673e5c8160fc18a9a1d6dfdb0d26d9f": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "461b4b99be47ea7baede369106a2f76653b9e8dbff6ad7709d4eac0d3f39d0b6": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5fd89cf7bcddcdf32b87def0753b50ff005b77782e5d2c302db890b1f94b9827": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d37a74aad905cfafd1645fc2602f282b4d56a1b3b636fc3cf0367e281574fcd5": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "16a162a452ce6025bec6e0b0b9a4d2229747f52205df0faeb26a981987f49055": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d60c2b11b4d0a084505bb5f6d4b37d6ff2d263498e025a580c518e6b43435348": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "cae4d3300ea0bb8797c35fd2a2c35fd1bd0e0de0e79a3495e65cd395aa66c43e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "afb7527d555b4cf821b98d24f8137e56145d3c90d05631fa3f60d94d4134425e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "890529ba77fa58f11c22ba8ae2c98b51262fc17a2ddc2952aaaec1385bbdce37": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "288097b3a904ffb6678748a2032f40a0f1d1d1676824d5cf7a511f02e8123361": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "412147804f288073e35969397d211820501090172f68d4b821419d48eb63e7fe": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b54407a8b653ef79c0e33645f2c854f7c092af1f366c49ffda48ca0035ddabef": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "34b26409b341cea199a336deae2865f79704bbb23e84027ecc3a2ad30be69c46": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "9f4ce05dbb5ca8f23c9e200213d7ac3395592bf5ed67380ea1700259b3fc6267": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "1d351d9ed262a945ce92587d2ad24c69c0d3474e3efa2bdba04261bdae6b9f0c": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "963a071ce11e819167574f465a5ffe84cfa45f531763ab5070914a5574abcc44": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "63d2a487462d1082f570ea1d6523450934de52449d4dc608e4879becf3b2fdca": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "09089f1e8b37cb44668c05163f04e11afc8f07bc726f6b92aedf35c134b5e3c4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "441f007e431535eb7bda74973b19ec29c651a4023c7b680ab252bbde76f6caf7": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "20160a9e7b146cbdee63ef9aecdc8f12cf4b30be10b5302970a00ba1e2892aee": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "1f0b3591def03f2cfac2b4c9dc6dfbb871cb182a2094dffb9459a631c40d885b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "9790e007c3b301dc3732201e999c6eb578efa0c05fbcfffbbde68f9264a207ad": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "06e128215eb87ef824770528be112bac28d69e7e83116c0e1fb86ff3302b259d": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "10a6af3b49bc854789d123a9b8a7cc73a0c179e85f9fb8b7a41e43865db98a78": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b573691e80957ee4bcab7930f12928b68da8621ec59e95e66793f0017a90ecdd": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "98c3993ebc179176063cda40fede918c0e62684c12c3430c8841fcdf74e3e886": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "e84e08d321983c107a0a1fa174e5ba45f133480433abdfd9eed4cbea3ce1fed9": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "536b3d0048928b7c65f73ef24b26795a061443bc73dac9716b6a71b75130f833": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "0443176a301f464cef4316fb91d77d0293208f6df809d5c1079e601281f9d3a8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "f764df41d84a2c85bedde9cd2f8406f1afbfd65ed759c2bf45bec7979ad7e05f": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "0a785d4c361d22cf09752e14b983d0022fbd6e9e56c04fd1fed26a449e94e9fb": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "9192c4663897ad540ccafa8bed9b54ae4b4095a6a8533da9c9ea4bf1799821d3": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "c50bfed9f10dbc7da06d95d348473cbeacabff15b92b48c934b9785414afdc64": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "0ebc3f864e9b6e5927b35b43f383a094d43ca80e6be051d3ec82bb7f61d6e822": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/cabinet-host-hmr-safety.spec.ts": {
+      "262802b1f79c94bb06f6af1b69d50b480662fab553022e46e523d01fa4946ed8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "0eca330ab9f454fdaf073f176a2dc330ac7407e916bc95a04fc4faea8dc8ed48": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "cce3c50954d021103a646dd37441c41680e416154034b1672a6ec4f1ff5f9a4e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/cabinet-routes-real-http.spec.ts": {
+      "e2437346ac7d8a4d308de76c68d762a5efd371e395037e740c285604670ac2d2": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "131fe7dc1810c162a26738a5283319fb6413dcbc660915fa7f99edbfbfdce5d3": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/cabinet-routes.spec.ts": {
+      "590f0441ecb8d73f4f7921ab7146072702c3dc1bc138ae63cd11664e7cf98bdf": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/cabinet-service-contracts.spec.ts": {
+      "7595772c6d5f4d9f8224cd8312e1c536d1a91af2352df95c68b3dd9ce8e43f5b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/coordinator-failure-matrix.spec.ts": {
+      "e25af4122520b7a2cbfeab769a81bcaf3302f38d534b568b178558905b10ff16": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d5bbaf613ff6890b2ac1e5bf74bd14126d88680f757ad7ada4d98041c76cd338": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "54b2c9bc21f485d87767afcf88511ef2f031ca1df65818e908aee0b6e9c5e8ae": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "4462455b24b27c5e7ec6db4571383a091358476ef38f19f5483eee7dca4fe751": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "a2980fd40bc6bcfe2972cf21a403a0ea98cfc32cf66c3445b773166301ee8655": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "8430c0f7f60aa7a21cdb649907a20d043db6d1d313a6754b5170ca09e4e2d744": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "a9f05bd0aee5f54fc527d4566e9a94990163a6453b393dbdfa0e785edbca531d": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "0f9db84eb5578cebbaccaaac79a403bf071878be0c953fc6e08bbf0cf1c54985": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "f47448b731381fa625615c320012ca253fd4fd8649da74b4b850978abe06bd03": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "2805a41cec0db7ac59af254f8d240004dc89b58b946174eaf43a9aa30c8faab6": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/dispatch-lifecycle-invariants.spec.ts": {
+      "4fba52c4621677bbdfaf1d6dff33fffd368694793b466d6feae3f43a9c52824b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ed45ebccbc2b97c51fbd990bd02e6ae634ae35abc2e38909c638f0ba154d6686": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "50da71a47cc0aa218fcb4534416b891d28485ce90cca3c42febf2c54ab2610bd": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ce9720866ca21241751937a152f612989930aa629104ef02ea3c3b74d10749e8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ae70eba07f189d04ae482377e43b54a7d69c66e47272a10161d8a896f80ad006": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "445d00fcbbe2825114dfc3e8524f54e4155877ec6725db4ffb0d02845f2f5eeb": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "853d3aafe6f6990dbdf5d5d2c6debef851a9bbd4efd56cef2ba9428f5f0bffb1": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/dream-coordinator-and-facade.spec.ts": {
+      "2eb0e97e22f4a395c701e4e927b4c6b19b0c1d3f0f1adc0c68771031628f0f5e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "d16e07351b423dd5c0693238a9a85caf089e519ae8470c2a5ca121333603c55c": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "8f527db26c0aa7e8dfb50f139b2be2d1db6840d159014ba819c46607fc03aebb": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/dream-growth-host.spec.ts": {
+      "2eb0e97e22f4a395c701e4e927b4c6b19b0c1d3f0f1adc0c68771031628f0f5e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "895dcfb7d7a10305dc388c29b328698fc1d45cbf54c640ebba5e260185121a43": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/growth-coordinator.spec.ts": {
+      "12bc8fcb3449d92becf74eafca18b56056e3af13ab08b1f503873cc9bd552825": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "94d5782479e252d6e686383208863a0792910a3f432c578d1cefdf5a2117ed00": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/headless-overlay-guard.spec.ts": {
+      "9999b8f5d5d88ee3ebbdf35be7c2d3eb14004b93e970ff5ffd8c1cf249b20d63": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "3e5c607081a01467b37d33dc84655e0b02580f187bd2cb2b9d721afec50bea8b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "aca28aaab58753dcf3eed6e819da421e477557954ae0f5dd44bce2b1357e8cfe": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/headless-preset.spec.ts": {
+      "9999b8f5d5d88ee3ebbdf35be7c2d3eb14004b93e970ff5ffd8c1cf249b20d63": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "c0da0a5dc81ec7e54a08baf2d6572acff5c9af40197bf5b30f0277a46587504c": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5294f755fe40cd12f0e57fd09135f9e46f590a87fd65f645387fc7a3f7cf1320": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/helpers/real-cabinet-harness.ts": {
+      "970389ffa8b849ac13c285c270f50067e9a72a0c553cb5c99dbcacae48d59718": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "881ea50a52e082e4919d9c8d864b3cb2a8c9b4ccfda4d6805ebb543e5528ffe4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "e1686b979deac388ac8f6b71dff8ab8793553b660b1b474e14a64cd5c6fe2dd3": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "3d52fc142d88868fec182f5e70db2f383339e2c82088315b7576cb6a4f05d599": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5fef2a6755f972be1f5e3dcf4a039714b7adac0ca4e29c2b0efbd2c53d9112e8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/host-fs-gateway.spec.ts": {
+      "c7b274c5d3b4c3d78dc8f91c62db4c4bb7db0e18191553494d03232ff95190f8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5a1fd5ccae6ec74474eda2aa3a02e8fc89c06aca369a9c2ef44843291e317abe": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/host-misc.spec.ts": {
+      "ab8f39e8d61727dde01f3bdd0d4c9e2b36a06889a8ee09264d257db3b471cd19": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "01774bde4d65f5501369100b9061238d1239d957c5028a665166779b559eadd2": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "db048ce92cc2373dd787a728ed85fba682b6d7b3d3c999292a521ed15540bb36": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "f34c0b066d7c4758da1fdf9e712488d3307e2189376e999749c896d971403173": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5abece61da723bf9d1411e1b74fc65cdc5406b9d32aabebbb022780dd971f1a2": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5c3ba3f8f1ae28863822a9d8d67431b439597c23f4230f8901522781e8ac15cc": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "55b5c04e1c6b424ba939985e375c2d472772ac0a99c344108e9caf3ac6ff9e04": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/ifc-taint-hardening.spec.ts": {
+      "cc8f52aca86f0330ffbdd15611ab14468e86f116e03870bb88e5a52239011bb4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "262802b1f79c94bb06f6af1b69d50b480662fab553022e46e523d01fa4946ed8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "1bebe0a7d93792ffffdf3e8b93271eea23de6549c317de43ccc725f0c2f4ffc5": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "a722b1c9a4484cd5adde6410ae0f7ec0bbefa988ed924f848828a2d9e9bbf843": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "86429fe577fc8baa65ede9eb2ec669f4535033104e20fea52d3a552517d751ee": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ca6537dc3f70f3ad56c44fafcf6667e4ad7f4bf942eb4d1762ea182697b50f30": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "50edef9645e6c7affd4e6249643858c632f3eecfe12f711aa2d391e0cd3bfa99": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "c4feeb6aa6062feca478d81b587a5b591455fe7da1c889a403b816c5fff7d5e0": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "622424d20810269479735552d5e42cd0c20e632a19604143426a5aceb41d288e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "a54fcf4ce0cf612e51858ac0485d79fe714faf5d568ef9b3d377027b143572b4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "285fc742d077f62f1e088c1fe96a3b08971b0245faab0f075501cf13aab009b4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "0eca330ab9f454fdaf073f176a2dc330ac7407e916bc95a04fc4faea8dc8ed48": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "cce3c50954d021103a646dd37441c41680e416154034b1672a6ec4f1ff5f9a4e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b90a788ff403678ea1b0aa277b9d3f567161d1a381a1a16f379402e1619225ed": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "12bc8fcb3449d92becf74eafca18b56056e3af13ab08b1f503873cc9bd552825": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "a1b4a765a3795507deeb5039fba198607d1b911ae3768bac21106d27850a23be": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "8b13c9b7048bf563af026ddff1e16f87e16172d5d36f22ffa5178a74fc97d098": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "bccf2fe34854f76dca4a4592a1bb39df5cb336a7669cfb02ee0b3878df8dae62": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ced329a6eb517cbf25d0fd8db25319203c7fe5c2f5f0a08b80f47c2102ca344b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "27281aec746674a98920df169b11fad01d675f1e721cccf7a0145afd329ae967": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "e6d90a8eece2228f56e4261f7bb9b18a0e5bfbc37613986de5cb3c3934b9e9c8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ec98830c33c6737dc2c19764170464573a1a17fb9a07d9fc62eccc3576bbf480": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "432ef1f5f00f145fb8e8fe778322edfef0c2aeabe4509ad8906cab3dbae6cd0c": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "4fa3f67db29ff1643a7a4fc573d7baea89debc80cb68a320558b6b9168b845e3": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "6c5b9a7dfe4544d91bdbabba830763a4cd8b50dc8c583d44a60daa13bf76fa7a": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/matter-reconcile-and-routine-rmw.spec.ts": {
+      "9ef46ba63ab671d7e05986f520a164ab54edcd796b0642f7e6dda05d2577b0ea": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/matter-revision-continuity.spec.ts": {
+      "4a8b4aa98bf9bf495833c823982f11d95998559403eb9343996e23273af2f04b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/observability.spec.ts": {
+      "6f096b8738f64eaaf1e18bd31a5817f8c63da02f59d99b4c76ac9beed5238c77": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "a4dfb264b1b6c062a288901e2ecb3415b48485276cbe32e05efe9e7dd7e49306": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b17e957d7bbacacfbac95c591161d59965e53836671fa19370024cb02c9cb2e1": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "41b028689153774491f34a40702214813c79611996eb29a21541ae68a401ce7b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ab8f39e8d61727dde01f3bdd0d4c9e2b36a06889a8ee09264d257db3b471cd19": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "24e50289decc1a5e5981ca0431403cbab1b49a50ede2fe2cb6d757754feca3a6": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/real-loop-replay-and-chaos.spec.ts": {
+      "262802b1f79c94bb06f6af1b69d50b480662fab553022e46e523d01fa4946ed8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "12bc8fcb3449d92becf74eafca18b56056e3af13ab08b1f503873cc9bd552825": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "5c3ba3f8f1ae28863822a9d8d67431b439597c23f4230f8901522781e8ac15cc": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/recall-fallback.spec.ts": {
+      "bccf2fe34854f76dca4a4592a1bb39df5cb336a7669cfb02ee0b3878df8dae62": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "3d93599a13851f0037e58c4bba8ab097838c05e44184393d974abe3bc992b8c4": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/routine-coordinator.spec.ts": {
+      "4fba52c4621677bbdfaf1d6dff33fffd368694793b466d6feae3f43a9c52824b": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ed45ebccbc2b97c51fbd990bd02e6ae634ae35abc2e38909c638f0ba154d6686": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ee38db1476e1d4981c0c15db6075a8abdfd300bbed2a168b0170e742cbe32c39": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "ff0c7eaa664b973a534ca5511fde8e4cc29addfe5cd2b7ca7ce516fba63bb47e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/scenario-transcript.spec.ts": {
+      "12bc8fcb3449d92becf74eafca18b56056e3af13ab08b1f503873cc9bd552825": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b7a07f9c6cc2c68999e01c5d1e28cfaa5e0eb8293ab41ef7ce10ee082a46e60d": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/seat-overlay-retired.spec.ts": {
+      "05e2291e376927ce05d4b6d6c3d681067246fa1c70a286d64c796ddeaaefaee2": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/skill-and-form-schema-parity.spec.ts": {
+      "5aa9c63887d32763f0dbdf05e25d33af76a0b7024bbdeaea5ee12d4cc264b89e": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "2a0fca4622e922d2d2370cef546c7c2d6c5ed4a44d5eb174acf00ed42238dc03": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tests/host/taint.spec.ts": {
+      "262802b1f79c94bb06f6af1b69d50b480662fab553022e46e523d01fa4946ed8": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "b3ff943c0818623d38ee2d6ad7afa2ad133a09739de6547a45336bd86d7fbaca": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "4f4b56fbafc0d6f1db9c81860b0b3a6abbcf2cc80e356421587c5c4088344159": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "4dbb035fbf98168a66beb459facfabd0016e5fb878c977443af814c026e26a06": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      },
+      "3bc90128a02ea7e2ee693f7a6141232c09d983aebbb3b8e4060d1989a3f3bab7": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    },
+    "tools/dev/dev-probe-core.ts": {
+      "e08758dc25e31fd4421ea2f507ad018231785ae86ca81cd0f90f625cbbc7a308": {
+        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
+        "approver": "architecture-review",
+        "expires": "2027-06-30"
+      }
+    }
+  },
+  "checks/eval/lib/harness-adapter.ts": {
+    "970389ffa8b849ac13c285c270f50067e9a72a0c553cb5c99dbcacae48d59718": 1,
+    "d6aa2c4f3fb9c48e37a2820c63f0baa0614107ece9c380b6bd9d3f0a5491b8a2": 1,
+    "e1686b979deac388ac8f6b71dff8ab8793553b660b1b474e14a64cd5c6fe2dd3": 1,
+    "999f6b4f06fb83e93d500349567b795f4953171a6edc54eafdaffcf122a1bbce": 1
+  },
+  "probes/diagnose/diagnose-core.ts": {
+    "38d1d2cc252251762a18bc9e1410fca874eacd5705569d6e052af6335765d4b0": 1
+  },
+  "tests/checks/cdp-explore-kit.test.ts": {
+    "342dca84a597bb718c4d5a26a527dac96691987b2656376b23beb307662df001": 1
+  },
+  "tests/checks/live-probe-and-open-bug.test.ts": {
+    "a65491e3e98054b27a775660f10088d4bf952e85c087aa7851801abaf2c6af21": 1
+  },
+  "tests/client/action-board-and-native-ux.spec.ts": {
+    "fdf15d60b4b5b2540244523ace910cddce42667408db6bc07cda7f39a84a62e3": 2,
+    "86d1a2ed90b500896bd1d07b26eed704edd8e06b58a5f82bc1007c4385a9da9f": 1,
+    "e6b4db58405fc5ec6b7fcfb660224b09c30b204cfd0a3eedf63cce81e2b39d77": 1,
+    "618e4c6fc293b3413b81d913bd5b38f93c7761feb7bcd60daec34336bdb4695e": 1,
+    "96517af457a55ebd7ec36c38b540630059dc3485e8ce05d4cf79976b7a2b32e0": 2,
+    "d226dc47ed9facbf20334321837b36c20d35338b368ad08ec3a5a1b952d36946": 1,
+    "70b8610ea49d86a6b7ea867d3f01b65709b830550965f277833a88091e740020": 1,
+    "1a31012026fe30f8b24a04851404047469cb54af967749cf9f4672244160e996": 1,
+    "5ba90ae0eb51632c895d0d4fe7566c8ce9c2c04109dc2311840f0a59197fe2bd": 1,
+    "4276d5985b8875fcbe6b52587ec0b676d5bb90e4893d4ba000c6135bad122b7f": 1,
+    "aade4eb7654c606660149bf151ee193633d944824d491d1c4d10823196fa42bc": 1,
+    "3aa72b6e6f131c47bc2e5778814dcd49308abecdb96bbfe0c1f55b4aea768cbe": 1,
+    "bbcb539e3aef62bfdff63186d43cbfb72dac80af8099ad9ed5a83c1c24affbc8": 1
+  },
+  "tests/client/cabinet-panels-runtime.spec.ts": {
+    "2db93957dd9a4599999aa14a0bb6fdfc718a062fd67552be4a45008e216934b5": 1,
+    "ea422858762a4bc1cd329c515d42d824fd49a0ecdf6fe2791e6619aeb8c5a121": 1,
+    "93250bf558341590fe300f0878ea32f198e748552617919a4ba5f09aa380e603": 1,
+    "9b24ae4bf1ea8b64177d1bfbcd3f370813550116f2567993ccb36b6379803a3d": 1,
+    "fc000b499ef1701e0fad498f8c824d2d203dc2e05914e84c86b7d117c23bfbd4": 1,
+    "09b0451b890a88a84cc72df29fa80f43de55d546d642a488d842e0250da0abdf": 1,
+    "1049a0ab78196907d48d83a2f6ecc67acb086394260f80ed2dd272bb4feaa7a2": 1,
+    "00149d2bf59f7ba4f1b7535b45db539757a59bea74759b02beed9d35ac1303a8": 1,
+    "b4c7089e191f3c9ad0e13f1cd4f7ba7f299f95c8f3b99c0462cd447362f86214": 1,
+    "2d8a7478e8347a6ba9f8d56d2e30f28f1c09aa9da4c6c6b6f7f702f2995977c5": 1,
+    "ba1c62f5cb098d5ff83cd0c0c30d1c2c07a69d18753387cd93980f0ab8f3a514": 1,
+    "b39581849dac92b25765129e24b671530204ad3b9e00b577e18c1d9c1b18d3cc": 1,
+    "5dabee3fc3eca63b1b153f8eecf33fb4f11d2f68568ac91657c72e43c39ae9e7": 1,
+    "68a1ede8982cc15e1c60c4fea5d30a9b08df919403f45b45b31c0ab937bb6f11": 1,
+    "6973ef515e5496bfd95538ccb913bc560b3e50892e059f17f941fb900c3f7740": 1,
+    "e9b5912e8dfc9876d98f09acc2510e639555dbb77a8fd4723760c85cf678e4b5": 2
+  },
+  "tests/client/cabinet-ui-slots.spec.ts": {
+    "c43e1c47af5ff2bf41f8febc2ca132daed9cedf382e236e45f45095335e9a9d4": 7,
+    "ffb3eb3e8a996f2e77e0186dadf3601303170a569dd24e11b928dfceb647ffed": 7,
+    "f6b3f3e22d2285e57d51c18d7502d4f372c9b70b658c28430da9d771963a8aee": 1
+  },
+  "tests/client/client-attention.spec.ts": {
+    "12a02e75a497c591c8c23dc9342de343a83cd8e6f519e5707d29944cb32c58a2": 1,
+    "91c06ae3af0085cc63a50752fbcd1dfc35c458b5bcd434a5e9c28d3ee33887a4": 1,
+    "0a03debdd4b91f271d417e36cb1180a5261f96c895610addadaed73490a4914c": 1,
+    "bf29ec397c2302e3d866dc6e7b701bed59d1c51843b114c14ac053b05379ff59": 1,
+    "5c0d5fce9f0637b4f734530f4ea816c4bd301b55c2ef8abe830435c27c06f3e4": 1
+  },
+  "tests/client/client-state.spec.ts": {
+    "618796a87645ae023ca17054836082b6b56ec9c71ad13d2515c5051376a5918a": 4,
+    "d5f3df8c742aa5588781f1fcec5def0a76ff106de23e1384775d1238e02e34d8": 1,
+    "6cb77b79f501ee2091511d27f2624717d58d1164bf75d50bdbd4d0a7fd54b8ba": 1,
+    "39267f5687762cfb5352ac90283d14cbd77f5516ee44f1cfb8ec2b4826f67432": 1,
+    "2e1f10f9f651897fada7b86ff1fca8485993470991323ae1461a36746de36df9": 1
+  },
+  "tests/client/companion-and-provenance.spec.ts": {
+    "c857305fef0c2803a34b040f30e22e0e7011ab70b8ffedc89462a511a6ccd91f": 1,
+    "ffb3eb3e8a996f2e77e0186dadf3601303170a569dd24e11b928dfceb647ffed": 1
+  },
+  "tests/client/slot-runtime-integration.spec.ts": {
+    "2db93957dd9a4599999aa14a0bb6fdfc718a062fd67552be4a45008e216934b5": 7,
+    "5cbe74647b3d93ca4f1704e432ba71152986f148e6b88364cdca4795c8f1bdd3": 1,
+    "93250bf558341590fe300f0878ea32f198e748552617919a4ba5f09aa380e603": 7,
+    "9b24ae4bf1ea8b64177d1bfbcd3f370813550116f2567993ccb36b6379803a3d": 3,
+    "fc000b499ef1701e0fad498f8c824d2d203dc2e05914e84c86b7d117c23bfbd4": 7,
+    "f05434907213a561696e9edb9569094f66728b01a79401f08b6a5dc4bb94fd4a": 1,
+    "1049a0ab78196907d48d83a2f6ecc67acb086394260f80ed2dd272bb4feaa7a2": 7,
+    "f1e5d576510e1d2aa390981928d5691392dadf2c2e96f2ef90c377185456f67e": 1,
+    "a7aed55672f54ab61d958e4d9253d49dabd1ffc8d5a31d6bd69e007c72150291": 1,
+    "2d8a7478e8347a6ba9f8d56d2e30f28f1c09aa9da4c6c6b6f7f702f2995977c5": 7,
+    "ca59c478b4070f4ede309db2d24f78345a616ef86ce5cdce651ff4a19a9fd822": 1,
+    "b39581849dac92b25765129e24b671530204ad3b9e00b577e18c1d9c1b18d3cc": 7,
+    "e1a102353b2e751cb074b5cb33d9551e6b057c6ed13812923aa70e1294c1818e": 1,
+    "b380be0c97439c47c2f7207a5015bac07d00a13779aaef42c82350b1736deb04": 1,
+    "8e19cf1bb20fbdd8b9010b95ec02aafbbdc8e5a5fc10d5db901f468a3393bafb": 1,
+    "f3acc734f517ee4cf5424df429d45697c124ba8de4c3943c405e6e95b6a62bbc": 1,
+    "69540c2b91b157e5c1f1e43df56289471b0f553e02cf1e229944e9d4aec62524": 3,
+    "24b21b4dfb6d76fb36d10eb730d41afde81ef74f0b6150b51deca539575e6ce1": 2,
+    "05bb601ff014e59cd23621f7bc4396c5cd9d514c4bb1f4175c3027c4c78b55b8": 2,
+    "9997073a90aef68296a1aacb8f01e857e2ccdd4039450d0c7a95ecdee750b96c": 5,
+    "d4850bd2a4d67f788b9d7bd5e67c904663aaf5b824fb2b63f45a2aa7dc0415b1": 1,
+    "87a930a6c3068a864bdee8e0d5727a7c060eae22468383cb301668e5ddff66db": 4,
+    "e9b5912e8dfc9876d98f09acc2510e639555dbb77a8fd4723760c85cf678e4b5": 5,
+    "49966c8ab3e4ce0f3b47b443b0e2a32981312f481e0fe9bbd7cff92a5d0132fe": 3,
+    "ea422858762a4bc1cd329c515d42d824fd49a0ecdf6fe2791e6619aeb8c5a121": 6,
+    "09b0451b890a88a84cc72df29fa80f43de55d546d642a488d842e0250da0abdf": 6,
+    "55ab8658a6e005b8a49d9c8e694e1ab796d47e3daa4aecb2039ad91173e3b15d": 6,
+    "ba1c62f5cb098d5ff83cd0c0c30d1c2c07a69d18753387cd93980f0ab8f3a514": 2,
+    "5dabee3fc3eca63b1b153f8eecf33fb4f11d2f68568ac91657c72e43c39ae9e7": 6,
+    "41acc81d17d34a24ab0952b739465bbbb71720f0a3fb361d82a9c245c4490948": 2,
+    "30ca6a8decda18ff4916ab5e9f5e0798f4c97b697bae017f536d477f3fa7f532": 1,
+    "83ee9a47be7290e1534198b919bc837904ad2948a260383831abd35fb02760ad": 2,
+    "24d188caf0f78455b10abcc3bfece3ea5f4136f844a5d3b3f4eb00bd8e14796a": 1,
+    "5587f4150d8773bfb416e5f531e957f574e5a675464c9dcc203f2e3c28b93087": 1,
+    "30cea0ea153af937cc2fc2f36314d201790762f8336c393d5e7be5dab875f676": 1,
+    "867e0fb4e40c8567258de4b6a67122da415c32098880af32aa7bbc3da65fbc65": 1,
+    "781b1b5c3bd8a08a169fc67e8f0f70a967233e033d86cc77e901876a00b2b863": 1,
+    "53c96eecafe80f09e23e86723576747b5f9ed438dc53ce7d3854634a95f15167": 2,
+    "1227acbb7ed89983c50a17549ef53f97c746898d7324859b7623f4c98dbf1302": 2,
+    "7b94eec6ae3743149483f3a7c57bed194917a36058508171d0a41354997aedb0": 2,
+    "d2add71226f04377d5179e62aa9d107e4ecf8e4bea0953e45ace01d1daefc8d6": 1,
+    "17be3176fddc6484172c537eba5975ac3e52e6511c33309cbfa2eab621d9421c": 1,
+    "319323cf879f0a3a6f62d13cf2339d5ddb7e5a12f0916ac91bba629397615658": 1,
+    "ac36b8c2b2e86caeb600d535d4d288b59ce57e006cd4d1d127789a07f984c562": 1,
+    "cb15547c7f68fd150a62f197b6fc6ebb5b1c23680992d5d125da1b5eda8161ab": 1,
+    "8e955ac28131c59a6dcd30c0cf525e583b03e2d0666b6d658ffc95540e5ea8de": 1,
+    "ea7835f55d4885edd75f18d202cab1ebf0e5392799d4e0cfad0b6b40eaf4ad98": 1
+  },
+  "tests/client/ui-risk-and-concurrency-invariants.spec.ts": {
+    "021d487d9857f9074fa1e66f8356f6dd25215b6e5d19c33b14870a45a96497e4": 1,
+    "d841493ea383c08460c4b2a3bf261c99f13643f11488dc5bcb7806c5eca3938a": 4,
+    "1cdea0dbffcf3429e95afad2629b90857fed4e4e03e70a038e6dcf7969f0665b": 1,
+    "e92b206c683cf51c951b4c372a78b5280ee2ad86864c17640e2efbf75e481d7a": 1
+  },
+  "tests/client/ux-invariants-contracts.spec.ts": {
+    "c43e1c47af5ff2bf41f8febc2ca132daed9cedf382e236e45f45095335e9a9d4": 1,
+    "b8a77f3ba52af75803e8059874ce63100b9d7512516b56c15fef9d440eabef53": 1
+  },
+  "tests/client/zh-render.spec.ts": {
+    "f64295c7b8ba4fb2b5e40c3765bdb76e1dcefbbebd4ec80528568888627f81d8": 1
+  },
+  "tests/core/brain-and-verify.spec.ts": {
+    "f45dafa28bda39777e51004e00b3a2566c710333a5919c39660a827123b82aa6": 1
+  },
+  "tests/core/knowledge-isolation.spec.ts": {
+    "53cc3d63d5988ea98f1e9265a1fa83779e8c2e09a22a50c46a4ac403ff886982": 2
+  },
+  "tests/core/localization.spec.ts": {
+    "b95083666939dced08f3775a7e9672fdd45ced08446b6dd225ce86635fada38d": 2
+  },
+  "tests/core/roster-and-rotation.spec.ts": {
+    "d373d9549c8b44a65dc6f8855d5f97170de312e48942db5f2e978efe94fc452a": 1,
+    "f5c4f5ed9ef0eae5242b9160bcf5535aca4871a7ec7019ae26d0c98dd409a367": 3,
+    "ca3086837fa332dbc17558f730101e03774458af21e943c017cd332c92ef1d5b": 1,
+    "1f9b207a647a9e38a1ad8a7a1b649646642a56f5d90bc11f254814db9bbcad46": 1,
+    "ad2ad240ca03d631a57f535b30f1d1e4ebcfe86912bd6f52c0f67409b8af95a3": 1,
+    "ad30cf2e0ed1af0c179c515850d4b6f82552969e40cff19626e9d9cf5d01a731": 3,
+    "5a4efbe5ce54d70a1a887c60e920428394b07242b80d68b2d105814b1aabfedb": 2,
+    "51e563fdf63420987c501b75c4445655aede189e455bfcd48d83ddef6af33d34": 1
+  },
+  "tests/core/safety-fs.spec.ts": {
+    "fe0903661650c25df93aaab8aa718031cd8fe1b2ea2d14c64a5a23e81342c4d1": 1
+  },
+  "tests/core/security-neighbors.spec.ts": {
+    "4f4b56fbafc0d6f1db9c81860b0b3a6abbcf2cc80e356421587c5c4088344159": 1
+  },
+  "tests/core/validate-runtime-parity.spec.ts": {
+    "db77c4483e8139ad03ca1e1fc58d624004ad96d3bc29e774420901c8a32774b0": 1
+  },
+  "tests/fixtures/reference-companion-bundle/mock-mcp.ts": {
+    "7e860bcee5c5b123db4c6dc4940149bae394c0e81dcdefed3ecc1d5579b5cbd6": 1
+  },
+  "tests/host/archive-neighbors.spec.ts": {
+    "8eafd87392ded501ace63f08e66f922d24b37cfaa4a48f278afd170ecade9b49": 1
+  },
+  "tests/host/archive-ownership.spec.ts": {
+    "5f9b676cf5291e611ca7facf95c2b6458319ce00c45f91a110083b4b53401007": 1,
+    "14110f184a92f668a468d1affcea862da475e29ca36990a9e23da8e77a8b9edb": 1,
+    "53989c102876c22b1e11044609c03ca60397ceb25c1d80d0104f8222c7f09b0d": 1,
+    "ae70eba07f189d04ae482377e43b54a7d69c66e47272a10161d8a896f80ad006": 1,
+    "eaac679121edd7624a905abf560279c0510634348898c88961ef0593c081449e": 1
+  },
+  "tests/host/brain-boundary-and-receipts.spec.ts": {
+    "262802b1f79c94bb06f6af1b69d50b480662fab553022e46e523d01fa4946ed8": 3,
+    "4300e13d748a4778b3a31f610be664c30c67964efa2f5ace14fd4ac2ee068e0f": 1,
+    "b6aa654274df6e67e21d476babb59c21931bd267e898e1c791b19411a40fd3e7": 1
+  },
+  "tests/host/cabinet-composition.spec.ts": {
+    "3cc257b91cd6a2892731528d0ffc37a34a0866750e10c6903c5efeff1e158e65": 1,
+    "ac4f44c2cba55f475a06a7ca754263b640a81b4332f9a76973d131f424352bba": 1,
+    "c79f3a7a474d4e7e904195c930e03628e07ba72d3e8ec1ffed68d1c0192eb57d": 1,
+    "f62ab44b778b7d2a230ee13530e92c1a462060c1f89e2c0bf5598f265c8942fa": 1,
+    "9999b8f5d5d88ee3ebbdf35be7c2d3eb14004b93e970ff5ffd8c1cf249b20d63": 2
+  },
+  "tests/host/cabinet-host-and-roster.spec.ts": {
+    "4fba52c4621677bbdfaf1d6dff33fffd368694793b466d6feae3f43a9c52824b": 1,
+    "ed45ebccbc2b97c51fbd990bd02e6ae634ae35abc2e38909c638f0ba154d6686": 1,
+    "228ac92752110989fac2ee590f1570f153682e1013e26d8a7a33da1c76c67eff": 2,
+    "6c93f50d17c70e2eee354c8fd613fb428dfca5053c1063444d7221e43b6e2399": 1,
+    "a480ceccac6f3ad9b2ad6bb542e2199d3ad0f3db1107bd10b7ac4eaf82f3ff59": 3,
+    "b486e56b359c09b13bde64b12a049aef68a69c5046a8512efc2fae52daa0bb18": 1,
+    "ecd91e2590e2fd886c2d4a334ac3ae6045bbc1f26209fee8b56615dae496c260": 1,
+    "19e331bcf9f7ceabd01dadea37c40a80fa499c0ca38005c8082c079d57bac28d": 1,
+    "d6be324bfce859fc67b34d0dbc5b524dfe352a49abb21405d234f2f4d09e56f3": 1,
+    "fd39f335a3060cfbaa8c8fe43c069379285d14c95617af33883570d01b00e689": 1,
+    "671a03dbcae26aac24b8cff0a235162ba050632aef2c3f71301faaa560d3f806": 7,
+    "3af1b7fed41b9a7208c92cb3bc8a36fc127927f8f8937743a9268c272fff0ab2": 1,
+    "54ca5fb590aaa18aeef0e6cbc251d689e86cafd15ae5b482e030c6b1568d4b45": 1,
+    "aa3a27e406b1b6de7cda527f2a7d2f6160ebbf6ad76785b41974ebb801ee400f": 1,
+    "1f7034720138ecb1237293471f9c391b9b927d7470312f190e322f17a83fb1c2": 1,
+    "13b34f92db1dfcd50cec48297f91cb368673e5c8160fc18a9a1d6dfdb0d26d9f": 1,
+    "461b4b99be47ea7baede369106a2f76653b9e8dbff6ad7709d4eac0d3f39d0b6": 1,
+    "5fd89cf7bcddcdf32b87def0753b50ff005b77782e5d2c302db890b1f94b9827": 1,
+    "d37a74aad905cfafd1645fc2602f282b4d56a1b3b636fc3cf0367e281574fcd5": 1,
+    "16a162a452ce6025bec6e0b0b9a4d2229747f52205df0faeb26a981987f49055": 1,
+    "d60c2b11b4d0a084505bb5f6d4b37d6ff2d263498e025a580c518e6b43435348": 1,
+    "cae4d3300ea0bb8797c35fd2a2c35fd1bd0e0de0e79a3495e65cd395aa66c43e": 1,
+    "afb7527d555b4cf821b98d24f8137e56145d3c90d05631fa3f60d94d4134425e": 1,
+    "890529ba77fa58f11c22ba8ae2c98b51262fc17a2ddc2952aaaec1385bbdce37": 1,
+    "288097b3a904ffb6678748a2032f40a0f1d1d1676824d5cf7a511f02e8123361": 1,
+    "412147804f288073e35969397d211820501090172f68d4b821419d48eb63e7fe": 1,
+    "b54407a8b653ef79c0e33645f2c854f7c092af1f366c49ffda48ca0035ddabef": 2,
+    "34b26409b341cea199a336deae2865f79704bbb23e84027ecc3a2ad30be69c46": 1,
+    "9f4ce05dbb5ca8f23c9e200213d7ac3395592bf5ed67380ea1700259b3fc6267": 2,
+    "1d351d9ed262a945ce92587d2ad24c69c0d3474e3efa2bdba04261bdae6b9f0c": 1,
+    "963a071ce11e819167574f465a5ffe84cfa45f531763ab5070914a5574abcc44": 1,
+    "63d2a487462d1082f570ea1d6523450934de52449d4dc608e4879becf3b2fdca": 1,
+    "09089f1e8b37cb44668c05163f04e11afc8f07bc726f6b92aedf35c134b5e3c4": 2,
+    "441f007e431535eb7bda74973b19ec29c651a4023c7b680ab252bbde76f6caf7": 1,
+    "20160a9e7b146cbdee63ef9aecdc8f12cf4b30be10b5302970a00ba1e2892aee": 1,
+    "1f0b3591def03f2cfac2b4c9dc6dfbb871cb182a2094dffb9459a631c40d885b": 12,
+    "9790e007c3b301dc3732201e999c6eb578efa0c05fbcfffbbde68f9264a207ad": 1,
+    "06e128215eb87ef824770528be112bac28d69e7e83116c0e1fb86ff3302b259d": 1,
+    "10a6af3b49bc854789d123a9b8a7cc73a0c179e85f9fb8b7a41e43865db98a78": 1,
+    "b573691e80957ee4bcab7930f12928b68da8621ec59e95e66793f0017a90ecdd": 1,
+    "98c3993ebc179176063cda40fede918c0e62684c12c3430c8841fcdf74e3e886": 1,
+    "e84e08d321983c107a0a1fa174e5ba45f133480433abdfd9eed4cbea3ce1fed9": 1,
+    "536b3d0048928b7c65f73ef24b26795a061443bc73dac9716b6a71b75130f833": 1,
+    "0443176a301f464cef4316fb91d77d0293208f6df809d5c1079e601281f9d3a8": 1,
+    "f764df41d84a2c85bedde9cd2f8406f1afbfd65ed759c2bf45bec7979ad7e05f": 1,
+    "0a785d4c361d22cf09752e14b983d0022fbd6e9e56c04fd1fed26a449e94e9fb": 1,
+    "9192c4663897ad540ccafa8bed9b54ae4b4095a6a8533da9c9ea4bf1799821d3": 1,
+    "c50bfed9f10dbc7da06d95d348473cbeacabff15b92b48c934b9785414afdc64": 1,
+    "0ebc3f864e9b6e5927b35b43f383a094d43ca80e6be051d3ec82bb7f61d6e822": 1
+  },
+  "tests/host/cabinet-host-hmr-safety.spec.ts": {
+    "262802b1f79c94bb06f6af1b69d50b480662fab553022e46e523d01fa4946ed8": 3,
+    "0eca330ab9f454fdaf073f176a2dc330ac7407e916bc95a04fc4faea8dc8ed48": 1,
+    "cce3c50954d021103a646dd37441c41680e416154034b1672a6ec4f1ff5f9a4e": 1
+  },
+  "tests/host/cabinet-routes-real-http.spec.ts": {
+    "e2437346ac7d8a4d308de76c68d762a5efd371e395037e740c285604670ac2d2": 1,
+    "131fe7dc1810c162a26738a5283319fb6413dcbc660915fa7f99edbfbfdce5d3": 1
+  },
+  "tests/host/cabinet-routes.spec.ts": {
+    "590f0441ecb8d73f4f7921ab7146072702c3dc1bc138ae63cd11664e7cf98bdf": 1
+  },
+  "tests/host/cabinet-service-contracts.spec.ts": {
+    "7595772c6d5f4d9f8224cd8312e1c536d1a91af2352df95c68b3dd9ce8e43f5b": 1
+  },
+  "tests/host/coordinator-failure-matrix.spec.ts": {
+    "e25af4122520b7a2cbfeab769a81bcaf3302f38d534b568b178558905b10ff16": 1,
+    "d5bbaf613ff6890b2ac1e5bf74bd14126d88680f757ad7ada4d98041c76cd338": 1,
+    "54b2c9bc21f485d87767afcf88511ef2f031ca1df65818e908aee0b6e9c5e8ae": 1,
+    "4462455b24b27c5e7ec6db4571383a091358476ef38f19f5483eee7dca4fe751": 1,
+    "a2980fd40bc6bcfe2972cf21a403a0ea98cfc32cf66c3445b773166301ee8655": 2,
+    "8430c0f7f60aa7a21cdb649907a20d043db6d1d313a6754b5170ca09e4e2d744": 1,
+    "a9f05bd0aee5f54fc527d4566e9a94990163a6453b393dbdfa0e785edbca531d": 1,
+    "0f9db84eb5578cebbaccaaac79a403bf071878be0c953fc6e08bbf0cf1c54985": 1,
+    "f47448b731381fa625615c320012ca253fd4fd8649da74b4b850978abe06bd03": 1,
+    "2805a41cec0db7ac59af254f8d240004dc89b58b946174eaf43a9aa30c8faab6": 1
+  },
+  "tests/host/dispatch-lifecycle-invariants.spec.ts": {
+    "4fba52c4621677bbdfaf1d6dff33fffd368694793b466d6feae3f43a9c52824b": 1,
+    "ed45ebccbc2b97c51fbd990bd02e6ae634ae35abc2e38909c638f0ba154d6686": 1,
+    "50da71a47cc0aa218fcb4534416b891d28485ce90cca3c42febf2c54ab2610bd": 1,
+    "ce9720866ca21241751937a152f612989930aa629104ef02ea3c3b74d10749e8": 1,
+    "ae70eba07f189d04ae482377e43b54a7d69c66e47272a10161d8a896f80ad006": 1,
+    "445d00fcbbe2825114dfc3e8524f54e4155877ec6725db4ffb0d02845f2f5eeb": 1,
+    "853d3aafe6f6990dbdf5d5d2c6debef851a9bbd4efd56cef2ba9428f5f0bffb1": 1
+  },
+  "tests/host/dream-coordinator-and-facade.spec.ts": {
+    "2eb0e97e22f4a395c701e4e927b4c6b19b0c1d3f0f1adc0c68771031628f0f5e": 1,
+    "d16e07351b423dd5c0693238a9a85caf089e519ae8470c2a5ca121333603c55c": 1,
+    "8f527db26c0aa7e8dfb50f139b2be2d1db6840d159014ba819c46607fc03aebb": 1
+  },
+  "tests/host/dream-growth-host.spec.ts": {
+    "2eb0e97e22f4a395c701e4e927b4c6b19b0c1d3f0f1adc0c68771031628f0f5e": 1,
+    "895dcfb7d7a10305dc388c29b328698fc1d45cbf54c640ebba5e260185121a43": 1
+  },
+  "tests/host/growth-coordinator.spec.ts": {
+    "12bc8fcb3449d92becf74eafca18b56056e3af13ab08b1f503873cc9bd552825": 1,
+    "94d5782479e252d6e686383208863a0792910a3f432c578d1cefdf5a2117ed00": 1
+  },
+  "tests/host/headless-overlay-guard.spec.ts": {
+    "9999b8f5d5d88ee3ebbdf35be7c2d3eb14004b93e970ff5ffd8c1cf249b20d63": 1,
+    "3e5c607081a01467b37d33dc84655e0b02580f187bd2cb2b9d721afec50bea8b": 15,
+    "aca28aaab58753dcf3eed6e819da421e477557954ae0f5dd44bce2b1357e8cfe": 12
+  },
+  "tests/host/headless-preset.spec.ts": {
+    "9999b8f5d5d88ee3ebbdf35be7c2d3eb14004b93e970ff5ffd8c1cf249b20d63": 1,
+    "c0da0a5dc81ec7e54a08baf2d6572acff5c9af40197bf5b30f0277a46587504c": 1,
+    "5294f755fe40cd12f0e57fd09135f9e46f590a87fd65f645387fc7a3f7cf1320": 1
+  },
+  "tests/host/helpers/real-cabinet-harness.ts": {
+    "970389ffa8b849ac13c285c270f50067e9a72a0c553cb5c99dbcacae48d59718": 1,
+    "881ea50a52e082e4919d9c8d864b3cb2a8c9b4ccfda4d6805ebb543e5528ffe4": 1,
+    "e1686b979deac388ac8f6b71dff8ab8793553b660b1b474e14a64cd5c6fe2dd3": 1,
+    "3d52fc142d88868fec182f5e70db2f383339e2c82088315b7576cb6a4f05d599": 1,
+    "5fef2a6755f972be1f5e3dcf4a039714b7adac0ca4e29c2b0efbd2c53d9112e8": 1
+  },
+  "tests/host/host-fs-gateway.spec.ts": {
+    "c7b274c5d3b4c3d78dc8f91c62db4c4bb7db0e18191553494d03232ff95190f8": 1,
+    "5a1fd5ccae6ec74474eda2aa3a02e8fc89c06aca369a9c2ef44843291e317abe": 1
+  },
+  "tests/host/host-misc.spec.ts": {
+    "ab8f39e8d61727dde01f3bdd0d4c9e2b36a06889a8ee09264d257db3b471cd19": 1,
+    "01774bde4d65f5501369100b9061238d1239d957c5028a665166779b559eadd2": 1,
+    "db048ce92cc2373dd787a728ed85fba682b6d7b3d3c999292a521ed15540bb36": 1,
+    "f34c0b066d7c4758da1fdf9e712488d3307e2189376e999749c896d971403173": 1,
+    "5abece61da723bf9d1411e1b74fc65cdc5406b9d32aabebbb022780dd971f1a2": 1,
+    "5c3ba3f8f1ae28863822a9d8d67431b439597c23f4230f8901522781e8ac15cc": 1,
+    "55b5c04e1c6b424ba939985e375c2d472772ac0a99c344108e9caf3ac6ff9e04": 1
+  },
+  "tests/host/ifc-taint-hardening.spec.ts": {
+    "cc8f52aca86f0330ffbdd15611ab14468e86f116e03870bb88e5a52239011bb4": 1,
+    "262802b1f79c94bb06f6af1b69d50b480662fab553022e46e523d01fa4946ed8": 3,
+    "1bebe0a7d93792ffffdf3e8b93271eea23de6549c317de43ccc725f0c2f4ffc5": 1,
+    "a722b1c9a4484cd5adde6410ae0f7ec0bbefa988ed924f848828a2d9e9bbf843": 1,
+    "86429fe577fc8baa65ede9eb2ec669f4535033104e20fea52d3a552517d751ee": 1,
+    "ca6537dc3f70f3ad56c44fafcf6667e4ad7f4bf942eb4d1762ea182697b50f30": 1,
+    "50edef9645e6c7affd4e6249643858c632f3eecfe12f711aa2d391e0cd3bfa99": 1,
+    "c4feeb6aa6062feca478d81b587a5b591455fe7da1c889a403b816c5fff7d5e0": 1,
+    "622424d20810269479735552d5e42cd0c20e632a19604143426a5aceb41d288e": 2,
+    "a54fcf4ce0cf612e51858ac0485d79fe714faf5d568ef9b3d377027b143572b4": 1,
+    "285fc742d077f62f1e088c1fe96a3b08971b0245faab0f075501cf13aab009b4": 1,
+    "0eca330ab9f454fdaf073f176a2dc330ac7407e916bc95a04fc4faea8dc8ed48": 1,
+    "cce3c50954d021103a646dd37441c41680e416154034b1672a6ec4f1ff5f9a4e": 1,
+    "b90a788ff403678ea1b0aa277b9d3f567161d1a381a1a16f379402e1619225ed": 1,
+    "12bc8fcb3449d92becf74eafca18b56056e3af13ab08b1f503873cc9bd552825": 1,
+    "a1b4a765a3795507deeb5039fba198607d1b911ae3768bac21106d27850a23be": 1,
+    "8b13c9b7048bf563af026ddff1e16f87e16172d5d36f22ffa5178a74fc97d098": 2,
+    "bccf2fe34854f76dca4a4592a1bb39df5cb336a7669cfb02ee0b3878df8dae62": 2,
+    "ced329a6eb517cbf25d0fd8db25319203c7fe5c2f5f0a08b80f47c2102ca344b": 1,
+    "27281aec746674a98920df169b11fad01d675f1e721cccf7a0145afd329ae967": 1,
+    "e6d90a8eece2228f56e4261f7bb9b18a0e5bfbc37613986de5cb3c3934b9e9c8": 1,
+    "ec98830c33c6737dc2c19764170464573a1a17fb9a07d9fc62eccc3576bbf480": 1,
+    "432ef1f5f00f145fb8e8fe778322edfef0c2aeabe4509ad8906cab3dbae6cd0c": 1,
+    "4fa3f67db29ff1643a7a4fc573d7baea89debc80cb68a320558b6b9168b845e3": 1,
+    "6c5b9a7dfe4544d91bdbabba830763a4cd8b50dc8c583d44a60daa13bf76fa7a": 1
+  },
+  "tests/host/matter-reconcile-and-routine-rmw.spec.ts": {
+    "9ef46ba63ab671d7e05986f520a164ab54edcd796b0642f7e6dda05d2577b0ea": 1
+  },
+  "tests/host/matter-revision-continuity.spec.ts": {
+    "4a8b4aa98bf9bf495833c823982f11d95998559403eb9343996e23273af2f04b": 1
+  },
+  "tests/host/observability.spec.ts": {
+    "6f096b8738f64eaaf1e18bd31a5817f8c63da02f59d99b4c76ac9beed5238c77": 1,
+    "a4dfb264b1b6c062a288901e2ecb3415b48485276cbe32e05efe9e7dd7e49306": 1,
+    "b17e957d7bbacacfbac95c591161d59965e53836671fa19370024cb02c9cb2e1": 1,
+    "41b028689153774491f34a40702214813c79611996eb29a21541ae68a401ce7b": 1,
+    "ab8f39e8d61727dde01f3bdd0d4c9e2b36a06889a8ee09264d257db3b471cd19": 1,
+    "24e50289decc1a5e5981ca0431403cbab1b49a50ede2fe2cb6d757754feca3a6": 1
+  },
+  "tests/host/real-loop-replay-and-chaos.spec.ts": {
+    "262802b1f79c94bb06f6af1b69d50b480662fab553022e46e523d01fa4946ed8": 3,
+    "12bc8fcb3449d92becf74eafca18b56056e3af13ab08b1f503873cc9bd552825": 1,
+    "5c3ba3f8f1ae28863822a9d8d67431b439597c23f4230f8901522781e8ac15cc": 1
+  },
+  "tests/host/recall-fallback.spec.ts": {
+    "bccf2fe34854f76dca4a4592a1bb39df5cb336a7669cfb02ee0b3878df8dae62": 2,
+    "3d93599a13851f0037e58c4bba8ab097838c05e44184393d974abe3bc992b8c4": 1
+  },
+  "tests/host/routine-coordinator.spec.ts": {
+    "4fba52c4621677bbdfaf1d6dff33fffd368694793b466d6feae3f43a9c52824b": 1,
+    "ed45ebccbc2b97c51fbd990bd02e6ae634ae35abc2e38909c638f0ba154d6686": 1,
+    "ee38db1476e1d4981c0c15db6075a8abdfd300bbed2a168b0170e742cbe32c39": 2,
+    "ff0c7eaa664b973a534ca5511fde8e4cc29addfe5cd2b7ca7ce516fba63bb47e": 1
+  },
+  "tests/host/scenario-transcript.spec.ts": {
+    "12bc8fcb3449d92becf74eafca18b56056e3af13ab08b1f503873cc9bd552825": 3,
+    "b7a07f9c6cc2c68999e01c5d1e28cfaa5e0eb8293ab41ef7ce10ee082a46e60d": 1
+  },
+  "tests/host/seat-overlay-retired.spec.ts": {
+    "05e2291e376927ce05d4b6d6c3d681067246fa1c70a286d64c796ddeaaefaee2": 1
+  },
+  "tests/host/skill-and-form-schema-parity.spec.ts": {
+    "5aa9c63887d32763f0dbdf05e25d33af76a0b7024bbdeaea5ee12d4cc264b89e": 1,
+    "2a0fca4622e922d2d2370cef546c7c2d6c5ed4a44d5eb174acf00ed42238dc03": 1
+  },
+  "tests/host/taint.spec.ts": {
+    "262802b1f79c94bb06f6af1b69d50b480662fab553022e46e523d01fa4946ed8": 1,
+    "b3ff943c0818623d38ee2d6ad7afa2ad133a09739de6547a45336bd86d7fbaca": 2,
+    "4f4b56fbafc0d6f1db9c81860b0b3a6abbcf2cc80e356421587c5c4088344159": 1,
+    "4dbb035fbf98168a66beb459facfabd0016e5fb878c977443af814c026e26a06": 1,
+    "3bc90128a02ea7e2ee693f7a6141232c09d983aebbb3b8e4060d1989a3f3bab7": 1
+  },
+  "tools/dev/dev-probe-core.ts": {
+    "e08758dc25e31fd4421ea2f507ad018231785ae86ca81cd0f90f625cbbc7a308": 1
+  }
+}

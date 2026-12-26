@@ -25,6 +25,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   SafeBoundaryFs,
@@ -236,20 +237,17 @@ export class CabinetGrowthCoordinator {
 
     // Event-driven sleep synthesis on `compaction/summary` (NEVER `ctx.schedule` polling, always public `ownEvents()`).
     // Upstream DSH `session/event` emits `(session: Session, event: SessionEvent)`.
-    this.hookDisposers.push(this.ctx.on('session/event' as never, ((sessionOrId: unknown, ev: unknown) => {
+    this.hookDisposers.push(this.ctx.on('session/event', (session, ev) => {
       if (this.disposed) return
       const rec = asEventRecord(ev)
       if (rec.type !== 'compaction/summary') return
-      const rawSessionId = (sessionOrId as { readonly id?: unknown } | undefined)?.id
-      const sid = typeof sessionOrId === 'string'
-        ? sessionOrId
-        : (typeof rawSessionId === 'string' ? rawSessionId : '')
+      const sid = String(session.id)
       const live = sid !== '' ? this.ctx.agents.list().find(a => String(a.id) === sid) : undefined
       const samples = live !== undefined ? this.extractSessionCorrections(live) : []
       void this.runSleepCycle(samples).catch((err: unknown) => {
         cabinetLogger(this.ctx, 'growth').warn(`sleep cycle on compaction failed: ${err instanceof Error ? err.message : String(err)}`)
       })
-    }) as never))
+    }))
   }
 
   private extractSessionCorrections(agent: Agent): readonly SleepCorrectionSample[] {
@@ -568,7 +566,7 @@ export class CabinetGrowthCoordinator {
   } | { readonly ok: false; readonly error: string } {
     const coord = parseDeliverableActionUrl(actionUrl)
     if (coord === undefined) return { ok: false, error: 'Invalid deliverable action coordinate URL.' }
-    const agent = this.ctx.agents.get(coord.sessionId as never)
+    const agent = this.ctx.agents.get(SessionId(coord.sessionId))
     // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
     const own = agent !== undefined ? agent.session.ownEvents().map(asEventRecord) : []
     const seat = agent !== undefined ? this.host.resolveEffectiveSeat(agent) : resolvePrimarySeat(this.host.getManifest())

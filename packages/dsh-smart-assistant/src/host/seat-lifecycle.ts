@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import {
   RevisionConflictError,
   ensureDeskBoundaryMarker,
@@ -401,7 +402,7 @@ export class SeatLifecycleCoordinator {
         const preSid = SessionId(`session-${randomUUID()}`)
         host.bindSeatSession(seatId, String(preSid), host.deskDir)
         const res = await this.ctx.sessionController.create({
-          workspaceId: workspaceId as never,
+          workspaceId: WorkspaceId(workspaceId),
           agentPreset,
           sessionId: preSid,
         })

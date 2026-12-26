@@ -37,6 +37,7 @@ import {
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
+  asNeverCastRatchetProblems,
   deprecatedSuppressionProblems,
   clientDomainGraphProblems,
   contractMirrorProblems,
@@ -2856,6 +2857,28 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
       requireMeta: true,
       today: '2026-12-24',
     }).some(p => p.includes('missing or invalid _meta block'))).toBe(true)
+  })
+
+  it('asNeverCastRatchetProblems counts real assertions only and rejects growth without laundering', () => {
+    const files = [{ path: 'tests/sample.ts', text: 'const x = {} as never\n' }]
+    const violation = asNeverCastRatchetProblems({ files, baseline: {} })
+    expect(violation).toHaveLength(1)
+    const fingerprint = /\(([a-f0-9]{64})\)/.exec(violation[0] ?? '')?.[1]
+    expect(fingerprint).toBeTruthy()
+    const baseline = { 'tests/sample.ts': { [fingerprint ?? '']: 1 } }
+    expect(asNeverCastRatchetProblems({ files, baseline })).toEqual([])
+    expect(asNeverCastRatchetProblems({
+      files: [{ path: 'tests/sample.ts', text: '// as never in a comment\nconst s = "as never"\n' }],
+      baseline: {},
+    })).toEqual([])
+    expect(asNeverCastRatchetProblems({
+      files: [{ path: 'tests/sample.ts', text: 'const x = {} as never\nconst y = {} as never\n' }],
+      baseline,
+    }).some(p => p.includes('new `as never` escape'))).toBe(true)
+    expect(asNeverCastRatchetProblems({
+      files: [{ path: 'tests/sample.ts', text: 'const x = 1\n' }],
+      baseline,
+    }).some(p => p.includes('retired as-never cast'))).toBe(true)
   })
 
   it('clientAntiPatternProblems forbids as never / intersection-to-never casts in src/client/ without false positives', () => {

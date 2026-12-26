@@ -11,6 +11,7 @@
  */
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
@@ -351,7 +352,7 @@ export class CabinetRosterService extends Service {
 
     // BUG-636: Block direct native top-bar preset switches on active bound seat / matter sessions
     // while keeping AgentPresetRegistry.prototype.select intact for Typert Gateway SRC reflection.
-    ctx.inject(['agentPresets' as never], (apCtx) => {
+    ctx.inject(['agentPresets'], (apCtx) => {
       apCtx.effect(() => {
         interface AgentPresetSelectLike {
           select?: (agent: Agent, agentPreset: string) => Promise<string>

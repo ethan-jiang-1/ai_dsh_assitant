@@ -47,6 +47,7 @@ import {
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
+  asNeverCastRatchetProblems,
   deprecatedSuppressionProblems,
   clientDomainGraphProblems,
   contractMirrorProblems,
@@ -246,6 +247,7 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
       && /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(p))
     .map(p => ({ path: p, text: read(join(repoRoot, p)) }))
   const unknownCastBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'unknown-casts.baseline.json'))) as FingerprintRatchetBaseline
+  const asNeverBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'as-never-casts.baseline.json'))) as FingerprintRatchetBaseline
   const deprecatedSuppressionBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'deprecated-suppressions.baseline.json'))) as FingerprintRatchetBaseline
   const rawFsImportBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'raw-fs-imports.baseline.json'))) as FingerprintRatchetBaseline
   const failOpenBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'fail-open-collapses.baseline.json'))) as FingerprintRatchetBaseline
@@ -282,6 +284,13 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ...unknownCastRatchetProblems({
       files: castScanFiles,
       baseline: unknownCastBaseline,
+      requireMeta: true,
+      requireEntryMeta: true,
+      today,
+    }),
+    ...asNeverCastRatchetProblems({
+      files: castScanFiles,
+      baseline: asNeverBaseline,
       requireMeta: true,
       requireEntryMeta: true,
       today,
