@@ -29,7 +29,7 @@
 | # | 规则 | 强制手段 | 层 | 已知缺口 / 复发 |
 |---|---|---|---|---|
 | 1 | 绝不碰 `vendor/dsh` | Gate 5 + CI 末步 + pre-commit/pre-push + `sync-dsh` 需 `--confirm-human-sync` | L2 | BUG-1012：Gate 5a `git status` 失败时 fail-open（已修） |
-| 2 | 双 home | Gate 9 `dshHomeInheritanceProblems` | L2 | 取样只喂 `tools/`+`probes/` 的 `.mjs`/`.ts`；`checks/**` 与所有 `.sh` 不在取样内；BUG-711、BUG-1013 绕过 |
+| 2 | 双 home | Gate 9 `dshHomeInheritanceProblems`：覆盖 `checks`/`tools`/`probes` 的 TS/JS/`.sh`；shell 必须 source `tools/dev/env.sh`，进程内隔离写入只走 `tools/dev/home.ts`（`swapDshHomeEnv`） | L2 | 新增 direct-read 仍必须结合 `fail-open` 语义审；Gitignored 的临时脚本不在 `git ls-files` 管理内 |
 | 3 | ADR 三步找法 | Gate 16 `adrDiscoveryGuardProblems`（只校验入口文档提到 `notes/rejected/` 与 `.rgignore`） | L2 部分 | 「真的做了检索」无守卫 |
 | 4 | 窄证据 / DSH-First / 反假绿 | Gate 2 `privateMockRegressionProblems` + 跑器禁 `.skip`/`.only`/空跑/快照刷绿 | L2 部分 | 共享 harness 内的手写 stub 与 `vi.mock` 不受管；5 个 legacy 文件永久白名单 |
 | 5 | 物理分层与零硬编码 | Gate 1/2/3/4 | L2 | 席位 ID 只查 4 个固定字面量 |

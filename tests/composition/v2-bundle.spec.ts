@@ -7,7 +7,7 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { bundlePatchPaths, createConfigProjector, isNativeConfigSchema } from '@deepseek-ai/dsh-app-boot'
@@ -46,7 +46,7 @@ describe('V2 built bundle self-containment & exports', () => {
       readonly apply?: unknown
       readonly CabinetHostService?: unknown
     }
-    const builtMod = await import(pathToFileURL(join(libDir, 'index.js')).href) as BuiltPluginMod
+    const builtMod = await import('../../packages/dsh-smart-assistant/lib/index.js') as BuiltPluginMod
     expect(builtMod.name).toBe('cabinet-host')
     expect(typeof builtMod.apply).toBe('function')
     expect(typeof builtMod.CabinetHostService).toBe('function')
@@ -58,11 +58,11 @@ describe('V2 built bundle self-containment & exports', () => {
     // so production and tests can run two different plugin definitions. Mirror the upstream guard
     // (vendor/dsh/packages/lsp/tool-lsp/tests/load-path.spec.ts) against the built artifact.
     const loader = Object.create(Loader.prototype) as Loader
-    for (const [file, expected] of [
-      ['index.js', { name: 'cabinet-host', inject: ['tools', 'agents', 'systemPrompt'] }],
-      ['roster.js', { name: 'cabinet-roster', inject: ['cabinetHost', 'cabinetBrain', 'sessionController', 'workspaceRegistry', 'schedule', 'agents', 'tools'] }],
-    ] as const) {
-      const mod = await import(pathToFileURL(join(libDir, file)).href) as Record<string, unknown>
+    const builtModules = [
+      ['index.js', { name: 'cabinet-host', inject: ['tools', 'agents', 'systemPrompt'] }, await import('../../packages/dsh-smart-assistant/lib/index.js') as Record<string, unknown>],
+      ['roster.js', { name: 'cabinet-roster', inject: ['cabinetHost', 'cabinetBrain', 'sessionController', 'workspaceRegistry', 'schedule', 'agents', 'tools'] }, await import('../../packages/dsh-smart-assistant/lib/roster.js') as Record<string, unknown>],
+    ] as const
+    for (const [file, expected, mod] of builtModules) {
       expect('default' in mod, `${file} must not have a default export`).toBe(false)
       const unwrapped = loader.unwrapExports(mod) as Record<string, unknown>
       expect(unwrapped, `${file} namespace must survive unwrapExports`).toBe(mod)
@@ -100,7 +100,7 @@ describe('V2 built bundle self-containment & exports', () => {
   })
 
   it('keeps client TSX & CSS Modules pure within Gate 7b PLATFORM_MODULES and classic-script contracts', async () => {
-    const gate7b = await import(pathToFileURL(join(repoRoot, 'checks', 'gates', 'build-freshness.ts')).href) as {
+    const gate7b = await import('../../checks/gates/build-freshness.ts') as {
       CLIENT_PLATFORM_MODULES: ReadonlySet<string>
       coversClientPlatformRequest: (specifier: string) => boolean
       clientScriptSafetyProblems: (args: {
@@ -120,8 +120,8 @@ describe('V2 built bundle self-containment & exports', () => {
   })
 
   it('projects built cabinet-host Config via DSH createConfigProjector without invoking apply() (DSH 0.2.2 --dump-config-schema parity)', async () => {
-    const hostMod = await import(pathToFileURL(join(libDir, 'index.js')).href) as Record<string, unknown>
-    const rosterMod = await import(pathToFileURL(join(libDir, 'roster.js')).href) as Record<string, unknown>
+    const hostMod = await import('../../packages/dsh-smart-assistant/lib/index.js') as Record<string, unknown>
+    const rosterMod = await import('../../packages/dsh-smart-assistant/lib/roster.js') as Record<string, unknown>
 
     expect(isNativeConfigSchema(hostMod.Config)).toBe(true)
     const project = await createConfigProjector()

@@ -64,6 +64,7 @@ import {
   stageIsolatedCredentials,
   type ResolvedDshLiveCredentials,
 } from '../../../tools/dev/lib/dev-credentials.ts'
+import { swapDshHomeEnv } from '../../../tools/dev/home.ts'
 import { asEvalText } from './grader.ts'
 import type { EvalTraceInput } from './grader.ts'
 import { captureDeskSnapshot } from './workspace-diff.ts'
@@ -556,12 +557,7 @@ async function runCabinetHostInProcessTrial({
 
   seedTrialWorkspace({ trialCabinet, trialDesk, testCase })
 
-  const savedEnv = {
-    DSH_HOME: process.env.DSH_HOME,
-    DSH_AGENTS_HOME: process.env.DSH_AGENTS_HOME,
-  }
-  process.env.DSH_HOME = trialHome
-  process.env.DSH_AGENTS_HOME = join(trialHome, 'agents-home')
+  const restoreDshHome = swapDshHomeEnv(trialHome)
 
   const ctx = new Context()
   const pkgRoot = join(repoRoot, 'packages', 'dsh-smart-assistant')
@@ -993,10 +989,7 @@ async function runCabinetHostInProcessTrial({
       try { h.dispose?.() } catch { /* ignore */ }
     }
     try { await ctx.fiber.dispose() } catch { /* ignore */ }
-    for (const [k, v] of Object.entries(savedEnv)) {
-      if (v === undefined) Reflect.deleteProperty(process.env, k)
-      else process.env[k] = v
-    }
+    restoreDshHome()
   }
 
   const afterEntries = await captureDeskSnapshot(trialDesk)

@@ -478,10 +478,8 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
 // ── Group C: Safety & Isolation (Gates 9–12) ────────────────────────────────────────────────
 
 check('gate 09: dual-home iron rule (no ambient DSH_HOME / ~/.dsh inheritance)', () =>
-  dshHomeInheritanceProblems(readFileObjs([
-    ...walk(join(repoRoot, 'tools'), ['.mjs', '.ts']),
-    ...walk(join(repoRoot, 'probes'), ['.mjs', '.ts']),
-  ])))
+  dshHomeInheritanceProblems(readFileObjs(MAINTENANCE_SCAN_ROOTS.flatMap(root =>
+    walk(join(repoRoot, root), ['.mjs', '.ts', '.sh', '.py', '.cjs', '.js'])))))
 
 check('gate 10: temporary files confined to runtime/tmp/', () =>
   // Hard rule 9 fixes "scripts, fixtures and scratch output", not one extension: a shell or TS

@@ -177,12 +177,119 @@ export function corePurityAndSeatHardcodingProblems(input: {
 const CORE_BARREL_ALIASES = new Set(['cabinet-core', 'cabinet-core/types'])
 const CORE_TS_EXTENSION_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 
+function unwrapStaticExpression(expr: ts.Expression): ts.Expression {
+  let cur = expr
+  for (;;) {
+    if (
+      ts.isParenthesizedExpression(cur)
+      || ts.isAsExpression(cur)
+      || ts.isTypeAssertionExpression(cur)
+      || ts.isNonNullExpression(cur)
+      || ts.isSatisfiesExpression(cur)
+    ) {
+      cur = cur.expression
+      continue
+    }
+    return cur
+  }
+}
+
+/**
+ * Resolve the subset of computed module specifiers a short-lived test refactor can write
+ * without turning Gate 01 into a full JavaScript evaluator. The previous `ts.preProcessFile`
+ * scan sees literals only; `const p = ['..', 'core', 'file.ts'].join('/'); import(p)` is a
+ * `string`, but an unproven one. Every unresolvable dynamic import is rejected separately:
+ * "not seen" is not the same as "proven not to touch core".
+ */
+function staticModuleSpecifierValue(
+  expr: ts.Expression,
+  initializers: ReadonlyMap<string, ts.Expression>,
+  seen: Set<string> = new Set(),
+): string | undefined {
+  const cur = unwrapStaticExpression(expr)
+  if (ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)) return cur.text
+  if (ts.isTemplateExpression(cur)) {
+    let text = cur.head.text
+    for (const span of cur.templateSpans) {
+      const value = staticModuleSpecifierValue(span.expression, initializers, seen)
+      if (value === undefined) return undefined
+      text += value + span.literal.text
+    }
+    return text
+  }
+  if (ts.isBinaryExpression(cur) && cur.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = staticModuleSpecifierValue(cur.left, initializers, seen)
+    const right = staticModuleSpecifierValue(cur.right, initializers, seen)
+    return left !== undefined && right !== undefined ? left + right : undefined
+  }
+  if (ts.isIdentifier(cur)) {
+    if (seen.has(cur.text)) return undefined
+    const initializer = initializers.get(cur.text)
+    if (initializer === undefined) return undefined
+    const nextSeen = new Set(seen)
+    nextSeen.add(cur.text)
+    return staticModuleSpecifierValue(initializer, initializers, nextSeen)
+  }
+  if (ts.isCallExpression(cur)) {
+    const callee = cur.expression
+    if (
+      ts.isPropertyAccessExpression(callee)
+      && callee.name.text === 'join'
+      && ts.isArrayLiteralExpression(callee.expression)
+    ) {
+      const separator = cur.arguments[0] === undefined
+        ? ','
+        : staticModuleSpecifierValue(cur.arguments[0], initializers, seen)
+      if (separator === undefined) return undefined
+      const values: string[] = []
+      for (const element of callee.expression.elements) {
+        if (ts.isSpreadElement(element) || ts.isOmittedExpression(element)) return undefined
+        const value = staticModuleSpecifierValue(element, initializers, seen)
+        if (value === undefined) return undefined
+        values.push(value)
+      }
+      return values.join(separator)
+    }
+    const isJoin = (ts.isIdentifier(callee) && callee.text === 'join')
+      || (ts.isPropertyAccessExpression(callee) && callee.name.text === 'join')
+    if (isJoin) {
+      const parts: string[] = []
+      for (const arg of cur.arguments) {
+        const value = staticModuleSpecifierValue(arg, initializers, seen)
+        if (value === undefined) return undefined
+        parts.push(value)
+      }
+      return parts.length > 0 ? posix.join(...parts) : undefined
+    }
+  }
+  return undefined
+}
+
+function staticStringInitializers(sf: ts.SourceFile): Map<string, ts.Expression> {
+  const out = new Map<string, ts.Expression>()
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node)
+      && ts.isIdentifier(node.name)
+      && node.initializer !== undefined
+      && ts.isVariableDeclarationList(node.parent)
+      && (node.parent.flags & ts.NodeFlags.Const) !== 0
+    ) {
+      out.set(node.name.text, node.initializer)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return out
+}
+
 /**
  * Gate 1 (barrel discipline, single-package merge): host/client/tests may reach `src/core` only through
  * its two barrels (`index.ts` / `types.ts`). Deep relative imports (`../core/roster/store.ts`) and alias
  * subpath imports (`cabinet-core/roster/store`) bypass the deep-module interface the directory seam
- * preserves. The retired package `exports` map used to enforce this mechanically at the resolution
- * layer; this directory-level guard replaces it (lint-only — see the S1 note for the residual window).
+ * preserves. Static import syntax is checked by TS's preprocessor; computed `import()` expressions are
+ * evaluated only for the literal/template/`join` subset and otherwise rejected as unproven rather than
+ * silently assumed harmless.
  */
 export function coreBarrelAccessProblems(input: {
   repoRoot: string
@@ -196,23 +303,47 @@ export function coreBarrelAccessProblems(input: {
   const barrelTypes = `${coreRel}/types`
   for (const file of sources) {
     const fileRel = (isAbsolute(file.path) ? relative(repoRoot, file.path) : file.path).split(sep).join('/')
+    const sf = ts.createSourceFile(fileRel, file.text, ts.ScriptTarget.Latest, true, scriptKindFor(file.path))
+    const initializers = staticStringInitializers(sf)
     const pre = ts.preProcessFile(file.text, true, true)
-    for (const imp of pre.importedFiles) {
-      const spec = imp.fileName
-      if (CORE_BARREL_ALIASES.has(spec)) continue
+    const seen = new Set<string>()
+    const checkSpecifier = (spec: string): void => {
+      if (seen.has(spec)) return
+      seen.add(spec)
+      if (CORE_BARREL_ALIASES.has(spec)) return
       if (spec.startsWith('cabinet-core/')) {
         problems.push(`${file.path} -> ${spec}: alias subpath deep-import into src/core — reach core only via the index.ts/types.ts barrels (or the cabinet-core / cabinet-core/types aliases)`)
-        continue
+        return
       }
-      if (!spec.startsWith('.')) continue
-      const target = posix.normalize(posix.join(posix.dirname(fileRel), spec))
-      if (target !== coreRel && !target.startsWith(`${coreRel}/`)) continue
+      if (!spec.startsWith('.') && !isAbsolute(spec)) return
+      const target = isAbsolute(spec)
+        ? posix.normalize(relative(repoRoot, spec).split(sep).join('/'))
+        : posix.normalize(posix.join(posix.dirname(fileRel), spec))
+      if (target !== coreRel && !target.startsWith(`${coreRel}/`)) return
       const stripped = target.replace(CORE_TS_EXTENSION_RE, '')
       const normalized = stripped === coreRel ? barrelIndex : stripped
       if (normalized !== barrelIndex && normalized !== barrelTypes) {
         problems.push(`${file.path} -> ${spec}: deep import into src/core — host/client/tests must reach core only through the index.ts/types.ts barrels`)
       }
     }
+    for (const imp of pre.importedFiles) checkSpecifier(imp.fileName)
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const argument = node.arguments[0]
+        const spec = argument === undefined ? undefined : staticModuleSpecifierValue(argument, initializers)
+        if (spec === undefined) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          problems.push(
+            `${file.path}:${line}: dynamic import specifier is not statically resolvable — Gate 01 cannot prove the core barrel boundary; `
+            + 'use a literal import or a statically-known string',
+          )
+        } else {
+          checkSpecifier(spec)
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
   }
   return problems
 }

@@ -1,0 +1,55 @@
+---
+status: 待落地
+opened: 2026-12-27
+---
+
+# 收口：15 维体检已确认 gap 全量归零
+
+> 立卡：2026-12-27 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+
+**问题与期望结果：** 2026-12-27 的只读 15 维体检确认了 1 红 6 黄：Gate 01 的测试 barrel 门可被 computed dynamic import 绕过，Gate 9 的取样漏 `checks/**` 与 `.sh`；37 个 fail-open collapse 指纹、460 处 tests `as never` / 6 处 host `as never` 与 104 个基线指纹仍在；12 个错误类均超过 3 次熔断阈值而 breaker 只挂人工关单；L4 只有 audit-only，没有 live `pass^k`/盲评证据。期望全部实际修复、基线清零、机器门禁补上，并重新跑出绿色体检证据。
+**当前情况：** 用户已在 2026-12-27 明确要求推进本仓 gap 全量修复，授权范围为这轮审计确认的 deterministic 门禁/基线/测试/文档与必要的 L1 结构整改。当前只有本卡一条活跃 issue，无活跃 bug；前一轮体检未改文件。
+**未决问题：** 无；按切片逐步落地，若遇到已记录决议边界（单包目录接缝、Gate 13–16 冻结、vendor 只读）则在卡上记录替代路径，不重开已否决方案。
+**下一步：** 按 `## 切片台账` 从 S1 开始；每片真红→真绿后更新证据，最后 `pnpm check:ci`、发布面复跑与独立 fresh-context 对抗审查，随后归档本卡。
+
+## 已知与未决
+
+- **ADR 三步找法（已做）**：已读 `docs/architecture.md`、`docs/policy.md`、`docs/testing.md`，由 `docs/README.md` 的域入口读 `notes/implemented/architecture/2026-12-10-single-package-directory-seam.md`、`notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md` 与 `notes/rejected/`。
+  - **仍生效**：维持单一分发包与 `src/core` 目录接缝；不改 `vendor/dsh`；Gate 13–16 词法扩容冻结；不引入重包或外层 Eval 框架。
+  - **本轮边界**：不重开「拆成两个包」路线；Gate 01 的闭合在现有结构内用静态可判定性、负控与强模式约束完成，并明确残余边界。
+- **问题来源**：2026-12-27 15 维只读体检（A 源码接手 · L1 漏斗）O/T 证据；D13 为 1 红，D4/D6/D9/D10/D14/D15 为 2 黄。
+
+## 方案与取舍
+
+- **S1 门禁假绿先收口**：补 computed dynamic import 与 Gate 9 取样负控，拒绝再以「加一条正则」假装封死；关闭后把两道门降为机械可复跑。
+- **S2 存量安全债先清**：41 个未豁免 fail-open 站点逐域改为显式 `absent` 与 `corrupt/unreadable/escaped` 分支；37 个 fingerprint 从基线净减到 0，再删 `fail-open-ok` 历史豁免的到期债（只留经证明的只读例外）。
+- **S3 类型逃避清场**：host 6 处 `as never` 改 typed Cordis 声明/typed adapter；tests 的 460 次文本命中分域收口，先补全仓计数棘轮再清零；同轮把 unknown-cast/raw-fs/deprecated 三类基线迁到 0。
+- **S4 历史复发前置熔断**：在现有 `mistake:classes` 与 `commit-evidence` 之间补机械接线（不新建 Gate 13–16 词法门），让「超阈值类再只写局部补丁」在提交前失败；同时为 M1/M8 各切一条真实结构边界作为样板。
+- **S5 L4 真证据**：在钉位跑 37 case × repeat 3 live，不靠 replay/audit-only 冒充；产出原始 transcript、`pass^k`、负控与一轮外厂商盲审/顺序互换记录，不能真跑的部分如实留 U，不用文档假绿。
+- **不采用**：不把基线到期日统一续签；不将 `as never` 批量改 `as any`/`as unknown`；不修改 `vendor/dsh`；不把 Eval 或 live 通道放进 PR 阻断门。
+
+## 外部结果三要素
+
+- **触发**：2026-12-27 体检的实证破壁（Gate 01 computed import、Gate 09 取样）与 1 红 6 黄评分。
+- **用户/维护者得到**：两级门禁对已证绕过真红、104 条豁免归零或经批准降级、12 个错误类的类级熔断有机器接线、L4 有一轮可复核 live 证据；再跑 15 维体检时全绿。
+- **完成条件**：下列验收标准 1–6 全满足、切片台账全 `已验收`、`pnpm check:ci` 与发布面复跑通过、独立 fresh-context 对抗审查无 open P1/P2。
+
+## 验收标准
+
+1. Gate 01 对静态 literal 与 computed dynamic deep import 都红；Gate 09 的输入覆盖 `checks/**`、`tools/**`、`probes/**` 的 `.ts/.mjs/.sh` 脚本；`tests/checks/v2-gates.test.ts` 有回归夹具，`probe:gates` 的对应探针能真实 CATCH，修后 `pnpm verify` 全绿。
+2. 41 个未豁免 fail-open 站点清零、`checks/gates/fail-open-collapses.baseline.json` 的 fingerprint 条目归零（仅保留带 TTL 的空基线元数据）；`absent` 与 `corrupt/unreadable/escaped` 的使用者分支要么各走明确路径，要么逐条有合法 `fail-open-ok`（只读），不得批量续期；历史 `BUG-1092/1094` 的坏数据复现仍红→绿。
+3. `as never` 在 `packages/dsh-smart-assistant/src/**` 归零，tests 计数棘轮只降不升（目标 0）；`unknown-casts`/`raw-fs-imports`/`deprecated-suppressions` 三个 baseline 条目归零；有全仓负例证明新 `as never` 会被至少一道门机械点名。
+4. M1（门禁/评测/扫描自身假绿）与 M8（SSOT 漂移）各拿到一条真正的结构前提重切并在卡内留下前提证伪；`mistake:classes` 的 breaker 不再只依赖人工关 BUG——`commit-evidence`/CI 能拦住同类局部补丁（不做 Gate 13–16 词法扩容）。
+5. L4：在钉位跑 37 case × repeat 3 的 live/可用真模型路径（或诚实 BLOCKED 且不售绿），落 `pass^k`、无 minefield、raw transcript path；盲评材料经 `--export-blind-pairs` 产生并做一轮 A/B 顺序互换核查；`pnpm eval -- --audit-only` 仍绿，不把 judge 假接上。
+6. 最终 `pnpm check:ci`、`pnpm probe:gates`、匹配改动面的 `pnpm e2e:release` 全绿，`vendor/dsh` 零改动；本卡 `审查：agent — …`、`去向：none`、`可关闭：是` 后同变更归档。
+
+## 切片台账
+
+| 切片 | 范围与交付物 | 状态 | 验收与证据 |
+|---|---|---|---|
+| **S1 · Gate 破壁** | Gate 01 computed import / Gate 09 全源取样 + 红绿负控 + 文档 | 已验收 | `coreBarrelAccessProblems` 以常量/模板/`.join` 静态求值器收口 computed import，并对不可判定动态 import 直接报 `not statically resolvable`；原 5 个构建产物动态 import 改 literal。Gate 9 取样扩到 `checks`/`tools`/`probes` 的 TS/JS/`.sh`，新增 shell 边界检查（须 source `tools/dev/env.sh`）及 `tools/dev/home.ts:swapDshHomeEnv` 单一隔离写入 owner；`preload`/eval harness 已迁入。新增 unit: `v2-gates.test.ts` 65/65；probe: `pnpm probe:gates` 36/36（新增 `gate-01-测试计算动态导入`、`gate-09-checks脚本取样`）；`typecheck` 5/5、`lint`、`test:checks` 50 files / 424 tests、`verify` 17/17。 |
+| **S2 · fail-open 清零** | 41 站点收口、baseline 归零、TTL/只读例外复验 | 待办 | — |
+| **S3 · 抑制与类型边界** | host/tests `as never` 清零 + 三类 baseline 清零 | 待办 | — |
+| **S4 · 错误类熔断** | M1/M8 L1 样板 + `commit-evidence` 机械接线 | 待办 | — |
+| **S5 · L4 真证据** | live repeat 3、pass^k、transcript、盲评 | 待办 | — |
+| **S6 · 收口复验** | check:ci、发布、fresh-context 对抗审、体检复评、归档 | 待办 | — |

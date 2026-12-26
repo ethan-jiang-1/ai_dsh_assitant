@@ -523,6 +523,23 @@ const PROBES: readonly GateProbeSpec[] = [
     },
   },
   {
+    // A computed dynamic import is the next spelling after a literal deep import. The static
+    // evaluator must follow the const/array.join form rather than declaring the gate closed.
+    id: 'gate-01-测试计算动态导入',
+    gate: 1,
+    expect: 'catch',
+    marker: 'probe-test-core-computed-import.spec.ts',
+    expectPattern: /deep import into src\/core/,
+    inject: (dir) => {
+      writeFileSync(
+        join(dir, 'tests/core/probe-test-core-computed-import.spec.ts'),
+        "const part = '../../packages/dsh-smart-assistant/src/core/roster/store.ts'\n"
+        + "const p = [part].join('/')\n"
+        + 'const m = await import(p)\nvoid m\n',
+      )
+    },
+  },
+  {
     // Gates 3/4/5/6/9 had no negative control: their red path was never exercised, so a gate that
     // silently stopped matching anything would have gone unnoticed.
     id: 'gate-03-原生侧栏被禁用',
@@ -594,6 +611,21 @@ const PROBES: readonly GateProbeSpec[] = [
       // trip on its own fixture and mask the signal (same pattern as the probe above).
       const fixture = ['export const probeHome = process.env?.', '[', "'DSH_HOME'", ']', '\n'].join('')
       writeFileSync(join(dir, 'tools/dev/probe-env-read.ts'), fixture)
+    },
+  },
+  {
+    // Gate 09 used to sample only tools/probes .mjs/.ts. A shell script under checks/ that
+    // reads the ambient home was both outside the corpus and outside the (JS-only) parser.
+    id: 'gate-09-checks脚本取样',
+    gate: 9,
+    expect: 'catch',
+    marker: 'probe-checks-dsh-home.sh',
+    expectPattern: /reads \$DSH_HOME without sourcing/,
+    inject: (dir) => {
+      writeFileSync(
+        join(dir, 'checks/release/probe-checks-dsh-home.sh'),
+        '#!/bin/sh\nprintf \'%s\\n\' "$DSH_HOME"\n',
+      )
     },
   },
   {

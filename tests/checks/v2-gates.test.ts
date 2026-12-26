@@ -208,6 +208,24 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
       sources: [{ path: 'tests/core/probe.spec.ts', text: "import { x } from '../../packages/dsh-smart-assistant/src/core/roster/store.ts'\nvoid x\n" }],
     })
     expect(testDeep.some(p => p.includes('deep import into src/core'))).toBe(true)
+    for (const text of [
+      "const p = ['../../packages/dsh-smart-assistant/src/core/roster/store.ts'].join('/')\nconst m = await import(p)\nvoid m\n",
+      "const p = '../../packages/dsh-smart-assistant/src/core/roster/store.ts'\nconst m = await import(p)\nvoid m\n",
+      "const p = '../../packages/dsh-smart-assistant/src/core'\nconst m = await import(`${p}/roster/store.ts`)\nvoid m\n",
+    ]) {
+      const computedDeep = coreBarrelAccessProblems({
+        repoRoot,
+        coreDir,
+        sources: [{ path: 'tests/core/probe.spec.ts', text }],
+      })
+      expect(computedDeep.some(p => p.includes('deep import into src/core')), text).toBe(true)
+    }
+    const opaqueDynamic = coreBarrelAccessProblems({
+      repoRoot,
+      coreDir,
+      sources: [{ path: 'tests/core/probe.spec.ts', text: 'const p = process.env.PROBE_PATH\nconst m = await import(p)\nvoid m\n' }],
+    })
+    expect(opaqueDynamic.some(p => p.includes('not statically resolvable'))).toBe(true)
     expect(coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host('./roster-shared.ts')] })).toEqual([])
   })
 
@@ -1232,6 +1250,13 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
       { path: 'tools/g.ts', text: "const { env } = await import('node:process')\nconsole.log(env.DSH_HOME)\n" },
       { path: 'tools/h.ts', text: 'console.log(Object.assign({}, process.env).DSH_HOME)\n' },
     ])).toHaveLength(9)
+    expect(dshHomeInheritanceProblems([
+      { path: 'checks/release/probe.sh', text: '#!/bin/sh\necho "$DSH_HOME"\n' },
+    ])).toHaveLength(1)
+    expect(dshHomeInheritanceProblems([
+      { path: 'tools/dev/setup.sh', text: 'source "$repo_root/tools/dev/env.sh"\necho "$DSH_HOME"\n' },
+      { path: 'checks/test/probe.ts', text: 'process.env.DSH_HOME = isolatedHome\n' },
+    ])).toEqual([])
     expect(dshHomeInheritanceProblems([
       { path: 'tools/ok.ts', text: "import { env } from 'node:process'\nfunction f(e: any) { return e.DSH_HOME }\nvoid env; void f\n" },
       {

@@ -12,6 +12,7 @@ import Module, { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, vi } from 'vitest'
+import { swapDshHomeEnv } from '../../tools/dev/home.ts'
 import { TEST_HOME_ENV } from './home.ts'
 
 export const PROXY_ENV_VARS = Object.freeze([
@@ -224,7 +225,7 @@ afterEach(() => {
 })
 
 const home = fs.mkdtempSync(path.join(workerBase, 'assistant-test-home-'))
-process.env.DSH_HOME = home
+swapDshHomeEnv(home)
 process.env[TEST_HOME_ENV] = home
 process.env.ASSISTANT_INHERIT_CREDENTIALS = '0'
 

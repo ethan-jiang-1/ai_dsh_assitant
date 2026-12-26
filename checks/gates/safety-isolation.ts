@@ -10,6 +10,7 @@ import { guardDirectExecution, stripCodeComments, type SourceFileInput } from '.
 
 const HOST_ABS_PATH = /(?:\/Users\/[^/\s"'`]+\/|\/home\/[^/\s"'`]+\/|[A-Za-z]:\\Users\\[^\\\s"'`]+\\)/
 const JS_TS_FILE_RE = /\.[cm]?[jt]sx?$/i
+const SHELL_FILE_RE = /\.(?:sh|bash|zsh)$/i
 const PROCESS_SPECIFIERS = new Set(['process', 'node:process'])
 const OS_SPECIFIERS = new Set(['os', 'node:os'])
 const PATH_SPECIFIERS = new Set(['path', 'node:path'])
@@ -231,6 +232,17 @@ function hasDirectDshHomeReadAst(filePath: string, sourceText: string): boolean 
     }
 
     if (ts.isPropertyAccessExpression(node) && node.name.text === 'DSH_HOME' && isEnvObject(node.expression)) {
+      // Writing an already-isolated temp home into the environment is not inheriting one.
+      // `checks/test/preload.ts` and the eval trial harness are the two current writers.
+      const parent = node.parent
+      if (
+        ts.isBinaryExpression(parent)
+        && parent.left === node
+        && parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+        && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      ) {
+        return
+      }
       found = true
       return
     }
@@ -259,11 +271,25 @@ export function dshHomeInheritanceProblems(files: readonly SourceFileInput[]): s
       problems.push(`${file.path}: falls back to daily ~/.dsh when DSH_HOME is unset — pin runtime/harness-home or runtime/tmp instead`)
       continue
     }
-    const isLauncher = normalized === 'tools/dev/dsh.ts'
-    if (isLauncher) continue
+    // The launcher has an explicit override warning; `tools/dev/home.ts` is the single
+    // scope owner for intentionally swapped, caller-supplied isolated homes. Everything
+    // else in checks/tools/probes is scanned by the gate caller.
+    if (normalized === 'tools/dev/dsh.ts' || normalized === 'tools/dev/home.ts') continue
     if (JS_TS_FILE_RE.test(normalized)) {
       if (hasDirectDshHomeReadAst(file.path, file.text)) {
         problems.push(`${file.path}: inherits ambient process.env.DSH_HOME directly — use ASSISTANT_DSH_HOME or runtime/harness-home`)
+      }
+      continue
+    }
+    if (SHELL_FILE_RE.test(normalized)) {
+      if (normalized === 'tools/dev/env.sh') continue
+      const readsHome = /\bDSH_HOME\b/.test(code)
+      const sourcesEnv = /(?:^|\n)\s*(?:source|\.)\s+[^\n]*tools\/dev\/env\.sh\b/.test(code)
+      if (readsHome && !sourcesEnv) {
+        problems.push(
+          `${file.path}: reads $DSH_HOME without sourcing tools/dev/env.sh — `
+          + 'source the canonical isolated-home entry (or use ASSISTANT_DSH_HOME)',
+        )
       }
       continue
     }
