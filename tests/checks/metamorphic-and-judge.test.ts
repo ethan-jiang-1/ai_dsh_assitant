@@ -20,6 +20,7 @@ import {
   assertCrossFamilyJudge,
   computeCalibrationStats,
   evaluateJudgeCalibration,
+  evaluateLengthBias,
   evaluateOrderSwapConsistency,
   JUDGE_VERDICT_PASS,
   JUDGE_VERDICT_REJECT,
@@ -431,5 +432,44 @@ describe('Conservative Offline Calibrated Judge Diagnostic Gate (TE-S5 / AC-10)'
 
     // Empty set fails closed
     expect(evaluateOrderSwapConsistency([]).ok).toBe(false)
+  })
+
+  it('flags judge verbosity/length bias when false positives are systematically longer than true negatives', () => {
+    const balanced = evaluateLengthBias([
+      { predicted: 'PASS', gold: true, responseChars: 220 },
+      { predicted: 'PASS', gold: false, responseChars: 210 },
+      { predicted: 'PASS', gold: false, responseChars: 230 },
+      { predicted: 'FAIL', gold: false, responseChars: 205 },
+      { predicted: 'FAIL', gold: false, responseChars: 215 },
+    ])
+    expect(balanced.ok).toBe(true)
+    expect(balanced.verdict).toBe(JUDGE_VERDICT_PASS)
+
+    const verboseBiased = evaluateLengthBias([
+      { predicted: 'PASS', gold: true, responseChars: 250 },
+      { predicted: 'PASS', gold: false, responseChars: 900 },
+      { predicted: 'PASS', gold: false, responseChars: 860 },
+      { predicted: 'FAIL', gold: false, responseChars: 180 },
+      { predicted: 'FAIL', gold: false, responseChars: 220 },
+    ])
+    expect(verboseBiased.ok).toBe(false)
+    expect(verboseBiased.verdict).toBe(JUDGE_VERDICT_REJECT)
+    expect(verboseBiased.reason).toContain('LENGTH_BIAS_DETECTED:fp_vs_tn_gap=')
+
+    const integrated = evaluateJudgeCalibration({
+      candidate: { tp: 38, fn: 2, tn: 37, fp: 3 },
+      targetModelId: 'deepseek-chat-2026-11',
+      judgeModelId: 'claude-sonnet-4-5-20250929',
+      promptText: cleanPrompt,
+      lengthSamples: [
+        { predicted: 'PASS', gold: false, responseChars: 1200 },
+        { predicted: 'PASS', gold: false, responseChars: 1100 },
+        { predicted: 'FAIL', gold: false, responseChars: 200 },
+        { predicted: 'FAIL', gold: false, responseChars: 240 },
+      ],
+    })
+    expect(integrated.verdict).toBe(JUDGE_VERDICT_REJECT)
+    expect(integrated.blockingPrAllowed).toBe(false)
+    expect(integrated.reasons.some(r => r.startsWith('LENGTH_BIAS_DETECTED:'))).toBe(true)
   })
 })

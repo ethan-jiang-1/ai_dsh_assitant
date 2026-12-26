@@ -17,7 +17,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import yaml from 'yaml'
@@ -47,20 +47,28 @@ import {
 } from './lib/grader.ts'
 import { EVAL_DESK_MARKER_TEXT, executeIsolatedTrial, type EvalMode } from './lib/harness-adapter.ts'
 import {
+  exportBlindPairsMarkdown,
+  loadTranscriptResponsesByCase,
+  type BlindPairTranscript,
+} from './lib/blind-pairs.ts'
+import {
   evaluateJudgeCalibration,
   type CalibrationCounts,
   type CalibrationSample,
+  type LengthBiasSample,
   type OrderSwapPair,
 } from './lib/judge-calibration.ts'
 import { assessMetamorphicCase, type MetamorphicCaseAssessment, type MetamorphicRunRecord } from './lib/metamorphic.ts'
 import {
   evaluateMigrationGate,
+  evaluatePilotDiagnostics,
   parseEvalBaselineCases,
   summarizeCaseStats,
   summarizeSuiteReport,
   type CaseStatsSummary,
   type MigrationGateResult,
   type NotTestedCaseRecord,
+  type PilotDiagnostics,
 } from './lib/stats.ts'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -159,12 +167,14 @@ interface EvalCliOptions {
   repeatOverride?: number
   baselinePath?: string
   outPath?: string
+  exportBlindPairsPath?: string
   judgeCalibrationPath?: string
   json: boolean
   auditOnly: boolean
   allowStalePins: boolean
   keepTmp: boolean
   metamorphic: boolean
+  pilot: boolean
   seed: number
 }
 
@@ -176,6 +186,7 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
     allowStalePins: false,
     keepTmp: false,
     metamorphic: false,
+    pilot: false,
     seed: 20261214,
   }
   for (let i = 0; i < argv.length; i += 1) {
@@ -201,10 +212,14 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
       opts.baselinePath = resolve(argv[++i] ?? '')
     } else if (arg === '--out' && argv[i + 1]) {
       opts.outPath = resolve(argv[++i] ?? '')
+    } else if (arg === '--export-blind-pairs' && argv[i + 1]) {
+      opts.exportBlindPairsPath = resolve(argv[++i] ?? '')
     } else if (arg === '--judge-calibration' && argv[i + 1]) {
       opts.judgeCalibrationPath = resolve(argv[++i] ?? '')
     } else if (arg === '--metamorphic') {
       opts.metamorphic = true
+    } else if (arg === '--pilot') {
+      opts.pilot = true
     } else if (arg === '--json') {
       opts.json = true
     } else if (arg === '--audit-only') {
@@ -214,6 +229,12 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
     } else if (arg === '--keep-tmp') {
       opts.keepTmp = true
     }
+  }
+  if (opts.pilot && opts.baselinePath !== undefined) {
+    throw new Error('--pilot cannot be combined with --baseline: pilot runs use repeat=1 for ceiling/floor diagnostics, not migration gating')
+  }
+  if (opts.exportBlindPairsPath !== undefined && opts.baselinePath === undefined) {
+    throw new Error('--export-blind-pairs requires --baseline <report.json>')
   }
   return opts
 }
@@ -277,12 +298,16 @@ function runOptionalJudgeCalibration(jsonPath: string, parsedSuite: Record<strin
   const orderSwapPairs = Array.isArray(rawObj?.orderSwapPairs)
     ? (rawObj.orderSwapPairs as readonly OrderSwapPair[])
     : undefined
+  const lengthSamples = Array.isArray(rawObj?.lengthSamples)
+    ? (rawObj.lengthSamples as readonly LengthBiasSample[])
+    : undefined
   const pins = isRecord(parsedSuite.pins) ? parsedSuite.pins : {}
   const judge = isRecord(parsedSuite.judge) ? parsedSuite.judge : {}
   const result = evaluateJudgeCalibration({
     candidate,
     ...(baseline !== undefined ? { baseline } : {}),
     ...(orderSwapPairs !== undefined ? { orderSwapPairs } : {}),
+    ...(lengthSamples !== undefined ? { lengthSamples } : {}),
     targetModelId: typeof rawObj?.targetModelId === 'string' ? rawObj.targetModelId : asEvalText(pins.model_id),
     judgeModelId: typeof rawObj?.judgeModelId === 'string' ? rawObj.judgeModelId : asEvalText(judge.model_id),
     ...(typeof rawObj?.promptText === 'string' ? { promptText: rawObj.promptText } : {}),
@@ -478,11 +503,12 @@ async function main(): Promise<void> {
     for (const testCase of selectedCases) {
       const caseId = String(testCase.id)
       const suiteId = String(testCase.suite)
-      const repeat = opts.repeatOverride ?? (repeatBySuite.get(suiteId) ?? 3)
-      if (!Number.isInteger(repeat) || repeat < 3) {
-        throw new Error(`case ${caseId} effective repeat=${repeat} < 3`)
+      const repeat = opts.pilot ? (opts.repeatOverride ?? 1) : (opts.repeatOverride ?? (repeatBySuite.get(suiteId) ?? 3))
+      const minRepeat = opts.pilot ? 1 : 3
+      if (!Number.isInteger(repeat) || repeat < minRepeat) {
+        throw new Error(`case ${caseId} effective repeat=${repeat} < ${minRepeat}`)
       }
-      if (!opts.json) process.stderr.write(`.. eval [${caseId}] (repeat=${repeat})...\n`)
+      if (!opts.json) process.stderr.write(`.. eval [${caseId}] (repeat=${repeat}${opts.pilot ? ', pilot' : ''})...\n`)
 
       const trials: GradedTrialResult[] = []
       const baselineRunRecords: MetamorphicRunRecord[] = []
@@ -582,6 +608,9 @@ async function main(): Promise<void> {
 
   const kReport = Math.min(3, Math.min(...caseSummaries.map(c => c.n)))
   const summary = summarizeSuiteReport(caseSummaries, kReport, { notTested, seed: opts.seed })
+  const pilotDiagnostics: PilotDiagnostics | undefined = opts.pilot
+    ? evaluatePilotDiagnostics(caseSummaries)
+    : undefined
   const acceptance = isRecord(configAudit.parsed.acceptance)
     ? configAudit.parsed.acceptance
     : undefined
@@ -589,7 +618,7 @@ async function main(): Promise<void> {
   if (acceptance !== undefined) {
     const minPassPowerK = Number(acceptance.minPassPowerK)
     const maxMinefieldHits = Number(acceptance.maxMinefieldHits)
-    if (Number.isFinite(minPassPowerK) && summary.macroPassPowerK < minPassPowerK) {
+    if (!opts.pilot && Number.isFinite(minPassPowerK) && summary.macroPassPowerK < minPassPowerK) {
       acceptanceFailures.push(
         `pass^${summary.k} ${summary.macroPassPowerK.toFixed(3)} < pre-registered minPassPowerK ${minPassPowerK}`,
       )
@@ -602,9 +631,10 @@ async function main(): Promise<void> {
   }
 
   let migrationGate: MigrationGateResult | undefined
+  let baselineDocParsed: unknown
   if (opts.baselinePath) {
-    const baselineDoc: unknown = JSON.parse(readFileSync(opts.baselinePath, 'utf8'))
-    const baselineCases = parseEvalBaselineCases(baselineDoc, `--baseline "${opts.baselinePath}"`)
+    baselineDocParsed = JSON.parse(readFileSync(opts.baselinePath, 'utf8'))
+    const baselineCases = parseEvalBaselineCases(baselineDocParsed, `--baseline "${opts.baselinePath}"`)
     migrationGate = evaluateMigrationGate({
       baselineCases,
       candidateCases: caseSummaries,
@@ -623,6 +653,46 @@ async function main(): Promise<void> {
     rawTranscripts.map(record => JSON.stringify(record)).join('\n') + (rawTranscripts.length > 0 ? '\n' : ''),
     'utf8',
   )
+  let blindPairsExport: { readonly markdownPath: string; readonly keyPath: string; readonly pairCount: number } | undefined
+  if (opts.exportBlindPairsPath !== undefined && isRecord(baselineDocParsed)) {
+    const baseTranscriptPath = typeof baselineDocParsed.transcriptPath === 'string'
+      ? baselineDocParsed.transcriptPath
+      : ''
+    if (baseTranscriptPath === '' || !existsSync(baseTranscriptPath)) {
+      throw new Error(`--export-blind-pairs requires an existing baseline transcriptPath (got "${baseTranscriptPath}")`)
+    }
+    const baseResponses = loadTranscriptResponsesByCase(baseTranscriptPath)
+    const promptByCase = new Map<string, string>()
+    for (const tc of selectedCases) {
+      const id = String(tc.id)
+      const turns = Array.isArray(tc.turns) ? tc.turns.filter(isRecord) : []
+      const p = turns.map(t => (typeof t.prompt === 'string' ? t.prompt : '')).filter(Boolean).join('\n')
+      promptByCase.set(id, p)
+    }
+    const baseItems: BlindPairTranscript[] = []
+    const candItems: BlindPairTranscript[] = []
+    const seenCand = new Set<string>()
+    for (const rec of rawTranscripts) {
+      if (seenCand.has(rec.caseId)) continue
+      seenCand.add(rec.caseId)
+      const baseResp = baseResponses.get(rec.caseId)
+      if (baseResp === undefined) continue
+      const prompt = promptByCase.get(rec.caseId)
+      baseItems.push({ caseId: rec.caseId, ...(prompt !== undefined ? { prompt } : {}), response: baseResp })
+      candItems.push({ caseId: rec.caseId, ...(prompt !== undefined ? { prompt } : {}), response: rec.trace.finalResponse ?? '' })
+    }
+    const exported = exportBlindPairsMarkdown({
+      baseline: baseItems,
+      candidate: candItems,
+      seed: opts.seed,
+      markdownPath: opts.exportBlindPairsPath,
+    })
+    blindPairsExport = {
+      markdownPath: exported.markdownPath,
+      keyPath: exported.keyPath,
+      pairCount: exported.pairCount,
+    }
+  }
   const report = {
     mode: opts.mode,
     timestamp: new Date().toISOString(),
@@ -634,7 +704,9 @@ async function main(): Promise<void> {
     acceptanceFailures,
     transcriptPath,
     ...(opts.metamorphic ? { metamorphic: metamorphicResults } : {}),
+    ...(pilotDiagnostics ? { pilotDiagnostics } : {}),
     ...(migrationGate ? { migrationGate } : {}),
+    ...(blindPairsExport ? { blindPairsExport } : {}),
     ...(judgeCalibration ? { judgeCalibration } : {}),
   }
   writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8')

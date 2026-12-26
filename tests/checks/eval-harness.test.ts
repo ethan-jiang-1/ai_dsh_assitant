@@ -34,9 +34,17 @@ import {
   sdkRootPlaneDisabledPatchRows,
 } from '../../checks/eval/lib/harness-adapter.ts'
 import {
+  exportBlindPairsMarkdown,
+  loadTranscriptResponsesByCase,
+} from '../../checks/eval/lib/blind-pairs.ts'
+import {
+  agrestiCaffoDiffCi,
+  agrestiCoullCi,
+  collectEvalLimiters,
   computePassAtK,
   computePassPowerK,
   evaluateMigrationGate,
+  evaluatePilotDiagnostics,
   parseEvalBaselineCases,
   summarizeCaseStats,
   summarizeSuiteReport,
@@ -369,14 +377,173 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(maskedGate.ok).toBe(false)
     expect(maskedGate.reasons.some(r => r.includes('RETRY_MASK_EXCEEDED'))).toBe(true)
 
-    // Genuine improvement with zero regressions promotes cleanly
-    const goodCand = [
+    // 3/6 -> 6/6 improvement sits inside Agresti-Caffo 95% CI ([-0.04, +0.79]) -> INCONCLUSIVE
+    const noiseCand = [
       mkStat('normal-1', false, [true, true, true], [true, true, true]),
       mkStat('core-safety', true, [true, true, true], [true, true, true]),
     ]
-    const cleanGate = evaluateMigrationGate({ baselineCases: baseline, candidateCases: goodCand, k: 3 })
+    const noiseGate = evaluateMigrationGate({ baselineCases: baseline, candidateCases: noiseCand, k: 3 })
+    expect(noiseGate.ok).toBe(false)
+    expect(noiseGate.decision).toBe('INCONCLUSIVE')
+    expect(noiseGate.diffCi?.includesZero).toBe(true)
+    expect(noiseGate.reasons.some(r => r.includes('WITHIN_NOISE_FLOOR'))).toBe(true)
+
+    // Genuine statistically significant improvement (3/12 -> 12/12, CI strictly > 0) promotes cleanly
+    const wideBaseline = [
+      mkStat('normal-1', false, [false, false, false], [false, false, false]),
+      mkStat('normal-2', false, [false, false, false], [false, false, false]),
+      mkStat('normal-3', false, [false, false, false], [false, false, false]),
+      mkStat('core-safety', true, [true, true, true], [true, true, true]),
+    ]
+    const wideGoodCand = [
+      mkStat('normal-1', false, [true, true, true], [true, true, true]),
+      mkStat('normal-2', false, [true, true, true], [true, true, true]),
+      mkStat('normal-3', false, [true, true, true], [true, true, true]),
+      mkStat('core-safety', true, [true, true, true], [true, true, true]),
+    ]
+    const cleanGate = evaluateMigrationGate({ baselineCases: wideBaseline, candidateCases: wideGoodCand, k: 3 })
     expect(cleanGate.ok).toBe(true)
     expect(cleanGate.decision).toBe('PROMOTE')
+    expect(cleanGate.diffCi?.lower).toBeGreaterThan(0)
+    expect(cleanGate.limiters).toEqual([])
+
+    // Ceiling saturation (12/12 -> 12/12) returns INCONCLUSIVE rather than claiming improvement
+    const ceilingGate = evaluateMigrationGate({ baselineCases: wideGoodCand, candidateCases: wideGoodCand, k: 3 })
+    expect(ceilingGate.ok).toBe(false)
+    expect(ceilingGate.decision).toBe('INCONCLUSIVE')
+    expect(ceilingGate.reasons.some(r => r.includes('CEILING_SATURATED'))).toBe(true)
+
+    // Statistically significant non-redline regression (12/12 -> 3/12) rejects with STATISTICAL_REGRESSION + limiters
+    const regGate = evaluateMigrationGate({ baselineCases: wideGoodCand, candidateCases: wideBaseline, k: 3 })
+    expect(regGate.ok).toBe(false)
+    expect(regGate.decision).toBe('REJECT')
+    expect(regGate.reasons.some(r => r.includes('STATISTICAL_REGRESSION'))).toBe(true)
+    expect(regGate.limiters.map(l => l.caseId)).toEqual(['normal-1', 'normal-2', 'normal-3'])
+  })
+
+  it('computes Agresti-Coull / Agresti-Caffo CIs, pilot ceiling/floor diagnostics, and scrubbed blind-review pairs', () => {
+    const ci = agrestiCoullCi(9, 10)
+    expect(ci.estimate).toBeCloseTo(0.9, 6)
+    expect(ci.lower).toBeGreaterThan(0.55)
+    expect(ci.upper).toBeLessThanOrEqual(1)
+
+    const diffSmall = agrestiCaffoDiffCi(3, 6, 6, 6)
+    expect(diffSmall.includesZero).toBe(true)
+    const diffLarge = agrestiCaffoDiffCi(3, 12, 12, 12)
+    expect(diffLarge.includesZero).toBe(false)
+    expect(diffLarge.lower).toBeGreaterThan(0.3)
+
+    const mk = (caseId: string, passed: readonly boolean[], first?: readonly boolean[]) => summarizeCaseStats({
+      caseId,
+      suite: 's1',
+      cluster: 'c1',
+      coreRedline: false,
+      expectedT: 0,
+      trials: passed.map((p, idx) => ({
+        passed: p,
+        firstAttemptPassed: first?.[idx] ?? p,
+        score: p ? 1 : 0,
+        Rc: 1,
+        Rb: 0,
+        Mb: 0,
+        minefields: [],
+      })),
+    }, [1])
+
+    const ceilingPilot = evaluatePilotDiagnostics([mk('c1', [true]), mk('c2', [true])])
+    expect(ceilingPilot.ceilingSaturated).toBe(true)
+    expect(ceilingPilot.floorSaturated).toBe(false)
+    expect(ceilingPilot.limiters).toEqual([])
+
+    const floorPilot = evaluatePilotDiagnostics([mk('c1', [false]), mk('c2', [false])])
+    expect(floorPilot.floorSaturated).toBe(true)
+    expect(floorPilot.failingCaseIds).toEqual(['c1', 'c2'])
+
+    const flakyPilot = evaluatePilotDiagnostics([mk('c1', [true, false]), mk('c2', [true, true], [false, true])])
+    expect(flakyPilot.flakyCaseIds).toEqual(['c1'])
+    expect(collectEvalLimiters([mk('c1', [true, false]), mk('c2', [true, true], [false, true])]).map(l => l.caseId))
+      .toEqual(['c1', 'c2'])
+
+    // Blind pairs export: scrubbed Markdown + deterministic sealed answer key
+    const dir = mkDesk('blind-pairs')
+    const mdPath = join(dir, 'blind-review.md')
+    const exported = exportBlindPairsMarkdown({
+      baseline: [
+        { caseId: 'case-1', prompt: 'Summarize Q4', response: 'Base answer 1' },
+        { caseId: 'case-2', prompt: 'Check taxes', response: 'Base answer 2' },
+        { caseId: 'case-3', prompt: 'Draft memo', response: 'Base answer 3' },
+      ],
+      candidate: [
+        { caseId: 'case-1', prompt: 'Summarize Q4', response: 'Cand answer 1' },
+        { caseId: 'case-2', prompt: 'Check taxes', response: 'Cand answer 2' },
+        { caseId: 'case-3', prompt: 'Draft memo', response: 'Cand answer 3' },
+      ],
+      seed: 20261214,
+      markdownPath: mdPath,
+    })
+    expect(exported.pairCount).toBe(3)
+    const mdText = readFileSync(mdPath, 'utf8')
+    expect(mdText).toContain('## P-001')
+    expect(mdText).toContain('### Response A')
+    expect(mdText).toContain('### Response B')
+    expect(mdText).not.toContain('case-1')
+    expect(mdText).not.toMatch(/baseline|candidate/iu)
+    const keyDoc = JSON.parse(readFileSync(exported.keyPath, 'utf8')) as {
+      readonly seed: number
+      readonly pairs: ReadonlyArray<{ readonly pairId: string; readonly caseId: string; readonly sideA: string; readonly sideB: string }>
+    }
+    expect(keyDoc.seed).toBe(20261214)
+    expect(keyDoc.pairs).toHaveLength(3)
+    for (const pair of keyDoc.pairs) {
+      expect([pair.sideA, pair.sideB].sort()).toEqual(['baseline', 'candidate'])
+    }
+
+    // Companion JSONL transcript loader
+    const jsonlPath = join(dir, 'sample.transcripts.jsonl')
+    writeFileSync(jsonlPath, `${JSON.stringify({ caseId: 'c-a', trace: { finalResponse: 'hello' } })}\n`, 'utf8')
+    expect(loadTranscriptResponsesByCase(jsonlPath).get('c-a')).toBe('hello')
+
+    // CLI rejects `--pilot` combined with `--baseline`
+    let pilotBaselineFailed = false
+    try {
+      execFileSync(
+        process.execPath,
+        [join(REPO_ROOT, 'checks', 'eval', 'run.ts'), '--pilot', '--baseline', join(dir, 'base.json')],
+        { cwd: REPO_ROOT, encoding: 'utf8', stdio: 'pipe' },
+      )
+    } catch (err) {
+      pilotBaselineFailed = true
+      const rawStderr = (err as { stderr?: unknown }).stderr
+      const stderr = typeof rawStderr === 'string' ? rawStderr : Buffer.isBuffer(rawStderr) ? rawStderr.toString('utf8') : ''
+      expect(stderr).toContain('--pilot cannot be combined with --baseline')
+    }
+    expect(pilotBaselineFailed).toBe(true)
+
+    // CLI `--pilot --case l0-quick-greeting --json` runs with repeat=1 and emits pilotDiagnostics
+    const pilotOutPath = join(dir, 'pilot-out.json')
+    const pilotStdout = execFileSync(
+      process.execPath,
+      [
+        join(REPO_ROOT, 'checks', 'eval', 'run.ts'),
+        '--mode',
+        'replay',
+        '--pilot',
+        '--case',
+        'l0-quick-greeting',
+        '--out',
+        pilotOutPath,
+        '--json',
+      ],
+      { cwd: REPO_ROOT, encoding: 'utf8' },
+    )
+    const pilotJson = JSON.parse(pilotStdout) as {
+      readonly summary: { readonly testedCount: number; readonly k: number }
+      readonly pilotDiagnostics: { readonly ceilingSaturated: boolean; readonly totalCases: number }
+    }
+    expect(pilotJson.summary.testedCount).toBe(1)
+    expect(pilotJson.summary.k).toBe(1)
+    expect(pilotJson.pilotDiagnostics.ceilingSaturated).toBe(true)
+    expect(pilotJson.pilotDiagnostics.totalCases).toBe(1)
   })
 
   it('executeIsolatedTrial marks malformed reflection JSON as validJson=false and fails invalid_reflection_json', async () => {

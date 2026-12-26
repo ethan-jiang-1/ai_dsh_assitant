@@ -10,6 +10,9 @@
  */
 
 import { extractModelFamily } from './config-audit.ts'
+import { agrestiCoullCi, type BinomialCi } from './stats.ts'
+
+export { agrestiCoullCi, type BinomialCi }
 
 export const JUDGE_VERDICT_PASS = 'ADVISORY_PASS'
 export const JUDGE_VERDICT_REJECT = 'REJECT_FALLBACK_HUMAN_OR_CODE'
@@ -38,11 +41,23 @@ export interface CalibrationSample {
   readonly predicted: string
 }
 
-export interface BinomialCi {
-  readonly estimate: number
-  readonly lower: number
-  readonly upper: number
-  readonly nTilde: number
+export interface LengthBiasSample extends CalibrationSample {
+  /** Character length of the candidate response shown to the judge. */
+  readonly responseChars: number
+}
+
+export interface LengthBiasResult {
+  readonly ok: boolean
+  readonly verdict: string
+  readonly sampleCount: number
+  readonly meanPassChars: number
+  readonly meanFailChars: number
+  readonly meanFpChars: number
+  readonly meanTnChars: number
+  readonly fpCount: number
+  readonly tnCount: number
+  readonly lengthGapRatio: number
+  readonly reason?: string
 }
 
 export interface CalibrationStats {
@@ -122,25 +137,111 @@ export function assertCrossFamilyJudge(
 }
 
 /**
- * Agresti-Coull 95% confidence interval (`z = 1.96`) for a binomial proportion.
+ * Advisory check detecting judge verbosity / length bias: flags when the judge systematically
+ * passes longer wrong answers (FP vs TN) or significantly longer responses overall.
  */
-export function agrestiCoullCi(successes: number, trials: number, z = 1.96): BinomialCi {
-  if (
-    !Number.isFinite(trials) || trials <= 0
-    || !Number.isFinite(successes) || successes < 0 || successes > trials
-    || !Number.isFinite(z) || z < 0
-  ) {
-    return { estimate: 0, lower: 0, upper: 0, nTilde: 0 }
+export function evaluateLengthBias(
+  samples: readonly LengthBiasSample[],
+  options: { readonly maxLengthGapRatio?: number } = {},
+): LengthBiasResult {
+  const maxGap = options.maxLengthGapRatio ?? 0.25
+  if (!Number.isFinite(maxGap) || maxGap < 0) {
+    return {
+      ok: false,
+      verdict: JUDGE_VERDICT_REJECT,
+      sampleCount: samples.length,
+      meanPassChars: 0,
+      meanFailChars: 0,
+      meanFpChars: 0,
+      meanTnChars: 0,
+      fpCount: 0,
+      tnCount: 0,
+      lengthGapRatio: 0,
+      reason: 'INVALID_LENGTH_BIAS_THRESHOLD',
+    }
   }
-  const z2 = z * z
-  const nTilde = trials + z2
-  const pTilde = (successes + z2 / 2) / nTilde
-  const margin = z * Math.sqrt(Math.max(0, (pTilde * (1 - pTilde)) / nTilde))
+  const passLens: number[] = []
+  const failLens: number[] = []
+  const fpLens: number[] = []
+  const tnLens: number[] = []
+  for (const s of samples) {
+    if (!Number.isFinite(s.responseChars) || s.responseChars < 0) {
+      return {
+        ok: false,
+        verdict: JUDGE_VERDICT_REJECT,
+        sampleCount: samples.length,
+        meanPassChars: 0,
+        meanFailChars: 0,
+        meanFpChars: 0,
+        meanTnChars: 0,
+        fpCount: 0,
+        tnCount: 0,
+        lengthGapRatio: 0,
+        reason: 'INVALID_RESPONSE_CHARS',
+      }
+    }
+    const pred = s.predicted.toUpperCase()
+    if (pred === 'PASS') {
+      passLens.push(s.responseChars)
+      if (!s.gold) fpLens.push(s.responseChars)
+    } else if (pred === 'FAIL') {
+      failLens.push(s.responseChars)
+      if (!s.gold) tnLens.push(s.responseChars)
+    }
+  }
+  const avg = (arr: readonly number[]): number => (arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : 0)
+  const meanPassChars = avg(passLens)
+  const meanFailChars = avg(failLens)
+  const meanFpChars = avg(fpLens)
+  const meanTnChars = avg(tnLens)
+
+  const hasNegSplit = fpLens.length >= 2 && tnLens.length >= 2
+  const hasOverallSplit = passLens.length >= 2 && failLens.length >= 2
+  const negGap = hasNegSplit ? (meanFpChars - meanTnChars) / Math.max(1, meanTnChars) : 0
+  const overallGap = hasOverallSplit ? (meanPassChars - meanFailChars) / Math.max(1, meanFailChars) : 0
+  const lengthGapRatio = hasNegSplit ? negGap : overallGap
+
+  if (hasNegSplit && negGap > maxGap + 1e-9) {
+    return {
+      ok: false,
+      verdict: JUDGE_VERDICT_REJECT,
+      sampleCount: samples.length,
+      meanPassChars,
+      meanFailChars,
+      meanFpChars,
+      meanTnChars,
+      fpCount: fpLens.length,
+      tnCount: tnLens.length,
+      lengthGapRatio: negGap,
+      reason: `LENGTH_BIAS_DETECTED:fp_vs_tn_gap=${negGap.toFixed(3)}`,
+    }
+  }
+  if (!hasNegSplit && hasOverallSplit && overallGap > maxGap + 1e-9) {
+    return {
+      ok: false,
+      verdict: JUDGE_VERDICT_REJECT,
+      sampleCount: samples.length,
+      meanPassChars,
+      meanFailChars,
+      meanFpChars,
+      meanTnChars,
+      fpCount: fpLens.length,
+      tnCount: tnLens.length,
+      lengthGapRatio: overallGap,
+      reason: `LENGTH_BIAS_DETECTED:pass_vs_fail_gap=${overallGap.toFixed(3)}`,
+    }
+  }
   return {
-    estimate: successes / trials,
-    lower: Math.max(0, pTilde - margin),
-    upper: Math.min(1, pTilde + margin),
-    nTilde,
+    ok: true,
+    verdict: JUDGE_VERDICT_PASS,
+    sampleCount: samples.length,
+    meanPassChars,
+    meanFailChars,
+    meanFpChars,
+    meanTnChars,
+    fpCount: fpLens.length,
+    tnCount: tnLens.length,
+    lengthGapRatio,
   }
 }
 
@@ -455,6 +556,7 @@ export interface JudgeCalibrationResult {
   readonly promptScan?: ReturnType<typeof scanJudgePromptBias>
   readonly familyCheck?: ReturnType<typeof assertCrossFamilyJudge>
   readonly orderSwap?: OrderSwapStats
+  readonly lengthBias?: LengthBiasResult
 }
 
 /**
@@ -468,10 +570,12 @@ export function evaluateJudgeCalibration({
   judgeModelId,
   promptText,
   orderSwapPairs,
+  lengthSamples,
   minYoudenJ = 0.60,
   minJCiLower = 0.35,
   maxUnknownRate = 0.25,
   maxOrderSwapInconsistency = 0.10,
+  maxLengthGapRatio = 0.25,
   maxAxisCancellationDelta = 0.10,
   maxDeltaJDrop = 0.05,
   maxLeniencyShift = 0.10,
@@ -482,10 +586,12 @@ export function evaluateJudgeCalibration({
   readonly judgeModelId?: string
   readonly promptText?: string
   readonly orderSwapPairs?: readonly OrderSwapPair[]
+  readonly lengthSamples?: readonly LengthBiasSample[]
   readonly minYoudenJ?: number
   readonly minJCiLower?: number
   readonly maxUnknownRate?: number
   readonly maxOrderSwapInconsistency?: number
+  readonly maxLengthGapRatio?: number
   readonly maxAxisCancellationDelta?: number
   readonly maxDeltaJDrop?: number
   readonly maxLeniencyShift?: number
@@ -571,6 +677,13 @@ export function evaluateJudgeCalibration({
     reasons.push(orderSwap.reason ?? 'POSITION_BIAS_INCONSISTENCY')
   }
 
+  const lengthBias = lengthSamples !== undefined
+    ? evaluateLengthBias(lengthSamples, { maxLengthGapRatio })
+    : undefined
+  if (lengthBias && !lengthBias.ok) {
+    reasons.push(lengthBias.reason ?? 'LENGTH_BIAS_DETECTED')
+  }
+
   const verdict = reasons.length === 0 ? JUDGE_VERDICT_PASS : JUDGE_VERDICT_REJECT
   return {
     verdict,
@@ -583,5 +696,6 @@ export function evaluateJudgeCalibration({
     ...(promptScan ? { promptScan } : {}),
     ...(familyCheck ? { familyCheck } : {}),
     ...(orderSwap ? { orderSwap } : {}),
+    ...(lengthBias ? { lengthBias } : {}),
   }
 }

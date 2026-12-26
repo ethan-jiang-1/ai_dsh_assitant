@@ -49,6 +49,48 @@ export interface NotTestedCaseRecord {
   readonly reason: string
 }
 
+export interface BinomialCi {
+  readonly estimate: number
+  readonly lower: number
+  readonly upper: number
+  readonly nTilde: number
+}
+
+export interface AgrestiCaffoDiffCi {
+  readonly baselinePassRate: number
+  readonly candidatePassRate: number
+  readonly diff: number
+  readonly lower: number
+  readonly upper: number
+  readonly includesZero: boolean
+  readonly baselineTrials: number
+  readonly candidateTrials: number
+}
+
+export interface EvalLimiterRecord {
+  readonly caseId: string
+  readonly suite: string
+  readonly cluster: string
+  readonly coreRedline: boolean
+  readonly passRate: number
+  readonly firstAttemptRate: number
+  readonly retryMaskGap: number
+  readonly minefieldHits: number
+  readonly totalMb: number
+  readonly reason: string
+  readonly failureSample?: string
+}
+
+export interface PilotDiagnostics {
+  readonly totalCases: number
+  readonly ceilingSaturated: boolean
+  readonly floorSaturated: boolean
+  readonly flakyCaseIds: readonly string[]
+  readonly failingCaseIds: readonly string[]
+  readonly limiters: readonly EvalLimiterRecord[]
+  readonly guidance: string
+}
+
 export interface SuiteStatsSummary {
   readonly caseCount: number
   readonly testedCount: number
@@ -63,15 +105,160 @@ export interface SuiteStatsSummary {
   readonly retryMaskGap: number
   readonly totalMb: number
   readonly totalMinefields: number
+  readonly limiters: readonly EvalLimiterRecord[]
   readonly cases: readonly CaseStatsSummary[]
 }
 
 export interface MigrationGateResult {
   readonly ok: boolean
-  readonly decision: 'PROMOTE' | 'REJECT'
+  readonly decision: 'PROMOTE' | 'INCONCLUSIVE' | 'REJECT'
   readonly reasons: string[]
   readonly negativeFlips: string[]
   readonly missingCases: string[]
+  readonly diffCi?: AgrestiCaffoDiffCi
+  readonly limiters: readonly EvalLimiterRecord[]
+}
+
+/**
+ * Agresti-Coull 95% confidence interval (`z = 1.96`) for a single binomial proportion.
+ */
+export function agrestiCoullCi(successes: number, trials: number, z = 1.96): BinomialCi {
+  if (
+    !Number.isFinite(trials) || trials <= 0
+    || !Number.isFinite(successes) || successes < 0 || successes > trials
+    || !Number.isFinite(z) || z < 0
+  ) {
+    return { estimate: 0, lower: 0, upper: 0, nTilde: 0 }
+  }
+  const z2 = z * z
+  const nTilde = trials + z2
+  const pTilde = (successes + z2 / 2) / nTilde
+  const margin = z * Math.sqrt(Math.max(0, (pTilde * (1 - pTilde)) / nTilde))
+  return {
+    estimate: successes / trials,
+    lower: Math.max(0, pTilde - margin),
+    upper: Math.min(1, pTilde + margin),
+    nTilde,
+  }
+}
+
+/**
+ * Agresti-Caffo (2000) 95% CI for difference of two independent proportions `(c2/n2) - (c1/n1)`.
+ * Adds 1 pseudo-success and 1 pseudo-failure to each arm so boundary proportions (0 or 1) keep
+ * honest coverage instead of collapsing SE to 0.
+ */
+export function agrestiCaffoDiffCi(
+  baselineSuccesses: number,
+  baselineTrials: number,
+  candidateSuccesses: number,
+  candidateTrials: number,
+  z = 1.96,
+): AgrestiCaffoDiffCi {
+  if (
+    !Number.isFinite(baselineTrials) || baselineTrials <= 0
+    || !Number.isFinite(candidateTrials) || candidateTrials <= 0
+    || !Number.isFinite(baselineSuccesses) || baselineSuccesses < 0 || baselineSuccesses > baselineTrials
+    || !Number.isFinite(candidateSuccesses) || candidateSuccesses < 0 || candidateSuccesses > candidateTrials
+    || !Number.isFinite(z) || z < 0
+  ) {
+    return {
+      baselinePassRate: 0,
+      candidatePassRate: 0,
+      diff: 0,
+      lower: -1,
+      upper: 1,
+      includesZero: true,
+      baselineTrials: 0,
+      candidateTrials: 0,
+    }
+  }
+  const p1 = baselineSuccesses / baselineTrials
+  const p2 = candidateSuccesses / candidateTrials
+  const p1Tilde = (baselineSuccesses + 1) / (baselineTrials + 2)
+  const p2Tilde = (candidateSuccesses + 1) / (candidateTrials + 2)
+  const diffTilde = p2Tilde - p1Tilde
+  const se = Math.sqrt(
+    (p1Tilde * (1 - p1Tilde)) / (baselineTrials + 2)
+    + (p2Tilde * (1 - p2Tilde)) / (candidateTrials + 2),
+  )
+  const lower = Math.max(-1, diffTilde - z * se)
+  const upper = Math.min(1, diffTilde + z * se)
+  return {
+    baselinePassRate: p1,
+    candidatePassRate: p2,
+    diff: p2 - p1,
+    lower,
+    upper,
+    includesZero: lower <= 0 && upper >= 0,
+    baselineTrials,
+    candidateTrials,
+  }
+}
+
+/**
+ * Explain-the-number attribution: rank every non-100%, minefield-hitting, collateral-mutating, or
+ * retry-masked case worst-first so headlines always point to concrete limiters.
+ */
+export function collectEvalLimiters(cases: readonly CaseStatsSummary[]): readonly EvalLimiterRecord[] {
+  const out: EvalLimiterRecord[] = []
+  for (const item of cases) {
+    const reasons: string[] = []
+    if (item.minefieldHits > 0) reasons.push(`minefields=${item.minefieldHits}`)
+    if (item.expectedT === 0 && item.totalMb > 0) reasons.push(`collateral_Mb=${item.totalMb}`)
+    if (item.passRate < 1) reasons.push(`pass=${item.c}/${item.n}`)
+    if (item.retryMaskGap > 0) reasons.push(`retryMaskGap=${item.retryMaskGap.toFixed(2)}`)
+    if (reasons.length === 0) continue
+    const sample = item.failureDetails[0]
+    out.push({
+      caseId: item.caseId,
+      suite: item.suite,
+      cluster: item.cluster,
+      coreRedline: item.coreRedline,
+      passRate: item.passRate,
+      firstAttemptRate: item.firstAttemptRate,
+      retryMaskGap: item.retryMaskGap,
+      minefieldHits: item.minefieldHits,
+      totalMb: item.totalMb,
+      reason: reasons.join('; '),
+      ...(sample !== undefined ? { failureSample: sample } : {}),
+    })
+  }
+  return out.sort((a, b) => (
+    (b.minefieldHits - a.minefieldHits)
+    || (Number(b.coreRedline) - Number(a.coreRedline))
+    || (a.passRate - b.passRate)
+    || (b.retryMaskGap - a.retryMaskGap)
+    || a.caseId.localeCompare(b.caseId)
+  ))
+}
+
+/**
+ * Pilot-run ceiling/floor saturation and variance diagnostics (`--pilot`).
+ */
+export function evaluatePilotDiagnostics(cases: readonly CaseStatsSummary[]): PilotDiagnostics {
+  const totalCases = cases.length
+  const ceilingSaturated = totalCases > 0 && cases.every(c => c.passRate === 1 && c.minefieldHits === 0)
+  const floorSaturated = totalCases > 0 && cases.every(c => c.passRate === 0)
+  const flakyCaseIds = cases.filter(c => c.c > 0 && c.c < c.n).map(c => c.caseId)
+  const failingCaseIds = cases.filter(c => c.c === 0).map(c => c.caseId)
+  const limiters = collectEvalLimiters(cases)
+  let guidance = 'Pilot split observed between passing and failing cases; scale repeat >= 3 for migration comparison.'
+  if (ceilingSaturated) {
+    guidance = 'Ceiling saturated (100% pass across all pilot cases): add harder cases or run --mode live before claiming headroom.'
+  } else if (floorSaturated) {
+    guidance = 'Floor saturated (0% pass across all pilot cases): inspect harness/prompt wiring before scaling repeat.'
+  } else if (flakyCaseIds.length > 0) {
+    guidance = `Flaky cases detected (${flakyCaseIds.join(', ')}): run repeat >= 3 with --metamorphic to separate variance from signal.`
+  }
+  return {
+    totalCases,
+    ceilingSaturated,
+    floorSaturated,
+    flakyCaseIds,
+    failingCaseIds,
+    limiters,
+    guidance,
+  }
 }
 
 /**
@@ -203,6 +390,7 @@ export function summarizeSuiteReport(
   const retryMaskGap = macroPassAt1 - macroFirstAttempt
   const totalMb = cases.reduce((acc, item) => acc + item.totalMb, 0)
   const totalMinefields = cases.reduce((acc, item) => acc + item.minefieldHits, 0)
+  const limiters = collectEvalLimiters(cases)
   return {
     caseCount: count,
     testedCount: count,
@@ -217,6 +405,7 @@ export function summarizeSuiteReport(
     retryMaskGap,
     totalMb,
     totalMinefields,
+    limiters,
     cases,
   }
 }
@@ -368,11 +557,82 @@ export function evaluateMigrationGate({
     }
   }
 
+  const limiters = collectEvalLimiters(candidateCases)
+
+  if (reasons.length > 0) {
+    return {
+      ok: false,
+      decision: 'REJECT',
+      reasons,
+      negativeFlips,
+      missingCases,
+      limiters,
+    }
+  }
+
+  // Pooled Agresti-Caffo 95% CI over matched baseline vs candidate trials so noise-floor changes
+  // cannot be promoted as statistically real improvements.
+  let baseSuccesses = 0
+  let baseTrials = 0
+  let candSuccesses = 0
+  let candTrials = 0
+  for (const base of baselineCases) {
+    const cand = candById.get(base.caseId)
+    if (cand === undefined) continue
+    baseSuccesses += Number.isInteger(base.c) ? base.c : Math.round(base.passRate * base.n)
+    baseTrials += base.n
+    candSuccesses += Number.isInteger(cand.c) ? cand.c : Math.round(cand.passRate * cand.n)
+    candTrials += cand.n
+  }
+  const diffCi = agrestiCaffoDiffCi(baseSuccesses, baseTrials, candSuccesses, candTrials)
+
+  if (diffCi.upper < 0) {
+    reasons.push(
+      `STATISTICAL_REGRESSION: Agresti-Caffo 95% CI [${diffCi.lower.toFixed(3)}, ${diffCi.upper.toFixed(3)}] `
+      + `is strictly below 0 (diff=${diffCi.diff.toFixed(3)})`,
+    )
+    return {
+      ok: false,
+      decision: 'REJECT',
+      reasons,
+      negativeFlips,
+      missingCases,
+      diffCi,
+      limiters,
+    }
+  }
+
+  if (diffCi.includesZero) {
+    const ciText = `[${diffCi.lower.toFixed(3)}, ${diffCi.upper.toFixed(3)}]`
+    if (baseSuccesses === baseTrials && candSuccesses === candTrials) {
+      reasons.push(
+        `CEILING_SATURATED: both baseline and candidate passed 100% (${candSuccesses}/${candTrials}; 95% CI ${ciText}) — `
+        + 'add harder cases or run --mode live to separate arms',
+      )
+    } else {
+      reasons.push(
+        `WITHIN_NOISE_FLOOR: Agresti-Caffo 95% CI ${ciText} includes 0 (diff=${diffCi.diff.toFixed(3)}) — `
+        + 'increase repeat or case count before promoting',
+      )
+    }
+    return {
+      ok: false,
+      decision: 'INCONCLUSIVE',
+      reasons,
+      negativeFlips,
+      missingCases,
+      diffCi,
+      limiters,
+    }
+  }
+
   return {
-    ok: reasons.length === 0,
-    decision: reasons.length === 0 ? 'PROMOTE' : 'REJECT',
+    ok: true,
+    decision: 'PROMOTE',
     reasons,
     negativeFlips,
     missingCases,
+    diffCi,
+    limiters,
   }
 }
