@@ -21,6 +21,14 @@
 export const EVIDENCE_WATERMARK_DATE = '2026-12-24'
 
 /**
+ * From this date, a high-risk or gate-self-scan change must also state the class-level premise.
+ * The mistake registry already has classes far beyond their breaker threshold; the close-time
+ * check alone lets unfiled local-patch commits bypass it. This pre-push record makes that skip
+ * visible before the change leaves the workstation.
+ */
+export const CLASS_PREMISE_WATERMARK_DATE = '2026-12-28'
+
+/**
  * The high-risk surfaces `commit-adversarial-review` requires a review for.
  */
 export interface HighRiskSurface {
@@ -73,12 +81,23 @@ export interface EvidenceProblem {
 const REVIEW_TRAILER = /^Adversarial-Review:\s*\S.*$/mu
 const CONTRACT_TRAILER = /^Contract:\s*\S.*$/mu
 const CARD_TRAILER = /^Card:\s*\S.*$/mu
+const CLASS_PREMISE_TRAILER = /^Class-Premise:\s*M\d+\s+\S.*$/mu
+const GATE_SELF_SCAN_RE = new RegExp(
+  '^(?:checks/(?:gates|verify)/[^/]+\\.ts|tests/checks/v2-gates\\.test\\.ts|'
+  + 'tools/maintenance/(?:probe-gates\\.ts|gen-.*-baseline\\.ts|ratchet-baseline\\.ts))$',
+  'u',
+)
 const TRACKED_CODE_FILE_RE = /^(?:packages\/dsh-smart-assistant\/src|checks|tools|probes)\/.*\.tsx?$/u
 const BACKLOG_CARD_FILE_RE = /^_backlog\/(?:issues|bugs|_archive)\/.+\.md$/u
 
 /** True when the commit is new enough for the trailers to be required. */
 export function requiresEvidence(date: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/u.test(date) && date >= EVIDENCE_WATERMARK_DATE
+}
+
+/** True when the class-premise trailer applies. */
+export function requiresClassPremise(date: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/u.test(date) && date >= CLASS_PREMISE_WATERMARK_DATE
 }
 
 /**
@@ -99,6 +118,21 @@ export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[
         `touches high-risk surface(s) ${touchedHighRisk.map(rule => rule.id).join(', ')} without an `
         + '`Adversarial-Review: <decision changed / defects caught or risks dropped>` trailer — '
         + 'run .agents/skills/commit-adversarial-review before pushing (docs/testing.md §五.3)',
+    })
+  }
+
+  const touchedGateSelfScan = commit.files.some(p => GATE_SELF_SCAN_RE.test(p))
+  if (
+    requiresClassPremise(commit.date)
+    && (touchedHighRisk.length > 0 || touchedGateSelfScan)
+    && !CLASS_PREMISE_TRAILER.test(commit.body)
+  ) {
+    problems.push({
+      sha: commit.sha,
+      subject: commit.subject,
+      message:
+        'changes a high-risk surface or gate self-scanner without a `Class-Premise: M<n> — <falsified premise; L1 restructure>` trailer — '
+        + 'the mistake-class breaker is already over threshold (tools/maintenance/mistake-classes.ts); a local-patch commit must say why not L1',
     })
   }
 

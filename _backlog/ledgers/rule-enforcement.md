@@ -49,7 +49,7 @@
 | §一.2 拒绝行覆盖率 KPI | 设计上无阈值 | — | 等价于「未覆盖代码可静默发版」（有意分歧，见 §八） |
 | §五 三轴 + 相反证据 | **部分**：`backlog:close-bug` 机械拦第五轴与 M7/M9 的时序豁免（`b14f715`） | L2 | 值域/表示/相反证据三轴仍无守卫 |
 | §五.3 分级提交前 fresh-context 对抗复核 | **已装**：`pre-push` + `.github/workflows/ci.yml` 要求 `Adversarial-Review:` trailer（覆盖 `core/{ifc,knowledge,verify,roster 状态+portability/store}`、`host/{routes,coordinators,core-surfaces,fs-gateway}`、`client/api`） | L2 | trailer 可被伪造；无法证明复核真的发生 |
-| §五.4 小提交与二犯必重构 | **已装**：`backlog:close-bug` 机械熔断（`checkCircuitBreakerForCloseout`：同类达阈值 3 无 `- L1重构：` 阻断关单） | L2 | 仅守 BUG-1014+ 新卡关单，不拦截未立卡的直接提交 |
+| §五.4 小提交与二犯必重构 | **已装**：`backlog:close-bug` 机械熔断（`checkCircuitBreakerForCloseout`：同类达阈值 3 无 `- L1重构：` 阻断关单）+ 2026-12-28 起 `commit-evidence` 对高危面/门禁自扫描改动强制 `Class-Premise: M<n> — <被证伪前提；L1 重切>` | L2 | 不再只守 BUG 关单；但 trailer 仍是可书写的声明而非事实验证，普通低风险单文件仍不强制 |
 | §五 停止按轮次堆叠 `roundN-*` 补丁测试 | **已装**：`checks/test/lanes.ts` `assetDisciplineProblems` AST 棘轮（`36925b0`） | L2 | 历史 round 文件与 BUG 标题 `it()` 已清零，基线保持为空；新增即红 |
 | §七 负控是义务，新门禁必配红测 | **已装**：`tests/checks/protection-floor.test.ts` 逐 core 校验每个 `*Problems()` 都在 `tests/checks/*.test.ts` 有负例调用 | L2 | 每个分支仍可能未看过红；逐 core 地板不是逐分支证明 |
 | §七 金样 refresh 每个 diff 必须人工过目 | 部分：跑器阻断 refresh 环境变量 | L2 部分 | 「看了 diff」无守卫 |
@@ -78,7 +78,7 @@
 | 错误类别注册表 + `mistake:classes` | 全部 12 类 | `b14f715` | 账本 + 审计脚本（不进 `pnpm verify`，守住 Gate 13–16 冻结） |
 | `backlog:close-bug` 三项前置 | M7/M9 时序豁免、缺第五轴 | `b14f715` | 关卡卡点（工具，不是门禁） |
 | `assetDisciplineProblems` | M12 测试锁实例（30 张） | `36925b0` | 跑器 AST 棘轮：round 文件 0、BUG 标题 0，新增即红 |
-| `pre-push` + CI `commit-evidence` | 高危面复核跳过 / 多文件无卡 | `03c8794` / S2 | `pre-push` + `ci.yml`：`Adversarial-Review:` / `Contract:` / `Card:`（覆盖返工热点） |
+| `pre-push` + CI `commit-evidence` | 高危面复核跳过 / 多文件无卡 / 过阈值类再打局部补丁 | `03c8794` / S2 / S4 | `pre-push` + `ci.yml`：`Adversarial-Review:` / `Contract:` / `Card:` / `Class-Premise:`（覆盖返工热点） |
 | `protection-floor` 16/16 门负例地板 | M1 门禁缺负例 | S2 | `tests/checks/protection-floor.test.ts` 核心 `*Problems()` 覆盖校验 |
 | `testDirectiveProblems` 禁 retry | M12 测试 retry 掩盖 flake | S2 | `checks/test/lanes.ts` 拦截 `vi.retryTimes()` 与测试级 `{ retry > 0 }` |
 

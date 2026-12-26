@@ -8,8 +8,10 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  CLASS_PREMISE_WATERMARK_DATE,
   EVIDENCE_WATERMARK_DATE,
   commitEvidenceProblems,
+  requiresClassPremise,
   requiresEvidence,
   type CommitEvidence,
 } from '../../tools/maintenance/commit-evidence.ts'
@@ -145,6 +147,43 @@ describe('Hard Rule 6: multi-file code commits (>= 3 code files) require a backl
     expect(commitEvidenceProblems(commit({
       files: threeCodeFiles,
       body: 'Card: _backlog/issues/261224-gap-remediation-campaign.md\n',
+    }))).toEqual([])
+  })
+})
+
+describe('class-breaker premise record for high-risk and gate self-scanner changes', () => {
+  it('starts after the existing evidence watermark', () => {
+    expect(CLASS_PREMISE_WATERMARK_DATE).toBe('2026-12-28')
+    expect(requiresClassPremise('2026-12-27')).toBe(false)
+    expect(requiresClassPremise('2026-12-28')).toBe(true)
+  })
+
+  it('flags a gate self-scanner commit after the watermark without Class-Premise', () => {
+    const problems = commitEvidenceProblems(commit({
+      date: '2026-12-28',
+      files: ['checks/gates/architecture-boundary.ts'],
+    }))
+    expect(problems.some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
+  })
+
+  it('accepts a Class-Premise trailer with a concrete premise and L1 change', () => {
+    expect(commitEvidenceProblems(commit({
+      date: '2026-12-28',
+      files: ['checks/gates/architecture-boundary.ts'],
+      body: 'Class-Premise: M1 — regex completeness falsified by dynamic-import probe; L1 uses a real module boundary\n',
+    }))).toEqual([])
+  })
+
+  it('rejects a bare/empty Class-Premise line and ignores unrelated docs', () => {
+    expect(commitEvidenceProblems(commit({
+      date: '2026-12-28',
+      files: ['checks/gates/architecture-boundary.ts'],
+      body: 'Class-Premise: M1\n',
+    })).some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
+    expect(commitEvidenceProblems(commit({
+      date: '2026-12-28',
+      files: ['docs/policy.md'],
+      body: 'mentions checks/gates/architecture-boundary.ts in prose\n',
     }))).toEqual([])
   })
 })

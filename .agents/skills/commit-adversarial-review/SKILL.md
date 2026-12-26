@@ -73,3 +73,7 @@ count as completion.
   - `Unproven`: hypotheses that could not be reproduced locally — never claim unproven items passed.
   - `Decision Changed`: in the commit's `Adversarial-Review:` trailer, state which concrete defect
     was caught/changed or which specific risk was disproved — never write bare "4 shots passed".
+- From 2026-12-28, a high-risk or gate-self-scanner change also needs
+  `Class-Premise: M<n> — <the premise that was falsified; the L1 restructure>` in the commit body.
+  It is the pre-push record that an already-over-threshold mistake class is not receiving another
+  local patch; `commit-evidence` checks the shape, a reviewer must judge the claim.
