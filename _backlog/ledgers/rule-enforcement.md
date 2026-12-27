@@ -81,6 +81,7 @@
 | `pre-push` + CI `commit-evidence` | 高危面复核跳过 / 多文件无卡 / 过阈值类再打局部补丁 | `03c8794` / S2 / S4 | `pre-push` + `ci.yml`：`Adversarial-Review:` / `Contract:` / `Card:` / `Class-Premise:`（覆盖返工热点） |
 | `protection-floor` 16/16 门负例地板 | M1 门禁缺负例 | S2 | `tests/checks/protection-floor.test.ts` 核心 `*Problems()` 覆盖校验 |
 | `testDirectiveProblems` 禁 retry | M12 测试 retry 掩盖 flake | S2 | `checks/test/lanes.ts` 拦截 `vi.retryTimes()` 与测试级 `{ retry > 0 }` |
+| 注释卫生 L2 拦截栈（`no-warning-comments` + `sonarjs/no-sonar-comments`） | 坏注释 / 敷衍标签 / 抑制绕过 | S3 | `.oxlintrc.json` 拦截 `TODO`/`FIXME`/`HACK`/`XXX`/`NOSONAR`，叠加既有 `reportUnusedDisableDirectives`、`typescript/ban-ts-comment`、Gate 6 `fail-open-ok` TTL 与 `lanes.ts` `assetDisciplineProblems`（不启用实测静默空转的 `sonarjs/no-commented-code`） |
 
 ## 无强制且已翻车 —— 必须处理
 

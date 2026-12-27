@@ -47,6 +47,18 @@
           }
         ],
         "no-useless-constructor": "error",
+        "no-warning-comments": [
+          "error",
+          {
+            "terms": [
+              "todo",
+              "fixme",
+              "hack",
+              "xxx"
+            ],
+            "location": "start"
+          }
+        ],
         "no-restricted-properties": [
           "error",
           {
@@ -235,7 +247,8 @@
         "sonarjs/no-identical-conditions": "error",
         "sonarjs/no-identical-expressions": "error",
         "sonarjs/no-identical-functions": "error",
-        "sonarjs/no-duplicated-branches": "error"
+        "sonarjs/no-duplicated-branches": "error",
+        "sonarjs/no-sonar-comments": "error"
       },
       "jsPlugins": [
         "eslint-plugin-sonarjs"

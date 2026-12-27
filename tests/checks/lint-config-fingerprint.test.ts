@@ -16,7 +16,8 @@
  * weld" into a second, parallel config-governance system.
  */
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -28,8 +29,12 @@ const read = (relativePath: string): string => readFileSync(join(repoRoot, relat
 /**
  * The pinned fingerprint of `.oxlintrc.json`. Update it only together with a change you intend,
  * and say why in the change description (which rule, which profile, why the project is looser now).
+ *
+ * 2026-12-27: tightened (not loosened) by enabling `no-warning-comments` (todo/fixme/hack/xxx)
+ * and `sonarjs/no-sonar-comments` for comment hygiene. `sonarjs/no-commented-code` was intentionally
+ * NOT enabled because it proved to be a silent no-op under oxlint's JS-plugin bridge.
  */
-const EXPECTED_ROOT_FINGERPRINT = '66fa44ccbd1c62f4b8d22a29da0c9ba3b5211adf19605d1f9bd4736116ea288b'
+const EXPECTED_ROOT_FINGERPRINT = '428984f8ea0b80b5184e5f31359dfea3a8e89e090fe18925069c1cd396b7d3fc'
 
 const SEVERITY_ALIASES: Readonly<Record<string, string>> = {
   '0': 'off',
@@ -137,5 +142,59 @@ describe('entry-side weld: Lint rule set', () => {
     // The pre-commit config may relax the *runner* (no type info for speed) but must never carry its
     // own rules: a rule here would silently diverge from the fingerprint above.
     expect(record.rules).toBeUndefined()
+  })
+
+  it('rejects warning/suppression comment tags while allowing high-value contract comments', () => {
+    const oxlintBin = join(repoRoot, 'node_modules', '.bin', 'oxlint')
+    const probePath = join(repoRoot, 'tests', '__comment-hygiene-probe__.ts')
+    try {
+      writeFileSync(
+        probePath,
+        [
+          '// TODO: deferred bug belongs in _backlog/bugs',
+          '// FIXME: broken workaround',
+          '// HACK: temporary patch',
+          '// XXX: fragile assumption',
+          '// NOSONAR',
+          'export const bad = 1',
+          '',
+        ].join('\n'),
+        'utf8',
+      )
+      const red = spawnSync(
+        oxlintBin,
+        ['-c', '.oxlintrc.json', '--disable-nested-config', '--format', 'default', probePath],
+        { cwd: repoRoot, encoding: 'utf8' },
+      )
+      const redOut = `${red.stdout}\n${red.stderr}`
+      expect(red.status).not.toBe(0)
+      expect(redOut).toContain('no-warning-comments')
+      expect(redOut).toContain('Unexpected \'todo\' comment')
+      expect(redOut).toContain('Unexpected \'fixme\' comment')
+      expect(redOut).toContain('Unexpected \'hack\' comment')
+      expect(redOut).toContain('Unexpected \'xxx\' comment')
+      expect(redOut).toContain('sonarjs(no-sonar-comments)')
+
+      writeFileSync(
+        probePath,
+        [
+          '/** Public API contract summary. */',
+          'export function keepContract(): number {',
+          '  // BUG-999: preserve negative-space invariant required by upstream Cordis loader.',
+          '  return 1',
+          '}',
+          '',
+        ].join('\n'),
+        'utf8',
+      )
+      const green = spawnSync(
+        oxlintBin,
+        ['-c', '.oxlintrc.json', '--disable-nested-config', '--format', 'default', probePath],
+        { cwd: repoRoot, encoding: 'utf8' },
+      )
+      expect(green.status, `${green.stdout}\n${green.stderr}`).toBe(0)
+    } finally {
+      rmSync(probePath, { force: true })
+    }
   })
 })
