@@ -93,4 +93,3 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 - 同一研究题追加材料：放进题名目录，并在同一次改动里更新题名页材料表与索引的「材料」列。
 - 题名页的「消费者 / 产出的卡」随卡的生命周期更新；没有活消费者时整目录迁归档。
 - 本页只列活跃题名一行；归档索引一题一行。逐文件清单不在两个索引里重复。
-| [UI E2E 探索：界面调整后的 Story Charter 与工具评估](261227-ui-e2e-exploration/README.md) | 20张P1真缺陷与E2E工具评估 | [261227-ui-e2e-story-exploration](../issues/261227-ui-e2e-story-exploration.md) | [charters](261227-ui-e2e-exploration/261227-charters-and-results.md) · [tooling](261227-ui-e2e-exploration/261227-e2e-tooling-assessment.md) |
