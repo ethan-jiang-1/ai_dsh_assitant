@@ -77,6 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
+| [261227 三面散文卫生、AI 控制流派与事前实证阶梯](261227-prose-hygiene-and-agent-control-schools/README.md) | AI 时代坏注释实证分类、五大控制流派对标、本仓三面信噪比体检及“先证有效再动手”验证体系 | [261227 推敲卡](../issues/261227-three-plane-prose-and-agent-control-hygiene.md) | 5 份（坏注释审计 / 流派与证明阶梯 / 治理与提示词审计 / 红蓝对抗 / 收官探针与落地蓝图） |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
