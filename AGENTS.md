@@ -39,6 +39,7 @@
 | `.agents/skills/` | 开发用 Skill 根 | 开发技能动这里 |
 
 - **语言分工**：人读文档（`docs/`、`notes/`、`AGENTS.md`）用中文；模型可见内容（`presets/assistant/skills/`、`personas/general.md`、工具 description）用英文。
+- **注释卫生（全仓编码期）**：禁写注释死代码、旁白解说、`Round-N` 疤痕、自辩供词与 `TODO`/`FIXME`/`HACK`/`XXX`/`NOSONAR`（后 5 类由 `.oxlintrc.json` + `pre-commit` 机械拦阻）；仅留外部怪癖、负空间/安全不变量、公开契约 JSDoc 与 `BUG-NNN` L2 溯源键（细则与已否决伪门禁见 [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md) 规则 6）。
 
 ## 最小命令表
 
