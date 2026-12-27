@@ -17,6 +17,8 @@
  * gap: today the review is skipped by simply not thinking about it.
  */
 
+import { parse as parseYaml } from 'yaml'
+
 /**
  * Grandfather boundary for historical commits, pinned by content-addressed commit id rather
  * than an author date. `commit-evidence-cli` skips only ancestors of this commit; descendants
@@ -59,11 +61,21 @@ export const HIGH_RISK_SURFACE_RULES: readonly HighRiskSurface[] = [
   { id: 'client-cross-surface', match: p => p === 'packages/dsh-smart-assistant/src/client/contract/api.ts' },
 ]
 
+/** Canonical repo-relative path of the declarative eval suite configuration. */
+export const EVAL_SUITE_PATH = 'checks/eval/suite.yaml'
+
+/** Raw before/after blobs of `checks/eval/suite.yaml` supplied by the CLI for pin-refresh verification. */
+export interface EvalSuiteChange {
+  readonly beforeText: string | undefined
+  readonly afterText: string | undefined
+}
+
 export interface CommitEvidence {
   readonly sha: string
   readonly subject: string
   readonly files: readonly string[]
   readonly body: string
+  readonly evalSuiteChange?: EvalSuiteChange
 }
 
 export interface EvidenceProblem {
@@ -83,6 +95,69 @@ const GATE_SELF_SCAN_RE = new RegExp(
 )
 const TRACKED_CODE_FILE_RE = /^(?:packages\/dsh-smart-assistant\/src|checks|tools|probes)\/.*\.tsx?$/u
 const BACKLOG_CARD_FILE_RE = /^_backlog\/(?:issues|bugs|_archive)\/.+\.md$/u
+
+const HEX40_RE = /^[0-9a-f]{40}$/u
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const proto: unknown = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+function deepEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    return left.every((item, idx) => deepEqual(item, right[idx]))
+  }
+  if (!isPlainRecord(left) || !isPlainRecord(right)) return false
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  if (leftKeys.length !== rightKeys.length) return false
+  return leftKeys.every(key => Object.hasOwn(right, key) && deepEqual(left[key], right[key]))
+}
+
+/**
+ * Return true only when `checks/eval/suite.yaml` strictly parses before and after (unique keys)
+ * and the ONLY structural change is updating `pins.code_sha` and/or `pins.prompt_sha` to valid
+ * 40-char lowercase hex SHAs. Any missing blob, parse error, unchanged pin, or extra change
+ * fails closed (`false`).
+ */
+export function isPureEvalPinRefresh(change: EvalSuiteChange | undefined): boolean {
+  if (change?.beforeText === undefined || change.afterText === undefined) return false
+  let beforeDoc: unknown
+  let afterDoc: unknown
+  try {
+    beforeDoc = parseYaml(change.beforeText, { uniqueKeys: true })
+    afterDoc = parseYaml(change.afterText, { uniqueKeys: true })
+  } catch {
+    return false
+  }
+  if (!isPlainRecord(beforeDoc) || !isPlainRecord(afterDoc)) return false
+  const beforePins = beforeDoc.pins
+  const afterPins = afterDoc.pins
+  if (!isPlainRecord(beforePins) || !isPlainRecord(afterPins)) return false
+  const beforeCode = beforePins.code_sha
+  const beforePrompt = beforePins.prompt_sha
+  const afterCode = afterPins.code_sha
+  const afterPrompt = afterPins.prompt_sha
+  if (typeof beforeCode !== 'string' || typeof beforePrompt !== 'string') return false
+  if (typeof afterCode !== 'string' || !HEX40_RE.test(afterCode)) return false
+  if (typeof afterPrompt !== 'string' || !HEX40_RE.test(afterPrompt)) return false
+  if (beforeCode === afterCode && beforePrompt === afterPrompt) return false
+
+  const strippedBeforePins: Record<string, unknown> = { ...beforePins }
+  const strippedAfterPins: Record<string, unknown> = { ...afterPins }
+  Reflect.deleteProperty(strippedBeforePins, 'code_sha')
+  Reflect.deleteProperty(strippedBeforePins, 'prompt_sha')
+  Reflect.deleteProperty(strippedAfterPins, 'code_sha')
+  Reflect.deleteProperty(strippedAfterPins, 'prompt_sha')
+
+  return deepEqual(
+    { ...beforeDoc, pins: strippedBeforePins },
+    { ...afterDoc, pins: strippedAfterPins },
+  )
+}
 
 /**
  * The problems for one commit, or an empty list when it is compliant.
@@ -104,7 +179,10 @@ export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[
     })
   }
 
-  const touchedGateSelfScan = commit.files.some(p => GATE_SELF_SCAN_RE.test(p))
+  const pureEvalPinRefresh = isPureEvalPinRefresh(commit.evalSuiteChange)
+  const touchedGateSelfScan = commit.files.some(
+    p => GATE_SELF_SCAN_RE.test(p) && !(p === EVAL_SUITE_PATH && pureEvalPinRefresh),
+  )
   if ((touchedHighRisk.length > 0 || touchedGateSelfScan) && !CLASS_PREMISE_TRAILER.test(commit.body)) {
     problems.push({
       sha: commit.sha,

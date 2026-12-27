@@ -13,7 +13,9 @@ import { describe, expect, it } from 'vitest'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import {
   COMMIT_EVIDENCE_BASELINE_SHA,
+  EVAL_SUITE_PATH,
   commitEvidenceProblems,
+  isPureEvalPinRefresh,
   type CommitEvidence,
 } from '../../tools/maintenance/commit-evidence.ts'
 
@@ -238,5 +240,127 @@ describe('class-breaker premise record for high-risk and gate self-scanner chang
       files: ['packages/dsh-smart-assistant/src/core/brain/a.ts', 'packages/dsh-smart-assistant/src/core/brain/b.ts', 'packages/dsh-smart-assistant/src/core/brain/c.ts'],
       body: 'Card:\n_backlog/issues/261227-health-audit-gap-closure.md\n',
     })).some(p => p.message.includes('Card:'))).toBe(true)
+  })
+})
+
+describe('pure checks/eval/suite.yaml pin refreshes', () => {
+  const OLD_SHA = '111111111111111111111111111111111111111a'
+  const NEW_SHA = '222222222222222222222222222222222222222b'
+  const makeSuite = (overrides: {
+    readonly codeSha?: string
+    readonly promptSha?: string
+    readonly datasetSha?: string
+    readonly modelId?: string
+    readonly cache?: boolean
+    readonly judgeEnabled?: boolean
+    readonly minPassPowerK?: number
+    readonly suiteName?: string
+    readonly extraPin?: string
+    readonly comment?: string
+  } = {}): string => [
+    ...(overrides.comment !== undefined ? [`# ${overrides.comment}`] : []),
+    'version: 1',
+    `cache: ${String(overrides.cache ?? false)}`,
+    'pins:',
+    `  code_sha: ${overrides.codeSha ?? OLD_SHA}`,
+    `  prompt_sha: ${overrides.promptSha ?? OLD_SHA}`,
+    `  dataset_sha: ${overrides.datasetSha ?? 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}`,
+    `  model_id: ${overrides.modelId ?? 'deepseek-flash'}`,
+    ...(overrides.extraPin !== undefined ? [`  ${overrides.extraPin}`] : []),
+    'judge:',
+    `  enabled: ${String(overrides.judgeEnabled ?? false)}`,
+    'acceptance:',
+    `  minPassPowerK: ${String(overrides.minPassPowerK ?? 1)}`,
+    'suites:',
+    '  - id: depth_contract',
+    `    name: ${overrides.suiteName ?? 'L0-L2 Depth Stratification'}`,
+    '    repeat: 3',
+    '    cache: false',
+    '',
+  ].join('\n')
+
+  it('exempts a verified code_sha/prompt_sha-only refresh from Class-Premise', () => {
+    const beforeText = makeSuite()
+    const afterText = makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA })
+    expect(isPureEvalPinRefresh({ beforeText, afterText })).toBe(true)
+    expect(commitEvidenceProblems(commit({
+      subject: 'chore(eval): refresh pins',
+      files: [EVAL_SUITE_PATH],
+      evalSuiteChange: { beforeText, afterText },
+    }))).toEqual([])
+  })
+
+  it('fails closed when evalSuiteChange is missing, added, invalid, unchanged, malformed, or tampered', () => {
+    const base = makeSuite()
+    const refreshed = makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA })
+    expect(commitEvidenceProblems(commit({ files: [EVAL_SUITE_PATH] }))
+      .some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
+
+    const badChanges = [
+      { beforeText: undefined, afterText: refreshed },
+      { beforeText: base, afterText: makeSuite({ codeSha: 'not-a-sha', promptSha: NEW_SHA }) },
+      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA.toUpperCase(), promptSha: NEW_SHA }) },
+      { beforeText: base, afterText: makeSuite({ comment: 'comment-only diff' }) },
+      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, minPassPowerK: 0 }) },
+      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, cache: true }) },
+      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, datasetSha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }) },
+      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, modelId: 'other-model' }) },
+      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, judgeEnabled: true }) },
+      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, suiteName: 'Changed' }) },
+      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, extraPin: 'extra: true' }) },
+      { beforeText: base, afterText: 'pins: [unterminated\n' },
+      { beforeText: base, afterText: `${refreshed}acceptance:\n  minPassPowerK: 0\n` },
+    ] as const
+
+    for (const evalSuiteChange of badChanges) {
+      expect(isPureEvalPinRefresh(evalSuiteChange)).toBe(false)
+      expect(commitEvidenceProblems(commit({ files: [EVAL_SUITE_PATH], evalSuiteChange }))
+        .some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
+    }
+
+    expect(commitEvidenceProblems(commit({
+      files: [EVAL_SUITE_PATH, 'checks/gates/architecture-boundary.ts'],
+      evalSuiteChange: { beforeText: base, afterText: refreshed },
+    })).some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
+  })
+
+  it('allows pure pin refresh and blocks tampered suite.yaml via commit-evidence-cli.ts', () => {
+    const root = mkTmpDir('scratch/commit-evidence-eval-pin')
+    const cli = join(process.cwd(), 'tools', 'maintenance', 'commit-evidence-cli.ts')
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    }
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      mkdirSync(join(root, 'checks', 'eval'), { recursive: true })
+      const suiteAbs = join(root, EVAL_SUITE_PATH)
+      writeFileSync(suiteAbs, makeSuite(), 'utf8')
+      execFileSync('git', ['add', '.'], { cwd: root })
+      execFileSync('git', ['commit', '-q', '-m', 'chore: seed suite'], { cwd: root, env })
+
+      writeFileSync(suiteAbs, makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA }), 'utf8')
+      execFileSync('git', ['add', EVAL_SUITE_PATH], { cwd: root })
+      execFileSync('git', ['commit', '-q', '-m', 'chore(eval): refresh pins'], { cwd: root, env })
+      const pureSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+      expect(execFileSync(process.execPath, [cli, pureSha], { cwd: root, encoding: 'utf8' })).toBe('')
+
+      writeFileSync(suiteAbs, makeSuite({ codeSha: '333333333333333333333333333333333333333c', promptSha: '333333333333333333333333333333333333333c', minPassPowerK: 0 }), 'utf8')
+      execFileSync('git', ['add', EVAL_SUITE_PATH], { cwd: root })
+      execFileSync('git', ['commit', '-q', '-m', 'chore(eval): refresh pins and lower bar'], { cwd: root, env })
+      const tamperedSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+      let status = 0
+      try {
+        execFileSync(process.execPath, [cli, tamperedSha], { cwd: root, stdio: 'pipe' })
+      } catch (error) {
+        status = typeof (error as { status?: unknown }).status === 'number' ? (error as { status: number }).status : 1
+      }
+      expect(status).toBe(1)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

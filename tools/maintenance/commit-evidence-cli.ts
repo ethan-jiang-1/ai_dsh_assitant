@@ -14,14 +14,28 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   COMMIT_EVIDENCE_BASELINE_SHA,
+  EVAL_SUITE_PATH,
   commitEvidenceProblems,
   type CommitEvidence,
+  type EvalSuiteChange,
 } from './commit-evidence.ts'
 
 const SEPARATOR = '\u001f'
 
 function git(args: readonly string[]): string {
   return execFileSync('git', [...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+}
+
+function tryGitShow(spec: string): string | undefined {
+  try {
+    return execFileSync('git', ['show', spec], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+  } catch {
+    return undefined
+  }
 }
 
 function readCommit(sha: string): CommitEvidence {
@@ -33,7 +47,19 @@ function readCommit(sha: string): CommitEvidence {
     .split('\n')
     .map(line => line.trim())
     .filter(line => line !== '')
-  return { sha, subject: subject.trim(), files, body: rest.join(SEPARATOR) }
+  const evalSuiteChange: EvalSuiteChange | undefined = files.includes(EVAL_SUITE_PATH)
+    ? {
+      beforeText: tryGitShow(`${sha}^1:${EVAL_SUITE_PATH}`),
+      afterText: tryGitShow(`${sha}:${EVAL_SUITE_PATH}`),
+    }
+    : undefined
+  return {
+    sha,
+    subject: subject.trim(),
+    files,
+    body: rest.join(SEPARATOR),
+    ...(evalSuiteChange !== undefined ? { evalSuiteChange } : {}),
+  }
 }
 
 function isGrandfathered(sha: string): boolean {
