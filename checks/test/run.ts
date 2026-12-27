@@ -30,7 +30,6 @@ import {
 import {
   LANES,
   discover,
-  assetDisciplineGrowthProblems,
   assetDisciplineProblems,
   laneViolations,
   isDefaultRepoRoot,
@@ -39,6 +38,7 @@ import {
   type AssetDisciplineBaseline,
   type TestLane,
 } from './lanes.ts'
+import { ratchetBaselineGrowthProblems } from '../gates/ratchet-growth.ts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const TMP_ROOT = path.join(ROOT, 'runtime', 'tmp', 'vitest')
@@ -647,24 +647,35 @@ function main(): void {
       return
     }
     if (isDefaultRepoRoot(workspaceRoot, ROOT)) {
-      const baselineAt = (ref: string): AssetDisciplineBaseline | undefined => {
-        const shown = spawnSync('git', ['show', `${ref}:checks/test/asset-discipline.baseline.json`], {
+      const assetRel = 'checks/test/asset-discipline.baseline.json'
+      const currentText = fs.readFileSync(baselinePath, 'utf8')
+      const baselineAt = (
+        ref: string,
+      ): { readonly kind: 'absent' } | { readonly kind: 'ok'; readonly text: string } | { readonly kind: 'corrupt'; readonly reason: string } => {
+        const shown = spawnSync('git', ['show', `${ref}:${assetRel}`], {
           cwd: ROOT,
           encoding: 'utf8',
           maxBuffer: 8 * 1024 * 1024,
         })
-        if (shown.status !== 0 || typeof shown.stdout !== 'string') return undefined
-        try {
-          return JSON.parse(shown.stdout) as AssetDisciplineBaseline
-        } catch {
-          return undefined
+        if (shown.status !== 0 || typeof shown.stdout !== 'string') {
+          const exists = spawnSync('git', ['cat-file', '-e', `${ref}:${assetRel}`], {
+            cwd: ROOT,
+            stdio: 'ignore',
+          })
+          return exists.status === 0
+            ? { kind: 'corrupt', reason: `could not read asset-discipline baseline at ${ref}` }
+            : { kind: 'absent' }
         }
+        return { kind: 'ok', text: shown.stdout }
       }
       const head = baselineAt('HEAD')
       const parent = baselineAt('HEAD^')
       const growth = [
-        ...(head === undefined ? [] : assetDisciplineGrowthProblems(head, baseline)),
-        ...(head === undefined || parent === undefined ? [] : assetDisciplineGrowthProblems(parent, head)),
+        ...(head.kind === 'corrupt' ? [head.reason] : []),
+        ...(parent.kind === 'corrupt' ? [parent.reason] : []),
+        ...(head.kind === 'ok' ? ratchetBaselineGrowthProblems(assetRel, head.text, currentText) : []),
+        ...(head.kind === 'ok' && parent.kind === 'ok' ? ratchetBaselineGrowthProblems(assetRel, parent.text, head.text) : []),
+        ...(head.kind === 'absent' && parent.kind === 'ok' ? ratchetBaselineGrowthProblems(assetRel, parent.text, currentText) : []),
       ]
       if (growth.length > 0) {
         fail(`test asset baseline grew — only reductions are allowed:\n${growth.map(p => `  ${p}`).join('\n')}`)

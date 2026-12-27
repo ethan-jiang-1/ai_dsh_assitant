@@ -114,6 +114,23 @@ function simulateEditReplacement(current: string, args: Record<string, unknown>)
   return usesCrlfLineEndings(current) ? next.split('\n').join('\r\n') : next
 }
 
+function readExistingMemoryForCapCheck(
+  canonicalTargetPath: string,
+): { readonly status: 'ok'; readonly text: string } | { readonly status: 'skip' } {
+  const opened = openFileParentBoundary(canonicalTargetPath, 'memory target')
+  if (opened.kind === 'absent') return { status: 'ok', text: '' }
+  // fail-open-ok: preserve mutation-guard read-failure behaviour | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (opened.kind !== 'ok') return { status: 'skip' }
+  const info = opened.value.boundary.statEntry(opened.value.rel)
+  if (info.kind === 'absent') return { status: 'ok', text: '' }
+  // fail-open-ok: preserve mutation-guard read-failure behaviour | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (info.kind !== 'ok' || info.value.kind !== 'file') return { status: 'skip' }
+  const read = opened.value.boundary.readText(opened.value.rel)
+  // fail-open-ok: preserve mutation-guard read-failure behaviour | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (read.kind !== 'ok') return { status: 'skip' }
+  return { status: 'ok', text: read.value }
+}
+
 /**
  * Pure synchronous tool-mutation guard for `MEMORY.md` covering BOTH `write` AND `edit` (P2-2).
  * Reads existing file content synchronously from disk and simulates `edit` replacement before
@@ -127,27 +144,18 @@ export function checkMemoryToolMutationSync(
   if (basename(canonicalTargetPath).toUpperCase() !== 'MEMORY.MD') return undefined
   if (toolName !== 'write' && toolName !== 'edit') return undefined
 
-  let current = ''
-  const opened = openFileParentBoundary(canonicalTargetPath, 'memory target')
-  if (opened.kind === 'ok') {
-    const info = opened.value.boundary.statEntry(opened.value.rel)
-    if (info.kind === 'ok') {
-      if (info.value.kind !== 'file') return undefined
-      const read = opened.value.boundary.readText(opened.value.rel)
-      // fail-open-ok: preserve mutation-guard read-failure behaviour | owner: cabinet-core | approver: arch | expires: 2027-06-30
-      if (read.kind !== 'ok') return undefined
-      current = read.value
-    }
-  }
-
+  const existing = readExistingMemoryForCapCheck(canonicalTargetPath)
   if (toolName === 'write') {
     const content = typeof args.content === 'string' ? args.content : undefined
     if (content === undefined) return undefined
-    return checkMemoryCap(current, content, canonicalTargetPath)
+    // Full-file `write` does not depend on the previous file, so keep the cap check active even if
+    // reading the prior copy failed (using '' as baseline).
+    return checkMemoryCap(existing.status === 'ok' ? existing.text : '', content, canonicalTargetPath)
   }
 
+  if (existing.status === 'skip') return undefined
   // `edit`: simulate replacement synchronously on disk content
-  const simulated = simulateEditReplacement(current, args)
+  const simulated = simulateEditReplacement(existing.text, args)
   if (simulated === undefined) return undefined
-  return checkMemoryCap(current, simulated, canonicalTargetPath)
+  return checkMemoryCap(existing.text, simulated, canonicalTargetPath)
 }

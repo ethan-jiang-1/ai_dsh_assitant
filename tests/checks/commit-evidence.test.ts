@@ -32,8 +32,13 @@ function commit(overrides: Partial<CommitEvidence> = {}): CommitEvidence {
 describe('high-risk surfaces demand an adversarial-review record', () => {
   const highRisk: readonly (readonly [string, string])[] = [
     ['packages/dsh-smart-assistant/src/core/ifc/guard.ts', 'core-ifc'],
+    ['packages/dsh-smart-assistant/src/core/safety/fs.ts', 'core-safety'],
+    ['packages/dsh-smart-assistant/src/core/safety/atomic-write.ts', 'fs-boundary-owners'],
     ['packages/dsh-smart-assistant/src/core/knowledge/catalog.ts', 'core-knowledge'],
     ['packages/dsh-smart-assistant/src/core/verify/verification-trust.ts', 'core-verify'],
+    ['packages/dsh-smart-assistant/src/core/brain/recall.ts', 'core-brain-dream-growth'],
+    ['packages/dsh-smart-assistant/src/core/dream/schema.ts', 'core-brain-dream-growth'],
+    ['packages/dsh-smart-assistant/src/core/growth/proposals.ts', 'core-brain-dream-growth'],
     ['packages/dsh-smart-assistant/src/core/roster/matters.ts', 'core-roster-state'],
     ['packages/dsh-smart-assistant/src/core/roster/portability.ts', 'core-roster-state'],
     ['packages/dsh-smart-assistant/src/core/roster/store.ts', 'core-roster-state'],
@@ -42,7 +47,16 @@ describe('high-risk surfaces demand an adversarial-review record', () => {
     ['packages/dsh-smart-assistant/src/host/verify-tool.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/service.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/ifc-hooks.ts', 'host-core-surfaces'],
+    ['packages/dsh-smart-assistant/src/index.ts', 'host-entries-and-guards'],
+    ['packages/dsh-smart-assistant/src/roster.ts', 'host-entries-and-guards'],
+    ['packages/dsh-smart-assistant/src/host/headless-guard.ts', 'host-entries-and-guards'],
+    ['packages/dsh-smart-assistant/src/host/skill-provider.ts', 'host-entries-and-guards'],
+    ['packages/dsh-smart-assistant/src/host/inbox-watcher.ts', 'host-entries-and-guards'],
+    ['packages/dsh-smart-assistant/src/host/dispatch-settlement.ts', 'host-entries-and-guards'],
+    ['packages/dsh-smart-assistant/src/host/observability.ts', 'fs-boundary-owners'],
     ['packages/dsh-smart-assistant/src/host/host-fs-gateway.ts', 'host-fs-gateway'],
+    ['packages/dsh-smart-assistant/patches/cabinet-core.patch.yml', 'bundle-security-patches'],
+    ['packages/dsh-smart-assistant/headless.patch.yml', 'bundle-security-patches'],
     ['packages/dsh-smart-assistant/src/client/contract/api.ts', 'client-cross-surface'],
   ]
 
@@ -84,20 +98,20 @@ describe('high-risk surfaces demand an adversarial-review record', () => {
 describe('a commit that changes behaviour and re-aligns a test must name the contract', () => {
   it('flags src + tests without a Contract trailer', () => {
     const problems = commitEvidenceProblems(commit({
-      files: ['packages/dsh-smart-assistant/src/core/brain/recall.ts', 'tests/core/roster-and-rotation.spec.ts'],
+      files: ['packages/dsh-smart-assistant/src/core/roster/sources.ts', 'tests/core/roster-and-rotation.spec.ts'],
     }))
     expect(problems.some(p => p.message.includes('Contract:'))).toBe(true)
   })
 
   it('accepts src + tests with a Contract trailer', () => {
     expect(commitEvidenceProblems(commit({
-      files: ['packages/dsh-smart-assistant/src/core/brain/recall.ts', 'tests/core/roster-and-rotation.spec.ts'],
+      files: ['packages/dsh-smart-assistant/src/core/roster/sources.ts', 'tests/core/roster-and-rotation.spec.ts'],
       body: 'Contract: docs/contracts/data-model.md §seat — the new expectation is the contract\n',
     }))).toEqual([])
   })
 
   it('leaves a src-only or tests-only commit alone', () => {
-    expect(commitEvidenceProblems(commit({ files: ['packages/dsh-smart-assistant/src/core/brain/recall.ts'] }))).toEqual([])
+    expect(commitEvidenceProblems(commit({ files: ['packages/dsh-smart-assistant/src/core/roster/sources.ts'] }))).toEqual([])
     expect(commitEvidenceProblems(commit({ files: ['tests/core/roster-and-rotation.spec.ts'] }))).toEqual([])
   })
 
@@ -111,9 +125,9 @@ describe('a commit that changes behaviour and re-aligns a test must name the con
 
 describe('Hard Rule 6: multi-file code commits (>= 3 code files) require a backlog card or Card trailer', () => {
   const threeCodeFiles = [
-    'packages/dsh-smart-assistant/src/core/brain/a.ts',
-    'packages/dsh-smart-assistant/src/core/growth/b.ts',
-    'packages/dsh-smart-assistant/src/client/contract/c.ts',
+    'packages/dsh-smart-assistant/src/core/roster/sources.ts',
+    'packages/dsh-smart-assistant/src/client/contract/i18n.ts',
+    'packages/dsh-smart-assistant/src/client/contract/ids.ts',
   ]
 
   it('flags >= 3 code files with neither a backlog card edit nor a Card trailer', () => {
@@ -233,13 +247,167 @@ describe('class-breaker premise record for high-risk and gate self-scanner chang
       body: 'Adversarial-Review: reviewed\nClass-Premise:\nM1 — premise falsified; L1 restructure\n',
     })).some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
     expect(commitEvidenceProblems(commit({
-      files: ['packages/dsh-smart-assistant/src/core/brain/a.ts', 'tests/core/a.spec.ts'],
+      files: ['packages/dsh-smart-assistant/src/core/roster/sources.ts', 'tests/core/a.spec.ts'],
       body: 'Contract:\nnew clause\n',
     })).some(p => p.message.includes('Contract:'))).toBe(true)
     expect(commitEvidenceProblems(commit({
-      files: ['packages/dsh-smart-assistant/src/core/brain/a.ts', 'packages/dsh-smart-assistant/src/core/brain/b.ts', 'packages/dsh-smart-assistant/src/core/brain/c.ts'],
+      files: [
+        'packages/dsh-smart-assistant/src/core/roster/sources.ts',
+        'packages/dsh-smart-assistant/src/client/contract/i18n.ts',
+        'packages/dsh-smart-assistant/src/client/contract/ids.ts',
+      ],
       body: 'Card:\n_backlog/issues/261227-health-audit-gap-closure.md\n',
     })).some(p => p.message.includes('Card:'))).toBe(true)
+  })
+})
+
+describe('full-range monotonic ratchet baseline enforcement (Probe 2)', () => {
+  it('blocks a ratchet baseline bump buried behind a clean later commit, even with trailers', () => {
+    const root = mkTmpDir('scratch/commit-evidence-ratchet')
+    const cli = join(process.cwd(), 'tools', 'maintenance', 'commit-evidence-cli.ts')
+    const baselineRel = 'checks/gates/as-never-casts.baseline.json'
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    }
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      mkdirSync(join(root, 'checks', 'gates'), { recursive: true })
+      const absBaseline = join(root, baselineRel)
+      writeFileSync(absBaseline, JSON.stringify({}), 'utf8')
+      execFileSync('git', ['add', baselineRel], { cwd: root })
+      execFileSync('git', ['commit', '-q', '-m', 'chore: seed empty baseline'], { cwd: root, env })
+
+      const fp = 'a'.repeat(64)
+      writeFileSync(absBaseline, JSON.stringify({ 'tests/sample.ts': { [fp]: 1 } }), 'utf8')
+      execFileSync('git', ['add', baselineRel], { cwd: root })
+      execFileSync('git', ['commit', '-q', '-m', [
+        'chore: bump baseline',
+        '',
+        'Adversarial-Review: reviewed',
+        'Class-Premise: M1 — temporary waiver; L1 pending',
+      ].join('\n')], { cwd: root, env })
+      const bumpSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+
+      writeFileSync(join(root, 'README.md'), '# hello\n', 'utf8')
+      execFileSync('git', ['add', 'README.md'], { cwd: root })
+      execFileSync('git', ['commit', '-q', '-m', 'docs: later clean commit'], { cwd: root, env })
+      const laterSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+
+      // Even though HEAD only touches README.md, the CLI checking the full range rejects the buried bump.
+      let status = 0
+      let stderr = ''
+      try {
+        execFileSync(process.execPath, [cli, bumpSha, laterSha], { cwd: root, encoding: 'utf8', stdio: 'pipe' })
+      } catch (error) {
+        status = typeof (error as { status?: unknown }).status === 'number' ? (error as { status: number }).status : 1
+        const rawStderr = (error as { stderr?: unknown }).stderr
+        stderr = typeof rawStderr === 'string' ? rawStderr : Buffer.isBuffer(rawStderr) ? rawStderr.toString('utf8') : ''
+      }
+      expect(status).toBe(1)
+      expect(stderr).toContain('baseline grew')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('fails closed when a modified ratchet baseline lacks blobs or is deleted', () => {
+    const missingBlobs = commitEvidenceProblems(commit({
+      files: ['checks/gates/as-never-casts.baseline.json'],
+      body: 'Class-Premise: M1 — premise; L1 fix\n',
+    }))
+    expect(missingBlobs.some(p => p.message.includes('without before/after blobs'))).toBe(true)
+
+    const deleted = commitEvidenceProblems(commit({
+      files: ['checks/gates/as-never-casts.baseline.json'],
+      body: 'Class-Premise: M1 — premise; L1 fix\n',
+      ratchetChanges: [{
+        path: 'checks/gates/as-never-casts.baseline.json',
+        beforeText: '{}',
+        afterText: undefined,
+      }],
+    }))
+    expect(deleted.some(p => p.message.includes('deleted'))).toBe(true)
+
+    const malformedCount = commitEvidenceProblems(commit({
+      files: ['checks/gates/as-never-casts.baseline.json'],
+      body: 'Class-Premise: M1 — premise; L1 fix\n',
+      ratchetChanges: [{
+        path: 'checks/gates/as-never-casts.baseline.json',
+        beforeText: '{}',
+        afterText: JSON.stringify({ 'tests/sample.ts': { ['a'.repeat(64)]: '1' } }),
+      }],
+    }))
+    expect(malformedCount.some(p => p.message.includes('non-negative safe integer'))).toBe(true)
+  })
+
+  it('blocks git mv rename of a ratchet baseline and asset-discipline.baseline.json growth via CLI', () => {
+    const root = mkTmpDir('scratch/commit-evidence-rename')
+    const cli = join(process.cwd(), 'tools', 'maintenance', 'commit-evidence-cli.ts')
+    const baselineRel = 'checks/gates/as-never-casts.baseline.json'
+    const assetRel = 'checks/test/asset-discipline.baseline.json'
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    }
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      mkdirSync(join(root, 'checks', 'gates'), { recursive: true })
+      mkdirSync(join(root, 'checks', 'test'), { recursive: true })
+      writeFileSync(join(root, baselineRel), '{}', 'utf8')
+      writeFileSync(join(root, assetRel), JSON.stringify({ roundFiles: [], bugTitledTests: {} }), 'utf8')
+      execFileSync('git', ['add', baselineRel, assetRel], { cwd: root })
+      execFileSync('git', ['commit', '-q', '-m', 'chore: seed baselines'], { cwd: root, env })
+
+      execFileSync('git', ['mv', baselineRel, 'checks/gates/moved.json'], { cwd: root })
+      execFileSync('git', ['commit', '-q', '-m', [
+        'chore: rename baseline',
+        '',
+        'Adversarial-Review: reviewed',
+        'Class-Premise: M1 — temporary move; L1 pending',
+      ].join('\n')], { cwd: root, env })
+      const renameSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+      let renameStatus = 0
+      let renameStderr = ''
+      try {
+        execFileSync(process.execPath, [cli, renameSha], { cwd: root, encoding: 'utf8', stdio: 'pipe' })
+      } catch (error) {
+        renameStatus = typeof (error as { status?: unknown }).status === 'number' ? (error as { status: number }).status : 1
+        const rawStderr = (error as { stderr?: unknown }).stderr
+        renameStderr = typeof rawStderr === 'string' ? rawStderr : Buffer.isBuffer(rawStderr) ? rawStderr.toString('utf8') : ''
+      }
+      expect(renameStatus).toBe(1)
+      expect(renameStderr).toContain('deleted')
+
+      writeFileSync(join(root, assetRel), JSON.stringify({ roundFiles: ['tests/core/round9-new.spec.ts'], bugTitledTests: {} }), 'utf8')
+      execFileSync('git', ['add', assetRel], { cwd: root })
+      execFileSync('git', ['commit', '-q', '-m', [
+        'chore: grow asset baseline',
+        '',
+        'Adversarial-Review: reviewed',
+        'Class-Premise: M1 — temporary waiver; L1 pending',
+      ].join('\n')], { cwd: root, env })
+      const assetSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+      let assetStatus = 0
+      let assetStderr = ''
+      try {
+        execFileSync(process.execPath, [cli, assetSha], { cwd: root, encoding: 'utf8', stdio: 'pipe' })
+      } catch (error) {
+        assetStatus = typeof (error as { status?: unknown }).status === 'number' ? (error as { status: number }).status : 1
+        const rawStderr = (error as { stderr?: unknown }).stderr
+        assetStderr = typeof rawStderr === 'string' ? rawStderr : Buffer.isBuffer(rawStderr) ? rawStderr.toString('utf8') : ''
+      }
+      expect(assetStatus).toBe(1)
+      expect(assetStderr).toContain('asset-discipline baseline grew')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

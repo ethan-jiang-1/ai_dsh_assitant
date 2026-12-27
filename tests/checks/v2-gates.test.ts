@@ -617,6 +617,142 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | approver: @arch | expires: 2027-01-01').exemption)
       .toEqual({ reason: 'why', owner: '@a', approver: '@arch', expires: '2027-01-01' })
     expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | approver: @arch | expires: not-a-date').problem).toContain('expires')
+    expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | approver: @arch | expires: 2027-02-31').problem).toContain('expires')
+    expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | approver: self | expires: 2027-06-01').problem).toContain('approver')
+
+    // Probe 1 regressions: let-default overwrite, const EMPTY alias, >200d TTL, self-approval, and
+    // fail-open-ok inside a durable-write function must all be rejected loudly.
+    const letDefaultWriteBack = [
+      'function sync(r: any) {',
+      '  let rows: string[] = []',
+      "  if (r.kind === 'ok') rows = r.value",
+      '  saveRows(rows)',
+      '}',
+    ].join('\n')
+    expect(failOpenCollapseRatchetProblems({
+      sources: [{ path: file, text: letDefaultWriteBack }],
+      baseline: {},
+      today,
+    }).some(p => p.includes('collapses a read-result failure to []'))).toBe(true)
+
+    const letDefaultGuarded = [
+      'function sync(r: any) {',
+      "  if (r.kind !== 'ok' && r.kind !== 'absent') throw new Error('corrupt')",
+      '  let rows: string[] = []',
+      "  if (r.kind === 'ok') rows = r.value",
+      '  saveRows(rows)',
+      '}',
+    ].join('\n')
+    expect(failOpenCollapseRatchetProblems({
+      sources: [{ path: file, text: letDefaultGuarded }],
+      baseline: {},
+      today,
+    })).toEqual([])
+
+    const constEmptyAlias = "const EMPTY: string[] = []\nconst a = r.kind === 'ok' ? r.value : EMPTY\n"
+    expect(collectFailOpenCollapses([{ path: file, text: constEmptyAlias }], today)[0]?.empty).toBe('[]')
+
+    const shadowedNonEmpty = [
+      'const EMPTY: string[] = []',
+      'function f(r: any) {',
+      "  const EMPTY = ['a']",
+      "  return r.kind === 'ok' ? r.value : EMPTY",
+      '}',
+    ].join('\n')
+    expect(collectFailOpenCollapses([{ path: file, text: shadowedNonEmpty }], today)).toEqual([])
+
+    const tooFarTtl = "// fail-open-ok: display-only | owner: @lead | approver: @arch | expires: 2099-12-31\nconst a = r.kind === 'ok' ? r.value : []\n"
+    expect(failOpenCollapseRatchetProblems({
+      sources: [{ path: file, text: tooFarTtl }],
+      baseline: {},
+      today,
+    })[0]).toContain('exceeding maximum TTL of 200 days')
+
+    const selfApproved = "// fail-open-ok: display-only | owner: @lead | approver: self | expires: 2027-06-01\nconst a = r.kind === 'ok' ? r.value : []\n"
+    expect(failOpenCollapseRatchetProblems({
+      sources: [{ path: file, text: selfApproved }],
+      baseline: {},
+      today,
+    })[0]).toContain('approver')
+
+    const durableWriteExemption = [
+      'function persist(r: any) {',
+      '  // fail-open-ok: read-only claim | owner: @lead | approver: @arch | expires: 2027-06-01',
+      "  const rows = r.kind === 'ok' ? r.value : []",
+      '  saveLedger(rows)',
+      '}',
+    ].join('\n')
+    expect(failOpenCollapseRatchetProblems({
+      sources: [{ path: file, text: durableWriteExemption }],
+      baseline: {},
+      today,
+    })[0]).toContain('forbidden inside a function that performs a durable write')
+
+    const logOnlyGuardThenLet = [
+      'function sync(r: any) {',
+      "  if (r.kind !== 'ok') { warn('bad') }",
+      '  let rows: string[] = []',
+      "  if (r.kind === 'ok') rows = r.value",
+      '  saveRows(rows)',
+      '}',
+    ].join('\n')
+    expect(failOpenCollapseRatchetProblems({
+      sources: [{ path: file, text: logOnlyGuardThenLet }],
+      baseline: {},
+      today,
+    }).some(p => p.includes('collapses a read-result failure to []'))).toBe(true)
+
+    const durableWriteInCallback = [
+      'function persist(r: any) {',
+      '  // fail-open-ok: read-only claim | owner: @lead | approver: @arch | expires: 2027-06-01',
+      "  const rows = r.kind === 'ok' ? r.value : []",
+      '  withLock(() => saveLedger(rows))',
+      '}',
+    ].join('\n')
+    expect(failOpenCollapseRatchetProblems({
+      sources: [{ path: file, text: durableWriteInCallback }],
+      baseline: {},
+      today,
+    })[0]).toContain('forbidden inside a function that performs a durable write')
+
+    // Additional adversarial counterexamples (S1 review P1-2, P1-3, P2-8):
+    const extraCollapses = [
+      // Nested if inside unguarded outer if (previously skipped by innerHandlesSameVar)
+      "function f(r1: any, r2: any) { if (r2.kind !== 'ok') return; let rows: string[] = []; if (r1.kind === 'ok') { if (r2.kind === 'ok') rows = r2.value }; saveRows(rows) }",
+      // switch / do / closure inheriting outer let-default
+      "function f(m: string, r: any) { let rows: string[] = []; switch (m) { case 'a': if (r.kind === 'ok') rows = r.value; break }; saveRows(rows) }",
+      "function f(r: any) { let rows: string[] = []; do { if (r.kind === 'ok') rows = r.value } while (false); saveRows(rows) }",
+      "function f(r: any) { let rows: string[] = []; withLock(() => { if (r.kind === 'ok') rows = r.value }); saveRows(rows) }",
+      // Non-exiting if/else must NOT mark `r` guarded
+      "function f(r: any) { let rows: string[] = []; if (r.kind === 'ok') {} else { warn('x') }; if (r.kind === 'ok') rows = r.value; saveRows(rows) }",
+      // Shadowed parameter `r` inside closure must clear outer `guarded`
+      "function f(r: any) { if (r.kind !== 'ok') return; let rows: string[] = []; withLock((r: any) => { if (r.kind === 'ok') rows = r.value }); saveRows(rows) }",
+      // Inline closure inside a `let` initializer must still be scanned
+      "function f(r: any) { let rows: string[] = []; let fn = () => { if (r.kind === 'ok') rows = r.value }; fn(); saveRows(rows) }",
+    ]
+    for (const snippet of extraCollapses) {
+      expect(
+        failOpenCollapseRatchetProblems({ sources: [{ path: file, text: snippet }], baseline: {}, today })
+          .some(p => p.includes('collapses a read-result failure to []')),
+        snippet,
+      ).toBe(true)
+    }
+
+    const boundedWriteFn = [
+      'function persist(r: any) {',
+      '  // fail-open-ok: read-only claim | owner: @lead | approver: @arch | expires: 2027-06-01',
+      "  const rows = r.kind === 'ok' ? r.value : []",
+      "  writeBoundedTextOrThrow('/tmp', 'x.json', JSON.stringify(rows))",
+      '}',
+    ].join('\n')
+    expect(failOpenCollapseRatchetProblems({
+      sources: [{ path: file, text: boundedWriteFn }],
+      baseline: {},
+      today,
+    })[0]).toContain('forbidden inside a function that performs a durable write')
+
+    expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | approver: @self | expires: 2027-06-01').problem).toContain('approver')
+    expect(parseFailOpenExemption('fail-open-ok: why | owner: alice | approver: alice | expires: 2027-06-01').problem).toContain('differ from owner')
   })
 
   it('gen-fail-open-baseline refuses to launder an expired exemption into the baseline (BUG-1064)', () => {
@@ -1715,10 +1851,18 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
       testSources: [
         { path: 'tests/host/bad1.spec.ts', text: 'interface FakeAgent { id: string }\nconst a = makeFakeAgent(\'x\')\n' },
         { path: 'tests/host/bad2.spec.ts', text: 'ctx.provide(\'tools\', {})\nctx2.provide(\'agents\', {})\nctx.provide(\'systemPrompt\', {})\n' },
+        { path: 'tests/host/bad3.spec.ts', text: "const host = ctx; host.provide('sessionController', {})\n" },
+        { path: 'tests/host/bad4.spec.ts', text: "getCtx()['provide']('workspaceRegistry', {})\n" },
+        { path: 'tests/host/bad5.spec.ts', text: "import * as h from './h'\nh.makeFakeAgent('x')\n" },
+        { path: 'tests/host/bad6.spec.ts', text: "const SVC = 'tools'\nctx.provide(SVC, {})\n" },
       ],
     })
     expect(mockProblems.some(p => p.includes('FakeAgent/makeFakeAgent'))).toBe(true)
     expect(mockProblems.some(p => p.includes("ctx.provide('tools'|'agents'|'systemPrompt'"))).toBe(true)
+    expect(mockProblems.some(p => p.startsWith('tests/host/bad3.spec.ts:'))).toBe(true)
+    expect(mockProblems.some(p => p.startsWith('tests/host/bad4.spec.ts:'))).toBe(true)
+    expect(mockProblems.some(p => p.startsWith('tests/host/bad5.spec.ts:') && p.includes('FakeAgent/makeFakeAgent'))).toBe(true)
+    expect(mockProblems.some(p => p.startsWith('tests/host/bad6.spec.ts:') && p.includes("ctx.provide('tools'"))).toBe(true)
 
     // 2. Gate 6: tsconfig.scripts.json zero exclude
     const tsxExcludeProblems = runtimeTsconfigProblems({
@@ -2771,6 +2915,17 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
     expect(badDateMeta.some(p => p.includes('_meta.owner'))).toBe(true)
     expect(badDateMeta.some(p => p.includes('_meta.approver'))).toBe(true)
     expect(badDateMeta.some(p => p.includes('_meta.expires'))).toBe(true)
+
+    const selfAndLongTtl = unknownCastRatchetProblems({
+      files: baselineFile,
+      baseline: {
+        _meta: { reason: 'Legacy debt', owner: 'team', approver: 'self', expires: '2099-12-31' },
+        ...matchingBaseline,
+      },
+      today: '2026-12-24',
+    })
+    expect(selfAndLongTtl.some(p => p.includes('_meta.approver'))).toBe(true)
+    expect(selfAndLongTtl.some(p => p.includes('exceeds maximum TTL of 200 days'))).toBe(true)
 
     const badToday = unknownCastRatchetProblems({
       files: baselineFile,

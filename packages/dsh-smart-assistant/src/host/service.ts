@@ -325,17 +325,17 @@ export class CabinetHostService extends Service {
     // otherwise a panel relocation is silently reverted on the next launch/commit.
     const deskHint = resolve((typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : undefined)
       ?? config.deskDir ?? envDesk ?? join(this.dataDir, 'desk'))
-    let profileDirs: string[] = []
-    const dshHomeBoundary = openExistingBoundaryOrAbsent(this.dshHome, 'DSH home')
+    const dshHomeRes = openExistingBoundaryOrAbsent(this.dshHome, 'DSH home')
+    // fail-open-ok: read-only pack search hint; dataDir checked sep | owner: cabinet-host | approver: arch | expires: 2027-06-30
+    const dshHomeBoundary = dshHomeRes.kind === 'ok' ? dshHomeRes.value : undefined
     const profilesRel = asRelativePath('profiles')
-    if (dshHomeBoundary.kind === 'ok' && profilesRel.kind === 'ok') {
-      const listed = readValueOrUndefined(dshHomeBoundary.value.listEntries(profilesRel.value))
-      if (listed !== undefined) {
-        profileDirs = listed
-          .filter(entry => entry.kind === 'directory')
-          .map(entry => join(this.dshHome, 'profiles', entry.name))
-      }
-    }
+    if (profilesRel.kind !== 'ok') throw new Error(profilesRel.reason)
+    const listedProfiles = dshHomeBoundary !== undefined
+      ? readValueOrUndefined(dshHomeBoundary.listEntries(profilesRel.value))
+      : undefined
+    const profileDirs = (listedProfiles ?? [])
+      .filter(entry => entry.kind === 'directory')
+      .map(entry => join(this.dshHome, 'profiles', entry.name))
     const resolvedPack = resolveBlueprintPackLocation({
       packageDir: this.packageDir,
       dshHome: this.dshHome,

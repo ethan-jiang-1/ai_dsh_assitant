@@ -228,6 +228,9 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     expect(config).toMatch(/\n\s*unstubGlobals:\s*true,/)
     expect(config).toMatch(/\n\s*unstubEnvs:\s*true,/)
     expect(config).toMatch(/\n\s*maxWorkers:\s*vitestWorkerBudget\(\),/)
+    // docs/testing.md §八: vitest.config.ts must never introduce a positive global retry/retries count.
+    const configNoComments = config.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gmu, '')
+    expect(configNoComments).not.toMatch(/['"]?retr(?:y|ies)['"]?\s*:\s*(?:[1-9]\d*|\{[^}]*\bcount\s*:\s*[1-9]\d*)/u)
   })
 
   it('blocks empty/RegExp.test-only and .skip suites in real subprocess runs, and supports --quiet backpressure', () => {

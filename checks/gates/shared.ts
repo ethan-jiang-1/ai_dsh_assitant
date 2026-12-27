@@ -258,13 +258,28 @@ export interface RatchetEntryApproval {
   readonly expires: string
 }
 
-const META_PLACEHOLDER_RE = /^(?:tbd|todo|n\/a|none|unknown|无|待定|不适用|-+)$/iu
+const META_PLACEHOLDER_RE = /^(?:@?(?:tbd|todo|n\/a|none|unknown|self|me|agent|auto|bot|author)(?:[-_].*)?|无|待定|不适用|-+)$/iu
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u
 
-function isValidIsoCalendarDate(value: string): boolean {
+/** Maximum TTL (in calendar days) allowed on any ratchet baseline or `fail-open-ok` exemption. */
+export const MAX_EXEMPTION_TTL_DAYS = 200
+
+/** True when a governance metadata string is empty or a placeholder/self-approval token. */
+export function isPlaceholderMetaValue(value: string): boolean {
+  const trimmed = value.trim()
+  return trimmed === '' || META_PLACEHOLDER_RE.test(trimmed)
+}
+
+/** True when `value` is a real calendar date formatted as `YYYY-MM-DD`. */
+export function isValidIsoCalendarDate(value: string): boolean {
   if (!ISO_DATE_RE.test(value)) return false
   const parsed = new Date(`${value}T00:00:00Z`)
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
+/** Signed whole-day difference `toDate - fromDate` for validated ISO `YYYY-MM-DD` strings. */
+export function daysBetweenIsoDates(fromDate: string, toDate: string): number {
+  return Math.round((Date.parse(`${toDate}T00:00:00Z`) - Date.parse(`${fromDate}T00:00:00Z`)) / 86_400_000)
 }
 
 function validateRatchetMetaRecord(input: {
@@ -288,15 +303,29 @@ function validateRatchetMetaRecord(input: {
   const problems: string[] = []
   for (const field of fields) {
     const raw = rec[field]
-    if (typeof raw !== 'string' || raw.trim() === '' || META_PLACEHOLDER_RE.test(raw.trim())) {
+    if (typeof raw !== 'string' || isPlaceholderMetaValue(raw)) {
       problems.push(`${label}: ${fieldPrefix}${field} must be a non-empty real value (not blank or placeholder)`)
     }
+  }
+  if (
+    typeof rec.owner === 'string'
+    && typeof rec.approver === 'string'
+    && !isPlaceholderMetaValue(rec.owner)
+    && !isPlaceholderMetaValue(rec.approver)
+    && rec.owner.trim().replace(/^@+/u, '').toLowerCase() === rec.approver.trim().replace(/^@+/u, '').toLowerCase()
+  ) {
+    problems.push(`${label}: ${fieldPrefix}approver must differ from ${fieldPrefix}owner (no self-approval)`)
   }
   const expires = rec.expires
   if (typeof expires !== 'string' || !isValidIsoCalendarDate(expires)) {
     problems.push(`${label}: ${expiresLabel} must be a valid calendar date in YYYY-MM-DD format`)
   } else if (expires < today) {
     problems.push(`${label}: ${expired(expires, today)}`)
+  } else if (daysBetweenIsoDates(today, expires) > MAX_EXEMPTION_TTL_DAYS) {
+    problems.push(
+      `${label}: ${expiresLabel} (${expires}) exceeds maximum TTL of ${MAX_EXEMPTION_TTL_DAYS} days from ${today} — `
+      + 'set a shorter review window or retire the exemption',
+    )
   }
   return problems
 }

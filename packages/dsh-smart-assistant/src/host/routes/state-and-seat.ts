@@ -366,10 +366,10 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   if (loadedMatters.kind === 'ok') host.reloadMattersAndBindings()
   const loadedConflicts = loadConflicts(host.dataDir)
   const conflictsError = loadedConflicts.kind !== 'ok'
-  let conflicts: readonly MemoryConflict[] = []
-  // Read-only state projection: the error bit below is part of the response; write routes
+  // Read-only state projection: the error bit above is part of the response; write routes
   // re-read and reject corrupt ledgers with 409.
-  if (loadedConflicts.kind === 'ok') conflicts = loadedConflicts.value
+  // fail-open-ok: read-only state; writes return 409 | owner: cabinet-host | approver: arch | expires: 2027-06-30
+  const conflicts: readonly MemoryConflict[] = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
   const deliverables = listDeliverableBundles(host.dataDir, host.deskDir, manifest.seats, ctx)
   roster.scanInboxNow()

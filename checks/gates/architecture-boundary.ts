@@ -12,7 +12,11 @@ import { existsSync } from 'node:fs'
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import {
+  daysBetweenIsoDates,
   guardDirectExecution,
+  isPlaceholderMetaValue,
+  isValidIsoCalendarDate,
+  MAX_EXEMPTION_TTL_DAYS,
   parseCordisYaml,
   parseCordisYamlWithJsMarkers,
   stripCodeComments,
@@ -22,6 +26,8 @@ import {
   type RatchetEntryApproval,
   type SourceFileInput,
 } from './shared.ts'
+import { FS_BOUNDARY_OWNERS } from './boundary-owners.ts'
+export { fingerprintRatchetGrowthProblems } from './ratchet-growth.ts'
 import { collectCordisRows } from './composition.ts'
 import { TIER_FORBIDDEN_PLUGIN_SLUGS } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
 
@@ -823,8 +829,16 @@ const ALLOWED_LEGACY_HOST_MOCK_FILES = new Set([
   'tests/host/matter-reconcile-and-routine-rmw.spec.ts',
 ])
 
+const FORBIDDEN_ALWAYS_MOCK_SERVICES = new Set(['tools', 'agents', 'systemPrompt'])
+const FORBIDDEN_CLIENT_UNIT_MOCK_SERVICES = new Set(['sessions', 'remote', 'modelDirectories'])
+const FORBIDDEN_LEGACY_HOST_MOCK_SERVICES = new Set([
+  'sessionController', 'workspaceRegistry', 'schedule', 'connection', 'sessionQuery',
+])
+
 /**
  * Gate 2 (anti-drift guard): forbid retired private brittle mocks across `tests/`.
+ * Uses the TypeScript AST so aliased context receivers (e.g. `const host = ctx; host.provide(...)`)
+ * and bracket calls (`ctx['provide'](...)`) cannot slip past a `ctx.provide` regex.
  */
 export function privateMockRegressionProblems(input: { testSources: readonly SourceFileInput[] }): string[] {
   const problems: string[] = []
@@ -832,23 +846,68 @@ export function privateMockRegressionProblems(input: { testSources: readonly Sou
     const norm = file.path.replaceAll('\\', '/')
     // The gate self-test suite embeds forbidden snippet strings as negative-control fixtures.
     if (norm === 'tests/checks/v2-gates.test.ts') continue
-    const code = stripCodeComments(file.text)
-    if (/\bmakeFakeAgent\b|\binterface\s+FakeAgent\b/.test(code)) {
-      problems.push(`${file.path}: forbids private FakeAgent/makeFakeAgent stand-in — use createRealCabinetHarness / mountAgentLoopTestDependencies (docs/testing.md)`)
+    const sf = ts.createSourceFile(norm, file.text, ts.ScriptTarget.Latest, true, scriptKindFor(norm))
+    const constStrings = new Map<string, string>()
+    const collectConstStrings = (n: ts.Node): void => {
+      if (
+        ts.isVariableDeclaration(n)
+        && ts.isIdentifier(n.name)
+        && n.initializer !== undefined
+        && ts.isVariableDeclarationList(n.parent)
+        && (n.parent.flags & ts.NodeFlags.Const) !== 0
+      ) {
+        const val = stringLiteralValue(n.initializer)
+        if (val !== undefined) constStrings.set(n.name.text, val)
+      }
+      ts.forEachChild(n, collectConstStrings)
     }
-    if (/\bctx\d*\s*\.\s*provide\s*\(\s*['"](?:tools|agents|systemPrompt)['"]/.test(code)) {
-      problems.push(`${file.path}: forbids private ctx.provide('tools'|'agents'|'systemPrompt', ...) stand-in — mount real DSH services via mountAgentLoopTestDependencies`)
-    }
+    collectConstStrings(sf)
     const isClientUnitTest = norm.startsWith('tests/client/') && !norm.endsWith('/slot-runtime-integration.spec.ts') && !norm.includes('/helpers/')
-    if (isClientUnitTest && /\bctx\d*\s*\.\s*provide\s*\(\s*['"](?:sessions|remote|modelDirectories)['"]/.test(code)) {
-      problems.push(`${file.path}: forbids ad-hoc ctx.provide('sessions'|'remote'|'modelDirectories', ...) in client unit tests — use dsh-client-contract-harness in slot-runtime-integration.spec.ts (Slice 4)`)
+    const checkLegacyHostMock = !ALLOWED_LEGACY_HOST_MOCK_FILES.has(norm)
+    let reportedFakeAgent = false
+    let reportedCoreMock = false
+    let reportedClientMock = false
+    let reportedLegacyHostMock = false
+
+    const visit = (node: ts.Node): void => {
+      if (!reportedFakeAgent) {
+        if (ts.isInterfaceDeclaration(node) && node.name.text === 'FakeAgent') {
+          reportedFakeAgent = true
+          problems.push(`${file.path}: forbids private FakeAgent/makeFakeAgent stand-in — use createRealCabinetHarness / mountAgentLoopTestDependencies (docs/testing.md)`)
+        } else if (ts.isIdentifier(node) && node.text === 'makeFakeAgent') {
+          if (!(ts.isPropertyAssignment(node.parent) && node.parent.name === node)) {
+            reportedFakeAgent = true
+            problems.push(`${file.path}: forbids private FakeAgent/makeFakeAgent stand-in — use createRealCabinetHarness / mountAgentLoopTestDependencies (docs/testing.md)`)
+          }
+        }
+      }
+
+      if (ts.isCallExpression(node)) {
+        const callee = unwrapParens(node.expression)
+        const isProvideCall = (ts.isPropertyAccessExpression(callee) && callee.name.text === 'provide')
+          || (ts.isElementAccessExpression(callee) && stringLiteralValue(callee.argumentExpression) === 'provide')
+        if (isProvideCall && node.arguments.length >= 1) {
+          const arg0 = unwrapParens(node.arguments[0]!)
+          const serviceName = stringLiteralValue(arg0) ?? (ts.isIdentifier(arg0) ? constStrings.get(arg0.text) : undefined)
+          if (serviceName !== undefined) {
+            if (!reportedCoreMock && FORBIDDEN_ALWAYS_MOCK_SERVICES.has(serviceName)) {
+              reportedCoreMock = true
+              problems.push(`${file.path}: forbids private ctx.provide('tools'|'agents'|'systemPrompt', ...) stand-in — mount real DSH services via mountAgentLoopTestDependencies`)
+            }
+            if (isClientUnitTest && !reportedClientMock && FORBIDDEN_CLIENT_UNIT_MOCK_SERVICES.has(serviceName)) {
+              reportedClientMock = true
+              problems.push(`${file.path}: forbids ad-hoc ctx.provide('sessions'|'remote'|'modelDirectories', ...) in client unit tests — use dsh-client-contract-harness in slot-runtime-integration.spec.ts (Slice 4)`)
+            }
+            if (checkLegacyHostMock && !reportedLegacyHostMock && FORBIDDEN_LEGACY_HOST_MOCK_SERVICES.has(serviceName)) {
+              reportedLegacyHostMock = true
+              problems.push(`${file.path}: forbids new hand-mocked ctx.provide('sessionController'|'workspaceRegistry'|'schedule'|'connection'|'sessionQuery', ...) — mount real DSH services instead`)
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit)
     }
-    const legacyHostProvideRe = new RegExp(
-      '\\bctx\\d*\\s*\\.\\s*provide\\s*\\(\\s*[\'"](?:sessionController|workspaceRegistry|schedule|connection|sessionQuery)[\'"]',
-    )
-    if (!ALLOWED_LEGACY_HOST_MOCK_FILES.has(norm) && legacyHostProvideRe.test(code)) {
-      problems.push(`${file.path}: forbids new hand-mocked ctx.provide('sessionController'|'workspaceRegistry'|'schedule'|'connection'|'sessionQuery', ...) — mount real DSH services instead`)
-    }
+    visit(sf)
   }
   return problems
 }
@@ -939,21 +998,9 @@ export function hostFsGatewayProblems(input: { hostSources: readonly SourceFileI
 }
 
 /**
- * The modules that own a boundary and may therefore import `node:fs` / `node:fs/promises`
- * directly. Everything else must reach the filesystem through `SafeBoundaryFs` /
- * `host-fs-gateway.ts`, so a symlink escape or containment check can never be skipped by a
- * caller that rolled its own read.
- *
- * Paths are relative to `packages/dsh-smart-assistant/src/`, POSIX separators.
+ * Boundary owner list lives in `./boundary-owners.ts` so `commit-evidence.ts` shares the same
+ * single source of truth without importing `typescript`.
  */
-const FS_BOUNDARY_OWNERS: readonly string[] = [
-  'core/safety/fs.ts',
-  'core/safety/atomic-write.ts',
-  'core/ifc/paths.ts',
-  'core/ifc/audit.ts',
-  'host/host-fs-gateway.ts',
-  'host/observability.ts',
-]
 
 /** A `node:fs` / `node:fs/promises` module specifier, without matching `node:fs-extra` & friends. */
 function isNodeFsSpecifier(specifier: string): boolean {
@@ -1244,6 +1291,8 @@ export interface FailOpenCollapse {
   readonly exemption: FailOpenExemption | undefined
   /** Why the exemption is rejected, when one is present but malformed or expired. */
   readonly exemptionProblem: string | undefined
+  /** True when the enclosing function performs a durable write (`save*`/`writeText`/`writeBytes`/etc.). */
+  readonly inDurableWriteFunction?: boolean
 }
 
 /** A parsed `// fail-open-ok: <reason> | owner: <who> | approver: <who> | expires: <YYYY-MM-DD>` directive. */
@@ -1254,8 +1303,51 @@ export interface FailOpenExemption {
   readonly expires: string
 }
 
-/** Literal spellings that mean "nothing here" in a failure branch. */
-function emptyBranchText(expr: ts.Expression): string | undefined {
+const DURABLE_WRITE_CALL_RE = new RegExp(
+  '^(?:writeText|writeTextSync|writeBytes|writeBytesSync|writeFile|writeFileSync|'
+  + 'writeBoundedTextOrThrow|atomicWriteFileSync|writeJson\\w*|writeYaml\\w*|persist[A-Z]\\w*|'
+  + 'unlink(?:Sync)?|rename(?:Sync)?|appendFile|appendFileSync|'
+  + 'save[A-Z]\\w*|commit[A-Z]\\w*|replace(?!All\\b)[A-Z]\\w*|append(?!Child\\b)[A-Z]\\w*)$',
+  'u',
+)
+
+function enclosingFunctionHasDurableWrite(node: ts.Node): boolean {
+  let scope: ts.Node | undefined = node.parent
+  let nearestFn: ts.Node | undefined
+  while (scope !== undefined && !ts.isSourceFile(scope)) {
+    if (ts.isFunctionLike(scope)) {
+      nearestFn = scope
+      if (!ts.isArrowFunction(scope) && !ts.isFunctionExpression(scope)) break
+    }
+    scope = scope.parent
+  }
+  const root = nearestFn
+  if (root === undefined) return false
+  let found = false
+  const visit = (cur: ts.Node): void => {
+    if (found) return
+    if (ts.isCallExpression(cur)) {
+      const callee = unwrapParens(cur.expression)
+      const name = ts.isIdentifier(callee)
+        ? callee.text
+        : ts.isPropertyAccessExpression(callee)
+          ? callee.name.text
+          : ts.isElementAccessExpression(callee)
+            ? stringLiteralValue(callee.argumentExpression)
+            : undefined
+      if (name !== undefined && DURABLE_WRITE_CALL_RE.test(name)) {
+        found = true
+        return
+      }
+    }
+    ts.forEachChild(cur, visit)
+  }
+  visit(root)
+  return found
+}
+
+/** Literal spellings that mean "nothing here" in a failure branch, including local `const` aliases. */
+function emptyBranchText(expr: ts.Expression, emptyAliases?: ReadonlyMap<string, string>): string | undefined {
   let unwrapped = unwrapParens(expr)
   // `[] as string[]`, `[] satisfies T`, `[]!` and `<T>[]` are the same empty value as `[]`
   // (BUG-1066). Strip the assertion wrappers before reading the literal.
@@ -1271,6 +1363,10 @@ function emptyBranchText(expr: ts.Expression): string | undefined {
     }
     break
   }
+  if (ts.isIdentifier(unwrapped) && emptyAliases !== undefined) {
+    const aliased = emptyAliases.get(unwrapped.text)
+    if (aliased !== undefined) return aliased
+  }
   if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
     return unwrapped.text === '' ? "''" : undefined
   }
@@ -1278,6 +1374,55 @@ function emptyBranchText(expr: ts.Expression): string | undefined {
   if (text === '[]' || text === '{}' || text === 'undefined' || text === 'null') return text
   if (/^new (?:Map|Set)\(\)$/.test(text)) return text
   return undefined
+}
+
+/** Build a per-node lookup for single-assignment `const` bindings initialized to empty literals. */
+function buildEmptyConstScopeMap(sf: ts.SourceFile): Map<ts.Node, ReadonlyMap<string, string>> {
+  const scopeByNode = new Map<ts.Node, ReadonlyMap<string, string>>()
+  const register = (node: ts.Node, inherited: ReadonlyMap<string, string>): void => {
+    let current = inherited
+    const extend = (name: string, value: string | undefined): void => {
+      const next = new Map(current)
+      if (value === undefined) next.delete(name)
+      else next.set(name, value)
+      current = next
+    }
+    if (ts.isFunctionLike(node)) {
+      for (const param of node.parameters) {
+        for (const id of bindingNames(param.name)) extend(id, undefined)
+      }
+    }
+    if (ts.isBlock(node) || ts.isSourceFile(node) || ts.isCaseClause(node)) {
+      for (const stmt of node.statements) {
+        if (ts.isFunctionDeclaration(stmt) && stmt.name !== undefined) extend(stmt.name.text, undefined)
+        else if (ts.isClassDeclaration(stmt) && stmt.name !== undefined) extend(stmt.name.text, undefined)
+        else if (ts.isImportDeclaration(stmt) && stmt.importClause !== undefined) {
+          if (stmt.importClause.name !== undefined) extend(stmt.importClause.name.text, undefined)
+          const bindings = stmt.importClause.namedBindings
+          if (bindings !== undefined) {
+            if (ts.isNamespaceImport(bindings)) extend(bindings.name.text, undefined)
+            else {
+              for (const el of bindings.elements) extend(el.name.text, undefined)
+            }
+          }
+        }
+        if (!ts.isVariableStatement(stmt)) continue
+        const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0
+        for (const decl of stmt.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name)) {
+            const empty = isConst && decl.initializer !== undefined ? emptyBranchText(decl.initializer, current) : undefined
+            extend(decl.name.text, empty)
+          } else {
+            for (const id of bindingNames(decl.name)) extend(id, undefined)
+          }
+        }
+      }
+    }
+    scopeByNode.set(node, current)
+    ts.forEachChild(node, (child) => { register(child, current) })
+  }
+  register(sf, new Map())
+  return scopeByNode
 }
 
 function isKindPropertyAccess(expr: ts.Expression): boolean {
@@ -1419,6 +1564,7 @@ function isEnclosingVoidFunction(node: ts.Node): boolean {
 function returnedEmptiesInStatement(
   stmt: ts.Statement,
   kindAliases: ReadonlySet<string> = new Set(),
+  emptyScopes?: ReadonlyMap<ts.Node, ReadonlyMap<string, string>>,
 ): readonly { readonly empty: string; readonly returnNode: ts.ReturnStatement }[] {
   const hits: Array<{ readonly empty: string; readonly returnNode: ts.ReturnStatement }> = []
   const walk = (node: ts.Node): void => {
@@ -1427,11 +1573,12 @@ function returnedEmptiesInStatement(
       if (node.expression === undefined) {
         if (!isEnclosingVoidFunction(node)) hits.push({ empty: 'undefined', returnNode: node })
       } else {
-        const empty = emptyBranchText(node.expression)
+        const aliases = emptyScopes?.get(node.expression) ?? emptyScopes?.get(node)
+        const empty = emptyBranchText(node.expression, aliases)
         if (empty !== undefined) {
           hits.push({ empty, returnNode: node })
         } else {
-          const conditionalEmpty = emptyConditionalFailure(node.expression, kindAliases)
+          const conditionalEmpty = emptyConditionalFailure(node.expression, kindAliases, aliases)
           if (conditionalEmpty !== undefined) hits.push({ empty: conditionalEmpty, returnNode: node })
         }
       }
@@ -1443,7 +1590,11 @@ function returnedEmptiesInStatement(
   return hits
 }
 
-function emptyConditionalFailure(expr: ts.Expression, kindAliases: ReadonlySet<string>): string | undefined {
+function emptyConditionalFailure(
+  expr: ts.Expression,
+  kindAliases: ReadonlySet<string>,
+  emptyAliases?: ReadonlyMap<string, string>,
+): string | undefined {
   const cur = unwrapParens(expr)
   if (!ts.isConditionalExpression(cur)) return undefined
   const comparison = kindComparison(cur.condition, kindAliases)
@@ -1451,7 +1602,7 @@ function emptyConditionalFailure(expr: ts.Expression, kindAliases: ReadonlySet<s
   const failureBranch = comparison.value === 'ok'
     ? (comparison.op === '===' ? cur.whenFalse : cur.whenTrue)
     : (comparison.op === '===' ? cur.whenTrue : cur.whenFalse)
-  return emptyBranchText(failureBranch)
+  return emptyBranchText(failureBranch, emptyAliases)
 }
 
 function readFailOpenExemption(
@@ -1464,8 +1615,17 @@ function readFailOpenExemption(
     if (candidate === undefined || !candidate.includes('fail-open-ok')) continue
     const parsed = parseFailOpenExemption(candidate.slice(candidate.indexOf('fail-open-ok')))
     if (parsed.exemption !== undefined) {
+      if (!isValidIsoCalendarDate(today)) {
+        return { exemptionProblem: `invalid comparison date "${today}" — expected YYYY-MM-DD` }
+      }
       if (parsed.exemption.expires < today) {
         return { exemptionProblem: `\`fail-open-ok\` expired on ${parsed.exemption.expires} — renew it or collapse no longer` }
+      }
+      if (daysBetweenIsoDates(today, parsed.exemption.expires) > MAX_EXEMPTION_TTL_DAYS) {
+        return {
+          exemptionProblem:
+            `\`fail-open-ok\` expires on ${parsed.exemption.expires}, exceeding maximum TTL of ${MAX_EXEMPTION_TTL_DAYS} days from ${today}`,
+        }
       }
       return { exemption: parsed.exemption }
     }
@@ -1490,14 +1650,83 @@ export function parseFailOpenExemption(body: string): { readonly exemption?: Fai
     }
   }
   const [, reason, owner, approver, expires] = match
-  if (reason === undefined || reason.trim() === '') return { problem: '`fail-open-ok` is missing a reason' }
-  if (owner === undefined || owner.trim() === '') return { problem: '`fail-open-ok` is missing an owner' }
-  if (approver === undefined || approver.trim() === '') return { problem: '`fail-open-ok` is missing an approver' }
-  if (expires === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(expires)) {
-    return { problem: '`fail-open-ok` needs an `expires: YYYY-MM-DD` date' }
+  if (reason === undefined || isPlaceholderMetaValue(reason)) return { problem: '`fail-open-ok` is missing a real reason' }
+  if (owner === undefined || isPlaceholderMetaValue(owner)) return { problem: '`fail-open-ok` owner must be a non-empty real value (not blank or placeholder)' }
+  if (approver === undefined || isPlaceholderMetaValue(approver)) return { problem: '`fail-open-ok` approver must be a non-empty real value (not blank or placeholder)' }
+  if (owner.trim().replace(/^@+/u, '').toLowerCase() === approver.trim().replace(/^@+/u, '').toLowerCase()) {
+    return { problem: '`fail-open-ok` approver must differ from owner (no self-approval)' }
   }
-  if (Number.isNaN(Date.parse(`${expires}T00:00:00Z`))) return { problem: `\`fail-open-ok\` has an unparseable expires date: ${expires}` }
+  if (expires === undefined || !isValidIsoCalendarDate(expires)) {
+    return { problem: '`fail-open-ok` needs a valid calendar `expires: YYYY-MM-DD` date' }
+  }
   return { exemption: { reason: reason.trim(), owner: owner.trim(), approver: approver.trim(), expires } }
+}
+
+/** Return the receiver expression text (`r` from `r.kind === 'ok'`) when determinable. */
+function readResultSubjectText(
+  condition: ts.Expression,
+  kindAliasToSubject: ReadonlyMap<string, string>,
+): string | undefined {
+  const cur = unwrapParens(condition)
+  if (ts.isPrefixUnaryExpression(cur) && cur.operator === ts.SyntaxKind.ExclamationToken) {
+    return readResultSubjectText(cur.operand, kindAliasToSubject)
+  }
+  if (!ts.isBinaryExpression(cur)) return undefined
+  const checkSide = (side: ts.Expression): string | undefined => {
+    const inner = unwrapParens(side)
+    if (ts.isPropertyAccessExpression(inner) && inner.name.text === 'kind') return inner.expression.getText()
+    if (ts.isIdentifier(inner)) return kindAliasToSubject.get(inner.text)
+    return undefined
+  }
+  if (
+    cur.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+    || cur.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+    || cur.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken
+    || cur.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken
+  ) {
+    return checkSide(cur.left) ?? checkSide(cur.right)
+  }
+  return readResultSubjectText(cur.left, kindAliasToSubject) ?? readResultSubjectText(cur.right, kindAliasToSubject)
+}
+
+function collectKindAliasSubjects(sf: ts.SourceFile): Map<string, string> {
+  const map = new Map<string, string>()
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
+      const init = unwrapParens(node.initializer)
+      if (ts.isObjectBindingPattern(node.name)) {
+        for (const element of node.name.elements) {
+          const prop = element.propertyName
+          const isKind = prop === undefined
+            ? ts.isIdentifier(element.name) && element.name.text === 'kind'
+            : ts.isIdentifier(prop) && prop.text === 'kind'
+          if (isKind && ts.isIdentifier(element.name)) map.set(element.name.text, init.getText())
+        }
+      } else if (ts.isIdentifier(node.name) && isKindPropertyAccess(init) && ts.isPropertyAccessExpression(init)) {
+        map.set(node.name.text, init.expression.getText())
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return map
+}
+
+function collectAssignedIdentifiers(stmt: ts.Statement): Set<string> {
+  const assigned = new Set<string>()
+  const walk = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node)) return
+    if (
+      ts.isBinaryExpression(node)
+      && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      && ts.isIdentifier(node.left)
+    ) {
+      assigned.add(node.left.text)
+    }
+    ts.forEachChild(node, walk)
+  }
+  walk(stmt)
+  return assigned
 }
 
 /**
@@ -1517,7 +1746,10 @@ export function collectFailOpenCollapses(
     const lines = file.text.split('\n')
     const sf = ts.createSourceFile(norm, file.text, ts.ScriptTarget.Latest, true, scriptKindFor(norm))
     const kindAliases = collectKindAliases(sf)
+    const kindAliasToSubject = collectKindAliasSubjects(sf)
+    const emptyScopes = buildEmptyConstScopeMap(sf)
     const recordedReturnStarts = new Set<number>()
+    const recordedLetIfPairs = new Set<string>()
     const recordCollapse = (
       ret: { readonly empty: string; readonly returnNode: ts.ReturnStatement },
       ifLine: number,
@@ -1534,6 +1766,7 @@ export function collectFailOpenCollapses(
         fingerprint: unknownCastFingerprint(ret.returnNode, sf),
         exemption,
         exemptionProblem,
+        inDurableWriteFunction: enclosingFunctionHasDurableWrite(ret.returnNode),
       })
     }
     const visit = (node: ts.Node): void => {
@@ -1541,11 +1774,19 @@ export function collectFailOpenCollapses(
         const sense = testsReadResultOk(node.condition, kindAliases)
         if (sense !== undefined) {
           const failureBranch = sense === 'ok' ? node.whenFalse : node.whenTrue
-          const empty = emptyBranchText(failureBranch)
+          const empty = emptyBranchText(failureBranch, emptyScopes.get(failureBranch) ?? emptyScopes.get(node))
           if (empty !== undefined) {
             const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
             const { exemption, exemptionProblem } = readFailOpenExemption(lines, [line, line - 1], today)
-            found.push({ file: norm, line, empty, fingerprint: unknownCastFingerprint(node, sf), exemption, exemptionProblem })
+            found.push({
+              file: norm,
+              line,
+              empty,
+              fingerprint: unknownCastFingerprint(node, sf),
+              exemption,
+              exemptionProblem,
+              inDurableWriteFunction: enclosingFunctionHasDurableWrite(node),
+            })
           }
         }
       } else if (ts.isIfStatement(node)) {
@@ -1557,7 +1798,7 @@ export function collectFailOpenCollapses(
             : undefined
         if (branch !== undefined) {
           const ifLine = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-          for (const ret of returnedEmptiesInStatement(branch, kindAliases)) recordCollapse(ret, ifLine)
+          for (const ret of returnedEmptiesInStatement(branch, kindAliases, emptyScopes)) recordCollapse(ret, ifLine)
         } else if (
           sense === 'ok'
           && node.elseStatement === undefined
@@ -1573,7 +1814,7 @@ export function collectFailOpenCollapses(
           for (let i = index + 1; i < siblings.length; i += 1) {
             const sibling = siblings[i]
             if (sibling === undefined) continue
-            for (const ret of returnedEmptiesInStatement(sibling, kindAliases)) recordCollapse(ret, ifLine)
+            for (const ret of returnedEmptiesInStatement(sibling, kindAliases, emptyScopes)) recordCollapse(ret, ifLine)
           }
         }
       } else if (ts.isSwitchStatement(node) && isKindReadResultExpression(node.expression, kindAliases)) {
@@ -1586,7 +1827,7 @@ export function collectFailOpenCollapses(
             if (caseVal === 'ok' || caseVal === 'absent') continue
             const clauseLine = sf.getLineAndCharacterOfPosition(clause.getStart(sf)).line + 1
             for (const stmt of clause.statements) {
-              for (const ret of returnedEmptiesInStatement(stmt, kindAliases)) recordCollapse(ret, clauseLine)
+              for (const ret of returnedEmptiesInStatement(stmt, kindAliases, emptyScopes)) recordCollapse(ret, clauseLine)
             }
           }
         }
@@ -1594,6 +1835,167 @@ export function collectFailOpenCollapses(
       ts.forEachChild(node, visit)
     }
     visit(sf)
+
+    // Detect `let x = <empty>` (or uninitialized `let x`) conditionally overwritten inside
+    // `if (r.kind === 'ok') { ... x = ... }` with no `else` and no prior non-ok guard on `r`.
+    interface LetDefaultEntry {
+      readonly empty: string
+      readonly declLine: number
+      readonly declStart: number
+      readonly node: ts.VariableDeclaration
+    }
+    const isAbsentExcludeFor = (expr: ts.Expression, expectedSubject: string | undefined): boolean => {
+      const direct = kindComparison(expr, kindAliases)
+      return direct !== undefined
+        && direct.op === '!=='
+        && direct.value === 'absent'
+        && (expectedSubject === undefined || readResultSubjectText(expr, kindAliasToSubject) === expectedSubject)
+    }
+    const isUnconditionalNotOkGuard = (expr: ts.Expression, expectedSubject: string | undefined): boolean => {
+      const cur = unwrapParens(expr)
+      if (ts.isPrefixUnaryExpression(cur) && cur.operator === ts.SyntaxKind.ExclamationToken) {
+        const direct = kindComparison(cur.operand, kindAliases)
+        return direct !== undefined && direct.value === 'ok' && direct.op === '==='
+      }
+      const direct = kindComparison(cur, kindAliases)
+      if (direct !== undefined) return direct.value === 'ok' && direct.op === '!=='
+      if (ts.isBinaryExpression(cur) && cur.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+        const leftOk = isUnconditionalNotOkGuard(cur.left, expectedSubject)
+        const rightOk = isUnconditionalNotOkGuard(cur.right, expectedSubject)
+        return (leftOk && (rightOk || isAbsentExcludeFor(cur.right, expectedSubject)))
+          || (rightOk && isAbsentExcludeFor(cur.left, expectedSubject))
+      }
+      if (ts.isBinaryExpression(cur) && cur.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
+        return isUnconditionalNotOkGuard(cur.left, expectedSubject) || isUnconditionalNotOkGuard(cur.right, expectedSubject)
+      }
+      return false
+    }
+    const toStmts = (s: ts.Statement): readonly ts.Statement[] => (ts.isBlock(s) ? s.statements : [s])
+    const scanClosureFunctions = (
+      root: ts.Node,
+      lets: ReadonlyMap<string, LetDefaultEntry>,
+      guarded: ReadonlySet<string>,
+    ): void => {
+      const walk = (node: ts.Node): void => {
+        if (ts.isFunctionLike(node) && 'body' in node && node.body !== undefined && ts.isBlock(node.body)) {
+          const innerLets = new Map(lets)
+          const innerGuarded = new Set(guarded)
+          for (const param of node.parameters) {
+            for (const id of bindingNames(param.name)) {
+              innerLets.delete(id)
+              innerGuarded.delete(id)
+            }
+          }
+          scanStatements(node.body.statements, innerLets, innerGuarded)
+          return
+        }
+        ts.forEachChild(node, walk)
+      }
+      walk(root)
+    }
+    const scanStatements = (
+      statements: readonly ts.Statement[],
+      inheritedLets: ReadonlyMap<string, LetDefaultEntry>,
+      inheritedGuarded: ReadonlySet<string>,
+    ): void => {
+      const lets = new Map(inheritedLets)
+      const guarded = new Set(inheritedGuarded)
+      for (const stmt of statements) {
+        if (ts.isFunctionDeclaration(stmt) && stmt.body !== undefined) {
+          scanClosureFunctions(stmt, lets, guarded)
+          continue
+        }
+        if (ts.isVariableStatement(stmt) && (stmt.declarationList.flags & ts.NodeFlags.Let) !== 0) {
+          for (const decl of stmt.declarationList.declarations) {
+            if (decl.initializer !== undefined) scanClosureFunctions(decl.initializer, lets, guarded)
+            if (!ts.isIdentifier(decl.name)) continue
+            const aliases = emptyScopes.get(decl.initializer ?? decl) ?? emptyScopes.get(stmt)
+            const empty = decl.initializer === undefined ? 'undefined' : emptyBranchText(decl.initializer, aliases)
+            if (empty !== undefined) {
+              const declStart = decl.getStart(sf)
+              lets.set(decl.name.text, {
+                empty,
+                declLine: sf.getLineAndCharacterOfPosition(declStart).line + 1,
+                declStart,
+                node: decl,
+              })
+            } else {
+              lets.delete(decl.name.text)
+            }
+          }
+          continue
+        }
+        if (ts.isIfStatement(stmt)) {
+          const sense = testsReadResultOk(stmt.expression, kindAliases)
+          const subject = readResultSubjectText(stmt.expression, kindAliasToSubject)
+          if (
+            sense === 'not-ok'
+            && subject !== undefined
+            && isUnconditionalNotOkGuard(stmt.expression, subject)
+            && statementAlwaysExits(stmt.thenStatement)
+          ) {
+            guarded.add(subject)
+          } else if (
+            sense === 'ok'
+            && stmt.elseStatement !== undefined
+            && subject !== undefined
+            && statementAlwaysExits(stmt.elseStatement)
+          ) {
+            guarded.add(subject)
+          } else if (sense === 'ok' && stmt.elseStatement === undefined) {
+            if (subject === undefined || !guarded.has(subject)) {
+              const assigned = collectAssignedIdentifiers(stmt.thenStatement)
+              const ifLine = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1
+              for (const name of assigned) {
+                const entry = lets.get(name)
+                if (entry === undefined) continue
+                const key = `${entry.declStart}:${stmt.getStart(sf)}`
+                if (recordedLetIfPairs.has(key)) continue
+                recordedLetIfPairs.add(key)
+                const { exemption, exemptionProblem } = readFailOpenExemption(lines, [ifLine, ifLine - 1], today)
+                found.push({
+                  file: norm,
+                  line: ifLine,
+                  empty: entry.empty,
+                  fingerprint: unknownCastFingerprint(stmt, sf),
+                  exemption,
+                  exemptionProblem,
+                  inDurableWriteFunction: enclosingFunctionHasDurableWrite(stmt),
+                })
+              }
+            }
+          }
+          scanStatements(toStmts(stmt.thenStatement), lets, guarded)
+          if (stmt.elseStatement !== undefined) {
+            scanStatements(toStmts(stmt.elseStatement), lets, guarded)
+          }
+          continue
+        }
+        if (ts.isBlock(stmt)) {
+          scanStatements(stmt.statements, lets, guarded)
+        } else if (ts.isSwitchStatement(stmt)) {
+          for (const clause of stmt.caseBlock.clauses) scanStatements(clause.statements, lets, guarded)
+        } else if (ts.isLabeledStatement(stmt)) {
+          scanStatements(toStmts(stmt.statement), lets, guarded)
+        } else if (
+          ts.isForStatement(stmt)
+          || ts.isForOfStatement(stmt)
+          || ts.isForInStatement(stmt)
+          || ts.isWhileStatement(stmt)
+          || ts.isDoStatement(stmt)
+        ) {
+          scanStatements(toStmts(stmt.statement), lets, guarded)
+        } else if (ts.isTryStatement(stmt)) {
+          scanStatements(stmt.tryBlock.statements, lets, guarded)
+          if (stmt.catchClause !== undefined) scanStatements(stmt.catchClause.block.statements, lets, guarded)
+          if (stmt.finallyBlock !== undefined) scanStatements(stmt.finallyBlock.statements, lets, guarded)
+        } else {
+          // Catch inline closures such as `withLock(() => { if (r.kind === 'ok') rows = r.value })`.
+          scanClosureFunctions(stmt, lets, guarded)
+        }
+      }
+    }
+    scanStatements(sf.statements, new Map(), new Set())
   }
   return found
 }
@@ -1622,7 +2024,15 @@ export function failOpenCollapseRatchetProblems(input: {
   if (remaining === undefined) return problems
 
   for (const hit of collectFailOpenCollapses(input.sources, input.today)) {
-    if (hit.exemption !== undefined) continue
+    if (hit.exemption !== undefined) {
+      if (hit.inDurableWriteFunction === true) {
+        problems.push(
+          `${hit.file}:${hit.line}: \`fail-open-ok\` is forbidden inside a function that performs a durable write `
+          + `(collapses a read-result failure to ${hit.empty}) — handle corrupt/unreadable/escaped explicitly or abort before writing`,
+        )
+      }
+      continue
+    }
     // A malformed or expired directive never buys an allowance from the baseline (BUG-1048):
     // TTL expiry must fail even when a historical allowance exists for the same fingerprint.
     if (hit.exemptionProblem !== undefined) {
@@ -2089,44 +2499,10 @@ function parseFingerprintBaseline(
   return remaining
 }
 
-/** Flatten the numeric part of a fingerprint baseline, ignoring governance keys. */
-function fingerprintCounts(baseline: FingerprintRatchetBaseline): Map<string, number> {
-  const counts = new Map<string, number>()
-  for (const [file, value] of Object.entries(baseline)) {
-    if (file === '_meta' || file === '_approvals' || !isRecord(value)) continue
-    for (const [fingerprint, count] of Object.entries(value)) {
-      if (typeof count === 'number' && Number.isSafeInteger(count) && count > 0) {
-        counts.set(`${file}:${fingerprint}`, count)
-      }
-    }
-  }
-  return counts
-}
-
 /**
- * Compare a current ratchet baseline with its predecessor. The ratchet may only fall:
- * a new fingerprint or a larger count is a governance regression, even when the gate itself
- * would otherwise accept the edited JSON.
+ * Monotonic ratchet growth comparison lives in `./ratchet-growth.ts` so `commit-evidence.ts`
+ * shares the same implementation without pulling `typescript` into the pre-push CLI.
  */
-export function fingerprintRatchetGrowthProblems(
-  label: string,
-  previous: FingerprintRatchetBaseline,
-  current: FingerprintRatchetBaseline,
-): string[] {
-  const before = fingerprintCounts(previous)
-  const after = fingerprintCounts(current)
-  const problems: string[] = []
-  for (const [key, count] of after) {
-    const prior = before.get(key) ?? 0
-    if (count > prior) {
-      problems.push(
-        `${label}: baseline grew for ${key} (${prior} → ${count}) — the ratchet may only fall; `
-        + 'migrate the code or record a reviewed per-entry approval instead of regenerating the baseline',
-      )
-    }
-  }
-  return problems
-}
 
 /**
  * Gate 2 (DSH `verify-no-unknown-casts` parity): ratchets direct casts to `unknown` against baseline.

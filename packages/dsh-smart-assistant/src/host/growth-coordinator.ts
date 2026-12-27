@@ -312,6 +312,37 @@ export class CabinetGrowthCoordinator {
     return this.runSleepCycle(samples)
   }
 
+  private loadExistingGrowthProposalsForSleep():
+    | { readonly status: 'ok'; readonly proposals: readonly GrowthProposalRecord[] }
+    | { readonly status: 'abort' } {
+    const existingGrowthRes = loadGrowthProposals(this.host.dataDir)
+    if (existingGrowthRes.kind !== 'ok') {
+      if (existingGrowthRes.kind !== 'absent') {
+        cabinetLogger(this.ctx, 'growth').warn(`sleep cycle aborted: growth-proposals.json is ${existingGrowthRes.kind}`)
+      }
+      return { status: 'abort' }
+    }
+    return { status: 'ok', proposals: existingGrowthRes.value }
+  }
+
+  private readSeatMemoryForSleep(
+    boundary: ReturnType<typeof SafeBoundaryFs.open>,
+    seatId: string,
+  ): string {
+    // fail-open-ok: read-only sleep synthesis skips unreadable seat memory | owner: cabinet-host | approver: arch | expires: 2027-06-30
+    if (boundary.kind !== 'ok') return ''
+    const rel = asRelativePath(`advisors/${seatId}/MEMORY.md`)
+    // fail-open-ok: read-only sleep synthesis skips invalid seat path | owner: cabinet-host | approver: arch | expires: 2027-06-30
+    if (rel.kind !== 'ok') return ''
+    const read = boundary.value.readText(rel.value)
+    if (read.kind === 'ok') return read.value
+    if (read.kind !== 'absent') {
+      cabinetLogger(this.ctx, 'growth').warn(`sleep cycle skipped unreadable MEMORY.md for seat=${seatId}: ${read.kind}`)
+    }
+    // fail-open-ok: read-only sleep skips absent/unreadable mem | owner: cabinet-host | approver: arch | expires: 2027-06-30
+    return ''
+  }
+
   /**
    * Run deterministic, zero-noise sleep synthesis and queue only novel durable proposals.
    * @param extraCorrections - Optional explicit correction samples extracted from recent sessions.
@@ -324,33 +355,20 @@ export class CabinetGrowthCoordinator {
   ): Promise<readonly GrowthProposalRecord[]> {
     if (this.disposed) return []
     return this.host.withBrainWriteLock('brain:all', () => {
-      const existingGrowthRes = loadGrowthProposals(this.host.dataDir)
-      if (existingGrowthRes.kind !== 'ok') {
-        if (existingGrowthRes.kind !== 'absent') {
-          cabinetLogger(this.ctx, 'growth').warn(`sleep cycle aborted: growth-proposals.json is ${existingGrowthRes.kind}`)
-        }
-        // fail-open-ok: read-only growth ledger; no overwrite | owner: cabinet-host | approver: arch | expires: 2027-06-30
-        return []
-      }
-      const existingProposals = existingGrowthRes.value
+      const existing = this.loadExistingGrowthProposalsForSleep()
+      if (existing.status === 'abort') return []
+      const existingProposals = existing.proposals
       const mpRes = loadMemoryProposals(this.host.dataDir)
       const boundary = SafeBoundaryFs.open({ root: this.host.dataDir, label: 'cabinet data directory' })
       const seatMemories = this.host.getManifest().seats
         .filter(s => s.disabled !== true && s.preset !== 'cabinet-sealed' && s.clearance !== 'confidential')
-        .map((s) => {
-          let memoryMarkdown = ''
-          if (boundary.kind === 'ok') {
-            const rel = asRelativePath(`advisors/${s.id}/MEMORY.md`)
-            if (rel.kind === 'ok') {
-              const read = boundary.value.readText(rel.value)
-              if (read.kind === 'ok') memoryMarkdown = read.value
-              else if (read.kind !== 'absent') {
-                cabinetLogger(this.ctx, 'growth').warn(`sleep cycle skipped unreadable MEMORY.md for seat=${s.id}: ${read.kind}`)
-              }
-            }
-          }
-          return { seatId: s.id, displayName: s.displayName, memoryMarkdown, preset: s.preset, clearance: s.clearance }
-        })
+        .map(s => ({
+          seatId: s.id,
+          displayName: s.displayName,
+          memoryMarkdown: this.readSeatMemoryForSleep(boundary, s.id),
+          preset: s.preset,
+          clearance: s.clearance,
+        }))
       const generated = runSleepSynthesis({
         ...(opts?.nowIso !== undefined ? { nowIso: opts.nowIso } : {}),
         ...(opts?.staleDays !== undefined ? { staleDays: opts.staleDays } : {}),

@@ -36,7 +36,7 @@ import {
   writeBoundedTextOrThrow,
 } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
-import { describeFailure, ok, type ReadResult } from '../safety/result.ts'
+import { describeFailure, ok, readValueOrAbsent, type ReadResult } from '../safety/result.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
 import type { CabinetPresetId } from '../roster/types.ts'
 import type {
@@ -492,14 +492,10 @@ export function resolveContainedSkillFilePath(dataDir: string, relPath: string):
 }
 
 /** Open the dataDir boundary for a mutation, creating a missing home the way the old mkdir+write did. */
-function openMutationBoundary(dataDir: string): SafeBoundaryFs | undefined {
+function openMutationBoundary(dataDir: string): ReadResult<SafeBoundaryFs> {
   const ensured = ensureWorkspaceDirectory(resolve(dataDir))
-  let boundary: SafeBoundaryFs | undefined
-  if (ensured.kind === 'ok') {
-    const opened = SafeBoundaryFs.open({ root: ensured.value, label: 'cabinet data directory' })
-    if (opened.kind === 'ok') boundary = opened.value
-  }
-  return boundary
+  if (ensured.kind !== 'ok') return ensured
+  return SafeBoundaryFs.open({ root: ensured.value, label: 'cabinet data directory' })
 }
 
 /** Resolve the relative skill file path inside `<dataDir>` for a skill proposal. */
@@ -596,8 +592,10 @@ export function applySkillProposalOnDisk(
   const rel = asRelativePath(relPath)
   if (rel.kind !== 'ok') return { ok: false, reason: `Skill target path is invalid: "${relPath}".` }
   const opened = openMutationBoundary(dataDir)
-  if (opened === undefined) return { ok: false, reason: `Skill target path is unavailable: "${relPath}".` }
-  const boundary = opened
+  if (opened.kind !== 'ok') {
+    return { ok: false, reason: `Skill target path is unavailable: "${relPath}" (${describeFailure(opened) ?? opened.kind}).` }
+  }
+  const boundary = opened.value
   const prevStat = boundary.statEntry(rel.value)
   if (prevStat.kind !== 'absent' && (prevStat.kind !== 'ok' || prevStat.value.kind !== 'file')) {
     return { ok: false, reason: `Skill target path is not a regular file: "${relPath}".` }
@@ -704,9 +702,11 @@ export function revertSkillProposalOnDisk(
   if (proposal.previousContent !== undefined) {
     const rel = asRelativePath(relPath)
     if (rel.kind !== 'ok') return { ok: false, reason: `Skill revert path is invalid: "${relPath}".` }
-    const opened = openMutationBoundary(dataDir)
-    if (opened === undefined) return { ok: false, reason: `Skill revert path is unavailable: "${relPath}".` }
-    const written = opened.writeTextSync(rel.value, proposal.previousContent)
+    const openedRes = openMutationBoundary(dataDir)
+    if (openedRes.kind !== 'ok') {
+      return { ok: false, reason: `Skill revert path is unavailable: "${relPath}" (${describeFailure(openedRes) ?? openedRes.kind}).` }
+    }
+    const written = openedRes.value.writeTextSync(rel.value, proposal.previousContent)
     if (written.kind !== 'ok') {
       return { ok: false, reason: `Cannot revert skill "${relPath}": ${describeFailure(written) ?? written.kind}` }
     }
@@ -735,8 +735,11 @@ export function pruneLearnedSkillOnDisk(
   }
   const rel = asRelativePath(relPath)
   if (rel.kind !== 'ok') return { ok: false, reason: `Skill prune path is invalid: "${relPath}".` }
-  const opened = openMutationBoundary(dataDir)
-  if (opened === undefined) return { ok: false, reason: `Skill prune path is unavailable: "${relPath}".` }
+  const openedRes = openMutationBoundary(dataDir)
+  if (openedRes.kind !== 'ok') {
+    return { ok: false, reason: `Skill prune path is unavailable: "${relPath}" (${describeFailure(openedRes) ?? openedRes.kind}).` }
+  }
+  const opened = openedRes.value
   const prevStat = opened.statEntry(rel.value)
   if (prevStat.kind !== 'absent' && (prevStat.kind !== 'ok' || prevStat.value.kind !== 'file')) {
     return { ok: false, reason: `Skill prune target is not a regular file: "${relPath}".` }
@@ -778,12 +781,16 @@ export function applyRuleProposalOnDisk(
 
   const rel = asRelativePath(relPath)
   if (rel.kind !== 'ok') return { ok: false, reason: `Rule target path is invalid: "${relPath}".` }
-  const opened = openMutationBoundary(dataDir)
-  if (opened === undefined) return { ok: false, reason: `Rule target path is unavailable: "${relPath}".` }
+  const openedRes = openMutationBoundary(dataDir)
+  if (openedRes.kind !== 'ok') {
+    return { ok: false, reason: `Rule target path is unavailable: "${relPath}" (${describeFailure(openedRes) ?? openedRes.kind}).` }
+  }
+  const opened = openedRes.value
   const prevRead = opened.readText(rel.value)
-  let prevContent = ''
-  if (prevRead.kind === 'ok') prevContent = prevRead.value
-  else if (prevRead.kind !== 'absent') return { ok: false, reason: `Rule target path is not readable: "${relPath}".` }
+  if (prevRead.kind !== 'ok' && prevRead.kind !== 'absent') {
+    return { ok: false, reason: `Rule target path is not readable: "${relPath}".` }
+  }
+  const prevContent = readValueOrAbsent(prevRead, '')
   const applied = applyMemoryBullet(prevContent, rawLine, relPath, {
     untrustedContext: proposal.untrustedContext,
   })
@@ -839,12 +846,16 @@ export function revertRuleProposalOnDisk(
   }
   const rel = asRelativePath(relPath)
   if (rel.kind !== 'ok') return { ok: false, reason: `Rule revert path is invalid: "${relPath}".` }
-  const opened = openMutationBoundary(dataDir)
-  if (opened === undefined) return { ok: false, reason: `Rule revert path is unavailable: "${relPath}".` }
+  const openedRes = openMutationBoundary(dataDir)
+  if (openedRes.kind !== 'ok') {
+    return { ok: false, reason: `Rule revert path is unavailable: "${relPath}" (${describeFailure(openedRes) ?? openedRes.kind}).` }
+  }
+  const opened = openedRes.value
   const currentRead = opened.readText(rel.value)
-  let currentContent = ''
-  if (currentRead.kind === 'ok') currentContent = currentRead.value
-  else if (currentRead.kind !== 'absent') return { ok: false, reason: `Rule revert path is not readable: "${relPath}".` }
+  if (currentRead.kind !== 'ok' && currentRead.kind !== 'absent') {
+    return { ok: false, reason: `Rule revert path is not readable: "${relPath}".` }
+  }
+  const currentContent = readValueOrAbsent(currentRead, '')
   const reverted = revertMemoryBullet(currentContent, bullet, proposal.previousLine)
   if (!reverted.removed) {
     return { ok: false, reason: `Rule bullet is no longer present in ${relPath}; nothing to revert.` }

@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261227-audit-all-green-gap-closure.md](261227-audit-all-green-gap-closure.md) | Task | 待落地 | 15 维复审 6 黄 4 破壁全量归零与全绿证据补齐 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

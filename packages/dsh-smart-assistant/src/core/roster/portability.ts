@@ -28,7 +28,7 @@ import {
   writeBoundedTextOrThrow,
 } from '../safety/fs.ts'
 import { asRelativePath, type RelativePath } from '../safety/paths.ts'
-import { corrupt, describeFailure, ok, readValueOrAbsent, type ReadResult } from '../safety/result.ts'
+import { corrupt, describeFailure, ok, readValueOrAbsent, readValueOrUndefined, type ReadResult } from '../safety/result.ts'
 import {
   compilePackDirectory,
   loadEffectiveCabinetManifest,
@@ -652,6 +652,21 @@ function collectPackFiles(packDir: string): ReadonlyMap<string, Buffer> {
   return files
 }
 
+function readPackLockEntries(dataFs: SafeBoundaryFs | undefined, lockPath: string): ReadResult<PackLockFile['entries']> {
+  if (dataFs === undefined) return ok({})
+  const lockRel = asRelativePath(PACK_LOCK_FILE)
+  if (lockRel.kind !== 'ok') return ok({})
+  const lockRead = dataFs.readText(lockRel.value)
+  if (lockRead.kind === 'absent') return ok({})
+  if (lockRead.kind !== 'ok') return corrupt(`invalid ${PACK_LOCK_FILE} at "${lockPath}"`)
+  try {
+    const parsed = JSON.parse(lockRead.value) as Partial<PackLockFile>
+    return ok(parsed.entries && typeof parsed.entries === 'object' ? parsed.entries : {})
+  } catch {
+    return corrupt(`invalid ${PACK_LOCK_FILE} at "${lockPath}"`)
+  }
+}
+
 /**
  * Compute a non-destructive 3-way blueprint pack upgrade plan (`lockBase` vs `local` vs `upstream`).
  * Never mutates disk; reports safe fast-forwards, preserved user edits, conflicts, and user-deleted seats.
@@ -666,24 +681,12 @@ export function planPackUpgrade(options: {
   if (compiled.kind !== 'ok') return compiled
 
   const lockPath = join(dataDir, PACK_LOCK_FILE)
-  let lockEntries: PackLockFile['entries'] = {}
   const dataOpened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
-  let dataFs: SafeBoundaryFs | undefined
-  if (dataOpened.kind === 'ok') dataFs = dataOpened.value
-  const lockRel = asRelativePath(PACK_LOCK_FILE)
-  if (dataFs !== undefined && lockRel.kind === 'ok') {
-    const lockRead = dataFs.readText(lockRel.value)
-    if (lockRead.kind === 'ok') {
-      try {
-        const parsed = JSON.parse(lockRead.value) as Partial<PackLockFile>
-        if (parsed.entries && typeof parsed.entries === 'object') lockEntries = parsed.entries
-      } catch {
-        return corrupt(`invalid ${PACK_LOCK_FILE} at "${lockPath}"`)
-      }
-    } else if (lockRead.kind !== 'absent') {
-      return corrupt(`invalid ${PACK_LOCK_FILE} at "${lockPath}"`)
-    }
-  }
+  if (dataOpened.kind !== 'ok' && dataOpened.kind !== 'absent') return dataOpened
+  const dataFs = readValueOrUndefined(dataOpened)
+  const lockEntriesRes = readPackLockEntries(dataFs, lockPath)
+  if (lockEntriesRes.kind !== 'ok') return lockEntriesRes
+  const lockEntries = lockEntriesRes.value
 
   const manifestLoaded = loadEffectiveCabinetManifest(dataDir)
   if (manifestLoaded.kind !== 'ok' && manifestLoaded.kind !== 'absent') return manifestLoaded
@@ -738,12 +741,10 @@ export function planPackUpgrade(options: {
         reason = 'New upstream blueprint file ready to add.'
       }
     } else {
-      let localBytes: Buffer | undefined
-      if (dataFs !== undefined && localRel.kind === 'ok') {
-        const read = dataFs.readBytes(localRel.value)
-        if (read.kind === 'ok') localBytes = read.value
-      }
-      if (localBytes === undefined) return corrupt(`cannot read local pack file "${localPath}"`)
+      if (dataFs === undefined || localRel.kind !== 'ok') return corrupt(`cannot read local pack file "${localPath}"`)
+      const read = dataFs.readBytes(localRel.value)
+      if (read.kind !== 'ok') return corrupt(`cannot read local pack file "${localPath}"`)
+      const localBytes = read.value
       const localSha = sha256Hex(localBytes)
       if (localSha === upstreamSha) {
         action = 'unchanged'

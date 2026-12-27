@@ -374,15 +374,15 @@ function openKnowledgeDirectoryBoundary(
   relDir: string,
 ): { readonly fs: SafeBoundaryFs; readonly rel: RelativePath; readonly entries: readonly BoundaryDirEntry[] } | undefined {
   const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
-  let found: { readonly fs: SafeBoundaryFs; readonly rel: RelativePath; readonly entries: readonly BoundaryDirEntry[] } | undefined
-  if (opened.kind === 'ok') {
-    const rel = asRelativePath(relDir)
-    if (rel.kind === 'ok') {
-      const listed = opened.value.listEntries(rel.value)
-      if (listed.kind === 'ok') found = { fs: opened.value, rel: rel.value, entries: listed.value }
-    }
-  }
-  return found
+  // fail-open-ok: read-only discovery; pre-boundary existsSync/lstat contract | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (opened.kind !== 'ok') return undefined
+  const rel = asRelativePath(relDir)
+  // fail-open-ok: read-only discovery; pre-boundary existsSync/lstat contract | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (rel.kind !== 'ok') return undefined
+  const listed = opened.value.listEntries(rel.value)
+  // fail-open-ok: read-only discovery; pre-boundary existsSync/lstat contract | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (listed.kind !== 'ok') return undefined
+  return { fs: opened.value, rel: rel.value, entries: listed.value }
 }
 
 /** Discover knowledge collection(s) declared via `index.yaml` or implicit docs inside a directory. */
@@ -426,135 +426,131 @@ export function discoverKnowledgeDirectory(
     }
     // BUG-957: symlinked or non-regular index.yaml fails closed instead of hijacking metadata.
     if (indexSt.kind !== 'ok') return lockedDown()
-    let rawParsed: Record<string, unknown> | undefined
     const parsed = fs.readYaml<unknown>(indexRel.value, (v): v is unknown => v !== undefined)
-    if (parsed.kind === 'ok' && isPlainRecord(parsed.value)) rawParsed = parsed.value
-    if (rawParsed !== undefined) {
-      const raw = rawParsed
-      // BUG-852: a present-but-wrong-shape `collections` key is a present-but-unparseable
-      // declaration, not "no collections". Lock the whole index down (same as BUG-786) instead
-      // of falling through to the permissive single-collection internal/curated defaults.
-      if (Object.hasOwn(raw, 'collections') && !Array.isArray(raw.collections)) return lockedDown()
-      if (hasUnknownKnowledgeEnum(raw)) return lockedDown()
-      if (Array.isArray(raw.collections)) {
-        // BUG-786: a present-but-invalid enum is an unparseable declaration — lock the whole index
-        // down rather than silently falling back to the permissive internal/curated defaults.
-        if (raw.collections.some(item => hasUnknownKnowledgeEnum(item))) return lockedDown()
-        const parsedCols = parseKnowledgeIndexCollections(raw, absDir)
-        // BUG-957: dropping malformed sibling entries would erase `excludedRoots` from a parent
-        // `path: '.'` collection and expose confidential subtrees as public.
-        if (parsedCols.invalidCount > 0) return lockedDown()
-        const topCls = CLASSIFICATIONS.has(raw.classification as KnowledgeClassification)
-          ? (raw.classification as KnowledgeClassification)
-          : undefined
-        const topTrust = TRUSTS.has(raw.trust as KnowledgeTrust)
-          ? (raw.trust as KnowledgeTrust)
-          : undefined
-        const clsRank: Record<KnowledgeClassification, number> = { public: 0, internal: 1, confidential: 2 }
-        const out: ResolvedKnowledgeCollection[] = []
-        for (const entry of parsedCols.entries) {
-          const item = entry.record
-          const id = entry.id
-          const title = entry.title
-          const subPath = entry.path
-          const colAbs = subPath === '.' ? absDir : resolve(absDir, subPath)
-          const itemCls = CLASSIFICATIONS.has(item.classification as KnowledgeClassification)
-            ? (item.classification as KnowledgeClassification)
-            : defaults.defaultClassification
-          const cls: KnowledgeClassification = topCls !== undefined && clsRank[topCls] > clsRank[itemCls]
-            ? topCls
-            : itemCls
-          const itemTrust = TRUSTS.has(item.trust as KnowledgeTrust)
-            ? (item.trust as KnowledgeTrust)
-            : defaults.defaultTrust
-          const trust: KnowledgeTrust = topTrust === 'external-untrusted' ? 'external-untrusted' : itemTrust
-          const relDisplay = relative(resolve(dataDir), colAbs).replaceAll('\\', '/') || defaults.relDir
-          out.push({
-            id,
-            title,
-            description: typeof item.description === 'string' ? item.description.trim() : '',
-            scope: defaults.scope,
-            path: relDisplay,
-            rootPath: resolveCanonicalSync(colAbs, dataDir),
-            classification: cls,
-            trust,
-            // BUG-676: per-entry untrustedFiles are relative to that entry's collection root;
-            // a legacy top-level list was written by the old ingest and stays a union, never a drop.
-            untrustedFiles: [
-              ...new Set([
-                ...resolveUntrustedFiles(colAbs, item.untrustedFiles),
-                ...resolveUntrustedFiles(absDir, raw.untrustedFiles),
-              ]),
-            ],
-            readOnly: true,
-            docCount: countKnowledgeDocuments(colAbs),
-            source: 'discovered',
-          })
-        }
-        if (out.length > 0) {
-          // BUG-856 follow-up: two entries with the same normalized root must not weaken each
-          // other's metadata. Merge equal-root classification/trust/untrustedFiles to the
-          // strictest declaration before computing nested exclusions (a public alias must not
-          // mask a confidential sibling).
-          const byRoot = new Map<string, ResolvedKnowledgeCollection[]>()
-          for (const col of out) byRoot.set(col.rootPath, [...(byRoot.get(col.rootPath) ?? []), col])
-          const mergedOut = out.map((col) => {
-            const group = byRoot.get(col.rootPath) ?? [col]
-            if (group.length < 2) return col
-            const strictest: KnowledgeClassification = group.some(c => c.classification === 'confidential')
-              ? 'confidential'
-              : group.some(c => c.classification === 'internal') ? 'internal' : 'public'
-            const anyUntrusted = group.some(c => c.trust === 'external-untrusted')
-            return {
-              ...col,
-              classification: strictest,
-              trust: anyUntrusted ? ('external-untrusted' as const) : col.trust,
-              untrustedFiles: [...new Set(group.flatMap(c => c.untrustedFiles))],
-            }
-          })
-          // BUG-677: a parent collection (e.g. path ".") must not enumerate nested collections.
-          return mergedOut.map((col) => {
-            const excludedRoots = mergedOut
-              .filter(other => other !== col && other.rootPath !== col.rootPath && isInsideDir(other.rootPath, col.rootPath))
-              .map(other => other.rootPath)
-            return excludedRoots.length > 0 ? { ...col, excludedRoots } : col
-          })
-        }
-        return lockedDown()
-      }
-      if (hasUnknownKnowledgeEnum(raw)) return lockedDown()
-      // Single-collection index.yaml (`{ id, title, description, classification, trust }`)
-      const id = typeof raw.id === 'string' && KNOWLEDGE_ID_RE.test(raw.id.trim())
-        ? raw.id.trim()
-        : defaults.defaultId
-      const title = typeof raw.title === 'string' && raw.title.trim() !== ''
-        ? raw.title.trim()
-        : defaults.defaultTitle
-      const description = typeof raw.description === 'string' && raw.description.trim() !== ''
-        ? raw.description.trim()
-        : defaults.defaultDescription
-      const cls = CLASSIFICATIONS.has(raw.classification as KnowledgeClassification)
+    if (parsed.kind !== 'ok' || !isPlainRecord(parsed.value)) return lockedDown()
+    const raw = parsed.value
+    // BUG-852: a present-but-wrong-shape `collections` key is a present-but-unparseable
+    // declaration, not "no collections". Lock the whole index down (same as BUG-786) instead
+    // of falling through to the permissive single-collection internal/curated defaults.
+    if (Object.hasOwn(raw, 'collections') && !Array.isArray(raw.collections)) return lockedDown()
+    if (hasUnknownKnowledgeEnum(raw)) return lockedDown()
+    if (Array.isArray(raw.collections)) {
+      // BUG-786: a present-but-invalid enum is an unparseable declaration — lock the whole index
+      // down rather than silently falling back to the permissive internal/curated defaults.
+      if (raw.collections.some(item => hasUnknownKnowledgeEnum(item))) return lockedDown()
+      const parsedCols = parseKnowledgeIndexCollections(raw, absDir)
+      // BUG-957: dropping malformed sibling entries would erase `excludedRoots` from a parent
+      // `path: '.'` collection and expose confidential subtrees as public.
+      if (parsedCols.invalidCount > 0) return lockedDown()
+      const topCls = CLASSIFICATIONS.has(raw.classification as KnowledgeClassification)
         ? (raw.classification as KnowledgeClassification)
-        : defaults.defaultClassification
-      const trust = TRUSTS.has(raw.trust as KnowledgeTrust)
+        : undefined
+      const topTrust = TRUSTS.has(raw.trust as KnowledgeTrust)
         ? (raw.trust as KnowledgeTrust)
-        : defaults.defaultTrust
-      return [{
-        id,
-        title,
-        description,
-        scope: defaults.scope,
-        path: defaults.relDir,
-        rootPath: canonicalDir,
-        classification: cls,
-        trust,
-        untrustedFiles: resolveUntrustedFiles(absDir, raw.untrustedFiles),
-        readOnly: true,
-        docCount: countKnowledgeDocuments(absDir),
-        source: 'discovered',
-      }]
+        : undefined
+      const clsRank: Record<KnowledgeClassification, number> = { public: 0, internal: 1, confidential: 2 }
+      const out: ResolvedKnowledgeCollection[] = []
+      for (const entry of parsedCols.entries) {
+        const item = entry.record
+        const id = entry.id
+        const title = entry.title
+        const subPath = entry.path
+        const colAbs = subPath === '.' ? absDir : resolve(absDir, subPath)
+        const itemCls = CLASSIFICATIONS.has(item.classification as KnowledgeClassification)
+          ? (item.classification as KnowledgeClassification)
+          : defaults.defaultClassification
+        const cls: KnowledgeClassification = topCls !== undefined && clsRank[topCls] > clsRank[itemCls]
+          ? topCls
+          : itemCls
+        const itemTrust = TRUSTS.has(item.trust as KnowledgeTrust)
+          ? (item.trust as KnowledgeTrust)
+          : defaults.defaultTrust
+        const trust: KnowledgeTrust = topTrust === 'external-untrusted' ? 'external-untrusted' : itemTrust
+        const relDisplay = relative(resolve(dataDir), colAbs).replaceAll('\\', '/') || defaults.relDir
+        out.push({
+          id,
+          title,
+          description: typeof item.description === 'string' ? item.description.trim() : '',
+          scope: defaults.scope,
+          path: relDisplay,
+          rootPath: resolveCanonicalSync(colAbs, dataDir),
+          classification: cls,
+          trust,
+          // BUG-676: per-entry untrustedFiles are relative to that entry's collection root;
+          // a legacy top-level list was written by the old ingest and stays a union, never a drop.
+          untrustedFiles: [
+            ...new Set([
+              ...resolveUntrustedFiles(colAbs, item.untrustedFiles),
+              ...resolveUntrustedFiles(absDir, raw.untrustedFiles),
+            ]),
+          ],
+          readOnly: true,
+          docCount: countKnowledgeDocuments(colAbs),
+          source: 'discovered',
+        })
+      }
+      if (out.length > 0) {
+        // BUG-856 follow-up: two entries with the same normalized root must not weaken each
+        // other's metadata. Merge equal-root classification/trust/untrustedFiles to the
+        // strictest declaration before computing nested exclusions (a public alias must not
+        // mask a confidential sibling).
+        const byRoot = new Map<string, ResolvedKnowledgeCollection[]>()
+        for (const col of out) byRoot.set(col.rootPath, [...(byRoot.get(col.rootPath) ?? []), col])
+        const mergedOut = out.map((col) => {
+          const group = byRoot.get(col.rootPath) ?? [col]
+          if (group.length < 2) return col
+          const strictest: KnowledgeClassification = group.some(c => c.classification === 'confidential')
+            ? 'confidential'
+            : group.some(c => c.classification === 'internal') ? 'internal' : 'public'
+          const anyUntrusted = group.some(c => c.trust === 'external-untrusted')
+          return {
+            ...col,
+            classification: strictest,
+            trust: anyUntrusted ? ('external-untrusted' as const) : col.trust,
+            untrustedFiles: [...new Set(group.flatMap(c => c.untrustedFiles))],
+          }
+        })
+        // BUG-677: a parent collection (e.g. path ".") must not enumerate nested collections.
+        return mergedOut.map((col) => {
+          const excludedRoots = mergedOut
+            .filter(other => other !== col && other.rootPath !== col.rootPath && isInsideDir(other.rootPath, col.rootPath))
+            .map(other => other.rootPath)
+          return excludedRoots.length > 0 ? { ...col, excludedRoots } : col
+        })
+      }
+      return lockedDown()
     }
-    return lockedDown()
+    if (hasUnknownKnowledgeEnum(raw)) return lockedDown()
+    // Single-collection index.yaml (`{ id, title, description, classification, trust }`)
+    const id = typeof raw.id === 'string' && KNOWLEDGE_ID_RE.test(raw.id.trim())
+      ? raw.id.trim()
+      : defaults.defaultId
+    const title = typeof raw.title === 'string' && raw.title.trim() !== ''
+      ? raw.title.trim()
+      : defaults.defaultTitle
+    const description = typeof raw.description === 'string' && raw.description.trim() !== ''
+      ? raw.description.trim()
+      : defaults.defaultDescription
+    const cls = CLASSIFICATIONS.has(raw.classification as KnowledgeClassification)
+      ? (raw.classification as KnowledgeClassification)
+      : defaults.defaultClassification
+    const trust = TRUSTS.has(raw.trust as KnowledgeTrust)
+      ? (raw.trust as KnowledgeTrust)
+      : defaults.defaultTrust
+    return [{
+      id,
+      title,
+      description,
+      scope: defaults.scope,
+      path: defaults.relDir,
+      rootPath: canonicalDir,
+      classification: cls,
+      trust,
+      untrustedFiles: resolveUntrustedFiles(absDir, raw.untrustedFiles),
+      readOnly: true,
+      docCount: countKnowledgeDocuments(absDir),
+      source: 'discovered',
+    }]
   }
 
   const docCount = countKnowledgeDocuments(absDir)

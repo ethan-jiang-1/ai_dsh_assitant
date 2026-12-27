@@ -289,6 +289,24 @@ function locateHighlightLine(content: string, page?: number, section?: string): 
   return undefined
 }
 
+function resolveFirstCitationCandidate(
+  fs: SafeBoundaryFs,
+  relativeCandidates: readonly RelativePath[],
+): { readonly ok: true; readonly rel: RelativePath; readonly resolved: { readonly kind: 'ok'; readonly value: string } } | { readonly ok: false; readonly failure?: DeliverableReadError } {
+  let failure: DeliverableReadError | undefined
+  for (const candidate of relativeCandidates) {
+    const result = fs.resolveRegularFile(candidate)
+    if (result.kind === 'ok') return { ok: true, rel: candidate, resolved: result }
+    const detail = 'reason' in result ? result.reason : result.kind
+    const errorCode: NonNullable<DeliverableReadError['errorCode']> = result.kind === 'absent'
+      ? 'not_found'
+      : result.kind === 'escaped' ? 'escaped' : 'unreadable'
+    const next = { ok: false as const, errorCode, reason: `cited source refused (${result.kind}): ${detail}` }
+    if (failure === undefined || (failure.errorCode === 'not_found' && errorCode !== 'not_found')) failure = next
+  }
+  return failure !== undefined ? { ok: false, failure } : { ok: false }
+}
+
 /**
  * Read a local workspace file cited inside a deliverable bundle, strictly bounded to `workspace`.
  * Supports `:L14-L16`, `#L14-L16`, `#p<N>`, and `#section=<name>` locators, and extracts readable
@@ -319,27 +337,13 @@ export function readCitedSource(
   const opened = SafeBoundaryFs.open({ root: workspace, label: 'the project workspace' })
   if (opened.kind !== 'ok') return { ok: false, errorCode: 'unreadable', reason: `workspace unreadable (${opened.kind})` }
   const fs = opened.value
-  let rel: RelativePath | undefined
-  let resolved: { readonly kind: 'ok'; readonly value: string } | undefined
-  let failure: DeliverableReadError | undefined
-  for (const candidate of relativeCandidates) {
-    const result = fs.resolveRegularFile(candidate)
-    if (result.kind === 'ok') {
-      rel = candidate
-      resolved = result
-      break
-    }
-    const detail = 'reason' in result ? result.reason : result.kind
-    const errorCode: NonNullable<DeliverableReadError['errorCode']> = result.kind === 'absent'
-      ? 'not_found'
-      : result.kind === 'escaped' ? 'escaped' : 'unreadable'
-    const next = { ok: false as const, errorCode, reason: `cited source refused (${result.kind}): ${detail}` }
-    if (failure === undefined || (failure.errorCode === 'not_found' && errorCode !== 'not_found')) failure = next
-  }
-  if (rel === undefined || resolved === undefined) {
+  const matched = resolveFirstCitationCandidate(fs, relativeCandidates)
+  if (!matched.ok) {
     if (invalidReason !== undefined) return { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${invalidReason}` }
-    return failure ?? { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${parsed.file}` }
+    return matched.failure ?? { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${parsed.file}` }
   }
+  const rel = matched.rel
+  const resolved = matched.resolved
   const ext = extname(rel).toLowerCase()
   let rawText: string
   let extractedTruncated = false

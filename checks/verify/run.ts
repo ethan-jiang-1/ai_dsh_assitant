@@ -92,9 +92,9 @@ import {
   noteArchiveProblems,
 } from './verify-checks.ts'
 import {
-  fingerprintRatchetGrowthProblems,
   type FingerprintRatchetBaseline,
 } from '../gates/architecture-boundary.ts'
+import { ratchetBaselineGrowthProblems } from '../gates/ratchet-growth.ts'
 import {
   collectVendorExperimentalPackages,
   MAINTENANCE_SCAN_ROOTS,
@@ -162,18 +162,27 @@ function repoWorkingTreeFiles(): string[] {
   return cachedRepoFiles
 }
 
-function ratchetBaselineAt(ref: string, relativePath: string): FingerprintRatchetBaseline | undefined {
-  try {
-    const text = execFileSync('git', ['show', `${ref}:${relativePath}`], {
+type RatchetBaselineLoad =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ok'; readonly text: string }
+  | { readonly kind: 'corrupt'; readonly reason: string }
+
+function ratchetBaselineAt(ref: string, relativePath: string): RatchetBaselineLoad {
+  const shown = spawnSync('git', ['show', `${ref}:${relativePath}`], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    maxBuffer: 8 * 1024 * 1024,
+  })
+  if (shown.status !== 0 || typeof shown.stdout !== 'string') {
+    const exists = spawnSync('git', ['cat-file', '-e', `${ref}:${relativePath}`], {
       cwd: repoRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      maxBuffer: 8 * 1024 * 1024,
+      stdio: 'ignore',
     })
-    return JSON.parse(text) as FingerprintRatchetBaseline
-  } catch {
-    return undefined
+    return exists.status === 0
+      ? { kind: 'corrupt', reason: `${relativePath}: exists at ${ref} but could not be read` }
+      : { kind: 'absent' }
   }
+  return { kind: 'ok', text: shown.stdout }
 }
 
 const readFileObjs = (paths: readonly string[]): SourceFileInput[] =>
@@ -261,13 +270,16 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ['checks/gates/raw-fs-imports.baseline.json', rawFsImportBaseline],
     ['checks/gates/fail-open-collapses.baseline.json', failOpenBaseline],
   ] as const
-  const ratchetGrowth = ratchetHistory.flatMap(([path, current]) => {
+  const ratchetGrowth = ratchetHistory.flatMap(([path]) => {
+    const currentText = read(join(repoRoot, path))
     const head = ratchetBaselineAt('HEAD', path)
-    if (head === undefined) return []
     const parent = ratchetBaselineAt('HEAD^', path)
     return [
-      ...fingerprintRatchetGrowthProblems(path, head, current),
-      ...(parent === undefined ? [] : fingerprintRatchetGrowthProblems(path, parent, head)),
+      ...(head.kind === 'corrupt' ? [head.reason] : []),
+      ...(parent.kind === 'corrupt' ? [parent.reason] : []),
+      ...(head.kind === 'ok' ? ratchetBaselineGrowthProblems(path, head.text, currentText) : []),
+      ...(head.kind === 'ok' && parent.kind === 'ok' ? ratchetBaselineGrowthProblems(path, parent.text, head.text) : []),
+      ...(head.kind === 'absent' && parent.kind === 'ok' ? ratchetBaselineGrowthProblems(path, parent.text, currentText) : []),
     ]
   })
   return [

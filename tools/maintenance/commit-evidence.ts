@@ -18,6 +18,8 @@
  */
 
 import { parse as parseYaml } from 'yaml'
+import { FS_BOUNDARY_OWNERS } from '../../checks/gates/boundary-owners.ts'
+import { RATCHET_BASELINE_PATHS, isPlainRecord, ratchetBaselineGrowthProblems } from '../../checks/gates/ratchet-growth.ts'
 
 /**
  * Grandfather boundary for historical commits, pinned by content-addressed commit id rather
@@ -48,8 +50,10 @@ const HOST_CORE_SURFACE_FILES = new RegExp(
 
 export const HIGH_RISK_SURFACE_RULES: readonly HighRiskSurface[] = [
   { id: 'core-ifc', match: p => p.startsWith('packages/dsh-smart-assistant/src/core/ifc/') },
+  { id: 'core-safety', match: p => p.startsWith('packages/dsh-smart-assistant/src/core/safety/') },
   { id: 'core-knowledge', match: p => p.startsWith('packages/dsh-smart-assistant/src/core/knowledge/') },
   { id: 'core-verify', match: p => p.startsWith('packages/dsh-smart-assistant/src/core/verify/') },
+  { id: 'core-brain-dream-growth', match: p => /^packages\/dsh-smart-assistant\/src\/core\/(?:brain|dream|growth)\//u.test(p) },
   {
     id: 'core-roster-state',
     match: p => ROSTER_STATE_FILES.test(p),
@@ -57,7 +61,25 @@ export const HIGH_RISK_SURFACE_RULES: readonly HighRiskSurface[] = [
   { id: 'host-routes', match: p => p.startsWith('packages/dsh-smart-assistant/src/host/routes/') },
   { id: 'host-coordinators', match: p => /^packages\/dsh-smart-assistant\/src\/host\/[\w-]+-coordinator\.ts$/u.test(p) },
   { id: 'host-core-surfaces', match: p => HOST_CORE_SURFACE_FILES.test(p) },
+  {
+    id: 'host-entries-and-guards',
+    match: p =>
+      /^packages\/dsh-smart-assistant\/src\/(?:index|roster)\.ts$/u.test(p)
+      || /^packages\/dsh-smart-assistant\/src\/host\/(?:headless-guard|skill-provider|inbox-watcher|dispatch-settlement)\.ts$/u.test(p),
+  },
+  {
+    id: 'fs-boundary-owners',
+    match: (p) => {
+      const prefix = 'packages/dsh-smart-assistant/src/'
+      return p.startsWith(prefix) && FS_BOUNDARY_OWNERS.includes(p.slice(prefix.length))
+    },
+  },
   { id: 'host-fs-gateway', match: p => p === 'packages/dsh-smart-assistant/src/host/host-fs-gateway.ts' },
+  {
+    id: 'bundle-security-patches',
+    match: p => p === 'packages/dsh-smart-assistant/patches/cabinet-core.patch.yml'
+      || p === 'packages/dsh-smart-assistant/headless.patch.yml',
+  },
   { id: 'client-cross-surface', match: p => p === 'packages/dsh-smart-assistant/src/client/contract/api.ts' },
 ]
 
@@ -70,12 +92,20 @@ export interface EvalSuiteChange {
   readonly afterText: string | undefined
 }
 
+/** Raw before/after blobs of a monotonic ratchet baseline supplied by the CLI. */
+export interface RatchetBaselineChange {
+  readonly path: string
+  readonly beforeText: string | undefined
+  readonly afterText: string | undefined
+}
+
 export interface CommitEvidence {
   readonly sha: string
   readonly subject: string
   readonly files: readonly string[]
   readonly body: string
   readonly evalSuiteChange?: EvalSuiteChange
+  readonly ratchetChanges?: readonly RatchetBaselineChange[]
 }
 
 export interface EvidenceProblem {
@@ -97,12 +127,6 @@ const TRACKED_CODE_FILE_RE = /^(?:packages\/dsh-smart-assistant\/src|checks|tool
 const BACKLOG_CARD_FILE_RE = /^_backlog\/(?:issues|bugs|_archive)\/.+\.md$/u
 
 const HEX40_RE = /^[0-9a-f]{40}$/u
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const proto: unknown = Object.getPrototypeOf(value)
-  return proto === Object.prototype || proto === null
-}
 
 function deepEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true
@@ -160,12 +184,40 @@ export function isPureEvalPinRefresh(change: EvalSuiteChange | undefined): boole
 }
 
 /**
+ * Enforce monotonic ratchet baselines for every commit in the pushed range, independent of
+ * `Class-Premise:` or `Adversarial-Review:` trailers. Fails closed when a modified baseline's
+ * before/after blobs were not supplied.
+ */
+export function ratchetBaselineGrowthInCommitProblems(commit: CommitEvidence): EvidenceProblem[] {
+  const baselinePaths: readonly string[] = RATCHET_BASELINE_PATHS
+  const touched = commit.files.filter(p => baselinePaths.includes(p))
+  if (touched.length === 0) return []
+  const byPath = new Map((commit.ratchetChanges ?? []).map(change => [change.path, change]))
+  const problems: EvidenceProblem[] = []
+  for (const path of touched) {
+    const change = byPath.get(path)
+    if (change === undefined) {
+      problems.push({
+        sha: commit.sha,
+        subject: commit.subject,
+        message: `${path}: modified ratchet baseline without before/after blobs — cannot verify monotonicity`,
+      })
+      continue
+    }
+    for (const message of ratchetBaselineGrowthProblems(change.path, change.beforeText, change.afterText)) {
+      problems.push({ sha: commit.sha, subject: commit.subject, message })
+    }
+  }
+  return problems
+}
+
+/**
  * The problems for one commit, or an empty list when it is compliant.
  *
  * Pure over its input so the negative controls can drive it without a git repository.
  */
 export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[] {
-  const problems: EvidenceProblem[] = []
+  const problems: EvidenceProblem[] = [...ratchetBaselineGrowthInCommitProblems(commit)]
   const touchedHighRisk = HIGH_RISK_SURFACE_RULES.filter(rule => commit.files.some(rule.match))
 
   if (touchedHighRisk.length > 0 && !REVIEW_TRAILER.test(commit.body)) {

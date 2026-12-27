@@ -96,35 +96,48 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function readPackPrimaryMetadata(
+  fs: SafeBoundaryFs,
+  exceptSeatId: string,
+): ReadResult<{ readonly primarySeatId?: string; readonly listedSeats?: ReadonlySet<string> }> {
+  const packRel = asRelativePath(PACK_MANIFEST_FILE)
+  if (packRel.kind !== 'ok') return packRel
+  const packRead = fs.readText(packRel.value)
+  if (packRead.kind === 'absent') return ok({})
+  if (packRead.kind !== 'ok') return packRead
+  try {
+    const parsed: unknown = parseYaml(packRead.value)
+    if (!isRecord(parsed)) return ok({})
+    const id = isRecord(parsed.organization) ? parsed.organization.primarySeatId : undefined
+    const primarySeatId = typeof id === 'string' && id !== '' && id !== exceptSeatId ? id : undefined
+    const listedSeats = Array.isArray(parsed.seats)
+      ? new Set(parsed.seats.filter((s): s is string => typeof s === 'string'))
+      : undefined
+    return ok({
+      ...(primarySeatId !== undefined ? { primarySeatId } : {}),
+      ...(listedSeats !== undefined ? { listedSeats } : {}),
+    })
+  } catch {
+    // malformed pack.yaml is reported elsewhere
+    return ok({})
+  }
+}
+
 /**
  * Find an existing primary seat in a pack (organization.primarySeatId or a seat.yaml `primary: true`),
  * ignoring `exceptSeatId`. Used by BUG-871 to refuse creating a second primary.
  */
-function findExistingPrimarySeat(packDir: string, exceptSeatId: string): string | undefined {
+function findExistingPrimarySeat(packDir: string, exceptSeatId: string): ReadResult<string | undefined> {
   const opened = openExistingBoundaryOrAbsent(packDir, 'pack directory')
-  let fs: SafeBoundaryFs | undefined
-  if (opened.kind === 'ok') fs = opened.value
-  if (fs === undefined) return undefined
-  let listedSeats: ReadonlySet<string> | undefined
-  const packRel = asRelativePath(PACK_MANIFEST_FILE)
-  if (packRel.kind !== 'ok') throw new Error(packRel.reason)
-  const packRead = fs.readText(packRel.value)
-  if (packRead.kind === 'ok') {
-    try {
-      const parsed: unknown = parseYaml(packRead.value)
-      if (isRecord(parsed)) {
-        if (isRecord(parsed.organization)) {
-          const id = parsed.organization.primarySeatId
-          if (typeof id === 'string' && id !== '' && id !== exceptSeatId) return id
-        }
-        if (Array.isArray(parsed.seats)) {
-          listedSeats = new Set(parsed.seats.filter((s): s is string => typeof s === 'string'))
-        }
-      }
-    } catch { /* malformed pack.yaml is reported elsewhere */ }
-  }
+  if (opened.kind === 'absent') return ok(undefined)
+  if (opened.kind !== 'ok') return opened
+  const fs = opened.value
+  const meta = readPackPrimaryMetadata(fs, exceptSeatId)
+  if (meta.kind !== 'ok') return meta
+  const { primarySeatId, listedSeats } = meta.value
+  if (primarySeatId !== undefined) return ok(primarySeatId)
   const advisorsRel = asRelativePath('advisors')
-  if (advisorsRel.kind !== 'ok') throw new Error(advisorsRel.reason)
+  if (advisorsRel.kind !== 'ok') return advisorsRel
   const advisorsListed = fs.listEntries(advisorsRel.value)
   if (advisorsListed.kind === 'ok') {
     for (const entry of advisorsListed.value) {
@@ -139,11 +152,11 @@ function findExistingPrimarySeat(packDir: string, exceptSeatId: string): string 
       if (seatRead.kind !== 'ok') continue
       try {
         const record: unknown = parseYaml(seatRead.value)
-        if (isRecord(record) && record.primary === true) return name
+        if (isRecord(record) && record.primary === true) return ok(name)
       } catch { /* ignore unreadable seat yaml */ }
     }
   }
-  return undefined
+  return ok(undefined)
 }
 
 function defaultSoulTemplate(displayName: string, preset: CabinetPresetId, primary: boolean): string {
@@ -153,28 +166,28 @@ function defaultSoulTemplate(displayName: string, preset: CabinetPresetId, prima
   return `# ${displayName}\n\n${roleNote}\n\n## Operating Discipline\n- State assumptions and verification scope explicitly.\n- Never fabricate figures, files, or tool results.\n- Respect tier clearance and approved directory limits.\n`
 }
 
-function appendSeatToPackYamlIfPresent(packDir: string, seatId: string): string | undefined {
+function preparePackSeatAppend(
+  packDir: string,
+  seatId: string,
+): ReadResult<{ readonly packYamlPath: string; readonly serialized: string } | undefined> {
   const packYamlPath = join(packDir, PACK_MANIFEST_FILE)
   const opened = openExistingBoundaryOrAbsent(packDir, 'pack directory')
-  let fs: SafeBoundaryFs | undefined
-  if (opened.kind === 'ok') fs = opened.value
-  if (fs === undefined) return undefined
+  if (opened.kind === 'absent') return ok(undefined)
+  if (opened.kind !== 'ok') return opened
   const packRel = asRelativePath(PACK_MANIFEST_FILE)
-  if (packRel.kind !== 'ok') throw new Error(packRel.reason)
-  const read = fs.readText(packRel.value)
-  if (read.kind === 'absent') return undefined
-  if (read.kind !== 'ok') throw new Error(describeFailure(read) ?? `cannot read ${packYamlPath}`)
-  const rawText = read.value
-  const parsed: unknown = parseYaml(rawText)
-  if (!isRecord(parsed) || !Array.isArray(parsed.seats)) return undefined
+  if (packRel.kind !== 'ok') return packRel
+  const read = opened.value.readText(packRel.value)
+  if (read.kind === 'absent') return ok(undefined)
+  if (read.kind !== 'ok') return read
+  const parsed: unknown = parseYaml(read.value)
+  if (!isRecord(parsed) || !Array.isArray(parsed.seats)) return ok(undefined)
   const existing = parsed.seats.filter((item): item is string => typeof item === 'string')
-  if (existing.includes(seatId)) return undefined
+  if (existing.includes(seatId)) return ok(undefined)
   const nextPack: Record<string, unknown> = {
     ...parsed,
     seats: [...existing, seatId],
   }
-  writeBoundedTextOrThrow(packDir, PACK_MANIFEST_FILE, stringifyYaml(nextPack))
-  return packYamlPath
+  return ok({ packYamlPath, serialized: stringifyYaml(nextPack) })
 }
 
 /**
@@ -198,8 +211,11 @@ export function scaffoldSeatFiles(options: ScaffoldSeatOptions): ReadResult<Scaf
   if (primary) {
     // BUG-871: a pack may declare at most one primary seat; refuse to write a second one.
     const existingPrimary = findExistingPrimarySeat(packDir, seatId)
-    if (existingPrimary !== undefined) {
-      return corrupt(`scaffoldSeatFiles: pack already has a primary seat "${existingPrimary}" — clear it before adding another`)
+    if (existingPrimary.kind !== 'ok') {
+      return corrupt(`scaffoldSeatFiles: cannot inspect pack directory "${packDir}" (${describeFailure(existingPrimary) ?? existingPrimary.kind})`)
+    }
+    if (existingPrimary.value !== undefined) {
+      return corrupt(`scaffoldSeatFiles: pack already has a primary seat "${existingPrimary.value}" — clear it before adding another`)
     }
   }
   const clearance: ClearanceLevel = options.clearance
@@ -229,6 +245,13 @@ export function scaffoldSeatFiles(options: ScaffoldSeatOptions): ReadResult<Scaf
   const seatManifestStat = statBoundaryPath(seatYamlPath, 'seat manifest')
   if (seatManifestStat.kind !== 'absent' && options.force !== true) {
     return corrupt(`scaffoldSeatFiles: "${seatYamlPath}" already exists (pass force=true to overwrite)`)
+  }
+
+  // Validate and prepare pack.yaml update BEFORE writing seat files so an unreadable or escaping
+  // pack manifest never leaves a half-scaffolded advisor directory behind.
+  const preparedPackUpdate = preparePackSeatAppend(packDir, seatId)
+  if (preparedPackUpdate.kind !== 'ok') {
+    return corrupt(`scaffoldSeatFiles: cannot update ${PACK_MANIFEST_FILE} (${describeFailure(preparedPackUpdate) ?? preparedPackUpdate.kind})`)
   }
 
   const seat: SeatSpec = {
@@ -273,8 +296,10 @@ export function scaffoldSeatFiles(options: ScaffoldSeatOptions): ReadResult<Scaf
   createdFiles.push(memoryPath)
 
   const updatedFiles: string[] = []
-  const updatedPack = appendSeatToPackYamlIfPresent(packDir, seatId)
-  if (updatedPack !== undefined) updatedFiles.push(updatedPack)
+  if (preparedPackUpdate.value !== undefined) {
+    writeBoundedTextOrThrow(packDir, PACK_MANIFEST_FILE, preparedPackUpdate.value.serialized)
+    updatedFiles.push(preparedPackUpdate.value.packYamlPath)
+  }
 
   return ok({ packDir, seat, createdFiles, updatedFiles })
 }

@@ -8,16 +8,18 @@
  *
  * Exit: 0 = compliant; 1 = at least one commit lacks required evidence.
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { RATCHET_BASELINE_PATHS } from '../../checks/gates/ratchet-growth.ts'
 import {
   COMMIT_EVIDENCE_BASELINE_SHA,
   EVAL_SUITE_PATH,
   commitEvidenceProblems,
   type CommitEvidence,
   type EvalSuiteChange,
+  type RatchetBaselineChange,
 } from './commit-evidence.ts'
 
 const SEPARATOR = '\u001f'
@@ -26,16 +28,18 @@ function git(args: readonly string[]): string {
   return execFileSync('git', [...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
 }
 
-function tryGitShow(spec: string): string | undefined {
-  try {
-    return execFileSync('git', ['show', spec], {
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-  } catch {
-    return undefined
+function readGitBlob(spec: string): string | undefined {
+  const shown = spawnSync('git', ['show', spec], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  if (shown.status === 0 && typeof shown.stdout === 'string') return shown.stdout
+  const exists = spawnSync('git', ['cat-file', '-e', spec], { stdio: 'ignore' })
+  if (exists.status === 0) {
+    throw new Error(`git object ${spec} exists but git show failed (exit ${String(shown.status)})`)
   }
+  return undefined
 }
 
 function readCommit(sha: string): CommitEvidence {
@@ -43,33 +47,45 @@ function readCommit(sha: string): CommitEvidence {
   const [subject = '', ...rest] = meta.split(SEPARATOR)
   // --first-parent makes a merge commit diff against its first parent. Without it `git show
   // --name-only` prints the combined diff, which is empty for a clean merge (BUG-1018).
-  const files = git(['show', '--first-parent', '--name-only', '--pretty=format:', sha])
+  // --no-renames ensures `git mv <baseline> <other>` still reports the original baseline path.
+  const files = git(['show', '--first-parent', '--no-renames', '--name-only', '--pretty=format:', sha])
     .split('\n')
     .map(line => line.trim())
     .filter(line => line !== '')
   const evalSuiteChange: EvalSuiteChange | undefined = files.includes(EVAL_SUITE_PATH)
     ? {
-      beforeText: tryGitShow(`${sha}^1:${EVAL_SUITE_PATH}`),
-      afterText: tryGitShow(`${sha}:${EVAL_SUITE_PATH}`),
+      beforeText: readGitBlob(`${sha}^1:${EVAL_SUITE_PATH}`),
+      afterText: readGitBlob(`${sha}:${EVAL_SUITE_PATH}`),
     }
     : undefined
+  const baselinePaths: readonly string[] = RATCHET_BASELINE_PATHS
+  const touchedBaselines = files.filter(p => baselinePaths.includes(p))
+  const ratchetChanges: RatchetBaselineChange[] = touchedBaselines.map(path => ({
+    path,
+    beforeText: readGitBlob(`${sha}^1:${path}`),
+    afterText: readGitBlob(`${sha}:${path}`),
+  }))
   return {
     sha,
     subject: subject.trim(),
     files,
     body: rest.join(SEPARATOR),
     ...(evalSuiteChange !== undefined ? { evalSuiteChange } : {}),
+    ...(ratchetChanges.length > 0 ? { ratchetChanges } : {}),
   }
 }
 
-function isGrandfathered(sha: string): boolean {
-  try {
-    execFileSync('git', ['merge-base', '--is-ancestor', sha, COMMIT_EVIDENCE_BASELINE_SHA], { stdio: 'ignore' })
-    return true
-  } catch {
+function loadGrandfatheredShas(): Set<string> {
+  const result = spawnSync('git', ['rev-list', COMMIT_EVIDENCE_BASELINE_SHA], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  if (result.status !== 0 || typeof result.stdout !== 'string') {
     // Unknown baseline (e.g. a synthetic/temp repo) is not a licence to skip checks.
-    return false
+    return new Set()
   }
+  return new Set(result.stdout.split('\n').map(line => line.trim()).filter(Boolean))
 }
 
 function main(): number {
@@ -78,7 +94,8 @@ function main(): number {
     : readFileSync(0, 'utf8').split(/\r?\n/u).map(line => line.trim()).filter(line => line !== '')
   if (shas.length === 0) return 0
 
-  const problems = shas.filter(sha => !isGrandfathered(sha)).flatMap((sha) => {
+  const grandfathered = loadGrandfatheredShas()
+  const problems = shas.filter(sha => !grandfathered.has(sha)).flatMap((sha) => {
     try {
       return commitEvidenceProblems(readCommit(sha))
     } catch (error) {

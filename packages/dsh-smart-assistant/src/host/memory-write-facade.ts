@@ -242,8 +242,8 @@ export class MemoryWriteFacade {
       const snap = readDreamSnapshot(this.host.dataDir, record.beforeSnapshot)
       const disk = readBrainFile(boundary, record.targetFile)
       const beforeText = readValueOrUndefined(snap)
-      let currentText: string | undefined
-      if (disk.kind === 'ok') currentText = disk.content
+      // fail-open-ok: read-only recovery view; disk errors do not overwrite | owner: cabinet-host | approver: arch | expires: 2027-06-30
+      const currentText = disk.kind === 'ok' ? disk.content : undefined
       return {
         record,
         ...(beforeText !== undefined ? { beforeText } : {}),

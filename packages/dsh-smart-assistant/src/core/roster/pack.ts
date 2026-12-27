@@ -15,7 +15,7 @@ import type { ExternalRootBoundaries } from '../ifc/paths.ts'
 import { SafeBoundaryFs, ensureWorkspaceDirectory, statAbsolutePathNoFollow } from '../safety/fs.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
 import { asRelativePath } from '../safety/paths.ts'
-import { corrupt, describeFailure, ok, type ReadResult } from '../safety/result.ts'
+import { corrupt, describeFailure, ok, readValueOrAbsent, readValueOrUndefined, type ReadResult } from '../safety/result.ts'
 import {
   effectiveToolSetForSeat,
   resolveEffectiveCapabilities,
@@ -654,38 +654,46 @@ export function writeSeatYaml(dataDir: string, seat: SeatSpec): void {
     throw new Error(`writeSeatYaml refused path escape for advisors/${seat.id} (${ensuredAdvisor.value})`)
   }
 
-  let existingRoutines: readonly RoutineSpec[] | undefined
-  const boundary = SafeBoundaryFs.open({ root: ensuredAdvisor.value, label: `seat directory (${seat.id})` })
-  if (boundary.kind === 'ok') {
-    const rel = asRelativePath(SEAT_MANIFEST_FILE)
-    if (rel.kind === 'ok') {
-      const readRes = boundary.value.readText(rel.value)
-      if (readRes.kind === 'ok') {
-        const raw = parseYamlDocument<unknown>(readRes.value, (v): v is unknown => v !== undefined)
-        if (raw.kind === 'ok') {
-          const parsed = parseAndValidateSeatYaml(raw.value, seat.id)
-          if (parsed.kind === 'ok' && parsed.value.routines.length > 0) {
-            existingRoutines = parsed.value.routines
-          } else if (isPlainRecord(raw.value) && Array.isArray(raw.value.routines)) {
-            // BUG-985: preserve valid embedded routines even when an unrelated seat.yaml field
-            // fails validation (e.g. unknown custom field / schema drift) so saving never wipes them.
-            const recovered: RoutineSpec[] = []
-            const seenIds = new Set<string>()
-            for (const entry of raw.value.routines) {
-              const r = parseRoutineSpec(entry, seat.id)
-              if (r !== undefined && !seenIds.has(r.id)) {
-                seenIds.add(r.id)
-                recovered.push(r)
-              }
-            }
-            if (recovered.length > 0) existingRoutines = recovered
-          }
-        }
-      } else if (readRes.kind === 'escaped') {
-        throw new Error(`writeSeatYaml refused escaping ${SEAT_MANIFEST_FILE}: ${readRes.attempted} (${readRes.boundary})`)
-      }
+  const readExistingSeatRoutines = (): readonly RoutineSpec[] | undefined => {
+    const boundary = SafeBoundaryFs.open({ root: ensuredAdvisor.value, label: `seat directory (${seat.id})` })
+    if (boundary.kind !== 'ok') {
+      throw new Error(`writeSeatYaml cannot open seat directory (${seat.id}): ${describeFailure(boundary) ?? boundary.kind}`)
     }
+    const rel = asRelativePath(SEAT_MANIFEST_FILE)
+    if (rel.kind !== 'ok') throw new Error(rel.reason)
+    const readRes = boundary.value.readText(rel.value)
+    if (readRes.kind === 'escaped') {
+      throw new Error(`writeSeatYaml refused escaping ${SEAT_MANIFEST_FILE}: ${readRes.attempted} (${readRes.boundary})`)
+    }
+    if (readRes.kind === 'absent') return undefined
+    if (readRes.kind !== 'ok') {
+      throw new Error(`writeSeatYaml cannot read existing ${SEAT_MANIFEST_FILE}: ${describeFailure(readRes) ?? readRes.kind}`)
+    }
+    const raw = parseYamlDocument<unknown>(readRes.value, (v): v is unknown => v !== undefined)
+    if (raw.kind !== 'ok') {
+      throw new Error(`writeSeatYaml cannot parse existing ${SEAT_MANIFEST_FILE}: ${describeFailure(raw) ?? raw.kind}`)
+    }
+    const parsed = parseAndValidateSeatYaml(raw.value, seat.id)
+    if (parsed.kind === 'ok') {
+      return parsed.value.routines.length > 0 ? parsed.value.routines : undefined
+    }
+    // BUG-985: preserve valid embedded routines even when an unrelated seat.yaml field
+    // fails validation (e.g. unknown custom field / schema drift) so saving never wipes them.
+    if (isPlainRecord(raw.value) && Array.isArray(raw.value.routines)) {
+      const recovered: RoutineSpec[] = []
+      const seenIds = new Set<string>()
+      for (const entry of raw.value.routines) {
+        const r = parseRoutineSpec(entry, seat.id)
+        if (r !== undefined && !seenIds.has(r.id)) {
+          seenIds.add(r.id)
+          recovered.push(r)
+        }
+      }
+      return recovered.length > 0 ? recovered : undefined
+    }
+    throw new Error(`writeSeatYaml refused corrupt existing ${SEAT_MANIFEST_FILE}: ${describeFailure(parsed) ?? parsed.kind}`)
   }
+  const existingRoutines = readExistingSeatRoutines()
   const targetRel = asRelativePath(targetRelStr)
   if (targetRel.kind !== 'ok') throw new Error(targetRel.reason)
   const wrote = dataBoundary.writeTextSync(targetRel.value, serializeSeatYaml(seat, existingRoutines))
@@ -863,14 +871,14 @@ export function inspectCabinetWorkspace(options: {
   if (packLoaded.kind !== 'ok' && packLoaded.kind !== 'absent') {
     errors.push(`pack.yaml invalid: ${'reason' in packLoaded ? packLoaded.reason : packLoaded.kind}`)
   }
-  let pack: PackManifest | undefined
-  if (packLoaded.kind === 'ok') pack = packLoaded.value
+  // fail-open-ok: read-only inspect reports pack error in errors[] | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  const pack: PackManifest | undefined = packLoaded.kind === 'ok' ? packLoaded.value : undefined
   const routinesLoaded = loadRoutines(rootDir)
   if (routinesLoaded.kind !== 'ok' && routinesLoaded.kind !== 'absent') {
     errors.push(`routines.json invalid: ${'reason' in routinesLoaded ? routinesLoaded.reason : routinesLoaded.kind}`)
   }
-  let routines: readonly RoutineSpec[] = []
-  if (routinesLoaded.kind === 'ok') routines = routinesLoaded.value
+  // fail-open-ok: read-only inspect reports routines error in errors[] | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  const routines: readonly RoutineSpec[] = routinesLoaded.kind === 'ok' ? routinesLoaded.value : []
   const policiesLoaded = loadHomeToolPolicies(rootDir)
   if (policiesLoaded.kind !== 'ok') {
     const detail = 'reason' in policiesLoaded ? policiesLoaded.reason : policiesLoaded.kind
@@ -1198,7 +1206,7 @@ export function buildPromptPreviewReport(options: {
   })
 
   let manifest: CabinetManifest
-  let routines: readonly RoutineSpec[] = []
+  let routines: readonly RoutineSpec[]
   let sharedKnowledge: readonly KnowledgeCollectionSpec[] | undefined
   let organizationGroups: readonly PackGroupSpec[] | undefined
   let lobbyTriageGuidance: string | undefined
@@ -1218,15 +1226,20 @@ export function buildPromptPreviewReport(options: {
     if (loaded.kind !== 'ok') {
       return makeErrorReport(loaded.kind === 'corrupt' ? loaded.reason : `${loaded.kind} (${rootDir})`)
     }
-    manifest = loaded.value
     const homePack = loadHomePackManifest(rootDir)
-    if (homePack.kind === 'ok') {
-      sharedKnowledge = homePack.value.knowledge
-      organizationGroups = homePack.value.organization.groups
-      lobbyTriageGuidance = homePack.value.organization.lobbyTriageGuidance
+    if (homePack.kind !== 'ok' && homePack.kind !== 'absent') {
+      return makeErrorReport(`pack.yaml invalid: ${describeFailure(homePack) ?? homePack.kind}`)
     }
     const routinesRes = loadRoutines(rootDir)
-    if (routinesRes.kind === 'ok') routines = routinesRes.value
+    if (routinesRes.kind !== 'ok' && routinesRes.kind !== 'absent') {
+      return makeErrorReport(`routines.json invalid: ${describeFailure(routinesRes) ?? routinesRes.kind}`)
+    }
+    manifest = loaded.value
+    const homePackVal = readValueOrUndefined(homePack)
+    sharedKnowledge = homePackVal?.knowledge
+    organizationGroups = homePackVal?.organization.groups
+    lobbyTriageGuidance = homePackVal?.organization.lobbyTriageGuidance
+    routines = readValueOrAbsent(routinesRes, [])
   }
 
   const seat = manifest.seats.find(s => s.id === options.seatId)
