@@ -144,6 +144,9 @@ export function normalizeCircuitBreakerTarget(
   if (typeof args.to === 'string' && args.to.trim() !== '') {
     return args.to.trim()
   }
+  if (toolName === 'skill' && typeof args.name === 'string' && args.name.trim() !== '') {
+    return args.name.trim().toLowerCase()
+  }
   return toolName
 }
 

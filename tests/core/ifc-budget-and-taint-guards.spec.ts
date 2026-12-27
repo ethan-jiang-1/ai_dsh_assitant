@@ -156,6 +156,78 @@ describe('Pure core S2 Ring-2 circuit breaker, subagent ownership, MCP-200 & spi
     if (thirdErr.action === 'stage1-block') expect(thirdErr.code).toBe('consecutive-failures')
   })
 
+  it('keys skill circuit-breaker targets by case-folded skill name without weakening mutating/search/MCP loop guards', () => {
+    const breaker = new TurnCircuitBreaker({
+      maxTurnSteps: 20,
+      repeatTargetLimit: 4,
+      consecutiveFailureLimit: 4,
+    })
+
+    // Four distinct skill loads in one step must not collapse onto literal "skill".
+    for (const skillName of ['work-delivery', 'workspace-discovery', 'finance-compliance', 'project-economics']) {
+      expect(breaker.recordToolOutcome('s-skills', {
+        toolName: 'skill',
+        target: normalizeCircuitBreakerTarget('skill', { name: skillName }),
+        argsKey: serializeCircuitArgsKey({ name: skillName }),
+        isError: false,
+      }).action).toBe('allow')
+    }
+
+    // Repeated loads of the SAME skill (including mixed case / padding) still trip repeat-tool-target.
+    breaker.resetTurn('s-same-skill')
+    for (const variant of ['Work-Delivery', 'work-delivery', 'WORK-DELIVERY']) {
+      expect(breaker.recordToolOutcome('s-same-skill', {
+        toolName: 'skill',
+        target: normalizeCircuitBreakerTarget('skill', { name: variant }),
+        argsKey: serializeCircuitArgsKey({ name: variant }),
+        isError: false,
+      }).action).toBe('allow')
+    }
+    const fourthSame = breaker.recordToolOutcome('s-same-skill', {
+      toolName: 'skill',
+      target: normalizeCircuitBreakerTarget('skill', { name: ' work-delivery ' }),
+      argsKey: serializeCircuitArgsKey({ name: ' work-delivery ' }),
+      isError: false,
+    })
+    expect(fourthSame.action).toBe('stage1-block')
+    if (fourthSame.action === 'stage1-block') expect(fourthSame.code).toBe('repeat-tool-target')
+
+    // Negative controls: free-form title/pattern and generic mcp__* name/id MUST still collapse onto toolName.
+    for (const [toolName, argsList] of [
+      ['cabinet_open_matter', [{ title: 'A' }, { title: 'B' }, { title: 'C' }, { title: 'D' }]],
+      ['schedule_create', [{ title: 'M1' }, { title: 'M2' }, { title: 'M3' }, { title: 'M4' }]],
+      ['grep', [{ pattern: 'foo' }, { pattern: 'foo.*' }, { pattern: 'fo+' }, { pattern: 'foo|bar' }]],
+      ['mcp__crm__create', [
+        { name: 'n1', id: '1' },
+        { name: 'n2', id: '2' },
+        { name: 'n3', id: '3' },
+        { name: 'n4', id: '4' },
+      ]],
+    ] as const) {
+      breaker.resetTurn(`s-bypass-${toolName}`)
+      for (let i = 0; i < 3; i += 1) {
+        const res = breaker.recordToolOutcome(`s-bypass-${toolName}`, {
+          toolName,
+          target: normalizeCircuitBreakerTarget(toolName, argsList[i]!),
+          isError: false,
+        })
+        expect(res.action).toBe('allow')
+      }
+      const fourth = breaker.recordToolOutcome(`s-bypass-${toolName}`, {
+        toolName,
+        target: normalizeCircuitBreakerTarget(toolName, argsList[3]),
+        isError: false,
+      })
+      expect(fourth.action, toolName).toBe('stage1-block')
+      if (fourth.action === 'stage1-block') expect(fourth.code).toBe('repeat-tool-target')
+    }
+
+    // Precedence & fallback boundaries.
+    expect(normalizeCircuitBreakerTarget('skill', { file_path: 'a.md', name: 'work-delivery' })).toBe('a.md')
+    expect(normalizeCircuitBreakerTarget('skill', { name: '   ' })).toBe('skill')
+    expect(normalizeCircuitBreakerTarget('skill', { name: 123 })).toBe('skill')
+  })
+
   it('enforces active-subagent write path ownership without blocking same subagent multi-file writes or post-dispose reuse', () => {
     const ownership = new SubagentWriteOwnership()
 
