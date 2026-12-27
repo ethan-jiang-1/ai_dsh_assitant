@@ -49,7 +49,7 @@
 | §一.2 拒绝行覆盖率 KPI | 设计上无阈值 | — | 等价于「未覆盖代码可静默发版」（有意分歧，见 §八） |
 | §五 三轴 + 相反证据 | **部分**：`backlog:close-bug` 机械拦第五轴与 M7/M9 的时序豁免（`b14f715`） | L2 | 值域/表示/相反证据三轴仍无守卫 |
 | §五.3 分级提交前 fresh-context 对抗复核 | **已装**：`pre-push` + `.github/workflows/ci.yml` 要求 `Adversarial-Review:` trailer（覆盖 `core/{ifc,knowledge,verify,roster 状态+portability/store}`、`host/{routes,coordinators,core-surfaces,fs-gateway}`、`client/api`） | L2 | trailer 可被伪造；无法证明复核真的发生 |
-| §五.4 小提交与二犯必重构 | **已装**：`backlog:close-bug` 机械熔断（`checkCircuitBreakerForCloseout`：同类达阈值 3 无 `- L1重构：` 阻断关单）+ 2026-12-28 起 `commit-evidence` 对高危面/门禁自扫描改动强制 `Class-Premise: M<n> — <被证伪前提；L1 重切>` | L2 | 不再只守 BUG 关单；但 trailer 仍是可书写的声明而非事实验证，普通低风险单文件仍不强制 |
+| §五.4 小提交与二犯必重构 | **已装**：`backlog:close-bug` 机械熔断（`checkCircuitBreakerForCloseout`：同类达阈值 3 无 `- L1重构：` 阻断关单）+ `commit-evidence` 对高危面/门禁自扫描改动强制 `Class-Premise: M<n> — <被证伪前提；L1 重切>`；旧历史只按 pinned baseline 提交的祖先关系跳过，不再按作者日期过滤（M1 前提重切） | L2 | 不再只守 BUG 关单；但 trailer 仍是可书写的声明而非事实验证，普通低风险单文件仍不强制 |
 | §五 停止按轮次堆叠 `roundN-*` 补丁测试 | **已装**：`checks/test/lanes.ts` `assetDisciplineProblems` AST 棘轮（`36925b0`） | L2 | 历史 round 文件与 BUG 标题 `it()` 已清零，基线保持为空；新增即红 |
 | §七 负控是义务，新门禁必配红测 | **已装**：`tests/checks/protection-floor.test.ts` 逐 core 校验每个 `*Problems()` 都在 `tests/checks/*.test.ts` 有负例调用 | L2 | 每个分支仍可能未看过红；逐 core 地板不是逐分支证明 |
 | §七 金样 refresh 每个 diff 必须人工过目 | 部分：跑器阻断 refresh 环境变量 | L2 部分 | 「看了 diff」无守卫 |

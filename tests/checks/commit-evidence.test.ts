@@ -6,45 +6,26 @@
  * `033b4ae` / `69fc494` each re-aligned old assertions in the same commit as the behaviour change
  * with no stated contract basis.
  */
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import {
-  CLASS_PREMISE_WATERMARK_DATE,
-  EVIDENCE_WATERMARK_DATE,
+  COMMIT_EVIDENCE_BASELINE_SHA,
   commitEvidenceProblems,
-  requiresClassPremise,
-  requiresEvidence,
   type CommitEvidence,
 } from '../../tools/maintenance/commit-evidence.ts'
-
-const AFTER = '2026-12-25'
-const BEFORE = '2026-12-20'
 
 function commit(overrides: Partial<CommitEvidence> = {}): CommitEvidence {
   return {
     sha: 'abcdef1234567890',
     subject: 'fix(core): something',
-    date: AFTER,
     files: [],
     body: '',
     ...overrides,
   }
 }
-
-describe('commit evidence watermark', () => {
-  it('grandfathers history before the watermark and requires evidence after it', () => {
-    expect(EVIDENCE_WATERMARK_DATE).toBe('2026-12-24')
-    expect(requiresEvidence(BEFORE)).toBe(false)
-    expect(requiresEvidence(AFTER)).toBe(true)
-    expect(requiresEvidence('not-a-date')).toBe(false)
-  })
-
-  it('reports nothing for a grandfathered commit that touches a high-risk surface', () => {
-    expect(commitEvidenceProblems(commit({
-      date: BEFORE,
-      files: ['packages/dsh-smart-assistant/src/core/ifc/guard.ts'],
-    }))).toEqual([])
-  })
-})
 
 describe('high-risk surfaces demand an adversarial-review record', () => {
   const highRisk: readonly (readonly [string, string])[] = [
@@ -65,24 +46,23 @@ describe('high-risk surfaces demand an adversarial-review record', () => {
 
   it.each(highRisk)('flags %s (%s) without a trailer', (file, id) => {
     const problems = commitEvidenceProblems(commit({ files: [file] }))
-    expect(problems).toHaveLength(1)
-    expect(problems[0]?.message).toContain(id)
-    expect(problems[0]?.message).toContain('Adversarial-Review:')
+    expect(problems.some(p => p.message.includes(id) && p.message.includes('Adversarial-Review:'))).toBe(true)
+    expect(problems.some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
   })
 
-  it('accepts a commit that carries the trailer', () => {
+  it('accepts a commit that carries both required trailers', () => {
     expect(commitEvidenceProblems(commit({
       files: ['packages/dsh-smart-assistant/src/core/ifc/guard.ts'],
-      body: 'Adversarial-Review: fresh-context 4-shot over the diff, 2 findings fixed in-slice\n',
+      body: 'Adversarial-Review: fresh-context 4-shot over the diff, 2 findings fixed in-slice\nClass-Premise: M1 — premise falsified; L1 restructure\n',
     }))).toEqual([])
   })
 
-  it('rejects an empty trailer value', () => {
+  it('rejects an empty Adversarial-Review trailer value', () => {
     const problems = commitEvidenceProblems(commit({
       files: ['packages/dsh-smart-assistant/src/core/ifc/guard.ts'],
-      body: 'Adversarial-Review:\n',
+      body: 'Adversarial-Review:\nClass-Premise: M1 — premise falsified; L1 restructure\n',
     }))
-    expect(problems).toHaveLength(1)
+    expect(problems.some(p => p.message.includes('Adversarial-Review:'))).toBe(true)
   })
 
   it('does not flag a roster file outside the named state surfaces', () => {
@@ -119,19 +99,19 @@ describe('a commit that changes behaviour and re-aligns a test must name the con
     expect(commitEvidenceProblems(commit({ files: ['tests/core/roster-and-rotation.spec.ts'] }))).toEqual([])
   })
 
-  it('reports both problems when a high-risk src+tests commit has neither trailer', () => {
+  it('reports review, class-premise and contract problems when a high-risk src+tests commit has none', () => {
     const problems = commitEvidenceProblems(commit({
       files: ['packages/dsh-smart-assistant/src/core/ifc/guard.ts', 'tests/core/ifc-and-calc.spec.ts'],
     }))
-    expect(problems).toHaveLength(2)
+    expect(problems).toHaveLength(3)
   })
 })
 
 describe('Hard Rule 6: multi-file code commits (>= 3 code files) require a backlog card or Card trailer', () => {
   const threeCodeFiles = [
-    'checks/gates/a.ts',
-    'tools/maintenance/b.ts',
-    'probes/cdp/c.ts',
+    'packages/dsh-smart-assistant/src/core/brain/a.ts',
+    'packages/dsh-smart-assistant/src/core/growth/b.ts',
+    'packages/dsh-smart-assistant/src/client/contract/c.ts',
   ]
 
   it('flags >= 3 code files with neither a backlog card edit nor a Card trailer', () => {
@@ -152,15 +132,75 @@ describe('Hard Rule 6: multi-file code commits (>= 3 code files) require a backl
 })
 
 describe('class-breaker premise record for high-risk and gate self-scanner changes', () => {
-  it('starts after the existing evidence watermark', () => {
-    expect(CLASS_PREMISE_WATERMARK_DATE).toBe('2026-12-28')
-    expect(requiresClassPremise('2026-12-27')).toBe(false)
-    expect(requiresClassPremise('2026-12-28')).toBe(true)
+  it('grandfathers ancestors of the pinned baseline but flags its descendants', () => {
+    expect(COMMIT_EVIDENCE_BASELINE_SHA).toMatch(/^[a-f0-9]{40}$/u)
+    const base = mkTmpDir('scratch/commit-evidence-baseline')
+    const repo = join(base, 'repo')
+    const cli = join(process.cwd(), 'tools', 'maintenance', 'commit-evidence-cli.ts')
+    try {
+      execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', process.cwd(), repo], { stdio: 'ignore' })
+      execFileSync('git', ['checkout', '--quiet', COMMIT_EVIDENCE_BASELINE_SHA], { cwd: repo })
+      mkdirSync(join(repo, 'checks', 'gates'), { recursive: true })
+      writeFileSync(join(repo, 'checks', 'gates', 'baseline-descendant.ts'), 'export {}\n', 'utf8')
+      execFileSync('git', ['add', '.'], { cwd: repo })
+      execFileSync('git', ['commit', '-q', '-m', 'chore: new unreviewed gate change'], {
+        cwd: repo,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com',
+        },
+      })
+      const descendant = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim()
+      let status = 0
+      try {
+        execFileSync(process.execPath, [cli, descendant], { cwd: repo, stdio: 'pipe' })
+      } catch (error) {
+        status = typeof (error as { status?: unknown }).status === 'number' ? (error as { status: number }).status : 1
+      }
+      expect(status).toBe(1)
+      expect(execFileSync(process.execPath, [cli, COMMIT_EVIDENCE_BASELINE_SHA], { cwd: repo, encoding: 'utf8' })).toBe('')
+      const ancestor = execFileSync('git', ['rev-parse', '--verify', `${COMMIT_EVIDENCE_BASELINE_SHA}~1`], {
+        cwd: repo,
+        encoding: 'utf8',
+      }).trim()
+      expect(execFileSync(process.execPath, [cli, ancestor], { cwd: repo, encoding: 'utf8' })).toBe('')
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
   })
 
-  it('flags a gate self-scanner commit after the watermark without Class-Premise', () => {
+  it('flags an author-dated legacy-era commit supplied by the range', () => {
+    const root = mkTmpDir('scratch/commit-evidence-cli')
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root })
+      execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root })
+      mkdirSync(join(root, 'checks', 'gates'), { recursive: true })
+      writeFileSync(join(root, 'checks', 'gates', 'sample.ts'), 'export {}\n', 'utf8')
+      execFileSync('git', ['add', '.'], { cwd: root })
+      execFileSync('git', ['commit', '-q', '-m', 'chore: old author date'], {
+        cwd: root,
+        env: { ...process.env, GIT_AUTHOR_DATE: '2001-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2001-01-01T00:00:00Z' },
+      })
+      const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+      let status = 0
+      try {
+        execFileSync(process.execPath, [join(process.cwd(), 'tools', 'maintenance', 'commit-evidence-cli.ts'), sha], {
+          cwd: root,
+          stdio: 'pipe',
+        })
+      } catch (error) {
+        status = typeof (error as { status?: unknown }).status === 'number' ? (error as { status: number }).status : 1
+      }
+      expect(status).toBe(1)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('flags a gate self-scanner commit without Class-Premise', () => {
     const problems = commitEvidenceProblems(commit({
-      date: '2026-12-28',
       files: ['checks/gates/architecture-boundary.ts'],
     }))
     expect(problems.some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
@@ -168,7 +208,6 @@ describe('class-breaker premise record for high-risk and gate self-scanner chang
 
   it('accepts a Class-Premise trailer with a concrete premise and L1 change', () => {
     expect(commitEvidenceProblems(commit({
-      date: '2026-12-28',
       files: ['checks/gates/architecture-boundary.ts'],
       body: 'Class-Premise: M1 — regex completeness falsified by dynamic-import probe; L1 uses a real module boundary\n',
     }))).toEqual([])
@@ -176,14 +215,28 @@ describe('class-breaker premise record for high-risk and gate self-scanner chang
 
   it('rejects a bare/empty Class-Premise line and ignores unrelated docs', () => {
     expect(commitEvidenceProblems(commit({
-      date: '2026-12-28',
       files: ['checks/gates/architecture-boundary.ts'],
       body: 'Class-Premise: M1\n',
     })).some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
     expect(commitEvidenceProblems(commit({
-      date: '2026-12-28',
       files: ['docs/policy.md'],
       body: 'mentions checks/gates/architecture-boundary.ts in prose\n',
     }))).toEqual([])
+  })
+
+  it('rejects an empty trailer that only borrows the next line text', () => {
+    const gate = ['checks/gates/architecture-boundary.ts']
+    expect(commitEvidenceProblems(commit({
+      files: gate,
+      body: 'Adversarial-Review: reviewed\nClass-Premise:\nM1 — premise falsified; L1 restructure\n',
+    })).some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
+    expect(commitEvidenceProblems(commit({
+      files: ['packages/dsh-smart-assistant/src/core/brain/a.ts', 'tests/core/a.spec.ts'],
+      body: 'Contract:\nnew clause\n',
+    })).some(p => p.message.includes('Contract:'))).toBe(true)
+    expect(commitEvidenceProblems(commit({
+      files: ['packages/dsh-smart-assistant/src/core/brain/a.ts', 'packages/dsh-smart-assistant/src/core/brain/b.ts', 'packages/dsh-smart-assistant/src/core/brain/c.ts'],
+      body: 'Card:\n_backlog/issues/261227-health-audit-gap-closure.md\n',
+    })).some(p => p.message.includes('Card:'))).toBe(true)
   })
 })

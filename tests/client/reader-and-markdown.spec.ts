@@ -499,9 +499,24 @@ describe('reader markdown projection parity', () => {
     expect(parsedList.facts.map(f => f.text)).toEqual(['真事实'])
     expect(parsedList.extraMarkdown ?? '').toContain('<!-- KEEP-IN-LIST -->')
 
-    // Parity: the client fence state machine agrees with the host scanner on containers.
-    for (const md of [blockquoteFence, listFence, '    indented code\n    # not a heading\n']) {
+    // Parity: the client and host both re-export one shared fence state machine.
+    expect(scanMarkdownFenceLines).toBe(scanMarkdownLines)
+    for (const md of [
+      blockquoteFence,
+      listFence,
+      '    indented code\n    # not a heading\n',
+    ]) {
       expect(scanMarkdownFenceLines(md).map(l => l.inFence), md).toEqual(scanMarkdownLines(md).map(l => l.inFence))
+    }
+    for (const [md, expected] of [
+      ['<!-- x -->\n    [x](missing.md)\n', [false, true, false]],
+      ['---\n    [x](missing.md)\n', [false, true, false]],
+      ['Title\n===\n    [x](missing.md)\n', [false, false, true, false]],
+      ['[ref]: missing.md\n    [x](missing.md)\n', [false, true, false]],
+      ['<div>\n</div>\n    [x](missing.md)\n', [false, false, true, false]],
+      ['<!--\n```\n--> \nnot code\n', [false, false, false, false, false]],
+    ] as ReadonlyArray<readonly [string, readonly boolean[]]>) {
+      expect(scanMarkdownFenceLines(md).map(l => l.inFence), md).toEqual(expected)
     }
 
     // A multi-line inline code span protects its `<!--` from comment stripping.

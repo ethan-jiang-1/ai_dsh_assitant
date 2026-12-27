@@ -84,7 +84,7 @@ function findInlineCodeSpanEnd(line: string, start: number): number {
 
 /**
  * Blank closed HTML comments (`<!-- ... -->`) across unfenced lines while preserving line count
- * and column offsets. Mirrors the host gate (`core/verify/markdown-scan.ts`): `<!--` inside an
+ * and column offsets. Uses the shared scanner (`src/shared/markdown-scan.ts`): `<!--` inside an
  * inline code span is left alone and an unclosed `<!--` stays verbatim (BUG-1053).
  */
 function stripHtmlCommentsOutsideFences(lines: readonly string[]): string[] {

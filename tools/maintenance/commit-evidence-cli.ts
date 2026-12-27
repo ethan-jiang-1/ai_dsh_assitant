@@ -12,7 +12,11 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { commitEvidenceProblems, type CommitEvidence } from './commit-evidence.ts'
+import {
+  COMMIT_EVIDENCE_BASELINE_SHA,
+  commitEvidenceProblems,
+  type CommitEvidence,
+} from './commit-evidence.ts'
 
 const SEPARATOR = '\u001f'
 
@@ -21,15 +25,25 @@ function git(args: readonly string[]): string {
 }
 
 function readCommit(sha: string): CommitEvidence {
-  const meta = git(['show', '-s', `--format=%s${SEPARATOR}%ad${SEPARATOR}%B`, '--date=short', sha])
-  const [subject = '', date = '', ...rest] = meta.split(SEPARATOR)
+  const meta = git(['show', '-s', `--format=%s${SEPARATOR}%B`, sha])
+  const [subject = '', ...rest] = meta.split(SEPARATOR)
   // --first-parent makes a merge commit diff against its first parent. Without it `git show
   // --name-only` prints the combined diff, which is empty for a clean merge (BUG-1018).
   const files = git(['show', '--first-parent', '--name-only', '--pretty=format:', sha])
     .split('\n')
     .map(line => line.trim())
     .filter(line => line !== '')
-  return { sha, subject: subject.trim(), date: date.trim(), files, body: rest.join(SEPARATOR) }
+  return { sha, subject: subject.trim(), files, body: rest.join(SEPARATOR) }
+}
+
+function isGrandfathered(sha: string): boolean {
+  try {
+    execFileSync('git', ['merge-base', '--is-ancestor', sha, COMMIT_EVIDENCE_BASELINE_SHA], { stdio: 'ignore' })
+    return true
+  } catch {
+    // Unknown baseline (e.g. a synthetic/temp repo) is not a licence to skip checks.
+    return false
+  }
 }
 
 function main(): number {
@@ -38,7 +52,7 @@ function main(): number {
     : readFileSync(0, 'utf8').split(/\r?\n/u).map(line => line.trim()).filter(line => line !== '')
   if (shas.length === 0) return 0
 
-  const problems = shas.flatMap((sha) => {
+  const problems = shas.filter(sha => !isGrandfathered(sha)).flatMap((sha) => {
     try {
       return commitEvidenceProblems(readCommit(sha))
     } catch (error) {

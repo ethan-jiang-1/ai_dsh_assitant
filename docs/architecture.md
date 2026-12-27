@@ -25,12 +25,14 @@ packages/
         │   ├── growth/            # 统一能力成长提案状态机、技能安全/预算 Linter 与避坑补丁（proposals.ts）、宿主权威遥测与标杆账本（telemetry.ts）、事件驱动睡眠综合与脱敏导出（sleep.ts）
         │   ├── brain/             # 幂等种子（.cabinet-desk）、文件脑、结构化 Delegatable Peer Roster（snapshot-defaults.ts 外置常量）、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
         │   └── ifc/               # 单源工具目录（tool-catalog.ts）、Sentinel ToolPolicy 三源引擎与 YAML 读写（tool-policy.ts / tool-policy-store.ts）、纯同步 checkHardGuard、动态 confidentialRead + 精细知识密级/可信度与载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
+        ├── shared/                # browser-safe 共层纯 helper（无 Node/DSH 导入）：CommonMark 围栏/注释/段落扫描状态机单 owner，core/verify 与 client/contract 仅经各自兼容 barrel re-export
         ├── host/                  # 薄宿主适配（service [含 registerToolPolicy/registerPackSource/registerDeliverableVerifier 扩展位] / tool-policy-hooks [MCP 四面围堵] / host-fs-gateway / skill-provider / ifc-hooks / brain-hooks / verify-tool [以 priority:0 自吃 DeliverableVerifier] / growth-coordinator / roster-bridge 门面 + 4 单责协调器 [routine-coordinator · seat-lifecycle · matter-coordinator · dispatch-coordinator] 与共享模块 [roster-shared] / inbox-watcher / cabinet-routes + routes/ 子路由 / diagnostics-command / observability）
         └── client/                # 三层 TSX + CSS Modules 原生槽位客户端（Layer 0 contract/ + Layer 1 board/·reader/·panels/·conversation/ + Layer 2 纯 ESM index.ts；Gate 7b 纯净度、PLATFORM_MODULES 白名单与样式卫生见 docs/policy.md：Light/Dark ctx.theme.overrideTokens 与 theme-surface.css、sidebar.workspaces priority:-10 行动看板与 sidebar.footer.action 底部入口、conversation/sidebar-slots.tsx 根级单主权 data-dsha-surface 暖纸双境、tool.call.toolview 事项跳转卡与交接卡、conversation.chat.turnTail 与 deliverables.file.actions 能力成长槽位、原生 ui-user-questions 芯片拍板与 ui-subagent/ui-deliverables 协同、input.dock 轻确认浮条与右栏溯源阅读器）
 ```
 
 **发包自闭契约**：
 - 纯核 `packages/dsh-smart-assistant/src/core/` 与宿主同包，无独立 manifest；宿主/客户端/测试经相对导入（`../core/index.ts` / `../core/types.ts`）触达，零 `@deepseek-ai/*` 导入由 Gate 01 硬守；
+- 客户端只允许 type-only 触达 `src/core`；跨层共用且 browser-safe 的纯 helper 住 `src/shared/`（CommonMark scanner 的 core/verify 与 client/contract 入口只是兼容 re-export，禁止再复制第二份状态机）；
 - `pnpm build` 通过 `tsdown.node.config.ts` 将纯核代码与类型声明经相对导入完整打包进 `packages/dsh-smart-assistant/lib/`；
 - `pnpm typecheck` 仅做纯 `--noEmit` 类型检查（含 `packages/dsh-smart-assistant/tsconfig.core.json` 纯核独立程序），绝不覆盖污染 `lib/`；
 - Gate 7 以双端 `tsdown` scratch 字节比对保证 `lib/` 与 `src/` 一致，Gate 12 `publishedClosureProblems` 与 release-smoke / export-dist 产物扫描守住发包自闭。

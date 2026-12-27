@@ -199,6 +199,7 @@ check('wiring: all exported V2 gate cores are wired', () => {
 
 check('gate 01: src/core zero @deepseek-ai/* imports, zero hardcoded showcase seat IDs & barrel-only core access', () => {
   const coreSources = readFileObjs(walk(coreDir, ['.ts']))
+  const sharedSources = readFileObjs(walk(join(packageDir, 'src', 'shared'), ['.ts']))
   // Single-package merge: core now lives under packageDir/src, so the runtime corpus is one
   // package-src walk (the old separate core walk would double-count every core file).
   const packageSources = walk(join(packageDir, 'src'), ['.ts', '.tsx'])
@@ -208,10 +209,11 @@ check('gate 01: src/core zero @deepseek-ai/* imports, zero hardcoded showcase se
   const testSources = readFileObjs(walk(join(repoRoot, 'tests'), ['.ts', '.tsx']))
   return [
     ...nonEmptyCorpusProblems('gate 01 coreSources', coreSources),
+    ...nonEmptyCorpusProblems('gate 01 sharedSources', sharedSources),
     ...nonEmptyCorpusProblems('gate 01 runtimeSources', runtimeSources),
     ...nonEmptyCorpusProblems('gate 01 nonCoreSources', nonCoreSources),
     ...nonEmptyCorpusProblems('gate 01 testSources', testSources),
-    ...corePurityAndSeatHardcodingProblems({ coreSources, runtimeSources }),
+    ...corePurityAndSeatHardcodingProblems({ coreSources, runtimeSources, sharedSources }),
     ...coreBarrelAccessProblems({ repoRoot, coreDir, sources: [...nonCoreSources, ...testSources] }),
   ]
 })

@@ -103,7 +103,7 @@ jobs:
           else
             # A new branch's first push has an all-zero `before`; checking only HEAD~1..HEAD
             # skips every earlier commit in the push (BUG-1017). Fall back to all reachable
-            # history — the 2026-12-24 watermark grandfathers old commits.
+            # history; commit-evidence-cli skips only the ancestors of its pinned baseline.
             range="HEAD"
           fi
           # Do not pass --no-merges: merge commits must be checked too (BUG-1018).

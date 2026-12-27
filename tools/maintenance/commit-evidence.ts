@@ -17,16 +17,12 @@
  * gap: today the review is skipped by simply not thinking about it.
  */
 
-/** Commits on or after this date must carry the trailers. History before it is grandfathered. */
-export const EVIDENCE_WATERMARK_DATE = '2026-12-24'
-
 /**
- * From this date, a high-risk or gate-self-scan change must also state the class-level premise.
- * The mistake registry already has classes far beyond their breaker threshold; the close-time
- * check alone lets unfiled local-patch commits bypass it. This pre-push record makes that skip
- * visible before the change leaves the workstation.
+ * Grandfather boundary for historical commits, pinned by content-addressed commit id rather
+ * than an author date. `commit-evidence-cli` skips only ancestors of this commit; descendants
+ * and unrelated history are still checked. Bump this only when an adoption decision is made.
  */
-export const CLASS_PREMISE_WATERMARK_DATE = '2026-12-28'
+export const COMMIT_EVIDENCE_BASELINE_SHA = 'cdb344b7e95d16260f843f646896b7b17955ac79'
 
 /**
  * The high-risk surfaces `commit-adversarial-review` requires a review for.
@@ -66,8 +62,6 @@ export const HIGH_RISK_SURFACE_RULES: readonly HighRiskSurface[] = [
 export interface CommitEvidence {
   readonly sha: string
   readonly subject: string
-  /** `YYYY-MM-DD` author date. */
-  readonly date: string
   readonly files: readonly string[]
   readonly body: string
 }
@@ -78,10 +72,10 @@ export interface EvidenceProblem {
   readonly message: string
 }
 
-const REVIEW_TRAILER = /^Adversarial-Review:\s*\S.*$/mu
-const CONTRACT_TRAILER = /^Contract:\s*\S.*$/mu
-const CARD_TRAILER = /^Card:\s*\S.*$/mu
-const CLASS_PREMISE_TRAILER = /^Class-Premise:\s*M\d+\s+\S.*$/mu
+const REVIEW_TRAILER = /^Adversarial-Review:[ \t]*\S.*$/mu
+const CONTRACT_TRAILER = /^Contract:[ \t]*\S.*$/mu
+const CARD_TRAILER = /^Card:[ \t]*\S.*$/mu
+const CLASS_PREMISE_TRAILER = /^Class-Premise:[ \t]*M\d+[ \t]+\S.*$/mu
 const GATE_SELF_SCAN_RE = new RegExp(
   '^(?:checks/(?:gates|verify|eval|test)/[^/]+\\.(?:ts|json|yaml)|tests/checks/.+\\.test\\.ts|'
   + 'tools/maintenance/(?:probe-gates|commit-evidence|commit-evidence-cli|gen-.*-baseline|ratchet-baseline)\\.ts)$',
@@ -90,23 +84,12 @@ const GATE_SELF_SCAN_RE = new RegExp(
 const TRACKED_CODE_FILE_RE = /^(?:packages\/dsh-smart-assistant\/src|checks|tools|probes)\/.*\.tsx?$/u
 const BACKLOG_CARD_FILE_RE = /^_backlog\/(?:issues|bugs|_archive)\/.+\.md$/u
 
-/** True when the commit is new enough for the trailers to be required. */
-export function requiresEvidence(date: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/u.test(date) && date >= EVIDENCE_WATERMARK_DATE
-}
-
-/** True when the class-premise trailer applies. */
-export function requiresClassPremise(date: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/u.test(date) && date >= CLASS_PREMISE_WATERMARK_DATE
-}
-
 /**
- * The problems for one commit, or an empty list when it is compliant or grandfathered.
+ * The problems for one commit, or an empty list when it is compliant.
  *
  * Pure over its input so the negative controls can drive it without a git repository.
  */
 export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[] {
-  if (!requiresEvidence(commit.date)) return []
   const problems: EvidenceProblem[] = []
   const touchedHighRisk = HIGH_RISK_SURFACE_RULES.filter(rule => commit.files.some(rule.match))
 
@@ -122,11 +105,7 @@ export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[
   }
 
   const touchedGateSelfScan = commit.files.some(p => GATE_SELF_SCAN_RE.test(p))
-  if (
-    requiresClassPremise(commit.date)
-    && (touchedHighRisk.length > 0 || touchedGateSelfScan)
-    && !CLASS_PREMISE_TRAILER.test(commit.body)
-  ) {
+  if ((touchedHighRisk.length > 0 || touchedGateSelfScan) && !CLASS_PREMISE_TRAILER.test(commit.body)) {
     problems.push({
       sha: commit.sha,
       subject: commit.subject,

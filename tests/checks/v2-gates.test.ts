@@ -152,6 +152,11 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(problems.some(p => p.includes('imports @deepseek-ai/*'))).toBe(true)
     expect(problems.some(p => p.includes("'chief'") && p.includes("'finance'"))).toBe(true)
     expect(problems.some(p => p.includes('ok.ts'))).toBe(false)
+    expect(corePurityAndSeatHardcodingProblems({
+      coreSources: [],
+      runtimeSources: [],
+      sharedSources: [{ path: 'packages/dsh-smart-assistant/src/shared/bad.ts', text: "import { Context } from '@deepseek-ai/cordis'\n" }],
+    }).some(p => p.includes('shared/bad.ts') && p.includes('imports @deepseek-ai/*'))).toBe(true)
 
     // BUG-1077: variable/template specifiers must not bypass the purity scan.
     for (const text of [

@@ -148,12 +148,13 @@ function hasDeepseekAiModuleRef(sourceText: string, filePath: string): boolean {
 export function corePurityAndSeatHardcodingProblems(input: {
   coreSources: readonly SourceFileInput[]
   runtimeSources: readonly SourceFileInput[]
+  sharedSources?: readonly SourceFileInput[]
 }): string[] {
   const { coreSources, runtimeSources } = input
   const problems: string[] = []
-  for (const file of coreSources) {
+  for (const file of [...coreSources, ...(input.sharedSources ?? [])]) {
     if (hasDeepseekAiModuleRef(file.text, file.path)) {
-      problems.push(`${file.path}: imports @deepseek-ai/* — src/core must remain 100% DSH-independent`)
+      problems.push(`${file.path}: imports @deepseek-ai/* — src/core and src/shared must remain 100% DSH-independent`)
     }
   }
   for (const file of runtimeSources) {
