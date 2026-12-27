@@ -375,7 +375,15 @@ function restoreSeatSpec(
   return false
 }
 
-export async function handleGetState(ctx: Context, host: CabinetHostService, roster: CabinetRosterService): Promise<Response> {
+export async function handleGetState(
+  ctx: Context,
+  host: CabinetHostService,
+  roster: Pick<
+    CabinetRosterService,
+    'scanInboxNow' | 'reconcileActiveMatters' | 'getActiveDispatches' | 'getDispatches'
+    | 'getInboxArrivals' | 'getIgnoredInboxFiles' | 'getReconcileError' | 'getRoutines'
+  >,
+): Promise<Response> {
   const facade = ctx.get('cabinetMemoryWrites')
   if (facade !== undefined) await facade.whenReady()
   const manifest = host.getManifest()

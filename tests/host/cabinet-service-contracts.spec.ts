@@ -92,7 +92,7 @@ describe('cabinet service contracts on the real stack', () => {
     const originalSession = seat.currentSessionId
 
     // Drive one real turn so the seat counts as started (not blank) before the preset change.
-    const agent = harness.ctx.agents.get(originalSession as never)!
+    const agent = harness.ctx.agents.get(SessionId(originalSession!))!
     const replay = harness.installReplay({ entries: [{ kind: 'chunks', chunks: textStreamChunks('ready') }] })
     const { createUserMessage } = await import('@deepseek-ai/dsh-llm')
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'ping' }], source: { kind: 'user' } }))

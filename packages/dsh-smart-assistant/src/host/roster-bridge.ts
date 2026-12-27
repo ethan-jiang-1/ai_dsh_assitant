@@ -169,7 +169,7 @@ export class CabinetRosterService extends Service {
         void this.seats.healProtectedArchivedSeats(archivedSessionIds)
       })
       ctx.on('workspace/session-archived', ({ sessionId }) => {
-        this.matters.consolidateArchivedTopic(String(sessionId))
+        void this.matters.consolidateArchivedTopic(String(sessionId))
       })
     }
 

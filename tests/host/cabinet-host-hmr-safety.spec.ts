@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
@@ -62,7 +63,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     const manifest = harness.host.getManifest()
     const chiefSeat = manifest.seats.find(s => s.primary)!
     const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
-    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
     const external = await harness.createAgent({
       sessionId: 'hmr-external-1',
       cwd: harness.deskDir,
@@ -202,7 +203,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
     const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
     expect(harness.ctx.commands.find(chief, 'cabinet-diagnostics')).toBeUndefined()
   })
 })
@@ -212,11 +213,11 @@ describe('cabinet-roster registry contributions are revocable (HMR safety)', () 
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
     const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
     const finSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-sealed')!
-    const fin = harness.ctx.agents.get(finSeat.currentSessionId as never)!
+    const fin = harness.ctx.agents.get(SessionId(finSeat.currentSessionId!))!
     const extSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-external')!
-    const ext = harness.ctx.agents.get(extSeat.currentSessionId as never)!
+    const ext = harness.ctx.agents.get(SessionId(extSeat.currentSessionId!))!
     const ephemeral = await harness.createAgent({
       sessionId: 'bug484-ephemeral',
       cwd: `${harness.dshHome}/ephemeral-cmd-test`,

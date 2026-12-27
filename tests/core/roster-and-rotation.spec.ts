@@ -902,12 +902,18 @@ describe('path hardening (BUG-163)', () => {
 })
 
 describe('rotation rollback and disabled-seat relocation', () => {
-  const rotationSeat = (id: string, preset = 'cabinet-general' as const, currentSessionId?: string) => ({
-    id, displayName: id, roleSummary: id, preset, clearance: 'internal' as const,
+  const rotationSeat = (id: string, preset = 'cabinet-general' as const, currentSessionId?: string): SeatSpec => ({
+    id, displayName: id, roleSummary: id, preset, clearance: 'internal',
     canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: id.slice(0, 1).toUpperCase(), color: '#000',
     ...(currentSessionId !== undefined ? { currentSessionId } : {}),
   })
-  const rotationManifest = (seats: readonly Record<string, unknown>[]) => ({ schemaVersion: 1 as const, revision: 3, deskDir: '/desk', seats })
+  const rotationManifest = (seats: readonly SeatSpec[]): CabinetManifest => ({
+    schemaVersion: 1, revision: 3, deskDir: '/desk', seats,
+  })
+  const dailySchedule = (id: string, title: string): ScheduleRecordInput => ({
+    id, title, prompt: 'p', kind: 'daily', time: '08:00', timeZone: 'Asia/Shanghai',
+    scheduledAt: '2026-12-28T00:00:00.000Z',
+  })
 
   function rotationPorts(over: Partial<RotationPorts> = {}): RotationPorts & { readonly log: string[] } {
     const log: string[] = []
@@ -916,7 +922,7 @@ describe('rotation rollback and disabled-seat relocation', () => {
       createSession: async () => { log.push('createSession'); return { sessionId: 'sess-new' } },
       renameSession: async () => { log.push('renameSession') },
       pinSession: async () => { log.push('pinSession') },
-      listSchedules: async () => [{ id: 'sch-old', title: 't', prompt: 'p', kind: 'daily', time: '08:00', timeZone: 'Asia/Shanghai' } as never],
+      listSchedules: async () => [dailySchedule('sch-old', 't')],
       createSchedule: async () => { log.push('createSchedule'); return { id: 'sch-new' } },
       deleteSchedule: async () => { log.push('deleteSchedule'); return { deleted: true } },
       archiveSession: async () => { log.push('archiveSession') },
@@ -928,7 +934,7 @@ describe('rotation rollback and disabled-seat relocation', () => {
 
   it('archives the orphan session when rename fails before the manifest commit', async () => {
     const p = rotationPorts({ renameSession: async () => { throw new Error('rename failed') } })
-    await expect(executeSeatRotation(p, { manifest: rotationManifest([rotationSeat('s', 'cabinet-general', 'sess-old')]) as never, seatId: 's', targetDeskDir: '/desk' }))
+    await expect(executeSeatRotation(p, { manifest: rotationManifest([rotationSeat('s', 'cabinet-general', 'sess-old')]), seatId: 's', targetDeskDir: '/desk' }))
       .rejects.toThrow('rename failed')
     expect(p.log).toContain('archiveSession')
     expect(p.log).not.toContain('saveManifest')
@@ -936,7 +942,7 @@ describe('rotation rollback and disabled-seat relocation', () => {
 
   it('deletes already-created schedules and the session when the schedule copy fails', async () => {
     const p = rotationPorts({ createSchedule: async () => { throw new Error('schedule failed') } })
-    await expect(executeSeatRotation(p, { manifest: rotationManifest([rotationSeat('s', 'cabinet-general', 'sess-old')]) as never, seatId: 's', targetDeskDir: '/desk' }))
+    await expect(executeSeatRotation(p, { manifest: rotationManifest([rotationSeat('s', 'cabinet-general', 'sess-old')]), seatId: 's', targetDeskDir: '/desk' }))
       .rejects.toThrow('schedule failed')
     expect(p.log).toContain('archiveSession')
     expect(p.log).not.toContain('saveManifest')
@@ -946,12 +952,12 @@ describe('rotation rollback and disabled-seat relocation', () => {
     let calls = 0
     const p = rotationPorts({
       listSchedules: async () => [
-        { id: 'sch-1', title: 'a', prompt: 'p', kind: 'daily', time: '08:00', timeZone: 'Asia/Shanghai' } as never,
-        { id: 'sch-2', title: 'b', prompt: 'p', kind: 'daily', time: '08:00', timeZone: 'Asia/Shanghai' } as never,
+        dailySchedule('sch-1', 'a'),
+        dailySchedule('sch-2', 'b'),
       ],
       deleteSchedule: async () => { calls += 1; if (calls === 1) throw new Error('gone'); return { deleted: true } },
     })
-    const outcome = await executeSeatRotation(p, { manifest: rotationManifest([rotationSeat('s', 'cabinet-general', 'sess-old')]) as never, seatId: 's', targetDeskDir: '/desk' })
+    const outcome = await executeSeatRotation(p, { manifest: rotationManifest([rotationSeat('s', 'cabinet-general', 'sess-old')]), seatId: 's', targetDeskDir: '/desk' })
     expect(calls).toBe(2)
     expect(outcome.deletedOldScheduleCount).toBe(1)
     expect(p.log).toContain('archiveSession')
@@ -964,7 +970,7 @@ describe('rotation rollback and disabled-seat relocation', () => {
       createSchedule: async () => { if (created >= 2) throw new Error('second seat failed'); return { id: 'sch-new' } },
     })
     await expect(executeDeskRelocation(p, {
-      manifest: rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-a'), rotationSeat('b', 'cabinet-general', 'sess-b')]) as never,
+      manifest: rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-a'), rotationSeat('b', 'cabinet-general', 'sess-b')]),
       targetDeskDir: '/desk-v2',
     })).rejects.toThrow('second seat failed')
     expect(p.log.filter(entry => entry === 'archiveSession').length).toBe(2)
@@ -974,16 +980,16 @@ describe('rotation rollback and disabled-seat relocation', () => {
   it('rolls back mid-seat failures (rename/first schedule) and rolls back staged seats on concurrent rotation', async () => {
     const pRename = rotationPorts({ renameSession: async () => { throw new Error('rename mid-seat boom') } })
     await expect(executeDeskRelocation(pRename, {
-      manifest: rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-a')]) as never,
+      manifest: rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-a')]),
       targetDeskDir: '/desk-v2',
     })).rejects.toThrow('rename mid-seat boom')
     expect(pRename.log.filter(entry => entry === 'archiveSession').length).toBe(1)
 
     const pConc = rotationPorts({
-      readManifest: () => rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-someone-else')]) as never,
+      readManifest: () => rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-someone-else')]),
     })
     await expect(executeDeskRelocation(pConc, {
-      manifest: rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-a')]) as never,
+      manifest: rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-a')]),
       targetDeskDir: '/desk-v2',
     })).rejects.toThrow('concurrently rotated')
     expect(pConc.log).toContain('deleteSchedule')
@@ -994,10 +1000,10 @@ describe('rotation rollback and disabled-seat relocation', () => {
   it('refuses to overwrite a seat rotated by another writer during the relocation retry', async () => {
     const p = rotationPorts({
       saveManifest: async () => { throw Object.assign(new Error('revision conflict'), { name: 'RevisionConflictError' }) },
-      readManifest: () => rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-someone-else')]) as never,
+      readManifest: () => rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-someone-else')]),
     })
     await expect(executeDeskRelocation(p, {
-      manifest: rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-a')]) as never,
+      manifest: rotationManifest([rotationSeat('a', 'cabinet-general', 'sess-a')]),
       targetDeskDir: '/desk-v2',
     })).rejects.toThrow('concurrently rotated')
   })
@@ -1008,7 +1014,7 @@ describe('rotation rollback and disabled-seat relocation', () => {
       manifest: rotationManifest([
         rotationSeat('live', 'cabinet-general', 'sess-live'),
         { ...rotationSeat('off', 'cabinet-general', 'sess-off'), disabled: true },
-      ]) as never,
+      ]),
       targetDeskDir: '/desk-v2',
     })
     expect(outcome).toHaveLength(1)

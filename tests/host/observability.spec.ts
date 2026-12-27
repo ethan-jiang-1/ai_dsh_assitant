@@ -245,14 +245,15 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
         handler: (inv: { agent: { id: string }; rawInput: string }) => { kind: string; text?: string }
       }> = []
       const ctx = new Context()
-      ctx.provide('commands' as never, {
+      const provideSvc = (key: string, value: unknown): void => { ctx.provide(key, value) }
+      provideSvc('commands', {
         register(def: (typeof registered)[number]) {
           registered.push(def)
           return () => {}
         },
-      } as never)
+      })
       const host = new CabinetHostService(ctx, { dataDir: join(home, 'cabinet') })
-      ctx.provide('cabinetRoster' as never, {
+      provideSvc('cabinetRoster', {
         getDispatches: () => [{
           dispatchId: 'dsp-99',
           fromSeatId: 'alpha',
@@ -278,7 +279,7 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
         getInboxArrivals: () => [{ fileName: 'q4.csv', status: 'new' }],
         isInboxWatching: () => true,
         getReconcileError: () => undefined,
-      } as never)
+      })
       installDiagnosticsCommand(ctx, host)
 
       // Allow Cordis inject callback to run
@@ -400,7 +401,8 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
   it('surfaces launchEnvironment provenance for DSH_HOME and DEEPSEEK_BASE_URL without secrets and emits plugin:cabinet/lifecycle on seat rotate & desk relocate', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     try {
-      harness.ctx.provide('launchEnvironment' as never, {
+      const leKey: string = 'launchEnvironment'
+      harness.ctx.provide(leKey, {
         get: (name: string) => {
           if (name === 'DSH_HOME') return { value: harness.dshHome, source: 'process' }
           if (name === 'DEEPSEEK_BASE_URL') return { value: 'https://api.deepseek.com/v1?token=secret-tok', source: 'dotenv', path: '/tmp/.env.local' }
@@ -408,7 +410,7 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
           return undefined
         },
         getFrom: () => undefined,
-      } as never)
+      })
 
       const diag = formatCabinetDiagnostics(harness.ctx, harness.host, undefined, 'status')
       expect(diag.kind).toBe('success')

@@ -110,9 +110,10 @@ async function createMinimalDreamContext(opts: {
     systemPrompt: { personaPrefix: '', includeRuntimeContext: false },
   })
   if (opts.defaultModel !== undefined) {
-    ctx.provide('agentDefaultModel' as never, {
+    const admKey: string = 'agentDefaultModel'
+    ctx.provide(admKey, {
       currentSelection: () => opts.defaultModel,
-    } as never)
+    })
   }
 
   class MockDreamAdapter extends LlmAdapter {
@@ -186,7 +187,7 @@ function makeFakeRoster() {
     getIgnoredInboxFiles: () => [],
     getReconcileError: () => undefined,
     getRoutines: () => [],
-  } as never
+  }
 }
 
 describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orchestration', () => {

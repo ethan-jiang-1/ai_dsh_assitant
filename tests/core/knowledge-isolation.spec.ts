@@ -164,7 +164,7 @@ describe('Round-5 S1 BUG-853 backslash collection path keeps untrustedFiles', ()
 })
 
 describe('Round-5 S1 BUG-854 source slug digest collision', () => {
-  function setup(): { root: string; kb: string; aFile: string; bFile: string; meta: Record<string, unknown> } {
+  function setup() {
     const root = tempRoot('r5-854-')
     const kb = join(root, 'shared', 'knowledge')
     const aFile = join(root, 'deliverables', '2026-12-18-alpha', 'reports', 'final', 'report.md')
@@ -175,7 +175,7 @@ describe('Round-5 S1 BUG-854 source slug digest collision', () => {
     }
     mkdirSync(kb, { recursive: true })
     writeFileSync(join(kb, 'index.yaml'), 'id: handbook\ntitle: Handbook\nclassification: internal\ntrust: curated\n', 'utf8')
-    const meta = { id: 'handbook', title: 'Handbook', description: 'Handbook', classification: 'internal', trust: 'curated' }
+    const meta = { id: 'handbook', title: 'Handbook', description: 'Handbook', classification: 'internal' as const, trust: 'curated' as const }
     return { root, kb, aFile, bFile, meta }
   }
 
@@ -214,8 +214,8 @@ describe('Round-5 S1 BUG-854 source slug digest collision', () => {
 
   it('时序: 异源同名不互覆', () => {
     const { root, kb, aFile, bFile, meta } = setup()
-    const a = ingestFileIntoKnowledgeDir({ sourceCanonicalPath: aFile, targetDir: kb, fileName: 'report.md', sourceCoordinate: aFile, sourceAnchor: root, indexMeta: meta as never })
-    const b = ingestFileIntoKnowledgeDir({ sourceCanonicalPath: bFile, targetDir: kb, fileName: 'report.md', sourceCoordinate: bFile, sourceAnchor: root, indexMeta: meta as never })
+    const a = ingestFileIntoKnowledgeDir({ sourceCanonicalPath: aFile, targetDir: kb, fileName: 'report.md', sourceCoordinate: aFile, sourceAnchor: root, indexMeta: meta })
+    const b = ingestFileIntoKnowledgeDir({ sourceCanonicalPath: bFile, targetDir: kb, fileName: 'report.md', sourceCoordinate: bFile, sourceAnchor: root, indexMeta: meta })
     expect(a.targetAbsPath).not.toBe(b.targetAbsPath)
     expect(existsSync(a.targetAbsPath)).toBe(true)
     expect(existsSync(b.targetAbsPath)).toBe(true)

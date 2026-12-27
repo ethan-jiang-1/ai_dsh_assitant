@@ -83,7 +83,7 @@ interface ToolViewBlock {
   isError?: boolean
 }
 export interface CabinetToolViewProps { callId: string; toolName: string; phase: 'preparing' | 'start' | 'result'; block: ToolViewBlock }
-interface ChatTurnSnapshot {
+export interface ChatTurnSnapshot {
   locations?: { getTurn?: (turn: number) => readonly string[] }
   nodes?: { get?: (key: string) => { kind?: string; data?: { root?: ToolViewBlock } } | undefined }
 }

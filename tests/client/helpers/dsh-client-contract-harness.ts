@@ -10,6 +10,8 @@
  * - `modelDirectories` starts reactive via `createSnapshotStore` (`BUG-386`).
  */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
+import type { ReactNode } from 'react'
 
 export interface TimedUserQuestionItem {
   readonly id: string
@@ -149,4 +151,135 @@ export function createDshClientContractKit(opts: DshClientContractKitOptions = {
     clearTimedQuestion,
     queueInboxReply,
   }
+}
+
+export interface CabinetSlotRuntimeHostOptions {
+  readonly activeLocale?: string
+  readonly mountedSidebarSession?: string | undefined
+  readonly onOpenSession?: (sid: string) => void
+  readonly onSelectPanel?: (panelId: string | null) => void
+  readonly onDisposeRightTab?: () => void
+  readonly onDisposeLocale?: () => void
+  readonly onDisposeTheme?: () => void
+}
+
+export type CabinetSlotKind = 'single' | 'list' | 'keyed' | 'chain'
+export type CabinetSlotScope = 'root' | 'session' | 'session-maybe'
+export interface CabinetSlotSpec {
+  readonly kind: CabinetSlotKind
+  readonly scope: CabinetSlotScope
+  readonly inject?: Record<string, unknown>
+}
+export type SlotDeclMap = Readonly<Record<string, CabinetSlotSpec>>
+
+type ActivePanelId = ReturnType<SlotTestRuntime['panelInfo']['getSnapshot']>['activePanelId']
+
+interface CabinetClientHostServices {
+  readonly sidebarRightTabs: { readonly register: (spec: unknown) => () => void }
+  readonly sidebarRight: {
+    readonly mounted: ReturnType<typeof createSnapshotStore<string | undefined>>
+    readonly openTab: (tab: unknown) => void
+    readonly openResource: (resource: unknown) => void
+  }
+  readonly uiWorkspace: { readonly openSession: (sid: string) => void }
+  readonly layout: {
+    readonly panelInfo: SlotTestRuntime['panelInfo']
+    readonly selectPanel: (panelId: ActivePanelId) => void
+  }
+  readonly locale: {
+    readonly register: (bundle: unknown) => () => void
+    readonly getSnapshot: () => { readonly active: string }
+    readonly subscribe: (listener: () => void) => () => void
+  }
+  readonly theme: { readonly overrideTokens: (tokens: unknown) => () => void }
+}
+
+function provideCabinetClientService<K extends keyof CabinetClientHostServices>(
+  runtime: SlotTestRuntime,
+  name: K,
+  value: CabinetClientHostServices[K],
+): () => void {
+  const key: string = name
+  return runtime.ctx.provide(key, value)
+}
+
+/**
+ * Mount the six client host services required by `dsh-smart-assistant/client` onto a real
+ * `SlotTestRuntime` using typed service contracts over Cordis's string `provide()` overload.
+ */
+export function mountCabinetSlotRuntimeHost(
+  runtime: SlotTestRuntime,
+  opts: CabinetSlotRuntimeHostOptions = {},
+): void {
+  provideCabinetClientService(runtime, 'sidebarRightTabs', { register: () => () => { opts.onDisposeRightTab?.() } })
+  provideCabinetClientService(runtime, 'sidebarRight', {
+    mounted: createSnapshotStore<string | undefined>(opts.mountedSidebarSession),
+    openTab: () => {},
+    openResource: () => {},
+  })
+  provideCabinetClientService(runtime, 'uiWorkspace', { openSession: (sid: string) => { opts.onOpenSession?.(sid) } })
+  provideCabinetClientService(runtime, 'layout', {
+    panelInfo: runtime.panelInfo,
+    selectPanel: (panelId: ActivePanelId) => {
+      opts.onSelectPanel?.(panelId)
+      runtime.panelInfo.set({ activePanelId: panelId })
+    },
+  })
+  provideCabinetClientService(runtime, 'locale', {
+    register: () => () => {},
+    getSnapshot: () => ({ active: opts.activeLocale ?? 'zh-CN' }),
+    subscribe: () => () => { opts.onDisposeLocale?.() },
+  })
+  provideCabinetClientService(runtime, 'theme', { overrideTokens: () => () => { opts.onDisposeTheme?.() } })
+}
+
+/** Declare slots on `SlotTestRuntime` with typed `CabinetSlotSpec` entries. */
+export function declareCabinetSlots(runtime: SlotTestRuntime, children: SlotDeclMap): Promise<void> {
+  return (runtime as { declare(spec: SlotDeclMap): Promise<void> }).declare(children)
+}
+
+/** Declare custom root frame slots on `SlotTestRuntime`. */
+export function declareCabinetRootSlots(
+  runtime: SlotTestRuntime,
+  children: SlotDeclMap,
+  frame: (props: Record<string, unknown>) => ReactNode,
+): Promise<void> {
+  return (runtime.root as {
+    declare(spec: SlotDeclMap, comp: (props: Record<string, unknown>) => ReactNode): Promise<void>
+  }).declare(children, frame)
+}
+
+/** Render a slot on `SlotTestRuntime` by key. */
+export function renderCabinetSlot(
+  runtime: SlotTestRuntime,
+  key: string,
+  ownerProps: Record<string, unknown>,
+  opts?: { readonly entryKey?: string; readonly session?: unknown },
+): { readonly container: HTMLElement } {
+  return (runtime as {
+    renderSlot(
+      k: string,
+      owner: Record<string, unknown>,
+      o?: { readonly entryKey?: string; readonly session?: unknown },
+    ): { readonly container: HTMLElement }
+  }).renderSlot(key, ownerProps, opts)
+}
+
+/** Read registered slot entries by key. */
+export function getCabinetSlotEntries(runtime: SlotTestRuntime, key: string): readonly unknown[] {
+  return (runtime.slots as { entries(k: string): readonly unknown[] }).entries(key)
+}
+
+/** Register a custom slot component on `SlotTestRuntime`. */
+export function registerCabinetSlot(
+  runtime: SlotTestRuntime,
+  decl: { readonly name: string; readonly [key: string]: unknown },
+  comp: (props: Record<string, unknown>) => ReactNode,
+): () => void {
+  return (runtime.slots as {
+    register(
+      d: { readonly name: string; readonly [key: string]: unknown },
+      c: (props: Record<string, unknown>) => ReactNode,
+    ): () => void
+  }).register(decl, comp)
 }

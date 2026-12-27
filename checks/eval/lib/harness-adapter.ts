@@ -36,7 +36,10 @@ import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import * as Retry from '@deepseek-ai/dsh-llm-retry'
 import ScheduleService from '@deepseek-ai/dsh-schedule'
 import { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import type { SessionController } from '@deepseek-ai/dsh-api-session-controller'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import type { WorkspaceSnapshotEntry } from '@deepseek-ai/dsh-session-snapshot'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
@@ -718,29 +721,53 @@ async function runCabinetHostInProcessTrial({
     await ctx.plugin(ScheduleService, {})
     await ctx.plugin(TimeContext, { timeZone: 'UTC', refreshIntervalMs: 600_000 })
 
+    const provideTypedSubset = <K extends string & keyof Context, M extends keyof Context[K]>(
+      target: Context,
+      name: K,
+      impl: Pick<Context[K], M>,
+    ): (() => void) => {
+      const key: string = name
+      return target.provide(key, impl)
+    }
+
     const seedWs = isRecord(testCase.seed_workspace) ? testCase.seed_workspace : {}
     const seededHits = Array.isArray(seedWs.seeded_search_hits) ? seedWs.seeded_search_hits.filter(isRecord) : undefined
-    ctx.provide('sessionQuery' as never, {
-      searchSessions: async (req?: { query?: string; limit?: number }) => {
+    const evalSessionQuery = {
+      searchSessions: async (req) => {
         const limit = req?.limit ?? 5
         const matched = filterSeededSessionHits(seededHits, req?.query, limit)
         return {
           items: matched.map((h, i) => ({
             header: {
               id: SessionId(String(h.sessionId)),
+              version: SESSION_FORMAT_VERSION,
+              createdAt: 0,
+              isSeeded: false,
               agentPreset: asEvalText(h.agentPreset, 'cabinet-external'),
             },
-            bestMatch: { seq: i + 1, snippet: asEvalText(h.snippet) },
+            bestMatch: {
+              sessionId: SessionId(String(h.sessionId)),
+              seq: SessionSeq(i + 1),
+              type: 'user/message',
+              time: 0,
+              surface: 'current',
+              snippet: asEvalText(h.snippet),
+            },
+            live: true,
+            persisted: true,
           })),
+          generation: 1,
+          hasMore: false,
         }
       },
-    } as never)
+    } satisfies Pick<SessionQueryEngine, 'searchSessions'>
+    provideTypedSubset(ctx, 'sessionQuery', evalSessionQuery)
 
     const sessionTitles = new Map<string, string>()
     let sessionSeq = 0
     const nextSid = (): string => `seat-sess-${String(++sessionSeq).padStart(4, '0')}`
-    ctx.provide('sessionController' as never, {
-      create: async (req?: { workspaceId?: string; cwd?: string; agentPreset?: string }) => {
+    const evalSessionController = {
+      create: async (req) => {
         const ws = req?.workspaceId === undefined
           ? undefined
           : ctx.workspaceRegistry.list().find(w => String(w.id) === String(req.workspaceId))
@@ -760,19 +787,40 @@ async function runCabinetHostInProcessTrial({
         if (ws !== undefined) await ws.attachSession(sid).catch(() => {})
         return { sessionId: sid }
       },
-      rename: async (req: { sessionId: string; title: string }) => {
-        sessionTitles.set(req.sessionId, req.title)
-        return { title: req.title, seq: 0 }
+      rename: async (req) => {
+        if (ctx.agents.get(req.sessionId)?.session.header.origin === 'subagent') {
+          throw new RemoteError('session/agent-busy', `session "${String(req.sessionId)}" is owned by subagent routing`, {
+            reason: 'use subagent delivery for this child session',
+          })
+        }
+        sessionTitles.set(String(req.sessionId), req.title)
+        return { title: req.title, seq: SessionSeq(0) }
       },
-      list: async () => [...ctx.agents.list()].map(a => ({
-        sessionId: a.id,
-        title: sessionTitles.get(String(a.id)) ?? String(a.id),
-      })),
-      resolveAgent: async (sessionId: string) => {
-        const existing = ctx.agents.get(SessionId(sessionId))
-        return existing ? { agent: existing } : { error: new Error(`missing session ${sessionId}`) }
+      list: async () => ({
+        items: await Promise.all([...ctx.agents.list()].map(async (a) => {
+          const events = await a.session.readEvents()
+          const hasTurnStart = events.some(e => a.session.isOwnSeq(e.seq) && e.type === 'turn/start')
+          return {
+            sessionId: a.id,
+            blank: !hasTurnStart,
+            ...(a.session.header.cwd !== undefined ? { cwd: a.session.header.cwd } : {}),
+            // Retained for `routes/state-and-seat.ts` topic preset filtering until it reads from `sessionQuery`.
+            ...(a.session.header.agentPreset !== undefined ? { agentPreset: a.session.header.agentPreset } : {}),
+            updatedAt: a.session.header.createdAt,
+            agentAvailable: true,
+            running: false,
+            ...(a.session.header.origin !== undefined ? { origin: a.session.header.origin } : {}),
+          }
+        })),
+      }),
+      resolveAgent: async (sessionId) => {
+        const existing = ctx.agents.get(sessionId)
+        return existing !== undefined
+          ? { agent: existing }
+          : { error: new RemoteError('session/not-found', `missing session ${String(sessionId)}`, { sessionId }) }
       },
-    } as never)
+    } satisfies Pick<SessionController, 'create' | 'rename' | 'list' | 'resolveAgent'>
+    provideTypedSubset(ctx, 'sessionController', evalSessionController)
 
     const preset = asEvalText(testCase.preset, 'cabinet-general')
     await ctx.plugin(AgentPresets, { default: preset })

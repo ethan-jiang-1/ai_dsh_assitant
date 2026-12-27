@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
+import { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval'
 import { createAssistantMessage, createUserMessage, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
@@ -26,7 +27,7 @@ import {
 } from 'cabinet-core'
 import { type BrainHooksHandle } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
-import { executeSingleTool } from './helpers/execute-tool.ts'
+import { emitSyntheticSessionEvent, executeSingleTool, makeToolExecution } from './helpers/execute-tool.ts'
 import { handleFile } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
 import {
   createRealCabinetHarness,
@@ -85,12 +86,12 @@ function emitWithSeq(
   type: string,
   data: unknown,
 ): void {
-  ctx.emit('session/event', session as never, {
+  emitSyntheticSessionEvent(ctx, session, {
     type,
     seq: session.seq,
     time: Date.now(),
     data,
-  } as never)
+  })
 }
 
 async function createControlledRosterEnv(opts: {
@@ -204,15 +205,13 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     // Hard guard denies confidential read even for subagents before ask
     const preDecision = await harness.ctx.waterfall(
       'tools/pre-execute',
-      {
-        callId: 'c-sub-1' as never,
-        rootCallId: 'c-sub-1' as never,
-        token: Symbol('tok') as never,
+      makeToolExecution({
+        callId: ToolCallId('c-sub-1'),
         name: 'read',
         arguments: { file_path: join(harness.host.confidentialDir, 'secret.txt') },
         agent: extSubagent,
-        signal: new AbortController().signal,
-      },
+        tokenLabel: 'tok',
+      }),
       async (): Promise<PreToolDecision> => ({ kind: 'ask', reason: 'should never reach ask' }),
     )
     expect(preDecision.kind).toBe('deny')
@@ -221,19 +220,17 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     let approvalOutcome = ''
     await harness.ctx.waterfall(
       'tools/execute',
-      {
-        callId: 'c-w-1' as never,
-        rootCallId: 'c-w-1' as never,
-        token: Symbol('tok2') as never,
+      makeToolExecution({
+        callId: ToolCallId('c-w-1'),
         name: 'write',
         arguments: { file_path: join(bizRw, 'summary.md'), content: 'ok' },
         agent: sealedAgent,
-        signal: new AbortController().signal,
-      },
+        tokenLabel: 'tok2',
+      }),
       async () => {
         approvalOutcome = await harness.ctx.waterfall(
           'approval/request',
-          { agent: sealedAgent, toolName: 'write', callId: 'c-w-1' as never, reason: 'write outside workspace' },
+          { agent: sealedAgent, toolName: 'write', callId: ToolCallId('c-w-1'), reason: 'write outside workspace' },
           async () => 'rejected',
         )
         return { isError: false, value: {}, content: [] }
@@ -243,7 +240,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     const bashOutcome = await harness.ctx.waterfall(
       'approval/request',
-      { agent: sealedAgent, toolName: 'bash', callId: 'c-w-2' as never, reason: 'write outside workspace' },
+      { agent: sealedAgent, toolName: 'bash', callId: ToolCallId('c-w-2'), reason: 'write outside workspace' },
       async () => 'rejected',
     )
     expect(bashOutcome).toBe('rejected')
@@ -373,7 +370,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     const cleanRes = await harness.ctx.waterfall(
       'tools/pre-execute',
-      { agent: agent as never, name: 'cabinet_ask', callId: 'call-ifc-clean', arguments: { to: external.id, brief: 'Compare public Dots and Muse releases' } } as never,
+      makeToolExecution({ agent, name: 'cabinet_ask', callId: ToolCallId('call-ifc-clean'), arguments: { to: external.id, brief: 'Compare public Dots and Muse releases' } }),
       async () => ({ kind: 'allow' as const }),
     )
     expect(cleanRes.kind).toBe('allow')
@@ -382,21 +379,21 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     const ask1 = await harness.ctx.waterfall(
       'tools/pre-execute',
-      { agent: agent as never, name: 'cabinet_ask', callId: 'call-ifc-allow', arguments: { to: external.id, brief: 'Check public industry revenue stats' } } as never,
+      makeToolExecution({ agent, name: 'cabinet_ask', callId: ToolCallId('call-ifc-allow'), arguments: { to: external.id, brief: 'Check public industry revenue stats' } }),
       async () => ({ kind: 'allow' as const }),
     )
     expect(ask1.kind).toBe('ask')
-    agent.session.append('approval/asked', { id: 'appr-ifc-allow', toolName: 'cabinet_ask', callId: 'call-ifc-allow' } as never)
-    agent.session.append('approval/decided', { id: 'appr-ifc-allow', outcome: 'allowed-once' } as never)
+    agent.session.append('approval/asked', { id: ApprovalRequestId('appr-ifc-allow'), toolName: 'cabinet_ask', callId: ToolCallId('call-ifc-allow') })
+    agent.session.append('approval/decided', { id: ApprovalRequestId('appr-ifc-allow'), outcome: 'allowed-once' })
 
     const ask2 = await harness.ctx.waterfall(
       'tools/pre-execute',
-      { agent: agent as never, name: 'cabinet_ask', callId: 'call-ifc-deny', arguments: { to: external.id, brief: 'Second external query' } } as never,
+      makeToolExecution({ agent, name: 'cabinet_ask', callId: ToolCallId('call-ifc-deny'), arguments: { to: external.id, brief: 'Second external query' } }),
       async () => ({ kind: 'allow' as const }),
     )
     expect(ask2.kind).toBe('ask')
-    agent.session.append('approval/asked', { id: 'appr-ifc-deny', toolName: 'cabinet_ask', callId: 'call-ifc-deny' } as never)
-    agent.session.append('approval/decided', { id: 'appr-ifc-deny', outcome: 'rejected' } as never)
+    agent.session.append('approval/asked', { id: ApprovalRequestId('appr-ifc-deny'), toolName: 'cabinet_ask', callId: ToolCallId('call-ifc-deny') })
+    agent.session.append('approval/decided', { id: ApprovalRequestId('appr-ifc-deny'), outcome: 'rejected' })
 
     for (let i = 0; i < harness.host.writeBudget.hardLimit - 1; i += 1) {
       harness.host.writeBudget.recordCommittedWrite('sess-audit-real', 'write')
@@ -405,21 +402,21 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const outsideTarget = join(harness.tempRoot, 'outside-workspace.md')
     const wbAsk1 = await harness.ctx.waterfall(
       'tools/pre-execute',
-      { agent: agent as never, name: 'write', callId: 'call-wb-allow', arguments: { file_path: outsideTarget, content: 'a' } } as never,
+      makeToolExecution({ agent, name: 'write', callId: ToolCallId('call-wb-allow'), arguments: { file_path: outsideTarget, content: 'a' } }),
       async () => ({ kind: 'allow' as const }),
     )
     expect(wbAsk1.kind).toBe('ask')
-    agent.session.append('approval/asked', { id: 'appr-wb-allow', toolName: 'write', callId: 'call-wb-allow' } as never)
-    agent.session.append('approval/decided', { id: 'appr-wb-allow', outcome: 'allowed-once' } as never)
+    agent.session.append('approval/asked', { id: ApprovalRequestId('appr-wb-allow'), toolName: 'write', callId: ToolCallId('call-wb-allow') })
+    agent.session.append('approval/decided', { id: ApprovalRequestId('appr-wb-allow'), outcome: 'allowed-once' })
 
     const wbAsk2 = await harness.ctx.waterfall(
       'tools/pre-execute',
-      { agent: agent as never, name: 'edit', callId: 'call-wb-cancel', arguments: { file_path: outsideTarget } } as never,
+      makeToolExecution({ agent, name: 'edit', callId: ToolCallId('call-wb-cancel'), arguments: { file_path: outsideTarget } }),
       async () => ({ kind: 'allow' as const }),
     )
     expect(wbAsk2.kind).toBe('ask')
-    agent.session.append('approval/asked', { id: 'appr-wb-cancel', toolName: 'edit', callId: 'call-wb-cancel' } as never)
-    agent.session.append('approval/decided', { id: 'appr-wb-cancel', outcome: 'cancelled' } as never)
+    agent.session.append('approval/asked', { id: ApprovalRequestId('appr-wb-cancel'), toolName: 'edit', callId: ToolCallId('call-wb-cancel') })
+    agent.session.append('approval/decided', { id: ApprovalRequestId('appr-wb-cancel'), outcome: 'cancelled' })
 
     const entries = readIfcAuditEntries(harness.dataDir, 20)
     const ifcAsked = entries.filter(e => e.kind === 'ifc-transfer' && e.outcome === 'asked')
@@ -435,7 +432,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     // Overflow inside the already-authorized workspace (desk) is auto-allowed with audit — no approval card.
     const wbInside = await harness.ctx.waterfall(
       'tools/pre-execute',
-      { agent: agent as never, name: 'write', callId: 'call-wb-inside', arguments: { file_path: join(harness.deskDir, 'notes.md'), content: 'b' } } as never,
+      makeToolExecution({ agent, name: 'write', callId: ToolCallId('call-wb-inside'), arguments: { file_path: join(harness.deskDir, 'notes.md'), content: 'b' } }),
       async () => ({ kind: 'allow' as const }),
     )
     expect(wbInside.kind).toBe('allow')
@@ -626,8 +623,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     }, m0.revision)
     await env.ctx.waterfall(
       'tools/post-execute',
-      { agent: primaryAgent as never, name: 'read', callId: 'c-priv-1', arguments: { file_path: join(bizPrivate, 'q4-secret.csv') } } as never,
-      { isError: false, content: [], value: {} } as never,
+      makeToolExecution({ agent: primaryAgent, name: 'read', callId: ToolCallId('c-priv-1'), arguments: { file_path: join(bizPrivate, 'q4-secret.csv') } }),
+      { isError: false, content: [], value: {} },
       async () => ({ kind: 'accept' as const }),
     )
     expect(env.host.taint.effective(primarySid).confidentialRead).toBe(true)
@@ -636,7 +633,17 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     // Primary seat default reasoningEffort: 'low' + turn-intent deep/quick overrides via agent.model.select() (0.2.2)
     expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('low'))
     // agent/request must never mutate provider/model/reasoningEffort in 0.2.2
-    const reqCheck = await primaryAgent.ctx.waterfall('agent/request', { agent: primaryAgent, turn: 1, step: 1, signal: new AbortController().signal } as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('medium') })) as { reasoningEffort?: string }
+    const reqCheck = await (primaryAgent.ctx as {
+      waterfall(
+        name: 'agent/request',
+        req: { readonly agent: Agent; readonly turn: number; readonly step: number; readonly signal: AbortSignal },
+        next: () => Promise<{ provider: string; model: string; reasoningEffort: ReturnType<typeof ReasoningEffortId> }>,
+      ): Promise<{ reasoningEffort?: string }>
+    }).waterfall(
+      'agent/request',
+      { agent: primaryAgent, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('medium') }),
+    )
     expect(reqCheck.reasoningEffort).toBe(ReasoningEffortId('medium'))
     // Preserve 'off' when model explicitly sets off (flush microtasks so async check would have fired if moved).
     const baseRoute = primaryAgent.model.current()!
@@ -764,17 +771,15 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const childAgent = childHandle.agent
 
     const runWrite = async (agent: Agent, i: number) => {
-      const exec = {
-        callId: `${String(agent.id)}-w-${i}` as never,
-        rootCallId: `${String(agent.id)}-w-${i}` as never,
-        token: Symbol(`tok-${i}`) as never,
+      const exec = makeToolExecution({
+        callId: ToolCallId(`${String(agent.id)}-w-${i}`),
         name: 'write',
         arguments: { file_path: join(env.deskDir, `probe-${String(agent.id)}-${i}.md`), content: 'x' },
-        agent: agent as never,
-        signal: new AbortController().signal,
-      }
+        agent,
+        tokenLabel: `tok-${i}`,
+      })
       const decision = await env.ctx.waterfall('tools/pre-execute', exec, async (): Promise<PreToolDecision> => ({ kind: 'allow' }))
-      const post = await env.ctx.waterfall('tools/post-execute', exec, { isError: false, content: [], value: {} } as never, async () => ({ kind: 'accept' as const }))
+      const post = await env.ctx.waterfall('tools/post-execute', exec, { isError: false, content: [], value: {} }, async () => ({ kind: 'accept' as const }))
       return { decision, notice: post.additionalContexts?.[0] }
     }
 
@@ -812,15 +817,15 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(noticeSummary(rootOverflow.notice)).toBe('写盘额度 6/5（已自动放行）')
     expect(noticeText(rootOverflow.notice)).toContain('已自动放行并审计')
     expect(readIfcAuditEntries(env.dataDir, 20).some(e => e.kind === 'write-budget-overflow-allowed' && e.seatId === primarySeat.id)).toBe(true)
-    env.ctx.emit('session/event', primaryAgent.session as never, { type: 'user/message', seq: 1, time: Date.now(), data: { source: { kind: '派单回传', form: 'notice' }, content: [] } } as never)
+    emitSyntheticSessionEvent(env.ctx, primaryAgent.session, { type: 'user/message', seq: 1, time: Date.now(), data: { source: { kind: '派单回传', form: 'notice' }, content: [] } })
     expect((await runWrite(primaryAgent, 7)).decision.kind).toBe('allow')
 
     // Subagent approval/asked -> rejected dedupes on dispatch steps and does not wake primary
     const beforeWakes = primaryFollowups.length
     const dispatchRecord = () => env.roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)!
     for (const [idx, toolName] of ['write', 'edit'].entries()) {
-      env.ctx.emit('session/event', childAgent.session as never, { type: 'approval/asked', seq: idx * 2 + 1, time: Date.now(), data: { id: `ap-sub-${idx}`, toolName } } as never)
-      env.ctx.emit('session/event', childAgent.session as never, { type: 'approval/decided', seq: idx * 2 + 2, time: Date.now(), data: { id: `ap-sub-${idx}`, outcome: 'rejected' } } as never)
+      emitSyntheticSessionEvent(env.ctx, childAgent.session, { type: 'approval/asked', seq: idx * 2 + 1, time: Date.now(), data: { id: `ap-sub-${idx}`, toolName } })
+      emitSyntheticSessionEvent(env.ctx, childAgent.session, { type: 'approval/decided', seq: idx * 2 + 2, time: Date.now(), data: { id: `ap-sub-${idx}`, outcome: 'rejected' } })
     }
     await vi.waitFor(() => {
       expect([...(dispatchRecord().steps ?? [])].filter(s => s.label === '审批被拒，按拒绝继续（该席位无审批通道）')).toHaveLength(1)
@@ -942,16 +947,16 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const current = () => harness.host.getMatterById(matter.matterId)!
 
     // Plain turn -> `turned`, preserves non-substantive summary
-    harness.ctx.emit('session/event', matterAgent.session as never, { type: 'user/message', seq: 1, time: Date.now(), data: { source: { kind: 'user' }, content: [{ type: 'text', text: '你好' }] } } as never)
-    harness.ctx.emit('session/event', matterAgent.session as never, { type: 'assistant/message', seq: 2, time: Date.now(), data: syntheticAssistantPayload('这个画面没有推送通道，机制说明如下。', 1, 1) } as never)
-    harness.ctx.emit('session/event', matterAgent.session as never, { type: 'turn/end', seq: 3, time: Date.now(), data: { turn: 1 } } as never)
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'user/message', seq: 1, time: Date.now(), data: { source: { kind: 'user' }, content: [{ type: 'text', text: '你好' }] } })
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'assistant/message', seq: 2, time: Date.now(), data: syntheticAssistantPayload('这个画面没有推送通道，机制说明如下。', 1, 1) })
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'turn/end', seq: 3, time: Date.now(), data: { turn: 1 } })
     expect(current().status).toBe('turned')
     expect(current().summary).toBe('初始任务简述')
 
     // ask_user_question flips pendingQuestion on/off
-    harness.ctx.emit('session/event', matterAgent.session as never, { type: 'tool/call', seq: 4, time: Date.now(), data: { name: 'ask_user_question', callId: 'q-1' } } as never)
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'tool/call', seq: 4, time: Date.now(), data: { name: 'ask_user_question', callId: 'q-1' } })
     expect(current().pendingQuestion).toBe(true)
-    harness.ctx.emit('session/event', matterAgent.session as never, { type: 'tool/result', seq: 5, time: Date.now(), data: { message: { toolCallId: 'q-1', name: 'ask_user_question', content: [] } } } as never)
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'tool/result', seq: 5, time: Date.now(), data: { message: { toolCallId: 'q-1', name: 'ask_user_question', content: [] } } })
     expect(current().pendingQuestion).toBe(false)
 
     // `present` tool call with `for review` README -> `pending_confirm` + structured items + Lobby answer
@@ -960,12 +965,12 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     writeFileSync(join(dlvDir, 'README.md'), '# Party\n\n状态：for review（待主人拍板）\n\n## 需要你拍板\n\n- 预算档位：A / B\n- 截止日期', 'utf8')
     writeFileSync(join(dlvDir, '01-plan.md'), '# 主方案\n\n## 结论与建议\n\n推荐 B 档 15,000 元，覆盖 40 人。', 'utf8')
 
-    harness.ctx.emit('session/event', matterAgent.session as never, {
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, {
       type: 'tool/call', seq: 6, time: Date.now(),
       data: { name: 'present', callId: 'p-1', arguments: JSON.stringify({ files: [{ path: join(dlvDir, '01-plan.md') }, { path: join(dlvDir, 'README.md') }] }) },
-    } as never)
-    harness.ctx.emit('session/event', matterAgent.session as never, { type: 'assistant/message', seq: 7, time: Date.now(), data: syntheticAssistantPayload('细节都在文件里。', 2, 1) } as never)
-    harness.ctx.emit('session/event', matterAgent.session as never, { type: 'turn/end', seq: 8, time: Date.now(), data: { turn: 2 } } as never)
+    })
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'assistant/message', seq: 7, time: Date.now(), data: syntheticAssistantPayload('细节都在文件里。', 2, 1) })
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'turn/end', seq: 8, time: Date.now(), data: { turn: 2 } })
 
     expect(current().status).toBe('pending_confirm')
     expect(current().deliverableState).toBe('review')
@@ -1498,37 +1503,37 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     }
     const resumeSpy = vi.spyOn(dispatches, 'maybeResumeRunningAfterInteraction')
 
-    harness.ctx.emit('session/event', matterAgent.session as never, {
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, {
       type: 'tool/result',
       seq: matterAgent.session.seq,
       time: Date.now(),
       data: { message: { role: 'tool', toolCallId: ToolCallId('read-1'), content: [{ type: 'text', text: 'file contents' }] } },
-    } as never)
+    })
     expect(harness.host.getMatterById(opened.matter.matterId)?.pendingQuestion).toBe(true)
     expect(resumeSpy).not.toHaveBeenCalled()
 
     // Positive control: a tracked ask_user_question call cleared by its own tool/result DOES clear pendingQuestion and resume.
-    harness.ctx.emit('session/event', matterAgent.session as never, {
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, {
       type: 'tool/call',
       seq: matterAgent.session.seq,
       time: Date.now(),
       data: { name: 'ask_user_question', callId: 'q-995', arguments: {} },
-    } as never)
-    harness.ctx.emit('session/event', matterAgent.session as never, {
+    })
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, {
       type: 'tool/result',
       seq: matterAgent.session.seq,
       time: Date.now(),
       data: { message: { role: 'tool', toolCallId: ToolCallId('read-2'), content: [{ type: 'text', text: 'other output' }] } },
-    } as never)
+    })
     expect(harness.host.getMatterById(opened.matter.matterId)?.pendingQuestion).toBe(true)
     expect(resumeSpy).not.toHaveBeenCalled()
 
-    harness.ctx.emit('session/event', matterAgent.session as never, {
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, {
       type: 'tool/result',
       seq: matterAgent.session.seq,
       time: Date.now(),
       data: { message: { role: 'tool', toolCallId: ToolCallId('q-995'), content: [{ type: 'text', text: 'answered' }] } },
-    } as never)
+    })
     expect(harness.host.getMatterById(opened.matter.matterId)?.pendingQuestion).toBe(false)
     expect(resumeSpy).toHaveBeenCalledWith(matterSid, 'answered')
   }, 30_000)

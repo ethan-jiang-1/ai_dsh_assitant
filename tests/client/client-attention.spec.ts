@@ -15,6 +15,8 @@ import { classifyMatterForBoard } from '../../packages/dsh-smart-assistant/src/c
 import { createSeatLeading, createHeaderUtility } from '../../packages/dsh-smart-assistant/src/client/conversation/sidebar-slots'
 import { createFooterUtilities } from '../../packages/dsh-smart-assistant/src/client/board/action-board'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/contract/ids'
+import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
+import type { MatterRecord } from '../../packages/dsh-smart-assistant/src/core/types.ts'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -28,7 +30,7 @@ const SEAT = {
   canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '', color: '#2563eb',
   currentSessionId: 'sess-seat-finance',
 }
-const MATTER = {
+const MATTER: MatterRecord = {
   matterId: 'm1', title: '原始标题', originSessionId: 'sess-chief', sessionId: 'sess-m1', status: 'active',
   createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T03:00:00Z', linkedDispatchIds: [], deliverableDirs: [],
 }
@@ -55,11 +57,11 @@ async function mount(element: React.ReactElement) {
   return { el, unmount: () => { act(() => { root.unmount() }); el.remove() } }
 }
 
-const ctx = {
+const ctx: ClientContext = {
   root: {}, effect: () => () => {},
   layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
   uiWorkspace: { openSession: () => {} },
-} as never
+}
 
 describe('Round-5 S7 BUG-873 sidebar signal covers rendered fields', () => {
   it('值域: matter 改名后 leading title 更新', async () => {
@@ -110,7 +112,7 @@ describe('Round-5 S7 BUG-873 sidebar signal covers rendered fields', () => {
 })
 
 describe('Round-5 S7 BUG-874 sidebar leading dot counts pending items/questions', () => {
-  const pendingMatter = {
+  const pendingMatter: MatterRecord = {
     ...MATTER, status: 'pending_confirm', pendingItems: [{ id: 'pi-1', label: '预算档位', source: 'deliverable' }], pendingQuestion: true,
   }
 
@@ -121,7 +123,7 @@ describe('Round-5 S7 BUG-874 sidebar leading dot counts pending items/questions'
     const v = await mount(React.createElement(Leading, { sessionId: 'sess-m1' }))
     const dot = v.el.querySelector('[data-testid="dsha-matter-leading-m1"]')
     expect(dot?.className).toContain('warn')
-    expect(classifyMatterForBoard(pendingMatter as never, store.getSnapshot(), undefined, undefined, false, 'zh').bucket).toBe('waiting')
+    expect(classifyMatterForBoard(pendingMatter, store.getSnapshot(), undefined, undefined, false, 'zh').bucket).toBe('waiting')
     v.unmount()
   })
 
@@ -171,7 +173,7 @@ describe('Round-5 S7 BUG-875 collapsed pill includes dispatch alerts', () => {
       matters: [clean], activeDispatches: [dispatch('interrupted')],
     })))
     await store.refresh()
-    const board = classifyMatterForBoard(clean as never, store.getSnapshot(), undefined, undefined, false, 'zh')
+    const board = classifyMatterForBoard(clean, store.getSnapshot(), undefined, undefined, false, 'zh')
     expect(board.bucket).toBe('waiting')
     const Util = createHeaderUtility(ctx, store)
     const v = await mount(React.createElement(Util, { sessionId: 'sess-chief' }))
@@ -195,7 +197,7 @@ describe('Round-5 S7 BUG-875 collapsed pill includes dispatch alerts', () => {
       activeDispatches: [{ ...dispatch('interrupted'), matterId: 'm2' }],
     })))
     await store.refresh()
-    expect(classifyMatterForBoard(other as never, store.getSnapshot(), undefined, undefined, false, 'zh').bucket).toBe('waiting')
+    expect(classifyMatterForBoard(other, store.getSnapshot(), undefined, undefined, false, 'zh').bucket).toBe('waiting')
     const Util = createHeaderUtility(ctx, store)
     const v = await mount(React.createElement(Util, { sessionId: 'sess-m1' }))
     expect(v.el.querySelector('[data-testid="dsha-header-collapsed-alert"]')).not.toBeNull()
@@ -257,14 +259,14 @@ describe('Round-5 S7 BUG-876 header count and footer badge agree', () => {
     const store = new CabinetClientStore(async () => Response.json(state({ matters: [], growthProposals: [growthDecision] })))
     await store.refresh()
     const calls: string[] = []
-    const ctx2 = {
+    const ctx2: ClientContext = {
       root: {}, effect: () => () => {},
       layout: {
         panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
-        selectPanel: (id: string) => { calls.push(id) },
+        selectPanel: (id: string | null) => { if (id !== null) calls.push(id) },
       },
       uiWorkspace: { openSession: () => {} },
-    } as never
+    }
     const Util = createHeaderUtility(ctx2, store)
     const v = await mount(React.createElement(Util, { sessionId: 'sess-chief' }))
     const btn = v.el.querySelector('[data-testid="dsha-header-cabinet-btn"]')

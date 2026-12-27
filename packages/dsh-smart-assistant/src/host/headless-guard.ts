@@ -87,7 +87,7 @@ function isHeadlessCodingEntry(options: LoaderEntryOptionsShape): boolean {
  * @param ctx - Headless host context; missing loader evidence fails closed.
  * @returns The missing overlay evidence, or undefined when no contradiction is visible.
  */
-function headlessOverlayLoaderProblem(ctx: Context): string | undefined {
+function headlessOverlayLoaderProblem(ctx: Pick<Context, 'get'>): string | undefined {
   const loader = getOptionalCtxService(ctx, 'loader') as LoaderShape | undefined
   // BUG-695: missing loader/system-prompt evidence must fail CLOSED, not silently skip the check.
   if (typeof loader?.entries !== 'function') return 'the composition loader is unavailable, so the overlay cannot be verified'
@@ -131,7 +131,7 @@ function headlessOverlayLoaderProblem(ctx: Context): string | undefined {
  * @param ctx - Cordis context containing the optional Headless startup and preset services.
  * @returns A model-facing refusal, or `undefined` on Web and correctly composed Headless runs.
  */
-export function headlessOverlayRefusal(ctx: Context): string | undefined {
+export function headlessOverlayRefusal(ctx: Pick<Context, 'get'>): string | undefined {
   if (getOptionalCtxService(ctx, HEADLESS_STARTUP_SERVICE) === undefined) return undefined
   const presets = getOptionalCtxService(ctx, AGENT_PRESETS_SERVICE) as AgentPresetRegistryShape | undefined
   const overlayLoaderProblem = headlessOverlayLoaderProblem(ctx)

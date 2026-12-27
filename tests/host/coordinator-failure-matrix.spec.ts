@@ -32,7 +32,8 @@ import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/
 import { readRecentHostLogFile } from '../../packages/dsh-smart-assistant/src/host/observability.ts'
 import { handleFile, handleMemoryItem, handleMemoryProposal, handlePinMemory } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
 import { handleGrowth } from '../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts'
-import { executeSingleTool } from './helpers/execute-tool.ts'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { executeSingleTool, makeToolExecution } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []
@@ -347,7 +348,8 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     // routing refuses a subagent-owned identity. This stand-in keeps the real service's liveness
     // contract (the Session must be the live one in the store), which is what the old blind
     // `sessionController.rename` recording stub hid.
-    const unprovideTitles = h.ctx.provide('sessionTitle' as never, {
+    const stKey: string = 'sessionTitle'
+    const unprovideTitles = h.ctx.provide(stKey, {
       rename: (session: Session, title: string) => {
         if (h.ctx.agents.get(SessionId(String(session.id)))?.session !== session) {
           throw new Error(`session "${String(session.id)} is not live in this store"`)
@@ -356,7 +358,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
         renames.push({ sessionId: String(session.id), title })
         return { title }
       },
-    } as never)
+    })
     // The spawn stub creates the real subagent-owned child Session the way the spawn provider does,
     // so the coordinator finds a live Session to title.
     let childResult: () => Promise<{ stopReason: string; output: [{ type: 'text'; text: string }] }> = () => new Promise(() => {})
@@ -1065,13 +1067,20 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       body: JSON.stringify({ key: 'USER.md', content: '- updated\n', expectedSha256: 123 }),
     }))
     expect(numShaFileRes.status).toBe(400)
-    // HTTP growth-routes rejects non-boolean string "true" for confirmConfidential
+    // HTTP growth-routes rejects non-boolean string "true" with 400 invalid_request, and boolean false with 409 confirmation required
     const strConfirmRes = await handleGrowth(h.ctx, h.host, roster, new Request('http://local/api/cabinet.growth', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'resolve', id: 'gp-904-seat', decision: 'confirm', confirmConfidential: 'true' }),
     }))
-    expect(strConfirmRes.status).toBe(409)
+    expect(strConfirmRes.status).toBe(400)
+    expect(((await strConfirmRes.json()) as { errorCode?: string }).errorCode).toBe('invalid_request')
+    const falseConfirmRes = await handleGrowth(h.ctx, h.host, roster, new Request('http://local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', id: 'gp-904-seat', decision: 'confirm', confirmConfidential: false }),
+    }))
+    expect(falseConfirmRes.status).toBe(409)
 
     // BUG-905: ingest-inbox refuses traversal AND symlinked <deskDir>/inbox directory
     const outsideDir = join(h.tempRoot, 'outside-inbox-905')
@@ -1246,7 +1255,9 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     dispatches.consecutiveWakes.set(chiefSid, 0)
 
     const origResolve = h.ctx.sessionController.resolveAgent.bind(h.ctx.sessionController)
-    h.ctx.sessionController.resolveAgent = (async () => ({ error: { code: 'gateway/internal', message: 'transient store error' } } as never))
+    h.ctx.sessionController.resolveAgent = async () => ({
+      error: new RemoteError('gateway/internal', 'transient store error', {}),
+    })
     await dispatches.runFlushSettlements(chiefSid)
     expect(dispatches.pendingSettlements.get(chiefSid)?.length).toBe(1)
     expect(dispatches.consecutiveWakes.get(chiefSid)).toBe(0)
@@ -1271,7 +1282,9 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
 
     // Permanent resolveAgent error ('session/not-found') drops the batch instead of retrying forever.
     dispatches.pendingSettlements.set(chiefSid, [{ record: doneRecord, reply: '永久失败回传', preset: generalSeat.preset }])
-    h.ctx.sessionController.resolveAgent = (async () => ({ error: { code: 'session/not-found', message: 'session missing' } } as never))
+    h.ctx.sessionController.resolveAgent = async () => ({
+      error: new RemoteError('session/not-found', 'session missing', { sessionId: SessionId(chiefSid) }),
+    })
     await dispatches.runFlushSettlements(chiefSid)
     expect(dispatches.pendingSettlements.get(chiefSid)).toBeUndefined()
     expect(dispatches.consecutiveWakes.get(chiefSid)).toBe(1)
@@ -1584,7 +1597,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     expect(liveSchedules.items.some(item => String(item.id) === rNew.scheduleId)).toBe(true)
 
     // 4. Sibling model tools reject invalid enum values instead of silently falling back
-    const chiefAgentRes = await h.ctx.sessionController.resolveAgent(chiefSid as never)
+    const chiefAgentRes = await h.ctx.sessionController.resolveAgent(SessionId(chiefSid))
     if ('error' in chiefAgentRes) throw new Error(chiefAgentRes.error.message)
     const chiefAgent = chiefAgentRes.agent
     const toolText = (r: Awaited<ReturnType<typeof executeSingleTool>>): string =>
@@ -1631,7 +1644,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
     const financeSeat = h.host.getSeatById('finance')!
     const finSid = await roster.ensureSeatSession(financeSeat.id)
-    const finRes = await h.ctx.sessionController.resolveAgent(finSid as never)
+    const finRes = await h.ctx.sessionController.resolveAgent(SessionId(finSid))
     if ('error' in finRes) throw new Error(finRes.error.message)
     const finAgent = finRes.agent
 
@@ -1778,15 +1791,13 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     writeFileSync(csvPath, 'metric,value\nrev,1200\n', 'utf8')
     await h.ctx.waterfall(
       'tools/post-execute',
-      {
+      makeToolExecution({
         callId: ToolCallId('m2a-self-edit-csv'),
-        rootCallId: ToolCallId('m2a-self-edit-csv'),
-        token: Symbol('m2a-self-edit-csv') as never,
         name: 'edit',
         arguments: { file_path: 'sources/q4-rev.csv' },
         agent: finAgent,
         signal: new AbortController().signal,
-      },
+      }),
       { isError: false, value: {}, content: [{ type: 'text', text: 'edited' }] },
       async () => ({ kind: 'accept' as const }),
     )
@@ -1808,20 +1819,18 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     expect(dispatches.getDispatches().find(d => d.dispatchId === 'dsp-m2a-receipt')?.verificationReceiptSha256).toBe(boundSha)
 
     // 2. Native `glob(path + '/')` empty-result recovery hint (fires on root-prefix mismatch, stays quiet on `**/` or `path: '.'` or hits)
-    const chiefAgentRes = await h.ctx.sessionController.resolveAgent(chiefSid as never)
+    const chiefAgentRes = await h.ctx.sessionController.resolveAgent(SessionId(chiefSid))
     if ('error' in chiefAgentRes) throw new Error(chiefAgentRes.error.message)
     const chiefAgent = chiefAgentRes.agent
     const postDecisionEmpty = await h.ctx.waterfall(
       'tools/post-execute',
-      {
+      makeToolExecution({
         callId: ToolCallId('m2a-glob-empty'),
-        rootCallId: ToolCallId('m2a-glob-empty'),
-        token: Symbol('m2a-glob-empty') as never,
         name: 'glob',
         arguments: { path: 'deliverables', pattern: 'm2a-freshness/*.md' },
         agent: chiefAgent,
         signal: new AbortController().signal,
-      },
+      }),
       { isError: false, value: { root: 'deliverables', paths: [] }, content: [{ type: 'text', text: 'No files found' }] },
       async () => ({ kind: 'accept' as const }),
     )
@@ -1841,15 +1850,13 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       h.host.circuitBreaker.resetTurn(chiefSid)
       const dec = await h.ctx.waterfall(
         'tools/post-execute',
-        {
+        makeToolExecution({
           callId: ToolCallId(id),
-          rootCallId: ToolCallId(id),
-          token: Symbol(id) as never,
           name: 'glob',
           arguments: globArgs,
           agent: chiefAgent,
           signal: new AbortController().signal,
-        },
+        }),
         { isError: false, value: { root: globArgs.path, paths: [...paths] }, content: [{ type: 'text', text }] },
         async () => ({ kind: 'accept' as const }),
       )
@@ -1859,15 +1866,13 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     // Native `read` records session read fingerprint via tools/post-execute.
     await h.ctx.waterfall(
       'tools/post-execute',
-      {
+      makeToolExecution({
         callId: ToolCallId('m2a-native-read'),
-        rootCallId: ToolCallId('m2a-native-read'),
-        token: Symbol('m2a-native-read') as never,
         name: 'read',
         arguments: { file_path: 'sources/q4-rev.csv' },
         agent: chiefAgent,
         signal: new AbortController().signal,
-      },
+      }),
       { isError: false, value: {}, content: [{ type: 'text', text: 'metric,value\nrev,1200\n' }] },
       async () => ({ kind: 'accept' as const }),
     )

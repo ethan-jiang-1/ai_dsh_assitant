@@ -17,7 +17,9 @@ import { waitFor } from '@testing-library/react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { classifyMatterForBoard, createActionBoard, createFooterUtilities, registerActionBoard, type ActionBoardProps } from '../../packages/dsh-smart-assistant/src/client/board/action-board'
-import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { CabinetClientStore, type CabinetStateSnapshot, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import type { ChatTurnSnapshot } from '../../packages/dsh-smart-assistant/src/client/conversation/matter-cards'
+import type { MatterRecord } from '../../packages/dsh-smart-assistant/src/core/types.ts'
 import { createHomeRedirectPanel, createSafeBrandMark, createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
 import { CABINET_PANEL_ID, createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
@@ -375,11 +377,11 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     }
 
     const Tail = createMatterTurnTail(ctx, store)
-    const turnChat = (sel: (snap: unknown) => unknown) => sel({
+    const turnChat = <T>(sel: (snap: ChatTurnSnapshot) => T): T => sel({
       locations: { getTurn: () => ['k1'] },
       nodes: new Map([['k1', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-wait | sessionId=sess-wait | title=周末家庭烧烤]' }] } } }]]),
     })
-    const m = mount(React.createElement(Tail, { turn: 1, seq: 1, useChat: turnChat as never }))
+    const m = mount(React.createElement(Tail, { turn: 1, seq: 1, useChat: turnChat }))
 
     expect(m.el.querySelector('[data-testid="dsha-turn-matter-uq-call-uq-1"]')).not.toBeNull()
     const opts = [...m.el.querySelectorAll('[data-testid="dsha-turn-matter-uq-opt-q-time"]')] as HTMLButtonElement[]
@@ -398,10 +400,10 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const mReused = mount(React.createElement(Tail, {
       turn: 1,
       seq: 2,
-      useChat: ((sel: (snap: unknown) => unknown) => sel({
+      useChat: <T>(sel: (snap: ChatTurnSnapshot) => T): T => sel({
         locations: { getTurn: () => ['k2'] },
         nodes: new Map([['k2', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | reused=true | matterId=mtr-run | sessionId=sess-run | title=Q4 海外调研]' }] } } }]]),
-      })) as never,
+      }),
     }))
     expect(mReused.el.textContent).toContain('已同步更新')
     mReused.unmount()
@@ -431,14 +433,14 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
 
     // A8a: a turn containing needs_choice + a reused receipt renders only the reused card.
     const Tail = createMatterTurnTail(ctx, store)
-    const turnChat = (sel: (snap: unknown) => unknown) => sel({
+    const turnChat = <T>(sel: (snap: ChatTurnSnapshot) => T): T => sel({
       locations: { getTurn: () => ['k-gate', 'k-reused'] },
       nodes: new Map([
         ['k-gate', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: needsChoiceText }] } } }],
         ['k-reused', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: reusedText }] } } }],
       ]),
     })
-    const tail = mount(React.createElement(Tail, { turn: 1, seq: 1, useChat: turnChat as never }))
+    const tail = mount(React.createElement(Tail, { turn: 1, seq: 1, useChat: turnChat }))
     const cards = tail.el.querySelectorAll('[data-dsha-matter-card]')
     expect(cards).toHaveLength(1)
     expect(tail.el.textContent).toContain('周末家庭烧烤')
@@ -845,10 +847,10 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const mTail = mount(React.createElement(Tail, {
       turn: 1,
       seq: 1,
-      useChat: ((sel: (snap: unknown) => unknown) => sel({
+      useChat: <T>(sel: (snap: ChatTurnSnapshot) => T): T => sel({
         locations: { getTurn: () => ['k1'] },
         nodes: new Map([['k1', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-wait | sessionId=sess-wait | title=周末家庭烧烤]' }] } } }]]),
-      })) as never,
+      }),
     }))
     expect(mTail.el.querySelector('[data-testid="dsha-turn-matter-uq-call-unmounted"]')).not.toBeNull()
     const multiOpts = [...mTail.el.querySelectorAll('[data-testid="dsha-turn-matter-uq-opt-q-multi"]')] as HTMLButtonElement[]
@@ -1068,10 +1070,10 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     }, store)
     const mUq = mount(React.createElement(TurnTail, {
       turn: 1, seq: 1,
-      useChat: sel => sel({
+      useChat: <T>(sel: (snap: ChatTurnSnapshot) => T): T => sel({
         locations: { getTurn: () => ['n1'] },
         nodes: { get: () => ({ kind: 'tool-call', data: { root: { kind: 'tool-result', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[matterId=mtr-wait|sessionId=sess-wait|title=周末家庭烧烤]' }] } } }) },
-      }) as never,
+      }),
     }))
     expect(mUq.el.querySelector('[data-testid="dsha-turn-matter-uq-confirm-uq-legacy"]')).toBeNull()
     const jumpUqBtn = mUq.el.querySelector('[data-testid="dsha-turn-matter-uq-open-uq-legacy"]') as HTMLButtonElement
@@ -1187,11 +1189,11 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const opened385: string[] = []
     const ctx385: ClientContext = { root: root385, effect: fn => fn(), uiWorkspace: { openSession: (sid) => { opened385.push(sid) } } }
     const Tail385 = createMatterTurnTail(ctx385, store385)
-    const chat385 = (sel: (snap: unknown) => unknown) => sel({
+    const chat385 = <T>(sel: (snap: ChatTurnSnapshot) => T): T => sel({
       locations: { getTurn: () => ['k1'] },
       nodes: new Map([['k1', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-wait | sessionId=sess-wait | title=问题测试]' }] } } }]]),
     })
-    const m385 = mount(React.createElement(Tail385, { turn: 1, seq: 1, useChat: chat385 as never }))
+    const m385 = mount(React.createElement(Tail385, { turn: 1, seq: 1, useChat: chat385 }))
     await act(async () => {
       provideOptionalService({ root: root385 }, 'sessions', {
         binding: (sid: string) => sid === 'sess-wait' ? {
@@ -1220,7 +1222,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(answer385).toHaveBeenCalledTimes(1)
     expect(m385.el.querySelector('[data-testid="dsha-turn-matter-uq-c-multi"]')).toBeNull()
     // Also verify inbox user-question-reply alone hides continued call
-    const m385b = mount(React.createElement(Tail385, { turn: 1, seq: 2, useChat: chat385 as never }))
+    const m385b = mount(React.createElement(Tail385, { turn: 1, seq: 2, useChat: chat385 }))
     expect(m385b.el.querySelector('[data-testid="dsha-turn-matter-uq-c-multi"]')).not.toBeNull()
     inboxQueue = [{ source: { kind: 'user-question-reply', callId: 'c-multi' }, content: [] }]
     await act(async () => { uqListener?.() })
@@ -1231,10 +1233,10 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     // Fallback jump block renders when matter.pendingQuestion === true and no native projection is attached
     const mFb = mount(React.createElement(Tail385, {
       turn: 2, seq: 1,
-      useChat: ((sel: (snap: unknown) => unknown) => sel({
+      useChat: <T>(sel: (snap: ChatTurnSnapshot) => T): T => sel({
         locations: { getTurn: () => ['kf'] },
         nodes: new Map([['kf', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-fallback | sessionId=sess-fallback | title=待回答事项]' }] } } }]]),
-      })) as never,
+      }),
     }))
     const fbBtn = mFb.el.querySelector('[data-testid="dsha-turn-matter-uq-fallback-mtr-fallback"] button') as HTMLButtonElement
     expect(fbBtn).not.toBeNull()
@@ -1605,30 +1607,43 @@ describe('empty pending_confirm stays out of the awaiting queue (BUG-427)', () =
     expect(nativeQuestion.cls).toBe('warn')
 
     // BUG-427: the board bucket and lobby totals follow the same actionable-only rule.
-    const baseMatter = { matterId: 'm-empty', title: '空确认', originSessionId: 's', sessionId: 's1', status: 'pending_confirm', deliverableState: 'review', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', linkedDispatchIds: [], deliverableDirs: [] }
-    const emptyMatter = baseMatter as never
-    const realMatter = { ...baseMatter, matterId: 'm-real', title: '真待决', pendingItems: [{ id: 'pi-1', label: '预算档位：A / B', source: 'deliverable' }] } as never
-    const state = { activeDispatches: [], deliverables: [] } as never
+    const emptyMatter: MatterRecord = {
+      matterId: 'm-empty', title: '空确认', originSessionId: 's', sessionId: 's1',
+      status: 'pending_confirm', deliverableState: 'review',
+      createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+      linkedDispatchIds: [], deliverableDirs: [],
+    }
+    const realMatter: MatterRecord = {
+      ...emptyMatter, matterId: 'm-real', title: '真待决',
+      pendingItems: [{ id: 'pi-1', label: '预算档位：A / B', source: 'deliverable' }],
+    }
+    const state: CabinetStateSnapshot = {
+      ready: true, loading: false, dataDir: '/tmp', deskDir: '/tmp/desk',
+      manifest: { schemaVersion: 1, revision: 1, seats: [] },
+      conflicts: [], auditTail: [], schedulesBySeat: {}, activeDispatches: [], deliverables: [],
+    }
     expect(classifyMatterForBoard(emptyMatter, state, undefined, undefined, false, 'zh').bucket).toBe('done')
     expect(classifyMatterForBoard(realMatter, state, undefined, undefined, false, 'zh').bucket).toBe('waiting')
     expect(lobbyAwaitingTotals([emptyMatter, realMatter])).toEqual({ matters: 1, items: 1 })
   })
 
   it('idle turned matters never appear in「办理中」, while actively running ones still do', () => {
-    const idleWithDeliv = {
+    const idleWithDeliv: MatterRecord = {
       matterId: 'm-turned-deliv', title: 'AI谈判打法', originSessionId: 's', sessionId: 's-td',
       status: 'turned', deliverableState: 'review', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-03T00:00:00Z',
       linkedDispatchIds: [], deliverableDirs: ['deliverables/2026-12-03-plan'], pendingItems: [],
-    } as never
-    const idleChatOnly = {
+    }
+    const idleChatOnly: MatterRecord = {
       matterId: 'm-turned-chat', title: '川菜大餐厅', originSessionId: 's', sessionId: 's-tc',
       status: 'turned', createdAt: '2026-12-05T00:00:00Z', updatedAt: '2026-12-05T01:00:00Z',
       linkedDispatchIds: [], deliverableDirs: [], pendingItems: [],
-    } as never
-    const state = {
-      activeDispatches: [],
+    }
+    const state: CabinetStateSnapshot = {
+      ready: true, loading: false, dataDir: '/tmp', deskDir: '/tmp/desk',
+      manifest: { schemaVersion: 1, revision: 1, seats: [] },
+      conflicts: [], auditTail: [], schedulesBySeat: {}, activeDispatches: [],
       deliverables: [{ dir: 'deliverables/2026-12-03-plan', title: 'Plan', files: ['README.md'], updatedAt: '2026-12-03' }],
-    } as never
+    }
 
     const withDeliv = classifyMatterForBoard(idleWithDeliv, state, { running: false, pendingInteraction: undefined, completionUnread: false }, { id: 's-td', running: false }, false, 'zh')
     expect(withDeliv.bucket).toBe('done')
@@ -1652,12 +1667,15 @@ describe('empty pending_confirm stays out of the awaiting queue (BUG-427)', () =
 
 describe('deliverable rendering gates (BUG-428/436/439)', () => {
   it('only renders known, owned bundles and never opens a sibling package under a dispatch title', () => {
-    const state = {
+    const state: CabinetStateSnapshot = {
+      ready: true, loading: false, dataDir: '/tmp', deskDir: '/tmp/desk',
+      manifest: { schemaVersion: 1, revision: 1, seats: [] },
+      conflicts: [], auditTail: [], schedulesBySeat: {},
       deliverables: [
         { dir: 'deliverables/2026-12-03-rd-cost-roi', title: 'ROI', files: ['README.md'], updatedAt: '2026-12-03', authorSeatId: 'finance' },
         { dir: 'deliverables/2026-11-29-rd-transformation-tooling', title: '研发改造', files: ['README.md'], updatedAt: '2026-11-29', authorSeatId: 'research' },
       ],
-    } as never
+    }
     expect(matterDeliverableDirs(state, { deliverableDirs: ['deliverables/2026-12-03-rd-cost-roi', 'deliverables/**', 'deliverables/2026-12-04-ghost'] })).toEqual(['deliverables/2026-12-03-rd-cost-roi'])
     expect(canOpenDispatchDeliverable(state, { deliverableDir: 'deliverables/2026-12-03-rd-cost-roi', toSeatId: 'finance' })).toBe(true)
     // BUG-428: the finance dispatch must not open the research bundle it was wrongly stamped with.

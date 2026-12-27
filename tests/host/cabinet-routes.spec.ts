@@ -1756,7 +1756,10 @@ describe('authenticated /api/cabinet.* host routes', () => {
 
       // BUG-396/415: runtime domain/changed unarchives protected seat; pre-existing archived seat is cleared/rebuilt on reconcileSeats
       await wsReg.archiveSession(primarySid)
-      h.ctx.emit('domain/changed', { domain: 'workspace', table: '', operation: 'put' } as never)
+      ;(h.ctx as { emit(n: 'domain/changed', p: { readonly domain: string; readonly table: string; readonly operation: string }): void }).emit(
+        'domain/changed',
+        { domain: 'workspace', table: '', operation: 'put' },
+      )
       await vi.waitFor(() => {
         expect(h.archivedSessionIds.includes(primarySid)).toBe(false)
       }, { timeout: 2_000 })

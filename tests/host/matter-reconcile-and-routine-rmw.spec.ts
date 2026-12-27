@@ -12,6 +12,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { ScheduleId, type ScheduleCatalogEntry, type ScheduleService, type ScheduleTarget } from '@deepseek-ai/dsh-schedule'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { loadMatters, loadRoutines, saveDispatchRecords, saveMatters, saveRoutines, type DispatchRecord, type MatterRecord, type RoutineSpec } from 'cabinet-core'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
@@ -278,22 +280,38 @@ describe('routine projection is single-flight and merge-safe (BUG-160)', () => {
     saveRoutines(dataDir, [routine])
 
     let created = 0
-    const schedules: Array<{ id: string; title: string; target?: { kind: string; sessionId?: string } }> = []
+    const schedules: ScheduleCatalogEntry[] = []
     const ctx = await makeTestCtx(deskDir)
     ctx.provide('cabinetHost', host)
-    ctx.provide('schedule', {
+    const scheduleStub = {
       // A faithful stand-in: a created row IS listed on the next pass, which is what lets the
       // queued re-run converge instead of duplicating.
       list: async () => ({ items: [...schedules], shown: schedules.length, total: schedules.length, limit: 500, offset: 0 }),
-      create: async (input: { title?: string; target?: { kind: string; sessionId?: string } }) => {
+      create: async (input) => {
         created += 1
         await new Promise((resolve) => { setTimeout(resolve, 25) })
-        const row = { id: `sch-${String(created)}`, title: input.title ?? '', ...(input.target ? { target: input.target } : {}) }
+        const id = ScheduleId(`sch-${String(created)}`)
+        const target: ScheduleTarget = input.target?.kind === 'session'
+          ? { kind: 'session', sessionId: input.target.sessionId }
+          : { kind: 'new_once', sessionId: SessionId('sess-reserved'), create: { cwd: deskDir } }
+        const row: ScheduleCatalogEntry = {
+          id,
+          kind: 'every',
+          everySeconds: 3600,
+          title: input.title,
+          prompt: input.prompt,
+          scheduledAt: '2026-12-02T09:00:00.000Z',
+          target,
+          involvedSessionIds: [],
+          status: 'active',
+        }
         schedules.push(row)
         return row
       },
-      edit: async () => ({}),
-    } as never)
+      edit: async req => ({ id: req.id, code: 'schedule_not_found' }),
+    } satisfies Pick<ScheduleService, 'list' | 'create' | 'edit'>
+    const scheduleKey: string = 'schedule'
+    ctx.provide(scheduleKey, scheduleStub)
     const roster = new CabinetRosterService(ctx)
     await Promise.all([roster.syncRoutineSchedules(), roster.syncRoutineSchedules()])
 

@@ -8,27 +8,31 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { describe, expect, it } from 'vitest'
-import { CabinetClientStore, isMatterUnread } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { CabinetClientStore, isMatterUnread, type CabinetStateSnapshot } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import { createSeatLeading, createSeatHover } from '../../packages/dsh-smart-assistant/src/client/conversation/sidebar-slots'
 import { classifyMatterForBoard } from '../../packages/dsh-smart-assistant/src/client/board/action-board'
+import type { DispatchRecord, MatterRecord, SeatSpec } from '../../packages/dsh-smart-assistant/src/core/types.ts'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const MATTER = {
+const MATTER: MatterRecord = {
   matterId: 'm1', title: 'One', originSessionId: 'chief', sessionId: 'sess-m1', status: 'active',
   createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T03:00:00Z',
   linkedDispatchIds: [], deliverableDirs: [],
 }
 
-const dispatch = (status: string, over: Record<string, unknown> = {}) => ({
-  dispatchId: 'd1', fromSeatId: 'chief', fromSessionId: 'sess-chief', toSeatId: 'finance', toDisplayName: '财务',
-  title: 'Task', status, queuedAt: '2026-12-03T02:00:00Z', matterId: 'm1',
-  executionMode: 'subagent', childSessionId: 'child-1', ...over,
-})
+const dispatch = (status: DispatchRecord['status'], over: Partial<DispatchRecord> = {}): DispatchRecord => {
+  const base: DispatchRecord = {
+    dispatchId: 'd1', fromSeatId: 'chief', fromSessionId: 'sess-chief', toSeatId: 'finance', toDisplayName: '财务',
+    title: 'Task', status, queuedAt: '2026-12-03T02:00:00Z', matterId: 'm1',
+    executionMode: 'subagent', childSessionId: 'child-1', ...over,
+  }
+  return base
+}
 
-function state(over: Record<string, unknown> = {}) {
+function state(over: Partial<CabinetStateSnapshot> & Record<string, unknown> = {}): CabinetStateSnapshot {
   return {
-    ok: true, dataDir: '/tmp', deskDir: '/tmp',
+    ready: true, loading: false, dataDir: '/tmp', deskDir: '/tmp',
     manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp', seats: [] },
     matters: [MATTER], deliverables: [], conflicts: [], auditTail: [], schedulesBySeat: {}, primaryTopicSessionIds: [],
     activeDispatches: [], recentDispatches: [], memoryProposals: [], growthProposals: [], routines: [], inboxArrivals: [],
@@ -82,8 +86,8 @@ describe('Round-4 R9: client state freshness', () => {
   })
 
   it('a running → interrupted dispatch re-renders the sidebar leading dot to waiting', async () => {
-    let status = 'running'
-    const store = new CabinetClientStore(async () => Response.json(state({ activeDispatches: [dispatch(status)] })))
+    let status: DispatchRecord['status'] = 'running'
+    const store = new CabinetClientStore(async () => Response.json({ ok: true, ...state({ activeDispatches: [dispatch(status)] }) }))
     await store.refresh()
     const Leading = createSeatLeading(store)
     const { el, unmount } = await mount(React.createElement(Leading, { sessionId: 'sess-m1' }))
@@ -98,16 +102,19 @@ describe('Round-4 R9: client state freshness', () => {
   })
 
   it('createSeatHover re-renders when the seat dispatch state changes', async () => {
-    const seats = [{
+    const seats: SeatSpec[] = [{
       id: 'finance', displayName: '财务', roleSummary: '看账', preset: 'cabinet-general', clearance: 'confidential',
       canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#2563eb',
       currentSessionId: 'sess-seat-finance',
     }]
-    let dispatches: unknown[] = []
-    const store = new CabinetClientStore(async () => Response.json(state({
-      manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp', seats },
-      activeDispatches: dispatches,
-    })))
+    let dispatches: DispatchRecord[] = []
+    const store = new CabinetClientStore(async () => Response.json({
+      ok: true,
+      ...state({
+        manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp', seats },
+        activeDispatches: dispatches,
+      }),
+    }))
     await store.refresh()
     const Hover = createSeatHover(store)
     const { el, unmount } = await mount(React.createElement(Hover, { sessionId: 'sess-seat-finance' }))
@@ -119,22 +126,24 @@ describe('Round-4 R9: client state freshness', () => {
   })
 
   it('an interrupted dispatch puts an active matter into the waiting board bucket', () => {
-    const e = classifyMatterForBoard(MATTER as never, state({ activeDispatches: [dispatch('interrupted')] }) as never, undefined, undefined, false, 'zh')
+    const e = classifyMatterForBoard(MATTER, state({ activeDispatches: [dispatch('interrupted')] }), undefined, undefined, false, 'zh')
     expect(e.bucket).toBe('waiting')
     expect(e.dot).toBe('warning')
     expect(e.subText).toBe('待你确认')
   })
 
   it('waiting_approval / fromSessionId alerts are waiting, a running dispatch stays active', () => {
-    const waiting = classifyMatterForBoard(MATTER as never, state({ activeDispatches: [dispatch('waiting_approval')] }) as never, undefined, undefined, false, 'zh')
+    const waiting = classifyMatterForBoard(MATTER, state({ activeDispatches: [dispatch('waiting_approval')] }), undefined, undefined, false, 'zh')
     expect(waiting.bucket).toBe('waiting')
+    const { matterId: _dropMatter, ...viaSessionDispatch } = dispatch('interrupted', { fromSessionId: 'sess-m1' })
+    expect(_dropMatter).toBe('m1')
     const viaSession = classifyMatterForBoard(
-      MATTER as never,
-      state({ activeDispatches: [dispatch('interrupted', { matterId: undefined, fromSessionId: 'sess-m1' })] }) as never,
+      MATTER,
+      state({ activeDispatches: [viaSessionDispatch] }),
       undefined, undefined, false, 'zh',
     )
     expect(viaSession.bucket).toBe('waiting')
-    const running = classifyMatterForBoard(MATTER as never, state({ activeDispatches: [dispatch('running')] }) as never, undefined, undefined, false, 'zh')
+    const running = classifyMatterForBoard(MATTER, state({ activeDispatches: [dispatch('running')] }), undefined, undefined, false, 'zh')
     expect(running.bucket).toBe('active')
   })
 })

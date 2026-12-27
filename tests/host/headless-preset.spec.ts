@@ -5,7 +5,9 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
+import { makeToolExecution } from './helpers/execute-tool.ts'
 
 const harnesses: RealCabinetHarness[] = []
 afterEach(async () => {
@@ -16,12 +18,13 @@ describe('Round-1 S8 headless and preset regressions', () => {
   it('the Headless refusal runs before the agent-less shortcut', async () => {
     const h = await createRealCabinetHarness({ reconcileRoster: true })
     harnesses.push(h)
-    h.ctx.provide('headlessStartup' as never, { task: 'probe', sessionId: undefined, json: false })
-    const denial = h.ctx.tools.checkGuards({
+    const hsKey: string = 'headlessStartup'
+    h.ctx.provide(hsKey, { task: 'probe', sessionId: undefined, json: false })
+    const denial = h.ctx.tools.checkGuards(makeToolExecution({
+      callId: ToolCallId('headless-guard-probe'),
       name: 'read',
       arguments: { file_path: join(h.deskDir, 'note.md') },
-      agent: undefined,
-    } as never)
+    }))
     expect(denial?.reason).toContain('headless.patch.yml')
   })
 
@@ -37,7 +40,7 @@ describe('Round-1 S8 headless and preset regressions', () => {
       id: 'bug708-chat-session',
       ctx: {},
       session: { header: { agentPreset: 'chat', cwd: h.deskDir } },
-    } as never
+    } as Parameters<typeof h.host.classifySessionRole>[0]
     expect(h.host.classifySessionRole(fakeAgent)).toBe('ephemeral')
     const seat = h.host.resolveEffectiveSeat(fakeAgent)
     expect(seat.id.startsWith('session-')).toBe(true)

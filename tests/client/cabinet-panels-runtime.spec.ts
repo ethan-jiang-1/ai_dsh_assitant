@@ -19,7 +19,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Cordis from '@deepseek-ai/cordis'
 import type { Plugin } from '@deepseek-ai/cordis'
 import * as DshClientStore from '@deepseek-ai/dsh-client-store'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client'
 import * as DshSlots from '@deepseek-ai/dsh-client-ui-slots'
@@ -27,6 +26,11 @@ import { ok, openStream, RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import * as Zod from 'zod'
 import { CABINET_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
+import {
+  declareCabinetSlots,
+  mountCabinetSlotRuntimeHost,
+  renderCabinetSlot,
+} from './helpers/dsh-client-contract-harness'
 
 const CLIENT_BUNDLE_PATH = join(process.cwd(), 'packages', 'dsh-smart-assistant', 'lib', 'client', 'index.js')
 
@@ -169,26 +173,10 @@ async function setupRuntimeWithPlugin(
   const runtime = await SlotTestRuntime.create()
   activeRuntimes.push(runtime)
 
-  runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
-  runtime.ctx.provide('sidebarRight' as never, {
-    mounted: createSnapshotStore<string | undefined>(undefined),
-    openTab: () => {},
-    openResource: () => {},
-  } as never)
-  runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
-  runtime.ctx.provide('layout' as never, {
-    panelInfo: runtime.panelInfo,
-    selectPanel: (id: string | null) => { runtime.panelInfo.set({ activePanelId: id as never }) },
-  } as never)
-  runtime.ctx.provide('locale' as never, {
-    register: () => () => {},
-    getSnapshot: () => ({ active: 'zh-CN' }),
-    subscribe: () => () => {},
-  } as never)
-  runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
+  mountCabinetSlotRuntimeHost(runtime)
   Reflect.set(runtime.remote, 'rpc', mock.rpc)
 
-  await runtime.declare({
+  await declareCabinetSlots(runtime, {
     'sidebar.brand.mark': { kind: 'single', scope: 'root' },
     'sidebar.brand.name': { kind: 'single', scope: 'root' },
     'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
@@ -201,7 +189,7 @@ async function setupRuntimeWithPlugin(
     'deliverables.file.actions': { kind: 'list', scope: 'session' },
     'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
     'shell.overlay': { kind: 'list', scope: 'root' },
-  } as never)
+  })
 
   const builtPlugin = loadBuiltClientPluginForPanels()
   const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
@@ -255,8 +243,8 @@ describe('S4 cabinet panels real SlotTestRuntime + RemoteMock state & 409 confli
     })
 
     try {
-      env.runtime.renderSlot('shell.overlay' as never, {})
-      const hub = env.runtime.renderSlot('main' as never, {}, { entryKey: CABINET_MEMORY_PANEL_ID })
+      renderCabinetSlot(env.runtime, 'shell.overlay', {})
+      const hub = renderCabinetSlot(env.runtime, 'main', {}, { entryKey: CABINET_MEMORY_PANEL_ID })
 
       await waitFor(() => {
         expect(hub.container.textContent).toContain('首版偏好：摘要控制在五条内')
@@ -358,7 +346,7 @@ describe('S4 cabinet panels real SlotTestRuntime + RemoteMock state & 409 confli
     })
 
     try {
-      const panel = env.runtime.renderSlot('main' as never, {}, { entryKey: CABINET_PANEL_ID })
+      const panel = renderCabinetSlot(env.runtime, 'main', {}, { entryKey: CABINET_PANEL_ID })
       await waitFor(() => {
         expect(panel.container.textContent).toContain('私人主理人')
       })

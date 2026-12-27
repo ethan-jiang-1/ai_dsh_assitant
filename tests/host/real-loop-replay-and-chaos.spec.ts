@@ -83,7 +83,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     const manifest = harness.host.getManifest()
     const chiefSeat = manifest.seats.find(s => s.primary)!
     const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
-    const chiefAgent = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chiefAgent = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
     const confidentialFile = join(harness.host.confidentialDir, 'payroll.txt')
 
     // 1. External seat tries reading confidential file -> blocked pre-execute BEFORE fs access
@@ -262,7 +262,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     activeHarnesses.push(harness)
 
     const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const chiefAgent = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chiefAgent = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
 
     saveRoutines(harness.dataDir, [{
       id: 'rt-daily-brief',
@@ -391,7 +391,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     activeHarnesses.push(harness)
 
     const primarySeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const primaryAgent = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
+    const primaryAgent = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
 
     // BUG-191 (a): directory without README.md returns structured failure instead of throwing EISDIR
     const noReadmeDir = join(harness.deskDir, 'deliverables', 'no-readme')
@@ -912,7 +912,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     try {
       const primary = harness.host.getManifest().seats.find(s => s.primary)!
       const primarySid = primary.currentSessionId!
-      const lobby = harness.ctx.agents.get(primarySid as never)!
+      const lobby = harness.ctx.agents.get(SessionId(primarySid))!
       expect(lobby).toBeDefined()
 
       const replay = harness.installReplay({
@@ -964,7 +964,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
 
     const manifest = harness.host.getManifest()
     const chiefSeat = manifest.seats.find(s => s.primary)!
-    const chiefAgent = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chiefAgent = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
 
     const replay = harness.installReplay({
       entries: [

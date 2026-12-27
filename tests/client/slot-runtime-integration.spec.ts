@@ -11,7 +11,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Cordis from '@deepseek-ai/cordis'
 import type { Plugin } from '@deepseek-ai/cordis'
 import * as DshClientStore from '@deepseek-ai/dsh-client-store'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -22,7 +21,15 @@ import { CABINET_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
 import { CABINET_READER_ID } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
 import { CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
-import { createDshClientContractKit } from './helpers/dsh-client-contract-harness'
+import {
+  createDshClientContractKit,
+  declareCabinetRootSlots,
+  declareCabinetSlots,
+  getCabinetSlotEntries,
+  mountCabinetSlotRuntimeHost,
+  registerCabinetSlot,
+  renderCabinetSlot,
+} from './helpers/dsh-client-contract-harness'
 
 const CLIENT_BUNDLE_PATH = join(process.cwd(), 'packages', 'dsh-smart-assistant', 'lib', 'client', 'index.js')
 
@@ -187,34 +194,15 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     const openedSessions: string[] = []
     const selectedPanels: Array<string | null> = []
 
-    runtime.ctx.provide('sidebarRightTabs' as never, {
-      register: () => () => { disposers.rightTab += 1 },
-    } as never)
-    runtime.ctx.provide('sidebarRight' as never, {
-      mounted: createSnapshotStore<string | undefined>(undefined),
-      openTab: () => {},
-      openResource: () => {},
-    } as never)
-    runtime.ctx.provide('uiWorkspace' as never, {
-      openSession: (sid: string) => { openedSessions.push(sid) },
-    } as never)
-    runtime.ctx.provide('layout' as never, {
-      panelInfo: runtime.panelInfo,
-      selectPanel: (panelId: string | null) => {
-        selectedPanels.push(panelId)
-        runtime.panelInfo.set({ activePanelId: panelId as never })
-      },
-    } as never)
-    runtime.ctx.provide('locale' as never, {
-      register: () => () => {},
-      getSnapshot: () => ({ active: 'zh-CN' }),
-      subscribe: () => () => { disposers.locale += 1 },
-    } as never)
-    runtime.ctx.provide('theme' as never, {
-      overrideTokens: () => () => { disposers.theme += 1 },
-    } as never)
+    mountCabinetSlotRuntimeHost(runtime, {
+      onDisposeRightTab: () => { disposers.rightTab += 1 },
+      onDisposeLocale: () => { disposers.locale += 1 },
+      onDisposeTheme: () => { disposers.theme += 1 },
+      onOpenSession: (sid) => { openedSessions.push(sid) },
+      onSelectPanel: (panelId) => { selectedPanels.push(panelId) },
+    })
 
-    await runtime.declare({
+    await declareCabinetSlots(runtime, {
       'sidebar.brand.mark': { kind: 'single', scope: 'root' },
       'sidebar.brand.name': { kind: 'single', scope: 'root' },
       'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
@@ -227,13 +215,14 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       'conversation.composer': { kind: 'chain', scope: 'session' },
       'deliverables.file.actions': { kind: 'list', scope: 'session' },
       'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
-    } as never)
+    })
 
     // Register a native WorkspaceBrowser stand-in at priority 0 so we prove our priority -10 Action Board
     // shadows it while mounted and cleanly falls back to it on HMR dispose!
-    const disposeNativeWorkspace = runtime.slots.register(
-      { name: 'sidebar.workspaces' } as never,
-      (() => React.createElement('div', { 'data-testid': 'native-workspace-fallback' }, 'Native WorkspaceBrowser')) as never,
+    const disposeNativeWorkspace = registerCabinetSlot(
+      runtime,
+      { name: 'sidebar.workspaces' },
+      () => React.createElement('div', { 'data-testid': 'native-workspace-fallback' }, 'Native WorkspaceBrowser'),
     )
 
     const builtPlugin = loadBuiltClientPlugin()
@@ -249,27 +238,27 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
 
     // Real SlotRegistry renders brand, hero brand, shadowed Action Board (priority -10), footer utils, main panels,
     // and right-sidebar reader
-    const brandSlot = runtime.renderSlot('sidebar.brand.name' as never, {})
+    const brandSlot = renderCabinetSlot(runtime, 'sidebar.brand.name', {})
     expect(brandSlot.container.textContent?.length).toBeGreaterThan(0)
-    const heroSlot = runtime.renderSlot('conversation.hero.brand.mark' as never, { size: 34 })
+    const heroSlot = renderCabinetSlot(runtime, 'conversation.hero.brand.mark', { size: 34 })
     expect(heroSlot.container.querySelector('[data-testid="dsha-hero-brand-mark"]')).not.toBeNull()
     expect(heroSlot.container.querySelector('[data-testid="dsha-hero-brand-name"]')?.textContent).toBe('私人幕僚台')
 
-    const boardSlot = runtime.renderSlot('sidebar.workspaces' as never, { wide: true })
+    const boardSlot = renderCabinetSlot(runtime, 'sidebar.workspaces', { wide: true })
     await waitFor(() => {
       expect(boardSlot.container.querySelector('[data-testid="dsha-action-board"]')).not.toBeNull()
       expect(boardSlot.container.querySelector('[data-testid="dsha-home-anchor"]')?.textContent).toContain('私人主理人')
       expect(boardSlot.container.querySelector('[data-testid="dsha-board-item-mtr-slot-01"]')?.textContent).toContain('Q4 经营复核')
     })
 
-    const footerSlot = runtime.renderSlot('sidebar.footer.action' as never, { wide: true })
+    const footerSlot = renderCabinetSlot(runtime, 'sidebar.footer.action', { wide: true })
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-memory"]')?.getAttribute('aria-label')).toContain('记忆')
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-routines"]')?.getAttribute('aria-label')).toContain('例行事务')
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-team"]')?.getAttribute('aria-label')).toContain('我的幕僚')
-    expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
+    expect(getCabinetSlotEntries(runtime, 'sidebar.panellist')).toHaveLength(0)
     expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(2)
     expect(runtime.slots.entries('conversation.composer')).toHaveLength(1)
-    expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(1)
+    expect(getCabinetSlotEntries(runtime, 'deliverables.file.actions')).toHaveLength(1)
 
     // BUG-212 (HMR safety): Alt+Meta+N is intercepted while mounted and released on dispose
     const kBefore = new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, metaKey: true, bubbles: true, cancelable: true })
@@ -277,7 +266,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     expect(kBefore.defaultPrevented).toBe(true)
     expect(openedSessions).toContain('sess-chief-1')
 
-    const routinesSlot = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_ROUTINES_PANEL_ID })
+    const routinesSlot = renderCabinetSlot(runtime, 'main', {}, { entryKey: CABINET_ROUTINES_PANEL_ID })
     await waitFor(() => {
       expect(routinesSlot.container.textContent).toContain('每日晨报')
     })
@@ -292,7 +281,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       expect(routineEnabled).toBe(false)
     })
 
-    const cabinetMain = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_PANEL_ID })
+    const cabinetMain = renderCabinetSlot(runtime, 'main', {}, { entryKey: CABINET_PANEL_ID })
     expect(cabinetMain.container.textContent).toContain('私人主理人')
     expect(cabinetMain.container.textContent).toContain('财务与数据官')
 
@@ -310,7 +299,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     expect(renderedBuiltClasses.size).toBeGreaterThan(0)
     expect([...renderedBuiltClasses].filter(c => !definedBuiltClasses.has(c))).toEqual([])
 
-    const readerWithProps = runtime.renderSlot('sidebar.right.pane.tab' as never, {
+    const readerWithProps = renderCabinetSlot(runtime, 'sidebar.right.pane.tab', {
       useTabInfo: () => ({
         sidebar: { expanded: true, fullscreen: false },
         panel: { id: 'right' },
@@ -333,13 +322,13 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     await handle1.dispose()
     await runtime.flush()
     expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).toBeNull()
-    expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
+    expect(getCabinetSlotEntries(runtime, 'sidebar.footer.action')).toHaveLength(0)
     expect(runtime.slots.entries('conversation.hero.brand.mark')).toHaveLength(0)
     expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
     expect(runtime.slots.entries('conversation.composer')).toHaveLength(0)
-    expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(0)
+    expect(getCabinetSlotEntries(runtime, 'deliverables.file.actions')).toHaveLength(0)
     expect(runtime.slots.entries('main')).toHaveLength(0)
-    expect(runtime.slots.entries('sidebar.right.pane.tab' as never)).toHaveLength(0)
+    expect(getCabinetSlotEntries(runtime, 'sidebar.right.pane.tab')).toHaveLength(0)
     expect(boardSlot.container.querySelector('[data-testid="native-workspace-fallback"]')).not.toBeNull()
     expect(disposers.rightTab).toBe(1)
     expect(disposers.locale).toBe(1)
@@ -361,17 +350,17 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     // HMR reload generation 2: remounts cleanly with zero duplicate registrations
     const handle2 = await runtime.mount({ inject: [...reloadedPlugin.inject], apply: reloadedPlugin.apply } as Plugin)
     expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).not.toBeNull()
-    expect(runtime.slots.entries('sidebar.footer.action' as never).length).toBe(1)
+    expect(getCabinetSlotEntries(runtime, 'sidebar.footer.action').length).toBe(1)
     expect(runtime.slots.entries('conversation.chat.turnTail').length).toBe(2)
     expect(runtime.slots.entries('conversation.composer').length).toBe(1)
-    expect(runtime.slots.entries('deliverables.file.actions' as never).length).toBe(1)
+    expect(getCabinetSlotEntries(runtime, 'deliverables.file.actions').length).toBe(1)
     await handle2.dispose()
     await runtime.flush()
     expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).toBeNull()
-    expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
+    expect(getCabinetSlotEntries(runtime, 'sidebar.footer.action')).toHaveLength(0)
     expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
     expect(runtime.slots.entries('conversation.composer')).toHaveLength(0)
-    expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(0)
+    expect(getCabinetSlotEntries(runtime, 'deliverables.file.actions')).toHaveLength(0)
     if (typeof disposeNativeWorkspace === 'function') disposeNativeWorkspace()
   })
 
@@ -392,23 +381,10 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     try {
-      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
-      runtime.ctx.provide('sidebarRight' as never, {
-        mounted: createSnapshotStore<string | undefined>(undefined),
-        openTab: () => {},
-        openResource: () => {},
-      } as never)
-      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
-      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
-      runtime.ctx.provide('locale' as never, {
-        register: () => () => {},
-        getSnapshot: () => ({ active: 'zh-CN' }),
-        subscribe: () => () => {},
-      } as never)
-      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
+      mountCabinetSlotRuntimeHost(runtime)
       runtime.remote.provideNamespaces({ rpc: mock.rpc })
 
-      await runtime.declare({
+      await declareCabinetSlots(runtime, {
         'sidebar.brand.mark': { kind: 'single', scope: 'root' },
         'sidebar.brand.name': { kind: 'single', scope: 'root' },
         'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
@@ -419,12 +395,12 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         'conversation.input.dock': { kind: 'list', scope: 'root' },
         'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
         'conversation.chat.turnTail': { kind: 'list', scope: 'root' },
-      } as never)
+      })
 
       const builtPlugin = loadBuiltClientPlugin()
       const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
 
-      const brand = runtime.renderSlot('sidebar.brand.name' as never, {})
+      const brand = renderCabinetSlot(runtime, 'sidebar.brand.name', {})
       await waitFor(() => {
         expect(brand.container.querySelector('[data-testid="dsha-brand-name"]')).toBeTruthy()
       })
@@ -478,22 +454,9 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     try {
-      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
-      runtime.ctx.provide('sidebarRight' as never, {
-        mounted: createSnapshotStore<string | undefined>(undefined),
-        openTab: () => {},
-        openResource: () => {},
-      } as never)
-      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
-      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
-      runtime.ctx.provide('locale' as never, {
-        register: () => () => {},
-        getSnapshot: () => ({ active: 'zh-CN' }),
-        subscribe: () => () => {},
-      } as never)
-      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
+      mountCabinetSlotRuntimeHost(runtime)
 
-      await runtime.declare({
+      await declareCabinetSlots(runtime, {
         'sidebar.brand.mark': { kind: 'single', scope: 'root' },
         'sidebar.brand.name': { kind: 'single', scope: 'root' },
         'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
@@ -504,7 +467,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         'conversation.input.dock': { kind: 'list', scope: 'root' },
         'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
         'conversation.chat.turnTail': { kind: 'list', scope: 'root' },
-      } as never)
+      })
 
       const builtPlugin = loadBuiltClientPlugin()
       const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
@@ -536,10 +499,10 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
           return res
         },
       })
-      const uqFiber1 = runtime.ctx.plugin({ apply(c) { c.provide('remote.userQuestions' as never, makeUqFace() as never) } })
+      const uqFiber1 = runtime.ctx.plugin({ apply(c) { const k: string = 'remote.userQuestions'; c.provide(k, makeUqFace()) } })
       await uqFiber1.await()
 
-      const turnTail = runtime.renderSlot('conversation.chat.turnTail' as never, {
+      const turnTail = renderCabinetSlot(runtime, 'conversation.chat.turnTail', {
         turn: 1,
         useChat: <T>(sel: (snap: unknown) => T): T => sel({
           locations: { getTurn: () => ['tc-matter-1'] },
@@ -650,7 +613,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
 
       // Dynamically provide uqFiber2 while handle2 is mounted -> late-binds through Cordis inject!
       const uq2Calls: string[] = []
-      const uqFiber2 = runtime.ctx.plugin({ apply(c) { c.provide('remote.userQuestions' as never, makeUqFace(uq2Calls) as never) } })
+      const uqFiber2 = runtime.ctx.plugin({ apply(c) { const k: string = 'remote.userQuestions'; c.provide(k, makeUqFace(uq2Calls)) } })
       await uqFiber2.await()
       await runtime.flush()
       await waitFor(() => {
@@ -712,13 +675,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     const runtime = await SlotTestRuntime.create()
     runtimes.push(runtime)
     try {
-      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
-      runtime.ctx.provide('sidebarRight' as never, { mounted: createSnapshotStore<string | undefined>(undefined), openTab: () => {}, openResource: () => {} } as never)
-      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
-      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
-      runtime.ctx.provide('locale' as never, { register: () => () => {}, getSnapshot: () => ({ active: 'zh-CN' }), subscribe: () => () => {} } as never)
-      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
-      await runtime.declare({
+      mountCabinetSlotRuntimeHost(runtime)
+      await declareCabinetSlots(runtime, {
         'sidebar.brand.mark': { kind: 'single', scope: 'root' },
         'sidebar.brand.name': { kind: 'single', scope: 'root' },
         'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
@@ -728,7 +686,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         'conversation.input.dock': { kind: 'list', scope: 'root' },
         'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
         'sidebar.right.tab.guide': { kind: 'chain', scope: 'root' },
-      } as never)
+      })
 
       const builtPlugin = loadBuiltClientPlugin()
       const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
@@ -937,13 +895,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     const runtime = await SlotTestRuntime.create()
     runtimes.push(runtime)
     try {
-      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
-      runtime.ctx.provide('sidebarRight' as never, { mounted: createSnapshotStore<string | undefined>('sess-chief-en'), openTab: () => {}, openResource: () => {} } as never)
-      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
-      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
-      runtime.ctx.provide('locale' as never, { register: () => () => {}, getSnapshot: () => ({ active: 'en-US' }), subscribe: () => () => {} } as never)
-      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
-      await runtime.declare({
+      mountCabinetSlotRuntimeHost(runtime, { activeLocale: 'en-US', mountedSidebarSession: 'sess-chief-en' })
+      await declareCabinetSlots(runtime, {
         'sidebar.brand.mark': { kind: 'single', scope: 'root' },
         'sidebar.brand.name': { kind: 'single', scope: 'root' },
         'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
@@ -953,7 +906,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         'conversation.input.dock': { kind: 'list', scope: 'root' },
         'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
         'sidebar.right.tab.guide': { kind: 'chain', scope: 'root' },
-      } as never)
+      })
 
       let GuideComp: ((p: unknown) => React.ReactElement) | undefined
       const slotsSvc = runtime.ctx.get('slots') as { register: (d: { name: string }, c: (p: unknown) => React.ReactElement) => () => void }
@@ -966,12 +919,12 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       const builtPlugin = loadBuiltClientPlugin()
       const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
 
-      const brand = runtime.renderSlot('sidebar.brand.name' as never, {})
-      const hero = runtime.renderSlot('conversation.hero.brand.mark' as never, { size: 34 })
-      const board = runtime.renderSlot('sidebar.workspaces' as never, { wide: true })
-      const footer = runtime.renderSlot('sidebar.footer.action' as never, { wide: true })
-      const dock = runtime.renderSlot('conversation.input.dock' as never, { sessionId: 'sess-chief-en' })
-      const reader = runtime.renderSlot('sidebar.right.pane.tab' as never, {
+      const brand = renderCabinetSlot(runtime, 'sidebar.brand.name', {})
+      const hero = renderCabinetSlot(runtime, 'conversation.hero.brand.mark', { size: 34 })
+      const board = renderCabinetSlot(runtime, 'sidebar.workspaces', { wide: true })
+      const footer = renderCabinetSlot(runtime, 'sidebar.footer.action', { wide: true })
+      const dock = renderCabinetSlot(runtime, 'conversation.input.dock', { sessionId: 'sess-chief-en' })
+      const reader = renderCabinetSlot(runtime, 'sidebar.right.pane.tab', {
         sessionId: 'sess-chief-en',
         useTabInfo: () => ({
           sidebar: { expanded: true, fullscreen: false },
@@ -1020,7 +973,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       ]
 
       // Render keyed `'main'` panels sequentially because SlotTestRuntime mounts each `'main'` renderSlot call into the slot surface
-      const cab = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_PANEL_ID })
+      const cab = renderCabinetSlot(runtime, 'main', {}, { entryKey: CABINET_PANEL_ID })
       await waitFor(() =>{  expect(cab.container.textContent).toContain('Personal Chief') })
       surfaces.push(['cabinet-seats', cab.container.textContent ?? ''])
       const adv = cab.container.querySelector('[data-testid="dsha-desk-advanced"]') as HTMLDetailsElement | null
@@ -1039,11 +992,11 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         surfaces.push(['cabinet-audit', cab.container.textContent ?? ''])
       }
 
-      const mem = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_MEMORY_PANEL_ID })
+      const mem = renderCabinetSlot(runtime, 'main', {}, { entryKey: CABINET_MEMORY_PANEL_ID })
       await waitFor(() =>{  expect(mem.container.textContent).toContain('Always cite CSV row numbers') })
       surfaces.push(['memory-hub', mem.container.textContent ?? ''])
 
-      const routines = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_ROUTINES_PANEL_ID })
+      const routines = renderCabinetSlot(runtime, 'main', {}, { entryKey: CABINET_ROUTINES_PANEL_ID })
       await waitFor(() =>{  expect(routines.container.textContent).toContain('Daily Finance Brief') })
       surfaces.push(['routines', routines.container.textContent ?? ''])
 
@@ -1119,43 +1072,36 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     const runtime = await SlotTestRuntime.create()
     runtimes.push(runtime)
     try {
-      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
-      runtime.ctx.provide('sidebarRight' as never, { mounted: createSnapshotStore<string | undefined>('sess-chief-en'), openTab: () => {}, openResource: () => {} } as never)
-      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
-      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
-      runtime.ctx.provide('locale' as never, { register: () => () => {}, getSnapshot: () => ({ active: 'en-US' }), subscribe: () => () => {} } as never)
-      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
+      mountCabinetSlotRuntimeHost(runtime, { activeLocale: 'en-US', mountedSidebarSession: 'sess-chief-en' })
 
-      await runtime.root.declare(
+      await declareCabinetRootSlots(
+        runtime,
         {
           'sidebar.right.tab.guide': {
             kind: 'chain',
             scope: 'root',
             inject: { hooks: { tabInfo: (_standard: unknown, hc: unknown) => hc } },
           },
-        } as never,
-        ((props: {
-          renderSlotChain: (
-            key: string,
-            owner: object,
-            opts: { fallback: React.ReactNode; hookContext: () => unknown },
-          ) => React.ReactNode
-        }) =>
-          props.renderSlotChain('sidebar.right.tab.guide', {}, {
-            fallback: React.createElement('div', { 'data-testid': 'shipped-guide-fallback' }, 'Fallback'),
-            hookContext: () => ({
-              sidebar: { expanded: true, fullscreen: false },
-              panel: { id: 'right' },
-              tab: {
-                id: 't-guide',
-                kind: 'guide',
-                contentId: '',
-                visible: true,
-                navigation: { revision: 1 },
-                actions: { close: () => {}, openTab: openTabSpy },
-              },
-            }),
-          })) as never,
+        },
+        props => (props.renderSlotChain as (
+          key: string,
+          owner: object,
+          opts: { fallback: React.ReactNode; hookContext: () => unknown },
+        ) => React.ReactNode)('sidebar.right.tab.guide', {}, {
+          fallback: React.createElement('div', { 'data-testid': 'shipped-guide-fallback' }, 'Fallback'),
+          hookContext: () => ({
+            sidebar: { expanded: true, fullscreen: false },
+            panel: { id: 'right' },
+            tab: {
+              id: 't-guide',
+              kind: 'guide',
+              contentId: '',
+              visible: true,
+              navigation: { revision: 1 },
+              actions: { close: () => {}, openTab: openTabSpy },
+            },
+          }),
+        }),
       )
 
       const rootView = runtime.renderRoot()
@@ -1192,23 +1138,22 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     const runtime = await SlotTestRuntime.create()
     runtimes.push(runtime)
     try {
-      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
-      runtime.ctx.provide('sidebarRight' as never, { mounted: createSnapshotStore<string | undefined>('sess-chief'), openTab: () => {}, openResource: () => {} } as never)
-      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
-      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
-      runtime.ctx.provide('locale' as never, { register: () => () => {}, getSnapshot: () => ({ active: 'de-DE' }), subscribe: () => () => {} } as never)
-      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
+      mountCabinetSlotRuntimeHost(runtime, { activeLocale: 'de-DE', mountedSidebarSession: 'sess-chief' })
 
-      await runtime.root.declare(
+      await declareCabinetRootSlots(
+        runtime,
         {
           'sidebar.brand.mark': { kind: 'single', scope: 'root' },
           'sidebar.brand.name': { kind: 'single', scope: 'root' },
           'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
           main: { kind: 'keyed', scope: 'root' },
           'settings.general.group.display.item': { kind: 'list', scope: 'root' },
-        } as never,
-        ((props: { renderSlot: (name: string, owner: object) => React.ReactNode }) =>
-          React.createElement('div', { 'data-testid': 'settings-general-host' }, props.renderSlot('settings.general.group.display.item', {}))) as never,
+        },
+        props => React.createElement(
+          'div',
+          { 'data-testid': 'settings-general-host' },
+          (props.renderSlot as (name: string, owner: object) => React.ReactNode)('settings.general.group.display.item', {}),
+        ),
       )
       runtime.slots.register({ name: 'settings.general.group.display.item', id: 'developer-tools', order: 15 }, () =>
         React.createElement('div', { 'data-testid': 'native-dev-tools-row' }, 'Codieransicht anzeigen'))

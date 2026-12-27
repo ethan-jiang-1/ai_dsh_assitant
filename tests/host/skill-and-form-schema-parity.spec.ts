@@ -89,7 +89,7 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
         return { items: slice, shown: slice.length, total: all.length, limit: 500, offset }
       },
     }
-    const allPaged = await listAllSchedules(fakePaged as never)
+    const allPaged = await listAllSchedules(fakePaged as Parameters<typeof listAllSchedules>[0])
     expect(allPaged).toHaveLength(505)
 
     // Real 6-step seat rotation retargets active schedules atomically in place (same ScheduleId!) and archives old session cleanly
@@ -326,7 +326,7 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
 
     // Negative control: explicit manual user selection MUST be respected on subsequent syncs
     const cur = chiefAgent.model.current()!
-    chiefAgent.model.select({ provider: cur.provider, model: cur.model, reasoningEffort: 'high' as never })
+    chiefAgent.model.select({ provider: cur.provider, model: cur.model, reasoningEffort: ReasoningEffortId('high') })
     await h.roster!.syncSeatEffort('chief')
     expect(String(chiefAgent.model.current()?.reasoningEffort)).toBe('high')
   })

@@ -1,7 +1,7 @@
 /** Round-2 R4 (BUG-718, 725, 734, 736, 737): CJK fallback recall quality and cost. */
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 
@@ -22,7 +22,7 @@ function hit(id: string, cwd: string, snippet: string) {
   return {
     header: makeHeader(id, cwd), live: true, persisted: true,
     bestMatch: {
-      sessionId: SessionId(id), seq: 1 as never, type: 'assistant/message' as const, time: Date.now(),
+      sessionId: SessionId(id), seq: SessionSeq(1), type: 'assistant/message' as const, time: Date.now(),
       surface: 'current' as const, snippet,
     },
   }
@@ -72,7 +72,7 @@ describe('Round-2 R4: CJK fallback recall quality and cost', () => {
     sq.listSessions = async () => [...deskTopics, rec('other-session', '/tmp')]
     sq.filterEvents = async (sessionId: unknown) => String(sessionId) === 'other-session'
       ? [{
-        sessionId: SessionId('other-session'), seq: 3 as never, type: 'assistant/message', time: Date.now(),
+        sessionId: SessionId('other-session'), seq: SessionSeq(3), type: 'assistant/message', time: Date.now(),
         surface: 'current', text: '冷链运输成本下降，值得回顾。',
       }]
       : []
@@ -128,7 +128,7 @@ describe('Round-2 R4: CJK fallback recall quality and cost', () => {
     sq.searchSessions = async () => ({ items: [] })
     sq.listSessions = async () => [rec('sess-r4-title', h.deskDir)]
     sq.filterEvents = async () => [{
-      sessionId: SessionId('sess-r4-title'), seq: 1 as never, type: 'assistant/message', time: Date.now(),
+      sessionId: SessionId('sess-r4-title'), seq: SessionSeq(1), type: 'assistant/message', time: Date.now(),
       surface: 'current', text: '本季经营复盘与渠道梳理。',
     }]
     sq.readTitleSnapshots = async () => []

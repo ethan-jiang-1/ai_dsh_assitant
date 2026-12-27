@@ -11,8 +11,9 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { CabinetClientStore, type CabinetStateSnapshot, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import { CommitmentLedgerSection } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
+import type { SlotComponent } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 import { createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
 import { createCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
@@ -635,15 +636,15 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     expect(mFallback.el.querySelector('[data-dsha-modal-fb]')?.hasAttribute('data-window-drag-exclude')).toBe(true)
     mFallback.unmount()
 
-    let overlayComp: (() => React.ReactElement | null) | undefined
+    let overlayComp: SlotComponent | undefined
     registerToastOverlay({
       root: {},
       effect: fn => fn(),
-      slots: { inject: (_n, c) => c(), register: (_meta, comp) => { overlayComp = comp as never; return () => {} } },
+      slots: { inject: (_n, c) => c(), register: (_meta, comp) => { overlayComp = comp; return () => {} } },
     })
     showCabinetToast('First notice', { tone: 'warning' })
     showCabinetToast('Second notice', { tone: 'success' })
-    const mToast = mount(React.createElement(overlayComp!))
+    const mToast = mount(React.createElement(overlayComp! as React.ComponentType))
     expect(mToast.el.querySelector('[data-testid="dsha-toast-stack"]')?.hasAttribute('data-window-drag-exclude')).toBe(true)
     expect(mToast.el.querySelector('[data-testid="dsha-toast-fallback"]')?.hasAttribute('data-window-drag-exclude')).toBe(true)
     mToast.unmount()
@@ -663,11 +664,16 @@ describe('UX Contract 6: destructive confirmation parity', () => {
       '- [ ] `od1` Overdue rent <!-- due=2020-01-01T00:00:00.000Z|quote=pay|session=s1 -->',
       '- [ ] `n1` Future task <!-- due=2099-01-01T00:00:00.000Z|quote=later|session=s2 -->',
     ].join('\n')
+    const emptyState: CabinetStateSnapshot = {
+      ready: true, loading: false, dataDir: '/tmp', deskDir: '/tmp/desk',
+      manifest: { schemaVersion: 1, revision: 1, seats: [] },
+      conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+    }
     const m = mount(React.createElement(CommitmentLedgerSection, {
       markdown: md,
       ctx: { root: {}, effect: () => () => {} },
       store,
-      state: { manifest: { schemaVersion: 1, revision: 1, seats: [] } } as never,
+      state: emptyState,
       lang: 'zh',
       overdueTestId: 'dsha-overdue',
       emptyHint: 'empty',

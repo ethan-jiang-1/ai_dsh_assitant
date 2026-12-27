@@ -3,6 +3,7 @@
  * `retiredSessionIds` binding across a reload/restart (BUG-741).
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { loadEffectiveCabinetManifest } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
@@ -32,7 +33,7 @@ describe('Round-3 R1: seat.yaml overlay keeps retiredSessionIds', () => {
 
     // Simulate next boot: adopt the reloaded manifest and classify the retired chapter.
     h.host.commitManifest(reloaded.value, h.host.getManifest().revision)
-    const oldAgent = h.ctx.agents.get(oldSid as never)
+    const oldAgent = h.ctx.agents.get(SessionId(oldSid))
     expect(oldAgent).toBeDefined()
     expect(h.host.classifySessionRole(oldAgent!)).toBe('bound-seat')
     expect(h.host.resolveEffectiveSeat(oldAgent!).id).toBe('secretary')

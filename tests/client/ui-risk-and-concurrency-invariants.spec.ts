@@ -18,7 +18,7 @@ import {
   projectSchedulesState,
 } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import { archiveReadyMattersBatch, renderMatterPendingBlock } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
-import type { ClientContext, SidebarRightTabInfo } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
+import type { ClientContext, SidebarRightTabInfo, SlotComponent } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/contract/ids'
 import { clearCabinetToast, registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
@@ -34,18 +34,34 @@ function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
-function mountRealToastOverlay(): () => void {
-  let Comp: React.ComponentType | undefined
-  registerToastOverlay({
-    root: {},
-    effect: (fn: () => unknown) => { fn(); return () => {} },
-    slots: {
-      inject: (_name: unknown, factory: () => unknown) => { factory(); return () => {} },
-      register: (_meta: unknown, c: React.ComponentType) => { Comp = c; return () => {} },
+function makeMultiReaderTabInfo(): SidebarRightTabInfo {
+  return {
+    sidebar: { expanded: true, fullscreen: true },
+    panel: { id: 'p-multi' },
+    tab: {
+      id: 't-multi',
+      kind: 'cabinetReader',
+      contentId: '',
+      visible: true,
+      navigation: { revision: 1, params: { dir: 'd-multi', title: 'Multi' } },
+      actions: { close: () => {}, openTab: () => {} },
     },
-  } as never)
+  }
+}
+
+function mountRealToastOverlay(): () => void {
+  let Comp: SlotComponent | undefined
+  const toastCtx: ClientContext = {
+    root: {},
+    effect: (fn) => { const out = fn(); return typeof out === 'function' ? out : () => {} },
+    slots: {
+      inject: (_name, factory) => { factory(); return () => {} },
+      register: (_meta, c) => { Comp = c; return () => {} },
+    },
+  }
+  registerToastOverlay(toastCtx)
   if (!Comp) throw new Error('registerToastOverlay did not register overlay component')
-  const rendered = render(React.createElement(Comp))
+  const rendered = render(React.createElement(Comp as React.ComponentType))
   return () => { rendered.unmount() }
 }
 
@@ -479,16 +495,17 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
 
     let revision = 1
     const Reader = createReaderTabBody(store)
-    const tabInfo = () => ({
-      sidebar: { fullscreen: true },
-      tab: { id: 't-1', contentId: undefined, navigation: { revision, params: { dir: 'd-1', title: 'Q4' } } },
+    const tabInfo = (): SidebarRightTabInfo => ({
+      sidebar: { expanded: true, fullscreen: true },
+      panel: { id: 'p-1' },
+      tab: { id: 't-1', kind: 'cabinetReader', contentId: '', visible: true, navigation: { revision, params: { dir: 'd-1', title: 'Q4' } }, actions: { close: () => {}, openTab: () => {} } },
     })
-    const rView = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    const rView = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo }))
     await waitFor(() => { expect(rView.getByTestId('dsha-reader-verification-head')).toBeTruthy() })
 
     failRead = true
     revision = 2
-    rView.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    rView.rerender(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo }))
     await waitFor(() => { expect(rView.getByTestId('dsha-reader-error')).toBeTruthy() })
     expect(rView.queryByTestId('dsha-reader-verification-head')).toBeNull()
     rView.unmount()
@@ -832,7 +849,12 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     await store.refresh()
 
     // AmbientDock shows Review button and opens Memory Hub instead of confirming directly
-    const Dock = createAmbientDock({ layout: { selectPanel: () => {} } } as never, store)
+    const dockCtx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+    }
+    const Dock = createAmbientDock(dockCtx, store)
     const dView = render(React.createElement(Dock, { sessionId: 's-1' }))
     await act(async () => {
       fireEvent.click(dView.getByTestId('dsha-dock-mem-confirm'))
@@ -843,7 +865,7 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     dView.unmount()
 
     // MemoryHubPanel requires risk modal acknowledgement and sends confirmConfidential: true
-    const Hub = createMemoryHubPanel({} as never, store)
+    const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
     const hView = render(React.createElement(Hub))
     await waitFor(() => { expect(hView.getByTestId('dsha-memhub-proposals')).toBeTruthy() })
     expect(hView.getByTestId('dsha-memhub-proposals').textContent).toContain('涉密上下文')
@@ -1250,11 +1272,7 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     })
     await store.refresh()
     const Reader = createReaderTabBody(store)
-    const tabInfo = () => ({
-      sidebar: { fullscreen: true },
-      tab: { id: 't-multi', contentId: undefined, navigation: { revision: 1, params: { dir: 'd-multi', title: 'Multi' } } },
-    })
-    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: makeMultiReaderTabInfo }))
     await waitFor(() => { expect(view.getByTestId('dsha-reader-files')).toBeTruthy() })
 
     // Open truncated citation, then open missing citation -> stale truncated banner disappears
@@ -1928,11 +1946,7 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     })
     await store.refresh()
     const Reader = createReaderTabBody(store)
-    const tabInfo = () => ({
-      sidebar: { fullscreen: true },
-      tab: { id: 't-multi', contentId: undefined, navigation: { revision: 1, params: { dir: 'd-multi', title: 'Multi' } } },
-    })
-    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: tabInfo as never }))
+    const view = render(React.createElement(Reader, { sessionId: 's-1', useTabInfo: makeMultiReaderTabInfo }))
     await waitFor(() => { expect(view.getByTestId('dsha-reader-files')).toBeTruthy() })
     requestedFiles.length = 0
 

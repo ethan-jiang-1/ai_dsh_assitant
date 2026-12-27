@@ -21,13 +21,24 @@ afterEach(async () => {
   await Promise.all(harnesses.splice(0).map(h => h.dispose()))
 })
 
+/**
+ * Wait deterministically (without mutating archive state or sleeping on a wall-clock timeout)
+ * until the serialized archive-domain queue and all in-flight archive consolidations settle.
+ */
+async function drainArchiveSettlement(h: RealCabinetHarness): Promise<void> {
+  const coord = Reflect.get(h.roster as object, 'matters') as {
+    waitForArchiveIdle(): Promise<void>
+  }
+  await coord.waitForArchiveIdle()
+}
+
 describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
   it('retired seat chapter is bound-seat and never consolidated into primary memory', async () => {
     const h = await createRealCabinetHarness({ reconcileRoster: true })
     harnesses.push(h)
     await h.roster!.ensureSeatSession('secretary')
     const secSid = h.host.getSeatById('secretary')!.currentSessionId!
-    const secAgent = h.ctx.agents.get(secSid as never)!
+    const secAgent = h.ctx.agents.get(SessionId(secSid))!
     secAgent.session.append(
       'user/message',
       createUserMessage({ content: [{ type: 'text', text: '秘书席专属：老板的体检结论是早期高血压，需保密。' }], source: { kind: 'user' } }),
@@ -46,10 +57,10 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     })
     const outcome = await h.roster!.rotateSeat('secretary')
     await vi.waitFor(() => { expect(calls).toBe(1) }, { timeout: 2_000 })
-    // Negative: no second (archive-event) consolidation may run; wait out the event window.
-    await new Promise(r => setTimeout(r, 500))
+    // Negative: no second (archive-event) consolidation may run once the queue settles.
+    await drainArchiveSettlement(h)
     expect(calls).toBe(1)
-    const oldAgent = h.ctx.agents.get(String(outcome.oldSessionId) as never)
+    const oldAgent = h.ctx.agents.get(SessionId(String(outcome.oldSessionId)))
     expect(oldAgent).toBeDefined()
     expect(h.host.classifySessionRole(oldAgent!)).toBe('bound-seat')
     // onBeforeRotate's correct-seat consolidation only — no second archive-event consolidation.
@@ -144,8 +155,8 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     await captured!.dispose()
     await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
     await vi.waitFor(() => { expect(calls).toBe(1) }, { timeout: 2_000 })
-    // Negative: a cold archived topic must not consolidate twice.
-    await new Promise(r => setTimeout(r, 500))
+    // Negative: a cold archived topic must not consolidate twice once the queue settles.
+    await drainArchiveSettlement(h)
     expect(calls).toBe(1)
   })
 
@@ -298,11 +309,11 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
     await vi.waitFor(() => { expect(calls).toBe(1) }, { timeout: 2_000 })
     // Negative: the same seq must not consolidate again before a new human message.
-    await new Promise(r => setTimeout(r, 300))
+    await drainArchiveSettlement(h)
     expect(calls).toBe(1)
     await h.ctx.workspaceRegistry.unarchiveSession(a.id)
     await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
-    await new Promise(r => setTimeout(r, 300))
+    await drainArchiveSettlement(h)
     expect(calls).toBe(1)
     // A new human message advances seq → consolidation is allowed again.
     await h.ctx.workspaceRegistry.unarchiveSession(a.id)
@@ -332,26 +343,29 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
 
     const realSetTimeout = globalThis.setTimeout
     const idleTimers: Array<() => void> = []
-    globalThis.setTimeout = ((cb: (...args: unknown[]) => void, delay?: number, ...rest: unknown[]) => {
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...args: unknown[]) => void, delay?: number, ...rest: unknown[]) => {
       if (delay === 45_000) {
         idleTimers.push(() => { cb(...rest) })
-        return { unref() {} } as never
+        return { unref() {} }
       }
       return realSetTimeout(cb, delay, ...rest)
-    }) as never
+    }) as typeof globalThis.setTimeout)
     try {
       await h.ctx.workspaceRegistry.archiveSession(a.id, { stopActivity: true })
       await vi.waitFor(() => { expect(attempts).toBe(1) }, { timeout: 2_000 })
-      await new Promise(r => setTimeout(r, 300))
+      await drainArchiveSettlement(h)
       expect(attempts).toBe(1)
       await h.ctx.workspaceRegistry.unarchiveSession(a.id)
-      h.ctx.emit('agent/status', { agent: a, status: 'idle' } as never)
+      ;(h.ctx as { emit(n: 'agent/status', p: { readonly agent: typeof a; readonly status: 'idle' }): void }).emit(
+        'agent/status',
+        { agent: a, status: 'idle' },
+      )
       expect(idleTimers.length).toBe(1)
       idleTimers[0]!()
       await vi.waitFor(() => { expect(attempts).toBe(2) }, { timeout: 2_000 })
       expect(attempts).toBe(2)
     } finally {
-      globalThis.setTimeout = realSetTimeout
+      setTimeoutSpy.mockRestore()
     }
   })
 })

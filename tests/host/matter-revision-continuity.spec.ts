@@ -13,7 +13,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
-import { executeSingleTool } from './helpers/execute-tool.ts'
+import { executeSingleTool, makeToolExecution } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
   textStreamChunks,
@@ -120,15 +120,13 @@ async function preExecute(
 ): Promise<PreToolDecision> {
   return harness.ctx.waterfall(
     'tools/pre-execute',
-    {
+    makeToolExecution({
       callId: ToolCallId(callId),
-      rootCallId: ToolCallId(callId),
-      token: Symbol(callId),
       name: 'cabinet_open_matter',
       arguments: args,
       agent,
-      signal: new AbortController().signal,
-    } as never,
+      tokenLabel: callId,
+    }),
     async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
   )
 }

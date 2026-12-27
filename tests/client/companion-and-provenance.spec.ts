@@ -18,6 +18,8 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitFor } from '@testing-library/react'
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import type { ChatTurnSnapshot } from '../../packages/dsh-smart-assistant/src/client/conversation/matter-cards'
+import type { SlotComponent } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
@@ -1029,13 +1031,14 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
 
     // BUG-201 + BUG-229: composite key in turnTail matter-cards allows typing and submitting custom answers
     const MatterTail = createMatterTurnTail(makeCtx(), store)
+    const chatSnap: ChatTurnSnapshot = {
+      locations: { getTurn: () => ['k1'] },
+      nodes: new Map([['k1', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[matterId=mat-9 | sessionId=sess-mat-9 | title=九号事项]' }] } } }]]),
+    }
     const mm = await mount(React.createElement(MatterTail, {
       turn: { turn: 1 },
       seq: 1,
-      useChat: ((sel: (snap: unknown) => unknown) => sel({
-        locations: { getTurn: () => ['k1'] },
-        nodes: new Map([['k1', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[matterId=mat-9 | sessionId=sess-mat-9 | title=九号事项]' }] } } }]]),
-      })) as never,
+      useChat: <T>(sel: (snap: ChatTurnSnapshot) => T): T => sel(chatSnap),
     }))
     const pInput = mm.el.querySelector('[data-testid="dsha-turn-matter-pending-input-p1"]') as HTMLInputElement
     setNativeControlValue(pInput, '选B')
@@ -2201,12 +2204,12 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       return Response.json({ ok: true })
     })
     await optStore.refresh()
-    const optReg = new Map<string, () => React.ReactElement | null>()
+    const optReg = new Map<string, SlotComponent>()
     registerActionBoard({
       root: {}, effect: fn => fn(),
-      slots: { inject: (_n, f) => f(), register: (d: { name: string; id?: string; key?: string }, c) => { optReg.set(`${d.name}:${d.id ?? d.key ?? ''}`, c as never); return () => {} } },
+      slots: { inject: (_n, f) => f(), register: (d: { name: string; id?: string; key?: string }, c) => { optReg.set(`${d.name}:${d.id ?? d.key ?? ''}`, c); return () => {} } },
     }, optStore)
-    const Footer = optReg.get('sidebar.footer.action:dsh-smart-assistant.footer-utils')!
+    const Footer = optReg.get('sidebar.footer.action:dsh-smart-assistant.footer-utils')! as React.ComponentType
     const mFt = await mount(React.createElement(Footer))
     expect(mFt.el.querySelector('[data-testid="dsha-nav-memory-badge"]')?.textContent).toBe('1')
     mFt.unmount()

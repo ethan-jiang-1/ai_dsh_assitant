@@ -15,6 +15,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import { captureExpectedWorkspaceSnapshot, captureWorkspaceSnapshot } from '@deepseek-ai/dsh-session-snapshot'
 import { loadMatters } from 'cabinet-core'
@@ -74,7 +75,7 @@ describe('Committed scenario transcripts replay through the real AgentLoop (rung
 
     // Phase 1 — Lobby calls cabinet_open_matter; the spawned Matter thread greets on its own.
     const primarySeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const lobby = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
+    const lobby = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
     expect(lobby).toBeDefined()
     lobby.followup(createUserMessage({
       content: [{ type: 'text', text: lobbyPrompt! }],
@@ -85,7 +86,7 @@ describe('Committed scenario transcripts replay through the real AgentLoop (rung
     expect(matters.kind).toBe('ok')
     const matterRecord = (matters.kind === 'ok' ? matters.value : []).find(m => m.title === MATTER_TITLE)
     expect(matterRecord, 'cabinet_open_matter persisted the matter record').toBeDefined()
-    const matterAgent = harness.ctx.agents.get(matterRecord!.sessionId as never)!
+    const matterAgent = harness.ctx.agents.get(SessionId(matterRecord!.sessionId))!
     expect(matterAgent).toBeDefined()
     await matterAgent.whenIdle()
 
@@ -165,7 +166,7 @@ describe('Committed scenario transcripts replay through the real AgentLoop (rung
 
     const replay = harness.installScenarioReplay(scenario.dir)
     const primarySeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const chief = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
     expect(chief).toBeDefined()
 
     chief.followup(createUserMessage({
@@ -210,7 +211,7 @@ describe('Committed scenario transcripts replay through the real AgentLoop (rung
     activeHarnesses.push(harness)
     const replay = harness.installScenarioReplay(scenario.dir)
     const primarySeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const chief = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
     expect(chief).toBeDefined()
 
     chief.followup(createUserMessage({

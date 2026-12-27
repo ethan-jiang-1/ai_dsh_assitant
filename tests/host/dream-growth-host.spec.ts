@@ -100,9 +100,10 @@ async function createR5Host(opts: {
     workingDirectory: true,
     systemPrompt: { personaPrefix: '', includeRuntimeContext: false },
   })
-  ctx.provide('agentDefaultModel' as never, {
+  const admKey: string = 'agentDefaultModel'
+  ctx.provide(admKey, {
     currentSelection: () => ({ provider: 'mock', model: 'mock-low' }),
-  } as never)
+  })
 
   class MockR5Adapter extends LlmAdapter {
     override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {

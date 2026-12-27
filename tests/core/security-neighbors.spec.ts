@@ -115,7 +115,7 @@ describe('Round-3 R4: security-fence neighbours', () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true, baseGuards: false })
     harnesses.push(harness)
     const chief = harness.host.getManifest().seats.find(s => s.primary)!
-    const chiefAgent = harness.ctx.agents.get(chief.currentSessionId as never)!
+    const chiefAgent = harness.ctx.agents.get(SessionId(chief.currentSessionId!))!
     const subagents = harness.ctx.subagents
     const origStart = Reflect.get(subagents, 'startActivation')
     Reflect.set(subagents, 'startActivation', async (spec: { childId?: unknown }) => {

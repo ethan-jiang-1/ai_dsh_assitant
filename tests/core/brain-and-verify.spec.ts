@@ -959,7 +959,7 @@ describe('consolidation and commitments ledger', () => {
       id: 'cmt-1', text: '周五前把 <!-- 预算 --> 表发给财务', status: 'open',
       dueAt: '2026-12-05T00:00:00.000Z', quote: '周五前一定发', sourceSessionId: 'session-1', sourceTurn: 1,
       ownerSeatId: 'chief', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', dedupeKey: 'abc',
-    } as never])
+    }])
     expect(markdown).not.toContain('<!-- 预算 -->')
     const parsed = parseCommitmentsMarkdown(markdown)
     expect(parsed).toHaveLength(1)

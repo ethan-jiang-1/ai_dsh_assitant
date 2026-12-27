@@ -427,7 +427,7 @@ export function installCabinetHostLogger(
 }
 
 /** Read an optional/loosely typed Cordis service without tripping `no-confusing-void-expression` on `as never`. */
-export function getOptionalCtxService(ctx: Context, name: string): unknown {
+export function getOptionalCtxService(ctx: Pick<Context, 'get'>, name: string): unknown {
   return (ctx.get as (serviceName: string) => unknown)(name)
 }
 

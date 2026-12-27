@@ -16,7 +16,8 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { collectDeliverableDirsForToolCall, saveDispatchRecords, type DispatchRecord } from 'cabinet-core'
 import { type BrainHooksHandle } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
-import { executeSingleTool } from './helpers/execute-tool.ts'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { emitSyntheticSessionEvent, executeSingleTool } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []
@@ -36,12 +37,12 @@ function emitWithSeq(
   type: string,
   data: unknown,
 ): void {
-  ctx.emit('session/event', session as never, {
+  emitSyntheticSessionEvent(ctx, session, {
     type,
     seq: session.seq,
     time: Date.now(),
     data,
-  } as never)
+  })
 }
 
 function syntheticAssistantPayload(text: string, turn = 1, step = 1) {
@@ -105,7 +106,7 @@ async function askAsync(
   title: string,
 ): Promise<string> {
   const res = await executeSingleTool(env.ctx, {
-    callId: callId as never,
+    callId: ToolCallId(callId),
     name: 'cabinet_ask',
     arguments: { to, title, brief: title, wait: false },
     agent: primaryAgent,
@@ -178,17 +179,17 @@ describe('dispatch lifecycle invariants', () => {
 
     const realSetTimeout = globalThis.setTimeout
     const timeoutCallbacks: Array<() => void> = []
-    globalThis.setTimeout = ((cb: (...args: unknown[]) => void, delay?: number, ...rest: unknown[]) => {
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...args: unknown[]) => void, delay?: number, ...rest: unknown[]) => {
       if (delay === 90_000) {
         timeoutCallbacks.push(() => { cb(...rest) })
-        return { unref() {} } as never
+        return { unref() {} }
       }
       return realSetTimeout(cb, delay, ...rest)
-    }) as never
+    }) as typeof globalThis.setTimeout)
 
     try {
       const pending = executeSingleTool(env.ctx, {
-        callId: 'ask-timeout-1' as never,
+        callId: ToolCallId('ask-timeout-1'),
         name: 'cabinet_ask',
         arguments: { to: extSeat.id, title: 'Timeout task', brief: 'Timeout task', wait: true },
         agent: primaryAgent,
@@ -226,7 +227,7 @@ describe('dispatch lifecycle invariants', () => {
       }, { timeout: 2_000 })
       await vi.waitFor(() => { expect(env.followupsOf(primarySid).length).toBeGreaterThan(0) }, { timeout: 2_000 })
     } finally {
-      globalThis.setTimeout = realSetTimeout
+      setTimeoutSpy.mockRestore()
     }
   }, 30_000)
 
@@ -242,7 +243,7 @@ describe('dispatch lifecycle invariants', () => {
 
     const ac = new AbortController()
     const pending = executeSingleTool(env.ctx, {
-      callId: 'ask-abort-1' as never,
+      callId: ToolCallId('ask-abort-1'),
       name: 'cabinet_ask',
       arguments: { to: extSeat.id, title: 'Abort task', brief: 'Abort task', wait: true },
       agent: primaryAgent,

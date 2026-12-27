@@ -20,7 +20,7 @@ import { CABINET_PANEL_ID, createCabinetPanel, maybeFocusPrimaryOnDay0, register
 import { registerCabinetCommands, registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/conversation/composer-controls'
 import { registerMatterCards } from '../../packages/dsh-smart-assistant/src/client/conversation/matter-cards'
 import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
-import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
+import type { ClientContext, SidebarRightTabDefinition, SlotComponent } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
 import { provideOptionalService, readOptionalService, subscribeOptionalServices } from '../../packages/dsh-smart-assistant/src/client/contract/runtime'
 import { GROK_BOT_DSW_TOKENS, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
@@ -250,14 +250,14 @@ describe('Phase 3 native desktop UI slots', () => {
     const store = new CabinetClientStore(fetchFn)
     await store.refresh()
 
-    const registered = new Map<string, { decl: Record<string, unknown>; comp: (props: never) => React.ReactElement | null }>()
+    const registered = new Map<string, { decl: Record<string, unknown>; comp: SlotComponent }>()
     const openedSessions: string[] = []
     const ctx: ClientContext = {
       root: {},
       effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(slotKey(decl), { decl, comp: comp as never }); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), { decl, comp }); return () => {} },
       },
       uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
     }
@@ -305,14 +305,14 @@ describe('Phase 3 native desktop UI slots', () => {
   it('renders hero seat chip for bound session and null for unbound session', () => {
     const store = new CabinetClientStore(makeMockFetch().fetchFn)
     return store.refresh().then(() => {
-      const registered = new Map<string, { comp: (props: never) => React.ReactElement | null }>()
+      const registered = new Map<string, { comp: SlotComponent }>()
       let currentSid: string | undefined = 'sess-beta'
       const ctx: ClientContext = {
         root: {},
         effect: install => install(),
         slots: {
           inject: (_name, contribute) => contribute(),
-          register: (decl, comp) => { registered.set(slotKey(decl), { comp: comp as never }); return () => {} },
+          register: (decl, comp) => { registered.set(slotKey(decl), { comp }); return () => {} },
         },
         sidebarRight: { mounted: { getSnapshot: () => currentSid }, openTab: () => {} },
       }
@@ -337,7 +337,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const store = new CabinetClientStore(fetchFn)
     await store.refresh()
 
-    const registered = new Map<string, (props: never) => React.ReactElement>()
+    const registered = new Map<string, SlotComponent>()
     const tabDefs: SidebarRightTabDefinition[] = []
     let mountedSession: string | undefined
     const openedRightTabs: Array<{ kind: string; params: unknown }> = []
@@ -348,7 +348,7 @@ describe('Phase 3 native desktop UI slots', () => {
       effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), comp); return () => {} },
       },
       sidebarRightTabs: { register: (def) => { tabDefs.push(def); return () => {} } },
       sidebarRight: {
@@ -498,8 +498,8 @@ describe('Phase 3 native desktop UI slots', () => {
     const inspectBtn = mGuide.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/q3-review"] button') as HTMLButtonElement
     await act(async () => {
       inspectBtn.click()
-      await new Promise(resolve => setTimeout(resolve, 40))
     })
+    await vi.waitFor(() => { expect(openedRightTabs).toHaveLength(1) }, { timeout: 2_000 })
     expect(mountedSession).toBe('sess-beta')
     expect(openedRightTabs).toHaveLength(1)
     expect(openedRightTabs[0]?.kind).toBe(CABINET_READER_KIND)
@@ -643,13 +643,13 @@ describe('Phase 3 native desktop UI slots', () => {
       activePanelId = id
       for (const fn of [...panelListeners]) fn()
     }
-    const registered = new Map<string, () => React.ReactElement>()
+    const registered = new Map<string, SlotComponent>()
     const ctx: ClientContext = {
       root: {},
       effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), comp); return () => {} },
       },
       layout: {
         panelInfo: {
@@ -661,7 +661,7 @@ describe('Phase 3 native desktop UI slots', () => {
     }
 
     registerCabinetPanel(ctx, store)
-    const Panel = registered.get(`main:${CABINET_PANEL_ID}`)!
+    const Panel = registered.get(`main:${CABINET_PANEL_ID}`)! as React.ComponentType
     const m1 = mount(React.createElement(Panel))
     await act(async () => { await Promise.resolve() })
 
@@ -772,19 +772,26 @@ describe('Phase 3 native desktop UI slots', () => {
       await Promise.resolve()
     })
     await act(async () => { (m.el.querySelector('[data-testid="dsha-desk-relocate"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    await act(async () => {
-      (m.el.querySelector('[data-testid="dsha-desk-relocate-confirm"]') as HTMLButtonElement).click()
-      await new Promise(resolve => setTimeout(resolve, 0))
-    })
-    expect(m.el.querySelector('[data-testid="dsha-relocate-steps"]')).not.toBeNull()
-    expect(panelListeners.size).toBe(1)
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        (m.el.querySelector('[data-testid="dsha-desk-relocate-confirm"]') as HTMLButtonElement).click()
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(m.el.querySelector('[data-testid="dsha-relocate-steps"]')).not.toBeNull()
+      expect(panelListeners.size).toBe(1)
 
-    setActivePanel(null)
-    expect(activePanelId).toBe(CABINET_PANEL_ID)
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)) })
-    expect(panelListeners.size).toBe(0)
-    setActivePanel(null)
-    expect(activePanelId).toBeNull()
+      setActivePanel(null)
+      expect(activePanelId).toBe(CABINET_PANEL_ID)
+      await act(async () => { await vi.advanceTimersByTimeAsync(599) })
+      expect(panelListeners.size).toBe(1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(panelListeners.size).toBe(0)
+      setActivePanel(null)
+      expect(activePanelId).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
     m.unmount()
   })
 
@@ -922,17 +929,17 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const store = new CabinetClientStore(fetchFn)
     await store.refresh()
-    const registered = new Map<string, () => React.ReactElement>()
+    const registered = new Map<string, SlotComponent>()
     const ctx: ClientContext = {
       root: {},
       effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), comp); return () => {} },
       },
     }
     registerMemoryHubPanel(ctx, store)
-    const Panel = registered.get(`main:${CABINET_MEMORY_PANEL_ID}`)!
+    const Panel = registered.get(`main:${CABINET_MEMORY_PANEL_ID}`)! as React.ComponentType
     const m = mount(React.createElement(Panel))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
 
@@ -1028,13 +1035,13 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const store = new CabinetClientStore(fetchFn)
     await store.refresh()
-    const registered = new Map<string, (props: never) => React.ReactElement>()
+    const registered = new Map<string, SlotComponent>()
     const ctx: ClientContext = {
       root: {},
       effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), comp); return () => {} },
       },
       uiWorkspace: { openSession: () => {} },
     }
@@ -1090,13 +1097,13 @@ describe('Phase 3 native desktop UI slots', () => {
     const store = new CabinetClientStore(disabledStateFetch)
     await store.refresh()
 
-    const registered = new Map<string, (props: never) => React.ReactElement | null>()
+    const registered = new Map<string, SlotComponent>()
     const ctx: ClientContext = {
       root: {},
       effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), comp); return () => {} },
       },
     }
     registerSidebarSlots(ctx, store)
@@ -1212,11 +1219,11 @@ describe('Phase 3 native desktop UI slots', () => {
       return disabledStateFetch(input, init)
     }
     const plainStore = new CabinetClientStore(plainFetch)
-    const reg2 = new Map<string, (props: never) => React.ReactElement>()
+    const reg2 = new Map<string, SlotComponent>()
     registerRightSidebarReader({
       root: {},
       effect: install => install(),
-      slots: { inject: (_n, c) => c(), register: (d, c) => { reg2.set(slotKey(d), c as never); return () => {} } },
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg2.set(slotKey(d), c); return () => {} } },
     }, plainStore)
     const ReaderTab2 = reg2.get(`sidebar.right.pane.tab:${CABINET_READER_ID}`)!
     const mPlain = mount(React.createElement(ReaderTab2 as (p: Record<string, unknown>) => React.ReactElement, {
@@ -1267,7 +1274,7 @@ describe('Phase 3 native desktop UI slots', () => {
       return Response.json({ ok: true, key: 'USER.md', content: '' })
     }
     const store = new CabinetClientStore(customFetch)
-    const registered = new Map<string, (props: never) => React.ReactElement | null>()
+    const registered = new Map<string, SlotComponent>()
 
     const disposers: Array<() => void> = []
     let panelSelected: string | null = null
@@ -1279,7 +1286,7 @@ describe('Phase 3 native desktop UI slots', () => {
         selectPanel: (id) => { panelSelected = id },
       },
       effect: (install) => { const d = install(); if (typeof d === 'function') disposers.push(d) },
-      slots: { inject: (_n, c) => c(), register: (d, c) => { registered.set(slotKey(d), c as never); return () => {} } },
+      slots: { inject: (_n, c) => c(), register: (d, c) => { registered.set(slotKey(d), c); return () => {} } },
       sidebarRightTabs: { register: () => () => {} },
     }
     registerSidebarSlots(enCtx, store)
@@ -1480,13 +1487,13 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const store = new CabinetClientStore(fetchFn)
     await store.refresh()
-    const reg = new Map<string, () => React.ReactElement>()
+    const reg = new Map<string, SlotComponent>()
     registerCabinetPanel({
       root: {},
       effect: install => install(),
-      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c as never); return () => {} } },
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c); return () => {} } },
     }, store)
-    const Panel = reg.get(`main:${CABINET_PANEL_ID}`)!
+    const Panel = reg.get(`main:${CABINET_PANEL_ID}`)! as React.ComponentType
     const m = mount(React.createElement(Panel))
     await act(async () => { await Promise.resolve() })
 
@@ -1610,7 +1617,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const store = new CabinetClientStore(fetchFn)
     await store.refresh()
-    const reg = new Map<string, (props: never) => React.ReactElement | null>()
+    const reg = new Map<string, SlotComponent>()
     const openedSessions: string[] = []
     const selectedPanels: Array<string | null> = []
     let mountedSid: string | undefined = 'sess-alpha'
@@ -1618,7 +1625,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const ctx: ClientContext = {
       root: {},
       effect: install => install(),
-      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c as never); return () => {} } },
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c); return () => {} } },
       layout: {
         panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
         selectPanel: (id) => { selectedPanels.push(id) },
@@ -1852,12 +1859,12 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const store = new CabinetClientStore(fetchFn)
     await store.refresh()
-    const reg = new Map<string, (props: never) => React.ReactElement | null>()
+    const reg = new Map<string, SlotComponent>()
     const openedSessions: string[] = []
     const ctx: ClientContext = {
       root: {},
       effect: install => install(),
-      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c as never); return () => {} } },
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c); return () => {} } },
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
       sidebarRight: { mounted: { getSnapshot: () => 'sess-alpha' }, openTab: () => {} },
@@ -3201,7 +3208,7 @@ describe('Phase 3 native desktop UI slots', () => {
         panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
         selectPanel: (id) => { emptyPanels.push(id) },
       },
-      commandUi: { register: () => () => {}, decorate: (d) => { emptyDecs.push(d as never); return () => {} }, dismiss: () => {} },
+      commandUi: { register: () => () => {}, decorate: (d) => { emptyDecs.push(d as DecoratedCmd); return () => {} }, dismiss: () => {} },
     }, emptyStore)
     const emptyRt = emptyDecs.find(c => c.name === 'routine')!
     expect(emptyRt.available?.({ sessionId: 'sess-alpha' })).toBe(true)
@@ -3655,19 +3662,19 @@ describe('Phase 3 native desktop UI slots', () => {
     }
 
     const store = new CabinetClientStore(customFetch)
-    const registered = new Map<string, () => React.ReactElement | null>()
+    const registered = new Map<string, SlotComponent>()
     const ctx: ClientContext = {
       root: {},
       locale: { register: () => () => {}, getSnapshot: () => ({ active: 'zh' }), subscribe: () => () => {} },
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} }, selectPanel: () => {} },
       effect: (install) => { install() },
-      slots: { inject: (_n, c) => c(), register: (d, c) => { registered.set(slotKey(d), c as never); return () => {} } },
+      slots: { inject: (_n, c) => c(), register: (d, c) => { registered.set(slotKey(d), c); return () => {} } },
     }
     registerCabinetPanel(ctx, store)
     const { registerRoutinesPanel, CABINET_ROUTINES_PANEL_ID } = await import('../../packages/dsh-smart-assistant/src/client/panels/routines-panel')
     registerRoutinesPanel(ctx, store)
 
-    const CabPanel = registered.get(`main:${CABINET_PANEL_ID}`)!
+    const CabPanel = registered.get(`main:${CABINET_PANEL_ID}`)! as React.ComponentType
     const mCab = mount(React.createElement(CabPanel))
     await act(async () => { await store.refresh() })
 
@@ -3694,7 +3701,7 @@ describe('Phase 3 native desktop UI slots', () => {
     mCab.unmount()
 
     // Routines panel inline create + delete dual-oracle check
-    const RoutPanel = registered.get(`main:${CABINET_ROUTINES_PANEL_ID}`)!
+    const RoutPanel = registered.get(`main:${CABINET_ROUTINES_PANEL_ID}`)! as React.ComponentType
     const mRout = mount(React.createElement(RoutPanel))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
@@ -3850,11 +3857,11 @@ describe('Phase 3 native desktop UI slots', () => {
     })
     await store.refresh()
 
-    const reg = new Map<string, (props: never) => React.ReactElement | null>()
+    const reg = new Map<string, SlotComponent>()
     const ctx: ClientContext = {
       root: {},
       effect: fn => fn(),
-      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c as never); return () => {} } },
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c); return () => {} } },
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       sidebarRight: { mounted: { getSnapshot: () => 'sess-lead' }, openTab: () => {} },
     }

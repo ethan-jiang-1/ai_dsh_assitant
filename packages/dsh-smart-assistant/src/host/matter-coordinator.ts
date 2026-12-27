@@ -153,6 +153,7 @@ export class MatterCoordinator {
   private readonly turnSiblings = new Map<string, Set<string>>()
   private prevArchivedSids: Set<string>
   private archiveSyncTail: Promise<void> = Promise.resolve()
+  private readonly pendingArchiveConsolidations = new Set<Promise<void>>()
 
   constructor(deps: MatterCoordinatorDeps) {
     this.ctx = deps.ctx
@@ -1151,12 +1152,26 @@ export class MatterCoordinator {
   }
 
   /**
+   * Pure, side-effect-free barrier that resolves once the serialized archive-domain queue and all
+   * in-flight background topic consolidations have settled.
+   */
+  async waitForArchiveIdle(): Promise<void> {
+    for (let pass = 0; pass < 20; pass += 1) {
+      const tail = this.archiveSyncTail
+      const pending = [...this.pendingArchiveConsolidations]
+      await tail.catch(() => undefined)
+      if (pending.length > 0) await Promise.all(pending)
+      if (this.archiveSyncTail === tail && this.pendingArchiveConsolidations.size === 0) return
+    }
+  }
+
+  /**
    * Best-effort background memory consolidation when a live, non-blank `primary-topic` session
    * is archived (triggered via DSH 0.3.0 native `workspace/session-archived`).
    */
-  consolidateArchivedTopic(sessionId: string): void {
+  consolidateArchivedTopic(sessionId: string): Promise<void> {
     const brainHooks = this.brainHooks
-    if (brainHooks === undefined) return
+    if (brainHooks === undefined) return Promise.resolve()
     const run = async (): Promise<void> => {
       let live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
       if (live === undefined) {
@@ -1174,8 +1189,14 @@ export class MatterCoordinator {
       // and returns immediately without calling the LLM on blank or rolled-back orphan sessions.
       await brainHooks.consolidateSessionNow(live, primary, RELOCATE_CONSOLIDATE_TIMEOUT_MS)
     }
-    void run().catch((err: unknown) => {
-      this.log.warn(`consolidateSessionNow failed while archiving topic=${sessionId}: ${err instanceof Error ? err.message : String(err)}`)
-    })
+    const task = run()
+      .catch((err: unknown) => {
+        this.log.warn(`consolidateSessionNow failed while archiving topic=${sessionId}: ${err instanceof Error ? err.message : String(err)}`)
+      })
+      .finally(() => {
+        this.pendingArchiveConsolidations.delete(task)
+      })
+    this.pendingArchiveConsolidations.add(task)
+    return task
   }
 }

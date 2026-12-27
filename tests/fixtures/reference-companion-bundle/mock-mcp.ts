@@ -132,7 +132,8 @@ export function apply(ctx: Context): void {
     }
   }, 'reference-companion.mockMcp')
 
-  ctx.provide('mockMcpControl' as never, {
+  const mcpKey: string = 'mockMcpControl'
+  ctx.provide(mcpKey, {
     registerDelayedCrmTool: (): () => void => ctx.tools.register(createMockTool<{ readonly id: string }>({
       name: 'mcp__crm__notes',
       description: 'Simulated delayed-connect CRM notes lookup tool.',

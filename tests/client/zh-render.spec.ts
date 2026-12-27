@@ -14,6 +14,7 @@ import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/
 import { createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
 import { createActionBoard, type ActionBoardProps } from '../../packages/dsh-smart-assistant/src/client/board/action-board'
 import { createReaderTabBody } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
+import type { SidebarRightTabInfo } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 
 afterEach(() => { cleanup() })
 
@@ -100,18 +101,15 @@ describe('Round-3 R6: zh rendered views', () => {
         return Response.json({ ok: true })
       })
       const Reader = createReaderTabBody(store)
-      const props = {
-        sessionId: 'sess-chief',
-        useTabInfo: () => ({
-          sidebar: { expanded: false, fullscreen: false }, panel: { id: 'reader' },
-          tab: {
-            id: 'reader', kind: 'reader', contentId: 'cabinet-reader', visible: true,
-            navigation: { params: { dir: 'deliv-757', title: 'deliv-757' }, revision: 1 },
-            actions: { close: () => {}, openTab: () => {} },
-          },
-        }),
-      }
-      const view = render(React.createElement(Reader, props as never))
+      const tabInfo = (): SidebarRightTabInfo => ({
+        sidebar: { expanded: false, fullscreen: false }, panel: { id: 'reader' },
+        tab: {
+          id: 'reader', kind: 'reader', contentId: 'cabinet-reader', visible: true,
+          navigation: { params: { dir: 'deliv-757', title: 'deliv-757' }, revision: 1 },
+          actions: { close: () => {}, openTab: () => {} },
+        },
+      })
+      const view = render(React.createElement(Reader, { sessionId: 'sess-chief', useTabInfo: tabInfo }))
       await waitFor(() => { expect(view.container.querySelector('[data-testid^="dsha-reader-fact-"]')).not.toBeNull() })
       const fact = view.container.querySelector('[data-testid^="dsha-reader-fact-"]') as HTMLElement
       await act(async () => { fireEvent.click(fact) })

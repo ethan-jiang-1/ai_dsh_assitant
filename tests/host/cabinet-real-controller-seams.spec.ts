@@ -21,6 +21,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { boot, bundlePatchPaths, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createScheduleForSession, listLiveSchedulesForSession } from '../../packages/dsh-smart-assistant/src/host/schedule-helpers.ts'
 import type {} from '../../packages/dsh-smart-assistant/src/host/service.ts'
 import type {} from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
@@ -281,5 +283,77 @@ describe('real DSH Web-plane controller seams (zero sessionController/workspaceR
       return allowedText.includes(secretToken)
     }, { timeoutMs: 10_000, intervalMs: 200, maxAttempts: 50 })
     expect(allowedText).toContain(secretToken)
+  }, 30_000)
+
+  it('retargets active real ScheduleService schedules in place on rotateSeat', async () => {
+    const { ctx } = await bootRealWebStack('rotate-schedules')
+    const host = ctx.cabinetHost
+    const roster = ctx.cabinetRoster
+    await roster.reconcileSeats()
+
+    const primarySeat = host.getManifest().seats.find(s => s.primary === true)
+    expect(primarySeat).toBeDefined()
+    const oldSid = await roster.ensureSeatSession(primarySeat!.id)
+
+    const created = await createScheduleForSession(ctx.schedule, oldSid, {
+      title: 'Daily Briefing Seam Check',
+      prompt: 'Summarize today priorities.',
+      timing: { kind: 'every', every_seconds: 3_600 },
+    })
+    const beforeOld = await listLiveSchedulesForSession(ctx.schedule, oldSid)
+    expect(beforeOld).toHaveLength(1)
+    expect(String(beforeOld[0]?.id)).toBe(String(created.id))
+
+    const rotated = await roster.rotateSeat(primarySeat!.id)
+    expect(rotated.newSessionId).not.toBe(oldSid)
+
+    const afterOld = await listLiveSchedulesForSession(ctx.schedule, oldSid)
+    expect(afterOld).toHaveLength(0)
+
+    const afterNew = await listLiveSchedulesForSession(ctx.schedule, rotated.newSessionId)
+    expect(afterNew).toHaveLength(1)
+    expect(String(afterNew[0]?.id)).toBe(String(created.id))
+    expect(afterNew[0]?.title).toBe('Daily Briefing Seam Check')
+  }, 30_000)
+
+  it('enforces real SessionController.rename subagent refusal and list().blank transition on turn/start', async () => {
+    const { ctx } = await bootRealWebStack('controller-rename-blank')
+    const host = ctx.cabinetHost
+    const roster = ctx.cabinetRoster
+    await roster.reconcileSeats()
+
+    const primarySeat = host.getManifest().seats.find(s => s.primary === true)
+    expect(primarySeat).toBeDefined()
+    const primarySid = await roster.ensureSeatSession(primarySeat!.id)
+    const primaryAgent = ctx.agents.list().find(a => String(a.id) === primarySid)
+    expect(primaryAgent).toBeDefined()
+
+    const abort = new AbortController()
+    const beforeList = await ctx.sessionController.list({}, abort.signal)
+    const beforeRow = beforeList.items.find(row => String(row.sessionId) === primarySid)
+    expect(beforeRow?.blank).toBe(true)
+
+    primaryAgent!.session.append('turn/start', { turn: 1 })
+    const afterList = await ctx.sessionController.list({}, abort.signal)
+    const afterRow = afterList.items.find(row => String(row.sessionId) === primarySid)
+    expect(afterRow?.blank).toBe(false)
+
+    const subHandle = await ctx.agents.create({
+      sessionId: SessionId('sess-real-subagent-seam'),
+      meta: {
+        cwd: host.deskDir,
+        agentPreset: 'cabinet-external',
+        origin: 'subagent',
+        parentSession: SessionId(primarySid),
+      },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    try {
+      await expect(
+        ctx.sessionController.rename({ sessionId: subHandle.agent.id, title: 'Forbidden Rename' }),
+      ).rejects.toThrow(/owned by subagent routing/)
+    } finally {
+      await subHandle.dispose()
+    }
   }, 30_000)
 })

@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { isMatterWithinContinuationWindow } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { handleTurnIntent } from '../../packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
@@ -22,7 +23,7 @@ describe('Round-3 R5: archive and ordering neighbours', () => {
     const primarySid = h.host.getSeatById('chief')!.currentSessionId!
     const opened = await h.roster!.openMatter({ title: '30 天归档窗重开', brief: '旧归档事项被派单复活', originSessionId: primarySid })
     const matterId = opened.matter.matterId
-    const resolved = await h.ctx.sessionController.resolveAgent(opened.matter.sessionId as never)
+    const resolved = await h.ctx.sessionController.resolveAgent(SessionId(opened.matter.sessionId))
     if ('error' in resolved) throw new Error(resolved.error.message)
     const agent = resolved.agent
     const origStart = Reflect.get(h.ctx.subagents, 'startActivation')

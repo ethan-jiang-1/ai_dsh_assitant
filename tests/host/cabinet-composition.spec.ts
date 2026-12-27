@@ -457,10 +457,11 @@ async function bootRealBaseHeadless(home: string, withOverlay: boolean) {
       { id: 'headless-runner', disabled: true },
     ],
     (owner) => {
-      owner.provide('cmdlineArgs' as never, { get: () => ['probe'] } as never)
-      owner.provide('appExit' as never, ((code: number) => {
+      const provideSvc = (key: string, value: unknown): void => { owner.provide(key, value) }
+      provideSvc('cmdlineArgs', { get: () => ['probe'] })
+      provideSvc('appExit', (code: number) => {
         throw new Error(`unexpected headless appExit(${String(code)})`)
-      }) as never)
+      })
     },
     pathToFileURL(join(home, 'package.json')).href,
   )
@@ -646,7 +647,8 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       // DSH 0.3.0's headless plane already carries the base `agent-preset-registry` row; the shipped
       // overlay is what supplies the cabinet person/instruction/skill/tool configuration.
       const { ctx } = await bootPlaneAt(home, loadShippedBundlePatches('cabinet-composition'), HOST_PLANE)
-      ctx.provide('headlessStartup' as never, { task: 'probe', sessionId: undefined, json: false })
+      const hsKey: string = 'headlessStartup'
+      ctx.provide(hsKey, { task: 'probe', sessionId: undefined, json: false })
       mkdirSync(join(home, 'desk'), { recursive: true })
       writeFileSync(join(home, 'desk', 'note.md'), 'ok', 'utf8')
       const handle = await ctx.agents.create({
@@ -686,7 +688,8 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
         [...loadShippedBundlePatches('cabinet-composition'), ...overlayPatch()],
         plane,
       )
-      ctx.provide('headlessStartup' as never, { task: 'probe', sessionId: undefined, json: false })
+      const hsKey: string = 'headlessStartup'
+      ctx.provide(hsKey, { task: 'probe', sessionId: undefined, json: false })
       mkdirSync(join(home, 'desk'), { recursive: true })
       writeFileSync(join(home, 'desk', 'note.md'), 'ok', 'utf8')
       const handle = await ctx.agents.create({

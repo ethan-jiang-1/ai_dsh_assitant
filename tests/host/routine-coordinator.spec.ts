@@ -6,8 +6,10 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { renderRecurringReminderBatchFraming, renderReminderFraming } from '@deepseek-ai/dsh-schedule'
+import { ScheduleId, renderRecurringReminderBatchFraming, renderReminderFraming } from '@deepseek-ai/dsh-schedule'
+import { emitSyntheticSessionEvent } from './helpers/execute-tool.ts'
 import { saveRoutines } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { formatCabinetDiagnostics } from '../../packages/dsh-smart-assistant/src/host/diagnostics-command.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
@@ -19,16 +21,16 @@ afterEach(async () => {
 
 function emitWithSeq(
   ctx: RealCabinetHarness['ctx'],
-  session: { readonly seq: number },
+  session: Session,
   type: string,
   data: unknown,
 ): void {
-  ctx.emit('session/event', session as never, {
+  emitSyntheticSessionEvent(ctx, session, {
     type,
     seq: session.seq,
     time: Date.now(),
     data,
-  } as never)
+  })
 }
 
 async function routineRows(h: RealCabinetHarness, title: string) {
@@ -122,7 +124,7 @@ describe('Round-4 R8: routine coordinator', () => {
     expect(routine.scheduleId).toBeTruthy()
 
     const reminder = renderReminderFraming({
-      id: routine.scheduleId as never,
+      id: ScheduleId(routine.scheduleId!),
       prompt: routine.prompt,
       scheduledAt: new Date().toISOString(),
     })
@@ -148,8 +150,8 @@ describe('Round-4 R8: routine coordinator', () => {
       triggerLabel: '每天 10:00', schedule: { kind: 'daily', time: '10:00' }, seatId: primary.id, enabled: true,
     })
     const batch = renderRecurringReminderBatchFraming([
-      { record: { id: routine.scheduleId as never, prompt: routine.prompt }, occurrenceAt: new Date().toISOString() },
-      { record: { id: second.scheduleId as never, prompt: second.prompt }, occurrenceAt: new Date().toISOString() },
+      { record: { id: ScheduleId(routine.scheduleId!), prompt: routine.prompt }, occurrenceAt: new Date().toISOString() },
+      { record: { id: ScheduleId(second.scheduleId!), prompt: second.prompt }, occurrenceAt: new Date().toISOString() },
     ])
     emitWithSeq(h.ctx, agent.session, 'user/message', {
       content: [{ type: 'text', text: batch }],

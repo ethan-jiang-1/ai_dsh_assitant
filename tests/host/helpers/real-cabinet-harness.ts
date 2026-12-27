@@ -36,12 +36,25 @@ import {
   ToolCallId,
 } from '@deepseek-ai/dsh-llm'
 import ScheduleService from '@deepseek-ai/dsh-schedule'
-import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionController } from '@deepseek-ai/dsh-api-session-controller'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type Session, type SessionEvent, type SessionOrigin } from '@deepseek-ai/dsh-session'
 import { sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
 import { sessionFixtureFiles } from '@deepseek-ai/dsh-session-snapshot'
 
 /** Canonical vendor fixture grammar: `session[.vN].jsonl` and `session.<ordinal>[.vN].jsonl`. */
 const SESSION_FIXTURE_RE = /^session(?:\.[1-9]\d*)?(?:\.v[1-9]\d*)?\.jsonl$/
+
+/** Register a statically-checked subset stub on Cordis `provide(string, value)` without `as never`. */
+function provideTypedSubset<K extends string & keyof Context, M extends keyof Context[K]>(
+  ctx: Context,
+  name: K,
+  impl: Pick<Context[K], M>,
+): () => void {
+  const key: string = name
+  return ctx.provide(key, impl)
+}
 
 /** Replay-only provider catalog shared by every replay mount in this harness. */
 const DEFAULT_REPLAY_PROVIDERS: ReplayProviderConfig[] = [{
@@ -100,7 +113,7 @@ export interface SeededSessionHit {
   readonly sessionId: string
   readonly agentPreset?: string
   readonly cwd?: string
-  readonly origin?: string
+  readonly origin?: SessionOrigin
   readonly title?: string
   readonly snippet: string
   readonly matchSource?: string
@@ -558,8 +571,8 @@ export async function createRealCabinetHarness(
       return `sess-test-${String(sessionSeq).padStart(4, '0')}`
     }
     const seededHits = options.seededSearchHits ?? []
-    ctx.provide('sessionQuery' as never, {
-      searchSessions: async (req: { readonly query?: string; readonly limit?: number }) => {
+    const sessionQueryStub = {
+      searchSessions: async (req) => {
         const needle = (req?.query ?? '').trim().toLowerCase()
         const limit = req?.limit ?? 5
         const matched = seededHits
@@ -569,30 +582,42 @@ export async function createRealCabinetHarness(
           items: matched.map((h, i) => ({
             header: {
               id: SessionId(h.sessionId),
+              version: SESSION_FORMAT_VERSION,
+              createdAt: 0,
+              isSeeded: false,
               agentPreset: h.agentPreset ?? 'cabinet-external',
               ...(h.cwd !== undefined ? { cwd: h.cwd } : {}),
               ...(h.origin !== undefined ? { origin: h.origin } : {}),
             },
             bestMatch: {
-              seq: i + 1,
+              sessionId: SessionId(h.sessionId),
+              seq: SessionSeq(i + 1),
+              type: 'user/message',
+              time: 0,
+              surface: 'current',
               snippet: h.snippet,
             },
+            live: true,
+            persisted: true,
           })),
+          generation: 1,
+          hasMore: false,
         }
       },
-      readTitleSnapshots: async (sessionIds: readonly ReturnType<typeof SessionId>[]) =>
+      readTitleSnapshots: async sessionIds =>
         sessionIds.map((sessionId) => {
           const hit = seededHits.find(h => h.sessionId === String(sessionId))
           return {
             sessionId,
             status: 'fulfilled' as const,
             value: {
-              session: { id: sessionId },
-              ...(hit?.title !== undefined ? { title: { title: hit.title, messageSeqs: [], source: { kind: 'user' as const }, eventSeq: 1, updatedAt: 0 } } : {}),
+              session: { id: sessionId, version: SESSION_FORMAT_VERSION, createdAt: 0, isSeeded: false },
+              ...(hit?.title !== undefined ? { title: { title: hit.title, messageSeqs: [], source: { kind: 'user' as const }, eventSeq: SessionSeq(1), updatedAt: 0 } } : {}),
             },
           }
         }),
-    } as never)
+    } satisfies Pick<SessionQueryEngine, 'searchSessions' | 'readTitleSnapshots'>
+    provideTypedSubset(ctx, 'sessionQuery', sessionQueryStub)
 
     const defaultProvider = options.mockLlmServer !== undefined
       ? 'deepseek-official'
@@ -628,30 +653,39 @@ export async function createRealCabinetHarness(
       return { sessionId: sid }
     }
 
-    ctx.provide('sessionController' as never, {
+    const sessionControllerStub = {
       create: createViaController,
-      rename: async (req: { sessionId: SessionId; title: string }) => {
+      rename: async (req) => {
         // Mirror the real ApiSessionController (BUG-613): ordinary routing refuses a subagent-owned
         // identity, so a test can never pass by renaming a specialist child through this path.
         if (ctx.agents.get(req.sessionId)?.session.header.origin === 'subagent') {
-          throw new Error(`session "${String(req.sessionId)}" is owned by subagent routing`)
+          throw new RemoteError('session/agent-busy', `session "${String(req.sessionId)}" is owned by subagent routing`, {
+            reason: 'use subagent delivery for this child session',
+          })
         }
         sessionTitles.set(String(req.sessionId), req.title)
-        return { title: req.title, seq: 0 }
+        return { title: req.title, seq: SessionSeq(0) }
       },
       // Mirror the real SessionController's `SessionListValue` shape (BUG-827 reads `blank`):
       // DSH's list metadata is `blank` until the Session's first `turn/start`.
       list: async () => ({
-        items: [...ctx.agents.list()].map(a => ({
-          sessionId: a.id,
-          title: sessionTitles.get(String(a.id)) ?? String(a.id),
-          blank: !a.session.ownEvents().some(e => (e as { type?: string }).type === 'turn/start'),
-          cwd: a.session.header.cwd,
-          agentPreset: a.session.header.agentPreset,
-          ...(a.session.header.origin !== undefined ? { origin: a.session.header.origin } : {}),
+        items: await Promise.all([...ctx.agents.list()].map(async (a) => {
+          const events = await a.session.readEvents()
+          const hasTurnStart = events.some(e => a.session.isOwnSeq(e.seq) && e.type === 'turn/start')
+          return {
+            sessionId: a.id,
+            blank: !hasTurnStart,
+            ...(a.session.header.cwd !== undefined ? { cwd: a.session.header.cwd } : {}),
+            // Retained for `routes/state-and-seat.ts` topic preset filtering until it reads from `sessionQuery`.
+            ...(a.session.header.agentPreset !== undefined ? { agentPreset: a.session.header.agentPreset } : {}),
+            updatedAt: a.session.header.createdAt,
+            agentAvailable: true,
+            running: false,
+            ...(a.session.header.origin !== undefined ? { origin: a.session.header.origin } : {}),
+          }
         })),
       }),
-      resolveAgent: async (sessionId: SessionId) => {
+      resolveAgent: async (sessionId) => {
         const existing = ctx.agents.get(sessionId)
         if (existing !== undefined) return { agent: existing }
         // Round-2 BUG-727: mirror the real session-controller's cold resume so tests can exercise
@@ -664,10 +698,12 @@ export async function createRealCabinetHarness(
           handles.push(handle)
           return { agent: handle.agent }
         } catch (error) {
-          return { error: error instanceof Error ? error : new Error(String(error)) }
+          const message = error instanceof Error ? error.message : String(error)
+          return { error: new RemoteError('session/not-found', message, { sessionId }) }
         }
       },
-    } as never)
+    } satisfies Pick<SessionController, 'create' | 'rename' | 'list' | 'resolveAgent'>
+    provideTypedSubset(ctx, 'sessionController', sessionControllerStub)
 
     await ctx.plugin(ScheduleService, {})
     await ctx.plugin(TimeContext, { timeZone: 'UTC', refreshIntervalMs: 600_000 })
@@ -811,7 +847,9 @@ export async function createRealCabinetHarness(
               { ...handle.header, delegationDepth: handle.header.delegationDepth ?? 0 },
               handle.inheritedEventCount,
             )),
-            ...events.map(event => JSON.stringify(sessionFormatCatalog.encodeCurrentEvent(event as never))),
+            // Upstream `handle.read()` yields `SessionEvent[]` while `encodeCurrentEvent` expects `SessionFormatEvent`
+            // (upstream's own `developer-history.spec.ts` narrows identically).
+            ...events.map(event => JSON.stringify(sessionFormatCatalog.encodeCurrentEvent(event as SessionFormatEvent))),
             '',
           ].join('\n')
         } finally {

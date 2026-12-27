@@ -11,7 +11,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileS
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SessionSeq, type SessionEventMap } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq, type SessionEventMap } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tool-present/types'
 import { saveGrowthProposals, saveMemoryProposals, type GrowthProposalRecord, type MemoryProposalRecord } from 'cabinet-core'
 import { handleGrowth } from '../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts'
@@ -227,7 +227,7 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     activeHarnesses.push(harness)
 
     const primarySeat = harness.host.getManifest().seats.find(s => s.primary === true) ?? harness.host.getManifest().seats[0]!
-    const primaryAgent = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
+    const primaryAgent = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
 
     // 1. Call `propose_skill` through registered DSH ToolRuntime entry (not internal coordinator method)
     const propRes = await executeSingleTool(harness.ctx, {

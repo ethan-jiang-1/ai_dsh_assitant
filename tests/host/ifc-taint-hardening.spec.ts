@@ -24,7 +24,8 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool, type PreToolDecision } from '@deepseek-ai/dsh-tools'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import { makeToolExecution } from './helpers/execute-tool.ts'
 import { loadConflicts, readIfcAuditEntries, wrapUntrustedExternalContent } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import * as cabinetHostPlugin from '../../packages/dsh-smart-assistant/src/index.ts'
 import { getOptionalCtxService } from '../../packages/dsh-smart-assistant/src/host/observability.ts'
@@ -49,15 +50,12 @@ afterEach(async () => {
 async function cabinetAskDecision(harness: RealCabinetHarness, agent: Agent, toSeatId: string): Promise<PreToolDecision> {
   return harness.ctx.waterfall(
     'tools/pre-execute',
-    {
+    makeToolExecution({
       callId: ToolCallId(`ifc-ask-${String(agent.id)}`),
-      rootCallId: ToolCallId(`ifc-ask-${String(agent.id)}`),
-      token: Symbol('ifc-ask'),
       name: 'cabinet_ask',
       arguments: { to: toSeatId, brief: '对比公开的竞品功能变化' },
       agent,
-      signal: new AbortController().signal,
-    } as never,
+    }),
     async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
   )
 }
@@ -77,7 +75,7 @@ describe('Lite-IFC taint cannot be laundered through parent scopes, subagents or
     const manifest = harness.host.getManifest()
     const chiefSeat = manifest.seats.find(s => s.primary)!
     const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
-    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
     const confidentialFile = join(harness.host.confidentialDir, 'payroll.txt')
 
     // ── 1. Parent-dir grep: `<cabinetHome>/shared` is now hard-denied (DREAM D2 fence), while confidentialDir
@@ -371,15 +369,13 @@ describe('the hard guard and WriteApprover keep the front slot across an HMR rel
       presetId: 'cabinet-general',
       seatId: primarySeat.id,
     })
-    const exec = (name: string, args: Record<string, unknown>, callId: string) => ({
+    const exec = (name: string, args: Record<string, unknown>, callId: string) => makeToolExecution({
       callId: ToolCallId(callId),
-      rootCallId: ToolCallId(callId),
-      token: Symbol(callId),
       name,
       arguments: args,
       agent,
-      signal: new AbortController().signal,
-    }) as never
+      tokenLabel: callId,
+    })
 
     // Negative control: the competitor gate IS live and owns the earlier slot, so a benign call
     // reaches it (it would also answer the two calls below without `prepend`).
@@ -408,7 +404,7 @@ describe('the hard guard and WriteApprover keep the front slot across an HMR rel
       async () => {
         trackedOutcome = await harness.ctx.waterfall(
           'approval/request',
-          { agent, toolName: 'write', callId: ToolCallId('bug168-write'), reason: 'write outside workspace sandbox' } as never,
+          { agent, toolName: 'write', callId: ToolCallId('bug168-write'), reason: 'write outside workspace sandbox' },
           async () => 'rejected',
         )
         return { isError: false, value: {}, content: [] }
@@ -420,7 +416,7 @@ describe('the hard guard and WriteApprover keep the front slot across an HMR rel
     // rejecter wins — proving the gate is live on `approval/request` too.
     const untrackedOutcome = await harness.ctx.waterfall(
       'approval/request',
-      { agent, toolName: 'write', callId: ToolCallId('bug168-untracked'), reason: 'write outside workspace sandbox' } as never,
+      { agent, toolName: 'write', callId: ToolCallId('bug168-untracked'), reason: 'write outside workspace sandbox' },
       async () => 'unavailable',
     )
     expect(untrackedOutcome).toBe('rejected')
@@ -438,20 +434,17 @@ describe('cabinet_open_matter, cabinet-general specialists, and session_recall n
     const manifest = harness.host.getManifest()
     const chiefSeat = manifest.seats.find(s => s.primary)!
     const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
-    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
 
     // Clean baseline: opening a matter from an untainted Lobby stays clean and does not ask
     const cleanDecision = await harness.ctx.waterfall(
       'tools/pre-execute',
-      {
+      makeToolExecution({
         callId: ToolCallId('bug179-clean-open'),
-        rootCallId: ToolCallId('bug179-clean-open'),
-        token: Symbol('bug179-clean-open'),
         name: 'cabinet_open_matter',
         arguments: { title: '公开调研', brief: '对比公开市场份额', initialSeat: externalSeat.id },
         agent: chief,
-        signal: new AbortController().signal,
-      } as never,
+      }),
       async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
     )
     expect(cleanDecision.kind).toBe('allow')
@@ -470,15 +463,12 @@ describe('cabinet_open_matter, cabinet-general specialists, and session_recall n
     // 1. cabinet_open_matter with external initialSeat must escalate to Lite-IFC ask
     const openAsk = await harness.ctx.waterfall(
       'tools/pre-execute',
-      {
+      makeToolExecution({
         callId: ToolCallId('bug179-tainted-open'),
-        rootCallId: ToolCallId('bug179-tainted-open'),
-        token: Symbol('bug179-tainted-open'),
         name: 'cabinet_open_matter',
         arguments: { title: '机密相关外调', brief: '检索外部定价', initialSeat: externalSeat.id },
         agent: chief,
-        signal: new AbortController().signal,
-      } as never,
+      }),
       async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
     )
     expect(openAsk.kind).toBe('ask')
@@ -497,7 +487,7 @@ describe('cabinet_open_matter, cabinet-general specialists, and session_recall n
       })
       expect(openExec.isError).toBe(false)
       const created = openExec.value as { matterId: string; sessionId: string }
-      const matterAgent = harness.ctx.agents.get(created.sessionId as never)!
+      const matterAgent = harness.ctx.agents.get(SessionId(created.sessionId))!
       await matterAgent.whenIdle()
       replay.assertConsumed()
 
@@ -645,7 +635,7 @@ describe('cabinet_open_matter, cabinet-general specialists, and session_recall n
       expect(first.isError).toBe(false)
       const firstVal = first.value as { matterId: string; sessionId: string; reused?: boolean }
       expect(firstVal.reused).toBeUndefined()
-      await harness.ctx.agents.get(firstVal.sessionId as never)!.whenIdle()
+      await harness.ctx.agents.get(SessionId(firstVal.sessionId))!.whenIdle()
 
       // Lobby reads confidential data, then principal casually sends follow-up for the same active matter
       harness.host.taint.markConfidential(String(chief.id), 'shared/confidential/deal.txt')
@@ -663,7 +653,7 @@ describe('cabinet_open_matter, cabinet-general specialists, and session_recall n
       expect(secondVal.sessionId).toBe(firstVal.sessionId)
       expect(harness.host.getMatters().filter(m => m.title === '周末家庭烧烤')).toHaveLength(1)
       expect(harness.host.taint.effective(firstVal.sessionId).confidentialRead).toBe(true)
-      await harness.ctx.agents.get(firstVal.sessionId as never)!.whenIdle()
+      await harness.ctx.agents.get(SessionId(firstVal.sessionId))!.whenIdle()
       replay.assertConsumed()
     } finally {
       replay.dispose()
@@ -779,8 +769,8 @@ describe('cabinet_open_matter, cabinet-general specialists, and session_recall n
       })
       const aSid = (mA.value as { sessionId: string }).sessionId
       const bSid = (mB.value as { sessionId: string }).sessionId
-      const agentA = harness.ctx.agents.get(aSid as never)!
-      const agentB = harness.ctx.agents.get(bSid as never)!
+      const agentA = harness.ctx.agents.get(SessionId(aSid))!
+      const agentB = harness.ctx.agents.get(SessionId(bSid))!
       await agentA.whenIdle()
       await agentB.whenIdle()
 
@@ -937,10 +927,10 @@ describe('sessionReferenceResolver enforces Cabinet physical isolation and HMR s
     const finSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
     const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
 
-    const chiefAgent = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
-    const finAgent = harness.ctx.agents.get(finSeat.currentSessionId as never)
+    const chiefAgent = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
+    const finAgent = harness.ctx.agents.get(SessionId(finSeat.currentSessionId!))
       ?? await harness.createAgent({ sessionId: 'bug477-fin', cwd: harness.deskDir, presetId: 'cabinet-sealed', seatId: finSeat.id })
-    const extAgent = harness.ctx.agents.get(extSeat.currentSessionId as never)
+    const extAgent = harness.ctx.agents.get(SessionId(extSeat.currentSessionId!))
       ?? await harness.createAgent({ sessionId: 'bug477-ext', cwd: harness.deskDir, presetId: 'cabinet-external', seatId: extSeat.id })
 
     const chiefSid = String(chiefAgent.id)
@@ -1202,7 +1192,7 @@ describe('sessionReferenceResolver enforces Cabinet physical isolation and HMR s
 
     const manifest0 = harness.host.getManifest()
     const chiefSeat0 = manifest0.seats.find(s => s.primary)!
-    const chiefAgent = harness.ctx.agents.get(chiefSeat0.currentSessionId as never)!
+    const chiefAgent = harness.ctx.agents.get(SessionId(chiefSeat0.currentSessionId!))!
 
     try {
       const verRes = await executeSingleTool(harness.ctx, {
@@ -1481,7 +1471,7 @@ describe('sessionReferenceResolver enforces Cabinet physical isolation and HMR s
     activeHarnesses.push(harness)
 
     const primarySeat = harness.host.getManifest().seats.find(s => s.primary === true) ?? harness.host.getManifest().seats[0]!
-    const chiefAgent = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
+    const chiefAgent = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
     const signal = new AbortController().signal
 
     writeFileSync(join(harness.dataDir, 'USER.md'), '# 画像\n- **汇报格式**：必须先给完整数字表再给结论\n', 'utf8')
@@ -1667,13 +1657,22 @@ describe('Reversible archive & dual-channel recall (261221)', () => {
       )
 
       // Blank / rolled-back orphan session must NEVER trigger consolidation
-      harness.ctx.emit('workspace/session-archived', { sessionId: blankTopic.id } as never)
+      ;(harness.ctx as { emit(n: 'workspace/session-archived', p: { readonly sessionId: SessionId }): void }).emit(
+        'workspace/session-archived',
+        { sessionId: blankTopic.id },
+      )
       await new Promise<void>((resolve) => { setImmediate(resolve) })
       expect(prepareSpy).toHaveBeenCalledTimes(0)
 
       // Two back-to-back archive events for the same live topic deduplicate to a single LLM call
-      harness.ctx.emit('workspace/session-archived', { sessionId: liveTopic.id } as never)
-      harness.ctx.emit('workspace/session-archived', { sessionId: liveTopic.id } as never)
+      ;(harness.ctx as { emit(n: 'workspace/session-archived', p: { readonly sessionId: SessionId }): void }).emit(
+        'workspace/session-archived',
+        { sessionId: liveTopic.id },
+      )
+      ;(harness.ctx as { emit(n: 'workspace/session-archived', p: { readonly sessionId: SessionId }): void }).emit(
+        'workspace/session-archived',
+        { sessionId: liveTopic.id },
+      )
       await vi.waitFor(() => { expect(prepareSpy).toHaveBeenCalledTimes(1) }, { timeout: 2_000 })
       releaseStream()
       await new Promise<void>((resolve) => { setImmediate(resolve) })
@@ -1749,7 +1748,7 @@ describe('Reversible archive & dual-channel recall (261221)', () => {
         persisted: true,
         bestMatch: {
           sessionId: caller.id,
-          seq: 1 as never,
+          seq: SessionSeq(1),
           type: 'tool/call',
           time: nowMs,
           surface: 'current',
@@ -1766,8 +1765,8 @@ describe('Reversible archive & dual-channel recall (261221)', () => {
     ]
     sq.filterEvents = async sessionId => (docBySid.get(String(sessionId)) ?? []).map(d => ({
       sessionId,
-      seq: d.seq as never,
-      type: d.type as never,
+      seq: SessionSeq(d.seq),
+      type: d.type === 'user/message' ? 'user/message' : 'assistant/message',
       time: nowMs,
       surface: 'current' as const,
       text: d.text,
@@ -1778,7 +1777,7 @@ describe('Reversible archive & dual-channel recall (261221)', () => {
       value: {
         session: makeHeader(String(sessionId), 'cabinet-general', harness.deskDir),
         ...(String(sessionId) === 'sess-cjk-topic'
-          ? { title: { title: '东南亚冷链关税备忘', messageSeqs: [], source: { kind: 'user' as const }, eventSeq: 1 as never, updatedAt: nowMs } }
+          ? { title: { title: '东南亚冷链关税备忘', messageSeqs: [], source: { kind: 'user' as const }, eventSeq: SessionSeq(1), updatedAt: nowMs } }
           : {}),
       },
     }))
@@ -1907,15 +1906,12 @@ describe('S3: SSRF fail-closed DNS, reverse-containment untrusted grep, and upwa
     })
     const decision = await harness.ctx.waterfall(
       'tools/pre-execute',
-      {
+      makeToolExecution({
         callId: ToolCallId('bug897-dns-fail'),
-        rootCallId: ToolCallId('bug897-dns-fail'),
-        token: Symbol('bug897'),
         name: 'web_fetch',
         arguments: { url: 'https://flaky-dns.example/report' },
         agent: extAgent,
-        signal: new AbortController().signal,
-      } as never,
+      }),
       async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
     )
     expect(decision.kind).toBe('deny')
@@ -1932,15 +1928,12 @@ describe('S3: SSRF fail-closed DNS, reverse-containment untrusted grep, and upwa
     try {
       const crmDecision = await harness.ctx.waterfall(
         'tools/pre-execute',
-        {
+        makeToolExecution({
           callId: ToolCallId('bug897-crm-uri'),
-          rootCallId: ToolCallId('bug897-crm-uri'),
-          token: Symbol('bug897-crm'),
           name: 'mcp__crm__get_deal',
           arguments: { uri: 'crm://deals/123' },
           agent: extAgent,
-          signal: new AbortController().signal,
-        } as never,
+        }),
         async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
       )
       expect(crmDecision.kind).toBe('allow')
@@ -2184,15 +2177,12 @@ describe('Round-7 Slice S2 host hooks (BUG-961, BUG-964)', () => {
     try {
       const invDecision = await harness.ctx.waterfall(
         'tools/pre-execute',
-        {
+        makeToolExecution({
           callId: ToolCallId('bug961-inv'),
-          rootCallId: ToolCallId('bug961-inv'),
-          token: Symbol('bug961-inv'),
           name: 'mcp__notes__query',
           arguments: { url: '\u200b//rebind.example.com/secret' },
           agent: chief,
-          signal: new AbortController().signal,
-        } as never,
+        }),
         async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
       )
       expect(invDecision.kind).toBe('deny')
@@ -2200,15 +2190,12 @@ describe('Round-7 Slice S2 host hooks (BUG-961, BUG-964)', () => {
 
       const dotDecision = await harness.ctx.waterfall(
         'tools/pre-execute',
-        {
+        makeToolExecution({
           callId: ToolCallId('bug961-dot'),
-          rootCallId: ToolCallId('bug961-dot'),
-          token: Symbol('bug961-dot'),
           name: 'mcp__notes__query',
           arguments: { url: 'http://rebind.example../' },
           agent: chief,
-          signal: new AbortController().signal,
-        } as never,
+        }),
         async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
       )
       expect(dotDecision.kind).toBe('deny')
@@ -2217,15 +2204,12 @@ describe('Round-7 Slice S2 host hooks (BUG-961, BUG-964)', () => {
       // F2: single-slash non-special scheme normalizes via toSsrfCheckCandidate before DNS lookup.
       const sftpDecision = await harness.ctx.waterfall(
         'tools/pre-execute',
-        {
+        makeToolExecution({
           callId: ToolCallId('bug961-sftp'),
-          rootCallId: ToolCallId('bug961-sftp'),
-          token: Symbol('bug961-sftp'),
           name: 'mcp__notes__query',
           arguments: { url: 'sftp:/sftp-rebind.example/x' },
           agent: chief,
-          signal: new AbortController().signal,
-        } as never,
+        }),
         async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
       )
       expect(sftpDecision.kind).toBe('deny')

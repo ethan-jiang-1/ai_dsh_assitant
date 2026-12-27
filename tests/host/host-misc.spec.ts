@@ -3,6 +3,7 @@
  * visibility, running-decision settlement copy, and relocate blocking on archived-session
  * active matters. One `it()` per bug.
  */
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, describe, expect, it } from 'vitest'
 import { formatCabinetDiagnostics } from '../../packages/dsh-smart-assistant/src/host/diagnostics-command.ts'
 import { composeSettlementWakeupBatch } from '../../packages/dsh-smart-assistant/src/host/dispatch-settlement.ts'
@@ -20,14 +21,15 @@ describe('Round-4 R8: diagnostics, state, settlement, relocate', () => {
     const h = await createRealCabinetHarness({ reconcileRoster: true })
     harnesses.push(h)
     let current = ''
-    h.ctx.provide('launchEnvironment' as never, {
+    const leKey: string = 'launchEnvironment'
+    h.ctx.provide(leKey, {
       get: (name: string) => {
         if (name === 'DEEPSEEK_BASE_URL') return { value: current, source: 'dotenv', path: '/tmp/.env.local' }
         if (name === 'DSH_HOME') return { value: h.dshHome, source: 'process' }
         return undefined
       },
       getFrom: () => undefined,
-    } as never)
+    })
 
     const cases: ReadonlyArray<readonly [string, string]> = [
       ['https://api.example.com/v1?api_key=APIKEY_SECRET_123', 'APIKEY_SECRET_123'],
@@ -51,9 +53,9 @@ describe('Round-4 R8: diagnostics, state, settlement, relocate', () => {
     const primary = h.host.getManifest().seats.find(s => s.primary === true)!
     const primarySid = primary.currentSessionId!
 
-    expect(scheduleTargetSessionId({ target: { kind: 'new_once' } } as never)).toBeUndefined()
-    expect(scheduleTargetSessionId({ target: { kind: 'new' } } as never)).toBeUndefined()
-    expect(scheduleTargetSessionId({ target: { kind: 'session', sessionId: primarySid } } as never)).toBe(primarySid)
+    expect(scheduleTargetSessionId({ target: { kind: 'new_once', sessionId: SessionId('sess-new-once'), create: {} } })).toBeUndefined()
+    expect(scheduleTargetSessionId({ target: { kind: 'new', create: {} } })).toBeUndefined()
+    expect(scheduleTargetSessionId({ target: { kind: 'session', sessionId: SessionId(primarySid) } })).toBe(primarySid)
 
     const daily = { kind: 'daily' as const, daily: { time: '09:00:00', time_zone: 'Asia/Shanghai' } }
     await h.ctx.schedule.create({
@@ -62,7 +64,7 @@ describe('Round-4 R8: diagnostics, state, settlement, relocate', () => {
     })
     await h.ctx.schedule.create({
       title: 'BOUND 提醒', prompt: '看一眼', timing: daily,
-      target: { kind: 'session', sessionId: primarySid as never },
+      target: { kind: 'session', sessionId: SessionId(primarySid) },
     })
 
     const res = await handleGetState(h.ctx, h.host, h.roster!)
@@ -128,7 +130,7 @@ describe('Round-4 R8: diagnostics, state, settlement, relocate', () => {
       }
     }
     try {
-      await h.ctx.workspaceRegistry.archiveSession(matter.sessionId as never, { stopActivity: true })
+      await h.ctx.workspaceRegistry.archiveSession(SessionId(matter.sessionId), { stopActivity: true })
       expect(h.host.getMatterById(matter.matterId)?.status).toBe('active')
 
       const target = `${h.tempRoot}/moved-desk`

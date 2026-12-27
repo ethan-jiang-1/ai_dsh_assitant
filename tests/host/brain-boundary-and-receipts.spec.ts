@@ -146,7 +146,7 @@ describe('host brain-hooks SafeBoundaryFs fail-closed invariants', () => {
     activeHarnesses.push(harness)
 
     const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
 
     // 1. Unreadable shared/MEMORY.md (chmod 000)
     if (process.getuid?.() !== 0) {
@@ -240,7 +240,7 @@ describe('host brain-hooks SafeBoundaryFs fail-closed invariants', () => {
     })
 
     const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
     chief.session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: '记住以后所有汇报都附风险清单' }],
       source: { kind: 'user' },
@@ -333,7 +333,7 @@ describe('host brain-hooks SafeBoundaryFs fail-closed invariants', () => {
       ],
     })
     const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
     chief.session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: '记住第一件需要长期关注的事' }],
       source: { kind: 'user' },
@@ -529,7 +529,7 @@ describe('host verification-receipts.json entry validation invariants', () => {
     const root = makeRoot('brain-boundary-nondir-')
     const regularFile = join(root, 'not-a-directory')
     writeFileSync(regularFile, 'occupied', 'utf8')
-    const fakeHost = { dataDir: regularFile } as never
+    const fakeHost = { dataDir: regularFile } as Parameters<typeof openBrainBoundary>[0]
     const boundary = openBrainBoundary(fakeHost, false)
     expect(boundary.kind).toBe('unreadable')
     const read = readBrainFile(boundary, 'USER.md')
@@ -539,7 +539,7 @@ describe('host verification-receipts.json entry validation invariants', () => {
     }
 
     // Absent dataDir still cleanly reports absent
-    const missingHost = { dataDir: join(root, 'does-not-exist-yet') } as never
+    const missingHost = { dataDir: join(root, 'does-not-exist-yet') } as Parameters<typeof openBrainBoundary>[0]
     expect(readBrainFile(openBrainBoundary(missingHost, false), 'USER.md')).toEqual({ kind: 'absent' })
   })
 })

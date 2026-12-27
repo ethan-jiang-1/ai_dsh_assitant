@@ -39,14 +39,15 @@ async function setupRealHttpHarness() {
   const ctx = harness.ctx
   if ((ctx as { get?: (k: string) => unknown }).get?.('credentials') === undefined) {
     const records = new Map<unknown, unknown>()
-    ctx.provide('credentials' as never, {
-      async modifyRecord(key: unknown, mutate: (current: unknown) => Promise<unknown>) {
-        const current = records.get(key)
+    const key: string = 'credentials'
+    ctx.provide(key, {
+      async modifyRecord(k: unknown, mutate: (current: unknown) => Promise<unknown>) {
+        const current = records.get(k)
         const next = await mutate(current)
-        if (next !== undefined) records.set(key, next)
+        if (next !== undefined) records.set(k, next)
         return next ?? current
       },
-    } as never)
+    })
   }
 
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
