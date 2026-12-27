@@ -107,12 +107,19 @@ export function createSmokeReporter(label: string): SmokeReporter {
   }
 }
 
+const DEFAULT_SMOKE_MAX_BUFFER = 32 * 1024 * 1024
+
 export function runExec(
   command: string,
   args: readonly string[],
   options: Omit<ExecFileSyncOptionsWithStringEncoding, 'encoding'> = {},
 ): string {
-  return execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options })
+  return execFileSync(command, args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: DEFAULT_SMOKE_MAX_BUFFER,
+    ...options,
+  })
 }
 
 export function runSpawn(
@@ -120,7 +127,7 @@ export function runSpawn(
   args: readonly string[],
   options: Omit<SpawnSyncOptionsWithStringEncoding, 'encoding'> = {},
 ): SpawnSyncReturns<string> {
-  return spawnSync(command, args, { encoding: 'utf8', ...options })
+  return spawnSync(command, args, { encoding: 'utf8', maxBuffer: DEFAULT_SMOKE_MAX_BUFFER, ...options })
 }
 
 export interface AsyncSpawnResult {

@@ -152,10 +152,16 @@ report('tarball inventory', listed.status === 0 && missing.length === 0 && skill
 
 // Self-containment: built JS / .d.ts inside tarball must have zero revived phantom `cabinet-core`
 // specifiers (the workspace package is retired; core is bundled from src/core via relative imports).
+const TAR_READ_MAX_BUFFER = 32 * 1024 * 1024
 const libTextEntries = entries.filter(e => /^package\/lib\/.*\.(?:m?js|d\.m?ts)$/.test(e))
 const coreLeaks: string[] = []
 for (const entry of libTextEntries) {
-  const content = spawnSync('tar', ['-xzOf', tarball, entry], { encoding: 'utf8' }).stdout ?? ''
+  const read = spawnSync('tar', ['-xzOf', tarball, entry], { encoding: 'utf8', maxBuffer: TAR_READ_MAX_BUFFER })
+  if (read.error !== undefined || read.status !== 0) {
+    coreLeaks.push(`${entry} (tar read failed: ${read.error?.message ?? `exit ${String(read.status)}`})`)
+    continue
+  }
+  const content = read.stdout ?? ''
   if (/(?:from|import|require)\s*\(?\s*['"]cabinet-core(?:\/[^'"]*)?['"]/.test(content)) {
     coreLeaks.push(entry)
   }
@@ -164,11 +170,16 @@ report('lib/ has zero phantom cabinet-core imports', coreLeaks.length === 0,
   coreLeaks.length === 0 ? `${libTextEntries.length} lib file(s) clean` : coreLeaks.join(', '))
 
 const mapEntries = entries.filter(entry => entry.endsWith('.map')).slice(0, 50)
+const mapReadFailures: string[] = []
 const shippedMaps = mapEntries.map((entry) => {
-  const read = spawnSync('tar', ['-xzOf', tarball, entry], { encoding: 'utf8' })
+  const read = spawnSync('tar', ['-xzOf', tarball, entry], { encoding: 'utf8', maxBuffer: TAR_READ_MAX_BUFFER })
+  if (read.error !== undefined || read.status !== 0) {
+    mapReadFailures.push(`${entry} (tar read failed: ${read.error?.message ?? `exit ${String(read.status)}`})`)
+    return { path: entry, text: '' }
+  }
   return { path: entry, text: read.stdout ?? '' }
 })
-const mapProblems = sourcemapLeakProblems(shippedMaps)
+const mapProblems = [...mapReadFailures, ...sourcemapLeakProblems(shippedMaps)]
 report('no shipped map embeds package sources', mapProblems.length === 0,
   mapProblems.length > 0 ? mapProblems.slice(0, 3).join('; ') : `${mapEntries.length} map(s) shipped`)
 
@@ -203,7 +214,9 @@ report('handoff scan', handoff.status === 0,
 
 let packedManifest: PackageManifestShape | undefined
 try {
-  packedManifest = JSON.parse(execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' })) as PackageManifestShape
+  packedManifest = JSON.parse(
+    execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8', maxBuffer: TAR_READ_MAX_BUFFER }),
+  ) as PackageManifestShape
 } catch { /* reported above */ }
 const badPeers = Object.entries(packedManifest?.peerDependencies ?? {})
   .filter(([, range]) => range.startsWith('workspace:') || !/^[\^~]?\d/.test(range))
