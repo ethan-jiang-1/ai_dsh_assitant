@@ -5,7 +5,8 @@
 
 | 条目 | 用途 |
 |---|---|
-| `env.sh` | shell 环境双 home 兜底 |
+| `env.sh` | shell 环境双 home 兜底与默认 `NODE_COMPILE_CACHE` 注入 |
+| `compile-cache.ts` | 项目级 `NODE_COMPILE_CACHE` 统一解析与透传（不预建目录、尊重显式覆写与 `""` 停用） |
 | `dsh.ts` | 唯一 CLI 启动器（注入 `runtime/harness-home`、`runtime/tmp/host/`、proxy 与 overlay `--patch`） |
 | `start.sh` | `pnpm start` 一键 Web 启动（健康实例复用、产物自证、preflight 交接；`--debug` 挂载 `overlays/debug.overlay.yml`） |
 | `prepare.sh` | 构建/补齐 `vendor/dsh` 产物，消费 `vendor-artifacts.ts --stage` 判定阶段完整性并用 `vendor-stamp.ts` 管理钉位内容寻址印记 |

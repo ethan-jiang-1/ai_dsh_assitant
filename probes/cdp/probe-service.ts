@@ -13,6 +13,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { buildNodeCompileCacheEnv } from '../../tools/dev/compile-cache.ts'
 import { chooseLaunchMode } from '../../tools/dev/launch-mode.ts'
 import { readVendorStamp } from '../../tools/dev/vendor-stamp.ts'
 import { sleep } from './probe-utils.ts'
@@ -146,14 +147,14 @@ export async function startProbeService({
   ])
   const service = spawn(process.execPath, spawnArgs, {
     cwd: repoRoot,
-    env: {
+    env: buildNodeCompileCacheEnv({
       ...process.env,
       DSH_HOME: home,
       DSH_AGENTS_HOME: join(home, 'agents-home'),
       DSH_TELEMETRY_DISABLED: '1',
       TSX_TSCONFIG_PATH: join(repoRoot, 'tsconfig.tsx.json'),
       ...extraEnv,
-    },
+    }),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   const pidFile = join(home, pidName)

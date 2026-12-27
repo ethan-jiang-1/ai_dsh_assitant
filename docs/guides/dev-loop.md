@@ -22,7 +22,13 @@
 - **入库**：源码、测试、门禁、现态文档、`_dist/安装手册.md`、`tsconfig.tsx.json`（受 Gate 6 新鲜度守护）；
 - **永不入库（`.gitignore`）**：`packages/dsh-smart-assistant/lib/`、`runtime/`、`node_modules/`、`.env.local`、`*.tgz`、`*.tsbuildinfo`。
 
-## 五、改前 ADR 查验与跨库开发会话边界
+## 五、Node 模块编译缓存与运行时基线
+
+- **CI**：`.github/workflows/ci.yml` 与 `.github/workflows/e2e.yml` 在 `actions/checkout@v4` 后、`pnpm/action-setup@v4` 前将 `NODE_COMPILE_CACHE` 重定向至 `${{ runner.temp }}/node-compile-cache`（不做 `actions/cache` 持久化）；
+- **本地**：仓根 `.envrc`、[`tools/dev/env.sh`](../../tools/dev/env.sh) 与 [`tools/dev/compile-cache.ts`](../../tools/dev/compile-cache.ts) 仅在 `NODE_COMPILE_CACHE` 未定义时补默认 `${XDG_CACHE_HOME:-$HOME/.cache}/node-compile-cache`（不预建目录、不覆写显式设置或 `""` 停用、尊重 `NODE_DISABLE_COMPILE_CACHE`），避免缓存随 `TMPDIR` 碎片化落进 `runtime/tmp/`；
+- **Node 版本**：本地与 CI 统一维持 Node 24.x（取舍与重评条件见 [Node 模块编译缓存落地与 Node 24 维持策略](../../notes/implemented/process/2026-12-27-node-compile-cache-and-node24-policy.md)）。
+
+## 六、改前 ADR 查验与跨库开发会话边界
 
 - **改代码/方案前先过 ADR 三步找法**：顺读受影响域 `docs/` 合同直链的 `notes/implemented/` 与 `notes/rejected/`，扫 `notes/rejected/` 目录与 `_backlog/triggers.md`，必要时在活跃 `notes/` 默认范围检索（仓根 `.rgignore` 自动排除 `notes/archived/` 与 `_backlog/_archive/`）。
 - **跨库开发会话边界**：跨库任务必须在目标仓库对应的 workspace 下开会话，写根由会话创建时的 `header.cwd` 固定；原因与验证证据见 [跨库任务在目标库开会话](../../notes/implemented/process/2026-12-01-cross-repo-audit-workspace-root.md)。

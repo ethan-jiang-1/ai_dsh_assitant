@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applyNodeCompileCacheEnv } from '../../tools/dev/compile-cache.ts'
 import { lowerProcessPriority, typecheckWorkerBudget } from '../test/cpu-budget.ts'
 
 export interface TypecheckProjectResult {
@@ -154,6 +155,7 @@ async function main(): Promise<void> {
   }
 
   lowerProcessPriority()
+  applyNodeCompileCacheEnv(process.env)
   const concurrency = typecheckWorkerBudget()
   const started = Date.now()
   const summary = await runTypecheckProjects(

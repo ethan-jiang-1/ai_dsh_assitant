@@ -177,6 +177,16 @@ export ASSISTANT_PRESETS_DIR="$ASSISTANT_REPO/packages/dsh-smart-assistant/prese
 export DSH_AGENTS_HOME="$DSH_HOME/agents-home"
 export DSH_TELEMETRY_DISABLED="${DSH_TELEMETRY_DISABLED:-1}"
 
+# 项目级 Node 模块编译缓存（Node 22.1+；仅在未显式定义时补默认，绝不覆盖 CI 的 runner.temp
+# 或调用者显式置空停用；不预建目录，写失败由 Node 静默降级以兼容只读沙箱）。
+if [ -z "${NODE_COMPILE_CACHE+x}" ]; then
+  if [ -n "${XDG_CACHE_HOME:-}" ]; then
+    export NODE_COMPILE_CACHE="$XDG_CACHE_HOME/node-compile-cache"
+  elif [ -n "${HOME:-}" ]; then
+    export NODE_COMPILE_CACHE="$HOME/.cache/node-compile-cache"
+  fi
+fi
+
 mkdir -p "$DSH_HOME"
 
 echo "DSH_HOME=$DSH_HOME"

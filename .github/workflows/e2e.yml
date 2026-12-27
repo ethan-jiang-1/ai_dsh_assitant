@@ -41,6 +41,10 @@ jobs:
           fetch-depth: 0
           submodules: true
 
+      # Redirect the Node compile cache off the root partition's /tmp before the first pnpm call.
+      - name: Redirect Node compile cache to runner temp
+        run: echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache" >> "$GITHUB_ENV"
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
 

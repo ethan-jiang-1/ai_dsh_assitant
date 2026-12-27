@@ -9,6 +9,7 @@
  * `checks/eval/run.ts`, `tools/maintenance/probe-gates.ts`, and CDP probes share one source of truth.
  */
 import os from 'node:os'
+import { applyNodeCompileCacheEnv } from '../../tools/dev/compile-cache.ts'
 
 /** Empirical ceiling: 3+ Vitest forks flaked assembled web boot on a loaded 10-core host; 2 passed 953/953. */
 export const MAX_VITEST_WORKERS = 2
@@ -86,6 +87,7 @@ export function applyBudgetedToolEnv(
 ): void {
   if (!env.GOMAXPROCS?.trim()) env.GOMAXPROCS = String(threads)
   if (!env.RAYON_NUM_THREADS?.trim()) env.RAYON_NUM_THREADS = String(threads)
+  applyNodeCompileCacheEnv(env)
 }
 
 /**

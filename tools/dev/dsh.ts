@@ -41,6 +41,7 @@ import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { connect } from 'node:net'
+import { applyNodeCompileCacheEnv } from './compile-cache.ts'
 import { chooseLaunchMode, isPluginSubcommand, resolveSessionCwd } from './launch-mode.ts'
 import { readVendorStamp } from './vendor-stamp.ts'
 
@@ -97,6 +98,7 @@ mkdirSync(hostTmp, { recursive: true })
 process.env.TMPDIR ??= hostTmp
 process.env.TMP ??= hostTmp
 process.env.TEMP ??= hostTmp
+applyNodeCompileCacheEnv(process.env)
 
 // ── 出网代理条件注入（规则见文件头第 4 条）──────────────────────────────────
 const probe = (host: string, port: number): Promise<boolean> => new Promise((resolveProbe) => {

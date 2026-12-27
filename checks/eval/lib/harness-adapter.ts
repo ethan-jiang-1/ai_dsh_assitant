@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlink
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { resolveInheritedCompileCache } from '../../../tools/dev/compile-cache.ts'
 import { Context } from '@deepseek-ai/cordis'
 import Group from '@deepseek-ai/cordis-plugin-group'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -309,6 +310,8 @@ function buildScrubbedEvalEnv({
     DSH_TELEMETRY_DISABLED: '1',
     NO_PROXY: '127.0.0.1,localhost',
   }
+  const compileCache = resolveInheritedCompileCache(process.env)
+  if (compileCache !== undefined && compileCache !== '') env.NODE_COMPILE_CACHE = compileCache
   if (process.env.HTTP_PROXY) env.HTTP_PROXY = process.env.HTTP_PROXY
   if (process.env.HTTPS_PROXY) env.HTTPS_PROXY = process.env.HTTPS_PROXY
   if (liveCreds?.baseURL) {

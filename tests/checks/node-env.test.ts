@@ -18,7 +18,7 @@
  * text, because a correct script nobody sources is the same failure with better code.
  */
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
@@ -171,5 +171,46 @@ describe('Node floor self-heal layer', () => {
     expect(preinstall).toContain('nvm.sh')
     expect(preinstall).toContain('nvm use')
     expect(preinstall).not.toContain('Run nvm use first')
+  })
+
+  it('defaults NODE_COMPILE_CACHE without creating it, prefers XDG, and preserves explicit overrides or opt-out', () => {
+    const root = mkTmpDir('vitest', 'node-env-cache-')
+    const probeCache = (extraEnv: Record<string, string>): RunResult => {
+      const result = spawnSync(
+        '/bin/bash',
+        ['-c', 'set -e; source tools/dev/env.sh >/dev/null; printf "CACHE=<%s>\\n" "${NODE_COMPILE_CACHE-<unset>}"'],
+        {
+          cwd: repoRoot,
+          encoding: 'utf8',
+          env: {
+            HOME: root,
+            PATH: `${realNodeBin}:/usr/bin:/bin`,
+            ASSISTANT_REPO: repoRoot,
+            ...extraEnv,
+          },
+        },
+      )
+      return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
+    }
+
+    const fromHome = probeCache({})
+    expect(fromHome.status).toBe(0)
+    expect(fromHome.stdout).toBe(`CACHE=<${join(root, '.cache', 'node-compile-cache')}>\n`)
+    expect(existsSync(join(root, '.cache', 'node-compile-cache'))).toBe(false)
+
+    const xdgRoot = join(root, 'xdg')
+    const fromXdg = probeCache({ XDG_CACHE_HOME: xdgRoot })
+    expect(fromXdg.status).toBe(0)
+    expect(fromXdg.stdout).toBe(`CACHE=<${join(xdgRoot, 'node-compile-cache')}>\n`)
+    expect(existsSync(join(xdgRoot, 'node-compile-cache'))).toBe(false)
+
+    const ciOverride = join(root, 'runner-temp', 'node-compile-cache')
+    const preserved = probeCache({ NODE_COMPILE_CACHE: ciOverride })
+    expect(preserved.status).toBe(0)
+    expect(preserved.stdout).toBe(`CACHE=<${ciOverride}>\n`)
+
+    const optedOut = probeCache({ NODE_COMPILE_CACHE: '' })
+    expect(optedOut.status).toBe(0)
+    expect(optedOut.stdout).toBe('CACHE=<>\n')
   })
 })

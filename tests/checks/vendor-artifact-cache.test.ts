@@ -177,12 +177,65 @@ export function environmentStepProblems(
   return problems
 }
 
+/** Guard CI `NODE_COMPILE_CACHE` redirection: runner temp, before first pnpm call, never persisted. */
+export function compileCacheWorkflowProblems(label: string, steps: readonly WorkflowStep[]): string[] {
+  const problems: string[] = []
+  const expectedLine = 'NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache'
+  const redirectIndex = steps.findIndex(step => (
+    typeof step.run === 'string'
+    && step.run.includes(expectedLine)
+    && step.run.includes('$GITHUB_ENV')
+  ))
+  if (redirectIndex < 0) {
+    problems.push(`${label}: must redirect NODE_COMPILE_CACHE to \${{ runner.temp }}/node-compile-cache via $GITHUB_ENV`)
+  } else {
+    const checkoutIndex = steps.findIndex(step => step.uses?.startsWith('actions/checkout') === true)
+    const pnpmSetupIndex = steps.findIndex(step => step.uses?.startsWith('pnpm/action-setup') === true)
+    const nodeSetupIndex = steps.findIndex(step => step.uses?.startsWith('actions/setup-node') === true)
+    if (checkoutIndex >= 0 && redirectIndex < checkoutIndex) {
+      problems.push(`${label}: NODE_COMPILE_CACHE redirect must run after actions/checkout`)
+    }
+    if (pnpmSetupIndex >= 0 && redirectIndex >= pnpmSetupIndex) {
+      problems.push(`${label}: NODE_COMPILE_CACHE redirect must run before pnpm/action-setup invokes pnpm`)
+    }
+    if (nodeSetupIndex >= 0 && redirectIndex >= nodeSetupIndex) {
+      problems.push(`${label}: NODE_COMPILE_CACHE redirect must run before actions/setup-node`)
+    }
+  }
+
+  for (const step of steps) {
+    if (typeof step.run === 'string') {
+      for (const match of step.run.matchAll(/NODE_COMPILE_CACHE=([^\s"'`;|&>]+)/gu)) {
+        const target = match[1] ?? ''
+        if (target.includes('/tmp')) {
+          problems.push(`${label}: NODE_COMPILE_CACHE must not point at /tmp (found ${target})`)
+        } else if (!target.startsWith('${{') && !target.startsWith('$') && !target.startsWith('/') && !target.startsWith('~')) {
+          problems.push(`${label}: NODE_COMPILE_CACHE must not point at a workspace-relative path (found ${target})`)
+        }
+      }
+    }
+    if (step.uses?.startsWith('actions/cache') === true) {
+      const cachePath = typeof step.with?.path === 'string' ? step.with.path : ''
+      if (cachePath.includes('node-compile-cache')) {
+        problems.push(`${label}: must not persist node-compile-cache via actions/cache`)
+      }
+    }
+  }
+  return problems
+}
+
 describe('CI vendored build-artifact cache', () => {
   it('keys the artifact cache and pnpm store cache on every input across both ci.yml and e2e.yml', () => {
     for (const file of ['ci.yml', 'e2e.yml'] as const) {
       const steps = workflowSteps(file)
       expect(setupNodeCacheProblems(file, steps)).toEqual([])
       expect(vendorCacheProblems(file, steps)).toEqual([])
+    }
+  })
+
+  it('redirects NODE_COMPILE_CACHE to runner.temp before pnpm setup without actions/cache persistence', () => {
+    for (const file of ['ci.yml', 'e2e.yml'] as const) {
+      expect(compileCacheWorkflowProblems(file, workflowSteps(file))).toEqual([])
     }
   })
 
@@ -284,5 +337,27 @@ describe('CI vendored build-artifact cache', () => {
       { run: 'pnpm check:ci' },
     ]
     expect(environmentStepProblems('ci.yml', reordered, 'pnpm check:ci').join('\n')).toContain('must run after the cache restore')
+  })
+
+  it('negative control: missing, late, /tmp, relative, or cached NODE_COMPILE_CACHE is reported', () => {
+    expect(compileCacheWorkflowProblems('ci.yml', [
+      { uses: 'actions/checkout@v4' },
+      { uses: 'pnpm/action-setup@v4' },
+    ]).join('\n')).toContain('must redirect NODE_COMPILE_CACHE')
+
+    expect(compileCacheWorkflowProblems('ci.yml', [
+      { uses: 'actions/checkout@v4' },
+      { uses: 'pnpm/action-setup@v4' },
+      { run: 'echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache" >> "$GITHUB_ENV"' },
+    ]).join('\n')).toContain('must run before pnpm/action-setup')
+
+    expect(compileCacheWorkflowProblems('ci.yml', [
+      { uses: 'actions/checkout@v4' },
+      { run: 'echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache" >> "$GITHUB_ENV"' },
+      { uses: 'pnpm/action-setup@v4' },
+      { run: 'NODE_COMPILE_CACHE=/tmp/cache node -v' },
+      { run: 'NODE_COMPILE_CACHE=runtime/cache node -v' },
+      { uses: 'actions/cache@v4', with: { path: '${{ runner.temp }}/node-compile-cache' } },
+    ]).join('\n')).toMatch(/must not point at \/tmp[\s\S]*workspace-relative path[\s\S]*must not persist node-compile-cache/)
   })
 })

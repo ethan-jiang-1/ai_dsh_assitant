@@ -4,6 +4,7 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261227-node-compile-cache-adoption.md](261227-node-compile-cache-adoption.md) | 做现在 · 消化 `NODE_COMPILE_CACHE` 落地指导原则（CI `runner.temp` + 本地 `.envrc`/`env.sh`/`compile-cache.ts` 三层不预建不覆写注入 + 负控守卫 + Node 24 策略与 Node 26 触发器）；`typecheck` 5/5、`lint` 0、`dup` 0、`test:checks` 51 文件 437/437、`verify` 17/17、`runtime/tmp` 零缓存复生 · 去向：[Node 模块编译缓存落地与 Node 24 维持策略](../../../notes/implemented/process/2026-12-27-node-compile-cache-and-node24-policy.md) | 2026-12-27 |
 | [261227-health-audit-gap-closure.md](261227-health-audit-gap-closure.md) | 做现在 · 15 维体检 gap 收口：S3 类型/基线清零、S4 M1/M8 结构前提重切、S5 诚实 BLOCKED（不售绿）、S6 复验；`pnpm check` 1691/1691 + verify 17/17；probe:gates 36/36；e2e:release/cdp:journeys/walk 绿 · 去向：none | 2026-12-27 |
 | [261227-bug-batch-remediation.md](261227-bug-batch-remediation.md) | 做现在 · 21 张活跃缺陷（BUG-1098–1120）按共享机制分 5 批修复归档；每批红→绿 + fresh-context 复核补测 PASS；`pnpm check` 1683/1683 + verify 17/17；活跃 bugs 清零 · 去向：none | 2026-12-27 |
 | [261227-ui-e2e-story-exploration.md](261227-ui-e2e-story-exploration.md) | 做现在 · Story Charter E2E 探索：9 条 charter、20 张 P1 + 1 张 P2 真缺陷全部经 remediation 修复归档；J1–J12 12/12、walk:dirty green；研究结论随题归档 · 去向：none | 2026-12-27 |

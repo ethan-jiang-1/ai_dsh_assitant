@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveInheritedCompileCache } from '../../tools/dev/compile-cache.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
 
 export interface PackageManifestJson {
@@ -192,6 +193,7 @@ export function createIsolatedSmokeSandbox(purpose: string, prefix = 'run-'): Is
   mkdirSync(home, { recursive: true })
   mkdirSync(workspace, { recursive: true })
   mkdirSync(tmp, { recursive: true })
+  const compileCache = resolveInheritedCompileCache(process.env)
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
@@ -201,6 +203,7 @@ export function createIsolatedSmokeSandbox(purpose: string, prefix = 'run-'): Is
     // Corepack's pnpm cache is a tool cache, not user data. Point it at the caller's cache so a
     // clean HOME does not need the registry on every install smoke.
     COREPACK_HOME: process.env.COREPACK_HOME ?? join(homedir(), '.cache', 'node', 'corepack'),
+    ...(compileCache !== undefined ? { NODE_COMPILE_CACHE: compileCache } : {}),
   }
   return { root, home, dshHome, agents, workspace, tmp, env }
 }
