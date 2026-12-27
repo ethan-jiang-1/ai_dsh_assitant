@@ -14,14 +14,21 @@
  *
  * @module src/core/roster/portability
  */
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
 import { resolveCanonicalSync, type ExternalRootBoundaries } from '../ifc/paths.ts'
 import { discoverKnowledgeDirectory, hasUnknownKnowledgeEnum } from '../knowledge/catalog.ts'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
-import { parseYamlDocument } from '../safety/parse.ts'
-import { corrupt, ok, readValueOrAbsent, type ReadResult } from '../safety/result.ts'
+import {
+  SafeBoundaryFs,
+  ensureWorkspaceDirectory,
+  openExistingBoundaryOrAbsent,
+  openFileParentBoundary,
+  openRealDirectoryBoundary,
+  statBoundaryPath,
+  writeBoundedTextOrThrow,
+} from '../safety/fs.ts'
+import { asRelativePath, type RelativePath } from '../safety/paths.ts'
+import { corrupt, describeFailure, ok, readValueOrAbsent, type ReadResult } from '../safety/result.ts'
 import {
   compilePackDirectory,
   loadEffectiveCabinetManifest,
@@ -104,22 +111,30 @@ function copySafeTree(
   written: string[],
   excludedDirs: ReadonlySet<string> = new Set(),
 ): void {
-  const rootSt = lstatSync(srcDir, { throwIfNoEntry: false })
-  if (rootSt === undefined || rootSt.isSymbolicLink() || !rootSt.isDirectory()) return
-  for (const name of readdirSync(srcDir).sort()) {
-    if (name.startsWith('.')) continue
-    const src = join(srcDir, name)
+  const opened = openRealDirectoryBoundary(srcDir, 'seat package source directory')
+  if (opened.kind === 'absent' || opened.kind === 'escaped') return
+  if (opened.kind !== 'ok') throw new Error(describeFailure(opened) ?? `cannot open seat package source directory ${srcDir}`)
+  const listed = opened.value.listEntries()
+  if (listed.kind !== 'ok') throw new Error(describeFailure(listed) ?? `cannot list seat package source directory ${srcDir}`)
+  for (const entry of [...listed.value].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    if (entry.name.startsWith('.')) continue
+    const src = join(srcDir, entry.name)
     if (excludedDirs.has(normExcludedKey(src))) continue
-    const dst = join(dstDir, name)
-    const st = lstatSync(src, { throwIfNoEntry: false })
-    if (st === undefined || st.isSymbolicLink()) continue
-    const rel = `${relPrefix}/${name}`
-    if (st.isDirectory()) {
+    const dst = join(dstDir, entry.name)
+    const rel = `${relPrefix}/${entry.name}`
+    if (entry.kind === 'symlink' || entry.kind === 'other') continue
+    if (entry.kind === 'directory') {
       copySafeTree(src, dst, rel, written, excludedDirs)
-    } else if (st.isFile()) {
+    } else {
       if (written.includes(rel)) continue
-      mkdirSync(dirname(dst), { recursive: true })
-      copyFileSync(src, dst)
+      const relName = asRelativePath(entry.name)
+      if (relName.kind !== 'ok') throw new Error(relName.reason)
+      const bytes = opened.value.readBytes(relName.value)
+      if (bytes.kind !== 'ok') throw new Error(describeFailure(bytes) ?? `cannot read ${src}`)
+      const dest = openFileParentBoundary(dst, 'seat package destination', { createParent: true })
+      if (dest.kind !== 'ok') throw new Error(describeFailure(dest) ?? `cannot prepare ${dst}`)
+      const wrote = dest.value.boundary.writeBytesSync(dest.value.rel, bytes.value, { mode: entry.mode })
+      if (wrote.kind !== 'ok') throw new Error(describeFailure(wrote) ?? `cannot write ${dst}`)
       written.push(rel)
     }
   }
@@ -137,39 +152,36 @@ function findUnsafeNestedKnowledgeDirs(rootDir: string): Set<string> {
       excluded.add(normExcludedKey(dir))
       return
     }
-    const dirSt = lstatSync(dir, { throwIfNoEntry: false })
-    if (dirSt === undefined || dirSt.isSymbolicLink() || !dirSt.isDirectory()) return
-    for (const name of readdirSync(dir).sort()) {
-      if (name.startsWith('.')) continue
-      const child = join(dir, name)
-      const st = lstatSync(child, { throwIfNoEntry: false })
-      if (st === undefined || st.isSymbolicLink() || !st.isDirectory()) continue
-      const nestedIndex = join(child, 'index.yaml')
-      const idxSt = lstatSync(nestedIndex, { throwIfNoEntry: false })
-      if (idxSt !== undefined) {
-        if (idxSt.isSymbolicLink() || !idxSt.isFile()) {
+    const opened = openRealDirectoryBoundary(dir, 'knowledge directory')
+    if (opened.kind === 'absent' || opened.kind === 'escaped') return
+    if (opened.kind !== 'ok') throw new Error(describeFailure(opened) ?? `cannot open knowledge directory ${dir}`)
+    const listed = opened.value.listEntries()
+    if (listed.kind !== 'ok') throw new Error(describeFailure(listed) ?? `cannot list knowledge directory ${dir}`)
+    for (const entry of [...listed.value].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      if (entry.name.startsWith('.') || entry.kind !== 'directory') continue
+      const child = join(dir, entry.name)
+      const nestedRel = asRelativePath(`${entry.name}/index.yaml`)
+      if (nestedRel.kind !== 'ok') continue
+      const idxStat = opened.value.statEntry(nestedRel.value)
+      if (idxStat.kind !== 'absent') {
+        if (idxStat.kind !== 'ok' || idxStat.value.kind !== 'file') {
           excluded.add(normExcludedKey(child))
           continue
         }
-        try {
-          const parsed = parseYamlDocument<unknown>(readFileSync(nestedIndex, 'utf8'), (v): v is unknown => v !== undefined)
-          if (parsed.kind !== 'ok' || parsed.value === null || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
-            excluded.add(normExcludedKey(child))
-            continue
-          }
-          const rec = parsed.value as Record<string, unknown>
-          const badShape = Object.hasOwn(rec, 'collections') && !Array.isArray(rec.collections)
-          const badTopEnum = hasUnknownKnowledgeEnum(rec)
-          const topConf = rec.classification === 'confidential'
-          const nestedColsUnsafe = Array.isArray(rec.collections) && rec.collections.some((c) => {
-            if (c === null || typeof c !== 'object' || Array.isArray(c)) return true
-            return hasUnknownKnowledgeEnum(c) || (c as Record<string, unknown>).classification === 'confidential'
-          })
-          if (badShape || badTopEnum || topConf || nestedColsUnsafe) {
-            excluded.add(normExcludedKey(child))
-            continue
-          }
-        } catch {
+        const parsed = opened.value.readYaml<unknown>(nestedRel.value, (v): v is unknown => v !== undefined)
+        if (parsed.kind !== 'ok' || parsed.value === null || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
+          excluded.add(normExcludedKey(child))
+          continue
+        }
+        const rec = parsed.value as Record<string, unknown>
+        const badShape = Object.hasOwn(rec, 'collections') && !Array.isArray(rec.collections)
+        const badTopEnum = hasUnknownKnowledgeEnum(rec)
+        const topConf = rec.classification === 'confidential'
+        const nestedColsUnsafe = Array.isArray(rec.collections) && rec.collections.some((c) => {
+          if (c === null || typeof c !== 'object' || Array.isArray(c)) return true
+          return hasUnknownKnowledgeEnum(c) || (c as Record<string, unknown>).classification === 'confidential'
+        })
+        if (badShape || badTopEnum || topConf || nestedColsUnsafe) {
           excluded.add(normExcludedKey(child))
           continue
         }
@@ -184,16 +196,18 @@ function findUnsafeNestedKnowledgeDirs(rootDir: string): Set<string> {
 function validateNoSymlinksOrForbiddenFiles(rootDir: string): string | undefined {
   const walk = (dir: string, depth: number): string | undefined => {
     if (depth > 8) return 'package directory nesting exceeds safety limit (8 levels)'
-    for (const name of readdirSync(dir).sort()) {
-      const full = join(dir, name)
-      const st = lstatSync(full, { throwIfNoEntry: false })
-      if (st === undefined) continue
-      if (st.isSymbolicLink()) return `refusing symlink inside seat package: "${relative(rootDir, full)}"`
-      if (name.toLowerCase() === 'memory.md') {
+    const opened = SafeBoundaryFs.open({ root: dir, label: 'seat package directory' })
+    if (opened.kind !== 'ok') return `cannot inspect seat package directory "${dir}"`
+    const listed = opened.value.listEntries()
+    if (listed.kind !== 'ok') return `cannot inspect seat package directory "${dir}"`
+    for (const entry of [...listed.value].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const full = join(dir, entry.name)
+      if (entry.kind === 'symlink') return `refusing symlink inside seat package: "${relative(rootDir, full)}"`
+      if (entry.name.toLowerCase() === 'memory.md') {
         return `seat package must not carry private MEMORY.md ("${relative(rootDir, full)}")`
       }
-      if (st.isDirectory()) {
-        if (name === 'topics') return 'seat package must not carry private topics/ directory'
+      if (entry.kind === 'directory') {
+        if (entry.name === 'topics') return 'seat package must not carry private topics/ directory'
         const nested = walk(full, depth + 1)
         if (nested !== undefined) return nested
       }
@@ -262,12 +276,15 @@ export function exportSeatPackage(options: {
   ]
   // BUG-979: refuse symlinked or non-regular knowledge/index.yaml BEFORE creating outDir so a
   // refused export never leaks external file contents or leaves a partial package directory behind.
+  const dataOpened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  if (dataOpened.kind !== 'ok') return dataOpened
+  const dataFs = dataOpened.value
   if (options.includePublicKnowledge !== false) {
     const rawKbDir = resolve(join(dataDir, 'advisors', source.id, 'knowledge'))
     const kbBasePre = resolveCanonicalSync(rawKbDir, dataDir)
     const rootIndexPre = join(kbBasePre, 'index.yaml')
-    const rootIdxSt = lstatSync(rootIndexPre, { throwIfNoEntry: false })
-    if (rootIdxSt !== undefined && (rootIdxSt.isSymbolicLink() || !rootIdxSt.isFile())) {
+    const rootIdxStat = statBoundaryPath(rootIndexPre, 'knowledge index')
+    if (rootIdxStat.kind !== 'absent' && (rootIdxStat.kind !== 'ok' || rootIdxStat.value.kind !== 'file')) {
       return corrupt(`refusing to export symlink or non-regular knowledge/index.yaml for seat "${source.id}"`)
     }
   }
@@ -275,26 +292,44 @@ export function exportSeatPackage(options: {
   // BUG-868: exporting into a reused directory used to merge stale files (another seat's
   // private skill could remain after `seat-package.yaml` was rewritten for this seat). Require
   // an absent or empty directory instead of silently merging package-owned trees.
-  if (existsSync(outDir)) {
-    const st = lstatSync(outDir)
-    if (!st.isDirectory() || st.isSymbolicLink()) return corrupt(`export directory is not a plain directory: "${outDir}"`)
-    if (readdirSync(outDir).length > 0) {
+  const outPre = openExistingBoundaryOrAbsent(outDir, 'export directory')
+  if (outPre.kind === 'ok') {
+    const outPreListed = outPre.value.listEntries()
+    if (outPreListed.kind !== 'ok' || outPreListed.value.length > 0) {
       return corrupt(`export directory must be empty (got existing files in "${outDir}"); choose a new or empty directory`)
     }
+  } else if (outPre.kind !== 'absent') {
+    return corrupt(`export directory is not a plain directory: "${outDir}"`)
   }
-  mkdirSync(outDir, { recursive: true })
+  const ensuredOut = ensureWorkspaceDirectory(outDir)
+  if (ensuredOut.kind !== 'ok') throw new Error(describeFailure(ensuredOut) ?? `cannot prepare export directory ${outDir}`)
+  const outOpened = SafeBoundaryFs.open({ root: ensuredOut.value, label: 'export directory' })
+  if (outOpened.kind !== 'ok') throw new Error(describeFailure(outOpened) ?? `cannot open export directory ${outDir}`)
+  const outFs = outOpened.value
   const written: string[] = []
+  const writeOut = (rel: string, content: string): void => {
+    const relPath = asRelativePath(rel)
+    if (relPath.kind !== 'ok') throw new Error(relPath.reason)
+    const wrote = outFs.writeTextSync(relPath.value, content)
+    if (wrote.kind !== 'ok') throw new Error(describeFailure(wrote) ?? `cannot write ${rel}`)
+  }
 
   // Write seat.yaml (declarative, sanitized)
-  atomicWriteFileSync(join(outDir, SEAT_MANIFEST_FILE), serializeSeatYaml(portableSeat, seatRoutines))
+  writeOut(SEAT_MANIFEST_FILE, serializeSeatYaml(portableSeat, seatRoutines))
   written.push(SEAT_MANIFEST_FILE)
 
   // Copy SOUL.md (or generate crisp fallback)
   const soulSrc = join(dataDir, 'advisors', source.id, 'SOUL.md')
-  const soulText = existsSync(soulSrc) && !lstatSync(soulSrc).isSymbolicLink()
-    ? readFileSync(soulSrc, 'utf8')
-    : `# ${portableSeat.displayName}\n\n${portableSeat.roleSummary}\n`
-  atomicWriteFileSync(join(outDir, 'SOUL.md'), soulText)
+  let soulText = `# ${portableSeat.displayName}\n\n${portableSeat.roleSummary}\n`
+  const soulRel = asRelativePath(`advisors/${source.id}/SOUL.md`)
+  if (soulRel.kind === 'ok') {
+    const soulRead = dataFs.readText(soulRel.value)
+    if (soulRead.kind === 'ok') soulText = soulRead.value
+    else if (soulRead.kind !== 'absent' && soulRead.kind !== 'escaped') {
+      throw new Error(describeFailure(soulRead) ?? `cannot read ${soulSrc}`)
+    }
+  }
+  writeOut('SOUL.md', soulText)
   written.push('SOUL.md')
 
   // Optional seat-private skills/
@@ -329,11 +364,11 @@ export function exportSeatPackage(options: {
       // Copy root index.yaml only after at least one non-excluded collection file is exported
       // (avoid dangling knowledge/index.yaml with includesKnowledge: true when all subtrees are excluded).
       const rootIndex = join(kbBase, 'index.yaml')
-      const rootIndexSt = lstatSync(rootIndex, { throwIfNoEntry: false })
-      if (rootIndexSt !== undefined && (rootIndexSt.isSymbolicLink() || !rootIndexSt.isFile())) {
+      const rootIndexStat = statBoundaryPath(rootIndex, 'knowledge index')
+      if (rootIndexStat.kind !== 'absent' && (rootIndexStat.kind !== 'ok' || rootIndexStat.value.kind !== 'file')) {
         return corrupt(`refusing to export symlink or non-regular knowledge/index.yaml for seat "${source.id}"`)
       }
-      const hasRootIndex = rootIndexSt !== undefined
+      const hasRootIndex = rootIndexStat.kind !== 'absent'
       const copyExcluded = hasRootIndex
         ? new Set([...excludedDirs, normExcludedKey(rootIndex)])
         : excludedDirs
@@ -348,9 +383,14 @@ export function exportSeatPackage(options: {
       }
       if (written.length > beforeKb) {
         if (hasRootIndex && !written.includes('knowledge/index.yaml')) {
-          const indexDest = join(outDir, 'knowledge', 'index.yaml')
-          mkdirSync(dirname(indexDest), { recursive: true })
-          copyFileSync(rootIndex, indexDest)
+          const indexRel = asRelativePath('knowledge/index.yaml')
+          if (indexRel.kind !== 'ok') throw new Error(indexRel.reason)
+          const indexOpened = openFileParentBoundary(rootIndex, 'knowledge index')
+          if (indexOpened.kind !== 'ok') throw new Error(describeFailure(indexOpened) ?? 'cannot read knowledge/index.yaml')
+          const indexBytes = indexOpened.value.boundary.readBytes(indexOpened.value.rel)
+          if (indexBytes.kind !== 'ok') throw new Error(describeFailure(indexBytes) ?? 'cannot read knowledge/index.yaml')
+          const wroteIndex = outFs.writeBytesSync(indexRel.value, indexBytes.value, { mode: rootIndexStat.value.mode })
+          if (wroteIndex.kind !== 'ok') throw new Error(describeFailure(wroteIndex) ?? 'cannot write knowledge/index.yaml')
           written.push('knowledge/index.yaml')
         }
         includesKnowledge = true
@@ -369,7 +409,7 @@ export function exportSeatPackage(options: {
     includesKnowledge,
     strippedFields,
   }
-  atomicWriteFileSync(join(outDir, SEAT_PACKAGE_MANIFEST_FILE), stringifyYaml(pkgManifest))
+  writeOut(SEAT_PACKAGE_MANIFEST_FILE, stringifyYaml(pkgManifest))
   written.unshift(SEAT_PACKAGE_MANIFEST_FILE)
 
   return ok({ outDir, manifest: pkgManifest, files: written })
@@ -388,13 +428,17 @@ export function importSeatPackage(options: {
 }): ReadResult<ImportSeatPackageResult> {
   const dataDir = resolve(options.dataDir)
   const packageDir = resolve(options.packageDir)
-  if (!existsSync(packageDir)) return corrupt(`seat package directory does not exist: "${packageDir}"`)
+  const pkgOpened = openExistingBoundaryOrAbsent(packageDir, 'seat package directory')
+  if (pkgOpened.kind !== 'ok') return corrupt(`seat package directory does not exist: "${packageDir}"`)
+  const pkgFs = pkgOpened.value
   const safetyErr = validateNoSymlinksOrForbiddenFiles(packageDir)
   if (safetyErr !== undefined) return corrupt(safetyErr)
 
-  const seatYamlPath = join(packageDir, SEAT_MANIFEST_FILE)
-  if (!existsSync(seatYamlPath)) return corrupt(`seat package missing ${SEAT_MANIFEST_FILE}`)
-  const rawYaml = parseYamlDocument<unknown>(readFileSync(seatYamlPath, 'utf8'), (v): v is unknown => v !== undefined)
+  const seatRel = asRelativePath(SEAT_MANIFEST_FILE)
+  if (seatRel.kind !== 'ok') return corrupt(`seat package missing ${SEAT_MANIFEST_FILE}`)
+  const seatStat = pkgFs.statEntry(seatRel.value)
+  if (seatStat.kind !== 'ok' || seatStat.value.kind !== 'file') return corrupt(`seat package missing ${SEAT_MANIFEST_FILE}`)
+  const rawYaml = pkgFs.readYaml<unknown>(seatRel.value, (v): v is unknown => v !== undefined)
   if (rawYaml.kind !== 'ok') return rawYaml
   if (rawYaml.value === null || typeof rawYaml.value !== 'object' || Array.isArray(rawYaml.value)) {
     return corrupt(`${SEAT_MANIFEST_FILE} must be a YAML mapping`)
@@ -485,6 +529,9 @@ export function importSeatPackage(options: {
   const validated = validateCabinetManifest(candidate, options.boundaries)
   if (validated.kind !== 'ok') return validated
 
+  const dataOpened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (dataOpened.kind !== 'ok') return dataOpened
+  const dataFs = dataOpened.value
   const advisorsRoot = join(dataDir, 'advisors')
   const advisorDir = join(advisorsRoot, targetId)
   // BUG-925: refuse symlinked `advisors/`, `advisors/<targetId>/`, or destination `skills/`/`knowledge/`
@@ -495,42 +542,44 @@ export function importSeatPackage(options: {
     join(advisorDir, 'skills'),
     join(advisorDir, 'knowledge'),
   ]) {
-    try {
-      if (lstatSync(checkPath).isSymbolicLink()) {
-        return corrupt(`refusing to import into symlinked directory "${checkPath}"`)
-      }
-    } catch (err) {
-      if ((err as { code?: string }).code !== 'ENOENT') {
-        return corrupt(`cannot inspect target directory "${checkPath}": ${err instanceof Error ? err.message : String(err)}`)
-      }
+    const rel = asRelativePath(relative(dataDir, checkPath).replaceAll('\\', '/'))
+    if (rel.kind !== 'ok') return corrupt(`cannot inspect target directory "${checkPath}"`)
+    const stat = dataFs.statEntry(rel.value)
+    if (stat.kind === 'ok') {
+      if (stat.value.kind === 'symlink') return corrupt(`refusing to import into symlinked directory "${checkPath}"`)
+    } else if (stat.kind !== 'absent') {
+      return corrupt(`cannot inspect target directory "${checkPath}": ${describeFailure(stat) ?? stat.kind}`)
     }
   }
   for (const existingName of [SEAT_MANIFEST_FILE, 'SOUL.md', 'MEMORY.md']) {
     const existingPath = join(advisorDir, existingName)
-    try {
-      lstatSync(existingPath)
-      return corrupt(`refusing to overwrite existing "${existingPath}" during seat import`)
-    } catch (err) {
-      if ((err as { code?: string }).code !== 'ENOENT') {
-        return corrupt(`cannot inspect target file "${existingPath}": ${err instanceof Error ? err.message : String(err)}`)
-      }
+    const rel = asRelativePath(relative(dataDir, existingPath).replaceAll('\\', '/'))
+    if (rel.kind !== 'ok') return corrupt(`cannot inspect target file "${existingPath}"`)
+    const stat = dataFs.statEntry(rel.value)
+    if (stat.kind === 'ok') return corrupt(`refusing to overwrite existing "${existingPath}" during seat import`)
+    if (stat.kind !== 'absent') {
+      return corrupt(`cannot inspect target file "${existingPath}": ${describeFailure(stat) ?? stat.kind}`)
     }
   }
-  mkdirSync(advisorDir, { recursive: true })
+  const ensuredAdvisor = ensureWorkspaceDirectory(advisorDir)
+  if (ensuredAdvisor.kind !== 'ok') throw new Error(describeFailure(ensuredAdvisor) ?? `cannot prepare ${advisorDir}`)
   const written: string[] = []
   const importedRoutines = parsed.value.routines.map(r => ({ ...r, seatId: targetId, enabled: false }))
 
-  atomicWriteFileSync(join(advisorDir, SEAT_MANIFEST_FILE), serializeSeatYaml(importedSeat, importedRoutines))
+  writeBoundedTextOrThrow(dataDir, `advisors/${targetId}/${SEAT_MANIFEST_FILE}`, serializeSeatYaml(importedSeat, importedRoutines))
   written.push(`advisors/${targetId}/${SEAT_MANIFEST_FILE}`)
 
-  const soulSrc = join(packageDir, 'SOUL.md')
-  const soulText = existsSync(soulSrc)
-    ? readFileSync(soulSrc, 'utf8')
-    : `# ${importedSeat.displayName}\n\n${importedSeat.roleSummary}\n`
-  atomicWriteFileSync(join(advisorDir, 'SOUL.md'), soulText)
+  const soulRel = asRelativePath('SOUL.md')
+  let soulText = `# ${importedSeat.displayName}\n\n${importedSeat.roleSummary}\n`
+  if (soulRel.kind === 'ok') {
+    const soulRead = pkgFs.readText(soulRel.value)
+    if (soulRead.kind === 'ok') soulText = soulRead.value
+    else if (soulRead.kind !== 'absent') return corrupt(`cannot read seat package SOUL.md: ${describeFailure(soulRead) ?? soulRead.kind}`)
+  }
+  writeBoundedTextOrThrow(dataDir, `advisors/${targetId}/SOUL.md`, soulText)
   written.push(`advisors/${targetId}/SOUL.md`)
 
-  atomicWriteFileSync(join(advisorDir, 'MEMORY.md'), `# ${importedSeat.displayName} — Memory\n`)
+  writeBoundedTextOrThrow(dataDir, `advisors/${targetId}/MEMORY.md`, `# ${importedSeat.displayName} — Memory\n`)
   written.push(`advisors/${targetId}/MEMORY.md`)
 
   copySafeTree(join(packageDir, 'skills'), join(advisorDir, 'skills'), `advisors/${targetId}/skills`, written)
@@ -539,8 +588,14 @@ export function importSeatPackage(options: {
   saveCabinetManifest(dataDir, validated.value, loaded.value.revision, options.boundaries)
   if (connectedToPrimary && primary !== undefined) {
     const updatedPrimary = nextSeats.find(s => s.id === primary.id)
-    if (updatedPrimary !== undefined && existsSync(join(dataDir, 'advisors', primary.id, SEAT_MANIFEST_FILE))) {
-      writeSeatYaml(dataDir, updatedPrimary)
+    const primaryManifestRel = asRelativePath(`advisors/${primary.id}/${SEAT_MANIFEST_FILE}`)
+    if (
+      updatedPrimary !== undefined
+      && primaryManifestRel.kind === 'ok'
+      && dataFs.statEntry(primaryManifestRel.value).kind === 'ok'
+    ) {
+      // writeSeatYaml still uses raw lstat and refuses a symlinked root; pass the realpath root.
+      writeSeatYaml(dataFs.root, updatedPrimary)
     }
   }
 
@@ -572,18 +627,28 @@ export function importSeatPackage(options: {
 
 function collectPackFiles(packDir: string): ReadonlyMap<string, Buffer> {
   const files = new Map<string, Buffer>()
-  const walk = (dir: string): void => {
-    for (const name of readdirSync(dir).sort()) {
-      const full = join(dir, name)
-      const st = lstatSync(full, { throwIfNoEntry: false })
-      if (st === undefined || st.isSymbolicLink()) continue
-      const rel = relative(packDir, full).replaceAll('\\', '/')
-      if (rel === 'desk' || rel.startsWith('desk/')) continue
-      if (st.isDirectory()) walk(full)
-      else if (st.isFile()) files.set(rel, readFileSync(full))
+  const opened = SafeBoundaryFs.open({ root: packDir, label: 'pack directory' })
+  if (opened.kind !== 'ok') throw new Error(describeFailure(opened) ?? `cannot open pack directory ${packDir}`)
+  const fs = opened.value
+  const walk = (rel: RelativePath | undefined): void => {
+    const listed = rel === undefined ? fs.listEntries() : fs.listEntries(rel)
+    if (listed.kind !== 'ok') throw new Error(describeFailure(listed) ?? `cannot list pack directory ${packDir}`)
+    for (const entry of [...listed.value].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const relPath = rel === undefined ? entry.name : `${rel}/${entry.name}`
+      if (relPath === 'desk' || relPath.startsWith('desk/')) continue
+      if (entry.kind === 'symlink' || entry.kind === 'other') continue
+      const child = asRelativePath(relPath)
+      if (child.kind !== 'ok') continue
+      if (entry.kind === 'directory') {
+        walk(child.value)
+      } else {
+        const buf = fs.readBytes(child.value)
+        if (buf.kind !== 'ok') throw new Error(describeFailure(buf) ?? `cannot read pack file ${relPath}`)
+        files.set(relPath, buf.value)
+      }
     }
   }
-  walk(packDir)
+  walk(undefined)
   return files
 }
 
@@ -602,11 +667,20 @@ export function planPackUpgrade(options: {
 
   const lockPath = join(dataDir, PACK_LOCK_FILE)
   let lockEntries: PackLockFile['entries'] = {}
-  if (existsSync(lockPath)) {
-    try {
-      const parsed = JSON.parse(readFileSync(lockPath, 'utf8')) as Partial<PackLockFile>
-      if (parsed.entries && typeof parsed.entries === 'object') lockEntries = parsed.entries
-    } catch {
+  const dataOpened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  let dataFs: SafeBoundaryFs | undefined
+  if (dataOpened.kind === 'ok') dataFs = dataOpened.value
+  const lockRel = asRelativePath(PACK_LOCK_FILE)
+  if (dataFs !== undefined && lockRel.kind === 'ok') {
+    const lockRead = dataFs.readText(lockRel.value)
+    if (lockRead.kind === 'ok') {
+      try {
+        const parsed = JSON.parse(lockRead.value) as Partial<PackLockFile>
+        if (parsed.entries && typeof parsed.entries === 'object') lockEntries = parsed.entries
+      } catch {
+        return corrupt(`invalid ${PACK_LOCK_FILE} at "${lockPath}"`)
+      }
+    } else if (lockRead.kind !== 'absent') {
       return corrupt(`invalid ${PACK_LOCK_FILE} at "${lockPath}"`)
     }
   }
@@ -642,7 +716,12 @@ export function planPackUpgrade(options: {
     const seatMatch = /^advisors\/([^/]+)\//u.exec(relPath)
     const seatId = seatMatch?.[1]
     const localPath = join(dataDir, relPath)
-    const localExists = existsSync(localPath) && !lstatSync(localPath).isSymbolicLink()
+    const localRel = asRelativePath(relPath)
+    let localExists = false
+    if (dataFs !== undefined && localRel.kind === 'ok') {
+      const localStat = dataFs.statEntry(localRel.value)
+      localExists = localStat.kind === 'ok' && localStat.value.kind !== 'symlink'
+    }
 
     let action: PackUpgradeAction
     let reason: string
@@ -659,7 +738,13 @@ export function planPackUpgrade(options: {
         reason = 'New upstream blueprint file ready to add.'
       }
     } else {
-      const localSha = sha256Hex(readFileSync(localPath))
+      let localBytes: Buffer | undefined
+      if (dataFs !== undefined && localRel.kind === 'ok') {
+        const read = dataFs.readBytes(localRel.value)
+        if (read.kind === 'ok') localBytes = read.value
+      }
+      if (localBytes === undefined) return corrupt(`cannot read local pack file "${localPath}"`)
+      const localSha = sha256Hex(localBytes)
       if (localSha === upstreamSha) {
         action = 'unchanged'
         reason = 'Local file matches upstream blueprint.'

@@ -291,6 +291,16 @@ describe('P4 Portable Seat Export/Import & 3-Way Pack Upgrade Diff', () => {
     expect(existsSync(join(outDir, 'knowledge', 'secret-sub', 'index.yaml'))).toBe(false)
     expect(res.value.files.filter(f => f === 'knowledge/index.yaml')).toHaveLength(1)
 
+    // A fresh export directory whose parent segment is a symlink (e.g. macOS /tmp) is valid.
+    const outParentReal = join(root, 'out-parent-real')
+    const outParentLink = join(root, 'out-parent-link')
+    mkdirSync(outParentReal, { recursive: true })
+    symlinkSync(outParentReal, outParentLink)
+    const viaParentLink = exportSeatPackage({
+      dataDir: realHome, seatId: 'alpha', outDir: join(outParentLink, 'out-pkg-link'),
+    })
+    expect(viaParentLink.kind).toBe('ok')
+
     // Unknown/wrong-case nested enums & malformed collections[] must also be excluded
     const badEnumSub = join(kbDir, 'bad-enum-sub')
     const badColsSub = join(kbDir, 'bad-cols-sub')

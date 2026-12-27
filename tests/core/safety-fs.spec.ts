@@ -2,7 +2,7 @@
  * Salvaged safety substrate tests over `cabinet-core`: five-state results, branded relative paths,
  * JSON/YAML strict parsing, atomic writes, and symlink-resistant `SafeBoundaryFs`.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -228,5 +228,22 @@ describe('cabinet-core SafeBoundaryFs', () => {
     expect(expectKind(statBoundaryPath(join(root, 'note.txt'), 'probe'), 'ok').value.kind).toBe('file')
     expect(expectKind(statBoundaryPath(join(root, 'linked.txt'), 'probe'), 'ok').value.kind).toBe('symlink')
     expect(statBoundaryPath(join(root, 'missing.txt'), 'probe')).toEqual(ABSENT)
+  })
+
+  it('resolves contained paths without following symlinks and writes raw bytes with a mode', () => {
+    const root = temp('safety-resolve-')
+    const outside = temp('safety-resolve-out-')
+    mkdirSync(join(root, 'dir'))
+    writeFileSync(join(outside, 'secret.md'), 'secret', 'utf8')
+    symlinkSync(outside, join(root, 'link'))
+    const fs = openRoot(root)
+    expect(expectKind(fs.resolveContainedPath(relative('dir/new/deep.md')), 'ok').value)
+      .toBe(join(root, 'dir', 'new', 'deep.md'))
+    expect(expectKind(fs.resolveContainedPath(relative('link/secret.md')), 'escaped').kind).toBe('escaped')
+    expect(fs.writeBytesSync(relative('dir/data.bin'), new Uint8Array([0, 1, 2, 255]), { mode: 0o640 }))
+      .toEqual({ kind: 'ok', value: undefined })
+    expect(Array.from(readFileSync(join(root, 'dir', 'data.bin')))).toEqual([0, 1, 2, 255])
+    expect(statSync(join(root, 'dir', 'data.bin')).mode & 0o777).toBe(0o640)
+    expect(expectKind(fs.writeBytesSync(relative('link/escape.bin'), new Uint8Array([1])), 'escaped').kind).toBe('escaped')
   })
 })

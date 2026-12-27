@@ -18,7 +18,6 @@
  * @module src/core/growth/proposals
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, extname, join, basename, resolve, sep } from 'node:path'
 import { Document, parse as parseYaml, Scalar, stringify as stringifyYaml } from 'yaml'
 import {
@@ -29,10 +28,15 @@ import {
   revertMemoryBullet,
   stripInvisibleMemoryChars,
 } from '../brain/proposals.ts'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
-import { assertLedgerWritableOrQuarantine, openExistingBoundaryOrAbsent, SafeBoundaryFs } from '../safety/fs.ts'
+import {
+  assertLedgerWritableOrQuarantine,
+  ensureWorkspaceDirectory,
+  openExistingBoundaryOrAbsent,
+  SafeBoundaryFs,
+  writeBoundedTextOrThrow,
+} from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
-import { ok, type ReadResult } from '../safety/result.ts'
+import { describeFailure, ok, type ReadResult } from '../safety/result.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
 import type { CabinetPresetId } from '../roster/types.ts'
 import type {
@@ -238,19 +242,18 @@ export function normalizeKnowledgeDocStem(fileName: string): string {
  * (ignoring dot-prefixed entries such as `.archive/` and `index.yaml`).
  */
 export function findSupersededKnowledgeFile(targetDir: string, incomingFileName: string): string | undefined {
-  if (!existsSync(targetDir)) return undefined
+  const opened = SafeBoundaryFs.open({ root: targetDir, label: 'knowledge target directory' })
+  // fail-open-ok: read-only lookup; no older version when dir missing/unusable | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (opened.kind !== 'ok') return undefined
+  const listed = opened.value.listEntries()
+  // fail-open-ok: read-only lookup; no older version when dir unreadable | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (listed.kind !== 'ok') return undefined
   const incomingBase = basename(incomingFileName)
   const incomingNorm = normalizeKnowledgeDocStem(incomingBase)
   if (incomingNorm.length < 2) return undefined
-  let entries
-  try {
-    entries = readdirSync(targetDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
-  } catch {
-    return undefined
-  }
-  for (const entry of entries) {
+  for (const entry of [...listed.value].sort((a, b) => a.name.localeCompare(b.name))) {
     const lowerName = entry.name.toLowerCase()
-    if (!entry.isFile() || entry.name.startsWith('.') || lowerName === 'index.yaml' || lowerName === 'index.yml') continue
+    if (entry.kind !== 'file' || entry.name.startsWith('.') || lowerName === 'index.yaml' || lowerName === 'index.yml') continue
     if (entry.name === incomingBase) return entry.name
     const existingNorm = normalizeKnowledgeDocStem(entry.name)
     if (existingNorm !== '' && existingNorm === incomingNorm) return entry.name
@@ -387,7 +390,7 @@ export function saveGrowthProposals(dataDir: string, records: readonly GrowthPro
   // or unreadable ledgers instead of quarantining or writing through an escaped path.
   const target = join(dataDir, GROWTH_PROPOSALS_REL)
   assertLedgerWritableOrQuarantine(loadGrowthProposals(dataDir), target, GROWTH_PROPOSALS_REL)
-  atomicWriteFileSync(target, `${JSON.stringify(trimmed, null, 2)}\n`)
+  writeBoundedTextOrThrow(dataDir, GROWTH_PROPOSALS_REL, `${JSON.stringify(trimmed, null, 2)}\n`)
 }
 
 import { allowedGrowthActions } from './lifecycle.ts'
@@ -464,26 +467,21 @@ function resolveContainedPath(
     return undefined
   }
   if (!allowedPrefixes.some(prefix => norm.startsWith(prefix))) return undefined
-  let rootReal: string
-  try {
-    rootReal = existsSync(dataDir) ? realpathSync(dataDir) : resolve(dataDir)
-  } catch {
-    return undefined
+  const rel = asRelativePath(norm)
+  if (rel.kind !== 'ok') throw new Error(rel.reason)
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind === 'absent') {
+    // Pre-boundary behaviour: a not-yet-created home has no symlink segments to refuse.
+    return resolve(dataDir, norm)
   }
-  let walked = rootReal
-  for (const segment of norm.split('/')) {
-    walked = join(walked, segment)
-    try {
-      const st = lstatSync(walked, { throwIfNoEntry: false })
-      if (st !== undefined && st.isSymbolicLink()) return undefined
-      if (st === undefined) continue
-    } catch {
-      return undefined
-    }
-  }
-  const targetAbs = resolve(rootReal, norm)
-  if (targetAbs !== rootReal && !targetAbs.startsWith(`${rootReal}${sep}`)) return undefined
-  return targetAbs
+  // fail-open-ok: old resolver returned undefined for unusable dataDir | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (opened.kind !== 'ok') return undefined
+  const resolved = opened.value.resolveContainedPath(rel.value)
+  // fail-open-ok: old resolver treated stat failure as unsafe | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  if (resolved.kind !== 'ok') return undefined
+  const rootReal = opened.value.root
+  if (resolved.value !== rootReal && !resolved.value.startsWith(`${rootReal}${sep}`)) return undefined
+  return resolved.value
 }
 
 /** Resolve a skill file path strictly matching `skills/<slug>/SKILL.md` or `advisors/<seat>/skills/<slug>/SKILL.md`. */
@@ -491,6 +489,17 @@ export function resolveContainedSkillFilePath(dataDir: string, relPath: string):
   const norm = relPath.replaceAll('\\', '/').trim()
   if (!SKILL_FILE_REL_RE.test(norm)) return undefined
   return resolveContainedPath(dataDir, norm, ['skills/', 'advisors/'])
+}
+
+/** Open the dataDir boundary for a mutation, creating a missing home the way the old mkdir+write did. */
+function openMutationBoundary(dataDir: string): SafeBoundaryFs | undefined {
+  const ensured = ensureWorkspaceDirectory(resolve(dataDir))
+  let boundary: SafeBoundaryFs | undefined
+  if (ensured.kind === 'ok') {
+    const opened = SafeBoundaryFs.open({ root: ensured.value, label: 'cabinet data directory' })
+    if (opened.kind === 'ok') boundary = opened.value
+  }
+  return boundary
 }
 
 /** Resolve the relative skill file path inside `<dataDir>` for a skill proposal. */
@@ -581,13 +590,24 @@ export function applySkillProposalOnDisk(
   }
 
   const relPath = resolveSkillProposalRelPath(proposal.targetScope, slug)
-  const absPath = resolveContainedSkillFilePath(dataDir, relPath)
-  if (absPath === undefined) return { ok: false, reason: `Skill target path escapes cabinet home or traverses a symlink: "${relPath}".` }
-  const prevStat = lstatSync(absPath, { throwIfNoEntry: false })
-  if (prevStat !== undefined && (prevStat.isSymbolicLink() || !prevStat.isFile())) {
+  if (resolveContainedSkillFilePath(dataDir, relPath) === undefined) {
+    return { ok: false, reason: `Skill target path escapes cabinet home or traverses a symlink: "${relPath}".` }
+  }
+  const rel = asRelativePath(relPath)
+  if (rel.kind !== 'ok') return { ok: false, reason: `Skill target path is invalid: "${relPath}".` }
+  const opened = openMutationBoundary(dataDir)
+  if (opened === undefined) return { ok: false, reason: `Skill target path is unavailable: "${relPath}".` }
+  const boundary = opened
+  const prevStat = boundary.statEntry(rel.value)
+  if (prevStat.kind !== 'absent' && (prevStat.kind !== 'ok' || prevStat.value.kind !== 'file')) {
     return { ok: false, reason: `Skill target path is not a regular file: "${relPath}".` }
   }
-  const prevContent = prevStat !== undefined ? readFileSync(absPath, 'utf8') : undefined
+  let prevContent: string | undefined
+  if (prevStat.kind === 'ok') {
+    const read = boundary.readText(rel.value)
+    if (read.kind !== 'ok') return { ok: false, reason: `Skill target path is not readable: "${relPath}".` }
+    prevContent = read.value
+  }
 
   let finalMarkdown: string
   if (proposal.skillMode === 'patch' && prevContent !== undefined && edits?.body === undefined && proposal.patchFailureMode !== undefined) {
@@ -623,8 +643,10 @@ export function applySkillProposalOnDisk(
       })
     }
   }
-  mkdirSync(resolve(absPath, '..'), { recursive: true })
-  atomicWriteFileSync(absPath, finalMarkdown)
+  const written = boundary.writeTextSync(rel.value, finalMarkdown)
+  if (written.kind !== 'ok') {
+    return { ok: false, reason: `Cannot write skill "${relPath}": ${describeFailure(written) ?? written.kind}` }
+  }
 
   return {
     ok: true,
@@ -676,11 +698,18 @@ export function revertSkillProposalOnDisk(
   | { readonly ok: false; readonly reason: string } {
   const relPath = resolveExistingProposalRelPath(proposal.writtenRelPath, proposal)
   if (relPath === undefined) return { ok: false, reason: 'Missing written skill path to revert.' }
-  const absPath = resolveContainedSkillFilePath(dataDir, relPath)
-  if (absPath === undefined) return { ok: false, reason: `Skill revert path is invalid or traverses a symlink: "${relPath}".` }
+  if (resolveContainedSkillFilePath(dataDir, relPath) === undefined) {
+    return { ok: false, reason: `Skill revert path is invalid or traverses a symlink: "${relPath}".` }
+  }
   if (proposal.previousContent !== undefined) {
-    mkdirSync(resolve(absPath, '..'), { recursive: true })
-    atomicWriteFileSync(absPath, proposal.previousContent)
+    const rel = asRelativePath(relPath)
+    if (rel.kind !== 'ok') return { ok: false, reason: `Skill revert path is invalid: "${relPath}".` }
+    const opened = openMutationBoundary(dataDir)
+    if (opened === undefined) return { ok: false, reason: `Skill revert path is unavailable: "${relPath}".` }
+    const written = opened.writeTextSync(rel.value, proposal.previousContent)
+    if (written.kind !== 'ok') {
+      return { ok: false, reason: `Cannot revert skill "${relPath}": ${describeFailure(written) ?? written.kind}` }
+    }
   } else {
     removeFileAndEmptyParent(dataDir, relPath)
   }
@@ -701,13 +730,23 @@ export function pruneLearnedSkillOnDisk(
 ): { readonly ok: true; readonly record: PruneGrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
   const relPath = resolveExistingProposalRelPath(proposal.targetFile, proposal)
   if (relPath === undefined) return { ok: false, reason: 'Missing target skill path to prune.' }
-  const absPath = resolveContainedSkillFilePath(dataDir, relPath)
-  if (absPath === undefined) return { ok: false, reason: `Skill prune path is not a valid SKILL.md target or traverses a symlink: "${relPath}".` }
-  const prevStat = lstatSync(absPath, { throwIfNoEntry: false })
-  if (prevStat !== undefined && (prevStat.isSymbolicLink() || !prevStat.isFile())) {
+  if (resolveContainedSkillFilePath(dataDir, relPath) === undefined) {
+    return { ok: false, reason: `Skill prune path is not a valid SKILL.md target or traverses a symlink: "${relPath}".` }
+  }
+  const rel = asRelativePath(relPath)
+  if (rel.kind !== 'ok') return { ok: false, reason: `Skill prune path is invalid: "${relPath}".` }
+  const opened = openMutationBoundary(dataDir)
+  if (opened === undefined) return { ok: false, reason: `Skill prune path is unavailable: "${relPath}".` }
+  const prevStat = opened.statEntry(rel.value)
+  if (prevStat.kind !== 'absent' && (prevStat.kind !== 'ok' || prevStat.value.kind !== 'file')) {
     return { ok: false, reason: `Skill prune target is not a regular file: "${relPath}".` }
   }
-  const prevContent = prevStat !== undefined ? readFileSync(absPath, 'utf8') : undefined
+  let prevContent: string | undefined
+  if (prevStat.kind === 'ok') {
+    const read = opened.readText(rel.value)
+    if (read.kind !== 'ok') return { ok: false, reason: `Skill prune target is not readable: "${relPath}".` }
+    prevContent = read.value
+  }
   removeFileAndEmptyParent(dataDir, relPath)
   return {
     ok: true,
@@ -730,20 +769,30 @@ export function applyRuleProposalOnDisk(
   if (relPath !== 'shared/MEMORY.md' && relPath !== 'USER.md') {
     return { ok: false, reason: `Unsupported rule target file "${relPath}".` }
   }
-  const absPath = resolveContainedPath(dataDir, relPath, ['shared/', 'USER.md'])
-  if (absPath === undefined) return { ok: false, reason: `Rule target path escapes cabinet home: "${relPath}".` }
+  if (resolveContainedPath(dataDir, relPath, ['shared/', 'USER.md']) === undefined) {
+    return { ok: false, reason: `Rule target path escapes cabinet home: "${relPath}".` }
+  }
   const rawLine = stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s*/u, '').trim()
   if (rawLine === '') return { ok: false, reason: 'Rule proposal lineText is empty.' }
   if (PROMPT_INJECTION_RE.test(rawLine)) return { ok: false, reason: 'Rule proposal rejected by static anti-injection guard.' }
 
-  const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : ''
+  const rel = asRelativePath(relPath)
+  if (rel.kind !== 'ok') return { ok: false, reason: `Rule target path is invalid: "${relPath}".` }
+  const opened = openMutationBoundary(dataDir)
+  if (opened === undefined) return { ok: false, reason: `Rule target path is unavailable: "${relPath}".` }
+  const prevRead = opened.readText(rel.value)
+  let prevContent = ''
+  if (prevRead.kind === 'ok') prevContent = prevRead.value
+  else if (prevRead.kind !== 'absent') return { ok: false, reason: `Rule target path is not readable: "${relPath}".` }
   const applied = applyMemoryBullet(prevContent, rawLine, relPath, {
     untrustedContext: proposal.untrustedContext,
   })
   if (!applied.ok) return { ok: false, reason: applied.error }
   if (!applied.alreadyPresent) {
-    mkdirSync(resolve(absPath, '..'), { recursive: true })
-    atomicWriteFileSync(absPath, applied.nextText)
+    const written = opened.writeTextSync(rel.value, applied.nextText)
+    if (written.kind !== 'ok') {
+      return { ok: false, reason: `Cannot write rule target "${relPath}": ${describeFailure(written) ?? written.kind}` }
+    }
   }
   return {
     ok: true,
@@ -769,8 +818,9 @@ export function revertRuleProposalOnDisk(
   if (relPath !== 'shared/MEMORY.md' && relPath !== 'USER.md') {
     return { ok: false, reason: `Unsupported rule target file "${relPath}".` }
   }
-  const absPath = resolveContainedPath(dataDir, relPath, ['shared/', 'USER.md'])
-  if (absPath === undefined) return { ok: false, reason: `Rule revert path escapes cabinet home: "${relPath}".` }
+  if (resolveContainedPath(dataDir, relPath, ['shared/', 'USER.md']) === undefined) {
+    return { ok: false, reason: `Rule revert path escapes cabinet home: "${relPath}".` }
+  }
   // BUG-703: an `alreadyPresent` apply wrote nothing, so reverting must not delete the pre-existing
   // standing rule — only close the proposal's lifecycle.
   if (proposal.appliedNoop === true) {
@@ -787,13 +837,22 @@ export function revertRuleProposalOnDisk(
   if (bullet === '') {
     return { ok: false, reason: 'Rule proposal lacks appliedBullet text for revert.' }
   }
-  const currentContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : ''
+  const rel = asRelativePath(relPath)
+  if (rel.kind !== 'ok') return { ok: false, reason: `Rule revert path is invalid: "${relPath}".` }
+  const opened = openMutationBoundary(dataDir)
+  if (opened === undefined) return { ok: false, reason: `Rule revert path is unavailable: "${relPath}".` }
+  const currentRead = opened.readText(rel.value)
+  let currentContent = ''
+  if (currentRead.kind === 'ok') currentContent = currentRead.value
+  else if (currentRead.kind !== 'absent') return { ok: false, reason: `Rule revert path is not readable: "${relPath}".` }
   const reverted = revertMemoryBullet(currentContent, bullet, proposal.previousLine)
   if (!reverted.removed) {
     return { ok: false, reason: `Rule bullet is no longer present in ${relPath}; nothing to revert.` }
   }
-  mkdirSync(resolve(absPath, '..'), { recursive: true })
-  atomicWriteFileSync(absPath, reverted.nextText)
+  const written = opened.writeTextSync(rel.value, reverted.nextText)
+  if (written.kind !== 'ok') {
+    return { ok: false, reason: `Cannot revert rule target "${relPath}": ${describeFailure(written) ?? written.kind}` }
+  }
   return {
     ok: true,
     record: {

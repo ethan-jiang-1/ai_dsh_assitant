@@ -33,6 +33,7 @@ export interface BoundedFileStat {
   readonly size: number
   readonly mtimeMs: number
   readonly birthtimeMs: number
+  readonly mode: number
 }
 
 /** Non-following classification of one directory entry. */
@@ -45,6 +46,7 @@ export interface BoundaryDirEntry {
   readonly size: number
   readonly mtimeMs: number
   readonly birthtimeMs: number
+  readonly mode: number
 }
 
 /** Options for {@link SafeBoundaryFs.walkFiles}. */
@@ -104,7 +106,7 @@ export class SafeBoundaryFs {
       const info = lstatSync(resolved.value)
       if (info.isSymbolicLink()) return this.escapedBy(path, 'the final path segment is a symbolic link')
       if (!info.isFile()) return unreadable(`${path} is not a regular file`)
-      return ok({ size: info.size, mtimeMs: info.mtimeMs, birthtimeMs: info.birthtimeMs })
+      return ok({ size: info.size, mtimeMs: info.mtimeMs, birthtimeMs: info.birthtimeMs, mode: info.mode & 0o777 })
     } catch (error) {
       return unreadable(`cannot stat ${path}: ${reasonOf(error)}`)
     }
@@ -150,6 +152,7 @@ export class SafeBoundaryFs {
         size: info.size,
         mtimeMs: info.mtimeMs,
         birthtimeMs: info.birthtimeMs,
+        mode: info.mode & 0o777,
       })
     }
     return ok(out)
@@ -178,6 +181,7 @@ export class SafeBoundaryFs {
             size: entry.size,
             mtimeMs: entry.mtimeMs,
             birthtimeMs: entry.birthtimeMs,
+            mode: entry.mode,
           })
         }
       }
@@ -210,7 +214,28 @@ export class SafeBoundaryFs {
       size: info.size,
       mtimeMs: info.mtimeMs,
       birthtimeMs: info.birthtimeMs,
+      mode: info.mode & 0o777,
     })
+  }
+
+  /**
+   * Resolve a relative path inside the root without following any symlink segment. Unlike
+   * {@link resolveRegularFile}, missing tail segments are allowed because callers may create them.
+   */
+  resolveContainedPath(path: RelativePath): ReadResult<string> {
+    let walked = this.rootReal
+    for (const segment of path.split('/')) {
+      walked = join(walked, segment)
+      let info: ReturnType<typeof lstatSync>
+      try {
+        info = lstatSync(walked, { throwIfNoEntry: false })
+      } catch (error) {
+        return unreadable(`cannot inspect ${path}: ${reasonOf(error)}`)
+      }
+      if (info === undefined) break
+      if (info.isSymbolicLink()) return this.escapedBy(path, 'a path segment is a symbolic link')
+    }
+    return ok(join(this.rootReal, path))
   }
 
   /** Read a regular file's raw bytes; `maxBytes` refuses files that are larger or grow past the cap. */
@@ -340,6 +365,19 @@ export class SafeBoundaryFs {
     if (target.kind !== 'ok') return target
     try {
       atomicWriteFileSync(target.value, text)
+      return ok(undefined)
+    } catch (error) {
+      return unreadable(`cannot write ${path}: ${reasonOf(error)}`)
+    }
+  }
+
+  /** Synchronously write raw bytes atomically inside the verified boundary, optionally preserving a mode. */
+  writeBytesSync(path: RelativePath, bytes: Uint8Array, options?: { readonly mode?: number }): ReadResult<void> {
+    const target = this.prepareWriteTarget(path)
+    if (target.kind !== 'ok') return target
+    try {
+      if (options?.mode !== undefined) atomicWriteFileSync(target.value, bytes, options.mode)
+      else atomicWriteFileSync(target.value, bytes)
       return ok(undefined)
     } catch (error) {
       return unreadable(`cannot write ${path}: ${reasonOf(error)}`)

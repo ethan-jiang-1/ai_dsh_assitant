@@ -7,11 +7,17 @@
  *
  * @module src/core/roster/scaffold
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
-import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import {
+  SafeBoundaryFs,
+  ensureWorkspaceDirectory,
+  openExistingBoundaryOrAbsent,
+  statBoundaryPath,
+  writeBoundedTextOrThrow,
+} from '../safety/fs.ts'
+import { asRelativePath } from '../safety/paths.ts'
+import { corrupt, describeFailure, ok, type ReadResult } from '../safety/result.ts'
 import { PACK_MANIFEST_FILE, SEAT_MANIFEST_FILE, serializeSeatYaml } from './pack.ts'
 import { SEAT_ID_RE } from './store.ts'
 import {
@@ -95,11 +101,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * ignoring `exceptSeatId`. Used by BUG-871 to refuse creating a second primary.
  */
 function findExistingPrimarySeat(packDir: string, exceptSeatId: string): string | undefined {
-  const packYamlPath = join(packDir, PACK_MANIFEST_FILE)
+  const opened = openExistingBoundaryOrAbsent(packDir, 'pack directory')
+  let fs: SafeBoundaryFs | undefined
+  if (opened.kind === 'ok') fs = opened.value
+  if (fs === undefined) return undefined
   let listedSeats: ReadonlySet<string> | undefined
-  if (existsSync(packYamlPath)) {
+  const packRel = asRelativePath(PACK_MANIFEST_FILE)
+  if (packRel.kind !== 'ok') throw new Error(packRel.reason)
+  const packRead = fs.readText(packRel.value)
+  if (packRead.kind === 'ok') {
     try {
-      const parsed: unknown = parseYaml(readFileSync(packYamlPath, 'utf8'))
+      const parsed: unknown = parseYaml(packRead.value)
       if (isRecord(parsed)) {
         if (isRecord(parsed.organization)) {
           const id = parsed.organization.primarySeatId
@@ -111,17 +123,22 @@ function findExistingPrimarySeat(packDir: string, exceptSeatId: string): string 
       }
     } catch { /* malformed pack.yaml is reported elsewhere */ }
   }
-  const advisorsDir = join(packDir, 'advisors')
-  if (existsSync(advisorsDir)) {
-    for (const name of readdirSync(advisorsDir)) {
+  const advisorsRel = asRelativePath('advisors')
+  if (advisorsRel.kind !== 'ok') throw new Error(advisorsRel.reason)
+  const advisorsListed = fs.listEntries(advisorsRel.value)
+  if (advisorsListed.kind === 'ok') {
+    for (const entry of advisorsListed.value) {
+      const name = entry.name
       if (name === exceptSeatId) continue
       // scaffoldPackDirectory(force) rewrites pack.seats before scaffolding; ignore seats the
       // just-written pack no longer lists (otherwise a forced re-scaffold rejects its own draft).
       if (listedSeats !== undefined && !listedSeats.has(name)) continue
-      const seatYamlPath = join(advisorsDir, name, SEAT_MANIFEST_FILE)
-      if (!existsSync(seatYamlPath)) continue
+      const seatRel = asRelativePath(`advisors/${name}/${SEAT_MANIFEST_FILE}`)
+      if (seatRel.kind !== 'ok') continue
+      const seatRead = fs.readText(seatRel.value)
+      if (seatRead.kind !== 'ok') continue
       try {
-        const record: unknown = parseYaml(readFileSync(seatYamlPath, 'utf8'))
+        const record: unknown = parseYaml(seatRead.value)
         if (isRecord(record) && record.primary === true) return name
       } catch { /* ignore unreadable seat yaml */ }
     }
@@ -138,8 +155,16 @@ function defaultSoulTemplate(displayName: string, preset: CabinetPresetId, prima
 
 function appendSeatToPackYamlIfPresent(packDir: string, seatId: string): string | undefined {
   const packYamlPath = join(packDir, PACK_MANIFEST_FILE)
-  if (!existsSync(packYamlPath)) return undefined
-  const rawText = readFileSync(packYamlPath, 'utf8')
+  const opened = openExistingBoundaryOrAbsent(packDir, 'pack directory')
+  let fs: SafeBoundaryFs | undefined
+  if (opened.kind === 'ok') fs = opened.value
+  if (fs === undefined) return undefined
+  const packRel = asRelativePath(PACK_MANIFEST_FILE)
+  if (packRel.kind !== 'ok') throw new Error(packRel.reason)
+  const read = fs.readText(packRel.value)
+  if (read.kind === 'absent') return undefined
+  if (read.kind !== 'ok') throw new Error(describeFailure(read) ?? `cannot read ${packYamlPath}`)
+  const rawText = read.value
   const parsed: unknown = parseYaml(rawText)
   if (!isRecord(parsed) || !Array.isArray(parsed.seats)) return undefined
   const existing = parsed.seats.filter((item): item is string => typeof item === 'string')
@@ -148,7 +173,7 @@ function appendSeatToPackYamlIfPresent(packDir: string, seatId: string): string 
     ...parsed,
     seats: [...existing, seatId],
   }
-  atomicWriteFileSync(packYamlPath, stringifyYaml(nextPack))
+  writeBoundedTextOrThrow(packDir, PACK_MANIFEST_FILE, stringifyYaml(nextPack))
   return packYamlPath
 }
 
@@ -201,7 +226,8 @@ export function scaffoldSeatFiles(options: ScaffoldSeatOptions): ReadResult<Scaf
   const seatYamlPath = join(advisorDir, SEAT_MANIFEST_FILE)
   const soulPath = join(advisorDir, 'SOUL.md')
   const memoryPath = join(advisorDir, 'MEMORY.md')
-  if (existsSync(seatYamlPath) && options.force !== true) {
+  const seatManifestStat = statBoundaryPath(seatYamlPath, 'seat manifest')
+  if (seatManifestStat.kind !== 'absent' && options.force !== true) {
     return corrupt(`scaffoldSeatFiles: "${seatYamlPath}" already exists (pass force=true to overwrite)`)
   }
 
@@ -230,19 +256,20 @@ export function scaffoldSeatFiles(options: ScaffoldSeatOptions): ReadResult<Scaf
     ...(preset === 'cabinet-sealed' ? { capabilities: { tools: { calc: true } } } : {}),
   }
 
-  mkdirSync(advisorDir, { recursive: true })
+  const ensuredAdvisor = ensureWorkspaceDirectory(advisorDir)
+  if (ensuredAdvisor.kind !== 'ok') throw new Error(describeFailure(ensuredAdvisor) ?? `cannot prepare ${advisorDir}`)
   const schemaPath = resolve(packDir, '..', '..', 'schema', 'seat.schema.json')
   const yamlBody = serializeSeatYaml(seat)
-  const serializedSeat = existsSync(schemaPath)
+  const serializedSeat = statBoundaryPath(schemaPath, 'seat schema').kind === 'ok'
     ? `$schema: ${relative(dirname(seatYamlPath), schemaPath).replaceAll('\\', '/')}\n${yamlBody}`
     : yamlBody
 
   const createdFiles: string[] = []
-  atomicWriteFileSync(seatYamlPath, serializedSeat)
+  writeBoundedTextOrThrow(advisorDir, SEAT_MANIFEST_FILE, serializedSeat)
   createdFiles.push(seatYamlPath)
-  atomicWriteFileSync(soulPath, defaultSoulTemplate(displayName, preset, primary))
+  writeBoundedTextOrThrow(advisorDir, 'SOUL.md', defaultSoulTemplate(displayName, preset, primary))
   createdFiles.push(soulPath)
-  atomicWriteFileSync(memoryPath, `# ${displayName} Memory\n`)
+  writeBoundedTextOrThrow(advisorDir, 'MEMORY.md', `# ${displayName} Memory\n`)
   createdFiles.push(memoryPath)
 
   const updatedFiles: string[] = []
@@ -268,15 +295,15 @@ export function scaffoldPackDirectory(options: ScaffoldPackOptions): ReadResult<
   }
 
   const packYamlPath = join(packDir, PACK_MANIFEST_FILE)
-  if (existsSync(packYamlPath) && options.force !== true) {
+  const packManifestStat = statBoundaryPath(packYamlPath, 'pack manifest')
+  if (packManifestStat.kind !== 'absent' && options.force !== true) {
     return corrupt(`scaffoldPackDirectory: "${packYamlPath}" already exists (pass force=true to overwrite)`)
   }
 
   const name = (options.name ?? id).trim() || id
   const description = (options.description ?? `${name} desktop advisor cabinet blueprint pack.`).trim()
   const schemaPath = resolve(packDir, '..', '..', 'schema', 'pack.schema.json')
-  const packManifest: Record<string, unknown> = {
-    ...(existsSync(schemaPath) ? { $schema: '../../schema/pack.schema.json' } : {}),
+  const packManifestBody: Record<string, unknown> = {
     schemaVersion: 1,
     id,
     name,
@@ -295,14 +322,19 @@ export function scaffoldPackDirectory(options: ScaffoldPackOptions): ReadResult<
     },
     seats: [primarySeatId],
   }
+  const packManifest: Record<string, unknown> = statBoundaryPath(schemaPath, 'pack schema').kind === 'ok'
+    ? { $schema: '../../schema/pack.schema.json', ...packManifestBody }
+    : packManifestBody
 
-  mkdirSync(join(packDir, 'desk'), { recursive: true })
-  mkdirSync(join(packDir, 'shared'), { recursive: true })
+  for (const dir of [join(packDir, 'desk'), join(packDir, 'shared')]) {
+    const ensured = ensureWorkspaceDirectory(dir)
+    if (ensured.kind !== 'ok') throw new Error(describeFailure(ensured) ?? `cannot prepare ${dir}`)
+  }
 
   const createdFiles: string[] = []
   const write = (rel: string, content: string): void => {
     const abs = join(packDir, rel)
-    atomicWriteFileSync(abs, content)
+    writeBoundedTextOrThrow(packDir, rel, content)
     createdFiles.push(abs)
   }
 
