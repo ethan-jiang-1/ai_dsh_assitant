@@ -45,7 +45,11 @@ type NativeModelDirectory = {
 let modelDirectories: { directoryFor: (sid: string) => NativeModelDirectory } | undefined
 const modelDirListeners = new Set<() => void>()
 const effortToHigh = (effort: string | undefined): boolean | undefined =>
-  effort === 'medium' || effort === 'high' || effort === 'max' ? true : effort === 'low' || effort === 'off' ? false : undefined
+  effort === 'medium' || effort === 'high' || effort === 'max'
+    ? true
+    : effort === 'low' || effort === 'minimal' || effort === 'off'
+      ? false
+      : undefined
 
 function readProjectedModelSelection(
   ctx: ClientContext,
@@ -98,7 +102,12 @@ export async function syncDepthToNative(sid: string, deep: boolean, hasExplicitS
     if (deep && current.reasoningEffort === 'max' && hasExplicitSelection) return { ok: true, high: true }
     const target = deep
       ? (efforts.find(e => e.id === 'high') ?? (efforts.length > 1 && efforts.at(-1)?.id !== 'low' ? efforts.at(-1) : undefined))
-      : (efforts.find(e => e.id === 'low') ?? (efforts.length > 1 && efforts[0]?.id !== 'high' ? efforts[0] : undefined))
+      : (
+        efforts.find(e => e.id === 'low')
+        ?? efforts.find(e => e.id === 'minimal')
+        ?? efforts.find(e => e.id !== 'off' && e.id !== 'high' && e.id !== 'max')
+        ?? (efforts.length > 1 && efforts[0]?.id !== 'high' ? efforts[0] : undefined)
+      )
     if (target == null) return { ok: false, ...(high != null ? { high } : {}) }
     if (hasExplicitSelection && target.id === current.reasoningEffort) return { ok: true, ...(high != null ? { high } : {}) }
     const result = await directory.select({ provider: current.provider, model: current.model, reasoningEffort: target.id })

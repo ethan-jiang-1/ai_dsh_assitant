@@ -10,13 +10,21 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDailyScheduleRecord, ScheduleId } from '@deepseek-ai/dsh-schedule'
+import { createUserMessage, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { buildPromptPreviewReport, parseSkillFrontmatterMeta, saveRoutines, type RoutineSpec } from 'cabinet-core'
 import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
+import { resolveSupportedEffortForModel } from '../../packages/dsh-smart-assistant/src/host/roster-shared.ts'
 import { listAllSchedules, listSchedulesForSession, retargetScheduleToSession } from '../../packages/dsh-smart-assistant/src/host/schedule-helpers.ts'
-import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
+import {
+  createRealCabinetHarness,
+  textStreamChunks,
+  toolCallStreamChunks,
+  type RealCabinetHarness,
+} from './helpers/real-cabinet-harness.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const SKILLS_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant', 'presets', 'assistant', 'skills')
@@ -322,4 +330,282 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
     await h.roster!.syncSeatEffort('chief')
     expect(String(chiefAgent.model.current()?.reasoningEffort)).toBe('high')
   })
+
+  it('clamps secretary medium effort on DeepSeek-style efforts [off,low,high,max] across root session and cabinet_ask subagent', async () => {
+    const h = await createRealCabinetHarness({ mountRoster: true })
+    harnesses.push(h)
+    const deepseekProviders = [{
+      id: 'mock',
+      name: 'DeepSeek-Shape Mock',
+      models: [{
+        id: 'mock',
+        name: 'DeepSeek-Shape Model',
+        contextWindow: 128_000,
+        reasoningEfforts: ['off', 'low', 'high', 'max'],
+        // Intentionally 'high' (NOT 'low') so the subagent test proves dispatch-coordinator actively clamped medium -> low.
+        defaultReasoningEffort: 'high',
+      }],
+    }]
+    const rootReplay = h.installReplay({
+      providers: deepseekProviders,
+      entries: [{ kind: 'chunks', chunks: textStreamChunks('secretary root ok') }],
+    })
+    await h.roster!.reconcileSeats()
+    await h.roster!.ensureSeatSession('secretary')
+    const secSid = h.host.getSeatById('secretary')!.currentSessionId!
+    const secResolved = await h.ctx.sessionController.resolveAgent(SessionId(secSid))
+    if ('error' in secResolved) throw new Error('failed to resolve secretary')
+    const secAgent = secResolved.agent
+    await h.roster!.syncSeatEffort('secretary')
+
+    expect(String(secAgent.model.current()?.reasoningEffort)).toBe('low')
+    const traces = (secAgent.session.ownEvents() as readonly { readonly type: string; readonly data?: unknown }[])
+      .filter(e => e.type === 'plugin:cabinet/effort-override')
+      .map(e => e.data as { readonly applied?: boolean; readonly to?: string; readonly reason?: string })
+    const fallbackTraces = traces.filter(t => t.reason === 'seat_profile_medium_fallback_low')
+    // Exactly 1 entry proves F5 eliminated the duplicate concurrent syncAgentEffort in syncSeatEffort.
+    // On harness creation `agent/created` runs before `bindSeatSession`, so `primary_default_low` sets 'low' first;
+    // the subagent assertion below (with defaultReasoningEffort='high') proves active medium -> low clamping.
+    expect(fallbackTraces, JSON.stringify(traces)).toHaveLength(1)
+    expect(fallbackTraces[0]).toMatchObject({ applied: false, from: 'low', to: 'low', reason: 'seat_profile_medium_fallback_low' })
+
+    secAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'Draft Tuesday plan' }], source: { kind: 'user' } }))
+    await secAgent.whenIdle()
+    rootReplay.assertConsumed()
+    rootReplay.dispose()
+
+    // Explicit manual user selection must still override after fallback sync.
+    const secCur = secAgent.model.current()!
+    secAgent.model.select({ provider: secCur.provider, model: secCur.model, reasoningEffort: ReasoningEffortId('high') })
+    await h.roster!.syncSeatEffort('secretary')
+    expect(String(secAgent.model.current()?.reasoningEffort)).toBe('high')
+
+    // Delegated subagent spawn via cabinet_ask must also clamp secretary's 'medium' to 'low'.
+    const dispatchReplay = h.installReplay({
+      providers: deepseekProviders,
+      entries: [
+        {
+          kind: 'chunks',
+          chunks: toolCallStreamChunks('call-ask-sec', 'cabinet_ask', {
+            to: 'secretary',
+            title: 'Schedule check',
+            brief: 'Confirm next Tuesday blocks',
+            wait: true,
+          }),
+        },
+        { kind: 'chunks', chunks: textStreamChunks('chief received secretary reply') },
+      ],
+      childEntries: [
+        [textStreamChunks('secretary subagent ok')],
+      ],
+    })
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+    const chiefAgent = h.ctx.agents.get(SessionId(chiefSid))!
+    chiefAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'Ask secretary for Tuesday plan' }], source: { kind: 'user' } }))
+    await chiefAgent.whenIdle()
+
+    const secDispatch = h.roster!.getDispatches().find(d => d.toSeatId === 'secretary')
+    expect(secDispatch).toBeDefined()
+    expect(secDispatch!.executionMode).toBe('subagent')
+    expect(secDispatch!.status).toBe('done')
+    const subJsonl = await h.readPersistedSessionJsonl(secDispatch!.childSessionId!)
+    const subReqHeader = subJsonl.trim().split('\n')
+      .map(line => JSON.parse(line) as { type?: string; data?: { header?: { config?: { reasoningEffort?: string } } } })
+      .find(ev => ev.type === 'request/header')
+    expect(subReqHeader?.data?.header?.config?.reasoningEffort).toBe('low')
+    dispatchReplay.assertConsumed()
+  }, 30_000)
+
+  it('omits reasoningEffort on non-reasoning models for both root session and cabinet_ask subagent', async () => {
+    const h = await createRealCabinetHarness({ mountRoster: true })
+    harnesses.push(h)
+    const plainProviders = [{
+      id: 'mock',
+      name: 'Non-Reasoning Mock',
+      models: [{
+        id: 'mock',
+        name: 'Plain Model',
+        contextWindow: 128_000,
+      }],
+    }]
+    const rootReplay = h.installReplay({
+      providers: plainProviders,
+      entries: [{ kind: 'chunks', chunks: textStreamChunks('plain root ok') }],
+    })
+    await h.roster!.reconcileSeats()
+    await h.roster!.ensureSeatSession('secretary')
+    const secSid = h.host.getSeatById('secretary')!.currentSessionId!
+    const secAgent = h.ctx.agents.get(SessionId(secSid))!
+    await h.roster!.syncSeatEffort('secretary')
+
+    expect(secAgent.model.current()?.reasoningEffort).toBeUndefined()
+    const traces = (secAgent.session.ownEvents() as readonly { readonly type: string; readonly data?: unknown }[])
+      .filter(e => e.type === 'plugin:cabinet/effort-override')
+      .map(e => e.data as { readonly applied?: boolean; readonly reason?: string })
+    expect(traces.some(t => t.applied === false && t.reason === 'model_effort_unsupported')).toBe(true)
+
+    secAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'Draft Tuesday plan' }], source: { kind: 'user' } }))
+    await secAgent.whenIdle()
+    rootReplay.assertConsumed()
+    rootReplay.dispose()
+
+    const dispatchReplay = h.installReplay({
+      providers: plainProviders,
+      entries: [
+        {
+          kind: 'chunks',
+          chunks: toolCallStreamChunks('call-ask-sec-plain', 'cabinet_ask', {
+            to: 'secretary',
+            title: 'Plain schedule check',
+            brief: 'Confirm blocks without reasoning effort',
+            wait: true,
+          }),
+        },
+        { kind: 'chunks', chunks: textStreamChunks('chief plain ok') },
+      ],
+      childEntries: [
+        [textStreamChunks('secretary plain subagent ok')],
+      ],
+    })
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+    const chiefAgent = h.ctx.agents.get(SessionId(chiefSid))!
+    chiefAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'Ask secretary plain' }], source: { kind: 'user' } }))
+    await chiefAgent.whenIdle()
+
+    const secDispatch = h.roster!.getDispatches().find(d => d.toSeatId === 'secretary')
+    expect(secDispatch).toBeDefined()
+    expect(secDispatch!.executionMode).toBe('subagent')
+    expect(secDispatch!.status).toBe('done')
+    const subJsonl = await h.readPersistedSessionJsonl(secDispatch!.childSessionId!)
+    const subReqHeader = subJsonl.trim().split('\n')
+      .map(line => JSON.parse(line) as { type?: string; data?: { header?: { config?: { reasoningEffort?: string } } } })
+      .find(ev => ev.type === 'request/header')
+    expect(subReqHeader?.data?.header?.config?.reasoningEffort).toBeUndefined()
+    dispatchReplay.assertConsumed()
+  }, 30_000)
+
+  it('guards TOCTOU races across resolveModelInfo await (F1 abort/model-switch, F2 manual effort, F4 warn logs)', async () => {
+    const warnings: string[] = []
+    const h = await createRealCabinetHarness({ mountRoster: true })
+    harnesses.push(h)
+    const replay = h.installReplay({
+      providers: [{
+        id: 'mock',
+        name: 'Dual Mock',
+        models: [
+          {
+            id: 'mock',
+            name: 'Model A',
+            contextWindow: 128_000,
+            reasoningEfforts: ['off', 'low', 'high', 'max'],
+            defaultReasoningEffort: 'low',
+          },
+          {
+            id: 'mock-alt',
+            name: 'Model B (No Reasoning)',
+            contextWindow: 128_000,
+          },
+        ],
+      }],
+      entries: [{ kind: 'chunks', chunks: textStreamChunks('switched child ok') }],
+    })
+    await h.roster!.reconcileSeats()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+    const chiefAgent = h.ctx.agents.get(SessionId(chiefSid))!
+    const llmService = h.ctx.llm
+    const origResolve = llmService.resolveModelInfo.bind(llmService)
+
+    // F4: rejecting resolveModelInfo logs & keeps desired; malformed reasoning logs & omits effort.
+    const f4RejectSpy = vi.spyOn(llmService, 'resolveModelInfo').mockRejectedValueOnce(new Error('catalog offline'))
+    expect(await resolveSupportedEffortForModel(h.ctx, 'mock', 'mock', 'medium', { warn: msg => warnings.push(msg) }))
+      .toBe('medium')
+    const malformedInfo = JSON.parse(
+      '{"provider":"mock","id":"mock","name":"M","reasoning":{"efforts":"bad"}}',
+    ) as Awaited<ReturnType<typeof origResolve>>
+    f4RejectSpy.mockResolvedValueOnce(malformedInfo)
+    expect(await resolveSupportedEffortForModel(h.ctx, 'mock', 'mock', 'medium', { warn: msg => warnings.push(msg) }))
+      .toBeUndefined()
+    f4RejectSpy.mockRestore()
+    expect(warnings.some(w => w.includes('resolveModelInfo failed') && w.includes('catalog offline'))).toBe(true)
+    expect(warnings.some(w => w.includes('malformed reasoning metadata'))).toBe(true)
+
+    // F2: manual 'max' selected during pending resolveModelInfo in deep mode must NOT be overwritten to 'high'.
+    let releaseDeep!: () => void
+    const deepGate = new Promise<void>((r) => { releaseDeep = r })
+    let gatedOnce = false
+    const spyResolve = vi.spyOn(llmService, 'resolveModelInfo').mockImplementation(async (provider, model, signal) => {
+      if (!gatedOnce && model === 'mock') {
+        gatedOnce = true
+        await deepGate
+      }
+      return origResolve(provider, model, signal)
+    })
+    chiefAgent.model.select({ provider: 'mock', model: 'mock', reasoningEffort: ReasoningEffortId('low') })
+    h.host.setTurnIntent(chiefSid, { depthMode: 'deep' })
+    await new Promise(r => setTimeout(r, 10))
+    chiefAgent.model.select({ provider: 'mock', model: 'mock', reasoningEffort: ReasoningEffortId('max') })
+    releaseDeep()
+    await new Promise(r => setTimeout(r, 20))
+    expect(chiefAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('max'))
+
+    // F1a: aborting cabinet_ask during pending resolveModelInfo leaves zero dispatches and zero orphan child agents.
+    let releaseAbort!: () => void
+    const abortGate = new Promise<void>((r) => { releaseAbort = r })
+    spyResolve.mockImplementation(async (provider, model, signal) => {
+      await abortGate
+      return origResolve(provider, model, signal)
+    })
+    const abortCtrl = new AbortController()
+    const agentsBefore = h.ctx.agents.list().length
+    const askTool = h.ctx.tools.getAll(chiefAgent).find(t => t.name === 'cabinet_ask')!
+    const abortedPromise = executeSingleTool(h.ctx, {
+      callId: ToolCallId('call-abort-mid-await'),
+      name: askTool.name,
+      arguments: { to: 'secretary', title: 'Abort test', brief: 'Should abort cleanly', wait: false },
+      agent: chiefAgent,
+      signal: abortCtrl.signal,
+    })
+    await new Promise(r => setTimeout(r, 10))
+    abortCtrl.abort()
+    releaseAbort()
+    const abortedRes = await abortedPromise
+    const abortedValue = abortedRes.value as { status?: string } | undefined
+    expect(abortedRes.isError || abortedValue?.status === 'error').toBe(true)
+    expect(h.roster!.getDispatches()).toHaveLength(0)
+    expect(h.ctx.agents.list().length).toBe(agentsBefore)
+
+    // F1b: switching parent model to non-reasoning 'mock-alt' during pending resolveModelInfo resolves against 'mock-alt'.
+    let releaseSwitch!: () => void
+    const switchGate = new Promise<void>((r) => { releaseSwitch = r })
+    let switchGated = false
+    spyResolve.mockImplementation(async (provider, model, signal) => {
+      if (!switchGated && model === 'mock') {
+        switchGated = true
+        await switchGate
+      }
+      return origResolve(provider, model, signal)
+    })
+    const switchedPromise = executeSingleTool(h.ctx, {
+      callId: ToolCallId('call-switch-mid-await'),
+      name: askTool.name,
+      arguments: { to: 'secretary', title: 'Switch test', brief: 'Resolve on new model', wait: true },
+      agent: chiefAgent,
+      signal: new AbortController().signal,
+    })
+    await new Promise(r => setTimeout(r, 10))
+    chiefAgent.model.select({ provider: 'mock', model: 'mock-alt' })
+    releaseSwitch()
+    const switchedRes = await switchedPromise
+    expect((switchedRes.value as { status?: string }).status).toBe('completed')
+    const switchedDispatch = h.roster!.getDispatches().find(d => d.title === 'Switch test')
+    expect(switchedDispatch?.executionMode).toBe('subagent')
+    const switchedJsonl = await h.readPersistedSessionJsonl(switchedDispatch!.childSessionId!)
+    const switchedHeader = switchedJsonl.trim().split('\n')
+      .map(line => JSON.parse(line) as { type?: string; data?: { header?: { config?: { model?: string; reasoningEffort?: string } } } })
+      .find(ev => ev.type === 'request/header')
+    expect(switchedHeader?.data?.header?.config?.model).toBe('mock-alt')
+    expect(switchedHeader?.data?.header?.config?.reasoningEffort).toBeUndefined()
+    spyResolve.mockRestore()
+    replay.assertConsumed()
+  }, 30_000)
 })

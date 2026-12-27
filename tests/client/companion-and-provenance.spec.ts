@@ -678,6 +678,51 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(await syncDepthToNative(SEAT.currentSessionId, true)).toEqual({ ok: true })
   })
 
+  it('syncDepthToNative quick mode picks lowest thinking tier before falling back to off (F6 parity)', async () => {
+    const selected: string[] = []
+    let currentEfforts: Array<{ id: string }> = []
+    const cleanups: Array<() => void> = []
+    const directory = {
+      store: {
+        getSnapshot: () => ({
+          current: { provider: 'deepseek', model: 'm', reasoningEffort: 'high' },
+          groups: [{ models: [{ id: 'm', reasoning: { efforts: currentEfforts } }] }],
+        }),
+      },
+      select: async (sel: { reasoningEffort?: string }) => {
+        selected.push(sel.reasoningEffort ?? '')
+        return { ok: true }
+      },
+    }
+    const store = new CabinetClientStore(async () => Response.json({ ok: false }, { status: 404 }))
+    const ctx: ClientContext = {
+      ...makeCtx(),
+      slots: { inject: (_name, contribute) => contribute(), register: () => () => {} },
+      inject: (deps, callback) => {
+        if (deps.includes('modelDirectories')) {
+          callback({
+            ...makeCtx(),
+            effect: (run) => { const fn = run(); cleanups.push(fn); return fn },
+            get: () => ({ directoryFor: () => directory }),
+          })
+        }
+        return undefined
+      },
+    }
+    registerComposerControls(ctx, store)
+    try {
+      currentEfforts = [{ id: 'off' }, { id: 'medium' }, { id: 'high' }]
+      expect(await syncDepthToNative(SEAT.currentSessionId, false)).toEqual({ ok: true, high: true })
+      currentEfforts = [{ id: 'off' }, { id: 'minimal' }, { id: 'high' }]
+      expect(await syncDepthToNative(SEAT.currentSessionId, false)).toEqual({ ok: true, high: true })
+      currentEfforts = [{ id: 'off' }, { id: 'high' }]
+      expect(await syncDepthToNative(SEAT.currentSessionId, false)).toEqual({ ok: true, high: true })
+      expect(selected).toEqual(['medium', 'minimal', 'off'])
+    } finally {
+      while (cleanups.length > 0) cleanups.pop()!()
+    }
+  })
+
   it('reader-tab ignores stale source response from a previous deliverable after switching target', async () => {
     let resolveSourceA!: (res: Response) => void
     const store = new CabinetClientStore(async (input) => {

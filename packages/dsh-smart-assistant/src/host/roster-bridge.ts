@@ -25,6 +25,7 @@ import {
   type MatterRecord,
   type RoutineSpec,
   type RoutineTriggerKind,
+  type SeatReasoningEffort,
   type SeatRotationOutcome,
 } from '../core/index.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
@@ -39,6 +40,7 @@ import {
   TURN_INITIATING_SOURCES,
   extractAssistantText,
   isPendingQuestionCall,
+  resolveSupportedEffortForModel,
   type RunRoutineResult,
 } from './roster-shared.ts'
 import { RoutineCoordinator } from './routine-coordinator.ts'
@@ -639,7 +641,7 @@ export class CabinetRosterService extends Service {
     const sid = String(live.id)
     this.effortDisposers.get(sid)?.()
     this.effortDisposers.delete(sid)
-    this.bindPrimaryEffort(live)
+    this.bindPrimaryEffort(live, false)
     await this.syncAgentEffort(live)
   }
 
@@ -1012,18 +1014,53 @@ export class CabinetRosterService extends Service {
 
     const current = agent.model.current()
     if (current === undefined) return
-    const fromEffort = current.reasoningEffort !== undefined ? String(current.reasoningEffort) : undefined
-    const recordOnce = (applied: boolean, toEffort: string | undefined, reason: string): void => {
+    const initialEffort = current.reasoningEffort
+    const fromEffort = initialEffort !== undefined ? String(initialEffort) : undefined
+    const recordOnce = (applied: boolean, toEffort: string | undefined, reason: string, fromOverride?: string): void => {
+      const effectiveFrom = fromOverride ?? fromEffort
       const key = `${String(applied)}:${toEffort ?? ''}:${reason}`
       if (this.effortTraceKey.get(sid) === key) return
       this.effortTraceKey.set(sid, key)
       recordCabinetTrace(agent.session, 'plugin:cabinet/effort-override', {
         applied,
         seatId: seat.id,
-        ...(fromEffort !== undefined ? { from: fromEffort } : {}),
+        ...(effectiveFrom !== undefined ? { from: effectiveFrom } : {}),
         ...(toEffort !== undefined ? { to: toEffort } : {}),
         reason,
       }, { logger: this.log })
+    }
+    const applyDesiredEffort = async (
+      desired: Exclude<SeatReasoningEffort, 'inherit'>,
+      baseReason: string,
+      isStillValid: () => boolean,
+    ): Promise<void> => {
+      const resolvedEffort = await resolveSupportedEffortForModel(
+        this.ctx,
+        current.provider,
+        current.model,
+        desired,
+        this.log,
+      )
+      const latest = agent.model.current()
+      // Abort if the model route, effort (e.g. manual max/off), or driving intent changed mid-await.
+      if (
+        latest === undefined
+        || latest.provider !== current.provider
+        || latest.model !== current.model
+        || latest.reasoningEffort !== initialEffort
+        || !isStillValid()
+      ) {
+        return
+      }
+      const latestFrom = latest.reasoningEffort !== undefined ? String(latest.reasoningEffort) : undefined
+      if (resolvedEffort === undefined) {
+        recordOnce(false, latestFrom, 'model_effort_unsupported', latestFrom)
+        return
+      }
+      const reason = resolvedEffort === desired ? baseReason : `${baseReason}_fallback_${resolvedEffort}`
+      const needsApply = latest.reasoningEffort !== ReasoningEffortId(resolvedEffort)
+      recordOnce(needsApply, resolvedEffort, reason, latestFrom)
+      if (needsApply) agent.model.select({ ...latest, reasoningEffort: ReasoningEffortId(resolvedEffort) })
     }
     if (current.reasoningEffort === ReasoningEffortId('off')) {
       recordOnce(false, fromEffort, 'model_off')
@@ -1032,14 +1069,26 @@ export class CabinetRosterService extends Service {
     const turnIntent = this.ctx.cabinetHost.getTurnIntent(sid)
     if (turnIntent.depthMode === 'deep') {
       const isAlreadyDeep = current.reasoningEffort === ReasoningEffortId('high') || current.reasoningEffort === ReasoningEffortId('max')
-      recordOnce(!isAlreadyDeep, isAlreadyDeep ? (fromEffort ?? 'high') : 'high', 'user_deep_mode')
-      if (!isAlreadyDeep) agent.model.select({ ...current, reasoningEffort: ReasoningEffortId('high') })
+      if (isAlreadyDeep) {
+        recordOnce(false, fromEffort ?? 'high', 'user_deep_mode')
+        return
+      }
+      await applyDesiredEffort(
+        'high',
+        'user_deep_mode',
+        () => this.ctx.cabinetHost.getTurnIntent(sid).depthMode === 'deep',
+      )
       return
     }
     if (turnIntent.explicitDepth === true) {
-      const needsLower = current.reasoningEffort !== ReasoningEffortId('low')
-      recordOnce(needsLower, 'low', 'user_quick_mode')
-      if (needsLower) agent.model.select({ ...current, reasoningEffort: ReasoningEffortId('low') })
+      await applyDesiredEffort(
+        'low',
+        'user_quick_mode',
+        () => {
+          const ti = this.ctx.cabinetHost.getTurnIntent(sid)
+          return ti.depthMode !== 'deep' && ti.explicitDepth === true
+        },
+      )
       return
     }
     const own = await agent.session.readEvents(agent.session.inheritedEventCount)
@@ -1076,13 +1125,20 @@ export class CabinetRosterService extends Service {
     }
     if (caps.reasoningEffort === 'inherit') return
     const targetEffort = caps.reasoningEffort
-    const reason = isPrimary && targetEffort === 'low' ? 'primary_default_low' : `seat_profile_${targetEffort}`
-    const needsApply = current.reasoningEffort !== ReasoningEffortId(targetEffort)
-    recordOnce(needsApply, targetEffort, reason)
-    if (needsApply) agent.model.select({ ...current, reasoningEffort: ReasoningEffortId(targetEffort) })
+    const baseReason = isPrimary && targetEffort === 'low' ? 'primary_default_low' : `seat_profile_${targetEffort}`
+    await applyDesiredEffort(
+      targetEffort,
+      baseReason,
+      () => {
+        const ti = this.ctx.cabinetHost.getTurnIntent(sid)
+        if (ti.depthMode === 'deep' || ti.explicitDepth === true) return false
+        const curTarget = this.resolveEffortProfileTarget(agent)
+        return curTarget !== undefined && curTarget.caps.reasoningEffort === targetEffort
+      },
+    )
   }
 
-  private bindPrimaryEffort(agent: Agent): void {
+  private bindPrimaryEffort(agent: Agent, syncNow = true): void {
     const sid = String(agent.id)
     if (this.effortDisposers.has(sid)) return
     if (agent.session.header.origin === 'subagent') return
@@ -1091,7 +1147,7 @@ export class CabinetRosterService extends Service {
     if (target === undefined) return
     const { caps } = target
 
-    this.trackSeatAsync('syncAgentEffort', this.syncAgentEffort(agent))
+    if (syncNow) this.trackSeatAsync('syncAgentEffort', this.syncAgentEffort(agent))
 
     const maxTokens = caps.maxTokens
     if (maxTokens === undefined || typeof agent.ctx.on !== 'function') return

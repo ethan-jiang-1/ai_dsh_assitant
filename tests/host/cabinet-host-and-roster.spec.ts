@@ -638,23 +638,29 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     // agent/request must never mutate provider/model/reasoningEffort in 0.2.2
     const reqCheck = await primaryAgent.ctx.waterfall('agent/request', { agent: primaryAgent, turn: 1, step: 1, signal: new AbortController().signal } as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('medium') })) as { reasoningEffort?: string }
     expect(reqCheck.reasoningEffort).toBe(ReasoningEffortId('medium'))
-    // Preserve 'off' when model explicitly sets off
+    // Preserve 'off' when model explicitly sets off (flush microtasks so async check would have fired if moved).
     const baseRoute = primaryAgent.model.current()!
     primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('off') })
     env.host.setTurnIntent(primarySid, { depthMode: 'deep' })
+    await new Promise(resolve => setTimeout(resolve, 15))
     expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('off'))
     // Raise 'low' -> 'high' on deep mode
     primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('low') })
     env.host.setTurnIntent(primarySid, { depthMode: 'deep' })
-    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('high'))
+    await vi.waitFor(() => {
+      expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('high'))
+    }, { timeout: 2_000 })
     // BUG-417: preserve native 'max' when turnIntent.depthMode === 'deep'
     primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('max') })
     env.host.setTurnIntent(primarySid, { depthMode: 'deep' })
+    await new Promise(resolve => setTimeout(resolve, 15))
     expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('max'))
     // Lower 'high' -> 'low' on explicit quick mode
     primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('high') })
     env.host.setTurnIntent(primarySid, { depthMode: 'quick' })
-    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('low'))
+    await vi.waitFor(() => {
+      expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('low'))
+    }, { timeout: 2_000 })
 
     // Dispatch to ext & sealed in parallel with wait: false (root path by pre-materializing)
     await env.roster.ensureSeatSession(extSeat.id)

@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261227-effort-fallback-eval-and-comment-hygiene.md](261227-effort-fallback-eval-and-comment-hygiene.md) | Task | 待落地 | 推理档位能力回退 L1 修复、3 条 Eval 用例契约对齐与注释卫生 L2/L5 内化 |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 

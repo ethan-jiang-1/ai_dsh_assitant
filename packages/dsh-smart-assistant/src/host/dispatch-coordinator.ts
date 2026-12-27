@@ -41,6 +41,7 @@ import {
   extractAssistantText,
   isPendingQuestionCall,
   nowIso,
+  resolveSupportedEffortForModel,
 } from './roster-shared.ts'
 import type { CabinetHostService, VerificationOutcomeEvent } from './service.ts'
 
@@ -1037,6 +1038,53 @@ export class DispatchCoordinator {
             }
           }
 
+          // Resolve supported reasoningEffort BEFORE persisting dispatch/matter state or binding the child,
+          // so a dispose, abort, or parent model switch during `resolveModelInfo` never leaves orphan state.
+          const activeModel = agent.model.current()
+          const activeEffort = activeModel?.reasoningEffort ?? agent.options.reasoningEffort
+          const supportsThinking = activeEffort !== ReasoningEffortId('off')
+          const targetCaps = resolveEffectiveCapabilities(targetSeat)
+          const desiredSubagentEffort = supportsThinking
+            ? (targetCaps.reasoningEffort === 'inherit' ? 'high' : targetCaps.reasoningEffort)
+            : undefined
+          let subagentEffort = desiredSubagentEffort !== undefined
+            ? await resolveSupportedEffortForModel(
+              this.ctx,
+              activeModel?.provider,
+              activeModel?.model,
+              desiredSubagentEffort,
+              this.dispatchLog,
+            )
+            : undefined
+          const isAbortedOrDisposed = (): boolean => this.disposed || exec.signal.aborted
+          if (isAbortedOrDisposed()) {
+            return { status: 'error', to, dispatchId, title: taskTitle, reason: 'Dispatch aborted before execution.' }
+          }
+          const latestModel = agent.model.current()
+          if (latestModel?.provider !== activeModel?.provider || latestModel?.model !== activeModel?.model) {
+            const latestEffort = latestModel?.reasoningEffort ?? agent.options.reasoningEffort
+            const latestSupportsThinking = latestEffort !== ReasoningEffortId('off')
+            const latestDesired = latestSupportsThinking
+              ? (targetCaps.reasoningEffort === 'inherit' ? 'high' : targetCaps.reasoningEffort)
+              : undefined
+            subagentEffort = latestDesired !== undefined
+              ? await resolveSupportedEffortForModel(
+                this.ctx,
+                latestModel?.provider,
+                latestModel?.model,
+                latestDesired,
+                this.dispatchLog,
+              )
+              : undefined
+            if (isAbortedOrDisposed()) {
+              return { status: 'error', to, dispatchId, title: taskTitle, reason: 'Dispatch aborted before execution.' }
+            }
+          }
+          const subagentOptions = {
+            ...(subagentEffort !== undefined ? { reasoningEffort: ReasoningEffortId(subagentEffort) } : {}),
+            ...(targetCaps.maxTokens !== undefined ? { maxTokens: targetCaps.maxTokens } : {}),
+          }
+
           const childSid = randomUUID()
           const childId = SessionId(childSid)
           const prevBoundChild = matter?.specialistChildren?.[to]
@@ -1085,16 +1133,6 @@ export class DispatchCoordinator {
           if (!shouldWait) this.subagentActivationDispatchIds.add(dispatchId)
           this.persistDispatches()
 
-          const activeEffort = agent.model.current()?.reasoningEffort ?? agent.options.reasoningEffort
-          const supportsThinking = activeEffort !== ReasoningEffortId('off')
-          const targetCaps = resolveEffectiveCapabilities(targetSeat)
-          const subagentEffort = supportsThinking
-            ? (targetCaps.reasoningEffort === 'inherit' ? 'high' : targetCaps.reasoningEffort)
-            : undefined
-          const subagentOptions = {
-            ...(subagentEffort !== undefined ? { reasoningEffort: ReasoningEffortId(subagentEffort) } : {}),
-            ...(targetCaps.maxTokens !== undefined ? { maxTokens: targetCaps.maxTokens } : {}),
-          }
           const activationAbort = new AbortController()
           this.activationAbortControllers.set(dispatchId, activationAbort)
           const onExecAbortForStart = (): void => { activationAbort.abort() }

@@ -4,7 +4,14 @@
  *
  * @module dsh-smart-assistant/host/roster-shared
  */
-import { TURN_INITIATING_SOURCE_KINDS, type RoutineSpec } from '../core/index.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import {
+  TURN_INITIATING_SOURCE_KINDS,
+  resolveSupportedReasoningEffort,
+  type RoutineSpec,
+  type SeatReasoningEffort,
+} from '../core/index.ts'
+import { getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 
 export interface RunRoutineResult {
   readonly routine: RoutineSpec
@@ -60,4 +67,42 @@ export function extractAssistantText(blocks: readonly { readonly type: string; r
     .map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
     .join('\n')
     .trim()
+}
+
+/**
+ * Query `ctx.llm.resolveModelInfo(provider, model)` and clamp `desired` to an effort ID
+ * actually supported by that route (returning `undefined` for non-reasoning models so upstream
+ * `LlmRuntime` never throws `UNSUPPORTED_REASONING_EFFORT`). Falls back to `desired` only when
+ * the route metadata or `llm` service is unavailable.
+ */
+export async function resolveSupportedEffortForModel(
+  ctx: Context,
+  provider: string | undefined,
+  model: string | undefined,
+  desired: Exclude<SeatReasoningEffort, 'inherit'>,
+  logger?: Pick<SubsystemLogger, 'warn'>,
+): Promise<string | undefined> {
+  if (provider === undefined || provider.trim() === '' || model === undefined || model.trim() === '') {
+    return desired
+  }
+  const llm = getOptionalCtxService(ctx, 'llm') as Context['llm'] | undefined
+  if (llm === undefined || typeof llm.resolveModelInfo !== 'function') {
+    return desired
+  }
+  try {
+    const info = await llm.resolveModelInfo(provider, model)
+    if (info.reasoning !== undefined && !Array.isArray(info.reasoning.efforts)) {
+      logger?.warn(`malformed reasoning metadata for ${provider}/${model}; omitting reasoningEffort`)
+      return undefined
+    }
+    // Pass `[]` (not `undefined`) when `info.reasoning` is absent so non-reasoning models omit effort.
+    const supported = info.reasoning?.efforts.map(e => String(e.id)) ?? []
+    return resolveSupportedReasoningEffort(desired, supported)
+  } catch (err: unknown) {
+    logger?.warn(
+      `resolveModelInfo failed for ${provider}/${model}; keeping desired effort "${desired}": `
+      + (err instanceof Error ? err.message : String(err)),
+    )
+    return desired
+  }
 }

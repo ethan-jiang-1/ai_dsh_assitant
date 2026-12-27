@@ -41,6 +41,51 @@ export const SEAT_REASONING_EFFORTS: readonly SeatReasoningEffort[] = [
   'inherit',
 ]
 
+const REASONING_EFFORT_FALLBACK_ORDER: Readonly<
+  Record<Exclude<SeatReasoningEffort, 'inherit' | 'off'>, readonly string[]>
+> = {
+  low: ['low', 'minimal', 'medium', 'high', 'max'],
+  medium: ['medium', 'low', 'high', 'minimal', 'max'],
+  high: ['high', 'max', 'medium', 'low', 'minimal'],
+  max: ['max', 'high', 'medium', 'low', 'minimal'],
+}
+
+/**
+ * Resolve a desired seat/turn reasoning effort against the exact effort IDs declared by a model.
+ *
+ * - Returns `desired` unchanged when `supportedEfforts` is `undefined` (model catalog unavailable).
+ * - Returns `undefined` for non-reasoning models (`[]` or `['off']` when thinking is requested),
+ *   or when `'off'` is requested on a model that does not declare `'off'`, because upstream
+ *   `LlmRuntime` throws `UNSUPPORTED_REASONING_EFFORT` if any unsupported effort is sent.
+ * - Falls back deterministically to the nearest declared thinking tier when an exact match is absent
+ *   (e.g. `'medium'` on DeepSeek `['off', 'low', 'high', 'max']` resolves to `'low'`).
+ *
+ * @param desired - Target reasoning effort requested by a seat profile or turn intent.
+ * @param supportedEfforts - Effort IDs declared by `resolvedModelInfo.reasoning.efforts`, or `undefined` if catalog lookup is unavailable.
+ * @returns Supported effort ID to send, or `undefined` when no effort override should be passed.
+ */
+export function resolveSupportedReasoningEffort(
+  desired: Exclude<SeatReasoningEffort, 'inherit'>,
+  supportedEfforts: readonly string[] | undefined,
+): string | undefined {
+  if (supportedEfforts === undefined) return desired
+  // Preserve exact wire IDs (no `.trim()`): upstream `LlmRuntime` compares `effort.id === effective` strictly.
+  const unique = [...new Set(supportedEfforts.filter(id => id.length > 0))]
+  if (unique.length === 0) return undefined
+  if (unique.includes(desired)) return desired
+  if (desired === 'off') return undefined
+  const thinking = unique.filter(id => id !== 'off')
+  if (thinking.length === 0) return undefined
+  for (const candidate of REASONING_EFFORT_FALLBACK_ORDER[desired]) {
+    if (thinking.includes(candidate)) return candidate
+  }
+  return desired === 'low'
+    ? thinking[0]
+    : desired === 'medium'
+      ? thinking[Math.floor((thinking.length - 1) / 2)]
+      : thinking[thinking.length - 1]
+}
+
 const CAPABILITY_KEYS = new Set(['tools', 'skills', 'modelProfile'])
 const TOOLS_CAP_KEYS = new Set(['fsMode', 'calc', 'sessionRecall', 'disableNativeTools'])
 const SKILLS_CAP_KEYS = new Set(['mode'])

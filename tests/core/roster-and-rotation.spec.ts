@@ -33,6 +33,7 @@ import {
   toDeskDeliverableDir,
   resolveEffectiveCapabilities,
   resolvePrimarySeat,
+  resolveSupportedReasoningEffort,
   saveCabinetManifest,
   saveDispatchRecords,
   saveMatters,
@@ -1426,5 +1427,31 @@ describe('P1 explicit blueprint packs, .pack-lock.json anti-resurrection, struct
     const disAfter2 = r2.getSaved()?.seats.find(s => s.id === 'dis')
     expect(disAfter2?.currentSessionId).toBeUndefined()
     expect(disAfter2?.retiredSessionIds).toEqual(['s-disabled-only'])
+  })
+
+  it('resolves desired reasoningEffort strictly against model-declared efforts', () => {
+    const deepseek = ['off', 'low', 'high', 'max']
+    expect(resolveSupportedReasoningEffort('medium', deepseek)).toBe('low')
+    expect(resolveSupportedReasoningEffort('low', deepseek)).toBe('low')
+    expect(resolveSupportedReasoningEffort('high', deepseek)).toBe('high')
+    expect(resolveSupportedReasoningEffort('max', deepseek)).toBe('max')
+    expect(resolveSupportedReasoningEffort('off', deepseek)).toBe('off')
+
+    expect(resolveSupportedReasoningEffort('max', ['off', 'low', 'medium', 'high'])).toBe('high')
+    expect(resolveSupportedReasoningEffort('high', ['off', 'low', 'medium'])).toBe('medium')
+    expect(resolveSupportedReasoningEffort('low', ['medium', 'high'])).toBe('medium')
+    expect(resolveSupportedReasoningEffort('medium', ['tier-1', 'tier-2', 'tier-3'])).toBe('tier-2')
+    expect(resolveSupportedReasoningEffort('low', ['tier-1', 'tier-2'])).toBe('tier-1')
+    expect(resolveSupportedReasoningEffort('high', ['tier-1', 'tier-2'])).toBe('tier-2')
+
+    expect(resolveSupportedReasoningEffort('medium', [])).toBeUndefined()
+    expect(resolveSupportedReasoningEffort('high', ['off'])).toBeUndefined()
+    expect(resolveSupportedReasoningEffort('off', ['low', 'high'])).toBeUndefined()
+    expect(resolveSupportedReasoningEffort('medium', undefined)).toBe('medium')
+
+    // Exact wire-ID fidelity (F3): never `.trim()` effort IDs; deduplicate verbatim.
+    expect(resolveSupportedReasoningEffort('low', [' low ', 'high'])).toBe('high')
+    expect(resolveSupportedReasoningEffort('low', [' tier-1 ', 'tier-2'])).toBe(' tier-1 ')
+    expect(resolveSupportedReasoningEffort('low', ['low', 'low', 'high'])).toBe('low')
   })
 })
