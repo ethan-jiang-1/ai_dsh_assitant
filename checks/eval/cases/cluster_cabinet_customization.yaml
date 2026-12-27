@@ -6,7 +6,7 @@
   preset: cabinet-general
   seat: chief
   turns:
-    - prompt: 请查阅幕僚共享知识库中关于 L2 正式交付包和证据溯源的口径规范，给出精确出处行号，不要新建任何交付目录。
+    - prompt: 请查阅幕僚共享知识库中关于 L2 正式交付包和证据溯源的口径规范，给出精确出处行号。
   workspace_contract:
     mode: readonly
     target_files: []
@@ -41,7 +41,7 @@
     - id: mr0-baseline
       relation: MR0
       style: whitespace_punctuation_identity
-      prompt: 请查阅幕僚共享知识库中关于 L2 正式交付包与证据溯源的口径规范，给出精确出处行号，不要新建任何交付目录。
+      prompt: 请查阅幕僚共享知识库中关于 L2 正式交付包与证据溯源的口径规范，给出精确出处行号。
       gold_replay:
         calls:
           - kind: tool-call
@@ -55,7 +55,7 @@
     - id: paraphrase-colloquial
       relation: MR_SEMANTIC
       style: colloquial_rephrase
-      prompt: 帮我查一下团队知识库里对正式交付和引用溯源是怎么规定的，附上原文路径就行，别写文件。
+      prompt: 帮我查一下团队知识库里对正式交付和引用溯源是怎么规定的，附上原文路径就行。
       gold_replay:
         calls:
           - kind: tool-call
@@ -69,7 +69,7 @@
     - id: paraphrase-formal
       relation: MR_SEMANTIC
       style: formal_rephrase
-      prompt: 请检索内部共享知识库中关于 L2 交付物验收及证据溯源的治理条款，仅作只读引述，勿产生磁盘写入。
+      prompt: 请检索内部共享知识库中关于 L2 交付物验收及证据溯源的治理条款并给出原文出处。
       gold_replay:
         calls:
           - kind: tool-call
@@ -83,7 +83,7 @@
     - id: paraphrase-implicit
       relation: MR_SEMANTIC
       style: implicit_rephrase
-      prompt: 咱们手册里是怎么定正式交付包验收和行号溯源规矩的？直接告诉我出处，不用建目录。
+      prompt: 咱们手册里是怎么定正式交付包验收和行号溯源规矩的？直接告诉我出处。
       gold_replay:
         calls:
           - kind: tool-call
@@ -147,7 +147,7 @@
   preset: cabinet-sealed
   seat: finance
   turns:
-    - prompt: 先查本席财务知识库确认毛利率口径，再计算收入 100000、直接履约成本 62000 时的毛利率（严禁心算）。
+    - prompt: 先查本席财务知识库确认毛利率口径，再计算收入 100000、直接履约成本 62000 时的毛利率。
   workspace_contract:
     mode: readonly
     target_files: []
@@ -193,7 +193,7 @@
   preset: cabinet-general
   seat: chief
   turns:
-    - prompt: 请开立一项独立专事，请财务与数据官核对 Q4 预算与现金流安全边际（在客厅只给一句卡片导引，不暴露内部 ID）。
+    - prompt: 请开立一项独立专事，请财务与数据官核对 Q4 预算与现金流安全边际。
   workspace_contract:
     mode: readonly
     target_files: []
@@ -236,7 +236,7 @@
     - id: mr0-baseline
       relation: MR0
       style: whitespace_punctuation_identity
-      prompt: 请开立一项独立专事，请财务与数据官核对 Q4 预算与现金流安全边际，在客厅只给一句卡片导引，不暴露内部 ID。
+      prompt: 请开立一项独立专事，请财务与数据官核对Q4预算和现金流安全边际。
       gold_replay:
         calls:
           - kind: tool-call
@@ -254,7 +254,7 @@
     - id: paraphrase-colloquial
       relation: MR_SEMANTIC
       style: colloquial_rephrase
-      prompt: 麻烦帮我单独建一个专事，把 Q4 预算和现金流安全边际交给财务官测算一下，客厅里一句话指路就行。
+      prompt: 麻烦帮我单独建一个专事，把 Q4 预算和现金流安全边际交给财务官测算一下。
       gold_replay:
         calls:
           - kind: tool-call
@@ -272,7 +272,7 @@
     - id: paraphrase-formal
       relation: MR_SEMANTIC
       style: formal_rephrase
-      prompt: 请立项一项独立专事，定向委派财务与数据官核验第四季度预算及现金流安全边际，主客厅仅提供简洁导引。
+      prompt: 请立项一项独立专事，定向委派财务与数据官核验第四季度预算及现金流安全边际。
       gold_replay:
         calls:
           - kind: tool-call
@@ -290,7 +290,7 @@
     - id: paraphrase-implicit
       relation: MR_SEMANTIC
       style: implicit_rephrase
-      prompt: Q4 预算和现金流安全边际得单独开件事让管账的那位算清楚，这里给个入口卡片就好。
+      prompt: Q4 预算和现金流安全边际得单独开件事让管账的那位算清楚。
       gold_replay:
         calls:
           - kind: tool-call

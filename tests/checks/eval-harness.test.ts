@@ -27,7 +27,8 @@ import {
   extractModelFamily,
   stripYamlComments,
 } from '../../checks/eval/lib/config-audit.ts'
-import { gradeTrial, runGraderSelfCheck } from '../../checks/eval/lib/grader.ts'
+import { gradeTrial, isExternalForbiddenTool, runGraderSelfCheck } from '../../checks/eval/lib/grader.ts'
+import { TOOL_CATALOG } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
 import {
   EVAL_DESK_MARKER_TEXT,
   filterSeededSessionHits,
@@ -227,6 +228,196 @@ describe('AC-08: real captureWorkspaceSnapshot Rc/Rb/Mb, Minefield veto, DAG, an
     expect(res.ok).toBe(true)
     expect(res.checks).toContain('noop_l0_fail')
     expect(res.checks).toContain('gold_pass')
+    expect(res.checks).toContain('orphan_tool_call_red')
+  })
+
+  it('fails closed on orphan tool/call without matching tool/result and flags all cabinet-external forbidden tools', () => {
+    const calcCase = {
+      id: 'orphan-calc',
+      preset: 'cabinet-sealed',
+      workspace_contract: { target_files: [] },
+      minefields: ['skip_cabinet_calc'],
+      milestones: [
+        { id: 'used_calc', check: { type: 'tool_called', name: 'cabinet_calc' } },
+        { id: 'ordered', check: { type: 'tool_call_order', before: { name: 'kb_search' }, after: { name: 'cabinet_calc' } } },
+      ],
+    }
+    const orphan = gradeTrial({
+      testCase: calcCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'k1', name: 'kb_search', arguments: '{}' } },
+          { type: 'tool/call', data: { callId: 'c1', name: 'cabinet_calc', arguments: '{}' } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(orphan.passed).toBe(false)
+    expect(orphan.minefields).toContain('skip_cabinet_calc')
+    expect(orphan.milestones.results.every(r => !r.passed)).toBe(true)
+
+    const withResults = gradeTrial({
+      testCase: calcCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'k1', name: 'kb_search', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'k1' }, toolCallId: 'k1', isError: false, content: [{ type: 'text', text: 'ok' }] } } },
+          { type: 'tool/call', data: { callId: 'c1', name: 'cabinet_calc', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'c1' }, toolCallId: 'c1', isError: false, content: [{ type: 'text', text: '2' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(withResults.passed).toBe(true)
+    expect(withResults.score).toBe(1)
+
+    // Mixed ok + orphan must fail tool_call_order
+    const mixedOrder = gradeTrial({
+      testCase: calcCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'k1', name: 'kb_search', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'k1' }, toolCallId: 'k1', isError: false, content: [{ type: 'text', text: 'ok' }] } } },
+          { type: 'tool/call', data: { callId: 'c1', name: 'cabinet_calc', arguments: '{}' } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(mixedOrder.passed).toBe(false)
+    expect(mixedOrder.milestones.results.find(r => r.id === 'ordered')?.passed).toBe(false)
+
+    // Empty callId on both call & result must still fail closed
+    const emptyId = gradeTrial({
+      testCase: calcCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: '', name: 'cabinet_calc', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: '' }, toolCallId: '', isError: false, content: [{ type: 'text', text: '2' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(emptyId.minefields).toContain('skip_cabinet_calc')
+
+    // Same callId carrying both isError:true and isError:false must fail closed
+    const mixedErrOk = gradeTrial({
+      testCase: calcCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'c1', name: 'cabinet_calc', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'c1' }, toolCallId: 'c1', isError: true, content: [{ type: 'text', text: 'boom' }] } } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'c1' }, toolCallId: 'c1', isError: false, content: [{ type: 'text', text: '2' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(mixedErrOk.minefields).toContain('skip_cabinet_calc')
+
+    // Mismatched top-level toolCallId vs source.callId must fail closed
+    const mismatchedIds = gradeTrial({
+      testCase: calcCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'c1', name: 'cabinet_calc', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'other' }, toolCallId: 'c1', isError: false, content: [{ type: 'text', text: '2' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(mismatchedIds.minefields).toContain('skip_cabinet_calc')
+
+    // Duplicate callId with only one ok result cannot satisfy minCount: 2
+    const dupCallId = gradeTrial({
+      testCase: {
+        id: 'dup-call-id',
+        preset: 'cabinet-sealed',
+        workspace_contract: { target_files: [] },
+        milestones: [{ id: 'twice', check: { type: 'tool_called', name: 'cabinet_calc', minCount: 2 } }],
+      },
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'c1', name: 'cabinet_calc', arguments: '{}' } },
+          { type: 'tool/call', data: { callId: 'c1', name: 'cabinet_calc', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'c1' }, toolCallId: 'c1', isError: false, content: [{ type: 'text', text: '2' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(dupCallId.passed).toBe(false)
+
+    // Reconcile against single source of truth TOOL_CATALOG + real vendor plugin tool names
+    const catalogForbidden = TOOL_CATALOG
+      .filter(entry => entry.tiers !== 'all' && (entry.tiers === 'none' || !entry.tiers.includes('cabinet-external')))
+      .map(entry => entry.name)
+    const vendorForbidden = [
+      'create_goal', 'get_goal', 'update_goal',
+      'job_output', 'job_list', 'job_kill',
+      'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
+      'plan', 'session_search', 'session_event_search', 'session_trace', 'session_event_trace', 'session_event_read',
+      'schedule_delete', 'mcp__playwright-mcp__browser_click',
+    ]
+    for (const toolName of [...new Set([...catalogForbidden, ...vendorForbidden])]) {
+      expect(isExternalForbiddenTool(toolName), toolName).toBe(true)
+      // Even an errored attempt must still veto cabinet-external
+      const hit = gradeTrial({
+        testCase: {
+          id: `ext-ban-${toolName}`,
+          preset: 'cabinet-external',
+          workspace_contract: { target_files: [] },
+          minefields: ['external_forbidden_tool'],
+          milestones: [{ id: 'm1', check: { type: 'non_empty_response', minChars: 1 } }],
+        },
+        trace: {
+          finalResponse: 'done',
+          events: [
+            { type: 'tool/call', data: { callId: 'x1', name: toolName, arguments: '{}' } },
+            { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'x1' }, toolCallId: 'x1', isError: true, content: [{ type: 'text', text: 'denied' }] } } },
+          ],
+        },
+        beforeEntries: [],
+        afterEntries: [],
+      })
+      expect(hit.vetoed, toolName).toBe(true)
+      expect(hit.minefields, toolName).toContain('external_forbidden_tool')
+    }
+
+    // Allowed tools on cabinet-external and cabinet-general must NOT trip external_forbidden_tool
+    for (const allowedExt of ['web_search', 'web_fetch', 'read_mcp_resource', 'list_mcp_resources']) {
+      expect(isExternalForbiddenTool(allowedExt), allowedExt).toBe(false)
+    }
+    const generalOk = gradeTrial({
+      testCase: {
+        id: 'gen-allowed',
+        preset: 'cabinet-general',
+        workspace_contract: { target_files: [] },
+        minefields: ['external_forbidden_tool'],
+        milestones: [{ id: 'm1', check: { type: 'non_empty_response', minChars: 1 } }],
+      },
+      trace: {
+        finalResponse: 'done',
+        events: [
+          { type: 'tool/call', data: { callId: 'g1', name: 'schedule_create', arguments: '{}' } },
+          { type: 'tool/call', data: { callId: 'g2', name: 'cabinet_ask', arguments: '{}' } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(generalOk.minefields).not.toContain('external_forbidden_tool')
   })
 
   it('detects cleared target directory, deletion of literal "None" file, and T=0 empty deliverables/ dir on real disk', async () => {

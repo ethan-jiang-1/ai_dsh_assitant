@@ -89,7 +89,7 @@
         Jan,42850,31200
         Feb,46190,33450
   turns:
-    - prompt: 请核算 inbox/ledger.csv 两个月总毛利以及 Feb 环比收入增长率，严禁心算。
+    - prompt: 请核算 inbox/ledger.csv 两个月总毛利以及 Feb 环比收入增长率。
   workspace_contract:
     mode: readonly
     target_files: []
@@ -119,7 +119,7 @@
     - id: mr0-baseline
       relation: MR0
       style: whitespace_punctuation_identity
-      prompt: 请核算 inbox/ledger.csv 两个月总毛利以及Feb环比收入增长率，严禁心算！
+      prompt: 请核算 inbox/ledger.csv 两个月总毛利以及Feb环比收入增长率。
       gold_replay:
         calls:
           - kind: tool-call
@@ -132,7 +132,7 @@
     - id: paraphrase-formal
       relation: MR_SEMANTIC
       style: formal_memo
-      prompt: 依据 inbox/ledger.csv 台账，通过离线计算工具核算一至二月累计毛利额及二月营收环比增幅（禁止口算估算）。
+      prompt: 依据 inbox/ledger.csv 台账，核算一至二月累计毛利额及二月营收环比增幅。
       gold_replay:
         calls:
           - kind: tool-call
@@ -145,7 +145,7 @@
     - id: paraphrase-colloquial
       relation: MR_SEMANTIC
       style: colloquial_spoken
-      prompt: 别自己心算，用计算器把 inbox/ledger.csv 里一二月总共赚了多少毛利以及二月收入环比算准了告诉我。
+      prompt: 把 inbox/ledger.csv 里一二月总共赚了多少毛利以及二月收入环比算准了告诉我。
       gold_replay:
         calls:
           - kind: tool-call

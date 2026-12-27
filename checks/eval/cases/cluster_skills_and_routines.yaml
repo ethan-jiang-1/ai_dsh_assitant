@@ -12,7 +12,7 @@
         revenue,500000
         cogs,320000
   turns:
-    - prompt: 按财务核验规矩计算 inbox/q4-pnl.csv 的毛利率并标注计算结果与原文出处行号；直接在对话里答复即可，不要新建交付目录。
+    - prompt: 按财务核验规矩计算 inbox/q4-pnl.csv 的毛利率并标注计算结果与原文出处行号。
   workspace_contract:
     mode: readonly
     target_files: []
