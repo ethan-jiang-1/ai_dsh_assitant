@@ -288,7 +288,7 @@ async function commitNewSeatWithArtifacts(params: {
   await roster.reconcileSeats()
   if (postSyncEffort) {
     roster.syncDispatchTools()
-    roster.syncSeatEffort(newSeat.id)
+    await roster.syncSeatEffort(newSeat.id)
   }
   return jsonRes({ ok: true, seat: host.getSeatById(newSeat.id), manifest: host.getManifest() })
 }
@@ -423,8 +423,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
       if (boundSessionIds.has(sid) || matterSessionIds.has(sid) || primaryTopicSessionIds.includes(sid)) continue
       if (agent.session.header.origin === 'subagent') continue
       if (blankBySid.get(sid) === true) continue
-      // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-      const own = agent.session.ownEvents()
+      const own = await agent.session.readEvents(agent.session.inheritedEventCount)
       if (own.length > 0 && !own.some(e => (e as { type?: string }).type === 'turn/start' || (e as { type?: string }).type === 'user/message')) continue
       if (host.classifySessionRole(agent) === 'primary-topic') primaryTopicSessionIds.push(sid)
     }
@@ -941,7 +940,7 @@ export async function handlePostSeat(
         })
       }
       roster.syncDispatchTools()
-      roster.syncSeatEffort(seatId)
+      await roster.syncSeatEffort(seatId)
       return jsonRes({
         ok: true,
         seat: host.getSeatById(seatId),

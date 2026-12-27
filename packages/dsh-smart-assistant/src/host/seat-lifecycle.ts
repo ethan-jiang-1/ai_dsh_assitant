@@ -357,8 +357,7 @@ export class SeatLifecycleCoordinator {
     const sid = seat.currentSessionId
     const live = this.ctx.agents.list().find(a => String(a.id) === sid)
     if (live !== undefined) {
-      // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-      const own = live.session.ownEvents()
+      const own = await live.session.readEvents(live.session.inheritedEventCount)
       const hasStarted = own.some(e => (e as { type?: string }).type === 'turn/start')
       if (!hasStarted) {
         const ap = getOptionalCtxService(this.ctx, 'agentPresets') as { select?: (a: Agent, p: string) => Promise<string> } | undefined

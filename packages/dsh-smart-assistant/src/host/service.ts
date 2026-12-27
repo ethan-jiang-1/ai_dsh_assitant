@@ -980,9 +980,8 @@ export class CabinetHostService extends Service {
    * @param agent - Live agent instance to inspect for attachment file paths.
    * @returns Unique canonical attachment host paths, or empty array when unavailable.
    */
-  resolveSessionAttachmentPaths(agent: Agent): readonly string[] {
-    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-    const own = agent.session.ownEvents()
+  async resolveSessionAttachmentPaths(agent: Agent): Promise<readonly string[]> {
+    const own = await agent.session.readEvents(agent.session.inheritedEventCount)
     if (own.length === 0) return []
     const attachmentsSvc = getOptionalCtxService(this.ctx, 'attachments') as {
       readonly fileHostPath?: (ref: unknown) => string
@@ -992,7 +991,7 @@ export class CabinetHostService extends Service {
     const out = new Set<string>()
     for (const ev of own) {
       if (ev.type !== 'user/message') continue
-      const blocks = (ev.data as { readonly content?: readonly unknown[] }).content
+      const blocks = ev.data.content
       if (!Array.isArray(blocks)) continue
       for (const raw of blocks) {
         if (raw === null || typeof raw !== 'object') continue
@@ -1018,14 +1017,15 @@ export class CabinetHostService extends Service {
   }
 
   /**
-   * Build the pure synchronous `HardGuardContext` for `checkHardGuardSync`.
+   * Build the pure synchronous `HardGuardContext` for `checkHardGuardSync` using
+   * attachment paths already resolved from this session's own events.
    * @param agent - Live agent instance executing a gated tool.
+   * @param allowedAttachmentPaths - Own-session attachment paths resolved asynchronously.
    * @returns Immutable `HardGuardContext` evaluated synchronously by Lite-IFC guards.
    */
-  buildHardGuardContext(agent: Agent): HardGuardContext {
+  buildHardGuardContext(agent: Agent, allowedAttachmentPaths: readonly string[] = []): HardGuardContext {
     const sid = String(agent.id)
     const seat = this.resolveEffectiveSeat(agent)
-    const allowedAttachmentPaths = this.resolveSessionAttachmentPaths(agent)
     return {
       dshHome: this.dshHome,
       userHome: this.userHome,
@@ -1040,6 +1040,15 @@ export class CabinetHostService extends Service {
       ...(this.restrictionFailedSessions.has(sid) ? { restrictionFailed: true } : {}),
       ...(allowedAttachmentPaths.length > 0 ? { allowedAttachmentPaths } : {}),
     }
+  }
+
+  /**
+   * Resolve the async own-event attachment projection, then build the synchronous guard context.
+   * @param agent - Live agent instance executing a gated tool.
+   * @returns Immutable guard context with attachment paths resolved from this session's own events.
+   */
+  async resolveHardGuardContext(agent: Agent): Promise<HardGuardContext> {
+    return this.buildHardGuardContext(agent, await this.resolveSessionAttachmentPaths(agent))
   }
 
   /**

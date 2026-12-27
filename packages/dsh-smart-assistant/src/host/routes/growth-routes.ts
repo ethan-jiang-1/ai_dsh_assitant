@@ -66,21 +66,22 @@ function parseIngestParams(
   }
 }
 
-function resolveDeliverableSeat(
+async function resolveDeliverableSeat(
   host: CabinetHostService,
   growth: CabinetGrowthCoordinator,
   body: Record<string, unknown>,
-):
+): Promise<
   | {
     readonly ok: true
     readonly actionUrl: string
-    readonly resolved: Extract<ReturnType<CabinetGrowthCoordinator['resolveDeliverableCoordinate']>, { readonly ok: true }>
+    readonly resolved: Extract<Awaited<ReturnType<CabinetGrowthCoordinator['resolveDeliverableCoordinate']>>, { readonly ok: true }>
     readonly seat: SeatSpec
   }
-  | { readonly ok: false; readonly response: Response } {
+  | { readonly ok: false; readonly response: Response }
+> {
   const actionUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : ''
   if (actionUrl === '') return { ok: false, response: jsonError('actionUrl is required.', 400) }
-  const resolved = growth.resolveDeliverableCoordinate(actionUrl)
+  const resolved = await growth.resolveDeliverableCoordinate(actionUrl)
   if (!resolved.ok) return { ok: false, response: jsonError(resolved.error, 400) }
   const seat = host.getSeatById(resolved.seatId) ?? resolvePrimarySeat(host.getManifest())
   if (seat === undefined) return { ok: false, response: jsonError('No active seat found.', 400) }
@@ -174,7 +175,7 @@ export async function handleGrowth(
   if (action === 'ingest-deliverable') {
     const parsedParams = parseIngestParams(body, 'seat')
     if (!parsedParams.ok) return jsonError(parsedParams.error, 400, 'invalid_param')
-    const picked = resolveDeliverableSeat(host, growth, body)
+    const picked = await resolveDeliverableSeat(host, growth, body)
     if (!picked.ok) return picked.response
     const { actionUrl, resolved, seat } = picked
     const res = await growth.ingestKnowledgeFile({
@@ -203,7 +204,7 @@ export async function handleGrowth(
   }
 
   if (action === 'distill-deliverable') {
-    const picked = resolveDeliverableSeat(host, growth, body)
+    const picked = await resolveDeliverableSeat(host, growth, body)
     if (!picked.ok) return picked.response
     const { resolved, seat } = picked
     const headings = (resolved.markdown ?? '')

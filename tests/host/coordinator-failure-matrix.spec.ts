@@ -813,7 +813,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       callId: ToolCallId('call-deliv-1'),
       files: [{ path: firstFile }],
     })
-    const badRes = growth.resolveDeliverableCoordinate(
+    const badRes = await growth.resolveDeliverableCoordinate(
       `api/present.open?sessionId=${encodeURIComponent(String(chiefAgent.id))}&seq=99999&index=0`,
     )
     expect(badRes.ok).toBe(false)

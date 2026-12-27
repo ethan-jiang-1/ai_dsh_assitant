@@ -235,7 +235,7 @@ export class CabinetGrowthCoordinator {
       }
     }))
 
-    // Event-driven sleep synthesis on `compaction/summary` (NEVER `ctx.schedule` polling, always public `ownEvents()`).
+    // Event-driven sleep synthesis on `compaction/summary` (NEVER `ctx.schedule` polling, always public session events).
     // Upstream DSH `session/event` emits `(session: Session, event: SessionEvent)`.
     this.hookDisposers.push(this.ctx.on('session/event', (session, ev) => {
       if (this.disposed) return
@@ -243,17 +243,18 @@ export class CabinetGrowthCoordinator {
       if (rec.type !== 'compaction/summary') return
       const sid = String(session.id)
       const live = sid !== '' ? this.ctx.agents.list().find(a => String(a.id) === sid) : undefined
-      const samples = live !== undefined ? this.extractSessionCorrections(live) : []
-      void this.runSleepCycle(samples).catch((err: unknown) => {
+      void (async () => {
+        const samples = live !== undefined ? await this.extractSessionCorrections(live) : []
+        await this.runSleepCycle(samples)
+      })().catch((err: unknown) => {
         cabinetLogger(this.ctx, 'growth').warn(`sleep cycle on compaction failed: ${err instanceof Error ? err.message : String(err)}`)
       })
     }))
   }
 
-  private extractSessionCorrections(agent: Agent): readonly SleepCorrectionSample[] {
+  private async extractSessionCorrections(agent: Agent): Promise<readonly SleepCorrectionSample[]> {
     const sid = String(agent.id)
-    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-    const own = agent.session.ownEvents()
+    const own = await agent.session.readEvents(agent.session.inheritedEventCount)
     const out: SleepCorrectionSample[] = []
     const seat = this.host.resolveEffectiveSeat(agent)
     const taint = this.host.effectiveSessionTaint(sid)
@@ -295,7 +296,7 @@ export class CabinetGrowthCoordinator {
   async onMatterClosed(matter: MatterRecord): Promise<readonly GrowthProposalRecord[]> {
     if (this.disposed) return []
     const live = this.ctx.agents.list().find(a => String(a.id) === matter.sessionId)
-    const samples = live !== undefined ? this.extractSessionCorrections(live) : []
+    const samples = live !== undefined ? await this.extractSessionCorrections(live) : []
     return this.runSleepCycle(samples)
   }
 
@@ -556,19 +557,23 @@ export class CabinetGrowthCoordinator {
    * @param actionUrl - Coordinate URL emitted on deliverable presentation actions.
    * @returns Resolved canonical path, seat/session ownership, and file content, or an error.
    */
-  resolveDeliverableCoordinate(actionUrl: string): {
-    readonly ok: true
-    readonly absPath: string
-    readonly fileName: string
-    readonly seatId: string
-    readonly sessionId: string
-    readonly markdown?: string
-  } | { readonly ok: false; readonly error: string } {
+  async resolveDeliverableCoordinate(actionUrl: string): Promise<
+    | {
+      readonly ok: true
+      readonly absPath: string
+      readonly fileName: string
+      readonly seatId: string
+      readonly sessionId: string
+      readonly markdown?: string
+    }
+    | { readonly ok: false; readonly error: string }
+  > {
     const coord = parseDeliverableActionUrl(actionUrl)
     if (coord === undefined) return { ok: false, error: 'Invalid deliverable action coordinate URL.' }
     const agent = this.ctx.agents.get(SessionId(coord.sessionId))
-    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-    const own = agent !== undefined ? agent.session.ownEvents().map(asEventRecord) : []
+    const own = agent !== undefined
+      ? (await agent.session.readEvents(agent.session.inheritedEventCount)).map(asEventRecord)
+      : []
     const seat = agent !== undefined ? this.host.resolveEffectiveSeat(agent) : resolvePrimarySeat(this.host.getManifest())
     if (seat === undefined) return { ok: false, error: 'No active seat resolved for deliverable.' }
     const cwd = agent !== undefined ? this.host.resolveSessionCwd(agent) : this.host.deskDir

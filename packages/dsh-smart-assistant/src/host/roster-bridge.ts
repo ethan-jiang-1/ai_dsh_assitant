@@ -173,7 +173,7 @@ export class CabinetRosterService extends Service {
 
     ctx.effect(() => this.ctx.cabinetHost.onTurnIntentChange((sid) => {
       const live = this.ctx.agents.get(SessionId(sid))
-      if (live !== undefined) this.syncAgentEffort(live)
+      if (live !== undefined) this.trackSeatAsync('syncAgentEffort', this.syncAgentEffort(live))
     }))
     ctx.effect(() => this.ctx.cabinetHost.onVerificationOutcome((outcome) => {
       this.dispatches.noteVerificationOutcome(outcome)
@@ -303,7 +303,9 @@ export class CabinetRosterService extends Service {
       if ((event as { type: string }).type === 'agent-preset/selected') {
         const selected = (event as { data?: { agentPreset?: unknown } }).data?.agentPreset
         const live = ctx.agents.list().find(a => String(a.id) === sid)
-        if (live !== undefined && typeof selected === 'string') this.enforceSeatPreset(live, selected)
+        if (live !== undefined && typeof selected === 'string') {
+          this.trackSeatAsync('enforceSeatPreset', this.enforceSeatPreset(live, selected))
+        }
       }
     })
 
@@ -312,7 +314,7 @@ export class CabinetRosterService extends Service {
       this.bindDispatchTool(agent)
       this.bindOpenMatterTool(agent)
       this.bindPrimaryEffort(agent)
-      queueMicrotask(() => { this.enforceSeatPreset(agent) })
+      queueMicrotask(() => { this.trackSeatAsync('enforceSeatPreset', this.enforceSeatPreset(agent)) })
     })
     ctx.on('agent/disposed', ({ agent }) => {
       const sid = String(agent.id)
@@ -627,7 +629,7 @@ export class CabinetRosterService extends Service {
    * Re-sync a bound seat's live session reasoningEffort with its latest seat capabilities (BUG-446).
    * @param seatId - Seat identifier.
    */
-  syncSeatEffort(seatId: string): void {
+  async syncSeatEffort(seatId: string): Promise<void> {
     const seat = this.ctx.cabinetHost.getSeatById(seatId)
     if (seat?.currentSessionId === undefined || seat.disabled === true) return
     const live = this.ctx.agents.list().find(a => String(a.id) === seat.currentSessionId)
@@ -638,6 +640,13 @@ export class CabinetRosterService extends Service {
     this.effortDisposers.get(sid)?.()
     this.effortDisposers.delete(sid)
     this.bindPrimaryEffort(live)
+    await this.syncAgentEffort(live)
+  }
+
+  private trackSeatAsync(label: string, work: Promise<void>): void {
+    void work.catch((err: unknown) => {
+      this.log.warn(`${label} failed: ${err instanceof Error ? err.message : String(err)}`)
+    })
   }
 
   /**
@@ -834,7 +843,7 @@ export class CabinetRosterService extends Service {
         this.effortDisposers.get(sid)?.()
         this.effortDisposers.delete(sid)
       }
-      if (sid !== skipPresetSessionId) this.enforceSeatPreset(agent)
+      if (sid !== skipPresetSessionId) this.trackSeatAsync('enforceSeatPreset', this.enforceSeatPreset(agent))
     }
     this.brainHooks?.syncBrainTools?.()
   }
@@ -992,7 +1001,7 @@ export class CabinetRosterService extends Service {
     return { seat, caps, isPrimary }
   }
 
-  private syncAgentEffort(agent: Agent): void {
+  private async syncAgentEffort(agent: Agent): Promise<void> {
     const sid = String(agent.id)
     if (agent.session.header.origin === 'subagent') return
     if (typeof agent.model.current !== 'function' || typeof agent.model.select !== 'function') return
@@ -1033,8 +1042,7 @@ export class CabinetRosterService extends Service {
       if (needsLower) agent.model.select({ ...current, reasoningEffort: ReasoningEffortId('low') })
       return
     }
-    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-    const own = agent.session.ownEvents()
+    const own = await agent.session.readEvents(agent.session.inheritedEventCount)
     // BUG-446: distinguish our own host-applied `model/selection` (immediately preceded by a matching
     // `plugin:cabinet/effort-override(applied: true, to)` trace) from genuine explicit user selection.
     let hasExplicitUserChoice = false
@@ -1083,7 +1091,7 @@ export class CabinetRosterService extends Service {
     if (target === undefined) return
     const { caps } = target
 
-    this.syncAgentEffort(agent)
+    this.trackSeatAsync('syncAgentEffort', this.syncAgentEffort(agent))
 
     const maxTokens = caps.maxTokens
     if (maxTokens === undefined || typeof agent.ctx.on !== 'function') return
@@ -1094,13 +1102,12 @@ export class CabinetRosterService extends Service {
     this.effortDisposers.set(sid, dispose)
   }
 
-  private enforceSeatPreset(agent: Agent, observedPreset?: string): void {
+  private async enforceSeatPreset(agent: Agent, observedPreset?: string): Promise<void> {
     if (agent.session.header.origin === 'subagent') return
     const sid = String(agent.id)
     const seat = this.ctx.cabinetHost.getManifest().seats.find(s => s.currentSessionId === sid)
     if (seat === undefined || seat.disabled === true) return
-    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-    const own = agent.session.ownEvents()
+    const own = await agent.session.readEvents(agent.session.inheritedEventCount)
     if (own.some(e => (e as { type?: string }).type === 'turn/start')) return
     let loggedPreset: string | undefined
     for (const ev of own) {

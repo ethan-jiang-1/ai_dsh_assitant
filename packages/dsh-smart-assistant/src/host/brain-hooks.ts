@@ -102,11 +102,10 @@ const MIN_EVENTS_FOR_REFLECTION = 4
  * Extract ONLY direct human user utterances (`source.kind === 'user'`) for background reflection.
  * Excludes assistant extrapolations, cross-seat relays, and external notices to prevent self-poisoning.
  */
-function extractTranscriptExcerpt(agent: Agent): string {
+async function extractTranscriptExcerpt(agent: Agent): Promise<string> {
   const session = agent.session
-  // Read surface events via official public `ownEvents()` (never raw disk JSONL)
-  // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
-  const own = typeof session.ownEvents === 'function' ? session.ownEvents() : []
+  // Read this session's own surface events through the async public reader (never raw disk JSONL).
+  const own = typeof session.readEvents === 'function' ? await session.readEvents(session.inheritedEventCount) : []
   const lines: string[] = []
   for (const ev of own.slice(-60)) {
     if (ev.type !== 'user/message') continue
@@ -211,7 +210,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         }))
       }
       // BUG-392 / BUG-418: `agent/pre-step` fires BEFORE the loop commits `payload.messages` to
-      // `ownEvents()`. Gate turn guidance strictly on `pendingHuman.length > 0` so Step 2+ and
+      // the session event log. Gate turn guidance strictly on `pendingHuman.length > 0` so Step 2+ and
       // background callbacks never steal one-shot `delegateSeatId`, key dedup by pending message id,
       // and roll back if the step aborts before committing `user/message`.
       const pendingHuman = payload.messages.filter(m => m.source.kind === 'user')
@@ -875,17 +874,19 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     const sid = String(agent.id)
     if (consolidatingSids.has(sid)) return EMPTY_CONSOLIDATION
     if (explicitSeat === undefined && host.classifySessionRole(agent) === 'ephemeral') return EMPTY_CONSOLIDATION
-    const transcript = extractTranscriptExcerpt(agent)
-    if (transcript.trim() === '') return EMPTY_CONSOLIDATION
-
-    // Round-2 BUG-729/731: dedupe by session seq, not by a concurrent-run flag alone. The
-    // watermark only advances after a successful persist so a failed/timed-out call can retry.
-    const seq = typeof agent.session.seq === 'number' ? agent.session.seq : 0
-    if (lastReflectedCount.get(sid) === seq) return EMPTY_CONSOLIDATION
-
     clearIdleTimer(sid)
     consolidatingSids.add(sid)
     try {
+      // Capture the log end before reading the snapshot: an append during the read must not
+      // advance the watermark past events the transcript never saw.
+      const seq = typeof agent.session.seq === 'number' ? agent.session.seq : 0
+      const transcript = await extractTranscriptExcerpt(agent)
+      if (transcript.trim() === '') return EMPTY_CONSOLIDATION
+
+      // Round-2 BUG-729/731: dedupe by session seq, not by a concurrent-run flag alone. The
+      // watermark only advances after a successful persist so a failed/timed-out call can retry.
+      if (lastReflectedCount.get(sid) === seq) return EMPTY_CONSOLIDATION
+
       const seat = explicitSeat ?? host.resolveEffectiveSeat(agent)
       const memoryRel = `advisors/${seat.id}/MEMORY.md`
       const memoryRead = readBoundedBrainFile(host.dataDir, memoryRel)

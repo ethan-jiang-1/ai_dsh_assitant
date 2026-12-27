@@ -114,6 +114,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   const pendingAskByApprovalId = new Map<string, PendingAuditAsk>()
   const dispatchedExecs = new WeakSet<object>()
   const budgetAutoAllowed = new Set<string>()
+  const allowedAttachmentPathsByExec = new WeakMap<object, readonly string[]>()
 
   // A write target the principal already authorized without an approval card: the session
   // workspace (DSH workspace-write), the clean desk, or an explicit read-write authorized dir.
@@ -140,7 +141,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     const headlessDeny = headlessOverlayRefusal(ctx)
     if (headlessDeny !== undefined) return headlessDeny
     if (exec.agent === undefined) return undefined
-    const guardCtx = host.buildHardGuardContext(exec.agent)
+    const guardCtx = host.buildHardGuardContext(exec.agent, allowedAttachmentPathsByExec.get(exec))
     const rawArgs = asRecord(exec.arguments)
     const baseDeny = checkHardGuardSync(guardCtx, exec.name, rawArgs)
     if (baseDeny !== undefined) return baseDeny
@@ -276,6 +277,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     const args = asRecord(exec.arguments)
 
     // 1a. Pure synchronous hard guard (beats every `ask` dialog)
+    allowedAttachmentPathsByExec.set(exec, await host.resolveSessionAttachmentPaths(exec.agent))
     const hardDeny = evaluateHardGuard(exec)
     if (hardDeny !== undefined) {
       appendIfcAuditEntry(host.dataDir, {

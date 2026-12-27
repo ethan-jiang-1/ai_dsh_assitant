@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { AttachmentId } from '../../vendor/dsh/packages/attachment/attachment/src/brand.ts'
+import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { loadMemoryProposals } from 'cabinet-core'
 import { composeSettlementWakeupBatch } from '../../packages/dsh-smart-assistant/src/host/dispatch-settlement.ts'
@@ -214,5 +215,35 @@ describe('Round-1 S3 taint and boundary regressions', () => {
       warn: () => {},
     })
     expect(plain.envelope).not.toContain('<untrusted_external_data')
+  })
+
+  it('resolves attachment allowlists from own events, not the compacted model-visible surface', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true, baseGuards: false })
+    harnesses.push(harness)
+    const primary = harness.host.getManifest().seats.find(s => s.primary)!
+    const primaryAgent = harness.ctx.agents.get(SessionId(primary.currentSessionId!))!
+    const attachmentPath = join(harness.deskDir, 'own-attachment-regression.txt')
+    writeFileSync(attachmentPath, 'own attachment\n', 'utf8')
+    const ref = { attachmentId: AttachmentId('att-own-regression'), name: 'own-attachment-regression.txt', bytes: 15 }
+    harness.ctx.provide('attachments', {
+      fileHostPath: (target: unknown) => {
+        const id: unknown = target !== null && typeof target === 'object' ? Reflect.get(target, 'attachmentId') : undefined
+        return id === ref.attachmentId ? attachmentPath : undefined
+      },
+    })
+
+    const message = primaryAgent.session.append('user/message', createUserMessage({
+      content: [{ type: 'file', attachment: ref }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    expect((await harness.host.resolveSessionAttachmentPaths(primaryAgent)).some(p => p.endsWith('own-attachment-regression.txt'))).toBe(true)
+
+    // A compaction replace shadows the file message from deriveMessages(), but ownEvents() keeps it.
+    primaryAgent.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'compacted history summary' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: { op: 'replace', startSeq: message.seq, endSeq: message.seq }, sourceEventSeqs: [message.seq] })
+    expect(primaryAgent.session.deriveMessages().some(m => m.content.some(b => b.type === 'file'))).toBe(false)
+    expect((await harness.host.resolveSessionAttachmentPaths(primaryAgent)).some(p => p.endsWith('own-attachment-regression.txt'))).toBe(true)
   })
 })

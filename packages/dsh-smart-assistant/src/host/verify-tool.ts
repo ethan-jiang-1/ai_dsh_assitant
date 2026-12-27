@@ -531,7 +531,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         },
       },
       isConcurrencySafe: () => true,
-      execute: ({ code, timeout_ms }) => {
+      execute: async ({ code, timeout_ms }) => {
         const seat = host.resolveEffectiveSeat(agent)
         const cwd = host.resolveSessionCwd(agent)
         if (!resolveEffectiveCapabilities(seat).calc) {
@@ -556,7 +556,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           ...seat.authorizedDirs.map(d => d.path),
           ...permittedKnowledgeRoots,
         ]
-        const guardCtx = host.buildHardGuardContext(agent)
+        const guardCtx = await host.resolveHardGuardContext(agent)
         const res = runOfflineCalc(code, roots, cwd, {
           ...(timeout_ms !== undefined ? { timeoutMs: Math.min(timeout_ms, 2000) } : {}),
           dshHome: host.dshHome,
@@ -1128,7 +1128,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         if (host.isUntrustedReadTarget(resolvedTarget, cwd, seat)) {
           propagateSelfAndAncestorsTaint(host, sid, 'untrusted', `verify_deliverable:${resolvedTarget}`, `subagent:verify_deliverable:${resolvedTarget}`)
         }
-        const guardCtx = host.buildHardGuardContext(agent)
+        const guardCtx = await host.resolveHardGuardContext(agent)
         const citations = citationsFromRecord(markdown)
         const baseWorkspaceCanonical = resolveCanonicalSync(baseWorkspace, '/')
         const sessionReads = host.getSessionFileReads(sid)

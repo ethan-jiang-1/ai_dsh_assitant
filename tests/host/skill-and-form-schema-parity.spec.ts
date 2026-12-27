@@ -313,13 +313,13 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
         ? { ...s, capabilities: { ...(s.capabilities ?? {}), modelProfile: { reasoningEffort: 'medium' } } }
         : s),
     }, m.revision)
-    h.roster!.syncSeatEffort('chief')
+    await h.roster!.syncSeatEffort('chief')
     expect(String(chiefAgent.model.current()?.reasoningEffort)).toBe('medium')
 
     // Negative control: explicit manual user selection MUST be respected on subsequent syncs
     const cur = chiefAgent.model.current()!
     chiefAgent.model.select({ provider: cur.provider, model: cur.model, reasoningEffort: 'high' as never })
-    h.roster!.syncSeatEffort('chief')
+    await h.roster!.syncSeatEffort('chief')
     expect(String(chiefAgent.model.current()?.reasoningEffort)).toBe('high')
   })
 })

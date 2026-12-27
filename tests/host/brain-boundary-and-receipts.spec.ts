@@ -8,8 +8,9 @@
  */
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   appendQuarantineDrafts,
   getVerificationReceiptsSignature,
@@ -66,7 +67,7 @@ describe('host brain-hooks SafeBoundaryFs fail-closed invariants', () => {
     activeHarnesses.push(harness)
 
     const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
 
     // 0. Absent file happy path: deleting USER.md allows fresh creation via remember_preference
     const userPath = join(harness.dataDir, 'USER.md')
@@ -318,6 +319,52 @@ describe('host brain-hooks SafeBoundaryFs fail-closed invariants', () => {
     const updated = readFileSync(seatMemPath, 'utf8')
     expect(updated).toContain('既有条目')
     expect(updated).toContain('新巩固的长期偏好')
+    replay.assertConsumed()
+  })
+
+  it('captures the consolidation watermark before awaiting the own-events read', async () => {
+    const consolidationJson = JSON.stringify({ operations: [] })
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+    const replay = harness.installReplay({
+      entries: [
+        { kind: 'chunks', chunks: textStreamChunks(consolidationJson) },
+        { kind: 'chunks', chunks: textStreamChunks(consolidationJson) },
+      ],
+    })
+    const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
+    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    chief.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: '记住第一件需要长期关注的事' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    const originalRead = chief.session.readEvents.bind(chief.session)
+    let readStarted!: () => void
+    const started = new Promise<void>((resolve) => { readStarted = resolve })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const readSpy = vi.spyOn(chief.session, 'readEvents').mockImplementation(async (...args) => {
+      const snapshot = await originalRead(...args)
+      readStarted()
+      await gate
+      return snapshot
+    })
+    const brain = harness.ctx.cabinetBrain
+    if (brain === undefined) throw new Error('cabinetBrain missing')
+
+    const first = brain.consolidateSessionNow(chief, chiefSeat)
+    await started
+    chief.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: '第二件应该由下一轮反思看到的事' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    release()
+    expect((await first).validJson).toBe(true)
+    readSpy.mockRestore()
+
+    const second = await brain.consolidateSessionNow(chief, chiefSeat)
+    expect(second.validJson).toBe(true)
     replay.assertConsumed()
   })
 })
