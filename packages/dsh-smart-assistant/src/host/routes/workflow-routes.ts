@@ -5,13 +5,12 @@
  *
  * @module dsh-smart-assistant/host/routes/workflow-routes
  */
-import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { isInsideDir, resolveCanonicalSync, resolvePrimarySeat } from '../../core/index.ts'
+import { asRelativePath, isInsideDir, openExistingBoundaryOrAbsent, resolveCanonicalSync, resolvePrimarySeat } from '../../core/index.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { errorMessage, jsonRes, readIdAndActionBody, readJsonBody, routeErrorResponse } from './shared.ts'
@@ -33,17 +32,21 @@ export function inboxDispatchInFlight(roster: CabinetRosterService): Set<string>
   return set
 }
 
+function isInboxDirectory(deskDir: string): boolean {
+  const opened = openExistingBoundaryOrAbsent(deskDir, 'desk directory')
+  if (opened.kind !== 'ok') return false
+  const inboxRel = asRelativePath('inbox')
+  if (inboxRel.kind !== 'ok') return false
+  return opened.value.listEntries(inboxRel.value).kind === 'ok'
+}
+
 /**
  * Resolve and verify an inbox arrival path strictly inside the real `<deskDir>/inbox/` directory,
  * rejecting symlinked `inbox/` directories as well as traversal/escaped targets (`BUG-905` SSOT).
  */
 export function resolveSafeInboxFile(deskDir: string, relativePath: string): string | undefined {
   const inboxDirPath = join(deskDir, 'inbox')
-  try {
-    if (lstatSync(inboxDirPath).isSymbolicLink()) return undefined
-  } catch {
-    return undefined
-  }
+  if (!isInboxDirectory(deskDir)) return undefined
   const deskCanonical = resolveCanonicalSync(deskDir, deskDir)
   const inboxRoot = resolveCanonicalSync(inboxDirPath, deskDir)
   if (!isInsideDir(inboxRoot, deskCanonical)) return undefined

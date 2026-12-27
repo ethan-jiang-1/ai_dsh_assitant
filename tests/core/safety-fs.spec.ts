@@ -14,6 +14,7 @@ import {
   describeFailure,
   isOk,
   isRecord,
+  openRealDirectoryBoundary,
   parseJson,
   parseYamlDocument,
   readValueOrAbsent,
@@ -170,5 +171,41 @@ describe('cabinet-core SafeBoundaryFs', () => {
     expect(fs.statRegularFile(relative('missing.md'))).toEqual(ABSENT)
     expect(expectKind(fs.statRegularFile(relative('linked.md')), 'escaped').kind).toBe('escaped')
     expect(expectKind(fs.statRegularFile(relative('dir')), 'unreadable').kind).toBe('unreadable')
+  })
+
+  it('lists typed directory entries, walks regular files, and refuses a symlinked boundary root', () => {
+    const root = temp('safety-entries-')
+    const outside = temp('safety-entries-out-')
+    writeFileSync(join(outside, 'secret.md'), 'outside', 'utf8')
+    mkdirSync(join(root, 'sub'))
+    writeFileSync(join(root, 'a.md'), 'a', 'utf8')
+    writeFileSync(join(root, '.hidden.md'), 'hidden', 'utf8')
+    writeFileSync(join(root, 'sub', 'b.md'), 'b', 'utf8')
+    symlinkSync(join(outside, 'secret.md'), join(root, 'linked.md'))
+    symlinkSync(outside, join(root, 'linked-dir'))
+    const fs = openRoot(root)
+    const byName = new Map(expectKind(fs.listEntries(), 'ok').value.map(entry => [entry.name, entry.kind]))
+    expect(byName.get('a.md')).toBe('file')
+    expect(byName.get('sub')).toBe('directory')
+    expect(byName.get('linked.md')).toBe('symlink')
+    expect(byName.get('linked-dir')).toBe('symlink')
+    expect(expectKind(fs.listEntries(relative('sub')), 'ok').value.map(entry => entry.name)).toEqual(['b.md'])
+    expect(fs.listEntries(relative('missing'))).toEqual(ABSENT)
+    expect(expectKind(fs.listEntries(relative('a.md')), 'unreadable').kind).toBe('unreadable')
+
+    const visited: string[] = []
+    fs.walkFiles({
+      skipHidden: true,
+      sortEntries: true,
+      onFile: (path, _name, stat) => {
+        visited.push(path)
+        expect(stat.size).toBeGreaterThan(0)
+      },
+    })
+    expect(visited).toEqual(['a.md', 'sub/b.md'])
+
+    expect(openRealDirectoryBoundary(join(root, 'linked-dir'), 'linked root').kind).toBe('escaped')
+    expect(openRealDirectoryBoundary(join(root, 'missing'), 'missing root')).toEqual(ABSENT)
+    expect(expectKind(openRealDirectoryBoundary(join(root, 'a.md'), 'file root'), 'unreadable').kind).toBe('unreadable')
   })
 })

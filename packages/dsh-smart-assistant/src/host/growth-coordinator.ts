@@ -21,7 +21,6 @@
  *
  * @module dsh-smart-assistant/host/growth-coordinator
  */
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -35,6 +34,7 @@ import {
   asRelativePath,
   readValueOrAbsent,
   createGrowthProposalId,
+  describeFailure,
   exportDesensitizedSkillsBundle,
   extractKnowledgeGapCandidates,
   classifyIngestSourceKind,
@@ -45,6 +45,8 @@ import {
   loadGrowthProposals,
   loadGrowthTelemetry,
   loadMemoryProposals,
+  openExistingBoundaryOrAbsent,
+  openRealDirectoryBoundary,
   parseSkillFrontmatterMeta,
   pruneLearnedSkillOnDisk,
   recordGrowthHit,
@@ -72,6 +74,7 @@ import {
   type KnowledgeTrust,
   type MatterRecord,
   type ReadResult,
+  type RelativePath,
   type SeatSpec,
   type SkillGrowthProposalRecord,
   type SleepCorrectionSample,
@@ -98,6 +101,15 @@ function renderGrowthToolOutput(_args: unknown, value: unknown): [{ type: 'text'
 
 function asEventRecord(ev: unknown): { readonly type?: string; readonly seq?: number; readonly data?: Record<string, unknown> } {
   return (ev !== null && typeof ev === 'object') ? (ev) : {}
+}
+
+/** True only when `absPath` names an existing regular, non-symlink file inside its parent directory. */
+function regularFileExists(absPath: string): boolean {
+  const opened = SafeBoundaryFs.open({ root: dirname(absPath), label: 'knowledge source directory' })
+  if (opened.kind !== 'ok') return false
+  const rel = asRelativePath(basename(absPath))
+  if (rel.kind !== 'ok') return false
+  return opened.value.resolveRegularFile(rel.value).kind === 'ok'
 }
 
 export interface ListedCabinetSkill {
@@ -391,15 +403,19 @@ export class CabinetGrowthCoordinator {
     const indexedDocumentNames: string[] = []
     for (const c of collections) {
       indexedDocumentNames.push(c.title)
-      if (existsSync(c.rootPath)) {
-        try {
-          for (const entry of readdirSync(c.rootPath)) {
-            const lowerEntry = entry.toLowerCase()
-            if (!entry.startsWith('.') && lowerEntry !== 'index.yaml' && lowerEntry !== 'index.yml') indexedDocumentNames.push(entry)
+      try {
+        const opened = SafeBoundaryFs.open({ root: c.rootPath, label: 'knowledge collection root' })
+        if (opened.kind !== 'ok') continue
+        const listed = opened.value.listEntries()
+        if (listed.kind !== 'ok') continue
+        for (const entry of listed.value) {
+          const lowerEntry = entry.name.toLowerCase()
+          if (!entry.name.startsWith('.') && lowerEntry !== 'index.yaml' && lowerEntry !== 'index.yml') {
+            indexedDocumentNames.push(entry.name)
           }
-        } catch {
-          // ignore unreadable collection dir
         }
+      } catch {
+        // ignore unreadable collection dir
       }
     }
     return extractKnowledgeGapCandidates({
@@ -495,14 +511,22 @@ export class CabinetGrowthCoordinator {
 
     if (mode === 'patch') {
       const rel = resolveSkillProposalRelPath(resolvedTargetScope, slug)
-      const abs = resolveContainedSkillFilePath(this.host.dataDir, rel)
-      if (abs === undefined) {
+      if (resolveContainedSkillFilePath(this.host.dataDir, rel) === undefined) {
         return { ok: false, error: `Cannot patch skill "${slug}": target path is invalid or traverses a symlink.` }
       }
-      if (!existsSync(abs)) {
+      const opened = openExistingBoundaryOrAbsent(this.host.dataDir, 'cabinet data directory')
+      if (opened.kind === 'absent') {
         return { ok: false, error: `Cannot patch skill "${slug}": file "${rel}" does not exist.` }
       }
-      const existing = readFileSync(abs, 'utf8')
+      if (opened.kind !== 'ok') throw new Error(describeFailure(opened) ?? 'cabinet data directory is unavailable')
+      const relPath = asRelativePath(rel)
+      if (relPath.kind !== 'ok') throw new Error(relPath.reason)
+      const existingRead = opened.value.readText(relPath.value)
+      if (existingRead.kind === 'absent') {
+        return { ok: false, error: `Cannot patch skill "${slug}": file "${rel}" does not exist.` }
+      }
+      if (existingRead.kind !== 'ok') throw new Error(describeFailure(existingRead) ?? `cannot read skill "${slug}"`)
+      const existing = existingRead.value
       const fm = input.failureMode?.trim() || input.body.trim()
       const dryRun = applyFailureModePatch(existing, fm, { untrustedContext: taint.untrustedInput })
       if (!dryRun.ok) return { ok: false, error: dryRun.reason }
@@ -647,7 +671,7 @@ export class CabinetGrowthCoordinator {
     if (input.signal?.aborted) {
       return { ok: false, statusCode: 499, error: 'ingest_knowledge aborted before execution.' }
     }
-    if (!existsSync(input.sourceAbsPath)) {
+    if (!regularFileExists(input.sourceAbsPath)) {
       return { ok: false, statusCode: 404, error: `Source file not found: ${input.fileName}` }
     }
     const readability = inspectKnowledgeDocumentReadability(input.sourceAbsPath)
@@ -958,7 +982,7 @@ export class CabinetGrowthCoordinator {
       if (target.kind === 'knowledge' && decision === 'confirm') {
         const src = target.sourceRef
         const fileName = target.sourceFileName ?? target.title
-        if (src === undefined || !existsSync(src)) {
+        if (src === undefined || !regularFileExists(src)) {
           return { ok: false as const, statusCode: 404, error: `Source file for "${fileName}" is no longer available.` }
         }
         const targetSeat = target.targetScope === 'shared' ? undefined : this.host.getSeatById(target.targetScope)
@@ -1104,23 +1128,32 @@ export class CabinetGrowthCoordinator {
     const out: ListedCabinetSkill[] = []
     const scan = (dir: string, scope: 'bundled' | 'shared' | 'seat', ownerSeatId?: string): void => {
       // BUG-988: enforce BUG-701 symlink/non-regular file rejection on both skill root and file entry.
-      const dirStat = lstatSync(dir, { throwIfNoEntry: false })
-      if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return
-      for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-        if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue
-        const filePath = entry.isDirectory()
-          ? join(dir, entry.name, 'SKILL.md')
-          : (entry.isFile() && entry.name.endsWith('.md') ? join(dir, entry.name) : undefined)
-        if (filePath === undefined) continue
-        const fileStat = lstatSync(filePath, { throwIfNoEntry: false })
-        if (fileStat === undefined || fileStat.isSymbolicLink() || !fileStat.isFile()) continue
-        let raw: string
-        try { raw = readFileSync(filePath, 'utf8') } catch { continue }
+      const opened = openRealDirectoryBoundary(dir, 'skill directory')
+      if (opened.kind !== 'ok') return
+      const fs = opened.value
+      const listed = fs.listEntries()
+      if (listed.kind !== 'ok') return
+      for (const entry of [...listed.value].sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.name.startsWith('.') || entry.kind === 'symlink') continue
+        let fileRel: RelativePath | undefined
+        if (entry.kind === 'directory') {
+          const candidate = asRelativePath(`${entry.name}/SKILL.md`)
+          if (candidate.kind === 'ok' && fs.resolveRegularFile(candidate.value).kind === 'ok') fileRel = candidate.value
+        } else if (entry.kind === 'file' && entry.name.endsWith('.md')) {
+          const candidate = asRelativePath(entry.name)
+          if (candidate.kind === 'ok') fileRel = candidate.value
+        }
+        if (fileRel === undefined) continue
+        const fileStat = fs.statRegularFile(fileRel)
+        if (fileStat.kind !== 'ok') continue
+        const read = fs.readText(fileRel)
+        if (read.kind !== 'ok') continue
+        const raw = read.value
         const meta = parseSkillFrontmatterMeta(raw)
         if (meta === undefined) continue
         const stats = telemetry.skills[meta.name]
-        const updatedAtMs = fileStat.mtimeMs
-        const relPath = scope !== 'bundled' ? relative(this.host.dataDir, filePath).replaceAll('\\', '/') : undefined
+        const updatedAtMs = fileStat.value.mtimeMs
+        const relPath = scope !== 'bundled' ? relative(this.host.dataDir, join(dir, fileRel)).replaceAll('\\', '/') : undefined
         out.push({
           slug: meta.name,
           title: meta.title ?? meta.name,

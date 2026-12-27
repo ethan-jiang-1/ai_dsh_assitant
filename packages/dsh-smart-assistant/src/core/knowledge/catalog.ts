@@ -10,10 +10,15 @@
  *
  * @module src/core/knowledge/catalog
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, type Stats } from 'node:fs'
 import { homedir } from 'node:os'
 import { extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { parseYamlDocument } from '../safety/parse.ts'
+import {
+  SafeBoundaryFs,
+  openExistingBoundaryOrAbsent,
+  type BoundedFileStat,
+  type BoundaryDirEntry,
+} from '../safety/fs.ts'
+import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import {
   assertAllowedExternalRoot,
@@ -318,39 +323,26 @@ export function walkKnowledgeDirectoryTree(
     readonly maxDepth?: number
     readonly sortEntries?: boolean
     readonly shouldStop?: () => boolean
-    readonly onFile: (fullPath: string, name: string, st: Stats) => void
+    readonly onFile: (fullPath: string, name: string, st: BoundedFileStat) => void
   },
 ): void {
   // BUG-855: no silent default depth cap — a knowledge collection's whole tree is searchable.
-  const maxDepth = opts.maxDepth ?? Number.POSITIVE_INFINITY
-  const walk = (dir: string, depth: number): void => {
-    if (depth > maxDepth || opts.shouldStop?.() === true) return
-    let entries
-    try {
-      const raw = readdirSync(dir, { withFileTypes: true })
-      entries = opts.sortEntries === true ? raw.sort((a, b) => a.name.localeCompare(b.name)) : raw
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      if (opts.shouldStop?.() === true) return
-      if (entry.name.startsWith('.')) continue
-      const full = join(dir, entry.name)
-      const st = lstatSync(full, { throwIfNoEntry: false })
-      if (st === undefined || st.isSymbolicLink()) continue
-      if (st.isDirectory()) {
-        walk(full, depth + 1)
-      } else if (st.isFile() && entry.name !== KNOWLEDGE_INDEX_FILE) {
-        opts.onFile(full, entry.name, st)
-      }
-    }
-  }
-  walk(rootDir, 0)
+  const opened = SafeBoundaryFs.open({ root: resolve(rootDir), label: 'knowledge collection root' })
+  if (opened.kind !== 'ok') return
+  opened.value.walkFiles({
+    ...(opts.maxDepth !== undefined ? { maxDepth: opts.maxDepth } : {}),
+    ...(opts.sortEntries !== undefined ? { sortEntries: opts.sortEntries } : {}),
+    ...(opts.shouldStop !== undefined ? { shouldStop: opts.shouldStop } : {}),
+    skipHidden: true,
+    onFile: (relPath, name, stat) => {
+      if (name === KNOWLEDGE_INDEX_FILE) return
+      opts.onFile(join(rootDir, relPath), name, stat)
+    },
+  })
 }
 
 /** Count readable non-index document files under `rootDir` (bounded walk, skips symlinks). */
 export function countKnowledgeDocuments(rootDir: string, maxWalk = 400): number {
-  if (!existsSync(rootDir)) return 0
   let count = 0
   let visited = 0
   walkKnowledgeDirectoryTree(rootDir, {
@@ -373,17 +365,38 @@ interface DiscoverDirDefaults {
   readonly defaultTrust: KnowledgeTrust
 }
 
+/**
+ * Open `<dataDir>/<relDir>` as a bounded directory. Returns undefined when the directory is missing,
+ * symlinked, unreadable, or not a directory (the pre-boundary `existsSync`/`lstat` contract).
+ */
+function openKnowledgeDirectoryBoundary(
+  dataDir: string,
+  relDir: string,
+): { readonly fs: SafeBoundaryFs; readonly rel: RelativePath; readonly entries: readonly BoundaryDirEntry[] } | undefined {
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  let found: { readonly fs: SafeBoundaryFs; readonly rel: RelativePath; readonly entries: readonly BoundaryDirEntry[] } | undefined
+  if (opened.kind === 'ok') {
+    const rel = asRelativePath(relDir)
+    if (rel.kind === 'ok') {
+      const listed = opened.value.listEntries(rel.value)
+      if (listed.kind === 'ok') found = { fs: opened.value, rel: rel.value, entries: listed.value }
+    }
+  }
+  return found
+}
+
 /** Discover knowledge collection(s) declared via `index.yaml` or implicit docs inside a directory. */
 export function discoverKnowledgeDirectory(
   dataDir: string,
   defaults: DiscoverDirDefaults,
 ): readonly ResolvedKnowledgeCollection[] {
   const absDir = resolve(dataDir, defaults.relDir)
-  if (!existsSync(absDir)) return []
-  const st = lstatSync(absDir, { throwIfNoEntry: false })
-  if (st === undefined || st.isSymbolicLink() || !st.isDirectory()) return []
+  const directory = openKnowledgeDirectoryBoundary(dataDir, defaults.relDir)
+  if (directory === undefined) return []
+  const fs = directory.fs
+  const indexRel = asRelativePath(`${defaults.relDir}/${KNOWLEDGE_INDEX_FILE}`)
+  if (indexRel.kind !== 'ok') throw new Error(indexRel.reason)
 
-  const indexPath = join(absDir, KNOWLEDGE_INDEX_FILE)
   const canonicalDir = resolveCanonicalSync(absDir, dataDir)
   const defaultCollection = (
     classification: KnowledgeClassification,
@@ -403,8 +416,8 @@ export function discoverKnowledgeDirectory(
     docCount,
     source: 'discovered',
   }]
-  const indexSt = lstatSync(indexPath, { throwIfNoEntry: false })
-  if (indexSt !== undefined) {
+  const indexSt = fs.resolveRegularFile(indexRel.value)
+  if (indexSt.kind !== 'absent') {
     const lockedDown = (): readonly ResolvedKnowledgeCollection[] => {
       // BUG-688: a present-but-unreadable index.yaml must never fall back to permissive defaults
       // (internal / curated). Lock the directory down until the owner repairs the index.
@@ -412,14 +425,10 @@ export function discoverKnowledgeDirectory(
       return docCount === 0 ? [] : defaultCollection('confidential', 'external-untrusted', docCount)
     }
     // BUG-957: symlinked or non-regular index.yaml fails closed instead of hijacking metadata.
-    if (indexSt.isSymbolicLink() || !indexSt.isFile()) return lockedDown()
+    if (indexSt.kind !== 'ok') return lockedDown()
     let rawParsed: Record<string, unknown> | undefined
-    try {
-      const parsed = parseYamlDocument<unknown>(readFileSync(indexPath, 'utf8'), (v): v is unknown => v !== undefined)
-      if (parsed.kind === 'ok' && isPlainRecord(parsed.value)) rawParsed = parsed.value
-    } catch {
-      rawParsed = undefined
-    }
+    const parsed = fs.readYaml<unknown>(indexRel.value, (v): v is unknown => v !== undefined)
+    if (parsed.kind === 'ok' && isPlainRecord(parsed.value)) rawParsed = parsed.value
     if (rawParsed !== undefined) {
       const raw = rawParsed
       // BUG-852: a present-but-wrong-shape `collections` key is a present-but-unparseable
@@ -698,8 +707,8 @@ export function resolveSeatKnowledgeCollections(
   if (includeTopics) {
     const topicsRel = `advisors/${seat.id}/topics`
     const topicsAbs = resolve(dataDir, topicsRel)
-    const topicsStat = lstatSync(topicsAbs, { throwIfNoEntry: false })
-    if (topicsStat !== undefined && !topicsStat.isSymbolicLink() && topicsStat.isDirectory()) {
+    const topicsDirectory = openKnowledgeDirectoryBoundary(dataDir, topicsRel)
+    if (topicsDirectory !== undefined) {
       const docCount = countKnowledgeDocuments(topicsAbs)
       if (docCount > 0) {
         registerEntry({

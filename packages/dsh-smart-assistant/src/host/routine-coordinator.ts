@@ -7,7 +7,6 @@
  * @module dsh-smart-assistant/host/routine-coordinator
  */
 import { randomUUID } from 'node:crypto'
-import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -15,10 +14,13 @@ import { canonicalizeCronExpression } from '@deepseek-ai/dsh-schedule'
 import type { ScheduleCatalogEntry } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
+  asRelativePath,
   findRoutineByQuery,
   loadRoutines,
+  openExistingBoundaryOrAbsent,
   parseRoutineSpec,
   readValueOrAbsent,
+  readValueOrUndefined,
   resolvePrimarySeat,
   routineScheduleMatchesSpec,
   saveRoutines,
@@ -742,8 +744,14 @@ export class RoutineCoordinator {
   /** Files currently sitting in `<deskDir>/inbox/` (BUG-114: never wake a seat for an empty inbox). */
   private deskInboxFiles(): readonly string[] {
     try {
+      const opened = readValueOrUndefined(openExistingBoundaryOrAbsent(this.ctx.cabinetHost.deskDir, 'desk directory'))
+      if (opened === undefined) return []
+      const inboxRel = asRelativePath('inbox')
+      if (inboxRel.kind !== 'ok') throw new Error(inboxRel.reason)
+      const listed = readValueOrUndefined(opened.listEntries(inboxRel.value))
+      if (listed === undefined) return []
       const root = join(this.ctx.cabinetHost.deskDir, 'inbox')
-      return readdirSync(root).filter(name => inspectValidInboxFile(root, name).ok).slice(0, 8)
+      return listed.map(entry => entry.name).filter(name => inspectValidInboxFile(root, name).ok).slice(0, 8)
     } catch {
       return []
     }

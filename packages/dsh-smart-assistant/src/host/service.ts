@@ -11,7 +11,6 @@
  *
  * @module dsh-smart-assistant/host/service
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -41,6 +40,7 @@ import {
   loadHomePackManifest,
   loadHomeToolPolicies,
   loadMatters,
+  openExistingBoundaryOrAbsent,
   readValueOrUndefined,
   matchKnowledgeCollectionPath,
   resolveBlueprintPackLocation,
@@ -127,18 +127,25 @@ export interface CabinetPackSource {
 function resolvePackageRoot(): string {
   const here = dirname(fileURLToPath(import.meta.url))
   for (const candidate of [resolve(here, '..'), resolve(here, '..', '..'), resolve(here, '..', '..', '..')]) {
-    if (existsSync(join(candidate, 'package.json')) && existsSync(join(candidate, 'packs'))) {
-      return candidate
-    }
+    const opened = SafeBoundaryFs.open({ root: candidate, label: 'package root candidate' })
+    if (opened.kind !== 'ok') continue
+    const listed = opened.value.listEntries()
+    if (listed.kind !== 'ok') continue
+    const names = new Set(listed.value.map(entry => entry.name))
+    if (names.has('package.json') && names.has('packs')) return candidate
   }
   return resolve(here, '..')
 }
 
 function readPackageVersion(packageDir: string): string {
   try {
-    const manifestPath = join(packageDir, 'package.json')
-    if (!existsSync(manifestPath)) return ''
-    const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as { version?: unknown }
+    const opened = readValueOrUndefined(openExistingBoundaryOrAbsent(packageDir, 'package directory'))
+    if (opened === undefined) return ''
+    const manifestRel = asRelativePath('package.json')
+    if (manifestRel.kind !== 'ok') throw new Error(manifestRel.reason)
+    const text = readValueOrUndefined(opened.readText(manifestRel.value))
+    if (text === undefined) return ''
+    const parsed = JSON.parse(text) as { version?: unknown }
     return typeof parsed.version === 'string' ? parsed.version.trim() : ''
   } catch {
     return ''
@@ -284,14 +291,16 @@ export class CabinetHostService extends Service {
     // re-created the abandoned default on every restart.
     // A missing data directory reads as `absent` (there is nothing to parse yet); only a present
     // directory that fails to resolve is a real refusal.
-    const load = (): ReturnType<typeof loadCabinetManifest> =>
-      existsSync(this.dataDir)
-        ? loadEffectiveCabinetManifest(this.dataDir, {
-          dataDir: this.dataDir,
-          dshHome: this.dshHome,
-          userHome: this.userHome,
-        })
-        : { kind: 'absent' }
+    const load = (): ReturnType<typeof loadCabinetManifest> => {
+      const opened = openExistingBoundaryOrAbsent(this.dataDir, 'cabinet data directory')
+      if (opened.kind === 'absent') return { kind: 'absent' }
+      if (opened.kind !== 'ok') return opened
+      return loadEffectiveCabinetManifest(this.dataDir, {
+        dataDir: this.dataDir,
+        dshHome: this.dshHome,
+        userHome: this.userHome,
+      })
+    }
     let loaded = load()
     if (loaded.kind === 'corrupt' || loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
       const detail = 'reason' in loaded ? loaded.reason : loaded.kind
@@ -316,11 +325,17 @@ export class CabinetHostService extends Service {
     // otherwise a panel relocation is silently reverted on the next launch/commit.
     const deskHint = resolve((typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : undefined)
       ?? config.deskDir ?? envDesk ?? join(this.dataDir, 'desk'))
-    const profileDirs = existsSync(join(this.dshHome, 'profiles'))
-      ? readdirSync(join(this.dshHome, 'profiles'), { withFileTypes: true })
-        .filter(e => e.isDirectory())
-        .map(e => join(this.dshHome, 'profiles', e.name))
-      : []
+    let profileDirs: string[] = []
+    const dshHomeBoundary = openExistingBoundaryOrAbsent(this.dshHome, 'DSH home')
+    const profilesRel = asRelativePath('profiles')
+    if (dshHomeBoundary.kind === 'ok' && profilesRel.kind === 'ok') {
+      const listed = readValueOrUndefined(dshHomeBoundary.value.listEntries(profilesRel.value))
+      if (listed !== undefined) {
+        profileDirs = listed
+          .filter(entry => entry.kind === 'directory')
+          .map(entry => join(this.dshHome, 'profiles', entry.name))
+      }
+    }
     const resolvedPack = resolveBlueprintPackLocation({
       packageDir: this.packageDir,
       dshHome: this.dshHome,

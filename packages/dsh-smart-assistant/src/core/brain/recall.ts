@@ -219,9 +219,12 @@ export function readAdvisorTopics(dataDir: string, seatId: string): readonly Top
   const topicsRel = asRelativePath(`advisors/${seatId}/topics`)
   if (topicsRel.kind !== 'ok') throw new Error(`invalid advisor topics path: ${topicsRel.reason}`)
   const listedResult = fs.list(topicsRel.value)
-  const listed = listedResult.kind === 'ok' ? listedResult.value : []
+  if (listedResult.kind !== 'ok') {
+    // fail-open-ok: read-only topic listing; empty on unreadable/escaped | owner: cabinet-core | approver: arch | expires: 2027-06-30
+    return []
+  }
   const entries: TopicEntry[] = []
-  for (const name of listed) {
+  for (const name of listedResult.value) {
     if (!name.endsWith('.md')) continue
     const relStr = `advisors/${seatId}/topics/${name}`
     const rel = asRelativePath(relStr)

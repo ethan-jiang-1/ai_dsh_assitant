@@ -4,20 +4,22 @@
  *
  * @module dsh-smart-assistant/host/routes/deliverable-routes
  */
-import { existsSync, readdirSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   DELIVERABLES_ROOT,
+  asRelativePath,
   assessSeatVerification,
   checkArithmetic,
   formatVerifiedNumber,
   isBinaryDocumentExtension,
   parseCitationLocator,
+  openExistingBoundaryOrAbsent,
   readCitedSource,
   readDeliverableBundle,
   readDeliverableFile,
   readDeliverableFileExact,
+  readValueOrUndefined,
   resolveCanonicalSync,
   type DeclaredNumber,
   type Figure,
@@ -82,30 +84,38 @@ export function listDeliverableBundles(
   ctx?: Context,
 ): readonly ListedDeliverable[] {
   const root = join(deskDir, DELIVERABLES_ROOT)
-  if (!existsSync(root)) return []
   const dataDirKey = resolveCanonicalSync(dataDir, '/')
   const receiptsSig = getVerificationReceiptsSignature(dataDir)
   const seatsSig = seats.map(s => `${s.id}:${s.displayName}`).join('|')
   const items: (ListedDeliverable & { readonly mtimeMs: number })[] = []
   try {
-    for (const entry of readdirSync(root, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    const deskBoundary = readValueOrUndefined(openExistingBoundaryOrAbsent(deskDir, 'desk directory'))
+    if (deskBoundary === undefined) return []
+    const rootRel = asRelativePath(DELIVERABLES_ROOT)
+    if (rootRel.kind !== 'ok') throw new Error(rootRel.reason)
+    const rootEntries = readValueOrUndefined(deskBoundary.listEntries(rootRel.value))
+    if (rootEntries === undefined) return []
+    for (const entry of rootEntries) {
+      if (entry.kind !== 'directory' || entry.name.startsWith('.')) continue
       const dirRel = `${DELIVERABLES_ROOT}/${entry.name}`
       const full = join(root, entry.name)
       const cacheKey = `${dataDirKey}\0${full}`
-      const st = statSync(full)
+      const mtimeMs = entry.mtimeMs
       const cached = bundleCache.get(cacheKey)
       const sigOf = (files: readonly string[]): string => files.map((f) => {
-        try { return `${f}:${statSync(join(full, f)).mtimeMs}` } catch { return `${f}:missing` }
+        const fileRel = asRelativePath(`${dirRel}/${f}`)
+        if (fileRel.kind !== 'ok') return `${f}:missing`
+        const fileStat = deskBoundary.statRegularFile(fileRel.value)
+        return fileStat.kind === 'ok' ? `${f}:${fileStat.value.mtimeMs}` : `${f}:missing`
       }).join('|')
       if (
         cached !== undefined
-        && cached.mtimeMs === st.mtimeMs
+        && cached.mtimeMs === mtimeMs
         && cached.fileSig === sigOf(cached.item.files)
         && cached.receiptsSig === receiptsSig
         && cached.seatsSig === seatsSig
       ) {
-        items.push({ ...cached.item, mtimeMs: st.mtimeMs })
+        items.push({ ...cached.item, mtimeMs })
         continue
       }
       const bundle = readDeliverableBundle(deskDir, dirRel)
@@ -133,15 +143,15 @@ export function listDeliverableBundles(
         dir: dirRel,
         title: heading ?? entry.name,
         files: bundle.files,
-        updatedAt: st.mtime.toISOString(),
+        updatedAt: new Date(mtimeMs).toISOString(),
         verified: verify?.trust === 'host-recomputed',
         ...(verify !== undefined ? { verificationTrust: verify.trust } : {}),
         factCount: countFactBullets(bundle.primaryContent || bundle.readmeContent || ''),
         ...(authorSeatId ? { authorSeatId } : {}),
         ...(authorLabel ? { authorLabel } : {}),
       }
-      bundleCache.set(cacheKey, { mtimeMs: st.mtimeMs, fileSig: sigOf(item.files), receiptsSig, seatsSig, item })
-      items.push({ ...item, mtimeMs: st.mtimeMs })
+      bundleCache.set(cacheKey, { mtimeMs, fileSig: sigOf(item.files), receiptsSig, seatsSig, item })
+      items.push({ ...item, mtimeMs })
       if (bundleCache.size > 500) bundleCache.clear()
     }
   } catch (err) {

@@ -31,6 +31,27 @@ export interface BoundedFileStat {
   readonly birthtimeMs: number
 }
 
+/** Non-following classification of one directory entry. */
+export type BoundaryEntryKind = 'file' | 'directory' | 'symlink' | 'other'
+
+/** One direct child of a bounded directory, described via lstat (symlinks are never followed). */
+export interface BoundaryDirEntry {
+  readonly name: string
+  readonly kind: BoundaryEntryKind
+  readonly size: number
+  readonly mtimeMs: number
+  readonly birthtimeMs: number
+}
+
+/** Options for {@link SafeBoundaryFs.walkFiles}. */
+export interface BoundaryWalkOptions {
+  readonly maxDepth?: number
+  readonly sortEntries?: boolean
+  readonly shouldStop?: () => boolean
+  readonly skipHidden?: boolean
+  readonly onFile: (path: RelativePath, name: string, stat: BoundedFileStat) => void
+}
+
 /** A bounded filesystem root. Construct with {@link SafeBoundaryFs.open}. */
 export class SafeBoundaryFs {
   private constructor(
@@ -83,6 +104,81 @@ export class SafeBoundaryFs {
     } catch (error) {
       return unreadable(`cannot stat ${path}: ${reasonOf(error)}`)
     }
+  }
+
+  /**
+   * List direct children of a directory (the boundary root when `path` is omitted) with non-following
+   * type and metadata. The order is the filesystem's; callers sort when order matters.
+   */
+  listEntries(path?: RelativePath): ReadResult<readonly BoundaryDirEntry[]> {
+    if (path === undefined) return this.listEntriesAt(this.rootReal, '.')
+    const target = this.statEntryNoFollow(path, 'the directory is a symbolic link')
+    if (target.kind !== 'ok') return target
+    if (target.value === undefined) return ABSENT
+    try {
+      const info = lstatSync(target.value)
+      if (info.isSymbolicLink()) return this.escapedBy(path, 'the directory is a symbolic link')
+      if (!info.isDirectory()) return unreadable(`${path} is not a directory`)
+    } catch (error) {
+      return unreadable(`cannot stat ${path}: ${reasonOf(error)}`)
+    }
+    return this.listEntriesAt(target.value, path)
+  }
+
+  private listEntriesAt(absDir: string, label: string): ReadResult<readonly BoundaryDirEntry[]> {
+    let dirents
+    try {
+      dirents = readdirSync(absDir, { withFileTypes: true })
+    } catch (error) {
+      return unreadable(`cannot list ${label}: ${reasonOf(error)}`)
+    }
+    const out: BoundaryDirEntry[] = []
+    for (const dirent of dirents) {
+      let info: ReturnType<typeof lstatSync>
+      try {
+        info = lstatSync(join(absDir, dirent.name))
+      } catch (error) {
+        return unreadable(`cannot stat ${label === '.' ? dirent.name : `${label}/${dirent.name}`}: ${reasonOf(error)}`)
+      }
+      out.push({
+        name: dirent.name,
+        kind: info.isSymbolicLink() ? 'symlink' : info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'other',
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+        birthtimeMs: info.birthtimeMs,
+      })
+    }
+    return ok(out)
+  }
+
+  /** Depth-first walk of regular files below the boundary root; symlinks are skipped, never followed. */
+  walkFiles(options: BoundaryWalkOptions): void {
+    const maxDepth = options.maxDepth ?? Number.POSITIVE_INFINITY
+    const walk = (rel: RelativePath | undefined, depth: number): void => {
+      if (depth > maxDepth || options.shouldStop?.() === true) return
+      const listed = rel === undefined ? this.listEntries() : this.listEntries(rel)
+      if (listed.kind !== 'ok') return
+      const entries = options.sortEntries === true
+        ? [...listed.value].sort((a, b) => a.name.localeCompare(b.name))
+        : listed.value
+      for (const entry of entries) {
+        if (options.shouldStop?.() === true) return
+        if (options.skipHidden === true && entry.name.startsWith('.')) continue
+        if (entry.kind !== 'file' && entry.kind !== 'directory') continue
+        const child = asRelativePath(rel === undefined ? entry.name : `${rel}/${entry.name}`)
+        if (child.kind !== 'ok') continue
+        if (entry.kind === 'directory') {
+          walk(child.value, depth + 1)
+        } else {
+          options.onFile(child.value, entry.name, {
+            size: entry.size,
+            mtimeMs: entry.mtimeMs,
+            birthtimeMs: entry.birthtimeMs,
+          })
+        }
+      }
+    }
+    walk(undefined, 0)
   }
 
   /** Read a UTF-8 regular file inside the root. */
@@ -334,6 +430,24 @@ export function openExistingBoundaryOrAbsent(root: string, label: string): ReadR
     return unreadable(`cannot inspect ${label} root: ${reasonOf(error)}`)
   }
   if (info === undefined) return ABSENT
+  return SafeBoundaryFs.open({ root: absRoot, label })
+}
+
+/**
+ * Open an existing directory as a boundary root, refusing a symlinked root path (`escaped`).
+ * Use when the caller's contract is "this root itself must not be a symlink"; missing → `ABSENT`.
+ */
+export function openRealDirectoryBoundary(root: string, label: string): ReadResult<SafeBoundaryFs> {
+  const absRoot = resolve(root)
+  let info: ReturnType<typeof lstatSync>
+  try {
+    info = lstatSync(absRoot, { throwIfNoEntry: false })
+  } catch (error) {
+    return unreadable(`cannot inspect ${label}: ${reasonOf(error)}`)
+  }
+  if (info === undefined) return ABSENT
+  if (info.isSymbolicLink()) return escaped(`${label} (root directory is a symbolic link)`, absRoot)
+  if (!info.isDirectory()) return unreadable(`${label} is not a directory: ${absRoot}`)
   return SafeBoundaryFs.open({ root: absRoot, label })
 }
 

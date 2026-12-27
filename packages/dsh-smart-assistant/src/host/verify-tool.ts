@@ -13,7 +13,6 @@
  *
  * @module dsh-smart-assistant/host/verify-tool
  */
-import { readdirSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -28,6 +27,7 @@ import type {} from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   MEMO_SECTIONS,
+  SafeBoundaryFs,
   checkArithmetic,
   checkCitations,
   checkDecisionMemo,
@@ -37,6 +37,7 @@ import {
   checkSourceFreshness,
   citationsFromRecord,
   crossCheckDeclaredNumbers,
+  describeFailure,
   expandTildePath,
   extractDocumentText,
   extractLexicalSnippet,
@@ -367,7 +368,15 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         : `label mismatch (L${p.line}): "${p.label}" points at "${p.target}" — the label's number disagrees with the target file's number`)
     }
     // Sequence continuity (BUG-102): gaps WARN; legitimate merges must be recorded in the README.
-    const seqCheck = checkSequenceContinuity(readdirSync(fileDir))
+    const fileDirBoundary = SafeBoundaryFs.open({ root: fileDir, label: 'deliverable directory' })
+    if (fileDirBoundary.kind !== 'ok') {
+      throw new Error(describeFailure(fileDirBoundary) ?? 'deliverable directory is unavailable')
+    }
+    const fileDirListed = fileDirBoundary.value.listEntries()
+    if (fileDirListed.kind !== 'ok') {
+      throw new Error(describeFailure(fileDirListed) ?? 'deliverable directory cannot be listed')
+    }
+    const seqCheck = checkSequenceContinuity(fileDirListed.value.map(entry => entry.name))
     if (seqCheck.missing.length > 0) {
       warnings.push(`numbering gap: missing ${seqCheck.missing.join(', ')} — if files were merged, record the merge in the directory README`)
     }

@@ -10,9 +10,10 @@
  *
  * @module src/core/roster/capabilities
  */
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { SafeBoundaryFs, openRealDirectoryBoundary } from '../safety/fs.ts'
+import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import {
   BASE_EFFECTIVE_TOOLS_ALL_TIERS,
@@ -406,18 +407,25 @@ export function parseSkillFrontmatterMeta(raw: string): SkillFrontmatterMeta | u
 export function loadSkillMetadataCatalog(skillDirs: readonly string[]): ReadonlyMap<string, SkillFrontmatterMeta> {
   const catalog = new Map<string, SkillFrontmatterMeta>()
   for (const dir of skillDirs) {
-    if (!existsSync(dir)) continue
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      let filePath: string | undefined
-      if (entry.isDirectory()) {
-        const candidate = join(dir, entry.name, 'SKILL.md')
-        if (existsSync(candidate)) filePath = candidate
-      } else if (entry.isFile() && entry.name.endsWith('.md')) {
-        filePath = join(dir, entry.name)
+    const opened = SafeBoundaryFs.open({ root: resolve(dir), label: 'skill directory' })
+    if (opened.kind !== 'ok') continue
+    const fs = opened.value
+    const listed = fs.listEntries()
+    if (listed.kind !== 'ok') continue
+    for (const entry of [...listed.value].sort((a, b) => a.name.localeCompare(b.name))) {
+      let fileRel: RelativePath | undefined
+      if (entry.kind === 'directory') {
+        const candidate = asRelativePath(`${entry.name}/SKILL.md`)
+        if (candidate.kind === 'ok' && fs.resolveRegularFile(candidate.value).kind === 'ok') fileRel = candidate.value
+      } else if (entry.kind === 'file' && entry.name.endsWith('.md')) {
+        const candidate = asRelativePath(entry.name)
+        if (candidate.kind === 'ok') fileRel = candidate.value
       }
-      if (filePath === undefined) continue
+      if (fileRel === undefined) continue
       try {
-        const meta = parseSkillFrontmatterMeta(readFileSync(filePath, 'utf8'))
+        const read = fs.readText(fileRel)
+        if (read.kind !== 'ok') continue
+        const meta = parseSkillFrontmatterMeta(read.value)
         if (meta !== undefined && !catalog.has(meta.name)) {
           catalog.set(meta.name, meta)
         }
@@ -497,15 +505,18 @@ export function scanSkillDirectoryEntries(
     readonly onInvalidSkill?: (filePath: string) => void
   },
 ): SkillDirectoryScanResult {
-  const rootStat = lstatSync(rootDir, { throwIfNoEntry: false })
-  if (rootStat === undefined || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return { active: [], filteredOut: [] }
+  const opened = openRealDirectoryBoundary(rootDir, 'skill directory')
+  if (opened.kind !== 'ok') return { active: [], filteredOut: [] }
+  const fs = opened.value
+  const listed = fs.listEntries()
+  if (listed.kind !== 'ok') return { active: [], filteredOut: [] }
   const availableTools = effectiveToolSetForSeat(opts.seat)
   const active: ScannedSkillEntry[] = []
   const filteredOut: FilteredSkillEntry[] = []
 
-  for (const entry of readdirSync(rootDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const entry of [...listed.value].sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name.startsWith('.')) continue
-    if (entry.isSymbolicLink()) {
+    if (entry.kind === 'symlink') {
       filteredOut.push({
         name: entry.name.replace(/\.md$/u, ''),
         rootKind: opts.rootKind,
@@ -514,25 +525,40 @@ export function scanSkillDirectoryEntries(
       })
       continue
     }
-    let filePath: string | undefined
+    let fileRel: RelativePath | undefined
     let dirPath: string
-    if (entry.isDirectory()) {
-      const candidatePath = join(rootDir, entry.name, 'SKILL.md')
-      if (existsSync(candidatePath)) {
-        filePath = candidatePath
-        dirPath = join(rootDir, entry.name)
-      } else {
+    if (entry.kind === 'directory') {
+      const subRel = asRelativePath(entry.name)
+      if (subRel.kind !== 'ok') continue
+      const subListed = fs.listEntries(subRel.value)
+      if (subListed.kind !== 'ok') continue
+      const skillEntry = subListed.value.find(candidate => candidate.name === 'SKILL.md')
+      if (skillEntry === undefined) continue
+      const candidateRel = asRelativePath(`${entry.name}/SKILL.md`)
+      if (candidateRel.kind !== 'ok') continue
+      if (skillEntry.kind !== 'file') {
+        filteredOut.push({
+          name: entry.name.replace(/\.md$/u, ''),
+          rootKind: opts.rootKind,
+          filePath: join(rootDir, entry.name, 'SKILL.md'),
+          reason: 'SKILL.md is missing, not a regular file, or a symbolic link',
+        })
         continue
       }
-    } else if (entry.isFile() && entry.name.endsWith('.md')) {
-      filePath = join(rootDir, entry.name)
+      fileRel = candidateRel.value
+      dirPath = join(rootDir, entry.name)
+    } else if (entry.kind === 'file' && entry.name.endsWith('.md')) {
+      const candidateRel = asRelativePath(entry.name)
+      if (candidateRel.kind !== 'ok') continue
+      fileRel = candidateRel.value
       dirPath = rootDir
     } else {
       continue
     }
 
-    const fileStat = lstatSync(filePath, { throwIfNoEntry: false })
-    if (fileStat === undefined || fileStat.isSymbolicLink() || !fileStat.isFile()) {
+    const filePath = join(rootDir, fileRel)
+    const fileStat = fs.resolveRegularFile(fileRel)
+    if (fileStat.kind !== 'ok') {
       filteredOut.push({
         name: entry.name.replace(/\.md$/u, ''),
         rootKind: opts.rootKind,
@@ -541,12 +567,9 @@ export function scanSkillDirectoryEntries(
       })
       continue
     }
-    let raw: string
-    try {
-      raw = readFileSync(filePath, 'utf8')
-    } catch {
-      continue
-    }
+    const read = fs.readText(fileRel)
+    if (read.kind !== 'ok') continue
+    const raw = read.value
     const meta = parseSkillFrontmatterMeta(raw)
     if (meta === undefined) {
       opts.onInvalidSkill?.(filePath)

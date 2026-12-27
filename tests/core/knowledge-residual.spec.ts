@@ -7,7 +7,7 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve, dirname } from 'node:path'
+import { join, relative, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -82,6 +82,13 @@ describe('Round-5 S3 BUG-855 knowledge walk depth cap', () => {
     const all: string[] = []
     walkKnowledgeDirectoryTree(kb, { onFile: (full) => { all.push(full) } })
     expect(all.some(f => f.endsWith('seven.md'))).toBe(true)
+  })
+
+  it('边界: relative collection root is normalized before opening the boundary', () => {
+    const { kb } = setupDepthTree()
+    const seen: string[] = []
+    walkKnowledgeDirectoryTree(relative(process.cwd(), kb), { onFile: (full) => { seen.push(full) } })
+    expect(seen.some(f => f.endsWith('seven.md'))).toBe(true)
   })
 
   it('时序: 深文档加入后重新搜索可命中', async () => {

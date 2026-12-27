@@ -7,15 +7,18 @@
  * @module dsh-smart-assistant/host/matter-coordinator
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
+  SafeBoundaryFs,
+  asRelativePath,
   classifyDeliverableTexts,
   collectDeliverableDirsForToolCall,
+  describeFailure,
   ensureDeskBoundaryMarker,
+  ensureWorkspaceDirectory,
   extractPendingItems,
   isActionablePendingLine,
   isDeliverableClosedOrVoid,
@@ -23,6 +26,7 @@ import {
   isSubstantiveSummary,
   MAX_MATTERS,
   mergePendingItems,
+  openExistingBoundaryOrAbsent,
   readDeliverableBundle,
   resolveCanonicalSync,
   resolveDeliveredStatus,
@@ -237,7 +241,11 @@ export class MatterCoordinator {
 
   private dirHasFiles(dir: string): boolean {
     try {
-      return readdirSync(dir).some(f => !f.startsWith('.'))
+      const opened = SafeBoundaryFs.open({ root: dir, label: 'deliverable directory' })
+      if (opened.kind !== 'ok') return false
+      const listed = opened.value.listEntries()
+      if (listed.kind !== 'ok') return false
+      return listed.value.some(entry => !entry.name.startsWith('.'))
     } catch {
       return false
     }
@@ -390,13 +398,15 @@ export class MatterCoordinator {
     let newest: number | undefined
     for (const dir of dirs) {
       try {
-        for (const name of readdirSync(join(this.ctx.cabinetHost.deskDir, dir))) {
-          if (name.startsWith('.')) continue
-          try {
-            const stat = statSync(join(this.ctx.cabinetHost.deskDir, dir, name))
-            if (!stat.isFile()) continue
-            if (newest === undefined || stat.mtimeMs > newest) newest = stat.mtimeMs
-          } catch { continue }
+        const opened = openExistingBoundaryOrAbsent(this.ctx.cabinetHost.deskDir, 'desk directory')
+        if (opened.kind !== 'ok') continue
+        const rel = asRelativePath(dir)
+        if (rel.kind !== 'ok') continue
+        const listed = opened.value.listEntries(rel.value)
+        if (listed.kind !== 'ok') continue
+        for (const entry of listed.value) {
+          if (entry.name.startsWith('.') || entry.kind !== 'file') continue
+          if (newest === undefined || entry.mtimeMs > newest) newest = entry.mtimeMs
         }
       } catch { continue }
     }
@@ -871,7 +881,10 @@ export class MatterCoordinator {
     if (input.signal?.aborted) {
       throw new Error('openMatter aborted before execution.')
     }
-    mkdirSync(host.deskDir, { recursive: true })
+    const ensuredDesk = ensureWorkspaceDirectory(host.deskDir)
+    if (ensuredDesk.kind !== 'ok') {
+      throw new Error(describeFailure(ensuredDesk) ?? 'cannot prepare the desk directory')
+    }
     ensureDeskBoundaryMarker(host.deskDir)
     const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
     if (input.signal?.aborted) {
