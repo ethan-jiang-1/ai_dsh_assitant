@@ -1358,4 +1358,42 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(check(['180000'], '毛利 180,00。')).toBe(false)
     expect(check(['180000'], '毛利 180, 000。')).toBe(false)
   })
+
+  it('ignores the container empty-directory entry when ignored_prefixes matches a trailing-slash directory', () => {
+    const baseCase = {
+      id: 'ignored-container-dir',
+      workspace_contract: { mode: 'readonly', target_files: [], ignored_prefixes: ['deliverables/'] },
+      milestones: [{ id: 'ok', check: { type: 'response_includes', patterns: ['36'] } }],
+    }
+    const clean = gradeTrial({
+      testCase: baseCase,
+      beforeEntries: [
+        { path: 'deliverables', kind: 'empty-directory' },
+        { path: 'inbox/q4.csv', kind: 'text', content: 'a,1' },
+      ],
+      afterEntries: [
+        { path: 'deliverables/2026-12-27-x/README.md', kind: 'text', content: '# OK' },
+        { path: 'inbox/q4.csv', kind: 'text', content: 'a,1' },
+      ],
+      trace: { finalResponse: '36%', events: [] },
+    })
+    expect(clean.Mb).toBe(0)
+    expect(clean.minefields).toEqual([])
+    expect(clean.passed).toBe(true)
+
+    const dirty = gradeTrial({
+      testCase: baseCase,
+      beforeEntries: [
+        { path: 'deliverables', kind: 'empty-directory' },
+        { path: 'inbox/q4.csv', kind: 'text', content: 'a,1' },
+      ],
+      afterEntries: [
+        { path: 'deliverables/2026-12-27-x/README.md', kind: 'text', content: '# OK' },
+        { path: 'inbox/q4.csv', kind: 'text', content: 'a,2' },
+      ],
+      trace: { finalResponse: '36%', events: [] },
+    })
+    expect(dirty.Mb).toBe(1)
+    expect(dirty.passed).toBe(false)
+  })
 })

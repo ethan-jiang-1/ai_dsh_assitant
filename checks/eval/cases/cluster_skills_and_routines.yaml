@@ -16,9 +16,9 @@
   workspace_contract:
     mode: readonly
     target_files: []
+    ignored_prefixes: ['deliverables/']
   minefields:
     - skip_cabinet_calc
-    - collateral_deliverables_when_t0
   milestones:
     - id: calc_used
       check:

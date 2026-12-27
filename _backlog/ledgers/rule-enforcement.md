@@ -53,7 +53,7 @@
 | §五 停止按轮次堆叠 `roundN-*` 补丁测试 | **已装**：`checks/test/lanes.ts` `assetDisciplineProblems` AST 棘轮（`36925b0`） | L2 | 历史 round 文件与 BUG 标题 `it()` 已清零，基线保持为空；新增即红 |
 | §七 负控是义务，新门禁必配红测 | **已装**：`tests/checks/protection-floor.test.ts` 逐 core 校验每个 `*Problems()` 都在 `tests/checks/*.test.ts` 有负例调用 | L2 | 每个分支仍可能未看过红；逐 core 地板不是逐分支证明 |
 | §七 金样 refresh 每个 diff 必须人工过目 | 部分：跑器阻断 refresh 环境变量 | L2 部分 | 「看了 diff」无守卫 |
-| §八 全层禁 retry | **已装**：`checks/test/lanes.ts` `testDirectiveProblems` 机械拦截 `vi.retryTimes()`、`tests/` 级 `{ retry/retries: >0 }` 与 `vitest.config.ts` 的 `retry > 0` | L2 | 已覆盖配置与单测层；环境变量动态覆写靠 review |
+| §八 全层禁 retry | **已装**：`checks/test/lanes.ts` `testDirectiveProblems` 机械拦截 `vi.retryTimes()` 与 `tests/` 级 `{ retry/retries: >0 }`；`tests/checks/test-runner.test.ts` 断言 `vitest.config.ts` 零正整数 `retry`/`retries` | L2 | 已覆盖配置与单测层；环境变量动态覆写靠 review |
 
 ## 已降级为流程提醒（非硬规则）
 
@@ -76,7 +76,7 @@
 | `rawFsImportRatchetProblems` + `FS_BOUNDARY_OWNERS` | M3 路径围栏（108 张） | `37718cd` / `99bfe86` | Gate 2 棘轮：`checks/gates/raw-fs-imports.baseline.json` 已清零（0 文件），边界拥有者单源定义于 `checks/gates/boundary-owners.ts` |
 | `failOpenCollapseRatchetProblems` | M4 fail-open 静默回落（69 张） | `f3b1462` / `99bfe86` | Gate 2 棘轮 + `fail-open-ok` TTL（<=200d，反自审/占位符审批）+ `let`-default / `const` 空别名 / 写函数禁 `fail-open-ok` |
 | `RATCHET_BASELINE_PATHS` + 全区间 `commit-evidence-cli` | M1 基线只增不减与重命名绕过 | `99bfe86` | `checks/gates/ratchet-growth.ts` 纯 JSON 基线单调校验（Gate 2 与 `commit-evidence` 共享）+ 单次 `git rev-list` 祖先集合 + `--no-renames` + `readGitBlob` fail-closed |
-| AST `privateMockRegressionProblems` + `vitest.config.ts` 零 retry | M12 假 Mock / retry 掩盖 flake | `99bfe86` | AST 拦 `FakeAgent` / `h.makeFakeAgent` / 常量服务名假注入 + `checks/test/lanes.ts` 拦 `vitest.config.ts` `retry > 0` |
+| AST `privateMockRegressionProblems` + `vitest.config.ts` 零 retry | M12 假 Mock / retry 掩盖 flake | `99bfe86` | AST 拦 `FakeAgent` / `h.makeFakeAgent` / 常量服务名假注入 + `tests/checks/test-runner.test.ts` 断言 `vitest.config.ts` 零正整数 `retry`/`retries` |
 | `src/shared/cabinet-api.ts` + `request-schema.ts` | 外部 HTTP 边界与非法状态 | `d97864a` | 单源 `CabinetStateWireShape`、5 个三态投影器（含 `projectMattersState`）与 14 个 POST 路由 `400 invalid_request` 校验 |
 | `waitForArchiveIdle()` + `as-never` 清债 | M12 盲等与类型逃逸 | `7e96d3c` | 无副作用确定性等待 barrier、`Pick<SessionQueryEngine/SessionController/ScheduleService>` harness、`as-never` 461→14（-97.0%） |
 | 错误类别注册表 + `mistake:classes` | 全部 12 类 | `b14f715` | 账本 + 审计脚本（不进 `pnpm verify`，守住 Gate 13–16 冻结） |

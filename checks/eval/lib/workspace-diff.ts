@@ -131,8 +131,10 @@ export function scoreWorkspaceDiff({
 }): WorkspaceDiffScore {
   const ignored = new Set(ignoredPaths)
   const prefixes = ignoredPrefixes.filter(prefix => prefix !== '')
+  const matchesIgnoredPrefix = (entryPath: string, prefix: string): boolean =>
+    entryPath.startsWith(prefix) || (prefix.endsWith('/') && entryPath === prefix.slice(0, -1))
   const filterIgnored = (entries: readonly WorkspaceSnapshotEntry[]): WorkspaceSnapshotEntry[] =>
-    entries.filter(e => !ignored.has(e.path) && !prefixes.some(prefix => e.path.startsWith(prefix)))
+    entries.filter(e => !ignored.has(e.path) && !prefixes.some(prefix => matchesIgnoredPrefix(e.path, prefix)))
 
   const bFiltered = filterIgnored(beforeEntries)
   const aFiltered = filterIgnored(afterEntries)
