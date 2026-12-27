@@ -7,7 +7,7 @@
 | 账本 | 记什么 | 对账命令 |
 |---|---|---|
 | [错误类别注册表](mistake-classes.md) | 错误类别 M1–M12：历史计数、当前最高强制层、已知缺口、第 3 次出现的熔断阈值 | `pnpm mistake:classes`（`--recount` 用取证的关键词规则复算七轮窗口） |
-| [规则↔强制器对照表](rule-enforcement.md) | 29 条规则逐条标出强制手段与已知缺口；「无强制且已翻车」的 3 条是 MUST HANDLE | `pnpm rule:enforcement` |
+| [规则↔强制器对照表](rule-enforcement.md) | 逐条标出规则的强制手段与已知缺口；「无强制且已翻车」行由脚本报为 MUST HANDLE（当前计数以 `pnpm rule:enforcement` 实跑为准） | `pnpm rule:enforcement` |
 
 两本账本都由 [261223 错误类别注册表与类级棘轮](../_archive/settled_issues/261223-mistake-class-registry-and-fix-discipline.md) 收口卡产出；决策理由住 [错误类别注册表与类级棘轮](../../notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md)。
 

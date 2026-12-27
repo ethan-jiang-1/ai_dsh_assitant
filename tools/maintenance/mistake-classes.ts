@@ -16,7 +16,7 @@
  * Usage: `pnpm mistake:classes [--recount] [--json]`
  * Exit: 0 = consistent; 1 = registry/card problem; 2 = bad usage.
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { UNCLASSIFIED, cardClasses } from './bug-card.ts'
@@ -25,6 +25,7 @@ export interface MistakeClass {
   readonly id: string
   readonly title: string
   readonly declaredCount: number
+  readonly knownGap: string
   readonly breaker: number
 }
 
@@ -58,11 +59,12 @@ export function readRegistry(registryPath: string): MistakeClass[] {
   for (const line of text.split('\n')) {
     const match = /^\|\s*(M\d+)\s*\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|\s*(\d+)\s*\|/u.exec(line)
     if (match === null) continue
-    const [, id, title, , , , breaker] = match
+    const [, id, title, , , knownGap, breaker] = match
     classes.push({
       id: id!,
       title: title!.trim(),
       declaredCount: Number.NaN,
+      knownGap: knownGap!.trim(),
       breaker: Number(breaker),
     })
   }
@@ -83,12 +85,116 @@ export interface RegistryReport {
   readonly counts: ReadonlyMap<string, number>
 }
 
+function countFingerprintBaseline(filePath: string): { readonly files: number; readonly sites: number } {
+  const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf8'))
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('expected JSON object baseline')
+  }
+  let files = 0
+  let sites = 0
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (key.startsWith('_')) continue
+    files += 1
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      for (const count of Object.values(value as Record<string, unknown>)) {
+        if (typeof count === 'number' && Number.isFinite(count) && count >= 0) sites += count
+      }
+    }
+  }
+  return { files, sites }
+}
+
+function countAssetDisciplineBaseline(filePath: string): { readonly roundFiles: number; readonly bugTitles: number } {
+  const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf8'))
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('expected JSON object baseline')
+  }
+  const rec = parsed as { readonly roundFiles?: unknown; readonly bugTitledTests?: unknown }
+  const roundFiles = Array.isArray(rec.roundFiles) ? rec.roundFiles.length : 0
+  let bugTitles = 0
+  if (rec.bugTitledTests !== null && typeof rec.bugTitledTests === 'object' && !Array.isArray(rec.bugTitledTests)) {
+    for (const count of Object.values(rec.bugTitledTests)) {
+      if (typeof count === 'number' && Number.isFinite(count) && count >= 0) bugTitles += count
+    }
+  }
+  return { roundFiles, bugTitles }
+}
+
+const FINGERPRINT_BASELINE_MAP: ReadonlyArray<{ readonly classId: string; readonly relPath: string }> = [
+  { classId: 'M3', relPath: 'checks/gates/raw-fs-imports.baseline.json' },
+  { classId: 'M4', relPath: 'checks/gates/fail-open-collapses.baseline.json' },
+]
+
+/**
+ * Verify numeric baseline claims written in `mistake-classes.md`'s known-gap column agree with
+ * the canonical JSON ratchet baselines on disk (zero shadow counts; skips absent files in minimal fixtures).
+ */
+export function ratchetBaselineDriftProblems(repoRoot: string, classes: readonly MistakeClass[]): string[] {
+  const problems: string[] = []
+  const byId = new Map(classes.map(entry => [entry.id, entry]))
+
+  for (const { classId, relPath } of FINGERPRINT_BASELINE_MAP) {
+    const entry = byId.get(classId)
+    const fullPath = join(repoRoot, relPath)
+    if (entry === undefined || !existsSync(fullPath)) continue
+    let actual: { readonly files: number; readonly sites: number }
+    try {
+      actual = countFingerprintBaseline(fullPath)
+    } catch (err) {
+      problems.push(`mistake-classes.md: ${relPath} is unreadable (${err instanceof Error ? err.message : String(err)})`)
+      continue
+    }
+    for (const match of entry.knownGap.matchAll(/(\d+)\s*个?(?:历史)?(文件|站点)/gu)) {
+      const claimed = Number(match[1])
+      const unit = match[2]
+      const expected = unit === '文件' ? actual.files : actual.sites
+      if (claimed !== expected) {
+        problems.push(
+          `mistake-classes.md: ${classId} claims ${claimed} ${unit}, but ${relPath} has ${expected} — update the ledger or cite the baseline file directly`,
+        )
+      }
+    }
+  }
+
+  const m12 = byId.get('M12')
+  const assetRel = 'checks/test/asset-discipline.baseline.json'
+  const assetPath = join(repoRoot, assetRel)
+  if (m12 !== undefined && existsSync(assetPath)) {
+    let actual: { readonly roundFiles: number; readonly bugTitles: number }
+    try {
+      actual = countAssetDisciplineBaseline(assetPath)
+    } catch (err) {
+      problems.push(`mistake-classes.md: ${assetRel} is unreadable (${err instanceof Error ? err.message : String(err)})`)
+      return problems
+    }
+    for (const match of m12.knownGap.matchAll(/(\d+)\s*个?(?:历史)?round\s*文件/giu)) {
+      const claimed = Number(match[1])
+      if (claimed !== actual.roundFiles) {
+        problems.push(
+          `mistake-classes.md: M12 claims ${claimed} round 文件, but ${assetRel} has ${actual.roundFiles}`,
+        )
+      }
+    }
+    for (const match of m12.knownGap.matchAll(/(\d+)\s*个?(?:历史)?BUG\s*标题/giu)) {
+      const claimed = Number(match[1])
+      if (claimed !== actual.bugTitles) {
+        problems.push(
+          `mistake-classes.md: M12 claims ${claimed} BUG 标题, but ${assetRel} has ${actual.bugTitles}`,
+        )
+      }
+    }
+  }
+
+  return problems
+}
+
 export function auditRegistry(repoRoot: string, options: { readonly recount: boolean }): RegistryReport {
   const registryPath = join(repoRoot, '_backlog', 'ledgers', 'mistake-classes.md')
   const problems: string[] = []
   const warnings: string[] = []
   const classes = readRegistry(registryPath)
   const known = new Set(classes.map(entry => entry.id))
+  problems.push(...ratchetBaselineDriftProblems(repoRoot, classes))
 
   const seen = new Set<string>()
   for (const entry of classes) {

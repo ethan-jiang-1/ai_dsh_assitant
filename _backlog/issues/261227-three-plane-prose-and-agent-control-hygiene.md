@@ -71,8 +71,8 @@ opened: 2026-12-27
 | 切片 | 内容 | 状态 | 证据 |
 |---|---|---|---|
 | S1 | `checks/eval/` 真尺子修复与 L2 防呆（`patches/`/`headless.patch.yml` watch、`sdk` 非法专席拦截、7 用例修复与 `dataset_sha` 刷新、`--gate-mode non-inferiority`、`--mode replay` 非消融声明） | 已完成 | 先红后绿（`audit-only` 实报 7 处误配后归零）；`typecheck` 5/5、`lint` 0、`dup` 0、`test:checks` 51 文件 442/442、`eval --audit-only` 37/37、`eval --mode replay --metamorphic` 37/37 + 6/6（附 wiring-only 声明）、`eval --mode noop` 0/37 零泄漏 |
-| S2 | 根 `AGENTS.md` 3 组重复语义守恒去重 + `mistake-classes.ts` 基线 JSON 对账守卫 + 账本与 `2026-12-23` Note 事实层去漂移 | 进行中 | 待执行 |
-| S3 | `notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md` 负知识正本 + `docs/policy.md`/`docs/testing.md` 入链与 Track C 口径内化 + 同变更收口归档 | 待推进 | 待执行 |
+| S2 | 根 `AGENTS.md` 3 组重复语义守恒去重 + `mistake-classes.ts` 基线 JSON 对账守卫 + 账本与 `2026-12-23` Note 事实层去漂移 | 已完成 | `AGENTS.md` 13,967B→13,393B（-574B，语义守恒对账见提交说明）；`mistake:classes` 先红（M3 37 vs 0）后绿（exit 0）；`typecheck` 5/5、`lint` 0、`dup` 0、`test:checks` 51 文件 445/445、`verify` 17/17、`rule:enforcement` 0 MUST HANDLE |
+| S3 | `notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md` 负知识正本 + `docs/policy.md`/`docs/testing.md` 入链与 Track C 口径内化 + 同变更收口归档 | 进行中 | 待执行 |
 
 ## 验收标准
 

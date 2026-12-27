@@ -8,11 +8,9 @@
 本仓是 DSH **V2 发行版** `dsh-smart-assistant`（`Option 5 + 3` 可配桌面幕僚团）：
 - **零 DSH 依赖纯核** [`packages/dsh-smart-assistant/src/core/`](packages/dsh-smart-assistant/src/core/)（零 `@deepseek-ai/*` 导入、运行时零示范席位硬编码，目录接缝 + barrel 纪律），构建期由 Node `tsdown` 自闭打包进 `lib/`；
 - **极薄 DSH 适配层** [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md)（包名不变，`0.5.0`）：拆为通用 `cabinet-host` + Web 专有 `cabinet-roster`，保留原生 `ui-sidebar` / `ui-workspace`，提供三档物理隔离能力预设（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）；
-- **规矩硬守、席位声明式可配**：1 席 = 1 原生根会话，默认 4 席高管编队蓝图仅住 `packs/executive-cabinet/`（定制手册见 [`docs/guides/customization.md`](docs/guides/customization.md)）；数据目录默认 `<dshHome>/cabinet/`，干净工作台默认 `<cabinetHome>/desk/`，路径与内容全程可调。
+- **规矩硬守、席位声明式可配**：1 席 = 1 原生根会话，默认 4 席高管编队蓝图仅住 [`packs/executive-cabinet/`](packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml)（定制手册见 [`docs/guides/customization.md`](docs/guides/customization.md)）；数据目录默认 `<dshHome>/cabinet/`，干净工作台默认 `<cabinetHome>/desk/`，路径与内容全程可调。
 
-**用户说“启动 / 打开看看 / 给我看看这个插件”时**：直接跑 `pnpm start`，它交接一行 `URL: …`；加载细节与已知死路见 skill [`dev-startup`](.agents/skills/dev-startup/SKILL.md)。
-
-**Agent 自己做浏览器/headless 测试或视觉验收时**：走 `pnpm e2e:ui` / `pnpm e2e:dsh`（数据只落 `runtime/e2e/`，不碰用户的 dev home）；`pnpm start` 仍只服务用户本人看的 dev 实例。测试区清理用 `pnpm e2e:clean`，契约见 [`docs/testing.md`](docs/testing.md)。
+**启动与测试世界**：用户看插件跑 `pnpm start`（交接 `URL: …`，细节见 [`dev-startup`](.agents/skills/dev-startup/SKILL.md)）；Agent 视觉验收与 headless 探针只走 `pnpm e2e:ui` / `pnpm e2e:dsh`（隔离在 `runtime/e2e/`，不碰 `pnpm start` 的 dev home；详见硬规则 9 与 [`docs/testing.md`](docs/testing.md)）。
 
 **维护仓库 3 步最小路径**：
 1. 读 [`docs/architecture.md`](docs/architecture.md)（V2 分层与组合）与 [`docs/README.md`](docs/README.md)（全仓文档路由地图）；
@@ -21,15 +19,14 @@
 
 **不要读 / 探索排除边界**：
 - 不读 `runtime/`（运行态 scratch 与 dev home）、`packages/dsh-smart-assistant/lib/`（构建生成物）与 `_backlog/_archive/`（历史归档）；
-- `vendor/dsh/` 仅按需查具体符号实现，**绝不通读整棵子模块树**，且**严禁改动其中任何文件**；
-- 默认示范席位蓝图仅住 [`packages/dsh-smart-assistant/packs/executive-cabinet/`](packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml)，核心运行时不得硬编码席位 ID。
+- `vendor/dsh/` 仅按需查具体符号，**绝不通读整棵子模块树**（修改禁令见硬规则 1）。
 
 ## 仓库布局（改动前先认领 owner 面）
 
 | 路径 | 是什么 | 谁能改 |
 |---|---|---|
-| [`packages/dsh-smart-assistant/src/core/`](packages/dsh-smart-assistant/src/core/) | 零 `@deepseek-ai/*` 依赖纯核（`safety/` · `verify/` · `roster/` · `knowledge/` · `growth/` · `brain/` · `ifc/`） | 不碰 `@deepseek-ai/*` 的纯规则/格式/算法动这里 |
-| [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | 极薄 DSH 分发包（`cabinet-host` · `cabinet-roster` · `src/core/` · `src/host/` · `src/client/` · `packs/` · `patches/` · `presets/` · `personas/`） | 碰 DSH 钩子/工具/路由/UI/蓝图/技能动这里（目录接缝对照见 [`packages/README.md`](packages/README.md)） |
+| [`packages/dsh-smart-assistant/src/core/`](packages/dsh-smart-assistant/src/core/) | 零依赖纯核（`safety/` · `verify/` · `roster/` · `knowledge/` · `growth/` · `brain/` · `ifc/`） | 纯规则/格式/算法动这里 |
+| [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | DSH 分发包（`src/{core,host,client}/` · `packs/` · `patches/` · `presets/` · `personas/`） | 钩子/工具/路由/UI/蓝图/技能动这里（接缝对照见 [`packages/README.md`](packages/README.md)） |
 | [`docs/`](docs/README.md) | 人机共读现态主干（`contracts/` · `guides/` · `reference/` · `policy.md` · `testing.md`） | 现行契约与指南进这里（禁回链 `_backlog/`，禁写决策理由） |
 | [`notes/`](notes/README.md) | Agent Note：持久决策理由、备选与负知识（`{lifecycle}/{class}/`：`proposed/` · `implemented/` · `rejected/`；冻结归档在 `archived/`） | 提案、决定理由与负知识复盘进这里 |
 | [`_backlog/`](_backlog/AGENTS.md) | 推敲与切片台账（`issues/` · `bugs/` · `research/` · `methods/` · `ledgers/` · `_archive/`） | 活跃收口卡、缺陷与调研进这里；**发现缺陷 → 按 [`report-bug`](.agents/skills/report-bug/SKILL.md) 建 `BUG-NNN` 卡**（对话总结与 `runtime/tmp/` 报告都不算报 bug） |
@@ -37,7 +34,7 @@
 | [`checks/`](checks/README.md) | 精兵机械门禁（`gates/` · `verify/`）、测试跑器（`test/`）、Opt-in 行为评测（`eval/`）与发布验包（`release/`） | 门禁与只读验收动这里 |
 | [`probes/`](probes/README.md) | 浏览器 preflight 与 CDP 取证（`probes/cdp/`） | 浏览器预检与取证动这里 |
 | [`tools/`](tools/README.md) | 隔离开发启动（`dev/`）、路径生成（`build/`）、维护（`maintenance/`）、导出发布（`release/`） | 启动与发布脚本动这里 |
-| [`vendor/`](vendor/README.md) | 钉住外部源码 `vendor/dsh/`（submodule，只读） | **绝对禁碰（最高宪章）**；唯有人类确定性、显性化要求时走 `pnpm sync-dsh` 与上游同步 |
+| [`vendor/`](vendor/README.md) | 钉住外部源码 `vendor/dsh/`（submodule，只读） | **绝对禁碰（见硬规则 1）** |
 | `_dist/` | `pnpm export-dist` 产出（tarball 忽略，跟踪《安装手册》） | 由脚本生成，不手改 |
 | `.agents/skills/` | 开发用 Skill 根 | 开发技能动这里 |
 
@@ -46,10 +43,10 @@
 ## 最小命令表
 
 ```sh
-pnpm start   # 隔离 dev home 起 Web，preflight 绿才交 URL（--fresh 强制新起）
-pnpm e2e:ui  # 隔离测试世界 runtime/e2e/home 起 Web（Agent 验收用，不碰 dev home）
-pnpm e2e:dsh # 隔离测试世界跑 headless / CLI 探针
-pnpm e2e:clean  # 清测试世界 runtime/e2e（--runs 只清自动化现场，--dry-run 只列）
+pnpm start      # dev home 起 Web，preflight 绿交 URL（--fresh 新起）
+pnpm e2e:ui     # 隔离测试世界起 Web（详见硬规则 9）
+pnpm e2e:dsh    # 隔离测试世界跑 headless / CLI 探针
+pnpm e2e:clean  # 清 runtime/e2e/（--runs 只清自动化现场，--dry-run 只列）
 ```
 
 手工五步（首次克隆；`pnpm check` / `pnpm start` 均以步骤 ② 为前提；单独跑 `pnpm typecheck` 另需先 `pnpm build`）：

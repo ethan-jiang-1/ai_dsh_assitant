@@ -73,7 +73,7 @@
 
 | 强制器 | 封死的错误类别 | 提交 | 形态 |
 |---|---|---|---|
-| `rawFsImportRatchetProblems` | M3 路径围栏（108 张） | `37718cd` | Gate 2 棘轮：37 个历史文件只降不升，逐条 `_approvals` 审批 |
+| `rawFsImportRatchetProblems` | M3 路径围栏（108 张） | `37718cd` | Gate 2 棘轮：`checks/gates/raw-fs-imports.baseline.json` 已清零（0 文件），新增即红，逐条 `_approvals` 审批 |
 | `failOpenCollapseRatchetProblems` | M4 fail-open 静默回落（69 张） | `f3b1462` | Gate 2 棘轮 + `fail-open-ok: 原因｜owner｜approver｜expires` 豁免（到期即红） |
 | 错误类别注册表 + `mistake:classes` | 全部 12 类 | `b14f715` | 账本 + 审计脚本（不进 `pnpm verify`，守住 Gate 13–16 冻结） |
 | `backlog:close-bug` 三项前置 | M7/M9 时序豁免、缺第五轴 | `b14f715` | 关卡卡点（工具，不是门禁） |
