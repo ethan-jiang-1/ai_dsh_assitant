@@ -1,19 +1,22 @@
 ---
-status: 推敲中
+status: 待落地
 opened: 2026-12-27
 ---
 
-# 推敲：三面散文卫生、AI 时代控制流派与“先证有效再动手”治理框架
+# 收口：三面散文卫生、AI 时代控制流派与“先证有效再动手”治理框架
 
-> 立卡：2026-12-27 ｜ 状态：推敲中 ｜ 类型：Task ｜ 可关闭：否 ｜ 毕业：未定
+> 立卡：2026-12-27 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：rejected（`notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md`） ｜ 可关闭：否
 
-**问题与期望结果：** 汲取 `pstack` 反影子散文哲学与业界控制 AI Agent 五大流派（含 DSH 自身）的精华，面向本仓“传统代码 × 智能体提示词/配置 × 治理文档”三面完成两件事：① **a. 修原来 repo 里实锤的真问题**；② **b. 往后看，用 L1/L2 有牙机制与持久负知识防复犯**。**本卡尚未获实施授权，等待用户审阅最终 3 切片方案后决定是否推动落地。**
-**当前情况：** 已完成全部 5 份研究材料（含双路独立红蓝对抗 + 3 项收官只读探针）。**全部底数已 100% 摸清**：
-- 代码面已证高度健康（`src/` 0 死代码注释、0 无牙 `IMPORTANT`、0 抑制胶布；近 30 `src/` 提交新增 0 抑制、0 死代码；36 处 `fail-open-ok` 为 M4 正当防线摩擦，不硬抽通用 helper）；
-- 运行态 Prompt/Skills 已证非冗余（当前零改动）；
-- 真正实锤且可 100% 确定性闭环的，收敛为以下 **3 个零碰生产源码、零新增门禁的干净切片（S1–S3）**。
-**未决问题：** 待用户审阅 S1–S3 最终方案与 `## 验收标准` 草案，拍板是否全量授权落地（或只取其中子集）。
-**下一步：** 用户确认授权后，将本卡翻为 `待落地`（补齐 `## 切片台账`）、研究题翻为 `已定性` 并逐片落地验证；未获授权前绝不动源码、门禁或文档。
+**问题与期望结果：** 汲取 `pstack` 反影子散文哲学与业界控制 AI Agent 五大流派（含 DSH 自身）的精华，面向本仓“传统代码 × 智能体提示词/配置 × 治理文档”三面完成两件事：① **a. 修原来 repo 里实锤的真问题**；② **b. 往后看，用 L1/L2 有牙机制与持久负知识防复犯**。
+**当前情况：** 2026-12-27 用户已授权按 S1–S3 全量自主落地并收口归档（零碰生产源码 `packages/dsh-smart-assistant/` 与 `vendor/dsh/`，零新增 Gate 18）。已完成全部 5 份研究材料（含双路独立红蓝对抗 + 3 项收官只读探针）与开工前基线评估（`AGENTS.md` 13,967B、`eval` 7 条 `sdk` 误配专席、`mistake-classes` 账本漂移）。
+**未决问题：** 无；S1–S3 范围与验收标准已锁定。
+**下一步：** 按 S1 → S2 → S3 逐片完成先红后绿实现、提交锚点与收口归档，最后跑通 `pnpm check` + `pnpm probe:gates` + `pnpm eval` + `commit-evidence` 并输出 Before/After 复评。
+
+## 外部结果三要素
+
+- **触发**：用户确认推动 `261227-three-plane-prose-and-agent-control-hygiene.md` 按 S1–S3 高质量落地并内化长期治理结论，含开工前/收口后对照评估。
+- **用户得到**：修好的 `checks/eval/` 真尺子与 L2 防呆（杜绝 `sdk` 静默跳过 `SOUL.md`、漏监控 `patches/` 与 `CEILING_SATURATED` 非劣效死锁）、语义守恒瘦身后的根 `AGENTS.md`、与真实基线 JSON 对账无漂移的 `mistake-classes` / `rule-enforcement` / `2026-12-23` Note，以及固化到 `notes/rejected/` 与 `docs/testing.md` §一.5 的防复犯正本。
+- **完成条件**：`## 验收标准` 全绿、S1–S3 逐片证据齐全、零触碰 `packages/dsh-smart-assistant/` 与 `vendor/dsh/`，并同变更完成本卡与研究目录收口归档。
 
 ## 已知与未决
 
@@ -63,12 +66,20 @@ opened: 2026-12-27
 | **S2 · 根 `AGENTS.md` 去重与账本/Note 去漂移** | ① 根 `AGENTS.md` 文件内 3 组重复消重（`runtime/e2e/`、`vendor/dsh`、`packs/`），附逐条语义守恒对账表；② 修正 `_backlog/ledgers/mistake-classes.md:31` 与 `notes/implemented/testing/2026-12-23-...md` 已漂移的事实层 | `tools/maintenance/mistake-classes.ts` 消除手写基线数字漂移（校验或直接指向 `checks/gates/*.baseline.json` 单一事实源） | `AGENTS.md`、`_backlog/ledgers/mistake-classes.md`、`notes/implemented/testing/2026-12-23-...md`、`tools/maintenance/mistake-classes.ts`、`tests/checks/` |
 | **S3 · 持久负知识与消融操作口径唯一正本** | — | ① 落 1 篇精炼 `notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md` 封死 4 条高诱惑复犯路径，并在 `docs/policy.md` / `docs/testing.md` 原地挂 1 行短指针（满足 Gate 16f）；② `docs/testing.md` §一.5 原地补 2 行定向非劣效消融口径（不改任何 `§` 节号） | `notes/rejected/process/...`、`docs/policy.md`、`docs/testing.md` |
 
-## 验收标准（草案，获授权翻 `待落地` 后锁定）
+## 切片台账
 
-1. **S1 确定性负控与回放全绿**：`tests/checks/` 新增先红后绿单测覆盖 `patches/` pin 过时拦截、`engine: sdk` 非 `chief` `seat:` 拦截、以及 `evaluateMigrationGate` 的 `non-inferiority`（含低样本拒放行、零负翻转、100% vs 100% 通过）与原 `superiority` 行为不退化；`pnpm eval -- --mode replay` 与 `--mode noop` 全绿。
+| 切片 | 内容 | 状态 | 证据 |
+|---|---|---|---|
+| S1 | `checks/eval/` 真尺子修复与 L2 防呆（`patches/`/`headless.patch.yml` watch、`sdk` 非法专席拦截、7 用例修复与 `dataset_sha` 刷新、`--gate-mode non-inferiority`、`--mode replay` 非消融声明） | 已完成 | 先红后绿（`audit-only` 实报 7 处误配后归零）；`typecheck` 5/5、`lint` 0、`dup` 0、`test:checks` 51 文件 442/442、`eval --audit-only` 37/37、`eval --mode replay --metamorphic` 37/37 + 6/6（附 wiring-only 声明）、`eval --mode noop` 0/37 零泄漏 |
+| S2 | 根 `AGENTS.md` 3 组重复语义守恒去重 + `mistake-classes.ts` 基线 JSON 对账守卫 + 账本与 `2026-12-23` Note 事实层去漂移 | 进行中 | 待执行 |
+| S3 | `notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md` 负知识正本 + `docs/policy.md`/`docs/testing.md` 入链与 Track C 口径内化 + 同变更收口归档 | 待推进 | 待执行 |
+
+## 验收标准
+
+1. **S1 确定性负控与回放全绿**：`tests/checks/` 新增先红后绿单测覆盖 `patches/` pin 过时拦截、`engine: sdk` 非 `chief` `seat:` 拦截、以及 `evaluateMigrationGate` 的 `non-inferiority`（含低样本拒放行、零负翻转、100% vs 100% 通过）与原 `superiority` 行为不退化；`pnpm eval -- --mode replay --metamorphic` 与 `--mode noop` 全绿。
 2. **S2 语义守恒与净减法**：提交说明附根 `AGENTS.md` 逐条语义守恒对账表，确认保留 Gate 16g 字面、`#1–#14` 编号与 #2/#9/#10 L2 盲区红线且净字节下降；`pnpm mistake:classes`、`pnpm rule:enforcement`、`pnpm test:checks` 全部通过。
 3. **S3 零漂移合规**：新 `notes/rejected/` 严格满足 4 行头、必需小节、重启条件与活 `docs/` 原地直链；不破坏 Gate 16f/16g 与任何代码硬编码 `§` 节号。
-4. **全仓门禁收口地板**：`pnpm check`（`build` → `typecheck` → `lint` → `dup` → `test` → `verify` 17/17）全绿；`git status` 确认零改动生产运行源码 `packages/dsh-smart-assistant/src/` 与 `vendor/dsh/`；完成后同变更将本卡与研究目录迁入 `_backlog/_archive/`。
+4. **全仓门禁收口地板**：`pnpm check`（`build` → `typecheck` → `lint` → `dup` → `test` → `verify` 17/17）与 `pnpm probe:gates`、`commit-evidence` 全绿；`git status` 确认零改动生产运行源码 `packages/dsh-smart-assistant/` 与 `vendor/dsh/`；完成后同变更将本卡与研究目录迁入 `_backlog/_archive/`。
 
 ## 关闭条件
 

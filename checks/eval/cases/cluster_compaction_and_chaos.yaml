@@ -5,7 +5,8 @@
   enable_compaction: true
   engine: sdk
   preset: cabinet-sealed
-  seat: finance
+  # sdk disables cabinet-roster, so sealed compaction runs in ephemeral tier role (no finance/SOUL.md binding).
+  seat: ephemeral
   seed_workspace:
     files:
       inbox/q4-revenue.csv: |

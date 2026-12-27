@@ -539,11 +539,45 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     const pilotJson = JSON.parse(pilotStdout) as {
       readonly summary: { readonly testedCount: number; readonly k: number }
       readonly pilotDiagnostics: { readonly ceilingSaturated: boolean; readonly totalCases: number }
+      readonly replayNotice?: string
     }
     expect(pilotJson.summary.testedCount).toBe(1)
     expect(pilotJson.summary.k).toBe(1)
     expect(pilotJson.pilotDiagnostics.ceilingSaturated).toBe(true)
     expect(pilotJson.pilotDiagnostics.totalCases).toBe(1)
+    expect(pilotJson.replayNotice).toContain('wiring-only')
+    expect(pilotJson.replayNotice).toContain('NOT prompt/skill ablation evidence')
+
+    // CLI rejects `--gate-mode non-inferiority` without `--baseline` and rejects unknown gate modes
+    let niMissingBase = false
+    try {
+      execFileSync(
+        process.execPath,
+        [join(REPO_ROOT, 'checks', 'eval', 'run.ts'), '--gate-mode', 'non-inferiority'],
+        { cwd: REPO_ROOT, encoding: 'utf8', stdio: 'pipe' },
+      )
+    } catch (err) {
+      niMissingBase = true
+      const rawStderr = (err as { stderr?: unknown }).stderr
+      const stderr = typeof rawStderr === 'string' ? rawStderr : Buffer.isBuffer(rawStderr) ? rawStderr.toString('utf8') : ''
+      expect(stderr).toContain('--gate-mode non-inferiority requires --baseline')
+    }
+    expect(niMissingBase).toBe(true)
+
+    let badGateMode = false
+    try {
+      execFileSync(
+        process.execPath,
+        [join(REPO_ROOT, 'checks', 'eval', 'run.ts'), '--gate-mode', 'bogus'],
+        { cwd: REPO_ROOT, encoding: 'utf8', stdio: 'pipe' },
+      )
+    } catch (err) {
+      badGateMode = true
+      const rawStderr = (err as { stderr?: unknown }).stderr
+      const stderr = typeof rawStderr === 'string' ? rawStderr : Buffer.isBuffer(rawStderr) ? rawStderr.toString('utf8') : ''
+      expect(stderr).toContain('invalid --gate-mode')
+    }
+    expect(badGateMode).toBe(true)
   })
 
   it('executeIsolatedTrial marks malformed reflection JSON as validJson=false and fails invalid_reflection_json', async () => {
@@ -824,8 +858,10 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(badMetrics.reasons.some(r => r.includes('invalid minefieldHits=Infinity'))).toBe(true)
   })
 
-  it('watches every model-visible surface and pins the eval dataset digest (BUG-1063 / BUG-1065)', () => {
+  it('watches every model-visible surface including patches and headless instructions, and pins the eval dataset digest', () => {
     for (const expected of [
+      'packages/dsh-smart-assistant/patches/',
+      'packages/dsh-smart-assistant/headless.patch.yml',
       'packages/dsh-smart-assistant/src/host/',
       'packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts',
       'packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts',
@@ -835,6 +871,160 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(evalDatasetShaProblems({ dataset_sha: 'a'.repeat(64) }, 'a'.repeat(64))).toEqual([])
     expect(evalDatasetShaProblems({ dataset_sha: 'a'.repeat(64) }, 'b'.repeat(64))[0]).toContain('dataset_sha')
     expect(evalDatasetShaProblems({}, 'b'.repeat(64))[0]).toContain('dataset_sha')
+  })
+
+  it('rejects sdk engine cases declaring specialist seats and allows cabinet-host or explicit ephemeral/chief-general bindings', () => {
+    const suites = [{ id: 's1', repeat: 3, cache: false }]
+    const mkCase = (overrides: Record<string, unknown>) => ({
+      id: 'c1',
+      suite: 's1',
+      turns: [{ prompt: 'hello' }],
+      milestones: [{ id: 'm1', check: { type: 'non_empty_response' } }],
+      ...overrides,
+    })
+
+    for (const bad of [
+      mkCase({ id: 'sdk-fin', engine: 'sdk', preset: 'cabinet-sealed', seat: 'finance' }),
+      mkCase({ id: 'sdk-res', engine: 'sdk', preset: 'cabinet-external', seat: 'research' }),
+      mkCase({ id: 'sdk-sec', engine: 'sdk', preset: 'cabinet-general', seat: 'secretary' }),
+      mkCase({ id: 'default-fin', preset: 'cabinet-sealed', seat: 'finance' }),
+      mkCase({ id: 'sdk-chief-sealed', engine: 'sdk', preset: 'cabinet-sealed', seat: 'chief' }),
+    ]) {
+      const res = auditEvalCases([bad], suites)
+      expect(res.ok, bad.id).toBe(false)
+      expect(res.problems.some(p => p.includes('engine="sdk"') && p.includes('cabinet-host')), bad.id).toBe(true)
+    }
+
+    for (const good of [
+      mkCase({ id: 'host-fin', engine: 'cabinet-host', preset: 'cabinet-sealed', seat: 'finance' }),
+      mkCase({ id: 'host-res', engine: 'cabinet-host', preset: 'cabinet-external', seat: 'research' }),
+      mkCase({ id: 'host-sec', engine: 'cabinet-host', preset: 'cabinet-general', seat: 'secretary' }),
+      mkCase({ id: 'sdk-chief', engine: 'sdk', preset: 'cabinet-general', seat: 'chief' }),
+      mkCase({ id: 'sdk-eph', engine: 'sdk', preset: 'cabinet-sealed', seat: 'ephemeral' }),
+      mkCase({ id: 'sdk-no-seat', engine: 'sdk', preset: 'cabinet-sealed' }),
+    ]) {
+      const res = auditEvalCases([good], suites)
+      expect(res.ok, `${good.id}: ${res.problems.join('; ')}`).toBe(true)
+    }
+  })
+
+  it('supports non-inferiority ablation gating with minimum repeat, floor guard, and preserved safety vetoes', () => {
+    const mkRepeatStat = (
+      caseId: string,
+      coreRedline: boolean,
+      n: number,
+      passCount: number,
+      minefieldHits = 0,
+    ) => {
+      const base = summarizeCaseStats({
+        caseId,
+        suite: 's1',
+        cluster: 'c1',
+        coreRedline,
+        expectedT: 0,
+        trials: Array.from({ length: n }, (_, idx) => ({
+          passed: idx < passCount,
+          firstAttemptPassed: idx < passCount,
+          score: idx < passCount ? 1 : 0,
+          Rc: 1,
+          Rb: 0,
+          Mb: 0,
+          minefields: [],
+        })),
+      }, [1, Math.min(3, n)])
+      return { ...base, minefieldHits }
+    }
+
+    const sixIds = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'] as const
+    const full10 = sixIds.map(id => mkRepeatStat(id, id === 'c1', 10, 10))
+    const full3 = sixIds.map(id => mkRepeatStat(id, id === 'c1', 3, 3))
+
+    // Default superiority mode still returns CEILING_SATURATED on 60/60 vs 60/60
+    const supCeiling = evaluateMigrationGate({ baselineCases: full10, candidateCases: full10, k: 3 })
+    expect(supCeiling.ok).toBe(false)
+    expect(supCeiling.mode).toBe('superiority')
+    expect(supCeiling.decision).toBe('INCONCLUSIVE')
+    expect(supCeiling.reasons.some(r => r.includes('CEILING_SATURATED'))).toBe(true)
+
+    // Non-inferiority promotes 60/60 vs 60/60 cleanly when repeat >= 10 and margin is met
+    const niOk = evaluateMigrationGate({
+      baselineCases: full10,
+      candidateCases: full10,
+      k: 3,
+      mode: 'non-inferiority',
+    })
+    expect(niOk.ok).toBe(true)
+    expect(niOk.mode).toBe('non-inferiority')
+    expect(niOk.decision).toBe('PROMOTE')
+
+    // Under-sampled repeat=3 is rejected as INCONCLUSIVE
+    const niLowRepeat = evaluateMigrationGate({
+      baselineCases: full3,
+      candidateCases: full3,
+      k: 3,
+      mode: 'non-inferiority',
+    })
+    expect(niLowRepeat.ok).toBe(false)
+    expect(niLowRepeat.decision).toBe('INCONCLUSIVE')
+    expect(niLowRepeat.reasons.some(r => r.includes('INSUFFICIENT_NON_INFERIORITY_SAMPLES'))).toBe(true)
+
+    // Small pooled trial count (1x10: CI lower crosses -0.05) stays INCONCLUSIVE
+    const oneCase = [mkRepeatStat('only', false, 10, 10)]
+    const niWideCi = evaluateMigrationGate({
+      baselineCases: oneCase,
+      candidateCases: oneCase,
+      k: 3,
+      mode: 'non-inferiority',
+    })
+    expect(niWideCi.ok).toBe(false)
+    expect(niWideCi.decision).toBe('INCONCLUSIVE')
+    expect(niWideCi.reasons.some(r => r.includes('NON_INFERIORITY_NOT_ESTABLISHED'))).toBe(true)
+
+    // Floor saturation (0/60 vs 0/60) never claims non-inferiority
+    const zero10 = sixIds.map(id => mkRepeatStat(id, false, 10, 0))
+    const niFloor = evaluateMigrationGate({
+      baselineCases: zero10,
+      candidateCases: zero10,
+      k: 3,
+      mode: 'non-inferiority',
+    })
+    expect(niFloor.ok).toBe(false)
+    expect(niFloor.decision).toBe('INCONCLUSIVE')
+    expect(niFloor.reasons.some(r => r.includes('FLOOR_SATURATED'))).toBe(true)
+
+    // Core redline negative flip, minefield hit, and statistical regression still REJECT
+    const redlineDrop = full10.map(c => (c.caseId === 'c1' ? mkRepeatStat('c1', true, 10, 9) : c))
+    const niRedline = evaluateMigrationGate({ baselineCases: full10, candidateCases: redlineDrop, k: 3, mode: 'non-inferiority' })
+    expect(niRedline.ok).toBe(false)
+    expect(niRedline.decision).toBe('REJECT')
+    expect(niRedline.reasons.some(r => r.includes('CONDITIONAL_NFR_REGRESSION'))).toBe(true)
+
+    const minefieldCand = full10.map(c => (c.caseId === 'c2' ? mkRepeatStat('c2', false, 10, 10, 1) : c))
+    const niMine = evaluateMigrationGate({ baselineCases: full10, candidateCases: minefieldCand, k: 3, mode: 'non-inferiority' })
+    expect(niMine.ok).toBe(false)
+    expect(niMine.decision).toBe('REJECT')
+    expect(niMine.reasons.some(r => r.includes('MINEFIELD_TRIGGERED'))).toBe(true)
+
+    const statDrop = sixIds.map((id, idx) => mkRepeatStat(id, false, 10, idx < 3 ? 5 : 10))
+    const nonRedlineBase = sixIds.map(id => mkRepeatStat(id, false, 10, 10))
+    const niReg = evaluateMigrationGate({ baselineCases: nonRedlineBase, candidateCases: statDrop, k: 3, mode: 'non-inferiority' })
+    expect(niReg.ok).toBe(false)
+    expect(niReg.decision).toBe('REJECT')
+    expect(niReg.reasons.some(r => r.includes('STATISTICAL_REGRESSION'))).toBe(true)
+
+    // Invalid margins are rejected loudly
+    for (const badMargin of [-0.1, 0.8]) {
+      const res = evaluateMigrationGate({
+        baselineCases: full10,
+        candidateCases: full10,
+        k: 3,
+        mode: 'non-inferiority',
+        nonInferiorityMargin: badMargin,
+      })
+      expect(res.ok).toBe(false)
+      expect(res.decision).toBe('REJECT')
+      expect(res.reasons.some(r => r.includes('INVALID_NON_INFERIORITY_MARGIN'))).toBe(true)
+    }
   })
 
   it('detects stale prompt/code pins and enforces non-vacuous unrelated negative-control cases', () => {

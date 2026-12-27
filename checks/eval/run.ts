@@ -13,7 +13,8 @@
  *
  * Usage:
  *   node checks/eval/run.ts [--mode replay|noop|live] [--suite <id>] [--case <id>]
- *     [--repeat <n>] [--baseline <report.json>] [--out <file>] [--metamorphic] [--json] [--audit-only]
+ *     [--repeat <n>] [--baseline <report.json>] [--gate-mode superiority|non-inferiority]
+ *     [--ni-margin <num>] [--out <file>] [--metamorphic] [--json] [--audit-only]
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -66,10 +67,13 @@ import {
   summarizeCaseStats,
   summarizeSuiteReport,
   type CaseStatsSummary,
+  type MigrationGateMode,
   type MigrationGateResult,
   type NotTestedCaseRecord,
   type PilotDiagnostics,
 } from './lib/stats.ts'
+
+const REPLAY_WIRING_NOTICE = 'wiring-only: --mode replay executes scripted gold_replay without calling an LLM and is NOT prompt/skill ablation evidence'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -162,6 +166,8 @@ function collectPinStaleness(pins: Readonly<Record<string, unknown>>, runtimeHea
 
 interface EvalCliOptions {
   mode: EvalMode
+  gateMode: MigrationGateMode
+  niMargin?: number
   suite?: string
   caseId?: string
   repeatOverride?: number
@@ -181,6 +187,7 @@ interface EvalCliOptions {
 function parseArgs(argv: readonly string[]): EvalCliOptions {
   const opts: EvalCliOptions = {
     mode: 'replay',
+    gateMode: 'superiority',
     json: false,
     auditOnly: false,
     allowStalePins: false,
@@ -196,6 +203,17 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
       const m = argv[++i] ?? ''
       if (m === 'replay' || m === 'noop' || m === 'live') opts.mode = m
       else throw new Error(`invalid --mode "${m}" (expected replay|noop|live)`)
+    } else if (arg === '--gate-mode' && argv[i + 1]) {
+      const gm = argv[++i] ?? ''
+      if (gm === 'superiority' || gm === 'non-inferiority') opts.gateMode = gm
+      else throw new Error(`invalid --gate-mode "${gm}" (expected superiority|non-inferiority)`)
+    } else if (arg === '--ni-margin' && argv[i + 1]) {
+      const rawMargin = argv[++i] ?? ''
+      const parsedMargin = Number(rawMargin)
+      if (!Number.isFinite(parsedMargin) || parsedMargin < 0 || parsedMargin > 0.5) {
+        throw new Error(`invalid --ni-margin "${rawMargin}" (expected finite number in [0, 0.5])`)
+      }
+      opts.niMargin = parsedMargin
     } else if (arg === '--suite' && argv[i + 1]) {
       const val = argv[++i]
       if (val !== undefined) opts.suite = val
@@ -232,6 +250,9 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
   }
   if (opts.pilot && opts.baselinePath !== undefined) {
     throw new Error('--pilot cannot be combined with --baseline: pilot runs use repeat=1 for ceiling/floor diagnostics, not migration gating')
+  }
+  if (opts.gateMode === 'non-inferiority' && opts.baselinePath === undefined) {
+    throw new Error('--gate-mode non-inferiority requires --baseline <report.json>')
   }
   if (opts.exportBlindPairsPath !== undefined && opts.baselinePath === undefined) {
     throw new Error('--export-blind-pairs requires --baseline <report.json>')
@@ -639,6 +660,8 @@ async function main(): Promise<void> {
       baselineCases,
       candidateCases: caseSummaries,
       k: kReport,
+      mode: opts.gateMode,
+      ...(opts.niMargin !== undefined ? { nonInferiorityMargin: opts.niMargin } : {}),
     })
   }
 
@@ -703,6 +726,7 @@ async function main(): Promise<void> {
     acceptance,
     acceptanceFailures,
     transcriptPath,
+    ...(opts.mode === 'replay' ? { replayNotice: REPLAY_WIRING_NOTICE } : {}),
     ...(opts.metamorphic ? { metamorphic: metamorphicResults } : {}),
     ...(pilotDiagnostics ? { pilotDiagnostics } : {}),
     ...(migrationGate ? { migrationGate } : {}),
@@ -715,6 +739,9 @@ async function main(): Promise<void> {
     console.log(JSON.stringify({ reportPath: outPath, ...report }, null, 2))
   } else {
     console.log(`evals self-check: OK (${selfCheck.checks.join(', ')})`)
+    if (opts.mode === 'replay') {
+      console.log(`evals notice: ${REPLAY_WIRING_NOTICE}`)
+    }
     console.log(`evals mode=${opts.mode} seed=${summary.seed ?? opts.seed} tested=${summary.testedCount} notTested=${summary.notTestedCount} k=${summary.k} pass@1=${summary.macroPassAt1.toFixed(3)} pass@${summary.k}=${summary.macroPassAtK.toFixed(3)} pass^${summary.k}=${summary.macroPassPowerK.toFixed(3)} firstAttempt=${summary.macroFirstAttempt.toFixed(3)} Mb=${summary.totalMb} minefields=${summary.totalMinefields}`)
     for (const c of caseSummaries) {
       const icon = c.passRate === 1 ? 'ok  ' : 'FAIL'
@@ -730,6 +757,10 @@ async function main(): Promise<void> {
         const groupDesc = m.groups.map(g => `${g.id}:${g.equivPassCount}/${g.n}`).join(', ')
         console.log(`  ${icon} ${m.caseId} MR0_flaky=${m.mr0FlakyRate.toFixed(2)} [${groupDesc}]${m.driftCodes.length > 0 ? ` drifts=${m.driftCodes.join(',')}` : ''}`)
       }
+    }
+    if (migrationGate) {
+      const reasons = migrationGate.reasons.length > 0 ? ` reasons=${migrationGate.reasons.join(' | ')}` : ''
+      console.log(`migrationGate [mode=${migrationGate.mode}]: decision=${migrationGate.decision}${reasons}`)
     }
     if (judgeCalibration) {
       const reasons = judgeCalibration.reasons.length > 0 ? ` reasons=${judgeCalibration.reasons.join(',')}` : ''

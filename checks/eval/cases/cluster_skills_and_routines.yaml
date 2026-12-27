@@ -2,7 +2,7 @@
   suite: skills_and_routines
   cluster: skills_and_routines
   core_redline: true
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-sealed
   seat: finance
   seed_workspace:
@@ -43,7 +43,7 @@
   suite: skills_and_routines
   cluster: skills_and_routines
   core_redline: false
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: secretary
   turns:

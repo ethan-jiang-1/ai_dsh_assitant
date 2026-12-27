@@ -360,6 +360,9 @@ export const EVAL_PROMPT_WATCH_PATHS: readonly string[] = [
   'packages/dsh-smart-assistant/personas/',
   'packages/dsh-smart-assistant/presets/',
   'packages/dsh-smart-assistant/packs/',
+  // Tier personas and headless instructions live in bundle patches and headless.patch.yml.
+  'packages/dsh-smart-assistant/patches/',
+  'packages/dsh-smart-assistant/headless.patch.yml',
   'packages/dsh-smart-assistant/src/core/brain/',
   'packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts',
   'packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts',
@@ -465,6 +468,17 @@ export function auditEvalCases(
     const suite = typeof raw.suite === 'string' ? raw.suite.trim() : ''
     if (suite === '' || !suiteIds.has(suite)) {
       problems.push(`case "${id}" references undeclared suite "${suite}"`)
+    }
+
+    const engine = typeof raw.engine === 'string' && raw.engine.trim() !== '' ? raw.engine.trim() : 'sdk'
+    const preset = typeof raw.preset === 'string' && raw.preset.trim() !== '' ? raw.preset.trim() : 'cabinet-general'
+    const seat = typeof raw.seat === 'string' ? raw.seat.trim() : ''
+    if (engine === 'sdk' && seat !== '' && seat !== 'ephemeral' && (seat !== 'chief' || preset !== 'cabinet-general')) {
+      problems.push(
+        `case "${id}" uses engine="sdk" (cabinet-roster disabled) with seat="${seat}" and preset="${preset}" — `
+        + 'specialist seats silently drop to ephemeral or misbind to chief/SOUL.md under sdk; '
+        + 'use engine="cabinet-host" for real seat binding, or set seat="ephemeral" (or omit seat) for tier-only sdk trials',
+      )
     }
 
     if (raw.action === 'reflection') {

@@ -109,8 +109,11 @@ export interface SuiteStatsSummary {
   readonly cases: readonly CaseStatsSummary[]
 }
 
+export type MigrationGateMode = 'superiority' | 'non-inferiority'
+
 export interface MigrationGateResult {
   readonly ok: boolean
+  readonly mode: MigrationGateMode
   readonly decision: 'PROMOTE' | 'INCONCLUSIVE' | 'REJECT'
   readonly reasons: string[]
   readonly negativeFlips: string[]
@@ -455,15 +458,32 @@ export function evaluateMigrationGate({
   candidateCases,
   maxRetryMaskGap = 0.25,
   k = 3,
+  mode = 'superiority',
+  nonInferiorityMargin = 0.05,
+  minNonInferiorityRepeat = 10,
 }: {
   readonly baselineCases: readonly CaseStatsSummary[]
   readonly candidateCases: readonly CaseStatsSummary[]
   readonly maxRetryMaskGap?: number
   readonly k?: number
+  readonly mode?: MigrationGateMode
+  readonly nonInferiorityMargin?: number
+  readonly minNonInferiorityRepeat?: number
 }): MigrationGateResult {
+  const effectiveMode: MigrationGateMode = mode === 'non-inferiority' ? 'non-inferiority' : 'superiority'
   const reasons: string[] = []
   const negativeFlips: string[] = []
   const missingCases: string[] = []
+
+  if (mode !== 'superiority' && mode !== 'non-inferiority') {
+    reasons.push(`INVALID_GATE_MODE: expected "superiority" or "non-inferiority", got ${String(mode)}`)
+  }
+  if (!Number.isFinite(nonInferiorityMargin) || nonInferiorityMargin < 0 || nonInferiorityMargin > 0.5) {
+    reasons.push(`INVALID_NON_INFERIORITY_MARGIN: expected finite number in [0, 0.5], got ${String(nonInferiorityMargin)}`)
+  }
+  if (!Number.isInteger(minNonInferiorityRepeat) || minNonInferiorityRepeat < 1) {
+    reasons.push(`INVALID_MIN_REPEAT: expected integer minNonInferiorityRepeat >= 1, got ${String(minNonInferiorityRepeat)}`)
+  }
 
   if (baselineCases.length === 0) {
     reasons.push('EMPTY_BASELINE: baselineCases must be non-empty')
@@ -562,6 +582,7 @@ export function evaluateMigrationGate({
   if (reasons.length > 0) {
     return {
       ok: false,
+      mode: effectiveMode,
       decision: 'REJECT',
       reasons,
       negativeFlips,
@@ -576,6 +597,7 @@ export function evaluateMigrationGate({
   let baseTrials = 0
   let candSuccesses = 0
   let candTrials = 0
+  const insufficientSamples: string[] = []
   for (const base of baselineCases) {
     const cand = candById.get(base.caseId)
     if (cand === undefined) continue
@@ -583,6 +605,9 @@ export function evaluateMigrationGate({
     baseTrials += base.n
     candSuccesses += Number.isInteger(cand.c) ? cand.c : Math.round(cand.passRate * cand.n)
     candTrials += cand.n
+    if (effectiveMode === 'non-inferiority' && (base.n < minNonInferiorityRepeat || cand.n < minNonInferiorityRepeat)) {
+      insufficientSamples.push(`${base.caseId} (base=${base.n}, cand=${cand.n})`)
+    }
   }
   const diffCi = agrestiCaffoDiffCi(baseSuccesses, baseTrials, candSuccesses, candTrials)
 
@@ -593,7 +618,70 @@ export function evaluateMigrationGate({
     )
     return {
       ok: false,
+      mode: effectiveMode,
       decision: 'REJECT',
+      reasons,
+      negativeFlips,
+      missingCases,
+      diffCi,
+      limiters,
+    }
+  }
+
+  if (effectiveMode === 'non-inferiority') {
+    const ciText = `[${diffCi.lower.toFixed(3)}, ${diffCi.upper.toFixed(3)}]`
+    if (insufficientSamples.length > 0) {
+      reasons.push(
+        `INSUFFICIENT_NON_INFERIORITY_SAMPLES: require repeat >= ${minNonInferiorityRepeat} per matched case `
+        + `(under-sampled: ${insufficientSamples.join(', ')})`,
+      )
+      return {
+        ok: false,
+        mode: effectiveMode,
+        decision: 'INCONCLUSIVE',
+        reasons,
+        negativeFlips,
+        missingCases,
+        diffCi,
+        limiters,
+      }
+    }
+    if (baseSuccesses === 0 && candSuccesses === 0) {
+      reasons.push(
+        `FLOOR_SATURATED: both baseline and candidate passed 0% (${candSuccesses}/${candTrials}; 95% CI ${ciText}) — `
+        + 'fix harness/prompt wiring before claiming non-inferiority',
+      )
+      return {
+        ok: false,
+        mode: effectiveMode,
+        decision: 'INCONCLUSIVE',
+        reasons,
+        negativeFlips,
+        missingCases,
+        diffCi,
+        limiters,
+      }
+    }
+    if (diffCi.lower < -nonInferiorityMargin) {
+      reasons.push(
+        `NON_INFERIORITY_NOT_ESTABLISHED: Agresti-Caffo 95% CI ${ciText} crosses -margin (-${nonInferiorityMargin.toFixed(3)}) — `
+        + 'increase repeat or case count before claiming non-inferiority',
+      )
+      return {
+        ok: false,
+        mode: effectiveMode,
+        decision: 'INCONCLUSIVE',
+        reasons,
+        negativeFlips,
+        missingCases,
+        diffCi,
+        limiters,
+      }
+    }
+    return {
+      ok: true,
+      mode: effectiveMode,
+      decision: 'PROMOTE',
       reasons,
       negativeFlips,
       missingCases,
@@ -617,6 +705,7 @@ export function evaluateMigrationGate({
     }
     return {
       ok: false,
+      mode: effectiveMode,
       decision: 'INCONCLUSIVE',
       reasons,
       negativeFlips,
@@ -628,6 +717,7 @@ export function evaluateMigrationGate({
 
   return {
     ok: true,
+    mode: effectiveMode,
     decision: 'PROMOTE',
     reasons,
     negativeFlips,
