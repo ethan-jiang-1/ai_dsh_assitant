@@ -17,6 +17,7 @@ import {
   fingerprintRatchetGrowthProblems,
   parseFailOpenExemption,
 } from '../../checks/gates/architecture-boundary.ts'
+import { ratchetBaselineGrowthProblems } from '../../checks/gates/ratchet-growth.ts'
 import { pathsFreshnessProblems } from '../../tools/build/gen-paths.ts'
 // Same reason: the parser is a helper of Gate 11d, not a wired core of its own.
 import { recordedReleaseCommit } from '../../checks/gates/commit-safety.ts'
@@ -3632,5 +3633,24 @@ describe('Gate 11d · release manual provenance', () => {
     const problems = releaseManualProvenanceProblems({ ...base, manualText: '# 手册\n' })
     expect(problems).toHaveLength(1)
     expect(problems[0]).toContain('源码 commit')
+  })
+})
+
+describe('ratchetBaselineGrowthProblems (shared Gate 2 + commit-evidence core)', () => {
+  it('blocks growth across fingerprint and asset-discipline baselines while accepting shrinkage', () => {
+    const prevRaw = JSON.stringify({ _approvals: {}, 'src/a.ts': { 'fp-raw-1': 1 } })
+    const grownRaw = JSON.stringify({ _approvals: {}, 'src/a.ts': { 'fp-raw-1': 2 } })
+    expect(ratchetBaselineGrowthProblems('checks/gates/raw-fs-imports.baseline.json', prevRaw, grownRaw).length).toBeGreaterThan(0)
+    expect(ratchetBaselineGrowthProblems('checks/gates/raw-fs-imports.baseline.json', grownRaw, prevRaw)).toEqual([])
+
+    const prevFp = JSON.stringify({ 'tests/a.spec.ts': { 'fp-1': 1 } })
+    const grownFp = JSON.stringify({ 'tests/a.spec.ts': { 'fp-1': 2 } })
+    expect(ratchetBaselineGrowthProblems('checks/gates/as-never-casts.baseline.json', prevFp, grownFp).length).toBeGreaterThan(0)
+    expect(ratchetBaselineGrowthProblems('checks/gates/as-never-casts.baseline.json', grownFp, prevFp)).toEqual([])
+
+    const prevAsset = JSON.stringify({ roundFiles: [], bugTitledTests: {} })
+    const grownAsset = JSON.stringify({ roundFiles: ['tests/host/round9.spec.ts'], bugTitledTests: {} })
+    expect(ratchetBaselineGrowthProblems('checks/test/asset-discipline.baseline.json', prevAsset, grownAsset).some(p => p.includes('round9.spec.ts'))).toBe(true)
+    expect(ratchetBaselineGrowthProblems('checks/test/asset-discipline.baseline.json', prevAsset, prevAsset)).toEqual([])
   })
 })

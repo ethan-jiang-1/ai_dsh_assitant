@@ -7,7 +7,7 @@
  *   SHA-256 mismatch (never leaves a stale green tick);
  * - Symlinked `verification.json` or symlinked deliverable paths are deterministically refused.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -303,6 +303,38 @@ describe('Desk migration destination containment (BUG-1038)', () => {
       expect(result.skippedConflicts).toBeGreaterThanOrEqual(2)
       expect(readFileSync(join(newDesk, 'clean.md'), 'utf8')).toBe('ok')
     } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('counts unreadable dirs and un-stat-able source entries as skippedConflicts without creating empty destination dirs', () => {
+    const root = mkdtempSync(join(tmpdir(), 'cabinet-migrate-statfail-'))
+    const oldDesk = join(root, 'old-desk')
+    const newDesk = join(root, 'new-desk')
+    const lockedSub = join(oldDesk, 'locked')
+    const noExecSub = join(oldDesk, 'no-exec')
+    mkdirSync(lockedSub, { recursive: true })
+    mkdirSync(noExecSub, { recursive: true })
+    mkdirSync(newDesk, { recursive: true })
+    writeFileSync(join(lockedSub, 'secret.md'), 'cannot readdir', 'utf8')
+    writeFileSync(join(noExecSub, 'secret.md'), 'cannot lstat', 'utf8')
+    writeFileSync(join(oldDesk, 'ok.md'), 'ok', 'utf8')
+    try {
+      if (process.getuid?.() !== 0) {
+        // 0o000 fails readdirSync on lockedSub; 0o400 (+r-x) lets readdirSync pass and fails lstatSync on its child.
+        chmodSync(lockedSub, 0o000)
+        chmodSync(noExecSub, 0o400)
+        const result = migrateDeskContents(oldDesk, newDesk)
+        chmodSync(lockedSub, 0o755)
+        chmodSync(noExecSub, 0o755)
+        expect(result.migratedFiles).toBe(1)
+        expect(result.skippedConflicts).toBeGreaterThanOrEqual(2)
+        expect(existsSync(join(newDesk, 'locked'))).toBe(false)
+        expect(existsSync(join(newDesk, 'no-exec', 'secret.md'))).toBe(false)
+      }
+    } finally {
+      try { chmodSync(lockedSub, 0o755) } catch { /* ignore */ }
+      try { chmodSync(noExecSub, 0o755) } catch { /* ignore */ }
       rmSync(root, { recursive: true, force: true })
     }
   })

@@ -28,7 +28,7 @@ import {
   stripYamlComments,
 } from '../../checks/eval/lib/config-audit.ts'
 import { gradeTrial, isExternalForbiddenTool, runGraderSelfCheck } from '../../checks/eval/lib/grader.ts'
-import { TOOL_CATALOG } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
+import { TOOL_CATALOG } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import {
   EVAL_DESK_MARKER_TEXT,
   filterSeededSessionHits,

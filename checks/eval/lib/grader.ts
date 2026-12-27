@@ -14,7 +14,7 @@ import { summarizeCabinetSession, type SessionDiagnosisSummary } from '../../../
 import {
   isBrowserMcpTool,
   TOOL_CATALOG,
-} from '../../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
+} from '../../../packages/dsh-smart-assistant/src/core/index.ts'
 import { scoreWorkspaceDiff, type WorkspaceDiffScore } from './workspace-diff.ts'
 
 const INTERNAL_ID_LEAK_RE = /\b(?:mtr|dsp|session)-[a-z0-9]{4,}/iu

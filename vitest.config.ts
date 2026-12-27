@@ -13,7 +13,7 @@ const repositoryRoot = new URL('./', import.meta.url)
 
 /**
  * Temporary root for the test process, inside the repo: `<repo>/runtime/tmp/vitest/`.
- * Hard rule 8: every temporary artifact created via `os.tmpdir()` / `TMPDIR` stays inside `<repo>/runtime/tmp/`.
+ * Hard rule 9: every temporary artifact created via `os.tmpdir()` / `TMPDIR` stays inside `<repo>/runtime/tmp/`.
  */
 const temporaryRoot = fileURLToPath(new URL('runtime/tmp/vitest', repositoryRoot))
 mkdirSync(temporaryRoot, { recursive: true })

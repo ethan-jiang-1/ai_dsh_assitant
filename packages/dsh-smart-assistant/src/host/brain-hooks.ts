@@ -1009,7 +1009,15 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           const lines = applied.pendingDrafts.map(d =>
             `- [${new Date().toISOString()}] (${d.op}, importance<=${d.importance}, untrusted-quarantine) ${d.text}`,
           )
-          appendQuarantineDrafts(host.dataDir, seat.id, lines)
+          const quarantineErrors: string[] = []
+          const wroteDraft = appendQuarantineDrafts(host.dataDir, seat.id, lines, (err, draftPath) => {
+            const msg = err instanceof Error ? err.message : String(err)
+            quarantineErrors.push(msg)
+            log.warn(`quarantine draft append failed for ${draftPath}: ${msg}`)
+          })
+          if (!wroteDraft && quarantineErrors.length === 0) {
+            log.warn(`quarantine draft append refused for seat=${seat.id} (boundary check failed or path not writable)`)
+          }
 
           // Surface safe user-originated untrusted append/rewrite candidates for shared brain files
           // (`USER.md` / `shared/MEMORY.md`) as 1-click pending proposals instead of burying them.

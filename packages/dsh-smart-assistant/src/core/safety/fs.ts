@@ -63,10 +63,13 @@ export interface BoundaryWalkOptions {
 
 /** A bounded filesystem root. Construct with {@link SafeBoundaryFs.open}. */
 export class SafeBoundaryFs {
-  private constructor(
-    private readonly rootReal: string,
-    private readonly label: string,
-  ) {}
+  private readonly rootReal: string
+  private readonly label: string
+
+  private constructor(rootReal: string, label: string) {
+    this.rootReal = rootReal
+    this.label = label
+  }
 
   /** Open an existing directory as a resolved bounded root. */
   static open(options: BoundaryOptions): ReadResult<SafeBoundaryFs> {

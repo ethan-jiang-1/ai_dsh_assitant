@@ -490,9 +490,14 @@ export function loadCabinetManifest(
 }
 
 export class RevisionConflictError extends Error {
-  constructor(readonly expected: number, readonly actual: number) {
+  readonly expected: number
+  readonly actual: number
+
+  constructor(expected: number, actual: number) {
     super(`cabinet.yaml revision conflict: expected ${expected}, found ${actual}`)
     this.name = 'RevisionConflictError'
+    this.expected = expected
+    this.actual = actual
   }
 }
 

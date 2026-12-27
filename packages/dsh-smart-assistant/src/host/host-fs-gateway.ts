@@ -183,36 +183,44 @@ export function isSafeRegularFileInDir(dirCanonical: string, relPath: string): b
 }
 
 /** Append untrusted reflection drafts into an advisor's quarantine log under `<cabinetHome>/advisors/<seatId>/`. */
-export function appendQuarantineDrafts(dataDir: string, seatId: string, lines: readonly string[]): void {
-  if (lines.length === 0) return
-  if (seatId.includes('/') || seatId.includes('\\') || seatId === '' || seatId === '.' || seatId === '..') return
+export function appendQuarantineDrafts(
+  dataDir: string,
+  seatId: string,
+  lines: readonly string[],
+  onError?: (err: unknown, draftPath: string) => void,
+): boolean {
+  if (lines.length === 0) return false
+  if (seatId.includes('/') || seatId.includes('\\') || seatId === '' || seatId === '.' || seatId === '..') return false
   const ensured = ensureWorkspaceDirectory(resolve(dataDir))
-  if (ensured.kind !== 'ok') return
+  if (ensured.kind !== 'ok') return false
   const opened = SafeBoundaryFs.open({ root: ensured.value, label: 'cabinet data directory' })
-  if (opened.kind !== 'ok') return
+  if (opened.kind !== 'ok') return false
   const advisorsRel = asRelativePath('advisors')
   const seatDirRel = asRelativePath(`advisors/${seatId}`)
   const draftRel = asRelativePath(`advisors/${seatId}/pending-drafts.md`)
-  if (advisorsRel.kind !== 'ok' || seatDirRel.kind !== 'ok' || draftRel.kind !== 'ok') return
+  if (advisorsRel.kind !== 'ok' || seatDirRel.kind !== 'ok' || draftRel.kind !== 'ok') return false
   const advisorsCheck = opened.value.list(advisorsRel.value)
-  if (advisorsCheck.kind !== 'ok' && advisorsCheck.kind !== 'absent') return
+  if (advisorsCheck.kind !== 'ok' && advisorsCheck.kind !== 'absent') return false
   const seatDirCheck = opened.value.list(seatDirRel.value)
-  if (seatDirCheck.kind !== 'ok' && seatDirCheck.kind !== 'absent') return
+  if (seatDirCheck.kind !== 'ok' && seatDirCheck.kind !== 'absent') return false
   const fileCheck = opened.value.resolveRegularFile(draftRel.value)
-  if (fileCheck.kind !== 'ok' && fileCheck.kind !== 'absent') return
+  if (fileCheck.kind !== 'ok' && fileCheck.kind !== 'absent') return false
 
   const draftPath = join(opened.value.root, 'advisors', seatId, 'pending-drafts.md')
   try {
     mkdirSync(dirname(draftPath), { recursive: true })
     const st = lstatSync(draftPath, { throwIfNoEntry: false })
-    if (st !== undefined && (st.isSymbolicLink() || !st.isFile())) return
+    if (st !== undefined && (st.isSymbolicLink() || !st.isFile())) return false
     if (st !== undefined && statSync(draftPath).size > 256 * 1024) {
       const tail = readFileSync(draftPath, 'utf8').slice(-128 * 1024)
       writeFileSync(draftPath, tail, 'utf8')
     }
     appendFileSync(draftPath, `${lines.join('\n')}\n`, 'utf8')
-  } catch {
-    // Fail closed without throwing on unwritable/read-only quarantine draft logs
+    return true
+  } catch (err: unknown) {
+    // Fail closed without throwing on unwritable/read-only quarantine draft logs, while surfacing diagnostics.
+    onError?.(err, draftPath)
+    return false
   }
 }
 
@@ -905,7 +913,7 @@ export function migrateDeskContents(
     const dst = join(targetRoot, rel)
     if (targetInsideSource && isInsideDir(fold(src), fold(targetRoot))) return
     let stat: ReturnType<typeof lstatSync>
-    try { stat = lstatSync(src) } catch { return }
+    try { stat = lstatSync(src) } catch { skippedConflicts += 1; return }
     if (stat.isSymbolicLink()) { skippedConflicts += 1; return }
     // BUG-1038: the destination tree may pre-date the move and contain symlinks. `mkdirSync` and
     // `copyFileSync` follow them, so a pre-existing `newDesk/deliverables -> outside` link would
@@ -917,8 +925,10 @@ export function migrateDeskContents(
         skippedConflicts += 1
         return
       }
+      let entries: string[]
+      try { entries = readdirSync(src) } catch { skippedConflicts += 1; return }
       mkdirSync(dst, { recursive: true })
-      for (const name of readdirSync(src)) walk(rel === '' ? name : join(rel, name))
+      for (const name of entries) walk(rel === '' ? name : join(rel, name))
       return
     }
     if (!stat.isFile()) { skippedConflicts += 1; return }

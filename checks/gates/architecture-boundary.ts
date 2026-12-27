@@ -2806,7 +2806,7 @@ guardDirectExecution(import.meta.url)
  *
  * `contract/contracts.ts` is a hand-written type-only projection of the host surface. Eight of its
  * interfaces have no upstream counterpart at all (they are this plugin's own description of what it
- * consumes); these six do, and their members must stay faithful to it:
+ * consumes); these seven do, and their members must stay faithful to it:
  *
  *   - mirror member absent upstream        → the mirror promises a field the host does not provide;
  *   - mirror optional, upstream required   → consumer code is allowed to read it as `undefined`

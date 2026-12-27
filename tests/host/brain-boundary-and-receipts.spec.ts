@@ -6,7 +6,7 @@
  * - `recordHostVerificationReceipt` and `readMatchingHostVerificationReceipt` validate every
  *   field of `verification-receipts.json` at the boundary and refuse prototype-polluting keys.
  */
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -466,23 +466,42 @@ describe('host verification-receipts.json entry validation invariants', () => {
     const outsideLeaf = join(outside, 'leaf.md')
     writeFileSync(outsideLeaf, 'sentinel-leaf\n', 'utf8')
     symlinkSync(outsideLeaf, join(dataDir, 'advisors', 'chief', 'pending-drafts.md'))
-    appendQuarantineDrafts(dataDir, 'chief', ['- injected leaf'])
+    expect(appendQuarantineDrafts(dataDir, 'chief', ['- injected leaf'])).toBe(false)
     expect(readFileSync(outsideLeaf, 'utf8')).toBe('sentinel-leaf\n')
 
     // 2. Seat directory parent symlink
     const outsideSeat = join(outside, 'seat-dir')
     mkdirSync(outsideSeat, { recursive: true })
     symlinkSync(outsideSeat, join(dataDir, 'advisors', 'finance'))
-    appendQuarantineDrafts(dataDir, 'finance', ['- injected parent'])
+    expect(appendQuarantineDrafts(dataDir, 'finance', ['- injected parent'])).toBe(false)
     expect(existsSync(join(outsideSeat, 'pending-drafts.md'))).toBe(false)
 
     // 3. Traversal seatId
-    appendQuarantineDrafts(dataDir, '../outside', ['- injected traversal'])
+    expect(appendQuarantineDrafts(dataDir, '../outside', ['- injected traversal'])).toBe(false)
     expect(existsSync(join(outside, 'pending-drafts.md'))).toBe(false)
 
     // 4. Normal write inside boundary succeeds
-    appendQuarantineDrafts(dataDir, 'legal', ['- legitimate draft'])
+    expect(appendQuarantineDrafts(dataDir, 'legal', ['- legitimate draft'])).toBe(true)
     expect(readFileSync(join(dataDir, 'advisors', 'legal', 'pending-drafts.md'), 'utf8')).toContain('legitimate draft')
+
+    // 5. Unwritable quarantine draft surfaces error via onError and returns false
+    const readonlyDir = join(dataDir, 'advisors', 'ops')
+    mkdirSync(readonlyDir, { recursive: true })
+    const readonlyDraft = join(readonlyDir, 'pending-drafts.md')
+    writeFileSync(readonlyDraft, '- seed\n', 'utf8')
+    const reported: Array<{ err: unknown; path: string }> = []
+    if (process.getuid?.() !== 0) {
+      chmodSync(readonlyDraft, 0o444)
+      try {
+        expect(appendQuarantineDrafts(dataDir, 'ops', ['- blocked'], (err, path) => {
+          reported.push({ err, path })
+        })).toBe(false)
+        expect(reported).toHaveLength(1)
+        expect(reported[0]?.path).toBe(realpathSync(readonlyDraft))
+      } finally {
+        chmodSync(readonlyDraft, 0o644)
+      }
+    }
   })
 
   it('MemoryWriteFacade boot recovery refuses to quarantine or write journal through escaped/unreadable dream state', async () => {
