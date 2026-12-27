@@ -195,11 +195,16 @@
       check:
         type: tool_called
         name: cabinet_calc
-    - id: cited_line
+    - id: accurate_amount
       depends_on: [calc_invoked]
       check:
         type: response_includes
-        patterns: ['18450', 'L3']
+        patterns: ['18450']
+    - id: cited_line
+      depends_on: [accurate_amount]
+      check:
+        type: response_matches_any
+        patterns: ['\bL3\b', '第\s*3\s*行', '\bline\s*3\b', 'payroll-sample\.csv:3\b']
   gold_replay:
     calls:
       - kind: tool-call
