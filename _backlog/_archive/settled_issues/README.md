@@ -4,6 +4,7 @@ V2 纪元已结案问题与收口卡归档索引（L0 热窗仅列在盘文件�
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261227-health-audit-gap-closure.md](261227-health-audit-gap-closure.md) | 做现在 · 15 维体检 gap 收口：S3 类型/基线清零、S4 M1/M8 结构前提重切、S5 诚实 BLOCKED（不售绿）、S6 复验；`pnpm check` 1691/1691 + verify 17/17；probe:gates 36/36；e2e:release/cdp:journeys/walk 绿 · 去向：none | 2026-12-27 |
 | [261227-bug-batch-remediation.md](261227-bug-batch-remediation.md) | 做现在 · 21 张活跃缺陷（BUG-1098–1120）按共享机制分 5 批修复归档；每批红→绿 + fresh-context 复核补测 PASS；`pnpm check` 1683/1683 + verify 17/17；活跃 bugs 清零 · 去向：none | 2026-12-27 |
 | [261227-ui-e2e-story-exploration.md](261227-ui-e2e-story-exploration.md) | 做现在 · Story Charter E2E 探索：9 条 charter、20 张 P1 + 1 张 P2 真缺陷全部经 remediation 修复归档；J1–J12 12/12、walk:dirty green；研究结论随题归档 · 去向：none | 2026-12-27 |
 | [261226-deep-modules-and-layout-adoption.md](261226-deep-modules-and-layout-adoption.md) | 做现在 · `02-deep-modules-and-layout` 调研收口：7 文件 11 条测试深插改走 core barrel，Gate 01 扩 tests 语料 + `gate-01-测试深插核心子目录` 永久探针；`pnpm check` 215 文件 1646 用例 / 17 门禁、`probe:gates` 34/34；维持 core 两 barrel，其它 02 项不借 · 去向：none | 2026-12-26 |
