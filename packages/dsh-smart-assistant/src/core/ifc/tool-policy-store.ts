@@ -6,8 +6,7 @@
  *
  * @module src/core/ifc/tool-policy-store
  */
-import { existsSync } from 'node:fs'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { openExistingBoundaryOrAbsent } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
 import {
@@ -22,8 +21,8 @@ import {
  * @returns Validated rules list (empty when `dataDir` or `tool-policies.yaml` does not exist).
  */
 export function loadHomeToolPolicies(dataDir: string): ReadResult<readonly ToolPolicyRuleInput[]> {
-  if (!existsSync(dataDir)) return ok([])
-  const boundary = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet dataDir' })
+  const boundary = openExistingBoundaryOrAbsent(dataDir, 'cabinet dataDir')
+  if (boundary.kind === 'absent') return ok([])
   if (boundary.kind !== 'ok') return boundary
   const rel = asRelativePath(TOOL_POLICIES_FILE)
   if (rel.kind !== 'ok') return rel

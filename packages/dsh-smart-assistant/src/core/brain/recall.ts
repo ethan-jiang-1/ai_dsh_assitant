@@ -7,9 +7,7 @@
  *
  * @module src/core/brain/recall
  */
-import { existsSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { openExistingBoundaryOrAbsent } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 
 export interface TopicEntry {
@@ -214,14 +212,16 @@ function parseTopicMeta(fileName: string, relPath: string, raw: string): TopicEn
 
 /** Read all Markdown topic files under `<dataDir>/advisors/<seatId>/topics/`. */
 export function readAdvisorTopics(dataDir: string, seatId: string): readonly TopicEntry[] {
-  const topicsDir = join(dataDir, 'advisors', seatId, 'topics')
-  if (!existsSync(topicsDir)) return []
-  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
-  // fail-open-ok: read-only topic listing; empty if dataDir unreadable | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  // fail-open-ok: read-only topic listing; empty if dataDir absent/unreadable | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (opened.kind !== 'ok') return []
   const fs = opened.value
+  const topicsRel = asRelativePath(`advisors/${seatId}/topics`)
+  if (topicsRel.kind !== 'ok') throw new Error(`invalid advisor topics path: ${topicsRel.reason}`)
+  const listedResult = fs.list(topicsRel.value)
+  const listed = listedResult.kind === 'ok' ? listedResult.value : []
   const entries: TopicEntry[] = []
-  for (const name of readdirSync(topicsDir).sort()) {
+  for (const name of listed) {
     if (!name.endsWith('.md')) continue
     const relStr = `advisors/${seatId}/topics/${name}`
     const rel = asRelativePath(relStr)

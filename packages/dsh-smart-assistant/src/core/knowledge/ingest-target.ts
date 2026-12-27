@@ -21,10 +21,11 @@
  * @module src/core/knowledge/ingest-target
  */
 import { createHash } from 'node:crypto'
-import { lstatSync, readFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { resolveCanonicalSync } from '../ifc/paths.ts'
-import { parseYamlDocument } from '../safety/parse.ts'
+import { openExistingBoundaryOrAbsent } from '../safety/fs.ts'
+import { asRelativePath, type RelativePath } from '../safety/paths.ts'
+import { describeFailure } from '../safety/result.ts'
 import type { CabinetPresetId, KnowledgeTrust } from '../roster/types.ts'
 import {
   KNOWLEDGE_ID_RE,
@@ -57,22 +58,26 @@ interface CollectionsEntry {
   readonly path: string
 }
 
-function readIndexCollections(indexPath: string): {
+function readIndexCollections(
+  dataDir: string,
+  indexRel: RelativePath,
+  indexDir: string,
+): {
   readonly id?: string
   readonly entries: readonly CollectionsEntry[]
   readonly invalidShape?: boolean
 } | undefined {
-  const indexSt = lstatSync(indexPath, { throwIfNoEntry: false })
-  if (indexSt === undefined) return undefined
-  if (indexSt.isSymbolicLink() || !indexSt.isFile()) return { entries: [], invalidShape: true }
-  let parsed: unknown
-  try {
-    const res = parseYamlDocument<unknown>(readFileSync(indexPath, 'utf8'), (v): v is unknown => v !== undefined)
-    if (res.kind !== 'ok') return { entries: [], invalidShape: true }
-    parsed = res.value
-  } catch {
-    return { entries: [], invalidShape: true }
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  if (opened.kind === 'absent') return undefined
+  if (opened.kind !== 'ok') {
+    throw new Error(`cannot inspect knowledge index.yaml: ${describeFailure(opened) ?? opened.kind}`)
   }
+  const yaml = opened.value.readYaml<unknown>(indexRel, (v): v is unknown => v !== undefined)
+  if (yaml.kind === 'absent') return undefined
+  // Existing fail-closed behaviour: a symlinked, unreadable, or unparseable index is never
+  // mistaken for "no index" (which would let ingest seed a permissive fresh index).
+  if (yaml.kind !== 'ok') return { entries: [], invalidShape: true }
+  const parsed = yaml.value
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { entries: [], invalidShape: true }
   }
@@ -91,7 +96,7 @@ function readIndexCollections(indexPath: string): {
   const id = typeof doc.id === 'string' && KNOWLEDGE_ID_RE.test(doc.id.trim()) ? doc.id.trim() : undefined
   // BUG-790 / BUG-957: discovery and ingest-target share the exact same parser and fail closed on
   // any malformed sibling entry.
-  const parsedCols = parseKnowledgeIndexCollections(doc, dirname(indexPath))
+  const parsedCols = parseKnowledgeIndexCollections(doc, indexDir)
   if (Array.isArray(doc.collections) && (parsedCols.invalidCount > 0 || parsedCols.entries.length === 0)) {
     return { entries: [], invalidShape: true }
   }
@@ -118,12 +123,15 @@ export function resolveKnowledgeIngestTarget(input: {
   readonly defaultCollectionId?: string
 }): ResolveKnowledgeIngestTargetResult {
   const shared = input.scope === 'shared'
-  const root = shared
-    ? resolve(input.dataDir, 'shared', 'knowledge')
-    : resolve(input.dataDir, 'advisors', input.scope, 'knowledge')
+  const rootRel = shared ? 'shared/knowledge' : `advisors/${input.scope}/knowledge`
+  const root = resolve(input.dataDir, rootRel)
   const fallbackId = input.defaultCollectionId ?? (shared ? 'shared-knowledge' : `${input.scope}-knowledge`)
   const indexPath = join(root, KNOWLEDGE_INDEX_FILE)
-  const doc = readIndexCollections(indexPath)
+  const indexRel = asRelativePath(`${rootRel}/${KNOWLEDGE_INDEX_FILE}`)
+  if (indexRel.kind !== 'ok') {
+    return { ok: false, error: `Invalid knowledge scope "${input.scope}": ${indexRel.reason}` }
+  }
+  const doc = readIndexCollections(input.dataDir, indexRel.value, root)
   const requested = input.collectionId?.trim() ?? ''
   if (doc?.invalidShape === true) {
     return {

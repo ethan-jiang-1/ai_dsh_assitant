@@ -4,8 +4,7 @@
  *
  * @module dsh-smart-assistant/host/routes/state-and-seat
  */
-import { existsSync, readFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-schedule'
@@ -18,13 +17,16 @@ import {
   RevisionConflictError,
   SEAT_ID_RE,
   SEAT_MANIFEST_FILE,
+  asRelativePath,
   cloneSeatSafe,
   computeMemoryPromptBudget,
+  describeFailure,
   effectiveCapabilityRotationSignature,
   expandHomePrefix,
   isForbiddenAuthorizedDir,
   loadConflicts,
   loadMatters,
+  openExistingBoundaryOrAbsent,
   readIfcAuditEntries,
   resolveCanonicalSync,
   resolveEffectiveCapabilities,
@@ -183,10 +185,17 @@ function connectSeatToPrimaryIfEnabled(
 }
 
 function syncSeatYamlIfTracked(dataDir: string, seat: SeatSpec, forceCreate = false): void {
-  const target = join(dataDir, 'advisors', seat.id, SEAT_MANIFEST_FILE)
-  if (forceCreate || existsSync(target)) {
-    writeSeatYaml(dataDir, seat)
+  if (!forceCreate) {
+    const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+    if (opened.kind === 'absent') return
+    if (opened.kind !== 'ok') throw new Error(describeFailure(opened) ?? 'cabinet data directory unavailable')
+    const rel = asRelativePath(`advisors/${seat.id}/${SEAT_MANIFEST_FILE}`)
+    if (rel.kind !== 'ok') throw new Error(rel.reason)
+    const tracked = opened.value.resolveRegularFile(rel.value)
+    if (tracked.kind === 'absent') return
+    if (tracked.kind !== 'ok') throw new Error(describeFailure(tracked) ?? `cannot inspect ${rel.value}`)
   }
+  writeSeatYaml(dataDir, seat)
 }
 
 function sliceBadge(raw: string, maxGraphemes = 4): string {
@@ -655,11 +664,17 @@ export async function handlePostSeat(
       const staged: Record<string, string> = {
         [SEAT_MANIFEST_FILE]: serializeSeatYaml(cloned),
       }
-      const srcSoul = join(host.dataDir, 'advisors', source.id, 'SOUL.md')
-      if (existsSync(srcSoul) && !existsSync(join(host.dataDir, 'advisors', cloned.id, 'SOUL.md'))) {
-        staged['SOUL.md'] = readFileSync(srcSoul, 'utf8')
+      const brainBoundary = openBrainBoundary(host, false)
+      const cloneSoul = readBrainFile(brainBoundary, `advisors/${cloned.id}/SOUL.md`)
+      if (cloneSoul.kind === 'refused') return jsonRes({ ok: false, error: cloneSoul.error }, cloneSoul.status)
+      if (cloneSoul.kind === 'absent') {
+        const srcSoul = readBrainFile(brainBoundary, `advisors/${source.id}/SOUL.md`)
+        if (srcSoul.kind === 'refused') return jsonRes({ ok: false, error: srcSoul.error }, srcSoul.status)
+        if (srcSoul.kind === 'ok') staged['SOUL.md'] = srcSoul.content
       }
-      if (!existsSync(join(host.dataDir, 'advisors', cloned.id, 'MEMORY.md'))) {
+      const cloneMemory = readBrainFile(brainBoundary, `advisors/${cloned.id}/MEMORY.md`)
+      if (cloneMemory.kind === 'refused') return jsonRes({ ok: false, error: cloneMemory.error }, cloneMemory.status)
+      if (cloneMemory.kind === 'absent') {
         staged['MEMORY.md'] = `# ${cloned.displayName} — Memory\n`
       }
       return await commitNewSeatWithArtifacts({

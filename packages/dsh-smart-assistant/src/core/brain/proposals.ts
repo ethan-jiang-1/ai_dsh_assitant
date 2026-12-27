@@ -5,11 +5,9 @@
  * @module src/core/brain/proposals
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { isProtocolRelativeUrl } from '../ifc/paths.ts'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
-import { assertLedgerWritableOrQuarantine, openExistingBoundaryOrAbsent } from '../safety/fs.ts'
+import { assertLedgerWritableOrQuarantine, openExistingBoundaryOrAbsent, writeBoundedTextOrThrow } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
 import type { MemoryProposalRecord } from '../types.ts'
@@ -526,15 +524,17 @@ export function loadMemoryProposals(dataDir: string): ReadResult<readonly Memory
 
 function collectLiveMemoryBulletKeys(dataDir: string): ReadonlySet<string> {
   const keys = new Set<string>()
-  const addLinesFromFile = (absPath: string): void => {
-    if (!existsSync(absPath)) return
-    let text = ''
-    try {
-      text = readFileSync(absPath, 'utf8')
-    } catch {
-      return
-    }
-    for (const line of text.split(/\r?\n/u)) {
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  // Preserved behaviour: an unavailable data directory contributes no live keys.
+  if (opened.kind !== 'ok') return keys
+  const fs = opened.value
+  const addLinesFromFile = (relStr: string): void => {
+    const rel = asRelativePath(relStr)
+    if (rel.kind !== 'ok') return
+    const read = fs.readText(rel.value)
+    // Preserved behaviour: a missing or unreadable file contributed no live keys.
+    if (read.kind !== 'ok') return
+    for (const line of read.value.split(/\r?\n/u)) {
       if (!/^\s*[-*•]\s+/u.test(line)) continue
       const norm = normalizeForMatch(line)
       const stripped = stripMemoryProvenance(norm)
@@ -542,18 +542,14 @@ function collectLiveMemoryBulletKeys(dataDir: string): ReadonlySet<string> {
       if (stripped !== '') keys.add(stripped)
     }
   }
-  const root = resolve(dataDir)
-  addLinesFromFile(join(root, 'USER.md'))
-  addLinesFromFile(join(root, 'shared', 'MEMORY.md'))
-  const advisorsDir = join(root, 'advisors')
-  if (existsSync(advisorsDir)) {
-    try {
-      for (const entry of readdirSync(advisorsDir, { withFileTypes: true })) {
-        if (entry.isDirectory()) addLinesFromFile(join(advisorsDir, entry.name, 'MEMORY.md'))
-      }
-    } catch {
-      // Ignore unreadable advisor directory when collecting provenance exemption keys
-    }
+  addLinesFromFile('USER.md')
+  addLinesFromFile('shared/MEMORY.md')
+  const advisorsRel = asRelativePath('advisors')
+  if (advisorsRel.kind !== 'ok') return keys
+  const listed = fs.list(advisorsRel.value)
+  // Preserved behaviour: an unavailable advisors directory contributed no live keys.
+  if (listed.kind === 'ok') {
+    for (const name of listed.value) addLinesFromFile(`advisors/${name}/MEMORY.md`)
   }
   return keys
 }
@@ -603,5 +599,5 @@ export function saveMemoryProposals(dataDir: string, records: readonly MemoryPro
   const trimmed = records.filter((_, i) => !dropped.has(i))
   const target = join(resolve(dataDir), MEMORY_PROPOSALS_FILE)
   assertLedgerWritableOrQuarantine(loadMemoryProposals(dataDir), target, MEMORY_PROPOSALS_FILE)
-  atomicWriteFileSync(target, `${JSON.stringify(trimmed, null, 2)}\n`)
+  writeBoundedTextOrThrow(dataDir, MEMORY_PROPOSALS_FILE, `${JSON.stringify(trimmed, null, 2)}\n`)
 }

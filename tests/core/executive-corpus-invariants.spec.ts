@@ -6,7 +6,7 @@
  * URL-encoded/percent filenames, RFC 4180 CSVs, or adversarial decompression/entity inputs
  * (systemic guard for BUG-134, 136, 140, 141, 149, 150, 165, 166, 167).
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
@@ -232,6 +232,13 @@ describe('Executive bilingual & adversarial corpus invariants (cabinet-core)', (
     expect(topics).toHaveLength(1)
     const lastUnit = topics[0]!.summary.charCodeAt(topics[0]!.summary.length - 1)
     expect(lastUnit >= 0xd800 && lastUnit <= 0xdbff).toBe(false)
+
+    // Read-only topic discovery stays fail-open when the topics directory escapes via symlink.
+    const outside = makeTmp('topics-outside-')
+    writeFileSync(join(outside, 'secret.md'), '# Secret\n', 'utf8')
+    rmSync(advDir, { recursive: true, force: true })
+    symlinkSync(outside, advDir, 'dir')
+    expect(readAdvisorTopics(dir, 'demo')).toEqual([])
   })
 
   it('fails closed on hostile negative/compound/SI numbers and preserves sparse XLSX column alignment (BUG-368/370)', () => {

@@ -11,13 +11,12 @@
  * @module dsh-smart-assistant/host/dream-coordinator
  */
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
-import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
   addDreamSuppression,
   appendDreamJournal,
+  asRelativePath,
   buildDreamReconciliationPrompt,
   computeDeterministicLosslessClean,
   computeDreamOpKey,
@@ -1234,13 +1233,14 @@ export class DreamCoordinator {
   private resolveBaselineIso(fallbackIso: string): string {
     // Use `cabinet.yaml` (generated fresh on home creation) rather than copied template `USER.md`,
     // whose `mtimeMs` can reflect the package build/checkout date rather than home creation time.
-    try {
-      const st = statSync(join(this.host.dataDir, 'cabinet.yaml'))
-      const ms = st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs
-      if (Number.isFinite(ms) && ms > 0) return new Date(ms).toISOString()
-    } catch {
-      // ignore missing cabinet.yaml
-    }
+    const boundary = openBrainBoundary(this.host, false)
+    const rel = asRelativePath('cabinet.yaml')
+    // Preserved behaviour: an unavailable or unreadable baseline file falls back to the supplied ISO.
+    if (boundary.kind !== 'ok' || rel.kind !== 'ok') return fallbackIso
+    const st = boundary.value.statRegularFile(rel.value)
+    if (st.kind !== 'ok') return fallbackIso
+    const ms = st.value.birthtimeMs > 0 ? st.value.birthtimeMs : st.value.mtimeMs
+    if (Number.isFinite(ms) && ms > 0) return new Date(ms).toISOString()
     return fallbackIso
   }
 

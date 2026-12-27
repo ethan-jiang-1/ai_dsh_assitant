@@ -24,6 +24,13 @@ export interface BoundaryOptions {
   readonly label: string
 }
 
+/** Metadata for a regular, non-symlink file inside a boundary root. */
+export interface BoundedFileStat {
+  readonly size: number
+  readonly mtimeMs: number
+  readonly birthtimeMs: number
+}
+
 /** A bounded filesystem root. Construct with {@link SafeBoundaryFs.open}. */
 export class SafeBoundaryFs {
   private constructor(
@@ -62,6 +69,20 @@ export class SafeBoundaryFs {
     if (info.isSymbolicLink()) return this.escapedBy(path, 'the final path segment is a symbolic link')
     if (!info.isFile()) return unreadable(`${path} is not a regular file`)
     return ok(target)
+  }
+
+  /** Stat a regular file inside the root; symlinks and non-files are typed failures, never followed. */
+  statRegularFile(path: RelativePath): ReadResult<BoundedFileStat> {
+    const resolved = this.resolveRegularFile(path)
+    if (resolved.kind !== 'ok') return resolved
+    try {
+      const info = lstatSync(resolved.value)
+      if (info.isSymbolicLink()) return this.escapedBy(path, 'the final path segment is a symbolic link')
+      if (!info.isFile()) return unreadable(`${path} is not a regular file`)
+      return ok({ size: info.size, mtimeMs: info.mtimeMs, birthtimeMs: info.birthtimeMs })
+    } catch (error) {
+      return unreadable(`cannot stat ${path}: ${reasonOf(error)}`)
+    }
   }
 
   /** Read a UTF-8 regular file inside the root. */
