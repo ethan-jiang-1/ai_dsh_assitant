@@ -13,6 +13,7 @@ import {
   projectCabinetLifecycle,
   projectConflictsState,
   projectGrowthProposalsState,
+  projectMattersState,
   projectMemoryProposalsState,
   projectSchedulesState,
 } from '../../packages/dsh-smart-assistant/src/client/contract/api'
@@ -1370,6 +1371,34 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
       data: [sampleGrowth],
     })
     expect(projectGrowthProposalsState({ ready: true })).toEqual({ status: 'ready', data: [] })
+
+    const sampleMatter = {
+      matterId: 'mtr-1',
+      title: 'Sample matter',
+      originSessionId: 'chief',
+      sessionId: 'sess-m1',
+      status: 'active' as const,
+      createdAt: '2026-12-24T00:00:00Z',
+      updatedAt: '2026-12-24T00:00:00Z',
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    }
+    expect(projectMattersState({ ready: false })).toEqual({ status: 'uninitialized' })
+    expect(projectMattersState({ ready: false, matters: [sampleMatter] })).toEqual({ status: 'uninitialized' })
+    expect(projectMattersState({ ready: false, mattersError: true })).toEqual({ status: 'error', fallback: [] })
+    expect(projectMattersState({ ready: false, matters: [sampleMatter], mattersError: true })).toEqual({
+      status: 'error',
+      fallback: [sampleMatter],
+    })
+    expect(projectMattersState({ ready: true, matters: [sampleMatter], mattersError: true })).toEqual({
+      status: 'error',
+      fallback: [sampleMatter],
+    })
+    expect(projectMattersState({ ready: true, matters: [sampleMatter] })).toEqual({
+      status: 'ready',
+      data: [sampleMatter],
+    })
+    expect(projectMattersState({ ready: true })).toEqual({ status: 'ready', data: [] })
   })
 
   it('surfaces growthProposalsError as a memory-hub alert banner like the memory proposal queue', async () => {

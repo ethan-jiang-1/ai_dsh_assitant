@@ -14,6 +14,7 @@ import { asRelativePath, isInsideDir, openExistingBoundaryOrAbsent, resolveCanon
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { errorMessage, jsonRes, readIdAndActionBody, readJsonBody, routeErrorResponse } from './shared.ts'
+import { checkOptionalFields, optPlainObject } from './request-schema.ts'
 
 /**
  * Per-roster in-flight inbox dispatch ids. BUG-830: the `status === 'new'` check happens before the
@@ -64,6 +65,8 @@ export async function handleInbox(
   const parsed = await readIdAndActionBody(request, ['dismiss', 'dispatch'] as const, 'action must be dismiss or dispatch.')
   if (!parsed.ok) return parsed.response
   const { body, id: arrivalId, action } = parsed
+  const inboxShapeErr = checkOptionalFields(body, { strings: ['prompt'] })
+  if (inboxShapeErr !== undefined) return inboxShapeErr
   roster.scanInboxNow()
   const arrival = roster.findInboxArrival(arrivalId)
   if (arrival === undefined) {
@@ -159,8 +162,13 @@ export async function handleInbox(
 
 export async function handleDispatch(roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  const dispatchId = typeof body?.dispatchId === 'string' ? body.dispatchId.trim() : ''
-  if (dispatchId === '' || body?.action !== 'dismiss') {
+  if (body === undefined) {
+    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'dispatchId and action="dismiss" are required.' }, 400)
+  }
+  const shapeErr = checkOptionalFields(body, { strings: ['dispatchId', 'action'] })
+  if (shapeErr !== undefined) return shapeErr
+  const dispatchId = typeof body.dispatchId === 'string' ? body.dispatchId.trim() : ''
+  if (dispatchId === '' || body.action !== 'dismiss') {
     return jsonRes({ ok: false, errorCode: 'missing_required', error: 'dispatchId and action="dismiss" are required.' }, 400)
   }
   const dismissed = roster.dismissDispatch(dispatchId)
@@ -170,19 +178,25 @@ export async function handleDispatch(roster: CabinetRosterService, request: Requ
 
 export async function handleTurnIntent(host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
+  if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
+  const shapeErr = checkOptionalFields(body, {
+    strings: ['sessionId', 'depthMode'],
+    nullableStrings: ['delegateSeatId'],
+  })
+  if (shapeErr !== undefined) return shapeErr
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
   if (sessionId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'sessionId is required.' }, 400)
   let depthMode: 'quick' | 'deep' | undefined
-  if (body?.depthMode !== undefined) {
+  if (body.depthMode !== undefined) {
     if (body.depthMode !== 'quick' && body.depthMode !== 'deep') {
       return jsonRes({ ok: false, errorCode: 'invalid_depth_mode', error: 'depthMode must be "quick" or "deep".' }, 400)
     }
     depthMode = body.depthMode
   }
   let delegateSeatId: string | null | undefined
-  if (body?.delegateSeatId === null || body?.delegateSeatId === '') {
+  if (body.delegateSeatId === null || body.delegateSeatId === '') {
     delegateSeatId = null
-  } else if (typeof body?.delegateSeatId === 'string') {
+  } else if (typeof body.delegateSeatId === 'string') {
     const target = host.getSeatById(body.delegateSeatId.trim())
     if (target === undefined || target.disabled === true) {
       return jsonRes({ ok: false, errorCode: 'seat_not_found', error: `Unknown or disabled seat: ${body.delegateSeatId}` }, 404)
@@ -217,19 +231,40 @@ export async function handleTurnIntent(host: CabinetHostService, request: Reques
 
 export async function handleRoutine(roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  const action = body?.action
+  if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
+  const shapeErr = checkOptionalFields(body, {
+    strings: ['action', 'id', 'title', 'description', 'seatId', 'trigger', 'triggerLabel', 'prompt'],
+    booleans: ['enabled'],
+  })
+  if (shapeErr !== undefined) return shapeErr
+  const action = body.action
   if (action === 'create') {
+    const hasRoutineWrapper = Object.hasOwn(body, 'routine') && body.routine !== undefined
+    const routineWrapper = hasRoutineWrapper ? optPlainObject(body, 'routine') : undefined
+    if (routineWrapper !== undefined && !routineWrapper.ok) return routineWrapper.response
+    const candidate = routineWrapper?.ok === true ? routineWrapper.value : undefined
+    if (candidate !== undefined) {
+      const innerErr = checkOptionalFields(candidate, {
+        strings: ['id', 'title', 'description', 'seatId', 'trigger', 'triggerLabel', 'prompt'],
+        booleans: ['enabled'],
+        objects: ['schedule'],
+      })
+      if (innerErr !== undefined) return innerErr
+    } else {
+      const topSched = optPlainObject(body, 'schedule')
+      if (!topSched.ok) return topSched.response
+    }
     try {
-      const routine = await roster.createRoutine(body?.routine ?? {
-        id: body?.id,
-        title: body?.title,
-        description: body?.description,
-        seatId: body?.seatId,
-        trigger: body?.trigger,
-        triggerLabel: body?.triggerLabel,
-        schedule: body?.schedule,
-        prompt: body?.prompt,
-        enabled: body?.enabled ?? false,
+      const routine = await roster.createRoutine(candidate ?? {
+        id: body.id,
+        title: body.title,
+        description: body.description,
+        seatId: body.seatId,
+        trigger: body.trigger,
+        triggerLabel: body.triggerLabel,
+        schedule: body.schedule,
+        prompt: body.prompt,
+        enabled: body.enabled ?? false,
       })
       return jsonRes({ ok: true, routine, routines: roster.getRoutines() })
     } catch (err) {
@@ -237,7 +272,7 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
       return jsonRes({ ok: false, error: errorMessage(err), routines: roster.getRoutines() }, resp.status)
     }
   }
-  const id = typeof body?.id === 'string' ? body.id.trim() : ''
+  const id = typeof body.id === 'string' ? body.id.trim() : ''
   if (id === '' || (action !== 'toggle' && action !== 'run' && action !== 'delete')) {
     return jsonRes({ ok: false, errorCode: 'missing_required', error: 'id and action ("toggle" | "run" | "create" | "delete") are required.' }, 400)
   }
@@ -251,7 +286,7 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
     }
   }
   if (action === 'toggle') {
-    if (typeof body?.enabled !== 'boolean') {
+    if (typeof body.enabled !== 'boolean') {
       return jsonRes({ ok: false, errorCode: 'missing_required', error: 'enabled (boolean) is required for toggle.' }, 400)
     }
     try {
@@ -283,6 +318,10 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
 export async function handleMatter(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
+  const shapeErr = checkOptionalFields(body, {
+    strings: ['action', 'title', 'brief', 'originSessionId', 'initialSeat', 'initialTaskTitle', 'matterId', 'itemId', 'answer'],
+  })
+  if (shapeErr !== undefined) return shapeErr
   const action = body.action
   try {
     if (action === 'create') {

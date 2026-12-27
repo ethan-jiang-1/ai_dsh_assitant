@@ -17,6 +17,7 @@ import {
 } from '../../core/index.ts'
 import { CabinetDomainError } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
+import { checkOptionalFields } from './request-schema.ts'
 
 export const NO_STORE = { 'cache-control': 'no-store' }
 export const BRAIN_NON_MEMORY_MAX_BYTES = 128 * 1024
@@ -59,7 +60,12 @@ export async function readIdAndActionBody<T extends string>(
   | { readonly ok: false; readonly response: Response }
 > {
   const body = await readJsonBody(request)
-  if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
+  if (body === undefined) {
+    return { ok: false, response: jsonRes({ ok: false, error: 'id and action are required.' }, 400) }
+  }
+  const shapeErr = checkOptionalFields(body, { strings: ['id', 'action'] })
+  if (shapeErr !== undefined) return { ok: false, response: shapeErr }
+  if (typeof body.id !== 'string' || body.id.trim() === '') {
     return { ok: false, response: jsonRes({ ok: false, error: 'id and action are required.' }, 400) }
   }
   const action = body.action

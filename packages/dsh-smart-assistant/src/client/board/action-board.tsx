@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactElement } fr
 import type { CabinetClientStore, CabinetStateSnapshot } from '../contract/api'
 import {
   countAlertDispatches, findPrimarySeat, findSeatBySession, getMatterDispatchAttention, isDecisionProposal,
-  isMatterUnread, isPrimaryTopicSession, pendingOf, projectCabinetLifecycle, useCabinetState,
+  isMatterUnread, isPrimaryTopicSession, pendingOf, projectCabinetLifecycle, projectMattersState, useCabinetState,
 } from '../contract/api'
 import {
   archiveMatterWithToast, archiveReadyMattersBatch, archiveTopicWithToast, injectSlots,
@@ -267,7 +267,11 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const primaryName = primary?.displayName ?? tr('私人主理人', 'Personal Assistant', lang)
     useEffect(() => { navSeqRef.current += 1 }, [activePanelId, mainSid])
     const isHomeActive = activePanelId === null && primary?.currentSessionId !== undefined && mainSid === primary.currentSessionId
-    const all = (state.matters ?? []).map(m =>
+    const mattersState = projectMattersState(state)
+    const mattersList = mattersState.status === 'ready'
+      ? mattersState.data
+      : mattersState.status === 'error' ? mattersState.fallback : []
+    const all = mattersList.map(m =>
       classifyMatterForBoard(m, state, statusMap.get(m.sessionId), sessionsById[m.sessionId], archivedSet.has(m.sessionId), lang))
     const participantsByMatter = new Map(
       all
@@ -662,7 +666,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
             const hasErr = lifecycle.phase === 'boot_error' || (lifecycle.phase === 'ready' && lifecycle.error != null)
             return <>
               {hasErr ? boardNotice('dsha-board-error', tr('看板数据加载失败，当前可能不是最新。', 'Board data failed to load; this view may be stale.', lang)) : null}
-              {state.mattersError === true ? boardNotice('dsha-board-matters-error', tr('事项账本读取失败；已保存的事项暂时不显示。', 'Matters ledger could not be read; saved matters are hidden.', lang)) : null}
+              {mattersState.status === 'error' ? boardNotice('dsha-board-matters-error', tr('事项账本读取失败；已保存的事项暂时不显示。', 'Matters ledger could not be read; saved matters are hidden.', lang)) : null}
               {lifecycle.phase === 'idle' || lifecycle.phase === 'booting' ? (
                 <div className={styles.boardEmpty} aria-live="polite" data-testid="dsha-board-loading">
                   {tr('正在加载看板…', 'Loading board…', lang)}

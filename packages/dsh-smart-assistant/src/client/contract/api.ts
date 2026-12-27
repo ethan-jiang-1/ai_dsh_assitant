@@ -1,14 +1,11 @@
 /** Shared observable client store over authenticated document-relative `/api/cabinet.*` routes. */
 import type {
-  CabinetManifest,
   DeliverableBundleView,
   DeliverableFileView,
   DispatchRecord,
   DreamDetailsView,
-  DreamStatusSummary,
   GrowthProposalView,
   GrowthTelemetryStore,
-  IfcAuditEntry,
   KnowledgeSearchHit,
   MatterRecord,
   MemoryApplyRecord,
@@ -16,33 +13,28 @@ import type {
   MemoryBudgetReport,
   MemoryConflict,
   MemoryProposalRecord,
-  ResolvedKnowledgeCollection,
   RoutineSpec,
   SeatSpec,
 } from '../../core/types.ts'
+import type {
+  CabinetDeliverableSummary,
+  CabinetStateWireShape,
+  SessionTurnIntentView,
+} from '../../shared/cabinet-api.ts'
+export {
+  projectConflictsState,
+  projectGrowthProposalsState,
+  projectMattersState,
+  projectMemoryProposalsState,
+  projectSchedulesState,
+  type AsyncResourceState,
+  type CabinetDeliverableSummary,
+  type CabinetScheduleSummary,
+  type CabinetStateWireShape,
+  type InboxArrivalSummary,
+  type SessionTurnIntentView,
+} from '../../shared/cabinet-api.ts'
 import { useSyncExternalStore } from 'react'
-
-export interface CabinetScheduleSummary {
-  id: string
-  title: string
-  scheduledAt?: string
-  kind?: string
-  sessionId?: string
-  scopeTitle?: string
-  targetKind?: 'session' | 'new'
-  archivedMatter?: boolean
-}
-export interface CabinetDeliverableSummary {
-  dir: string
-  title: string
-  files: readonly string[]
-  updatedAt: string
-  verified?: boolean
-  verificationTrust?: 'host-recomputed' | 'seat-declared'
-  factCount?: number
-  authorSeatId?: string
-  authorLabel?: string
-}
 export interface CabinetVerificationPayload {
   header?: string
   rows: readonly { label: string; value: string; ok?: boolean }[]
@@ -58,54 +50,13 @@ export interface DeskRelocateFeedback {
   skippedConflicts?: number
   at: number
 }
-export interface InboxArrivalSummary {
-  id: string
-  fileName: string
-  relativePath: string
-  sizeBytes: number
-  detectedAt: string
-  status: string
-}
-export interface SessionTurnIntentView { depthMode: 'quick' | 'deep'; explicitDepth?: boolean; delegateSeatId?: string }
 export type MemoryHubTabTarget = 'remembered' | 'playbooks' | 'dream' | 'raw'
 export interface MemoryHubFocusRequest { seatId?: string | undefined; tab?: MemoryHubTabTarget | undefined; nonce: number }
-export interface CabinetStateSnapshot {
+export interface CabinetStateSnapshot extends CabinetStateWireShape {
   ready: boolean
   loading: boolean
   error?: string | undefined
-  dataDir: string
-  deskDir: string
-  packageVersion?: string
-  primarySeatId?: string
-  manifest: CabinetManifest
-  conflicts: readonly MemoryConflict[]
-  conflictsError?: boolean
-  memoryProposalsError?: boolean
-  growthProposalsError?: boolean
-  auditTail: readonly IfcAuditEntry[]
-  deliverables: readonly CabinetDeliverableSummary[]
-  schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
-  schedulesError?: boolean
-  ignoredInboxFiles?: readonly string[]
-  reconcileError?: string
-  knowledgeBySeat?: Readonly<Record<string, readonly ResolvedKnowledgeCollection[]>>
-  seatBlankById?: Readonly<Record<string, boolean>>
-  primaryTopicSessionIds?: readonly string[]
-  matters?: readonly MatterRecord[]
-  mattersError?: boolean
-  turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>
-  activeDispatches?: readonly DispatchRecord[]
-  recentDispatches?: readonly DispatchRecord[]
-  memoryProposals?: readonly MemoryProposalRecord[]
-  memoryProposalHistory?: readonly MemoryProposalRecord[]
-  growthProposals?: readonly GrowthProposalView[]
-  growthTelemetry?: GrowthTelemetryStore
-  dreamStatus?: DreamStatusSummary | undefined
-  recentMemoryApplies?: readonly MemoryApplyRecord[] | undefined
-  memoryBudget?: MemoryBudgetReport | undefined
   memoryFocus?: MemoryHubFocusRequest | undefined
-  inboxArrivals?: readonly InboxArrivalSummary[]
-  routines?: readonly RoutineSpec[]
   relocate?: DeskRelocateFeedback | undefined
   relocatedAt?: number | undefined
   rotatingSeatId?: string | undefined
@@ -121,15 +72,6 @@ export type CabinetLifecyclePhase =
   | { readonly phase: 'boot_error'; readonly error: string }
   | { readonly phase: 'ready'; readonly refreshing: boolean; readonly error?: string }
 
-/**
- * Mutually-exclusive state projection for an independently-failable backend sub-resource
- * (`memoryProposals`, `conflicts`, `schedules`).
- */
-export type AsyncResourceState<T> =
-  | { readonly status: 'uninitialized' }
-  | { readonly status: 'error'; readonly fallback: T }
-  | { readonly status: 'ready'; readonly data: T }
-
 export function projectCabinetLifecycle(
   state: Pick<CabinetStateSnapshot, 'ready' | 'loading' | 'error'>,
 ): CabinetLifecyclePhase {
@@ -143,46 +85,6 @@ export function projectCabinetLifecycle(
   if (state.error != null) return { phase: 'boot_error', error: state.error }
   if (state.loading) return { phase: 'booting' }
   return { phase: 'idle' }
-}
-
-export function projectMemoryProposalsState(
-  state: Pick<CabinetStateSnapshot, 'ready' | 'memoryProposals' | 'memoryProposalsError'>,
-): AsyncResourceState<readonly MemoryProposalRecord[]> {
-  if (state.memoryProposalsError === true) {
-    return { status: 'error', fallback: state.memoryProposals ?? [] }
-  }
-  if (!state.ready) return { status: 'uninitialized' }
-  return { status: 'ready', data: state.memoryProposals ?? [] }
-}
-
-export function projectGrowthProposalsState(
-  state: Pick<CabinetStateSnapshot, 'ready' | 'growthProposals' | 'growthProposalsError'>,
-): AsyncResourceState<readonly GrowthProposalView[]> {
-  if (state.growthProposalsError === true) {
-    return { status: 'error', fallback: state.growthProposals ?? [] }
-  }
-  if (!state.ready) return { status: 'uninitialized' }
-  return { status: 'ready', data: state.growthProposals ?? [] }
-}
-
-export function projectConflictsState(
-  state: Pick<CabinetStateSnapshot, 'ready' | 'conflicts' | 'conflictsError'>,
-): AsyncResourceState<readonly MemoryConflict[]> {
-  if (state.conflictsError === true) {
-    return { status: 'error', fallback: state.conflicts }
-  }
-  if (!state.ready) return { status: 'uninitialized' }
-  return { status: 'ready', data: state.conflicts }
-}
-
-export function projectSchedulesState(
-  state: Pick<CabinetStateSnapshot, 'ready' | 'schedulesBySeat' | 'schedulesError'>,
-): AsyncResourceState<Readonly<Record<string, readonly CabinetScheduleSummary[]>>> {
-  if (state.schedulesError === true) {
-    return { status: 'error', fallback: state.schedulesBySeat }
-  }
-  if (!state.ready) return { status: 'uninitialized' }
-  return { status: 'ready', data: state.schedulesBySeat }
 }
 const EMPTY_STATE: CabinetStateSnapshot = {
   ready: false,

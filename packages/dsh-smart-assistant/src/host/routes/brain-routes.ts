@@ -50,6 +50,7 @@ import {
   selectMemoryProposalView,
   writeBrainFile,
 } from './shared.ts'
+import { checkOptionalFields } from './request-schema.ts'
 
 function fileSha256(content: string): string {
   return createHash('sha256').update(content, 'utf8').digest('hex')
@@ -79,7 +80,12 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
     return jsonRes({ ok: true, key: canonicalKey, content, sha256: fileSha256(content) })
   }
   const body = await readJsonBody(request)
-  if (body === undefined || typeof body.key !== 'string' || typeof body.content !== 'string') {
+  if (body === undefined) {
+    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'key and content strings are required.' }, 400)
+  }
+  const fileShapeErr = checkOptionalFields(body, { strings: ['key', 'content'] })
+  if (fileShapeErr !== undefined) return fileShapeErr
+  if (typeof body.key !== 'string' || typeof body.content !== 'string') {
     return jsonRes({ ok: false, errorCode: 'missing_required', error: 'key and content strings are required.' }, 400)
   }
   const canonicalKey = resolveEditableBrainKey(host, body.key)
@@ -129,7 +135,15 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
 
 export async function handleConflict(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
+  if (body === undefined) {
+    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'id and resolution are required.' }, 400)
+  }
+  const conflictShapeErr = checkOptionalFields(body, {
+    strings: ['id', 'resolution'],
+    booleans: ['confirmUntrusted'],
+  })
+  if (conflictShapeErr !== undefined) return conflictShapeErr
+  if (typeof body.id !== 'string' || body.id.trim() === '') {
     return jsonRes({ ok: false, errorCode: 'missing_required', error: 'id and resolution are required.' }, 400)
   }
   const conflictId = body.id.trim()
@@ -272,6 +286,8 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
   )
   if (!parsed.ok) return parsed.response
   const { id: proposalId, action, body } = parsed
+  const propShapeErr = checkOptionalFields(body, { booleans: ['confirmUntrusted', 'confirmConfidential'] })
+  if (propShapeErr !== undefined) return propShapeErr
   const facade: MemoryWriteFacade | undefined = ctx.get('cabinetMemoryWrites')
   if (facade !== undefined) await facade.whenReady()
 
@@ -492,7 +508,14 @@ function isEditableMemoryOnlyKey(canonicalKey: string): boolean {
 
 export async function handleMemoryItem(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined || typeof body.action !== 'string') {
+  if (body === undefined) {
+    return jsonRes({ ok: false, error: 'action is required.' }, 400)
+  }
+  const itemShapeErr = checkOptionalFields(body, {
+    strings: ['action', 'opId', 'targetFile', 'bullet', 'targetLine', 'replaces'],
+  })
+  if (itemShapeErr !== undefined) return itemShapeErr
+  if (typeof body.action !== 'string') {
     return jsonRes({ ok: false, error: 'action is required.' }, 400)
   }
 
@@ -719,13 +742,20 @@ async function readAssistantMessagesForPin(
 
 export async function handlePinMemory(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
-  const messageId = typeof body?.messageId === 'string' ? body.messageId.trim() : ''
-  const explicitText = typeof body?.text === 'string' ? body.text.trim() : ''
-  if (body?.targetFile !== undefined && body.targetFile !== 'USER.md' && body.targetFile !== 'shared/MEMORY.md') {
+  if (body === undefined) {
+    return jsonRes({ ok: false, error: 'sessionId is required.' }, 400)
+  }
+  const pinShapeErr = checkOptionalFields(body, {
+    strings: ['sessionId', 'messageId', 'text', 'targetFile'],
+  })
+  if (pinShapeErr !== undefined) return pinShapeErr
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+  const messageId = typeof body.messageId === 'string' ? body.messageId.trim() : ''
+  const explicitText = typeof body.text === 'string' ? body.text.trim() : ''
+  if (body.targetFile !== undefined && body.targetFile !== 'USER.md' && body.targetFile !== 'shared/MEMORY.md') {
     return jsonRes({ ok: false, errorCode: 'invalid_target_file', error: 'targetFile must be "USER.md" or "shared/MEMORY.md".' }, 400)
   }
-  const targetFile = body?.targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
+  const targetFile = body.targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
   if (sessionId === '') return jsonRes({ ok: false, error: 'sessionId is required.' }, 400)
 
   let rawText = explicitText
@@ -815,6 +845,8 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
 export async function handleCommitments(host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
+  const commitShapeErr = checkOptionalFields(body, { strings: ['id', 'action', 'text'], numbers: ['days'] })
+  if (commitShapeErr !== undefined) return commitShapeErr
   const id = typeof body.id === 'string' ? body.id.trim() : ''
   const action = body.action
   if (id === '' || (action !== 'postpone' && action !== 'cancel' && action !== 'edit')) {

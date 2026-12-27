@@ -21,6 +21,7 @@ import type { CabinetGrowthCoordinator } from '../growth-coordinator.ts'
 import type { CabinetHostService } from '../service.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import { jsonRes, readJsonBody } from './shared.ts'
+import { checkOptionalFields } from './request-schema.ts'
 import { inboxDispatchInFlight, resolveSafeInboxFile } from './workflow-routes.ts'
 
 const jsonOk = (payload: Record<string, unknown>): Response => jsonRes({ ok: true, ...payload })
@@ -145,6 +146,17 @@ export async function handleGrowth(
 ): Promise<Response> {
   const body = await readJsonBody(req)
   if (body === undefined) return jsonError('Invalid JSON payload.', 400, 'invalid_json')
+  const shapeErr = checkOptionalFields(body, {
+    strings: [
+      'action', 'id', 'decision', 'actionUrl', 'inboxId', 'targetSeatId', 'collectionId',
+      'classification', 'scope', 'kind', 'key', 'note', 'query', 'seatId', 'slug', 'title',
+      'description', 'body', 'targetScope', 'dir',
+    ],
+    booleans: ['confirmUntrusted', 'confirmConfidential', 'supersedeOld', 'confirm'],
+    objects: ['edits'],
+    stringArrays: ['seats', 'tiers'],
+  })
+  if (shapeErr !== undefined) return shapeErr
   const growth = ctx.get('cabinetGrowth')
   if (growth === undefined) return jsonError('Growth coordinator is not active.', 503, 'session_unavailable')
   const action = typeof body.action === 'string' ? body.action.trim() : ''

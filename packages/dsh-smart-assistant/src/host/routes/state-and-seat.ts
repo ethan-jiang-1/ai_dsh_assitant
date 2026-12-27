@@ -51,6 +51,14 @@ import {
   type SeatRoutingContract,
   type SeatSpec,
 } from '../../core/index.ts'
+import type { CabinetStateWireShape } from '../../shared/cabinet-api.ts'
+import {
+  checkOptionalFields,
+  invalidRequest,
+  optString,
+  optStringArray,
+  type ValidationResult,
+} from './request-schema.ts'
 import {
   rollbackSeatArtifactsOnDisk,
   stageSeatArtifacts,
@@ -119,22 +127,33 @@ export function parseAuthorizedDirs(
   return out
 }
 
-function parseRoutingContract(raw: unknown): SeatRoutingContract | undefined {
-  if (raw === undefined || raw === null) return undefined
-  if (typeof raw !== 'object' || Array.isArray(raw)) return undefined
+function parseRoutingContract(raw: unknown): ValidationResult<SeatRoutingContract | undefined> {
+  if (raw === undefined || raw === null) return { ok: true, value: undefined }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, response: invalidRequest('routing must be an object or null.') }
+  }
   const rec = raw as Record<string, unknown>
-  const whenToConsult = typeof rec.whenToConsult === 'string' && rec.whenToConsult.trim() !== '' ? rec.whenToConsult.trim() : undefined
-  const cannotHandle = typeof rec.cannotHandle === 'string' && rec.cannotHandle.trim() !== '' ? rec.cannotHandle.trim() : undefined
-  const typicalOutputs = Array.isArray(rec.typicalOutputs)
-    ? rec.typicalOutputs.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map(v => v.trim())
-    : undefined
+  const whenRes = optString(rec, 'whenToConsult')
+  if (!whenRes.ok) return whenRes
+  const cannotRes = optString(rec, 'cannotHandle')
+  if (!cannotRes.ok) return cannotRes
+  const outputsRes = optStringArray(rec, 'typicalOutputs')
+  if (!outputsRes.ok) return outputsRes
+  const whenToConsult = whenRes.value !== undefined && whenRes.value.trim() !== '' ? whenRes.value.trim() : undefined
+  const cannotHandle = cannotRes.value !== undefined && cannotRes.value.trim() !== '' ? cannotRes.value.trim() : undefined
+  const typicalOutputs = outputsRes.value
+    ?.map(v => v.trim())
+    .filter(v => v !== '')
   if (whenToConsult === undefined && cannotHandle === undefined && (typicalOutputs === undefined || typicalOutputs.length === 0)) {
-    return undefined
+    return { ok: true, value: undefined }
   }
   return {
-    ...(whenToConsult !== undefined ? { whenToConsult } : {}),
-    ...(cannotHandle !== undefined ? { cannotHandle } : {}),
-    ...(typicalOutputs !== undefined && typicalOutputs.length > 0 ? { typicalOutputs } : {}),
+    ok: true,
+    value: {
+      ...(whenToConsult !== undefined ? { whenToConsult } : {}),
+      ...(cannotHandle !== undefined ? { cannotHandle } : {}),
+      ...(typicalOutputs !== undefined && typicalOutputs.length > 0 ? { typicalOutputs } : {}),
+    },
   }
 }
 
@@ -532,7 +551,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const dream = ctx.get('cabinetDream')
   const dreamStatus = dream?.getStatusSummary()
   const recentMemoryApplies = facade?.listRecentApplies(30) ?? []
-  return jsonRes({
+  const payload: CabinetStateWireShape & { readonly ok: true } = {
     ok: true,
     dataDir: host.dataDir,
     deskDir: host.deskDir,
@@ -566,7 +585,8 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     ...(ignoredInboxFiles.length > 0 ? { ignoredInboxFiles } : {}),
     routines: roster.getRoutines(),
     ...(reconcileError !== undefined ? { reconcileError } : {}),
-  })
+  }
+  return jsonRes(payload)
 }
 
 function unsupportedNativeToolNames(
@@ -612,6 +632,12 @@ export async function handlePostSeat(
 ): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
+  const seatShapeErr = checkOptionalFields(body, {
+    strings: ['action', 'seatId', 'sourceSeatId', 'id', 'displayName', 'roleSummary', 'badge', 'color', 'preset', 'clearance'],
+    booleans: ['canDispatch', 'autoConnectPrimary'],
+    stringArrays: ['canConsult', 'skills'],
+  })
+  if (seatShapeErr !== undefined) return seatShapeErr
   const action = body.action
   const manifest = host.getManifest()
   let expectedRevision: number | undefined
@@ -649,7 +675,9 @@ export async function handlePostSeat(
         return jsonRes({ ok: false, errorCode: 'invalid_seat_id', error: `Invalid or duplicate seat id: ${newId}` }, 400)
       }
       if (displayName === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'displayName is required.' }, 400)
-      const clonedRouting = parseRoutingContract(body.routing)
+      const clonedRoutingRes = parseRoutingContract(body.routing)
+      if (!clonedRoutingRes.ok) return clonedRoutingRes.response
+      const clonedRouting = clonedRoutingRes.value
       const cloned = cloneSeatSafe(source, {
         id: newId,
         displayName,
@@ -725,7 +753,9 @@ export async function handlePostSeat(
         }
         nextKnowledge = kbRes.value
       }
-      const nextRouting = parseRoutingContract(body.routing)
+      const nextRoutingRes = parseRoutingContract(body.routing)
+      if (!nextRoutingRes.ok) return nextRoutingRes.response
+      const nextRouting = nextRoutingRes.value
       const nextSeat: SeatSpec = {
         id,
         displayName,
@@ -802,7 +832,12 @@ export async function handlePostSeat(
           }
           nextBadge = sliceBadge(body.badge)
         }
-        const nextRouting = 'routing' in body ? parseRoutingContract(body.routing) : existingRouting
+        let nextRouting = existingRouting
+        if ('routing' in body) {
+          const parsedRouting = parseRoutingContract(body.routing)
+          if (!parsedRouting.ok) return parsedRouting.response
+          nextRouting = parsedRouting.value
+        }
         let nextCaps: SeatCapabilitiesSpec | undefined
         if ('capabilities' in body) {
           const capRes = validateSeatCapabilities(body.capabilities, nextPreset, seatId)
@@ -978,6 +1013,8 @@ export async function handlePostSeat(
 export async function handlePostDesk(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
+  const deskShapeErr = checkOptionalFields(body, { strings: ['action', 'deskDir'] })
+  if (deskShapeErr !== undefined) return deskShapeErr
   const target = typeof body.deskDir === 'string' ? body.deskDir.trim() : ''
   if (target === '') return jsonRes({ ok: false, error: 'deskDir is required.' }, 400)
   const validation = validateDeskDir(target, {
@@ -1020,7 +1057,10 @@ export async function handlePostDesk(host: CabinetHostService, roster: CabinetRo
 
 export async function handleSeatDirect(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  const seatId = typeof body?.seatId === 'string' ? body.seatId.trim() : ''
+  if (body === undefined) return jsonRes({ ok: false, error: 'seatId is required.' }, 400)
+  const directShapeErr = checkOptionalFields(body, { strings: ['seatId'] })
+  if (directShapeErr !== undefined) return directShapeErr
+  const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : ''
   if (seatId === '') return jsonRes({ ok: false, error: 'seatId is required.' }, 400)
   const seat = host.getSeatById(seatId)
   if (seat === undefined || seat.disabled === true) {

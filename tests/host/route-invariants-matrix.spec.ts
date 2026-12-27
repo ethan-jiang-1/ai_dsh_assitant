@@ -177,6 +177,65 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
     }
   })
 
+  it('Invariant 1b: wrong-type payload fields return 400 invalid_request with Mb === 0', async () => {
+    const h = await createRouteMatrixHarness()
+    try {
+      const before = snapshotDir(h.dataDir)
+      const cases: readonly (readonly [string, Record<string, unknown>])[] = [
+        ['/api/cabinet.seat', { action: 123 }],
+        ['/api/cabinet.seat', { action: 'create', id: 'x-bad', displayName: 999 }],
+        ['/api/cabinet.seat', { action: 'create', id: 'x-bad', displayName: 'X', canDispatch: 'yes' }],
+        ['/api/cabinet.seat', { action: 'create', id: 'x-bad', displayName: 'X', skills: 'not-array' }],
+        ['/api/cabinet.desk', { action: 'validate', deskDir: 42 }],
+        ['/api/cabinet.matter', { action: 'create', title: ['bad'], brief: 'ok' }],
+        ['/api/cabinet.routine', { action: 'toggle', id: 'r1', enabled: 'true' }],
+        ['/api/cabinet.turn-intent', { sessionId: 's1', delegateSeatId: 123 }],
+        ['/api/cabinet.growth', { action: 'resolve', id: 'gp-1', decision: 'confirm', confirmUntrusted: 'yes' }],
+        ['/api/cabinet.file', { key: 'shared/MEMORY.md', content: 12345 }],
+        ['/api/cabinet.memory-item', { action: 'add', targetFile: 'shared/MEMORY.md', bullet: ['bad'] }],
+        ['/api/cabinet.memory-proposal', { id: 'mp-1', action: 'confirm', confirmUntrusted: 1 }],
+        ['/api/cabinet.conflict', { id: 99, resolution: 'accept_proposed' }],
+        ['/api/cabinet.conflict', { id: 'cf-1', resolution: 'accept_proposed', confirmUntrusted: 'yes' }],
+        ['/api/cabinet.dream', { action: 'run', force: 'yes' }],
+        ['/api/cabinet.dream', { action: 'dismiss-run', runId: 42 }],
+        ['/api/cabinet.inbox', { id: 'in-1', action: 'dispatch', prompt: 123 }],
+        ['/api/cabinet.dispatch', { dispatchId: 123, action: 'dismiss' }],
+        ['/api/cabinet.pin-memory', { sessionId: 's1', targetFile: 123 }],
+        ['/api/cabinet.commitments', { id: 'c1', action: 'edit', text: ['bad'] }],
+        ['/api/cabinet.seat-direct', { seatId: 42 }],
+        ['/api/cabinet.seat', { action: 'create', id: 'x-bad', displayName: 'X', skills: ['ok', 123] }],
+        ['/api/cabinet.seat', { action: 'update', seatId: 'chief', routing: 'bad' }],
+        ['/api/cabinet.seat', { action: 'update', seatId: 'chief', routing: { typicalOutputs: ['ok', 123] } }],
+        ['/api/cabinet.routine', { action: 'create', routine: { id: 'r1', title: 'T', trigger: 'manual', prompt: 'p', enabled: 'true' } }],
+        ['/api/cabinet.routine', { action: 'create', routine: null }],
+        ['/api/cabinet.routine', { action: 'create', routine: 'not-an-object' }],
+        ['/api/cabinet.routine', { action: 'create', id: 'r1', title: 'T', trigger: 'manual', prompt: 'p', schedule: 'bad' }],
+        ['/api/cabinet.commitments', { id: 'c1', action: 'cancel', days: 'abc' }],
+        ['/api/cabinet.commitments', { id: 'c1', action: 'postpone', days: '2' }],
+        ['/api/cabinet.growth', { action: 'list-skills', seats: 123 }],
+        ['/api/cabinet.growth', { action: 'save-skill', tiers: 'bad' }],
+        ['/api/cabinet.growth', { action: 'resolve', id: 'g1', decision: 'confirm', edits: 42 }],
+        ['/api/cabinet.memory-proposal', { id: 123, action: 'confirm' }],
+        ['/api/cabinet.inbox', { id: 'in-1', action: 123 }],
+      ]
+      for (const [path, payload] of cases) {
+        const res = await h.call(path, 'POST', payload)
+        expect(res.status, `POST ${path} ${JSON.stringify(payload)} must return 400`).toBe(400)
+        const json = await res.json() as { readonly ok?: boolean; readonly errorCode?: string }
+        expect(json.ok, `POST ${path} ${JSON.stringify(payload)} ok`).toBe(false)
+        expect(json.errorCode, `POST ${path} ${JSON.stringify(payload)} errorCode`).toBe('invalid_request')
+      }
+      expect(snapshotDir(h.dataDir)).toEqual(before)
+      // Positive control: nullableString accepts explicit `null` to clear delegateSeatId.
+      const clearDelegate = await h.call('/api/cabinet.turn-intent', 'POST', { sessionId: 's1', delegateSeatId: null })
+      expect(clearDelegate.status).toBe(200)
+      const cleared = await clearDelegate.json() as { readonly ok?: boolean }
+      expect(cleared.ok).toBe(true)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
   it('Invariant 2: failed write mutations leave cabinet.yaml, advisors/, and brain files byte-identical', async () => {
     let shouldFailCreate = false
     const h = await createRouteMatrixHarness({ failCreateSession: () => shouldFailCreate })
@@ -429,7 +488,19 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
         action: 'confirm',
         confirmConfidential: 'true',
       })
-      expect(strFlagDenied.status).toBe(409)
+      expect(strFlagDenied.status).toBe(400)
+      const strFlagJson = await strFlagDenied.json() as { errorCode?: string }
+      expect(strFlagJson.errorCode).toBe('invalid_request')
+      expect(existsSync(userMdPath) ? readFileSync(userMdPath, 'utf8') : undefined).toBe(beforeUserMd)
+
+      const falseFlagDenied = await h.call('/api/cabinet.memory-proposal', 'POST', {
+        id: proposal.id,
+        action: 'confirm',
+        confirmConfidential: false,
+      })
+      expect(falseFlagDenied.status).toBe(409)
+      const falseFlagJson = await falseFlagDenied.json() as { errorCode?: string }
+      expect(falseFlagJson.errorCode).toBe('confirm_confidential_required')
       expect(existsSync(userMdPath) ? readFileSync(userMdPath, 'utf8') : undefined).toBe(beforeUserMd)
 
       const allowed = await h.call('/api/cabinet.memory-proposal', 'POST', {

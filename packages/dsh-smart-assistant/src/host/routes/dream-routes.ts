@@ -7,6 +7,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { CabinetHostService } from '../service.ts'
 import { jsonRes, readJsonBody, selectMemoryProposalView } from './shared.ts'
+import { checkOptionalFields } from './request-schema.ts'
 
 export async function handleDream(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   if (request.method === 'GET') {
@@ -20,7 +21,15 @@ export async function handleDream(ctx: Context, host: CabinetHostService, reques
   }
 
   const body = await readJsonBody(request)
-  if (body === undefined || typeof body.action !== 'string') {
+  if (body === undefined) {
+    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'action is required.' }, 400)
+  }
+  const shapeErr = checkOptionalFields(body, {
+    strings: ['action', 'reason', 'runId', 'opId', 'resolution'],
+    booleans: ['force'],
+  })
+  if (shapeErr !== undefined) return shapeErr
+  if (typeof body.action !== 'string') {
     return jsonRes({ ok: false, errorCode: 'missing_required', error: 'action is required.' }, 400)
   }
 
