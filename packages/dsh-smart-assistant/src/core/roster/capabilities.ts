@@ -12,7 +12,7 @@
  */
 import { join, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { SafeBoundaryFs, openRealDirectoryBoundary } from '../safety/fs.ts'
+import { SafeBoundaryFs, openRealDirectoryBoundary, type BoundaryDirEntry } from '../safety/fs.ts'
 import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import {
@@ -403,6 +403,19 @@ export function parseSkillFrontmatterMeta(raw: string): SkillFrontmatterMeta | u
   }
 }
 
+/** Map one skill-directory entry to its metadata markdown path. */
+export function resolveSkillMetadataFile(fs: SafeBoundaryFs, entry: BoundaryDirEntry): RelativePath | undefined {
+  if (entry.kind === 'directory') {
+    const candidate = asRelativePath(`${entry.name}/SKILL.md`)
+    return candidate.kind === 'ok' && fs.resolveRegularFile(candidate.value).kind === 'ok' ? candidate.value : undefined
+  }
+  if (entry.kind === 'file' && entry.name.endsWith('.md')) {
+    const candidate = asRelativePath(entry.name)
+    return candidate.kind === 'ok' ? candidate.value : undefined
+  }
+  return undefined
+}
+
 /** Scan one or more skill root directories (`<dir>/<name>/SKILL.md` or `<dir>/<name>.md`) into a metadata catalog. */
 export function loadSkillMetadataCatalog(skillDirs: readonly string[]): ReadonlyMap<string, SkillFrontmatterMeta> {
   const catalog = new Map<string, SkillFrontmatterMeta>()
@@ -413,14 +426,7 @@ export function loadSkillMetadataCatalog(skillDirs: readonly string[]): Readonly
     const listed = fs.listEntries()
     if (listed.kind !== 'ok') continue
     for (const entry of [...listed.value].sort((a, b) => a.name.localeCompare(b.name))) {
-      let fileRel: RelativePath | undefined
-      if (entry.kind === 'directory') {
-        const candidate = asRelativePath(`${entry.name}/SKILL.md`)
-        if (candidate.kind === 'ok' && fs.resolveRegularFile(candidate.value).kind === 'ok') fileRel = candidate.value
-      } else if (entry.kind === 'file' && entry.name.endsWith('.md')) {
-        const candidate = asRelativePath(entry.name)
-        if (candidate.kind === 'ok') fileRel = candidate.value
-      }
+      const fileRel = resolveSkillMetadataFile(fs, entry)
       if (fileRel === undefined) continue
       try {
         const read = fs.readText(fileRel)

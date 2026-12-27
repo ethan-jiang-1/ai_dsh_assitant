@@ -55,6 +55,7 @@ import {
   resolveContainedSkillFilePath,
   resolveKnowledgeIngestTarget,
   resolvePrimarySeat,
+  resolveSkillMetadataFile,
   resolveSkillProposalRelPath,
   revertRuleProposalOnDisk,
   revertSkillProposalOnDisk,
@@ -74,7 +75,6 @@ import {
   type KnowledgeTrust,
   type MatterRecord,
   type ReadResult,
-  type RelativePath,
   type SeatSpec,
   type SkillGrowthProposalRecord,
   type SleepCorrectionSample,
@@ -1135,14 +1135,7 @@ export class CabinetGrowthCoordinator {
       if (listed.kind !== 'ok') return
       for (const entry of [...listed.value].sort((a, b) => a.name.localeCompare(b.name))) {
         if (entry.name.startsWith('.') || entry.kind === 'symlink') continue
-        let fileRel: RelativePath | undefined
-        if (entry.kind === 'directory') {
-          const candidate = asRelativePath(`${entry.name}/SKILL.md`)
-          if (candidate.kind === 'ok' && fs.resolveRegularFile(candidate.value).kind === 'ok') fileRel = candidate.value
-        } else if (entry.kind === 'file' && entry.name.endsWith('.md')) {
-          const candidate = asRelativePath(entry.name)
-          if (candidate.kind === 'ok') fileRel = candidate.value
-        }
+        const fileRel = resolveSkillMetadataFile(fs, entry)
         if (fileRel === undefined) continue
         const fileStat = fs.statRegularFile(fileRel)
         if (fileStat.kind !== 'ok') continue
