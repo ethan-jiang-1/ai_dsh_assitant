@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { ScheduleId } from '@deepseek-ai/dsh-schedule'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import type { SubagentResult } from '@deepseek-ai/dsh-subagent'
 import {
   RevisionConflictError,
   loadDispatchRecords,
@@ -281,13 +282,10 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     const matterAgent = matterResolved.agent
 
     // 1. Inject startActivation failure — must roll back dispatch, specialistChildren, and keep matter not stuck active
-    const subagents = h.ctx.subagents as unknown as {
-      startActivation: (spec: { childId?: unknown }) => Promise<unknown>
-    }
-    const origStart = subagents.startActivation.bind(subagents)
-    subagents.startActivation = async () => {
+    const origStart: unknown = Reflect.get(h.ctx.subagents, 'startActivation')
+    Reflect.set(h.ctx.subagents, 'startActivation', async () => {
       throw new Error('injected_spawn_boom')
-    }
+    })
 
     const failedRes = await executeSingleTool(h.ctx, {
       callId: ToolCallId('call-spawn-fail'),
@@ -305,7 +303,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     expect(roster.getDispatches()).toHaveLength(0)
 
     // 2. Successful async subagent dispatch interrupted immediately when matter is archived
-    subagents.startActivation = async (spec: { childId?: unknown }) => {
+    Reflect.set(h.ctx.subagents, 'startActivation', async (spec: { childId?: unknown }) => {
       const cid = typeof spec.childId === 'string' ? spec.childId : 'sub-never-finishes'
       return {
         childId: SessionId(cid),
@@ -313,7 +311,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
         result: new Promise(() => {}),
         dispose: async () => {},
       }
-    }
+    })
 
     const okRes = await executeSingleTool(h.ctx, {
       callId: ToolCallId('call-spawn-ok'),
@@ -322,7 +320,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       agent: matterAgent,
       signal: new AbortController().signal,
     })
-    subagents.startActivation = origStart
+    Reflect.set(h.ctx.subagents, 'startActivation', origStart)
     expect(JSON.stringify(okRes.value)).toContain('"status":"dispatched"')
     expect(roster.getActiveDispatches()).toHaveLength(1)
 
@@ -445,17 +443,9 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       originSessionId: primary.currentSessionId!,
     })
     const matterAgent = h.ctx.agents.list().find(a => String(a.id) === opened.matter.sessionId)!
-    const subagents = h.ctx.subagents as unknown as {
-      startActivation: (spec: { childId?: unknown }) => Promise<{
-        childId: SessionId
-        messageId: string
-        result: Promise<{ output: unknown[]; stopReason: string; diagnostic?: string }>
-        dispose: () => Promise<void>
-      }>
-    }
-    const origStart = subagents.startActivation
-    let resolveLate!: (v: { output: unknown[]; stopReason: string }) => void
-    subagents.startActivation = async (spec: { childId?: unknown }) => {
+    const origStart: unknown = Reflect.get(h.ctx.subagents, 'startActivation')
+    let resolveLate!: (v: SubagentResult) => void
+    Reflect.set(h.ctx.subagents, 'startActivation', async (spec: { childId?: unknown }) => {
       const cid = typeof spec.childId === 'string' ? spec.childId : 'sub-late-settle'
       return {
         childId: SessionId(cid),
@@ -463,7 +453,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
         result: new Promise((resolve) => { resolveLate = resolve }),
         dispose: async () => {},
       }
-    }
+    })
 
     const res = await executeSingleTool(h.ctx, {
       callId: ToolCallId('call-late-settle'),
@@ -472,7 +462,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       agent: matterAgent,
       signal: new AbortController().signal,
     })
-    subagents.startActivation = origStart
+    Reflect.set(h.ctx.subagents, 'startActivation', origStart)
     expect(JSON.stringify(res.value)).toContain('"status":"dispatched"')
 
     const rejections: unknown[] = []
@@ -480,7 +470,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     process.on('unhandledRejection', onRejection)
     try {
       await h.rosterFiber!.dispose()
-      resolveLate({ output: [{ role: 'assistant', content: [{ type: 'text', text: 'late output' }] }], stopReason: 'completed' })
+      resolveLate({ output: [{ type: 'text', text: 'late output' }], stopReason: 'completed' })
       await new Promise<void>((resolve) => { setImmediate(resolve) })
       expect(rejections).toHaveLength(0)
     } finally {

@@ -1006,7 +1006,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: { openSession: () => {} },
     }
-    const Board = createActionBoard(ctxBoard, store) as unknown as React.FC<ActionBoardProps>
+    const Board = createActionBoard(ctxBoard, store) as React.FC<ActionBoardProps>
     const elWrap = document.createElement('div'); document.body.appendChild(elWrap); const boardRoot = createRoot(elWrap)
     await act(async () => { boardRoot.render(React.createElement(Board, { wide: true })) })
     await act(async () => { (elWrap.querySelector('[data-testid="dsha-board-search-btn"]') as HTMLButtonElement).click() })
@@ -1024,7 +1024,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       ...makeStatePayload({ seatBlankById: { finance: true } }),
     }))
     await blankStore.refresh()
-    const Hero = createHeroSeatChip(ctxBoard, blankStore) as unknown as React.FC<{
+    const Hero = createHeroSeatChip(ctxBoard, blankStore) as React.FC<{
       sessionId?: string
       useInput?: <T>(sel: (s: { draft: string }) => T) => T
       inputActions?: { setDraft?: (t: string) => void }
@@ -1696,8 +1696,8 @@ describe('local time formatting and citation scroll target (BUG-430/432)', () =>
   })
 
   it('citation scrolling targets the highlighted line, not the source label', async () => {
-    const proto = Element.prototype as unknown as { scrollIntoView?: (options?: unknown) => void }
-    const original = proto.scrollIntoView
+    const proto = Element.prototype
+    const original: unknown = Reflect.get(proto, 'scrollIntoView')
     const calls: Element[] = []
     proto.scrollIntoView = function (this: Element) { calls.push(this) }
     const el = document.createElement('div')
@@ -1723,8 +1723,8 @@ describe('local time formatting and citation scroll target (BUG-430/432)', () =>
         expect(calls.at(-1)).toBe(highlight)
       }, { timeout: 2_000 })
     } finally {
-      if (original === undefined) delete proto.scrollIntoView
-      else proto.scrollIntoView = original
+      if (original === undefined) Reflect.deleteProperty(proto, 'scrollIntoView')
+      else Reflect.set(proto, 'scrollIntoView', original)
       act(() => { root.unmount() })
       el.remove()
     }
@@ -1760,7 +1760,7 @@ describe('local time formatting and citation scroll target (BUG-430/432)', () =>
     const root = createRoot(drawerNode)
     try {
       await act(async () => {
-        root.render(React.createElement(Board as unknown as React.ComponentType<Record<string, unknown>>, {
+        root.render(React.createElement(Board as React.FC<ActionBoardProps>, {
           wide: true,
           expandSidebar: () => {
             expandedCalls += 1

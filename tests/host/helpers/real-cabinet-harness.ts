@@ -343,12 +343,12 @@ export function buildReplaySessionJsonl(
     },
     0,
   )
-  const encodedEvents = (events as unknown as readonly SessionFormatEvent[]).map(ev => sessionFormatCatalog.encodeCurrentEvent(ev))
+  const encodedEvents = (events as readonly SessionFormatEvent[]).map(ev => sessionFormatCatalog.encodeCurrentEvent(ev))
   return [JSON.stringify(headerLine), ...encodedEvents.map(ev => JSON.stringify(ev)), ''].join('\n')
 }
 
 export function serializeRawSessionLog(session: Session): string {
-  const encodedEvents = (session.snapshotEvents() as unknown as readonly SessionFormatEvent[])
+  const encodedEvents = (session.snapshotEvents() as readonly SessionFormatEvent[])
     .map(event => sessionFormatCatalog.encodeCurrentEvent(event))
   const header = sessionFormatCatalog.encodeCurrentHeader(
     {
@@ -400,7 +400,7 @@ export function parseCordisPresetDefinitions(options: {
   for (const patch of patches) {
     for (const row of patch.insert ?? []) {
       if (row.name !== '@deepseek-ai/dsh-agent-preset') continue
-      const cfg = row.config as unknown as {
+      const cfg = row.config as {
         readonly id?: unknown
         readonly name?: unknown
         readonly order?: unknown

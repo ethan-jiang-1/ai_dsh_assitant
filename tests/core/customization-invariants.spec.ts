@@ -338,7 +338,7 @@ describe('RE-01 Invariant 4: Differential Equivalence (SQLite FTS5 vs Pure-JS Le
     const ftsIndex = new CabinetKnowledgeIndex(join(root, 'fts.db'))
     const fallbackIndex = new CabinetKnowledgeIndex(':memory:')
     // Force pure-JS lexical fallback path on the differential oracle instance
-    ;(fallbackIndex as unknown as { sqliteUnavailable: boolean }).sqliteUnavailable = true
+    Reflect.set(fallbackIndex, 'sqliteUnavailable', true)
     openIndexes.push(ftsIndex, fallbackIndex)
 
     const queries = ['毛利率', '四流一致', '交付分级标准', 'verify_deliverable', 'cabinet_calc']

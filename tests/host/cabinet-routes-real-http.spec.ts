@@ -37,7 +37,7 @@ async function setupRealHttpHarness() {
   activeHarnesses.push(harness)
 
   const ctx = harness.ctx
-  if ((ctx as unknown as { get?: (k: string) => unknown }).get?.('credentials') === undefined) {
+  if ((ctx as { get?: (k: string) => unknown }).get?.('credentials') === undefined) {
     const records = new Map<unknown, unknown>()
     ctx.provide('credentials' as never, {
       async modifyRecord(key: unknown, mutate: (current: unknown) => Promise<unknown>) {
@@ -59,7 +59,7 @@ async function setupRealHttpHarness() {
   const roster = (ctx.get as (k: string) => { reconcileSeats(): Promise<void> })('cabinetRoster')
   await roster.reconcileSeats()
 
-  const webServer = (ctx as unknown as {
+  const webServer = (ctx as {
     webServer: {
       port: number
       register: (route: {

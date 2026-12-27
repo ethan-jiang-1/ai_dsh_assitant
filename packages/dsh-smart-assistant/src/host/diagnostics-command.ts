@@ -13,13 +13,14 @@ import type {} from '@deepseek-ai/dsh-commands'
 import {
   formatCabinetInspection,
   inspectCabinetWorkspace,
+  isRecord,
   loadConflicts,
   loadMemoryProposals,
   loadRoutines,
   resolvePrimarySeat,
   type DispatchRecord,
 } from '../core/index.ts'
-import { readRecentHostLogFile, redactLogText, type CabinetHostLogEntry } from './observability.ts'
+import { getOptionalCtxService, readRecentHostLogFile, redactLogText, type CabinetHostLogEntry } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 interface RosterDiagnosticsView {
@@ -30,12 +31,19 @@ interface RosterDiagnosticsView {
   getReconcileError(): string | undefined
 }
 
+function isRosterDiagnosticsView(value: unknown): value is RosterDiagnosticsView {
+  return isRecord(value)
+    && typeof value.getDispatches === 'function'
+    && typeof value.getActiveDispatches === 'function'
+    && typeof value.getInboxArrivals === 'function'
+    && typeof value.isInboxWatching === 'function'
+    && typeof value.getReconcileError === 'function'
+}
+
 function getRoster(ctx: Context): RosterDiagnosticsView | undefined {
   try {
-    const raw = (ctx as unknown as { get?: (name: string) => unknown }).get?.('cabinetRoster')
-    if (raw !== null && typeof raw === 'object' && typeof (raw as RosterDiagnosticsView).getActiveDispatches === 'function') {
-      return raw as RosterDiagnosticsView
-    }
+    const raw = getOptionalCtxService(ctx, 'cabinetRoster')
+    return isRosterDiagnosticsView(raw) ? raw : undefined
   } catch {
     // Roster is Web-only and intentionally absent in Headless profiles
   }

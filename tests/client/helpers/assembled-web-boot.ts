@@ -323,7 +323,7 @@ export function installCabinetAssembledBootEnv(): void {
     localStorage.clear()
     vi.stubGlobal('ResizeObserver', ResizeObserverStub)
     vi.stubGlobal('EventSource', EventSourceStub)
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => { cb(0) }, 0) as unknown as number)
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => Number(setTimeout(() => { cb(0) }, 0)))
     vi.stubGlobal('cancelAnimationFrame', (id: number) => { clearTimeout(id) })
   })
 
@@ -351,9 +351,8 @@ export function installCabinetAssembledBootEnv(): void {
     document.head.querySelectorAll('style[data-plugin], style[data-dsha-theme]').forEach((el) => { el.remove() })
     document.title = ''
     history.replaceState(null, '', '/')
-    const ownNavigator = navigator as unknown as Record<string, unknown>
-    delete ownNavigator.languages
-    delete ownNavigator.language
+    Reflect.deleteProperty(navigator, 'languages')
+    Reflect.deleteProperty(navigator, 'language')
     vi.unstubAllGlobals()
     if (fontsDescriptor === undefined) Reflect.deleteProperty(document, 'fonts')
     else Object.defineProperty(document, 'fonts', fontsDescriptor)

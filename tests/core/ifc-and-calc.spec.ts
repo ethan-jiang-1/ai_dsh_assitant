@@ -445,7 +445,7 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
       expect(calc(code).ok, code).toBe(false)
     }
     expect(pollutionMarker in {}).toBe(false)
-    expect((Object.prototype as unknown as Record<string, unknown>)[pollutionMarker]).toBeUndefined()
+    expect((Object.prototype as Record<string, unknown>)[pollutionMarker]).toBeUndefined()
 
     // Realm hardening is observable: intrinsics are frozen and constructor access is gone.
     expect(calc('return Object.isFrozen(Object.prototype)').result).toBe(true)

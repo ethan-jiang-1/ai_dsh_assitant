@@ -216,7 +216,8 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
 
     // Permanent serialization error logs a warning cleanly instead of throwing or silently swallowing
     const traceWarns: string[] = []
-    const badData = { op: 'apply', rev: 1n } as unknown as { readonly op: 'apply'; readonly rev: number }
+    const badData: { readonly op: 'apply'; readonly rev: number } = { op: 'apply', rev: 1 }
+    Reflect.set(badData, 'rev', 1n)
     expect(recordCabinetTrace(session, 'plugin:cabinet/memory', badData, {
       logger: { warn: (msg) => { traceWarns.push(msg) } },
     })).toBeUndefined()

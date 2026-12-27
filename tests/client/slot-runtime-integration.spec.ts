@@ -12,6 +12,7 @@ import * as Cordis from '@deepseek-ai/cordis'
 import type { Plugin } from '@deepseek-ai/cordis'
 import * as DshClientStore from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client'
 import * as DshSlots from '@deepseek-ai/dsh-client-ui-slots'
@@ -405,9 +406,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         subscribe: () => () => {},
       } as never)
       runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
-      Object.assign(runtime.remote as unknown as Record<string, unknown>, {
-        rpc: mock.rpc,
-      })
+      runtime.remote.provideNamespaces({ rpc: mock.rpc })
 
       await runtime.declare({
         'sidebar.brand.mark': { kind: 'single', scope: 'root' },
@@ -521,12 +520,15 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
             const inboxSnap = { 'next-step': [], 'next-turn': [{ source: { kind: 'user-question-reply', callId } }] }
             await runtime.sessions.setProjection(sid, 'inbox', inboxSnap)
             runtime.sessions.list.update((draft) => {
-              const prev = draft.projectionsBySession[sid as never] ?? { values: {} }
-              ;(draft as unknown as { projectionsBySession: Record<string, unknown> }).projectionsBySession = {
+              const key = sid as SessionId
+              const prev = draft.projectionsBySession[key]
+              draft.projectionsBySession = {
                 ...draft.projectionsBySession,
-                [sid]: {
+                [key]: {
                   ...prev,
-                  values: { ...prev.values, inbox: inboxSnap },
+                  values: { ...prev?.values, inbox: inboxSnap },
+                  state: prev?.state ?? 'ready',
+                  error: prev?.error ?? null,
                 },
               }
             })
@@ -572,10 +574,15 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       }
       await runtime.sessions.setProjection('sess-matter-01', 'userQuestions', timedPayload)
       runtime.sessions.list.update((draft) => {
-        ;(draft as unknown as { projectionsBySession: Record<string, unknown> }).projectionsBySession = {
+        const key = 'sess-matter-01' as SessionId
+        const prev = draft.projectionsBySession[key]
+        draft.projectionsBySession = {
           ...draft.projectionsBySession,
-          'sess-matter-01': {
-            values: { userQuestions: timedPayload },
+          [key]: {
+            ...prev,
+            values: { ...prev?.values, userQuestions: timedPayload },
+            state: prev?.state ?? 'ready',
+            error: prev?.error ?? null,
           },
         }
       })
@@ -619,9 +626,20 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       await runtime.sessions.setProjection('sess-matter-01', 'userQuestions', timedPayload2)
       await runtime.sessions.setProjection('sess-matter-01', 'inbox', { 'next-step': [], 'next-turn': [] })
       runtime.sessions.list.update((draft) => {
-        ;(draft as unknown as { projectionsBySession: Record<string, unknown> }).projectionsBySession = {
+        const key = 'sess-matter-01' as SessionId
+        const prev = draft.projectionsBySession[key]
+        draft.projectionsBySession = {
           ...draft.projectionsBySession,
-          'sess-matter-01': { values: { userQuestions: timedPayload2, inbox: { 'next-step': [], 'next-turn': [] } } },
+          [key]: {
+            ...prev,
+            values: {
+              ...prev?.values,
+              userQuestions: timedPayload2,
+              inbox: { 'next-step': [], 'next-turn': [] },
+            },
+            state: prev?.state ?? 'ready',
+            error: prev?.error ?? null,
+          },
         }
       })
       await runtime.flush()
@@ -1192,10 +1210,9 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         ((props: { renderSlot: (name: string, owner: object) => React.ReactNode }) =>
           React.createElement('div', { 'data-testid': 'settings-general-host' }, props.renderSlot('settings.general.group.display.item', {}))) as never,
       )
-      const slotsSvc = runtime.ctx.get('slots') as unknown as { register: (d: Record<string, unknown>, c: () => React.ReactElement) => () => void }
-      slotsSvc.register({ name: 'settings.general.group.display.item', id: 'developer-tools', order: 15 }, () =>
+      runtime.slots.register({ name: 'settings.general.group.display.item', id: 'developer-tools', order: 15 }, () =>
         React.createElement('div', { 'data-testid': 'native-dev-tools-row' }, 'Codieransicht anzeigen'))
-      slotsSvc.register({ name: 'settings.general.group.display.item', id: 'current-version', order: 100 }, () =>
+      runtime.slots.register({ name: 'settings.general.group.display.item', id: 'current-version', order: 100 }, () =>
         React.createElement('div', { 'data-testid': 'native-version-row' }, 'v0.2.2'))
 
       const settingsView = runtime.renderRoot()

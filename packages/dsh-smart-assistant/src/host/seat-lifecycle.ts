@@ -15,6 +15,7 @@ import {
   ensureWorkspaceDirectory,
   executeDeskRelocation,
   executeSeatRotation,
+  isUnknownArray,
   resolvePrimarySeat,
   validateDeskDir,
   type SeatRotationOutcome,
@@ -312,16 +313,11 @@ export class SeatLifecycleCoordinator {
   }
 
   private async pruneStaleCabinetWorkspaces(keepWorkspaceId: string): Promise<void> {
-    const wsReg = this.ctx.workspaceRegistry as unknown as {
-      list?: () => readonly { readonly id: unknown; readonly title?: string; readonly sessionIds?: readonly unknown[] }[]
-      delete?: (id: unknown) => Promise<boolean>
-      unpinSession?: (id: unknown) => Promise<unknown>
-      archivedSessionIds?: readonly unknown[]
-      pinnedSessionIds?: readonly unknown[]
-    }
+    const wsReg = this.ctx.get('workspaceRegistry')
+    if (wsReg === undefined) return
     if (typeof wsReg.list !== 'function') return
-    const archived = new Set((wsReg.archivedSessionIds ?? []).map(String))
-    const pinned = new Set((wsReg.pinnedSessionIds ?? []).map(String))
+    const archived = new Set((isUnknownArray(wsReg.archivedSessionIds) ? wsReg.archivedSessionIds : []).map(String))
+    const pinned = new Set((isUnknownArray(wsReg.pinnedSessionIds) ? wsReg.pinnedSessionIds : []).map(String))
     const manifest = this.ctx.cabinetHost.getManifest()
     const primarySid = resolvePrimarySeat(manifest)?.currentSessionId
     const activeSeatSids = new Set(
@@ -330,7 +326,7 @@ export class SeatLifecycleCoordinator {
     const cabinetWorkspaces = wsReg.list().filter(w => w.title === '私人幕僚台' || w.title === '高管幕僚台')
     for (const ws of cabinetWorkspaces) {
       const wsId = String(ws.id)
-      const sids = (ws.sessionIds ?? []).map(String)
+      const sids = (isUnknownArray(ws.sessionIds) ? ws.sessionIds : []).map(String)
       if (typeof wsReg.unpinSession === 'function') {
         for (const sid of sids) {
           if (sid !== primarySid && pinned.has(sid)) {

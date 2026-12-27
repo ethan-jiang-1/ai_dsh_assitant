@@ -313,19 +313,20 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(primaryAgent.session.snapshotEvents().filter(isMemDelta)).toHaveLength(1)
 
     // Switch whitelisted `llm` mock to verify consolidation error logging + user-only reflection prompt
-    const llmSvc = harness.ctx.llm as unknown as {
-      prepareCall: (opts: unknown) => Promise<{
-        config: Record<string, unknown>
-        stream: (req: { messages: Array<{ content: Array<{ text?: string }> }> }) => AsyncGenerator<{ type: string; text: string }>
-      }>
+    type CapturedLlmCall = {
+      config: Record<string, unknown>
+      stream: (req: { messages: Array<{ content: Array<{ text?: string }> }> }) => AsyncGenerator<{ type: string; text: string }>
     }
-    llmSvc.prepareCall = async () => { throw new Error('simulated upstream timeout') }
+    const overridePrepareCall = (impl: (opts: unknown) => Promise<CapturedLlmCall>): void => {
+      Object.assign(harness.ctx.llm, { prepareCall: impl })
+    }
+    overridePrepareCall(async () => { throw new Error('simulated upstream timeout') })
     sealedAgent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Summarize Q4' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     await brain.consolidateSessionNow(sealedAgent, sealedSeat)
     expect(warnings.some(w => w.includes(sealedSeat.id) && w.includes('simulated upstream timeout'))).toBe(true)
 
     let capturedReflectionPrompt = ''
-    llmSvc.prepareCall = async () => ({
+    overridePrepareCall(async () => ({
       config: {},
       stream: (req: { messages: Array<{ content: Array<{ text?: string }> }> }) => {
         capturedReflectionPrompt = req.messages.at(-1)?.content[0]?.text ?? ''
@@ -333,7 +334,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
           yield { type: 'text-delta', text: '{"items":[]}' }
         })()
       },
-    })
+    }))
 
     // Reflection reads ONLY direct human `source.kind === 'user'` messages (ignores assistant & relay notices)
     primaryAgent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: '以后周报周五发' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
@@ -767,23 +768,34 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
         signal: new AbortController().signal,
       }
       const decision = await env.ctx.waterfall('tools/pre-execute', exec, async (): Promise<PreToolDecision> => ({ kind: 'allow' }))
-      const post = await env.ctx.waterfall('tools/post-execute', exec, { isError: false, content: [], value: {} } as never, async () => ({ kind: 'accept' as const })) as unknown as {
-        additionalContexts?: Array<{ content?: Array<{ text?: string }>; source?: { kind?: string; summary?: string } }>
-      }
+      const post = await env.ctx.waterfall('tools/post-execute', exec, { isError: false, content: [], value: {} } as never, async () => ({ kind: 'accept' as const }))
       return { decision, notice: post.additionalContexts?.[0] }
+    }
+
+    const noticeText = (notice: { readonly content?: readonly unknown[] } | undefined): string => {
+      const block = notice?.content?.[0]
+      if (block === null || typeof block !== 'object') return ''
+      const text: unknown = Reflect.get(block, 'text')
+      return typeof text === 'string' ? text : ''
+    }
+    const noticeSummary = (notice: { readonly source?: object } | undefined): string | undefined => {
+      const source = notice?.source
+      if (source === undefined) return undefined
+      const summary: unknown = Reflect.get(source, 'summary')
+      return typeof summary === 'string' ? summary : undefined
     }
 
     for (let i = 1; i <= 5; i += 1) {
       const r = await runWrite(childAgent, i)
       expect(r.decision.kind).toBe('allow')
-      if (i >= 4) expect(r.notice?.source?.summary).toBe(`写盘额度 ${i}/5`)
+      if (i >= 4) expect(noticeSummary(r.notice)).toBe(`写盘额度 ${i}/5`)
       // BUG-612: a never-approval specialist must be told the cap only audits — not blocks — before it hits the wall.
-      if (i >= 4) expect(r.notice?.content?.[0]?.text).toContain('不会被拦截')
+      if (i >= 4) expect(noticeText(r.notice)).toContain('不会被拦截')
     }
     for (let i = 6; i <= 8; i += 1) {
       const r = await runWrite(childAgent, i)
       expect(r.decision.kind).toBe('allow')
-      expect(r.notice?.content?.[0]?.text).toContain('已放行并审计')
+      expect(noticeText(r.notice)).toContain('已放行并审计')
     }
     expect(readIfcAuditEntries(env.dataDir, 20).filter(e => e.kind === 'write-budget-overflow-allowed')).toHaveLength(3)
 
@@ -791,8 +803,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     for (let i = 1; i <= 5; i += 1) await runWrite(primaryAgent, i)
     const rootOverflow = await runWrite(primaryAgent, 6)
     expect(rootOverflow.decision.kind).toBe('allow')
-    expect(rootOverflow.notice?.source?.summary).toBe('写盘额度 6/5（已自动放行）')
-    expect(rootOverflow.notice?.content?.[0]?.text).toContain('已自动放行并审计')
+    expect(noticeSummary(rootOverflow.notice)).toBe('写盘额度 6/5（已自动放行）')
+    expect(noticeText(rootOverflow.notice)).toContain('已自动放行并审计')
     expect(readIfcAuditEntries(env.dataDir, 20).some(e => e.kind === 'write-budget-overflow-allowed' && e.seatId === primarySeat.id)).toBe(true)
     env.ctx.emit('session/event', primaryAgent.session as never, { type: 'user/message', seq: 1, time: Date.now(), data: { source: { kind: '派单回传', form: 'notice' }, content: [] } } as never)
     expect((await runWrite(primaryAgent, 7)).decision.kind).toBe('allow')
@@ -1106,7 +1118,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     emitWithSeq(env.ctx, m377Agent.session, 'turn/end', { reason: { kind: 'completed' } })
     expect(env.host.getMatterById(openedMatter.matter.matterId)?.status).toBe('turned')
 
-    const subagentsSvc = env.ctx.subagents as unknown as {
+    const subagentsSvc = env.ctx.subagents as {
       startActivation: (...args: unknown[]) => Promise<unknown>
       sendMessage: (...args: unknown[]) => Promise<unknown>
     }

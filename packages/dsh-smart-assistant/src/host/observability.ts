@@ -261,13 +261,13 @@ function isCabinetLoggerMessage(message: Message): boolean {
 
 /** Obtain a named `cabinet:<subsystem>` logger safely (compatible with minimal unit-test stubs & spies). */
 export function cabinetLogger(ctx: Context | undefined, subsystem: string): SubsystemLogger {
-  const raw = ctx?.logger as unknown
+  const raw: unknown = ctx?.logger
   if (typeof raw === 'function') {
     const named = (raw as (name: string) => SubsystemLogger)(`cabinet:${subsystem}`)
-    const own = raw as unknown as Record<string, unknown>
     const callLevel = (level: 'info' | 'warn' | 'error', msg: string, args: unknown[]): void => {
-      if (Object.prototype.hasOwnProperty.call(own, level) && typeof own[level] === 'function') {
-        ;(own[level] as (m: string, ...rest: unknown[]) => void)(`cabinet:${subsystem}: ${msg}`, ...args)
+      const candidate: unknown = Reflect.get(raw, level)
+      if (Object.prototype.hasOwnProperty.call(raw, level) && typeof candidate === 'function') {
+        Reflect.apply(candidate as (this: unknown, ...callArgs: unknown[]) => unknown, raw, [`cabinet:${subsystem}: ${msg}`, ...args])
         return
       }
       named[level](msg, ...args)
@@ -404,22 +404,14 @@ export function installCabinetHostLogger(
     },
   }
 
-  let unregister: (() => void) | undefined
-  const loggerSvc = ctx.logger as unknown as {
-    buffer?: readonly Message[]
-    exporter?: (target: Exporter) => () => void
-  } | undefined
-  const bufferedList = loggerSvc?.buffer
-  if (bufferedList !== undefined) {
-    for (const buffered of bufferedList) {
-      if (buffered.type === 'warn' || buffered.type === 'error') {
-        exporter.export(buffered)
-      }
+  const loggerSvc = ctx.logger
+  const bufferedList = loggerSvc.buffer
+  for (const buffered of bufferedList) {
+    if (buffered.type === 'warn' || buffered.type === 'error') {
+      exporter.export(buffered)
     }
   }
-  if (typeof loggerSvc?.exporter === 'function') {
-    unregister = loggerSvc.exporter(exporter)
-  }
+  const disposeExporter = loggerSvc.exporter(exporter)
 
   return {
     logPath,
@@ -429,7 +421,7 @@ export function installCabinetHostLogger(
     dispose: () => {
       if (disposed) return
       disposed = true
-      unregister?.()
+      void disposeExporter()
     },
   }
 }

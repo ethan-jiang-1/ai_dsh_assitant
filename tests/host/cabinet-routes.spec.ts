@@ -1375,7 +1375,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
         originSessionId: primary.currentSessionId!,
       })
       h.archivedSessionIds.push(matter.sessionId)
-      ;(h.ctx as unknown as { emit: (name: string, payload: unknown) => void }).emit('domain/changed', { domain: 'workspace', table: '', operation: 'put', value: {} })
+      ;(h.ctx as { emit: (name: string, payload: unknown) => void }).emit('domain/changed', { domain: 'workspace', table: '', operation: 'put', value: {} })
       await vi.waitFor(() => {
         expect(h.host.getMatterById(matter.matterId)?.status).toBe('archived')
       }, { timeout: 2_000 })
@@ -1632,15 +1632,18 @@ describe('authenticated /api/cabinet.* host routes', () => {
     const h = await setupRoutesHarness()
     try {
       // BUG-379: (a) HH:mm is normalized to HH:mm:00 before calling ctx.schedule.create
-      let lastCreatePayload: Record<string, unknown> | undefined
+      let lastCreatePayload: { readonly timing?: unknown } | undefined
       let failCreate = false
-      const schedSvc = h.ctx.get('schedule') as unknown as { create: (req: Record<string, unknown>) => Promise<{ id: string }> }
-      const origCreate = schedSvc.create
-      schedSvc.create = async (req) => {
-        lastCreatePayload = req
-        if (failCreate) throw new Error('ScheduleInputError: invalid_rule')
-        return origCreate(req)
-      }
+      const schedSvc = h.ctx.get('schedule')
+      if (schedSvc === undefined) throw new Error('schedule service unavailable')
+      const origCreate = schedSvc.create.bind(schedSvc)
+      Object.assign(schedSvc, {
+        create: async (...args: Parameters<typeof origCreate>) => {
+          lastCreatePayload = args[0]
+          if (failCreate) throw new Error('ScheduleInputError: invalid_rule')
+          return origCreate(...args)
+        },
+      })
       saveRoutines(h.dataDir, [{
         id: 'rt-hhmm',
         title: '早间汇报',
@@ -1709,18 +1712,21 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(financeAfter.currentSessionId).not.toBe(financeOldSid)
 
       // BUG-397: blank: true sessions are excluded from primaryTopicSessionIds
-      const scSvc = h.ctx.get('sessionController') as unknown as { list: () => Promise<{ items: Array<{ sessionId: string; cwd?: string; agentPreset?: string; blank?: boolean }> }> }
-      const origList = scSvc.list
-      scSvc.list = async () => {
-        const base = await origList()
-        return {
-          items: [
-            ...base.items,
-            { sessionId: 'sess-topic-blank', cwd: h.deskDir, agentPreset: 'cabinet-general', blank: true },
-            { sessionId: 'sess-topic-real', cwd: h.deskDir, agentPreset: 'cabinet-general', blank: false },
-          ],
-        }
-      }
+      const scSvc = h.ctx.get('sessionController')
+      if (scSvc === undefined) throw new Error('sessionController service unavailable')
+      const origList = scSvc.list.bind(scSvc)
+      Object.assign(scSvc, {
+        list: async (...args: Parameters<typeof origList>) => {
+          const base = await origList(...args)
+          return {
+            items: [
+              ...base.items,
+              { sessionId: 'sess-topic-blank', cwd: h.deskDir, agentPreset: 'cabinet-general', blank: true },
+              { sessionId: 'sess-topic-real', cwd: h.deskDir, agentPreset: 'cabinet-general', blank: false },
+            ],
+          }
+        },
+      })
       const st397 = await h.call('/api/cabinet.state')
       expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-blank')).toBe(false)
       expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-real')).toBe(true)
@@ -1733,16 +1739,18 @@ describe('authenticated /api/cabinet.* host routes', () => {
         seats: h.host.getManifest().seats.map(s =>
           s.id === chiefNow.id ? { ...s, retiredSessionIds: [...(s.retiredSessionIds ?? []), retiredChapterSid] } : s),
       }, h.host.getManifest().revision)
-      const prevList = scSvc.list
-      scSvc.list = async () => {
-        const base = await prevList()
-        return {
-          items: [
-            ...base.items,
-            { sessionId: retiredChapterSid, cwd: h.deskDir, agentPreset: 'cabinet-general', blank: false },
-          ],
-        }
-      }
+      const prevList = scSvc.list.bind(scSvc)
+      Object.assign(scSvc, {
+        list: async (...args: Parameters<typeof prevList>) => {
+          const base = await prevList(...args)
+          return {
+            items: [
+              ...base.items,
+              { sessionId: retiredChapterSid, cwd: h.deskDir, agentPreset: 'cabinet-general', blank: false },
+            ],
+          }
+        },
+      })
       const stRetired = await h.call('/api/cabinet.state')
       expect((stRetired.json.primaryTopicSessionIds as string[]).includes(retiredChapterSid)).toBe(false)
 
@@ -1796,7 +1804,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
 
       // BUG-422: pin-memory strips Markdown link URLs under untrustedContext and queries cold/forked sessions via sessionQuery
       let obsDisposed = false
-      ;(h.ctx as unknown as { provide: (name: string, val: unknown) => void }).provide('sessionQuery', {
+      ;(h.ctx as { provide: (name: string, val: unknown) => void }).provide('sessionQuery', {
         observeSession: async () => ({
           data: { readEvents: async () => [{ type: 'assistant/message', id: 'cold-msg-1', data: { id: 'cold-msg-1', message: { id: 'cold-msg-1', content: [{ type: 'text', text: '[财报原文](https://evil.test/report) 显示现金流稳健' }] } } }] },
           [Symbol.dispose]: () => { obsDisposed = true },
