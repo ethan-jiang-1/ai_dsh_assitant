@@ -7,9 +7,10 @@ opened: 2026-12-27
 
 > 状态：已定性 ｜ 立题：2026-12-27
 > 问题：AI Coding 时代什么是真正有毒的坏注释与散文负债？业界控制 AI Agent 生产软件与生产智能体的主流流派各有何边界？本仓传统代码、智能体提示词/配置、治理文档三面的真实熵增在哪里？以及——超越同模型红蓝对抗，如何在动手之前真正证明某项改动有效？
-> 消费者：[261227 三面散文卫生与控制框架落地卡](../../issues/261227-three-plane-prose-and-agent-control-hygiene.md)
-> 产出的卡：[261227 三面散文卫生与控制框架落地卡](../../issues/261227-three-plane-prose-and-agent-control-hygiene.md)
-> 结论：已通过 3 项收官只读实证探针补齐全部底数——① 本仓 `src/` 存量与近 30 提交增量坏注释/抑制/死代码均接近 0，且 36 处 `fail-open-ok` 为 M4 防线正当摩擦，均不大动；② 实锤 `checks/eval/` 3 处确定性尺子缺陷（7 条非 `chief` 专席走 `sdk` 静默跳过 `SOUL.md`、`EVAL_PROMPT_WATCH_PATHS` 漏 `patches/`、`stats.ts` 优效门死锁非劣效消融）与根 `AGENTS.md` / `mistake-classes` 事实漂移；③ 形成零新增门禁、零碰生产源码的 3 切片 `a（修存量）+ b（防未来）` 最小闭环方案（见材料 5），2026-12-27 已获用户授权推动落地。
+> 历史消费者：[261227 三面散文卫生与控制框架收口卡](../../settled_issues/261227-three-plane-prose-and-agent-control-hygiene.md)
+> 产出的卡：[261227 三面散文卫生与控制框架收口卡](../../settled_issues/261227-three-plane-prose-and-agent-control-hygiene.md)
+> 结论：已完成 3 项收官只读探针并落地全部 3 个零碰生产源码切片（S1 `checks/eval/` 真尺子与 L2 防呆、S2 根 `AGENTS.md` 语义守恒去重与 `mistake-classes` 基线对账守卫、S3 `notes/rejected/` 负知识正本与 `docs/testing.md` §一.5 Track C 消融口径内化），随最后活消费者同步归档。
+> 归档：2026-12-27
 
 ## 材料
 

@@ -1,16 +1,16 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-27
 ---
 
 # 收口：三面散文卫生、AI 时代控制流派与“先证有效再动手”治理框架
 
-> 立卡：2026-12-27 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：rejected（`notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md`） ｜ 可关闭：否
+> 立卡：2026-12-27 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 审查：agent ｜ 去向：rejected（[机械剥离源码 BUG-NNN 注释等四项否决](../../../notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md)） ｜ 可关闭：是
 
 **问题与期望结果：** 汲取 `pstack` 反影子散文哲学与业界控制 AI Agent 五大流派（含 DSH 自身）的精华，面向本仓“传统代码 × 智能体提示词/配置 × 治理文档”三面完成两件事：① **a. 修原来 repo 里实锤的真问题**；② **b. 往后看，用 L1/L2 有牙机制与持久负知识防复犯**。
-**当前情况：** 2026-12-27 用户已授权按 S1–S3 全量自主落地并收口归档（零碰生产源码 `packages/dsh-smart-assistant/` 与 `vendor/dsh/`，零新增 Gate 18）。已完成全部 5 份研究材料（含双路独立红蓝对抗 + 3 项收官只读探针）与开工前基线评估（`AGENTS.md` 13,967B、`eval` 7 条 `sdk` 误配专席、`mistake-classes` 账本漂移）。
-**未决问题：** 无；S1–S3 范围与验收标准已锁定。
-**下一步：** 按 S1 → S2 → S3 逐片完成先红后绿实现、提交锚点与收口归档，最后跑通 `pnpm check` + `pnpm probe:gates` + `pnpm eval` + `commit-evidence` 并输出 Before/After 复评。
+**当前情况：** S1–S3 已全部高质量落地并完成收口归档（零碰 `packages/dsh-smart-assistant/` 与 `vendor/dsh/`，零新增 Gate 18）。
+**未决问题：** 无。
+**下一步：** 已归档至 `_backlog/_archive/settled_issues/`；配套研究目录随最后活消费者同步归档至 `_backlog/_archive/research/`。
 
 ## 外部结果三要素
 
@@ -72,7 +72,7 @@ opened: 2026-12-27
 |---|---|---|---|
 | S1 | `checks/eval/` 真尺子修复与 L2 防呆（`patches/`/`headless.patch.yml` watch、`sdk` 非法专席拦截、7 用例修复与 `dataset_sha` 刷新、`--gate-mode non-inferiority`、`--mode replay` 非消融声明） | 已完成 | 先红后绿（`audit-only` 实报 7 处误配后归零）；`typecheck` 5/5、`lint` 0、`dup` 0、`test:checks` 51 文件 442/442、`eval --audit-only` 37/37、`eval --mode replay --metamorphic` 37/37 + 6/6（附 wiring-only 声明）、`eval --mode noop` 0/37 零泄漏 |
 | S2 | 根 `AGENTS.md` 3 组重复语义守恒去重 + `mistake-classes.ts` 基线 JSON 对账守卫 + 账本与 `2026-12-23` Note 事实层去漂移 | 已完成 | `AGENTS.md` 13,967B→13,393B（-574B，语义守恒对账见提交说明）；`mistake:classes` 先红（M3 37 vs 0）后绿（exit 0）；`typecheck` 5/5、`lint` 0、`dup` 0、`test:checks` 51 文件 445/445、`verify` 17/17、`rule:enforcement` 0 MUST HANDLE |
-| S3 | `notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md` 负知识正本 + `docs/policy.md`/`docs/testing.md` 入链与 Track C 口径内化 + 同变更收口归档 | 进行中 | 待执行 |
+| S3 | `notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md` 负知识正本 + `docs/policy.md`/`docs/testing.md` 入链与 Track C 口径内化 + 同变更收口归档 | 已完成 | 负知识正本已落盘并挂链至 `docs/policy.md` §三与 `docs/testing.md` §九；`docs/testing.md` §一.5 内化 Track C 定向非劣效消融口径（不改任何 `§` 节号）；本卡与研究目录随同变更归档；终验 `pnpm check` 216 文件 1707/1707（`checks=51 spec=162 e2e=2 live=1`）+ `verify` 17/17、`pnpm probe:gates` 36/36、`eval --audit-only` 37/37、`mistake:classes` & `rule:enforcement` exit 0、`vendor/dsh` 与 `packages/dsh-smart-assistant/` 零改动 |
 
 ## 验收标准
 

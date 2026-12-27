@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261227-three-plane-prose-and-agent-control-hygiene.md](261227-three-plane-prose-and-agent-control-hygiene.md) | Task | 待落地 | 三面散文卫生、AI 控制流派对标与“先证有效再动手”治理框架（S1–S3 已获授权落地并收口归档） |
 
 已结卡见[已结问题归档](../_archive/settled_issues/README.md)。
 
