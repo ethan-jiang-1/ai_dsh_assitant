@@ -11,7 +11,7 @@
 
 import {
   appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync,
-  rmdirSync, rmSync, statSync,
+  rmdirSync, rmSync, statSync, watch, type FSWatcher,
 } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -19,6 +19,9 @@ import { atomicWriteFile, atomicWriteFileSync, quarantineCorruptFile } from './a
 import { ABSENT, describeFailure, escaped, ok, unreadable, type ReadResult } from './result.ts'
 import { parseJson, parseYamlDocument, isUnknownArray, type ShapeGuard } from './parse.ts'
 import { asRelativePath, type RelativePath } from './paths.ts'
+
+/** A directory watcher handle returned by {@link SafeBoundaryFs.watchDirectory}. */
+export type BoundaryWatcher = FSWatcher
 
 /** Options for one bounded filesystem instance. */
 export interface BoundaryOptions {
@@ -384,6 +387,23 @@ export class SafeBoundaryFs {
     }
   }
 
+  /**
+   * Create an empty file exclusively (`O_EXCL`) inside the boundary. Returns `ok(true)` when this
+   * call created it, `ok(false)` when it already existed (the old `wx` + EEXIST-ignore contract).
+   */
+  createExclusive(path: RelativePath, mode = 0o600): ReadResult<boolean> {
+    const target = this.prepareWriteTarget(path)
+    if (target.kind !== 'ok') return target
+    try {
+      const fd = openSync(target.value, 'wx', mode)
+      closeSync(fd)
+      return ok(true)
+    } catch (error) {
+      if (codeOf(error) === 'EEXIST') return ok(false)
+      return unreadable(`cannot create ${path}: ${reasonOf(error)}`)
+    }
+  }
+
   /** Synchronously append UTF-8 text to a regular file inside the verified boundary. */
   appendTextSync(path: RelativePath, text: string): ReadResult<void> {
     const target = this.prepareWriteTarget(path)
@@ -468,6 +488,22 @@ export class SafeBoundaryFs {
     }
   }
 
+  /** Watch one directory inside the boundary with the owner-only `fs.watch` primitive. */
+  watchDirectory(
+    path: RelativePath,
+    listener: (eventType: string, filename: string | null) => void,
+  ): ReadResult<BoundaryWatcher> {
+    const target = this.statEntryNoFollow(path, 'the watched directory is a symbolic link')
+    if (target.kind !== 'ok') return target
+    if (target.value === undefined) return ABSENT
+    try {
+      if (!lstatSync(target.value).isDirectory()) return unreadable(`${path} is not a directory`)
+      return ok(watch(target.value, listener))
+    } catch (error) {
+      return unreadable(`cannot watch ${path}: ${reasonOf(error)}`)
+    }
+  }
+
   private resolveInside(path: RelativePath): ReadResult<string> {
     const target = join(this.rootReal, path)
     // BUG-694: refuse a symlinked parent segment below the root as well as a symlinked leaf.
@@ -510,10 +546,10 @@ export class SafeBoundaryFs {
 }
 
 /** Ensure a directory exists at an absolute path and return its canonical real path. */
-export function ensureWorkspaceDirectory(absPath: string): ReadResult<string> {
+export function ensureWorkspaceDirectory(absPath: string, mode = 0o755): ReadResult<string> {
   if (!isAbsolute(absPath)) return unreadable(`workspace directory must be an absolute path, got ${absPath}`)
   try {
-    mkdirSync(absPath, { recursive: true, mode: 0o755 })
+    mkdirSync(absPath, { recursive: true, mode })
     return ok(realpathSync(absPath))
   } catch (error) {
     return unreadable(`cannot prepare workspace directory ${absPath}: ${reasonOf(error)}`)
@@ -604,6 +640,28 @@ export function statBoundaryPath(absPath: string, label: string): ReadResult<Bou
   const opened = openFileParentBoundary(absPath, label)
   if (opened.kind !== 'ok') return opened
   return opened.value.boundary.statEntry(opened.value.rel)
+}
+
+/**
+ * Non-following metadata for an absolute path, using only `lstat` on the final segment (ancestors
+ * are resolved by the OS, like the old `lstatSync` probe). Read-only decision helper.
+ */
+export function statAbsolutePathNoFollow(absPath: string, label: string): ReadResult<BoundaryDirEntry> {
+  let info: ReturnType<typeof lstatSync>
+  try {
+    info = lstatSync(absPath, { throwIfNoEntry: false })
+  } catch (error) {
+    return unreadable(`cannot inspect ${label}: ${reasonOf(error)}`)
+  }
+  if (info === undefined) return ABSENT
+  return ok({
+    name: basename(absPath),
+    kind: info.isSymbolicLink() ? 'symlink' : info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'other',
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+    birthtimeMs: info.birthtimeMs,
+    mode: info.mode & 0o777,
+  })
 }
 
 /**

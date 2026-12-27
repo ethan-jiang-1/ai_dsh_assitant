@@ -16,13 +16,18 @@
  * @module src/core/knowledge/index-engine
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, openSync, closeSync, readSync, statSync } from 'node:fs'
-import { basename, dirname, extname, relative, resolve } from 'node:path'
+import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { tokenizeLexical, tokenizeLexicalStream } from '../brain/recall.ts'
 import { isInsideDir } from '../ifc/paths.ts'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import {
+  SafeBoundaryFs,
+  ensureWorkspaceDirectory,
+  openFileParentBoundary,
+  statAbsolutePathNoFollow,
+} from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
+import { describeFailure } from '../safety/result.ts'
 import { extractDocumentLines, type DocumentLinesResult } from '../verify/document-reader.ts'
 import { fileTrustForCollection, walkKnowledgeDirectoryTree, type ResolvedKnowledgeCollection } from './catalog.ts'
 import type { KnowledgeSearchHit } from '../types.ts'
@@ -34,31 +39,21 @@ export const CABINET_KB_SQLITE_APPLICATION_ID = 0x4341424B
 export const CABINET_KB_SQLITE_SCHEMA_VERSION = 5
 
 const MAX_HASH_BYTES = 16 * 1024 * 1024
-const HASH_CHUNK_BYTES = 64 * 1024
 
 function hashFileBoundedSync(filePath: string): string | undefined {
-  let fd: number | undefined
   try {
-    const st = statSync(filePath)
-    if (!st.isFile() || st.size > MAX_HASH_BYTES) return undefined
-    fd = openSync(filePath, 'r')
-    const hash = createHash('sha256')
-    const buf = Buffer.allocUnsafe(HASH_CHUNK_BYTES)
-    let total = 0
-    while (total <= MAX_HASH_BYTES) {
-      const read = readSync(fd, buf, 0, HASH_CHUNK_BYTES, null)
-      if (read <= 0) break
-      total += read
-      if (total > MAX_HASH_BYTES) return undefined
-      hash.update(buf.subarray(0, read))
-    }
-    return hash.digest('hex')
+    const opened = openFileParentBoundary(filePath, 'knowledge index source')
+    // fail-open-ok: read-only hash; unusable source yields no hash | owner: cabinet-core | approver: arch | expires: 2027-06-30
+    if (opened.kind !== 'ok') return undefined
+    const st = opened.value.boundary.statRegularFile(opened.value.rel)
+    // fail-open-ok: read-only hash; non-regular/large source yields no hash | owner: cabinet-core | approver: arch | expires: 2027-06-30
+    if (st.kind !== 'ok' || st.value.size > MAX_HASH_BYTES) return undefined
+    const bytes = opened.value.boundary.readBytes(opened.value.rel, { maxBytes: MAX_HASH_BYTES })
+    // fail-open-ok: read-only hash; unreadable source bytes yield no hash | owner: cabinet-core | approver: arch | expires: 2027-06-30
+    if (bytes.kind !== 'ok') return undefined
+    return createHash('sha256').update(bytes.value).digest('hex')
   } catch {
     return undefined
-  } finally {
-    if (fd !== undefined) {
-      try { closeSync(fd) } catch { /* ignore */ }
-    }
   }
 }
 
@@ -152,7 +147,6 @@ interface DiscoveredFile {
 }
 
 function collectFilesForCollection(collection: ResolvedKnowledgeCollection): readonly DiscoveredFile[] {
-  if (!existsSync(collection.rootPath)) return []
   const files: DiscoveredFile[] = []
   walkKnowledgeDirectoryTree(collection.rootPath, {
     sortEntries: true,
@@ -437,12 +431,10 @@ function locateBestSnippet(
 }
 
 function createOwnerOnlyFile(filePath: string): void {
-  try {
-    const fd = openSync(filePath, 'wx', 0o600)
-    closeSync(fd)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
-  }
+  const opened = openFileParentBoundary(filePath, 'knowledge index')
+  if (opened.kind !== 'ok') throw new Error(describeFailure(opened) ?? `cannot open knowledge index directory for ${filePath}`)
+  const created = opened.value.boundary.createExclusive(opened.value.rel, 0o600)
+  if (created.kind !== 'ok') throw new Error(describeFailure(created) ?? `cannot create knowledge index ${filePath}`)
 }
 
 function removeDbFiles(dbPath: string): void {
@@ -500,8 +492,9 @@ export class CabinetKnowledgeIndex {
 
     const tryInit = (): DatabaseSync => {
       if (this.dbPath !== ':memory:') {
-        mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 })
-        createOwnerOnlyFile(this.dbPath)
+        const ensured = ensureWorkspaceDirectory(dirname(this.dbPath), 0o700)
+        if (ensured.kind !== 'ok') throw new Error(describeFailure(ensured) ?? `cannot prepare knowledge index directory for ${this.dbPath}`)
+        createOwnerOnlyFile(join(ensured.value, basename(this.dbPath)))
       }
       const db = new DatabaseSyncCtor(this.dbPath)
       try {
@@ -782,7 +775,7 @@ export class CabinetKnowledgeIndex {
     if (files.length === 0) {
       // BUG-976: when scoped collections become empty, still purge stale rows if the DB already
       // exists or is open — without eagerly creating a brand-new DB for never-indexed workspaces.
-      if (this.db !== undefined || (this.dbPath !== ':memory:' && existsSync(this.dbPath))) {
+      if (this.db !== undefined || (this.dbPath !== ':memory:' && statAbsolutePathNoFollow(this.dbPath, 'knowledge index').kind === 'ok')) {
         const existingDb = await this.openDb()
         if (existingDb !== undefined) {
           try {

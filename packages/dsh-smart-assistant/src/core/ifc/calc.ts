@@ -32,10 +32,11 @@
  *
  * @module src/core/ifc/calc
  */
-import { lstatSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_threads'
 import { discoverKnowledgeDirectory, matchKnowledgeCollectionPath } from '../knowledge/catalog.ts'
+import { openFileParentBoundary, statAbsolutePathNoFollow } from '../safety/fs.ts'
+import { describeFailure } from '../safety/result.ts'
 import { matchesCredentialPath } from './guard.ts'
 import { findSymlinkBelowRoot, isInsideDir, resolveCanonicalSync } from './paths.ts'
 
@@ -545,8 +546,12 @@ export function runOfflineCalc(
     // Reject symlinks unconditionally BEFORE resolving canonical targets (BUG-284/BUG-694/BUG-965).
     // Walk every allowed canonical root (plus canonical `cwd`) so a cross-root symlink such as
     // `deskDir/link -> authDir/secret.txt` can never bypass the lexical symlink check.
-    if (lstatSync(rawTarget, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+    const rawStat = statAbsolutePathNoFollow(rawTarget, 'calculation target')
+    if (rawStat.kind === 'ok' && rawStat.value.kind === 'symlink') {
       throw new Error(`calculation target must be a regular non-symlink file: ${relPath}`)
+    }
+    if (rawStat.kind !== 'ok' && rawStat.kind !== 'absent') {
+      throw new Error(describeFailure(rawStat) ?? `cannot inspect calculation target: ${relPath}`)
     }
     const walkRoots = [...new Set([...canonicalRoots, resolveCanonicalSync(cwd, cwd)])]
     for (const walkRoot of walkRoots) {
@@ -609,14 +614,18 @@ export function runOfflineCalc(
         throw new Error(guardDeny)
       }
     }
-    const st = lstatSync(canonical)
-    if (!st.isFile()) {
+    const opened = openFileParentBoundary(canonical, 'calculation target')
+    if (opened.kind !== 'ok') throw new Error(describeFailure(opened) ?? `calculation target is unavailable: ${relPath}`)
+    const st = opened.value.boundary.statEntry(opened.value.rel)
+    if (st.kind !== 'ok' || st.value.kind !== 'file') {
       throw new Error(`calculation target must be a regular non-symlink file: ${relPath}`)
     }
-    if (st.size > MAX_READ_BYTES) {
+    if (st.value.size > MAX_READ_BYTES) {
       throw new Error(`file exceeds ${MAX_READ_BYTES} byte calculation read limit: ${relPath}`)
     }
-    const content = readFileSync(canonical, 'utf8')
+    const read = opened.value.boundary.readText(opened.value.rel)
+    if (read.kind !== 'ok') throw new Error(describeFailure(read) ?? `cannot read calculation target: ${relPath}`)
+    const content = read.value
     if (Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) {
       throw new Error(`file exceeds ${MAX_READ_BYTES} byte calculation read limit: ${relPath}`)
     }

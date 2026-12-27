@@ -7,8 +7,15 @@
  * @module dsh-smart-assistant/host/inbox-watcher
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, watch, type FSWatcher } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
+import {
+  SafeBoundaryFs,
+  asRelativePath,
+  describeFailure,
+  ensureWorkspaceDirectory,
+  readValueOrUndefined,
+  type BoundaryWatcher,
+} from '../core/index.ts'
 
 export type InboxArrivalStatus = 'new' | 'dispatched' | 'dismissed'
 
@@ -45,23 +52,21 @@ export function inspectValidInboxFile(
   fileName: string,
 ): { readonly ok: true; readonly sizeBytes: number } | { readonly ok: false } {
   if (isIgnoredInboxName(fileName)) return { ok: false }
-  const full = join(inboxDir, fileName)
-  if (!existsSync(full)) return { ok: false }
-  let st
-  try {
-    st = lstatSync(full)
-  } catch {
-    return { ok: false }
-  }
-  if (st.isSymbolicLink() || !st.isFile() || st.size <= 0) return { ok: false }
-  return { ok: true, sizeBytes: st.size }
+  const opened = SafeBoundaryFs.open({ root: inboxDir, label: 'inbox directory' })
+  if (opened.kind !== 'ok') return { ok: false }
+  const rel = asRelativePath(fileName)
+  if (rel.kind !== 'ok') return { ok: false }
+  const st = opened.value.statEntry(rel.value)
+  if (st.kind !== 'ok') return { ok: false }
+  if (st.value.kind !== 'file' || st.value.size <= 0) return { ok: false }
+  return { ok: true, sizeBytes: st.value.size }
 }
 
 export class DeskInboxWatcher {
   private deskDir: string
   private readonly debounceMs: number
   private readonly onWarn: ((msg: string) => void) | undefined
-  private watcher: FSWatcher | undefined
+  private watcher: BoundaryWatcher | undefined
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly seenFingerprints = new Set<string>()
   private readonly arrivals = new Map<string, InboxArrival>()
@@ -92,9 +97,15 @@ export class DeskInboxWatcher {
    */
   getIgnoredInboxFiles(): readonly string[] {
     try {
-      return readdirSync(join(this.deskDir, 'inbox'), { withFileTypes: true })
-        .filter(e => e.isFile() && isUnsupportedInboxName(e.name))
-        .map(e => e.name)
+      const opened = readValueOrUndefined(SafeBoundaryFs.open({ root: this.deskDir, label: 'desk directory' }))
+      if (opened === undefined) return []
+      const rel = asRelativePath('inbox')
+      if (rel.kind !== 'ok') throw new Error(rel.reason)
+      const listed = readValueOrUndefined(opened.listEntries(rel.value))
+      if (listed === undefined) return []
+      return listed
+        .filter(entry => entry.kind === 'file' && isUnsupportedInboxName(entry.name))
+        .map(entry => entry.name)
         .slice(0, 20)
     } catch { return [] }
   }
@@ -138,11 +149,24 @@ export class DeskInboxWatcher {
   scanNow(markAsInitialBaseline = false): void {
     if (this.disposed) return
     const inboxDir = this.watchedDir
-    if (!existsSync(inboxDir)) return
     try {
+      const opened = SafeBoundaryFs.open({ root: this.deskDir, label: 'desk directory' })
+      if (opened.kind !== 'ok') return
+      const inboxRel = asRelativePath('inbox')
+      if (inboxRel.kind !== 'ok') return
+      let listed = opened.value.listEntries(inboxRel.value)
+      if (listed.kind === 'escaped') {
+        // BUG-905: a symlinked inbox is not silently empty; record its files so the route's
+        // canonical containment fence can answer with the explicit 403 inbox_escaped.
+        const inboxBoundary = SafeBoundaryFs.open({ root: inboxDir, label: 'inbox directory' })
+        if (inboxBoundary.kind !== 'ok') return
+        listed = inboxBoundary.value.listEntries()
+      }
+      if (listed.kind === 'absent') return
+      if (listed.kind !== 'ok') throw new Error(describeFailure(listed) ?? `cannot list inbox ${inboxDir}`)
       const liveNames = new Set<string>()
-      for (const entry of readdirSync(inboxDir, { withFileTypes: true })) {
-        if (!entry.isFile() || isIgnoredInboxName(entry.name)) continue
+      for (const entry of listed.value) {
+        if (entry.kind !== 'file' || isIgnoredInboxName(entry.name)) continue
         const check = inspectValidInboxFile(inboxDir, entry.name)
         if (!check.ok) continue
         liveNames.add(entry.name)
@@ -193,10 +217,9 @@ export class DeskInboxWatcher {
   private bindWatcher(seedBaseline: boolean): void {
     if (this.disposed) return
     const inboxDir = this.watchedDir
-    try {
-      mkdirSync(inboxDir, { recursive: true })
-    } catch (err) {
-      this.onWarn?.(`inbox-watcher: could not create ${inboxDir}: ${err instanceof Error ? err.message : String(err)}`)
+    const ensured = ensureWorkspaceDirectory(inboxDir)
+    if (ensured.kind !== 'ok') {
+      this.onWarn?.(`inbox-watcher: could not create ${inboxDir}: ${describeFailure(ensured) ?? ensured.kind}`)
       return
     }
     if (seedBaseline) {
@@ -204,7 +227,14 @@ export class DeskInboxWatcher {
       this.scanNow(true)
     }
     try {
-      const w = watch(inboxDir, (_eventType, rawName) => {
+      const opened = SafeBoundaryFs.open({ root: this.deskDir, label: 'desk directory' })
+      if (opened.kind !== 'ok') {
+        this.onWarn?.(`inbox-watcher: watch unavailable for ${inboxDir}: ${describeFailure(opened) ?? opened.kind}`)
+        return
+      }
+      const inboxRel = asRelativePath('inbox')
+      if (inboxRel.kind !== 'ok') return
+      const watched = opened.value.watchDirectory(inboxRel.value, (_eventType, rawName) => {
         if (this.disposed || typeof rawName !== 'string' || isIgnoredInboxName(rawName)) return
         const prev = this.timers.get(rawName)
         if (prev !== undefined) clearTimeout(prev)
@@ -215,6 +245,11 @@ export class DeskInboxWatcher {
         if (typeof timer.unref === 'function') timer.unref()
         this.timers.set(rawName, timer)
       })
+      if (watched.kind !== 'ok') {
+        this.onWarn?.(`inbox-watcher: watch unavailable for ${inboxDir}: ${describeFailure(watched) ?? watched.kind}`)
+        return
+      }
+      const w = watched.value
       w.on('error', (err) => {
         this.onWarn?.(`inbox-watcher: watch error on ${inboxDir}: ${err.message}`)
         if (this.watcher === w) {
@@ -237,14 +272,13 @@ export class DeskInboxWatcher {
       }
       return
     }
-    const full = join(this.watchedDir, fileName)
-    let st
-    try {
-      st = lstatSync(full)
-    } catch {
-      return
-    }
-    const fingerprint = `${fileName}:${st.size}:${Math.floor(st.mtimeMs)}`
+    const opened = SafeBoundaryFs.open({ root: this.watchedDir, label: 'inbox directory' })
+    if (opened.kind !== 'ok') return
+    const rel = asRelativePath(fileName)
+    if (rel.kind !== 'ok') return
+    const st = opened.value.statEntry(rel.value)
+    if (st.kind !== 'ok') return
+    const fingerprint = `${fileName}:${st.value.size}:${Math.floor(st.value.mtimeMs)}`
     if (this.seenFingerprints.has(fingerprint)) return
     this.seenFingerprints.add(fingerprint)
     if (baselineOnly) return
@@ -264,7 +298,7 @@ export class DeskInboxWatcher {
       id,
       fileName,
       relativePath,
-      sizeBytes: st.size,
+      sizeBytes: st.value.size,
       detectedAt: new Date().toISOString(),
       status: 'new',
     })

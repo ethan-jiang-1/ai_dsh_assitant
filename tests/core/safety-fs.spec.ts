@@ -12,6 +12,7 @@ import {
   asRelativePath,
   assertNever,
   describeFailure,
+  ensureWorkspaceDirectory,
   isOk,
   isRecord,
   openRealDirectoryBoundary,
@@ -19,6 +20,7 @@ import {
   parseYamlDocument,
   readValueOrAbsent,
   readValueOrUndefined,
+  statAbsolutePathNoFollow,
   statBoundaryPath,
   underRoot,
   type HomeRootPath,
@@ -245,5 +247,27 @@ describe('cabinet-core SafeBoundaryFs', () => {
     expect(Array.from(readFileSync(join(root, 'dir', 'data.bin')))).toEqual([0, 1, 2, 255])
     expect(statSync(join(root, 'dir', 'data.bin')).mode & 0o777).toBe(0o640)
     expect(expectKind(fs.writeBytesSync(relative('link/escape.bin'), new Uint8Array([1])), 'escaped').kind).toBe('escaped')
+  })
+
+  it('creates exclusive files, watches directories, and stats absolute paths without following symlinks', () => {
+    const root = temp('safety-watch-')
+    const outside = temp('safety-watch-out-')
+    writeFileSync(join(outside, 'secret.txt'), 'x', 'utf8')
+    symlinkSync(outside, join(root, 'link'))
+    mkdirSync(join(root, 'watchdir'))
+    const fs = openRoot(root)
+    expect(fs.createExclusive(relative('owner-only.txt'))).toEqual({ kind: 'ok', value: true })
+    expect(fs.createExclusive(relative('owner-only.txt'))).toEqual({ kind: 'ok', value: false })
+    expect(statSync(join(root, 'owner-only.txt')).mode & 0o777).toBe(0o600)
+    const watcher = expectKind(fs.watchDirectory(relative('watchdir'), () => {}), 'ok')
+    watcher.value.close()
+    expect(expectKind(fs.watchDirectory(relative('link'), () => {}), 'escaped').kind).toBe('escaped')
+    expect(fs.watchDirectory(relative('missing'), () => {})).toEqual(ABSENT)
+    expect(expectKind(statAbsolutePathNoFollow(join(root, 'link'), 'probe'), 'ok').value.kind).toBe('symlink')
+    expect(expectKind(statAbsolutePathNoFollow(join(root, 'owner-only.txt'), 'probe'), 'ok').value.kind).toBe('file')
+    expect(statAbsolutePathNoFollow(join(root, 'nope'), 'probe')).toEqual(ABSENT)
+    const privateDir = ensureWorkspaceDirectory(join(root, 'private'), 0o700)
+    expect(expectKind(privateDir, 'ok').value).toBe(join(root, 'private'))
+    expect(statSync(join(root, 'private')).mode & 0o777).toBe(0o700)
   })
 })
