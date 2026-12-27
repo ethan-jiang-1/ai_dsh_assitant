@@ -407,10 +407,12 @@ export function parseSkillFrontmatterMeta(raw: string): SkillFrontmatterMeta | u
 export function resolveSkillMetadataFile(fs: SafeBoundaryFs, entry: BoundaryDirEntry): RelativePath | undefined {
   if (entry.kind === 'directory') {
     const candidate = asRelativePath(`${entry.name}/SKILL.md`)
+    // fail-open-ok: optional metadata scan skips absent/unreadable skill files | owner: cabinet-core | approver: arch | expires: 2027-06-30
     return candidate.kind === 'ok' && fs.resolveRegularFile(candidate.value).kind === 'ok' ? candidate.value : undefined
   }
   if (entry.kind === 'file' && entry.name.endsWith('.md')) {
     const candidate = asRelativePath(entry.name)
+    // fail-open-ok: optional metadata scan skips absent/unreadable skill files | owner: cabinet-core | approver: arch | expires: 2027-06-30
     return candidate.kind === 'ok' ? candidate.value : undefined
   }
   return undefined
