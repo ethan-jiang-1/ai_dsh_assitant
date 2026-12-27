@@ -1,11 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Smart Assistant">
-  <!-- The same mark the sidebar and the blank-session hero draw (src/client/board/brand-and-home.tsx):
-       the octopus steward on the teal tile — many arms, one keeper. Kept as a static file so the
-       DSH Plugins page and the market index can show it without evaluating plugin code. -->
-  <rect width="64" height="64" rx="14" fill="#0f766e"/>
-  <circle cx="32" cy="24" r="13" fill="#ffffff"/>
-  <circle cx="27" cy="23" r="2.2" fill="#0f766e"/>
-  <circle cx="37" cy="23" r="2.2" fill="#0f766e"/>
-  <path d="M21 31q-6 6-9 9M27 35q-3 9-8 12M37 35q3 9 8 12M43 31q6 6 9 9M32 37q0 7-2 12"
-        stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="私人幕僚台 · Executive Cabinet">
+  <!-- Unified blue minimalist dossier emblem matching CabinetBrandMark (src/client/board/brand-and-home.tsx).
+       Pure geometric shapes with zero text, scripts, or external assets so the DSH Plugins page and index stay fast and theme-safe. -->
+  <defs>
+    <linearGradient id="cabinet-tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#cabinet-tile)"/>
+  <path d="M19 22h26M19 32h17M19 42h26" stroke="#ffffff" stroke-width="5.2" stroke-linecap="round" fill="none"/>
+  <circle cx="43.5" cy="32" r="3.6" fill="#ffffff"/>
 </svg>

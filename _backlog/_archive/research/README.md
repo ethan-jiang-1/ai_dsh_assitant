@@ -4,6 +4,7 @@ V2 纪元已定性且无活跃消费者的研究专题归档索引（L0 热窗�
 
 | 名头 | 结论摘要 | 归档日期 |
 |---|---|---|
+| [261227-dsh-plugin-readme-and-brand-showcase](261227-dsh-plugin-readme-and-brand-showcase/README.md) | DSH 插件与开源 AI 桌面项目的五类根部 README 风格样板（A–E 独立 MD）与 7 条生态共性底线（可跨仓复用）；本仓选定「A 为骨 + C 为魂 + B 补安装防坑」纯中文门面方案并随消费者卡结案归档 | 2026-12-28 |
 | [261227-prose-hygiene-and-agent-control-schools](261227-prose-hygiene-and-agent-control-schools/README.md) | 三面散文卫生、五大控制流派对标与 EVOI 三轨验证（含双路独立红蓝对抗 + 3 项收官只读探针）：证实 `src/` 注释健康、`fail-open-ok` 为正当摩擦，定位并推动修复 `checks/eval/` 3 处尺子缺陷与根 `AGENTS.md`/账本漂移；S1–S3 全量落地并沉淀 4 项负知识正本后随收口卡归档 | 2026-12-27 |
 | [261227-ui-e2e-exploration](261227-ui-e2e-exploration/README.md) | UI E2E Story Charter 探索：9 条 charter 发现 20 张 P1 + 1 张 P2 真缺陷，全部修复归档；21 张卡确定性回归 + J1–J12 12/12 / walk:dirty green；工具评估结论为不新增框架/门，沿用 DSH 原生与隔离 e2e home 薄封装 | 2026-12-27 |
 | [261226-deep-modules-and-layout](261226-deep-modules-and-layout/README.md) | 对照 `02-deep-modules-and-layout`：机械入口边界对账、测试 11 条深插清零、value 图 0 环、12 热点巡检 0 候选、Design It Twice 三案后维持两 barrel；P1 测试入口收紧 + Gate 01 扩 tests + `gate-01-测试深插核心子目录` 永久探针（mutation 33/34→34/34）落地 | 2026-12-26 |

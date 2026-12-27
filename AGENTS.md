@@ -35,6 +35,7 @@
 | [`probes/`](probes/README.md) | 浏览器 preflight 与 CDP 取证（`probes/cdp/`） | 浏览器预检与取证动这里 |
 | [`tools/`](tools/README.md) | 隔离开发启动（`dev/`）、路径生成（`build/`）、维护（`maintenance/`）、导出发布（`release/`） | 启动与发布脚本动这里 |
 | [`vendor/`](vendor/README.md) | 钉住外部源码 `vendor/dsh/`（submodule，只读） | **绝对禁碰（见硬规则 1）** |
+| `assets/` | 对外 README 品牌横幅与脱敏产品截图（单文件 `< 1 MiB`） | 对外视觉资产动这里 |
 | `_dist/` | `pnpm export-dist` 产出（tarball 忽略，跟踪《安装手册》） | 由脚本生成，不手改 |
 | `.agents/skills/` | 开发用 Skill 根 | 开发技能动这里 |
 

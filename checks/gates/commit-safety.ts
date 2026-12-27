@@ -69,6 +69,7 @@ export function trackedDataPaths(tracked: readonly string[]): string[] {
 export const ROOT_DIRECTORY_OWNERS: Readonly<Record<string, string>> = {
   '.agents': 'development skills',
   '.github': 'CI workflows',
+  assets: 'public README brand banners and sanitized product screenshots',
   _backlog: 'issue, bug, research and method ledgers plus the trigger index',
   _dist: 'release export output (install manual tracked, tarballs ignored)',
   checks: 'mechanical gates, test runner, eval and release verification',

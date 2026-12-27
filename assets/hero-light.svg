@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="228" viewBox="0 0 960 228" role="img" aria-label="私人幕僚台 · Executive Cabinet">
+  <defs>
+    <linearGradient id="bg-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#eff6ff"/>
+    </linearGradient>
+    <linearGradient id="accent-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="40%" stop-color="#7c3aed"/>
+      <stop offset="72%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="tile-blue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <clipPath id="card-clip">
+      <rect x="0.5" y="0.5" width="959" height="227" rx="20"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#card-clip)">
+    <rect x="0" y="0" width="960" height="228" fill="url(#bg-light)"/>
+    <rect x="0" y="0" width="960" height="5" fill="url(#accent-bar)"/>
+    <circle cx="885" cy="40" r="140" fill="#2563eb" opacity="0.045"/>
+    <circle cx="70" cy="215" r="110" fill="#7c3aed" opacity="0.035"/>
+  </g>
+  <rect x="0.5" y="0.5" width="959" height="227" rx="20" fill="none" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Brand Emblem (aligned with packages/dsh-smart-assistant/icon.svg) -->
+  <g transform="translate(52, 46)">
+    <rect x="0" y="0" width="76" height="76" rx="20" fill="url(#tile-blue)"/>
+    <path d="M21 25h34M21 38h22M21 51h34" stroke="#ffffff" stroke-width="6.2" stroke-linecap="round" fill="none"/>
+    <circle cx="51.5" cy="38" r="4.2" fill="#ffffff"/>
+  </g>
+
+  <!-- Title & Badges -->
+  <text x="150" y="81" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', sans-serif" font-size="38" font-weight="700" fill="#0f172a" letter-spacing="0.5">私人幕僚台</text>
+
+  <g transform="translate(362, 54)">
+    <rect x="0" y="0" width="150" height="28" rx="14" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+    <text x="75" y="18.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="600" fill="#1d4ed8">Executive Cabinet</text>
+  </g>
+
+  <g transform="translate(522, 54)">
+    <rect x="0" y="0" width="160" height="28" rx="14" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1"/>
+    <text x="80" y="18.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#475569">dsh-smart-assistant</text>
+  </g>
+
+  <!-- Tagline -->
+  <text x="150" y="114" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', sans-serif" font-size="16" font-weight="400" fill="#475569">基于 DeepSeek Harness 的可配置桌面个人幕僚团 · 规矩硬守、席位可配 · Overlay, not a fork</text>
+
+  <!-- Divider -->
+  <line x1="52" y1="146" x2="908" y2="146" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- 4 Seat Pills (real executive-cabinet pack colors) -->
+  <g transform="translate(52, 166)">
+    <rect x="0" y="0" width="204" height="36" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+    <circle cx="18" cy="18" r="5" fill="#2563eb"/>
+    <text x="31" y="22.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="13" font-weight="500" fill="#1e293b">首 · 私人主理人（统筹）</text>
+  </g>
+
+  <g transform="translate(269, 166)">
+    <rect x="0" y="0" width="204" height="36" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+    <circle cx="18" cy="18" r="5" fill="#7c3aed"/>
+    <text x="31" y="22.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="13" font-weight="500" fill="#1e293b">秘 · 机要秘书（承诺日程）</text>
+  </g>
+
+  <g transform="translate(486, 166)">
+    <rect x="0" y="0" width="204" height="36" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+    <circle cx="18" cy="18" r="5" fill="#059669"/>
+    <text x="31" y="22.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="13" font-weight="500" fill="#1e293b">研 · 调研情报（外联隔离）</text>
+  </g>
+
+  <g transform="translate(703, 166)">
+    <rect x="0" y="0" width="205" height="36" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+    <circle cx="18" cy="18" r="5" fill="#d97706"/>
+    <text x="31" y="22.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif" font-size="13" font-weight="500" fill="#1e293b">财 · 财务核算（断网复算）</text>
+  </g>
+</svg>
