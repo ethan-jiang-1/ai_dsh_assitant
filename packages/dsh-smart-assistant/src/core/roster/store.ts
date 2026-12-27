@@ -7,8 +7,7 @@
  *
  * @module src/core/roster/store
  */
-import { existsSync } from 'node:fs'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
 import {
   credentialSegmentOf,
@@ -18,7 +17,7 @@ import {
   type ExternalRootBoundaries,
 } from '../ifc/paths.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { SafeBoundaryFs, statBoundaryPath } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, readValueOrUndefined, type ReadResult } from '../safety/result.ts'
 import { restrictableNativeToolsForPreset, validateSeatCapabilities } from './capabilities.ts'
@@ -105,7 +104,15 @@ function unknownKeys(record: Record<string, unknown>, allowed: ReadonlySet<strin
 }
 
 function canonicalizeExistingPath(value: string): string {
-  try { return existsSync(value) ? resolveCanonicalSync(value, value) : value } catch { return value }
+  try {
+    const boundary = SafeBoundaryFs.open({ root: dirname(value), label: 'authorized directory parent' })
+    if (boundary.kind !== 'ok') return value
+    const rel = asRelativePath(basename(value))
+    if (rel.kind !== 'ok' || boundary.value.statEntry(rel.value).kind !== 'ok') return value
+    return resolveCanonicalSync(value, value)
+  } catch {
+    return value
+  }
 }
 
 function validateAuthorizedDirs(
@@ -757,11 +764,11 @@ export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirConte
 
   const warnings: string[] = []
   const warningCodes: ('agents_md' | 'git_repo')[] = []
-  if (existsSync(join(canonical, 'AGENTS.md'))) {
+  if (statBoundaryPath(join(canonical, 'AGENTS.md'), 'desk directory').kind === 'ok') {
     warningCodes.push('agents_md')
     warnings.push('Selected directory contains AGENTS.md — engineering repository instructions may bleed into executive advisors.')
   }
-  if (existsSync(join(canonical, '.git'))) {
+  if (statBoundaryPath(join(canonical, '.git'), 'desk directory').kind === 'ok') {
     warningCodes.push('git_repo')
     warnings.push('Selected directory is a Git repository (.git detected) — consider using a clean subfolder for executive desk work.')
   }

@@ -15,7 +15,7 @@
  */
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   checkHardGuardSync,
@@ -114,6 +114,17 @@ describe('authorizedDirs boundary seams (BUG-664)', () => {
       { dataDir: env.dataDir, dshHome: env.dshHome, userHome: env.userHome },
     )
     expect(res.kind).toBe('corrupt')
+
+    // A symlinked PARENT segment must canonicalize too (existsSync/realpath followed it before).
+    const parentLink = join(env.root, 'innocent-parent-link')
+    symlinkSync(dirname(env.userHome), parentLink)
+    const viaParent = join(parentLink, basename(env.userHome))
+    expect(validateSeatEntry(
+      seatRow(viaParent),
+      'advisors/research/seat.yaml',
+      undefined,
+      { dataDir: env.dataDir, dshHome: env.dshHome, userHome: env.userHome },
+    ).kind).toBe('corrupt')
   })
 
   it('makes the whole manifest load fail loud for a dirty seat.yaml instead of silently honouring it', () => {

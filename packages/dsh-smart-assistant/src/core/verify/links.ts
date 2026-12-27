@@ -11,8 +11,8 @@
  *
  * @module src/core/verify/links
  */
-import { existsSync, statSync } from 'node:fs'
 import { isInsideDir, resolveCanonicalSync } from '../ifc/paths.ts'
+import { statBoundaryPath } from '../safety/fs.ts'
 import {
   collectMarkdownLinkDefinitions,
   extractMarkdownLinks,
@@ -78,8 +78,9 @@ export function checkRelativeLinks(markdown: string, baseDir: string): { readonl
       const resolved = resolveCanonicalSync(target, root)
       // A link that leaves the bundle via `..` or symlink (or points to a directory) is not a shipped file (BUG-141, BUG-192).
       let isFile = false
-      if (isInsideDir(resolved, root) && existsSync(resolved)) {
-        try { isFile = statSync(resolved).isFile() } catch { isFile = false }
+      if (isInsideDir(resolved, root)) {
+        const targetStat = statBoundaryPath(resolved, 'relative link target')
+        isFile = targetStat.kind === 'ok' && targetStat.value.kind === 'file'
       }
       if (!isFile) {
         problems.push({ line: entry.lineNumber, label, target: raw, reason: 'missing' })

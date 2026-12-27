@@ -7,8 +7,8 @@
  *
  * @module src/core/brain/memory-guard
  */
-import { existsSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
+import { openFileParentBoundary } from '../safety/fs.ts'
 
 export const MEMORY_MAX_LINES = 200
 export const MEMORY_MAX_BYTES = 25 * 1024
@@ -128,11 +128,15 @@ export function checkMemoryToolMutationSync(
   if (toolName !== 'write' && toolName !== 'edit') return undefined
 
   let current = ''
-  if (existsSync(canonicalTargetPath)) {
-    try {
-      current = readFileSync(canonicalTargetPath, 'utf8')
-    } catch {
-      return undefined
+  const opened = openFileParentBoundary(canonicalTargetPath, 'memory target')
+  if (opened.kind === 'ok') {
+    const info = opened.value.boundary.statEntry(opened.value.rel)
+    if (info.kind === 'ok') {
+      if (info.value.kind !== 'file') return undefined
+      const read = opened.value.boundary.readText(opened.value.rel)
+      // fail-open-ok: preserve mutation-guard read-failure behaviour | owner: cabinet-core | approver: arch | expires: 2027-06-30
+      if (read.kind !== 'ok') return undefined
+      current = read.value
     }
   }
 

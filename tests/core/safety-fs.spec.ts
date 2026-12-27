@@ -19,6 +19,7 @@ import {
   parseYamlDocument,
   readValueOrAbsent,
   readValueOrUndefined,
+  statBoundaryPath,
   underRoot,
   type HomeRootPath,
   type ReadResult,
@@ -207,5 +208,25 @@ describe('cabinet-core SafeBoundaryFs', () => {
     expect(openRealDirectoryBoundary(join(root, 'linked-dir'), 'linked root').kind).toBe('escaped')
     expect(openRealDirectoryBoundary(join(root, 'missing'), 'missing root')).toEqual(ABSENT)
     expect(expectKind(openRealDirectoryBoundary(join(root, 'a.md'), 'file root'), 'unreadable').kind).toBe('unreadable')
+  })
+
+  it('stats single entries, reads bytes, and probes absolute paths without following symlinks', async () => {
+    const root = temp('safety-entry-')
+    const outside = temp('safety-entry-out-')
+    writeFileSync(join(root, 'note.txt'), 'hello', 'utf8')
+    symlinkSync(join(outside, 'secret.txt'), join(root, 'linked.txt'))
+    const fs = openRoot(root)
+    const entry = expectKind(fs.statEntry(relative('note.txt')), 'ok')
+    expect(entry.value.kind).toBe('file')
+    expect(entry.value.size).toBe(5)
+    expect(expectKind(fs.statEntry(relative('linked.txt')), 'ok').value.kind).toBe('symlink')
+    expect(fs.statEntry(relative('missing.txt'))).toEqual(ABSENT)
+    expect(expectKind(fs.statEntry(relative('note.txt/child')), 'unreadable').kind).toBe('unreadable')
+    expect(expectKind(fs.readBytes(relative('note.txt')), 'ok').value.toString('utf8')).toBe('hello')
+    expect(expectKind(fs.readBytes(relative('note.txt'), { maxBytes: 4 }), 'unreadable').kind).toBe('unreadable')
+    expect(expectKind(await fs.readTextAsync(relative('note.txt')), 'ok').value).toBe('hello')
+    expect(expectKind(statBoundaryPath(join(root, 'note.txt'), 'probe'), 'ok').value.kind).toBe('file')
+    expect(expectKind(statBoundaryPath(join(root, 'linked.txt'), 'probe'), 'ok').value.kind).toBe('symlink')
+    expect(statBoundaryPath(join(root, 'missing.txt'), 'probe')).toEqual(ABSENT)
   })
 })

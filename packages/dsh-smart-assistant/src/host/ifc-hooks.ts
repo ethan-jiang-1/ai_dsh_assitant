@@ -16,7 +16,6 @@
  */
 import { createHash } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
-import { existsSync, lstatSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -44,6 +43,7 @@ import {
   resolveCanonicalSync,
   scanUnkeyedPathCandidates,
   serializeCircuitArgsKey,
+  statBoundaryPath,
   toSsrfCheckCandidate,
   DISPATCH_RESULT_SOURCE_KIND,
   MCP_RESOURCE_TOOLS,
@@ -148,18 +148,10 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     // BUG-287: when `verify_deliverable` receives a directory, also pre-check `<dir>/README.md` before execute resolves it.
     if (exec.name === 'verify_deliverable' && typeof rawArgs.file_path === 'string' && rawArgs.file_path.trim() !== '') {
       const dirCandidate = resolveCanonicalSync(expandTildePath(rawArgs.file_path, guardCtx.userHome), guardCtx.sessionCwd)
-      const isDir = (() => {
-        try { return lstatSync(dirCandidate).isDirectory() } catch { return false }
-      })()
-      if (isDir) {
+      const dirStat = statBoundaryPath(dirCandidate, 'verify deliverable directory')
+      if (dirStat.kind === 'ok' && dirStat.value.kind === 'directory') {
         const readmeCandidate = join(dirCandidate, 'README.md')
-        const hasReadme = (() => {
-          try {
-            return existsSync(readmeCandidate) || lstatSync(readmeCandidate, { throwIfNoEntry: false }) !== undefined
-          } catch {
-            return false
-          }
-        })()
+        const hasReadme = statBoundaryPath(readmeCandidate, 'verify deliverable README').kind === 'ok'
         if (hasReadme) {
           return checkHardGuardSync(guardCtx, exec.name, { ...rawArgs, file_path: readmeCandidate })
         }

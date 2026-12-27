@@ -9,9 +9,9 @@
  *
  * @module src/core/ifc/guard
  */
-import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { checkMemoryToolMutationSync } from '../brain/memory-guard.ts'
+import { statBoundaryPath } from '../safety/fs.ts'
 import {
   matchKnowledgeCollectionPath,
   resolveSeatKnowledgeCollections,
@@ -241,6 +241,11 @@ export function matchAuthorizedDir(
     }
   }
   return matched
+}
+
+/** Existence probe for a canonical path through its parent-directory boundary (no symlink following). */
+function guardPathExists(canonical: string): boolean {
+  return statBoundaryPath(canonical, 'hard-guard path probe').kind === 'ok'
 }
 
 /**
@@ -656,13 +661,13 @@ export function checkHardGuardSync(
       && !inside(canonical, dataDirCanonical)
       && !inside(canonical, deskDirCanonical)
       && matchedAuth === undefined
-      && !existsSync(canonical)
+      && !guardPathExists(canonical)
     ) {
       continue
     }
 
     // 5b. MCP browser file upload fence: only allow files explicitly inside deskDir or authorizedDirs
-    if (isBrowserMcp && (!unkeyed || isWrite || existsSync(canonical))) {
+    if (isBrowserMcp && (!unkeyed || isWrite || guardPathExists(canonical))) {
       const inAllowedUploadRoot =
         inside(canonical, deskDirCanonical)
         || matchedAuth !== undefined
@@ -722,7 +727,7 @@ export function checkHardGuardSync(
       // DENY above already ran for it independently of existence.
       // BUG-673: a not-yet-existing write target must not switch off the positive allowlist — the
       // previous `existsSync`-only gate let an unkeyed MCP write tool create files anywhere.
-      const allowlistApplies = !unkeyed || isWrite || existsSync(canonical)
+      const allowlistApplies = !unkeyed || isWrite || guardPathExists(canonical)
       const allowedExternal = controlPlane
         ? false
         : inside(canonical, deskDirCanonical)

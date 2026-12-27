@@ -13,10 +13,9 @@
  *
  * @module src/core/verify/citations
  */
-import { existsSync } from 'node:fs'
 import { extname, isAbsolute, join, relative } from 'node:path'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
-import { SafeBoundaryFs } from '../safety/fs.ts'
+import { SafeBoundaryFs, statBoundaryPath } from '../safety/fs.ts'
 import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { extractDocumentLines, isBinaryDocumentExtension } from './document-reader.ts'
 import {
@@ -192,7 +191,7 @@ export function resolveCitationWorkspacePath(workspace: string, filePath: string
   const valid = resolveCitationWorkspacePaths(workspace, filePath)
   // Prefer a candidate that actually exists (BUG-797/804: `%20` decodes to a real file; a literal
   // `%` filename also stays readable). Fall back to the first syntactically valid candidate.
-  return valid.find(path => existsSync(path)) ?? valid[0]
+  return valid.find(path => statBoundaryPath(path, 'citation candidate').kind === 'ok') ?? valid[0]
 }
 
 function normalizeSectionToken(raw: string): string {

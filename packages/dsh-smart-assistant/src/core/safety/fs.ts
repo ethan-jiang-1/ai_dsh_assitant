@@ -9,7 +9,11 @@
  * @module src/core/safety/fs
  */
 
-import { appendFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs'
+import {
+  appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync,
+  rmdirSync, rmSync, statSync,
+} from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { atomicWriteFile, atomicWriteFileSync, quarantineCorruptFile } from './atomic-write.ts'
 import { ABSENT, describeFailure, escaped, ok, unreadable, type ReadResult } from './result.ts'
@@ -179,6 +183,77 @@ export class SafeBoundaryFs {
       }
     }
     walk(undefined, 0)
+  }
+
+  /** Non-following stat of one entry inside the root; a final symlink is reported, never followed. */
+  statEntry(path: RelativePath): ReadResult<BoundaryDirEntry> {
+    const slash = path.lastIndexOf('/')
+    const name = slash === -1 ? path : path.slice(slash + 1)
+    let parentAbs = this.rootReal
+    if (slash !== -1) {
+      const parentRel = asRelativePath(path.slice(0, slash))
+      if (parentRel.kind !== 'ok') return parentRel
+      const parent = this.resolveInside(parentRel.value)
+      if (parent.kind !== 'ok') return parent
+      parentAbs = parent.value
+    }
+    let info: ReturnType<typeof lstatSync>
+    try {
+      info = lstatSync(join(parentAbs, name), { throwIfNoEntry: false })
+    } catch (error) {
+      return unreadable(`cannot stat ${path}: ${reasonOf(error)}`)
+    }
+    if (info === undefined) return ABSENT
+    return ok({
+      name,
+      kind: info.isSymbolicLink() ? 'symlink' : info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'other',
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+      birthtimeMs: info.birthtimeMs,
+    })
+  }
+
+  /** Read a regular file's raw bytes; `maxBytes` refuses files that are larger or grow past the cap. */
+  readBytes(path: RelativePath, options?: { readonly maxBytes?: number }): ReadResult<Buffer> {
+    const resolved = this.resolveRegularFile(path)
+    if (resolved.kind !== 'ok') return resolved
+    const maxBytes = options?.maxBytes
+    try {
+      if (maxBytes !== undefined && lstatSync(resolved.value).size > maxBytes) {
+        return unreadable(`${path} exceeds the ${String(maxBytes)} byte read limit`)
+      }
+      const chunks: Buffer[] = []
+      const fd = openSync(resolved.value, 'r')
+      let total = 0
+      try {
+        const buffer = Buffer.allocUnsafe(64 * 1024)
+        for (;;) {
+          const size = readSync(fd, buffer, 0, buffer.length, null)
+          if (size === 0) break
+          total += size
+          if (maxBytes !== undefined && total > maxBytes) {
+            return unreadable(`${path} grew beyond the ${String(maxBytes)} byte read limit`)
+          }
+          chunks.push(Buffer.from(buffer.subarray(0, size)))
+        }
+      } finally {
+        closeSync(fd)
+      }
+      return ok(Buffer.concat(chunks, total))
+    } catch (error) {
+      return unreadable(reasonOf(error))
+    }
+  }
+
+  /** Read a UTF-8 regular file asynchronously (optional AbortSignal for caller cancellation). */
+  async readTextAsync(path: RelativePath, options?: { readonly signal?: AbortSignal }): Promise<ReadResult<string>> {
+    const resolved = this.resolveRegularFile(path)
+    if (resolved.kind !== 'ok') return resolved
+    try {
+      return ok(await readFile(resolved.value, { encoding: 'utf8', signal: options?.signal }))
+    } catch (error) {
+      return unreadable(reasonOf(error))
+    }
   }
 
   /** Read a UTF-8 regular file inside the root. */
@@ -481,6 +556,16 @@ export function openFileParentBoundary(
   const opened = SafeBoundaryFs.open({ root: absParent, label })
   if (opened.kind !== 'ok') return opened
   return ok({ boundary: opened.value, rel: rel.value })
+}
+
+/**
+ * Non-following stat of an absolute path, resolved through its parent directory boundary.
+ * Missing parent → `ABSENT`; symlinked parent → `escaped`; non-directory parent → `unreadable`.
+ */
+export function statBoundaryPath(absPath: string, label: string): ReadResult<BoundaryDirEntry> {
+  const opened = openFileParentBoundary(absPath, label)
+  if (opened.kind !== 'ok') return opened
+  return opened.value.boundary.statEntry(opened.value.rel)
 }
 
 /**

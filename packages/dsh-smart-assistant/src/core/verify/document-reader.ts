@@ -15,9 +15,10 @@
  *
  * @module src/core/verify/document-reader
  */
-import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
+import { openFileParentBoundary } from '../safety/fs.ts'
+import { describeFailure } from '../safety/result.ts'
 
 export interface DocumentExtractOptions {
   readonly startLine?: number
@@ -532,14 +533,20 @@ export type DocumentLinesResult =
  * the shared 20 MB `InflateBudget`, without truncating at a preview line/char ceiling (BUG-371).
  */
 export function extractDocumentLines(canonicalPath: string): DocumentLinesResult {
-  if (!existsSync(canonicalPath)) {
+  const opened = openFileParentBoundary(canonicalPath, 'document path')
+  if (opened.kind !== 'ok') {
     return { ok: false, path: canonicalPath, format: 'unsupported', error: `File not found: ${canonicalPath}` }
   }
-  const st = statSync(canonicalPath)
-  if (!st.isFile()) {
+  const boundary = opened.value.boundary
+  const rel = opened.value.rel
+  const st = boundary.statEntry(rel)
+  if (st.kind !== 'ok') {
+    return { ok: false, path: canonicalPath, format: 'unsupported', error: `File not found: ${canonicalPath}` }
+  }
+  if (st.value.kind !== 'file') {
     return { ok: false, path: canonicalPath, format: 'unsupported', error: `Not a regular file: ${canonicalPath}` }
   }
-  if (st.size > MAX_FILE_BYTES) {
+  if (st.value.size > MAX_FILE_BYTES) {
     return { ok: false, path: canonicalPath, format: 'unsupported', error: `File exceeds ${MAX_FILE_BYTES} byte read_document limit` }
   }
 
@@ -547,18 +554,22 @@ export function extractDocumentLines(canonicalPath: string): DocumentLinesResult
   const budget = createInflateBudget()
 
   if (TEXT_EXTENSIONS.has(ext) || ext === '') {
+    const text = boundary.readText(rel)
+    if (text.kind !== 'ok') throw new Error(describeFailure(text) ?? `cannot read ${canonicalPath}`)
     return {
       ok: true,
       path: canonicalPath,
       format: 'text',
-      lines: readFileSync(canonicalPath, 'utf8').split(/\r?\n/),
+      lines: text.value.split(/\r?\n/),
       budgetExceeded: false,
     }
   }
   if (ext === '.docx' || ext === '.xlsx' || ext === '.pptx') {
     const format: 'docx' | 'xlsx' | 'pptx' = ext === '.docx' ? 'docx' : ext === '.xlsx' ? 'xlsx' : 'pptx'
     try {
-      const buf = readFileSync(canonicalPath)
+      const bytes = boundary.readBytes(rel)
+      if (bytes.kind !== 'ok') throw new Error(describeFailure(bytes) ?? `cannot read ${canonicalPath}`)
+      const buf = bytes.value
       const zipRes = ext === '.docx'
         ? extractDocxLines(buf, budget)
         : ext === '.xlsx'
@@ -595,7 +606,9 @@ export function extractDocumentLines(canonicalPath: string): DocumentLinesResult
   }
   if (ext === '.pdf') {
     try {
-      let lines = extractPdfLines(readFileSync(canonicalPath), budget)
+      const bytes = boundary.readBytes(rel)
+      if (bytes.kind !== 'ok') throw new Error(describeFailure(bytes) ?? `cannot read ${canonicalPath}`)
+      let lines = extractPdfLines(bytes.value, budget)
       if (lines.length === 0 && !budget.exceeded) {
         lines = ['[PDF contains no extractable plain text streams — may be scanned image or encrypted; ask principal to open in right-sidebar preview.]']
       }

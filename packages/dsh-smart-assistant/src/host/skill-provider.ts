@@ -19,12 +19,12 @@
  *
  * @module dsh-smart-assistant/host/skill-provider
  */
-import { lstatSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
+  describeFailure,
+  openFileParentBoundary,
   resolveEffectiveCapabilities,
   scanSkillDirectoryEntries,
   UNIVERSAL_BASELINE_SKILLS,
@@ -175,11 +175,22 @@ function buildSeatSkillProvider(
         throw new Error(`cabinet-seat-skills: missing skill locator for "${candidate.name}"`)
       }
       // BUG-701: re-check at read time that the locator is a regular file, not a symlink swapped in.
-      const st = lstatSync(filePath, { throwIfNoEntry: false })
-      if (st === undefined || st.isSymbolicLink() || !st.isFile()) {
+      const opened = openFileParentBoundary(filePath, 'skill file')
+      if (opened.kind !== 'ok') {
         throw new Error(`cabinet-seat-skills: refused symbolic-link or non-regular skill file for "${candidate.name}"`)
       }
-      const raw = await readFile(filePath, { encoding: 'utf8', signal: options.signal })
+      const st = opened.value.boundary.statEntry(opened.value.rel)
+      if (st.kind !== 'ok' || st.value.kind !== 'file') {
+        throw new Error(`cabinet-seat-skills: refused symbolic-link or non-regular skill file for "${candidate.name}"`)
+      }
+      const rawRead = await opened.value.boundary.readTextAsync(
+        opened.value.rel,
+        options.signal !== undefined ? { signal: options.signal } : undefined,
+      )
+      if (rawRead.kind !== 'ok') {
+        throw new Error(`cabinet-seat-skills: cannot read skill file for "${candidate.name}": ${describeFailure(rawRead) ?? rawRead.kind}`)
+      }
+      const raw = rawRead.value
       return {
         ...summary,
         content: stripFrontmatter(raw),
