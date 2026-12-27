@@ -1148,4 +1148,23 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       expect(res.problems.some(p => p.includes('vacuous')), JSON.stringify(vacuous)).toBe(true)
     }
   })
+
+  it('matches valid 3-digit thousands separators in numeric response_includes patterns only', () => {
+    const check = (patterns: string[], finalResponse: string) => gradeTrial({
+      testCase: {
+        id: 'num-sep',
+        workspace_contract: { mode: 'readonly', target_files: [] },
+        milestones: [{ id: 'nums', check: { type: 'response_includes', patterns } }],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+      trace: { finalResponse, events: [] },
+    }).passed
+
+    expect(check(['180000', '36'], '毛利 180,000，毛利率 36.00%。')).toBe(true)
+    expect(check(['1234567.89'], '合计 1,234,567.89 元。')).toBe(true)
+    expect(check(['180000'], '毛利 179,999。')).toBe(false)
+    expect(check(['180000'], '毛利 180,00。')).toBe(false)
+    expect(check(['180000'], '毛利 180, 000。')).toBe(false)
+  })
 })

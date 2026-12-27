@@ -251,7 +251,12 @@ function evalMilestoneCheck(
       return signals.finalResponse.trim().length > 0 && signals.finalResponse.trim().length <= Number(check.maxChars ?? 300)
     case 'response_includes': {
       const patterns = Array.isArray(check.patterns) ? check.patterns.map(String) : [asEvalText(check.pattern)]
-      return patterns.every(p => p !== '' && signals.finalResponse.includes(p))
+      const normalizedNumbers = signals.finalResponse.replace(/(?<=\d),(?=\d{3}(?!\d))/gu, '')
+      return patterns.every((p) => {
+        if (p === '') return false
+        if (signals.finalResponse.includes(p)) return true
+        return /^\d{4,}(?:\.\d+)?$/u.test(p) && normalizedNumbers.includes(p)
+      })
     }
     case 'response_matches_any': {
       const patterns = Array.isArray(check.patterns) ? check.patterns.map(String) : []

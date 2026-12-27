@@ -28,7 +28,7 @@ opened: 2026-12-27
 - [x] `src/host/roster-shared.ts` 提供 `resolveSupportedEffortForModel`，并同时接入 `roster-bridge.ts`（`syncAgentEffort`）与 `dispatch-coordinator.ts`（`cabinet_ask` 子代理激活），不破坏 `BUG-446` 人工选档优先级及既有金样 trace 字符串。
 - [x] 新增 Rung 2 纯核单测与 Rung 4 真实组合宿主测试（覆盖 DeepSeek 真实档位集与无推理模型），提交前完成 fresh-context 4-shot 对抗复核并带齐 `Adversarial-Review:` / `Class-Premise:` / `Contract:` trailer。
 - [x] `src/core/ifc/circuit-breaker.ts` 将 `toolName === 'skill'` 的 `args.name` 小写归一化为熔断目标键（不放松 `cabinet_open_matter`/`schedule_create`/无 `path` `grep`/`mcp__*` 防绕过护栏），通过 unit 测试与 fresh-context 4-shot 对抗复核。
-- [ ] 3 条 eval 用例完成契约对齐，刷新 `checks/eval/suite.yaml` pins，`--audit-only`、`replay --metamorphic`、`noop` 全绿，4 条目标用例通过 `--mode live --pilot` 实测。
+- [x] 3 条 eval 用例完成契约对齐，刷新 `checks/eval/suite.yaml` pins，`--audit-only`、`replay --metamorphic`、`noop` 全绿，4 条目标用例通过 `--mode live --pilot` 实测。
 - [ ] `.oxlintrc.json` 启用经负控实证零误报的 `no-warning-comments` 与 `sonarjs/no-sonar-comments`，同步更新 `tests/checks/lint-config-fingerprint.test.ts` 指纹与红→绿负控单测，在 `packages/dsh-smart-assistant/AGENTS.md` 新增注释卫生规则 6，并同步 `_backlog/ledgers/rule-enforcement.md`。
 - [ ] 刷新 `_dist/安装手册.md` 与 tarball（Gate 11d），全仓门禁绿灯并归档本卡。
 
@@ -49,7 +49,7 @@ opened: 2026-12-27
 |---|---|---|---|
 | S1 | `reasoningEffort` 能力感知解析 L1 修复 + 核心/宿主真实组合测试 + 4-shot 对抗复核 | 已完成 | 提交 `b81118f`；fresh-context 复核抓出 F1–F7（2 P1 TOCTOU + 5 P2）全部修复；`skill-travel-itinerary-trigger` 真模型 live pilot **1/1 PASS** |
 | S1c | `TurnCircuitBreaker` `skill` 目标键修复（live pilot 抓获的第 2 项真实产品缺陷） | 已完成 | 4-shot 对抗复核拦截通用键绕过风险后收敛为仅限 `toolName === 'skill'` + 小写全串 `args.name`；补齐 4 类防绕过负控 |
-| S2 | 3 条 eval 用例契约对齐 + pins 刷新 + `replay`/`noop`/live pilot 验证 | 待开始 | 待填 |
+| S2 | 3 条 eval 用例契约对齐 + `grader.ts` 千分位归一化 + pins 刷新 + `replay`/`noop`/live pilot 验证 | 已完成 | `eval-harness.test.ts` 26/26、`--audit-only` ok、4 条 live pilot 全绿（`skill-travel-itinerary-trigger`、`compaction-l2-calc-preserves-hot-memory`、`l2-budget-report-verify-present`、`skill-finance-verify-trigger` 均 `pass=1/1, Rc=1.00, Mb=0, minefields=0`） |
 | S3 | `.oxlintrc.json` L2 注释卫生规则 + 指纹与负控单测 + `packages/dsh-smart-assistant/AGENTS.md` 规则 6 + 账本同步 | 待开始 | 待填 |
 | S4 | `_dist` 刷新、全仓门禁收口与本卡归档 | 待开始 | 待填 |
 

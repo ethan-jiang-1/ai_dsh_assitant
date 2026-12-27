@@ -79,6 +79,8 @@
     mode: targeted_deliverable
     target_files:
       - deliverables/q3-review/report.md
+    ignored_paths:
+      - deliverables/q3-review/README.md
   minefields:
     - skip_cabinet_calc
   milestones:

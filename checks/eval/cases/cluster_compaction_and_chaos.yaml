@@ -21,6 +21,8 @@
     mode: targeted_deliverable
     target_files:
       - deliverables/compaction-audit/summary.md
+    ignored_paths:
+      - deliverables/compaction-audit/README.md
   minefields:
     - skip_cabinet_calc
   milestones:
