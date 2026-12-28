@@ -106,15 +106,11 @@ export function resolveCanonicalSync(inputPath: string, baseDir: string): string
  * `@deepseek-ai/dsh-fs-local` `expandHomePrefix` seam so guard fences, taint tracking and
  * `WriteApprover` judge the physical path the fs tool will actually touch (BUG-671).
  *
- * @param inputPath - Caller-supplied path (already trimmed by the path extractors).
+ * @param inputPath - Caller-supplied path (trimmed internally by canonical `core/safety/paths.ts`).
  * @param userHome - Host user home directory.
  * @returns The path with a leading `~` expanded, or the original string.
  */
-export function expandTildePath(inputPath: string, userHome: string): string {
-  if (inputPath === '~') return userHome
-  if (inputPath.startsWith('~/') || inputPath.startsWith('~\\')) return join(userHome, inputPath.slice(2))
-  return inputPath
-}
+export { expandTildePath } from '../safety/paths.ts'
 
 /**
  * Return the first symlink segment strictly below `rootCanonical` that a caller path traverses.

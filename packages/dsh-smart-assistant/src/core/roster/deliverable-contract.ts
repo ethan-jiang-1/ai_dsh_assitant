@@ -8,6 +8,7 @@
  * @module src/core/roster/deliverable-contract
  */
 import { parse as parseYaml } from 'yaml'
+import { extractFrontmatterBlock } from '../../shared/markdown-scan.ts'
 import { scanMarkdownLines } from '../verify/markdown-scan.ts'
 import { DELIVERABLES_ROOT } from '../verify/reader.ts'
 import type { DeliverableContractState } from '../types.ts'
@@ -16,18 +17,12 @@ export type { DeliverableContractState } from '../types.ts'
 
 type FrontmatterContractStatus = DeliverableContractState | 'superseded'
 
-const FRONTMATTER_BLOCK_RE = /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/u
-
-/**
- * Leading YAML frontmatter `status:` parser (M2-A): takes precedence over free-text heuristics
- * when set to one of the four structured contract states (`draft | review | confirmed | superseded`).
- */
 function parseFrontmatterStatus(text: string): FrontmatterContractStatus | undefined {
-  const match = FRONTMATTER_BLOCK_RE.exec(text)
-  if (match?.[1] === undefined) return undefined
+  const fm = extractFrontmatterBlock(text, { allowBom: true, allowEmpty: true, allowTrailingSpaces: true })
+  if (fm === undefined) return undefined
   let parsed: unknown
   try {
-    parsed = parseYaml(match[1])
+    parsed = parseYaml(fm.yaml)
   } catch {
     return undefined
   }
@@ -106,16 +101,16 @@ function stripNegatedTerminalMarkers(text: string): string {
  * `status:` lines from shadowing a body `状态：` line, without breaking legacy Chinese blocks.
  */
 function textForProseFallback(text: string): string {
-  const match = FRONTMATTER_BLOCK_RE.exec(text)
-  if (match === null) return text
-  const fmBody = match[1] ?? ''
+  const fm = extractFrontmatterBlock(text, { allowBom: true, allowEmpty: true, allowTrailingSpaces: true })
+  if (fm === undefined) return text
+  const fmBody = fm.yaml
   const line = STATE_LINE_RE.exec(fmBody)?.[1]
   if (line !== undefined) {
     if (CLOSED_STATE_RE.test(stripNegatedTerminalMarkers(line)) || classifySnippet(line, true) !== undefined) {
       return text
     }
   }
-  return text.slice(match[0].length)
+  return fm.body
 }
 
 function extractUnfencedText(text: string): { readonly full: string; readonly header: string } {

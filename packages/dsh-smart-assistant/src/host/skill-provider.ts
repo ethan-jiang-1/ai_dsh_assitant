@@ -22,6 +22,7 @@
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { extractFrontmatterBlock } from '../shared/markdown-scan.ts'
 import {
   describeFailure,
   openFileParentBoundary,
@@ -73,8 +74,7 @@ const CABINET_SHARED_SKILL_RANK = 300
 const SEAT_LOCAL_SKILL_RANK = 260
 
 function stripFrontmatter(raw: string): string {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(raw)
-  return match !== null ? raw.slice(match[0].length).trim() : raw.trim()
+  return (extractFrontmatterBlock(raw)?.body ?? raw).trim()
 }
 
 function scanSkillDir(

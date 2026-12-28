@@ -12,6 +12,7 @@
  */
 import { join, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { extractFrontmatterBlock } from '../../shared/markdown-scan.ts'
 import { SafeBoundaryFs, openRealDirectoryBoundary, type BoundaryDirEntry } from '../safety/fs.ts'
 import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
@@ -398,11 +399,11 @@ function parseStringList(raw: unknown): readonly string[] | undefined {
 
 /** Parse YAML frontmatter + optional `metadata.tiers` / `metadata.requires-tools` from a `SKILL.md` file. */
 export function parseSkillFrontmatterMeta(raw: string): SkillFrontmatterMeta | undefined {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(raw)
-  if (match?.[1] === undefined) return undefined
+  const fm = extractFrontmatterBlock(raw)
+  if (fm === undefined) return undefined
   let parsed: unknown
   try {
-    parsed = parseYaml(match[1])
+    parsed = parseYaml(fm.yaml)
   } catch {
     return undefined
   }

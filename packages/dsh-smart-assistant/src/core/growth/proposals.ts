@@ -20,6 +20,7 @@
 import { createHash } from 'node:crypto'
 import { dirname, extname, join, basename, resolve, sep } from 'node:path'
 import { Document, parse as parseYaml, Scalar, stringify as stringifyYaml } from 'yaml'
+import { extractFrontmatterBlock } from '../../shared/markdown-scan.ts'
 import {
   PROMPT_INJECTION_RE,
   UNTRUSTED_URL_RE,
@@ -215,7 +216,7 @@ export function applyFailureModePatch(
     next = `${existingMarkdown.trimEnd()}\n\n## Known Failure Modes\n\n${bullet}\n`
   }
 
-  const bodyPart = next.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/u, '').trim()
+  const bodyPart = (extractFrontmatterBlock(next)?.body ?? next).trim()
   const lines = bodyPart.split(/\r?\n/u).length
   if (lines > MAX_LEARNED_SKILL_LINES) {
     return {
@@ -525,13 +526,12 @@ function mergeSkillFrontmatter(
     readonly hasSeats: boolean
   },
 ): string {
-  const block = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/u
-  const oldMatch = block.exec(oldRaw)
-  const newMatch = block.exec(newRaw)
-  if (oldMatch?.[1] === undefined || newMatch?.[1] === undefined) return newRaw
+  const oldFm = extractFrontmatterBlock(oldRaw)
+  const newFm = extractFrontmatterBlock(newRaw)
+  if (oldFm === undefined || newFm === undefined) return newRaw
   let parsed: unknown
   try {
-    parsed = parseYaml(oldMatch[1])
+    parsed = parseYaml(oldFm.yaml)
   } catch {
     return newRaw
   }
@@ -560,7 +560,7 @@ function mergeSkillFrontmatter(
   else delete doc.metadata
 
   const yamlText = stringifyYaml(doc, { lineWidth: 0 }).trimEnd()
-  return `---\n${yamlText}\n---\n\n${newRaw.slice(newMatch[0].length).trim()}\n`
+  return `---\n${yamlText}\n---\n\n${newFm.body.trim()}\n`
 }
 
 export function applySkillProposalOnDisk(

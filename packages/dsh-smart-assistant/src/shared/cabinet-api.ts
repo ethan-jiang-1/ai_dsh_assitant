@@ -18,6 +18,7 @@ import type {
   MemoryProposalRecord,
   ResolvedKnowledgeCollection,
   RoutineSpec,
+  SeatSpec,
 } from '../core/types.ts'
 
 /** Lightweight schedule summary projected per seat in `/api/cabinet.state`. */
@@ -196,4 +197,31 @@ export function isReliableMatterDispatchDir(
   const dirMs = Date.parse(`${date}T00:00:00Z`)
   const matterMs = Date.parse(`${createdDate}T00:00:00Z`)
   return !Number.isFinite(dirMs) || !Number.isFinite(matterMs) || matterMs - dirMs <= 86_400_000
+}
+
+/**
+ * Single fallback chain for resolving the declarative front-door primary seat across host and client:
+ * optional explicit `primarySeatId` -> enabled `primary === true` -> enabled `canDispatch === true` -> first enabled.
+ */
+export function resolvePrimarySeatFromList(
+  seats: readonly SeatSpec[],
+  primarySeatId?: string,
+): SeatSpec | undefined {
+  const enabled = seats.filter(s => s.disabled !== true)
+  return (primarySeatId !== undefined && primarySeatId !== '' ? enabled.find(s => s.id === primarySeatId) : undefined)
+    ?? enabled.find(s => s.primary === true)
+    ?? enabled.find(s => s.canDispatch)
+    ?? enabled[0]
+}
+
+/**
+ * True when the principal genuinely owes a verdict/answer on this matter (BUG-427).
+ * `pending_confirm` alone indicates a self-declared draft/review deliverable and stays excluded.
+ */
+export function isMatterAwaitingPrincipal(
+  matter: Pick<MatterRecord, 'status' | 'pendingQuestion' | 'pendingItems'>,
+): boolean {
+  return matter.status === 'waiting_approval'
+    || matter.pendingQuestion === true
+    || (matter.pendingItems?.length ?? 0) > 0
 }

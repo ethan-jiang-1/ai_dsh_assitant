@@ -404,28 +404,44 @@ function maskCodeSpansAcrossNewlines(text: string): string {
  * preserving line count and indices. Skips `<!--` inside inline code spans (e.g. `` `<!--` ``)
  * and leaves unclosed `<!--` verbatim so trailing content is never swallowed.
  */
-export function stripHtmlCommentsFromLines(lines: readonly ScannedMarkdownLine[]): readonly string[] {
-  const out: string[] = lines.map(entry => (entry.inFence ? '' : entry.content))
+export function stripHtmlCommentsFromLines(
+  lines: readonly ScannedMarkdownLine[],
+  options: {
+    readonly preserveFenced?: boolean
+    readonly useRaw?: boolean
+    readonly skipMultilineInlineCode?: boolean
+  } = {},
+): readonly string[] {
+  const preserveFenced = options.preserveFenced === true
+  const useRaw = options.useRaw === true
+  const sourceOf = (entry: ScannedMarkdownLine): string => (useRaw ? entry.raw : entry.content)
+  const out: string[] = lines.map(entry => (entry.inFence ? (preserveFenced ? entry.raw : '') : sourceOf(entry)))
+  // Read-only scan view so multiline inline code spans cannot open/close comments while blanks
+  // are still written straight onto `out` (never post-hoc restored out of stripped comments).
+  const scanView: string[] = options.skipMultilineInlineCode === true
+    ? [...maskMultilineInlineCodeSpans(out)]
+    : out
   const hasClosingCommentAhead: boolean[] = new Array<boolean>(lines.length + 1).fill(false)
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const entry = lines[i]
     hasClosingCommentAhead[i] = (hasClosingCommentAhead[i + 1] ?? false)
-      || (entry !== undefined && !entry.inFence && entry.content.includes('-->'))
+      || (entry !== undefined && !entry.inFence && (scanView[i] ?? '').includes('-->'))
   }
   let inComment = false
   for (let i = 0; i < lines.length; i += 1) {
     const entry = lines[i]
     if (entry === undefined || entry.inFence) continue
-    const text = out[i] ?? ''
-    if (!inComment && !text.includes('<!--')) continue
+    const rawLine = out[i] ?? ''
+    const scanLine = scanView[i] ?? rawLine
+    if (!inComment && !scanLine.includes('<!--')) continue
     let result = ''
     let col = 0
-    while (col < text.length) {
+    while (col < rawLine.length) {
       if (inComment) {
-        const close = text.indexOf('-->', col)
+        const close = scanLine.indexOf('-->', col)
         if (close < 0) {
-          result += ' '.repeat(text.length - col)
-          col = text.length
+          result += ' '.repeat(rawLine.length - col)
+          col = rawLine.length
           break
         }
         result += ' '.repeat(close + 3 - col)
@@ -433,29 +449,29 @@ export function stripHtmlCommentsFromLines(lines: readonly ScannedMarkdownLine[]
         inComment = false
         continue
       }
-      if (text[col] === '`') {
-        const spanEnd = findInlineCodeSpanEnd(text, col)
+      if (scanLine[col] === '`') {
+        const spanEnd = findInlineCodeSpanEnd(scanLine, col)
         if (spanEnd >= 0) {
-          result += text.slice(col, spanEnd)
+          result += rawLine.slice(col, spanEnd)
           col = spanEnd
           continue
         }
         let tickEnd = col
-        while (tickEnd < text.length && text[tickEnd] === '`') tickEnd += 1
-        result += text.slice(col, tickEnd)
+        while (tickEnd < scanLine.length && scanLine[tickEnd] === '`') tickEnd += 1
+        result += rawLine.slice(col, tickEnd)
         col = tickEnd
         continue
       }
-      if (text.startsWith('<!--', col)) {
-        const close = text.indexOf('-->', col + 4)
+      if (scanLine.startsWith('<!--', col)) {
+        const close = scanLine.indexOf('-->', col + 4)
         if (close >= 0) {
           result += ' '.repeat(close + 3 - col)
           col = close + 3
           continue
         }
         if (hasClosingCommentAhead[i + 1] === true) {
-          result += ' '.repeat(text.length - col)
-          col = text.length
+          result += ' '.repeat(rawLine.length - col)
+          col = rawLine.length
           inComment = true
           break
         }
@@ -464,7 +480,7 @@ export function stripHtmlCommentsFromLines(lines: readonly ScannedMarkdownLine[]
         col += 4
         continue
       }
-      result += text[col] ?? ''
+      result += rawLine[col] ?? ''
       col += 1
     }
     out[i] = result
@@ -857,4 +873,144 @@ export function extractMarkdownLinks(
     i += 1
   }
   return out
+}
+
+/** Active CommonMark §4.5 fenced code block delimiter. */
+export interface MarkdownFence {
+  readonly char: '`' | '~'
+  readonly len: number
+}
+
+const SIMPLE_FENCE_CLOSE_RE = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/u
+
+function parseOpenFence(line: string): { readonly fence: MarkdownFence; readonly info: string } | undefined {
+  const m = FENCE_RE.exec(line)
+  const marker = m?.[1]
+  if (marker === undefined) return undefined
+  const info = m?.[2] ?? ''
+  if (marker[0] === '`' && info.includes('`')) return undefined
+  return { fence: { char: marker[0] as '`' | '~', len: marker.length }, info }
+}
+
+/** Return the CommonMark §4.5 fence opened by `line`, or `undefined` when it does not open one. */
+export function openMarkdownFence(line: string): MarkdownFence | undefined {
+  return parseOpenFence(line)?.fence
+}
+
+/** True when `line` closes `fence` (same marker char, length >= opening, optional trailing whitespace). */
+export function closesMarkdownFence(line: string, fence: MarkdownFence): boolean {
+  const m = SIMPLE_FENCE_CLOSE_RE.exec(line)
+  const marker = m?.[1]
+  return marker !== undefined && marker[0] === fence.char && marker.length >= fence.len
+}
+
+/** One parsed top-level CommonMark fenced code block. */
+export interface FencedMarkdownBlock {
+  readonly info: string
+  readonly body: string
+  readonly coversWhole: boolean
+}
+
+/** Collect top-level CommonMark §4.5 fenced code blocks (backtick or tilde, length >= 3). */
+export function collectFencedBlocks(raw: string): readonly FencedMarkdownBlock[] {
+  if (raw.trim() === '') return []
+  const lines = raw.split(/\r?\n/u)
+  const blocks: FencedMarkdownBlock[] = []
+  let open: MarkdownFence | undefined
+  let openInfo = ''
+  let openLine = -1
+  let bodyLines: string[] = []
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? ''
+    if (open === undefined) {
+      const opened = parseOpenFence(line)
+      if (opened === undefined) continue
+      open = opened.fence
+      openInfo = opened.info
+      openLine = i
+      bodyLines = []
+    } else if (closesMarkdownFence(line, open)) {
+      const beforeEmpty = lines.slice(0, openLine).every(l => l.trim() === '')
+      const afterEmpty = lines.slice(i + 1).every(l => l.trim() === '')
+      blocks.push({ info: openInfo, body: bodyLines.join('\n').trim(), coversWhole: beforeEmpty && afterEmpty })
+      open = undefined
+      openInfo = ''
+      openLine = -1
+      bodyLines = []
+    } else {
+      bodyLines.push(line)
+    }
+  }
+  return blocks
+}
+
+/**
+ * Blank out characters inside indented code blocks and line-start fences while preserving exact
+ * character offsets and line endings (used before inline-fence scanning).
+ */
+export function maskMarkdownCodeBlocks(raw: string): string {
+  const parts = raw.split(/(\r?\n)/u)
+  let open: MarkdownFence | undefined
+  let inParagraph = false
+  for (let li = 0; li < parts.length; li += 2) {
+    const line = parts[li] ?? ''
+    if (open !== undefined) {
+      if (closesMarkdownFence(line, open)) open = undefined
+      parts[li] = line.replace(/[^\r\n]/gu, ' ')
+      continue
+    }
+    if (line.trim() === '') {
+      inParagraph = false
+      continue
+    }
+    if (leadingSpaces(line) >= 4 && !inParagraph) {
+      parts[li] = line.replace(/[^\r\n]/gu, ' ')
+      continue
+    }
+    const opened = openMarkdownFence(line)
+    if (opened !== undefined) {
+      open = opened
+      inParagraph = false
+      parts[li] = line.replace(/[^\r\n]/gu, ' ')
+      continue
+    }
+    inParagraph = !ATX_HEADING_RE.test(line)
+  }
+  return parts.join('')
+}
+
+/** Strip fenced code blocks (and 4-space indented code blocks) from `markdown`, mapping fenced lines to `''`. */
+export function stripFencedCodeBlocks(markdown: string): string {
+  return scanMarkdownLines(markdown)
+    .map(entry => (entry.inFence ? '' : entry.raw))
+    .join('\n')
+}
+
+/** Parsed leading YAML frontmatter block (`--- ... ---`). */
+export interface FrontmatterBlock {
+  readonly rawBlock: string
+  readonly yaml: string
+  readonly body: string
+}
+
+/** Options controlling leading YAML frontmatter extraction strictness. */
+export interface ExtractFrontmatterOptions {
+  readonly allowBom?: boolean
+  readonly allowEmpty?: boolean
+  readonly allowTrailingSpaces?: boolean
+}
+
+/** Extract a leading YAML frontmatter block using caller-specified strictness. */
+export function extractFrontmatterBlock(
+  raw: string,
+  options: ExtractFrontmatterOptions = {},
+): FrontmatterBlock | undefined {
+  const bom = options.allowBom === true ? '\\uFEFF?' : ''
+  const trail = options.allowTrailingSpaces === true ? '[ \\t]*' : ''
+  const inner = options.allowEmpty === true ? '(?:([\\s\\S]*?)\\r?\\n)?' : '([\\s\\S]*?)\\r?\\n'
+  const re = new RegExp(`^${bom}---${trail}\\r?\\n${inner}---${trail}(?:\\r?\\n|$)`, 'u')
+  const match = re.exec(raw)
+  if (match === null) return undefined
+  const rawBlock = match[0]
+  return { rawBlock, yaml: match[1] ?? '', body: raw.slice(rawBlock.length) }
 }

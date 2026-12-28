@@ -9,6 +9,7 @@
  *
  * @module src/core/safety/paths
  */
+import { join } from 'node:path'
 
 declare const brand: unique symbol
 
@@ -57,4 +58,15 @@ export function asRelativePath(input: string): RelativePathResult {
 export function underRoot(root: string, path: RelativePath): string {
   const trimmed = root.endsWith('/') ? root.slice(0, -1) : root
   return `${trimmed}/${path}`
+}
+
+/**
+ * Expand a leading `~`, `~/`, or `~\\` against `userHome` after trimming whitespace.
+ * Canonical single implementation reused by `core/ifc/paths`, `core/roster/store`, and `core/knowledge/catalog`.
+ */
+export function expandTildePath(inputPath: string, userHome: string): string {
+  const trimmed = inputPath.trim()
+  if (trimmed === '~') return userHome
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) return join(userHome, trimmed.slice(2))
+  return trimmed
 }

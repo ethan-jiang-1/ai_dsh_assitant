@@ -22,7 +22,7 @@ import type {
   CabinetStateWireShape,
   SessionTurnIntentView,
 } from '../../shared/cabinet-api.ts'
-import { isReliableMatterDispatchDir } from '../../shared/cabinet-api.ts'
+import { isReliableMatterDispatchDir, resolvePrimarySeatFromList } from '../../shared/cabinet-api.ts'
 export {
   isReliableMatterDispatchDir,
   projectConflictsState,
@@ -577,11 +577,8 @@ export const isPrimarySurfaceSession = (state: CabinetStateSnapshot, sessionId: 
   const seat = findSeatBySession(state, sessionId)
   return (seat != null && seat.id === primary.id) || isMatterSession(state, sessionId) || isPrimaryTopicSession(state, sessionId)
 }
-export const findPrimarySeat = (state: CabinetStateSnapshot): SeatSpec | undefined => {
-  const en = state.manifest.seats.filter(s => s.disabled !== true)
-  return (state.primarySeatId ? en.find(s => s.id === state.primarySeatId) : undefined)
-    ?? en.find(s => s.primary === true) ?? en.find(s => s.canDispatch) ?? en[0]
-}
+export const findPrimarySeat = (state: CabinetStateSnapshot): SeatSpec | undefined =>
+  resolvePrimarySeatFromList(state.manifest.seats, state.primarySeatId)
 export const isReliableDispatchDeliverable = (
   state: Pick<CabinetStateSnapshot, 'matters'>,
   dispatch: Pick<DispatchRecord, 'deliverableDir' | 'matterId'>,

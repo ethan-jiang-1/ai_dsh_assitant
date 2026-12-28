@@ -18,7 +18,7 @@ import {
   type BoundedFileStat,
   type BoundaryDirEntry,
 } from '../safety/fs.ts'
-import { asRelativePath, type RelativePath } from '../safety/paths.ts'
+import { asRelativePath, expandTildePath, type RelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import {
   assertAllowedExternalRoot,
@@ -76,11 +76,7 @@ export interface KnowledgePathMatch {
 }
 
 function expandMountPath(raw: string, userHome?: string): string {
-  const trimmed = raw.trim()
-  const home = userHome ?? homedir()
-  if (trimmed === '~') return home
-  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) return join(home, trimmed.slice(2))
-  return trimmed
+  return expandTildePath(raw, userHome ?? homedir())
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

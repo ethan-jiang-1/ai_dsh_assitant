@@ -414,7 +414,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
     activeHarnesses.push(corruptedHarness)
     const defaultRootsLeak = await captureSurface(corruptedHarness, 'cabinet-general')
     expect(defaultRootsLeak.initialContextSnapshot).toContain('pre-push-evidence')
-    expect(defaultRootsLeak.initialContextSnapshot).toContain('repo-live-probe')
+    expect(defaultRootsLeak.initialContextSnapshot).toContain('commit-adversarial-review')
     expect(defaultRootsLeak.initialContextSnapshot).not.toBe(goldenGeneralContext)
 
     const breach = await captureSurface(corruptedHarness, 'cabinet-sealed')

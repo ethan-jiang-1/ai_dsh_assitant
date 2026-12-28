@@ -228,16 +228,6 @@ export function countPendingItems(matter: Pick<MatterRecord, 'pendingItems'>): n
   return matter.pendingItems?.length ?? 0
 }
 
-/** True when the principal owes this matter a verdict / answer / backfill (BUG-110). */
-export function isMatterAwaitingPrincipal(
-  matter: Pick<MatterRecord, 'status' | 'pendingQuestion' | 'pendingItems'>,
-): boolean {
-  return matter.status === 'waiting_approval'
-    || matter.status === 'pending_confirm'
-    || matter.pendingQuestion === true
-    || countPendingItems(matter) > 0
-}
-
 const PENDING_MARKER_RE = /待(?:主人|你|您|用户)?[ \t]*(?:拍板|确认|决定|裁决|回填|补充|核定|审批)|需要(?:你|您|主人)[ \t]*(?:拍板|确认|决定|提供)|未决/u
 const LIST_ITEM_RE = /^(?:[-*•]|\d+[.)]|[（(]\d+[)）])[ \t]+/u
 const HEADING_RE = /^(#{1,6})[ \t]+(.+)$/u

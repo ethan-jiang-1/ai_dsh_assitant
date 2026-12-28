@@ -10,6 +10,7 @@
  */
 
 import { parse as parseYaml } from 'yaml'
+import { collectFencedBlocks, maskMarkdownCodeBlocks } from '../../shared/markdown-scan.ts'
 import { corrupt, ok, type ReadResult } from './result.ts'
 
 /** A guard that narrows an unknown parsed value to the caller's shape. */
@@ -54,8 +55,6 @@ export function isUnknownArray(value: unknown): value is unknown[] {
 }
 
 const INLINE_FENCED_JSON_SCAN_RE = /(`{3,}|~{3,})(?:json)?(?:[ \t]+|\r?\n)([\s\S]*?)[ \t]*\1/gidu
-const OPEN_FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/u
-const ATX_HEADING_RE = /^ {0,3}#{1,6}(?:[ \t]|$)/u
 
 function isJsonOrPlainInfoString(info: string): boolean {
   const token = info.trim().split(/\s+/u)[0]?.toLowerCase() ?? ''
@@ -63,129 +62,34 @@ function isJsonOrPlainInfoString(info: string): boolean {
 }
 
 /**
- * Blank out characters that belong to an indented code block or any line-start fence (regardless
- * of its info string), keeping offsets and line breaks intact. Used so the inline-fence fallback
- * never reads a JSON example from code.
- */
-function maskMarkdownCode(raw: string): string {
-  const parts = raw.split(/(\r?\n)/u)
-  let openChar: '`' | '~' | undefined
-  let openLen = 0
-  let inParagraph = false
-  for (let li = 0; li < parts.length; li += 2) {
-    const line = parts[li] ?? ''
-    if (openChar !== undefined) {
-      const closeRe = openChar === '`' ? /^ {0,3}(`{3,})[ \t]*$/u : /^ {0,3}(~{3,})[ \t]*$/u
-      const cm = closeRe.exec(line)
-      if (cm !== null && (cm[1]?.length ?? 0) >= openLen) openChar = undefined
-      parts[li] = line.replace(/[^\r\n]/gu, ' ')
-      continue
-    }
-    if (line.trim() === '') {
-      inParagraph = false
-      continue
-    }
-    const indent = /^ */u.exec(line)?.[0].length ?? 0
-    if (indent >= 4 && !inParagraph) {
-      parts[li] = line.replace(/[^\r\n]/gu, ' ')
-      continue
-    }
-    const opening = OPEN_FENCE_LINE_RE.exec(line)
-    if (opening !== null) {
-      const marker = opening[1] ?? ''
-      const info = opening[2] ?? ''
-      if (!(marker.startsWith('`') && info.includes('`'))) {
-        openChar = marker.startsWith('`') ? '`' : '~'
-        openLen = marker.length
-        inParagraph = false
-        parts[li] = line.replace(/[^\r\n]/gu, ' ')
-        continue
-      }
-    }
-    inParagraph = !ATX_HEADING_RE.test(line)
-  }
-  return parts.join('')
-}
-
-/**
- * Extract fenced Markdown code blocks using a CommonMark §4.5 stateful line scanner:
- * - Homogeneous fence chars only (all `` ` `` or all `~`, never mixed `` `~` ``).
- * - Closing fence uses the SAME char with length >= opening length and up to 3 leading spaces.
- * - Also falls back to single-line / inline-closed fences (` ```json {...} ``` `) when no
- *   multi-line block matched, preserving backward compatibility with compact LLM output.
+ * Extract fenced Markdown JSON blocks via the shared CommonMark §4.5 scanner, falling back to
+ * inline-closed fences (` ```json {...} ``` `) in prose when no multi-line block matched (BUG-1060).
  */
 function collectFencedJsonBlocks(raw: string): readonly { readonly body: string; readonly coversWhole: boolean }[] {
-  const trimmed = raw.trim()
-  if (trimmed === '') return []
-  const lines = raw.split(/\r?\n/u)
-  const blocks: Array<{ readonly body: string; readonly coversWhole: boolean }> = []
-  let openChar: '`' | '~' | undefined
-  let openLen = 0
-  let openIsJson = false
-  let openLine = -1
-  let bodyLines: string[] = []
+  const blocks = collectFencedBlocks(raw)
+    .filter(block => isJsonOrPlainInfoString(block.info))
+    .map(block => ({ body: block.body, coversWhole: block.coversWhole }))
+  if (blocks.length > 0 || raw.trim() === '') return blocks
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? ''
-    if (openChar === undefined) {
-      const m = OPEN_FENCE_LINE_RE.exec(line)
-      if (m === null) continue
-      const marker = m[1] ?? ''
-      const info = m[2] ?? ''
-      // CommonMark §4.5: backtick info strings cannot contain backticks (prevents inline fences
-      // like `` ```json {"a":1} ``` `` from mis-opening a multi-line block).
-      if (marker.startsWith('`') && info.includes('`')) continue
-      openChar = marker.startsWith('`') ? '`' : '~'
-      openLen = marker.length
-      openIsJson = isJsonOrPlainInfoString(info)
-      openLine = i
-      bodyLines = []
-    } else {
-      const closeRe = openChar === '`' ? /^ {0,3}(`{3,})[ \t]*$/u : /^ {0,3}(~{3,})[ \t]*$/u
-      const cm = closeRe.exec(line)
-      if (cm !== null && (cm[1]?.length ?? 0) >= openLen) {
-        if (openIsJson) {
-          const beforeEmpty = lines.slice(0, openLine).every(l => l.trim() === '')
-          const afterEmpty = lines.slice(i + 1).every(l => l.trim() === '')
-          blocks.push({ body: bodyLines.join('\n').trim(), coversWhole: beforeEmpty && afterEmpty })
-        }
-        openChar = undefined
-        openLen = 0
-        openIsJson = false
-        openLine = -1
-        bodyLines = []
-      } else {
-        bodyLines.push(line)
-      }
-    }
+  // BUG-1060: scan non-anchored inline fences after masking indented/fenced code regions.
+  const masked = maskMarkdownCodeBlocks(raw)
+  const trimStart = raw.length - raw.trimStart().length
+  const trimEnd = raw.trimEnd().length
+  const inlineBlocks: Array<{ readonly body: string; readonly coversWhole: boolean }> = []
+  for (const match of raw.matchAll(INLINE_FENCED_JSON_SCAN_RE)) {
+    const body = match[2]
+    const bodySpan = match.indices?.[2]
+    if (body === undefined || bodySpan === undefined) continue
+    const matchStart = match.index
+    const marker = match[1] ?? ''
+    if (masked.slice(matchStart, matchStart + marker.length) !== marker) continue
+    const matchedText = match[0]
+    inlineBlocks.push({
+      body: raw.slice(bodySpan[0], bodySpan[1]).trim(),
+      coversWhole: matchStart === trimStart && matchStart + matchedText.length === trimEnd,
+    })
   }
-
-  if (blocks.length === 0) {
-    // BUG-1060: an inline-closed fence can follow prose (`Result: ```json {...} ``` `) and is
-    // still a fence. The anchored regex only saw whole-string inline fences, so this R7 regression
-    // silently dropped HTTP-200 `ok:false` envelopes. Scan non-anchored occurrences instead.
-    // Code regions (indented blocks, non-JSON fences) are masked before searching so a JSON
-    // example inside them is not mistaken for a tool payload. Offsets stay identical to `raw`.
-    const masked = maskMarkdownCode(raw)
-    const trimStart = raw.length - raw.trimStart().length
-    const trimEnd = raw.trimEnd().length
-    for (const match of raw.matchAll(INLINE_FENCED_JSON_SCAN_RE)) {
-      const body = match[2]
-      const bodySpan = match.indices?.[2]
-      if (body === undefined || bodySpan === undefined) continue
-      // Only the opening marker decides whether this is an inline fence in prose. The closing
-      // marker of a multiline inline fence may itself look like a line-start fence in `masked`.
-      const matchStart = match.index
-      const marker = match[1] ?? ''
-      if (masked.slice(matchStart, matchStart + marker.length) !== marker) continue
-      const matchedText = match[0]
-      blocks.push({
-        body: raw.slice(bodySpan[0], bodySpan[1]).trim(),
-        coversWhole: matchStart === trimStart && matchStart + matchedText.length === trimEnd,
-      })
-    }
-  }
-  return blocks
+  return inlineBlocks
 }
 
 /**

@@ -1,6 +1,7 @@
 /** Pure data transformations for `SourceLinkedReader`. */
 import type { DeliverableBundleView, DeliverableFileView, Figure, FigureTotal } from '../../core/types.ts'
-import { maskMultilineInlineCodeSpans, scanMarkdownFenceLines } from '../contract/markdown-fence'
+import { extractFrontmatterBlock, stripHtmlCommentsFromLines } from '../../shared/markdown-scan.ts'
+import { scanMarkdownFenceLines } from '../contract/markdown-fence'
 import { currentProductLang, tr } from '../contract/i18n'
 import { localizeVerifyMetaZh } from '../contract/i18n-labels'
 import type {
@@ -73,78 +74,17 @@ function extractCitation(rawBody: string): string | undefined {
   return validLocal(BARE_PATH_RE.exec(p)?.[1] ?? BARE_LINE_RE.exec(p)?.[1])
 }
 
-function findInlineCodeSpanEnd(line: string, start: number): number {
-  let tickEnd = start
-  while (line[tickEnd] === '`') tickEnd += 1
-  const closer = new RegExp(`(?<!\`)\`{${tickEnd - start}}(?!\`)`, 'gu')
-  closer.lastIndex = tickEnd
-  const match = closer.exec(line)
-  return match === null ? -1 : match.index + match[0].length
-}
-
 /**
- * Blank closed HTML comments (`<!-- ... -->`) across unfenced lines while preserving line count
- * and column offsets. Uses the shared scanner (`src/shared/markdown-scan.ts`): `<!--` inside an
- * inline code span is left alone and an unclosed `<!--` stays verbatim (BUG-1053).
+ * Blank closed HTML comments (`<!-- ... -->`) across unfenced lines while preserving line count,
+ * raw fenced lines, and inline code spans (delegating to `src/shared/markdown-scan.ts`, BUG-1053).
  */
 function stripHtmlCommentsOutsideFences(lines: readonly string[]): string[] {
-  const out = [...lines]
-  // Host-parity fence state: blockquote/list containers and indented code (BUG-1019/1082).
-  const inFence = scanMarkdownFenceLines(lines.join('\n')).map(state => state.inFence)
-  // Inline code spans may cross a line break; comments inside them are literal text.
-  const masked = maskMultilineInlineCodeSpans(lines)
-  const findEnd = (fromLine: number, fromCol: number): { line: number; col: number } | undefined => {
-    for (let l = fromLine; l < lines.length; l += 1) {
-      if (inFence[l] === true) continue
-      const scan = masked[l] ?? ''
-      const idx = scan.indexOf('-->', l === fromLine ? fromCol : 0)
-      if (idx >= 0) return { line: l, col: idx + 3 }
-    }
-    return undefined
-  }
-  let i = 0
-  while (i < lines.length) {
-    if (inFence[i] === true) { i += 1; continue }
-    const raw = out[i] ?? ''
-    const scan = masked[i] ?? raw
-    if (!scan.includes('<!--')) { i += 1; continue }
-    let result = ''
-    let col = 0
-    let jumpedTo: number | undefined
-    while (col < raw.length) {
-      if (scan[col] === '`') {
-        const spanEnd = findInlineCodeSpanEnd(scan, col)
-        if (spanEnd >= 0) { result += raw.slice(col, spanEnd); col = spanEnd; continue }
-        let tickEnd = col
-        while (scan[tickEnd] === '`') tickEnd += 1
-        result += raw.slice(col, tickEnd)
-        col = tickEnd
-        continue
-      }
-      if (scan.startsWith('<!--', col)) {
-        const closer = findEnd(i, col + 4)
-        if (closer === undefined) { result += '<!--'; col += 4; continue }
-        if (closer.line === i) {
-          result += ' '.repeat(closer.col - col)
-          col = closer.col
-          continue
-        }
-        result += ' '.repeat(raw.length - col)
-        for (let mid = i + 1; mid < closer.line; mid += 1) {
-          if (inFence[mid] !== true) out[mid] = ' '.repeat((out[mid] ?? '').length)
-        }
-        const closeLine = out[closer.line] ?? ''
-        out[closer.line] = ' '.repeat(closer.col) + closeLine.slice(closer.col)
-        jumpedTo = closer.line
-        break
-      }
-      result += raw[col] ?? ''
-      col += 1
-    }
-    out[i] = result
-    i = jumpedTo ?? i + 1
-  }
-  return out
+  const scanned = scanMarkdownFenceLines(lines.join('\n'))
+  return [...stripHtmlCommentsFromLines(scanned, {
+    preserveFenced: true,
+    useRaw: true,
+    skipMultilineInlineCode: true,
+  })]
 }
 
 export interface ParsedDeliverableSections {
@@ -162,7 +102,7 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
     const arr = k === 'assumptions' ? lists[0] : lists[1], prev = arr.at(-1)
     if (join && prev != null) arr[arr.length - 1] = `${prev}\n${txt}`; else arr.push(txt)
   }
-  const body = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, '')
+  const body = extractFrontmatterBlock(markdown)?.body ?? markdown
   const rawLines = body.split('\n')
   const fenceState = scanMarkdownFenceLines(body)
   const lines = stripHtmlCommentsOutsideFences(rawLines)

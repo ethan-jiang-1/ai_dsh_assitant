@@ -7,6 +7,7 @@
  * @module src/core/verify/reader
  */
 import { extname } from 'node:path'
+import { scanMarkdownLines, stripHtmlCommentsFromLines, stripInlineCodeMarkdownLinks } from '../../shared/markdown-scan.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { citationPathCandidates, parseCitationLocator, resolveCitationCandidate } from './citations.ts'
@@ -56,17 +57,20 @@ function truncateText(text: string): { readonly content: string; readonly trunca
   return { content: `${text.slice(0, end)}\n\n[truncated at ${String(MAX_READ_CHARS)} chars]`, truncated: true }
 }
 
-/** Extract candidate workspace-relative file citations from markdown backticks and links. */
+/** Extract candidate workspace-relative file citations from markdown prose (skipping code fences and HTML comments). */
 export function extractLocalCitations(markdown: string): string[] {
+  const prose = stripHtmlCommentsFromLines(scanMarkdownLines(markdown), { skipMultilineInlineCode: true })
+    .map(stripInlineCodeMarkdownLinks)
+    .join('\n')
   const found = new Set<string>()
-  const backticks = markdown.matchAll(/`([\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?)?)`/gu)
+  const backticks = prose.matchAll(/`([\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?)?)`/gu)
   for (const match of backticks) {
     const candidate = match[1]
     if (candidate !== undefined && !candidate.startsWith('/') && !candidate.includes('..') && candidate.includes('/')) {
       found.add(candidate)
     }
   }
-  const links = markdown.matchAll(/\]\(([\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?)?)\)/gu)
+  const links = prose.matchAll(/\]\(([\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?)?)\)/gu)
   for (const match of links) {
     const candidate = match[1]
     if (candidate !== undefined && !candidate.startsWith('/') && !candidate.includes('..')) {

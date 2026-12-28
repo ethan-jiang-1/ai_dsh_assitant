@@ -5,6 +5,8 @@
  *
  * @module src/core/dream/clean-and-patch
  */
+import { closesMarkdownFence, openMarkdownFence, type MarkdownFence } from '../../shared/markdown-scan.ts'
+import { isSeedMemoryPlaceholder, KNOWN_FACTORY_SEED_PLACEHOLDERS } from '../../shared/memory-markdown.ts'
 import { checkMemoryCap } from '../brain/memory-guard.ts'
 import { applyMemoryBullet, normalizeMemoryBullet } from '../brain/proposals.ts'
 import type { MemoryLinePatch, MemoryProposalOperation } from '../types.ts'
@@ -12,13 +14,7 @@ import type { MemoryLinePatch, MemoryProposalOperation } from '../types.ts'
 const BULLET_RE = /^\s*[-*•]\s+/u
 const EMPTY_PLACEHOLDER_BODY = '（当前无记录）'
 
-/** Known factory starter placeholder fragments shipped in `packs/executive-cabinet/USER.md`. */
-export const KNOWN_FACTORY_SEED_PLACEHOLDERS: readonly string[] = [
-  '（首次对话或随时手动补充你当前最关心的 1–3 件大事）',
-  '首次对话或随时手动补充你当前最关心的 1–3 件大事',
-  '（当前无记录）',
-  '(当前无记录)',
-]
+export { KNOWN_FACTORY_SEED_PLACEHOLDERS }
 
 /** Strip leading bullet marker and collapse whitespace for exact duplicate / placeholder comparison. */
 export function normalizeBulletForComparison(line: string): string {
@@ -28,11 +24,7 @@ export function normalizeBulletForComparison(line: string): string {
 /** True when a line is a known factory starter placeholder (not real principal memory). */
 export function isKnownSeedPlaceholderLine(line: string): boolean {
   const trimmed = line.trim()
-  if (!BULLET_RE.test(trimmed)) return false
-  const body = normalizeBulletForComparison(trimmed)
-  if (body === EMPTY_PLACEHOLDER_BODY || body === '(当前无记录)') return true
-  if (KNOWN_FACTORY_SEED_PLACEHOLDERS.includes(body)) return true
-  return /^\*\*当前阶段重点\*\*\s*[:：]\s*（?首次对话或随时手动补充/u.test(body)
+  return BULLET_RE.test(trimmed) && isSeedMemoryPlaceholder(trimmed)
 }
 
 /** Positional diff hunk preserving exact edit locations for lossless inverse Undo (`BUG-972`). */
@@ -92,33 +84,22 @@ function runDeterministicCleanPass(normalizedInput: string): DeterministicCleanP
   let duplicateCount = 0
   let placeholderCount = 0
   let currentSection = ''
-  let fenceChar: '`' | '~' | undefined
-  let fenceLen = 0
+  let fence: MarkdownFence | undefined
   const indentStack: Array<{ readonly indent: number; readonly text: string }> = []
 
   for (let lineIdx = 0; lineIdx < rawLines.length; lineIdx += 1) {
     const line = rawLines[lineIdx] ?? ''
     const trimmed = line.trim()
-    if (fenceChar !== undefined) {
+    if (fence !== undefined) {
       kept.push(line)
-      const closeRe = new RegExp(`^[ ]{0,3}${fenceChar === '`' ? '`' : '~'}{${fenceLen},}[ \\t]*$`, 'u')
-      if (closeRe.test(line)) {
-        fenceChar = undefined
-        fenceLen = 0
-      }
+      if (closesMarkdownFence(line, fence)) fence = undefined
       continue
     }
-    const openFence = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/u.exec(line)
-    if (openFence !== null) {
-      const marker = openFence[1] ?? ''
-      const rest = openFence[2] ?? ''
-      // CommonMark: backtick fence info strings may not contain backticks.
-      if (!(marker.startsWith('`') && rest.includes('`'))) {
-        fenceChar = marker[0] as '`' | '~'
-        fenceLen = marker.length
-        kept.push(line)
-        continue
-      }
+    const opened = openMarkdownFence(line)
+    if (opened !== undefined) {
+      fence = opened
+      kept.push(line)
+      continue
     }
     if (/^#{1,6}\s+/u.test(trimmed)) {
       currentSection = trimmed

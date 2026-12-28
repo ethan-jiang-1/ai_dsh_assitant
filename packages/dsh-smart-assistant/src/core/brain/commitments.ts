@@ -5,6 +5,7 @@
  * @module src/core/brain/commitments
  */
 import { createHash } from 'node:crypto'
+import { parseCommitmentRows } from '../../shared/memory-markdown.ts'
 import { openExistingBoundaryOrAbsent, writeBoundedTextOrThrow } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 
@@ -58,50 +59,27 @@ function escapeMeta(value: string): string {
 
 /** Parse `shared/commitments.md` into structured entries (tolerant of prose headers). */
 export function parseCommitmentsMarkdown(markdown: string): readonly CommitmentEntry[] {
-  const entries: CommitmentEntry[] = []
-  const rowRe = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.*)$/u
-  for (const line of markdown.split(/\r?\n/)) {
-    const m = rowRe.exec(line.trim())
-    if (m === null) continue
-    // Metadata is the LAST `<!-- … -->` on the line: a body that contains the marker must not
-    // swallow the fields (BUG-167).
-    const body = (m[3] ?? '').trim()
-    const open = body.lastIndexOf('<!--')
-    if (open < 0 || !body.endsWith('-->')) continue
-    const mark = m[1]
-    const id = m[2] ?? ''
-    const text = body.slice(0, open).trim()
-    const metaRaw = body.slice(open + 4, -3).trim()
-    const status: CommitmentStatus = mark === 'x' ? 'done' : (mark === '-' ? 'cancelled' : 'open')
-    const fields = new Map<string, string>()
-    for (const part of metaRaw.split('|')) {
-      const eq = part.indexOf('=')
-      if (eq <= 0) continue
-      fields.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim())
-    }
-    const sourceSessionId = fields.get('session') ?? 'unknown'
-    const sourceTurn = Number(fields.get('turn') ?? '0')
-    const quote = fields.get('quote') ?? ''
-    const dueAt = fields.get('due')
-    const ownerSeatId = fields.get('owner')
-    const createdAt = fields.get('created') ?? ''
-    const updatedAt = fields.get('updated') ?? createdAt
-    const dedupeKey = fields.get('dedupe') ?? buildCommitmentDedupeKey(sourceSessionId, sourceTurn, text)
-    entries.push({
-      id,
-      text,
-      quote,
+  return parseCommitmentRows(markdown).map((row) => {
+    const sourceSessionId = row.sourceSessionId
+    const sourceTurn = Number(row.fields.get('turn') ?? '0')
+    const ownerSeatId = row.fields.get('owner')
+    const createdAt = row.fields.get('created') ?? ''
+    const updatedAt = row.fields.get('updated') ?? createdAt
+    const dedupeKey = row.fields.get('dedupe') ?? buildCommitmentDedupeKey(sourceSessionId, sourceTurn, row.text)
+    return {
+      id: row.id,
+      text: row.text,
+      quote: row.quote,
       sourceSessionId,
       sourceTurn: Number.isFinite(sourceTurn) ? sourceTurn : 0,
-      ...(dueAt !== undefined && dueAt !== '' ? { dueAt } : {}),
+      ...(row.dueAt !== '' ? { dueAt: row.dueAt } : {}),
       ...(ownerSeatId !== undefined && ownerSeatId !== '' ? { ownerSeatId } : {}),
-      status,
+      status: row.status,
       createdAt,
       updatedAt,
       dedupeKey,
-    })
-  }
-  return entries
+    }
+  })
 }
 
 export function sanitizeCommitmentText(raw: string, maxCodePoints = 200): string {

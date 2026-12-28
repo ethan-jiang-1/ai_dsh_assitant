@@ -26,6 +26,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { extractFrontmatterBlock } from '../shared/markdown-scan.ts'
 import {
   SafeBoundaryFs,
   applyFailureModePatch,
@@ -155,8 +156,7 @@ function parseDeliverableActionUrl(actionUrl: string): DeliverableActionCoord | 
 }
 
 function stripFrontmatterBody(raw: string): string {
-  const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u.exec(raw)
-  return m !== null ? raw.slice(m[0].length).trim() : raw.trim()
+  return (extractFrontmatterBlock(raw)?.body ?? raw).trim()
 }
 
 /** Coordinator managing capability growth tools (`propose_skill`, `ingest_knowledge`), sleep cycles, and skill telemetry. */

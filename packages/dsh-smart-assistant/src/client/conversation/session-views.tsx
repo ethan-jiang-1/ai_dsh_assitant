@@ -1,5 +1,6 @@
 /** V3.5 Green Box 2 (`conversation.view`): per-session companion tab `进展与成果`. */
 import type { SeatSpec } from '../../core/types.ts'
+import { closesMarkdownFence, openMarkdownFence, type MarkdownFence } from '../../shared/markdown-scan.ts'
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
   findPrimarySeat, projectSchedulesState, scopeDeliverablesForSession, scopeSessionContext,
@@ -45,7 +46,28 @@ const plainBoundarySummary = (seat: SeatSpec, lang: 'zh' | 'en'): string => {
 }
 
 export const cleanPreview = (raw: string): string => {
-  const flat = raw.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)?/g, '$1').replace(/^\s*\|?[\s:|-]{3,}\|?\s*$/gm, ' ').replace(/[|*`#>]+/g, ' ').replace(/\s+/g, ' ').trim()
+  // Strip fenced blocks (keeping 4-space indented prose) plus inline triple-backtick spans.
+  const kept: string[] = []
+  let fence: MarkdownFence | undefined
+  for (const line of raw.split(/\r?\n/u)) {
+    if (fence !== undefined) {
+      if (closesMarkdownFence(line, fence)) fence = undefined
+      continue
+    }
+    const opened = openMarkdownFence(line)
+    if (opened !== undefined) {
+      fence = opened
+      continue
+    }
+    kept.push(line)
+  }
+  const withoutInlineFences = kept.join('\n').replace(/(`{3,}|~{3,})[\s\S]*?\1/gu, ' ')
+  const flat = withoutInlineFences
+    .replace(/\[([^\]]*)\]\([^)]*\)?/g, '$1')
+    .replace(/^\s*\|?[\s:|-]{3,}\|?\s*$/gm, ' ')
+    .replace(/[|*`#>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
   return flat.length > 180 ? `${flat.slice(0, 180).replace(/[\s,，、;；:：.。]+$/u, '')}…` : flat
 }
 

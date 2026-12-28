@@ -1,5 +1,13 @@
 /** Shared DSH-native UI helpers: memory bullet editing, DiffBlock conflicts, deliverable cards, labels, and panel registration. */
 import type { DispatchRecord, MatterPendingItem, MatterRecord, MemoryConflict, MemoryProposalRecord, RoutineSpec } from '../../core/types.ts'
+import { isMatterAwaitingPrincipal } from '../../shared/cabinet-api.ts'
+import {
+  matchMemoryProposalForLine,
+  overdueCommitments,
+  parseCommitmentRows,
+  type CommitmentRow,
+  type OverdueCommitment,
+} from '../../shared/memory-markdown.ts'
 import { useState, type ReactElement, type ReactNode, type SVGProps } from 'react'
 import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapshot } from './api'
 import { findEnabledInboxRoutine, findPrimarySeat, isMatterUnread, isReliableDispatchDeliverable, type SpecialistScopedDeliverable } from './api'
@@ -71,9 +79,7 @@ export function matterView(
 ): MatterView {
   const pendingItems = matter.pendingItems ?? []
   const base = matterStatusInfo(matter.status, lang)
-  // BUG-427: `pending_confirm` alone only says the deliverable self-declares draft/review; an
-  // orange「等你拍板」is honest only when there really is something to decide.
-  const awaiting = matter.status === 'waiting_approval' || matter.pendingQuestion === true || pendingItems.length > 0
+  const awaiting = isMatterAwaitingPrincipal(matter)
   const reviewOnly = (matter.status === 'pending_confirm' || (matter.status === 'turned' && matter.deliverableDirs.length > 0)) && !awaiting
   const delivery: MatterView['delivery'] = !matter.deliverableDirs.length ? 'none'
     : (matter.status === 'delivered' && matter.deliverableState !== 'draft' && matter.deliverableState !== 'review' ? 'final' : 'draft')
@@ -96,42 +102,7 @@ export function matterView(
   }
 }
 
-/** One parsed ledger row (BUG-152: raw `<!-- … -->` metadata never reaches the screen). */
-export interface CommitmentRow { id: string; status: 'open' | 'done' | 'cancelled'; text: string; dueAt: string; quote: string; sourceSessionId: string }
-/** One open overdue commitment line for the browser safe layer. */
-export type OverdueCommitment = Omit<CommitmentRow, 'status'>
-
-const COMMITMENT_LINE_RE = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.*)$/u
-/**
- * Parse `<sharedDir>/commitments.md` into rows (BUG-152). Kept here as the browser-safe mirror of
- * the core ledger format: the client bundle is a classic script with no node built-ins.
- */
-export function parseCommitmentRows(markdown?: string): readonly CommitmentRow[] {
-  if (typeof markdown !== 'string' || markdown === '') return []
-  const out: CommitmentRow[] = []
-  for (const rawLine of markdown.split(/\r?\n/u)) {
-    const match = COMMITMENT_LINE_RE.exec(rawLine.trim())
-    if (match === null) continue
-    const body = (match[3] ?? '').trim()
-    const open = body.lastIndexOf('<!--')
-    if (open < 0 || !body.endsWith('-->')) continue
-    const text = body.slice(0, open).trim()
-    const fields = new Map<string, string>()
-    for (const part of body.slice(open + 4, -3).split('|')) {
-      const eq = part.indexOf('=')
-      if (eq > 0) fields.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim())
-    }
-    out.push({
-      id: match[2] ?? '',
-      status: match[1] === ' ' ? 'open' : match[1] === 'x' ? 'done' : 'cancelled',
-      text,
-      dueAt: fields.get('due') ?? '',
-      quote: fields.get('quote') ?? '',
-      sourceSessionId: fields.get('session') ?? 'unknown',
-    })
-  }
-  return out
-}
+export { overdueCommitments, parseCommitmentRows, type CommitmentRow, type OverdueCommitment }
 
 /** BUG-127/153: a DSH id starts with the literal `session-`, so slicing it shows a meaningless label. */
 export function readableSessionRef(state: CabinetStateSnapshot, sid: string): string {
@@ -140,32 +111,13 @@ export function readableSessionRef(state: CabinetStateSnapshot, sid: string): st
   return name ?? (sid.startsWith('session-') ? sid.slice('session-'.length) : sid).slice(0, 8)
 }
 
-/**
- * Commitments whose due date has passed and that nobody closed (BUG-114). They must surface in an
- * explicit「待复审」queue instead of silently ageing out of the ledger.
- */
-export function overdueCommitments(markdown: string, now: number = Date.now()): readonly OverdueCommitment[] {
-  return parseCommitmentRows(markdown)
-    .filter(r => r.status === 'open' && r.dueAt !== '' && Number.isFinite(Date.parse(r.dueAt)) && Date.parse(r.dueAt) < now)
-    .map(({ id, text, dueAt, quote, sourceSessionId }) => ({ id, text, dueAt, quote, sourceSessionId }))
-}
-
-/** Match one rendered memory line back to its provenance record (BUG-112/416) — browser-safe mirror of `findProposalForLine`. */
+/** Match one rendered memory line back to its provenance record (BUG-112/416). */
 export function matchMemoryProposal(
   proposals: readonly MemoryProposalRecord[],
   line: string,
   targetFile?: string,
 ): MemoryProposalRecord | undefined {
-  const norm = (t: string): string => t.replace(/^[-*•]\s+/u, '').replace(/\s+/gu, '').toLowerCase()
-  const normalized = norm(line)
-  if (normalized === '') return undefined
-  const scoped = targetFile != null ? proposals.filter(p => p.targetFile === targetFile) : proposals
-  for (let i = scoped.length - 1; i >= 0; i -= 1) {
-    const p = scoped[i]
-    const c = p ? norm(p.bullet) : ''
-    if (c !== '' && (normalized === c || normalized.startsWith(`${c}｜原话`) || normalized.startsWith(`${c}｜引申`))) return p
-  }
-  return undefined
+  return matchMemoryProposalForLine(proposals, line, targetFile)
 }
 
 /** Lobby aggregate: how many matters wait on the principal and how many decisions they hold (BUG-110). */

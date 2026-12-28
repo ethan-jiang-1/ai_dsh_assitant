@@ -3,6 +3,13 @@
  * and per-seat `MEMORY.md`). Zero Node built-in or core runtime imports so it compiles cleanly into
  * the browser bundle.
  */
+import { closesMarkdownFence, openMarkdownFence, type MarkdownFence } from '../../shared/markdown-scan.ts'
+import {
+  isSeedMemoryPlaceholder,
+  MEMORY_BULLET_LINE_RE,
+  splitMemoryHeadingAndBody,
+  splitMemoryInlineProvenance,
+} from '../../shared/memory-markdown.ts'
 
 export interface ParsedMemoryEntry {
   readonly lineIndex: number
@@ -21,10 +28,6 @@ export interface ParsedMemoryEntry {
 export type MemoryDisplayBlock =
   | { readonly kind: 'group'; readonly topic: string; readonly items: readonly ParsedMemoryEntry[] }
   | { readonly kind: 'item'; readonly item: ParsedMemoryEntry }
-
-const BULLET_LINE_RE = /^\s*[-*•]\s+/u
-const FENCE_OPEN_RE = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/u
-const FENCE_CLOSE_RE = /^[ ]{0,3}(`{3,}|~{3,})\s*$/u
 
 const visualIndent = (indent: string): number => indent.replace(/\t/gu, '  ').length
 const normalizeEntryKey = (rawText: string): string => rawText.replace(/\s+/gu, ' ').trim().toLowerCase()
@@ -75,96 +78,33 @@ export function findInlineEditAnchor(
   return { lineIndex: match.lineIndex, rawText: match.rawText, rawTarget: `- ${match.rawText}` }
 }
 
-const TOPIC_HEADING_RE = /^(?:\*\*([^*:：]{2,40})\*\*|([^\s*:：/]{2,24}))\s*[:：]\s*(.+)$/u
-const INLINE_PROV_SPLIT_RE = /\s+[｜|]\s+(?=(?:原话|引申|Quote|Synthesis)\s*[:：])/u
-
-const SEED_PLACEHOLDER_SET = new Set([
-  '（当前无记录）',
-  '(当前无记录)',
-  '（首次对话或随时手动补充你当前最关心的 1–3 件大事）',
-  '首次对话或随时手动补充你当前最关心的 1–3 件大事',
-])
-
-const SEED_FOCUS_RE = /^\*\*当前阶段重点\*\*\s*[:：]\s*（?首次对话或随时手动补充/u
-
-function isClientSeedPlaceholder(rawText: string): boolean {
-  const norm = rawText.replace(/\s+/gu, ' ').trim()
-  if (norm === '' || SEED_PLACEHOLDER_SET.has(norm)) return true
-  return SEED_FOCUS_RE.test(norm)
-}
-
-function splitInlineProvenance(rawText: string): {
-  readonly text: string
-  readonly inlineQuote?: string
-  readonly inlineSynthesis?: string
-} {
-  const parts = rawText.split(INLINE_PROV_SPLIT_RE)
-  const text = (parts[0] ?? rawText).trim()
-  let inlineQuote: string | undefined
-  let inlineSynthesis: string | undefined
-  for (let i = 1; i < parts.length; i += 1) {
-    const seg = (parts[i] ?? '').trim()
-    const qm = /^(?:原话|Quote)\s*[:：]\s*(.+)$/u.exec(seg)
-    if (qm?.[1] != null) {
-      inlineQuote = qm[1].replace(/^「|」$/gu, '').trim()
-      continue
-    }
-    const sm = /^(?:引申|Synthesis)\s*[:：]\s*(.+)$/u.exec(seg)
-    if (sm?.[1] != null) {
-      inlineSynthesis = sm[1].trim()
-    }
-  }
-  return {
-    text: text === '' ? rawText.trim() : text,
-    ...(inlineQuote != null && inlineQuote !== '' ? { inlineQuote } : {}),
-    ...(inlineSynthesis != null && inlineSynthesis !== '' ? { inlineSynthesis } : {}),
-  }
-}
-
-function extractTopicAndBody(text: string): { readonly topic?: string; readonly displayBody: string } {
-  if (/^[a-z]+:\/\//iu.test(text)) return { displayBody: text }
-  const match = TOPIC_HEADING_RE.exec(text)
-  if (match == null) return { displayBody: text }
-  const label = (match[1] ?? match[2] ?? '').trim()
-  const rest = (match[3] ?? '').trim()
-  if (label === '' || rest === '' || /^(?:https?|ftp|file)$/iu.test(label)) {
-    return { displayBody: text }
-  }
-  return { topic: label, displayBody: rest }
-}
-
 /** Parse bullet lines from a Markdown memory file, ignoring code fences, tracking nesting, and stripping inline provenance tags. */
 export function parseMemoryEntries(raw?: string): readonly ParsedMemoryEntry[] {
   const out: ParsedMemoryEntry[] = []
   const fencedBulletKeys = new Set<string>()
   const parentStack: Array<{ readonly width: number; readonly label: string }> = []
-  let fence: { readonly char: '`' | '~'; readonly len: number } | undefined
+  let fence: MarkdownFence | undefined
   ;(raw ?? '').split(/\r?\n/u).forEach((line, lineIndex) => {
     if (fence != null) {
-      const close = FENCE_CLOSE_RE.exec(line)
-      if (close?.[1] != null && close[1][0] === fence.char && close[1].length >= fence.len) {
+      if (closesMarkdownFence(line, fence)) {
         fence = undefined
         return
       }
       const fencedTrimmed = line.trim()
-      if (BULLET_LINE_RE.test(fencedTrimmed)) {
-        const key = normalizeEntryKey(fencedTrimmed.replace(BULLET_LINE_RE, ''))
+      if (MEMORY_BULLET_LINE_RE.test(fencedTrimmed)) {
+        const key = normalizeEntryKey(fencedTrimmed.replace(MEMORY_BULLET_LINE_RE, ''))
         if (key !== '') fencedBulletKeys.add(key)
       }
       return
     }
-    const open = FENCE_OPEN_RE.exec(line)
-    if (open?.[1] != null) {
-      const marker = open[1]
-      const info = open[2] ?? ''
-      if (marker[0] !== '`' || !info.includes('`')) {
-        fence = { char: marker[0] as '`' | '~', len: marker.length }
-        return
-      }
+    const opened = openMarkdownFence(line)
+    if (opened !== undefined) {
+      fence = opened
+      return
     }
     const trimmed = line.trim()
     if (trimmed === '' || trimmed.startsWith('#') || trimmed.startsWith('>')) return
-    if (!BULLET_LINE_RE.test(trimmed)) return
+    if (!MEMORY_BULLET_LINE_RE.test(trimmed)) return
     const indentMatch = /^(\s*)/u.exec(line)
     const indent = indentMatch?.[1] ?? ''
     const width = visualIndent(indent)
@@ -172,11 +112,11 @@ export function parseMemoryEntries(raw?: string): readonly ParsedMemoryEntry[] {
       parentStack.pop()
     }
     const parentPath = parentStack.map(p => p.label)
-    const rawText = trimmed.replace(BULLET_LINE_RE, '').trim()
-    if (isClientSeedPlaceholder(rawText)) return
-    const { text, inlineQuote, inlineSynthesis } = splitInlineProvenance(rawText)
-    if (isClientSeedPlaceholder(text)) return
-    const { topic, displayBody } = extractTopicAndBody(text)
+    const rawText = trimmed.replace(MEMORY_BULLET_LINE_RE, '').trim()
+    if (isSeedMemoryPlaceholder(rawText)) return
+    const { text, inlineQuote, inlineSynthesis } = splitMemoryInlineProvenance(rawText)
+    if (isSeedMemoryPlaceholder(text)) return
+    const { topic, displayBody } = splitMemoryHeadingAndBody(text)
     out.push({
       lineIndex,
       indent,

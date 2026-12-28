@@ -6,6 +6,13 @@
  */
 import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'
+import {
+  extractMemoryBulletHeading,
+  matchMemoryProposalForLine,
+  MEMORY_BULLET_LINE_RE,
+  normalizeMemoryForMatch as normalizeForMatch,
+  stripMemoryProvenance,
+} from '../../shared/memory-markdown.ts'
 import { isProtocolRelativeUrl } from '../ifc/paths.ts'
 import { assertLedgerWritableOrQuarantine, openExistingBoundaryOrAbsent, writeBoundedTextOrThrow } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
@@ -48,7 +55,6 @@ export const UNTRUSTED_URL_RE = new RegExp([
   // BUG-1078 follow-up: IDN labels and CJK full stops are hosts to the WHATWG parser as well.
   String.raw`|\/\/(?:[^/\s?#]*@)?[\p{L}\p{N}-]+${PROTOCOL_RELATIVE_HOST_END}`,
 ].join(''), 'iu')
-const BULLET_HEADING_RE = /^(?:\*\*([^*:：]{1,40})\*\*|([^\s*:：]{1,24}))\s*[:：]/u
 
 const INVISIBLE_MEMORY_CHAR_CLASS = [
   String.raw`\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F`,
@@ -105,9 +111,7 @@ export function validateMemoryTextSafety(
 }
 
 function extractBulletHeading(bullet: string): string | undefined {
-  const m = BULLET_HEADING_RE.exec(bullet.trim())
-  const label = (m?.[1] ?? m?.[2])?.trim()
-  return label !== undefined && label.length >= 2 ? label : undefined
+  return extractMemoryBulletHeading(bullet)
 }
 
 /** Sanitize and validate a single memory bullet before persisting or queuing. */
@@ -427,13 +431,6 @@ export function validateProvenanceSafety(
   return undefined
 }
 
-const normalizeForMatch = (text: string): string => text
-  .replace(/^[-*•]\s+/u, '')
-  .replace(/\s+/gu, '')
-  .toLowerCase()
-
-const stripMemoryProvenance = (text: string): string => (text.split(/｜\s*(?:原话|引申)/u)[0] ?? '').replace(/\s+/gu, '')
-
 /**
  * Find an existing bullet that would be silently overwritten (BUG-112): the same bold/plain heading
  * already carries a materially different standing rule. Callers must freeze a conflict instead of
@@ -446,8 +443,8 @@ export function findConflictingLine(currentText: string, rawBullet: string): str
   if (newHeading === undefined) return undefined
   const target = stripMemoryProvenance(norm.bullet)
   for (const line of currentText.split(/\r?\n/)) {
-    if (!/^\s*[-*•]\s+/u.test(line)) continue
-    const body = line.replace(/^\s*[-*•]\s+/u, '')
+    if (!MEMORY_BULLET_LINE_RE.test(line)) continue
+    const body = line.replace(MEMORY_BULLET_LINE_RE, '')
     const heading = extractBulletHeading(body)?.toLowerCase()
     if (heading !== newHeading) continue
     // Strip whichever provenance marker was appended (`原话` or `引申`) from both sides, then treat
@@ -480,7 +477,7 @@ export function findReplacementTargetLine(
     const index = findReplacesLineIndex(lines, needle)
     if (index !== -1) {
       const line = lines[index] ?? ''
-      const body = line.replace(/^\s*[-*•]\s+/u, '').trim()
+      const body = line.replace(MEMORY_BULLET_LINE_RE, '').trim()
       return stripMemoryProvenance(body) !== target ? body : undefined
     }
   }
@@ -488,24 +485,15 @@ export function findReplacementTargetLine(
 }
 
 /**
- * Find the provenance record behind one rendered memory line (BUG-112): the newest proposal whose
- * bullet is the prefix of the line (provenance is appended after the bullet) or matches it exactly.
+ * Find the provenance record behind one rendered memory line (BUG-112): delegates to shared
+ * `matchMemoryProposalForLine` supporting both Chinese (`｜原话`/`｜引申`) and English (`| Quote:`/`| Synthesis:`).
  */
-export function findProposalForLine(  proposals: readonly MemoryProposalRecord[],
+export function findProposalForLine(
+  proposals: readonly MemoryProposalRecord[],
   line: string,
   targetFile?: string,
 ): MemoryProposalRecord | undefined {
-  const normalized = normalizeForMatch(line)
-  if (normalized === '') return undefined
-  const scoped = targetFile !== undefined ? proposals.filter(p => p.targetFile === targetFile) : proposals
-  for (let index = scoped.length - 1; index >= 0; index -= 1) {
-    const proposal = scoped[index]
-    if (proposal === undefined) continue
-    const candidate = normalizeForMatch(proposal.bullet)
-    if (candidate === '') continue
-    if (normalized === candidate || normalized.startsWith(`${candidate}｜原话`) || normalized.startsWith(`${candidate}｜引申`)) return proposal
-  }
-  return undefined
+  return matchMemoryProposalForLine(proposals, line, targetFile)
 }
 
 export function loadMemoryProposals(dataDir: string): ReadResult<readonly MemoryProposalRecord[]> {

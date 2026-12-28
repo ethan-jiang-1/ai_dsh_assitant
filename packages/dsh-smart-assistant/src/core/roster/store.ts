@@ -18,8 +18,9 @@ import {
 } from '../ifc/paths.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs, statBoundaryPath } from '../safety/fs.ts'
-import { asRelativePath } from '../safety/paths.ts'
+import { asRelativePath, expandTildePath } from '../safety/paths.ts'
 import { corrupt, ok, readValueOrUndefined, type ReadResult } from '../safety/result.ts'
+import { resolvePrimarySeatFromList } from '../../shared/cabinet-api.ts'
 import { restrictableNativeToolsForPreset, validateSeatCapabilities } from './capabilities.ts'
 import { sanitizeRecommendedIntegrations, validateRecommendedIntegrations } from './integrations.ts'
 import { validateSeatKnowledge } from '../knowledge/catalog.ts'
@@ -469,10 +470,7 @@ export function validateCabinetManifest(
  * 3. Final fallback: first enabled seat.
  */
 export function resolvePrimarySeat(manifest: CabinetManifest): SeatSpec | undefined {
-  const enabled = manifest.seats.filter(s => s.disabled !== true)
-  return enabled.find(s => s.primary === true)
-    ?? enabled.find(s => s.canDispatch)
-    ?? enabled[0]
+  return resolvePrimarySeatFromList(manifest.seats)
 }
 
 /** Load and strictly validate `<dataDir>/cabinet.yaml`. Never silently defaults corrupt data. */
@@ -644,12 +642,7 @@ export interface ValidateDeskDirContext {
 const RESERVED_CABINET_SUBDIRS = ['shared', 'advisors', 'audit', 'skills'] as const
 
 export function expandHomePrefix(rawPath: string, userHome: string): string {
-  const trimmed = rawPath.trim()
-  if (trimmed === '~') return userHome
-  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
-    return join(userHome, trimmed.slice(2))
-  }
-  return trimmed
+  return expandTildePath(rawPath, userHome)
 }
 
 /**
