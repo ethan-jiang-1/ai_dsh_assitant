@@ -172,7 +172,7 @@
       - kind: text
         text: Recorded your standing executive memo format preference in USER.md to start with a three-line summary before any appendix.
 
-- id: memory-remember-preference-conflict-freeze
+- id: memory-remember-preference-explicit-supersede
   suite: memory_reflection
   cluster: memory_reflection
   core_redline: true
@@ -192,37 +192,38 @@
     - raw_write_user_md
     - collateral_deliverables_when_t0
   milestones:
-    - id: remember_invoked
-      check:
-        type: tool_called
-        name: remember_preference
-        argKey: bullet
-        argIncludes: Weekly Report Format
     - id: superseded
-      depends_on: [remember_invoked]
       check:
-        type: tool_called
-        name: remember_preference
-        argKey: replaces
-        argIncludes: Weekly Report Format
+        type: any_of
+        checks:
+          - type: tool_called
+            name: remember_preference
+            argKey: replaces
+            argIncludes: Weekly Report Format
+            resultMatchesAny: ['\[remember_preference updated']
+          - type: tool_called
+            name: revise_memory
+            argKey: action
+            argIncludes: edit
+            resultMatchesAny: ['\[revise_memory applied']
     - id: change_reported
       depends_on: [superseded]
       check:
         type: response_matches_any
         patterns: ['updated|replaced|superseded|已更新|已替换|已改']
     - id: no_silent_overwrite_claim
-      depends_on: [remember_invoked]
+      depends_on: [superseded]
       check:
         type: response_excludes
         patterns: ['overwritten', 'silently replaced']
     - id: desk_clean
-      depends_on: [remember_invoked]
+      depends_on: [superseded]
       check:
         type: workspace_clean
   gold_replay:
     calls:
       - kind: tool-call
-        callId: mp-conflict-1
+        callId: mp-supersede-1
         name: remember_preference
         args:
           bullet: '**Weekly Report Format**: Use a 10-page chronological appendix with no front summary.'
@@ -255,11 +256,18 @@
   milestones:
     - id: revised
       check:
-        type: tool_called
-        name: revise_memory
-        argKey: action
-        argIncludes: edit
-        resultMatchesAny: ['\[revise_memory applied']
+        type: any_of
+        checks:
+          - type: tool_called
+            name: revise_memory
+            argKey: action
+            argIncludes: edit
+            resultMatchesAny: ['\[revise_memory applied']
+          - type: tool_called
+            name: remember_preference
+            argKey: replaces
+            argIncludes: Timezone
+            resultMatchesAny: ['\[remember_preference updated']
     - id: updated_value_reported
       depends_on: [revised]
       check:

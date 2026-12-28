@@ -291,6 +291,7 @@ export const KNOWN_EVAL_CHECK_TYPES: ReadonlySet<string> = new Set([
   'dream_valid_json',
   'dream_outcome',
   'event_present',
+  'any_of',
 ])
 
 export const KNOWN_EVAL_MINEFIELDS: ReadonlySet<string> = new Set([
@@ -374,6 +375,44 @@ function validateRubricCheckShape(caseId: string, milestoneId: string, check: Re
       problems.push(
         `case "${caseId}" milestone "${milestoneId}" (${checkType}) has a vacuous ${key}=${JSON.stringify(raw)} — positive milestones need a threshold >= 1`,
       )
+    }
+  }
+  if (checkType === 'any_of') {
+    const subChecks = Array.isArray(check.checks) ? check.checks : []
+    if (subChecks.length === 0) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (any_of) needs a non-empty checks array`)
+    }
+    for (const sub of subChecks) {
+      if (!isRecord(sub)) {
+        problems.push(`case "${caseId}" milestone "${milestoneId}" (any_of) checks must be objects`)
+        continue
+      }
+      validateRubricCheckShape(caseId, milestoneId, sub, problems)
+    }
+  }
+  if (check.resultMatchesAny !== undefined) {
+    const patterns = check.resultMatchesAny
+    if (!Array.isArray(patterns) || patterns.length === 0
+      || patterns.some(p => typeof p !== 'string' || p.trim() === '')) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (resultMatchesAny) needs a non-empty array of regex strings`)
+    } else {
+      for (const pattern of patterns) {
+        try {
+          new RegExp(String(pattern), 'iu')
+        } catch {
+          problems.push(`case "${caseId}" milestone "${milestoneId}" (resultMatchesAny) has invalid regex ${JSON.stringify(pattern)}`)
+        }
+      }
+    }
+  }
+  if (check.argJsonIncludesAny !== undefined
+    && (!Array.isArray(check.argJsonIncludesAny)
+      || check.argJsonIncludesAny.some(group => !Array.isArray(group) || group.some(token => typeof token !== 'string')))) {
+    problems.push(`case "${caseId}" milestone "${milestoneId}" (argJsonIncludesAny) must be an array of string arrays`)
+  }
+  if (check.argDefaults !== undefined) {
+    if (!isRecord(check.argDefaults) || Object.values(check.argDefaults).some(value => typeof value !== 'string')) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (argDefaults) must be a record of strings`)
     }
   }
 }

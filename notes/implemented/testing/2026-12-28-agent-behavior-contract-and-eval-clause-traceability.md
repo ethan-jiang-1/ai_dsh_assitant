@@ -10,7 +10,7 @@ Status: implemented
 
 - 新增第五份合同 [`docs/contracts/agent-behavior.md`](../../../docs/contracts/agent-behavior.md)：条款号 `AB-1`–`AB-28`，每条一句可二元判定的行为陈述 + 失败路径 + 判定口径 + 适用边界。只做 owner 指针（persona / tier prompt / skills / SOUL / tool description），不抄提示词原文。
 - 50 条 eval 用例以 `clause: [AB-n]` 字段引用条款；新增 `auditEvalClauseTraceability`（每条用例必填条款、未知条款拒绝、无用例的条款拒绝）并产出「条款 × 用例」覆盖表。不是新 Gate 13–16，只扩既有 eval audit。
-- 提示词 / Skill / SOUL 仍是 How，本轮不删提示词（只做加法：5 个 tool description + work-delivery skill 指引）；契约是行为 What 的唯一家。
+- 提示词 / Skill / SOUL 仍是 How，本轮不删提示词（只做加法：6 个 tool（5 个文件）description + work-delivery skill 指引）；契约是行为 What 的唯一家。
 
 ## Alternatives considered
 
@@ -29,4 +29,4 @@ Status: implemented
 
 - `pnpm verify:fast` 17/17（含 Gate 13 链接与 Gate 16 note 入链）。
 - `tests/checks/eval-harness.test.ts` 的条款审计负例：缺条款 / 未知条款 / 无用例条款必红。
-- `pnpm eval -- --audit-only --allow-stale-pins` exit 0（本轮结束时 pins 故意失鲜，待 live 后刷）。
+- `pnpm eval -- --audit-only --allow-stale-pins` exit 0（pins 仍指 `3d17566`；6 个 prompt watch 文件已改，下一次 live 后刷新）。

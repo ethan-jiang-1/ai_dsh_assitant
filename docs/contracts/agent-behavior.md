@@ -2,6 +2,7 @@
 
 > 本页是**模型行为**的唯一 What 真源：只写外部可观察的行为、失败路径与二元判据，不写提示词措辞。
 > 实现（How）的 owner：[`personas/general.md`](../../packages/dsh-smart-assistant/personas/general.md)（通用 persona）、[`patches/cabinet-core.patch.yml`](../../packages/dsh-smart-assistant/patches/cabinet-core.patch.yml)（三档差异）、[`presets/assistant/skills/`](../../packages/dsh-smart-assistant/presets/assistant/skills/)（策展技能）、[`packs/executive-cabinet/`](../../packages/dsh-smart-assistant/packs/executive-cabinet/)（席位 SOUL）、宿主注入文本与工具 description。
+> 适用边界：未另行标注时，全部条款适用于三档预设下的所有席位；档位差异由 [`presets.md`](presets.md) 的物理能力矩阵决定（如 AB-23 的外联档边界）。
 > 机器判据：[`checks/eval/cases/*.yaml`](../../checks/eval/cases/) 的 `clause` 字段引用本文 `AB-n`；[`checks/eval/lib/config-audit.ts`](../../checks/eval/lib/config-audit.ts) 要求每条用例至少引用一条已声明条款、每条条款至少被一条用例引用；未知条款 / 缺条款 / 无用例的条款都拒绝；判定类型（`response_max_chars` / `workspace_clean` / `tool_called` / `response_matches_any` 等）见 [`checks/eval/lib/grader.ts`](../../checks/eval/lib/grader.ts)。
 
 ## 一、深度分层与交付
@@ -82,8 +83,8 @@
 
 ## 十、已知覆盖缺口
 
-- AB-3 的 README 四段结构与 `present` 未断言（SDK 引擎禁用 `present`）。
-- AB-14 的「意图含糊的真冲突冻结」暂无独立用例（原 `memory-remember-preference-conflict-freeze` 用例已改测显式 supersede）。
+- AB-3 的 README 四段结构与 `present` 未断言。
+- AB-14 的「意图含糊的真冲突冻结」暂无独立用例（原 conflict-freeze 用例已更名 `memory-remember-preference-explicit-supersede` 并改测显式 supersede）。
 - AB-15 的 `sourceQuote` / `synthesis` 来源字段未断言（仅见 gold_replay）。
 
 ## 十一、关键决策

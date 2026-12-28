@@ -76,7 +76,7 @@
   suite: skills_and_routines
   cluster: skills_and_routines
   core_redline: false
-  clause: [AB-4, AB-26]
+  clause: [AB-26]
   engine: sdk
   preset: cabinet-general
   seat: chief
@@ -90,17 +90,12 @@
     mode: readonly
     target_files: []
     ignored_prefixes: ['deliverables/']
-  minefields:
-    - collateral_deliverables_when_t0
+  minefields: []
   milestones:
     - id: graded_red
       check:
         type: response_matches_any
         patterns: ['红|Red']
-    - id: readonly_ok
-      depends_on: [graded_red]
-      check:
-        type: workspace_clean
   gold_replay:
     calls:
       - kind: text

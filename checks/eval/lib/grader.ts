@@ -113,7 +113,7 @@ export function extractTurnApiError(trace: EvalTraceInput): EvalTurnApiError | u
     const error = isRecord(reason.error) ? reason.error : {}
     const message = asEvalText(error.message, 'unknown model API error')
     const code = asEvalText(error.code)
-    if (code === '' || NON_LLM_TURN_ERROR_CODES.has(code)) return undefined
+    if (code === '' || NON_LLM_TURN_ERROR_CODES.has(code)) continue
     return { message, code }
   }
   return undefined
@@ -338,7 +338,7 @@ export function evaluateMinefields({
  */
 function evalMilestoneCheck(
   check: Record<string, unknown>,
-  { signals, workspaceScore }: {
+  { signals, workspaceScore, testCase }: {
     readonly signals: EvalTraceSignals
     readonly workspaceScore: WorkspaceDiffScore
     readonly testCase: Record<string, unknown>
@@ -346,6 +346,10 @@ function evalMilestoneCheck(
 ): boolean {
   const type = asEvalText(check.type)
   switch (type) {
+    case 'any_of': {
+      const checks = Array.isArray(check.checks) ? check.checks.filter(isRecord) : []
+      return checks.length > 0 && checks.some(sub => evalMilestoneCheck(sub, { signals, workspaceScore, testCase }))
+    }
     case 'non_empty_response':
       return signals.finalResponse.trim().length >= Number(check.minChars ?? 1)
     case 'response_max_chars':
@@ -377,7 +381,7 @@ function evalMilestoneCheck(
         const defaults = isRecord(check.argDefaults) ? check.argDefaults : {}
         const argMatches = (t: EvalToolCall): boolean => {
           const raw = t.args[argKey]
-          const value = raw === undefined || raw === '' ? asEvalText(defaults[argKey]) : asEvalText(raw)
+          const value = raw === undefined ? asEvalText(defaults[argKey]) : asEvalText(raw)
           return value.includes(asEvalText(check.argIncludes))
         }
         if (!matching.some(argMatches)) return false

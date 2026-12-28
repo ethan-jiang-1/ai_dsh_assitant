@@ -13,7 +13,7 @@
  *
  * Usage:
  *   node checks/eval/run.ts [--mode replay|noop|live] [--suite <id>] [--case <id>]
- *     [--repeat <n>] [--baseline <report.json>] [--gate-mode superiority|non-inferiority]
+ *     [--repeat <n>] [--baseline <report.json>] [--gate-mode superiority|non-inferiority] [--case <id[,id...]>]
  *     [--ni-margin <num>] [--out <file>] [--metamorphic] [--json] [--audit-only]
  */
 import { execFileSync } from 'node:child_process'

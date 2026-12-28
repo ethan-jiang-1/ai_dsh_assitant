@@ -1762,7 +1762,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     const byId = new Map(allCases.map(c => [String(c.id), c]))
     const newCaseIds = [
       'memory-remember-preference-apply',
-      'memory-remember-preference-conflict-freeze',
+      'memory-remember-preference-explicit-supersede',
       'memory-revise-existing-bullet',
       'custom-read-document-inbox-citation',
       'routine-desk-inbox-trigger',
@@ -1844,6 +1844,52 @@ describe('agent-behavior clause traceability (AB-n contract <-> eval cases)', ()
   })
 })
 
+
+describe('any_of milestone and new assertion-field validation', () => {
+  const anyOfCase = {
+    id: 'any-of-case',
+    preset: 'cabinet-general',
+    workspace_contract: { mode: 'readonly', target_files: [] },
+    minefields: [],
+    milestones: [{
+      id: 'either-tool',
+      check: {
+        type: 'any_of',
+        checks: [
+          { type: 'tool_called', name: 'revise_memory' },
+          { type: 'tool_called', name: 'remember_preference' },
+        ],
+      },
+    }],
+  }
+  const toolEvents = (name: string) => [
+    { type: 'tool/call', data: { callId: 'c1', name, arguments: '{}' } },
+    { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'c1' }, toolCallId: 'c1', isError: false, content: [{ type: 'text', text: 'ok' }] } } },
+  ]
+
+  it('passes when any one sub-check passes and fails when none does', () => {
+    for (const name of ['revise_memory', 'remember_preference']) {
+      const res = gradeTrial({ testCase: anyOfCase, trace: { finalResponse: 'ok', events: toolEvents(name) }, beforeEntries: [], afterEntries: [] })
+      expect(res.passed, name).toBe(true)
+    }
+    const none = gradeTrial({ testCase: anyOfCase, trace: { finalResponse: 'ok', events: [] }, beforeEntries: [], afterEntries: [] })
+    expect(none.passed).toBe(false)
+  })
+
+  it('audit rejects an empty any_of and a string resultMatchesAny (fail closed)', () => {
+    const baseCase = {
+      id: 'bad-shape', suite: 's', core_redline: true, clause: ['AB-1'], engine: 'sdk', preset: 'cabinet-general', seat: 'chief',
+      turns: [{ prompt: 'x' }], workspace_contract: { mode: 'readonly', target_files: [] }, minefields: [],
+      milestones: [{ id: 'm', check: { type: 'any_of', checks: [] } }],
+      gold_replay: { calls: [{ kind: 'text', text: 'ok' }] },
+    }
+    const suites = [{ id: 's', repeat: 3 }]
+    expect(auditEvalCases([baseCase], suites).ok).toBe(false)
+
+    const badResult = { ...baseCase, milestones: [{ id: 'm', check: { type: 'tool_called', name: 'verify_deliverable', resultMatchesAny: 'VERIFIED OK' } }] }
+    expect(auditEvalCases([badResult], suites).ok).toBe(false)
+  })
+})
 
 describe('outcome-aware milestone checks and live API-error classification', () => {
   const outcomeCase = (check: Record<string, unknown>) => ({
