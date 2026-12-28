@@ -2,40 +2,95 @@
 
 ## 一、物理拆散致命三要素
 
-本架构通过工具物理裁剪 + Host 级同步守卫，拆散“**私密数据 + 不可信外部输入 + 外发/Shell 执行**”三要素：
+通过工具物理裁剪 + Host 级同步双防线（`'tools/pre-execute'` 最前端与不可推翻的 `ctx.tools.guard`），拆散「**私密数据 + 不可信外部输入 + 外发/Shell 执行**」三要素：
 
-1. **全席硬拒敏感面与 `web_fetch` 双层 SSRF 防护**：任何席位（及其派生子代理）均硬拒读写 `<dshHome>/.credentials*`、`~/.ssh`、`~/.aws`、`~/.gnupg`，且按**路径段名**无条件拒绝任何落在 `.ssh` / `.aws` / `.gnupg` / `.netrc` / `.npmrc` / `.pypirc` 段内的目标（`credentialSegmentOf`，与 userHome 无关，不因挂载根合规而放开），URL 采用正向白名单（仅 `https?://` 与 `about:blank`；`file:`、`data:`、`javascript:`、`view-source:`、`vbscript:` 及控制字符混淆一律拒绝），并硬拒 `mcp__playwright-mcp__browser_run_code_unsafe`。针对 DSH 0.2.2+ `web_fetch` 及经 `isBrowserOrWebTool` / `channelKind: 'browser' | 'web-fetch'` 归类的公网抓取/浏览器 MCP 工具，Layer 1（`src/core` 纯同步，挂入 `'tools/pre-execute'` 与 `ctx.tools.guard`）硬拒内嵌凭据、`localhost`/`*.local`/`*.internal`/`*.home.arpa`/单段主机名以及回环/私网/CGNAT/链路本地与云元数据/多播保留 IPv4、IPv6 与 IPv4-mapped IPv6；Layer 2（宿主异步 `'tools/pre-execute'`，对每个 URL 按与 `dsh-http-proxy` 相同的 scheme slot / ALL_PROXY 回退 / NO_PROXY / SOCKS 拒绝语义判定：仅当该 URL 真正走已接受的 HTTP(S) 代理时跳过，其余含无效/SOCKS/错 scheme/NO_PROXY 均直连并检查）执行 `dns.lookup(..., { all: true })` 拦截 DNS 重绑定至私网地址，兼容代理环境 Fake-IP；同样的 DNS 检查覆盖任意 `mcp__*` 工具参数中携带的 http(s) URL。
-2. **`cabinet-external` 读围栏**：无 Shell、无跨会话检索；纯同步 `checkHardGuardSync`（基于会话 `cwd` 缓存 + `realpathSync` 归一）硬拒读 `<dshHome>/sessions/`、`confidential/`、其他幕僚目录及未显式授权外部路径。 `authorizedDirs` 是最宽的读写授权，其边界在**加载接缝**（`validateSeatEntry` / `loadEffectiveCabinetManifest` 携带 `userHome`/`dshHome`/`dataDir` 边界，命中即 `corrupt` 报错）与**执行点**（`checkHardGuardSync` 对 canonical 之后仍命中禁止根的授权目录直接丢弃，fail-closed）两处各自成立：符号链接不得把 root 放大到 `$HOME`、`<dshHome>`、`<dataDir>`、`shared/confidential/` 或其祖先。`<dshHome>` 下的宿主运行态（`attachments/`、`agents/`、`sessions/`）一律不是数据根——只有 cabinet 数据目录本身（`<dshHome>/cabinet` 及其子树）例外；`scope: mount` 的知识集合与 `authorizedDirs` 同一规则，校验、巡检与运行期共用一个边界集。可分发蓝图包在 `compilePackDirectory` 编译期硬拒 seat 的 `authorizedDirs` 与 `scope: mount` 知识集合（安装后由 owner 在 `cabinet.yaml` 补齐）；`importSeatPackage` 强制重置 `canDispatch: false` / `canConsult: []` 并剥离 `retiredSessionIds`。
-3. **`cabinet-sealed` 断网围栏**：物理零外网工具、零外部 MCP 与零共享 MCP 资源工具（策略、提示段、`tools.restrict` 与 `guard` 四面一致拦截），默认不挂通用 `tool-bash`（因 DSH 原生 `sandbox-local` 全平台不断网）；算术走本地无网 `cabinet_calc`（`checkPath` 经 `ignoreToolDenyList` 独立运行路径密级围栏与 `shared/knowledge/` 机密集合双拦而不被 `disableNativeTools: ['read']` 误杀，且无论成功与失败均按 `filesRead` 传导 `confidentialRead`/`untrustedInput` 并包裹不可信返回）；仅 Linux/macOS 可选显式内核断网沙箱。`.xlsx`/Office/PDF 文档解析对 OOXML 列坐标、稀疏行间隙与整簿单元格预算设硬上限（`MAX_XLSX_COL_INDEX = 16_383`、`MAX_XLSX_COL_GAP = 64`、`MAX_XLSX_CELLS_PER_DOCUMENT = 400_000`）并统一兜底损坏异常，防止稀疏数组 `RangeError` DoS 击穿提取、路由与知识索引；**上限不再是静默截断**——越界单元格数经 `omittedCells` 透传到 `read_document` 的 `truncated` 与行尾 `…[+N cells omitted]` 哨兵，间隙被钳位处标 `[+N cols]`，列号越界单独报 `Cell reference ... outside the XLSX grid` 而不再冒充 ZIP 损坏。
-4. **双防线挂载与防误弹窗**：纯同步 `checkHardGuardSync` 同时挂在 `'tools/pre-execute'` 最前端与 `ctx.tools.guard`（不可推翻兜底），确保硬拒动作先于审批卡生效，并沿 `session.header.parentSession` 覆盖子代理。本条是产品契约 P0「静默运行（零自找授权）」在安全侧的落点：插件自行发起的读写/执行不得以原生授权弹窗作为常规路径（一切先落在受管根内，见 [`product.md`](product.md)）；有意例外以产品契约 P0 为准，须带中文说明并经原生审批记录与 `audit/ifc-approvals.jsonl` 留痕；`WriteApprover` 的五条件窄范围静默放行不扩面，沙箱不因本条放宽。
-5. **V3 动态 `confidentialRead` Lite-IFC 门控与知识集合分级**：
-   - 未触及机密且 `contextFiles` 为空、载荷不含敏感路径/凭据特征的纯公网查询直接放行并落审计 `allowed-clean-query`；
-   - **精细密级、索引隔离与双单调棘轮**：`shared/knowledge/`、`advisors/<id>/knowledge/`、显式 `knowledge:` 集合与 `authorizedDirs` 均支持声明 `classification: public | internal | confidential` 与 `trust: curated | external-untrusted`（`authorizedDirs` 省略 `classification` 时向下兼容默认按 `confidential` 处理）。各席 `topics/` 目录独立命名 `${seat.id}-topics`，且共享 SQLite 索引（Schema v5，`kb_docs.content_hash` 判内容变化）以 `(collection_id, root_path)`、`collectionRootHash(rootPath)` 键值与 `abs_path` 边界核验实现跨席物理隔离；读取或通过 `kb_search` 检索 `public` / `internal` 集合**不会**误触发 `confidentialRead`；读取 `confidential` 集合立即置位 `confidentialRead`；可信度**按文档**判定（集合级 `trust: external-untrusted` 或该文档登记在 `index.yaml` 的 `untrustedFiles` 中即不可信，统一经 `fileTrustForCollection`；多集合 `collections:` 的 `untrustedFiles` 相对所属集合根解析并合并 legacy 顶层列表；嵌套集合根对父集合是排除面，父集合枚举/匹配不落入子集合；存在但不可解析的 `index.yaml` 按 `confidential` + `external-untrusted` fail-closed；`scope: shared|seat` 的显式知识路径只能在各自知识根内，并与磁盘同根元数据取更严密级与 `untrustedFiles` 并集），命中不可信文档立即置位 `untrustedInput` 并自动包裹 `<untrusted_external_data>`；入库信任由 `deriveIngestTrust` 单调推导（会话 `untrustedInput`、或**作者席位属 `cabinet-external` 档——无论来源是交付物、inbox 还是附件** → `external-untrusted`，`requested` 只能升高；外席把外源内容先落到 `<desk>/inbox/` 再于干净会话入库不能降级）；来源种类由 `classifyIngestSourceKind` 按**解析后的真实坐标**判定（不按调用方拼写的子串）；入库同时按源文件 canonical 路径过 `isConfidentialReadTarget` / `isUntrustedReadTarget`（principal-initiated HTTP 入库保留显式背书；模型直调按源路径升 trust 或降为 `pending`）；DREAM 的 skills 输入只含 bundled / shared / primary-owned 且非 cabinet-sealed 的技能（`listCabinetSkills` 面板全量列表不直接喂 DREAM）；`cabinet-external` / `internal` 席在校验期与运行期双重硬拒 `confidential` 集合；`confidentialRead` 会话调用模型工具 `ingest_knowledge` 禁止直写 `cabinet-external`（HTTP 403），向非机密共享库 / `internal` 席 / 他席知识库入库或来自分级隔离的 `cabinet-sealed` 交付物一律强制进入 `pending`（`confidentialContext: true`）人工复核；含 `taint.untrustedInput` 会话入库默认标记 `trust: external-untrusted` 且 `ingestFileIntoKnowledgeDir` 对既有单集合或多集合 `index.yaml` 实施 `classification` 与 `trust` 双单调上升棘轮（永不降级或洗白）；所有只读知识库集合均禁止 `write`/`edit` 篡改；
-   - 一旦读取 `shared/confidential/`、机密 `authorizedDirs`/知识集合、接收 `cabinet-sealed` 或已染污 `cabinet-general` 专席 `cabinet_ask` 结果、或经 `session_recall` 召回受污染会话，`confidentialRead` 即刻动态置位（新建独立专事亦继承发起会话污点，且带外部 `initialSeat` 的 `cabinet_open_matter` 同受 Lite-IFC 审批门约束），后续向 `cabinet-external` 发简报 **100% 触发原生 SHA-256 审批卡**；
-   - 接收 `cabinet-external` 结果、经 `session_recall` 召回含外源污点的会话、或接收已染 `untrustedInput` 专席回传时同步置位 `untrustedInput` 并以 `<untrusted_external_data>` 隔离包装。
-6. **反投毒活记忆与异步防循环**：
-   - `remember_preference` 与 `revise_memory` 按污点分轨：`remember_preference` 干净轮经 `MemoryWriteFacade` 原子写入 `USER.md`/`shared/MEMORY.md` 并附带 `opId` 与 `[为什么][撤回]` 回执，污点轮入 `shared/memory-proposals.json` 轻确认队列（绝不静默改写，亦不丢进不可见草稿箱），硬拒提示注入与不可信 URL；`revise_memory` 仅限主理人使用，污点会话直接拒绝，匹配多条时返回 `ambiguous` 候选列表绝不盲改，匹配单条经 `MemoryWriteFacade` 原子落盘并记录 `manual_edit` 溯源与可撤回 `opId`；
-  - `<dataDir>/shared/dream` **整树防旁路硬拒绝与 DREAM 输入物理隔离**：`guard.ts` 与 `calc.ts` 对 `<dataDir>/shared/dream`（含其下的状态、暂存、快照、回滚日志与父目录递归 `glob`/`grep`）对全席位及 `cabinet_calc` 同步硬拒绝；`DreamCoordinator` 与写门面以乐观并发（`409 file_modified` / `same_heading_conflict` / `needs_attention`）协调写入，整理上下文严格只读 `USER.md`、`shared/MEMORY.md` 与非 `cabinet-sealed` 且非 `confidential` 密级的 `primary` 席位 `MEMORY.md`，永不读取其他专席私有记忆、`cabinet-sealed`、`confidential` 密级 `primary` 席位记忆、未确认外源不可信条目或原始会话 JSONL，UI 显式向主人披露外联席位的记忆可见边界；
-   - **来源诚实、外源 `replaces` 冻结与休眠隔离**：只有主人逐字原话才可标 `origin: user-explicit`；主理人引申必须写入 `synthesis` 并在落盘行内显式分离「原话 / 引申」（`model-synthesis`）。同名标题或命中 `replaces` 目标的既有口径与新口径不一致时**不静默覆盖**：外源污染会话（含显式传 `replaces` 及 HTTP 确认阶段）强制冻结进 `shared/conflicts.json` 交主人在面板对照原条款与 Diff 风险框二选一；休眠综合（Sleep Synthesis）只消费 `status === 'applied'` 记忆提案、跳过非直接用户发言（`sourceKind !== 'user'`）、保留 `untrustedContext`/`confidentialContext`（禁止涉密升级进 `shared`），并从跨席一致性检测中双层排除 `cabinet-sealed`/`confidential` 席位；
-   - **核验不执行席位代码**：`verify_deliverable` 的 `script` 只能是受限算式（由纯解析器求值，全程无 `eval`/`Function`）或随包脚本文件名（仅校验存在，不执行）；散文与缺文件直接红，绝不把「自报」渲染成「已复核」；
-   - **核验可信度分级**：交付目录里的 `verification.json` 是席位自写材料，宿主逐条把声明数字回溯到交付正文（`crossCheckDeclaredNumbers`）：全部对得上才标 `host-recomputed`（界面「已机械复核」），否则标 `seat-declared`（界面「席位自报，未经宿主复算」）并附降级原因；host 回执只在全部声明数字均由宿主表达式复算（`recomputed === declared`）时签发（script-file 条目不算宿主复算，不发回执）。数字回文匹配把 `-¥500` / `-$500` / `－500` 等负金额视为负数，中文 `万`/`亿` 变体须在相对 1e-9 容差内；DOCX/XLSX XML 匹配不得对整串 lowercase 造成偏移，并接受任意命名空间前缀（`<x:row>`），`startLine > 1` 的 `maxChars` 截断必须报 `truncated: true`；
-   - 45s 后台无工具巩固仅提取直接人类原话（`source.kind === 'user'`，缺失即为非人类来源不再放行），无 `contradicts` 的自动 rewrite 一律冻结进 `shared/conflicts.json` 交人二选一，delete/rewrite 只作用 bullet 行不得删 `#` 标题；记忆清洗覆盖 Unicode `Cf` 软连字符等不可见字符、protocol-relative IP URL 也受外源 URL 禁限，`[delete]` 冲突裁决只删冻结的 `existingClaim`；DREAM `cancel` 会删除 staging、`ABORTED` 中断不再被 staging 复活；租约校验 generation/expiresAt/activeRunId；need-attention 的「强制回滚」走 `resolved_force_reverted` 恢复 beforeSnapshot（非正向重放），外源可选记忆提案须二次确认才带 `confirmUntrusted`；
-   - 异步 `cabinet_ask`（默认 `wait: false`）经 `primaryAgent.followup()`（`派单回传` / `DISPATCH_RESULT_SOURCE_KIND`，历史旧值 `cabinet-dispatch-result`，`form: 'notice'`，绝不用 `inject()`）与 1.5s 合并窗回流，设 `maxConsecutiveWakes = 3` 硬熔断（仅人类发新消息重置）；显式 `wait: true` 仍监听 `approval/asked` 与 `ask_user_question` 杜绝死锁。
-7. **Headless 装配 fail-closed**：DSH 的 `headlessStartup` 服务存在而缺少由 `./headless.patch.yml` 插入的 cabinet 默认 `agent-preset-registry` 时，`cabinet-host` 的全局工具护栏拒绝该运行中的所有工具调用并指向该 overlay；不得让根平面的 `bash`、`web_*`、`workflow`、`tool-agent-team` 在未应用 Headless 隔离层时继续执行。Web profile 不含 `headlessStartup`，不受此分支影响。
+### 1. 全席硬拒敏感面与 `web_fetch` 双层 SSRF 防护
+- **敏感目录与凭据**：所有席位及其子代理硬拒读写 `<dshHome>/.credentials*`、`~/.ssh`、`~/.aws`、`~/.gnupg`；按路径段名无条件拒绝任何落在 `.ssh` / `.aws` / `.gnupg` / `.netrc` / `.npmrc` / `.pypirc` 内的目标（与 `userHome` 无关，不因挂载根合规放开）。
+- **URL 与高危工具**：URL 仅允许正向白名单 `https?://` 与 `about:blank`（拒绝 `file:`、`data:`、`javascript:`、`view-source:`、`vbscript:` 及控制字符混淆）；硬拒 `mcp__playwright-mcp__browser_run_code_unsafe`。
+- **Layer 1（纯同步 SSRF）**：对 `web_fetch` 及公网抓取/浏览器 MCP 工具，硬拒内嵌凭据、`localhost`/`*.local`/`*.internal`/`*.home.arpa`/单段主机名，以及回环、私网、CGNAT、链路本地/云元数据、多播保留的 IPv4/IPv6 与 IPv4-mapped IPv6。
+- **Layer 2（异步 DNS 防重绑定）**：按与 `dsh-http-proxy` 一致的代理判定语义（scheme slot / `ALL_PROXY` 回退 / `NO_PROXY` / SOCKS 拒绝）仅在真正走已接受的 HTTP(S) 代理时跳过直连检查，其余一律执行多地址 DNS 解析拦截私网重绑定（兼容代理环境 Fake-IP）；同样覆盖任意 `mcp__*` 工具参数中的 `http(s)` URL。
 
-8. **Sentinel `ToolPolicy` 与 MCP 四面围堵**：
-   - **三源单调合并与通配符红线**：`BUILTIN_TOOL_POLICY_RULES` < 伴生插件 `ctx.cabinetHost.registerToolPolicy(sourceId, rules)` < 用户 `<cabinetHome>/tool-policies.yaml`（`tool-policies.yaml` 由 `checkHardGuardSync` 保护防模型篡改）；`web_search` / `web_fetch` 物理限定 `cabinet-external`，所有非 `deny` 规则禁用 `*`/`mcp_*`/`mcp__*`/`mcp-resource:*`/`web*` 等宽通配符且伴生 `mcp__*` 须具名服务匹配；Shell / Workflow / `working_directory` / `*run_code_unsafe*` 永久锁定 `deny`，所有 `mcp__*` 与 `mcp-resource:*` 自动钳出 `cabinet-sealed`；规则支持单调可选 `pathSemantics?: 'local-fs' | 'remote-route'`（默认 `'local-fs'`，不可被多规则放宽；且**只有主人自己的 `tool-policies.yaml` 能声明 `remote-route`** —— 伴生插件的同类声明一律钳回 `local-fs`，`guard` 另以 `!isWrite && risk === 'read'` 双条件兜底）、`pathArgs?: readonly string[]`（显式声明携带本地路径的参数键或点分路径，如 `target_file`、`items.path`，单调取并集并由 `extractDeclaredPathArgs` 供 `guard` 与 `markPathReadTaint` 同源消费：即使目标尚未落盘或规则另含 `remote-route` 亦强制过 5c/5d 围栏，且非字符串包装直接 fail-closed）与 `channelKind?: 'browser' | 'web-fetch' | 'external-api' | 'local'`（单调收紧，不可洗白公网/浏览器工具）；`mcp__<server>__<action>` 的语义由单一函数 `classifyMcpToolName` 判定并按**服务段**识别浏览器/抓取服务（动作段仅整词 `fetch`/`fetch_url`/`web_search`/`navigate`/`goto` 才升级），业务动作（`search_deals`、`edge_case_reader`）不再被误判成公网工具；写语义取**读动词白名单**（`read|get|list|search|query|describe|log|...` 为只读；`download|export|screenshot|dump` 等落盘动词为写；动作/服务名先按 camelCase 边界切分），枚举不到的动词一律按写处理（fail-closed），唯一放宽出口是主人在 `tool-policies.yaml` 为该工具声明 `risk: read`（`readOnlyIntent`）且只对「枚举不到」生效，已知写动词任何层都改不成读；MCP 资源工具先按显式 tool-match 规则（含 deny）判定，否则继承该 server 允许工具的最严 risk 与 `requiresCleanOrigin` 污点，不硬编码 read/false；
-   - **路径轴与动词轴同哲学（按值不按键名）**：`mcp__<server>__<action>` 的入参 schema 属于伴生插件，宿主不知道它的参数名，因此 `checkHardGuardSync` 的路径围栏按**参数值**识别本地位置（绝对路径、`~`、`./`、`..` 穿越），不依赖 `path`/`file_path` 等固定键名——键名漏一个即五道围栏（5a 凭据、5a-2 控制面、5b 上传、5c 外联读、5d 写）同时失效；负向围栏（凭据与敏感段、控制面、`<dshHome>/sessions/`、机密库、他席私有目录、宿主拥有文件、只读知识集合与只读授权目录）对**不存在的目标同样生效**，正向白名单只判定磁盘上已存在的路径，以免把业务路由串（`/graphql`）误判成宿主路径；
-   - **动态 `confidentialRead` 外联审批与致命三角硬拒**：持有 `confidentialRead` 时公网/浏览器工具（含 `mcp__fetch__*`/`mcp__chrome__*` 等扩展网页与浏览器 MCP）以及任何携带 `http(s)://` URL 参数的 `mcp__*` 工具同步硬拒，调用无外链 URL 的已授权伴生 `mcp__*` 或 `MCP_RESOURCE_TOOLS` 必经带载荷 SHA-256 哈希的原生审批（`[confidentialRead · sha256:...]`）；若同时持有 `confidentialRead` 与 `untrustedInput`（致命三角），`checkHardGuardSync` 双防线同步硬拒全部外联；
-   - **MCP 四面围堵、事务性降权与 `isError` 污点**：(A) 由 `isToolAllowedInSeatSurface` 统一裁剪准则，对受限档与未知 `mcp__*` 采用**先安装新层再释放旧层**的事务性 `tools.restrict({ allow })`（零 fail-open 空窗；若安装异常则激活 `allow: []` + `restrictionFailed` 同步锁死非宿主工具），并借助 `acquireScope(preset)` + `'agent-preset/selected'` 与 `'tools/change'` 实时刷新预设切换后的可用工具；(B) `system-prompt/assemble` 裁剪未授权 `tool:<name>` / `mcp:<server>` 段并重写或移除 `mcp-resource-servers`；(C) `ctx.tools.guard` 与 `'tools/pre-execute'` 前端每次现取最新 `buildHardGuardContext`（taint、seat、目录等字段每次重建；仅 `allowedAttachmentPaths` 由同一 exec 的 pre-execute 先从 own events 解析并按 exec 弱缓存，审批期间新增附件不会被旧快照放行、下一调用才重新解析，保持 fail-closed），所有非浏览器 MCP 均须通过 5a/5a-2 凭据与控制面（含 `cabinet.yaml`/`seat.yaml`/`tool-policies.yaml`/`shared/*.json`/`audit/`）硬拒、`read-only` 写工具/写参数拦截及 `5c/5d` 跨密级与子树边界检查（仅当规则显式声明 `pathSemantics: 'remote-route'`、路径不在宿主/数据/工作台/授权根下且磁盘不存在该本地文件时，豁免 `5c/5d`）；真实分发（通过 `'tools/execute'`，排除 `ToolNotFoundError`/`ABORTED`）即使返回 `isError: true` 仍按策略传导污点；(D) `list_mcp_resources` / `list_mcp_resource_templates` / `read_mcp_resource` 按 `arguments.server` 校验授权并传导污点，同步对非内置 `DeliverableVerifier` 实施独立 `try/catch` + 5s 超时 fail-closed 隔离。
+### 2. `cabinet-external` 读围栏与挂载根边界
+- 无 Shell、无跨会话检索；同步硬拒读 `<dshHome>/sessions/`、`confidential/`、其他幕僚目录及未显式授权外部路径。
+- **`authorizedDirs` 与 `scope: mount` 知识集合**（加载校验与运行期共用同一边界集，fail-closed）：
+  - 符号链接不得把根目录放大到 `$HOME`、`<dshHome>`、`<dataDir>`、`shared/confidential/` 或其祖先。
+  - `<dshHome>` 下宿主运行态（`attachments/`、`agents/`、`sessions/`）一律非数据根，仅 `<dshHome>/cabinet` 及其子树例外。
+  - 可分发蓝图包编译期硬拒 `authorizedDirs` 与 `scope: mount`（安装后由主人在 `cabinet.yaml` 补齐）。
+  - 导入外部席位包时强制重置 `canDispatch: false` / `canConsult: []` 并剥离 `retiredSessionIds`。
+
+### 3. `cabinet-sealed` 断网围栏与文档解析预算
+- 物理零外网工具、零外部 MCP 与零共享 MCP 资源工具（策略、提示段、工具裁剪与 guard 四面一致拦截）；默认不挂通用 `tool-bash`（原生沙箱全平台不断网），仅 Linux/macOS 可选显式内核断网沙箱。
+- 算术走本地无网 `cabinet_calc`：独立执行路径密级围栏与 `shared/knowledge/` 机密集合双拦（不被禁用 `read` 误杀），无论成功或失败均按实际读取文件传导 `confidentialRead`/`untrustedInput` 并包裹不可信返回。
+- `.xlsx`/Office/PDF 解析设硬上限：列下标 `16,383`、稀疏列间隙 `64`、整簿 `400,000` 单元格，防止稀疏数组 DoS；越界不再静默截断——透传 `truncated` 与行尾 `…[+N cells omitted]` 哨兵、钳位处标 `[+N cols]`，列号越界单报 grid 越界而非冒充 ZIP 损坏。
+
+### 4. 双防线挂载与防误弹窗
+- 同步守卫同时挂在 `'tools/pre-execute'` 最前端与 `ctx.tools.guard`（覆盖沿 `parentSession` 派生的子代理），确保硬拒先于审批卡生效。
+- 落点于产品契约 P0「静默运行（零自找授权）」（见 [`product.md`](product.md)）：插件自发操作不以原生授权弹窗为常规路径；有意例外须带中文说明并留痕原生审批与 `audit/ifc-approvals.jsonl`，窄范围静默写放行不扩面、不放宽沙箱。
+
+### 5. V3 动态 `confidentialRead` Lite-IFC 与知识集合分级
+- **干净公网直通**：未触及机密、`contextFiles` 为空且载荷无敏感路径/凭据特征的公网查询直接放行，记审计 `allowed-clean-query`。
+- **知识分级与 SQLite Schema v5 隔离**：
+  - `shared/knowledge/`、`advisors/<id>/knowledge/`、显式 `knowledge:` 集合与 `authorizedDirs` 均支持 `classification: public | internal | confidential` 与 `trust: curated | external-untrusted`（`authorizedDirs` 省略 `classification` 默认 `confidential`）。
+  - 各席 `topics/` 独立命名为 `${seat.id}-topics`；共享 SQLite 索引（**Schema v5**，以内容哈希判变化）按 `(collection_id, root_path)`、集合根哈希与 `abs_path` 边界核验实现跨席物理隔离。
+  - 读取或 `kb_search` 命中 `public` / `internal` 集合**不**触发 `confidentialRead`；命中 `confidential` 立即置位 `confidentialRead`。
+  - **可信度按文档判定**：集合级 `trust: external-untrusted` 或文档登记于 `index.yaml` 的 `untrustedFiles` 即不可信；多集合 `untrustedFiles` 相对所属集合根解析并合并旧顶层列表；子集合根对父集合排除；存在但不可解析的 `index.yaml` 按 `confidential` + `external-untrusted` fail-closed；`scope: shared|seat` 显式路径限各自知识根内，并与磁盘同根元数据取更严密级与 `untrustedFiles` 并集。
+  - 只读知识集合禁止 `write`/`edit`；`cabinet-external` / `internal` 席在校验期与运行期双重硬拒 `confidential` 集合。
+- **入库信任单调棘轮**：
+  - 入库信任只升不降：会话带 `untrustedInput`、或作者席位属 `cabinet-external` 档（不论经交付物、inbox 还是附件中转）均锁定 `external-untrusted`；来源种类按解析后的真实坐标判定，不按调用方拼写子串。
+  - 模型直调 `ingest_knowledge` 同时核对源文件 canonical 路径密级/可信度：含 `confidentialRead` 会话禁直写 `cabinet-external`（HTTP 403），向非机密共享库/`internal` 席/他席入库或来自 `cabinet-sealed` 交付物一律降入 `pending`（`confidentialContext: true`）人工复核；HTTP 主人直控入库保留显式背书。
+  - 既有单/多集合 `index.yaml` 对 `classification` 与 `trust` 实施双单调上升棘轮（永不降级或洗白）。
+  - DREAM 技能输入仅含 bundled / shared / primary-owned 且非 `cabinet-sealed` 的技能。
+- **跨席污点传导**：
+  - 读 `shared/confidential/`、机密授权目录/集合，收 `cabinet-sealed` 或已染污 `cabinet-general` 专席回传，或 `session_recall` 召回受污会话 → 立即置位 `confidentialRead`（新建专事继承发起会话污点；带外部 `initialSeat` 的 `cabinet_open_matter` 同受 Lite-IFC 审批门约束），后续向 `cabinet-external` 发简报 **100% 触发原生 SHA-256 审批卡**。
+  - 收 `cabinet-external` 结果、`session_recall` 召回外源会话或收已染 `untrustedInput` 专席回传 → 同步置位 `untrustedInput` 并以 `<untrusted_external_data>` 包裹。
+
+### 6. 反投毒活记忆、核验可信度与异步防循环
+- **活记忆分轨写入**：
+  - `remember_preference`：干净轮原子写入 `USER.md`/`shared/MEMORY.md` 并附带 `opId` 与 `[为什么][撤回]`；污点轮入 `shared/memory-proposals.json` 轻确认队列（绝不静默改写或丢进隐藏草稿箱），硬拒提示注入与不可信 URL。
+  - `revise_memory`：仅限主理人使用，污点会话直接拒绝；多条命中返回 `ambiguous` 候选列表不盲改；单条命中原子落盘并记 `manual_edit` 与可撤回 `opId`。
+- **DREAM 整树禁读与隔离**：
+  - `<dataDir>/shared/dream` 整树（含状态、暂存、快照、日志及父目录递归 `glob`/`grep`）对全席位及 `cabinet_calc` 同步硬拒绝。
+  - 乐观并发协调写入（遇冲突返回 `409`）；整理上下文只读 `USER.md`、`shared/MEMORY.md` 与非 `cabinet-sealed` 且非 `confidential` 的 `primary` 席 `MEMORY.md`，永不读其他专席私有记忆、机密/离线 `primary` 记忆、未确认外源条目或原始会话 JSONL；UI 向主人披露外联席位记忆边界。
+- **来源诚实、外源 `replaces` 冻结与休眠隔离**：
+  - 仅主人逐字原话标 `origin: user-explicit`；主理人引申须写 `synthesis` 并显式分离「原话 / 引申」（`model-synthesis`）。
+  - 同标题或命中 `replaces` 与既有口径冲突时不静默覆盖；外源污点会话强制冻结进 `shared/conflicts.json` 待人二选一。
+  - 休眠综合只消费 `status === 'applied'` 提案、跳过非直接用户发言，保留 `untrustedContext`/`confidentialContext`（禁涉密升入 `shared`），跨席一致性检测排除 `cabinet-sealed`/`confidential`。
+- **确定性核验与可信度分级**：
+  - `verify_deliverable` 的 `script` 只接受纯解析受限算式（零 `eval`/`Function`）或随包脚本文件名（仅校验存在、不执行）；散文与缺文件直接判红。
+  - 席位自写 `verification.json` 逐条回溯正文：全量命中且由宿主表达式复算（`recomputed === declared`）才标 `host-recomputed` 并签发回执（script-file 条目不发回执），否则降级 `seat-declared`（「席位自报，未经宿主复算」）并附原因。
+  - 负金额 `-¥500` / `-$500` / `－500` 视为负数，中文 `万`/`亿` 容差相对 `1e-9`；DOCX/XLSX XML 匹配保偏移并接受任意命名空间前缀；`startLine > 1` 的 `maxChars` 截断须报 `truncated: true`。
+- **后台巩固与异步防循环**：
+  - `45s` 后台无工具巩固仅提取直接人类原话；无 `contradicts` 的自动 rewrite 冻结进 `shared/conflicts.json`；delete/rewrite 仅作用 bullet 行不删 `#` 标题。
+  - 记忆清洗拦截 Unicode `Cf` 不可见字符与 protocol-relative IP URL；`[delete]` 裁决仅删冻结 `existingClaim`；DREAM `cancel` 删 staging、`ABORTED` 中断不被 staging 复活；租约校验 generation/expiresAt/activeRunId；强回滚恢复 beforeSnapshot；外源可选提案需二次确认。
+  - 异步 `cabinet_ask`（默认 `wait: false`）经 `followup()`（`派单回传`，`form: 'notice'`，禁 `inject()`）与 `1.5s` 合并窗回流，设 `maxConsecutiveWakes = 3` 硬熔断（仅人类新消息重置）；`wait: true` 仍监听审批与提问以防死锁。
+
+### 7. Headless 装配 fail-closed
+- DSH 存在 `headlessStartup` 服务却缺少 `./headless.patch.yml` 插入的 cabinet 默认 `agent-preset-registry` 时，全局工具护栏拒绝该运行所有工具调用并指向该 overlay，防止根平面编程/外网工具裸跑；Web profile 不受影响。
+
+### 8. Sentinel `ToolPolicy` 与 MCP 四面围堵
+- **三源单调合并与通配符红线**：内置规则 < 伴生插件注册 < `<cabinetHome>/tool-policies.yaml`（控制面防模型篡改）。`web_search` / `web_fetch` 限定 `cabinet-external`；非 `deny` 规则禁宽通配符（伴生 `mcp__*` 须具名服务）；Shell / Workflow / `working_directory` / `*run_code_unsafe*` 永久 `deny`；所有 `mcp__*` 与 `mcp-resource:*` 钳出 `cabinet-sealed`。
+- **单调字段**：
+  - `pathSemantics?: 'local-fs' | 'remote-route'`（默认 `'local-fs'`，仅主人 `tool-policies.yaml` 可声明 `remote-route`，伴生插件一律钳回 `local-fs`，guard 再以只读条件兜底）。
+  - `pathArgs?: readonly string[]`（显式本地路径参数键/点分路径，单调并集，即使目标未落盘或另含 `remote-route` 亦强制过密级/写围栏，非字符串包装 fail-closed）。
+  - `channelKind?: 'browser' | 'web-fetch' | 'external-api' | 'local'`（单调收紧，不可洗白公网/浏览器工具）。
+- **动词与路径识别（fail-closed）**：
+  - `mcp__<server>__<action>` 按服务段及整词动作（`fetch`/`fetch_url`/`web_search`/`navigate`/`goto`）识别浏览器/抓取工具，避免误伤业务动作；写语义采用读动词白名单（`download`/`export`/`screenshot`/`dump` 等落盘动词为写，未知动词默认写），仅主人 `tool-policies.yaml` 声明 `risk: read` 可放宽「枚举不到」的动词（已知写动词不可改读）。
+  - 路径围栏按**参数值**识别本地位置（绝对路径、`~`、`./`、`..` 穿越），不依赖固定键名；负向围栏对不存在的目标同样生效，正向白名单仅判磁盘已存在路径，避免误伤业务路由串（`/graphql`）。
+  - MCP 资源工具优先匹配显式规则，否则继承所属 server 允许工具的最严风险与污点要求。
+- **动态外联与致命三角**：持有 `confidentialRead` 时同步硬拒公网/浏览器工具及带 `http(s)://` 参数的 `mcp__*`，无外链的已授权伴生 MCP/资源工具必经载荷 SHA-256 审批；同时持有 `confidentialRead` 与 `untrustedInput` 时同步硬拒全部外联。
+- **四面围堵与事务性降权**：
+  - (A) 受限档与未知 `mcp__*` 先装新层再释旧层进行事务性 `tools.restrict`（安装异常立即 `allow: []` 锁死非宿主工具），随预设切换与工具变化实时刷新。
+  - (B) 系统提示组装阶段裁剪未授权 `tool:<name>` / `mcp:<server>` 段并重写或移除 `mcp-resource-servers`。
+  - (C) 每次调用现取最新守卫上下文（同一次执行的附件白名单按执行周期弱缓存，审批期新增附件不放行）；非浏览器 MCP 均过凭据/控制面（`cabinet.yaml`/`seat.yaml`/`tool-policies.yaml`/`shared/*.json`/`audit/`）、只读写拦截与跨密级/子树边界（仅合法 `remote-route` 且非宿主/数据/工作台/授权根下不存在路径可豁免）；真实分发即使返回 `isError: true` 仍传导污点。
+  - (D) MCP 资源工具按 `arguments.server` 校验授权并传导污点；非内置核验器独立 `try/catch` + `5s` 超时 fail-closed 隔离。
 
 ## 二、5 条 DSH 跨版本护栏 + 防拆会话铁律（Gate 2 硬守）
 
 1. 枚举活跃会话只用 `ctx.agents.list()`，**严禁**调 `agents.roots()`；
 2. 冷唤醒走 `sessionController`，**严禁**调 `agents.resume()`；
 3. 配置用 Cordis `Schema`，**严禁**调 `settings.register()`；
-4. **绝不**直接读写 DSH 会话 JSONL 文件或写入非 `ignorable` 业务事件；只读诊断迹线仅允许经 `@deepseek-ai/dsh-session` 官方 `appendPluginRecord(session, 'plugin:cabinet/...', data)`（`ignorable: true`）追加，自定义消息源须走 v4 `MessageSourceMap` 声明合并且交叉 `& ContextFormed`；
-5. function 插件入口只用具名导出 `name` / `inject` / `apply`，**严禁** `export default`（`Loader.unwrapExports` 优先取 `.default`，会绕过 `inject` 声明；DSH postmortem 0001）。
+4. **绝不**直接读写 DSH 会话 JSONL 文件或写入非 `ignorable` 业务事件；只读诊断迹线仅经官方 `appendPluginRecord(session, 'plugin:cabinet/...', data)`（`ignorable: true`）追加，自定义消息源走 v4 `MessageSourceMap` 声明合并且交叉 `& ContextFormed`；
+5. function 插件入口只用具名导出 `name` / `inject` / `apply`，**严禁** `export default`（`Loader.unwrapExports` 优先取 `.default`，会绕过 `inject` 声明）。
 
 ## 三、关键决策与已否决路线（唯一正本在 `notes/`）
 

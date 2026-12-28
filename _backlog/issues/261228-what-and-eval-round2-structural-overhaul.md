@@ -52,7 +52,7 @@ opened: 2026-12-28
 | S-C4 | `Expand–Contract` 将 `src/core/index.ts` 演进为 8 个按域小入口 + `core/cli.ts` + Gate 01 `Pass → Fail → Pass` | 待推进 | — |
 | S-D1 | 补齐零覆盖工具/注入面/失败路径/真多轮压缩 Eval、`EVAL_PROMPT_WATCH_PATHS` 缺漏与 `runtime` Trace 回流 | 待推进 | — |
 | S-D2 | 真模型 `--mode live` 刷新 `pins.prompt_sha` 与运行态臃肿项 Track C 非劣效消融（无 Key 显式 `BLOCKED`） | 待推进 | — |
-| S-E1 | 退役/精简 `_backlog/methods/`、去重 `_backlog/` 与 `AGENTS.md`、蒸馏 `docs/contracts/*.md` 为耐久 Behavioral What | 待推进 | — |
+| S-E1 | 退役/精简 `_backlog/methods/`、去重 `_backlog/` 与 `AGENTS.md`、蒸馏 `docs/contracts/*.md` 为耐久 Behavioral What | 已验收 | 删 9 份孤儿包装（`_backlog/methods/` 12→3 文件，`77.9→12.0 KB`，`-84.5%`），清零旧 fork `ethan-jiang-1/skills@fad9000`；去重 `_backlog/{README,AGENTS}.md` 与 `{issues,bugs}/README.md`（删 Round-8 死表、保 `Next BUG ID = 1121` 与 `AGENTS.md` 规则 1..14）；蒸馏 4 份合同为清晰 Behavioral What（零 `BUG-NNN` 考古、保 `SQLite Schema v5` 与 44 行 override 台账，总owned语料 `-97.8 KB / -37.0%`）；同步重生成 `customization-atlas.generated.md`；`verify:fast` **`17/17` 绿** + `flash` 独立双轴审查 **PASS** |
 | S-E2 | `.agents/skills/` model/user 触发分流与 `Done when`、Gate-14 安全全局 Matt Pocock 技能桥与 `retro` 低 ROI 候选 | 待推进 | — |
 
 ## 已知与未决

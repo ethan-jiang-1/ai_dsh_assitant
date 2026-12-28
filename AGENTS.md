@@ -39,7 +39,7 @@ pnpm check      # build → typecheck → lint → dup → test → verify
 pnpm check:ci   # CI 阻塞地板（与 .github/workflows/ci.yml 同清单）
 ```
 
-## 硬规则（保留原编号；7、13 为流程提醒）
+## 硬规则（保留原编号）
 
 1. **绝不碰 `vendor/dsh`**：只读外部子模块（钉位见 [`vendor/UPSTREAM.md`](vendor/UPSTREAM.md)），严禁修改/打补丁/切分支；仅人类显性要求时走 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync`（Gate 5）。
 2. **双 home**：`pnpm dsh` 强制 `DSH_HOME=<repo>/runtime/harness-home`（出口 `ASSISTANT_DSH_HOME`），绝不碰 `~/.dsh`。
@@ -47,13 +47,13 @@ pnpm check:ci   # CI 阻塞地板（与 .github/workflows/ci.yml 同清单）
 4. **窄证据与反假绿**：垂直切片交付，按 [`docs/testing.md`](docs/testing.md) 五级台阶选级（写测试前读 [`test-asset-ladder`](.agents/skills/test-asset-ladder/SKILL.md)）；function 插件入口禁 `export default`；报告只列真跑命令；提交只 `git add` 本次改动路径（禁 `git add -A`）。
 5. **物理分层**：`src/core` 零 `@deepseek-ai/*`、只经 barrel 触达、零示范席位硬编码、严禁禁用原生 `ui-sidebar`；遵守 5 条 DSH 跨版本护栏（[`docs/policy.md`](docs/policy.md) 门禁 2）。
 6. **先立卡**：跨面、治理收口或预计改 `>= 3` 个文件时，动源码前先在 [`_backlog/issues/`](_backlog/issues/README.md) 建/锁卡并维护 `## 切片台账`（纯声明数据编辑走 `pnpm cabinet:validate` 免立卡，见 [`cabinet-customization`](.agents/skills/cabinet-customization/SKILL.md)）。
-7. **流程提醒（非硬规则）**：步步为营，死路回退并留负知识 note。
+7. 死路回退并留负知识 note。
 8. **不装重包**：核心零重型第三方包，评测底座复用 `vendor/dsh` 原生能力。
 9. **运行与测试隔离**：临时文件经 `tools/dev/tmp.ts` 落 `runtime/tmp/`；一切 E2E/探针/视觉测试只经 `pnpm e2e:ui` / `pnpm e2e:dsh` 用 `runtime/e2e/`，绝不写 `runtime/harness-home`。
 10. **入库边界与仓根闭集**：`lib/`、`runtime/`、`.env.local`、`*.tgz` 一律忽略；新进 git 的仓根目录须先商定并登记于 `checks/gates/commit-safety.ts`（Gate 11）。
 11. **决策记忆的家**：理由住 `notes/`（默认 `none`，判据见 [`agent-note-judgment`](.agents/skills/agent-note-judgment/SKILL.md) 与 [`issue-to-note`](_backlog/methods/issue-to-note.md)），现态住 `docs/`（活拥有者入链由 Gate 16 硬守），验收证据住 `_backlog`。
 12. **静默运行（零自找授权）**：插件自发操作先落在受管根（workspace、`<cabinetHome>/`/`<deskDir>/`、`authorizedDirs`），不把原生授权弹窗做成常规步骤；仅用户要求或设计内安全审批可请求授权（[`docs/contracts/product.md`](docs/contracts/product.md) P0）。
-13. **流程提醒（非硬规则）**：调研先行，未决问题先开 [`_backlog/research/`](_backlog/research/README.md)（须挂活消费者）。
+13. 调研先行：未决问题先开 [`_backlog/research/`](_backlog/research/README.md)（须挂活消费者）。
 14. **收口即归档**：落地即在同一变更里把卡 `git mv` 进 `_backlog/_archive/`（[`backlog-closeout`](.agents/skills/backlog-closeout/SKILL.md)）。
 
 ## 注释卫生（全仓编码期）
