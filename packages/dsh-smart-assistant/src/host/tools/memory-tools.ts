@@ -31,7 +31,8 @@ function registerReviseToolForAgent(deps: MemoryToolsDeps, sid: string): () => v
     name: 'revise_memory',
     description: [
       'Edit or delete a single existing durable memory bullet in USER.md or shared/MEMORY.md via MemoryWriteFacade ',
-      'with full undo history. When query matches multiple bullets, returns status "ambiguous" with candidates ',
+      'with full undo history. Use this when the principal asks to change or forget an existing memory. ',
+      'When query matches multiple bullets, returns status "ambiguous" with candidates ',
       'without editing disk so you can ask the principal to confirm which one.',
     ].join(''),
     parameters: {
@@ -259,7 +260,7 @@ export function bindMemoryTools(deps: MemoryToolsDeps): () => void {
 
   const disposeRemember = agent.ctx.tools.register(defineTool({
     name: 'remember_preference',
-    description: 'ALWAYS use this tool instead of fs edit/write when saving or updating standing preferences or durable facts in USER.md or shared/MEMORY.md (direct fs edit/write on those files is blocked to avoid workspace sandbox escalation). Provenance must stay honest: pass `sourceQuote` with the principal\'s VERBATIM words when they exist, and put anything YOU generalised into `synthesis` — a memory with no verbatim quote is recorded as assistant synthesis, never as an explicit user statement. An existing bullet with the same heading is never silently overwritten: the tool freezes a conflict for the principal to choose. Supports clean in-place supersede via optional `replaces`. In clean sessions it applies immediately; in web-tainted sessions it queues a 1-click confirmation banner above the composer.',
+    description: 'ALWAYS use this tool instead of fs edit/write when saving or updating standing preferences or durable facts in USER.md or shared/MEMORY.md (direct fs edit/write on those files is blocked to avoid workspace sandbox escalation). When the principal explicitly changes or forgets an existing memory, call `revise_memory` instead (or pass `replaces` here to supersede the same heading). Provenance must stay honest: pass `sourceQuote` with the principal\'s VERBATIM words when they exist, and put anything YOU generalised into `synthesis` — a memory with no verbatim quote is recorded as assistant synthesis, never as an explicit user statement. An existing bullet with the same heading is never silently overwritten: the tool freezes a conflict for the principal to choose. Supports clean in-place supersede via optional `replaces`. In clean sessions it applies immediately; in web-tainted sessions it queues a 1-click confirmation banner above the composer.',
     parameters: {
       bullet: { type: 'string', required: true, description: 'Concise single-line preference or standing fact (<= 220 chars). To supersede an existing bold-labeled bullet cleanly, start with the same label (e.g. `**沟通偏好**：...`) or pass `replaces`.' },
       targetFile: { type: 'string', description: 'Either "USER.md" (default, principal habits/preferences) or "shared/MEMORY.md" (standing facts/policies).' },

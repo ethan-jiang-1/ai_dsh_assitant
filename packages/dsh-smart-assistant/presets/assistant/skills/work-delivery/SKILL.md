@@ -37,7 +37,9 @@ Four sections, short:
    because the data was missing.
 2. **The evidence.** Where each load-bearing fact came from — a workspace-relative path with line
    range (`data/q3.csv:L14-L16`), a document page anchor, or an opened URL. If a claim has no
-   locator, mark it as an assumption.
+   locator, mark it as an assumption. Every bullet under an evidence heading (English or Chinese)
+   must be a real citation: keep arithmetic derivation out of that list, under its own top-level
+   calculation heading — a subheading inside the evidence list does not end it.
 3. **What you produced.** The files in this folder and what each one is for.
 4. **What is still open and the status.** Decisions pending, data missing, next review point;
    status as `draft`, `for review`, or `delivered`.

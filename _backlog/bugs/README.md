@@ -4,7 +4,7 @@
 
 新建 `BUG-<编号>-<slug>.md` 并在下方「活跃清单」加一行（优先 `pnpm backlog:open-bug`）。**同机制成组修、成组收**（见 [`bug-to-fix`](../methods/bug-to-fix.md) §2）。
 
-**下一个缺陷号**：已分配到 BUG-1120，Next BUG ID = 1121。日常报 bug 直接读取并自增此行（勿改 `_backlog/_archive/ledger.json`）；Gate 15 自动校核本目录、归档池与冷水位线 `watermark.maxPrunedBugId` 的最大号加一。编号为十进制整数、无位数上限（999 后进 BUG-1000）。
+**下一个缺陷号**：已分配到 BUG-1121，Next BUG ID = 1122。日常报 bug 直接读取并自增此行（勿改 `_backlog/_archive/ledger.json`）；Gate 15 自动校核本目录、归档池与冷水位线 `watermark.maxPrunedBugId` 的最大号加一。编号为十进制整数、无位数上限（999 后进 BUG-1000）。
 
 ## 来源分类
 
@@ -23,6 +23,7 @@ frontmatter `source` 为机器可读主要来源；`## 抓法` 写具体复现/�
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
+| [BUG-1121](BUG-1121-heading-facts-evidence-collision.md) | P2 | audit | 排查中 | 事实与依据 同时是 memo Facts 与证据节：计算步骤被当引用判 missing-local-file |
 
 ## 模板
 

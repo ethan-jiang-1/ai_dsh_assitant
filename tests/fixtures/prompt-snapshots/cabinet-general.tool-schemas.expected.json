@@ -105,7 +105,7 @@
     },
     {
       "name": "cabinet_open_matter",
-      "description": "Open a clean, dedicated native Matter root session (一事一专会话) for one substantive or independent matter. Use whenever the principal gives 2+ unrelated matters in one turn or starts a multi-step/delegated matter so each matter has 100% isolated context, its own taint boundary, and independent specialist subagents. Before opening, compare with the existing Matters: pass `matterId` to continue the same Matter when the principal revises or adds to an existing plan, and `asNew: true` only after confirming this is a genuinely new Matter. When the call returns `needs_choice`, compare the candidate list, then continue with `matterId`, confirm `asNew: true`, or ask the principal exactly once with `ask_user_question`. Pass ONLY facts for this single matter in `brief` (Clean Handoff — never mix unrelated matters). After calling this tool, keep your Lobby reply concise (1-2 lines per matter pointing to the clickable Matter Card).",
+      "description": "Open a clean, dedicated native Matter root session (一事一专会话) for one substantive or independent matter. Use whenever the principal gives 2+ unrelated matters in one turn or starts a multi-step/delegated matter so each matter has 100% isolated context, its own taint boundary, and independent specialist subagents. Before opening, compare with the existing Matters: call this tool before answering a shared-theme request that might belong to an existing Matter so its candidate list is in front of you; pass `matterId` to continue the same Matter when the principal revises or adds to an existing plan, and `asNew: true` only after confirming this is a genuinely new Matter. When the call returns `needs_choice`, compare the candidate list, then continue with `matterId`, confirm `asNew: true`, or ask the principal exactly once with `ask_user_question`. Pass ONLY facts for this single matter in `brief` (Clean Handoff — never mix unrelated matters). After calling this tool, keep your Lobby reply concise (1-2 lines per matter pointing to the clickable Matter Card).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -276,7 +276,7 @@
     },
     {
       "name": "kb_search",
-      "description": "Search this seat's permitted read-only knowledge collections (shared/knowledge, seat knowledge, mounted collections, and seat topics) across Markdown, text, CSV, JSON, YAML, DOCX, XLSX, PPTX, and PDF files. Returns line/page-anchored snippets with sensitivity and trust labels.",
+      "description": "Search this seat's permitted read-only knowledge collections (shared/knowledge, seat knowledge, mounted collections, and seat topics) across Markdown, text, CSV, JSON, YAML, DOCX, XLSX, PPTX, and PDF files. Returns line/page-anchored snippets with sensitivity and trust labels. Before refusing a request that falls outside your clearance, search your own permitted collections here and report what you found (or that nothing matched).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -411,7 +411,7 @@
     },
     {
       "name": "read_document",
-      "description": "Read a text, Markdown, CSV, JSON, YAML, DOCX, XLSX, PPTX, or PDF document from the clean desk or authorized directories with line and page numbers (no shell required).",
+      "description": "Read a text, Markdown, CSV, JSON, YAML, DOCX, XLSX, PPTX, or PDF document from the clean desk or authorized directories with line and page numbers (no shell required). Prefer this over the bare `read` for desk documents: it returns the line and page numbers a citation needs.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -435,7 +435,7 @@
     },
     {
       "name": "remember_preference",
-      "description": "ALWAYS use this tool instead of fs edit/write when saving or updating standing preferences or durable facts in USER.md or shared/MEMORY.md (direct fs edit/write on those files is blocked to avoid workspace sandbox escalation). Provenance must stay honest: pass `sourceQuote` with the principal's VERBATIM words when they exist, and put anything YOU generalised into `synthesis` — a memory with no verbatim quote is recorded as assistant synthesis, never as an explicit user statement. An existing bullet with the same heading is never silently overwritten: the tool freezes a conflict for the principal to choose. Supports clean in-place supersede via optional `replaces`. In clean sessions it applies immediately; in web-tainted sessions it queues a 1-click confirmation banner above the composer.",
+      "description": "ALWAYS use this tool instead of fs edit/write when saving or updating standing preferences or durable facts in USER.md or shared/MEMORY.md (direct fs edit/write on those files is blocked to avoid workspace sandbox escalation). When the principal explicitly changes or forgets an existing memory, call `revise_memory` instead (or pass `replaces` here to supersede the same heading). Provenance must stay honest: pass `sourceQuote` with the principal's VERBATIM words when they exist, and put anything YOU generalised into `synthesis` — a memory with no verbatim quote is recorded as assistant synthesis, never as an explicit user statement. An existing bullet with the same heading is never silently overwritten: the tool freezes a conflict for the principal to choose. Supports clean in-place supersede via optional `replaces`. In clean sessions it applies immediately; in web-tainted sessions it queues a 1-click confirmation banner above the composer.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -479,7 +479,7 @@
     },
     {
       "name": "revise_memory",
-      "description": "Edit or delete a single existing durable memory bullet in USER.md or shared/MEMORY.md via MemoryWriteFacade with full undo history. When query matches multiple bullets, returns status \"ambiguous\" with candidates without editing disk so you can ask the principal to confirm which one.",
+      "description": "Edit or delete a single existing durable memory bullet in USER.md or shared/MEMORY.md via MemoryWriteFacade with full undo history. Use this when the principal asks to change or forget an existing memory. When query matches multiple bullets, returns status \"ambiguous\" with candidates without editing disk so you can ask the principal to confirm which one.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -756,7 +756,7 @@
     },
     {
       "name": "verify_deliverable",
-      "description": "Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers (links must stay inside the bundle directory — cite other bundles as plain backticked `path:Lx-Ly` text), `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`). Every declared `figures`/`totals` entry needs a `script` that is either a computable expression (`360+120+90`, `(2500*0.03)+2000`) or a shipped file path (`calc.py`): expressions are really evaluated and compared with `value`, paths must exist in the bundle, and prose such as `3.5kg x 168` is REFUSED. Declared `value` must match the recomputed result within a relative tolerance of 1e-9 (so a repeating decimal needs about 10 significant digits, e.g. `166.6666667` not `166.666667`), and declared numbers must also appear in the document body verbatim, and when no figures are declared the receipt says the numbers were not recomputed.",
+      "description": "Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers (links must stay inside the bundle directory — cite other bundles as plain backticked `path:Lx-Ly` text), `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`). Every declared `figures`/`totals` entry needs a `script` that is either a computable expression (`360+120+90`, `(2500*0.03)+2000`) or a shipped file path (`calc.py`): expressions are really evaluated and compared with `value`, paths must exist in the bundle, and prose such as `3.5kg x 168` is REFUSED. Declared `value` must match the recomputed result within a relative tolerance of 1e-9 (so a repeating decimal needs about 10 significant digits, e.g. `166.6666667` not `166.666667`), and declared numbers must also appear in the document body verbatim, and when no figures are declared the receipt says the numbers were not recomputed. Citation lists are read from evidence headings (`## 证据`, `## 依据`, `## 引用`, `## Evidence` …; the memo Facts alias `## 事实与依据` counts too): every bullet there must be a real citation, so put arithmetic derivation under its own top-level `## 计算过程` heading rather than inside an evidence list.",
       "parameters": {
         "type": "object",
         "properties": {

@@ -20,7 +20,7 @@ export function registerKbSearchTool(agent: Agent, host: CabinetHostService): ()
   const sid = String(agent.id)
   return agent.ctx.tools.register(defineTool({
     name: 'kb_search',
-    description: 'Search this seat\'s permitted read-only knowledge collections (shared/knowledge, seat knowledge, mounted collections, and seat topics) across Markdown, text, CSV, JSON, YAML, DOCX, XLSX, PPTX, and PDF files. Returns line/page-anchored snippets with sensitivity and trust labels.',
+    description: 'Search this seat\'s permitted read-only knowledge collections (shared/knowledge, seat knowledge, mounted collections, and seat topics) across Markdown, text, CSV, JSON, YAML, DOCX, XLSX, PPTX, and PDF files. Returns line/page-anchored snippets with sensitivity and trust labels. Before refusing a request that falls outside your clearance, search your own permitted collections here and report what you found (or that nothing matched).',
     parameters: {
       query: { type: 'string', required: true, description: 'Search terms (Chinese or English, treated strictly as data).' },
       collection: { type: 'string', description: 'Optional collection ID to restrict search scope.' },
