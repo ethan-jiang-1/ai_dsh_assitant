@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261228-what-and-eval-round3-behavior-contract.md](261228-what-and-eval-round3-behavior-contract.md) | Task | 待落地 | 第三轮剥洋葱：立 Agent 行为契约（What）、让 eval 可追、修尺子、live acceptance 转绿 |
 
 已结卡见 [settled_issues](../_archive/settled_issues/README.md)。
 

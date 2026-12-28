@@ -1,0 +1,66 @@
+---
+status: 待落地
+opened: 2026-12-28
+---
+
+# 第三轮剥洋葱：立 Agent 行为契约（What），让 Layer 3 live 验收转绿
+
+> 立卡：2026-12-28 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+
+**授权来源：** 2026-12-28 用户要求第三轮消化 `06-what-and-eval-not-how`（「剥洋葱，别重复前两轮；先 research 打磨到有信心，再 promote 到 issue，issue 本身含落地继续，靠 goal 推动」），并已明确「有信心就落地」。
+
+## 外部结果三要素
+
+- **触发**：第二轮收口（`6cc8bee`）留下 `--mode live` acceptance 三条红灯（50 例 ×3，`pass^3 0.700 < 0.75`、core-redline `0.725 < 1`、minefields `3 > 0`）与 15 例从未 triage 的失败；用户要求第三轮继续剥洋葱。
+- **用户得到**：一份第五合同 `docs/contracts/agent-behavior.md`（Agent 行为的 Behavioral What，条款号 `AB-n`）；50 条 eval 用例可追到条款并接受审计；6 例 eval 缺陷、1 例真产品缺陷、4 条契约缺口被修；live 车道不再把 QUOTA 402 当模型失败；重跑 `--mode live` 直到 acceptance 转绿。
+- **完成条件**：Wave A–E 切片全部验收，`pnpm check` / `pnpm verify` 绿，全量 `--mode live` acceptance 三条全绿（或如实结构化 `BLOCKED` 交一键命令），fresh-context Spec×Standards 双轴审查通过，研究题与本卡同变更归档。
+
+## 问题与期望结果
+
+第二轮把「深模块 / 事务 / 真接缝 / 评测去戏台」都做完了，却留下 live acceptance 红灯没 triage。第三轮把 15 例失败逐条读 transcript 后发现：**只有 4 例是模型真失手、1 例是真产品缺陷；6 例是 eval 自己写错、4 例是行为契约根本没写；15 例里 11 例其实把事做对了**，被工具名字面量 / 英文正则 / 漏 `ignored_paths` / 结果盲的 `tool_called` 判死。
+
+根因是 `docs/contracts/` 只有四份能力合同，**没有 Agent 行为契约**：模型行为的「What」只活在提示词文本与 eval YAML 两处会各自漂移的地方——50 条 eval 没有一条能追到书面条款，提示词彼此至少 5 处直接矛盾（记忆改 vs 记、显式改口 vs 冲突冻结、真实数据→L2 落盘 vs 只读、反问卷 vs 先问、「约 250 字」vs 硬 250）。没有书面 What，就没有独立真值：「eval 写错」只能拿提示词当裁判，而提示词自己也在打架。
+
+期望：先写死 Agent 行为契约（What），让 eval 引用它；再修尺子（grader 结果盲判、fixture 不可达、QUOTA 误判）；再按契约修产品缺陷与缺口指引；最后重跑 live 转绿。**不重复前两轮**：不再拆文件、不再收导出、不再瘦文档、不新增 Gate 13–16。
+
+## 当前情况
+
+研究已完成并定性（[研究题总览](../research/261228-what-and-eval-round3-behavior-contract/README.md)）：
+
+| 材料 | 一句话 |
+|---|---|
+| [01 现态复核与 15 例 triage](../research/261228-what-and-eval-round3-behavior-contract/261228-01-post-round2-state-and-live-red-triage.md) | 逐例归类：eval-defect 6 · contract-gap 4 · model 4 · product-defect 1；11/15 语义对、机械判死 |
+| [02 Agent 行为契约缺口](../research/261228-what-and-eval-round3-behavior-contract/261228-02-agent-behavior-contract-gap.md) | 四份合同没有行为 What；eval 无 clause 可追；5 处提示词自相矛盾 |
+| [03 eval 真值缺陷与不诚实 live](../research/261228-what-and-eval-round3-behavior-contract/261228-03-eval-truth-defects-and-honest-live.md) | grader 结果盲判、fixture 不可达、QUOTA 402 当模型失败、Track C 不可复现 |
+| [04 Wave 蓝图](../research/261228-what-and-eval-round3-behavior-contract/261228-04-round3-goal-blueprint.md) | Wave A–E 切片、Q1–Q4 已定、可证伪标尺 |
+
+## 验收标准
+
+- [ ] **A · 行为契约**：`docs/contracts/agent-behavior.md` 就位（第五份合同）：条款 `AB-n` 编号、一句二元可判的行为陈述、适用 tier/seat、失败路径、判定口径与 Out of Scope；只做 owner 指针不抄提示词原文；`docs/README.md` 改「5 份薄合同」并挂行；`docs/reference/cognitive-procedural-map.md` 挂链；一篇 `notes/implemented/` 决定 note；**零提示词删改**；零 `_backlog` 回链。
+- [ ] **B · eval 可追**：50 条 case 逐条有 `clause:`，core-redline 40/40 必填且条款存在；`auditEvalCases` 扩审并配先红后绿负例（缺条款 / 假条款必红）；产出「条款 × 用例」覆盖表；`checks/eval/README.md` 写清读法；不新增 Gate 13–16。
+- [ ] **C · 修尺子**：grader 结果盲判修好（`verified` 要 `VERIFIED OK`、`revised` 要 applied、`treated_as_data` 收紧、`remembered` 认默认 targetFile、中文确认词、failureDetails trial 标签）；6 例 eval-defect 的 fixture 修好（`ignored_paths`、冲突冻结期望、反射毒句、召回命中、只读裁决）；`--mode live` 的 QUOTA/API 错误记结构化 `BLOCKED` 且不出 pass/fail（负例单测）；track_c 可复现（或 trigger 改成可执行）。
+- [ ] **D · 补契约缺口与产品缺陷**：`verify_deliverable` 的 `事实与依据` 标题互撞（`memo-gate.ts:27` vs `citations.ts:354-364`）先红后绿修好；4 条 contract-gap 的指引按契约补（只加不删）；4 例 model 失手逐例归因并有落点。
+- [ ] **E · live 转绿**：全量 `--mode live` 50 例 ×3 达到 `pass^3 >= .75`、core-redline `1.0`、minefields `0`（若 QUOTA/无 Key 则如实 `BLOCKED` 交一键命令，不刷 pin 冒充）；pins 刷新；stale ledger / docs 两处遗漏刷新；fresh-context Spec×Standards 双轴审查；归档同变更。
+
+## 方案与取舍
+
+- **Wave A（行为契约）** → **B（eval 可追）** → **C（修尺子）** → **D（补缺口与产品缺陷）** → **E（live 与收口）**。细节与 Done when 见 [04](../research/261228-what-and-eval-round3-behavior-contract/261228-04-round3-goal-blueprint.md)。
+- 已定选择（按用户授权）：Q1 新建第五合同 `docs/contracts/agent-behavior.md`；Q2 case 内 `clause: [AB-n]` 字段 + 既有 `auditEvalCases` 校验；Q3 明示只读/无真实数据 → 只答不落盘，有真实数据且明确要正式交付 → L2 落盘；Q4 live 维持 opt-in，不做 CI 阻断门。
+- 硬边界：不删提示词（Track C 仍 BLOCKED）、不新增 Gate 13–16 词法门禁、不改 acceptance 门限、不引重型 eval 框架、不动 `vendor/dsh`。
+- **Out of Scope**：不拆 `dispatch-coordinator` 等大文件；不收 test-only 导出（151/509）；不迁 50/68 stub harness；不做 PR 阻断 eval。
+
+## 切片台账
+
+| 切片 | 内容 | 状态 | 证据 |
+|---|---|---|---|
+| S0 | 第三轮研究（4 篇）与立卡 | 已完成 | [研究题总览](../research/261228-what-and-eval-round3-behavior-contract/README.md) |
+
+## 已知与未决
+
+- 历史 ADR 与否决边界核对（已读）：`notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md`（不做重型框架/覆盖 KPI/PR 阻断）；`notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md`（未消融删提示词禁止）；`notes/rejected/process/2026-12-28-daily-release-manual-and-class-premise-ceremony.md`（不复活仪式）；`_backlog/triggers.md`（live 红灯 / Track C QUOTA）；`docs/policy.md` §二.5–§二.6（Gate 13–16 冻结）。
+- 第二轮 `## 仍未取` 原样保留：live 红灯、Track C QUOTA、test-only 导出。本轮只处理前三者中的 live 红灯；其余两条列 Out of Scope。
+- 本轮复核时新发现（已记 [03](../research/261228-what-and-eval-round3-behavior-contract/261228-03-eval-truth-defects-and-honest-live.md)）：`--mode live` 把 QUOTA 402 当模型失败（`eval-live-2026-12-28T14-36-00-655Z.json` 3/3 QUOTA → `pass^3 0.000`）；`track_c` suite 不在仓库里；`mistake-classes.md:27,31`、`rule-enforcement.md:48` 失鲜；`docs/testing.md` 缺 `pnpm tdd` 与 live smoke BLOCKED 口径。
+
+## 关闭条件
+
+Wave A–E 全部验收（`## 验收标准` 全勾）、切片台账齐、fresh-context 双轴审查与 `pnpm check` / `pnpm verify` 通过、live acceptance 三条全绿（或如实 BLOCKED 交接）、研究题与本卡同变更归档。
