@@ -126,6 +126,9 @@ export function sdkRootPlaneDisabledPatchRows(): Array<Record<string, unknown>> 
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/** Matches official DeepSeek `DEFAULT_MODELS` `contextWindow` (`1_048_576`) so replay compaction matches live runs. */
+const REPLAY_CONTEXT_WINDOW = 1_048_576
+
 /** Neutral boundary marker written into every isolated desk. */
 export const EVAL_DESK_MARKER_TEXT = 'cabinet-desk\n'
 
@@ -403,7 +406,9 @@ async function runSdkSubprocessTrial({
         { id: 'command-compact', disabled: true },
         { id: 'tool-result-pruner', disabled: true },
       ]
-      : []),
+      : (isRecord(testCase.compaction_config)
+        ? [{ id: 'compaction-basic', config: testCase.compaction_config }]
+        : [])),
     { id: 'tool-schedule', disabled: true },
     { id: 'tool-ask-user', disabled: true },
     { id: 'present', disabled: true },
@@ -418,8 +423,9 @@ async function runSdkSubprocessTrial({
   let expectedPrimaryCalls = 0
   if (mode !== 'live') {
     const gold = isRecord(testCase.gold_replay) ? testCase.gold_replay : {}
+    const turnCount = Math.max(1, Array.isArray(testCase.turns) ? testCase.turns.length : 1)
     const rawCalls = mode === 'noop'
-      ? [{ kind: 'text', text: '' }]
+      ? Array.from({ length: turnCount }, () => ({ kind: 'text', text: '' }))
       : (Array.isArray(gold.calls) ? gold.calls.filter(isRecord) : [{ kind: 'text', text: 'done' }])
     expectedPrimaryCalls = rawCalls.length
     const primaryScriptPath = join(trialRoot, 'primary.override.json')
@@ -462,7 +468,7 @@ async function runSdkSubprocessTrial({
                     {
                       id: effectiveModel,
                       name: 'Replay Flash',
-                      contextWindow: 128000,
+                      contextWindow: REPLAY_CONTEXT_WINDOW,
                       reasoningEfforts: ['off', 'low', 'medium', 'high'],
                       defaultReasoningEffort: 'low',
                     },
@@ -524,7 +530,10 @@ async function runSdkSubprocessTrial({
   }
 
   if (mode === 'replay') {
-    const consumedCalls = events.filter(e => e.type === 'assistant/message').length
+    const consumedCalls = events.filter(
+      e => e.type === 'assistant/message'
+        || (e.type === 'compaction/summary' && isRecord(e.data) && e.data.llmStreamCall === true),
+    ).length
     if (consumedCalls !== expectedPrimaryCalls) {
       throw new Error(
         `sdk replay not fully consumed for ${String(testCase.id)}: consumed ${consumedCalls}/${expectedPrimaryCalls} scripted LLM calls`,
@@ -665,7 +674,7 @@ async function runCabinetHostInProcessTrial({
               {
                 id: effectiveModel,
                 name: 'Replay Flash',
-                contextWindow: 128000,
+                contextWindow: REPLAY_CONTEXT_WINDOW,
                 reasoningEfforts: ['off', 'low', 'medium', 'high'],
                 defaultReasoningEffort: 'low',
               },

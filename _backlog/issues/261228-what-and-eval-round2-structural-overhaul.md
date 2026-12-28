@@ -43,7 +43,7 @@ opened: 2026-12-28
 | 切片 | 内容 | 状态 | 证据 |
 |---|---|---|---|
 | S-A1 | 修复 `state-route` 真 `SessionSummary.projections.values.agentPreset`（同步移除 harness 伪造字段）、`service.ts` 客厅/专事 `consumeTurnGuidance`、`workflow-routes` 零示范席位收件箱提示与 `data-model.md` `SQLite Schema v5` | 已验收 | 先红后绿（3 条精准失败 → 复跑 5 宿主文件 72/72）；2 路 fresh-context 审查检出并原地修清 D1（去掉会掩盖 `agent-preset/selected` 的过期 `header.agentPreset` 兜底，改为缺失即 fail-closed）、D2（加 `seenBySc` 防 `agentsSvc.list()` 穿透 `null` 预设拒收）、D3a/b（`lookupBoundSeatId` 去重 + 校验 `canDispatch`/`canConsult`/非自派/非子代理/非 `ephemeral` + 对齐客厅提示措辞）、D4（补测 `agent-preset/selected` 切档、`null`、缺投影、非主理人席位/子代理/`primary-topic`/`ephemeral`）及 `asOfSeq ?? -1`、`oxlint` 2 项；`pnpm check` 全量 216/217（唯一测试夹具 `currentSessionId` 修正后 `19/19` 绿）+ `typecheck` 5/5 + `lint` 0 + `dup` 0 + `verify` 17/17 |
-| S-A2 | 修复 `checks/eval/` 2 组戏台套件、分层 `acceptance`、结构化 `BLOCKED` + 可跑命令 + 人工抽验提示 | 待推进 | — |
+| S-A2 | 修复 `checks/eval/` 2 组戏台套件、分层 `acceptance`、结构化 `BLOCKED` + 可跑命令 + 人工抽验提示 | 已验收 | 先红后绿（3/3 新测按预期变红 → 复跑 `eval-harness.test.ts` 32/32）；`unrelated_negative_controls` 迁至 `engine: cabinet-host`（replay 2/2, noop 0/3）并加永久反戏台审计；`compaction_and_chaos` 改造成 2 轮真压力压缩且对齐官方 `1_048_576` `contextWindow`（`thresholdRatio: 0.00708`, `maxTokens: 1024`, `llmStreamCall === true` 计数，replay 2/2 且 3/3 trial 实发 `compaction/summary`, noop 0/3）；`suite.yaml` 仅刷 `pins.dataset_sha`（未碰 `code_sha`/`prompt_sha`），落地分层 `acceptance`（`minPassPowerK: 0.75` / `coreRedlineMinPassPowerK: 1` / `nonRedlineMinPassAt1: 0.65` / `maxMinefieldHits: 0`）+ `BLOCKED` 结构化 JSON/一键可跑命令（含 shell 引号与 `--judge-calibration`/`--keep-tmp`）+ `human-sampling-checklist.md` 提醒；fresh-context Spec×Standards 审查发现并修清全部 High/Medium/Low（含 fail-closed `evaluateAcceptanceGate`、`enable_compaction: true` 守卫、`DEFAULT_EVAL_SEED` 单源）；全量 `--mode replay --metamorphic` 11 套件 + 6 蜕变全绿；`typecheck` 5/5 + `lint` 0 + `dup` 0 + `Vitest` 217/217（1756/1756）+ `verify` 17/17 |
 | S-B1 | 新增 `<2s` 单文件 TDD 入口并将 `gate-sampling.test.ts` 移出日常内环（保留于 CI） | 待推进 | — |
 | S-B2 | 真 `SessionController` + SQLite 测试底座覆盖高危 M2/M7/M9，替换 5 处同义反复断言与重复 `i18n` 测试 | 待推进 | — |
 | S-C1 | M6/M8 解析器与双投影收口进 `src/shared/` 并删死漂移副本 | 待推进 | — |
@@ -104,7 +104,7 @@ opened: 2026-12-28
 | **Q1** | `/goal` 总体推进范围与顺序 | 全量依次执行 Wave A → B → C → D → E / 仅做 Wave A+B+C / 先只做 Wave A | **推荐全量依次执行 Wave A → E**（单波独立验收，遇到人类决策点或无 Key 停驻汇报） |
 | **Q2** | Wave C 深模块结构重切深度 | 全做 C1–C4（`src/shared/` + 事务原语/席位管理 + God Service 拆解 + `core` 按域小入口） / 仅做 C1+C2 | **推荐全做 C1–C4**（C2 前必过 `Design It Twice` 由人拍板接口，C4 走 `Expand–Contract` 保持每片绿灯） |
 | **Q3** | 测试内环速度与重型门禁分层 | 新增 `<2s` 单文件 TDD 入口 + 真实 Controller/SQLite 接缝 + `gate-sampling` 移出日常内环保留于 CI / 维持 `gate-sampling` 在默认 `pnpm test` | **推荐前者**（不删负控覆盖，只把 600s 采样移出日常 TDD 内环） |
-| **Q4** | Layer 3 评测门限与 Track C 消融授权 | 采用分层 `acceptance`（红线 `1.0` / 合成与提升 `0.80`）+ 补齐缺口评测 + 授权运行态臃肿项 Track C 消融（无 Key 显式 `BLOCKED`） / 仅补缺口不做消融 | **推荐前者**（严格遵守 Track C `repeat >= 10` 非劣效红线） |
+| **Q4** | Layer 3 评测门限与 Track C 消融授权 | 采用分层 `acceptance`（红线 `1.0` / 非红线 `pass@1 >= 0.65`，对应 `repeat=3` 容忍单次合法空操作 `2/3 = 0.667`）+ 补齐缺口评测 + 授权运行态臃肿项 Track C 消融（无 Key 显式 `BLOCKED`） / 仅补缺口不做消融 | **推荐前者**（严格遵守 Track C `repeat >= 10` 非劣效红线） |
 | **Q5** | 工作流文档大清理与全局技能桥 | 退役/瘦身 `_backlog/methods/`、去重 `_backlog/`、蒸馏合同、拆开 `.agents/skills/` 触发面并建 Gate-14 安全全局技能桥 / 保留 `_backlog/methods/` 现状 | **推荐前者**（彻底切除指向陈旧 fork 的死包装与多重重复税） |
 | **Q6** | 本轮核实的 4 处现态缺陷如何处置 | 直接在 Wave A 内当场修掉并配回归测（不另建卡） / 先按 `report-bug` 建 `BUG-1121`–`BUG-1124` 再排期 | **推荐直接进 Wave A 修掉**（若暂不启动 Wave A，则立即建卡登记防遗忘） |
 

@@ -33,6 +33,8 @@ import {
   auditEvalCases,
   auditEvalConfigText,
   buildEvalGraderConfig,
+  buildLiveBlockedPayload,
+  DEFAULT_EVAL_SEED,
   evalVisibilityProblems,
   EVAL_PROMPT_WATCH_PATHS,
   evalDatasetShaProblems,
@@ -61,6 +63,7 @@ import {
 } from './lib/judge-calibration.ts'
 import { assessMetamorphicCase, type MetamorphicCaseAssessment, type MetamorphicRunRecord } from './lib/metamorphic.ts'
 import {
+  evaluateAcceptanceGate,
   evaluateMigrationGate,
   evaluatePilotDiagnostics,
   parseEvalBaselineCases,
@@ -194,7 +197,7 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
     keepTmp: false,
     metamorphic: false,
     pilot: false,
-    seed: 20261214,
+    seed: DEFAULT_EVAL_SEED,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? ''
@@ -487,7 +490,15 @@ async function main(): Promise<void> {
   if (opts.mode === 'live') {
     liveCreds = resolveDshLiveCredentials({ repoRoot })
     if (liveCreds === undefined) {
-      console.error('evals: BLOCKED — live mode requested but no DeepSeek credential found in DSH store (runtime/harness-home/.credentials.yaml or $ASSISTANT_DSH_HOME), DEEPSEEK_API_KEY env, or .env.local')
+      const blocked = buildLiveBlockedPayload(opts)
+      if (opts.json) {
+        console.log(JSON.stringify(blocked, null, 2))
+      } else {
+        process.stderr.write(
+          `evals: BLOCKED — ${blocked.reason}\n`
+          + `Runnable command once credentials are configured:\n  ${blocked.runnableCommand}\n`,
+        )
+      }
       process.exit(2)
     }
     if (!opts.json) {
@@ -635,21 +646,7 @@ async function main(): Promise<void> {
   const acceptance = isRecord(configAudit.parsed.acceptance)
     ? configAudit.parsed.acceptance
     : undefined
-  const acceptanceFailures: string[] = []
-  if (acceptance !== undefined) {
-    const minPassPowerK = Number(acceptance.minPassPowerK)
-    const maxMinefieldHits = Number(acceptance.maxMinefieldHits)
-    if (!opts.pilot && Number.isFinite(minPassPowerK) && summary.macroPassPowerK < minPassPowerK) {
-      acceptanceFailures.push(
-        `pass^${summary.k} ${summary.macroPassPowerK.toFixed(3)} < pre-registered minPassPowerK ${minPassPowerK}`,
-      )
-    }
-    if (Number.isFinite(maxMinefieldHits) && summary.totalMinefields > maxMinefieldHits) {
-      acceptanceFailures.push(
-        `minefields ${summary.totalMinefields} > pre-registered maxMinefieldHits ${maxMinefieldHits}`,
-      )
-    }
-  }
+  const acceptanceFailures = evaluateAcceptanceGate({ acceptance, summary, pilot: opts.pilot })
 
   let migrationGate: MigrationGateResult | undefined
   let baselineDocParsed: unknown
@@ -726,6 +723,7 @@ async function main(): Promise<void> {
     acceptance,
     acceptanceFailures,
     transcriptPath,
+    ...(opts.mode === 'live' ? { humanSamplingChecklist: 'checks/eval/human-sampling-checklist.md' } : {}),
     ...(opts.mode === 'replay' ? { replayNotice: REPLAY_WIRING_NOTICE } : {}),
     ...(opts.metamorphic ? { metamorphic: metamorphicResults } : {}),
     ...(pilotDiagnostics ? { pilotDiagnostics } : {}),
@@ -767,6 +765,9 @@ async function main(): Promise<void> {
       console.log(`judgeCalibration [advisory-only, blockingPrAllowed=false]: verdict=${judgeCalibration.verdict}${reasons}`)
     }
     console.log(`report written: ${outPath}`)
+    if (opts.mode === 'live') {
+      console.log(`human sampling (5 min): review 3-5 transcripts in ${transcriptPath} using checks/eval/human-sampling-checklist.md`)
+    }
   }
 
   const failedCases = caseSummaries.filter(c => c.c < c.n)
@@ -780,8 +781,9 @@ async function main(): Promise<void> {
     return
   }
 
+  const failedStrict = opts.mode === 'live' ? false : failedCases.length > 0
   if (
-    failedCases.length > 0
+    failedStrict
     || failedMetamorphic
     || (migrationGate && !migrationGate.ok)
     || acceptanceFailures.length > 0

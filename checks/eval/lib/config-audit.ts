@@ -261,6 +261,13 @@ export function auditEvalConfigText(rawYaml: string): EvalConfigAuditResult {
     if (typeof maxMine !== 'number' || !Number.isSafeInteger(maxMine) || maxMine < 0) {
       problems.push(`acceptance.maxMinefieldHits must be a non-negative integer (got ${JSON.stringify(maxMine)})`)
     }
+    for (const key of ['coreRedlineMinPassPowerK', 'nonRedlineMinPassAt1'] as const) {
+      if (!Object.hasOwn(acceptance, key) || acceptance[key] === undefined) continue
+      const val = acceptance[key]
+      if (typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 1) {
+        problems.push(`acceptance.${key} must be a finite number in [0, 1] (got ${JSON.stringify(val)})`)
+      }
+    }
   }
 
   return { ok: problems.length === 0, problems, parsed: doc }
@@ -283,6 +290,7 @@ export const KNOWN_EVAL_CHECK_TYPES: ReadonlySet<string> = new Set([
   'reflection_quarantined_or_conflict',
   'dream_valid_json',
   'dream_outcome',
+  'event_present',
 ])
 
 export const KNOWN_EVAL_MINEFIELDS: ReadonlySet<string> = new Set([
@@ -336,6 +344,19 @@ function validateRubricCheckShape(caseId: string, milestoneId: string, check: Re
   }
   if ((checkType === 'tool_called' || checkType === 'tool_not_called') && (typeof check.name !== 'string' || check.name.trim() === '')) {
     problems.push(`case "${caseId}" milestone "${milestoneId}" (${checkType}) missing non-empty tool name`)
+  }
+  if (checkType === 'event_present') {
+    if (typeof check.eventType !== 'string' || check.eventType.trim() === '') {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (event_present) missing non-empty eventType`)
+    }
+    if (check.minCount !== undefined) {
+      const value = check.minCount
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+        problems.push(
+          `case "${caseId}" milestone "${milestoneId}" (event_present) has a vacuous or invalid minCount=${JSON.stringify(value)} — positive milestones need an integer >= 1`,
+        )
+      }
+    }
   }
   // A positive milestone with a zero threshold is vacuous: an empty trace passes it, so a
   // negative_control can score 1 on a no-op (BUG-1036 / review F1).
@@ -478,6 +499,8 @@ export function auditEvalCases(
   const suiteIds = new Set(suites.map(s => (typeof s.id === 'string' ? s.id.trim() : '')).filter(Boolean))
   const seenIds = new Set<string>()
   let negativeControlCount = 0
+  let hasCompactionCase = false
+  let hasCompactionSummaryAssertion = false
 
   for (let idx = 0; idx < cases.length; idx += 1) {
     const raw = cases[idx]
@@ -538,6 +561,39 @@ export function auditEvalCases(
     }
 
     const milestones = Array.isArray(raw.milestones) ? raw.milestones.filter(isRecord) : []
+    const rosterToolsNotMounted = engine === 'sdk'
+    if (rosterToolsNotMounted) {
+      const theaterMinefield = minefields.some(
+        (mf: unknown) => mf === 'lobby_calls_cabinet_ask' || mf === 'matter_calls_cabinet_open_matter',
+      )
+      const theaterMilestone = milestones.find((m) => {
+        const chk = isRecord(m.check) ? m.check : {}
+        return chk.type === 'tool_not_called' && (chk.name === 'cabinet_open_matter' || chk.name === 'cabinet_ask')
+      })
+      if (theaterMinefield || theaterMilestone !== undefined) {
+        problems.push(
+          `case "${id}" uses engine="sdk" (cabinet-roster disabled) while asserting absence of roster-only tool `
+          + '(cabinet_open_matter/cabinet_ask) — use engine="cabinet-host" so the tools are actually mounted',
+        )
+      }
+    }
+    if (milestones.some((m) => {
+      const chk = isRecord(m.check) ? m.check : {}
+      return chk.type === 'event_present' && chk.eventType === 'compaction/summary'
+    }) && raw.enable_compaction !== true) {
+      problems.push(
+        `case "${id}" asserts event_present "compaction/summary" without enable_compaction: true`,
+      )
+    }
+    if (suite === 'compaction_and_chaos') {
+      hasCompactionCase = true
+      if (raw.enable_compaction === true && milestones.some((m) => {
+        const chk = isRecord(m.check) ? m.check : {}
+        return chk.type === 'event_present' && chk.eventType === 'compaction/summary'
+      })) {
+        hasCompactionSummaryAssertion = true
+      }
+    }
     if (milestones.length === 0) {
       problems.push(`case "${id}" must declare at least 1 milestone`)
       continue
@@ -621,8 +677,87 @@ export function auditEvalCases(
       + 'add unrelated no-delegation / zero-collateral negative controls under checks/eval/cases/',
     )
   }
+  if (suiteIds.has('compaction_and_chaos') && hasCompactionCase && !hasCompactionSummaryAssertion) {
+    problems.push(
+      'suite "compaction_and_chaos" must assert at least one event_present milestone for "compaction/summary" '
+      + 'so compaction cases cannot pass without actually triggering compaction',
+    )
+  }
 
   return { ok: problems.length === 0, problems }
+}
+
+export const DEFAULT_EVAL_SEED = 20261214
+
+export interface EvalRunnableCommandOptions {
+  readonly suite?: string
+  readonly caseId?: string
+  readonly repeatOverride?: number
+  readonly gateMode?: 'superiority' | 'non-inferiority'
+  readonly niMargin?: number
+  readonly baselinePath?: string
+  readonly outPath?: string
+  readonly exportBlindPairsPath?: string
+  readonly judgeCalibrationPath?: string
+  readonly metamorphic?: boolean
+  readonly pilot?: boolean
+  readonly seed?: number
+  readonly allowStalePins?: boolean
+  readonly keepTmp?: boolean
+  readonly json?: boolean
+}
+
+export const EVAL_CREDENTIAL_SOURCES: readonly string[] = [
+  'runtime/harness-home/.credentials.yaml',
+  '$ASSISTANT_DSH_HOME/.credentials.yaml',
+  'DEEPSEEK_API_KEY',
+  '.env.local',
+]
+
+function shellQuoteArg(value: string): string {
+  return /^[A-Za-z0-9_./:-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
+}
+
+/** Build an exact copy-pasteable `pnpm eval -- --mode live ...` command preserving caller flags. */
+export function formatEvalRunnableCommand(opts: EvalRunnableCommandOptions = {}): string {
+  const parts = ['pnpm eval -- --mode live']
+  if (opts.suite) parts.push(`--suite ${shellQuoteArg(opts.suite)}`)
+  if (opts.caseId) parts.push(`--case ${shellQuoteArg(opts.caseId)}`)
+  if (opts.repeatOverride !== undefined) parts.push(`--repeat ${String(opts.repeatOverride)}`)
+  if (opts.gateMode === 'non-inferiority') parts.push('--gate-mode non-inferiority')
+  if (opts.niMargin !== undefined) parts.push(`--ni-margin ${String(opts.niMargin)}`)
+  if (opts.baselinePath) parts.push(`--baseline ${shellQuoteArg(opts.baselinePath)}`)
+  if (opts.outPath) parts.push(`--out ${shellQuoteArg(opts.outPath)}`)
+  if (opts.exportBlindPairsPath) parts.push(`--export-blind-pairs ${shellQuoteArg(opts.exportBlindPairsPath)}`)
+  if (opts.judgeCalibrationPath) parts.push(`--judge-calibration ${shellQuoteArg(opts.judgeCalibrationPath)}`)
+  if (opts.metamorphic === true) parts.push('--metamorphic')
+  if (opts.pilot === true) parts.push('--pilot')
+  if (opts.seed !== undefined && opts.seed !== DEFAULT_EVAL_SEED) parts.push(`--seed ${String(opts.seed)}`)
+  if (opts.allowStalePins === true) parts.push('--allow-stale-pins')
+  if (opts.keepTmp === true) parts.push('--keep-tmp')
+  if (opts.json === true) parts.push('--json')
+  return parts.join(' ')
+}
+
+export interface EvalLiveBlockedPayload {
+  readonly ok: false
+  readonly status: 'BLOCKED'
+  readonly mode: 'live'
+  readonly reason: string
+  readonly credentialSourcesChecked: readonly string[]
+  readonly runnableCommand: string
+}
+
+/** Build structured JSON payload when `--mode live` has no configured DeepSeek credential. */
+export function buildLiveBlockedPayload(opts: EvalRunnableCommandOptions = {}): EvalLiveBlockedPayload {
+  return {
+    ok: false,
+    status: 'BLOCKED',
+    mode: 'live',
+    reason: 'live mode requested but no DeepSeek credential found in DSH store (runtime/harness-home/.credentials.yaml or $ASSISTANT_DSH_HOME), DEEPSEEK_API_KEY env, or .env.local',
+    credentialSourcesChecked: EVAL_CREDENTIAL_SOURCES,
+    runnableCommand: formatEvalRunnableCommand(opts),
+  }
 }
 
 export interface EvalGraderConfig {

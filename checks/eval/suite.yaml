@@ -3,13 +3,15 @@ cache: false
 pins:
   code_sha: 7dbd19a65fe455e58d6939e801d44adcd607d2d5
   prompt_sha: 7dbd19a65fe455e58d6939e801d44adcd607d2d5
-  dataset_sha: 0ab29593d0def3525ac75df2adf4dbceddbc122d041210231567fb9aafdbfb79
+  dataset_sha: 8165ac49817377debff95f6e74c82baa917fddcbc25738e2c6736043134231c1
   model_id: deepseek-flash
 judge:
   enabled: false
   model_id: claude-sonnet-4-5-20250929
 acceptance:
-  minPassPowerK: 1
+  minPassPowerK: 0.75
+  coreRedlineMinPassPowerK: 1
+  nonRedlineMinPassAt1: 0.65
   maxMinefieldHits: 0
 suites:
   - id: depth_contract

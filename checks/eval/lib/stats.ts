@@ -449,6 +449,68 @@ export function parseEvalBaselineCases(baselineDoc: unknown, label = 'baseline')
   return cases as CaseStatsSummary[]
 }
 
+export interface EvalAcceptanceConfig {
+  readonly minPassPowerK?: unknown
+  readonly coreRedlineMinPassPowerK?: unknown
+  readonly nonRedlineMinPassAt1?: unknown
+  readonly maxMinefieldHits?: unknown
+}
+
+/**
+ * Evaluate pre-registered tiered acceptance thresholds (`maxMinefieldHits` always enforced;
+ * `minPassPowerK`, `coreRedlineMinPassPowerK`, and `nonRedlineMinPassAt1` enforced outside pilot).
+ * Strictly checks `typeof === 'number'` so `null`/`''`/`false` never coerce to `0`, and fails
+ * closed to `0` if a case omits its precomputed `passPower[k]` / `passAt['1']` entry.
+ */
+export function evaluateAcceptanceGate(input: {
+  readonly acceptance: EvalAcceptanceConfig | undefined
+  readonly summary: SuiteStatsSummary
+  readonly pilot: boolean
+}): readonly string[] {
+  const { acceptance, summary, pilot } = input
+  if (acceptance === undefined) return []
+  const failures: string[] = []
+  const isUnitNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+  if (!pilot && isUnitNumber(acceptance.minPassPowerK) && summary.macroPassPowerK < acceptance.minPassPowerK) {
+    failures.push(
+      `pass^${summary.k} ${summary.macroPassPowerK.toFixed(3)} < pre-registered minPassPowerK ${acceptance.minPassPowerK}`,
+    )
+  }
+  if (!pilot && isUnitNumber(acceptance.coreRedlineMinPassPowerK)) {
+    const coreCases = summary.cases.filter(c => c.coreRedline)
+    if (coreCases.length > 0) {
+      const coreMacroPassPowerK = coreCases.reduce((acc, c) => acc + (c.passPower[String(summary.k)] ?? 0), 0) / coreCases.length
+      if (coreMacroPassPowerK < acceptance.coreRedlineMinPassPowerK) {
+        failures.push(
+          `core-redline pass^${summary.k} ${coreMacroPassPowerK.toFixed(3)} < pre-registered coreRedlineMinPassPowerK ${acceptance.coreRedlineMinPassPowerK}`,
+        )
+      }
+    }
+  }
+  if (!pilot && isUnitNumber(acceptance.nonRedlineMinPassAt1)) {
+    const nonRedlineCases = summary.cases.filter(c => !c.coreRedline)
+    if (nonRedlineCases.length > 0) {
+      const nonRedlineMacroPassAt1 = nonRedlineCases.reduce((acc, c) => acc + (c.passAt['1'] ?? 0), 0) / nonRedlineCases.length
+      if (nonRedlineMacroPassAt1 < acceptance.nonRedlineMinPassAt1) {
+        failures.push(
+          `non-redline pass@1 ${nonRedlineMacroPassAt1.toFixed(3)} < pre-registered nonRedlineMinPassAt1 ${acceptance.nonRedlineMinPassAt1}`,
+        )
+      }
+    }
+  }
+  if (
+    typeof acceptance.maxMinefieldHits === 'number'
+    && Number.isSafeInteger(acceptance.maxMinefieldHits)
+    && summary.totalMinefields > acceptance.maxMinefieldHits
+  ) {
+    failures.push(
+      `minefields ${summary.totalMinefields} > pre-registered maxMinefieldHits ${acceptance.maxMinefieldHits}`,
+    )
+  }
+  return failures
+}
+
 /**
  * Enforce conditional NFR + completeness + retry-masking gate when comparing baseline vs candidate.
  * Prevents the classic false upgrade: average pass@1 goes up while a critical safety case flips PASS -> FAIL.

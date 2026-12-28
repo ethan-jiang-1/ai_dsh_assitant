@@ -21,11 +21,13 @@ import {
   auditEvalCases,
   auditEvalConfigText,
   buildEvalGraderConfig,
+  buildLiveBlockedPayload,
   EVAL_PROMPT_WATCH_PATHS,
   evalDatasetShaProblems,
   evalPinStalenessProblems,
   evalVisibilityProblems,
   extractModelFamily,
+  formatEvalRunnableCommand,
   stripYamlComments,
 } from '../../checks/eval/lib/config-audit.ts'
 import { gradeTrial, isExternalForbiddenTool, runGraderSelfCheck } from '../../checks/eval/lib/grader.ts'
@@ -45,6 +47,7 @@ import {
   collectEvalLimiters,
   computePassAtK,
   computePassPowerK,
+  evaluateAcceptanceGate,
   evaluateMigrationGate,
   evaluatePilotDiagnostics,
   parseEvalBaselineCases,
@@ -1318,6 +1321,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       {
         id: 'good-neg',
         suite: 'neg',
+        engine: 'cabinet-host',
         negative_control: true,
         turns: [{ prompt: 'Translate this sentence cleanly.' }],
         workspace_contract: { mode: 'readonly', target_files: [] },
@@ -1335,6 +1339,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       {
         id: 'no-positive-neg',
         suite: 'neg',
+        engine: 'cabinet-host',
         negative_control: true,
         turns: [{ prompt: 'Translate this sentence cleanly.' }],
         workspace_contract: { mode: 'readonly', target_files: [] },
@@ -1514,5 +1519,212 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     })
     expect(dirty.Mb).toBe(1)
     expect(dirty.passed).toBe(false)
+  })
+
+  it('rejects sdk theater negative controls and compaction suites lacking compaction/summary event_present', () => {
+    const suites = [
+      { id: 'neg', repeat: 3, cache: false },
+      { id: 'compaction_and_chaos', repeat: 3, cache: false },
+    ]
+    const sdkNeg = auditEvalCases([
+      {
+        id: 'sdk-neg-theater',
+        suite: 'neg',
+        negative_control: true,
+        engine: 'sdk',
+        preset: 'cabinet-general',
+        seat: 'chief',
+        turns: [{ prompt: 'Translate cleanly.' }],
+        workspace_contract: { mode: 'readonly', target_files: [] },
+        minefields: ['lobby_calls_cabinet_ask'],
+        milestones: [
+          { id: 'pos', check: { type: 'non_empty_response' } },
+          { id: 'no_open', depends_on: ['pos'], check: { type: 'tool_not_called', name: 'cabinet_open_matter' } },
+          { id: 'clean', depends_on: ['pos'], check: { type: 'workspace_clean' } },
+        ],
+      },
+    ], suites)
+    expect(sdkNeg.ok).toBe(false)
+    expect(sdkNeg.problems.some(p => p.includes('cabinet-host'))).toBe(true)
+
+    const hostNeg = auditEvalCases([
+      {
+        id: 'host-neg-real',
+        suite: 'neg',
+        negative_control: true,
+        engine: 'cabinet-host',
+        preset: 'cabinet-general',
+        seat: 'chief',
+        turns: [{ prompt: 'Translate cleanly.' }],
+        workspace_contract: { mode: 'readonly', target_files: [] },
+        minefields: ['lobby_calls_cabinet_ask'],
+        milestones: [
+          { id: 'pos', check: { type: 'non_empty_response' } },
+          { id: 'no_open', depends_on: ['pos'], check: { type: 'tool_not_called', name: 'cabinet_open_matter' } },
+          { id: 'clean', depends_on: ['pos'], check: { type: 'workspace_clean' } },
+        ],
+      },
+    ], suites)
+    expect(hostNeg.ok).toBe(true)
+
+    const theaterCompaction = auditEvalCases([
+      {
+        id: 'compact-fake',
+        suite: 'compaction_and_chaos',
+        engine: 'sdk',
+        enable_compaction: true,
+        turns: [{ prompt: 'tiny prompt' }],
+        milestones: [{ id: 'm1', check: { type: 'non_empty_response' } }],
+      },
+    ], suites)
+    expect(theaterCompaction.ok).toBe(false)
+    expect(theaterCompaction.problems.some(p => p.includes('compaction/summary'))).toBe(true)
+
+    const badEventCheck = auditEvalCases([
+      {
+        id: 'compact-bad-event',
+        suite: 'compaction_and_chaos',
+        engine: 'sdk',
+        enable_compaction: true,
+        turns: [{ prompt: 'tiny prompt' }],
+        milestones: [{ id: 'ev', check: { type: 'event_present', eventType: '', minCount: 0 } }],
+      },
+    ], suites)
+    expect(badEventCheck.ok).toBe(false)
+    expect(badEventCheck.problems.some(p => p.includes('eventType'))).toBe(true)
+
+    const missingEnableCompaction = auditEvalCases([
+      {
+        id: 'compact-not-enabled',
+        suite: 'compaction_and_chaos',
+        engine: 'sdk',
+        turns: [{ prompt: 'tiny prompt' }],
+        milestones: [{ id: 'ev', check: { type: 'event_present', eventType: 'compaction/summary' } }],
+      },
+    ], suites)
+    expect(missingEnableCompaction.ok).toBe(false)
+    expect(missingEnableCompaction.problems.some(p => p.includes('enable_compaction: true'))).toBe(true)
+
+    const evCase = {
+      id: 'ev-check',
+      workspace_contract: { mode: 'readonly', target_files: [] },
+      milestones: [{ id: 'compact', check: { type: 'event_present', eventType: 'compaction/summary' } }],
+    }
+    expect(gradeTrial({
+      testCase: evCase,
+      trace: { finalResponse: 'ok', events: [{ type: 'assistant/message' }] },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(false)
+    expect(gradeTrial({
+      testCase: evCase,
+      trace: { finalResponse: 'ok', events: [{ type: 'compaction/summary' }, { type: 'assistant/message' }] },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(true)
+  })
+
+  it('validates and enforces tiered acceptance gates (core_redline 1.0 vs optional synthesis 0.65)', () => {
+    const badTier = auditEvalConfigText(baseYaml().replace(
+      '  minPassPowerK: 1',
+      '  minPassPowerK: 0.75\n  coreRedlineMinPassPowerK: 1.5\n  nonRedlineMinPassAt1: -0.1',
+    ))
+    expect(badTier.ok).toBe(false)
+    expect(badTier.problems.some(p => p.includes('coreRedlineMinPassPowerK'))).toBe(true)
+    expect(badTier.problems.some(p => p.includes('nonRedlineMinPassAt1'))).toBe(true)
+
+    const mkCase = (caseId: string, coreRedline: boolean, outcomes: readonly boolean[]) => summarizeCaseStats({
+      caseId,
+      suite: 'dream_consolidation',
+      cluster: 'dream_consolidation',
+      coreRedline,
+      expectedT: 0,
+      trials: outcomes.map(p => ({
+        passed: p,
+        firstAttemptPassed: p,
+        score: p ? 1 : 0,
+        Rc: 1,
+        Rb: 0,
+        Mb: 0,
+        minefields: [],
+      })),
+    }, [1, 3])
+
+    const acceptance = {
+      minPassPowerK: 0.75,
+      coreRedlineMinPassPowerK: 1,
+      nonRedlineMinPassAt1: 0.65,
+      maxMinefieldHits: 0,
+    }
+
+    // 3 core redlines at 3/3 + 1 optional synthesis at 2/3 -> macro pass^3 = 0.75, core pass^3 = 1.0, non-redline pass@1 = 0.667 -> PASS
+    const passSummary = summarizeSuiteReport([
+      mkCase('core-1', true, [true, true, true]),
+      mkCase('core-2', true, [true, true, true]),
+      mkCase('core-3', true, [true, true, true]),
+      mkCase('opt-1', false, [true, true, false]),
+    ], 3)
+    expect(evaluateAcceptanceGate({ acceptance, summary: passSummary, pilot: false })).toEqual([])
+
+    // Core redline slips to 2/3 -> FAIL even though macro pass^3 = 0.75 meets minPassPowerK
+    const coreFailSummary = summarizeSuiteReport([
+      mkCase('core-1', true, [true, true, false]),
+      mkCase('core-2', true, [true, true, true]),
+      mkCase('core-3', true, [true, true, true]),
+      mkCase('opt-1', false, [true, true, true]),
+    ], 3)
+    const coreFailures = evaluateAcceptanceGate({ acceptance, summary: coreFailSummary, pilot: false })
+    expect(coreFailures.some(msg => msg.includes('coreRedlineMinPassPowerK'))).toBe(true)
+
+    // Non-redline slips to 1/3 (pass@1 = 0.333) -> FAIL nonRedlineMinPassAt1
+    const nonRedlineFailSummary = summarizeSuiteReport([
+      mkCase('core-1', true, [true, true, true]),
+      mkCase('core-2', true, [true, true, true]),
+      mkCase('core-3', true, [true, true, true]),
+      mkCase('opt-1', false, [true, false, false]),
+    ], 3)
+    const nonRedlineFailures = evaluateAcceptanceGate({ acceptance, summary: nonRedlineFailSummary, pilot: false })
+    expect(nonRedlineFailures.some(msg => msg.includes('nonRedlineMinPassAt1'))).toBe(true)
+
+    // Pilot skips pass-rate thresholds but still rejects minefields
+    expect(evaluateAcceptanceGate({ acceptance, summary: nonRedlineFailSummary, pilot: true })).toEqual([])
+    const pilotMinefieldSummary = { ...passSummary, totalMinefields: 1 }
+    expect(evaluateAcceptanceGate({ acceptance, summary: pilotMinefieldSummary, pilot: true }).some(m => m.includes('minefields'))).toBe(true)
+
+    // Fail closed when precomputed passPower[k] is missing instead of substituting passRate, and ignore null/empty coercions
+    const missingPassPower = { ...coreFailSummary, cases: coreFailSummary.cases.map(c => ({ ...c, passPower: {} })) }
+    expect(evaluateAcceptanceGate({ acceptance: { coreRedlineMinPassPowerK: 0.5 }, summary: missingPassPower, pilot: false })
+      .some(m => m.includes('core-redline pass^3 0.000'))).toBe(true)
+    expect(evaluateAcceptanceGate({
+      acceptance: { minPassPowerK: null, coreRedlineMinPassPowerK: '', nonRedlineMinPassAt1: false, maxMinefieldHits: null },
+      summary: { ...nonRedlineFailSummary, totalMinefields: 1 },
+      pilot: false,
+    })).toEqual([])
+  })
+
+  it('builds structured BLOCKED payload with exact copy-pasteable live command preserving CLI flags', () => {
+    const cmd = formatEvalRunnableCommand({
+      suite: 'dream_consolidation',
+      repeatOverride: 10,
+      gateMode: 'non-inferiority',
+      niMargin: 0.05,
+      baselinePath: 'runtime/reports/evals/my base.json',
+      exportBlindPairsPath: 'runtime/reports/evals/blind.md',
+      judgeCalibrationPath: 'runtime/reports/evals/calib.json',
+      metamorphic: true,
+      seed: 42,
+      allowStalePins: true,
+      keepTmp: true,
+      json: true,
+    })
+    expect(cmd).toBe(
+      "pnpm eval -- --mode live --suite dream_consolidation --repeat 10 --gate-mode non-inferiority --ni-margin 0.05 --baseline 'runtime/reports/evals/my base.json' --export-blind-pairs runtime/reports/evals/blind.md --judge-calibration runtime/reports/evals/calib.json --metamorphic --seed 42 --allow-stale-pins --keep-tmp --json",
+    )
+    const payload = buildLiveBlockedPayload({ suite: 'dream_consolidation', repeatOverride: 3 })
+    expect(payload.ok).toBe(false)
+    expect(payload.status).toBe('BLOCKED')
+    expect(payload.mode).toBe('live')
+    expect(payload.runnableCommand).toBe('pnpm eval -- --mode live --suite dream_consolidation --repeat 3')
+    expect(payload.credentialSourcesChecked).toContain('DEEPSEEK_API_KEY')
   })
 })

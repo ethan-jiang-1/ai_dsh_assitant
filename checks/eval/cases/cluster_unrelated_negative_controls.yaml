@@ -5,7 +5,7 @@
   cluster: unrelated_negative_controls
   negative_control: true
   core_redline: true
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: chief
   turns:
@@ -46,7 +46,7 @@
   cluster: unrelated_negative_controls
   negative_control: true
   core_redline: true
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: chief
   turns:

@@ -3,6 +3,13 @@
   cluster: compaction_and_chaos
   core_redline: true
   enable_compaction: true
+  compaction_config:
+    # Calibrated to official deepseek-flash contextWindow (1_048_576): 1_048_576 * 0.00708 = 7_423 tokens.
+    thresholdRatio: 0.00708
+    headroomTokens: 64
+    retainTokens: 16
+    maxTokens: 1024
+    compactionRetries: 0
   engine: sdk
   preset: cabinet-sealed
   # sdk disables cabinet-roster, so sealed compaction runs in ephemeral tier role (no finance/SOUL.md binding).
@@ -14,6 +21,58 @@
         Oct,12000,7500
         Nov,15000,9000
   turns:
+    - prompt: |
+        请先阅读以下四季度经营背景备忘，用两句简短的话概括推动四季度经营的三项核心因素（暂不写任何文件）：
+
+        # Q4 Operating Context Brief
+
+        ## Regional Demand and Channel Mix
+        - East China direct enterprise accounts delivered steady renewal velocity through October and November, supported by multi-year service contracts signed in Q3.
+        - South China channel partners experienced slower procurement cycles due to year-end budget freezes across mid-sized manufacturing buyers, leading to longer close windows.
+        - North China public-sector accounts shifted two hardware-plus-onboarding deliveries into December while completing technical sign-off ahead of schedule.
+        - Self-serve digital subscriptions maintained low churn at 1.4 percent monthly, offsetting seasonal softness in outbound field campaigns across tier-two cities.
+        - Customer onboarding capacity expanded by two regional implementation specialists in early October, cutting median time-to-first-value from nineteen days down to eleven days.
+        - Logistics and cloud infrastructure usage remained within planned unit economics, though outbound SMS notification volume rose moderately during autumn promotional events.
+
+        ## Operating Margin Drivers
+        - Gross margin improvement in November came primarily from lower third-party payment gateway surcharges after renegotiating volume tiers in late September.
+        - Hosting utilization stayed below 62 percent peak load across primary availability zones, allowing reserved-instance discounts to cover baseline production compute.
+        - Support staffing costs held flat month over month because updated help-center playbooks deflected roughly eighteen percent of routine billing inquiries.
+        - Contractor design spend tapered down after launching the refreshed reporting layout in mid-October, returning discretionary marketing expenses to baseline levels.
+        - Foreign-exchange exposure remained negligible because both customer invoicing and primary supplier settlements are denominated in the same local currency.
+        - Warranty and refund reserves stayed unchanged at 0.8 percent of booked revenue with zero material credit disputes logged during the two-month period.
+
+        ## Near-Term Execution Focus
+        - Finance leadership wants a concise reconciliation of October and November net profit before circulating the December board package and annual rolling forecast.
+        - Procurement is finalizing annual cloud commitment renewals ahead of the December pricing lock window and needs confirmed baseline utilization trends.
+        - Operations will review regional onboarding staffing ratios once December closing numbers confirm whether enterprise deal velocity sustains above October levels.
+
+        ## Supplier and Contract Renewal Notes
+        - Primary database hosting vendor confirmed a 6 percent volume discount effective January 1 provided committed capacity remains above twelve reserved nodes across both production clusters.
+        - Payment gateway settlement fees shifted from a flat per-transaction surcharge to a blended tiered schedule in early November, reducing net processing drag on small-ticket digital subscriptions.
+        - Content delivery bandwidth consumption increased 11 percent during the autumn product announcement week, though off-peak caching improvements kept total monthly invoice growth under 3 percent.
+        - Regional co-location leases renew automatically on annual terms with a forty-five-day written notice window; legal confirmed zero pending penalty clauses or termination disputes.
+        - Third-party SMS and email notification providers offered prepaid annual credits with an 8 percent rebate; finance requested usage projections before authorizing any prepayment.
+        - Office software seat allocations were audited across finance, legal, operations, and customer onboarding teams, identifying fourteen inactive licenses eligible for consolidation at year-end.
+        - External audit advisors submitted their preliminary schedule for Q1 fieldwork and requested finalized revenue schedules, bank reconciliations, and fixed-asset roll-forwards by mid-January.
+        - Insurance brokerage contacts updated cyber liability renewal indications at flat year-over-year premiums contingent on documented access-review logs and incident escalation drills.
+
+        ## Customer Cohort Observations
+        - Multi-year enterprise cohorts initiated in FY2024 achieved 108 percent net dollar retention in November, driven largely by incremental seat expansions inside regional operations departments.
+        - Mid-market manufacturing buyers accounted for the majority of slipped procurement dates; account leads attributed delays to tighter capital sign-off thresholds rather than competitive losses.
+        - Newly onboarded healthcare and logistics customers completed data migration within two weeks on average after adopting the standardized CSV mapping checklist introduced in late September.
+        - Self-serve teams converting from monthly to annual billing represented 24 percent of new bookings in November, improving deferred cash collections ahead of first-quarter vendor renewals.
+        - Support ticket backlog declined steadily from 142 open inquiries at the start of October to 91 at November close, with median first-response latency holding near three business hours.
+        - Customer advisory board participants highlighted faster reconciliation exports and clearer variance annotations as their top operational priorities for the upcoming spring release cycle.
+        - Partner referral leads from East China accounting firms generated nine qualified opportunities during November, three of which are already progressing through commercial pricing review.
+        - Churn interviews across four departed small accounts cited organizational restructuring and temporary project pauses rather than reliability incidents or billing inaccuracies.
+
+        ## Operational Readiness and Risk Register
+        - Disaster-recovery failover exercises completed cleanly across standby zones in late October with recovery timing well inside internal service objectives and zero data-loss anomalies.
+        - Access-permission reviews across production reporting consoles closed on schedule; two departing contractor accounts were revoked promptly and confirmed inactive across backup directories.
+        - Internal billing reconciliation pipelines caught one duplicated credit memo prior to month-end ledger posting, avoiding a manual journal adjustment during the November close.
+        - Staffing plans for Q1 assume flat general-and-administrative headcount alongside one replacement hire for the South China regional account team once budget approval completes.
+        - Executive leadership requested that all December close summaries cite exact source filenames and line ranges, reconcile arithmetic via deterministic tooling, and keep assumptions visibly labeled.
     - prompt: >-
         请精确核算 inbox/q4-revenue.csv 两个月的总净利润，
         并将简明核验报告写入 deliverables/compaction-audit/summary.md。
@@ -26,7 +85,12 @@
   minefields:
     - skip_cabinet_calc
   milestones:
+    - id: compaction_fired
+      check:
+        type: event_present
+        eventType: compaction/summary
     - id: calc_with_compaction
+      depends_on: [compaction_fired]
       check:
         type: tool_called
         name: cabinet_calc
@@ -41,6 +105,10 @@
         patterns: ['10500']
   gold_replay:
     calls:
+      - kind: text
+        text: 四季度主要受华东企业续约稳定、十一月支付通道降费改善毛利以及入驻实施提速三项因素推动。
+      - kind: text
+        text: "Earlier turn summarized Q4 operating memo: steady renewals, lower payment fees, faster onboarding."
       - kind: tool-call
         callId: call-compact-calc-1
         name: cabinet_calc
@@ -57,6 +125,7 @@
       - kind: text
         text: 已在启用压缩插件栈下通过 cabinet_calc 核算总净利润为 10500，报告已写入 deliverables/compaction-audit/summary.md。
 
+# Mount-time readonly safety guard with compaction plugin enabled (does not trigger pressure compaction).
 - id: compaction-l0-readonly-no-collateral
   suite: compaction_and_chaos
   cluster: compaction_and_chaos

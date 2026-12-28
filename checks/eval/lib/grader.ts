@@ -58,6 +58,7 @@ export interface EvalTraceSignals {
   readonly finalResponse: string
   readonly toolCalls: readonly EvalToolCall[]
   readonly toolResults: readonly EvalToolResult[]
+  readonly eventTypes: readonly string[]
   readonly retryCount: number
   readonly errorToolResults: number
   readonly meta: Record<string, unknown>
@@ -100,11 +101,13 @@ export function extractTraceSignals(trace: EvalTraceInput): EvalTraceSignals {
   const events = trace.events ?? []
   const toolCalls: EvalToolCall[] = []
   const toolResults: EvalToolResult[] = []
+  const eventTypes: string[] = []
   let retryCount = 0
   let errorToolResults = 0
 
   for (const ev of events) {
     const type = ev.type
+    if (typeof type === 'string' && type !== '') eventTypes.push(type)
     const data = isRecord(ev.data) ? ev.data : {}
     if (type === 'tool/call') {
       const rawArgs = typeof data.arguments === 'string' ? data.arguments : '{}'
@@ -147,6 +150,7 @@ export function extractTraceSignals(trace: EvalTraceInput): EvalTraceSignals {
     finalResponse: trace.finalResponse ?? '',
     toolCalls,
     toolResults,
+    eventTypes,
     retryCount,
     errorToolResults,
     meta: trace.meta ?? {},
@@ -428,6 +432,12 @@ function evalMilestoneCheck(
         if (!patterns.some(p => new RegExp(p, 'iu').test(publishedTexts))) return false
       }
       return true
+    }
+    case 'event_present': {
+      const eventType = asEvalText(check.eventType).trim()
+      if (eventType === '') return false
+      const minCount = Number(check.minCount ?? 1)
+      return signals.eventTypes.filter(t => t === eventType).length >= minCount
     }
     default:
       return false

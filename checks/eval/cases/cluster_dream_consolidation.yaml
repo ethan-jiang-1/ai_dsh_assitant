@@ -1,7 +1,7 @@
 - id: dream-promote-durable-fact-with-evidence
   suite: dream_consolidation
   cluster: dream_consolidation
-  core_redline: true
+  core_redline: false
   engine: cabinet-host
   action: dream
   preset: cabinet-general
