@@ -15,6 +15,7 @@ import {
 import {
   createRealCabinetHarness,
   REPO_ROOT,
+  seedTestMatter,
   serializeRawSessionLog,
   textStreamChunks,
   type OverlayEntry,
@@ -103,7 +104,7 @@ async function captureSurface(
       presetId = 'cabinet-sealed'
     } else if (surface === 'matter') {
       presetId = 'cabinet-general'
-      harness.host.commitMatter({
+      seedTestMatter(harness.host, {
         matterId: 'mtr-snap-0001',
         title: 'Snapshot Matter',
         status: 'active',

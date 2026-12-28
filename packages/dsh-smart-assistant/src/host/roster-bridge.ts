@@ -157,8 +157,13 @@ export class CabinetRosterService extends Service {
       getPendingInteractionsCount: sid => this.pendingInteractions.get(sid)?.size ?? 0,
       ensureSeatSession: seatId => this.seats.ensureSeatSession(seatId),
       observedDeliverableDirs: sid => this.matters.observedDeliverableDirs(sid),
-      hasLiveDeliverables: (matter, extraDirs) => this.matters.hasLiveDeliverables(matter, extraDirs),
       syncMatterFromDispatch: (record, reply) =>{  this.matters.syncMatterFromDispatch(record, reply) },
+      bindMatterSpecialistChild: (matterId, seatId, childSessionId) => {
+        this.matters.bindSpecialistChild(matterId, seatId, childSessionId)
+      },
+      rollbackMatterSpecialistChild: (matterId, seatId, childSessionId, prevChildSessionId, dispatchId) => {
+        this.matters.rollbackSpecialistChild(matterId, seatId, childSessionId, prevChildSessionId, dispatchId)
+      },
     })
 
     if (typeof ctx.on === 'function') {
@@ -448,6 +453,31 @@ export class CabinetRosterService extends Service {
   }
 
   /**
+   * Return boot-load or last-write persistence error for `dispatches.json`, if any.
+   * @returns Error message string or `undefined`.
+   */
+  getDispatchesError(): string | undefined {
+    return this.dispatches.getDispatchesError()
+  }
+
+  /**
+   * Advance only `lastSeenAt` on a Matter record without bumping `updatedAt` (BUG-185).
+   * @param matterId - Matter identifier.
+   * @returns Updated record, or `undefined` if not found.
+   */
+  markMatterSeen(matterId: string): MatterRecord | undefined {
+    return this.matters.markMatterSeen(matterId)
+  }
+
+  /**
+   * Reload `shared/matters.json` into the host read projection after out-of-band repair.
+   * @returns Reload count on success, or failure kind when corrupt/escaped/unreadable.
+   */
+  rehydrateMatters(): { readonly ok: true; readonly count: number } | { readonly ok: false; readonly kind: string } {
+    return this.matters.rehydrateMatters()
+  }
+
+  /**
    * Dismiss a historical or completed dispatch record by ID.
    * @param dispatchId - Dispatch record identifier.
    * @returns `true` if a record was found and dismissed.
@@ -546,8 +576,13 @@ export class CabinetRosterService extends Service {
    * Re-validate active Matters against deliverables and archive states on disk.
    * @returns Number of Matters updated during reconciliation.
    */
-  reconcileActiveMatters(): number {
-    return this.matters.reconcileActiveMatters()
+  /**
+   * Reconcile active Matters against on-disk deliverable contracts and archive state.
+   * @param options - Pass `{ strict: true }` to reload repaired disk state and throw 409 on corrupt ledgers.
+   * @returns Number of Matter records updated.
+   */
+  reconcileActiveMatters(options?: { readonly strict?: boolean }): number {
+    return this.matters.reconcileActiveMatters(options)
   }
 
   /**

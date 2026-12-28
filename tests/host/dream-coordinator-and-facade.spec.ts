@@ -179,10 +179,9 @@ async function createMinimalDreamContext(opts: {
 
 function makeFakeRoster() {
   return {
-    scanInboxNow: () => {},
-    reconcileActiveMatters: () => 0,
     getActiveDispatches: () => [],
     getDispatches: () => [],
+    getDispatchesError: () => undefined,
     getInboxArrivals: () => [],
     getIgnoredInboxFiles: () => [],
     getReconcileError: () => undefined,

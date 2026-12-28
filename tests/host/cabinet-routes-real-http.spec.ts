@@ -20,6 +20,7 @@ import * as cabinetRoster from '../../packages/dsh-smart-assistant/src/roster.ts
 import {
   createRealCabinetHarness,
   type RealCabinetHarness,
+  seedTestMatter,
 } from './helpers/real-cabinet-harness.ts'
 
 const activeHarnesses: RealCabinetHarness[] = []
@@ -203,7 +204,7 @@ describe('Real HTTP stack integration (WebServer + ClientConnection + ScheduleSe
     // 3. /api/cabinet.matter concurrent pending-item resolution race: 1 wins (200), racer hits 409, matters.json stays intact
     const seededMatterId = 'mtr-00000001'
     const primarySid = harness.host.getManifest().seats.find(s => s.primary)!.currentSessionId!
-    harness.host.commitMatter({
+    seedTestMatter(harness.host, {
       matterId: seededMatterId,
       title: '并发 RMW 测试专事',
       summary: 'Concurrent HTTP answer-pending race',

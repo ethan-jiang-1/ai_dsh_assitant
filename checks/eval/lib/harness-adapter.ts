@@ -57,6 +57,7 @@ import { ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
+import { loadMatters, saveMatters, upsertMatter } from '../../../packages/dsh-smart-assistant/src/core/index.ts'
 import * as cabinetHostPlugin from '../../../packages/dsh-smart-assistant/lib/index.js'
 import * as cabinetRosterPlugin from '../../../packages/dsh-smart-assistant/lib/roster.js'
 import {
@@ -1028,7 +1029,12 @@ async function runCabinetHostInProcessTrial({
           const created = await controller.create({ agentPreset: 'cabinet-general' })
           await controller.rename({ sessionId: created.sessionId, title })
           const now = new Date().toISOString()
-          host.commitMatter({
+          const disk = loadMatters(host.dataDir)
+          if (disk.kind !== 'ok' && disk.kind !== 'absent') {
+            throw new Error(`seed_matters: cannot load matters.json (${disk.kind})`)
+          }
+          const existingMatters = disk.kind === 'ok' ? disk.value : []
+          saveMatters(host.dataDir, upsertMatter(existingMatters, {
             matterId,
             title,
             originSessionId: activeSid,
@@ -1038,7 +1044,8 @@ async function runCabinetHostInProcessTrial({
             updatedAt: now,
             linkedDispatchIds: [],
             deliverableDirs: [],
-          })
+          }))
+          host.reloadMattersAndBindings()
         }
         roster.syncDispatchTools()
       }

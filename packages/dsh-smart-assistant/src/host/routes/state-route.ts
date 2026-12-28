@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-schedule'
 import {
   computeMemoryPromptBudget,
+  isActiveMatter,
   loadConflicts,
   loadMatters,
   readIfcAuditEntries,
@@ -39,7 +40,7 @@ export async function handleGetState(
   host: CabinetHostService,
   roster: Pick<
     CabinetRosterService,
-    'scanInboxNow' | 'reconcileActiveMatters' | 'getActiveDispatches' | 'getDispatches'
+    'getActiveDispatches' | 'getDispatches' | 'getDispatchesError'
     | 'getInboxArrivals' | 'getIgnoredInboxFiles' | 'getReconcileError' | 'getRoutines'
   >,
 ): Promise<Response> {
@@ -48,8 +49,6 @@ export async function handleGetState(
   const manifest = host.getManifest()
   const loadedMatters = loadMatters(host.dataDir)
   const mattersError = loadedMatters.kind !== 'ok' && loadedMatters.kind !== 'absent'
-  // BUG-1099: a repaired ledger must rehydrate the in-memory projection on the next state read.
-  if (loadedMatters.kind === 'ok') host.reloadMattersAndBindings()
   const loadedConflicts = loadConflicts(host.dataDir)
   const conflictsError = loadedConflicts.kind !== 'ok'
   // Read-only state projection: the error bit above is part of the response; write routes
@@ -57,13 +56,10 @@ export async function handleGetState(
   // fail-open-ok: read-only state; writes return 409 | owner: cabinet-host | approver: arch | expires: 2027-06-30
   const conflicts: readonly MemoryConflict[] = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
-  roster.scanInboxNow()
-  // BUG-125: reads re-validate active matters against what the deliverables actually declare, so an
-  // upgraded home stops showing「✓ 已交付」over a README that still says draft / for review.
-  roster.reconcileActiveMatters()
   const primarySeatId = resolvePrimarySeat(manifest)?.id
   const activeDispatches = roster.getActiveDispatches()
   const allDispatches = roster.getDispatches()
+  const dispatchesError = roster.getDispatchesError() !== undefined
   const recentDispatches = allDispatches.slice().reverse()
   // BUG-112: provenance survives the transient receipt — the panel reads the full recent history,
   // so「为什么记这个」still answers hours later instead of expiring after 10 minutes.
@@ -73,7 +69,9 @@ export async function handleGetState(
 
   const seatBlankById: Record<string, boolean> = {}
   const primaryTopicSessionIds: string[] = []
-  const matters = host.getMatters()
+  // BUG-1088 / BUG-1099: read-only GET projects disk truth directly without mutating host cache.
+  // fail-open-ok: read-only state; writes return 409 | owner: cabinet-host | approver: arch | expires: 2027-06-30
+  const matters = loadedMatters.kind === 'ok' ? loadedMatters.value : []
   const deliverables = listDeliverableBundles(host.dataDir, host.deskDir, manifest.seats, ctx, {
     dispatches: allDispatches,
     matters,
@@ -155,7 +153,7 @@ export async function handleGetState(
         schedulesBySeat[seat.id] = []
       }
     }
-    const activeMatterBySid = new Map(matters.filter(m => m.status !== 'archived').map(m => [m.sessionId, m]))
+    const activeMatterBySid = new Map(matters.filter(isActiveMatter).map(m => [m.sessionId, m]))
     const topicSet = new Set(primaryTopicSessionIds)
     try {
       const allActive = await listAllSchedules(schedSvc, true)
@@ -180,7 +178,6 @@ export async function handleGetState(
           ...(typeof r.kind === 'string' ? { kind: r.kind } : {}),
           ...(targetSid !== undefined ? { sessionId: targetSid, targetKind: 'session' as const } : { targetKind: 'new' as const }),
           ...(matter !== undefined ? { scopeTitle: matter.title } : {}),
-          ...(matter?.status === 'archived' ? { archivedMatter: true } : {}),
         })
       }
     } catch (err) {
@@ -249,6 +246,7 @@ export async function handleGetState(
     turnIntentBySession: host.getAllTurnIntents(),
     activeDispatches,
     recentDispatches,
+    ...(dispatchesError ? { dispatchesError: true } : {}),
     memoryProposals,
     ...(memoryProposalsError ? { memoryProposalsError: true } : {}),
     memoryProposalHistory,

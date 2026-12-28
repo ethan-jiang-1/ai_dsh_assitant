@@ -102,6 +102,7 @@ export interface CabinetStateWireShape {
   turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>
   activeDispatches?: readonly DispatchRecord[]
   recentDispatches?: readonly DispatchRecord[]
+  dispatchesError?: boolean
   memoryProposals?: readonly MemoryProposalRecord[]
   memoryProposalHistory?: readonly MemoryProposalRecord[]
   growthProposals?: readonly GrowthProposalView[]

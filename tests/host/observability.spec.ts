@@ -19,7 +19,7 @@ import {
   redactLogText,
 } from '../../packages/dsh-smart-assistant/src/host/observability.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
-import { createRealCabinetHarness } from './helpers/real-cabinet-harness.ts'
+import { createRealCabinetHarness, seedTestMatter } from './helpers/real-cabinet-harness.ts'
 
 const tmpRoot = join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
 const temps: string[] = []
@@ -325,7 +325,7 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       expect(fallbackLogs.text).toContain('sample route warning for diagnostics')
 
       // BUG-318: corrupt ledgers surface CORRUPT instead of 0, and matter/subagent taint is included
-      coldHost.commitMatter({
+      seedTestMatter(coldHost, {
         matterId: 'm-evil',
         title: 'Evil Matter',
         status: 'active',
@@ -381,7 +381,7 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       })
       const matterResolved = await harness.ctx.sessionController.resolveAgent(SessionId(matter.sessionId))
       if ('error' in matterResolved) throw new Error('failed to resolve matter')
-      harness.host.commitMatter({
+      seedTestMatter(harness.host, {
         ...matter,
         pendingQuestion: true,
         pendingItems: [{

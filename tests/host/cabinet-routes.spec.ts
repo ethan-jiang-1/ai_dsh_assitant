@@ -28,6 +28,7 @@ import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/ho
 import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-and-seat'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service'
+import { seedTestMatter } from './helpers/real-cabinet-harness.ts'
 
 const TMP_BASE = fileURLToPath(new URL('../../runtime/tmp/vitest/cabinet-routes', import.meta.url))
 const tempDirs: string[] = []
@@ -825,7 +826,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect((await h.call('/api/cabinet.matter', 'POST', { action: 'reopen', matterId: 'mtr-nonexistent' })).status).toBe(404)
 
       // BUG-216 + BUG-222: reconcileActiveMatters & close/reopen keep explicit deliverable-free delivered matter as delivered
-      h.host.commitMatter({ ...h.host.getMatterById(matterObj.matterId)!, status: 'delivered', deliverableState: 'confirmed', deliverableDirs: [] })
+      seedTestMatter(h.host, { ...h.host.getMatterById(matterObj.matterId)!, status: 'delivered', deliverableState: 'confirmed', deliverableDirs: [] })
       h.roster.reconcileActiveMatters()
       expect(h.host.getMatterById(matterObj.matterId)?.status).toBe('delivered')
       await h.call('/api/cabinet.matter', 'POST', { action: 'close-and-archive', matterId: matterObj.matterId })
@@ -887,7 +888,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const created = await h.call('api/cabinet.matter', 'POST', { action: 'create', title: '户外 Party 采购', brief: '预算方案', originSessionId: seat.currentSessionId })
       expect(created.status).toBe(200)
       const matter = (created.json.matter ?? {}) as { matterId: string; sessionId: string }
-      const pending = h.host.commitMatter({
+      const pending = seedTestMatter(h.host, {
         ...h.host.getMatterById(matter.matterId)!,
         status: 'pending_confirm',
         pendingQuestion: true,
@@ -1331,7 +1332,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const past = new Date(Date.now() - 2_000)
       const originSessionId = h.host.getManifest().seats.find(s => s.canDispatch)!.currentSessionId!
       const { matter } = await h.roster.openMatter({ title: 'Seen 测试', brief: '测试 seen 幂等', originSessionId })
-      h.host.commitMatter({
+      seedTestMatter(h.host, {
         ...matter,
         updatedAt: new Date(past.getTime() - 2_000).toISOString(),
         deliverableDirs: [dirRel],
@@ -1345,6 +1346,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
 
       const stateA = await h.call('/api/cabinet.state')
       expect(stateA.status).toBe(200)
+      h.roster.reconcileActiveMatters()
       const mA = h.host.getMatterById(matter.matterId)!
       expect(mA.status).toBe('pending_confirm')
       expect(mA.pendingItems?.map(i => i.label)).toContain('预算档位：A / B')
@@ -2207,10 +2209,9 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(loaded.kind).toBe('ok')
       const persisted = loaded.kind === 'ok' ? loaded.value : []
       const res = await handleGetState(h.ctx, h.host, {
-        scanInboxNow: () => {},
-        reconcileActiveMatters: () => 0,
         getActiveDispatches: () => [],
         getDispatches: () => persisted,
+        getDispatchesError: () => undefined,
         getInboxArrivals: () => [],
         getIgnoredInboxFiles: () => [],
         getReconcileError: () => undefined,

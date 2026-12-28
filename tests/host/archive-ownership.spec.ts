@@ -14,7 +14,7 @@ import {
   type SeatSpec,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import type { BrainHooksHandle } from '../../packages/dsh-smart-assistant/src/index.ts'
-import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
+import { createRealCabinetHarness, seedTestMatter, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []
 afterEach(async () => {
@@ -75,7 +75,7 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     const h = await createRealCabinetHarness({ reconcileRoster: true })
     harnesses.push(h)
     const oldIso = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString()
-    h.host.commitMatter({
+    seedTestMatter(h.host, {
       matterId: 'mtr-old-pending', title: '旧事项', originSessionId: 'chief', sessionId: 'sess-old-pending',
       status: 'archived', createdAt: oldIso, updatedAt: oldIso, linkedDispatchIds: [], deliverableDirs: [],
       pendingQuestion: true,
@@ -89,7 +89,7 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
 
     // The active path still clears the flag.
     const nowIso = new Date().toISOString()
-    h.host.commitMatter({
+    seedTestMatter(h.host, {
       ...after, matterId: 'mtr-live-pending', sessionId: 'sess-live-pending', status: 'turned', updatedAt: nowIso,
     })
     coord.clearMatterPendingQuestion('sess-live-pending')
@@ -164,7 +164,7 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     const h = await createRealCabinetHarness({ reconcileRoster: true })
     harnesses.push(h)
     const oldIso = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString()
-    h.host.commitMatter({
+    seedTestMatter(h.host, {
       matterId: 'mtr-rearchive', title: '已归档旧案', originSessionId: 'chief', sessionId: 'sess-rearchive',
       status: 'archived', createdAt: oldIso, updatedAt: oldIso, linkedDispatchIds: [], deliverableDirs: [],
     })
@@ -228,10 +228,10 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
       closeAndArchiveMatter: (...args: unknown[]) => Promise<unknown>
     }
     let archivedCommits = 0
-    const origCommit = h.host.commitMatter.bind(h.host)
-    h.host.commitMatter = (matter) => {
-      if (matter.matterId === matterId && matter.status === 'archived') archivedCommits += 1
-      return origCommit(matter)
+    const origReplace = h.host.replaceMattersProjection.bind(h.host)
+    h.host.replaceMattersProjection = (next) => {
+      if (next.find(m => m.matterId === matterId)?.status === 'archived') archivedCommits += 1
+      origReplace(next)
     }
     const origClose = coordinator.closeAndArchiveMatter.bind(coordinator)
     let closePromise: Promise<unknown> | undefined
@@ -255,7 +255,7 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
       release()
       brain.consolidateSessionNow = origConsolidate
       coordinator.closeAndArchiveMatter = origClose
-      h.host.commitMatter = origCommit
+      h.host.replaceMattersProjection = origReplace
     }
   }, 120_000)
 
@@ -267,7 +267,7 @@ describe('Round-2 R1: seat ownership, archive window and consolidation', () => {
     const created = await h.ctx.sessionController.create({ workspaceId: ws.id, agentPreset: 'cabinet-general' })
     const sid = SessionId(String(created.sessionId))
     const nowIso = new Date().toISOString()
-    h.host.commitMatter({
+    seedTestMatter(h.host, {
       matterId: 'mtr-cold-1110', title: '无活代理事项', originSessionId: primarySid, sessionId: String(sid),
       status: 'active', createdAt: nowIso, updatedAt: nowIso, linkedDispatchIds: [], deliverableDirs: [],
     })

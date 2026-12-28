@@ -14,17 +14,19 @@ import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
+  CABINET_DISPATCHES_FILE,
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
   appendDispatchStep,
+  describeFailure,
   DISPATCH_RESULT_SOURCE_KIND,
-  loadDispatchRecords,
   markInterruptedDispatchesOnBoot,
-  resolveDeliveredStatus,
+  parseDispatchRecordsArray,
+  readJsonArrayWithHash,
   effectiveCapabilityRotationSignature,
   resolveEffectiveCapabilities,
-  saveDispatchRecords,
   trimDispatchRecords,
   wrapUntrustedExternalContent,
+  writeJsonCas,
   type CabinetPresetId,
   type DispatchRecord,
   type MatterRecord,
@@ -35,6 +37,7 @@ import { composeSettlementWakeupBatch, type PendingSettlement } from './dispatch
 import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import {
   APPROVAL_REJECTED_STEP,
+  CabinetDomainError,
   DEFAULT_WAIT_TIMEOUT_MS,
   DISPATCH_MILESTONE_LABELS,
   NEVER_APPROVAL_REJECTED_STEP,
@@ -113,8 +116,15 @@ export interface DispatchCoordinatorDeps {
   readonly getPendingInteractionsCount: (sessionId: string) => number
   readonly ensureSeatSession: (seatId: string) => Promise<string>
   readonly observedDeliverableDirs: (sessionId: string | undefined) => readonly string[]
-  readonly hasLiveDeliverables: (matter: MatterRecord, extraDirs: readonly string[]) => boolean
   readonly syncMatterFromDispatch: (record: DispatchRecord, reply?: string) => void
+  readonly bindMatterSpecialistChild: (matterId: string, seatId: string, childSessionId: string) => void
+  readonly rollbackMatterSpecialistChild: (
+    matterId: string,
+    seatId: string,
+    childSessionId: string,
+    prevChildSessionId: string | undefined,
+    dispatchId: string,
+  ) => void
 }
 
 export class DispatchCoordinator {
@@ -127,8 +137,9 @@ export class DispatchCoordinator {
   private readonly getPendingInteractionsCount: (sessionId: string) => number
   private readonly ensureSeatSession: (seatId: string) => Promise<string>
   private readonly observedDeliverableDirs: (sessionId: string | undefined) => readonly string[]
-  private readonly hasLiveDeliverables: (matter: MatterRecord, extraDirs: readonly string[]) => boolean
   private readonly syncMatterFromDispatch: (record: DispatchRecord, reply?: string) => void
+  private readonly bindMatterSpecialistChild: DispatchCoordinatorDeps['bindMatterSpecialistChild']
+  private readonly rollbackMatterSpecialistChild: DispatchCoordinatorDeps['rollbackMatterSpecialistChild']
 
   private readonly dispatches = new Map<string, DispatchRecord>()
   private readonly asyncDispatchIds = new Set<string>()
@@ -142,6 +153,9 @@ export class DispatchCoordinator {
   private readonly waitingNoticeSent = new Set<string>()
   private readonly activeWaitCleanups = new Set<() => void>()
   private readonly activationAbortControllers = new Map<string, AbortController>()
+  private lastDiskSha256: string | null = null
+  private lastLoadError: string | undefined
+  private lastPersistError: string | undefined
   private disposed = false
 
   constructor(deps: DispatchCoordinatorDeps) {
@@ -154,20 +168,72 @@ export class DispatchCoordinator {
     this.getPendingInteractionsCount = deps.getPendingInteractionsCount
     this.ensureSeatSession = deps.ensureSeatSession
     this.observedDeliverableDirs = deps.observedDeliverableDirs
-    this.hasLiveDeliverables = deps.hasLiveDeliverables
     this.syncMatterFromDispatch = deps.syncMatterFromDispatch
+    this.bindMatterSpecialistChild = deps.bindMatterSpecialistChild
+    this.rollbackMatterSpecialistChild = deps.rollbackMatterSpecialistChild
 
-    const loadedDispatches = loadDispatchRecords(deps.ctx.cabinetHost.dataDir)
-    if (loadedDispatches.kind === 'ok' && loadedDispatches.value.length > 0) {
-      const recovered = markInterruptedDispatchesOnBoot(loadedDispatches.value)
-      for (const rec of recovered.records) {
-        this.dispatches.set(rec.dispatchId, rec)
-      }
-      if (recovered.interruptedCount > 0) {
-        this.dispatchLog.warn(`recovered ${recovered.interruptedCount} interrupted dispatch(es) on boot`)
-        this.persistDispatches()
+    const rawDispatches = readJsonArrayWithHash(deps.ctx.cabinetHost.dataDir, CABINET_DISPATCHES_FILE, CABINET_DISPATCHES_FILE)
+    if (rawDispatches.kind !== 'ok') {
+      this.lastLoadError = `${CABINET_DISPATCHES_FILE} is ${rawDispatches.kind}: ${describeFailure(rawDispatches) ?? rawDispatches.kind}`
+      this.dispatchLog.error(`${this.lastLoadError}; refusing to overwrite dispatches.json until repaired`)
+    } else {
+      const parsedDispatches = parseDispatchRecordsArray(rawDispatches.value.items)
+      if (parsedDispatches.kind !== 'ok') {
+        this.lastLoadError = `${CABINET_DISPATCHES_FILE} is ${parsedDispatches.kind}: ${describeFailure(parsedDispatches) ?? parsedDispatches.kind}`
+        this.dispatchLog.error(`${this.lastLoadError}; refusing to overwrite dispatches.json until repaired`)
+      } else {
+        this.lastDiskSha256 = rawDispatches.value.sha256
+        if (parsedDispatches.value.length > 0) {
+          const recovered = markInterruptedDispatchesOnBoot(parsedDispatches.value)
+          for (const rec of recovered.records) {
+            this.dispatches.set(rec.dispatchId, rec)
+          }
+          if (recovered.interruptedCount > 0) {
+            this.dispatchLog.warn(`recovered ${recovered.interruptedCount} interrupted dispatch(es) on boot`)
+            this.persistDispatches()
+          }
+        }
       }
     }
+  }
+
+  /**
+   * Return boot-load or last-write persistence error for `dispatches.json`, if any.
+   * Call {@link rehydrateDispatches} (or restart) after repairing the ledger on disk.
+   * @returns Error message string or `undefined`.
+   */
+  getDispatchesError(): string | undefined {
+    return this.lastLoadError ?? this.lastPersistError
+  }
+
+  /**
+   * Reload `dispatches.json` from disk after out-of-band repair, refreshing the CAS hash
+   * and clearing sticky `lastLoadError` / `lastPersistError` when valid.
+   * @returns Loaded count on success, or descriptive error on corrupt/escaped/unreadable ledger.
+   */
+  rehydrateDispatches(): { readonly ok: true; readonly count: number } | { readonly ok: false; readonly error: string } {
+    const host = this.ctx.get('cabinetHost')
+    if (host === undefined) return { ok: false, error: 'cabinetHost unavailable' }
+    const raw = readJsonArrayWithHash(host.dataDir, CABINET_DISPATCHES_FILE, CABINET_DISPATCHES_FILE)
+    if (raw.kind !== 'ok') {
+      const error = `${CABINET_DISPATCHES_FILE} is ${raw.kind}: ${describeFailure(raw) ?? raw.kind}`
+      this.lastLoadError = error
+      this.dispatchLog.error(error)
+      return { ok: false, error }
+    }
+    const parsed = parseDispatchRecordsArray(raw.value.items)
+    if (parsed.kind !== 'ok') {
+      const error = `${CABINET_DISPATCHES_FILE} is ${parsed.kind}: ${describeFailure(parsed) ?? parsed.kind}`
+      this.lastLoadError = error
+      this.dispatchLog.error(error)
+      return { ok: false, error }
+    }
+    this.dispatches.clear()
+    for (const rec of parsed.value) this.dispatches.set(rec.dispatchId, rec)
+    this.lastDiskSha256 = raw.value.sha256
+    this.lastLoadError = undefined
+    this.lastPersistError = undefined
+    return { ok: true, count: parsed.value.length }
   }
 
   /** Release ephemeral per-session tracking when an agent disposes (`BUG-889`). */
@@ -290,19 +356,34 @@ export class DispatchCoordinator {
     this.persistDispatches()
   }
 
-  private persistDispatches(): void {
-    if (this.disposed) return
-    const host = this.ctx.get('cabinetHost')
-    if (host === undefined) return
-    try {
-      const kept = trimDispatchRecords([...this.dispatches.values()])
-      saveDispatchRecords(host.dataDir, kept)
-      if (kept.length !== this.dispatches.size) {
-        this.dispatches.clear(); for (const record of kept) this.dispatches.set(record.dispatchId, record)
-      }
-    } catch (err) {
-      this.dispatchLog.warn(`failed to persist dispatches.json: ${err instanceof Error ? err.message : String(err)}`)
+  private persistDispatches(): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+    if (this.disposed) return { ok: true }
+    if (this.lastLoadError !== undefined) {
+      this.dispatchLog.error(`refusing to persist dispatches.json after boot load error: ${this.lastLoadError}`)
+      return { ok: false, error: this.lastLoadError }
     }
+    const host = this.ctx.get('cabinetHost')
+    if (host === undefined) return { ok: true }
+    const kept = trimDispatchRecords([...this.dispatches.values()])
+    const written = writeJsonCas(host.dataDir, CABINET_DISPATCHES_FILE, kept, {
+      expectedSha256: this.lastDiskSha256,
+      label: CABINET_DISPATCHES_FILE,
+    })
+    if (written.kind === 'ok') {
+      this.lastDiskSha256 = written.sha256
+      this.lastPersistError = undefined
+      if (kept.length !== this.dispatches.size) {
+        this.dispatches.clear()
+        for (const record of kept) this.dispatches.set(record.dispatchId, record)
+      }
+      return { ok: true }
+    }
+    const error = written.kind === 'conflict'
+      ? `${CABINET_DISPATCHES_FILE} CAS conflict (expected=${this.lastDiskSha256 ?? 'absent'}, actual=${written.actualSha256 ?? 'absent'})`
+      : `${CABINET_DISPATCHES_FILE} write refused (${written.kind}): ${describeFailure(written) ?? written.kind}`
+    this.lastPersistError = error
+    this.dispatchLog.error(`failed to persist dispatches.json: ${error}`)
+    return { ok: false, error }
   }
 
   private liveSessionOf(sessionId: string): unknown {
@@ -349,14 +430,47 @@ export class DispatchCoordinator {
   dismissDispatch(dispatchId: string): boolean {
     const existing = this.dispatches.get(dispatchId)
     if (existing === undefined) return false
-    this.dispatches.delete(dispatchId)
-    this.cleanupDispatchTracking(dispatchId, existing.toSessionId)
+    const prevDispatches = [...this.dispatches.entries()]
+    const prevAsync = this.asyncDispatchIds.has(dispatchId)
+    const prevSubagentAct = this.subagentActivationDispatchIds.has(dispatchId)
+    const prevLatestReply = this.latestReplyByDispatch.get(dispatchId)
+    const prevWaitingNotice = this.waitingNoticeSent.has(dispatchId)
+    const prevAbort = this.activationAbortControllers.get(dispatchId)
+    const prevActiveBySid = [...this.activeDispatchBySession.entries()].filter(([, id]) => id === dispatchId)
+    const prevSettlements = new Map<string, PendingSettlement[]>()
     for (const [fromSid, queue] of this.pendingSettlements) {
       const filtered = queue.filter(e => e.record.dispatchId !== dispatchId)
-      if (filtered.length === 0) this.pendingSettlements.delete(fromSid)
-      else if (filtered.length !== queue.length) this.pendingSettlements.set(fromSid, filtered)
+      if (filtered.length !== queue.length) {
+        prevSettlements.set(fromSid, queue)
+        if (filtered.length === 0) this.pendingSettlements.delete(fromSid)
+        else this.pendingSettlements.set(fromSid, filtered)
+      }
     }
-    this.persistDispatches()
+
+    this.dispatches.delete(dispatchId)
+    this.activationAbortControllers.delete(dispatchId)
+    this.asyncDispatchIds.delete(dispatchId)
+    this.subagentActivationDispatchIds.delete(dispatchId)
+    this.latestReplyByDispatch.delete(dispatchId)
+    this.waitingNoticeSent.delete(dispatchId)
+    for (const [sid] of prevActiveBySid) this.activeDispatchBySession.delete(sid)
+
+    const saved = this.persistDispatches()
+    if (!saved.ok) {
+      this.dispatches.clear()
+      for (const [k, v] of prevDispatches) this.dispatches.set(k, v)
+      if (prevAsync) this.asyncDispatchIds.add(dispatchId)
+      if (prevSubagentAct) this.subagentActivationDispatchIds.add(dispatchId)
+      if (prevLatestReply !== undefined) this.latestReplyByDispatch.set(dispatchId, prevLatestReply)
+      if (prevWaitingNotice) this.waitingNoticeSent.add(dispatchId)
+      if (prevAbort !== undefined) this.activationAbortControllers.set(dispatchId, prevAbort)
+      for (const [sid, id] of prevActiveBySid) this.activeDispatchBySession.set(sid, id)
+      for (const [fromSid, queue] of prevSettlements) this.pendingSettlements.set(fromSid, queue)
+      throw new CabinetDomainError('CONFLICT', 409, saved.error, 'dispatches_persist_failed')
+    }
+    this.releaseDispatchWriteOwnership(existing.childSessionId)
+    this.releaseDispatchWriteOwnership(existing.toSessionId)
+    for (const [sid] of prevActiveBySid) this.releaseDispatchWriteOwnership(sid)
     return true
   }
 
@@ -1086,16 +1200,7 @@ export class DispatchCoordinator {
           this.specialistChildSignatures.set(childSid, targetChildSig)
           host.bindSubagentSeat(childSid, targetSeat.id, matter?.matterId)
           if (matter !== undefined) {
-            const latestMatter = host.getMatterById(matter.matterId) ?? matter
-            // BUG-750: never write an archived matter — the updatedAt bump would reopen the
-            // 30-day continuation window (same guard as syncMatterFromDispatch / BUG-719/728).
-            if (latestMatter.status !== 'archived') {
-              host.commitMatter({
-                ...latestMatter,
-                updatedAt: nowIso(),
-                specialistChildren: { ...(latestMatter.specialistChildren ?? {}), [to]: childSid },
-              })
-            }
+            this.bindMatterSpecialistChild(matter.matterId, to, childSid)
           }
 
           const now = nowIso()
@@ -1322,32 +1427,7 @@ export class DispatchCoordinator {
             this.persistDispatches()
             host.unbindSubagentSeat(childSid)
             if (matter !== undefined) {
-              const latestMatter = host.getMatterById(matter.matterId)
-              // BUG-750: skip the rollback write on an archived matter (updatedAt must not move).
-              if (latestMatter !== undefined && latestMatter.status !== 'archived') {
-                const { specialistChildren: oldChildren, ...matterRest } = latestMatter
-                const restChildren = oldChildren !== undefined && oldChildren[to] === childSid
-                  ? (() => {
-                    const { [to]: _removed, ...rest } = oldChildren
-                    return prevBoundChild !== undefined ? { ...rest, [to]: prevBoundChild } : rest
-                  })()
-                  : oldChildren
-                const nextLinks = latestMatter.linkedDispatchIds.filter(id => id !== dispatchId)
-                const fallbackStatus = latestMatter.status === 'active'
-                  ? resolveDeliveredStatus(
-                    this.hasLiveDeliverables(latestMatter, latestMatter.deliverableDirs),
-                    latestMatter.deliverableState,
-                    'turned',
-                  )
-                  : latestMatter.status
-                host.commitMatter({
-                  ...matterRest,
-                  status: this.computeMatterStatus(latestMatter.matterId, fallbackStatus),
-                  linkedDispatchIds: nextLinks,
-                  updatedAt: nowIso(),
-                  ...(restChildren !== undefined && Object.keys(restChildren).length > 0 ? { specialistChildren: restChildren } : {}),
-                })
-              }
+              this.rollbackMatterSpecialistChild(matter.matterId, to, childSid, prevBoundChild, dispatchId)
             }
             return {
               status: 'error',

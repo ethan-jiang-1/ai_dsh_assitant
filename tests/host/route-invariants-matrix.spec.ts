@@ -29,6 +29,7 @@ import {
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service.ts'
+import { seedTestMatter } from './helpers/real-cabinet-harness.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const TMP_ROOT = join(REPO_ROOT, 'runtime', 'tmp', 'vitest')
@@ -410,7 +411,7 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
     const h = await createRouteMatrixHarness()
     try {
       const now = '2026-12-02T12:00:00.000Z'
-      h.host.commitMatter({
+      seedTestMatter(h.host, {
         matterId: 'mtr-ask-user',
         title: '预算审批澄清',
         originSessionId: 'session-root-1',
@@ -423,7 +424,7 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
         createdAt: now,
         updatedAt: now,
       })
-      h.host.commitMatter({
+      seedTestMatter(h.host, {
         matterId: 'mtr-fresh-active',
         title: '新建年度复盘',
         originSessionId: 'session-root-1',

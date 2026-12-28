@@ -1,3 +1,9 @@
+import {
+  loadMatters,
+  saveMatters,
+  upsertMatter,
+  type MatterRecord,
+} from '../../../packages/dsh-smart-assistant/src/core/index.ts'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -888,4 +894,16 @@ export async function createRealCabinetHarness(
     rmSync(tempRoot, { recursive: true, force: true })
     throw err
   }
+}
+
+/** Seed a Matter fixture directly into `shared/matters.json` and refresh `host`'s read projection. */
+export function seedTestMatter(host: CabinetHostService, matter: MatterRecord): MatterRecord {
+  const disk = loadMatters(host.dataDir)
+  if (disk.kind !== 'ok' && disk.kind !== 'absent') {
+    throw new Error(`seedTestMatter: matters.json is ${disk.kind}`)
+  }
+  const base = disk.kind === 'ok' ? disk.value : host.getMatters()
+  saveMatters(host.dataDir, upsertMatter(base, matter))
+  host.reloadMattersAndBindings()
+  return matter
 }

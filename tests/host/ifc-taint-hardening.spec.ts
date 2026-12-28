@@ -36,6 +36,7 @@ import {
   textStreamChunks,
   toolCallStreamChunks,
   type RealCabinetHarness,
+  seedTestMatter,
 } from './helpers/real-cabinet-harness.ts'
 
 const SECRET = 'SECRET_PAYROLL_Q4_8812'
@@ -1576,7 +1577,7 @@ describe('Reversible archive & dual-channel recall (261221)', () => {
       ...manifest,
       seats: manifest.seats.map(s => (s.id === chiefSeat.id ? { ...s, retiredSessionIds: ['sess-seat-ret'] } : s)),
     }, manifest.revision)
-    harness.host.commitMatter({
+    seedTestMatter(harness.host, {
       matterId: 'mtr-rec-1',
       title: '近期归档收购案',
       originSessionId: 'sess-chief',
@@ -1588,7 +1589,7 @@ describe('Reversible archive & dual-channel recall (261221)', () => {
       deliverableDirs: ['deliverables/2026-12-19-ma'],
       specialistChildren: { [finSeat.id]: 'sess-child-fin' },
     })
-    harness.host.commitMatter({
+    seedTestMatter(harness.host, {
       matterId: 'mtr-old-1',
       title: '四十天前旧案',
       originSessionId: 'sess-chief',
@@ -1696,7 +1697,7 @@ describe('Reversible archive & dual-channel recall (261221)', () => {
     })
     await harness.ctx.workspaceRegistry.archiveSession(archivedTopic.id, { stopActivity: true })
 
-    harness.host.commitMatter({
+    seedTestMatter(harness.host, {
       matterId: 'mtr-cjk-1',
       title: '蓝海供应链重构',
       originSessionId: 'sess-chief',

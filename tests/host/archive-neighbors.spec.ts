@@ -8,7 +8,7 @@ import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { isMatterWithinContinuationWindow } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { handleTurnIntent } from '../../packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts'
-import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
+import { createRealCabinetHarness, seedTestMatter, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 
 const harnesses: RealCabinetHarness[] = []
@@ -33,7 +33,7 @@ describe('Round-3 R5: archive and ordering neighbours', () => {
     try {
       await h.roster!.closeAndArchiveMatter(matterId, { skipWorkspaceArchive: true })
       const oldIso = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString()
-      h.host.commitMatter({ ...h.host.getMatterById(matterId)!, updatedAt: oldIso })
+      seedTestMatter(h.host, { ...h.host.getMatterById(matterId)!, updatedAt: oldIso })
       const before = h.host.getMatterById(matterId)!
       expect(isMatterWithinContinuationWindow(before)).toBe(false)
       await executeSingleTool(h.ctx, {
@@ -56,15 +56,19 @@ describe('Round-3 R5: archive and ordering neighbours', () => {
     const opened = await h.roster!.openMatter({ title: '并发重归档', brief: '并发 close 是否再次推进 updatedAt', originSessionId: primarySid })
     const matterId = opened.matter.matterId
     let archivedCommits = 0
-    const origCommit = h.host.commitMatter.bind(h.host)
-    h.host.commitMatter = (m) => {
-      if (m.matterId === matterId && m.status === 'archived') archivedCommits += 1
-      return origCommit(m)
+    const origReplace = h.host.replaceMattersProjection.bind(h.host)
+    h.host.replaceMattersProjection = (next) => {
+      if (next.find(m => m.matterId === matterId)?.status === 'archived') archivedCommits += 1
+      origReplace(next)
     }
-    await Promise.all([
-      h.roster!.closeAndArchiveMatter(matterId),
-      h.roster!.closeAndArchiveMatter(matterId),
-    ])
+    try {
+      await Promise.all([
+        h.roster!.closeAndArchiveMatter(matterId),
+        h.roster!.closeAndArchiveMatter(matterId),
+      ])
+    } finally {
+      h.host.replaceMattersProjection = origReplace
+    }
     expect(archivedCommits).toBe(1)
   })
 

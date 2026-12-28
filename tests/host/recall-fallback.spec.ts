@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
-import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
+import { createRealCabinetHarness, seedTestMatter, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 
 const harnesses: RealCabinetHarness[] = []
@@ -34,7 +34,7 @@ describe('Round-2 R4: CJK fallback recall quality and cost', () => {
     harnesses.push(h)
     const chief = h.host.getManifest().seats.find(s => s.primary)!
     const nowIso = new Date().toISOString()
-    h.host.commitMatter({
+    seedTestMatter(h.host, {
       matterId: 'mtr-r4-latin', title: 'Acquisition Playbook', originSessionId: 'chief',
       sessionId: 'sess-r4-matter-latin', status: 'active', createdAt: nowIso, updatedAt: nowIso,
       linkedDispatchIds: [], deliverableDirs: [],
@@ -116,7 +116,7 @@ describe('Round-2 R4: CJK fallback recall quality and cost', () => {
     harnesses.push(h)
     const chief = h.host.getManifest().seats.find(s => s.primary)!
     const nowIso = new Date().toISOString()
-    h.host.commitMatter({
+    seedTestMatter(h.host, {
       matterId: 'mtr-r4-title', title: 'Acquisition Playbook', originSessionId: 'chief',
       sessionId: 'sess-r4-title', status: 'active', createdAt: nowIso, updatedAt: nowIso,
       linkedDispatchIds: [], deliverableDirs: [],

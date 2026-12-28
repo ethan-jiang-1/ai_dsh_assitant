@@ -50,10 +50,7 @@ import {
   isForbiddenAuthorizedDir,
   resolveSeatKnowledgeCollections,
   saveCabinetManifest,
-  saveMatters,
   snapshotSourceFiles,
-  trimMatterRecords,
-  upsertMatter,
   validateDeskDir,
   validateRecommendedIntegrations,
   compileToolPolicySnapshot,
@@ -652,54 +649,6 @@ export class CabinetHostService extends Service {
    */
   getMatterBySessionId(sessionId: string): MatterRecord | undefined {
     return findMatterBySessionId(this.mattersCache, sessionId)
-  }
-
-  /**
-   * V5-S1: Atomically upsert a MatterRecord and refresh in-memory subagent bindings.
-   * @param matter - Matter record to upsert onto `<cabinetHome>/shared/matters.json`.
-   * @returns The persisted `MatterRecord`.
-   */
-  commitMatter(matter: MatterRecord): MatterRecord {
-    const disk = loadMatters(this.dataDir)
-    if (disk.kind !== 'ok' && disk.kind !== 'absent') {
-      throw new Error(`matters.json is ${disk.kind}; refusing to overwrite`)
-    }
-    const base = disk.kind === 'ok' ? disk.value : this.mattersCache
-    const next = upsertMatter(base, matter)
-    saveMatters(this.dataDir, next)
-    this.mattersCache = trimMatterRecords(next)
-    if (matter.specialistChildren !== undefined) {
-      for (const [seatId, cid] of Object.entries(matter.specialistChildren)) {
-        this.subagentSeatBindings.set(cid, { seatId, matterId: matter.matterId })
-      }
-    }
-    this.notifySessionBindingChange()
-    return matter
-  }
-
-  /**
-   * Remove a persisted Matter record by ID (used for transactional rollback when initial open fails).
-   * @param matterId - Matter identifier to remove.
-   * @returns `true` if a record was removed.
-   */
-  removeMatter(matterId: string): boolean {
-    const disk = loadMatters(this.dataDir)
-    if (disk.kind !== 'ok' && disk.kind !== 'absent') {
-      throw new Error(`matters.json is ${disk.kind}; refusing to overwrite`)
-    }
-    const base = disk.kind === 'ok' ? disk.value : this.mattersCache
-    const target = findMatterById(base, matterId)
-    if (target === undefined) return false
-    const next = base.filter(m => m.matterId !== matterId)
-    saveMatters(this.dataDir, next)
-    this.mattersCache = next
-    if (target.specialistChildren !== undefined) {
-      for (const cid of Object.values(target.specialistChildren)) {
-        this.subagentSeatBindings.delete(cid)
-      }
-    }
-    this.notifySessionBindingChange()
-    return true
   }
 
   /**

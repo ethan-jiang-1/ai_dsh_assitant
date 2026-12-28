@@ -1,19 +1,25 @@
 /**
  * Rung 2 unit & lifecycle invariants for `KeyedSerialQueue` and `CabinetHostService.drainWrites` (S-C2a).
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import { DeskInboxWatcher } from '../../packages/dsh-smart-assistant/src/host/inbox-watcher.ts'
 import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-shared.ts'
 import { routeErrorResponse } from '../../packages/dsh-smart-assistant/src/host/routes/shared.ts'
+import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-route.ts'
+import { handleDispatch, handleMatter } from '../../packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts'
 import { KeyedSerialQueue } from '../../packages/dsh-smart-assistant/src/host/serial-queue.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
+import { createRealCabinetHarness, seedTestMatter, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const tempDirs: string[] = []
-afterEach(() => {
+const harnesses: RealCabinetHarness[] = []
+afterEach(async () => {
+  await Promise.all(harnesses.splice(0).map(h => h.dispose()))
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
@@ -219,6 +225,192 @@ describe('CabinetHostService drainWrites, replaceMattersProjection, errorCode, a
       watcher.dispose()
     }
   })
+})
+
+describe('S-C2b: read-only GET state, corrupt matters events, and fail-loud dispatch CAS', () => {
+  it('GET /api/cabinet.state has zero write/reconcile/scan side effects yet projects repaired matters.json (BUG-1099)', async () => {
+    const h = await createRealCabinetHarness({
+      reconcileRoster: true,
+      seedCabinetFiles: { 'shared/matters.json': '{ corrupt' },
+    })
+    harnesses.push(h)
+    const reloadSpy = vi.spyOn(h.host, 'reloadMattersAndBindings')
+    const scanSpy = vi.spyOn(h.roster!, 'scanInboxNow')
+    const reconcileSpy = vi.spyOn(h.roster!, 'reconcileActiveMatters')
+
+    const res1 = await handleGetState(h.ctx, h.host, h.roster!)
+    const j1 = await res1.json() as { matters?: unknown[]; mattersError?: boolean }
+    expect(j1.mattersError).toBe(true)
+    expect(j1.matters).toEqual([])
+    expect(readFileSync(join(h.dataDir, 'shared', 'matters.json'), 'utf8')).toBe('{ corrupt')
+
+    const repaired = [{
+      matterId: 'mtr-get-pure',
+      title: '纯只读投影',
+      originSessionId: 'chief',
+      sessionId: 'sess-get-pure',
+      status: 'active',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      updatedAt: '2026-12-28T00:00:00.000Z',
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    }]
+    writeFileSync(join(h.dataDir, 'shared', 'matters.json'), JSON.stringify(repaired), 'utf8')
+
+    const res2 = await handleGetState(h.ctx, h.host, h.roster!)
+    const j2 = await res2.json() as { matters?: Array<{ matterId: string }>; mattersError?: boolean }
+    expect(j2.mattersError).toBeUndefined()
+    expect(j2.matters?.map(m => m.matterId)).toEqual(['mtr-get-pure'])
+    expect(h.host.getMatterById('mtr-get-pure')).toBeUndefined()
+    const mtimeBefore = statSync(join(h.dataDir, 'shared', 'matters.json')).mtimeMs
+    const res3 = await handleGetState(h.ctx, h.host, h.roster!)
+    expect(res3.status).toBe(200)
+    expect(statSync(join(h.dataDir, 'shared', 'matters.json')).mtimeMs).toBe(mtimeBefore)
+    expect(reloadSpy).not.toHaveBeenCalled()
+    expect(scanSpy).not.toHaveBeenCalled()
+    expect(reconcileSpy).not.toHaveBeenCalled()
+
+    // Explicit rehydrate reloads host projection; close-and-archive also works via disk fallback (zero 404 ghost).
+    const rehydrateRes = await handleMatter(h.host, h.roster!, new Request('http://127.0.0.1/api/cabinet.matter', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'rehydrate' }),
+    }))
+    expect(rehydrateRes.status).toBe(200)
+    expect(h.host.getMatterById('mtr-get-pure')?.matterId).toBe('mtr-get-pure')
+
+    // Strict reconcile route rejects corrupt matters.json with 409 matters_corrupt.
+    writeFileSync(join(h.dataDir, 'shared', 'matters.json'), '{ corrupt', 'utf8')
+    const badReconcile = await handleMatter(h.host, h.roster!, new Request('http://127.0.0.1/api/cabinet.matter', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'reconcile' }),
+    }))
+    expect(badReconcile.status).toBe(409)
+    await expect(badReconcile.json()).resolves.toMatchObject({ ok: false, errorCode: 'matters_corrupt' })
+  }, 30_000)
+
+  it('answerMatterPendingItems does not leak pendingMatterTurnSids when mutateMatter throws', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    const opened = await h.roster!.openMatter({ title: '失败不泄漏', brief: '验证 pendingMatterTurnSids 清理', originSessionId: primarySid })
+    seedTestMatter(h.host, {
+      ...opened.matter,
+      status: 'pending_confirm',
+      pendingQuestion: true,
+      pendingItems: [{ id: 'pi-leak-1', label: '确认项', source: 'reply' }],
+    })
+    const mattersCoord = Reflect.get(h.roster!, 'matters') as { pendingMatterTurnSids: Set<string> }
+    mattersCoord.pendingMatterTurnSids.delete(opened.matter.sessionId)
+    expect(mattersCoord.pendingMatterTurnSids.has(opened.matter.sessionId)).toBe(false)
+    writeFileSync(join(h.dataDir, 'shared', 'matters.json'), '{ corrupt', 'utf8')
+    await expect(h.roster!.answerMatterPendingItems({ matterId: opened.matter.matterId, itemId: 'pi-leak-1', answer: '确认' }))
+      .rejects.toMatchObject({ status: 409, errorCode: 'matters_corrupt' })
+    expect(mattersCoord.pendingMatterTurnSids.has(opened.matter.sessionId)).toBe(false)
+  }, 30_000)
+
+  it('logs corrupt matters.json errors on session/event without throwing or overwriting corrupt bytes', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const matterAgent = await h.createAgent({ sessionId: 'sess-corrupt-ev', cwd: h.deskDir, presetId: 'cabinet-general' })
+    seedTestMatter(h.host, {
+      matterId: 'mtr-corrupt-ev',
+      title: '损坏事件容错',
+      originSessionId: 'chief',
+      sessionId: String(matterAgent.id),
+      status: 'active',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      updatedAt: '2026-12-28T00:00:00.000Z',
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    })
+    const mattersPath = join(h.dataDir, 'shared', 'matters.json')
+    writeFileSync(mattersPath, '{ corrupted mid-run', 'utf8')
+
+    const errors: string[] = []
+    const off = h.ctx.logger.exporter({
+      export(msg) {
+        if (msg.type === 'error') errors.push((Array.isArray(msg.args) ? msg.args.map(String) : []).join(' '))
+      },
+    })
+    try {
+      expect(() => {
+        matterAgent.session.append('assistant/message', {
+          turn: 1,
+          step: 1,
+          stream: [],
+          message: createAssistantMessage({
+            content: [{ type: 'text', text: 'reply text' }],
+            source: { provider: 'mock', model: 'mock' },
+          }),
+        }, { surfaceOp: 'append' })
+      }).not.toThrow()
+      expect(() => {
+        matterAgent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      }).not.toThrow()
+      expect(readFileSync(mattersPath, 'utf8')).toBe('{ corrupted mid-run')
+      expect(errors.some(e => e.includes('touchMatterLastReply') && e.includes('corrupt'))).toBe(true)
+      expect(errors.some(e => e.includes('handleMatterTurnEnd') && e.includes('corrupt'))).toBe(true)
+    } finally {
+      await off()
+    }
+  }, 30_000)
+
+  it('refuses to overwrite corrupt dispatches.json on boot, surfaces dispatchesError, and rolls back failed dismissDispatch', async () => {
+    const corruptRaw = '{ bad dispatches json'
+    const h = await createRealCabinetHarness({
+      reconcileRoster: true,
+      seedCabinetFiles: { 'dispatches.json': corruptRaw },
+    })
+    harnesses.push(h)
+    expect(h.roster!.getDispatchesError()).toBeDefined()
+    expect(readFileSync(join(h.dataDir, 'dispatches.json'), 'utf8')).toBe(corruptRaw)
+
+    const res = await handleGetState(h.ctx, h.host, h.roster!)
+    const json = await res.json() as { dispatchesError?: boolean }
+    expect(json.dispatchesError).toBe(true)
+
+    const h2 = await createRealCabinetHarness({
+      reconcileRoster: true,
+      seedCabinetFiles: {
+        'dispatches.json': JSON.stringify([{
+          dispatchId: 'dsp-rb-1',
+          fromSeatId: 'chief',
+          fromSessionId: 'sess-chief',
+          toSeatId: 'research',
+          toDisplayName: '研究专席',
+          title: '回滚测试',
+          status: 'done',
+          queuedAt: '2026-12-28T00:00:00.000Z',
+        }]),
+      },
+    })
+    harnesses.push(h2)
+    expect(h2.roster!.getDispatches().map(d => d.dispatchId)).toEqual(['dsp-rb-1'])
+    // Corrupt disk after boot so writeJsonCas refuses dismissDispatch overwrite.
+    writeFileSync(join(h2.dataDir, 'dispatches.json'), corruptRaw, 'utf8')
+    let caught: unknown
+    try {
+      h2.roster!.dismissDispatch('dsp-rb-1')
+    } catch (err) {
+      caught = err
+    }
+    expect(caught).toBeInstanceOf(CabinetDomainError)
+    expect((caught as CabinetDomainError).status).toBe(409)
+    expect((caught as CabinetDomainError).errorCode).toBe('dispatches_persist_failed')
+    expect(h2.roster!.getDispatches().map(d => d.dispatchId)).toEqual(['dsp-rb-1'])
+    expect(readFileSync(join(h2.dataDir, 'dispatches.json'), 'utf8')).toBe(corruptRaw)
+    expect(h2.roster!.getDispatchesError()).toBeDefined()
+
+    const httpDismiss = await handleDispatch(h2.roster!, new Request('http://127.0.0.1/api/cabinet.dispatch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ dispatchId: 'dsp-rb-1', action: 'dismiss' }),
+    }))
+    expect(httpDismiss.status).toBe(409)
+    await expect(httpDismiss.json()).resolves.toMatchObject({ ok: false, errorCode: 'dispatches_persist_failed' })
+  }, 30_000)
 })
 
 describe('CabinetHostService teardown drain order', () => {

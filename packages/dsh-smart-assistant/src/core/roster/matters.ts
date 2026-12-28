@@ -30,7 +30,9 @@ const MAX_PENDING_ITEMS = 20
 export const MATTER_ARCHIVE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
 
 /** True when a Matter has not been archived. */
-export function isActiveMatter(matter: Pick<MatterRecord, 'status'>): boolean {
+export function isActiveMatter<T extends Pick<MatterRecord, 'status'>>(
+  matter: T,
+): matter is T & { readonly status: Exclude<MatterStatus, 'archived'> } {
   return matter.status !== 'archived'
 }
 

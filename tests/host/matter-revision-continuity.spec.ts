@@ -18,6 +18,7 @@ import {
   createRealCabinetHarness,
   textStreamChunks,
   type RealCabinetHarness,
+  seedTestMatter,
 } from './helpers/real-cabinet-harness.ts'
 
 const SECRET = 'SECRET_GUEST_LIST_7731'
@@ -331,7 +332,7 @@ describe('matter revision continuity: gate before opening a duplicate', () => {
 
       // A4b: an archive older than 30 days leaves the candidate list and cannot be continued.
       const old = { ...harness.host.getMatterById(seeded.matterId)!, status: 'archived' as const, updatedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString() }
-      harness.host.commitMatter(old)
+      seedTestMatter(harness.host, old)
       const gate = roster.wouldGateOpenMatter({
         title: '一个全新的标题',
         originSessionId: String(chief.id),

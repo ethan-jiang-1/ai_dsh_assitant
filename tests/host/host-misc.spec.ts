@@ -9,7 +9,7 @@ import { formatCabinetDiagnostics } from '../../packages/dsh-smart-assistant/src
 import { composeSettlementWakeupBatch } from '../../packages/dsh-smart-assistant/src/host/dispatch-settlement.ts'
 import { scheduleTargetSessionId } from '../../packages/dsh-smart-assistant/src/host/schedule-helpers.ts'
 import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts'
-import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
+import { createRealCabinetHarness, seedTestMatter, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []
 afterEach(async () => {
@@ -150,7 +150,7 @@ describe('Round-4 R8: diagnostics, state, settlement, relocate', () => {
       // The async close path never completes without an LLM replay in this test, so archive the
       // matter explicitly once the window has been proven to block.
       releaseGate?.()
-      h.host.commitMatter({
+      seedTestMatter(h.host, {
         ...h.host.getMatterById(matter.matterId)!,
         status: 'archived',
         archivedFromStatus: 'active',

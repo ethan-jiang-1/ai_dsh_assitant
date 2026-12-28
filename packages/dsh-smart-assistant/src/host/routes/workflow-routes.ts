@@ -152,9 +152,13 @@ export async function handleDispatch(roster: CabinetRosterService, request: Requ
   if (dispatchId === '' || body.action !== 'dismiss') {
     return jsonRes({ ok: false, errorCode: 'missing_required', error: 'dispatchId and action="dismiss" are required.' }, 400)
   }
-  const dismissed = roster.dismissDispatch(dispatchId)
-  if (!dismissed) return jsonRes({ ok: false, errorCode: 'dispatch_not_found', error: `Dispatch not found: ${dispatchId}` }, 404)
-  return jsonRes({ ok: true, activeDispatches: roster.getActiveDispatches() })
+  try {
+    const dismissed = roster.dismissDispatch(dispatchId)
+    if (!dismissed) return jsonRes({ ok: false, errorCode: 'dispatch_not_found', error: `Dispatch not found: ${dispatchId}` }, 404)
+    return jsonRes({ ok: true, activeDispatches: roster.getActiveDispatches() })
+  } catch (err) {
+    return routeErrorResponse(err, 500)
+  }
 }
 
 export async function handleTurnIntent(host: CabinetHostService, request: Request): Promise<Response> {
@@ -336,19 +340,23 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
     }
     if (action === 'seen') {
-      // BUG-097: viewing a matter thread clears its unread badge (`lastSeenAt`).
+      // BUG-097 / BUG-185: viewing a matter thread only advances `lastSeenAt`.
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
       if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
-      const matter = await host.writeQueue.run('matters:all', () => {
-        const current = host.getMatterById(matterId)
-        if (current === undefined) return undefined
-        const now = new Date().toISOString()
-        // BUG-185: viewing a matter thread only advances `lastSeenAt` — never overwrite `updatedAt`,
-        // which would masquerade as an answer timestamp in `reconcileActiveMatters`.
-        return host.commitMatter({ ...current, lastSeenAt: now })
-      })
+      const matter = await host.writeQueue.run('matters:all', () => roster.markMatterSeen(matterId))
       if (matter === undefined) return jsonRes({ ok: false, errorCode: 'matter_not_found', error: `Matter not found: ${matterId}` }, 404)
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
+    }
+    if (action === 'reconcile') {
+      const changed = await host.writeQueue.run('matters:all', () => roster.reconcileActiveMatters({ strict: true }))
+      return jsonRes({ ok: true, changed, matters: host.getMatters() })
+    }
+    if (action === 'rehydrate') {
+      const res = await host.writeQueue.run('matters:all', () => roster.rehydrateMatters())
+      if (!res.ok) {
+        return jsonRes({ ok: false, errorCode: 'matters_corrupt', error: `matters.json is ${res.kind}; refusing to rehydrate.` }, 409)
+      }
+      return jsonRes({ ok: true, count: res.count, matters: host.getMatters() })
     }
     if (action === 'answer-pending') {
       // BUG-110: resolve one pending decision (or acknowledge the whole list on recommended defaults)

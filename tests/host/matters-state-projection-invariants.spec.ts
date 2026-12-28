@@ -44,7 +44,7 @@ describe('matters state projection invariants', () => {
     expect(firstJson.mattersError).toBe(true)
     expect(firstJson.matters).toEqual([])
 
-    // Repair the ledger; the next state read rehydrates without restarting the host.
+    // Repair the ledger; GET projects repaired disk truth without mutating host state.
     writeFileSync(join(h.dataDir, 'shared', 'matters.json'), JSON.stringify([{
       matterId: 'mtr-recovered-1099', title: '修复后恢复', originSessionId: 'chief', sessionId: 'sess-recovered-1099',
       status: 'turned', createdAt: '2026-12-27T00:00:00.000Z', updatedAt: '2026-12-27T00:00:00.000Z',

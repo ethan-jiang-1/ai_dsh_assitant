@@ -33,6 +33,7 @@ import {
   createRealCabinetHarness,
   textStreamChunks,
   type RealCabinetHarness,
+  seedTestMatter,
 } from './helpers/real-cabinet-harness.ts'
 import { postSeat } from './helpers/route-test-calls.ts'
 
@@ -480,7 +481,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(g2).not.toContain(specSeat.id)
 
     const nowIso = new Date().toISOString()
-    harness.host.commitMatter({
+    seedTestMatter(harness.host, {
       matterId: 'mtr-turn-guidance',
       title: 'Turn guidance matter',
       originSessionId: primarySeat.currentSessionId!,
@@ -540,7 +541,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const manifest = harness.host.getManifest()
     const primarySeat = manifest.seats.find(s => s.primary === true)!
     const nowIso = new Date().toISOString()
-    harness.host.commitMatter({
+    seedTestMatter(harness.host, {
       matterId: 'mtr-1100', title: 'Snapshot invalidation', originSessionId: primarySeat.currentSessionId ?? 'sess-primary',
       sessionId: 'sess-matter-1100', status: 'active', createdAt: nowIso, updatedAt: nowIso,
       linkedDispatchIds: [], deliverableDirs: [],
@@ -1135,7 +1136,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const dDir = join(env.deskDir, 'deliverables', 'conc-dlv')
     mkdirSync(dDir, { recursive: true })
     writeFileSync(join(dDir, 'README.md'), '状态：confirmed\n', 'utf8')
-    env.host.commitMatter({ ...env.host.getMatterById(m1.matter.matterId)!, deliverableDirs: ['deliverables/conc-dlv'], status: 'active' })
+    seedTestMatter(env.host, { ...env.host.getMatterById(m1.matter.matterId)!, deliverableDirs: ['deliverables/conc-dlv'], status: 'active' })
     env.roster.reconcileActiveMatters()
     expect(env.host.getMatterById(m1.matter.matterId)?.status).toBe('active')
 
@@ -1232,7 +1233,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       originSessionId: primarySeat.currentSessionId!,
     })
     const m378Agent = env.ctx.agents.get(SessionId(matter378.matter.sessionId))!
-    env.host.commitMatter({ ...env.host.getMatterById(matter378.matter.matterId)!, deliverableDirs: [delivRel] })
+    seedTestMatter(env.host, { ...env.host.getMatterById(matter378.matter.matterId)!, deliverableDirs: [delivRel] })
     env.roster.reconcileActiveMatters()
     const beforeAnswer = env.host.getMatterById(matter378.matter.matterId)!
     expect(beforeAnswer.pendingItems?.length).toBeGreaterThan(0)
@@ -1357,7 +1358,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       '- 参加人数上限',
       '- 具体出发日期',
     ].join('\n'), 'utf8')
-    env.host.commitMatter({ ...env.host.getMatterById(opened.matter.matterId)!, deliverableDirs: [rel] })
+    seedTestMatter(env.host, { ...env.host.getMatterById(opened.matter.matterId)!, deliverableDirs: [rel] })
     env.roster.reconcileActiveMatters()
     const before = env.host.getMatterById(opened.matter.matterId)!
     expect(before.pendingItems?.map(item => item.label)).toEqual(['预算档位：A 档 / B 档', '参加人数上限', '具体出发日期'])
@@ -1555,7 +1556,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const matterAgent = harness.ctx.agents.get(SessionId(matterSid))!
 
     // Simulate post-restart state where matters.json has pendingQuestion: true but in-memory pendingInteractions is empty.
-    harness.host.commitMatter({
+    seedTestMatter(harness.host, {
       ...harness.host.getMatterById(opened.matter.matterId)!,
       pendingQuestion: true,
     })

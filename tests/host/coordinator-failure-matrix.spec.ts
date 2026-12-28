@@ -34,7 +34,7 @@ import { handleFile, handleMemoryItem, handleMemoryProposal, handlePinMemory } f
 import { handleGrowth } from '../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { executeSingleTool, makeToolExecution } from './helpers/execute-tool.ts'
-import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
+import { createRealCabinetHarness, seedTestMatter, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []
 
@@ -741,7 +741,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       brief: '验证先持久化后投递与异常回滚',
       originSessionId: primarySid,
     })
-    h.host.commitMatter({
+    seedTestMatter(h.host, {
       ...opened.matter,
       status: 'pending_confirm',
       pendingQuestion: true,
@@ -1166,7 +1166,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       brief: '验证 await 后终态复核',
       originSessionId: chiefSid,
     })
-    h.host.commitMatter({
+    seedTestMatter(h.host, {
       ...opened.matter,
       status: 'pending_confirm',
       pendingItems: [{ id: 'pi-913', label: '确认预算', source: 'deliverable' }],
@@ -1176,7 +1176,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       const res = await origResolve(sid)
       // Simulate concurrent archive while resolveAgent was awaited.
       const mNow = h.host.getMatterById(opened.matter.matterId)!
-      h.host.commitMatter({ ...mNow, status: 'archived', updatedAt: '2026-12-23T00:00:00.000Z' })
+      seedTestMatter(h.host, { ...mNow, status: 'archived', updatedAt: '2026-12-23T00:00:00.000Z' })
       return res
     })
     try {

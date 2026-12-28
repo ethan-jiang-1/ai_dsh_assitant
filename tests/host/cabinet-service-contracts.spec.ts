@@ -20,6 +20,7 @@ import {
   createRealCabinetHarness,
   textStreamChunks,
   type RealCabinetHarness,
+  seedTestMatter,
 } from './helpers/real-cabinet-harness.ts'
 
 const activeHarnesses: RealCabinetHarness[] = []
@@ -232,7 +233,7 @@ describe('cabinet service contracts on the real stack', () => {
     expect(harness.ctx.agents.get(SessionId(coldSid))).toBeUndefined()
 
     const now = new Date().toISOString()
-    const coldMatter = harness.host.commitMatter({
+    const coldMatter = seedTestMatter(harness.host, {
       matterId: 'mtr-cold-648',
       title: '冷态在办专事',
       originSessionId: primarySeat.currentSessionId ?? 'origin-1',
@@ -251,7 +252,7 @@ describe('cabinet service contracts on the real stack', () => {
     expect(harness.host.deskDir).toBe(oldDesk)
 
     // Once archived (or reconciled as archived), relocation succeeds cleanly
-    harness.host.commitMatter({
+    seedTestMatter(harness.host, {
       ...coldMatter,
       status: 'archived',
       archivedFromStatus: 'active',
