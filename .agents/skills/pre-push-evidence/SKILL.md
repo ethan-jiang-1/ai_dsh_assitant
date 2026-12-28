@@ -30,3 +30,9 @@ Run `pnpm check:quick` first for fast feedback (`build` → `typecheck` → `lin
 | Multi-file work (`>= 3` code files) | Track in an active `_backlog/` card (Hard Rule 6) and settle/archive in the same change (Hard Rule 14) |
 
 Optional local safety net: `pnpm install-hooks -- --install` (`CABINET_HOOK_STRICT=1` enforces strict mode).
+
+## Done when
+
+- [ ] `pnpm build` ran before any `lib/`-consuming check, and `pnpm check` plus every matching surface row exited `0`.
+- [ ] `git -C vendor/dsh status --porcelain` is empty and Gate 5 passes.
+- [ ] The handover lists only commands actually executed, with any skipped/blocked check stated honestly and high-risk commits carrying `Adversarial-Review:`.

@@ -98,3 +98,9 @@ Two shapes of the same judgement. Pick by the trigger, not by taste:
 Both run the four fates — delete, keep active, archive, reject (and delete a rejected note that no longer blocks anyone). Do not audit toward a quota, and do not turn a finding into a new file: **the report is not an artifact.** It goes where the stage's evidence already lives — the closing card's ledger, or the commit message when no card closes. A separate audit report would be a second ledger, and a second ledger drifts.
 
 Run `pnpm verify` (gate 16 covers shape and whether an implemented note's own cross-references still resolve) and, when the archive changed, `pnpm verify-notes-archive`. Report: notes kept active, notes deleted, notes archived, rejected notes kept or deleted, and every genuinely borderline case with the outcome. **A clean audit is a result** — say so instead of inventing work. Never claim an archived note's outbound links are valid: they are intentionally unchecked.
+
+## Done when
+
+- [ ] Admission (`code`, `tests`, and `docs` do not already carry the rationale), lifecycle/class, and supersession/`rejected/` 3-state closure were checked before writing or retiring any note.
+- [ ] Active `implemented/` and `rejected/` notes have live owner inbound links (Gate 16), and no `docs/` or `implemented/` note links into forbidden layers.
+- [ ] `pnpm verify` exits `0` (plus `pnpm verify-notes-archive` if `notes/archived/` changed); no separate audit-report artifact was created.

@@ -2,6 +2,7 @@
 name: dev-startup
 description: How this repo's dev Web instance starts — the one command, the stage-by-stage path with the per-stage cost, what keeps a start fast (instance reuse), what invalidates it, and how to measure a regression instead of guessing. Use when asked to start the dev instance, when a start feels slow, or when editing anything under tools/dev/.
 whenToUse: Starting or restarting the dev Web instance; a start that feels slow; editing tools/dev/start.sh, dsh.ts, instance.ts, launch-mode.ts or ensure-build.ts.
+disable-model-invocation: true
 ---
 
 # Start the dev instance (and know its path)
@@ -138,3 +139,9 @@ swings by seconds:
   trades ~0.5s for the exact failure they exist to prevent.
 - Do not "warm" a spare instance: a second environment binds a port, shares the same home, and
   makes "which one am I looking at" ambiguous.
+
+## Done when
+
+- [ ] `pnpm start` (or `pnpm start --fresh`) exits `0` and prints `URL: <url>` after a passing preflight.
+- [ ] For launcher/startup edits, `⏱` stage timings (and CPU time via `/usr/bin/time -p` for launch-path A/B) are reported from commands actually run.
+- [ ] No profile `cordis.patch.yml`, `profiles/*/package.json`, or `vendor/dsh/` file was hand-edited.

@@ -73,3 +73,9 @@ count as completion.
   - `Unproven`: hypotheses that could not be reproduced locally — never claim unproven items passed.
   - `Decision Changed`: in the commit's `Adversarial-Review:` trailer, state which concrete defect
     was caught/changed or which specific risk was disproved — never write bare "4 shots passed".
+
+## Done when
+
+- [ ] A fresh read-only subagent reviewed only the diff, owning contracts, and call sites (no author narrative).
+- [ ] All 4 shots cite exact `file:line`, grep queries, or runnable probes, with `Attention`, `Dropped`, and `Unproven` populated.
+- [ ] Every open defect is fixed red→green (or filed via `report-bug`) and the commit carries a concrete `Adversarial-Review:` trailer stating what changed or was disproved.

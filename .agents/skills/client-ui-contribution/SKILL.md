@@ -61,3 +61,9 @@ Whenever a client slot shadows, replaces, or trims a native DSH surface (for exa
 5. Hand over the URL only after that.
 
 `pnpm verify` is the static half (the client bundle stays classic-script-safe, including no bare runtime imports). Preflight is the live half. One green does not cover the other.
+
+## Done when
+
+- [ ] All 3 parity seams (shortcuts, dotted Cordis services, bidirectional state/`data-dsha-surface`) and the 6-Blade UI exit checklist pass.
+- [ ] `pnpm build` and `pnpm check:ui` (including `tests/client`, `verify:fast`, `cdp:journeys`, and 5-viewport `walk:dirty`) exit `0` against `runtime/e2e/home` (never the user's `pnpm start` dev home).
+- [ ] Zero `!important`, zero `[class*=]` selectors, CSS lines `<= 320` chars, and preflight passed before handing over any URL.

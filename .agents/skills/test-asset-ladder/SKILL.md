@@ -110,3 +110,9 @@ Explicitly not covered: <rung, why, follow-up card>
 - `.skip` / `.only` / `.todo` or file-level suppressions (the runner rejects them);
 - put a manual lane (`cdp`, `eval`, perf) inside `pnpm check` without making its skip visible;
 - touch, branch, or patch `vendor/dsh/` — copy the skeleton, cite the path in a comment; any pin adjustment requires an explicit, deterministic human request and upstream sync (`pnpm sync-dsh -- --tag <tag> --confirm-human-sync`) only.
+
+## Done when
+
+- [ ] The new/changed test sits on the lowest rung that can observe the failure (not a hand-mounted stand-in for rung 4) with a recorded negative control ("saw red").
+- [ ] No `.skip`/`.only`/`.todo`, fixed `setTimeout` waits, or private-domain `ctx.provide` fakes were added; `tests/fixtures/**` golden diffs were human-reviewed.
+- [ ] The PR/commit body includes the filled evidence ledger naming any explicitly uncovered rung.

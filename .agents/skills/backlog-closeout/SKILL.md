@@ -2,6 +2,7 @@
 name: backlog-closeout
 description: Close a landed issue, a fixed bug, or a research topic whose last live consumer left — in the same change as the delivery — and sweep the active backlog when the user says "告一段落收口了". Use after any work lands or a fix completes, and whenever a phase is being closed.
 whenToUse: A delivery has landed and its issue is ready to close; a bug is fixed; a research consumer is going away; or the user says "告一段落 / 收口了". This owns the archive move and the sweep, not the decision that the work passes its acceptance.
+disable-model-invocation: true
 ---
 
 # Backlog closeout: archive is part of done
@@ -78,12 +79,9 @@ has no live consumer, close it with the steps above. Report what you archived an
 remain active with a one-line reason. A card that only looks active but has no next step is a finding,
 not a keeper.
 
-## 5. Completion criterion
+## Done when
 
-- Active `_backlog/` holds only genuinely live cards and topics.
-- The active and archive indexes match the directories in both directions; relative links resolve.
-- `pnpm verify` passes (Gate 15: stale settled cards and consumerless active research; Gate 16: note
-  owner links).
-- The delivery, the destination carrier and the archive move are in the same change.
-
-Report only commands you actually ran.
+- [ ] Active `_backlog/` holds only genuinely live cards and topics; any remaining active card has a one-line next step.
+- [ ] Active and archive indexes match disk in both directions; relative links resolve; `_archive/ledger.json` was not hand-edited.
+- [ ] Delivery, destination carrier (`implemented` / `proposed` / `rejected` / `deferred` / `none`), and `git mv` archive move landed in the same change.
+- [ ] `pnpm verify` exits `0` (Gate 15: no stale settled cards or consumerless active research; Gate 16: note owner links), reporting only commands actually run.

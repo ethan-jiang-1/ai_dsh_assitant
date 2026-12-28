@@ -2,6 +2,7 @@
 name: semantic-drift-audit
 description: How to find prose that has gone stale — claims in AGENTS.md, README.md, docs/, and _backlog/ READMEs that no longer match the code and files they point at, which mechanical gates cannot see. Use at a stage close, or after a campaign that touched the entry chain, the docs tier, or a tool's verb set.
 whenToUse: After several slices that changed behaviour, commands, rows or verbs; when a doc sentence is suspected of outliving its subject; when a fresh session would be misled by the entry chain. Not a substitute for the mechanical gates — run those first, and never report a suspicion you did not verify.
+disable-model-invocation: true
 ---
 
 # Semantic drift audit: read the entry chain with fresh eyes
@@ -68,3 +69,9 @@ Before marking any multi-slice card `可关闭：是` or moving it into `_backlo
 - **Do not let the auditor rewrite.** It reports; the owner of the doc decides, because a fix needs the
   reason the doc said what it said.
 - **A clean audit is a result.** Round one found zero drifts; that is worth recording, not hiding.
+
+## Done when
+
+- [ ] A fresh-context, read-only pass walked the entry chain and paired every finding with `claim (file:line)` → `contradicting fact (file:line or command output)`.
+- [ ] Unverified suspicions are separated from confirmed findings (never reported as drifts).
+- [ ] No note or doc was rewritten by the read-only auditor; approved doc fixes ran `pnpm verify` (and `pnpm test` if package files changed).

@@ -25,3 +25,9 @@ pnpm backlog:open-bug -- --severity P1 --source audit --classes M4,M8 --slug sho
 1. **开卡停在 `排查中`**，不是 `修复就绪`——翻到 `修复就绪`（需根因实证 + 选定修法 + 非空五轴 `## 修好定义`）即自带 P1/P2 修复授权；被要求「先报不修」时留候选方案即可。
 2. **当场修掉的不建卡**；一条独立根因一张卡；严重级闭集只有 `P0` / `P1` / `P2`（严禁自造 `P3`）。
 3. **没有用户点名，不从卡清单自行开工**。
+
+## Done when
+
+- [ ] `_backlog/bugs/BUG-<编号>-<slug>.md` 与 `_backlog/bugs/README.md` 活跃清单已同步新增（优先经 `pnpm backlog:open-bug`）。
+- [ ] 卡停在 `排查中`、严重级在 `P0`/`P1`/`P2` 闭集内、`classes:` 已注册，且未改 `_backlog/_archive/ledger.json`。
+- [ ] `pnpm verify:fast` 通过且卡内相对链接有效；仅写了实际验证过的现场证据。

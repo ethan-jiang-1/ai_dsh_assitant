@@ -2,6 +2,7 @@
 name: dev-tab-diagnose
 description: Inspect a live dev Web UI instance launched by pnpm start when a human hits a popup/toast, lock contention, or UI glitch in the browser tab and switches back to ask what happened. Uses the generic, cross-DSH-repo probe (pnpm diagnose --live / pnpm dev:probe) and dev-only blackbox (@dsh-dev/tab-diag).
 whenToUse: User reports an error, toast ("当前会话已被占用"), blank state, or unexpected behavior inside the launched dev browser tab; diagnosing session.lock contention or orphan dev instances.
+disable-model-invocation: true
 ---
 
 # Live Dev-Tab Incident Diagnosis (1-Command Convention)
@@ -23,3 +24,9 @@ pnpm diagnose --live          # or: pnpm dev:probe (JSON: --json)
 
 - **Orphan lock contention (`orphan-dsh` holding `session.lock`)**: run `pnpm start -- --fresh` (calls `instance.ts --stop-home-holders` to cleanly stop all DSH holders on `runtime/harness-home` before launching a fresh single instance).
 - **Need full multi-seat / matter trajectory smells**: run `pnpm diagnose --cabinet` (offline deep reconstruction, see [`docs/guides/run-ops.md`](../../../docs/guides/run-ops.md)).
+
+## Done when
+
+- [ ] `pnpm diagnose --live` (or `--json`) was run and its instance ledger, `session.lock`, blackbox, and redacted `server.log` findings are cited.
+- [ ] Any orphan holder or defect is either cleared (`pnpm start -- --fresh`) or filed via `report-bug` — never guessed from unprobed logs.
+- [ ] `~/.dsh` and sibling plugin repos were untouched.

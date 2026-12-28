@@ -52,3 +52,9 @@ whenToUse: 定制幕僚组织/个体能力/知识/例程/技能时。纯声明�
 ## 超出声明面怎么办
 
 新增工具/预设/UI 面板/能力（非数据可表达）= 代码改动：读 [`packages/README.md`](../../../packages/README.md) 落点速判 + 受影响域合同，先立卡再动手。
+
+## Done when
+
+- [ ] 仅改声明数据文件（`packs/` 或 `<cabinetHome>/`），未改 `src/` 源码或 `patches/*.patch.yml`（若改代码则已立卡）。
+- [ ] `pnpm cabinet:validate` 通过；若改动了 `SOUL.md` / `MEMORY.md` / 策展 `SKILL.md` / `roleSummary` / `routing` 存量散文，已附行为证据（金样或 `pnpm probe:live`）。
+- [ ] 未突破三档物理天花板，且 `presets/assistant/skills/` 正文保持纯英文。

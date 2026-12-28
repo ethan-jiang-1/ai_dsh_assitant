@@ -9,7 +9,7 @@
 
 1. **读架构与地图**：[`docs/architecture.md`](docs/architecture.md) · [`docs/README.md`](docs/README.md) · [`GLOSSARY.md`](GLOSSARY.md)
 2. **改代码先认 owner**：[`packages/README.md`](packages/README.md) · [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md) · 四份合同（[`product.md`](docs/contracts/product.md) · [`presets.md`](docs/contracts/presets.md) · [`security.md`](docs/contracts/security.md) · [`data-model.md`](docs/contracts/data-model.md)）
-3. **验证与审查**：按 [`docs/testing.md`](docs/testing.md) 选证据（收尾 `pnpm check`）；审查期读 [`CODING_STANDARDS.md`](CODING_STANDARDS.md)。通用研发流程（`grilling` / `to-spec` / `prototype` / `tdd` / `diagnosing-bugs` / `code-review` / `retro` / `writing-for-agents`）直接用全局已安装 Matt Pocock 技能，仓内 [`.agents/skills/`](.agents/skills/) 仅管本仓专有运维与高危 4 枪 [`commit-adversarial-review`](.agents/skills/commit-adversarial-review/SKILL.md)。
+3. **验证与审查**：按 [`docs/testing.md`](docs/testing.md) 选证据（收尾 `pnpm check`）；审查期读 [`CODING_STANDARDS.md`](CODING_STANDARDS.md)。通用流程按下方「全局技能桥」直调 Matt Pocock 技能，仓内 [`.agents/skills/`](.agents/skills/) 仅管本仓专有运维与高危 4 枪 [`commit-adversarial-review`](.agents/skills/commit-adversarial-review/SKILL.md)。
 
 **排除边界**：不读 `runtime/`、`packages/dsh-smart-assistant/lib/` 与 `_backlog/_archive/`；`vendor/dsh/` 仅按需查具体符号，不通读整棵子模块树。
 
@@ -55,6 +55,20 @@ pnpm check:ci   # CI 阻塞地板（与 .github/workflows/ci.yml 同清单）
 12. **静默运行（零自找授权）**：插件自发操作先落在受管根（workspace、`<cabinetHome>/`/`<deskDir>/`、`authorizedDirs`），不把原生授权弹窗做成常规步骤；仅用户要求或设计内安全审批可请求授权（[`docs/contracts/product.md`](docs/contracts/product.md) P0）。
 13. 调研先行：未决问题先开 [`_backlog/research/`](_backlog/research/README.md)（须挂活消费者）。
 14. **收口即归档**：落地即在同一变更里把卡 `git mv` 进 `_backlog/_archive/`（[`backlog-closeout`](.agents/skills/backlog-closeout/SKILL.md)）。
+
+## 全局技能桥（Matt Pocock 技能 → 本仓落点）
+
+> 放在根 `AGENTS.md`（不放 `docs/`），严守 Gate 14（`docs/` 禁回链 `_backlog/`）。
+
+| 全局技能 | 本仓落点 | 本仓专有覆盖 / 约束 |
+|---|---|---|
+| `grilling` / `to-spec` / `to-tickets` | [`_backlog/issues/`](_backlog/issues/README.md) · [`_backlog/research/`](_backlog/research/README.md) | 推敲与切片台账落卡；`去向` 路由走 [`issue-to-note`](_backlog/methods/issue-to-note.md) |
+| `prototype` | `runtime/tmp/`（临时验证）· [`checks/eval/`](checks/eval/README.md) | 隔离运行，不污染 `runtime/harness-home` 或 `~/.dsh` |
+| `tdd` | `tests/{core,host,client,composition,checks}/` | `<2s` 单文件环走 `pnpm tdd`；选级读 [`test-asset-ladder`](.agents/skills/test-asset-ladder/SKILL.md) |
+| `diagnosing-bugs` | [`_backlog/bugs/`](_backlog/bugs/README.md) | 境界分层与成批收口走 [`bug-to-fix`](_backlog/methods/bug-to-fix.md)；报缺陷走 [`report-bug`](.agents/skills/report-bug/SKILL.md) |
+| `code-review` | [`CODING_STANDARDS.md`](CODING_STANDARDS.md) | 高危面必叠 [`commit-adversarial-review`](.agents/skills/commit-adversarial-review/SKILL.md) 4 枪 |
+| `retro` | [`notes/`](notes/README.md) · [`checks/`](checks/README.md) | 持久理由与负知识按 [`agent-note-judgment`](.agents/skills/agent-note-judgment/SKILL.md) 准入；门禁退场由人类拍板 |
+| `writing-for-agents` | `AGENTS.md` · [`.agents/skills/`](.agents/skills/) · `packages/dsh-smart-assistant/presets/assistant/skills/` | 仓内人读中文、模型可见英文；高频以外运维技能标 `disable-model-invocation: true` |
 
 ## 注释卫生（全仓编码期）
 
