@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261228-what-and-eval-round2-structural-overhaul.md](261228-what-and-eval-round2-structural-overhaul.md) | Task | 待落地 | `06-what-and-eval-not-how` 第二轮剥洋葱 `/goal` 总纲：Wave A–E 消灭结构性造错机、补真接缝与 `<2s` 红绿环、去戏台评测、清理 Agent 工作流税（Q1–Q6 已确认） |
 
 已结卡见 [settled_issues](../_archive/settled_issues/README.md)。
 

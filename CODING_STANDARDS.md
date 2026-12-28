@@ -9,6 +9,7 @@
    - 把复杂度藏在极小公开 interface 后；新增代码优先复用既有公开 Seam，避免再堆出 `1,000+` 行混合多责的协调器或宽接口 God Service。
    - **Deletion Test 优先于行数**：不盲拆高内聚窄接口的真深模块（如 `dream-coordinator`、`ifc-hooks`、`memory-write-facade`）；拒绝把单调用方私有函数抽进浅 helper 抽屉、净增总行数却不收窄公开接口的伪拆分。
    - **禁止**为方便单测往 `src/core/index.ts` 新增仅供测试消费的公开导出，也避免新增直插 `src/host/*` / `src/client/*` 私有实现的脆测试。
+   - **门禁语料是全消费面契约**：收紧边界门禁时必须同时覆盖全部真实消费者（runtime `src/`、`tests/`、`tools/`、`checks/`、`probes/`）；新增别名同步所有覆盖 `paths` 的 tsconfig、vitest 配置与生成器（含 `tsconfig.tsx.json`）。只改主语料就会留下看不见的深插。
    - 重切深模块并建好公开 Seam 测试后，直接删掉被覆盖的旧浅层单测（*Replace, Don't Layer*）。
 
 2. **SSOT & 禁止跨层双投影（直击 M8）**

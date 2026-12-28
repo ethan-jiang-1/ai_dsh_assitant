@@ -5,7 +5,7 @@ intent: 完整补齐 06-what-and-eval-not-how/what-to-evaluate-ai.md 与 01–05
 
 # 智能体质量、提示词与 Agent 工作流摩擦审计
 
-> 快照基准：`HEAD bdae696`（2026-12-28）。严守 [2026-12-27 否决注记](../../../notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md)：本篇指出的任何运行态提示词/Skill/工具描述瘦身问题**仅作为 Track C 消融候选**，未经 `repeat >= 10` + `--gate-mode non-inferiority` + 真模型 `--mode live` 实证，严禁凭直觉删改。
+> 快照基准：`HEAD bdae696`（2026-12-28）。严守 [2026-12-27 否决注记](../../../../notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md)：本篇指出的任何运行态提示词/Skill/工具描述瘦身问题**仅作为 Track C 消融候选**，未经 `repeat >= 10` + `--gate-mode non-inferiority` + 真模型 `--mode live` 实证，严禁凭直觉删改。
 
 ## 一、全量 AI 模型可见面 × `checks/eval/` 覆盖矩阵
 

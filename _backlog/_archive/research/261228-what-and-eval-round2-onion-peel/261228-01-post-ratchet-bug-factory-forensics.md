@@ -5,7 +5,7 @@ intent: 在第一轮汇总表（1,120 张总账、12 类全破熔断）基础上
 
 # 后棘轮时代缺陷制造机取证
 
-> 快照基准：`HEAD bdae696`（2026-12-28）。所有计数均直接取自盘上 `_backlog/_archive/{fixed_bugs,suspended_bugs}/`、755 次提交 `git log` 及 `7dbd19a` / `bdae696` 提交差异。不重复第一轮已汇报的总账数字（详见 [第一轮取证](../../_archive/research/261228-what-and-eval-not-how-adoption/261228-01-bug-forensics-and-four-root-causes.md)）。
+> 快照基准：`HEAD bdae696`（2026-12-28）。所有计数均直接取自盘上 `_backlog/_archive/{fixed_bugs,suspended_bugs}/`、755 次提交 `git log` 及 `7dbd19a` / `bdae696` 提交差异。不重复第一轮已汇报的总账数字（详见 [第一轮取证](../261228-what-and-eval-not-how-adoption/261228-01-bug-forensics-and-four-root-causes.md)）。
 
 ## 一、为何第一轮（`bdae696`）只剥到了第一层
 
@@ -59,7 +59,7 @@ intent: 在第一轮汇总表（1,120 张总账、12 类全破熔断）基础上
 
 ### `7dbd19a`（2026-12-28 10:34，40 文件，`+2,322/-230`）—— 2 轮 FAIL 共 11 处缺陷
 
-即便开工前做了 4 轮深取证（[归档研究](../../_archive/research/261228-role-click-feedback-divergence/README.md)），审查仍拦截了 3 P1 + 8 P2：
+即便开工前做了 4 轮深取证（[归档研究](../261228-role-click-feedback-divergence/README.md)），审查仍拦截了 3 P1 + 8 P2：
 - `matter-coordinator.ts` 过早于 `tool/call` 落定归属且未排除 `verify_deliverable`，让核验席污染起草归属；
 - `deliverable-routes.ts` 将非收据核验混入 `verifierSeatIds` / `receiptStale`；
 - 未统一 `normalizeReceiptDir` 且漏传 `activeFileName = bundle.primaryFile`，**24 小时内原样复发 `BUG-1114`**；

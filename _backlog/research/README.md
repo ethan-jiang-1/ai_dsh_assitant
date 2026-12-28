@@ -77,7 +77,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261228-what-and-eval-round2-onion-peel](261228-what-and-eval-round2-onion-peel/README.md) | 剥洋葱深挖第二轮：`bdae696` 后仍持续造错的 5 个深层结构真相、4 处现态缺陷与可由 `/goal` 推动的 Wave A–E 治本蓝图 | [261228-what-and-eval-round2-structural-overhaul.md](../issues/261228-what-and-eval-round2-structural-overhaul.md) | 5 份（01 缺陷机理解剖 · 02 深模块与结构接缝 · 03 假桩/红绿环/门禁ROI · 04 智能体质量与流程摩擦 · 05 Goal蓝图与前沿拍板） |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

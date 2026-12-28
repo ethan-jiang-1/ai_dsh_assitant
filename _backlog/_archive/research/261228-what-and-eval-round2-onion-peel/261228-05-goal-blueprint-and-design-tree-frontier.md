@@ -5,7 +5,7 @@ intent: 将四路一手源码审计收敛为可由人类一次拍板、随后交
 
 # Goal 蓝图与 Design-Tree Frontier 拍板清单
 
-> 本篇只定 What、顺序、边界与可证伪标尺，不构成自动实施授权；对应活跃总纲卡见 [261228-what-and-eval-round2-structural-overhaul.md](../../issues/261228-what-and-eval-round2-structural-overhaul.md)。
+> 本篇只定 What、顺序、边界与可证伪标尺，不构成自动实施授权；对应活跃总纲卡见 [261228-what-and-eval-round2-structural-overhaul.md](../../settled_issues/261228-what-and-eval-round2-structural-overhaul.md)。
 
 ## 一、五条深层真相如何统一解释「四大病根」
 
