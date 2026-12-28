@@ -38,6 +38,8 @@ interface GuardBaseline {
   readonly gates: readonly number[]
   readonly meta: readonly string[]
   readonly total: number
+  readonly frozenGateCores?: Readonly<Record<string, readonly string[]>>
+  readonly frozenFileLineCeilings?: Readonly<Record<string, number>>
 }
 
 interface ProbeBaseline {
@@ -193,6 +195,60 @@ function setProblems(label: string, actual: readonly string[], expected: readonl
   return problems
 }
 
+function lineCount(text: string): number {
+  if (text === '') return 0
+  return text.endsWith('\n') ? text.split('\n').length - 1 : text.split('\n').length
+}
+
+/**
+ * Bidirectional core-set lock for frozen gates (`docs/policy.md` §二.5).
+ * Adding a new `*Problems()` core or silently dropping an existing one both fail until the
+ * baseline is updated deliberately in the same change.
+ */
+function frozenGateCoreProblems(
+  gateCores: ReadonlyMap<number, readonly string[]>,
+  frozen: Readonly<Record<string, readonly string[]>> | undefined,
+): string[] {
+  if (frozen === undefined || Object.keys(frozen).length === 0) {
+    return ['frozenGateCores: missing or empty baseline table — freeze cannot be verified']
+  }
+  const problems: string[] = []
+  for (const [gateKey, expected] of Object.entries(frozen)) {
+    const gateNo = Number(gateKey)
+    const actual = gateCores.get(gateNo) ?? []
+    problems.push(...setProblems(`frozen gate ${gateKey.padStart(2, '0')} cores`, actual, expected))
+  }
+  return problems
+}
+
+/**
+ * Non-growing line ceiling lock for frozen gate implementation files (`docs/policy.md` §二.5).
+ * Counts lines identically to `wc -l` so shrinking stays green while any +1 growth turns red.
+ */
+function frozenFileLineCeilingProblems(
+  ceilings: Readonly<Record<string, number>> | undefined,
+  readFile: (relativePath: string) => string,
+): string[] {
+  if (ceilings === undefined || Object.keys(ceilings).length === 0) {
+    return ['frozenFileLineCeilings: missing or empty baseline table — ceilings cannot be verified']
+  }
+  const problems: string[] = []
+  for (const [relativePath, ceiling] of Object.entries(ceilings)) {
+    const actual = lineCount(readFile(relativePath))
+    if (actual === 0) {
+      problems.push(`frozen file ${relativePath}: read 0 lines — file missing or empty`)
+      continue
+    }
+    if (actual > ceiling) {
+      problems.push(
+        `frozen file ${relativePath}: ${String(actual)} lines exceeds frozen ceiling ${String(ceiling)} `
+        + '(docs/policy.md §二.5 freezes Gate 1–4 and Gate 13–16 growth)',
+      )
+    }
+  }
+  return problems
+}
+
 /** Parse a baseline as opaque data; each call site asserts the shape it needs. */
 function readBaseline(relativePath: string): unknown {
   return JSON.parse(read(relativePath))
@@ -302,5 +358,49 @@ describe('protection floor: every gate has negative-control test coverage (docs/
     expect(problems).toHaveLength(1)
     expect(problems[0]).toContain('gate 02')
     expect(problems[0]).toContain('uncoveredProblems')
+  })
+})
+
+describe('protection floor: frozen gate surfaces & line ceilings (docs/policy.md §二.5)', () => {
+  it('locks Gate 1–4 and Gate 13–16 core sets and line ceilings in gates.baseline.json', () => {
+    const baseline = readBaseline('checks/verify/gates.baseline.json') as GuardBaseline
+    const gateCores = extractGateCoreCalls(read('checks/verify/run.ts'))
+
+    expect(frozenGateCoreProblems(gateCores, baseline.frozenGateCores)).toEqual([])
+    expect(frozenFileLineCeilingProblems(baseline.frozenFileLineCeilings, read)).toEqual([])
+  })
+
+  it('catches adding an unregistered core to Gate 2 or Gate 16 and removing one from Gate 13', () => {
+    const frozen = {
+      '2': ['clientAntiPatternProblems'],
+      '13': ['docsLinksAndPathsProblems'],
+      '16': ['noteTreeProblems'],
+    }
+    const addedGate2 = new Map<number, readonly string[]>([
+      [2, ['clientAntiPatternProblems', 'newUnfrozenGate2Problems']],
+      [13, ['docsLinksAndPathsProblems']],
+      [16, ['noteTreeProblems']],
+    ])
+    const addedGate16 = new Map<number, readonly string[]>([
+      [2, ['clientAntiPatternProblems']],
+      [13, ['docsLinksAndPathsProblems']],
+      [16, ['noteTreeProblems', 'newLexicalProseProblems']],
+    ])
+    const removedGate13 = new Map<number, readonly string[]>([
+      [2, ['clientAntiPatternProblems']],
+      [13, []],
+      [16, ['noteTreeProblems']],
+    ])
+
+    expect(frozenGateCoreProblems(addedGate2, frozen)[0]).toContain('newUnfrozenGate2Problems')
+    expect(frozenGateCoreProblems(addedGate16, frozen)[0]).toContain('newLexicalProseProblems')
+    expect(frozenGateCoreProblems(removedGate13, frozen)[0]).toContain('extracted 0 target(s)')
+  })
+
+  it('catches a frozen file growing by +1 line above its ceiling', () => {
+    const ceilings = { 'checks/gates/docs-collab.ts': 3 }
+    expect(frozenFileLineCeilingProblems(ceilings, () => 'a\nb\nc\n')).toEqual([])
+    expect(frozenFileLineCeilingProblems(ceilings, () => 'a\nb\nc\nd\n')[0]).toContain('4 lines exceeds frozen ceiling 3')
+    expect(frozenFileLineCeilingProblems(ceilings, () => '')[0]).toContain('read 0 lines')
   })
 })

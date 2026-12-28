@@ -470,13 +470,6 @@ export function sidebarPreservationProblems(input: { yamlFiles: readonly SourceF
   return problems
 }
 
-function collectPresetPlugins(plugins: unknown): Record<string, unknown>[] {
-  // A group can carry its children either as an array `config` or as `config.plugins`; the shared
-  // flattener understands both and the same `insert` wrappers the runtime loader sees. Keep this
-  // helper as the one gate-side collector so a new structural spelling cannot be invisible (BUG-711 family).
-  return collectCordisRows(plugins)
-}
-
 /**
  * Gate 4: Three-tier capability preset physical isolation assertions across declared bundle patches.
  */
@@ -546,7 +539,8 @@ export function presetIsolationProblems(input: {
         || (isAgentPreset && cfgId !== undefined && cfgId.startsWith('cabinet-'))
       if (isCabinetPresetRow) {
         if (insideInsert && isAgentPreset && cfgId !== undefined) {
-          const plugins = collectPresetPlugins(isRecord(item.config) ? item.config.plugins : undefined)
+          // `collectCordisRows` flattens array `config`, `config.plugins`, and `insert` wrappers uniformly (BUG-711).
+          const plugins = collectCordisRows(isRecord(item.config) ? item.config.plugins : undefined)
           if (presets.has(cfgId)) {
             problems.push(`bundle patches: duplicate agent-preset definition for "${cfgId}"`)
           } else {
@@ -558,7 +552,7 @@ export function presetIsolationProblems(input: {
           problems.push(`bundle patches: cabinet preset "${label}" must not be defined or overridden outside insert:`)
           const matchedTier = cfgId ?? (rowId !== undefined ? tierRowIds.get(rowId) : undefined)
           if (matchedTier !== undefined && isRecord(item.config) && 'plugins' in item.config) {
-            auditEntries.push({ tier: matchedTier, plugins: collectPresetPlugins(item.config.plugins) })
+            auditEntries.push({ tier: matchedTier, plugins: collectCordisRows(item.config.plugins) })
           }
         }
         continue
@@ -1269,8 +1263,7 @@ export function rawFsImportRatchetProblems(input: {
   return problems
 }
 
-const NODE_LOADER_FIELDS = new Set(['name', 'inject', 'Config', 'reusable', 'apply'])
-const CLIENT_FACTORY_FIELDS = new Set(['name', 'inject', 'Config', 'reusable', 'apply'])
+const PLUGIN_PROTOCOL_FIELDS = new Set(['name', 'inject', 'Config', 'reusable', 'apply'])
 
 /**
  * One site where a five-state {@link ReadResult} failure branch is collapsed to "empty"
@@ -2308,7 +2301,7 @@ export function pluginEntryExtraExportProblems(input: {
       const isFunctionPlugin = exportsMap.get('apply')?.symbol !== undefined
       const pluginDefaultSym = exportsMap.get('default')?.symbol
       for (const [exportName, { node, symbol }] of exportsMap) {
-        if (isFunctionPlugin && NODE_LOADER_FIELDS.has(exportName)) continue
+        if (isFunctionPlugin && PLUGIN_PROTOCOL_FIELDS.has(exportName)) continue
         if (!isFunctionPlugin && pluginDefaultSym !== undefined && symbol === pluginDefaultSym) continue
         if (exportName !== 'default' && symbol !== undefined) {
           const sigs = checker.getTypeOfSymbol(symbol).getConstructSignatures()
@@ -2329,7 +2322,7 @@ export function pluginEntryExtraExportProblems(input: {
     const recordExport = (exportName: string): void => {
       if (exportName === 'default') {
         problems.push(`${clientEntry.path}: forbids default export — client entry must export protocol keys (name/inject/Config/reusable/apply) via ESM named exports`)
-      } else if (!CLIENT_FACTORY_FIELDS.has(exportName)) {
+      } else if (!PLUGIN_PROTOCOL_FIELDS.has(exportName)) {
         problems.push(`${clientEntry.path}: client entry forbids extra export "${exportName}" (keep only name/inject/Config/reusable/apply)`)
       } else {
         exportedValues.add(exportName)

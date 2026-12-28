@@ -1,6 +1,6 @@
 # `checks/gates/` — V2 16 条精兵门禁纯核
 
-> 全集规则、编号与证据层级见 [`docs/policy.md`](../../docs/policy.md)。
+> 全集规则、编号与证据层级见 [`docs/policy.md`](../../docs/policy.md)。Gate 1–4（`architecture-boundary.ts`）与 Gate 13–16（`docs-collab.ts`、`notes.ts`、`backlog-ledger.ts`、`markdown.ts`）的核集合与行数上限已在 [`checks/verify/gates.baseline.json`](../verify/gates.baseline.json) 机械冻结（见 [`docs/policy.md`](../../docs/policy.md) §二.5）。
 
 | 文件 | 守卫主题 |
 |---|---|

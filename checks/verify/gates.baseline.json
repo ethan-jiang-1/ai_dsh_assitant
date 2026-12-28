@@ -1,5 +1,61 @@
 {
   "gates": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
   "meta": ["wiring"],
-  "total": 17
+  "total": 17,
+  "frozenGateCores": {
+    "1": [
+      "coreBarrelAccessProblems",
+      "corePurityAndSeatHardcodingProblems"
+    ],
+    "2": [
+      "asNeverCastRatchetProblems",
+      "clientAntiPatternProblems",
+      "clientDomainGraphProblems",
+      "contractMirrorProblems",
+      "deprecatedSuppressionProblems",
+      "dshCrossVersionGuardrailProblems",
+      "failOpenCollapseRatchetProblems",
+      "functionPluginExportShapeProblems",
+      "hostFsGatewayProblems",
+      "pluginEntryExtraExportProblems",
+      "privateMockRegressionProblems",
+      "protocolConstantSyncProblems",
+      "ratchetBaselineGrowthProblems",
+      "rawFsImportRatchetProblems",
+      "topLevelAwaitProblems",
+      "unknownCastRatchetProblems"
+    ],
+    "3": [
+      "sidebarPreservationProblems"
+    ],
+    "4": [
+      "presetIsolationProblems"
+    ],
+    "13": [
+      "docsLinksAndPathsProblems"
+    ],
+    "14": [
+      "docsBacklogLinkProblems"
+    ],
+    "15": [
+      "backlogConsistencyProblems"
+    ],
+    "16": [
+      "adrDiscoveryGuardProblems",
+      "liveNotePointerProblems",
+      "noteArchiveProblems",
+      "noteBodyProblems",
+      "noteFormatProblems",
+      "noteOwnerProblems",
+      "noteTreeProblems",
+      "skillsHomeProblems"
+    ]
+  },
+  "frozenFileLineCeilings": {
+    "checks/gates/architecture-boundary.ts": 2898,
+    "checks/gates/docs-collab.ts": 372,
+    "checks/gates/notes.ts": 603,
+    "checks/gates/backlog-ledger.ts": 538,
+    "checks/gates/markdown.ts": 525
+  }
 }
