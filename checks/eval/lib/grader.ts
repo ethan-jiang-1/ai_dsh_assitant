@@ -11,10 +11,7 @@ import * as SessionStatsPlugin from '@deepseek-ai/dsh-session-stats'
 import type { SessionStatsProjection } from '@deepseek-ai/dsh-session-stats'
 import type { WorkspaceSnapshotEntry } from '@deepseek-ai/dsh-session-snapshot'
 import { summarizeCabinetSession, type SessionDiagnosisSummary } from '../../../probes/diagnose/diagnose-core.ts'
-import {
-  isBrowserMcpTool,
-  TOOL_CATALOG,
-} from '../../../packages/dsh-smart-assistant/src/core/index.ts'
+import { isBrowserMcpTool, TOOL_CATALOG } from '../../../packages/dsh-smart-assistant/src/core/ifc/index.ts'
 import { scoreWorkspaceDiff, type WorkspaceDiffScore } from './workspace-diff.ts'
 
 const INTERNAL_ID_LEAK_RE = /\b(?:mtr|dsp|session)-[a-z0-9]{4,}/iu

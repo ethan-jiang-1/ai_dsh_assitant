@@ -27,7 +27,10 @@ import {
 } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { SafeBoundaryFs, asRelativePath, atomicWriteFileSync, describeFailure, ensureWorkspaceDirectory, findSupersededKnowledgeFile, findSymlinkBelowRoot, isInsideDir, normalizeSafeRelativeSubpath, resolveCanonicalSync, slugifyIngestSource } from '../core/index.ts'
+import { SafeBoundaryFs, asRelativePath, atomicWriteFileSync, describeFailure, ensureWorkspaceDirectory } from '../core/safety/index.ts'
+import { normalizeSafeRelativeSubpath, slugifyIngestSource } from '../core/knowledge/index.ts'
+import { findSupersededKnowledgeFile } from '../core/growth/index.ts'
+import { findSymlinkBelowRoot, isInsideDir, resolveCanonicalSync } from '../core/ifc/index.ts'
 
 export interface FencedDeliverableReadInput {
   readonly filePath: string

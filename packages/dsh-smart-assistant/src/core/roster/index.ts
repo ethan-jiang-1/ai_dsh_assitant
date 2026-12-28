@@ -1,0 +1,143 @@
+/**
+ * Curated public barrel of `src/core/roster`: manifest schema, seats, capabilities, packs, routines, dispatches, matters, and rotation.
+ *
+ * Explicit curated exports only (zero wildcard re-exports).
+ *
+ * @module src/core/roster
+ */
+export {
+  effectiveCapabilityRotationSignature,
+  effectiveToolSetForSeat,
+  parseSkillFrontmatterMeta,
+  resolveEffectiveCapabilities,
+  resolveSkillMetadataFile,
+  resolveSupportedReasoningEffort,
+  restrictableNativeToolsForPreset,
+  scanSkillDirectoryEntries,
+  SKILL_NAME_RE,
+  UNIVERSAL_BASELINE_SKILLS,
+  validateSeatCapabilities,
+  validateSeatSkillsAgainstCatalog,
+} from './capabilities.ts'
+export type {
+  SkillRootKind,
+} from './capabilities.ts'
+export {
+  classifyDeliverableText,
+  classifyDeliverableTexts,
+  collectDeliverableDirs,
+  collectDeliverableDirsForToolCall,
+  isDeliverableClosedOrVoid,
+  toDeskDeliverableDir,
+} from './deliverable-contract.ts'
+export {
+  appendDispatchStep,
+  CABINET_DISPATCHES_FILE,
+  loadDispatchRecords,
+  markInterruptedDispatchesOnBoot,
+  parseDispatchRecordsArray,
+  saveDispatchRecords,
+  trimDispatchRecords,
+} from './dispatches.ts'
+export {
+  sanitizeRecommendedIntegrations,
+  validateRecommendedIntegrations,
+} from './integrations.ts'
+export {
+  extractPendingItems,
+  findMatterById,
+  findMatterBySessionId,
+  findSeatBindingInMatters,
+  isActionablePendingLine,
+  isActiveMatter,
+  isMatterWithinContinuationWindow,
+  isSubstantiveSummary,
+  loadMatters,
+  MATTER_ARCHIVE_WINDOW_MS,
+  MATTERS_RELATIVE_PATH,
+  MAX_MATTERS,
+  mergePendingItems,
+  parseMattersArray,
+  resolveDeliveredStatus,
+  saveMatters,
+  summarizeDeliverableConclusion,
+  summarizeMatterReply,
+  trimMatterRecords,
+  upsertMatter,
+} from './matters.ts'
+export {
+  compilePackDirectory,
+  extractPresetPersonaPrefix,
+  formatCabinetInspection,
+  inspectCabinetWorkspace,
+  loadEffectiveCabinetManifest,
+  loadHomePackManifest,
+  PACK_LOCK_FILE,
+  PACK_MANIFEST_FILE,
+  parseAndValidatePackManifest,
+  parseAndValidateSeatYaml,
+  resolveBlueprintPackLocation,
+  SEAT_MANIFEST_FILE,
+  serializeSeatYaml,
+  writeSeatYaml,
+} from './pack.ts'
+export type {
+  PackOrganizationSpec,
+} from './pack.ts'
+export {
+  executeDeskRelocation,
+  executeSeatRotation,
+  NEAR_PAST_CLAMP_OFFSET_MS,
+  toScheduleCreatePayload,
+} from './rotation.ts'
+export type {
+  RotationPorts,
+  ScheduleRecordInput,
+  SeatRotationOutcome,
+} from './rotation.ts'
+export {
+  findRoutineByQuery,
+  loadRoutines,
+  parseRoutineSpec,
+  routineScheduleMatchesSpec,
+  saveRoutines,
+  toRoutineSchedulePayload,
+} from './routines.ts'
+export {
+  DISPATCH_RESULT_SOURCE_KIND,
+  MEMORY_NOTICE_SOURCE_KIND,
+  TURN_INITIATING_SOURCE_KINDS,
+} from './sources.ts'
+export {
+  cloneSeatSafe,
+  expandHomePrefix,
+  loadCabinetManifest,
+  resolvePrimarySeat,
+  RevisionConflictError,
+  saveCabinetManifest,
+  SEAT_ID_RE,
+  validateCabinetManifest,
+  validateDeskDir,
+  validateSeatEntry,
+} from './store.ts'
+export {
+  CABINET_PRESET_IDS,
+  CLEARANCE_LEVELS,
+  isCabinetPreset,
+  KNOWLEDGE_CLASSIFICATIONS,
+  KNOWLEDGE_TRUST_LEVELS,
+} from './types.ts'
+export type {
+  AuthorizedDir,
+  CabinetManifest,
+  CabinetPresetId,
+  ClearanceLevel,
+  KnowledgeClassification,
+  KnowledgeCollectionSpec,
+  KnowledgeTrust,
+  RecommendedIntegrationSpec,
+  SeatCapabilitiesSpec,
+  SeatReasoningEffort,
+  SeatRoutingContract,
+  SeatSpec,
+} from './types.ts'

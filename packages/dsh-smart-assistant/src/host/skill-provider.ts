@@ -23,15 +23,10 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { extractFrontmatterBlock } from '../shared/markdown-scan.ts'
-import {
-  describeFailure,
-  openFileParentBoundary,
-  resolveEffectiveCapabilities,
-  scanSkillDirectoryEntries,
-  UNIVERSAL_BASELINE_SKILLS,
-  type SeatSpec,
-  type SkillRootKind,
-} from '../core/index.ts'
+import { describeFailure, openFileParentBoundary } from '../core/safety/index.ts'
+import { resolveEffectiveCapabilities, scanSkillDirectoryEntries, UNIVERSAL_BASELINE_SKILLS } from '../core/roster/index.ts'
+import type { SkillRootKind } from '../core/roster/index.ts'
+import type { SeatSpec } from '../core/types.ts'
 import { cabinetLogger, getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 

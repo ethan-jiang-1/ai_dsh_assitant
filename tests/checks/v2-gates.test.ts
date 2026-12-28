@@ -178,14 +178,19 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(splitPrefix).toHaveLength(1)
   })
 
-  // New directory-seam barrel guard (replaces the retired package `exports` resolution-layer discipline).
-  // prove-it-red: deep relative imports AND alias subpath deep imports must both go red; the two barrels
-  // (relative or alias) stay green. Covers both deep-insertion forms the Owner required (H1').
-  it('gate 1 barrel guard rejects relative & alias subpath deep-imports into src/core while allowing the index.ts/types.ts barrels', () => {
+  // Directory-seam curated domain barrel guard (S-C4): runtime `src/` may reach `src/core` only
+  // through the 8 domain barrels or `types.ts` (forbidding mega-barrel `core/index.ts` and `core/cli.ts`);
+  // `tests/` may additionally import `core/index.ts` / `core/cli.ts`. Deep imports fail everywhere.
+  it('gate 1 barrel guard enforces domain barrels in runtime src/ and forbids deep imports everywhere', () => {
     const repoRoot = '/repo'
     const coreDir = '/repo/packages/dsh-smart-assistant/src/core'
+    const domains = ['safety', 'roster', 'knowledge', 'growth', 'brain', 'dream', 'ifc', 'verify'] as const
     const host = (spec: string): { path: string; text: string } => ({
       path: 'packages/dsh-smart-assistant/src/host/probe.ts',
+      text: `import { x } from '${spec}'\nvoid x\n`,
+    })
+    const testFile = (spec: string): { path: string; text: string } => ({
+      path: 'tests/core/probe.spec.ts',
       text: `import { x } from '${spec}'\nvoid x\n`,
     })
     const deepRelative = coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host('../core/roster/store.ts')] })
@@ -194,9 +199,33 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(deepAlias.some(p => p.includes('alias subpath deep-import'))).toBe(true)
     const deepTypes = coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host('../core/roster/types.ts')] })
     expect(deepTypes.some(p => p.includes('deep import into src/core'))).toBe(true)
-    // Barrels (with/without .ts extension, directory form, and the two aliases) are legal.
-    for (const spec of ['../core/index.ts', '../core/types.ts', '../core', '../core/index', 'cabinet-core', 'cabinet-core/types']) {
+    // Runtime src/ rejects mega-barrel core/index.ts and CLI-only core/cli.ts.
+    for (const spec of ['../core/index.ts', '../core', '../core/index', 'cabinet-core']) {
+      const problems = coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host(spec)] })
+      expect(problems.some(p => p.includes('mega-barrel')), spec).toBe(true)
+    }
+    for (const spec of ['../core/cli.ts', '../core/cli', 'cabinet-core/cli']) {
+      const problems = coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host(spec)] })
+      expect(problems.some(p => p.includes('CLI-only barrel')), spec).toBe(true)
+    }
+    // Runtime src/ accepts all 8 curated domain barrels plus types.ts.
+    for (const domain of domains) {
+      for (const spec of [`../core/${domain}/index.ts`, `../core/${domain}`, `cabinet-core/${domain}`]) {
+        expect(coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host(spec)] }), spec).toEqual([])
+      }
+    }
+    for (const spec of ['../core/types.ts', 'cabinet-core/types']) {
       expect(coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host(spec)] }), spec).toEqual([])
+    }
+    // Tests may import curated barrels, cli, types, and the mega-barrel (whitebox seams).
+    for (const spec of [
+      'cabinet-core',
+      '../../packages/dsh-smart-assistant/src/core/index.ts',
+      'cabinet-core/cli',
+      'cabinet-core/roster',
+      'cabinet-core/types',
+    ]) {
+      expect(coreBarrelAccessProblems({ repoRoot, coreDir, sources: [testFile(spec)] }), spec).toEqual([])
     }
     // A client file deep-importing core is caught the same way; non-core relative imports are ignored.
     const clientDeep = coreBarrelAccessProblems({
@@ -209,7 +238,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     const testDeep = coreBarrelAccessProblems({
       repoRoot,
       coreDir,
-      sources: [{ path: 'tests/core/probe.spec.ts', text: "import { x } from '../../packages/dsh-smart-assistant/src/core/roster/store.ts'\nvoid x\n" }],
+      sources: [testFile('../../packages/dsh-smart-assistant/src/core/roster/store.ts')],
     })
     expect(testDeep.some(p => p.includes('deep import into src/core'))).toBe(true)
     for (const text of [
@@ -240,6 +269,29 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
       }],
     })
     expect(shadowed.some(p => p.includes('not statically resolvable'))).toBe(true)
+    // CLI/gate/probe scripts share the deep-import boundary (and may use cli.ts), but must not use
+    // the test-only mega-barrel; opaque dynamic imports of non-core modules are allowed there only.
+    const scriptFile = (spec: string): { path: string; text: string } => ({
+      path: 'tools/build/probe.ts',
+      text: `import { x } from '${spec}'\nvoid x\n`,
+    })
+    expect(coreBarrelAccessProblems({
+      repoRoot, coreDir, sources: [scriptFile('../../packages/dsh-smart-assistant/src/core/index.ts')],
+    }).some(p => p.includes('mega-barrel'))).toBe(true)
+    for (const spec of [
+      '../../packages/dsh-smart-assistant/src/core/ifc/index.ts',
+      '../../packages/dsh-smart-assistant/src/core/cli.ts',
+      'cabinet-core/roster',
+    ]) {
+      expect(coreBarrelAccessProblems({ repoRoot, coreDir, sources: [scriptFile(spec)] }), spec).toEqual([])
+    }
+    expect(coreBarrelAccessProblems({
+      repoRoot, coreDir, sources: [scriptFile('../../packages/dsh-smart-assistant/src/core/roster/store.ts')],
+    }).some(p => p.includes('deep import into src/core'))).toBe(true)
+    expect(coreBarrelAccessProblems({
+      repoRoot, coreDir,
+      sources: [{ path: 'tools/build/probe.ts', text: 'const p = process.env.PROBE_PATH\nconst m = await import(p)\nvoid m\n' }],
+    })).toEqual([])
     expect(coreBarrelAccessProblems({ repoRoot, coreDir, sources: [host('./roster-shared.ts')] })).toEqual([])
   })
 

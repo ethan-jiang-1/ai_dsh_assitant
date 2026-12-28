@@ -10,6 +10,15 @@
     "paths": {
       "cabinet-core": ["./src/core/index.ts"],
       "cabinet-core/types": ["./src/core/types.ts"],
+      "cabinet-core/safety": ["./src/core/safety/index.ts"],
+      "cabinet-core/roster": ["./src/core/roster/index.ts"],
+      "cabinet-core/knowledge": ["./src/core/knowledge/index.ts"],
+      "cabinet-core/growth": ["./src/core/growth/index.ts"],
+      "cabinet-core/brain": ["./src/core/brain/index.ts"],
+      "cabinet-core/dream": ["./src/core/dream/index.ts"],
+      "cabinet-core/ifc": ["./src/core/ifc/index.ts"],
+      "cabinet-core/verify": ["./src/core/verify/index.ts"],
+      "cabinet-core/cli": ["./src/core/cli.ts"],
       "@deepseek-ai/*": ["./node_modules/@deepseek-ai/*"]
     }
   },

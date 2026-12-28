@@ -7,10 +7,7 @@
 import { join } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import {
-  isForbiddenAuthorizedDir,
-  wrapUntrustedExternalContent,
-} from '../../core/index.ts'
+import { isForbiddenAuthorizedDir, wrapUntrustedExternalContent } from '../../core/ifc/index.ts'
 import type { CabinetHostService } from '../service.ts'
 import {
   COMMON_SEARCH_OUTPUT_PROPS,

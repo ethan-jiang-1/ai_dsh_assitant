@@ -10,17 +10,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-schedule'
-import {
-  computeMemoryPromptBudget,
-  isActiveMatter,
-  loadConflicts,
-  loadMatters,
-  readIfcAuditEntries,
-  resolveCanonicalSync,
-  resolvePrimarySeat,
-  toGrowthProposalViews,
-  type MemoryConflict,
-} from '../../core/index.ts'
+import { isActiveMatter, loadMatters, resolvePrimarySeat } from '../../core/roster/index.ts'
+import { toGrowthProposalViews } from '../../core/growth/index.ts'
+import { loadConflicts } from '../../core/brain/index.ts'
+import { computeMemoryPromptBudget } from '../../core/dream/index.ts'
+import { readIfcAuditEntries, resolveCanonicalSync } from '../../core/ifc/index.ts'
+import type { MemoryConflict } from '../../core/types.ts'
 import type { CabinetStateWireShape } from '../../shared/cabinet-api.ts'
 import { cabinetLogger } from '../observability.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'

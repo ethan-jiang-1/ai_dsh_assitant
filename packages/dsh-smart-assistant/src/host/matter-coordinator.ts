@@ -11,44 +11,12 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import {
-  SafeBoundaryFs,
-  asRelativePath,
-  classifyDeliverableTexts,
-  collectDeliverableDirsForToolCall,
-  describeFailure,
-  ensureDeskBoundaryMarker,
-  ensureWorkspaceDirectory,
-  extractPendingItems,
-  isActionablePendingLine,
-  isDeliverableClosedOrVoid,
-  isMatterWithinContinuationWindow,
-  isSubstantiveSummary,
-  MAX_MATTERS,
-  MATTERS_RELATIVE_PATH,
-  mergePendingItems,
-  findMatterById,
-  isActiveMatter,
-  loadMatters,
-  openExistingBoundaryOrAbsent,
-  parseMattersArray,
-  readDeliverableBundle,
-  readJsonArrayWithHash,
-  resolveCanonicalSync,
-  resolveDeliveredStatus,
-  resolvePrimarySeat,
-  summarizeDeliverableConclusion,
-  summarizeMatterReply,
-  trimMatterRecords,
-  upsertMatter,
-  writeJsonCas,
-  type DeliverableContractState,
-  type DispatchRecord,
-  type MatterPendingItem,
-  type MatterRecord,
-  type MatterStatus,
-  type SeatSpec,
-} from '../core/index.ts'
+import { SafeBoundaryFs, asRelativePath, describeFailure, ensureWorkspaceDirectory, openExistingBoundaryOrAbsent, readJsonArrayWithHash, writeJsonCas } from '../core/safety/index.ts'
+import { classifyDeliverableTexts, collectDeliverableDirsForToolCall, extractPendingItems, isActionablePendingLine, isDeliverableClosedOrVoid, isMatterWithinContinuationWindow, isSubstantiveSummary, MAX_MATTERS, MATTERS_RELATIVE_PATH, mergePendingItems, findMatterById, isActiveMatter, loadMatters, parseMattersArray, resolveDeliveredStatus, resolvePrimarySeat, summarizeDeliverableConclusion, summarizeMatterReply, trimMatterRecords, upsertMatter } from '../core/roster/index.ts'
+import { ensureDeskBoundaryMarker } from '../core/brain/index.ts'
+import { resolveCanonicalSync } from '../core/ifc/index.ts'
+import { readDeliverableBundle } from '../core/verify/index.ts'
+import type { DeliverableContractState, DispatchRecord, MatterPendingItem, MatterRecord, MatterStatus, SeatSpec } from '../core/types.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import { recordHostDeliverableProvenance } from './host-fs-gateway.ts'
 import { getOptionalCtxService, type SubsystemLogger } from './observability.ts'

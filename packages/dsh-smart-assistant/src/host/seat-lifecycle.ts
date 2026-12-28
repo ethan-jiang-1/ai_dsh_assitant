@@ -11,48 +11,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
-import {
-  HOST_OWN_TOOLS,
-  KNOWLEDGE_CLASSIFICATIONS,
-  KNOWLEDGE_TRUST_LEVELS,
-  RevisionConflictError,
-  SEAT_ID_RE,
-  SEAT_MANIFEST_FILE,
-  asRelativePath,
-  cloneSeatSafe,
-  describeFailure,
-  effectiveCapabilityRotationSignature,
-  ensureDeskBoundaryMarker,
-  ensureWorkspaceDirectory,
-  executeDeskRelocation,
-  executeSeatRotation,
-  expandHomePrefix,
-  isActiveMatter,
-  isForbiddenAuthorizedDir,
-  isUnknownArray,
-  openExistingBoundaryOrAbsent,
-  resolveCanonicalSync,
-  resolveEffectiveCapabilities,
-  resolvePrimarySeat,
-  restrictableNativeToolsForPreset,
-  serializeSeatYaml,
-  validateCabinetManifest,
-  validateDeskDir,
-  validateSeatCapabilities,
-  validateSeatKnowledge,
-  writeSeatYaml,
-  type AuthorizedDir,
-  type CabinetManifest,
-  type CabinetPresetId,
-  type ClearanceLevel,
-  type KnowledgeClassification,
-  type KnowledgeCollectionSpec,
-  type KnowledgeTrust,
-  type SeatCapabilitiesSpec,
-  type SeatRotationOutcome,
-  type SeatRoutingContract,
-  type SeatSpec,
-} from '../core/index.ts'
+import { asRelativePath, describeFailure, ensureWorkspaceDirectory, isUnknownArray, openExistingBoundaryOrAbsent } from '../core/safety/index.ts'
+import { KNOWLEDGE_CLASSIFICATIONS, KNOWLEDGE_TRUST_LEVELS, RevisionConflictError, SEAT_ID_RE, SEAT_MANIFEST_FILE, cloneSeatSafe, effectiveCapabilityRotationSignature, executeDeskRelocation, executeSeatRotation, expandHomePrefix, isActiveMatter, resolveEffectiveCapabilities, resolvePrimarySeat, restrictableNativeToolsForPreset, serializeSeatYaml, validateCabinetManifest, validateDeskDir, validateSeatCapabilities, writeSeatYaml } from '../core/roster/index.ts'
+import { validateSeatKnowledge } from '../core/knowledge/index.ts'
+import { ensureDeskBoundaryMarker } from '../core/brain/index.ts'
+import { HOST_OWN_TOOLS, isForbiddenAuthorizedDir, resolveCanonicalSync } from '../core/ifc/index.ts'
+import type { SeatRotationOutcome } from '../core/roster/index.ts'
+import type { AuthorizedDir, CabinetManifest, CabinetPresetId, ClearanceLevel, KnowledgeClassification, KnowledgeCollectionSpec, KnowledgeTrust, SeatCapabilitiesSpec, SeatRoutingContract, SeatSpec } from '../core/types.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import {
   migrateDeskContents,

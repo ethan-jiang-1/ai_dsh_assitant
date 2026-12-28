@@ -8,7 +8,7 @@
  */
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { MatterRecord } from '../../core/index.ts'
+import type { MatterRecord } from '../../core/types.ts'
 import type { OpenMatterGateDecision } from '../matter-coordinator.ts'
 import type { CabinetHostService } from '../service.ts'
 

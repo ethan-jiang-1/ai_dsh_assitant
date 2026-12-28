@@ -74,9 +74,22 @@ export function aliases(): Array<[string, string]> {
   return [...entries.entries()].sort(([left], [right]) => left.localeCompare(right))
 }
 
+/**
+ * `cabinet-core/*` aliases for the in-package pure core. `tsconfig.tsx.json` overrides `paths`
+ * (rather than merging base), so scripts launched with `TSX_TSCONFIG_PATH` need these explicitly.
+ */
+export const CABINET_CORE_ALIASES: ReadonlyArray<readonly [string, string]> = [
+  ['cabinet-core', './packages/dsh-smart-assistant/src/core/index.ts'],
+  ['cabinet-core/types', './packages/dsh-smart-assistant/src/core/types.ts'],
+  ...['safety', 'roster', 'knowledge', 'growth', 'brain', 'dream', 'ifc', 'verify'].map(
+    domain => [`cabinet-core/${domain}`, `./packages/dsh-smart-assistant/src/core/${domain}/index.ts`] as const,
+  ),
+  ['cabinet-core/cli', './packages/dsh-smart-assistant/src/core/cli.ts'],
+]
+
 /** Render the whole generated tsconfig. */
 export function render(): string {
-  const paths = aliases()
+  const paths = [...CABINET_CORE_ALIASES, ...aliases()]
     .map(([name, target]) => `      ${JSON.stringify(name)}: [${JSON.stringify(target)}]`)
     .join(',\n')
   return `{
@@ -114,9 +127,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
       console.error('gen-paths: tsconfig.tsx.json is stale — run `pnpm gen-paths`')
       process.exit(1)
     }
-    console.log(`gen-paths: up to date (${aliases().length} runtime aliases)`)
+    console.log(`gen-paths: up to date (${aliases().length + CABINET_CORE_ALIASES.length} aliases)`)
   } else {
     writeFileSync(outputFile, next, 'utf8')
-    console.log(`gen-paths: wrote ${aliases().length} runtime aliases to tsconfig.tsx.json`)
+    console.log(`gen-paths: wrote ${aliases().length + CABINET_CORE_ALIASES.length} aliases to tsconfig.tsx.json`)
   }
 }

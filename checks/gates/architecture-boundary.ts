@@ -29,7 +29,7 @@ import {
 import { FS_BOUNDARY_OWNERS } from './boundary-owners.ts'
 export { fingerprintRatchetGrowthProblems } from './ratchet-growth.ts'
 import { collectCordisRows } from './composition.ts'
-import { TIER_FORBIDDEN_PLUGIN_SLUGS } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
+import { TIER_FORBIDDEN_PLUGIN_SLUGS } from '../../packages/dsh-smart-assistant/src/core/ifc/index.ts'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -181,7 +181,8 @@ export function corePurityAndSeatHardcodingProblems(input: {
   return problems
 }
 
-const CORE_BARREL_ALIASES = new Set(['cabinet-core', 'cabinet-core/types'])
+const CORE_DOMAIN_NAMES = ['safety', 'roster', 'knowledge', 'growth', 'brain', 'dream', 'ifc', 'verify'] as const
+const CORE_DOMAIN_BARREL_ALIASES = new Set(['cabinet-core/types', ...CORE_DOMAIN_NAMES.map(d => `cabinet-core/${d}`)])
 const CORE_TS_EXTENSION_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 
 function unwrapStaticExpression(expr: ts.Expression): ts.Expression {
@@ -201,13 +202,7 @@ function unwrapStaticExpression(expr: ts.Expression): ts.Expression {
   }
 }
 
-/**
- * Resolve the subset of computed module specifiers a short-lived test refactor can write
- * without turning Gate 01 into a full JavaScript evaluator. The previous `ts.preProcessFile`
- * scan sees literals only; `const p = ['..', 'core', 'file.ts'].join('/'); import(p)` is a
- * `string`, but an unproven one. Every unresolvable dynamic import is rejected separately:
- * "not seen" is not the same as "proven not to touch core".
- */
+/** Resolve static computed specifiers; unresolvable `import()` fails closed except tools/checks/probes scripts. */
 function staticModuleSpecifierValue(
   expr: ts.Expression,
   initializers: ReadonlyMap<string, ts.Expression>,
@@ -310,14 +305,7 @@ function staticStringInitializers(sf: ts.SourceFile): Map<string, ts.Expression>
   return out
 }
 
-/**
- * Gate 1 (barrel discipline, single-package merge): host/client/tests may reach `src/core` only through
- * its two barrels (`index.ts` / `types.ts`). Deep relative imports (`../core/roster/store.ts`) and alias
- * subpath imports (`cabinet-core/roster/store`) bypass the deep-module interface the directory seam
- * preserves. Static import syntax is checked by TS's preprocessor; computed `import()` expressions are
- * evaluated only for the literal/template/`join` subset and otherwise rejected as unproven rather than
- * silently assumed harmless.
- */
+/** Gate 1: runtime `src/` domain barrels only; `core/index.ts` tests-only; `cli.ts` CLI/test-only; deep imports forbidden everywhere. */
 export function coreBarrelAccessProblems(input: {
   repoRoot: string
   coreDir: string
@@ -327,9 +315,15 @@ export function coreBarrelAccessProblems(input: {
   const problems: string[] = []
   const coreRel = relative(repoRoot, coreDir).split(sep).join('/')
   const barrelIndex = `${coreRel}/index`
-  const barrelTypes = `${coreRel}/types`
+  const cliTarget = `${coreRel}/cli`
+  const runtimePrefix = `${posix.dirname(coreRel)}/`
+  const domainTargets = new Set<string>([`${coreRel}/types`, ...CORE_DOMAIN_NAMES.flatMap(d => [`${coreRel}/${d}`, `${coreRel}/${d}/index`])])
+  const deny = (path: string, spec: string, kind: string): string =>
+    `${path} -> ${spec}: ${kind} import into src/core is forbidden in runtime src/ — use a curated domain barrel`
   for (const file of sources) {
     const fileRel = (isAbsolute(file.path) ? relative(repoRoot, file.path) : file.path).split(sep).join('/')
+    const allowMega = fileRel === 'tests' || fileRel.startsWith('tests/')
+    const allowCli = !fileRel.startsWith(runtimePrefix)
     const sf = ts.createSourceFile(fileRel, file.text, ts.ScriptTarget.Latest, true, scriptKindFor(file.path))
     const initializers = staticStringInitializers(sf)
     const pre = ts.preProcessFile(file.text, true, true)
@@ -337,9 +331,11 @@ export function coreBarrelAccessProblems(input: {
     const checkSpecifier = (spec: string): void => {
       if (seen.has(spec)) return
       seen.add(spec)
-      if (CORE_BARREL_ALIASES.has(spec)) return
+      if (CORE_DOMAIN_BARREL_ALIASES.has(spec)) return
+      if (spec === 'cabinet-core/cli') { if (!allowCli) problems.push(deny(file.path, spec, 'CLI-only barrel')); return }
+      if (spec === 'cabinet-core') { if (!allowMega) problems.push(deny(file.path, spec, 'mega-barrel')); return }
       if (spec.startsWith('cabinet-core/')) {
-        problems.push(`${file.path} -> ${spec}: alias subpath deep-import into src/core — reach core only via the index.ts/types.ts barrels (or the cabinet-core / cabinet-core/types aliases)`)
+        problems.push(`${file.path} -> ${spec}: alias subpath deep-import into src/core — use cabinet-core/<domain>, cli, or types`)
         return
       }
       if (!spec.startsWith('.') && !isAbsolute(spec)) return
@@ -348,9 +344,12 @@ export function coreBarrelAccessProblems(input: {
         : posix.normalize(posix.join(posix.dirname(fileRel), spec))
       if (target !== coreRel && !target.startsWith(`${coreRel}/`)) return
       const stripped = target.replace(CORE_TS_EXTENSION_RE, '')
-      const normalized = stripped === coreRel ? barrelIndex : stripped
-      if (normalized !== barrelIndex && normalized !== barrelTypes) {
-        problems.push(`${file.path} -> ${spec}: deep import into src/core — host/client/tests must reach core only through the index.ts/types.ts barrels`)
+      if (stripped === coreRel || stripped === barrelIndex) {
+        if (!allowMega) problems.push(deny(file.path, spec, 'mega-barrel'))
+      } else if (stripped === cliTarget) {
+        if (!allowCli) problems.push(deny(file.path, spec, 'CLI-only barrel'))
+      } else if (!domainTargets.has(stripped)) {
+        problems.push(`${file.path} -> ${spec}: deep import into src/core — reach core only through curated domain barrels`)
       }
     }
     for (const imp of pre.importedFiles) checkSpecifier(imp.fileName)
@@ -359,11 +358,11 @@ export function coreBarrelAccessProblems(input: {
         const argument = node.arguments[0]
         const spec = argument === undefined ? undefined : staticModuleSpecifierValue(argument, initializers)
         if (spec === undefined) {
-          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-          problems.push(
-            `${file.path}:${line}: dynamic import specifier is not statically resolvable — Gate 01 cannot prove the core barrel boundary; `
-            + 'use a literal import or a statically-known string',
-          )
+          const infraScript = fileRel.startsWith('tools/') || fileRel.startsWith('checks/') || fileRel.startsWith('probes/')
+          if (!infraScript) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+            problems.push(`${file.path}:${line}: dynamic import specifier is not statically resolvable — Gate 01 cannot prove core boundary`)
+          }
         } else {
           checkSpecifier(spec)
         }

@@ -17,15 +17,9 @@ import type {
 } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import {
-  extractLexicalSnippet,
-  isMatterWithinContinuationWindow,
-  queryHasCjk,
-  resolveCanonicalSync,
-  resolveEffectiveCapabilities,
-  scoreLexicalText,
-  wrapUntrustedExternalContent,
-} from '../../core/index.ts'
+import { isMatterWithinContinuationWindow, resolveEffectiveCapabilities } from '../../core/roster/index.ts'
+import { extractLexicalSnippet, queryHasCjk, scoreLexicalText } from '../../core/brain/index.ts'
+import { resolveCanonicalSync, wrapUntrustedExternalContent } from '../../core/ifc/index.ts'
 import type { SubsystemLogger } from '../observability.ts'
 import type { CabinetHostService } from '../service.ts'
 import {

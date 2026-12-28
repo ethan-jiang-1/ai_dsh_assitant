@@ -13,21 +13,9 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { canonicalizeCronExpression } from '@deepseek-ai/dsh-schedule'
 import type { ScheduleCatalogEntry } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import {
-  asRelativePath,
-  findRoutineByQuery,
-  loadRoutines,
-  openExistingBoundaryOrAbsent,
-  parseRoutineSpec,
-  readValueOrAbsent,
-  readValueOrUndefined,
-  resolvePrimarySeat,
-  routineScheduleMatchesSpec,
-  saveRoutines,
-  toRoutineSchedulePayload,
-  type RoutineSpec,
-  type RoutineTriggerKind,
-} from '../core/index.ts'
+import { asRelativePath, openExistingBoundaryOrAbsent, readValueOrAbsent, readValueOrUndefined } from '../core/safety/index.ts'
+import { findRoutineByQuery, loadRoutines, parseRoutineSpec, resolvePrimarySeat, routineScheduleMatchesSpec, saveRoutines, toRoutineSchedulePayload } from '../core/roster/index.ts'
+import type { RoutineSpec, RoutineTriggerKind } from '../core/types.ts'
 import { inspectValidInboxFile } from './inbox-watcher.ts'
 import type { SubsystemLogger } from './observability.ts'
 import { CabinetDomainError, nowIso, type RunRoutineResult } from './roster-shared.ts'

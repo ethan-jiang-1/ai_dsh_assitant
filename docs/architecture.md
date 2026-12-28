@@ -2,7 +2,7 @@
 
 ## 一、物理分层（Q1）
 
-仓库采用单包目录接缝，严格分离纯业务逻辑与 DSH 宿主适配：纯核住 `src/core/`，宿主/客户端/测试只经其 `index.ts` / `types.ts` barrel 触达（Gate 01 守纯度与 barrel 纪律）。
+仓库采用单包目录接缝，严格分离纯业务逻辑与 DSH 宿主适配：纯核住 `src/core/`，运行时 `src/` 只经 `src/core/<domain>/index.ts`（8 个按域入口）或 `types.ts` 触达纯核（聚合桶 `index.ts` 仅限 `tests/`；CLI 脚本走域入口与 `cli.ts`，同样禁聚合桶；Gate 01 守纯度与 barrel 纪律）。
 
 ```text
 packages/
@@ -31,7 +31,7 @@ packages/
 ```
 
 **发包自闭契约**：
-- 纯核 `packages/dsh-smart-assistant/src/core/` 与宿主同包，无独立 manifest；宿主/客户端/测试经相对导入（`../core/index.ts` / `../core/types.ts`）触达，零 `@deepseek-ai/*` 导入由 Gate 01 硬守；
+- 纯核 `packages/dsh-smart-assistant/src/core/` 与宿主同包，无独立 manifest；运行时 `src/` 经相对域入口导入（`../core/<domain>/index.ts` / `../core/types.ts`），仅测试可复用聚合桶 `../core/index.ts`，CLI 脚本使用域入口与 `../core/cli.ts`（同样禁聚合桶），零 `@deepseek-ai/*` 导入由 Gate 01 硬守；
 - 客户端只允许 type-only 触达 `src/core`；跨层共用且 browser-safe 的纯 helper 住 `src/shared/`（CommonMark scanner 的 core/verify 与 client/contract 入口只是兼容 re-export，禁止再复制第二份状态机）；
 - `pnpm build` 通过 `tsdown.node.config.ts` 将纯核代码与类型声明经相对导入完整打包进 `packages/dsh-smart-assistant/lib/`；
 - `pnpm typecheck` 仅做纯 `--noEmit` 类型检查（含 `packages/dsh-smart-assistant/tsconfig.core.json` 纯核独立程序），绝不覆盖污染 `lib/`；

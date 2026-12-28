@@ -5,12 +5,8 @@
  * @module dsh-smart-assistant/host/roster-shared
  */
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  TURN_INITIATING_SOURCE_KINDS,
-  resolveSupportedReasoningEffort,
-  type RoutineSpec,
-  type SeatReasoningEffort,
-} from '../core/index.ts'
+import { TURN_INITIATING_SOURCE_KINDS, resolveSupportedReasoningEffort } from '../core/roster/index.ts'
+import type { RoutineSpec, SeatReasoningEffort } from '../core/types.ts'
 import { getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 
 export interface RunRoutineResult {

@@ -10,16 +10,10 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-commands'
-import {
-  formatCabinetInspection,
-  inspectCabinetWorkspace,
-  isRecord,
-  loadConflicts,
-  loadMemoryProposals,
-  loadRoutines,
-  resolvePrimarySeat,
-  type DispatchRecord,
-} from '../core/index.ts'
+import { isRecord } from '../core/safety/index.ts'
+import { formatCabinetInspection, inspectCabinetWorkspace, loadRoutines, resolvePrimarySeat } from '../core/roster/index.ts'
+import { loadConflicts, loadMemoryProposals } from '../core/brain/index.ts'
+import type { DispatchRecord } from '../core/types.ts'
 import { getOptionalCtxService, readRecentHostLogFile, redactLogText, type CabinetHostLogEntry } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 

@@ -214,14 +214,21 @@ check('gate 01: src/core zero @deepseek-ai/* imports, zero hardcoded showcase se
   const nonCoreSources = readFileObjs(packageSources.filter(p => !p.startsWith(`${coreDir}/`)))
   // Tests are consumers of the core's public interface too: reach it only through the barrels.
   const testSources = readFileObjs(walk(join(repoRoot, 'tests'), ['.ts', '.tsx']))
+  // CLI scripts, gate cores, and probes follow the same core boundary contract as runtime src/.
+  const infraSources = readFileObjs([
+    ...walk(join(repoRoot, 'tools'), ['.ts']),
+    ...walk(join(repoRoot, 'checks'), ['.ts']),
+    ...walk(join(repoRoot, 'probes'), ['.ts']),
+  ])
   return [
     ...nonEmptyCorpusProblems('gate 01 coreSources', coreSources),
     ...nonEmptyCorpusProblems('gate 01 sharedSources', sharedSources),
     ...nonEmptyCorpusProblems('gate 01 runtimeSources', runtimeSources),
     ...nonEmptyCorpusProblems('gate 01 nonCoreSources', nonCoreSources),
     ...nonEmptyCorpusProblems('gate 01 testSources', testSources),
+    ...nonEmptyCorpusProblems('gate 01 infraSources', infraSources),
     ...corePurityAndSeatHardcodingProblems({ coreSources, runtimeSources, sharedSources }),
-    ...coreBarrelAccessProblems({ repoRoot, coreDir, sources: [...nonCoreSources, ...testSources] }),
+    ...coreBarrelAccessProblems({ repoRoot, coreDir, sources: [...nonCoreSources, ...testSources, ...infraSources] }),
   ]
 })
 

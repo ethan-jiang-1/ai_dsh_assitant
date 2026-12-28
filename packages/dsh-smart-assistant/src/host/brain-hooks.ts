@@ -14,13 +14,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import {
-  DISPATCH_RESULT_SOURCE_KIND,
-  MEMORY_NOTICE_SOURCE_KIND,
-  buildFrozenPromptSnapshot,
-  resolvePrimarySeat,
-  type SeatSpec,
-} from '../core/index.ts'
+import { DISPATCH_RESULT_SOURCE_KIND, MEMORY_NOTICE_SOURCE_KIND, resolvePrimarySeat } from '../core/roster/index.ts'
+import { buildFrozenPromptSnapshot } from '../core/brain/index.ts'
+import type { SeatSpec } from '../core/types.ts'
 import { BrainConsolidator, type ConsolidationRunResult } from './brain-consolidation.ts'
 import { cabinetLogger, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'

@@ -9,31 +9,11 @@ import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import {
-  MEMO_SECTIONS,
-  SafeBoundaryFs,
-  checkArithmetic,
-  checkCitations,
-  checkDecisionMemo,
-  checkHardGuardSync,
-  checkRelativeLinks,
-  checkSequenceContinuity,
-  checkSourceFreshness,
-  citationsFromRecord,
-  crossCheckDeclaredNumbers,
-  describeFailure,
-  formatVerifiedNumber,
-  isInsideDir,
-  missingMemoSectionMessage,
-  parseCitationLocator,
-  resolveCanonicalSync,
-  resolveCitationWorkspacePaths,
-  type DeliverableVerificationContext,
-  type DeliverableVerificationOutcome,
-  type Figure,
-  type FigureTotal,
-  type SourceFingerprint,
-} from '../../core/index.ts'
+import { SafeBoundaryFs, describeFailure } from '../../core/safety/index.ts'
+import { checkHardGuardSync, isInsideDir, resolveCanonicalSync } from '../../core/ifc/index.ts'
+import { MEMO_SECTIONS, checkArithmetic, checkCitations, checkDecisionMemo, checkRelativeLinks, checkSequenceContinuity, checkSourceFreshness, citationsFromRecord, crossCheckDeclaredNumbers, formatVerifiedNumber, missingMemoSectionMessage, parseCitationLocator, resolveCitationWorkspacePaths } from '../../core/verify/index.ts'
+import type { DeliverableVerificationContext, DeliverableVerificationOutcome, SourceFingerprint } from '../../core/verify/index.ts'
+import type { Figure, FigureTotal } from '../../core/types.ts'
 import {
   isSafeRegularFileInDir,
   recordHostDeliverableProvenance,

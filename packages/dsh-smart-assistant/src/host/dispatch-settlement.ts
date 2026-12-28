@@ -7,14 +7,9 @@
  * @module dsh-smart-assistant/host/dispatch-settlement
  */
 import { join } from 'node:path'
-import {
-  atomicWriteFileSync,
-  DISPATCH_SPILLOVER_INLINE_CHARS,
-  formatBoundedDispatchReply,
-  wrapUntrustedExternalContent,
-  type CabinetPresetId,
-  type DispatchRecord,
-} from '../core/index.ts'
+import { atomicWriteFileSync } from '../core/safety/index.ts'
+import { DISPATCH_SPILLOVER_INLINE_CHARS, formatBoundedDispatchReply, wrapUntrustedExternalContent } from '../core/ifc/index.ts'
+import type { CabinetPresetId, DispatchRecord } from '../core/types.ts'
 
 export interface PendingSettlement {
   readonly record: DispatchRecord

@@ -15,24 +15,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import {
-  buildPromptPreviewReport,
-  CABINET_PRESET_IDS,
-  CLEARANCE_LEVELS,
-  exportSeatPackage,
-  formatCabinetInspection,
-  formatPackUpgradePlan,
-  formatPromptPreviewReport,
-  importSeatPackage,
-  inspectCabinetWorkspace,
-  PACK_MANIFEST_FILE,
-  planPackUpgrade,
-  scaffoldPackDirectory,
-  scaffoldSeatFiles,
-  type CabinetPresetId,
-  type CabinetSessionRole,
-  type ClearanceLevel,
-} from '../../packages/dsh-smart-assistant/src/core/index.ts'
+import { CABINET_PRESET_IDS, CLEARANCE_LEVELS, formatCabinetInspection, inspectCabinetWorkspace, PACK_MANIFEST_FILE } from '../../packages/dsh-smart-assistant/src/core/roster/index.ts'
+import { buildPromptPreviewReport, exportSeatPackage, formatPackUpgradePlan, formatPromptPreviewReport, importSeatPackage, planPackUpgrade, scaffoldPackDirectory, scaffoldSeatFiles } from '../../packages/dsh-smart-assistant/src/core/cli.ts'
+import type { CabinetSessionRole } from '../../packages/dsh-smart-assistant/src/core/brain/index.ts'
+import type { CabinetPresetId, ClearanceLevel } from '../../packages/dsh-smart-assistant/src/core/types.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..', '..')

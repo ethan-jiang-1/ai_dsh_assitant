@@ -9,30 +9,12 @@
  * @module dsh-smart-assistant/host/host-extension-registry
  */
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  PACK_MANIFEST_FILE,
-  SafeBoundaryFs,
-  asRelativePath,
-  compileToolPolicySnapshot,
-  evaluateToolPolicy as evaluateToolPolicyDecision,
-  hasAnyAllowedMcpResourceServer as checkHasAnyAllowedMcpResourceServer,
-  isMcpResourceServerAllowed as checkIsMcpResourceServerAllowed,
-  isMcpServerVisibleToSeat as checkIsMcpServerVisibleToSeat,
-  isToolAllowedInSeatSurface as checkIsToolAllowedInSeatSurface,
-  loadHomePackManifest,
-  resolvePrimarySeat,
-  validateRecommendedIntegrations,
-  validateToolPolicyRuleInput,
-  type CabinetManifest,
-  type CompanionToolPolicySource,
-  type DeliverableVerifier,
-  type PackOrganizationSpec,
-  type RecommendedIntegrationSpec,
-  type SeatSpec,
-  type ToolPolicyDecision,
-  type ToolPolicyRuleInput,
-  type ToolPolicySnapshot,
-} from '../core/index.ts'
+import { SafeBoundaryFs, asRelativePath } from '../core/safety/index.ts'
+import { PACK_MANIFEST_FILE, loadHomePackManifest, resolvePrimarySeat, validateRecommendedIntegrations } from '../core/roster/index.ts'
+import { compileToolPolicySnapshot, evaluateToolPolicy as evaluateToolPolicyDecision, hasAnyAllowedMcpResourceServer as checkHasAnyAllowedMcpResourceServer, isMcpResourceServerAllowed as checkIsMcpResourceServerAllowed, isMcpServerVisibleToSeat as checkIsMcpServerVisibleToSeat, isToolAllowedInSeatSurface as checkIsToolAllowedInSeatSurface, validateToolPolicyRuleInput } from '../core/ifc/index.ts'
+import type { PackOrganizationSpec } from '../core/roster/index.ts'
+import type { DeliverableVerifier } from '../core/verify/index.ts'
+import type { CabinetManifest, CompanionToolPolicySource, RecommendedIntegrationSpec, SeatSpec, ToolPolicyDecision, ToolPolicyRuleInput, ToolPolicySnapshot } from '../core/types.ts'
 import { cabinetLogger } from './observability.ts'
 
 /** Companion blueprint pack source registered at runtime via `ctx.cabinetHost.registerPackSource()`. */

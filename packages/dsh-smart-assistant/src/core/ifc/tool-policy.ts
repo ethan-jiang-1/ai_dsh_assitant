@@ -9,7 +9,7 @@
  */
 import { parseYamlDocument } from '../safety/parse.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
-import { CABINET_PRESET_IDS, type CabinetPresetId, type SeatSpec } from '../roster/types.ts'
+import { CABINET_PRESET_IDS, type CabinetPresetId } from '../safety/primitives.ts'
 import {
   EXTERNAL_WEB_TOOLS,
   MCP_RESOURCE_TOOLS,
@@ -22,6 +22,12 @@ import {
   isBrowserOrWebTool,
   tierIncludes,
 } from './tool-catalog.ts'
+
+/** Minimal seat identity required by Sentinel `ToolPolicy` evaluation (satisfied structurally by `SeatSpec`). */
+export interface SeatToolPolicyTarget {
+  readonly id: string
+  readonly preset: CabinetPresetId
+}
 
 /** Action risk level enforced by Sentinel `ToolPolicy` across pre-execute hooks and sync guards. */
 export type ToolPolicyRisk = 'read' | 'local-draft' | 'external-approval' | 'deny'
@@ -599,7 +605,7 @@ function matchingResourceEntries(
 
 function evaluateServerToolPatterns(
   snapshot: ToolPolicySnapshot,
-  seat: Pick<SeatSpec, 'id' | 'preset'>,
+  seat: SeatToolPolicyTarget,
   server: string,
 ): { readonly anyAllowed: boolean; readonly allowedEntries: ResolvedToolPolicyEntry[] } {
   const toolPrefix = `mcp__${server}__`
@@ -629,7 +635,7 @@ function evaluateServerToolPatterns(
 
 function evaluateMcpResourceTool(
   snapshot: ToolPolicySnapshot,
-  seat: Pick<SeatSpec, 'id' | 'preset'>,
+  seat: SeatToolPolicyTarget,
   toolName: string,
   args?: Record<string, unknown>,
 ): ToolPolicyDecision {
@@ -706,7 +712,7 @@ function evaluateMcpResourceTool(
  */
 export function isMcpServerVisibleToSeat(
   snapshot: ToolPolicySnapshot,
-  seat: Pick<SeatSpec, 'id' | 'preset'>,
+  seat: SeatToolPolicyTarget,
   server: string,
 ): boolean {
   if (seat.preset === 'cabinet-sealed') return false
@@ -731,7 +737,7 @@ export function isMcpServerVisibleToSeat(
  */
 export function isMcpResourceServerAllowed(
   snapshot: ToolPolicySnapshot,
-  seat: Pick<SeatSpec, 'id' | 'preset'>,
+  seat: SeatToolPolicyTarget,
   server: string,
 ): boolean {
   return evaluateMcpResourceTool(snapshot, seat, 'read_mcp_resource', { server }).allowed
@@ -745,7 +751,7 @@ export function isMcpResourceServerAllowed(
  */
 export function hasAnyAllowedMcpResourceServer(
   snapshot: ToolPolicySnapshot,
-  seat: Pick<SeatSpec, 'id' | 'preset'>,
+  seat: SeatToolPolicyTarget,
 ): boolean {
   const candidateServers = new Set<string>()
   for (const entry of snapshot.entries) {
@@ -775,7 +781,7 @@ export function hasAnyAllowedMcpResourceServer(
  */
 export function isToolAllowedInSeatSurface(
   snapshot: ToolPolicySnapshot,
-  seat: Pick<SeatSpec, 'id' | 'preset'>,
+  seat: SeatToolPolicyTarget,
   toolName: string,
 ): boolean {
   if (MCP_RESOURCE_TOOLS.has(toolName)) {
@@ -794,7 +800,7 @@ export function isToolAllowedInSeatSurface(
  */
 export function evaluateToolPolicy(
   snapshot: ToolPolicySnapshot,
-  seat: Pick<SeatSpec, 'id' | 'preset'>,
+  seat: SeatToolPolicyTarget,
   toolName: string,
   args?: Record<string, unknown>,
 ): ToolPolicyDecision {

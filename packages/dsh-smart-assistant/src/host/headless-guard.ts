@@ -13,7 +13,8 @@
  * @module dsh-smart-assistant/host/headless-guard
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { formatThreePartRefusal, HEADLESS_CODING_ROWS, isCabinetPreset } from '../core/index.ts'
+import { isCabinetPreset } from '../core/roster/index.ts'
+import { formatThreePartRefusal, HEADLESS_CODING_ROWS } from '../core/ifc/index.ts'
 export { HEADLESS_CODING_ROWS }
 import { getOptionalCtxService } from './observability.ts'
 

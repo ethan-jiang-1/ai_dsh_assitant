@@ -23,6 +23,7 @@ export type {
   CompanionToolPolicySource,
   ResolvedToolPolicyEntry,
   ResolvedToolPolicyTaint,
+  SeatToolPolicyTarget,
   ToolPolicyDecision,
   ToolPolicyRisk,
   ToolPolicyRuleInput,

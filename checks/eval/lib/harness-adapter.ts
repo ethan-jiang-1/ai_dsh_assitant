@@ -57,7 +57,7 @@ import { ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
-import { loadMatters, saveMatters, upsertMatter } from '../../../packages/dsh-smart-assistant/src/core/index.ts'
+import { loadMatters, saveMatters, upsertMatter } from '../../../packages/dsh-smart-assistant/src/core/roster/index.ts'
 import * as cabinetHostPlugin from '../../../packages/dsh-smart-assistant/lib/index.js'
 import * as cabinetRosterPlugin from '../../../packages/dsh-smart-assistant/lib/roster.js'
 import {

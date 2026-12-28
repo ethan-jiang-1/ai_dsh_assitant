@@ -6,7 +6,7 @@
  * - `src/core/roster/capabilities.ts` (`HOST_OWN_TOOLS`, `RESTRICTABLE_NATIVE_TOOLS_BY_TIER`, `effectiveToolSetForSeat`)
  * - `src/core/roster/pack.ts` (`BOUND_ONLY_HOST_TOOLS`)
  * - `src/core/ifc/{guard,budget,write-approver}.ts` (hard-guard / budget / approver tool sets)
- * - `src/host/ifc-hooks.ts` (via `src/core/index.ts` barrel: `UNTRUSTED_PRODUCER_TOOLS`, `READ_TOOLS`, `RECURSIVE_SEARCH_TOOLS`)
+ * - `src/host/ifc-hooks.ts` (via `src/core/ifc/index.ts` barrel: `UNTRUSTED_PRODUCER_TOOLS`, `READ_TOOLS`, `RECURSIVE_SEARCH_TOOLS`)
  * - `checks/gates/architecture-boundary.ts` (Gate 4 `TIER_FORBIDDEN_PLUGIN_PACKAGES`)
  * - `tools/build/gen-customization-atlas.ts` (generated Customization Atlas matrix)
  *
@@ -14,7 +14,7 @@
  *
  * @module src/core/ifc/tool-catalog
  */
-import type { CabinetPresetId } from '../roster/types.ts'
+import type { CabinetPresetId } from '../safety/primitives.ts'
 
 export type ToolLayerKind =
   | 'host-own'

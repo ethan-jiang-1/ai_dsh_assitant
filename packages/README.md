@@ -1,6 +1,6 @@
 # Packages
 
-`packages/` 下采用**单包目录接缝**：唯一分发包 `dsh-smart-assistant`，纯核住 `src/core/`，宿主与客户端住 `src/host/` · `src/client/`。边界一刀切：**是否需要认识 DSH（`import '@deepseek-ai/...'`）**。宿主/客户端/测试只经 `src/core/index.ts` / `src/core/types.ts` 两个 barrel 触达纯核（Gate 01 守零 `@deepseek-ai/*` 导入、零示范席位硬编码与 barrel 纪律）。
+`packages/` 下采用**单包目录接缝**：唯一分发包 `dsh-smart-assistant`，纯核住 `src/core/`，宿主与客户端住 `src/host/` · `src/client/`。边界一刀切：**是否需要认识 DSH（`import '@deepseek-ai/...'`）**。运行时 `src/` 只经 `src/core/<domain>/index.ts`（8 个按域入口）或 `src/core/types.ts` 触达纯核（`src/core/index.ts` 聚合桶仅限 `tests/`；CLI 脚本使用域入口与 `src/core/cli.ts` 且同样禁聚合桶；Gate 01 守零 `@deepseek-ai/*` 导入、零示范席位硬编码与 barrel 纪律）。
 
 ## 包总表
 
@@ -13,7 +13,7 @@
 ```text
 packages/dsh-smart-assistant/src/core/ (0 @deepseek-ai/* 依赖，目录接缝纯核)
         │
-        │  宿主/客户端/测试相对导入 ../core/index.ts · ../core/types.ts（仅 barrel）
+        │  运行时 src/ 相对导入 ../core/<domain>/index.ts · ../core/types.ts（仅测试可另用聚合桶；CLI 用 cli.ts）
         │  pnpm build (tsdown.node.config.ts 默认打包相对导入)
         ▼
 packages/dsh-smart-assistant/lib/ (自闭 ESM + .d.ts，Gate 12 守发布闭合)

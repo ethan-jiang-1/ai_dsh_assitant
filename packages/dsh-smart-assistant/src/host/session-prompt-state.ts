@@ -7,17 +7,12 @@
  * @module dsh-smart-assistant/host/session-prompt-state
  */
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import {
-  isInsideDir,
-  resolveCanonicalSync,
-  resolvePrimarySeat,
-  snapshotSourceFiles,
-  type CabinetManifest,
-  type CabinetSessionRole,
-  type MatterRecord,
-  type SeatSpec,
-  type SourceFingerprint,
-} from '../core/index.ts'
+import { resolvePrimarySeat } from '../core/roster/index.ts'
+import { isInsideDir, resolveCanonicalSync } from '../core/ifc/index.ts'
+import { snapshotSourceFiles } from '../core/verify/index.ts'
+import type { CabinetSessionRole } from '../core/brain/index.ts'
+import type { SourceFingerprint } from '../core/verify/index.ts'
+import type { CabinetManifest, MatterRecord, SeatSpec } from '../core/types.ts'
 
 /** Per-turn reasoning depth mode selected by the principal. */
 export type TurnDepthMode = 'quick' | 'deep'

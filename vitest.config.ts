@@ -200,6 +200,15 @@ export default defineConfig({
       { specifier: 'react/jsx-dev-runtime', entry: fileURLToPath(new URL('node_modules/react/jsx-dev-runtime', repositoryRoot)), exact: true },
       { specifier: 'cabinet-core', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/index.ts', repositoryRoot)), exact: true },
       { specifier: 'cabinet-core/types', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/types.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/safety', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/safety/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/roster', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/roster/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/knowledge', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/knowledge/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/growth', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/growth/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/brain', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/brain/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/dream', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/dream/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/ifc', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/ifc/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/verify', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/verify/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/cli', entry: fileURLToPath(new URL('packages/dsh-smart-assistant/src/core/cli.ts', repositoryRoot)), exact: true },
       ...subpathAliases(),
       // DSH 0.3.0 `staticLinked` libraries (client-store) generate their module manifest into built
       // `lib/`, absent from `src/`; the assembled Web boot needs the built module, so leave it to

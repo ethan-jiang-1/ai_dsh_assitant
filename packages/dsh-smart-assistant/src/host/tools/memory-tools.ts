@@ -9,27 +9,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import {
-  applyMemoryBullet,
-  applyMemoryOperation,
-  composeMemoryBullet,
-  createMemoryProposal,
-  describeFailure,
-  enqueueConflict,
-  findConflictingLine,
-  findReplacementTargetLine,
-  isKnownSeedPlaceholderLine,
-  loadConflicts,
-  loadMemoryProposals,
-  normalizeMemoryBullet,
-  readValueOrAbsent,
-  sanitizeProvenance,
-  saveConflicts,
-  saveMemoryProposals,
-  validateProvenanceSafety,
-  type MemoryProposalOrigin,
-  type MemoryProposalTarget,
-} from '../../core/index.ts'
+import { describeFailure, readValueOrAbsent } from '../../core/safety/index.ts'
+import { applyMemoryBullet, composeMemoryBullet, createMemoryProposal, enqueueConflict, findConflictingLine, findReplacementTargetLine, loadConflicts, loadMemoryProposals, normalizeMemoryBullet, sanitizeProvenance, saveConflicts, saveMemoryProposals, validateProvenanceSafety } from '../../core/brain/index.ts'
+import { applyMemoryOperation, isKnownSeedPlaceholderLine } from '../../core/dream/index.ts'
+import type { MemoryProposalOrigin, MemoryProposalTarget } from '../../core/types.ts'
 import { readBoundedBrainFile, writeBoundedBrainFile } from '../brain-consolidation.ts'
 import { recordCabinetTrace, type SubsystemLogger } from '../observability.ts'
 import type { CabinetHostService } from '../service.ts'

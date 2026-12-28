@@ -19,13 +19,8 @@ import type {} from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-workspace'
-import type {
-  DispatchRecord,
-  MatterRecord,
-  RoutineSpec,
-  RoutineTriggerKind,
-  SeatRotationOutcome,
-} from '../core/index.ts'
+import type { SeatRotationOutcome } from '../core/roster/index.ts'
+import type { DispatchRecord, MatterRecord, RoutineSpec, RoutineTriggerKind } from '../core/types.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import { DispatchCoordinator } from './dispatch-coordinator.ts'
 import { DeskInboxWatcher, type InboxArrival } from './inbox-watcher.ts'

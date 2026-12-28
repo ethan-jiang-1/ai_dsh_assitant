@@ -12,59 +12,13 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  addDreamSuppression,
-  appendDreamJournal,
-  asRelativePath,
-  buildDreamReconciliationPrompt,
-  computeDeterministicLosslessClean,
-  computeDreamOpKey,
-  computeDreamSourceFingerprint,
-  computeMemoryPromptBudget,
-  deleteDreamStaging,
-  describeFailure,
-  readValueOrAbsent,
-  readValueOrUndefined,
-  enqueueConflict,
-  evaluateDreamDue,
-  listDreamRuns,
-  loadConflicts,
-  loadDreamRun,
-  loadDreamStaging,
-  loadDreamState,
-  loadDreamSuppressions,
-  loadGrowthProposals,
-  loadGrowthTelemetry,
-  loadMemoryProposals,
-  readDreamJournal,
-  resolvePrimarySeat,
-  runSleepSynthesis,
-  saveConflicts,
-  saveDreamRun,
-  saveDreamStaging,
-  saveDreamState,
-  saveGrowthProposals,
-  saveMemoryProposals,
-  sha256TextHex,
-  supersedePriorOptionalGrowthProposals,
-  supersedePriorOptionalMemoryProposals,
-  validateDreamModelOutput,
-  DREAM_MAX_OPTIONAL_GROWTH,
-  type DreamDetailsView,
-  type DreamErrorCode,
-  type DreamPendingRequest,
-  type DreamRunRecord,
-  type DreamRunResult,
-  type DreamRunStage,
-  type DreamStagingPlan,
-  type DreamStateIndex,
-  type DreamStatusSummary,
-  type DreamSuppressionEntry,
-  type DreamTriggerKind,
-  type GrowthProposalRecord,
-  type MemoryProposalRecord,
-  type StagedDreamAutoClean,
-} from '../core/index.ts'
+import { asRelativePath, describeFailure, readValueOrAbsent, readValueOrUndefined } from '../core/safety/index.ts'
+import { resolvePrimarySeat } from '../core/roster/index.ts'
+import { loadGrowthProposals, loadGrowthTelemetry, runSleepSynthesis, saveGrowthProposals, supersedePriorOptionalGrowthProposals } from '../core/growth/index.ts'
+import { enqueueConflict, loadConflicts, loadMemoryProposals, saveConflicts, saveMemoryProposals, supersedePriorOptionalMemoryProposals } from '../core/brain/index.ts'
+import { addDreamSuppression, appendDreamJournal, buildDreamReconciliationPrompt, computeDeterministicLosslessClean, computeDreamOpKey, computeDreamSourceFingerprint, computeMemoryPromptBudget, deleteDreamStaging, evaluateDreamDue, listDreamRuns, loadDreamRun, loadDreamStaging, loadDreamState, loadDreamSuppressions, readDreamJournal, saveDreamRun, saveDreamStaging, saveDreamState, sha256TextHex, validateDreamModelOutput, DREAM_MAX_OPTIONAL_GROWTH } from '../core/dream/index.ts'
+import type { DreamStagingPlan, StagedDreamAutoClean } from '../core/dream/index.ts'
+import type { DreamDetailsView, DreamErrorCode, DreamPendingRequest, DreamRunRecord, DreamRunResult, DreamRunStage, DreamStateIndex, DreamStatusSummary, DreamSuppressionEntry, DreamTriggerKind, GrowthProposalRecord, MemoryProposalRecord } from '../core/types.ts'
 import { DreamModelAbortedError, planDreamConsolidation } from './memory-llm-seams.ts'
 import type { MemoryWriteFacade, UndoMemoryApplyResult } from './memory-write-facade.ts'
 import { cabinetLogger, getOptionalCtxService, type SubsystemLogger } from './observability.ts'

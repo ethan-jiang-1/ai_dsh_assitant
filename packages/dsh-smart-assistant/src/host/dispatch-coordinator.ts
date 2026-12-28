@@ -13,26 +13,10 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import {
-  CABINET_DISPATCHES_FILE,
-  EXTERNAL_SEND_UNKNOWN_GUIDANCE,
-  appendDispatchStep,
-  describeFailure,
-  DISPATCH_RESULT_SOURCE_KIND,
-  markInterruptedDispatchesOnBoot,
-  parseDispatchRecordsArray,
-  readJsonArrayWithHash,
-  effectiveCapabilityRotationSignature,
-  resolveEffectiveCapabilities,
-  trimDispatchRecords,
-  wrapUntrustedExternalContent,
-  writeJsonCas,
-  type CabinetPresetId,
-  type DispatchRecord,
-  type MatterRecord,
-  type MatterStatus,
-  type SeatSpec,
-} from '../core/index.ts'
+import { describeFailure, readJsonArrayWithHash, writeJsonCas } from '../core/safety/index.ts'
+import { CABINET_DISPATCHES_FILE, appendDispatchStep, DISPATCH_RESULT_SOURCE_KIND, markInterruptedDispatchesOnBoot, parseDispatchRecordsArray, effectiveCapabilityRotationSignature, resolveEffectiveCapabilities, trimDispatchRecords } from '../core/roster/index.ts'
+import { EXTERNAL_SEND_UNKNOWN_GUIDANCE, wrapUntrustedExternalContent } from '../core/ifc/index.ts'
+import type { CabinetPresetId, DispatchRecord, MatterRecord, MatterStatus, SeatSpec } from '../core/types.ts'
 import { composeSettlementWakeupBatch, type PendingSettlement } from './dispatch-settlement.ts'
 import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import {

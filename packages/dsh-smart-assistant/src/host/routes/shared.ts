@@ -4,17 +4,11 @@
  * @module dsh-smart-assistant/host/routes/shared
  */
 import { resolve } from 'node:path'
-import {
-  SEAT_ID_RE,
-  SafeBoundaryFs,
-  asRelativePath,
-  describeFailure,
-  ensureWorkspaceDirectory,
-  loadMemoryProposals,
-  openExistingBoundaryOrAbsent,
-  type MemoryProposalRecord,
-  type ReadResult,
-} from '../../core/index.ts'
+import { SafeBoundaryFs, asRelativePath, describeFailure, ensureWorkspaceDirectory, openExistingBoundaryOrAbsent } from '../../core/safety/index.ts'
+import { SEAT_ID_RE } from '../../core/roster/index.ts'
+import { loadMemoryProposals } from '../../core/brain/index.ts'
+import type { ReadResult } from '../../core/safety/index.ts'
+import type { MemoryProposalRecord } from '../../core/types.ts'
 import { CabinetDomainError } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { checkOptionalFields } from './request-schema.ts'

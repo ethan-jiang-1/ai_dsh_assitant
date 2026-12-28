@@ -14,15 +14,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
-import {
-  HOST_OWN_TOOLS,
-  TOOL_CATALOG,
-  isCabinetPreset,
-  resolveEffectiveCapabilities,
-  restrictableNativeToolsForPreset,
-  type CabinetPresetId,
-  type SeatSpec,
-} from '../core/index.ts'
+import { isCabinetPreset, resolveEffectiveCapabilities, restrictableNativeToolsForPreset } from '../core/roster/index.ts'
+import { HOST_OWN_TOOLS, TOOL_CATALOG } from '../core/ifc/index.ts'
+import type { CabinetPresetId, SeatSpec } from '../core/types.ts'
 import { cabinetLogger, getOptionalCtxService, onAgentPresetSelected } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 

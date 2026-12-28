@@ -7,13 +7,8 @@
 import { join } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import {
-  checkHardGuardSync,
-  isForbiddenAuthorizedDir,
-  resolveEffectiveCapabilities,
-  runOfflineCalc,
-  wrapUntrustedExternalContent,
-} from '../../core/index.ts'
+import { resolveEffectiveCapabilities } from '../../core/roster/index.ts'
+import { checkHardGuardSync, isForbiddenAuthorizedDir, runOfflineCalc, wrapUntrustedExternalContent } from '../../core/ifc/index.ts'
 import { recordCabinetTrace, type SubsystemLogger } from '../observability.ts'
 import type { CabinetHostService } from '../service.ts'
 import { propagateSelfAndAncestorsTaint } from './shared.ts'

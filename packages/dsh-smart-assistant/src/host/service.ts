@@ -17,54 +17,16 @@ import { fileURLToPath } from 'node:url'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import {
-  CabinetKnowledgeIndex,
-  SafeBoundaryFs,
-  SubagentWriteOwnership,
-  TAINT_STATE_RELATIVE_PATH,
-  TaintTracker,
-  TurnCircuitBreaker,
-  TurnWriteBudget,
-  WriteApproverState,
-  asRelativePath,
-  bootstrapCabinetHome,
-  findMatterById,
-  findMatterBySessionId,
-  findSeatBindingInMatters,
-  isActiveMatter,
-  isCabinetPreset,
-  isInsideDir,
-  loadCabinetManifest,
-  loadDispatchRecords,
-  loadEffectiveCabinetManifest,
-  loadHomePackManifest,
-  loadHomeToolPolicies,
-  loadMatters,
-  openExistingBoundaryOrAbsent,
-  readValueOrUndefined,
-  matchKnowledgeCollectionPath,
-  resolveBlueprintPackLocation,
-  resolveCanonicalSync,
-  resolvePrimarySeat,
-  isForbiddenAuthorizedDir,
-  resolveSeatKnowledgeCollections,
-  saveCabinetManifest,
-  validateDeskDir,
-  type CabinetManifest,
-  type CabinetPresetId,
-  type CabinetSessionRole,
-  type DeliverableVerifier,
-  type HardGuardContext,
-  type MatterRecord,
-  type PackOrganizationSpec,
-  type ResolvedKnowledgeCollection,
-  type SeatSpec,
-  type SourceFingerprint,
-  type ToolPolicyDecision,
-  type ToolPolicyRuleInput,
-  type ToolPolicySnapshot,
-  type TurnCircuitBreakerConfig,
-} from '../core/index.ts'
+import { SafeBoundaryFs, asRelativePath, openExistingBoundaryOrAbsent, readValueOrUndefined } from '../core/safety/index.ts'
+import { findMatterById, findMatterBySessionId, findSeatBindingInMatters, isActiveMatter, isCabinetPreset, loadCabinetManifest, loadDispatchRecords, loadEffectiveCabinetManifest, loadHomePackManifest, loadMatters, resolveBlueprintPackLocation, resolvePrimarySeat, saveCabinetManifest, validateDeskDir } from '../core/roster/index.ts'
+import { CabinetKnowledgeIndex, matchKnowledgeCollectionPath, resolveSeatKnowledgeCollections } from '../core/knowledge/index.ts'
+import { bootstrapCabinetHome } from '../core/brain/index.ts'
+import { SubagentWriteOwnership, TAINT_STATE_RELATIVE_PATH, TaintTracker, TurnCircuitBreaker, TurnWriteBudget, WriteApproverState, isInsideDir, loadHomeToolPolicies, resolveCanonicalSync, isForbiddenAuthorizedDir } from '../core/ifc/index.ts'
+import type { PackOrganizationSpec } from '../core/roster/index.ts'
+import type { CabinetSessionRole } from '../core/brain/index.ts'
+import type { HardGuardContext, TurnCircuitBreakerConfig } from '../core/ifc/index.ts'
+import type { DeliverableVerifier, SourceFingerprint } from '../core/verify/index.ts'
+import type { CabinetManifest, CabinetPresetId, MatterRecord, ResolvedKnowledgeCollection, SeatSpec, ToolPolicyDecision, ToolPolicyRuleInput, ToolPolicySnapshot } from '../core/types.ts'
 import {
   HostExtensionRegistry,
   type CabinetPackSource,

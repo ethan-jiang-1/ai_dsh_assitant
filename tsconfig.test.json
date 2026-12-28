@@ -12,6 +12,15 @@
     "paths": {
       "cabinet-core": ["./packages/dsh-smart-assistant/src/core/index.ts"],
       "cabinet-core/types": ["./packages/dsh-smart-assistant/src/core/types.ts"],
+      "cabinet-core/safety": ["./packages/dsh-smart-assistant/src/core/safety/index.ts"],
+      "cabinet-core/roster": ["./packages/dsh-smart-assistant/src/core/roster/index.ts"],
+      "cabinet-core/knowledge": ["./packages/dsh-smart-assistant/src/core/knowledge/index.ts"],
+      "cabinet-core/growth": ["./packages/dsh-smart-assistant/src/core/growth/index.ts"],
+      "cabinet-core/brain": ["./packages/dsh-smart-assistant/src/core/brain/index.ts"],
+      "cabinet-core/dream": ["./packages/dsh-smart-assistant/src/core/dream/index.ts"],
+      "cabinet-core/ifc": ["./packages/dsh-smart-assistant/src/core/ifc/index.ts"],
+      "cabinet-core/verify": ["./packages/dsh-smart-assistant/src/core/verify/index.ts"],
+      "cabinet-core/cli": ["./packages/dsh-smart-assistant/src/core/cli.ts"],
       "@deepseek-ai/*": [
         "./packages/dsh-smart-assistant/node_modules/@deepseek-ai/*",
         "./node_modules/@deepseek-ai/*"

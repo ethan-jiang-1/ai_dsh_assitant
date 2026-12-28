@@ -17,22 +17,9 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import {
-  DEFAULT_MAX_TURN_STEPS,
-  SubagentWriteOwnership,
-  TaintTracker,
-  TurnCircuitBreaker,
-  TurnWriteBudget,
-  checkHardGuardSync,
-  detectSilentMcpFailure,
-  formatBoundedDispatchReply,
-  isBrowserOrWebTool,
-  normalizeCircuitBreakerTarget,
-  type CabinetPresetId,
-  type ClearanceLevel,
-  type HardGuardContext,
-  type SeatSpec,
-} from '../../packages/dsh-smart-assistant/src/core/index.ts'
+import { DEFAULT_MAX_TURN_STEPS, SubagentWriteOwnership, TaintTracker, TurnCircuitBreaker, TurnWriteBudget, checkHardGuardSync, detectSilentMcpFailure, formatBoundedDispatchReply, isBrowserOrWebTool, normalizeCircuitBreakerTarget } from '../../packages/dsh-smart-assistant/src/core/ifc/index.ts'
+import type { HardGuardContext } from '../../packages/dsh-smart-assistant/src/core/ifc/index.ts'
+import type { CabinetPresetId, ClearanceLevel, SeatSpec } from '../../packages/dsh-smart-assistant/src/core/types.ts'
 import { asRecord, flag, option } from '../cdp/probe-utils.ts'
 
 export interface NightlyViolation {

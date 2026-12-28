@@ -42,28 +42,9 @@ export type {
 } from './host/memory-write-facade.ts'
 export type { BrainHooksHandle } from './host/brain-hooks.ts'
 export type { CabinetGrowthCoordinator } from './host/growth-coordinator.ts'
-export type {
-  CabinetPresetId,
-  CompanionToolPolicySource,
-  DeliverableVerificationContext,
-  DeliverableVerificationOutcome,
-  DeliverableVerifier,
-  Figure,
-  FigureTotal,
-  RecommendedIntegrationSpec,
-  ResolvedToolPolicyEntry,
-  ResolvedToolPolicyTaint,
-  SeatSpec,
-  SourceFingerprint,
-  ToolPolicyChannelKind,
-  ToolPolicyDecision,
-  ToolPolicyPathSemantics,
-  ToolPolicyRisk,
-  ToolPolicyRuleInput,
-  ToolPolicySnapshot,
-  ToolPolicySourceKind,
-  ToolPolicyTaintSpec,
-} from './core/index.ts'
+export type { ToolPolicyChannelKind, ToolPolicyPathSemantics } from './core/ifc/index.ts'
+export type { DeliverableVerificationContext, DeliverableVerificationOutcome, DeliverableVerifier, SourceFingerprint } from './core/verify/index.ts'
+export type { CabinetPresetId, CompanionToolPolicySource, Figure, FigureTotal, RecommendedIntegrationSpec, ResolvedToolPolicyEntry, ResolvedToolPolicyTaint, SeatSpec, ToolPolicyDecision, ToolPolicyRisk, ToolPolicyRuleInput, ToolPolicySnapshot, ToolPolicySourceKind, ToolPolicyTaintSpec } from './core/types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

@@ -22,14 +22,14 @@ import { parseCordisYaml, walk } from '../../checks/gates/shared.ts'
 import {
   DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE,
   PEER_ROUTING_CUE_MAX_CHARS,
-} from '../../packages/dsh-smart-assistant/src/core/brain/snapshot-defaults.ts'
+} from '../../packages/dsh-smart-assistant/src/core/brain/index.ts'
 import {
+  BUILTIN_TOOL_POLICY_RULES,
   HOST_OWN_TOOLS,
   RESTRICTABLE_NATIVE_TOOLS_BY_TIER,
   TIER_FORBIDDEN_PLUGIN_SLUGS,
   TOOL_CATALOG,
-} from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
-import { BUILTIN_TOOL_POLICY_RULES } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts'
+} from '../../packages/dsh-smart-assistant/src/core/ifc/index.ts'
 
 export const ATLAS_REL_PATH = 'docs/reference/customization-atlas.generated.md'
 

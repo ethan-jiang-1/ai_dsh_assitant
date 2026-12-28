@@ -122,7 +122,7 @@ function experimentalImportProblems(where: string, text: string, experimentalSet
  * experimental DSH packages (which are dev-only and never part of the release closure).
  *
  * Single-package merge: `src/core/` now lives inside `packageDir`, so a host/client relative import
- * such as `../core/index.ts` resolves inside the package and is legal (the old package seam forbade
+ * such as `../core/roster/index.ts` resolves inside the package and is legal (the old package seam forbade
  * it). The escape clause below still catches any relative import that leaves the package root.
  */
 export function selfContainmentProblems(inputs: {

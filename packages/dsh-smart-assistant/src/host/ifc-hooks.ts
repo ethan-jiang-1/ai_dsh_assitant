@@ -24,35 +24,9 @@ import type {} from '@deepseek-ai/dsh-session-reference'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
-import {
-  appendIfcAuditEntry,
-  checkHardGuardSync,
-  detectSilentMcpFailure,
-  evaluateCrossSeatTransfer,
-  expandTildePath,
-  extractDeclaredPathArgs,
-  extractToolPathArgs,
-  extractUrlArgs,
-  formatThreePartRefusal,
-  isBrowserOrWebTool,
-  isInsideDir,
-  isPrivateOrReservedIp,
-  isUrlCoveredByOutboundProxy,
-  normalizeCircuitBreakerTarget,
-  parseSsrfUrl,
-  resolveCanonicalSync,
-  scanUnkeyedPathCandidates,
-  serializeCircuitArgsKey,
-  statBoundaryPath,
-  toSsrfCheckCandidate,
-  DISPATCH_RESULT_SOURCE_KIND,
-  MCP_RESOURCE_TOOLS,
-  MEMORY_NOTICE_SOURCE_KIND,
-  READ_TOOLS,
-  RECURSIVE_SEARCH_TOOLS,
-  UNTRUSTED_PRODUCER_TOOLS,
-  URL_INVISIBLE_CHARS_RE,
-} from '../core/index.ts'
+import { expandTildePath, statBoundaryPath } from '../core/safety/index.ts'
+import { DISPATCH_RESULT_SOURCE_KIND, MEMORY_NOTICE_SOURCE_KIND } from '../core/roster/index.ts'
+import { appendIfcAuditEntry, checkHardGuardSync, detectSilentMcpFailure, evaluateCrossSeatTransfer, extractDeclaredPathArgs, extractToolPathArgs, extractUrlArgs, formatThreePartRefusal, isBrowserOrWebTool, isInsideDir, isPrivateOrReservedIp, isUrlCoveredByOutboundProxy, normalizeCircuitBreakerTarget, parseSsrfUrl, resolveCanonicalSync, scanUnkeyedPathCandidates, serializeCircuitArgsKey, toSsrfCheckCandidate, MCP_RESOURCE_TOOLS, READ_TOOLS, RECURSIVE_SEARCH_TOOLS, UNTRUSTED_PRODUCER_TOOLS, URL_INVISIBLE_CHARS_RE } from '../core/ifc/index.ts'
 import { cabinetLogger, getOptionalCtxService, recordCabinetTrace } from './observability.ts'
 import { headlessOverlayRefusal } from './headless-guard.ts'
 import type { CabinetHostService } from './service.ts'

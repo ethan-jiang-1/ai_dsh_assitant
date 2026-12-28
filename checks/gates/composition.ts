@@ -8,7 +8,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { Script } from 'node:vm'
 import ts from 'typescript'
-import { HEADLESS_CODING_ROWS } from '../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts'
+import { HEADLESS_CODING_ROWS } from '../../packages/dsh-smart-assistant/src/core/ifc/index.ts'
 import {
   CordisJsExpr,
   guardDirectExecution,

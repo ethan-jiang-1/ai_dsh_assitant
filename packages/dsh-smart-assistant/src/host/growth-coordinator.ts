@@ -27,59 +27,14 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { extractFrontmatterBlock } from '../shared/markdown-scan.ts'
-import {
-  SafeBoundaryFs,
-  applyFailureModePatch,
-  applyRuleProposalOnDisk,
-  applySkillProposalOnDisk,
-  asRelativePath,
-  readValueOrAbsent,
-  createGrowthProposalId,
-  describeFailure,
-  exportDesensitizedSkillsBundle,
-  extractKnowledgeGapCandidates,
-  classifyIngestSourceKind,
-  deriveIngestTrust,
-  findSupersededKnowledgeFile,
-  inspectKnowledgeDocumentReadability,
-  lintSkillProposal,
-  loadGrowthProposals,
-  loadGrowthTelemetry,
-  loadMemoryProposals,
-  openExistingBoundaryOrAbsent,
-  openRealDirectoryBoundary,
-  parseSkillFrontmatterMeta,
-  pruneLearnedSkillOnDisk,
-  recordGrowthHit,
-  recordGrowthNegativeFeedback,
-  recordKnowledgeGap,
-  resolveContainedSkillFilePath,
-  resolveKnowledgeIngestTarget,
-  resolvePrimarySeat,
-  resolveSkillMetadataFile,
-  resolveSkillProposalRelPath,
-  revertRuleProposalOnDisk,
-  revertSkillProposalOnDisk,
-  runSleepSynthesis,
-  saveGrowthProposals,
-  allowedGrowthActions,
-  selectActiveGrowthProposals,
-  slugifySkillName,
-  toggleGoldenDeliverable,
-  type CabinetPresetId,
-  type GrowthProposalOrigin,
-  type GrowthProposalRecord,
-  type GrowthTelemetryStore,
-  type KnowledgeClassification,
-  type KnowledgeGapCandidate,
-  type KnowledgeGrowthProposalRecord,
-  type KnowledgeTrust,
-  type MatterRecord,
-  type ReadResult,
-  type SeatSpec,
-  type SkillGrowthProposalRecord,
-  type SleepCorrectionSample,
-} from '../core/index.ts'
+import { SafeBoundaryFs, asRelativePath, readValueOrAbsent, describeFailure, openExistingBoundaryOrAbsent, openRealDirectoryBoundary } from '../core/safety/index.ts'
+import { parseSkillFrontmatterMeta, resolvePrimarySeat, resolveSkillMetadataFile } from '../core/roster/index.ts'
+import { classifyIngestSourceKind, deriveIngestTrust, inspectKnowledgeDocumentReadability, resolveKnowledgeIngestTarget } from '../core/knowledge/index.ts'
+import { applyFailureModePatch, applyRuleProposalOnDisk, applySkillProposalOnDisk, createGrowthProposalId, exportDesensitizedSkillsBundle, extractKnowledgeGapCandidates, findSupersededKnowledgeFile, lintSkillProposal, loadGrowthProposals, loadGrowthTelemetry, pruneLearnedSkillOnDisk, recordGrowthHit, recordGrowthNegativeFeedback, recordKnowledgeGap, resolveContainedSkillFilePath, resolveSkillProposalRelPath, revertRuleProposalOnDisk, revertSkillProposalOnDisk, runSleepSynthesis, saveGrowthProposals, allowedGrowthActions, selectActiveGrowthProposals, slugifySkillName, toggleGoldenDeliverable } from '../core/growth/index.ts'
+import { loadMemoryProposals } from '../core/brain/index.ts'
+import type { ReadResult } from '../core/safety/index.ts'
+import type { KnowledgeGapCandidate, SleepCorrectionSample } from '../core/growth/index.ts'
+import type { CabinetPresetId, GrowthProposalOrigin, GrowthProposalRecord, GrowthTelemetryStore, KnowledgeClassification, KnowledgeGrowthProposalRecord, KnowledgeTrust, MatterRecord, SeatSpec, SkillGrowthProposalRecord } from '../core/types.ts'
 import {
   ingestFileIntoKnowledgeDir,
   resolveAndReadFencedDeliverableTarget,

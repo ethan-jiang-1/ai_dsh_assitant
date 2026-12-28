@@ -8,14 +8,8 @@
  */
 import { createHash } from 'node:crypto'
 import { extname, join, resolve } from 'node:path'
-import {
-  SafeBoundaryFs,
-  asRelativePath,
-  describeFailure,
-  ensureWorkspaceDirectory,
-  readValueOrUndefined,
-  type BoundaryWatcher,
-} from '../core/index.ts'
+import { SafeBoundaryFs, asRelativePath, describeFailure, ensureWorkspaceDirectory, readValueOrUndefined } from '../core/safety/index.ts'
+import type { BoundaryWatcher } from '../core/safety/index.ts'
 
 export type InboxArrivalStatus = 'new' | 'dispatched' | 'dismissed'
 

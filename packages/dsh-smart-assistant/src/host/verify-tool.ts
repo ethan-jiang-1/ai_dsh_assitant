@@ -13,7 +13,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { resolveEffectiveCapabilities } from '../core/index.ts'
+import { resolveEffectiveCapabilities } from '../core/roster/index.ts'
 import { cabinetLogger, onAgentPresetSelected } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 import { registerCabinetCalcTool } from './tools/cabinet-calc-tool.ts'

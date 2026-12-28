@@ -7,42 +7,10 @@
  * @module dsh-smart-assistant/host/memory-write-facade
  */
 import { randomUUID } from 'node:crypto'
-import {
-  addDreamSuppression,
-  appendDreamJournal,
-  applyInverseLinePatch,
-  applyMemoryOperation,
-  checkMemoryCap,
-  computeLinePatch,
-  describeFailure,
-  readValueOrUndefined,
-  listDreamRuns,
-  listMemoryApplies,
-  loadConflicts,
-  loadDreamRun,
-  loadDreamStaging,
-  loadDreamState,
-  loadMemoryApply,
-  loadMemoryProposals,
-  pruneDreamRetention,
-  quarantineCorruptDreamState,
-  readDreamSnapshot,
-  rebuildDreamStateFromDisk,
-  resolveConflict,
-  saveConflicts,
-  saveDreamRun,
-  saveDreamState,
-  saveMemoryApply,
-  saveMemoryProposals,
-  sha256TextHex,
-  writeDreamSnapshot,
-  type DreamNeedsAttentionView,
-  type DreamStateIndex,
-  type MemoryApplyRecord,
-  type MemoryLinePatch,
-  type MemoryProposalOperation,
-  type MemoryWriteSourceKind,
-} from '../core/index.ts'
+import { describeFailure, readValueOrUndefined } from '../core/safety/index.ts'
+import { checkMemoryCap, loadConflicts, loadMemoryProposals, resolveConflict, saveConflicts, saveMemoryProposals } from '../core/brain/index.ts'
+import { addDreamSuppression, appendDreamJournal, applyInverseLinePatch, applyMemoryOperation, computeLinePatch, listDreamRuns, listMemoryApplies, loadDreamRun, loadDreamStaging, loadDreamState, loadMemoryApply, pruneDreamRetention, quarantineCorruptDreamState, readDreamSnapshot, rebuildDreamStateFromDisk, saveDreamRun, saveDreamState, saveMemoryApply, sha256TextHex, writeDreamSnapshot } from '../core/dream/index.ts'
+import type { DreamNeedsAttentionView, DreamStateIndex, MemoryApplyRecord, MemoryLinePatch, MemoryProposalOperation, MemoryWriteSourceKind } from '../core/types.ts'
 import { openBrainBoundary, readBrainFile, seatIdFromBrainKey, writeBrainFile } from './routes/shared.ts'
 import { cabinetLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'

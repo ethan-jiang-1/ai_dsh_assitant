@@ -7,26 +7,11 @@
 import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import {
-  SafeBoundaryFs,
-  appendIfcAuditEntry,
-  asRelativePath,
-  buildReflectionPrompt,
-  createMemoryProposal,
-  describeFailure,
-  enqueueConflict,
-  ensureWorkspaceDirectory,
-  loadConflicts,
-  loadMemoryProposals,
-  normalizeMemoryBullet,
-  openExistingBoundaryOrAbsent,
-  parseAndApplyConsolidation,
-  readValueOrAbsent,
-  saveConflicts,
-  saveMemoryProposals,
-  type ReadResult,
-  type SeatSpec,
-} from '../core/index.ts'
+import { SafeBoundaryFs, asRelativePath, describeFailure, ensureWorkspaceDirectory, openExistingBoundaryOrAbsent, readValueOrAbsent } from '../core/safety/index.ts'
+import { buildReflectionPrompt, createMemoryProposal, enqueueConflict, loadConflicts, loadMemoryProposals, normalizeMemoryBullet, parseAndApplyConsolidation, saveConflicts, saveMemoryProposals } from '../core/brain/index.ts'
+import { appendIfcAuditEntry } from '../core/ifc/index.ts'
+import type { ReadResult } from '../core/safety/index.ts'
+import type { SeatSpec } from '../core/types.ts'
 import { appendQuarantineDrafts } from './host-fs-gateway.ts'
 import { consolidateSessionMemory } from './memory-llm-seams.ts'
 import { recordCabinetTrace, type SubsystemLogger } from './observability.ts'

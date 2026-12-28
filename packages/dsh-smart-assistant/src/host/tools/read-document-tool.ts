@@ -6,12 +6,9 @@
  */
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import {
-  expandTildePath,
-  extractDocumentText,
-  resolveCanonicalSync,
-  wrapUntrustedExternalContent,
-} from '../../core/index.ts'
+import { expandTildePath } from '../../core/safety/index.ts'
+import { resolveCanonicalSync, wrapUntrustedExternalContent } from '../../core/ifc/index.ts'
+import { extractDocumentText } from '../../core/verify/index.ts'
 import type { CabinetHostService } from '../service.ts'
 
 export function registerReadDocumentTool(agent: Agent, host: CabinetHostService): () => void {

@@ -8,34 +8,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import {
-  addDreamSuppression,
-  applyConflictClaim,
-  applyMemoryBullet,
-  checkMemoryCap,
-  createMemoryProposal,
-  describeFailure,
-  readValueOrAbsent,
-  readValueOrUndefined,
-  enqueueConflict,
-  findConflictingLine,
-  findProposalForLine,
-  findReplacementTargetLine,
-  loadConflicts,
-  loadDreamSuppressions,
-  loadMemoryProposals,
-  normalizeMemoryBullet,
-  parseCommitmentsMarkdown,
-  resolveConflict,
-  revertMemoryBullet,
-  sanitizeCommitmentText,
-  saveConflicts,
-  saveMemoryProposals,
-  scanMarkdownLines,
-  updateCommitmentsMarkdown,
-  type MemoryApplyRecord,
-  type MemoryProposalRecord,
-} from '../../core/index.ts'
+import { describeFailure, readValueOrAbsent, readValueOrUndefined } from '../../core/safety/index.ts'
+import { applyConflictClaim, applyMemoryBullet, checkMemoryCap, createMemoryProposal, enqueueConflict, findConflictingLine, findProposalForLine, findReplacementTargetLine, loadConflicts, loadMemoryProposals, normalizeMemoryBullet, parseCommitmentsMarkdown, resolveConflict, revertMemoryBullet, sanitizeCommitmentText, saveConflicts, saveMemoryProposals, updateCommitmentsMarkdown } from '../../core/brain/index.ts'
+import { addDreamSuppression, loadDreamSuppressions } from '../../core/dream/index.ts'
+import { scanMarkdownLines } from '../../core/verify/index.ts'
+import type { MemoryApplyRecord, MemoryProposalRecord } from '../../core/types.ts'
 import type { MemoryWriteFacade } from '../memory-write-facade.ts'
 import type { CabinetHostService } from '../service.ts'
 import {

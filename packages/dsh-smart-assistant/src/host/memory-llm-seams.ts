@@ -15,7 +15,7 @@ import {
   type LlmCallConfig,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import { MEMORY_NOTICE_SOURCE_KIND } from '../core/index.ts'
+import { MEMORY_NOTICE_SOURCE_KIND } from '../core/roster/index.ts'
 
 /** Resolved provider/model/token budget route for a memory LLM call. */
 export interface MemoryLlmRoute {

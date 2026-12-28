@@ -7,16 +7,9 @@
  * @module dsh-smart-assistant/host/routes/growth-routes
  */
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  applySkillProposalOnDisk,
-  createGrowthProposalId,
-  isSafeSkillTargetScope,
-  resolvePrimarySeat,
-  SKILL_NAME_RE,
-  toGrowthProposalViews,
-  type CabinetPresetId,
-  type SeatSpec,
-} from '../../core/index.ts'
+import { resolvePrimarySeat, SKILL_NAME_RE } from '../../core/roster/index.ts'
+import { applySkillProposalOnDisk, createGrowthProposalId, isSafeSkillTargetScope, toGrowthProposalViews } from '../../core/growth/index.ts'
+import type { CabinetPresetId, SeatSpec } from '../../core/types.ts'
 import type { CabinetGrowthCoordinator } from '../growth-coordinator.ts'
 import type { CabinetHostService } from '../service.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'

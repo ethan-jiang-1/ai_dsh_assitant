@@ -8,7 +8,7 @@
  * @module dsh-smart-assistant/host/routes/state-and-seat
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { RevisionConflictError, validateDeskDir } from '../../core/index.ts'
+import { RevisionConflictError, validateDeskDir } from '../../core/roster/index.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { checkOptionalFields } from './request-schema.ts'

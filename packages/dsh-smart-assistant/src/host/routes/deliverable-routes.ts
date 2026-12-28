@@ -6,29 +6,11 @@
  */
 import { extname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  DELIVERABLES_ROOT,
-  asRelativePath,
-  assessSeatVerification,
-  checkArithmetic,
-  formatVerifiedNumber,
-  isBinaryDocumentExtension,
-  parseCitationLocator,
-  openExistingBoundaryOrAbsent,
-  readCitedSource,
-  readDeliverableBundle,
-  readDeliverableFile,
-  readDeliverableFileExact,
-  readValueOrUndefined,
-  resolveCanonicalSync,
-  type DeclaredNumber,
-  type DispatchRecord,
-  type Figure,
-  type FigureTotal,
-  type MatterRecord,
-  type SeatSpec,
-  type VerificationTrust,
-} from '../../core/index.ts'
+import { asRelativePath, openExistingBoundaryOrAbsent, readValueOrUndefined } from '../../core/safety/index.ts'
+import { resolveCanonicalSync } from '../../core/ifc/index.ts'
+import { DELIVERABLES_ROOT, assessSeatVerification, checkArithmetic, formatVerifiedNumber, isBinaryDocumentExtension, parseCitationLocator, readCitedSource, readDeliverableBundle, readDeliverableFile, readDeliverableFileExact } from '../../core/verify/index.ts'
+import type { DeclaredNumber, VerificationTrust } from '../../core/verify/index.ts'
+import type { DispatchRecord, Figure, FigureTotal, MatterRecord, SeatSpec } from '../../core/types.ts'
 import { isReliableMatterDispatchDir, type CabinetDeliverableAttribution } from '../../shared/cabinet-api.ts'
 import {
   getDeliverableProvenanceSignature,
