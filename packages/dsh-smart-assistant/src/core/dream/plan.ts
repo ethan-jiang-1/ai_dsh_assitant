@@ -82,6 +82,7 @@ export function buildDreamReconciliationPrompt(input: DreamPromptInput): string 
     '3. EVERY `rewrite`, `merge`, or `delete` MUST list exact existing line(s) from the target file in `targetLines`.',
     '4. NEVER modify or invent facts, URLs, credentials, or numbers not present in the inputs.',
     '5. Keep `USER.md` concise (< 2,500 chars) and `shared/MEMORY.md` concise (< 3,000 chars). Emit {"operations":[]} if nothing worthwhile needs consolidation.',
+    '6. When an existing bullet in USER.md or shared/MEMORY.md directly contradicts another durable preference or newer claim in the inputs, DO NOT use `delete`; emit `operation: "rewrite"` with `targetLines` set to the exact conflicting existing line in `targetFile`, `bullet` stating the competing claim, and `contradicts` set to that exact conflicting line verbatim so the host freezes the conflict for principal review.',
     '',
     '<user_profile_md>',
     input.userMd.slice(0, 12_000),
@@ -108,13 +109,14 @@ function normalizeCorpusText(text: string): string {
   return text.replace(/\s+/gu, ' ').trim().toLowerCase()
 }
 
-function collectDiskBulletsSet(markdown: string): ReadonlySet<string> {
-  const out = new Set<string>()
+function collectDiskBulletsMap(markdown: string): ReadonlyMap<string, string> {
+  const out = new Map<string, string>()
   for (const line of markdown.split(/\r?\n/u)) {
     const trimmed = line.trim()
     if (!/^\s*[-*•]\s+/u.test(trimmed)) continue
-    out.add(trimmed)
-    out.add(normalizeBulletForComparison(trimmed).toLowerCase())
+    if (!out.has(trimmed)) out.set(trimmed, trimmed)
+    const canonical = normalizeBulletForComparison(trimmed).toLowerCase()
+    if (!out.has(canonical)) out.set(canonical, trimmed)
   }
   return out
 }
@@ -172,9 +174,9 @@ export function validateDreamModelOutput(input: {
     'USER.md': input.userMd,
     'shared/MEMORY.md': input.sharedMd,
   }
-  const diskLineSets: Readonly<Record<MemoryProposalTarget, ReadonlySet<string>>> = {
-    'USER.md': collectDiskBulletsSet(input.userMd),
-    'shared/MEMORY.md': collectDiskBulletsSet(input.sharedMd),
+  const diskLineMaps: Readonly<Record<MemoryProposalTarget, ReadonlyMap<string, string>>> = {
+    'USER.md': collectDiskBulletsMap(input.userMd),
+    'shared/MEMORY.md': collectDiskBulletsMap(input.sharedMd),
   }
 
   const memoryOps: StagedDreamMemoryOp[] = []
@@ -228,10 +230,23 @@ export function validateDreamModelOutput(input: {
       : []
 
     // 2. Target-line existence gate for rewrite/merge/delete
+    const diskMap = diskLineMaps[targetFile]
+    const resolvedTargetLines = new Set<string>()
     if (operation !== 'append') {
-      const diskSet = diskLineSets[targetFile]
-      const allTargetsExist = targetLines.length > 0
-        && targetLines.every(l => diskSet.has(l) || diskSet.has(normalizeBulletForComparison(l).toLowerCase()))
+      if (targetLines.length === 0) {
+        degraded = true
+        droppedCount += 1
+        continue
+      }
+      let allTargetsExist = true
+      for (const l of targetLines) {
+        const matched = diskMap.get(l) ?? diskMap.get(normalizeBulletForComparison(l).toLowerCase())
+        if (matched === undefined) {
+          allTargetsExist = false
+          break
+        }
+        resolvedTargetLines.add(matched)
+      }
       if (!allTargetsExist) {
         degraded = true
         droppedCount += 1
@@ -269,13 +284,26 @@ export function validateDreamModelOutput(input: {
 
     // 5. Conflict detection -> route contradictions to conflicts (`decision`) instead of overwriting.
     // BUG-933: explicit `contradicts` claim MUST exist on disk in `targetFile` (no fabricated conflicts).
+    // Resolve to the verbatim on-disk line so `accept_proposed` (`lookupReplacesLine`) supersedes in
+    // place even when the model emits a different bullet marker (e.g. `* ` instead of `- `).
+    // Enforce Rule 6 in code: `contradicts` cannot ride on `delete` or name a line outside `targetLines`.
     const contradicts = typeof item.contradicts === 'string' ? item.contradicts.trim() : ''
     const existingText = targetTexts[targetFile]
+    let canonicalContradicts: string | undefined
     if (contradicts !== '') {
-      const diskSet = diskLineSets[targetFile]
-      const contradictsOnDisk = diskSet.has(contradicts)
-        || diskSet.has(normalizeBulletForComparison(contradicts).toLowerCase())
-      if (!contradictsOnDisk) {
+      if (operation === 'delete') {
+        degraded = true
+        droppedCount += 1
+        continue
+      }
+      canonicalContradicts = diskMap.get(contradicts)
+        ?? diskMap.get(normalizeBulletForComparison(contradicts).toLowerCase())
+      if (canonicalContradicts === undefined) {
+        degraded = true
+        droppedCount += 1
+        continue
+      }
+      if (operation !== 'append' && !resolvedTargetLines.has(canonicalContradicts)) {
         degraded = true
         droppedCount += 1
         continue
@@ -283,7 +311,7 @@ export function validateDreamModelOutput(input: {
     }
     // BUG-971: apply same-heading conflict freeze to rewrite and merge as well as append (BUG-699).
     const headingConflict = operation !== 'delete' ? findConflictingLine(existingText, normalizedBullet) : undefined
-    const explicitConflict = contradicts !== '' ? contradicts : headingConflict
+    const explicitConflict = canonicalContradicts ?? headingConflict
     if (explicitConflict !== undefined) {
       conflicts.push({
         targetFile,

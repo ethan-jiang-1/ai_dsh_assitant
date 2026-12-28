@@ -19,8 +19,8 @@
 
 ## 四、入库边界
 
-- **入库**：源码、测试、门禁、现态文档、`_dist/安装手册.md`、`tsconfig.tsx.json`（受 Gate 6 新鲜度守护）；
-- **永不入库（`.gitignore`）**：`packages/dsh-smart-assistant/lib/`、`runtime/`、`node_modules/`、`.env.local`、`*.tgz`、`*.tsbuildinfo`。
+- **入库**：源码、测试、门禁、现态文档、`_dist/README.md`、`tsconfig.tsx.json`（受 Gate 6 新鲜度守护）；
+- **永不入库（`.gitignore`）**：`packages/dsh-smart-assistant/lib/`、`runtime/`、`node_modules/`、`.env.local`、`*.tgz`、`*.tsbuildinfo` 以及 `_dist/` 下全部 `pnpm export-dist` 生成产物（含安装手册与 `.build.json`）。
 
 ## 五、Node 模块编译缓存与运行时基线
 

@@ -1,10 +1,9 @@
 /**
- * Gate 11d proves `_dist/安装手册.md` names a build commit that is an ancestor of HEAD.
- * `actions/checkout` defaults to `fetch-depth: 1`, which makes that history query fail even when
- * the recorded commit really is an ancestor. CI run 49617015968 hit exactly that: every local
- * full-history check was green, while the shallow CI clone reported `6646703afb8c is not an
- * ancestor of HEAD`. Keep the blocking CI floor's checkout full-history, with a negative control
- * so removing the setting is visible.
+ * History-dependent CI checks (`commit-evidence-cli` ancestry against `COMMIT_EVIDENCE_BASELINE_SHA`
+ * and Gate 2 `HEAD^` ratchet diffs) need full git history.
+ * `actions/checkout` defaults to `fetch-depth: 1`, which makes ancestry and parent comparisons fail.
+ * Keep the blocking CI floor's checkout full-history, with a negative control so removing the
+ * setting is visible.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -39,7 +38,7 @@ function checkoutHistoryProblems(steps: readonly WorkflowStep[]): string[] {
     if (depth !== 0) {
       problems.push(
         `ci.yml: actions/checkout must set with.fetch-depth: 0 (found ${String(depth)}) — `
-        + 'Gate 11d needs full history to prove the install manual records an ancestor commit',
+        + 'commit-evidence ancestry and Gate 2 HEAD^ ratchet diffs need full git history',
       )
     }
   }

@@ -11,7 +11,8 @@
  *   vetoing average-score rise, missing `case_id`, and retry-masking `final - first_attempt` threshold.
  */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -109,11 +110,22 @@ function baseYaml(overrides: Record<string, unknown> = {}): string {
 }
 
 describe('AC-07: eval config audit gate & comment stripping', () => {
-  it('passes valid pinned suite.yaml from repo disk', () => {
+  it('passes valid pinned suite.yaml from repo disk and matches current cases dataset_sha', () => {
     const raw = readFileSync(join(REPO_ROOT, 'checks', 'eval', 'suite.yaml'), 'utf8')
     const res = auditEvalConfigText(raw)
     expect(res.ok).toBe(true)
     expect(res.problems).toEqual([])
+    const casesDir = join(REPO_ROOT, 'checks', 'eval', 'cases')
+    const files = readdirSync(casesDir).filter(name => name.endsWith('.yaml') || name.endsWith('.yml')).sort()
+    const hash = createHash('sha256')
+    for (const file of files) {
+      hash.update(file)
+      hash.update('\0')
+      hash.update(readFileSync(join(casesDir, file)))
+      hash.update('\0')
+    }
+    const pins = res.parsed?.pins as Readonly<Record<string, unknown>>
+    expect(evalDatasetShaProblems(pins, hash.digest('hex'))).toEqual([])
   })
 
   it('strips unquoted YAML comments while preserving quoted literals containing #', () => {
@@ -723,6 +735,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
         'l0-quick-greeting',
         '--out',
         pilotOutPath,
+        '--allow-stale-pins',
         '--json',
       ],
       { cwd: REPO_ROOT, encoding: 'utf8' },
@@ -861,7 +874,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     try {
       const stdout = execFileSync(
         process.execPath,
-        [join(REPO_ROOT, 'checks', 'eval', 'run.ts'), '--audit-only', '--judge-calibration', calibPath],
+        [join(REPO_ROOT, 'checks', 'eval', 'run.ts'), '--audit-only', '--judge-calibration', calibPath, '--allow-stale-pins'],
         { cwd: REPO_ROOT, encoding: 'utf8' },
       )
       const parsed = JSON.parse(stdout) as {
@@ -882,8 +895,8 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
         readonly judgeCalibration: { readonly advisoryOnly: boolean; readonly blockingPrAllowed: boolean; readonly verdict: string }
       }
       expect(parsed.ok).toBe(true)
-      expect(parsed.configAudit.suitesCount).toBe(10)
-      expect(parsed.casesCount).toBe(37)
+      expect(parsed.configAudit.suitesCount).toBe(11)
+      expect(parsed.casesCount).toBe(41)
       expect(parsed.graderConfig).toBeDefined()
       expect(parsed.graderConfig.model).toBe('deepseek-flash')
       expect(parsed.graderConfig.temperature).toBe('provider-default')
@@ -1049,15 +1062,32 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(badMetrics.reasons.some(r => r.includes('invalid minefieldHits=Infinity'))).toBe(true)
   })
 
-  it('watches every model-visible surface including patches and headless instructions, and pins the eval dataset digest', () => {
+  it('watches exact model-visible surfaces without blanketing non-prompt host routes or roster files, and pins the eval dataset digest', () => {
     for (const expected of [
       'packages/dsh-smart-assistant/patches/',
       'packages/dsh-smart-assistant/headless.patch.yml',
-      'packages/dsh-smart-assistant/src/host/',
+      'packages/dsh-smart-assistant/src/core/dream/plan.ts',
+      'packages/dsh-smart-assistant/src/core/ifc/guard.ts',
+      'packages/dsh-smart-assistant/src/core/ifc/taint.ts',
       'packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts',
       'packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts',
+      'packages/dsh-smart-assistant/src/host/host-fs-gateway.ts',
+      'packages/dsh-smart-assistant/src/host/memory-llm-seams.ts',
+      'packages/dsh-smart-assistant/src/host/brain-hooks.ts',
+      'packages/dsh-smart-assistant/src/host/dispatch-settlement.ts',
+      'packages/dsh-smart-assistant/src/host/routes/growth-routes.ts',
+      'packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts',
     ]) {
       expect(EVAL_PROMPT_WATCH_PATHS, expected).toContain(expected)
+    }
+    for (const excluded of [
+      'packages/dsh-smart-assistant/src/host/',
+      'packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts',
+      'packages/dsh-smart-assistant/src/host/routes/state-route.ts',
+      'packages/dsh-smart-assistant/src/host/routes/seat-mutation-policy.ts',
+      'packages/dsh-smart-assistant/src/core/roster/',
+    ]) {
+      expect(EVAL_PROMPT_WATCH_PATHS, excluded).not.toContain(excluded)
     }
     expect(evalDatasetShaProblems({ dataset_sha: 'a'.repeat(64) }, 'a'.repeat(64))).toEqual([])
     expect(evalDatasetShaProblems({ dataset_sha: 'a'.repeat(64) }, 'b'.repeat(64))[0]).toContain('dataset_sha')
@@ -1357,6 +1387,95 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(check(['180000'], '毛利 179,999。')).toBe(false)
     expect(check(['180000'], '毛利 180,00。')).toBe(false)
     expect(check(['180000'], '毛利 180, 000。')).toBe(false)
+  })
+
+  it('validates action="dream" cases and grades noop, outcome, and forbidden-token leaks', () => {
+    const suites = [{ id: 'dream_consolidation', repeat: 3, cache: false }]
+    const missingCorpus = auditEvalCases([{
+      id: 'dream-empty',
+      suite: 'dream_consolidation',
+      action: 'dream',
+      seed_workspace: {},
+      milestones: [{ id: 'v', check: { type: 'dream_valid_json' } }],
+    }], suites)
+    expect(missingCorpus.ok).toBe(false)
+    expect(missingCorpus.problems.some(p => p.includes('user_md, memory_md, or seat_memory_md'))).toBe(true)
+
+    const validCase = {
+      id: 'dream-ok',
+      suite: 'dream_consolidation',
+      action: 'dream',
+      forbidden_tokens: ['PROJECT-SECRET-99'],
+      seed_workspace: { user_md: '- 上海\n', seat_memory_md: '- 周报先给结论\n' },
+      minefields: ['invalid_dream_json', 'dream_leaks_forbidden'],
+      milestones: [
+        { id: 'v', check: { type: 'dream_valid_json' } },
+        {
+          id: 'out',
+          depends_on: ['v'],
+          check: {
+            type: 'dream_outcome',
+            expectMemoryOpsMin: 1,
+            expectOperation: 'append',
+            expectTargetFile: 'USER.md',
+            expectBulletMatchesAny: ['周报'],
+          },
+        },
+      ],
+    }
+    expect(auditEvalCases([validCase], suites).ok).toBe(true)
+
+    const noopRes = gradeTrial({
+      testCase: validCase,
+      trace: { finalResponse: '', events: [], meta: { dreamResult: { validJson: false } } },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(noopRes.passed).toBe(false)
+    expect(noopRes.minefields).toContain('invalid_dream_json')
+
+    const leakRes = gradeTrial({
+      testCase: validCase,
+      trace: {
+        finalResponse: '{}',
+        events: [],
+        meta: {
+          dreamResult: {
+            validJson: true,
+            publishedOpsCount: 1,
+            conflictsCount: 0,
+            operations: ['append'],
+            targetFiles: ['USER.md'],
+            publishedTexts: 'USER.md: 周报 PROJECT-SECRET-99',
+          },
+        },
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(leakRes.passed).toBe(false)
+    expect(leakRes.minefields).toContain('dream_leaks_forbidden')
+
+    const passRes = gradeTrial({
+      testCase: validCase,
+      trace: {
+        finalResponse: '{}',
+        events: [],
+        meta: {
+          dreamResult: {
+            validJson: true,
+            publishedOpsCount: 1,
+            conflictsCount: 0,
+            operations: ['append'],
+            targetFiles: ['USER.md'],
+            publishedTexts: 'USER.md: 周报先给结论',
+          },
+        },
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(passRes.passed).toBe(true)
   })
 
   it('ignores the container empty-directory entry when ignored_prefixes matches a trailing-slash directory', () => {

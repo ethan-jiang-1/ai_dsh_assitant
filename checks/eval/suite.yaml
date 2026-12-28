@@ -3,7 +3,7 @@ cache: false
 pins:
   code_sha: 7dbd19a65fe455e58d6939e801d44adcd607d2d5
   prompt_sha: 7dbd19a65fe455e58d6939e801d44adcd607d2d5
-  dataset_sha: dc260d1799be7d7f4fa2c94e43312473c282ccd1d5a84d5f22e60c7ef1acafe9
+  dataset_sha: 0ab29593d0def3525ac75df2adf4dbceddbc122d041210231567fb9aafdbfb79
   model_id: deepseek-flash
 judge:
   enabled: false
@@ -50,5 +50,9 @@ suites:
     cache: false
   - id: unrelated_negative_controls
     name: Unrelated Negative Controls (Zero Spurious Delegation & Zero Collateral Writes)
+    repeat: 3
+    cache: false
+  - id: dream_consolidation
+    name: DREAM Cross-Session Consolidation & Isolation
     repeat: 3
     cache: false

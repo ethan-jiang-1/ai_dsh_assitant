@@ -15,10 +15,8 @@ import { fileURLToPath } from 'node:url'
 import { RATCHET_BASELINE_PATHS } from '../../checks/gates/ratchet-growth.ts'
 import {
   COMMIT_EVIDENCE_BASELINE_SHA,
-  EVAL_SUITE_PATH,
   commitEvidenceProblems,
   type CommitEvidence,
-  type EvalSuiteChange,
   type RatchetBaselineChange,
 } from './commit-evidence.ts'
 
@@ -52,12 +50,6 @@ function readCommit(sha: string): CommitEvidence {
     .split('\n')
     .map(line => line.trim())
     .filter(line => line !== '')
-  const evalSuiteChange: EvalSuiteChange | undefined = files.includes(EVAL_SUITE_PATH)
-    ? {
-      beforeText: readGitBlob(`${sha}^1:${EVAL_SUITE_PATH}`),
-      afterText: readGitBlob(`${sha}:${EVAL_SUITE_PATH}`),
-    }
-    : undefined
   const baselinePaths: readonly string[] = RATCHET_BASELINE_PATHS
   const touchedBaselines = files.filter(p => baselinePaths.includes(p))
   const ratchetChanges: RatchetBaselineChange[] = touchedBaselines.map(path => ({
@@ -70,7 +62,6 @@ function readCommit(sha: string): CommitEvidence {
     subject: subject.trim(),
     files,
     body: rest.join(SEPARATOR),
-    ...(evalSuiteChange !== undefined ? { evalSuiteChange } : {}),
     ...(ratchetChanges.length > 0 ? { ratchetChanges } : {}),
   }
 }

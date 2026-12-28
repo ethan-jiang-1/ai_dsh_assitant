@@ -19,7 +19,7 @@
 import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createSystemMessage, createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
@@ -57,6 +57,7 @@ import {
   type SeatSpec,
 } from '../core/index.ts'
 import { appendQuarantineDrafts } from './host-fs-gateway.ts'
+import { consolidateSessionMemory } from './memory-llm-seams.ts'
 import { cabinetLogger, recordCabinetTrace } from './observability.ts'
 import { CabinetDomainError } from './roster-shared.ts'
 import type { CabinetHostService } from './service.ts'
@@ -915,32 +916,19 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         untrustedInput: taint.untrustedInput,
       })
 
-      const controller = new AbortController()
-      const timer = setTimeout(() => { controller.abort() }, timeoutMs)
       let rawOutput = ''
       try {
-        const prepared = await llm.prepareCall({ provider, model, maxTokens: 1024 }, controller.signal)
-        const stream = prepared.stream({
-          ...prepared.config,
-          signal: controller.signal,
-          messages: [
-            createSystemMessage('You are a strict JSON memory consolidator. Never call tools.'),
-            createUserMessage({
-              content: [{ type: 'text', text: prompt }],
-              source: { kind: MEMORY_NOTICE_SOURCE_KIND, form: 'notice', summary: '后台记忆巩固输入' },
-            }),
-          ],
+        rawOutput = await consolidateSessionMemory({
+          llm,
+          route: { provider, model, maxTokens: 1024 },
+          prompt,
+          timeoutMs,
         })
-        for await (const chunk of stream) {
-          if (chunk.type === 'text-delta') rawOutput += chunk.text
-        }
       } catch (err) {
         log.warn(
           `background memory consolidation failed (seat=${seat.id}, session=${sid}): ${err instanceof Error ? err.message : String(err)}`,
         )
         return EMPTY_CONSOLIDATION
-      } finally {
-        clearTimeout(timer)
       }
 
       if (rawOutput.trim() === '') return EMPTY_CONSOLIDATION

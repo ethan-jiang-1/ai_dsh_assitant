@@ -1,64 +1,40 @@
 /**
- * Cabinet state snapshot, seat CRUD/rotation/direct-open, and desk relocation routes
- * (`/api/cabinet.state`, `/api/cabinet.seat`, `/api/cabinet.seat-direct`, `/api/cabinet.desk`).
+ * Seat CRUD/rotation/direct-open and desk relocation routes
+ * (`/api/cabinet.seat`, `/api/cabinet.seat-direct`, `/api/cabinet.desk`).
+ *
+ * Read-only state snapshot projection lives in `./state-route.ts`; pure validation and
+ * preset-clamping policy helpers live in `./seat-mutation-policy.ts`. Both `handleGetState` and
+ * `parseAuthorizedDirs` are re-exported here to preserve existing imports.
  *
  * @module dsh-smart-assistant/host/routes/state-and-seat
  */
-import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
-import type {} from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { listAllSchedules, scheduleTargetSessionId } from '../schedule-helpers.ts'
 import {
-  HOST_OWN_TOOLS,
-  KNOWLEDGE_CLASSIFICATIONS,
-  KNOWLEDGE_TRUST_LEVELS,
   RevisionConflictError,
   SEAT_ID_RE,
   SEAT_MANIFEST_FILE,
   asRelativePath,
   cloneSeatSafe,
-  computeMemoryPromptBudget,
   describeFailure,
   effectiveCapabilityRotationSignature,
-  expandHomePrefix,
-  isForbiddenAuthorizedDir,
-  loadConflicts,
-  loadMatters,
   openExistingBoundaryOrAbsent,
-  readIfcAuditEntries,
-  resolveCanonicalSync,
   resolveEffectiveCapabilities,
   resolvePrimarySeat,
-  restrictableNativeToolsForPreset,
   serializeSeatYaml,
-  toGrowthProposalViews,
-  validateCabinetManifest,
   validateDeskDir,
   validateSeatCapabilities,
   validateSeatKnowledge,
   writeSeatYaml,
-  type AuthorizedDir,
   type CabinetManifest,
   type CabinetPresetId,
   type ClearanceLevel,
-  type KnowledgeClassification,
   type KnowledgeCollectionSpec,
-  type KnowledgeTrust,
-  type MemoryConflict,
   type SeatCapabilitiesSpec,
-  type SeatRoutingContract,
   type SeatSpec,
 } from '../../core/index.ts'
-import type { CabinetStateWireShape } from '../../shared/cabinet-api.ts'
-import {
-  checkOptionalFields,
-  invalidRequest,
-  optString,
-  optStringArray,
-  type ValidationResult,
-} from './request-schema.ts'
+import { checkOptionalFields } from './request-schema.ts'
 import {
   rollbackSeatArtifactsOnDisk,
   stageSeatArtifacts,
@@ -67,7 +43,16 @@ import {
 import { cabinetLogger } from '../observability.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
-import { listDeliverableBundles } from './deliverable-routes.ts'
+import {
+  CLEARANCES,
+  PRESETS,
+  clampCapabilitiesForPreset,
+  parseAuthorizedDirs,
+  parseRoutingContract,
+  seatCandidateRejection,
+  sliceBadge,
+  unsupportedNativeToolNames,
+} from './seat-mutation-policy.ts'
 import {
   errorMessage,
   jsonRes,
@@ -75,87 +60,10 @@ import {
   readBrainFile,
   readJsonBody,
   routeErrorResponse,
-  selectMemoryProposalView,
 } from './shared.ts'
 
-const PRESETS = new Set<CabinetPresetId>(['cabinet-general', 'cabinet-external', 'cabinet-sealed'])
-const CLEARANCES = new Set<ClearanceLevel>(['internal', 'confidential'])
-
-/**
- * Validate and canonicalize the API-supplied `authorizedDirs` with the same boundaries the loader
- * applies (symlinks are judged by their real target; BUG-686).
- *
- * @param raw - Request body `authorizedDirs` value.
- * @param boundaries - Host identity boundaries.
- * @returns Parsed entries, or undefined when any entry is invalid or forbidden.
- */
-export function parseAuthorizedDirs(
-  raw: unknown,
-  boundaries: { readonly userHome: string; readonly dshHome: string; readonly dataDir: string },
-): readonly AuthorizedDir[] | undefined {
-  if (!Array.isArray(raw)) return undefined
-  const out: AuthorizedDir[] = []
-  for (const item of raw) {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) return undefined
-    const rec = item as Record<string, unknown>
-    if (typeof rec.path !== 'string' || rec.path.trim() === '') return undefined
-    if (rec.mode !== 'read' && rec.mode !== 'read-write') return undefined
-    const expanded = expandHomePrefix(rec.path.trim(), boundaries.userHome)
-    // BUG-163 & BUG-360: reject relative paths and sensitive/cabinet-root directories.
-    if (!isAbsolute(expanded)) return undefined
-    // BUG-686: canonicalize like the loader does — lexical `resolve()` missed symlinks that
-    // realpath into $HOME/<dshHome>, which then auto-approved writes and bricked the next boot.
-    const resolvedPath = resolveCanonicalSync(expanded, boundaries.userHome)
-    if (isForbiddenAuthorizedDir(resolvedPath, boundaries) !== undefined) return undefined
-    let classification: KnowledgeClassification | undefined
-    if (rec.classification !== undefined) {
-      if (!KNOWLEDGE_CLASSIFICATIONS.includes(rec.classification as KnowledgeClassification)) return undefined
-      classification = rec.classification as KnowledgeClassification
-    }
-    let trust: KnowledgeTrust | undefined
-    if (rec.trust !== undefined) {
-      if (!KNOWLEDGE_TRUST_LEVELS.includes(rec.trust as KnowledgeTrust)) return undefined
-      trust = rec.trust as KnowledgeTrust
-    }
-    out.push({
-      path: resolvedPath,
-      mode: rec.mode,
-      ...(classification !== undefined ? { classification } : {}),
-      ...(trust !== undefined ? { trust } : {}),
-    })
-  }
-  return out
-}
-
-function parseRoutingContract(raw: unknown): ValidationResult<SeatRoutingContract | undefined> {
-  if (raw === undefined || raw === null) return { ok: true, value: undefined }
-  if (typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, response: invalidRequest('routing must be an object or null.') }
-  }
-  const rec = raw as Record<string, unknown>
-  const whenRes = optString(rec, 'whenToConsult')
-  if (!whenRes.ok) return whenRes
-  const cannotRes = optString(rec, 'cannotHandle')
-  if (!cannotRes.ok) return cannotRes
-  const outputsRes = optStringArray(rec, 'typicalOutputs')
-  if (!outputsRes.ok) return outputsRes
-  const whenToConsult = whenRes.value !== undefined && whenRes.value.trim() !== '' ? whenRes.value.trim() : undefined
-  const cannotHandle = cannotRes.value !== undefined && cannotRes.value.trim() !== '' ? cannotRes.value.trim() : undefined
-  const typicalOutputs = outputsRes.value
-    ?.map(v => v.trim())
-    .filter(v => v !== '')
-  if (whenToConsult === undefined && cannotHandle === undefined && (typicalOutputs === undefined || typicalOutputs.length === 0)) {
-    return { ok: true, value: undefined }
-  }
-  return {
-    ok: true,
-    value: {
-      ...(whenToConsult !== undefined ? { whenToConsult } : {}),
-      ...(cannotHandle !== undefined ? { cannotHandle } : {}),
-      ...(typicalOutputs !== undefined && typicalOutputs.length > 0 ? { typicalOutputs } : {}),
-    },
-  }
-}
+export { handleGetState } from './state-route.ts'
+export { parseAuthorizedDirs } from './seat-mutation-policy.ts'
 
 /**
  * Shared busy-seat gate for every seat mutation that would disrupt active work.
@@ -215,62 +123,6 @@ function syncSeatYamlIfTracked(dataDir: string, seat: SeatSpec, forceCreate = fa
     if (tracked.kind !== 'ok') throw new Error(describeFailure(tracked) ?? `cannot inspect ${rel.value}`)
   }
   writeSeatYaml(dataDir, seat)
-}
-
-function sliceBadge(raw: string, maxGraphemes = 4): string {
-  const trimmed = raw.trim()
-  if (trimmed === '') return ''
-  if (typeof Intl.Segmenter === 'function') {
-    const segs: string[] = []
-    for (const s of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(trimmed)) {
-      segs.push(s.segment)
-      if (segs.length >= maxGraphemes) break
-    }
-    return segs.join('')
-  }
-  return Array.from(trimmed).slice(0, maxGraphemes).join('')
-}
-
-/**
- * BUG-148: refuse a seat mutation before it touches disk. `saveCabinetManifest` already validates,
- * but it runs AFTER `advisors/<id>/{SOUL,MEMORY}.md` were written — an invalid color or an
- * `(cabinet-external, confidential)` tier used to leave an orphan advisor directory behind.
- */
-function clampCapabilitiesForPreset(
-  caps: SeatCapabilitiesSpec | undefined,
-  preset: CabinetPresetId,
-): SeatCapabilitiesSpec | undefined {
-  if (caps === undefined) return undefined
-  let nextTools = caps.tools
-  if (nextTools !== undefined) {
-    const allowedNative = restrictableNativeToolsForPreset(preset)
-    const filteredDisable = nextTools.disableNativeTools?.filter(name => allowedNative.has(name))
-    const cleaned = {
-      ...(nextTools.fsMode !== undefined ? { fsMode: nextTools.fsMode } : {}),
-      ...(nextTools.calc !== undefined && (preset !== 'cabinet-external' || !nextTools.calc)
-        ? { calc: nextTools.calc }
-        : {}),
-      ...(nextTools.sessionRecall !== undefined && (preset === 'cabinet-general' || !nextTools.sessionRecall)
-        ? { sessionRecall: nextTools.sessionRecall }
-        : {}),
-      ...(filteredDisable !== undefined && filteredDisable.length > 0
-        ? { disableNativeTools: [...filteredDisable] }
-        : {}),
-    }
-    nextTools = Object.keys(cleaned).length > 0 ? cleaned : undefined
-  }
-  const out: SeatCapabilitiesSpec = {
-    ...(nextTools !== undefined ? { tools: nextTools } : {}),
-    ...(caps.skills !== undefined ? { skills: caps.skills } : {}),
-    ...(caps.modelProfile !== undefined ? { modelProfile: caps.modelProfile } : {}),
-  }
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-function seatCandidateRejection(candidate: unknown): string | undefined {
-  const validated = validateCabinetManifest(candidate)
-  if (validated.kind === 'ok') return undefined
-  return `refusing to write invalid cabinet.yaml: ${validated.kind === 'corrupt' ? validated.reason : validated.kind}`
 }
 
 function rollbackSeatArtifacts(ctx: Context, host: CabinetHostService, seatId: string, snapshot: SeatArtifactSnapshot): void {
@@ -373,249 +225,6 @@ function restoreSeatSpec(
   }
   cabinetLogger(ctx, 'routes').error(`preset rollback failed for seat=${seatId}: optimistic-lock retries exhausted`)
   return false
-}
-
-export async function handleGetState(
-  ctx: Context,
-  host: CabinetHostService,
-  roster: Pick<
-    CabinetRosterService,
-    'scanInboxNow' | 'reconcileActiveMatters' | 'getActiveDispatches' | 'getDispatches'
-    | 'getInboxArrivals' | 'getIgnoredInboxFiles' | 'getReconcileError' | 'getRoutines'
-  >,
-): Promise<Response> {
-  const facade = ctx.get('cabinetMemoryWrites')
-  if (facade !== undefined) await facade.whenReady()
-  const manifest = host.getManifest()
-  const loadedMatters = loadMatters(host.dataDir)
-  const mattersError = loadedMatters.kind !== 'ok' && loadedMatters.kind !== 'absent'
-  // BUG-1099: a repaired ledger must rehydrate the in-memory projection on the next state read.
-  if (loadedMatters.kind === 'ok') host.reloadMattersAndBindings()
-  const loadedConflicts = loadConflicts(host.dataDir)
-  const conflictsError = loadedConflicts.kind !== 'ok'
-  // Read-only state projection: the error bit above is part of the response; write routes
-  // re-read and reject corrupt ledgers with 409.
-  // fail-open-ok: read-only state; writes return 409 | owner: cabinet-host | approver: arch | expires: 2027-06-30
-  const conflicts: readonly MemoryConflict[] = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
-  const auditTail = readIfcAuditEntries(host.dataDir, 40)
-  roster.scanInboxNow()
-  // BUG-125: reads re-validate active matters against what the deliverables actually declare, so an
-  // upgraded home stops showing「✓ 已交付」over a README that still says draft / for review.
-  roster.reconcileActiveMatters()
-  const primarySeatId = resolvePrimarySeat(manifest)?.id
-  const activeDispatches = roster.getActiveDispatches()
-  const allDispatches = roster.getDispatches()
-  const recentDispatches = allDispatches.slice().reverse()
-  // BUG-112: provenance survives the transient receipt — the panel reads the full recent history,
-  // so「为什么记这个」still answers hours later instead of expiring after 10 minutes.
-  const { memoryProposals, memoryProposalHistory, memoryProposalsError } = selectMemoryProposalView(host.dataDir)
-  const inboxArrivals = roster.getInboxArrivals()
-  const ignoredInboxFiles = roster.getIgnoredInboxFiles()
-
-  const seatBlankById: Record<string, boolean> = {}
-  const primaryTopicSessionIds: string[] = []
-  const matters = host.getMatters()
-  const deliverables = listDeliverableBundles(host.dataDir, host.deskDir, manifest.seats, ctx, {
-    dispatches: allDispatches,
-    matters,
-  })
-  // BUG-1088: a corrupt matters.json must not read as an empty account. `host.getMatters()` is the
-  // in-memory projection ([] on a failed reload); the read result is the honest source for the flag.
-  const matterSessionIds = new Set(matters.map(m => m.sessionId))
-  const boundSessionIds = new Set(
-    manifest.seats
-      .flatMap(s => [s.currentSessionId, ...(s.retiredSessionIds ?? [])])
-      .filter((id): id is string => id !== undefined && id !== ''),
-  )
-  const canonicalDesk = resolveCanonicalSync(host.deskDir, host.deskDir)
-  const blankBySid = new Map<string, boolean>()
-  const sc = ctx.get('sessionController')
-  if (sc !== undefined && typeof sc.list === 'function') {
-    try {
-      const res = await sc.list({}, new AbortController().signal)
-      const items = res.items
-      for (const s of items) blankBySid.set(String(s.sessionId), s.blank)
-      for (const item of items) {
-        const sid = String(item.sessionId)
-        if (boundSessionIds.has(sid) || matterSessionIds.has(sid)) continue
-        const rec = item as { readonly cwd?: unknown; readonly agentPreset?: unknown; readonly origin?: unknown; readonly blank?: unknown }
-        if (rec.origin === 'subagent' || rec.blank === true) continue
-        if (typeof rec.cwd === 'string' && resolveCanonicalSync(rec.cwd, host.deskDir) === canonicalDesk) {
-          const p = typeof rec.agentPreset === 'string' ? rec.agentPreset : 'cabinet-general'
-          if (p === 'cabinet-general') primaryTopicSessionIds.push(sid)
-        }
-      }
-      for (const seat of manifest.seats) {
-        if (seat.currentSessionId === undefined) {
-          seatBlankById[seat.id] = true
-        } else if (blankBySid.has(seat.currentSessionId)) {
-          seatBlankById[seat.id] = blankBySid.get(seat.currentSessionId) === true
-        }
-      }
-    } catch (err) {
-      cabinetLogger(ctx, 'routes').warn(`sessionController.list failed: ${errorMessage(err)}`)
-    }
-  }
-  const agentsSvc = ctx.get('agents')
-  if (agentsSvc !== undefined && typeof agentsSvc.list === 'function') {
-    for (const agent of agentsSvc.list()) {
-      const sid = String(agent.id)
-      if (boundSessionIds.has(sid) || matterSessionIds.has(sid) || primaryTopicSessionIds.includes(sid)) continue
-      if (agent.session.header.origin === 'subagent') continue
-      if (blankBySid.get(sid) === true) continue
-      const own = await agent.session.readEvents(agent.session.inheritedEventCount)
-      if (own.length > 0 && !own.some(e => (e as { type?: string }).type === 'turn/start' || (e as { type?: string }).type === 'user/message')) continue
-      if (host.classifySessionRole(agent) === 'primary-topic') primaryTopicSessionIds.push(sid)
-    }
-  }
-
-  type ScheduleSummaryRow = {
-    readonly id: string
-    readonly title: string
-    readonly scheduledAt?: string
-    readonly kind?: string
-    readonly sessionId?: string
-    readonly scopeTitle?: string
-    readonly targetKind?: 'session' | 'new'
-    readonly archivedMatter?: boolean
-  }
-  const schedulesBySeat: Record<string, ScheduleSummaryRow[]> = {}
-  let schedulesError = false
-  const schedSvc = ctx.get('schedule')
-  if (schedSvc !== undefined) {
-    const seatBySid = new Map<string, string>()
-    for (const seat of manifest.seats) {
-      if (seat.currentSessionId !== undefined) {
-        seatBySid.set(seat.currentSessionId, seat.id)
-        schedulesBySeat[seat.id] = []
-      }
-    }
-    const activeMatterBySid = new Map(matters.filter(m => m.status !== 'archived').map(m => [m.sessionId, m]))
-    const topicSet = new Set(primaryTopicSessionIds)
-    try {
-      const allActive = await listAllSchedules(schedSvc, true)
-      for (const r of allActive) {
-        // Routine-generated schedules are implementation detail of the rule card; exposing them
-        // as principal reminders duplicates the rule and lets the native editor silently disarm it.
-        if (typeof r.title === 'string' && /^\[Routine\]\s/u.test(r.title)) continue
-        const targetSid = scheduleTargetSessionId(r)
-        const directSeatId = targetSid !== undefined ? seatBySid.get(targetSid) : undefined
-        const matter = targetSid !== undefined ? activeMatterBySid.get(targetSid) : undefined
-        const isPrimaryExtra = directSeatId === undefined && primarySeatId !== undefined
-          && (targetSid === undefined || matter !== undefined || topicSet.has(targetSid))
-        const bucketSeatId = directSeatId ?? (isPrimaryExtra ? primarySeatId : undefined)
-        if (bucketSeatId === undefined) continue
-        const bucket = (schedulesBySeat[bucketSeatId] ??= [])
-        const id = String(r.id)
-        if (bucket.some(entry => entry.id === id)) continue
-        bucket.push({
-          id,
-          title: r.title,
-          ...(typeof r.scheduledAt === 'string' ? { scheduledAt: r.scheduledAt } : {}),
-          ...(typeof r.kind === 'string' ? { kind: r.kind } : {}),
-          ...(targetSid !== undefined ? { sessionId: targetSid, targetKind: 'session' as const } : { targetKind: 'new' as const }),
-          ...(matter !== undefined ? { scopeTitle: matter.title } : {}),
-          ...(matter?.status === 'archived' ? { archivedMatter: true } : {}),
-        })
-      }
-    } catch (err) {
-      schedulesError = true
-      cabinetLogger(ctx, 'routes').warn(`schedule.list failed: ${errorMessage(err)}`)
-      for (const seat of manifest.seats) {
-        if (seat.currentSessionId !== undefined) schedulesBySeat[seat.id] = []
-      }
-    }
-  }
-
-  const wsReg = ctx.get('workspaceRegistry') as { readonly archivedSessionIds?: readonly unknown[] } | undefined
-  const archivedSessionSet = new Set((wsReg?.archivedSessionIds ?? []).map(String))
-  const clientManifest = archivedSessionSet.size === 0 ? manifest : {
-    ...manifest,
-    seats: manifest.seats.map((seat) => {
-      if (seat.currentSessionId !== undefined && archivedSessionSet.has(seat.currentSessionId)) {
-        seatBlankById[seat.id] = true
-        const { currentSessionId: _archived, ...rest } = seat
-        return rest
-      }
-      return seat
-    }),
-  }
-
-  const knowledgeBySeat = Object.fromEntries(
-    manifest.seats.map(s => [s.id, host.resolveSeatKnowledge(s, false)]),
-  )
-
-  const reconcileError = roster.getReconcileError()
-  const growth = ctx.get('cabinetGrowth')
-  // BUG-1061: corrupt growth-proposals.json must surface growthProposalsError, not an empty list.
-  const growthProposalView = growth?.getActiveProposalsView()
-  const growthProposals = toGrowthProposalViews(growthProposalView?.proposals ?? [])
-  const growthTelemetry = growth?.getTelemetry()
-  const brainBoundary = openBrainBoundary(host, false)
-  const userRead = readBrainFile(brainBoundary, 'USER.md')
-  const sharedRead = readBrainFile(brainBoundary, 'shared/MEMORY.md')
-  const memoryBudget = computeMemoryPromptBudget(
-    // fail-open-ok: read-only prompt budget projection | owner: cabinet-host | approver: arch | expires: 2027-06-30
-    userRead.kind === 'ok' ? userRead.content : '',
-    // fail-open-ok: read-only prompt budget projection | owner: cabinet-host | approver: arch | expires: 2027-06-30
-    sharedRead.kind === 'ok' ? sharedRead.content : '',
-  )
-  const dream = ctx.get('cabinetDream')
-  const dreamStatus = dream?.getStatusSummary()
-  const recentMemoryApplies = facade?.listRecentApplies(30) ?? []
-  const payload: CabinetStateWireShape & { readonly ok: true } = {
-    ok: true,
-    dataDir: host.dataDir,
-    deskDir: host.deskDir,
-    ...(host.packageVersion !== '' ? { packageVersion: host.packageVersion } : {}),
-    ...(primarySeatId !== undefined ? { primarySeatId } : {}),
-    manifest: clientManifest,
-    conflicts,
-    ...(conflictsError ? { conflictsError: true } : {}),
-    auditTail,
-    deliverables,
-    schedulesBySeat,
-    ...(schedulesError ? { schedulesError: true } : {}),
-    knowledgeBySeat,
-    seatBlankById,
-    primaryTopicSessionIds,
-    matters,
-    ...(mattersError ? { mattersError: true } : {}),
-    turnIntentBySession: host.getAllTurnIntents(),
-    activeDispatches,
-    recentDispatches,
-    memoryProposals,
-    ...(memoryProposalsError ? { memoryProposalsError: true } : {}),
-    memoryProposalHistory,
-    memoryBudget,
-    ...(dreamStatus !== undefined ? { dreamStatus } : {}),
-    recentMemoryApplies,
-    growthProposals,
-    ...(growthProposalView?.error === true ? { growthProposalsError: true } : {}),
-    ...(growthTelemetry !== undefined ? { growthTelemetry } : {}),
-    inboxArrivals,
-    ...(ignoredInboxFiles.length > 0 ? { ignoredInboxFiles } : {}),
-    routines: roster.getRoutines(),
-    ...(reconcileError !== undefined ? { reconcileError } : {}),
-  }
-  return jsonRes(payload)
-}
-
-function unsupportedNativeToolNames(
-  ctx: Context,
-  preset: CabinetPresetId,
-  caps: SeatCapabilitiesSpec | undefined,
-): readonly string[] {
-  const names = caps?.tools?.disableNativeTools ?? []
-  if (names.length === 0) return []
-  const allowed = new Set<string>(restrictableNativeToolsForPreset(preset))
-  const tools = ctx.get('tools') as { getAll?: () => readonly { name: string }[] } | undefined
-  if (typeof tools?.getAll === 'function') {
-    for (const schema of tools.getAll()) allowed.add(schema.name)
-  }
-  for (const ownTool of HOST_OWN_TOOLS) allowed.delete(ownTool)
-  allowed.delete('run_code')
-  return names.filter(name => !allowed.has(name))
 }
 
 /**

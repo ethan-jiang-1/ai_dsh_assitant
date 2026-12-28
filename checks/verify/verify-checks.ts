@@ -58,8 +58,6 @@ export {
   commitSafetyProblems,
   trackedContentProblems,
   rootLayoutProblems,
-  RELEASE_MANUAL_PATH,
-  releaseManualProvenanceProblems,
 } from '../gates/commit-safety.ts'
 export {
   selfContainmentProblems,

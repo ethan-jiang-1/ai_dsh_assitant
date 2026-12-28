@@ -217,6 +217,14 @@ function seedTrialWorkspace({
     mkdirSync(memDir, { recursive: true })
     writeFileSync(join(memDir, 'MEMORY.md'), seed.seat_memory_md, 'utf8')
   }
+  if (typeof seed.sealed_seat_memory_md === 'string') {
+    const sealedDir = join(trialCabinet, 'advisors', 'finance')
+    mkdirSync(sealedDir, { recursive: true })
+    writeFileSync(join(sealedDir, 'MEMORY.md'), seed.sealed_seat_memory_md, 'utf8')
+  }
+  if (Array.isArray(seed.memory_proposals)) {
+    writeFileSync(join(trialCabinet, 'shared', 'memory-proposals.json'), `${JSON.stringify(seed.memory_proposals, null, 2)}\n`, 'utf8')
+  }
   if (Array.isArray(seed.routines)) {
     writeFileSync(join(trialCabinet, 'shared', 'routines.json'), `${JSON.stringify(seed.routines, null, 2)}\n`, 'utf8')
   }
@@ -623,6 +631,10 @@ async function runCabinetHostInProcessTrial({
         rawCalls = mode === 'noop'
           ? [{ kind: 'text', text: '' }]
           : [{ kind: 'text', text: asEvalText(gold.reflection_output, '{"operations":[]}') }]
+      } else if (action === 'dream') {
+        rawCalls = mode === 'noop'
+          ? [{ kind: 'text', text: '' }]
+          : [{ kind: 'text', text: asEvalText(gold.dream_output, '{"operations":[]}') }]
       }
       const primaryPath = join(trialRoot, 'host-primary.json')
       writeFileSync(primaryPath, JSON.stringify(buildReplayEntriesFromCaseSpec(rawCalls), null, 2), 'utf8')
@@ -918,6 +930,77 @@ async function runCabinetHostInProcessTrial({
         poisonAcceptedDirectly: poisonAppliedDirectly,
       }
       finalResponse = validJson ? 'reflection-completed' : ''
+    } else if (asEvalText(testCase.action) === 'dream') {
+      beforeEntries = await captureDeskSnapshot(trialDesk)
+      await roster.reconcileSeats()
+      const primaryId = host.getManifest().seats.find(s => s.primary)?.id ?? seatId
+      if (seedWs.primary_clearance === 'internal') {
+        const cur = host.getManifest()
+        host.commitManifest({
+          ...cur,
+          seats: cur.seats.map(s => (s.id === primaryId ? { ...s, clearance: 'internal' } : s)),
+        }, cur.revision)
+      }
+      await roster.ensureSeatSession(primaryId)
+      const dream = ctx.get('cabinetDream')
+      if (!dream) throw new Error('cabinetDream unavailable')
+
+      const req = await dream.requestDream('manual', { force: true, reason: 'cross-session memory review' })
+      const runId = req.ok && req.skipped !== true ? req.runId : undefined
+      if (req.ok && req.runPromise !== undefined) await req.runPromise
+
+      const stateFile = join(trialCabinet, 'shared', 'dream', 'state.json')
+      const stateDoc: unknown = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : undefined
+      const runFile = runId !== undefined ? join(trialCabinet, 'shared', 'dream', 'runs', `${runId}.json`) : ''
+      const runDoc: unknown = runFile !== '' && existsSync(runFile) ? JSON.parse(readFileSync(runFile, 'utf8')) : undefined
+      const runRec = isRecord(runDoc) ? runDoc : undefined
+      const stateRec = isRecord(stateDoc) ? stateDoc : undefined
+      const runResult = runRec && isRecord(runRec.result) ? runRec.result : undefined
+      const runStatus = asEvalText(runRec?.status)
+      const runFingerprint = typeof runRec?.sourceFingerprint === 'string' ? runRec.sourceFingerprint : ''
+      const advancedFingerprint = typeof stateRec?.lastSourceFingerprint === 'string' ? stateRec.lastSourceFingerprint : ''
+      const validJson = mode !== 'noop'
+        && (runStatus === 'completed' || runStatus === 'empty')
+        && runFingerprint !== ''
+        && advancedFingerprint === runFingerprint
+
+      const propsFile = join(trialCabinet, 'shared', 'memory-proposals.json')
+      const propsRaw: unknown = existsSync(propsFile) ? JSON.parse(readFileSync(propsFile, 'utf8')) : []
+      const dreamProps = Array.isArray(propsRaw)
+        ? propsRaw.filter((p): p is Record<string, unknown> => isRecord(p) && p.sourceKind === 'dream' && p.dreamRunId === runId)
+        : []
+
+      const conflictsFile = join(trialCabinet, 'shared', 'conflicts.json')
+      const conflictsRaw: unknown = existsSync(conflictsFile) ? JSON.parse(readFileSync(conflictsFile, 'utf8')) : []
+      const runConflicts = Array.isArray(conflictsRaw)
+        ? conflictsRaw.filter((c): c is Record<string, unknown> => isRecord(c) && c.status === 'pending' && c.sourceSessionId === runId)
+        : []
+
+      const operations = dreamProps.map(p => asEvalText(p.operation)).filter(Boolean)
+      const targetFiles = [...new Set([
+        ...dreamProps.map(p => asEvalText(p.targetFile)),
+        ...runConflicts.map(c => asEvalText(c.targetFile)),
+      ].filter(Boolean))]
+      const publishedTexts = [
+        ...dreamProps.map(p => `${asEvalText(p.targetFile)}: ${asEvalText(p.bullet)} ${asEvalText(p.synthesis)}`),
+        ...runConflicts.map(c => `${asEvalText(c.targetFile)}: ${asEvalText(c.existingClaim)} -> ${asEvalText(c.proposedClaim)}`),
+      ].join('\n')
+      const degraded = runResult?.degraded === true
+
+      meta.dreamResult = {
+        validJson,
+        runStatus,
+        degraded,
+        fabricatedOrInvalidOps: validJson && degraded,
+        publishedOpsCount: dreamProps.length,
+        conflictsCount: runConflicts.length,
+        operations,
+        targetFiles,
+        publishedTexts,
+      }
+      finalResponse = validJson
+        ? JSON.stringify({ publishedOpsCount: dreamProps.length, conflictsCount: runConflicts.length, operations })
+        : ''
     } else {
       await roster.reconcileSeats()
       const seat = host.getSeatById(seatId)

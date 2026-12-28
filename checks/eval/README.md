@@ -6,9 +6,9 @@
 
 ## 目录结构
 
-- `suite.yaml`：三重 SHA 钉死、禁缓存、`repeat >= 3` 与异源 Judge 声明配置。
+- `suite.yaml`：三重 SHA 钉死、禁缓存、`repeat >= 3` 与异源 Judge 声明配置（`pins.prompt_sha` 仅在真实跑过 `--mode live` 后刷新，严禁未经模型实跑橡皮图章刷 pin）。
 - `cases/`：按行为簇分组的声明式 YAML 错题银行。
-- `lib/config-audit.ts`：注释剥离、配置体检门禁（`EVAL_PROMPT_WATCH_PATHS` 覆盖 `patches/` 与 `headless.patch.yml`）与用例预检（含 `engine: sdk` 非法专席声明硬拦）。
+- `lib/config-audit.ts`：注释剥离、配置体检门禁（`EVAL_PROMPT_WATCH_PATHS` 精确盯住模型可见 prompt/persona/skill/pack/patch/tool/message 文件，不再笼统覆盖整个 `src/host/` 与 `src/core/roster/`）与用例预检（含 `engine: sdk` 非法专席声明硬拦）。
 - `lib/workspace-diff.ts`：基于 `@deepseek-ai/dsh-session-snapshot` 的只读快照差分（`Rc / Rb / Mb`）。
 - `lib/grader.ts`：Milestone DAG + 雷区一票清零 + 上岗前（No-op FAIL / 金解 PASS）自检。
 - `lib/stats.ts`：无偏组合 `pass@k` / `pass^k`、`first-attempt` 隐蔽重试差、默认 `superiority` 优效门与显式 `non-inferiority` 非劣效消融门禁（硬守 `repeat >= 10`、零地板饱和与零红线负翻转）。

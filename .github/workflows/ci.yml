@@ -23,9 +23,9 @@ jobs:
       - name: Checkout repository with read-only vendor/dsh submodule
         uses: actions/checkout@v4
         with:
-          # Gate 11d compares the manual's recorded build commit against HEAD with
-          # `git merge-base --is-ancestor`; a shallow clone cannot answer that even when the
-          # commit is an ancestor. Fetch full history; vendor tags are fetched separately below.
+          # `commit-evidence` (ancestry against COMMIT_EVIDENCE_BASELINE_SHA) and Gate 2 (`HEAD^`
+          # ratchet baseline diffs) need full history; a shallow clone breaks both. Fetch full
+          # history; vendor tags are fetched separately below.
           fetch-depth: 0
           submodules: true
 

@@ -12,7 +12,6 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
   addDreamSuppression,
   appendDreamJournal,
@@ -37,7 +36,6 @@ import {
   loadGrowthProposals,
   loadGrowthTelemetry,
   loadMemoryProposals,
-  MEMORY_NOTICE_SOURCE_KIND,
   readDreamJournal,
   resolvePrimarySeat,
   runSleepSynthesis,
@@ -67,6 +65,7 @@ import {
   type MemoryProposalRecord,
   type StagedDreamAutoClean,
 } from '../core/index.ts'
+import { DreamModelAbortedError, planDreamConsolidation } from './memory-llm-seams.ts'
 import type { MemoryWriteFacade, UndoMemoryApplyResult } from './memory-write-facade.ts'
 import { cabinetLogger, getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 import { openBrainBoundary, readBrainFile } from './routes/shared.ts'
@@ -733,53 +732,23 @@ export class DreamCoordinator {
         cleanProposals: gathered.cleanProposals,
       })
 
-      const callController = new AbortController()
-      const parentSignal = this.activeController?.signal
-      const onParentAbort = (): void => { callController.abort() }
-      parentSignal?.addEventListener('abort', onParentAbort, { once: true })
-      const timer = setTimeout(() => { callController.abort() }, this.timeoutMs)
-
       try {
-        const prepared = await llm.prepareCall(
-          { provider: route.provider, model: route.model, maxTokens: route.maxTokens },
-          callController.signal,
-          (controls, resolvedModel) => {
-            const low = resolvedModel.reasoning?.efforts[0]?.id
-            return {
-              ...controls,
-              ...(low !== undefined ? { reasoningEffort: low } : {}),
-            }
-          },
-        )
-        const stream = prepared.stream({
-          ...prepared.config,
-          signal: callController.signal,
-          messages: [
-            createSystemMessage('You are a strictly read-only JSON memory consolidator. Output ONLY valid JSON. Never call tools.'),
-            createUserMessage({
-              content: [{ type: 'text', text: prompt }],
-              source: { kind: MEMORY_NOTICE_SOURCE_KIND, form: 'notice', summary: 'DREAM 跨会话记忆整理输入' },
-            }),
-          ],
+        rawOutput = await planDreamConsolidation({
+          llm,
+          route,
+          prompt,
+          timeoutMs: this.timeoutMs,
+          ...(this.activeController !== undefined ? { parentSignal: this.activeController.signal } : {}),
+          isAborted: () => this.disposed,
         })
-        for await (const chunk of stream) {
-          if (this.disposed || parentSignal?.aborted === true) {
-            throw new DreamAbortError('ABORTED', 'DREAM model stream aborted.')
-          }
-          if (chunk.type === 'text-delta') rawOutput += chunk.text
-        }
       } catch (err: unknown) {
-        if (err instanceof DreamAbortError) throw err
-        if (this.disposed || parentSignal?.aborted === true) {
-          throw new DreamAbortError('ABORTED', 'DREAM model call aborted on dispose or cancellation.')
+        if (err instanceof DreamModelAbortedError) {
+          throw new DreamAbortError('ABORTED', err.message)
         }
         modelError = {
           code: 'MODEL_FAILED',
           message: err instanceof Error ? err.message : String(err),
         }
-      } finally {
-        clearTimeout(timer)
-        parentSignal?.removeEventListener('abort', onParentAbort)
       }
     }
 

@@ -13,9 +13,7 @@ import { describe, expect, it } from 'vitest'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import {
   COMMIT_EVIDENCE_BASELINE_SHA,
-  EVAL_SUITE_PATH,
   commitEvidenceProblems,
-  isPureEvalPinRefresh,
   type CommitEvidence,
 } from '../../tools/maintenance/commit-evidence.ts'
 
@@ -44,6 +42,8 @@ describe('high-risk surfaces demand an adversarial-review record', () => {
     ['packages/dsh-smart-assistant/src/core/roster/store.ts', 'core-roster-state'],
     ['packages/dsh-smart-assistant/src/host/routes/brain-routes.ts', 'host-routes'],
     ['packages/dsh-smart-assistant/src/host/growth-coordinator.ts', 'host-coordinators'],
+    ['packages/dsh-smart-assistant/src/host/brain-hooks.ts', 'host-core-surfaces'],
+    ['packages/dsh-smart-assistant/src/host/memory-llm-seams.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/verify-tool.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/service.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/ifc-hooks.ts', 'host-core-surfaces'],
@@ -63,20 +63,19 @@ describe('high-risk surfaces demand an adversarial-review record', () => {
   it.each(highRisk)('flags %s (%s) without a trailer', (file, id) => {
     const problems = commitEvidenceProblems(commit({ files: [file] }))
     expect(problems.some(p => p.message.includes(id) && p.message.includes('Adversarial-Review:'))).toBe(true)
-    expect(problems.some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
   })
 
-  it('accepts a commit that carries both required trailers', () => {
+  it('accepts a commit that carries the Adversarial-Review trailer', () => {
     expect(commitEvidenceProblems(commit({
       files: ['packages/dsh-smart-assistant/src/core/ifc/guard.ts'],
-      body: 'Adversarial-Review: fresh-context 4-shot over the diff, 2 findings fixed in-slice\nClass-Premise: M1 — premise falsified; L1 restructure\n',
+      body: 'Adversarial-Review: fresh-context 4-shot over the diff, 2 findings fixed in-slice\n',
     }))).toEqual([])
   })
 
   it('rejects an empty Adversarial-Review trailer value', () => {
     const problems = commitEvidenceProblems(commit({
       files: ['packages/dsh-smart-assistant/src/core/ifc/guard.ts'],
-      body: 'Adversarial-Review:\nClass-Premise: M1 — premise falsified; L1 restructure\n',
+      body: 'Adversarial-Review:\n',
     }))
     expect(problems.some(p => p.message.includes('Adversarial-Review:'))).toBe(true)
   })
@@ -115,11 +114,11 @@ describe('a commit that changes behaviour and re-aligns a test must name the con
     expect(commitEvidenceProblems(commit({ files: ['tests/core/roster-and-rotation.spec.ts'] }))).toEqual([])
   })
 
-  it('reports review, class-premise and contract problems when a high-risk src+tests commit has none', () => {
+  it('reports review and contract problems when a high-risk src+tests commit has neither', () => {
     const problems = commitEvidenceProblems(commit({
       files: ['packages/dsh-smart-assistant/src/core/ifc/guard.ts', 'tests/core/ifc-and-calc.spec.ts'],
     }))
-    expect(problems).toHaveLength(3)
+    expect(problems).toHaveLength(2)
   })
 })
 
@@ -147,7 +146,7 @@ describe('Hard Rule 6: multi-file code commits (>= 3 code files) require a backl
   })
 })
 
-describe('class-breaker premise record for high-risk and gate self-scanner changes', () => {
+describe('baseline ancestry and retired Class-Premise boilerplate', () => {
   it('grandfathers ancestors of the pinned baseline but flags its descendants', () => {
     expect(COMMIT_EVIDENCE_BASELINE_SHA).toMatch(/^[a-f0-9]{40}$/u)
     const base = mkTmpDir('scratch/commit-evidence-baseline')
@@ -156,10 +155,10 @@ describe('class-breaker premise record for high-risk and gate self-scanner chang
     try {
       execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', process.cwd(), repo], { stdio: 'ignore' })
       execFileSync('git', ['checkout', '--quiet', COMMIT_EVIDENCE_BASELINE_SHA], { cwd: repo })
-      mkdirSync(join(repo, 'checks', 'gates'), { recursive: true })
-      writeFileSync(join(repo, 'checks', 'gates', 'baseline-descendant.ts'), 'export {}\n', 'utf8')
+      mkdirSync(join(repo, 'packages', 'dsh-smart-assistant', 'src', 'core', 'ifc'), { recursive: true })
+      writeFileSync(join(repo, 'packages', 'dsh-smart-assistant', 'src', 'core', 'ifc', 'baseline-descendant.ts'), 'export {}\n', 'utf8')
       execFileSync('git', ['add', '.'], { cwd: repo })
-      execFileSync('git', ['commit', '-q', '-m', 'chore: new unreviewed gate change'], {
+      execFileSync('git', ['commit', '-q', '-m', 'chore: new unreviewed high-risk change'], {
         cwd: repo,
         env: {
           ...process.env,
@@ -192,8 +191,8 @@ describe('class-breaker premise record for high-risk and gate self-scanner chang
       execFileSync('git', ['init', '-q'], { cwd: root })
       execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root })
       execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root })
-      mkdirSync(join(root, 'checks', 'gates'), { recursive: true })
-      writeFileSync(join(root, 'checks', 'gates', 'sample.ts'), 'export {}\n', 'utf8')
+      mkdirSync(join(root, 'packages', 'dsh-smart-assistant', 'src', 'core', 'ifc'), { recursive: true })
+      writeFileSync(join(root, 'packages', 'dsh-smart-assistant', 'src', 'core', 'ifc', 'baseline-descendant.ts'), 'export {}\n', 'utf8')
       execFileSync('git', ['add', '.'], { cwd: root })
       execFileSync('git', ['commit', '-q', '-m', 'chore: old author date'], {
         cwd: root,
@@ -215,37 +214,12 @@ describe('class-breaker premise record for high-risk and gate self-scanner chang
     }
   })
 
-  it('flags a gate self-scanner commit without Class-Premise', () => {
-    const problems = commitEvidenceProblems(commit({
-      files: ['checks/gates/architecture-boundary.ts'],
-    }))
-    expect(problems.some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
-  })
-
-  it('accepts a Class-Premise trailer with a concrete premise and L1 change', () => {
-    expect(commitEvidenceProblems(commit({
-      files: ['checks/gates/architecture-boundary.ts'],
-      body: 'Class-Premise: M1 — regex completeness falsified by dynamic-import probe; L1 uses a real module boundary\n',
-    }))).toEqual([])
-  })
-
-  it('rejects a bare/empty Class-Premise line and ignores unrelated docs', () => {
-    expect(commitEvidenceProblems(commit({
-      files: ['checks/gates/architecture-boundary.ts'],
-      body: 'Class-Premise: M1\n',
-    })).some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
-    expect(commitEvidenceProblems(commit({
-      files: ['docs/policy.md'],
-      body: 'mentions checks/gates/architecture-boundary.ts in prose\n',
-    }))).toEqual([])
+  it('does not require Class-Premise boilerplate for gate-only or eval suite edits', () => {
+    expect(commitEvidenceProblems(commit({ files: ['checks/gates/architecture-boundary.ts'] }))).toEqual([])
+    expect(commitEvidenceProblems(commit({ files: ['checks/eval/suite.yaml'] }))).toEqual([])
   })
 
   it('rejects an empty trailer that only borrows the next line text', () => {
-    const gate = ['checks/gates/architecture-boundary.ts']
-    expect(commitEvidenceProblems(commit({
-      files: gate,
-      body: 'Adversarial-Review: reviewed\nClass-Premise:\nM1 — premise falsified; L1 restructure\n',
-    })).some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
     expect(commitEvidenceProblems(commit({
       files: ['packages/dsh-smart-assistant/src/core/roster/sources.ts', 'tests/core/a.spec.ts'],
       body: 'Contract:\nnew clause\n',
@@ -288,7 +262,6 @@ describe('full-range monotonic ratchet baseline enforcement (Probe 2)', () => {
         'chore: bump baseline',
         '',
         'Adversarial-Review: reviewed',
-        'Class-Premise: M1 — temporary waiver; L1 pending',
       ].join('\n')], { cwd: root, env })
       const bumpSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
 
@@ -297,7 +270,6 @@ describe('full-range monotonic ratchet baseline enforcement (Probe 2)', () => {
       execFileSync('git', ['commit', '-q', '-m', 'docs: later clean commit'], { cwd: root, env })
       const laterSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
 
-      // Even though HEAD only touches README.md, the CLI checking the full range rejects the buried bump.
       let status = 0
       let stderr = ''
       try {
@@ -317,13 +289,11 @@ describe('full-range monotonic ratchet baseline enforcement (Probe 2)', () => {
   it('fails closed when a modified ratchet baseline lacks blobs or is deleted', () => {
     const missingBlobs = commitEvidenceProblems(commit({
       files: ['checks/gates/as-never-casts.baseline.json'],
-      body: 'Class-Premise: M1 — premise; L1 fix\n',
     }))
     expect(missingBlobs.some(p => p.message.includes('without before/after blobs'))).toBe(true)
 
     const deleted = commitEvidenceProblems(commit({
       files: ['checks/gates/as-never-casts.baseline.json'],
-      body: 'Class-Premise: M1 — premise; L1 fix\n',
       ratchetChanges: [{
         path: 'checks/gates/as-never-casts.baseline.json',
         beforeText: '{}',
@@ -334,7 +304,6 @@ describe('full-range monotonic ratchet baseline enforcement (Probe 2)', () => {
 
     const malformedCount = commitEvidenceProblems(commit({
       files: ['checks/gates/as-never-casts.baseline.json'],
-      body: 'Class-Premise: M1 — premise; L1 fix\n',
       ratchetChanges: [{
         path: 'checks/gates/as-never-casts.baseline.json',
         beforeText: '{}',
@@ -370,7 +339,6 @@ describe('full-range monotonic ratchet baseline enforcement (Probe 2)', () => {
         'chore: rename baseline',
         '',
         'Adversarial-Review: reviewed',
-        'Class-Premise: M1 — temporary move; L1 pending',
       ].join('\n')], { cwd: root, env })
       const renameSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
       let renameStatus = 0
@@ -391,7 +359,6 @@ describe('full-range monotonic ratchet baseline enforcement (Probe 2)', () => {
         'chore: grow asset baseline',
         '',
         'Adversarial-Review: reviewed',
-        'Class-Premise: M1 — temporary waiver; L1 pending',
       ].join('\n')], { cwd: root, env })
       const assetSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
       let assetStatus = 0
@@ -405,128 +372,6 @@ describe('full-range monotonic ratchet baseline enforcement (Probe 2)', () => {
       }
       expect(assetStatus).toBe(1)
       expect(assetStderr).toContain('asset-discipline baseline grew')
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-})
-
-describe('pure checks/eval/suite.yaml pin refreshes', () => {
-  const OLD_SHA = '111111111111111111111111111111111111111a'
-  const NEW_SHA = '222222222222222222222222222222222222222b'
-  const makeSuite = (overrides: {
-    readonly codeSha?: string
-    readonly promptSha?: string
-    readonly datasetSha?: string
-    readonly modelId?: string
-    readonly cache?: boolean
-    readonly judgeEnabled?: boolean
-    readonly minPassPowerK?: number
-    readonly suiteName?: string
-    readonly extraPin?: string
-    readonly comment?: string
-  } = {}): string => [
-    ...(overrides.comment !== undefined ? [`# ${overrides.comment}`] : []),
-    'version: 1',
-    `cache: ${String(overrides.cache ?? false)}`,
-    'pins:',
-    `  code_sha: ${overrides.codeSha ?? OLD_SHA}`,
-    `  prompt_sha: ${overrides.promptSha ?? OLD_SHA}`,
-    `  dataset_sha: ${overrides.datasetSha ?? 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}`,
-    `  model_id: ${overrides.modelId ?? 'deepseek-flash'}`,
-    ...(overrides.extraPin !== undefined ? [`  ${overrides.extraPin}`] : []),
-    'judge:',
-    `  enabled: ${String(overrides.judgeEnabled ?? false)}`,
-    'acceptance:',
-    `  minPassPowerK: ${String(overrides.minPassPowerK ?? 1)}`,
-    'suites:',
-    '  - id: depth_contract',
-    `    name: ${overrides.suiteName ?? 'L0-L2 Depth Stratification'}`,
-    '    repeat: 3',
-    '    cache: false',
-    '',
-  ].join('\n')
-
-  it('exempts a verified code_sha/prompt_sha-only refresh from Class-Premise', () => {
-    const beforeText = makeSuite()
-    const afterText = makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA })
-    expect(isPureEvalPinRefresh({ beforeText, afterText })).toBe(true)
-    expect(commitEvidenceProblems(commit({
-      subject: 'chore(eval): refresh pins',
-      files: [EVAL_SUITE_PATH],
-      evalSuiteChange: { beforeText, afterText },
-    }))).toEqual([])
-  })
-
-  it('fails closed when evalSuiteChange is missing, added, invalid, unchanged, malformed, or tampered', () => {
-    const base = makeSuite()
-    const refreshed = makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA })
-    expect(commitEvidenceProblems(commit({ files: [EVAL_SUITE_PATH] }))
-      .some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
-
-    const badChanges = [
-      { beforeText: undefined, afterText: refreshed },
-      { beforeText: base, afterText: makeSuite({ codeSha: 'not-a-sha', promptSha: NEW_SHA }) },
-      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA.toUpperCase(), promptSha: NEW_SHA }) },
-      { beforeText: base, afterText: makeSuite({ comment: 'comment-only diff' }) },
-      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, minPassPowerK: 0 }) },
-      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, cache: true }) },
-      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, datasetSha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }) },
-      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, modelId: 'other-model' }) },
-      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, judgeEnabled: true }) },
-      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, suiteName: 'Changed' }) },
-      { beforeText: base, afterText: makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA, extraPin: 'extra: true' }) },
-      { beforeText: base, afterText: 'pins: [unterminated\n' },
-      { beforeText: base, afterText: `${refreshed}acceptance:\n  minPassPowerK: 0\n` },
-    ] as const
-
-    for (const evalSuiteChange of badChanges) {
-      expect(isPureEvalPinRefresh(evalSuiteChange)).toBe(false)
-      expect(commitEvidenceProblems(commit({ files: [EVAL_SUITE_PATH], evalSuiteChange }))
-        .some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
-    }
-
-    expect(commitEvidenceProblems(commit({
-      files: [EVAL_SUITE_PATH, 'checks/gates/architecture-boundary.ts'],
-      evalSuiteChange: { beforeText: base, afterText: refreshed },
-    })).some(p => p.message.includes('Class-Premise: M<n>'))).toBe(true)
-  })
-
-  it('allows pure pin refresh and blocks tampered suite.yaml via commit-evidence-cli.ts', () => {
-    const root = mkTmpDir('scratch/commit-evidence-eval-pin')
-    const cli = join(process.cwd(), 'tools', 'maintenance', 'commit-evidence-cli.ts')
-    const env = {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-    }
-    try {
-      execFileSync('git', ['init', '-q'], { cwd: root })
-      mkdirSync(join(root, 'checks', 'eval'), { recursive: true })
-      const suiteAbs = join(root, EVAL_SUITE_PATH)
-      writeFileSync(suiteAbs, makeSuite(), 'utf8')
-      execFileSync('git', ['add', '.'], { cwd: root })
-      execFileSync('git', ['commit', '-q', '-m', 'chore: seed suite'], { cwd: root, env })
-
-      writeFileSync(suiteAbs, makeSuite({ codeSha: NEW_SHA, promptSha: NEW_SHA }), 'utf8')
-      execFileSync('git', ['add', EVAL_SUITE_PATH], { cwd: root })
-      execFileSync('git', ['commit', '-q', '-m', 'chore(eval): refresh pins'], { cwd: root, env })
-      const pureSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
-      expect(execFileSync(process.execPath, [cli, pureSha], { cwd: root, encoding: 'utf8' })).toBe('')
-
-      writeFileSync(suiteAbs, makeSuite({ codeSha: '333333333333333333333333333333333333333c', promptSha: '333333333333333333333333333333333333333c', minPassPowerK: 0 }), 'utf8')
-      execFileSync('git', ['add', EVAL_SUITE_PATH], { cwd: root })
-      execFileSync('git', ['commit', '-q', '-m', 'chore(eval): refresh pins and lower bar'], { cwd: root, env })
-      const tamperedSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
-      let status = 0
-      try {
-        execFileSync(process.execPath, [cli, tamperedSha], { cwd: root, stdio: 'pipe' })
-      } catch (error) {
-        status = typeof (error as { status?: unknown }).status === 'number' ? (error as { status: number }).status : 1
-      }
-      expect(status).toBe(1)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

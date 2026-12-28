@@ -26,11 +26,12 @@ dev/trial-home*/
 
 # 打包与冒烟残留
 *.tgz
-# 发布资产由 export-dist 生成（从包内源拷贝），只入《安装手册》
+# 发布资产一律由 export-dist 按需生成并忽略（仅保留静态 _dist/README.md）
 _dist/bootstrap.mjs
 _dist/bootstrap.mjs.sha256
 _dist/*.tgz.sha256
-# 发版新鲜度侧车：记录 tarball 的 commit/sha256，`pnpm dist-freshness` 比对 HEAD
+_dist/安装手册.md
+# 发版新鲜度侧车：记录 tarball 的 commit/sha256，`pnpm dist-freshness` 比对当前输入
 _dist/*.build.json
 _dist/market/
 # 遗留临时根（硬规则 9 的活落点已统一到 runtime/tmp/）：保留这条 ignore 只为老 checkout 的残料

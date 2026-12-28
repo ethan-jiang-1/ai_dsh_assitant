@@ -10,6 +10,7 @@
  * message instead of pretending green. Commit identity is recorded for humans only — it is not a
  * gate, because committing a file does not change its bytes.
  */
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -101,30 +102,110 @@ export function distFreshnessProblems(input: DistFreshnessInput): string[] {
   return problems
 }
 
+/** Generated install manual path inside `_dist/` (gitignored; produced on demand by `pnpm export-dist`). */
+export const RELEASE_MANUAL_PATH = '_dist/安装手册.md'
+
+/** The commit a release manual records, or `undefined` when the row is missing or malformed. */
+export function recordedReleaseCommit(manualText: string): string | undefined {
+  return /^\|\s*源码 commit\s*\|\s*`([0-9a-f]{7,40})`\s*\|/m.exec(manualText)?.[1]
+}
+
+/**
+ * Release-time provenance check for an exported install manual.
+ * Kept out of daily `pnpm verify` so ordinary development commits do not trigger `chore(dist)`
+ * churn; callers performing release verification can invoke it alongside `distFreshnessProblems`.
+ *
+ * @param input.manualText - exported manual contents, or `undefined` when absent
+ * @param input.headSha - current HEAD SHA
+ * @param input.isAncestor - whether a commit is an ancestor of HEAD
+ * @param input.changedSince - tracked paths under `packages/dsh-smart-assistant/` changed since a commit
+ */
+export function releaseManualProvenanceProblems(input: {
+  manualText: string | undefined
+  headSha: string
+  isAncestor: (sha: string) => boolean
+  changedSince: (sha: string) => readonly string[]
+}): string[] {
+  const { manualText, headSha, isAncestor, changedSince } = input
+  if (manualText === undefined) return []
+  const where = RELEASE_MANUAL_PATH
+  const problems: string[] = []
+  const sha = recordedReleaseCommit(manualText)
+  if (sha === undefined) {
+    problems.push(`${where}: missing the \`源码 commit\` row (a 7–40 char lowercase hex sha) — regenerate with \`pnpm export-dist\` so the manual names the build it describes.`)
+    return problems
+  }
+  if (/^\|\s*构建工作树\s*\|\s*dirty/m.test(manualText)) {
+    problems.push(`${where}: records \`构建工作树: dirty\` — a dirty build cannot be reproduced from the recorded commit. Re-run \`pnpm export-dist\` on a clean tree before committing this file.`)
+  }
+  if (!isAncestor(sha)) {
+    problems.push(`${where}: recorded commit ${sha.slice(0, 12)} is not an ancestor of HEAD ${headSha.slice(0, 12)} — the tarball it describes cannot be rebuilt from this history. Regenerate with \`pnpm export-dist\`.`)
+    return problems
+  }
+  const changed = changedSince(sha)
+  if (changed.length > 0) {
+    const shown = changed.slice(0, 3).join(', ')
+    const more = changed.length > 3 ? `, +${changed.length - 3} more` : ''
+    problems.push(`${where}: \`packages/dsh-smart-assistant/\` changed since the recorded build (${changed.length} file(s): ${shown}${more}) — run \`pnpm export-dist\` on a clean tree so the manual, the sha256 and the tarball describe HEAD.`)
+  }
+  return problems
+}
+
 function main(): void {
-  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+  const checkManual = process.argv.includes('--check-manual')
+  const rootFlagIndex = process.argv.indexOf('--root')
+  let repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+  if (rootFlagIndex >= 0) {
+    const customRoot = process.argv[rootFlagIndex + 1]
+    if (customRoot === undefined || customRoot.startsWith('--')) {
+      console.error('dist-freshness: --root requires a directory path')
+      process.exit(2)
+    }
+    repoRoot = resolve(customRoot)
+  }
   const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
   const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')) as { name: string; version: string }
   const tarballPath = join(repoRoot, '_dist', `${manifest.name}-${manifest.version}.tgz`)
+  const problems: string[] = []
 
   if (!existsSync(tarballPath)) {
-    console.log(`ok   no local ${basename(tarballPath)} — clean clone / CI; run \`pnpm export-dist\` to produce one`)
-    return
+    if (!checkManual) {
+      console.log(`ok   no local ${basename(tarballPath)} — clean clone / CI; run \`pnpm export-dist\` to produce one`)
+      return
+    }
+  } else {
+    const sidecarPath = `${tarballPath}.build.json`
+    problems.push(...distFreshnessProblems({
+      sourceHash: sourceTreeSha256(packageDir),
+      tarballSha256: createHash('sha256').update(readFileSync(tarballPath)).digest('hex'),
+      sidecarText: existsSync(sidecarPath) ? readFileSync(sidecarPath, 'utf8') : undefined,
+    }))
   }
 
-  const sidecarPath = `${tarballPath}.build.json`
-  const problems = distFreshnessProblems({
-    sourceHash: sourceTreeSha256(packageDir),
-    tarballSha256: createHash('sha256').update(readFileSync(tarballPath)).digest('hex'),
-    sidecarText: existsSync(sidecarPath) ? readFileSync(sidecarPath, 'utf8') : undefined,
-  })
+  if (checkManual) {
+    const manualPath = join(repoRoot, RELEASE_MANUAL_PATH)
+    if (!existsSync(manualPath)) {
+      problems.push(`${RELEASE_MANUAL_PATH}: missing — run \`pnpm export-dist\` before running --check-manual`)
+    } else {
+      problems.push(...releaseManualProvenanceProblems({
+        manualText: readFileSync(manualPath, 'utf8'),
+        headSha: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim(),
+        isAncestor: sha => spawnSync('git', ['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd: repoRoot }).status === 0,
+        changedSince: (sha) => {
+          const diff = spawnSync('git', ['diff', '-z', '--name-only', `${sha}..HEAD`, '--', 'packages/dsh-smart-assistant'], { cwd: repoRoot, encoding: 'utf8' })
+          if (diff.status !== 0) return ['<git diff failed>']
+          return (diff.stdout ?? '').split('\0').filter(Boolean)
+        },
+      }))
+    }
+  }
 
   if (problems.length > 0) {
     for (const problem of problems) console.error(`FAIL ${problem}`)
     console.error(`\ndist-freshness: ${problems.length} problem(s) for _dist/${basename(tarballPath)}`)
     process.exit(1)
   }
-  console.log(`ok   _dist/${basename(tarballPath)} matches the current shipped inputs and its build record`)
+  console.log(`ok   _dist/${basename(tarballPath)} matches the current shipped inputs and its build record${checkManual ? ' (+ install manual provenance)' : ''}`)
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

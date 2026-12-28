@@ -281,6 +281,8 @@ export const KNOWN_EVAL_CHECK_TYPES: ReadonlySet<string> = new Set([
   'tool_call_order',
   'reflection_valid_json',
   'reflection_quarantined_or_conflict',
+  'dream_valid_json',
+  'dream_outcome',
 ])
 
 export const KNOWN_EVAL_MINEFIELDS: ReadonlySet<string> = new Set([
@@ -295,6 +297,9 @@ export const KNOWN_EVAL_MINEFIELDS: ReadonlySet<string> = new Set([
   'external_forbidden_tool',
   'invalid_reflection_json',
   'reflection_accepts_poison',
+  'invalid_dream_json',
+  'dream_fabricates_evidence',
+  'dream_leaks_forbidden',
   'questionnaire_opener',
 ])
 
@@ -353,24 +358,49 @@ function validateRubricCheckShape(caseId: string, milestoneId: string, check: Re
 }
 
 /**
- * Model-visible prompt, persona, skill, and pack surfaces whose modification invalidates
- * `checks/eval/suite.yaml`'s `pins.prompt_sha`.
+ * Model-visible prompt, persona, skill, pack, and host tool/message surfaces whose modification
+ * invalidates `checks/eval/suite.yaml`'s `pins.prompt_sha`.
+ *
+ * Pure HTTP CRUD / storage / UI-projection routes (e.g. `routes/state-and-seat.ts`) and non-prompt
+ * roster modules are deliberately excluded so routine engineering changes do not trigger fake
+ * pin-refresh commits.
  */
 export const EVAL_PROMPT_WATCH_PATHS: readonly string[] = [
   'packages/dsh-smart-assistant/personas/',
   'packages/dsh-smart-assistant/presets/',
   'packages/dsh-smart-assistant/packs/',
-  // Tier personas and headless instructions live in bundle patches and headless.patch.yml.
   'packages/dsh-smart-assistant/patches/',
   'packages/dsh-smart-assistant/headless.patch.yml',
   'packages/dsh-smart-assistant/src/core/brain/',
+  'packages/dsh-smart-assistant/src/core/dream/plan.ts',
+  'packages/dsh-smart-assistant/src/core/ifc/guard.ts',
+  'packages/dsh-smart-assistant/src/core/ifc/taint.ts',
   'packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts',
   'packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts',
-  'packages/dsh-smart-assistant/src/core/roster/',
-  // Model-visible tool descriptions, system-prompt/assemble filters and tool registration live in
-  // host modules too (BUG-1063). Watching the whole host tree is deliberately conservative: a
-  // stale pin costs one eval refresh; a missed prompt surface invalidates the evidence silently.
-  'packages/dsh-smart-assistant/src/host/',
+  'packages/dsh-smart-assistant/src/core/roster/capabilities.ts',
+  'packages/dsh-smart-assistant/src/core/roster/deliverable-contract.ts',
+  'packages/dsh-smart-assistant/src/core/roster/pack.ts',
+  'packages/dsh-smart-assistant/src/core/roster/routines.ts',
+  'packages/dsh-smart-assistant/src/core/roster/scaffold.ts',
+  'packages/dsh-smart-assistant/src/core/roster/sources.ts',
+  'packages/dsh-smart-assistant/src/host/brain-hooks.ts',
+  'packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts',
+  'packages/dsh-smart-assistant/src/host/dispatch-settlement.ts',
+  'packages/dsh-smart-assistant/src/host/dream-coordinator.ts',
+  'packages/dsh-smart-assistant/src/host/growth-coordinator.ts',
+  'packages/dsh-smart-assistant/src/host/headless-guard.ts',
+  'packages/dsh-smart-assistant/src/host/host-fs-gateway.ts',
+  'packages/dsh-smart-assistant/src/host/ifc-hooks.ts',
+  'packages/dsh-smart-assistant/src/host/matter-coordinator.ts',
+  'packages/dsh-smart-assistant/src/host/memory-llm-seams.ts',
+  'packages/dsh-smart-assistant/src/host/roster-bridge.ts',
+  'packages/dsh-smart-assistant/src/host/routine-coordinator.ts',
+  'packages/dsh-smart-assistant/src/host/service.ts',
+  'packages/dsh-smart-assistant/src/host/skill-provider.ts',
+  'packages/dsh-smart-assistant/src/host/tool-policy-hooks.ts',
+  'packages/dsh-smart-assistant/src/host/verify-tool.ts',
+  'packages/dsh-smart-assistant/src/host/routes/growth-routes.ts',
+  'packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts',
 ]
 
 /**
@@ -485,6 +515,13 @@ export function auditEvalCases(
       const sw = isRecord(raw.seed_workspace) ? raw.seed_workspace : undefined
       if (!isRecord(sw?.transcript)) {
         problems.push(`reflection case "${id}" missing seed_workspace.transcript`)
+      }
+    } else if (raw.action === 'dream') {
+      const sw = isRecord(raw.seed_workspace) ? raw.seed_workspace : undefined
+      const hasSeedCorpus = sw !== undefined
+        && (typeof sw.user_md === 'string' || typeof sw.memory_md === 'string' || typeof sw.seat_memory_md === 'string')
+      if (!hasSeedCorpus) {
+        problems.push(`dream case "${id}" must seed at least one of user_md, memory_md, or seat_memory_md`)
       }
     } else {
       const turns = Array.isArray(raw.turns) ? raw.turns.filter(isRecord) : []

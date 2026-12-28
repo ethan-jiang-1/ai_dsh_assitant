@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   addDreamSuppression,
   appendDreamJournal,
+  applyConflictClaim,
   applyInverseLinePatch,
   applyMemoryOperation,
   buildDreamReconciliationPrompt,
@@ -471,6 +472,146 @@ describe('D1: pure core DREAM contract, dual-bucket retention & line-level undo'
     expect(validated.memoryOps).toHaveLength(1)
     expect(validated.memoryOps[0]?.bullet).toBe('客户演示一律附带数据来源页码')
     expect(validated.memoryOps[0]?.attention).toBe('optional')
+  })
+
+  it('instructs rewrite+contradicts for conflicts and freezes them without degradation', () => {
+    const userMd = '- **周报节奏**：每周一上午发周报\n'
+    const sharedMd = '- **周报节奏**：每周五下午发周报\n'
+    const prompt = buildDreamReconciliationPrompt({
+      userMd,
+      sharedMd,
+      primarySeatDisplayName: 'Chief',
+      primarySeatMemoryMd: '',
+      cleanProposals: [],
+    })
+    expect(prompt).toContain('DO NOT use `delete`')
+    expect(prompt).toContain('operation: "rewrite"')
+    expect(prompt).toContain('`contradicts`')
+
+    const validated = validateDreamModelOutput({
+      rawOutput: JSON.stringify({
+        operations: [
+          {
+            targetFile: 'USER.md',
+            operation: 'rewrite',
+            bullet: '**周报节奏**：每周五下午发周报',
+            targetLines: ['- **周报节奏**：每周一上午发周报'],
+            evidence: ['每周一上午发周报', '每周五下午发周报'],
+            reason: '两处周报发送时间直接矛盾，交主理人裁决',
+            contradicts: '- **周报节奏**：每周一上午发周报',
+          },
+        ],
+      }),
+      userMd,
+      sharedMd,
+      primarySeatMemoryMd: '',
+      cleanProposals: [],
+      suppressions: [],
+      runId: 'dream-conflict-rule6',
+      nowIso: '2026-12-28T00:00:00.000Z',
+    })
+
+    expect(validated.validJson).toBe(true)
+    expect(validated.degraded).toBe(false)
+    expect(validated.droppedCount).toBe(0)
+    expect(validated.memoryOps).toHaveLength(0)
+    expect(validated.conflicts).toHaveLength(1)
+    expect(validated.conflicts[0]?.existingClaim).toBe('- **周报节奏**：每周一上午发周报')
+    expect(validated.conflicts[0]?.proposedClaim).not.toContain('[delete]')
+    expect(validated.conflicts[0]?.proposedClaim).toContain('每周五下午发周报')
+  })
+
+  it('normalizes bullet-marker mismatch on contradicts for clean replacement and rejects delete or mismatched targetLines', () => {
+    const userMd = '- **周报节奏**：每周一上午发周报\n- **开会时间**：每周三下午\n'
+    const markerMismatch = validateDreamModelOutput({
+      rawOutput: JSON.stringify({
+        operations: [
+          {
+            targetFile: 'USER.md',
+            operation: 'rewrite',
+            bullet: '**周报节奏**：每周五下午发周报',
+            targetLines: ['- **周报节奏**：每周一上午发周报'],
+            evidence: ['每周一上午发周报'],
+            reason: 'bullet marker drift should resolve to exact disk line',
+            contradicts: '* **周报节奏**：每周一上午发周报',
+          },
+        ],
+      }),
+      userMd,
+      sharedMd: '',
+      primarySeatMemoryMd: '',
+      cleanProposals: [],
+      suppressions: [],
+      runId: 'dream-conflict-marker',
+      nowIso: '2026-12-28T00:00:00.000Z',
+    })
+    expect(markerMismatch.degraded).toBe(false)
+    expect(markerMismatch.conflicts).toHaveLength(1)
+    expect(markerMismatch.conflicts[0]?.existingClaim).toBe('- **周报节奏**：每周一上午发周报')
+
+    const applied = applyConflictClaim({
+      currentText: userMd,
+      existingClaim: markerMismatch.conflicts[0]!.existingClaim,
+      proposedClaim: markerMismatch.conflicts[0]!.proposedClaim,
+      fileLabel: 'USER.md',
+    })
+    expect(applied.ok).toBe(true)
+    if (applied.ok) {
+      expect(applied.replacedLine).toBe('- **周报节奏**：每周一上午发周报')
+      expect(applied.nextText).not.toContain('每周一上午发周报')
+      expect(applied.nextText).toContain('每周五下午发周报')
+    }
+
+    const mismatchedTarget = validateDreamModelOutput({
+      rawOutput: JSON.stringify({
+        operations: [
+          {
+            targetFile: 'USER.md',
+            operation: 'rewrite',
+            bullet: '**周报节奏**：每周五下午发周报',
+            targetLines: ['- **开会时间**：每周三下午'],
+            evidence: ['每周一上午发周报'],
+            reason: 'contradicts must match targetLines',
+            contradicts: '- **周报节奏**：每周一上午发周报',
+          },
+        ],
+      }),
+      userMd,
+      sharedMd: '',
+      primarySeatMemoryMd: '',
+      cleanProposals: [],
+      suppressions: [],
+      runId: 'dream-conflict-mismatch',
+      nowIso: '2026-12-28T00:00:00.000Z',
+    })
+    expect(mismatchedTarget.degraded).toBe(true)
+    expect(mismatchedTarget.droppedCount).toBe(1)
+    expect(mismatchedTarget.conflicts).toHaveLength(0)
+
+    const deleteWithContradicts = validateDreamModelOutput({
+      rawOutput: JSON.stringify({
+        operations: [
+          {
+            targetFile: 'USER.md',
+            operation: 'delete',
+            targetLines: ['- **周报节奏**：每周一上午发周报'],
+            evidence: ['每周一上午发周报'],
+            reason: 'delete cannot carry contradicts',
+            contradicts: '- **周报节奏**：每周一上午发周报',
+          },
+        ],
+      }),
+      userMd,
+      sharedMd: '',
+      primarySeatMemoryMd: '',
+      cleanProposals: [],
+      suppressions: [],
+      runId: 'dream-conflict-delete',
+      nowIso: '2026-12-28T00:00:00.000Z',
+    })
+    expect(deleteWithContradicts.degraded).toBe(true)
+    expect(deleteWithContradicts.droppedCount).toBe(1)
+    expect(deleteWithContradicts.conflicts).toHaveLength(0)
   })
 
   it('detects corrupt state.json without overwriting memory and rebuilds state index cleanly from runs/ and applies/', () => {

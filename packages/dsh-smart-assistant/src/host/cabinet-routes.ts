@@ -21,7 +21,8 @@ import {
 import { handleDeliverable, handleSource } from './routes/deliverable-routes.ts'
 import { handleDream } from './routes/dream-routes.ts'
 import { handleGrowth } from './routes/growth-routes.ts'
-import { handleGetState, handlePostDesk, handlePostSeat, handleSeatDirect } from './routes/state-and-seat.ts'
+import { handlePostDesk, handlePostSeat, handleSeatDirect } from './routes/state-and-seat.ts'
+import { handleGetState } from './routes/state-route.ts'
 import { handleDispatch, handleInbox, handleMatter, handleRoutine, handleTurnIntent } from './routes/workflow-routes.ts'
 import type { CabinetHostService } from './service.ts'
 

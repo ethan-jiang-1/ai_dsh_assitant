@@ -154,7 +154,7 @@ dsh --profile assistant --dump-config
 2. **多事并行分流**：「同时帮我推进两件事：一是梳理华东竞品近期公开调价动态，二是核对本地 Q4 预算毛利。」
 3. **离线报表核验**：把 CSV / XLSX 放进 `<cabinetHome>/desk/inbox/`，交给财务与数据官执行确定性汇总与行号溯源核对。
 
-> **Headless / 升级 / 卸载**：请阅读随包自闭文档 [packages/dsh-smart-assistant/README.md](packages/dsh-smart-assistant/README.md) 与手动安装手册 [\_dist/安装手册.md](_dist/安装手册.md)（Headless profile 必须显式合入随包 `./headless.patch.yml`，否则宿主按 fail-closed 拒绝工具调用；卸载命令仅移除包，完整保留 `<dshHome>/cabinet/` 用户数据）。
+> **Headless / 升级 / 卸载**：请阅读随包自闭文档 [packages/dsh-smart-assistant/README.md](packages/dsh-smart-assistant/README.md) 与发布目录说明 [\_dist/README.md](_dist/README.md)（按需运行 `pnpm export-dist` 生成中文安装手册；Headless profile 必须显式合入随包 `./headless.patch.yml`，否则宿主按 fail-closed 拒绝工具调用；卸载命令仅移除包，完整保留 `<dshHome>/cabinet/` 用户数据）。
 
 ---
 
@@ -230,7 +230,7 @@ pnpm check:ci     # CI 阻塞地板（与 .github/workflows/ci.yml 同一份清�
 - 文档总路由地图：[docs/README.md](docs/README.md)
 - V2 架构总览：[docs/architecture.md](docs/architecture.md)
 - 决策理由、备选与负知识：[notes/README.md](notes/README.md) · [已否决路线](notes/rejected/AGENTS.md) · [V1 切代复盘](notes/rejected/architecture/2026-11-27-v1-pivot.md)
-- 随包发行说明与安装手册：[packages/dsh-smart-assistant/README.md](packages/dsh-smart-assistant/README.md) · [\_dist/安装手册.md](_dist/安装手册.md)
+- 随包发行说明与导出目录：[packages/dsh-smart-assistant/README.md](packages/dsh-smart-assistant/README.md) · [\_dist/README.md](_dist/README.md)（安装手册由 `pnpm export-dist` 按需生成）
 
 ---
 

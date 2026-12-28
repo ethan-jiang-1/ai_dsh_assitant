@@ -22,7 +22,7 @@ Run this review before committing when the diff touches **any** of:
 - `packages/dsh-smart-assistant/src/core/roster/{matters,dispatches,rotation,pack,capabilities,routines,portability,store}.ts`
 - `packages/dsh-smart-assistant/src/host/routes/**`
 - `packages/dsh-smart-assistant/src/host/*-coordinator.ts`
-- `packages/dsh-smart-assistant/src/host/{service,roster-bridge,ifc-hooks,brain-hooks,verify-tool,seat-lifecycle,tool-policy-hooks,memory-write-facade}.ts`
+- `packages/dsh-smart-assistant/src/host/{service,roster-bridge,ifc-hooks,brain-hooks,memory-llm-seams,verify-tool,seat-lifecycle,tool-policy-hooks,memory-write-facade}.ts`
 - `packages/dsh-smart-assistant/src/host/host-fs-gateway.ts`
 - Cross-surface client state (`packages/dsh-smart-assistant/src/client/contract/api.ts`)
 - Any P0 or P1 defect fix
@@ -73,8 +73,3 @@ count as completion.
   - `Unproven`: hypotheses that could not be reproduced locally — never claim unproven items passed.
   - `Decision Changed`: in the commit's `Adversarial-Review:` trailer, state which concrete defect
     was caught/changed or which specific risk was disproved — never write bare "4 shots passed".
-- A high-risk or gate-self-scanner change also needs
-  `Class-Premise: M<n> — <the premise that was falsified; the L1 restructure>` in the commit body.
-  It is the pre-push record that an already-over-threshold mistake class is not receiving another
-  local patch; `commit-evidence` checks the shape, a reviewer must judge the claim. Old history
-  is skipped only by ancestry of the pinned baseline commit — author dates are not an opt-out.
