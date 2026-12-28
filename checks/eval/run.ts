@@ -451,6 +451,17 @@ async function main(): Promise<void> {
   }
   const repeatBySuite = new Map(suites.map(s => [String(s.id), Number(s.repeat)]))
 
+  const caseFilter = opts.caseId === undefined
+    ? undefined
+    : opts.caseId.split(',').map(id => id.trim()).filter(id => id !== '')
+  if (caseFilter !== undefined && caseFilter.length > 0) {
+    const knownCaseIds = new Set(allCases.map(c => String(c.id)))
+    const unknownCaseIds = caseFilter.filter(id => !knownCaseIds.has(id))
+    if (unknownCaseIds.length > 0) {
+      console.error(`evals: unknown --case id(s): ${unknownCaseIds.join(', ')}`)
+      process.exit(1)
+    }
+  }
   const selectedCases: Array<Record<string, unknown>> = []
   const notTested: NotTestedCaseRecord[] = []
   for (const c of allCases) {
@@ -458,7 +469,7 @@ async function main(): Promise<void> {
       notTested.push({ caseId: String(c.id), suite: String(c.suite), reason: `filtered_out:suite!=${opts.suite}` })
       continue
     }
-    if (opts.caseId && String(c.id) !== opts.caseId) {
+    if (caseFilter !== undefined && caseFilter.length > 0 && !caseFilter.includes(String(c.id))) {
       notTested.push({ caseId: String(c.id), suite: String(c.suite), reason: `filtered_out:case!=${opts.caseId}` })
       continue
     }

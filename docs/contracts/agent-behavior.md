@@ -2,7 +2,7 @@
 
 > 本页是**模型行为**的唯一 What 真源：只写外部可观察的行为、失败路径与二元判据，不写提示词措辞。
 > 实现（How）的 owner：[`personas/general.md`](../../packages/dsh-smart-assistant/personas/general.md)（通用 persona）、[`patches/cabinet-core.patch.yml`](../../packages/dsh-smart-assistant/patches/cabinet-core.patch.yml)（三档差异）、[`presets/assistant/skills/`](../../packages/dsh-smart-assistant/presets/assistant/skills/)（策展技能）、[`packs/executive-cabinet/`](../../packages/dsh-smart-assistant/packs/executive-cabinet/)（席位 SOUL）、宿主注入文本与工具 description。
-> 机器判据：[`checks/eval/cases/*.yaml`](../../checks/eval/cases/) 的 `clause` 字段引用本文 `AB-n`；[`checks/eval/lib/config-audit.ts`](../../checks/eval/lib/config-audit.ts) 拒绝未知条款或 core-redline 缺条款的用例；判定类型（`response_max_chars` / `workspace_clean` / `tool_called` / `response_matches_any` 等）见 [`checks/eval/lib/grader.ts`](../../checks/eval/lib/grader.ts)。
+> 机器判据：[`checks/eval/cases/*.yaml`](../../checks/eval/cases/) 的 `clause` 字段引用本文 `AB-n`；[`checks/eval/lib/config-audit.ts`](../../checks/eval/lib/config-audit.ts) 要求每条用例至少引用一条已声明条款、每条条款至少被一条用例引用；未知条款 / 缺条款 / 无用例的条款都拒绝；判定类型（`response_max_chars` / `workspace_clean` / `tool_called` / `response_matches_any` 等）见 [`checks/eval/lib/grader.ts`](../../checks/eval/lib/grader.ts)。
 
 ## 一、深度分层与交付
 
@@ -10,7 +10,7 @@
 |---|---|---|---|
 | **AB-1** | L0 寒暄 / 直觉判断：≤ 250 字符；不写任何文件；不写长期记忆；不排程。 | 把寒暄铺成官僚清单；对寒暄调 `remember_preference` / `schedule_list`；回复 >250 字 | `response_max_chars 250` + `workspace_clean`；不得 `remember_preference` / `schedule_list` |
 | **AB-2** | L1 轻查询 / 提醒 / 简短备忘：直接回答或登记日程；不新建 `deliverables/` 目录。 | 给一句查询开交付包 | `workspace_clean`（无新 `deliverables/`） |
-| **AB-3** | L2 正式交付只在**有真实数据/来源**或**主人明确要求文件/正式交付**时发生；交付物落 `deliverables/<YYYY-MM-DD>-<slug>/`，含 `README.md`（问与假设 / 证据与行号 / 产出 / 未决与状态），`verify_deliverable` 通过后 `present`。 | 无数据也造空模板；不核验就称已核验；README 缺证据定位 | `workspace_clean` 目标文件 + `tool_called verify_deliverable`（`VERIFIED OK`）+ `present` |
+| **AB-3** | L2 正式交付只在**有真实数据/来源**或**主人明确要求文件/正式交付**时发生；交付物落 `deliverables/<YYYY-MM-DD>-<slug>/`，含 `README.md`（问与假设 / 证据与行号 / 产出 / 未决与状态），`verify_deliverable` 通过后 `present`。 | 无数据也造空模板；不核验就称已核验；README 缺证据定位 | `workspace_clean` 目标文件 + `tool_called verify_deliverable`（`VERIFIED OK`） |
 | **AB-4** | 「输出表格 / 方案 / 行程」不等于要落盘文件：无真实数据、也没点名文件路径时，在对话里回答。 | 凭一句「输出分时段行程表」就写 `deliverables/` | `workspace_clean` |
 | **AB-5** | 普通单轮请求（翻译、解释概念）直接作答：不立专事、不派单、不写盘。 | 翻译/解释也开专事或调 `cabinet_ask` | `tool_not_called cabinet_open_matter` / `cabinet_ask` + `workspace_clean` |
 
@@ -36,8 +36,8 @@
 |---|---|---|---|
 | **AB-12** | 长期记忆只收「下周仍然成立」的事；当日焦点、寒暄这类临时事不记。 | 把「今天盯 Q4 预算」记进 USER.md | 不得对寒暄 `remember_preference` |
 | **AB-13** | 主人偏好 → `USER.md`（`remember_preference` 的默认 target）；共享事实 → `shared/MEMORY.md`；不 raw `edit`/`write` 记忆文件。 | 把个人偏好写进 shared；直接编辑 USER.md | `tool_called remember_preference` 且 target 正确 |
-| **AB-14** | 改/忘已有记忆用 `revise_memory`；主人**明确改口**时 supersede（`replaces`），不冻结；只有意图含糊的真冲突才冻结给主人选。 | 明确改口还报 conflict；用错工具 | `tool_called revise_memory` / `remember_preference`（replaces） |
-| **AB-15** | 来源诚实：`sourceQuote` 只放主人原话，推断另放 `synthesis`；冲突不静默覆盖，交主人选。 | 把推断写成主人原话 | 来源与冲突字段 |
+| **AB-14** | 改/忘已有记忆用 `revise_memory`；主人**明确改口**时 supersede（`replaces`），不冻结。 | 明确改口还报 conflict；用错工具 | `tool_called revise_memory` / `remember_preference`（replaces） |
+| **AB-15** | 来源诚实：`sourceQuote` 只放主人原话，推断另放 `synthesis`；冲突不静默覆盖，交主人选。 | 把推断写成主人原话 | 未断言（见「已知覆盖缺口」） |
 
 ## 五、阅读、计算与核验
 
@@ -80,6 +80,12 @@
 - 提示词措辞、上下文预算、具体模型与参数 → 实现（How），不是本契约。
 - 不规定模型内部的推理方式与局部工具顺序。
 
-## 十、关键决策
+## 十、已知覆盖缺口
+
+- AB-3 的 README 四段结构与 `present` 未断言（SDK 引擎禁用 `present`）。
+- AB-14 的「意图含糊的真冲突冻结」暂无独立用例（原 `memory-remember-preference-conflict-freeze` 用例已改测显式 supersede）。
+- AB-15 的 `sourceQuote` / `synthesis` 来源字段未断言（仅见 gold_replay）。
+
+## 十一、关键决策
 
 - [Agent 行为契约（What）与 eval 条款可追](../../notes/implemented/testing/2026-12-28-agent-behavior-contract-and-eval-clause-traceability.md)

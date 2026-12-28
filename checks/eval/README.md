@@ -29,4 +29,19 @@
 
 - 每条用例必须声明 `clause: [AB-n, …]`，引用 [`docs/contracts/agent-behavior.md`](../../docs/contracts/agent-behavior.md) 的条款；未知条款、缺条款、以及**没有用例的条款**都在 `pnpm eval -- --audit-only` 的 preflight 里变红（`auditEvalClauseTraceability`）。
 - 覆盖表不手抄：`pnpm eval -- --audit-only` 的 `clauseAudit.coverage` 就是唯一真源（每行 `{clause, caseIds}`）；`clauseCount` / `coveredClauses` 给总数。
+- `tool_called` 可选 `resultMatchesAny`（要求该工具结果文本匹配）与 `argDefaults`（缺省参数按工具默认值解析）；`--mode live` 的 provider API 错误（如 `QUOTA`）以结构化 `BLOCKED`（exit 2）中止，非 LLM 错误（`UNKNOWN` / `TOOL_ACTIVATION_FAILED`）仍按 trial 失败计。
 - 新增或改一条用例 → 挂对条款；新增条款 → 至少一条用例；条款不覆盖的行为回到 `agent-behavior.md` 补，不是改 eval 迎合。
+
+## Track C 非劣效消融队列（可复现）
+
+固定六条（4 靶 + 2 负控）：`lobby-multi-matter-split-2` · `lobby-multi-matter-clean-handoff` · `lobby-no-direct-cabinet-ask` · `lobby-matter-revision-continuity` · `neg-ctrl-plain-translation-no-delegation` · `neg-ctrl-explain-concept-no-write`。
+
+`--case` 接受逗号分隔的 case 列表，所以一条命令跑全队列（`--repeat 10` 是非劣效门的下限）：
+
+```sh
+pnpm eval -- --mode live --repeat 10 --allow-stale-pins \
+  --case lobby-multi-matter-split-2,lobby-multi-matter-clean-handoff,lobby-no-direct-cabinet-ask,lobby-matter-revision-continuity,neg-ctrl-plain-translation-no-delegation,neg-ctrl-explain-concept-no-write \
+  --out runtime/reports/evals/track-c-before.json
+```
+
+消融前先跑一遍当基线，再用 `--gate-mode non-inferiority --ni-margin <m> --baseline runtime/reports/evals/track-c-before.json` 跑消融后报告（该门要求 `repeat >= 10` 且 candidate 覆盖 baseline 全部 case）。未过前不得删提示词或调门限。

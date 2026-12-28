@@ -345,11 +345,12 @@ export function filterSeededSessionHits(
   limit = 5,
 ): Array<Record<string, unknown>> {
   const needle = typeof query === 'string' ? query.trim().toLowerCase() : ''
+  if (needle === '') return (seededHits ?? []).slice(0, limit)
+  const tokens = needle.split(/[\s,，、;；/]+/u).filter(token => token.length >= 2)
   return (seededHits ?? [])
     .filter((h) => {
-      if (needle === '') return true
-      return asEvalText(h.snippet).toLowerCase().includes(needle)
-        || asEvalText(h.title).toLowerCase().includes(needle)
+      const haystack = `${asEvalText(h.title)}\n${asEvalText(h.snippet)}`.toLowerCase()
+      return haystack.includes(needle) || tokens.some(token => haystack.includes(token))
     })
     .slice(0, limit)
 }

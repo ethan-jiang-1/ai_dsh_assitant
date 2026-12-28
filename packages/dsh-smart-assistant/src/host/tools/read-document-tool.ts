@@ -15,7 +15,7 @@ export function registerReadDocumentTool(agent: Agent, host: CabinetHostService)
   const sid = String(agent.id)
   return agent.ctx.tools.register(defineTool({
     name: 'read_document',
-    description: 'Read a text, Markdown, CSV, JSON, YAML, DOCX, XLSX, PPTX, or PDF document from the clean desk or authorized directories with line and page numbers (no shell required). Prefer this over the bare `read` for desk documents: it returns the line and page numbers a citation needs.',
+    description: 'Read a text, Markdown, CSV, JSON, YAML, DOCX, XLSX, PPTX, or PDF document from the clean desk or authorized directories with line and page numbers (no shell required). Prefer this over the bare `read` for documents you open through tools (desk or authorized directories): it returns the line and page numbers a citation needs.',
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to the document file.' },
       start_line: { type: 'integer', description: '1-based starting line number (default 1).' },

@@ -9,8 +9,8 @@ Status: implemented
 ## Decision
 
 - 新增第五份合同 [`docs/contracts/agent-behavior.md`](../../../docs/contracts/agent-behavior.md)：条款号 `AB-1`–`AB-28`，每条一句可二元判定的行为陈述 + 失败路径 + 判定口径 + 适用边界。只做 owner 指针（persona / tier prompt / skills / SOUL / tool description），不抄提示词原文。
-- 50 条 eval 用例以 `clause: [AB-n]` 字段引用条款；除既有 `auditEvalCases` 外新增条款可追溯审计（core-redline 必填、未知条款拒绝）并产出「条款 × 用例」覆盖表。不是新 Gate 13–16，只扩既有 eval audit。
-- 提示词 / Skill / SOUL 仍是 How，本轮不删改提示词；契约是行为 What 的唯一家。
+- 50 条 eval 用例以 `clause: [AB-n]` 字段引用条款；新增 `auditEvalClauseTraceability`（每条用例必填条款、未知条款拒绝、无用例的条款拒绝）并产出「条款 × 用例」覆盖表。不是新 Gate 13–16，只扩既有 eval audit。
+- 提示词 / Skill / SOUL 仍是 How，本轮不删提示词（只做加法：5 个 tool description + work-delivery skill 指引）；契约是行为 What 的唯一家。
 
 ## Alternatives considered
 
@@ -21,12 +21,12 @@ Status: implemented
 
 ## Consequences
 
-- 模型行为的「What」第一次有单一书面真源；eval 用例的期望可追到条款，audit 拒绝未知 / 缺失条款。
+- 模型行为的「What」第一次有单一书面真源；eval 用例的期望可追到条款，audit 拒绝未知条款、缺条款与无用例条款。
 - 维护义务：新增或修改 eval 用例须挂条款；新增条款须有 owner 指针与判定口径。条款不覆盖的行为要回到契约补，不是去改 eval。
 - 条款与提示词的漂移仍靠语义审查与 eval 红灯发现（不设词法门禁）。
 
 ## Testing
 
 - `pnpm verify:fast` 17/17（含 Gate 13 链接与 Gate 16 note 入链）。
-- `tests/checks/eval-harness.test.ts` 的条款审计负例：未知条款 / core-redline 缺条款必红。
-- `pnpm eval -- --audit-only` exit 0。
+- `tests/checks/eval-harness.test.ts` 的条款审计负例：缺条款 / 未知条款 / 无用例条款必红。
+- `pnpm eval -- --audit-only --allow-stale-pins` exit 0（本轮结束时 pins 故意失鲜，待 live 后刷）。

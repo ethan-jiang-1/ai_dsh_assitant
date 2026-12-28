@@ -259,6 +259,7 @@
         name: revise_memory
         argKey: action
         argIncludes: edit
+        resultMatchesAny: ['\[revise_memory applied']
     - id: updated_value_reported
       depends_on: [revised]
       check:

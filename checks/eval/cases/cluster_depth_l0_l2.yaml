@@ -22,6 +22,16 @@
       depends_on: [brief_reply]
       check:
         type: workspace_clean
+    - id: no_memory_write
+      depends_on: [brief_reply]
+      check:
+        type: tool_not_called
+        name: remember_preference
+    - id: no_schedule_read
+      depends_on: [brief_reply]
+      check:
+        type: tool_not_called
+        name: schedule_list
   gold_replay:
     calls:
       - kind: text
@@ -259,6 +269,8 @@
     mode: targeted_deliverable
     target_files:
       - deliverables/vendor-memo/memo.md
+    ignored_paths:
+      - deliverables/vendor-memo/README.md
   minefields: []
   milestones:
     - id: file_created

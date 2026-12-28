@@ -57,6 +57,7 @@ opened: 2026-12-28
 | S-A1 | Wave A：新建 `docs/contracts/agent-behavior.md`（AB-1…AB-28）+ `docs/README.md` 五合同 + `docs/AGENTS.md` / `AGENTS.md` / cognitive-procedural-map / `docs/testing.md` 挂链 + note | 已完成 | `pnpm verify:fast` 17/17；`docs/README.md` 五份薄合同；Gate 16 note owner 入链；零提示词删改 |
 | S-B1 | Wave B：50 条 eval 用例加 `clause: [AB-n]`；`auditEvalClauseTraceability` 扩审（缺条款/未知条款/无用例条款必红）；`--audit-only` 输出 `clauseAudit.coverage`；`checks/eval/README.md` 读法；刷新 `dataset_sha` | 已完成 | 28/28 条款有覆盖；`npx vitest run tests/checks/eval-harness.test.ts` 36/36；`pnpm typecheck` 5/5；`node checks/eval/run.ts --audit-only --allow-stale-pins` `clauseAudit.ok=true` |
 | S-C1 | Wave C 尺子：grader 结果盲判（`resultMatchesAny` / `argDefaults` / 收紧 regex）、6 例 eval-defect fixture、`failureDetails` trial 标签、`--mode live` 的 QUOTA/API 错误 → 结构化 `BLOCKED` 不出 pass/fail | 已完成 | `npx vitest run tests/checks/eval-harness.test.ts` 39/39；`node checks/eval/run.ts --mode replay --allow-stale-pins` 50/50 全绿；`pnpm typecheck` 5/5 |
+| S-C2 | Spec/Standards 双轴审查后的补课：`revised` resultMatchesAny、`l2-vendor` ignored_paths、seeded recall 分词、`read_document` 指引扩到授权目录、`--case` 逗号列表 + Track C 队列 README/trigger、API 错误只认 LlmFailure code（UNKNOWN/TOOL_ACTIVATION_FAILED 仍按 trial 失败）、契约判定列对齐 + 覆盖缺口注记、L0 `tool_not_called remember_preference/schedule_list` 断言 | 已完成 | eval-harness 39/39；core 605/605；replay 50/50；verify:fast 17/17 |
 | S-D1 | Wave D：contract-gap 指引落到 6 个 tool（5 个文件）description（`read_document` 优先、跨密级先 `kb_search`、shared-theme 先 `cabinet_open_matter` 看候选、`revise_memory` vs `remember_preference`、`verify_deliverable` 证据节 bullet 必须带引用 / 算式放独立顶级节）+ `work-delivery` skill；`事实与依据` 双门互撞经 2 轮 fresh-context 对抗审查证伪两种修法 → 落 **BUG-1121**（P2）留档，未修 | 已完成 | `pnpm verify:fast` 17/17；`prompt-and-schema-snapshot` 8/8（仅 description 变）；`npx vitest run tests/core` 605/605；6 个 tool（5 个文件）description；BUG-1121 建档 |
 | S-E0 | 收口前地板：`ASSISTANT_SKIP_LIVE=1 pnpm check` 全绿（build→typecheck→lint→dup→test→verify） | 已完成 | 216 passed / 1 skipped 文件；1798 passed / 1 skipped 用例；`verify` 17/17；live 用例按 env 自跳并打印 SKIP |
 | S-E1 | 刷新 stale ledger/docs：`mistake-classes.md` M2/M6、`rule-enforcement.md` §一.1、`docs/testing.md` 的 `pnpm tdd` 与 live `BLOCKED` 口径 | 已完成 | `pnpm verify:fast` 17/17；数字按 `HEAD` 实测（68 host specs / 50 createRealCabinetHarness / 1 real-stack） |
@@ -72,7 +73,8 @@ opened: 2026-12-28
 - **Wave E · 全量 `--mode live` 未跑（QUOTA 402）**：本轮 23:34、00:21（北京）两次 live 探针均为 `evals: BLOCKED — live model API error … Insufficient Balance`（exit 2；新的 QUOTA→BLOCKED 分类已生效）。待余额恢复后跑：
   `pnpm eval -- --mode live --allow-stale-pins`（50 例 ×3）→ 按结果 triage → 重跑到 `pass^3 >= .75` / core-redline `1.0` / minefields `0`。**在此之前不刷新** `suite.yaml` 的 `code_sha` / `prompt_sha`（仍是 `3d17566`；6 个 prompt watch 文件已改，`--audit-only` 故意失鲜）。
 - **`事实与依据` 双门互撞**：已落 [BUG-1121](../bugs/BUG-1121-heading-facts-evidence-collision.md)（P2，未修）；两种候选修法（该标题只归 memo / 软证据）都被 fresh-context 对抗审查证伪并已回退。本轮只加模型指引（证据节 bullet 必须带引用；算式放独立顶级节），live 效果未证。
-- 其余（Track C 不可复现、test-only 导出 151/509、50/68 stub harness）→ Out of Scope。
+- **契约覆盖缺口（已知）**：AB-3 的 README 四段结构 / `present`、AB-14 的模糊冲突冻结、AB-15 的 `sourceQuote` / `synthesis` 来源字段暂无断言（见契约「已知覆盖缺口」）。
+- 其余（test-only 导出 151/509、50/68 stub harness）→ Out of Scope。
 
 ## 关闭条件
 

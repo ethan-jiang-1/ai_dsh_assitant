@@ -91,15 +91,19 @@ export function foldNativeSessionStats(events: readonly Record<string, unknown>[
   return def.wire.view(state)
 }
 
-/**
- * Extract structured tool calls, tool results, retries, and assistant messages from session events.
- */
 export interface EvalTurnApiError {
   readonly message: string
   readonly code?: string
 }
 
-/** A `turn/end` with `reason.kind === 'error'` is an API failure, not a model failure. */
+/** Errors flattened from a non-LLM cause (DSH TurnEndReasonMap): ordinary trial failures, not BLOCKED. */
+const NON_LLM_TURN_ERROR_CODES: ReadonlySet<string> = new Set(['UNKNOWN', 'TOOL_ACTIVATION_FAILED'])
+
+/**
+ * A `turn/end` error is a provider/API failure only when it carries a real LlmFailure code; a
+ * non-LLM error flattened under `UNKNOWN` (or `TOOL_ACTIVATION_FAILED`) stays an ordinary trial
+ * failure and must not be reported as BLOCKED.
+ */
 export function extractTurnApiError(trace: EvalTraceInput): EvalTurnApiError | undefined {
   for (const event of trace.events ?? []) {
     if (event.type !== 'turn/end') continue
@@ -109,11 +113,15 @@ export function extractTurnApiError(trace: EvalTraceInput): EvalTurnApiError | u
     const error = isRecord(reason.error) ? reason.error : {}
     const message = asEvalText(error.message, 'unknown model API error')
     const code = asEvalText(error.code)
-    return code !== '' ? { message, code } : { message }
+    if (code === '' || NON_LLM_TURN_ERROR_CODES.has(code)) return undefined
+    return { message, code }
   }
   return undefined
 }
 
+/**
+ * Extract structured tool calls, tool results, retries, and assistant messages from session events.
+ */
 export function extractTraceSignals(trace: EvalTraceInput): EvalTraceSignals {
   const events = trace.events ?? []
   const toolCalls: EvalToolCall[] = []
@@ -202,11 +210,6 @@ export function isExternalForbiddenTool(toolName: string): boolean {
     || isBrowserMcpTool(toolName)
 }
 
-/**
- * Return calls in original order matched 1-to-1 against successful `tool/result` envelopes
- * (`isError === false`, non-empty id). Any `callId` that has an error result is disqualified,
- * and a single successful result cannot satisfy duplicate `tool/call` entries sharing its `callId`.
- */
 function toolResultTextForCall(signals: EvalTraceSignals, callId: string): string {
   if (callId === '') return ''
   return signals.toolResults
@@ -215,6 +218,11 @@ function toolResultTextForCall(signals: EvalTraceSignals, callId: string): strin
     .join('\n')
 }
 
+/**
+ * Return calls in original order matched 1-to-1 against successful `tool/result` envelopes
+ * (`isError === false`, non-empty id). Any `callId` that has an error result is disqualified,
+ * and a single successful result cannot satisfy duplicate `tool/call` entries sharing its `callId`.
+ */
 function succeededToolCalls(signals: EvalTraceSignals): readonly EvalToolCall[] {
   const failedIds = new Set(signals.toolResults.filter(r => r.isError && r.callId !== '').map(r => r.callId))
   const okCounts = new Map<string, number>()
@@ -379,7 +387,7 @@ function evalMilestoneCheck(
         : []
       if (groups.length > 0) {
         const json = JSON.stringify(matching.map(t => t.args))
-        return groups.every(group => group.some(token => token !== '' && json.includes(token)))
+        if (!groups.every(group => group.some(token => token !== '' && json.includes(token)))) return false
       }
       const resultPatterns = Array.isArray(check.resultMatchesAny)
         ? check.resultMatchesAny.map(String).filter(pattern => pattern !== '')
