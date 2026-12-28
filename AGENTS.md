@@ -8,7 +8,7 @@
 `dsh-smart-assistant`（`0.5.0`）是运行在 DSH 上的可配桌面幕僚团插件：零 `@deepseek-ai/*` 依赖纯核住 [`src/core/`](packages/dsh-smart-assistant/src/core/)，极薄适配层拆为通用 `cabinet-host` 与 Web 专有 `cabinet-roster`（保留原生 `ui-sidebar`），默认 4 席蓝图仅住 [`packs/executive-cabinet/`](packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml)。
 
 1. **读架构与地图**：[`docs/architecture.md`](docs/architecture.md) · [`docs/README.md`](docs/README.md) · [`GLOSSARY.md`](GLOSSARY.md)
-2. **改代码先认 owner**：[`packages/README.md`](packages/README.md) · [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md) · 四份合同（[`product.md`](docs/contracts/product.md) · [`presets.md`](docs/contracts/presets.md) · [`security.md`](docs/contracts/security.md) · [`data-model.md`](docs/contracts/data-model.md)）
+2. **改代码先认 owner**：[`packages/README.md`](packages/README.md) · [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md) · 五份合同（[`product.md`](docs/contracts/product.md) · [`presets.md`](docs/contracts/presets.md) · [`security.md`](docs/contracts/security.md) · [`data-model.md`](docs/contracts/data-model.md) · [`agent-behavior.md`](docs/contracts/agent-behavior.md)）
 3. **验证与审查**：按 [`docs/testing.md`](docs/testing.md) 选证据（收尾 `pnpm check`）；审查期读 [`CODING_STANDARDS.md`](CODING_STANDARDS.md)。通用流程按下方「全局技能桥」直调 Matt Pocock 技能，仓内 [`.agents/skills/`](.agents/skills/) 仅管本仓专有运维与高危 4 枪 [`commit-adversarial-review`](.agents/skills/commit-adversarial-review/SKILL.md)。
 
 **排除边界**：不读 `runtime/`、`packages/dsh-smart-assistant/lib/` 与 `_backlog/_archive/`；`vendor/dsh/` 仅按需查具体符号，不通读整棵子模块树。

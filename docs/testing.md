@@ -29,7 +29,7 @@
 3. **AI 三层确定性切分（每层只认自己的门）**
    - **Layer 1 · 确定性逻辑**（纯核、解析、Schema、状态机、Lite-IFC、核验）→ Seam-First TDD（`tests/core/`、`tests/host/`、`tests/composition/`）+ `pnpm verify` 静态门禁（0 LLM，PR 必跑）。
    - **Layer 2 · 编排接线**（插件装载、工具注册、路由与 RMW `409`、真壳槽位、多轮不动点转录、冻结浏览器旅程 J1–J12 与 `walk:dirty` 脏态几何不变量）→ `RealCabinetHarness` / `dsh-llm-replay` / `cdp:journeys` / `walk:dirty`（0 LLM，PR 必跑；**只证明接线与壳层不断链，绝不替代模型行为验收**）。
-   - **Layer 3 · 模型概率行为**（路由/分流、工具选择、记忆巩固、DREAM 整理、技能提案）→ 封装在 SDK 风格具名 LLM Seam 远侧，走 [`checks/eval/`](../checks/eval/README.md) Opt-in 行为评测。修改提示词、技能、路由、记忆巩固或 DREAM 时，**必须交付真模型 `--mode live` 一手回归记录与 5 分钟人工抽验（[`checks/eval/human-sampling-checklist.md`](../checks/eval/human-sampling-checklist.md)）**；缺 Key 一律显式声明 `BLOCKED` 并交一键可跑命令由人实跑，**严禁用 `--mode replay` 或刷 `suite.yaml` pin 冒充通过**。
+   - **Layer 3 · 模型概率行为**（路由/分流、工具选择、记忆巩固、DREAM 整理、技能提案）→ 封装在 SDK 风格具名 LLM Seam 远侧，走 [`checks/eval/`](../checks/eval/README.md) Opt-in 行为评测。模型行为的 What 真源是 [`contracts/agent-behavior.md`](contracts/agent-behavior.md)（条款 `AB-n`，被 eval 用例 `clause` 引用）。修改提示词、技能、路由、记忆巩固或 DREAM 时，**必须交付真模型 `--mode live` 一手回归记录与 5 分钟人工抽验（[`checks/eval/human-sampling-checklist.md`](../checks/eval/human-sampling-checklist.md)）**；缺 Key 一律显式声明 `BLOCKED` 并交一键可跑命令由人实跑，**严禁用 `--mode replay` 或刷 `suite.yaml` pin 冒充通过**。
 
 4. **生产 Agent 评测硬底盘（防尺子撒谎）**
    - **先测尺子再测模型**：No-op 必 FAIL、金解必 PASS；每条 `(case, trial)` 物理隔离 `DSH_HOME` 与工作区，关闭缓存，钉死 `model_id` / `code_sha` / `prompt_sha` / `dataset_sha`。

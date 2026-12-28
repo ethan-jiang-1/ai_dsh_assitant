@@ -1,0 +1,32 @@
+# Agent Note: Agent 行为契约（What）与 eval 条款可追
+
+Status: implemented
+
+## Problem
+
+`docs/contracts/` 有四份能力合同（product / presets / security / data-model），但没有一份写**模型行为**应当怎样。深度分层、反问卷、专事路由、记忆取舍、`read_document` 优先这些「What」只活在提示词文本（`personas/general.md`、`presets/assistant/skills/*`、SOUL、工具 description）与 `checks/eval/cases/*.yaml` 两处会各自漂移的地方；50 条 eval 没有一条能追到书面条款。第二轮 live acceptance 红灯（`pass^3 0.700` / core-redline `0.725` / minefields `3`）的 15 例失败逐例读 transcript 后：6 例是 eval 自己写错、4 例是契约没写、4 例是模型失手、1 例是真产品缺陷；11/15 其实把事做对了，被机械判据判死。提示词彼此至少 5 处矛盾（记忆改 vs 记、显式改口 vs 冲突冻结、真实数据→L2 落盘 vs 只读、反问卷 vs 先问、「约 250 字」vs 硬 250）——没有书面 What，就没有独立真值。
+
+## Decision
+
+- 新增第五份合同 [`docs/contracts/agent-behavior.md`](../../../docs/contracts/agent-behavior.md)：条款号 `AB-1`–`AB-28`，每条一句可二元判定的行为陈述 + 失败路径 + 判定口径 + 适用边界。只做 owner 指针（persona / tier prompt / skills / SOUL / tool description），不抄提示词原文。
+- 50 条 eval 用例以 `clause: [AB-n]` 字段引用条款；除既有 `auditEvalCases` 外新增条款可追溯审计（core-redline 必填、未知条款拒绝）并产出「条款 × 用例」覆盖表。不是新 Gate 13–16，只扩既有 eval audit。
+- 提示词 / Skill / SOUL 仍是 How，本轮不删改提示词；契约是行为 What 的唯一家。
+
+## Alternatives considered
+
+- **把行为条款塞进 `docs/contracts/product.md`**：产品合同已是 15.7KB 的 P0–P3 能力与 UI 文案，行为条款会被埋掉，也无法被 eval 逐条引用。
+- **直接把提示词当契约**：现状，正是它让 eval 期望与提示词互相矛盾时无从裁决。
+- **用中央 traceability 表**：多一处漂移源；就近 `clause` 字段更好维护。
+- **引入重型 eval 框架 / 新门禁**：已被 `notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md` 与 `docs/policy.md` §二.5 否决 / 冻结。
+
+## Consequences
+
+- 模型行为的「What」第一次有单一书面真源；eval 用例的期望可追到条款，audit 拒绝未知 / 缺失条款。
+- 维护义务：新增或修改 eval 用例须挂条款；新增条款须有 owner 指针与判定口径。条款不覆盖的行为要回到契约补，不是去改 eval。
+- 条款与提示词的漂移仍靠语义审查与 eval 红灯发现（不设词法门禁）。
+
+## Testing
+
+- `pnpm verify:fast` 17/17（含 Gate 13 链接与 Gate 16 note 入链）。
+- `tests/checks/eval-harness.test.ts` 的条款审计负例：未知条款 / core-redline 缺条款必红。
+- `pnpm eval -- --audit-only` exit 0。

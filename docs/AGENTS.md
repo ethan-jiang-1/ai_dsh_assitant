@@ -15,7 +15,7 @@
 | 子树 `AGENTS.md`（如 `packages/dsh-smart-assistant/` · `docs/` · `notes/` · `_backlog/`） | 这个子树的专属指令 | 根文件已经承担的全仓规则 |
 | [`packages/README.md`](../packages/README.md) 与包 `README.md` | 包目录地图、依赖方向与单包契约 | 全仓规则（→ 根 `AGENTS.md`）、决策理由（→ `notes/`） |
 | [`architecture.md`](architecture.md) | 有序地图：分层、组合、核心包、seam 与扩展点；改 `packages/` 前读它 | 逐包细节与契约（→ `packages/README.md` 与包 `README.md`）、决策理由（→ `notes/`）、实现状态标注 |
-| [`contracts/`](contracts/product.md) | 四份薄合同的现态权威 | 理由与备选（→ `notes/`）、验收流水 |
+| [`contracts/`](contracts/product.md) | 五份薄合同的现态权威 | 理由与备选（→ `notes/`）、验收流水 |
 | [`guides/`](guides/bootstrap.md) · [`reference/`](reference/commands.md) | 步骤型操作指南与查表参考 | 设计理由（→ `notes/`） |
 | [`policy.md`](policy.md) · [`testing.md`](testing.md) | 门禁清单与测试宪法：每条规则**只在这里**拥有完整定义 | 各契约对同一数字的第二次声明 |
 | [`notes/`](../notes/README.md) | Agent Note：为什么这样取舍、被什么击败、放弃了什么、必须验证什么 | 验收流水、提交元数据、切片编号、跑数（→ `_backlog` 收口卡与 `testing.md`） |

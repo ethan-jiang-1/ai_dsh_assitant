@@ -54,6 +54,7 @@ opened: 2026-12-28
 | 切片 | 内容 | 状态 | 证据 |
 |---|---|---|---|
 | S0 | 第三轮研究（4 篇）与立卡 | 已完成 | [研究题总览](../research/261228-what-and-eval-round3-behavior-contract/README.md) |
+| S-A1 | Wave A：新建 `docs/contracts/agent-behavior.md`（AB-1…AB-28）+ `docs/README.md` 五合同 + `docs/AGENTS.md` / `AGENTS.md` / cognitive-procedural-map / `docs/testing.md` 挂链 + note | 已完成 | `pnpm verify:fast` 17/17；`docs/README.md` 五份薄合同；Gate 16 note owner 入链；零提示词删改 |
 
 ## 已知与未决
 

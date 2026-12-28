@@ -2,6 +2,7 @@
 
 > 本页面向接手定制、排障或扩展的维护 Agent，一页讲清：**哪些部分靠声明式数据与提示词驱动（Cognitive），哪些部分靠确定性代码与 DSH 原生机制强制执行（Procedural），两者在哪些接缝点对接，以及「改什么 → 动哪里 → 怎么验」**。
 > 完整定制步骤见 [`docs/guides/customization.md`](../guides/customization.md)，L0–L4 五阶扩展与伴生插件实操见 [`docs/guides/companion-extension-cookbook.md`](../guides/companion-extension-cookbook.md)，源码派生全量表面查表见 [`docs/reference/customization-atlas.generated.md`](customization-atlas.generated.md)，三档物理隔离与上下文预算权威契约见 [`docs/contracts/presets.md`](../contracts/presets.md) 与 [`docs/contracts/security.md`](../contracts/security.md)，架构决策理由见 [显性蓝图与原生裁剪 Note](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md)。
+> 模型行为应达成的 What 见 [`contracts/agent-behavior.md`](../contracts/agent-behavior.md)；本页只讲数据面与组装面。
 
 ## 一、双平面分工：谁决定「想什么」，谁决定「能做什么」
 

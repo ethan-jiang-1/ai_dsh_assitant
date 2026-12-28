@@ -16,7 +16,7 @@
 > 2. **扫 [`notes/rejected/`](../notes/rejected/AGENTS.md) 与 `_backlog/triggers.md`**——快速核对全局已否决禁区与重启条件；
 > 3. **默认范围检索活跃 [`notes/`](../notes/README.md)**——仓根 `.rgignore` 自动排除 `notes/archived/` 与 `_backlog/_archive/`，历史考古再显式指定归档路径。
 
-## 二、4 份薄合同（`contracts/`）
+## 二、5 份薄合同（`contracts/`）
 
 | 合同 | 权威边界 |
 |---|---|
@@ -24,6 +24,7 @@
 | [contracts/presets.md](contracts/presets.md) | 三档能力预设（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）与可选外挂边界 |
 | [contracts/security.md](contracts/security.md) | 致命三要素拆散、Lite-IFC 同步守卫、5 条 DSH 跨版本护栏与反注入规则 |
 | [contracts/data-model.md](contracts/data-model.md) | `<cabinetHome>/` 与 `<deskDir>/` 文件脑布局、`cabinet.yaml` 名册、安全克隆与 6 步轮转协议 |
+| [contracts/agent-behavior.md](contracts/agent-behavior.md) | Agent 行为 What：深度分层、反问卷、专事路由、记忆、阅读/计算/核验、安全与能力边界（条款 `AB-n`，被 eval 用例 `clause` 引用） |
 
 ## 三、指南与参考（`guides/` · `reference/`）
 
