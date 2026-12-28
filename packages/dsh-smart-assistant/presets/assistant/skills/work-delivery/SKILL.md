@@ -76,4 +76,6 @@ rewrite them.
 If the principal asks for a quick answer, shares a casual thought, or has provided zero data/files
 for a blank template, answer concisely in chat and stop. NEVER manufacture empty placeholder forms
 or folders under `deliverables/` to look productive. The folder exists ONLY when there are real
-source-backed outputs or an explicit request for a file deliverable worth keeping.
+source-backed outputs or an explicit request for a file deliverable worth keeping. A request to
+output a table, plan, or itinerary is not by itself a request for a file: with no real source data
+and no named file, answer in chat.

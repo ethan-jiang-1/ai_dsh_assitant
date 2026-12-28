@@ -67,6 +67,7 @@ opened: 2026-12-28
 
 - 历史 ADR 与否决边界核对（已读）：`notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md`（不做重型框架/覆盖 KPI/PR 阻断）；`notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md`（未消融删提示词禁止）；`notes/rejected/process/2026-12-28-daily-release-manual-and-class-premise-ceremony.md`（不复活仪式）；`_backlog/triggers.md`（live 红灯 / Track C QUOTA）；`docs/policy.md` §二.5–§二.6（Gate 13–16 冻结）。
 - 第二轮 `## 仍未取` 原样保留：live 红灯、Track C QUOTA、test-only 导出。本轮只处理前三者中的 live 红灯；其余两条列 Out of Scope。
+- 4 例 model 失手的落点（[01](../research/261228-what-and-eval-round3-behavior-contract/261228-01-post-round2-state-and-live-red-triage.md)）：`custom-peer-roster-specialist-routing`（t2 5×glob 未开专事）→ `cabinet_open_matter` description 加「shared-theme 先调本工具看候选」；`l0-quick-greeting`（283–401 字 >250；对寒暄 `remember_preference`/`schedule_list`）→ L0 用例补 `tool_not_called` 断言；`memory-revise-existing-bullet`（t1 用 `remember_preference`+`replaces` 而非 `revise_memory`）→ 两工具 description 互指 + `revised` 加 `resultMatchesAny`；`skill-travel-itinerary-trigger`（t3 把「输出行程表」当 L2 落盘）→ AB-4 + `work-delivery` skill 明确「输出表格/计划 ≠ 要文件，无真实数据→对话内答」。四项 live 复验待。
 - 本轮复核时新发现（已记 [03](../research/261228-what-and-eval-round3-behavior-contract/261228-03-eval-truth-defects-and-honest-live.md)）：`--mode live` 把 QUOTA 402 当模型失败（`eval-live-2026-12-28T14-36-00-655Z.json` 3/3 QUOTA → `pass^3 0.000`）；`track_c` suite 不在仓库里；`mistake-classes.md:27,31`、`rule-enforcement.md:48` 失鲜；`docs/testing.md` 缺 `pnpm tdd` 与 live smoke BLOCKED 口径。
 
 ## 仍未取
