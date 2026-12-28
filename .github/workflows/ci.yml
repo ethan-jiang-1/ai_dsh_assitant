@@ -118,7 +118,7 @@ jobs:
 
       # The blocking floor is one command so local and CI cannot drift: `pnpm check:ci` prepares
       # vendor/dsh artifacts, asserts them, runs the full check (build + typecheck + lint + dup +
-      # Vitest incl. `gate-sampling.test.ts` which executes `probe:gates` + verify 17 gates/wiring),
+      # Vitest + `pnpm test:gate-sampling` which executes `probe:gates` + verify 17 gates/wiring),
       # sets up the isolated dev profile, runs the frozen journeys and dirty UX walk, then verifies
       # tarball parity plus clean-profile install/boot and upgrade/uninstall data preservation.
       # Bug-094 note: the frozen journeys used to sit behind continue-on-error while

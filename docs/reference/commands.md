@@ -18,19 +18,21 @@
 | `pnpm dup` | 检测 `packages` `checks` `tools` `probes` 的 TypeScript 精确克隆（经 `checks/verify/run-budgeted.ts` 以默认上限 `4` worker 与 `nice=10` 运行 `jscpd --config .jscpd.json`，可用 `ASSISTANT_TOOL_WORKERS` 覆写）；`tests/` 按 `.jscpd.json` 的 `ignore` 显式排除（夹具样板，实测纳入会产生 80 处克隆） |
 | `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 打包 `src/core` + Browser CJS 模块工厂 `__ModuleLoader__.load`） |
 | `pnpm clean` | 清除 `packages/dsh-smart-assistant/lib` |
-| `pnpm test` | `pnpm build` + Vitest 全量运行（默认 `max(1, min(2, floor(cores/2)))` = `2`，无条件传 `--maxWorkers` 并消毒 `VITEST_MAX_WORKERS`，幂等 `os.setPriority` 让路 `nice=10`；可用 `ASSISTANT_TEST_WORKERS` / `VITEST_MAX_WORKERS` / `ASSISTANT_TEST_NICE` 显式覆写） |
+| `pnpm test` | `pnpm build` + Vitest 默认全量运行（跳过 `defaultRun: false` 的 `gate-sampling` lane；默认 `max(1, min(2, floor(cores/2)))` = `2`，无条件传 `--maxWorkers` 并消毒 `VITEST_MAX_WORKERS`，幂等 `os.setPriority` 让路 `nice=10`；可用 `ASSISTANT_TEST_WORKERS` / `VITEST_MAX_WORKERS` / `ASSISTANT_TEST_NICE` 显式覆写） |
+| `pnpm tdd <filter>` | 极速红绿 TDD 单文件/筛选入口（裸 Node 24 启动 `checks/test/tdd.ts`，跳过 `pnpm build` 与全仓 AST/git 预检；纯零 DSH `tests/core/**` 规格走轻量 `vitest.core.config.ts`） |
 | `pnpm test:coverage` | `pnpm build` + Vitest 全量覆盖率报告 |
 | `pnpm test:spec` | 仅跑 `spec` lane（纯核、宿主、客户端与组合单测） |
 | `pnpm test:e2e` | 仅跑 `e2e` lane（裸 Node ESM 加载与运行时导出子进程校验） |
 | `node checks/test/run.ts --lane live` | 仅跑 `live` lane（真模型顾问冒烟；直读 DSH 原生 `runtime/harness-home/.credentials.yaml` / `$ASSISTANT_DSH_HOME` 或 `DEEPSEEK_API_KEY`，无凭据或 `ASSISTANT_SKIP_LIVE=1` 时自跳并打印 SKIP） |
 | `pnpm test:checks` | 仅跑 `checks` lane（V2 门禁负例 + bootstrap/release 纯逻辑） |
+| `pnpm test:gate-sampling` | 仅跑 `gate-sampling` lane（`tests/checks/gate-sampling.test.ts` 全量端到端 `probe:gates` 采样负控，纳入 `pnpm check:ci`） |
 | `node checks/test/run.ts --repeat 3 [--shuffle] <filters...>` | 显式 opt-in 的 flake 与顺序依赖诊断：连跑 N 次并输出 first-attempt、`pass^k`、flaky/always-failed 与缺报告轮次；`--shuffle` 透传 `--sequence.shuffle`；任一轮失败仍非零，默认 `pnpm test` 仍单跑且 retry=0。失败时保留 Vitest JSON 报告或崩溃兜底 `worker-crash-attempt-N.json`（CI 失败时上传 `vitest-failure-report` 与 `cdp-failure-evidence` artifact） |
 | `pnpm verify` | 跑全量 V2 精兵门禁（总表见 `docs/policy.md`） |
 | `pnpm verify:fast` | 跳过慢速重建门禁的快速校验 |
 | `pnpm verify-notes-archive` | 只读校验 `notes/archived/manifest.json` 封条；加 `--write` 先证明旧封条仍匹配再追加新文件哈希 |
-| `pnpm check` | 收尾地板：`build` → `typecheck` → `lint` → `dup` → 车道语法校验（`--list`） → 全量 Vitest（含 `gate-sampling.test.ts`） → `verify` |
+| `pnpm check` | 收尾地板：`build` → `typecheck` → `lint` → `dup` → 车道语法校验（`--list`） → 全量 Vitest（不含 `gate-sampling` lane） → `verify` |
 | `pnpm check:quick` | 便宜门禁预检：`build` → `typecheck` → `lint` → `dup` → `verify:fast` → 车道语法校验（`--list`）；不进 Vitest 全量，迭代中先跑它再进 `pnpm check` |
-| `pnpm check:ci` | CI 阻塞地板（与 `.github/workflows/ci.yml` 同一份清单，CI 只调它）：`prepare` → `vendor-artifacts` → `check` → `setup` → `cdp:journeys` → `walk:dirty` → `pack-parity` → `release-smoke` → `upgrade-smoke`。**不要把它命名为 `ci`**：`pnpm ci` 是 pnpm 内建的 `clean-install`，会静默跑成一次安装 |
+| `pnpm check:ci` | CI 阻塞地板（与 `.github/workflows/ci.yml` 同一份清单，CI 只调它）：`prepare` → `vendor-artifacts` → `check` → `test:gate-sampling` → `setup` → `cdp:journeys` → `walk:dirty` → `pack-parity` → `release-smoke` → `upgrade-smoke`。**不要把它命名为 `ci`**：`pnpm ci` 是 pnpm 内建的 `clean-install`，会静默跑成一次安装 |
 | `pnpm check:ui` | 前端改动的单条最小验证地板：`build` → `tests/client` spec → `verify:fast` → `cdp:journeys` → `walk:dirty` |
 | `pnpm e2e` | **最快 E2E 地板（~27s）**：`build` + `cdp:journeys` 的 12 条真浏览器冻结旅程（DOM + 磁盘 + 会话账本）。改动客户端后先跑这条 |
 | `pnpm e2e:full` | `pnpm check:ui` 的别名（~100s）：+ client spec 车道 + `verify:fast` + `walk:dirty` 6 视口几何。改布局/样式时跑 |

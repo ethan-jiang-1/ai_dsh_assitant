@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { installDefectConsoleGuard, takeDefectConsoleHits } from '../../checks/test/preload.ts'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  assignLane,
   assetDisciplineGrowthProblems,
   assetDisciplineProblems,
   isDefaultRepoRoot,
@@ -760,4 +761,105 @@ describe('asset discipline ratchet (test assets name invariants, not rounds or d
       { roundFiles: [], bugTitledTests: { 'tests/core/x.spec.ts': 2 } },
     )[0]).toContain('BUG-titled tests')
   })
+})
+
+describe('gate-sampling lane separation and fast pnpm tdd entry (S-B1)', () => {
+  const tddScript = join(repoRoot, 'checks', 'test', 'tdd.ts')
+
+  it('assigns tests/checks/gate-sampling.test.ts to gate-sampling via longest-owner match while leaving sibling checks intact', () => {
+    expect(assignLane('tests/checks/gate-sampling.test.ts').lane?.id).toBe('gate-sampling')
+    expect(assignLane('tests/checks/gate-sampling.test.ts').lane?.defaultRun).toBe(false)
+    expect(assignLane('tests/checks/v2-gates.test.ts').lane?.id).toBe('checks')
+  })
+
+  it('excludes defaultRun=false lanes on unfiltered runs while allowing explicit --lane, --all, or path filter', () => {
+    const ws = makeWorkspace()
+    mkdirSync(join(ws, 'tests', 'checks'), { recursive: true })
+    mkdirSync(join(ws, 'tests', 'core'), { recursive: true })
+    mkdirSync(join(ws, 'tests', 'e2e'), { recursive: true })
+    mkdirSync(join(ws, 'tests', 'live'), { recursive: true })
+    writeFileSync(join(ws, 'tests', 'checks', 'alpha.test.ts'), "import { it, expect } from 'vitest'\nit('a', () => { expect(1).toBe(1) })\n", 'utf8')
+    writeFileSync(join(ws, 'tests', 'checks', 'gate-sampling.test.ts'), "import { it, expect } from 'vitest'\nit('gs', () => { expect(2).toBe(2) })\n", 'utf8')
+    writeFileSync(join(ws, 'tests', 'core', 's.spec.ts'), "import { it, expect } from 'vitest'\nit('s', () => { expect(3).toBe(3) })\n", 'utf8')
+    writeFileSync(join(ws, 'tests', 'e2e', 'e.e2e.ts'), "import { execFileSync } from 'node:child_process'\nimport { it, expect } from 'vitest'\nit('e', () => { expect(typeof execFileSync).toBe('function') })\n", 'utf8')
+    writeFileSync(join(ws, 'tests', 'live', 'l.live.e2e.ts'), "import { it, expect } from 'vitest'\nit('l', () => { expect(4).toBe(4) })\n", 'utf8')
+
+    const defaultRes = spawnSync(process.execPath, [runnerScript, '--root', ws, '--quiet'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(defaultRes.status, defaultRes.stderr).toBe(0)
+    expect(defaultRes.stdout).toContain('4 passed across 4 file(s)')
+    expect(defaultRes.stdout).not.toContain('gate-sampling=')
+
+    const laneRes = spawnSync(process.execPath, [runnerScript, '--root', ws, '--lane', 'gate-sampling', '--quiet'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(laneRes.status, laneRes.stderr).toBe(0)
+    expect(laneRes.stdout).toContain('gate-sampling=1')
+
+    const allRes = spawnSync(process.execPath, [runnerScript, '--root', ws, '--all', '--quiet'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(allRes.status, allRes.stderr).toBe(0)
+    expect(allRes.stdout).toContain('5 passed across 5 file(s)')
+
+    const filterRes = spawnSync(process.execPath, [runnerScript, '--root', ws, 'tests/checks/gate-sampling.test.ts', '--quiet'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(filterRes.status, filterRes.stderr).toBe(0)
+    expect(filterRes.stdout).toContain('1 passed across 1 file(s)')
+    expect(filterRes.stdout).toContain('gate-sampling=1')
+  }, 120_000)
+
+  it('tdd.ts enforces staleness, retry-options, filter normalization, zero-test, skip, and core-fast routing', () => {
+    const emptyArgs = spawnSync(process.execPath, [tddScript], { cwd: repoRoot, encoding: 'utf8' })
+    expect(emptyArgs.status).toBe(2)
+
+    const wsSkip = makeWorkspace()
+    mkdirSync(join(wsSkip, 'tests', 'core'), { recursive: true })
+    writeFileSync(join(wsSkip, 'tests', 'core', 'skip.spec.ts'), "import { it, expect } from 'vitest'\nit.skip('no', () => { expect(1).toBe(2) })\n", 'utf8')
+    const skipRes = spawnSync(process.execPath, [tddScript, '--root', wsSkip, 'tests/core/skip.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(skipRes.status).toBe(2)
+    expect(`${skipRes.stdout}${skipRes.stderr}`).toContain('.skip()')
+
+    const wsRetry = makeWorkspace()
+    mkdirSync(join(wsRetry, 'tests', 'core'), { recursive: true })
+    writeFileSync(join(wsRetry, 'tests', 'core', 'retry.spec.ts'), "import { it, expect } from 'vitest'\nit('flaky', { retry: 2 }, () => { expect(1).toBe(1) })\n", 'utf8')
+    const retryRes = spawnSync(process.execPath, [tddScript, '--root', wsRetry, 'tests/core/retry.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(retryRes.status).toBe(2)
+    expect(`${retryRes.stdout}${retryRes.stderr}`).toContain('test-level retry (2)')
+
+    const wsStale = makeWorkspace()
+    const pkgDir = join(wsStale, 'packages', 'dsh-smart-assistant')
+    mkdirSync(join(pkgDir, 'lib', 'client'), { recursive: true })
+    mkdirSync(join(pkgDir, 'src', 'core'), { recursive: true })
+    mkdirSync(join(wsStale, 'tests', 'composition'), { recursive: true })
+    writeFileSync(join(pkgDir, 'package.json'), '{}', 'utf8')
+    writeFileSync(join(pkgDir, 'tsdown.config.ts'), 'export default {}', 'utf8')
+    writeFileSync(join(pkgDir, 'tsdown.node.config.ts'), 'export default {}', 'utf8')
+    for (const rel of ['index.js', 'index.d.ts', 'roster.js', 'roster.d.ts', 'client/index.js']) {
+      writeFileSync(join(pkgDir, 'lib', rel), '// old', 'utf8')
+      const oldTime = new Date(Date.now() - 10_000)
+      utimesSync(join(pkgDir, 'lib', rel), oldTime, oldTime)
+    }
+    writeFileSync(join(pkgDir, 'src', 'core', 'index.ts'), 'export const x = 1\n', 'utf8')
+    writeFileSync(join(wsStale, 'tests', 'composition', 'comp.spec.ts'), "import { it, expect } from 'vitest'\nit('c', () => { expect(1).toBe(1) })\n", 'utf8')
+    const staleRes = spawnSync(process.execPath, [tddScript, '--root', wsStale, 'tests/composition/comp.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(staleRes.status).toBe(2)
+    expect(`${staleRes.stdout}${staleRes.stderr}`).toContain('stale artifacts')
+
+    const wsZero = makeWorkspace()
+    mkdirSync(join(wsZero, 'tests', 'core'), { recursive: true })
+    writeFileSync(join(wsZero, 'tests', 'core', 'zero.spec.ts'), 'export const x = 1\n', 'utf8')
+    const zeroRes = spawnSync(process.execPath, [tddScript, '--root', wsZero, 'tests/core/zero.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(zeroRes.status).not.toBe(0)
+    expect(`${zeroRes.stdout}${zeroRes.stderr}`).toContain('0 test cases executed')
+
+    const wsCore = makeWorkspace()
+    mkdirSync(join(wsCore, 'tests', 'core'), { recursive: true })
+    writeFileSync(join(wsCore, 'tests', 'core', 'fast.spec.ts'), "import { it, expect } from 'vitest'\nit('ok', () => { expect(1 + 1).toBe(2) })\n", 'utf8')
+    const okRes = spawnSync(process.execPath, [tddScript, '--root', wsCore, '--quiet', './tests/core/fast.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(okRes.status, okRes.stderr).toBe(0)
+    expect(okRes.stdout).toContain('core-fast')
+    expect(okRes.stdout).toContain('1 passed across 1 file(s)')
+
+    const wsHostRef = makeWorkspace()
+    mkdirSync(join(wsHostRef, 'tests', 'core'), { recursive: true })
+    writeFileSync(join(wsHostRef, 'tests', 'core', 'host-touch.spec.ts'), "import { it, expect } from 'vitest'\n// touches ../host/foo\nit('ok', () => { expect(2).toBe(2) })\n", 'utf8')
+    const fullFallbackRes = spawnSync(process.execPath, [tddScript, '--root', wsHostRef, '--quiet', 'tests/core/host-touch.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(fullFallbackRes.status, fullFallbackRes.stderr).toBe(0)
+    expect(fullFallbackRes.stdout).toContain('(full): 1 passed')
+  }, 60_000)
 })
