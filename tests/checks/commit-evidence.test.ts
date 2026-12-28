@@ -43,6 +43,8 @@ describe('high-risk surfaces demand an adversarial-review record', () => {
     ['packages/dsh-smart-assistant/src/host/routes/brain-routes.ts', 'host-routes'],
     ['packages/dsh-smart-assistant/src/host/growth-coordinator.ts', 'host-coordinators'],
     ['packages/dsh-smart-assistant/src/host/brain-hooks.ts', 'host-core-surfaces'],
+    ['packages/dsh-smart-assistant/src/host/brain-consolidation.ts', 'host-core-surfaces'],
+    ['packages/dsh-smart-assistant/src/host/seat-effort-controller.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/serial-queue.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/memory-llm-seams.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/verify-tool.ts', 'host-core-surfaces'],

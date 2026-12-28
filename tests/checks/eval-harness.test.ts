@@ -1077,6 +1077,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       'packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts',
       'packages/dsh-smart-assistant/src/host/host-fs-gateway.ts',
       'packages/dsh-smart-assistant/src/host/memory-llm-seams.ts',
+      'packages/dsh-smart-assistant/src/host/brain-consolidation.ts',
       'packages/dsh-smart-assistant/src/host/brain-hooks.ts',
       'packages/dsh-smart-assistant/src/host/dispatch-settlement.ts',
       'packages/dsh-smart-assistant/src/host/tools/shared.ts',
@@ -1085,6 +1086,8 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       'packages/dsh-smart-assistant/src/host/tools/verify-deliverable-tool.ts',
       'packages/dsh-smart-assistant/src/host/tools/cabinet-calc-tool.ts',
       'packages/dsh-smart-assistant/src/host/tools/session-recall-tool.ts',
+      'packages/dsh-smart-assistant/src/host/tools/memory-tools.ts',
+      'packages/dsh-smart-assistant/src/host/tools/open-matter-tool.ts',
       'packages/dsh-smart-assistant/src/host/routes/growth-routes.ts',
       'packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts',
     ]) {

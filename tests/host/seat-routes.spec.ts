@@ -177,7 +177,8 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
     expect(created.status).toBe(200)
     const sid = await h.roster!.ensureSeatSession('mt-seat')
 
-    const disposers = Reflect.get(h.roster!, 'effortDisposers') as Map<string, () => void>
+    const effort = Reflect.get(h.roster!, 'effort') as object
+    const disposers = Reflect.get(effort, 'effortDisposers') as Map<string, () => void>
     expect(disposers.has(sid)).toBe(true)
 
     h.roster!.syncDispatchTools()

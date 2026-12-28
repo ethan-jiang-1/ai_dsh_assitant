@@ -39,8 +39,9 @@ const ROSTER_STATE_FILES =
   /^packages\/dsh-smart-assistant\/src\/core\/roster\/(?:matters|dispatches|rotation|pack|capabilities|routines|portability|store)\.ts$/u
 
 const HOST_CORE_SURFACE_NAMES = [
-  'service', 'roster-bridge', 'ifc-hooks', 'brain-hooks', 'serial-queue',
-  'memory-llm-seams', 'verify-tool', 'seat-lifecycle', 'tool-policy-hooks', 'memory-write-facade',
+  'service', 'roster-bridge', 'ifc-hooks', 'brain-hooks', 'brain-consolidation', 'serial-queue',
+  'memory-llm-seams', 'verify-tool', 'seat-lifecycle', 'seat-effort-controller',
+  'tool-policy-hooks', 'memory-write-facade',
 ] as const
 const HOST_CORE_SURFACE_FILES = new RegExp(
   `^packages/dsh-smart-assistant/src/host/(?:${HOST_CORE_SURFACE_NAMES.join('|')})\\.ts$`,

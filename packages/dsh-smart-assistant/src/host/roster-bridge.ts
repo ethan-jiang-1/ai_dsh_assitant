@@ -1,11 +1,13 @@
 /**
  * Web-only Roster Bridge (`cabinet-roster` — disabled in Headless `dev-task` overlay):
- * Thin Cordis Service facade & event router delegating stateful orchestration to four
- * single-responsibility coordinators:
+ * Thin Cordis Service facade & event router delegating stateful orchestration to
+ * single-responsibility coordinators and controllers:
  * - {@link RoutineCoordinator} (`routine-coordinator.ts`)
  * - {@link SeatLifecycleCoordinator} (`seat-lifecycle.ts`)
+ * - {@link SeatEffortController} (`seat-effort-controller.ts`)
  * - {@link MatterCoordinator} (`matter-coordinator.ts`)
  * - {@link DispatchCoordinator} (`dispatch-coordinator.ts`)
+ * - `cabinet_open_matter` tool (`tools/open-matter-tool.ts`)
  *
  * @module dsh-smart-assistant/host/roster-bridge
  */
@@ -13,26 +15,22 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
-import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
-import {
-  resolveEffectiveCapabilities,
-  type DispatchRecord,
-  type MatterRecord,
-  type RoutineSpec,
-  type RoutineTriggerKind,
-  type SeatReasoningEffort,
-  type SeatRotationOutcome,
+import type {
+  DispatchRecord,
+  MatterRecord,
+  RoutineSpec,
+  RoutineTriggerKind,
+  SeatRotationOutcome,
 } from '../core/index.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import { DispatchCoordinator } from './dispatch-coordinator.ts'
 import { DeskInboxWatcher, type InboxArrival } from './inbox-watcher.ts'
 import { MatterCoordinator, type OpenMatterGateDecision } from './matter-coordinator.ts'
-import { cabinetLogger, getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
+import { cabinetLogger, type SubsystemLogger } from './observability.ts'
 import {
   CabinetDomainError,
   DEFAULT_COALESCE_WINDOW_MS,
@@ -40,10 +38,10 @@ import {
   TURN_INITIATING_SOURCES,
   extractAssistantText,
   isPendingQuestionCall,
-  resolveSupportedEffortForModel,
   type RunRoutineResult,
 } from './roster-shared.ts'
 import { RoutineCoordinator } from './routine-coordinator.ts'
+import { SeatEffortController } from './seat-effort-controller.ts'
 import {
   SeatLifecycleCoordinator,
   type CloneSeatInput,
@@ -54,6 +52,7 @@ import {
   type UpdateSeatInput,
 } from './seat-lifecycle.ts'
 import type { CabinetHostService } from './service.ts'
+import { createOpenMatterTool } from './tools/open-matter-tool.ts'
 
 export { CabinetDomainError }
 
@@ -99,8 +98,6 @@ export class CabinetRosterService extends Service {
   private readonly activeTurnSource = new Map<string, string>()
   private readonly dispatchDisposers = new Map<string, () => void>()
   private readonly openMatterDisposers = new Map<string, () => void>()
-  private readonly effortDisposers = new Map<string, () => void>()
-  private readonly effortTraceKey = new Map<string, string>()
   private readonly brainHooks: BrainHooksHandle | undefined
   private readonly inboxWatcher: DeskInboxWatcher
   private readonly log: SubsystemLogger
@@ -110,6 +107,7 @@ export class CabinetRosterService extends Service {
   private readonly seats: SeatLifecycleCoordinator
   private readonly matters: MatterCoordinator
   private readonly dispatches: DispatchCoordinator
+  private readonly effort: SeatEffortController
 
   constructor(ctx: Context, brainHooks?: BrainHooksHandle, options: CabinetRosterOptions = {}) {
     super(ctx, 'cabinetRoster')
@@ -139,6 +137,13 @@ export class CabinetRosterService extends Service {
       rebindInboxWatcher: (deskDir) =>{  this.inboxWatcher.rebind(deskDir) },
       syncSeatEffort: seatId => this.syncSeatEffort(seatId),
       syncSeatPresetOrRotate: seatId => this.syncSeatPresetOrRotate(seatId),
+    })
+
+    this.effort = new SeatEffortController({
+      ctx,
+      log: this.log,
+      isPrimarySeatId: seatId => this.seats.isPrimarySeatId(seatId),
+      trackSeatAsync: (label, work) => { this.trackSeatAsync(label, work) },
     })
 
     this.matters = new MatterCoordinator({
@@ -190,7 +195,7 @@ export class CabinetRosterService extends Service {
 
     ctx.effect(() => this.ctx.cabinetHost.onTurnIntentChange((sid) => {
       const live = this.ctx.agents.get(SessionId(sid))
-      if (live !== undefined) this.trackSeatAsync('syncAgentEffort', this.syncAgentEffort(live))
+      if (live !== undefined) this.trackSeatAsync('syncAgentEffort', this.effort.syncAgentEffort(live))
     }))
     ctx.effect(() => this.ctx.cabinetHost.onVerificationOutcome((outcome) => {
       this.dispatches.noteVerificationOutcome(outcome)
@@ -328,7 +333,7 @@ export class CabinetRosterService extends Service {
         const selected = (event as { data?: { agentPreset?: unknown } }).data?.agentPreset
         const live = ctx.agents.list().find(a => String(a.id) === sid)
         if (live !== undefined && typeof selected === 'string') {
-          this.trackSeatAsync('enforceSeatPreset', this.enforceSeatPreset(live, selected))
+          this.trackSeatAsync('enforceSeatPreset', this.effort.enforceSeatPreset(live, selected))
         }
       }
     })
@@ -337,15 +342,14 @@ export class CabinetRosterService extends Service {
     ctx.on('agent/created', ({ agent }) => {
       this.bindDispatchTool(agent)
       this.bindOpenMatterTool(agent)
-      this.bindPrimaryEffort(agent)
-      queueMicrotask(() => { this.trackSeatAsync('enforceSeatPreset', this.enforceSeatPreset(agent)) })
+      this.effort.bindPrimaryEffort(agent)
+      queueMicrotask(() => { this.trackSeatAsync('enforceSeatPreset', this.effort.enforceSeatPreset(agent)) })
     })
     ctx.on('agent/disposed', ({ agent }) => {
       const sid = String(agent.id)
       this.dispatchDisposers.delete(sid)
       this.openMatterDisposers.delete(sid)
-      this.effortDisposers.delete(sid)
-      this.effortTraceKey.delete(sid)
+      this.effort.onSessionDisposed(sid)
       this.pendingInteractions.delete(sid)
       this.activeTurnSource.delete(sid)
       this.matters.onSessionDisposed(sid)
@@ -357,8 +361,7 @@ export class CabinetRosterService extends Service {
       this.dispatchDisposers.clear()
       for (const dispose of this.openMatterDisposers.values()) dispose()
       this.openMatterDisposers.clear()
-      for (const dispose of this.effortDisposers.values()) dispose()
-      this.effortDisposers.clear()
+      this.effort.dispose()
       this.dispatches.dispose()
       await this.ctx.cabinetHost.drainWrites()
       this.matters.dispose()
@@ -385,55 +388,7 @@ export class CabinetRosterService extends Service {
       return () => { offIdle() }
     }, 'cabinet-roster.reconcile')
 
-    // BUG-636: Block direct native top-bar preset switches on active bound seat / matter sessions
-    // while keeping AgentPresetRegistry.prototype.select intact for Typert Gateway SRC reflection.
-    ctx.inject(['agentPresets'], (apCtx) => {
-      apCtx.effect(() => {
-        interface AgentPresetSelectLike {
-          select?: (agent: Agent, agentPreset: string) => Promise<string>
-        }
-        interface CordisProxyLike extends AgentPresetSelectLike {
-          readonly [key: symbol]: AgentPresetSelectLike | undefined
-        }
-        const cordisOrigSym = Symbol.for('cordis.original')
-        const ap = getOptionalCtxService(apCtx, 'agentPresets') as CordisProxyLike | undefined
-        if (ap === undefined || typeof ap.select !== 'function') return () => {}
-        const target = ap[cordisOrigSym] ?? ap
-        const prevOwnDesc = Object.getOwnPropertyDescriptor(target, 'select')
-        const origSelect = target.select
-        if (typeof origSelect !== 'function') return () => {}
-        const baseSelect = origSelect
-        const host = this.ctx.cabinetHost
-        const log = this.log
-        async function guardedSelect(this: unknown, agent: Agent, agentPreset: string): Promise<string> {
-          const role = host.classifySessionRole(agent)
-          if (role !== 'ephemeral') {
-            const effectiveSeat = host.resolveEffectiveSeat(agent)
-            if (agentPreset !== effectiveSeat.preset) {
-              log.warn(`blocked native preset switch on ${role} seat=${effectiveSeat.id} (${effectiveSeat.preset} -> ${agentPreset})`)
-              throw new Error(
-                `席位「${effectiveSeat.displayName}」已锁定为 ${effectiveSeat.preset}，不能通过顶栏原生选择器切换为 ${agentPreset}；如需调整能力档位，请前往「幕僚管理」编辑该席位。`,
-              )
-            }
-          }
-          const receiver = this !== undefined && this !== globalThis ? this : target
-          return baseSelect.call(receiver, agent, agentPreset)
-        }
-        Object.defineProperty(target, 'select', {
-          value: guardedSelect,
-          configurable: true,
-          writable: true,
-        })
-        return () => {
-          if (target.select !== guardedSelect) return
-          if (prevOwnDesc !== undefined) {
-            Object.defineProperty(target, 'select', prevOwnDesc)
-          } else {
-            Reflect.deleteProperty(target, 'select')
-          }
-        }
-      }, 'cabinet-roster.agentPresetSelectGuard')
-    })
+    this.effort.installPresetSelectGuard()
   }
 
   // --- Public facade delegations (100% API-compatible) ---
@@ -582,10 +537,6 @@ export class CabinetRosterService extends Service {
     return this.matters.answerMatterPendingItems(input)
   }
 
-  /**
-   * Re-validate active Matters against deliverables and archive states on disk.
-   * @returns Number of Matters updated during reconciliation.
-   */
   /**
    * Reconcile active Matters against on-disk deliverable contracts and archive state.
    * @param options - Pass `{ strict: true }` to reload repaired disk state and throw 409 on corrupt ledgers.
@@ -737,18 +688,8 @@ export class CabinetRosterService extends Service {
    * Re-sync a bound seat's live session reasoningEffort with its latest seat capabilities (BUG-446).
    * @param seatId - Seat identifier.
    */
-  async syncSeatEffort(seatId: string): Promise<void> {
-    const seat = this.ctx.cabinetHost.getSeatById(seatId)
-    if (seat?.currentSessionId === undefined || seat.disabled === true) return
-    const live = this.ctx.agents.list().find(a => String(a.id) === seat.currentSessionId)
-    if (live === undefined) return
-    // BUG-827: a capability change that lands on a blank session must reach the already-bound
-    // `agent/request` listener too — re-bind it so its closure observes the new `maxTokens`.
-    const sid = String(live.id)
-    this.effortDisposers.get(sid)?.()
-    this.effortDisposers.delete(sid)
-    this.bindPrimaryEffort(live, false)
-    await this.syncAgentEffort(live)
+  syncSeatEffort(seatId: string): Promise<void> {
+    return this.effort.syncSeatEffort(seatId)
   }
 
   private trackSeatAsync(label: string, work: Promise<void>): void {
@@ -945,13 +886,8 @@ export class CabinetRosterService extends Service {
       // BUG-829: the maxTokens listener belongs to any seat with a modelProfile override, not
       // only to the primary seat; `syncDispatchTools` runs on every seat update/rotate and used to
       // dispose the non-primary listener without ever re-binding it.
-      if (this.resolveEffortProfileTarget(agent) !== undefined) {
-        this.bindPrimaryEffort(agent)
-      } else {
-        this.effortDisposers.get(sid)?.()
-        this.effortDisposers.delete(sid)
-      }
-      if (sid !== skipPresetSessionId) this.trackSeatAsync('enforceSeatPreset', this.enforceSeatPreset(agent))
+      this.effort.reconcileAgent(agent)
+      if (sid !== skipPresetSessionId) this.trackSeatAsync('enforceSeatPreset', this.effort.enforceSeatPreset(agent))
     }
     this.brainHooks?.syncBrainTools?.()
   }
@@ -973,320 +909,10 @@ export class CabinetRosterService extends Service {
     if (host.classifySessionRole(agent) === 'matter') return
     const seat = host.resolveEffectiveSeat(agent)
     if (!seat.canDispatch || seat.disabled === true || !this.seats.isPrimarySeatId(seat.id)) return
-
-    const dispose = agent.ctx.tools.register(defineTool({
-      name: 'cabinet_open_matter',
-      description: 'Open a clean, dedicated native Matter root session (一事一专会话) for one substantive or independent matter. Use whenever the principal gives 2+ unrelated matters in one turn or starts a multi-step/delegated matter so each matter has 100% isolated context, its own taint boundary, and independent specialist subagents. Before opening, compare with the existing Matters: pass `matterId` to continue the same Matter when the principal revises or adds to an existing plan, and `asNew: true` only after confirming this is a genuinely new Matter. When the call returns `needs_choice`, compare the candidate list, then continue with `matterId`, confirm `asNew: true`, or ask the principal exactly once with `ask_user_question`. Pass ONLY facts for this single matter in `brief` (Clean Handoff — never mix unrelated matters). After calling this tool, keep your Lobby reply concise (1-2 lines per matter pointing to the clickable Matter Card).',
-      parameters: {
-        title: { type: 'string', required: true, description: 'Short human-readable Chinese or English title for the Matter session (e.g. "家庭 Party 方案", "收购决策框架", "技术团队培训"). When continuing an existing Matter whose plan changed, pass the revised title.' },
-        brief: { type: 'string', required: true, description: 'Clean, self-contained brief containing ONLY the principal\'s goal and constraints for THIS single matter.' },
-        matterId: { type: 'string', description: 'Existing Matter id to continue (revision, addition, or renamed plan). An archived Matter within the last 30 days is reopened automatically. Never expose this id to the principal.' },
-        asNew: { type: 'boolean', description: 'Set true only after comparing against the candidate list and confirming this is a genuinely new Matter (never a revision of an existing one).' },
-        initialSeat: { type: 'string', description: 'Optional specialist seat id from your canConsult list to immediately dispatch inside the new Matter session (ignored when continuing an existing matter).' },
-        initialTaskTitle: { type: 'string', description: 'Optional short task title for the initial specialist dispatch.' },
-        contextFiles: {
-          type: 'array',
-          description: 'Optional workspace-relative file paths relevant ONLY to this matter.',
-          items: { type: 'string' },
-        },
-      },
-      output: {
-        schema: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            ok: { type: 'boolean', required: true },
-            needsChoice: { type: 'boolean' },
-            candidates: {
-              type: 'array',
-              description: 'Comparable existing Matters (id/title/status/updatedAt) when needsChoice is true.',
-              items: {
-                type: 'object',
-                additionalProperties: false,
-                properties: {
-                  matterId: { type: 'string', required: true },
-                  title: { type: 'string', required: true },
-                  status: { type: 'string', required: true },
-                  updatedAt: { type: 'string', required: true },
-                  archived: { type: 'boolean' },
-                },
-              },
-            },
-            matterId: { type: 'string' },
-            title: { type: 'string' },
-            sessionId: { type: 'string' },
-            status: { type: 'string' },
-            initialSeat: { type: 'string' },
-            reused: { type: 'boolean' },
-            summary: { type: 'string' },
-            error: { type: 'string' },
-          },
-        },
-        render: (_args, value) => {
-          if (value.needsChoice === true) {
-            const candidates = value.candidates ?? []
-            const lines = candidates
-              .map(c => `- ${c.matterId} | ${c.title} | ${c.status}${c.archived === true ? ' (archived ≤30d — will reopen)' : ''} | ${c.updatedAt}`)
-              .join('\n')
-            return [{
-              type: 'text',
-              text: `[cabinet_open_matter needs_choice | candidates=${candidates.length}]\n(Before opening a new Matter, compare the principal's request with the existing Matters below. If one is clearly the SAME Matter's revision or follow-up, call \`cabinet_open_matter\` again with that \`matterId\` (add the revised \`title\` when the current plan changed). If this is clearly a DIFFERENT new Matter, call again with \`asNew: true\`. If unsure, call native \`ask_user_question\` exactly once — recommended option first, wording like "改『<title>』现行方案 / 在原方案上补充 / 这是另一件新事" — then act on the answer. Never open a duplicate, and NEVER show these internal IDs to the principal.)\n${lines}`,
-            }]
-          }
-          return [{
-            type: 'text',
-            text: value.ok
-              ? value.reused === true
-                ? `[cabinet_open_matter ok | reused=true | matterId=${value.matterId ?? ''} | sessionId=${value.sessionId ?? ''} | title=${value.title ?? ''}]\n(Forwarded the principal's follow-up directly into the existing Matter thread${_args.asNew === true ? ' because an existing Matter already uses this title — do not create a duplicate' : ''}. Write 1 quiet human line confirming the update was routed to this matter; if the title changed in the result, the Matter Card now shows the revised name. NEVER expose internal IDs.)`
-                : `[cabinet_open_matter ok | matterId=${value.matterId ?? ''} | sessionId=${value.sessionId ?? ''} | title=${value.title ?? ''}${value.initialSeat ? ` | initialSeat=${value.initialSeat}` : ''}]\n(Dedicated Matter thread created & running in isolation. In your Lobby reply, write 1 concise line per matter and direct the principal to the clickable Matter Cards directly below your reply; state that full deliverables will stay inside each Matter thread and refresh the cards automatically—NEVER dump long reports back into the Lobby, and NEVER expose internal IDs like mtr-.../dsp-.../session-... to the principal; refer to matters by their human title only.)`
-              : `[cabinet_open_matter error] ${value.error ?? 'failed'}`,
-          }]
-        },
-      },
-      timeoutMs: this.ctx.cabinetHost.resolveToolTimeoutMs('cabinet_open_matter', 60_000),
-      execute: async ({ title, brief, matterId, asNew, initialSeat, initialTaskTitle, contextFiles }, exec) => {
-        try {
-          if (exec.signal.aborted) {
-            return { ok: false, error: 'cabinet_open_matter aborted.' }
-          }
-          const gate = this.wouldGateOpenMatter({
-            title,
-            originSessionId: sid,
-            ...(matterId !== undefined ? { matterId } : {}),
-            ...(asNew !== undefined ? { asNew } : {}),
-          })
-          if (gate.needsChoice) {
-            return {
-              ok: true,
-              needsChoice: true,
-              candidates: [...gate.candidates],
-            }
-          }
-          const { matter, reused } = await this.openMatter({
-            title,
-            brief,
-            originSessionId: sid,
-            fromTool: true,
-            ...(matterId !== undefined ? { matterId } : {}),
-            ...(asNew !== undefined ? { asNew } : {}),
-            ...(initialSeat !== undefined ? { initialSeat } : {}),
-            ...(initialTaskTitle !== undefined ? { initialTaskTitle } : {}),
-            ...(contextFiles !== undefined ? { contextFiles } : {}),
-            signal: exec.signal,
-          })
-          return {
-            ok: true,
-            matterId: matter.matterId,
-            title: matter.title,
-            sessionId: matter.sessionId,
-            status: matter.status,
-            ...(reused === true ? { reused: true } : {}),
-            ...(initialSeat !== undefined && initialSeat.trim() !== '' ? { initialSeat: initialSeat.trim() } : {}),
-            ...(matter.summary !== undefined ? { summary: matter.summary } : {}),
-          }
-        } catch (err) {
-          return {
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-          }
-        }
-      },
-    }))
-    this.openMatterDisposers.set(sid, dispose)
-  }
-
-  private resolveEffortProfileTarget(agent: Agent): {
-    readonly seat: ReturnType<CabinetHostService['resolveEffectiveSeat']>
-    readonly caps: ReturnType<typeof resolveEffectiveCapabilities>
-    readonly isPrimary: boolean
-  } | undefined {
-    const seat = this.ctx.cabinetHost.resolveEffectiveSeat(agent)
-    if (seat.disabled === true) return undefined
-    const caps = resolveEffectiveCapabilities(seat)
-    const isPrimary = this.seats.isPrimarySeatId(seat.id)
-    const hasProfileOverride = caps.reasoningEffort !== 'inherit' || caps.maxTokens !== undefined
-    if (!isPrimary && !hasProfileOverride) return undefined
-    return { seat, caps, isPrimary }
-  }
-
-  private async syncAgentEffort(agent: Agent): Promise<void> {
-    const sid = String(agent.id)
-    if (agent.session.header.origin === 'subagent') return
-    if (typeof agent.model.current !== 'function' || typeof agent.model.select !== 'function') return
-
-    const target = this.resolveEffortProfileTarget(agent)
-    if (target === undefined) return
-    const { seat, caps, isPrimary } = target
-
-    const current = agent.model.current()
-    if (current === undefined) return
-    const initialEffort = current.reasoningEffort
-    const fromEffort = initialEffort !== undefined ? String(initialEffort) : undefined
-    const recordOnce = (applied: boolean, toEffort: string | undefined, reason: string, fromOverride?: string): void => {
-      const effectiveFrom = fromOverride ?? fromEffort
-      const key = `${String(applied)}:${toEffort ?? ''}:${reason}`
-      if (this.effortTraceKey.get(sid) === key) return
-      this.effortTraceKey.set(sid, key)
-      recordCabinetTrace(agent.session, 'plugin:cabinet/effort-override', {
-        applied,
-        seatId: seat.id,
-        ...(effectiveFrom !== undefined ? { from: effectiveFrom } : {}),
-        ...(toEffort !== undefined ? { to: toEffort } : {}),
-        reason,
-      }, { logger: this.log })
-    }
-    const applyDesiredEffort = async (
-      desired: Exclude<SeatReasoningEffort, 'inherit'>,
-      baseReason: string,
-      isStillValid: () => boolean,
-    ): Promise<void> => {
-      const resolvedEffort = await resolveSupportedEffortForModel(
-        this.ctx,
-        current.provider,
-        current.model,
-        desired,
-        this.log,
-      )
-      const latest = agent.model.current()
-      // Abort if the model route, effort (e.g. manual max/off), or driving intent changed mid-await.
-      if (
-        latest === undefined
-        || latest.provider !== current.provider
-        || latest.model !== current.model
-        || latest.reasoningEffort !== initialEffort
-        || !isStillValid()
-      ) {
-        return
-      }
-      const latestFrom = latest.reasoningEffort !== undefined ? String(latest.reasoningEffort) : undefined
-      if (resolvedEffort === undefined) {
-        recordOnce(false, latestFrom, 'model_effort_unsupported', latestFrom)
-        return
-      }
-      const reason = resolvedEffort === desired ? baseReason : `${baseReason}_fallback_${resolvedEffort}`
-      const needsApply = latest.reasoningEffort !== ReasoningEffortId(resolvedEffort)
-      recordOnce(needsApply, resolvedEffort, reason, latestFrom)
-      if (needsApply) agent.model.select({ ...latest, reasoningEffort: ReasoningEffortId(resolvedEffort) })
-    }
-    if (current.reasoningEffort === ReasoningEffortId('off')) {
-      recordOnce(false, fromEffort, 'model_off')
-      return
-    }
-    const turnIntent = this.ctx.cabinetHost.getTurnIntent(sid)
-    if (turnIntent.depthMode === 'deep') {
-      const isAlreadyDeep = current.reasoningEffort === ReasoningEffortId('high') || current.reasoningEffort === ReasoningEffortId('max')
-      if (isAlreadyDeep) {
-        recordOnce(false, fromEffort ?? 'high', 'user_deep_mode')
-        return
-      }
-      await applyDesiredEffort(
-        'high',
-        'user_deep_mode',
-        () => this.ctx.cabinetHost.getTurnIntent(sid).depthMode === 'deep',
-      )
-      return
-    }
-    if (turnIntent.explicitDepth === true) {
-      await applyDesiredEffort(
-        'low',
-        'user_quick_mode',
-        () => {
-          const ti = this.ctx.cabinetHost.getTurnIntent(sid)
-          return ti.depthMode !== 'deep' && ti.explicitDepth === true
-        },
-      )
-      return
-    }
-    const own = await agent.session.readEvents(agent.session.inheritedEventCount)
-    // BUG-446: distinguish our own host-applied `model/selection` (immediately preceded by a matching
-    // `plugin:cabinet/effort-override(applied: true, to)` trace) from genuine explicit user selection.
-    let hasExplicitUserChoice = false
-    let pendingHostAppliedTo: string | undefined
-    for (const ev of own) {
-      const rec = ev as {
-        readonly type?: string
-        readonly data?: {
-          readonly reasoningEffort?: unknown
-          readonly applied?: unknown
-          readonly to?: unknown
-        }
-      }
-      if (rec.type === 'plugin:cabinet/effort-override') {
-        if (rec.data?.applied === true && typeof rec.data.to === 'string') {
-          pendingHostAppliedTo = rec.data.to
-        }
-        continue
-      }
-      if (rec.type === 'model/selection' && typeof rec.data?.reasoningEffort === 'string' && rec.data.reasoningEffort.length > 0) {
-        if (pendingHostAppliedTo !== undefined && rec.data.reasoningEffort === pendingHostAppliedTo) {
-          pendingHostAppliedTo = undefined
-        } else {
-          hasExplicitUserChoice = true
-        }
-      }
-    }
-    if (hasExplicitUserChoice) {
-      recordOnce(false, fromEffort, 'explicit_user_choice')
-      return
-    }
-    if (caps.reasoningEffort === 'inherit') return
-    const targetEffort = caps.reasoningEffort
-    const baseReason = isPrimary && targetEffort === 'low' ? 'primary_default_low' : `seat_profile_${targetEffort}`
-    await applyDesiredEffort(
-      targetEffort,
-      baseReason,
-      () => {
-        const ti = this.ctx.cabinetHost.getTurnIntent(sid)
-        if (ti.depthMode === 'deep' || ti.explicitDepth === true) return false
-        const curTarget = this.resolveEffortProfileTarget(agent)
-        return curTarget !== undefined && curTarget.caps.reasoningEffort === targetEffort
-      },
-    )
-  }
-
-  private bindPrimaryEffort(agent: Agent, syncNow = true): void {
-    const sid = String(agent.id)
-    if (this.effortDisposers.has(sid)) return
-    if (agent.session.header.origin === 'subagent') return
-
-    const target = this.resolveEffortProfileTarget(agent)
-    if (target === undefined) return
-    const { caps } = target
-
-    if (syncNow) this.trackSeatAsync('syncAgentEffort', this.syncAgentEffort(agent))
-
-    const maxTokens = caps.maxTokens
-    if (maxTokens === undefined || typeof agent.ctx.on !== 'function') return
-    const dispose = agent.ctx.on('agent/request', async (_payload, next) => {
-      const cfg = await next()
-      return cfg.maxTokens === undefined ? { ...cfg, maxTokens } : cfg
-    }, { prepend: true })
-    this.effortDisposers.set(sid, dispose)
-  }
-
-  private async enforceSeatPreset(agent: Agent, observedPreset?: string): Promise<void> {
-    if (agent.session.header.origin === 'subagent') return
-    const sid = String(agent.id)
-    const seat = this.ctx.cabinetHost.getManifest().seats.find(s => s.currentSessionId === sid)
-    if (seat === undefined || seat.disabled === true) return
-    const own = await agent.session.readEvents(agent.session.inheritedEventCount)
-    if (own.some(e => (e as { type?: string }).type === 'turn/start')) return
-    let loggedPreset: string | undefined
-    for (const ev of own) {
-      const rec = ev as { type?: string; data?: { agentPreset?: unknown } }
-      if (rec.type === 'agent-preset/selected' && typeof rec.data?.agentPreset === 'string') loggedPreset = rec.data.agentPreset
-    }
-    const ap = getOptionalCtxService(this.ctx, 'agentPresets') as {
-      presetForSession?: (s: unknown) => string | null
-      select?: (a: Agent, p: string) => Promise<string>
-    } | undefined
-    const projPreset = typeof ap?.presetForSession === 'function' ? ap.presetForSession(agent.session) : null
-    const current = observedPreset ?? loggedPreset ?? (typeof projPreset === 'string' ? projPreset : undefined) ?? agent.session.header.agentPreset
-    if (typeof current !== 'string' || current === seat.preset) return
-    if (typeof ap?.select === 'function') {
-      void ap.select(agent, seat.preset).catch((err: unknown) => {
-        this.log.warn(`failed to restore seat preset (${seat.id} -> ${seat.preset}): ${err instanceof Error ? err.message : String(err)}`)
-      })
-    }
+    this.openMatterDisposers.set(sid, createOpenMatterTool({
+      host,
+      wouldGateOpenMatter: input => this.wouldGateOpenMatter(input),
+      openMatter: input => this.openMatter(input),
+    }, agent))
   }
 }

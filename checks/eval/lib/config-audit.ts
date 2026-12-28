@@ -405,6 +405,7 @@ export const EVAL_PROMPT_WATCH_PATHS: readonly string[] = [
   'packages/dsh-smart-assistant/src/core/roster/routines.ts',
   'packages/dsh-smart-assistant/src/core/roster/scaffold.ts',
   'packages/dsh-smart-assistant/src/core/roster/sources.ts',
+  'packages/dsh-smart-assistant/src/host/brain-consolidation.ts',
   'packages/dsh-smart-assistant/src/host/brain-hooks.ts',
   'packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts',
   'packages/dsh-smart-assistant/src/host/dispatch-settlement.ts',
@@ -427,6 +428,8 @@ export const EVAL_PROMPT_WATCH_PATHS: readonly string[] = [
   'packages/dsh-smart-assistant/src/host/tools/verify-deliverable-tool.ts',
   'packages/dsh-smart-assistant/src/host/tools/cabinet-calc-tool.ts',
   'packages/dsh-smart-assistant/src/host/tools/session-recall-tool.ts',
+  'packages/dsh-smart-assistant/src/host/tools/memory-tools.ts',
+  'packages/dsh-smart-assistant/src/host/tools/open-matter-tool.ts',
   'packages/dsh-smart-assistant/src/host/routes/growth-routes.ts',
   'packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts',
 ]

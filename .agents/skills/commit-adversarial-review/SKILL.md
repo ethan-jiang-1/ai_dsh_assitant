@@ -23,7 +23,7 @@ Run this review before committing when the diff touches **any** of:
 - `packages/dsh-smart-assistant/src/host/routes/**`
 - `packages/dsh-smart-assistant/src/host/tools/**`
 - `packages/dsh-smart-assistant/src/host/*-coordinator.ts`
-- `packages/dsh-smart-assistant/src/host/{service,roster-bridge,ifc-hooks,brain-hooks,serial-queue,memory-llm-seams,verify-tool,seat-lifecycle,tool-policy-hooks,memory-write-facade}.ts`
+- `packages/dsh-smart-assistant/src/host/{service,roster-bridge,ifc-hooks,brain-hooks,brain-consolidation,serial-queue,memory-llm-seams,verify-tool,seat-lifecycle,seat-effort-controller,tool-policy-hooks,memory-write-facade}.ts`
 - `packages/dsh-smart-assistant/src/host/host-fs-gateway.ts`
 - Cross-surface client state (`packages/dsh-smart-assistant/src/client/contract/api.ts`)
 - Any P0 or P1 defect fix
