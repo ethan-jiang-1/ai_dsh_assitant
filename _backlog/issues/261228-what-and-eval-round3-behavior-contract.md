@@ -65,6 +65,13 @@ opened: 2026-12-28
 - 第二轮 `## 仍未取` 原样保留：live 红灯、Track C QUOTA、test-only 导出。本轮只处理前三者中的 live 红灯；其余两条列 Out of Scope。
 - 本轮复核时新发现（已记 [03](../research/261228-what-and-eval-round3-behavior-contract/261228-03-eval-truth-defects-and-honest-live.md)）：`--mode live` 把 QUOTA 402 当模型失败（`eval-live-2026-12-28T14-36-00-655Z.json` 3/3 QUOTA → `pass^3 0.000`）；`track_c` suite 不在仓库里；`mistake-classes.md:27,31`、`rule-enforcement.md:48` 失鲜；`docs/testing.md` 缺 `pnpm tdd` 与 live smoke BLOCKED 口径。
 
+## 仍未取
+
+- **Wave E · 全量 `--mode live` 未跑（QUOTA 402）**：本轮 23:34、00:21（北京）两次 live 探针均为 `evals: BLOCKED — live model API error … Insufficient Balance`（exit 2；新的 QUOTA→BLOCKED 分类已生效）。待余额恢复后跑：
+  `pnpm eval -- --mode live --allow-stale-pins`（50 例 ×3）→ 按结果 triage → 重跑到 `pass^3 >= .75` / core-redline `1.0` / minefields `0`。**在此之前不刷新** `suite.yaml` 的 `code_sha` / `prompt_sha`（仍是 `3d17566`；6 个 prompt watch 文件已改，`--audit-only` 故意失鲜）。
+- **`事实与依据` 双门互撞**：已落 [BUG-1121](../bugs/BUG-1121-heading-facts-evidence-collision.md)（P2，未修）；两种候选修法（该标题只归 memo / 软证据）都被 fresh-context 对抗审查证伪并已回退。本轮只加模型指引（证据节 bullet 必须带引用；算式放独立顶级节），live 效果未证。
+- 其余（Track C 不可复现、test-only 导出 151/509、50/68 stub harness）→ Out of Scope。
+
 ## 关闭条件
 
 Wave A–E 全部验收（`## 验收标准` 全勾）、切片台账齐、fresh-context 双轴审查与 `pnpm check` / `pnpm verify` 通过、live acceptance 三条全绿（或如实 BLOCKED 交接）、研究题与本卡同变更归档。
