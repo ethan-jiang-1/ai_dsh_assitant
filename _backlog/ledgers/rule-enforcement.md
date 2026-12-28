@@ -45,7 +45,7 @@
 
 | 条文 | 强制手段 | 层 | 已知缺口 / 复发 |
 |---|---|---|---|
-| §一.1 只 Mock 昂贵或非确定性边界 | Gate 2 具名清单 + 跑器 | L2 部分 | harness 内部 stub 不查；46/59 host spec 共用 stub 掉 `sessionQuery`/`sessionController` 的 harness |
+| §一.1 只 Mock 昂贵或非确定性边界 | Gate 2 具名清单 + 跑器 | L2 部分 | harness 内部 stub 不查；50/68 host spec 仍共用 stub 掉 `sessionQuery`/`sessionController` 的 `createRealCabinetHarness`，仅 1/68 跑真控制器接缝 |
 | §一.2 拒绝行覆盖率 KPI | 设计上无阈值 | — | 等价于「未覆盖代码可静默发版」（有意分歧，见 §八） |
 | §五 三轴 + 相反证据 | **部分**：`backlog:close-bug` 机械拦第五轴与 M7/M9 的时序豁免（`b14f715`） | L2 | 值域/表示/相反证据三轴仍无守卫 |
 | §五.3 分级提交前 fresh-context 对抗复核 | **已装**：`pre-push` + `.github/workflows/ci.yml` 要求 `Adversarial-Review:` trailer（覆盖 `core/{ifc,knowledge,verify,roster 状态+portability/store}`、`host/{routes,coordinators,core-surfaces,fs-gateway}`、`client/api`） | L2 | trailer 可被伪造；无法证明复核真的发生 |

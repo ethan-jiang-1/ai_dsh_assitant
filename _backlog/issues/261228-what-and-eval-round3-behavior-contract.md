@@ -59,6 +59,7 @@ opened: 2026-12-28
 | S-C1 | Wave C 尺子：grader 结果盲判（`resultMatchesAny` / `argDefaults` / 收紧 regex）、6 例 eval-defect fixture、`failureDetails` trial 标签、`--mode live` 的 QUOTA/API 错误 → 结构化 `BLOCKED` 不出 pass/fail | 已完成 | `npx vitest run tests/checks/eval-harness.test.ts` 39/39；`node checks/eval/run.ts --mode replay --allow-stale-pins` 50/50 全绿；`pnpm typecheck` 5/5 |
 | S-D1 | Wave D：contract-gap 指引落到 6 个 tool（5 个文件）description（`read_document` 优先、跨密级先 `kb_search`、shared-theme 先 `cabinet_open_matter` 看候选、`revise_memory` vs `remember_preference`、`verify_deliverable` 证据节 bullet 必须带引用 / 算式放独立顶级节）+ `work-delivery` skill；`事实与依据` 双门互撞经 2 轮 fresh-context 对抗审查证伪两种修法 → 落 **BUG-1121**（P2）留档，未修 | 已完成 | `pnpm verify:fast` 17/17；`prompt-and-schema-snapshot` 8/8（仅 description 变）；`npx vitest run tests/core` 605/605；6 个 tool（5 个文件）description；BUG-1121 建档 |
 | S-E0 | 收口前地板：`ASSISTANT_SKIP_LIVE=1 pnpm check` 全绿（build→typecheck→lint→dup→test→verify） | 已完成 | 216 passed / 1 skipped 文件；1798 passed / 1 skipped 用例；`verify` 17/17；live 用例按 env 自跳并打印 SKIP |
+| S-E1 | 刷新 stale ledger/docs：`mistake-classes.md` M2/M6、`rule-enforcement.md` §一.1、`docs/testing.md` 的 `pnpm tdd` 与 live `BLOCKED` 口径 | 已完成 | `pnpm verify:fast` 17/17；数字按 `HEAD` 实测（68 host specs / 50 createRealCabinetHarness / 1 real-stack） |
 
 ## 已知与未决
 

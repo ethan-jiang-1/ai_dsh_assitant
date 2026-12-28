@@ -9,6 +9,7 @@
 | 干净 clone 就绪 | `pnpm ready`（只读查 `vendor/dsh` 产物与本包 `lib/`） |
 | 类型检查 | `pnpm typecheck`（先 `pnpm build`；缺 `lib/*.d.ts` 即红） |
 | 收尾地板 / CI 地板 | `pnpm check` / `pnpm check:ci` |
+| 单文件红绿快道 | `pnpm tdd <filter>`（纯零 DSH 的 `tests/core/**` 走轻量 core 配置，`<2s`） |
 | 运行态排障 | `pnpm diagnose` / `pnpm diagnose --live` |
 
 完整命令表见 [`reference/commands.md`](reference/commands.md)。
@@ -59,7 +60,7 @@
 | `tests/checks/*.test.ts` | `checks` | 负控 | 16 项门禁先红后绿负例、跑器防空跑、保护地板与 Lint 指纹 | `pnpm test:checks` |
 | `probes/cdp/webui-frozen-journeys.ts` | `cdp` | 4–5 | J1–J12 冻结浏览器旅程（`/dsh/` 反代、WS 断流恢复、零 `approval/asked` 断言；CI 阻塞门） | `pnpm cdp:journeys` |
 | `probes/cdp/webui-ux-walk.ts --dirty-seed` | `cdp` | 4 | 脏态隔离全屏走查 + 5 视口几何/拖拽/焦点环不变量（含英文暗色；CI 阻塞门） | `pnpm walk:dirty` |
-| `tests/live/*.live.e2e.ts` | `live` | 4–5 | 真模型冒烟（缺凭据显式 `SKIP`，不混绿；定时载体 `.github/workflows/e2e.yml`） | `pnpm test` |
+| `tests/live/*.live.e2e.ts` | `live` | 4–5 | 真模型冒烟（缺凭据先打结构化 `BLOCKED` JSON + 一键命令，再按 live 车道 `SKIP`，不混绿；定时载体 `.github/workflows/e2e.yml`） | `pnpm test` |
 | `checks/release/{release-smoke,dist-freshness}.ts` | 发版 | 4 | `pnpm pack` 干净 profile 安装激活 + tarball 侧车哈希校核 | `pnpm release-smoke` |
 | `checks/eval/run.ts` | `eval` | — | Opt-in Layer 3 行为评测、蜕变回归与 `--mode live` 证据（详情见 [`checks/eval/README.md`](../checks/eval/README.md)） | `pnpm eval` |
 
