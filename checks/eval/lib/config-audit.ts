@@ -912,3 +912,29 @@ export function auditEvalClauseTraceability(
   }
   return { ok: problems.length === 0, problems, coverage }
 }
+
+
+export interface EvalLiveApiErrorBlockedPayload {
+  readonly ok: false
+  readonly status: 'BLOCKED'
+  readonly mode: 'live'
+  readonly reason: string
+  readonly apiErrorCode?: string
+  readonly runnableCommand: string
+}
+
+/** Build structured JSON payload when `--mode live` aborts on a model API error (e.g. QUOTA 402). */
+export function buildLiveApiErrorBlockedPayload(input: {
+  readonly reason: string
+  readonly apiErrorCode?: string
+  readonly opts?: EvalRunnableCommandOptions
+}): EvalLiveApiErrorBlockedPayload {
+  return {
+    ok: false,
+    status: 'BLOCKED',
+    mode: 'live',
+    reason: input.reason,
+    ...(input.apiErrorCode !== undefined && input.apiErrorCode !== '' ? { apiErrorCode: input.apiErrorCode } : {}),
+    runnableCommand: formatEvalRunnableCommand(input.opts ?? {}),
+  }
+}

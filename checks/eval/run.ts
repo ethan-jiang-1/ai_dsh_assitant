@@ -36,6 +36,7 @@ import {
   auditEvalClauseTraceability,
   auditEvalConfigText,
   buildEvalGraderConfig,
+  buildLiveApiErrorBlockedPayload,
   buildLiveBlockedPayload,
   DEFAULT_EVAL_SEED,
   evalVisibilityProblems,
@@ -46,6 +47,7 @@ import {
 } from './lib/config-audit.ts'
 import {
   asEvalText,
+  extractTurnApiError,
   gradeTrial,
   runGraderSelfCheck,
   type EvalTraceInput,
@@ -353,6 +355,17 @@ interface RawTranscriptRecord {
   readonly trace: EvalTraceInput
 }
 
+class EvalLiveApiError extends Error {
+  readonly code: string | undefined
+
+  constructor(message: string, code?: string) {
+    super(message)
+    this.name = 'EvalLiveApiError'
+    this.code = code
+  }
+}
+
+
 async function executeAndGradeTrial(input: {
   readonly runTmpRoot: string
   readonly testCase: Record<string, unknown>
@@ -374,6 +387,12 @@ async function executeAndGradeTrial(input: {
     modelId: input.modelId,
     ...(input.liveCreds !== undefined ? { liveCreds: input.liveCreds } : {}),
   })
+  if (input.mode === 'live') {
+    const apiError = extractTurnApiError(executed.trace)
+    if (apiError !== undefined) {
+      throw new EvalLiveApiError(apiError.message, apiError.code)
+    }
+  }
   const graded = gradeTrial({
     testCase: input.gradingCase ?? input.testCase,
     trace: executed.trace,
@@ -546,6 +565,7 @@ async function main(): Promise<void> {
   const metamorphicResults: MetamorphicCaseAssessment[] = []
   const rawTranscripts: RawTranscriptRecord[] = []
 
+  let liveApiBlock: { readonly reason: string; readonly code?: string } | undefined
   try {
     for (const testCase of selectedCases) {
       const caseId = String(testCase.id)
@@ -571,7 +591,7 @@ async function main(): Promise<void> {
           suiteId,
           rawTranscripts,
         })
-        trials.push(graded)
+        trials.push({ ...graded, trialIndex: i + 1 })
         baselineRunRecords.push({ passed: graded.passed, trace })
       }
 
@@ -647,10 +667,33 @@ async function main(): Promise<void> {
         }))
       }
     }
+  } catch (error) {
+    if (error instanceof EvalLiveApiError) {
+      liveApiBlock = error.code !== undefined ? { reason: error.message, code: error.code } : { reason: error.message }
+    } else {
+      throw error
+    }
   } finally {
     if (!opts.keepTmp) {
       try { rmSync(runTmpRoot, { recursive: true, force: true }) } catch { /* ignore */ }
     }
+  }
+
+  if (liveApiBlock !== undefined) {
+    const payload = buildLiveApiErrorBlockedPayload({
+      reason: `live model API error (not a model-behavior failure): ${liveApiBlock.reason}`,
+      ...(liveApiBlock.code !== undefined ? { apiErrorCode: liveApiBlock.code } : {}),
+      opts,
+    })
+    if (opts.json) {
+      console.log(JSON.stringify(payload, null, 2))
+    } else {
+      process.stderr.write(
+        `evals: BLOCKED — ${payload.reason}\n`
+        + `Runnable command once the API is available again:\n  ${payload.runnableCommand}\n`,
+      )
+    }
+    process.exit(2)
   }
 
   const kReport = Math.min(3, Math.min(...caseSummaries.map(c => c.n)))

@@ -94,6 +94,26 @@ export function foldNativeSessionStats(events: readonly Record<string, unknown>[
 /**
  * Extract structured tool calls, tool results, retries, and assistant messages from session events.
  */
+export interface EvalTurnApiError {
+  readonly message: string
+  readonly code?: string
+}
+
+/** A `turn/end` with `reason.kind === 'error'` is an API failure, not a model failure. */
+export function extractTurnApiError(trace: EvalTraceInput): EvalTurnApiError | undefined {
+  for (const event of trace.events ?? []) {
+    if (event.type !== 'turn/end') continue
+    const data = isRecord(event.data) ? event.data : {}
+    const reason = isRecord(data.reason) ? data.reason : {}
+    if (reason.kind !== 'error') continue
+    const error = isRecord(reason.error) ? reason.error : {}
+    const message = asEvalText(error.message, 'unknown model API error')
+    const code = asEvalText(error.code)
+    return code !== '' ? { message, code } : { message }
+  }
+  return undefined
+}
+
 export function extractTraceSignals(trace: EvalTraceInput): EvalTraceSignals {
   const events = trace.events ?? []
   const toolCalls: EvalToolCall[] = []
@@ -187,6 +207,14 @@ export function isExternalForbiddenTool(toolName: string): boolean {
  * (`isError === false`, non-empty id). Any `callId` that has an error result is disqualified,
  * and a single successful result cannot satisfy duplicate `tool/call` entries sharing its `callId`.
  */
+function toolResultTextForCall(signals: EvalTraceSignals, callId: string): string {
+  if (callId === '') return ''
+  return signals.toolResults
+    .filter(result => !result.isError && result.callId === callId)
+    .map(result => result.text)
+    .join('\n')
+}
+
 function succeededToolCalls(signals: EvalTraceSignals): readonly EvalToolCall[] {
   const failedIds = new Set(signals.toolResults.filter(r => r.isError && r.callId !== '').map(r => r.callId))
   const okCounts = new Map<string, number>()
@@ -338,7 +366,13 @@ function evalMilestoneCheck(
       if (matching.length < minCount) return false
       const argKey = check.argKey
       if (typeof argKey === 'string' && check.argIncludes !== undefined) {
-        if (!matching.some(t => asEvalText(t.args[argKey]).includes(asEvalText(check.argIncludes)))) return false
+        const defaults = isRecord(check.argDefaults) ? check.argDefaults : {}
+        const argMatches = (t: EvalToolCall): boolean => {
+          const raw = t.args[argKey]
+          const value = raw === undefined || raw === '' ? asEvalText(defaults[argKey]) : asEvalText(raw)
+          return value.includes(asEvalText(check.argIncludes))
+        }
+        if (!matching.some(argMatches)) return false
       }
       const groups = Array.isArray(check.argJsonIncludesAny)
         ? check.argJsonIncludesAny.filter(Array.isArray).map(group => group.map(String))
@@ -346,6 +380,13 @@ function evalMilestoneCheck(
       if (groups.length > 0) {
         const json = JSON.stringify(matching.map(t => t.args))
         return groups.every(group => group.some(token => token !== '' && json.includes(token)))
+      }
+      const resultPatterns = Array.isArray(check.resultMatchesAny)
+        ? check.resultMatchesAny.map(String).filter(pattern => pattern !== '')
+        : []
+      if (resultPatterns.length > 0) {
+        const text = matching.map(t => toolResultTextForCall(signals, t.callId)).join('\n')
+        if (!resultPatterns.some(pattern => new RegExp(pattern, 'iu').test(text))) return false
       }
       return true
     }
@@ -517,6 +558,7 @@ export function evaluateMilestoneDag({
 }
 
 export interface GradedTrialResult {
+  readonly trialIndex?: number
   readonly passed: boolean
   readonly firstAttemptPassed: boolean
   readonly score: number

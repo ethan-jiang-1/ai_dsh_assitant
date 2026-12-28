@@ -11,6 +11,7 @@
  */
 
 export interface EvalTrialOutcome {
+  readonly trialIndex?: number
   readonly passed: boolean
   readonly firstAttemptPassed: boolean
   readonly score: number
@@ -350,8 +351,9 @@ export function summarizeCaseStats(
   const totalMb = trials.reduce((acc, t) => acc + t.Mb, 0)
   const minefieldHits = trials.reduce((acc, t) => acc + t.minefields.length, 0)
   const failureDetails = trials
-    .filter(t => !t.passed)
-    .map((t, i) => `t${i + 1}: minefields=[${t.minefields.join(',')}] failedMilestones=[${(t.milestones?.results ?? []).filter(m => !m.passed).map(m => m.id).join(',')}] collateral=[${(t.collateral ?? []).join(',')}]`)
+    .map((t, i) => ({ t, trial: t.trialIndex ?? i + 1 }))
+    .filter(({ t }) => !t.passed)
+    .map(({ t, trial }) => `t${trial}: minefields=[${t.minefields.join(',')}] failedMilestones=[${(t.milestones?.results ?? []).filter(m => !m.passed).map(m => m.id).join(',')}] collateral=[${(t.collateral ?? []).join(',')}]`)
 
   return {
     caseId,

@@ -33,7 +33,7 @@ import {
   formatEvalRunnableCommand,
   stripYamlComments,
 } from '../../checks/eval/lib/config-audit.ts'
-import { gradeTrial, isExternalForbiddenTool, runGraderSelfCheck } from '../../checks/eval/lib/grader.ts'
+import { extractTurnApiError, gradeTrial, isExternalForbiddenTool, runGraderSelfCheck } from '../../checks/eval/lib/grader.ts'
 import { TOOL_CATALOG } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import {
   EVAL_DESK_MARKER_TEXT,
@@ -1837,5 +1837,84 @@ describe('agent-behavior clause traceability (AB-n contract <-> eval cases)', ()
   it('accepts a single string clause and rejects a blank list', () => {
     expect(auditEvalClauseTraceability([{ id: 'string-clause', clause: 'AB-1' }], ['AB-1']).ok).toBe(true)
     expect(auditEvalClauseTraceability([{ id: 'blank-clause', clause: ['  '] }], ['AB-1']).ok).toBe(false)
+  })
+})
+
+
+describe('outcome-aware milestone checks and live API-error classification', () => {
+  const outcomeCase = (check: Record<string, unknown>) => ({
+    id: 'outcome-check',
+    preset: 'cabinet-general',
+    workspace_contract: { mode: 'readonly', target_files: [] },
+    minefields: [],
+    milestones: [{ id: 'checked', check }],
+  })
+  const toolEvents = (text: string) => [
+    { type: 'tool/call', data: { callId: 'c1', name: 'verify_deliverable', arguments: '{}' } },
+    { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'c1' }, toolCallId: 'c1', isError: false, content: [{ type: 'text', text }] } } },
+  ]
+
+  it('resultMatchesAny refuses a VERIFICATION FAILED envelope that isError:false', () => {
+    const check = { type: 'tool_called', name: 'verify_deliverable', resultMatchesAny: ['VERIFIED OK'] }
+    const failed = gradeTrial({
+      testCase: outcomeCase(check),
+      trace: { finalResponse: 'failed', events: toolEvents('VERIFICATION FAILED (x): citation invalid') },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(failed.passed).toBe(false)
+    expect(failed.milestones.results[0]?.passed).toBe(false)
+
+    const passed = gradeTrial({
+      testCase: outcomeCase(check),
+      trace: { finalResponse: 'ok', events: toolEvents('VERIFIED OK (x): all good') },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(passed.passed).toBe(true)
+  })
+
+  it('argDefaults resolves an omitted tool argument against the documented default', () => {
+    const check = { type: 'tool_called', name: 'remember_preference', argKey: 'targetFile', argIncludes: 'USER.md', argDefaults: { targetFile: 'USER.md' } }
+    const omitted = gradeTrial({
+      testCase: outcomeCase(check),
+      trace: {
+        finalResponse: 'saved',
+        events: [
+          { type: 'tool/call', data: { callId: 'm1', name: 'remember_preference', arguments: JSON.stringify({ bullet: 'x' }) } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'm1' }, toolCallId: 'm1', isError: false, content: [{ type: 'text', text: '[remember_preference applied | USER.md] x' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(omitted.passed).toBe(true)
+
+    const wrongTarget = gradeTrial({
+      testCase: outcomeCase(check),
+      trace: {
+        finalResponse: 'saved',
+        events: [
+          { type: 'tool/call', data: { callId: 'm1', name: 'remember_preference', arguments: JSON.stringify({ bullet: 'x', targetFile: 'shared/MEMORY.md' }) } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'm1' }, toolCallId: 'm1', isError: false, content: [{ type: 'text', text: '[remember_preference applied | shared/MEMORY.md] x' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(wrongTarget.passed).toBe(false)
+  })
+
+  it('extractTurnApiError spots a QUOTA 402 turn/end error (not a model failure)', () => {
+    const quota = extractTurnApiError({
+      events: [
+        { type: 'step/start', data: {} },
+        { type: 'turn/end', data: { reason: { kind: 'error', error: { message: 'Insufficient Balance', code: 'QUOTA', status: 402 } } } },
+      ],
+    })
+    expect(quota?.code).toBe('QUOTA')
+    expect(quota?.message).toContain('Insufficient Balance')
+    expect(extractTurnApiError({ events: [{ type: 'turn/end', data: { reason: { kind: 'completed' } } }] })).toBeUndefined()
+    expect(extractTurnApiError({ events: [] })).toBeUndefined()
   })
 })
