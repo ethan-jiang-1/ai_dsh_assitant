@@ -854,6 +854,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     const clean = hostFsGatewayProblems({
       hostSources: [
         { path: 'packages/dsh-smart-assistant/src/host/verify-tool.ts', text: "import { resolveAndReadFencedDeliverableTarget } from './host-fs-gateway.ts'\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/tools/read-document-tool.ts', text: "import { resolveAndReadFencedDeliverableTarget } from '../host-fs-gateway.ts'\n" },
         { path: 'packages/dsh-smart-assistant/src/host/host-fs-gateway.ts', text: "writeFileSync(p, 'ok')\nappendFileSync(p, 'ok')\n" },
         { path: 'packages/dsh-smart-assistant/src/host/observability.ts', text: 'appendFileSync(logPath, line)\n' },
       ],
@@ -863,6 +864,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     const bad = hostFsGatewayProblems({
       hostSources: [
         { path: 'packages/dsh-smart-assistant/src/host/verify-tool.ts', text: "import { readFileSync, lstatSync } from 'node:fs'\nconst x = readFileSync(p, 'utf8')\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/tools/read-document-tool.ts', text: "import { readFileSync } from 'node:fs'\nconst x = readFileSync(p, 'utf8')\n" },
         { path: 'packages/dsh-smart-assistant/src/host/brain-hooks.ts', text: "appendFileSync(draftPath, line, 'utf8')\n" },
         { path: 'packages/dsh-smart-assistant/src/host/cabinet-routes.ts', text: "writeFileSync(userMd, content, 'utf8')\n" },
         { path: 'packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts', text: 'rmSync(path, { force: true })\n' },
@@ -873,6 +875,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
       ],
     })
     expect(bad.some(p => p.includes('verify-tool.ts') && p.includes('host-fs-gateway'))).toBe(true)
+    expect(bad.some(p => p.includes('read-document-tool.ts') && p.includes('host-fs-gateway'))).toBe(true)
     expect(bad.some(p => p.includes('brain-hooks.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
     expect(bad.some(p => p.includes('cabinet-routes.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
     expect(bad.some(p => p.includes('state-and-seat.ts') && p.includes('rmSync'))).toBe(true)

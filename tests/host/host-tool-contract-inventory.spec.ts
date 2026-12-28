@@ -40,7 +40,7 @@ afterEach(async () => {
 
 function discoverDeclaredHostToolNames(): string[] {
   const hostDir = join(REPO_ROOT, 'packages', 'dsh-smart-assistant', 'src', 'host')
-  const files = readdirSync(hostDir).filter(f => f.endsWith('.ts')).sort()
+  const files = readdirSync(hostDir, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts')).sort()
   const names = new Set<string>()
   for (const file of files) {
     const src = readFileSync(join(hostDir, file), 'utf8')

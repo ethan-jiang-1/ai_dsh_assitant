@@ -980,7 +980,7 @@ export function hostFsGatewayProblems(input: { hostSources: readonly SourceFileI
   for (const file of input.hostSources) {
     const code = stripCodeComments(file.text)
     const norm = file.path.replaceAll('\\', '/')
-    if (norm.endsWith('/host/verify-tool.ts')) {
+    if (norm.endsWith('/host/verify-tool.ts') || norm.includes('/host/tools/')) {
       if (/\b(?:readFileSync|lstatSync|writeFileSync|appendFileSync)\b/.test(code)) {
         problems.push(`${file.path}: must route fenced file/symlink checks through host-fs-gateway.ts instead of raw readFileSync/lstatSync/writeFileSync/appendFileSync`)
       }

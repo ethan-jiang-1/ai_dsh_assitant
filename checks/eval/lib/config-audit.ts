@@ -421,6 +421,12 @@ export const EVAL_PROMPT_WATCH_PATHS: readonly string[] = [
   'packages/dsh-smart-assistant/src/host/skill-provider.ts',
   'packages/dsh-smart-assistant/src/host/tool-policy-hooks.ts',
   'packages/dsh-smart-assistant/src/host/verify-tool.ts',
+  'packages/dsh-smart-assistant/src/host/tools/shared.ts',
+  'packages/dsh-smart-assistant/src/host/tools/read-document-tool.ts',
+  'packages/dsh-smart-assistant/src/host/tools/kb-search-tool.ts',
+  'packages/dsh-smart-assistant/src/host/tools/verify-deliverable-tool.ts',
+  'packages/dsh-smart-assistant/src/host/tools/cabinet-calc-tool.ts',
+  'packages/dsh-smart-assistant/src/host/tools/session-recall-tool.ts',
   'packages/dsh-smart-assistant/src/host/routes/growth-routes.ts',
   'packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts',
 ]

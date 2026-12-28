@@ -60,6 +60,7 @@ export const HIGH_RISK_SURFACE_RULES: readonly HighRiskSurface[] = [
   { id: 'host-routes', match: p => p.startsWith('packages/dsh-smart-assistant/src/host/routes/') },
   { id: 'host-coordinators', match: p => /^packages\/dsh-smart-assistant\/src\/host\/[\w-]+-coordinator\.ts$/u.test(p) },
   { id: 'host-core-surfaces', match: p => HOST_CORE_SURFACE_FILES.test(p) },
+  { id: 'host-tools', match: p => p.startsWith('packages/dsh-smart-assistant/src/host/tools/') },
   {
     id: 'host-entries-and-guards',
     match: p =>
