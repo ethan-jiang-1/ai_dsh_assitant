@@ -394,6 +394,7 @@ export const EVAL_PROMPT_WATCH_PATHS: readonly string[] = [
   'packages/dsh-smart-assistant/headless.patch.yml',
   'packages/dsh-smart-assistant/src/core/brain/',
   'packages/dsh-smart-assistant/src/core/dream/plan.ts',
+  'packages/dsh-smart-assistant/src/core/ifc/circuit-breaker.ts',
   'packages/dsh-smart-assistant/src/core/ifc/guard.ts',
   'packages/dsh-smart-assistant/src/core/ifc/taint.ts',
   'packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts',

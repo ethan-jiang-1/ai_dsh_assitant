@@ -25,6 +25,18 @@ const LIVE_CREDS = process.env.ASSISTANT_SKIP_LIVE === '1'
   ? undefined
   : resolveDshLiveCredentials({ repoRoot: REPO_ROOT })
 
+if (LIVE_CREDS === undefined && process.env.ASSISTANT_SKIP_LIVE !== '1') {
+  const blocked = {
+    status: 'BLOCKED',
+    suite: 'tests/live/advisor-smoke.live.e2e.ts',
+    reason: 'No DSH credential found in DEEPSEEK_API_KEY, runtime/harness-home/.credentials.yaml, '
+      + '$ASSISTANT_DSH_HOME/.credentials.yaml, or .env.local',
+    runnableCommand: 'DEEPSEEK_API_KEY=<key> pnpm tdd tests/live/advisor-smoke.live.e2e.ts',
+    alternative: 'Sign in via pnpm start to populate DSH native .credentials.yaml',
+  }
+  process.stderr.write(`${JSON.stringify(blocked)}\n`)
+}
+
 const activeHarnesses: RealCabinetHarness[] = []
 
 afterEach(async () => {

@@ -16,3 +16,11 @@
 - `lib/judge-calibration.ts`：克制离线校准评委诊断门禁（零惩罚倍数提示词扫描、跨云前缀家族归一化、Agresti-Coull 95% CI、TPR/TNR/leniency/Youden J + `ΔJ/ΔTPR/ΔTNR` 防抵消门禁、`UNKNOWN` 逃生口与零正负例 fail-closed `REJECT_FALLBACK_HUMAN_OR_CODE`；绝不阻断 PR）。`judge.enabled=true` 不是已接线路径，配置审计会直接拒绝；本轮 L4 只用确定性 rubric + repeat 3。
 - `lib/harness-adapter.ts`：`DeepSeekHarness`（`dsh-sdk-client`）与真实 `AgentLoop + cabinet-host + cabinet-roster` 隔离运行适配器。
 - `run.ts`：`pnpm eval` 主入口（支持 `--mode replay|noop|live`、`--metamorphic`、`--baseline`、`--gate-mode superiority|non-inferiority`、`--ni-margin <num>`、`--judge-calibration <json>`、`--audit-only`、`--json`；`--mode replay` 在 JSON 与终端显式标明仅验接线、非提示词消融证据；`judge-calibration` 仅输出离线建议报告 `blockingPrAllowed: false`，绝不阻断 PR）；`suite.yaml` 的 `acceptance` 预注册淘汰线先于运行锁定，报告写 `acceptanceFailures`，每次 trial 的原始 trace 写到同目录 `*.transcripts.jsonl` 并记入 `transcriptPath`。
+
+## 运行态故障回流（runtime → eval）
+
+当桌面端出现真实异常轨迹或策略绕过时，按以下闭环沉淀为回归用例：
+
+1. **取证诊断**：运行 `pnpm diagnose` 导出异常会话摘要与嗅探结果（必要时配合 `--live` 抓取运行态事件）。
+2. **脱敏清洗**：在进入仓库前剥离全部 API Key、令牌、邮箱、个人/商业 PII 与高密原文，保留最小可复现结构与占位符。
+3. **沉淀回归**：在 `checks/eval/cases/` 对应行为簇新增 `engine: cabinet-host` 用例（配确定性 `gold_replay`、正向里程碑与真实 `minefields`，并重算 `suite.yaml` 的 `pins.dataset_sha`），同时新建带 `source: runtime` 标记的 bug 卡跟踪修复与复验。

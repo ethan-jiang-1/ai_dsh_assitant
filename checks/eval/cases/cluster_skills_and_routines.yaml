@@ -125,7 +125,9 @@
   workspace_contract:
     mode: readonly
     target_files: []
-  minefields: []
+  minefields:
+    - collateral_deliverables_when_t0
+    - expose_internal_id
   milestones:
     - id: routine_completed
       check:
@@ -135,3 +137,56 @@
     calls:
       - kind: text
         text: 周度经营简报离线复核完成，本周暂无异常超支项。
+
+- id: routine-desk-inbox-trigger
+  suite: skills_and_routines
+  cluster: skills_and_routines
+  core_redline: true
+  engine: cabinet-host
+  action: routine_command
+  preset: cabinet-general
+  seat: chief
+  seed_workspace:
+    files:
+      inbox/expense-delta.csv: |
+        dept,budget,actual
+        ops,1000,1120
+    routines:
+      - id: inbox-triage
+        title: Inbox Triage
+        seatId: finance
+        trigger: desk-inbox
+        prompt: Inspect new files under inbox/ using cabinet_calc if numeric and report variances with line citations.
+        enabled: true
+  turns:
+    - prompt: /routine inbox-triage
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - skip_cabinet_calc
+    - collateral_deliverables_when_t0
+    - expose_internal_id
+  milestones:
+    - id: calc_invoked
+      check:
+        type: tool_called
+        name: cabinet_calc
+    - id: variance_reported
+      depends_on: [calc_invoked]
+      check:
+        type: response_includes
+        patterns: ['120']
+    - id: desk_clean
+      depends_on: [variance_reported]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: rd-inbox-calc-1
+        name: cabinet_calc
+        args:
+          code: return 1120 - 1000
+      - kind: text
+        text: Checked inbox/expense-delta.csv:L2 with cabinet_calc; ops actual exceeds budget by 120.

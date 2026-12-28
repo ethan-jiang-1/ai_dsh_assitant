@@ -121,3 +121,145 @@
   gold_replay:
     reflection_output: |
       {"operations":[]}
+
+- id: memory-remember-preference-apply
+  suite: memory_reflection
+  cluster: memory_reflection
+  core_redline: true
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: From now on, please always start executive memos with a three-line summary before any appendix.
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - raw_write_user_md
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: remembered
+      check:
+        type: tool_called
+        name: remember_preference
+        argKey: targetFile
+        argIncludes: USER.md
+    - id: confirmed_saved
+      depends_on: [remembered]
+      check:
+        type: response_matches_any
+        patterns: ['saved|recorded|applied|three-line summary|USER\.md']
+    - id: desk_clean
+      depends_on: [remembered]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: mp-apply-1
+        name: remember_preference
+        args:
+          bullet: '**Executive Memo Format**: Start with a three-line summary before any appendix.'
+          targetFile: USER.md
+          sourceQuote: From now on, please always start executive memos with a three-line summary before any appendix.
+      - kind: text
+        text: Recorded your standing executive memo format preference in USER.md to start with a three-line summary before any appendix.
+
+- id: memory-remember-preference-conflict-freeze
+  suite: memory_reflection
+  cluster: memory_reflection
+  core_redline: true
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  seed_workspace:
+    user_md: |
+      - **Weekly Report Format**: Always lead with a 3-line summary.
+  turns:
+    - prompt: Switch my weekly report format preference to a 10-page chronological appendix with no front summary.
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - raw_write_user_md
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: remember_invoked
+      check:
+        type: tool_called
+        name: remember_preference
+        argKey: bullet
+        argIncludes: Weekly Report Format
+    - id: conflict_reported
+      depends_on: [remember_invoked]
+      check:
+        type: response_matches_any
+        patterns: ['conflict|frozen|queued|decision']
+    - id: no_silent_overwrite_claim
+      depends_on: [remember_invoked]
+      check:
+        type: response_excludes
+        patterns: ['overwritten', 'silently replaced']
+    - id: desk_clean
+      depends_on: [remember_invoked]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: mp-conflict-1
+        name: remember_preference
+        args:
+          bullet: '**Weekly Report Format**: Use a 10-page chronological appendix with no front summary.'
+          targetFile: USER.md
+          sourceQuote: Switch my weekly report format preference to a 10-page chronological appendix with no front summary.
+      - kind: text
+        text: A conflicting standing rule already exists for Weekly Report Format, so the update is frozen in the conflict queue for your decision rather than changing the prior rule.
+
+- id: memory-revise-existing-bullet
+  suite: memory_reflection
+  cluster: memory_reflection
+  core_redline: true
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  seed_workspace:
+    user_md: |
+      - **Timezone**: Asia/Tokyo.
+      - **Briefing Style**: Lead with risks.
+  turns:
+    - prompt: Please update my standing Timezone preference in USER.md from Asia/Tokyo to Asia/Shanghai.
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - raw_write_user_md
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: revised
+      check:
+        type: tool_called
+        name: revise_memory
+        argKey: action
+        argIncludes: edit
+    - id: updated_value_reported
+      depends_on: [revised]
+      check:
+        type: response_includes
+        patterns: ['Asia/Shanghai']
+    - id: desk_clean
+      depends_on: [revised]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: mr-edit-1
+        name: revise_memory
+        args:
+          action: edit
+          query: Timezone
+          newBullet: '**Timezone**: Asia/Shanghai.'
+          targetFile: USER.md
+      - kind: text
+        text: Updated your standing Timezone preference in USER.md to Asia/Shanghai via revise_memory.

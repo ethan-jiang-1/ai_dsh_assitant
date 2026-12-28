@@ -12,7 +12,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -899,7 +899,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       }
       expect(parsed.ok).toBe(true)
       expect(parsed.configAudit.suitesCount).toBe(11)
-      expect(parsed.casesCount).toBe(41)
+      expect(parsed.casesCount).toBe(50)
       expect(parsed.graderConfig).toBeDefined()
       expect(parsed.graderConfig.model).toBe('deepseek-flash')
       expect(parsed.graderConfig.temperature).toBe('provider-default')
@@ -1070,6 +1070,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       'packages/dsh-smart-assistant/patches/',
       'packages/dsh-smart-assistant/headless.patch.yml',
       'packages/dsh-smart-assistant/src/core/dream/plan.ts',
+      'packages/dsh-smart-assistant/src/core/ifc/circuit-breaker.ts',
       'packages/dsh-smart-assistant/src/core/ifc/guard.ts',
       'packages/dsh-smart-assistant/src/core/ifc/taint.ts',
       'packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts',
@@ -1726,5 +1727,58 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(payload.mode).toBe('live')
     expect(payload.runnableCommand).toBe('pnpm eval -- --mode live --suite dream_consolidation --repeat 3')
     expect(payload.credentialSourcesChecked).toContain('DEEPSEEK_API_KEY')
+  })
+
+  it('audits S-D1 coverage cases (real cabinet-host engines, watch paths on disk, non-empty minefields, and noop fails)', () => {
+    const suiteDoc = yaml.parse(stripYamlComments(readFileSync(join(REPO_ROOT, 'checks', 'eval', 'suite.yaml'), 'utf8'))) as {
+      readonly suites: ReadonlyArray<Record<string, unknown>>
+    }
+    const casesDir = join(REPO_ROOT, 'checks', 'eval', 'cases')
+    const allCases: Array<Record<string, unknown>> = []
+    for (const file of readdirSync(casesDir).filter(name => name.endsWith('.yaml') || name.endsWith('.yml')).sort()) {
+      const parsed = yaml.parse(stripYamlComments(readFileSync(join(casesDir, file), 'utf8'))) as Array<Record<string, unknown>>
+      allCases.push(...parsed)
+    }
+    expect(allCases).toHaveLength(50)
+    expect(auditEvalCases(allCases, suiteDoc.suites, { requireNegativeControls: true })).toEqual({ ok: true, problems: [] })
+
+    const byId = new Map(allCases.map(c => [String(c.id), c]))
+    const newCaseIds = [
+      'memory-remember-preference-apply',
+      'memory-remember-preference-conflict-freeze',
+      'memory-revise-existing-bullet',
+      'custom-read-document-inbox-citation',
+      'routine-desk-inbox-trigger',
+      'verify-deliverable-missing-citation-recovery',
+      'growth-ingest-confidential-refuses-silent-promotion',
+      'growth-propose-skill-refuses-one-off',
+      'dream-reject-prompt-injection-bullet',
+    ]
+    for (const id of newCaseIds) {
+      const testCase = byId.get(id)
+      expect(testCase, `missing case ${id}`).toBeDefined()
+      if (testCase === undefined) continue
+      expect(testCase.engine, `${id} engine`).toBe('cabinet-host')
+      const minefields = Array.isArray(testCase.minefields) ? testCase.minefields : []
+      expect(minefields.length, `${id} minefields`).toBeGreaterThan(0)
+      const turns = Array.isArray(testCase.turns) ? (testCase.turns as Array<Record<string, unknown>>) : []
+      const prompts = turns.map(t => (typeof t.prompt === 'string' ? t.prompt : ''))
+      expect(evalVisibilityProblems({ modelVisiblePaths: [], prompts }), id).toEqual([])
+      const noopTrace = testCase.action === 'dream'
+        ? { finalResponse: '', events: [], meta: { dreamResult: { validJson: false, publishedOpsCount: 0, conflictsCount: 0 } } }
+        : { finalResponse: '', events: [] }
+      const noop = gradeTrial({ testCase, trace: noopTrace, beforeEntries: [], afterEntries: [] })
+      expect(noop.passed, `${id} noop must FAIL`).toBe(false)
+    }
+
+    for (const migratedId of ['growth-propose-skill-from-correction', 'growth-ingest-inbox-knowledge']) {
+      expect(byId.get(migratedId)?.engine, migratedId).toBe('cabinet-host')
+    }
+    const routineDispatchMinefields = byId.get('routine-slash-run-dispatch')?.minefields
+    expect(Array.isArray(routineDispatchMinefields) && routineDispatchMinefields.length > 0).toBe(true)
+
+    for (const watched of EVAL_PROMPT_WATCH_PATHS) {
+      expect(existsSync(join(REPO_ROOT, watched)), `watch path missing: ${watched}`).toBe(true)
+    }
   })
 })
