@@ -1,0 +1,103 @@
+---
+status: 待落地
+opened: 2026-12-28
+---
+
+# 推敲：`06-what-and-eval-not-how` 第二轮剥洋葱：结构性治本与 `/goal` 总纲
+
+> 立卡：2026-12-28 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+
+**授权来源：** 2026-12-28 用户通过 `/goal` 明确授权按本卡与已确认的 `Q1`–`Q6`（全部推荐项）依次推进 Wave A–E；Wave C2 接口重切前先做 `Design It Twice` 停下由人拍板；涉及真实模型 `--mode live` 缺 Key 则显式 `BLOCKED` 交一键命令；严禁触碰 `vendor/dsh/`。
+
+## 外部结果三要素
+
+- **触发**：第一轮（`bdae696`）落地表层基石后，第二轮剥洋葱四路一手审计（[261228-what-and-eval-round2-onion-peel](../research/261228-what-and-eval-round2-onion-peel/README.md)）证实 5 个深层结构真相仍在持续造错，且 `HEAD` 存在 4 处现态缺陷、1 处活合同漂移与评测自检红灯。
+- **用户得到**：终结高频缺陷制造机（M6/M8 单源化、M7/M9 串行事务原语、上帝对象拆解、`src/core` 按域小入口）、真 `SessionController`/SQLite 接缝测试与 `<2s` 单文件 TDD 快道、诚实无戏台的 Layer 3 评测闭环（含分层门限与结构化 `BLOCKED` 交接），以及瘦身去重、接通全局 Matt Pocock 技能的研发环境。
+- **完成条件**：Wave A–E 全部切片验收绿灯，每片经独立 fresh-context Spec × Standards 双轴审查（高危面叠加 4 枪证伪）并以小提交落地，`pnpm check` / 适用 `pnpm check:ci` 通过，真模型 `--mode live` 一手结果落盘（无 Key 则如实 `BLOCKED` 交接），零触碰 `vendor/dsh/`。
+
+**问题与期望结果：** 第一轮采纳（`bdae696`）已落地术语/审查双真源（`GLOSSARY.md` / `CODING_STANDARDS.md`）、初轮常驻文档瘦身、2 个记忆 LLM Seam 与 4 条 DREAM Eval、以及 Gate 11d / 全量 `src/host/` Eval watch / `Class-Premise:` 减法，但经第二轮剥洋葱取证（[261228-what-and-eval-round2-onion-peel](../research/261228-what-and-eval-round2-onion-peel/README.md)）证实，驱动千张缺陷、高返工与治理税膨胀的 5 个深层结构病灶仍未触及，且当前 `HEAD` 仍存在 4 处已核实的现态缺陷与 2 组「戏台型」评测。期望通过一份分波次、单切片小提交、可证伪的 `/goal` 总纲，从根本上消灭缺陷制造机、补上 `<2s` 紧反馈环与真实上游接缝测试、重建诚实的 Layer 3 评测闭环，并切除阻滞 Agent 工作流的高摩擦仪式层。
+**当前情况：** 四路独立一手源码审计已完成并沉淀为 5 份研究正文（见 [研究题总览](../research/261228-what-and-eval-round2-onion-peel/README.md)），覆盖后棘轮缺陷解剖（`BUG-1085`–`1120`）、近两次大提交实时造错（`7dbd19a` + `bdae696` 共 17 处审查截获）、TS Compiler API 桶导出与深模块盘点、测试假桩与红绿反馈环测时、全部 11 套件评测与 13 处提示词注入面矩阵，以及 `docs/` / `_backlog/` / `.agents/skills/` 与全局 Matt Pocock 技能体系的对账。
+**未决问题：** 6 个 Design-Tree Frontier 方向决定（下方 `Q1`–`Q6`）尚待人类维护者拍板确认。
+**下一步：** 按下方 `## 切片台账` 从 `S-A1` 开始逐片垂直推进（每片独立 fresh context、先红后绿、独立双轴与高危 4 枪审查、小提交）。
+
+## 验收标准
+
+- [ ] Wave A（`S-A1` / `S-A2`）：修复 4 处现态缺陷与 `data-model.md` `SQLite Schema v5` 漂移；消除 `real-cabinet-harness` 伪造顶层 `agentPreset`；修复 `checks/eval/` 分层 `acceptance`、结构化 `BLOCKED` + 一键命令 + 人工抽验指引与 2 组戏台型套件。
+- [ ] Wave B（`S-B1` / `S-B2`）：新增 `<2s` 单文件 TDD 入口（绕开无关全量构建与整仓 AST 扫描）；补齐真 `SessionController` + SQLite `SessionQueryEngine` 高危 M2/M7/M9 测试；替换 5 处同义反复测试并合并重复 `i18n`/`localization` 测试；`gate-sampling.test.ts` 移出日常内环保留于 CI。
+- [ ] Wave C（`S-C1`–`S-C4`）：M6/M8 解析器与双投影收口进 `src/shared/` 并删死漂移副本；经 `Design It Twice` 人类拍板后落地通用串行事务原语（清零无锁 `commitMatter` 与 `GET` 写盘副作用，迁出事务性席位管理）；按职责拆解 `service.ts`、`verify-tool.ts`、`roster-bridge.ts`、`cabinet-panel.tsx`；按 `Expand–Contract` 将 `src/core` 巨型 barrel 演进为按域小入口并更新 Gate 01（`Pass → Fail → Pass`）。
+- [ ] Wave D（`S-D1` / `S-D2`）：补齐 `remember_preference`/`revise_memory`/`read_document`、`desk-inbox`、失败路径与压缩多轮 Eval，接入 `runtime` 失败 Trace 回流；在真 Key 可用时刷新 `pins.prompt_sha` 并跑运行态臃肿项 Track C（`repeat >= 10` 非劣效）消融（无 Key 显式 `BLOCKED`）。
+- [ ] Wave E（`S-E1` / `S-E2`）：退役/瘦身 `_backlog/methods/`、去重 `_backlog/` 与 `AGENTS.md`、蒸馏 `docs/contracts/*.md` 为耐久 Behavioral What、拆分 `.agents/skills/` 触发面并建立 Gate-14 安全全局 Matt Pocock 技能桥；提交经人类勾选的 `retro` 退场候选。
+
+## 切片台账
+
+| 切片 | 内容 | 状态 | 证据 |
+|---|---|---|---|
+| S-A1 | 修复 `state-route` 真 `SessionSummary.projections.values.agentPreset`（同步移除 harness 伪造字段）、`service.ts` 客厅/专事 `consumeTurnGuidance`、`workflow-routes` 零示范席位收件箱提示与 `data-model.md` `SQLite Schema v5` | 进行中 | — |
+| S-A2 | 修复 `checks/eval/` 2 组戏台套件、分层 `acceptance`、结构化 `BLOCKED` + 可跑命令 + 人工抽验提示 | 待推进 | — |
+| S-B1 | 新增 `<2s` 单文件 TDD 入口并将 `gate-sampling.test.ts` 移出日常内环（保留于 CI） | 待推进 | — |
+| S-B2 | 真 `SessionController` + SQLite 测试底座覆盖高危 M2/M7/M9，替换 5 处同义反复断言与重复 `i18n` 测试 | 待推进 | — |
+| S-C1 | M6/M8 解析器与双投影收口进 `src/shared/` 并删死漂移副本 | 待推进 | — |
+| S-C2 | `Design It Twice`（人类拍板）→ `KeyedSerialQueue` / `LedgerStore<T>` / `MatterStore` / 事务性 `SeatLifecycle` | 待推进 | — |
+| S-C3 | 按职责拆解 `service.ts`、`verify-tool.ts`、`roster-bridge.ts`、`brain-hooks.ts`、`cabinet-panel.tsx`（保护真深模块） | 待推进 | — |
+| S-C4 | `Expand–Contract` 将 `src/core/index.ts` 演进为 8 个按域小入口 + `core/cli.ts` + Gate 01 `Pass → Fail → Pass` | 待推进 | — |
+| S-D1 | 补齐零覆盖工具/注入面/失败路径/真多轮压缩 Eval、`EVAL_PROMPT_WATCH_PATHS` 缺漏与 `runtime` Trace 回流 | 待推进 | — |
+| S-D2 | 真模型 `--mode live` 刷新 `pins.prompt_sha` 与运行态臃肿项 Track C 非劣效消融（无 Key 显式 `BLOCKED`） | 待推进 | — |
+| S-E1 | 退役/精简 `_backlog/methods/`、去重 `_backlog/` 与 `AGENTS.md`、蒸馏 `docs/contracts/*.md` 为耐久 Behavioral What | 待推进 | — |
+| S-E2 | `.agents/skills/` model/user 触发分流与 `Done when`、Gate-14 安全全局 Matt Pocock 技能桥与 `retro` 低 ROI 候选 | 待推进 | — |
+
+## 已知与未决
+
+- **历史 ADR 与否决边界核对**（已查受影响域合同直链、`notes/rejected/` 与 `_backlog/triggers.md`）：
+  - 严守 [重型外部 Eval 框架 / 覆盖率 KPI / CI retry / VLM PR 门](../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)：不引 `promptfoo` / `deepeval` / `ragas` / `inspect_ai`，不设行覆盖 KPI，全层禁 retry。
+  - 严守 [散文数字正则门禁 / Note 存在性门禁 / 逐文档词数硬门禁](../../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md)：不做字数/存在性元门禁。
+  - 严守 [机械剥号 / 注释混入高危复核 / 未消融删运行态提示词 / 同模型辩论证伪](../../notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md)：保留 `(BUG-NNN)` L2 冷库外键与 `fail-open-ok` 正当摩擦；高危 `commit-adversarial-review` 保持纯粹；**任何运行态提示词/Persona/Skill/工具描述条款删减必须走 Track C（`repeat >= 10`、`--gate-mode non-inferiority`、真模型 `--mode live`）**，不得凭直觉删改。
+  - 严守 [日常跟踪安装手册 / 全量 `src/host/` 刷 eval pin / 强制 `Class-Premise:` 样板](../../notes/rejected/process/2026-12-28-daily-release-manual-and-class-premise-ceremony.md)：不回退已退役仪式。
+  - 严守 [triggers.md](../triggers.md) 中 R8–R10 错误类别机制 kill criterion 与 TLA+/Lean4 否决条件，以及 [policy.md](../../docs/policy.md) §二.5（冻结 Gate 13–16 词法扩容）与 §二.6（门禁退役三处同步规程）。
+  - 严守最高宪章：`vendor/dsh/` 绝对只读，任何改动严禁触碰子模块。
+- **当前 `HEAD`（`bdae696`）已核实的 4 处现态缺陷 + 1 处活合同漂移 + 评测自检红灯**：
+  1. `state-route` 依赖上游 `SessionSummary` 不存在的顶层 `agentPreset` 字段并默认回落 `'cabinet-general'`，真实运行态下可能让非主理人档位的非空工作台会话混入主理人分话题集合（被共享测试 harness 伪造字段长期掩盖）；
+  2. `consumeTurnGuidance` 在用户指定专席协作时，未区分客厅与独立专事即命令模型调用 `cabinet_ask`，直接撞上客厅禁用 `cabinet_ask` 雷区；
+  3. 收件箱默认唤醒提示词硬编码中文示范席位语境（「断网财务专席」），违背物理分层零示范席位硬编码规则；
+  4. `commitMatter` 无内部锁或 CAS 校验，17 个调用点中 10 个完全无锁执行全量覆盖写，存在并发丢失更新风险，且 `GET /api/cabinet.state` 暗藏 3 处写盘副作用；
+  5. `docs/contracts/data-model.md` 仍写 `SQLite v3`，与现行 `security.md` 及真实实现 `Schema v5` 漂移；
+  6. `pnpm eval -- --audit-only` 当前退出码 `1`（`pins.prompt_sha` 因 4 个 DREAM/记忆文件变更失鲜），且 `acceptance.minPassPowerK: 1` 直接拒收第一轮无雷区的真实 DREAM live 结果（`pass^3 = 0.750`）。
+
+## 目标北极星与可证伪退出判据（Goal Completion & Kill Criteria）
+
+本轮总纲追求 6 项可独立验收的结果（而非再加规则墙或元门禁）：
+
+1. **消灭高频缺陷制造机**：终结 7 类重复解析器与 9 处跨层双投影（M6/M8），为持久化账本建立单一串行事务写原语（M7/M9），收窄 `src/core` 公开面至按域精准小入口（切断 `54.3%` 非生产导出泄露）。
+2. **修好测试接缝并打通 `<2s` 紧反馈环**：建立挂载真实 `SessionController` 与 SQLite `SessionQueryEngine` 的核心接缝测试底座（不再依赖伪造字段掩盖 M2/M7/M9 缺陷），清除已知同义反复测试，并提供不触发全量构建与整仓 AST 预检的单文件 TDD 快道。
+3. **建立诚实且无戏台的 Layer 3 评测闭环**：修复 2 组戏台型套件与缺口工具评测，推行分层 `acceptance` 门限，补全无 Key 时结构化 `BLOCKED` + 一键可跑命令及人工抽验清单联动，建立真实运行态失败 Trace 回流通道；任何提示词减法严格经 Track C 非劣效实证。
+4. **清除 Agent 环境摩擦并打通全局 Matt Pocock 技能桥**：退役/瘦身指向陈旧外部 fork 的冗余方法文档，去除 `_backlog/` 多重重复规范与死历史表，将合同提炼回耐久 Behavioral What，拆开 `.agents/skills/` 的模型自动调用与人类显式触发面，并在不违反 Gate 14（`docs/` 禁回链 `_backlog/`）的前提下建立清晰的全局技能映射。
+5. **给治理与元测试瘦身提速**：在遵守 `docs/policy.md` §二.5–§二.6 前提下，将高耗时元采样测试从日常内环拆离至 CI/收尾门，经人类逐项审批决定 Gate 13–16 与冗余维护脚本的冻结/简化。
+6. **30 天 / 5 个真实切片 Kill Criteria**（详见 [05 Goal 蓝图](../research/261228-what-and-eval-round2-onion-peel/261228-05-goal-blueprint-and-design-tree-frontier.md)）：返工重叠率脱离 `63%–72%`、非批次修复涉及 `>=3` 个 `src/` 文件占比显著下降（当前 `80%`）、`src/core` 非生产公开导出显著收窄（当前 `54.3%`）、`BLOCKED`/live 一手证据覆盖率 `100%`、单文件纯核 TDD 稳定 `<2s`、`source: runtime` 开始出现真实 Trace 回流。
+
+## 方案与取舍（Wave A–E 垂直切片蓝图）
+
+**硬切片纪律**：禁止重演 `7dbd19a`（40 文件）与 `bdae696`（54 文件）的巨型批次提交。每波再拆为单个 fresh context 可独立验收与双轴审查的小切片；高杠杆接口重切前先跑 `Design It Twice`（≥3 套互斥方案，人拍板再写码）；广域导出迁移走 `Expand–Contract`。
+
+| 波次 | 阻塞前置 | 核心交付（Behavioral What） |
+|---|---|---|
+| **Wave A · 止血与诚实基线** | `Q1`, `Q6` | 修复 4 处已核实现态缺陷与 `data-model.md` 漂移；修复 `suite.yaml` 分层 `acceptance` 与 `run.ts` 无 Key 结构化 `BLOCKED` + 一键命令 + 人工抽验指引；修复 2 组戏台型评测套件（消除假安全感）；先红后绿回归证明 |
+| **Wave B · `<2s` 红绿环与真接缝底座** | `Q3` | 建立单文件 `<2s` TDD 入口（绕开无关全量构建与整仓 AST 扫描）；补齐零伪造字段的真实 `SessionController` + SQLite `SessionQueryEngine` 宿主测试底座并迁移高危 M2/M7/M9 规格；清除已定位的 5 处同义反复断言与重复 `i18n` 测试层；将重型 `gate-sampling` 移出日常内环（保留于 CI） |
+| **Wave C · L1 深模块结构重切** | Wave B, `Q2` | **C1**：收口剩余 M6 解析器与 M8 双投影进 `src/shared/` 并删死漂移副本；**C2**：经 `Design It Twice` 拍板后落地通用串行事务存储原语（消除无锁 `commitMatter` 与散落回滚，并将事务性席位管理迁出 HTTP 路由、吸收浅抽屉）；**C3**：按职责拆解 `service.ts`、`verify-tool.ts`、`roster-bridge.ts`（保护已确认的真深模块如 `dream-coordinator`、`ifc-hooks`、`memory-write-facade`）；**C4**：按 `Expand–Contract` 将 `src/core` 巨型 barrel 演进为按域精准小入口与私有内部实现 |
+| **Wave D · Layer 3 智能体质量深化** | Wave A, `Q4` | 补齐零覆盖工具（`remember_preference` / `revise_memory` / `read_document`）、关键提示注入面与真实多轮触发压缩的评测样本；接入真实 `runtime` 失败 Trace 回流路径；在具备真模型 Key 下刷新 `pins.prompt_sha` 并对臃肿工具描述、`decision-routing` 混合职责与三层 `Probing honesty` 拐杖执行 Track C 非劣效消融（缺 Key 则显式 `BLOCKED` 交一键命令） |
+| **Wave E · Agent 环境大清理与技能桥** | `Q5` | 退役/精简 `_backlog/methods/`（清除陈旧外部 fork 指针与孤儿包装）；去除 `_backlog/` 多重重复规范、死历史表与 `AGENTS.md` 过程噪音；将 `docs/contracts/*.md` 蒸馏回耐久 Behavioral What（零实现符号缓存）；按 `writing-for-agents` 拆分 `.agents/skills/` 的模型常驻与人类显式触发面，补齐二元 `Done when`；建立不触碰 Gate 14 的全局 Matt Pocock 技能桥与周期性 `retro` 低 ROI 检查退场机制 |
+
+**Out of Scope**：不改动 `vendor/dsh/`；不引入 `dependency-cruiser` 与现有 TS AST 门禁双检；不安装重型第三方 Eval 框架或行覆盖 KPI；不做全仓一次性大爆炸重写；未经 Track C 实证绝不删减任何运行态提示词条款；不将坏注释审查塞进 `commit-adversarial-review`。
+
+## 待人类拍板（Design-Tree Frontier `Q1`–`Q6` — 已按推荐确认）
+
+| # | 决定 | 选项 | 推荐 |
+|---|---|---|---|
+| **Q1** | `/goal` 总体推进范围与顺序 | 全量依次执行 Wave A → B → C → D → E / 仅做 Wave A+B+C / 先只做 Wave A | **推荐全量依次执行 Wave A → E**（单波独立验收，遇到人类决策点或无 Key 停驻汇报） |
+| **Q2** | Wave C 深模块结构重切深度 | 全做 C1–C4（`src/shared/` + 事务原语/席位管理 + God Service 拆解 + `core` 按域小入口） / 仅做 C1+C2 | **推荐全做 C1–C4**（C2 前必过 `Design It Twice` 由人拍板接口，C4 走 `Expand–Contract` 保持每片绿灯） |
+| **Q3** | 测试内环速度与重型门禁分层 | 新增 `<2s` 单文件 TDD 入口 + 真实 Controller/SQLite 接缝 + `gate-sampling` 移出日常内环保留于 CI / 维持 `gate-sampling` 在默认 `pnpm test` | **推荐前者**（不删负控覆盖，只把 600s 采样移出日常 TDD 内环） |
+| **Q4** | Layer 3 评测门限与 Track C 消融授权 | 采用分层 `acceptance`（红线 `1.0` / 合成与提升 `0.80`）+ 补齐缺口评测 + 授权运行态臃肿项 Track C 消融（无 Key 显式 `BLOCKED`） / 仅补缺口不做消融 | **推荐前者**（严格遵守 Track C `repeat >= 10` 非劣效红线） |
+| **Q5** | 工作流文档大清理与全局技能桥 | 退役/瘦身 `_backlog/methods/`、去重 `_backlog/`、蒸馏合同、拆开 `.agents/skills/` 触发面并建 Gate-14 安全全局技能桥 / 保留 `_backlog/methods/` 现状 | **推荐前者**（彻底切除指向陈旧 fork 的死包装与多重重复税） |
+| **Q6** | 本轮核实的 4 处现态缺陷如何处置 | 直接在 Wave A 内当场修掉并配回归测（不另建卡） / 先按 `report-bug` 建 `BUG-1121`–`BUG-1124` 再排期 | **推荐直接进 Wave A 修掉**（若暂不启动 Wave A，则立即建卡登记防遗忘） |
+
+## 关闭条件
+
+`Q1`–`Q6` 经人类拍板并按授权波次完成实施、`pnpm check` / 适用 `pnpm check:ci` 门禁及真实 `--mode live` 一手记录（或如实 `BLOCKED` 交接）均验收通过，完成独立 Spec × Standards 双轴审查与必要高危 4 枪证伪，并同步更新关联文档/note 载体后，置 `status: 已结`、`可关闭：是`，与 [研究题](../research/261228-what-and-eval-round2-onion-peel/README.md) 同变更归档。
