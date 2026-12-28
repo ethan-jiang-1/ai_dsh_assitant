@@ -1,8 +1,8 @@
 version: 1
 cache: false
 pins:
-  code_sha: 24aea797a449d8005b1556b1a8356cedf4b5f791
-  prompt_sha: 24aea797a449d8005b1556b1a8356cedf4b5f791
+  code_sha: 7dbd19a65fe455e58d6939e801d44adcd607d2d5
+  prompt_sha: 7dbd19a65fe455e58d6939e801d44adcd607d2d5
   dataset_sha: dc260d1799be7d7f4fa2c94e43312473c282ccd1d5a84d5f22e60c7ef1acafe9
   model_id: deepseek-flash
 judge:
