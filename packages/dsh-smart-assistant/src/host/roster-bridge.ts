@@ -44,7 +44,15 @@ import {
   type RunRoutineResult,
 } from './roster-shared.ts'
 import { RoutineCoordinator } from './routine-coordinator.ts'
-import { SeatLifecycleCoordinator } from './seat-lifecycle.ts'
+import {
+  SeatLifecycleCoordinator,
+  type CloneSeatInput,
+  type CreateSeatInput,
+  type SeatMutationResult,
+  type SeatUpdateResult,
+  type ToggleSeatDisabledInput,
+  type UpdateSeatInput,
+} from './seat-lifecycle.ts'
 import type { CabinetHostService } from './service.ts'
 
 export { CabinetDomainError }
@@ -129,6 +137,8 @@ export class CabinetRosterService extends Service {
       syncRoutineSchedules: () => this.routines.syncRoutineSchedules(),
       reconcileActiveMatters: () => this.matters.reconcileActiveMatters(),
       rebindInboxWatcher: (deskDir) =>{  this.inboxWatcher.rebind(deskDir) },
+      syncSeatEffort: seatId => this.syncSeatEffort(seatId),
+      syncSeatPresetOrRotate: seatId => this.syncSeatPresetOrRotate(seatId),
     })
 
     this.matters = new MatterCoordinator({
@@ -667,6 +677,42 @@ export class CabinetRosterService extends Service {
    */
   ensureSeatSession(seatId: string): Promise<string> {
     return this.seats.ensureSeatSession(seatId)
+  }
+
+  /**
+   * Create a new advisor seat under `'manifest:all'` with staged artifacts and rollback safety.
+   * @param input - Seat creation parameters.
+   * @returns Committed seat and updated manifest.
+   */
+  createSeat(input: CreateSeatInput): Promise<SeatMutationResult> {
+    return this.seats.createSeat(input)
+  }
+
+  /**
+   * Clone an existing advisor seat under `'manifest:all'`, dropping seat-private knowledge paths.
+   * @param input - Seat clone parameters.
+   * @returns Committed seat and updated manifest.
+   */
+  cloneSeat(input: CloneSeatInput): Promise<SeatMutationResult> {
+    return this.seats.cloneSeat(input)
+  }
+
+  /**
+   * Update an advisor seat under `'manifest:all'`, preserving tier/capability/rollback invariants.
+   * @param input - Seat update parameters.
+   * @returns Updated seat, manifest, and optional convergence/rotation metadata.
+   */
+  updateSeat(input: UpdateSeatInput): Promise<SeatUpdateResult> {
+    return this.seats.updateSeat(input)
+  }
+
+  /**
+   * Toggle an advisor seat's `disabled` flag under `'manifest:all'`.
+   * @param input - Toggle parameters.
+   * @returns Updated seat and manifest.
+   */
+  toggleSeatDisabled(input: ToggleSeatDisabledInput): Promise<SeatUpdateResult> {
+    return this.seats.toggleSeatDisabled(input)
   }
 
   /**

@@ -32,11 +32,20 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function defaultDomainErrorCode(code: CabinetDomainError['code']): string | undefined {
+  switch (code) {
+    case 'NOT_FOUND': return 'not_found'
+    case 'CONFLICT': return 'conflict'
+    case 'INVALID': return 'invalid'
+    case 'INTERNAL': return undefined
+  }
+}
+
 export function routeErrorResponse(error: unknown, fallbackStatus = 500): Response {
   const status = error instanceof CabinetDomainError ? error.status : fallbackStatus
   // BUG-758: map the domain code to the structured errorCode the client dictionary knows.
   const errorCode = error instanceof CabinetDomainError
-    ? (error.errorCode ?? (error.code === 'NOT_FOUND' ? 'not_found' : error.code === 'CONFLICT' ? 'conflict' : 'invalid'))
+    ? (error.errorCode ?? defaultDomainErrorCode(error.code))
     : undefined
   return jsonRes({ ok: false, ...(errorCode !== undefined ? { errorCode } : {}), error: errorMessage(error) }, status)
 }

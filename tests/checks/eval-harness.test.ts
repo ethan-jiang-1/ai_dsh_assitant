@@ -1094,7 +1094,6 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       'packages/dsh-smart-assistant/src/host/',
       'packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts',
       'packages/dsh-smart-assistant/src/host/routes/state-route.ts',
-      'packages/dsh-smart-assistant/src/host/routes/seat-mutation-policy.ts',
       'packages/dsh-smart-assistant/src/core/roster/',
     ]) {
       expect(EVAL_PROMPT_WATCH_PATHS, excluded).not.toContain(excluded)

@@ -1,7 +1,7 @@
 /**
  * Rung 2 unit & lifecycle invariants for `KeyedSerialQueue` and `CabinetHostService.drainWrites` (S-C2a).
  */
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +13,7 @@ import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/rout
 import { handleDispatch, handleMatter } from '../../packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts'
 import { KeyedSerialQueue } from '../../packages/dsh-smart-assistant/src/host/serial-queue.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service.ts'
+import { loadCabinetManifest } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import { createRealCabinetHarness, seedTestMatter, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
@@ -457,4 +458,106 @@ describe('CabinetHostService teardown drain order', () => {
       else process.env.DSH_HOME = prevHome
     }
   })
+})
+
+describe('SeatLifecycleCoordinator transactional CRUD (S-C2c)', () => {
+  it('rolls back BOTH cabinet.yaml (new seat + primary canConsult) and staged artifacts when primary seat.yaml sync fails', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const primary = h.host.getManifest().seats.find(s => s.primary === true)!
+    expect(primary).toBeDefined()
+    expect(h.host.getPackOrganization().autoConnectNewSeatsToPrimary).toBe(true)
+    const originalConsult = [...primary.canConsult]
+    expect(originalConsult).not.toContain('rb-seat')
+
+    // Turn primary seat.yaml into a directory so syncSeatYamlIfTracked throws AFTER commitManifest succeeds.
+    const primarySeatYaml = join(h.dataDir, 'advisors', primary.id, 'seat.yaml')
+    rmSync(primarySeatYaml, { force: true })
+    mkdirSync(primarySeatYaml, { recursive: true })
+
+    let caught: unknown
+    try {
+      await h.roster!.createSeat({
+        id: 'rb-seat',
+        displayName: '回滚席位',
+        preset: 'cabinet-general',
+        clearance: 'internal',
+        autoConnectPrimary: true,
+      })
+    } catch (err) {
+      caught = err
+    }
+
+    expect(caught).toBeInstanceOf(CabinetDomainError)
+    expect((caught as CabinetDomainError).code).toBe('INTERNAL')
+    expect((caught as CabinetDomainError).status).toBe(500)
+    const errRes = routeErrorResponse(caught)
+    expect(errRes.status).toBe(500)
+    const errBody = await errRes.json() as Record<string, unknown>
+    expect(errBody.ok).toBe(false)
+    expect('errorCode' in errBody).toBe(false)
+    expect(h.host.getSeatById('rb-seat')).toBeUndefined()
+    expect(h.host.getSeatById(primary.id)?.canConsult).toEqual(originalConsult)
+    const disk = loadCabinetManifest(h.dataDir)
+    expect(disk.kind).toBe('ok')
+    if (disk.kind === 'ok') {
+      expect(disk.value.seats.some(s => s.id === 'rb-seat')).toBe(false)
+      expect(disk.value.seats.find(s => s.id === primary.id)?.canConsult).toEqual(originalConsult)
+    }
+    expect(existsSync(join(h.dataDir, 'advisors', 'rb-seat', 'seat.yaml'))).toBe(false)
+    expect(existsSync(join(h.dataDir, 'advisors', 'rb-seat', 'SOUL.md'))).toBe(false)
+    expect(existsSync(join(h.dataDir, 'advisors', 'rb-seat', 'MEMORY.md'))).toBe(false)
+  }, 30_000)
+
+  it('serializes overlapping createSeat and updateSeat across await on manifest:all without losing either update', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const primary = h.host.getManifest().seats.find(s => s.primary === true)!
+    expect(primary.currentSessionId).toBeDefined()
+
+    const sc = h.ctx.sessionController
+    const origList = sc.list.bind(sc)
+    let enteredList!: () => void
+    const listEntered = new Promise<void>((resolve) => { enteredList = resolve })
+    let releaseList!: () => void
+    const listGate = new Promise<void>((resolve) => { releaseList = resolve })
+    sc.list = async (req, signal) => {
+      enteredList()
+      await listGate
+      return origList(req, signal)
+    }
+
+    try {
+      // updateSeat reads rev R, enters await blankSeatSession(), and holds 'manifest:all' open.
+      const pUpdate = h.roster!.updateSeat({
+        seatId: primary.id,
+        hasCapabilities: true,
+        capabilities: { tools: { fsMode: 'read-only' } },
+      })
+      await listEntered
+
+      const pCreate = h.roster!.createSeat({
+        id: 'ser-seat',
+        displayName: '串行新席位',
+        preset: 'cabinet-general',
+        clearance: 'internal',
+        autoConnectPrimary: true,
+      })
+
+      // While updateSeat is suspended before commitManifest, createSeat MUST remain blocked behind 'manifest:all'.
+      await new Promise((resolve) => { setTimeout(resolve, 25) })
+      expect(h.host.getSeatById('ser-seat')).toBeUndefined()
+
+      releaseList()
+      const [updated, created] = await Promise.all([pUpdate, pCreate])
+      expect(updated.seat?.id).toBe(primary.id)
+      expect(created.seat?.id).toBe('ser-seat')
+      expect(h.host.getSeatById('ser-seat')?.displayName).toBe('串行新席位')
+      expect(h.host.getSeatById(primary.id)?.canConsult).toContain('ser-seat')
+      expect(h.host.getSeatById(primary.id)?.capabilities?.tools?.fsMode).toBe('read-only')
+    } finally {
+      releaseList()
+      sc.list = origList
+    }
+  }, 30_000)
 })

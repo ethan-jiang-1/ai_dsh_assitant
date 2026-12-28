@@ -22,7 +22,7 @@ export interface RunRoutineResult {
 }
 
 export class CabinetDomainError extends Error {
-  readonly code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID'
+  readonly code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID' | 'INTERNAL'
   readonly status: number
   /** Optional structured wire error code overriding the generic `code` mapping in `routeErrorResponse`. */
   readonly errorCode?: string
@@ -33,7 +33,7 @@ export class CabinetDomainError extends Error {
    * @param message - Human-readable error detail.
    * @param errorCode - Optional structured wire error code preferred over `code`.
    */
-  constructor(code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID', status: number, message: string, errorCode?: string) {
+  constructor(code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID' | 'INTERNAL', status: number, message: string, errorCode?: string) {
     super(message)
     this.name = 'CabinetDomainError'
     this.code = code

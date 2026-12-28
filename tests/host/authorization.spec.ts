@@ -6,8 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, w
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { parseAuthorizedDirs } from '../../packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts'
-import { migrateDeskContents } from '../../packages/dsh-smart-assistant/src/host/seat-lifecycle.ts'
+import { migrateDeskContents, parseAuthorizedDirs } from '../../packages/dsh-smart-assistant/src/host/seat-lifecycle.ts'
 
 const TMP_BASE = fileURLToPath(new URL('../../runtime/tmp/vitest/round1-s1-host', import.meta.url))
 const roots: string[] = []

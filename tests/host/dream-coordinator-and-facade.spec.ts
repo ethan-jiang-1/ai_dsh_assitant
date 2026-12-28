@@ -51,7 +51,7 @@ import { DreamCoordinator, type DreamCoordinatorOptions } from '../../packages/d
 import { MemoryWriteFacade } from '../../packages/dsh-smart-assistant/src/host/memory-write-facade.ts'
 import { handleConflict, handleMemoryItem, handleMemoryProposal } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
 import { handleDream } from '../../packages/dsh-smart-assistant/src/host/routes/dream-routes.ts'
-import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts'
+import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-route.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service.ts'
 import { textStreamChunks } from './helpers/real-cabinet-harness.ts'
 

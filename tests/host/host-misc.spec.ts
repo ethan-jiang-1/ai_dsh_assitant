@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { formatCabinetDiagnostics } from '../../packages/dsh-smart-assistant/src/host/diagnostics-command.ts'
 import { composeSettlementWakeupBatch } from '../../packages/dsh-smart-assistant/src/host/dispatch-settlement.ts'
 import { scheduleTargetSessionId } from '../../packages/dsh-smart-assistant/src/host/schedule-helpers.ts'
-import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts'
+import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-route.ts'
 import { createRealCabinetHarness, seedTestMatter, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []

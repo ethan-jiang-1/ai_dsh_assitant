@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts'
+import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-route.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []
