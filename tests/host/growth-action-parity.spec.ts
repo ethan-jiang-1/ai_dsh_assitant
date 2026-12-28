@@ -21,6 +21,20 @@ import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/rea
 const KINDS: readonly GrowthProposalKind[] = ['skill', 'knowledge', 'prune', 'rule']
 const STATUSES: readonly GrowthProposalStatus[] = ['pending', 'applied', 'dismissed', 'reverted', 'superseded']
 
+// Independent contract oracle shared across all three assertions — never self-echo `allowedGrowthActions`.
+const EXPECTED_GROWTH_ACTIONS: Readonly<Record<GrowthProposalStatus, Readonly<Record<GrowthProposalKind, readonly string[]>>>> = {
+  pending: {
+    skill: ['confirm', 'dismiss'],
+    knowledge: ['confirm', 'dismiss'],
+    prune: ['confirm', 'dismiss'],
+    rule: ['confirm', 'dismiss'],
+  },
+  applied: { skill: ['revert'], knowledge: [], prune: ['revert'], rule: ['revert'] },
+  dismissed: { skill: [], knowledge: [], prune: [], rule: [] },
+  reverted: { skill: [], knowledge: [], prune: [], rule: [] },
+  superseded: { skill: [], knowledge: [], prune: [], rule: [] },
+}
+
 const harnesses: RealCabinetHarness[] = []
 
 afterEach(async () => {
@@ -47,27 +61,17 @@ function record(id: string, status: GrowthProposalStatus, kind: GrowthProposalKi
 
 describe('the growth lifecycle matrix is one function (BUG-667)', () => {
   it('answers every status × kind pair and never offers an action on a terminal record', () => {
-    const expectations: Record<GrowthProposalStatus, Record<GrowthProposalKind, readonly string[]>> = {
-      pending: { skill: ['confirm', 'dismiss'], knowledge: ['confirm', 'dismiss'], prune: ['confirm', 'dismiss'], rule: ['confirm', 'dismiss'] },
-      applied: { skill: ['revert'], knowledge: [], prune: ['revert'], rule: ['revert'] },
-      dismissed: { skill: [], knowledge: [], prune: [], rule: [] },
-      reverted: { skill: [], knowledge: [], prune: [], rule: [] },
-      superseded: { skill: [], knowledge: [], prune: [], rule: [] },
-    }
     for (const status of STATUSES) {
       for (const kind of KINDS) {
-        expect(allowedGrowthActions({ status, kind }), `${status}/${kind}`).toEqual(expectations[status][kind])
+        expect(allowedGrowthActions({ status, kind }), `${status}/${kind}`).toEqual(EXPECTED_GROWTH_ACTIONS[status][kind])
       }
     }
-    // Defensive shape: any kind that is not in the confirmable set is dismiss-only while pending, and
-    // offers nothing once applied. (The union above is the shipped contract; this pins the fallthrough.)
-    expect(allowedGrowthActions({ status: 'pending', kind: 'prune' })).toContain('dismiss')
   })
 
-  it('serves each proposal with the action set the FSM allows (the browser may not import core)', () => {
+  it('serves each proposal with the independent contract action set (the browser may not import core)', () => {
     const records = STATUSES.flatMap(status => KINDS.map(kind => record(`${status}-${kind}`, status, kind)))
     const views = toGrowthProposalViews(records)
-    expect(views.map(view => view.allowedActions)).toEqual(records.map(r => allowedGrowthActions(r)))
+    expect(views.map(view => view.allowedActions)).toEqual(records.map(r => EXPECTED_GROWTH_ACTIONS[r.status][r.kind]))
     // The record itself is preserved verbatim apart from the projection field.
     for (const [index, view] of views.entries()) {
       const { allowedActions: _ignored, ...rest } = view
@@ -75,7 +79,7 @@ describe('the growth lifecycle matrix is one function (BUG-667)', () => {
     }
   })
 
-  it('the server gate rejects exactly the actions the matrix does not list', async () => {
+  it('the server gate rejects exactly the actions the independent contract table does not list', async () => {
     const harness = await createRealCabinetHarness({ baseGuards: false })
     harnesses.push(harness)
     const growth = harness.ctx.cabinetGrowth!
@@ -89,7 +93,7 @@ describe('the growth lifecycle matrix is one function (BUG-667)', () => {
           const target = record(`${status}-${kind}-${decision}`, status, kind)
           writeFileSync(join(storeDir, 'growth-proposals.json'), `${JSON.stringify([target], null, 2)}\n`, 'utf8')
           const res = await growth.resolveProposal(target.id, decision)
-          const allowed = (allowedGrowthActions(target) as readonly string[]).includes(decision)
+          const allowed = EXPECTED_GROWTH_ACTIONS[status][kind].includes(decision)
           if (!allowed) {
             expect(res.ok, `${status}/${kind} ${decision} must be refused`).toBe(false)
             if (!res.ok) {

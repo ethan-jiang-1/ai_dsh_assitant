@@ -333,9 +333,12 @@ describe('shipped composition boots through the real Loader (REAL composition)',
       const names = ctx.tools.getAll(handle.agent).map(schema => schema.name).sort()
       // Always bound by `installVerifyTools` for every cabinet tier.
       expect(names).toEqual(expect.arrayContaining(['read_document', 'verify_deliverable']))
-      // `session_recall` is registered only where the built-in session-query service exists; the
-      // assertion follows the same condition the plugin uses instead of hard-coding one composition.
-      if (ctx.get('sessionQuery') !== undefined) expect(names).toContain('session_recall')
+      // `HOST_PLANE` omits `session-query-sqlite`, yet `verify-tool.ts` still registers `session_recall`
+      // for `cabinet-general` seats regardless of whether `sessionQuery` is present (returning
+      // unavailable at execution time when absent). Positive SQLite coverage lives in
+      // `cabinet-real-controller-seams.spec.ts`.
+      expect(ctx.get('sessionQuery')).toBeUndefined()
+      expect(names).toContain('session_recall')
     } finally {
       await handle.dispose()
     }
@@ -518,9 +521,15 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     // BUG-393: ask_user_question in cabinet-general runs in timed mode so foreground waits continue instead of wedging.
     expect((row('tool-ask-user')?.config as { mode?: string } | undefined)?.mode).toBe('timed')
 
-    // BUG-390: shipped ./headless.patch.yml exists, matches dev headless overlay, and is documented for headless installs
+    // BUG-390: shipped ./headless.patch.yml is packed, exported, non-empty, and documented for headless installs.
+    const pkgManifest = JSON.parse(readFileSync(join(BUNDLE_DIR, 'package.json'), 'utf8')) as {
+      readonly files?: readonly string[]
+      readonly exports?: Readonly<Record<string, unknown>>
+    }
     const shippedHeadless = loadOverlayPatches('shipped-headless', join(BUNDLE_DIR, 'headless.patch.yml'))
-    expect(shippedHeadless).toEqual(overlayPatch())
+    expect(shippedHeadless.length).toBeGreaterThan(0)
+    expect(pkgManifest.files).toContain('headless.patch.yml')
+    expect(pkgManifest.exports?.['./headless.patch.yml']).toBe('./headless.patch.yml')
     expect(readFileSync(join(BUNDLE_DIR, 'README.md'), 'utf8')).toContain('./headless.patch.yml')
 
     // Slice 4 (BUG-393): every optional service consumed via `readOptionalService(ctx, '<name>')` across

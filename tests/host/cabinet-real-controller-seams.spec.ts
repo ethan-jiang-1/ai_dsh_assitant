@@ -6,158 +6,29 @@
  * and the shipped `dsh-smart-assistant` bundle patches (`cabinet-host` + `cabinet-roster`) —
  * ZERO `ctx.provide('sessionController'|'workspaceRegistry'|'sessionQuery'|'schedule', ...)` stubs.
  *
- * Proves real end-to-end host seams against real DSH services:
+ * Proves real end-to-end host seams against real DSH services (10 tests):
  * 1. `cabinet-roster` activates alongside real `sessionController`, `workspaceRegistry`, `sessionQuery`, `schedule`;
- * 2. Seat provisioning (`reconcileSeats` / `ensureSeatSession`) creates real persisted JSONL sessions
- *    bound to a real `workspaceRegistry` workspace, and `rotateSeat` retires the old session onto a new one;
- * 3. Dedicated Matter lifecycle (`openMatter` -> `closeAndArchiveMatter` -> `reopenMatter`) propagates
- *    to real `sessionController` and real `workspaceRegistry` archive state;
- * 4. Cross-seat `session_recall` enforces confidential-seat isolation over real `sessionQuery` SQLite FTS.
+ * 2. Seat provisioning/rotation, Matter open->archive->reopen, Schedule retargeting, and `rename` persistence;
+ * 3. `ArchivedSessionGate` turn rejection, `observeSession` lease disposal, preset topic projection,
+ *    and CJK `lexicalFallbackSessionSearch` confidential taint propagation + external refusal.
  */
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { boot, bundlePatchPaths, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
-import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { handlePinMemory } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
 import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-route.ts'
 import { createScheduleForSession, listLiveSchedulesForSession } from '../../packages/dsh-smart-assistant/src/host/schedule-helpers.ts'
-import type {} from '../../packages/dsh-smart-assistant/src/host/service.ts'
-import type {} from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
+import { buildReplaySessionJsonl, DEFAULT_REPLAY_PROVIDERS, textStreamChunks } from './helpers/real-cabinet-harness.ts'
+import { bootRealWebStack, disposeRealWebStacks } from './helpers/real-web-stack.ts'
 import { waitForCondition } from './helpers/wait-for-condition.ts'
 
-const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
-const BUNDLE_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
-const BUNDLE_MANIFEST = JSON.parse(readFileSync(join(BUNDLE_DIR, 'package.json'), 'utf8')) as {
-  readonly dsh: { readonly bundle: { readonly patch: string | string[] } }
-}
-const SHIPPED_PATCH_PATHS = bundlePatchPaths(BUNDLE_DIR, BUNDLE_MANIFEST.dsh.bundle)
-const TMP_ROOT = join(REPO_ROOT, 'runtime', 'tmp', 'vitest')
-const resolveFromWebBundle = createRequire(
-  pathToFileURL(join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'web-app', 'package.json')),
-)
-const resolveFromBaseBundle = createRequire(
-  pathToFileURL(join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'base', 'package.json')),
-)
-
-function resolveVendorModuleUrl(pkg: string): string {
-  for (const resolver of [resolveFromWebBundle, resolveFromBaseBundle]) {
-    try {
-      return pathToFileURL(resolver.resolve(pkg)).href
-    } catch {
-      // try next bundle resolver
-    }
-  }
-  return pkg
-}
-
-function linkProfilePackage(home: string, name: string, target: string): void {
-  const link = join(home, 'node_modules', ...name.split('/'))
-  mkdirSync(dirname(link), { recursive: true })
-  symlinkSync(target, link, 'dir')
-}
-
-function installProfileClosure(home: string): void {
-  const resolveFromBundle = createRequire(pathToFileURL(join(BUNDLE_DIR, 'package.json')))
-  linkProfilePackage(home, 'dsh-smart-assistant', BUNDLE_DIR)
-  linkProfilePackage(home, '@deepseek-ai/dsh-home-paths', dirname(resolveFromBundle.resolve('@deepseek-ai/dsh-home-paths/package.json')))
-  linkProfilePackage(home, '@deepseek-ai/dsh-skill-filesystem', dirname(resolveFromBundle.resolve('@deepseek-ai/dsh-skill-filesystem/package.json')))
-}
-
-type PlaneRow = readonly [id: string, name: string, config?: string]
-
-function buildRealWebPlane(home: string): ReadonlyArray<PlaneRow> {
-  const deskDir = join(home, 'cabinet', 'desk')
-  mkdirSync(deskDir, { recursive: true })
-  return [
-    ['typert', '@deepseek-ai/dsh-typert-registry'],
-    ['remote-access', '@deepseek-ai/dsh-api-remote-access'],
-    ['typert-gateway', '@deepseek-ai/dsh-api-gateway'],
-    ['connection', '@deepseek-ai/dsh-client-connection'],
-    ['tools', '@deepseek-ai/dsh-tools'],
-    ['tool-registry-native', '@deepseek-ai/dsh-tool-registry-native'],
-    ['system-prompt', '@deepseek-ai/dsh-system-prompt'],
-    ['storage', '@deepseek-ai/dsh-storage'],
-    ['storage-json', '@deepseek-ai/dsh-storage-json', `  config:\n    root: '${join(home, 'storages')}'`],
-    ['storage-domain', '@deepseek-ai/dsh-storage-domain', '  config:\n    backend: json'],
-    ['session-persistence-jsonl', '@deepseek-ai/dsh-session-persistence-jsonl', `  config:\n    root: '${join(home, 'sessions')}'`],
-    ['session', '@deepseek-ai/dsh-session-store'],
-    ['session-data-persisted', '@deepseek-ai/dsh-session-data-persisted'],
-    ['session-projection', '@deepseek-ai/dsh-session-projection'],
-    ['session-title', '@deepseek-ai/dsh-session-title', '  config:\n    fallbackMaxWords: 5\n    fallbackMaxBytes: 40\n    maxTitleBytes: 80'],
-    ['attachment-local', '@deepseek-ai/dsh-attachment-local', `  config:\n    root: '${join(home, 'attachments')}'`],
-    ['llm', '@deepseek-ai/dsh-llm'],
-    ['agent-default-model', '@deepseek-ai/dsh-agent-default-model', "  config:\n    provider: 'mock'\n    model: 'mock'"],
-    ['agents', '@deepseek-ai/dsh-agent'],
-    ['agent-loop', '@deepseek-ai/dsh-agent-loop'],
-    ['agent-preset-registry', '@deepseek-ai/dsh-agent-preset-registry'],
-    ['commands', '@deepseek-ai/dsh-commands'],
-    ['fs', '@deepseek-ai/dsh-fs-local', `  config:\n    cwd: '${deskDir}'`],
-    ['working-directory', '@deepseek-ai/dsh-working-directory'],
-    ['working-directory-context', '@deepseek-ai/dsh-working-directory-context'],
-    ['subprocess', '@deepseek-ai/dsh-subprocess-local'],
-    ['user-questions', '@deepseek-ai/dsh-user-questions'],
-    ['subagent', '@deepseek-ai/dsh-subagent'],
-    ['subagent-spawn-in-process', '@deepseek-ai/dsh-subagent-spawn-in-process'],
-    ['token-meter', '@deepseek-ai/dsh-token-meter'],
-    ['web', '@deepseek-ai/dsh-web'],
-    ['skill', '@deepseek-ai/dsh-skill'],
-    ['tool-skill', '@deepseek-ai/dsh-tool-skill'],
-    ['tool-fs', '@deepseek-ai/dsh-tool-fs'],
-    ['time-context', '@deepseek-ai/dsh-time-context'],
-    ['session-query-sqlite', '@deepseek-ai/dsh-session-query-sqlite', "  config:\n    path: ':memory:'\n    openAt: startup"],
-    ['workspace', '@deepseek-ai/dsh-workspace'],
-    ['file-upload', '@deepseek-ai/dsh-client-file-upload'],
-    ['session-controller', '@deepseek-ai/dsh-api-session-controller'],
-    ['schedule', '@deepseek-ai/dsh-schedule'],
-  ]
-}
-
-const booted: Array<{ dispose(): Promise<void> }> = []
-const tempDirs: string[] = []
-
 afterEach(async () => {
-  for (const ctx of booted.splice(0)) await ctx.dispose().catch(() => {})
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  await disposeRealWebStacks()
 })
-
-async function bootRealWebStack(label: string) {
-  const home = join(TMP_ROOT, `real-ctrl-${label}-${Math.random().toString(36).slice(2, 8)}`)
-  mkdirSync(home, { recursive: true })
-  tempDirs.push(home)
-  installProfileClosure(home)
-
-  const configPath = join(home, 'cordis.yml')
-  const rows = buildRealWebPlane(home).map(([id, name, config]) =>
-    `- id: ${id}\n  name: '${resolveVendorModuleUrl(name)}'${config === undefined ? '' : `\n${config}`}`)
-  writeFileSync(configPath, `${rows.join('\n')}\n`, 'utf8')
-
-  const patches = SHIPPED_PATCH_PATHS.flatMap(file => loadOverlayPatches('cabinet-real-controller', file))
-  const savedHome = process.env.DSH_HOME
-  const savedAgentsHome = process.env.DSH_AGENTS_HOME
-  process.env.DSH_HOME = home
-  process.env.DSH_AGENTS_HOME = join(home, 'agents-home')
-  mkdirSync(join(home, 'agents-home'), { recursive: true })
-  try {
-    const ctx = await boot(
-      'cabinet-real-controller',
-      configPath,
-      patches,
-      () => {},
-      pathToFileURL(join(BUNDLE_DIR, 'package.json')).href,
-    )
-    booted.push({ dispose: () => ctx.fiber.dispose() })
-    return { ctx, home }
-  } finally {
-    if (savedHome === undefined) Reflect.deleteProperty(process.env, 'DSH_HOME')
-    else process.env.DSH_HOME = savedHome
-    if (savedAgentsHome === undefined) Reflect.deleteProperty(process.env, 'DSH_AGENTS_HOME')
-    else process.env.DSH_AGENTS_HOME = savedAgentsHome
-  }
-}
 
 describe('real DSH Web-plane controller seams (zero sessionController/workspaceRegistry/sessionQuery stubs)', () => {
   it('activates cabinet-roster over real sessionController, workspaceRegistry, sessionQuery, and schedule, and provisions & rotates real persisted seat sessions', async () => {
@@ -406,5 +277,227 @@ describe('real DSH Web-plane controller seams (zero sessionController/workspaceR
     } finally {
       await nullPresetHandle.dispose()
     }
+  }, 30_000)
+
+  it('rejects a model step via real ArchivedSessionGate while a Matter is archived and resumes after reopen', async () => {
+    const { ctx, home } = await bootRealWebStack('archived-gate-step')
+    const host = ctx.cabinetHost
+    const roster = ctx.cabinetRoster
+    await roster.reconcileSeats()
+
+    const primarySeat = host.getManifest().seats.find(s => s.primary === true)
+    const originSid = await roster.ensureSeatSession(primarySeat!.id)
+    const { matter } = await roster.openMatter({
+      title: 'Archived Gate Check',
+      brief: 'Verify ArchivedSessionGate rejects turns while archived.',
+      originSessionId: originSid,
+    })
+    const matterAgent = ctx.agents.list().find(a => String(a.id) === matter.sessionId)
+    expect(matterAgent).toBeDefined()
+
+    await roster.closeAndArchiveMatter(matter.matterId)
+    expect(ctx.workspaceRegistry.archivedSessionIds).toContain(matter.sessionId)
+
+    const replayFile = join(home, 'archived-gate-replay.jsonl')
+    writeFileSync(
+      replayFile,
+      buildReplaySessionJsonl([textStreamChunks('resumed-after-reopen')], { id: matter.sessionId ?? 'matter-replay' }),
+      'utf8',
+    )
+    const replay = installLlmReplay(ctx, {
+      file: replayFile,
+      providers: DEFAULT_REPLAY_PROVIDERS,
+    })
+    try {
+      matterAgent!.followup(createUserMessage({
+        content: [{ type: 'text', text: 'Should be blocked while archived' }],
+        source: { kind: 'user' },
+      }))
+      await matterAgent!.whenIdle()
+      const blockedEnd = matterAgent!.session.snapshotEvents().filter(e => e.type === 'turn/end').at(-1)
+      expect((blockedEnd?.data as { readonly reason?: { readonly kind?: string } } | undefined)?.reason?.kind).toBe('blocked')
+      // Replay entry must remain unconsumed while archived (zero LLM stream calls made).
+      expect(() => { replay.assertConsumed() }).toThrow()
+
+      await roster.reopenMatter(matter.matterId)
+      expect(ctx.workspaceRegistry.archivedSessionIds).not.toContain(matter.sessionId)
+      matterAgent!.followup(createUserMessage({
+        content: [{ type: 'text', text: 'Now reopened' }],
+        source: { kind: 'user' },
+      }))
+      await matterAgent!.whenIdle()
+      replay.assertConsumed()
+    } finally {
+      replay.dispose()
+    }
+  }, 30_000)
+
+  it('extracts assistant reply via real sessionQuery.observeSession and disposes the observation lease', async () => {
+    const { ctx } = await bootRealWebStack('pin-observe-lease')
+    const host = ctx.cabinetHost
+    const roster = ctx.cabinetRoster
+    await roster.reconcileSeats()
+
+    const primarySeat = host.getManifest().seats.find(s => s.primary === true)
+    const primarySid = await roster.ensureSeatSession(primarySeat!.id)
+    const primaryAgent = ctx.agents.list().find(a => String(a.id) === primarySid)
+    expect(primaryAgent).toBeDefined()
+
+    const uniqueText = 'Always prepare a one-page executive summary before quarterly meetings.'
+    const appended = primaryAgent!.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: uniqueText }],
+          source: { provider: 'mock', model: 'mock' },
+        }),
+        stream: [],
+        usage: { inputTokens: 1, outputTokens: 1 },
+      },
+      { surfaceOp: 'append' },
+    )
+    const targetSeq = String(appended.seq)
+
+    let observeCalls = 0
+    let disposeCalls = 0
+    const origObserve = ctx.sessionQuery.observeSession.bind(ctx.sessionQuery)
+    ctx.sessionQuery.observeSession = async (...args) => {
+      observeCalls += 1
+      const obs = await origObserve(...args)
+      const origDispose = obs[Symbol.dispose].bind(obs)
+      obs[Symbol.dispose] = () => {
+        disposeCalls += 1
+        origDispose()
+      }
+      return obs
+    }
+
+    try {
+      let status = 0
+      let body: { readonly ok?: boolean; readonly proposal?: { readonly bullet?: string } } = {}
+      await waitForCondition(async () => {
+        const res = await handlePinMemory(
+          ctx,
+          host,
+          new Request('http://127.0.0.1/api/cabinet.memory-pin', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            // Query by event seq so readAssistantMessagesForPin falls through to real observeSession().
+            body: JSON.stringify({ sessionId: primarySid, messageId: targetSeq, targetFile: 'USER.md' }),
+          }),
+        )
+        status = res.status
+        body = await res.json() as { readonly ok?: boolean; readonly proposal?: { readonly bullet?: string } }
+        return status === 200
+      }, { timeoutMs: 10_000, intervalMs: 200, maxAttempts: 50 })
+
+      expect(status).toBe(200)
+      expect(body.ok).toBe(true)
+      expect(body.proposal?.bullet).toContain(uniqueText)
+      expect(observeCalls).toBeGreaterThanOrEqual(1)
+      expect(disposeCalls).toBe(observeCalls)
+    } finally {
+      ctx.sessionQuery.observeSession = origObserve
+    }
+  }, 30_000)
+
+  it('enforces confidential-seat refusal and taint propagation on CJK lexicalFallbackSessionSearch over real SQLite sessionQuery', async () => {
+    const { ctx } = await bootRealWebStack('recall-cjk-lexical')
+    const host = ctx.cabinetHost
+    const roster = ctx.cabinetRoster
+    await roster.reconcileSeats()
+
+    const seats = host.getManifest().seats
+    const sealedSeat = seats.find(s => s.preset === 'cabinet-sealed' && s.clearance === 'confidential')
+    const primarySeat = seats.find(s => s.primary === true)
+    const externalSeat = seats.find(s => s.preset === 'cabinet-external')
+    expect(sealedSeat).toBeDefined()
+    expect(primarySeat).toBeDefined()
+    expect(externalSeat).toBeDefined()
+
+    const sealedSid = await roster.ensureSeatSession(sealedSeat!.id)
+    const primarySid = await roster.ensureSeatSession(primarySeat!.id)
+    const extSid = await roster.ensureSeatSession(externalSeat!.id)
+    const sealedAgent = ctx.agents.list().find(a => String(a.id) === sealedSid)
+    const primaryAgent = ctx.agents.list().find(a => String(a.id) === primarySid)
+    const extAgent = ctx.agents.list().find(a => String(a.id) === extSid)
+    expect(sealedAgent).toBeDefined()
+    expect(primaryAgent).toBeDefined()
+    expect(extAgent).toBeDefined()
+
+    const cjkSecret = '机密董事会薪酬方案九四八一'
+    sealedAgent!.session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: `内部机密备忘：${cjkSecret}` }],
+        source: { kind: 'user' },
+      }),
+      { surfaceOp: 'append' },
+    )
+
+    // External tier is physically blocked from `session_recall` (must refuse without leaking the secret).
+    const deniedRecall = await executeSingleTool(ctx, {
+      callId: ToolCallId('real-ctrl-cjk-external'),
+      name: 'session_recall',
+      arguments: { query: cjkSecret },
+      agent: extAgent!,
+      signal: new AbortController().signal,
+    })
+    const deniedText = deniedRecall.content.map(part => ('text' in part ? part.text : '')).join('\n')
+    expect(deniedText).toContain('拒绝原因')
+    expect(deniedText).toContain('session_recall')
+    expect(deniedText).toContain('cabinet-external')
+    expect(deniedText).not.toContain(cjkSecret)
+
+    // Cross-seat recall from the general primary seat MUST actually hit `sealedSid` via lexical
+    // fallback (never match the echoed query on a zero-hit reply) and propagate confidential taint.
+    let hitText = ''
+    await waitForCondition(async () => {
+      const hitRecall = await executeSingleTool(ctx, {
+        callId: ToolCallId(`real-ctrl-cjk-primary-${String(Date.now())}`),
+        name: 'session_recall',
+        arguments: { query: cjkSecret },
+        agent: primaryAgent!,
+        signal: new AbortController().signal,
+      })
+      hitText = hitRecall.content.map(part => ('text' in part ? part.text : '')).join('\n')
+      return hitText.includes(`session=${sealedSid}`)
+    }, { timeoutMs: 10_000, intervalMs: 200, maxAttempts: 50 })
+    expect(hitText).toContain(`session=${sealedSid}`)
+    expect(hitText).toContain(cjkSecret)
+    expect(hitText).not.toContain('No historical sessions matched')
+    expect(host.effectiveSessionTaint(primarySid).confidentialRead).toBe(true)
+  }, 30_000)
+
+  it('persists SessionController.rename title updates across list() and sessionQuery.listSessions()', async () => {
+    const { ctx } = await bootRealWebStack('controller-rename-persist')
+    const host = ctx.cabinetHost
+
+    const created = await ctx.sessionController.create({
+      cwd: host.deskDir,
+      agentPreset: 'cabinet-general',
+    })
+    const sid = String(created.sessionId)
+    const renamedTitle = 'Board Q4 Deck'
+    await ctx.sessionController.rename({ sessionId: created.sessionId, title: renamedTitle })
+
+    const abort = new AbortController()
+    const listed = await ctx.sessionController.list({}, abort.signal)
+    const row = listed.items.find(item => String(item.sessionId) === sid)
+    expect(row?.projections?.values?.title).toBe(renamedTitle)
+
+    await waitForCondition(async () => {
+      const queried = await ctx.sessionQuery.listSessions()
+      if (!queried.some(item => String(item.header.id) === sid)) return false
+      const obs = await ctx.sessionQuery.observeSession(created.sessionId, { projectionMode: 'all' })
+      try {
+        const events = await obs.data.readEvents()
+        return events.some(ev => ev.type === 'session/title' && (ev.data as { readonly title?: string } | undefined)?.title === renamedTitle)
+      } finally {
+        obs[Symbol.dispose]()
+      }
+    }, { timeoutMs: 10_000, intervalMs: 200, maxAttempts: 50 })
   }, 30_000)
 })

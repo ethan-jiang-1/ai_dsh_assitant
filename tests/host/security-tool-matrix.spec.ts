@@ -37,12 +37,23 @@ afterEach(async () => {
   await Promise.all(activeHarnesses.splice(0).map(h => h.dispose()))
 })
 
-const PATH_PROP_RE = new RegExp(
-  '^(?:file_?path|path|dir|directory|cwd|cd|target|source|destination|deliverable_?dir|workspace|paths|files|file_?paths'
-    + '|contextFiles|attachments|source_fingerprints|script)$',
-  'iu',
-)
-const NESTED_PATH_CONTAINER_RE = /^(?:files|source_fingerprints|figures|totals|attachments|items)$/iu
+// Intentionally broader than `SINGLE_PATH_KEYS` / `ARRAY_PATH_KEYS` / `NESTED_PATH_KEYS` so a new
+// path-like parameter spelling fails loudly instead of shrinking in lockstep with the extractor.
+const PATH_HINT_RE = /(?:path|file|dir|folder|dest|workspace|(?:^|_)script(?:$|_)|(?:^|_)cwd(?:$|_)|^cd$|target|source|attachment)/iu
+const SELF_FENCED_NON_PATH_PARAMS: Readonly<Record<string, string>> = {
+  'remember_preference.targetFile':
+    'Enum coerced to USER.md or shared/MEMORY.md at the tool boundary (brain-hooks.ts); not a filesystem path.',
+  'remember_preference.sourceQuote':
+    'Verbatim user quote text recorded as provenance (brain-hooks.ts); never passed to filesystem APIs.',
+  'revise_memory.targetFile':
+    'Enum coerced to USER.md or shared/MEMORY.md at the tool boundary (brain-hooks.ts); not a filesystem path.',
+  'ingest_knowledge.attachmentId':
+    'Opaque session FileBlock attachment ID matched in-memory against agent.session.deriveMessages() before passing the matched object to attachmentsSvc.fileHostPath() (growth-coordinator.ts); caller text is never treated as a filesystem path.',
+  'ingest_knowledge.targetSeatId':
+    'Cabinet seat identifier validated against the manifest (growth-coordinator.ts); never passed to filesystem APIs.',
+  'propose_skill.targetSeatId':
+    'Cabinet seat identifier validated against the manifest (growth-coordinator.ts); never passed to filesystem APIs.',
+}
 
 interface SchemaField {
   readonly kind: 'string' | 'string-array' | 'object-array'
@@ -50,34 +61,40 @@ interface SchemaField {
   readonly itemKey?: string
 }
 
-/** Walk a JSON Schema `properties` object and collect every path-bearing parameter shape. */
-function discoverPathFields(schema: unknown): readonly SchemaField[] {
-  if (schema === null || typeof schema !== 'object') return []
+/** Walk a JSON Schema `properties` object and collect every path-like parameter shape. */
+function discoverPathFields(schema: unknown, toolName: string): { fields: readonly SchemaField[]; exempted: readonly string[] } {
+  if (schema === null || typeof schema !== 'object') return { fields: [], exempted: [] }
   const props = (schema as { properties?: Record<string, unknown> }).properties
-  if (props === undefined || typeof props !== 'object') return []
-  const out: SchemaField[] = []
+  if (props === undefined || typeof props !== 'object') return { fields: [], exempted: [] }
+  const fields: SchemaField[] = []
+  const exempted: string[] = []
   for (const [key, rawDef] of Object.entries(props)) {
     if (rawDef === null || typeof rawDef !== 'object') continue
+    const qualified = `${toolName}.${key}`
+    if (Object.hasOwn(SELF_FENCED_NON_PATH_PARAMS, qualified)) {
+      exempted.push(qualified)
+      continue
+    }
     const def = rawDef as { type?: unknown; items?: unknown }
     const type = def.type
-    if (type === 'string' && PATH_PROP_RE.test(key)) {
-      out.push({ kind: 'string', propName: key })
+    if (type === 'string' && PATH_HINT_RE.test(key)) {
+      fields.push({ kind: 'string', propName: key })
       continue
     }
     if (type === 'array' && def.items !== null && typeof def.items === 'object') {
       const itemDef = def.items as { type?: unknown; properties?: Record<string, unknown> }
-      if (itemDef.type === 'string' && PATH_PROP_RE.test(key)) {
-        out.push({ kind: 'string-array', propName: key })
-      } else if (itemDef.type === 'object' && itemDef.properties !== undefined && NESTED_PATH_CONTAINER_RE.test(key)) {
+      if (itemDef.type === 'string' && PATH_HINT_RE.test(key)) {
+        fields.push({ kind: 'string-array', propName: key })
+      } else if (itemDef.type === 'object' && itemDef.properties !== undefined) {
         for (const itemKey of Object.keys(itemDef.properties)) {
-          if (PATH_PROP_RE.test(itemKey)) {
-            out.push({ kind: 'object-array', propName: key, itemKey })
+          if (PATH_HINT_RE.test(itemKey)) {
+            fields.push({ kind: 'object-array', propName: key, itemKey })
           }
         }
       }
     }
   }
-  return out
+  return { fields, exempted }
 }
 
 function buildCanaryArgs(field: SchemaField, canaryPath: string): Record<string, unknown> {
@@ -157,12 +174,14 @@ describe('Security tool matrix (schema-driven meta-guard + control-plane + URL/d
     expect(schemas.has('read_document')).toBe(true)
 
     const discovered: Array<{ tool: string; field: SchemaField }> = []
+    const observedExemptions = new Set<string>()
     for (const [toolName, params] of schemas) {
-      for (const field of discoverPathFields(params)) {
-        discovered.push({ tool: toolName, field })
-      }
+      const { fields, exempted } = discoverPathFields(params, toolName)
+      for (const field of fields) discovered.push({ tool: toolName, field })
+      for (const key of exempted) observedExemptions.add(key)
     }
     expect(discovered.length).toBeGreaterThanOrEqual(8)
+    expect([...observedExemptions].sort()).toEqual(Object.keys(SELF_FENCED_NON_PATH_PARAMS).sort())
 
     for (const preset of tiers) {
       const guardCtx: HardGuardContext = {

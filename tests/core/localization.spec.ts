@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { buildFrozenPromptSnapshot, type SeatSpec } from 'cabinet-core'
 import { fmtErr } from '../../packages/dsh-smart-assistant/src/client/contract/i18n.ts'
 import {
-  localizeAuditDetail, localizeDreamDetail, localizeMemoryScope, localizeReviewTrigger,
+  localizeAuditDetail, localizeDreamDetail, localizeDreamReason, localizeMemoryScope, localizeReviewTrigger,
   localizeToolName, localizeVerifyMetaZh,
 } from '../../packages/dsh-smart-assistant/src/client/contract/i18n-labels.ts'
 import { routeErrorResponse } from '../../packages/dsh-smart-assistant/src/host/routes/shared.ts'
@@ -75,5 +75,25 @@ describe('Round-3 R6: localization correctness', () => {
     const out = localizeVerifyMetaZh('verification.json checks 字段格式非法，已降级为席位自报')
     expect(out).not.toContain('checks')
     expect(out).not.toContain('verification.json')
+  })
+
+  it('preserves unknown reviewTrigger free text while localizing known enum variants (BUG-775)', () => {
+    expect(localizeReviewTrigger('when Q4 budget is reviewed', 'zh')).toBe('when Q4 budget is reviewed')
+    expect(localizeReviewTrigger('quarterly', 'zh')).toBe('每季度')
+    expect(localizeReviewTrigger('Quarter ', 'zh')).toBe('每季度')
+    expect(localizeReviewTrigger('下季度预算复核时', 'zh')).toBe('下季度预算复核时')
+    expect(localizeReviewTrigger('when Q4 budget is reviewed', 'en')).toBe('when Q4 budget is reviewed')
+  })
+
+  it('preserves unknown English dream details while localizing known errors and keeping the generic banner (BUG-781)', () => {
+    const raw = 'mystery host detail 42'
+    expect(localizeDreamDetail(raw, 'zh')).toBe(raw)
+    expect(localizeDreamDetail('Consolidation skipped because model returned malformed JSON', 'zh'))
+      .toBe('Consolidation skipped because model returned malformed JSON')
+    expect(localizeDreamDetail('Failed to write shared/MEMORY.md: EACCES', 'zh')).toContain('无权访问')
+    expect(localizeDreamDetail('', 'zh')).toBeUndefined()
+    expect(localizeDreamDetail(undefined, 'zh')).toBeUndefined()
+    expect(localizeDreamReason(raw, 'zh')).toBe('后台整理遇到异常，请稍后重试。')
+    expect(localizeAuditDetail(raw, 'zh')).toBe(raw)
   })
 })

@@ -57,7 +57,7 @@ function provideTypedSubset<K extends string & keyof Context, M extends keyof Co
 }
 
 /** Replay-only provider catalog shared by every replay mount in this harness. */
-const DEFAULT_REPLAY_PROVIDERS: ReplayProviderConfig[] = [{
+export const DEFAULT_REPLAY_PROVIDERS: ReplayProviderConfig[] = [{
   id: 'mock',
   name: 'Mock',
   models: [{

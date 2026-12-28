@@ -1,6 +1,8 @@
 /**
- * Round-4 R7 route-call helpers on the real `createRealCabinetHarness` stack (real DSH
- * SessionController / WorkspaceRegistry / ScheduleService, no service stand-ins).
+ * Route-call helpers over `createRealCabinetHarness` (uses real `workspaceRegistry` and
+ * `schedule` plugins, with in-memory stand-ins for `sessionController` and `sessionQuery`;
+ * for real DSH Web controllers backed by SQLite `sessionQuery`, use `bootRealWebStack` from
+ * `./real-web-stack.ts`).
  *
  * Route handlers are invoked directly with a `Request`, so a test exercises the exact HTTP body
  * shape without mounting a webserver.
