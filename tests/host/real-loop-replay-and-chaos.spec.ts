@@ -581,7 +581,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     expect((symDirRes.value as { ok: boolean }).ok).toBe(false)
     expect(JSON.stringify(symDirRes.value)).toContain('Symlink')
 
-    // BUG-375: remember_preference blocks provenance injection & serializes with withBrainWriteLock('brain:all')
+    // BUG-375: remember_preference blocks provenance injection & serializes with writeQueue.run('brain:all')
     const poisonedPref = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug375-poison'),
       name: 'remember_preference',
@@ -598,7 +598,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     const userMdPath = join(harness.dataDir, 'USER.md')
     let releaseLock!: () => void
     const held = new Promise<void>((resolve) => { releaseLock = resolve })
-    const lockTask = harness.host.withBrainWriteLock('brain:all', async () => {
+    const lockTask = harness.host.writeQueue.run('brain:all', async () => {
       await held
       const cur = readFileSync(userMdPath, 'utf8')
       writeFileSync(userMdPath, `${cur.trimEnd()}\n- **Locked Edit**: preserved\n`, 'utf8')

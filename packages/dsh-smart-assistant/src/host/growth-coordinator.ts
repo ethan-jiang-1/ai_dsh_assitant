@@ -208,7 +208,7 @@ export class CabinetGrowthCoordinator {
       if (exec.name === 'skill') {
         const skillName = typeof args.name === 'string' ? args.name.trim() : ''
         if (skillName !== '') {
-          void this.host.withBrainWriteLock('brain:all', () => {
+          void this.host.writeQueue.run('brain:all', () => {
             const res = recordGrowthHit(this.host.dataDir, 'skills', skillName)
             if (res.kind !== 'ok') {
               cabinetLogger(this.ctx, 'growth').warn(`telemetry skill hit skipped: growth-telemetry.json is ${res.kind}`)
@@ -221,7 +221,7 @@ export class CabinetGrowthCoordinator {
         const text = result.content.map(b => (b.type === 'text' ? b.text : '')).join('\n')
         const matches = [...text.matchAll(/^- \[([^\]]+)\]\s+([^:\n]+):L\d+/gmu)]
         if (matches.length > 0) {
-          void this.host.withBrainWriteLock('brain:all', () => {
+          void this.host.writeQueue.run('brain:all', () => {
             for (const m of matches.slice(0, 6)) {
               const res = recordGrowthHit(this.host.dataDir, 'knowledge', `${m[1]}:${m[2]}`)
               if (res.kind !== 'ok') {
@@ -235,7 +235,7 @@ export class CabinetGrowthCoordinator {
         } else if (typeof args.query === 'string' && args.query.trim().length >= 3) {
           const seatId = this.host.resolveEffectiveSeat(exec.agent).id
           const query = args.query.trim()
-          void this.host.withBrainWriteLock('brain:all', () => {
+          void this.host.writeQueue.run('brain:all', () => {
             const res = recordKnowledgeGap(this.host.dataDir, query, seatId)
             if (res.kind !== 'ok') {
               cabinetLogger(this.ctx, 'growth').warn(`telemetry knowledge gap skipped: growth-telemetry.json is ${res.kind}`)
@@ -354,7 +354,7 @@ export class CabinetGrowthCoordinator {
     opts?: { readonly nowIso?: string; readonly staleDays?: number },
   ): Promise<readonly GrowthProposalRecord[]> {
     if (this.disposed) return []
-    return this.host.withBrainWriteLock('brain:all', () => {
+    return this.host.writeQueue.run('brain:all', () => {
       const existing = this.loadExistingGrowthProposalsForSleep()
       if (existing.status === 'abort') return []
       const existingProposals = existing.proposals
@@ -583,7 +583,7 @@ export class CabinetGrowthCoordinator {
       ...(input.tiers !== undefined && input.tiers.length > 0 ? { targetTiers: input.tiers } : {}),
     }
 
-    await this.host.withBrainWriteLock('brain:all', () => {
+    await this.host.writeQueue.run('brain:all', () => {
       if (input.signal?.aborted) {
         throw new Error('propose_skill aborted before persistence.')
       }
@@ -801,7 +801,7 @@ export class CabinetGrowthCoordinator {
     const ingestTarget = target.target
     const shouldApplyNow = input.confirm === true && !taint.untrustedInput && !confidentialLeakRisk
 
-    const proposal = await this.host.withBrainWriteLock('brain:all', () => {
+    const proposal = await this.host.writeQueue.run('brain:all', () => {
       if (input.signal?.aborted) {
         throw new Error('ingest_knowledge aborted before persistence.')
       }
@@ -928,7 +928,7 @@ export class CabinetGrowthCoordinator {
     | { readonly ok: true; readonly record: GrowthProposalRecord; readonly proposals: readonly GrowthProposalRecord[] }
     | { readonly ok: false; readonly statusCode?: number; readonly errorCode?: string; readonly error: string }
   > {
-    return this.host.withBrainWriteLock('brain:all', () => {
+    return this.host.writeQueue.run('brain:all', () => {
       const listRes = loadGrowthProposals(this.host.dataDir)
       if (listRes.kind !== 'ok') {
         return { ok: false as const, statusCode: 500, error: `growth-proposals.json is ${listRes.kind}; refusing to modify it` }
@@ -1115,7 +1115,7 @@ export class CabinetGrowthCoordinator {
     key: string,
     note?: string,
   ): Promise<ReadResult<GrowthTelemetryStore>> {
-    return this.host.withBrainWriteLock('brain:all', () =>
+    return this.host.writeQueue.run('brain:all', () =>
       recordGrowthNegativeFeedback(this.host.dataDir, kind, key, note),
     )
   }
@@ -1132,7 +1132,7 @@ export class CabinetGrowthCoordinator {
     title: string,
     seatId?: string,
   ): Promise<ReadResult<{ readonly marked: boolean; readonly store: GrowthTelemetryStore }>> {
-    return this.host.withBrainWriteLock('brain:all', () =>
+    return this.host.writeQueue.run('brain:all', () =>
       toggleGoldenDeliverable(this.host.dataDir, { dir, title, ...(seatId !== undefined ? { seatId } : {}) }),
     )
   }

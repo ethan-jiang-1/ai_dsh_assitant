@@ -154,7 +154,6 @@ export class MatterCoordinator {
   /** Matters created by this tool during the current turn, keyed by the origin session. */
   private readonly turnSiblings = new Map<string, Set<string>>()
   private prevArchivedSids: Set<string>
-  private archiveSyncTail: Promise<void> = Promise.resolve()
   private readonly pendingArchiveConsolidations = new Set<Promise<void>>()
 
   constructor(deps: MatterCoordinatorDeps) {
@@ -187,11 +186,13 @@ export class MatterCoordinator {
    * is emitted before the registry's own cached state is updated.
    */
   onWorkspaceArchiveDomainChanged(archivedSessionIds?: readonly unknown[]): Promise<void> {
-    const run = this.archiveSyncTail.catch(() => undefined).then(() => this.syncWorkspaceArchiveDomain(archivedSessionIds))
-    this.archiveSyncTail = run.catch((err: unknown) => {
-      this.log.warn(`workspace archive sync failed: ${err instanceof Error ? err.message : String(err)}`)
+    return this.ctx.cabinetHost.writeQueue.run('matters:archive-sync', async () => {
+      try {
+        await this.syncWorkspaceArchiveDomain(archivedSessionIds)
+      } catch (err: unknown) {
+        this.log.warn(`workspace archive sync failed: ${err instanceof Error ? err.message : String(err)}`)
+      }
     })
-    return run
   }
 
   private async syncWorkspaceArchiveDomain(providedArchived?: readonly unknown[]): Promise<void> {
@@ -536,7 +537,7 @@ export class MatterCoordinator {
     this.pendingAnswerInFlight.add(input.matterId)
     try {
       const host = this.ctx.cabinetHost
-      return await host.withBrainWriteLock('matters:all', async () => {
+      return await host.writeQueue.run('matters:all', async () => {
         const matter = host.getMatterById(input.matterId)
         if (matter === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${input.matterId}`)
         if (matter.status === 'archived') {
@@ -885,7 +886,7 @@ export class MatterCoordinator {
     }
 
     const normalizedTitle = normalizeMatterTitle(cleanTitle)
-    return this.ctx.cabinetHost.withBrainWriteLock('matters:all', () =>
+    return this.ctx.cabinetHost.writeQueue.run('matters:all', () =>
       this.runOpenMatter(input, cleanTitle, cleanBrief, normalizedTitle),
     )
   }
@@ -1162,7 +1163,7 @@ export class MatterCoordinator {
       }
     }
 
-    const { record: archived, didArchive } = await host.withBrainWriteLock('matters:all', async () => {
+    const { record: archived, didArchive } = await host.writeQueue.run('matters:all', async () => {
       const latest = host.getMatterById(matterId) ?? current
       // BUG-752: re-check inside `'matters:all'` after the consolidation await — a concurrent close
       // may have archived it while this call was suspended; committing again would bump updatedAt.
@@ -1196,7 +1197,7 @@ export class MatterCoordinator {
   }
 
   async reopenMatter(matterId: string, opts?: { readonly skipWorkspaceUnarchive?: boolean }): Promise<MatterRecord> {
-    return this.ctx.cabinetHost.withBrainWriteLock('matters:all', () => this.reopenMatterLocked(matterId, opts))
+    return this.ctx.cabinetHost.writeQueue.run('matters:all', () => this.reopenMatterLocked(matterId, opts))
   }
 
   private async reopenMatterLocked(matterId: string, opts?: { readonly skipWorkspaceUnarchive?: boolean }): Promise<MatterRecord> {
@@ -1237,12 +1238,12 @@ export class MatterCoordinator {
    * in-flight background topic consolidations have settled.
    */
   async waitForArchiveIdle(): Promise<void> {
+    const host = this.ctx.cabinetHost
     for (let pass = 0; pass < 20; pass += 1) {
-      const tail = this.archiveSyncTail
+      await host.writeQueue.drain('matters:')
       const pending = [...this.pendingArchiveConsolidations]
-      await tail.catch(() => undefined)
-      if (pending.length > 0) await Promise.all(pending)
-      if (this.archiveSyncTail === tail && this.pendingArchiveConsolidations.size === 0) return
+      if (pending.length === 0) return
+      await Promise.allSettled(pending)
     }
   }
 
@@ -1278,6 +1279,7 @@ export class MatterCoordinator {
         this.pendingArchiveConsolidations.delete(task)
       })
     this.pendingArchiveConsolidations.add(task)
+    this.ctx.cabinetHost.trackDiskWrite(task)
     return task
   }
 }

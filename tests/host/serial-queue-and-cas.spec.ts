@@ -1,0 +1,268 @@
+/**
+ * Rung 2 unit & lifecycle invariants for `KeyedSerialQueue` and `CabinetHostService.drainWrites` (S-C2a).
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DeskInboxWatcher } from '../../packages/dsh-smart-assistant/src/host/inbox-watcher.ts'
+import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-shared.ts'
+import { routeErrorResponse } from '../../packages/dsh-smart-assistant/src/host/routes/shared.ts'
+import { KeyedSerialQueue } from '../../packages/dsh-smart-assistant/src/host/serial-queue.ts'
+import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service.ts'
+import { mkTmpDir } from '../../tools/dev/tmp.ts'
+
+const tempDirs: string[] = []
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('KeyedSerialQueue', () => {
+  it('runs same-key tasks FIFO, isolates rejections, allows cross-key concurrency, and auto-prunes idle keys', async () => {
+    const queue = new KeyedSerialQueue()
+    const order: string[] = []
+    let releaseA1!: () => void
+    const a1Gate = new Promise<void>((resolve) => { releaseA1 = resolve })
+    let releaseB1!: () => void
+    const b1Gate = new Promise<void>((resolve) => { releaseB1 = resolve })
+
+    const pA1 = queue.run('k:a', async () => {
+      order.push('a1:start')
+      await a1Gate
+      order.push('a1:throw')
+      throw new Error('boom-a1')
+    })
+    const pA2 = queue.run('k:a', async () => {
+      order.push('a2:run')
+      return 'ok-a2'
+    })
+    const pB1 = queue.run('k:b', async () => {
+      order.push('b1:start')
+      await b1Gate
+      order.push('b1:done')
+      return 'ok-b1'
+    })
+
+    await vi.waitFor(() => {
+      expect(order).toContain('a1:start')
+      expect(order).toContain('b1:start')
+    })
+    expect(order).not.toContain('a2:run')
+    expect(queue.pendingCount).toBe(3)
+
+    releaseB1()
+    await expect(pB1).resolves.toBe('ok-b1')
+    expect(order).toContain('b1:done')
+    expect(order).not.toContain('a2:run')
+
+    releaseA1()
+    await expect(pA1).rejects.toThrow('boom-a1')
+    await expect(pA2).resolves.toBe('ok-a2')
+    expect(order).toEqual(['a1:start', 'b1:start', 'b1:done', 'a1:throw', 'a2:run'])
+
+    await vi.waitFor(() => { expect(queue.pendingCount).toBe(0) })
+  })
+
+  it('drains prefix-matched tasks including follow-up tasks enqueued mid-drain', async () => {
+    const queue = new KeyedSerialQueue()
+    const events: string[] = []
+    let releaseSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve })
+
+    void queue.run('other:x', async () => {
+      events.push('other:start')
+      await slowGate
+      events.push('other:end')
+    })
+    void queue.run('matters:all', async () => {
+      events.push('m1')
+      await Promise.resolve()
+      void queue.run('matters:archive-sync', async () => {
+        await Promise.resolve()
+        events.push('m2')
+      })
+    })
+
+    await queue.drain('matters:')
+    expect(events).toContain('m1')
+    expect(events).toContain('m2')
+    expect(events).not.toContain('other:end')
+
+    releaseSlow()
+    await queue.drain()
+    expect(events).toContain('other:end')
+    expect(queue.pendingCount).toBe(0)
+  })
+
+  it('bounds drain() on maxPasses and isolates synchronous throws', async () => {
+    const queue = new KeyedSerialQueue()
+    await expect(queue.run('sync', () => { throw new Error('sync-boom') })).rejects.toThrow('sync-boom')
+    await expect(queue.run('sync', () => 'recovered')).resolves.toBe('recovered')
+
+    let waves = 0
+    const enqueueNext = (): void => {
+      waves += 1
+      if (waves < 10) {
+        void queue.run('loop:k', async () => {
+          await Promise.resolve()
+          enqueueNext()
+        })
+      }
+    }
+    enqueueNext()
+    await queue.drain('loop:', 2)
+    expect(waves).toBeLessThan(10)
+    await queue.drain('loop:', 20)
+    expect(waves).toBe(10)
+    expect(queue.pendingCount).toBe(0)
+  })
+})
+
+describe('CabinetHostService drainWrites, replaceMattersProjection, errorCode, and inbox claim', () => {
+  it('drainWrites warns on timeout and skips a second default-timeout hang during host teardown', async () => {
+    const prevHome = process.env.DSH_HOME
+    const root = mkTmpDir('vitest', 'serial-timeout-')
+    tempDirs.push(root)
+    const home = mkdtempSync(join(root, 'home-'))
+    process.env.DSH_HOME = home
+    const warnings: string[] = []
+    try {
+      const ctx = new Context()
+      const off = ctx.logger.exporter({
+        export(msg) {
+          if (msg.type === 'warn') warnings.push((Array.isArray(msg.args) ? msg.args.map(String) : []).join(' '))
+        },
+      })
+      const host = new CabinetHostService(ctx, { dataDir: join(home, 'cabinet') })
+      let release!: () => void
+      const hung = new Promise<void>((resolve) => { release = resolve })
+      void host.writeQueue.run('hang:1', () => hung)
+
+      await host.drainWrites({ timeoutMs: 40 })
+      expect(warnings.some(w => w.includes('drainWrites timed out after 40ms'))).toBe(true)
+
+      const started = Date.now()
+      await host.drainWrites()
+      expect(Date.now() - started).toBeLessThan(500)
+
+      release()
+      await host.drainWrites()
+      await ctx.fiber.dispose()
+      await off()
+    } finally {
+      if (prevHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevHome
+    }
+  })
+
+  it('replaceMattersProjection preserves dispatch-backed bindings, prunes matter-only bindings, and drops stale snapshots', async () => {
+    const prevHome = process.env.DSH_HOME
+    const root = mkTmpDir('vitest', 'serial-proj-')
+    tempDirs.push(root)
+    const home = mkdtempSync(join(root, 'home-'))
+    process.env.DSH_HOME = home
+    try {
+      const ctx = new Context()
+      const host = new CabinetHostService(ctx, { dataDir: join(home, 'cabinet') })
+      host.bindSubagentSeat('child-dispatch', 'research', 'mtr-1')
+      host.getOrFreezeSnapshot('child-dispatch', 'research', () => 'snap-dispatch')
+      host.getOrFreezeSnapshot('child-matter-only', 'finance', () => 'snap-matter-only')
+
+      host.replaceMattersProjection([{
+        matterId: 'mtr-1',
+        title: 'M1',
+        originSessionId: 'origin',
+        sessionId: 'sess-m1',
+        status: 'active',
+        createdAt: '2026-12-28T00:00:00.000Z',
+        updatedAt: '2026-12-28T00:00:00.000Z',
+        linkedDispatchIds: [],
+        deliverableDirs: [],
+        specialistChildren: {
+          research: 'child-dispatch',
+          finance: 'child-matter-only',
+        },
+      }])
+
+      host.replaceMattersProjection([])
+      expect(host.getSubagentSeatBinding('child-dispatch')).toEqual({ seatId: 'research', matterId: 'mtr-1' })
+      expect(host.getSubagentSeatBinding('child-matter-only')).toBeUndefined()
+      expect(host.getOrFreezeSnapshot('child-matter-only', 'finance', () => 'rebuilt')).toBe('rebuilt')
+      await ctx.fiber.dispose()
+    } finally {
+      if (prevHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevHome
+    }
+  })
+
+  it('routeErrorResponse prefers explicit CabinetDomainError.errorCode and DeskInboxWatcher preserves claims across rebind', async () => {
+    const errRes = routeErrorResponse(new CabinetDomainError('CONFLICT', 409, 'busy', 'seat_busy'))
+    expect(errRes.status).toBe(409)
+    await expect(errRes.json()).resolves.toEqual({ ok: false, errorCode: 'seat_busy', error: 'busy' })
+
+    const fallbackRes = routeErrorResponse(new CabinetDomainError('NOT_FOUND', 404, 'missing'))
+    await expect(fallbackRes.json()).resolves.toEqual({ ok: false, errorCode: 'not_found', error: 'missing' })
+
+    const root = mkTmpDir('vitest', 'serial-inbox-')
+    tempDirs.push(root)
+    const deskA = mkdtempSync(join(root, 'desk-a-'))
+    const deskB = mkdtempSync(join(root, 'desk-b-'))
+    const watcher = new DeskInboxWatcher(deskA)
+    try {
+      expect(watcher.tryClaimArrival('inb-1')).toBe(true)
+      expect(watcher.tryClaimArrival('inb-1')).toBe(false)
+      watcher.rebind(deskB)
+      expect(watcher.tryClaimArrival('inb-1')).toBe(false)
+      watcher.releaseArrival('inb-1')
+      expect(watcher.tryClaimArrival('inb-1')).toBe(true)
+    } finally {
+      watcher.dispose()
+    }
+  })
+})
+
+describe('CabinetHostService teardown drain order', () => {
+  it('drains queued writeQueue tasks BEFORE disposing observability and closing knowledgeIndex', async () => {
+    const prevHome = process.env.DSH_HOME
+    const root = mkTmpDir('vitest', 'serial-drain-')
+    tempDirs.push(root)
+    const home = mkdtempSync(join(root, 'home-'))
+    process.env.DSH_HOME = home
+    try {
+      const ctx = new Context()
+      const host = new CabinetHostService(ctx, { dataDir: join(home, 'cabinet') })
+      const sequence: string[] = []
+      const origDisposeObs = host.observability.dispose.bind(host.observability)
+      host.observability.dispose = () => {
+        sequence.push('observability:dispose')
+        origDisposeObs()
+      }
+      const origCloseKb = host.knowledgeIndex.close.bind(host.knowledgeIndex)
+      host.knowledgeIndex.close = () => {
+        sequence.push('knowledgeIndex:close')
+        origCloseKb()
+      }
+
+      let releaseWrite!: () => void
+      const writeGate = new Promise<void>((resolve) => { releaseWrite = resolve })
+      const queuedWrite = host.writeQueue.run('brain:all', async () => {
+        sequence.push('write:start')
+        await writeGate
+        sequence.push('write:end')
+      })
+
+      const teardown = ctx.fiber.dispose()
+      await vi.waitFor(() => { expect(sequence).toContain('write:start') })
+      expect(sequence).not.toContain('observability:dispose')
+      expect(sequence).not.toContain('knowledgeIndex:close')
+
+      releaseWrite()
+      await Promise.all([queuedWrite, teardown])
+      expect(sequence.indexOf('write:end')).toBeLessThan(sequence.indexOf('observability:dispose'))
+      expect(sequence.indexOf('write:end')).toBeLessThan(sequence.indexOf('knowledgeIndex:close'))
+    } finally {
+      if (prevHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevHome
+    }
+  })
+})

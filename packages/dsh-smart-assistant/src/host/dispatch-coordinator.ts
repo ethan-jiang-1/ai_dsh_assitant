@@ -140,7 +140,6 @@ export class DispatchCoordinator {
   private readonly coalesceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly consecutiveWakes = new Map<string, number>()
   private readonly waitingNoticeSent = new Set<string>()
-  private readonly settlementFlushQueues = new Map<string, Promise<void>>()
   private readonly activeWaitCleanups = new Set<() => void>()
   private readonly activationAbortControllers = new Map<string, AbortController>()
   private disposed = false
@@ -639,16 +638,10 @@ export class DispatchCoordinator {
 
   private flushSettlements(fromSessionId: string): Promise<void> {
     if (this.disposed) return Promise.resolve()
-    const prev = this.settlementFlushQueues.get(fromSessionId) ?? Promise.resolve()
-    const run = prev.catch(() => undefined).then(() => this.runFlushSettlements(fromSessionId))
-    const tracked = run.then(() => undefined, () => undefined)
-    this.settlementFlushQueues.set(fromSessionId, tracked)
-    void tracked.finally(() => {
-      if (this.settlementFlushQueues.get(fromSessionId) === tracked) {
-        this.settlementFlushQueues.delete(fromSessionId)
-      }
-    })
-    return run
+    return this.ctx.cabinetHost.writeQueue.run(
+      `settlement:${fromSessionId}`,
+      () => this.runFlushSettlements(fromSessionId),
+    )
   }
 
   private isSessionArchived(sessionId: string): boolean {

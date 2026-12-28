@@ -259,7 +259,7 @@ export class RoutineCoordinator {
    */
   async syncRoutineSchedules(): Promise<ReadonlyMap<string, string>> {
     if (this.queuedRoutineSync !== undefined) return this.queuedRoutineSync
-    const run = this.ctx.cabinetHost.withBrainWriteLock('routines:sync', () => {
+    const run = this.ctx.cabinetHost.writeQueue.run('routines:sync', () => {
       if (this.queuedRoutineSync === run) this.queuedRoutineSync = undefined
       return this.runSyncRoutineSchedulesLocked()
     })
@@ -548,7 +548,7 @@ export class RoutineCoordinator {
     }
 
     if (!dirty || routines.length === 0) return syncErrors
-    await host.withBrainWriteLock('routines:all', () => {
+    await host.writeQueue.run('routines:all', () => {
       const latest = this.loadRoutinesOrThrow()
       const merged = latest.map((routine) => {
         const projected = next.find(entry => entry.id === routine.id)
@@ -585,8 +585,8 @@ export class RoutineCoordinator {
   /** V4-S3: Toggle a routine on/off and sync with native DSH `ctx.schedule` (rolling back on failure, BUG-379). */
   async toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec | undefined> {
     const host = this.ctx.cabinetHost
-    return host.withBrainWriteLock('routines:sync', async () => {
-      const prev = await host.withBrainWriteLock('routines:all', () => {
+    return host.writeQueue.run('routines:sync', async () => {
+      const prev = await host.writeQueue.run('routines:all', () => {
         const list = this.loadRoutinesOrThrow()
         const found = list.find(r => r.id === id)
         if (found === undefined) return undefined
@@ -599,7 +599,7 @@ export class RoutineCoordinator {
       try {
         errors = await this.runSyncRoutineSchedulesLocked()
       } catch (err) {
-        await host.withBrainWriteLock('routines:all', () => {
+        await host.writeQueue.run('routines:all', () => {
           this.commitRoutineFields(id, { enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) })
         })
         throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
@@ -609,14 +609,14 @@ export class RoutineCoordinator {
       // BUG-414: refuse enabling a scheduled routine whose assigned seat is disabled instead of
       // deleting native schedules silently while claiming success.
       if (enabled && latest?.trigger === 'schedule' && assignedSeat?.disabled === true) {
-        await host.withBrainWriteLock('routines:all', () => {
+        await host.writeQueue.run('routines:all', () => {
           this.commitRoutineFields(id, { enabled: prev.enabled })
         })
         throw new CabinetDomainError('INVALID', 422, `无法开启「${prev.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
       }
       if (enabled && (errors.has(id) || (latest?.trigger === 'schedule' && latest.scheduleId === undefined))) {
         const reason = errors.get(id) ?? 'Failed to register routine in native ScheduleService.'
-        await host.withBrainWriteLock('routines:all', () => {
+        await host.writeQueue.run('routines:all', () => {
           this.commitRoutineFields(id, { enabled: false })
           const rolled = this.loadRoutinesOrThrow().map((r) => {
             if (r.id !== id) return r
@@ -635,7 +635,7 @@ export class RoutineCoordinator {
         // BUG-1032: a disable whose native delete failed must not report success. Roll the toggle
         // back (like the enable path) and keep `scheduleId` for the next retry.
         const reason = errors.get(id) ?? `Failed to delete native schedule ${latest.scheduleId}.`
-        await host.withBrainWriteLock('routines:all', () => {
+        await host.writeQueue.run('routines:all', () => {
           this.commitRoutineFields(id, { enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) })
         })
         throw new CabinetDomainError('INVALID', 422, `无法停用例程「${prev.title}」：${reason}`)
@@ -669,7 +669,7 @@ export class RoutineCoordinator {
     if (spec.seatId !== undefined && host.getSeatById(spec.seatId) === undefined) {
       throw new CabinetDomainError('NOT_FOUND', 404, `Unknown seatId: ${spec.seatId}`)
     }
-    const persistNewRoutine = (): Promise<void> => host.withBrainWriteLock('routines:all', () => {
+    const persistNewRoutine = (): Promise<void> => host.writeQueue.run('routines:all', () => {
       const list = this.loadRoutinesOrThrow()
       if (list.some(r => r.id === spec.id)) {
         throw new CabinetDomainError('CONFLICT', 409, `Routine "${spec.id}" already exists.`)
@@ -680,13 +680,13 @@ export class RoutineCoordinator {
       await persistNewRoutine()
       return this.loadRoutinesOrThrow().find(r => r.id === spec.id) ?? spec
     }
-    return host.withBrainWriteLock('routines:sync', async () => {
+    return host.writeQueue.run('routines:sync', async () => {
       await persistNewRoutine()
       let errors: ReadonlyMap<string, string>
       try {
         errors = await this.runSyncRoutineSchedulesLocked()
       } catch (err) {
-        await host.withBrainWriteLock('routines:all', () => {
+        await host.writeQueue.run('routines:all', () => {
           saveRoutines(host.dataDir, this.loadRoutinesOrThrow().filter(r => r.id !== spec.id))
         })
         throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
@@ -694,7 +694,7 @@ export class RoutineCoordinator {
       const persisted = this.loadRoutinesOrThrow().find(r => r.id === spec.id)
       if (errors.has(spec.id) || (spec.trigger === 'schedule' && persisted?.scheduleId === undefined)) {
         const reason = errors.get(spec.id) ?? 'Failed to register routine in native ScheduleService.'
-        await host.withBrainWriteLock('routines:all', () => {
+        await host.writeQueue.run('routines:all', () => {
           saveRoutines(host.dataDir, this.loadRoutinesOrThrow().filter(r => r.id !== spec.id))
         })
         throw new CabinetDomainError('INVALID', 422, `无法同步例程「${spec.title}」到底层定时服务：${reason}`)
@@ -711,8 +711,8 @@ export class RoutineCoordinator {
    */
   async deleteRoutine(id: string): Promise<boolean> {
     const host = this.ctx.cabinetHost
-    return host.withBrainWriteLock('routines:sync', async () => {
-      const target = await host.withBrainWriteLock('routines:all', () => this.loadRoutinesOrThrow().find(r => r.id === id))
+    return host.writeQueue.run('routines:sync', async () => {
+      const target = await host.writeQueue.run('routines:all', () => this.loadRoutinesOrThrow().find(r => r.id === id))
       if (target === undefined) return false
       if (target.scheduleId !== undefined) {
         const schedSvc = this.ctx.get('schedule')
@@ -731,7 +731,7 @@ export class RoutineCoordinator {
         }
       }
       let removed = false
-      await host.withBrainWriteLock('routines:all', () => {
+      await host.writeQueue.run('routines:all', () => {
         const list = this.loadRoutinesOrThrow()
         if (!list.some(r => r.id === id)) return
         saveRoutines(host.dataDir, list.filter(r => r.id !== id))
@@ -786,7 +786,7 @@ export class RoutineCoordinator {
       const files = trigger?.files ?? this.deskInboxFiles()
       if (files.length === 0) {
         const reason = '手动试跑（收件箱当前为空）'
-        const committed = await host.withBrainWriteLock('routines:all', () => this.commitRoutineFields(routine.id, {
+        const committed = await host.writeQueue.run('routines:all', () => this.commitRoutineFields(routine.id, {
           lastRunAt: now,
           lastStatus: 'ok',
           lastSummary: reason,
@@ -820,7 +820,7 @@ export class RoutineCoordinator {
         ? `收到 inbox/${(inboxFiles.length > 0 ? inboxFiles : ['新文件']).slice(0, 3).join('、')}`
         : `手动试跑（本来触发方式：${routine.triggerLabel}）`
     const summary = `${reason} · 已派发至 ${targetSeat.displayName}（执行中）`
-    const committed = await host.withBrainWriteLock('routines:all', () => this.commitRoutineFields(routine.id, {
+    const committed = await host.writeQueue.run('routines:all', () => this.commitRoutineFields(routine.id, {
       lastRunAt: now,
       lastStatus: 'running',
       lastSummary: summary,
@@ -844,7 +844,7 @@ export class RoutineCoordinator {
         if (listNow.length === 0) this.pendingRoutineRunsBySession.delete(targetSid)
       }
       const msg = err instanceof Error ? err.message : String(err)
-      await host.withBrainWriteLock('routines:all', () => this.commitRoutineFields(routine.id, {
+      await host.writeQueue.run('routines:all', () => this.commitRoutineFields(routine.id, {
         lastStatus: 'error',
         lastSummary: `${reason} · 派发失败：${msg.slice(0, 120)}`,
       }))

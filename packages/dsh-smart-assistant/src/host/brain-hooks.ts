@@ -332,7 +332,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
         // BUG-375: serialize read-modify-write under `brain:all` and validate provenance against
         // prompt-injection / untrusted URLs before persisting.
-        return host.withBrainWriteLock('brain:all', async () => {
+        return host.writeQueue.run('brain:all', async () => {
           const taint = host.effectiveSessionTaint(sid)
           const norm = normalizeMemoryBullet(composed, { untrustedContext: taint.untrustedInput })
           const rejectReason = !norm.ok
@@ -631,7 +631,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           return { status: 'rejected', targetFile: target, reason: 'query is required.' }
         }
 
-        return host.withBrainWriteLock('brain:all', async () => {
+        return host.writeQueue.run('brain:all', async () => {
           const taint = host.effectiveSessionTaint(sid)
           if (taint.untrustedInput) {
             return {
@@ -944,7 +944,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       }
 
       // Re-read and merge inside shared brain write lock to close TOCTOU overwrite race (BUG-258).
-      const persistWork = host.withBrainWriteLock('brain:all', async () => {
+      const persistWork = host.writeQueue.run('brain:all', async () => {
         const freshRead = readBoundedBrainFile(host.dataDir, memoryRel)
         if (freshRead.kind !== 'ok' && freshRead.kind !== 'absent') {
           throw new CabinetDomainError(

@@ -336,7 +336,7 @@ export class CabinetRosterService extends Service {
       this.matters.onSessionDisposed(sid)
       this.dispatches.onSessionDisposed(sid)
     })
-    ctx.effect(() => () => {
+    ctx.effect(() => async () => {
       this.inboxWatcher.dispose()
       for (const dispose of this.dispatchDisposers.values()) dispose()
       this.dispatchDisposers.clear()
@@ -345,6 +345,7 @@ export class CabinetRosterService extends Service {
       for (const dispose of this.effortDisposers.values()) dispose()
       this.effortDisposers.clear()
       this.dispatches.dispose()
+      await this.ctx.cabinetHost.drainWrites()
       this.matters.dispose()
       this.routines.dispose()
       this.seats.dispose()
@@ -501,6 +502,23 @@ export class CabinetRosterService extends Service {
    */
   markInboxArrivalDispatched(idOrPath: string): boolean {
     return this.inboxWatcher.markDispatched(idOrPath)
+  }
+
+  /**
+   * Synchronously claim an inbox arrival ID for exclusive dispatch/ingest handling (BUG-830).
+   * @param id - Arrival identifier.
+   * @returns `true` when claimed, or `false` if already in flight.
+   */
+  tryClaimInboxArrival(id: string): boolean {
+    return this.inboxWatcher.tryClaimArrival(id)
+  }
+
+  /**
+   * Release a previously claimed inbox arrival ID after handling finishes.
+   * @param id - Arrival identifier.
+   */
+  releaseInboxArrival(id: string): void {
+    this.inboxWatcher.releaseArrival(id)
   }
 
   /**

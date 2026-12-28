@@ -100,7 +100,7 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
   if (canonicalKey === 'shared/commitments.md' && parseCommitmentsMarkdown(content).length === 0 && !content.includes('（当前无记录）')) {
     return jsonRes({ ok: false, errorCode: 'invalid_commitments', error: 'shared/commitments.md must keep valid structured commitment lines or the empty ledger marker.' }, 400)
   }
-  return host.withBrainWriteLock('brain:all', async () => {
+  return host.writeQueue.run('brain:all', async () => {
     const boundary = openBrainBoundary(host, true)
     if (boundary.kind !== 'ok') {
       return jsonRes(
@@ -154,7 +154,7 @@ export async function handleConflict(ctx: Context, host: CabinetHostService, req
   const facade: MemoryWriteFacade | undefined = ctx.get('cabinetMemoryWrites')
   if (facade !== undefined) await facade.whenReady()
 
-  return host.withBrainWriteLock('brain:all', async () => {
+  return host.writeQueue.run('brain:all', async () => {
     const loaded = loadConflicts(host.dataDir)
     if (loaded.kind !== 'ok') return jsonRes({ ok: false, errorCode: 'storage_corrupt', error: 'conflicts.json unreadable.' }, 500)
     const target = loaded.value.find(c => c.id === conflictId)
@@ -291,7 +291,7 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
   const facade: MemoryWriteFacade | undefined = ctx.get('cabinetMemoryWrites')
   if (facade !== undefined) await facade.whenReady()
 
-  return host.withBrainWriteLock('brain:all', async () => {
+  return host.writeQueue.run('brain:all', async () => {
     const loaded = loadMemoryProposals(host.dataDir)
     if (loaded.kind !== 'ok') return jsonRes({ ok: false, errorCode: 'storage_corrupt', error: 'memory-proposals.json unreadable.' }, 500)
     const idx = loaded.value.findIndex(p => p.id === proposalId)
@@ -815,7 +815,7 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
   const norm = normalizeMemoryBullet(truncated, { untrustedContext })
   if (!norm.ok) return jsonRes({ ok: false, errorCode: 'rejected_content', error: norm.error }, 422)
 
-  return host.withBrainWriteLock('brain:all', () => {
+  return host.writeQueue.run('brain:all', () => {
     const loaded = loadMemoryProposals(host.dataDir)
     if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
       return jsonRes({ ok: false, error: `memory-proposals.json is ${loaded.kind}; refusing to overwrite.` }, 409)
@@ -865,7 +865,7 @@ export async function handleCommitments(host: CabinetHostService, request: Reque
   if (action === 'edit' && cleanEditText === '') {
     return jsonRes({ ok: false, error: 'Commitment text cannot be empty.' }, 400)
   }
-  return host.withBrainWriteLock('brain:all', async () => {
+  return host.writeQueue.run('brain:all', async () => {
     const boundary = openBrainBoundary(host, false)
     const read = readBrainFile(boundary, 'shared/commitments.md')
     if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)

@@ -2,6 +2,7 @@
  * Salvaged safety substrate tests over `cabinet-core`: five-state results, branded relative paths,
  * JSON/YAML strict parsing, atomic writes, and symlink-resistant `SafeBoundaryFs`.
  */
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,11 +19,13 @@ import {
   openRealDirectoryBoundary,
   parseJson,
   parseYamlDocument,
+  readJsonArrayWithHash,
   readValueOrAbsent,
   readValueOrUndefined,
   statAbsolutePathNoFollow,
   statBoundaryPath,
   underRoot,
+  writeJsonCas,
   type HomeRootPath,
   type ReadResult,
   type RelativePath,
@@ -269,5 +272,87 @@ describe('cabinet-core SafeBoundaryFs', () => {
     const privateDir = ensureWorkspaceDirectory(join(root, 'private'), 0o700)
     expect(expectKind(privateDir, 'ok').value).toBe(join(root, 'private'))
     expect(statSync(join(root, 'private')).mode & 0o777).toBe(0o700)
+  })
+
+  it('readJsonArrayWithHash and writeJsonCas handle absent create, sha advance, conflict, symlink escape, non-JSON values, and corrupt non-overwrite', () => {
+    const root = temp('safety-cas-')
+    const outside = temp('safety-cas-out-')
+    const rel = 'shared/ledger.json'
+    const abs = join(root, rel)
+
+    const initial = expectKind(readJsonArrayWithHash(root, rel, 'ledger.json'), 'ok')
+    expect(initial.value).toEqual({ items: [], sha256: null })
+
+    // Invalid relative path fails before creating any directory.
+    const missingRoot = join(root, 'missing-for-bad-rel')
+    expect(writeJsonCas(missingRoot, '../escape.json', [], { expectedSha256: null, label: 'ledger.json' }).kind).toBe('corrupt')
+    expect(readdirSync(root)).not.toContain('missing-for-bad-rel')
+
+    // Non-JSON-serializable values return typed unreadable (never write "undefined\n" or throw).
+    expect(writeJsonCas(root, rel, undefined, { expectedSha256: null, label: 'ledger.json' }).kind).toBe('unreadable')
+    const cyclic: Record<string, unknown> = {}
+    cyclic.self = cyclic
+    expect(writeJsonCas(root, rel, cyclic, { expectedSha256: null, label: 'ledger.json' }).kind).toBe('unreadable')
+    expect(readJsonArrayWithHash(root, rel, 'ledger.json').kind).toBe('ok')
+
+    // Non-null expected hash against missing dir fails with conflict and creates nothing.
+    expect(writeJsonCas(join(root, 'missing-dir'), rel, [{ id: 1 }], { expectedSha256: 'a'.repeat(64), label: 'ledger.json' }))
+      .toEqual({ kind: 'conflict', actualSha256: null })
+
+    const created = writeJsonCas(root, rel, [{ id: 1 }], { expectedSha256: null, label: 'ledger.json', mode: 0o600 })
+    expect(created.kind).toBe('ok')
+    if (created.kind !== 'ok') throw new Error('unreachable')
+    expect(statSync(abs).mode & 0o777).toBe(0o600)
+
+    // expectedSha256: null against an existing valid file returns conflict.
+    expect(writeJsonCas(root, rel, [{ id: 2 }], { expectedSha256: null, label: 'ledger.json' }))
+      .toEqual({ kind: 'conflict', actualSha256: created.sha256 })
+
+    // Non-null expected hash against an absent file in an existing dir returns conflict.
+    expect(writeJsonCas(root, 'shared/absent.json', [{ id: 1 }], { expectedSha256: 'b'.repeat(64), label: 'absent.json' }))
+      .toEqual({ kind: 'conflict', actualSha256: null })
+
+    const read1 = expectKind(readJsonArrayWithHash(root, rel, 'ledger.json'), 'ok')
+    expect(read1.value.sha256).toBe(created.sha256)
+    expect(read1.value.items).toEqual([{ id: 1 }])
+
+    const updated = writeJsonCas(root, rel, [{ id: 1 }, { id: 2 }], { expectedSha256: created.sha256, label: 'ledger.json' })
+    expect(updated.kind).toBe('ok')
+    if (updated.kind !== 'ok') throw new Error('unreachable')
+    expect(updated.sha256).not.toBe(created.sha256)
+
+    // Stale expected hash yields conflict and preserves disk bytes.
+    const conflict = writeJsonCas(root, rel, [{ id: 999 }], { expectedSha256: created.sha256, label: 'ledger.json' })
+    expect(conflict).toEqual({ kind: 'conflict', actualSha256: updated.sha256 })
+    expect(expectKind(readJsonArrayWithHash(root, rel, 'ledger.json'), 'ok').value.items).toEqual([{ id: 1 }, { id: 2 }])
+
+    // Corrupt JSON on disk refuses read AND refuses CAS overwrite even with its exact byte hash (or null).
+    const corruptRaw = '{ broken json'
+    writeFileSync(abs, corruptRaw, 'utf8')
+    const corruptHash = createHash('sha256').update(corruptRaw).digest('hex')
+    expect(readJsonArrayWithHash(root, rel, 'ledger.json').kind).toBe('corrupt')
+    expect(writeJsonCas(root, rel, [], { expectedSha256: corruptHash, label: 'ledger.json' }).kind).toBe('corrupt')
+    expect(writeJsonCas(root, rel, [], { expectedSha256: updated.sha256, label: 'ledger.json' }).kind).toBe('corrupt')
+    expect(writeJsonCas(root, rel, [], { expectedSha256: null, label: 'ledger.json' }).kind).toBe('corrupt')
+    expect(readFileSync(abs, 'utf8')).toBe(corruptRaw)
+
+    // Symlinked leaf, symlinked parent dir, and symlinked dataDir root all fail as escaped.
+    const outsideFile = join(outside, 'secret.json')
+    writeFileSync(outsideFile, '[]\n', 'utf8')
+    const linkRel = 'shared/linked.json'
+    symlinkSync(outsideFile, join(root, linkRel))
+    expect(readJsonArrayWithHash(root, linkRel, 'linked.json').kind).toBe('escaped')
+    expect(writeJsonCas(root, linkRel, [{ evil: true }], { expectedSha256: null, label: 'linked.json' }).kind).toBe('escaped')
+    expect(readFileSync(outsideFile, 'utf8')).toBe('[]\n')
+
+    symlinkSync(outside, join(root, 'linked-parent'))
+    expect(readJsonArrayWithHash(root, 'linked-parent/secret.json', 'linked-parent').kind).toBe('escaped')
+    expect(writeJsonCas(root, 'linked-parent/secret.json', [{ evil: true }], { expectedSha256: null, label: 'linked-parent' }).kind).toBe('escaped')
+
+    const linkedRoot = join(temp('safety-cas-rootlink-'), 'cabinet-link')
+    symlinkSync(outside, linkedRoot)
+    expect(readJsonArrayWithHash(linkedRoot, 'secret.json', 'linked-root').kind).toBe('escaped')
+    expect(writeJsonCas(linkedRoot, 'secret.json', [{ evil: true }], { expectedSha256: null, label: 'linked-root' }).kind).toBe('escaped')
+    expect(readFileSync(outsideFile, 'utf8')).toBe('[]\n')
   })
 })

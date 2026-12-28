@@ -22,7 +22,7 @@ import type { CabinetHostService } from '../service.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import { jsonRes, readJsonBody } from './shared.ts'
 import { checkOptionalFields } from './request-schema.ts'
-import { inboxDispatchInFlight, resolveSafeInboxFile } from './workflow-routes.ts'
+import { resolveSafeInboxFile } from './workflow-routes.ts'
 
 const jsonOk = (payload: Record<string, unknown>): Response => jsonRes({ ok: true, ...payload })
 const jsonError = (error: string, status = 400, errorCode?: string): Response =>
@@ -254,8 +254,8 @@ export async function handleGrowth(
     if (inboxId === '' || inboxId.includes('..') || inboxId.startsWith('/')) {
       return jsonError('Inbox path outside workspace boundary.', 403, 'inbox_escaped')
     }
-    // BUG-905: reuse `scanInboxNow`, canonical `inboxRoot` containment fence, and the shared
-    // `inboxDispatchInFlight` lock from `workflow-routes.ts`.
+    // BUG-905: reuse `scanInboxNow`, canonical `inboxRoot` containment fence, and the roster-owned
+    // `tryClaimInboxArrival` lock.
     roster.scanInboxNow()
     const arrival = roster.findInboxArrival(inboxId)
     if (arrival === undefined) return jsonError('Inbox arrival not found.', 404, 'inbox_not_found')
@@ -266,13 +266,14 @@ export async function handleGrowth(
     if (arrival.status !== 'new') {
       return jsonError(`Inbox file was already ${arrival.status}; refusing to ingest twice.`, 409, 'inbox_already_handled')
     }
-    const inFlight = inboxDispatchInFlight(roster)
-    if (inFlight.has(arrival.id)) {
+    if (!roster.tryClaimInboxArrival(arrival.id)) {
       return jsonError('Inbox file is already being handled.', 409, 'inbox_already_handled')
     }
     const primary = resolvePrimarySeat(host.getManifest())
-    if (primary === undefined) return jsonError('No primary seat found.', 400)
-    inFlight.add(arrival.id)
+    if (primary === undefined) {
+      roster.releaseInboxArrival(arrival.id)
+      return jsonError('No primary seat found.', 400)
+    }
     try {
       const res = await growth.ingestKnowledgeFile({
         sourceAbsPath: fileCanonical,
@@ -300,7 +301,7 @@ export async function handleGrowth(
         inboxArrivals: roster.getInboxArrivals(),
       })
     } finally {
-      inFlight.delete(arrival.id)
+      roster.releaseInboxArrival(arrival.id)
     }
   }
 
@@ -369,7 +370,7 @@ export async function handleGrowth(
     if (!isSafeSkillTargetScope(targetScope) || (targetScope !== 'shared' && host.getSeatById(targetScope) === undefined)) {
       return jsonError(`Invalid skill targetScope "${targetScope}".`, 400)
     }
-    const res = await host.withBrainWriteLock('brain:all', () =>
+    const res = await host.writeQueue.run('brain:all', () =>
       applySkillProposalOnDisk(host.dataDir, {
         id: createGrowthProposalId(`edit:${slug}`),
         kind: 'skill',

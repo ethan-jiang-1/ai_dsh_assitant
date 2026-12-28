@@ -9,6 +9,7 @@
  * @module src/core/safety/fs
  */
 
+import { createHash } from 'node:crypto'
 import {
   appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync,
   rmdirSync, rmSync, statSync, watch, type FSWatcher,
@@ -16,7 +17,17 @@ import {
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { atomicWriteFile, atomicWriteFileSync, quarantineCorruptFile } from './atomic-write.ts'
-import { ABSENT, describeFailure, escaped, ok, unreadable, type ReadResult } from './result.ts'
+import {
+  ABSENT,
+  describeFailure,
+  escaped,
+  ok,
+  unreadable,
+  type CorruptResult,
+  type EscapedResult,
+  type ReadResult,
+  type UnreadableResult,
+} from './result.ts'
 import { parseJson, parseYamlDocument, isUnknownArray, type ShapeGuard } from './parse.ts'
 import { asRelativePath, type RelativePath } from './paths.ts'
 
@@ -736,4 +747,133 @@ export function assertLedgerWritableOrQuarantine(
   if (loaded.kind === 'corrupt') {
     quarantineCorruptFile(absPath)
   }
+}
+
+/** Parsed JSON-array ledger paired with the raw byte SHA-256 used for CAS writes. */
+export interface HashedJsonArray {
+  readonly items: readonly unknown[]
+  /** SHA-256 hex of raw file bytes; `null` when file is absent. */
+  readonly sha256: string | null
+}
+
+/** Outcome of {@link writeJsonCas}. */
+export type JsonCasWriteResult =
+  | { readonly kind: 'ok'; readonly sha256: string }
+  | { readonly kind: 'conflict'; readonly actualSha256: string | null }
+  | CorruptResult
+  | EscapedResult
+  | UnreadableResult
+
+/** Options for {@link writeJsonCas}. */
+export interface WriteJsonCasOptions {
+  /** Expected SHA-256 hex from read (`null` asserts file was absent). */
+  readonly expectedSha256: string | null
+  /** Human-readable boundary label for refusal messages. */
+  readonly label: string
+  /** Optional POSIX mode preserved on atomic replace. */
+  readonly mode?: number
+}
+
+function sha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+/**
+ * Read a JSON-array ledger through a non-symlink boundary root and return its raw byte SHA-256 for CAS.
+ */
+export function readJsonArrayWithHash(
+  dataDir: string,
+  relativePath: string,
+  label: string,
+): ReadResult<HashedJsonArray> {
+  const rel = asRelativePath(relativePath)
+  if (rel.kind !== 'ok') return rel
+  const boundary = openRealDirectoryBoundary(dataDir, label)
+  if (boundary.kind === 'absent') return ok({ items: [], sha256: null })
+  if (boundary.kind !== 'ok') return boundary
+  const bytes = boundary.value.readBytes(rel.value)
+  if (bytes.kind === 'absent') return ok({ items: [], sha256: null })
+  if (bytes.kind !== 'ok') return bytes
+  const parsed = parseJson(bytes.value.toString('utf8'), isUnknownArray)
+  if (parsed.kind === 'corrupt') {
+    return { kind: 'corrupt', reason: `${label}: ${parsed.reason}` }
+  }
+  if (parsed.kind !== 'ok') return parsed
+  return ok({ items: parsed.value, sha256: sha256Hex(bytes.value) })
+}
+
+/**
+ * Atomic symlink-safe write guarded by expected SHA-256.
+ * Rejects symlinked `dataDir` roots and path segments (`escaped`), refuses to overwrite
+ * existing non-array/invalid JSON even when given its hash (`corrupt`, never quarantined),
+ * and returns typed `unreadable` on non-JSON-serializable values.
+ */
+export function writeJsonCas(
+  dataDir: string,
+  relativePath: string,
+  value: unknown,
+  options: WriteJsonCasOptions,
+): JsonCasWriteResult {
+  const rel = asRelativePath(relativePath)
+  if (rel.kind !== 'ok') return rel
+  let serialized: unknown
+  try {
+    serialized = JSON.stringify(value, null, 2)
+  } catch (error) {
+    return { kind: 'unreadable', reason: `${options.label}: cannot serialize JSON (${reasonOf(error)})` }
+  }
+  if (typeof serialized !== 'string') {
+    return { kind: 'unreadable', reason: `${options.label}: value is not JSON-serializable` }
+  }
+
+  const absRoot = resolve(dataDir)
+  let opened = openRealDirectoryBoundary(absRoot, options.label)
+  if (opened.kind === 'absent') {
+    if (options.expectedSha256 !== null) return { kind: 'conflict', actualSha256: null }
+    const ensured = ensureWorkspaceDirectory(absRoot)
+    if (ensured.kind !== 'ok') {
+      return { kind: 'unreadable', reason: describeFailure(ensured) ?? ensured.kind }
+    }
+    opened = openRealDirectoryBoundary(ensured.value, options.label)
+  }
+  if (opened.kind === 'escaped') return opened
+  if (opened.kind !== 'ok') return { kind: 'unreadable', reason: describeFailure(opened) ?? opened.kind }
+
+  const current = opened.value.readBytes(rel.value)
+  let actualSha256: string | null
+  switch (current.kind) {
+    case 'ok': {
+      const existing = parseJson(current.value.toString('utf8'), isUnknownArray)
+      if (existing.kind === 'corrupt') {
+        return { kind: 'corrupt', reason: `${options.label}: ${existing.reason}` }
+      }
+      if (existing.kind !== 'ok') {
+        return { kind: 'unreadable', reason: describeFailure(existing) ?? existing.kind }
+      }
+      actualSha256 = sha256Hex(current.value)
+      break
+    }
+    case 'absent':
+      actualSha256 = null
+      break
+    case 'escaped':
+    case 'unreadable':
+      return current
+    case 'corrupt':
+      return current
+  }
+  if (actualSha256 !== options.expectedSha256) {
+    return { kind: 'conflict', actualSha256 }
+  }
+
+  const payload = Buffer.from(`${serialized}\n`, 'utf8')
+  const nextSha256 = sha256Hex(payload)
+  const written = opened.value.writeBytesSync(
+    rel.value,
+    payload,
+    options.mode !== undefined ? { mode: options.mode } : undefined,
+  )
+  if (written.kind === 'escaped') return written
+  if (written.kind !== 'ok') return { kind: 'unreadable', reason: describeFailure(written) ?? written.kind }
+  return { kind: 'ok', sha256: nextSha256 }
 }

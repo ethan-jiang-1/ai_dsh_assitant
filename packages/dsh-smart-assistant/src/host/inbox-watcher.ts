@@ -70,6 +70,7 @@ export class DeskInboxWatcher {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly seenFingerprints = new Set<string>()
   private readonly arrivals = new Map<string, InboxArrival>()
+  private readonly inFlightArrivals = new Set<string>()
   private disposed = false
 
   constructor(
@@ -145,6 +146,18 @@ export class DeskInboxWatcher {
     return true
   }
 
+  /** Synchronously claim an arrival ID so concurrent dispatch/ingest requests fail fast with 409 (BUG-830). */
+  tryClaimArrival(id: string): boolean {
+    if (this.inFlightArrivals.has(id)) return false
+    this.inFlightArrivals.add(id)
+    return true
+  }
+
+  /** Release a previously claimed arrival ID after dispatch/ingest settles. */
+  releaseArrival(id: string): void {
+    this.inFlightArrivals.delete(id)
+  }
+
   /** Synchronously inspect `<deskDir>/inbox/` for any newly dropped readable files. */
   scanNow(markAsInitialBaseline = false): void {
     if (this.disposed) return
@@ -198,6 +211,7 @@ export class DeskInboxWatcher {
   /** Close watcher handle and clear all pending debounce timers cleanly. */
   dispose(): void {
     this.disposed = true
+    this.inFlightArrivals.clear()
     this.closeWatcher()
   }
 

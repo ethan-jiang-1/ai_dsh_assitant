@@ -77,18 +77,32 @@ function isDispatchRecord(value: unknown): value is DispatchRecord {
   return true
 }
 
+/** Parse and validate a raw JSON array loaded from `dispatches.json`. */
+export function parseDispatchRecordsArray(items: readonly unknown[]): ReadResult<readonly DispatchRecord[]> {
+  const out: DispatchRecord[] = []
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
+    if (!isDispatchRecord(item)) {
+      return { kind: 'corrupt', reason: `${CABINET_DISPATCHES_FILE}[${String(i)}] does not match DispatchRecord schema` }
+    }
+    out.push(item)
+  }
+  return ok(out)
+}
+
 export function loadDispatchRecords(dataDir: string): ReadResult<readonly DispatchRecord[]> {
   const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
   if (opened.kind === 'absent') return ok([])
   if (opened.kind !== 'ok') return opened
   const rel = asRelativePath(CABINET_DISPATCHES_FILE)
   if (rel.kind !== 'ok') return rel
-  const parsed = opened.value.readJson<readonly DispatchRecord[]>(
+  const parsed = opened.value.readJson<readonly unknown[]>(
     rel.value,
-    (v): v is readonly DispatchRecord[] => Array.isArray(v) && v.every(isDispatchRecord),
+    (v): v is readonly unknown[] => Array.isArray(v),
   )
   if (parsed.kind === 'absent') return ok([])
-  return parsed
+  if (parsed.kind !== 'ok') return parsed
+  return parseDispatchRecordsArray(parsed.value)
 }
 
 export function trimDispatchRecords(records: readonly DispatchRecord[], maxRecords = MAX_DISPATCH_RECORDS): readonly DispatchRecord[] {

@@ -16,23 +16,6 @@ import type { CabinetHostService } from '../service.ts'
 import { errorMessage, jsonRes, readIdAndActionBody, readJsonBody, routeErrorResponse } from './shared.ts'
 import { checkOptionalFields, optPlainObject } from './request-schema.ts'
 
-/**
- * Per-roster in-flight inbox dispatch ids. BUG-830: the `status === 'new'` check happens before the
- * first await, so two concurrent dispatch requests both passed it and ran the same arrival twice.
- * The synchronous placeholder closes that window; the `finally` releases it on failure so a retry
- * still works.
- */
-const inboxDispatchesInFlight = new WeakMap<object, Set<string>>()
-
-export function inboxDispatchInFlight(roster: CabinetRosterService): Set<string> {
-  let set = inboxDispatchesInFlight.get(roster)
-  if (set === undefined) {
-    set = new Set<string>()
-    inboxDispatchesInFlight.set(roster, set)
-  }
-  return set
-}
-
 function isInboxDirectory(deskDir: string): boolean {
   const opened = openExistingBoundaryOrAbsent(deskDir, 'desk directory')
   if (opened.kind !== 'ok') return false
@@ -90,11 +73,9 @@ export async function handleInbox(
     return jsonRes({ ok: false, errorCode: 'inbox_already_handled', error: `Inbox file was already ${arrival.status}; refusing to dispatch twice.` }, 409)
   }
 
-  const inFlight = inboxDispatchInFlight(roster)
-  if (inFlight.has(arrival.id)) {
+  if (!roster.tryClaimInboxArrival(arrival.id)) {
     return jsonRes({ ok: false, errorCode: 'inbox_already_handled', error: 'Inbox file is already being dispatched.' }, 409)
   }
-  inFlight.add(arrival.id)
   try {
     const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== '' ? body.prompt.trim() : undefined
     const inboxRoutine = roster.findEnabledInboxRoutine()
@@ -156,7 +137,7 @@ export async function handleInbox(
       return routeErrorResponse(err, 500)
     }
   } finally {
-    inFlight.delete(arrival.id)
+    roster.releaseInboxArrival(arrival.id)
   }
 }
 
@@ -358,7 +339,7 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
       // BUG-097: viewing a matter thread clears its unread badge (`lastSeenAt`).
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
       if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
-      const matter = await host.withBrainWriteLock('matters:all', () => {
+      const matter = await host.writeQueue.run('matters:all', () => {
         const current = host.getMatterById(matterId)
         if (current === undefined) return undefined
         const now = new Date().toISOString()

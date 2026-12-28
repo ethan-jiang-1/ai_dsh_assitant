@@ -295,7 +295,7 @@ describe('host brain-hooks SafeBoundaryFs fail-closed invariants', () => {
     const lockHeld = new Promise<void>((resolveLock) => { releaseLock = resolveLock })
     let lockAcquired!: () => void
     const waitedLock = new Promise<void>((resolveAcq) => { lockAcquired = resolveAcq })
-    const blocker = harness.host.withBrainWriteLock('brain:all', async () => {
+    const blocker = harness.host.writeQueue.run('brain:all', async () => {
       lockAcquired()
       await lockHeld
     })

@@ -36,7 +36,7 @@ export function routeErrorResponse(error: unknown, fallbackStatus = 500): Respon
   const status = error instanceof CabinetDomainError ? error.status : fallbackStatus
   // BUG-758: map the domain code to the structured errorCode the client dictionary knows.
   const errorCode = error instanceof CabinetDomainError
-    ? (error.code === 'NOT_FOUND' ? 'not_found' : error.code === 'CONFLICT' ? 'conflict' : 'invalid')
+    ? (error.errorCode ?? (error.code === 'NOT_FOUND' ? 'not_found' : error.code === 'CONFLICT' ? 'conflict' : 'invalid'))
     : undefined
   return jsonRes({ ok: false, ...(errorCode !== undefined ? { errorCode } : {}), error: errorMessage(error) }, status)
 }

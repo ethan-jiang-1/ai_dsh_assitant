@@ -32,6 +32,7 @@ import {
   findMatterById,
   findMatterBySessionId,
   findSeatBindingInMatters,
+  isActiveMatter,
   isCabinetPreset,
   isInsideDir,
   loadCabinetManifest,
@@ -80,6 +81,7 @@ import {
   type TurnCircuitBreakerConfig,
 } from '../core/index.ts'
 import { cabinetLogger, getOptionalCtxService, installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
+import { KeyedSerialQueue } from './serial-queue.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -221,6 +223,8 @@ export class CabinetHostService extends Service {
   private activeDeskDir: string
   private readonly sessionSeatId = new Map<string, string>()
   private readonly subagentSeatBindings = new Map<string, { readonly seatId: string; readonly matterId?: string }>()
+  private readonly dispatchChildIds = new Set<string>()
+  private lastDrainTimedOut = false
   private mattersCache: readonly MatterRecord[] = []
   private readonly sessionCwd = new Map<string, string>()
   private readonly sessionParent = new Map<string, string>()
@@ -232,7 +236,8 @@ export class CabinetHostService extends Service {
   private memoryRev = 0
   private readonly memoryDeltas: Array<{ readonly rev: number; readonly summary: string; readonly seatId?: string }> = []
   private readonly sessionMemoryRev = new Map<string, number>()
-  private readonly brainWriteQueues = new Map<string, Promise<unknown>>()
+  /** Per-key FIFO async serializer tracking all queued and active writes for teardown drain. */
+  readonly writeQueue = new KeyedSerialQueue()
   private readonly turnIntents = new Map<string, SessionTurnIntent>()
   private readonly userToolPolicies: readonly ToolPolicyRuleInput[]
   private readonly companionToolPolicies = new Map<string, readonly ToolPolicyRuleInput[]>()
@@ -269,7 +274,7 @@ export class CabinetHostService extends Service {
           if (s.currentSessionId !== undefined) ids.add(s.currentSessionId)
         }
         for (const m of this.mattersCache) {
-          if (m.status !== 'archived') {
+          if (isActiveMatter(m)) {
             ids.add(m.sessionId)
             if (m.specialistChildren !== undefined) {
               for (const cid of Object.values(m.specialistChildren)) ids.add(cid)
@@ -374,8 +379,9 @@ export class CabinetHostService extends Service {
     this.reindexManifestSessions()
     this.reloadMattersAndBindings()
 
-    // Drain only already in-flight local disk writes on plugin teardown (never start new network calls)
+    // Drain in-flight local disk writes FIRST before closing indexes/loggers on plugin teardown.
     ctx.effect(() => async () => {
+      await this.drainWrites()
       this.companionToolPolicies.clear()
       this.toolPolicySnapshot = compileToolPolicySnapshot({ userRules: this.userToolPolicies })
       this.toolPolicyListeners.clear()
@@ -386,9 +392,6 @@ export class CabinetHostService extends Service {
       this.restrictionFailedSessions.clear()
       this.knowledgeIndex.close()
       this.observability.dispose()
-      if (this.inFlightWrites.size > 0) {
-        await Promise.allSettled([...this.inFlightWrites])
-      }
     }, 'cabinet-host.drainWrites')
   }
 
@@ -444,22 +447,83 @@ export class CabinetHostService extends Service {
   }
 
   /**
-   * Serialize async read-modify-write mutations on shared brain files by key (BUG-258, BUG-289).
-   * @param key - Lock bucket identifier (e.g. `'brain:all'`).
-   * @param fn - Critical-section callback returning a value or promise.
-   * @returns Result resolved from `fn`.
+   * Drain both tracked disk writes and queued `writeQueue` tasks (including follow-ups queued
+   * mid-drain) with a bounded timeout so teardown/HMR cannot hang indefinitely on a stalled RPC.
+   * @param options - Optional `maxPasses` (default `20`) and `timeoutMs` (default `10_000`, covering `RELOCATE_CONSOLIDATE_TIMEOUT_MS`).
    */
-  withBrainWriteLock<T>(key: string, fn: () => Promise<T> | T): Promise<T> {
-    const prev = this.brainWriteQueues.get(key) ?? Promise.resolve()
-    const run = prev.catch(() => undefined).then(fn)
-    const tracked = run.then(() => undefined, () => undefined)
-    this.brainWriteQueues.set(key, tracked)
-    void tracked.finally(() => {
-      if (this.brainWriteQueues.get(key) === tracked) {
-        this.brainWriteQueues.delete(key)
+  async drainWrites(options?: { readonly maxPasses?: number; readonly timeoutMs?: number }): Promise<void> {
+    if (this.inFlightWrites.size === 0 && this.writeQueue.pendingCount === 0) {
+      this.lastDrainTimedOut = false
+      return
+    }
+    if (this.lastDrainTimedOut && options?.timeoutMs === undefined) {
+      return
+    }
+    const maxPasses = options?.maxPasses ?? 20
+    const timeoutMs = options?.timeoutMs ?? 10_000
+    const runDrain = async (): Promise<void> => {
+      for (let pass = 0; pass < maxPasses; pass += 1) {
+        const pendingDisk = [...this.inFlightWrites]
+        const hadQueue = this.writeQueue.pendingCount > 0
+        if (pendingDisk.length === 0 && !hadQueue) return
+        if (pendingDisk.length > 0) await Promise.allSettled(pendingDisk)
+        if (this.writeQueue.pendingCount > 0) await this.writeQueue.drain(undefined, maxPasses)
       }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<boolean>((resolveTimeout) => {
+      timer = setTimeout(() => { resolveTimeout(true) }, timeoutMs)
+      if (typeof timer.unref === 'function') timer.unref()
     })
-    return run
+    let timedOut: boolean
+    try {
+      timedOut = await Promise.race([runDrain().then(() => false), timeout])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+    this.lastDrainTimedOut = timedOut
+    if (timedOut) {
+      cabinetLogger(this.ctx, 'host').warn(
+        `drainWrites timed out after ${String(timeoutMs)}ms (inFlight=${String(this.inFlightWrites.size)}, queued=${String(this.writeQueue.pendingCount)})`,
+      )
+    } else if (this.inFlightWrites.size > 0 || this.writeQueue.pendingCount > 0) {
+      cabinetLogger(this.ctx, 'host').warn(
+        `drainWrites exhausted ${String(maxPasses)} passes (inFlight=${String(this.inFlightWrites.size)}, queued=${String(this.writeQueue.pendingCount)})`,
+      )
+    }
+  }
+
+  /**
+   * Synchronize the in-memory matters read projection and diff `specialistChildren` bindings
+   * without touching disk, preserving dispatch-backed subagent bindings and invalidating stale snapshots.
+   * @param next - Replacement matters snapshot emitted by `MatterCoordinator`.
+   */
+  replaceMattersProjection(next: readonly MatterRecord[]): void {
+    const prevChildIds = new Set<string>()
+    for (const matter of this.mattersCache) {
+      if (matter.specialistChildren === undefined) continue
+      for (const cid of Object.values(matter.specialistChildren)) prevChildIds.add(cid)
+    }
+    const nextChildIds = new Set<string>()
+    for (const matter of next) {
+      if (matter.specialistChildren === undefined) continue
+      for (const [seatId, cid] of Object.entries(matter.specialistChildren)) {
+        nextChildIds.add(cid)
+        const prev = this.subagentSeatBindings.get(cid)
+        this.subagentSeatBindings.set(cid, { seatId, matterId: matter.matterId })
+        if (prev?.seatId !== seatId || prev.matterId !== matter.matterId) {
+          this.dropFrozenSnapshot(cid)
+        }
+      }
+    }
+    for (const cid of prevChildIds) {
+      if (!nextChildIds.has(cid) && !this.dispatchChildIds.has(cid)) {
+        this.subagentSeatBindings.delete(cid)
+        this.dropFrozenSnapshot(cid)
+      }
+    }
+    this.mattersCache = next
+    this.notifySessionBindingChange()
   }
 
   /**
@@ -530,6 +594,7 @@ export class CabinetHostService extends Service {
    * @param matterId - Optional owning matter identifier.
    */
   bindSubagentSeat(childSessionId: string, seatId: string, matterId?: string): void {
+    this.dispatchChildIds.add(childSessionId)
     this.subagentSeatBindings.set(childSessionId, {
       seatId,
       ...(matterId !== undefined ? { matterId } : {}),
@@ -542,6 +607,7 @@ export class CabinetHostService extends Service {
    * @param childSessionId - Child subagent session identifier to unbind.
    */
   unbindSubagentSeat(childSessionId: string): void {
+    this.dispatchChildIds.delete(childSessionId)
     this.subagentSeatBindings.delete(childSessionId)
     this.dropFrozenSnapshot(childSessionId)
   }
@@ -657,13 +723,17 @@ export class CabinetHostService extends Service {
       }
     }
     const dsp = loadDispatchRecords(this.dataDir)
+    this.dispatchChildIds.clear()
     if (dsp.kind === 'ok') {
       for (const r of dsp.value) {
-        if (r.childSessionId !== undefined && !this.subagentSeatBindings.has(r.childSessionId)) {
-          this.subagentSeatBindings.set(r.childSessionId, {
-            seatId: r.toSeatId,
-            ...(r.matterId !== undefined ? { matterId: r.matterId } : {}),
-          })
+        if (r.childSessionId !== undefined) {
+          this.dispatchChildIds.add(r.childSessionId)
+          if (!this.subagentSeatBindings.has(r.childSessionId)) {
+            this.subagentSeatBindings.set(r.childSessionId, {
+              seatId: r.toSeatId,
+              ...(r.matterId !== undefined ? { matterId: r.matterId } : {}),
+            })
+          }
         }
       }
     }

@@ -29,12 +29,17 @@ const MAX_PENDING_ITEMS = 20
 /** Continuation window during which the model may auto-reopen an archived Matter via `cabinet_open_matter`. */
 export const MATTER_ARCHIVE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
 
+/** True when a Matter has not been archived. */
+export function isActiveMatter(matter: Pick<MatterRecord, 'status'>): boolean {
+  return matter.status !== 'archived'
+}
+
 /** True when a Matter is active or was archived within the auto-continuation window (`MATTER_ARCHIVE_WINDOW_MS`). */
 export function isMatterWithinContinuationWindow(
   matter: Pick<MatterRecord, 'status' | 'updatedAt'>,
   nowMs = Date.now(),
 ): boolean {
-  if (matter.status !== 'archived') return true
+  if (isActiveMatter(matter)) return true
   const updatedMs = Date.parse(matter.updatedAt)
   // Round-2 BUG-739: a future-dated updatedAt must not count as "just archived" (negative age).
   return Number.isFinite(updatedMs) && nowMs >= updatedMs && nowMs - updatedMs <= MATTER_ARCHIVE_WINDOW_MS
@@ -89,10 +94,8 @@ function pendingItemsOf(raw: unknown): readonly MatterPendingItem[] | undefined 
   return out.length > 0 ? out : undefined
 }
 
-export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]> {
-  const loaded = readJsonArrayLedger(dataDir, MATTERS_RELATIVE_PATH, 'matters.json')
-  if (loaded.kind !== 'ok') return loaded
-  const parsed = loaded.value
+/** Parse and validate a raw JSON array loaded from `shared/matters.json`. */
+export function parseMattersArray(parsed: readonly unknown[]): ReadResult<readonly MatterRecord[]> {
   try {
     const out: MatterRecord[] = []
     for (let i = 0; i < parsed.length; i += 1) {
@@ -152,9 +155,15 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
   }
 }
 
+export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]> {
+  const loaded = readJsonArrayLedger(dataDir, MATTERS_RELATIVE_PATH, 'matters.json')
+  if (loaded.kind !== 'ok') return loaded
+  return parseMattersArray(loaded.value)
+}
+
 export function trimMatterRecords(matters: readonly MatterRecord[], maxMatters = MAX_MATTERS): readonly MatterRecord[] {
   if (matters.length <= maxMatters) return matters
-  const activeCount = matters.filter(m => m.status !== 'archived').length
+  const activeCount = matters.filter(m => isActiveMatter(m)).length
   const archivedCount = matters.length - activeCount
   if (archivedCount === 0) return matters
   // BUG-814: at the active cap the old `max(0, max - active)` budget was 0 and wiped every
@@ -165,11 +174,11 @@ export function trimMatterRecords(matters: readonly MatterRecord[], maxMatters =
   // (which is creation order — a reopened + re-archived old matter would be dropped first).
   const archivedByNewest = matters
     .map((m, index) => ({ m, index }))
-    .filter(({ m }) => m.status === 'archived')
+    .filter(({ m }) => !isActiveMatter(m))
     .sort((a, b) => (Date.parse(b.m.updatedAt) || 0) - (Date.parse(a.m.updatedAt) || 0) || b.index - a.index)
     .slice(0, archivedBudget)
   const keepArchived = new Set(archivedByNewest.map(({ index }) => index))
-  return matters.filter((m, index) => m.status !== 'archived' || keepArchived.has(index))
+  return matters.filter((m, index) => isActiveMatter(m) || keepArchived.has(index))
 }
 
 export function saveMatters(dataDir: string, matters: readonly MatterRecord[]): void {

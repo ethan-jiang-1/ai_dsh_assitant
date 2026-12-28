@@ -1,6 +1,6 @@
 /**
  * Unified host write facade (`MemoryWriteFacade`) owning all durable memory mutations under
- * `host.withBrainWriteLock('brain:all', ...)`, with boot crash recovery, pre-write snapshots,
+ * `host.writeQueue.run('brain:all', ...)`, with boot crash recovery, pre-write snapshots,
  * 3-branch hash recovery, line-level arbitrary-order Undo, `needs_attention` dual terminal exits,
  * and corrupt state index rebuild.
  *
@@ -159,7 +159,7 @@ export class MemoryWriteFacade {
   constructor(host: CabinetHostService) {
     this.host = host
     // Schedule boot crash recovery synchronously as the very first slot in `brain:all`.
-    const bootWork = this.host.withBrainWriteLock('brain:all', () => { this.recoverOnBootInternal() })
+    const bootWork = this.host.writeQueue.run('brain:all', () => { this.recoverOnBootInternal() })
     this.readyPromise = bootWork.then(() => undefined, () => undefined)
     this.host.trackDiskWrite(this.readyPromise)
   }
@@ -196,7 +196,7 @@ export class MemoryWriteFacade {
    */
   async runLocked<T>(fn: () => Promise<T> | T): Promise<T> {
     await this.readyPromise
-    return this.host.withBrainWriteLock('brain:all', fn)
+    return this.host.writeQueue.run('brain:all', fn)
   }
 
   /**
@@ -262,7 +262,7 @@ export class MemoryWriteFacade {
       return this.applyOperationLocked(input)
     }
     await this.readyPromise
-    return this.host.withBrainWriteLock('brain:all', () => this.applyOperationLocked(input))
+    return this.host.writeQueue.run('brain:all', () => this.applyOperationLocked(input))
   }
 
   /**
@@ -276,7 +276,7 @@ export class MemoryWriteFacade {
       return this.undoApplyLocked(opId)
     }
     await this.readyPromise
-    return this.host.withBrainWriteLock('brain:all', () => this.undoApplyLocked(opId))
+    return this.host.writeQueue.run('brain:all', () => this.undoApplyLocked(opId))
   }
 
   /**
@@ -290,7 +290,7 @@ export class MemoryWriteFacade {
     resolution: 'resolved_keep_current' | 'resolved_reapplied' | 'resolved_force_reverted',
   ): Promise<ResolveAttentionResult> {
     await this.readyPromise
-    return this.host.withBrainWriteLock('brain:all', () => this.resolveNeedsAttentionLocked(opId, resolution))
+    return this.host.writeQueue.run('brain:all', () => this.resolveNeedsAttentionLocked(opId, resolution))
   }
 
   /**
@@ -299,7 +299,7 @@ export class MemoryWriteFacade {
    */
   async rebuildStateIndex(): Promise<{ readonly ok: true; readonly state: DreamStateIndex }> {
     await this.readyPromise
-    return this.host.withBrainWriteLock('brain:all', () => {
+    return this.host.writeQueue.run('brain:all', () => {
       const state = rebuildDreamStateFromDisk(this.host.dataDir)
       this.indexCorrupt = false
       this.indexCorruptReason = undefined

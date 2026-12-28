@@ -24,12 +24,21 @@ export interface RunRoutineResult {
 export class CabinetDomainError extends Error {
   readonly code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID'
   readonly status: number
+  /** Optional structured wire error code overriding the generic `code` mapping in `routeErrorResponse`. */
+  readonly errorCode?: string
 
-  constructor(code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID', status: number, message: string) {
+  /**
+   * @param code - Coarse domain error category.
+   * @param status - HTTP status code returned by route handlers.
+   * @param message - Human-readable error detail.
+   * @param errorCode - Optional structured wire error code preferred over `code`.
+   */
+  constructor(code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID', status: number, message: string, errorCode?: string) {
     super(message)
     this.name = 'CabinetDomainError'
     this.code = code
     this.status = status
+    if (errorCode !== undefined) this.errorCode = errorCode
   }
 }
 
