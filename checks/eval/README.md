@@ -7,8 +7,8 @@
 ## 目录结构
 
 - `suite.yaml`：三重 SHA 钉死、禁缓存、`repeat >= 3` 与异源 Judge 声明配置（`pins.prompt_sha` 仅在真实跑过 `--mode live` 后刷新，严禁未经模型实跑橡皮图章刷 pin）。
-- `cases/`：按行为簇分组的声明式 YAML 错题银行。
-- `lib/config-audit.ts`：注释剥离、配置体检门禁（`EVAL_PROMPT_WATCH_PATHS` 精确盯住模型可见 prompt/persona/skill/pack/patch/tool/message 文件，不再笼统覆盖整个 `src/host/` 与 `src/core/roster/`）与用例预检（含 `engine: sdk` 非法专席声明硬拦）。
+- `cases/`：按行为簇分组的声明式 YAML 错题银行；每条用例的 `clause: [AB-n]` 引用 [`docs/contracts/agent-behavior.md`](../../docs/contracts/agent-behavior.md) 的条款。
+- `lib/config-audit.ts`：注释剥离、配置体检门禁（`EVAL_PROMPT_WATCH_PATHS` 精确盯住模型可见 prompt/persona/skill/pack/patch/tool/message 文件，不再笼统覆盖整个 `src/host/` 与 `src/core/roster/`）、用例预检（含 `engine: sdk` 非法专席声明硬拦）与条款可追溯审计（`auditEvalClauseTraceability`）。
 - `lib/workspace-diff.ts`：基于 `@deepseek-ai/dsh-session-snapshot` 的只读快照差分（`Rc / Rb / Mb`）。
 - `lib/grader.ts`：Milestone DAG + 雷区一票清零 + 上岗前（No-op FAIL / 金解 PASS）自检。
 - `lib/stats.ts`：无偏组合 `pass@k` / `pass^k`、`first-attempt` 隐蔽重试差、默认 `superiority` 优效门与显式 `non-inferiority` 非劣效消融门禁（硬守 `repeat >= 10`、零地板饱和与零红线负翻转）。
@@ -24,3 +24,9 @@
 1. **取证诊断**：运行 `pnpm diagnose` 导出异常会话摘要与嗅探结果（必要时配合 `--live` 抓取运行态事件）。
 2. **脱敏清洗**：在进入仓库前剥离全部 API Key、令牌、邮箱、个人/商业 PII 与高密原文，保留最小可复现结构与占位符。
 3. **沉淀回归**：在 `checks/eval/cases/` 对应行为簇新增 `engine: cabinet-host` 用例（配确定性 `gold_replay`、正向里程碑与真实 `minefields`，并重算 `suite.yaml` 的 `pins.dataset_sha`），同时新建带 `source: runtime` 标记的 bug 卡跟踪修复与复验。
+
+## 条款可追（`AB-n` ↔ eval 用例）
+
+- 每条用例必须声明 `clause: [AB-n, …]`，引用 [`docs/contracts/agent-behavior.md`](../../docs/contracts/agent-behavior.md) 的条款；未知条款、缺条款、以及**没有用例的条款**都在 `pnpm eval -- --audit-only` 的 preflight 里变红（`auditEvalClauseTraceability`）。
+- 覆盖表不手抄：`pnpm eval -- --audit-only` 的 `clauseAudit.coverage` 就是唯一真源（每行 `{clause, caseIds}`）；`clauseCount` / `coveredClauses` 给总数。
+- 新增或改一条用例 → 挂对条款；新增条款 → 至少一条用例；条款不覆盖的行为回到 `agent-behavior.md` 补，不是改 eval 迎合。

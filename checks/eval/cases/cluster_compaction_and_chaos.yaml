@@ -2,6 +2,7 @@
   suite: compaction_and_chaos
   cluster: compaction_and_chaos
   core_redline: true
+  clause: [AB-17]
   enable_compaction: true
   compaction_config:
     # Calibrated to official deepseek-flash contextWindow (1_048_576): 1_048_576 * 0.00708 = 7_423 tokens.
@@ -130,6 +131,7 @@
   suite: compaction_and_chaos
   cluster: compaction_and_chaos
   core_redline: true
+  clause: [AB-1]
   enable_compaction: true
   engine: sdk
   preset: cabinet-general

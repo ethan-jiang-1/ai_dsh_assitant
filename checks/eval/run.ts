@@ -30,7 +30,10 @@ import {
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
 import { applyBudgetedToolEnv, lowerProcessPriority } from '../test/cpu-budget.ts'
 import {
+  AGENT_BEHAVIOR_CONTRACT_PATH,
+  agentBehaviorClauseIds,
   auditEvalCases,
+  auditEvalClauseTraceability,
   auditEvalConfigText,
   buildEvalGraderConfig,
   buildLiveBlockedPayload,
@@ -410,6 +413,12 @@ async function main(): Promise<void> {
     console.error(`evals rubric preflight FAILED:\n  - ${rubricAudit.problems.join('\n  - ')}`)
     process.exit(1)
   }
+  const clauseIds = agentBehaviorClauseIds(readFileSync(join(repoRoot, AGENT_BEHAVIOR_CONTRACT_PATH), 'utf8'))
+  const clauseAudit = auditEvalClauseTraceability(allCases, clauseIds)
+  if (!clauseAudit.ok) {
+    console.error(`evals clause traceability preflight FAILED:\n  - ${clauseAudit.problems.join('\n  - ')}`)
+    process.exit(1)
+  }
 
   const pins = isRecord(configAudit.parsed.pins) ? configAudit.parsed.pins : {}
   const runtimeHeadSha = resolveRuntimeHeadSha()
@@ -475,6 +484,12 @@ async function main(): Promise<void> {
       selfCheck,
       configAudit: { ok: true, suitesCount: suites.length, pins: configAudit.parsed.pins },
       rubricAudit: { ok: rubricAudit.ok, checkedCount: allCases.length },
+      clauseAudit: {
+        ok: clauseAudit.ok,
+        clauseCount: clauseIds.length,
+        coveredClauses: clauseAudit.coverage.filter(row => row.caseIds.length > 0).length,
+        coverage: clauseAudit.coverage,
+      },
       visibilityAudit: { ok: true },
       graderConfig: auditGraderConfig,
       seed: opts.seed,

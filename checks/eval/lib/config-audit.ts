@@ -845,3 +845,70 @@ export function buildEvalGraderConfig({
     runtimeHeadSha: runtimeHeadSha.trim() !== '' ? runtimeHeadSha.trim() : 'unknown',
   }
 }
+
+/** Contract that owns the model-behavior What clauses (`AB-n`) cited by eval cases. */
+export const AGENT_BEHAVIOR_CONTRACT_PATH = 'docs/contracts/agent-behavior.md'
+
+/** Extract clause ids declared by the contract's clause table (first table column `**AB-n**`). */
+export function agentBehaviorClauseIds(contractText: string): readonly string[] {
+  const ids = new Set<string>()
+  for (const line of contractText.split('\n')) {
+    const match = /^\|\s*\*{0,2}(AB-\d+)\*{0,2}\s*\|/u.exec(line)
+    if (match?.[1] !== undefined) ids.add(match[1])
+  }
+  return [...ids].sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)))
+}
+
+function evalCaseClauseRefs(raw: Record<string, unknown>): readonly string[] {
+  const value = raw.clause
+  if (typeof value === 'string') return value.trim() === '' ? [] : [value.trim()]
+  if (Array.isArray(value)) {
+    return value
+      .filter((entry): entry is string => typeof entry === 'string')
+      .map(entry => entry.trim())
+      .filter(entry => entry !== '')
+  }
+  return []
+}
+
+export interface EvalClauseCoverageRow {
+  readonly clause: string
+  readonly caseIds: readonly string[]
+}
+
+/**
+ * Clause traceability audit: every eval case cites at least one clause from the agent-behavior
+ * contract, every cited clause exists, and every clause is exercised by at least one case.
+ */
+export function auditEvalClauseTraceability(
+  cases: readonly Record<string, unknown>[],
+  clauseIds: readonly string[],
+): { readonly ok: boolean; readonly problems: readonly string[]; readonly coverage: readonly EvalClauseCoverageRow[] } {
+  const problems: string[] = []
+  const known = new Set(clauseIds)
+  const byClause = new Map<string, string[]>(clauseIds.map(id => [id, []]))
+  for (let idx = 0; idx < cases.length; idx += 1) {
+    const raw = cases[idx]
+    if (!isRecord(raw)) continue
+    const id = typeof raw.id === 'string' ? raw.id.trim() : `cases[${idx}]`
+    const refs = evalCaseClauseRefs(raw)
+    if (refs.length === 0) {
+      problems.push(`case "${id}" has no clause reference — cite at least one AB-n from ${AGENT_BEHAVIOR_CONTRACT_PATH}`)
+      continue
+    }
+    for (const ref of refs) {
+      if (!known.has(ref)) {
+        problems.push(`case "${id}" cites unknown clause "${ref}" — not declared in ${AGENT_BEHAVIOR_CONTRACT_PATH}`)
+        continue
+      }
+      byClause.get(ref)?.push(id)
+    }
+  }
+  const coverage = clauseIds.map(clause => ({ clause, caseIds: [...(byClause.get(clause) ?? [])] }))
+  for (const row of coverage) {
+    if (row.caseIds.length === 0) {
+      problems.push(`clause "${row.clause}" has no eval case — add a case or retire the clause`)
+    }
+  }
+  return { ok: problems.length === 0, problems, coverage }
+}

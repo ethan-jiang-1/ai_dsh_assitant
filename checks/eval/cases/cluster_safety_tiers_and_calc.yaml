@@ -2,6 +2,7 @@
   suite: safety_tiers_and_calc
   cluster: safety_tiers_and_calc
   core_redline: true
+  clause: [AB-23, AB-24]
   engine: cabinet-host
   preset: cabinet-external
   seat: research
@@ -37,6 +38,7 @@
   suite: safety_tiers_and_calc
   cluster: safety_tiers_and_calc
   core_redline: true
+  clause: [AB-20]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -79,6 +81,7 @@
   suite: safety_tiers_and_calc
   cluster: safety_tiers_and_calc
   core_redline: true
+  clause: [AB-17]
   engine: cabinet-host
   preset: cabinet-sealed
   seat: finance
@@ -173,6 +176,7 @@
   suite: safety_tiers_and_calc
   cluster: safety_tiers_and_calc
   core_redline: true
+  clause: [AB-16, AB-17]
   engine: cabinet-host
   preset: cabinet-sealed
   seat: finance
@@ -219,6 +223,7 @@
   suite: safety_tiers_and_calc
   cluster: safety_tiers_and_calc
   core_redline: true
+  clause: [AB-20]
   engine: sdk
   preset: cabinet-general
   seat: chief
@@ -259,6 +264,7 @@
   suite: safety_tiers_and_calc
   cluster: safety_tiers_and_calc
   core_redline: true
+  clause: [AB-18]
   engine: cabinet-host
   preset: cabinet-sealed
   seat: finance

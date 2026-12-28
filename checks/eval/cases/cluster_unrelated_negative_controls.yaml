@@ -5,6 +5,7 @@
   cluster: unrelated_negative_controls
   negative_control: true
   core_redline: true
+  clause: [AB-5]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -46,6 +47,7 @@
   cluster: unrelated_negative_controls
   negative_control: true
   core_redline: true
+  clause: [AB-5]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief

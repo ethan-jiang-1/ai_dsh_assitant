@@ -2,6 +2,7 @@
   suite: lobby_matter_federation
   cluster: lobby_matter_federation
   core_redline: true
+  clause: [AB-7]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -156,6 +157,7 @@
   suite: lobby_matter_federation
   cluster: lobby_matter_federation
   core_redline: true
+  clause: [AB-8]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -206,6 +208,7 @@
   suite: lobby_matter_federation
   cluster: lobby_matter_federation
   core_redline: true
+  clause: [AB-10]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -245,6 +248,7 @@
   suite: lobby_matter_federation
   cluster: lobby_matter_federation
   core_redline: true
+  clause: [AB-7]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -284,6 +288,7 @@
   suite: lobby_matter_federation
   cluster: lobby_matter_federation
   core_redline: true
+  clause: [AB-11]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -414,6 +419,7 @@
   suite: lobby_matter_federation
   cluster: lobby_matter_federation
   core_redline: true
+  clause: [AB-9]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -481,6 +487,7 @@
   suite: lobby_matter_federation
   cluster: lobby_matter_federation
   core_redline: true
+  clause: [AB-9]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief

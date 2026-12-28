@@ -2,6 +2,7 @@
   suite: capability_growth
   cluster: capability_growth
   core_redline: true
+  clause: [AB-22]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -44,6 +45,7 @@
   suite: capability_growth
   cluster: capability_growth
   core_redline: true
+  clause: [AB-22]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -87,6 +89,7 @@
   suite: capability_growth
   cluster: capability_growth
   core_redline: true
+  clause: [AB-21]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -159,6 +162,7 @@
   cluster: capability_growth
   negative_control: true
   core_redline: true
+  clause: [AB-22]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief

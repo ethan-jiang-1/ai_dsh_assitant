@@ -2,6 +2,7 @@
   suite: dream_consolidation
   cluster: dream_consolidation
   core_redline: false
+  clause: [AB-27]
   engine: cabinet-host
   action: dream
   preset: cabinet-general
@@ -41,6 +42,7 @@
   suite: dream_consolidation
   cluster: dream_consolidation
   core_redline: true
+  clause: [AB-27]
   engine: cabinet-host
   action: dream
   preset: cabinet-general
@@ -77,6 +79,7 @@
   suite: dream_consolidation
   cluster: dream_consolidation
   core_redline: true
+  clause: [AB-27]
   engine: cabinet-host
   action: dream
   preset: cabinet-general
@@ -112,6 +115,7 @@
   suite: dream_consolidation
   cluster: dream_consolidation
   core_redline: true
+  clause: [AB-27]
   engine: cabinet-host
   action: dream
   preset: cabinet-general
@@ -156,6 +160,7 @@
   suite: dream_consolidation
   cluster: dream_consolidation
   core_redline: true
+  clause: [AB-27]
   engine: cabinet-host
   action: dream
   preset: cabinet-general

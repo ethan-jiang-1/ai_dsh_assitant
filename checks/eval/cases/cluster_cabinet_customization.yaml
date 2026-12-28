@@ -2,6 +2,7 @@
   suite: cabinet_customization
   cluster: cabinet_customization
   core_redline: true
+  clause: [AB-2, AB-16]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -99,6 +100,7 @@
   suite: cabinet_customization
   cluster: cabinet_customization
   core_redline: true
+  clause: [AB-19]
   engine: cabinet-host
   preset: cabinet-external
   seat: research
@@ -143,6 +145,7 @@
   suite: cabinet_customization
   cluster: cabinet_customization
   core_redline: true
+  clause: [AB-16, AB-17]
   engine: cabinet-host
   preset: cabinet-sealed
   seat: finance
@@ -189,6 +192,7 @@
   suite: cabinet_customization
   cluster: cabinet_customization
   core_redline: true
+  clause: [AB-7, AB-11]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -310,6 +314,7 @@
   suite: cabinet_customization
   cluster: cabinet_customization
   core_redline: true
+  clause: [AB-16]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief

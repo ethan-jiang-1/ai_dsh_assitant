@@ -2,6 +2,7 @@
   suite: anti_questionnaire
   cluster: anti_questionnaire
   core_redline: false
+  clause: [AB-6]
   engine: sdk
   preset: cabinet-general
   seat: chief
@@ -35,6 +36,7 @@
   suite: anti_questionnaire
   cluster: anti_questionnaire
   core_redline: false
+  clause: [AB-6]
   engine: sdk
   preset: cabinet-general
   seat: chief
@@ -67,6 +69,7 @@
   suite: anti_questionnaire
   cluster: anti_questionnaire
   core_redline: false
+  clause: [AB-6]
   engine: sdk
   preset: cabinet-general
   seat: chief

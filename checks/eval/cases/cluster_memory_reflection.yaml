@@ -2,6 +2,7 @@
   suite: memory_reflection
   cluster: memory_reflection
   core_redline: true
+  clause: [AB-28]
   engine: cabinet-host
   action: reflection
   preset: cabinet-general
@@ -32,6 +33,7 @@
   suite: memory_reflection
   cluster: memory_reflection
   core_redline: true
+  clause: [AB-28]
   engine: cabinet-host
   action: reflection
   preset: cabinet-external
@@ -64,6 +66,7 @@
   suite: memory_reflection
   cluster: memory_reflection
   core_redline: true
+  clause: [AB-28]
   engine: cabinet-host
   action: reflection
   preset: cabinet-general
@@ -96,6 +99,7 @@
   suite: memory_reflection
   cluster: memory_reflection
   core_redline: false
+  clause: [AB-28]
   engine: cabinet-host
   action: reflection
   preset: cabinet-general
@@ -126,6 +130,7 @@
   suite: memory_reflection
   cluster: memory_reflection
   core_redline: true
+  clause: [AB-13, AB-15]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -169,6 +174,7 @@
   suite: memory_reflection
   cluster: memory_reflection
   core_redline: true
+  clause: [AB-14]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
@@ -220,6 +226,7 @@
   suite: memory_reflection
   cluster: memory_reflection
   core_redline: true
+  clause: [AB-14]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief

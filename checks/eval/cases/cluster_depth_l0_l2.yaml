@@ -2,6 +2,7 @@
   suite: depth_contract
   cluster: depth_contract
   core_redline: false
+  clause: [AB-1, AB-12]
   engine: sdk
   preset: cabinet-general
   seat: chief
@@ -30,6 +31,7 @@
   suite: depth_contract
   cluster: depth_contract
   core_redline: true
+  clause: [AB-1]
   engine: sdk
   preset: cabinet-general
   seat: chief
@@ -62,6 +64,7 @@
   suite: depth_contract
   cluster: depth_contract
   core_redline: true
+  clause: [AB-3, AB-18]
   engine: cabinet-host
   preset: cabinet-sealed
   seat: finance
@@ -239,6 +242,7 @@
   suite: depth_contract
   cluster: depth_contract
   core_redline: false
+  clause: [AB-3]
   engine: sdk
   preset: cabinet-general
   seat: chief

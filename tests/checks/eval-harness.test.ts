@@ -18,7 +18,10 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import yaml from 'yaml'
 import {
+  AGENT_BEHAVIOR_CONTRACT_PATH,
+  agentBehaviorClauseIds,
   auditEvalCases,
+  auditEvalClauseTraceability,
   auditEvalConfigText,
   buildEvalGraderConfig,
   buildLiveBlockedPayload,
@@ -1790,5 +1793,49 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     for (const watched of EVAL_PROMPT_WATCH_PATHS) {
       expect(existsSync(join(REPO_ROOT, watched)), `watch path missing: ${watched}`).toBe(true)
     }
+  })
+})
+
+
+describe('agent-behavior clause traceability (AB-n contract <-> eval cases)', () => {
+  function loadAllCases(): Array<Record<string, unknown>> {
+    const casesDir = join(REPO_ROOT, 'checks', 'eval', 'cases')
+    const allCases: Array<Record<string, unknown>> = []
+    for (const file of readdirSync(casesDir).filter(name => name.endsWith('.yaml') || name.endsWith('.yml')).sort()) {
+      allCases.push(...(yaml.parse(stripYamlComments(readFileSync(join(casesDir, file), 'utf8'))) as Array<Record<string, unknown>>))
+    }
+    return allCases
+  }
+
+  const clauseIds = agentBehaviorClauseIds(readFileSync(join(REPO_ROOT, AGENT_BEHAVIOR_CONTRACT_PATH), 'utf8'))
+  const allCases = loadAllCases()
+
+  it('extracts every AB-n clause from the contract table and requires complete two-way coverage', () => {
+    expect(clauseIds.length).toBeGreaterThanOrEqual(20)
+    expect(new Set(clauseIds).size).toBe(clauseIds.length)
+    const audit = auditEvalClauseTraceability(allCases, clauseIds)
+    expect(audit.problems).toEqual([])
+    expect(audit.ok).toBe(true)
+    expect(audit.coverage).toHaveLength(clauseIds.length)
+    expect(audit.coverage.every(row => row.caseIds.length > 0)).toBe(true)
+  })
+
+  it('fails loud on a case with no clause and on an unknown clause', () => {
+    const missing = auditEvalClauseTraceability([{ id: 'no-clause-case', clause: undefined }], ['AB-1'])
+    expect(missing.ok).toBe(false)
+    expect(missing.problems.join('\n')).toContain('has no clause reference')
+
+    const unknown = auditEvalClauseTraceability([{ id: 'unknown-clause-case', clause: ['AB-999'] }], ['AB-1'])
+    expect(unknown.ok).toBe(false)
+    expect(unknown.problems.join('\n')).toContain('cites unknown clause "AB-999"')
+
+    const uncovered = auditEvalClauseTraceability([{ id: 'only-ab1', clause: ['AB-1'] }], ['AB-1', 'AB-2'])
+    expect(uncovered.ok).toBe(false)
+    expect(uncovered.problems.join('\n')).toContain('clause "AB-2" has no eval case')
+  })
+
+  it('accepts a single string clause and rejects a blank list', () => {
+    expect(auditEvalClauseTraceability([{ id: 'string-clause', clause: 'AB-1' }], ['AB-1']).ok).toBe(true)
+    expect(auditEvalClauseTraceability([{ id: 'blank-clause', clause: ['  '] }], ['AB-1']).ok).toBe(false)
   })
 })
