@@ -1079,6 +1079,8 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       'packages/dsh-smart-assistant/src/host/memory-llm-seams.ts',
       'packages/dsh-smart-assistant/src/host/brain-consolidation.ts',
       'packages/dsh-smart-assistant/src/host/brain-hooks.ts',
+      'packages/dsh-smart-assistant/src/host/host-extension-registry.ts',
+      'packages/dsh-smart-assistant/src/host/session-prompt-state.ts',
       'packages/dsh-smart-assistant/src/host/dispatch-settlement.ts',
       'packages/dsh-smart-assistant/src/host/tools/shared.ts',
       'packages/dsh-smart-assistant/src/host/tools/read-document-tool.ts',

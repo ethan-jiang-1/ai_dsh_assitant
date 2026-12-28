@@ -50,6 +50,8 @@ describe('high-risk surfaces demand an adversarial-review record', () => {
     ['packages/dsh-smart-assistant/src/host/verify-tool.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/tools/verify-deliverable-tool.ts', 'host-tools'],
     ['packages/dsh-smart-assistant/src/host/service.ts', 'host-core-surfaces'],
+    ['packages/dsh-smart-assistant/src/host/host-extension-registry.ts', 'host-core-surfaces'],
+    ['packages/dsh-smart-assistant/src/host/session-prompt-state.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/host/ifc-hooks.ts', 'host-core-surfaces'],
     ['packages/dsh-smart-assistant/src/index.ts', 'host-entries-and-guards'],
     ['packages/dsh-smart-assistant/src/roster.ts', 'host-entries-and-guards'],

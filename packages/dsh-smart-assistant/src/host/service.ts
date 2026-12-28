@@ -19,7 +19,6 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
   CabinetKnowledgeIndex,
-  PACK_MANIFEST_FILE,
   SafeBoundaryFs,
   SubagentWriteOwnership,
   TAINT_STATE_RELATIVE_PATH,
@@ -50,25 +49,14 @@ import {
   isForbiddenAuthorizedDir,
   resolveSeatKnowledgeCollections,
   saveCabinetManifest,
-  snapshotSourceFiles,
   validateDeskDir,
-  validateRecommendedIntegrations,
-  compileToolPolicySnapshot,
-  evaluateToolPolicy as evaluateToolPolicyDecision,
-  hasAnyAllowedMcpResourceServer as checkHasAnyAllowedMcpResourceServer,
-  isMcpResourceServerAllowed as checkIsMcpResourceServerAllowed,
-  isMcpServerVisibleToSeat as checkIsMcpServerVisibleToSeat,
-  isToolAllowedInSeatSurface as checkIsToolAllowedInSeatSurface,
-  validateToolPolicyRuleInput,
   type CabinetManifest,
   type CabinetPresetId,
   type CabinetSessionRole,
-  type CompanionToolPolicySource,
   type DeliverableVerifier,
   type HardGuardContext,
   type MatterRecord,
   type PackOrganizationSpec,
-  type RecommendedIntegrationSpec,
   type ResolvedKnowledgeCollection,
   type SeatSpec,
   type SourceFingerprint,
@@ -77,8 +65,20 @@ import {
   type ToolPolicySnapshot,
   type TurnCircuitBreakerConfig,
 } from '../core/index.ts'
+import {
+  HostExtensionRegistry,
+  type CabinetPackSource,
+  type VerificationOutcomeEvent,
+} from './host-extension-registry.ts'
 import { cabinetLogger, getOptionalCtxService, installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
 import { KeyedSerialQueue } from './serial-queue.ts'
+import {
+  SessionPromptState,
+  type SessionTurnIntent,
+  type TurnDepthMode,
+} from './session-prompt-state.ts'
+
+export type { CabinetPackSource, SessionTurnIntent, TurnDepthMode, VerificationOutcomeEvent }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -99,28 +99,6 @@ export interface CabinetHostConfig {
   circuitBreaker?: TurnCircuitBreakerConfig
   /** Optional per-tool timeout overrides in ms (positive finite numbers override async host tool defaults). */
   toolTimeouts?: Readonly<Record<string, number>>
-}
-
-export type TurnDepthMode = 'quick' | 'deep'
-
-export interface SessionTurnIntent {
-  readonly depthMode: TurnDepthMode
-  readonly delegateSeatId?: string
-  readonly explicitDepth?: boolean
-}
-
-/** Companion blueprint pack source registered at runtime via `ctx.cabinetHost.registerPackSource()`. */
-export interface CabinetPackSource {
-  /** Stable unique pack source identifier (`kebab-case` or namespaced `pkg:pack-id`). */
-  readonly id: string
-  /** Human-readable display title shown in CLI diagnostics. */
-  readonly displayName: string
-  /** Absolute directory containing `pack.yaml` and `advisors/`. */
-  readonly packDir: string
-  /** Owning npm companion package name when distributed as a bundle package. */
-  readonly packageName?: string
-  /** Optional credential-free MCP integration recommendations accompanying this pack source. */
-  readonly recommendedIntegrations?: readonly RecommendedIntegrationSpec[]
 }
 
 function resolvePackageRoot(): string {
@@ -168,21 +146,6 @@ function anonymousSeatForPreset(sessionId: string, preset: CabinetPresetId): Sea
   }
 }
 
-/** Structured verification outcome emitted by `verify_deliverable` for dispatch milestones and companion observers. */
-export interface VerificationOutcomeEvent {
-  readonly sessionId: string
-  readonly seatId: string
-  readonly ok: boolean
-  readonly filePath: string
-  readonly figuresCount: number
-  readonly recomputedCount: number
-  readonly citationsCount: number
-  readonly issuesCount: number
-  /** Host-owned receipt content SHA-256 when `verify_deliverable` persisted an arithmetic receipt. */
-  readonly receiptSha256?: string
-  readonly aborted?: boolean
-}
-
 /**
  * Universal V2 host service (`ctx.cabinetHost`) managing manifest state, session bindings,
  * knowledge resolution, Lite-IFC taint/budget state, and host observability.
@@ -226,27 +189,14 @@ export class CabinetHostService extends Service {
   private readonly sessionCwd = new Map<string, string>()
   private readonly sessionParent = new Map<string, string>()
   private readonly sessionPreset = new Map<string, CabinetPresetId>()
-  private readonly frozenSnapshots = new Map<string, string>()
-  private readonly frozenSnapshotSeats = new Map<string, string>()
   private readonly inFlightWrites = new Set<Promise<void>>()
-  private readonly skillInvalidators = new Set<(seatId?: string) => void>()
-  private memoryRev = 0
-  private readonly memoryDeltas: Array<{ readonly rev: number; readonly summary: string; readonly seatId?: string }> = []
-  private readonly sessionMemoryRev = new Map<string, number>()
   /** Per-key FIFO async serializer tracking all queued and active writes for teardown drain. */
   readonly writeQueue = new KeyedSerialQueue()
-  private readonly turnIntents = new Map<string, SessionTurnIntent>()
-  private readonly userToolPolicies: readonly ToolPolicyRuleInput[]
-  private readonly companionToolPolicies = new Map<string, readonly ToolPolicyRuleInput[]>()
-  private toolPolicySnapshot: ToolPolicySnapshot
-  private readonly toolPolicyListeners = new Set<() => void>()
-  private readonly packSources = new Map<string, CabinetPackSource>()
-  private readonly deliverableVerifiers = new Map<string, DeliverableVerifier>()
+  private readonly extensions: HostExtensionRegistry
+  private readonly promptState: SessionPromptState
   private readonly restrictionFailedSessions = new Set<string>()
-  private readonly sessionReadFingerprints = new Map<string, Map<string, SourceFingerprint>>()
   /** Optional Layer 2 DNS lookup override used by tests for SSRF guards. */
   readonly ssrfLookup?: (hostname: string) => Promise<readonly string[]>
-  private readonly lastGuidedTurnSeq = new Map<string, string | number>()
 
   constructor(ctx: Context, config: CabinetHostConfig = {}) {
     super(ctx, 'cabinetHost')
@@ -371,21 +321,31 @@ export class CabinetHostService extends Service {
       const detail = 'reason' in loadedPolicies ? loadedPolicies.reason : loadedPolicies.kind
       throw new Error(`cabinet-host: refusing to start with invalid tool-policies.yaml (${detail})`)
     }
-    this.userToolPolicies = loadedPolicies.value
-    this.toolPolicySnapshot = compileToolPolicySnapshot({ userRules: this.userToolPolicies })
+    this.extensions = new HostExtensionRegistry({
+      ctx,
+      dataDir: this.dataDir,
+      userToolPolicies: loadedPolicies.value,
+      getManifest: () => this.manifest,
+    })
+    this.promptState = new SessionPromptState({
+      getActiveDeskDir: () => this.activeDeskDir,
+      getManifest: () => this.manifest,
+      getSeatById: seatId => this.getSeatById(seatId),
+      getSubagentSeatBinding: childSid => this.getSubagentSeatBinding(childSid),
+      getMatterBySessionId: sid => this.getMatterBySessionId(sid),
+      rootSessionIdOf: sid => this.rootSessionIdOf(sid),
+      lookupBoundSeatId: (sid, rootSid) => this.lookupBoundSeatId(sid, rootSid),
+      classifySessionRole: agent => this.classifySessionRole(agent),
+      listLiveAgents: () => this.ctx.get('agents')?.list() ?? [],
+    })
     this.reindexManifestSessions()
     this.reloadMattersAndBindings()
 
     // Drain in-flight local disk writes FIRST before closing indexes/loggers on plugin teardown.
     ctx.effect(() => async () => {
       await this.drainWrites()
-      this.companionToolPolicies.clear()
-      this.toolPolicySnapshot = compileToolPolicySnapshot({ userRules: this.userToolPolicies })
-      this.toolPolicyListeners.clear()
-      this.verificationOutcomeListeners.clear()
-      this.sessionReadFingerprints.clear()
-      this.packSources.clear()
-      this.deliverableVerifiers.clear()
+      this.extensions.dispose()
+      this.promptState.dispose()
       this.restrictionFailedSessions.clear()
       this.knowledgeIndex.close()
       this.observability.dispose()
@@ -1069,7 +1029,7 @@ export class CabinetHostService extends Service {
       seat,
       sessionCwd: this.resolveSessionCwd(agent),
       knowledgeCollections: this.resolveSeatKnowledge(seat, false),
-      toolPolicy: this.toolPolicySnapshot,
+      toolPolicy: this.extensions.listToolPolicies(),
       sessionTaint: this.effectiveSessionTaint(sid),
       ...(this.restrictionFailedSessions.has(sid) ? { restrictionFailed: true } : {}),
       ...(allowedAttachmentPaths.length > 0 ? { allowedAttachmentPaths } : {}),
@@ -1118,30 +1078,7 @@ export class CabinetHostService extends Service {
    * @returns Synchronous disposer unregistering `sourceId` and recomputing live containment.
    */
   registerToolPolicy(sourceId: string, rules: readonly ToolPolicyRuleInput[]): () => void {
-    const cleanId = sourceId.trim()
-    if (cleanId === '') throw new Error('registerToolPolicy: sourceId must be a non-empty string')
-    if (this.companionToolPolicies.has(cleanId)) {
-      throw new Error(`registerToolPolicy: duplicate sourceId "${cleanId}" is already registered`)
-    }
-    const validated: ToolPolicyRuleInput[] = []
-    for (let i = 0; i < rules.length; i += 1) {
-      const checked = validateToolPolicyRuleInput(rules[i], `${cleanId}.rules[${String(i)}]`)
-      if (checked.kind !== 'ok') {
-        const msg = 'reason' in checked ? checked.reason : checked.kind
-        throw new Error(`registerToolPolicy("${cleanId}"): ${msg}`)
-      }
-      validated.push(checked.value)
-    }
-    this.companionToolPolicies.set(cleanId, validated)
-    this.recomputeToolPolicySnapshot()
-    let disposed = false
-    return () => {
-      if (disposed) return
-      disposed = true
-      if (this.companionToolPolicies.delete(cleanId)) {
-        this.recomputeToolPolicySnapshot()
-      }
-    }
+    return this.extensions.registerToolPolicy(sourceId, rules)
   }
 
   /**
@@ -1149,7 +1086,7 @@ export class CabinetHostService extends Service {
    * @returns Compiled `ToolPolicySnapshot`.
    */
   listToolPolicies(): ToolPolicySnapshot {
-    return this.toolPolicySnapshot
+    return this.extensions.listToolPolicies()
   }
 
   /**
@@ -1164,7 +1101,7 @@ export class CabinetHostService extends Service {
     toolName: string,
     args?: Record<string, unknown>,
   ): ToolPolicyDecision {
-    return evaluateToolPolicyDecision(this.toolPolicySnapshot, seat, toolName, args)
+    return this.extensions.evaluateToolPolicy(seat, toolName, args)
   }
 
   /**
@@ -1174,7 +1111,7 @@ export class CabinetHostService extends Service {
    * @returns True when `server` has policy authorization for `seat.preset`.
    */
   isMcpServerVisibleToSeat(seat: Pick<SeatSpec, 'id' | 'preset'>, server: string): boolean {
-    return checkIsMcpServerVisibleToSeat(this.toolPolicySnapshot, seat, server)
+    return this.extensions.isMcpServerVisibleToSeat(seat, server)
   }
 
   /**
@@ -1185,7 +1122,7 @@ export class CabinetHostService extends Service {
    * @returns True when `server` is allowed for `seat.preset`.
    */
   isMcpResourceServerAllowed(seat: Pick<SeatSpec, 'id' | 'preset'>, server: string): boolean {
-    return checkIsMcpResourceServerAllowed(this.toolPolicySnapshot, seat, server)
+    return this.extensions.isMcpResourceServerAllowed(seat, server)
   }
 
   /**
@@ -1194,7 +1131,7 @@ export class CabinetHostService extends Service {
    * @returns True when shared MCP resource tools stay visible in `seat`'s tool schema set.
    */
   hasAnyAllowedMcpResourceServer(seat: Pick<SeatSpec, 'id' | 'preset'>): boolean {
-    return checkHasAnyAllowedMcpResourceServer(this.toolPolicySnapshot, seat)
+    return this.extensions.hasAnyAllowedMcpResourceServer(seat)
   }
 
   /**
@@ -1204,7 +1141,7 @@ export class CabinetHostService extends Service {
    * @returns True when `toolName` should remain visible on `seat`.
    */
   isToolAllowedInSeatSurface(seat: Pick<SeatSpec, 'id' | 'preset'>, toolName: string): boolean {
-    return checkIsToolAllowedInSeatSurface(this.toolPolicySnapshot, seat, toolName)
+    return this.extensions.isToolAllowedInSeatSurface(seat, toolName)
   }
 
   /**
@@ -1213,18 +1150,7 @@ export class CabinetHostService extends Service {
    * @returns Disposer removing `listener`.
    */
   onToolPolicyChange(listener: () => void): () => void {
-    this.toolPolicyListeners.add(listener)
-    return () => { this.toolPolicyListeners.delete(listener) }
-  }
-
-  private recomputeToolPolicySnapshot(): void {
-    const companionSources: CompanionToolPolicySource[] = [...this.companionToolPolicies.entries()]
-      .map(([sourceId, rules]) => ({ sourceId, rules }))
-    this.toolPolicySnapshot = compileToolPolicySnapshot({
-      companionSources,
-      userRules: this.userToolPolicies,
-    })
-    for (const listener of [...this.toolPolicyListeners]) listener()
+    return this.extensions.onToolPolicyChange(listener)
   }
 
   /**
@@ -1234,51 +1160,7 @@ export class CabinetHostService extends Service {
    * @returns Synchronous disposer removing `source.id` on plugin unload.
    */
   registerPackSource(source: CabinetPackSource): () => void {
-    const id = source.id.trim()
-    if (!/^[a-z0-9][a-z0-9.:/@_-]{0,96}$/iu.test(id)) {
-      throw new Error(`registerPackSource: invalid source id "${source.id}"`)
-    }
-    if (this.packSources.has(id)) {
-      throw new Error(`registerPackSource: duplicate pack source "${id}" is already registered`)
-    }
-    if (source.displayName.trim() === '') {
-      throw new Error(`registerPackSource("${id}"): displayName must be a non-empty string`)
-    }
-    const opened = SafeBoundaryFs.open({ root: source.packDir, label: `packSource "${id}"` })
-    if (opened.kind !== 'ok') {
-      const detail = 'reason' in opened ? opened.reason : opened.kind
-      throw new Error(`registerPackSource("${id}"): ${detail}`)
-    }
-    const manifestRel = asRelativePath(PACK_MANIFEST_FILE)
-    if (manifestRel.kind !== 'ok') {
-      throw new Error(`registerPackSource("${id}"): invalid pack manifest path`)
-    }
-    const manifestRes = opened.value.resolveRegularFile(manifestRel.value)
-    if (manifestRes.kind !== 'ok') {
-      const detail = manifestRes.kind === 'absent'
-        ? `missing ${PACK_MANIFEST_FILE}`
-        : ('reason' in manifestRes ? manifestRes.reason : manifestRes.kind)
-      throw new Error(`registerPackSource("${id}"): ${detail}`)
-    }
-    const integrations = validateRecommendedIntegrations(source.recommendedIntegrations, `packSource(${id})`)
-    if (integrations.kind !== 'ok') {
-      const detail = 'reason' in integrations ? integrations.reason : integrations.kind
-      throw new Error(`registerPackSource("${id}"): ${detail}`)
-    }
-    const stored: CabinetPackSource = {
-      id,
-      displayName: source.displayName.trim(),
-      packDir: opened.value.root,
-      ...(source.packageName !== undefined ? { packageName: source.packageName } : {}),
-      ...(integrations.value !== undefined ? { recommendedIntegrations: integrations.value } : {}),
-    }
-    this.packSources.set(id, stored)
-    let disposed = false
-    return () => {
-      if (disposed) return
-      disposed = true
-      this.packSources.delete(id)
-    }
+    return this.extensions.registerPackSource(source)
   }
 
   /**
@@ -1286,7 +1168,7 @@ export class CabinetHostService extends Service {
    * @returns Read-only snapshot of registered {@link CabinetPackSource} entries.
    */
   listPackSources(): readonly CabinetPackSource[] {
-    return [...this.packSources.values()].sort((a, b) => a.id.localeCompare(b.id))
+    return this.extensions.listPackSources()
   }
 
   /**
@@ -1295,25 +1177,7 @@ export class CabinetHostService extends Service {
    * @returns Synchronous disposer unregistering `verifier.id` on plugin unload.
    */
   registerDeliverableVerifier(verifier: DeliverableVerifier): () => void {
-    const id = verifier.id.trim()
-    if (id === '') throw new Error('registerDeliverableVerifier: verifier id must be a non-empty string')
-    if (this.deliverableVerifiers.has(id)) {
-      throw new Error(`registerDeliverableVerifier: duplicate verifier id "${id}" is already registered`)
-    }
-    if (typeof verifier.verify !== 'function') {
-      throw new Error(`registerDeliverableVerifier("${id}"): verify must be a function`)
-    }
-    const stored: DeliverableVerifier = {
-      ...verifier,
-      id,
-    }
-    this.deliverableVerifiers.set(id, stored)
-    let disposed = false
-    return () => {
-      if (disposed) return
-      disposed = true
-      this.deliverableVerifiers.delete(id)
-    }
+    return this.extensions.registerDeliverableVerifier(verifier)
   }
 
   /**
@@ -1321,14 +1185,10 @@ export class CabinetHostService extends Service {
    * @returns Ordered array of registered deliverable verifiers.
    */
   listDeliverableVerifiers(): readonly DeliverableVerifier[] {
-    return [...this.deliverableVerifiers.values()].sort(
-      (a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.id.localeCompare(b.id),
-    )
+    return this.extensions.listDeliverableVerifiers()
   }
 
-  private readonly turnIntentListeners = new Set<(sessionId: string, intent: SessionTurnIntent) => void>()
   private readonly sessionBindingListeners = new Set<() => void>()
-  private readonly verificationOutcomeListeners = new Set<(event: VerificationOutcomeEvent) => void>()
 
   /**
    * Subscribe to structured `verify_deliverable` outcomes and return an unsubscribe callback.
@@ -1336,8 +1196,7 @@ export class CabinetHostService extends Service {
    * @returns Disposer function removing `listener`.
    */
   onVerificationOutcome(listener: (event: VerificationOutcomeEvent) => void): () => void {
-    this.verificationOutcomeListeners.add(listener)
-    return () => { this.verificationOutcomeListeners.delete(listener) }
+    return this.extensions.onVerificationOutcome(listener)
   }
 
   /**
@@ -1354,29 +1213,7 @@ export class CabinetHostService extends Service {
     workspace?: string,
     extraRoots?: readonly string[],
   ): void {
-    const candidates: string[] = []
-    if (workspace !== undefined) candidates.push(resolveCanonicalSync(workspace, '/'))
-    candidates.push(resolveCanonicalSync(this.activeDeskDir, '/'))
-    for (const extra of extraRoots ?? []) {
-      candidates.push(resolveCanonicalSync(extra, '/'))
-    }
-    const root = candidates.find(dir => isInsideDir(canonicalPath, dir))
-    if (root === undefined) return
-    const snaps = snapshotSourceFiles(root, [canonicalPath])
-    const snap = snaps[0]
-    if (snap === undefined) return
-    let bucket = this.sessionReadFingerprints.get(sessionId)
-    if (bucket === undefined) {
-      bucket = new Map<string, SourceFingerprint>()
-      this.sessionReadFingerprints.set(sessionId, bucket)
-    }
-    // Maintain bounded LRU insertion order (cap 128 files per session).
-    bucket.delete(canonicalPath)
-    bucket.set(canonicalPath, snap)
-    if (bucket.size > 128) {
-      const oldest = bucket.keys().next().value
-      if (oldest !== undefined) bucket.delete(oldest)
-    }
+    this.promptState.recordSessionFileRead(sessionId, canonicalPath, workspace, extraRoots)
   }
 
   /**
@@ -1385,7 +1222,7 @@ export class CabinetHostService extends Service {
    * @returns Read-only map from canonical path to `SourceFingerprint`, or `undefined` when empty.
    */
   getSessionFileReads(sessionId: string): ReadonlyMap<string, SourceFingerprint> | undefined {
-    return this.sessionReadFingerprints.get(sessionId)
+    return this.promptState.getSessionFileReads(sessionId)
   }
 
   /**
@@ -1393,7 +1230,7 @@ export class CabinetHostService extends Service {
    * @param sessionId - Disposed session identifier.
    */
   clearSessionFileReads(sessionId: string): void {
-    this.sessionReadFingerprints.delete(sessionId)
+    this.promptState.clearSessionFileReads(sessionId)
   }
 
   /**
@@ -1401,13 +1238,7 @@ export class CabinetHostService extends Service {
    * @param event - Structured outcome produced by `verify_deliverable`.
    */
   emitVerificationOutcome(event: VerificationOutcomeEvent): void {
-    for (const listener of [...this.verificationOutcomeListeners]) {
-      try {
-        listener(event)
-      } catch (err) {
-        cabinetLogger(this.ctx, 'host').warn(`verificationOutcome listener failed: ${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
+    this.extensions.emitVerificationOutcome(event)
   }
 
   /**
@@ -1430,8 +1261,7 @@ export class CabinetHostService extends Service {
    * @returns Disposer function removing `listener`.
    */
   onTurnIntentChange(listener: (sessionId: string, intent: SessionTurnIntent) => void): () => void {
-    this.turnIntentListeners.add(listener)
-    return () => { this.turnIntentListeners.delete(listener) }
+    return this.promptState.onTurnIntentChange(listener)
   }
 
   /**
@@ -1440,7 +1270,7 @@ export class CabinetHostService extends Service {
    * @returns Stored or default `SessionTurnIntent`.
    */
   getTurnIntent(sessionId: string): SessionTurnIntent {
-    return this.turnIntents.get(sessionId) ?? { depthMode: 'quick' }
+    return this.promptState.getTurnIntent(sessionId)
   }
 
   /**
@@ -1453,20 +1283,7 @@ export class CabinetHostService extends Service {
     sessionId: string,
     patch: { readonly depthMode?: TurnDepthMode; readonly delegateSeatId?: string | null },
   ): SessionTurnIntent {
-    const prev = this.getTurnIntent(sessionId)
-    const nextDepth: TurnDepthMode = patch.depthMode ?? prev.depthMode
-    const explicitDepth = patch.depthMode !== undefined ? true : prev.explicitDepth
-    const nextDelegate = patch.delegateSeatId === null
-      ? undefined
-      : (patch.delegateSeatId !== undefined ? patch.delegateSeatId : prev.delegateSeatId)
-    const next: SessionTurnIntent = {
-      depthMode: nextDepth,
-      ...(explicitDepth === true ? { explicitDepth: true } : {}),
-      ...(nextDelegate !== undefined ? { delegateSeatId: nextDelegate } : {}),
-    }
-    this.turnIntents.set(sessionId, next)
-    for (const listener of this.turnIntentListeners) listener(sessionId, next)
-    return next
+    return this.promptState.setTurnIntent(sessionId, patch)
   }
 
   /**
@@ -1474,39 +1291,11 @@ export class CabinetHostService extends Service {
    * @returns Record mapping session IDs to their `SessionTurnIntent`.
    */
   getAllTurnIntents(): Readonly<Record<string, SessionTurnIntent>> {
-    return Object.fromEntries(this.turnIntents.entries())
+    return this.promptState.getAllTurnIntents()
   }
 
   private lookupBoundSeatId(sessionId: string, rootSid = this.rootSessionIdOf(sessionId)): string | undefined {
     return this.sessionSeatId.get(sessionId) ?? this.sessionSeatId.get(rootSid) ?? this.retiredSeatIdOf(sessionId)
-  }
-
-  private resolveTurnDelegateGuidance(sessionId: string, target: SeatSpec): string | undefined {
-    if (this.getSubagentSeatBinding(sessionId) !== undefined) return undefined
-    const isMatter = this.getMatterBySessionId(sessionId) !== undefined
-    const rootSid = this.rootSessionIdOf(sessionId)
-    const boundSeatId = this.lookupBoundSeatId(sessionId, rootSid)
-    const primary = resolvePrimarySeat(this.manifest)
-    const boundSeat = boundSeatId !== undefined ? this.getSeatById(boundSeatId) : undefined
-    const liveAgent = this.ctx.get('agents')?.list().find(a => String(a.id) === sessionId)
-    if (!isMatter && boundSeat === undefined && liveAgent !== undefined && this.classifySessionRole(liveAgent) === 'ephemeral') {
-      return undefined
-    }
-    const authority = isMatter ? primary : (boundSeat ?? primary)
-    if (
-      authority === undefined
-      || authority.disabled === true
-      || !authority.canDispatch
-      || target.id === authority.id
-      || !authority.canConsult.includes(target.id)
-    ) {
-      return undefined
-    }
-    const isNonPrimaryBoundSeat = boundSeat !== undefined && primary !== undefined && boundSeat.id !== primary.id
-    if (isMatter || isNonPrimaryBoundSeat) {
-      return `The principal requested collaborating with advisor "${target.displayName}" (id: ${target.id}) on this turn: dispatch specialist work via cabinet_ask(to="${target.id}") instead of guessing in your head.`
-    }
-    return `The principal requested collaborating with advisor "${target.displayName}" (id: ${target.id}) on this turn: prefer opening or continuing a dedicated Matter via cabinet_open_matter(initialSeat="${target.id}", ...) instead of dispatching heavy deliverables directly in the Lobby or guessing in your head.`
   }
 
   /**
@@ -1522,47 +1311,7 @@ export class CabinetHostService extends Service {
     latestUserTurnKey: string | number,
     opts?: { readonly signal?: AbortSignal; readonly isCommitted?: () => boolean },
   ): string | undefined {
-    if (this.lastGuidedTurnSeq.get(sessionId) === latestUserTurnKey) return undefined
-    const intent = this.getTurnIntent(sessionId)
-    const notes: string[] = []
-    if (intent.depthMode === 'deep') {
-      notes.push('The principal selected "深想" (Deep Thinking) for this turn: analyze core tensions, key dimensions, and provide a structured judgment/framework first, then ask at most 1 decisive clarifying question instead of bouncing back a generic questionnaire.')
-    }
-    const savedDelegate = intent.delegateSeatId
-    if (savedDelegate !== undefined) {
-      const target = this.getSeatById(savedDelegate)
-      if (target !== undefined && target.disabled !== true) {
-        const line = this.resolveTurnDelegateGuidance(sessionId, target)
-        if (line !== undefined) notes.push(line)
-      }
-      // One-shot specialist selection clears after the turn starts
-      this.turnIntents.set(sessionId, {
-        depthMode: intent.depthMode,
-        ...(intent.explicitDepth === true ? { explicitDepth: true } : {}),
-      })
-    }
-    if (notes.length === 0) return undefined
-    this.lastGuidedTurnSeq.set(sessionId, latestUserTurnKey)
-    if (opts?.signal !== undefined) {
-      const rollback = (): void => {
-        if (opts.isCommitted?.() === true) return
-        if (this.lastGuidedTurnSeq.get(sessionId) === latestUserTurnKey) {
-          this.lastGuidedTurnSeq.delete(sessionId)
-        }
-        if (savedDelegate !== undefined) {
-          const cur = this.getTurnIntent(sessionId)
-          if (cur.delegateSeatId === undefined) {
-            this.turnIntents.set(sessionId, { ...cur, delegateSeatId: savedDelegate })
-          }
-        }
-      }
-      if (opts.signal.aborted) {
-        rollback()
-        return undefined
-      }
-      opts.signal.addEventListener('abort', rollback, { once: true })
-    }
-    return `[Turn Intent Guidance]\n${notes.map(n => `- ${n}`).join('\n')}`
+    return this.promptState.consumeTurnGuidance(sessionId, latestUserTurnKey, opts)
   }
 
   /**
@@ -1573,19 +1322,12 @@ export class CabinetHostService extends Service {
    * @returns Cached or newly built frozen snapshot string.
    */
   getOrFreezeSnapshot(sessionId: string, seatId: string, build: () => string): string {
-    const existing = this.frozenSnapshots.get(sessionId)
-    if (existing !== undefined && this.frozenSnapshotSeats.get(sessionId) === seatId) return existing
-    const built = build()
-    this.frozenSnapshots.set(sessionId, built)
-    this.frozenSnapshotSeats.set(sessionId, seatId)
-    this.sessionMemoryRev.set(sessionId, this.memoryRev)
-    return built
+    return this.promptState.getOrFreezeSnapshot(sessionId, seatId, build)
   }
 
   /** Drop both halves of a frozen snapshot entry (text + owning seat). */
   private dropFrozenSnapshot(sessionId: string): void {
-    this.frozenSnapshots.delete(sessionId)
-    this.frozenSnapshotSeats.delete(sessionId)
+    this.promptState.dropFrozenSnapshot(sessionId)
   }
 
   /**
@@ -1593,14 +1335,7 @@ export class CabinetHostService extends Service {
    * @returns Effective `PackOrganizationSpec`.
    */
   getPackOrganization(): PackOrganizationSpec {
-    const loaded = loadHomePackManifest(this.dataDir)
-    if (loaded.kind === 'ok') return loaded.value.organization
-    const primary = resolvePrimarySeat(this.manifest)
-    return {
-      topology: 'hub-and-spoke',
-      primarySeatId: primary?.id ?? '',
-      autoConnectNewSeatsToPrimary: true,
-    }
+    return this.extensions.getPackOrganization()
   }
 
   /**
@@ -1609,8 +1344,7 @@ export class CabinetHostService extends Service {
    * @returns Disposer function unregistering `fn`.
    */
   registerSkillInvalidator(fn: (seatId?: string) => void): () => void {
-    this.skillInvalidators.add(fn)
-    return () => { this.skillInvalidators.delete(fn) }
+    return this.promptState.registerSkillInvalidator(fn)
   }
 
   /**
@@ -1619,13 +1353,7 @@ export class CabinetHostService extends Service {
    * @param seatId - Optional seat filter limiting invalidation scope.
    */
   invalidateSkillCatalog(seatId?: string): void {
-    for (const fn of this.skillInvalidators) {
-      try {
-        fn(seatId)
-      } catch {
-        // Isolate individual provider errors
-      }
-    }
+    this.promptState.invalidateSkillCatalog(seatId)
   }
 
   /**
@@ -1633,9 +1361,7 @@ export class CabinetHostService extends Service {
    * @param sessionId - Session identifier to initialize.
    */
   initSessionMemoryRev(sessionId: string): void {
-    if (!this.sessionMemoryRev.has(sessionId)) {
-      this.sessionMemoryRev.set(sessionId, this.memoryRev)
-    }
+    this.promptState.initSessionMemoryRev(sessionId)
   }
 
   /**
@@ -1644,33 +1370,7 @@ export class CabinetHostService extends Service {
    * @param summary - Optional concise memory-delta notice emitted on live sessions' next turn.
    */
   refreshSeatSnapshot(seatId?: string, summary?: string): void {
-    const liveAgents = this.ctx.get('agents')?.list() ?? []
-    const nonBlankSids = new Set<string>()
-    for (const agent of liveAgents) {
-      const sid = String(agent.id)
-      const derived = typeof agent.session.deriveMessages === 'function' ? agent.session.deriveMessages() : []
-      if (derived.some(m => m.role === 'user' || m.role === 'assistant')) {
-        nonBlankSids.add(sid)
-      }
-    }
-    for (const sid of [...this.frozenSnapshots.keys()]) {
-      // Seat-scoped edits (SOUL/routing/capabilities) must reach a live conversation; a stale
-      // frozen charter is a safety lie even though it costs a prompt-cache miss.
-      if (seatId === undefined && nonBlankSids.has(sid)) continue
-      if (seatId === undefined) {
-        this.dropFrozenSnapshot(sid)
-        continue
-      }
-      // The seat recorded at freeze time is the single owner of snapshot identity: matter,
-      // primary-topic, retired, and bound sessions all invalidate through the same key.
-      if (this.frozenSnapshotSeats.get(sid) === seatId) {
-        this.dropFrozenSnapshot(sid)
-      }
-    }
-    this.invalidateSkillCatalog(seatId)
-    if (summary !== undefined && summary.trim() !== '') {
-      this.recordMemoryChange(summary, seatId !== undefined ? { seatId } : undefined)
-    }
+    this.promptState.refreshSeatSnapshot(seatId, summary)
   }
 
   /**
@@ -1678,8 +1378,7 @@ export class CabinetHostService extends Service {
    * @param sessionId - Session identifier whose cached snapshot and revision cursor are cleared.
    */
   clearSessionSnapshot(sessionId: string): void {
-    this.dropFrozenSnapshot(sessionId)
-    this.sessionMemoryRev.delete(sessionId)
+    this.promptState.clearSessionSnapshot(sessionId)
   }
 
   /**
@@ -1689,8 +1388,7 @@ export class CabinetHostService extends Service {
    * @param sessionId - Session identifier whose frozen prompt snapshot should be rebuilt.
    */
   invalidateSessionPromptSnapshot(sessionId: string): void {
-    this.dropFrozenSnapshot(sessionId)
-    this.sessionMemoryRev.set(sessionId, this.memoryRev)
+    this.promptState.invalidateSessionPromptSnapshot(sessionId)
   }
 
   /**
@@ -1700,16 +1398,7 @@ export class CabinetHostService extends Service {
    * @returns Current monotonic memory revision after applying the change.
    */
   recordMemoryChange(summary: string, scope?: { readonly seatId?: string }): number {
-    const cleaned = summary.replace(/[\r\n]+/g, ' ').trim().slice(0, 140)
-    if (cleaned === '') return this.memoryRev
-    this.memoryRev += 1
-    this.memoryDeltas.push({
-      rev: this.memoryRev,
-      summary: cleaned,
-      ...(scope?.seatId !== undefined ? { seatId: scope.seatId } : {}),
-    })
-    if (this.memoryDeltas.length > 20) this.memoryDeltas.splice(0, this.memoryDeltas.length - 20)
-    return this.memoryRev
+    return this.promptState.recordMemoryChange(summary, scope)
   }
 
   /**
@@ -1717,7 +1406,7 @@ export class CabinetHostService extends Service {
    * @returns Current `memoryRev` counter.
    */
   getMemoryRevision(): number {
-    return this.memoryRev
+    return this.promptState.getMemoryRevision()
   }
 
   /**
@@ -1727,34 +1416,7 @@ export class CabinetHostService extends Service {
    * @returns Formatted delta block, or `undefined` when no eligible unseen deltas remain.
    */
   consumeMemoryDeltaForSession(sessionId: string, seatId?: string): string | undefined {
-    const last = this.sessionMemoryRev.get(sessionId) ?? 0
-    if (this.memoryRev <= last) return undefined
-    const unseen = this.memoryDeltas.filter(d => d.rev > last)
-    if (unseen.length === 0) {
-      this.sessionMemoryRev.set(sessionId, this.memoryRev)
-      return undefined
-    }
-    const eligible = unseen.filter(d => d.seatId === undefined || (seatId !== undefined && d.seatId === seatId))
-    const lastUnseen = unseen[unseen.length - 1]
-    if (eligible.length === 0) {
-      if (lastUnseen !== undefined) this.sessionMemoryRev.set(sessionId, lastUnseen.rev)
-      return undefined
-    }
-    const header = '[Cabinet Memory Update — apply on this and future turns]'
-    const lines: string[] = [header]
-    let total = header.length
-    let consumedRev = last
-    for (const item of eligible) {
-      const line = `- ${item.summary}`
-      if (total + line.length + 1 > 395) break
-      lines.push(line)
-      total += line.length + 1
-      consumedRev = item.rev
-    }
-    if (consumedRev > last) {
-      this.sessionMemoryRev.set(sessionId, consumedRev)
-    }
-    return lines.length > 1 ? lines.join('\n') : undefined
+    return this.promptState.consumeMemoryDeltaForSession(sessionId, seatId)
   }
 
   private reindexManifestSessions(): void {
