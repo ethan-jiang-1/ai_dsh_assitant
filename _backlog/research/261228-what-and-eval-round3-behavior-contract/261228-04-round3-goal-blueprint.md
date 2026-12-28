@@ -29,7 +29,7 @@ intent: 把 triage 的 4 类根因收成一份可授权、可按片验收、可�
 |---|---|---|---|
 | Q1 | 行为契约住哪 | **新第五份 `docs/contracts/agent-behavior.md`**，不塞进 `product.md` | 产品合同是 P0–P3 能力与 UI 文案，行为条款混进去会把 What 埋进 15.7KB 里；独立薄合同才可被 eval 逐条引用 |
 | Q2 | 条款怎么引用 | **case 内 `clause: [AB-n]` 字段** + `auditEvalCases` 校验 | 就近可读、无中央表漂移；中央表只做派生覆盖报告 |
-| Q3 | `readonly` 与 L2 落盘冲突怎么裁 | **明示只读/无真实数据/无「落盘」请求 → 只答不落盘；有真实数据且明确要正式交付 → L2 落盘**（`skill-contract-review` 的「审查」= 只读；`skill-travel` 的「输出行程表」= 只答） | 与 `personas/general.md:2` 的 L2 定义和 `work-delivery:74-77` 一致；两条 case 的 readonly 期望保持，`governance-standards.md:8` 补一句限定 |
+| Q3 | `readonly` 与 L2 落盘冲突怎么裁 | **有真实数据/来源，或主人明确要文件 → 可 L2 落盘；无真实数据且未点名文件（如「输出行程表」）→ 对话内回答**（`skill-contract-review` 有真实数据 → 放宽 eval 允许 `deliverables/`；`skill-travel` 无数据 → 保持 readonly） | 与 `personas/general.md:2`、`governance-standards.md:8`、`work-delivery:74-77` 的「真实数据即可 L2」一致；`skill-contract-review` 的 readonly 原是与三处书面指引冲突的 eval-defect |
 | Q4 | 要不要把 live 变 CI 阻断门 | **不要**（维持 opt-in） | `notes/rejected/testing/2026-11-29…` 已否决；本轮只要求「live 红灯要有 triage 记录 + acceptance 才算数」 |
 
 ## 四、可证伪标尺

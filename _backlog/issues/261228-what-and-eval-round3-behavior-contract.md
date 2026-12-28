@@ -45,7 +45,7 @@ opened: 2026-12-28
 ## 方案与取舍
 
 - **Wave A（行为契约）** → **B（eval 可追）** → **C（修尺子）** → **D（补缺口与产品缺陷）** → **E（live 与收口）**。细节与 Done when 见 [04](../research/261228-what-and-eval-round3-behavior-contract/261228-04-round3-goal-blueprint.md)。
-- 已定选择（按用户授权）：Q1 新建第五合同 `docs/contracts/agent-behavior.md`；Q2 case 内 `clause: [AB-n]` 字段 + 既有 `auditEvalCases` 校验；Q3 明示只读/无真实数据 → 只答不落盘，有真实数据且明确要正式交付 → L2 落盘；Q4 live 维持 opt-in，不做 CI 阻断门。
+- 已定选择（按用户授权）：Q1 新建第五合同 `docs/contracts/agent-behavior.md`；Q2 case 内 `clause: [AB-n]` 字段 + 既有 `auditEvalCases` 校验；Q3 有真实数据/来源或主人明确要文件 → 可 L2 落盘，无真实数据且未点名文件 → 对话内回答（`skill-contract-review` 有真实数据 → 放宽 eval 允许 `deliverables/`；`skill-travel` 无数据 → 保持 readonly）；Q4 live 维持 opt-in，不做 CI 阻断门。
 - 硬边界：不删提示词（Track C 仍 BLOCKED）、不新增 Gate 13–16 词法门禁、不改 acceptance 门限、不引重型 eval 框架、不动 `vendor/dsh`。
 - **Out of Scope**：不拆 `dispatch-coordinator` 等大文件；不收 test-only 导出（151/509）；不迁 50/68 stub harness；不做 PR 阻断 eval。
 
