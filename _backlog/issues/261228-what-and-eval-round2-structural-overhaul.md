@@ -5,7 +5,7 @@ opened: 2026-12-28
 
 # 推敲：`06-what-and-eval-not-how` 第二轮剥洋葱：结构性治本与 `/goal` 总纲
 
-> 立卡：2026-12-28 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 立卡：2026-12-28 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
 
 **授权来源：** 2026-12-28 用户通过 `/goal` 明确授权按本卡与已确认的 `Q1`–`Q6`（全部推荐项）依次推进 Wave A–E；Wave C2 接口重切前先做 `Design It Twice` 停下由人拍板；涉及真实模型 `--mode live` 缺 Key 则显式 `BLOCKED` 交一键命令；严禁触碰 `vendor/dsh/`。
 
@@ -27,12 +27,22 @@ opened: 2026-12-28
 - [ ] Wave C（`S-C1`–`S-C4`）：M6/M8 解析器与双投影收口进 `src/shared/` 并删死漂移副本；经 `Design It Twice` 人类拍板后落地通用串行事务原语（清零无锁 `commitMatter` 与 `GET` 写盘副作用，迁出事务性席位管理）；按职责拆解 `service.ts`、`verify-tool.ts`、`roster-bridge.ts`、`cabinet-panel.tsx`；按 `Expand–Contract` 将 `src/core` 巨型 barrel 演进为按域小入口并更新 Gate 01（`Pass → Fail → Pass`）。
 - [ ] Wave D（`S-D1` / `S-D2`）：补齐 `remember_preference`/`revise_memory`/`read_document`、`desk-inbox`、失败路径与压缩多轮 Eval，接入 `runtime` 失败 Trace 回流；在真 Key 可用时刷新 `pins.prompt_sha` 并跑运行态臃肿项 Track C（`repeat >= 10` 非劣效）消融（无 Key 显式 `BLOCKED`）。
 - [ ] Wave E（`S-E1` / `S-E2`）：退役/瘦身 `_backlog/methods/`、去重 `_backlog/` 与 `AGENTS.md`、蒸馏 `docs/contracts/*.md` 为耐久 Behavioral What、拆分 `.agents/skills/` 触发面并建立 Gate-14 安全全局 Matt Pocock 技能桥；提交经人类勾选的 `retro` 退场候选。
+- [ ] 经验内化核验：每波收尾均按下方「经验内化落位规则」将持久经验归位至 `src/`、`CODING_STANDARDS.md`、`notes/{implemented,rejected}/`、`triggers.md` 或 `checks/eval/cases/`，确认无重要经验滞留归档目录。
+
+## 经验内化落位规则（每波收尾必过，防归档失忆）
+
+重要经验绝不停留在对话或 `_backlog/_archive/` 里，按 L1→L5 落进各自唯一长生载体（不膨胀常驻 `AGENTS.md`）：
+
+- **L1（架构防呆）**：能靠深模块、单源定义或类型让非法状态写不出来的，直接落进 `src/`（如 `src/shared/`、事务存储原语、按域入口）。
+- **L2（机械护栏）**：固定形状与边界违规优先落进现有 Gate / Lint / 跑器（守住 `docs/policy.md` §二.5–§二.6，不增脱离运行时的词法元门禁）。
+- **L3 / L4（真接缝回归与 Eval 错题）**：真实运行或上游契约偏差沉淀进真控制器接缝测试；模型行为走偏沉淀进 `checks/eval/cases/`。
+- **L5（持久判断与决策记忆）**：工具判不了的审查启发落进 `CODING_STANDARDS.md`（已沉淀 Deletion Test 优先、清棘轮防冷启断服、反假桩失真、提示词约束必配代码兜底）；跨版本防复犯权衡与负知识经 `agent-note-judgment` 落进 `notes/{implemented,rejected}/` 并挂回活 `docs/` 入链；需「一次观察触发重议」的条件落进 `_backlog/triggers.md`。
 
 ## 切片台账
 
 | 切片 | 内容 | 状态 | 证据 |
 |---|---|---|---|
-| S-A1 | 修复 `state-route` 真 `SessionSummary.projections.values.agentPreset`（同步移除 harness 伪造字段）、`service.ts` 客厅/专事 `consumeTurnGuidance`、`workflow-routes` 零示范席位收件箱提示与 `data-model.md` `SQLite Schema v5` | 进行中 | — |
+| S-A1 | 修复 `state-route` 真 `SessionSummary.projections.values.agentPreset`（同步移除 harness 伪造字段）、`service.ts` 客厅/专事 `consumeTurnGuidance`、`workflow-routes` 零示范席位收件箱提示与 `data-model.md` `SQLite Schema v5` | 已验收 | 先红后绿（3 条精准失败 → 复跑 5 宿主文件 72/72）；2 路 fresh-context 审查检出并原地修清 D1（去掉会掩盖 `agent-preset/selected` 的过期 `header.agentPreset` 兜底，改为缺失即 fail-closed）、D2（加 `seenBySc` 防 `agentsSvc.list()` 穿透 `null` 预设拒收）、D3a/b（`lookupBoundSeatId` 去重 + 校验 `canDispatch`/`canConsult`/非自派/非子代理/非 `ephemeral` + 对齐客厅提示措辞）、D4（补测 `agent-preset/selected` 切档、`null`、缺投影、非主理人席位/子代理/`primary-topic`/`ephemeral`）及 `asOfSeq ?? -1`、`oxlint` 2 项；`pnpm check` 全量 216/217（唯一测试夹具 `currentSessionId` 修正后 `19/19` 绿）+ `typecheck` 5/5 + `lint` 0 + `dup` 0 + `verify` 17/17 |
 | S-A2 | 修复 `checks/eval/` 2 组戏台套件、分层 `acceptance`、结构化 `BLOCKED` + 可跑命令 + 人工抽验提示 | 待推进 | — |
 | S-B1 | 新增 `<2s` 单文件 TDD 入口并将 `gate-sampling.test.ts` 移出日常内环（保留于 CI） | 待推进 | — |
 | S-B2 | 真 `SessionController` + SQLite 测试底座覆盖高危 M2/M7/M9，替换 5 处同义反复断言与重复 `i18n` 测试 | 待推进 | — |

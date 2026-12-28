@@ -1743,8 +1743,11 @@ describe('authenticated /api/cabinet.* host routes', () => {
           return {
             items: [
               ...base.items,
-              { sessionId: 'sess-topic-blank', cwd: h.deskDir, agentPreset: 'cabinet-general', blank: true },
-              { sessionId: 'sess-topic-real', cwd: h.deskDir, agentPreset: 'cabinet-general', blank: false },
+              { sessionId: 'sess-topic-blank', cwd: h.deskDir, blank: true, projections: { kind: 'sequenced', asOfSeq: 1, values: { agentPreset: 'cabinet-general' } } },
+              { sessionId: 'sess-topic-real', cwd: h.deskDir, blank: false, projections: { kind: 'sequenced', asOfSeq: 1, values: { agentPreset: 'cabinet-general' } } },
+              { sessionId: 'sess-topic-sealed', cwd: h.deskDir, blank: false, projections: { kind: 'sequenced', asOfSeq: 1, values: { agentPreset: 'cabinet-sealed' } } },
+              { sessionId: 'sess-topic-null-preset', cwd: h.deskDir, blank: false, projections: { kind: 'sequenced', asOfSeq: 1, values: { agentPreset: null } } },
+              { sessionId: 'sess-topic-missing-proj', cwd: h.deskDir, blank: false },
             ],
           }
         },
@@ -1752,6 +1755,9 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const st397 = await h.call('/api/cabinet.state')
       expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-blank')).toBe(false)
       expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-real')).toBe(true)
+      expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-sealed')).toBe(false)
+      expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-null-preset')).toBe(false)
+      expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-missing-proj')).toBe(false)
 
       // Retired seat chapters (from rotation) must NEVER leak into primaryTopicSessionIds
       const chiefNow = h.host.getSeatById('chief')!
@@ -1768,7 +1774,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
           return {
             items: [
               ...base.items,
-              { sessionId: retiredChapterSid, cwd: h.deskDir, agentPreset: 'cabinet-general', blank: false },
+              { sessionId: retiredChapterSid, cwd: h.deskDir, blank: false, projections: { kind: 'sequenced', asOfSeq: 1, values: { agentPreset: 'cabinet-general' } } },
             ],
           }
         },

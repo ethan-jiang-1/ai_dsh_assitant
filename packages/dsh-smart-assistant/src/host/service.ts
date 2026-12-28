@@ -766,7 +766,7 @@ export class CabinetHostService extends Service {
       return 'matter'
     }
 
-    const boundSeatId = this.sessionSeatId.get(sid) ?? this.sessionSeatId.get(rootSid) ?? this.retiredSeatIdOf(sid)
+    const boundSeatId = this.lookupBoundSeatId(sid, rootSid)
     if (boundSeatId !== undefined && this.getSeatById(boundSeatId) !== undefined) {
       return 'bound-seat'
     }
@@ -811,7 +811,7 @@ export class CabinetHostService extends Service {
       if (primary !== undefined) return primary
     }
 
-    const boundSeatId = this.sessionSeatId.get(sid) ?? this.sessionSeatId.get(rootSid) ?? this.retiredSeatIdOf(sid)
+    const boundSeatId = this.lookupBoundSeatId(sid, rootSid)
     if (boundSeatId !== undefined) {
       const seat = this.getSeatById(boundSeatId)
       if (seat !== undefined) return seat
@@ -1458,6 +1458,38 @@ export class CabinetHostService extends Service {
     return Object.fromEntries(this.turnIntents.entries())
   }
 
+  private lookupBoundSeatId(sessionId: string, rootSid = this.rootSessionIdOf(sessionId)): string | undefined {
+    return this.sessionSeatId.get(sessionId) ?? this.sessionSeatId.get(rootSid) ?? this.retiredSeatIdOf(sessionId)
+  }
+
+  private resolveTurnDelegateGuidance(sessionId: string, target: SeatSpec): string | undefined {
+    if (this.getSubagentSeatBinding(sessionId) !== undefined) return undefined
+    const isMatter = this.getMatterBySessionId(sessionId) !== undefined
+    const rootSid = this.rootSessionIdOf(sessionId)
+    const boundSeatId = this.lookupBoundSeatId(sessionId, rootSid)
+    const primary = resolvePrimarySeat(this.manifest)
+    const boundSeat = boundSeatId !== undefined ? this.getSeatById(boundSeatId) : undefined
+    const liveAgent = this.ctx.get('agents')?.list().find(a => String(a.id) === sessionId)
+    if (!isMatter && boundSeat === undefined && liveAgent !== undefined && this.classifySessionRole(liveAgent) === 'ephemeral') {
+      return undefined
+    }
+    const authority = isMatter ? primary : (boundSeat ?? primary)
+    if (
+      authority === undefined
+      || authority.disabled === true
+      || !authority.canDispatch
+      || target.id === authority.id
+      || !authority.canConsult.includes(target.id)
+    ) {
+      return undefined
+    }
+    const isNonPrimaryBoundSeat = boundSeat !== undefined && primary !== undefined && boundSeat.id !== primary.id
+    if (isMatter || isNonPrimaryBoundSeat) {
+      return `The principal requested collaborating with advisor "${target.displayName}" (id: ${target.id}) on this turn: dispatch specialist work via cabinet_ask(to="${target.id}") instead of guessing in your head.`
+    }
+    return `The principal requested collaborating with advisor "${target.displayName}" (id: ${target.id}) on this turn: prefer opening or continuing a dedicated Matter via cabinet_open_matter(initialSeat="${target.id}", ...) instead of dispatching heavy deliverables directly in the Lobby or guessing in your head.`
+  }
+
   /**
    * Consume concise per-user-turn guidance (B8-safe; does not mutate frozen prompt prefix)
    * when the principal explicitly chose `deep` thinking or selected a specialist collaborator.
@@ -1481,7 +1513,8 @@ export class CabinetHostService extends Service {
     if (savedDelegate !== undefined) {
       const target = this.getSeatById(savedDelegate)
       if (target !== undefined && target.disabled !== true) {
-        notes.push(`The principal requested collaborating with advisor "${target.displayName}" (id: ${target.id}) on this turn: dispatch specialist work via cabinet_ask(to="${target.id}") instead of guessing in your head.`)
+        const line = this.resolveTurnDelegateGuidance(sessionId, target)
+        if (line !== undefined) notes.push(line)
       }
       // One-shot specialist selection clears after the turn starts
       this.turnIntents.set(sessionId, {

@@ -118,9 +118,12 @@ describe('Round-4 R7: inbox dispatch concurrency', () => {
     const agent = h.ctx.agents.get(SessionId(primary.currentSessionId!))
     expect(agent).toBeDefined()
     let followups = 0
+    const capturedTexts: string[] = []
     const originalFollowup = agent!.followup.bind(agent!)
     Reflect.set(agent!, 'followup', (...args: Parameters<typeof originalFollowup>) => {
       followups += 1
+      const msg = args[0] as { readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }> }
+      capturedTexts.push(msg.content?.map(part => part.text ?? '').join('\n') ?? '')
       originalFollowup(...args)
     })
     try {
@@ -131,6 +134,8 @@ describe('Round-4 R7: inbox dispatch concurrency', () => {
       const statuses = [r1.status, r2.status].sort((a, b) => a - b)
       expect(statuses).toEqual([200, 409])
       expect(followups).toBe(1)
+      expect(capturedTexts[0]).toContain(arrival.relativePath)
+      expect(capturedTexts[0]).not.toContain('财务专席')
       expect(h.roster!.getInboxArrivals().length).toBe(0)
     } finally {
       Reflect.deleteProperty(agent!, 'followup')

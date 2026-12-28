@@ -667,21 +667,33 @@ export async function createRealCabinetHarness(
         return { title: req.title, seq: SessionSeq(0) }
       },
       // Mirror the real SessionController's `SessionListValue` shape (BUG-827 reads `blank`):
-      // DSH's list metadata is `blank` until the Session's first `turn/start`.
+      // DSH's list metadata is `blank` until the Session's first `turn/start`, and `agentPreset`
+      // lives in `projections.values.agentPreset` (never as a top-level SessionSummary field).
       list: async () => ({
         items: await Promise.all([...ctx.agents.list()].map(async (a) => {
           const events = await a.session.readEvents()
           const hasTurnStart = events.some(e => a.session.isOwnSeq(e.seq) && e.type === 'turn/start')
+          let resolvedPreset: string | null = a.session.header.agentPreset ?? null
+          for (const e of events) {
+            if (e.type === 'agent-preset/selected') {
+              const nextPreset = (e.data as { readonly agentPreset?: unknown }).agentPreset
+              if (typeof nextPreset === 'string') resolvedPreset = nextPreset
+            }
+          }
+          const asOfSeq = events.at(-1)?.seq ?? -1
           return {
             sessionId: a.id,
             blank: !hasTurnStart,
             ...(a.session.header.cwd !== undefined ? { cwd: a.session.header.cwd } : {}),
-            // Retained for `routes/state-and-seat.ts` topic preset filtering until it reads from `sessionQuery`.
-            ...(a.session.header.agentPreset !== undefined ? { agentPreset: a.session.header.agentPreset } : {}),
             updatedAt: a.session.header.createdAt,
             agentAvailable: true,
             running: false,
             ...(a.session.header.origin !== undefined ? { origin: a.session.header.origin } : {}),
+            projections: {
+              kind: 'sequenced' as const,
+              asOfSeq,
+              values: { agentPreset: resolvedPreset },
+            },
           }
         })),
       }),

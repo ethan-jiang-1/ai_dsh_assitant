@@ -7,6 +7,7 @@
  * @module dsh-smart-assistant/host/routes/state-route
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-schedule'
 import {
@@ -87,20 +88,26 @@ export async function handleGetState(
   )
   const canonicalDesk = resolveCanonicalSync(host.deskDir, host.deskDir)
   const blankBySid = new Map<string, boolean>()
+  const seenBySc = new Set<string>()
   const sc = ctx.get('sessionController')
   if (sc !== undefined && typeof sc.list === 'function') {
     try {
       const res = await sc.list({}, new AbortController().signal)
       const items = res.items
-      for (const s of items) blankBySid.set(String(s.sessionId), s.blank)
+      for (const s of items) {
+        const sid = String(s.sessionId)
+        seenBySc.add(sid)
+        blankBySid.set(sid, s.blank)
+      }
       for (const item of items) {
         const sid = String(item.sessionId)
         if (boundSessionIds.has(sid) || matterSessionIds.has(sid)) continue
-        const rec = item as { readonly cwd?: unknown; readonly agentPreset?: unknown; readonly origin?: unknown; readonly blank?: unknown }
-        if (rec.origin === 'subagent' || rec.blank === true) continue
-        if (typeof rec.cwd === 'string' && resolveCanonicalSync(rec.cwd, host.deskDir) === canonicalDesk) {
-          const p = typeof rec.agentPreset === 'string' ? rec.agentPreset : 'cabinet-general'
-          if (p === 'cabinet-general') primaryTopicSessionIds.push(sid)
+        if (item.origin === 'subagent' || item.blank) continue
+        if (typeof item.cwd === 'string' && resolveCanonicalSync(item.cwd, host.deskDir) === canonicalDesk) {
+          // Real SessionSummary carries `agentPreset` under `projections.values.agentPreset` (never top-level).
+          // Fail closed (never fall back to stale `header.agentPreset` or default to `cabinet-general`).
+          const projected = item.projections?.values.agentPreset
+          if (projected === 'cabinet-general') primaryTopicSessionIds.push(sid)
         }
       }
       for (const seat of manifest.seats) {
@@ -118,7 +125,7 @@ export async function handleGetState(
   if (agentsSvc !== undefined && typeof agentsSvc.list === 'function') {
     for (const agent of agentsSvc.list()) {
       const sid = String(agent.id)
-      if (boundSessionIds.has(sid) || matterSessionIds.has(sid) || primaryTopicSessionIds.includes(sid)) continue
+      if (boundSessionIds.has(sid) || matterSessionIds.has(sid) || seenBySc.has(sid) || primaryTopicSessionIds.includes(sid)) continue
       if (agent.session.header.origin === 'subagent') continue
       if (blankBySid.get(sid) === true) continue
       const own = await agent.session.readEvents(agent.session.inheritedEventCount)

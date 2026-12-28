@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { boot, bundlePatchPaths, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-route.ts'
 import { createScheduleForSession, listLiveSchedulesForSession } from '../../packages/dsh-smart-assistant/src/host/schedule-helpers.ts'
 import type {} from '../../packages/dsh-smart-assistant/src/host/service.ts'
 import type {} from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
@@ -354,6 +355,56 @@ describe('real DSH Web-plane controller seams (zero sessionController/workspaceR
       ).rejects.toThrow(/owned by subagent routing/)
     } finally {
       await subHandle.dispose()
+    }
+  }, 30_000)
+
+  it('projects only unbound non-blank cabinet-general desk sessions into primaryTopicSessionIds over real SessionController', async () => {
+    const { ctx } = await bootRealWebStack('state-topic-presets')
+    const host = ctx.cabinetHost
+    const roster = ctx.cabinetRoster
+    await roster.reconcileSeats()
+
+    const generalCreated = await ctx.sessionController.create({
+      cwd: host.deskDir,
+      agentPreset: 'cabinet-general',
+    })
+    const sealedCreated = await ctx.sessionController.create({
+      cwd: host.deskDir,
+      agentPreset: 'cabinet-sealed',
+    })
+    const switchedCreated = await ctx.sessionController.create({
+      cwd: host.deskDir,
+      agentPreset: 'cabinet-general',
+    })
+    const nullPresetHandle = await ctx.agents.create({
+      sessionId: SessionId('sess-real-null-preset-desk'),
+      meta: { cwd: host.deskDir },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    try {
+      const generalAgent = ctx.agents.list().find(a => String(a.id) === String(generalCreated.sessionId))
+      const sealedAgent = ctx.agents.list().find(a => String(a.id) === String(sealedCreated.sessionId))
+      const switchedAgent = ctx.agents.list().find(a => String(a.id) === String(switchedCreated.sessionId))
+      expect(generalAgent).toBeDefined()
+      expect(sealedAgent).toBeDefined()
+      expect(switchedAgent).toBeDefined()
+
+      // Switch preset while blank: header stays `cabinet-general`, projection becomes `cabinet-sealed` (D1)
+      switchedAgent!.session.append('agent-preset/selected', { agentPreset: 'cabinet-sealed' })
+      generalAgent!.session.append('turn/start', { turn: 1 })
+      sealedAgent!.session.append('turn/start', { turn: 1 })
+      switchedAgent!.session.append('turn/start', { turn: 1 })
+      nullPresetHandle.agent.session.append('turn/start', { turn: 1 })
+
+      const res = await handleGetState(ctx, host, roster)
+      expect(res.status).toBe(200)
+      const state = await res.json() as { readonly primaryTopicSessionIds: readonly string[] }
+      expect(state.primaryTopicSessionIds).toContain(String(generalCreated.sessionId))
+      expect(state.primaryTopicSessionIds).not.toContain(String(sealedCreated.sessionId))
+      expect(state.primaryTopicSessionIds).not.toContain(String(switchedCreated.sessionId))
+      expect(state.primaryTopicSessionIds).not.toContain(String(nullPresetHandle.agent.id))
+    } finally {
+      await nullPresetHandle.dispose()
     }
   }, 30_000)
 })

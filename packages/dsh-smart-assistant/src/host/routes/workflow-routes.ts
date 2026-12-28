@@ -138,7 +138,7 @@ export async function handleInbox(
       }
 
       const promptText = customPrompt
-        ?? `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（若涉及财务数据或表格核算，请交断网财务专席离线核验并生成正式交付物）。`
+        ?? `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（如需离线敏感核算或专席协作，请按当前幕僚分工建专事并委派对应专席核验与交付）。`
 
       resolved.agent.followup(createUserMessage({
         content: [{ type: 'text', text: promptText }],

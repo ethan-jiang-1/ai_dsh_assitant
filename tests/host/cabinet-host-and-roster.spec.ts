@@ -471,11 +471,66 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const g1 = harness.host.consumeTurnGuidance(primarySeat.currentSessionId!, 5)
     expect(g1).toContain('Deep Thinking')
     expect(g1).toContain(specSeat.id)
+    expect(g1).toContain('cabinet_open_matter')
+    expect(g1).not.toContain('cabinet_ask(to=')
     expect(harness.host.getTurnIntent(primarySeat.currentSessionId!)).toEqual({ depthMode: 'deep', explicitDepth: true })
     expect(harness.host.consumeTurnGuidance(primarySeat.currentSessionId!, 5)).toBeUndefined()
     const g2 = harness.host.consumeTurnGuidance(primarySeat.currentSessionId!, 9)
     expect(g2).toContain('Deep Thinking')
     expect(g2).not.toContain(specSeat.id)
+
+    const nowIso = new Date().toISOString()
+    harness.host.commitMatter({
+      matterId: 'mtr-turn-guidance',
+      title: 'Turn guidance matter',
+      originSessionId: primarySeat.currentSessionId!,
+      sessionId: 'sess-matter-turn-guidance',
+      status: 'active',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    })
+    harness.host.setTurnIntent('sess-matter-turn-guidance', { depthMode: 'quick', delegateSeatId: specSeat.id })
+    const gMatter = harness.host.consumeTurnGuidance('sess-matter-turn-guidance', 1)
+    expect(gMatter).toContain(`cabinet_ask(to="${specSeat.id}")`)
+    expect(gMatter).not.toContain('cabinet_open_matter')
+
+    // Non-primary seat without canDispatch must NOT receive unexecutable cabinet_ask guidance (D3a)
+    const generalSpec = manifest.seats.find(s => s.id !== primarySeat.id && s.disabled !== true && s.preset === 'cabinet-general') ?? specSeat
+    const nonDispatchSid = generalSpec.currentSessionId ?? (() => {
+      harness.host.bindSeatSession(generalSpec.id, 'sess-non-dispatch', harness.deskDir)
+      return 'sess-non-dispatch'
+    })()
+    harness.host.setTurnIntent(nonDispatchSid, { depthMode: 'quick', delegateSeatId: primarySeat.id })
+    expect(harness.host.consumeTurnGuidance(nonDispatchSid, 1)).toBeUndefined()
+    expect(harness.host.getTurnIntent(nonDispatchSid).delegateSeatId).toBeUndefined()
+
+    // Non-primary cabinet-general seat WITH canDispatch + canConsult receives cabinet_ask guidance
+    const mNow = harness.host.getManifest()
+    harness.host.commitManifest({
+      ...mNow,
+      seats: mNow.seats.map(s => s.id === generalSpec.id
+        ? { ...s, currentSessionId: nonDispatchSid, preset: 'cabinet-general', clearance: 'internal', canDispatch: true, canConsult: [primarySeat.id] }
+        : s),
+    }, mNow.revision)
+    harness.host.setTurnIntent(nonDispatchSid, { depthMode: 'quick', delegateSeatId: primarySeat.id })
+    expect(harness.host.consumeTurnGuidance(nonDispatchSid, 2)).toContain(`cabinet_ask(to="${primarySeat.id}")`)
+
+    // Ephemeral outside session must NOT receive cabinet_open_matter guidance (Spec #2)
+    harness.host.setTurnIntent(String(outsideAgent.id), { depthMode: 'quick', delegateSeatId: specSeat.id })
+    expect(harness.host.consumeTurnGuidance(String(outsideAgent.id), 1)).toBeUndefined()
+
+    // Primary-topic session DOES receive cabinet_open_matter guidance
+    harness.host.setTurnIntent(String(topicAgent.id), { depthMode: 'quick', delegateSeatId: specSeat.id })
+    const gTopic = harness.host.consumeTurnGuidance(String(topicAgent.id), 1)
+    expect(gTopic).toContain(`cabinet_open_matter(initialSeat="${specSeat.id}"`)
+    expect(gTopic).not.toContain('cabinet_ask(to=')
+
+    // Bound specialist subagent must NOT receive cabinet_open_matter guidance (D3b)
+    harness.host.bindSubagentSeat('sess-sub-turn-guidance', specSeat.id)
+    harness.host.setTurnIntent('sess-sub-turn-guidance', { depthMode: 'quick', delegateSeatId: specSeat.id })
+    expect(harness.host.consumeTurnGuidance('sess-sub-turn-guidance', 1)).toBeUndefined()
   }, 30_000)
 
   it('editing the primary charter invalidates frozen snapshots for matter and primary-topic sessions (BUG-1100)', async () => {
