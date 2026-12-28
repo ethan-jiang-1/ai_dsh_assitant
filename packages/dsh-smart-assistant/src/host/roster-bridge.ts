@@ -247,10 +247,11 @@ export class CabinetRosterService extends Service {
       }
 
       if (event.type === 'tool/call') {
-        const callData = event.data as { readonly name?: unknown; readonly arguments?: unknown }
+        const callData = event.data as { readonly name?: unknown; readonly callId?: unknown; readonly arguments?: unknown }
         const toolName = typeof callData.name === 'string' ? callData.name : ''
+        const callId = typeof callData.callId === 'string' ? callData.callId : undefined
         // BUG-1021: attribute only the producing tool's path fields, never a read/glob argument.
-        const observed = this.matters.noteDeliverableArgs(sid, callData.arguments, toolName)
+        const observed = this.matters.noteDeliverableArgs(sid, callData.arguments, toolName, callId)
         this.dispatches.noteDispatchMilestone(sid, toolName, observed.length > 0)
         return
       }
@@ -259,6 +260,12 @@ export class CabinetRosterService extends Service {
         const callId = String(event.data.message.toolCallId)
         const pendingSet = this.pendingInteractions.get(sid)
         const errCode = (event.data as { readonly error?: { readonly code?: unknown } }).error?.code
+        const msgIsError = (event.data.message as { readonly isError?: unknown }).isError === true
+        const hasEventError = (event.data as { readonly error?: unknown }).error !== undefined
+        const confirmed = this.matters.confirmPendingDeliverableCall(sid, callId, !msgIsError && !hasEventError)
+        if (confirmed.dirs.length > 0 && confirmed.toolName !== undefined) {
+          this.dispatches.noteDispatchMilestone(sid, confirmed.toolName, true)
+        }
         const isPendingTimed = pendingSet?.has(`question:${callId}`) === true
           && (isPendingQuestionResult(event.data.message.content) || errCode === 'TOOL_OUTCOME_UNKNOWN')
         if (isPendingTimed) return

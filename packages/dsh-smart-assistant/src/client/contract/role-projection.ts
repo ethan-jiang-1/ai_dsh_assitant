@@ -5,7 +5,7 @@
  */
 import type { DispatchRecord, MatterRecord, SeatSpec } from '../../core/types.ts'
 import type { DragEvent as ReactDragEvent } from 'react'
-import { findPrimarySeat, isDispatchAlert, isDispatchRunning, mergeDispatches, type CabinetStateSnapshot } from './api'
+import { findPrimarySeat, isDispatchAlert, isDispatchRunning, isReliableDispatchDeliverable, mergeDispatches, type CabinetStateSnapshot } from './api'
 import { matterDeliverableDirs } from './cards'
 import type { SessionStatus } from './contracts'
 import { tr } from './i18n'
@@ -154,7 +154,7 @@ function resolveSeatMatterLink(
   matter: MatterRecord,
   seatId: string,
   allDispatches: readonly DispatchRecord[],
-  deliverableAuthorByDir: ReadonlyMap<string, string>,
+  deliverableContributorsByDir: ReadonlyMap<string, ReadonlySet<string>>,
   state: CabinetStateSnapshot,
 ): {
   readonly engaged: boolean
@@ -166,8 +166,12 @@ function resolveSeatMatterLink(
   const canonicalChild = matter.specialistChildren?.[seatId]
   const dispatches = allDispatches.filter(d =>
     d.toSeatId === seatId && (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId))
-  const delivDirs = matterDeliverableDirs(state, matter).filter(dir => deliverableAuthorByDir.get(dir) === seatId)
-  const engaged = canonicalChild != null || dispatches.length > 0 || delivDirs.length > 0
+  const delivDirs = matterDeliverableDirs(state, matter).filter((dir) => {
+    const contributors = deliverableContributorsByDir.get(dir)
+    if (contributors?.has(seatId) === true) return true
+    return dispatches.some(d => d.status !== 'error' && d.deliverableDir === dir && isReliableDispatchDeliverable(state, d))
+  })
+  const engaged = canonicalChild != null || dispatches.some(d => d.status !== 'error') || delivDirs.length > 0
   const subagentDispatches = dispatches.filter(d => d.executionMode === 'subagent' && d.childSessionId != null)
   const canonicalMatch = canonicalChild != null ? subagentDispatches.find(d => d.childSessionId === canonicalChild) : undefined
   const latestSub = pickLatestDispatch(subagentDispatches)
@@ -182,10 +186,21 @@ function resolveSeatMatterLink(
   }
 }
 
-function buildAuthorMap(state: CabinetStateSnapshot): ReadonlyMap<string, string> {
-  const out = new Map<string, string>()
+function buildContributorMap(state: CabinetStateSnapshot): ReadonlyMap<string, ReadonlySet<string>> {
+  const out = new Map<string, Set<string>>()
+  const add = (dir: string, seatId: string | undefined): void => {
+    if (seatId == null || seatId === '') return
+    let set = out.get(dir)
+    if (set === undefined) {
+      set = new Set()
+      out.set(dir, set)
+    }
+    set.add(seatId)
+  }
   for (const d of state.deliverables) {
-    if (d.authorSeatId != null && d.authorSeatId !== '') out.set(d.dir, d.authorSeatId)
+    add(d.dir, d.authorSeatId)
+    add(d.dir, d.verifierSeatId)
+    for (const cid of d.contributorSeatIds ?? []) add(d.dir, cid)
   }
   return out
 }
@@ -221,10 +236,10 @@ export function buildRoleEngagements(
   archivedSet: ReadonlySet<string>,
 ): readonly RoleEngagement[] {
   const allDispatches = mergeDispatches(state)
-  const authorByDir = buildAuthorMap(state)
+  const contributorsByDir = buildContributorMap(state)
   const out: RoleEngagement[] = []
   for (const matter of state.matters ?? []) {
-    const link = resolveSeatMatterLink(matter, seatId, allDispatches, authorByDir, state)
+    const link = resolveSeatMatterLink(matter, seatId, allDispatches, contributorsByDir, state)
     if (!link.engaged) continue
     const latestDispatch = pickLatestDispatch(link.dispatches)
     const status = computeEngagementStatus(matter, link.dispatches, link.childSessionId, statusMap, sessionsById, archivedSet)
@@ -251,11 +266,11 @@ export function buildMatterParticipants(
 ): readonly MatterRoleParticipant[] {
   const primary = findPrimarySeat(state)
   const allDispatches = mergeDispatches(state)
-  const authorByDir = buildAuthorMap(state)
+  const contributorsByDir = buildContributorMap(state)
   const out: MatterRoleParticipant[] = []
   for (const seat of state.manifest.seats) {
     if (seat.disabled === true || seat.id === primary?.id) continue
-    const link = resolveSeatMatterLink(matter, seat.id, allDispatches, authorByDir, state)
+    const link = resolveSeatMatterLink(matter, seat.id, allDispatches, contributorsByDir, state)
     if (!link.engaged) continue
     const latestDispatch = pickLatestDispatch(link.dispatches)
     const raw = computeEngagementStatus(matter, link.dispatches, link.childSessionId, statusMap, sessionsById, archivedSet)

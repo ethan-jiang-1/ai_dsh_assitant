@@ -62,6 +62,7 @@ import {
 } from '../core/index.ts'
 import {
   isSafeRegularFileInDir,
+  recordHostDeliverableProvenance,
   recordHostVerificationReceipt,
   resolveAndReadFencedDeliverableTarget,
 } from './host-fs-gateway.ts'
@@ -1298,6 +1299,19 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
               rows: verifiedRows,
               header: `${String(verifiedRows.length)}/${String(verifiedRows.length)} 算术核验通过`,
             })
+            if (receiptSha256 !== undefined) {
+              const verifiedMatterId = host.getSubagentSeatBinding(sid)?.matterId ?? host.getMatterBySessionId(sid)?.matterId
+              try {
+                recordHostDeliverableProvenance(host.dataDir, host.deskDir, resolvedTarget, {
+                  seatId: seat.id,
+                  sessionId: sid,
+                  ...(verifiedMatterId !== undefined ? { matterId: verifiedMatterId } : {}),
+                  role: 'verifier',
+                })
+              } catch (err) {
+                log.warn(`deliverable provenance record failed seat=${seat.id}: ${err instanceof Error ? err.message : String(err)}`)
+              }
+            }
           } else {
             // BUG-682: script-path entries are NOT host-recomputed. Withholding the receipt keeps the
             // bundle seat-declared instead of claiming a mechanical verification the host never did.

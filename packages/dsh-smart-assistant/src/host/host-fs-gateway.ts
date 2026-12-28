@@ -242,13 +242,44 @@ export interface HostVerificationReceipt {
   readonly rows: readonly HostVerificationRow[]
 }
 
+export interface HostDeliverableProvenance {
+  readonly dir: string
+  readonly creatorSeatId?: string
+  readonly contributorSeatIds: readonly string[]
+  readonly verifierSeatIds: readonly string[]
+  readonly sourceSessionIds: readonly string[]
+  readonly matterIds: readonly string[]
+  readonly updatedAt: string
+}
+
 const RECEIPTS_MAX_ENTRIES = 200
+const PROVENANCE_MAX_ENTRIES = 512
+const PROVENANCE_ARRAY_CAPS = {
+  contributors: 32,
+  verifiers: 16,
+  sessions: 16,
+  matters: 16,
+} as const
 
 function receiptsLedgerPath(dataDir: string): string {
   return join(dataDir, 'shared', 'verification-receipts.json')
 }
 
+function provenanceLedgerPath(dataDir: string): string {
+  return join(dataDir, 'shared', 'deliverable-provenance.json')
+}
+
 let verificationReceiptsEpoch = 0
+let deliverableProvenanceEpoch = 0
+
+function ledgerSignature(path: string, epoch: number): string {
+  try {
+    const st = statSync(path)
+    return `${String(epoch)}:${String(st.mtimeMs)}:${String(st.size)}`
+  } catch {
+    return `${String(epoch)}:missing`
+  }
+}
 
 /**
  * Return a cheap cache-invalidation signature combining the in-process receipt write epoch with
@@ -257,29 +288,36 @@ let verificationReceiptsEpoch = 0
  * @returns Opaque monotonic signature string for deliverable listing cache checks.
  */
 export function getVerificationReceiptsSignature(dataDir: string): string {
-  const path = receiptsLedgerPath(dataDir)
-  try {
-    const st = statSync(path)
-    return `${String(verificationReceiptsEpoch)}:${String(st.mtimeMs)}:${String(st.size)}`
-  } catch {
-    return `${String(verificationReceiptsEpoch)}:missing`
-  }
+  return ledgerSignature(receiptsLedgerPath(dataDir), verificationReceiptsEpoch)
 }
 
-function normalizeReceiptDir(dir: string): string {
-  return dir.replaceAll('\\', '/').replace(/^\.\/+/u, '').replace(/\/+$/u, '')
+/**
+ * Return a cheap cache-invalidation signature for `<cabinetHome>/shared/deliverable-provenance.json`.
+ * @param dataDir - Cabinet home directory (`<cabinetHome>`).
+ * @returns Opaque monotonic signature string for deliverable listing cache checks.
+ */
+export function getDeliverableProvenanceSignature(dataDir: string): string {
+  return ledgerSignature(provenanceLedgerPath(dataDir), deliverableProvenanceEpoch)
+}
+
+export function normalizeReceiptDir(dir: string): string {
+  return dir.trim().replaceAll('\\', '/').replace(/\/+/gu, '/').replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '')
 }
 
 export function sha256Text(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
-type ReceiptsLoadResult =
+type SharedJsonMapLoadResult<T> =
   | { readonly kind: 'absent' }
-  | { readonly kind: 'ok'; readonly map: Record<string, HostVerificationReceipt> }
+  | { readonly kind: 'ok'; readonly map: Record<string, T> }
   | { readonly kind: 'corrupt'; readonly reason: string }
 
 const FORBIDDEN_RECEIPT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function isNonEmptyStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string' && item.trim() !== '')
+}
 
 function isHostVerificationRow(value: unknown): value is HostVerificationRow {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
@@ -299,8 +337,24 @@ function isHostVerificationReceipt(value: unknown): value is HostVerificationRec
     && Array.isArray(r.rows) && r.rows.every(isHostVerificationRow)
 }
 
-function loadReceiptsMap(dataDir: string): ReceiptsLoadResult {
-  const path = receiptsLedgerPath(dataDir)
+function isHostDeliverableProvenance(value: unknown, key?: string): value is HostDeliverableProvenance {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const r = value as Record<string, unknown>
+  return typeof r.dir === 'string' && r.dir.trim() !== ''
+    && (key === undefined || r.dir === key)
+    && (r.creatorSeatId === undefined || (typeof r.creatorSeatId === 'string' && r.creatorSeatId.trim() !== ''))
+    && isNonEmptyStringArray(r.contributorSeatIds)
+    && isNonEmptyStringArray(r.verifierSeatIds)
+    && isNonEmptyStringArray(r.sourceSessionIds)
+    && isNonEmptyStringArray(r.matterIds)
+    && typeof r.updatedAt === 'string' && r.updatedAt.trim() !== ''
+}
+
+function loadSharedJsonMap<T>(
+  path: string,
+  label: string,
+  validate: (value: unknown, key: string) => value is T,
+): SharedJsonMapLoadResult<T> {
   let parentStat: ReturnType<typeof lstatSync>
   try {
     parentStat = lstatSync(dirname(path), { throwIfNoEntry: false })
@@ -308,7 +362,7 @@ function loadReceiptsMap(dataDir: string): ReceiptsLoadResult {
     return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
   }
   if (parentStat?.isSymbolicLink() === true) {
-    return { kind: 'corrupt', reason: 'verification-receipts.json parent directory is a symbolic link' }
+    return { kind: 'corrupt', reason: `${label} parent directory is a symbolic link` }
   }
   let fileStat: ReturnType<typeof lstatSync>
   try {
@@ -318,10 +372,10 @@ function loadReceiptsMap(dataDir: string): ReceiptsLoadResult {
   }
   if (fileStat === undefined) return { kind: 'absent' }
   if (fileStat.isSymbolicLink()) {
-    return { kind: 'corrupt', reason: 'verification-receipts.json is a symbolic link' }
+    return { kind: 'corrupt', reason: `${label} is a symbolic link` }
   }
   if (!fileStat.isFile()) {
-    return { kind: 'corrupt', reason: 'verification-receipts.json is not a regular file' }
+    return { kind: 'corrupt', reason: `${label} is not a regular file` }
   }
   let rawText: string
   try {
@@ -334,23 +388,160 @@ function loadReceiptsMap(dataDir: string): ReceiptsLoadResult {
   try {
     const raw: unknown = JSON.parse(rawText)
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-      return { kind: 'corrupt', reason: 'verification-receipts.json must be a JSON object' }
+      return { kind: 'corrupt', reason: `${label} must be a JSON object` }
     }
     const rawRecord = raw as Record<string, unknown>
-    const validated: Record<string, HostVerificationReceipt> = Object.create(null) as Record<string, HostVerificationReceipt>
+    const validated: Record<string, T> = Object.create(null) as Record<string, T>
     for (const key of Object.getOwnPropertyNames(rawRecord)) {
       if (FORBIDDEN_RECEIPT_KEYS.has(key)) {
-        return { kind: 'corrupt', reason: `verification-receipts.json contains forbidden key "${key}"` }
+        return { kind: 'corrupt', reason: `${label} contains forbidden key "${key}"` }
       }
       const entry = rawRecord[key]
-      if (!isHostVerificationReceipt(entry)) {
-        return { kind: 'corrupt', reason: `verification-receipts.json["${key}"] has invalid receipt shape` }
+      if (!validate(entry, key)) {
+        return { kind: 'corrupt', reason: `${label}["${key}"] has invalid entry shape` }
       }
       validated[key] = entry
     }
     return { kind: 'ok', map: validated }
   } catch (err) {
     return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+function loadReceiptsMap(dataDir: string): SharedJsonMapLoadResult<HostVerificationReceipt> {
+  return loadSharedJsonMap(receiptsLedgerPath(dataDir), 'verification-receipts.json', isHostVerificationReceipt)
+}
+
+function loadProvenanceMap(dataDir: string): SharedJsonMapLoadResult<HostDeliverableProvenance> {
+  return loadSharedJsonMap(provenanceLedgerPath(dataDir), 'deliverable-provenance.json', isHostDeliverableProvenance)
+}
+
+function normalizeDeliverableBundleKey(deskDir: string, targetPathOrDir: string): string | undefined {
+  const deskCanonical = resolveCanonicalSync(deskDir, '/')
+  const raw = targetPathOrDir.trim().replaceAll('\\', '/')
+  if (raw === '') return undefined
+  const rawSegments = raw.split('/').filter(segment => segment !== '')
+  if (rawSegments.some(segment => segment === '..' || /[*?[\]{}]/u.test(segment))) return undefined
+  const candidateAbs = isAbsolute(raw) ? raw : resolve(deskCanonical, raw)
+  const targetCanonical = resolveCanonicalSync(candidateAbs, deskCanonical)
+  if (!isInsideDir(targetCanonical, deskCanonical)) return undefined
+  const rel = normalizeReceiptDir(relative(deskCanonical, targetCanonical))
+  if (rel === '' || rel.startsWith('..')) return undefined
+  const segments = rel.split('/').filter(segment => segment !== '')
+  if (segments.some(segment => segment === '..' || /[*?[\]{}]/u.test(segment))) return undefined
+  if (segments[0] !== 'deliverables' || segments.length < 2) return undefined
+  const slug = segments[1]
+  if (slug === undefined || slug === '.' || slug === '..' || slug.length > 160 || FORBIDDEN_RECEIPT_KEYS.has(slug)) {
+    return undefined
+  }
+  const key = `deliverables/${slug}`
+  return FORBIDDEN_RECEIPT_KEYS.has(key) ? undefined : key
+}
+
+function appendUniqueBounded(prev: readonly string[], item: string | undefined, cap: number): readonly string[] {
+  const clean = item?.trim() ?? ''
+  if (clean === '' || prev.includes(clean)) return prev
+  const next = [...prev, clean]
+  return next.length > cap ? next.slice(next.length - cap) : next
+}
+
+/**
+ * Persist host-owned deliverable authorship/collaboration provenance in
+ * `<cabinetHome>/shared/deliverable-provenance.json` (protected by `core/ifc/guard.ts` `shared/*.json`).
+ * Decoupled from SHA-256 verification receipts so qualitative drafts, post-verify edits, 1v1 chats,
+ * topics, and multi-seat co-authoring survive dispatch eviction without fabricating green trust badges.
+ */
+export function recordHostDeliverableProvenance(
+  dataDir: string,
+  deskDir: string,
+  targetPathOrDir: string,
+  input: {
+    readonly seatId?: string
+    readonly sessionId?: string
+    readonly matterId?: string
+    readonly role: 'author' | 'verifier'
+  },
+): HostDeliverableProvenance | undefined {
+  const relDir = normalizeDeliverableBundleKey(deskDir, targetPathOrDir)
+  if (relDir === undefined) return undefined
+  const seatId = input.seatId?.trim() || undefined
+  const sessionId = input.sessionId?.trim() || undefined
+  const matterId = input.matterId?.trim() || undefined
+  if (seatId === undefined && sessionId === undefined && matterId === undefined) return undefined
+
+  const loaded = loadProvenanceMap(dataDir)
+  if (loaded.kind === 'corrupt') {
+    throw new Error(
+      `deliverable-provenance.json is corrupt (${loaded.reason}); refusing to overwrite historical provenance until repaired.`,
+    )
+  }
+  const ledger = Object.create(null) as Record<string, HostDeliverableProvenance>
+  if (loaded.kind === 'ok') Object.assign(ledger, loaded.map)
+  const existing = ledger[relDir]
+  const creatorSeatId = existing?.creatorSeatId ?? (input.role === 'author' ? seatId : undefined)
+  const contributorSeatIds = appendUniqueBounded(existing?.contributorSeatIds ?? [], seatId, PROVENANCE_ARRAY_CAPS.contributors)
+  const verifierSeatIds = input.role === 'verifier'
+    ? appendUniqueBounded(existing?.verifierSeatIds ?? [], seatId, PROVENANCE_ARRAY_CAPS.verifiers)
+    : (existing?.verifierSeatIds ?? [])
+  const sourceSessionIds = appendUniqueBounded(existing?.sourceSessionIds ?? [], sessionId, PROVENANCE_ARRAY_CAPS.sessions)
+  const matterIds = appendUniqueBounded(existing?.matterIds ?? [], matterId, PROVENANCE_ARRAY_CAPS.matters)
+  const unchanged = existing !== undefined
+    && existing.creatorSeatId === creatorSeatId
+    && existing.contributorSeatIds === contributorSeatIds
+    && existing.verifierSeatIds === verifierSeatIds
+    && existing.sourceSessionIds === sourceSessionIds
+    && existing.matterIds === matterIds
+  if (unchanged) return existing
+
+  const next: HostDeliverableProvenance = {
+    dir: relDir,
+    ...(creatorSeatId !== undefined ? { creatorSeatId } : {}),
+    contributorSeatIds,
+    verifierSeatIds,
+    sourceSessionIds,
+    matterIds,
+    updatedAt: new Date().toISOString(),
+  }
+  ledger[relDir] = next
+  const bounded = Object.fromEntries(
+    Object.entries(ledger)
+      .sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt))
+      .slice(0, PROVENANCE_MAX_ENTRIES),
+  )
+  atomicWriteFileSync(provenanceLedgerPath(dataDir), `${JSON.stringify(bounded, null, 2)}\n`)
+  deliverableProvenanceEpoch += 1
+  return next
+}
+
+/** Read host-owned deliverable provenance metadata for `dir` (read-only projection). */
+export function readHostDeliverableProvenance(dataDir: string, dir: string): HostDeliverableProvenance | undefined {
+  const key = normalizeReceiptDir(dir)
+  if (key === '' || FORBIDDEN_RECEIPT_KEYS.has(key)) return undefined
+  const loaded = loadProvenanceMap(dataDir)
+  // fail-open-ok: read-only provenance; writes reject corrupt | owner: cabinet-host | approver: arch | expires: 2027-06-30
+  if (loaded.kind !== 'ok') return undefined
+  return loaded.map[key]
+}
+
+/**
+ * Read ONLY attribution metadata (`seatId`, `verifiedAt`, `fileName`) from a historical receipt,
+ * even when body SHA-256 no longer matches. NEVER grants `verified: true` or `host-recomputed`.
+ */
+export function readHostVerificationReceiptMeta(
+  dataDir: string,
+  dir: string,
+): { readonly seatId: string; readonly verifiedAt: string; readonly fileName?: string } | undefined {
+  const key = normalizeReceiptDir(dir)
+  if (key === '' || FORBIDDEN_RECEIPT_KEYS.has(key)) return undefined
+  const loaded = loadReceiptsMap(dataDir)
+  // fail-open-ok: read-only attribution meta; never grants trust | owner: cabinet-host | approver: arch | expires: 2027-06-30
+  if (loaded.kind !== 'ok') return undefined
+  const entry = loaded.map[key]
+  if (entry === undefined) return undefined
+  return {
+    seatId: entry.seatId,
+    verifiedAt: entry.verifiedAt,
+    ...(entry.fileName !== undefined ? { fileName: entry.fileName } : {}),
   }
 }
 
@@ -424,9 +615,7 @@ export function readMatchingHostVerificationReceipt(
   // BUG-909: never stamp a receipt recorded for README.md onto a different file (e.g. appendix-draft.md)
   // in the same deliverable directory.
   if (entry.fileName !== undefined && activeFileName !== undefined) {
-    const normEntry = entry.fileName.replaceAll('\\', '/').replace(/^\.\/+/, '')
-    const normActive = activeFileName.replaceAll('\\', '/').replace(/^\.\/+/, '')
-    if (normEntry !== normActive) return undefined
+    if (normalizeReceiptDir(entry.fileName) !== normalizeReceiptDir(activeFileName)) return undefined
   }
   if (entry.fileName !== undefined && readVerifiedFile !== undefined) {
     const exactText = readVerifiedFile(entry.fileName)

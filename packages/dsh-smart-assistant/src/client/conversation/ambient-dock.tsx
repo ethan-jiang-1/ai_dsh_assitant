@@ -4,7 +4,7 @@
  */
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { activeDispatchesForMatter, findMatterBySession, findPrimarySeat, isDecisionProposal, isDispatchActive, isDispatchRunning, isMatterUnread, isPrimarySurfaceSession, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
-import { injectSlots, openSpecialistTarget, openUntrustedConflict } from '../contract/cards'
+import { inboxDispatchLabel, injectSlots, notifyInboxDispatched, openSpecialistTarget, openUntrustedConflict } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
@@ -188,7 +188,9 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           topArrival.fileName,
           <>{NIcon('DeliverDoc', 14)}{topArrival.fileName}</>,
           arrivals.length > 1 ? cnt('dsha-dock-inbox-count', `(+${arrivals.length - 1})`) : null,
-          dBtn(t('交给主理人拆解', 'Analyze'), () => { run(store.inboxOp(topArrival.id, 'dispatch')) }, 'dsha-dock-inbox-dispatch', { dis: busy }),
+          dBtn(inboxDispatchLabel(state, lang), () => {
+            run(store.inboxOp(topArrival.id, 'dispatch').then((res) => { notifyInboxDispatched(ctx, state, res, activeSid, lang) }))
+          }, 'dsha-dock-inbox-dispatch', { dis: busy }),
           dBtn(t('忽略', 'Dismiss'), () => { run(store.inboxOp(topArrival.id, 'dismiss')) }, 'dsha-dock-inbox-dismiss', { ghost: true, dis: busy }),
         ) : null}
         {topProp ? pill(

@@ -17,6 +17,13 @@ import {
   cabRow as row, cls, keyed, nTag, onVal, pageShell, smBtn as btn, tid, useBusyLock,
 } from '../contract/primitives'
 import primStyles from '../contract/primitives.module.css'
+import {
+  buildRoleEngagements,
+  useNativeBoardContext,
+  type UseSessionStatusHook,
+  type UseSessionsHook,
+  type UseWorkspacesHook,
+} from '../contract/role-projection'
 import { mountedSid, readOptionalService } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './panels.module.css'
@@ -253,8 +260,18 @@ const sel = <T extends string>(
   </select>
 )
 
-export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore): () => ReactElement {
-  return function CabinetMainPanel() {
+export interface CabinetPanelProps {
+  readonly useSessions?: UseSessionsHook | undefined
+  readonly useSessionStatus?: UseSessionStatusHook | undefined
+  readonly useWorkspaces?: UseWorkspacesHook | undefined
+}
+
+export function createCabinetPanel(
+  ctx: ClientContext,
+  store: CabinetClientStore,
+): (props: CabinetPanelProps) => ReactElement {
+  return function CabinetMainPanel(props: CabinetPanelProps) {
+    const { sessionsById, statusMap, archivedSet } = useNativeBoardContext(props)
     const [lang, t] = useT()
     const state = useCabinetState(store)
     const [tab, setTabState] = useState<'seats' | 'brain' | 'audit'>(() => (panelDrafts.files.size > 0 ? panelDrafts.tab : 'seats'))
@@ -688,25 +705,48 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     }
     const subTabBtns = ([['brain', t('角色设定', 'Advisor Personas')], ['audit', t('安全记录', 'Security Log')]] as const)
       .map(([k, label]) => btn(tab === k ? 'primary' : 'outline', label, () => { switchTab(k) }, tid(`dsha-cab-tab-${k}`, { key: k })))
-    const sealText = (p: CabinetPresetId): string => p === 'cabinet-sealed'
+    const sealText = (seat: SeatSpec): string => seat.preset === 'cabinet-sealed'
       ? t('离线核算 · 断网隔离', 'Offline · Sealed')
-      : p === 'cabinet-external' ? t('公网查证 · 外联隔离', 'Public Web · Isolated') : t('综合协调 · 主控席', 'General · Coordinator')
+      : seat.preset === 'cabinet-external'
+        ? t('公网查证 · 外联隔离', 'Public Web · Isolated')
+        : (seat.primary === true || seat.canDispatch)
+          ? t('综合协调 · 主控席', 'General · Coordinator')
+          : t('综合辅助 · 专席', 'General · Specialist')
 
     const renderSeatCard = (seat: SeatSpec): ReactElement => {
-      const isBlank = state.seatBlankById?.[seat.id] === true
+      const directSid = seat.currentSessionId
+      const directStatus = directSid != null ? statusMap.get(directSid) : undefined
+      const directWaiting = directStatus?.pendingInteraction != null
+      const directRunning = directStatus?.running === true || (directSid != null && sessionsById[directSid]?.running === true)
+      const isBlank = state.seatBlankById?.[seat.id] === true || (directSid != null && sessionsById[directSid]?.blank === true)
       const isRot = state.rotatingSeatId === seat.id
       const isPri = primarySeat?.id === seat.id
       const isOpening = openingSeatId === seat.id
-      const isRun = isSeatRunning(state, seat.id)
+      const isRun = isSeatRunning(state, seat.id) || directRunning
+      const activeEngs = isPri
+        ? []
+        : buildRoleEngagements(state, seat.id, statusMap, sessionsById, archivedSet).filter(e => e.status !== 'archived')
+      const hasWaitEng = activeEngs.some(e => e.status === 'waiting')
+      const hasRunEng = activeEngs.some(e => e.status === 'running')
       const statusNode = seat.disabled ? nTag('quiet', t('已停用', 'Off'))
-        : isRun ? nTag('info', row([<NStateDot key="d" state="ongoing" size={11} />, <NTextShimmer key="s" active={true}>{t('执行中', 'Running')}</NTextShimmer>], { className: styles.g4 }))
-          : nTag(
-            (isPri || !isBlank) ? 'success' : 'neutral',
-            row([
-              <NStateDot key="d" state={isPri || !isBlank ? 'done' : 'idle'} size={7} />,
-              isPri ? t('主入口', 'Primary') : isBlank ? t('按需唤醒', 'Standby') : t('就绪', 'Ready'),
-            ], { className: styles.g4 }),
-          )
+        : (directWaiting || hasWaitEng)
+          ? nTag('warning', row([<NStateDot key="d" state="warning" size={7} />, t('待你确认', 'Needs review')], { className: styles.g4 }))
+          : (isRun || hasRunEng)
+            ? nTag('info', row([
+              <NStateDot key="d" state="ongoing" size={11} />,
+              <NTextShimmer key="s" active={true}>{t('执行中', 'Running')}</NTextShimmer>,
+            ], { className: styles.g4 }))
+            : activeEngs.length > 0 ? nTag('success', row([
+              <NStateDot key="d" state="done" size={7} />,
+              t(`在办 ${activeEngs.length} 件事`, pluralEn(activeEngs.length, 'active matter', 'active matters')),
+            ], { className: styles.g4 }))
+              : nTag(
+                (isPri || !isBlank) ? 'success' : 'neutral',
+                row([
+                  <NStateDot key="d" state={isPri || !isBlank ? 'done' : 'idle'} size={7} />,
+                  isPri ? t('主入口', 'Primary') : isBlank ? t('按需唤醒', 'Standby') : t('就绪', 'Ready'),
+                ], { className: styles.g4 }),
+              )
       const menuItems = [
         ...(!seat.disabled && seat.currentSessionId ? [{ id: 'rotate', label: isRot ? t('轮转中…', 'Rotating…') : t('开启新篇章', 'New chapter'), disabled: isRot }] : []),
         { id: 'edit', label: t('编辑席位', 'Edit seat') },
@@ -767,7 +807,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             <strong key="ttl" className={styles.seatTtl}>{seat.displayName}</strong>,
             <span key="st">{statusNode}</span>,
           ], { key: 'l', className: styles.nowrap1 }),
-          <span key="r">{nTag(seat.preset === 'cabinet-sealed' ? 'success' : seat.preset === 'cabinet-external' ? 'warning' : 'outline', sealText(seat.preset))}</span>,
+          <span key="r">{nTag(seat.preset === 'cabinet-sealed' ? 'success' : seat.preset === 'cabinet-external' ? 'warning' : 'outline', sealText(seat))}</span>,
         ], { key: 'top', className: styles.aiStart }),
         <div key="sum" className={sharedStyles.viewMuted}>{seat.roleSummary}</div>,
         between([

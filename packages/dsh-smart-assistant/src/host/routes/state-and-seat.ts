@@ -398,14 +398,14 @@ export async function handleGetState(
   // fail-open-ok: read-only state; writes return 409 | owner: cabinet-host | approver: arch | expires: 2027-06-30
   const conflicts: readonly MemoryConflict[] = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
-  const deliverables = listDeliverableBundles(host.dataDir, host.deskDir, manifest.seats, ctx)
   roster.scanInboxNow()
   // BUG-125: reads re-validate active matters against what the deliverables actually declare, so an
   // upgraded home stops showing「✓ 已交付」over a README that still says draft / for review.
   roster.reconcileActiveMatters()
   const primarySeatId = resolvePrimarySeat(manifest)?.id
   const activeDispatches = roster.getActiveDispatches()
-  const recentDispatches = roster.getDispatches().slice(-10).reverse()
+  const allDispatches = roster.getDispatches()
+  const recentDispatches = allDispatches.slice().reverse()
   // BUG-112: provenance survives the transient receipt — the panel reads the full recent history,
   // so「为什么记这个」still answers hours later instead of expiring after 10 minutes.
   const { memoryProposals, memoryProposalHistory, memoryProposalsError } = selectMemoryProposalView(host.dataDir)
@@ -415,6 +415,10 @@ export async function handleGetState(
   const seatBlankById: Record<string, boolean> = {}
   const primaryTopicSessionIds: string[] = []
   const matters = host.getMatters()
+  const deliverables = listDeliverableBundles(host.dataDir, host.deskDir, manifest.seats, ctx, {
+    dispatches: allDispatches,
+    matters,
+  })
   // BUG-1088: a corrupt matters.json must not read as an empty account. `host.getMatters()` is the
   // in-memory projection ([] on a failed reload); the read result is the honest source for the flag.
   const matterSessionIds = new Set(matters.map(m => m.sessionId))

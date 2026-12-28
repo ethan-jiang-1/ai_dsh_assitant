@@ -336,10 +336,19 @@ export function createHeroSeatChip(
   sessionId?: string
   useInput?: <T>(sel: (s: { draft: string }) => T) => T
   inputActions?: { setDraft?: (text: string) => void; submit?: () => void }
+  useSessions?: UseSessionsHook
+  useSessionStatus?: UseSessionStatusHook
+  useWorkspaces?: UseWorkspacesHook
 }) => ReactElement | null {
   return function CabinetHeroSeat(props) {
     const [lang, t] = useT()
+    const [heroMattersOpen, setHeroMattersOpen] = useState(false)
     const state = useCabinetState(store)
+    const { sessionsById, statusMap, archivedSet } = useNativeBoardContext({
+      useSessions: props?.useSessions,
+      useSessionStatus: props?.useSessionStatus,
+      useWorkspaces: props?.useWorkspaces,
+    })
     const liveDraft = props?.useInput ? props.useInput(s => s.draft) : ''
     const sid = useMountedSessionId(ctx)
     const activeSid = props?.sessionId ?? sid
@@ -488,25 +497,108 @@ export function createHeroSeatChip(
         ? t('离线核算 · 无法联网，仅读取工作台与显式授权目录并做确定性复算', 'Offline sealed tier · no web access; reads desk & authorized folders only')
         : seat.preset === 'cabinet-external'
           ? t('公网查证 · 可检索公开资料，不接触内部机密目录', 'Public web research · searches public web; blocked from confidential folders')
-          : t('单独对话', 'Dedicated advisor chat')
+          : seat.canDispatch
+            ? t('综合协调 · 可维护记忆与日程并跨席派单', 'General coordination · manages memory, schedules & cross-seat dispatch')
+            : t('综合辅助 · 仅处理工作台、日程与档案，不跨席派单', 'Dedicated assistant · handles desk, schedules & archives without cross-seat dispatch')
+      const isBlankSeat = state.seatBlankById?.[seat.id] === true
+        || (state.seatBlankById?.[seat.id] !== false && activeSid != null && sessionsById[activeSid]?.blank === true)
+      const allEngagements = isBlankSeat
+        ? buildRoleEngagements(state, seat.id, statusMap, sessionsById, archivedSet)
+        : []
+      const activeEngagements = allEngagements.filter(e => e.status !== 'archived')
+      const archivedEngagements = allEngagements.filter(e => e.status === 'archived')
+      const firstActive = activeEngagements[0]
+      const introNode = firstActive != null ? (
+        <div className={cls(styles.sealBanner, styles.specialistIntro)} data-testid="dsha-specialist-intro">
+          <strong>{t(`${seat.displayName} 已参与 ${activeEngagements.length} 件在办事项`, `${seat.displayName} is engaged in ${pluralEn(activeEngagements.length, 'active matter', 'active matters')}`)}</strong>
+          <div className={styles.heroEngStrip}>
+            <span className={styles.heroEngNote}>
+              {t('单独对话未开启，可下方开聊或直达：', 'No 1-on-1 chat yet — start below or jump to:')}
+            </span>
+            <button
+              type="button"
+              className={cls(styles.heroEngBtn, styles.pri)}
+              data-testid="dsha-hero-role-matter-open"
+              title={firstActive.matter.title}
+              onClick={() => { openSessionAndClose(ctx, firstActive.matter.sessionId) }}
+            >
+              {t(`打开「${firstActive.matter.title}」→`, `Open "${firstActive.matter.title}" →`)}
+            </button>
+            {firstActive.childSessionId != null ? (
+              <button
+                type="button"
+                className={styles.heroEngBtn}
+                data-testid="dsha-hero-role-matter-preview"
+                onClick={() => {
+                  openSubagentPreview(ctx, {
+                    parentSessionId: firstActive.parentSessionId,
+                    childSessionId: firstActive.childSessionId ?? '',
+                  })
+                }}
+              >
+                {t('右栏看过程', 'Preview run')}
+              </button>
+            ) : null}
+            {activeEngagements.length > 1 ? (
+              <NMenu
+                open={heroMattersOpen}
+                align="start"
+                side="bottom"
+                portal={true}
+                data-testid="dsha-hero-role-matters-menu"
+                items={activeEngagements.map(eng => ({ id: eng.matter.matterId, label: eng.matter.title }))}
+                onSelect={(matterId) => {
+                  setHeroMattersOpen(false)
+                  const eng = activeEngagements.find(x => x.matter.matterId === matterId)
+                  if (eng != null) openSessionAndClose(ctx, eng.matter.sessionId)
+                }}
+                onClose={() => { setHeroMattersOpen(false) }}
+                anchor={(
+                  <button
+                    type="button"
+                    className={styles.heroEngBtn}
+                    data-testid="dsha-hero-role-matters-more"
+                    aria-expanded={heroMattersOpen}
+                    onClick={() => { setHeroMattersOpen(o => !o) }}
+                  >
+                    {t(`其余 ${activeEngagements.length - 1} 件 ▾`, `${activeEngagements.length - 1} more ▾`)}
+                  </button>
+                )}
+              />
+            ) : null}
+          </div>
+        </div>
+      ) : archivedEngagements.length > 0 ? (
+        <div className={cls(styles.sealBanner, styles.specialistIntro)} data-testid="dsha-specialist-intro">
+          <strong>{t(`${seat.displayName} 当前暂无在办事项`, `${seat.displayName} has no active matters`)}</strong>
+          <div>
+            {t(
+              `单独对话尚未开启，曾参与 ${archivedEngagements.length} 件已归档事项；可在左栏「已归档」回看，或直接从下方发起 1v1 对话。`,
+              `No direct 1-on-1 messages yet (previously engaged in ${pluralEn(archivedEngagements.length, 'archived matter', 'archived matters')}); browse Archived in the sidebar or start below.`,
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className={cls(styles.sealBanner, styles.specialistIntro)} data-testid="dsha-specialist-intro">
+          <strong>{t(`${seat.displayName} 还没接到过任务`, `${seat.displayName} has no work yet`)}</strong>
+          <div>
+            {t(
+              `这里是 ${seat.displayName} 的单独对话：${withoutTrailingStop(seat.roleSummary || t('专职处理分配到的活', 'Handles assigned work'))}。`
+              + `现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在主理人对话里也能把活派过来。`,
+              `This is ${seat.displayName}'s dedicated 1-on-1 chat: ${withoutTrailingStop(seat.roleSummary || 'handles assigned work')}. `
+              + 'It is empty because nothing has been assigned yet — anything you say here stays in this thread, '
+              + `and ${primary?.displayName ?? 'the assistant'} can also assign work from the home chat.`,
+            )}
+          </div>
+        </div>
+      )
       return heroShell(
         chip,
         `← ${primary?.displayName ?? ''}`,
         <div key="sb" className={styles.sealBanner} data-testid="dsha-specialist-boundary">{sealMsg}</div>,
-        state.seatBlankById?.[seat.id] === true ? (
+        isBlankSeat ? (
           <div key="ob" className={styles.heroCards} data-testid="dsha-specialist-onboarding">
-            <div className={cls(styles.sealBanner, styles.specialistIntro)} data-testid="dsha-specialist-intro">
-              <strong>{t(`${seat.displayName} 还没接到过任务`, `${seat.displayName} has no work yet`)}</strong>
-              <div>
-                {t(
-                  `这里是 ${seat.displayName} 的单独对话：${withoutTrailingStop(seat.roleSummary || t('专职处理分配到的活', 'Handles assigned work'))}。`
-                  + `现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在主理人对话里也能把活派过来。`,
-                  `This is ${seat.displayName}'s dedicated 1-on-1 chat: ${withoutTrailingStop(seat.roleSummary || 'handles assigned work')}. `
-                  + 'It is empty because nothing has been assigned yet — anything you say here stays in this thread, '
-                  + `and ${primary?.displayName ?? 'the assistant'} can also assign work from the home chat.`,
-                )}
-              </div>
-            </div>
+            {introNode}
             {(seat.starters !== undefined && seat.starters.length > 0
               ? seat.starters.map((starter, index) => renderDeclaredStarter(starter, index, 'dsha-specialist-starter'))
               : (SPECIALIST_STARTERS[seat.preset] ?? SPECIALIST_STARTERS['cabinet-general'] ?? []).map(([zk, ek, zT, eT, zD, eD, zP, eP], index) =>

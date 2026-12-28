@@ -184,6 +184,28 @@
   justify-content: flex-start;
 }
 
+.rightGuideArch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rightGuideArchToggle {
+  border: none;
+  background: transparent;
+  padding: 4px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.rightGuideArchToggle:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
 .curDef {
   cursor: default;
 }

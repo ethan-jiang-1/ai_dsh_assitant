@@ -22,13 +22,25 @@ import {
   readValueOrUndefined,
   resolveCanonicalSync,
   type DeclaredNumber,
+  type DispatchRecord,
   type Figure,
   type FigureTotal,
+  type MatterRecord,
   type SeatSpec,
   type VerificationTrust,
 } from '../../core/index.ts'
-import { getVerificationReceiptsSignature, isSafeRegularFileInDir, readMatchingHostVerificationReceipt } from '../host-fs-gateway.ts'
+import { isReliableMatterDispatchDir, type CabinetDeliverableAttribution } from '../../shared/cabinet-api.ts'
+import {
+  getDeliverableProvenanceSignature,
+  getVerificationReceiptsSignature,
+  isSafeRegularFileInDir,
+  normalizeReceiptDir,
+  readHostDeliverableProvenance,
+  readHostVerificationReceiptMeta,
+  readMatchingHostVerificationReceipt,
+} from '../host-fs-gateway.ts'
 import { cabinetLogger } from '../observability.ts'
+import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { errorMessage, jsonRes } from './shared.ts'
 
@@ -53,7 +65,12 @@ function countFactBullets(markdown: string): number {
   return count
 }
 
-interface ListedDeliverable {
+export interface DeliverableAttributionFallback {
+  readonly dispatches?: readonly DispatchRecord[]
+  readonly matters?: readonly MatterRecord[]
+}
+
+interface ListedDeliverable extends CabinetDeliverableAttribution {
   readonly dir: string
   readonly title: string
   readonly files: readonly string[]
@@ -61,10 +78,102 @@ interface ListedDeliverable {
   readonly verified: boolean
   readonly verificationTrust?: VerificationTrust
   readonly factCount: number
-  readonly authorSeatId?: string
-  readonly authorLabel?: string
 }
-const bundleCache = new Map<string, { mtimeMs: number; fileSig: string; receiptsSig: string; seatsSig: string; item: ListedDeliverable }>()
+interface BundleCacheEntry {
+  mtimeMs: number
+  fileSig: string
+  receiptsSig: string
+  provenanceSig: string
+  fallbackSig: string
+  seatsSig: string
+  item: ListedDeliverable
+}
+const bundleCache = new Map<string, BundleCacheEntry>()
+
+function uniquePush(target: string[], value: string | undefined): void {
+  const clean = value?.trim()
+  if (clean && !target.includes(clean)) target.push(clean)
+}
+
+function resolveDeliverableAttribution(
+  dataDir: string,
+  dir: string,
+  seats: readonly SeatSpec[],
+  verify: {
+    readonly authorSeatId?: string
+    readonly authorLabel?: string
+    readonly verifierSeatId?: string
+    readonly explicitAuthor?: boolean
+    readonly trust: VerificationTrust
+  } | undefined,
+  fallback?: DeliverableAttributionFallback,
+  activeFileName?: string,
+): CabinetDeliverableAttribution {
+  const prov = readHostDeliverableProvenance(dataDir, dir)
+  const receiptMeta = readHostVerificationReceiptMeta(dataDir, dir)
+  const matters = fallback?.matters ?? []
+  const mattersById = new Map(matters.map(m => [m.matterId, m]))
+  const reliableDispatches = (fallback?.dispatches ?? []).filter(d =>
+    d.deliverableDir === dir
+    && d.status !== 'error'
+    && isReliableMatterDispatchDir(dir, d, d.matterId !== undefined ? mattersById.get(d.matterId) : undefined))
+  const dispatchSeatIds: string[] = []
+  for (const d of reliableDispatches) uniquePush(dispatchSeatIds, d.toSeatId)
+
+  const matchSeat = (id?: string, label?: string): SeatSpec | undefined =>
+    (id ? seats.find(s => s.id === id) : undefined) ?? (label ? seats.find(s => s.displayName === label) : undefined)
+  const explicitVerifyId = verify?.explicitAuthor === true
+    ? (matchSeat(verify.authorSeatId, verify.authorLabel)?.id ?? verify.authorSeatId)
+    : undefined
+  const authorSeatId = prov?.creatorSeatId
+    ?? explicitVerifyId
+    ?? dispatchSeatIds[0]
+    ?? (matchSeat(verify?.authorSeatId, verify?.authorLabel)?.id ?? verify?.authorSeatId)
+    ?? receiptMeta?.seatId
+  const authorLabel = (verify?.explicitAuthor === true && authorSeatId === verify.authorSeatId ? verify.authorLabel : undefined)
+    ?? (authorSeatId ? seats.find(s => s.id === authorSeatId)?.displayName : undefined)
+    ?? (authorSeatId === verify?.authorSeatId ? verify?.authorLabel : undefined)
+
+  const receiptMatchesFile = receiptMeta !== undefined
+    && (activeFileName === undefined
+      || receiptMeta.fileName === undefined
+      || normalizeReceiptDir(receiptMeta.fileName) === normalizeReceiptDir(activeFileName))
+  const receiptStale = verify?.trust !== 'host-recomputed' && receiptMatchesFile
+  const verifierSeatId = verify?.trust === 'host-recomputed'
+    ? verify.verifierSeatId
+    : receiptStale
+      ? receiptMeta.seatId
+      : activeFileName === undefined
+        ? prov?.verifierSeatIds.at(-1)
+        : undefined
+  const verifierLabel = verifierSeatId ? seats.find(s => s.id === verifierSeatId)?.displayName : undefined
+
+  const contributorSeatIds: string[] = []
+  uniquePush(contributorSeatIds, authorSeatId)
+  for (const id of prov?.contributorSeatIds ?? []) uniquePush(contributorSeatIds, id)
+  for (const id of dispatchSeatIds) uniquePush(contributorSeatIds, id)
+  for (const id of prov?.verifierSeatIds ?? []) uniquePush(contributorSeatIds, id)
+  uniquePush(contributorSeatIds, verifierSeatId)
+  const contributorLabels = contributorSeatIds.map(id => seats.find(s => s.id === id)?.displayName ?? id)
+
+  const sourceSessionIds = prov?.sourceSessionIds ?? []
+  const matterIds: string[] = []
+  for (const id of prov?.matterIds ?? []) uniquePush(matterIds, id)
+  for (const m of matters) {
+    if (m.deliverableDirs.includes(dir)) uniquePush(matterIds, m.matterId)
+  }
+
+  return {
+    ...(authorSeatId ? { authorSeatId } : {}),
+    ...(authorLabel ? { authorLabel } : {}),
+    ...(contributorSeatIds.length > 0 ? { contributorSeatIds, contributorLabels } : {}),
+    ...(verifierSeatId ? { verifierSeatId } : {}),
+    ...(verifierLabel ? { verifierLabel } : {}),
+    ...(receiptStale ? { receiptStale: true } : {}),
+    ...(sourceSessionIds.length > 0 ? { sourceSessionIds } : {}),
+    ...(matterIds.length > 0 ? { matterIds } : {}),
+  }
+}
 
 /**
  * BUG-796: the bundle view's `primaryContent` is a bounded preview (262,144 chars). The host
@@ -82,10 +191,21 @@ export function listDeliverableBundles(
   deskDir: string,
   seats: readonly SeatSpec[],
   ctx?: Context,
+  fallback?: DeliverableAttributionFallback,
 ): readonly ListedDeliverable[] {
   const root = join(deskDir, DELIVERABLES_ROOT)
   const dataDirKey = resolveCanonicalSync(dataDir, '/')
   const receiptsSig = getVerificationReceiptsSignature(dataDir)
+  const provenanceSig = getDeliverableProvenanceSignature(dataDir)
+  const fallbackSig = fallback === undefined
+    ? ''
+    : [
+      ...(fallback.dispatches ?? [])
+        .filter(d => d.deliverableDir !== undefined)
+        .map(d => `${d.dispatchId}:${d.toSeatId}:${d.status}:${d.matterId ?? ''}:${d.deliverableDir}`),
+      ';',
+      ...(fallback.matters ?? []).map(m => `${m.matterId}:${m.createdAt}:${m.deliverableDirs.join(',')}`),
+    ].join('|')
   const seatsSig = seats.map(s => `${s.id}:${s.displayName}`).join('|')
   const items: (ListedDeliverable & { readonly mtimeMs: number })[] = []
   try {
@@ -113,6 +233,8 @@ export function listDeliverableBundles(
         && cached.mtimeMs === mtimeMs
         && cached.fileSig === sigOf(cached.item.files)
         && cached.receiptsSig === receiptsSig
+        && cached.provenanceSig === provenanceSig
+        && cached.fallbackSig === fallbackSig
         && cached.seatsSig === seatsSig
       ) {
         items.push({ ...cached.item, mtimeMs })
@@ -135,10 +257,7 @@ export function listDeliverableBundles(
         fullPrimaryText,
         fullReadmeContent,
       )
-      const matchedById = verify?.authorSeatId ? seats.find(s => s.id === verify.authorSeatId) : undefined
-      const matchedByLabel = verify?.authorLabel ? seats.find(s => s.displayName === verify.authorLabel) : undefined
-      const authorSeatId = matchedById?.id ?? matchedByLabel?.id ?? verify?.authorSeatId
-      const authorLabel = verify?.authorLabel ?? matchedById?.displayName
+      const attribution = resolveDeliverableAttribution(dataDir, dirRel, seats, verify, fallback)
       const item: ListedDeliverable = {
         dir: dirRel,
         title: heading ?? entry.name,
@@ -147,10 +266,9 @@ export function listDeliverableBundles(
         verified: verify?.trust === 'host-recomputed',
         ...(verify !== undefined ? { verificationTrust: verify.trust } : {}),
         factCount: countFactBullets(bundle.primaryContent || bundle.readmeContent || ''),
-        ...(authorSeatId ? { authorSeatId } : {}),
-        ...(authorLabel ? { authorLabel } : {}),
+        ...attribution,
       }
-      bundleCache.set(cacheKey, { mtimeMs, fileSig: sigOf(item.files), receiptsSig, seatsSig, item })
+      bundleCache.set(cacheKey, { mtimeMs, fileSig: sigOf(item.files), receiptsSig, provenanceSig, fallbackSig, seatsSig, item })
       items.push({ ...item, mtimeMs })
       if (bundleCache.size > 500) bundleCache.clear()
     }
@@ -174,6 +292,8 @@ export function parseDeliverableVerification(
   readonly rows: readonly DeliverableVerifyRow[]
   readonly authorSeatId?: string
   readonly authorLabel?: string
+  readonly verifierSeatId?: string
+  readonly explicitAuthor?: boolean
   /** BUG-116: only `host-recomputed` may be presented as「已机械复核」. */
   readonly trust: VerificationTrust
   readonly trustReason?: string
@@ -206,6 +326,8 @@ export function parseDeliverableVerification(
       header: hostReceipt.header,
       rows: hostReceipt.rows,
       authorSeatId: authorSeatId ?? hostReceipt.seatId,
+      verifierSeatId: hostReceipt.seatId,
+      ...(authorSeatId !== undefined || authorLabel !== undefined ? { explicitAuthor: true } : {}),
       ...(authorLabel === undefined ? {} : { authorLabel }),
       trust: 'host-recomputed',
     }
@@ -357,39 +479,57 @@ export function parseDeliverableVerification(
   return {
     ...(derivedHeader === undefined ? {} : { header: derivedHeader }),
     rows: honouredRows,
-    ...(authorSeatId === undefined ? {} : { authorSeatId }),
+    ...(authorSeatId === undefined ? {} : { authorSeatId, explicitAuthor: true }),
     ...(authorLabel === undefined ? {} : { authorLabel }),
     trust: assessment.trust,
     ...(assessment.downgradeReason === undefined ? {} : { trustReason: assessment.downgradeReason }),
   }
 }
 
-export function handleDeliverable(host: CabinetHostService, request: Request): Response {
+export function handleDeliverable(
+  host: CabinetHostService,
+  request: Request,
+  roster?: Pick<CabinetRosterService, 'getDispatches'>,
+): Response {
   const sp = new URL(request.url).searchParams
   const dir = sp.get('dir') ?? ''
   const reqFile = sp.get('file')?.trim() || undefined
   const bundle = readDeliverableBundle(host.deskDir, dir, reqFile)
   if (!bundle.ok) return jsonRes(bundle, 404)
+  const canonicalDir = bundle.dir
+  // `readDeliverableBundle` falls back to its chosen `primaryFile` when `reqFile` is unlisted or
+  // unnormalized; always align receipt/attribution parity with the file actually returned.
+  const activeFileName = bundle.primaryFile
   const scriptFile = bundle.files.find(f => /\.(?:mjs|js|ts|py|sh)$/iu.test(f))
-  const scriptView = scriptFile === undefined ? undefined : readDeliverableFile(host.deskDir, dir, scriptFile)
-  const fullPrimaryText = readFullBundleText(host.deskDir, dir, bundle.primaryFile, bundle.primaryContent || bundle.readmeContent || '')
+  const scriptView = scriptFile === undefined ? undefined : readDeliverableFile(host.deskDir, canonicalDir, scriptFile)
+  const fullPrimaryText = readFullBundleText(
+    host.deskDir,
+    canonicalDir,
+    bundle.primaryFile,
+    bundle.primaryContent || bundle.readmeContent || '',
+  )
   const fullReadmeContent = bundle.readmeContent === undefined
     ? undefined
-    : readFullBundleText(host.deskDir, dir, 'README.md', bundle.readmeContent)
+    : readFullBundleText(host.deskDir, canonicalDir, 'README.md', bundle.readmeContent)
   // BUG-909 / BUG-1114: the active file is reqFile when explicitly selected, otherwise the
   // bundle's actual primaryFile. Receipt parity must see the file whose text is being shown.
   const verification = parseDeliverableVerification(
     host.dataDir,
     host.deskDir,
-    dir,
+    canonicalDir,
     bundle.files,
     fullPrimaryText,
     fullReadmeContent,
-    reqFile ?? bundle.primaryFile,
+    activeFileName,
   )
+  const attribution = resolveDeliverableAttribution(host.dataDir, canonicalDir, host.getManifest().seats, verification, {
+    ...(roster !== undefined ? { dispatches: roster.getDispatches() } : {}),
+    matters: host.getMatters(),
+  }, activeFileName)
   return jsonRes({
     ok: true,
     bundle,
+    attribution,
     ...(scriptView !== undefined && scriptView.ok ? { scriptFile, scriptContent: scriptView.content } : {}),
     ...(verification !== undefined
       ? {

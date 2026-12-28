@@ -2,7 +2,7 @@
 import type { DispatchRecord, MatterPendingItem, MatterRecord, MemoryConflict, MemoryProposalRecord, RoutineSpec } from '../../core/types.ts'
 import { useState, type ReactElement, type ReactNode, type SVGProps } from 'react'
 import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapshot } from './api'
-import { findPrimarySeat, isMatterUnread } from './api'
+import { findEnabledInboxRoutine, findPrimarySeat, isMatterUnread, isReliableDispatchDeliverable, type SpecialistScopedDeliverable } from './api'
 import type { ClientContext, SlotComponent } from './contracts'
 import { fmtErr, pluralEn, tr } from './i18n'
 import {
@@ -329,11 +329,48 @@ export function injectSlots(ctx: ClientContext, label: string, install: (slots: 
  */
 export const canOpenDispatchDeliverable = (
   state: CabinetStateSnapshot,
-  dispatch: Pick<DispatchRecord, 'deliverableDir' | 'toSeatId'>,
+  dispatch: Pick<DispatchRecord, 'deliverableDir' | 'toSeatId' | 'matterId'>,
 ): boolean => {
   const dir = dispatch.deliverableDir
-  const item = dir == null ? undefined : state.deliverables.find(entry => entry.dir === dir)
-  return item != null && (item.authorSeatId == null || item.authorSeatId === dispatch.toSeatId)
+  if (dir == null || !isReliableDispatchDeliverable(state, dispatch)) return false
+  const item = state.deliverables.find(entry => entry.dir === dir)
+  if (item == null) return false
+  if (
+    item.authorSeatId === dispatch.toSeatId
+    || item.contributorSeatIds?.includes(dispatch.toSeatId) === true
+    || item.verifierSeatId === dispatch.toSeatId
+  ) {
+    return true
+  }
+  return item.authorSeatId == null && (item.contributorSeatIds == null || item.contributorSeatIds.length === 0)
+}
+
+/** Dynamic inbox action label honestly reflecting any enabled `desk-inbox` routine. */
+export function inboxDispatchLabel(state: Pick<CabinetStateSnapshot, 'routines' | 'manifest'>, lang: 'zh' | 'en'): string {
+  const routine = findEnabledInboxRoutine(state)
+  if (routine == null) return tr('交给主理人拆解', 'Analyze', lang)
+  const seat = routine.seatId ? state.manifest.seats.find(s => s.id === routine.seatId) : undefined
+  const target = seat?.displayName ?? routine.title
+  return tr(`按例行交「${target}」`, `Route to ${target}`, lang)
+}
+
+/** Surface the real destination seat after dispatching an inbox file. */
+export function notifyInboxDispatched(
+  ctx: ClientContext,
+  state: CabinetStateSnapshot,
+  res: { readonly seatId?: string; readonly sessionId?: string },
+  activeSid: string | undefined,
+  lang: 'zh' | 'en',
+): void {
+  const seat = res.seatId ? state.manifest.seats.find(s => s.id === res.seatId) : undefined
+  if (seat == null || (res.sessionId != null && res.sessionId === activeSid)) return
+  const targetSid = res.sessionId
+  toastOk(tr(`已交「${seat.displayName}」处理收件箱文件`, `Routed inbox file to ${seat.displayName}`, lang), {
+    holdMs: 5500,
+    ...(targetSid != null && ctx.uiWorkspace != null ? {
+      actions: [{ label: tr('查看对话', 'Open chat', lang), onClick: () => { openSessionAndClose(ctx, targetSid) } }],
+    } : {}),
+  })
 }
 
 /** BUG-436/439: cards and counts only ever show dirs that exist in the deliverable index. */
@@ -821,6 +858,8 @@ export function renderDeliverableCard(
     testId: string
     lang: 'zh' | 'en'
     disabled?: boolean
+    metaOverride?: string | undefined
+    collabTag?: string | undefined
     onOpen: () => void
     golden?: {
       readonly active: boolean
@@ -830,9 +869,9 @@ export function renderDeliverableCard(
     } | undefined
   },
 ): ReactElement {
-  const { testId, lang, disabled = false, onOpen, golden } = opts
+  const { testId, lang, disabled = false, metaOverride, collabTag, onOpen, golden } = opts
   const firstFile = item.files[0] ?? `${item.dir}.md`
-  const meta = [item.authorLabel, lang === 'zh' ? `${item.files.length} 个文件` : pluralEn(item.files.length, 'file', 'files'), item.updatedAt ? fmtLocalDate(item.updatedAt) : undefined]
+  const meta = metaOverride ?? [item.authorLabel, lang === 'zh' ? `${item.files.length} 个文件` : pluralEn(item.files.length, 'file', 'files'), item.updatedAt ? fmtLocalDate(item.updatedAt) : undefined]
     .filter(Boolean)
     .join(' · ')
   const fileCard = (
@@ -855,6 +894,7 @@ export function renderDeliverableCard(
             <span className={sharedStyles.fileHover}>{tr('在右栏核验阅读 →', 'Open in source reader →', lang)}</span>
           </span>
         </div>
+        {collabTag ? nTag('outline', collabTag) : null}
         {item.verified
           ? nTag('success', tr('已系统复算', 'Verified', lang))
           : item.verificationTrust === 'seat-declared'
@@ -877,6 +917,53 @@ export function renderDeliverableCard(
       </div>
     </div>
   )
+}
+
+/** Shared specialist deliverable card (direct/co-authored/collab label + golden seat attribution). */
+export function renderSpecialistDeliverableCard(
+  entry: SpecialistScopedDeliverable,
+  opts: {
+    specialistSeatId: string
+    testId: string
+    goldenTestId: string
+    goldenActive: boolean
+    busy?: boolean | undefined
+    disabled?: boolean | undefined
+    lang: 'zh' | 'en'
+    onOpen: () => void
+    onToggleGolden: (seatId: string | undefined) => void
+  },
+): ReactElement {
+  const { item, relation, matterTitle } = entry
+  const { specialistSeatId, testId, goldenTestId, goldenActive, busy, disabled = false, lang, onOpen, onToggleGolden } = opts
+  const isCollab = relation === 'collab'
+  const isCoAuthored = !isCollab && item.authorSeatId != null && item.authorSeatId !== specialistSeatId
+  const collabTag = isCollab ? tr('协作事项', 'Collab', lang) : isCoAuthored ? tr('共同参与', 'Co-authored', lang) : undefined
+  const metaOverride = isCollab
+    ? [
+      item.authorLabel ? tr(`由${item.authorLabel}汇编`, `Compiled by ${item.authorLabel}`, lang) : undefined,
+      matterTitle,
+      lang === 'zh' ? `${item.files.length} 个文件` : pluralEn(item.files.length, 'file', 'files'),
+      item.updatedAt ? fmtLocalDate(item.updatedAt) : undefined,
+    ].filter(Boolean).join(' · ')
+    : undefined
+  const goldenSeatId = (item.authorSeatId === specialistSeatId || item.contributorSeatIds?.includes(specialistSeatId) === true)
+    ? specialistSeatId
+    : (item.authorSeatId ?? item.contributorSeatIds?.[0])
+  return renderDeliverableCard(item, {
+    testId,
+    lang,
+    disabled,
+    collabTag,
+    metaOverride,
+    onOpen,
+    golden: {
+      active: goldenActive,
+      testId: goldenTestId,
+      busy,
+      onToggle: () => { onToggleGolden(goldenSeatId) },
+    },
+  })
 }
 
 export const svgBox = (
@@ -951,7 +1038,9 @@ export function renderDispatchActions(
       : null,
     dlvDir && activeSid && canOpenDispatchDeliverable(state, dispatch)
       ? rdrBtn(tr('对照核验文档', 'Open in reader', lang), () => {
-        openDeliverableInReader(ctx, activeSid, { dir: dlvDir, title: dispatch.title, authorLabel: dispatch.toDisplayName })
+        const meta = state.deliverables.find(item => item.dir === dlvDir)
+        const authorLabel = meta?.authorLabel ?? dispatch.toDisplayName
+        openDeliverableInReader(ctx, activeSid, { dir: dlvDir, title: dispatch.title, authorLabel })
       }, { key: 'reader', ...(readerTestId ? { testId: readerTestId } : {}) })
       : null,
   ]

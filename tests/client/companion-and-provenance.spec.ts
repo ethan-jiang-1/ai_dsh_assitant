@@ -303,6 +303,187 @@ describe('blank specialist first screen (BUG-130)', () => {
     m.unmount()
     disposeTheme?.()
   })
+
+  it('shows active/archived matter engagement honestly on blank specialist Hero and avoids overclaiming general specialists', async () => {
+    const secretary = {
+      id: 'secretary', displayName: '机要秘书', roleSummary: '日程与档案维护。',
+      preset: 'cabinet-general' as const, clearance: 'confidential' as const,
+      canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '秘', color: '#7c3aed',
+      currentSessionId: 'session-sec-blank',
+    }
+    const basePayload = {
+      ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+      manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH, secretary] },
+      conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+      seatBlankById: { research: true, secretary: true },
+      recentDispatches: [], activeDispatches: [], memoryProposalHistory: [], memoryProposals: [], inboxArrivals: [],
+      turnIntentBySession: {}, routines: [],
+      matters: [{
+        matterId: 'm-hot', title: '上海火锅聚会', sessionId: 'sess-m-hot', originSessionId: 'session-chief', linkedDispatchIds: [], status: 'pending_confirm' as const,
+        createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T01:00:00.000Z',
+        deliverableDirs: [], specialistChildren: { research: 'child-res-1' },
+      }, {
+        matterId: 'm-arch', title: '已归档事项', sessionId: 'sess-m-arch', originSessionId: 'session-chief', linkedDispatchIds: [], status: 'archived' as const,
+        createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-02T00:00:00.000Z',
+        deliverableDirs: [], specialistChildren: { secretary: 'child-sec-old' },
+      }],
+    }
+    const store = new CabinetClientStore(async () => Response.json(basePayload))
+    await store.refresh()
+    const Hero = createHeroSeatChip(makeCtx(), store) as (props: { sessionId?: string }) => React.ReactElement | null
+    const mRes = await mount(React.createElement(Hero, { sessionId: 'session-research-blank' }))
+    const onboard = mRes.el.querySelector('[data-testid="dsha-specialist-onboarding"]')!
+    expect(onboard.querySelectorAll('[data-dsha-hero-starter]').length).toBe(3)
+    expect(mRes.el.textContent).toContain('已参与 1 件在办事项')
+    expect(mRes.el.textContent).not.toContain('还没接到过任务')
+    expect(mRes.el.querySelector('[data-testid="dsha-hero-role-matter-open"]')).not.toBeNull()
+    expect(mRes.el.querySelector('[data-testid="dsha-hero-role-matter-preview"]')).not.toBeNull()
+    mRes.unmount()
+
+    const mSec = await mount(React.createElement(Hero, { sessionId: 'session-sec-blank' }))
+    const secBoundary = mSec.el.querySelector('[data-testid="dsha-specialist-boundary"]')?.textContent ?? ''
+    expect(secBoundary).toContain('不跨席派单')
+    expect(secBoundary).not.toContain('主控')
+    expect(mSec.el.textContent).toContain('曾参与 1 件已归档事项')
+    expect(mSec.el.textContent).not.toContain('还没接到过任务')
+    mSec.unmount()
+
+    const Panel = createCabinetPanel(makeCtx(), store)
+    const mPanel = await mount(React.createElement(Panel))
+    expect(mPanel.el.textContent).toContain('在办 1 件事')
+    expect(mPanel.el.textContent).toContain('综合辅助 · 专席')
+    const secCardText = [...mPanel.el.querySelectorAll('div')].find(el =>
+      el.querySelector('[data-testid="dsha-seat-open-secretary"]') !== null
+      && el.querySelectorAll('[data-testid^="dsha-seat-open-"]').length === 1)?.textContent ?? ''
+    expect(secCardText).toContain('机要秘书')
+    expect(secCardText).toContain('按需唤醒')
+    expect(secCardText).not.toContain('在办')
+    expect(secCardText).not.toContain('就绪')
+    mPanel.unmount()
+
+    // Live useSessionStatus promotes active specialist card to Running in My Team,
+    // and simultaneous waiting + running keeps Needs review ahead of Running (matching buildRoleBoardEntries).
+    const mPanelLive = await mount(React.createElement(Panel, {
+      useSessionStatus: sel => sel(new Map([['child-res-1', { running: true, pendingInteraction: undefined, completionUnread: false }]])),
+    }))
+    const resLiveCardText = [...mPanelLive.el.querySelectorAll('div')].find(el =>
+      el.querySelector('[data-testid="dsha-seat-open-research"]') !== null
+      && el.querySelectorAll('[data-testid^="dsha-seat-open-"]').length === 1)?.textContent ?? ''
+    expect(resLiveCardText).toContain('调研与情报官')
+    expect(resLiveCardText).toContain('执行中')
+    mPanelLive.unmount()
+
+    // Native archivedSet hides an un-synced active matter so My Team falls back to Standby.
+    const mPanelArch = await mount(React.createElement(Panel, {
+      useWorkspaces: sel => sel({ archivedSessionIds: ['sess-m-hot'] }),
+    }))
+    const resArchCardText = [...mPanelArch.el.querySelectorAll('div')].find(el =>
+      el.querySelector('[data-testid="dsha-seat-open-research"]') !== null
+      && el.querySelectorAll('[data-testid^="dsha-seat-open-"]').length === 1)?.textContent ?? ''
+    expect(resArchCardText).toContain('按需唤醒')
+    expect(resArchCardText).not.toContain('在办')
+    mPanelArch.unmount()
+
+    // Multiple active matters expose Hero NMenu switcher AND waiting beats running in My Team.
+    const multiPayload = {
+      ...basePayload,
+      matters: [
+        ...basePayload.matters,
+        {
+          matterId: 'm-hot-2', title: '二期竞品调研', sessionId: 'sess-m-hot-2', originSessionId: 'session-chief', linkedDispatchIds: [], status: 'active' as const,
+          createdAt: '2026-12-10T00:00:00.000Z', updatedAt: '2026-12-10T01:00:00.000Z',
+          deliverableDirs: [], specialistChildren: { research: 'child-res-2' },
+        },
+      ],
+    }
+    const multiStore = new CabinetClientStore(async () => Response.json(multiPayload))
+    await multiStore.refresh()
+    const MultiPanel = createCabinetPanel(makeCtx(), multiStore)
+    const mPanelWaitWins = await mount(React.createElement(MultiPanel, {
+      useSessionStatus: sel => sel(new Map([
+        ['child-res-1', { running: true, pendingInteraction: undefined, completionUnread: false }],
+        ['child-res-2', { running: false, pendingInteraction: { id: 'p-1', kind: 'approval' }, completionUnread: false }],
+      ])),
+    }))
+    const resWaitText = [...mPanelWaitWins.el.querySelectorAll('div')].find(el =>
+      el.querySelector('[data-testid="dsha-seat-open-research"]') !== null
+      && el.querySelectorAll('[data-testid^="dsha-seat-open-"]').length === 1)?.textContent ?? ''
+    expect(resWaitText).toContain('待你确认')
+    expect(resWaitText).not.toContain('执行中')
+    mPanelWaitWins.unmount()
+
+    const MultiHero = createHeroSeatChip(makeCtx(), multiStore) as (props: { sessionId?: string }) => React.ReactElement | null
+    const mMulti = await mount(React.createElement(MultiHero, { sessionId: 'session-research-blank' }))
+    const moreBtn = mMulti.el.querySelector('[data-testid="dsha-hero-role-matters-more"]') as HTMLButtonElement | null
+    expect(moreBtn).not.toBeNull()
+    expect(moreBtn?.textContent).toContain('其余 1 件')
+    await act(async () => { moreBtn?.click() })
+    expect(document.body.textContent).toContain('上海火锅聚会')
+    expect(document.body.textContent).toContain('二期竞品调研')
+    mMulti.unmount()
+  })
+
+  it('wires attribution receiptStale cleanly in mounted createReaderTabBody across file switches', async () => {
+    const readerStore = new CabinetClientStore(async (input) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/desk',
+          manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/desk', seats: [SEAT, RESEARCH] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, matters: [],
+          activeDispatches: [], recentDispatches: [],
+        })
+      }
+      if (input.startsWith('api/cabinet.deliverable')) {
+        const sp = new URL(input, 'http://localhost').searchParams
+        const file = sp.get('file') ?? 'README.md'
+        if (file === 'appendix.md') {
+          return Response.json({
+            ok: true,
+            bundle: {
+              ok: true, dir: 'deliverables/self-edit', files: ['README.md', 'appendix.md'],
+              primaryFile: 'appendix.md', primaryContent: '# Appendix\n\nQualitative.', truncated: false, citations: [],
+            },
+            attribution: { authorSeatId: SEAT.id, authorLabel: SEAT.displayName },
+          })
+        }
+        return Response.json({
+          ok: true,
+          bundle: {
+            ok: true, dir: 'deliverables/self-edit', files: ['README.md', 'appendix.md'],
+            primaryFile: 'README.md', primaryContent: '# Self\n\n- Sum 999', truncated: false, citations: [],
+          },
+          attribution: {
+            authorSeatId: SEAT.id, authorLabel: SEAT.displayName,
+            verifierSeatId: SEAT.id, verifierLabel: SEAT.displayName, receiptStale: true,
+          },
+        })
+      }
+      return Response.json({ ok: true })
+    })
+    await readerStore.refresh()
+    const Reader = createReaderTabBody(readerStore)
+    const m = await mount(React.createElement(Reader, {
+      sessionId: SEAT.currentSessionId,
+      useTabInfo: () => ({
+        sidebar: { expanded: true, fullscreen: false },
+        panel: { id: 'reader' },
+        tab: {
+          id: 'reader', kind: 'reader', contentId: encodeReaderResource({ dir: 'deliverables/self-edit', title: '自核' }),
+          visible: true, navigation: { params: { dir: 'deliverables/self-edit', title: '自核' }, revision: 1 },
+          actions: { close: () => {}, openTab: () => {} },
+        },
+      }),
+    }))
+    await waitFor(() => { expect(m.el.textContent).toContain('正文已变') })
+    expect(m.el.textContent).toContain(`${SEAT.displayName}起草 · 曾由${SEAT.displayName}复核（正文已变）`)
+    const appBtn = [...m.el.querySelectorAll('button')].find(b => b.textContent === 'appendix.md')
+    expect(appBtn).toBeDefined()
+    await act(async () => { appBtn!.click() })
+    await waitFor(() => { expect(m.el.textContent).toContain('Qualitative.') })
+    expect(m.el.textContent).toContain(`${SEAT.displayName}起草`)
+    expect(m.el.textContent).not.toContain('正文已变')
+    m.unmount()
+  })
 })
 
 describe('client audit batch (BUG-128/129/151/152/153)', () => {
@@ -1074,7 +1255,9 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     let commitCalls = 0
     const pendingMatters = [{
       matterId: 'mat-dock', sessionId: 'sess-mat-dock', title: 'Dock 事项', originSessionId: SEAT.currentSessionId,
-      status: 'active' as const, pendingQuestion: false, participantSeatIds: ['chief'], updatedAt: '2026-12-03T08:00:00.000Z',
+      status: 'active' as const, pendingQuestion: false, participantSeatIds: ['chief'],
+      deliverableDirs: [], linkedDispatchIds: [],
+      createdAt: '2026-12-03T07:00:00.000Z', updatedAt: '2026-12-03T08:00:00.000Z',
     }]
     const slice3Payload = {
       ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',

@@ -19,6 +19,9 @@ import {
   ingestFileIntoKnowledgeDir,
   isSafeRegularFileInDir,
   migrateDeskContents,
+  readHostDeliverableProvenance,
+  readHostVerificationReceiptMeta,
+  recordHostDeliverableProvenance,
   rollbackIngestedKnowledgeFile,
   rollbackSeatArtifactsOnDisk,
   stageSeatArtifacts,
@@ -29,6 +32,24 @@ import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/rea
 
 const harnesses: RealCabinetHarness[] = []
 
+type RouteEntry = { readonly path: string; readonly fetch: (req: Request) => Promise<Response> | Response }
+
+function mountCabinetRoutes(h: RealCabinetHarness): Map<string, RouteEntry> {
+  const routes = new Map<string, RouteEntry>()
+  const connection = {
+    fetch: {
+      register: (route: RouteEntry) => {
+        routes.set(route.path, route)
+        return async () => { routes.delete(route.path) }
+      },
+    },
+  }
+  const provide = Reflect.get(h.ctx, 'provide') as (name: string, value: unknown) => unknown
+  Reflect.apply(provide, h.ctx, ['connection', connection])
+  registerCabinetRoutes(h.ctx, h.host, h.roster!)
+  return routes
+}
+
 afterEach(async () => {
   await Promise.all(harnesses.splice(0).map(h => h.dispose()))
 })
@@ -37,16 +58,7 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
   it('issues host-owned receipt outside deskDir, honors it without verification.json, and invalidates on post-edit tampering', async () => {
     const h = await createRealCabinetHarness({ mountRoster: true })
     harnesses.push(h)
-    const routes = new Map<string, { readonly path: string; readonly fetch: (req: Request) => Promise<Response> | Response }>()
-    h.ctx.provide('connection' as never, {
-      fetch: {
-        register: (route: { readonly path: string; readonly fetch: (req: Request) => Promise<Response> | Response }) => {
-          routes.set(route.path, route)
-          return async () => { routes.delete(route.path) }
-        },
-      },
-    } as never)
-    registerCabinetRoutes(h.ctx, h.host, h.roster!)
+    const routes = mountCabinetRoutes(h)
     await h.roster!.reconcileSeats()
     const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
     const resolved = await h.ctx.sessionController.resolveAgent(SessionId(chiefSid))
@@ -81,21 +93,46 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
 
     // Host-owned receipt exists OUTSIDE deskDir under <cabinetHome>/shared/verification-receipts.json
     expect(existsSync(join(h.dataDir, 'shared', 'verification-receipts.json'))).toBe(true)
+    expect(existsSync(join(h.dataDir, 'shared', 'deliverable-provenance.json'))).toBe(true)
     expect(existsSync(join(absDir, 'verification.json'))).toBe(false)
+
+    // Record an explicit author separately from verifier and confirm attribution stays decoupled from SHA-256 invalidation
+    recordHostDeliverableProvenance(h.dataDir, h.deskDir, relDir, { seatId: 'finance', sessionId: 'sess-fin', role: 'author' })
+    const provSnap = readHostDeliverableProvenance(h.dataDir, relDir)
+    expect(provSnap?.creatorSeatId).toBe('finance')
+    expect(provSnap?.verifierSeatIds).toContain('chief')
+    expect(provSnap?.contributorSeatIds).toEqual(expect.arrayContaining(['chief', 'finance']))
 
     // `/api/cabinet.deliverable` returns `host-recomputed` purely from the host-owned receipt
     const getDeliverable = routes.get('/api/cabinet.deliverable')!.fetch
     const res1 = await getDeliverable(new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(relDir)}`))
-    const body1 = await res1.json() as { verification?: { trust?: string; rows?: Array<{ label: string; ok?: boolean }> } }
+    const body1 = await res1.json() as {
+      verification?: { trust?: string; rows?: Array<{ label: string; ok?: boolean }> }
+      attribution?: { authorSeatId?: string; verifierSeatId?: string; contributorSeatIds?: string[] }
+    }
     expect(body1.verification?.trust).toBe('host-recomputed')
     expect(body1.verification?.rows?.length).toBe(3)
     expect(body1.verification?.rows?.every(r => r.ok === true)).toBe(true)
+    expect(body1.attribution?.authorSeatId).toBe('finance')
+    expect(body1.attribution?.verifierSeatId).toBe('chief')
+    expect(body1.attribution?.contributorSeatIds).toEqual(expect.arrayContaining(['finance', 'chief']))
 
-    // Post-verification tampering of README.md invalidates SHA-256 receipt immediately!
+    // Post-verification tampering of README.md invalidates SHA-256 receipt immediately, while authorship survives
     writeFileSync(mdPath, '# 预算核验\n\n- 研发费用 99,999 元\n- 市场费用 8,000 元\n- 合计 20,000 元\n', 'utf8')
     const res2 = await getDeliverable(new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(relDir)}`))
-    const body2 = await res2.json() as { verification?: { trust?: string } }
+    const body2 = await res2.json() as {
+      verification?: { trust?: string }
+      attribution?: { authorSeatId?: string; verifierSeatId?: string }
+    }
     expect(body2.verification).toBeUndefined()
+    expect(body2.attribution?.authorSeatId).toBe('finance')
+    expect(body2.attribution?.verifierSeatId).toBe('chief')
+
+    // Corrupt deliverable-provenance.json refuses overwrite (fail-closed)
+    const provPath = join(h.dataDir, 'shared', 'deliverable-provenance.json')
+    writeFileSync(provPath, '{"__proto__": {}}', 'utf8')
+    expect(() => recordHostDeliverableProvenance(h.dataDir, h.deskDir, relDir, { seatId: 'research', role: 'author' }))
+      .toThrow(/deliverable-provenance\.json is corrupt/)
 
     // Symlinked verification.json inside bundle is never followed (dropped by bundle listing AND refused by gateway)
     const outsideJson = join(h.tempRoot, 'outside-verify.json')
@@ -105,6 +142,172 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     const res3 = await getDeliverable(new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(relDir)}`))
     const body3 = await res3.json() as { verification?: { trust?: string } }
     expect(body3.verification).toBeUndefined()
+  })
+
+  it('hardens deliverable provenance against non-receipt verifies, stale sibling flags, bad keys, and symlinks', async () => {
+    const h = await createRealCabinetHarness({ mountRoster: true })
+    harnesses.push(h)
+    const routes = mountCabinetRoutes(h)
+    await h.roster!.reconcileSeats()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+    const resolved = await h.ctx.sessionController.resolveAgent(SessionId(chiefSid))
+    if ('error' in resolved) throw new Error(resolved.error.message)
+    const getDeliverable = routes.get('/api/cabinet.deliverable')!.fetch
+
+    // 1. Qualitative 0-figure verify_deliverable passes without recording verifierSeatIds or receiptStale
+    const qualDir = 'deliverables/qualitative-only'
+    mkdirSync(join(h.deskDir, qualDir), { recursive: true })
+    writeFileSync(join(h.deskDir, qualDir, 'README.md'), '# Qualitative Report\n\nAll facts cited.\n', 'utf8')
+    recordHostDeliverableProvenance(h.dataDir, h.deskDir, qualDir, { seatId: 'research', sessionId: 'sess-res', role: 'author' })
+    const qRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('verify-qual-1'),
+      name: 'verify_deliverable',
+      arguments: { file_path: qualDir },
+      agent: resolved.agent,
+      signal: new AbortController().signal,
+    })
+    expect(qRes.isError).toBe(false)
+    expect((qRes.value as { ok?: boolean }).ok).toBe(true)
+    expect(readHostDeliverableProvenance(h.dataDir, qualDir)?.verifierSeatIds).toEqual([])
+    const qBody = await (await getDeliverable(new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(qualDir)}`))).json() as {
+      attribution?: { authorSeatId?: string; verifierSeatId?: string; receiptStale?: boolean }
+    }
+    expect(qBody.attribution?.authorSeatId).toBe('research')
+    expect(qBody.attribution?.verifierSeatId).toBeUndefined()
+    expect(qBody.attribution?.receiptStale).toBeUndefined()
+
+    // 2. Script-file verify_deliverable (BUG-682 withheld receipt) & failing verify_deliverable never stamp verifierSeatIds
+    const scriptDir = 'deliverables/script-withheld'
+    mkdirSync(join(h.deskDir, scriptDir), { recursive: true })
+    writeFileSync(join(h.deskDir, scriptDir, 'calc.py'), 'print(100)\n', 'utf8')
+    writeFileSync(join(h.deskDir, scriptDir, 'README.md'), '# Script Report\n\n- Total 100\n', 'utf8')
+    const sRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('verify-script-1'),
+      name: 'verify_deliverable',
+      arguments: { file_path: scriptDir, figures: [{ label: 'Total', value: 100, script: 'calc.py' }] },
+      agent: resolved.agent,
+      signal: new AbortController().signal,
+    })
+    expect((sRes.value as { ok?: boolean }).ok).toBe(true)
+    expect(readHostDeliverableProvenance(h.dataDir, scriptDir)?.verifierSeatIds ?? []).toEqual([])
+    const fRes = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('verify-fail-1'),
+      name: 'verify_deliverable',
+      arguments: { file_path: scriptDir, figures: [{ label: 'Bad', value: 99, script: '1 + 1' }] },
+      agent: resolved.agent,
+      signal: new AbortController().signal,
+    })
+    expect((fRes.value as { ok?: boolean }).ok).toBe(false)
+    expect(readHostDeliverableProvenance(h.dataDir, scriptDir)?.verifierSeatIds ?? []).toEqual([])
+
+    // 3. Normalized ?dir=./deliverables//..., sibling appendix.md, and self-verified edited README.md
+    const selfDir = 'deliverables/self-verify-demo'
+    mkdirSync(join(h.deskDir, selfDir), { recursive: true })
+    writeFileSync(join(h.deskDir, selfDir, 'README.md'), '# Self Verify\n\n- Sum 10 元\n', 'utf8')
+    writeFileSync(join(h.deskDir, selfDir, 'appendix.md'), '# Appendix\n\nQualitative notes.\n', 'utf8')
+    recordHostDeliverableProvenance(h.dataDir, h.deskDir, selfDir, { seatId: 'chief', sessionId: chiefSid, role: 'author' })
+    const selfVerify = await executeSingleTool(h.ctx, {
+      callId: ToolCallId('verify-self-1'),
+      name: 'verify_deliverable',
+      arguments: { file_path: join(h.deskDir, selfDir, 'README.md'), figures: [{ label: 'Sum', value: 10, script: '5 + 5' }] },
+      agent: resolved.agent,
+      signal: new AbortController().signal,
+    })
+    expect((selfVerify.value as { ok?: boolean }).ok).toBe(true)
+
+    const normBody = await (await getDeliverable(
+      new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(' deliverables/self-verify-demo/ ')}&file=README.md`),
+    )).json() as {
+      verification?: { trust?: string }
+      attribution?: { authorSeatId?: string; verifierSeatId?: string; receiptStale?: boolean }
+    }
+    expect(normBody.verification?.trust).toBe('host-recomputed')
+    expect(normBody.attribution?.authorSeatId).toBe('chief')
+    expect(normBody.attribution?.verifierSeatId).toBe('chief')
+    expect(normBody.attribution?.receiptStale).toBeUndefined()
+    // R2-1: unnormalized/unlisted ?file=././README.md falls back to bundle.primaryFile (appendix.md)
+    // and never stamps README.md's receipt or a false receiptStale onto the returned file.
+    const slashFileBody = await (await getDeliverable(
+      new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(selfDir)}&file=${encodeURIComponent('././README.md')}`),
+    )).json() as {
+      bundle?: { primaryFile?: string }
+      verification?: { trust?: string }
+      attribution?: { authorSeatId?: string; verifierSeatId?: string; receiptStale?: boolean }
+    }
+    expect(slashFileBody.bundle?.primaryFile).toBe('appendix.md')
+    expect(slashFileBody.verification).toBeUndefined()
+    expect(slashFileBody.attribution?.verifierSeatId).toBeUndefined()
+    expect(slashFileBody.attribution?.receiptStale).toBeUndefined()
+    expect(readHostDeliverableProvenance(h.dataDir, './deliverables//self-verify-demo/')?.creatorSeatId).toBe('chief')
+    expect(readHostVerificationReceiptMeta(h.dataDir, './deliverables//self-verify-demo/')?.seatId).toBe('chief')
+
+    const sibBody = await (await getDeliverable(
+      new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(selfDir)}&file=appendix.md`),
+    )).json() as {
+      verification?: { trust?: string }
+      attribution?: { authorSeatId?: string; verifierSeatId?: string; receiptStale?: boolean }
+    }
+    expect(sibBody.verification).toBeUndefined()
+    expect(sibBody.attribution?.verifierSeatId).toBeUndefined()
+    expect(sibBody.attribution?.receiptStale).toBeUndefined()
+
+    writeFileSync(join(h.deskDir, selfDir, 'README.md'), '# Self Verify\n\n- Sum 999 元\n', 'utf8')
+    const staleBody = await (await getDeliverable(
+      new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(selfDir)}&file=README.md`),
+    )).json() as {
+      verification?: { trust?: string }
+      attribution?: { authorSeatId?: string; verifierSeatId?: string; receiptStale?: boolean }
+    }
+    expect(staleBody.verification).toBeUndefined()
+    expect(staleBody.attribution?.authorSeatId).toBe('chief')
+    expect(staleBody.attribution?.verifierSeatId).toBe('chief')
+    expect(staleBody.attribution?.receiptStale).toBe(true)
+
+    // 4. Relative symlink escape & brace glob refused by recordHostDeliverableProvenance
+    const outsideDir = join(h.tempRoot, 'outside-deliv')
+    mkdirSync(outsideDir, { recursive: true })
+    symlinkSync(outsideDir, join(h.deskDir, 'deliverables', 'rel-escape'))
+    expect(
+      recordHostDeliverableProvenance(h.dataDir, h.deskDir, 'deliverables/rel-escape/README.md', { seatId: 'chief', role: 'author' }),
+    ).toBeUndefined()
+    expect(
+      recordHostDeliverableProvenance(h.dataDir, h.deskDir, 'deliverables/{a,b}/README.md', { seatId: 'chief', role: 'author' }),
+    ).toBeUndefined()
+
+    // 5. Forbidden keys, mismatched entry.dir, and symlinked provenance file fail closed on read & write
+    const provPath = join(h.dataDir, 'shared', 'deliverable-provenance.json')
+    const baseEntry = {
+      dir: 'deliverables/self-verify-demo',
+      creatorSeatId: 'chief',
+      contributorSeatIds: ['chief'],
+      verifierSeatIds: [],
+      sourceSessionIds: [],
+      matterIds: [],
+      updatedAt: '2026-12-28T00:00:00.000Z',
+    }
+    for (const badJson of [
+      JSON.stringify({ constructor: baseEntry }),
+      JSON.stringify({ prototype: baseEntry }),
+      JSON.stringify({ 'deliverables/other': baseEntry }),
+    ]) {
+      writeFileSync(provPath, badJson, 'utf8')
+      expect(readHostDeliverableProvenance(h.dataDir, selfDir)).toBeUndefined()
+      expect(() => recordHostDeliverableProvenance(h.dataDir, h.deskDir, selfDir, { seatId: 'research', role: 'author' }))
+        .toThrow(/deliverable-provenance\.json is corrupt/)
+    }
+    const outsideProv = join(h.tempRoot, 'outside-prov.json')
+    writeFileSync(outsideProv, JSON.stringify({ [selfDir]: baseEntry }), 'utf8')
+    rmSync(provPath)
+    symlinkSync(outsideProv, provPath)
+    expect(readHostDeliverableProvenance(h.dataDir, selfDir)).toBeUndefined()
+    expect(() => recordHostDeliverableProvenance(h.dataDir, h.deskDir, selfDir, { seatId: 'research', role: 'author' }))
+      .toThrow(/deliverable-provenance\.json is corrupt/)
+    // Non-regular file (directory) at deliverable-provenance.json also fails closed on read & write.
+    rmSync(provPath)
+    mkdirSync(provPath)
+    expect(readHostDeliverableProvenance(h.dataDir, selfDir)).toBeUndefined()
+    expect(() => recordHostDeliverableProvenance(h.dataDir, h.deskDir, selfDir, { seatId: 'research', role: 'author' }))
+      .toThrow(/deliverable-provenance\.json is corrupt/)
   })
 
   it('& BUG-660: ratchets classification on the collection and trust PER DOCUMENT without downgrading', async () => {

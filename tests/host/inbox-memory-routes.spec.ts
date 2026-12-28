@@ -50,6 +50,12 @@ function readDataFile(h: RealCabinetHarness, relPath: string): string {
 describe('Round-4 R7: inbox dispatch concurrency', () => {
   it('concurrent inbox dispatch runs the inbox routine exactly once', async () => {
     const h = await setup()
+    const inboxRoutine = h.roster!.getRoutines().find(r => r.trigger === 'desk-inbox')
+    expect(inboxRoutine).toBeDefined()
+    expect(h.roster!.findEnabledInboxRoutine()).toBeUndefined()
+    await h.roster!.toggleRoutine(inboxRoutine!.id, true)
+    expect(h.roster!.findEnabledInboxRoutine()?.id).toBe(inboxRoutine!.id)
+
     writeInboxFile(h, 'note-race.txt')
     h.roster!.scanInboxNow()
     const arrivals = h.roster!.getInboxArrivals()
@@ -100,11 +106,6 @@ describe('Round-4 R7: inbox dispatch concurrency', () => {
 
   it('concurrent inbox dispatch falls back to the primary seat exactly once when no inbox routine is enabled', async () => {
     const h = await setup()
-    for (const routine of h.roster!.getRoutines()) {
-      if (routine.enabled && routine.trigger === 'desk-inbox') {
-        await h.roster!.toggleRoutine(routine.id, false)
-      }
-    }
     expect(h.roster!.findEnabledInboxRoutine()).toBeUndefined()
 
     writeInboxFile(h, 'note-primary-race.txt')

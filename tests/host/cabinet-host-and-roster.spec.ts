@@ -969,8 +969,12 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       type: 'tool/call', seq: 6, time: Date.now(),
       data: { name: 'present', callId: 'p-1', arguments: JSON.stringify({ files: [{ path: join(dlvDir, '01-plan.md') }, { path: join(dlvDir, 'README.md') }] }) },
     })
-    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'assistant/message', seq: 7, time: Date.now(), data: syntheticAssistantPayload('细节都在文件里。', 2, 1) })
-    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'turn/end', seq: 8, time: Date.now(), data: { turn: 2 } })
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, {
+      type: 'tool/result', seq: 7, time: Date.now(),
+      data: { message: { toolCallId: 'p-1', name: 'present', content: [], isError: false } },
+    })
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'assistant/message', seq: 8, time: Date.now(), data: syntheticAssistantPayload('细节都在文件里。', 2, 1) })
+    emitSyntheticSessionEvent(harness.ctx, matterAgent.session, { type: 'turn/end', seq: 9, time: Date.now(), data: { turn: 2 } })
 
     expect(current().status).toBe('pending_confirm')
     expect(current().deliverableState).toBe('review')
@@ -1263,6 +1267,9 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
         name: 'present',
         callId,
         arguments: JSON.stringify({ files: [{ path: join(env.deskDir, dir, 'README.md') }] }),
+      })
+      emitWithSeq(env.ctx, session, 'tool/result', {
+        message: { role: 'tool', toolCallId: callId, name: 'present', content: [], isError: false },
       })
     }
     emitPresent(childA.session, 'present-a', dirA)

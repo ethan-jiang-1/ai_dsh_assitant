@@ -390,6 +390,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
 
     for (const p of [
       'shared/verification-receipts.json',
+      'shared/deliverable-provenance.json',
       'shared/memory-proposals.json',
       'shared/any-ledger.json',
       'shared/commitments.md',
@@ -408,6 +409,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
 
     for (const ref of [
       'shared/verification-receipts.json',
+      'shared/deliverable-provenance.json',
       'shared/memory-proposals.json',
       'shared/commitments.md',
       'sub/.credentials.json',

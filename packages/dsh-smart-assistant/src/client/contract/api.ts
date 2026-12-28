@@ -17,17 +17,21 @@ import type {
   SeatSpec,
 } from '../../core/types.ts'
 import type {
+  CabinetDeliverableAttribution,
   CabinetDeliverableSummary,
   CabinetStateWireShape,
   SessionTurnIntentView,
 } from '../../shared/cabinet-api.ts'
+import { isReliableMatterDispatchDir } from '../../shared/cabinet-api.ts'
 export {
+  isReliableMatterDispatchDir,
   projectConflictsState,
   projectGrowthProposalsState,
   projectMattersState,
   projectMemoryProposalsState,
   projectSchedulesState,
   type AsyncResourceState,
+  type CabinetDeliverableAttribution,
   type CabinetDeliverableSummary,
   type CabinetScheduleSummary,
   type CabinetStateWireShape,
@@ -337,7 +341,7 @@ export class CabinetClientStore {
     })
   }
   commitmentsOp(payload: { action: 'postpone' | 'cancel' | 'edit'; id: string; days?: number; text?: string }): Promise<void> { return this.postRef('commitments', payload).then(() => undefined) }
-  inboxOp(id: string, action: 'dismiss' | 'dispatch', prompt?: string): Promise<{ sessionId?: string }> { return this.postRef('inbox', { id, action, ...(prompt ? { prompt } : {}) }) }
+  inboxOp(id: string, action: 'dismiss' | 'dispatch', prompt?: string): Promise<{ sessionId?: string; seatId?: string }> { return this.postRef('inbox', { id, action, ...(prompt ? { prompt } : {}) }) }
   dismissDispatch(dispatchId: string): Promise<void> { return this.postRef('dispatch', { dispatchId, action: 'dismiss' }).then(() => undefined) }
   pinMemory(sessionId: string, messageId?: string, text?: string): Promise<MemoryProposalRecord> {
     return this.postApply<{ proposal: MemoryProposalRecord }>('pin-memory', { sessionId, ...(messageId ? { messageId } : {}), ...(text ? { text } : {}) }, 'memoryProposals').then(r => r.proposal)
@@ -473,7 +477,13 @@ export class CabinetClientStore {
   readDeliverable(
     dir: string,
     file?: string,
-  ): Promise<{ bundle: DeliverableBundleView; scriptFile?: string; scriptContent?: string; verification?: CabinetVerificationPayload }> {
+  ): Promise<{
+    bundle: DeliverableBundleView
+    attribution?: CabinetDeliverableAttribution
+    scriptFile?: string
+    scriptContent?: string
+    verification?: CabinetVerificationPayload
+  }> {
     return callJson(this.fetchFn, `deliverable?${new URLSearchParams({ dir, ...(file ? { file } : {}) })}`)
   }
   readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }
@@ -572,6 +582,92 @@ export const findPrimarySeat = (state: CabinetStateSnapshot): SeatSpec | undefin
   return (state.primarySeatId ? en.find(s => s.id === state.primarySeatId) : undefined)
     ?? en.find(s => s.primary === true) ?? en.find(s => s.canDispatch) ?? en[0]
 }
+export const isReliableDispatchDeliverable = (
+  state: Pick<CabinetStateSnapshot, 'matters'>,
+  dispatch: Pick<DispatchRecord, 'deliverableDir' | 'matterId'>,
+): boolean => {
+  const matter = dispatch.matterId == null ? undefined : findMatterById(state as CabinetStateSnapshot, dispatch.matterId)
+  return isReliableMatterDispatchDir(dispatch.deliverableDir, dispatch, matter)
+}
+export const findEnabledInboxRoutine = (state: Pick<CabinetStateSnapshot, 'routines'>): RoutineSpec | undefined =>
+  (state.routines ?? []).find(r => r.enabled && r.trigger === 'desk-inbox')
+export interface SpecialistScopedDeliverable {
+  readonly item: CabinetDeliverableSummary
+  readonly relation: 'direct' | 'collab'
+  readonly archived: boolean
+  readonly matterTitle?: string
+}
+/**
+ * Stratify deliverables visible in a specialist seat's right-sidebar / progress view into:
+ * active direct/collab items on top, and archived-only matter outputs tucked into a collapsible bucket.
+ */
+export function scopeSpecialistDeliverables(
+  state: CabinetStateSnapshot,
+  specialistSeat: Pick<SeatSpec, 'id'>,
+  activeSid?: string,
+): { readonly active: readonly SpecialistScopedDeliverable[]; readonly archived: readonly SpecialistScopedDeliverable[] } {
+  const seatId = specialistSeat.id
+  const allDispatches = mergeDispatches(state)
+  const reliableSeatDispatchDirs = new Set(
+    allDispatches
+      .filter(d => d.toSeatId === seatId && d.status !== 'error' && isReliableDispatchDeliverable(state, d))
+      .map(d => d.deliverableDir)
+      .filter((x): x is string => Boolean(x)),
+  )
+  const matters = state.matters ?? []
+  const mattersById = new Map(matters.map(m => [m.matterId, m]))
+  const engagedMatterIds = new Set<string>()
+  for (const m of matters) {
+    if (
+      m.specialistChildren?.[seatId] != null
+      || allDispatches.some(d => d.toSeatId === seatId && d.status !== 'error' && (d.matterId === m.matterId || d.fromSessionId === m.sessionId))
+    ) {
+      engagedMatterIds.add(m.matterId)
+    }
+  }
+  const active: SpecialistScopedDeliverable[] = []
+  const archived: SpecialistScopedDeliverable[] = []
+  for (const item of state.deliverables) {
+    const isDirect = item.authorSeatId === seatId
+      || item.contributorSeatIds?.includes(seatId) === true
+      || item.verifierSeatId === seatId
+      || reliableSeatDispatchDirs.has(item.dir)
+      || (activeSid != null && item.sourceSessionIds?.includes(activeSid) === true)
+    const linkedMatters: MatterRecord[] = []
+    const seenMatterIds = new Set<string>()
+    for (const m of matters) {
+      if (m.deliverableDirs.includes(item.dir) && !seenMatterIds.has(m.matterId)) {
+        seenMatterIds.add(m.matterId)
+        linkedMatters.push(m)
+      }
+    }
+    for (const mid of item.matterIds ?? []) {
+      const m = mattersById.get(mid)
+      if (m != null && !seenMatterIds.has(m.matterId)) {
+        seenMatterIds.add(m.matterId)
+        linkedMatters.push(m)
+      }
+    }
+    const isCollab = linkedMatters.some(m => engagedMatterIds.has(m.matterId))
+    if (!isDirect && !isCollab) continue
+    const hasActiveLink = linkedMatters.some(m => m.status !== 'archived')
+      || (activeSid != null && item.sourceSessionIds?.includes(activeSid) === true)
+    const isArchived = linkedMatters.length > 0 && !hasActiveLink
+    const matterTitle = linkedMatters.find(m => m.status !== 'archived')?.title ?? linkedMatters[0]?.title
+    const entry: SpecialistScopedDeliverable = {
+      item,
+      relation: isDirect ? 'direct' : 'collab',
+      archived: isArchived,
+      ...(matterTitle !== undefined ? { matterTitle } : {}),
+    }
+    if (isArchived) archived.push(entry)
+    else active.push(entry)
+  }
+  const rank = (a: SpecialistScopedDeliverable, b: SpecialistScopedDeliverable): number =>
+    (a.relation === b.relation ? 0 : a.relation === 'direct' ? -1 : 1)
+    || b.item.updatedAt.localeCompare(a.item.updatedAt)
+  return { active: active.sort(rank), archived: archived.sort(rank) }
+}
 export function scopeSessionContext(state: CabinetStateSnapshot, activeSid: string | undefined) {
   const primary = findPrimarySeat(state), currentMatter = findMatterBySession(state, activeSid)
   const seat = activeSid ? findSeatBySession(state, activeSid) : undefined
@@ -588,7 +684,10 @@ export function scopeSessionContext(state: CabinetStateSnapshot, activeSid: stri
       : isTopic ? allDsp.filter(d => d.fromSessionId === activeSid) : allDsp
   const scopedDelivSet = new Set([
     ...(currentMatter?.deliverableDirs ?? []),
-    ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x)),
+    ...dispatches
+      .filter(d => isReliableDispatchDeliverable(state, d))
+      .map(d => d.deliverableDir)
+      .filter((x): x is string => Boolean(x)),
   ])
   return { primary, currentMatter, seat, isLobbyMain, specialistSeat, isTopic, isEphemeral, dispatches, scopedDelivSet }
 }
@@ -599,8 +698,16 @@ export function scopeDeliverablesForSession(
 ): readonly CabinetDeliverableSummary[] {
   const { currentMatter, specialistSeat, isTopic, isEphemeral, scopedDelivSet } = scopeSessionContext(state, activeSid)
   if (isEphemeral && activeSid != null) return []
-  if (currentMatter != null || isTopic) return state.deliverables.filter(i => scopedDelivSet.has(i.dir))
-  if (specialistSeat != null) return state.deliverables.filter(i => i.authorSeatId === specialistSeat.id || scopedDelivSet.has(i.dir))
+  if (currentMatter != null) return state.deliverables.filter(i => scopedDelivSet.has(i.dir))
+  if (isTopic) {
+    return state.deliverables.filter(
+      i => scopedDelivSet.has(i.dir) || (activeSid != null && i.sourceSessionIds?.includes(activeSid) === true),
+    )
+  }
+  if (specialistSeat != null) {
+    const scoped = scopeSpecialistDeliverables(state, specialistSeat, activeSid)
+    return [...scoped.active, ...scoped.archived].map(e => e.item)
+  }
   return excludeDirs == null ? state.deliverables : state.deliverables.filter(i => !excludeDirs.has(i.dir))
 }
 export function useCabinetState(store: CabinetClientStore): CabinetStateSnapshot {

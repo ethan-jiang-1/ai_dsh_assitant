@@ -2,9 +2,9 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
   CabinetApiError, findPrimarySeat, projectCabinetLifecycle, scopeDeliverablesForSession, scopeSessionContext,
-  useCabinetState, type CabinetClientStore,
+  scopeSpecialistDeliverables, useCabinetState, type CabinetClientStore, type SpecialistScopedDeliverable,
 } from '../contract/api'
-import { injectSlots, renderDeliverableCard } from '../contract/cards'
+import { injectSlots, renderDeliverableCard, renderSpecialistDeliverableCard } from '../contract/cards'
 import type { ClientContext, SidebarRightTabInfo } from '../contract/contracts'
 import { useLatest } from '../contract/hooks'
 import { fmtErr, tr, useT } from '../contract/i18n'
@@ -88,15 +88,34 @@ export function createReaderTabBody(
       opts?: { readonly keepBundleOnError?: boolean },
     ): void => {
       const rid = ++delivReqRef.current
-      void store.readDeliverable(dir, file).then(({ bundle, scriptFile, scriptContent, verification }) => {
+      void store.readDeliverable(dir, file).then(({ bundle, attribution, scriptFile, scriptContent, verification }) => {
         if (delivReqRef.current !== rid) return
+        const stateMeta = store.getSnapshot().deliverables.find(d => d.dir === dir)
+        const attr = attribution ?? stateMeta
+        const nextAuthorLabel = attr?.authorLabel ?? tgt.authorLabel
+        const verifierLbl = attr?.verifierLabel
+        const nextVerifierLabels = verifierLbl != null && (verification?.trust === 'host-recomputed' || attr?.receiptStale === true)
+          ? [verifierLbl]
+          : undefined
+        const nextTarget: ReaderTarget = {
+          ...tgt,
+          ...(nextAuthorLabel !== undefined ? { authorLabel: nextAuthorLabel } : {}),
+          ...(nextVerifierLabels !== undefined ? { verifierLabels: nextVerifierLabels } : {}),
+        }
+        if (nextAuthorLabel !== undefined && nextAuthorLabel !== tgt.authorLabel) {
+          setTargetCache(targetKey, {
+            dir: nextTarget.dir,
+            title: nextTarget.title,
+            authorLabel: nextAuthorLabel,
+          })
+        }
         setLive((prev) => {
           // BUG-665: J9 reuses the reader tab and bumps navigation.revision; the same target can
           // refresh with byte-identical content while the user has just selected a citation.
           // Keep that selection unless the target/file/text actually changed; otherwise the
           // refresh completion silently discards the source the user is reading.
           const sameSnapshot = prev.bundle !== undefined
-            && prev.target.dir === tgt.dir
+            && prev.target.dir === nextTarget.dir
             && prev.bundle.dir === bundle.dir
             && prev.bundle.primaryFile === bundle.primaryFile
             && prev.bundle.primaryContent === bundle.primaryContent
@@ -106,12 +125,13 @@ export function createReaderTabBody(
           if (!sameSnapshot) sourceReqRef.current += 1
           return {
             ...prev,
-            target: tgt,
+            target: nextTarget,
             bundle,
             verificationHeader: verification?.header,
             verificationRows: verification?.rows,
             verificationTrust: verification?.trust,
             verificationTrustReason: verification?.trustReason,
+            receiptStale: attr?.receiptStale === true,
             scriptTitle: scriptFile,
             scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [],
             ...(sameSnapshot ? {} : {
@@ -206,12 +226,13 @@ export function createReaderTabBody(
 
     const delivMeta = state.deliverables.find(d => d.dir === target.dir)
     const goldenActive = (state.growthTelemetry?.goldenDeliverables ?? []).some(g => g.dir === target.dir)
+    const goldenSeatId = delivMeta?.authorSeatId ?? delivMeta?.contributorSeatIds?.[0]
     const toggleReaderGolden = (): void => {
       lock(() => store.growthOp({
         action: 'toggle-golden',
         dir: target.dir,
         title: target.title,
-        ...(delivMeta?.authorSeatId ? { seatId: delivMeta.authorSeatId } : {}),
+        ...(goldenSeatId ? { seatId: goldenSeatId } : {}),
       }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }, (e: unknown) => {
         toastWarn(fmtErr(e, lang))
       }))
@@ -266,17 +287,53 @@ export function createRightSidebarGuide(
   return function CabinetRightGuide({ sessionId, useTabInfo }) {
     const [lang, t] = useT()
     const [goldenBusy, lockGolden] = useBusyLock()
+    const [showArchived, setShowArchived] = useState(false)
     const state = useCabinetState(store)
     const tabInfo = useTabInfo?.()
     const latestState = useLatest(state)
     useEffect(() => { const cur = latestState.current; if (!cur.ready && !cur.loading) void store.refresh() }, [latestState])
     const activeSid = sessionId ?? mountedSid(ctx) ?? findPrimarySeat(state)?.currentSessionId
     const { currentMatter, specialistSeat, isEphemeral } = scopeSessionContext(state, activeSid)
-    const deliverables = scopeDeliverablesForSession(state, activeSid)
+    const specialistScoped = specialistSeat != null ? scopeSpecialistDeliverables(state, specialistSeat, activeSid) : undefined
+    const deliverables = specialistScoped != null
+      ? specialistScoped.active.map(e => e.item)
+      : scopeDeliverablesForSession(state, activeSid)
+    const archivedEntries = specialistScoped?.archived ?? []
+    const totalCount = deliverables.length + archivedEntries.length
     const heading = currentMatter != null ? t('本事项成果速览', 'Matter Deliverables')
       : specialistSeat != null ? t(`${specialistSeat.displayName} · 成果速览`, `${specialistSeat.displayName} · Deliverables`)
         : t('工作台成果速览', 'Desk Deliverables')
     const goldenDirs = new Set((state.growthTelemetry?.goldenDeliverables ?? []).map(g => g.dir))
+    const renderScopedCard = (entry: SpecialistScopedDeliverable) =>
+      renderSpecialistDeliverableCard(entry, {
+        specialistSeatId: specialistSeat?.id ?? '',
+        testId: `dsha-guide-deliv-${entry.item.dir}`,
+        goldenTestId: `dsha-guide-golden-${entry.item.dir}`,
+        goldenActive: goldenDirs.has(entry.item.dir),
+        busy: goldenBusy,
+        disabled: activeSid == null,
+        lang,
+        onOpen: () => {
+          if (activeSid != null) {
+            openDeliverableInReader(ctx, activeSid, {
+              dir: entry.item.dir,
+              title: entry.item.title,
+              ...(entry.item.authorLabel ? { authorLabel: entry.item.authorLabel } : {}),
+            })
+          }
+        },
+        onToggleGolden: (seatId) => {
+          lockGolden(() => store.growthOp({
+            action: 'toggle-golden',
+            dir: entry.item.dir,
+            title: entry.item.title,
+            ...(seatId ? { seatId } : {}),
+          }).then(
+            () => { toastOk(t('已更新范例标记', 'Updated golden marker')) },
+            (err: unknown) => { toastWarn(fmtErr(err, lang)) },
+          ))
+        },
+      })
     const openFiles = (): void => {
       // `tab.actions.openTab` is required by the host contract, so only the tab itself can be absent.
       const actions = tabInfo?.tab.actions
@@ -316,7 +373,7 @@ export function createRightSidebarGuide(
       <div className={styles.rightGuide} data-testid="dsha-right-guide">
         {between([
           <strong key="h">{heading}</strong>,
-          deliverables.length > 0 ? <span key="c" className={sharedStyles.viewMuted}>{String(deliverables.length)}</span> : null,
+          totalCount > 0 ? <span key="c" className={sharedStyles.viewMuted}>{String(totalCount)}</span> : null,
         ])}
         {lifecycle.phase !== 'ready' ? (
           <div
@@ -329,44 +386,80 @@ export function createRightSidebarGuide(
               : t('正在加载成果速览…', 'Loading deliverables…')}
             {lifecycle.phase === 'boot_error' ? rdrBtn(t('重试加载', 'Retry'), () => { void store.refresh() }, { testId: 'dsha-guide-retry' }) : null}
           </div>
-        ) : !deliverables.length ? (
+        ) : !totalCount ? (
           <div className={sharedStyles.viewMuted} data-testid="dsha-guide-empty">
             {t('当前范围暂无正式交付文档；生成汇报或核验包后，这里会直接呈现点击即开的成果卡片。', 'No formal deliverables in this scope yet; generated reports appear here ready to inspect.')}
           </div>
         ) : (
-          <div className={sharedStyles.fileGrid} data-dsha-file-grid="1">
-            {deliverables.map(item =>
-              renderDeliverableCard(item, {
-                testId: `dsha-guide-deliv-${item.dir}`,
-                lang,
-                disabled: activeSid == null,
-                onOpen: () => {
-                  if (activeSid != null) {
-                    openDeliverableInReader(ctx, activeSid, {
-                      dir: item.dir,
-                      title: item.title,
-                      ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}),
-                    })
-                  }
-                },
-                golden: {
-                  active: goldenDirs.has(item.dir),
-                  testId: `dsha-guide-golden-${item.dir}`,
-                  busy: goldenBusy,
-                  onToggle: () => {
-                    lockGolden(() => store.growthOp({
-                      action: 'toggle-golden',
-                      dir: item.dir,
-                      title: item.title,
-                      ...(item.authorSeatId ? { seatId: item.authorSeatId } : {}),
-                    }).then(
-                      () => { toastOk(t('已更新范例标记', 'Updated golden marker')) },
-                      (err: unknown) => { toastWarn(fmtErr(err, lang)) },
-                    ))
-                  },
-                },
-              }))}
-          </div>
+          <>
+            {specialistScoped != null ? (
+              specialistScoped.active.length > 0 ? (
+                <div className={sharedStyles.fileGrid} data-dsha-file-grid="1">
+                  {specialistScoped.active.map(renderScopedCard)}
+                </div>
+              ) : (
+                <div className={sharedStyles.viewMuted} data-testid="dsha-guide-active-empty">
+                  {t('当前在办事项暂无成果；下方可展开查看已归档事项成果。', 'No deliverables from active matters yet; expand below for archived outputs.')}
+                </div>
+              )
+            ) : (
+              <div className={sharedStyles.fileGrid} data-dsha-file-grid="1">
+                {deliverables.map(item =>
+                  renderDeliverableCard(item, {
+                    testId: `dsha-guide-deliv-${item.dir}`,
+                    lang,
+                    disabled: activeSid == null,
+                    onOpen: () => {
+                      if (activeSid != null) {
+                        openDeliverableInReader(ctx, activeSid, {
+                          dir: item.dir,
+                          title: item.title,
+                          ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}),
+                        })
+                      }
+                    },
+                    golden: {
+                      active: goldenDirs.has(item.dir),
+                      testId: `dsha-guide-golden-${item.dir}`,
+                      busy: goldenBusy,
+                      onToggle: () => {
+                        const seatId = item.authorSeatId ?? item.contributorSeatIds?.[0]
+                        lockGolden(() => store.growthOp({
+                          action: 'toggle-golden',
+                          dir: item.dir,
+                          title: item.title,
+                          ...(seatId ? { seatId } : {}),
+                        }).then(
+                          () => { toastOk(t('已更新范例标记', 'Updated golden marker')) },
+                          (err: unknown) => { toastWarn(fmtErr(err, lang)) },
+                        ))
+                      },
+                    },
+                  }))}
+              </div>
+            )}
+            {archivedEntries.length > 0 ? (
+              <div className={styles.rightGuideArch}>
+                <button
+                  type="button"
+                  className={styles.rightGuideArchToggle}
+                  data-testid="dsha-guide-archived-toggle"
+                  aria-expanded={showArchived}
+                  onClick={() => { setShowArchived(prev => !prev) }}
+                >
+                  {t(
+                    `${showArchived ? '▾' : '▸'} 已归档事项成果（${archivedEntries.length}）`,
+                    `${showArchived ? '▾' : '▸'} Archived matter deliverables (${archivedEntries.length})`,
+                  )}
+                </button>
+                {showArchived ? (
+                  <div className={sharedStyles.fileGrid} data-dsha-file-grid="1" data-testid="dsha-guide-archived-list">
+                    {archivedEntries.map(renderScopedCard)}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </>
         )}
         {filesBtn}
       </div>

@@ -32,8 +32,21 @@ export interface CabinetScheduleSummary {
   archivedMatter?: boolean
 }
 
+/** Deliverable authorship & collaboration attribution shared by list and reader endpoints. */
+export interface CabinetDeliverableAttribution {
+  authorSeatId?: string
+  authorLabel?: string
+  contributorSeatIds?: readonly string[]
+  contributorLabels?: readonly string[]
+  verifierSeatId?: string
+  verifierLabel?: string
+  receiptStale?: boolean
+  sourceSessionIds?: readonly string[]
+  matterIds?: readonly string[]
+}
+
 /** Deliverable directory summary returned by `/api/cabinet.state`. */
-export interface CabinetDeliverableSummary {
+export interface CabinetDeliverableSummary extends CabinetDeliverableAttribution {
   dir: string
   title: string
   files: readonly string[]
@@ -41,8 +54,6 @@ export interface CabinetDeliverableSummary {
   verified?: boolean
   verificationTrust?: 'host-recomputed' | 'seat-declared'
   factCount?: number
-  authorSeatId?: string
-  authorLabel?: string
 }
 
 /** Pending inbox file arrival entry returned by `/api/cabinet.state`. */
@@ -163,4 +174,26 @@ export function projectMattersState(
   }
   if (!state.ready) return { status: 'uninitialized' }
   return { status: 'ready', data: state.matters ?? [] }
+}
+
+const DELIVERABLE_DATE_PREFIX_RE = /^deliverables\/(\d{4}-\d{2}-\d{2})-/u
+
+/**
+ * Guard against legacy prose-scraped `dispatch.deliverableDir` entries that point at an older
+ * bundle predating the dispatch's Matter without appearing in `matter.deliverableDirs`.
+ */
+export function isReliableMatterDispatchDir(
+  dir: string | undefined,
+  dispatch: Pick<DispatchRecord, 'matterId'>,
+  matter: Pick<MatterRecord, 'createdAt' | 'deliverableDirs'> | undefined,
+): boolean {
+  if (dir === undefined || dir === '') return false
+  if (dispatch.matterId === undefined || matter === undefined) return true
+  if (matter.deliverableDirs.includes(dir)) return true
+  const date = DELIVERABLE_DATE_PREFIX_RE.exec(dir)?.[1]
+  if (date === undefined) return true
+  const createdDate = matter.createdAt.slice(0, 10)
+  const dirMs = Date.parse(`${date}T00:00:00Z`)
+  const matterMs = Date.parse(`${createdDate}T00:00:00Z`)
+  return !Number.isFinite(dirMs) || !Number.isFinite(matterMs) || matterMs - dirMs <= 86_400_000
 }

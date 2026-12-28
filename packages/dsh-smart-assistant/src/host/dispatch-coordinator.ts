@@ -538,7 +538,6 @@ export class DispatchCoordinator {
     const reply = rawReply.trim() || (isErr ? `(执行未完成：${errorReason})` : '(completed with no text output)')
     const deliverableDir = this.observedDeliverableDirs(existing.childSessionId)[0]
       ?? this.observedDeliverableDirs(existing.toSessionId)[0]
-      ?? /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(reply)?.[1]
     const tainted = targetSeat?.preset === 'cabinet-external' || host.taint.effective(sessionId).untrustedInput
     const updated: DispatchRecord = {
       ...existing,
@@ -1571,7 +1570,6 @@ export class DispatchCoordinator {
     const now = nowIso()
     const deliverableDir = this.observedDeliverableDirs(sessionId)[0]
       ?? this.observedDeliverableDirs(current.childSessionId)[0]
-      ?? /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(rawReply)?.[1]
     const updated: DispatchRecord = {
       ...current,
       status: 'done',

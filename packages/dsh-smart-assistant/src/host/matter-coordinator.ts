@@ -41,6 +41,7 @@ import {
   type SeatSpec,
 } from '../core/index.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
+import { recordHostDeliverableProvenance } from './host-fs-gateway.ts'
 import { getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 import { CabinetDomainError, RELOCATE_CONSOLIDATE_TIMEOUT_MS, nowIso } from './roster-shared.ts'
 
@@ -146,6 +147,7 @@ export class MatterCoordinator {
   private readonly hasPendingQuestionInteraction: (sessionId: string) => boolean
 
   private readonly sessionDeliverableDirs = new Map<string, string[]>()
+  private readonly pendingDeliverableCalls = new Map<string, Map<string, { readonly toolName: string; readonly dirs: readonly string[] }>>()
   private readonly latestMatterReply = new Map<string, string>()
   private readonly pendingMatterTurnSids = new Set<string>()
   private readonly pendingAnswerInFlight = new Set<string>()
@@ -171,6 +173,7 @@ export class MatterCoordinator {
 
   dispose(): void {
     this.sessionDeliverableDirs.clear()
+    this.pendingDeliverableCalls.clear()
     this.latestMatterReply.clear()
     this.pendingMatterTurnSids.clear()
     this.pendingAnswerInFlight.clear()
@@ -221,6 +224,7 @@ export class MatterCoordinator {
   }
 
   onSessionDisposed(sessionId: string): void {
+    this.pendingDeliverableCalls.delete(sessionId)
     this.latestMatterReply.delete(sessionId)
     this.turnSiblings.delete(sessionId)
   }
@@ -233,6 +237,7 @@ export class MatterCoordinator {
   }
 
   onTurnEndCleanup(sessionId: string): void {
+    this.pendingDeliverableCalls.delete(sessionId)
     this.pendingMatterTurnSids.delete(sessionId)
   }
 
@@ -359,8 +364,8 @@ export class MatterCoordinator {
     return dirs.some(d => this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, d)))
   }
 
-  noteDeliverableArgs(sessionId: string, raw: unknown, toolName: string): readonly string[] {
-    if (raw === undefined) return []
+  noteDeliverableArgs(sessionId: string, raw: unknown, toolName: string, callId?: string): readonly string[] {
+    if (raw === undefined || toolName === 'verify_deliverable') return []
     let payload: unknown = raw
     if (typeof raw === 'string') {
       if (raw.trim() === '') return []
@@ -368,9 +373,72 @@ export class MatterCoordinator {
     }
     // BUG-1021: only the named tool's producing fields may attribute a deliverable; a path that
     // merely appears in a read/glob/grep argument (or free text) is not ownership evidence.
-    const dirs = collectDeliverableDirsForToolCall(toolName, payload, this.ctx.cabinetHost.deskDir)
-      .filter(dir => this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, dir)))
-    if (dirs.length === 0) return []
+    const candidateDirs = collectDeliverableDirsForToolCall(toolName, payload, this.ctx.cabinetHost.deskDir)
+    if (candidateDirs.length === 0) return []
+    // `tool/call` fires before tool execution in agent-loop, so stash candidates until `tool/result`
+    // confirms the call succeeded without poisoning provenance on failed edits/verifies.
+    if (callId !== undefined && callId !== '') {
+      let pending = this.pendingDeliverableCalls.get(sessionId)
+      if (pending === undefined) {
+        pending = new Map()
+        this.pendingDeliverableCalls.set(sessionId, pending)
+      }
+      if (pending.size >= 64) {
+        const oldest = pending.keys().next().value
+        if (oldest !== undefined) pending.delete(oldest)
+      }
+      pending.set(callId, { toolName, dirs: candidateDirs })
+      return []
+    }
+    const existingDirs = candidateDirs.filter(dir => this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, dir)))
+    if (existingDirs.length > 0) this.commitObservedDeliverableDirs(sessionId, existingDirs, toolName)
+    return existingDirs
+  }
+
+  /**
+   * Confirm or discard deliverable bundle candidates stashed during `tool/call` once `tool/result`
+   * settles (closing the first-time single-file `write` timing gap without prose regex scraping).
+   */
+  confirmPendingDeliverableCall(sessionId: string, callId: string, succeeded: boolean): {
+    readonly toolName?: string
+    readonly dirs: readonly string[]
+  } {
+    const pending = this.pendingDeliverableCalls.get(sessionId)
+    const entry = pending?.get(callId)
+    if (entry === undefined) return { dirs: [] }
+    pending?.delete(callId)
+    if (pending?.size === 0) this.pendingDeliverableCalls.delete(sessionId)
+    if (!succeeded) return { dirs: [] }
+    const confirmed = entry.dirs.filter(dir => this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, dir)))
+    if (confirmed.length > 0) this.commitObservedDeliverableDirs(sessionId, confirmed, entry.toolName)
+    return { toolName: entry.toolName, dirs: confirmed }
+  }
+
+  private resolveProvenanceSeatAndMatter(sessionId: string): { readonly seatId?: string; readonly matterId?: string } {
+    const host = this.ctx.cabinetHost
+    const subBinding = host.getSubagentSeatBinding(sessionId)
+    if (subBinding !== undefined) {
+      return { seatId: subBinding.seatId, ...(subBinding.matterId !== undefined ? { matterId: subBinding.matterId } : {}) }
+    }
+    const matter = host.getMatterBySessionId(sessionId)
+    const manifest = host.getManifest()
+    if (matter !== undefined) {
+      const primaryId = resolvePrimarySeat(manifest)?.id
+      return { ...(primaryId !== undefined ? { seatId: primaryId } : {}), matterId: matter.matterId }
+    }
+    const live = this.ctx.get('agents')?.get(SessionId(sessionId))
+    if (live !== undefined) {
+      if (host.classifySessionRole(live) !== 'ephemeral') {
+        return { seatId: host.resolveEffectiveSeat(live).id }
+      }
+      return {}
+    }
+    const matchedSeat = manifest.seats.find(s => s.currentSessionId === sessionId || (s.retiredSessionIds ?? []).includes(sessionId))
+    return matchedSeat !== undefined ? { seatId: matchedSeat.id } : {}
+  }
+
+  private commitObservedDeliverableDirs(sessionId: string, dirs: readonly string[], toolName: string): void {
+    if (toolName === 'verify_deliverable') return
     const known = this.sessionDeliverableDirs.get(sessionId) ?? []
     const next = [...known]
     for (const dir of dirs) if (!next.includes(dir)) next.push(dir)
@@ -378,7 +446,20 @@ export class MatterCoordinator {
       this.sessionDeliverableDirs.set(sessionId, next.slice(-8))
       this.stampDeliverableDirs(sessionId, next)
     }
-    return dirs
+    const host = this.ctx.cabinetHost
+    const { seatId, matterId } = this.resolveProvenanceSeatAndMatter(sessionId)
+    for (const dir of dirs) {
+      try {
+        recordHostDeliverableProvenance(host.dataDir, host.deskDir, dir, {
+          ...(seatId !== undefined ? { seatId } : {}),
+          sessionId,
+          ...(matterId !== undefined ? { matterId } : {}),
+          role: 'author',
+        })
+      } catch (err) {
+        this.log.warn(`deliverable provenance record failed dir=${dir}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
   }
 
   private stampDeliverableDirs(sessionId: string, dirs: readonly string[]): void {

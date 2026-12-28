@@ -173,8 +173,49 @@
   grid-column: 1 / -1;
   display: block;
   max-width: none;
-  line-height: 1.6;
+  line-height: 1.5;
   border-radius: var(--dsw-radius-md, 12px);
+}
+
+.heroEngStrip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+}
+
+.heroEngNote {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.heroEngBtn {
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  corner-shape: round;
+  padding: 1px 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  font-family: var(--dsha-font);
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.heroEngBtn:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.heroEngBtn.pri {
+  border-color: var(--dsha-accent-line);
+  background: var(--dsha-accent-tint);
+  color: var(--dsha-accent);
+  font-weight: 500;
 }
 
 .seatHover {

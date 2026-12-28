@@ -14,6 +14,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { collectDeliverableDirsForToolCall, saveDispatchRecords, type DispatchRecord } from 'cabinet-core'
+import { readHostDeliverableProvenance } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
 import { type BrainHooksHandle } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -424,6 +425,11 @@ describe('dispatch lifecycle invariants', () => {
       callId: 'write-own',
       arguments: JSON.stringify({ file_path: join(env.deskDir, ownDir, 'README.md'), content: 'x' }),
     })
+    emitWithSeq(env.ctx, session.session, 'tool/result', {
+      turn: 1,
+      step: 1,
+      message: { role: 'tool', toolCallId: 'write-own', content: [{ type: 'text', text: 'ok' }], isError: false },
+    })
     expect(env.roster.getDispatches().find(d => d.dispatchId === 'dsp-attribution')?.deliverableDir).toBe(ownDir)
 
     // Matter-level attribution follows the same rule: a read never claims the bundle.
@@ -445,6 +451,137 @@ describe('dispatch lifecycle invariants', () => {
       callId: 'matter-write-own',
       arguments: JSON.stringify({ file_path: join(env.deskDir, ownDir, 'README.md'), content: 'x' }),
     })
+    emitWithSeq(env.ctx, matterAgent.session, 'tool/result', {
+      turn: 1,
+      step: 1,
+      message: { role: 'tool', toolCallId: 'matter-write-own', content: [{ type: 'text', text: 'ok' }], isError: false },
+    })
     expect(env.host.getMatterById(opened.matter.matterId)?.deliverableDirs ?? []).toContain(ownDir)
+  }, 30_000)
+
+  it('captures a first-time single-file write on non-error tool/result and never scrapes prose replies', async () => {
+    const newDir = 'deliverables/2026-12-28-first-write'
+    const failedDir = 'deliverables/2026-12-28-failed-write'
+    const proseDir = 'deliverables/2026-12-01-prose-only'
+    const env = await createControlledRosterEnv({
+      seedDispatches: [{
+        dispatchId: 'dsp-first-write',
+        fromSeatId: 'primary',
+        fromSessionId: 'sess-primary',
+        toSeatId: 'ext',
+        toDisplayName: 'External',
+        title: 'first-write',
+        status: 'running',
+        queuedAt: '2026-12-28T01:00:00.000Z',
+        toSessionId: 'sess-first-write',
+      }],
+    })
+    const session = await env.harness.createAgent({ sessionId: 'sess-first-write' })
+    mkdirSync(join(env.deskDir, proseDir), { recursive: true })
+    writeFileSync(join(env.deskDir, proseDir, 'README.md'), '# Prose\n\n状态：confirmed\n')
+
+    // 1. Brand-new directory absent at tool/call, created before non-error tool/result -> captured.
+    emitWithSeq(env.ctx, session.session, 'tool/call', {
+      name: 'write',
+      callId: 'w-ok',
+      arguments: JSON.stringify({ file_path: join(env.deskDir, newDir, 'README.md'), content: '# New\n' }),
+    })
+    expect(env.roster.getDispatches().find(d => d.dispatchId === 'dsp-first-write')?.deliverableDir).toBeUndefined()
+    mkdirSync(join(env.deskDir, newDir), { recursive: true })
+    writeFileSync(join(env.deskDir, newDir, 'README.md'), '# New\n', 'utf8')
+    emitWithSeq(env.ctx, session.session, 'tool/result', {
+      turn: 1,
+      step: 1,
+      message: { role: 'tool', toolCallId: 'w-ok', content: [{ type: 'text', text: 'ok' }], isError: false },
+    })
+    expect(env.roster.getDispatches().find(d => d.dispatchId === 'dsp-first-write')?.deliverableDir).toBe(newDir)
+
+    // 2. Errored tool/result must NOT record attribution even if files exist.
+    emitWithSeq(env.ctx, session.session, 'tool/call', {
+      name: 'write',
+      callId: 'w-err',
+      arguments: JSON.stringify({ file_path: join(env.deskDir, failedDir, 'README.md'), content: '# Bad\n' }),
+    })
+    mkdirSync(join(env.deskDir, failedDir), { recursive: true })
+    writeFileSync(join(env.deskDir, failedDir, 'README.md'), '# Bad\n', 'utf8')
+    emitWithSeq(env.ctx, session.session, 'tool/result', {
+      turn: 1,
+      step: 2,
+      message: { role: 'tool', toolCallId: 'w-err', content: [{ type: 'text', text: 'boom' }], isError: true },
+    })
+    expect(readHostDeliverableProvenance(env.dataDir, failedDir)).toBeUndefined()
+    const mattersCoord = Reflect.get(env.roster, 'matters') as {
+      observedDeliverableDirs: (sid: string) => readonly string[]
+    }
+    expect(mattersCoord.observedDeliverableDirs('sess-first-write')).not.toContain(failedDir)
+    expect(env.roster.getDispatches().find(d => d.dispatchId === 'dsp-first-write')?.deliverableDir).toBe(newDir)
+
+    // 2b. Pre-existing dirs must NOT be attributed at tool/call or on errored write / verify_deliverable.
+    const existingErrDir = 'deliverables/2026-12-28-existing-err'
+    const existingVerifyDir = 'deliverables/2026-12-28-existing-verify'
+    for (const d of [existingErrDir, existingVerifyDir]) {
+      mkdirSync(join(env.deskDir, d), { recursive: true })
+      writeFileSync(join(env.deskDir, d, 'README.md'), '# Existing\n', 'utf8')
+    }
+    const errSession = await env.harness.createAgent({ sessionId: 'sess-err-existing' })
+    const errRecord: DispatchRecord = {
+      dispatchId: 'dsp-err-existing',
+      fromSeatId: 'primary',
+      fromSessionId: 'sess-primary',
+      toSeatId: 'ext',
+      toDisplayName: 'External',
+      title: 'err-existing',
+      status: 'running',
+      queuedAt: '2026-12-28T01:02:00.000Z',
+      toSessionId: 'sess-err-existing',
+    }
+    const dispatches = Reflect.get(env.roster, 'dispatches') as {
+      dispatches: Map<string, DispatchRecord>
+      settleAsyncDispatch: (id: string, sid: string, reply: string) => void
+    }
+    dispatches.dispatches.set(errRecord.dispatchId, errRecord)
+    emitWithSeq(env.ctx, errSession.session, 'tool/call', {
+      name: 'write',
+      callId: 'we-existing',
+      arguments: JSON.stringify({ file_path: join(env.deskDir, existingErrDir, 'README.md'), content: '# Boom\n' }),
+    })
+    emitWithSeq(env.ctx, errSession.session, 'tool/call', {
+      name: 'verify_deliverable',
+      callId: 'vf-existing',
+      arguments: JSON.stringify({ file_path: join(env.deskDir, existingVerifyDir, 'README.md') }),
+    })
+    expect(readHostDeliverableProvenance(env.dataDir, existingErrDir)).toBeUndefined()
+    expect(readHostDeliverableProvenance(env.dataDir, existingVerifyDir)).toBeUndefined()
+    expect(env.roster.getDispatches().find(d => d.dispatchId === 'dsp-err-existing')?.deliverableDir).toBeUndefined()
+    emitWithSeq(env.ctx, errSession.session, 'tool/result', {
+      turn: 1,
+      step: 1,
+      message: { role: 'tool', toolCallId: 'we-existing', content: [{ type: 'text', text: 'boom' }], isError: true },
+    })
+    emitWithSeq(env.ctx, errSession.session, 'tool/result', {
+      turn: 1,
+      step: 2,
+      message: { role: 'tool', toolCallId: 'vf-existing', content: [{ type: 'text', text: 'failed' }], isError: false },
+    })
+    expect(readHostDeliverableProvenance(env.dataDir, existingErrDir)).toBeUndefined()
+    expect(readHostDeliverableProvenance(env.dataDir, existingVerifyDir)).toBeUndefined()
+    expect(mattersCoord.observedDeliverableDirs('sess-err-existing')).toEqual([])
+    expect(env.roster.getDispatches().find(d => d.dispatchId === 'dsp-err-existing')?.deliverableDir).toBeUndefined()
+
+    // 3. Settling a dispatch whose prose mentions an older deliverable must NOT scrape it.
+    const proseRecord: DispatchRecord = {
+      dispatchId: 'dsp-prose-only',
+      fromSeatId: 'primary',
+      fromSessionId: 'sess-primary',
+      toSeatId: 'ext',
+      toDisplayName: 'External',
+      title: 'prose-only',
+      status: 'running',
+      queuedAt: '2026-12-28T01:05:00.000Z',
+      toSessionId: 'sess-prose-only',
+    }
+    dispatches.dispatches.set(proseRecord.dispatchId, proseRecord)
+    dispatches.settleAsyncDispatch(proseRecord.dispatchId, 'sess-prose-only', `参考旧包 ${proseDir}/README.md`)
+    expect(env.roster.getDispatches().find(d => d.dispatchId === 'dsp-prose-only')?.deliverableDir).toBeUndefined()
   }, 30_000)
 })

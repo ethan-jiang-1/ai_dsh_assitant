@@ -233,6 +233,7 @@ export interface LiveReaderSession {
   verificationRows?: readonly V4ReaderVerifyRow[] | undefined
   verificationTrust?: 'host-recomputed' | 'seat-declared' | undefined
   verificationTrustReason?: string | undefined
+  receiptStale?: boolean | undefined
   scriptLines: readonly V4ReaderScriptLine[]
   scriptTitle?: string | undefined
   sourceLines: readonly V4ReaderSourceLine[]
@@ -316,9 +317,13 @@ export function buildReaderViewProps(
   }))
   const lang = currentProductLang()
   const { authorLabel: author, verifierLabels: verifiers } = session.target
-  const badge = author == null ? undefined : verifiers != null && verifiers.length > 0
+  const verifiedHost = session.verificationTrust === 'host-recomputed'
+  const showStaleVerifier = !verifiedHost && verifiers != null && verifiers.length > 0 && session.receiptStale === true
+  const badge = author == null ? undefined : verifiedHost && verifiers != null && verifiers.length > 0
     ? tr(`${author}起草 · ${verifiers.join('/')}复核 ✓`, `Drafted by ${author} · Verified by ${verifiers.join('/')} ✓`, lang)
-    : tr(`${author}起草`, `Drafted by ${author}`, lang)
+    : showStaleVerifier
+      ? tr(`${author}起草 · 曾由${verifiers.join('/')}复核（正文已变）`, `Drafted by ${author} · Previously checked by ${verifiers.join('/')} (edited)`, lang)
+      : tr(`${author}起草`, `Drafted by ${author}`, lang)
   const verifyRows = session.verificationRows != null && session.verificationRows.length > 0
     ? session.verificationRows
     : buildVerifyRows(session.target)

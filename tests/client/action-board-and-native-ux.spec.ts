@@ -17,7 +17,14 @@ import { waitFor } from '@testing-library/react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { classifyMatterForBoard, createActionBoard, createFooterUtilities, registerActionBoard, type ActionBoardProps } from '../../packages/dsh-smart-assistant/src/client/board/action-board'
-import { CabinetClientStore, type CabinetStateSnapshot, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import {
+  CabinetClientStore,
+  isReliableMatterDispatchDir,
+  scopeDeliverablesForSession,
+  scopeSpecialistDeliverables,
+  type CabinetStateSnapshot,
+  type FetchLike,
+} from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import type { ChatTurnSnapshot } from '../../packages/dsh-smart-assistant/src/client/conversation/matter-cards'
 import type { MatterRecord } from '../../packages/dsh-smart-assistant/src/core/types.ts'
 import { createHomeRedirectPanel, createSafeBrandMark, createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
@@ -28,7 +35,7 @@ import {
 } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
 import {
   archiveMatterWithToast, archiveReadyMattersBatch, archiveTopicWithToast,
-  canOpenDispatchDeliverable, fmtLocalDateTime, lobbyAwaitingTotals, matterDeliverableDirs, matterView,
+  canOpenDispatchDeliverable, fmtLocalDateTime, inboxDispatchLabel, lobbyAwaitingTotals, matterDeliverableDirs, matterView,
 } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
 import { provideOptionalService } from '../../packages/dsh-smart-assistant/src/client/contract/runtime'
 import { safeOpenSession } from '../../packages/dsh-smart-assistant/src/client/contract/navigation'
@@ -1682,6 +1689,105 @@ describe('deliverable rendering gates (BUG-428/436/439)', () => {
     expect(canOpenDispatchDeliverable(state, { deliverableDir: 'deliverables/2026-11-29-rd-transformation-tooling', toSeatId: 'finance' })).toBe(false)
     expect(canOpenDispatchDeliverable(state, { deliverableDir: 'deliverables/2026-12-04-ghost', toSeatId: 'finance' })).toBe(false)
     expect(canOpenDispatchDeliverable(state, { toSeatId: 'finance' })).toBe(false)
+
+    // Co-authored deliverables allow contributing seats to open, while predating mis-stamps are blocked.
+    const coState: CabinetStateSnapshot = {
+      ...state,
+      matters: [{
+        matterId: 'm-new',
+        title: '新专项',
+        sessionId: 'sess-m-new',
+        originSessionId: 'sess-chief',
+        linkedDispatchIds: [],
+        status: 'pending_confirm',
+        createdAt: '2026-12-09T00:00:00.000Z',
+        updatedAt: '2026-12-09T01:00:00.000Z',
+        deliverableDirs: ['deliverables/2026-12-09-joint', 'deliverables/2026-12-09-hub', 'deliverables/2026-12-02-shared'],
+        specialistChildren: { research: 'child-r', finance: 'child-f' },
+      }, {
+        matterId: 'm-old',
+        title: '旧专项',
+        sessionId: 'sess-m-old',
+        originSessionId: 'sess-chief',
+        linkedDispatchIds: [],
+        status: 'archived',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z',
+        deliverableDirs: ['deliverables/2026-12-01-arch', 'deliverables/2026-12-02-shared'],
+        specialistChildren: { research: 'child-r-old' },
+      }],
+      primaryTopicSessionIds: ['sess-topic'],
+      deliverables: [
+        { dir: 'deliverables/2026-12-03-rd-cost-roi', title: 'ROI', files: ['README.md'], updatedAt: '2026-12-03', authorSeatId: 'finance' },
+        { dir: 'deliverables/2026-12-09-joint', title: '联合包', files: ['README.md'], updatedAt: '2026-12-09', authorSeatId: 'finance', authorLabel: '财务与数据官', contributorSeatIds: ['finance', 'research'] },
+        { dir: 'deliverables/2026-12-09-hub', title: '主理人汇编', files: ['README.md'], updatedAt: '2026-12-10', authorSeatId: 'chief', authorLabel: '私人主理人' },
+        { dir: 'deliverables/2026-12-02-shared', title: '跨期共享包', files: ['README.md'], updatedAt: '2026-12-02', authorSeatId: 'research' },
+        { dir: 'deliverables/2026-12-01-arch', title: '归档包', files: ['README.md'], updatedAt: '2026-12-01' },
+        { dir: 'deliverables/2026-12-11-topic', title: '话题直产', files: ['README.md'], updatedAt: '2026-12-11', sourceSessionIds: ['sess-topic'] },
+      ],
+      manifest: {
+        schemaVersion: 1,
+        revision: 1,
+        seats: [
+          { id: 'chief', displayName: '私人主理人', roleSummary: '主控', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: ['research', 'finance'], authorizedDirs: [], skills: [], badge: '首', color: '#2563eb' },
+          { id: 'research', displayName: '调研与情报官', roleSummary: '调研', preset: 'cabinet-external', clearance: 'internal', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '研', color: '#059669' },
+          { id: 'finance', displayName: '财务与数据官', roleSummary: '财务', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#d97706' },
+        ],
+      },
+      routines: [],
+    }
+    expect(canOpenDispatchDeliverable(coState, { deliverableDir: 'deliverables/2026-12-09-joint', toSeatId: 'research', matterId: 'm-new' })).toBe(true)
+    expect(canOpenDispatchDeliverable(coState, { deliverableDir: 'deliverables/2026-12-03-rd-cost-roi', toSeatId: 'finance', matterId: 'm-new' })).toBe(false)
+    const scoped = scopeSpecialistDeliverables(coState, { id: 'research' })
+    expect(scoped.active.map(e => [e.item.dir, e.relation])).toEqual([
+      ['deliverables/2026-12-09-joint', 'direct'],
+      ['deliverables/2026-12-02-shared', 'direct'],
+      ['deliverables/2026-12-09-hub', 'collab'],
+    ])
+    expect(scoped.archived.map(e => e.item.dir)).toEqual(['deliverables/2026-12-01-arch'])
+    expect(scopeDeliverablesForSession(coState, 'sess-topic').map(d => d.dir)).toEqual(['deliverables/2026-12-11-topic'])
+
+    // UTC +1 calendar day grace matches matter-coordinator dirOwners (27h earlier on 12-08 allowed for 12-09T03:00Z, 12-07 rejected).
+    const tzMatter = { createdAt: '2026-12-09T03:00:00.000Z', deliverableDirs: [] }
+    expect(isReliableMatterDispatchDir('deliverables/2026-12-08-tz-ok', { matterId: 'm-tz' }, tzMatter)).toBe(true)
+    expect(isReliableMatterDispatchDir('deliverables/2026-12-07-too-old', { matterId: 'm-tz' }, tzMatter)).toBe(false)
+
+    // Error-only dispatch does not engage a specialist without a canonical child or deliverable.
+    const errOnlyState: CabinetStateSnapshot = {
+      ...coState,
+      matters: [{
+        matterId: 'm-err-only',
+        title: '失败派单事项',
+        sessionId: 'sess-m-err-only',
+        originSessionId: 'sess-chief',
+        linkedDispatchIds: ['d-err'],
+        status: 'active',
+        createdAt: '2026-12-12T00:00:00.000Z',
+        updatedAt: '2026-12-12T00:00:00.000Z',
+        deliverableDirs: [],
+      }],
+      recentDispatches: [{
+        dispatchId: 'd-err',
+        fromSeatId: 'chief',
+        fromSessionId: 'sess-chief',
+        toSeatId: 'finance',
+        toDisplayName: '财务与数据官',
+        title: 'err',
+        status: 'error',
+        matterId: 'm-err-only',
+        queuedAt: '2026-12-12T00:00:00.000Z',
+      }],
+    }
+    expect(buildRoleEngagements(errOnlyState, 'finance', undefined, {}, new Set())).toEqual([])
+
+    expect(inboxDispatchLabel(coState, 'zh')).toBe('交给主理人拆解')
+    expect(inboxDispatchLabel(coState, 'en')).toBe('Analyze')
+    const finRoutineState = {
+      ...coState,
+      routines: [{ id: 'inbox-finance-check', title: '核验', trigger: 'desk-inbox' as const, triggerLabel: '收件箱新文件', seatId: 'finance', prompt: 'p', enabled: true }],
+    }
+    expect(inboxDispatchLabel(finRoutineState, 'zh')).toBe('按例行交「财务与数据官」')
+    expect(inboxDispatchLabel(finRoutineState, 'en')).toBe('Route to 财务与数据官')
   })
 })
 

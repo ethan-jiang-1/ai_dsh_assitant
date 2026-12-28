@@ -16,13 +16,16 @@ import {
   enqueueConflict,
   loadCabinetManifest,
   loadConflicts,
+  loadDispatchRecords,
   saveConflicts,
+  saveDispatchRecords,
   saveMemoryProposals,
   saveRoutines,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { installGrowthCoordinator } from '../../packages/dsh-smart-assistant/src/host/growth-coordinator'
 import { recordHostVerificationReceipt } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes'
+import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-and-seat'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service'
 
@@ -666,13 +669,32 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const dispatched = await h.call('/api/cabinet.inbox', 'POST', { id: arrivals[0]!.id, action: 'dispatch' })
       expect(dispatched.status).toBe(200)
       expect(dispatched.json.relativePath).toBe('inbox/q4-ledger.csv')
-      // BUG-317: routes through the matching enabled inbox routine seat (finance) and records running history
-      expect(dispatched.json.seatId).toBe('finance')
-      const dispatchedSid = dispatched.json.sessionId as string
-      expect(dispatchedSid).toBeTruthy()
-      expect((h.followupsBySession.get(dispatchedSid) ?? []).length).toBe(1)
-      expect((dispatched.json.routine as { lastStatus?: string } | undefined)?.lastStatus).toBe('running')
+      // Fresh installs keep desk-inbox routines disabled, so default dispatch routes to primary (chief).
+      expect(dispatched.json.seatId).toBe('chief')
+      const chiefDispatchedSid = dispatched.json.sessionId as string
+      expect(chiefDispatchedSid).toBeTruthy()
+      expect((h.followupsBySession.get(chiefDispatchedSid) ?? []).length).toBe(1)
       expect((dispatched.json.inboxArrivals as unknown[]).length).toBe(0)
+
+      // Explicitly enabling inbox-finance-check restores BUG-317 routing to finance and records running history.
+      const enableInbox = await h.call('/api/cabinet.routine', 'POST', { action: 'toggle', id: 'inbox-finance-check', enabled: true })
+      expect(enableInbox.status).toBe(200)
+      writeFileSync(join(h.deskDir, 'inbox', 'q4-budget.csv'), 'item,amount\ncost,1200\n', 'utf8')
+      await vi.waitFor(async () => {
+        const probe = await h.call('/api/cabinet.state')
+        const probeArrivals = probe.json.inboxArrivals as Array<{ fileName: string }>
+        expect(probeArrivals.some(a => a.fileName === 'q4-budget.csv')).toBe(true)
+      }, { timeout: 3_000 })
+      const stFin = await h.call('/api/cabinet.state')
+      const budgetArrival = (stFin.json.inboxArrivals as Array<{ id: string; fileName: string }>).find(a => a.fileName === 'q4-budget.csv')!
+      const finDispatched = await h.call('/api/cabinet.inbox', 'POST', { id: budgetArrival.id, action: 'dispatch' })
+      expect(finDispatched.status).toBe(200)
+      expect(finDispatched.json.seatId).toBe('finance')
+      const finDispatchedSid = finDispatched.json.sessionId as string
+      expect(finDispatchedSid).toBeTruthy()
+      expect((h.followupsBySession.get(finDispatchedSid) ?? []).length).toBe(1)
+      expect((finDispatched.json.routine as { lastStatus?: string } | undefined)?.lastStatus).toBe('running')
+      expect((finDispatched.json.inboxArrivals as unknown[]).length).toBe(0)
 
       // Relocate deskDir rebinds inbox watcher cleanly to new desk's inbox/
       const newDesk = join(h.root, 'desk-inbox-v2')
@@ -2157,6 +2179,42 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(readFileSync(telPath, 'utf8')).toBe('{corrupt-telemetry')
     } finally {
       growth.dispose()
+      await h.cleanup()
+    }
+  })
+
+  it('returns more than 10 dispatches from /api/cabinet.state without -10 truncation', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const records = Array.from({ length: 12 }, (_, i) => ({
+        dispatchId: `dsp-cap-${String(i).padStart(2, '0')}`,
+        fromSeatId: 'chief',
+        fromSessionId: 'sess-chief',
+        toSeatId: 'finance',
+        toDisplayName: '财务与数据官',
+        title: `派单-${String(i)}`,
+        status: 'done' as const,
+        queuedAt: `2026-12-28T00:${String(i).padStart(2, '0')}:00.000Z`,
+      }))
+      saveDispatchRecords(h.dataDir, records)
+      const loaded = loadDispatchRecords(h.dataDir)
+      expect(loaded.kind).toBe('ok')
+      const persisted = loaded.kind === 'ok' ? loaded.value : []
+      const res = await handleGetState(h.ctx, h.host, {
+        scanInboxNow: () => {},
+        reconcileActiveMatters: () => 0,
+        getActiveDispatches: () => [],
+        getDispatches: () => persisted,
+        getInboxArrivals: () => [],
+        getIgnoredInboxFiles: () => [],
+        getReconcileError: () => undefined,
+        getRoutines: () => [],
+      })
+      const json = await res.json() as { recentDispatches?: Array<{ dispatchId: string }> }
+      expect(json.recentDispatches).toHaveLength(12)
+      expect(json.recentDispatches?.[0]?.dispatchId).toBe('dsp-cap-11')
+      expect(json.recentDispatches?.[11]?.dispatchId).toBe('dsp-cap-00')
+    } finally {
       await h.cleanup()
     }
   })

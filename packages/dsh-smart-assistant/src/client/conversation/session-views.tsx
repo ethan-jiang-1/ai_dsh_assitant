@@ -3,12 +3,13 @@ import type { SeatSpec } from '../../core/types.ts'
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
   findPrimarySeat, projectSchedulesState, scopeDeliverablesForSession, scopeSessionContext,
-  useCabinetState, type CabinetClientStore,
+  scopeSpecialistDeliverables, useCabinetState, type CabinetClientStore, type SpecialistScopedDeliverable,
 } from '../contract/api'
 import {
   CommitmentLedgerSection, archiveMatterWithToast, clearanceLabel, deliverableOrFallback, flattenSchedules,
-  fmtScheduleAt, injectSlots, matterDeliverableDirs, matterView, renderDeliverableCard, renderDispatchActions,
-  renderMatterPendingBlock, seatBadge, seatInk, tierBadge, tierLabel,
+  fmtScheduleAt, inboxDispatchLabel, injectSlots, matterDeliverableDirs, matterView,
+  notifyInboxDispatched, renderDeliverableCard, renderDispatchActions, renderMatterPendingBlock,
+  renderSpecialistDeliverableCard, seatBadge, seatInk, tierBadge, tierLabel,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, tr, useT } from '../contract/i18n'
@@ -37,7 +38,9 @@ const BOUNDARY_SUMMARY: Readonly<Record<string, readonly [zh: string, en: string
 
 const plainBoundarySummary = (seat: SeatSpec, lang: 'zh' | 'en'): string => {
   const pair = BOUNDARY_SUMMARY[seat.preset]
-    ?? (['综合协调档：可维护长期记忆与日程，并按需单跳请托后台隔离专席并行处理重活。', 'General coordination tier: manages long-term memory and schedules, and delegates heavy work single-hop to isolated specialists.'] as const)
+    ?? (seat.canDispatch
+      ? (['综合协调档：可维护长期记忆与日程，并按需单跳请托后台隔离专席并行处理重活。', 'General coordination tier: manages long-term memory and schedules, and delegates heavy work single-hop to isolated specialists.'] as const)
+      : (['综合辅助专席：可读写干净工作台、管理承诺与日程，不跨席委派任务。', 'Dedicated assistant seat: works on the clean desk, commitments, and schedules without cross-seat delegation.'] as const))
   return tr(pair[0], pair[1], lang)
 }
 
@@ -88,6 +91,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     const [busy, lock] = useBusyLock()
     const [err, setErr] = useState<string>()
     const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
+    const [showArchivedDelivs, setShowArchivedDelivs] = useState(false)
 
     const refreshCommitments = useCallback((isMounted: () => boolean = () => true): void => {
       void store.readFile('shared/commitments.md').then((r) => {
@@ -108,7 +112,12 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived')
     const arrivals = isLobbyMain ? (state.inboxArrivals ?? []) : []
     const boardDelivDirs = isLobbyMain ? new Set(activeMatters.flatMap(m => matterDeliverableDirs(state, m))) : undefined
-    const deliverables = scopeDeliverablesForSession(state, activeSid, boardDelivDirs)
+    const specialistScoped = specialistSeat != null ? scopeSpecialistDeliverables(state, specialistSeat, activeSid) : undefined
+    const deliverables = specialistScoped != null
+      ? specialistScoped.active.map(e => e.item)
+      : scopeDeliverablesForSession(state, activeSid, boardDelivDirs)
+    const archivedDelivEntries = specialistScoped?.archived ?? []
+    const totalDeliverableCount = deliverables.length + archivedDelivEntries.length
     const schedules = isLobbyMain ? flattenSchedules(state) : specialistSeat != null
       ? (state.schedulesBySeat[specialistSeat.id] ?? [])
         .map(s => ({ ...s, seatId: specialistSeat.id, seatName: specialistSeat.displayName }))
@@ -139,6 +148,25 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
       const sid = activeSid ?? currentMatter?.sessionId
       if (sid != null) openDeliverableInReader(ctx, sid, { dir, title, ...(authorLabel ? { authorLabel } : {}) })
     }
+    const renderScopedCard = (entry: SpecialistScopedDeliverable): ReactElement =>
+      renderSpecialistDeliverableCard(entry, {
+        specialistSeatId: specialistSeat?.id ?? '',
+        testId: `dsha-view-deliv-${entry.item.dir}`,
+        goldenTestId: `dsha-view-golden-${entry.item.dir}`,
+        goldenActive: goldenDirs.has(entry.item.dir),
+        busy,
+        disabled: activeSid == null,
+        lang,
+        onOpen: () => { openDeliverable(entry.item.dir, entry.item.title, entry.item.authorLabel) },
+        onToggleGolden: (seatId) => {
+          run(store.growthOp({
+            action: 'toggle-golden',
+            dir: entry.item.dir,
+            title: entry.item.title,
+            ...(seatId ? { seatId } : {}),
+          }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }))
+        },
+      })
     const renderDelivGrid = (
       items: readonly ReturnType<typeof deliverableOrFallback>[],
       testIdFn: (dir: string) => string,
@@ -156,11 +184,12 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
               busy,
               testId: `dsha-view-golden-${item.dir}`,
               onToggle: () => {
+                const goldenSeatId = item.authorSeatId ?? item.contributorSeatIds?.[0]
                 run(store.growthOp({
                   action: 'toggle-golden',
                   dir: item.dir,
                   title: item.title,
-                  ...(item.authorSeatId ? { seatId: item.authorSeatId } : {}),
+                  ...(goldenSeatId ? { seatId: goldenSeatId } : {}),
                 }).then(() => { toastOk(t('已更新范例标记', 'Updated golden marker')) }))
               },
             },
@@ -394,7 +423,9 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
             row([
               <span key="fn">{`📥 ${a.fileName}`}</span>,
               row([
-                rBtn(t('交给主理人拆解', 'Analyze'), () => { run(store.inboxOp(a.id, 'dispatch')) }, { key: 'analyze', pri: true, disabled: busy }),
+                rBtn(inboxDispatchLabel(state, lang), () => {
+                  run(store.inboxOp(a.id, 'dispatch').then((res) => { notifyInboxDispatched(ctx, state, res, activeSid, lang) }))
+                }, { key: 'analyze', pri: true, disabled: busy }),
                 rBtn(t('忽略', 'Dismiss'), () => { run(store.inboxOp(a.id, 'dismiss')) }, { key: 'dismiss', disabled: busy }),
               ], { key: 'acts' }),
             ], { key: a.id, style: { justifyContent: 'space-between' } }))),
@@ -409,12 +440,41 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
           ]),
         ) : mvCard(
           'dsha-view-deliverables',
-          <strong>{t(`成果与正式文档（${deliverables.length}）`, `Deliverables (${deliverables.length})`)}</strong>,
-          !deliverables.length
+          <strong>{t(`成果与正式文档（${totalDeliverableCount}）`, `Deliverables (${totalDeliverableCount})`)}</strong>,
+          !totalDeliverableCount
             ? muted(currentMatter != null
               ? t('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.')
               : t('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.'))
-            : renderDelivGrid(deliverables, dir => `dsha-view-deliv-${dir}`),
+            : specialistScoped != null ? (
+              <>
+                {specialistScoped.active.length > 0 ? (
+                  <div className={sharedStyles.fileGrid} data-dsha-file-grid="1">
+                    {specialistScoped.active.map(renderScopedCard)}
+                  </div>
+                ) : muted(t('当前在办事项暂无成果；下方可展开查看已归档事项成果。', 'No deliverables from active matters yet; expand below for archived outputs.'))}
+                {archivedDelivEntries.length > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.heroEngBtn}
+                      data-testid="dsha-view-archived-delivs-toggle"
+                      aria-expanded={showArchivedDelivs}
+                      onClick={() => { setShowArchivedDelivs(prev => !prev) }}
+                    >
+                      {t(
+                        `${showArchivedDelivs ? '▾' : '▸'} 已归档事项成果（${archivedDelivEntries.length}）`,
+                        `${showArchivedDelivs ? '▾' : '▸'} Archived matter deliverables (${archivedDelivEntries.length})`,
+                      )}
+                    </button>
+                    {showArchivedDelivs ? (
+                      <div className={sharedStyles.fileGrid} data-dsha-file-grid="1">
+                        {archivedDelivEntries.map(renderScopedCard)}
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+              </>
+            ) : renderDelivGrid(deliverables, dir => `dsha-view-deliv-${dir}`),
         )}
         {showCommitmentsCard ? mvCard(
           'dsha-view-commitments',

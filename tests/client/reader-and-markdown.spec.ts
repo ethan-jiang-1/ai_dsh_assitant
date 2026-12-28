@@ -95,6 +95,41 @@ describe('salvaged client primitives', () => {
       { onSelectFact: () => {} },
     )
     expect(props.attributionBadge).toContain('财务顾问')
+    const verifiedCoAuthor = buildReaderViewProps({
+      target: { title: '联合核验', dir: 'deliverables/2026-12-28-co', authorLabel: '调研与情报官', verifierLabels: ['私人主理人'] },
+      verificationTrust: 'host-recomputed',
+      verificationRows: [{ label: '合计', value: '100', ok: true }],
+      scriptLines: [], sourceLines: [],
+    }, { onSelectFact: () => {} })
+    expect(verifiedCoAuthor.attributionBadge).toBe('调研与情报官起草 · 私人主理人复核 ✓')
+    const editedAfterVerify = buildReaderViewProps({
+      target: { title: '联合核验', dir: 'deliverables/2026-12-28-co', authorLabel: '调研与情报官', verifierLabels: ['私人主理人'] },
+      receiptStale: true,
+      verificationRows: [],
+      scriptLines: [], sourceLines: [],
+    }, { onSelectFact: () => {} })
+    expect(editedAfterVerify.attributionBadge).toContain('正文已变')
+    expect(editedAfterVerify.attributionBadge).not.toContain('✓')
+    const omittedStaleFlag = buildReaderViewProps({
+      target: { title: '未标陈旧', dir: 'deliverables/2026-12-28-omit', authorLabel: '调研与情报官', verifierLabels: ['私人主理人'] },
+      verificationRows: [],
+      scriptLines: [], sourceLines: [],
+    }, { onSelectFact: () => {} })
+    expect(omittedStaleFlag.attributionBadge).toBe('调研与情报官起草')
+    const selfVerifiedStale = buildReaderViewProps({
+      target: { title: '自核已改', dir: 'deliverables/2026-12-28-self', authorLabel: '私人主理人', verifierLabels: ['私人主理人'] },
+      receiptStale: true,
+      verificationRows: [],
+      scriptLines: [], sourceLines: [],
+    }, { onSelectFact: () => {} })
+    expect(selfVerifiedStale.attributionBadge).toBe('私人主理人起草 · 曾由私人主理人复核（正文已变）')
+    const qualitativeNotStale = buildReaderViewProps({
+      target: { title: '定性报告', dir: 'deliverables/2026-12-28-qual', authorLabel: '调研与情报官', verifierLabels: ['私人主理人'] },
+      receiptStale: false,
+      verificationRows: [],
+      scriptLines: [], sourceLines: [],
+    }, { onSelectFact: () => {} })
+    expect(qualitativeNotStale.attributionBadge).toBe('调研与情报官起草')
     expect(props.verificationRows[0]?.label).toBe('net')
     // BUG-116: nothing host-checked here — the fallback rows carry no green tick.
     expect(buildVerifyRows({
