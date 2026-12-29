@@ -77,6 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
+| [261229-what-and-eval-round4-root-causes](261229-what-and-eval-round4-root-causes/README.md) | 1,121 缺陷卡后的深层根因与 What & Eval 第 4 轮结构根治 | [261229-what-and-eval-round4-root-remediation.md](../issues/261229-what-and-eval-round4-root-remediation.md) | 5 份（去重取证 / 架构硬功夫 / 反馈环与假桩 / AI 评测范式 / Wave A-E 蓝图） |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

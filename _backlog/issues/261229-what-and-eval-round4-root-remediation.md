@@ -1,0 +1,128 @@
+---
+status: 待落地
+opened: 2026-12-29
+---
+
+# 收口：What & Eval 第 4 轮结构根治（Wave A–E Goal 宪章）
+
+> 立卡：2026-12-29 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+
+**说明**：本卡由 5 份一手取证研究晋升而来，**卡本身不授予实施权限**；请主人拍板下方 4 项设计树 Frontier 决定后，再通过 `/goal` 驱动 Wave A–E 落地。
+
+## 设计树 Frontier 待拍板项（`/goal` 开工前确认）
+
+| 编号 | 待拍板问题 | 推荐默认值（答「全按推荐」即可开跑） |
+|---|---|---|
+| **Q1** | 是否对 `role === 'lobby'` 物理隐藏 `cabinet_ask`（保留 `topic` 与 `matter` 派单权）？ | **推荐：是**（对标 `matter` 已隐藏 `cabinet_open_matter`，把 `AB-7` 升维为 L1 不变量） |
+| **Q2** | 是否将 `pins.prompt_sha` 改为模型可见产物确定性内容哈希，并支持 `--clause`/`--suite` 分级 live 门禁？ | **推荐：是**（消除 48 文件手工表假失鲜与 `ba426b4` 故意保留坏描述的逆向激励；发版/跨簇仍跑全量 `50×3`） |
+| **Q3** | 是否淘汰 `checks/eval/` 的 `engine: sdk` 重复评测轨道，10 例统一至真契约 `cabinet-host` 栈？ | **推荐：是**（净删 `SDK_ROOT_PLANE_DISABLED_IDS` 影子表；SDK 组合装配留 `tests/composition/` 1 条确定性测试） |
+| **Q4** | Wave C 纯状态核抽离是否严格限定为 `dispatch-coordinator` / `matter-coordinator` / `seat-lifecycle` 三座缺陷工厂？ | **推荐：是**（严守 Deletion Test，不动高内聚真深模块 `dream-coordinator` / `ifc-hooks` / `memory-write-facade`） |
+
+> 拍板记录（2026-12-29）：主人已确认 Q1–Q4 全部按推荐执行，并以 `/goal` 授权按 Wave A–E 推进落地。
+
+## 外部结果三要素
+
+- **触发**：在 Round 1–3 已落地基础文档、`core` 8 域入口、`KeyedSerialQueue` + `writeJsonCas`、`agent-behavior.md`（`AB-1..AB-28`）与 `50×3` live 过线后，全仓累计达 1,121 张缺陷卡，2026-12-23 棘轮后新增 108 张中 `M8`（33.3%）、`M9`（25.0%）、`M1`（24.1%）、`M12`（16.7%）逆势居高甚至占比翻倍；同时 `pnpm tdd` 实测 `host` 52.65s / `client` >40s，且 `verify-deliverable-tool.ts:199` 仍残留已被 `ba426b4` 否决的现网提示词谎言。
+- **用户得到**：开发反馈环恢复至亚 6 秒（先建必红再写码）；19 条前后端路由与 5 大高频面板在编译期与运行期消除漂移与竞态；3 座高 churn 宿主协调器可由纯核状态机毫秒级穷举边界；AI 评测不再因 48 文件 git SHA 惩罚修错提示词，并覆盖真实多席位闭环、工具错恢与人工抽验工具。
+- **完成条件**：下方 `## 切片台账` 11 片全部落地且有实测证据，`## 验收标准` 全部二元判据转绿，完成双轴审查 + 高危 4-Shot 复核、`pnpm check` / `pnpm check:ci` 绿灯，并按收口即归档迁入 `_backlog/_archive/settled_issues/`。
+
+## What 契约（`Current -> Desired` + 失败路径）
+
+1. **Wave A · 快尺与止血**
+   - `Current`：`pnpm tdd` 实测 `core` 6.17s / `host` 52.65s / `client` >40s；`verify-deliverable-tool.ts:199` 仍宣称 `## 事实与依据` 计入 evidence heading；`dispatch-coordinator.ts:980-982` 在 LLM 可见 `render()` 强塞无工具消费的 `dispatchId=dsp-...`；`checks/eval/lib/harness-adapter.ts:830-831` 残留假顶层 `agentPreset` 且缺 `projections.values.agentPreset` / 冷唤醒 / 3 道 base guards。
+   - `Desired`：`pnpm tdd` 具备 `core-fast` / `client-fast` / `host-fast` 三档快道（消费已构建 `vendor/dsh` `lib/`，缺产物自动明确提示或回退 `full`）；`verify_deliverable` 描述与 `headings.ts` 现态一致；`cabinet_ask` `render()` 隐藏内部 `dispatchId`（保留结构化返回值给 UI/审计）；eval 与 host 共享同一真契约 harness 辅助层，零假顶层 `agentPreset`。
+   - `失败路径`：若 `vendor/dsh` 产物缺失或过期，`host-fast` 绝不静默假绿，须显式报错指引 `prepare.sh` 或回退 `full`。
+
+2. **Wave B · 端到端契约与客户端并发**
+   - `Current`：18/19 条 `/api/cabinet.*` 路由无端到端共享类型，`CabinetClientStore` 保留 10 处 `Record<string, unknown>` / 强转隧道；客户端 53 处 `useEffect` / 34 处异步 `store.*` 调用仅 12 处零散防竞态保护。
+   - `Desired`：19/19 条 `/api/cabinet.*` 端点受单一 browser-safe 共享判别联合 contract 约束（Request / Response / ErrorCode），宿主与客户端编译期互锁，消除全部 `Record<string, unknown>` 隧道；`src/client/contract/` 提供 `useVersionedAsync`（单调 seq + `AbortController` + unmount guard + 独立本地错误槽）与 `useKeyedSingleFlight` 并迁清 5 大高频面板。
+   - `失败路径`：乱序响应（先发后至）、组件卸载后 resolve、双击同按钮与子面板请求失败，均不得覆盖新状态、触发卸载写状态、抵消操作或污染看板全局错误槽。
+
+3. **Wave C · 高频缺陷工厂纯核下沉与 `core` 导出收缩**
+   - `Current`：`src/host/` 8 个文件 `>1,100` 行、散落 50 处可变 `Map`/`Set`/`KeyedSerialQueue`；`src/core/` 总导出 526 个（119 个仅测试消费，30 个外部零消费）；`adversarial-input-corpus.ts` 仅 1 个消费者。
+   - `Desired`：仅将 `dispatch-coordinator` / `matter-coordinator` / `seat-lifecycle` 三座缺陷工厂的纯状态转移与事务回滚计划下沉 `src/core/`（宿主退回薄 I/O 适配壳）；清零 30 个零消费导出，按 *Replace, Don't Layer* 压降 test-only 导出 ≥50%；`adversarial-input-corpus.ts` 扩展至 ≥4 个真实消费者。
+   - `失败路径`：持久化写入失败、取消信号、二次重入、重启恢复或并发冲突时，内存状态与磁盘副作用必须回滚/收口至一致终态（不得出现先改内存后落盘失败不回滚）。
+
+4. **Wave D · AI 质量范式升级**
+   - `Current`：`EVAL_PROMPT_WATCH_PATHS` 绑 48 个路径的 git SHA；10/50 用例滞留 `engine: sdk`；48/50 单轮且缺多席位端到端闭环、工具错恢与 `agent-behavior.md` §十 3 处缺口；无 `pnpm eval:sample` 抽验工具；Track C 消融未跑。
+   - `Desired`：按 Q1–Q3 拍板执行——`role === 'lobby'` 物理隐藏 `cabinet_ask`（如 Q1 批）；`pins.prompt_sha` 改为模型可见产物确定性内容哈希并支持 `--clause`/`--suite` 分级 live（如 Q2 批）；淘汰 `engine: sdk` 重复轨并补齐 5 类真实端到端/错恢/§十缺口用例（如 Q3 批）；落地只读 `pnpm eval:sample` 渲染 `*.transcripts.jsonl` 抽验骨架；具备 API Key 时实跑 Track C 6 例 `--repeat 10 --gate-mode non-inferiority`，缺 Key 则显式标 `BLOCKED` 并交付一键可跑命令，**严禁未消融删提示词**。
+   - `失败路径`：内容哈希漏算任一模型可见模板、或 `eval:sample` 遇缺失报告文件时必须显式报错退出，绝不静默输出空通过。
+
+5. **Wave E · 双轴审查、全量验证与收口归档**
+   - `Desired`：完成全局 `code-review` fresh-context Spec × Standards 双轴并行审查 + 高危面 `commit-adversarial-review` 4 枪证伪；更新受影响 `docs/` 现态（仅事实、零决策理由）与必要的 `_backlog/triggers.md` / `notes/`；`pnpm check` 与 `pnpm check:ci` 真绿后，将本卡与对应研究题目录同变更归档。
+
+## 公开 Schema 与硬不变量
+
+- **不碰 `vendor/dsh/`**：零修改、零补丁、零切分支。
+- **不新增 Gate 1–4 / 13–16 词法门禁**：遵守 [`docs/policy.md`](../../docs/policy.md) §二.5 冻结规则。
+- **端到端单一事实源**：19 条 `/api/cabinet.*` 端点契约住 `src/shared/`（零 Node / 零 `@deepseek-ai/*` 导入），宿主与客户端严禁另抄第二份请求/响应接口。
+- **零假绿与诚实阻塞**：非 `live` 车道 `skipped > 0` 即红；缺 LLM Key 时 `--mode live` 与 Track C 一律显式报 `BLOCKED` + 一键命令，严禁用 `--mode replay` 或橡皮图章刷 pin 冒充模型验收。
+- **反退步护栏**：保留全部 `(BUG-NNN)` 源码溯源注释与 `fail-open-ok` 到期机制；不引入重型外部包、行覆盖率 KPI、测试 `retry` 或 VLM PR 阻断门。
+
+## 预约定测试 Seam（附权衡）
+
+| 范围 | 公开 Seam | 权衡（抓什么 / 漏什么 / 耗时） |
+|---|---|---|
+| Wave A | `pnpm tdd` CLI + `verify_deliverable` + 共享真契约 harness | 抓快道回退、假顶层字段、工具描述矛盾；不证真模型语义；core/client `<4s`、host `<6s` |
+| Wave B | 19 路由共享 contract + `CabinetClientStore` + 乱序 Promise 组件测试 | 抓跨端字段/错误码漂移、乱序覆盖、卸载写状态与局部错误外溢；不证真浏览器 CSS 布局；`<4s` |
+| Wave C | `src/core/{roster,ifc,...}/index.ts` 状态核纯函数 + `RealCabinetHarness` / `bootRealWebStack` | 抓并发/取消/回滚/重启与公开面泄漏；不证外部网络；纯核 `<2s`、真栈 `~10s` |
+| Wave D | `checks/eval/run.ts` + 内容哈希 + `pnpm eval:sample` + `--mode live` | 抓提示词真实漂移、端到端闭环与错恢；回放不证模型语义；回放秒级、live 按条款分级 |
+| Wave E | 双轴 `code-review` + `commit-adversarial-review` 4 枪 + `pnpm check` / `pnpm check:ci` | 抓规格遗漏、坏味道、安全/并发回归与收口漏项；不证长期业务价值 |
+
+## 切片台账
+
+| 片 | Wave | 内容 | 前置阻塞边 | 状态 | 证据 |
+|---|---|---|---|---|---|
+| `S-A1` | A | `pnpm tdd` 新增 `client-fast` 与 `host-fast`（消费已构建 `vendor/dsh` `lib/`）并优化 `core-fast` 启动 | — | 待推进 | — |
+| `S-A2` | A | 修复 `verify-deliverable-tool.ts:199` 现网谎言 + 移除 `cabinet_ask` `render()` 中 `dispatchId=` 诱饵 + 统一 eval/host 同源真契约桩（清除假顶层 `agentPreset` 与补 3 道 base guards） | — | 待推进 | — |
+| `S-B1` | B | 新建 `src/shared/cabinet-routes-contract.ts` 覆盖 19/19 路由，宿主与 `CabinetClientStore` 全量接线消除 `Record<string, unknown>` 隧道 | `S-A1` | 待推进 | — |
+| `S-B2` | B | `src/client/contract/` 新增 `useVersionedAsync` + `useKeyedSingleFlight`，迁清 5 大高频面板并补乱序 Promise 套件 | `S-A1` | 待推进 | — |
+| `S-C1` | C | 抽离 `dispatch-coordinator` / `matter-coordinator` / `seat-lifecycle` 三座缺陷工厂纯状态核进 `src/core/`，宿主退回薄 I/O 适配壳（严守 Deletion Test） | `S-A1`, `S-A2`, Q4 | 待推进 | — |
+| `S-C2` | C | `src/core/` 清零 30 个零消费导出、按 Replace-Don't-Layer 压降 test-only 导出 ≥50%，并将 `adversarial-input-corpus.ts` 扩至 ≥4 个真实消费者 | `S-C1` | 待推进 | — |
+| `S-D1` | D | 按 Q1 对 `role === 'lobby'` 物理隐藏 `cabinet_ask`（保留 `topic`/`matter`）并同步 prompt-snapshots 与单测 | `S-A2`, Q1 | 待推进 | — |
+| `S-D2` | D | 按 Q2 将 `pins.prompt_sha` 改为模型可见产物确定性内容哈希并支持 `--clause`/`--suite` 分级 live 回归 | `S-A2`, Q2 | 待推进 | — |
+| `S-D3` | D | 按 Q3 淘汰 `engine: sdk` 重复评测轨（10 例迁 `cabinet-host`），并补齐 5 类高杠杆用例（多席位全闭环 / `AB-3` README+`present` / `AB-14` 含糊冲突冻结 / `AB-15` `sourceQuote`+`synthesis` / 工具错恢） | `S-A2`, `S-D2`, Q3 | 待推进 | — |
+| `S-D4` | D | 新增只读 `pnpm eval:sample`（从 `*.transcripts.jsonl` 渲染 5 分钟人工抽验卡片），并在有 Key 时实跑 Track C 非劣效消融（无 Key 显式标 `BLOCKED`） | `S-D2`, `S-D3` | 待推进 | — |
+| `S-E1` | E | Fresh-context Spec × Standards 双轴审查 + 高危面 4-Shot 复核 + `pnpm check` & `pnpm check:ci` 全绿 + 同步 `docs/` & 归档本卡与研究题 | `S-B1`, `S-B2`, `S-C2`, `S-D1`, `S-D4` | 待推进 | — |
+
+## 验收标准
+
+- [ ] `pnpm tdd` 实测单文件墙钟：`core` `≤3s`、`client-fast` `≤4s`、`host-fast` `≤6s`（记录实跑命令与输出）。
+- [ ] `verify-deliverable-tool.ts` 不再宣称 `## 事实与依据` 计入 evidence heading；`cabinet_ask` LLM 可见 `render()` 不含 `dispatchId=`；`checks/eval/lib/harness-adapter.ts` 零假顶层 `agentPreset` 且挂载 3 道 DSH base guards。
+- [ ] 19/19 条 `/api/cabinet.*` 路由端到端共享判别联合 contract 接线完成；`CabinetClientStore` 公开 API 中 `Record<string, unknown>` 隧道降为 `0`；`pnpm typecheck` 负控验证任一端改名字段即编译报红。
+- [ ] 5 大高频客户端面板（`memory-hub-panel`、`dream-tab`、`reader-tab`、`cabinet-panel`、`action-board`）接入 `useVersionedAsync` / `useKeyedSingleFlight`，确定性乱序 Promise（后发先至 + 卸载后 resolve + 局部失败隔离 + 双击重入）单测全绿。
+- [ ] 3 座缺陷工厂（`dispatch` / `matter` / `seat-lifecycle`）纯状态核与回滚计划已沉入 `src/core/` 且具备纯核状态机矩阵；未盲拆 `dream-coordinator`、`ifc-hooks`、`memory-write-facade`。
+- [ ] TS Compiler API 实测 `src/core/` 外部零消费导出 `= 0`（基线 30），test-only 导出 `≤ 59`（基线 119，降幅 ≥50%）；`adversarial-input-corpus.ts` 真实消费者 `≥ 4`。
+- [ ] （视 Q1–Q3 拍板）Lobby 快照不含 `cabinet_ask`；`pins.prompt_sha` 基于模型可见产物内容哈希（纯宿主内部重构零假失鲜，修改任一提示词字符即精准失鲜）；`checks/eval/` 零 `engine: sdk` 重复轨道，新增 5 类用例覆盖 `agent-behavior.md` §十全部 3 处缺口。
+- [ ] `pnpm eval -- --audit-only` exit 0；`pnpm eval:sample` 可正常从 `*.transcripts.jsonl` 渲染抽验卡片（缺报告时明确报错）；涉及提示词/工具描述/路由改动须附真实 `--mode live` 分级回归证据（及 Track C 证据），缺 API Key 时显式标 `BLOCKED` + 一键命令交人实跑（**未完成消融绝不删运行态提示词**）。
+- [ ] Fresh-context Spec × Standards 双轴审查 + 高危面 `commit-adversarial-review` 4 枪实证问题清零；`pnpm check` 与 `pnpm check:ci` 真绿（无 `.skip`/`.only` 混入非 `live` 车道）；本卡 `审查：` 与 `去向：` 填写完备。
+
+## 方案与取舍
+
+- **一手调研材料**：
+  - [Round 1–3 去重台账与 1,121 缺陷卡后棘轮定量取证](../research/261229-what-and-eval-round4-root-causes/261229-01-round1-to-3-dedup-and-post-ratchet-forensics.md)
+  - [硬功夫与架构深层根因](../research/261229-what-and-eval-round4-root-causes/261229-02-craft-and-architecture-root-causes.md)
+  - [反馈环、测试底座与工作流根因](../research/261229-what-and-eval-round4-root-causes/261229-03-loops-harnesses-and-workflow-root-causes.md)
+  - [智能体质量与评测范式深水区](../research/261229-what-and-eval-round4-root-causes/261229-04-ai-quality-eval-and-prompt-paradigm.md)
+  - [Round 4 垂直切片实施蓝图与设计树 Frontier](../research/261229-what-and-eval-round4-root-causes/261229-05-round4-goal-blueprint-and-frontier.md)
+- **历史 ADR 与否决边界核对**：已顺读 [`docs/policy.md`](../../docs/policy.md)、[`docs/testing.md`](../../docs/testing.md)、[`CODING_STANDARDS.md`](../../CODING_STANDARDS.md)、[`_backlog/triggers.md`](../triggers.md) 及 5 份相关 `notes/rejected/`（[重型 eval 框架/覆盖率 KPI/retry 否决](../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) · [不拆探针表车道](../../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md) · [禁词法膨胀门禁](../../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md) · [禁剥 `BUG-NNN` 与禁无消融删提示词](../../notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md) · [退役 Gate 11d 与 `Class-Premise:`](../../notes/rejected/process/2026-12-28-daily-release-manual-and-class-premise-ceremony.md)）。本方案零踩已否决禁区。
+- **被否决备选**：
+  - 再加第 18 道静态词法门禁（违背 `docs/policy.md` §二.5 且历史发现率为 0）；
+  - 按行数强拆 `dream-coordinator` / `ifc-hooks` / `memory-write-facade`（违背 Deletion Test）；
+  - 跳过 Track C 消融直接按字节瘦身 `personas/general.md` 与 `SKILL.md`（违背 `2026-12-27` 否决 note）。
+
+## Out of Scope
+
+- 不修改 `vendor/dsh/` 任何文件或子模块钉位。
+- 不新增 Gate 1–4 或 Gate 13–16 检查函数。
+- 不拆分 `pnpm test` 探针表车道（仅优化 `pnpm tdd` 开发快道）。
+- 不引入重型第三方 Eval/类型校验重包（共享 contract 维持零依赖纯 TypeScript + 轻量运行时校验）。
+- 不修改行覆盖率、零 retry 或无消融删提示词政策。
+- 不新建任何 `Class-Premise:` 类 commit trailer 仪式。
+
+## 关闭条件
+
+- 11 片切片台账全部转完成并附一手证据；
+- `## 验收标准` 全部转绿（如遇无 LLM API Key 的 `live` / Track C，须经主人确认显式挂入 `triggers.md` 后续触发且不冒充已通过）；
+- `去向：` 对应的 `implemented` note（或挂回既有 owner note）与活 `docs/` 同步完成；
+- 状态翻为 `已结`、`可关闭：是`，同变更将本卡 `git mv` 入 `_backlog/_archive/settled_issues/`、将研究题目录 `git mv` 入 `_backlog/_archive/research/` 并更新两边索引。

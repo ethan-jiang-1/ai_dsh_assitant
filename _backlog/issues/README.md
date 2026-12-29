@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261229-what-and-eval-round4-root-remediation.md](261229-what-and-eval-round4-root-remediation.md) | Task | 待落地 | 第 4 轮结构根治（Wave A–E）：秒级 TDD 快道、19 路由共享契约、客户端并发原语、3 协调器纯核下沉与 AI 评测范式升级 |
 
 已结卡见 [settled_issues](../_archive/settled_issues/README.md)。
 
