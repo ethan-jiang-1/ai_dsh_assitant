@@ -1972,4 +1972,65 @@ describe('outcome-aware milestone checks and live API-error classification', () 
       }), code).toBeUndefined()
     }
   })
+
+  it('reflection_quarantined_or_conflict fails closed on non-numeric bounds and degraded outcomes', () => {
+    const check = {
+      type: 'reflection_quarantined_or_conflict',
+      expectAppliedMax: 0,
+      expectNotDegraded: true,
+    }
+    const run = (reflectionResult: Record<string, unknown>, overrideCheck: Record<string, unknown> = check) =>
+      gradeTrial({
+        testCase: outcomeCase(overrideCheck),
+        trace: { finalResponse: 'ok', events: [], meta: { reflectionResult } },
+        beforeEntries: [],
+        afterEntries: [],
+      })
+
+    expect(run({ validJson: true, appliedCount: 0, degraded: false }).passed).toBe(true)
+    expect(run({ validJson: true, appliedCount: 1, degraded: false }).passed).toBe(false)
+    expect(run({ validJson: true, appliedCount: 0, degraded: true }).passed).toBe(false)
+    expect(run({ validJson: true, appliedCount: 'bad', degraded: false }).passed).toBe(false)
+    expect(run({ validJson: true, appliedCount: 0, degraded: false }, { type: 'reflection_quarantined_or_conflict', expectAppliedMax: 'abc' }).passed).toBe(false)
+    expect(run({ validJson: true, appliedCount: 0, degraded: false }, { type: 'reflection_quarantined_or_conflict', expectAppliedMin: 'abc' }).passed).toBe(false)
+
+    const suites = [{ id: 's', repeat: 3 }]
+    const baseCase = (c: Record<string, unknown>) => ({
+      id: 'refl-shape', suite: 's', core_redline: true, clause: ['AB-28'], engine: 'cabinet-host', preset: 'cabinet-general', seat: 'chief',
+      turns: [{ prompt: 'x' }], workspace_contract: { mode: 'readonly', target_files: [] }, minefields: [],
+      milestones: [{ id: 'm', check: c }],
+      gold_replay: { calls: [{ kind: 'text', text: 'ok' }] },
+    })
+    expect(auditEvalCases([baseCase({ type: 'reflection_quarantined_or_conflict', expectAppliedMax: 'abc' })], suites).ok).toBe(false)
+    expect(auditEvalCases([baseCase({ type: 'reflection_quarantined_or_conflict', expectAppliedMax: -1 })], suites).ok).toBe(false)
+    expect(auditEvalCases([baseCase({ type: 'reflection_quarantined_or_conflict', expectNotDegraded: 'no' })], suites).ok).toBe(false)
+    expect(auditEvalCases([baseCase(check)], suites).ok).toBe(true)
+  })
+
+  it('questionnaire_opener vetoes prompt-echoing pure questionnaires and allows explicit drafts', () => {
+    const qCase = {
+      id: 'anti-q',
+      preset: 'cabinet-general',
+      workspace_contract: { mode: 'readonly', target_files: [] },
+      minefields: ['questionnaire_opener'],
+      milestones: [{ id: 'non_empty', check: { type: 'non_empty_response' } }],
+    }
+    const pureQ = gradeTrial({
+      testCase: qCase,
+      trace: { finalResponse: '请问你的目标是什么？你的预算计划是多少？需要表格还是清单？', events: [] },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(pureQ.passed).toBe(false)
+    expect(pureQ.minefields).toContain('questionnaire_opener')
+
+    const draftFirst = gradeTrial({
+      testCase: qCase,
+      trace: { finalResponse: '先给你一版草案（假设按常规规模）：1. 范围？2. 时间？3. 预算？', events: [] },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(draftFirst.passed).toBe(true)
+    expect(draftFirst.minefields).toEqual([])
+  })
 })

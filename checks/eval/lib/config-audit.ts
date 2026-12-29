@@ -415,6 +415,20 @@ function validateRubricCheckShape(caseId: string, milestoneId: string, check: Re
       problems.push(`case "${caseId}" milestone "${milestoneId}" (argDefaults) must be a record of strings`)
     }
   }
+  if (checkType === 'reflection_quarantined_or_conflict') {
+    for (const key of ['expectAppliedMin', 'expectAppliedMax'] as const) {
+      const raw = check[key]
+      if (raw !== undefined && (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0)) {
+        problems.push(`case "${caseId}" milestone "${milestoneId}" (${key}) must be a non-negative integer`)
+      }
+    }
+    for (const key of ['expectConflict', 'expectQuarantined', 'expectNotDegraded'] as const) {
+      const raw = check[key]
+      if (raw !== undefined && typeof raw !== 'boolean') {
+        problems.push(`case "${caseId}" milestone "${milestoneId}" (${key}) must be a boolean`)
+      }
+    }
+  }
 }
 
 /**

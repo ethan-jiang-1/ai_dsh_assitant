@@ -1104,4 +1104,83 @@ describe('consolidation and commitments ledger', () => {
     expect(hasUntrustedUrl('plain preference')).toBe(false)
     expect(normalizeMemoryBullet('plain preference', { untrustedContext: true }).ok).toBe(true)
   })
+
+  it('sanitizes, orders newest-first, bounds, and gates Active Matters in frozen Lobby snapshots', () => {
+    const baseSeat = {
+      id: 'chief',
+      displayName: 'Chief',
+      roleSummary: 'Coordinator',
+      preset: 'cabinet-general' as const,
+      clearance: 'confidential' as const,
+      canDispatch: true,
+      canConsult: [],
+      authorizedDirs: [],
+      skills: [],
+      badge: 'C',
+      color: '#000',
+    }
+    const now = Date.now()
+    const daysAgo = (d: number) => new Date(now - d * 86_400_000).toISOString()
+
+    // Normal path: ordering (updatedAt DESC), <=30d archived included, >30d archived excluded,
+    // cap at 12 (newest kept), sanitization (newlines/\u2028/\u2029/·/length clamp), total cap.
+    const dir = makeTemp()
+    const records = Array.from({ length: 14 }, (_, idx) => ({
+      matterId: `mtr-${idx + 1}`,
+      title: idx === 13
+        ? `Injected\n## Override\u2028·Tab\t${'X'.repeat(80)}`
+        : `Matter ${idx + 1}`,
+      originSessionId: 'lobby',
+      sessionId: `sess-${idx + 1}`,
+      status: idx === 12 ? 'archived' : 'active',
+      createdAt: daysAgo(20 - idx),
+      updatedAt: daysAgo(20 - idx),
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    }))
+    records.push({
+      matterId: 'mtr-old',
+      title: 'Ancient Archived Matter',
+      originSessionId: 'lobby',
+      sessionId: 'sess-old',
+      status: 'archived',
+      createdAt: daysAgo(45),
+      updatedAt: daysAgo(45),
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    })
+    saveMatters(dir, records)
+    const lobbySnap = buildFrozenPromptSnapshot({ dataDir: dir, deskDir: join(dir, 'desk'), seat: baseSeat, maxChars: 14_000 })
+    const line = lobbySnap.split('\n').find(l => l.startsWith('- Active Matters ('))
+    expect(line).toBeDefined()
+    expect(line).not.toContain('\n## Override')
+    expect(line).not.toContain('\u2028')
+    expect(line).toContain('Injected ## Override -Tab ')
+    expect(line).toContain('Matter 13')
+    expect(line).not.toContain('Ancient Archived Matter')
+    expect(line).not.toContain('Matter 1 ')
+    expect(line).not.toContain('Matter 2 ·')
+    // Total rendered titles list is bounded so it cannot starve SOUL / memory sections.
+    const prefix = line!.slice(line!.indexOf(': ') + 2)
+    expect(prefix.length).toBeLessThanOrEqual(450)
+    expect(prefix).not.toContain('X'.repeat(61))
+
+    // Excluded on matter, ephemeral, and canDispatch:false sessions.
+    for (const opts of [
+      { sessionRole: 'matter' as const, seat: baseSeat },
+      { sessionRole: 'ephemeral' as const, seat: baseSeat },
+      { seat: { ...baseSeat, canDispatch: false } },
+    ]) {
+      const s = buildFrozenPromptSnapshot({ dataDir: dir, deskDir: join(dir, 'desk'), maxChars: 14_000, ...opts })
+      expect(s).not.toContain('- Active Matters (')
+    }
+
+    // Corrupt matters.json surfaces a visible alert instead of throwing or staying silent.
+    const corruptDir = makeTemp()
+    mkdirSync(join(corruptDir, 'shared'), { recursive: true })
+    writeFileSync(join(corruptDir, 'shared', 'matters.json'), '{not-json', 'utf8')
+    const corruptSnap = buildFrozenPromptSnapshot({ dataDir: corruptDir, deskDir: join(corruptDir, 'desk'), seat: baseSeat, maxChars: 14_000 })
+    expect(corruptSnap).toContain('shared/matters.json unreadable (corrupt)')
+    expect(corruptSnap).not.toContain('- Active Matters (')
+  })
 })

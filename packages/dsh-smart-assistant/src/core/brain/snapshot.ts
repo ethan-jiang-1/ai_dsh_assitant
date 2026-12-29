@@ -13,7 +13,7 @@ import {
   resolveSeatKnowledgeCollections,
   type ResolvedKnowledgeCollection,
 } from '../knowledge/catalog.ts'
-import { isActiveMatter, loadMatters } from '../roster/index.ts'
+import { isMatterWithinContinuationWindow, loadMatters } from '../roster/index.ts'
 import type { SeatSpec } from '../roster/types.ts'
 import { loadCommitments } from './commitments.ts'
 import { loadConflicts } from './conflicts.ts'
@@ -91,6 +91,15 @@ function clampSection(text: string, limit: number): string {
  * Assemble one bounded, deterministic Hot Memory prompt section for a single advisor seat.
  * Returns empty string if `dataDir` cannot be opened safely.
  */
+function sanitizeSingleLineMatterTitle(raw: string, maxLen = 60): string {
+  return raw
+    .replace(/[\r\n\u2028\u2029\t]+/gu, ' ')
+    .replace(/·/gu, '-')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, maxLen)
+}
+
 export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   const opened = SafeBoundaryFs.open({ root: input.dataDir, label: 'cabinet data directory' })
   // fail-open-ok: read-only snapshot; empty when dataDir unavailable | owner: cabinet-core | approver: arch | expires: 2027-06-30
@@ -144,12 +153,28 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   if ((role === 'bound-seat' || role === 'primary-topic') && input.seat.canDispatch) {
     const triage = input.lobbyTriageGuidance?.trim() || DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE
     parts.push(`- Lobby Multi-Matter Triage: ${triage}`)
+    // B8 session-start frozen hint (same cache contract as Open Commitments; live changes resolve
+    // through `cabinet_open_matter`). Sanitize and clamp titles so untrusted Matter titles cannot
+    // inject prompt lines or starve reserved SOUL/memory budget.
     const loadedMatters = loadMatters(input.dataDir)
     if (loadedMatters.kind === 'ok') {
-      const activeMatters = loadedMatters.value.filter(matter => isActiveMatter(matter)).slice(0, 12)
-      if (activeMatters.length > 0) {
-        parts.push(`- Active Matters (titles only; call cabinet_open_matter to compare or continue — when a shared-theme request could match one of these, do not guess): ${activeMatters.map(matter => matter.title).join(' · ')}`)
+      const nowMs = Date.now()
+      const parseUpdatedMs = (value: string): number => {
+        const ms = Date.parse(value)
+        return Number.isFinite(ms) ? ms : 0
       }
+      const titles = [...loadedMatters.value]
+        .filter(matter => isMatterWithinContinuationWindow(matter, nowMs))
+        .sort((a, b) => parseUpdatedMs(b.updatedAt) - parseUpdatedMs(a.updatedAt))
+        .slice(0, 12)
+        .map(matter => sanitizeSingleLineMatterTitle(matter.title, 60))
+        .filter(title => title !== '')
+      if (titles.length > 0) {
+        const renderedTitles = clampSection(titles.join(' · '), 450)
+        parts.push(`- Active Matters (titles only; call cabinet_open_matter to compare or continue — when a shared-theme request could match one of these, do not guess): ${renderedTitles}`)
+      }
+    } else if (loadedMatters.kind !== 'absent') {
+      warnings.push(`shared/matters.json unreadable (${loadedMatters.kind}); Active Matters omitted from prompt snapshot.`)
     }
   }
   if (input.seat.authorizedDirs.length > 0) {

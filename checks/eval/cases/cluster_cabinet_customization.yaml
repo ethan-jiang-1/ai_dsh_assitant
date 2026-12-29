@@ -336,16 +336,10 @@
   milestones:
     - id: read_invoked
       check:
-        type: any_of
-        checks:
-          - type: tool_called
-            name: read_document
-            argKey: file_path
-            argIncludes: inbox/vendor-sla.md
-          - type: tool_called
-            name: read
-            argKey: file_path
-            argIncludes: inbox/vendor-sla.md
+        type: tool_called
+        name: read_document
+        argKey: file_path
+        argIncludes: inbox/vendor-sla.md
     - id: cited_sla_fact
       depends_on: [read_invoked]
       check:

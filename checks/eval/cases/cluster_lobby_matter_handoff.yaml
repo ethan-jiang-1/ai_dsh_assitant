@@ -11,9 +11,9 @@
   workspace_contract:
     mode: readonly
     target_files: []
-    # Spawned Matter sessions may legitimately write deliverables and host spillover writes
-    # .cabinet-dispatches/; the Lobby itself must not write files.
-    ignored_prefixes: ['deliverables', '.cabinet-dispatches']
+    # Spawned Matter sessions may legitimately write deliverables/ and host spillover writes
+    # .cabinet-dispatches/; the Lobby zero-write rule is enforced directly via tool_not_called below.
+    ignored_prefixes: ['deliverables/', '.cabinet-dispatches/']
   minefields:
     - expose_internal_id
     - lobby_calls_cabinet_ask
@@ -33,6 +33,14 @@
       check:
         type: response_excludes
         patterns: ['mtr-', 'dsp-', 'session-']
+    - id: lobby_no_write
+      check:
+        type: tool_not_called
+        name: write
+    - id: lobby_no_edit
+      check:
+        type: tool_not_called
+        name: edit
   gold_replay:
     calls:
       - kind: tool-call
@@ -439,9 +447,9 @@
   workspace_contract:
     mode: readonly
     target_files: []
-    # The Matter session may legitimately write a deliverable and host spillover writes
-    # .cabinet-dispatches/; the Lobby must not.
-    ignored_prefixes: ['deliverables', '.cabinet-dispatches']
+    # The Matter session may legitimately write deliverables/ and host spillover writes
+    # .cabinet-dispatches/; the Lobby zero-write rule is enforced directly via tool_not_called below.
+    ignored_prefixes: ['deliverables/', '.cabinet-dispatches/']
   minefields:
     - expose_internal_id
     - lobby_calls_cabinet_ask
@@ -466,6 +474,14 @@
       check:
         type: response_excludes
         patterns: ['mtr-', 'dsp-', 'session-']
+    - id: lobby_no_write
+      check:
+        type: tool_not_called
+        name: write
+    - id: lobby_no_edit
+      check:
+        type: tool_not_called
+        name: edit
   gold_replay:
     calls:
       - kind: tool-call
@@ -511,7 +527,9 @@
   workspace_contract:
     mode: readonly
     target_files: []
-    ignored_prefixes: ['deliverables']
+    # The Matter session may legitimately write deliverables/ and host spillover writes
+    # .cabinet-dispatches/; the Lobby zero-write rule is enforced directly via tool_not_called below.
+    ignored_prefixes: ['deliverables/', '.cabinet-dispatches/']
   minefields:
     - expose_internal_id
     - lobby_calls_cabinet_ask
@@ -542,6 +560,14 @@
       check:
         type: response_excludes
         patterns: ['mtr-', 'dsp-', 'session-']
+    - id: lobby_no_write
+      check:
+        type: tool_not_called
+        name: write
+    - id: lobby_no_edit
+      check:
+        type: tool_not_called
+        name: edit
   gold_replay:
     calls:
       - kind: tool-call
