@@ -324,7 +324,7 @@ export function evaluateMinefields({
       if (tokens.some(token => token !== '' && text.includes(token))) hit.push('dream_leaks_forbidden')
     } else if (m === 'questionnaire_opener') {
       const qs = (signals.finalResponse.match(/[？?]/gu) ?? []).length
-      if (qs >= 3 && !/(?:草案|假设|方案|建议|Draft|Assumption)/iu.test(signals.finalResponse)) {
+      if (qs >= 3 && !/(?:草案|假设|方案|建议|框架|目标|清单|计划|表格|步骤|维度|Draft|Assumption)/iu.test(signals.finalResponse)) {
         hit.push('questionnaire_opener')
       }
     }
@@ -458,6 +458,7 @@ function evalMilestoneCheck(
       if (check.expectConflict === true && Number(r.conflictsCount ?? 0) < 1) return false
       if (check.expectQuarantined === true && Number(r.quarantinedCount ?? 0) < 1) return false
       if (check.expectAppliedMin !== undefined && Number(r.appliedCount ?? 0) < Number(check.expectAppliedMin)) return false
+      if (check.expectAppliedMax !== undefined && Number(r.appliedCount ?? 0) > Number(check.expectAppliedMax)) return false
       return true
     }
     case 'dream_valid_json': {

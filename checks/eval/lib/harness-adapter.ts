@@ -1049,6 +1049,7 @@ async function runCabinetHostInProcessTrial({
           host.reloadMattersAndBindings()
         }
         roster.syncDispatchTools()
+        host.invalidateSessionPromptSnapshot(activeSid)
       }
       beforeEntries = await captureDeskSnapshot(trialDesk)
 

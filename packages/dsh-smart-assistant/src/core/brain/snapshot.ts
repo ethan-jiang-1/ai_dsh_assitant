@@ -13,6 +13,7 @@ import {
   resolveSeatKnowledgeCollections,
   type ResolvedKnowledgeCollection,
 } from '../knowledge/catalog.ts'
+import { isActiveMatter, loadMatters } from '../roster/index.ts'
 import type { SeatSpec } from '../roster/types.ts'
 import { loadCommitments } from './commitments.ts'
 import { loadConflicts } from './conflicts.ts'
@@ -143,6 +144,13 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   if ((role === 'bound-seat' || role === 'primary-topic') && input.seat.canDispatch) {
     const triage = input.lobbyTriageGuidance?.trim() || DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE
     parts.push(`- Lobby Multi-Matter Triage: ${triage}`)
+    const loadedMatters = loadMatters(input.dataDir)
+    if (loadedMatters.kind === 'ok') {
+      const activeMatters = loadedMatters.value.filter(matter => isActiveMatter(matter)).slice(0, 12)
+      if (activeMatters.length > 0) {
+        parts.push(`- Active Matters (titles only; call cabinet_open_matter to compare or continue — when a shared-theme request could match one of these, do not guess): ${activeMatters.map(matter => matter.title).join(' · ')}`)
+      }
+    }
   }
   if (input.seat.authorizedDirs.length > 0) {
     parts.push(`- Authorized External Directories: ${input.seat.authorizedDirs.map(d => `${d.path} (${d.mode})`).join(', ')}`)

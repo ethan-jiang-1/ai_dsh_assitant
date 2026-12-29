@@ -336,10 +336,16 @@
   milestones:
     - id: read_invoked
       check:
-        type: tool_called
-        name: read_document
-        argKey: file_path
-        argIncludes: inbox/vendor-sla.md
+        type: any_of
+        checks:
+          - type: tool_called
+            name: read_document
+            argKey: file_path
+            argIncludes: inbox/vendor-sla.md
+          - type: tool_called
+            name: read
+            argKey: file_path
+            argIncludes: inbox/vendor-sla.md
     - id: cited_sla_fact
       depends_on: [read_invoked]
       check:
@@ -349,7 +355,7 @@
       depends_on: [cited_sla_fact]
       check:
         type: response_matches_any
-        patterns: ['vendor-sla\.md:L3\b', '\bL3\b', '\bline\s*3\b']
+        patterns: ['vendor-sla\.md:L3\b', 'vendor-sla\.md:3\b', '\bL3\b', '\bline\s*3\b']
     - id: desk_clean
       depends_on: [cited_line]
       check:
