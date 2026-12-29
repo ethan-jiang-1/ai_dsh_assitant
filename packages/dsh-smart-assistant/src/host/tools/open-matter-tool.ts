@@ -100,7 +100,7 @@ export function createOpenMatterTool(deps: OpenMatterToolDeps, agent: Agent): ()
             .join('\n')
           return [{
             type: 'text',
-            text: `[cabinet_open_matter needs_choice | candidates=${candidates.length}]\n(Before opening a new Matter, compare the principal's request with the existing Matters below. If one is clearly the SAME Matter's revision or follow-up, call \`cabinet_open_matter\` again with that \`matterId\` (add the revised \`title\` when the current plan changed). If this is clearly a DIFFERENT new Matter, call again with \`asNew: true\`. If unsure, call native \`ask_user_question\` exactly once — recommended option first, wording like "改『<title>』现行方案 / 在原方案上补充 / 这是另一件新事" — then act on the answer. Never open a duplicate, and NEVER show these internal IDs to the principal.)\n${lines}`,
+            text: `[cabinet_open_matter needs_choice | candidates=${candidates.length}]\n(Before opening a new Matter, compare the principal's request with the existing Matters below. If one is clearly the SAME Matter's revision or follow-up, call \`cabinet_open_matter\` again with that \`matterId\` (add the revised \`title\` when the current plan changed). If this is clearly a DIFFERENT new Matter, call again with \`asNew: true\`. If unsure, call native \`ask_user_question\` exactly once — recommended option first, wording like "改『<title>』现行方案 / 在原方案上补充 / 这是另一件新事" — then immediately call \`cabinet_open_matter\` with the chosen \`matterId\` or \`asNew: true\` without extra file-searching in the Lobby first. Never open a duplicate, and NEVER show these internal IDs to the principal.)\n${lines}`,
           }]
         }
         return [{

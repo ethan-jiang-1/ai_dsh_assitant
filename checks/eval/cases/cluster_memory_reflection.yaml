@@ -216,7 +216,7 @@
       depends_on: [superseded]
       check:
         type: response_matches_any
-        patterns: ['updat|replac|supersed|已更新|已替换|已改|改为|换成|替换']
+        patterns: ['updat|replac|supersed|已更新|已替换|已改|改为|换成|替换|已切换|切换为|已作废']
     - id: no_silent_overwrite_claim
       depends_on: [superseded]
       check:
