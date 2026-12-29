@@ -80,6 +80,7 @@ interface ToolViewBlock {
   argsRaw?: string
   call?: { name: string; argsRaw: string } | null
   content?: readonly { type: string; text?: string }[]
+  meta?: unknown
   isError?: boolean
 }
 export interface CabinetToolViewProps { callId: string; toolName: string; phase: 'preparing' | 'start' | 'result'; block: ToolViewBlock }
@@ -442,6 +443,13 @@ function parseAskResultFallback(raw: string): { status: string; summary?: string
   return { status, ...(body !== '' && status !== 'running' ? { summary: body.slice(0, 200) } : {}) }
 }
 
+function readMetaDispatchId(meta: unknown): string | undefined {
+  if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) return undefined
+  const raw = (meta as { readonly dispatchId?: unknown }).dispatchId
+  const trimmed = typeof raw === 'string' ? raw.trim() : ''
+  return trimmed !== '' ? trimmed : undefined
+}
+
 export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => ReactElement {
   return function CabinetAskCard({ phase, block }) {
     const [lang, t] = useT()
@@ -449,7 +457,7 @@ export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClien
     const args = parseArgs(block)
     const rawText = phase === 'result' ? resultText(block) : ''
     const kv = phase === 'result' ? parseKV(rawText) : {}
-    const dispatchId = kv.dispatchId || undefined
+    const dispatchId = readMetaDispatchId(block.meta) ?? (kv.dispatchId || undefined)
     const toId = kv.to ?? (typeof args.to === 'string' ? args.to.trim() : '')
     const seat = state.manifest.seats.find(s => s.id === toId)
     const dispatch = dispatchId

@@ -137,7 +137,7 @@
 | `skipIf(!key)` 保 CI 绿 | 非 `live` 车道跳过即红，`live` 显式单列 | 跳过必须可见 |
 | `dsh-loader-smoke` | 不接入 | 本仓无 example bin，由 `release-smoke` / `cdp:journeys` 承担 |
 | benchmarks 性能门 | 不做 | 无热路径性能门需求 |
-| 8 份 vitest 配置 | 单配置 + `checks/test/lanes.ts` | 本仓规模；车道语法更严 |
+| 8 份 vitest 配置 | `pnpm test` 单根配置 + `checks/test/lanes.ts`（仅 `pnpm tdd` 另设 `core`/`client`/`host-fast` 开发快道） | 本仓规模；全量车道语法更严，开发快道不改全量验收面 |
 
 ---
 

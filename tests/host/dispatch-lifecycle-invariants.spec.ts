@@ -584,4 +584,51 @@ describe('dispatch lifecycle invariants', () => {
     dispatches.settleAsyncDispatch(proseRecord.dispatchId, 'sess-prose-only', `参考旧包 ${proseDir}/README.md`)
     expect(env.roster.getDispatches().find(d => d.dispatchId === 'dsp-prose-only')?.deliverableDir).toBeUndefined()
   }, 30_000)
+
+  it('keeps dispatchId out of model-visible cabinet_ask render text while preserving it in presentationMeta', async () => {
+    const env = await createControlledRosterEnv()
+    const primarySeat = env.host.getManifest().seats.find(s => s.primary === true)
+    const targetSeat = env.host.getManifest().seats.find(s => s.primary !== true && s.disabled !== true)
+    expect(primarySeat).toBeDefined()
+    expect(targetSeat).toBeDefined()
+
+    const primarySid = await env.roster.ensureSeatSession(primarySeat!.id)
+    const primaryAgent = env.ctx.agents.list().find(a => String(a.id) === primarySid)
+    expect(primaryAgent).toBeDefined()
+
+    const res = await executeSingleTool(env.ctx, {
+      callId: ToolCallId('call-no-dsp-leak'),
+      name: 'cabinet_ask',
+      arguments: { to: 'nonexistent-seat', title: 'leak check', brief: 'check render' },
+      agent: primaryAgent!,
+      signal: new AbortController().signal,
+    })
+    const rendered = res.content.map(part => ('text' in part ? part.text : '')).join('\n')
+    expect(rendered).not.toContain('dispatchId=')
+    expect(rendered).not.toContain('dsp-')
+    const valueId = (res.value as { readonly dispatchId?: string }).dispatchId
+    expect(valueId).toMatch(/^dsp-/u)
+    expect((res.meta as { readonly dispatchId?: string } | undefined)?.dispatchId).toBe(valueId)
+
+    // F2: also verify the completed render branch directly (different template line from error).
+    const askTool = env.ctx.tools.get('cabinet_ask', primaryAgent!)
+    expect(askTool).toBeDefined()
+    const completedValue = {
+      status: 'completed',
+      to: targetSeat!.id,
+      dispatchId: 'dsp-completed-check',
+      title: 'completed check',
+      reply: 'all verified',
+    }
+    const completedBlocks = askTool!.output?.render?.(
+      { to: targetSeat!.id, brief: 'check completed' },
+      completedValue,
+    ) ?? []
+    const completedText = completedBlocks.map(part => ('text' in part ? part.text : '')).join('\n')
+    expect(completedText).toContain('[cabinet_ask completed | to=')
+    expect(completedText).not.toContain('dispatchId=')
+    expect(completedText).not.toContain('dsp-completed-check')
+    expect(askTool!.output?.presentationMeta?.({ to: targetSeat!.id, brief: 'check completed' }, completedValue))
+      .toEqual({ dispatchId: 'dsp-completed-check' })
+  }, 30_000)
 })

@@ -27,6 +27,7 @@ import {
   summarizeRepeatOutcomes,
 } from '../../checks/test/run.ts'
 import { clearAmbientProxyEnv, installOfficialListingGuard, OFFICIAL_MODEL_LISTING_URL } from '../../checks/test/preload.ts'
+import { currentVendorIdentity, writeVendorStamp } from '../../tools/dev/vendor-stamp.ts'
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const tmpBase = join(repoRoot, 'runtime', 'tmp', 'vitest')
@@ -861,5 +862,82 @@ describe('gate-sampling lane separation and fast pnpm tdd entry (S-B1)', () => {
     const fullFallbackRes = spawnSync(process.execPath, [tddScript, '--root', wsHostRef, '--quiet', 'tests/core/host-touch.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
     expect(fullFallbackRes.status, fullFallbackRes.stderr).toBe(0)
     expect(fullFallbackRes.stdout).toContain('(full): 1 passed')
+
+    const wsClient = makeWorkspace()
+    mkdirSync(join(wsClient, 'tests', 'client'), { recursive: true })
+    writeFileSync(
+      join(wsClient, 'tests', 'client', 'pure-ui.spec.ts'),
+      "import { it, expect } from 'vitest'\nit('dom', () => { expect(typeof document).toBe('object') })\n",
+      'utf8',
+    )
+    const clientFastRes = spawnSync(process.execPath, [tddScript, '--root', wsClient, '--quiet', 'tests/client/pure-ui.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(clientFastRes.status, clientFastRes.stderr).toBe(0)
+    expect(clientFastRes.stdout).toContain('(client-fast): 1 passed')
+
+    const wsVendorStale = makeWorkspace()
+    mkdirSync(join(wsVendorStale, 'vendor', 'dsh'), { recursive: true })
+    mkdirSync(join(wsVendorStale, 'tests', 'host'), { recursive: true })
+    writeFileSync(
+      join(wsVendorStale, 'tests', 'host', 'stale-host.spec.ts'),
+      "import { it, expect } from 'vitest'\nit('ok', () => { expect(3).toBe(3) })\n",
+      'utf8',
+    )
+    const staleHostRes = spawnSync(process.execPath, [tddScript, '--root', wsVendorStale, '--quiet', 'tests/host/stale-host.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(staleHostRes.status, staleHostRes.stderr).toBe(0)
+    expect(staleHostRes.stderr).toContain('falling back to full')
+    expect(staleHostRes.stdout).toContain('(full): 1 passed')
+
+    const fromSourceRes = spawnSync(process.execPath, [tddScript, '--root', wsVendorStale, '--from-source', '--quiet', 'tests/host/stale-host.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(fromSourceRes.status, fromSourceRes.stderr).toBe(0)
+    expect(fromSourceRes.stderr).not.toContain('falling back to full')
+    expect(fromSourceRes.stdout).toContain('(full): 1 passed')
+
+    // F1/F5: positive host-fast route requires all 5 stamp fields + required libs; wrong lock/platform falls back.
+    const wsVendorOk = makeWorkspace()
+    const vendorDir = join(wsVendorOk, 'vendor', 'dsh')
+    for (const relLib of [
+      ['packages', 'core', 'agent', 'lib', 'index.js'],
+      ['packages', 'core', 'session', 'lib', 'index.js'],
+      ['packages', 'core', 'tools', 'lib', 'index.js'],
+      ['packages', 'client', 'ui-primitives', 'lib', 'client.js'],
+    ]) {
+      const fullLib = join(vendorDir, ...relLib)
+      mkdirSync(dirname(fullLib), { recursive: true })
+      writeFileSync(fullLib, 'export {}\n', 'utf8')
+    }
+    writeFileSync(join(vendorDir, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n', 'utf8')
+    expect(spawnSync('git', ['-C', vendorDir, 'init', '-q']).status).toBe(0)
+    expect(spawnSync('git', ['-C', vendorDir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init']).status).toBe(0)
+    const id = currentVendorIdentity(wsVendorOk)
+    expect(id).toBeDefined()
+    writeVendorStamp(wsVendorOk, id!)
+    mkdirSync(join(wsVendorOk, 'tests', 'host'), { recursive: true })
+    writeFileSync(join(wsVendorOk, 'tests', 'host', 'ok-host.spec.ts'), "import { it, expect } from 'vitest'\nit('ok', () => { expect(4).toBe(4) })\n", 'utf8')
+    const hostFastRes = spawnSync(process.execPath, [tddScript, '--root', wsVendorOk, '--quiet', 'tests/host/ok-host.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(hostFastRes.status, hostFastRes.stderr).toBe(0)
+    expect(hostFastRes.stdout).toContain('(host-fast): 1 passed')
+
+    writeVendorStamp(wsVendorOk, { ...id!, vendorLockSha256: '0'.repeat(64) })
+    const badLockRes = spawnSync(process.execPath, [tddScript, '--root', wsVendorOk, '--quiet', 'tests/host/ok-host.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(badLockRes.status, badLockRes.stderr).toBe(0)
+    expect(badLockRes.stderr).toContain('falling back to full')
+    expect(badLockRes.stdout).toContain('(full): 1 passed')
+
+    writeVendorStamp(wsVendorOk, { ...id!, platform: 'freebsd' })
+    const badPlatRes = spawnSync(process.execPath, [tddScript, '--root', wsVendorOk, '--quiet', 'tests/host/ok-host.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(badPlatRes.status, badPlatRes.stderr).toBe(0)
+    expect(badPlatRes.stderr).toContain('falling back to full')
+    expect(badPlatRes.stdout).toContain('(full): 1 passed')
+
+    const wsClientDsh = makeWorkspace()
+    mkdirSync(join(wsClientDsh, 'tests', 'client'), { recursive: true })
+    writeFileSync(
+      join(wsClientDsh, 'tests', 'client', 'dsh-ui.spec.ts'),
+      "import { it, expect } from 'vitest'\n// touches @deepseek-ai/dsh-client-store\nit('ok', () => { expect(1).toBe(1) })\n",
+      'utf8',
+    )
+    const clientFullRes = spawnSync(process.execPath, [tddScript, '--root', wsClientDsh, '--quiet', 'tests/client/dsh-ui.spec.ts'], { cwd: repoRoot, encoding: 'utf8' })
+    expect(clientFullRes.status, clientFullRes.stderr).toBe(0)
+    expect(clientFullRes.stdout).toContain('(full): 1 passed')
   }, 60_000)
 })

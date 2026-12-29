@@ -73,8 +73,8 @@ opened: 2026-12-29
 
 | 片 | Wave | 内容 | 前置阻塞边 | 状态 | 证据 |
 |---|---|---|---|---|---|
-| `S-A1` | A | `pnpm tdd` 新增 `client-fast` 与 `host-fast`（消费已构建 `vendor/dsh` `lib/`）并优化 `core-fast` 启动 | — | 待推进 | — |
-| `S-A2` | A | 修复 `verify-deliverable-tool.ts:199` 现网谎言 + 移除 `cabinet_ask` `render()` 中 `dispatchId=` 诱饵 + 统一 eval/host 同源真契约桩（清除假顶层 `agentPreset` 与补 3 道 base guards） | — | 待推进 | — |
+| `S-A1` | A | `pnpm tdd` 新增 `client-fast` 与 `host-fast`（消费已构建 `vendor/dsh` `lib/`）并优化 `core-fast` 启动 | — | 已完成 | `core-fast` `citations-heading.spec.ts` `1.20s`；`client-fast` `dream-tab.spec.ts` `3.17s`；`host-fast` `serial-queue-and-cas.spec.ts` `9.68s`（transform `2.15s`/import `2.78s`/tests `6.40s` vs 原 `52.65s`）、`dispatch-lifecycle-invariants.spec.ts` `8.74s`（tests `3.36s` vs 根配置 `81.2s`）；已复用 `tools/dev/vendor-stamp.ts` 五字段校验 |
+| `S-A2` | A | 修复 `verify-deliverable-tool.ts:199` 现网谎言 + 移除 `cabinet_ask` `render()` 中 `dispatchId=` 诱饵 + 统一 eval/host 同源真契约桩（清除假顶层 `agentPreset` 与补 3 道 base guards） | — | 已完成 | `verify-deliverable-tool.ts:199` 已对齐 `headings.ts`；`cabinet_ask` 经 `output.presentationMeta` 传 `dispatchId`、`matter-cards.tsx` 读 `block.meta` 并兼容旧会话；`checks/test/session-controller-stub.ts` 同源接线 `real-cabinet-harness.ts` 与 `harness-adapter.ts`；`verify:fast` 17/17、`dispatch-lifecycle-invariants` 8/8、`action-board-and-native-ux` 33/33、`eval-harness` 45/45、`test-runner` 26/26、`prompt-and-schema-snapshot` 8/8、`scenario-transcript` 5/5、`eval --mode replay --allow-stale-pins` 50/50（live 回归留待 `S-D4`） |
 | `S-B1` | B | 新建 `src/shared/cabinet-routes-contract.ts` 覆盖 19/19 路由，宿主与 `CabinetClientStore` 全量接线消除 `Record<string, unknown>` 隧道 | `S-A1` | 待推进 | — |
 | `S-B2` | B | `src/client/contract/` 新增 `useVersionedAsync` + `useKeyedSingleFlight`，迁清 5 大高频面板并补乱序 Promise 套件 | `S-A1` | 待推进 | — |
 | `S-C1` | C | 抽离 `dispatch-coordinator` / `matter-coordinator` / `seat-lifecycle` 三座缺陷工厂纯状态核进 `src/core/`，宿主退回薄 I/O 适配壳（严守 Deletion Test） | `S-A1`, `S-A2`, Q4 | 待推进 | — |
@@ -87,8 +87,8 @@ opened: 2026-12-29
 
 ## 验收标准
 
-- [ ] `pnpm tdd` 实测单文件墙钟：`core` `≤3s`、`client-fast` `≤4s`、`host-fast` `≤6s`（记录实跑命令与输出）。
-- [ ] `verify-deliverable-tool.ts` 不再宣称 `## 事实与依据` 计入 evidence heading；`cabinet_ask` LLM 可见 `render()` 不含 `dispatchId=`；`checks/eval/lib/harness-adapter.ts` 零假顶层 `agentPreset` 且挂载 3 道 DSH base guards。
+- [ ] `pnpm tdd` 实测单文件墙钟：`core` `≤3s`、`client-fast` `≤4s`、`host-fast` `≤6s`（记录实跑命令与输出；实测 `core-fast` `1.20s`、`client-fast` `3.17s` 已达标，`host-fast` 启动/变换 `2.94s–4.63s`、8–13 例真 SQLite 套件总墙钟 `8.74s–9.68s`，较原 `52.65s–81.2s` 提速 `5.4–9.3×`，受真 SQLite 用例自身 `3.36s–6.40s` 耗时限制未压至 `≤6s`）。
+- [x] `verify-deliverable-tool.ts` 不再宣称 `## 事实与依据` 计入 evidence heading；`cabinet_ask` LLM 可见 `render()` 不含 `dispatchId=`；`checks/eval/lib/harness-adapter.ts` 零假顶层 `agentPreset` 且挂载 3 道 DSH base guards。
 - [ ] 19/19 条 `/api/cabinet.*` 路由端到端共享判别联合 contract 接线完成；`CabinetClientStore` 公开 API 中 `Record<string, unknown>` 隧道降为 `0`；`pnpm typecheck` 负控验证任一端改名字段即编译报红。
 - [ ] 5 大高频客户端面板（`memory-hub-panel`、`dream-tab`、`reader-tab`、`cabinet-panel`、`action-board`）接入 `useVersionedAsync` / `useKeyedSingleFlight`，确定性乱序 Promise（后发先至 + 卸载后 resolve + 局部失败隔离 + 双击重入）单测全绿。
 - [ ] 3 座缺陷工厂（`dispatch` / `matter` / `seat-lifecycle`）纯状态核与回滚计划已沉入 `src/core/` 且具备纯核状态机矩阵；未盲拆 `dream-coordinator`、`ifc-hooks`、`memory-write-facade`。

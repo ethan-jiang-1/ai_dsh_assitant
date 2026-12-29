@@ -978,9 +978,10 @@ export class DispatchCoordinator {
         render: (_args, value) => [{
           type: 'text',
           text: value.status === 'completed'
-            ? `[cabinet_ask completed | to=${value.to} | dispatchId=${value.dispatchId}]\n${value.reply ?? ''}`
-            : `[cabinet_ask ${value.status} | to=${value.to} | dispatchId=${value.dispatchId}${value.title ? ` | title=${value.title}` : ''}] ${value.reason ?? ''}${value.guidance ? `\n${value.guidance}` : ''}`,
+            ? `[cabinet_ask completed | to=${value.to}]\n${value.reply ?? ''}`
+            : `[cabinet_ask ${value.status} | to=${value.to}${value.title ? ` | title=${value.title}` : ''}] ${value.reason ?? ''}${value.guidance ? `\n${value.guidance}` : ''}`,
         }],
+        presentationMeta: (_args, value) => ({ dispatchId: value.dispatchId }),
       },
       timeoutMs: this.ctx.cabinetHost.resolveToolTimeoutMs('cabinet_ask', 300_000),
       execute: async ({ to, title, brief, contextFiles, wait }, exec) => {

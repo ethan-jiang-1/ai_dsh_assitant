@@ -142,7 +142,7 @@
 | `SlotMap` 目标键 | 客户端源码位置 |
 |---|---|
 | `conversation.chat.assistant-actions` | `packages/dsh-smart-assistant/src/client/conversation/assistant-actions.tsx:68`, `packages/dsh-smart-assistant/src/client/conversation/assistant-actions.tsx:70` |
-| `conversation.chat.turnTail` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:288`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:485` |
+| `conversation.chat.turnTail` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:288`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:493` |
 | `conversation.composer` | `packages/dsh-smart-assistant/src/client/conversation/subagent-preview-composer.tsx:124`, `packages/dsh-smart-assistant/src/client/conversation/subagent-preview-composer.tsx:125` |
 | `conversation.hero.brand.mark` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:173` |
 | `conversation.hero.options` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:1011` |
@@ -164,7 +164,7 @@
 | `sidebar.session.row.leading` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:1007` |
 | `sidebar.workspaces` | `packages/dsh-smart-assistant/src/client/board/action-board.tsx:1026` |
 | `sidebar.workspaces.session.menu.item` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:1009`, `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:1010` |
-| `tool.call.toolview` | `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:486`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:487` |
+| `tool.call.toolview` | `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:494`, `packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx:495` |
 
 ### 4.2 引用的 `--dsw-*` 主题 Token（Gate 8d 校验与 `vendor/dsh` 对齐）
 

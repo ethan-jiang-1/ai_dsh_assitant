@@ -11,12 +11,13 @@
  * - Captures before/after workspace trees via `@deepseek-ai/dsh-session-snapshot` (`captureDeskSnapshot`).
  * - In `replay` / `noop` modes, enforces `@deepseek-ai/dsh-llm-replay`'s `replay.assertConsumed()` or disk check.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveInheritedCompileCache } from '../../../tools/dev/compile-cache.ts'
 import { Context } from '@deepseek-ai/cordis'
+import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import Group from '@deepseek-ai/cordis-plugin-group'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -34,14 +35,20 @@ import * as LlmDeepSeekAccount from '@deepseek-ai/dsh-llm-deepseek-account'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import * as Retry from '@deepseek-ai/dsh-llm-retry'
+import * as RepeatToolReminder from '@deepseek-ai/dsh-repeat-tool-reminder'
 import ScheduleService from '@deepseek-ai/dsh-schedule'
 import { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client'
-import { SessionId, SessionSeq, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
-import type { SessionController } from '@deepseek-ai/dsh-api-session-controller'
-import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import * as SessionCheckpointPolicy from '@deepseek-ai/dsh-session-checkpoint-policy'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import type { WorkspaceSnapshotEntry } from '@deepseek-ai/dsh-session-snapshot'
+import * as ToolCallTimeoutPolicy from '@deepseek-ai/dsh-tool-call-timeout-policy'
+import {
+  createSessionControllerContractStub,
+  createSessionQueryContractStub,
+  provideTypedSubset,
+  type SeededSessionSearchHit,
+} from '../../test/session-controller-stub.ts'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
@@ -610,7 +617,7 @@ async function runCabinetHostInProcessTrial({
   }
 
   let replayHandle: { assertConsumed: () => void; dispose: () => void } | undefined
-  const handles: Array<{ dispose?: () => void }> = []
+  const handles: AgentHandle[] = []
   const meta: Record<string, unknown> = {}
   let finalResponse = ''
   let events: Array<Record<string, unknown>> = []
@@ -708,6 +715,9 @@ async function runCabinetHostInProcessTrial({
     await ctx.plugin(StorageJson, { root: storageRoot })
     await ctx.plugin(StorageDomain, { backend: 'json' })
     await ctx.plugin(JsonlSessionPersistence, { root: sessionsRoot, compression: 'none' })
+    await ctx.plugin(ToolCallTimeoutPolicy)
+    await ctx.plugin(SessionCheckpointPolicy)
+    await ctx.plugin(RepeatToolReminder, {})
     await ctx.plugin(TokenMeter)
     await ctx.plugin(ToolFs, { applyPatch: false })
     await ctx.plugin(SkillRegistry)
@@ -744,106 +754,39 @@ async function runCabinetHostInProcessTrial({
     await ctx.plugin(ScheduleService, {})
     await ctx.plugin(TimeContext, { timeZone: 'UTC', refreshIntervalMs: 600_000 })
 
-    const provideTypedSubset = <K extends string & keyof Context, M extends keyof Context[K]>(
-      target: Context,
-      name: K,
-      impl: Pick<Context[K], M>,
-    ): (() => void) => {
-      const key: string = name
-      return target.provide(key, impl)
-    }
-
     const seedWs = isRecord(testCase.seed_workspace) ? testCase.seed_workspace : {}
-    const seededHits = Array.isArray(seedWs.seeded_search_hits) ? seedWs.seeded_search_hits.filter(isRecord) : undefined
-    const evalSessionQuery = {
-      searchSessions: async (req) => {
-        const limit = req?.limit ?? 5
-        const matched = filterSeededSessionHits(seededHits, req?.query, limit)
-        return {
-          items: matched.map((h, i) => ({
-            header: {
-              id: SessionId(String(h.sessionId)),
-              version: SESSION_FORMAT_VERSION,
-              createdAt: 0,
-              isSeeded: false,
-              agentPreset: asEvalText(h.agentPreset, 'cabinet-external'),
-            },
-            bestMatch: {
-              sessionId: SessionId(String(h.sessionId)),
-              seq: SessionSeq(i + 1),
-              type: 'user/message',
-              time: 0,
-              surface: 'current',
-              snippet: asEvalText(h.snippet),
-            },
-            live: true,
-            persisted: true,
-          })),
-          generation: 1,
-          hasMore: false,
-        }
+    const rawSeededHits = Array.isArray(seedWs.seeded_search_hits)
+      ? seedWs.seeded_search_hits.filter(isRecord)
+      : []
+    const seededHits: SeededSessionSearchHit[] = rawSeededHits
+      .map(h => ({
+        sessionId: String(h.sessionId),
+        agentPreset: asEvalText(h.agentPreset, 'cabinet-external'),
+        ...(typeof h.title === 'string' ? { title: h.title } : {}),
+        snippet: asEvalText(h.snippet),
+      }))
+    provideTypedSubset(ctx, 'sessionQuery', createSessionQueryContractStub(seededHits, {
+      filterHits: (hits, query, limit) => {
+        const asRecords = hits.map(h => ({ sessionId: h.sessionId, agentPreset: h.agentPreset, title: h.title, snippet: h.snippet }))
+        return filterSeededSessionHits(asRecords, query, limit).map(r => ({
+          sessionId: String(r.sessionId),
+          agentPreset: asEvalText(r.agentPreset, 'cabinet-external'),
+          ...(typeof r.title === 'string' ? { title: r.title } : {}),
+          snippet: asEvalText(r.snippet),
+        }))
       },
-    } satisfies Pick<SessionQueryEngine, 'searchSessions'>
-    provideTypedSubset(ctx, 'sessionQuery', evalSessionQuery)
+    }))
 
-    const sessionTitles = new Map<string, string>()
     let sessionSeq = 0
     const nextSid = (): string => `seat-sess-${String(++sessionSeq).padStart(4, '0')}`
-    const evalSessionController = {
-      create: async (req) => {
-        const ws = req?.workspaceId === undefined
-          ? undefined
-          : ctx.workspaceRegistry.list().find(w => String(w.id) === String(req.workspaceId))
-        const rawCwd = req?.cwd ?? ws?.path ?? trialDesk
-        const resolvedCwd = existsSync(rawCwd) ? realpathSync(rawCwd) : rawCwd
-        const sid = SessionId(nextSid())
-        const presetId = req?.agentPreset ?? 'cabinet-general'
-        const handle = await ctx.agents.create({
-          sessionId: sid,
-          meta: { cwd: resolvedCwd, agentPreset: presetId },
-          agentOptions: { provider, model: effectiveModel },
-          setup: async (agentCtx) => {
-            await ctx.agentPresets.mount(agentCtx, presetId)
-          },
-        })
-        handles.push(handle)
-        if (ws !== undefined) await ws.attachSession(sid).catch(() => {})
-        return { sessionId: sid }
-      },
-      rename: async (req) => {
-        if (ctx.agents.get(req.sessionId)?.session.header.origin === 'subagent') {
-          throw new RemoteError('session/agent-busy', `session "${String(req.sessionId)}" is owned by subagent routing`, {
-            reason: 'use subagent delivery for this child session',
-          })
-        }
-        sessionTitles.set(String(req.sessionId), req.title)
-        return { title: req.title, seq: SessionSeq(0) }
-      },
-      list: async () => ({
-        items: await Promise.all([...ctx.agents.list()].map(async (a) => {
-          const events = await a.session.readEvents()
-          const hasTurnStart = events.some(e => a.session.isOwnSeq(e.seq) && e.type === 'turn/start')
-          return {
-            sessionId: a.id,
-            blank: !hasTurnStart,
-            ...(a.session.header.cwd !== undefined ? { cwd: a.session.header.cwd } : {}),
-            // Retained for `routes/state-and-seat.ts` topic preset filtering until it reads from `sessionQuery`.
-            ...(a.session.header.agentPreset !== undefined ? { agentPreset: a.session.header.agentPreset } : {}),
-            updatedAt: a.session.header.createdAt,
-            agentAvailable: true,
-            running: false,
-            ...(a.session.header.origin !== undefined ? { origin: a.session.header.origin } : {}),
-          }
-        })),
-      }),
-      resolveAgent: async (sessionId) => {
-        const existing = ctx.agents.get(sessionId)
-        return existing !== undefined
-          ? { agent: existing }
-          : { error: new RemoteError('session/not-found', `missing session ${String(sessionId)}`, { sessionId }) }
-      },
-    } satisfies Pick<SessionController, 'create' | 'rename' | 'list' | 'resolveAgent'>
-    provideTypedSubset(ctx, 'sessionController', evalSessionController)
+    provideTypedSubset(ctx, 'sessionController', createSessionControllerContractStub({
+      ctx,
+      handles,
+      defaultDeskDir: trialDesk,
+      defaultProvider: provider,
+      defaultModel: effectiveModel,
+      nextSessionId: nextSid,
+    }))
 
     const preset = asEvalText(testCase.preset, 'cabinet-general')
     await ctx.plugin(AgentPresets, { default: preset })
@@ -1143,7 +1086,7 @@ async function runCabinetHostInProcessTrial({
   } finally {
     replayHandle?.dispose()
     for (const h of handles) {
-      try { h.dispose?.() } catch { /* ignore */ }
+      await h.dispose().catch(() => {})
     }
     try { await ctx.fiber.dispose() } catch { /* ignore */ }
     restoreDshHome()

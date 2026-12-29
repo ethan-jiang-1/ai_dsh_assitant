@@ -2146,4 +2146,89 @@ describe('outcome-aware milestone checks and live API-error classification', () 
     expect(draftFirst.passed).toBe(true)
     expect(draftFirst.minefields).toEqual([])
   })
+
+  it('harness-adapter delegates sessionController/sessionQuery to the shared contract stub without top-level agentPreset drift', async () => {
+    const adapterText = readFileSync(join(REPO_ROOT, 'checks', 'eval', 'lib', 'harness-adapter.ts'), 'utf8')
+    expect(adapterText).toContain('createSessionControllerContractStub')
+    expect(adapterText).toContain('createSessionQueryContractStub')
+    expect(adapterText).toContain('ToolCallTimeoutPolicy')
+    expect(adapterText).toContain('SessionCheckpointPolicy')
+    expect(adapterText).toContain('RepeatToolReminder')
+    expect(adapterText).not.toContain('a.session.header.agentPreset !== undefined ? { agentPreset:')
+
+    const { createSessionControllerContractStub, createSessionQueryContractStub } = await import('../../checks/test/session-controller-stub.ts')
+    const { SessionId, SessionSeq } = await import('@deepseek-ai/dsh-session')
+    const fakeAgent = {
+      id: SessionId('sess-stub-1'),
+      session: {
+        header: { id: SessionId('sess-stub-1'), cwd: '/desk', createdAt: 1, agentPreset: 'cabinet-general', origin: 'subagent' as const },
+        isOwnSeq: (seq: number) => seq >= 2,
+        readEvents: async () => [
+          { type: 'turn/start', seq: SessionSeq(1), data: {} },
+          { type: 'agent-preset/selected', seq: SessionSeq(2), data: { agentPreset: 'cabinet-sealed' } },
+          { type: 'agent-preset/selected', seq: SessionSeq(3), data: null },
+        ],
+      },
+    }
+    const ordinaryAgent = {
+      id: SessionId('sess-ord-1'),
+      session: {
+        header: { id: SessionId('sess-ord-1'), cwd: '/desk', createdAt: 2 },
+        isOwnSeq: () => true,
+        readEvents: async () => [{ type: 'turn/start', seq: SessionSeq(1), data: {} }],
+      },
+    }
+    const handles: { readonly agent: typeof fakeAgent | typeof ordinaryAgent }[] = []
+    const resumedIds: string[] = []
+    const stubCtx = {
+      agents: {
+        list: () => [fakeAgent, ordinaryAgent],
+        get: (id: ReturnType<typeof SessionId>) => (id === 'sess-stub-1' ? fakeAgent : (id === 'sess-ord-1' ? ordinaryAgent : undefined)),
+        create: () => Promise.reject(new Error('unused')),
+        resume: ({ resumeSessionId }: { readonly resumeSessionId: ReturnType<typeof SessionId> }) => {
+          resumedIds.push(String(resumeSessionId))
+          if (String(resumeSessionId) === 'sess-missing') return Promise.reject(new Error('not on disk'))
+          return Promise.resolve({ agent: { ...ordinaryAgent, id: resumeSessionId } })
+        },
+      },
+      workspaceRegistry: { list: () => [] },
+      agentPresets: { mount: async () => ({}) },
+    }
+    const stub = createSessionControllerContractStub({
+      ctx: stubCtx,
+      handles,
+      defaultDeskDir: '/desk',
+      defaultProvider: 'mock',
+      defaultModel: 'mock',
+      nextSessionId: () => 'sess-next-1',
+    })
+    const listed = await stub.list({}, new AbortController().signal)
+    const row = listed.items[0]
+    const ordRow = listed.items[1]
+    expect(row).toBeDefined()
+    expect('agentPreset' in (row ?? {})).toBe(false)
+    expect(row?.projections?.values?.agentPreset).toBe('cabinet-sealed')
+    expect(row?.blank).toBe(true)
+    expect(ordRow?.projections?.values?.agentPreset).toBeNull()
+    expect(ordRow?.blank).toBe(false)
+    await expect(stub.rename({ sessionId: SessionId('sess-stub-1'), title: 'x' })).rejects.toThrow(/owned by subagent routing/)
+    await expect(stub.rename({ sessionId: SessionId('sess-ord-1'), title: 'renamed' })).resolves.toMatchObject({ title: 'renamed' })
+    const liveHit = await stub.resolveAgent(SessionId('sess-ord-1'))
+    expect('agent' in liveHit).toBe(true)
+    expect(resumedIds).toEqual([])
+    const subRefused = await stub.resolveAgent(SessionId('sess-stub-1'))
+    expect('error' in subRefused && subRefused.error.code === 'session/agent-busy').toBe(true)
+    const resumed = await stub.resolveAgent(SessionId('sess-cold-1'))
+    expect('agent' in resumed).toBe(true)
+    expect(resumedIds).toEqual(['sess-cold-1'])
+    const missing = await stub.resolveAgent(SessionId('sess-missing'))
+    expect('error' in missing && missing.error.code === 'session/not-found').toBe(true)
+
+    const sq = createSessionQueryContractStub([{ sessionId: 's-q-1', title: 'Alpha', snippet: 'gross margin 34%' }])
+    const searchRes = await sq.searchSessions({ query: 'margin', limit: 3 })
+    expect(searchRes.items).toHaveLength(1)
+    expect(searchRes.items[0]?.header.id).toBe('s-q-1')
+    const titles = await sq.readTitleSnapshots([SessionId('s-q-1')])
+    expect(titles[0]?.status === 'fulfilled' && titles[0].value.title?.title).toBe('Alpha')
+  })
 })

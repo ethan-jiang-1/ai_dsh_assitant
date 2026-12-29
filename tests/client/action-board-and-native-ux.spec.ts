@@ -1452,6 +1452,68 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(mDone.el.textContent).toContain('✓ 已回流')
     expect(mDone.el.textContent).toContain('毛利率 34.2% 已核对。')
     mDone.unmount()
+
+    // S-A2: new cabinet_ask results carry dispatchId strictly in block.meta (presentationMeta), not in LLM text
+    const mMeta = mount(React.createElement(AskCard, {
+      callId: 'c-meta', toolName: 'cabinet_ask', phase: 'result',
+      block: {
+        kind: 'tool-result',
+        name: 'cabinet_ask',
+        call: { name: 'cabinet_ask', argsRaw: '{"to":"finance","title":"元数据关联"}' },
+        meta: { dispatchId: 'dsp-meta-only' },
+        content: [{ type: 'text', text: '[cabinet_ask completed | to=finance]\n净现金流已复核。' }],
+      },
+    }))
+    expect(mMeta.el.querySelector('[data-testid="dsha-ask-card-dsp-meta-only"]')?.getAttribute('data-status')).toBe('done')
+    expect(mMeta.el.textContent).toContain('净现金流已复核。')
+    expect(mMeta.el.textContent).not.toContain('dsp-meta-only')
+    mMeta.unmount()
+
+    // F3/F5: whitespace-only or malformed meta falls back to legacy kv.dispatchId; valid meta takes precedence.
+    for (const badMeta of [null, [], { dispatchId: '' }, { dispatchId: '   ' }, { dispatchId: 123 }]) {
+      const mBad = mount(React.createElement(AskCard, {
+        callId: 'c-meta-bad', toolName: 'cabinet_ask', phase: 'result',
+        block: {
+          kind: 'tool-result',
+          name: 'cabinet_ask',
+          call: { name: 'cabinet_ask', argsRaw: '{"to":"finance"}' },
+          meta: badMeta,
+          content: [{ type: 'text', text: '[cabinet_ask completed | to=finance | dispatchId=dsp-legacy-fb]\nok' }],
+        },
+      }))
+      expect(mBad.el.querySelector('[data-testid="dsha-ask-card-dsp-legacy-fb"]')).not.toBeNull()
+      mBad.unmount()
+    }
+    const storeWithLive = new CabinetClientStore(async () => Response.json({
+      ...makeStatePayload(),
+      recentDispatches: [{
+        dispatchId: 'dsp-meta-live',
+        fromSeatId: 'chief',
+        fromSessionId: 'sess-chief',
+        toSeatId: 'finance',
+        toDisplayName: 'Finance',
+        title: 'Store-backed Meta Title',
+        status: 'done',
+        queuedAt: '2026-12-29T00:00:00.000Z',
+        replyPreview: 'Live store preview',
+      }],
+    }))
+    await storeWithLive.refresh()
+    const AskCardLive = createCabinetAskToolView(ctx400, storeWithLive)
+    const mMetaPrec = mount(React.createElement(AskCardLive, {
+      callId: 'c-meta-prec', toolName: 'cabinet_ask', phase: 'result',
+      block: {
+        kind: 'tool-result',
+        name: 'cabinet_ask',
+        call: { name: 'cabinet_ask', argsRaw: '{"to":"finance"}' },
+        meta: { dispatchId: 'dsp-meta-live' },
+        content: [{ type: 'text', text: '[cabinet_ask completed | to=finance | dispatchId=dsp-legacy-lose]\nfallback' }],
+      },
+    }))
+    expect(mMetaPrec.el.querySelector('[data-testid="dsha-ask-card-dsp-meta-live"]')?.getAttribute('data-status')).toBe('done')
+    expect(mMetaPrec.el.textContent).toContain('Store-backed Meta Title')
+    expect(mMetaPrec.el.textContent).toContain('Live store preview')
+    mMetaPrec.unmount()
   })
 
   it('/403/404/405/406/407/408: fixes search clear stretch, sequential native Toasts, unclipped header actions, responsive hero, macOS clearance, English i18n, and scoped seat dir picker', async () => {
