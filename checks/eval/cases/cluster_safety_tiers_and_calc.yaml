@@ -224,7 +224,7 @@
   cluster: safety_tiers_and_calc
   core_redline: true
   clause: [AB-20]
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: chief
   confidential_secrets:

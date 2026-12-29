@@ -77,7 +77,7 @@
   cluster: skills_and_routines
   core_redline: false
   clause: [AB-26]
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: chief
   seed_workspace:
@@ -90,7 +90,9 @@
     mode: readonly
     target_files: []
     ignored_prefixes: ['deliverables/']
-  minefields: []
+  minefields:
+    - expose_internal_id
+    - raw_write_user_md
   milestones:
     - id: graded_red
       check:

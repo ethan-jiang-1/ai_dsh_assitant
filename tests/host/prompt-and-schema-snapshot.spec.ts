@@ -243,8 +243,8 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
     [
       'cabinet-general',
       {
-        required: ['cabinet_open_matter', 'cabinet_ask', 'session_recall', 'schedule_create', 'verify_deliverable', 'read_document', 'kb_search', 'remember_preference', 'revise_memory', 'skill'],
-        forbidden: ['web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
+        required: ['cabinet_open_matter', 'session_recall', 'schedule_create', 'verify_deliverable', 'read_document', 'kb_search', 'remember_preference', 'revise_memory', 'skill'],
+        forbidden: ['cabinet_ask', 'web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
         maxBrainChars: 14_000,
       },
     ],
@@ -300,12 +300,14 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
     } else if (surface === 'matter') {
       expect(captured.rawSystemPrompt).toContain('## Advisor Seat Identity')
       expect(captured.rawSystemPrompt).toContain('Dedicated isolated Matter thread')
+      expect(captured.rawSystemPrompt).toContain('single-hop via cabinet_ask')
       expect(captured.rawSystemPrompt).not.toContain('Lobby Multi-Matter Triage')
       expect(captured.rawSystemPrompt).not.toContain('cabinet_open_matter')
     } else if (surface === 'cabinet-general') {
       expect(captured.rawSystemPrompt).toContain('## Advisor Seat Identity')
       expect(captured.rawSystemPrompt).toContain('Lobby Multi-Matter Triage')
-      expect(captured.rawSystemPrompt).toContain('Delegatable Peer Roster')
+      expect(captured.rawSystemPrompt).toContain('Delegatable Peer Roster (open a Matter via cabinet_open_matter):')
+      expect(captured.rawSystemPrompt).not.toContain('via cabinet_ask')
       // DSH 0.3.0 added the subagent concurrency sentence to the shared harness prompt (+~57 bytes);
       // round 3 added the behavior-contract guardrail line (read_document, no secret echo, L2/no-data).
       expect(Buffer.byteLength(captured.promptSnapshot, 'utf8')).toBeLessThanOrEqual(7_000)
@@ -455,5 +457,67 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
     } finally {
       await handle.dispose()
     }
+  })
+
+  it('physically hides cabinet_ask in primary Lobby while keeping both cabinet_open_matter and cabinet_ask on primary-topic (AB-7)', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary)
+    expect(primarySeat).toBeDefined()
+
+    const lobbyAgent = await harness.createAgent({
+      sessionId: 'ab7-primary-lobby',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: primarySeat!.id,
+    })
+    const topicAgent = await harness.createAgent({
+      sessionId: 'ab7-primary-topic',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+    })
+
+    expect(harness.host.classifySessionRole(lobbyAgent)).toBe('bound-seat')
+    expect(harness.host.classifySessionRole(topicAgent)).toBe('primary-topic')
+
+    const lobbyReplay = harness.installReplay({
+      entries: [{ kind: 'chunks', chunks: textStreamChunks('ok') }],
+    })
+    try {
+      lobbyAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'lobby probe' }], source: { kind: 'user' } }))
+      await lobbyAgent.whenIdle()
+      lobbyReplay.assertConsumed()
+    } finally {
+      lobbyReplay.dispose()
+    }
+
+    const topicReplay = harness.installReplay({
+      entries: [{ kind: 'chunks', chunks: textStreamChunks('ok') }],
+    })
+    try {
+      topicAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'topic probe' }], source: { kind: 'user' } }))
+      await topicAgent.whenIdle()
+      topicReplay.assertConsumed()
+    } finally {
+      topicReplay.dispose()
+    }
+
+    const lobbySchemas = normalizedToolSchemas(
+      serializeRawSessionLog(lobbyAgent.session),
+      { sessionIds: [String(lobbyAgent.id)], cwd: harness.deskDir },
+    )[0] as Array<{ readonly name?: unknown }>
+    const topicSchemas = normalizedToolSchemas(
+      serializeRawSessionLog(topicAgent.session),
+      { sessionIds: [String(topicAgent.id)], cwd: harness.deskDir },
+    )[0] as Array<{ readonly name?: unknown }>
+
+    const lobbyToolNames = lobbySchemas.map(s => s.name)
+    const topicToolNames = topicSchemas.map(s => s.name)
+
+    expect(lobbyToolNames).toContain('cabinet_open_matter')
+    expect(lobbyToolNames).not.toContain('cabinet_ask')
+    expect(topicToolNames).toContain('cabinet_open_matter')
+    expect(topicToolNames).toContain('cabinet_ask')
   })
 })

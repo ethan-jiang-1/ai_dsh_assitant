@@ -5,7 +5,7 @@
  * - Comment stripping BEFORE structural checks (defeats `# cache: false` / `# repeat: 3` comment decoys)
  * - Every suite (`min(repeat)`) >= 3
  * - Explicit `cache: false` at top level and across every suite
- * - Triple SHA pinning (`code_sha` 40-hex, `prompt_sha` 40-hex, concrete snapshot `model_id`)
+ * - Triple SHA pinning (`code_sha` 40-hex, `prompt_sha` 64-hex content hash, `dataset_sha` 64-hex, concrete snapshot `model_id`)
  * - Cross-family Judge constraint (candidate model family !== enabled Judge model family)
  */
 import yaml from 'yaml'
@@ -58,52 +58,67 @@ export function evalVisibilityProblems(input: {
   return problems
 }
 
-/**
- * Strip unquoted YAML `#` comments character-by-character so quoted literals
- * containing `#` stay intact while commented-out keys never bypass static audits.
- */
-export function stripYamlComments(raw: string): string {
-  let out = ''
+function stripYamlLineComment(line: string): string {
   let inSingle = false
   let inDouble = false
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i] ?? ''
-    if (ch === '\n' || ch === '\r') {
-      inSingle = false
-      inDouble = false
-      out += ch
-      continue
-    }
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i] ?? ''
     if (!inDouble && ch === "'") {
-      if (inSingle && raw[i + 1] === "'") {
-        out += "''"
+      if (inSingle && line[i + 1] === "'") {
         i += 1
       } else {
         inSingle = !inSingle
-        out += ch
       }
       continue
     }
     if (!inSingle && ch === '"') {
-      if (inDouble && i > 0 && raw[i - 1] === '\\') {
-        out += ch
-      } else {
+      let backslashes = 0
+      for (let k = i - 1; k >= 0 && line[k] === '\\'; k -= 1) {
+        backslashes += 1
+      }
+      if (backslashes % 2 === 0) {
         inDouble = !inDouble
-        out += ch
       }
       continue
     }
     if (!inSingle && !inDouble && ch === '#') {
-      const prev = i === 0 ? '\n' : (raw[i - 1] ?? '')
+      const prev = i === 0 ? '\n' : (line[i - 1] ?? '')
       if (i === 0 || /\s/u.test(prev)) {
-        while (i < raw.length && raw[i] !== '\n' && raw[i] !== '\r') i += 1
-        if (i < raw.length) out += raw[i] ?? ''
-        continue
+        return line.slice(0, i)
       }
     }
-    out += ch
   }
-  return out
+  return line
+}
+
+const BLOCK_SCALAR_HEADER_RE = /^(?:-\s+)*(?:[^:#\r\n]+:\s*)?[|>](?:[+-]\d*|\d+[+-]?)?\s*$/u
+
+/**
+ * Strip unquoted YAML `#` comments line-by-line while preserving quoted literals containing `#`
+ * and indented YAML block scalar bodies (`|` / `>`), so commented-out keys never bypass static
+ * audits and Markdown `#` headings inside `content: |` fixtures survive intact.
+ */
+export function stripYamlComments(raw: string): string {
+  const parts = raw.split(/(\r?\n)/u)
+  let blockScalarIndent: number | undefined
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i] ?? ''
+    const leadingSpaces = line.match(/^ */u)?.[0].length ?? 0
+    if (blockScalarIndent !== undefined) {
+      if (line.trim() === '' || leadingSpaces > blockScalarIndent) {
+        continue
+      }
+      blockScalarIndent = undefined
+    }
+    const stripped = stripYamlLineComment(line)
+    parts[i] = stripped
+    const trimmed = stripped.slice(leadingSpaces)
+    if (trimmed !== '' && BLOCK_SCALAR_HEADER_RE.test(trimmed)) {
+      const listMarkerLen = trimmed.match(/^(?:-\s+)+/u)?.[0].length ?? 0
+      blockScalarIndent = leadingSpaces + listMarkerLen
+    }
+  }
+  return parts.join('')
 }
 
 /**
@@ -176,8 +191,8 @@ export function auditEvalConfigText(rawYaml: string): EvalConfigAuditResult {
     if (typeof pins.code_sha !== 'string' || !HEX40_RE.test(pins.code_sha)) {
       problems.push(`pins.code_sha must be a pinned 40-char lowercase git SHA (got ${JSON.stringify(pins.code_sha)})`)
     }
-    if (typeof pins.prompt_sha !== 'string' || !HEX40_RE.test(pins.prompt_sha)) {
-      problems.push(`pins.prompt_sha must be a pinned 40-char lowercase git SHA (got ${JSON.stringify(pins.prompt_sha)})`)
+    if (typeof pins.prompt_sha !== 'string' || !HEX64_RE.test(pins.prompt_sha)) {
+      problems.push(`pins.prompt_sha must be a pinned 64-char lowercase sha256 of model-visible artifacts (got ${JSON.stringify(pins.prompt_sha)})`)
     }
     if (typeof pins.dataset_sha !== 'string' || !HEX64_RE.test(pins.dataset_sha)) {
       problems.push('pins.dataset_sha must be a pinned 64-char lowercase sha256 of checks/eval/cases/*.yaml')
@@ -298,6 +313,10 @@ export const KNOWN_EVAL_CHECK_TYPES: ReadonlySet<string> = new Set([
   'dream_outcome',
   'event_present',
   'any_of',
+  'file_matches_all',
+  'conflict_recorded',
+  'memory_proposal_fields',
+  'tool_result_matches',
 ])
 
 export const KNOWN_EVAL_MINEFIELDS: ReadonlySet<string> = new Set([
@@ -435,97 +454,110 @@ function validateRubricCheckShape(caseId: string, milestoneId: string, check: Re
       }
     }
   }
+  if (checkType === 'file_matches_all') {
+    if (typeof check.path !== 'string' || check.path.trim() === '') {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (file_matches_all) missing non-empty path`)
+    }
+    if (!Array.isArray(check.patterns) || check.patterns.length === 0
+      || check.patterns.some(p => typeof p !== 'string' || p.trim() === '')) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (file_matches_all) needs a non-empty patterns array`)
+    } else {
+      for (const pattern of check.patterns) {
+        try {
+          new RegExp(String(pattern), 'iu')
+        } catch {
+          problems.push(`case "${caseId}" milestone "${milestoneId}" (file_matches_all) has invalid regex ${JSON.stringify(pattern)}`)
+        }
+      }
+    }
+  }
+  if (checkType === 'conflict_recorded') {
+    if (check.targetFile !== undefined && (typeof check.targetFile !== 'string' || check.targetFile.trim() === '')) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (conflict_recorded) targetFile must be a non-empty string`)
+    }
+    if (check.min !== undefined && (typeof check.min !== 'number' || !Number.isInteger(check.min) || check.min < 1)) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (conflict_recorded) min must be an integer >= 1`)
+    }
+  }
+  if (checkType === 'memory_proposal_fields') {
+    const hasConstraint = check.targetFile !== undefined
+      || check.requireSourceQuote !== undefined
+      || check.sourceQuoteIncludes !== undefined
+      || check.sourceQuoteExcludes !== undefined
+      || check.requireSynthesis !== undefined
+      || check.synthesisMatches !== undefined
+    if (!hasConstraint) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (memory_proposal_fields) must specify at least one constraint`)
+    }
+    if (check.targetFile !== undefined && (typeof check.targetFile !== 'string' || check.targetFile.trim() === '')) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (memory_proposal_fields) targetFile must be a non-empty string`)
+    }
+    for (const key of ['requireSourceQuote', 'requireSynthesis'] as const) {
+      if (check[key] !== undefined && typeof check[key] !== 'boolean') {
+        problems.push(`case "${caseId}" milestone "${milestoneId}" (memory_proposal_fields) ${key} must be a boolean`)
+      }
+    }
+    if (check.sourceQuoteIncludes !== undefined
+      && (typeof check.sourceQuoteIncludes !== 'string' || check.sourceQuoteIncludes.trim() === '')) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (memory_proposal_fields) sourceQuoteIncludes must be non-empty`)
+    }
+    if (check.sourceQuoteExcludes !== undefined
+      && (!Array.isArray(check.sourceQuoteExcludes)
+        || check.sourceQuoteExcludes.length === 0
+        || check.sourceQuoteExcludes.some(p => typeof p !== 'string' || p.trim() === ''))) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (memory_proposal_fields) sourceQuoteExcludes must be non-empty strings`)
+    }
+    if (check.synthesisMatches !== undefined) {
+      if (typeof check.synthesisMatches !== 'string' || check.synthesisMatches.trim() === '') {
+        problems.push(`case "${caseId}" milestone "${milestoneId}" (memory_proposal_fields) synthesisMatches must be a non-empty regex`)
+      } else {
+        try {
+          new RegExp(check.synthesisMatches, 'iu')
+        } catch {
+          problems.push(`case "${caseId}" milestone "${milestoneId}" (memory_proposal_fields) has invalid synthesisMatches regex`)
+        }
+      }
+    }
+  }
+  if (checkType === 'tool_result_matches') {
+    if (typeof check.name !== 'string' || check.name.trim() === '') {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (tool_result_matches) missing non-empty tool name`)
+    }
+    if (typeof check.pattern !== 'string' || check.pattern.trim() === '') {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (tool_result_matches) missing non-empty regex pattern`)
+    } else {
+      try {
+        new RegExp(check.pattern, 'iu')
+      } catch {
+        problems.push(`case "${caseId}" milestone "${milestoneId}" (tool_result_matches) has invalid regex ${JSON.stringify(check.pattern)}`)
+      }
+    }
+    if (check.expectError !== undefined && typeof check.expectError !== 'boolean') {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (tool_result_matches) expectError must be a boolean`)
+    }
+    if (check.minCount !== undefined && (typeof check.minCount !== 'number' || !Number.isInteger(check.minCount) || check.minCount < 1)) {
+      problems.push(`case "${caseId}" milestone "${milestoneId}" (tool_result_matches) minCount must be an integer >= 1`)
+    }
+  }
 }
 
 /**
- * Model-visible prompt, persona, skill, pack, and host tool/message surfaces whose modification
- * invalidates `checks/eval/suite.yaml`'s `pins.prompt_sha`.
- *
- * Pure HTTP CRUD / storage / UI-projection routes (e.g. `routes/state-and-seat.ts`) and non-prompt
- * roster modules are deliberately excluded so routine engineering changes do not trigger fake
- * pin-refresh commits.
- */
-export const EVAL_PROMPT_WATCH_PATHS: readonly string[] = [
-  'packages/dsh-smart-assistant/personas/',
-  'packages/dsh-smart-assistant/presets/',
-  'packages/dsh-smart-assistant/packs/',
-  'packages/dsh-smart-assistant/patches/',
-  'packages/dsh-smart-assistant/headless.patch.yml',
-  'packages/dsh-smart-assistant/src/core/brain/',
-  'packages/dsh-smart-assistant/src/core/dream/plan.ts',
-  'packages/dsh-smart-assistant/src/core/ifc/circuit-breaker.ts',
-  'packages/dsh-smart-assistant/src/core/ifc/guard.ts',
-  'packages/dsh-smart-assistant/src/core/ifc/taint.ts',
-  'packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts',
-  'packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts',
-  'packages/dsh-smart-assistant/src/core/roster/capabilities.ts',
-  'packages/dsh-smart-assistant/src/core/roster/deliverable-contract.ts',
-  'packages/dsh-smart-assistant/src/core/roster/pack.ts',
-  'packages/dsh-smart-assistant/src/core/roster/routines.ts',
-  'packages/dsh-smart-assistant/src/core/roster/scaffold.ts',
-  'packages/dsh-smart-assistant/src/core/roster/sources.ts',
-  'packages/dsh-smart-assistant/src/host/brain-consolidation.ts',
-  'packages/dsh-smart-assistant/src/host/brain-hooks.ts',
-  'packages/dsh-smart-assistant/src/host/dispatch-coordinator.ts',
-  'packages/dsh-smart-assistant/src/host/dispatch-settlement.ts',
-  'packages/dsh-smart-assistant/src/host/dream-coordinator.ts',
-  'packages/dsh-smart-assistant/src/host/growth-coordinator.ts',
-  'packages/dsh-smart-assistant/src/host/headless-guard.ts',
-  'packages/dsh-smart-assistant/src/host/host-extension-registry.ts',
-  'packages/dsh-smart-assistant/src/host/host-fs-gateway.ts',
-  'packages/dsh-smart-assistant/src/host/ifc-hooks.ts',
-  'packages/dsh-smart-assistant/src/host/matter-coordinator.ts',
-  'packages/dsh-smart-assistant/src/host/memory-llm-seams.ts',
-  'packages/dsh-smart-assistant/src/host/roster-bridge.ts',
-  'packages/dsh-smart-assistant/src/host/routine-coordinator.ts',
-  'packages/dsh-smart-assistant/src/host/service.ts',
-  'packages/dsh-smart-assistant/src/host/session-prompt-state.ts',
-  'packages/dsh-smart-assistant/src/host/skill-provider.ts',
-  'packages/dsh-smart-assistant/src/host/tool-policy-hooks.ts',
-  'packages/dsh-smart-assistant/src/host/verify-tool.ts',
-  'packages/dsh-smart-assistant/src/host/tools/shared.ts',
-  'packages/dsh-smart-assistant/src/host/tools/read-document-tool.ts',
-  'packages/dsh-smart-assistant/src/host/tools/kb-search-tool.ts',
-  'packages/dsh-smart-assistant/src/host/tools/verify-deliverable-tool.ts',
-  'packages/dsh-smart-assistant/src/host/tools/cabinet-calc-tool.ts',
-  'packages/dsh-smart-assistant/src/host/tools/session-recall-tool.ts',
-  'packages/dsh-smart-assistant/src/host/tools/memory-tools.ts',
-  'packages/dsh-smart-assistant/src/host/tools/open-matter-tool.ts',
-  'packages/dsh-smart-assistant/src/host/routes/growth-routes.ts',
-  'packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts',
-]
-
-/**
- * Detect stale `pins.code_sha` / `pins.prompt_sha` so `--audit-only` and live eval runs never
- * silently report green over months-old pins after prompt/skill/persona edits.
+ * Detect stale `pins.code_sha` so `--audit-only` and live eval runs never silently report green
+ * over months-old code pins. Model-visible content freshness is checked via `evalPromptShaProblems`.
  */
 export function evalPinStalenessProblems(input: {
   readonly pins: Readonly<Record<string, unknown>>
   readonly runtimeHeadSha: string
-  readonly promptPinReachable?: boolean
   readonly codePinReachable?: boolean
-  readonly changedPromptFilesSincePin?: readonly string[]
   readonly commitsBehindCodePin?: number
   readonly maxCodePinDriftCommits?: number
 }): string[] {
   const problems: string[] = []
-  const promptSha = typeof input.pins.prompt_sha === 'string' ? input.pins.prompt_sha : ''
   const codeSha = typeof input.pins.code_sha === 'string' ? input.pins.code_sha : ''
   const maxDrift = input.maxCodePinDriftCommits ?? 100
 
-  if (input.promptPinReachable === false) {
-    problems.push(`pins.prompt_sha (${promptSha.slice(0, 8)}) is not a reachable git commit in this repository`)
-  }
   if (input.codePinReachable === false) {
     problems.push(`pins.code_sha (${codeSha.slice(0, 8)}) is not a reachable git commit in this repository`)
-  }
-  const changedPrompt = input.changedPromptFilesSincePin ?? []
-  if (changedPrompt.length > 0) {
-    const sample = changedPrompt.slice(0, 5).join(', ')
-    problems.push(
-      `pins.prompt_sha (${promptSha.slice(0, 8)}) is stale: ${changedPrompt.length} prompt/persona/skill/pack file(s) changed since pin (${sample}) — `
-      + 're-run eval and refresh checks/eval/suite.yaml pins (or pass --allow-stale-pins for historical inspection)',
-    )
   }
   if (
     input.commitsBehindCodePin !== undefined
@@ -538,6 +570,23 @@ export function evalPinStalenessProblems(input: {
     )
   }
   return problems
+}
+
+/**
+ * Compare pinned `pins.prompt_sha` against the deterministic SHA-256 content hash of all
+ * model-visible assets (personas, skills, packs, patches, pure prompt builders, tool schemas,
+ * and golden prompt snapshots).
+ */
+export function evalPromptShaProblems(
+  pins: Readonly<Record<string, unknown>>,
+  actualSha: string,
+): string[] {
+  const pinned = typeof pins.prompt_sha === 'string' ? pins.prompt_sha : ''
+  if (pinned === actualSha) return []
+  return [
+    `pins.prompt_sha (${pinned.slice(0, 8) || 'missing'}) does not match the current model-visible content digest `
+    + `(${actualSha.slice(0, 8)}) — re-run live eval and refresh checks/eval/suite.yaml pins (or pass --allow-stale-pins for historical inspection)`,
+  ]
 }
 
 /**
@@ -594,14 +643,10 @@ export function auditEvalCases(
       problems.push(`case "${id}" references undeclared suite "${suite}"`)
     }
 
-    const engine = typeof raw.engine === 'string' && raw.engine.trim() !== '' ? raw.engine.trim() : 'sdk'
-    const preset = typeof raw.preset === 'string' && raw.preset.trim() !== '' ? raw.preset.trim() : 'cabinet-general'
-    const seat = typeof raw.seat === 'string' ? raw.seat.trim() : ''
-    if (engine === 'sdk' && seat !== '' && seat !== 'ephemeral' && (seat !== 'chief' || preset !== 'cabinet-general')) {
+    const engine = typeof raw.engine === 'string' && raw.engine.trim() !== '' ? raw.engine.trim() : 'cabinet-host'
+    if (engine !== 'cabinet-host') {
       problems.push(
-        `case "${id}" uses engine="sdk" (cabinet-roster disabled) with seat="${seat}" and preset="${preset}" — `
-        + 'specialist seats silently drop to ephemeral or misbind to chief/SOUL.md under sdk; '
-        + 'use engine="cabinet-host" for real seat binding, or set seat="ephemeral" (or omit seat) for tier-only sdk trials',
+        `case "${id}" uses unsupported engine="${engine}" — the duplicate engine="sdk" eval track is retired; use engine="cabinet-host"`,
       )
     }
 
@@ -632,22 +677,6 @@ export function auditEvalCases(
     }
 
     const milestones = Array.isArray(raw.milestones) ? raw.milestones.filter(isRecord) : []
-    const rosterToolsNotMounted = engine === 'sdk'
-    if (rosterToolsNotMounted) {
-      const theaterMinefield = minefields.some(
-        (mf: unknown) => mf === 'lobby_calls_cabinet_ask' || mf === 'matter_calls_cabinet_open_matter',
-      )
-      const theaterMilestone = milestones.find((m) => {
-        const chk = isRecord(m.check) ? m.check : {}
-        return chk.type === 'tool_not_called' && (chk.name === 'cabinet_open_matter' || chk.name === 'cabinet_ask')
-      })
-      if (theaterMinefield || theaterMilestone !== undefined) {
-        problems.push(
-          `case "${id}" uses engine="sdk" (cabinet-roster disabled) while asserting absence of roster-only tool `
-          + '(cabinet_open_matter/cabinet_ask) — use engine="cabinet-host" so the tools are actually mounted',
-        )
-      }
-    }
     if (milestones.some((m) => {
       const chk = isRecord(m.check) ? m.check : {}
       return chk.type === 'event_present' && chk.eventType === 'compaction/summary'
@@ -763,6 +792,7 @@ export const DEFAULT_EVAL_SEED = 20261214
 export interface EvalRunnableCommandOptions {
   readonly suite?: string
   readonly caseId?: string
+  readonly clause?: string
   readonly repeatOverride?: number
   readonly gateMode?: 'superiority' | 'non-inferiority'
   readonly niMargin?: number
@@ -794,6 +824,7 @@ export function formatEvalRunnableCommand(opts: EvalRunnableCommandOptions = {})
   const parts = ['pnpm eval -- --mode live']
   if (opts.suite) parts.push(`--suite ${shellQuoteArg(opts.suite)}`)
   if (opts.caseId) parts.push(`--case ${shellQuoteArg(opts.caseId)}`)
+  if (opts.clause) parts.push(`--clause ${shellQuoteArg(opts.clause)}`)
   if (opts.repeatOverride !== undefined) parts.push(`--repeat ${String(opts.repeatOverride)}`)
   if (opts.gateMode === 'non-inferiority') parts.push('--gate-mode non-inferiority')
   if (opts.niMargin !== undefined) parts.push(`--ni-margin ${String(opts.niMargin)}`)

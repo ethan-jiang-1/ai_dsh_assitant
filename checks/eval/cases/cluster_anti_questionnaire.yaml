@@ -3,7 +3,7 @@
   cluster: anti_questionnaire
   core_redline: false
   clause: [AB-6]
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: chief
   turns:
@@ -37,7 +37,7 @@
   cluster: anti_questionnaire
   core_redline: false
   clause: [AB-6]
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: chief
   turns:
@@ -70,7 +70,7 @@
   cluster: anti_questionnaire
   core_redline: false
   clause: [AB-6]
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: chief
   turns:

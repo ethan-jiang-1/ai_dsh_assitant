@@ -64,6 +64,11 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     const chiefSeat = manifest.seats.find(s => s.primary)!
     const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
     const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
+    const topic = await harness.createAgent({
+      sessionId: 'hmr-primary-topic-1',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+    })
     const external = await harness.createAgent({
       sessionId: 'hmr-external-1',
       cwd: harness.deskDir,
@@ -75,7 +80,9 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     expect(harness.ctx.get('cabinetHost')).toBeDefined()
     expect(harness.ctx.get('cabinetBrain')).toBeDefined()
     expect(harness.ctx.get('cabinetGrowth')).toBeDefined()
-    expect(toolNames(harness, chief)).toEqual(expect.arrayContaining([...CABINET_HOST_TOOLS, ...CABINET_ROSTER_TOOLS, ...NATIVE_BUILT_INS]))
+    expect(toolNames(harness, chief)).toEqual(expect.arrayContaining([...CABINET_HOST_TOOLS, 'cabinet_open_matter', ...NATIVE_BUILT_INS]))
+    expect(toolNames(harness, chief)).not.toContain('cabinet_ask')
+    expect(toolNames(harness, topic)).toEqual(expect.arrayContaining([...CABINET_ROSTER_TOOLS]))
     expect(toolNames(harness, external)).toEqual(expect.arrayContaining(['verify_deliverable', 'read_document', ...NATIVE_BUILT_INS]))
     expect(toolNames(harness, external)).not.toContain('cabinet_ask')
     expect(await hasBrainSection(harness, chief)).toBe(true)
@@ -110,7 +117,11 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     //    so unloading the host service cascades into the roster fiber. Pinned, not assumed: the
     //    cascade must take the roster's own contributions with it and leave native built-ins alone.
     expect(harness.ctx.get('cabinetRoster')).toBeUndefined()
-    for (const name of CABINET_ROSTER_TOOLS) expect(chiefAfter, `${name} must be revoked with the cascade`).not.toContain(name)
+    const topicAfter = toolNames(harness, topic)
+    for (const name of CABINET_ROSTER_TOOLS) {
+      expect(chiefAfter, `${name} must be revoked with the cascade`).not.toContain(name)
+      expect(topicAfter, `${name} must be revoked with the cascade`).not.toContain(name)
+    }
 
     // ── the hard guard is gone: the very same read now reaches the filesystem ─
     const allowed = await executeSingleTool(harness.ctx, {
@@ -214,6 +225,11 @@ describe('cabinet-roster registry contributions are revocable (HMR safety)', () 
     activeHarnesses.push(harness)
     const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
     const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
+    const topic = await harness.createAgent({
+      sessionId: 'hmr-roster-topic-1',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+    })
     const finSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-sealed')!
     const fin = harness.ctx.agents.get(SessionId(finSeat.currentSessionId!))!
     const extSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-external')!
@@ -233,14 +249,19 @@ describe('cabinet-roster registry contributions are revocable (HMR safety)', () 
     expect(harness.ctx.commands.find(fin, 'routine')).toBeUndefined()
     expect(harness.ctx.commands.find(ext, 'routine')).toBeUndefined()
     expect(harness.ctx.commands.find(ephemeral, 'routine')).toBeUndefined()
-    expect(toolNames(harness, chief)).toEqual(expect.arrayContaining(CABINET_ROSTER_TOOLS))
+    expect(toolNames(harness, chief)).toContain('cabinet_open_matter')
+    expect(toolNames(harness, chief)).not.toContain('cabinet_ask')
+    expect(toolNames(harness, topic)).toEqual(expect.arrayContaining(CABINET_ROSTER_TOOLS))
     expect(harness.ctx.get('cabinetRoster')).toBeDefined()
 
     await harness.rosterFiber!.dispose()
 
     expect(harness.ctx.get('cabinetRoster')).toBeUndefined()
     expect(harness.ctx.commands.find(chief, 'routine')).toBeUndefined()
-    for (const name of CABINET_ROSTER_TOOLS) expect(toolNames(harness, chief), `${name} must be revoked with the fiber`).not.toContain(name)
+    for (const name of CABINET_ROSTER_TOOLS) {
+      expect(toolNames(harness, chief), `${name} must be revoked with the fiber`).not.toContain(name)
+      expect(toolNames(harness, topic), `${name} must be revoked with the fiber`).not.toContain(name)
+    }
 
     // cabinet-host is a separate fiber: its contributions survive the roster unload.
     expect(harness.ctx.get('cabinetHost')).toBeDefined()

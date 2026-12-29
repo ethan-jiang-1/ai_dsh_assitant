@@ -67,6 +67,7 @@
     "walk:dirty": "node probes/cdp/webui-ux-walk.ts --dirty-seed",
     "cdp:journeys": "node probes/cdp/webui-frozen-journeys.ts",
     "eval": "node checks/eval/run.ts",
+    "eval:sample": "node checks/eval/sample.ts",
     "diagnose": "node probes/diagnose/diagnose-probe.ts",
     "dev:probe": "node tools/dev/dev-tab-probe.ts",
     "sync-dsh": "node tools/maintenance/sync-dsh.ts",

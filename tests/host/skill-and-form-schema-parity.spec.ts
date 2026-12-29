@@ -162,8 +162,15 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
       throw new Error('failed to resolve chief/finance agents for skill parity check')
     }
 
+    const topicAgent = await h.createAgent({
+      sessionId: 'skill-parity-topic',
+      cwd: h.deskDir,
+      presetId: 'cabinet-general',
+    })
+
     const mountedTools = new Set<string>([
       ...h.ctx.tools.getAll(chiefResolved.agent).map(s => s.name),
+      ...h.ctx.tools.getAll(topicAgent).map(s => s.name),
       ...h.ctx.tools.getAll(financeResolved.agent).map(s => s.name),
     ])
 
@@ -399,10 +406,13 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
         [textStreamChunks('secretary subagent ok')],
       ],
     })
-    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
-    const chiefAgent = h.ctx.agents.get(SessionId(chiefSid))!
-    chiefAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'Ask secretary for Tuesday plan' }], source: { kind: 'user' } }))
-    await chiefAgent.whenIdle()
+    const dispatchTopic = await h.createAgent({
+      sessionId: 'clamp-sec-topic',
+      cwd: h.deskDir,
+      presetId: 'cabinet-general',
+    })
+    dispatchTopic.followup(createUserMessage({ content: [{ type: 'text', text: 'Ask secretary for Tuesday plan' }], source: { kind: 'user' } }))
+    await dispatchTopic.whenIdle()
 
     const secDispatch = h.roster!.getDispatches().find(d => d.toSeatId === 'secretary')
     expect(secDispatch).toBeDefined()
@@ -467,10 +477,13 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
         [textStreamChunks('secretary plain subagent ok')],
       ],
     })
-    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
-    const chiefAgent = h.ctx.agents.get(SessionId(chiefSid))!
-    chiefAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'Ask secretary plain' }], source: { kind: 'user' } }))
-    await chiefAgent.whenIdle()
+    const dispatchTopic = await h.createAgent({
+      sessionId: 'plain-sec-topic',
+      cwd: h.deskDir,
+      presetId: 'cabinet-general',
+    })
+    dispatchTopic.followup(createUserMessage({ content: [{ type: 'text', text: 'Ask secretary plain' }], source: { kind: 'user' } }))
+    await dispatchTopic.whenIdle()
 
     const secDispatch = h.roster!.getDispatches().find(d => d.toSeatId === 'secretary')
     expect(secDispatch).toBeDefined()
@@ -555,14 +568,19 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
       await abortGate
       return origResolve(provider, model, signal)
     })
+    const topicAgent = await h.createAgent({
+      sessionId: 'toctou-ask-topic',
+      cwd: h.deskDir,
+      presetId: 'cabinet-general',
+    })
     const abortCtrl = new AbortController()
     const agentsBefore = h.ctx.agents.list().length
-    const askTool = h.ctx.tools.getAll(chiefAgent).find(t => t.name === 'cabinet_ask')!
+    const askTool = h.ctx.tools.getAll(topicAgent).find(t => t.name === 'cabinet_ask')!
     const abortedPromise = executeSingleTool(h.ctx, {
       callId: ToolCallId('call-abort-mid-await'),
       name: askTool.name,
       arguments: { to: 'secretary', title: 'Abort test', brief: 'Should abort cleanly', wait: false },
-      agent: chiefAgent,
+      agent: topicAgent,
       signal: abortCtrl.signal,
     })
     await new Promise(r => setTimeout(r, 10))
@@ -589,11 +607,11 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
       callId: ToolCallId('call-switch-mid-await'),
       name: askTool.name,
       arguments: { to: 'secretary', title: 'Switch test', brief: 'Resolve on new model', wait: true },
-      agent: chiefAgent,
+      agent: topicAgent,
       signal: new AbortController().signal,
     })
     await new Promise(r => setTimeout(r, 10))
-    chiefAgent.model.select({ provider: 'mock', model: 'mock-alt' })
+    topicAgent.model.select({ provider: 'mock', model: 'mock-alt' })
     releaseSwitch()
     const switchedRes = await switchedPromise
     expect((switchedRes.value as { status?: string }).status).toBe('completed')

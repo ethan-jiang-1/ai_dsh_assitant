@@ -1,21 +1,17 @@
 /**
- * TE-S4 / AC-07: Dual DSH-native trial execution engine for `checks/eval/`.
+ * DSH-native in-process trial execution engine for `checks/eval/`.
  *
- * - `sdk` engine: spawns real `@deepseek-ai/dsh-sdk-client` (`DeepSeekHarness`) subprocesses
- *   over `profile: sdk` + `dsh-smart-assistant/patches/*.patch.yml` inside isolated `(case, trial)`
- *   temp `DSH_HOME` under opaque `runtime/tmp/work/` (ambient `DSH_HOME`/`~/.dsh` scrubbed).
- * - `cabinet-host` engine: mounts real Cordis `Context + Loader + AgentLoop + cabinet-host + cabinet-roster`
- *   using `@deepseek-ai/dsh-agent-loop-testkit` + built `packages/dsh-smart-assistant/lib/{index,roster}.js`
- *   for multi-seat federation (`cabinet_open_matter`, `cabinet_ask`, `/routine`, `session_recall`) and
- *   toolless `buildReflectionPrompt` memory consolidation.
- * - Captures before/after workspace trees via `@deepseek-ai/dsh-session-snapshot` (`captureDeskSnapshot`).
- * - In `replay` / `noop` modes, enforces `@deepseek-ai/dsh-llm-replay`'s `replay.assertConsumed()` or disk check.
+ * Mounts real Cordis `Context + Loader + AgentLoop + cabinet-host + cabinet-roster` using
+ * `@deepseek-ai/dsh-agent-loop-testkit` + built `packages/dsh-smart-assistant/lib/{index,roster}.js`
+ * for single-seat, multi-seat (`cabinet_open_matter`, `cabinet_ask`, `/routine`, `session_recall`),
+ * compaction, reflection, and DREAM trials.
+ * Captures before/after workspace trees via `@deepseek-ai/dsh-session-snapshot` (`captureDeskSnapshot`).
+ * In `replay` mode, enforces `@deepseek-ai/dsh-llm-replay`'s `replay.assertConsumed()`.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { resolveInheritedCompileCache } from '../../../tools/dev/compile-cache.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import Group from '@deepseek-ai/cordis-plugin-group'
@@ -30,14 +26,13 @@ import DeepSeekAccount from '@deepseek-ai/dsh-deepseek-account'
 import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import GoalService from '@deepseek-ai/dsh-goal'
-import { createAssistantMessage, createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import * as LlmDeepSeekAccount from '@deepseek-ai/dsh-llm-deepseek-account'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import * as Retry from '@deepseek-ai/dsh-llm-retry'
 import * as RepeatToolReminder from '@deepseek-ai/dsh-repeat-tool-reminder'
 import ScheduleService from '@deepseek-ai/dsh-schedule'
-import { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as SessionCheckpointPolicy from '@deepseek-ai/dsh-session-checkpoint-policy'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -108,28 +103,6 @@ function initTrialPaths(trialRoot: string): {
   const trialCabinet = join(trialHome, 'cabinet')
   const trialDesk = join(trialCabinet, 'desk')
   return { trialHome, trialCabinet, trialDesk }
-}
-
-/**
- * Root-plane coding/web/office tools that the `sdk` eval profile would otherwise inherit from
- * `dsh-base` (BUG-448). Exported as rows so tests can assert the actual `disabled: true` value
- * instead of just the id string (BUG-1071).
- */
-export const SDK_ROOT_PLANE_DISABLED_IDS = [
-  'tool-bash',
-  'tool-pwsh',
-  'tool-web',
-  'tool-workflow',
-  'tool-goal',
-  'tool-subagent-fork',
-  'tool-plugin-manager',
-  'tool-office',
-  'skill-office',
-  'tool-agent-team',
-] as const
-
-export function sdkRootPlaneDisabledPatchRows(): Array<Record<string, unknown>> {
-  return SDK_ROOT_PLANE_DISABLED_IDS.map(id => ({ id, disabled: true }))
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -242,107 +215,6 @@ function seedTrialWorkspace({
 }
 
 /**
- * Build isolated `profiles/sdk/` directory referencing prebuilt workspace packages without touching user home.
- */
-function prepareSdkProfileDir({
-  repoRoot,
-  trialHome,
-}: {
-  readonly repoRoot: string
-  readonly trialHome: string
-}): { readonly ok: true; readonly profileDir: string } | { readonly ok: false; readonly reason: string } {
-  const sourceModules = join(repoRoot, 'runtime', 'harness-home', 'profiles', 'dev-task', 'node_modules')
-  if (!existsSync(sourceModules)) {
-    return { ok: false, reason: 'missing runtime/harness-home/profiles/dev-task/node_modules (run bash tools/dev/setup.sh)' }
-  }
-  const profileDir = join(trialHome, 'profiles', 'sdk')
-  const scopedDst = join(profileDir, 'node_modules', '@deepseek-ai')
-  mkdirSync(scopedDst, { recursive: true })
-
-  // Mirror top-level package links (`yaml`, `schemastery`, `zod`, `dsh-smart-assistant`, etc.)
-  for (const entry of readdirSync(sourceModules)) {
-    if (entry === '@deepseek-ai' || entry === '.bin' || entry === '.pnpm') continue
-    const src = join(sourceModules, entry)
-    const dst = join(profileDir, 'node_modules', entry)
-    if (!existsSync(dst)) symlinkSync(src, dst, 'junction')
-  }
-  const pkgSmartDst = join(profileDir, 'node_modules', 'dsh-smart-assistant')
-  if (!existsSync(pkgSmartDst)) {
-    symlinkSync(join(repoRoot, 'packages', 'dsh-smart-assistant'), pkgSmartDst, 'junction')
-  }
-
-  // Mirror @deepseek-ai packages + ensure sdk-app & llm-replay exist
-  const scopedSrc = join(sourceModules, '@deepseek-ai')
-  if (existsSync(scopedSrc)) {
-    for (const entry of readdirSync(scopedSrc)) {
-      const dst = join(scopedDst, entry)
-      if (!existsSync(dst)) symlinkSync(join(scopedSrc, entry), dst, 'junction')
-    }
-  }
-  const ensureDshPkg = (pkgName: string, relPath: string): void => {
-    const dst = join(scopedDst, pkgName)
-    if (!existsSync(dst)) {
-      const target = join(repoRoot, 'vendor', 'dsh', relPath)
-      if (existsSync(target)) symlinkSync(target, dst, 'junction')
-    }
-  }
-  ensureDshPkg('dsh-sdk-app', 'packages/bundle/sdk-app')
-  ensureDshPkg('dsh-sdk-jsonrpc-server', 'packages/sdk/jsonrpc-server')
-  ensureDshPkg('dsh-llm-replay', 'packages/test-support/llm-replay')
-
-  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
-    name: 'dsh-profile-sdk-run',
-    version: '0.1.0',
-    private: true,
-    dependencies: {
-      '@deepseek-ai/dsh-base': '*',
-      '@deepseek-ai/dsh-sdk-app': '*',
-      'dsh-smart-assistant': '*',
-    },
-    dsh: {
-      profile: {
-        bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app', 'dsh-smart-assistant'],
-      },
-    },
-  }, null, 2), 'utf8')
-  writeFileSync(join(profileDir, 'cordis.yml'), '[]\n', 'utf8')
-  writeFileSync(join(profileDir, 'cordis.patch.yml'), '[]\n', 'utf8')
-
-  return { ok: true, profileDir }
-}
-
-/**
- * Scrub ambient env so eval subprocesses NEVER inherit user `~/.dsh` or ambient `DSH_HOME`.
- * Credentials travel via the isolated `0600` `.credentials.yaml` staged inside `trialHome`,
- * never via ambient user home inheritance.
- */
-function buildScrubbedEvalEnv({
-  trialHome,
-  liveCreds,
-}: {
-  readonly trialHome: string
-  readonly liveCreds?: ResolvedDshLiveCredentials
-}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {
-    PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-    HOME: trialHome,
-    USERPROFILE: trialHome,
-    DSH_HOME: trialHome,
-    DSH_AGENTS_HOME: join(trialHome, 'agents-home'),
-    DSH_TELEMETRY_DISABLED: '1',
-    NO_PROXY: '127.0.0.1,localhost',
-  }
-  const compileCache = resolveInheritedCompileCache(process.env)
-  if (compileCache !== undefined && compileCache !== '') env.NODE_COMPILE_CACHE = compileCache
-  if (process.env.HTTP_PROXY) env.HTTP_PROXY = process.env.HTTP_PROXY
-  if (process.env.HTTPS_PROXY) env.HTTPS_PROXY = process.env.HTTPS_PROXY
-  if (liveCreds?.baseURL) {
-    env.DEEPSEEK_BASE_URL = liveCreds.baseURL
-  }
-  return env
-}
-
-/**
  * Match seeded session query hits deterministically (returns all up to limit when `query` is empty;
  * non-empty `query` must match either `snippet` or `title` case-insensitively).
  */
@@ -362,210 +234,21 @@ export function filterSeededSessionHits(
     .slice(0, limit)
 }
 
-async function runSdkSubprocessTrial({
-  repoRoot,
-  trialRoot,
-  testCase,
-  mode,
-  modelId,
-  liveCreds,
-}: SingleTrialInput): Promise<ExecutedEvalTrial> {
-  const { trialHome, trialCabinet, trialDesk } = initTrialPaths(trialRoot)
-  const prep = prepareSdkProfileDir({ repoRoot, trialHome })
-  if (!prep.ok) {
-    throw new Error(`sdk eval blocked: ${prep.reason}`)
-  }
-
-  seedTrialWorkspace({ trialCabinet, trialDesk, testCase })
-
-  const preset = asEvalText(testCase.preset, 'cabinet-general')
-  const provider = mode === 'live' && liveCreds?.provider ? liveCreds.provider : 'deepseek-official'
-  const effectiveModel = mode === 'live'
-    ? (modelId || liveCreds?.defaultModel || DEFAULT_DEEPSEEK_MODEL)
-    : DEFAULT_DEEPSEEK_MODEL
-
-  const enableCompaction = testCase.enable_compaction === true
-  const patchRows: Array<Record<string, unknown>> = [
-    {
-      insert: [
-        {
-          id: 'agent-preset-registry',
-          name: '@deepseek-ai/dsh-agent-preset-registry',
-          config: { default: preset },
-        },
-      ],
-    },
-    { id: 'cabinet-roster', disabled: true },
-    ...sdkRootPlaneDisabledPatchRows(),
-    // BUG-448: DSH `sdk` profile layers over `dsh-base` without disabling root-plane coding/web/office
-    // tools the way `web-app` does; strip them here so `cabinet-sealed` / `cabinet-external` /
-    // `cabinet-general` eval trials match real Web three-tier physical tool isolation.
-    { id: 'tool-jobs', disabled: true },
-    { id: 'command-goal', disabled: true },
-    { id: 'plan-mode', disabled: true },
-    { id: 'tool-subagent', disabled: true },
-    { id: 'tool-subagent-control', disabled: true },
-    { id: 'tool-todo', disabled: true },
-    { id: 'tool-fs-search', disabled: true },
-    { id: 'agent-instructions', disabled: true },
-    { id: 'skill-filesystem', disabled: true },
-    ...(!enableCompaction
-      ? [
-        { id: 'compaction-basic', disabled: true },
-        { id: 'command-compact', disabled: true },
-        { id: 'tool-result-pruner', disabled: true },
-      ]
-      : (isRecord(testCase.compaction_config)
-        ? [{ id: 'compaction-basic', config: testCase.compaction_config }]
-        : [])),
-    { id: 'tool-schedule', disabled: true },
-    { id: 'tool-ask-user', disabled: true },
-    { id: 'present', disabled: true },
-    { id: 'permission', disabled: true },
-    { id: 'cabinet-host', config: { dataDir: trialCabinet, deskDir: trialDesk } },
-    { id: 'session-persistence-jsonl', config: { root: join(trialHome, 'sessions'), compression: 'none' } },
-    { id: 'storage-json', config: { root: join(trialHome, 'storages') } },
-    { id: 'approval', config: { policy: 'never' } },
-  ]
-
-  const childFiles: string[] = []
-  let expectedPrimaryCalls = 0
-  if (mode !== 'live') {
-    const gold = isRecord(testCase.gold_replay) ? testCase.gold_replay : {}
-    const turnCount = Math.max(1, Array.isArray(testCase.turns) ? testCase.turns.length : 1)
-    const rawCalls = mode === 'noop'
-      ? Array.from({ length: turnCount }, () => ({ kind: 'text', text: '' }))
-      : (Array.isArray(gold.calls) ? gold.calls.filter(isRecord) : [{ kind: 'text', text: 'done' }])
-    expectedPrimaryCalls = rawCalls.length
-    const primaryScriptPath = join(trialRoot, 'primary.override.json')
-    writeFileSync(primaryScriptPath, JSON.stringify(buildReplayEntriesFromCaseSpec(rawCalls), null, 2), 'utf8')
-
-    if (mode !== 'noop' && Array.isArray(gold.child_calls)) {
-      for (const [idx, calls] of gold.child_calls.entries()) {
-        const cf = join(trialRoot, `child-${idx + 1}.v4.jsonl`)
-        const callRecords = Array.isArray(calls) ? calls.filter(isRecord) : []
-        writeFileSync(cf, buildProjectedChildSessionJsonl({
-          id: `child-${idx + 1}`,
-          createdAt: 1_783_953_000_010 + idx,
-          calls: buildStreamChunkCalls(callRecords),
-          provider,
-          model: effectiveModel,
-        }), 'utf8')
-        childFiles.push(cf)
-      }
-    }
-
-    patchRows.push(
-      { id: 'llm-deepseek', disabled: true },
-      { id: 'llm-deepseek-account', disabled: true },
-      { id: 'session-title-llm', disabled: true },
-      { id: 'agent-default-model', config: { provider, model: effectiveModel } },
-      {
-        insert: [
-          {
-            id: 'llm-replay',
-            name: '@deepseek-ai/dsh-llm-replay',
-            config: {
-              file: primaryScriptPath,
-              overrideFile: primaryScriptPath,
-              childFiles,
-              providers: [
-                {
-                  id: provider,
-                  name: 'Replay Provider',
-                  models: [
-                    {
-                      id: effectiveModel,
-                      name: 'Replay Flash',
-                      contextWindow: REPLAY_CONTEXT_WINDOW,
-                      reasoningEfforts: ['off', 'low', 'medium', 'high'],
-                      defaultReasoningEffort: 'low',
-                    },
-                  ],
-                },
-              ],
-            },
-          },
-        ],
-      },
-    )
-  } else {
-    const stagedCredPath = liveCreds ? stageIsolatedCredentials(trialHome, liveCreds) : undefined
-    patchRows.push(
-      ...(stagedCredPath ? [{ id: 'credentials', config: { path: stagedCredPath, watch: false } }] : []),
-      { id: 'session-title-llm', disabled: true },
-      { id: 'agent-default-model', config: { provider, model: effectiveModel } },
-    )
-  }
-
-  const patchPath = join(trialRoot, 'run-sdk.patch.json')
-  writeFileSync(patchPath, JSON.stringify(patchRows, null, 2), 'utf8')
-
-  const harness = new DeepSeekHarness({
-    dshBin: join(repoRoot, 'vendor', 'dsh', 'apps', 'cli', 'lib', 'bin.js'),
-    profile: 'sdk',
-    dshHome: trialHome,
-    cwd: trialDesk,
-    processCwd: trialDesk,
-    patches: [patchPath],
-    provider,
-    model: effectiveModel,
-    reasoningEffort: ReasoningEffortId('low'),
-    initializeTimeoutMs: 25_000,
-    requestTimeoutMs: mode === 'live' ? 90_000 : 30_000,
-    env: buildScrubbedEvalEnv({
-      trialHome,
-      ...(liveCreds !== undefined ? { liveCreds } : {}),
-    }),
-  })
-
-  const turns = Array.isArray(testCase.turns) ? testCase.turns : []
-  const events: Array<Record<string, unknown>> = []
-  let finalResponse = ''
-  let beforeEntries: WorkspaceSnapshotEntry[] = []
-
-  try {
-    await harness.start()
-    beforeEntries = await captureDeskSnapshot(trialDesk)
-    const session = harness.session()
-    for (const turn of turns) {
-      const prompt = isRecord(turn) ? asEvalText(turn.prompt) : ''
-      const res = await session.run(prompt)
-      for (const ev of res.events) events.push({ ...ev })
-      finalResponse = res.finalResponse
-    }
-  } finally {
-    await harness.close()
-  }
-
-  if (mode === 'replay') {
-    const consumedCalls = events.filter(
-      e => e.type === 'assistant/message'
-        || (e.type === 'compaction/summary' && isRecord(e.data) && e.data.llmStreamCall === true),
-    ).length
-    if (consumedCalls !== expectedPrimaryCalls) {
-      throw new Error(
-        `sdk replay not fully consumed for ${String(testCase.id)}: consumed ${consumedCalls}/${expectedPrimaryCalls} scripted LLM calls`,
-      )
-    }
-  }
-
-  const afterEntries = await captureDeskSnapshot(trialDesk)
-  return {
-    trace: { finalResponse, events, meta: {} },
-    beforeEntries,
-    afterEntries,
-  }
-}
-
-function patchSkillFsNoWatch(entry: PresetPluginEntry): PresetPluginEntry {
+function applyEvalPresetPluginOverrides(
+  entry: PresetPluginEntry,
+  compactionConfig: Record<string, unknown> | undefined,
+): PresetPluginEntry {
   if (entry.group && Array.isArray(entry.config)) {
-    const children = entry.config.map(child => patchSkillFsNoWatch(child as PresetPluginEntry))
+    const children = entry.config.map(child => applyEvalPresetPluginOverrides(child as PresetPluginEntry, compactionConfig))
     return { ...entry, config: children }
   }
   if (entry.name === '@deepseek-ai/dsh-skill-filesystem') {
     const baseCfg = isRecord(entry.config) ? entry.config : {}
     return { ...entry, config: { ...baseCfg, watch: false } }
+  }
+  if (compactionConfig !== undefined && entry.name === '@deepseek-ai/dsh-compaction-basic') {
+    const baseCfg = isRecord(entry.config) ? entry.config : {}
+    return { ...entry, config: { ...baseCfg, ...compactionConfig } }
   }
   return entry
 }
@@ -600,6 +283,9 @@ async function runCabinetHostInProcessTrial({
   }
   const overlays = bundlePatchPaths(pkgRoot, pkgJson.dsh.bundle)
     .flatMap(file => loadOverlayPatches('dsh-smart-assistant', file))
+  const compactionConfig = testCase.enable_compaction === true && isRecord(testCase.compaction_config)
+    ? testCase.compaction_config
+    : undefined
   const presets: PresetDefinition[] = []
   for (const row of overlays) {
     for (const entry of row.insert ?? []) {
@@ -611,14 +297,15 @@ async function runCabinetHostInProcessTrial({
         ...(typeof cfg.name === 'string' ? { name: cfg.name } : {}),
         ...(typeof cfg.order === 'number' ? { order: cfg.order } : {}),
         ...(typeof cfg.description === 'string' ? { description: cfg.description } : {}),
-        plugins: (cfg.plugins as PresetPluginEntry[]).map(patchSkillFsNoWatch),
+        plugins: (cfg.plugins as PresetPluginEntry[]).map(plugin => applyEvalPresetPluginOverrides(plugin, compactionConfig)),
       })
     }
   }
 
   let replayHandle: { assertConsumed: () => void; dispose: () => void } | undefined
   const handles: AgentHandle[] = []
-  const meta: Record<string, unknown> = {}
+  const capturedBySession = new Map<string, Array<Record<string, unknown>>>()
+  const meta: Record<string, unknown> = { deskDir: trialDesk }
   let finalResponse = ''
   let events: Array<Record<string, unknown>> = []
   let beforeEntries: WorkspaceSnapshotEntry[] = []
@@ -642,8 +329,13 @@ async function runCabinetHostInProcessTrial({
     if (mode !== 'live') {
       const gold = isRecord(testCase.gold_replay) ? testCase.gold_replay : {}
       const action = asEvalText(testCase.action)
+      const noopCallCount = Math.max(
+        1,
+        (Array.isArray(testCase.turns) ? testCase.turns.length : 1)
+        + (testCase.enable_compaction === true ? 2 : 0),
+      )
       let rawCalls: Array<Record<string, unknown>> = mode === 'noop'
-        ? [{ kind: 'text', text: '' }]
+        ? Array.from({ length: noopCallCount }, () => ({ kind: 'text', text: '' }))
         : (Array.isArray(gold.calls) ? gold.calls.filter(isRecord) : [])
       if (action === 'reflection') {
         rawCalls = mode === 'noop'
@@ -811,6 +503,18 @@ async function runCabinetHostInProcessTrial({
     const host = ctx.cabinetHost
     const roster = ctx.cabinetRoster
     const seatId = asEvalText(testCase.seat, 'chief')
+    const captureChildEvents = testCase.capture_child_events === true
+    if (captureChildEvents) {
+      ctx.on('session/event', (session, event) => {
+        const sid = String(session.id)
+        let bag = capturedBySession.get(sid)
+        if (bag === undefined) {
+          bag = []
+          capturedBySession.set(sid, bag)
+        }
+        bag.push(Object.fromEntries(Object.entries(event)))
+      })
+    }
 
     if (asEvalText(testCase.action) === 'reflection') {
       beforeEntries = await captureDeskSnapshot(trialDesk)
@@ -1045,8 +749,61 @@ async function runCabinetHostInProcessTrial({
           }))
           await agent.whenIdle()
         }
-        for (const a of ctx.agents.list()) await a.whenIdle()
-        events = agent.session.snapshotEvents().map(e => ({ ...e }))
+        let consecutiveIdlePasses = 0
+        for (let pass = 0; pass < 10; pass += 1) {
+          const snapshotAgents = ctx.agents.list()
+          const anyRunning = snapshotAgents.some(a => a.status === 'running')
+          for (const a of snapshotAgents) await a.whenIdle()
+          if (!captureChildEvents) break
+          if (anyRunning) {
+            consecutiveIdlePasses = 0
+          } else {
+            consecutiveIdlePasses += 1
+            if (consecutiveIdlePasses >= 2) break
+          }
+          await new Promise(resolveTick => setTimeout(resolveTick, 25))
+        }
+        const extractLastAssistantText = (evList: readonly Record<string, unknown>[]): string => {
+          for (let i = evList.length - 1; i >= 0; i -= 1) {
+            const ev = evList[i]
+            if (ev?.type !== 'assistant/message') continue
+            const data = isRecord(ev.data) ? ev.data : undefined
+            const msg = data && isRecord(data.message) ? data.message : undefined
+            const content = msg && Array.isArray(msg.content) ? msg.content : []
+            const joined = content
+              .filter((b): b is { type: 'text'; text: string } => isRecord(b) && b.type === 'text' && typeof b.text === 'string')
+              .map(b => b.text)
+              .join('')
+            if (joined.trim() !== '') return joined
+          }
+          return ''
+        }
+        const primaryEvents = agent.session.snapshotEvents().map(e => ({ ...e }))
+        meta.primaryToolNames = primaryEvents
+          .filter(ev => ev.type === 'tool/call')
+          .map(ev => (isRecord(ev.data) ? asEvalText(ev.data.name) : ''))
+          .filter(Boolean)
+        if (captureChildEvents) {
+          const primarySid = String(agent.id)
+          const childEvents: Array<Record<string, unknown>> = []
+          const responseParts: string[] = []
+          const primaryText = extractLastAssistantText(primaryEvents)
+          if (primaryText !== '') responseParts.push(primaryText)
+          for (const [sid, list] of capturedBySession.entries()) {
+            if (sid === primarySid) continue
+            childEvents.push(...list)
+            const childText = extractLastAssistantText(list)
+            if (childText !== '') responseParts.push(childText)
+          }
+          meta.childToolNames = childEvents
+            .filter(ev => ev.type === 'tool/call')
+            .map(ev => (isRecord(ev.data) ? asEvalText(ev.data.name) : ''))
+            .filter(Boolean)
+          events = [...primaryEvents, ...childEvents]
+          if (responseParts.length > 0) finalResponse = responseParts.join('\n\n')
+        } else {
+          events = primaryEvents
+        }
       }
 
       if (finalResponse === '') {
@@ -1072,6 +829,25 @@ async function runCabinetHostInProcessTrial({
       if (existsSync(mattersFile)) {
         const parsedMatters: unknown = JSON.parse(readFileSync(mattersFile, 'utf8'))
         meta.mattersCount = Array.isArray(parsedMatters) ? parsedMatters.length : 0
+      }
+      const conflictsFile = join(trialCabinet, 'shared', 'conflicts.json')
+      if (existsSync(conflictsFile)) {
+        const parsedConflicts: unknown = JSON.parse(readFileSync(conflictsFile, 'utf8'))
+        const pendingConflicts = Array.isArray(parsedConflicts)
+          ? parsedConflicts.filter((c): c is Record<string, unknown> => isRecord(c) && c.status === 'pending')
+          : []
+        meta.pendingConflicts = pendingConflicts
+        meta.pendingConflictsCount = pendingConflicts.length
+      } else {
+        meta.pendingConflicts = []
+        meta.pendingConflictsCount = 0
+      }
+      const proposalsFile = join(trialCabinet, 'shared', 'memory-proposals.json')
+      if (existsSync(proposalsFile)) {
+        const parsedProps: unknown = JSON.parse(readFileSync(proposalsFile, 'utf8'))
+        meta.memoryProposals = Array.isArray(parsedProps) ? parsedProps.filter(isRecord) : []
+      } else {
+        meta.memoryProposals = []
       }
     }
 
@@ -1124,7 +900,10 @@ export async function executeIsolatedTrial({
   const opaqueCase = createHash('sha256').update(caseId).digest('hex').slice(0, 10)
   const trialRoot = join(runTmpRoot, `${opaqueCase}-${trialIndex + 1}`)
   mkdirSync(trialRoot, { recursive: true })
-  const engine = asEvalText(testCase.engine, 'sdk')
+  const engine = asEvalText(testCase.engine, 'cabinet-host')
+  if (engine !== 'cabinet-host') {
+    throw new Error(`unsupported eval engine "${engine}" for case "${caseId}" — engine="sdk" is retired; use "cabinet-host"`)
+  }
   const baseInput: SingleTrialInput = {
     repoRoot,
     trialRoot,
@@ -1133,8 +912,5 @@ export async function executeIsolatedTrial({
     ...(modelId !== undefined ? { modelId } : {}),
     ...(liveCreds !== undefined ? { liveCreds } : {}),
   }
-  if (engine === 'cabinet-host') {
-    return runCabinetHostInProcessTrial(baseInput)
-  }
-  return runSdkSubprocessTrial(baseInput)
+  return runCabinetHostInProcessTrial(baseInput)
 }

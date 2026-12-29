@@ -513,7 +513,6 @@ describe('cabinet_open_matter, cabinet-general specialists, and session_recall n
     activeHarnesses.push(harness)
 
     const manifest = harness.host.getManifest()
-    const chiefSeat = manifest.seats.find(s => s.primary)!
     const generalSpecialist = manifest.seats.find(s => !s.primary && s.preset === 'cabinet-general')!
     const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
     expect(generalSpecialist).toBeDefined()
@@ -522,8 +521,8 @@ describe('cabinet_open_matter, cabinet-general specialists, and session_recall n
       sessionId: 'bug180-caller',
       cwd: harness.deskDir,
       presetId: 'cabinet-general',
-      seatId: chiefSeat.id,
     })
+    expect(harness.host.classifySessionRole(caller)).toBe('primary-topic')
     expect(harness.host.taint.effective(String(caller.id)).confidentialRead).toBe(false)
     expect(harness.host.taint.effective(String(caller.id)).untrustedInput).toBe(false)
 

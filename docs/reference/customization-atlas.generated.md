@@ -9,7 +9,7 @@
 
 | 工具 | 层级 | 适用档位 | `disableNativeTools` 可禁 | 策略标签 | 可用条件与守卫摘要 |
 |---|---|---|---:|---|---|
-| `cabinet_ask` | `host-own` | `general` | no | `bound-only` | cabinet-general seats with canDispatch=true (Web cabinet-roster; omitted in ephemeral). Single-hop specialist dispatch gated by cross-seat Lite-IFC ask & taint propagation |
+| `cabinet_ask` | `host-own` | `general` | no | `bound-only` | cabinet-general seats with canDispatch=true in matter, primary-topic, or non-primary bound-seat sessions (Web cabinet-roster; hidden in primary Lobby and ephemeral). Single-hop specialist dispatch gated by cross-seat Lite-IFC ask & taint propagation |
 | `cabinet_calc` | `host-own` | `general` / `sealed` | no | — | cabinet-sealed (default on); cabinet-general (opt-in tools.calc); forbidden on cabinet-external. Offline node:vm sandbox evaluator; physically banned on cabinet-external |
 | `cabinet_open_matter` | `host-own` | `general` | no | `bound-only`, `matter-hidden` | Primary cabinet-general seat in Lobby/primary-topic (hidden in matter/ephemeral). Opens/continues Matter thread; initial specialist dispatch passes Lite-IFC transfer gate |
 | `ingest_knowledge` | `host-own` | `general` / `external` / `sealed` | no | `bound-only` | Bound / primary-topic sessions on all tiers (omitted in ephemeral). Stages source file ingestion proposal; source path validated before write |
@@ -85,7 +85,7 @@
 
 - `package.json` `dsh.bundle.patch` 有序序列：`patches/cabinet-core.patch.yml` → `patches/executive-shell.patch.yml`
 - `patches/cabinet-core.patch.yml` 插入节点（`- insert:`）：`cabinet-host`, `cabinet-roster`, `time-context`, `preset-cabinet-general`, `preset-cabinet-external`, `preset-cabinet-sealed`
-- `headless.patch.yml` 禁用节点（12）：`cabinet-roster`, `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-web`, `plan-mode`, `tool-subagent-fork`, `tool-workflow`, `tool-goal`, `command-goal`, `command-compact`, `tool-agent-team`
+- `headless.patch.yml` 禁用节点（13）：`cabinet-roster`, `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-web`, `plan-mode`, `tool-subagent-fork`, `tool-workflow`, `tool-goal`, `command-goal`, `command-compact`, `tool-agent-team`, `tool-plugin-manager`
 - 11 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：`permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`, `action-cards`, `client-ui-action-cards`, `creation-recommendations`, `client-ui-creation-recommendations`, `plugin-recommendations`, `client-ui-plugin-recommendations`（外加 Gate 3 保护的 `ui-sidebar`）。
 
 | Vendor 行 ID | 归属 Patch 层 | `power-user.overlay.yml` | 覆写动作 | 理由（同步自 `docs/contracts/product.md`） |

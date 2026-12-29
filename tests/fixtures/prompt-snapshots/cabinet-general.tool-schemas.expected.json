@@ -68,42 +68,6 @@
       }
     },
     {
-      "name": "cabinet_ask",
-      "description": "Dispatch a task to a specialist advisor seat via a single-hop native session message. Defaults to non-blocking background execution (wait=false): returns immediately so you can confirm receipt in 1-2 short sentences while the specialist works in parallel and reports back automatically. Target seats do not have cabinet_ask (no loops). Never breaks into a human 1v1 conversation. When in the Lobby and a dedicated Matter already exists or should be opened, use cabinet_open_matter instead of dispatching heavy deliverables into the Lobby. When the principal explicitly asks to delegate to a specialist inside an open Matter, dispatch immediately with explicit default assumptions in brief rather than replying with an intake questionnaire first.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "to": {
-            "type": "string",
-            "description": "Target seat id from your canConsult list."
-          },
-          "title": {
-            "type": "string",
-            "description": "Short task title shown in background status pill and completion notice."
-          },
-          "brief": {
-            "type": "string",
-            "description": "Clear, self-contained task brief (desensitized if targeting an external-tier seat)."
-          },
-          "contextFiles": {
-            "type": "array",
-            "description": "Optional workspace-relative file paths for the target advisor to inspect.",
-            "items": {
-              "type": "string"
-            }
-          },
-          "wait": {
-            "type": "boolean",
-            "description": "Set true ONLY if you must block up to 90s for the reply inline; default false (non-blocking background dispatch with automatic callback)."
-          }
-        },
-        "required": [
-          "to",
-          "brief"
-        ]
-      }
-    },
-    {
       "name": "cabinet_open_matter",
       "description": "Open a clean, dedicated native Matter root session (一事一专会话) for one substantive or independent matter. Use whenever the principal gives 2+ unrelated matters in one turn or starts a multi-step/delegated matter so each matter has 100% isolated context, its own taint boundary, and independent specialist subagents. Before opening, compare with the existing Matters: call this tool before answering a shared-theme request that might belong to an existing Matter so its candidate list is in front of you; pass `matterId` to continue the same Matter when the principal revises or adds to an existing plan, and `asNew: true` only after confirming this is a genuinely new Matter. When the call returns `needs_choice`, compare the candidate list, then continue with `matterId`, confirm `asNew: true`, or ask the principal exactly once with `ask_user_question`. Pass ONLY facts for this single matter in `brief` (Clean Handoff — never mix unrelated matters). After calling this tool, keep your Lobby reply concise (1-2 lines per matter pointing to the clickable Matter Card).",
       "parameters": {

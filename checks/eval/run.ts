@@ -40,11 +40,12 @@ import {
   buildLiveBlockedPayload,
   DEFAULT_EVAL_SEED,
   evalVisibilityProblems,
-  EVAL_PROMPT_WATCH_PATHS,
   evalDatasetShaProblems,
   evalPinStalenessProblems,
+  evalPromptShaProblems,
   stripYamlComments,
 } from './lib/config-audit.ts'
+import { computeEvalPromptSha } from './lib/prompt-sha.ts'
 import {
   asEvalText,
   extractTurnApiError,
@@ -119,34 +120,8 @@ function computeEvalDatasetSha(): string {
 
 function collectPinStaleness(pins: Readonly<Record<string, unknown>>, runtimeHeadSha: string): readonly string[] {
   if (runtimeHeadSha === 'unknown') return []
-  const promptSha = typeof pins.prompt_sha === 'string' ? pins.prompt_sha : ''
   const codeSha = typeof pins.code_sha === 'string' ? pins.code_sha : ''
-  const promptPinReachable = gitCommitExists(promptSha)
   const codePinReachable = gitCommitExists(codeSha)
-
-  let changedPromptFilesSincePin: string[] = []
-  if (promptPinReachable) {
-    try {
-      const out = execFileSync('git', ['diff', '--name-only', `${promptSha}..HEAD`, '--', ...EVAL_PROMPT_WATCH_PATHS], {
-        cwd: repoRoot,
-        encoding: 'utf8',
-      })
-      const committed = out.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)
-      // Uncommitted prompt/skill edits are the normal local loop state; `git diff A..B` only sees
-      // committed trees (BUG-1062). Merge the working-tree view from `git status`.
-      const status = execFileSync('git', ['status', '--porcelain', '--', ...EVAL_PROMPT_WATCH_PATHS], {
-        cwd: repoRoot,
-        encoding: 'utf8',
-      })
-      const working = status.split(/\r?\n/u)
-        .map(line => line.slice(3).trim())
-        .map(line => line.includes(' -> ') ? line.slice(line.indexOf(' -> ') + 4).trim() : line)
-        .filter(Boolean)
-      changedPromptFilesSincePin = [...new Set([...committed, ...working])]
-    } catch {
-      changedPromptFilesSincePin = []
-    }
-  }
 
   let commitsBehindCodePin: number | undefined
   if (codePinReachable) {
@@ -165,9 +140,7 @@ function collectPinStaleness(pins: Readonly<Record<string, unknown>>, runtimeHea
   return evalPinStalenessProblems({
     pins,
     runtimeHeadSha,
-    promptPinReachable,
     codePinReachable,
-    changedPromptFilesSincePin,
     ...(commitsBehindCodePin !== undefined ? { commitsBehindCodePin } : {}),
   })
 }
@@ -178,6 +151,7 @@ interface EvalCliOptions {
   niMargin?: number
   suite?: string
   caseId?: string
+  clause?: string
   repeatOverride?: number
   baselinePath?: string
   outPath?: string
@@ -228,6 +202,9 @@ function parseArgs(argv: readonly string[]): EvalCliOptions {
     } else if (arg === '--case' && argv[i + 1]) {
       const val = argv[++i]
       if (val !== undefined) opts.caseId = val
+    } else if (arg === '--clause' && argv[i + 1]) {
+      const val = argv[++i]
+      if (val !== undefined) opts.clause = val
     } else if (arg === '--repeat' && argv[i + 1]) {
       opts.repeatOverride = Number(argv[++i])
     } else if (arg === '--seed' && argv[i + 1]) {
@@ -443,6 +420,7 @@ async function main(): Promise<void> {
   const runtimeHeadSha = resolveRuntimeHeadSha()
   const pinStaleness = [
     ...collectPinStaleness(pins, runtimeHeadSha),
+    ...evalPromptShaProblems(pins, computeEvalPromptSha(repoRoot)),
     ...evalDatasetShaProblems(pins, computeEvalDatasetSha()),
   ]
   if (!opts.allowStalePins && pinStaleness.length > 0) {
@@ -451,6 +429,17 @@ async function main(): Promise<void> {
   }
   const repeatBySuite = new Map(suites.map(s => [String(s.id), Number(s.repeat)]))
 
+  const clauseFilter = opts.clause === undefined
+    ? undefined
+    : opts.clause.split(',').map(id => id.trim()).filter(id => id !== '')
+  if (clauseFilter !== undefined && clauseFilter.length > 0) {
+    const knownClauses = new Set(clauseIds)
+    const unknownClauses = clauseFilter.filter(id => !knownClauses.has(id))
+    if (unknownClauses.length > 0) {
+      console.error(`evals: unknown --clause id(s): ${unknownClauses.join(', ')}`)
+      process.exit(1)
+    }
+  }
   const caseFilter = opts.caseId === undefined
     ? undefined
     : opts.caseId.split(',').map(id => id.trim()).filter(id => id !== '')
@@ -472,6 +461,15 @@ async function main(): Promise<void> {
     if (caseFilter !== undefined && caseFilter.length > 0 && !caseFilter.includes(String(c.id))) {
       notTested.push({ caseId: String(c.id), suite: String(c.suite), reason: `filtered_out:case!=${opts.caseId}` })
       continue
+    }
+    if (clauseFilter !== undefined && clauseFilter.length > 0) {
+      const caseClauses = Array.isArray(c.clause)
+        ? c.clause.map(String)
+        : (typeof c.clause === 'string' ? [c.clause] : [])
+      if (!caseClauses.some(cl => clauseFilter.includes(cl))) {
+        notTested.push({ caseId: String(c.id), suite: String(c.suite), reason: `filtered_out:clause!=${opts.clause}` })
+        continue
+      }
     }
     selectedCases.push(c)
   }

@@ -122,8 +122,11 @@ describe('dispatch lifecycle invariants', () => {
     const manifest = env.host.getManifest()
     const primarySeat = manifest.seats.find(s => s.primary === true)!
     const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
-    const primarySid = primarySeat.currentSessionId!
-    const primaryAgent = env.ctx.agents.get(SessionId(primarySid))!
+    const primaryAgent = await env.harness.createAgent({
+      sessionId: 'dli-fifo-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
     const extSid = await env.roster.ensureSeatSession(extSeat.id)
     const extAgent = env.ctx.agents.get(SessionId(extSid))!
 
@@ -173,8 +176,12 @@ describe('dispatch lifecycle invariants', () => {
     const manifest = env.host.getManifest()
     const primarySeat = manifest.seats.find(s => s.primary === true)!
     const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
-    const primarySid = primarySeat.currentSessionId!
-    const primaryAgent = env.ctx.agents.get(SessionId(primarySid))!
+    const primaryAgent = await env.harness.createAgent({
+      sessionId: 'dli-timeout-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
+    const primarySid = String(primaryAgent.id)
     const extSid = await env.roster.ensureSeatSession(extSeat.id)
     const extAgent = env.ctx.agents.get(SessionId(extSid))!
 
@@ -237,8 +244,12 @@ describe('dispatch lifecycle invariants', () => {
     const manifest = env.host.getManifest()
     const primarySeat = manifest.seats.find(s => s.primary === true)!
     const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
-    const primarySid = primarySeat.currentSessionId!
-    const primaryAgent = env.ctx.agents.get(SessionId(primarySid))!
+    const primaryAgent = await env.harness.createAgent({
+      sessionId: 'dli-abort-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
+    const primarySid = String(primaryAgent.id)
     const extSid = await env.roster.ensureSeatSession(extSeat.id)
     const extAgent = env.ctx.agents.get(SessionId(extSid))!
 
@@ -285,8 +296,12 @@ describe('dispatch lifecycle invariants', () => {
     const manifest = env.host.getManifest()
     const primarySeat = manifest.seats.find(s => s.primary === true)!
     const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
-    const primarySid = primarySeat.currentSessionId!
-    const primaryAgent = env.ctx.agents.get(SessionId(primarySid))!
+    const primaryAgent = await env.harness.createAgent({
+      sessionId: 'dli-waiting-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
+    const primarySid = String(primaryAgent.id)
     const extSid = await env.roster.ensureSeatSession(extSeat.id)
     const extAgent = env.ctx.agents.get(SessionId(extSid))!
     const followups = env.followupsOf(primarySid)
@@ -606,15 +621,18 @@ describe('dispatch lifecycle invariants', () => {
     expect(primarySeat).toBeDefined()
     expect(targetSeat).toBeDefined()
 
-    const primarySid = await env.roster.ensureSeatSession(primarySeat!.id)
-    const primaryAgent = env.ctx.agents.list().find(a => String(a.id) === primarySid)
+    const primaryAgent = await env.harness.createAgent({
+      sessionId: 'dli-render-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
     expect(primaryAgent).toBeDefined()
 
     const res = await executeSingleTool(env.ctx, {
       callId: ToolCallId('call-no-dsp-leak'),
       name: 'cabinet_ask',
       arguments: { to: 'nonexistent-seat', title: 'leak check', brief: 'check render' },
-      agent: primaryAgent!,
+      agent: primaryAgent,
       signal: new AbortController().signal,
     })
     const rendered = res.content.map(part => ('text' in part ? part.text : '')).join('\n')

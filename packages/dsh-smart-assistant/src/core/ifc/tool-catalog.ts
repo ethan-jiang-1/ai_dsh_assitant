@@ -132,7 +132,7 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     restrictable: false,
     baselineEffective: false,
     tags: ['bound-only'],
-    availabilityRule: 'cabinet-general seats with canDispatch=true (Web cabinet-roster; omitted in ephemeral)',
+    availabilityRule: 'cabinet-general seats with canDispatch=true in matter, primary-topic, or non-primary bound-seat sessions (Web cabinet-roster; hidden in primary Lobby and ephemeral)',
     guardSummary: 'Single-hop specialist dispatch gated by cross-seat Lite-IFC ask & taint propagation',
   },
   {

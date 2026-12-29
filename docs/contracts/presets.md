@@ -12,7 +12,7 @@
 | `tool-schedule` / `tool-ask-user` | **有**（已收起 `command-goal` / `tool-goal` / `command-compact`） | 无 | 无 |
 | `tool-todo` / `tool-present` | **有** | **有** | **有** |
 | `session_recall`（内置 `ctx.sessionQuery`） | **有**（外源自动打污点） | **物理无** | **物理无** |
-| `cabinet_ask` / `cabinet_open_matter` | `cabinet_ask` 按 `canDispatch`；`cabinet_open_matter` 仅主理人/分话题 | 无 | 无 |
+| `cabinet_ask` / `cabinet_open_matter` | `cabinet_ask` 按 `canDispatch`（主理人客厅物理隐藏，专事/分话题/非主理人席可用）；`cabinet_open_matter` 仅主理人客厅/分话题 | 无 | 无 |
 | `tool-subagent` | `spawn`（禁配 `agentPreset`） | `spawn`（禁配 `agentPreset`） | `spawn`（禁配 `agentPreset`） |
 | `propose_skill` / `ingest_knowledge` | 全档非 `ephemeral` 根会话挂载（受 Lite-IFC 与静态 Linter 约束） | 同左（禁入库 `confidential`） | 同左 |
 

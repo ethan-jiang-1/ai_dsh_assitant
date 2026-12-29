@@ -81,9 +81,13 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     activeHarnesses.push(harness)
 
     const manifest = harness.host.getManifest()
-    const chiefSeat = manifest.seats.find(s => s.primary)!
     const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
-    const chiefAgent = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId!))!
+    const chiefAgent = await harness.createAgent({
+      sessionId: 'ifc-loop-primary-topic',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+    })
+    expect(harness.host.classifySessionRole(chiefAgent)).toBe('primary-topic')
     const confidentialFile = join(harness.host.confidentialDir, 'payroll.txt')
 
     // 1. External seat tries reading confidential file -> blocked pre-execute BEFORE fs access
@@ -1247,9 +1251,13 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     activeHarnesses.push(harness)
 
     const manifest = harness.host.getManifest()
-    const primarySeat = manifest.seats.find(s => s.primary)!
     const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
-    const chiefAgent = harness.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
+    const chiefAgent = await harness.createAgent({
+      sessionId: 'spill-primary-topic',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+    })
+    expect(harness.host.classifySessionRole(chiefAgent)).toBe('primary-topic')
     const oversizedReply = `EXECUTIVE_LONG_HEAD_${'Z'.repeat(5_180)}_TAIL`
 
     const replay = harness.installReplay({

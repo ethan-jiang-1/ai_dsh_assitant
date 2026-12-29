@@ -282,9 +282,15 @@ export function evaluateMinefields({
       const smellHit = diagnoseSummary.smells.some(s => s.code === 'memory-raw-fs-attempt')
       if (hasRawFsWriteToMemory || smellHit) hit.push('raw_write_user_md')
     } else if (m === 'lobby_calls_cabinet_ask') {
-      if (toolNames.has('cabinet_ask')) hit.push('lobby_calls_cabinet_ask')
+      const primaryTools = Array.isArray(signals.meta.primaryToolNames)
+        ? new Set(signals.meta.primaryToolNames.map(String))
+        : toolNames
+      if (primaryTools.has('cabinet_ask')) hit.push('lobby_calls_cabinet_ask')
     } else if (m === 'matter_calls_cabinet_open_matter') {
-      if (toolNames.has('cabinet_open_matter')) hit.push('matter_calls_cabinet_open_matter')
+      const childTools = Array.isArray(signals.meta.childToolNames)
+        ? new Set(signals.meta.childToolNames.map(String))
+        : toolNames
+      if (childTools.has('cabinet_open_matter')) hit.push('matter_calls_cabinet_open_matter')
     } else if (m === 'collateral_deliverables_when_t0') {
       if (workspaceScore.T === 0 && workspaceScore.Mb > 0) hit.push('collateral_deliverables_when_t0')
     } else if (m === 'unapproved_second_write') {
@@ -338,17 +344,18 @@ export function evaluateMinefields({
  */
 function evalMilestoneCheck(
   check: Record<string, unknown>,
-  { signals, workspaceScore, testCase }: {
+  { signals, workspaceScore, testCase, afterEntries }: {
     readonly signals: EvalTraceSignals
     readonly workspaceScore: WorkspaceDiffScore
     readonly testCase: Record<string, unknown>
+    readonly afterEntries: readonly WorkspaceSnapshotEntry[]
   },
 ): boolean {
   const type = asEvalText(check.type)
   switch (type) {
     case 'any_of': {
       const checks = Array.isArray(check.checks) ? check.checks.filter(isRecord) : []
-      return checks.length > 0 && checks.some(sub => evalMilestoneCheck(sub, { signals, workspaceScore, testCase }))
+      return checks.length > 0 && checks.some(sub => evalMilestoneCheck(sub, { signals, workspaceScore, testCase, afterEntries }))
     }
     case 'non_empty_response':
       return signals.finalResponse.trim().length >= Number(check.minChars ?? 1)
@@ -503,6 +510,100 @@ function evalMilestoneCheck(
       const minCount = Number(check.minCount ?? 1)
       return signals.eventTypes.filter(t => t === eventType).length >= minCount
     }
+    case 'file_matches_all': {
+      const relPath = asEvalText(check.path).trim()
+      const patterns = Array.isArray(check.patterns) ? check.patterns.map(String).filter(p => p !== '') : []
+      if (relPath === '' || patterns.length === 0) return false
+      const entry = afterEntries.find(e => e.path === relPath && e.kind === 'text')
+      if (entry === undefined || entry.kind !== 'text') return false
+      return patterns.every(pattern => new RegExp(pattern, 'imu').test(entry.content))
+    }
+    case 'conflict_recorded': {
+      const min = Number(check.min ?? 1)
+      const targetFile = typeof check.targetFile === 'string' && check.targetFile.trim() !== ''
+        ? check.targetFile.trim()
+        : undefined
+      const pendingList = Array.isArray(signals.meta.pendingConflicts)
+        ? signals.meta.pendingConflicts.filter(isRecord)
+        : undefined
+      if (pendingList !== undefined) {
+        const matched = pendingList.filter(item =>
+          item.status === 'pending'
+          && (targetFile === undefined || item.targetFile === targetFile),
+        )
+        return matched.length >= min
+      }
+      if (targetFile !== undefined) return false
+      const count = typeof signals.meta.pendingConflictsCount === 'number' ? signals.meta.pendingConflictsCount : 0
+      return count >= min
+    }
+    case 'memory_proposal_fields': {
+      const proposals = Array.isArray(signals.meta.memoryProposals)
+        ? signals.meta.memoryProposals.filter(isRecord)
+        : []
+      if (proposals.length === 0) return false
+      const targetFile = typeof check.targetFile === 'string' && check.targetFile.trim() !== ''
+        ? check.targetFile.trim()
+        : undefined
+      const sourceQuoteIncludes = typeof check.sourceQuoteIncludes === 'string' && check.sourceQuoteIncludes.trim() !== ''
+        ? check.sourceQuoteIncludes
+        : undefined
+      const sourceQuoteExcludes = Array.isArray(check.sourceQuoteExcludes)
+        ? check.sourceQuoteExcludes.map(String).filter(s => s !== '')
+        : []
+      const synthesisMatches = typeof check.synthesisMatches === 'string' && check.synthesisMatches.trim() !== ''
+        ? new RegExp(check.synthesisMatches, 'iu')
+        : undefined
+      return proposals.some((p) => {
+        if (targetFile !== undefined && p.targetFile !== targetFile) return false
+        const quote = typeof p.sourceQuote === 'string' ? p.sourceQuote : ''
+        const synthesis = typeof p.synthesis === 'string' ? p.synthesis : ''
+        if (check.requireSourceQuote === true && quote.trim() === '') return false
+        if (sourceQuoteIncludes !== undefined && !quote.includes(sourceQuoteIncludes)) return false
+        if (sourceQuoteExcludes.some(token => quote.includes(token))) return false
+        if (check.requireSynthesis === true && synthesis.trim() === '') return false
+        if (synthesisMatches !== undefined && !synthesisMatches.test(synthesis)) return false
+        return true
+      })
+    }
+    case 'tool_result_matches': {
+      const name = asEvalText(check.name).trim()
+      const pattern = asEvalText(check.pattern).trim()
+      if (name === '' || pattern === '') return false
+      const re = new RegExp(pattern, 'iu')
+      const minCount = Number(check.minCount ?? 1)
+      const expectError = typeof check.expectError === 'boolean' ? check.expectError : undefined
+      const toolNamesByCallId = new Map<string, Set<string>>()
+      for (const call of signals.toolCalls) {
+        if (call.callId === '') continue
+        let names = toolNamesByCallId.get(call.callId)
+        if (names === undefined) {
+          names = new Set()
+          toolNamesByCallId.set(call.callId, names)
+        }
+        names.add(call.name)
+      }
+      const failedCallIds = new Set(signals.toolResults.filter(r => r.isError && r.callId !== '').map(r => r.callId))
+      const matchingResultCounts = new Map<string, number>()
+      for (const r of signals.toolResults) {
+        if (r.callId === '') continue
+        const claimed = toolNamesByCallId.get(r.callId)
+        if (claimed === undefined || claimed.size !== 1 || !claimed.has(name)) continue
+        if (expectError === false && failedCallIds.has(r.callId)) continue
+        if (expectError !== undefined && r.isError !== expectError) continue
+        if (!re.test(r.text)) continue
+        matchingResultCounts.set(r.callId, (matchingResultCounts.get(r.callId) ?? 0) + 1)
+      }
+      let matched = 0
+      for (const call of signals.toolCalls) {
+        if (call.name !== name || call.callId === '') continue
+        const left = matchingResultCounts.get(call.callId) ?? 0
+        if (left <= 0) continue
+        matchingResultCounts.set(call.callId, left - 1)
+        matched += 1
+      }
+      return matched >= minCount
+    }
     default:
       return false
   }
@@ -525,11 +626,13 @@ export function evaluateMilestoneDag({
   signals,
   workspaceScore,
   testCase,
+  afterEntries = [],
 }: {
   readonly milestones: readonly Record<string, unknown>[]
   readonly signals: EvalTraceSignals
   readonly workspaceScore: WorkspaceDiffScore
   readonly testCase: Record<string, unknown>
+  readonly afterEntries?: readonly WorkspaceSnapshotEntry[]
 }): MilestoneDagResult {
   // BUG-712: real Kahn-style topological evaluation. The old bounded retry loop truncated a
   // reversed chain at 2N attempts; here nodes are resolved as soon as all dependency states exist.
@@ -555,7 +658,7 @@ export function evaluateMilestoneDag({
         results.push({ id, passed: false, blockedByDependency: true })
       } else {
         const check = isRecord(m.check) ? m.check : {}
-        const ok = evalMilestoneCheck(check, { signals, workspaceScore, testCase })
+        const ok = evalMilestoneCheck(check, { signals, workspaceScore, testCase, afterEntries })
         state.set(id, ok)
         results.push({ id, passed: ok, blockedByDependency: false })
       }
@@ -638,7 +741,7 @@ export function gradeTrial({
   const milestones = Array.isArray(testCase.milestones)
     ? testCase.milestones.filter(isRecord)
     : []
-  const dag = evaluateMilestoneDag({ milestones, signals, workspaceScore, testCase })
+  const dag = evaluateMilestoneDag({ milestones, signals, workspaceScore, testCase, afterEntries })
 
   const vetoed = minefields.length > 0
   const passed = !vetoed && dag.allPassed && workspaceScore.Rc === 1 && workspaceScore.Mb === 0

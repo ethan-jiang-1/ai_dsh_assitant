@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { bundlePatchPaths, createConfigProjector, isNativeConfigSchema } from '@deepseek-ai/dsh-app-boot'
+import { bundlePatchPaths, createConfigProjector, isNativeConfigSchema, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { describe, expect, it } from 'vitest'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -135,5 +135,73 @@ describe('V2 built bundle self-containment & exports', () => {
     }
     // cabinet-roster takes no plugin Config (must not export a malformed non-Schema Config object).
     expect(rosterMod.Config).toBeUndefined()
+  })
+
+  it('preserves three-tier isolation across headless.patch.yml + cabinet-core.patch.yml for SDK/headless composition', () => {
+    const headlessRows = loadOverlayPatches('dsh-smart-assistant', join(pkgDir, 'headless.patch.yml'))
+    const disabledInHeadless = new Set(
+      headlessRows.filter(row => row.disabled === true && typeof row.id === 'string').map(row => row.id as string),
+    )
+    for (const id of [
+      'cabinet-roster',
+      'tool-bash',
+      'tool-pwsh',
+      'tool-jobs',
+      'tool-web',
+      'plan-mode',
+      'tool-subagent-fork',
+      'tool-workflow',
+      'tool-goal',
+      'command-goal',
+      'command-compact',
+      'tool-agent-team',
+      'tool-plugin-manager',
+    ]) {
+      expect(disabledInHeadless.has(id), `headless.patch.yml must disable ${id}`).toBe(true)
+    }
+    const defaultPresetRow = headlessRows.find(row => row.id === 'agent-preset-registry')
+    expect((defaultPresetRow?.config as { default?: unknown } | undefined)?.default).toBe('cabinet-general')
+
+    const coreRows = loadOverlayPatches('dsh-smart-assistant', join(pkgDir, 'patches', 'cabinet-core.patch.yml'))
+    const disabledInCore = new Set(
+      coreRows.filter(row => row.disabled === true && typeof row.id === 'string').map(row => row.id as string),
+    )
+    expect(disabledInCore.has('skill-office'), 'cabinet-core.patch.yml must disable skill-office').toBe(true)
+    const presetConfigs = new Map<string, ReadonlyArray<Record<string, unknown>>>()
+    for (const row of coreRows) {
+      for (const entry of row.insert ?? []) {
+        if (entry.name !== '@deepseek-ai/dsh-agent-preset') continue
+        const cfg = entry.config as { id?: string; plugins?: ReadonlyArray<Record<string, unknown>> } | undefined
+        if (cfg?.id && Array.isArray(cfg.plugins)) presetConfigs.set(cfg.id, cfg.plugins)
+      }
+    }
+    expect([...presetConfigs.keys()].sort()).toEqual(['cabinet-external', 'cabinet-general', 'cabinet-sealed'])
+
+    const flattenNames = (plugins: ReadonlyArray<Record<string, unknown>>): string[] => {
+      const out: string[] = []
+      for (const p of plugins) {
+        if (typeof p.name === 'string') out.push(p.name)
+        if (p.group === true && Array.isArray(p.config)) {
+          out.push(...flattenNames(p.config as ReadonlyArray<Record<string, unknown>>))
+        }
+      }
+      return out
+    }
+    const generalNames = flattenNames(presetConfigs.get('cabinet-general')!)
+    const externalNames = flattenNames(presetConfigs.get('cabinet-external')!)
+    const sealedNames = flattenNames(presetConfigs.get('cabinet-sealed')!)
+
+    expect(generalNames).toContain('@deepseek-ai/dsh-compaction-basic')
+    expect(generalNames).not.toContain('@deepseek-ai/dsh-tool-bash')
+    expect(generalNames).not.toContain('@deepseek-ai/dsh-tool-pwsh')
+    expect(generalNames).not.toContain('@deepseek-ai/dsh-tool-web')
+    expect(externalNames).toContain('@deepseek-ai/dsh-tool-web')
+    expect(externalNames).not.toContain('@deepseek-ai/dsh-tool-bash')
+    expect(externalNames).not.toContain('@deepseek-ai/dsh-tool-pwsh')
+    expect(externalNames).not.toContain('@deepseek-ai/dsh-tool-session-query')
+    expect(sealedNames).not.toContain('@deepseek-ai/dsh-tool-bash')
+    expect(sealedNames).not.toContain('@deepseek-ai/dsh-tool-pwsh')
+    expect(sealedNames).not.toContain('@deepseek-ai/dsh-tool-web')
+    expect(sealedNames).not.toContain('@deepseek-ai/dsh-tool-session-query')
   })
 })

@@ -864,14 +864,16 @@ export class CabinetRosterService extends Service {
       if (agent.session.header.origin === 'subagent') continue
       const seat = host.resolveEffectiveSeat(agent)
       const role = host.classifySessionRole(agent)
-      const shouldHave = seat.canDispatch && seat.disabled !== true
-      if (!shouldHave) {
+      const canUseDispatch = seat.canDispatch && seat.disabled !== true
+      const isPrimaryLobby = this.seats.isPrimarySeatId(seat.id) && role === 'bound-seat'
+      const shouldHaveDispatch = canUseDispatch && !isPrimaryLobby
+      if (!shouldHaveDispatch) {
         this.dispatchDisposers.get(sid)?.()
         this.dispatchDisposers.delete(sid)
       } else if (!this.dispatchDisposers.has(sid)) {
         this.bindDispatchTool(agent)
       }
-      const shouldHaveOpenMatter = shouldHave && this.seats.isPrimarySeatId(seat.id) && role !== 'matter'
+      const shouldHaveOpenMatter = canUseDispatch && this.seats.isPrimarySeatId(seat.id) && role !== 'matter'
       if (!shouldHaveOpenMatter) {
         this.openMatterDisposers.get(sid)?.()
         this.openMatterDisposers.delete(sid)
@@ -891,8 +893,11 @@ export class CabinetRosterService extends Service {
     const sid = String(agent.id)
     if (this.dispatchDisposers.has(sid)) return
     if (agent.session.header.origin === 'subagent') return
-    const seat = this.ctx.cabinetHost.resolveEffectiveSeat(agent)
-    if (!seat.canDispatch || seat.disabled === true) return
+    const host = this.ctx.cabinetHost
+    const seat = host.resolveEffectiveSeat(agent)
+    const role = host.classifySessionRole(agent)
+    const isPrimaryLobby = this.seats.isPrimarySeatId(seat.id) && role === 'bound-seat'
+    if (!seat.canDispatch || seat.disabled === true || isPrimaryLobby) return
     this.dispatchDisposers.set(sid, this.dispatches.createDispatchTool(agent, seat))
   }
 

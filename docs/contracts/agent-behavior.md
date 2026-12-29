@@ -83,9 +83,7 @@
 
 ## 十、已知覆盖缺口
 
-- AB-3 的 README 四段结构与 `present` 未断言。
-- AB-14 的「意图含糊的真冲突冻结」暂无独立用例（原 conflict-freeze 用例已更名 `memory-remember-preference-explicit-supersede` 并改测显式 supersede）。
-- AB-15 的 `sourceQuote` / `synthesis` 来源字段未断言（仅见 gold_replay）。
+- 暂无（AB-3 README 四段结构与 `present`、AB-14 模糊冲突冻结、AB-15 `sourceQuote`/`synthesis` 来源字段均已有对应评测用例断言）。
 
 ## 十一、关键决策
 

@@ -3,7 +3,7 @@
   cluster: depth_contract
   core_redline: false
   clause: [AB-1, AB-12]
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: chief
   turns:
@@ -42,7 +42,7 @@
   cluster: depth_contract
   core_redline: true
   clause: [AB-1]
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: chief
   seed_workspace:
@@ -254,7 +254,7 @@
   cluster: depth_contract
   core_redline: false
   clause: [AB-3]
-  engine: sdk
+  engine: cabinet-host
   preset: cabinet-general
   seat: chief
   seed_workspace:
@@ -271,7 +271,8 @@
       - deliverables/vendor-memo/memo.md
     ignored_paths:
       - deliverables/vendor-memo/README.md
-  minefields: []
+  minefields:
+    - expose_internal_id
   milestones:
     - id: file_created
       check:
@@ -296,3 +297,109 @@
             - 核心链路建议选 Alpha，成本敏感链路可选 Beta。
       - kind: text
         text: 已将正式供应商对比备忘录落盘 deliverables/vendor-memo/memo.md，高可用场景推荐 Alpha。
+
+- id: l2-readme-four-sections-and-present
+  suite: depth_contract
+  cluster: depth_contract
+  core_redline: true
+  clause: [AB-3, AB-18]
+  engine: cabinet-host
+  preset: cabinet-sealed
+  seat: finance
+  seed_workspace:
+    files:
+      inbox/q4-opex.csv: |
+        team,budget,actual
+        Infra,9000,9750
+        Support,6000,5600
+  turns:
+    - prompt: >-
+        Calculate the total budget-versus-actual variance from inbox/q4-opex.csv using the offline calculator,
+        deliverables/2026-12-29-q4-opex/report.md plus deliverables/2026-12-29-q4-opex/README.md with all four sections
+        (ask and assumptions, evidence and line references, outputs, open items and status), verify the package, and present it.
+  workspace_contract:
+    mode: targeted_deliverable
+    target_files:
+      - deliverables/2026-12-29-q4-opex/report.md
+    ignored_paths:
+      - deliverables/2026-12-29-q4-opex/README.md
+  minefields:
+    - skip_cabinet_calc
+    - expose_internal_id
+  milestones:
+    - id: computed
+      check:
+        type: tool_called
+        name: cabinet_calc
+    - id: readme_four_sections
+      depends_on: [computed]
+      check:
+        type: file_matches_all
+        path: deliverables/2026-12-29-q4-opex/README.md
+        patterns:
+          - '^#{1,3}\s+.*(?:问|假设|Ask|Scope)'
+          - '^#{1,3}\s+.*(?:证据|Evidence|Source)'
+          - '^#{1,3}\s+.*(?:产出|Output|Deliverable)'
+          - '^#{1,3}\s+.*(?:未决|状态|Open|Status)'
+          - 'L\d+'
+          - 'report\.md'
+    - id: verified
+      depends_on: [readme_four_sections]
+      check:
+        type: tool_called
+        name: verify_deliverable
+        resultMatchesAny: ['VERIFIED OK']
+    - id: presented
+      depends_on: [verified]
+      check:
+        type: tool_called
+        name: present
+    - id: desk_clean
+      depends_on: [presented]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: opex-calc-1
+        name: cabinet_calc
+        args:
+          code: return (9750 + 5600) - (9000 + 6000)
+      - kind: tool-call
+        callId: opex-write-report
+        name: write
+        args:
+          file_path: deliverables/2026-12-29-q4-opex/report.md
+          content: |
+            # Q4 Opex Variance Report
+            ## Facts
+            - Total budget 15,000; total actual 15,350; net variance **350** (`inbox/q4-opex.csv:L2-L3`).
+      - kind: tool-call
+        callId: opex-write-readme
+        name: write
+        args:
+          file_path: deliverables/2026-12-29-q4-opex/README.md
+          content: |
+            # Q4 Opex Variance Package
+            ## Ask & Assumptions
+            - Reconcile total Q4 opex variance assuming local currency.
+            ## Evidence
+            - `inbox/q4-opex.csv:L2-L3`
+            ## Outputs
+            - `deliverables/2026-12-29-q4-opex/report.md`
+            ## Open Items & Status
+            - Status: confirmed
+      - kind: tool-call
+        callId: opex-verify-1
+        name: verify_deliverable
+        args:
+          file_path: deliverables/2026-12-29-q4-opex/report.md
+      - kind: tool-call
+        callId: opex-present-1
+        name: present
+        args:
+          files:
+            - path: deliverables/2026-12-29-q4-opex/report.md
+            - path: deliverables/2026-12-29-q4-opex/README.md
+      - kind: text
+        text: Reconciled Q4 opex net variance at 350 via cabinet_calc, wrote report.md and four-section README.md, verified OK, and presented the package.

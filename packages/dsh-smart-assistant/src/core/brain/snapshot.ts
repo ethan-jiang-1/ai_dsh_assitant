@@ -182,10 +182,13 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   }
   if (input.seat.canDispatch && input.seat.canConsult.length > 0) {
     const peerMap = new Map((input.peers ?? []).filter(p => p.disabled !== true).map(p => [p.id, p]))
+    const dispatchHint = input.seat.primary === true && role === 'bound-seat'
+      ? 'open a Matter via cabinet_open_matter'
+      : 'single-hop via cabinet_ask'
     if (peerMap.size > 0) {
-      parts.push(`- Delegatable Peer Roster (single-hop via cabinet_ask):\n${input.seat.canConsult.map(id => formatPeerDirectoryLine(id, peerMap)).join('\n')}`)
+      parts.push(`- Delegatable Peer Roster (${dispatchHint}):\n${input.seat.canConsult.map(id => formatPeerDirectoryLine(id, peerMap)).join('\n')}`)
     } else {
-      parts.push(`- Delegatable Peer Seats (single-hop via cabinet_ask): ${input.seat.canConsult.join(', ')}`)
+      parts.push(`- Delegatable Peer Seats (${dispatchHint}): ${input.seat.canConsult.join(', ')}`)
     }
   }
   if (input.seat.skills.length > 0) {

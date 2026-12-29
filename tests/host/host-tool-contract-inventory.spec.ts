@@ -88,6 +88,12 @@ describe('Host tool contract inventory (S3: 7 async timeoutMs vs 4 pure sync)', 
     const primaryAgent = harness.ctx.agents.get(SessionId(primarySeat!.currentSessionId!))!
     expect(primaryAgent).toBeDefined()
 
+    const topicAgent = await harness.createAgent({
+      sessionId: 'inventory-primary-topic',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+    })
+
     const sealedAgent = await harness.createAgent({
       sessionId: 'inventory-sealed-agent',
       cwd: harness.deskDir,
@@ -95,7 +101,10 @@ describe('Host tool contract inventory (S3: 7 async timeoutMs vs 4 pure sync)', 
       seatId: sealedSeat!.id,
     })
 
-    const agentsToSearch = [primaryAgent, sealedAgent] as const
+    expect(harness.ctx.tools.get('cabinet_ask', primaryAgent)).toBeUndefined()
+    expect(harness.ctx.tools.get('cabinet_ask', topicAgent)).toBeDefined()
+
+    const agentsToSearch = [primaryAgent, topicAgent, sealedAgent] as const
     const findMountedTool = (name: string) => {
       for (const a of agentsToSearch) {
         const found = harness.ctx.tools.get(name, a)

@@ -602,10 +602,32 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const sealedSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-sealed')!
     const dispatcherSeat = harness.host.getManifest().seats.find(s => s.canDispatch)!
     const dispatcherAgent = harness.ctx.agents.get(SessionId(dispatcherSeat.currentSessionId!))!
+    const dispatcherTopic = await harness.createAgent({
+      sessionId: 's0-dispatch-topic',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+    })
     const sealedSid = await harness.roster!.ensureSeatSession(sealedSeat.id)
     const sealedAgent = harness.ctx.agents.get(SessionId(sealedSid))!
 
-    expect(harness.ctx.tools.getAll(dispatcherAgent).some(s => s.name === 'cabinet_ask')).toBe(true)
+    const manifest = harness.host.getManifest()
+    const deputySeat = {
+      ...dispatcherSeat,
+      id: 'deputy-coordinator',
+      displayName: 'Deputy Coordinator',
+      primary: false,
+      canDispatch: true,
+      disabled: false,
+    }
+    const { currentSessionId: _dropDeputySid, ...cleanDeputy } = deputySeat
+    harness.host.commitManifest({ ...manifest, seats: [...manifest.seats, cleanDeputy] }, manifest.revision)
+    const deputySid = await harness.roster!.ensureSeatSession('deputy-coordinator')
+    const deputyAgent = harness.ctx.agents.get(SessionId(deputySid))!
+
+    expect(harness.ctx.tools.getAll(dispatcherAgent).some(s => s.name === 'cabinet_ask')).toBe(false)
+    expect(harness.ctx.tools.getAll(dispatcherTopic).some(s => s.name === 'cabinet_ask')).toBe(true)
+    expect(harness.host.classifySessionRole(deputyAgent)).toBe('bound-seat')
+    expect(harness.ctx.tools.getAll(deputyAgent).some(s => s.name === 'cabinet_ask')).toBe(true)
     expect(harness.ctx.tools.getAll(sealedAgent).some(s => s.name === 'cabinet_ask')).toBe(false)
 
     // Simulate blank hijack appending cabinet-general selection on sealed seat -> sync restores cabinet-sealed
@@ -725,12 +747,19 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('low'))
     }, { timeout: 2_000 })
 
-    // Dispatch to ext & sealed in parallel with wait: false (root path by pre-materializing)
+    // Dispatch to ext & sealed in parallel with wait: false from a primary-topic session (root path by pre-materializing)
+    const topicAgent = await env.harness.createAgent({
+      sessionId: 's2-dispatch-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
+    const topicSid = String(topicAgent.id)
+    const topicFollowups = env.followupsOf(topicSid)
     await env.roster.ensureSeatSession(extSeat.id)
     await env.roster.ensureSeatSession(sealedSeat.id)
     const [r1Res, f1Res] = await Promise.all([
-      execTool(env.ctx, primaryAgent, 'ask-r1', 'cabinet_ask', { to: extSeat.id, title: '竞品调研', brief: 'Compare public tools', wait: false }),
-      execTool(env.ctx, primaryAgent, 'ask-f1', 'cabinet_ask', { to: sealedSeat.id, title: '利润核算', brief: 'Verify Q4 margin', wait: false }),
+      execTool(env.ctx, topicAgent, 'ask-r1', 'cabinet_ask', { to: extSeat.id, title: '竞品调研', brief: 'Compare public tools', wait: false }),
+      execTool(env.ctx, topicAgent, 'ask-f1', 'cabinet_ask', { to: sealedSeat.id, title: '利润核算', brief: 'Verify Q4 margin', wait: false }),
     ])
     const r1 = r1Res.value as { status: string; dispatchId: string; sessionId: string }
     const f1 = f1Res.value as { status: string; dispatchId: string; sessionId: string }
@@ -743,7 +772,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     // busy_with_user when human 1v1 turn active on sealedAgent
     Object.defineProperty(sealedAgent, 'status', { get: () => 'running', configurable: true })
     emitWithSeq(env.ctx, sealedAgent.session, 'user/message', { source: { kind: 'user' }, content: [] })
-    const busyRes = await execTool(env.ctx, primaryAgent, 'ask-busy', 'cabinet_ask', { to: sealedSeat.id, title: '插队', brief: 'Interrupt human' })
+    const busyRes = await execTool(env.ctx, topicAgent, 'ask-busy', 'cabinet_ask', { to: sealedSeat.id, title: '插队', brief: 'Interrupt human' })
     expect((busyRes.value as { status: string }).status).toBe('busy_with_user')
     Object.defineProperty(sealedAgent, 'status', { get: () => 'idle', configurable: true })
     emitWithSeq(env.ctx, sealedAgent.session, 'turn/end', { turn: 1 })
@@ -755,7 +784,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     for (const snapKind of ['runtime-context', 'skill-catalog', 'time-context']) {
       emitWithSeq(env.ctx, extAgent.session, 'user/message', { source: { kind: snapKind, form: 'snapshot' }, content: [] })
     }
-    const r2Res = await execTool(env.ctx, primaryAgent, 'ask-r2', 'cabinet_ask', { to: extSeat.id, title: '补充调研', brief: 'Also check Grok' })
+    const r2Res = await execTool(env.ctx, topicAgent, 'ask-r2', 'cabinet_ask', { to: extSeat.id, title: '补充调研', brief: 'Also check Grok' })
     const r2 = r2Res.value as { status: string; dispatchId: string }
     expect(r2.status).toBe('dispatched')
 
@@ -764,16 +793,16 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       source: { kind: 'cabinet-consult', form: 'relay', dispatchId: f1.dispatchId, fromSeatId: primarySeat.id }, content: [],
     })
     emitWithSeq(env.ctx, sealedAgent.session, 'approval/asked', { id: 'ap-s2', toolName: 'write' })
-    await vi.waitFor(() => { expect(followups).toHaveLength(1) }, { timeout: 2_000 })
+    await vi.waitFor(() => { expect(topicFollowups).toHaveLength(1) }, { timeout: 2_000 })
 
     emitWithSeq(env.ctx, sealedAgent.session, 'approval/decided', { id: 'ap-s2', outcome: 'allowed-once' })
     emitWithSeq(env.ctx, extAgent.session, 'assistant/message', syntheticAssistantPayload('External public summary', 1, 1))
     emitWithSeq(env.ctx, extAgent.session, 'turn/end', { turn: 1 })
     emitWithSeq(env.ctx, sealedAgent.session, 'assistant/message', syntheticAssistantPayload('Verified Q4 margin: 38.0%', 2, 1))
     emitWithSeq(env.ctx, sealedAgent.session, 'turn/end', { turn: 2 })
-    expect(env.host.taint.effective(primarySid)).toMatchObject({ confidentialRead: true, untrustedInput: true })
-    await vi.waitFor(() => { expect(followups).toHaveLength(2) }, { timeout: 2_000 })
-    expect((followups[1] as { source: { dispatchIds: string[] } }).source.dispatchIds).toEqual([r1.dispatchId, f1.dispatchId])
+    expect(env.host.taint.effective(topicSid)).toMatchObject({ confidentialRead: true, untrustedInput: true })
+    await vi.waitFor(() => { expect(topicFollowups).toHaveLength(2) }, { timeout: 2_000 })
+    expect((topicFollowups[1] as { source: { dispatchIds: string[] } }).source.dispatchIds).toEqual([r1.dispatchId, f1.dispatchId])
 
     // Circuit breaker (`maxConsecutiveWakes = 2`): r2 suppresses wakeup until human user/message resets counter
     emitWithSeq(env.ctx, extAgent.session, 'user/message', {
@@ -786,13 +815,13 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     }, { timeout: 2_000 })
     // Negative: no wake may appear after the coalesce window. A quiet window is the only way to prove absence.
     await new Promise(r => setTimeout(r, 80))
-    expect(followups).toHaveLength(2)
+    expect(topicFollowups).toHaveLength(2)
 
-    emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '继续查一下' }] })
+    emitWithSeq(env.ctx, topicAgent.session, 'user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '继续查一下' }] })
     // BUG-906: starting a new human turn flushes the circuit-breaker-parked `r2` settlement immediately.
-    await vi.waitFor(() => { expect(followups).toHaveLength(3) }, { timeout: 2_000 })
-    env.host.taint.clear(primarySid)
-    const r3Res = await execTool(env.ctx, primaryAgent, 'ask-r3', 'cabinet_ask', { to: extSeat.id, title: '重置后任务', brief: 'After reset' })
+    await vi.waitFor(() => { expect(topicFollowups).toHaveLength(3) }, { timeout: 2_000 })
+    env.host.taint.clear(topicSid)
+    const r3Res = await execTool(env.ctx, topicAgent, 'ask-r3', 'cabinet_ask', { to: extSeat.id, title: '重置后任务', brief: 'After reset' })
     expect(r3Res.isError).toBe(false)
     const r3 = r3Res.value as { dispatchId: string }
     emitWithSeq(env.ctx, extAgent.session, 'user/message', {
@@ -800,7 +829,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     })
     emitWithSeq(env.ctx, extAgent.session, 'assistant/message', syntheticAssistantPayload('Post-reset summary', 3, 1))
     emitWithSeq(env.ctx, extAgent.session, 'turn/end', { turn: 3 })
-    await vi.waitFor(() => { expect(followups).toHaveLength(4) }, { timeout: 2_000 })
+    await vi.waitFor(() => { expect(topicFollowups).toHaveLength(4) }, { timeout: 2_000 })
+    expect(followups).toHaveLength(0)
   }, 30_000)
 
   it('/096/105 & BUG-184: subagent write overflow degrades with audit, rejected verdict dedupes without waking, and archiving keeps late settle interrupted', async () => {
@@ -812,15 +842,22 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const primarySid = primarySeat.currentSessionId!
     const primaryAgent = env.ctx.agents.get(SessionId(primarySid))!
     const primaryFollowups = env.followupsOf(primarySid)
+    const topicAgent = await env.harness.createAgent({
+      sessionId: 'bug184-dispatch-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
+    const topicSid = String(topicAgent.id)
+    const topicFollowups = env.followupsOf(topicSid)
 
-    // Dispatch subagent from primary
-    const dispatchedRes = await execTool(env.ctx, primaryAgent, 'ask-sub-8', 'cabinet_ask', { to: extSeat.id, title: '八文件交付', brief: 'Produce 8 files' })
+    // Dispatch subagent from primary-topic
+    const dispatchedRes = await execTool(env.ctx, topicAgent, 'ask-sub-8', 'cabinet_ask', { to: extSeat.id, title: '八文件交付', brief: 'Produce 8 files' })
     const dispatched = dispatchedRes.value as { status: string; dispatchId: string; sessionId: string }
     expect(dispatched.status).toBe('dispatched')
 
     const childHandle = await env.ctx.agents.create({
       sessionId: SessionId(dispatched.sessionId),
-      meta: { cwd: env.deskDir, agentPreset: 'cabinet-external', origin: 'subagent', parentSession: SessionId(primarySid) },
+      meta: { cwd: env.deskDir, agentPreset: 'cabinet-external', origin: 'subagent', parentSession: SessionId(topicSid) },
       agentOptions: { provider: 'mock', model: 'mock' },
       setup: async (agentCtx) => { await env.ctx.agentPresets.mount(agentCtx, 'cabinet-external') },
     })
@@ -876,8 +913,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     emitSyntheticSessionEvent(env.ctx, primaryAgent.session, { type: 'user/message', seq: 1, time: Date.now(), data: { source: { kind: '派单回传', form: 'notice' }, content: [] } })
     expect((await runWrite(primaryAgent, 7)).decision.kind).toBe('allow')
 
-    // Subagent approval/asked -> rejected dedupes on dispatch steps and does not wake primary
-    const beforeWakes = primaryFollowups.length
+    // Subagent approval/asked -> rejected dedupes on dispatch steps and does not wake caller
+    const beforeWakes = topicFollowups.length
     const dispatchRecord = () => env.roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)!
     for (const [idx, toolName] of ['write', 'edit'].entries()) {
       emitSyntheticSessionEvent(env.ctx, childAgent.session, { type: 'approval/asked', seq: idx * 2 + 1, time: Date.now(), data: { id: `ap-sub-${idx}`, toolName } })
@@ -885,14 +922,15 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     }
     await vi.waitFor(() => {
       expect([...(dispatchRecord().steps ?? [])].filter(s => s.label === '审批被拒，按拒绝继续（该席位无审批通道）')).toHaveLength(1)
-      expect(primaryFollowups.length).toBe(beforeWakes)
+      expect(topicFollowups.length).toBe(beforeWakes)
     }, { timeout: 2_000 })
 
     env.spawnResolvers[0]!.resolve({ output: [{ type: 'text', text: '8 份文件全部落盘。' }], stopReason: 'completed' })
     await vi.waitFor(() => {
       expect(dispatchRecord().status).toBe('done')
-      expect(primaryFollowups.length).toBe(beforeWakes + 1)
+      expect(topicFollowups.length).toBe(beforeWakes + 1)
     }, { timeout: 5_000, interval: 25 })
+    expect(primaryFollowups).toHaveLength(0)
 
     // BUG-184: archiving a matter interrupts dispatch and refuses late settle overwrite
     const { matter } = await env.roster.openMatter({ title: '归档中专事', brief: '后台子代理跑一半被归档', originSessionId: primarySid })
@@ -918,8 +956,12 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const m0 = env.host.getManifest()
     const primarySeat = m0.seats.find(s => s.primary === true)!
     const extSeat = m0.seats.find(s => s.preset === 'cabinet-external')!
-    const primarySid = primarySeat.currentSessionId!
-    const primaryAgent = env.ctx.agents.get(SessionId(primarySid))!
+    const primaryAgent = await env.harness.createAgent({
+      sessionId: 'bug208-dispatch-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
+    const primarySid = String(primaryAgent.id)
     const followups = env.followupsOf(primarySid)
 
     // Pre-materialize external root session (triggers interactive root fallback mode)
@@ -1165,9 +1207,14 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     Object.defineProperty(primaryAgent, 'status', { get: () => 'idle', configurable: true })
 
     // BUG-268/269: settleAsyncDispatch error wakes caller with failure copy (never '已完成')
-    const followups = env.followupsOf(primarySeat.currentSessionId!) as Array<{ content?: Array<{ text?: string }> }>
+    const errTopic = await env.harness.createAgent({
+      sessionId: 'bug268-dispatch-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
+    const followups = env.followupsOf(String(errTopic.id)) as Array<{ content?: Array<{ text?: string }> }>
     await env.roster.ensureSeatSession(sealedSeat.id)
-    const errAsk = await execTool(env.ctx, primaryAgent, 'ask-err', 'cabinet_ask', {
+    const errAsk = await execTool(env.ctx, errTopic, 'ask-err', 'cabinet_ask', {
       to: sealedSeat.id, title: 'Failure test', brief: 'run',
     })
     const errDsp = (errAsk.value as { dispatchId: string; sessionId: string })
@@ -1386,11 +1433,14 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
   it('releases subagent write ownership when a dispatch settles, before the child agent is disposed', async () => {
     const env = await createControlledRosterEnv({ coalesceWindowMs: 20, maxConsecutiveWakes: 3, deferSubagents: true })
     const seats = env.host.getManifest().seats
-    const primarySeat = seats.find(s => s.primary)!
     const externalSeat = seats.find(s => s.preset === 'cabinet-external')!
-    const primaryAgent = env.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
+    const callerTopic = await env.harness.createAgent({
+      sessionId: 'owner-settle-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
 
-    const dispatchedRes = await execTool(env.ctx, primaryAgent, 'ask-owner-settle', 'cabinet_ask', {
+    const dispatchedRes = await execTool(env.ctx, callerTopic, 'ask-owner-settle', 'cabinet_ask', {
       to: externalSeat.id,
       title: '写所有权结算',
       brief: '验证 dispatch 终结释放路径所有权',

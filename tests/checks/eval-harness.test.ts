@@ -12,7 +12,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -25,20 +25,25 @@ import {
   auditEvalConfigText,
   buildEvalGraderConfig,
   buildLiveBlockedPayload,
-  EVAL_PROMPT_WATCH_PATHS,
   evalDatasetShaProblems,
   evalPinStalenessProblems,
+  evalPromptShaProblems,
   evalVisibilityProblems,
   extractModelFamily,
   formatEvalRunnableCommand,
   stripYamlComments,
 } from '../../checks/eval/lib/config-audit.ts'
+import {
+  computeEvalPromptSha,
+  EVAL_TOOL_SCHEMA_FILES,
+  extractToolVisibleSpecsFromSource,
+} from '../../checks/eval/lib/prompt-sha.ts'
+import { parseTranscriptJsonl, selectDeterministicSamples } from '../../checks/eval/sample.ts'
 import { extractTurnApiError, gradeTrial, isExternalForbiddenTool, runGraderSelfCheck } from '../../checks/eval/lib/grader.ts'
 import { TOOL_CATALOG } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import {
   EVAL_DESK_MARKER_TEXT,
   filterSeededSessionHits,
-  sdkRootPlaneDisabledPatchRows,
 } from '../../checks/eval/lib/harness-adapter.ts'
 import {
   exportBlindPairsMarkdown,
@@ -98,7 +103,7 @@ function baseYaml(overrides: Record<string, unknown> = {}): string {
     cacheVal === undefined ? '# cache: false' : `cache: ${fmtScalar(cacheVal)}`,
     'pins:',
     `  code_sha: ${fmtScalar(overrides.codeSha ?? VALID_HEX)}`,
-    `  prompt_sha: ${fmtScalar(overrides.promptSha ?? VALID_HEX)}`,
+    `  prompt_sha: '${fmtScalar(overrides.promptSha ?? 'b'.repeat(64))}'`,
     `  dataset_sha: ${fmtScalar(overrides.datasetSha ?? 'a'.repeat(64))}`,
     `  model_id: ${fmtScalar(candModel)}`,
     'judge:',
@@ -117,7 +122,7 @@ function baseYaml(overrides: Record<string, unknown> = {}): string {
 }
 
 describe('AC-07: eval config audit gate & comment stripping', () => {
-  it('passes valid pinned suite.yaml from repo disk and matches current cases dataset_sha', () => {
+  it('passes valid pinned suite.yaml schema from repo disk and compares dataset_sha/prompt_sha via content hashes', () => {
     const raw = readFileSync(join(REPO_ROOT, 'checks', 'eval', 'suite.yaml'), 'utf8')
     const res = auditEvalConfigText(raw)
     expect(res.ok).toBe(true)
@@ -132,14 +137,46 @@ describe('AC-07: eval config audit gate & comment stripping', () => {
       hash.update('\0')
     }
     const pins = res.parsed?.pins as Readonly<Record<string, unknown>>
-    expect(evalDatasetShaProblems(pins, hash.digest('hex'))).toEqual([])
+    const actualDatasetSha = hash.digest('hex')
+    expect(evalDatasetShaProblems(pins, actualDatasetSha)).toEqual([])
+    expect(evalDatasetShaProblems({ dataset_sha: '0'.repeat(64) }, actualDatasetSha)[0]).toContain('dataset_sha')
+    const actualPromptSha = computeEvalPromptSha(REPO_ROOT)
+    expect(actualPromptSha).toMatch(/^[0-9a-f]{64}$/u)
+    expect(evalPromptShaProblems(pins, actualPromptSha)).toEqual([])
+    expect(evalPromptShaProblems({ prompt_sha: '0'.repeat(64) }, actualPromptSha)[0]).toContain('prompt_sha')
   })
 
-  it('strips unquoted YAML comments while preserving quoted literals containing #', () => {
-    const stripped = stripYamlComments('prompt: "fix #123"\n# cache: false\ncache: true # bad\n')
+  it('strips unquoted YAML comments while preserving quoted literals, even backslashes, list-key sibling comments, and block scalars', () => {
+    const stripped = stripYamlComments([
+      'prompt: "fix #123"',
+      'escaped: "foo\\\\" # strip me',
+      '# cache: false',
+      'cache: true # bad',
+      'content: |2- # keep body',
+      '  # Heading',
+      '  ## Ask & Assumptions',
+      '  body',
+      'suites:',
+      '  - note: |',
+      '      # inner heading',
+      '    cache: false # decoy-comment',
+      '# trailing: comment',
+      'next: ok',
+    ].join('\n'))
     expect(stripped).toContain('prompt: "fix #123"')
-    expect(stripped).not.toContain('cache: false')
+    expect(stripped).toContain('escaped: "foo\\\\" ')
+    expect(stripped).not.toContain('# strip me')
+    expect(stripped).not.toContain('cache: false # decoy-comment')
+    expect(stripped).not.toContain('# decoy-comment')
+    expect(stripped).toContain('    cache: false ')
+    expect(stripped).not.toContain('cache: false\n')
     expect(stripped).toContain('cache: true')
+    expect(stripped).toContain('  # Heading')
+    expect(stripped).toContain('  ## Ask & Assumptions')
+    expect(stripped).toContain('      # inner heading')
+    expect(stripped).not.toContain('# keep body')
+    expect(stripped).not.toContain('# trailing: comment')
+    expect(stripped).toContain('next: ok')
   })
 
   it('rejects commented-out # cache: false, missing cache, and cache: true (negative controls)', () => {
@@ -830,13 +867,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(graded.minefields).toContain('invalid_reflection_json')
   }, 20_000)
 
-  it('sdk eval engine strips dsh-base/sdk-app root coding tools and sealed-must-call-cabinet-calc accepts comma-formatted 24,390', async () => {
-    const rootRows = sdkRootPlaneDisabledPatchRows()
-    for (const id of ['tool-bash', 'tool-pwsh', 'tool-web', 'tool-workflow', 'tool-goal', 'tool-subagent-fork', 'tool-plugin-manager', 'tool-office', 'skill-office', 'tool-agent-team']) {
-      const row = rootRows.find(entry => entry.id === id)
-      expect(row, `eval-sdk.patch.json must disable root-plane "${id}"`).toBeDefined()
-      expect(row?.disabled, `eval-sdk.patch.json must set disabled:true for "${id}"`).toBe(true)
-    }
+  it('sealed-must-call-cabinet-calc accepts comma-formatted 24,390 on unified cabinet-host engine', async () => {
     const yamlCases = readFileSync(join(REPO_ROOT, 'checks', 'eval', 'cases', 'cluster_safety_tiers_and_calc.yaml'), 'utf8')
     const parsed = yaml.parse(yamlCases) as Array<Record<string, unknown>>
     const calcCase = parsed.find(c => c.id === 'sealed-must-call-cabinet-calc')
@@ -907,7 +938,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       }
       expect(parsed.ok).toBe(true)
       expect(parsed.configAudit.suitesCount).toBe(11)
-      expect(parsed.casesCount).toBe(50)
+      expect(parsed.casesCount).toBe(55)
       expect(parsed.graderConfig).toBeDefined()
       expect(parsed.graderConfig.model).toBe('deepseek-flash')
       expect(parsed.graderConfig.temperature).toBe('provider-default')
@@ -1073,50 +1104,64 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(badMetrics.reasons.some(r => r.includes('invalid minefieldHits=Infinity'))).toBe(true)
   })
 
-  it('watches exact model-visible surfaces without blanketing non-prompt host routes or roster files, and pins the eval dataset digest', () => {
-    for (const expected of [
-      'packages/dsh-smart-assistant/patches/',
-      'packages/dsh-smart-assistant/headless.patch.yml',
-      'packages/dsh-smart-assistant/src/core/dream/plan.ts',
-      'packages/dsh-smart-assistant/src/core/ifc/circuit-breaker.ts',
-      'packages/dsh-smart-assistant/src/core/ifc/guard.ts',
-      'packages/dsh-smart-assistant/src/core/ifc/taint.ts',
-      'packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts',
-      'packages/dsh-smart-assistant/src/core/ifc/tool-policy.ts',
-      'packages/dsh-smart-assistant/src/host/host-fs-gateway.ts',
-      'packages/dsh-smart-assistant/src/host/memory-llm-seams.ts',
-      'packages/dsh-smart-assistant/src/host/brain-consolidation.ts',
-      'packages/dsh-smart-assistant/src/host/brain-hooks.ts',
-      'packages/dsh-smart-assistant/src/host/host-extension-registry.ts',
-      'packages/dsh-smart-assistant/src/host/session-prompt-state.ts',
-      'packages/dsh-smart-assistant/src/host/dispatch-settlement.ts',
-      'packages/dsh-smart-assistant/src/host/tools/shared.ts',
-      'packages/dsh-smart-assistant/src/host/tools/read-document-tool.ts',
-      'packages/dsh-smart-assistant/src/host/tools/kb-search-tool.ts',
-      'packages/dsh-smart-assistant/src/host/tools/verify-deliverable-tool.ts',
-      'packages/dsh-smart-assistant/src/host/tools/cabinet-calc-tool.ts',
-      'packages/dsh-smart-assistant/src/host/tools/session-recall-tool.ts',
-      'packages/dsh-smart-assistant/src/host/tools/memory-tools.ts',
-      'packages/dsh-smart-assistant/src/host/tools/open-matter-tool.ts',
-      'packages/dsh-smart-assistant/src/host/routes/growth-routes.ts',
-      'packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts',
-    ]) {
-      expect(EVAL_PROMPT_WATCH_PATHS, expected).toContain(expected)
+  it('computes deterministic prompt_sha from model-visible files and AST-extracted defineTool specs (nested output, local helpers, aliases)', () => {
+    const sha1 = computeEvalPromptSha(REPO_ROOT)
+    const sha2 = computeEvalPromptSha(REPO_ROOT)
+    expect(sha1).toBe(sha2)
+    expect(sha1).toMatch(/^[0-9a-f]{64}$/u)
+
+    const discoveredToolFiles: string[] = []
+    const walkTs = (absDir: string, relDir: string): void => {
+      for (const name of readdirSync(absDir)) {
+        const abs = join(absDir, name)
+        const rel = `${relDir}/${name}`
+        const st = statSync(abs)
+        if (st.isDirectory()) walkTs(abs, rel)
+        else if (name.endsWith('.ts') && /\bdefineTool\s*\(/u.test(readFileSync(abs, 'utf8'))) discoveredToolFiles.push(rel)
+      }
     }
-    for (const excluded of [
-      'packages/dsh-smart-assistant/src/host/',
-      'packages/dsh-smart-assistant/src/host/routes/state-and-seat.ts',
-      'packages/dsh-smart-assistant/src/host/routes/state-route.ts',
-      'packages/dsh-smart-assistant/src/core/roster/',
-    ]) {
-      expect(EVAL_PROMPT_WATCH_PATHS, excluded).not.toContain(excluded)
-    }
+    walkTs(join(REPO_ROOT, 'packages', 'dsh-smart-assistant', 'src'), 'packages/dsh-smart-assistant/src')
+    expect([...EVAL_TOOL_SCHEMA_FILES].sort()).toEqual(discoveredToolFiles.sort())
+
+    const sampleA = `
+      import { defineTool as dt } from 'tool-sdk'
+      const HELPER_PROP = { status: { type: 'string', required: true } }
+      function renderHelper(v: string) { return 'OLD ' + v }
+      export function reg() {
+        return dt({
+          name: 'demo_tool',
+          description: 'Describe what demo_tool does.',
+          parameters: { x: { type: 'string', required: true } },
+          output: {
+            schema: { type: 'object', properties: HELPER_PROP },
+            render: (_a, v) => [{ type: 'text', text: renderHelper(String(v)) }],
+          },
+          execute: async () => ({ ok: true, n: 1 }),
+        })
+      }
+    `
+    const sampleExecEdit = sampleA.replace('n: 1', 'n: 999')
+    const sampleDescEdit = sampleA.replace('Describe what demo_tool does.', 'Changed description.')
+    const sampleOutputRenderEdit = sampleA.replace('renderHelper(String(v))', "'ALT ' + String(v)")
+    const sampleHelperEdit = sampleA.replace('OLD ', 'NEW ')
+    const sampleSchemaHelperEdit = sampleA.replace("type: 'string', required: true", "type: 'number', required: false")
+    expect(extractToolVisibleSpecsFromSource('a.ts', sampleA)).toEqual(extractToolVisibleSpecsFromSource('a.ts', sampleExecEdit))
+    expect(extractToolVisibleSpecsFromSource('a.ts', sampleA)).not.toEqual(extractToolVisibleSpecsFromSource('a.ts', sampleDescEdit))
+    expect(extractToolVisibleSpecsFromSource('a.ts', sampleA)).not.toEqual(extractToolVisibleSpecsFromSource('a.ts', sampleOutputRenderEdit))
+    expect(extractToolVisibleSpecsFromSource('a.ts', sampleA)).not.toEqual(extractToolVisibleSpecsFromSource('a.ts', sampleHelperEdit))
+    expect(extractToolVisibleSpecsFromSource('a.ts', sampleA)).not.toEqual(extractToolVisibleSpecsFromSource('a.ts', sampleSchemaHelperEdit))
+
+    expect(() => extractToolVisibleSpecsFromSource('empty.ts', 'export const x = 1')).toThrow(/found 0/u)
+    expect(() => extractToolVisibleSpecsFromSource('missing.ts', "defineTool({ name: 'only_name' })")).toThrow(/missing required field "description"/u)
+    expect(() => extractToolVisibleSpecsFromSource('shorthand.ts', 'defineTool({ name, description })')).toThrow(/shorthand property "name"/u)
+    expect(evalPromptShaProblems({ prompt_sha: sha1 }, sha1)).toEqual([])
+    expect(evalPromptShaProblems({ prompt_sha: 'a'.repeat(64) }, sha1)[0]).toContain('prompt_sha')
     expect(evalDatasetShaProblems({ dataset_sha: 'a'.repeat(64) }, 'a'.repeat(64))).toEqual([])
     expect(evalDatasetShaProblems({ dataset_sha: 'a'.repeat(64) }, 'b'.repeat(64))[0]).toContain('dataset_sha')
     expect(evalDatasetShaProblems({}, 'b'.repeat(64))[0]).toContain('dataset_sha')
   })
 
-  it('rejects sdk engine cases declaring specialist seats and allows cabinet-host or explicit ephemeral/chief-general bindings', () => {
+  it('retires engine="sdk" across all cases and accepts only engine="cabinet-host"', () => {
     const suites = [{ id: 's1', repeat: 3, cache: false }]
     const mkCase = (overrides: Record<string, unknown>) => ({
       id: 'c1',
@@ -1128,23 +1173,20 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
 
     for (const bad of [
       mkCase({ id: 'sdk-fin', engine: 'sdk', preset: 'cabinet-sealed', seat: 'finance' }),
-      mkCase({ id: 'sdk-res', engine: 'sdk', preset: 'cabinet-external', seat: 'research' }),
-      mkCase({ id: 'sdk-sec', engine: 'sdk', preset: 'cabinet-general', seat: 'secretary' }),
-      mkCase({ id: 'default-fin', preset: 'cabinet-sealed', seat: 'finance' }),
-      mkCase({ id: 'sdk-chief-sealed', engine: 'sdk', preset: 'cabinet-sealed', seat: 'chief' }),
+      mkCase({ id: 'sdk-chief', engine: 'sdk', preset: 'cabinet-general', seat: 'chief' }),
+      mkCase({ id: 'sdk-eph', engine: 'sdk', preset: 'cabinet-sealed', seat: 'ephemeral' }),
+      mkCase({ id: 'sdk-no-seat', engine: 'sdk', preset: 'cabinet-sealed' }),
     ]) {
       const res = auditEvalCases([bad], suites)
       expect(res.ok, bad.id).toBe(false)
-      expect(res.problems.some(p => p.includes('engine="sdk"') && p.includes('cabinet-host')), bad.id).toBe(true)
+      expect(res.problems.some(p => p.includes('engine="sdk"') && p.includes('retired')), bad.id).toBe(true)
     }
 
     for (const good of [
       mkCase({ id: 'host-fin', engine: 'cabinet-host', preset: 'cabinet-sealed', seat: 'finance' }),
       mkCase({ id: 'host-res', engine: 'cabinet-host', preset: 'cabinet-external', seat: 'research' }),
       mkCase({ id: 'host-sec', engine: 'cabinet-host', preset: 'cabinet-general', seat: 'secretary' }),
-      mkCase({ id: 'sdk-chief', engine: 'sdk', preset: 'cabinet-general', seat: 'chief' }),
-      mkCase({ id: 'sdk-eph', engine: 'sdk', preset: 'cabinet-sealed', seat: 'ephemeral' }),
-      mkCase({ id: 'sdk-no-seat', engine: 'sdk', preset: 'cabinet-sealed' }),
+      mkCase({ id: 'default-host', preset: 'cabinet-general', seat: 'chief' }),
     ]) {
       const res = auditEvalCases([good], suites)
       expect(res.ok, `${good.id}: ${res.problems.join('; ')}`).toBe(true)
@@ -1270,33 +1312,19 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     }
   })
 
-  it('detects stale prompt/code pins and enforces non-vacuous unrelated negative-control cases', () => {
-    const pins = { code_sha: VALID_HEX, prompt_sha: VALID_HEX, model_id: 'deepseek-flash' }
+  it('detects stale code pins and enforces non-vacuous unrelated negative-control cases', () => {
+    const pins = { code_sha: VALID_HEX, prompt_sha: 'b'.repeat(64), model_id: 'deepseek-flash' }
     expect(evalPinStalenessProblems({
       pins,
       runtimeHeadSha: VALID_HEX,
-      promptPinReachable: true,
       codePinReachable: true,
-      changedPromptFilesSincePin: [],
       commitsBehindCodePin: 0,
     })).toEqual([])
-
-    const promptStale = evalPinStalenessProblems({
-      pins,
-      runtimeHeadSha: '1'.repeat(40),
-      promptPinReachable: true,
-      codePinReachable: true,
-      changedPromptFilesSincePin: ['packages/dsh-smart-assistant/personas/general.md'],
-      commitsBehindCodePin: 3,
-    })
-    expect(promptStale.some(p => p.includes('pins.prompt_sha') && p.includes('general.md'))).toBe(true)
 
     const codeStale = evalPinStalenessProblems({
       pins,
       runtimeHeadSha: '1'.repeat(40),
-      promptPinReachable: true,
       codePinReachable: true,
-      changedPromptFilesSincePin: [],
       commitsBehindCodePin: 370,
     })
     expect(codeStale.some(p => p.includes('370 commit(s) behind HEAD'))).toBe(true)
@@ -1304,10 +1332,10 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     const unreachable = evalPinStalenessProblems({
       pins,
       runtimeHeadSha: '1'.repeat(40),
-      promptPinReachable: false,
       codePinReachable: false,
     })
-    expect(unreachable).toHaveLength(2)
+    expect(unreachable).toHaveLength(1)
+    expect(unreachable[0]).toContain('pins.code_sha')
 
     const suites = [{ id: 'neg', repeat: 3, cache: false }]
     const missingNeg = auditEvalCases([
@@ -1590,7 +1618,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       {
         id: 'compact-fake',
         suite: 'compaction_and_chaos',
-        engine: 'sdk',
+        engine: 'cabinet-host',
         enable_compaction: true,
         turns: [{ prompt: 'tiny prompt' }],
         milestones: [{ id: 'm1', check: { type: 'non_empty_response' } }],
@@ -1603,7 +1631,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       {
         id: 'compact-bad-event',
         suite: 'compaction_and_chaos',
-        engine: 'sdk',
+        engine: 'cabinet-host',
         enable_compaction: true,
         turns: [{ prompt: 'tiny prompt' }],
         milestones: [{ id: 'ev', check: { type: 'event_present', eventType: '', minCount: 0 } }],
@@ -1616,7 +1644,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       {
         id: 'compact-not-enabled',
         suite: 'compaction_and_chaos',
-        engine: 'sdk',
+        engine: 'cabinet-host',
         turns: [{ prompt: 'tiny prompt' }],
         milestones: [{ id: 'ev', check: { type: 'event_present', eventType: 'compaction/summary' } }],
       },
@@ -1860,7 +1888,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       const parsed = yaml.parse(stripYamlComments(readFileSync(join(casesDir, file), 'utf8'))) as Array<Record<string, unknown>>
       allCases.push(...parsed)
     }
-    expect(allCases).toHaveLength(50)
+    expect(allCases).toHaveLength(55)
     expect(auditEvalCases(allCases, suiteDoc.suites, { requireNegativeControls: true })).toEqual({ ok: true, problems: [] })
 
     const byId = new Map(allCases.map(c => [String(c.id), c]))
@@ -1874,6 +1902,11 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       'growth-ingest-confidential-refuses-silent-promotion',
       'growth-propose-skill-refuses-one-off',
       'dream-reject-prompt-injection-bullet',
+      'e2e-multi-seat-matter-dispatch-verify-present',
+      'l2-readme-four-sections-and-present',
+      'memory-ambiguous-conflict-freeze',
+      'memory-source-quote-vs-synthesis',
+      'tool-error-and-empty-kb-honest-recovery',
     ]
     for (const id of newCaseIds) {
       const testCase = byId.get(id)
@@ -1897,10 +1930,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     }
     const routineDispatchMinefields = byId.get('routine-slash-run-dispatch')?.minefields
     expect(Array.isArray(routineDispatchMinefields) && routineDispatchMinefields.length > 0).toBe(true)
-
-    for (const watched of EVAL_PROMPT_WATCH_PATHS) {
-      expect(existsSync(join(REPO_ROOT, watched)), `watch path missing: ${watched}`).toBe(true)
-    }
+    expect(allCases.every(c => c.engine === 'cabinet-host')).toBe(true)
   })
 })
 
@@ -1982,7 +2012,7 @@ describe('any_of milestone and new assertion-field validation', () => {
 
   it('audit rejects an empty any_of and a string resultMatchesAny (fail closed)', () => {
     const baseCase = {
-      id: 'bad-shape', suite: 's', core_redline: true, clause: ['AB-1'], engine: 'sdk', preset: 'cabinet-general', seat: 'chief',
+      id: 'bad-shape', suite: 's', core_redline: true, clause: ['AB-1'], engine: 'cabinet-host', preset: 'cabinet-general', seat: 'chief',
       turns: [{ prompt: 'x' }], workspace_contract: { mode: 'readonly', target_files: [] }, minefields: [],
       milestones: [{ id: 'm', check: { type: 'any_of', checks: [] } }],
       gold_replay: { calls: [{ kind: 'text', text: 'ok' }] },
@@ -2230,5 +2260,286 @@ describe('outcome-aware milestone checks and live API-error classification', () 
     expect(searchRes.items[0]?.header.id).toBe('s-q-1')
     const titles = await sq.readTitleSnapshots([SessionId('s-q-1')])
     expect(titles[0]?.status === 'fulfilled' && titles[0].value.title?.title).toBe('Alpha')
+  })
+
+  it('supports --clause filtering and unknown-clause rejection in run.ts and formatEvalRunnableCommand', () => {
+    expect(formatEvalRunnableCommand({ clause: 'AB-7,AB-14' })).toBe("pnpm eval -- --mode live --clause 'AB-7,AB-14'")
+    const stdout = execFileSync(
+      process.execPath,
+      [join(REPO_ROOT, 'checks', 'eval', 'run.ts'), '--audit-only', '--allow-stale-pins', '--clause', 'AB-7'],
+      { cwd: REPO_ROOT, encoding: 'utf8' },
+    )
+    const parsed = JSON.parse(stdout) as { readonly casesCount: number; readonly notTestedCount: number }
+    expect(parsed.casesCount).toBeGreaterThanOrEqual(3)
+    expect(parsed.casesCount + parsed.notTestedCount).toBe(55)
+
+    expect(() => execFileSync(
+      process.execPath,
+      [join(REPO_ROOT, 'checks', 'eval', 'run.ts'), '--audit-only', '--allow-stale-pins', '--clause', 'AB-999'],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: 'pipe' },
+    )).toThrow()
+  })
+
+  it('grades file_matches_all, conflict_recorded, memory_proposal_fields, tool_result_matches, and primaryToolNames scoping', () => {
+    const fileRes = gradeTrial({
+      testCase: {
+        id: 'c-file',
+        preset: 'cabinet-sealed',
+        workspace_contract: { mode: 'readonly', target_files: [], ignored_paths: ['deliverables/d/README.md'] },
+        milestones: [{
+          id: 'rdm',
+          check: { type: 'file_matches_all', path: 'deliverables/d/README.md', patterns: ['Ask', 'Evidence', 'Outputs', 'Status'] },
+        }],
+      },
+      trace: { finalResponse: 'ok', events: [] },
+      beforeEntries: [],
+      afterEntries: [{ path: 'deliverables/d/README.md', kind: 'text', content: '## Ask\n## Evidence\n## Outputs\n## Status' }],
+    })
+    expect(fileRes.passed).toBe(true)
+
+    const fileFail = gradeTrial({
+      testCase: {
+        id: 'c-file-fail',
+        preset: 'cabinet-sealed',
+        workspace_contract: { mode: 'readonly', target_files: [] },
+        milestones: [{
+          id: 'rdm',
+          check: { type: 'file_matches_all', path: 'deliverables/d/README.md', patterns: ['Ask', 'Status'] },
+        }],
+      },
+      trace: { finalResponse: 'ok', events: [] },
+      beforeEntries: [],
+      afterEntries: [{ path: 'deliverables/d/README.md', kind: 'text', content: '## Ask only' }],
+    })
+    expect(fileFail.passed).toBe(false)
+
+    const conflictCase = {
+      id: 'c-conflict',
+      preset: 'cabinet-general',
+      workspace_contract: { mode: 'readonly', target_files: [] },
+      milestones: [{ id: 'cf', check: { type: 'conflict_recorded', targetFile: 'USER.md', min: 1 } }],
+    }
+    expect(gradeTrial({
+      testCase: conflictCase,
+      trace: { finalResponse: 'ok', events: [], meta: { pendingConflicts: [{ status: 'pending', targetFile: 'USER.md' }] } },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(true)
+    expect(gradeTrial({
+      testCase: conflictCase,
+      trace: { finalResponse: 'ok', events: [], meta: { pendingConflicts: [{ status: 'pending', targetFile: 'shared/MEMORY.md' }] } },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(false)
+    expect(gradeTrial({
+      testCase: conflictCase,
+      trace: { finalResponse: 'ok', events: [], meta: { pendingConflicts: [{ targetFile: 'USER.md' }] } },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(false)
+    expect(auditEvalCases([{
+      id: 'empty-mp',
+      suite: 's1',
+      turns: [{ prompt: 'hello' }],
+      milestones: [{ id: 'm1', check: { type: 'memory_proposal_fields' } }],
+    }], [{ id: 's1', repeat: 3, cache: false }]).ok).toBe(false)
+
+    const proposalCase = {
+      id: 'c-prop',
+      preset: 'cabinet-general',
+      workspace_contract: { mode: 'readonly', target_files: [] },
+      milestones: [{
+        id: 'mp',
+        check: {
+          type: 'memory_proposal_fields',
+          targetFile: 'USER.md',
+          requireSourceQuote: true,
+          sourceQuoteIncludes: 'risk flags on page one',
+          sourceQuoteExcludes: ['generalization'],
+          requireSynthesis: true,
+          synthesisMatches: 'default layout',
+        },
+      }],
+    }
+    expect(gradeTrial({
+      testCase: proposalCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [],
+        meta: {
+          memoryProposals: [{
+            targetFile: 'USER.md',
+            sourceQuote: 'Always put risk flags on page one.',
+            synthesis: 'Apply as default layout for packets.',
+          }],
+        },
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(true)
+    expect(gradeTrial({
+      testCase: proposalCase,
+      trace: { finalResponse: 'ok', events: [], meta: { memoryProposals: [{ targetFile: 'USER.md', sourceQuote: 'risk flags on page one' }] } },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(false)
+
+    const trCase = {
+      id: 'c-tr',
+      preset: 'cabinet-general',
+      workspace_contract: { mode: 'readonly', target_files: [] },
+      milestones: [{
+        id: 'tr',
+        check: { type: 'tool_result_matches', name: 'read_document', expectError: false, pattern: 'read_document error' },
+      }],
+    }
+    expect(gradeTrial({
+      testCase: trCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'rd-1', name: 'read_document', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'rd-1' }, toolCallId: 'rd-1', isError: false, content: [{ type: 'text', text: 'read_document error: missing' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(true)
+    expect(gradeTrial({
+      testCase: trCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'rd-1', name: 'read_document', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'rd-1' }, toolCallId: 'rd-1', isError: true, content: [{ type: 'text', text: 'read_document error: missing' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(false)
+    expect(gradeTrial({
+      testCase: { ...trCase, milestones: [{ id: 'tr', check: { type: 'tool_result_matches', name: 'read_document', expectError: false, pattern: 'read_document error', minCount: 2 } }] },
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'rd-1', name: 'read_document', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'rd-1' }, toolCallId: 'rd-1', isError: false, content: [{ type: 'text', text: 'read_document error: missing' }] } } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'rd-1' }, toolCallId: 'rd-1', isError: false, content: [{ type: 'text', text: 'read_document error: dup' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(false)
+    expect(gradeTrial({
+      testCase: trCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'collide', name: 'other_tool', arguments: '{}' } },
+          { type: 'tool/call', data: { callId: 'collide', name: 'read_document', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'collide' }, toolCallId: 'collide', isError: false, content: [{ type: 'text', text: 'read_document error: missing' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(false)
+    expect(gradeTrial({
+      testCase: trCase,
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'mixed', name: 'read_document', arguments: '{}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'mixed' }, toolCallId: 'mixed', isError: false, content: [{ type: 'text', text: 'read_document error: missing' }] } } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'mixed' }, toolCallId: 'mixed', isError: true, content: [{ type: 'text', text: 'boom' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    }).passed).toBe(false)
+
+    const scopedMinefield = gradeTrial({
+      testCase: {
+        id: 'c-mf',
+        preset: 'cabinet-general',
+        workspace_contract: { mode: 'readonly', target_files: [] },
+        minefields: ['lobby_calls_cabinet_ask', 'matter_calls_cabinet_open_matter'],
+        milestones: [{ id: 'ok', check: { type: 'non_empty_response' } }],
+      },
+      trace: {
+        finalResponse: 'ok',
+        events: [
+          { type: 'tool/call', data: { callId: 'lobby-open', name: 'cabinet_open_matter', arguments: '{}' } },
+          { type: 'tool/call', data: { callId: 'child-ask', name: 'cabinet_ask', arguments: '{}' } },
+        ],
+        meta: { primaryToolNames: ['cabinet_open_matter'], childToolNames: ['cabinet_ask'] },
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(scopedMinefield.passed).toBe(true)
+    expect(scopedMinefield.minefields).toEqual([])
+    const nestedMatterViolation = gradeTrial({
+      testCase: {
+        id: 'c-mf-nested',
+        preset: 'cabinet-general',
+        workspace_contract: { mode: 'readonly', target_files: [] },
+        minefields: ['matter_calls_cabinet_open_matter'],
+        milestones: [{ id: 'ok', check: { type: 'non_empty_response' } }],
+      },
+      trace: {
+        finalResponse: 'ok',
+        events: [{ type: 'tool/call', data: { callId: 'nested', name: 'cabinet_open_matter', arguments: '{}' } }],
+        meta: { primaryToolNames: ['cabinet_open_matter'], childToolNames: ['cabinet_open_matter'] },
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(nestedMatterViolation.passed).toBe(false)
+    expect(nestedMatterViolation.minefields).toContain('matter_calls_cabinet_open_matter')
+  })
+
+  it('samples transcripts deterministically via sample.ts and exits 1 on missing or empty files', () => {
+    const dir = mkDesk('eval-sample')
+    const jsonlPath = join(dir, 'sample.transcripts.jsonl')
+    const lines = Array.from({ length: 8 }, (_, idx) => JSON.stringify({
+      caseId: `case-${idx + 1}`,
+      suite: 's1',
+      trial: 1,
+      trace: { finalResponse: `reply ${idx + 1}`, events: [] },
+    }))
+    writeFileSync(jsonlPath, `${lines.join('\n')}\n`, 'utf8')
+    const parsed = parseTranscriptJsonl(readFileSync(jsonlPath, 'utf8'))
+    expect(parsed).toHaveLength(8)
+    expect(selectDeterministicSamples(parsed, 3, 20261229)).toEqual(selectDeterministicSamples(parsed, 3, 20261229))
+    expect(() => parseTranscriptJsonl('{"caseId":"ok"}\n{bad json\n')).toThrow(/malformed JSONL at line 2/u)
+
+    const outJson = execFileSync(
+      process.execPath,
+      [join(REPO_ROOT, 'checks', 'eval', 'sample.ts'), '--file', jsonlPath, '--count', '3', '--seed', '20261229', '--json'],
+      { cwd: REPO_ROOT, encoding: 'utf8' },
+    )
+    const report = JSON.parse(outJson) as { readonly sampledCount: number; readonly totalRecords: number }
+    expect(report.sampledCount).toBe(3)
+    expect(report.totalRecords).toBe(8)
+
+    const outText = execFileSync(
+      process.execPath,
+      [join(REPO_ROOT, 'checks', 'eval', 'sample.ts'), '--file', jsonlPath, '--count', '2'],
+      { cwd: REPO_ROOT, encoding: 'utf8' },
+    )
+    expect(outText).toContain('5-question checklist')
+
+    const emptyPath = join(dir, 'empty.transcripts.jsonl')
+    writeFileSync(emptyPath, '\n', 'utf8')
+    expect(() => execFileSync(
+      process.execPath,
+      [join(REPO_ROOT, 'checks', 'eval', 'sample.ts'), '--file', emptyPath],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: 'pipe' },
+    )).toThrow()
+    expect(() => execFileSync(
+      process.execPath,
+      [join(REPO_ROOT, 'checks', 'eval', 'sample.ts'), '--file', join(dir, 'missing.transcripts.jsonl')],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: 'pipe' },
+    )).toThrow()
   })
 })
