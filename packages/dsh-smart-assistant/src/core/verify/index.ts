@@ -39,6 +39,13 @@ export type {
   SourceFingerprint,
 } from './freshness.ts'
 export {
+  classifyVerifyHeading,
+  MEMO_SECTION_ALIASES,
+} from './headings.ts'
+export type {
+  VerifyHeadingClassification,
+} from './headings.ts'
+export {
   checkRelativeLinks,
   checkSequenceContinuity,
 } from './links.ts'

@@ -23,7 +23,6 @@ frontmatter `source` 为机器可读主要来源；`## 抓法` 写具体复现/�
 
 | 卡 | 严重级 | 来源 | 状态 | 一句话 |
 |---|---|---|---|---|
-| [BUG-1121](BUG-1121-heading-facts-evidence-collision.md) | P2 | audit | 排查中 | 事实与依据 同时是 memo Facts 与证据节：计算步骤被当引用判 missing-local-file |
 
 ## 模板
 

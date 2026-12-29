@@ -7,7 +7,7 @@
  * `#section=<name>`, and `:L<start>[-L<end>]` locators on local citations.
  *
  * The evidence list itself is read from a heading, and that heading may be Chinese-first
- * (`## 事实与依据` / `## 证据` / `## 引用` …) exactly like the memo gate's bilingual sections: a gate
+ * (`## 证据` / `## 依据` / `## 引用` …; compound `## 事实与依据` also counts) exactly like the memo gate's bilingual sections: a gate
  * that only understood English `## Evidence` reported「citations=0 verified」on every Chinese
  * deliverable (BUG-166).
  *
@@ -18,6 +18,7 @@ import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { SafeBoundaryFs, statBoundaryPath } from '../safety/fs.ts'
 import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { extractDocumentLines, isBinaryDocumentExtension } from './document-reader.ts'
+import { classifyVerifyHeading } from './headings.ts'
 import {
   collectMarkdownLinkDefinitions,
   extractMarkdownLinks,
@@ -325,44 +326,6 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
   return ok({ checked: citations.length, problems })
 }
 
-/**
- * Evidence-list headings (BUG-166), Chinese-first plus the English one this gate always accepted.
- *
- * English matches EXACTLY, so `## Evidence-based approach` stays prose and `## Evidence` keeps
- * behaving exactly as before. Chinese matches as a prefix, because a Chinese deliverable writes
- * `证据` / `证据清单` / `引用来源` / `参考资料` for the same structural section. `事实` alone is a
- * *facts* section; only its compound form (`事实与依据`) opens an evidence list.
- */
-const EVIDENCE_HEADINGS_EXACT: readonly string[] = ['evidence']
-const EVIDENCE_HEADINGS_PREFIX: readonly string[] = ['依据', '证据', '引用', '参考']
-
-/**
- * Normalise one heading to its bare title: markdown hashes, emphasis, numbering (`1.` / `一、`) and a
- * trailing colon are formatting, not meaning — the same structural judgement `memo-gate.ts` makes for
- * memo sections (BUG-117), applied here to the evidence heading.
- */
-function headingTitle(raw: string): string {
-  return raw
-    .replace(/^#{1,6}\s+/u, '')
-    .replace(/^\d+\s*[.)、]\s*/u, '')
-    .replace(/^[一二三四五六七八九十]+\s*[、.)]\s*/u, '')
-    .replace(/[：:]\s*$/u, '')
-    .replace(/^[*_`\s]+|[*_`\s]+$/gu, '')
-    .trim()
-}
-
-/** Does this line open an evidence list (`## Evidence`, `## 事实与依据`, `### 2. 证据：` …)? */
-function isEvidenceHeading(line: string): boolean {
-  if (!/^#{1,4}\s+/u.test(line)) return false
-  const title = headingTitle(line).toLowerCase()
-  if (title === '') return false
-  // Compound headings count: `事实与依据`, `证据、附录`, `Evidence & Sources`.
-  // BUG-847: English `and` and commas are the same compound-heading spelling as `&` (BUG-802).
-  const parts = title.split(/\s*(?:&|＆|、|\/|和|与|及|,|，|\band\b)\s*/u).filter(part => part !== '')
-  return parts.some(part => EVIDENCE_HEADINGS_EXACT.includes(part)
-    || EVIDENCE_HEADINGS_PREFIX.some(prefix => part.startsWith(prefix)))
-}
-
 const KNOWN_CITATION_EXT = '(?:md|txt|csv|tsv|json|ya?ml|pdf|docx?|xlsx?|pptx?|sql|xml|html?|env)'
 const TABLE_CELL_FILE_RE = new RegExp(
   '(?:https?://[^\\s|]+'
@@ -493,7 +456,7 @@ export function citationsFromRecord(record: string): readonly Citation[] {
     if (headingMatch !== null) {
       const level = (headingMatch[1] ?? '#').length
       inTableAfterHeader = false
-      if (level <= 4 && isEvidenceHeading(cleanTrimmed)) {
+      if (level <= 4 && classifyVerifyHeading(cleanTrimmed).isEvidence) {
         inEvidenceSection = true
         evidenceLevel = level
       } else if (level <= evidenceLevel) {

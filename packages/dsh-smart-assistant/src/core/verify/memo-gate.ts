@@ -11,25 +11,15 @@
  * @module src/core/verify/memo-gate
  */
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import {
+  MEMO_SECTIONS,
+  MEMO_SECTION_ALIASES,
+  classifyVerifyHeading,
+  type MemoSection,
+} from './headings.ts'
 import { scanMarkdownLines } from './markdown-scan.ts'
 
-/** The canonical section ids a decision memo must carry (stable keys, never rendered raw). */
-export const MEMO_SECTIONS = ['Facts', 'Assumptions', 'Options', 'Recommendation', 'Open questions'] as const
-
-/** One canonical memo section id. */
-export type MemoSection = (typeof MEMO_SECTIONS)[number]
-
-/**
- * Accepted headings per section. The first alias is the display form used in messages; every alias
- * is compared case-insensitively and may carry numbering (`1.` / `一、`) and a trailing colon.
- */
-export const MEMO_SECTION_ALIASES: Readonly<Record<MemoSection, readonly string[]>> = {
-  Facts: ['Facts', '事实', '事实与依据', '已知事实', '现状'],
-  Assumptions: ['Assumptions', '假设', '前提', '前提假设', '假设与前提'],
-  Options: ['Options', '备选方案', '备选', '可选方案', '方案选项', '选项'],
-  Recommendation: ['Recommendation', '建议', '推荐', '推荐方案', '结论与建议', '结论'],
-  'Open questions': ['Open questions', '未决问题', '待决问题', '开放问题', '待确认事项', '未决'],
-}
+export { MEMO_SECTIONS, MEMO_SECTION_ALIASES, type MemoSection }
 
 /** One refused placeholder found in the text. */
 export interface Placeholder {
@@ -64,45 +54,6 @@ const PLACEHOLDER_PATTERNS: readonly RegExp[] = [
 /** Markers that make a backfill actionable rather than a bare placeholder. */
 const BACKFILL_EVIDENCE_RE = /[：:]/u
 const BACKFILL_ACTORS_RE = /缺|需|由|谁|影响|阻塞|待财务|待销售|待法务|待研发|blocked|owner|needs?/iu
-
-/** Strip markdown markers, numbering (`1.` / `一、`) and a trailing colon from a heading. */
-function normalizeHeading(raw: string): string {
-  return raw
-    .replace(/^#{1,6}\s+/u, '')
-    .replace(/^\d+\s*[.)、]\s*/u, '')
-    .replace(/^[一二三四五六七八九十]+\s*[、.)]\s*/u, '')
-    .replace(/^[*_`\s]+|[*_`\s]+$/gu, '')
-    .replace(/[：:]\s*$/u, '')
-    .trim()
-}
-
-const NEGATED_HEADING_RE = /(?:不可用|不成立|失败|已过期|不要|不采纳|无需|为零|为空|作废|否定|并非|不是|\bno\b|\bnot\b|\binvalid\b|\bfailed\b|\bexpired\b|\bnone\b)/iu
-
-function aliasMatchesPart(part: string, alias: string): boolean {
-  if (part === alias) return true
-  if (!part.startsWith(alias)) return false
-  const rest = part.slice(alias.length)
-  return /^(?:[\s（(：:、—–-]|清单|列表|汇总|对比|说明|s\b)/iu.test(rest)
-}
-
-/** Every canonical section one heading line stands for (compound headings count for each part). */
-function sectionsOfHeading(heading: string): readonly MemoSection[] {
-  const normalized = normalizeHeading(heading).toLowerCase()
-  if (normalized === '' || NEGATED_HEADING_RE.test(normalized)) return []
-  const parts = normalized.split(/\s*(?:&|＆|、|,|，|\/|和|与|\band\b)\s*/u).filter(part => part !== '')
-  const hits = new Set<MemoSection>()
-  for (const section of MEMO_SECTIONS) {
-    const aliases = MEMO_SECTION_ALIASES[section].map(alias => alias.toLowerCase())
-    if (parts.some(part => !NEGATED_HEADING_RE.test(part) && aliases.some(alias => aliasMatchesPart(part, alias)))) hits.add(section)
-  }
-  if (hits.size === 0) {
-    for (const section of MEMO_SECTIONS) {
-      const aliases = MEMO_SECTION_ALIASES[section].map(alias => alias.toLowerCase())
-      if (aliases.some(alias => aliasMatchesPart(normalized, alias))) hits.add(section)
-    }
-  }
-  return [...hits]
-}
 
 /** The human-facing name of a section: canonical id first, Chinese alias for the principal. */
 export function memoSectionLabel(section: MemoSection): string {
@@ -150,11 +101,12 @@ export function checkDecisionMemo(text: string): ReadResult<MemoVerdict> {
     if (entry.inFence) return
     const match = /^(#{1,6})\s+/u.exec(entry.trimmed)
     if (match === null) return
+    const classified = classifyVerifyHeading(entry.trimmed)
     headingLines.push({
       index,
       level: (match[1] ?? '#').length,
-      raw: normalizeHeading(entry.trimmed),
-      sections: sectionsOfHeading(entry.trimmed),
+      raw: classified.title,
+      sections: classified.memoSections,
     })
   })
 

@@ -78,7 +78,7 @@ opened: 2026-12-28
 
 ## 仍未取
 
-- **`事实与依据` 双门互撞（P2 未修）**：活跃卡 [BUG-1121](../../bugs/BUG-1121-heading-facts-evidence-collision.md)；两种候选修法（该标题只归 memo / 软证据）都被 fresh-context 对抗审查证伪并已回退。本轮只加模型指引（证据节 bullet 必须带引用；算式放独立顶级节），后续单独排期处理。
+- **`事实与依据` 双门互撞（已收口）**：已归档至 [BUG-1121](../fixed_bugs/BUG-1121-heading-facts-evidence-collision.md)（2026-12-29 落地 L1 标题所有权分治：单源 `core/verify/headings.ts` + 从 `MEMO_SECTION_ALIASES.Facts` 移除 `'事实与依据'`，保留复合标题严格引用与硬门/污点核验；`verify-deliverable-tool.ts:199` 微文案留待下次 prompt/Track C live 刷新）。
 - **契约覆盖缺口（已知）**：AB-3 的 README 四段结构 / `present`、AB-14 的模糊冲突冻结、AB-15 的 `sourceQuote` / `synthesis` 来源字段暂无断言（见契约「已知覆盖缺口」）。
 - **Track C 非劣性消融队列**：6 例队列已写进 `checks/eval/README.md`（`--repeat 10`）；未完成消融前不得删提示词。
 - **双轴终审记下的既有非阻塞问题（本轮未改，备后续处理）**：① `checks/gates/composition.ts:49-55`（Gate 8 `personaSharedRule` 按 `/\n\s*\n/` 切分导致 `Probing honesty` 三档同文检查空转；`b067010` 仅在 `cabinet-general`/`headless` 加 `session_recall` 且未泄入 `external`/`sealed`）；② `packages/dsh-smart-assistant/src/host/tools/open-matter-tool.ts:51`（历史示例词 `"家庭 Party 方案"`）。
