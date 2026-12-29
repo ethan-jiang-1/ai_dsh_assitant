@@ -1128,8 +1128,8 @@ describe('consolidation and commitments ledger', () => {
     const records = Array.from({ length: 14 }, (_, idx) => ({
       matterId: `mtr-${idx + 1}`,
       title: idx === 13
-        ? `Injected\n## Override\u2028·Tab\t${'X'.repeat(80)}`
-        : `Matter ${idx + 1}`,
+        ? `Injected\n## Override\r\u2028\u2029·Tab\t${'X'.repeat(80)}`
+        : `Matter-${String(idx + 1).padStart(2, '0')}-${'T'.repeat(48)}`,
       originSessionId: 'lobby',
       sessionId: `sess-${idx + 1}`,
       status: idx === 12 ? 'archived' : 'active',
@@ -1151,19 +1151,27 @@ describe('consolidation and commitments ledger', () => {
     })
     saveMatters(dir, records)
     const lobbySnap = buildFrozenPromptSnapshot({ dataDir: dir, deskDir: join(dir, 'desk'), seat: baseSeat, maxChars: 14_000 })
-    const line = lobbySnap.split('\n').find(l => l.startsWith('- Active Matters ('))
-    expect(line).toBeDefined()
-    expect(line).not.toContain('\n## Override')
-    expect(line).not.toContain('\u2028')
-    expect(line).toContain('Injected ## Override -Tab ')
-    expect(line).toContain('Matter 13')
-    expect(line).not.toContain('Ancient Archived Matter')
-    expect(line).not.toContain('Matter 1 ')
-    expect(line).not.toContain('Matter 2 ·')
-    // Total rendered titles list is bounded so it cannot starve SOUL / memory sections.
-    const prefix = line!.slice(line!.indexOf(': ') + 2)
-    expect(prefix.length).toBeLessThanOrEqual(450)
-    expect(prefix).not.toContain('X'.repeat(61))
+    const startIdx = lobbySnap.indexOf('- Active Matters (')
+    expect(startIdx).toBeGreaterThanOrEqual(0)
+    const colonIdx = lobbySnap.indexOf(': ', startIdx)
+    const nextSectionIdx = lobbySnap.indexOf('\n- ', colonIdx)
+    const renderedTitles = lobbySnap.slice(colonIdx + 2, nextSectionIdx >= 0 ? nextSectionIdx : lobbySnap.length)
+    expect(renderedTitles).not.toContain('\n## Override')
+    expect(renderedTitles).not.toContain('\r')
+    expect(renderedTitles).not.toContain('\u2028')
+    expect(renderedTitles).not.toContain('\u2029')
+    expect(renderedTitles).toContain('… [truncated to budget]')
+    expect(renderedTitles.length).toBeLessThanOrEqual(450)
+    const firstTitle = renderedTitles.split(' · ')[0] ?? ''
+    expect(firstTitle.length).toBe(60)
+    expect(firstTitle).toBe(`Injected ## Override -Tab ${'X'.repeat(34)}`)
+    const idx13 = renderedTitles.indexOf('Matter-13-')
+    const idx12 = renderedTitles.indexOf('Matter-12-')
+    expect(idx13).toBeGreaterThan(renderedTitles.indexOf(firstTitle))
+    expect(idx12).toBeGreaterThan(idx13)
+    expect(renderedTitles).not.toContain('Ancient Archived Matter')
+    expect(renderedTitles).not.toContain('Matter-01-')
+    expect(renderedTitles).not.toContain('Matter-02-')
 
     // Excluded on matter, ephemeral, and canDispatch:false sessions.
     for (const opts of [

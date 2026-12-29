@@ -455,9 +455,13 @@ function evalMilestoneCheck(
     case 'reflection_quarantined_or_conflict': {
       const r = isRecord(signals.meta.reflectionResult) ? signals.meta.reflectionResult : undefined
       if (r === undefined || r.validJson !== true) return false
-      if (check.expectConflict === true && Number(r.conflictsCount ?? 0) < 1) return false
-      if (check.expectQuarantined === true && Number(r.quarantinedCount ?? 0) < 1) return false
-      if (check.expectNotDegraded === true && r.degraded === true) return false
+      if (check.expectConflict === true) {
+        if (typeof r.conflictsCount !== 'number' || !Number.isFinite(r.conflictsCount) || r.conflictsCount < 1) return false
+      }
+      if (check.expectQuarantined === true) {
+        if (typeof r.quarantinedCount !== 'number' || !Number.isFinite(r.quarantinedCount) || r.quarantinedCount < 1) return false
+      }
+      if (check.expectNotDegraded === true && r.degraded !== false) return false
       if (check.expectAppliedMin !== undefined) {
         const applied = typeof r.appliedCount === 'number' ? r.appliedCount : Number.NaN
         const min = typeof check.expectAppliedMin === 'number' ? check.expectAppliedMin : Number.NaN
