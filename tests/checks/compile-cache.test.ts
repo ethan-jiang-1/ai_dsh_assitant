@@ -111,7 +111,6 @@ describe('.envrc and entrypoint wiring', () => {
       ['checks/verify/typecheck.ts', 'applyNodeCompileCacheEnv'],
       ['checks/release/smoke-helpers.ts', 'resolveInheritedCompileCache'],
       ['probes/cdp/probe-service.ts', 'buildNodeCompileCacheEnv'],
-      ['checks/eval/lib/harness-adapter.ts', 'resolveInheritedCompileCache'],
     ]
     for (const [rel, helper] of expectations) {
       const source = readFileSync(join(repoRoot, rel), 'utf8')

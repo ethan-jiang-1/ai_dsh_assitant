@@ -1453,7 +1453,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(mDone.el.textContent).toContain('毛利率 34.2% 已核对。')
     mDone.unmount()
 
-    // S-A2: new cabinet_ask results carry dispatchId strictly in block.meta (presentationMeta), not in LLM text
+    // New cabinet_ask results carry dispatchId strictly in block.meta (presentationMeta), not in LLM text
     const mMeta = mount(React.createElement(AskCard, {
       callId: 'c-meta', toolName: 'cabinet_ask', phase: 'result',
       block: {

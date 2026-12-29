@@ -350,11 +350,13 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
               if (archivedSet.has(opts.sid) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
                 await ctx.uiWorkspace.unarchiveSession(opts.sid)
               }
+              if (!isCurrent()) return
               if (opts.matter != null && opts.matter.status === 'archived') await store.reopenMatter(opts.matter.matterId)
-              if (isCurrent()) openSessionAndClose(ctx, opts.sid)
+              if (!isCurrent()) return
+              openSessionAndClose(ctx, opts.sid)
               toastOk(opts.restoredMsg)
             } catch (e: unknown) {
-              toastWarn(fmtErr(e, lang))
+              if (isCurrent()) toastWarn(fmtErr(e, lang))
             }
           },
         ),
@@ -832,7 +834,10 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                             onSelect={(matterId) => {
                               setRoleMenuId(null)
                               const eng = r.activeEngagements.find(x => x.matter.matterId === matterId)
-                              if (eng != null) openSessionAndClose(ctx, eng.matter.sessionId)
+                              if (eng != null) {
+                                navReq.invalidate()
+                                openSessionAndClose(ctx, eng.matter.sessionId)
+                              }
                             }}
                             onClose={() => { setRoleMenuId(null) }}
                             anchor={(

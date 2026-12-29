@@ -25,6 +25,7 @@ Status: implemented
 - 模型行为的「What」第一次有单一书面真源；eval 用例的期望可追到条款，audit 拒绝未知条款、缺条款与无用例条款。
 - 维护义务：新增或修改 eval 用例须挂条款；新增条款须有 owner 指针与判定口径。条款不覆盖的行为要回到契约补，不是去改 eval。
 - 条款与提示词的漂移仍靠语义审查与 eval 红灯发现（不设词法门禁）。
+- 现行 `prompt_sha` 已转为模型可见资产确定性内容哈希，主理人客厅物理隐藏 `cabinet_ask`，评测统一至 `cabinet-host` 并扩充至 55 例以清零 `AB-3`/`AB-14`/`AB-15` 覆盖缺口（详见 [端到端共享路由契约、纯状态核下沉与内容哈希行为评测边界](../architecture/2026-12-29-shared-route-contracts-pure-kernels-and-eval-boundaries.md)）。
 
 ## Testing
 

@@ -129,7 +129,7 @@ export type RoutingContractParseResult =
   | { readonly ok: true; readonly value: SeatRoutingContract | undefined }
   | { readonly ok: false; readonly error: string }
 
-export function parseRoutingContractInput(raw: unknown): RoutingContractParseResult {
+function parseRoutingContractInput(raw: unknown): RoutingContractParseResult {
   if (raw === undefined || raw === null) return { ok: true, value: undefined }
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, error: 'routing must be an object or null.' }
@@ -170,7 +170,7 @@ export function parseRoutingContractInput(raw: unknown): RoutingContractParseRes
   }
 }
 
-export function sliceSeatBadge(raw: string, maxGraphemes = 4): string {
+function sliceSeatBadge(raw: string, maxGraphemes = 4): string {
   const trimmed = raw.trim()
   if (trimmed === '') return ''
   if (typeof Intl.Segmenter === 'function') {
@@ -185,7 +185,7 @@ export function sliceSeatBadge(raw: string, maxGraphemes = 4): string {
 }
 
 /** BUG-148: clamp tier-specific capability flags during a preset switch. */
-export function clampCapabilitiesForPreset(
+function clampCapabilitiesForPreset(
   caps: SeatCapabilitiesSpec | undefined,
   preset: CabinetPresetId,
 ): SeatCapabilitiesSpec | undefined {
@@ -216,7 +216,7 @@ export function clampCapabilitiesForPreset(
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-export function findUnsupportedNativeTools(
+function findUnsupportedNativeTools(
   preset: CabinetPresetId,
   caps: SeatCapabilitiesSpec | undefined,
   liveToolNames: readonly string[],
@@ -248,7 +248,7 @@ function assertRevision(manifest: CabinetManifest, expectedRevision: number | un
   return undefined
 }
 
-export function planConnectSeatToPrimary(
+function planConnectSeatToPrimary(
   seats: readonly SeatSpec[],
   newSeatId: string,
   autoConnectEnabled: boolean,

@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-29
 ---
 
 # 收口：What & Eval 第 4 轮结构根治（Wave A–E Goal 宪章）
 
-> 立卡：2026-12-29 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-29 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 审查：agent（Wave A–D 四轮独立 4-Shot + Wave E 独立双轴 Standards × Spec 并行审查 + Wave E 补丁 4-Shot 复核） ｜ 去向：implemented（[端到端共享路由契约、纯状态核下沉与内容哈希行为评测边界](../../../notes/implemented/architecture/2026-12-29-shared-route-contracts-pure-kernels-and-eval-boundaries.md)） ｜ 可关闭：是
 
 **说明**：本卡由 5 份一手取证研究晋升而来，**卡本身不授予实施权限**；请主人拍板下方 4 项设计树 Frontier 决定后，再通过 `/goal` 驱动 Wave A–E 落地。
 
@@ -54,7 +54,7 @@ opened: 2026-12-29
 ## 公开 Schema 与硬不变量
 
 - **不碰 `vendor/dsh/`**：零修改、零补丁、零切分支。
-- **不新增 Gate 1–4 / 13–16 词法门禁**：遵守 [`docs/policy.md`](../../docs/policy.md) §二.5 冻结规则。
+- **不新增 Gate 1–4 / 13–16 词法门禁**：遵守 [`docs/policy.md`](../../../docs/policy.md) §二.5 冻结规则。
 - **端到端单一事实源**：19 条 `/api/cabinet.*` 端点契约住 `src/shared/`（零 Node / 零 `@deepseek-ai/*` 导入），宿主与客户端严禁另抄第二份请求/响应接口。
 - **零假绿与诚实阻塞**：非 `live` 车道 `skipped > 0` 即红；缺 LLM Key 时 `--mode live` 与 Track C 一律显式报 `BLOCKED` + 一键命令，严禁用 `--mode replay` 或橡皮图章刷 pin 冒充模型验收。
 - **反退步护栏**：保留全部 `(BUG-NNN)` 源码溯源注释与 `fail-open-ok` 到期机制；不引入重型外部包、行覆盖率 KPI、测试 `retry` 或 VLM PR 阻断门。
@@ -83,11 +83,11 @@ opened: 2026-12-29
 | `S-D2` | D | 按 Q2 将 `pins.prompt_sha` 改为模型可见产物确定性内容哈希并支持 `--clause`/`--suite` 分级 live 回归 | `S-A2`, Q2 | 已完成 | 新增 `checks/eval/lib/prompt-sha.ts`（哈希 `personas/`、`presets/`、`packs/executive-cabinet/`、`patches/`、`headless.patch.yml`、纯提示词模块、`tools/shared.ts`、9 文件 AST `defineTool` 含嵌套 `output.{schema,render}` + 1-hop 本地 helper + 别名导入 + 拒 shorthand、以及 golden snapshots）；删除 48 文件 `EVAL_PROMPT_WATCH_PATHS`；`--clause` 支持分级筛选与未知条款 exit 1；`eval-harness.test.ts` 动态比对 `src/` 全部 `defineTool` 文件并硬校磁盘 `suite.yaml` `dataset_sha` & `prompt_sha` |
 | `S-D3` | D | 按 Q3 淘汰 `engine: sdk` 重复评测轨（10 例迁 `cabinet-host`），并补齐 5 类高杠杆用例（多席位全闭环 / `AB-3` README+`present` / `AB-14` 含糊冲突冻结 / `AB-15` `sourceQuote`+`synthesis` / 工具错恢） | `S-A2`, `S-D2`, Q3 | 已完成 | `harness-adapter.ts` 移除 `sdk` 子进程轨（净减 ~265 行），补递归 `compaction_config` 覆盖与 `capture_child_events`（2 轮连续 idle 确认 + `primaryToolNames`/`childToolNames`）；`headless.patch.yml` 补禁 `tool-plugin-manager`，`v2-bundle.spec.ts` 7/7 守住三档隔离；10 例迁 `cabinet-host`（`compaction-l2-calc-preserves-hot-memory` 校 `thresholdRatio: 0.0058`）并新增 5 例至 55 例（考场词 0 命中）；`grader.ts` 新增 `file_matches_all`/`conflict_recorded`/`memory_proposal_fields`/`tool_result_matches`；修 `stripYamlComments` 块标量与偶数反斜杠漏洞；`docs/contracts/agent-behavior.md` §十清零 3 缺口 |
 | `S-D4` | D | 新增只读 `pnpm eval:sample`（从 `*.transcripts.jsonl` 渲染 5 分钟人工抽验卡片），并在有 Key 时实跑 Track C 非劣效消融（无 Key 显式标 `BLOCKED`） | `S-D2`, `S-D3` | 已完成 | 新增 `checks/eval/sample.ts`（复用 `blind-pairs.ts` `mulberry32`、行号报错、缺/空文件 exit 1）与 `eval:sample` 脚本；确定性 `replay` 55/55（`Mb=0`, `mf=0`）、`noop` 0/55；真模型 `deepseek-flash`：18 条分级回归 `wave-d-tiered-live` `pass@1=0.981` / `pass@3=1.000` / `pass^3=0.944` / `first=0.944`（`Mb=0`, `mf=0`），Track C 6 条 `--repeat 10` 基线 `wave-d-track-c-repeat10` **60/60**（`1.000`），复审后 6 条定向复测 `wave-d-post-review-live` **18/18**（`pass@1=1.000`, `pass@3=1.000`, `pass^3=1.000`, `Mb=0`, `mf=0`）；已刷新 `suite.yaml` pins 且 `pnpm eval -- --audit-only` exit 0；注：`eval:sample`/live 实测观察到两条非阻塞改进线索（`l2-vendor-comparison-deliverable` 曾出现 6 次 `verify_deliverable` 重试及 1/3 失配，`lobby-multi-matter-split-2` 复审首轮曾出现 1/13 子会话写桌面根草案） |
-| `S-E1` | E | Fresh-context Spec × Standards 双轴审查 + 高危面 4-Shot 复核 + `pnpm check` & `pnpm check:ci` 全绿 + 同步 `docs/` & 归档本卡与研究题 | `S-B1`, `S-B2`, `S-C2`, `S-D1`, `S-D4` | 待推进 | — |
+| `S-E1` | E | Fresh-context Spec × Standards 双轴审查 + 高危面 4-Shot 复核 + `pnpm check` & `pnpm check:ci` 全绿 + 同步 `docs/` & 归档本卡与研究题 | `S-B1`, `S-B2`, `S-C2`, `S-D1`, `S-D4` | 已完成 | 独立双轴审查（Standards `5279f954` / Spec `3ccfdde4`）与补丁 4-Shot 复核（`a17654a8`）发现项全量修复闭环；`snapshot-defaults.ts` 收拢 3 项模型可见提示词模板后重跑 `replay` 55/55、`live --clause AB-7,AB-8,AB-11 --repeat 3` **18/18**（`pass@1=1.000`, `pass^3=1.000`, `Mb=0`, `mf=0`）并刷新 `suite.yaml`；`HEADLESS_CODING_ROWS` 补齐 `tool-plugin-manager` 并对齐 5 份陈旧测试预期；`docs/` 5 文件 + 新 `notes/implemented/architecture/2026-12-29-...` + 3 篇旧 note 事实同步 + `triggers.md` 完成；§6 语料体检完成（见下）；终验 `pnpm check`（`build`/`typecheck` 5/5/`lint` 0/`dup` 0/`220` 文件 **`1830/1830`**/`verify` **17/17**）与 `check:ci` 全部后续环节（`gate-sampling` 2/2、`cdp:journeys` 12/12 `approvalAsks=0`、`walk:dirty` green、`pack-parity` 55 文件、`release-smoke`、`upgrade-smoke`）全绿，`pnpm eval -- --audit-only` exit 0 |
 
 ## 验收标准
 
-- [ ] `pnpm tdd` 实测单文件墙钟：`core` `≤3s`、`client-fast` `≤4s`、`host-fast` `≤6s`（记录实跑命令与输出；实测 `core-fast` `1.20s`、`client-fast` `3.17s` 已达标，`host-fast` 启动/变换 `2.94s–4.63s`、8–13 例真 SQLite 套件总墙钟 `8.74s–9.68s`，较原 `52.65s–81.2s` 提速 `5.4–9.3×`，受真 SQLite 用例自身 `3.36s–6.40s` 耗时限制未压至 `≤6s`）。
+- [ ] `pnpm tdd` 实测单文件墙钟：`core` `≤3s`、`client-fast` `≤4s`、`host-fast` `≤6s`（记录实跑命令与输出；实测 `core-fast` `0.54s–1.20s`、`client-fast` `1.93s–3.17s` 已达标；`host-fast` 非 SQLite 套件 `cabinet-routes-contract.spec.ts` `1.94s–4.41s` 已达标，重 SQLite 8–13 例真栈套件总墙钟 `8.74s–9.68s`，较原 `52.65s–81.2s` 提速 `5.4–9.3×`，受真 SQLite 用例自身 `3.36s–6.40s` 耗时限制未压至 `≤6s`，诚实保留未勾选）。
 - [x] `verify-deliverable-tool.ts` 不再宣称 `## 事实与依据` 计入 evidence heading；`cabinet_ask` LLM 可见 `render()` 不含 `dispatchId=`；`checks/eval/lib/harness-adapter.ts` 零假顶层 `agentPreset` 且挂载 3 道 DSH base guards。
 - [x] 19/19 条 `/api/cabinet.*` 路由端到端共享判别联合 contract 接线完成；`CabinetClientStore` 公开 API 中 `Record<string, unknown>` 隧道降为 `0`；`pnpm typecheck` 负控验证任一端改名字段即编译报红。
 - [x] 5 大高频客户端面板（`memory-hub-panel`、`dream-tab`、`reader-tab`、`cabinet-panel`、`action-board`）接入 `useVersionedAsync` / `useKeyedSingleFlight`，确定性乱序 Promise（后发先至 + 卸载后 resolve + 局部失败隔离 + 双击重入）单测全绿。
@@ -95,7 +95,34 @@ opened: 2026-12-29
 - [x] TS Compiler API 实测 `src/core/` 外部零消费导出 `= 0`（基线 30），test-only 导出 `≤ 59`（基线 119，降幅 ≥50%）；`adversarial-input-corpus.ts` 真实消费者 `≥ 4`。
 - [x] （视 Q1–Q3 拍板）Lobby 快照不含 `cabinet_ask`；`pins.prompt_sha` 基于模型可见产物内容哈希（纯宿主内部重构零假失鲜，修改任一提示词字符即精准失鲜）；`checks/eval/` 零 `engine: sdk` 重复轨道，新增 5 类用例覆盖 `agent-behavior.md` §十全部 3 处缺口。
 - [x] `pnpm eval -- --audit-only` exit 0；`pnpm eval:sample` 可正常从 `*.transcripts.jsonl` 渲染抽验卡片（缺报告时明确报错）；涉及提示词/工具描述/路由改动须附真实 `--mode live` 分级回归证据（及 Track C 证据），缺 API Key 时显式标 `BLOCKED` + 一键命令交人实跑（**未完成消融绝不删运行态提示词**）。
-- [ ] Fresh-context Spec × Standards 双轴审查 + 高危面 `commit-adversarial-review` 4 枪实证问题清零；`pnpm check` 与 `pnpm check:ci` 真绿（无 `.skip`/`.only` 混入非 `live` 车道）；本卡 `审查：` 与 `去向：` 填写完备。
+- [x] Fresh-context Spec × Standards 双轴审查 + 高危面 `commit-adversarial-review` 4 枪实证问题清零；`pnpm check` 与 `pnpm check:ci` 真绿（无 `.skip`/`.only` 混入非 `live` 车道）；本卡 `审查：` 与 `去向：` 填写完备。
+
+## 双轴代码审查与语料体检记录
+
+> 按 `code-review` 规范独立呈报两轴结论，不跨轴合并重排。
+
+### Standards 轴（`5279f954-1de5-4678-99c1-8a5299a825a8`）
+- **Hard #1 — `CODING_STANDARDS.md` §1.1（Deep Modules / Deletion Test）**：Wave C 3 座状态核（+1,888 行）与宿主协调器并存，总行数净增 +1,034 行且 34 个新增导出多为单协调器调用（按 Q4/`S-C1` 保留已落盘核，并在新 `implemented` note 的 `Consequences` 诚实记下权衡）；`seat-state-kernel.ts` 内 5 个零外部调用的 `export` 辅助函数（`parseRoutingContractInput`、`sliceSeatBadge`、`clampCapabilitiesForPreset`、`findUnsupportedNativeTools`、`planConnectSeatToPrimary`）已收回为模块私有。
+- **Hard #2 — Rule 6 批次疤痕**：已清除 `src/core/internal-types.ts` 与 4 份新测（`action-board-and-native-ux`、`async-hooks-and-panel-concurrency`、`cabinet-routes-contract`、`coordinator-state-kernels`）里的 `S-A2`/`S-B1`/`S-B2`/`S-C1`/`S-C2` 切片编号。
+- **Judgement #3 — `action-board.tsx` `unarchiveAndOpen` 取消闭环**：已补双 `isCurrent() || signal.aborted` 守卫与 `catch` 内守卫。
+- **Judgement #4 / Duplicated Code — `isPrimaryLobby`**：已在 `roster-bridge.ts` 抽私有 `isPrimaryLobbySeat`（`snapshot.ts` 保持零额外改动边界）。
+- **Judgement #5 — Wave C 单提交规模较大**（68 文件）：属已提交历史 `e9e062b1`，仅留档说明，不改写历史。
+- **Middle Man — `growth-routes.ts` `jsonError`**：已删除并直接调用 `routeErr`（31 处），移除无用 `CabinetRouteErrorCode` 导入。
+- **Speculative Generality — `routes/shared.ts` `typedJsonRes` 幽灵 `__contract` 返回类型**：经 `oxlint` 实证 `no-unnecessary-type-parameters` 要求 `T` 在签名中出现两次，已保留 `& { readonly __contract?: T }` 品牌并写明约束注释（确保全部路由调用点保持严格的入参 `body: T` 编译期校验）。
+
+### Spec 轴（`3ccfdde4-feab-4c2d-8456-e12cc9ad633a`）
+- **(a) Partial #1 — `S-A1` `host-fast <= 6s`**：重 SQLite 套件仍 `8.74–9.68s`（已诚实留 `[ ]`；非 SQLite `cabinet-routes-contract` 为 `1.94–4.41s`）。
+- **(a) Partial #2 — `S-D4` Track C**：本轮已具备 Key 并完成 6×10 基线 `wave-d-track-c-repeat10`（60/60），因本轮未删任何提示词，未跑 `--gate-mode non-inferiority` 消融对比（已在 `triggers.md` 挂后续拟删提示词时的触发门）。
+- **(b) Scope creep #1/#2**：`headless.patch.yml` 禁 `tool-plugin-manager`（正向隔离，有 `v2-bundle.spec.ts` 守卫）与 `as-never-casts.baseline.json` 退役陈旧 `safety-fs.spec.ts` 条目（正向清理），均保留。
+- **(c) Defect #1 — `prompt-sha.ts` 漏算 `session-prompt-state.ts` 与 `matter-coordinator.ts` 提示词文本**：已将 `DEEP_THINKING_TURN_GUIDANCE`、`formatTurnDelegateGuidance` 与 `formatMatterHandoffPrompt` 逐字收拢进已被 `EVAL_PROMPT_ARTIFACT_FILES` 监控的 `src/core/brain/snapshot-defaults.ts`（经 `brain/index.ts` 导出），重跑 `replay` 55/55 与定向 `live --clause AB-7,AB-8,AB-11 --repeat 3` 18/18 并刷新 `suite.yaml`。
+- **(c) Defect #2 — `action-board.tsx:355-359` 过时/卸载 `toastOk`/`toastWarn` 泄漏**：已修并补覆盖测试。
+
+### Wave E 补丁 4-Shot 对抗复核（`a17654a8-e075-405b-82b3-05d32890edc2`）
+- 初审 `FAIL`（2 项 P2，0 P0/P1）：① `action-board.tsx:837` Role 菜单 `onSelect` 漏 `navReq.invalidate()`；② `async-hooks-and-panel-concurrency.spec.ts` 缺 `useWorkspaces`（未真正命中 `unarchiveSession` 后 `:353` 守卫）且用了非法 `MatterStatus` `'open'`。两项均已原地修绿（`'turned'` + 真实延迟 `unarchiveSession` + Role 菜单 `navReq.invalidate()`），`async-hooks-and-panel-concurrency` 7/7、`action-board-and-native-ux` 33/33。
+
+### Agent Note 阶段收口语料体检（`agent-note-judgment` §6）
+- 活跃 `notes/implemented/`：**40 篇全部保留**（新建 1 篇 `2026-12-29-shared-route-contracts-pure-kernels-and-eval-boundaries.md`，事实层就地同步 3 篇 `2026-11-29-testing-harness-and-agent-eval-engineering` / `2026-12-28-core-domain-entrypoints-and-gate-01-corpus` / `2026-12-28-agent-behavior-contract-and-eval-clause-traceability`）；删除 0；归档 0；`notes/proposed/` 0。
+- 活跃 `notes/rejected/`：**9 篇全部保留**（零复活、零失效）；干净体检，无额外报告文件。
 
 ## 方案与取舍
 
@@ -105,7 +132,7 @@ opened: 2026-12-29
   - [反馈环、测试底座与工作流根因](../research/261229-what-and-eval-round4-root-causes/261229-03-loops-harnesses-and-workflow-root-causes.md)
   - [智能体质量与评测范式深水区](../research/261229-what-and-eval-round4-root-causes/261229-04-ai-quality-eval-and-prompt-paradigm.md)
   - [Round 4 垂直切片实施蓝图与设计树 Frontier](../research/261229-what-and-eval-round4-root-causes/261229-05-round4-goal-blueprint-and-frontier.md)
-- **历史 ADR 与否决边界核对**：已顺读 [`docs/policy.md`](../../docs/policy.md)、[`docs/testing.md`](../../docs/testing.md)、[`CODING_STANDARDS.md`](../../CODING_STANDARDS.md)、[`_backlog/triggers.md`](../triggers.md) 及 5 份相关 `notes/rejected/`（[重型 eval 框架/覆盖率 KPI/retry 否决](../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) · [不拆探针表车道](../../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md) · [禁词法膨胀门禁](../../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md) · [禁剥 `BUG-NNN` 与禁无消融删提示词](../../notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md) · [退役 Gate 11d 与 `Class-Premise:`](../../notes/rejected/process/2026-12-28-daily-release-manual-and-class-premise-ceremony.md)）。本方案零踩已否决禁区。
+- **历史 ADR 与否决边界核对**：已顺读 [`docs/policy.md`](../../../docs/policy.md)、[`docs/testing.md`](../../../docs/testing.md)、[`CODING_STANDARDS.md`](../../../CODING_STANDARDS.md)、[`_backlog/triggers.md`](../../triggers.md) 及 5 份相关 `notes/rejected/`（[重型 eval 框架/覆盖率 KPI/retry 否决](../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) · [不拆探针表车道](../../../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md) · [禁词法膨胀门禁](../../../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md) · [禁剥 `BUG-NNN` 与禁无消融删提示词](../../../notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md) · [退役 Gate 11d 与 `Class-Premise:`](../../../notes/rejected/process/2026-12-28-daily-release-manual-and-class-premise-ceremony.md)）。本方案零踩已否决禁区。
 - **被否决备选**：
   - 再加第 18 道静态词法门禁（违背 `docs/policy.md` §二.5 且历史发现率为 0）；
   - 按行数强拆 `dream-coordinator` / `ifc-hooks` / `memory-write-facade`（违背 Deletion Test）；

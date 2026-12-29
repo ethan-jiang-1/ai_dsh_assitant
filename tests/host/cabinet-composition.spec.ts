@@ -69,6 +69,7 @@ const EXPECTED_HEADLESS_CODING_ROWS = [
   'command-goal',
   'command-compact',
   'tool-agent-team',
+  'tool-plugin-manager',
 ] as const
 const TMP_ROOT = join(REPO_ROOT, 'runtime', 'tmp', 'vitest')
 

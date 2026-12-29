@@ -1111,9 +1111,17 @@ describe('P1 explicit blueprint packs, .pack-lock.json anti-resurrection, struct
       seat: primary,
       peers: loaded.value.seats,
     })
-    expect(snap).toContain('Delegatable Peer Roster (single-hop via cabinet_ask):')
+    expect(snap).toContain('Delegatable Peer Roster (open a Matter via cabinet_open_matter):')
     expect(snap).toContain('offline|conf')
     expect(snap).toContain('预算/ROI/现金流建模')
+    const matterSnap = buildFrozenPromptSnapshot({
+      dataDir,
+      deskDir,
+      seat: primary,
+      sessionRole: 'matter',
+      peers: loaded.value.seats,
+    })
+    expect(matterSnap).toContain('Delegatable Peer Roster (single-hop via cabinet_ask):')
 
     const guardCtx = {
       dshHome: root,

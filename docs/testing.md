@@ -9,7 +9,7 @@
 | 干净 clone 就绪 | `pnpm ready`（只读查 `vendor/dsh` 产物与本包 `lib/`） |
 | 类型检查 | `pnpm typecheck`（先 `pnpm build`；缺 `lib/*.d.ts` 即红） |
 | 收尾地板 / CI 地板 | `pnpm check` / `pnpm check:ci` |
-| 单文件红绿快道 | `pnpm tdd <filter>`（纯零 DSH 的 `tests/core/**` 走轻量 core 配置，`<2s`） |
+| 单文件红绿快道 | `pnpm tdd <filter>`（三档快道 `core-fast` / `client-fast` / `host-fast`，消费已构建 `vendor/dsh` `lib/` 并校验戳记，支持 `--from-source` 回退） |
 | 运行态排障 | `pnpm diagnose` / `pnpm diagnose --live` |
 
 完整命令表见 [`reference/commands.md`](reference/commands.md)。
@@ -33,7 +33,7 @@
    - **Layer 3 · 模型概率行为**（路由/分流、工具选择、记忆巩固、DREAM 整理、技能提案）→ 封装在 SDK 风格具名 LLM Seam 远侧，走 [`checks/eval/`](../checks/eval/README.md) Opt-in 行为评测。模型行为的 What 真源是 [`contracts/agent-behavior.md`](contracts/agent-behavior.md)（条款 `AB-n`，被 eval 用例 `clause` 引用）。修改提示词、技能、路由、记忆巩固或 DREAM 时，**必须交付真模型 `--mode live` 一手回归记录与 5 分钟人工抽验（[`checks/eval/human-sampling-checklist.md`](../checks/eval/human-sampling-checklist.md)）**；缺 Key 一律显式声明 `BLOCKED` 并交一键可跑命令由人实跑，**严禁用 `--mode replay` 或刷 `suite.yaml` pin 冒充通过**。
 
 4. **生产 Agent 评测硬底盘（防尺子撒谎）**
-   - **先测尺子再测模型**：No-op 必 FAIL、金解必 PASS；每条 `(case, trial)` 物理隔离 `DSH_HOME` 与工作区，关闭缓存，钉死 `model_id` / `code_sha` / `prompt_sha` / `dataset_sha`。
+   - **先测尺子再测模型**：No-op 必 FAIL、金解必 PASS；每条 `(case, trial)` 物理隔离 `DSH_HOME` 与工作区，关闭缓存，钉死 `model_id` / `code_sha` / `prompt_sha`（[`checks/eval/lib/prompt-sha.ts`](../checks/eval/lib/prompt-sha.ts) 计算模型可见资产 64 位 SHA-256 确定性内容哈希） / `dataset_sha`；统一经 `engine: cabinet-host` 运行（支持 `--clause <AB-n[,...]>` 分级 live 回归），并经只读 `pnpm eval:sample` 从 `*.transcripts.jsonl` 渲染 5 分钟人工抽验卡片。
    - **副作用与过程防线**：基于 `dsh-session-snapshot` 拆报正向完成率 `Rc` 与附带损伤 `Rb`/`Mb`（零写任务要求 `Mb == 0`）；Milestone + 雷区一票清零；核心入口跑蜕变等价改写（扣除 `MR0` flaky）；并报 `first-attempt` 与 `final`。
    - **稳态与评委克制**：关键行为 `repeat >= 3`，并报 `pass@k`、`pass^k` 与单实例负翻转（NFR）；能下沉代码断言的绝不交给 LLM-as-a-Judge，评委只作离线校准建议（`blockingPrAllowed: false`）。
 
@@ -143,5 +143,5 @@
 
 ## 九、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **测试与评测决策正本**：[共享宿主机 CPU 预算与进程优先级让路](../notes/implemented/testing/2026-12-24-shared-host-cpu-budget-and-priority-yielding.md) · [错误类别注册表与类级棘轮：把七轮复发的缺陷类别变成机械记忆](../notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md) · [提交时质量前移：构造性防错、域内不变量套件与分级对抗复核](../notes/implemented/testing/2026-12-21-quality-at-commit-constructive-invariants-and-adversarial-review.md) · [双系统运行态熔断护栏与研发态 Harness 硬化](../notes/implemented/architecture/2026-12-14-runtime-circuit-breakers-and-harness-hardening.md) · [四平面 DSH-First 测试工程与 Opt-in 评测](../notes/implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) · [插件测试五级台阶内化](../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md) · [提交的多轮会话转录归一化不动点](../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [CI 环境前置断言、按钉位缓存与收尾去重](../notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md)
+- **测试与评测决策正本**：[端到端共享路由契约、纯状态核下沉与内容哈希行为评测边界](../notes/implemented/architecture/2026-12-29-shared-route-contracts-pure-kernels-and-eval-boundaries.md) · [共享宿主机 CPU 预算与进程优先级让路](../notes/implemented/testing/2026-12-24-shared-host-cpu-budget-and-priority-yielding.md) · [错误类别注册表与类级棘轮：把七轮复发的缺陷类别变成机械记忆](../notes/implemented/testing/2026-12-23-mistake-class-registry-and-class-ratchets.md) · [提交时质量前移：构造性防错、域内不变量套件与分级对抗复核](../notes/implemented/testing/2026-12-21-quality-at-commit-constructive-invariants-and-adversarial-review.md) · [双系统运行态熔断护栏与研发态 Harness 硬化](../notes/implemented/architecture/2026-12-14-runtime-circuit-breakers-and-harness-hardening.md) · [四平面 DSH-First 测试工程与 Opt-in 评测](../notes/implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) · [插件测试五级台阶内化](../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md) · [提交的多轮会话转录归一化不动点](../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [CI 环境前置断言、按钉位缓存与收尾去重](../notes/implemented/process/2026-12-13-ci-environment-precondition-and-pin-addressed-cache.md)
 - **已否决禁区（重提前先读重启条件）**：[重型外部 Eval 框架 / 行覆盖 KPI 与 CI retry / 在线浏览器与未校准 VLM 进 PR 阻断门](../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) · [为缩短套件墙钟拆出探针表车道](../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md) · [机械剥离源码 BUG-NNN 注释 / 注释混入高危复核 / 未消融删运行态提示词 / 同模型辩论当有效门票](../notes/rejected/process/2026-12-27-mechanical-comment-stripping-and-same-model-debate-proof.md) · [日常跟踪安装手册（Gate 11d）、全量 `src/host/` 刷 eval pin 与强制 `Class-Premise:` 仪式](../notes/rejected/process/2026-12-28-daily-release-manual-and-class-premise-ceremony.md)。

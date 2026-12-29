@@ -39,7 +39,7 @@ import {
   trimMatterRecords,
   upsertMatter,
 } from '../core/roster/index.ts'
-import { ensureDeskBoundaryMarker } from '../core/brain/index.ts'
+import { ensureDeskBoundaryMarker, formatMatterHandoffPrompt } from '../core/brain/index.ts'
 import { resolveCanonicalSync } from '../core/ifc/index.ts'
 import { readDeliverableBundle } from '../core/verify/index.ts'
 import type { DeliverableContractState, DispatchRecord, MatterRecord, MatterStatus, SeatSpec } from '../core/types.ts'
@@ -1146,13 +1146,13 @@ export class MatterCoordinator {
       await rollbackOpenMatter('openMatter orphan')
       throw new Error(`openMatter created session ${matterSid} but resolveAgent failed: ${resolved.error.message}`)
     }
-    const filesBlock = input.contextFiles && input.contextFiles.length > 0
-      ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
-      : ''
-    const delegateLine = initialSeatSpec !== undefined
-      ? `\n\n请立即调用 \`cabinet_ask\`（保持默认异步 \`wait: false\`，切勿设 \`wait: true\`）将「${(input.initialTaskTitle ?? '').trim() || cleanTitle}」委派给 ${initialSeatSpec.displayName}（seat id: \`${initialSeatSpec.id}\`）在隔离后台执行；派单后只需简短确认已启动，专席完成后系统会自动唤醒本专事窗口并回传结果，届时再给出清晰汇总。不要反问主人，直接启动。`
-      : '\n\n请围绕以上独立事项直接推进，需要公网调研或离线财务算账时调用 `cabinet_ask`（默认异步）派发对应专席。'
-    const handoffText = `【独立专事 · ${cleanTitle}】\n\n事项简报：\n${cleanBrief}${filesBlock}${delegateLine}`
+    const handoffText = formatMatterHandoffPrompt({
+      title: cleanTitle,
+      brief: cleanBrief,
+      ...(input.contextFiles !== undefined ? { contextFiles: input.contextFiles } : {}),
+      ...(initialSeatSpec !== undefined ? { initialSeat: { displayName: initialSeatSpec.displayName, id: initialSeatSpec.id } } : {}),
+      ...(input.initialTaskTitle !== undefined ? { initialTaskTitle: input.initialTaskTitle } : {}),
+    })
     const hadPendingTurnSid = this.pendingMatterTurnSids.has(matterSid)
     this.pendingMatterTurnSids.add(matterSid)
     try {

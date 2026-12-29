@@ -1,5 +1,5 @@
 /**
- * Exhaustive pure state-machine test matrix for the 3 extracted coordinator kernels (`S-C1`):
+ * Exhaustive pure state-machine test matrix for the 3 extracted coordinator kernels:
  * - `dispatch-state-kernel.ts`
  * - `matter-state-kernel.ts`
  * - `seat-state-kernel.ts`

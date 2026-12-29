@@ -61,6 +61,11 @@ export {
   DEFAULT_LOBBY_MULTI_MATTER_TRIAGE_GUIDANCE,
   PEER_ROUTING_CUE_MAX_CHARS,
 } from './snapshot.ts'
+export {
+  DEEP_THINKING_TURN_GUIDANCE,
+  formatMatterHandoffPrompt,
+  formatTurnDelegateGuidance,
+} from './snapshot-defaults.ts'
 export type {
   CabinetSessionRole,
 } from './snapshot.ts'

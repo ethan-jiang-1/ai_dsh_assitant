@@ -23,7 +23,10 @@ export function jsonRes(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: NO_STORE })
 }
 
-/** Serialize a contract-checked JSON response against `src/shared/cabinet-routes-contract.ts`. */
+/**
+ * Serialize a contract-checked JSON response against `src/shared/cabinet-routes-contract.ts`.
+ * The `__contract` brand anchors `T` so `no-unnecessary-type-parameters` keeps strict call-site checks.
+ */
 export function typedJsonRes<T>(body: T, status = 200): Response & { readonly __contract?: T } {
   return Response.json(body, { status, headers: NO_STORE })
 }

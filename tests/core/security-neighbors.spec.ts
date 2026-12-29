@@ -114,8 +114,12 @@ describe('Round-3 R4: security-fence neighbours', () => {
   it('a sync dispatch error outcome still propagates the specialist taint to the caller', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true, baseGuards: false })
     harnesses.push(harness)
-    const chief = harness.host.getManifest().seats.find(s => s.primary)!
-    const chiefAgent = harness.ctx.agents.get(SessionId(chief.currentSessionId!))!
+    const caller = await harness.createAgent({
+      sessionId: 'bug748-caller',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+    })
+    expect(harness.host.classifySessionRole(caller)).toBe('primary-topic')
     const subagents = harness.ctx.subagents
     const origStart = Reflect.get(subagents, 'startActivation')
     Reflect.set(subagents, 'startActivation', async (spec: { childId?: unknown }) => {
@@ -128,11 +132,11 @@ describe('Round-3 R4: security-fence neighbours', () => {
       }
     })
     try {
-      const res = await execTool(harness, chiefAgent, 'bug748-ask', 'cabinet_ask', {
+      const res = await execTool(harness, caller, 'bug748-ask', 'cabinet_ask', {
         to: 'secretary', title: 'Taint on error', brief: 'trigger a sync error outcome', wait: true,
       })
       expect((res.value as { status?: string }).status).toBe('error')
-      expect(harness.host.taint.effective(String(chiefAgent.id)).confidentialRead).toBe(true)
+      expect(harness.host.taint.effective(String(caller.id)).confidentialRead).toBe(true)
     } finally {
       Reflect.set(subagents, 'startActivation', origStart)
     }

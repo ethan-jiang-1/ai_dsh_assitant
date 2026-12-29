@@ -799,4 +799,5 @@ export const HEADLESS_CODING_ROWS = [
   'command-goal',
   'command-compact',
   'tool-agent-team',
+  'tool-plugin-manager',
 ] as const

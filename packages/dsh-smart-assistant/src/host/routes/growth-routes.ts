@@ -10,16 +10,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import { resolvePrimarySeat, SKILL_NAME_RE } from '../../core/roster/index.ts'
 import { applySkillProposalOnDisk, createGrowthProposalId, isSafeSkillTargetScope, toGrowthProposalViews } from '../../core/growth/index.ts'
 import type { CabinetPresetId, SeatSpec } from '../../core/types.ts'
-import type { CabinetRouteErrorCode, GrowthRouteSuccessByAction } from '../../shared/cabinet-routes-contract.ts'
+import type { GrowthRouteSuccessByAction } from '../../shared/cabinet-routes-contract.ts'
 import type { CabinetGrowthCoordinator } from '../growth-coordinator.ts'
 import type { CabinetHostService } from '../service.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import { readJsonBody, routeErr, typedJsonRes } from './shared.ts'
 import { checkOptionalFields } from './request-schema.ts'
 import { resolveSafeInboxFile } from './workflow-routes.ts'
-
-const jsonError = (error: string, status = 400, errorCode?: CabinetRouteErrorCode): Response =>
-  routeErr(error, status, errorCode)
 
 /**
  * Strictly parse optional target scope / collection / classification overrides from an HTTP ingest body.
@@ -74,11 +71,11 @@ async function resolveDeliverableSeat(
   | { readonly ok: false; readonly response: Response }
 > {
   const actionUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : ''
-  if (actionUrl === '') return { ok: false, response: jsonError('actionUrl is required.', 400) }
+  if (actionUrl === '') return { ok: false, response: routeErr('actionUrl is required.', 400) }
   const resolved = await growth.resolveDeliverableCoordinate(actionUrl)
-  if (!resolved.ok) return { ok: false, response: jsonError(resolved.error, 400) }
+  if (!resolved.ok) return { ok: false, response: routeErr(resolved.error, 400) }
   const seat = host.getSeatById(resolved.seatId) ?? resolvePrimarySeat(host.getManifest())
-  if (seat === undefined) return { ok: false, response: jsonError('No active seat found.', 400) }
+  if (seat === undefined) return { ok: false, response: routeErr('No active seat found.', 400) }
   return { ok: true, actionUrl, resolved, seat }
 }
 
@@ -138,7 +135,7 @@ export async function handleGrowth(
   req: Request,
 ): Promise<Response> {
   const body = await readJsonBody(req)
-  if (body === undefined) return jsonError('Invalid JSON payload.', 400, 'invalid_json')
+  if (body === undefined) return routeErr('Invalid JSON payload.', 400, 'invalid_json')
   const shapeErr = checkOptionalFields(body, {
     strings: [
       'action', 'id', 'decision', 'actionUrl', 'inboxId', 'targetSeatId', 'collectionId',
@@ -151,24 +148,24 @@ export async function handleGrowth(
   })
   if (shapeErr !== undefined) return shapeErr
   const growth = ctx.get('cabinetGrowth')
-  if (growth === undefined) return jsonError('Growth coordinator is not active.', 503, 'session_unavailable')
+  if (growth === undefined) return routeErr('Growth coordinator is not active.', 503, 'session_unavailable')
   const action = typeof body.action === 'string' ? body.action.trim() : ''
 
   if (action === 'resolve') {
     const id = typeof body.id === 'string' ? body.id.trim() : ''
     const decision = body.decision
     if (id === '' || (decision !== 'confirm' && decision !== 'dismiss' && decision !== 'revert')) {
-      return jsonError('Invalid id or decision (expected confirm | dismiss | revert).', 400, 'invalid_action')
+      return routeErr('Invalid id or decision (expected confirm | dismiss | revert).', 400, 'invalid_action')
     }
     const parsedEdits = parseGrowthEdits(body.edits)
-    if (!parsedEdits.ok) return jsonError(parsedEdits.error, 400)
+    if (!parsedEdits.ok) return routeErr(parsedEdits.error, 400)
     const edits = parsedEdits.edits
     const confirmFlags = {
       ...(body.confirmUntrusted === true ? { confirmUntrusted: true } : {}),
       ...(body.confirmConfidential === true ? { confirmConfidential: true } : {}),
     }
     const res = await growth.resolveProposal(id, decision, edits, confirmFlags)
-    if (!res.ok) return jsonError(res.error, res.statusCode ?? 400, res.errorCode)
+    if (!res.ok) return routeErr(res.error, res.statusCode ?? 400, res.errorCode)
     const proposalView = growth.getActiveProposalsView()
     return typedJsonRes<GrowthRouteSuccessByAction['resolve']>({
       ok: true,
@@ -180,7 +177,7 @@ export async function handleGrowth(
 
   if (action === 'ingest-deliverable') {
     const parsedParams = parseIngestParams(body, 'seat')
-    if (!parsedParams.ok) return jsonError(parsedParams.error, 400, 'invalid_param')
+    if (!parsedParams.ok) return routeErr(parsedParams.error, 400, 'invalid_param')
     const picked = await resolveDeliverableSeat(host, growth, body)
     if (!picked.ok) return picked.response
     const { actionUrl, resolved, seat } = picked
@@ -199,7 +196,7 @@ export async function handleGrowth(
       confirm: body.confirm !== false,
       principalInitiated: true,
     })
-    if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
+    if (!res.ok) return routeErr(res.error, res.statusCode ?? 400)
     const proposalView = growth.getActiveProposalsView()
     return typedJsonRes<GrowthRouteSuccessByAction['ingest-deliverable']>({
       ok: true,
@@ -233,7 +230,7 @@ export async function handleGrowth(
       origin: 'deliverable-distill',
       evidence: [resolved.fileName],
     })
-    if (!res.ok) return jsonError(res.error, 400)
+    if (!res.ok) return routeErr(res.error, 400)
     const proposalView = growth.getActiveProposalsView()
     return typedJsonRes<GrowthRouteSuccessByAction['distill-deliverable']>({
       ok: true,
@@ -245,30 +242,30 @@ export async function handleGrowth(
 
   if (action === 'ingest-inbox') {
     const parsedParams = parseIngestParams(body, 'shared')
-    if (!parsedParams.ok) return jsonError(parsedParams.error, 400, 'invalid_param')
+    if (!parsedParams.ok) return routeErr(parsedParams.error, 400, 'invalid_param')
     const inboxId = typeof body.inboxId === 'string' ? body.inboxId.trim() : ''
     if (inboxId === '' || inboxId.includes('..') || inboxId.startsWith('/')) {
-      return jsonError('Inbox path outside workspace boundary.', 403, 'inbox_escaped')
+      return routeErr('Inbox path outside workspace boundary.', 403, 'inbox_escaped')
     }
     // BUG-905: reuse `scanInboxNow`, canonical `inboxRoot` containment fence, and the roster-owned
     // `tryClaimInboxArrival` lock.
     roster.scanInboxNow()
     const arrival = roster.findInboxArrival(inboxId)
-    if (arrival === undefined) return jsonError('Inbox arrival not found.', 404, 'inbox_not_found')
+    if (arrival === undefined) return routeErr('Inbox arrival not found.', 404, 'inbox_not_found')
     const fileCanonical = resolveSafeInboxFile(host.deskDir, arrival.relativePath)
     if (fileCanonical === undefined) {
-      return jsonError('Inbox file escapes <deskDir>/inbox boundary.', 403, 'inbox_escaped')
+      return routeErr('Inbox file escapes <deskDir>/inbox boundary.', 403, 'inbox_escaped')
     }
     if (arrival.status !== 'new') {
-      return jsonError(`Inbox file was already ${arrival.status}; refusing to ingest twice.`, 409, 'inbox_already_handled')
+      return routeErr(`Inbox file was already ${arrival.status}; refusing to ingest twice.`, 409, 'inbox_already_handled')
     }
     if (!roster.tryClaimInboxArrival(arrival.id)) {
-      return jsonError('Inbox file is already being handled.', 409, 'inbox_already_handled')
+      return routeErr('Inbox file is already being handled.', 409, 'inbox_already_handled')
     }
     const primary = resolvePrimarySeat(host.getManifest())
     if (primary === undefined) {
       roster.releaseInboxArrival(arrival.id)
-      return jsonError('No primary seat found.', 400)
+      return routeErr('No primary seat found.', 400)
     }
     try {
       const res = await growth.ingestKnowledgeFile({
@@ -286,7 +283,7 @@ export async function handleGrowth(
         confirm: true,
         principalInitiated: true,
       })
-      if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
+      if (!res.ok) return routeErr(res.error, res.statusCode ?? 400)
       roster.dismissInboxArrival(arrival.id)
       const proposalView = growth.getActiveProposalsView()
       return typedJsonRes<GrowthRouteSuccessByAction['ingest-inbox']>({
@@ -305,11 +302,11 @@ export async function handleGrowth(
   if (action === 'feedback') {
     const kind = body.kind === 'skills' || body.kind === 'knowledge' || body.kind === 'memories' ? body.kind : undefined
     const key = typeof body.key === 'string' ? body.key.trim() : ''
-    if (kind === undefined || key === '') return jsonError('kind (skills|knowledge|memories) and key are required.', 400)
+    if (kind === undefined || key === '') return routeErr('kind (skills|knowledge|memories) and key are required.', 400)
     const note = typeof body.note === 'string' ? body.note : undefined
     const res = await growth.recordNegativeFeedback(kind, key, note)
     if (res.kind !== 'ok') {
-      return jsonError(`growth-telemetry.json is ${res.kind}; refusing to overwrite.`, 409, 'telemetry_corrupt')
+      return routeErr(`growth-telemetry.json is ${res.kind}; refusing to overwrite.`, 409, 'telemetry_corrupt')
     }
     return typedJsonRes<GrowthRouteSuccessByAction['feedback']>({ ok: true, telemetry: res.value })
   }
@@ -318,7 +315,7 @@ export async function handleGrowth(
     const query = typeof body.query === 'string' ? body.query.trim() : ''
     const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : ''
     const seat = (seatId !== '' ? host.getSeatById(seatId) : undefined) ?? resolvePrimarySeat(host.getManifest())
-    if (seat === undefined) return jsonError('No seat found for knowledge search.', 400)
+    if (seat === undefined) return routeErr('No seat found for knowledge search.', 400)
     const collections = host.resolveSeatKnowledge(seat, true)
     const res = await host.knowledgeIndex.search({
       query,
@@ -352,11 +349,11 @@ export async function handleGrowth(
     let targetSeats: string[] | undefined
     if (body.seats !== undefined) {
       if (!Array.isArray(body.seats) || !body.seats.every((s): s is string => typeof s === 'string')) {
-        return jsonError('seats must be an array of valid seat IDs.', 400)
+        return routeErr('seats must be an array of valid seat IDs.', 400)
       }
       const trimmedSeats = body.seats.map(s => s.trim())
       if (!trimmedSeats.every(s => isSafeSkillTargetScope(s) && s !== 'shared')) {
-        return jsonError('Invalid seat ID in seats (must match safe lowercase identifier without newlines or metacharacters).', 400)
+        return routeErr('Invalid seat ID in seats (must match safe lowercase identifier without newlines or metacharacters).', 400)
       }
       targetSeats = trimmedSeats
     }
@@ -364,18 +361,18 @@ export async function handleGrowth(
     let targetTiers: CabinetPresetId[] | undefined
     if (body.tiers !== undefined) {
       if (!Array.isArray(body.tiers) || !body.tiers.every((t): t is CabinetPresetId => typeof t === 'string' && validTiers.has(t as CabinetPresetId))) {
-        return jsonError('tiers must be an array of valid cabinet preset IDs.', 400)
+        return routeErr('tiers must be an array of valid cabinet preset IDs.', 400)
       }
       targetTiers = [...body.tiers]
     }
     if (slug === '' || description === '' || skillBody === '') {
-      return jsonError('slug, description, and body are required.', 400)
+      return routeErr('slug, description, and body are required.', 400)
     }
     if (!SKILL_NAME_RE.test(slug)) {
-      return jsonError(`Invalid skill slug "${slug}". Expected ASCII kebab-case.`, 400)
+      return routeErr(`Invalid skill slug "${slug}". Expected ASCII kebab-case.`, 400)
     }
     if (!isSafeSkillTargetScope(targetScope) || (targetScope !== 'shared' && host.getSeatById(targetScope) === undefined)) {
-      return jsonError(`Invalid skill targetScope "${targetScope}".`, 400)
+      return routeErr(`Invalid skill targetScope "${targetScope}".`, 400)
     }
     const res = await host.writeQueue.run('brain:all', () =>
       applySkillProposalOnDisk(host.dataDir, {
@@ -395,7 +392,7 @@ export async function handleGrowth(
         ...(targetSeats !== undefined ? { targetSeats } : {}),
       }),
     )
-    if (!res.ok) return jsonError(res.reason, 400)
+    if (!res.ok) return routeErr(res.reason, 400)
     host.invalidateSkillCatalog(targetScope === 'shared' ? undefined : targetScope)
     return typedJsonRes<GrowthRouteSuccessByAction['save-skill']>({ ok: true, skill: res.record, skills: growth.listCabinetSkills() })
   }
@@ -404,10 +401,10 @@ export async function handleGrowth(
     const dir = typeof body.dir === 'string' ? body.dir.trim() : ''
     const title = typeof body.title === 'string' ? body.title.trim() : dir
     const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : undefined
-    if (dir === '') return jsonError('dir is required.', 400)
+    if (dir === '') return routeErr('dir is required.', 400)
     const res = await growth.toggleGolden(dir, title, seatId)
     if (res.kind !== 'ok') {
-      return jsonError(`growth-telemetry.json is ${res.kind}; refusing to overwrite.`, 409, 'telemetry_corrupt')
+      return routeErr(`growth-telemetry.json is ${res.kind}; refusing to overwrite.`, 409, 'telemetry_corrupt')
     }
     return typedJsonRes<GrowthRouteSuccessByAction['toggle-golden']>({ ok: true, marked: res.value.marked, telemetry: res.value.store })
   }
@@ -416,5 +413,5 @@ export async function handleGrowth(
     return typedJsonRes<GrowthRouteSuccessByAction['export-skills']>({ ok: true, markdown: growth.exportDesensitizedSkills() })
   }
 
-  return jsonError(`Unsupported growth action: "${action}".`, 400)
+  return routeErr(`Unsupported growth action: "${action}".`, 400)
 }

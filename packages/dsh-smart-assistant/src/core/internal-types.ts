@@ -1,6 +1,6 @@
 /**
  * Core-internal shared type definitions removed from the public `src/core/types.ts` barrel
- * so `src/core/` exposes zero external-unused types (`S-C2`).
+ * so `src/core/` exposes zero external-unused types.
  *
  * @module src/core/internal-types
  */

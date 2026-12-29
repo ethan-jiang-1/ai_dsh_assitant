@@ -1,5 +1,5 @@
 /**
- * End-to-end compile-time and runtime contract guard for all 19 `/api/cabinet.*` routes (`S-B1`).
+ * End-to-end compile-time and runtime contract guard for all 19 `/api/cabinet.*` routes.
  */
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -30,7 +30,7 @@ function hasRecordUnknown(node: ts.TypeNode | undefined, sf: ts.SourceFile): boo
   return false
 }
 
-describe('cabinet routes shared contract (S-B1)', () => {
+describe('cabinet routes shared contract', () => {
   it('registers the exact 19 paths and HTTP methods declared in CABINET_ROUTE_PATHS', async () => {
     const registered: { readonly path: string; readonly methods: readonly string[] }[] = []
     const ctx = new Context()

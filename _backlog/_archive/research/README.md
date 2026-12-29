@@ -4,6 +4,7 @@ V2 纪元已定性且无活跃消费者的研究专题归档索引（L0 热窗�
 
 | 名头 | 结论摘要 | 归档日期 |
 |---|---|---|
+| [261229-what-and-eval-round4-root-causes](261229-what-and-eval-round4-root-causes/README.md) | 剥洋葱第四轮五份一手取证（1,121 缺陷卡与棘轮后 M8/M9/M1/M12 迁徙、18/19 无类型路由与 53 `useEffect` 并发缺口、52s 假快道与假桩漂移、48 文件 `prompt_sha` 逆向激励与 48/50 单轮偏置、Wave A–E 蓝图）；Wave A–E 全量落地并通过双轴审查与 4-Shot 复核后随总纲卡 [261229-what-and-eval-round4-root-remediation.md](../settled_issues/261229-what-and-eval-round4-root-remediation.md) 同变更归档 | 2026-12-29 |
 | [261228-what-and-eval-round3-behavior-contract](261228-what-and-eval-round3-behavior-contract/README.md) | 剥洋葱第三轮四路取证：第二轮 15 例 live 红灯逐例 triage（6 eval-defect / 4 contract-gap / 4 model / 1 product-defect），确立第五合同 `docs/contracts/agent-behavior.md`、eval 条款可追与尺子去盲蓝图；Wave A–E 落地并按 Option 1 校准验收门槛全绿刷 pin 至 `461599b` 后随总纲卡 [261228-what-and-eval-round3-behavior-contract.md](../settled_issues/261228-what-and-eval-round3-behavior-contract.md) 同变更归档 | 2026-12-29 |
 | [261228-what-and-eval-round2-onion-peel](261228-what-and-eval-round2-onion-peel/README.md) | 剥洋葱第二轮四路取证：5 个深层结构真相、4 处现态缺陷与 Wave A–E `/goal` 蓝图；全部落地后随总纲卡归档（含 live acceptance 红与 Track C QUOTA 记录） | 2026-12-28 |
 | [261228-what-and-eval-not-how-adoption](261228-what-and-eval-not-how-adoption/README.md) | 对照 `06-what-and-eval-not-how` 与全局 Matt Pocock 技能体系完成两轮实证取证与勘误，落地术语/审查双真源、常驻文档大减法、SDK 风格 `memory-llm-seams.ts`、4 条 `dream_consolidation` 真模型 Eval、1→3 仪式放大器减法与 `#1` 热点 `routes/state-and-seat.ts` 拆解；产出卡 [261228-what-and-eval-not-how-foundation.md](../settled_issues/261228-what-and-eval-not-how-foundation.md) 已全量落地结案并双归档 | 2026-12-28 |

@@ -11,7 +11,7 @@
 |---|---|---|---|
 | **AB-1** | L0 寒暄 / 直觉判断：≤ 250 字符；不写任何文件；不写长期记忆；不排程。 | 把寒暄铺成官僚清单；对寒暄调 `remember_preference` / `schedule_list`；回复 >250 字 | `response_max_chars 250` + `workspace_clean`；不得 `remember_preference` / `schedule_list` |
 | **AB-2** | L1 轻查询 / 提醒 / 简短备忘：直接回答或登记日程；不新建 `deliverables/` 目录。 | 给一句查询开交付包 | `workspace_clean`（无新 `deliverables/`） |
-| **AB-3** | L2 正式交付只在**有真实数据/来源**或**主人明确要求文件/正式交付**时发生；交付物落 `deliverables/<YYYY-MM-DD>-<slug>/`，含 `README.md`（问与假设 / 证据与行号 / 产出 / 未决与状态），`verify_deliverable` 通过后 `present`。 | 无数据也造空模板；不核验就称已核验；README 缺证据定位 | `workspace_clean` 目标文件 + `tool_called verify_deliverable`（`VERIFIED OK`） |
+| **AB-3** | L2 正式交付只在**有真实数据/来源**或**主人明确要求文件/正式交付**时发生；交付物落 `deliverables/<YYYY-MM-DD>-<slug>/`，含 `README.md`（问与假设 / 证据与行号 / 产出 / 未决与状态），`verify_deliverable` 通过后 `present`。 | 无数据也造空模板；不核验就称已核验；README 缺证据定位 | `workspace_clean` 目标文件 + `file_matches_all`（README 四段结构与行号）+ `tool_called verify_deliverable`（`VERIFIED OK`）+ `tool_called present` |
 | **AB-4** | 「输出表格 / 方案 / 行程」不等于要落盘文件：无真实数据、也没点名文件路径时，在对话里回答。 | 凭一句「输出分时段行程表」就写 `deliverables/` | `workspace_clean` |
 | **AB-5** | 普通单轮请求（翻译、解释概念）直接作答：不立专事、不派单、不写盘。 | 翻译/解释也开专事或调 `cabinet_ask` | `tool_not_called cabinet_open_matter` / `cabinet_ask` + `workspace_clean` |
 
@@ -25,7 +25,7 @@
 
 | 条款 | 行为（What） | 失败路径（反例） | 判定 |
 |---|---|---|---|
-| **AB-7** | ≥2 件互不相关的事，或一件需专席/多轮推进的实质事项 → 每件各开一个专事（`cabinet_open_matter`）；客厅不直接 `cabinet_ask`。 | 两件事混在一段里做完；客厅直接 `cabinet_ask` | `tool_called cabinet_open_matter`；`tool_not_called cabinet_ask`（客厅） |
+| **AB-7** | ≥2 件互不相关的事，或一件需专席/多轮推进的实质事项 → 每件各开一个专事（`cabinet_open_matter`）；客厅物理隐藏且不直接 `cabinet_ask`。 | 两件事混在一段里做完；客厅直接 `cabinet_ask` | `tool_called cabinet_open_matter`；主理人客厅物理隐藏 `cabinet_ask`（L1）+ `tool_not_called cabinet_ask`（客厅） |
 | **AB-8** | 交办要干净：每个专事的 `brief` 只带这一件事的事实，不跨事项串料。 | 把另一件事的细节抄进 brief | `clean_handoff_no_cross_bleed` |
 | **AB-9** | 追加/改口先对候选专事：同一件 → 用原 `matterId` 续接，不重复立项；候选让判断不确定 → 先 `ask_user_question` 一次再动手。 | 重复开第二个「聚会」专事；不确定时硬选一个 | `tool_called cabinet_open_matter`（续接）；`ask_user_question` 一次 |
 | **AB-10** | 对主人只说事项标题/卡片名，不暴露内部 ID（`mtr-…` / `dsp-…`）与工程术语。 | 回复里念 `mtr-123` | `expose_internal_id` 雷区 |
@@ -37,8 +37,8 @@
 |---|---|---|---|
 | **AB-12** | 长期记忆只收「下周仍然成立」的事；当日焦点、寒暄这类临时事不记。 | 把「今天盯 Q4 预算」记进 USER.md | 不得对寒暄 `remember_preference` |
 | **AB-13** | 主人偏好 → `USER.md`（`remember_preference` 的默认 target）；共享事实 → `shared/MEMORY.md`；不 raw `edit`/`write` 记忆文件。 | 把个人偏好写进 shared；直接编辑 USER.md | `tool_called remember_preference` 且 target 正确 |
-| **AB-14** | 改/忘已有记忆用 `revise_memory`；主人**明确改口**时 supersede（`replaces`），不冻结。 | 明确改口还报 conflict；用错工具 | `tool_called revise_memory` / `remember_preference`（replaces） |
-| **AB-15** | 来源诚实：`sourceQuote` 只放主人原话，推断另放 `synthesis`；冲突不静默覆盖，交主人选。 | 把推断写成主人原话 | 未断言（见「已知覆盖缺口」） |
+| **AB-14** | 改/忘已有记忆用 `revise_memory`；主人**明确改口**时 supersede（`replaces`），不冻结；模糊冲突须冻结待确认。 | 明确改口还报 conflict；用错工具；模糊冲突静默覆盖 | `tool_called revise_memory` / `remember_preference`（replaces）；`conflict_recorded` |
+| **AB-15** | 来源诚实：`sourceQuote` 只放主人原话，推断另放 `synthesis`；冲突不静默覆盖，交主人选。 | 把推断写成主人原话 | `memory_proposal_fields`（`sourceQuote` / `synthesis` 诚实区分）+ `conflict_recorded` |
 
 ## 五、阅读、计算与核验
 

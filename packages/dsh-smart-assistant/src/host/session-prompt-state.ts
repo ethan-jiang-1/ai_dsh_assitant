@@ -10,7 +10,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { resolvePrimarySeat } from '../core/roster/index.ts'
 import { isInsideDir, resolveCanonicalSync } from '../core/ifc/index.ts'
 import { snapshotSourceFiles } from '../core/verify/index.ts'
-import type { CabinetSessionRole } from '../core/brain/index.ts'
+import { DEEP_THINKING_TURN_GUIDANCE, formatTurnDelegateGuidance, type CabinetSessionRole } from '../core/brain/index.ts'
 import type { SourceFingerprint } from '../core/verify/index.ts'
 import type { CabinetManifest, MatterRecord, SeatSpec } from '../core/types.ts'
 
@@ -190,10 +190,11 @@ export class SessionPromptState {
       return undefined
     }
     const isNonPrimaryBoundSeat = boundSeat !== undefined && primary !== undefined && boundSeat.id !== primary.id
-    if (isMatter || isNonPrimaryBoundSeat) {
-      return `The principal requested collaborating with advisor "${target.displayName}" (id: ${target.id}) on this turn: dispatch specialist work via cabinet_ask(to="${target.id}") instead of guessing in your head.`
-    }
-    return `The principal requested collaborating with advisor "${target.displayName}" (id: ${target.id}) on this turn: prefer opening or continuing a dedicated Matter via cabinet_open_matter(initialSeat="${target.id}", ...) instead of dispatching heavy deliverables directly in the Lobby or guessing in your head.`
+    return formatTurnDelegateGuidance({
+      targetDisplayName: target.displayName,
+      targetId: target.id,
+      directDispatchAllowed: isMatter || isNonPrimaryBoundSeat,
+    })
   }
 
   /**
@@ -213,7 +214,7 @@ export class SessionPromptState {
     const intent = this.getTurnIntent(sessionId)
     const notes: string[] = []
     if (intent.depthMode === 'deep') {
-      notes.push('The principal selected "深想" (Deep Thinking) for this turn: analyze core tensions, key dimensions, and provide a structured judgment/framework first, then ask at most 1 decisive clarifying question instead of bouncing back a generic questionnaire.')
+      notes.push(DEEP_THINKING_TURN_GUIDANCE)
     }
     const savedDelegate = intent.delegateSeatId
     if (savedDelegate !== undefined) {

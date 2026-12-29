@@ -25,4 +25,4 @@ Status: implemented
 
 - TS Compiler API 公开导出 770 → 509；core 类型环 2 → 0；Gate 01 收紧先在 40 条 mega-barrel 违规上见红，迁移后转绿。
 - 维护义务：新增域入口需同步 `CORE_DOMAIN_NAMES`、别名表、各 tsconfig 与生成器；新增边界语料必须覆盖全部真实消费面（runtime `src/`、`tests/`、`tools/`、`checks/`、`probes/`）。
-- `src/core/index.ts` 聚合器与 test-only 存量仍是后续 Contract 的收缩对象；`src/core/cli.ts` 不允许被 runtime `src/` 导入。
+- `src/core/index.ts` 聚合器与 `src/core/cli.ts` 边界保持不变；后续通过 `src/core/internal-types.ts` 收容 16 个核心内部类型并同步收敛三座协调器状态核公开面，总导出进一步收缩为 454（收拢 3 项提示词模板至 `snapshot-defaults.ts` 并经 `brain/index.ts` 导出后为 457）、外部零消费导出清零（30 → 0）、test-only 导出降至 54（119 → 54，见 [端到端共享路由契约、纯状态核下沉与内容哈希行为评测边界](2026-12-29-shared-route-contracts-pure-kernels-and-eval-boundaries.md)）。

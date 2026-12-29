@@ -20,7 +20,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-workspace'
 import type { SeatRotationOutcome } from '../core/roster/index.ts'
-import type { DispatchRecord, MatterRecord, RoutineSpec, RoutineTriggerKind } from '../core/types.ts'
+import type { DispatchRecord, MatterRecord, RoutineSpec, RoutineTriggerKind, SeatSpec } from '../core/types.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import { DispatchCoordinator } from './dispatch-coordinator.ts'
 import { DeskInboxWatcher, type InboxArrival } from './inbox-watcher.ts'
@@ -853,6 +853,10 @@ export class CabinetRosterService extends Service {
     return { busy: false }
   }
 
+  private isPrimaryLobbySeat(seat: SeatSpec, role: string): boolean {
+    return this.seats.isPrimarySeatId(seat.id) && role === 'bound-seat'
+  }
+
   /**
    * Synchronize dispatch, open-matter, effort, and preset bindings across all live root sessions.
    * @param skipPresetSessionId - Optional session ID exempted from preset enforcement during live rotation.
@@ -865,8 +869,7 @@ export class CabinetRosterService extends Service {
       const seat = host.resolveEffectiveSeat(agent)
       const role = host.classifySessionRole(agent)
       const canUseDispatch = seat.canDispatch && seat.disabled !== true
-      const isPrimaryLobby = this.seats.isPrimarySeatId(seat.id) && role === 'bound-seat'
-      const shouldHaveDispatch = canUseDispatch && !isPrimaryLobby
+      const shouldHaveDispatch = canUseDispatch && !this.isPrimaryLobbySeat(seat, role)
       if (!shouldHaveDispatch) {
         this.dispatchDisposers.get(sid)?.()
         this.dispatchDisposers.delete(sid)
@@ -896,8 +899,7 @@ export class CabinetRosterService extends Service {
     const host = this.ctx.cabinetHost
     const seat = host.resolveEffectiveSeat(agent)
     const role = host.classifySessionRole(agent)
-    const isPrimaryLobby = this.seats.isPrimarySeatId(seat.id) && role === 'bound-seat'
-    if (!seat.canDispatch || seat.disabled === true || isPrimaryLobby) return
+    if (!seat.canDispatch || seat.disabled === true || this.isPrimaryLobbySeat(seat, role)) return
     this.dispatchDisposers.set(sid, this.dispatches.createDispatchTool(agent, seat))
   }
 

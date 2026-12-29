@@ -19,7 +19,7 @@
 | `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 打包 `src/core` + Browser CJS 模块工厂 `__ModuleLoader__.load`） |
 | `pnpm clean` | 清除 `packages/dsh-smart-assistant/lib` |
 | `pnpm test` | `pnpm build` + Vitest 默认全量运行（跳过 `defaultRun: false` 的 `gate-sampling` lane；默认 `max(1, min(2, floor(cores/2)))` = `2`，无条件传 `--maxWorkers` 并消毒 `VITEST_MAX_WORKERS`，幂等 `os.setPriority` 让路 `nice=10`；可用 `ASSISTANT_TEST_WORKERS` / `VITEST_MAX_WORKERS` / `ASSISTANT_TEST_NICE` 显式覆写） |
-| `pnpm tdd <filter>` | 极速红绿 TDD 单文件/筛选入口（裸 Node 24 启动 `checks/test/tdd.ts`，跳过 `pnpm build` 与全仓 AST/git 预检；纯零 DSH `tests/core/**` 规格走轻量 `vitest.core.config.ts`） |
+| `pnpm tdd <filter>` | 极速红绿 TDD 单文件/筛选入口（裸 Node 24 启动 `checks/test/tdd.ts`，跳过 `pnpm build` 与全仓 AST/git 预检；按目标目录分走 `core-fast` / `client-fast` / `host-fast` 三档轻量配置并校验 `vendor-artifacts.stamp.json`，缺失或过期时显式报错指引 `prepare.sh` 或使用 `--from-source` 回退） |
 | `pnpm test:coverage` | `pnpm build` + Vitest 全量覆盖率报告 |
 | `pnpm test:spec` | 仅跑 `spec` lane（纯核、宿主、客户端与组合单测） |
 | `pnpm test:e2e` | 仅跑 `e2e` lane（裸 Node ESM 加载与运行时导出子进程校验） |
@@ -42,7 +42,8 @@
 | `pnpm walk <url>` | 以用户视角走查运行中 Web 实例的全部一级面板与伴随页签，输出截图集与滚动/CSS/遮挡/报错体检报告 |
 | `pnpm walk:dirty` | 在 `runtime/e2e/runs/` 的隔离 home 预埋脏态（逾期/作废承诺、不可信冲突、待确认专事、审计流水、边界交付物）自起 Web 并跑全屏物理走查（5 视口含 `720×450`）与 UI↔落盘交互绊线（CI 阻塞门；成功删现场，失败保留并打印路径） |
 | `pnpm cdp:journeys` | 无真实 API Key 回放模式下在 `runtime/e2e/runs/` 的隔离 home 起 Web 并跑 12 条冻结 CDP 关键旅程（J1–J12，含 `Page.reload()`、Brand/快捷键护栏与后台轮询，同验 UI DOM 与磁盘落盘；成功删现场，失败保留并打印路径） |
-| `pnpm eval` | Opt-in 生产 Agent 行为与蜕变评测闭环（`checks/eval/run.ts`，支持 `--mode replay\|noop\|live`、`--metamorphic`、`--baseline`） |
+| `pnpm eval` | Opt-in 生产 Agent 行为与蜕变评测闭环（`checks/eval/run.ts`，支持 `--mode replay\|noop\|live`、`--clause <AB-n[,...]>`、`--metamorphic`、`--baseline`、`--gate-mode superiority\|non-inferiority`、`--audit-only`） |
+| `pnpm eval:sample` | 只读确定性人工抽验 CLI（`checks/eval/sample.ts`，从 `*.transcripts.jsonl` 按种子抽样并渲染 `checks/eval/human-sampling-checklist.md` 五问骨架；缺文件或空文件以 exit 1 报错） |
 | `pnpm diagnose` | 解析运行态会话 `.jsonl(.zstd)`、`matters.json` 与 `dispatches.json` 生成 V5 诊断与性能摘要（加 `--live` 查活态进程、`session.lock` 与黑匣子） |
 | `pnpm dev:probe` | 跨 DSH 插件仓通用的活态 dev Tab 现场一瞬查（`tools/dev/dev-tab-probe.ts`，支持 `--repo`/`--home`/`--json`） |
 | `pnpm export-dist` | `pnpm pack` 导出 `_dist/` tarball、校验和、独立 `bootstrap.mjs`、《安装手册》与 `.build.json` 新鲜度侧车 |

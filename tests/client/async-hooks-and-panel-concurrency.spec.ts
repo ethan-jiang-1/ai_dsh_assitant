@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * Deterministic concurrency tests for `useVersionedAsync`, `useKeyedSingleFlight`, and all 5
- * migrated high-frequency client panels (`S-B2`). Zero real timer races: every async turn uses
+ * migrated high-frequency client panels. Zero real timer races: every async turn uses
  * explicit deferred Promises.
  */
 import * as React from 'react'
@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/contract/api'
 import type { ClientContext, SidebarRightTabInfo } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
 import { useKeyedSingleFlight, useVersionedAsync } from '../../packages/dsh-smart-assistant/src/client/contract/hooks'
-import { clearCabinetToast } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
+import { clearCabinetToast, registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
 import { createActionBoard } from '../../packages/dsh-smart-assistant/src/client/board/action-board'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
 import { DreamRecoveryTab } from '../../packages/dsh-smart-assistant/src/client/panels/dream-tab'
@@ -154,7 +154,7 @@ function makeBaseState(overrides: Record<string, unknown> = {}) {
   }
 }
 
-describe('useVersionedAsync & useKeyedSingleFlight primitives (S-B2)', () => {
+describe('useVersionedAsync & useKeyedSingleFlight primitives', () => {
   it('discards out-of-order responses, aborts superseded/unmounted signals, and isolates local errors under StrictMode', async () => {
     const signals: AbortSignal[] = []
     const observed: string[] = []
@@ -269,7 +269,7 @@ describe('useVersionedAsync & useKeyedSingleFlight primitives (S-B2)', () => {
   })
 })
 
-describe('5 high-frequency panels concurrency migration (S-B2)', () => {
+describe('5 high-frequency panels concurrency migration', () => {
   it('DreamRecoveryTab drops stale out-of-order details, aborts on unmount, and keeps load error local', async () => {
     const reqs: { signal: AbortSignal | null | undefined; d: Deferred<Response> }[] = []
     const store = new CabinetClientStore(async (input, init) => {
@@ -701,9 +701,17 @@ describe('5 high-frequency panels concurrency migration (S-B2)', () => {
 
   it('ActionBoard deduplicates archive clicks per matter, runs distinct matters concurrently, and cancels stale reopen nav', async () => {
     const matterReqs: { action: string; matterId: string; d: Deferred<Response> }[] = []
+    const unarchiveReqs: Deferred<undefined>[] = []
     const opened: string[] = []
     const archiveSession = vi.fn(async () => {})
-    const unarchiveSession = vi.fn(async () => {})
+    const unarchiveSession = vi.fn(async () => {
+      const d = deferred<undefined>()
+      unarchiveReqs.push(d)
+      return d.promise
+    })
+    function useWorkspaces<R>(sel: (snap: { readonly archivedSessionIds?: readonly string[] }) => R): R {
+      return sel({ archivedSessionIds: ['sess-arch'] })
+    }
     const store = new CabinetClientStore(async (input, init) => {
       if (input === 'api/cabinet.matter') {
         const body = parseBody(init) as { action: string; matterId: string }
@@ -715,9 +723,14 @@ describe('5 high-frequency panels concurrency migration (S-B2)', () => {
     })
     await store.refresh()
 
+    let ToastOverlay: React.ComponentType | null = null
     const ctx: ClientContext = {
       root: {},
-      effect: () => () => {},
+      effect: (fn) => { const cleanupFn = fn(); return typeof cleanupFn === 'function' ? cleanupFn : () => {} },
+      slots: {
+        inject: (_slot, factory) => { factory(); return () => {} },
+        register: (_meta, comp) => { ToastOverlay = comp as React.ComponentType; return () => {} },
+      },
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: {
         openSession: (sid) => { opened.push(sid) },
@@ -725,8 +738,13 @@ describe('5 high-frequency panels concurrency migration (S-B2)', () => {
         unarchiveSession,
       },
     }
-    const Board: React.ComponentType<{ readonly wide?: boolean }> = createActionBoard(ctx, store)
-    const view = render(React.createElement(Board, { wide: true }))
+    registerToastOverlay(ctx)
+    const Board = createActionBoard(ctx, store) as React.ComponentType<{
+      readonly wide?: boolean
+      readonly useWorkspaces?: typeof useWorkspaces
+    }>
+    const overlayView = render(ToastOverlay !== null ? React.createElement(ToastOverlay) : null)
+    const view = render(React.createElement(Board, { wide: true, useWorkspaces }))
 
     const arch1 = view.getByTestId('dsha-board-archive-matter-m-done-1')
     const arch2 = view.getByTestId('dsha-board-archive-matter-m-done-2')
@@ -739,16 +757,109 @@ describe('5 high-frequency panels concurrency migration (S-B2)', () => {
       matterReqs[1]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[1], status: 'archived' } }))
       await Promise.resolve()
     })
+    clearCabinetToast()
 
     fireEvent.click(view.getByTestId('dsha-board-arch-toggle'))
+
+    // Cancelling mid-unarchiveSession skips store.reopenMatter, navigation, and toast.
     fireEvent.click(view.getByTestId('dsha-board-item-m-arch-1'))
     fireEvent.click(view.getByTestId('dsha-home-anchor'))
+    expect(unarchiveReqs).toHaveLength(1)
     expect(opened).toEqual(['sess-chief'])
     await act(async () => {
-      matterReqs[2]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'turned' } }))
+      unarchiveReqs[0]?.resolve(undefined)
       await Promise.resolve()
     })
+    expect(matterReqs).toHaveLength(2)
     expect(opened).toEqual(['sess-chief'])
+    expect(document.body.textContent).not.toContain('已恢复办理')
+    await act(async () => { await Promise.resolve() })
+
+    // Superseded reopen resolve must not navigate or emit a toast.
+    fireEvent.click(view.getByTestId('dsha-board-item-m-arch-1'))
+    await act(async () => {
+      unarchiveReqs[1]?.resolve(undefined)
+      await Promise.resolve()
+    })
+    expect(matterReqs).toHaveLength(3)
+    fireEvent.click(view.getByTestId('dsha-home-anchor'))
+    await act(async () => {
+      matterReqs[2]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'archived' } }))
+      await Promise.resolve()
+    })
+    expect(opened).toEqual(['sess-chief', 'sess-chief'])
+    expect(document.body.textContent).not.toContain('已恢复办理')
+    expect(document.body.textContent).not.toContain('Reopened')
     expect(store.getSnapshot().error).toBeUndefined()
+
+    // Superseded reopen rejection must not emit a toast either.
+    await act(async () => { await Promise.resolve() })
+    fireEvent.click(view.getByTestId('dsha-board-item-m-arch-1'))
+    await act(async () => {
+      unarchiveReqs[2]?.resolve(undefined)
+      await Promise.resolve()
+    })
+    expect(matterReqs).toHaveLength(4)
+    fireEvent.click(view.getByTestId('dsha-home-anchor'))
+    await act(async () => {
+      matterReqs[3]?.d.reject(new Error('stale reopen failed'))
+      await Promise.resolve()
+    })
+    expect(document.body.textContent).not.toContain('stale reopen failed')
+    expect(document.body.textContent).not.toContain('已恢复办理')
+
+    // Active (non-superseded) reopen emits the restored toast, proving the overlay assertion is live.
+    await act(async () => { await Promise.resolve() })
+    const openedBeforeActive = opened.length
+    fireEvent.click(view.getByTestId('dsha-board-item-m-arch-1'))
+    await act(async () => {
+      unarchiveReqs[3]?.resolve(undefined)
+      await Promise.resolve()
+    })
+    expect(matterReqs).toHaveLength(5)
+    expect(ToastOverlay).not.toBeNull()
+    await act(async () => {
+      matterReqs[4]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'turned' } }))
+      await Promise.resolve()
+    })
+    await waitFor(() => { expect(opened.length).toBe(openedBeforeActive + 1) })
+    await waitFor(() => { expect(document.body.textContent).toContain('已恢复办理') })
+    clearCabinetToast()
+
+    // Unmounted reopen resolve must not emit a toast or navigate.
+    await act(async () => { await Promise.resolve() })
+    const openedBeforeUnmount = opened.length
+    fireEvent.click(view.getByTestId('dsha-board-item-m-arch-1'))
+    await act(async () => {
+      unarchiveReqs[4]?.resolve(undefined)
+      await Promise.resolve()
+    })
+    expect(matterReqs).toHaveLength(6)
+    view.unmount()
+    await act(async () => {
+      matterReqs[5]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'turned' } }))
+      await Promise.resolve()
+    })
+    expect(opened).toHaveLength(openedBeforeUnmount)
+    expect(document.body.textContent).not.toContain('已恢复办理')
+    expect(document.body.textContent).not.toContain('Reopened')
+
+    // Unmounted reopen rejection (second mount) must not emit a warning toast.
+    const view2 = render(React.createElement(Board, { wide: true, useWorkspaces }))
+    fireEvent.click(view2.getByTestId('dsha-board-arch-toggle'))
+    fireEvent.click(view2.getByTestId('dsha-board-item-m-arch-1'))
+    await act(async () => {
+      unarchiveReqs[5]?.resolve(undefined)
+      await Promise.resolve()
+    })
+    expect(matterReqs).toHaveLength(7)
+    view2.unmount()
+    await act(async () => {
+      matterReqs[6]?.d.reject(new Error('unmounted reopen failed'))
+      await Promise.resolve()
+    })
+    expect(document.body.textContent).not.toContain('unmounted reopen failed')
+    overlayView.unmount()
+    clearCabinetToast()
   })
 })
