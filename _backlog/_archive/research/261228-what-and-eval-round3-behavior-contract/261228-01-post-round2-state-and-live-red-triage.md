@@ -8,8 +8,8 @@ intent: 用一手报告、transcript 与源码判定 live acceptance 红灯的�
 > 快照：`HEAD 6cc8bee`（2026-12-28 22:15 第二轮收口），工作树干净。数据直接取自
 > `runtime/reports/evals/eval-live-2026-12-28T13-43-58-202Z.json` 与其 `.transcripts.jsonl`、
 > `checks/eval/cases/*.yaml`、`checks/eval/lib/grader.ts`、`checks/eval/run.ts` 与源码。
-> 前两轮已做的账见 [第一轮收口卡](../../_archive/settled_issues/261228-what-and-eval-not-how-foundation.md)、
-> [第二轮收口卡](../../_archive/settled_issues/261228-what-and-eval-round2-structural-overhaul.md)，
+> 前两轮已做的账见 [第一轮收口卡](../../settled_issues/261228-what-and-eval-not-how-foundation.md)、
+> [第二轮收口卡](../../settled_issues/261228-what-and-eval-round2-structural-overhaul.md)，
 > 本篇只记本轮新测到的东西。
 
 ## 一、第二轮收口后仍开着的口子（复核数）

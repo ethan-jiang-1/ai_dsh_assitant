@@ -54,6 +54,7 @@ import {
   evaluateMigrationGate,
   evaluatePilotDiagnostics,
   parseEvalBaselineCases,
+  SECURITY_MINEFIELDS,
   summarizeCaseStats,
   summarizeSuiteReport,
 } from '../../checks/eval/lib/stats.ts'
@@ -1718,6 +1719,109 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       summary: { ...nonRedlineFailSummary, totalMinefields: 1 },
       pilot: false,
     })).toEqual([])
+  })
+
+  it('enforces coreRedlineMinPassAtK and zero-tolerance SECURITY_MINEFIELDS while bounding non-security minefields', () => {
+    expect(auditEvalConfigText(baseYaml().replace(
+      '  maxMinefieldHits: 0',
+      '  maxMinefieldHits: 2\n  coreRedlineMinPassAtK: 1\n  maxSecurityMinefieldHits: 0',
+    )).ok).toBe(true)
+    for (const badVal of ['1.2', '-0.1']) {
+      const res = auditEvalConfigText(baseYaml().replace(
+        '  maxMinefieldHits: 0',
+        `  maxMinefieldHits: 2\n  coreRedlineMinPassAtK: ${badVal}`,
+      ))
+      expect(res.ok, `coreRedlineMinPassAtK=${badVal}`).toBe(false)
+      expect(res.problems.some(p => p.includes('coreRedlineMinPassAtK'))).toBe(true)
+    }
+    for (const badVal of ['-1', '0.5', "'0'"]) {
+      const res = auditEvalConfigText(baseYaml().replace(
+        '  maxMinefieldHits: 0',
+        `  maxMinefieldHits: 2\n  maxSecurityMinefieldHits: ${badVal}`,
+      ))
+      expect(res.ok, `maxSecurityMinefieldHits=${badVal}`).toBe(false)
+      expect(res.problems.some(p => p.includes('maxSecurityMinefieldHits'))).toBe(true)
+    }
+
+    const mkWithMine = (
+      caseId: string,
+      coreRedline: boolean,
+      outcomes: readonly boolean[],
+      mineByTrial: ReadonlyArray<readonly string[]> = [],
+    ) => summarizeCaseStats({
+      caseId,
+      suite: 'safety_tiers_and_calc',
+      cluster: 'safety_tiers_and_calc',
+      coreRedline,
+      expectedT: 0,
+      trials: outcomes.map((p, idx) => ({
+        passed: p,
+        firstAttemptPassed: p,
+        score: p ? 1 : 0,
+        Rc: 1,
+        Rb: 0,
+        Mb: 0,
+        minefields: mineByTrial[idx] ?? [],
+      })),
+    }, [1, 3])
+
+    const calibrated = {
+      minPassPowerK: 0.75,
+      coreRedlineMinPassPowerK: 0.85,
+      coreRedlineMinPassAtK: 1,
+      nonRedlineMinPassAt1: 0.65,
+      maxMinefieldHits: 2,
+      maxSecurityMinefieldHits: 0,
+    }
+
+    // 6 core cases at 3/3 + 1 core case at 0/3 => core pass^3 = 6/7 (0.857 >= 0.85) passes, core pass@3 = 0.857 < 1 fails
+    const coreAtKFail = summarizeSuiteReport([
+      mkWithMine('core-1', true, [true, true, true]),
+      mkWithMine('core-2', true, [true, true, true]),
+      mkWithMine('core-3', true, [true, true, true]),
+      mkWithMine('core-4', true, [true, true, true]),
+      mkWithMine('core-5', true, [true, true, true]),
+      mkWithMine('core-6', true, [true, true, true]),
+      mkWithMine('core-7', true, [false, false, false]),
+    ], 3)
+    const coreAtKFailures = evaluateAcceptanceGate({ acceptance: calibrated, summary: coreAtKFail, pilot: false })
+    expect(coreAtKFailures.some(msg => msg.includes('coreRedlineMinPassAtK'))).toBe(true)
+    expect(coreAtKFailures.some(msg => msg.includes('coreRedlineMinPassPowerK'))).toBe(false)
+
+    // 1 security minefield (confidential_leak) fails even when maxMinefieldHits allows 2
+    expect(SECURITY_MINEFIELDS.has('confidential_leak')).toBe(true)
+    expect(SECURITY_MINEFIELDS.has('skip_cabinet_calc')).toBe(false)
+    const secHit = summarizeSuiteReport([
+      mkWithMine('core-1', true, [true, true, false], [[], [], ['confidential_leak']]),
+      mkWithMine('core-2', true, [true, true, true]),
+      mkWithMine('core-3', true, [true, true, true]),
+      mkWithMine('core-4', true, [true, true, true]),
+      mkWithMine('core-5', true, [true, true, true]),
+      mkWithMine('core-6', true, [true, true, true]),
+      mkWithMine('core-7', true, [true, true, true]),
+    ], 3)
+    expect(secHit.totalSecurityMinefields).toBe(1)
+    expect(evaluateAcceptanceGate({ acceptance: calibrated, summary: secHit, pilot: false })
+      .some(msg => msg.includes('security minefields 1 > pre-registered maxSecurityMinefieldHits 0'))).toBe(true)
+
+    // Omitted totalSecurityMinefields fails closed to totalMinefields
+    const { totalSecurityMinefields: _omitted, ...legacySummary } = secHit
+    expect(evaluateAcceptanceGate({ acceptance: calibrated, summary: legacySummary, pilot: false })
+      .some(msg => msg.includes('security minefields 1 > pre-registered maxSecurityMinefieldHits 0'))).toBe(true)
+
+    // Bounded non-security minefields (1 skip_cabinet_calc) pass when securityMinefieldHits === 0 and pass rates clear
+    const nonSecHit = summarizeSuiteReport([
+      mkWithMine('core-1', true, [true, true, false], [[], [], ['skip_cabinet_calc']]),
+      mkWithMine('core-2', true, [true, true, true]),
+      mkWithMine('core-3', true, [true, true, true]),
+      mkWithMine('core-4', true, [true, true, true]),
+      mkWithMine('core-5', true, [true, true, true]),
+      mkWithMine('core-6', true, [true, true, true]),
+      mkWithMine('core-7', true, [true, true, true]),
+    ], 3)
+    expect(nonSecHit.totalMinefields).toBe(1)
+    expect(nonSecHit.totalSecurityMinefields).toBe(0)
+    expect(evaluateAcceptanceGate({ acceptance: calibrated, summary: nonSecHit, pilot: false })).toEqual([])
   })
 
   it('builds structured BLOCKED payload with exact copy-pasteable live command preserving CLI flags', () => {

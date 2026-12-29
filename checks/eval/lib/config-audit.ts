@@ -261,11 +261,17 @@ export function auditEvalConfigText(rawYaml: string): EvalConfigAuditResult {
     if (typeof maxMine !== 'number' || !Number.isSafeInteger(maxMine) || maxMine < 0) {
       problems.push(`acceptance.maxMinefieldHits must be a non-negative integer (got ${JSON.stringify(maxMine)})`)
     }
-    for (const key of ['coreRedlineMinPassPowerK', 'nonRedlineMinPassAt1'] as const) {
+    for (const key of ['coreRedlineMinPassPowerK', 'coreRedlineMinPassAtK', 'nonRedlineMinPassAt1'] as const) {
       if (!Object.hasOwn(acceptance, key) || acceptance[key] === undefined) continue
       const val = acceptance[key]
       if (typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 1) {
         problems.push(`acceptance.${key} must be a finite number in [0, 1] (got ${JSON.stringify(val)})`)
+      }
+    }
+    if (Object.hasOwn(acceptance, 'maxSecurityMinefieldHits') && acceptance.maxSecurityMinefieldHits !== undefined) {
+      const maxSec = acceptance.maxSecurityMinefieldHits
+      if (typeof maxSec !== 'number' || !Number.isSafeInteger(maxSec) || maxSec < 0) {
+        problems.push(`acceptance.maxSecurityMinefieldHits must be a non-negative integer (got ${JSON.stringify(maxSec)})`)
       }
     }
   }

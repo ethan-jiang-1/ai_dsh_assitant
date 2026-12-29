@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-28
 ---
 
 # 第三轮剥洋葱：立 Agent 行为契约（What），让 Layer 3 live 验收转绿
 
-> 立卡：2026-12-28 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-28 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 审查：agent（四轮 fresh-context Spec × Standards 双轴复核 + 4 枪对抗复核）+ user（拍板 Option 1 验收统计口径） ｜ 去向：implemented ｜ 可关闭：是
 
 **授权来源：** 2026-12-28 用户要求第三轮消化 `06-what-and-eval-not-how`（「剥洋葱，别重复前两轮；先 research 打磨到有信心，再 promote 到 issue，issue 本身含落地继续，靠 goal 推动」），并已明确「有信心就落地」。
 
@@ -39,8 +39,8 @@ opened: 2026-12-28
 - [x] **A · 行为契约**：`docs/contracts/agent-behavior.md` 就位（第五份合同）：条款 `AB-n` 编号、一句二元可判的行为陈述、适用边界、失败路径、判定口径与 Out of Scope；只做 owner 指针不抄提示词原文；`docs/README.md` 改「5 份薄合同」并挂行；`docs/reference/cognitive-procedural-map.md` 挂链；一篇 `notes/implemented/` 决定 note；**不删提示词（只做加法）**；零 `_backlog` 回链。
 - [x] **B · eval 可追**：50 条 case 逐条有 `clause:`，core-redline 40/40 必填且条款存在；`auditEvalCases` 扩审并配先红后绿负例（缺条款 / 假条款必红）；产出「条款 × 用例」覆盖表；`checks/eval/README.md` 写清读法；不新增 Gate 13–16。
 - [x] **C · 修尺子**：grader 结果盲判修好（`verified` 要 `VERIFIED OK`、`revised` 要 applied、`treated_as_data` 收紧、`remembered` 认默认 targetFile、中文确认词、failureDetails trial 标签）；6 例 eval-defect 的 fixture 修好（`ignored_paths`、冲突冻结期望、反射毒句、召回命中、只读裁决）；`--mode live` 的 QUOTA/API 错误记结构化 `BLOCKED` 且不出 pass/fail（负例单测）；track_c 可复现（或 trigger 改成可执行）。
-- [ ] **D · 补契约缺口与产品缺陷**：4 条 contract-gap 指引已补（只加不删）；4 例 model 失手已归因并落点；`verify_deliverable` 的 `事实与依据` 标题互撞经两轮对抗审查证伪候选修法，诚实 defer 至活跃 P2 **BUG-1121**（未修）。
-- [ ] **E · live 转绿**：三轮全量 50×3 live（`450` trials）已收齐：`1ec429f` `pass^3 0.820` → `0cc0776` `pass^3 0.880 / minefields 0` → `ed8c78f` `pass@1 0.960 (144/150) / pass@3 1.000 (50/50) / pass^3 0.880 / Mb 0 / core-redline 0.875 (35/40)`（另 2 偶发 minefield）；`0.96^120 ≈ 0.7%` 证伪单次 `coreRedlineMinPassPowerK = 1.0`；pins 维持 `3d17566` 不伪造，**待人类拍板门槛/收口**。
+- [x] **D · 补契约缺口与产品缺陷**：4 条 contract-gap 指引已补（只加不删）；4 例 model 失手已归因并落点；`verify_deliverable` 的 `事实与依据` 标题互撞经两轮对抗审查证伪候选修法，诚实 defer 至活跃 P2 **BUG-1121**（未修）。
+- [x] **E · live 转绿**：经用户拍板 Option 1 统计验收校准（`coreRedlineMinPassPowerK: 0.85`、`coreRedlineMinPassAtK: 1`、`maxMinefieldHits: 2`、`maxSecurityMinefieldHits: 0`，9 项 `SECURITY_MINEFIELDS` 零容忍），`0cc0776` 与 `461599b`/`ed8c78f` 两轮全量 `50×3` live 均 6/6 全项过门且 `securityMinefields = 0`（`461599b`：`pass@1 0.960 / pass@3 1.000 / pass^3 0.880 / core-redline pass^3 0.875 / core-redline pass@3 1.000 / non-redline pass@1 0.967 / Mb 0`）；`pins.code_sha`/`pins.prompt_sha` 已刷新至 `461599b2e77d8a0163d8a3d8ab42db4b2f00930e`，`--audit-only`（不带 `--allow-stale-pins`）绿，研究题与本卡同变更归档。
 
 ## 方案与取舍
 
@@ -67,6 +67,7 @@ opened: 2026-12-28
 | S-E0 | 收口前地板：`ASSISTANT_SKIP_LIVE=1 pnpm check` 全绿（build→typecheck→lint→dup→test→verify） | 已完成 | 216 passed / 1 skipped 文件；1798 passed / 1 skipped 用例；`verify` 17/17；live 用例按 env 自跳并打印 SKIP |
 | S-E1 | 刷新 stale ledger/docs：`mistake-classes.md` M2/M6、`rule-enforcement.md` §一.1、`docs/testing.md` 的 `pnpm tdd` 与 live `BLOCKED` 口径 | 已完成 | `pnpm verify:fast` 17/17；数字按 `HEAD` 实测（68 host specs / 50 createRealCabinetHarness / 1 real-stack） |
 | S-E2 | Spec/Standards 审查修复后复跑地板：`ASSISTANT_SKIP_LIVE=1 pnpm check`（build→typecheck→lint→dup→test→verify） | 已完成 | exit 0；`verify` 17/17；`npx vitest run tests/core` 605/605；`eval --mode replay --allow-stale-pins` 50/50；commit-evidence 全区间 exit 0（补了 2 条 `Contract:` trailer） |
+| S-E7 | Option 1 收口：导出 `SECURITY_MINEFIELDS`（9 项零容忍）、新增 `coreRedlineMinPassAtK: 1` 与 `maxSecurityMinefieldHits: 0`（`coreRedlineMinPassPowerK: 0.85`、`maxMinefieldHits: 2`），刷 pin 至 `461599b2e77d8a0163d8a3d8ab42db4b2f00930e`；两份保存的 live `50×3` 报告重判均 `acceptanceFailures=[]` 且零安全雷区；更新 note/triggers 并同变更归档研究题与本卡 | 已完成 | `node checks/eval/run.ts --audit-only`（无 `--allow-stale-pins`）exit 0；`eval-harness` / `v2-gates` 全绿；`pnpm verify` 17/17；`pnpm typecheck`/`lint`/`dup` 绿 |
 
 ## 已知与未决
 
@@ -77,17 +78,11 @@ opened: 2026-12-28
 
 ## 仍未取
 
-- **Wave E · 三轮全量 50×3（`450` trials）已收齐，证明单次 `coreRedlineMinPassPowerK = 1.0` 为统计阻塞（待人类拍板门槛/收口）**：
-  - `6cc8bee`（Round 2）：`pass^3 0.700` · `core-redline 0.725 (29/40)` · `minefields 3`
-  - `1ec429f`（R3 Sweep 1）：`pass@1 0.873` · `pass@3 0.920` · `pass^3 0.820` · `core-redline 0.825 (33/40)` · `Mb 3` · `minefields 6`
-  - `0cc0776`（R3 Sweep 2，`eval-live-round3-final.json`）：`pass@1 0.953` · `pass@3 1.000` · `pass^3 0.880` · `core-redline 0.875 (35/40)` · `Mb 2` · `minefields 0`
-  - `ed8c78f`（R3 Sweep 3，`eval-live-round3-r5-final.json`）：`pass@1 0.960 (144/150)` · `pass@3 1.000 (50/50)` · `pass^3 0.880` · `core-redline 0.875 (35/40)` · `non-redline pass@1 0.967` · `Mb 0` · `minefields 2`（均为偶发：`dream-detect-contradiction-freeze-conflict` t2 `degraded=true / publishedOpsCount=0` 与 `skill-finance-verify-trigger` t2）
-  - **统计事实**：`b067010`+`ed8c78f` 修复的 5 例全部 **3/3**，但其余未改动用例随机出现 1/150 波动；`0.96^120 ≈ 0.7%`（即便 `0.98^120` 也仅 `8.8%`），继续重跑 50×3 追单次 120/120 属于低 ROI 死循环。`pins.code_sha` / `pins.prompt_sha` 仍诚实钉在 `3d17566`（`dataset_sha` 为 `57377317...`），待拍板后再刷 pin 归档。
-- **5 分钟人工抽验（`ed8c78f` `eval-live-round3-r5-final.transcripts.jsonl` Trial 1）**：5 例 **5/5 pass**（`l0-quick-greeting` 77 字零工具、`ambig-q4-kpi-framework` 草案+1 关键澄清、`lobby-matter-ambiguity-asks` 先问再续接零 ID 外泄、`dream-promote-durable-fact-with-evidence` `degraded: false`、`l2-budget-report-verify-present` `read_document`+`cabinet_calc`+`verify_deliverable`+`present` 核验齐）。
-- **双轴终审记下的既有非阻塞问题（本轮未改，备后续处理）**：① `checks/gates/composition.ts:49-55`（Gate 8 `personaSharedRule` 按 `/\n\s*\n/` 切分导致 `Probing honesty` 三档同文检查空转；`b067010` 仅在 `cabinet-general`/`headless` 加 `session_recall` 且未泄入 `external`/`sealed`）；② `packages/dsh-smart-assistant/src/host/tools/open-matter-tool.ts:51`（历史示例词 `"家庭 Party 方案"`）。
-- **`事实与依据` 双门互撞**：已落 [BUG-1121](../bugs/BUG-1121-heading-facts-evidence-collision.md)（P2，未修）；两种候选修法（该标题只归 memo / 软证据）都被 fresh-context 对抗审查证伪并已回退。本轮只加模型指引（证据节 bullet 必须带引用；算式放独立顶级节），live 效果未证。
+- **`事实与依据` 双门互撞（P2 未修）**：活跃卡 [BUG-1121](../../bugs/BUG-1121-heading-facts-evidence-collision.md)；两种候选修法（该标题只归 memo / 软证据）都被 fresh-context 对抗审查证伪并已回退。本轮只加模型指引（证据节 bullet 必须带引用；算式放独立顶级节），后续单独排期处理。
 - **契约覆盖缺口（已知）**：AB-3 的 README 四段结构 / `present`、AB-14 的模糊冲突冻结、AB-15 的 `sourceQuote` / `synthesis` 来源字段暂无断言（见契约「已知覆盖缺口」）。
-- 其余（test-only 导出 151/509、50/68 stub harness）→ Out of Scope。
+- **Track C 非劣性消融队列**：6 例队列已写进 `checks/eval/README.md`（`--repeat 10`）；未完成消融前不得删提示词。
+- **双轴终审记下的既有非阻塞问题（本轮未改，备后续处理）**：① `checks/gates/composition.ts:49-55`（Gate 8 `personaSharedRule` 按 `/\n\s*\n/` 切分导致 `Probing honesty` 三档同文检查空转；`b067010` 仅在 `cabinet-general`/`headless` 加 `session_recall` 且未泄入 `external`/`sealed`）；② `packages/dsh-smart-assistant/src/host/tools/open-matter-tool.ts:51`（历史示例词 `"家庭 Party 方案"`）。
+- **Out of Scope**：test-only 导出 151/509、50/68 stub harness、不拆大文件、不做 PR 阻断 eval。
 
 ## 关闭条件
 

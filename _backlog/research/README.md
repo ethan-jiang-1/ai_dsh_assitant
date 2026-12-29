@@ -77,7 +77,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261228-what-and-eval-round3-behavior-contract](261228-what-and-eval-round3-behavior-contract/README.md) | 第二轮 live 红灯 15 例 triage：6 eval-defect / 4 contract-gap / 4 model / 1 product-defect，根因是没有 Agent 行为契约 | [261228-what-and-eval-round3-behavior-contract.md](../issues/261228-what-and-eval-round3-behavior-contract.md) | [01](261228-what-and-eval-round3-behavior-contract/261228-01-post-round2-state-and-live-red-triage.md) · [02](261228-what-and-eval-round3-behavior-contract/261228-02-agent-behavior-contract-gap.md) · [03](261228-what-and-eval-round3-behavior-contract/261228-03-eval-truth-defects-and-honest-live.md) · [04](261228-what-and-eval-round3-behavior-contract/261228-04-round3-goal-blueprint.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
