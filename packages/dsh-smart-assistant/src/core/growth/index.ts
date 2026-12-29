@@ -10,14 +10,11 @@ export {
   applyFailureModePatch,
   applyRuleProposalOnDisk,
   applySkillProposalOnDisk,
-  composeSkillMarkdown,
   createGrowthProposalId,
   findSupersededKnowledgeFile,
   isSafeSkillTargetScope,
   lintSkillProposal,
   loadGrowthProposals,
-  MAX_LEARNED_SKILL_LINES,
-  MAX_SKILL_DESCRIPTION_CHARS,
   pruneLearnedSkillOnDisk,
   resolveContainedSkillFilePath,
   resolveSkillProposalRelPath,
@@ -30,10 +27,6 @@ export {
   toGrowthProposalViews,
 } from './proposals.ts'
 export {
-  analyzeActivePruning,
-  analyzeAntiPatternPatches,
-  analyzeCrossMatterEscalation,
-  detectCrossSeatAlignmentIssues,
   exportDesensitizedSkillsBundle,
   extractKnowledgeGapCandidates,
   runSleepSynthesis,
@@ -41,11 +34,9 @@ export {
 export type {
   KnowledgeGapCandidate,
   SleepCorrectionSample,
-  SleepExistingSkill,
 } from './sleep.ts'
 export {
   loadGrowthTelemetry,
-  readGrowthTelemetry,
   recordGrowthHit,
   recordGrowthNegativeFeedback,
   recordKnowledgeGap,

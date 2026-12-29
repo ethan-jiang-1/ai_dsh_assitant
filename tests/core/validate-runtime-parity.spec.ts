@@ -21,7 +21,6 @@ import {
   inspectCabinetWorkspace,
   resolveSeatKnowledgeCollections,
   TOOL_CATALOG,
-  WRITE_TOOLS,
   type CabinetPresetId,
   type KnowledgeCollectionSpec,
   type SeatSpec,
@@ -171,19 +170,20 @@ const NON_FILESYSTEM_MUTATORS: Readonly<Record<string, string>> = {
 
 describe('the catalog write set is complete for mutation-capable natives (BUG-666)', () => {
   it('tags every filesystem-mutating native tool as a write', () => {
+    const writeTools = new Set(TOOL_CATALOG.filter(entry => (entry.tags as readonly string[]).includes('write')).map(entry => entry.name))
     const MUTATOR_RE = /(apply_patch|write|edit|create|delete|move|rename|copy|save)/iu
     const candidates = TOOL_CATALOG
       .filter(entry => entry.layer === 'native-common' || entry.layer === 'native-tier')
       .filter(entry => MUTATOR_RE.test(entry.name))
     const missed = candidates
-      .filter(entry => !WRITE_TOOLS.has(entry.name))
+      .filter(entry => !writeTools.has(entry.name))
       .filter(entry => !Object.hasOwn(NON_FILESYSTEM_MUTATORS, entry.name))
       .map(entry => entry.name)
     expect(missed, 'a filesystem-mutating native tool must carry the `write` tag so the read-only capability fence sees it').toEqual([])
     // The baseline cannot rot into a blanket exemption for a tool that no longer exists.
     expect(candidates.filter(entry => Object.hasOwn(NON_FILESYSTEM_MUTATORS, entry.name)).map(entry => entry.name).sort())
       .toEqual(Object.keys(NON_FILESYSTEM_MUTATORS).sort())
-    expect(WRITE_TOOLS.has('apply_patch')).toBe(true)
+    expect(writeTools.has('apply_patch')).toBe(true)
   })
 
   it('blocks apply_patch on a read-only seat', () => {

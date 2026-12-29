@@ -16,7 +16,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { normalizedToolSchemas } from '@deepseek-ai/dsh-session-snapshot'
-import { BASE_EFFECTIVE_TOOLS_ALL_TIERS, effectiveToolSetForSeat } from 'cabinet-core'
+import { TOOL_CATALOG, effectiveToolSetForSeat } from 'cabinet-core'
 import {
   createRealCabinetHarness,
   serializeRawSessionLog,
@@ -41,8 +41,9 @@ const AGENT_TEAM_TOOLS = [
 
 describe('declared seat tools cover the observed surface (BUG-669)', () => {
   it('declares every agent-team tool as baseline-effective (they are mounted in every preset)', () => {
+    const baseline = TOOL_CATALOG.filter(t => t.baselineEffective).map(t => t.name)
     for (const name of AGENT_TEAM_TOOLS) {
-      expect(BASE_EFFECTIVE_TOOLS_ALL_TIERS, name).toContain(name)
+      expect(baseline, name).toContain(name)
     }
   })
 

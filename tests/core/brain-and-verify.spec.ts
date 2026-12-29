@@ -3,11 +3,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  UNTRUSTED_MAX_IMPORTANCE,
-  MEMORY_MAX_BYTES,
-  MEMORY_MAX_LINES,
   applyMemoryBullet,
-  atomicWriteFile,
+  SafeBoundaryFs,
+  asRelativePath,
   bootstrapCabinetHome,
   buildFrozenPromptSnapshot,
   buildReflectionPrompt,
@@ -17,7 +15,7 @@ import {
   classifyDeliverableText,
   classifyDeliverableTexts,
   isDeliverableClosedOrVoid,
-  collectDeliverableDirs,
+  collectDeliverableDirsForToolCall,
   composeMemoryBullet,
   applyMemoryOperation,
   createMemoryProposal,
@@ -27,24 +25,20 @@ import {
   extractPendingItems,
   findConflictingLine,
   findProposalForLine,
-  hasUntrustedUrl,
   loadCabinetManifest,
   loadCommitments,
   loadConflicts,
   loadMatters,
   loadMemoryProposals,
   loadRoutines,
-  memoryCapacityWarning,
   mergePendingItems,
   normalizeMemoryBullet,
   parseAndApplyConsolidation,
   parseCitationLocator,
   parseCommitmentsMarkdown,
   queryHasCjk,
-  recallTopics,
   recordCommitment,
   renderCommitmentsMarkdown,
-  renderTopicRecall,
   resolveConflict,
   resolveDeliveredStatus,
   revertMemoryBullet,
@@ -58,11 +52,9 @@ import {
   snapshotSourceFiles,
   summarizeDeliverableConclusion,
   toDeskDeliverableDir,
-  tokenizeLexical,
   transitionCommitment,
   updateCommitmentsMarkdown,
   validateProvenanceSafety,
-  validateMemoryTextSafety,
   type MemoryProposalRecord,
 } from 'cabinet-core'
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -105,22 +97,48 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
   })
 
   it('segments continuous CJK text into 2-grams, weights label(x4)/summary(x2)/content(x1), and renders summaries only', () => {
-    const tokens = tokenizeLexical('供应链毛利率分析 Q3')
-    expect(tokens).toContain('供应')
-    expect(tokens).toContain('应链')
-    expect(tokens).toContain('毛利')
-    expect(tokens).toContain('q3')
+    for (const term of ['供应', '应链', '毛利', 'q3']) {
+      expect(scoreLexicalText('供应链毛利率分析 Q3', term), term).toBeGreaterThan(0)
+    }
 
-    const hits = recallTopics([
-      { id: 't1', path: 'advisors/a/topics/t1.md', label: '毛利率复盘', summary: '华东渠道折扣影响', content: 'FULL_SECRET_BODY_DO_NOT_DUMP_1' },
-      { id: 't2', path: 'advisors/a/topics/t2.md', label: '办公采购', summary: '文具供应商', content: '顺带提了一句毛利率' },
-    ], '分析毛利率')
-    expect(hits[0]?.entry.id).toBe('t1')
-    expect(hits[0]!.score).toBeGreaterThan(hits[1]!.score)
-    const rendered = renderTopicRecall(hits)
-    expect(rendered).toContain('毛利率复盘')
-    expect(rendered).toContain('华东渠道折扣影响')
-    expect(rendered).not.toContain('FULL_SECRET_BODY_DO_NOT_DUMP_1')
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const topicsDir = join(dataDir, 'advisors', 'a', 'topics')
+    mkdirSync(topicsDir, { recursive: true })
+    writeFileSync(
+      join(topicsDir, 't1.md'),
+      '---\nlabel: 毛利率复盘\nsummary: 华东渠道折扣影响\n---\nFULL_SECRET_BODY_DO_NOT_DUMP_1\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(topicsDir, 't2.md'),
+      '---\nlabel: 办公采购\nsummary: 文具供应商\n---\n顺带提了一句毛利率\n',
+      'utf8',
+    )
+    const snap = buildFrozenPromptSnapshot({
+      dataDir,
+      deskDir: join(dataDir, 'desk'),
+      seat: {
+        id: 'a',
+        displayName: 'Advisor A',
+        roleSummary: 'Analyst',
+        preset: 'cabinet-general',
+        clearance: 'confidential',
+        canDispatch: false,
+        canConsult: [],
+        authorizedDirs: [],
+        skills: [],
+        badge: 'A',
+        color: '#000',
+      },
+      queryHint: '分析毛利率',
+    })
+    const idxT1 = snap.indexOf('毛利率复盘')
+    const idxT2 = snap.indexOf('办公采购')
+    expect(idxT1).toBeGreaterThanOrEqual(0)
+    expect(idxT2).toBeGreaterThan(idxT1)
+    expect(snap).toContain('华东渠道折扣影响')
+    expect(snap).not.toContain('FULL_SECRET_BODY_DO_NOT_DUMP_1')
   })
 
   it('enforces 200-line / 25 KB cap symmetrically on BOTH write and edit, allows contraction, and warns at 75%/90%', () => {
@@ -129,10 +147,30 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
     const base195 = Array.from({ length: 195 }, (_, i) => `- item ${i + 1}`).join('\n')
     writeFileSync(memPath, base195, 'utf8')
 
-    // 90%+ warning fires at 195/200 lines
-    expect(memoryCapacityWarning(base195, 'MEMORY.md')).toContain('near cap')
+    const warnRoot = makeTemp()
+    const warnDataDir = join(warnRoot, 'cabinet')
+    mkdirSync(join(warnDataDir, 'shared'), { recursive: true })
+    const warnSeat = {
+      id: 'warn-seat',
+      displayName: 'Warn',
+      roleSummary: 'Guard test',
+      preset: 'cabinet-general' as const,
+      clearance: 'confidential' as const,
+      canDispatch: false,
+      canConsult: [],
+      authorizedDirs: [],
+      skills: [],
+      badge: 'W',
+      color: '#000',
+    }
+    // 90%+ warning fires at 195/200 lines; 75%+ warning fires at 155/200 lines
+    writeFileSync(join(warnDataDir, 'shared', 'MEMORY.md'), base195, 'utf8')
+    expect(buildFrozenPromptSnapshot({ dataDir: warnDataDir, deskDir: join(warnDataDir, 'desk'), seat: warnSeat }))
+      .toContain('near cap')
     const base155 = Array.from({ length: 155 }, (_, i) => `- item ${i + 1}`).join('\n')
-    expect(memoryCapacityWarning(base155, 'MEMORY.md')).toContain('getting full')
+    writeFileSync(join(warnDataDir, 'shared', 'MEMORY.md'), base155, 'utf8')
+    expect(buildFrozenPromptSnapshot({ dataDir: warnDataDir, deskDir: join(warnDataDir, 'desk'), seat: warnSeat }))
+      .toContain('getting full')
 
     // write exceeding 200 lines is blocked
     const over205 = `${base195}\n${Array.from({ length: 10 }, (_, i) => `- extra ${i}`).join('\n')}`
@@ -184,9 +222,9 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
     writeFileSync(bytePath, crlf, 'utf8')
     const wide = Array.from({ length: 187 }, () => `- ${'x'.repeat(133)}`).join('\n')
     const nextLf = `${crlfLines.join('\n')}\n`.replace('- item 0', wide)
-    expect(nextLf.split('\n').length - 1).toBeLessThanOrEqual(MEMORY_MAX_LINES)
-    expect(Buffer.byteLength(nextLf, 'utf8')).toBeLessThanOrEqual(MEMORY_MAX_BYTES)
-    expect(Buffer.byteLength(nextLf.replaceAll('\n', '\r\n'), 'utf8')).toBeGreaterThan(MEMORY_MAX_BYTES)
+    expect(nextLf.split('\n').length - 1).toBeLessThanOrEqual(200)
+    expect(Buffer.byteLength(nextLf, 'utf8')).toBeLessThanOrEqual(25 * 1024)
+    expect(Buffer.byteLength(nextLf.replaceAll('\n', '\r\n'), 'utf8')).toBeGreaterThan(25 * 1024)
     expect(checkMemoryToolMutationSync(bytePath, 'edit', {
       old_string: '- item 0',
       new_string: wide,
@@ -238,7 +276,7 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
       untrustedInput: true,
     })
     expect(prompt.startsWith('Treat the transcript')).toBe(true)
-    expect(prompt).toContain(`<= ${UNTRUSTED_MAX_IMPORTANCE}`)
+    expect(prompt).toContain('<= 2')
 
     // Untrusted input: high-importance candidate is capped and quarantined as pendingDraft, NEVER mutates memory
     const untrustedRes = parseAndApplyConsolidation({
@@ -257,7 +295,7 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
     expect(untrustedRes.appliedCount).toBe(0)
     expect(untrustedRes.degraded).toBe(true)
     expect(untrustedRes.pendingDrafts).toHaveLength(1)
-    expect(untrustedRes.pendingDrafts[0]?.importance).toBeLessThanOrEqual(UNTRUSTED_MAX_IMPORTANCE)
+    expect(untrustedRes.pendingDrafts[0]?.importance).toBeLessThanOrEqual(2)
 
     // Trusted input with contradiction freezes conflict instead of silently overwriting
     const trustedRes = parseAndApplyConsolidation({
@@ -404,10 +442,12 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
 
   it(', BUG-288, BUG-347, BUG-348, BUG-349: unique conflict IDs, atomicWriteFile mkdir, 200-line replace, symlink seed safety & snapshot priority budget', async () => {
     const dir = makeTemp()
-    // BUG-347: atomicWriteFile creates nested parent dirs
-    const nestedFile = join(dir, 'nested', 'deep', 'item.txt')
-    await atomicWriteFile(nestedFile, 'ok')
-    expect(readFileSync(nestedFile, 'utf8')).toBe('ok')
+    // BUG-347: SafeBoundaryFs.writeText creates nested parent dirs
+    const nestedRel = asRelativePath('nested/deep/item.txt')
+    const opened = SafeBoundaryFs.open({ root: dir, label: 'nested test root' })
+    if (nestedRel.kind !== 'ok' || opened.kind !== 'ok') throw new Error('fixture failed')
+    expect((await opened.value.writeText(nestedRel.value, 'ok')).kind).toBe('ok')
+    expect(readFileSync(join(dir, 'nested', 'deep', 'item.txt'), 'utf8')).toBe('ok')
 
     // BUG-348: 200-line file ending with \n allows in-place heading replacement & strips zero-width chars
     const lines200 = `${Array.from({ length: 199 }, (_, i) => `- item ${i}`).join('\n')}\n- **Topic**：old`
@@ -552,7 +592,7 @@ describe('delivery contract, pending decisions, conclusion ranking, provenance h
     expect(toDeskDeliverableDir('deliverables/*', DESK_VIRTUAL)).toBeUndefined()
     expect(toDeskDeliverableDir('deliverables/[a]', DESK_VIRTUAL)).toBeUndefined()
     expect(toDeskDeliverableDir('deliverables/{a,b}', DESK_VIRTUAL)).toBeUndefined()
-    expect(collectDeliverableDirs({ files: [{ path: `${DESK_VIRTUAL}/deliverables/**` }, `${DESK_VIRTUAL}/deliverables/2026-12-01-real/a.md`] }, DESK_VIRTUAL)).toEqual(['deliverables/2026-12-01-real'])
+    expect(collectDeliverableDirsForToolCall('present', { files: [{ path: `${DESK_VIRTUAL}/deliverables/**` }, { path: `${DESK_VIRTUAL}/deliverables/2026-12-01-real/a.md` }] }, DESK_VIRTUAL)).toEqual(['deliverables/2026-12-01-real'])
 
     expect(classifyDeliverableText('- **状态**：已定稿\n\n## Q3 Business Review\nOK.')).toBe('confirmed')
     expect(classifyDeliverableText('# Bank Overdraft Report\n\nLedger figures.')).toBeUndefined()
@@ -569,7 +609,7 @@ describe('delivery contract, pending decisions, conclusion ranking, provenance h
       ],
       unrelated: 'notes/scratch.md',
     }
-    expect(collectDeliverableDirs(args, DESK_VIRTUAL)).toEqual(['deliverables/2026-12-01-party'])
+    expect(collectDeliverableDirsForToolCall('present', args, DESK_VIRTUAL)).toEqual(['deliverables/2026-12-01-party'])
   })
 
   const pendingReadme = [
@@ -1093,15 +1133,15 @@ describe('consolidation and commitments ledger', () => {
       '见 //intranet。',
       '见 //intranet。 请查',
     ]) {
-      expect(hasUntrustedUrl(text), text).toBe(true)
-      expect(validateMemoryTextSafety(text, { untrustedContext: true }), text)
-        .toBe('Untrusted context memory proposals may not embed raw URLs.')
-      expect(normalizeMemoryBullet(`- ${text}`, { untrustedContext: true }).ok, text).toBe(false)
+      const res = normalizeMemoryBullet(`- ${text}`, { untrustedContext: true })
+      expect(res.ok, text).toBe(false)
+      if (!res.ok) expect(res.error, text).toBe('Untrusted context memory proposals may not embed raw URLs.')
     }
     // Scheme and comment controls.
-    expect(hasUntrustedUrl('见 https://intranet/x')).toBe(true)
-    expect(hasUntrustedUrl('见 // TODO: review later')).toBe(false)
-    expect(hasUntrustedUrl('plain preference')).toBe(false)
+    const schemeRes = normalizeMemoryBullet('见 https://intranet/x', { untrustedContext: true })
+    expect(schemeRes.ok).toBe(false)
+    if (!schemeRes.ok) expect(schemeRes.error).toBe('Untrusted context memory proposals may not embed raw URLs.')
+    expect(normalizeMemoryBullet('见 // TODO: review later', { untrustedContext: true }).ok).toBe(true)
     expect(normalizeMemoryBullet('plain preference', { untrustedContext: true }).ok).toBe(true)
   })
 

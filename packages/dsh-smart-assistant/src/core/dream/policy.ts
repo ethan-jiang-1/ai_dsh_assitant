@@ -7,11 +7,11 @@
 import { createHash } from 'node:crypto'
 import { MEMORY_MAX_LINES, MEMORY_WARN_SOFT_RATIO, measureMemory } from '../brain/memory-guard.ts'
 import type { SleepExistingSkill } from '../growth/sleep.ts'
+import type { MemoryFileBudgetStatus } from '../internal-types.ts'
 import type {
   DreamTriggerKind,
   GrowthTelemetryStore,
   MemoryBudgetReport,
-  MemoryFileBudgetStatus,
   MemoryProposalRecord,
 } from '../types.ts'
 import {

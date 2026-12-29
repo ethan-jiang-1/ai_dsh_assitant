@@ -9,14 +9,10 @@
 import { join } from 'node:path'
 import { atomicWriteFileSync } from '../core/safety/index.ts'
 import { DISPATCH_SPILLOVER_INLINE_CHARS, formatBoundedDispatchReply, wrapUntrustedExternalContent } from '../core/ifc/index.ts'
-import type { CabinetPresetId, DispatchRecord } from '../core/types.ts'
+import type { PendingSettlementEntry } from '../core/roster/index.ts'
+import type { DispatchRecord } from '../core/types.ts'
 
-export interface PendingSettlement {
-  readonly record: DispatchRecord
-  readonly reply: string
-  readonly preset?: CabinetPresetId
-  readonly decisionOutcome?: 'approved' | 'rejected' | 'answered'
-}
+export type PendingSettlement = PendingSettlementEntry
 
 export interface ComposedSettlementWakeup {
   readonly deliveredBatch: readonly PendingSettlement[]

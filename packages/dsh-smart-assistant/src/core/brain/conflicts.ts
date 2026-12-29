@@ -12,10 +12,12 @@ import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { assertLedgerWritableOrQuarantine, openExistingBoundaryOrAbsent } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
-import type { ConflictResolution, MemoryConflict } from '../types.ts'
+import type { ConflictResolution } from '../internal-types.ts'
+import type { MemoryConflict } from '../types.ts'
 import { applyMemoryBullet, revertMemoryBullet } from './proposals.ts'
 
-export type { ConflictResolution, MemoryConflict } from '../types.ts'
+export type { ConflictResolution } from '../internal-types.ts'
+export type { MemoryConflict } from '../types.ts'
 
 export const CONFLICTS_REL_PATH = 'shared/conflicts.json'
 

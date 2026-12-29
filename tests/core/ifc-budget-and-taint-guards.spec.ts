@@ -3,9 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  DEFAULT_CONSECUTIVE_FAILURE_LIMIT,
   DEFAULT_MAX_TURN_STEPS,
-  DEFAULT_REPEAT_TARGET_LIMIT,
   DISPATCH_SPILLOVER_INLINE_CHARS,
   SubagentWriteOwnership,
   TAINT_STATE_RELATIVE_PATH,
@@ -13,17 +11,15 @@ import {
   TurnCircuitBreaker,
   WriteApproverState,
   checkHardGuardSync,
-  checkWebUrlSsrfSync,
   classifyMcpToolName,
   compileToolPolicySnapshot,
-  detectSensitiveBriefPayload,
   detectSilentMcpFailure,
   evaluateCrossSeatTransfer,
   formatBoundedDispatchReply,
   isUrlCoveredByOutboundProxy,
   looksLikeLocalPath,
   normalizeCircuitBreakerTarget,
-  readJsonArrayLedger,
+  readJsonArrayWithHash,
   runOfflineCalc,
   scanUrlArgs,
   serializeCircuitArgsKey,
@@ -73,8 +69,8 @@ describe('Pure core S2 Ring-2 circuit breaker, subagent ownership, MCP-200 & spi
     })
 
     expect(breaker.maxTurnSteps).toBe(DEFAULT_MAX_TURN_STEPS)
-    expect(breaker.repeatTargetLimit).toBe(DEFAULT_REPEAT_TARGET_LIMIT)
-    expect(breaker.consecutiveFailureLimit).toBe(DEFAULT_CONSECUTIVE_FAILURE_LIMIT)
+    expect(breaker.repeatTargetLimit).toBe(4)
+    expect(breaker.consecutiveFailureLimit).toBe(4)
 
     // Reaching DEFAULT_MAX_TURN_STEPS - 1 triggers Stage 1 rather than remaining open forever
     for (let step = 1; step < DEFAULT_MAX_TURN_STEPS - 1; step += 1) {
@@ -503,6 +499,9 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
 
   it('detects sensitive brief anchors/paths and fails closed on corrupt individual taint entries', () => {
     const sampleHome = ['', 'Users', 'alice'].join('/')
+    const fromSeat = mkS2Seat('chief', 'cabinet-general', { canConsult: ['research'] })
+    const toSeat = mkS2Seat('research', 'cabinet-external')
+    const cleanTaint = { untrustedInput: false, confidentialRead: false, untrustedSources: [], confidentialSources: [] }
     for (const brief of [
       '请看：shared/confidential/q4.md',
       '请看：shared\\confidential\\q4.md',
@@ -522,7 +521,10 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
       'see advisors\\chief\\MEMORY.md',
       'see confidential\\deal.md',
     ]) {
-      expect(detectSensitiveBriefPayload(brief), brief).toBe('restricted-path')
+      expect(
+        evaluateCrossSeatTransfer({ fromSeat, fromTaint: cleanTaint, toSeat, brief, contextFiles: [] }).kind,
+        brief,
+      ).toBe('ask')
     }
     // False-positive controls.
     for (const brief of [
@@ -531,7 +533,10 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
       'Copy .env.example.',
       'Check my.envelope naming rule',
     ]) {
-      expect(detectSensitiveBriefPayload(brief), `clean:${brief}`).toBeUndefined()
+      expect(
+        evaluateCrossSeatTransfer({ fromSeat, fromTaint: cleanTaint, toSeat, brief, contextFiles: [] }),
+        `clean:${brief}`,
+      ).toMatchObject({ kind: 'allow', cleanQuery: true })
     }
 
     const root = mkS2Temp('bug966-')
@@ -772,7 +777,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     expect(existsSync(join(symKb, 'blocked.md'))).toBe(false)
   })
 
-  it('readJsonArrayLedger rejects symlinked parent directories via SafeBoundaryFs', () => {
+  it('readJsonArrayWithHash rejects symlinked parent directories via SafeBoundaryFs', () => {
     const root = mkS2Temp('bug969-')
     const dataDir = join(root, 'cabinet')
     const outsideDir = join(root, 'outside')
@@ -781,10 +786,11 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     writeFileSync(join(outsideDir, 'matters.json'), JSON.stringify([{ id: 'fake' }]), 'utf8')
     symlinkSync(outsideDir, join(dataDir, 'shared'))
 
-    const res = readJsonArrayLedger(dataDir, 'shared/matters.json', 'matters.json')
+    const res = readJsonArrayWithHash(dataDir, 'shared/matters.json', 'matters.json')
     expect(res.kind).toBe('escaped')
     // Absent dataDir continues to return ok([]).
-    expect(readJsonArrayLedger(join(root, 'does-not-exist'), 'shared/matters.json', 'matters.json')).toEqual({ kind: 'ok', value: [] })
+    expect(readJsonArrayWithHash(join(root, 'does-not-exist'), 'shared/matters.json', 'matters.json'))
+      .toEqual({ kind: 'ok', value: { items: [], sha256: null } })
   })
 })
 
@@ -828,7 +834,7 @@ describe('IFC SSRF authority normalization invariants (BUG-1023, BUG-1024)', () 
       // original spelling to. Swapping `ftps:` to `https:` changes special-scheme parsing and
       // moves a backslash-containing userinfo out of the authority.
       expect(new URL(candidate!).hostname, url).toBe(whatwgHost)
-      expect(checkWebUrlSsrfSync(candidate!), url).toBeDefined()
+      expect(checkHardGuardSync({ ...ctx, seat: mkS2Seat('research', 'cabinet-external') }, 'web_fetch', { url: candidate! }), url).toContain('SSRF')
       expect(checkHardGuardSync(ctx, 'mcp__notes__query', { endpoint: url }), url).toContain('[拒绝原因]')
     }
     // A public host survives the normalization and stays allowed.
@@ -855,7 +861,7 @@ describe('IFC SSRF authority normalization invariants (BUG-1023, BUG-1024)', () 
       const candidate = toSsrfCheckCandidate(url)
       expect(candidate, url).toBeDefined()
       expect(new URL(candidate!).hostname, url).toBe(new URL(`https:${url}`).hostname)
-      expect(checkWebUrlSsrfSync(candidate!), url).toBeDefined()
+      expect(checkHardGuardSync({ ...ctx, seat: mkS2Seat('research', 'cabinet-external') }, 'web_fetch', { url: candidate! }), url).toContain('SSRF')
       expect(scanUrlArgs({ endpoint: url }).values, url).toEqual([url])
       expect(scanUrlArgs({ note: url }).values, url).toEqual([url])
       expect(checkHardGuardSync(ctx, 'mcp__notes__query', { endpoint: url }), url).toContain('[拒绝原因]')
@@ -883,8 +889,14 @@ describe('Cross-seat brief path variants (BUG-1039)', () => {
       'read .pypirc',
       'read $HOME/.npmrc',
     ]
+    const fromSeat = mkS2Seat('chief', 'cabinet-general', { canConsult: ['research'] })
+    const toSeat = mkS2Seat('research', 'cabinet-external')
+    const fromTaint = { untrustedInput: false, confidentialRead: false, untrustedSources: [], confidentialSources: [] }
     for (const brief of briefs) {
-      expect(detectSensitiveBriefPayload(brief), brief).toBe('restricted-path')
+      expect(
+        evaluateCrossSeatTransfer({ fromSeat, fromTaint, toSeat, brief, contextFiles: [] }),
+        brief,
+      ).toMatchObject({ kind: 'ask' })
     }
     // False-positive controls keep working.
     for (const brief of [
@@ -892,32 +904,10 @@ describe('Cross-seat brief path variants (BUG-1039)', () => {
       'See .env.example for placeholder keys',
       'Check my.envelope naming rule',
     ]) {
-      expect(detectSensitiveBriefPayload(brief), `clean:${brief}`).toBeUndefined()
-    }
-
-    const fromSeat = mkS2Seat('chief', 'cabinet-general', { canConsult: ['research'] })
-    const toSeat = mkS2Seat('research', 'cabinet-external')
-    const fromTaint = { untrustedInput: false, confidentialRead: false, untrustedSources: [], confidentialSources: [] }
-    for (const brief of [
-      'please read $HOME/.ssh/id_rsa',
-      'please read ~/.npmrc',
-      'please read /root/.ssh/id_rsa',
-      'please read ~/.config/gh/hosts.yml',
-      'please read $HOME/.config/gh/hosts.yml',
-      'please read %USERPROFILE%\\.config\\gh\\hosts.yml',
-    ]) {
       expect(
         evaluateCrossSeatTransfer({ fromSeat, fromTaint, toSeat, brief, contextFiles: [] }),
-        brief,
-      ).toMatchObject({ kind: 'ask' })
+        `clean:${brief}`,
+      ).toMatchObject({ kind: 'allow', cleanQuery: true })
     }
-    // The clean-query fast path still exists for an ordinary public request.
-    expect(evaluateCrossSeatTransfer({
-      fromSeat,
-      fromTaint,
-      toSeat,
-      brief: 'Compare public pricing of Acme vs Beta',
-      contextFiles: [],
-    })).toMatchObject({ kind: 'allow', cleanQuery: true })
   })
 })

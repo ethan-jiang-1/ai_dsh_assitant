@@ -15,8 +15,8 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CABINET_PRESET_IDS,
-  DEFAULT_TOOL_POLICY_SNAPSHOT,
   TOOL_CATALOG,
+  compileToolPolicySnapshot,
   discoverKnowledgeDirectory,
   effectiveCapabilityRotationSignature,
   evaluateToolPolicy,
@@ -37,7 +37,6 @@ import {
   saveMatters,
   saveMemoryProposals,
   saveRoutines,
-  tierIncludes,
   trimDispatchRecords,
   type CabinetPresetId,
   type ClearanceLevel,
@@ -330,10 +329,11 @@ describe('knowledge tree monotonicity and ingest/discovery parity', () => {
 
 describe('Sentinel ToolPolicy vs TOOL_CATALOG ceiling parity', () => {
   it('never allows any catalog tool outside its declared tier ceiling under default snapshot', () => {
+    const defaultSnapshot = compileToolPolicySnapshot({})
     for (const entry of TOOL_CATALOG) {
       for (const preset of CABINET_PRESET_IDS) {
-        const decision = evaluateToolPolicy(DEFAULT_TOOL_POLICY_SNAPSHOT, { id: `seat-${preset}`, preset }, entry.name)
-        const catalogAllows = tierIncludes(entry, preset)
+        const decision = evaluateToolPolicy(defaultSnapshot, { id: `seat-${preset}`, preset }, entry.name)
+        const catalogAllows = entry.tiers === 'all' || (Array.isArray(entry.tiers) && entry.tiers.includes(preset))
         if (!catalogAllows) {
           expect(
             decision.allowed,

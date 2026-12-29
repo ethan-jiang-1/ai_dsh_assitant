@@ -8,7 +8,7 @@ import { bindLocaleSource, currentProductLang, fmtErr, resolveProductLang, tr } 
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
 import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/contract/markdown-safe'
 import { maskMultilineInlineCodeSpans, scanMarkdownFenceLines } from '../../packages/dsh-smart-assistant/src/client/contract/markdown-fence'
-import { maskMultilineInlineCodeSpans as hostMaskMultilineInlineCodeSpans, scanMarkdownLines } from '../../packages/dsh-smart-assistant/src/core/index.ts'
+import { scanMarkdownLines } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { parseMemoryItems, updateMemoryLine } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
 import {
   buildReaderViewProps,
@@ -559,8 +559,13 @@ describe('reader markdown projection parity', () => {
     const parsedCode = parseDeliverableSections(multilineCode)
     expect(parsedCode.facts[0]?.text).toContain('<!--')
     expect(parsedCode.facts[0]?.text).toContain('hidden')
-    expect(maskMultilineInlineCodeSpans(multilineCode.split('\n')))
-      .toEqual(hostMaskMultilineInlineCodeSpans(multilineCode.split('\n')))
+    expect(maskMultilineInlineCodeSpans(multilineCode.split('\n'))).toEqual([
+      '## 事实',
+      '- 例子      ',
+      '        ',
+      '       结束',
+      '',
+    ])
   })
 
   it('strips HTML comments from extracted reader facts but leaves inline-code and fenced comments alone', () => {

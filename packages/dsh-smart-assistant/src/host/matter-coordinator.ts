@@ -12,11 +12,37 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SafeBoundaryFs, asRelativePath, describeFailure, ensureWorkspaceDirectory, openExistingBoundaryOrAbsent, readJsonArrayWithHash, writeJsonCas } from '../core/safety/index.ts'
-import { classifyDeliverableTexts, collectDeliverableDirsForToolCall, extractPendingItems, isActionablePendingLine, isDeliverableClosedOrVoid, isMatterWithinContinuationWindow, isSubstantiveSummary, MAX_MATTERS, MATTERS_RELATIVE_PATH, mergePendingItems, findMatterById, isActiveMatter, loadMatters, parseMattersArray, resolveDeliveredStatus, resolvePrimarySeat, summarizeDeliverableConclusion, summarizeMatterReply, trimMatterRecords, upsertMatter } from '../core/roster/index.ts'
+import {
+  MAX_MATTERS,
+  MATTERS_RELATIVE_PATH,
+  applyAnswerPendingRollback,
+  applyRollbackSpecialistChild,
+  classifyDeliverableTexts,
+  collectDeliverableDirsForToolCall,
+  computeArchiveMatterTransition,
+  computeMatterReconcileTransition,
+  computeMatterSyncFromDispatch,
+  computeMatterTurnEnd,
+  computeReopenMatterTransition,
+  findMatterById,
+  isActiveMatter,
+  isDeliverableClosedOrVoid,
+  isMatterWithinContinuationWindow,
+  loadMatters,
+  normalizeMatterTitleKey,
+  parseMattersArray,
+  planAnswerMatterPendingItems,
+  planOpenMatterGate,
+  planWorkspaceArchiveSync,
+  resolvePrimarySeat,
+  summarizeMatterReply,
+  trimMatterRecords,
+  upsertMatter,
+} from '../core/roster/index.ts'
 import { ensureDeskBoundaryMarker } from '../core/brain/index.ts'
 import { resolveCanonicalSync } from '../core/ifc/index.ts'
 import { readDeliverableBundle } from '../core/verify/index.ts'
-import type { DeliverableContractState, DispatchRecord, MatterPendingItem, MatterRecord, MatterStatus, SeatSpec } from '../core/types.ts'
+import type { DeliverableContractState, DispatchRecord, MatterRecord, MatterStatus, SeatSpec } from '../core/types.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import { recordHostDeliverableProvenance } from './host-fs-gateway.ts'
 import { getOptionalCtxService, type SubsystemLogger } from './observability.ts'
@@ -48,15 +74,6 @@ export function hasActiveProjectionQuestion(projections: unknown, session: unkno
   const view = snapshot?.values?.userQuestions as { readonly active?: readonly unknown[] } | undefined
   const active = view?.active
   return Array.isArray(active) && active.length > 0
-}
-
-function sameMatterState(a: MatterRecord, b: MatterRecord): boolean {
-  return a.status === b.status
-    && a.summary === b.summary
-    && (a.pendingQuestion === true) === (b.pendingQuestion === true)
-    && a.deliverableState === b.deliverableState
-    && JSON.stringify(a.deliverableDirs) === JSON.stringify(b.deliverableDirs)
-    && JSON.stringify(a.pendingItems ?? []) === JSON.stringify(b.pendingItems ?? [])
 }
 
 export interface MatterCoordinatorDeps {
@@ -104,13 +121,6 @@ export interface OpenMatterGateDecision {
   readonly candidates: readonly OpenMatterCandidate[]
 }
 
-const OPEN_MATTER_CANDIDATE_LIMIT = 15
-
-function normalizeMatterTitle(value: string): string {
-  return value.trim().replace(/\s+/gu, ' ').toLowerCase()
-}
-
-
 export class MatterCoordinator {
   private readonly ctx: Context
   private readonly log: SubsystemLogger
@@ -130,7 +140,7 @@ export class MatterCoordinator {
   private readonly pendingAnswerInFlight = new Set<string>()
   /** Matters created by this tool during the current turn, keyed by the origin session. */
   private readonly turnSiblings = new Map<string, Set<string>>()
-  private prevArchivedSids: Set<string>
+  private prevArchivedSids: ReadonlySet<string>
   private readonly pendingArchiveConsolidations = new Set<Promise<void>>()
 
   constructor(deps: MatterCoordinatorDeps) {
@@ -174,21 +184,21 @@ export class MatterCoordinator {
 
   private async syncWorkspaceArchiveDomain(providedArchived?: readonly unknown[]): Promise<void> {
     const nextArchived = new Set((providedArchived ?? this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
-    for (const matter of this.ctx.cabinetHost.getMatters()) {
-      if (isActiveMatter(matter) && nextArchived.has(matter.sessionId)) {
-        await this.closeAndArchiveMatter(matter.matterId, {
-          skipWorkspaceArchive: true,
-          requireWorkspaceArchived: true,
-        }).catch((err: unknown) => {
-          this.log.warn(`sync archive failed for matter=${matter.matterId}: ${err instanceof Error ? err.message : String(err)}`)
-        })
-      } else if (!isActiveMatter(matter) && this.prevArchivedSids.has(matter.sessionId) && !nextArchived.has(matter.sessionId)) {
-        await this.reopenMatter(matter.matterId, { skipWorkspaceUnarchive: true }).catch((err: unknown) => {
-          this.log.warn(`sync reopen failed for matter=${matter.matterId}: ${err instanceof Error ? err.message : String(err)}`)
-        })
-      }
+    const plan = planWorkspaceArchiveSync(this.ctx.cabinetHost.getMatters(), this.prevArchivedSids, nextArchived)
+    for (const matterId of plan.toArchiveMatterIds) {
+      await this.closeAndArchiveMatter(matterId, {
+        skipWorkspaceArchive: true,
+        requireWorkspaceArchived: true,
+      }).catch((err: unknown) => {
+        this.log.warn(`sync archive failed for matter=${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+      })
     }
-    this.prevArchivedSids = nextArchived
+    for (const matterId of plan.toReopenMatterIds) {
+      await this.reopenMatter(matterId, { skipWorkspaceUnarchive: true }).catch((err: unknown) => {
+        this.log.warn(`sync reopen failed for matter=${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
+    this.prevArchivedSids = plan.nextPrevArchivedSids
   }
 
   /**
@@ -325,31 +335,15 @@ export class MatterCoordinator {
     prevChildSessionId: string | undefined,
     dispatchId: string,
   ): void {
-    this.safeMutateMatter('rollbackSpecialistChild', matterId, (latest) => {
-      if (!isActiveMatter(latest)) return undefined
-      const { specialistChildren: oldChildren, ...matterRest } = latest
-      const restChildren = oldChildren !== undefined && oldChildren[seatId] === childSessionId
-        ? (() => {
-          const { [seatId]: _removed, ...rest } = oldChildren
-          return prevChildSessionId !== undefined ? { ...rest, [seatId]: prevChildSessionId } : rest
-        })()
-        : oldChildren
-      const nextLinks = latest.linkedDispatchIds.filter(id => id !== dispatchId)
-      const fallbackStatus = latest.status === 'active'
-        ? resolveDeliveredStatus(
-          this.hasLiveDeliverables(latest, latest.deliverableDirs),
-          latest.deliverableState,
-          'turned',
-        )
-        : latest.status
-      return {
-        ...matterRest,
-        status: this.computeMatterStatus(latest.matterId, fallbackStatus),
-        linkedDispatchIds: nextLinks,
-        updatedAt: nowIso(),
-        ...(restChildren !== undefined && Object.keys(restChildren).length > 0 ? { specialistChildren: restChildren } : {}),
-      }
-    })
+    this.safeMutateMatter('rollbackSpecialistChild', matterId, latest => applyRollbackSpecialistChild(latest, {
+      seatId,
+      childSessionId,
+      prevChildSessionId,
+      dispatchId,
+      hasLiveDeliverables: this.hasLiveDeliverables(latest, latest.deliverableDirs),
+      computeMatterStatus: this.computeMatterStatus,
+      now: nowIso(),
+    }))
   }
 
   /**
@@ -720,51 +714,30 @@ export class MatterCoordinator {
         if ('error' in resolved) {
           throw new CabinetDomainError('NOT_FOUND', 404, `Matter session unavailable: ${matter.sessionId}`)
         }
-        const answer = input.answer?.trim() ?? ''
         const now = nowIso()
         const answerState: {
           prevSnapshot?: MatterRecord
           didClearAll: boolean
-          committedTarget?: MatterPendingItem
-          committedItems: readonly MatterPendingItem[]
-        } = { didClearAll: false, committedItems: [] }
+          followupLines: readonly string[]
+        } = { didClearAll: false, followupLines: [] }
         const committed = this.mutateMatter(input.matterId, (cur) => {
-          if (!isActiveMatter(cur)) {
-            throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} was archived while resolving its session.`)
+          const plan = planAnswerMatterPendingItems(cur, {
+            ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
+            ...(input.answer !== undefined ? { answer: input.answer } : {}),
+            hasActiveQuestion: this.hasActiveQuestion(matter.sessionId),
+            now,
+          })
+          if (!plan.ok) {
+            throw new CabinetDomainError(plan.status === 404 ? 'NOT_FOUND' : 'CONFLICT', plan.status, plan.message)
           }
-          const curItems = cur.pendingItems ?? []
-          const curTarget = input.itemId !== undefined ? curItems.find(item => item.id === input.itemId) : undefined
-          if (input.itemId !== undefined && curTarget === undefined) {
-            throw new CabinetDomainError('NOT_FOUND', 404, `Pending item not found: ${input.itemId}`)
-          }
-          if (curItems.length === 0) {
-            throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} has no pending items to answer.`)
-          }
-          answerState.prevSnapshot = cur
-          if (curTarget !== undefined) answerState.committedTarget = curTarget
-          answerState.committedItems = curItems
-          const curRemaining = curTarget !== undefined ? curItems.filter(item => item.id !== input.itemId) : []
-          answerState.didClearAll = curRemaining.length === 0
-          return {
-            ...cur,
-            updatedAt: now,
-            pendingAnsweredAt: now,
-            pendingItems: curRemaining,
-            pendingQuestion: curRemaining.length > 0 || this.hasActiveQuestion(matter.sessionId),
-            status: curRemaining.length === 0 && (cur.status === 'pending_confirm' || cur.status === 'turned')
-              ? 'active'
-              : cur.status,
-          }
+          answerState.prevSnapshot = plan.rollbackSnapshot
+          answerState.didClearAll = plan.didClearAll
+          answerState.followupLines = plan.followupLines
+          return plan.nextMatter
         })
         if (committed === undefined || answerState.prevSnapshot === undefined) {
           throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${input.matterId}`)
         }
-        const heading = answerState.committedTarget !== undefined
-          ? `[专事待决项回复] ${answerState.committedTarget.label}`
-          : '[专事待决项回复] 我确认下列待决项按你的建议默认方案全部推进，不需要再逐项等我拍板：'
-        const lines = answerState.committedTarget !== undefined
-          ? [heading, answer !== '' ? answer : '按你的建议默认方案处理，继续推进。']
-          : [heading, ...answerState.committedItems.map((item, index) => `${String(index + 1)}. ${item.label}`)]
         const wasInPendingSids = this.pendingMatterTurnSids.has(matter.sessionId)
         if (answerState.didClearAll) {
           this.pendingMatterTurnSids.add(matter.sessionId)
@@ -772,22 +745,15 @@ export class MatterCoordinator {
         const rollbackSnapshot = answerState.prevSnapshot
         try {
           resolved.agent.followup(createUserMessage({
-            content: [{ type: 'text', text: lines.join('\n') }],
+            content: [{ type: 'text', text: answerState.followupLines.join('\n') }],
             source: { kind: 'user' },
           }))
         } catch (err) {
-          this.safeMutateMatter('answerMatterPendingItems:rollback', input.matterId, (cur) => {
-            if (!isActiveMatter(cur)) return undefined
-            const { pendingAnsweredAt: _pa, pendingItems: _pi, pendingQuestion: _pq, ...curBase } = cur
-            return {
-              ...curBase,
-              updatedAt: rollbackSnapshot.updatedAt,
-              status: rollbackSnapshot.status,
-              ...(rollbackSnapshot.pendingAnsweredAt !== undefined ? { pendingAnsweredAt: rollbackSnapshot.pendingAnsweredAt } : {}),
-              ...(rollbackSnapshot.pendingItems !== undefined ? { pendingItems: rollbackSnapshot.pendingItems } : {}),
-              ...(rollbackSnapshot.pendingQuestion !== undefined ? { pendingQuestion: rollbackSnapshot.pendingQuestion } : {}),
-            }
-          })
+          this.safeMutateMatter(
+            'answerMatterPendingItems:rollback',
+            input.matterId,
+            cur => applyAnswerPendingRollback(cur, rollbackSnapshot),
+          )
           if (!wasInPendingSids && answerState.didClearAll) {
             this.pendingMatterTurnSids.delete(matter.sessionId)
           }
@@ -808,26 +774,6 @@ export class MatterCoordinator {
     return hasActiveProjectionQuestion(proj, live.session)
   }
 
-  private matterSummaryCandidate(
-    current: MatterRecord,
-    reply: string | undefined,
-    hasDeliverables: boolean,
-    conclusion?: string,
-  ): string | undefined {
-    const existing = current.summary
-    if (conclusion !== undefined) return conclusion
-    if (reply === undefined) return existing
-    let candidate: string | undefined
-    if (hasDeliverables) {
-      const line = reply.split(/\r?\n/u).find(l => /deliverables\//u.test(l))
-      if (line !== undefined) candidate = summarizeMatterReply(line)
-    }
-    if (candidate === undefined) candidate = summarizeMatterReply(reply)
-    if (candidate === undefined) return existing
-    if (existing !== undefined && !isSubstantiveSummary(candidate)) return existing
-    return candidate
-  }
-
   private mergeDeliverableDirs(base: readonly string[], extra: readonly string[]): readonly string[] {
     const out = [...base]
     for (const dir of extra) if (dir !== '' && !out.includes(dir)) out.push(dir)
@@ -838,32 +784,10 @@ export class MatterCoordinator {
     return [...reply.matchAll(/(deliverables\/[a-zA-Z0-9._-]+)/gu)].map(match => match[1] ?? '').filter(Boolean).slice(0, 4)
   }
 
-  private resolveMatterPendingItems(
-    current: MatterRecord,
-    deliverableDirs: readonly string[],
-    inspected: { readonly texts: readonly string[] } | undefined,
-    reply: string | undefined,
-    clearAll: boolean,
-  ): readonly MatterPendingItem[] {
-    if (clearAll) return []
-    const newestDeliverableAt = this.newestDeliverableMtime(deliverableDirs)
-    const answeredStamp = current.pendingAnsweredAt
-    const answeredSinceDelivery = answeredStamp !== undefined
-      && newestDeliverableAt !== undefined
-      && Date.parse(answeredStamp) >= newestDeliverableAt
-    const deliverableTexts = answeredSinceDelivery ? [] : (inspected?.texts ?? [])
-    return mergePendingItems(current.pendingItems, extractPendingItems([...deliverableTexts, reply]), false, {
-      replaceDeliverables: !answeredSinceDelivery && inspected !== undefined,
-    })
-  }
-
   syncMatterFromDispatch(record: DispatchRecord, reply?: string): void {
     if (record.matterId === undefined) return
     this.safeMutateMatter('syncMatterFromDispatch', record.matterId, (current) => {
       if (!isActiveMatter(current)) return undefined
-      const linkedDispatchIds = current.linkedDispatchIds.includes(record.dispatchId)
-        ? current.linkedDispatchIds
-        : [...current.linkedDispatchIds, record.dispatchId]
       const deliverableDirs = this.ownedDeliverableDirs(current.matterId, this.mergeDeliverableDirs(current.deliverableDirs, [
         ...(record.deliverableDir !== undefined ? [record.deliverableDir] : []),
         ...this.observedDeliverableDirs(record.childSessionId),
@@ -871,35 +795,17 @@ export class MatterCoordinator {
       ]))
       const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
       const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
-      const effectiveState = inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined)
-      const fallback: MatterStatus = record.status === 'done'
-        ? resolveDeliveredStatus(hasDeliverables, effectiveState, current.status)
-        : record.status === 'waiting_approval'
-          ? 'waiting_approval'
-          : record.status === 'error'
-            ? resolveDeliveredStatus(hasDeliverables, effectiveState, current.status === 'active' ? 'turned' : current.status)
-            : 'active'
-      const status = this.computeMatterStatus(current.matterId, fallback)
-      const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
-      const summary = this.matterSummaryCandidate(current, reply, hasDeliverables, conclusion)
-      const pendingItems = this.resolveMatterPendingItems(
-        current,
+      const newestDeliverableAt = hasDeliverables ? this.newestDeliverableMtime(deliverableDirs) : undefined
+      return computeMatterSyncFromDispatch(current, {
+        record,
+        ...(reply !== undefined ? { reply } : {}),
         deliverableDirs,
-        inspected,
-        reply,
-        inspected?.state === 'confirmed' || status === 'delivered',
-      )
-      return {
-        ...current,
-        status,
-        updatedAt: nowIso(),
-        linkedDispatchIds,
-        deliverableDirs,
-        ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
-        pendingItems,
-        ...(pendingItems.length > 0 ? { pendingQuestion: true } : {}),
-        ...(summary !== undefined ? { summary } : {}),
-      }
+        hasLiveDeliverables: hasDeliverables,
+        ...(inspected !== undefined ? { inspected } : {}),
+        ...(newestDeliverableAt !== undefined ? { newestDeliverableAt } : {}),
+        computeMatterStatus: this.computeMatterStatus,
+        now: nowIso(),
+      })
     })
   }
 
@@ -915,34 +821,17 @@ export class MatterCoordinator {
       ]))
       const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
       const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
-      const status = this.computeMatterStatus(
-        current.matterId,
-        resolveDeliveredStatus(
-          hasDeliverables,
-          inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined),
-          current.status,
-        ),
-      )
-      const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
-      const summary = this.matterSummaryCandidate(current, reply, hasDeliverables, conclusion)
-      const pendingItems = this.resolveMatterPendingItems(
-        current,
+      const newestDeliverableAt = hasDeliverables ? this.newestDeliverableMtime(deliverableDirs) : undefined
+      return computeMatterTurnEnd(current, {
+        ...(reply !== undefined ? { reply } : {}),
         deliverableDirs,
-        inspected,
-        reply,
-        status === 'delivered',
-      )
-      const hasQuestion = this.hasActiveQuestion(sessionId)
-      return {
-        ...current,
-        status,
-        updatedAt: nowIso(),
-        deliverableDirs,
-        ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
-        pendingItems,
-        pendingQuestion: pendingItems.length > 0 || hasQuestion,
-        ...(summary !== undefined ? { summary } : {}),
-      }
+        hasLiveDeliverables: hasDeliverables,
+        ...(inspected !== undefined ? { inspected } : {}),
+        ...(newestDeliverableAt !== undefined ? { newestDeliverableAt } : {}),
+        hasActiveQuestion: this.hasActiveQuestion(sessionId),
+        computeMatterStatus: this.computeMatterStatus,
+        now: nowIso(),
+      })
     })
   }
 
@@ -969,8 +858,17 @@ export class MatterCoordinator {
       try {
         const updated = this.mutateMatter(matterId, (current) => {
           if (!isActiveMatter(current)) return undefined
-          if (archivedSessionIds.has(current.sessionId)) {
-            return { ...current, archivedFromStatus: current.status, status: 'archived', updatedAt: nowIso() }
+          const isWorkspaceArchived = archivedSessionIds.has(current.sessionId)
+          if (isWorkspaceArchived) {
+            return computeMatterReconcileTransition(current, {
+              isWorkspaceArchived: true,
+              deliverableDirs: current.deliverableDirs,
+              hasLiveDeliverables: false,
+              turnInFlight: false,
+              hasActiveQuestion: false,
+              computeMatterStatus: this.computeMatterStatus,
+              now: nowIso(),
+            })
           }
           const dispatchDirs = this.getDispatches()
             .filter(rec => rec.matterId === current.matterId && rec.deliverableDir !== undefined)
@@ -982,48 +880,20 @@ export class MatterCoordinator {
           ]))
           const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
           const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
+          const newestDeliverableAt = hasDeliverables ? this.newestDeliverableMtime(deliverableDirs) : undefined
           const turnInFlight = current.status === 'active'
             && (this.pendingMatterTurnSids.has(current.sessionId) || this.isAgentBusy(current.sessionId).busy)
-          const effectiveState = inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined)
-          const rawDerived = resolveDeliveredStatus(hasDeliverables, effectiveState, current.status)
-          const newestDeliverableAt = hasDeliverables ? this.newestDeliverableMtime(deliverableDirs) : undefined
-          const answeredSinceDelivery = current.pendingAnsweredAt !== undefined
-            && newestDeliverableAt !== undefined
-            && Date.parse(current.pendingAnsweredAt) >= newestDeliverableAt
-          const hasQuestion = this.hasActiveQuestion(current.sessionId)
-          const preAnswerDraftSuppressed = rawDerived === 'pending_confirm'
-            && answeredSinceDelivery
-            && (current.pendingItems ?? []).length === 0
-            && !hasQuestion
-          const derived = preAnswerDraftSuppressed
-            ? (current.status === 'pending_confirm' ? 'turned' : current.status)
-            : rawDerived
-          const status = this.computeMatterStatus(
-            current.matterId,
-            (turnInFlight && derived !== 'pending_confirm')
-              || (!hasDeliverables && (current.status === 'active' || current.status === 'pending_confirm'))
-              ? current.status
-              : derived,
-          )
-          const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
-          const summary = this.matterSummaryCandidate(current, undefined, hasDeliverables, conclusion)
-          const contractConfirmed = inspected?.state === 'confirmed' || status === 'delivered'
-          const pendingItems = !hasDeliverables && !contractConfirmed
-            ? (current.pendingItems ?? []).filter(item => item.source !== 'deliverable' && isActionablePendingLine(item.label))
-            : this.resolveMatterPendingItems(current, deliverableDirs, inspected, undefined, contractConfirmed)
-          const { deliverableState: _previousState, summary: _previousSummary, ...base } = current
-          const repairedSummary = conclusion === undefined && /^>\s*/u.test(current.summary ?? '') ? undefined : summary
-          const next: MatterRecord = {
-            ...base,
-            status,
+          return computeMatterReconcileTransition(current, {
+            isWorkspaceArchived: false,
             deliverableDirs,
-            ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
-            pendingItems,
-            pendingQuestion: (contractConfirmed ? false : current.pendingQuestion === true) || pendingItems.length > 0 || hasQuestion,
-            ...(repairedSummary !== undefined ? { summary: repairedSummary } : {}),
-          }
-          if (sameMatterState(current, next)) return undefined
-          return { ...next, updatedAt: nowIso() }
+            hasLiveDeliverables: hasDeliverables,
+            ...(inspected !== undefined ? { inspected } : {}),
+            ...(newestDeliverableAt !== undefined ? { newestDeliverableAt } : {}),
+            turnInFlight,
+            hasActiveQuestion: this.hasActiveQuestion(current.sessionId),
+            computeMatterStatus: this.computeMatterStatus,
+            now: nowIso(),
+          })
         })
         if (updated !== undefined) {
           if (updated.status === 'archived') this.interruptOpenDispatchesForMatter(matterId)
@@ -1108,7 +978,7 @@ export class MatterCoordinator {
       throw new CabinetDomainError('CONFLICT', 409, 'matterId and asNew cannot be combined; continue the existing matter or open a new one.')
     }
 
-    const normalizedTitle = normalizeMatterTitle(cleanTitle)
+    const normalizedTitle = normalizeMatterTitleKey(cleanTitle)
     return this.ctx.cabinetHost.writeQueue.run('matters:all', () =>
       this.runOpenMatter(input, cleanTitle, cleanBrief, normalizedTitle),
     )
@@ -1124,33 +994,14 @@ export class MatterCoordinator {
     readonly asNew?: boolean
     readonly originSessionId: string
   }): OpenMatterGateDecision {
-    if (input.matterId !== undefined && input.matterId.trim() !== '') return { needsChoice: false, candidates: [] }
-    if (input.asNew === true) return { needsChoice: false, candidates: [] }
-    const host = this.ctx.cabinetHost
-    const normalizedTitle = normalizeMatterTitle(input.title)
-    if (host.getMatters().some(m => isActiveMatter(m) && normalizeMatterTitle(m.title) === normalizedTitle)) {
-      return { needsChoice: false, candidates: [] }
-    }
-    const candidates = this.comparableMatters(input.originSessionId)
-    return { needsChoice: candidates.length > 0, candidates }
-  }
-
-  private comparableMatters(originSessionId: string): readonly OpenMatterCandidate[] {
-    const siblings = this.turnSiblings.get(originSessionId)
-    const now = Date.now()
-    return this.ctx.cabinetHost.getMatters()
-      .filter(matter => isMatterWithinContinuationWindow(matter, now))
-      .filter(matter => siblings === undefined || !siblings.has(matter.matterId))
-      .slice()
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, OPEN_MATTER_CANDIDATE_LIMIT)
-      .map(matter => ({
-        matterId: matter.matterId,
-        title: matter.title,
-        status: matter.status,
-        updatedAt: matter.updatedAt,
-        archived: !isActiveMatter(matter),
-      }))
+    const turnSiblingIds = this.turnSiblings.get(input.originSessionId)
+    return planOpenMatterGate(this.ctx.cabinetHost.getMatters(), {
+      title: input.title,
+      ...(input.matterId !== undefined ? { matterId: input.matterId } : {}),
+      ...(input.asNew !== undefined ? { asNew: input.asNew } : {}),
+      ...(turnSiblingIds !== undefined ? { turnSiblingIds } : {}),
+      nowMs: Date.now(),
+    })
   }
 
   private async runOpenMatter(
@@ -1182,7 +1033,7 @@ export class MatterCoordinator {
           'matters_corrupt',
         )
     }
-    const existing = diskMatters.find(m => isActiveMatter(m) && normalizeMatterTitle(m.title) === normKey)
+    const existing = diskMatters.find(m => isActiveMatter(m) && normalizeMatterTitleKey(m.title) === normKey)
     if (existing !== undefined) {
       return this.forwardMatterUpdate(existing, input, cleanBrief)
     }
@@ -1246,7 +1097,7 @@ export class MatterCoordinator {
         deliverableDirs: [],
       }
       this.updateMatters((list) => {
-        if (list.some(m => isActiveMatter(m) && normalizeMatterTitle(m.title) === normKey)) {
+        if (list.some(m => isActiveMatter(m) && normalizeMatterTitleKey(m.title) === normKey)) {
           throw new CabinetDomainError('CONFLICT', 409, `Matter title "${cleanTitle}" already exists.`, 'matters_conflict')
         }
         if (list.filter(isActiveMatter).length >= MAX_MATTERS) {
@@ -1344,7 +1195,7 @@ export class MatterCoordinator {
       // Caller already holds `'matters:all'` via `openMatter`; call the locked helper directly.
       current = await this.reopenMatterLocked(matterId)
     }
-    const renameTo = cleanTitle !== '' && normalizeMatterTitle(cleanTitle) !== normalizeMatterTitle(current.title)
+    const renameTo = cleanTitle !== '' && normalizeMatterTitleKey(cleanTitle) !== normalizeMatterTitleKey(current.title)
       ? cleanTitle
       : undefined
     return this.forwardMatterUpdate(current, input, cleanBrief, renameTo)
@@ -1424,20 +1275,14 @@ export class MatterCoordinator {
 
     const { record: archived, didArchive } = await host.writeQueue.run('matters:all', async () => {
       const committed = this.mutateMatter(matterId, (latest) => {
-        // BUG-752: re-check inside `'matters:all'` after the consolidation await — a concurrent close
-        // may have archived it while this call was suspended; committing again would bump updatedAt.
-        if (!isActiveMatter(latest)) return undefined
-        // BUG-1110: a native unarchive that arrived while consolidation was awaiting must win.
-        if (opts?.requireWorkspaceArchived === true) {
-          const archivedNow = new Set((this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
-          if (!archivedNow.has(latest.sessionId)) return undefined
-        }
-        return {
-          ...latest,
-          archivedFromStatus: latest.status,
-          status: 'archived',
-          updatedAt: nowIso(),
-        }
+        const archivedNow = opts?.requireWorkspaceArchived === true
+          ? new Set((this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String)).has(latest.sessionId)
+          : false
+        return computeArchiveMatterTransition(latest, {
+          ...(opts?.requireWorkspaceArchived !== undefined ? { requireWorkspaceArchived: opts.requireWorkspaceArchived } : {}),
+          isWorkspaceArchivedNow: archivedNow,
+          now: nowIso(),
+        })
       })
       const didArchiveInner = committed !== undefined
       const latestRecord = committed ?? host.getMatterById(matterId) ?? current
@@ -1475,26 +1320,20 @@ export class MatterCoordinator {
       await this.ctx.workspaceRegistry.unarchiveSession(SessionId(current.sessionId))
     }
     const committed = this.mutateMatter(matterId, (latest) => {
-      if (isActiveMatter(latest)) return undefined
-      const { archivedFromStatus, ...rest } = latest
       const deskDirs = this.ownedDeliverableDirs(latest.matterId, latest.deliverableDirs)
       const hasDeliverables = this.hasLiveDeliverables(latest, deskDirs)
       const inspected = hasDeliverables ? this.inspectDeliverables(deskDirs) : undefined
-      const baseStatus: MatterStatus = (latest.pendingItems?.length ?? 0) > 0 || latest.pendingQuestion === true
-        ? 'pending_confirm'
-        : hasDeliverables
-          ? resolveDeliveredStatus(hasDeliverables, inspected?.state, 'turned')
-          : (archivedFromStatus === 'delivered' || latest.deliverableState === 'confirmed')
-            ? 'delivered'
-            : 'turned'
-      return {
-        ...rest,
-        status: this.computeMatterStatus(latest.matterId, baseStatus),
-        updatedAt: nowIso(),
-      }
+      return computeReopenMatterTransition(latest, {
+        hasLiveDeliverables: hasDeliverables,
+        ...(inspected !== undefined ? { inspected } : {}),
+        computeMatterStatus: this.computeMatterStatus,
+        now: nowIso(),
+      })
     })
     const result = committed ?? host.getMatterById(matterId) ?? current
-    this.prevArchivedSids.delete(result.sessionId)
+    const nextArchived = new Set(this.prevArchivedSids)
+    nextArchived.delete(result.sessionId)
+    this.prevArchivedSids = nextArchived
     return result
   }
 

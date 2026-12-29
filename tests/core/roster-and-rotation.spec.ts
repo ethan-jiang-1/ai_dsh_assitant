@@ -3,7 +3,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  NEAR_PAST_CLAMP_OFFSET_MS,
   PACK_LOCK_FILE,
   RevisionConflictError,
   appendDispatchStep,
@@ -21,7 +20,6 @@ import {
   findSeatBindingInMatters,
   isDeliverableClosedOrVoid,
   isMatterWithinContinuationWindow,
-  MATTER_ARCHIVE_WINDOW_MS,
   formatCabinetInspection,
   inspectCabinetWorkspace,
   loadCabinetManifest,
@@ -369,7 +367,7 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
       { id: 's7', kind: 'rrule', title: 'RRule', prompt: 'Sync', rrule: 'DTSTART;TZID=Asia/Shanghai:20991214T090000\nRRULE:FREQ=WEEKLY;BYDAY=MO', scheduledAt: '2099-12-14T01:00:00.000Z' },
     ]
     const converted = records.map(r => toScheduleCreatePayload(r, now))
-    expect(converted[0]).toEqual({ title: 'Imminent', prompt: 'Ping', timing: { kind: 'at', at: new Date(now + NEAR_PAST_CLAMP_OFFSET_MS).toISOString() } })
+    expect(converted[0]).toEqual({ title: 'Imminent', prompt: 'Ping', timing: { kind: 'at', at: new Date(now + 5_000).toISOString() } })
     expect(converted[1]).toEqual({ title: 'Future', prompt: 'Board', timing: { kind: 'at', at: '2026-11-28T09:00:00.000Z' } })
     expect(converted[2]).toEqual({ title: 'Interval', prompt: 'Check', timing: { kind: 'every', every_seconds: 300 } })
     expect(converted[3]).toEqual({ title: 'Morning', prompt: 'Brief', timing: { kind: 'daily', daily: { time: '08:30:00.000', time_zone: 'Asia/Shanghai' } } })
@@ -1278,9 +1276,10 @@ describe('P1 explicit blueprint packs, .pack-lock.json anti-resurrection, struct
     if (reloaded.kind === 'ok') expect(reloaded.value).toHaveLength(1000)
     expect(trimMatterRecords(many)).toHaveLength(1000)
 
-    const inside = mk(1, 'archived', new Date(baseMs - MATTER_ARCHIVE_WINDOW_MS + 1000).toISOString())
-    const outside = mk(2, 'archived', new Date(baseMs - MATTER_ARCHIVE_WINDOW_MS - 1000).toISOString())
-    const activeOld = mk(3, 'delivered', new Date(baseMs - MATTER_ARCHIVE_WINDOW_MS * 3).toISOString())
+    const archiveWindowMs = 30 * 24 * 60 * 60 * 1000
+    const inside = mk(1, 'archived', new Date(baseMs - archiveWindowMs + 1000).toISOString())
+    const outside = mk(2, 'archived', new Date(baseMs - archiveWindowMs - 1000).toISOString())
+    const activeOld = mk(3, 'delivered', new Date(baseMs - archiveWindowMs * 3).toISOString())
     expect(isMatterWithinContinuationWindow(inside, baseMs)).toBe(true)
     expect(isMatterWithinContinuationWindow(outside, baseMs)).toBe(false)
     expect(isMatterWithinContinuationWindow(activeOld, baseMs)).toBe(true)

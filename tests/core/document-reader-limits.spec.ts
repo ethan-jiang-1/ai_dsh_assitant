@@ -443,6 +443,25 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(res.omittedCells ?? 0).toBeGreaterThan(0)
     expect(res.truncated).toBe(true)
     expect(res.content).toContain('cells omitted by the document cell budget')
+
+    // BUG-1084: omitted-cells sentinel stays strictly inside maxChars, including tiny budgets.
+    const capped500 = extractDocumentText(path, { maxChars: 500 })
+    expect(capped500.ok).toBe(true)
+    expect(capped500.truncated).toBe(true)
+    expect(capped500.content.length).toBeLessThanOrEqual(500)
+    expect(capped500.content).toContain('cells omitted by the document cell budget')
+    expect(capped500.content.endsWith('cells omitted by the document cell budget]')).toBe(true)
+
+    // Tiny budgets below `extractDocumentText`'s 500-char floor are verified via `formatDocumentLineWindow`.
+    const tinyWindow = formatDocumentLineWindow(['x'.repeat(100)], { maxChars: 10, maxLines: 2, omittedCells: 3 })
+    expect(tinyWindow.truncated).toBe(true)
+    expect(tinyWindow.clipped).toBe(true)
+    expect(tinyWindow.content.length).toBeLessThanOrEqual(10)
+    const floorClamped = extractDocumentText(path, { maxChars: 10 })
+    expect(floorClamped.ok).toBe(true)
+    expect(floorClamped.truncated).toBe(true)
+    expect(floorClamped.content.length).toBeLessThanOrEqual(500)
+    expect(floorClamped.content).toContain('cells omitted by the document cell budget')
   })
 
   it('a cell outside the XFD grid is a bad CELL, not a corrupt ZIP archive', () => {
@@ -574,23 +593,5 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     const normalRes = extractDocumentLines(normalGapPath)
     expect(normalRes.ok).toBe(true)
     if (normalRes.ok) expect(normalRes.lines[1]).toBe('1\t\t3')
-  })
-})
-
-describe('document reader maxChars budget: omitted-cell sentinel is inside the budget (BUG-1084)', () => {
-  it('never appends the omitted-cells sentinel past maxChars', () => {
-    const res = formatDocumentLineWindow(['x'.repeat(493)], { maxChars: 500, maxLines: 5, omittedCells: 3 })
-    expect(res.truncated).toBe(true)
-    expect(res.clipped).toBe(true)
-    expect(res.content.length).toBeLessThanOrEqual(500)
-    expect(res.content).toContain('cells omitted by the document cell budget')
-    expect(res.content.endsWith('cells omitted by the document cell budget]')).toBe(true)
-  })
-
-  it('keeps the hard cap for tiny budgets and still reports truncation', () => {
-    const tiny = formatDocumentLineWindow(['x'.repeat(100)], { maxChars: 10, maxLines: 2, omittedCells: 3 })
-    expect(tiny.truncated).toBe(true)
-    expect(tiny.clipped).toBe(true)
-    expect(tiny.content.length).toBeLessThanOrEqual(10)
   })
 })

@@ -315,9 +315,11 @@ describe('dispatch lifecycle invariants', () => {
     const followups = env.followupsOf(primarySid)
 
     const dispatches = Reflect.get(env.roster, 'dispatches') as {
-      dispatches: Map<string, DispatchRecord>
-      pendingSettlements: Map<string, Array<{ record: DispatchRecord; reply: string; preset?: string }>>
-      consecutiveWakes: Map<string, number>
+      kernel: {
+        readonly dispatches: ReadonlyMap<string, DispatchRecord>
+        readonly pendingSettlements: ReadonlyMap<string, ReadonlyArray<{ record: DispatchRecord; reply: string; preset?: string }>>
+        readonly consecutiveWakes: ReadonlyMap<string, number>
+      }
       flushSettlements(fromSessionId: string): Promise<void>
       onHumanMessage(sessionId: string): void
     }
@@ -333,9 +335,12 @@ describe('dispatch lifecycle invariants', () => {
       startedAt: '2026-12-23T00:00:01.000Z',
       finishedAt: '2026-12-23T00:01:00.000Z',
     }
-    dispatches.dispatches.set(baseRecord.dispatchId, baseRecord)
-    dispatches.pendingSettlements.set(primarySid, [{ record: baseRecord, reply: 'done result' }])
-    dispatches.consecutiveWakes.set(primarySid, 2)
+    dispatches.kernel = {
+      ...dispatches.kernel,
+      dispatches: new Map(dispatches.kernel.dispatches).set(baseRecord.dispatchId, baseRecord),
+      pendingSettlements: new Map(dispatches.kernel.pendingSettlements).set(primarySid, [{ record: baseRecord, reply: 'done result' }]),
+      consecutiveWakes: new Map(dispatches.kernel.consecutiveWakes).set(primarySid, 2),
+    }
 
     let enterResolve!: () => void
     const entered = new Promise<void>((resolve) => { enterResolve = resolve })
@@ -352,21 +357,24 @@ describe('dispatch lifecycle invariants', () => {
       const firstFlush = dispatches.flushSettlements(primarySid)
       await entered
       dispatches.onHumanMessage(primarySid)
-      expect(dispatches.consecutiveWakes.get(primarySid)).toBe(0)
+      expect(dispatches.kernel.consecutiveWakes.get(primarySid)).toBe(0)
       releaseResolve()
       await firstFlush
 
       // Reset survives the in-flight flush: the wake count is 1, not the stale 2 + 1 = 3.
-      expect(dispatches.consecutiveWakes.get(primarySid)).toBe(1)
+      expect(dispatches.kernel.consecutiveWakes.get(primarySid)).toBe(1)
       await new Promise(r => setTimeout(r, 30))
       expect(followups).toHaveLength(1)
 
       // A following completed dispatch must still be delivered (not circuit-broken).
       const second: DispatchRecord = { ...baseRecord, dispatchId: 'dsp-wake-reset-2' }
-      dispatches.dispatches.set(second.dispatchId, second)
-      dispatches.pendingSettlements.set(primarySid, [{ record: second, reply: 'second result' }])
+      dispatches.kernel = {
+        ...dispatches.kernel,
+        dispatches: new Map(dispatches.kernel.dispatches).set(second.dispatchId, second),
+        pendingSettlements: new Map(dispatches.kernel.pendingSettlements).set(primarySid, [{ record: second, reply: 'second result' }]),
+      }
       await dispatches.flushSettlements(primarySid)
-      expect(dispatches.pendingSettlements.get(primarySid)).toBeUndefined()
+      expect(dispatches.kernel.pendingSettlements.get(primarySid)).toBeUndefined()
       expect(followups).toHaveLength(2)
     } finally {
       env.ctx.sessionController.resolveAgent = origResolve
@@ -536,10 +544,13 @@ describe('dispatch lifecycle invariants', () => {
       toSessionId: 'sess-err-existing',
     }
     const dispatches = Reflect.get(env.roster, 'dispatches') as {
-      dispatches: Map<string, DispatchRecord>
+      kernel: { readonly dispatches: ReadonlyMap<string, DispatchRecord> }
       settleAsyncDispatch: (id: string, sid: string, reply: string) => void
     }
-    dispatches.dispatches.set(errRecord.dispatchId, errRecord)
+    dispatches.kernel = {
+      ...dispatches.kernel,
+      dispatches: new Map(dispatches.kernel.dispatches).set(errRecord.dispatchId, errRecord),
+    }
     emitWithSeq(env.ctx, errSession.session, 'tool/call', {
       name: 'write',
       callId: 'we-existing',
@@ -580,7 +591,10 @@ describe('dispatch lifecycle invariants', () => {
       queuedAt: '2026-12-28T01:05:00.000Z',
       toSessionId: 'sess-prose-only',
     }
-    dispatches.dispatches.set(proseRecord.dispatchId, proseRecord)
+    dispatches.kernel = {
+      ...dispatches.kernel,
+      dispatches: new Map(dispatches.kernel.dispatches).set(proseRecord.dispatchId, proseRecord),
+    }
     dispatches.settleAsyncDispatch(proseRecord.dispatchId, 'sess-prose-only', `参考旧包 ${proseDir}/README.md`)
     expect(env.roster.getDispatches().find(d => d.dispatchId === 'dsp-prose-only')?.deliverableDir).toBeUndefined()
   }, 30_000)

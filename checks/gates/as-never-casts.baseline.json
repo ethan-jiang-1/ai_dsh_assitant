@@ -34,13 +34,6 @@
         "expires": "2027-06-30"
       }
     },
-    "tests/core/safety-fs.spec.ts": {
-      "fe0903661650c25df93aaab8aa718031cd8fe1b2ea2d14c64a5a23e81342c4d1": {
-        "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
-        "approver": "architecture-review",
-        "expires": "2027-06-30"
-      }
-    },
     "tests/core/validate-runtime-parity.spec.ts": {
       "db77c4483e8139ad03ca1e1fc58d624004ad96d3bc29e774420901c8a32774b0": {
         "reason": "Legacy as-never test fixtures frozen for monotonic retirement as domain constructors replace broad casts",
@@ -91,9 +84,6 @@
   },
   "tests/core/localization.spec.ts": {
     "b95083666939dced08f3775a7e9672fdd45ced08446b6dd225ce86635fada38d": 2
-  },
-  "tests/core/safety-fs.spec.ts": {
-    "fe0903661650c25df93aaab8aa718031cd8fe1b2ea2d14c64a5a23e81342c4d1": 1
   },
   "tests/core/validate-runtime-parity.spec.ts": {
     "db77c4483e8139ad03ca1e1fc58d624004ad96d3bc29e774420901c8a32774b0": 1

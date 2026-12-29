@@ -11,18 +11,18 @@ import { join } from 'node:path'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { assertLedgerWritableOrQuarantine, readJsonArrayLedger } from '../safety/fs.ts'
 import type { ReadResult } from '../safety/result.ts'
+import type { RoutineTriggerRecord } from '../internal-types.ts'
 import type {
   RoutineScheduleSpec,
   RoutineSpec,
   RoutineTriggerKind,
-  RoutineTriggerRecord,
 } from '../types.ts'
 
+export type { RoutineTriggerRecord } from '../internal-types.ts'
 export type {
   RoutineScheduleSpec,
   RoutineSpec,
   RoutineTriggerKind,
-  RoutineTriggerRecord,
 } from '../types.ts'
 
 export const ROUTINES_RELATIVE_PATH = join('shared', 'routines.json')

@@ -21,12 +21,14 @@ import type { MemoryProposalRecord } from '../types.ts'
 import { checkMemoryCap } from './memory-guard.ts'
 
 export type {
+  MemoryProposalSourceKind,
+  MemoryProposalStatus,
+} from '../internal-types.ts'
+export type {
   MemoryAttentionLevel,
   MemoryProposalOperation,
   MemoryProposalOrigin,
   MemoryProposalRecord,
-  MemoryProposalSourceKind,
-  MemoryProposalStatus,
   MemoryProposalTarget,
 } from '../types.ts'
 

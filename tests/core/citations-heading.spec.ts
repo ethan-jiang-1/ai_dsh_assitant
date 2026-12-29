@@ -4,10 +4,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  MEMO_SECTION_ALIASES,
+  MEMO_SECTIONS,
   checkDecisionMemo,
   citationsFromRecord,
-  classifyVerifyHeading,
   missingMemoSectionMessage,
 } from 'cabinet-core'
 
@@ -27,10 +26,15 @@ describe('Round-4 R4b BUG-847 evidence heading compound spellings', () => {
 
 // BUG-1121: memo Facts alias advertising must stay disjoint from strict evidence headings.
 describe('Unified heading ownership across memo and citations gates', () => {
-  it('keeps every advertised MEMO_SECTION_ALIASES entry disjoint from evidence headings', () => {
-    for (const [section, aliases] of Object.entries(MEMO_SECTION_ALIASES)) {
+  it('keeps every advertised memo section alias disjoint from evidence headings', () => {
+    for (const section of MEMO_SECTIONS) {
+      const message = missingMemoSectionMessage(section, [])
+      const match = /接受这些标题：(.+?)；/u.exec(message)
+      expect(match, message).not.toBeNull()
+      const aliases = (match?.[1] ?? '').split(' / ').map(item => item.trim()).filter(Boolean)
+      expect(aliases.length, section).toBeGreaterThan(0)
       for (const alias of aliases) {
-        expect(classifyVerifyHeading(`## ${alias}`).isEvidence, `${section}:${alias}`).toBe(false)
+        expect(citationsFromRecord(`## ${alias}\n- data/missing.csv\n`), `${section}:${alias}`).toEqual([])
       }
     }
     const msg = missingMemoSectionMessage('Facts', ['假设'])
@@ -108,43 +112,40 @@ describe('Unified heading ownership across memo and citations gates', () => {
       }
     }
 
-    expect(classifyVerifyHeading('## 不涉及证据').isEvidence).toBe(false)
-    expect(classifyVerifyHeading('## 未涉及证据').isEvidence).toBe(false)
-    expect(classifyVerifyHeading('## 证据及来源').isEvidence).toBe(true)
+    expect(citationsFromRecord('## 不涉及证据\n- data/missing.csv\n')).toEqual([])
+    expect(citationsFromRecord('## 未涉及证据\n- data/missing.csv\n')).toEqual([])
+    expect(citationsFromRecord('## 证据及来源\n- data/missing.csv\n').map(c => c.target)).toEqual(['data/missing.csv'])
     for (const heading of ['## 涉及证据', '## 涉及证据清单', '## 涉及证据与来源']) {
-      expect(classifyVerifyHeading(heading).isEvidence, heading).toBe(true)
       expect(citationsFromRecord(`${heading}\n- data/missing.csv\n`).map(c => c.target), heading).toEqual([
         'data/missing.csv',
       ])
     }
-    expect(classifyVerifyHeading('  ## 证据')).toEqual({
-      title: '证据',
-      memoSections: [],
-      isEvidence: true,
-    })
     for (const heading of [
+      '  ## 证据',
       '## **证据：**',
       '## 一、证据：',
       '## **1. 证据**：',
       '## 1. **一、证据**：',
       '### 2. **证据**：',
     ]) {
-      expect(classifyVerifyHeading(heading), heading).toEqual({
-        title: '证据',
-        memoSections: [],
-        isEvidence: true,
-      })
+      expect(citationsFromRecord(`${heading}\n- data/missing.csv\n`).map(c => c.target), heading).toEqual([
+        'data/missing.csv',
+      ])
+      const memoEmpty = checkDecisionMemo(`${heading}\n\nok\n`)
+      expect(memoEmpty.kind, heading).toBe('ok')
+      if (memoEmpty.kind === 'ok') expect(memoEmpty.value.headings, heading).toEqual(['证据'])
     }
-    expect(classifyVerifyHeading('## ')).toEqual({
-      title: '',
-      memoSections: [],
-      isEvidence: false,
-    })
-    expect(classifyVerifyHeading('## 证据不可用').isEvidence).toBe(true)
-    expect(classifyVerifyHeading('## 事实与依据不可用')).toEqual({
-      title: '事实与依据不可用',
-      memoSections: [],
-      isEvidence: true,
-    })
+    const emptyHeading = checkDecisionMemo('## \n\nok\n')
+    expect(emptyHeading.kind).toBe('ok')
+    if (emptyHeading.kind === 'ok') expect(emptyHeading.value.headings).toEqual([])
+    expect(citationsFromRecord('## \n- data/missing.csv\n')).toEqual([])
+    expect(citationsFromRecord('## 证据不可用\n- data/missing.csv\n').map(c => c.target)).toEqual(['data/missing.csv'])
+    expect(citationsFromRecord('## 事实与依据不可用\n- data/missing.csv\n').map(c => c.target)).toEqual(['data/missing.csv'])
+    const negatedFactsEvidence = checkDecisionMemo('## 事实与依据不可用\n\nok\n')
+    expect(negatedFactsEvidence.kind).toBe('ok')
+    if (negatedFactsEvidence.kind === 'ok') {
+      expect(negatedFactsEvidence.value.sectionsFound).toEqual([])
+      expect(negatedFactsEvidence.value.headings).toEqual(['事实与依据不可用'])
+    }
   })
 })

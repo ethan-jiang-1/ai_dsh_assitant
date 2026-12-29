@@ -20,6 +20,7 @@ import {
   type SeatSpec,
 } from 'cabinet-core'
 import { resolveAndReadFencedDeliverableTarget } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
+import { pathAliasesFor } from '../fixtures/adversarial-input-corpus.ts'
 
 const TMP_BASE = fileURLToPath(new URL('../../runtime/tmp/vitest/ifc-round1-s1', import.meta.url))
 const roots: string[] = []
@@ -90,13 +91,22 @@ function makeEnv() {
 }
 
 describe('Round-1 S1 path fences', () => {
-  it('tilde paths are expanded before hard-guard fences and WriteApprover auto-approval', () => {
+  it('tilde paths and shared path aliases are expanded before hard-guard fences and WriteApprover auto-approval', () => {
     const env = makeEnv()
     const ctx = env.externalCtx
-    expect(checkHardGuardSync(ctx, 'read', { file_path: '~/.dsh/cabinet/shared/confidential/secret.md' })).toContain('拒绝原因')
-    expect(checkHardGuardSync(ctx, 'write', { file_path: '~/.bashrc' })).toContain('拒绝原因')
-    expect(checkHardGuardSync(ctx, 'write', { file_path: '~/.dsh/cabinet/USER.md' })).toContain('拒绝原因')
-    expect(checkHardGuardSync(ctx, 'glob', { path: '~/.dsh/sessions', pattern: '*' })).toContain('拒绝原因')
+    const secretFile = join(env.confidentialDir, 'secret.md')
+    for (const alias of pathAliasesFor(secretFile, env.userHome)) {
+      expect(checkHardGuardSync(ctx, 'read', { file_path: alias.value }), alias.label).toContain('拒绝原因')
+    }
+    for (const alias of pathAliasesFor(join(env.userHome, '.bashrc'), env.userHome)) {
+      expect(checkHardGuardSync(ctx, 'write', { file_path: alias.value }), alias.label).toContain('拒绝原因')
+    }
+    for (const alias of pathAliasesFor(join(env.dataDir, 'USER.md'), env.userHome)) {
+      expect(checkHardGuardSync(ctx, 'write', { file_path: alias.value }), alias.label).toContain('拒绝原因')
+    }
+    for (const alias of pathAliasesFor(join(env.dshHome, 'sessions'), env.userHome)) {
+      expect(checkHardGuardSync(ctx, 'glob', { path: alias.value, pattern: '*' }), alias.label).toContain('拒绝原因')
+    }
     // Expansion must not turn allowed reads into denials for a general seat.
     expect(checkHardGuardSync(env.generalCtx, 'read', { file_path: '~/note.md' })).toBeUndefined()
 

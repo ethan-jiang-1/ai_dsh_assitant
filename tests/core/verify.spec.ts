@@ -10,7 +10,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   documentPrintsNumber,
   extractDocumentText,
-  inflateWithinBudget,
 } from 'cabinet-core'
 
 const TMP_BASE = join(process.cwd(), 'runtime', 'tmp', 'vitest', 'round1-s4')
@@ -115,11 +114,25 @@ describe('Round-1 S4 verify and document-reader regressions', () => {
     if (fits.ok) expect(fits.truncated).toBe(false)
   })
 
-  it('a failed inflate charges the whole remaining budget instead of leaving it reusable', () => {
-    const payload = deflateRawSync(Buffer.alloc(1024 * 1024, 0x41))
-    const budget = { remaining: 10, exceeded: false }
-    expect(inflateWithinBudget(payload, budget)).toBeUndefined()
-    expect(budget.remaining).toBe(0)
-    expect(budget.exceeded).toBe(true)
+  it('a failed inflate charges the whole remaining budget instead of leaving later members reusable', () => {
+    const dir = tempDir()
+    const bombSheet = Buffer.concat([
+      Buffer.from('<worksheet><sheetData><row><c t="inlineStr"><is><t>', 'utf8'),
+      Buffer.alloc(21 * 1024 * 1024, 0x41),
+      Buffer.from('</t></is></c></row></sheetData></worksheet>', 'utf8'),
+    ])
+    const sentinelSheet = Buffer.from(
+      '<worksheet><sheetData><row><c t="inlineStr"><is><t>SECOND_SHEET_MUST_NOT_INFLATE</t></is></c></row></sheetData></worksheet>',
+      'utf8',
+    )
+    const path = join(dir, 'budget-exhausted.xlsx')
+    writeFileSync(path, buildZip([
+      { name: 'xl/worksheets/sheet1.xml', bytes: deflateRawSync(bombSheet), method: 8 },
+      { name: 'xl/worksheets/sheet2.xml', bytes: deflateRawSync(sentinelSheet), method: 8 },
+    ]))
+    const result = extractDocumentText(path)
+    expect(result.ok).toBe(true)
+    expect(result.truncated).toBe(true)
+    expect(result.content).not.toContain('SECOND_SHEET_MUST_NOT_INFLATE')
   })
 })

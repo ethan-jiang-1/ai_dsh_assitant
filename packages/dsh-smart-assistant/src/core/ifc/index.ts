@@ -17,9 +17,7 @@ export {
   runOfflineCalc,
 } from './calc.ts'
 export {
-  DEFAULT_CONSECUTIVE_FAILURE_LIMIT,
   DEFAULT_MAX_TURN_STEPS,
-  DEFAULT_REPEAT_TARGET_LIMIT,
   detectSilentMcpFailure,
   DISPATCH_SPILLOVER_INLINE_CHARS,
   formatBoundedDispatchReply,
@@ -50,19 +48,16 @@ export {
   isInsideDir,
   looksLikeLocalPath,
   resolveCanonicalSync,
-  scanApplyPatchPaths,
   scanUnkeyedPathCandidates,
   scanUrlArgs,
   URL_INVISIBLE_CHARS_RE,
 } from './paths.ts'
 export {
-  checkWebUrlSsrfSync,
   isPrivateOrReservedIp,
   isUrlCoveredByOutboundProxy,
   parseSsrfUrl,
 } from './ssrf.ts'
 export {
-  detectSensitiveBriefPayload,
   evaluateCrossSeatTransfer,
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
   TAINT_STATE_RELATIVE_PATH,
@@ -70,31 +65,18 @@ export {
   wrapUntrustedExternalContent,
 } from './taint.ts'
 export {
-  BASE_EFFECTIVE_TOOLS_ALL_TIERS,
-  BOUND_ONLY_HOST_TOOLS,
-  classifyMcpToolName,
-  COMMON_RESTRICTABLE_NATIVE_TOOLS,
-  EXTERNAL_WEB_TOOLS,
   HEADLESS_CODING_ROWS,
   HOST_OWN_TOOLS,
-  isBrowserMcpTool,
   isBrowserOrWebTool,
-  isMcpMutatingToolName,
   MCP_RESOURCE_TOOLS,
   READ_TOOLS,
   RECURSIVE_SEARCH_TOOLS,
   RESTRICTABLE_NATIVE_TOOLS_BY_TIER,
-  SHELL_TOOLS,
-  splitMcpToolName,
-  TIER_EXTRA_NATIVE_TOOLS,
   TIER_FORBIDDEN_PLUGIN_SLUGS,
-  tierIncludes,
   TOOL_CATALOG,
-  UNSAFE_MCP_TOOLS,
   UNTRUSTED_PRODUCER_TOOLS,
-  VERIFY_TOOLS,
-  WORKFLOW_TOOLS,
-  WRITE_TOOLS,
+  classifyMcpToolName,
+  isBrowserMcpTool,
 } from './tool-catalog.ts'
 export {
   loadHomeToolPolicies,
@@ -102,21 +84,18 @@ export {
 export {
   BUILTIN_TOOL_POLICY_RULES,
   compileToolPolicySnapshot,
-  DEFAULT_TOOL_POLICY_SNAPSHOT,
   evaluateToolPolicy,
   hasAnyAllowedMcpResourceServer,
   isMcpResourceServerAllowed,
   isMcpServerVisibleToSeat,
   isToolAllowedInSeatSurface,
   parseAndValidateToolPoliciesYaml,
-  TOOL_POLICIES_FILE,
   validateToolPolicyRuleInput,
 } from './tool-policy.ts'
 export type {
   CompanionToolPolicySource,
   ResolvedToolPolicyEntry,
   ResolvedToolPolicyTaint,
-  SeatToolPolicyTarget,
   ToolPolicyChannelKind,
   ToolPolicyDecision,
   ToolPolicyPathSemantics,

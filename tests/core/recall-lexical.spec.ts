@@ -4,7 +4,6 @@ import {
   extractLexicalSnippet,
   queryHasCjk,
   scoreLexicalText,
-  tokenizeLexical,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 
 describe('Round-2 R4: recall lexical helpers', () => {
@@ -18,15 +17,13 @@ describe('Round-2 R4: recall lexical helpers', () => {
     expect(extractLexicalSnippet(short, '供应链', 240)).toContain('供应链')
   })
 
-  it('queryHasCjk and tokenizeLexical agree on CJK Ext-A / compatibility ideographs', () => {
+  it('queryHasCjk and scoreLexicalText agree on CJK Ext-A / compatibility ideographs', () => {
     expect(queryHasCjk('㐀')).toBe(true)
-    expect(tokenizeLexical('㐀')).toContain('㐀')
     expect(scoreLexicalText('x㐀y', '㐀')).toBeGreaterThan(0)
     expect(queryHasCjk('豈')).toBe(true)
-    expect(tokenizeLexical('豈')).toContain('豈')
     expect(scoreLexicalText('x豈y', '豈')).toBeGreaterThan(0)
     // Existing ranges still work.
-    expect(tokenizeLexical('冷链')).toEqual(['冷链'])
+    expect(scoreLexicalText('冷链分析', '冷链')).toBeGreaterThan(0)
     expect(queryHasCjk('冷链')).toBe(true)
   })
 })

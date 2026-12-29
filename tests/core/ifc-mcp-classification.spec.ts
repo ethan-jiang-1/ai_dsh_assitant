@@ -21,8 +21,6 @@ import {
   evaluateToolPolicy,
   isBrowserMcpTool,
   isBrowserOrWebTool,
-  isMcpMutatingToolName,
-  splitMcpToolName,
   type CabinetPresetId,
   type SeatSpec,
   type ToolPolicyRuleInput,
@@ -256,14 +254,8 @@ describe('MCP write semantics are an allowlist, not a blacklist (BUG-655)', () =
     for (const verb of ['read', 'get', 'list', 'search', 'query', 'describe']) {
       expect(classifyMcpToolName(`mcp__svc__${verb}_thing`), verb).toMatchObject({ mutating: false, verb: 'read' })
     }
-    expect(isMcpMutatingToolName('mcp__git__push')).toBe(true)
-    expect(isMcpMutatingToolName('mcp__git__log')).toBe(false)
-  })
-
-  it('splits a tool name into server and action', () => {
-    expect(splitMcpToolName('mcp__git__commit_thing')).toEqual({ server: 'git', action: 'commit_thing' })
-    expect(splitMcpToolName('mcp__bare')).toEqual({ server: 'bare', action: '' })
-    expect(splitMcpToolName('web_fetch')).toBeUndefined()
+    expect(classifyMcpToolName('mcp__git__push').mutating).toBe(true)
+    expect(classifyMcpToolName('mcp__git__log').mutating).toBe(false)
   })
 
   it('blocks a write-verb MCP on a read-only seat', () => {

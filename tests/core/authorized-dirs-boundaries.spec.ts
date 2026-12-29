@@ -24,6 +24,7 @@ import {
   validateSeatEntry,
   type SeatSpec,
 } from 'cabinet-core'
+import { pathAliasesFor } from '../fixtures/adversarial-input-corpus.ts'
 
 const tempDirs: string[] = []
 
@@ -85,9 +86,11 @@ describe('authorizedDirs boundary seams (BUG-664)', () => {
       join(env.dshHome, 'sessions'),
     ]
     for (const path of forbidden) {
-      const res = validateSeatEntry(seatRow(path), 'advisors/research/seat.yaml', undefined, boundaries)
-      expect(res.kind, `${path} must be refused`).toBe('corrupt')
-      if (res.kind === 'corrupt') expect(res.reason).toContain('authorizedDirs')
+      for (const alias of pathAliasesFor(path, env.userHome)) {
+        const res = validateSeatEntry(seatRow(alias.value), 'advisors/research/seat.yaml', undefined, boundaries)
+        expect(res.kind, `${path} (${alias.label}: ${alias.value}) must be refused`).toBe('corrupt')
+        if (res.kind === 'corrupt') expect(res.reason).toContain('authorizedDirs')
+      }
     }
     // A normal grant is still admissible, including one nested in the data dir (the desk).
     // `env.root` is NOT usable here: it is an ancestor of `userHome`, so covering it is the bug.

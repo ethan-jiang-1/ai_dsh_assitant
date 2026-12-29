@@ -8,18 +8,14 @@
 export {
   discoverKnowledgeDirectory,
   fileTrustForCollection,
-  isSafeRelativeSubpath,
   matchKnowledgeCollectionPath,
   normalizeSafeRelativeSubpath,
-  renderKnowledgeCatalog,
   resolveSeatKnowledgeCollections,
   validateKnowledgeCollection,
   validateSeatKnowledge,
   walkKnowledgeDirectoryTree,
 } from './catalog.ts'
 export {
-  CABINET_KB_SQLITE_APPLICATION_ID,
-  CABINET_KB_SQLITE_SCHEMA_VERSION,
   CabinetKnowledgeIndex,
   chunkDocumentLines,
   inspectKnowledgeDocumentReadability,

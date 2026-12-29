@@ -31,10 +31,6 @@ import {
   saveMemoryProposals,
   supersedePriorOptionalGrowthProposals,
   supersedePriorOptionalMemoryProposals,
-  USER_DREAM_PRESSURE_CHARS,
-  USER_PROMPT_BUDGET_CHARS,
-  SHARED_DREAM_PRESSURE_CHARS,
-  SHARED_PROMPT_BUDGET_CHARS,
   validateDreamModelOutput,
   type DreamRunRecord,
   type GrowthProposalRecord,
@@ -70,7 +66,7 @@ const EMPTY_TELEMETRY: GrowthTelemetryStore = {
 describe('D1: pure core DREAM contract, dual-bucket retention & line-level undo', () => {
   it('computes 1,875 / 2,250 pressure thresholds and accurate 2,500 / 3,000 truncation bullet counts', () => {
     const userOk = `- **沟通**：${'字'.repeat(50)}\n`
-    const userPressure = `- **偏好**：${'甲'.repeat(USER_DREAM_PRESSURE_CHARS)}\n`
+    const userPressure = `- **偏好**：${'甲'.repeat(1_875)}\n`
     const userOverflow = [
       `- **第一条**：${'甲'.repeat(1_250)}`,
       `- **第二条**：${'乙'.repeat(1_190)}`,
@@ -81,12 +77,12 @@ describe('D1: pure core DREAM contract, dual-bucket retention & line-level undo'
     const reportOk = computeMemoryPromptBudget(userOk, '- 正常共享事实\n')
     expect(reportOk.anyPressure).toBe(false)
     expect(reportOk.anyExceeded).toBe(false)
-    expect(reportOk.user.limitChars).toBe(USER_PROMPT_BUDGET_CHARS)
-    expect(reportOk.shared.limitChars).toBe(SHARED_PROMPT_BUDGET_CHARS)
-    expect(reportOk.user.pressureChars).toBe(USER_DREAM_PRESSURE_CHARS)
-    expect(reportOk.shared.pressureChars).toBe(SHARED_DREAM_PRESSURE_CHARS)
+    expect(reportOk.user.limitChars).toBe(2_500)
+    expect(reportOk.shared.limitChars).toBe(3_000)
+    expect(reportOk.user.pressureChars).toBe(1_875)
+    expect(reportOk.shared.pressureChars).toBe(2_250)
 
-    const reportPressure = computeMemoryPromptBudget(userPressure, `- 共享：${'丙'.repeat(SHARED_DREAM_PRESSURE_CHARS)}\n`)
+    const reportPressure = computeMemoryPromptBudget(userPressure, `- 共享：${'丙'.repeat(2_250)}\n`)
     expect(reportPressure.user.pressure).toBe(true)
     expect(reportPressure.shared.pressure).toBe(true)
     expect(reportPressure.anyPressure).toBe(true)
@@ -153,7 +149,7 @@ describe('D1: pure core DREAM contract, dual-bucket retention & line-level undo'
   it('evaluates 7-day interval, 75% budget pressure, 24h auto cooldown, and manual bypass cleanly', () => {
     const now = '2026-12-15T12:00:00.000Z'
     const budgetOk = computeMemoryPromptBudget('- 偏好：简洁\n', '- 共识：核验数字\n')
-    const budgetHigh = computeMemoryPromptBudget(`- **偏好**：${'甲'.repeat(USER_DREAM_PRESSURE_CHARS)}\n`, '- 共识\n')
+    const budgetHigh = computeMemoryPromptBudget(`- **偏好**：${'甲'.repeat(1_875)}\n`, '- 共识\n')
 
     // Within 24h cooldown -> auto trigger blocked even with pressure
     const cooledDown = evaluateDreamDue({

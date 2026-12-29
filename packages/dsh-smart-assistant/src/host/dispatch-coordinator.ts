@@ -14,10 +14,34 @@ import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { describeFailure, readJsonArrayWithHash, writeJsonCas } from '../core/safety/index.ts'
-import { CABINET_DISPATCHES_FILE, appendDispatchStep, DISPATCH_RESULT_SOURCE_KIND, markInterruptedDispatchesOnBoot, parseDispatchRecordsArray, effectiveCapabilityRotationSignature, resolveEffectiveCapabilities, trimDispatchRecords } from '../core/roster/index.ts'
+import {
+  CABINET_DISPATCHES_FILE,
+  DISPATCH_RESULT_SOURCE_KIND,
+  appendDispatchStep,
+  applyDispatchMilestone,
+  applyVerificationOutcomeToDispatch,
+  cleanupDispatchTrackingInKernel,
+  commitSettlementFlushOutcome,
+  computeMatterStatusFromDispatches,
+  createDispatchKernelState,
+  effectiveCapabilityRotationSignature,
+  markInterruptedDispatchesOnBoot,
+  parseDispatchRecordsArray,
+  planDismissDispatch,
+  planInterruptOpenDispatchesForMatter,
+  planSettlementFlushPreCheck,
+  rehydrateDispatchKernelState,
+  resolveEffectiveCapabilities,
+  settleDispatchInKernel,
+  transitionDispatchApprovalDecided,
+  transitionDispatchResumeAfterInteraction,
+  transitionDispatchWaitingApproval,
+  trimDispatchRecords,
+  type DispatchKernelState,
+} from '../core/roster/index.ts'
 import { EXTERNAL_SEND_UNKNOWN_GUIDANCE, wrapUntrustedExternalContent } from '../core/ifc/index.ts'
 import type { CabinetPresetId, DispatchRecord, MatterRecord, MatterStatus, SeatSpec } from '../core/types.ts'
-import { composeSettlementWakeupBatch, type PendingSettlement } from './dispatch-settlement.ts'
+import { composeSettlementWakeupBatch } from './dispatch-settlement.ts'
 import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import {
   APPROVAL_REJECTED_STEP,
@@ -125,16 +149,9 @@ export class DispatchCoordinator {
   private readonly bindMatterSpecialistChild: DispatchCoordinatorDeps['bindMatterSpecialistChild']
   private readonly rollbackMatterSpecialistChild: DispatchCoordinatorDeps['rollbackMatterSpecialistChild']
 
-  private readonly dispatches = new Map<string, DispatchRecord>()
-  private readonly asyncDispatchIds = new Set<string>()
+  private kernel: DispatchKernelState = createDispatchKernelState()
   private readonly specialistChildSignatures = new Map<string, string>()
-  private readonly subagentActivationDispatchIds = new Set<string>()
-  private readonly activeDispatchBySession = new Map<string, string>()
-  private readonly latestReplyByDispatch = new Map<string, string>()
-  private readonly pendingSettlements = new Map<string, PendingSettlement[]>()
   private readonly coalesceTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  private readonly consecutiveWakes = new Map<string, number>()
-  private readonly waitingNoticeSent = new Set<string>()
   private readonly activeWaitCleanups = new Set<() => void>()
   private readonly activationAbortControllers = new Map<string, AbortController>()
   private lastDiskSha256: string | null = null
@@ -169,9 +186,7 @@ export class DispatchCoordinator {
         this.lastDiskSha256 = rawDispatches.value.sha256
         if (parsedDispatches.value.length > 0) {
           const recovered = markInterruptedDispatchesOnBoot(parsedDispatches.value)
-          for (const rec of recovered.records) {
-            this.dispatches.set(rec.dispatchId, rec)
-          }
+          this.kernel = createDispatchKernelState(recovered.records)
           if (recovered.interruptedCount > 0) {
             this.dispatchLog.warn(`recovered ${recovered.interruptedCount} interrupted dispatch(es) on boot`)
             this.persistDispatches()
@@ -212,12 +227,47 @@ export class DispatchCoordinator {
       this.dispatchLog.error(error)
       return { ok: false, error }
     }
-    this.dispatches.clear()
-    for (const rec of parsed.value) this.dispatches.set(rec.dispatchId, rec)
+    this.kernel = rehydrateDispatchKernelState(this.kernel, parsed.value)
     this.lastDiskSha256 = raw.value.sha256
     this.lastLoadError = undefined
     this.lastPersistError = undefined
     return { ok: true, count: parsed.value.length }
+  }
+
+  private putDispatch(record: DispatchRecord): void {
+    const dispatches = new Map(this.kernel.dispatches)
+    dispatches.set(record.dispatchId, record)
+    this.kernel = { ...this.kernel, dispatches }
+  }
+
+  private removeDispatch(dispatchId: string): void {
+    if (!this.kernel.dispatches.has(dispatchId)) return
+    const dispatches = new Map(this.kernel.dispatches)
+    dispatches.delete(dispatchId)
+    this.kernel = { ...this.kernel, dispatches }
+  }
+
+  private setActiveDispatchForSession(sessionId: string, dispatchId: string): void {
+    const activeDispatchBySession = new Map(this.kernel.activeDispatchBySession)
+    activeDispatchBySession.set(sessionId, dispatchId)
+    this.kernel = { ...this.kernel, activeDispatchBySession }
+  }
+
+  private setAsyncDispatch(dispatchId: string, tracked: boolean): void {
+    const asyncDispatchIds = new Set(this.kernel.asyncDispatchIds)
+    if (tracked) asyncDispatchIds.add(dispatchId)
+    else asyncDispatchIds.delete(dispatchId)
+    this.kernel = { ...this.kernel, asyncDispatchIds }
+  }
+
+  private addSubagentActivation(dispatchId: string): void {
+    const subagentActivationDispatchIds = new Set(this.kernel.subagentActivationDispatchIds)
+    subagentActivationDispatchIds.add(dispatchId)
+    this.kernel = { ...this.kernel, subagentActivationDispatchIds }
+  }
+
+  private applyOwnershipReleases(sessionIds: readonly string[]): void {
+    for (const sid of sessionIds) this.releaseDispatchWriteOwnership(sid)
   }
 
   /** Release ephemeral per-session tracking when an agent disposes (`BUG-889`). */
@@ -228,7 +278,7 @@ export class DispatchCoordinator {
   dispose(): void {
     this.disposed = true
     this.specialistChildSignatures.clear()
-    for (const [dispatchId, record] of this.dispatches) {
+    for (const [dispatchId, record] of this.kernel.dispatches) {
       if (record.status === 'queued' || record.status === 'running' || record.status === 'waiting_approval') {
         this.interruptLiveDispatchChild(dispatchId, record.childSessionId)
       }
@@ -241,7 +291,7 @@ export class DispatchCoordinator {
     this.coalesceTimers.clear()
     for (const cleanup of [...this.activeWaitCleanups]) cleanup()
     this.activeWaitCleanups.clear()
-    this.pendingSettlements.clear()
+    this.kernel = { ...this.kernel, pendingSettlements: new Map() }
   }
 
   private interruptLiveDispatchChild(dispatchId: string, childSessionId?: string): void {
@@ -250,7 +300,7 @@ export class DispatchCoordinator {
       this.activationAbortControllers.delete(dispatchId)
       controller.abort()
     }
-    const targetChild = childSessionId ?? this.dispatches.get(dispatchId)?.childSessionId
+    const targetChild = childSessionId ?? this.kernel.dispatches.get(dispatchId)?.childSessionId
     if (targetChild === undefined) return
     this.releaseDispatchWriteOwnership(targetChild)
     const subagents = this.ctx.get('subagents')
@@ -264,24 +314,23 @@ export class DispatchCoordinator {
   }
 
   getDispatches(): readonly DispatchRecord[] {
-    return [...this.dispatches.values()]
+    return [...this.kernel.dispatches.values()]
   }
 
   getActiveDispatches(): readonly DispatchRecord[] {
-    return [...this.dispatches.values()].filter(
+    return [...this.kernel.dispatches.values()].filter(
       d => d.status === 'queued' || d.status === 'running' || d.status === 'waiting_approval' || d.status === 'interrupted',
     )
   }
 
   computeMatterStatus(matterId: string, fallback: MatterStatus): MatterStatus {
-    const linked = [...this.dispatches.values()].filter(d => d.matterId === matterId)
-    if (linked.some(d => d.status === 'waiting_approval')) return 'waiting_approval'
-    if (linked.some(d => d.status === 'queued' || d.status === 'running')) return 'active'
-    return fallback
+    return computeMatterStatusFromDispatches(this.kernel.dispatches, matterId, fallback)
   }
 
   onHumanMessage(sessionId: string): void {
-    this.consecutiveWakes.set(sessionId, 0)
+    const consecutiveWakes = new Map(this.kernel.consecutiveWakes)
+    consecutiveWakes.set(sessionId, 0)
+    this.kernel = { ...this.kernel, consecutiveWakes }
     // BUG-906: flush any circuit-breaker-parked settlements as soon as the principal starts a new turn.
     void this.flushSettlements(sessionId).catch((err: unknown) => {
       this.dispatchLog.warn(`flushSettlements failed on human message for ${sessionId}: ${err instanceof Error ? err.message : String(err)}`)
@@ -291,13 +340,13 @@ export class DispatchCoordinator {
   onConsultMessage(sessionId: string, dispatchId: string): void {
     // BUG-990: only transition queued dispatches to running; never resurrect terminal states
     // or clobber running / waiting_approval (startedAt / duplicate steps).
-    const existing = this.dispatches.get(dispatchId)
+    const existing = this.kernel.dispatches.get(dispatchId)
     if (existing === undefined || existing.status !== 'queued') {
       return
     }
-    this.activeDispatchBySession.set(sessionId, dispatchId)
+    this.setActiveDispatchForSession(sessionId, dispatchId)
     const now = nowIso()
-    this.dispatches.set(dispatchId, {
+    this.putDispatch({
       ...existing,
       status: 'running',
       startedAt: now,
@@ -307,8 +356,11 @@ export class DispatchCoordinator {
   }
 
   onAssistantMessage(sessionId: string, text: string): void {
-    const dispatchId = this.activeDispatchBySession.get(sessionId)
-    if (dispatchId !== undefined) this.latestReplyByDispatch.set(dispatchId, text)
+    const dispatchId = this.kernel.activeDispatchBySession.get(sessionId)
+    if (dispatchId === undefined) return
+    const latestReplyByDispatch = new Map(this.kernel.latestReplyByDispatch)
+    latestReplyByDispatch.set(dispatchId, text)
+    this.kernel = { ...this.kernel, latestReplyByDispatch }
   }
 
   /**
@@ -317,10 +369,10 @@ export class DispatchCoordinator {
    * on another dispatch is never duplicated onto this one.
    */
   private resolveDispatchForSession(sessionId: string): DispatchRecord | undefined {
-    const activeId = this.activeDispatchBySession.get(sessionId)
-    const active = activeId !== undefined ? this.dispatches.get(activeId) : undefined
+    const activeId = this.kernel.activeDispatchBySession.get(sessionId)
+    const active = activeId !== undefined ? this.kernel.dispatches.get(activeId) : undefined
     if (active !== undefined && (active.toSessionId === sessionId || active.childSessionId === sessionId)) return active
-    const direct = [...this.dispatches.values()].filter(r => r.toSessionId === sessionId || r.childSessionId === sessionId)
+    const direct = [...this.kernel.dispatches.values()].filter(r => r.toSessionId === sessionId || r.childSessionId === sessionId)
     return direct.filter(r => r.status !== 'done' && r.status !== 'error').at(-1) ?? direct.at(-1)
   }
 
@@ -328,7 +380,7 @@ export class DispatchCoordinator {
     const existing = this.resolveDispatchForSession(sessionId)
     if (existing === undefined) return
     const taken = new Set(
-      [...this.dispatches.values()].flatMap(record => (
+      [...this.kernel.dispatches.values()].flatMap(record => (
         record.dispatchId !== existing.dispatchId && record.deliverableDir !== undefined ? [record.deliverableDir] : []
       )),
     )
@@ -336,7 +388,7 @@ export class DispatchCoordinator {
     if (first === undefined) return
     if (existing.deliverableDir !== undefined && (dirs.includes(existing.deliverableDir) || taken.has(existing.deliverableDir))) return
     if (existing.deliverableDir === first) return
-    this.dispatches.set(existing.dispatchId, { ...existing, deliverableDir: first })
+    this.putDispatch({ ...existing, deliverableDir: first })
     this.persistDispatches()
   }
 
@@ -348,7 +400,7 @@ export class DispatchCoordinator {
     }
     const host = this.ctx.get('cabinetHost')
     if (host === undefined) return { ok: true }
-    const kept = trimDispatchRecords([...this.dispatches.values()])
+    const kept = trimDispatchRecords([...this.kernel.dispatches.values()])
     const written = writeJsonCas(host.dataDir, CABINET_DISPATCHES_FILE, kept, {
       expectedSha256: this.lastDiskSha256,
       label: CABINET_DISPATCHES_FILE,
@@ -356,9 +408,8 @@ export class DispatchCoordinator {
     if (written.kind === 'ok') {
       this.lastDiskSha256 = written.sha256
       this.lastPersistError = undefined
-      if (kept.length !== this.dispatches.size) {
-        this.dispatches.clear()
-        for (const record of kept) this.dispatches.set(record.dispatchId, record)
+      if (kept.length !== this.kernel.dispatches.size) {
+        this.kernel = rehydrateDispatchKernelState(this.kernel, kept)
       }
       return { ok: true }
     }
@@ -382,279 +433,151 @@ export class DispatchCoordinator {
   }
 
   private cleanupDispatchTracking(dispatchId: string, sessionId?: string): void {
-    const settledRecord = this.dispatches.get(dispatchId)
     this.activationAbortControllers.delete(dispatchId)
-    this.asyncDispatchIds.delete(dispatchId)
-    this.subagentActivationDispatchIds.delete(dispatchId)
-    this.latestReplyByDispatch.delete(dispatchId)
-    this.waitingNoticeSent.delete(dispatchId)
-    let clearedSid = sessionId
-    if (sessionId !== undefined && this.activeDispatchBySession.get(sessionId) === dispatchId) {
-      this.activeDispatchBySession.delete(sessionId)
-    } else {
-      for (const [sid, activeId] of this.activeDispatchBySession) {
-        if (activeId === dispatchId) {
-          this.activeDispatchBySession.delete(sid)
-          clearedSid = sid
-        }
-      }
-    }
-    // BUG-1031: never pre-promote the next queued dispatch here. The DSH inbox may claim an
-    // earlier human / routine message for the next turn, so the only legitimate queued → running
-    // transition is the dispatch's own `cabinet-consult` user/message (`onConsultMessage`).
-    // A dispatch that is really next stays `queued` until that claim arrives.
-    // A dispatch-scoped write claim ends with the dispatch, not with the child session's later
-    // disposal: a reusable specialist must not keep blocking other writers after it has settled.
-    this.releaseDispatchWriteOwnership(sessionId)
-    this.releaseDispatchWriteOwnership(clearedSid)
-    this.releaseDispatchWriteOwnership(settledRecord?.childSessionId)
-    this.releaseDispatchWriteOwnership(settledRecord?.toSessionId)
+    const cleaned = cleanupDispatchTrackingInKernel(this.kernel, dispatchId, sessionId)
+    this.kernel = cleaned.nextState
+    this.applyOwnershipReleases(cleaned.releaseWriteOwnershipSessionIds)
   }
 
   dismissDispatch(dispatchId: string): boolean {
-    const existing = this.dispatches.get(dispatchId)
-    if (existing === undefined) return false
-    const prevDispatches = [...this.dispatches.entries()]
-    const prevAsync = this.asyncDispatchIds.has(dispatchId)
-    const prevSubagentAct = this.subagentActivationDispatchIds.has(dispatchId)
-    const prevLatestReply = this.latestReplyByDispatch.get(dispatchId)
-    const prevWaitingNotice = this.waitingNoticeSent.has(dispatchId)
+    const plan = planDismissDispatch(this.kernel, dispatchId)
+    if (!plan.found) return false
     const prevAbort = this.activationAbortControllers.get(dispatchId)
-    const prevActiveBySid = [...this.activeDispatchBySession.entries()].filter(([, id]) => id === dispatchId)
-    const prevSettlements = new Map<string, PendingSettlement[]>()
-    for (const [fromSid, queue] of this.pendingSettlements) {
-      const filtered = queue.filter(e => e.record.dispatchId !== dispatchId)
-      if (filtered.length !== queue.length) {
-        prevSettlements.set(fromSid, queue)
-        if (filtered.length === 0) this.pendingSettlements.delete(fromSid)
-        else this.pendingSettlements.set(fromSid, filtered)
-      }
-    }
-
-    this.dispatches.delete(dispatchId)
     this.activationAbortControllers.delete(dispatchId)
-    this.asyncDispatchIds.delete(dispatchId)
-    this.subagentActivationDispatchIds.delete(dispatchId)
-    this.latestReplyByDispatch.delete(dispatchId)
-    this.waitingNoticeSent.delete(dispatchId)
-    for (const [sid] of prevActiveBySid) this.activeDispatchBySession.delete(sid)
+    this.kernel = plan.nextState
 
     const saved = this.persistDispatches()
     if (!saved.ok) {
-      this.dispatches.clear()
-      for (const [k, v] of prevDispatches) this.dispatches.set(k, v)
-      if (prevAsync) this.asyncDispatchIds.add(dispatchId)
-      if (prevSubagentAct) this.subagentActivationDispatchIds.add(dispatchId)
-      if (prevLatestReply !== undefined) this.latestReplyByDispatch.set(dispatchId, prevLatestReply)
-      if (prevWaitingNotice) this.waitingNoticeSent.add(dispatchId)
+      this.kernel = plan.rollbackState
       if (prevAbort !== undefined) this.activationAbortControllers.set(dispatchId, prevAbort)
-      for (const [sid, id] of prevActiveBySid) this.activeDispatchBySession.set(sid, id)
-      for (const [fromSid, queue] of prevSettlements) this.pendingSettlements.set(fromSid, queue)
       throw new CabinetDomainError('CONFLICT', 409, saved.error, 'dispatches_persist_failed')
     }
-    this.releaseDispatchWriteOwnership(existing.childSessionId)
-    this.releaseDispatchWriteOwnership(existing.toSessionId)
-    for (const [sid] of prevActiveBySid) this.releaseDispatchWriteOwnership(sid)
+    this.applyOwnershipReleases(plan.releaseWriteOwnershipSessionIds)
     return true
   }
 
   noteDispatchMilestone(sessionId: string, toolName: string, touchedDeliverable: boolean): void {
-    const dispatchId = this.activeDispatchBySession.get(sessionId)
-    if (dispatchId === undefined) return
-    const record = this.dispatches.get(dispatchId)
-    if (record === undefined || record.status === 'done' || record.status === 'error') return
-    const label = toolName === 'write' || toolName === 'edit'
-      ? (touchedDeliverable ? '成文落盘中' : undefined)
-      : DISPATCH_MILESTONE_LABELS[toolName]
-    if (label === undefined) return
-    const last = (record.steps ?? []).at(-1)
-    if (last !== undefined && last.label === label && last.status === 'running') return
-    this.dispatches.set(dispatchId, { ...record, steps: appendDispatchStep(record, label, 'running', nowIso()) })
+    const res = applyDispatchMilestone(this.kernel, {
+      sessionId,
+      toolName,
+      touchedDeliverable,
+      milestoneLabels: DISPATCH_MILESTONE_LABELS,
+      now: nowIso(),
+    })
+    if (!res.changed) return
+    this.kernel = res.nextState
     this.persistDispatches()
   }
 
   noteVerificationOutcome(event: VerificationOutcomeEvent): void {
     if (this.disposed || event.aborted === true) return
-    const dispatchId = this.activeDispatchBySession.get(event.sessionId)
-    if (dispatchId === undefined) return
-    const record = this.dispatches.get(dispatchId)
-    if (record === undefined || (record.status !== 'running' && record.status !== 'waiting_approval')) return
-    let label = '交付核验通过'
-    if (!event.ok) {
-      label = '交付核验未通过'
-    } else {
-      const detail = [
-        event.figuresCount > 0 ? `${String(event.figuresCount)} 项金额` : undefined,
-        event.citationsCount > 0 ? `${String(event.citationsCount)} 处引用` : undefined,
-      ].filter((part): part is string => part !== undefined).join(' · ')
-      if (detail !== '') label = `交付核验通过（${detail}）`
-    }
-    const { verificationReceiptSha256: _prevReceiptSha, ...recordBase } = record
-    const nextReceiptSha = event.ok ? event.receiptSha256 : undefined
-    this.dispatches.set(dispatchId, {
-      ...recordBase,
-      ...(nextReceiptSha !== undefined ? { verificationReceiptSha256: nextReceiptSha } : {}),
-      steps: appendDispatchStep(record, label, event.ok ? 'done' : 'warn', nowIso()),
+    const res = applyVerificationOutcomeToDispatch(this.kernel, {
+      sessionId: event.sessionId,
+      ok: event.ok,
+      figuresCount: event.figuresCount,
+      citationsCount: event.citationsCount,
+      ...(event.receiptSha256 !== undefined ? { receiptSha256: event.receiptSha256 } : {}),
+      now: nowIso(),
     })
+    if (!res.changed) return
+    this.kernel = res.nextState
     this.persistDispatches()
   }
 
-  private isNeverApprovalDispatch(record: DispatchRecord): boolean {
-    return record.executionMode === 'subagent'
-  }
-
   handleAsyncWaitingApproval(sessionId: string, reason: string): void {
-    const dispatchId = this.activeDispatchBySession.get(sessionId)
-    if (dispatchId === undefined) return
-    const isTracked = this.asyncDispatchIds.has(dispatchId) || this.subagentActivationDispatchIds.has(dispatchId)
-    if (!isTracked) return
-    const existing = this.dispatches.get(dispatchId)
-    if (existing === undefined || existing.status === 'waiting_approval') return
-    if (this.isNeverApprovalDispatch(existing) && reason.startsWith('approval_asked:')) {
+    const res = transitionDispatchWaitingApproval(this.kernel, { sessionId, reason, now: nowIso() })
+    if (res.kind === 'noop') return
+    if (res.kind === 'subagent_auto_reject') {
       recordCabinetTrace(this.liveSessionOf(sessionId), 'plugin:cabinet/dispatch', {
         phase: 'approval_auto_rejection_expected',
-        dispatchId,
-        fromSeatId: existing.fromSeatId,
-        toSeatId: existing.toSeatId,
+        dispatchId: res.existing.dispatchId,
+        fromSeatId: res.existing.fromSeatId,
+        toSeatId: res.existing.toSeatId,
         toSessionId: sessionId,
         mode: 'async',
         reason,
       }, { defer: true, logger: this.dispatchLog })
       this.dispatchLog.info(
-        `dispatch ${dispatchId} (${existing.toSeatId}) approval ask will auto-reject (subagent approvalPolicy=never): ${reason}`,
+        `dispatch ${res.existing.dispatchId} (${res.existing.toSeatId}) approval ask will auto-reject (subagent approvalPolicy=never): ${reason}`,
       )
       return
     }
-    const updated: DispatchRecord = {
-      ...existing,
-      status: 'waiting_approval',
-      reason,
-      steps: appendDispatchStep(existing, '等待人工审批确认', 'warn', nowIso()),
-    }
-    this.dispatches.set(dispatchId, updated)
+    this.kernel = res.nextState
     this.persistDispatches()
-    this.syncMatterFromDispatch(updated)
+    this.syncMatterFromDispatch(res.updated)
     recordCabinetTrace(this.liveSessionOf(sessionId), 'plugin:cabinet/dispatch', {
       phase: 'waiting_approval',
-      dispatchId,
-      fromSeatId: existing.fromSeatId,
-      toSeatId: existing.toSeatId,
+      dispatchId: res.existing.dispatchId,
+      fromSeatId: res.existing.fromSeatId,
+      toSeatId: res.existing.toSeatId,
       toSessionId: sessionId,
       mode: 'async',
       reason,
     }, { defer: true, logger: this.dispatchLog })
-    this.dispatchLog.warn(`dispatch ${dispatchId} (${existing.toSeatId}) waiting_approval: ${reason}`)
-    if (!this.waitingNoticeSent.has(dispatchId)) {
-      this.enqueueSettlement(updated, '', true)
+    this.dispatchLog.warn(`dispatch ${res.existing.dispatchId} (${res.existing.toSeatId}) waiting_approval: ${reason}`)
+    if (res.enqueueWaitingNotice) {
+      this.enqueueSettlement(res.updated, '', true)
     }
   }
 
   handleApprovalDecided(sessionId: string, outcome: 'approved' | 'rejected'): void {
-    const dispatchId = this.activeDispatchBySession.get(sessionId)
-    if (dispatchId === undefined) return
-    const existing = this.dispatches.get(dispatchId)
-    if (existing === undefined) return
-    if (existing.status === 'waiting_approval') {
-      this.maybeResumeRunningAfterInteraction(sessionId, outcome)
-      return
-    }
-    if (outcome === 'rejected' && this.isNeverApprovalDispatch(existing)) {
-      const last = existing.steps?.[existing.steps.length - 1]
-      if (last?.label === NEVER_APPROVAL_REJECTED_STEP) return
-      const updated: DispatchRecord = {
-        ...existing,
-        steps: appendDispatchStep(existing, NEVER_APPROVAL_REJECTED_STEP, 'warn', nowIso()),
-      }
-      this.dispatches.set(dispatchId, updated)
-      this.persistDispatches()
-      this.syncMatterFromDispatch(updated)
-    }
+    const res = transitionDispatchApprovalDecided(this.kernel, {
+      sessionId,
+      outcome,
+      pendingInteractionsCount: this.getPendingInteractionsCount(sessionId),
+      neverApprovalRejectedStep: NEVER_APPROVAL_REJECTED_STEP,
+      approvalRejectedStep: APPROVAL_REJECTED_STEP,
+      now: nowIso(),
+    })
+    if (!res.changed || res.updated === undefined) return
+    this.kernel = res.nextState
+    this.persistDispatches()
+    this.syncMatterFromDispatch(res.updated)
   }
 
   maybeResumeRunningAfterInteraction(
     sessionId: string,
     resolution: 'approved' | 'rejected' | 'answered',
   ): void {
-    if (this.getPendingInteractionsCount(sessionId) > 0) return
-    const dispatchId = this.activeDispatchBySession.get(sessionId)
-    if (dispatchId === undefined) return
-    const existing = this.dispatches.get(dispatchId)
-    if (existing === undefined || existing.status !== 'waiting_approval') return
-    const stepLabel = resolution === 'approved'
-      ? '审批通过，继续执行'
-      : resolution === 'rejected' ? APPROVAL_REJECTED_STEP : '问题已答复，继续执行'
-    const { reason: _cleared, ...rest } = existing
-    const resumed: DispatchRecord = {
-      ...rest,
-      status: 'running',
-      steps: appendDispatchStep(existing, stepLabel, 'running', nowIso()),
-    }
-    this.dispatches.set(dispatchId, resumed)
+    const res = transitionDispatchResumeAfterInteraction(this.kernel, {
+      sessionId,
+      resolution,
+      pendingInteractionsCount: this.getPendingInteractionsCount(sessionId),
+      approvalRejectedStep: APPROVAL_REJECTED_STEP,
+      now: nowIso(),
+    })
+    if (!res.changed || res.updated === undefined) return
+    this.kernel = res.nextState
     this.persistDispatches()
-    this.syncMatterFromDispatch(resumed)
-    // BUG-1045: this waiting_approval round has been answered. Clear the notice marker so a
-    // later waiting_approval (after running again) wakes the caller once more. The early return
-    // on `existing.status === 'waiting_approval'` still dedupes repeated asks in one round.
-    this.waitingNoticeSent.delete(dispatchId)
-    this.retargetQueuedSettlement(resumed, resolution === 'answered' ? 'answered' : resolution)
-  }
-
-  private retargetQueuedSettlement(record: DispatchRecord, decisionOutcome: 'approved' | 'rejected' | 'answered'): void {
-    for (const [fromSid, queue] of this.pendingSettlements) {
-      const idx = queue.findIndex(e => e.record.dispatchId === record.dispatchId)
-      if (idx === -1) continue
-      const entry = queue[idx]
-      if (entry === undefined) continue
-      this.pendingSettlements.set(fromSid, queue.map((e, i) => (
-        i === idx
-          ? { record, reply: entry.reply, ...(entry.preset !== undefined ? { preset: entry.preset } : {}), decisionOutcome }
-          : e
-      )))
-      return
-    }
+    this.syncMatterFromDispatch(res.updated)
   }
 
   private settleAsyncDispatch(dispatchId: string, sessionId: string, rawReply: string, errorReason?: string): void {
     if (this.disposed) return
     const host = this.ctx.get('cabinetHost')
     if (host === undefined) return
-    const existing = this.dispatches.get(dispatchId)
-    if (
-      existing === undefined
-      || existing.status === 'done'
-      || existing.status === 'error'
-      || existing.status === 'interrupted'
-    ) {
-      return
-    }
-    this.cleanupDispatchTracking(dispatchId, sessionId)
-
+    const existing = this.kernel.dispatches.get(dispatchId)
+    if (existing === undefined) return
     const targetSeat = host.getSeatById(existing.toSeatId)
-    const now = nowIso()
-    const isErr = errorReason !== undefined
-    const reply = rawReply.trim() || (isErr ? `(执行未完成：${errorReason})` : '(completed with no text output)')
     const deliverableDir = this.observedDeliverableDirs(existing.childSessionId)[0]
       ?? this.observedDeliverableDirs(existing.toSessionId)[0]
-    const tainted = targetSeat?.preset === 'cabinet-external' || host.taint.effective(sessionId).untrustedInput
-    const updated: DispatchRecord = {
-      ...existing,
-      status: isErr ? 'error' : 'done',
-      finishedAt: now,
-      replyPreview: reply.slice(0, 240),
-      ...(isErr ? { reason: errorReason } : {}),
-      ...(targetSeat !== undefined ? { toPreset: targetSeat.preset } : {}),
-      taintProvenance: tainted ? 'web-tainted' : 'local-trusted',
+    const res = settleDispatchInKernel(this.kernel, {
+      dispatchId,
+      sessionId,
+      rawReply,
+      ...(errorReason !== undefined ? { errorReason } : {}),
+      ...(targetSeat !== undefined ? { targetPreset: targetSeat.preset } : {}),
+      untrustedSession: host.taint.effective(sessionId).untrustedInput,
       ...(deliverableDir !== undefined ? { deliverableDir } : {}),
-      steps: appendDispatchStep(
-        existing,
-        isErr ? `执行中断（${errorReason}）` : (existing.matterId ? '复核完成并回流专事会话' : '复核完成并回流主对话'),
-        isErr ? 'warn' : 'done',
-        now,
-      ),
-    }
-    this.dispatches.set(dispatchId, updated)
+      mode: 'async',
+      now: nowIso(),
+    })
+    if (!res.settled) return
+    this.activationAbortControllers.delete(dispatchId)
+    this.kernel = res.nextState
+    this.applyOwnershipReleases(res.releaseWriteOwnershipSessionIds)
     this.persistDispatches()
-    this.syncMatterFromDispatch(updated, isErr ? undefined : reply)
+    this.syncMatterFromDispatch(res.updated, errorReason !== undefined ? undefined : res.reply)
 
     const startedMs = Date.parse(existing.startedAt ?? existing.queuedAt)
     const durationMs = Number.isFinite(startedMs) ? Math.max(0, Date.now() - startedMs) : undefined
@@ -668,18 +591,20 @@ export class DispatchCoordinator {
       ...(durationMs !== undefined ? { durationMs } : {}),
     }, { defer: true, logger: this.dispatchLog })
 
-    this.propagateDispatchResultTaint(updated.fromSessionId, targetSeat, updated.dispatchId, sessionId)
-    this.enqueueSettlement(updated, reply, false, targetSeat?.preset)
+    this.propagateDispatchResultTaint(res.updated.fromSessionId, targetSeat, res.updated.dispatchId, sessionId)
+    this.enqueueSettlement(res.updated, res.reply, false, targetSeat?.preset)
   }
 
   handleAsyncTurnEnd(sessionId: string, endReason?: string): void {
-    const dispatchId = this.activeDispatchBySession.get(sessionId)
+    const dispatchId = this.kernel.activeDispatchBySession.get(sessionId)
     if (dispatchId === undefined) return
-    if (this.subagentActivationDispatchIds.has(dispatchId)) return
-    if (!this.asyncDispatchIds.has(dispatchId)) return
-    this.activeDispatchBySession.delete(sessionId)
+    if (this.kernel.subagentActivationDispatchIds.has(dispatchId)) return
+    if (!this.kernel.asyncDispatchIds.has(dispatchId)) return
+    const activeDispatchBySession = new Map(this.kernel.activeDispatchBySession)
+    activeDispatchBySession.delete(sessionId)
+    this.kernel = { ...this.kernel, activeDispatchBySession }
     const isErr = endReason !== undefined && endReason !== 'completed'
-    const reply = this.latestReplyByDispatch.get(dispatchId) ?? (isErr ? `(执行未完成：${endReason})` : '(completed with no text output)')
+    const reply = this.kernel.latestReplyByDispatch.get(dispatchId) ?? (isErr ? `(执行未完成：${endReason})` : '(completed with no text output)')
     this.settleAsyncDispatch(dispatchId, sessionId, reply, isErr ? endReason : undefined)
   }
 
@@ -708,9 +633,11 @@ export class DispatchCoordinator {
     preset?: CabinetPresetId,
   ): void {
     const fromSid = record.fromSessionId
-    const queue = (this.pendingSettlements.get(fromSid) ?? []).filter(e => e.record.dispatchId !== record.dispatchId)
+    const queue = [...(this.kernel.pendingSettlements.get(fromSid) ?? []).filter(e => e.record.dispatchId !== record.dispatchId)]
     queue.push({ record, reply, ...(preset !== undefined ? { preset } : {}) })
-    this.pendingSettlements.set(fromSid, queue)
+    const pendingSettlements = new Map(this.kernel.pendingSettlements)
+    pendingSettlements.set(fromSid, queue)
+    this.kernel = { ...this.kernel, pendingSettlements }
 
     if (immediate || this.coalesceWindowMs <= 0) {
       const prev = this.coalesceTimers.get(fromSid)
@@ -772,33 +699,22 @@ export class DispatchCoordinator {
 
   private async runFlushSettlements(fromSessionId: string): Promise<void> {
     if (this.disposed) return
-    const matterBefore = this.ctx.cabinetHost.getMatterBySessionId(fromSessionId)
-    if (matterBefore?.status === 'archived' || this.isSessionArchived(fromSessionId)) {
-      this.pendingSettlements.delete(fromSessionId)
-      return
-    }
-    const rawQueue = this.pendingSettlements.get(fromSessionId)
-    if (rawQueue === undefined || rawQueue.length === 0) return
-
-    const batchIds = new Set(rawQueue.map(e => e.record.dispatchId))
-    const activeBatch = rawQueue.filter((item) => {
-      const live = this.dispatches.get(item.record.dispatchId)
-      return (live?.status ?? item.record.status) !== 'interrupted'
+    const isArchivedNow = (): boolean => (
+      this.ctx.cabinetHost.getMatterBySessionId(fromSessionId)?.status === 'archived'
+      || this.isSessionArchived(fromSessionId)
+    )
+    const preCheck = planSettlementFlushPreCheck(this.kernel, fromSessionId, {
+      isArchived: isArchivedNow(),
+      maxConsecutiveWakes: this.maxConsecutiveWakes,
     })
-    if (activeBatch.length === 0) {
-      const remaining = rawQueue.filter(e => !batchIds.has(e.record.dispatchId))
-      if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
-      else this.pendingSettlements.set(fromSessionId, remaining)
-      return
-    }
-
-    const wakes = this.consecutiveWakes.get(fromSessionId) ?? 0
-    if (wakes >= this.maxConsecutiveWakes) {
-      const ids = activeBatch.map(b => b.record.dispatchId).join(', ')
+    this.kernel = preCheck.nextState
+    if (preCheck.kind === 'drop_archived' || preCheck.kind === 'empty' || preCheck.kind === 'prune_interrupted') return
+    if (preCheck.kind === 'circuit_break') {
+      const ids = preCheck.activeBatch.map(b => b.record.dispatchId).join(', ')
       this.dispatchLog.warn(
         `maxConsecutiveWakes (${this.maxConsecutiveWakes}) reached for ${fromSessionId}; suppressing auto-wakeup for ${ids}`,
       )
-      const firstEntry = activeBatch[0]
+      const firstEntry = preCheck.activeBatch[0]
       if (firstEntry === undefined) return
       const first = firstEntry.record
       recordCabinetTrace(this.liveSessionOf(fromSessionId), 'plugin:cabinet/dispatch', {
@@ -806,20 +722,19 @@ export class DispatchCoordinator {
         dispatchId: first.dispatchId,
         fromSeatId: first.fromSeatId,
         toSeatId: first.toSeatId,
-        batchSize: activeBatch.length,
+        batchSize: preCheck.activeBatch.length,
         reason: `maxConsecutiveWakes=${this.maxConsecutiveWakes}`,
       }, { logger: this.dispatchLog })
-      // Keep the batch deferred rather than dropping it. onHumanMessage resets the wake
-      // counter; the next human turn flushes these completed results with a visible receipt.
-      this.pendingSettlements.set(fromSessionId, rawQueue)
       return
     }
+    const { batchIds } = preCheck
 
     const resolved = await this.ctx.sessionController.resolveAgent(SessionId(fromSessionId))
     if (this.isDisposed()) return
-    const matterAfter = this.ctx.cabinetHost.getMatterBySessionId(fromSessionId)
-    if (matterAfter?.status === 'archived' || this.isSessionArchived(fromSessionId)) {
-      this.pendingSettlements.delete(fromSessionId)
+    if (isArchivedNow()) {
+      const pendingSettlements = new Map(this.kernel.pendingSettlements)
+      pendingSettlements.delete(fromSessionId)
+      this.kernel = { ...this.kernel, pendingSettlements }
       return
     }
 
@@ -829,10 +744,7 @@ export class DispatchCoordinator {
       const isPermanent = errCode === 'session/not-found'
         || (errCode === 'session/agent-busy' && errMessage.includes('owned by subagent routing'))
       if (isPermanent) {
-        const latestQueue = this.pendingSettlements.get(fromSessionId) ?? []
-        const remaining = latestQueue.filter(e => !batchIds.has(e.record.dispatchId))
-        if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
-        else this.pendingSettlements.set(fromSessionId, remaining)
+        this.kernel = commitSettlementFlushOutcome(this.kernel, fromSessionId, { batchIds, outcome: 'permanent_error' })
         this.dispatchLog.warn(
           `dropping settlement batch for unreachable caller session ${fromSessionId} (${errCode}): ${errMessage}`,
         )
@@ -845,19 +757,16 @@ export class DispatchCoordinator {
       return
     }
 
-    const latestQueue = this.pendingSettlements.get(fromSessionId) ?? []
+    const latestQueue = this.kernel.pendingSettlements.get(fromSessionId) ?? []
     const batch = latestQueue.filter(e => batchIds.has(e.record.dispatchId))
-    const remaining = latestQueue.filter(e => !batchIds.has(e.record.dispatchId))
-
     const { deliveredBatch, sections, summary, envelope } = composeSettlementWakeupBatch({
       batch,
-      liveRecordOf: (dispatchId, fallback) => this.dispatches.get(dispatchId) ?? fallback,
+      liveRecordOf: (dispatchId, fallback) => this.kernel.dispatches.get(dispatchId) ?? fallback,
       deskDir: this.ctx.cabinetHost.deskDir,
       warn: (msg) => { this.dispatchLog.warn(msg) },
     })
     if (sections.length === 0) {
-      if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
-      else this.pendingSettlements.set(fromSessionId, remaining)
+      this.kernel = commitSettlementFlushOutcome(this.kernel, fromSessionId, { batchIds, outcome: 'empty_sections' })
       return
     }
 
@@ -879,12 +788,11 @@ export class DispatchCoordinator {
       return
     }
 
-    if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
-    else this.pendingSettlements.set(fromSessionId, remaining)
-    // BUG-1049: `onHumanMessage` may reset the counter while `resolveAgent` was awaited. Advance
-    // whatever value is current now instead of writing the stale pre-await reading + 1.
-    const currentWakes = this.consecutiveWakes.get(fromSessionId) ?? 0
-    this.consecutiveWakes.set(fromSessionId, currentWakes + 1)
+    this.kernel = commitSettlementFlushOutcome(this.kernel, fromSessionId, {
+      batchIds,
+      outcome: 'delivered',
+      deliveredRecords: deliveredBatch.map(b => b.record),
+    })
     const firstDelivered = deliveredBatch[0]
     if (firstDelivered !== undefined) {
       const first = firstDelivered.record
@@ -897,48 +805,24 @@ export class DispatchCoordinator {
         mode: 'async',
       }, { logger: this.dispatchLog })
     }
-    for (const { record } of deliveredBatch) {
-      if ((this.dispatches.get(record.dispatchId) ?? record).status === 'waiting_approval') {
-        this.waitingNoticeSent.add(record.dispatchId)
-      }
-    }
   }
 
   interruptOpenDispatchesForMatter(matterId: string): number {
-    let interrupted = 0
-    const interruptedIds = new Set<string>()
-    for (const [dispatchId, record] of this.dispatches) {
-      if (record.matterId !== matterId) continue
-      if (record.status !== 'queued' && record.status !== 'running' && record.status !== 'waiting_approval') continue
-      this.dispatches.set(dispatchId, { ...record, status: 'interrupted', finishedAt: nowIso() })
-      this.interruptLiveDispatchChild(dispatchId, record.childSessionId)
-      this.asyncDispatchIds.delete(dispatchId)
-      this.subagentActivationDispatchIds.delete(dispatchId)
-      this.latestReplyByDispatch.delete(dispatchId)
-      this.waitingNoticeSent.delete(dispatchId)
-      interruptedIds.add(dispatchId)
-      interrupted += 1
+    const plan = planInterruptOpenDispatchesForMatter(this.kernel, matterId, nowIso())
+    if (plan.interruptedCount === 0) return 0
+    this.kernel = plan.nextState
+    for (const child of plan.abortChildren) {
+      this.interruptLiveDispatchChild(child.dispatchId, child.childSessionId)
     }
-    if (interrupted > 0) {
-      for (const [sid, activeId] of this.activeDispatchBySession) {
-        if (interruptedIds.has(activeId)) this.activeDispatchBySession.delete(sid)
+    for (const fromSid of plan.clearTimerSessionIds) {
+      const timer = this.coalesceTimers.get(fromSid)
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        this.coalesceTimers.delete(fromSid)
       }
-      for (const [fromSid, queue] of this.pendingSettlements) {
-        const remaining = queue.filter(entry => !interruptedIds.has(entry.record.dispatchId))
-        if (remaining.length === 0) {
-          this.pendingSettlements.delete(fromSid)
-          const timer = this.coalesceTimers.get(fromSid)
-          if (timer !== undefined) {
-            clearTimeout(timer)
-            this.coalesceTimers.delete(fromSid)
-          }
-        } else if (remaining.length !== queue.length) {
-          this.pendingSettlements.set(fromSid, remaining)
-        }
-      }
-      this.persistDispatches()
     }
-    return interrupted
+    this.persistDispatches()
+    return plan.interruptedCount
   }
 
   /** Register `cabinet_ask` on an eligible dispatch-capable seat agent and return its disposer. */
@@ -1037,7 +921,7 @@ export class DispatchCoordinator {
           // capability revocation, or cold-restart signature absence forces a fresh child spawn.
           const existingChildLive = existingChildId !== undefined
             && existingChildAgent !== undefined
-            && !this.activeDispatchBySession.has(existingChildId)
+            && !this.kernel.activeDispatchBySession.has(existingChildId)
             && existingChildAgent.session.header.agentPreset === targetSeat.preset
             && this.specialistChildSignatures.get(existingChildId) === targetChildSig
           if (existingChildLive && typeof subagents.sendMessage === 'function') {
@@ -1064,9 +948,9 @@ export class DispatchCoordinator {
                   { label: `${targetSeat.displayName} 隔离执行中`, status: 'running', at: now },
                 ],
               }
-              this.dispatches.set(dispatchId, record)
-              this.activeDispatchBySession.set(existingChildId, dispatchId)
-              if (!shouldWait) this.asyncDispatchIds.add(dispatchId)
+              this.putDispatch(record)
+              this.setActiveDispatchForSession(existingChildId, dispatchId)
+              if (!shouldWait) this.setAsyncDispatch(dispatchId, true)
               this.persistDispatches()
 
               if (!shouldWait) {
@@ -1074,7 +958,7 @@ export class DispatchCoordinator {
                   await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
                 } catch (sendErr) {
                   this.cleanupDispatchTracking(dispatchId, existingChildId)
-                  this.dispatches.delete(dispatchId)
+                  this.removeDispatch(dispatchId)
                   this.persistDispatches()
                   throw sendErr
                 }
@@ -1112,7 +996,7 @@ export class DispatchCoordinator {
                 this.cleanupDispatchTracking(dispatchId, existingChildId)
                 this.settleSyncDispatchRecord(record, syncOutcome.reply ?? '', existingChildId)
               } else if (syncOutcome.status === 'awaiting_principal_in_advisor_session') {
-                this.asyncDispatchIds.add(dispatchId)
+                this.setAsyncDispatch(dispatchId, true)
                 if (syncOutcome.reason === 'ask_user_question') {
                   this.recordWaitingQuestionDispatch(dispatchId, record, syncOutcome.reason)
                 }
@@ -1124,7 +1008,7 @@ export class DispatchCoordinator {
             } catch (err) {
               this.interruptLiveDispatchChild(dispatchId, existingChildId)
               this.cleanupDispatchTracking(dispatchId, existingChildId)
-              this.dispatches.delete(dispatchId)
+              this.removeDispatch(dispatchId)
               this.dispatchLog.warn(`sendMessage continuation failed for ${existingChildId}, spawning fresh specialist subagent: ${err instanceof Error ? err.message : String(err)}`)
             }
           }
@@ -1210,9 +1094,9 @@ export class DispatchCoordinator {
               { label: `${targetSeat.displayName} 隔离执行中`, status: 'running', at: now },
             ],
           }
-          this.dispatches.set(dispatchId, record)
-          this.activeDispatchBySession.set(childSid, dispatchId)
-          if (!shouldWait) this.subagentActivationDispatchIds.add(dispatchId)
+          this.putDispatch(record)
+          this.setActiveDispatchForSession(childSid, dispatchId)
+          if (!shouldWait) this.addSubagentActivation(dispatchId)
           this.persistDispatches()
 
           const activationAbort = new AbortController()
@@ -1297,9 +1181,9 @@ export class DispatchCoordinator {
                   this.propagateDispatchResultTaint(sid, targetSeat, dispatchId, childSid)
                   if (outcome.status === 'awaiting_principal_in_advisor_session') {
                     unwoundToAsync = true
-                    this.subagentActivationDispatchIds.add(dispatchId)
+                    this.addSubagentActivation(dispatchId)
                     if (outcome.reason === 'ask_user_question') {
-                      const cur = this.dispatches.get(dispatchId)
+                      const cur = this.kernel.dispatches.get(dispatchId)
                       if (cur !== undefined && cur.status !== 'waiting_approval') {
                         const waitingRec: DispatchRecord = {
                           ...cur,
@@ -1307,14 +1191,14 @@ export class DispatchCoordinator {
                           reason: outcome.reason,
                           steps: appendDispatchStep(cur, '等待人工审批确认', 'warn', nowIso()),
                         }
-                        this.dispatches.set(dispatchId, waitingRec)
+                        this.putDispatch(waitingRec)
                         this.persistDispatches()
                         this.syncMatterFromDispatch(waitingRec)
                       }
                     }
                   } else if (outcome.status === 'error') {
                     this.cleanupDispatchTracking(dispatchId, childSid)
-                    const cur = this.dispatches.get(dispatchId)
+                    const cur = this.kernel.dispatches.get(dispatchId)
                     if (cur !== undefined && cur.status !== 'error' && cur.status !== 'done') {
                       const errRec: DispatchRecord = {
                         ...cur,
@@ -1322,7 +1206,7 @@ export class DispatchCoordinator {
                         reason: outcome.reason ?? 'error',
                         finishedAt: nowIso(),
                       }
-                      this.dispatches.set(dispatchId, errRec)
+                      this.putDispatch(errRec)
                       this.persistDispatches()
                       this.syncMatterFromDispatch(errRec)
                     }
@@ -1408,7 +1292,7 @@ export class DispatchCoordinator {
             exec.signal.removeEventListener('abort', onExecAbortForStart)
             this.cleanupDispatchTracking(dispatchId, childSid)
             this.specialistChildSignatures.delete(childSid)
-            this.dispatches.delete(dispatchId)
+            this.removeDispatch(dispatchId)
             this.persistDispatches()
             host.unbindSubagentSeat(childSid)
             if (matter !== undefined) {
@@ -1490,7 +1374,7 @@ export class DispatchCoordinator {
         })
 
         if (!shouldWait) {
-          const isFifoQueued = this.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
+          const isFifoQueued = this.kernel.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
           const record = createRootSessionDispatchRecord({
             dispatchId,
             fromSeatId: seat.id,
@@ -1503,8 +1387,8 @@ export class DispatchCoordinator {
             sync: false,
             now: nowIso(),
           })
-          this.dispatches.set(dispatchId, record)
-          this.asyncDispatchIds.add(dispatchId)
+          this.putDispatch(record)
+          this.setAsyncDispatch(dispatchId, true)
           this.persistDispatches()
           this.syncMatterFromDispatch(record)
           recordCabinetTrace(agent.session, 'plugin:cabinet/dispatch', {
@@ -1521,7 +1405,7 @@ export class DispatchCoordinator {
           } catch (err) {
             // BUG-911: roll back legacy root-session async dispatch on synchronous followup failure so
             // neither `dispatches.json` nor the parent matter gets stuck in `queued`/`running`/`active`.
-            this.asyncDispatchIds.delete(dispatchId)
+            this.setAsyncDispatch(dispatchId, false)
             const failedRec: DispatchRecord = {
               ...record,
               status: 'error',
@@ -1529,7 +1413,7 @@ export class DispatchCoordinator {
               finishedAt: nowIso(),
               steps: appendDispatchStep(record, '派单投递失败', 'warn', nowIso()),
             }
-            this.dispatches.set(dispatchId, failedRec)
+            this.putDispatch(failedRec)
             this.persistDispatches()
             this.syncMatterFromDispatch(failedRec)
             throw err
@@ -1544,7 +1428,7 @@ export class DispatchCoordinator {
           }
         }
 
-        const syncFifoQueued = this.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
+        const syncFifoQueued = this.kernel.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
         const rootRecord = createRootSessionDispatchRecord({
           dispatchId,
           fromSeatId: seat.id,
@@ -1557,16 +1441,16 @@ export class DispatchCoordinator {
           sync: true,
           now: nowIso(),
         })
-        this.dispatches.set(dispatchId, rootRecord)
+        this.putDispatch(rootRecord)
         if (!syncFifoQueued) {
-          this.activeDispatchBySession.set(targetSid, dispatchId)
+          this.setActiveDispatchForSession(targetSid, dispatchId)
         }
         this.persistDispatches()
         this.syncMatterFromDispatch(rootRecord)
 
         const syncOutcome = await this.waitForSessionTurn(targetSid, dispatchId, targetSeat, taskTitle, sid, exec.signal, () => {
-          if (!syncFifoQueued && !this.activeDispatchBySession.has(targetSid)) {
-            this.activeDispatchBySession.set(targetSid, dispatchId)
+          if (!syncFifoQueued && !this.kernel.activeDispatchBySession.has(targetSid)) {
+            this.setActiveDispatchForSession(targetSid, dispatchId)
           }
           if (!syncFifoQueued) this.setActiveTurnSource(targetSid, 'cabinet-consult')
           targetAgent.followup(msg)
@@ -1575,7 +1459,7 @@ export class DispatchCoordinator {
           this.cleanupDispatchTracking(dispatchId, targetSid)
           this.settleSyncDispatchRecord(rootRecord, syncOutcome.reply ?? '', targetSid)
         } else if (syncOutcome.status === 'awaiting_principal_in_advisor_session') {
-          this.asyncDispatchIds.add(dispatchId)
+          this.setAsyncDispatch(dispatchId, true)
           if (syncOutcome.reason?.startsWith('approval_asked:')) {
             this.handleAsyncWaitingApproval(targetSid, syncOutcome.reason)
           } else if (syncOutcome.reason === 'ask_user_question') {
@@ -1595,56 +1479,49 @@ export class DispatchCoordinator {
   }
 
   private recordWaitingQuestionDispatch(dispatchId: string, fallback: DispatchRecord, reason: string): void {
-    const liveRec = this.dispatches.get(dispatchId) ?? fallback
+    const liveRec = this.kernel.dispatches.get(dispatchId) ?? fallback
     const waitingRec: DispatchRecord = {
       ...liveRec,
       status: 'waiting_approval',
       reason,
       steps: appendDispatchStep(liveRec, '等待人工审批确认', 'warn', nowIso()),
     }
-    this.dispatches.set(dispatchId, waitingRec)
+    this.putDispatch(waitingRec)
     this.persistDispatches()
     this.syncMatterFromDispatch(waitingRec)
   }
 
   private recordErroredDispatch(dispatchId: string, fallback: DispatchRecord, reason: string): void {
-    const liveRec = this.dispatches.get(dispatchId) ?? fallback
+    const liveRec = this.kernel.dispatches.get(dispatchId) ?? fallback
     const errRec: DispatchRecord = { ...liveRec, status: 'error', reason, finishedAt: nowIso() }
-    this.dispatches.set(dispatchId, errRec)
+    this.putDispatch(errRec)
     this.persistDispatches()
     this.syncMatterFromDispatch(errRec)
   }
 
   private settleSyncDispatchRecord(record: DispatchRecord, rawReply: string, sessionId: string): void {
-    // BUG-992: mirror settleAsyncDispatch taintProvenance / toPreset projection monotonically,
-    // and read the latest in-map record so mid-turn tool/verification milestones are preserved.
     const host = this.ctx.get('cabinetHost')
     if (host === undefined) return
-    const current = this.dispatches.get(record.dispatchId) ?? record
+    const current = this.kernel.dispatches.get(record.dispatchId) ?? record
     const targetSeat = host.getSeatById(current.toSeatId)
-    const tainted = current.taintProvenance === 'web-tainted'
-      || targetSeat?.preset === 'cabinet-external'
-      || host.taint.effective(sessionId).untrustedInput
-    const now = nowIso()
     const deliverableDir = this.observedDeliverableDirs(sessionId)[0]
       ?? this.observedDeliverableDirs(current.childSessionId)[0]
-    const updated: DispatchRecord = {
-      ...current,
-      status: 'done',
-      finishedAt: now,
-      replyPreview: rawReply.slice(0, 240),
-      ...(targetSeat !== undefined ? { toPreset: targetSeat.preset } : {}),
-      taintProvenance: tainted ? 'web-tainted' : 'local-trusted',
+    const res = settleDispatchInKernel(this.kernel, {
+      dispatchId: record.dispatchId,
+      fallbackRecord: record,
+      sessionId,
+      rawReply,
+      ...(targetSeat !== undefined ? { targetPreset: targetSeat.preset } : {}),
+      untrustedSession: host.taint.effective(sessionId).untrustedInput,
       ...(deliverableDir !== undefined ? { deliverableDir } : {}),
-      steps: appendDispatchStep(current, '复核完成', 'done', now),
-    }
-    this.dispatches.set(current.dispatchId, updated)
-    if (this.activeDispatchBySession.get(sessionId) === current.dispatchId) {
-      this.activeDispatchBySession.delete(sessionId)
-    }
-    this.waitingNoticeSent.delete(current.dispatchId)
+      mode: 'sync',
+      now: nowIso(),
+    })
+    if (!res.settled) return
+    this.kernel = res.nextState
+    this.applyOwnershipReleases(res.releaseWriteOwnershipSessionIds)
     this.persistDispatches()
-    this.syncMatterFromDispatch(updated, rawReply)
+    this.syncMatterFromDispatch(res.updated, rawReply)
   }
 
   private createDispatchWaitHandle(params: {
@@ -1738,9 +1615,9 @@ export class DispatchCoordinator {
       })
 
       const hasOtherOpenDispatch = (): boolean => {
-        const active = this.activeDispatchBySession.get(targetSid)
+        const active = this.kernel.activeDispatchBySession.get(targetSid)
         if (active !== undefined && active !== dispatchId) return true
-        for (const rec of this.dispatches.values()) {
+        for (const rec of this.kernel.dispatches.values()) {
           if (
             rec.toSessionId === targetSid
             && rec.dispatchId !== dispatchId

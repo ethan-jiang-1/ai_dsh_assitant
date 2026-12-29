@@ -26,14 +26,10 @@ export {
 export {
   buildReflectionPrompt,
   parseAndApplyConsolidation,
-  UNTRUSTED_MAX_IMPORTANCE,
 } from './consolidate.ts'
 export {
   checkMemoryCap,
   checkMemoryToolMutationSync,
-  MEMORY_MAX_BYTES,
-  MEMORY_MAX_LINES,
-  memoryCapacityWarning,
 } from './memory-guard.ts'
 export {
   applyMemoryBullet,
@@ -42,25 +38,19 @@ export {
   findConflictingLine,
   findProposalForLine,
   findReplacementTargetLine,
-  hasUntrustedUrl,
   loadMemoryProposals,
   normalizeMemoryBullet,
   revertMemoryBullet,
   sanitizeProvenance,
   saveMemoryProposals,
   supersedePriorOptionalMemoryProposals,
-  validateMemoryTextSafety,
   validateProvenanceSafety,
 } from './proposals.ts'
 export {
   extractLexicalSnippet,
   queryHasCjk,
   readAdvisorTopics,
-  recallTopics,
-  renderTopicRecall,
   scoreLexicalText,
-  tokenizeLexical,
-  tokenizeLexicalStream,
 } from './recall.ts'
 export {
   bootstrapCabinetHome,

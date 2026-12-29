@@ -25,7 +25,6 @@ export type {
 export {
   classifyDeliverableText,
   classifyDeliverableTexts,
-  collectDeliverableDirs,
   collectDeliverableDirsForToolCall,
   isDeliverableClosedOrVoid,
   toDeskDeliverableDir,
@@ -40,20 +39,68 @@ export {
   trimDispatchRecords,
 } from './dispatches.ts'
 export {
-  sanitizeRecommendedIntegrations,
+  applyDispatchMilestone,
+  applyVerificationOutcomeToDispatch,
+  cleanupDispatchTrackingInKernel,
+  commitSettlementFlushOutcome,
+  computeMatterStatusFromDispatches,
+  createDispatchKernelState,
+  planDismissDispatch,
+  planInterruptOpenDispatchesForMatter,
+  planSettlementFlushPreCheck,
+  rehydrateDispatchKernelState,
+  settleDispatchInKernel,
+  transitionDispatchApprovalDecided,
+  transitionDispatchResumeAfterInteraction,
+  transitionDispatchWaitingApproval,
+} from './dispatch-state-kernel.ts'
+export type {
+  DispatchKernelState,
+  PendingSettlementEntry,
+} from './dispatch-state-kernel.ts'
+export {
   validateRecommendedIntegrations,
 } from './integrations.ts'
+export {
+  applyAnswerPendingRollback,
+  applyRollbackSpecialistChild,
+  computeArchiveMatterTransition,
+  computeMatterReconcileTransition,
+  computeMatterSyncFromDispatch,
+  computeMatterTurnEnd,
+  computeReopenMatterTransition,
+  normalizeMatterTitleKey,
+  planAnswerMatterPendingItems,
+  planOpenMatterGate,
+  planWorkspaceArchiveSync,
+} from './matter-state-kernel.ts'
+export {
+  doesSeatUpdateRequireBlankSession,
+  parseAuthorizedDirsInput,
+  planCloneSeatTransaction,
+  planCreateSeatTransaction,
+  planNewSeatManifestRollback,
+  planRestoreSeatSpec,
+  planToggleSeatDisabledTransaction,
+  planUpdateSeatTransaction,
+  validateCloneSeatInput,
+} from './seat-state-kernel.ts'
+export type {
+  CloneSeatPlanInput,
+  CreateSeatPlanInput,
+  PlannedNewSeatTransaction,
+  SeatKernelFailure,
+  UpdateSeatPlanInput,
+} from './seat-state-kernel.ts'
 export {
   extractPendingItems,
   findMatterById,
   findMatterBySessionId,
   findSeatBindingInMatters,
-  isActionablePendingLine,
   isActiveMatter,
   isMatterWithinContinuationWindow,
   isSubstantiveSummary,
   loadMatters,
-  MATTER_ARCHIVE_WINDOW_MS,
   MATTERS_RELATIVE_PATH,
   MAX_MATTERS,
   mergePendingItems,
@@ -87,7 +134,6 @@ export type {
 export {
   executeDeskRelocation,
   executeSeatRotation,
-  NEAR_PAST_CLAMP_OFFSET_MS,
   toScheduleCreatePayload,
 } from './rotation.ts'
 export type {
@@ -110,7 +156,6 @@ export {
 } from './sources.ts'
 export {
   cloneSeatSafe,
-  expandHomePrefix,
   loadCabinetManifest,
   resolvePrimarySeat,
   RevisionConflictError,
@@ -124,8 +169,6 @@ export {
   CABINET_PRESET_IDS,
   CLEARANCE_LEVELS,
   isCabinetPreset,
-  KNOWLEDGE_CLASSIFICATIONS,
-  KNOWLEDGE_TRUST_LEVELS,
 } from './types.ts'
 export type {
   AuthorizedDir,

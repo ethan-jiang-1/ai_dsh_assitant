@@ -16,8 +16,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  CABINET_KB_SQLITE_APPLICATION_ID,
-  CABINET_KB_SQLITE_SCHEMA_VERSION,
   CabinetKnowledgeIndex,
   SKILL_NAME_RE,
   checkHardGuardSync,
@@ -25,7 +23,6 @@ import {
   inspectKnowledgeDocumentReadability,
   parseSkillFrontmatterMeta,
   resolveSeatKnowledgeCollections,
-  tokenizeLexicalStream,
   type SeatSpec,
 } from 'cabinet-core'
 
@@ -180,10 +177,7 @@ describe('SKILL_NAME validation and metadata.title / metadata.seats parsing (BUG
 })
 
 describe('KB FTS5 TF preservation, >64KB chunking, L1 ToC, .archive/ skip, and PDF readability (BUG-443)', () => {
-  it('preserves repeated term frequency in tokenizeLexicalStream and ranks high-TF document above low-TF document in both FTS5 and JS fallback', async () => {
-    const stream = tokenizeLexicalStream('现金流 现金流 现金流')
-    expect(stream.filter(t => t === '现金').length).toBe(3)
-
+  it('preserves repeated term frequency and ranks high-TF document above low-TF document in SQLite FTS5', async () => {
     const root = makeTempDir('v6-kb-tf-')
     const dataDir = join(root, 'cabinet')
     const kbDir = join(dataDir, 'shared', 'knowledge')
@@ -259,7 +253,7 @@ describe('KB FTS5 TF preservation, >64KB chunking, L1 ToC, .archive/ skip, and P
     const dbPath = join(root, 'cache', 'kb-index.db')
     mkdirSync(join(root, 'cache'), { recursive: true })
     const legacyDb = new DatabaseSync(dbPath)
-    legacyDb.exec(`PRAGMA application_id = ${CABINET_KB_SQLITE_APPLICATION_ID}`)
+    legacyDb.exec('PRAGMA application_id = 1128350283')
     legacyDb.exec('PRAGMA user_version = 1')
     legacyDb.exec('CREATE TABLE kb_docs (doc_key TEXT PRIMARY KEY)')
     legacyDb.close()
@@ -284,7 +278,7 @@ describe('KB FTS5 TF preservation, >64KB chunking, L1 ToC, .archive/ skip, and P
       const verifyDb = new DatabaseSync(dbPath)
       const ver = (verifyDb.prepare('PRAGMA user_version').get() as { user_version?: number })?.user_version
       verifyDb.close()
-      expect(ver).toBe(CABINET_KB_SQLITE_SCHEMA_VERSION)
+      expect(ver).toBe(5)
     } finally {
       idx.close()
     }

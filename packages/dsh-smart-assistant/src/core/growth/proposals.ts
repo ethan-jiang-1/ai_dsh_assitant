@@ -41,22 +41,26 @@ import { describeFailure, ok, readValueOrAbsent, type ReadResult } from '../safe
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
 import type { CabinetPresetId } from '../roster/types.ts'
 import type {
-  GrowthProposalRecord,
-  GrowthProposalView,
   PruneGrowthProposalRecord,
   RuleGrowthProposalRecord,
+} from '../internal-types.ts'
+import type {
+  GrowthProposalRecord,
+  GrowthProposalView,
   SkillGrowthProposalRecord,
 } from '../types.ts'
 
 export type {
   GrowthProposalBase,
+  PruneGrowthProposalRecord,
+  RuleGrowthProposalRecord,
+} from '../internal-types.ts'
+export type {
   GrowthProposalKind,
   GrowthProposalOrigin,
   GrowthProposalRecord,
   GrowthProposalStatus,
   KnowledgeGrowthProposalRecord,
-  PruneGrowthProposalRecord,
-  RuleGrowthProposalRecord,
   SkillGrowthProposalRecord,
 } from '../types.ts'
 

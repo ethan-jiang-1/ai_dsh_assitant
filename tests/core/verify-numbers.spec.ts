@@ -11,8 +11,19 @@ import {
   crossCheckDeclaredNumbers,
   documentPrintsNumber,
 } from 'cabinet-core'
+import { PRINTED_NUMBER_CASES } from '../fixtures/adversarial-input-corpus.ts'
 
 describe('Round-4 R4 verify number trust', () => {
+  it('shared PRINTED_NUMBER_CASES corpus matches expected trust verdict via assessSeatVerification', () => {
+    for (const c of PRINTED_NUMBER_CASES) {
+      const res = assessSeatVerification({
+        documentText: c.text,
+        declared: [{ label: c.label, value: c.value, kind: 'figure' }],
+      })
+      expect(res.trust, c.label).toBe(c.expected ? 'host-recomputed' : 'seat-declared')
+    }
+  })
+
   it('a space before a Chinese unit, SI suffix or scientific exponent no longer lets a smaller value match', () => {
     // The wrong-magnitude declarations the audit found: `1,500 万` = 15,000,000 must not prove 1500.
     expect(documentPrintsNumber('总营收 1,500 万', 1500)).toBe(false)

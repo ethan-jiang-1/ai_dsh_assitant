@@ -5,9 +5,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CabinetKnowledgeIndex,
+  buildFrozenPromptSnapshot,
   checkHardGuardSync,
   cloneSeatSafe,
-  renderKnowledgeCatalog,
   resolveSeatKnowledgeCollections,
   validateKnowledgeCollection,
   type SeatSpec,
@@ -164,9 +164,10 @@ describe('P3 Knowledge Collections & Refined Lite-IFC (core)', () => {
 
     const researchCols = resolveSeatKnowledgeCollections({ dataDir, seat: researchWithMount, includeTopics: true })
     expect(researchCols.map(c => c.id)).toEqual(['handbook', 'bench'])
-    expect(renderKnowledgeCatalog(researchCols)).toContain('`handbook`')
-    expect(renderKnowledgeCatalog(researchCols)).toContain('`bench`')
-    expect(renderKnowledgeCatalog(researchCols)).not.toContain('finance-rules')
+    const researchSnap = buildFrozenPromptSnapshot({ dataDir, deskDir, seat: researchWithMount, knowledgeCollections: researchCols })
+    expect(researchSnap).toContain('`handbook`')
+    expect(researchSnap).toContain('`bench`')
+    expect(researchSnap).not.toContain('finance-rules')
 
     const guardCtx = {
       dshHome: join(root, 'dsh'),

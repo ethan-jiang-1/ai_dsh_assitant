@@ -11,22 +11,17 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  ABSENT,
   appendDreamJournal,
   appendIfcAuditEntry,
-  assertLedgerWritableOrQuarantine,
-  corrupt,
-  escaped,
   loadConflicts,
   loadDispatchRecords,
   loadGrowthProposals,
   loadMatters,
   loadMemoryProposals,
   loadRoutines,
-  ok,
   readDreamJournal,
-  readGrowthTelemetry,
   readIfcAuditEntries,
+  recordGrowthHit,
   saveCommitments,
   saveConflicts,
   saveDispatchRecords,
@@ -40,7 +35,6 @@ import {
   saveMemoryProposals,
   saveRoutines,
   TaintTracker,
-  unreadable,
   writeDreamSnapshot,
   type IfcAuditEntry,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
@@ -76,30 +70,6 @@ afterEach(() => {
 })
 
 describe('JSON ledger write-before-save fail-closed invariants', () => {
-  it('assertLedgerWritableOrQuarantine distinguishes absent, ok, corrupt, escaped, and unreadable', () => {
-    const root = makeRoot('ledger-guard-')
-    const target = join(root, 'ledger.json')
-    writeFileSync(target, '{broken', 'utf8')
-
-    expect(() => { assertLedgerWritableOrQuarantine(ok([]), target, 'ledger.json') }).not.toThrow()
-    expect(() => { assertLedgerWritableOrQuarantine(ABSENT, target, 'ledger.json') }).not.toThrow()
-    expect(existsSync(target)).toBe(true)
-
-    expect(() => { assertLedgerWritableOrQuarantine(escaped('home', 'ledger.json'), target, 'ledger.json') })
-      .toThrow(/refusing to overwrite escaped ledger\.json/)
-    expect(existsSync(target)).toBe(true)
-
-    expect(() => { assertLedgerWritableOrQuarantine(unreadable('EACCES'), target, 'ledger.json') })
-      .toThrow(/refusing to overwrite unreadable ledger\.json/)
-    expect(existsSync(target)).toBe(true)
-
-    assertLedgerWritableOrQuarantine(corrupt('bad json'), target, 'ledger.json')
-    expect(existsSync(target)).toBe(false)
-    const quarantined = readdirSync(root).find(n => n.startsWith('ledger.json.corrupt-'))
-    expect(quarantined).toBeDefined()
-    expect(readFileSync(join(root, quarantined!), 'utf8')).toBe('{broken')
-  })
-
   it('initializes all six JSON ledgers cleanly when dataDir does not exist yet', () => {
     const base = makeRoot('ledger-fresh-root-')
     const freshCases: ReadonlyArray<{
@@ -118,7 +88,7 @@ describe('JSON ledger write-before-save fail-closed invariants', () => {
       const freshDir = join(base, `fresh-${tc.name}`)
       expect(existsSync(freshDir)).toBe(false)
       expect(() => { tc.save(freshDir) }, `${tc.name}: fresh dataDir`).not.toThrow()
-      expect(tc.load(freshDir), `${tc.name}: reload fresh`).toEqual(ok([]))
+      expect(tc.load(freshDir), `${tc.name}: reload fresh`).toEqual({ kind: 'ok', value: [] })
     }
   })
 
@@ -189,21 +159,21 @@ describe('JSON ledger write-before-save fail-closed invariants', () => {
 
     writeFileSync(join(dir, 'dispatches.json'), '{not-json', 'utf8')
     saveDispatchRecords(dir, [])
-    expect(loadDispatchRecords(dir)).toEqual(ok([]))
+    expect(loadDispatchRecords(dir)).toEqual({ kind: 'ok', value: [] })
     const dispBackup = readdirSync(dir).find(n => n.startsWith('dispatches.json.corrupt-'))
     expect(dispBackup).toBeDefined()
     expect(readFileSync(join(dir, dispBackup!), 'utf8')).toBe('{not-json')
 
     writeFileSync(join(dir, 'shared', 'memory-proposals.json'), '[42]', 'utf8')
     saveMemoryProposals(dir, [])
-    expect(loadMemoryProposals(dir)).toEqual(ok([]))
+    expect(loadMemoryProposals(dir)).toEqual({ kind: 'ok', value: [] })
     const propBackup = readdirSync(join(dir, 'shared')).find(n => n.startsWith('memory-proposals.json.corrupt-'))
     expect(propBackup).toBeDefined()
     expect(readFileSync(join(dir, 'shared', propBackup!), 'utf8')).toBe('[42]')
 
     writeFileSync(join(dir, 'shared', 'conflicts.json'), '{"wrong":true}', 'utf8')
     saveConflicts(dir, [])
-    expect(loadConflicts(dir)).toEqual(ok([]))
+    expect(loadConflicts(dir)).toEqual({ kind: 'ok', value: [] })
     const confBackup = readdirSync(join(dir, 'shared')).find(n => n.startsWith('conflicts.json.corrupt-'))
     expect(confBackup).toBeDefined()
     expect(readFileSync(join(dir, 'shared', confBackup!), 'utf8')).toBe('{"wrong":true}')
@@ -311,13 +281,14 @@ describe('Lite-IFC audit JSONL boundary validation', () => {
     }
   })
 
-  it('returns unreadable instead of throwing on ENOTDIR in loadGrowthProposals and readGrowthTelemetry', () => {
+  it('returns unreadable instead of throwing on ENOTDIR in loadGrowthProposals and recordGrowthHit', () => {
     const root = makeRoot('growth-enotdir-')
     const regularParent = join(root, 'not-a-dir')
     writeFileSync(regularParent, 'file', 'utf8')
     const impossibleDataDir = join(regularParent, 'cabinet')
     expect(loadGrowthProposals(impossibleDataDir).kind).toBe('unreadable')
-    expect(readGrowthTelemetry(impossibleDataDir).kind).toBe('unreadable')
+    expect(recordGrowthHit(impossibleDataDir, 'skills', 's').kind).toBe('unreadable')
+    expect(() => { saveMatters(impossibleDataDir, []) }).toThrow(/refusing to overwrite unreadable/)
   })
 
   it('guards appendDreamJournal against symlink escapes and unwritable paths while supporting relative dataDir', () => {

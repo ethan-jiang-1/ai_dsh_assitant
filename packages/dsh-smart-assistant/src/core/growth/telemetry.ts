@@ -14,13 +14,16 @@ import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { openExistingBoundaryOrAbsent } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
-import type { GrowthTelemetryStore, TelemetryCounter } from '../types.ts'
+import type { TelemetryCounter } from '../internal-types.ts'
+import type { GrowthTelemetryStore } from '../types.ts'
 
 export type {
   GoldenDeliverableEntry,
-  GrowthTelemetryStore,
   KnowledgeGapEntry,
   TelemetryCounter,
+} from '../internal-types.ts'
+export type {
+  GrowthTelemetryStore,
 } from '../types.ts'
 
 export const GROWTH_TELEMETRY_REL = 'shared/growth-telemetry.json'

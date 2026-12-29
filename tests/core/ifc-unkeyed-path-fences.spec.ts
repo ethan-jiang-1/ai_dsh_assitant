@@ -27,13 +27,11 @@ import {
   detectSilentMcpFailure,
   evaluateToolPolicy,
   extractDeclaredPathArgs,
-  extractFirstFencedJsonObject,
   extractToolPathArgs,
   extractUnkeyedPathCandidates,
   looksLikeLocalPath,
   parseAndApplyConsolidation,
   parseAndValidateToolPoliciesYaml,
-  parseFencedJson,
   scanUrlArgs,
   validateDreamModelOutput,
   type CabinetPresetId,
@@ -360,14 +358,12 @@ describe('unkeyed MCP path fences (BUG-663)', () => {
       'Here is the response:\n````json\n{"ok":false,"error":"rate_limit"}\n````\nEnd.',
     ]
     for (const sample of cases) {
-      const obj = extractFirstFencedJsonObject(sample)
-      expect(obj, sample).toEqual({ ok: false, error: 'rate_limit' })
       expect(detectSilentMcpFailure(sample), sample).toContain('ok=false')
     }
 
     // Mixed invalid fence chars must NOT be accepted
-    expect(parseFencedJson('`~`json\n{"a":1}\n`~`').kind).toBe('corrupt')
-    expect(parseFencedJson('not json').kind).toBe('corrupt')
+    expect(detectSilentMcpFailure('`~`json\n{"ok":false,"error":"rate_limit"}\n`~`')).toBeUndefined()
+    expect(detectSilentMcpFailure('not json')).toBeUndefined()
 
     // Prove consolidate.ts and dream/plan.ts actually route through the shared parser (4-backtick + inline)
     for (const opsPayload of [
@@ -479,11 +475,9 @@ describe('unkeyed MCP path fences (BUG-663)', () => {
 
   it('extracts inline JSON fences that follow prose, not only line-start or whole-string fences (BUG-1060)', () => {
     const proseInline = 'Result: ```json {"ok":false,"error":"rate_limit"} ```'
-    expect(extractFirstFencedJsonObject(proseInline)).toEqual({ ok: false, error: 'rate_limit' })
     expect(detectSilentMcpFailure(proseInline)).toContain('ok=false')
 
     const proseMultiline = 'Result: ```json\n{"ok":false,"error":"rate_limit"}\n```'
-    expect(extractFirstFencedJsonObject(proseMultiline)).toEqual({ ok: false, error: 'rate_limit' })
     expect(detectSilentMcpFailure(proseMultiline)).toContain('ok=false')
 
     // Controls: line-start fences and the anchored whole-string inline fence still work.
@@ -492,20 +486,17 @@ describe('unkeyed MCP path fences (BUG-663)', () => {
       '```json {"ok":false,"error":"rate_limit"} ```',
       'Result:\n```json\n{"ok":false,"error":"rate_limit"}\n```',
     ]) {
-      expect(extractFirstFencedJsonObject(sample), sample).toEqual({ ok: false, error: 'rate_limit' })
       expect(detectSilentMcpFailure(sample), sample).toContain('ok=false')
     }
     // Plain prose with no JSON object still yields nothing.
-    expect(extractFirstFencedJsonObject('Result: no JSON here')).toBeUndefined()
+    expect(detectSilentMcpFailure('Result: no JSON here')).toBeUndefined()
   })
 
   it('ignores JSON-looking examples inside indented code and non-JSON fences', () => {
     const indented = 'Example:\n\n    ```json\n    {"ok":false,"error":"rate_limit"}\n    ```\n'
-    expect(extractFirstFencedJsonObject(indented)).toBeUndefined()
     expect(detectSilentMcpFailure(indented)).toBeUndefined()
 
     const textFence = '```text\nExample:\n```json\n{"ok":false,"error":"rate_limit"}\n```\n```\n'
-    expect(extractFirstFencedJsonObject(textFence)).toBeUndefined()
     expect(detectSilentMcpFailure(textFence)).toBeUndefined()
   })
 })

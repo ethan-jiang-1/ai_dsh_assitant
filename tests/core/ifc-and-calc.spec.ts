@@ -15,7 +15,6 @@ import {
   isBrowserMcpTool,
   isBrowserOrWebTool,
   looksLikeLocalPath,
-  scanApplyPatchPaths,
   snapshotSourceFiles,
   readIfcAuditEntries,
   runOfflineCalc,
@@ -1296,9 +1295,12 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
 
     // BUG-902: apply_patch trims extracted paths and flags whitespace-only headers;
     // run_code_unsafe matched case-insensitively directly in checkHardGuardSync (no toolPolicy masking)
-    const scanned = scanApplyPatchPaths('*** Begin Patch\n*** Update File:   shared/confidential/board.txt   \n*** End Patch')
-    expect(scanned.paths).toEqual(['shared/confidential/board.txt'])
-    expect(scanApplyPatchPaths('*** Begin Patch\n*** Update File:    \n*** End Patch').malformed).toBeDefined()
+    const patchInput = '*** Begin Patch\n*** Update File:   shared/confidential/board.txt   \n*** End Patch'
+    expect(extractToolPathArgs('apply_patch', { input: patchInput }, env.deskDir)).toEqual([
+      'shared/confidential/board.txt',
+    ])
+    expect(checkHardGuardSync({ ...baseCtx, seat: env.externalSeat }, 'apply_patch', { input: patchInput })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(baseCtx, 'apply_patch', { input: '*** Begin Patch\n*** Update File:    \n*** End Patch' })).toContain('[拒绝原因]')
     expect(checkHardGuardSync(baseCtx, 'mcp__pw__RUN_CODE_UNSAFE', {})).toContain('[拒绝原因]')
 
     // BUG-899: TurnWriteBudget reserves parallel in-flight calls and releases on settle/abort/dispose

@@ -22,7 +22,6 @@ import {
   cloneSeatSafe,
   exportSeatPackage,
   importSeatPackage,
-  KNOWLEDGE_CLASSIFICATIONS,
   loadEffectiveCabinetManifest,
   parseAndValidateSeatYaml,
   planPackUpgrade,
@@ -82,13 +81,14 @@ describe('RE-01 Invariant 1: Exhaustive Physical Ceiling Monotonicity Matrix', (
     const bools = [false, true] as const
     let checked = 0
 
+    const kbClasses = ['public', 'internal', 'confidential'] as const
     for (const preset of CABINET_PRESET_IDS) {
       for (const clearance of CLEARANCE_LEVELS) {
         for (const calc of bools) {
           for (const sessionRecall of bools) {
             for (const canDispatch of bools) {
               for (const fsMode of fsModes) {
-                for (const kbClass of KNOWLEDGE_CLASSIFICATIONS) {
+                for (const kbClass of kbClasses) {
                   const candidate = {
                     id: 'matrix-seat',
                     displayName: 'Matrix Seat',
@@ -159,7 +159,7 @@ describe('RE-01 Invariant 1: Exhaustive Physical Ceiling Monotonicity Matrix', (
         }
       }
     }
-    expect(checked).toBe(CABINET_PRESET_IDS.length * CLEARANCE_LEVELS.length * 2 * 2 * 2 * 2 * KNOWLEDGE_CLASSIFICATIONS.length)
+    expect(checked).toBe(CABINET_PRESET_IDS.length * CLEARANCE_LEVELS.length * 2 * 2 * 2 * 2 * kbClasses.length)
   })
 })
 

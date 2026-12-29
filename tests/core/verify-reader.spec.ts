@@ -9,7 +9,6 @@ import {
   checkCitations,
   citationsFromRecord,
   extractLocalCitations,
-  inspectDeliverableDrafts,
   readCitedSource,
   readDeliverableBundle,
   readDeliverableFile,
@@ -50,10 +49,6 @@ describe('cabinet-core deliverable reader', () => {
 
     expect(readDeliverableBundle(ws, 'sources').ok).toBe(false)
     expect(readDeliverableFile(ws, 'deliverables/2026-11-28-q3', 'bad-link.md').ok).toBe(false)
-
-    const drafts = inspectDeliverableDrafts(ws, 'deliverables/2026-11-28-q3')
-    expect(drafts.ok).toBe(true)
-    if (drafts.ok) expect(drafts.draftFile).toBe('memo.md')
 
     const range = readCitedSource(ws, 'sources/q3.csv:L14-L16')
     expect(range.ok).toBe(true)

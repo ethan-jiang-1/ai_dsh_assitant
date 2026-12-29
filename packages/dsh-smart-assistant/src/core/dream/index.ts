@@ -46,10 +46,6 @@ export {
   saveDreamSuppressions,
   saveMemoryApply,
   sha256TextHex,
-  SHARED_DREAM_PRESSURE_CHARS,
-  SHARED_PROMPT_BUDGET_CHARS,
-  USER_DREAM_PRESSURE_CHARS,
-  USER_PROMPT_BUDGET_CHARS,
   writeDreamSnapshot,
 } from './schema.ts'
 export type {

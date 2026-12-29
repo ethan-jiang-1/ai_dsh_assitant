@@ -2,7 +2,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   isMatterWithinContinuationWindow,
-  MATTER_ARCHIVE_WINDOW_MS,
   trimMatterRecords,
   type MatterRecord,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
@@ -47,11 +46,12 @@ describe('Round-2 R2: matters trim order and continuation window', () => {
     expect(isMatterWithinContinuationWindow(
       { status: 'archived', updatedAt: new Date(now + 365 * 24 * 60 * 60 * 1000).toISOString() }, now,
     )).toBe(false)
+    const archiveWindowMs = 30 * 24 * 60 * 60 * 1000
     expect(isMatterWithinContinuationWindow(
-      { status: 'archived', updatedAt: new Date(now - MATTER_ARCHIVE_WINDOW_MS).toISOString() }, now,
+      { status: 'archived', updatedAt: new Date(now - archiveWindowMs).toISOString() }, now,
     )).toBe(true)
     expect(isMatterWithinContinuationWindow(
-      { status: 'archived', updatedAt: new Date(now - MATTER_ARCHIVE_WINDOW_MS - 1).toISOString() }, now,
+      { status: 'archived', updatedAt: new Date(now - archiveWindowMs - 1).toISOString() }, now,
     )).toBe(false)
     expect(isMatterWithinContinuationWindow(
       { status: 'archived', updatedAt: new Date(now - 10).toISOString() }, now,

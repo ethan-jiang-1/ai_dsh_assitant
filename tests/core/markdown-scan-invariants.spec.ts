@@ -9,10 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { checkCitations, checkDecisionMemo, checkRelativeLinks, citationsFromRecord } from 'cabinet-core'
-import {
-  extractMarkdownLinks,
-  scanMarkdownLines,
-} from '../../packages/dsh-smart-assistant/src/core/index.ts'
+import { scanMarkdownLines } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -124,10 +121,8 @@ describe('markdown scan: CommonMark inline link tokenization', () => {
     expect(checkRelativeLinks('[x](exists.md "t ) v")\n', dir).problems).toEqual([])
     expect(checkRelativeLinks('\\[x\\](missing.md)\n', dir).problems).toEqual([])
 
-    // The tokenizer keeps raw offsets (citationsFromRecord slices the surrounding text with them).
-    const links = extractMarkdownLinks('[x](exists.md "t (v)") tail', new Map())
-    expect(links).toEqual([
-      { label: 'x', target: 'exists.md', rawStart: 0, rawEnd: 22, kind: 'inline' },
+    expect(citationsFromRecord('## 证据\n- [x](exists.md "t (v)") tail\n')).toEqual([
+      { target: 'exists.md', claim: 'x' },
     ])
   })
 })

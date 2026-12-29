@@ -7,11 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  DATA_OPS_CRITERION,
-  DECISION_MEMO_CRITERION,
   MEMO_SECTIONS,
-  RESEARCH_SYNTHESIS_CRITERION,
-  arithmeticClean,
   checkArithmetic,
   classifyScript,
   checkCitations,
@@ -30,15 +26,6 @@ import {
 const dirs: string[] = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
-describe('cabinet-core pure review criteria', () => {
-  it('exposes decoupled criteria without V1 WorkerPack tool/admission shells', () => {
-    expect(DECISION_MEMO_CRITERION.gate).toBe('facts-and-placeholders')
-    expect(RESEARCH_SYNTHESIS_CRITERION.gate).toBe('citations-resolvable')
-    expect(DATA_OPS_CRITERION.gate).toBe('arithmetic-verified')
-    expect('tools' in DECISION_MEMO_CRITERION).toBe(false)
-  })
 })
 
 describe('cabinet-core checkDecisionMemo', () => {
@@ -120,7 +107,7 @@ describe('cabinet-core checkArithmetic', () => {
   it('passes reconciled sums and refuses missing scripts, wrong totals, NaN, and duplicates', () => {
     const clean = checkArithmetic(figures, [{ label: 'h1', over: ['q1', 'q2'], value: 250.5, script: 'calc.py' }])
     if (clean.kind !== 'ok') throw new Error('unexpected corrupt')
-    expect(arithmeticClean(clean.value)).toBe(true)
+    expect(clean.value.problems).toEqual([])
 
     const mismatch = checkArithmetic(figures, [{ label: 'h1', over: ['q1', 'q2'], value: 300, script: 'calc.py' }])
     if (mismatch.kind !== 'ok') throw new Error('unexpected corrupt')

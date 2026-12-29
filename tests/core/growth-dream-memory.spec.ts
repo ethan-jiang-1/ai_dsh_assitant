@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  analyzeCrossMatterEscalation,
   buildDreamReconciliationPrompt,
   computeDreamSourceFingerprint,
   createMemoryProposal,
@@ -200,7 +199,7 @@ describe('Round-4 R5 core: sleep escalation keeps confidentialContext (BUG-807)'
       escalationProposal({ sessionId: 'sess-a', bullet: CONFIDENTIAL_RULE, sourceQuote: CONFIDENTIAL_RULE }),
       escalationProposal({ sessionId: 'sess-b', bullet: CONFIDENTIAL_RULE_B, sourceQuote: CONFIDENTIAL_RULE_B }),
     ]
-    expect(analyzeCrossMatterEscalation({
+    expect(runSleepSynthesis({
       nowIso: '2026-12-21T00:00:00.000Z',
       existingSkills: [],
       existingProposals: [],
@@ -217,7 +216,7 @@ describe('Round-4 R5 core: sleep escalation keeps confidentialContext (BUG-807)'
   })
 
   it('representation: confidential memoryProposals and confidential extraCorrections get the same suppression', () => {
-    const fromProposals = analyzeCrossMatterEscalation({
+    const fromProposals = runSleepSynthesis({
       nowIso: '2026-12-21T00:00:00.000Z',
       existingSkills: [],
       existingProposals: [],
@@ -226,8 +225,8 @@ describe('Round-4 R5 core: sleep escalation keeps confidentialContext (BUG-807)'
         escalationProposal({ sessionId: 'sess-b', bullet: CONFIDENTIAL_RULE_B, sourceQuote: CONFIDENTIAL_RULE_B }),
       ],
       telemetry: EMPTY_TEL,
-    })
-    const fromExtra = analyzeCrossMatterEscalation({
+    }).filter(p => p.origin === 'sleep-escalation')
+    const fromExtra = runSleepSynthesis({
       nowIso: '2026-12-21T00:00:00.000Z',
       existingSkills: [],
       existingProposals: [],
@@ -237,12 +236,12 @@ describe('Round-4 R5 core: sleep escalation keeps confidentialContext (BUG-807)'
         { sessionId: 'sess-b', scope: 'shared', text: CONFIDENTIAL_RULE_B, confidentialContext: true },
       ],
       telemetry: EMPTY_TEL,
-    })
+    }).filter(p => p.origin === 'sleep-escalation')
     expect(fromProposals).toHaveLength(0)
     expect(fromExtra).toHaveLength(0)
 
     // Control: the identical rule WITHOUT the confidential flag still escalates.
-    const control = analyzeCrossMatterEscalation({
+    const control = runSleepSynthesis({
       nowIso: '2026-12-21T00:00:00.000Z',
       existingSkills: [],
       existingProposals: [],
@@ -251,7 +250,7 @@ describe('Round-4 R5 core: sleep escalation keeps confidentialContext (BUG-807)'
         escalationProposal({ sessionId: 'sess-b', bullet: CONFIDENTIAL_RULE_B, sourceQuote: CONFIDENTIAL_RULE_B, confidentialContext: false }),
       ],
       telemetry: EMPTY_TEL,
-    })
+    }).filter(p => p.origin === 'sleep-escalation')
     expect(control).toHaveLength(1)
     expect(control[0]?.targetScope).toBe('shared')
   })
@@ -263,14 +262,14 @@ describe('Round-4 R5 core: sleep escalation keeps confidentialContext (BUG-807)'
     ]
     const applied = pending.map(p => ({ ...p, status: 'applied' as const }))
     const input = { nowIso: '2026-12-21T00:00:00.000Z', existingSkills: [], existingProposals: [], telemetry: EMPTY_TEL }
-    expect(analyzeCrossMatterEscalation({ ...input, memoryProposals: pending })).toHaveLength(0)
-    expect(analyzeCrossMatterEscalation({ ...input, memoryProposals: applied })).toHaveLength(0)
+    expect(runSleepSynthesis({ ...input, memoryProposals: pending }).filter(p => p.origin === 'sleep-escalation')).toHaveLength(0)
+    expect(runSleepSynthesis({ ...input, memoryProposals: applied }).filter(p => p.origin === 'sleep-escalation')).toHaveLength(0)
 
     const cleanApplied = [
       escalationProposal({ sessionId: 'sess-a', confidentialContext: false }),
       escalationProposal({ sessionId: 'sess-b', confidentialContext: false, bullet: CONFIDENTIAL_RULE_B, sourceQuote: CONFIDENTIAL_RULE_B }),
     ]
-    expect(analyzeCrossMatterEscalation({ ...input, memoryProposals: cleanApplied })).toHaveLength(1)
+    expect(runSleepSynthesis({ ...input, memoryProposals: cleanApplied }).filter(p => p.origin === 'sleep-escalation')).toHaveLength(1)
   })
 })
 

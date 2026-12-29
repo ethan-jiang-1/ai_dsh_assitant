@@ -10,10 +10,12 @@ import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { assertLedgerWritableOrQuarantine, openExistingBoundaryOrAbsent } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
-import type { DispatchRecord, DispatchStep } from '../types.ts'
+import type { DispatchStep } from '../internal-types.ts'
+import type { DispatchRecord } from '../types.ts'
 import { CABINET_PRESET_IDS } from './types.ts'
 
-export type { DispatchRecord, DispatchStatus, DispatchStep } from '../types.ts'
+export type { DispatchStep } from '../internal-types.ts'
+export type { DispatchRecord, DispatchStatus } from '../types.ts'
 
 export const CABINET_DISPATCHES_FILE = 'dispatches.json'
 const MAX_DISPATCH_RECORDS = 50

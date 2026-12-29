@@ -13,17 +13,29 @@ import type {
   KnowledgeScope,
   KnowledgeTrust,
 } from './roster/types.ts'
+import type {
+  ConflictResolution,
+  DispatchStep,
+  DreamJournalEntry,
+  DreamLease,
+  DreamRunStatus,
+  GoldenDeliverableEntry,
+  GrowthProposalBase,
+  KnowledgeGapEntry,
+  MemoryApplyStatus,
+  MemoryFileBudgetStatus,
+  MemoryProposalSourceKind,
+  MemoryProposalStatus,
+  PruneGrowthProposalRecord,
+  RoutineTriggerRecord,
+  RuleGrowthProposalRecord,
+  TelemetryCounter,
+} from './internal-types.ts'
 
-export type {
-  ToolCatalogEntry,
-  ToolLayerKind,
-  ToolPolicyTag,
-} from './ifc/tool-catalog.ts'
 export type {
   CompanionToolPolicySource,
   ResolvedToolPolicyEntry,
   ResolvedToolPolicyTaint,
-  SeatToolPolicyTarget,
   ToolPolicyDecision,
   ToolPolicyRisk,
   ToolPolicyRuleInput,
@@ -36,25 +48,18 @@ export type {
   CabinetManifest,
   CabinetPresetId,
   ClearanceLevel,
-  CloneSeatOverrides,
   DeskForbiddenReason,
   DeskPathValidation,
   KnowledgeClassification,
   KnowledgeCollectionSpec,
-  KnowledgeScope,
   KnowledgeTrust,
   RecommendedIntegrationSpec,
   SeatCapabilitiesSpec,
-  SeatModelProfileSpec,
   SeatReasoningEffort,
   SeatRoutingContract,
-  SeatSkillsCapabilitySpec,
   SeatSpec,
   SeatStarterSpec,
-  SeatToolsCapabilitySpec,
 } from './roster/types.ts'
-
-export type ConflictResolution = 'pending' | 'keep_existing' | 'accept_proposed'
 
 export interface MemoryConflict {
   readonly id: string
@@ -78,8 +83,6 @@ export type MemoryAttentionLevel = 'decision' | 'optional'
  * `model-synthesis` — the principal said something, the assistant generalised a standing rule.
  */
 export type MemoryProposalOrigin = 'user-explicit' | 'reflection' | 'model-synthesis'
-export type MemoryProposalStatus = 'pending' | 'applied' | 'reverted' | 'dismissed' | 'superseded'
-export type MemoryProposalSourceKind = 'user_chat' | 'pin' | 'reflection' | 'dream' | 'manual_edit'
 export type MemoryProposalOperation = 'append' | 'rewrite' | 'merge' | 'delete'
 
 export interface MemoryProposalRecord {
@@ -155,28 +158,6 @@ export type GrowthProposalView = GrowthProposalRecord & {
   readonly allowedActions?: readonly GrowthAction[]
 }
 
-export interface GrowthProposalBase {
-  readonly id: string
-  readonly origin: GrowthProposalOrigin
-  readonly status: GrowthProposalStatus
-  readonly createdAt: string
-  readonly resolvedAt?: string
-  readonly sessionId?: string
-  /** Attention bucket separating primary decisions from silent DREAM optional suggestions. */
-  readonly attention?: MemoryAttentionLevel
-  /** Deterministic idempotency key preventing duplicate publish across restarts. */
-  readonly opKey?: string
-  /** Originating DREAM run identifier when queued by cross-session consolidation. */
-  readonly dreamRunId?: string
-  /** Target seat id, or `'shared'` for cabinet-wide shared skills/knowledge. */
-  readonly targetScope: string
-  readonly title: string
-  readonly summary: string
-  readonly untrustedContext: boolean
-  readonly confidentialContext?: boolean
-  readonly evidence?: readonly string[]
-}
-
 export interface SkillGrowthProposalRecord extends GrowthProposalBase {
   readonly kind: 'skill'
   readonly skillSlug?: string
@@ -211,30 +192,6 @@ export interface KnowledgeGrowthProposalRecord extends GrowthProposalBase {
   readonly writtenRelPath?: string
 }
 
-export interface RuleGrowthProposalRecord extends GrowthProposalBase {
-  readonly kind: 'rule'
-  readonly targetFile?: string
-  readonly lineText?: string
-  readonly writtenRelPath?: string
-  readonly previousContent?: string
-  /** Normalized bullet persisted by an applied rule proposal for line-level revert (`BUG-650`). */
-  readonly appliedBullet?: string
-  /** Original bullet line replaced in-place when applying a rule proposal (`BUG-650`). */
-  readonly previousLine?: string
-  /** True when the rule bullet was already present and apply made no disk change (`BUG-703`). */
-  readonly appliedNoop?: boolean
-}
-
-export interface PruneGrowthProposalRecord extends GrowthProposalBase {
-  readonly kind: 'prune'
-  readonly targetFile?: string
-  readonly lineText?: string
-  readonly skillSlug?: string
-  readonly previousLine?: string
-  readonly writtenRelPath?: string
-  readonly previousContent?: string
-}
-
 /**
  * Discriminated union over all known growth proposal variants (`kind`).
  * Persisted forward-compatible unknown kinds remain loadable and dismiss-only at the JSON/lifecycle boundary
@@ -245,28 +202,6 @@ export type GrowthProposalRecord =
   | KnowledgeGrowthProposalRecord
   | RuleGrowthProposalRecord
   | PruneGrowthProposalRecord
-
-export interface TelemetryCounter {
-  readonly hits: number
-  readonly lastHitAt?: string
-  readonly negativeCount: number
-  readonly lastNegativeAt?: string
-  readonly lastNote?: string
-}
-
-export interface GoldenDeliverableEntry {
-  readonly dir: string
-  readonly title: string
-  readonly seatId?: string
-  readonly markedAt: string
-}
-
-export interface KnowledgeGapEntry {
-  readonly topic: string
-  readonly count: number
-  readonly lastSeenAt: string
-  readonly seatId?: string
-}
 
 export interface GrowthTelemetryStore {
   readonly schemaVersion: 1
@@ -339,12 +274,6 @@ export interface KnowledgeSearchHit {
 }
 
 export type DispatchStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'interrupted' | 'error'
-
-export interface DispatchStep {
-  readonly label: string
-  readonly status: 'done' | 'running' | 'warn'
-  readonly at: string
-}
 
 export interface DispatchRecord {
   readonly dispatchId: string
@@ -427,14 +356,6 @@ export type RoutineScheduleSpec =
   | { readonly kind: 'weekly'; readonly time: string; readonly weekdays: readonly number[]; readonly timeZone?: string }
   | { readonly kind: 'cron'; readonly expression: string; readonly timeZone?: string }
 
-/** Why a routine fired this time (BUG-114): manual trial, an inbox file, or a schedule hit. */
-export interface RoutineTriggerRecord {
-  readonly kind: RoutineTriggerKind
-  readonly reason: string
-  readonly at: string
-  readonly files?: readonly string[]
-}
-
 export interface RoutineSpec {
   readonly id: string
   readonly title: string
@@ -495,7 +416,6 @@ export interface DeliverableFileView {
 }
 
 export type DreamTriggerKind = 'startup' | 'idle' | 'manual' | 'external'
-export type DreamRunStatus = 'running' | 'interrupted' | 'completed' | 'empty' | 'failed'
 export type DreamRunStage = 'gather' | 'model' | 'validate' | 'publish' | 'done'
 export type DreamErrorCode =
   | 'MODEL_UNAVAILABLE'
@@ -517,13 +437,6 @@ export interface DreamPendingRequest {
   readonly force?: boolean
   readonly lastAttemptAt?: string
   readonly attempts?: number
-}
-
-/** Per-fiber lease preventing stale HMR fibers from committing DREAM results. */
-export interface DreamLease {
-  readonly owner: string
-  readonly generation: number
-  readonly expiresAt: string
 }
 
 /** Terminal summary attached to a completed or empty DREAM run. */
@@ -573,14 +486,6 @@ export interface MemoryLinePatch {
 }
 
 export type MemoryWriteSourceKind = 'dream_apply' | 'auto_clean' | 'manual_edit' | 'conflict_resolve'
-export type MemoryApplyStatus =
-  | 'intent'
-  | 'committed'
-  | 'reverted'
-  | 'needs_attention'
-  | 'resolved_keep_current'
-  | 'resolved_reapplied'
-  | 'resolved_force_reverted'
 
 /** Unified MemoryWriteFacade operation ledger (`shared/dream/applies/<opId>.json`). */
 export interface MemoryApplyRecord {
@@ -609,29 +514,6 @@ export interface DreamSuppressionEntry {
   readonly reason: 'dismissed' | 'reverted'
   readonly createdAt: string
   readonly expiresAt: string
-}
-
-/** Trim-bounded audit journal record in `shared/dream/journal.jsonl`. */
-export interface DreamJournalEntry {
-  readonly timestamp: string
-  readonly kind: string
-  readonly runId?: string
-  readonly opId?: string
-  readonly targetFile?: string
-  readonly detail: string
-}
-
-/** Budget pressure status for one hot-injected Markdown file aligned with `snapshot.ts`. */
-export interface MemoryFileBudgetStatus {
-  readonly file: 'USER.md' | 'shared/MEMORY.md'
-  readonly chars: number
-  readonly limitChars: number
-  readonly pressureChars: number
-  readonly lines: number
-  readonly maxLines: number
-  readonly pressure: boolean
-  readonly exceeded: boolean
-  readonly truncatedBulletCount: number
 }
 
 /** Combined prompt-carry budget report for `USER.md` and `shared/MEMORY.md`. */

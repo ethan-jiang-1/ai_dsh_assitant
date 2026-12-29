@@ -15,7 +15,7 @@ import {
   crossCheckDeclaredNumbers,
   documentPrintsNumber,
   readCitedSource,
-  resolveCitationWorkspacePath,
+  resolveCitationWorkspacePaths,
 } from 'cabinet-core'
 import { parseDeliverableVerification } from '../../packages/dsh-smart-assistant/src/host/routes/deliverable-routes.ts'
 
@@ -232,7 +232,8 @@ describe('Round-5 S2 BUG-851 citation path spelling parity', () => {
     const ws = tempRoot('r5-851-pct-')
     mkdirSync(join(ws, 'sources'), { recursive: true })
     writeFileSync(join(ws, 'sources', 'Q3 Budget.md'), 'x\n', 'utf8')
-    expect(resolveCitationWorkspacePath(ws, 'sources/Q3%20Budget.md')).toBe(join(ws, 'sources', 'Q3 Budget.md'))
+    expect(resolveCitationWorkspacePaths(ws, 'sources/Q3%20Budget.md')).toContain(join(ws, 'sources', 'Q3 Budget.md'))
+    expect(readCitedSource(ws, 'sources/Q3%20Budget.md').ok).toBe(true)
   })
 
   it('时序: 检查器通过的拼写阅读器可打开', () => {

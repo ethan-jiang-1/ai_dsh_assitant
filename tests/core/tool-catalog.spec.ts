@@ -7,28 +7,24 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  BASE_EFFECTIVE_TOOLS_ALL_TIERS,
-  BOUND_ONLY_HOST_TOOLS,
   CABINET_PRESET_IDS,
-  COMMON_RESTRICTABLE_NATIVE_TOOLS,
   effectiveToolSetForSeat,
-  EXTERNAL_WEB_TOOLS,
   HOST_OWN_TOOLS,
   MCP_RESOURCE_TOOLS,
   READ_TOOLS,
   RECURSIVE_SEARCH_TOOLS,
   RESTRICTABLE_NATIVE_TOOLS_BY_TIER,
-  SHELL_TOOLS,
-  TIER_EXTRA_NATIVE_TOOLS,
   TIER_FORBIDDEN_PLUGIN_SLUGS,
   TOOL_CATALOG,
-  UNSAFE_MCP_TOOLS,
   UNTRUSTED_PRODUCER_TOOLS,
-  VERIFY_TOOLS,
-  WORKFLOW_TOOLS,
-  WRITE_TOOLS,
   type SeatSpec,
 } from 'cabinet-core'
+
+const byTag = (tag: string): ReadonlySet<string> => new Set(
+  TOOL_CATALOG.filter(t => (t.tags as readonly string[]).includes(tag)).map(t => t.name),
+)
+const COMMON_RESTRICTABLE = TOOL_CATALOG.filter(t => t.layer === 'native-common' && t.restrictable).map(t => t.name)
+const BASE_EFFECTIVE = TOOL_CATALOG.filter(t => t.baselineEffective).map(t => t.name)
 
 function makeSeat(overrides: Partial<SeatSpec>): SeatSpec {
   return {
@@ -71,34 +67,36 @@ describe('single-source tool & policy catalog invariants', () => {
         expect(restrictable.has(ownTool), `host-own "${ownTool}" leaked into ${tier} restrictable set`).toBe(false)
       }
     }
-    expect(COMMON_RESTRICTABLE_NATIVE_TOOLS.length).toBe(16)
+    expect(COMMON_RESTRICTABLE.length).toBe(16)
     expect(RESTRICTABLE_NATIVE_TOOLS_BY_TIER['cabinet-general']).toEqual(
-      new Set([...COMMON_RESTRICTABLE_NATIVE_TOOLS, 'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit', 'ask_user_question']),
+      new Set([...COMMON_RESTRICTABLE, 'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit', 'ask_user_question']),
     )
     expect(RESTRICTABLE_NATIVE_TOOLS_BY_TIER['cabinet-external']).toEqual(
-      new Set([...COMMON_RESTRICTABLE_NATIVE_TOOLS, 'web_search', 'web_fetch']),
+      new Set([...COMMON_RESTRICTABLE, 'web_search', 'web_fetch']),
     )
     expect(RESTRICTABLE_NATIVE_TOOLS_BY_TIER['cabinet-sealed']).toEqual(
-      new Set(COMMON_RESTRICTABLE_NATIVE_TOOLS),
+      new Set(COMMON_RESTRICTABLE),
     )
   })
 
   it('preserves exact IFC guard, taint, and forbidden-plugin closure sets', () => {
-    expect(WRITE_TOOLS).toEqual(new Set(['write', 'edit', 'apply_patch']))
+    const writeTools = byTag('write')
+    const externalWebTools = byTag('external-web')
+    expect(writeTools).toEqual(new Set(['write', 'edit', 'apply_patch']))
     expect(RECURSIVE_SEARCH_TOOLS).toEqual(new Set(['grep', 'glob']))
     expect(READ_TOOLS).toEqual(new Set(['read', 'read_image', 'read_document', 'glob', 'grep']))
     for (const r of RECURSIVE_SEARCH_TOOLS) {
       expect(READ_TOOLS.has(r)).toBe(true)
     }
-    expect(VERIFY_TOOLS).toEqual(new Set(['verify_deliverable']))
-    expect(EXTERNAL_WEB_TOOLS).toEqual(new Set(['web_search', 'web_fetch', 'browser_navigate', 'browser_click']))
+    expect(byTag('verify')).toEqual(new Set(['verify_deliverable']))
+    expect(externalWebTools).toEqual(new Set(['web_search', 'web_fetch', 'browser_navigate', 'browser_click']))
     expect(UNTRUSTED_PRODUCER_TOOLS).toEqual(new Set(['web_search', 'web_fetch']))
     for (const u of UNTRUSTED_PRODUCER_TOOLS) {
-      expect(EXTERNAL_WEB_TOOLS.has(u)).toBe(true)
+      expect(externalWebTools.has(u)).toBe(true)
     }
-    expect(SHELL_TOOLS).toEqual(new Set(['bash', 'pwsh', 'shell']))
-    expect(WORKFLOW_TOOLS).toEqual(new Set(['workflow', 'run_workflow']))
-    expect(UNSAFE_MCP_TOOLS).toEqual(new Set(['mcp__playwright-mcp__browser_run_code_unsafe']))
+    expect(byTag('shell')).toEqual(new Set(['bash', 'pwsh', 'shell']))
+    expect(byTag('workflow')).toEqual(new Set(['workflow', 'run_workflow']))
+    expect(byTag('unsafe-mcp')).toEqual(new Set(['mcp__playwright-mcp__browser_run_code_unsafe']))
     expect(MCP_RESOURCE_TOOLS).toEqual(
       new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']),
     )
@@ -107,7 +105,7 @@ describe('single-source tool & policy catalog invariants', () => {
         expect(RESTRICTABLE_NATIVE_TOOLS_BY_TIER[tier].has(mcpTool)).toBe(false)
       }
     }
-    expect(new Set(BOUND_ONLY_HOST_TOOLS)).toEqual(
+    expect(byTag('bound-only')).toEqual(
       new Set(['cabinet_ask', 'cabinet_open_matter', 'remember_preference', 'revise_memory', 'propose_skill', 'ingest_knowledge']),
     )
 
@@ -121,8 +119,11 @@ describe('single-source tool & policy catalog invariants', () => {
   it('derives effectiveToolSetForSeat across tiers, fsMode=read-only, and disableNativeTools without drift', () => {
     const primary = makeSeat({ id: 'lead', preset: 'cabinet-general', primary: true, canDispatch: true })
     const primaryTools = effectiveToolSetForSeat(primary)
-    for (const base of BASE_EFFECTIVE_TOOLS_ALL_TIERS) expect(primaryTools.has(base)).toBe(true)
-    for (const extra of TIER_EXTRA_NATIVE_TOOLS['cabinet-general']) expect(primaryTools.has(extra)).toBe(true)
+    for (const base of BASE_EFFECTIVE) expect(primaryTools.has(base)).toBe(true)
+    const generalExtra = TOOL_CATALOG
+      .filter(t => t.layer === 'native-tier' && Array.isArray(t.tiers) && t.tiers.includes('cabinet-general'))
+      .map(t => t.name)
+    for (const extra of generalExtra) expect(primaryTools.has(extra)).toBe(true)
     expect(primaryTools.has('session_recall')).toBe(true)
     expect(primaryTools.has('cabinet_ask')).toBe(true)
     expect(primaryTools.has('remember_preference')).toBe(true)

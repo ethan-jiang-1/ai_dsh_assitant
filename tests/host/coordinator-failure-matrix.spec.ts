@@ -1201,15 +1201,20 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     const resSid = await roster.ensureSeatSession(generalSeat.id)
 
     const dispatches = Reflect.get(roster, 'dispatches') as {
-      dispatches: Map<string, Record<string, unknown>>
-      activeDispatchBySession: Map<string, string>
-      asyncDispatchIds: Set<string>
-      pendingSettlements: Map<string, Array<{ record: Record<string, unknown>; reply: string; preset?: string }>>
-      consecutiveWakes: Map<string, number>
+      kernel: {
+        readonly dispatches: ReadonlyMap<string, Record<string, unknown>>
+        readonly activeDispatchBySession: ReadonlyMap<string, string>
+        readonly asyncDispatchIds: ReadonlySet<string>
+        readonly pendingSettlements: ReadonlyMap<string, ReadonlyArray<{ record: Record<string, unknown>; reply: string; preset?: string }>>
+        readonly consecutiveWakes: ReadonlyMap<string, number>
+      }
       onConsultMessage(sessionId: string, dispatchId: string): void
       runFlushSettlements(fromSessionId: string): Promise<void>
       settleSyncDispatchRecord(record: Record<string, unknown>, rawReply: string, sessionId: string): void
       getDispatches(): ReadonlyArray<Record<string, unknown>>
+    }
+    const patchKernel = (patch: Partial<typeof dispatches.kernel>) => {
+      dispatches.kernel = { ...dispatches.kernel, ...patch }
     }
 
     // BUG-990: onConsultMessage must only transition queued -> running; never resurrect terminal
@@ -1229,46 +1234,48 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     }
     for (const status of ['interrupted', 'done', 'error', 'waiting_approval', 'running'] as const) {
       const id = `dsp-990-${status}`
-      dispatches.dispatches.set(id, { ...baseRecord, dispatchId: id, status })
+      patchKernel({ dispatches: new Map(dispatches.kernel.dispatches).set(id, { ...baseRecord, dispatchId: id, status }) })
       dispatches.onConsultMessage(resSid, id)
-      const after = dispatches.dispatches.get(id)!
+      const after = dispatches.kernel.dispatches.get(id)!
       expect(after.status).toBe(status)
       expect(after.startedAt).toBe('2026-12-23T00:00:10.000Z')
       expect((after.steps as unknown[]).length).toBe(1)
-      expect(dispatches.activeDispatchBySession.get(resSid)).toBeUndefined()
+      expect(dispatches.kernel.activeDispatchBySession.get(resSid)).toBeUndefined()
     }
 
     dispatches.onConsultMessage(resSid, 'dsp-990-unknown')
-    expect(dispatches.activeDispatchBySession.get(resSid)).toBeUndefined()
+    expect(dispatches.kernel.activeDispatchBySession.get(resSid)).toBeUndefined()
 
     // Positive control: queued dispatch transitions to running normally.
-    dispatches.dispatches.set('dsp-990-live', { ...baseRecord, dispatchId: 'dsp-990-live', status: 'queued' })
+    patchKernel({ dispatches: new Map(dispatches.kernel.dispatches).set('dsp-990-live', { ...baseRecord, dispatchId: 'dsp-990-live', status: 'queued' }) })
     dispatches.onConsultMessage(resSid, 'dsp-990-live')
-    expect(dispatches.dispatches.get('dsp-990-live')?.status).toBe('running')
-    expect(dispatches.activeDispatchBySession.get(resSid)).toBe('dsp-990-live')
+    expect(dispatches.kernel.dispatches.get('dsp-990-live')?.status).toBe('running')
+    expect(dispatches.kernel.activeDispatchBySession.get(resSid)).toBe('dsp-990-live')
 
     // BUG-991: runFlushSettlements keeps batch and wake counter on transient resolveAgent error
     // or followup throw, and drops batch on permanent 'session/not-found' error.
     const doneRecord = { ...baseRecord, dispatchId: 'dsp-991-done', status: 'done', finishedAt: '2026-12-23T00:01:00.000Z' }
-    dispatches.dispatches.set('dsp-991-done', doneRecord)
-    dispatches.pendingSettlements.set(chiefSid, [{ record: doneRecord, reply: '完成回传', preset: generalSeat.preset }])
-    dispatches.consecutiveWakes.set(chiefSid, 0)
+    patchKernel({
+      dispatches: new Map(dispatches.kernel.dispatches).set('dsp-991-done', doneRecord),
+      pendingSettlements: new Map(dispatches.kernel.pendingSettlements).set(chiefSid, [{ record: doneRecord, reply: '完成回传', preset: generalSeat.preset }]),
+      consecutiveWakes: new Map(dispatches.kernel.consecutiveWakes).set(chiefSid, 0),
+    })
 
     const origResolve = h.ctx.sessionController.resolveAgent.bind(h.ctx.sessionController)
     h.ctx.sessionController.resolveAgent = async () => ({
       error: new RemoteError('gateway/internal', 'transient store error', {}),
     })
     await dispatches.runFlushSettlements(chiefSid)
-    expect(dispatches.pendingSettlements.get(chiefSid)?.length).toBe(1)
-    expect(dispatches.consecutiveWakes.get(chiefSid)).toBe(0)
+    expect(dispatches.kernel.pendingSettlements.get(chiefSid)?.length).toBe(1)
+    expect(dispatches.kernel.consecutiveWakes.get(chiefSid)).toBe(0)
 
     h.ctx.sessionController.resolveAgent = origResolve
     const chiefAgent = h.ctx.agents.get(SessionId(chiefSid))!
     const origFollowup = chiefAgent.followup.bind(chiefAgent)
     chiefAgent.followup = (() => { throw new Error('transient followup failure') })
     await dispatches.runFlushSettlements(chiefSid)
-    expect(dispatches.pendingSettlements.get(chiefSid)?.length).toBe(1)
-    expect(dispatches.consecutiveWakes.get(chiefSid)).toBe(0)
+    expect(dispatches.kernel.pendingSettlements.get(chiefSid)?.length).toBe(1)
+    expect(dispatches.kernel.consecutiveWakes.get(chiefSid)).toBe(0)
 
     let delivered = 0
     chiefAgent.followup = ((msg: Parameters<typeof origFollowup>[0]) => {
@@ -1277,17 +1284,19 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     })
     await dispatches.runFlushSettlements(chiefSid)
     expect(delivered).toBe(1)
-    expect(dispatches.pendingSettlements.get(chiefSid)).toBeUndefined()
-    expect(dispatches.consecutiveWakes.get(chiefSid)).toBe(1)
+    expect(dispatches.kernel.pendingSettlements.get(chiefSid)).toBeUndefined()
+    expect(dispatches.kernel.consecutiveWakes.get(chiefSid)).toBe(1)
 
     // Permanent resolveAgent error ('session/not-found') drops the batch instead of retrying forever.
-    dispatches.pendingSettlements.set(chiefSid, [{ record: doneRecord, reply: '永久失败回传', preset: generalSeat.preset }])
+    patchKernel({
+      pendingSettlements: new Map(dispatches.kernel.pendingSettlements).set(chiefSid, [{ record: doneRecord, reply: '永久失败回传', preset: generalSeat.preset }]),
+    })
     h.ctx.sessionController.resolveAgent = async () => ({
       error: new RemoteError('session/not-found', 'session missing', { sessionId: SessionId(chiefSid) }),
     })
     await dispatches.runFlushSettlements(chiefSid)
-    expect(dispatches.pendingSettlements.get(chiefSid)).toBeUndefined()
-    expect(dispatches.consecutiveWakes.get(chiefSid)).toBe(1)
+    expect(dispatches.kernel.pendingSettlements.get(chiefSid)).toBeUndefined()
+    expect(dispatches.kernel.consecutiveWakes.get(chiefSid)).toBe(1)
     h.ctx.sessionController.resolveAgent = origResolve
 
     // BUG-992: settleSyncDispatchRecord mirrors settleAsyncDispatch taintProvenance / toPreset projection.
@@ -1351,13 +1360,23 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     const finAgent = h.ctx.agents.get(SessionId(finSid))!
 
     const dispatches = Reflect.get(roster, 'dispatches') as {
-      dispatches: Map<string, Record<string, unknown>>
-      activeDispatchBySession: Map<string, string>
+      kernel: {
+        readonly dispatches: ReadonlyMap<string, Record<string, unknown>>
+        readonly activeDispatchBySession: ReadonlyMap<string, string>
+      }
       settleSyncDispatchRecord(record: Record<string, unknown>, rawReply: string, sessionId: string): void
       getDispatches(): ReadonlyArray<{
         readonly dispatchId: string
         readonly steps?: readonly { readonly label: string; readonly status: string }[]
       }>
+    }
+    const seedActive = (record: Record<string, unknown>) => {
+      const id = String(record.dispatchId)
+      dispatches.kernel = {
+        ...dispatches.kernel,
+        dispatches: new Map(dispatches.kernel.dispatches).set(id, record),
+        activeDispatchBySession: new Map(dispatches.kernel.activeDispatchBySession).set(finSid, id),
+      }
     }
 
     const baseDispatch = {
@@ -1373,8 +1392,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       startedAt: '2026-12-26T00:00:05.000Z',
       steps: [{ label: '已派发', status: 'done', at: '2026-12-26T00:00:00.000Z' }],
     }
-    dispatches.dispatches.set('dsp-verify-live', baseDispatch)
-    dispatches.activeDispatchBySession.set(finSid, 'dsp-verify-live')
+    seedActive(baseDispatch)
 
     const bundleDir = join(h.deskDir, 'deliverables', 'verify-milestone')
     mkdirSync(bundleDir, { recursive: true })
@@ -1477,8 +1495,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     // 6. Terminal dispatch (`done` / `error` / `interrupted`) ignores late verification outcomes
     for (const terminalStatus of ['done', 'error', 'interrupted'] as const) {
       const termId = `dsp-verify-${terminalStatus}`
-      dispatches.dispatches.set(termId, { ...baseDispatch, dispatchId: termId, status: terminalStatus })
-      dispatches.activeDispatchBySession.set(finSid, termId)
+      seedActive({ ...baseDispatch, dispatchId: termId, status: terminalStatus })
       await executeSingleTool(h.ctx, {
         callId: ToolCallId(`verify-term-${terminalStatus}`),
         name: 'verify_deliverable',
@@ -1490,7 +1507,10 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     }
 
     // 7. Sync settlement (`wait: true`) preserves mid-turn verification milestones instead of spreading stale pre-turn steps
-    dispatches.activeDispatchBySession.set(finSid, 'dsp-verify-live')
+    dispatches.kernel = {
+      ...dispatches.kernel,
+      activeDispatchBySession: new Map(dispatches.kernel.activeDispatchBySession).set(finSid, 'dsp-verify-live'),
+    }
     dispatches.settleSyncDispatchRecord(baseDispatch, '已完成核验并提交报告', finSid)
     const settledSync = dispatches.getDispatches().find(d => d.dispatchId === 'dsp-verify-live')
     expect(settledSync?.steps?.some(s => s.label === '交付核验通过（2 项金额 · 1 处引用）' && s.status === 'done')).toBe(true)
@@ -1507,8 +1527,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
 
     // 8. Disposing roster fiber unsubscribes onVerificationOutcome (no stale mutations after dispose)
     const liveAfterDispose = { ...baseDispatch, dispatchId: 'dsp-verify-after-dispose', status: 'running' }
-    dispatches.dispatches.set('dsp-verify-after-dispose', liveAfterDispose)
-    dispatches.activeDispatchBySession.set(finSid, 'dsp-verify-after-dispose')
+    seedActive(liveAfterDispose)
     const rosterCtx = Reflect.get(roster, 'ctx') as { readonly fiber: { dispose(): Promise<void> } }
     await rosterCtx.fiber.dispose()
     h.host.emitVerificationOutcome({
@@ -1706,8 +1725,10 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
 
     // Bind an active dispatch on finance so we also test DispatchRecord.verificationReceiptSha256!
     const dispatches = Reflect.get(roster, 'dispatches') as {
-      dispatches: Map<string, Record<string, unknown>>
-      activeDispatchBySession: Map<string, string>
+      kernel: {
+        readonly dispatches: ReadonlyMap<string, Record<string, unknown>>
+        readonly activeDispatchBySession: ReadonlyMap<string, string>
+      }
       settleSyncDispatchRecord(record: Record<string, unknown>, rawReply: string, sessionId: string): void
       getDispatches(): ReadonlyArray<Record<string, unknown>>
     }
@@ -1724,8 +1745,11 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       startedAt: '2026-12-26T00:00:01.000Z',
       steps: [{ label: '已派发', status: 'done', at: '2026-12-26T00:00:00.000Z' }],
     }
-    dispatches.dispatches.set('dsp-m2a-receipt', { ...dspBase })
-    dispatches.activeDispatchBySession.set(finSid, 'dsp-m2a-receipt')
+    dispatches.kernel = {
+      ...dispatches.kernel,
+      dispatches: new Map(dispatches.kernel.dispatches).set('dsp-m2a-receipt', { ...dspBase }),
+      activeDispatchBySession: new Map(dispatches.kernel.activeDispatchBySession).set(finSid, 'dsp-m2a-receipt'),
+    }
 
     // Fresh verify_deliverable succeeds AND binds 64-hex verificationReceiptSha256 onto DispatchRecord.
     const freshVerify = await executeSingleTool(h.ctx, {

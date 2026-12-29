@@ -8,29 +8,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  ABSENT,
   SafeBoundaryFs,
   asRelativePath,
-  assertNever,
   describeFailure,
   ensureWorkspaceDirectory,
-  isOk,
   isRecord,
+  loadCabinetManifest,
   openRealDirectoryBoundary,
-  parseJson,
-  parseYamlDocument,
   readJsonArrayWithHash,
   readValueOrAbsent,
   readValueOrUndefined,
-  statAbsolutePathNoFollow,
   statBoundaryPath,
-  underRoot,
   writeJsonCas,
-  type HomeRootPath,
   type ReadResult,
-  type RelativePath,
-  type WorkspaceRootPath,
 } from 'cabinet-core'
+
+const ABSENT = { kind: 'absent' } as const
+type RelativePath = Extract<ReturnType<typeof asRelativePath>, { kind: 'ok' }>['value']
 
 const dirs: string[] = []
 function temp(prefix: string): string {
@@ -66,35 +60,32 @@ describe('cabinet-core relative paths', () => {
       expect(asRelativePath(bad).kind, bad).toBe('corrupt')
     }
   })
-
-  it('joins under a root without doubling slashes', () => {
-    expect(underRoot('/cabinet/', relative('shared/MEMORY.md'))).toBe('/cabinet/shared/MEMORY.md')
-    expect(underRoot('/cabinet', relative('shared/MEMORY.md'))).toBe('/cabinet/shared/MEMORY.md')
-  })
-
-  it('keeps HomeRootPath and WorkspaceRootPath distinct at compile time', () => {
-    const homePath = (path: HomeRootPath): HomeRootPath => path
-    // @ts-expect-error workspace root cannot pass as home root
-    homePath('/grounds/workspace' as WorkspaceRootPath)
-    expect(homePath('/grounds/home' as HomeRootPath)).toBe('/grounds/home')
-  })
 })
 
-describe('cabinet-core strict parsing', () => {
+describe('cabinet-core strict parsing via public seams', () => {
   const record = (value: unknown): value is Record<string, unknown> => isRecord(value)
 
-  it('separates syntax errors from empty/shape failures', () => {
-    expect(expectKind(parseJson('{broken', record), 'corrupt').reason).toContain('invalid JSON')
-    expect(expectKind(parseJson('null', record), 'corrupt').reason).toContain('empty')
-    expect(expectKind(parseJson('42', record), 'corrupt').reason).toContain('number')
-    expect(expectKind(parseJson('[]', record), 'corrupt').reason).toContain('shape')
-    expect(parseJson('{"a":1}', record)).toEqual({ kind: 'ok', value: { a: 1 } })
+  it('separates syntax errors from empty/shape failures in SafeBoundaryFs.readJson', async () => {
+    const root = temp('safety-json-')
+    const fs = openRoot(root)
+    await fs.writeText(relative('bad.json'), '{broken')
+    expect(expectKind(fs.readJson(relative('bad.json'), record), 'corrupt').reason).toContain('invalid JSON')
+    await fs.writeText(relative('null.json'), 'null')
+    expect(expectKind(fs.readJson(relative('null.json'), record), 'corrupt').reason).toContain('empty')
+    await fs.writeText(relative('num.json'), '42')
+    expect(expectKind(fs.readJson(relative('num.json'), record), 'corrupt').reason).toContain('number')
+    await fs.writeText(relative('arr.json'), '[]')
+    expect(expectKind(fs.readJson(relative('arr.json'), record), 'corrupt').reason).toContain('shape')
+    await fs.writeText(relative('ok.json'), '{"a":1}')
+    expect(fs.readJson(relative('ok.json'), record)).toEqual({ kind: 'ok', value: { a: 1 } })
   })
 
-  it('refuses empty YAML and accepts valid mapping', () => {
-    expect(expectKind(parseYamlDocument('', record), 'corrupt').kind).toBe('corrupt')
-    expect(parseYamlDocument('a: 1\n', record)).toEqual({ kind: 'ok', value: { a: 1 } })
-    expect(expectKind(parseYamlDocument('a: [\n', record), 'corrupt').reason).toContain('invalid YAML')
+  it('refuses empty or malformed YAML in loadCabinetManifest', () => {
+    const root = temp('safety-yaml-')
+    writeFileSync(join(root, 'cabinet.yaml'), '', 'utf8')
+    expect(expectKind(loadCabinetManifest(root), 'corrupt').kind).toBe('corrupt')
+    writeFileSync(join(root, 'cabinet.yaml'), 'a: [\n', 'utf8')
+    expect(expectKind(loadCabinetManifest(root), 'corrupt').kind).toBe('corrupt')
   })
 })
 
@@ -138,7 +129,6 @@ describe('cabinet-core SafeBoundaryFs', () => {
     expect(fs.remove(relative('dir/a.md'))).toEqual(ABSENT)
     expect(describeFailure({ kind: 'ok', value: 1 })).toBeUndefined()
     expect(describeFailure(ABSENT)).toContain('does not exist')
-    expect(isOk({ kind: 'ok', value: 1 })).toBe(true)
     expect(readValueOrAbsent({ kind: 'ok', value: 'value' }, 'fallback')).toBe('value')
     expect(readValueOrAbsent(ABSENT, 'fallback')).toBe('fallback')
     expect(readValueOrUndefined({ kind: 'ok', value: 'value' })).toBe('value')
@@ -151,7 +141,6 @@ describe('cabinet-core SafeBoundaryFs', () => {
       expect(() => readValueOrAbsent(failure, 'fallback')).toThrow(/refusing to collapse/)
       expect(() => readValueOrUndefined(failure)).toThrow(/refusing to collapse/)
     }
-    expect(() => assertNever('unexpected' as never)).toThrow(/unhandled/)
   })
 
   it('returns typed unreadable ReadResult on ENOTDIR instead of throwing uncaught exceptions', () => {
@@ -266,9 +255,9 @@ describe('cabinet-core SafeBoundaryFs', () => {
     watcher.value.close()
     expect(expectKind(fs.watchDirectory(relative('link'), () => {}), 'escaped').kind).toBe('escaped')
     expect(fs.watchDirectory(relative('missing'), () => {})).toEqual(ABSENT)
-    expect(expectKind(statAbsolutePathNoFollow(join(root, 'link'), 'probe'), 'ok').value.kind).toBe('symlink')
-    expect(expectKind(statAbsolutePathNoFollow(join(root, 'owner-only.txt'), 'probe'), 'ok').value.kind).toBe('file')
-    expect(statAbsolutePathNoFollow(join(root, 'nope'), 'probe')).toEqual(ABSENT)
+    expect(expectKind(statBoundaryPath(join(root, 'link'), 'probe'), 'ok').value.kind).toBe('symlink')
+    expect(expectKind(statBoundaryPath(join(root, 'owner-only.txt'), 'probe'), 'ok').value.kind).toBe('file')
+    expect(statBoundaryPath(join(root, 'nope'), 'probe')).toEqual(ABSENT)
     const privateDir = ensureWorkspaceDirectory(join(root, 'private'), 0o700)
     expect(expectKind(privateDir, 'ok').value).toBe(join(root, 'private'))
     expect(statSync(join(root, 'private')).mode & 0o777).toBe(0o700)

@@ -23,6 +23,7 @@ import {
   type ResolvedKnowledgeCollection,
   type SeatSpec,
 } from 'cabinet-core'
+import { pathAliasesFor } from '../fixtures/adversarial-input-corpus.ts'
 
 const tempDirs: string[] = []
 const indexes: CabinetKnowledgeIndex[] = []
@@ -108,8 +109,13 @@ describe('knowledge mount root fences (BUG-652)', () => {
       '/',
     ]
     for (const path of cases) {
-      const res = validateKnowledgeCollection(mountSpec(path), 'cabinet-external', 'internal', 'research', boundaries)
-      expect(res.kind, `mount root ${path} must be refused`).toBe('corrupt')
+      const variants = path === '~' || path === '/'
+        ? [{ label: 'as-written', value: path }]
+        : pathAliasesFor(path, layout.fakeHome)
+      for (const alias of variants) {
+        const res = validateKnowledgeCollection(mountSpec(alias.value), 'cabinet-external', 'internal', 'research', boundaries)
+        expect(res.kind, `mount root ${path} (${alias.label}: ${alias.value}) must be refused`).toBe('corrupt')
+      }
     }
     // A dedicated external data directory stays admissible.
     const allowed = validateKnowledgeCollection(mountSpec(layout.mountDir), 'cabinet-external', 'internal', 'research', boundaries)

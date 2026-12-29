@@ -6,18 +6,37 @@
  * @module dsh-smart-assistant/host/seat-lifecycle
  */
 import { randomUUID } from 'node:crypto'
-import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { asRelativePath, describeFailure, ensureWorkspaceDirectory, isUnknownArray, openExistingBoundaryOrAbsent } from '../core/safety/index.ts'
-import { KNOWLEDGE_CLASSIFICATIONS, KNOWLEDGE_TRUST_LEVELS, RevisionConflictError, SEAT_ID_RE, SEAT_MANIFEST_FILE, cloneSeatSafe, effectiveCapabilityRotationSignature, executeDeskRelocation, executeSeatRotation, expandHomePrefix, isActiveMatter, resolveEffectiveCapabilities, resolvePrimarySeat, restrictableNativeToolsForPreset, serializeSeatYaml, validateCabinetManifest, validateDeskDir, validateSeatCapabilities, writeSeatYaml } from '../core/roster/index.ts'
-import { validateSeatKnowledge } from '../core/knowledge/index.ts'
+import {
+  RevisionConflictError,
+  SEAT_MANIFEST_FILE,
+  doesSeatUpdateRequireBlankSession,
+  executeDeskRelocation,
+  executeSeatRotation,
+  isActiveMatter,
+  planCloneSeatTransaction,
+  planCreateSeatTransaction,
+  planNewSeatManifestRollback,
+  planRestoreSeatSpec,
+  planToggleSeatDisabledTransaction,
+  planUpdateSeatTransaction,
+  resolvePrimarySeat,
+  validateCloneSeatInput,
+  validateDeskDir,
+  writeSeatYaml,
+  type CloneSeatPlanInput,
+  type CreateSeatPlanInput,
+  type PlannedNewSeatTransaction,
+  type SeatKernelFailure,
+  type SeatRotationOutcome,
+  type UpdateSeatPlanInput,
+} from '../core/roster/index.ts'
 import { ensureDeskBoundaryMarker } from '../core/brain/index.ts'
-import { HOST_OWN_TOOLS, isForbiddenAuthorizedDir, resolveCanonicalSync } from '../core/ifc/index.ts'
-import type { SeatRotationOutcome } from '../core/roster/index.ts'
-import type { AuthorizedDir, CabinetManifest, CabinetPresetId, ClearanceLevel, KnowledgeClassification, KnowledgeCollectionSpec, KnowledgeTrust, SeatCapabilitiesSpec, SeatRoutingContract, SeatSpec } from '../core/types.ts'
+import type { CabinetManifest, SeatSpec } from '../core/types.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import {
   migrateDeskContents,
@@ -26,6 +45,7 @@ import {
   type SeatArtifactSnapshot,
 } from './host-fs-gateway.ts'
 export { migrateDeskContents } from './host-fs-gateway.ts'
+export { parseAuthorizedDirsInput as parseAuthorizedDirs } from '../core/roster/index.ts'
 import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import { CabinetDomainError, RELOCATE_CONSOLIDATE_TIMEOUT_MS } from './roster-shared.ts'
 import {
@@ -36,209 +56,18 @@ import {
 } from './schedule-helpers.ts'
 import type { CabinetHostService } from './service.ts'
 
-const PRESETS: ReadonlySet<CabinetPresetId> = new Set<CabinetPresetId>([
-  'cabinet-general',
-  'cabinet-external',
-  'cabinet-sealed',
-])
-
-const CLEARANCES: ReadonlySet<ClearanceLevel> = new Set<ClearanceLevel>([
-  'internal',
-  'confidential',
-])
-
-/**
- * Validate and canonicalize API-supplied `authorizedDirs` with the same boundaries the loader
- * applies (symlinks are judged by their real target; BUG-686).
- *
- * @param raw - Request body `authorizedDirs` value.
- * @param boundaries - Host identity boundaries.
- * @returns Parsed entries, or `undefined` when any entry is invalid or forbidden.
- */
-export function parseAuthorizedDirs(
-  raw: unknown,
-  boundaries: { readonly userHome: string; readonly dshHome: string; readonly dataDir: string },
-): readonly AuthorizedDir[] | undefined {
-  if (!Array.isArray(raw)) return undefined
-  const out: AuthorizedDir[] = []
-  for (const item of raw) {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) return undefined
-    const rec = item as Record<string, unknown>
-    if (typeof rec.path !== 'string' || rec.path.trim() === '') return undefined
-    if (rec.mode !== 'read' && rec.mode !== 'read-write') return undefined
-    const expanded = expandHomePrefix(rec.path.trim(), boundaries.userHome)
-    // BUG-163 & BUG-360: reject relative paths and sensitive/cabinet-root directories.
-    if (!isAbsolute(expanded)) return undefined
-    // BUG-686: canonicalize like the loader does — lexical `resolve()` missed symlinks that
-    // realpath into $HOME/<dshHome>, which then auto-approved writes and bricked the next boot.
-    const resolvedPath = resolveCanonicalSync(expanded, boundaries.userHome)
-    if (isForbiddenAuthorizedDir(resolvedPath, boundaries) !== undefined) return undefined
-    let classification: KnowledgeClassification | undefined
-    if (rec.classification !== undefined) {
-      if (!KNOWLEDGE_CLASSIFICATIONS.includes(rec.classification as KnowledgeClassification)) return undefined
-      classification = rec.classification as KnowledgeClassification
-    }
-    let trust: KnowledgeTrust | undefined
-    if (rec.trust !== undefined) {
-      if (!KNOWLEDGE_TRUST_LEVELS.includes(rec.trust as KnowledgeTrust)) return undefined
-      trust = rec.trust as KnowledgeTrust
-    }
-    out.push({
-      path: resolvedPath,
-      mode: rec.mode,
-      ...(classification !== undefined ? { classification } : {}),
-      ...(trust !== undefined ? { trust } : {}),
-    })
-  }
-  return out
+function throwSeatKernelFailure(failure: SeatKernelFailure): never {
+  throw new CabinetDomainError(failure.code, failure.status, failure.message, failure.errorCode)
 }
 
-type RoutingParseResult =
-  | { readonly ok: true; readonly value: SeatRoutingContract | undefined }
-  | { readonly ok: false; readonly error: string }
-
-function parseRoutingContract(raw: unknown): RoutingParseResult {
-  if (raw === undefined || raw === null) return { ok: true, value: undefined }
-  if (typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: 'routing must be an object or null.' }
-  }
-  const rec = raw as Record<string, unknown>
-  const rawWhen = Object.hasOwn(rec, 'whenToConsult') ? rec.whenToConsult : undefined
-  if (rawWhen !== undefined && typeof rawWhen !== 'string') {
-    return { ok: false, error: 'whenToConsult must be a string.' }
-  }
-  const rawCannot = Object.hasOwn(rec, 'cannotHandle') ? rec.cannotHandle : undefined
-  if (rawCannot !== undefined && typeof rawCannot !== 'string') {
-    return { ok: false, error: 'cannotHandle must be a string.' }
-  }
-  const rawOutputs = Object.hasOwn(rec, 'typicalOutputs') ? rec.typicalOutputs : undefined
-  if (rawOutputs !== undefined) {
-    if (!Array.isArray(rawOutputs)) {
-      return { ok: false, error: 'typicalOutputs must be an array of strings.' }
-    }
-    for (let i = 0; i < rawOutputs.length; i += 1) {
-      if (typeof rawOutputs[i] !== 'string') {
-        return { ok: false, error: 'typicalOutputs must be an array of strings.' }
-      }
-    }
-  }
-  const whenToConsult = rawWhen !== undefined && rawWhen.trim() !== '' ? rawWhen.trim() : undefined
-  const cannotHandle = rawCannot !== undefined && rawCannot.trim() !== '' ? rawCannot.trim() : undefined
-  const typicalOutputs = (rawOutputs as string[] | undefined)
-    ?.map(v => v.trim())
-    .filter(v => v !== '')
-  if (whenToConsult === undefined && cannotHandle === undefined && (typicalOutputs === undefined || typicalOutputs.length === 0)) {
-    return { ok: true, value: undefined }
-  }
-  return {
-    ok: true,
-    value: {
-      ...(whenToConsult !== undefined ? { whenToConsult } : {}),
-      ...(cannotHandle !== undefined ? { cannotHandle } : {}),
-      ...(typicalOutputs !== undefined && typicalOutputs.length > 0 ? { typicalOutputs } : {}),
-    },
-  }
-}
-
-function sliceBadge(raw: string, maxGraphemes = 4): string {
-  const trimmed = raw.trim()
-  if (trimmed === '') return ''
-  if (typeof Intl.Segmenter === 'function') {
-    const segs: string[] = []
-    for (const s of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(trimmed)) {
-      segs.push(s.segment)
-      if (segs.length >= maxGraphemes) break
-    }
-    return segs.join('')
-  }
-  return Array.from(trimmed).slice(0, maxGraphemes).join('')
-}
-
-/**
- * BUG-148: clamp tier-specific capability flags during a preset switch before writing disk.
- */
-function clampCapabilitiesForPreset(
-  caps: SeatCapabilitiesSpec | undefined,
-  preset: CabinetPresetId,
-): SeatCapabilitiesSpec | undefined {
-  if (caps === undefined) return undefined
-  let nextTools = caps.tools
-  if (nextTools !== undefined) {
-    const allowedNative = restrictableNativeToolsForPreset(preset)
-    const filteredDisable = nextTools.disableNativeTools?.filter(name => allowedNative.has(name))
-    const cleaned = {
-      ...(nextTools.fsMode !== undefined ? { fsMode: nextTools.fsMode } : {}),
-      ...(nextTools.calc !== undefined && (preset !== 'cabinet-external' || !nextTools.calc)
-        ? { calc: nextTools.calc }
-        : {}),
-      ...(nextTools.sessionRecall !== undefined && (preset === 'cabinet-general' || !nextTools.sessionRecall)
-        ? { sessionRecall: nextTools.sessionRecall }
-        : {}),
-      ...(filteredDisable !== undefined && filteredDisable.length > 0
-        ? { disableNativeTools: [...filteredDisable] }
-        : {}),
-    }
-    nextTools = Object.keys(cleaned).length > 0 ? cleaned : undefined
-  }
-  const out: SeatCapabilitiesSpec = {
-    ...(nextTools !== undefined ? { tools: nextTools } : {}),
-    ...(caps.skills !== undefined ? { skills: caps.skills } : {}),
-    ...(caps.modelProfile !== undefined ? { modelProfile: caps.modelProfile } : {}),
-  }
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-function seatCandidateRejection(candidate: unknown): string | undefined {
-  const validated = validateCabinetManifest(candidate)
-  if (validated.kind === 'ok') return undefined
-  return `refusing to write invalid cabinet.yaml: ${validated.kind === 'corrupt' ? validated.reason : validated.kind}`
-}
-
-function unsupportedNativeToolNames(
-  ctx: Context,
-  preset: CabinetPresetId,
-  caps: SeatCapabilitiesSpec | undefined,
-): readonly string[] {
-  const names = caps?.tools?.disableNativeTools ?? []
-  if (names.length === 0) return []
-  const allowed = new Set<string>(restrictableNativeToolsForPreset(preset))
+function readLiveToolNames(ctx: Context): readonly string[] {
   const tools = ctx.get('tools') as { getAll?: () => readonly { name: string }[] } | undefined
-  if (typeof tools?.getAll === 'function') {
-    for (const schema of tools.getAll()) allowed.add(schema.name)
-  }
-  for (const ownTool of HOST_OWN_TOOLS) allowed.delete(ownTool)
-  allowed.delete('run_code')
-  return names.filter(name => !allowed.has(name))
+  if (typeof tools?.getAll !== 'function') return []
+  return tools.getAll().map(schema => schema.name)
 }
 
 function formatErr(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-function connectSeatToPrimaryIfEnabled(
-  host: CabinetHostService,
-  seats: readonly SeatSpec[],
-  newSeatId: string,
-  explicitOptOut: boolean,
-): { readonly seats: readonly SeatSpec[]; readonly updatedPrimary?: SeatSpec } {
-  if (explicitOptOut) return { seats }
-  const org = host.getPackOrganization()
-  if (!org.autoConnectNewSeatsToPrimary) return { seats }
-  const primary = resolvePrimarySeat({ schemaVersion: 1, revision: 0, seats })
-  if (
-    primary === undefined
-    || primary.id === newSeatId
-    || primary.disabled === true
-    || !primary.canDispatch
-    || primary.canConsult.includes(newSeatId)
-  ) {
-    return { seats }
-  }
-  const updatedPrimary: SeatSpec = { ...primary, canConsult: [...primary.canConsult, newSeatId] }
-  return {
-    seats: seats.map(s => (s.id === primary.id ? updatedPrimary : s)),
-    updatedPrimary,
-  }
 }
 
 function syncSeatYamlIfTracked(dataDir: string, seat: SeatSpec): void {
@@ -253,15 +82,11 @@ function syncSeatYamlIfTracked(dataDir: string, seat: SeatSpec): void {
   writeSeatYaml(dataDir, seat)
 }
 
-type CloneBrainRead =
-  | { readonly kind: 'ok'; readonly content: string }
-  | { readonly kind: 'absent' }
-
-function readBrainFileForClone(dataDir: string, canonicalKey: string): CloneBrainRead {
+function readBrainFileForClone(dataDir: string, canonicalKey: string): string | undefined {
   const boundary = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
   switch (boundary.kind) {
     case 'absent':
-      return { kind: 'absent' }
+      return undefined
     case 'escaped':
       throw new CabinetDomainError('INVALID', 403, describeFailure(boundary) ?? 'cabinet data directory escapes boundary')
     case 'corrupt':
@@ -277,9 +102,9 @@ function readBrainFileForClone(dataDir: string, canonicalKey: string): CloneBrai
   const read = boundary.value.readText(rel.value)
   switch (read.kind) {
     case 'ok':
-      return { kind: 'ok', content: read.value }
+      return read.value
     case 'absent':
-      return { kind: 'absent' }
+      return undefined
     case 'escaped':
       throw new CabinetDomainError('INVALID', 403, describeFailure(read) ?? 'path escapes the cabinet data directory')
     case 'corrupt':
@@ -305,60 +130,13 @@ async function blankSeatSession(ctx: Context, sessionId: string): Promise<boolea
 }
 
 /** Input payload for creating a new advisor seat. */
-export interface CreateSeatInput {
-  readonly expectedRevision?: number
-  readonly id: string
-  readonly displayName: string
-  readonly roleSummary?: string
-  readonly preset: unknown
-  readonly clearance: unknown
-  readonly canDispatch?: boolean
-  readonly canConsult?: readonly string[]
-  readonly skills?: readonly string[]
-  readonly badge?: string
-  readonly color?: string
-  readonly autoConnectPrimary?: boolean
-  readonly authorizedDirs?: unknown
-  readonly capabilities?: unknown
-  readonly knowledge?: unknown
-  readonly routing?: unknown
-}
+export type CreateSeatInput = CreateSeatPlanInput
 
 /** Input payload for cloning an existing advisor seat without copying seat-private knowledge paths. */
-export interface CloneSeatInput {
-  readonly expectedRevision?: number
-  readonly sourceSeatId: string
-  readonly id: string
-  readonly displayName: string
-  readonly roleSummary?: string
-  readonly badge?: string
-  readonly color?: string
-  readonly autoConnectPrimary?: boolean
-  readonly routing?: unknown
-}
+export type CloneSeatInput = CloneSeatPlanInput
 
 /** Input payload for updating an advisor seat's metadata, tier, capabilities, or knowledge bindings. */
-export interface UpdateSeatInput {
-  readonly seatId: string
-  readonly expectedRevision?: number
-  readonly displayName?: string
-  readonly roleSummary?: string
-  readonly preset?: unknown
-  readonly clearance?: unknown
-  readonly canDispatch?: boolean
-  readonly canConsult?: readonly string[]
-  readonly skills?: readonly string[]
-  readonly color?: string
-  readonly hasBadge?: boolean
-  readonly badge?: unknown
-  readonly hasRouting?: boolean
-  readonly routing?: unknown
-  readonly hasCapabilities?: boolean
-  readonly capabilities?: unknown
-  readonly hasKnowledge?: boolean
-  readonly knowledge?: unknown
-  readonly authorizedDirs?: unknown
-}
+export type UpdateSeatInput = UpdateSeatPlanInput
 
 /** Input payload for enabling or disabling an advisor seat. */
 export interface ToggleSeatDisabledInput {
@@ -449,28 +227,6 @@ export class SeatLifecycleCoordinator {
     return this.isAgentBusy(seat.currentSessionId)
   }
 
-  private assertSeatNotBusy(seatId: string, displayName: string, action: string): void {
-    const busy = this.isSeatBusy(seatId)
-    if (!busy.busy) return
-    throw new CabinetDomainError(
-      'CONFLICT',
-      409,
-      `席位「${displayName}」正在执行任务或等待审批，请完成后再${action}。`,
-      'seat_busy',
-    )
-  }
-
-  private assertExpectedRevision(manifest: CabinetManifest, expectedRevision: number | undefined): void {
-    if (expectedRevision !== undefined && expectedRevision !== manifest.revision) {
-      throw new CabinetDomainError(
-        'CONFLICT',
-        409,
-        `Cabinet manifest revision mismatch: expected ${expectedRevision}, current ${manifest.revision}.`,
-        'revision_conflict',
-      )
-    }
-  }
-
   private rollbackSeatArtifacts(host: CabinetHostService, seatId: string, snapshot: SeatArtifactSnapshot): void {
     try {
       rollbackSeatArtifactsOnDisk(host.dataDir, snapshot)
@@ -482,14 +238,9 @@ export class SeatLifecycleCoordinator {
   private rollbackNewSeatManifest(host: CabinetHostService, newSeatId: string, previousPrimaryId: string): void {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const current = host.getManifest()
-      const nextSeats = current.seats
-        .filter(seat => seat.id !== newSeatId)
-        .map((seat) => {
-          if (seat.id !== previousPrimaryId) return seat
-          return { ...seat, canConsult: seat.canConsult.filter(id => id !== newSeatId) }
-        })
+      const nextManifest = planNewSeatManifestRollback(current, newSeatId, previousPrimaryId)
       try {
-        host.commitManifest({ ...current, seats: nextSeats }, current.revision)
+        host.commitManifest(nextManifest, current.revision)
         return
       } catch (err) {
         if (err instanceof RevisionConflictError && attempt + 1 < 4) continue
@@ -502,17 +253,14 @@ export class SeatLifecycleCoordinator {
 
   private async commitNewSeatWithArtifacts(params: {
     readonly host: CabinetHostService
-    readonly manifest: CabinetManifest
+    readonly expectedRevision: number
     readonly newSeat: SeatSpec
-    readonly autoConnectPrimary: boolean
+    readonly candidateManifest: CabinetManifest
+    readonly updatedPrimary?: SeatSpec
     readonly stagedFiles: Readonly<Record<string, string>>
     readonly postSyncEffort: boolean
   }): Promise<SeatMutationResult> {
-    const { host, manifest, newSeat, autoConnectPrimary, stagedFiles, postSyncEffort } = params
-    const connected = connectSeatToPrimaryIfEnabled(host, [...manifest.seats, newSeat], newSeat.id, !autoConnectPrimary)
-    const candidate = { ...manifest, seats: connected.seats }
-    const rejection = seatCandidateRejection(candidate)
-    if (rejection !== undefined) throw new CabinetDomainError('INVALID', 400, rejection)
+    const { host, expectedRevision, newSeat, candidateManifest, updatedPrimary, stagedFiles, postSyncEffort } = params
     let snapshot: SeatArtifactSnapshot
     try {
       snapshot = stageSeatArtifacts(host.dataDir, newSeat.id, stagedFiles)
@@ -520,17 +268,17 @@ export class SeatLifecycleCoordinator {
       throw new CabinetDomainError('INTERNAL', 500, formatErr(err))
     }
     try {
-      host.commitManifest(candidate, manifest.revision)
+      host.commitManifest(candidateManifest, expectedRevision)
     } catch (err) {
       this.rollbackSeatArtifacts(host, newSeat.id, snapshot)
       if (err instanceof RevisionConflictError) throw err
       throw new CabinetDomainError('INTERNAL', 500, formatErr(err))
     }
-    if (connected.updatedPrimary !== undefined) {
+    if (updatedPrimary !== undefined) {
       try {
-        syncSeatYamlIfTracked(host.dataDir, connected.updatedPrimary)
+        syncSeatYamlIfTracked(host.dataDir, updatedPrimary)
       } catch (err) {
-        this.rollbackNewSeatManifest(host, newSeat.id, connected.updatedPrimary.id)
+        this.rollbackNewSeatManifest(host, newSeat.id, updatedPrimary.id)
         this.rollbackSeatArtifacts(host, newSeat.id, snapshot)
         throw new CabinetDomainError('INTERNAL', 500, formatErr(err))
       }
@@ -544,34 +292,23 @@ export class SeatLifecycleCoordinator {
     return { seat: host.getSeatById(newSeat.id), manifest: host.getManifest() }
   }
 
-  /**
-   * BUG-142: restore the WHOLE previous seat spec after a failed preset or seat.yaml sync.
-   * Optimistic-lock retries preserve unrelated concurrent edits and keep rebound sessions (BUG-381).
-   */
   private restoreSeatSpec(host: CabinetHostService, seatId: string, existing: SeatSpec): boolean {
-    const { primary: existingPrimary, ...existingRest } = existing
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const current = host.getManifest()
-      const index = current.seats.findIndex(seat => seat.id === seatId)
-      const latest = index !== -1 ? current.seats[index] : undefined
-      if (latest === undefined) {
+      const plan = planRestoreSeatSpec(current, seatId, existing)
+      if (plan.kind === 'missing') {
         this.log.error(`preset rollback failed for seat=${seatId}: seat disappeared from cabinet.yaml`)
         return false
       }
-      const otherPrimary = current.seats.some(seat => seat.id !== seatId && seat.disabled !== true && seat.primary === true)
-      const restored: SeatSpec = otherPrimary && existingPrimary === true ? { ...existingRest } : { ...existing }
-      const latestSessionId = latest.currentSessionId
-      if (latestSessionId !== undefined && latestSessionId !== existing.currentSessionId) {
-        // BUG-381: rotation already committed a new session under `latest.preset`/`latest.clearance`.
+      if (plan.kind === 'session_rebound') {
         this.log.error(
           `preset rollback refused for seat=${seatId}: currentSessionId changed `
-            + `(${existing.currentSessionId ?? 'none'} -> ${latestSessionId}); keeping preset=${latest.preset}`,
+            + `(${existing.currentSessionId ?? 'none'} -> ${plan.currentSessionId}); keeping bound session`,
         )
         return false
       }
-      const nextSeats = current.seats.map((seat, i) => (i === index ? restored : seat))
       try {
-        host.commitManifest({ ...current, seats: nextSeats }, current.revision)
+        host.commitManifest(plan.nextManifest, current.revision)
       } catch (err) {
         if (err instanceof RevisionConflictError && attempt + 1 < 4) continue
         this.log.error(`preset rollback failed for seat=${seatId} rev=${current.revision}: ${formatErr(err)}`)
@@ -579,7 +316,7 @@ export class SeatLifecycleCoordinator {
       }
       let yamlSynced = true
       try {
-        syncSeatYamlIfTracked(host.dataDir, restored)
+        syncSeatYamlIfTracked(host.dataDir, plan.restored)
       } catch (err) {
         yamlSynced = false
         this.log.error(`seat.yaml rollback sync failed for seat=${seatId}: ${formatErr(err)}`)
@@ -591,413 +328,103 @@ export class SeatLifecycleCoordinator {
     return false
   }
 
-  /**
-   * Create a new advisor seat with staged artifacts and rollback-safe primary auto-connection,
-   * serialized on `'manifest:all'`.
-   *
-   * @param input - Validated seat creation parameters.
-   * @returns Newly committed seat and updated manifest.
-   */
+  private commitPlannedNewSeat(
+    host: CabinetHostService,
+    expectedRevision: number,
+    plan: PlannedNewSeatTransaction,
+    postSyncEffort: boolean,
+  ): Promise<SeatMutationResult> {
+    return this.commitNewSeatWithArtifacts({
+      host,
+      expectedRevision,
+      newSeat: plan.nextSeat,
+      candidateManifest: plan.candidateManifest,
+      ...(plan.updatedPrimary !== undefined ? { updatedPrimary: plan.updatedPrimary } : {}),
+      stagedFiles: plan.stagedFiles,
+      postSyncEffort,
+    })
+  }
+
   async createSeat(input: CreateSeatInput): Promise<SeatMutationResult> {
     const host = this.ctx.cabinetHost
     return host.writeQueue.run('manifest:all', async () => {
       const manifest = host.getManifest()
-      this.assertExpectedRevision(manifest, input.expectedRevision)
-      const id = input.id.trim()
-      const displayName = input.displayName.trim()
-      const roleSummary = input.roleSummary?.trim() ?? ''
-      const preset = input.preset as CabinetPresetId
-      const clearance = input.clearance as ClearanceLevel
-      if (!SEAT_ID_RE.test(id) || manifest.seats.some(s => s.id === id)) {
-        throw new CabinetDomainError('INVALID', 400, `Invalid or duplicate seat id: ${id}`, 'invalid_seat_id')
-      }
-      if (displayName === '' || !PRESETS.has(preset) || !CLEARANCES.has(clearance)) {
-        throw new CabinetDomainError(
-          'INVALID',
-          400,
-          'displayName, valid preset, and valid clearance are required.',
-          'invalid_preset_or_clearance',
-        )
-      }
-      const seatBoundaries = { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir }
-      const authorizedDirs = input.authorizedDirs === undefined
-        ? []
-        : parseAuthorizedDirs(input.authorizedDirs, seatBoundaries)
-      if (authorizedDirs === undefined) {
-        throw new CabinetDomainError('INVALID', 400, 'Invalid authorizedDirs.', 'invalid_authorized_dirs')
-      }
-      let nextCaps: SeatCapabilitiesSpec | undefined
-      if (input.capabilities !== undefined) {
-        const capRes = validateSeatCapabilities(input.capabilities, preset, id)
-        if (capRes.kind !== 'ok') {
-          throw new CabinetDomainError(
-            'INVALID',
-            400,
-            capRes.kind === 'corrupt' ? capRes.reason : 'Invalid capabilities.',
-            'invalid_capabilities',
-          )
-        }
-        nextCaps = capRes.value
-      }
-      const unsupportedAdd = unsupportedNativeToolNames(this.ctx, preset, nextCaps)
-      if (unsupportedAdd.length > 0) {
-        throw new CabinetDomainError(
-          'INVALID',
-          400,
-          `disableNativeTools cannot restrict non-inherited or unavailable tool(s) on ${preset}: ${unsupportedAdd.join(', ')}; `
-            + 'use dedicated capability switches for host tools or select tools inherited by this tier.',
-          'invalid_capabilities',
-        )
-      }
-      let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
-      if (input.knowledge !== undefined) {
-        const kbRes = validateSeatKnowledge(input.knowledge, preset, clearance, id, seatBoundaries)
-        if (kbRes.kind !== 'ok') {
-          throw new CabinetDomainError(
-            'INVALID',
-            400,
-            kbRes.kind === 'corrupt' ? kbRes.reason : 'Invalid knowledge collections.',
-            'invalid_knowledge',
-          )
-        }
-        nextKnowledge = kbRes.value
-      }
-      const nextRoutingRes = parseRoutingContract(input.routing)
-      if (!nextRoutingRes.ok) {
-        throw new CabinetDomainError('INVALID', 400, nextRoutingRes.error, 'invalid_request')
-      }
-      const nextSeat: SeatSpec = {
-        id,
-        displayName,
-        roleSummary: roleSummary || `${displayName} (${preset})`,
-        preset,
-        clearance,
-        canDispatch: input.canDispatch === true,
-        canConsult: input.canConsult !== undefined ? [...input.canConsult] : [],
-        authorizedDirs,
-        skills: input.skills !== undefined ? [...input.skills] : [],
-        badge: input.badge !== undefined && input.badge.trim() !== '' ? sliceBadge(input.badge) : sliceBadge(displayName, 1),
-        color: input.color !== undefined && input.color.trim() !== '' ? input.color.trim() : '#0f766e',
-        ...(nextRoutingRes.value !== undefined ? { routing: nextRoutingRes.value } : {}),
-        ...(nextCaps !== undefined ? { capabilities: nextCaps } : {}),
-        ...(nextKnowledge !== undefined && nextKnowledge.length > 0 ? { knowledge: nextKnowledge } : {}),
-      }
-      return this.commitNewSeatWithArtifacts({
-        host,
-        manifest,
-        newSeat: nextSeat,
-        autoConnectPrimary: input.autoConnectPrimary !== false,
-        stagedFiles: {
-          [SEAT_MANIFEST_FILE]: serializeSeatYaml(nextSeat),
-          'SOUL.md': `# ${displayName}\n\n${nextSeat.roleSummary}\n`,
-          'MEMORY.md': `# ${displayName} — Memory\n`,
-        },
-        postSyncEffort: true,
+      const plan = planCreateSeatTransaction(manifest, input, {
+        boundaries: { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir },
+        autoConnectEnabled: host.getPackOrganization().autoConnectNewSeatsToPrimary,
+        liveToolNames: readLiveToolNames(this.ctx),
       })
+      if (!plan.ok) throwSeatKernelFailure(plan)
+      return this.commitPlannedNewSeat(host, manifest.revision, plan, true)
     })
   }
 
-  /**
-   * Clone an existing advisor seat (dropping seat-private knowledge declarations) with staged
-   * artifacts and rollback-safe primary auto-connection, serialized on `'manifest:all'`.
-   *
-   * @param input - Clone parameters.
-   * @returns Newly committed seat and updated manifest.
-   */
   async cloneSeat(input: CloneSeatInput): Promise<SeatMutationResult> {
     const host = this.ctx.cabinetHost
     return host.writeQueue.run('manifest:all', async () => {
       const manifest = host.getManifest()
-      this.assertExpectedRevision(manifest, input.expectedRevision)
-      const sourceId = input.sourceSeatId.trim()
-      const newId = input.id.trim()
-      const displayName = input.displayName.trim()
-      const source = host.getSeatById(sourceId)
-      if (source === undefined) {
-        throw new CabinetDomainError('NOT_FOUND', 404, `Unknown source seat: ${sourceId}`, 'seat_not_found')
-      }
-      if (!SEAT_ID_RE.test(newId) || manifest.seats.some(s => s.id === newId)) {
-        throw new CabinetDomainError('INVALID', 400, `Invalid or duplicate seat id: ${newId}`, 'invalid_seat_id')
-      }
-      if (displayName === '') {
-        throw new CabinetDomainError('INVALID', 400, 'displayName is required.', 'missing_required')
-      }
-      const clonedRoutingRes = parseRoutingContract(input.routing)
-      if (!clonedRoutingRes.ok) {
-        throw new CabinetDomainError('INVALID', 400, clonedRoutingRes.error, 'invalid_request')
-      }
-      const cloned = cloneSeatSafe(source, {
-        id: newId,
-        displayName,
-        // Clone copies no seat-private knowledge files, so `scope:'seat'` paths would be dead (BUG-860 sibling).
-        dropSeatKnowledge: true,
-        ...(input.roleSummary !== undefined && input.roleSummary.trim() !== '' ? { roleSummary: input.roleSummary.trim() } : {}),
-        ...(input.badge !== undefined && input.badge.trim() !== '' ? { badge: sliceBadge(input.badge) } : {}),
-        ...(input.color !== undefined && input.color.trim() !== '' ? { color: input.color.trim() } : {}),
-        ...(clonedRoutingRes.value !== undefined ? { routing: clonedRoutingRes.value } : {}),
+      const validated = validateCloneSeatInput(manifest, input)
+      if (!validated.ok) throwSeatKernelFailure(validated)
+      const targetSoul = readBrainFileForClone(host.dataDir, `advisors/${validated.newId}/SOUL.md`)
+      const sourceSoulContent = targetSoul === undefined
+        ? readBrainFileForClone(host.dataDir, `advisors/${validated.source.id}/SOUL.md`)
+        : undefined
+      const targetMemory = readBrainFileForClone(host.dataDir, `advisors/${validated.newId}/MEMORY.md`)
+      const plan = planCloneSeatTransaction(manifest, input, {
+        autoConnectEnabled: host.getPackOrganization().autoConnectNewSeatsToPrimary,
+        ...(sourceSoulContent !== undefined ? { sourceSoulContent } : {}),
+        targetSoulExists: targetSoul !== undefined,
+        targetMemoryExists: targetMemory !== undefined,
       })
-      const staged: Record<string, string> = {
-        [SEAT_MANIFEST_FILE]: serializeSeatYaml(cloned),
-      }
-      const cloneSoul = readBrainFileForClone(host.dataDir, `advisors/${cloned.id}/SOUL.md`)
-      if (cloneSoul.kind === 'absent') {
-        const srcSoul = readBrainFileForClone(host.dataDir, `advisors/${source.id}/SOUL.md`)
-        if (srcSoul.kind === 'ok') staged['SOUL.md'] = srcSoul.content
-      }
-      const cloneMemory = readBrainFileForClone(host.dataDir, `advisors/${cloned.id}/MEMORY.md`)
-      if (cloneMemory.kind === 'absent') {
-        staged['MEMORY.md'] = `# ${cloned.displayName} — Memory\n`
-      }
-      return this.commitNewSeatWithArtifacts({
-        host,
-        manifest,
-        newSeat: cloned,
-        autoConnectPrimary: input.autoConnectPrimary !== false,
-        stagedFiles: staged,
-        postSyncEffort: false,
-      })
+      if (!plan.ok) throwSeatKernelFailure(plan)
+      return this.commitPlannedNewSeat(host, manifest.revision, plan, false)
     })
   }
 
-  private requireSeatForMutation(
-    host: CabinetHostService,
-    rawSeatId: string,
-    expectedRevision: number | undefined,
-  ): { readonly manifest: CabinetManifest; readonly seatId: string; readonly existing: SeatSpec } {
-    const manifest = host.getManifest()
-    this.assertExpectedRevision(manifest, expectedRevision)
-    const seatId = rawSeatId.trim()
-    const existing = host.getSeatById(seatId)
-    if (existing === undefined) {
-      throw new CabinetDomainError('NOT_FOUND', 404, `Unknown seat: ${seatId}`, 'seat_not_found')
-    }
-    return { manifest, seatId, existing }
-  }
-
-  /**
-   * Toggle an advisor seat's `disabled` flag under `'manifest:all'`, protecting the primary seat
-   * and refusing to disable a busy seat.
-   *
-   * @param input - Toggle parameters.
-   * @returns Updated seat and manifest.
-   */
   async toggleSeatDisabled(input: ToggleSeatDisabledInput): Promise<SeatUpdateResult> {
     const host = this.ctx.cabinetHost
     return host.writeQueue.run('manifest:all', async () => {
-      const { manifest, seatId, existing } = this.requireSeatForMutation(host, input.seatId, input.expectedRevision)
-      if (existing.primary === true && existing.disabled !== true) {
-        throw new CabinetDomainError('CONFLICT', 409, '主入口席位不可停用。', 'primary_immutable')
-      }
-      if (existing.disabled !== true) {
-        this.assertSeatNotBusy(seatId, existing.displayName, '停用')
-      }
-      const updated: SeatSpec = { ...existing, disabled: existing.disabled !== true }
-      return this.commitUpdatedSeat({
-        host,
-        manifest,
-        seatId,
-        existing,
-        updated,
-        expectedRevision: input.expectedRevision,
-        convergedAway: [],
+      const manifest = host.getManifest()
+      const plan = planToggleSeatDisabledTransaction(manifest, {
+        seatId: input.seatId,
+        ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
+        isSeatBusy: this.isSeatBusy(input.seatId.trim()).busy,
       })
+      if (!plan.ok) throwSeatKernelFailure(plan)
+      return this.commitSeatUpdatePlan(host, plan, input.expectedRevision ?? manifest.revision)
     })
   }
 
-  /**
-   * Update an advisor seat's configuration, preset, clearance, capabilities, or knowledge bindings
-   * under `'manifest:all'`, preserving BUG-659/827/828/142/381 invariants.
-   *
-   * @param input - Seat update parameters.
-   * @returns Updated seat, manifest, and optional convergence/rotation metadata.
-   */
   async updateSeat(input: UpdateSeatInput): Promise<SeatUpdateResult> {
     const host = this.ctx.cabinetHost
     return host.writeQueue.run('manifest:all', async () => {
-      const { manifest, seatId, existing } = this.requireSeatForMutation(host, input.seatId, input.expectedRevision)
-      const seatBoundaries = { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir }
-      let convergedAway: readonly string[] = []
-      const nextPreset = input.preset === undefined ? existing.preset : (input.preset as CabinetPresetId)
-      const nextClearance = input.clearance === undefined ? existing.clearance : (input.clearance as ClearanceLevel)
-      if (!PRESETS.has(nextPreset) || !CLEARANCES.has(nextClearance)) {
-        throw new CabinetDomainError('INVALID', 400, 'Invalid preset or clearance.', 'invalid_preset_or_clearance')
+      const manifest = host.getManifest()
+      const seatCtx = {
+        boundaries: { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir },
+        liveToolNames: readLiveToolNames(this.ctx),
       }
-      const nextCanDispatch = input.canDispatch !== undefined ? input.canDispatch : existing.canDispatch
-      if (existing.primary === true && (nextPreset !== 'cabinet-general' || !nextCanDispatch)) {
-        throw new CabinetDomainError(
-          'CONFLICT',
-          409,
-          '主入口席位须保持综合协调档并保留跨席调度权限。',
-          'primary_immutable',
-        )
-      }
-      const nextDirs = input.authorizedDirs === undefined
-        ? existing.authorizedDirs
-        : parseAuthorizedDirs(input.authorizedDirs, seatBoundaries)
-      if (nextDirs === undefined) {
-        throw new CabinetDomainError('INVALID', 400, 'Invalid authorizedDirs.', 'invalid_authorized_dirs')
-      }
-      const {
-        primary: existingPrimary,
-        routing: existingRouting,
-        capabilities: existingCaps,
-        knowledge: existingKnowledge,
-        ...existingWithoutPrimary
-      } = existing
-      let nextBadge = existing.badge
-      if (input.hasBadge === true) {
-        if (typeof input.badge !== 'string' || input.badge.trim() === '') {
-          throw new CabinetDomainError('INVALID', 400, 'badge must be a non-empty string.')
-        }
-        nextBadge = sliceBadge(input.badge)
-      }
-      let nextRouting = existingRouting
-      if (input.hasRouting === true) {
-        const parsedRouting = parseRoutingContract(input.routing)
-        if (!parsedRouting.ok) {
-          throw new CabinetDomainError('INVALID', 400, parsedRouting.error, 'invalid_request')
-        }
-        nextRouting = parsedRouting.value
-      }
-      let nextCaps: SeatCapabilitiesSpec | undefined
-      if (input.hasCapabilities === true) {
-        const capRes = validateSeatCapabilities(input.capabilities, nextPreset, seatId)
-        if (capRes.kind !== 'ok') {
-          throw new CabinetDomainError(
-            'INVALID',
-            400,
-            capRes.kind === 'corrupt' ? capRes.reason : 'Invalid capabilities.',
-            'invalid_capabilities',
-          )
-        }
-        nextCaps = capRes.value
-      } else {
-        nextCaps = nextPreset !== existing.preset
-          ? clampCapabilitiesForPreset(existingCaps, nextPreset)
-          : existingCaps
-      }
-      // BUG-659: tier switch converges deny list instead of failing; same-tier edits stay strict.
-      if (nextPreset !== existing.preset && nextCaps?.tools?.disableNativeTools !== undefined) {
-        const stale = unsupportedNativeToolNames(this.ctx, nextPreset, nextCaps)
-        if (stale.length > 0) {
-          const kept = nextCaps.tools.disableNativeTools.filter(name => !stale.includes(name))
-          const { disableNativeTools: _dropped, ...restTools } = nextCaps.tools
-          nextCaps = {
-            ...nextCaps,
-            tools: { ...restTools, ...(kept.length > 0 ? { disableNativeTools: kept } : {}) },
-          }
-          convergedAway = stale
-        }
-      }
-      const unsupported = unsupportedNativeToolNames(this.ctx, nextPreset, nextCaps)
-      if (unsupported.length > 0) {
-        throw new CabinetDomainError(
-          'INVALID',
-          400,
-          `disableNativeTools cannot restrict non-inherited or unavailable tool(s) on ${nextPreset}: ${unsupported.join(', ')}; `
-            + 'use dedicated capability switches for host tools or select tools inherited by this tier.',
-          'invalid_capabilities',
-        )
-      }
-      // BUG-827 / BUG-828: compare effective capability surface instead of raw partial fields.
-      const capabilitySignature = (caps: SeatCapabilitiesSpec | undefined): string => {
-        const { capabilities: _existingCaps, ...existingWithoutCaps } = existing
-        const eff = resolveEffectiveCapabilities(
-          caps === undefined ? existingWithoutCaps : { ...existingWithoutCaps, capabilities: caps },
-        )
-        return effectiveCapabilityRotationSignature(eff)
-      }
-      const capsChanged = capabilitySignature(nextCaps) !== capabilitySignature(existingCaps)
-      const currentSessionId = existing.currentSessionId
-      const liveSession = currentSessionId !== undefined && existing.disabled !== true
-      if (nextPreset === existing.preset && (capsChanged || nextClearance !== existing.clearance) && liveSession) {
-        const blank = await blankSeatSession(this.ctx, currentSessionId)
-        if (blank !== true) {
-          throw new CabinetDomainError(
-            'CONFLICT',
-            409,
-            '能力/密级变更需要先为该席位开启新篇章；当前活会话仍在使用旧能力。',
-            'rotation_required',
-          )
-        }
-      }
-      let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
-      if (input.hasKnowledge === true) {
-        const kbRes = validateSeatKnowledge(input.knowledge, nextPreset, nextClearance, seatId, seatBoundaries)
-        if (kbRes.kind !== 'ok') {
-          throw new CabinetDomainError(
-            'INVALID',
-            400,
-            kbRes.kind === 'corrupt' ? kbRes.reason : 'Invalid knowledge collections.',
-            'invalid_knowledge',
-          )
-        }
-        nextKnowledge = kbRes.value
-      } else if (existingKnowledge !== undefined) {
-        nextKnowledge = nextPreset === 'cabinet-external' || nextClearance === 'internal'
-          ? existingKnowledge.filter(k => k.classification !== 'confidential')
-          : existingKnowledge
-      }
-      const updated: SeatSpec = {
-        ...existingWithoutPrimary,
-        ...(nextPreset === 'cabinet-general' && existingPrimary === true ? { primary: true } : {}),
-        displayName: input.displayName !== undefined && input.displayName.trim() !== '' ? input.displayName.trim() : existing.displayName,
-        roleSummary: input.roleSummary !== undefined ? input.roleSummary.trim() : existing.roleSummary,
-        preset: nextPreset,
-        clearance: nextClearance,
-        canDispatch: nextCanDispatch,
-        canConsult: input.canConsult !== undefined ? [...input.canConsult] : existing.canConsult,
-        authorizedDirs: nextDirs,
-        ...(input.skills !== undefined ? { skills: [...input.skills] } : {}),
-        ...(nextRouting !== undefined ? { routing: nextRouting } : {}),
-        ...(nextCaps !== undefined ? { capabilities: nextCaps } : {}),
-        ...(nextKnowledge !== undefined && nextKnowledge.length > 0 ? { knowledge: nextKnowledge } : {}),
-        badge: nextBadge,
-        color: input.color !== undefined && input.color.trim() !== '' ? input.color.trim() : existing.color,
-      }
-      return this.commitUpdatedSeat({
-        host,
-        manifest,
-        seatId,
-        existing,
-        updated,
-        expectedRevision: input.expectedRevision,
-        convergedAway,
+      const needsBlankCheck = doesSeatUpdateRequireBlankSession(manifest, input, seatCtx)
+      const existingSid = host.getSeatById(input.seatId.trim())?.currentSessionId
+      const isBlankSession = needsBlankCheck && existingSid !== undefined
+        ? await blankSeatSession(this.ctx, existingSid)
+        : undefined
+      const plan = planUpdateSeatTransaction(manifest, input, {
+        ...seatCtx,
+        ...(isBlankSession !== undefined ? { isBlankSession } : {}),
+        isSeatBusy: this.isSeatBusy(input.seatId.trim()).busy,
       })
+      if (!plan.ok) throwSeatKernelFailure(plan)
+      return this.commitSeatUpdatePlan(host, plan, input.expectedRevision ?? manifest.revision)
     })
   }
 
-  private async commitUpdatedSeat(params: {
-    readonly host: CabinetHostService
-    readonly manifest: CabinetManifest
-    readonly seatId: string
-    readonly existing: SeatSpec
-    readonly updated: SeatSpec
-    readonly expectedRevision: number | undefined
-    readonly convergedAway: readonly string[]
-  }): Promise<SeatUpdateResult> {
-    const { host, manifest, seatId, existing, expectedRevision, convergedAway } = params
-    let updated = params.updated
-    const presetChanged = updated.preset !== existing.preset
-    const securityChanged = updated.clearance !== existing.clearance
-      || JSON.stringify(updated.authorizedDirs) !== JSON.stringify(existing.authorizedDirs)
-      || JSON.stringify(updated.capabilities) !== JSON.stringify(existing.capabilities)
-      || JSON.stringify(updated.knowledge) !== JSON.stringify(existing.knowledge)
-    if ((presetChanged || securityChanged) && updated.disabled !== true && existing.currentSessionId !== undefined) {
-      this.assertSeatNotBusy(seatId, existing.displayName, '修改能力档位或安全边界')
-    }
-    let archivedDisabledSid: string | undefined
-    if (presetChanged && updated.disabled === true && updated.currentSessionId !== undefined) {
-      archivedDisabledSid = updated.currentSessionId
-      const { currentSessionId: _dropped, ...withoutSid } = updated
-      updated = withoutSid
-    }
-    const nextSeats = manifest.seats.map(s => (s.id === seatId ? updated : s))
-    const rejection = seatCandidateRejection({ ...manifest, seats: nextSeats })
-    if (rejection !== undefined) {
-      throw new CabinetDomainError('INVALID', 400, rejection)
-    }
-    host.commitManifest({ ...manifest, seats: nextSeats }, expectedRevision ?? manifest.revision)
+  private async commitSeatUpdatePlan(
+    host: CabinetHostService,
+    plan: Extract<ReturnType<typeof planUpdateSeatTransaction>, { readonly ok: true }>,
+    expectedRevision: number,
+  ): Promise<SeatUpdateResult> {
+    const { seatId, existing, updated, candidateManifest, convergedAway, archivedDisabledSid } = plan
+    host.commitManifest(candidateManifest, expectedRevision)
     try {
       syncSeatYamlIfTracked(host.dataDir, updated)
     } catch (err) {
@@ -1012,12 +439,14 @@ export class SeatLifecycleCoordinator {
           this.log.warn(`archiveSession failed for disabled seat=${seatId} session=${archivedDisabledSid}: ${formatErr(err)}`)
         })
       }
-      await this.syncRoutineSchedules().catch((err: unknown) => {
-        this.log.warn(`syncRoutineSchedules failed after seat=${seatId} preset change: ${formatErr(err)}`)
-      })
+      if (plan.needsScheduleSyncAfterArchive) {
+        await this.syncRoutineSchedules().catch((err: unknown) => {
+          this.log.warn(`syncRoutineSchedules failed after seat=${seatId} archive: ${formatErr(err)}`)
+        })
+      }
     }
     let presetSync: { readonly rotated: boolean; readonly outcome?: SeatRotationOutcome } | undefined
-    if (presetChanged && updated.disabled !== true && updated.currentSessionId !== undefined) {
+    if (plan.needsPresetSync) {
       try {
         presetSync = await this.syncSeatPresetOrRotateDep(seatId)
       } catch (err) {
@@ -1030,7 +459,7 @@ export class SeatLifecycleCoordinator {
         throw err
       }
     }
-    if (updated.displayName !== existing.displayName && !presetSync?.rotated && updated.currentSessionId !== undefined) {
+    if (plan.needsRename && !presetSync?.rotated && updated.currentSessionId !== undefined) {
       const sc = this.ctx.get('sessionController')
       if (sc !== undefined) {
         await sc.rename({ sessionId: SessionId(updated.currentSessionId), title: updated.displayName }).catch((err: unknown) => {
@@ -1038,12 +467,12 @@ export class SeatLifecycleCoordinator {
         })
       }
     }
-    if (updated.disabled !== true && updated.currentSessionId === undefined) {
+    if (plan.needsReconcile) {
       await this.reconcileSeats()
     }
-    if (updated.disabled !== existing.disabled) {
+    if (plan.needsScheduleSyncAfterToggle) {
       await this.syncRoutineSchedules().catch((err: unknown) => {
-        this.log.warn(`syncRoutineSchedules failed after seat=${seatId} disabled change: ${formatErr(err)}`)
+        this.log.warn(`syncRoutineSchedules failed after seat=${seatId} toggle: ${formatErr(err)}`)
       })
     }
     this.syncDispatchTools()

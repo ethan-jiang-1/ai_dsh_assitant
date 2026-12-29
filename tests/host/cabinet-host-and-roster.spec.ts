@@ -17,7 +17,7 @@ import { createAssistantMessage, createUserMessage, ReasoningEffortId, ToolCallI
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import {
-  analyzeCrossMatterEscalation,
+  runSleepSynthesis,
   loadConflicts,
   loadDispatchRecords,
   readIfcAuditEntries,
@@ -1529,7 +1529,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(proposal.bullet).toContain('以后每次汇报')
 
     // Two applied copies from distinct sessions must produce zero shared-skill escalation.
-    const escalated = analyzeCrossMatterEscalation({
+    const escalated = runSleepSynthesis({
       existingSkills: [],
       existingProposals: [],
       memoryProposals: [
@@ -1537,7 +1537,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
         { ...proposal, sessionId: 'sess-rev-origin-b' },
       ],
       telemetry: { schemaVersion: 1, skills: {}, knowledge: {}, memories: {}, goldenDeliverables: [], knowledgeGaps: [] },
-    })
+    }).filter(p => p.origin === 'sleep-escalation')
     expect(escalated).toHaveLength(0)
   }, 30_000)
 

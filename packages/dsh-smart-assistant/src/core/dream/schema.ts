@@ -12,20 +12,22 @@ import { isRecord } from '../safety/parse.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { describeFailure, ok, readValueOrAbsent, type ReadResult } from '../safety/result.ts'
 import type {
-  DreamErrorCode,
   DreamJournalEntry,
   DreamLease,
+  DreamRunStatus,
+  MemoryApplyStatus,
+} from '../internal-types.ts'
+import type {
+  DreamErrorCode,
   DreamPendingRequest,
   DreamRunRecord,
   DreamRunResult,
   DreamRunStage,
-  DreamRunStatus,
   DreamStateIndex,
   DreamSuppressionEntry,
   DreamTriggerKind,
   GrowthProposalRecord,
   MemoryApplyRecord,
-  MemoryApplyStatus,
   MemoryLinePatch,
   MemoryProposalOperation,
   MemoryProposalTarget,

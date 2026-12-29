@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SafeBoundaryFs, asRelativePath, isRecord, parseJson, parseYamlDocument } from 'cabinet-core'
+import { SafeBoundaryFs, asRelativePath, isRecord, loadCabinetManifest } from 'cabinet-core'
 
 const CHAOS_TMP_ROOT = process.env.TMPDIR && process.env.TMPDIR.length > 0
   ? join(process.env.TMPDIR, 'safety-chaos')
@@ -61,13 +61,22 @@ describe('chaos: cabinet-core boundary and parser resilience', () => {
   }, 30_000)
 
   it('never throws across 1,500 random JSON/YAML inputs', () => {
+    const root = mkChaosDir('chaos-parse-')
+    dirs.push(root)
+    const opened = SafeBoundaryFs.open({ root, label: 'chaos parse root' })
+    if (opened.kind !== 'ok') throw new Error('fixture root refused')
+    const fs = opened.value
+    const jsonRel = asRelativePath('fuzz.json')
+    if (jsonRel.kind !== 'ok') throw new Error('fixture path refused')
     const random = rng(0xBADC0DE)
     for (let index = 0; index < 1_500; index += 1) {
       const length = Math.floor(random() * 200)
       let text = ''
       for (let char = 0; char < length; char += 1) text += String.fromCharCode(Math.floor(random() * 0x2ff))
-      expect(['ok', 'corrupt']).toContain(parseJson(text, isRecord).kind)
-      expect(['ok', 'corrupt']).toContain(parseYamlDocument(text, isRecord).kind)
+      writeFileSync(join(root, 'fuzz.json'), text, 'utf8')
+      expect(['ok', 'corrupt']).toContain(fs.readJson(jsonRel.value, isRecord).kind)
+      writeFileSync(join(root, 'cabinet.yaml'), text, 'utf8')
+      expect(['ok', 'corrupt', 'unreadable']).toContain(loadCabinetManifest(root).kind)
     }
   }, 30_000)
 })

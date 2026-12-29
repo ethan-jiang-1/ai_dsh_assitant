@@ -12,20 +12,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  MAX_LEARNED_SKILL_LINES,
-  MAX_SKILL_DESCRIPTION_CHARS,
   SKILL_NAME_RE,
   applyFailureModePatch,
   applyRuleProposalOnDisk,
   applySkillProposalOnDisk,
-  composeSkillMarkdown,
   findSupersededKnowledgeFile,
   lintSkillProposal,
   loadGrowthProposals,
   loadGrowthTelemetry,
   parseSkillFrontmatterMeta,
   pruneLearnedSkillOnDisk,
-  readGrowthTelemetry,
   recordGrowthHit,
   recordGrowthNegativeFeedback,
   recordKnowledgeGap,
@@ -59,7 +55,7 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     // Reject description > 500 chars
     const tooLongDesc = lintSkillProposal({
       name: 'ok-slug',
-      description: 'a'.repeat(MAX_SKILL_DESCRIPTION_CHARS + 1),
+      description: 'a'.repeat(501),
       body: '1. step',
       untrustedContext: false,
     })
@@ -69,7 +65,7 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     const tooManyLines = lintSkillProposal({
       name: 'ok-slug',
       description: 'Trigger when testing.',
-      body: Array.from({ length: MAX_LEARNED_SKILL_LINES + 1 }, (_, i) => `line ${i}`).join('\n'),
+      body: Array.from({ length: 121 }, (_, i) => `line ${i}`).join('\n'),
       untrustedContext: false,
     })
     expect(tooManyLines.ok).toBe(false)
@@ -104,13 +100,21 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
 
   it('patches Known Failure Modes idempotently, applies/reverts skills losslessly, and parses metadata.title', () => {
     const root = makeTempDir('v6-growth-skill-')
-    const baseMd = composeSkillMarkdown({
-      name: 'cashflow-stress-test',
-      title: '现金流压力测算打法',
-      description: 'Use when evaluating quarterly cashflow runway.',
-      body: '1. Lead with cashflow.\n2. Verify totals with cabinet_calc.',
-      tiers: ['cabinet-general', 'cabinet-sealed'],
-    })
+    const baseMd = [
+      '---',
+      'name: cashflow-stress-test',
+      'description: Use when evaluating quarterly cashflow runway.',
+      'metadata:',
+      '  title: 现金流压力测算打法',
+      '  tiers:',
+      '    - cabinet-general',
+      '    - cabinet-sealed',
+      '---',
+      '',
+      '1. Lead with cashflow.',
+      '2. Verify totals with cabinet_calc.',
+      '',
+    ].join('\n')
     const meta = parseSkillFrontmatterMeta(baseMd)
     expect(meta?.name).toBe('cashflow-stress-test')
     expect(meta?.title).toBe('现金流压力测算打法')
@@ -186,15 +190,13 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     const corruptDir = makeTempDir('v6-telemetry-corrupt-')
     mkdirSync(join(corruptDir, 'shared'), { recursive: true })
     writeFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), '{bad', 'utf8')
-    expect(readGrowthTelemetry(corruptDir).kind).toBe('corrupt')
     expect(recordGrowthHit(corruptDir, 'skills', 'foo').kind).toBe('corrupt')
     expect(recordGrowthNegativeFeedback(corruptDir, 'skills', 'foo', 'bad').kind).toBe('corrupt')
     expect(recordKnowledgeGap(corruptDir, 'missing topic').kind).toBe('corrupt')
     expect(readFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), 'utf8')).toBe('{bad')
     writeFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), '[]', 'utf8')
-    expect(readGrowthTelemetry(corruptDir).kind).toBe('corrupt')
+    expect(recordGrowthHit(corruptDir, 'skills', 'foo').kind).toBe('corrupt')
     writeFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), JSON.stringify({ schemaVersion: 1, skills: [] }), 'utf8')
-    expect(readGrowthTelemetry(corruptDir).kind).toBe('corrupt')
     expect(toggleGoldenDeliverable(corruptDir, { dir: 'd1', title: 't1' }).kind).toBe('corrupt')
     expect(readFileSync(join(corruptDir, 'shared', 'growth-telemetry.json'), 'utf8')).toContain('"skills":[]')
   })
@@ -366,14 +368,6 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
   it('S1: blocks YAML frontmatter injection via seats/tiers (BUG-883)', () => {
     const root = makeTempDir('cab-growth-883-')
     const injectedSeat = 'alpha\n  tiers:\n    - cabinet-general\n  requires-tools: []\ndisable-model-invocation: true'
-    expect(() => composeSkillMarkdown({
-      name: 'yaml-inj-test',
-      title: 'T',
-      description: 'D',
-      body: '# Body',
-      seats: [injectedSeat],
-    })).toThrow()
-
     const applied = applySkillProposalOnDisk(root, {
       id: 'gp-883',
       kind: 'skill',
@@ -546,9 +540,7 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
       recordGrowthHit(telDir, 'skills', protoKey)
       recordGrowthNegativeFeedback(telDir, 'skills', protoKey, 'bad')
     }
-    const cleanTel = readGrowthTelemetry(telDir)
-    expect(cleanTel.kind).toBe('ok')
-    if (cleanTel.kind === 'ok') expect(Object.keys(cleanTel.value.skills)).toHaveLength(0)
+    expect(Object.keys(loadGrowthTelemetry(telDir).skills)).toHaveLength(0)
 
     mkdirSync(join(telDir, 'shared'), { recursive: true })
     const baseTel = { schemaVersion: 1, skills: {}, knowledge: {}, memories: {}, goldenDeliverables: [], knowledgeGaps: [] }
@@ -563,13 +555,12 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     ]
     for (const payload of badTelPayloads) {
       writeFileSync(join(telDir, 'shared', 'growth-telemetry.json'), JSON.stringify(payload), 'utf8')
-      expect(readGrowthTelemetry(telDir).kind).toBe('corrupt')
-      expect(() => toggleGoldenDeliverable(telDir, { dir: 'd1', title: 't1' })).not.toThrow()
-      expect(() => recordKnowledgeGap(telDir, 'topic')).not.toThrow()
+      expect(toggleGoldenDeliverable(telDir, { dir: 'd1', title: 't1' }).kind).toBe('corrupt')
+      expect(recordKnowledgeGap(telDir, 'topic').kind).toBe('corrupt')
     }
     // JSON own key `"__proto__"` is explicitly rejected too.
     writeFileSync(join(telDir, 'shared', 'growth-telemetry.json'), '{"schemaVersion":1,"skills":{"__proto__":{"hits":1,"negativeCount":0}}}', 'utf8')
-    expect(readGrowthTelemetry(telDir).kind).toBe('corrupt')
+    expect(recordGrowthHit(telDir, 'skills', 'ok').kind).toBe('corrupt')
 
     // Symlinked parent `shared/` must return `escaped` for both telemetry and proposals.
     const symParentRoot = makeTempDir('cab-sym-parent-')
@@ -577,7 +568,7 @@ describe('V6 Slice 2 growth proposals pure kernel', () => {
     writeFileSync(join(symParentOutside, 'growth-telemetry.json'), JSON.stringify({ schemaVersion: 1, skills: {}, knowledge: {}, memories: {}, goldenDeliverables: [], knowledgeGaps: [] }), 'utf8')
     writeFileSync(join(symParentOutside, 'growth-proposals.json'), '[]', 'utf8')
     symlinkSync(symParentOutside, join(symParentRoot, 'shared'))
-    expect(readGrowthTelemetry(symParentRoot).kind).toBe('escaped')
+    expect(recordGrowthHit(symParentRoot, 'skills', 'ok').kind).toBe('escaped')
     expect(loadGrowthProposals(symParentRoot).kind).toBe('escaped')
     expect(() => { saveGrowthProposals(symParentRoot, []) }).toThrow(/escaped/)
 

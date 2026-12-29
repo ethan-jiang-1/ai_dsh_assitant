@@ -24,7 +24,7 @@ import {
   chunkDocumentLines,
   discoverKnowledgeDirectory,
   inspectKnowledgeDocumentReadability,
-  isSafeRelativeSubpath,
+  normalizeSafeRelativeSubpath,
   resolveKnowledgeIngestTarget,
   resolveSeatKnowledgeCollections,
   slugifyIngestSource,
@@ -484,10 +484,10 @@ describe('Round-4 R3 BUG-790 ingest-target vs discovery collection validation', 
 describe('Round-4 R3 BUG-792 ./market relative knowledge path', () => {
   it('value: ./market, market and ./market/ are the same safe relative path', () => {
     for (const p of ['market', './market', 'market/', './market/', './', '.']) {
-      expect(isSafeRelativeSubpath(p), p).toBe(true)
+      expect(normalizeSafeRelativeSubpath(p), p).toBeDefined()
     }
     for (const p of ['../market', 'a/../b', '/market', 'C:\\market', '']) {
-      expect(isSafeRelativeSubpath(p), p).toBe(false)
+      expect(normalizeSafeRelativeSubpath(p), p).toBeUndefined()
     }
   })
 

@@ -21,7 +21,6 @@ import {
   documentPrintsNumber,
   extractDocumentNumbers,
   extractDocumentText,
-  numbersMatchWithinTolerance,
   readCitedSource,
   resolveCitationWorkspacePaths,
 } from 'cabinet-core'
@@ -124,23 +123,23 @@ describe('verify number trust invariants (parse-and-compare)', () => {
     expect(documentPrintsNumber('营收 1,500 万', 1500)).toBe(false)
     expect(documentPrintsNumber('亏损 (500) 万元', -5_000_000)).toBe(true)
     expect(documentPrintsNumber('亏损 (500) 万元', 500)).toBe(false)
+    expect(documentPrintsNumber('增长率为 0', 0)).toBe(true)
     expect(documentPrintsNumber('增长率为 0', 1e-21)).toBe(false)
-    expect(numbersMatchWithinTolerance(0, 0)).toBe(true)
-    expect(numbersMatchWithinTolerance(0, 1e-21)).toBe(false)
-    expect(numbersMatchWithinTolerance(-0, 0)).toBe(true)
-    expect(numbersMatchWithinTolerance(100, -100)).toBe(false)
-    expect(numbersMatchWithinTolerance(Number.NaN, 0)).toBe(false)
+    expect(documentPrintsNumber('增长率为 -0', 0)).toBe(true)
+    expect(documentPrintsNumber('净额 100', -100)).toBe(false)
 
     // crossCheckDeclaredNumbers extracts once and downgrades non-finite/missing figures.
     const cross = crossCheckDeclaredNumbers('净额 1,234.5678 万元', [
       { label: 'ok', value: 12_345_678, kind: 'figure' },
       { label: 'bad-mag', value: 1234.5678, kind: 'figure' },
       { label: 'inf', value: Number.POSITIVE_INFINITY, kind: 'total' },
+      { label: 'nan', value: Number.NaN, kind: 'figure' },
     ])
     expect(cross.verified).toEqual(['ok'])
     expect(cross.mismatches.map(m => [m.label, m.reason])).toEqual([
       ['bad-mag', 'not-in-document'],
       ['inf', 'not-finite'],
+      ['nan', 'not-finite'],
     ])
     expect(assessSeatVerification({
       documentText: '净额 1,234.5678 万元',

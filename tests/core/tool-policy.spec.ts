@@ -10,7 +10,6 @@ import {
   checkHardGuardSync,
   cloneSeatSafe,
   compileToolPolicySnapshot,
-  DEFAULT_TOOL_POLICY_SNAPSHOT,
   evaluateToolPolicy,
   exportSeatPackage,
   hasAnyAllowedMcpResourceServer,
@@ -21,13 +20,14 @@ import {
   loadHomeToolPolicies,
   parseAndValidateToolPoliciesYaml,
   resolveBlueprintPackLocation,
-  sanitizeRecommendedIntegrations,
-  TOOL_POLICIES_FILE,
   validateRecommendedIntegrations,
   validateToolPolicyRuleInput,
   type HardGuardContext,
   type SeatSpec,
 } from 'cabinet-core'
+
+const DEFAULT_TOOL_POLICY_SNAPSHOT = compileToolPolicySnapshot({})
+const TOOL_POLICIES_FILE = 'tool-policies.yaml'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..')
 const BUNDLE_PKG_DIR = resolve(REPO_ROOT, 'packages', 'dsh-smart-assistant')
@@ -182,18 +182,12 @@ describe('Sentinel ToolPolicy engine, tool-policies.yaml & companion portability
       { server: 'crm', summary: 'CRM', credentialRefs: ['sk-not-a-symbolic-ref'] },
     ], 'seat').kind).toBe('corrupt')
 
-    // sanitizeRecommendedIntegrations strips unsafe entries if bypassed in memory before clone/export.
-    const cleaned = sanitizeRecommendedIntegrations([
-      { server: 'good', summary: 'Safe summary', credentialRefs: ['SAFE_REF', 'bad-ref-value'] },
-      { server: 'badpath', summary: `Uses ${['', 'Users', 'alice', 'private.key'].join('/')}`, credentialRefs: ['KEY_REF'] },
-    ])
-    expect(cleaned).toEqual([{ server: 'good', summary: 'Safe summary', credentialRefs: ['SAFE_REF'] }])
-
     const sourceSeat: SeatSpec = {
       ...makeSeat('counsel', 'cabinet-general'),
       recommendedIntegrations: [
-        { server: 'crm', summary: 'CRM lookup', credentialRefs: ['CRM_API_TOKEN'] },
+        { server: 'crm', summary: 'CRM lookup', credentialRefs: ['CRM_API_TOKEN', 'bad-ref-value'] },
         { server: 'leaked', summary: 'Uses ~/.ssh/id_rsa', credentialRefs: ['SSH_KEY'] },
+        { server: 'badpath', summary: `Uses ${['', 'Users', 'alice', 'private.key'].join('/')}`, credentialRefs: ['KEY_REF'] },
       ],
     }
     const cloned = cloneSeatSafe(sourceSeat, { id: 'counsel-2', displayName: 'Counsel Copy' })

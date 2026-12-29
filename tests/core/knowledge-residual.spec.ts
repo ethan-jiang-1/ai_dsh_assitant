@@ -84,11 +84,17 @@ describe('Round-5 S3 BUG-855 knowledge walk depth cap', () => {
     expect(all.some(f => f.endsWith('seven.md'))).toBe(true)
   })
 
-  it('边界: relative collection root is normalized before opening the boundary', () => {
+  it('表示与边界: 相对路径根也能被索引检索命中深度文档', async () => {
     const { kb } = setupDepthTree()
-    const seen: string[] = []
-    walkKnowledgeDirectoryTree(relative(process.cwd(), kb), { onFile: (full) => { seen.push(full) } })
-    expect(seen.some(f => f.endsWith('seven.md'))).toBe(true)
+    const cols = resolveSeatKnowledgeCollections({
+      dataDir: dirname(dirname(kb)),
+      seat: { ...CHIEF, knowledge: [{ id: 'kb', title: 'KB', scope: 'mount', path: relative(process.cwd(), kb), classification: 'internal', trust: 'curated' }] },
+      includeTopics: false,
+    })
+    const idx = new CabinetKnowledgeIndex(':memory:')
+    indexes.push(idx)
+    const res = await idx.search({ query: 'DEPTH_SEVEN_TOKEN', collections: cols })
+    expect(res.hits.length).toBeGreaterThan(0)
   })
 
   it('时序: 深文档加入后重新搜索可命中', async () => {
