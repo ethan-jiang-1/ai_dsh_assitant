@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from 'rea
 import { findPrimarySeat, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { registerNavPanel } from '../contract/cards'
 import type { ClientContext, DirectoryListingView } from '../contract/contracts'
+import { useVersionedAsync } from '../contract/hooks'
 import { fmtErr, pluralEn, useT } from '../contract/i18n'
 import { CABINET_PANEL_ID } from '../contract/ids'
 import {
@@ -83,6 +84,7 @@ export function createCabinetPanel(
     const setTab = (k: CabinetTabId): void => { panelDrafts.tab = k; setTabState(k) }
 
     const aliveRef = useRef(true)
+    const browseReq = useVersionedAsync()
     const brainGuardRef = useRef<{ dirty: boolean; fileKey: string }>({ dirty: false, fileKey: '' })
     const relocStopRef = useRef<(() => void) | undefined>(undefined)
     const relocTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -149,8 +151,15 @@ export function createCabinetPanel(
       })
     }
     const browseDir = (target: 'desk' | 'seat-dir', initial?: string, fallbackPath?: string): void => {
-      ctx.uiWorkspace?.listDirectory?.(initial || (target === 'desk' ? deskInput : fallbackPath) || undefined)
-        .then((listing) => { setBrowse({ target, listing }) }, browseErr)
+      const pending = ctx.uiWorkspace?.listDirectory?.(initial || (target === 'desk' ? deskInput : fallbackPath) || undefined)
+      if (pending === undefined) return
+      void browseReq.run(
+        () => pending,
+        {
+          onSuccess: (listing) => { setBrowse({ target, listing }) },
+          onError: browseErr,
+        },
+      )
     }
     const pickDir = (target: 'desk' | 'seat-dir', onPicked: (p: string) => void, initialPath?: string): void => {
       if (picking) return

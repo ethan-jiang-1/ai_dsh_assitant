@@ -9,6 +9,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
+import type { CabinetRoutePath, CabinetRoutesContract } from '../shared/cabinet-routes-contract.ts'
 import type { CabinetRosterService } from './roster-bridge.ts'
 import {
   handleCommitments,
@@ -32,27 +33,36 @@ export function registerCabinetRoutes(
   roster: CabinetRosterService,
 ): void {
   const fetchReg = ctx.connection.fetch
-  const routes = [
-    { path: '/api/cabinet.state', methods: ['GET'] as const, handler: () => handleGetState(ctx, host, roster) },
-    { path: '/api/cabinet.seat', methods: ['POST'] as const, handler: (req: Request) => handlePostSeat(ctx, host, roster, req) },
-    { path: '/api/cabinet.seat-direct', methods: ['POST'] as const, handler: (req: Request) => handleSeatDirect(host, roster, req) },
-    { path: '/api/cabinet.desk', methods: ['POST'] as const, handler: (req: Request) => handlePostDesk(host, roster, req) },
-    { path: '/api/cabinet.file', methods: ['GET', 'POST'] as const, handler: (req: Request) => handleFile(host, req) },
-    { path: '/api/cabinet.memory-item', methods: ['POST'] as const, handler: (req: Request) => handleMemoryItem(ctx, host, req) },
-    { path: '/api/cabinet.dream', methods: ['GET', 'POST'] as const, handler: (req: Request) => handleDream(ctx, host, req) },
-    { path: '/api/cabinet.conflict', methods: ['POST'] as const, handler: (req: Request) => handleConflict(ctx, host, req) },
-    { path: '/api/cabinet.memory-proposal', methods: ['POST'] as const, handler: (req: Request) => handleMemoryProposal(ctx, host, req) },
-    { path: '/api/cabinet.growth', methods: ['POST'] as const, handler: (req: Request) => handleGrowth(ctx, host, roster, req) },
-    { path: '/api/cabinet.inbox', methods: ['POST'] as const, handler: (req: Request) => handleInbox(ctx, host, roster, req) },
-    { path: '/api/cabinet.dispatch', methods: ['POST'] as const, handler: (req: Request) => handleDispatch(roster, req) },
-    { path: '/api/cabinet.turn-intent', methods: ['POST'] as const, handler: (req: Request) => handleTurnIntent(host, req) },
-    { path: '/api/cabinet.pin-memory', methods: ['POST'] as const, handler: (req: Request) => handlePinMemory(ctx, host, req) },
-    { path: '/api/cabinet.routine', methods: ['POST'] as const, handler: (req: Request) => handleRoutine(roster, req) },
-    { path: '/api/cabinet.matter', methods: ['POST'] as const, handler: (req: Request) => handleMatter(host, roster, req) },
-    { path: '/api/cabinet.commitments', methods: ['POST'] as const, handler: (req: Request) => handleCommitments(host, req) },
-    { path: '/api/cabinet.deliverable', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleDeliverable(host, req, roster)) },
-    { path: '/api/cabinet.source', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleSource(host, req)) },
-  ]
+  type RouteEntry<P extends keyof CabinetRoutesContract> = {
+    readonly methods: readonly Uppercase<Extract<keyof CabinetRoutesContract[P], 'get' | 'post'>>[]
+    readonly fetch: (req: Request) => Promise<Response>
+  }
+  const routeMap: { readonly [P in keyof CabinetRoutesContract]: RouteEntry<P> } = {
+    '/api/cabinet.state': { methods: ['GET'], fetch: () => handleGetState(ctx, host, roster) },
+    '/api/cabinet.seat': { methods: ['POST'], fetch: req => handlePostSeat(ctx, host, roster, req) },
+    '/api/cabinet.seat-direct': { methods: ['POST'], fetch: req => handleSeatDirect(host, roster, req) },
+    '/api/cabinet.desk': { methods: ['POST'], fetch: req => handlePostDesk(host, roster, req) },
+    '/api/cabinet.file': { methods: ['GET', 'POST'], fetch: req => handleFile(host, req) },
+    '/api/cabinet.memory-item': { methods: ['POST'], fetch: req => handleMemoryItem(ctx, host, req) },
+    '/api/cabinet.dream': { methods: ['GET', 'POST'], fetch: req => handleDream(ctx, host, req) },
+    '/api/cabinet.conflict': { methods: ['POST'], fetch: req => handleConflict(ctx, host, req) },
+    '/api/cabinet.memory-proposal': { methods: ['POST'], fetch: req => handleMemoryProposal(ctx, host, req) },
+    '/api/cabinet.growth': { methods: ['POST'], fetch: req => handleGrowth(ctx, host, roster, req) },
+    '/api/cabinet.inbox': { methods: ['POST'], fetch: req => handleInbox(ctx, host, roster, req) },
+    '/api/cabinet.dispatch': { methods: ['POST'], fetch: req => handleDispatch(roster, req) },
+    '/api/cabinet.turn-intent': { methods: ['POST'], fetch: req => handleTurnIntent(host, req) },
+    '/api/cabinet.pin-memory': { methods: ['POST'], fetch: req => handlePinMemory(ctx, host, req) },
+    '/api/cabinet.routine': { methods: ['POST'], fetch: req => handleRoutine(roster, req) },
+    '/api/cabinet.matter': { methods: ['POST'], fetch: req => handleMatter(host, roster, req) },
+    '/api/cabinet.commitments': { methods: ['POST'], fetch: req => handleCommitments(host, req) },
+    '/api/cabinet.deliverable': { methods: ['GET'], fetch: req => Promise.resolve(handleDeliverable(host, req, roster)) },
+    '/api/cabinet.source': { methods: ['GET'], fetch: req => Promise.resolve(handleSource(host, req)) },
+  }
+  const routes = (Object.keys(routeMap) as CabinetRoutePath[]).map(path => ({
+    path,
+    methods: routeMap[path].methods,
+    handler: routeMap[path].fetch,
+  }))
   ctx.effect(() => {
     const disposers = routes.map(route => fetchReg.register({
       path: route.path,

@@ -1157,7 +1157,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
         })
       }
       if (input.startsWith('api/cabinet.file')) {
-        if (init?.method === 'POST') return await new Promise<Response>((r) => { resolveSaveA = () =>{  r(Response.json({ ok: true })) } })
+        if (init?.method === 'POST') return await new Promise<Response>((r) => { resolveSaveA = () =>{  r(Response.json({ ok: true, key: 'advisors/chief/SOUL.md', sha256: 'sha-saved' })) } })
         const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
         return Response.json({ ok: true, key, content: files[key] ?? '' })
       }

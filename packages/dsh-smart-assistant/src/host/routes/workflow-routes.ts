@@ -13,9 +13,16 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { asRelativePath, openExistingBoundaryOrAbsent } from '../../core/safety/index.ts'
 import { resolvePrimarySeat } from '../../core/roster/index.ts'
 import { isInsideDir, resolveCanonicalSync } from '../../core/ifc/index.ts'
+import type {
+  DispatchRouteSuccessResponse,
+  InboxRouteSuccessByAction,
+  MatterRouteSuccessByAction,
+  RoutineRouteSuccessByAction,
+  TurnIntentRouteSuccessResponse,
+} from '../../shared/cabinet-routes-contract.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
-import { errorMessage, jsonRes, readIdAndActionBody, readJsonBody, routeErrorResponse } from './shared.ts'
+import { errorMessage, readIdAndActionBody, readJsonBody, routeErr, routeErrorResponse, typedJsonRes } from './shared.ts'
 import { checkOptionalFields, optPlainObject } from './request-schema.ts'
 
 function isInboxDirectory(deskDir: string): boolean {
@@ -57,26 +64,26 @@ export async function handleInbox(
   if (arrival === undefined) {
     // Reject obvious path traversal attempts with 403
     if (arrivalId.includes('..') || arrivalId.startsWith('/')) {
-      return jsonRes({ ok: false, errorCode: 'inbox_escaped', error: 'Inbox path outside workspace boundary.' }, 403)
+      return routeErr('Inbox path outside workspace boundary.', 403, 'inbox_escaped')
     }
-    return jsonRes({ ok: false, errorCode: 'inbox_not_found', error: `Inbox file not found: ${arrivalId}` }, 404)
+    return routeErr(`Inbox file not found: ${arrivalId}`, 404, 'inbox_not_found')
   }
 
   const fileCanonical = resolveSafeInboxFile(host.deskDir, arrival.relativePath)
   if (fileCanonical === undefined) {
-    return jsonRes({ ok: false, errorCode: 'inbox_escaped', error: 'Inbox file escapes <deskDir>/inbox boundary.' }, 403)
+    return routeErr('Inbox file escapes <deskDir>/inbox boundary.', 403, 'inbox_escaped')
   }
 
   if (action === 'dismiss') {
     roster.dismissInboxArrival(arrival.id)
-    return jsonRes({ ok: true, inboxArrivals: roster.getInboxArrivals() })
+    return typedJsonRes<InboxRouteSuccessByAction['dismiss']>({ ok: true, inboxArrivals: roster.getInboxArrivals() })
   }
   if (arrival.status !== 'new') {
-    return jsonRes({ ok: false, errorCode: 'inbox_already_handled', error: `Inbox file was already ${arrival.status}; refusing to dispatch twice.` }, 409)
+    return routeErr(`Inbox file was already ${arrival.status}; refusing to dispatch twice.`, 409, 'inbox_already_handled')
   }
 
   if (!roster.tryClaimInboxArrival(arrival.id)) {
-    return jsonRes({ ok: false, errorCode: 'inbox_already_handled', error: 'Inbox file is already being dispatched.' }, 409)
+    return routeErr('Inbox file is already being dispatched.', 409, 'inbox_already_handled')
   }
   try {
     const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== '' ? body.prompt.trim() : undefined
@@ -92,9 +99,9 @@ export async function handleInbox(
           files: [arrival.relativePath],
         })
         roster.markInboxArrivalDispatched(arrival.id)
-        return jsonRes({
+        return typedJsonRes<InboxRouteSuccessByAction['dispatch']>({
           ok: true,
-          sessionId: ran.sessionId,
+          ...(ran.sessionId !== undefined ? { sessionId: ran.sessionId } : {}),
           seatId: ran.seatId,
           routine: ran.routine,
           relativePath: arrival.relativePath,
@@ -107,17 +114,17 @@ export async function handleInbox(
 
     const primary = resolvePrimarySeat(host.getManifest())
     if (primary === undefined) {
-      return jsonRes({ ok: false, errorCode: 'no_primary_seat', error: 'No enabled primary seat available to handle inbox arrival.' }, 409)
+      return routeErr('No enabled primary seat available to handle inbox arrival.', 409, 'no_primary_seat')
     }
     try {
       const primarySid = await roster.ensureSeatSession(primary.id)
       const sc = ctx.get('sessionController')
       if (sc === undefined) {
-        return jsonRes({ ok: false, errorCode: 'session_unavailable', error: 'sessionController unavailable.' }, 503)
+        return routeErr('sessionController unavailable.', 503, 'session_unavailable')
       }
       const resolved = await sc.resolveAgent(SessionId(primarySid))
       if ('error' in resolved) {
-        return jsonRes({ ok: false, errorCode: 'session_unavailable', error: `Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}` }, 500)
+        return routeErr(`Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}`, 500, 'session_unavailable')
       }
 
       const promptText = customPrompt
@@ -128,7 +135,7 @@ export async function handleInbox(
         source: { kind: 'user' },
       }))
       roster.markInboxArrivalDispatched(arrival.id)
-      return jsonRes({
+      return typedJsonRes<InboxRouteSuccessByAction['dispatch']>({
         ok: true,
         sessionId: primarySid,
         seatId: primary.id,
@@ -146,18 +153,18 @@ export async function handleInbox(
 export async function handleDispatch(roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined) {
-    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'dispatchId and action="dismiss" are required.' }, 400)
+    return routeErr('dispatchId and action="dismiss" are required.', 400, 'missing_required')
   }
   const shapeErr = checkOptionalFields(body, { strings: ['dispatchId', 'action'] })
   if (shapeErr !== undefined) return shapeErr
   const dispatchId = typeof body.dispatchId === 'string' ? body.dispatchId.trim() : ''
   if (dispatchId === '' || body.action !== 'dismiss') {
-    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'dispatchId and action="dismiss" are required.' }, 400)
+    return routeErr('dispatchId and action="dismiss" are required.', 400, 'missing_required')
   }
   try {
     const dismissed = roster.dismissDispatch(dispatchId)
-    if (!dismissed) return jsonRes({ ok: false, errorCode: 'dispatch_not_found', error: `Dispatch not found: ${dispatchId}` }, 404)
-    return jsonRes({ ok: true, activeDispatches: roster.getActiveDispatches() })
+    if (!dismissed) return routeErr(`Dispatch not found: ${dispatchId}`, 404, 'dispatch_not_found')
+    return typedJsonRes<DispatchRouteSuccessResponse>({ ok: true, activeDispatches: roster.getActiveDispatches() })
   } catch (err) {
     return routeErrorResponse(err, 500)
   }
@@ -165,18 +172,18 @@ export async function handleDispatch(roster: CabinetRosterService, request: Requ
 
 export async function handleTurnIntent(host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
+  if (body === undefined) return routeErr('Invalid JSON body.', 400, 'invalid_json')
   const shapeErr = checkOptionalFields(body, {
     strings: ['sessionId', 'depthMode'],
     nullableStrings: ['delegateSeatId'],
   })
   if (shapeErr !== undefined) return shapeErr
   const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
-  if (sessionId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'sessionId is required.' }, 400)
+  if (sessionId === '') return routeErr('sessionId is required.', 400, 'missing_required')
   let depthMode: 'quick' | 'deep' | undefined
   if (body.depthMode !== undefined) {
     if (body.depthMode !== 'quick' && body.depthMode !== 'deep') {
-      return jsonRes({ ok: false, errorCode: 'invalid_depth_mode', error: 'depthMode must be "quick" or "deep".' }, 400)
+      return routeErr('depthMode must be "quick" or "deep".', 400, 'invalid_depth_mode')
     }
     depthMode = body.depthMode
   }
@@ -186,7 +193,7 @@ export async function handleTurnIntent(host: CabinetHostService, request: Reques
   } else if (typeof body.delegateSeatId === 'string') {
     const target = host.getSeatById(body.delegateSeatId.trim())
     if (target === undefined || target.disabled === true) {
-      return jsonRes({ ok: false, errorCode: 'seat_not_found', error: `Unknown or disabled seat: ${body.delegateSeatId}` }, 404)
+      return routeErr(`Unknown or disabled seat: ${body.delegateSeatId}`, 404, 'seat_not_found')
     }
     // BUG-353: forbid specialist 1v1 / non-dispatching sessions, self-delegation, and out-of-scope targets.
     const manifest = host.getManifest()
@@ -194,17 +201,17 @@ export async function handleTurnIntent(host: CabinetHostService, request: Reques
     const primary = resolvePrimarySeat(manifest)
     const authoritySeat = sessionSeat ?? primary
     if (sessionSeat !== undefined && !sessionSeat.canDispatch) {
-      return jsonRes({ ok: false, error: `当前席位「${sessionSeat.displayName}」无跨席派单权限。` }, 403)
+      return routeErr(`当前席位「${sessionSeat.displayName}」无跨席派单权限。`, 403)
     }
     if (authoritySeat !== undefined) {
       if (!authoritySeat.canDispatch) {
-        return jsonRes({ ok: false, error: `当前席位「${authoritySeat.displayName}」无跨席派单权限。` }, 403)
+        return routeErr(`当前席位「${authoritySeat.displayName}」无跨席派单权限。`, 403)
       }
       if (target.id === authoritySeat.id) {
-        return jsonRes({ ok: false, error: `不可将「${target.displayName}」指派给自己。` }, 400)
+        return routeErr(`不可将「${target.displayName}」指派给自己。`, 400)
       }
       if (!authoritySeat.canConsult.includes(target.id)) {
-        return jsonRes({ ok: false, error: `目标席位「${target.displayName}」不在「${authoritySeat.displayName}」的可咨询名单内。` }, 403)
+        return routeErr(`目标席位「${target.displayName}」不在「${authoritySeat.displayName}」的可咨询名单内。`, 403)
       }
     }
     delegateSeatId = target.id
@@ -213,12 +220,17 @@ export async function handleTurnIntent(host: CabinetHostService, request: Reques
     ...(depthMode !== undefined ? { depthMode } : {}),
     ...(delegateSeatId !== undefined ? { delegateSeatId } : {}),
   })
-  return jsonRes({ ok: true, sessionId, intent, turnIntentBySession: host.getAllTurnIntents() })
+  return typedJsonRes<TurnIntentRouteSuccessResponse>({
+    ok: true,
+    sessionId,
+    intent,
+    turnIntentBySession: host.getAllTurnIntents(),
+  })
 }
 
 export async function handleRoutine(roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
+  if (body === undefined) return routeErr('Invalid JSON body.', 400, 'invalid_json')
   const shapeErr = checkOptionalFields(body, {
     strings: ['action', 'id', 'title', 'description', 'seatId', 'trigger', 'triggerLabel', 'prompt'],
     booleans: ['enabled'],
@@ -253,42 +265,42 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
         prompt: body.prompt,
         enabled: body.enabled ?? false,
       })
-      return jsonRes({ ok: true, routine, routines: roster.getRoutines() })
+      return typedJsonRes<RoutineRouteSuccessByAction['create']>({ ok: true, routine, routines: roster.getRoutines() })
     } catch (err) {
       const resp = routeErrorResponse(err, 400)
-      return jsonRes({ ok: false, error: errorMessage(err), routines: roster.getRoutines() }, resp.status)
+      return routeErr(errorMessage(err), resp.status, undefined, { routines: roster.getRoutines() })
     }
   }
   const id = typeof body.id === 'string' ? body.id.trim() : ''
   if (id === '' || (action !== 'toggle' && action !== 'run' && action !== 'delete')) {
-    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'id and action ("toggle" | "run" | "create" | "delete") are required.' }, 400)
+    return routeErr('id and action ("toggle" | "run" | "create" | "delete") are required.', 400, 'missing_required')
   }
   if (action === 'delete') {
     try {
       const removed = await roster.deleteRoutine(id)
-      if (!removed) return jsonRes({ ok: false, errorCode: 'routine_not_found', error: `Routine not found: ${id}` }, 404)
-      return jsonRes({ ok: true, deletedId: id, routines: roster.getRoutines() })
+      if (!removed) return routeErr(`Routine not found: ${id}`, 404, 'routine_not_found')
+      return typedJsonRes<RoutineRouteSuccessByAction['delete']>({ ok: true, deletedId: id, routines: roster.getRoutines() })
     } catch (err) {
       return routeErrorResponse(err, 500)
     }
   }
   if (action === 'toggle') {
     if (typeof body.enabled !== 'boolean') {
-      return jsonRes({ ok: false, errorCode: 'missing_required', error: 'enabled (boolean) is required for toggle.' }, 400)
+      return routeErr('enabled (boolean) is required for toggle.', 400, 'missing_required')
     }
     try {
       const updated = await roster.toggleRoutine(id, body.enabled)
-      if (updated === undefined) return jsonRes({ ok: false, errorCode: 'routine_not_found', error: `Routine not found: ${id}` }, 404)
-      return jsonRes({ ok: true, routine: updated, routines: roster.getRoutines() })
+      if (updated === undefined) return routeErr(`Routine not found: ${id}`, 404, 'routine_not_found')
+      return typedJsonRes<RoutineRouteSuccessByAction['toggle']>({ ok: true, routine: updated, routines: roster.getRoutines() })
     } catch (err) {
       const resp = routeErrorResponse(err, 500)
-      return jsonRes({ ok: false, error: errorMessage(err), routines: roster.getRoutines() }, resp.status)
+      return routeErr(errorMessage(err), resp.status, undefined, { routines: roster.getRoutines() })
     }
   }
   try {
     // BUG-114: an inbox routine with nothing to chew on answers with a reason instead of a fanfare.
     const res = await roster.runRoutineNow(id)
-    return jsonRes({
+    return typedJsonRes<RoutineRouteSuccessByAction['run']>({
       ok: true,
       routine: res.routine,
       ...(res.sessionId !== undefined ? { sessionId: res.sessionId } : {}),
@@ -304,7 +316,7 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
 
 export async function handleMatter(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
+  if (body === undefined) return routeErr('Invalid JSON body.', 400, 'invalid_json')
   const shapeErr = checkOptionalFields(body, {
     strings: ['action', 'title', 'brief', 'originSessionId', 'initialSeat', 'initialTaskTitle', 'matterId', 'itemId', 'answer'],
   })
@@ -319,7 +331,7 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
         : (resolvePrimarySeat(host.getManifest())?.currentSessionId ?? 'lobby')
       const initialSeat = typeof body.initialSeat === 'string' && body.initialSeat.trim() !== '' ? body.initialSeat.trim() : undefined
       const initialTaskTitle = typeof body.initialTaskTitle === 'string' && body.initialTaskTitle.trim() !== '' ? body.initialTaskTitle.trim() : undefined
-      if (title === '' || brief === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'title and brief are required.' }, 400)
+      if (title === '' || brief === '') return routeErr('title and brief are required.', 400, 'missing_required')
       const { matter } = await roster.openMatter({
         title,
         brief,
@@ -327,44 +339,44 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
         ...(initialSeat !== undefined ? { initialSeat } : {}),
         ...(initialTaskTitle !== undefined ? { initialTaskTitle } : {}),
       })
-      return jsonRes({ ok: true, matter, matters: host.getMatters() })
+      return typedJsonRes<MatterRouteSuccessByAction['create']>({ ok: true, matter, matters: host.getMatters() })
     }
     if (action === 'close-and-archive') {
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
-      if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
+      if (matterId === '') return routeErr('matterId is required.', 400, 'missing_required')
       const matter = await roster.closeAndArchiveMatter(matterId)
-      return jsonRes({ ok: true, matter, matters: host.getMatters() })
+      return typedJsonRes<MatterRouteSuccessByAction['close-and-archive']>({ ok: true, matter, matters: host.getMatters() })
     }
     if (action === 'reopen') {
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
-      if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
+      if (matterId === '') return routeErr('matterId is required.', 400, 'missing_required')
       const matter = await roster.reopenMatter(matterId)
-      return jsonRes({ ok: true, matter, matters: host.getMatters() })
+      return typedJsonRes<MatterRouteSuccessByAction['reopen']>({ ok: true, matter, matters: host.getMatters() })
     }
     if (action === 'seen') {
       // BUG-097 / BUG-185: viewing a matter thread only advances `lastSeenAt`.
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
-      if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
+      if (matterId === '') return routeErr('matterId is required.', 400, 'missing_required')
       const matter = await host.writeQueue.run('matters:all', () => roster.markMatterSeen(matterId))
-      if (matter === undefined) return jsonRes({ ok: false, errorCode: 'matter_not_found', error: `Matter not found: ${matterId}` }, 404)
-      return jsonRes({ ok: true, matter, matters: host.getMatters() })
+      if (matter === undefined) return routeErr(`Matter not found: ${matterId}`, 404, 'matter_not_found')
+      return typedJsonRes<MatterRouteSuccessByAction['seen']>({ ok: true, matter, matters: host.getMatters() })
     }
     if (action === 'reconcile') {
       const changed = await host.writeQueue.run('matters:all', () => roster.reconcileActiveMatters({ strict: true }))
-      return jsonRes({ ok: true, changed, matters: host.getMatters() })
+      return typedJsonRes<MatterRouteSuccessByAction['reconcile']>({ ok: true, changed, matters: host.getMatters() })
     }
     if (action === 'rehydrate') {
       const res = await host.writeQueue.run('matters:all', () => roster.rehydrateMatters())
       if (!res.ok) {
-        return jsonRes({ ok: false, errorCode: 'matters_corrupt', error: `matters.json is ${res.kind}; refusing to rehydrate.` }, 409)
+        return routeErr(`matters.json is ${res.kind}; refusing to rehydrate.`, 409, 'matters_corrupt')
       }
-      return jsonRes({ ok: true, count: res.count, matters: host.getMatters() })
+      return typedJsonRes<MatterRouteSuccessByAction['rehydrate']>({ ok: true, count: res.count, matters: host.getMatters() })
     }
     if (action === 'answer-pending') {
       // BUG-110: resolve one pending decision (or acknowledge the whole list on recommended defaults)
       // straight from the Lobby; the answer is delivered as a real user turn in the matter thread.
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
-      if (matterId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'matterId is required.' }, 400)
+      if (matterId === '') return routeErr('matterId is required.', 400, 'missing_required')
       const itemId = typeof body.itemId === 'string' && body.itemId.trim() !== '' ? body.itemId.trim() : undefined
       const answer = typeof body.answer === 'string' && body.answer.trim() !== '' ? body.answer.trim() : undefined
       const matter = await roster.answerMatterPendingItems({
@@ -372,9 +384,9 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
         ...(itemId !== undefined ? { itemId } : {}),
         ...(answer !== undefined ? { answer } : {}),
       })
-      return jsonRes({ ok: true, matter, matters: host.getMatters() })
+      return typedJsonRes<MatterRouteSuccessByAction['answer-pending']>({ ok: true, matter, matters: host.getMatters() })
     }
-    return jsonRes({ ok: false, errorCode: 'invalid_action', error: `Unsupported matter action: ${String(action)}` }, 400)
+    return routeErr(`Unsupported matter action: ${String(action)}`, 400, 'invalid_action')
   } catch (err) {
     return routeErrorResponse(err, 500)
   }

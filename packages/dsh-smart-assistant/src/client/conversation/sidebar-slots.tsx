@@ -242,8 +242,8 @@ export const createRotateMenuItem = (store: CabinetClientStore, openSession: (si
       testId: `dsha-menu-rotate-${seat.id}`,
       run: () =>
         store.mutateSeat({ action: 'rotate', seatId: seat.id }).then((res) => {
-          const nextId = (res.outcome as { newSessionId?: string } | undefined)?.newSessionId
-          if (typeof nextId === 'string' && nextId !== '') openSession(nextId)
+          const nextId = res.outcome.newSessionId
+          if (nextId !== '') openSession(nextId)
         }),
       children: [
         keyed('rotate', svgBox(

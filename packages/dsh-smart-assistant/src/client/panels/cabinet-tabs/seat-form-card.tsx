@@ -10,7 +10,7 @@ import type {
   SeatSpec,
 } from '../../../core/types.ts'
 import { useState, type CSSProperties, type ReactElement } from 'react'
-import { CabinetApiError, type CabinetClientStore, type CabinetStateSnapshot } from '../../contract/api'
+import { CabinetApiError, type CabinetClientStore, type CabinetStateSnapshot, type SeatRouteRequest } from '../../contract/api'
 import { autoSlug, clearanceLabel, tierLabel } from '../../contract/cards'
 import { fmtErr, tr } from '../../contract/i18n'
 import { NIcon, NTag, cabRow as row, cls, smBtn as btn, tid } from '../../contract/primitives'
@@ -246,38 +246,57 @@ export function SeatFormCard({
     // The edit form only renders fsMode, skills and reasoningEffort. Preserve every other
     // declarative capability (calc, sessionRecall, disableNativeTools, modelHint, maxTokens) that
     // remains valid on `draft.preset`, while clamping tier-incompatible fields on preset switch (BUG-649).
+    const modelProfile = draft.reasoningEffort !== 'inherit'
+      ? { ...(existingCaps?.modelProfile ?? {}), reasoningEffort: draft.reasoningEffort }
+      : existingCaps?.modelProfile != null
+        ? Object.fromEntries(Object.entries(existingCaps.modelProfile).filter(([k]) => k !== 'reasoningEffort'))
+        : undefined
     const capabilities = {
       tools: buildSeatToolsCapabilities(existingCaps?.tools, existingSeat?.preset, draft.preset, draft.fsMode),
       ...(existingCaps?.skills != null ? { skills: existingCaps.skills } : {}),
-      ...(draft.reasoningEffort !== 'inherit'
-        ? { modelProfile: { ...(existingCaps?.modelProfile ?? {}), reasoningEffort: draft.reasoningEffort } }
-        : (existingCaps?.modelProfile != null ? { modelProfile: { ...existingCaps.modelProfile, reasoningEffort: undefined } } : {})),
+      ...(modelProfile !== undefined ? { modelProfile } : {}),
     }
-    const payload = draft.mode === 'clone'
-      ? { action: 'clone', sourceSeatId: draft.sourceSeatId, id: sid, displayName: dname, roleSummary: role, badge, color }
-      : {
-        action: draft.mode === 'edit' ? 'update' : 'create',
-        [draft.mode === 'edit' ? 'seatId' : 'id']: sid,
-        ...(draft.mode === 'edit' && draft.baseRevision !== undefined ? { expectedRevision: draft.baseRevision } : {}),
-        displayName: dname,
-        roleSummary: role,
-        preset: draft.preset,
-        clearance: draft.clearance,
-        badge,
-        color,
-        canDispatch: draft.canDispatch,
-        canConsult,
-        // Host replaces the whole routing block when present: send the preserved baseline
-        // fields so clearing whenToConsult cannot wipe cannotHandle / typicalOutputs.
-        routing,
-        capabilities,
-        authorizedDirs,
-      }
+    const payload: SeatRouteRequest = draft.mode === 'clone'
+      ? { action: 'clone', sourceSeatId: draft.sourceSeatId ?? '', id: sid, displayName: dname, roleSummary: role, badge, color }
+      : draft.mode === 'edit'
+        ? {
+          action: 'update',
+          seatId: sid,
+          ...(draft.baseRevision !== undefined ? { expectedRevision: draft.baseRevision } : {}),
+          displayName: dname,
+          roleSummary: role,
+          preset: draft.preset,
+          clearance: draft.clearance,
+          badge,
+          color,
+          canDispatch: draft.canDispatch,
+          canConsult,
+          // Host replaces the whole routing block when present: send the preserved baseline
+          // fields so clearing whenToConsult cannot wipe cannotHandle / typicalOutputs.
+          routing,
+          capabilities,
+          authorizedDirs,
+        }
+        : {
+          action: 'create',
+          id: sid,
+          displayName: dname,
+          roleSummary: role,
+          preset: draft.preset,
+          clearance: draft.clearance,
+          badge,
+          color,
+          canDispatch: draft.canDispatch,
+          canConsult,
+          routing,
+          capabilities,
+          authorizedDirs,
+        }
     lockSave(() => {
       clearErr()
       return store.mutateSeat(payload).then((res) => {
         onOpenDraft(undefined)
-        setOk(res.rotated === true
+        setOk('rotated' in res && res.rotated === true
           ? t('席位已保存，已自动开启新篇章并迁移日程以切换能力档位。', 'Seat saved; rotated to a fresh session for the new tier.')
           : t('席位已保存。', 'Seat saved.'))
       }, async (e: unknown) => {

@@ -544,7 +544,7 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
       if (url === 'api/cabinet.file' && init?.method === 'POST') {
         fileSaveCalls++
         await saveGate
-        return Response.json({ ok: true, mtimeMs: 43 })
+        return Response.json({ ok: true, key: 'advisors/chief/SOUL.md', sha256: 'sha-43', mtimeMs: 43 })
       }
       return Response.json({ ok: true })
     })

@@ -213,7 +213,7 @@ function makeMockFetch() {
       const key = new URL(input, 'http://localhost').searchParams.get('key')
       return Response.json({ ok: true, key, content: key?.endsWith('MEMORY.md') ? '# Mem\n- item 1\n' : '# Principal\n' })
     }
-    if (input.startsWith('api/cabinet.file') && method === 'POST') return Response.json({ ok: true, key: 'USER.md' })
+    if (input.startsWith('api/cabinet.file') && method === 'POST') return Response.json({ ok: true, key: 'USER.md', sha256: 'sha-saved' })
     if (input.startsWith('api/cabinet.conflict')) return Response.json({ ok: true, conflicts: [] })
     if (input.startsWith('api/cabinet.deliverable')) {
       return Response.json({
@@ -917,7 +917,7 @@ describe('Phase 3 native desktop UI slots', () => {
         const content = body?.content ?? ''
         files[key] = content
         savedPayloads.push({ key, content })
-        return Response.json({ ok: true, key })
+        return Response.json({ ok: true, key, sha256: 'sha-saved' })
       }
       if (input.startsWith('api/cabinet.conflict') && method === 'POST') {
         files['shared/MEMORY.md'] = `${files['shared/MEMORY.md']!.trimEnd()}\n- 毛利率目标上调至 38%\n`

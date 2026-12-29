@@ -3,10 +3,11 @@
  * Owns per-card direct-open lock and overflow menu open state.
  */
 import type { SeatSpec } from '../../../core/types.ts'
-import { useRef, useState, type ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { isSeatRunning, type CabinetClientStore, type CabinetStateSnapshot } from '../../contract/api'
 import { clearanceLabel, seatBadge, seatInk } from '../../contract/cards'
 import type { ClientContext, SessionStatus } from '../../contract/contracts'
+import { useKeyedSingleFlight } from '../../contract/hooks'
 import { pluralEn } from '../../contract/i18n'
 import {
   NIcon, NMenu, NStateDot, NTextShimmer, cabBetween as between, cabCard as card,
@@ -50,20 +51,15 @@ export function SeatsGallery({
   clearErr,
   setErr,
 }: SeatsGalleryProps): ReactElement {
-  const [openingSeatId, setOpeningSeatId] = useState<string>()
   const [openMenuSeatId, setOpenMenuSeatId] = useState<string>()
-  const openingRef = useRef<string | undefined>(undefined)
+  const openFlight = useKeyedSingleFlight()
 
   const openDirect = (seat: SeatSpec): void => {
-    if (openingRef.current === seat.id) return
-    openingRef.current = seat.id
-    setOpeningSeatId(seat.id)
     clearErr()
-    void store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), setErr)
-      .finally(() => {
-        if (openingRef.current === seat.id) openingRef.current = undefined
-        setOpeningSeatId(prev => prev === seat.id ? undefined : prev)
-      })
+    void openFlight.run(
+      seat.id,
+      () => store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), setErr),
+    )
   }
 
   const sealText = (seat: SeatSpec): string => seat.preset === 'cabinet-sealed'
@@ -82,7 +78,7 @@ export function SeatsGallery({
     const isBlank = state.seatBlankById?.[seat.id] === true || (directSid != null && sessionsById[directSid]?.blank === true)
     const isRot = state.rotatingSeatId === seat.id
     const isPri = primarySeatId === seat.id
-    const isOpening = openingSeatId === seat.id
+    const isOpening = openFlight.isPending(seat.id)
     const isRun = isSeatRunning(state, seat.id) || directRunning
     const activeEngs = isPri
       ? []

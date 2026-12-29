@@ -18,6 +18,7 @@ import {
 } from '../contract/cards'
 import { openPrimaryAssistant, openSeatDirectAndClose } from '../contract/navigation'
 import type { ClientContext, SessionStatus } from '../contract/contracts'
+import { useKeyedSingleFlight, useVersionedAsync } from '../contract/hooks'
 import { fmtErr, pluralEn, tr, useProductLang } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID, CABINET_ROUTINES_PANEL_ID } from '../contract/ids'
 import { NIcon, NMenu, NStateDot, cls, toastOk, toastWarn } from '../contract/primitives'
@@ -176,21 +177,18 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const [folds, setFolds] = useState<BoardFoldState>(readBoardFolds)
     const [archOpen, setArchOpen] = useState(false)
     const [archShowAll, setArchShowAll] = useState(false)
-    const [archivingIds, setArchivingIds] = useState<ReadonlySet<string>>(() => new Set())
-    const [batchArchiving, setBatchArchiving] = useState(false)
     const [searchOpen, setSearchOpen] = useState(false)
     const [query, setQuery] = useState('')
     const [hoveredRoleId, setHoveredRoleId] = useState<string | null>(null)
     const [hoveredMatterId, setHoveredMatterId] = useState<string | null>(null)
     const [roleMenuId, setRoleMenuId] = useState<string | null>(null)
-    const [openingRoleId, setOpeningRoleId] = useState<string | null>(null)
+    const flight = useKeyedSingleFlight()
+    const navReq = useVersionedAsync()
     const boardRef = useRef<HTMLDivElement | null>(null)
     const searchRef = useRef<HTMLInputElement | null>(null)
     const focusOnExpand = useRef(false)
     const focusSearchOnOpen = useRef(false)
     const focusButtonOnClose = useRef(false)
-    const navSeqRef = useRef(0)
-    const reopeningRef = useRef(new Set<string>())
     const q = query.trim().toLowerCase()
     const searching = q !== ''
     const boardNotice = (testId: string, text: string): ReactElement => (
@@ -265,7 +263,8 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const mainSid = Object.values(sessionsById).find(s => (s?.retainedBy?.mainView ?? 0) > 0)?.id ?? getMountedSid(ctx)
     const primary = findPrimarySeat(state)
     const primaryName = primary?.displayName ?? tr('私人主理人', 'Personal Assistant', lang)
-    useEffect(() => { navSeqRef.current += 1 }, [activePanelId, mainSid])
+    const { invalidate: invalidateNav } = navReq
+    useEffect(() => { invalidateNav() }, [activePanelId, mainSid, invalidateNav])
     const isHomeActive = activePanelId === null && primary?.currentSessionId !== undefined && mainSid === primary.currentSessionId
     const mattersState = projectMattersState(state)
     const mattersList = mattersState.status === 'ready'
@@ -330,15 +329,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const showHeader = activeMatterCount + totalArchived + topics.length + roles.length > 0 || searchOpen || searching
 
     const withArchiving = (key: string, work: () => Promise<unknown>): void => {
-      if (archivingIds.has(key)) return
-      setArchivingIds(prev => new Set(prev).add(key))
-      void work().finally(() => {
-        setArchivingIds((prev) => {
-          const next = new Set(prev)
-          next.delete(key)
-          return next
-        })
-      })
+      void flight.run(`archive:${key}`, work)
     }
 
     const unarchiveAndOpen = (opts: {
@@ -352,23 +343,22 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
         toastWarn(opts.missingMsg)
         return
       }
-      if (reopeningRef.current.has(opts.lockKey)) return
-      reopeningRef.current.add(opts.lockKey)
-      const navSeq = ++navSeqRef.current
-      void (async () => {
-        try {
-          if (archivedSet.has(opts.sid) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
-            await ctx.uiWorkspace.unarchiveSession(opts.sid)
-          }
-          if (opts.matter != null && opts.matter.status === 'archived') await store.reopenMatter(opts.matter.matterId)
-          if (navSeqRef.current === navSeq) openSessionAndClose(ctx, opts.sid)
-          toastOk(opts.restoredMsg)
-        } catch (e: unknown) {
-          toastWarn(fmtErr(e, lang))
-        } finally {
-          reopeningRef.current.delete(opts.lockKey)
-        }
-      })()
+      void flight.run(`reopen:${opts.lockKey}`, () =>
+        navReq.run(
+          async ({ isCurrent }) => {
+            try {
+              if (archivedSet.has(opts.sid) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
+                await ctx.uiWorkspace.unarchiveSession(opts.sid)
+              }
+              if (opts.matter != null && opts.matter.status === 'archived') await store.reopenMatter(opts.matter.matterId)
+              if (isCurrent()) openSessionAndClose(ctx, opts.sid)
+              toastOk(opts.restoredMsg)
+            } catch (e: unknown) {
+              toastWarn(fmtErr(e, lang))
+            }
+          },
+        ),
+      )
     }
 
     const openMatter = (entry: BoardMatterEntry): void => {
@@ -378,7 +368,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           toastWarn(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang))
           return
         }
-        navSeqRef.current += 1
+        navReq.invalidate()
         openSessionAndClose(ctx, entry.matter.sessionId)
         return
       }
@@ -409,20 +399,13 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     }
 
     const archiveAllReady = (): void => {
-      if (batchArchiving || done.length === 0) return
-      setBatchArchiving(true)
-      void archiveReadyMattersBatch(ctx, store, done.map(e => e.matter), lang, mainSid).finally(() => {
-        setBatchArchiving(false)
-      })
+      if (done.length === 0) return
+      void flight.run('archive-batch', () => archiveReadyMattersBatch(ctx, store, done.map(e => e.matter), lang, mainSid))
     }
 
     const openRoleDirect = (seat: { readonly id: string; readonly currentSessionId?: string | undefined }): void => {
-      if (openingRoleId === seat.id) return
-      navSeqRef.current += 1
-      setOpeningRoleId(seat.id)
-      void openSeatDirectAndClose(ctx, store, seat, lang).finally(() => {
-        setOpeningRoleId(prev => (prev === seat.id ? null : prev))
-      })
+      navReq.invalidate()
+      void flight.run(`role:${seat.id}`, () => openSeatDirectAndClose(ctx, store, seat, lang))
     }
 
     if (!wide) {
@@ -439,7 +422,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
             data-testid="dsha-home-anchor"
             title={primaryName}
             aria-label={primaryName}
-            onClick={() => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) }}
+            onClick={() => { navReq.invalidate(); openPrimaryAssistant(ctx, store) }}
           >
             <HomeGlyph size={17} />
           </button>
@@ -548,7 +531,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
               type="button"
               className={styles.rowActBtn}
               data-testid={`dsha-board-archive-matter-${e.matter.matterId}`}
-              disabled={archivingIds.has(e.matter.matterId)}
+              disabled={flight.isPending(`archive:${e.matter.matterId}`)}
               aria-label={tr(`归档「${e.matter.title}」`, `Archive "${e.matter.title}"`, lang)}
               title={tr('办完归档', 'Archive', lang)}
               onClick={() => { archiveDoneMatter(e) }}
@@ -572,7 +555,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 type="button"
                 className={styles.boardGhdAct}
                 data-testid="dsha-board-archive-ready-all"
-                disabled={batchArchiving}
+                disabled={flight.isPending('archive-batch')}
                 title={tr('一键归档全部已交卷事项（可撤销）', 'Archive all ready matters (undoable)', lang)}
                 onClick={archiveAllReady}
               >
@@ -599,7 +582,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           className={cls(styles.homeAnchor, isHomeActive && styles.active)}
           data-testid="dsha-home-anchor"
           aria-current={isHomeActive ? 'page' : undefined}
-          onClick={() => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) }}
+          onClick={() => { navReq.invalidate(); openPrimaryAssistant(ctx, store) }}
         >
           <span className={styles.homeAvatar} aria-hidden={true}><HomeGlyph size={15} /></span>
           <span className={styles.homeMeta}>
@@ -747,7 +730,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                           data-dsha-board-item="1"
                           data-testid={`dsha-board-topic-${t.sid}`}
                           title={t.title}
-                          onClick={() => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) }}
+                          onClick={() => { navReq.invalidate(); openSessionAndClose(ctx, t.sid) }}
                         >
                           <span className={styles.topicGlyph}><ChatGlyph size={13} /></span>
                           <span className={styles.topicTitle}>{t.title}</span>
@@ -756,7 +739,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                           type="button"
                           className={styles.rowActBtn}
                           data-testid={`dsha-board-archive-topic-${t.sid}`}
-                          disabled={archivingIds.has(t.sid)}
+                          disabled={flight.isPending(`archive:${t.sid}`)}
                           aria-label={tr(`归档分话题「${t.title}」`, `Archive topic "${t.title}"`, lang)}
                           title={tr('归档分话题', 'Archive topic', lang)}
                           onClick={() => { archiveTopic(t) }}
@@ -813,7 +796,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                           className={cls(styles.roleMainBtn, r.status === 'waiting' && styles.waiting, r.status === 'running' && styles.running)}
                           data-dsha-board-role="1"
                           data-testid={`dsha-board-role-${r.seat.id}`}
-                          disabled={openingRoleId === r.seat.id}
+                          disabled={flight.isPending(`role:${r.seat.id}`)}
                           title={`${r.seat.displayName} · ${r.subText}`}
                           onClick={() => { openRoleDirect(r.seat) }}
                         >

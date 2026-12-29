@@ -7,6 +7,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { TURN_INITIATING_SOURCE_KINDS, resolveSupportedReasoningEffort } from '../core/roster/index.ts'
 import type { RoutineSpec, SeatReasoningEffort } from '../core/types.ts'
+import type { CabinetRouteErrorCode } from '../shared/cabinet-routes-contract.ts'
 import { getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 
 export interface RunRoutineResult {
@@ -21,7 +22,7 @@ export class CabinetDomainError extends Error {
   readonly code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID' | 'INTERNAL'
   readonly status: number
   /** Optional structured wire error code overriding the generic `code` mapping in `routeErrorResponse`. */
-  readonly errorCode?: string
+  readonly errorCode?: CabinetRouteErrorCode | undefined
 
   /**
    * @param code - Coarse domain error category.
@@ -29,7 +30,12 @@ export class CabinetDomainError extends Error {
    * @param message - Human-readable error detail.
    * @param errorCode - Optional structured wire error code preferred over `code`.
    */
-  constructor(code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID' | 'INTERNAL', status: number, message: string, errorCode?: string) {
+  constructor(
+    code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID' | 'INTERNAL',
+    status: number,
+    message: string,
+    errorCode?: CabinetRouteErrorCode,
+  ) {
     super(message)
     this.name = 'CabinetDomainError'
     this.code = code

@@ -10,6 +10,7 @@ import type {
 } from '../../core/types.ts'
 import type { ReactElement, ReactNode } from 'react'
 import type { CabinetClientStore } from '../contract/api'
+import type { ListedCabinetSkillWire } from '../contract/api'
 import { tr } from '../contract/i18n'
 import { NIcon, NRiskConfirm, tailSlots, tid, type NativeIconName } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
@@ -17,21 +18,7 @@ import styles from './panels.module.css'
 
 export const HUB_KEYS = ['USER.md', 'shared/MEMORY.md'] as const
 
-export interface HubSkillItem {
-  slug: string
-  title: string
-  description: string
-  scope: 'bundled' | 'shared' | 'seat'
-  tiers?: readonly string[]
-  requiresTools?: readonly string[]
-  modelInvocable?: boolean
-  userInvocable?: boolean
-  ownerSeatId?: string
-  seats?: readonly string[]
-  body: string
-  hits: number
-  negativeCount: number
-}
+export type HubSkillItem = ListedCabinetSkillWire
 
 export interface EditSkillState {
   slug: string

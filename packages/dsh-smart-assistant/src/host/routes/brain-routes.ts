@@ -13,18 +13,28 @@ import { applyConflictClaim, applyMemoryBullet, checkMemoryCap, createMemoryProp
 import { addDreamSuppression, loadDreamSuppressions } from '../../core/dream/index.ts'
 import { scanMarkdownLines } from '../../core/verify/index.ts'
 import type { MemoryApplyRecord, MemoryProposalRecord } from '../../core/types.ts'
+import type {
+  CommitmentsRouteSuccessResponse,
+  ConflictRouteSuccessResponse,
+  FileGetSuccessResponse,
+  FilePostSuccessResponse,
+  MemoryItemSuccessResponse,
+  MemoryProposalRouteSuccessResponse,
+  PinMemoryRouteSuccessResponse,
+} from '../../shared/cabinet-routes-contract.ts'
 import type { MemoryWriteFacade } from '../memory-write-facade.ts'
 import type { CabinetHostService } from '../service.ts'
 import {
   BRAIN_NON_MEMORY_MAX_BYTES,
-  jsonRes,
   openBrainBoundary,
   readBrainFile,
   readIdAndActionBody,
   readJsonBody,
   resolveEditableBrainKey,
+  routeErr,
   seatIdFromBrainKey,
   selectMemoryProposalView,
+  typedJsonRes,
   writeBrainFile,
 } from './shared.ts'
 import { checkOptionalFields } from './request-schema.ts'
@@ -40,7 +50,7 @@ function parseExpectedSha256(raw: unknown):
   if (typeof raw !== 'string' || raw.trim() === '') {
     return {
       ok: false,
-      response: jsonRes({ ok: false, errorCode: 'invalid_expected_sha256', error: 'expectedSha256 must be a non-empty string when provided.' }, 400),
+      response: routeErr('expectedSha256 must be a non-empty string when provided.', 400, 'invalid_expected_sha256'),
     }
   }
   return { ok: true, value: raw.trim() }
@@ -50,55 +60,56 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
   if (request.method === 'GET') {
     const rawKey = new URL(request.url).searchParams.get('key') ?? ''
     const canonicalKey = resolveEditableBrainKey(host, rawKey)
-    if (canonicalKey === undefined) return jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `File key not allowed: ${rawKey}` }, 403)
+    if (canonicalKey === undefined) return routeErr(`File key not allowed: ${rawKey}`, 403, 'invalid_file_key')
     const read = readBrainFile(openBrainBoundary(host, false), canonicalKey)
-    if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+    if (read.kind === 'refused') return routeErr(read.error, read.status)
     const content = read.kind === 'absent' ? '' : read.content
-    return jsonRes({ ok: true, key: canonicalKey, content, sha256: fileSha256(content) })
+    return typedJsonRes<FileGetSuccessResponse>({ ok: true, key: canonicalKey, content, sha256: fileSha256(content) })
   }
   const body = await readJsonBody(request)
   if (body === undefined) {
-    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'key and content strings are required.' }, 400)
+    return routeErr('key and content strings are required.', 400, 'missing_required')
   }
   const fileShapeErr = checkOptionalFields(body, { strings: ['key', 'content'] })
   if (fileShapeErr !== undefined) return fileShapeErr
   if (typeof body.key !== 'string' || typeof body.content !== 'string') {
-    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'key and content strings are required.' }, 400)
+    return routeErr('key and content strings are required.', 400, 'missing_required')
   }
   const canonicalKey = resolveEditableBrainKey(host, body.key)
-  if (canonicalKey === undefined) return jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `File key not allowed: ${body.key}` }, 403)
+  if (canonicalKey === undefined) return routeErr(`File key not allowed: ${body.key}`, 403, 'invalid_file_key')
   const parsedSha = parseExpectedSha256(body.expectedSha256)
   if (!parsedSha.ok) return parsedSha.response
   const expectedSha256 = parsedSha.value
   const content = body.content
   if ((canonicalKey === 'USER.md' || canonicalKey === 'shared/commitments.md' || canonicalKey.endsWith('/SOUL.md')) && content.trim() === '') {
-    return jsonRes({ ok: false, errorCode: 'empty_file', error: `${canonicalKey} cannot be empty.` }, 400)
+    return routeErr(`${canonicalKey} cannot be empty.`, 400, 'empty_file')
   }
   if (canonicalKey === 'shared/commitments.md' && parseCommitmentsMarkdown(content).length === 0 && !content.includes('（当前无记录）')) {
-    return jsonRes({ ok: false, errorCode: 'invalid_commitments', error: 'shared/commitments.md must keep valid structured commitment lines or the empty ledger marker.' }, 400)
+    return routeErr('shared/commitments.md must keep valid structured commitment lines or the empty ledger marker.', 400, 'invalid_commitments')
   }
   return host.writeQueue.run('brain:all', async () => {
     const boundary = openBrainBoundary(host, true)
     if (boundary.kind !== 'ok') {
-      return jsonRes(
-        { ok: false, errorCode: 'storage_unavailable', error: describeFailure(boundary) ?? 'cabinet data directory unavailable.' },
+      return routeErr(
+        describeFailure(boundary) ?? 'cabinet data directory unavailable.',
         boundary.kind === 'escaped' ? 403 : 500,
+        'storage_unavailable',
       )
     }
     const current = readBrainFile(boundary, canonicalKey)
-    if (current.kind === 'refused') return jsonRes({ ok: false, error: current.error }, current.status)
+    if (current.kind === 'refused') return routeErr(current.error, current.status)
     const currentText = current.kind === 'absent' ? '' : current.content
     if (expectedSha256 !== undefined && fileSha256(currentText) !== expectedSha256) {
-      return jsonRes({ ok: false, errorCode: 'file_modified', error: `${canonicalKey} changed on disk while editing; reload before saving.` }, 409)
+      return routeErr(`${canonicalKey} changed on disk while editing; reload before saving.`, 409, 'file_modified')
     }
     if (canonicalKey === 'USER.md' || canonicalKey.endsWith('MEMORY.md')) {
       const denied = checkMemoryCap(currentText, content, canonicalKey)
-      if (denied !== undefined) return jsonRes({ ok: false, errorCode: 'cap_exceeded', error: denied }, 422)
+      if (denied !== undefined) return routeErr(denied, 422, 'cap_exceeded')
     } else if (Buffer.byteLength(content, 'utf8') > BRAIN_NON_MEMORY_MAX_BYTES) {
-      return jsonRes({ ok: false, errorCode: 'file_too_large', error: `${canonicalKey} exceeds 128 KB size cap.` }, 422)
+      return routeErr(`${canonicalKey} exceeds 128 KB size cap.`, 422, 'file_too_large')
     }
     const written = await writeBrainFile(boundary, canonicalKey, content)
-    if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+    if (!written.ok) return routeErr(written.error, written.status)
     if (canonicalKey === 'USER.md' || canonicalKey.endsWith('MEMORY.md')) {
       const seatScope = seatIdFromBrainKey(canonicalKey)
       host.recordMemoryChange(`Updated ${canonicalKey}`, seatScope !== undefined ? { seatId: seatScope } : undefined)
@@ -106,14 +117,14 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
       const seatScope = seatIdFromBrainKey(canonicalKey)
       host.refreshSeatSnapshot(seatScope, `Updated ${canonicalKey} — apply revised advisor charter on subsequent turns`)
     }
-    return jsonRes({ ok: true, key: canonicalKey, sha256: fileSha256(content) })
+    return typedJsonRes<FilePostSuccessResponse>({ ok: true, key: canonicalKey, sha256: fileSha256(content) })
   })
 }
 
 export async function handleConflict(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined) {
-    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'id and resolution are required.' }, 400)
+    return routeErr('id and resolution are required.', 400, 'missing_required')
   }
   const conflictShapeErr = checkOptionalFields(body, {
     strings: ['id', 'resolution'],
@@ -121,25 +132,25 @@ export async function handleConflict(ctx: Context, host: CabinetHostService, req
   })
   if (conflictShapeErr !== undefined) return conflictShapeErr
   if (typeof body.id !== 'string' || body.id.trim() === '') {
-    return jsonRes({ ok: false, errorCode: 'missing_required', error: 'id and resolution are required.' }, 400)
+    return routeErr('id and resolution are required.', 400, 'missing_required')
   }
   const conflictId = body.id.trim()
   const resolution = body.resolution
   if (resolution !== 'keep_existing' && resolution !== 'accept_proposed') {
-    return jsonRes({ ok: false, errorCode: 'invalid_action', error: 'resolution must be keep_existing or accept_proposed.' }, 400)
+    return routeErr('resolution must be keep_existing or accept_proposed.', 400, 'invalid_action')
   }
   const facade: MemoryWriteFacade | undefined = ctx.get('cabinetMemoryWrites')
   if (facade !== undefined) await facade.whenReady()
 
   return host.writeQueue.run('brain:all', async () => {
     const loaded = loadConflicts(host.dataDir)
-    if (loaded.kind !== 'ok') return jsonRes({ ok: false, errorCode: 'storage_corrupt', error: 'conflicts.json unreadable.' }, 500)
+    if (loaded.kind !== 'ok') return routeErr('conflicts.json unreadable.', 500, 'storage_corrupt')
     const target = loaded.value.find(c => c.id === conflictId)
-    if (target === undefined) return jsonRes({ ok: false, errorCode: 'conflict_not_found', error: `Conflict not found: ${conflictId}` }, 404)
+    if (target === undefined) return routeErr(`Conflict not found: ${conflictId}`, 404, 'conflict_not_found')
     // BUG-147: resolution is a one-shot state transition. Re-accepting a resolved conflict used to
     // append the same claim again while reporting success.
     if (target.status !== 'pending') {
-      return jsonRes({ ok: false, errorCode: 'conflict_resolved', error: `Conflict ${target.id} is already resolved (${target.status}).` }, 409)
+      return routeErr(`Conflict ${target.id} is already resolved (${target.status}).`, 409, 'conflict_resolved')
     }
     let writtenFileKey: string | undefined
     let applyRecord: MemoryApplyRecord | undefined
@@ -147,7 +158,7 @@ export async function handleConflict(ctx: Context, host: CabinetHostService, req
       // BUG-169: accepting an externally-sourced claim overwrites the principal's standing rule;
       // the server must not take any client's word for it without the explicit acknowledgement flag.
       if (target.untrusted && body.confirmUntrusted !== true) {
-        return jsonRes({ ok: false, errorCode: 'confirm_untrusted_required', error: 'This conflict came from an untrusted external source; resend with confirmUntrusted: true after the principal acknowledged it.' }, 409)
+        return routeErr('This conflict came from an untrusted external source; resend with confirmUntrusted: true after the principal acknowledged it.', 409, 'confirm_untrusted_required')
       }
       const targetDoc = openEditableBrainTarget(host, target.targetFile)
       if (!targetDoc.ok) return targetDoc.response
@@ -161,7 +172,7 @@ export async function handleConflict(ctx: Context, host: CabinetHostService, req
       })
       // A cap or guard refusal is a hard 422 with conflicts.json untouched: the principal never sees a
       //「已采纳」mark over a write that never happened.
-      if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
+      if (!applied.ok) return routeErr(applied.error, 422)
       if (applied.changed) {
         if (facade !== undefined) {
           const res = await facade.applyOperation({
@@ -173,11 +184,11 @@ export async function handleConflict(ctx: Context, host: CabinetHostService, req
             summary: `${canonicalKey}: ${applied.normalizedClaim}`,
             lockHeld: true,
           })
-          if (!res.ok) return jsonRes({ ok: false, error: res.error }, res.status)
+          if (!res.ok) return routeErr(res.error, res.status)
           applyRecord = res.record
         } else {
           const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
-          if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+          if (!written.ok) return routeErr(written.error, written.status)
           const seatScope = seatIdFromBrainKey(canonicalKey)
           host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedClaim}`, seatScope !== undefined ? { seatId: seatScope } : undefined)
         }
@@ -186,7 +197,7 @@ export async function handleConflict(ctx: Context, host: CabinetHostService, req
     }
     const updated = resolveConflict(loaded.value, conflictId, resolution)
     saveConflicts(host.dataDir, updated)
-    return jsonRes({
+    return typedJsonRes<ConflictRouteSuccessResponse>({
       ok: true,
       conflicts: updated,
       ...(writtenFileKey !== undefined ? { writtenFileKey } : {}),
@@ -210,21 +221,22 @@ function openEditableBrainTarget(
   // BUG-291: unknown/deleted targetFile must be rejected with 403, never degraded to shared/MEMORY.md.
   const canonicalKey = resolveEditableBrainKey(host, rawTargetFile)
   if (canonicalKey === undefined) {
-    return { ok: false, response: jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `Target file not allowed: ${rawTargetFile}` }, 403) }
+    return { ok: false, response: routeErr(`Target file not allowed: ${rawTargetFile}`, 403, 'invalid_file_key') }
   }
   const boundary = openBrainBoundary(host, true)
   if (boundary.kind !== 'ok') {
     return {
       ok: false,
-      response: jsonRes(
-        { ok: false, errorCode: 'storage_unavailable', error: describeFailure(boundary) ?? 'cabinet data directory unavailable.' },
+      response: routeErr(
+        describeFailure(boundary) ?? 'cabinet data directory unavailable.',
         boundary.kind === 'escaped' ? 403 : 500,
+        'storage_unavailable',
       ),
     }
   }
   const read = readBrainFile(boundary, canonicalKey)
   if (read.kind === 'refused') {
-    return { ok: false, response: jsonRes({ ok: false, error: read.error }, read.status) }
+    return { ok: false, response: routeErr(read.error, read.status) }
   }
   return { ok: true, canonicalKey, boundary, currentText: read.kind === 'absent' ? '' : read.content }
 }
@@ -240,16 +252,16 @@ function appliedProposalLedger(
   missingMessage: string,
 ): AppliedProposalLedger {
   if (target.status !== 'applied') {
-    return { ok: false, response: jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409) }
+    return { ok: false, response: routeErr(`Proposal ${target.id} is not applied (${target.status}).`, 409) }
   }
   const linkedApply = facade?.findCommittedApplyForProposal(target.id)
   if (facade !== undefined && linkedApply === undefined) {
     return {
       ok: false,
-      response: jsonRes({
-        ok: false,
-        error: `Proposal ${target.id} has no committed apply record; refusing to delete memory without ${missingMessage}.`,
-      }, 409),
+      response: routeErr(
+        `Proposal ${target.id} has no committed apply record; refusing to delete memory without ${missingMessage}.`,
+        409,
+      ),
     }
   }
   return { ok: true, linkedApply }
@@ -270,14 +282,14 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
 
   return host.writeQueue.run('brain:all', async () => {
     const loaded = loadMemoryProposals(host.dataDir)
-    if (loaded.kind !== 'ok') return jsonRes({ ok: false, errorCode: 'storage_corrupt', error: 'memory-proposals.json unreadable.' }, 500)
+    if (loaded.kind !== 'ok') return routeErr('memory-proposals.json unreadable.', 500, 'storage_corrupt')
     const idx = loaded.value.findIndex(p => p.id === proposalId)
     const target = idx !== -1 ? loaded.value[idx] : undefined
-    if (target === undefined) return jsonRes({ ok: false, errorCode: 'proposal_not_found', error: `Memory proposal not found: ${proposalId}` }, 404)
+    if (target === undefined) return routeErr(`Memory proposal not found: ${proposalId}`, 404, 'proposal_not_found')
 
     const canonicalKey = resolveEditableBrainKey(host, target.targetFile)
     if (canonicalKey === undefined) {
-      return jsonRes({ ok: false, errorCode: 'invalid_file_key', error: `Target file not allowed: ${target.targetFile}` }, 403)
+      return routeErr(`Target file not allowed: ${target.targetFile}`, 403, 'invalid_file_key')
     }
     let updated: MemoryProposalRecord = target
     const seatScope = seatIdFromBrainKey(canonicalKey)
@@ -286,13 +298,13 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
 
     if (action === 'confirm') {
       if (target.status !== 'pending') {
-        return jsonRes({ ok: false, errorCode: 'proposal_not_pending', error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
+        return routeErr(`Proposal ${target.id} is not pending (${target.status}).`, 409, 'proposal_not_pending')
       }
       if (target.untrustedContext && body.confirmUntrusted !== true) {
-        return jsonRes({ ok: false, errorCode: 'confirm_untrusted_required', error: 'This proposal came from an untrusted external source; confirm it explicitly first.' }, 409)
+        return routeErr('This proposal came from an untrusted external source; confirm it explicitly first.', 409, 'confirm_untrusted_required')
       }
       if (target.confidentialContext === true && body.confirmConfidential !== true) {
-        return jsonRes({ ok: false, errorCode: 'confirm_confidential_required', error: 'This proposal came from a confidential context; confirm it explicitly first.' }, 409)
+        return routeErr('This proposal came from a confidential context; confirm it explicitly first.', 409, 'confirm_confidential_required')
       }
       const targetDoc = openEditableBrainTarget(host, canonicalKey)
       if (!targetDoc.ok) return targetDoc.response
@@ -308,13 +320,13 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
         if (conflicting !== undefined) {
           const loadedConflicts = loadConflicts(host.dataDir)
           if (loadedConflicts.kind !== 'ok' && loadedConflicts.kind !== 'absent') {
-            return jsonRes({ ok: false, error: `conflicts.json is ${loadedConflicts.kind}; refusing to overwrite.` }, 409)
+            return routeErr(`conflicts.json is ${loadedConflicts.kind}; refusing to overwrite.`, 409)
           }
           // Pre-check suppressions readability before saving conflicts (S5 #10: zero partial writes).
           if (target.opKey !== undefined) {
             const supCheck = loadDreamSuppressions(host.dataDir)
             if (supCheck.kind !== 'ok' && supCheck.kind !== 'absent') {
-              return jsonRes({ ok: false, error: `suppressions.json is ${supCheck.kind}; refusing to overwrite.` }, 409)
+              return routeErr(`suppressions.json is ${supCheck.kind}; refusing to overwrite.`, 409)
             }
           }
           const conflictList = readValueOrAbsent(loadedConflicts, [])
@@ -333,11 +345,12 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
           updated = { ...target, status: 'dismissed' }
           saveMemoryProposals(host.dataDir, loaded.value.map((p, i) => (i === idx ? updated : p)))
           const propView = selectMemoryProposalView(host.dataDir)
-          return jsonRes({
+          const queuedConflict = queued[queued.length - 1]
+          return typedJsonRes<MemoryProposalRouteSuccessResponse>({
             ok: true,
             conflictQueued: true,
             proposal: updated,
-            conflict: queued[queued.length - 1],
+            ...(queuedConflict !== undefined ? { conflict: queuedConflict } : {}),
             memoryProposals: propView.memoryProposals,
             memoryProposalsError: propView.memoryProposalsError,
           })
@@ -359,7 +372,7 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
           summary: `${canonicalKey}: ${target.bullet}`,
           lockHeld: true,
         })
-        if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, applied.status)
+        if (!applied.ok) return routeErr(applied.error, applied.status)
         if (!applied.changed || applied.record === undefined) {
           // BUG-908: noop (bullet already existed) must never be marked `applied` without an apply record.
           updated = { ...target, status: 'dismissed' }
@@ -377,12 +390,12 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
           ...(target.replaces !== undefined ? { replaces: target.replaces } : {}),
           untrustedContext: target.untrustedContext,
         })
-        if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
+        if (!applied.ok) return routeErr(applied.error, 422)
         if (applied.alreadyPresent) {
           updated = { ...target, bullet: applied.normalizedBullet, status: 'dismissed' }
         } else {
           const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
-          if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+          if (!written.ok) return routeErr(written.error, written.status)
           host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedBullet}`, changeScope)
           updated = {
             ...target,
@@ -398,19 +411,19 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
       const linkedApply = ledger.linkedApply
       const boundary = openBrainBoundary(host, true)
       if (boundary.kind !== 'ok') {
-        return jsonRes({ ok: false, error: 'memory storage unavailable.' }, boundary.kind === 'escaped' ? 403 : 500)
+        return routeErr('memory storage unavailable.', boundary.kind === 'escaped' ? 403 : 500)
       }
       const read = readBrainFile(boundary, canonicalKey)
-      if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+      if (read.kind === 'refused') return routeErr(read.error, read.status)
       const current = read.kind === 'absent' ? '' : read.content
       const reverted = revertMemoryBullet(current, target.bullet)
       if (!reverted.removed) {
-        return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to forget.` }, 409)
+        return routeErr(`Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to forget.`, 409)
       }
       const written = await writeBrainFile(boundary, canonicalKey, reverted.nextText)
-      if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+      if (!written.ok) return routeErr(written.error, written.status)
       if (facade !== undefined && linkedApply !== undefined && !facade.retireCommittedApplyLocked(linkedApply.opId)) {
-        return jsonRes({ ok: false, error: `Apply record ${linkedApply.opId} is no longer committed.` }, 409)
+        return routeErr(`Apply record ${linkedApply.opId} is no longer committed.`, 409)
       }
       host.recordMemoryChange(`Forgot from ${canonicalKey}: ${target.bullet}`, changeScope)
       updated = { ...target, status: 'reverted' }
@@ -423,29 +436,26 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
       if (facade !== undefined && linkedApply !== undefined) {
         const undoRes = await facade.undoApply(linkedApply.opId, { lockHeld: true })
         if (!undoRes.ok) {
-          return jsonRes({
-            ok: false,
-            ...(undoRes.errorCode !== undefined ? { errorCode: undoRes.errorCode } : {}),
+          return routeErr(undoRes.error, undoRes.status, undoRes.errorCode, {
             ...(undoRes.record !== undefined ? { record: undoRes.record } : {}),
-            error: undoRes.error,
-          }, undoRes.status)
+          })
         }
         applyRecord = undoRes.record
         updated = { ...target, status: 'reverted' }
       } else {
         const boundary = openBrainBoundary(host, false)
         const read = readBrainFile(boundary, canonicalKey)
-        if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+        if (read.kind === 'refused') return routeErr(read.error, read.status)
         const current = read.kind === 'absent' ? '' : read.content
         const reverted = revertMemoryBullet(current, target.bullet, target.previousLine)
         // BUG-167: claiming「已撤回」without touching the file is a lie; if the bullet is no longer on
         // disk, say so instead of marking the proposal reverted.
         if (!reverted.removed) {
-          return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to revert.` }, 409)
+          return routeErr(`Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to revert.`, 409)
         }
         const writeBoundary = boundary.kind === 'ok' ? boundary : openBrainBoundary(host, true)
         const written = await writeBrainFile(writeBoundary, canonicalKey, reverted.nextText)
-        if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+        if (!written.ok) return routeErr(written.error, written.status)
         host.recordMemoryChange(`Reverted from ${canonicalKey}: ${target.bullet}`, changeScope)
         updated = { ...target, status: 'reverted' }
       }
@@ -453,12 +463,12 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
       // BUG-147: an applied proposal may only be reverted. Dismissing it would drop the 1-click
       // undo (`revert` rejects non-applied records) while leaving the bullet on disk forever.
       if (target.status !== 'pending') {
-        return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
+        return routeErr(`Proposal ${target.id} is not pending (${target.status}).`, 409)
       }
       if (target.opKey !== undefined) {
         const supCheck = loadDreamSuppressions(host.dataDir)
         if (supCheck.kind !== 'ok' && supCheck.kind !== 'absent') {
-          return jsonRes({ ok: false, error: `suppressions.json is ${supCheck.kind}; refusing to dismiss proposal.` }, 409)
+          return routeErr(`suppressions.json is ${supCheck.kind}; refusing to dismiss proposal.`, 409)
         }
         addDreamSuppression(host.dataDir, target.opKey, 'dismissed')
       }
@@ -467,7 +477,7 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
 
     const nextList = loaded.value.map((p, i) => (i === idx ? updated : p))
     saveMemoryProposals(host.dataDir, nextList)
-    return jsonRes({
+    return typedJsonRes<MemoryProposalRouteSuccessResponse>({
       ok: true,
       proposal: updated,
       ...(applyRecord !== undefined ? { applyRecord } : {}),
@@ -486,39 +496,36 @@ function isEditableMemoryOnlyKey(canonicalKey: string): boolean {
 export async function handleMemoryItem(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined) {
-    return jsonRes({ ok: false, error: 'action is required.' }, 400)
+    return routeErr('action is required.', 400)
   }
   const itemShapeErr = checkOptionalFields(body, {
     strings: ['action', 'opId', 'targetFile', 'bullet', 'targetLine', 'replaces'],
   })
   if (itemShapeErr !== undefined) return itemShapeErr
   if (typeof body.action !== 'string') {
-    return jsonRes({ ok: false, error: 'action is required.' }, 400)
+    return routeErr('action is required.', 400)
   }
 
   const facade = ctx.get('cabinetMemoryWrites')
-  if (facade === undefined) return jsonRes({ ok: false, error: 'Memory write facade unavailable.' }, 503)
+  if (facade === undefined) return routeErr('Memory write facade unavailable.', 503)
   await facade.whenReady()
 
   if (body.action === 'undo') {
     const opId = typeof body.opId === 'string' ? body.opId.trim() : ''
-    if (opId === '') return jsonRes({ ok: false, error: 'opId is required for undo.' }, 400)
+    if (opId === '') return routeErr('opId is required for undo.', 400)
     // Read the conflict ledger before the undo mutates memory; a corrupt ledger must fail
     // before a committed undo, never after it as an opaque 500.
     const conflictsRes = loadConflicts(host.dataDir)
     const conflicts = readValueOrUndefined(conflictsRes)
     const undone = await facade.undoApply(opId)
     if (!undone.ok) {
-      return jsonRes({
-        ok: false,
-        ...(undone.errorCode !== undefined ? { errorCode: undone.errorCode } : {}),
+      return routeErr(undone.error, undone.status, undone.errorCode, {
         ...(undone.record !== undefined ? { record: undone.record } : {}),
         ...(undone.beforeText !== undefined ? { beforeText: undone.beforeText } : {}),
         ...(undone.currentText !== undefined ? { currentText: undone.currentText } : {}),
-        error: undone.error,
-      }, undone.status)
+      })
     }
-    return jsonRes({
+    return typedJsonRes<MemoryItemSuccessResponse>({
       ok: true,
       key: undone.record.targetFile,
       content: undone.text,
@@ -533,7 +540,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
   const rawTarget = typeof body.targetFile === 'string' ? body.targetFile : ''
   const canonicalKey = resolveEditableBrainKey(host, rawTarget)
   if (canonicalKey === undefined || !isEditableMemoryOnlyKey(canonicalKey)) {
-    return jsonRes({ ok: false, error: `Memory target file not allowed: ${rawTarget}` }, 403)
+    return routeErr(`Memory target file not allowed: ${rawTarget}`, 403)
   }
 
   const parsedSha = parseExpectedSha256(body.expectedSha256)
@@ -542,7 +549,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
 
   const itemAction = body.action
   if (itemAction !== 'add' && itemAction !== 'edit' && itemAction !== 'delete') {
-    return jsonRes({ ok: false, error: `Unsupported memory-item action: ${itemAction}` }, 400)
+    return routeErr(`Unsupported memory-item action: ${itemAction}`, 400)
   }
 
   const bullet = typeof body.bullet === 'string' ? body.bullet : ''
@@ -550,10 +557,10 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
   const replaces = typeof body.replaces === 'string' && body.replaces.trim() !== '' ? body.replaces.trim() : undefined
 
   if ((itemAction === 'add' || itemAction === 'edit') && bullet.trim() === '') {
-    return jsonRes({ ok: false, error: 'bullet is required.' }, 400)
+    return routeErr('bullet is required.', 400)
   }
   if ((itemAction === 'edit' || itemAction === 'delete') && targetLine === '') {
-    return jsonRes({ ok: false, error: 'targetLine is required.' }, 400)
+    return routeErr('targetLine is required.', 400)
   }
 
   return facade.runLocked(async () => {
@@ -563,16 +570,16 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
 
     if (itemAction === 'add' && replaces === undefined && isEditableMemoryOnlyKey(canonicalKey)) {
       const read = readBrainFile(openBrainBoundary(host, false), canonicalKey)
-      if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+      if (read.kind === 'refused') return routeErr(read.error, read.status)
       const currentText = read.kind === 'absent' ? '' : read.content
       const conflicting = findConflictingLine(currentText, bullet)
       if (conflicting !== undefined) {
-        return jsonRes({
-          ok: false,
-          errorCode: 'same_heading_conflict',
-          existingClaim: conflicting,
-          error: `An existing entry with the same label differs: "${conflicting}"`,
-        }, 409)
+        return routeErr(
+          `An existing entry with the same label differs: "${conflicting}"`,
+          409,
+          'same_heading_conflict',
+          { existingClaim: conflicting },
+        )
       }
     }
 
@@ -580,7 +587,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
     if (canonicalKey === 'USER.md' || canonicalKey === 'shared/MEMORY.md') {
       const preProps = loadMemoryProposals(host.dataDir)
       if (preProps.kind !== 'ok' && preProps.kind !== 'absent') {
-        return jsonRes({ ok: false, error: `memory-proposals.json is ${preProps.kind}; refusing to overwrite.` }, 409)
+        return routeErr(`memory-proposals.json is ${preProps.kind}; refusing to overwrite.`, 409)
       }
     }
     const applied = await facade.applyOperation({
@@ -596,19 +603,16 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
     })
 
     if (!applied.ok) {
-      return jsonRes({
-        ok: false,
-        ...(applied.errorCode !== undefined ? { errorCode: applied.errorCode } : {}),
+      return routeErr(applied.error, applied.status, applied.errorCode, {
         ...(applied.currentSha256 !== undefined ? { currentSha256: applied.currentSha256 } : {}),
-        error: applied.error,
-      }, applied.status)
+      })
     }
 
     if (applied.changed && applied.record !== undefined && (canonicalKey === 'USER.md' || canonicalKey === 'shared/MEMORY.md')) {
       const nowIso = new Date().toISOString()
       const loadedProps = loadMemoryProposals(host.dataDir)
       if (loadedProps.kind !== 'ok' && loadedProps.kind !== 'absent') {
-        return jsonRes({ ok: false, error: `memory-proposals.json is ${loadedProps.kind}; refusing to overwrite.` }, 409)
+        return routeErr(`memory-proposals.json is ${loadedProps.kind}; refusing to overwrite.`, 409)
       }
       const props = [...readValueOrAbsent(loadedProps, [])]
       if ((itemAction === 'add' || itemAction === 'edit') && applied.normalizedBullet !== undefined) {
@@ -634,7 +638,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
       }
     }
 
-    return jsonRes({
+    return typedJsonRes<MemoryItemSuccessResponse>({
       ok: true,
       key: canonicalKey,
       changed: applied.changed,
@@ -720,7 +724,7 @@ async function readAssistantMessagesForPin(
 export async function handlePinMemory(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined) {
-    return jsonRes({ ok: false, error: 'sessionId is required.' }, 400)
+    return routeErr('sessionId is required.', 400)
   }
   const pinShapeErr = checkOptionalFields(body, {
     strings: ['sessionId', 'messageId', 'text', 'targetFile'],
@@ -730,10 +734,10 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
   const messageId = typeof body.messageId === 'string' ? body.messageId.trim() : ''
   const explicitText = typeof body.text === 'string' ? body.text.trim() : ''
   if (body.targetFile !== undefined && body.targetFile !== 'USER.md' && body.targetFile !== 'shared/MEMORY.md') {
-    return jsonRes({ ok: false, errorCode: 'invalid_target_file', error: 'targetFile must be "USER.md" or "shared/MEMORY.md".' }, 400)
+    return routeErr('targetFile must be "USER.md" or "shared/MEMORY.md".', 400, 'invalid_target_file')
   }
   const targetFile = body.targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
-  if (sessionId === '') return jsonRes({ ok: false, error: 'sessionId is required.' }, 400)
+  if (sessionId === '') return routeErr('sessionId is required.', 400)
 
   let rawText = explicitText
   if (rawText === '') {
@@ -741,7 +745,7 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
     if (messageId !== '') {
       const matched = assistantTexts.find(item => item.ids.includes(messageId))
       if (matched === undefined) {
-        return jsonRes({ ok: false, errorCode: 'message_not_found', error: `Assistant message not found: ${messageId}` }, 404)
+        return routeErr(`Assistant message not found: ${messageId}`, 404, 'message_not_found')
       }
       rawText = matched.text
     } else {
@@ -784,18 +788,18 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
     .trim()
   if (cleaned === '') {
     return rawText.trim() !== ''
-      ? jsonRes({ ok: false, errorCode: 'empty_extract', error: 'Reply contained only code blocks or restricted URLs.' }, 422)
-      : jsonRes({ ok: false, error: 'No assistant reply text found to pin.' }, 404)
+      ? routeErr('Reply contained only code blocks or restricted URLs.', 422, 'empty_extract')
+      : routeErr('No assistant reply text found to pin.', 404)
   }
 
   const truncated = Array.from(cleaned).length > 180 ? `${Array.from(cleaned).slice(0, 179).join('')}…` : cleaned
   const norm = normalizeMemoryBullet(truncated, { untrustedContext })
-  if (!norm.ok) return jsonRes({ ok: false, errorCode: 'rejected_content', error: norm.error }, 422)
+  if (!norm.ok) return routeErr(norm.error, 422, 'rejected_content')
 
   return host.writeQueue.run('brain:all', () => {
     const loaded = loadMemoryProposals(host.dataDir)
     if (loaded.kind !== 'ok' && loaded.kind !== 'absent') {
-      return jsonRes({ ok: false, error: `memory-proposals.json is ${loaded.kind}; refusing to overwrite.` }, 409)
+      return routeErr(`memory-proposals.json is ${loaded.kind}; refusing to overwrite.`, 409)
     }
     const existing = readValueOrAbsent(loaded, [])
     const proposal: MemoryProposalRecord = {
@@ -811,7 +815,12 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
     }
     saveMemoryProposals(host.dataDir, [...existing, proposal])
     const propView = selectMemoryProposalView(host.dataDir)
-    return jsonRes({ ok: true, proposal, memoryProposals: propView.memoryProposals, memoryProposalsError: propView.memoryProposalsError })
+    return typedJsonRes<PinMemoryRouteSuccessResponse>({
+      ok: true,
+      proposal,
+      memoryProposals: propView.memoryProposals,
+      memoryProposalsError: propView.memoryProposalsError,
+    })
   })
 }
 
@@ -821,18 +830,18 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
  */
 export async function handleCommitments(host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
+  if (body === undefined) return routeErr('Invalid JSON body.', 400)
   const commitShapeErr = checkOptionalFields(body, { strings: ['id', 'action', 'text'], numbers: ['days'] })
   if (commitShapeErr !== undefined) return commitShapeErr
   const id = typeof body.id === 'string' ? body.id.trim() : ''
   const action = body.action
   if (id === '' || (action !== 'postpone' && action !== 'cancel' && action !== 'edit')) {
-    return jsonRes({ ok: false, error: 'id and one of postpone/cancel/edit are required.' }, 400)
+    return routeErr('id and one of postpone/cancel/edit are required.', 400)
   }
   let postponeDays = 1
   if (action === 'postpone' && body.days !== undefined) {
     if (typeof body.days !== 'number' || !Number.isSafeInteger(body.days) || body.days < 1 || body.days > 365) {
-      return jsonRes({ ok: false, error: 'days must be an integer between 1 and 365.' }, 400)
+      return routeErr('days must be an integer between 1 and 365.', 400)
     }
     postponeDays = body.days
   }
@@ -840,16 +849,16 @@ export async function handleCommitments(host: CabinetHostService, request: Reque
     ? sanitizeCommitmentText(body.text, 200)
     : ''
   if (action === 'edit' && cleanEditText === '') {
-    return jsonRes({ ok: false, error: 'Commitment text cannot be empty.' }, 400)
+    return routeErr('Commitment text cannot be empty.', 400)
   }
   return host.writeQueue.run('brain:all', async () => {
     const boundary = openBrainBoundary(host, false)
     const read = readBrainFile(boundary, 'shared/commitments.md')
-    if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+    if (read.kind === 'refused') return routeErr(read.error, read.status)
     const current = read.kind === 'absent' ? '' : read.content
     const entries = parseCommitmentsMarkdown(current)
     const target = entries.find(entry => entry.id === id)
-    if (target === undefined) return jsonRes({ ok: false, error: `Commitment not found: ${id}` }, 404)
+    if (target === undefined) return routeErr(`Commitment not found: ${id}`, 404)
     const now = new Date()
     const nowIso = now.toISOString()
     const next = entries.map((entry) => {
@@ -864,8 +873,8 @@ export async function handleCommitments(host: CabinetHostService, request: Reque
     })
     const writeBoundary = boundary.kind === 'ok' ? boundary : openBrainBoundary(host, true)
     const written = await writeBrainFile(writeBoundary, 'shared/commitments.md', updateCommitmentsMarkdown(current, next))
-    if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+    if (!written.ok) return routeErr(written.error, written.status)
     host.recordMemoryChange(`commitments.md: ${action} ${id}`)
-    return jsonRes({ ok: true, commitments: next })
+    return typedJsonRes<CommitmentsRouteSuccessResponse>({ ok: true, commitments: next })
   })
 }

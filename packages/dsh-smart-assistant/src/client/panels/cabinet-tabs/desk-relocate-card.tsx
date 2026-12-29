@@ -3,6 +3,7 @@
  */
 import type { ReactElement } from 'react'
 import type { CabinetClientStore } from '../../contract/api'
+import { useVersionedAsync } from '../../contract/hooks'
 import { tr } from '../../contract/i18n'
 import { NTag, cabRow as row, cls, nTag, smBtn as btn, tid } from '../../contract/primitives'
 import sharedStyles from '../../contract/shared.module.css'
@@ -51,6 +52,7 @@ export function DeskRelocateCard({
   setErr,
   dirBrowser,
 }: DeskRelocateCardProps): ReactElement {
+  const validateReq = useVersionedAsync()
   return (
     <details
       className={cls(sharedStyles.cabCard, sharedStyles.advDetails)}
@@ -78,16 +80,22 @@ export function DeskRelocateCard({
         ),
         btn('outline', t('校验', 'Validate'), () => {
           store.clearRelocateFeedback()
-          void store.deskOp({ action: 'validate', deskDir: deskInput }).then((r) => {
-            const w = deskWarnText(r, lang)
-            setNotice(
-              !r.ok
-                ? { text: deskErrText(r, lang), tone: 'err' }
-                : w.length > 0
-                  ? { text: w.join(lang === 'zh' ? '；' : ' · '), tone: 'warn' }
-                  : { text: t('路径校验通过，干净可用。', 'Desk path valid.'), tone: 'ok' },
-            )
-          }, setErr)
+          void validateReq.run(
+            ({ signal }) => store.deskOp({ action: 'validate', deskDir: deskInput }, signal),
+            {
+              onSuccess: (r) => {
+                const w = deskWarnText(r, lang)
+                setNotice(
+                  !r.ok
+                    ? { text: deskErrText(r, lang), tone: 'err' }
+                    : w.length > 0
+                      ? { text: w.join(lang === 'zh' ? '；' : ' · '), tone: 'warn' }
+                      : { text: t('路径校验通过，干净可用。', 'Desk path valid.'), tone: 'ok' },
+                )
+              },
+              onError: setErr,
+            },
+          )
         }, { key: 'val', disabled: isRelocating }),
         btn(
           'primary',

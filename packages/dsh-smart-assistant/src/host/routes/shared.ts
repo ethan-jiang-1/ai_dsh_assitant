@@ -9,6 +9,7 @@ import { SEAT_ID_RE } from '../../core/roster/index.ts'
 import { loadMemoryProposals } from '../../core/brain/index.ts'
 import type { ReadResult } from '../../core/safety/index.ts'
 import type { MemoryProposalRecord } from '../../core/types.ts'
+import type { CabinetRouteErrorCode, CabinetRouteErrorResponse } from '../../shared/cabinet-routes-contract.ts'
 import { CabinetDomainError } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { checkOptionalFields } from './request-schema.ts'
@@ -22,11 +23,31 @@ export function jsonRes(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: NO_STORE })
 }
 
+/** Serialize a contract-checked JSON response against `src/shared/cabinet-routes-contract.ts`. */
+export function typedJsonRes<T>(body: T, status = 200): Response & { readonly __contract?: T } {
+  return Response.json(body, { status, headers: NO_STORE })
+}
+
+export function routeErr(
+  error: string,
+  status: number,
+  errorCode?: CabinetRouteErrorCode,
+  extra?: Omit<CabinetRouteErrorResponse, 'ok' | 'error' | 'errorCode'>,
+): Response {
+  const payload: CabinetRouteErrorResponse = {
+    ok: false,
+    ...(errorCode !== undefined ? { errorCode } : {}),
+    ...(extra ?? {}),
+    error,
+  }
+  return typedJsonRes<CabinetRouteErrorResponse>(payload, status)
+}
+
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function defaultDomainErrorCode(code: CabinetDomainError['code']): string | undefined {
+function defaultDomainErrorCode(code: CabinetDomainError['code']): CabinetRouteErrorCode | undefined {
   switch (code) {
     case 'NOT_FOUND': return 'not_found'
     case 'CONFLICT': return 'conflict'
@@ -41,7 +62,7 @@ export function routeErrorResponse(error: unknown, fallbackStatus = 500): Respon
   const errorCode = error instanceof CabinetDomainError
     ? (error.errorCode ?? defaultDomainErrorCode(error.code))
     : undefined
-  return jsonRes({ ok: false, ...(errorCode !== undefined ? { errorCode } : {}), error: errorMessage(error) }, status)
+  return routeErr(errorMessage(error), status, errorCode)
 }
 
 export async function readJsonBody(request: Request): Promise<Record<string, unknown> | undefined> {
@@ -64,16 +85,16 @@ export async function readIdAndActionBody<T extends string>(
 > {
   const body = await readJsonBody(request)
   if (body === undefined) {
-    return { ok: false, response: jsonRes({ ok: false, error: 'id and action are required.' }, 400) }
+    return { ok: false, response: routeErr('id and action are required.', 400) }
   }
   const shapeErr = checkOptionalFields(body, { strings: ['id', 'action'] })
   if (shapeErr !== undefined) return { ok: false, response: shapeErr }
   if (typeof body.id !== 'string' || body.id.trim() === '') {
-    return { ok: false, response: jsonRes({ ok: false, error: 'id and action are required.' }, 400) }
+    return { ok: false, response: routeErr('id and action are required.', 400) }
   }
   const action = body.action
   if (typeof action !== 'string' || !allowed.includes(action as T)) {
-    return { ok: false, response: jsonRes({ ok: false, error: invalidActionMsg }, 400) }
+    return { ok: false, response: routeErr(invalidActionMsg, 400) }
   }
   return { ok: true, body, id: body.id.trim(), action: action as T }
 }

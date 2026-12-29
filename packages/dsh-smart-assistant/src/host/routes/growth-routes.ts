@@ -10,16 +10,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import { resolvePrimarySeat, SKILL_NAME_RE } from '../../core/roster/index.ts'
 import { applySkillProposalOnDisk, createGrowthProposalId, isSafeSkillTargetScope, toGrowthProposalViews } from '../../core/growth/index.ts'
 import type { CabinetPresetId, SeatSpec } from '../../core/types.ts'
+import type { CabinetRouteErrorCode, GrowthRouteSuccessByAction } from '../../shared/cabinet-routes-contract.ts'
 import type { CabinetGrowthCoordinator } from '../growth-coordinator.ts'
 import type { CabinetHostService } from '../service.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
-import { jsonRes, readJsonBody } from './shared.ts'
+import { readJsonBody, routeErr, typedJsonRes } from './shared.ts'
 import { checkOptionalFields } from './request-schema.ts'
 import { resolveSafeInboxFile } from './workflow-routes.ts'
 
-const jsonOk = (payload: Record<string, unknown>): Response => jsonRes({ ok: true, ...payload })
-const jsonError = (error: string, status = 400, errorCode?: string): Response =>
-  jsonRes({ ok: false, ...(errorCode !== undefined ? { errorCode } : {}), error }, status)
+const jsonError = (error: string, status = 400, errorCode?: CabinetRouteErrorCode): Response =>
+  routeErr(error, status, errorCode)
 
 /**
  * Strictly parse optional target scope / collection / classification overrides from an HTTP ingest body.
@@ -170,7 +170,8 @@ export async function handleGrowth(
     const res = await growth.resolveProposal(id, decision, edits, confirmFlags)
     if (!res.ok) return jsonError(res.error, res.statusCode ?? 400, res.errorCode)
     const proposalView = growth.getActiveProposalsView()
-    return jsonOk({
+    return typedJsonRes<GrowthRouteSuccessByAction['resolve']>({
+      ok: true,
       record: toGrowthProposalViews([res.record])[0],
       growthProposals: toGrowthProposalViews(proposalView.proposals),
       growthProposalsError: proposalView.error,
@@ -200,7 +201,8 @@ export async function handleGrowth(
     })
     if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
     const proposalView = growth.getActiveProposalsView()
-    return jsonOk({
+    return typedJsonRes<GrowthRouteSuccessByAction['ingest-deliverable']>({
+      ok: true,
       status: res.status,
       proposal: res.proposal,
       growthProposals: toGrowthProposalViews(proposalView.proposals),
@@ -233,7 +235,8 @@ export async function handleGrowth(
     })
     if (!res.ok) return jsonError(res.error, 400)
     const proposalView = growth.getActiveProposalsView()
-    return jsonOk({
+    return typedJsonRes<GrowthRouteSuccessByAction['distill-deliverable']>({
+      ok: true,
       proposal: toGrowthProposalViews([res.proposal])[0],
       growthProposals: toGrowthProposalViews(proposalView.proposals),
       growthProposalsError: proposalView.error,
@@ -286,7 +289,8 @@ export async function handleGrowth(
       if (!res.ok) return jsonError(res.error, res.statusCode ?? 400)
       roster.dismissInboxArrival(arrival.id)
       const proposalView = growth.getActiveProposalsView()
-      return jsonOk({
+      return typedJsonRes<GrowthRouteSuccessByAction['ingest-inbox']>({
+        ok: true,
         status: res.status,
         proposal: res.proposal,
         growthProposals: toGrowthProposalViews(proposalView.proposals),
@@ -307,7 +311,7 @@ export async function handleGrowth(
     if (res.kind !== 'ok') {
       return jsonError(`growth-telemetry.json is ${res.kind}; refusing to overwrite.`, 409, 'telemetry_corrupt')
     }
-    return jsonOk({ telemetry: res.value })
+    return typedJsonRes<GrowthRouteSuccessByAction['feedback']>({ ok: true, telemetry: res.value })
   }
 
   if (action === 'kb-search') {
@@ -322,11 +326,21 @@ export async function handleGrowth(
       ...(typeof body.collectionId === 'string' && body.collectionId.trim() !== '' ? { collectionId: body.collectionId.trim() } : {}),
       limit: 20,
     })
-    return jsonOk({ backend: res.backend, indexedFiles: res.indexedFiles, hits: res.hits, gaps: growth.getKnowledgeGaps(seat) })
+    return typedJsonRes<GrowthRouteSuccessByAction['kb-search']>({
+      ok: true,
+      backend: res.backend,
+      indexedFiles: res.indexedFiles,
+      hits: res.hits,
+      gaps: growth.getKnowledgeGaps(seat),
+    })
   }
 
   if (action === 'list-skills') {
-    return jsonOk({ skills: growth.listCabinetSkills(), telemetry: growth.getTelemetry() })
+    return typedJsonRes<GrowthRouteSuccessByAction['list-skills']>({
+      ok: true,
+      skills: growth.listCabinetSkills(),
+      telemetry: growth.getTelemetry(),
+    })
   }
 
   if (action === 'save-skill') {
@@ -383,7 +397,7 @@ export async function handleGrowth(
     )
     if (!res.ok) return jsonError(res.reason, 400)
     host.invalidateSkillCatalog(targetScope === 'shared' ? undefined : targetScope)
-    return jsonOk({ skill: res.record, skills: growth.listCabinetSkills() })
+    return typedJsonRes<GrowthRouteSuccessByAction['save-skill']>({ ok: true, skill: res.record, skills: growth.listCabinetSkills() })
   }
 
   if (action === 'toggle-golden') {
@@ -395,11 +409,11 @@ export async function handleGrowth(
     if (res.kind !== 'ok') {
       return jsonError(`growth-telemetry.json is ${res.kind}; refusing to overwrite.`, 409, 'telemetry_corrupt')
     }
-    return jsonOk({ marked: res.value.marked, telemetry: res.value.store })
+    return typedJsonRes<GrowthRouteSuccessByAction['toggle-golden']>({ ok: true, marked: res.value.marked, telemetry: res.value.store })
   }
 
   if (action === 'export-skills') {
-    return jsonOk({ markdown: growth.exportDesensitizedSkills() })
+    return typedJsonRes<GrowthRouteSuccessByAction['export-skills']>({ ok: true, markdown: growth.exportDesensitizedSkills() })
   }
 
   return jsonError(`Unsupported growth action: "${action}".`, 400)

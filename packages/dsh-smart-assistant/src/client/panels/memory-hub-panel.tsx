@@ -10,6 +10,7 @@ import {
   loadFilesStatus, openSessionAndClose, registerNavPanel, type FileLoadMap,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
+import { useLatest, useVersionedAsync } from '../contract/hooks'
 import { fmtErr, pluralEn, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID } from '../contract/ids'
 import {
@@ -84,7 +85,6 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [kbQuery, setKbQuery] = useState('')
     const [kbHits, setKbHits] = useState<readonly KnowledgeSearchHit[]>([])
     const [kbMeta, setKbMeta] = useState<string>()
-    const [kbLoading, setKbLoading] = useState(false)
     const [skills, setSkills] = useState<readonly HubSkillItem[]>([])
     const [skillsState, setSkillsState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
     const [editSkill, setEditSkill] = useState<EditSkillState | undefined>(() => memoryDrafts(store).editSkill)
@@ -95,9 +95,13 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [draftShas, setDraftShas] = useState<Readonly<Record<string, string>>>(() => memoryDrafts(store).draftShas ?? {})
     const [exportMd, setExportMd] = useState<string>()
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-    const loadSeqRef = useRef(0)
-    const kbSeqRef = useRef(0)
+    const filesReq = useVersionedAsync()
+    const skillsReq = useVersionedAsync()
+    const kbReq = useVersionedAsync()
+    const seatMemReq = useVersionedAsync()
+    const exportReq = useVersionedAsync()
     const aliveRef = useRef(true)
+    const kbLoading = kbReq.loading
 
     useEffect(() => {
       const cache = memoryDrafts(store)
@@ -125,24 +129,23 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const isReady = (k: string): boolean => fileReady[k] === true
     const failedKeys = HUB_KEYS.filter(k => fileReady[k] === false)
     const notReadyErr = (): void => { toastWarn(t('原文件未加载完成，请先重试再保存。', 'File not loaded; retry first.'), { holdMs: 4500 }) }
-    const loadAll = (): Promise<FileLoadMap | undefined> => {
-      const seq = ++loadSeqRef.current
-      return loadFilesStatus(store, HUB_KEYS).then((map) => {
-        if (aliveRef.current && seq === loadSeqRef.current) {
-          applyFiles(map)
-          return map
-        }
-        return undefined
-      })
-    }
+    const loadAll = (): Promise<FileLoadMap | undefined> =>
+      filesReq.run(({ signal }) => loadFilesStatus(store, HUB_KEYS, signal), { onSuccess: applyFiles })
     const loadSkills = (): void => {
       setSkillsState('loading')
-      void store.growthOp<{ skills?: readonly HubSkillItem[] }>({ action: 'list-skills' })
-        .then((r) => {
-          if (!aliveRef.current) return
-          setSkills(Array.isArray(r.skills) ? r.skills : [])
-          setSkillsState('ready')
-        }, () => { if (aliveRef.current) { setSkills([]); setSkillsState('error') } })
+      void skillsReq.run(
+        ({ signal }) => store.growthOp({ action: 'list-skills' }, { signal }),
+        {
+          onSuccess: (r) => {
+            setSkills([...r.skills])
+            setSkillsState('ready')
+          },
+          onError: () => {
+            setSkills([])
+            setSkillsState('error')
+          },
+        },
+      )
     }
 
     const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(',')
@@ -157,16 +160,28 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       skillProposalSigRef.current = skillProposalSig
       setSkillsState('idle')
     }, [skillProposalSig])
-    useEffect(() => { void store.refresh(true); void loadAll() }, [state.manifest.revision, conflictSig, propSig])
-    useEffect(() => { if (lens === 'playbooks' && skillsState === 'idle') loadSkills() }, [lens, skillsState])
+    const { run: runSeatMem, invalidate: invalidateSeatMem } = seatMemReq
+    const latestLoaders = useLatest({ loadAll, loadSkills })
     useEffect(() => {
-      if (memSeatId === '') { setSeatMem({ status: 'idle', text: '' }); return }
-      let off = false
+      void store.refresh(true)
+      void latestLoaders.current.loadAll()
+    }, [state.manifest.revision, conflictSig, propSig, latestLoaders])
+    useEffect(() => { if (lens === 'playbooks' && skillsState === 'idle') latestLoaders.current.loadSkills() }, [lens, skillsState, latestLoaders])
+    useEffect(() => {
+      if (memSeatId === '') {
+        invalidateSeatMem()
+        setSeatMem({ status: 'idle', text: '' })
+        return
+      }
       setSeatMem(prev => ({ status: 'loading', text: prev.text }))
-      void store.readFile(`advisors/${memSeatId}/MEMORY.md`)
-        .then((r) => { if (!off) setSeatMem({ status: 'ready', text: r.content }) }, () => { if (!off) setSeatMem({ status: 'error', text: '' }) })
-      return () => { off = true }
-    }, [memSeatId, seatMemTick, state.manifest.revision, conflictSig, propSig])
+      void runSeatMem(
+        ({ signal }) => store.readFile(`advisors/${memSeatId}/MEMORY.md`, signal),
+        {
+          onSuccess: (r) => { setSeatMem({ status: 'ready', text: r.content }) },
+          onError: () => { setSeatMem({ status: 'error', text: '' }) },
+        },
+      )
+    }, [memSeatId, seatMemTick, state.manifest.revision, conflictSig, propSig, invalidateSeatMem, runSeatMem])
     useEffect(() => () => { aliveRef.current = false; if (armTimerRef.current != null) clearTimeout(armTimerRef.current) }, [])
 
     const memFocus = state.memoryFocus
@@ -542,29 +557,33 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const runKbSearch = (): void => {
       const term = kbQuery.trim()
       if (!term || busy || kbLoading) return
-      const seq = ++kbSeqRef.current
-      setKbLoading(true)
       const seatIds = Object.entries(state.knowledgeBySeat ?? {}).filter(([, cols]) => cols.length > 0).map(([sid]) => sid)
-      const requests = seatIds.length > 0 ? seatIds.map(sid => store.searchKnowledge(term, sid)) : [store.searchKnowledge(term)]
-      void Promise.all(requests).then((rows) => {
-        if (!aliveRef.current || seq !== kbSeqRef.current) return
-        const seen = new Set<string>()
-        const hits = rows.flatMap(r => r.hits).filter((h) => {
-          // BUG-1079: hits from different collections may share a path/line; keep both.
-          const key = `${h.collectionId}:${h.relativePath}:${h.lineStart}`
-          if (seen.has(key)) return false
-          seen.add(key)
-          return true
-        })
-        const indexedFiles = rows.reduce((n, r) => n + r.indexedFiles, 0)
-        setKbHits(hits)
-        setKbMeta(t(
-          `「${term}」命中 ${hits.length} 条（索引 ${indexedFiles} 份）`,
-          `"${term}": ${pluralEn(hits.length, 'hit', 'hits')} / ${pluralEn(indexedFiles, 'file', 'files')}`,
-        ))
-      }, (e: unknown) => { if (seq === kbSeqRef.current) onErr(e) }).finally(() => {
-        if (aliveRef.current && seq === kbSeqRef.current) setKbLoading(false)
-      })
+      void kbReq.run(
+        ({ signal }) => Promise.all(
+          seatIds.length > 0
+            ? seatIds.map(sid => store.searchKnowledge(term, sid, signal))
+            : [store.searchKnowledge(term, undefined, signal)],
+        ),
+        {
+          onSuccess: (rows) => {
+            const seen = new Set<string>()
+            const hits = rows.flatMap(r => r.hits).filter((h) => {
+              // BUG-1079: hits from different collections may share a path/line; keep both.
+              const key = `${h.collectionId}:${h.relativePath}:${h.lineStart}`
+              if (seen.has(key)) return false
+              seen.add(key)
+              return true
+            })
+            const indexedFiles = rows.reduce((n, r) => n + r.indexedFiles, 0)
+            setKbHits(hits)
+            setKbMeta(t(
+              `「${term}」命中 ${hits.length} 条（索引 ${indexedFiles} 份）`,
+              `"${term}": ${pluralEn(hits.length, 'hit', 'hits')} / ${pluralEn(indexedFiles, 'file', 'files')}`,
+            ))
+          },
+          onError: (e: unknown) => { onErr(e) },
+        },
+      )
     }
 
     const skillDirty = editSkill != null
@@ -603,10 +622,10 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         return
       }
       const { slug, title, description, body, scope, seats } = editSkill
-      run(() => store.growthOp<{ skills?: readonly HubSkillItem[] }>({
+      run(() => store.growthOp({
         action: 'save-skill', slug, title, description, body, targetScope: scope, seats,
       }).then((r) => {
-        if (Array.isArray(r.skills)) setSkills(r.skills)
+        setSkills([...r.skills])
         setSkillDiscard(undefined)
         setEditSkill(undefined)
       }), t('打法已更新', 'Playbook updated'))
@@ -1029,18 +1048,23 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               kbLoading={kbLoading}
               onReloadSkills={loadSkills}
               onExportSkills={() => {
-                void store.growthOp<{ markdown?: string }>({ action: 'export-skills' }).then((r) => {
-                  if (!aliveRef.current) return
-                  if (typeof r.markdown !== 'string' || r.markdown.trim() === '') {
-                    toastWarn(t('没有可导出的打法内容。', 'No playbook content to export.'))
-                    return
-                  }
-                  setExportMd(r.markdown)
-                  toastWarn(t(
-                    '已生成导出包；仅脱敏凭据/邮箱/路径，分享前请复核业务内容。',
-                    'Export ready; only credentials/emails/paths were redacted. Review business content before sharing.',
-                  ))
-                }, (e: unknown) => { if (aliveRef.current) onErr(e) })
+                void exportReq.run(
+                  ({ signal }) => store.growthOp({ action: 'export-skills' }, { signal }),
+                  {
+                    onSuccess: (r) => {
+                      if (r.markdown.trim() === '') {
+                        toastWarn(t('没有可导出的打法内容。', 'No playbook content to export.'))
+                        return
+                      }
+                      setExportMd(r.markdown)
+                      toastWarn(t(
+                        '已生成导出包；仅脱敏凭据/邮箱/路径，分享前请复核业务内容。',
+                        'Export ready; only credentials/emails/paths were redacted. Review business content before sharing.',
+                      ))
+                    },
+                    onError: (e: unknown) => { onErr(e) },
+                  },
+                )
               }}
               onCloseExport={() => { setExportMd(undefined) }}
               onOpenSkill={openSkillEditor}
@@ -1049,7 +1073,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               onKeepSkill={() => { setSkillDiscard(undefined) }}
               onDiscardSkill={() => { if (skillDiscard != null) applySkillTarget(skillDiscard) }}
               onSaveSkill={saveSkillEdit}
-              onKbQueryChange={(v) => { kbSeqRef.current += 1; setKbQuery(v); setKbHits([]); setKbMeta(undefined); setKbLoading(false) }}
+              onKbQueryChange={(v) => { kbReq.invalidate(); setKbQuery(v); setKbHits([]); setKbMeta(undefined) }}
               onRunKbSearch={runKbSearch}
             />
           ),

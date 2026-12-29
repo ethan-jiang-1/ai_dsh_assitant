@@ -259,9 +259,12 @@ export function createDeliverableGrowthAction(store: CabinetClientStore): (props
     const [busy, lock] = useBusyLock()
     if (typeof actionUrl !== 'string' || actionUrl.trim() === '') return null
     const run = (action: 'ingest-deliverable' | 'distill-deliverable'): void => {
-      lock(() => store.growthOp<{ status?: string }>({ action, actionUrl }).then(
-        (r) => {
-          if (action === 'ingest-deliverable' && r.status !== 'applied') {
+      const work = action === 'ingest-deliverable'
+        ? store.growthOp({ action: 'ingest-deliverable', actionUrl }).then(r => r.status)
+        : store.growthOp({ action: 'distill-deliverable', actionUrl }).then(() => undefined)
+      lock(() => work.then(
+        (status) => {
+          if (action === 'ingest-deliverable' && status !== 'applied') {
             toastWarn(t('已排队，尚未写入资料库；请在「记忆」中确认后才会可检索。', 'Queued, not ingested yet; confirm it in Memory before it becomes searchable.'), { holdMs: 5200 })
             return
           }

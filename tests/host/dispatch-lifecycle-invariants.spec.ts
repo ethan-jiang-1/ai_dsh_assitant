@@ -611,7 +611,7 @@ describe('dispatch lifecycle invariants', () => {
     expect((res.meta as { readonly dispatchId?: string } | undefined)?.dispatchId).toBe(valueId)
 
     // F2: also verify the completed render branch directly (different template line from error).
-    const askTool = env.ctx.tools.get('cabinet_ask', primaryAgent!)
+    const askTool = env.ctx.tools.get('cabinet_ask', primaryAgent)
     expect(askTool).toBeDefined()
     const completedValue = {
       status: 'completed',

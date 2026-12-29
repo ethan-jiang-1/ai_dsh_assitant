@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { CabinetApiError, type CabinetClientStore, type CabinetStateSnapshot } from '../../contract/api'
-import { useLatest } from '../../contract/hooks'
+import { useLatest, useVersionedAsync } from '../../contract/hooks'
 import { NTag, cabBetween as between, cabCard as card, cabRow as row, onVal, smBtn as btn, tid } from '../../contract/primitives'
 import sharedStyles from '../../contract/shared.module.css'
 import styles from '../panels.module.css'
@@ -49,6 +49,7 @@ export function PersonaTab({
 
   const diskShaRef = useRef<string | undefined>(undefined)
   const mountedRef = useRef(true)
+  const fileLoadReq = useVersionedAsync()
 
   const setFileKey = (k: string): void => {
     panelDrafts.fileKey = k
@@ -104,48 +105,60 @@ export function PersonaTab({
     if (activeFileKey === '') return
     setNotice(undefined)
     setFileConflict(false)
-    void store.readFile(activeFileKey).then((r) => {
-      if (mountedRef.current) applyFile(activeFileKey, r, true)
-      if (panelAliveRef.current) setOk(t('已载入磁盘最新内容。', 'Loaded the latest on-disk version.'))
-    }, setErr)
+    void fileLoadReq.run(
+      ({ signal }) => store.readFile(activeFileKey, signal),
+      {
+        onSuccess: (r) => {
+          applyFile(activeFileKey, r, true)
+          if (panelAliveRef.current) setOk(t('已载入磁盘最新内容。', 'Loaded the latest on-disk version.'))
+        },
+        onError: setErr,
+      },
+    )
   }
 
-  const latestText = useLatest({ t, setErr, setNotice })
+  const latestText = useLatest({ t, setErr, setNotice, run: fileLoadReq.run, invalidate: fileLoadReq.invalidate })
   useEffect(() => {
-    if (activeFileKey === '') return undefined
-    let off = false
+    const { invalidate } = latestText.current
+    if (activeFileKey === '') {
+      invalidate()
+      return undefined
+    }
     setFileLoad({ state: 'loading' })
     if (!panelDrafts.files.has(activeFileKey)) { setFileText(''); setSavedText('') }
-    void store.readFile(activeFileKey).then((r) => {
-      if (off || !mountedRef.current) return
-      const cached = panelDrafts.files.get(activeFileKey)
-      diskShaRef.current = r.sha256
-      if (cached == null) applyFile(activeFileKey, r, true)
-      else {
-        const diskChanged = cached.base !== r.content
-        setSavedText(r.content)
-        // Preserve the draft baseline SHA so saving against a modified disk file triggers 409 instead of overwriting.
-        setSavedSha(diskChanged ? cached.baseSha : (cached.baseSha ?? r.sha256))
-        setFileLoad({ state: 'ready', key: activeFileKey })
-        setFileText(cached.draft)
-        if (diskChanged) {
-          setFileConflict(true)
-          latestText.current.setNotice({
-            text: latestText.current.t(
-              '磁盘文件在离开期间已被更新，已保留你未保存的草稿；请先载入最新内容核对后再保存，或放弃修改。',
-              'Disk file changed while away; kept your unsaved draft. Reload the latest version before saving or discard your draft.',
-            ),
-            tone: 'warn',
-          })
-        }
-      }
-    }, (e: unknown) => {
-      if (!off && mountedRef.current) {
-        setFileLoad({ state: 'error' })
-        latestText.current.setErr(e)
-      }
-    })
-    return () => { off = true }
+    void latestText.current.run(
+      ({ signal }) => store.readFile(activeFileKey, signal),
+      {
+        onSuccess: (r) => {
+          const cached = panelDrafts.files.get(activeFileKey)
+          diskShaRef.current = r.sha256
+          if (cached == null) applyFile(activeFileKey, r, true)
+          else {
+            const diskChanged = cached.base !== r.content
+            setSavedText(r.content)
+            // Preserve the draft baseline SHA so saving against a modified disk file triggers 409 instead of overwriting.
+            setSavedSha(diskChanged ? cached.baseSha : (cached.baseSha ?? r.sha256))
+            setFileLoad({ state: 'ready', key: activeFileKey })
+            setFileText(cached.draft)
+            if (diskChanged) {
+              setFileConflict(true)
+              latestText.current.setNotice({
+                text: latestText.current.t(
+                  '磁盘文件在离开期间已被更新，已保留你未保存的草稿；请先载入最新内容核对后再保存，或放弃修改。',
+                  'Disk file changed while away; kept your unsaved draft. Reload the latest version before saving or discard your draft.',
+                ),
+                tone: 'warn',
+              })
+            }
+          }
+        },
+        onError: (e: unknown) => {
+          setFileLoad({ state: 'error' })
+          latestText.current.setErr(e)
+        },
+      },
+    )
+    return () => { invalidate() }
   }, [activeFileKey, latestText, fileReloadTick, store, applyFile])
 
   return (
@@ -174,8 +187,8 @@ export function PersonaTab({
               const saveKey = activeFileKey
               const saveContent = fileText
               return store.saveFile(saveKey, saveContent, savedSha).then(async (res) => {
-                const returnedSha = typeof res.sha256 === 'string' && res.sha256.trim() !== '' ? res.sha256.trim() : undefined
-                const refreshedSha = returnedSha ?? (await store.readFile(saveKey).catch(() => undefined))?.sha256?.trim()
+                const returnedSha = res.sha256.trim() !== '' ? res.sha256.trim() : undefined
+                const refreshedSha = returnedSha ?? (await store.readFile(saveKey).catch(() => undefined))?.sha256.trim()
                 const nextSha = refreshedSha != null && refreshedSha !== '' ? refreshedSha : savedSha
                 const currentDraft = panelDrafts.files.get(saveKey)
                 const typedInFlight = fileKeyRef.current === saveKey

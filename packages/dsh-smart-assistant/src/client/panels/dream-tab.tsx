@@ -11,6 +11,7 @@ import type {
 } from '../../core/types.ts'
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { pendingOf, type CabinetClientStore, type CabinetStateSnapshot, type DreamActionPayload } from '../contract/api'
+import { useKeyedSingleFlight, useVersionedAsync } from '../contract/hooks'
 import { fmtErr } from '../contract/i18n'
 import { localizeDreamDetail, localizeDreamReason, localizeDreamTrigger } from '../contract/i18n-labels'
 import {
@@ -132,29 +133,28 @@ function resolveStatusBanner(
 export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
   const { store, state, lang, t, parentBusy, onBack, onJumpToConflicts, onUndoApply } = props
   const [details, setDetails] = useState<DreamDetailsView>()
-  const [loading, setLoading] = useState(true)
-  const [loadErr, setLoadErr] = useState<string>()
   const [whyIds, setWhyIds] = useState<readonly string[]>([])
   const [untrustedArm, setUntrustedArm] = useState<string>()
   const [riskModal, setRiskModal] = useState<RiskModalState>()
   const [riskAck, setRiskAck] = useState(false)
   const [busy, lock] = useBusyLock()
+  const detailsReq = useVersionedAsync()
+  const itemFlight = useKeyedSingleFlight()
   const aliveRef = useRef(true)
-  const detailsSeqRef = useRef(0)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => { aliveRef.current = false }
+  }, [])
+  const loading = details === undefined && detailsReq.error === undefined
+  const loadErr = detailsReq.error === undefined ? undefined : fmtErr(detailsReq.error, lang)
 
+  const { run: runDetails } = detailsReq
   const refreshDetails = useCallback((): Promise<void> => {
-    const seq = ++detailsSeqRef.current
-    setLoadErr(undefined)
-    return store.getDreamDetails().then((data) => {
-      if (!aliveRef.current || seq !== detailsSeqRef.current) return
-      setDetails(data)
-      setLoading(false)
-    }, (err: unknown) => {
-      if (!aliveRef.current || seq !== detailsSeqRef.current) return
-      setLoadErr(fmtErr(err, lang))
-      setLoading(false)
-    })
-  }, [store, lang])
+    return runDetails(
+      ({ signal }) => store.getDreamDetails(signal),
+      { onSuccess: (data) => { setDetails(data) } },
+    ).then(() => undefined)
+  }, [runDetails, store])
 
   const dreamSig = [
     state.dreamStatus?.indexCorrupt ? '1' : '0',
@@ -166,12 +166,11 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
   ].join(':')
 
   useEffect(() => {
-    aliveRef.current = true
     void refreshDetails()
-    return () => { aliveRef.current = false }
   }, [refreshDetails, dreamSig])
 
   const isBusy = parentBusy || busy
+  const isRunBusy = isBusy || itemFlight.isAnyPending
   const runDreamTask = (task: () => Promise<void>): void => {
     lock(async () => {
       try {
@@ -182,11 +181,23 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
       }
     })
   }
+  const dismissOptionalItem = (key: string, work: () => Promise<unknown>): void => {
+    void itemFlight.run(key, async () => {
+      try {
+        await work()
+        await refreshDetails()
+        if (aliveRef.current) toastOk(t('已忽略该建议', 'Dismissed suggestion'))
+      } catch (err: unknown) {
+        await refreshDetails()
+        if (aliveRef.current) toastWarn(fmtErr(err, lang), { holdMs: 4500 })
+      }
+    })
+  }
   const runAction = (payload: DreamActionPayload, okMsg: string): void => {
     runDreamTask(async () => {
-      const res = await store.postDreamAction(payload)
-      await refreshDetails()
-      if (payload.action === 'dismiss-run' && typeof res.dismissedCount === 'number') {
+      if (payload.action === 'dismiss-run') {
+        const res = await store.postDreamAction(payload)
+        await refreshDetails()
         if (res.dismissedCount === 0) {
           toastWarn(t('本轮没有待忽略的建议。', 'No pending suggestions to dismiss in this run.'))
           return
@@ -194,7 +205,9 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
         toastOk(t(`已忽略本轮 ${res.dismissedCount} 条可选建议`, `Dismissed ${res.dismissedCount} suggestion(s) from this run`))
         return
       }
-      if (payload.action === 'revert-run' && typeof res.revertedCount === 'number') {
+      if (payload.action === 'revert-run') {
+        const res = await store.postDreamAction(payload)
+        await refreshDetails()
         if (res.revertedCount === 0) {
           toastWarn(t('本轮没有可撤回的已采纳写入。', 'No applied entries to revert in this run.'))
           return
@@ -202,6 +215,8 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
         toastOk(t(`已撤回本轮 ${res.revertedCount} 条已采纳写入`, `Reverted ${res.revertedCount} applied entry(s) from this run`))
         return
       }
+      await store.postDreamAction(payload)
+      await refreshDetails()
       toastOk(okMsg)
     })
   }
@@ -281,7 +296,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
               'primary',
               banner.kind === 'running' ? t('整理中…', 'Organizing…') : t('现在整理', 'Organize now'),
               () => { runAction({ action: 'run', force: true }, t('已完成一轮整理检查', 'Consolidation pass complete')) },
-              dId('run-now', { key: 'run', disabled: isBusy || banner.kind === 'running' || banner.kind === 'corrupt' }),
+              dId('run-now', { key: 'run', disabled: isRunBusy || banner.kind === 'running' || banner.kind === 'corrupt' }),
             ),
             smBtn('ghost', NIcon('Refresh', 13), () => { void refreshDetails() }, dId('refresh', {
               key: 'ref',
@@ -303,7 +318,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
           row([
             smBtn('primary', t('重建整理索引', 'Rebuild organize index'), () => {
               runAction({ action: 'rebuild-index' }, t('整理索引已重建', 'Organize index rebuilt'))
-            }, dId('rebuild-index', { key: 'rb', disabled: isBusy })),
+            }, dId('rebuild-index', { key: 'rb', disabled: isRunBusy })),
           ], { key: 'acts', className: styles.mt6 }),
         ]),
       ) : null}
@@ -402,10 +417,10 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
           batchRunId != null ? row([
             smBtn('ghost', t('全部忽略本轮', 'Dismiss run'), () => {
               runAction({ action: 'dismiss-run', runId: batchRunId }, t('已忽略本轮可选建议', 'Dismissed suggestions from this run'))
-            }, dId(`dismiss-run-${batchRunId}`, { key: 'dr', disabled: isBusy })),
+            }, dId(`dismiss-run-${batchRunId}`, { key: 'dr', disabled: isRunBusy })),
             batchCanRevert ? smBtn('outline', t('撤回本轮已采纳', 'Revert run applies'), () => {
               runAction({ action: 'revert-run', runId: batchRunId }, t('已撤回本轮已采纳写入', 'Reverted applied entries from this run'))
-            }, dId(`revert-run-${batchRunId}`, { key: 'rr', disabled: isBusy })) : null,
+            }, dId(`revert-run-${batchRunId}`, { key: 'rr', disabled: isRunBusy })) : null,
           ]) : undefined,
         ),
         stack([
@@ -446,12 +461,8 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
               ) : null,
               row([
                 smBtn('ghost', t('忽略', 'Dismiss'), () => {
-                  runDreamTask(async () => {
-                    await store.resolveMemoryProposal(p.id, 'dismiss')
-                    await refreshDetails()
-                    toastOk(t('已忽略该建议', 'Dismissed suggestion'))
-                  })
-                }, dId(`opt-dismiss-${p.id}`, { key: 'dis', disabled: isBusy })),
+                  dismissOptionalItem(`m:${p.id}`, () => store.resolveMemoryProposal(p.id, 'dismiss'))
+                }, dId(`opt-dismiss-${p.id}`, { key: 'dis', disabled: isBusy || itemFlight.isPending(`m:${p.id}`) })),
                 smBtn('primary',
                   risky
                     ? (untrustedArm === p.id ? t('再次点击确认写入', 'Click again to confirm') : t('核对并采纳', 'Review & accept'))
@@ -490,7 +501,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
                         setUntrustedArm(undefined)
                       }
                     })
-                  }, dId(`opt-accept-${p.id}`, { key: 'acc', disabled: isBusy })),
+                  }, dId(`opt-accept-${p.id}`, { key: 'acc', disabled: isBusy || itemFlight.isPending(`m:${p.id}`) })),
               ], { key: 'acts', className: sharedStyles.end }),
             ], dId(`opt-${p.id}`, { key: p.id }))
           }),
@@ -520,12 +531,8 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
               ) : null,
               row([
                 smBtn('ghost', t('忽略', 'Dismiss'), () => {
-                  runDreamTask(async () => {
-                    await store.growthOp({ action: 'resolve', id: gp.id, decision: 'dismiss' })
-                    await refreshDetails()
-                    toastOk(t('已忽略该建议', 'Dismissed suggestion'))
-                  })
-                }, dId(`opt-dismiss-${gp.id}`, { key: 'dis', disabled: isBusy })),
+                  dismissOptionalItem(`g:${gp.id}`, () => store.growthOp({ action: 'resolve', id: gp.id, decision: 'dismiss' }))
+                }, dId(`opt-dismiss-${gp.id}`, { key: 'dis', disabled: isBusy || itemFlight.isPending(`g:${gp.id}`) })),
                 smBtn('primary', risky ? t('核对并采纳', 'Review & accept') : t('采纳', 'Apply'), () => {
                   if (risky) {
                     setRiskModal({ kind: 'growth', item: gp })
@@ -537,7 +544,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
                     await refreshDetails()
                     toastOk(t('已采纳整理建议', 'Applied suggestion'))
                   })
-                }, dId(`opt-accept-${gp.id}`, { key: 'acc', disabled: isBusy })),
+                }, dId(`opt-accept-${gp.id}`, { key: 'acc', disabled: isBusy || itemFlight.isPending(`g:${gp.id}`) })),
               ], { key: 'acts', className: sharedStyles.end }),
             ], dId(`opt-${gp.id}`, { key: gp.id }))
           }),

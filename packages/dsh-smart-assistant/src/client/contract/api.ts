@@ -1,27 +1,50 @@
 /** Shared observable client store over authenticated document-relative `/api/cabinet.*` routes. */
 import type {
-  DeliverableBundleView,
   DeliverableFileView,
   DispatchRecord,
-  DreamDetailsView,
   GrowthProposalView,
   GrowthTelemetryStore,
-  KnowledgeSearchHit,
   MatterRecord,
-  MemoryApplyRecord,
   MemoryAttentionLevel,
-  MemoryBudgetReport,
-  MemoryConflict,
   MemoryProposalRecord,
   RoutineSpec,
   SeatSpec,
 } from '../../core/types.ts'
 import type {
-  CabinetDeliverableAttribution,
   CabinetDeliverableSummary,
   CabinetStateWireShape,
   SessionTurnIntentView,
 } from '../../shared/cabinet-api.ts'
+import type {
+  CabinetRouteErrorCode,
+  CommitmentsRouteRequest,
+  ConflictRouteSuccessResponse,
+  DeliverableGetSuccessResponse,
+  DeskRouteRequest,
+  DeskRouteResponse,
+  DeskRouteResponseByAction,
+  DreamGetSuccessResponse,
+  DreamPostRequest,
+  DreamPostResponseByAction,
+  FileGetSuccessResponse,
+  FilePostSuccessResponse,
+  GrowthRouteRequest,
+  GrowthRouteSuccessByAction,
+  InboxRouteSuccessByAction,
+  MatterRouteRequest,
+  MatterRouteSuccessByAction,
+  MemoryItemMutationResult,
+  MemoryItemRequest,
+  MemoryProposalRouteSuccessResponse,
+  PinMemoryRouteSuccessResponse,
+  RoutineCreateInputWire,
+  RoutineRouteRequest,
+  RoutineRouteSuccessByAction,
+  SeatDirectSuccessResponse,
+  SeatRouteRequest,
+  SeatRouteSuccessByAction,
+  TurnIntentRouteSuccessResponse,
+} from '../../shared/cabinet-routes-contract.ts'
 import { isReliableMatterDispatchDir, resolvePrimarySeatFromList } from '../../shared/cabinet-api.ts'
 export {
   isReliableMatterDispatchDir,
@@ -38,13 +61,26 @@ export {
   type InboxArrivalSummary,
   type SessionTurnIntentView,
 } from '../../shared/cabinet-api.ts'
+export {
+  CABINET_ROUTE_PATHS,
+  type CabinetRouteErrorCode,
+  type CabinetRouteErrorResponse,
+  type CabinetRoutePath,
+  type CabinetRoutesContract,
+  type DeliverableVerificationWire,
+  type DeliverableVerificationWire as CabinetVerificationPayload,
+  type DreamPostRequest as DreamActionPayload,
+  type GrowthEditsWire,
+  type GrowthRouteRequest,
+  type GrowthRouteSuccessByAction,
+  type ListedCabinetSkillWire,
+  type MemoryItemMutationResult,
+  type MemoryItemRequest,
+  type RoutineCreateInputWire,
+  type SeatRouteRequest,
+  type SeatRouteSuccessByAction,
+} from '../../shared/cabinet-routes-contract.ts'
 import { useSyncExternalStore } from 'react'
-export interface CabinetVerificationPayload {
-  header?: string
-  rows: readonly { label: string; value: string; ok?: boolean }[]
-  trust?: 'host-recomputed' | 'seat-declared'
-  trustReason?: string
-}
 export interface DeskRelocateFeedback {
   state: 'relocating' | 'done'
   deskDir: string
@@ -129,57 +165,26 @@ export class CabinetApiError extends Error {
   }
 }
 
-async function readJsonPayload<T>(res: Response): Promise<T & { ok?: boolean; error?: string; errorCode?: string }> {
+async function readJsonPayload<T>(res: Response): Promise<T & { ok?: boolean; error?: string; errorCode?: CabinetRouteErrorCode }> {
   const raw = await res.text()
   try {
-    return JSON.parse(raw) as T & { ok?: boolean; error?: string; errorCode?: string }
+    return JSON.parse(raw) as T & { ok?: boolean; error?: string; errorCode?: CabinetRouteErrorCode }
   } catch {
     throw new CabinetApiError(`HTTP ${res.status}`, res.status)
   }
 }
 const API = 'api/cabinet.'
-async function callJson<T>(fetchFn: FetchLike, path: string, body?: unknown): Promise<T> {
-  const res = await fetchFn(API + path, body == null ? { method: 'GET' } : jsonInit(body))
+async function callJson<T>(fetchFn: FetchLike, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const init: RequestInit = body == null
+    ? (signal !== undefined ? { method: 'GET', signal } : { method: 'GET' })
+    : (signal !== undefined ? { ...jsonInit(body), signal } : jsonInit(body))
+  const res = await fetchFn(API + path, init)
   const data = await readJsonPayload<T>(res)
   if (!res.ok || data.ok === false) {
     throw new CabinetApiError(data.error ?? `HTTP ${res.status}`, res.status, data.errorCode, data)
   }
   return data
 }
-
-export interface MemoryItemMutationResult {
-  key?: string
-  changed?: boolean
-  content?: string
-  sha256?: string
-  record?: MemoryApplyRecord
-  memoryProposals?: readonly MemoryProposalRecord[]
-  memoryProposalHistory?: readonly MemoryProposalRecord[]
-  memoryProposalsError?: boolean
-  recentMemoryApplies?: readonly MemoryApplyRecord[]
-  conflicts?: readonly MemoryConflict[]
-  memoryBudget?: MemoryBudgetReport
-}
-
-export type DreamActionPayload =
-  | { action: 'run'; force?: boolean; reason?: string }
-  | { action: 'cancel' }
-  | { action: 'dismiss-run'; runId: string }
-  | { action: 'revert-run'; runId: string }
-  | { action: 'resolve-attention'; opId: string; resolution: 'resolved_keep_current' | 'resolved_reapplied' | 'resolved_force_reverted' }
-  | { action: 'rebuild-index' }
-
-type DeskOpResult = { ok: boolean
-  error?: string
-  errorCode?: string
-  forbiddenReason?: string
-  noop?: boolean
-  message?: string
-  warnings?: readonly string[]
-  warningCodes?: readonly string[]
-  deskDir?: string
-  migration?: { migratedFiles: number
-    skippedConflicts: number } }
 
 export class CabinetClientStore {
   private snapshot: CabinetStateSnapshot = EMPTY_STATE
@@ -232,11 +237,11 @@ export class CabinetClientStore {
   private applyOrRefresh(
     key: 'memoryProposals' | 'routines' | 'matters',
     val: unknown,
-    res?: Readonly<Record<string, unknown>>,
+    memoryProposalsError?: boolean,
   ): Promise<void> {
     if (val == null) return this.refresh(true)
-    const errPatch = key === 'memoryProposals' && typeof res?.memoryProposalsError === 'boolean'
-      ? { memoryProposalsError: res.memoryProposalsError }
+    const errPatch = key === 'memoryProposals' && typeof memoryProposalsError === 'boolean'
+      ? { memoryProposalsError }
       : {}
     this.publish({ ...this.snapshot, [key]: val, ...errPatch })
     return Promise.resolve()
@@ -244,12 +249,12 @@ export class CabinetClientStore {
   private postRef<T>(url: string, body: unknown, silent = true): Promise<T> {
     return this.postMut(url, body, () => this.refresh(silent))
   }
-  private postApply<T extends Record<string, unknown>>(
+  private postApply<T>(
     url: string,
     body: unknown,
-    key: 'memoryProposals' | 'routines' | 'matters',
+    sync: (res: T) => Promise<void>,
   ): Promise<T> {
-    return this.postMut(url, body, res => this.applyOrRefresh(key, res[key], res))
+    return this.postMut(url, body, sync)
   }
   private postMut<T>(url: string, body: unknown, sync: (res: T) => Promise<void>): Promise<T> {
     return this.trackMutation(async () => { const res = await callJson<T>(this.fetchFn, url, body); await sync(res); return res })
@@ -285,72 +290,107 @@ export class CabinetClientStore {
       }
     }
   }
-  async mutateSeat(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const rotId = payload.action === 'rotate' && typeof payload.seatId === 'string' ? payload.seatId : undefined
+  async mutateSeat<T extends SeatRouteRequest>(payload: T): Promise<SeatRouteSuccessByAction[T['action']]> {
+    const rotId = payload.action === 'rotate' ? payload.seatId : undefined
     if (rotId) this.publish({ ...this.snapshot, rotatingSeatId: rotId, error: undefined })
-    return this.postRef<Record<string, unknown>>('seat', payload, false).finally(() => {
+    return this.postRef<SeatRouteSuccessByAction[T['action']]>('seat', payload, false).finally(() => {
       if (rotId && this.snapshot.rotatingSeatId === rotId) this.publish({ ...this.snapshot, rotatingSeatId: undefined })
     })
   }
-  deskOp(payload: { action: 'validate' | 'relocate'; deskDir: string }): Promise<DeskOpResult> {
+  deskOp<T extends DeskRouteRequest>(payload: T, signal?: AbortSignal): Promise<DeskRouteResponseByAction[T['action']]> {
     const isReloc = payload.action === 'relocate'
     if (isReloc) this.publish({ ...this.snapshot, relocate: { state: 'relocating', deskDir: payload.deskDir, at: Date.now() }, relocatedAt: undefined })
     return this.trackMutation(async () => {
-      const res = await this.fetchFn('api/cabinet.desk', jsonInit(payload))
-      const data = await readJsonPayload<DeskOpResult>(res)
-      if (!res.ok &&  data.ok) throw new CabinetApiError(data.error ?? `HTTP ${res.status}`, res.status, data.errorCode)
+      const init: RequestInit = signal !== undefined ? { ...jsonInit(payload), signal } : jsonInit(payload)
+      const res = await this.fetchFn('api/cabinet.desk', init)
+      const data = await readJsonPayload<DeskRouteResponseByAction[T['action']]>(res)
+      const wire: DeskRouteResponse = data
+      if (!res.ok && wire.ok) throw new CabinetApiError(data.error ?? `HTTP ${res.status}`, res.status, data.errorCode)
       if (isReloc) {
-        if (data.ok && data.noop === true) {
+        if (wire.ok && 'noop' in wire && wire.noop === true) {
           // Host canonicalized the path to the current desk: a successful no-op, not a relocation.
           this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined })
-        } else if (data.ok) {
+        } else if (wire.ok) {
           const at = Date.now()
+          const warnings = 'warnings' in wire ? wire.warnings : undefined
+          const warningCodes = 'warningCodes' in wire ? wire.warningCodes : undefined
+          const migration = 'migration' in wire ? wire.migration : undefined
+          const deskDir = 'deskDir' in wire ? wire.deskDir : payload.deskDir
           this.publish({
             ...this.snapshot,
             relocate: {
               state: 'done',
-              deskDir: data.deskDir ?? payload.deskDir,
-              ...(data.warnings ? { warnings: data.warnings } : {}),
-              ...(data.warningCodes ? { warningCodes: data.warningCodes } : {}),
-              ...(data.migration
-                ? { migratedFiles: data.migration.migratedFiles, skippedConflicts: data.migration.skippedConflicts }
+              deskDir,
+              ...(warnings ? { warnings } : {}),
+              ...(warningCodes ? { warningCodes } : {}),
+              ...(migration
+                ? { migratedFiles: migration.migratedFiles, skippedConflicts: migration.skippedConflicts }
                 : {}),
               at,
             },
             relocatedAt: at,
           })
           await this.refresh()
-        }
-        else this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined })
+        } else this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined })
       }
       return data
     }).catch((err: unknown) => { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err })
   }
-  openSeatDirect(seatId: string): Promise<string> { return this.postRef<{ sessionId: string }>('seat-direct', { seatId }).then(r => r.sessionId) }
+  openSeatDirect(seatId: string): Promise<string> {
+    return this.postRef<SeatDirectSuccessResponse>('seat-direct', { seatId }).then(r => r.sessionId)
+  }
   resolveMemoryProposal(
     id: string,
     action: 'confirm' | 'revert' | 'dismiss' | 'forget',
     confirmUntrusted = false,
     confirmConfidential = false,
-  ): Promise<{ conflictQueued?: boolean }> {
-    return this.postRef('memory-proposal', {
+  ): Promise<MemoryProposalRouteSuccessResponse> {
+    return this.postRef<MemoryProposalRouteSuccessResponse>('memory-proposal', {
       id,
       action,
       ...(confirmUntrusted ? { confirmUntrusted: true } : {}),
       ...(confirmConfidential ? { confirmConfidential: true } : {}),
     })
   }
-  commitmentsOp(payload: { action: 'postpone' | 'cancel' | 'edit'; id: string; days?: number; text?: string }): Promise<void> { return this.postRef('commitments', payload).then(() => undefined) }
-  inboxOp(id: string, action: 'dismiss' | 'dispatch', prompt?: string): Promise<{ sessionId?: string; seatId?: string }> { return this.postRef('inbox', { id, action, ...(prompt ? { prompt } : {}) }) }
-  dismissDispatch(dispatchId: string): Promise<void> { return this.postRef('dispatch', { dispatchId, action: 'dismiss' }).then(() => undefined) }
-  pinMemory(sessionId: string, messageId?: string, text?: string): Promise<MemoryProposalRecord> {
-    return this.postApply<{ proposal: MemoryProposalRecord }>('pin-memory', { sessionId, ...(messageId ? { messageId } : {}), ...(text ? { text } : {}) }, 'memoryProposals').then(r => r.proposal)
+  commitmentsOp(payload: CommitmentsRouteRequest): Promise<void> {
+    return this.postRef('commitments', payload).then(() => undefined)
   }
-  private routineOp<T extends Record<string, unknown>>(action: string, body: Record<string, unknown>): Promise<T> { return this.postApply<T>('routine', { action, ...body }, 'routines') }
-  toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec> { return this.routineOp<{ routine: RoutineSpec }>('toggle', { id, enabled }).then(r => r.routine) }
-  runRoutine(id: string): Promise<{ routine: RoutineSpec; sessionId?: string; seatId: string; skipped?: boolean; notice?: string }> { return this.routineOp('run', { id }) }
-  createRoutine(routine: Record<string, unknown>): Promise<RoutineSpec> { return this.routineOp<{ routine: RoutineSpec }>('create', { routine }).then(r => r.routine) }
-  deleteRoutine(id: string): Promise<void> { return this.routineOp('delete', { id }).then(() => undefined) }
+  inboxOp<TAction extends 'dismiss' | 'dispatch'>(
+    id: string,
+    action: TAction,
+    prompt?: string,
+  ): Promise<InboxRouteSuccessByAction[TAction]> {
+    return this.postRef<InboxRouteSuccessByAction[TAction]>('inbox', { id, action, ...(prompt ? { prompt } : {}) })
+  }
+  dismissDispatch(dispatchId: string): Promise<void> {
+    return this.postRef('dispatch', { dispatchId, action: 'dismiss' }).then(() => undefined)
+  }
+  pinMemory(sessionId: string, messageId?: string, text?: string): Promise<MemoryProposalRecord> {
+    return this.postApply<PinMemoryRouteSuccessResponse>(
+      'pin-memory',
+      { sessionId, ...(messageId ? { messageId } : {}), ...(text ? { text } : {}) },
+      res => this.applyOrRefresh('memoryProposals', res.memoryProposals, res.memoryProposalsError),
+    ).then(r => r.proposal)
+  }
+  private routineOp<T extends RoutineRouteRequest>(payload: T): Promise<RoutineRouteSuccessByAction[T['action']]> {
+    return this.postApply<RoutineRouteSuccessByAction[T['action']]>(
+      'routine',
+      payload,
+      res => this.applyOrRefresh('routines', res.routines),
+    )
+  }
+  toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec> {
+    return this.routineOp({ action: 'toggle', id, enabled }).then(r => r.routine)
+  }
+  runRoutine(id: string): Promise<RoutineRouteSuccessByAction['run']> {
+    return this.routineOp({ action: 'run', id })
+  }
+  createRoutine(routine: RoutineCreateInputWire): Promise<RoutineSpec> {
+    return this.routineOp({ action: 'create', routine }).then(r => r.routine)
+  }
+  deleteRoutine(id: string): Promise<void> {
+    return this.routineOp({ action: 'delete', id }).then(() => undefined)
+  }
   /**
    * Merge server matter records by `updatedAt` (BUG-751/766): a full-list response can be taken
    * at an unknown commit order, and client request seq is NOT commit order. A per-matter
@@ -373,9 +413,13 @@ export class CabinetClientStore {
     }
     this.publish({ ...this.snapshot, matters: [...byId.values()] })
   }
-  private matterOp(action: string, body: Record<string, unknown>): Promise<MatterRecord> {
-    return this.postMut<{ matter: MatterRecord; matters?: readonly MatterRecord[] }>(
-      'matter', { action, ...body },
+  private matterOp(payload: MatterRouteRequest): Promise<MatterRecord> {
+    return this.postMut<
+      Pick<MatterRouteSuccessByAction['create'], 'matter'>
+      & Partial<Pick<MatterRouteSuccessByAction['create'], 'matters'>>
+    >(
+      'matter',
+      payload,
       (res) => {
         if (res.matters != null) this.mergeMatters(res.matters)
         // Preserve BUG-399's catch-up refresh when a response carries no matters snapshot.
@@ -384,13 +428,21 @@ export class CabinetClientStore {
       },
     ).then(r => r.matter)
   }
-  createMatter(payload: { title: string; brief: string; initialSeat?: string }): Promise<MatterRecord> { return this.matterOp('create', payload) }
-  closeMatter(matterId: string): Promise<MatterRecord> { return this.matterOp('close-and-archive', { matterId }) }
-  reopenMatter(matterId: string): Promise<MatterRecord> { return this.matterOp('reopen', { matterId }) }
-  answerMatterPendingItems(payload: { matterId: string; itemId?: string; answer?: string }): Promise<MatterRecord> { return this.matterOp('answer-pending', payload) }
+  createMatter(payload: { title: string; brief: string; initialSeat?: string }): Promise<MatterRecord> {
+    return this.matterOp({ action: 'create', ...payload })
+  }
+  closeMatter(matterId: string): Promise<MatterRecord> {
+    return this.matterOp({ action: 'close-and-archive', matterId })
+  }
+  reopenMatter(matterId: string): Promise<MatterRecord> {
+    return this.matterOp({ action: 'reopen', matterId })
+  }
+  answerMatterPendingItems(payload: { matterId: string; itemId?: string; answer?: string }): Promise<MatterRecord> {
+    return this.matterOp({ action: 'answer-pending', ...payload })
+  }
   markMatterSeen(matterId: string): Promise<void> {
     return this.trackMutation(async () => {
-      const res = await callJson<{ matter?: MatterRecord; matters?: readonly MatterRecord[] }>(this.fetchFn, 'matter', { action: 'seen', matterId })
+      const res = await callJson<Partial<MatterRouteSuccessByAction['seen']>>(this.fetchFn, 'matter', { action: 'seen', matterId })
       // BUG-766: merge by updatedAt — a late `seen` snapshot can no longer clobber a newer archive.
       if (res.matters != null) this.mergeMatters(res.matters)
       else if (res.matter != null) this.mergeMatters([res.matter])
@@ -412,10 +464,7 @@ export class CabinetClientStore {
       this.publish({ ...this.snapshot, turnIntentBySession: { ...prevMap, [sessionId]: optimistic } })
       return this.trackMutation(async () => {
         try {
-          const res = await callJson<{
-            intent: SessionTurnIntentView
-            turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>
-          }>(
+          const res = await callJson<TurnIntentRouteSuccessResponse>(
             this.fetchFn,
             'turn-intent',
             { sessionId, ...patch },
@@ -441,18 +490,20 @@ export class CabinetClientStore {
     }).catch(() => undefined)
     return run
   }
-  readFile(key: string): Promise<{ key: string; content: string; sha256?: string }> { return callJson(this.fetchFn, `file?${new URLSearchParams({ key })}`) }
-  saveFile(key: string, content: string, expectedSha256?: string): Promise<{ key?: string; sha256?: string }> {
-    return this.postRef<{ key?: string; sha256?: string }>('file', { key, content, ...(expectedSha256 != null ? { expectedSha256 } : {}) })
+  readFile(key: string, signal?: AbortSignal): Promise<FileGetSuccessResponse> {
+    return callJson<FileGetSuccessResponse>(this.fetchFn, `file?${new URLSearchParams({ key })}`, undefined, signal)
   }
-  resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed', confirmUntrusted = false): Promise<{ writtenFileKey?: string }> {
-    return this.postRef('conflict', { id, resolution, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }, false)
+  saveFile(key: string, content: string, expectedSha256?: string): Promise<FilePostSuccessResponse> {
+    return this.postRef<FilePostSuccessResponse>('file', { key, content, ...(expectedSha256 != null ? { expectedSha256 } : {}) })
   }
-  memoryItem(payload:
-    | { action: 'add'; targetFile: string; bullet: string; replaces?: string; expectedSha256?: string }
-    | { action: 'edit'; targetFile: string; targetLine: string; bullet: string; expectedSha256?: string }
-    | { action: 'delete'; targetFile: string; targetLine: string; expectedSha256?: string }
-    | { action: 'undo'; opId: string }): Promise<MemoryItemMutationResult> {
+  resolveConflict(
+    id: string,
+    resolution: 'keep_existing' | 'accept_proposed',
+    confirmUntrusted = false,
+  ): Promise<ConflictRouteSuccessResponse> {
+    return this.postRef<ConflictRouteSuccessResponse>('conflict', { id, resolution, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }, false)
+  }
+  memoryItem(payload: MemoryItemRequest): Promise<MemoryItemMutationResult> {
     return this.trackMutation(async () => {
       const res = await callJson<MemoryItemMutationResult>(this.fetchFn, 'memory-item', payload)
       this.publish({
@@ -468,28 +519,40 @@ export class CabinetClientStore {
       return res
     })
   }
-  getDreamDetails(): Promise<DreamDetailsView> {
-    return callJson<DreamDetailsView & { ok: true }>(this.fetchFn, 'dream')
+  getDreamDetails(signal?: AbortSignal): Promise<DreamGetSuccessResponse> {
+    return callJson<DreamGetSuccessResponse>(this.fetchFn, 'dream', undefined, signal)
   }
-  postDreamAction(payload: DreamActionPayload): Promise<Record<string, unknown>> {
-    return this.postRef<Record<string, unknown>>('dream', payload, true)
+  postDreamAction<T extends DreamPostRequest>(payload: T): Promise<DreamPostResponseByAction[T['action']]> {
+    return this.postRef<DreamPostResponseByAction[T['action']]>('dream', payload, true)
   }
-  readDeliverable(
-    dir: string,
-    file?: string,
-  ): Promise<{
-    bundle: DeliverableBundleView
-    attribution?: CabinetDeliverableAttribution
-    scriptFile?: string
-    scriptContent?: string
-    verification?: CabinetVerificationPayload
-  }> {
-    return callJson(this.fetchFn, `deliverable?${new URLSearchParams({ dir, ...(file ? { file } : {}) })}`)
+  readDeliverable(dir: string, file?: string, signal?: AbortSignal): Promise<DeliverableGetSuccessResponse> {
+    return callJson<DeliverableGetSuccessResponse>(
+      this.fetchFn,
+      `deliverable?${new URLSearchParams({ dir, ...(file ? { file } : {}) })}`,
+      undefined,
+      signal,
+    )
   }
-  readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }
-  growthOp<T = Record<string, unknown>>(payload: Record<string, unknown>): Promise<T> {
+  readSource(target: string, dir?: string, signal?: AbortSignal): Promise<DeliverableFileView> {
+    return callJson<DeliverableFileView>(
+      this.fetchFn,
+      `source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`,
+      undefined,
+      signal,
+    )
+  }
+  growthOp<T extends GrowthRouteRequest>(
+    payload: T,
+    opts?: { readonly signal?: AbortSignal },
+  ): Promise<GrowthRouteSuccessByAction[T['action']]> {
     return this.trackMutation(async () => {
-      const res = await callJson<T & { growthProposals?: readonly GrowthProposalView[]; growthProposalsError?: boolean; growthTelemetry?: GrowthTelemetryStore }>(this.fetchFn, 'growth', payload)
+      const res = await callJson<
+        GrowthRouteSuccessByAction[T['action']] & {
+          readonly growthProposals?: readonly GrowthProposalView[]
+          readonly growthProposalsError?: boolean
+          readonly growthTelemetry?: GrowthTelemetryStore
+        }
+      >(this.fetchFn, 'growth', payload, opts?.signal)
       if (res.growthProposals != null || typeof res.growthProposalsError === 'boolean') {
         this.publish({
           ...this.snapshot,
@@ -503,8 +566,17 @@ export class CabinetClientStore {
       return res
     })
   }
-  searchKnowledge(query: string, seatId?: string): Promise<{ backend: string; indexedFiles: number; hits: readonly KnowledgeSearchHit[] }> {
-    return callJson(this.fetchFn, 'growth', { action: 'kb-search', query, ...(seatId ? { seatId } : {}) })
+  searchKnowledge(
+    query: string,
+    seatId?: string,
+    signal?: AbortSignal,
+  ): Promise<GrowthRouteSuccessByAction['kb-search']> {
+    return callJson<GrowthRouteSuccessByAction['kb-search']>(
+      this.fetchFn,
+      'growth',
+      { action: 'kb-search', query, ...(seatId ? { seatId } : {}) },
+      signal,
+    )
   }
 }
 export const isDispatchRunning = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'queued' || d.status === 'running'

@@ -9,10 +9,16 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { RevisionConflictError, validateDeskDir } from '../../core/roster/index.ts'
+import type {
+  DeskRelocateSuccessResponse,
+  DeskValidateResponse,
+  SeatDirectSuccessResponse,
+  SeatRouteSuccessByAction,
+} from '../../shared/cabinet-routes-contract.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { checkOptionalFields } from './request-schema.ts'
-import { errorMessage, jsonRes, readJsonBody, routeErrorResponse } from './shared.ts'
+import { errorMessage, readJsonBody, routeErr, routeErrorResponse, typedJsonRes } from './shared.ts'
 
 export async function handlePostSeat(
   _ctx: Context,
@@ -21,7 +27,7 @@ export async function handlePostSeat(
   request: Request,
 ): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
+  if (body === undefined) return routeErr('Invalid JSON body.', 400, 'invalid_json')
   const seatShapeErr = checkOptionalFields(body, {
     strings: ['action', 'seatId', 'sourceSeatId', 'id', 'displayName', 'roleSummary', 'badge', 'color', 'preset', 'clearance'],
     booleans: ['canDispatch', 'autoConnectPrimary'],
@@ -32,7 +38,7 @@ export async function handlePostSeat(
   let expectedRevision: number | undefined
   if ('expectedRevision' in body && body.expectedRevision !== undefined) {
     if (typeof body.expectedRevision !== 'number' || !Number.isInteger(body.expectedRevision) || body.expectedRevision < 0) {
-      return jsonRes({ ok: false, errorCode: 'invalid_expected_revision', error: 'expectedRevision must be a non-negative integer.' }, 400)
+      return routeErr('expectedRevision must be a non-negative integer.', 400, 'invalid_expected_revision')
     }
     expectedRevision = body.expectedRevision
   }
@@ -41,16 +47,16 @@ export async function handlePostSeat(
     if (action === 'rotate') {
       const manifest = host.getManifest()
       if (expectedRevision !== undefined && expectedRevision !== manifest.revision) {
-        return jsonRes({
-          ok: false,
-          errorCode: 'revision_conflict',
-          error: `Cabinet manifest revision mismatch: expected ${expectedRevision}, current ${manifest.revision}.`,
-        }, 409)
+        return routeErr(
+          `Cabinet manifest revision mismatch: expected ${expectedRevision}, current ${manifest.revision}.`,
+          409,
+          'revision_conflict',
+        )
       }
       const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : ''
-      if (seatId === '') return jsonRes({ ok: false, errorCode: 'missing_required', error: 'seatId is required.' }, 400)
+      if (seatId === '') return routeErr('seatId is required.', 400, 'missing_required')
       const outcome = await roster.rotateSeat(seatId)
-      return jsonRes({ ok: true, outcome, manifest: host.getManifest() })
+      return typedJsonRes<SeatRouteSuccessByAction['rotate']>({ ok: true, outcome, manifest: host.getManifest() })
     }
 
     if (action === 'clone') {
@@ -65,7 +71,7 @@ export async function handlePostSeat(
         ...(typeof body.autoConnectPrimary === 'boolean' ? { autoConnectPrimary: body.autoConnectPrimary } : {}),
         ...('routing' in body ? { routing: body.routing } : {}),
       })
-      return jsonRes({ ok: true, ...result })
+      return typedJsonRes<SeatRouteSuccessByAction['clone']>({ ok: true, ...result })
     }
 
     if (action === 'create') {
@@ -87,7 +93,7 @@ export async function handlePostSeat(
         ...(body.knowledge !== undefined ? { knowledge: body.knowledge } : {}),
         ...('routing' in body ? { routing: body.routing } : {}),
       })
-      return jsonRes({ ok: true, ...result })
+      return typedJsonRes<SeatRouteSuccessByAction['create']>({ ok: true, ...result })
     }
 
     if (action === 'toggle-disabled') {
@@ -95,7 +101,7 @@ export async function handlePostSeat(
         ...(expectedRevision !== undefined ? { expectedRevision } : {}),
         seatId: typeof body.seatId === 'string' ? body.seatId : '',
       })
-      return jsonRes({ ok: true, ...result })
+      return typedJsonRes<SeatRouteSuccessByAction['toggle-disabled']>({ ok: true, ...result })
     }
 
     if (action === 'update') {
@@ -116,13 +122,13 @@ export async function handlePostSeat(
         ...('knowledge' in body ? { hasKnowledge: true, knowledge: body.knowledge } : {}),
         ...(body.authorizedDirs !== undefined ? { authorizedDirs: body.authorizedDirs } : {}),
       })
-      return jsonRes({ ok: true, ...result })
+      return typedJsonRes<SeatRouteSuccessByAction['update']>({ ok: true, ...result })
     }
 
-    return jsonRes({ ok: false, error: `Unsupported seat action: ${String(action)}` }, 400)
+    return routeErr(`Unsupported seat action: ${String(action)}`, 400)
   } catch (error) {
     if (error instanceof RevisionConflictError) {
-      return jsonRes({ ok: false, errorCode: 'revision_conflict', error: error.message }, 409)
+      return routeErr(error.message, 409, 'revision_conflict')
     }
     const msg = errorMessage(error)
     return routeErrorResponse(error, /corrupt cabinet\.yaml|EACCES|EPERM/iu.test(msg) ? 500 : 409)
@@ -131,11 +137,11 @@ export async function handlePostSeat(
 
 export async function handlePostDesk(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined) return jsonRes({ ok: false, errorCode: 'invalid_json', error: 'Invalid JSON body.' }, 400)
+  if (body === undefined) return routeErr('Invalid JSON body.', 400, 'invalid_json')
   const deskShapeErr = checkOptionalFields(body, { strings: ['action', 'deskDir'] })
   if (deskShapeErr !== undefined) return deskShapeErr
   const target = typeof body.deskDir === 'string' ? body.deskDir.trim() : ''
-  if (target === '') return jsonRes({ ok: false, error: 'deskDir is required.' }, 400)
+  if (target === '') return routeErr('deskDir is required.', 400)
   const validation = validateDeskDir(target, {
     dshHome: host.dshHome,
     userHome: host.userHome,
@@ -145,28 +151,37 @@ export async function handlePostDesk(host: CabinetHostService, roster: CabinetRo
     dataDir: host.dataDir,
   })
   if (body.action === 'validate') {
-    return jsonRes(validation)
+    return typedJsonRes<DeskValidateResponse>(validation)
   }
   if (body.action === 'relocate') {
     if (!validation.ok) {
-      return jsonRes({
-        ok: false,
-        error: validation.error,
-        errorCode: validation.errorCode,
-        ...(validation.errorCode === 'forbidden_root' ? { forbiddenReason: validation.forbiddenReason } : {}),
-        warnings: validation.warnings,
-      }, 422)
+      return routeErr(
+        validation.error,
+        422,
+        validation.errorCode,
+        {
+          ...(validation.errorCode === 'forbidden_root' ? { forbiddenReason: validation.forbiddenReason } : {}),
+          warnings: validation.warnings,
+        },
+      )
     }
     const current = validateDeskDir(host.deskDir, {
       dshHome: host.dshHome, userHome: host.userHome, packageDir: host.packageDir, dataDir: host.dataDir,
     })
     if (current.ok && current.canonicalPath === validation.canonicalPath) {
-      return jsonRes({ ok: true, noop: true, deskDir: host.deskDir, message: '工作台已经是该目录，未做任何搬移。', outcomes: [], manifest: host.getManifest() })
+      return typedJsonRes<DeskRelocateSuccessResponse>({
+        ok: true,
+        noop: true,
+        deskDir: host.deskDir,
+        message: '工作台已经是该目录，未做任何搬移。',
+        outcomes: [],
+        manifest: host.getManifest(),
+      })
     }
     try {
       const outcomes = await roster.relocateDeskDir(validation.canonicalPath)
       const migration = roster.getLastDeskMigration()
-      return jsonRes({
+      return typedJsonRes<DeskRelocateSuccessResponse>({
         ok: true,
         deskDir: host.deskDir,
         warnings: validation.warnings,
@@ -179,23 +194,23 @@ export async function handlePostDesk(host: CabinetHostService, roster: CabinetRo
       return routeErrorResponse(error, 500)
     }
   }
-  return jsonRes({ ok: false, error: `Unsupported desk action: ${String(body.action)}` }, 400)
+  return routeErr(`Unsupported desk action: ${String(body.action)}`, 400)
 }
 
 export async function handleSeatDirect(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined) return jsonRes({ ok: false, error: 'seatId is required.' }, 400)
+  if (body === undefined) return routeErr('seatId is required.', 400)
   const directShapeErr = checkOptionalFields(body, { strings: ['seatId'] })
   if (directShapeErr !== undefined) return directShapeErr
   const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : ''
-  if (seatId === '') return jsonRes({ ok: false, error: 'seatId is required.' }, 400)
+  if (seatId === '') return routeErr('seatId is required.', 400)
   const seat = host.getSeatById(seatId)
   if (seat === undefined || seat.disabled === true) {
-    return jsonRes({ ok: false, error: `Unknown or disabled seat: ${seatId}` }, 404)
+    return routeErr(`Unknown or disabled seat: ${seatId}`, 404)
   }
   try {
     const sessionId = await roster.ensureSeatSession(seatId)
-    return jsonRes({ ok: true, seatId, sessionId, manifest: host.getManifest() })
+    return typedJsonRes<SeatDirectSuccessResponse>({ ok: true, seatId, sessionId, manifest: host.getManifest() })
   } catch (err) {
     return routeErrorResponse(err, 500)
   }

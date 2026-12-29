@@ -5,6 +5,8 @@
  * @module dsh-smart-assistant/host/routes/request-schema
  */
 
+import type { CabinetRouteErrorResponse } from '../../shared/cabinet-routes-contract.ts'
+
 export type ValidationResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly response: Response }
@@ -15,10 +17,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 /** Build a standardized HTTP 400 validation error response (no circular import on `shared.ts`). */
 export function invalidRequest(error: string): Response {
-  return Response.json(
-    { ok: false, errorCode: 'invalid_request', error },
-    { status: 400, headers: { 'cache-control': 'no-store' } },
-  )
+  const payload: CabinetRouteErrorResponse = { ok: false, errorCode: 'invalid_request', error }
+  return Response.json(payload, { status: 400, headers: { 'cache-control': 'no-store' } })
 }
 
 /** Reject a non-undefined own value whose runtime type is not `string`. */

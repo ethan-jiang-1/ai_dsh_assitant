@@ -16,7 +16,7 @@ import { loadConflicts } from '../../core/brain/index.ts'
 import { computeMemoryPromptBudget } from '../../core/dream/index.ts'
 import { readIfcAuditEntries, resolveCanonicalSync } from '../../core/ifc/index.ts'
 import type { MemoryConflict } from '../../core/types.ts'
-import type { CabinetStateWireShape } from '../../shared/cabinet-api.ts'
+import type { CabinetStateResponse } from '../../shared/cabinet-routes-contract.ts'
 import { cabinetLogger } from '../observability.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import { listAllSchedules, scheduleTargetSessionId } from '../schedule-helpers.ts'
@@ -24,10 +24,10 @@ import type { CabinetHostService } from '../service.ts'
 import { listDeliverableBundles } from './deliverable-routes.ts'
 import {
   errorMessage,
-  jsonRes,
   openBrainBoundary,
   readBrainFile,
   selectMemoryProposalView,
+  typedJsonRes,
 } from './shared.ts'
 
 export async function handleGetState(
@@ -220,7 +220,7 @@ export async function handleGetState(
   const dream = ctx.get('cabinetDream')
   const dreamStatus = dream?.getStatusSummary()
   const recentMemoryApplies = facade?.listRecentApplies(30) ?? []
-  const payload: CabinetStateWireShape & { readonly ok: true } = {
+  const payload: CabinetStateResponse = {
     ok: true,
     dataDir: host.dataDir,
     deskDir: host.deskDir,
@@ -256,5 +256,5 @@ export async function handleGetState(
     routines: roster.getRoutines(),
     ...(reconcileError !== undefined ? { reconcileError } : {}),
   }
-  return jsonRes(payload)
+  return typedJsonRes<CabinetStateResponse>(payload)
 }

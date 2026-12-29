@@ -27,6 +27,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { extractFrontmatterBlock } from '../shared/markdown-scan.ts'
+import type { CabinetRouteErrorCode } from '../shared/cabinet-routes-contract.ts'
 import { SafeBoundaryFs, asRelativePath, readValueOrAbsent, describeFailure, openExistingBoundaryOrAbsent, openRealDirectoryBoundary } from '../core/safety/index.ts'
 import { parseSkillFrontmatterMeta, resolvePrimarySeat, resolveSkillMetadataFile } from '../core/roster/index.ts'
 import { classifyIngestSourceKind, deriveIngestTrust, inspectKnowledgeDocumentReadability, resolveKnowledgeIngestTarget } from '../core/knowledge/index.ts'
@@ -881,7 +882,7 @@ export class CabinetGrowthCoordinator {
     },
   ): Promise<
     | { readonly ok: true; readonly record: GrowthProposalRecord; readonly proposals: readonly GrowthProposalRecord[] }
-    | { readonly ok: false; readonly statusCode?: number; readonly errorCode?: string; readonly error: string }
+    | { readonly ok: false; readonly statusCode?: number; readonly errorCode?: CabinetRouteErrorCode; readonly error: string }
   > {
     return this.host.writeQueue.run('brain:all', () => {
       const listRes = loadGrowthProposals(this.host.dataDir)

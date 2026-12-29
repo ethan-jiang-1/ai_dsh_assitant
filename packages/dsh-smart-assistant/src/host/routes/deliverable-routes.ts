@@ -12,6 +12,7 @@ import { DELIVERABLES_ROOT, assessSeatVerification, checkArithmetic, formatVerif
 import type { DeclaredNumber, VerificationTrust } from '../../core/verify/index.ts'
 import type { DispatchRecord, Figure, FigureTotal, MatterRecord, SeatSpec } from '../../core/types.ts'
 import { isReliableMatterDispatchDir, type CabinetDeliverableAttribution } from '../../shared/cabinet-api.ts'
+import type { DeliverableGetResponse, SourceGetResponse } from '../../shared/cabinet-routes-contract.ts'
 import {
   getDeliverableProvenanceSignature,
   getVerificationReceiptsSignature,
@@ -24,7 +25,7 @@ import {
 import { cabinetLogger } from '../observability.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
-import { errorMessage, jsonRes } from './shared.ts'
+import { errorMessage, typedJsonRes } from './shared.ts'
 
 export interface DeliverableVerifyRow {
   readonly label: string
@@ -477,7 +478,7 @@ export function handleDeliverable(
   const dir = sp.get('dir') ?? ''
   const reqFile = sp.get('file')?.trim() || undefined
   const bundle = readDeliverableBundle(host.deskDir, dir, reqFile)
-  if (!bundle.ok) return jsonRes(bundle, 404)
+  if (!bundle.ok) return typedJsonRes<DeliverableGetResponse>(bundle, 404)
   const canonicalDir = bundle.dir
   // `readDeliverableBundle` falls back to its chosen `primaryFile` when `reqFile` is unlisted or
   // unnormalized; always align receipt/attribution parity with the file actually returned.
@@ -508,7 +509,7 @@ export function handleDeliverable(
     ...(roster !== undefined ? { dispatches: roster.getDispatches() } : {}),
     matters: host.getMatters(),
   }, activeFileName)
-  return jsonRes({
+  return typedJsonRes<DeliverableGetResponse>({
     ok: true,
     bundle,
     attribution,
@@ -531,18 +532,18 @@ export function handleSource(host: CabinetHostService, request: Request): Respon
   const target = q.get('target') ?? ''
   const dir = q.get('dir') ?? ''
   const cited = readCitedSource(host.deskDir, target)
-  if (cited.ok) return jsonRes(cited)
+  if (cited.ok) return typedJsonRes<SourceGetResponse>(cited)
   if (dir !== '') {
     // Preserve `:L<start>-L<end>` / `#L` / `#p` / `#section` locator for bundle-local citations
     const scopedTarget = `${dir.replace(/\/+$/u, '')}/${target.replace(/^\/+/u, '')}`
     const scopedCited = readCitedSource(host.deskDir, scopedTarget)
-    if (scopedCited.ok) return jsonRes(scopedCited)
+    if (scopedCited.ok) return typedJsonRes<SourceGetResponse>(scopedCited)
     const bare = parseCitationLocator(target).filePath
     if (bare !== '' && !isBinaryDocumentExtension(extname(bare))) {
       const fallback = readDeliverableFile(host.deskDir, dir, bare)
-      if (fallback.ok) return jsonRes(fallback)
+      if (fallback.ok) return typedJsonRes<SourceGetResponse>(fallback)
     }
   }
   const status = cited.errorCode === 'escaped' ? 403 : cited.errorCode === 'invalid' ? 400 : cited.errorCode === 'unreadable' ? 422 : 404
-  return jsonRes(cited, status)
+  return typedJsonRes<SourceGetResponse>(cited, status)
 }

@@ -75,7 +75,10 @@ const DESK_ERR_ZH: Readonly<Record<string, string>> = {
   reserved_subdir: CAB_DIR_ERR,
 }
 
-export function deskErrText(r: { error?: string; errorCode?: string; forbiddenReason?: string }, lang: 'zh' | 'en'): string {
+export function deskErrText(
+  r: { error?: string | undefined; errorCode?: string | undefined; forbiddenReason?: string | undefined },
+  lang: 'zh' | 'en',
+): string {
   if (lang === 'en') return r.error ?? 'Invalid desk path.'
   if (r.errorCode === 'empty_or_relative') return '请输入有效的绝对路径（支持 ~/ 开头）。'
   if (r.errorCode === 'forbidden_root') {
@@ -85,7 +88,7 @@ export function deskErrText(r: { error?: string; errorCode?: string; forbiddenRe
 }
 
 export const deskWarnText = (
-  r: { warnings?: readonly string[]; warningCodes?: readonly string[] },
+  r: { warnings?: readonly string[] | undefined; warningCodes?: readonly string[] | undefined },
   lang: 'zh' | 'en',
 ): readonly string[] =>
   (lang === 'en' || !r.warningCodes?.length)

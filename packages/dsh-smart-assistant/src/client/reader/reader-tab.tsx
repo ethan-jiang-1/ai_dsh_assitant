@@ -6,14 +6,14 @@ import {
 } from '../contract/api'
 import { injectSlots, renderDeliverableCard, renderSpecialistDeliverableCard } from '../contract/cards'
 import type { ClientContext, SidebarRightTabInfo } from '../contract/contracts'
-import { useLatest } from '../contract/hooks'
+import { useKeyedSingleFlight, useLatest, useVersionedAsync } from '../contract/hooks'
 import { fmtErr, tr, useT } from '../contract/i18n'
 import { CABINET_PANEL_ID, READER_STORAGE_PREFIX } from '../contract/ids'
 import {
   CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, decodeReaderResource, encodeReaderResource, openDeliverableInReader,
   openRightTabForSession, RESOURCE_PREFIX, type ReaderOpenParams,
 } from '../contract/navigation'
-import { cabBetween as between, cabCard as card, rdrBtn, smBtn, toastOk, toastWarn, useBusyLock } from '../contract/primitives'
+import { cabBetween as between, cabCard as card, rdrBtn, smBtn, toastOk, toastWarn } from '../contract/primitives'
 import { mountedSid } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './reader.module.css'
@@ -74,12 +74,12 @@ export function createReaderTabBody(
       scriptLines: [],
       sourceLines: [],
     }))
-    const [busy, lock] = useBusyLock()
+    const readerGoldenFlight = useKeyedSingleFlight()
     const liveRef = useRef(live)
     liveRef.current = live
     const selectedFileRef = useRef<{ readonly dir: string; readonly file: string } | undefined>(undefined)
-    const sourceReqRef = useRef(0)
-    const delivReqRef = useRef(0)
+    const delivReq = useVersionedAsync()
+    const sourceReq = useVersionedAsync()
 
     const loadDeliverable = (
       dir: string,
@@ -87,91 +87,94 @@ export function createReaderTabBody(
       file?: string,
       opts?: { readonly keepBundleOnError?: boolean },
     ): void => {
-      const rid = ++delivReqRef.current
-      void store.readDeliverable(dir, file).then(({ bundle, attribution, scriptFile, scriptContent, verification }) => {
-        if (delivReqRef.current !== rid) return
-        const stateMeta = store.getSnapshot().deliverables.find(d => d.dir === dir)
-        const attr = attribution ?? stateMeta
-        const nextAuthorLabel = attr?.authorLabel ?? tgt.authorLabel
-        const verifierLbl = attr?.verifierLabel
-        const nextVerifierLabels = verifierLbl != null && (verification?.trust === 'host-recomputed' || attr?.receiptStale === true)
-          ? [verifierLbl]
-          : undefined
-        const nextTarget: ReaderTarget = {
-          ...tgt,
-          ...(nextAuthorLabel !== undefined ? { authorLabel: nextAuthorLabel } : {}),
-          ...(nextVerifierLabels !== undefined ? { verifierLabels: nextVerifierLabels } : {}),
-        }
-        if (nextAuthorLabel !== undefined && nextAuthorLabel !== tgt.authorLabel) {
-          setTargetCache(targetKey, {
-            dir: nextTarget.dir,
-            title: nextTarget.title,
-            authorLabel: nextAuthorLabel,
-          })
-        }
-        setLive((prev) => {
-          // BUG-665: J9 reuses the reader tab and bumps navigation.revision; the same target can
-          // refresh with byte-identical content while the user has just selected a citation.
-          // Keep that selection unless the target/file/text actually changed; otherwise the
-          // refresh completion silently discards the source the user is reading.
-          const sameSnapshot = prev.bundle !== undefined
-            && prev.target.dir === nextTarget.dir
-            && prev.bundle.dir === bundle.dir
-            && prev.bundle.primaryFile === bundle.primaryFile
-            && prev.bundle.primaryContent === bundle.primaryContent
-            && (prev.bundle.readmeContent ?? '') === (bundle.readmeContent ?? '')
-          // A changed snapshot invalidates any in-flight source read for the previous content;
-          // a byte-identical refresh must leave the pending source request alone (J9 recurrence).
-          if (!sameSnapshot) sourceReqRef.current += 1
-          return {
-            ...prev,
-            target: nextTarget,
-            bundle,
-            verificationHeader: verification?.header,
-            verificationRows: verification?.rows,
-            verificationTrust: verification?.trust,
-            verificationTrustReason: verification?.trustReason,
-            receiptStale: attr?.receiptStale === true,
-            scriptTitle: scriptFile,
-            scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [],
-            ...(sameSnapshot ? {} : {
-              sourceTitle: undefined,
-              sourceTruncated: undefined,
-              sourceLines: [],
-              activeFactId: undefined,
-            }),
-            retryFile: undefined,
-            error: undefined,
-          }
-        })
-      }, (err: unknown) => {
-        if (delivReqRef.current !== rid) return
-        const msg = fmtErr(err, lang)
-        if (file != null && opts?.keepBundleOnError === true) {
-          setLive(prev => (prev.bundle != null && prev.bundle.dir === dir
-            ? {
-              ...prev,
-              error: msg,
-              retryFile: file,
-              verificationHeader: undefined,
-              verificationRows: undefined,
-              verificationTrust: undefined,
-              verificationTrustReason: undefined,
+      void delivReq.run(
+        ({ signal }) => store.readDeliverable(dir, file, signal),
+        {
+          onSuccess: ({ bundle, attribution, scriptFile, scriptContent, verification }) => {
+            const stateMeta = store.getSnapshot().deliverables.find(d => d.dir === dir)
+            const attr = attribution ?? stateMeta
+            const nextAuthorLabel = attr?.authorLabel ?? tgt.authorLabel
+            const verifierLbl = attr?.verifierLabel
+            const receiptStale = attr?.receiptStale === true || stateMeta?.receiptStale === true
+            const nextVerifierLabels = verifierLbl != null && (verification?.trust === 'host-recomputed' || receiptStale)
+              ? [verifierLbl]
+              : undefined
+            const nextTarget: ReaderTarget = {
+              ...tgt,
+              ...(nextAuthorLabel !== undefined ? { authorLabel: nextAuthorLabel } : {}),
+              ...(nextVerifierLabels !== undefined ? { verifierLabels: nextVerifierLabels } : {}),
             }
-            : { target: tgt, scriptLines: [], sourceLines: [], error: msg, retryFile: file }))
-          return
-        }
-        if (err instanceof CabinetApiError && err.status === 404) setTargetCache(targetKey)
-        sourceReqRef.current += 1
-        setLive({ target: tgt, scriptLines: [], sourceLines: [], error: msg })
-      })
+            if (nextAuthorLabel !== undefined && nextAuthorLabel !== tgt.authorLabel) {
+              setTargetCache(targetKey, {
+                dir: nextTarget.dir,
+                title: nextTarget.title,
+                authorLabel: nextAuthorLabel,
+              })
+            }
+            // BUG-665: J9 reuses the reader tab and bumps navigation.revision; the same target can
+            // refresh with byte-identical content while the user has just selected a citation.
+            // Compute equality outside the state updater so StrictMode stays pure and `sourceReq.invalidate()`
+            // never fires `setLoading(false)` inside `setLive`'s updater.
+            const prevLive = liveRef.current
+            const sameSnapshot = prevLive.bundle !== undefined
+              && prevLive.target.dir === nextTarget.dir
+              && prevLive.bundle.dir === bundle.dir
+              && prevLive.bundle.primaryFile === bundle.primaryFile
+              && prevLive.bundle.primaryContent === bundle.primaryContent
+              && (prevLive.bundle.readmeContent ?? '') === (bundle.readmeContent ?? '')
+            // A changed snapshot invalidates any in-flight source read for the previous content;
+            // a byte-identical refresh must leave the pending source request alone (J9 recurrence).
+            if (!sameSnapshot) sourceReq.invalidate()
+            setLive(prev => ({
+              ...prev,
+              target: nextTarget,
+              bundle,
+              verificationHeader: verification?.header,
+              verificationRows: verification?.rows,
+              verificationTrust: verification?.trust,
+              verificationTrustReason: verification?.trustReason,
+              receiptStale,
+              scriptTitle: scriptFile,
+              scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [],
+              ...(sameSnapshot ? {} : {
+                sourceTitle: undefined,
+                sourceTruncated: undefined,
+                sourceLines: [],
+                activeFactId: undefined,
+              }),
+              retryFile: undefined,
+              error: undefined,
+            }))
+          },
+          onError: (err: unknown) => {
+            const msg = fmtErr(err, lang)
+            if (file != null && opts?.keepBundleOnError === true) {
+              setLive(prev => (prev.bundle != null && prev.bundle.dir === dir
+                ? {
+                  ...prev,
+                  error: msg,
+                  retryFile: file,
+                  verificationHeader: undefined,
+                  verificationRows: undefined,
+                  verificationTrust: undefined,
+                  verificationTrustReason: undefined,
+                }
+                : { target: tgt, scriptLines: [], sourceLines: [], error: msg, retryFile: file }))
+              return
+            }
+            if (err instanceof CabinetApiError && err.status === 404) setTargetCache(targetKey)
+            sourceReq.invalidate()
+            setLive({ target: tgt, scriptLines: [], sourceLines: [], error: msg })
+          },
+        },
+      )
     }
 
-    const latest = useLatest({ target, loadDeliverable })
+    const latest = useLatest({ target, loadDeliverable, delivInvalidate: delivReq.invalidate, sourceInvalidate: sourceReq.invalidate })
     const targetDir = target?.dir ?? ''
     // A target change or unmount drops pending citation reads. A same-target revision refresh
     // must keep one alive until the refresh either preserves or invalidates it by content.
-    useEffect(() => { sourceReqRef.current += 1 }, [targetDir])
+    useEffect(() => { latest.current.sourceInvalidate() }, [targetDir, latest])
     useEffect(() => {
       const tgt = latest.current.target
       if (tgt == null || tgt.dir === '') return undefined
@@ -180,10 +183,10 @@ export function createReaderTabBody(
       const currentFile = selectedFileRef.current?.dir === tgt.dir
         ? selectedFileRef.current.file
         : liveRef.current.bundle?.dir === tgt.dir ? liveRef.current.bundle.primaryFile : undefined
+      const { delivInvalidate } = latest.current
       latest.current.loadDeliverable(tgt.dir, tgt, currentFile)
-      return () => { delivReqRef.current += 1 }
+      return () => { delivInvalidate() }
     }, [targetDir, tab.navigation.revision, latest])
-    useEffect(() => () => { sourceReqRef.current += 1 }, [])
 
     if (target == null || target.dir === '') {
       return (
@@ -199,36 +202,38 @@ export function createReaderTabBody(
     }
 
     const loadSource = (citation: string, factId?: string): void => {
-      const reqId = ++sourceReqRef.current
-      void store.readSource(citation, target.dir).then((file) => {
-        if (sourceReqRef.current === reqId) {
-          setLive(prev => ({
-            ...prev,
-            ...(factId ? { activeFactId: factId } : {}),
-            sourceTitle: citation,
-            sourceTruncated: file.truncated,
-            sourceLines: buildSourceLines(file),
-          }))
-        }
-      }, (err: unknown) => {
-        if (sourceReqRef.current !== reqId) return
-        const m = fmtErr(err, lang)
-        const missing = err instanceof CabinetApiError && (err.errorCode === 'not_found' || err.status === 404)
-        setLive(prev => ({
-          ...prev,
-          ...(factId ? { activeFactId: factId } : {}),
-          sourceTitle: citation,
-          sourceTruncated: undefined,
-          sourceLines: [{ text: missing ? t(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`) : m }],
-        }))
-      })
+      void sourceReq.run(
+        ({ signal }) => store.readSource(citation, target.dir, signal),
+        {
+          onSuccess: (file) => {
+            setLive(prev => ({
+              ...prev,
+              ...(factId ? { activeFactId: factId } : {}),
+              sourceTitle: citation,
+              sourceTruncated: file.truncated,
+              sourceLines: buildSourceLines(file),
+            }))
+          },
+          onError: (err: unknown) => {
+            const m = fmtErr(err, lang)
+            const missing = err instanceof CabinetApiError && (err.errorCode === 'not_found' || err.status === 404)
+            setLive(prev => ({
+              ...prev,
+              ...(factId ? { activeFactId: factId } : {}),
+              sourceTitle: citation,
+              sourceTruncated: undefined,
+              sourceLines: [{ text: missing ? t(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`) : m }],
+            }))
+          },
+        },
+      )
     }
 
     const delivMeta = state.deliverables.find(d => d.dir === target.dir)
     const goldenActive = (state.growthTelemetry?.goldenDeliverables ?? []).some(g => g.dir === target.dir)
     const goldenSeatId = delivMeta?.authorSeatId ?? delivMeta?.contributorSeatIds?.[0]
     const toggleReaderGolden = (): void => {
-      lock(() => store.growthOp({
+      void readerGoldenFlight.run(target.dir, () => store.growthOp({
         action: 'toggle-golden',
         dir: target.dir,
         title: target.title,
@@ -263,7 +268,7 @@ export function createReaderTabBody(
             'ghost',
             goldenActive ? t('★ 已设为范例', '★ Golden benchmark') : t('☆ 设为范例', '☆ Mark golden'),
             toggleReaderGolden,
-            { 'data-testid': `dsha-reader-golden-${target.dir}`, disabled: busy },
+            { 'data-testid': `dsha-reader-golden-${target.dir}`, disabled: readerGoldenFlight.isPending(target.dir) },
           ),
         }}
         wide={sidebar.fullscreen}
@@ -286,7 +291,7 @@ export function createRightSidebarGuide(
 ): (props: { sessionId?: string; useTabInfo?: () => SidebarRightTabInfo }) => ReactElement {
   return function CabinetRightGuide({ sessionId, useTabInfo }) {
     const [lang, t] = useT()
-    const [goldenBusy, lockGolden] = useBusyLock()
+    const goldenFlight = useKeyedSingleFlight()
     const [showArchived, setShowArchived] = useState(false)
     const state = useCabinetState(store)
     const tabInfo = useTabInfo?.()
@@ -310,7 +315,7 @@ export function createRightSidebarGuide(
         testId: `dsha-guide-deliv-${entry.item.dir}`,
         goldenTestId: `dsha-guide-golden-${entry.item.dir}`,
         goldenActive: goldenDirs.has(entry.item.dir),
-        busy: goldenBusy,
+        busy: goldenFlight.isPending(entry.item.dir),
         disabled: activeSid == null,
         lang,
         onOpen: () => {
@@ -323,7 +328,7 @@ export function createRightSidebarGuide(
           }
         },
         onToggleGolden: (seatId) => {
-          lockGolden(() => store.growthOp({
+          void goldenFlight.run(entry.item.dir, () => store.growthOp({
             action: 'toggle-golden',
             dir: entry.item.dir,
             title: entry.item.title,
@@ -421,10 +426,10 @@ export function createRightSidebarGuide(
                     golden: {
                       active: goldenDirs.has(item.dir),
                       testId: `dsha-guide-golden-${item.dir}`,
-                      busy: goldenBusy,
+                      busy: goldenFlight.isPending(item.dir),
                       onToggle: () => {
                         const seatId = item.authorSeatId ?? item.contributorSeatIds?.[0]
-                        lockGolden(() => store.growthOp({
+                        void goldenFlight.run(item.dir, () => store.growthOp({
                           action: 'toggle-golden',
                           dir: item.dir,
                           title: item.title,

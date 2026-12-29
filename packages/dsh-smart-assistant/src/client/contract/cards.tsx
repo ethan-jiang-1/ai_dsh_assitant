@@ -254,12 +254,20 @@ export interface FileLoadMap {
   shas?: Readonly<Record<string, string>>
 }
 
-export const loadFilesStatus = (store: CabinetClientStore, keys: readonly string[]): Promise<FileLoadMap> =>
-  Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content, true, r.sha256] as const, () => [k, '', false, undefined] as const)))
+export const loadFilesStatus = (
+  store: CabinetClientStore,
+  keys: readonly string[],
+  signal?: AbortSignal,
+): Promise<FileLoadMap> =>
+  Promise.all(keys.map(k =>
+    store.readFile(k, signal).then(
+      (r): readonly [string, string, boolean, string | undefined] => [k, r.content, true, r.sha256],
+      (): readonly [string, string, boolean, string | undefined] => [k, '', false, undefined],
+    )))
     .then(rows => ({
       files: Object.fromEntries(rows.map(([k, v]) => [k, v])),
       ready: Object.fromEntries(rows.map(([k, , ok]) => [k, ok])),
-      shas: Object.fromEntries(rows.flatMap(([k, , ok, sha]) => (ok && sha != null ? [[k, sha] as const] : []))),
+      shas: Object.fromEntries(rows.flatMap(([k, , ok, sha]) => (ok && sha !== undefined ? [[k, sha] as const] : []))),
     }))
 
 export const loadFilesMap = (store: CabinetClientStore, keys: readonly string[]): Promise<Readonly<Record<string, string>>> =>
@@ -310,7 +318,7 @@ export function inboxDispatchLabel(state: Pick<CabinetStateSnapshot, 'routines' 
 export function notifyInboxDispatched(
   ctx: ClientContext,
   state: CabinetStateSnapshot,
-  res: { readonly seatId?: string; readonly sessionId?: string },
+  res: { readonly seatId?: string | undefined; readonly sessionId?: string | undefined },
   activeSid: string | undefined,
   lang: 'zh' | 'en',
 ): void {
