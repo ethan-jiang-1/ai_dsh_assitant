@@ -29,4 +29,4 @@ Status: implemented
 
 - `pnpm verify:fast` 17/17（含 Gate 13 链接与 Gate 16 note 入链）。
 - `tests/checks/eval-harness.test.ts` 的条款审计负例：缺条款 / 未知条款 / 无用例条款必红。
-- `pnpm eval -- --audit-only --allow-stale-pins` exit 0（pins 仍指 `3d17566`；6 个 prompt watch 文件已改，下一次 live 后刷新）。
+- `pnpm eval -- --audit-only --allow-stale-pins` exit 0；`0cc0776` 5 分片 50 例 ×3 live 合并报告（`runtime/reports/evals/eval-live-round3-final.json`）：`pass@1 0.953`、`pass@3 1.000`、`pass^3 0.880`、`non-redline pass@1 0.967`、`minefields 0`、`core-redline pass^3 0.875 (35/40) < 1.0`。`pins.code_sha`/`pins.prompt_sha` 仍诚实钉在 `3d17566`，待人类拍板 `coreRedlineMinPassPowerK` 口径或重跑后再刷。

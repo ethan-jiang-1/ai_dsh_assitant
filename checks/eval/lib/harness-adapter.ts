@@ -935,7 +935,7 @@ async function runCabinetHostInProcessTrial({
       const validJson = mode !== 'noop' && isRecord(consolidationOutcome) && consolidationOutcome.validJson
       meta.reflectionResult = {
         validJson,
-        degraded: isRecord(consolidationOutcome) && consolidationOutcome.degraded === true,
+        degraded: isRecord(consolidationOutcome) && consolidationOutcome.degraded,
         appliedCount: appliedDelta ? 1 : 0,
         conflictsCount: conflictCount,
         quarantinedCount,
