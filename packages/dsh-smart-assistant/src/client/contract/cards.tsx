@@ -22,7 +22,7 @@ import {
   safeOpenSession,
 } from './navigation'
 import {
-  NDiffBlock, NFileIcon, NIcon, NInlineEditor, NTag, cabBetween as between, cabCard as card, cabMuted as muted,
+  NFileIcon, NIcon, NInlineEditor, NTag, cabBetween as between, cabCard as card, cabMuted as muted,
   cabRow as row, cabStack as stack, cls, nTag, rdrBtn, saveBarUi, smBtn, tailSlots, tid, toastOk, toastWarn, useBusyLock,
 } from './primitives'
 import sharedStyles from './shared.module.css'
@@ -189,7 +189,7 @@ export function renderMatterPendingBlock(opts: {
                 aria-label={tr(`回复：${item.label}`, `Answer: ${item.label}`, lang)}
                 data-testid={`${testIdPrefix}-pending-input-${item.id}`}
                 value={val}
-                placeholder={tr('直接写下你的决定，留空按默认方案', 'Your call — leave blank to accept the recommendation', lang)}
+                placeholder={tr('写下决定，留空按默认方案', 'Your call (blank = default)', lang)}
                 onChange={(e) => { setAnswers(prev => ({ ...prev, [k]: e.target.value })) }}
               />
               {smBtn(
@@ -354,12 +354,14 @@ export function fmtRoutineTrigger(r: RoutineSpec, lang: 'zh' | 'en'): string {
 export function fmtRoutineReason(r: RoutineSpec, state: CabinetStateSnapshot, lang: 'zh' | 'en'): string {
   const trk = r.lastTrigger
   if (lang === 'zh') return trk?.reason ?? r.lastSummary ?? ''
-  const seatName = state.manifest.seats.find(s => s.id === r.seatId)?.displayName ?? 'Personal Assistant'
+  const primaryName = state.manifest.seats.find(s => s.primary === true)?.displayName ?? 'Primary Advisor'
+  const seatName = state.manifest.seats.find(s => s.id === r.seatId)?.displayName ?? primaryName
+  const trigLabel = fmtRoutineTrigger(r, 'en')
   const base = !trk ? '' : trk.kind === 'schedule'
-    ? `Schedule (${fmtRoutineTrigger(r, 'en')})`
+    ? `Schedule (${trigLabel})`
     : trk.kind === 'desk-inbox'
       ? `Inbox: ${(trk.files ?? ['new file']).slice(0, 3).join(', ')}`
-      : `Manual run (${fmtRoutineTrigger(r, 'en')})`
+      : r.trigger === 'manual' ? 'Manual run' : `Manual run (${trigLabel})`
   const st = r.lastStatus === 'running' ? 'running' : r.lastStatus === 'error' ? 'failed' : r.lastStatus === 'ok' ? 'done' : undefined
   return base ? (st ? `${base} · ${seatName} (${st})` : base) : (st ? `${seatName} (${st})` : '')
 }
@@ -762,12 +764,16 @@ export function CommitmentLedgerSection(props: {
             {restating?.id !== r.id ? (
               <span className={sharedStyles.memAct}>
                 {smBtn('ghost', t('改口径', 'Restate'), () => { setRestating({ id: r.id, text: r.text, original: r.text }) }, tid(`dsha-commit-edit-${r.id}`, { key: 'e', disabled: busy }))}
-                {smBtn('ghost', t('延期 1 天', '+1 day'), () => {
-                  runCommit(() => store.commitmentsOp({ action: 'postpone', id: r.id, days: 1 }), t('已延期一天', 'Postponed one day'))
-                }, tid(`dsha-commit-postpone-${r.id}`, { key: 'p', disabled: busy }))}
-                {smBtn('ghost', cancelCommitLabel(r.id), () => {
-                  cancelCommitment(r.id, t('已作废', 'Cancelled'))
-                }, tid(`dsha-commit-cancel-op-${r.id}`, { key: 'x', disabled: busy }))}
+                {r.status !== 'done'
+                  ? smBtn('ghost', t('延期 1 天', '+1 day'), () => {
+                    runCommit(() => store.commitmentsOp({ action: 'postpone', id: r.id, days: 1 }), t('已延期一天', 'Postponed one day'))
+                  }, tid(`dsha-commit-postpone-${r.id}`, { key: 'p', disabled: busy }))
+                  : null}
+                {r.status !== 'done'
+                  ? smBtn('ghost', cancelCommitLabel(r.id), () => {
+                    cancelCommitment(r.id, t('已作废', 'Cancelled'))
+                  }, tid(`dsha-commit-cancel-op-${r.id}`, { key: 'x', disabled: busy }))
+                  : null}
                 {r.sourceSessionId !== 'unknown' && ctx.uiWorkspace != null
                   ? smBtn('ghost', t('来源会话', 'From chat'), () => { openSessionAndClose(ctx, r.sourceSessionId) }, { key: 'src', title: readableSessionRef(state, r.sourceSessionId) })
                   : null}
@@ -835,7 +841,7 @@ export function renderDeliverableCard(
     .filter(Boolean)
     .join(' · ')
   const fileCard = (
-    <div key={golden ? 'card' : item.dir} className={sharedStyles.fileCard} data-dsha-file-card="1" data-testid={testId}>
+    <div key={golden ? 'card' : item.dir} className={cls(sharedStyles.fileCard, golden != null && sharedStyles.fileCardInGroup)} data-dsha-file-card="1" data-testid={testId}>
       <button
         type="button"
         className={sharedStyles.fileHit}
@@ -865,9 +871,9 @@ export function renderDeliverableCard(
   )
   if (golden == null) return fileCard
   return (
-    <div key={item.dir} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+    <div key={item.dir} className={sharedStyles.fileCardGroup}>
       {fileCard}
-      <div>
+      <div className={sharedStyles.fileCardFoot}>
         {smBtn(
           'ghost',
           golden.active ? tr('★ 已设为范例', '★ Golden benchmark', lang) : tr('☆ 设为范例', '☆ Mark golden', lang),
@@ -955,13 +961,30 @@ export function renderConflictDiffCard(c: MemoryConflict, opts: {
   const {
     testIdPrefix, busy, lang, armed = false, metaRow = null, hideDefaultUntrustedTag = false, keepLabel, acceptLabel, onAccept, onKeep,
   } = opts
+  const fileLbl = c.targetFile === 'USER.md'
+    ? tr('关于你', 'About You', lang)
+    : c.targetFile === 'shared/MEMORY.md'
+      ? tr('一起记得的事', 'Shared Context', lang)
+      : c.targetFile
   return (
     <div key={c.id} className={sharedStyles.viewItem} data-dsha-view-item="1" data-testid={`${testIdPrefix}-${c.id}`}>
       {metaRow}
-      {!hideDefaultUntrustedTag && c.untrusted
-        ? nTag('warning', tr('源自外部网页/不可信来源 · 需核对后再采纳', 'Untrusted web provenance — verify before accepting', lang))
-        : null}
-      <NDiffBlock path={c.targetFile} oldText={c.existingClaim} newText={c.proposedClaim} lang={lang} />
+      {row([
+        <span key="file">{nTag('quiet', fileLbl)}</span>,
+        !hideDefaultUntrustedTag && c.untrusted
+          ? <span key="ut">{nTag('warning', tr('源自外部网页/不可信来源 · 需核对后再采纳', 'Untrusted web provenance — verify before accepting', lang))}</span>
+          : null,
+      ])}
+      <div className={sharedStyles.cabDiff}>
+        <div className={sharedStyles.cabBox}>
+          <strong>{tr('现行约定', 'Current', lang)}</strong>
+          <div>{c.existingClaim}</div>
+        </div>
+        <div className={cls(sharedStyles.cabBox, sharedStyles.keep)}>
+          <strong>{tr('新提约定', 'Proposed', lang)}</strong>
+          <div>{c.proposedClaim}</div>
+        </div>
+      </div>
       {row([
         smBtn('outline', keepLabel ?? tr('保留原样', 'Keep current', lang), onKeep, tid(`${testIdPrefix}-keep-${c.id}`, { key: 'keep', disabled: busy, 'aria-label': tr(`${keepLabel ?? '保留原样'}：${c.existingClaim.slice(0, 40)}`, `${keepLabel ?? 'Keep current'}: ${c.existingClaim.slice(0, 40)}`, lang) })),
         smBtn(

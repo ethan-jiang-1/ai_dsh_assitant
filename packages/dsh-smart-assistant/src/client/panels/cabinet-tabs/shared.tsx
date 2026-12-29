@@ -14,6 +14,9 @@ export type Notice = { text: string; tone: 'ok' | 'warn' | 'err'; field?: 'displ
 export interface ConfirmDialogState {
   title: string
   desc: string
+  confirmLabel?: string
+  cancelLabel?: string
+  danger?: boolean
   onConfirm: () => void
 }
 
@@ -107,6 +110,7 @@ export const inp = (
     style?: CSSProperties
     disabled?: boolean
     'data-testid'?: string
+    id?: string
     'aria-label'?: string
     'aria-describedby'?: string
     'aria-invalid'?: boolean

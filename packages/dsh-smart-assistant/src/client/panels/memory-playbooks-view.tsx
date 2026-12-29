@@ -8,7 +8,7 @@ import { pluralEn } from '../contract/i18n'
 import { localizeSkill } from '../contract/i18n-labels'
 import {
   NInput, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, cls, nTag, onVal, saveBarUi, smBtn, tid, toastWarn,
+  cabRow as row, cabStack as stack, cls, nTag, onVal, saveBarUi, smBtn, tid, toastOk, toastWarn,
 } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
 import { emptyRow, sec, secHead, type EditSkillState, type HubSkillItem } from './memory-hub-helpers'
@@ -81,7 +81,20 @@ export function MemoryPlaybooksView(props: PlaybooksViewProps): ReactElement {
             value={exportMd}
             aria-label={t('打法导出包（部分脱敏，分享前请复核）', 'Playbook export (partial redaction; review before sharing)')}
           />,
-          smBtn('ghost', t('收起', 'Close'), onCloseExport, { key: 'cl' }),
+          row([
+            smBtn('primary', t('一键复制', 'Copy'), () => {
+              const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+              if (clip?.writeText == null) {
+                toastWarn(t('当前环境不支持自动复制，请手动全选复制。', 'Clipboard unavailable; please copy manually.'))
+                return
+              }
+              void clip.writeText(exportMd).then(
+                () => { toastOk(t('已复制导出内容', 'Copied export')) },
+                () => { toastWarn(t('复制失败，请手动复制。', 'Copy failed; please copy manually.')) },
+              )
+            }, mId('skills-export-copy', { key: 'cp' })),
+            smBtn('ghost', t('收起', 'Close'), onCloseExport, { key: 'cl' }),
+          ], { key: 'acts', className: sharedStyles.end }),
         ], mId('skills-export-box')) : null,
         editSkill != null ? card([
           <strong key="t">{t(`微调：${editSkill.title}`, `Edit: ${editSkill.title}`)}</strong>,
@@ -205,7 +218,13 @@ export function MemoryPlaybooksView(props: PlaybooksViewProps): ReactElement {
                 h.collectionTitle ? <span key="c">{nTag('outline', h.collectionTitle)}</span> : null,
                 h.sectionPath ? <span key="s">{nTag('quiet', h.sectionPath)}</span> : null,
               ])}
-              {muted(h.snippet)}
+              {muted(
+                h.snippet
+                  .split(/\r?\n/u)
+                  .map(line => line.replace(/^L\d+:\s?/u, '').trimEnd())
+                  .filter(line => line.trim() !== '')
+                  .join(' · '),
+              )}
             </div>
           )), { key: 'kbh', className: styles.mt6, 'data-testid': 'dsha-memhub-kb-hits' }) : null,
         ]),

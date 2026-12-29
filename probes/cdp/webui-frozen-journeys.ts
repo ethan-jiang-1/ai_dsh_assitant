@@ -440,6 +440,21 @@ try {
       return Boolean(m && typeof m.status === 'string' && m.status !== 'archived' && typeof m.sessionId === 'string' && m.sessionId.length > 0)
     `)
     journeyResults.push({ id: 'J1', title: 'Lobby -> cabinet_open_matter -> Matter view & session switch', ok: true, detail: `matter=${MATTER_TITLE}` })
+    // F-10 ratchet: composer dock must never leak native tok/s or cache-hit metrics after a reply
+    const perfLeak = await page.evaluate(`(() => {
+      const dock = document.querySelector('[data-composer-dock]');
+      const visibleText = [...(dock?.querySelectorAll('[data-composer-stat]') ?? [])]
+        .filter(el => {
+          const s = getComputedStyle(el);
+          return s.display !== 'none' && s.visibility !== 'hidden' && el.getBoundingClientRect().width > 0;
+        })
+        .map(el => (el.textContent || '').trim())
+        .filter(Boolean);
+      return visibleText;
+    })()`)
+    if (Array.isArray(perfLeak) && perfLeak.length > 0) {
+      throw new Error(`F-10 regression: composer dock leaked visible performance meters: ${perfLeak.join(' | ')}`)
+    }
   }
 
   // Return to Primary Lobby before opening deliverables inspect

@@ -57,6 +57,7 @@ interface ListedDeliverable extends CabinetDeliverableAttribution {
   readonly dir: string
   readonly title: string
   readonly files: readonly string[]
+  readonly defaultFile?: string
   readonly updatedAt: string
   readonly verified: boolean
   readonly verificationTrust?: VerificationTrust
@@ -169,6 +170,41 @@ function readFullBundleText(deskDir: string, dir: string, fileName: string, fall
   return full.ok ? full.content : fallback
 }
 
+const APPENDIX_NAME_RE = /^(?:\d+[-_])?(?:appendix|notes?|supplement|annex)(?:\b|[-_.])/iu
+
+function resolveDefaultDeliverableFile(
+  dataDir: string,
+  deskDir: string,
+  dirRel: string,
+  bundle: Extract<ReturnType<typeof readDeliverableBundle>, { readonly ok: true }>,
+  fullPrimaryText: string,
+  fullReadmeContent: string | undefined,
+): string {
+  const receiptFile = readHostVerificationReceiptMeta(dataDir, dirRel)?.fileName
+  if (receiptFile !== undefined && bundle.files.includes(receiptFile)) {
+    return receiptFile
+  }
+  const mdTrust = (fileName: string, text: string | undefined): VerificationTrust | undefined => {
+    if (text === undefined) return undefined
+    return parseDeliverableVerification(dataDir, deskDir, dirRel, bundle.files, text, undefined, fileName)?.trust
+  }
+  if (mdTrust(bundle.primaryFile, fullPrimaryText) === 'host-recomputed') {
+    return bundle.primaryFile
+  }
+  if (bundle.files.includes('README.md') && bundle.primaryFile !== 'README.md') {
+    if (mdTrust('README.md', fullReadmeContent) === 'host-recomputed') return 'README.md'
+  }
+  for (const candidate of bundle.files) {
+    if (candidate === bundle.primaryFile || candidate === 'README.md' || !candidate.toLowerCase().endsWith('.md')) continue
+    const candText = readFullBundleText(deskDir, dirRel, candidate, '')
+    if (candText !== '' && mdTrust(candidate, candText) === 'host-recomputed') return candidate
+  }
+  if (bundle.files.includes('README.md') && bundle.primaryFile !== 'README.md' && APPENDIX_NAME_RE.test(bundle.primaryFile)) {
+    return 'README.md'
+  }
+  return bundle.primaryFile
+}
+
 export function listDeliverableBundles(
   dataDir: string,
   deskDir: string,
@@ -223,13 +259,21 @@ export function listDeliverableBundles(
         items.push({ ...cached.item, mtimeMs })
         continue
       }
-      const bundle = readDeliverableBundle(deskDir, dirRel)
+      let bundle = readDeliverableBundle(deskDir, dirRel)
       if (!bundle.ok) continue
-      const heading = /^#\s+(.+)$/mu.exec(bundle.primaryContent)?.[1]?.trim()
-      const fullPrimaryText = readFullBundleText(deskDir, dirRel, bundle.primaryFile, bundle.primaryContent || bundle.readmeContent || '')
+      let fullPrimaryText = readFullBundleText(deskDir, dirRel, bundle.primaryFile, bundle.primaryContent || bundle.readmeContent || '')
       const fullReadmeContent = bundle.readmeContent === undefined
         ? undefined
         : readFullBundleText(deskDir, dirRel, 'README.md', bundle.readmeContent)
+      const preferredFile = resolveDefaultDeliverableFile(dataDir, deskDir, dirRel, bundle, fullPrimaryText, fullReadmeContent)
+      if (preferredFile !== bundle.primaryFile) {
+        const reloaded = readDeliverableBundle(deskDir, dirRel, preferredFile)
+        if (reloaded.ok) {
+          bundle = reloaded
+          fullPrimaryText = readFullBundleText(deskDir, dirRel, bundle.primaryFile, bundle.primaryContent || bundle.readmeContent || '')
+        }
+      }
+      const heading = /^#\s+(.+)$/mu.exec(bundle.primaryContent)?.[1]?.trim()
       // Bundle list view represents the bundle as a whole (do not filter out a README.md receipt when
       // another markdown appendix sits alphabetically ahead of it).
       const verify = parseDeliverableVerification(
@@ -245,6 +289,7 @@ export function listDeliverableBundles(
         dir: dirRel,
         title: heading ?? entry.name,
         files: bundle.files,
+        defaultFile: preferredFile,
         updatedAt: new Date(mtimeMs).toISOString(),
         verified: verify?.trust === 'host-recomputed',
         ...(verify !== undefined ? { verificationTrust: verify.trust } : {}),
@@ -480,11 +525,6 @@ export function handleDeliverable(
   const bundle = readDeliverableBundle(host.deskDir, dir, reqFile)
   if (!bundle.ok) return typedJsonRes<DeliverableGetResponse>(bundle, 404)
   const canonicalDir = bundle.dir
-  // `readDeliverableBundle` falls back to its chosen `primaryFile` when `reqFile` is unlisted or
-  // unnormalized; always align receipt/attribution parity with the file actually returned.
-  const activeFileName = bundle.primaryFile
-  const scriptFile = bundle.files.find(f => /\.(?:mjs|js|ts|py|sh)$/iu.test(f))
-  const scriptView = scriptFile === undefined ? undefined : readDeliverableFile(host.deskDir, canonicalDir, scriptFile)
   const fullPrimaryText = readFullBundleText(
     host.deskDir,
     canonicalDir,
@@ -494,6 +534,11 @@ export function handleDeliverable(
   const fullReadmeContent = bundle.readmeContent === undefined
     ? undefined
     : readFullBundleText(host.deskDir, canonicalDir, 'README.md', bundle.readmeContent)
+  // `readDeliverableBundle` falls back to its chosen `primaryFile` when `reqFile` is unlisted or
+  // unnormalized; always align receipt/attribution parity with the file actually returned.
+  const activeFileName = bundle.primaryFile
+  const scriptFile = bundle.files.find(f => /\.(?:mjs|js|ts|py|sh)$/iu.test(f))
+  const scriptView = scriptFile === undefined ? undefined : readDeliverableFile(host.deskDir, canonicalDir, scriptFile)
   // BUG-909 / BUG-1114: the active file is reqFile when explicitly selected, otherwise the
   // bundle's actual primaryFile. Receipt parity must see the file whose text is being shown.
   const verification = parseDeliverableVerification(

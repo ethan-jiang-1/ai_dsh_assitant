@@ -87,22 +87,22 @@ export function SeatsGallery({
     const hasRunEng = activeEngs.some(e => e.status === 'running')
     const statusNode = seat.disabled ? nTag('quiet', t('已停用', 'Off'))
       : (directWaiting || hasWaitEng)
-        ? nTag('warning', row([<NStateDot key="d" state="warning" size={7} />, t('待你确认', 'Needs review')], { className: styles.g4 }))
+        ? nTag('warning', row([<NStateDot key="d" state="warning" size={7} />, t('待你确认', 'Needs review')], { className: styles.statusRow }))
         : (isRun || hasRunEng)
           ? nTag('info', row([
             <NStateDot key="d" state="ongoing" size={11} />,
             <NTextShimmer key="s" active={true}>{t('执行中', 'Running')}</NTextShimmer>,
-          ], { className: styles.g4 }))
+          ], { className: styles.statusRow }))
           : activeEngs.length > 0 ? nTag('success', row([
             <NStateDot key="d" state="done" size={7} />,
             t(`在办 ${activeEngs.length} 件事`, pluralEn(activeEngs.length, 'active matter', 'active matters')),
-          ], { className: styles.g4 }))
+          ], { className: styles.statusRow }))
             : nTag(
               (isPri || !isBlank) ? 'success' : 'neutral',
               row([
                 <NStateDot key="d" state={isPri || !isBlank ? 'done' : 'idle'} size={7} />,
                 isPri ? t('主入口', 'Primary') : isBlank ? t('按需唤醒', 'Standby') : t('就绪', 'Ready'),
-              ], { className: styles.g4 }),
+              ], { className: styles.statusRow }),
             )
     const menuItems = [
       ...(!seat.disabled && seat.currentSessionId
@@ -123,6 +123,8 @@ export function SeatsGallery({
             '将归档当前会话并迁移日程到新会话；旧篇章可在原生已归档列表中找回。',
             'The current session will be archived and schedules moved to a new one; the old chapter stays recoverable in the native archived list.',
           ),
+          cancelLabel: t('取消', 'Cancel'),
+          confirmLabel: t('开启新篇章', 'Start new chapter'),
           onConfirm: () => {
             setConfirmDlg(undefined)
             runAction(store.mutateSeat({ action: 'rotate', seatId: seat.id }), t('已开启新篇章。', 'Rotated.'))
@@ -155,6 +157,9 @@ export function SeatsGallery({
               '停用后它不再接新派单；进行中的任务需先完成。已有会话与档案保留，可随时重新启用。',
               'It stops taking new dispatches once idle; finish in-flight tasks first. Existing sessions and files are kept and it can be re-enabled.',
             ),
+          cancelLabel: t('取消', 'Cancel'),
+          confirmLabel: seat.disabled ? t('启用席位', 'Enable seat') : t('停用席位', 'Disable seat'),
+          danger: !seat.disabled,
           onConfirm: () => {
             setConfirmDlg(undefined)
             runAction(store.mutateSeat({ action: 'toggle-disabled', seatId: seat.id }), t('状态已更新。', 'Updated.'))
@@ -177,9 +182,9 @@ export function SeatsGallery({
             {seatBadge(seat.badge, seat.displayName)}
           </span>,
           <strong key="ttl" className={styles.seatTtl}>{seat.displayName}</strong>,
-          <span key="st">{statusNode}</span>,
+          <span key="st" className={styles.statusKeep}>{statusNode}</span>,
         ], { key: 'l', className: styles.nowrap1 }),
-        <span key="r">
+        <span key="r" className={styles.sealKeep}>
           {nTag(seat.preset === 'cabinet-sealed' ? 'success' : seat.preset === 'cabinet-external' ? 'warning' : 'outline', sealText(seat))}
         </span>,
       ], { key: 'top', className: styles.aiStart }),

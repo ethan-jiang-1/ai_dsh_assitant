@@ -126,6 +126,7 @@ const TOOL_NAME_MAP: Readonly<Record<string, LocalizedPair>> = {
   web_fetch: { zh: '读取网页', en: 'Fetch webpage' },
   read: { zh: '读取文件', en: 'Read file' },
   write: { zh: '写入文件', en: 'Write file' },
+  fs_write: { zh: '写入文件', en: 'Write file' },
   edit: { zh: '修改文件', en: 'Edit file' },
   apply_patch: { zh: '批量修改', en: 'Patch file' },
   glob: { zh: '查找文件', en: 'Find files' },
@@ -246,6 +247,63 @@ export function localizeAuditDetail(detail: string, lang: ProductLang): string {
   const continued = /^Continued\s+"([^"]+)"/iu.exec(raw)
   if (continued !== null) return `已续办任务「${continued[1]}」。`
   if (/^maxConsecutiveWakes=/iu.test(raw)) return '已达到单轮连续唤醒上限，暂缓继续派发。'
+  const autoMulti = /^Auto-approved multi-root\s+(.+?)\s+within authorized read-write directory\.?$/iu.exec(raw)
+  if (autoMulti !== null) return `已自动放行受授权读写目录内的 ${localizeToolName(autoMulti[1] ?? '', 'zh')} 操作。`
+  const appliedOp = /^Applied\s+(\S+)\s+on\s+(.+)$/iu.exec(raw)
+  if (appliedOp !== null) return `已在 ${appliedOp[2]} 执行 ${appliedOp[1]}。`
+  const revertedOp = /^Reverted\s+(\S+)\s+on\s+(.+)$/iu.exec(raw)
+  if (revertedOp !== null) return `已回滚 ${revertedOp[2]} 上的变更（${revertedOp[1]}）。`
+  const resolvedKeep = /^Principal resolved\s+(\S+)\s+by keeping current disk content\.?$/iu.exec(raw)
+  if (resolvedKeep !== null) return `已确认保留磁盘现有内容（${resolvedKeep[1]}）。`
+  const resolvedRev = /^Principal resolved\s+(\S+)\s+by force-reverting to the pre-edit snapshot\.?$/iu.exec(raw)
+  if (resolvedRev !== null) return `已强制回滚至修改前快照（${resolvedRev[1]}）。`
+  const resolvedReapply = /^Principal resolved\s+(\S+)\s+by reapplying intended memory change\.?$/iu.exec(raw)
+  if (resolvedReapply !== null) return `已重新应用预期记忆变更（${resolvedReapply[1]}）。`
+  const crashUntouched = /^Crash recovery verified\s+(\S+)\s+untouched/iu.exec(raw)
+  if (crashUntouched !== null) return `崩溃恢复核验 ${crashUntouched[1]} 未被修改，已标记回滚。`
+  const crashFinal = /^Crash recovery verified\s+(\S+)\s+matched afterHash/iu.exec(raw)
+  if (crashFinal !== null) return `崩溃恢复核验 ${crashFinal[1]} 已匹配目标版本，已定稿提交。`
+  const crashEsc = /^Crash recovery found\s+(\S+)\s+matched neither/iu.exec(raw)
+  if (crashEsc !== null) return `崩溃恢复发现 ${crashEsc[1]} 已被外部改写，已升级为待人工核对。`
+  const unableRead = /^Unable to read\s+(\S+)\s+during boot recovery:\s*(.+)$/iu.exec(raw)
+  if (unableRead !== null) return `启动恢复期间无法读取 ${unableRead[1]}：${unableRead[2]}`
+  const dismissedRun = /^Dismissed\s+(\d+)\s+pending optional suggestion\(s\)\s+from run\s+(\S+)/iu.exec(raw)
+  if (dismissedRun !== null) return `已忽略本轮（${dismissedRun[2]}）的 ${dismissedRun[1]} 条可选建议（90 天内不再提示）。`
+  const dreamStart = /^Started DREAM\s*\(([^,]+),\s*reason=([^)]+)\)\.?$/iu.exec(raw)
+  if (dreamStart !== null) return `已启动后台整理（${localizeDreamTrigger(dreamStart[1] ?? '', 'zh')}，原因：${dreamStart[2]}）。`
+  if (/^Resumed interrupted DREAM run/iu.test(raw)) return '已从暂存计划续跑上次中断的后台整理。'
+  if (/^Cancelled queued\/active DREAM run\.?$/iu.test(raw)) return '已取消排队中或进行中的后台整理。'
+  const dreamDoneRe = new RegExp(
+    '^DREAM\\s+(\\S+)\\s+\\(degraded=([^,]+),\\s*autoClean=(\\d+),\\s*'
+    + 'memoryOps=(\\d+),\\s*growthOps=(\\d+),\\s*conflicts=(\\d+)\\)\\.?$',
+    'iu',
+  )
+  const dreamDone = dreamDoneRe.exec(raw)
+  if (dreamDone !== null) {
+    const mode = dreamDone[2] === 'true' ? '基础模式' : '完整模式'
+    return `后台整理完成（${mode}，精简 ${dreamDone[3]} · 记忆 ${dreamDone[4]} · 能力 ${dreamDone[5]} · 冲突 ${dreamDone[6]}）。`
+  }
+  const dreamErr = /^DREAM\s+(\S+)\s+\(([^)]+)\):\s*(.+)$/iu.exec(raw)
+  if (dreamErr !== null) return `后台整理${dreamErr[1] === 'failed' ? '失败' : dreamErr[1]}（${dreamErr[2]}）：${dreamErr[3]}`
+  const hostRecomp = /^Host recomputed\s+(\d+)\s+arithmetic(?:\s+checks?)?\.?$/iu.exec(raw)
+  if (hostRecomp !== null) return `系统已完成 ${hostRecomp[1]} 项算术复算。`
+  const roExtWrite = /^Read-only external seat(?:\s+attempted write to\s+(.+))?\.?$/iu.exec(raw)
+  if (roExtWrite !== null) {
+    return roExtWrite[1] ? `已拦截只读外联席位越权写入：${roExtWrite[1]}` : '已拦截只读外联席位越权写入。'
+  }
+  const blockedExt = /^Blocked external access(?:\s+to\s+(.+))?\.?$/iu.exec(raw)
+  if (blockedExt !== null) {
+    return blockedExt[1] ? `已拦截外联越权访问：${blockedExt[1]}` : '已拦截外联越权访问。'
+  }
+  const detOffline = /^Deterministic offline(?:\s+(.+))?\.?$/iu.exec(raw)
+  if (detOffline !== null) {
+    const rest = (detOffline[1] ?? '').trim()
+    return rest === '' || !/[A-Za-z]/u.test(rest)
+      ? '已执行离线确定性核算。'
+      : `已执行离线确定性核算（${rest}）。`
+  }
+  if (/^from=(.+)$/iu.test(raw)) return `会话轮转自 ${raw.slice(5)}。`
+  if (raw === 'fresh') return '新建初始会话。'
   if (CJK_RE.test(raw)) {
     return raw
       .replaceAll('Lite-IFC', '安全隔离')
@@ -306,9 +364,14 @@ const REVIEW_TRIGGER_ZH: Readonly<Record<string, string>> = {
   daily: '每日', 'half-yearly': '每半年', biannual: '每半年', never: '不再复审', 'on-demand': '按需复审',
 }
 
+const REVIEW_TRIGGER_EN: Readonly<Record<string, string>> = {
+  quarter: 'Quarterly', quarterly: 'Quarterly', monthly: 'Monthly', weekly: 'Weekly', yearly: 'Yearly', annual: 'Annual',
+  daily: 'Daily', 'half-yearly': 'Half-yearly', biannual: 'Biannual', never: 'Never', 'on-demand': 'On demand',
+}
+
 /** Localize a free-text `reviewTrigger` for display (BUG-756). */
 export function localizeReviewTrigger(raw: string, lang: ProductLang): string {
-  if (lang === 'en') return raw
+  if (lang === 'en') return REVIEW_TRIGGER_EN[raw.trim().toLowerCase()] ?? raw
   if (CJK_RE.test(raw)) return raw
   const hit = REVIEW_TRIGGER_ZH[raw.trim().toLowerCase()]
   // BUG-775: reviewTrigger is free text (core/types.ts) — unknown values stay verbatim

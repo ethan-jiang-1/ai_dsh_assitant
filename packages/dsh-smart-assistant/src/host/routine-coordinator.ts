@@ -103,7 +103,7 @@ export class RoutineCoordinator {
   private queuedRoutineSync: Promise<ReadonlyMap<string, string>> | undefined
   private readonly pendingRoutineRunsBySession = new Map<
     string,
-    Array<{ readonly runId: string; readonly routineId: string; readonly matchPrefix: string }>
+    Array<{ readonly runId: string; readonly routineId: string; readonly matchPrefix: string; readonly legacyMatchPrefix?: string }>
   >()
   private readonly currentRoutineRunsBySession = new Map<
     string,
@@ -132,7 +132,8 @@ export class RoutineCoordinator {
   onUserMessage(sessionId: string, msgText: string, sourceKind?: string): void {
     const pendingRuns = this.pendingRoutineRunsBySession.get(sessionId)
     if (pendingRuns !== undefined && pendingRuns.length > 0) {
-      const matchIdx = pendingRuns.findIndex(r => msgText.startsWith(r.matchPrefix))
+      const matchIdx = pendingRuns.findIndex(r =>
+        msgText.startsWith(r.matchPrefix) || (r.legacyMatchPrefix !== undefined && msgText.startsWith(r.legacyMatchPrefix)))
       if (matchIdx !== -1) {
         const [matchedRun] = pendingRuns.splice(matchIdx, 1)
         if (pendingRuns.length === 0) this.pendingRoutineRunsBySession.delete(sessionId)
@@ -632,22 +633,17 @@ export class RoutineCoordinator {
     })
   }
 
-  /** P4: Create a new declarative routine (validated by `parseRoutineSpec`) and sync schedules if enabled. */
-  async createRoutine(raw: unknown): Promise<RoutineSpec> {
+  private validateRoutineSpec(raw: unknown, invalidMsg: string): RoutineSpec {
     const host = this.ctx.cabinetHost
     const parsed = parseRoutineSpec(raw)
-    if (parsed === undefined) {
-      throw new CabinetDomainError('INVALID', 400, 'Invalid routine specification (id, title, trigger, and prompt are required).')
-    }
+    if (parsed === undefined) throw new CabinetDomainError('INVALID', 400, invalidMsg)
     const spec = normalizeRoutineSchedule(parsed)
-    // BUG-861: a schedule-trigger routine whose schedule failed validation (e.g. a DSH-rejected
-    // time zone or cron) must be refused before saving rather than saved-then-rolled-back 422.
+    // BUG-861: reject invalid schedules (e.g. DSH-rejected time zone or cron) before saving
+    // rather than saving then rolling back with 422.
     if (spec.trigger === 'schedule' && spec.schedule === undefined) {
       throw new CabinetDomainError('INVALID', 400, 'Invalid routine schedule: check time, timeZone, and cron expression.')
     }
     if (spec.trigger === 'schedule' && spec.schedule?.kind === 'cron') {
-      // The character-class regex cannot check numeric bounds (hour 99, weekday 8, */0 …): let
-      // DSH's canonicalizer reject those here so create returns 400 before any save.
       try {
         canonicalizeCronExpression(spec.schedule.expression)
       } catch (error) {
@@ -657,6 +653,16 @@ export class RoutineCoordinator {
     if (spec.seatId !== undefined && host.getSeatById(spec.seatId) === undefined) {
       throw new CabinetDomainError('NOT_FOUND', 404, `Unknown seatId: ${spec.seatId}`)
     }
+    return spec
+  }
+
+  /** P4: Create a new declarative routine (validated by `parseRoutineSpec`) and sync schedules if enabled. */
+  async createRoutine(raw: unknown): Promise<RoutineSpec> {
+    const host = this.ctx.cabinetHost
+    const spec = this.validateRoutineSpec(
+      raw,
+      'Invalid routine specification (id, title, trigger, and prompt are required).',
+    )
     const persistNewRoutine = (): Promise<void> => host.writeQueue.run('routines:all', () => {
       const list = this.loadRoutinesOrThrow()
       if (list.some(r => r.id === spec.id)) {
@@ -685,6 +691,104 @@ export class RoutineCoordinator {
         await host.writeQueue.run('routines:all', () => {
           saveRoutines(host.dataDir, this.loadRoutinesOrThrow().filter(r => r.id !== spec.id))
         })
+        throw new CabinetDomainError('INVALID', 422, `无法同步例程「${spec.title}」到底层定时服务：${reason}`)
+      }
+      return persisted ?? spec
+    })
+  }
+
+  /** Update an existing routine's declarative fields while preserving runtime state and syncing native schedules. */
+  async updateRoutine(id: string, raw: unknown): Promise<RoutineSpec> {
+    const host = this.ctx.cabinetHost
+    const patch = (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) ? raw as Record<string, unknown> : {}
+    const formatScheduleLabel = (sched: RoutineSpec['schedule']): string | undefined => {
+      if (sched === undefined) return undefined
+      if (sched.kind === 'cron') return `Cron ${sched.expression}`
+      const hhmm = sched.time.slice(0, 5)
+      if (sched.kind === 'daily') return `每天 ${hhmm}`
+      const dayNames = ['一', '二', '三', '四', '五', '六', '日']
+      const days = [...sched.weekdays].sort((a, b) => a - b).map(d => dayNames[d - 1] ?? String(d)).join('、')
+      return `每周${days} ${hhmm}`
+    }
+    return host.writeQueue.run('routines:sync', async () => {
+      const { prev, spec } = await host.writeQueue.run('routines:all', () => {
+        const list = this.loadRoutinesOrThrow()
+        const old = list.find(r => r.id === id)
+        if (old === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Routine not found: ${id}`)
+        const seatSpecified = Object.hasOwn(patch, 'seatId')
+        const nextSeatRaw = seatSpecified ? patch.seatId : old.seatId
+        const nextSeatId = typeof nextSeatRaw === 'string' && nextSeatRaw.trim() !== '' ? nextSeatRaw.trim() : undefined
+        const nextTrigger = Object.hasOwn(patch, 'trigger') ? patch.trigger : old.trigger
+        if (Object.hasOwn(patch, 'schedule') && patch.schedule !== undefined && nextTrigger !== 'schedule') {
+          this.validateRoutineSpec(
+            { id: old.id, title: old.title, trigger: 'schedule', schedule: patch.schedule, prompt: old.prompt },
+            'Invalid routine schedule: check time, timeZone, and cron expression.',
+          )
+        }
+        const scheduleChanged = nextTrigger === 'schedule' && Object.hasOwn(patch, 'schedule')
+        const nextScheduleRaw = nextTrigger === 'schedule'
+          ? (Object.hasOwn(patch, 'schedule') ? patch.schedule : old.schedule)
+          : undefined
+        const hasExplicitLabel = Object.hasOwn(patch, 'triggerLabel')
+          && typeof patch.triggerLabel === 'string'
+          && patch.triggerLabel.trim() !== ''
+        const candidate = {
+          id: old.id,
+          title: Object.hasOwn(patch, 'title') ? patch.title : old.title,
+          ...(Object.hasOwn(patch, 'description')
+            ? (typeof patch.description === 'string' && patch.description.trim() !== '' ? { description: patch.description } : {})
+            : (old.description !== undefined ? { description: old.description } : {})),
+          trigger: nextTrigger,
+          ...(hasExplicitLabel
+            ? { triggerLabel: patch.triggerLabel }
+            : (!scheduleChanged && old.triggerLabel !== '' && nextTrigger === old.trigger ? { triggerLabel: old.triggerLabel } : {})),
+          ...(nextTrigger === 'schedule' ? { schedule: nextScheduleRaw } : {}),
+          ...(nextSeatId !== undefined ? { seatId: nextSeatId } : {}),
+          prompt: Object.hasOwn(patch, 'prompt') ? patch.prompt : old.prompt,
+          enabled: typeof patch.enabled === 'boolean' ? patch.enabled : old.enabled,
+          ...(old.scheduleId !== undefined && nextTrigger === 'schedule' ? { scheduleId: old.scheduleId } : {}),
+          ...(old.lastRunAt !== undefined ? { lastRunAt: old.lastRunAt } : {}),
+          ...(old.lastStatus !== undefined ? { lastStatus: old.lastStatus } : {}),
+          ...(old.lastSummary !== undefined ? { lastSummary: old.lastSummary } : {}),
+          ...(old.sourceSessionId !== undefined ? { sourceSessionId: old.sourceSessionId } : {}),
+          ...(old.sourceQuote !== undefined ? { sourceQuote: old.sourceQuote } : {}),
+          ...(old.lastTrigger !== undefined ? { lastTrigger: old.lastTrigger } : {}),
+        }
+        const validated = this.validateRoutineSpec(
+          candidate,
+          'Invalid routine update (title, trigger, schedule, and prompt must be valid).',
+        )
+        const derivedLabel = !hasExplicitLabel && scheduleChanged && validated.trigger === 'schedule'
+          ? formatScheduleLabel(validated.schedule)
+          : undefined
+        const nextSpec: RoutineSpec = derivedLabel !== undefined ? { ...validated, triggerLabel: derivedLabel } : validated
+        if (nextSpec.enabled && nextSpec.seatId !== undefined && host.getSeatById(nextSpec.seatId)?.disabled === true) {
+          throw new CabinetDomainError('INVALID', 422, `无法为已停用的席位启用例程「${nextSpec.title}」。`)
+        }
+        saveRoutines(host.dataDir, list.map(r => (r.id === id ? nextSpec : r)))
+        return { prev: old, spec: nextSpec }
+      })
+      const rollback = async (): Promise<void> => {
+        await host.writeQueue.run('routines:all', () => {
+          saveRoutines(host.dataDir, this.loadRoutinesOrThrow().map(r => (r.id === id ? prev : r)))
+        })
+        try {
+          await this.runSyncRoutineSchedulesLocked()
+        } catch {
+          // Best-effort re-sync after restoring routines.json
+        }
+      }
+      let errors: ReadonlyMap<string, string>
+      try {
+        errors = await this.runSyncRoutineSchedulesLocked()
+      } catch (err) {
+        await rollback()
+        throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
+      }
+      const persisted = this.loadRoutinesOrThrow().find(r => r.id === id)
+      if (errors.has(id) || (spec.enabled && spec.trigger === 'schedule' && persisted?.scheduleId === undefined)) {
+        const reason = errors.get(id) ?? 'Failed to update routine in native ScheduleService.'
+        await rollback()
         throw new CabinetDomainError('INVALID', 422, `无法同步例程「${spec.title}」到底层定时服务：${reason}`)
       }
       return persisted ?? spec
@@ -795,7 +899,8 @@ export class RoutineCoordinator {
       throw new Error(`Could not resolve target seat session (${targetSeat.id}): ${String((resolved.error as { message?: string }).message ?? resolved.error)}`)
     }
 
-    const matchPrefix = `[Routine: ${routine.title}]`
+    const matchPrefix = `[例行事务：${routine.title}]`
+    const legacyMatchPrefix = `[Routine: ${routine.title}]`
     const promptLines = [
       matchPrefix,
       routine.prompt,
@@ -817,7 +922,7 @@ export class RoutineCoordinator {
 
     const runId = randomUUID().slice(0, 8)
     const pendingRuns = this.pendingRoutineRunsBySession.get(targetSid) ?? []
-    pendingRuns.push({ runId, routineId: routine.id, matchPrefix })
+    pendingRuns.push({ runId, routineId: routine.id, matchPrefix, legacyMatchPrefix })
     this.pendingRoutineRunsBySession.set(targetSid, pendingRuns)
     try {
       resolved.agent.followup(createUserMessage({

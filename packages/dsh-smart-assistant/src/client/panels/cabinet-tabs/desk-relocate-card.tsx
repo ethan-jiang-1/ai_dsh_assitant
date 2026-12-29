@@ -64,12 +64,23 @@ export function DeskRelocateCard({
         {t('高级设置、席位人设与安全审计', 'Advanced: Desk relocation, personas & audit')}
       </summary>
       {row(subTabBtns, { className: styles.mt10 })}
+      <div className={styles.mt10}>
+        <label htmlFor="dsha-desk-input" className={styles.cabLbl}>
+          {t('当前工作台文件根', 'Desk workspace root')}
+        </label>
+        <div className={sharedStyles.viewMuted}>
+          {t(
+            '迁移将复制文件并切换全部席位到新目录与新会话，原目录会完整保留。',
+            'Relocation copies desk files and rotates every seat to the new directory; the old desk stays intact.',
+          )}
+        </div>
+      </div>
       {row([
         inp(deskInput, setDeskInput, tid('dsha-desk-input', {
           key: 'desk',
+          id: 'dsha-desk-input',
           className: cls(sharedStyles.cabIn, styles.inDesk),
           disabled: isRelocating,
-          'aria-label': t('工作台目录', 'Desk directory'),
           placeholder: t('工作台绝对路径，支持 ~/', 'Absolute desk path, ~/ supported'),
         })),
         btn(

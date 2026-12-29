@@ -332,7 +332,7 @@ export function createCabinetPanel(
       <div>
         <h1 tabIndex={-1}>{t('我的幕僚', 'My Team')}</h1>
         <p className={primStyles.pageSub}>
-          {t('主理人统筹全局，专业幕僚按物理三档独立隔离并支持单独对话。', 'Chief of Staff coordinates; isolated specialists run in sealed or external tiers.')}
+          {t('主理人统筹全局，专业幕僚按物理三档独立隔离并支持单独对话', 'Chief of Staff coordinates; isolated specialists run in sealed or external tiers')}
           {state.manifest.activePack ? <span data-testid="dsha-active-pack">{` · ${t('已启用蓝图', 'Pack active')}`}</span> : null}
           {state.packageVersion ? <span data-testid="dsha-cabinet-version">{` · v${state.packageVersion}`}</span> : null}
         </p>
@@ -474,8 +474,13 @@ export function createCabinetPanel(
           closeLabel={t('关闭', 'Close')}
           onClose={() => { setConfirmDlg(undefined) }}
           footer={row([
-            btn('outline', t('继续编辑', 'Keep editing'), () => { setConfirmDlg(undefined) }, { key: 'k' }),
-            btn('primary', t('放弃修改', 'Discard'), () => confirmDlg?.onConfirm(), { key: 'd' }),
+            btn('outline', confirmDlg?.cancelLabel ?? t('继续编辑', 'Keep editing'), () => { setConfirmDlg(undefined) }, tid('dsha-cab-confirm-cancel', { key: 'k' })),
+            btn(
+              'primary',
+              confirmDlg?.confirmLabel ?? t('放弃修改', 'Discard'),
+              () => confirmDlg?.onConfirm(),
+              tid('dsha-cab-confirm-ok', { key: 'd', ...(confirmDlg?.danger === true ? { className: sharedStyles.dangerBtn } : {}) }),
+            ),
           ])}
         />
         <NModal

@@ -40,7 +40,7 @@ const BOUNDARY_SUMMARY: Readonly<Record<string, readonly [zh: string, en: string
 const plainBoundarySummary = (seat: SeatSpec, lang: 'zh' | 'en'): string => {
   const pair = BOUNDARY_SUMMARY[seat.preset]
     ?? (seat.canDispatch
-      ? (['综合协调档：可维护长期记忆与日程，并按需单跳请托后台隔离专席并行处理重活。', 'General coordination tier: manages long-term memory and schedules, and delegates heavy work single-hop to isolated specialists.'] as const)
+      ? (['综合协调档：可维护长期记忆与日程，并按需单跳请托后台隔离专席并行处理重点事项。', 'General coordination tier: manages long-term memory and schedules, and delegates complex work single-hop to isolated specialists.'] as const)
       : (['综合辅助专席：可读写干净工作台、管理承诺与日程，不跨席委派任务。', 'Dedicated assistant seat: works on the clean desk, commitments, and schedules without cross-seat delegation.'] as const))
   return tr(pair[0], pair[1], lang)
 }
@@ -395,7 +395,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
             </strong>,
             rBtn(t('刷新', 'Refresh'), () => { void store.refresh(); if (isLobbyMain) refreshCommitments() }, { key: 'refresh' }),
           ]),
-          !dispatches.length ? muted(t('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.'))
+          !dispatches.length ? muted(t('当前没有幕僚协同任务；在输入框指定幕僚或交办重点事项时，这里会实时展开跨席协作进度。', 'No specialist handoffs yet.'))
             : stack(dispatches.map((d) => {
               const [dCls, dZh, dEn] = DISPATCH_BADGE[d.status] ?? (['warn', '状态未知', 'Unknown'] as const)
               return (

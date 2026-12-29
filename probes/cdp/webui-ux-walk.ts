@@ -1052,6 +1052,11 @@ try {
       return Boolean(adv)
     })()`)
     await clickAndWait(clickExactTestId('dsha-cab-tab-audit'))
+    await check(cabinet, 'f03-audit-table-no-overflow', `(() => {
+      const wrap = document.querySelector('[data-testid="dsha-audit-wrap"]')
+      if (!wrap) return { ok: true, note: 'empty audit log' }
+      return { ok: wrap.scrollWidth <= wrap.clientWidth + 2, scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth }
+    })()`)
     await checkSurfacePhysics(cabinet)
     await clickAndWait(clickExactTestId('dsha-cab-tab-seats'))
   }
@@ -1059,18 +1064,49 @@ try {
     ${PAGE_WAIT_HELPERS}
     const dupDelivTab = document.querySelector('[data-testid="dsha-cab-tab-deliverables"]')
     let formCollapsed = false
+    let emptyRoleBlocked = false
+    let dirAriaInvalidScoped = false
+    const setVal = (el, v) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(el, v)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
     const addBtn = document.querySelector('[data-testid="dsha-seat-add"]')
     if (addBtn instanceof HTMLElement) {
       addBtn.click()
       const adv = await waitUntil(() => document.querySelector('[data-testid="dsha-seat-form-advanced"]'), 2000)
       formCollapsed = adv instanceof HTMLDetailsElement && adv.open === false
+      const nameIn = document.querySelector('[data-testid="dsha-seat-display-name"]')
+      const submitBtn = document.querySelector('[data-testid="dsha-seat-submit"]')
+      if (nameIn instanceof HTMLInputElement && submitBtn instanceof HTMLElement) {
+        setVal(nameIn, '临时探针席位')
+        submitBtn.click()
+        const roleInvalid = await waitUntil(() => document.querySelector('[data-testid="dsha-seat-role-summary"]')?.getAttribute('aria-invalid') === 'true', 1500)
+        emptyRoleBlocked = Boolean(roleInvalid && document.querySelector('[data-testid="dsha-seat-form"]') !== null)
+        const roleIn = document.querySelector('[data-testid="dsha-seat-role-summary"]')
+        if (roleIn instanceof HTMLInputElement) setVal(roleIn, '验证职责简介')
+        if (adv instanceof HTMLDetailsElement) adv.open = true
+        const dirIn = await waitUntil(() => document.querySelector('[data-testid="dsha-seat-dir-path"]'), 1500)
+        if (dirIn instanceof HTMLInputElement) {
+          setVal(dirIn, 'relative/bad/path')
+          submitBtn.click()
+          const dirBad = await waitUntil(() => dirIn.getAttribute('aria-invalid') === 'true', 1500)
+          dirAriaInvalidScoped = Boolean(dirBad && nameIn.getAttribute('aria-invalid') !== 'true')
+        }
+      }
       const cancel = [...document.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => /取消|Cancel/.test(b.textContent || ''))
       if (cancel instanceof HTMLElement) {
         cancel.click()
         await waitUntil(() => document.querySelector('[data-testid="dsha-seat-form"]') === null, 2000)
       }
     }
-    return { ok: dupDelivTab === null && formCollapsed, dupDelivRemoved: dupDelivTab === null, formCollapsed }
+    return {
+      ok: dupDelivTab === null && formCollapsed && emptyRoleBlocked && dirAriaInvalidScoped,
+      dupDelivRemoved: dupDelivTab === null,
+      formCollapsed,
+      emptyRoleBlocked,
+      dirAriaInvalidScoped,
+    }
   })()`)
   await shot(cabinet, 'panel-cabinet')
   closeStep(cabinet)
@@ -1149,6 +1185,14 @@ try {
       const comp = document.querySelector('[data-composer-input][contenteditable="true"]')
       const compReady = comp !== null && comp.getBoundingClientRect().width > 0
       return { ok: chipHidden && compReady, chipHidden, compReady }
+    })()`)
+    await check(seat, 'f12-f13-specialist-hero-and-effort-clean', `(() => {
+      const heroSeat = document.querySelector('[data-testid^="dsha-hero-seat"]')
+      const heroWrap = document.querySelector('[data-testid="dsha-hero-wrap"]')
+      const heroNoClip = !heroSeat || !heroWrap || heroSeat.getBoundingClientRect().right <= heroWrap.getBoundingClientRect().right + 2
+      const effortSpan = document.querySelector('[data-composer-card] button[aria-haspopup="menu"][aria-busy] > span + span')
+      const effortHidden = !effortSpan || getComputedStyle(effortSpan).display === 'none' || effortSpan.getBoundingClientRect().width === 0
+      return { ok: heroNoClip && effortHidden, heroNoClip, effortHidden }
     })()`)
     await shot(seat, 'seat-blank')
   }
@@ -1340,6 +1384,29 @@ try {
       focusSweepChecked: mobileAudit.focusSweep?.checked ?? 0,
     })
     await shot(mobileStep, `viewport-${mobileVp.label}`)
+    // F-07 / F-08 ratchets: 390x844 Routines & Cabinet must pass horizontal overflow & dangling ARIA checks
+    await clickAndWait(
+      clickExactTestId('dsha-footer-routines'),
+      'document.querySelector(\'[data-testid="dsha-routines-panel"]\') !== null',
+    )
+    await waitForLayoutStable('[data-testid="dsha-routines-panel"]')
+    const mobileRoutinesAudit = await auditCurrentPage(browser, { allowCjk: true })
+    record(mobileStep, {
+      name: `geometry-invariants-${mobileVp.label}-routines`,
+      ok: mobileRoutinesAudit.ok,
+      violations: mobileRoutinesAudit.violations,
+    })
+    await clickAndWait(
+      clickExactTestId('dsha-footer-team'),
+      'document.querySelector(\'[data-testid="dsha-cabinet-panel"]\') !== null',
+    )
+    await waitForLayoutStable('[data-testid="dsha-cabinet-panel"]')
+    const mobileCabinetAudit = await auditCurrentPage(browser, { allowCjk: true })
+    record(mobileStep, {
+      name: `geometry-invariants-${mobileVp.label}-cabinet`,
+      ok: mobileCabinetAudit.ok,
+      violations: mobileCabinetAudit.violations,
+    })
     closeStep(mobileStep)
   }
 
@@ -1492,11 +1559,20 @@ try {
     const purity = evaluateLocaleTextPurity(combinedChrome, { allowCjk: false })
     const enLabelsRe = /Memory|Remembered|Playbooks|Routines|Advisors|Rules|Team|Quick|Deep|Matters|Working|Archived/i
     const hasEnglishChrome = enLabelsRe.test(combinedChrome)
+    // F-26 ratchet: catch EN grammar/duplication/double-punctuation regressions
+    const enCopyBad = /\b1 conflicts\b|Manual run \(Manual run\)|\. · |。 · /u.test(combinedChrome)
     record(enStep, {
       name: 'en-us-dark-chrome-zero-cjk',
-      ok: switchedToEn?.ok === true && combinedChrome.length > 0 && hasEnglishChrome && purity.ok && lobbyAudit.ok && memAudit.ok,
+      ok: switchedToEn?.ok === true
+        && combinedChrome.length > 0
+        && hasEnglishChrome
+        && purity.ok
+        && !enCopyBad
+        && lobbyAudit.ok
+        && memAudit.ok,
       switchedToEn,
       hasEnglishChrome,
+      enCopyBad,
       combinedChrome: combinedChrome.slice(0, 240),
       cjkSamples,
       purity,

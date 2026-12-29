@@ -819,12 +819,18 @@ export interface PinMemoryRouteSuccessResponse {
 export type RoutineRouteRequest =
   | { readonly action: 'create'; readonly routine?: RoutineCreateInputWire | undefined }
   | (RoutineCreateInputWire & { readonly action: 'create' })
+  | { readonly action: 'update'; readonly id: string; readonly routine: Partial<Omit<RoutineCreateInputWire, 'id'>> }
   | { readonly action: 'toggle'; readonly id: string; readonly enabled: boolean }
   | { readonly action: 'run'; readonly id: string }
   | { readonly action: 'delete'; readonly id: string }
 
 export interface RoutineRouteSuccessByAction {
   readonly create: {
+    readonly ok: true
+    readonly routine: RoutineSpec
+    readonly routines: readonly RoutineSpec[]
+  }
+  readonly update: {
     readonly ok: true
     readonly routine: RoutineSpec
     readonly routines: readonly RoutineSpec[]

@@ -62,6 +62,7 @@ function extractTarget(params: unknown, contentId: string | undefined, key: stri
 export function createReaderTabBody(
   store: CabinetClientStore,
   openCabinet?: () => void,
+  collapseRightSidebar?: () => void,
 ): (props: { sessionId?: string; useTabInfo: () => SidebarRightTabInfo }) => ReactElement {
   return function CabinetReaderTab({ sessionId, useTabInfo }) {
     const [lang, t] = useT()
@@ -180,9 +181,12 @@ export function createReaderTabBody(
       if (tgt == null || tgt.dir === '') return undefined
       setLive(prev => prev.target.dir === tgt.dir ? prev : { target: tgt, scriptLines: [], sourceLines: [] })
       if (selectedFileRef.current !== undefined && selectedFileRef.current.dir !== tgt.dir) selectedFileRef.current = undefined
+      const cachedMeta = store.getSnapshot().deliverables.find(d => d.dir === tgt.dir)
       const currentFile = selectedFileRef.current?.dir === tgt.dir
         ? selectedFileRef.current.file
-        : liveRef.current.bundle?.dir === tgt.dir ? liveRef.current.bundle.primaryFile : undefined
+        : liveRef.current.bundle?.dir === tgt.dir
+          ? liveRef.current.bundle.primaryFile
+          : cachedMeta?.defaultFile
       const { delivInvalidate } = latest.current
       latest.current.loadDeliverable(tgt.dir, tgt, currentFile)
       return () => { delivInvalidate() }
@@ -264,6 +268,8 @@ export function createReaderTabBody(
               })
             },
           }),
+          loading: live.bundle === undefined && live.error === undefined,
+          onBackToChat: collapseRightSidebar ?? (() => { setTargetCache(targetKey); tab.actions.close() }),
           headerExtra: smBtn(
             'ghost',
             goldenActive ? t('★ 已设为范例', '★ Golden benchmark') : t('☆ 设为范例', '☆ Mark golden'),
@@ -374,8 +380,16 @@ export function createRightSidebarGuide(
       )
     }
     const lifecycle = projectCabinetLifecycle(state)
+    const backToChat = (): void => {
+      if (typeof ctx.sidebarRight?.toggleExpanded === 'function' && ctx.sidebarRight.isExpanded?.() !== false) {
+        ctx.sidebarRight.toggleExpanded()
+      }
+    }
     return (
       <div className={styles.rightGuide} data-testid="dsha-right-guide">
+        <div className={styles.narrowBackRow}>
+          {smBtn('ghost', t('← 返回对话', '← Back to chat'), backToChat, { 'data-testid': 'dsha-right-back-chat' })}
+        </div>
         {between([
           <strong key="h">{heading}</strong>,
           totalCount > 0 ? <span key="c" className={sharedStyles.viewMuted}>{String(totalCount)}</span> : null,
@@ -497,9 +511,16 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
       try { layoutSvc.selectPanel(CABINET_PANEL_ID) }
       catch (e) { store.setError(e instanceof Error ? e.message : String(e)) }
     }
+  const collapseRightSidebar = ctx.sidebarRight == null
+    ? undefined
+    : (): void => {
+      if (typeof ctx.sidebarRight?.toggleExpanded === 'function' && ctx.sidebarRight.isExpanded?.() !== false) {
+        ctx.sidebarRight.toggleExpanded()
+      }
+    }
   injectSlots(ctx, 'cabinet-client: right-sidebar tab body', slots => [
     slots.inject('sidebar.right.pane.tab', () =>
-      slots.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet))),
+      slots.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet, collapseRightSidebar))),
     slots.inject('sidebar.right.pane.tab.title', () =>
       slots.register({ name: 'sidebar.right.pane.tab.title', key: CABINET_READER_ID }, createReaderTabTitle())),
     slots.inject('sidebar.right.tab.guide', () =>

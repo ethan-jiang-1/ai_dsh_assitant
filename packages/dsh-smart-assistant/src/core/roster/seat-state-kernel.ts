@@ -358,7 +358,7 @@ export function planCreateSeatTransaction(
   const nextSeat: SeatSpec = {
     id,
     displayName,
-    roleSummary: roleSummary || `${displayName} (${preset})`,
+    roleSummary: roleSummary || displayName,
     preset,
     clearance,
     canDispatch: input.canDispatch === true,

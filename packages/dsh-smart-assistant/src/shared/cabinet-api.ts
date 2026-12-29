@@ -51,6 +51,7 @@ export interface CabinetDeliverableSummary extends CabinetDeliverableAttribution
   dir: string
   title: string
   files: readonly string[]
+  defaultFile?: string
   updatedAt: string
   verified?: boolean
   verificationTrust?: 'host-recomputed' | 'seat-declared'

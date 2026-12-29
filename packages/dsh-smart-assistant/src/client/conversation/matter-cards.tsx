@@ -327,7 +327,11 @@ function MatterCard({
           ? rdrBtn(t('展开卷宗 →', 'Open Matter →'), () => { void ctx.uiWorkspace?.openSession(targetSid) }, {
             pri: true, style: { marginLeft: 'auto' }, testId: `${keyPrefix}-open-${matterId ?? targetSid}`,
           })
-          : <span className={sharedStyles.viewMuted}>{isErr ? resultText(block) : t('正在准备卷宗…', 'Preparing thread…')}</span>}
+          : <span className={sharedStyles.viewMuted}>
+            {isErr
+              ? resultText(block).replace(/^\[cabinet_open_matter error\]\s*/iu, '') || t('未能创建事项，请重试。', 'Could not open matter; please retry.')
+              : t('正在准备卷宗…', 'Preparing thread…')}
+          </span>}
       </div>
     </div>
   )
@@ -474,7 +478,7 @@ export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClien
     return (
       <div className={styles.askCard} data-testid={`dsha-ask-card-${dispatchId ?? (toId || 'pending')}`} data-status={status}>
         <div className={styles.matterHd}>
-          <span className={sharedStyles.seatDot} style={{ background: seat?.color || 'var(--dsha-accent)', color: seatInk(seat?.color) }}>{seat?.badge || '专'}</span>
+          <span className={sharedStyles.seatDot} style={{ background: seat?.color || 'var(--dsha-accent)', color: seatInk(seat?.color) }}>{seat?.badge || tr('专', 'S', lang)}</span>
           <strong className={styles.matterTitle}>{`${seat?.displayName ?? toId} · ${title}`}</strong>
           {cabTag(tierBadge(dispatch?.toPreset ?? seat?.preset, lang))}
           {cabTag(t(statusZh, statusEn), statusCls)}

@@ -1532,8 +1532,9 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       const tcRe = new RegExp(`header\\[data-window-drag\\] div:has\\(>nav\\):has\\(\\.${convMod.exports.matterBack}\\)\\{([^}]*)\\}`, 'u')
       const tcBlock = tcRe.exec(convMod.css)?.[1] ?? ''
       expect(tcBlock).not.toContain('overflow:hidden')
-      // BUG-405: responsive auto-fit grid on hero cards
-      expect(convMod.css).toContain('repeat(auto-fit,minmax(min(176px,100%),1fr))')
+      // Hero cards use 3-column desktop grid with single-column container collapse (no 2+1 orphan).
+      expect(convMod.css).toContain('repeat(3,minmax(0,1fr))')
+      expect(convMod.css).toContain('@container (width<=520px)')
       // BUG-406: darwin top clearance on page head and legacy body
       expect(primMod.css).toContain(`[data-platform=darwin] .${primMod.exports.pageHead}`)
       expect(boardMod.css).toContain(`[data-platform=darwin] .${boardMod.exports.cabBody}`)

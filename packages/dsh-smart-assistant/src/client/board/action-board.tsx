@@ -14,7 +14,7 @@ import {
 } from '../contract/api'
 import {
   archiveMatterWithToast, archiveReadyMattersBatch, archiveTopicWithToast, injectSlots,
-  matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose, seatBadge,
+  matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose, seatBadge, seatInk,
 } from '../contract/cards'
 import { openPrimaryAssistant, openSeatDirectAndClose } from '../contract/navigation'
 import type { ClientContext, SessionStatus } from '../contract/contracts'
@@ -412,7 +412,8 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
 
     if (!wide) {
       // BUG-250: collapsed rail renders unfiltered matters since no search filter UI exists in narrow mode.
-      const railItems = [...by('waiting', all), ...by('active', all), ...by('done', all)]
+      const railWaiting = by('waiting', all)
+      const railItems = [...railWaiting, ...by('active', all), ...by('done', all)]
       const overflow = railItems.length - 6
       const expandLbl = tr(`展开全部 ${railItems.length} 件事项`, `Expand all ${railItems.length} matters`, lang)
       return (
@@ -440,6 +441,19 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
               onClick={() => { props.expandSidebar?.() }}
             >
               {`+${overflow}`}
+            </button>
+          ) : null}
+          {railWaiting.length > 0 ? (
+            <button
+              type="button"
+              className={cls(styles.railBtn, styles.railWaitBadge)}
+              data-dsha-rail-btn="1"
+              data-testid="dsha-rail-waiting-count"
+              title={tr(`${railWaiting.length} 件待拍板`, `${railWaiting.length} awaiting your call`, lang)}
+              aria-label={tr(`${railWaiting.length} 件待拍板`, `${railWaiting.length} awaiting your call`, lang)}
+              onClick={() => { props.expandSidebar?.() }}
+            >
+              {railWaiting.length > 9 ? '9+' : String(railWaiting.length)}
             </button>
           ) : null}
           {railItems.slice(0, 6).map(e => (
@@ -517,7 +531,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                       <span
                         key={p.seat.id}
                         className={styles.roleMiniBadge}
-                        style={{ '--dsha-seat-c': p.seat.color || 'var(--dsha-accent)' } as CSSProperties}
+                        style={{ '--dsha-seat-c': p.seat.color || 'var(--dsha-accent)', '--dsha-seat-ink': seatInk(p.seat.color) } as CSSProperties}
                         title={p.seat.displayName}
                       >
                         {seatBadge(p.seat.badge, p.seat.displayName)}
@@ -636,7 +650,6 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
               data-testid="dsha-board-search-btn"
               title={searchBtnTitle}
               aria-expanded={false}
-              aria-controls="dsha-board-search"
               onClick={openSearch}
             >
               {NIcon('Search', 12)}
@@ -683,7 +696,9 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 className={cls(styles.bentoPodHd, !mattersOpen && styles.collapsed)}
                 data-testid="dsha-board-toggle-matters"
                 aria-expanded={mattersOpen}
-                aria-controls="dsha-board-matters-body"
+                {...(mattersOpen ? { 'aria-controls': 'dsha-board-matters-body' } : {})}
+                disabled={searching}
+                title={searching ? tr('清空搜索后可折叠分组', 'Clear the search to collapse sections', lang) : undefined}
                 onClick={() => { toggleFold('matters') }}
               >
                 {podChevron(mattersOpen)}
@@ -708,7 +723,9 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 data-dsha-board-ghd="1"
                 data-testid="dsha-board-toggle-topics"
                 aria-expanded={topicsOpen}
-                aria-controls="dsha-board-topics-body"
+                {...(topicsOpen ? { 'aria-controls': 'dsha-board-topics-body' } : {})}
+                disabled={searching}
+                title={searching ? tr('清空搜索后可折叠分组', 'Clear the search to collapse sections', lang) : undefined}
                 onClick={() => { toggleFold('topics') }}
               >
                 {podChevron(topicsOpen)}
@@ -763,7 +780,9 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 data-dsha-board-ghd="1"
                 data-testid="dsha-board-toggle-roles"
                 aria-expanded={rolesOpen}
-                aria-controls="dsha-board-roles-body"
+                {...(rolesOpen ? { 'aria-controls': 'dsha-board-roles-body' } : {})}
+                disabled={searching}
+                title={searching ? tr('清空搜索后可折叠分组', 'Clear the search to collapse sections', lang) : undefined}
                 onClick={() => { toggleFold('roles') }}
               >
                 {podChevron(rolesOpen)}
@@ -804,7 +823,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                         >
                           <span
                             className={styles.roleBadge}
-                            style={{ '--dsha-seat-c': r.seat.color || 'var(--dsha-accent)' } as CSSProperties}
+                            style={{ '--dsha-seat-c': r.seat.color || 'var(--dsha-accent)', '--dsha-seat-ink': seatInk(r.seat.color) } as CSSProperties}
                             aria-hidden={true}
                           >
                             {seatBadge(r.seat.badge, r.seat.displayName)}
@@ -878,7 +897,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 className={styles.boardArchBtn}
                 data-testid="dsha-board-arch-toggle"
                 aria-expanded={archOpen || searching}
-                aria-controls="dsha-board-arch-list"
+                {...(archOpen || searching ? { 'aria-controls': 'dsha-board-arch-list' } : {})}
                 disabled={searching}
                 title={searching ? tr('清空搜索后可折叠已归档', 'Clear the search to collapse archived', lang) : undefined}
                 onClick={() => { setArchOpen(o => !o) }}

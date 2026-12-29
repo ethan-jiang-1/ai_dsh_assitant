@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { CabinetApiError, type CabinetClientStore, type CabinetStateSnapshot } from '../../contract/api'
 import { useLatest, useVersionedAsync } from '../../contract/hooks'
-import { NTag, cabBetween as between, cabCard as card, cabRow as row, onVal, smBtn as btn, tid } from '../../contract/primitives'
+import { NTag, cabBetween as between, cabCard as card, cabRow as row, cls, onVal, smBtn as btn, tid } from '../../contract/primitives'
 import sharedStyles from '../../contract/shared.module.css'
 import styles from '../panels.module.css'
 import { panelDrafts, sel, type Notice } from './shared'
@@ -161,6 +161,49 @@ export function PersonaTab({
     return () => { invalidate() }
   }, [activeFileKey, latestText, fileReloadTick, store, applyFile])
 
+  const saveFile = (): void => {
+    if (!fileReady) return
+    lockSave(() => {
+      clearErr()
+      const saveKey = activeFileKey
+      const saveContent = fileText
+      return store.saveFile(saveKey, saveContent, savedSha).then(async (res) => {
+        const returnedSha = res.sha256.trim() !== '' ? res.sha256.trim() : undefined
+        const refreshedSha = returnedSha ?? (await store.readFile(saveKey).catch(() => undefined))?.sha256.trim()
+        const nextSha = refreshedSha != null && refreshedSha !== '' ? refreshedSha : savedSha
+        const currentDraft = panelDrafts.files.get(saveKey)
+        const typedInFlight = fileKeyRef.current === saveKey
+          ? fileTextRef.current !== saveContent
+          : (currentDraft != null && currentDraft.draft !== saveContent)
+        if (typedInFlight) {
+          const latestTextVal = fileKeyRef.current === saveKey ? fileTextRef.current : (currentDraft?.draft ?? saveContent)
+          panelDrafts.files.set(saveKey, { draft: latestTextVal, base: saveContent, baseSha: nextSha })
+          if (mountedRef.current && fileKeyRef.current === saveKey) {
+            diskShaRef.current = nextSha
+            setSavedText(saveContent)
+            setSavedSha(nextSha)
+            setFileConflict(false)
+          }
+        } else if (mountedRef.current && fileKeyRef.current === saveKey) {
+          setFileConflict(false)
+          applyFile(saveKey, { content: saveContent, ...(nextSha != null ? { sha256: nextSha } : {}) }, false)
+        } else {
+          panelDrafts.files.delete(saveKey)
+        }
+        if (panelAliveRef.current) setOk(t('文件已保存。', 'File saved.'))
+      }, (e: unknown) => {
+        if (!panelAliveRef.current) return
+        const isFileConflict = e instanceof CabinetApiError
+          && e.errorCode === 'file_modified'
+          && fileKeyRef.current === saveKey
+        if (mountedRef.current && isFileConflict) {
+          setFileConflict(true)
+        }
+        setErr(e)
+      })
+    })
+  }
+
   return (
     <div className={styles.col14}>
       {card([
@@ -180,48 +223,8 @@ export function PersonaTab({
             </span>,
             fileDirty ? <NTag key="fd" data-testid="dsha-file-dirty" tone="warning">{t('未保存', 'Unsaved')}</NTag> : null,
           ], { key: 'l' }),
-          btn('primary', saving ? t('保存中…', 'Saving…') : t('保存人设', 'Save Persona'), () => {
-            if (!fileReady) return
-            lockSave(() => {
-              clearErr()
-              const saveKey = activeFileKey
-              const saveContent = fileText
-              return store.saveFile(saveKey, saveContent, savedSha).then(async (res) => {
-                const returnedSha = res.sha256.trim() !== '' ? res.sha256.trim() : undefined
-                const refreshedSha = returnedSha ?? (await store.readFile(saveKey).catch(() => undefined))?.sha256.trim()
-                const nextSha = refreshedSha != null && refreshedSha !== '' ? refreshedSha : savedSha
-                const currentDraft = panelDrafts.files.get(saveKey)
-                const typedInFlight = fileKeyRef.current === saveKey
-                  ? fileTextRef.current !== saveContent
-                  : (currentDraft != null && currentDraft.draft !== saveContent)
-                if (typedInFlight) {
-                  const latestTextVal = fileKeyRef.current === saveKey ? fileTextRef.current : (currentDraft?.draft ?? saveContent)
-                  panelDrafts.files.set(saveKey, { draft: latestTextVal, base: saveContent, baseSha: nextSha })
-                  if (mountedRef.current && fileKeyRef.current === saveKey) {
-                    diskShaRef.current = nextSha
-                    setSavedText(saveContent)
-                    setSavedSha(nextSha)
-                    setFileConflict(false)
-                  }
-                } else if (mountedRef.current && fileKeyRef.current === saveKey) {
-                  setFileConflict(false)
-                  applyFile(saveKey, { content: saveContent, ...(nextSha != null ? { sha256: nextSha } : {}) }, false)
-                } else {
-                  panelDrafts.files.delete(saveKey)
-                }
-                if (panelAliveRef.current) setOk(t('文件已保存。', 'File saved.'))
-              }, (e: unknown) => {
-                if (!panelAliveRef.current) return
-                const isFileConflict = e instanceof CabinetApiError
-                  && e.errorCode === 'file_modified'
-                  && fileKeyRef.current === saveKey
-                if (mountedRef.current && isFileConflict) {
-                  setFileConflict(true)
-                }
-                setErr(e)
-              })
-            })
-          }, tid('dsha-file-save', { key: 's', disabled: !fileReady || saving, 'aria-busy': saving })),
+          btn('primary', saving ? t('保存中…', 'Saving…') : t('保存人设', 'Save Persona'), saveFile,
+            tid('dsha-file-save', { key: 's', disabled: !fileReady || saving, 'aria-busy': saving })),
         ], { key: 'head' }),
         fileLoad.state === 'error' ? row([
           <span key="msg" className={sharedStyles.viewMuted}>
@@ -245,7 +248,7 @@ export function PersonaTab({
         <textarea
           key="ed"
           data-testid="dsha-file-editor"
-          className={sharedStyles.cabTa}
+          className={cls(sharedStyles.cabTa, styles.editorTa)}
           aria-label={t(
             `角色设定正文：${state.manifest.seats.find(s => `advisors/${s.id}/SOUL.md` === activeFileKey)?.displayName ?? ''}`,
             `Seat persona content: ${state.manifest.seats.find(s => `advisors/${s.id}/SOUL.md` === activeFileKey)?.displayName ?? activeFileKey}`,
@@ -253,6 +256,12 @@ export function PersonaTab({
           disabled={!fileReady}
           value={fileText}
           onChange={onVal(onEditFile)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+              e.preventDefault()
+              if (fileReady && fileDirty && !saving) saveFile()
+            }
+          }}
         />,
       ], { key: 'ed-card' })}
     </div>

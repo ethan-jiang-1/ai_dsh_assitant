@@ -187,40 +187,39 @@ html body .searchBox > :not(button) {
 
 .auditTbl {
   width: 100%;
-  min-width: 1000px;
-  table-layout: fixed;
+  table-layout: auto;
 }
 
 .auditTbl td:nth-child(-n+4) {
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .auditTbl td:last-child {
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
+  min-width: 180px;
 }
 
 .auditTbl th:nth-child(1),
 .auditTbl td:nth-child(1) {
-  width: 160px;
+  width: 1%;
+  font-variant-numeric: tabular-nums;
 }
 
 .auditTbl th:nth-child(2),
 .auditTbl td:nth-child(2) {
-  width: 180px;
+  width: 1%;
 }
 
 .auditTbl th:nth-child(3),
 .auditTbl td:nth-child(3) {
-  width: 130px;
+  width: 1%;
 }
 
 .auditTbl th:nth-child(4),
 .auditTbl td:nth-child(4) {
-  width: 150px;
+  width: 1%;
 }
 
 .cabLbl {
@@ -267,8 +266,26 @@ html body .searchBox > :not(button) {
   margin-top: 6px;
 }
 
+.mb6 {
+  margin-bottom: 6px;
+}
+
 .mt10 {
   margin-top: 10px;
+}
+
+.editorTa {
+  min-height: 360px;
+}
+
+.routineCardErr {
+  border-left: 3px solid var(--dsha-neg);
+}
+
+.footBtns {
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .g4 {
@@ -281,6 +298,9 @@ html body .searchBox > :not(button) {
 
 .foot {
   justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   margin-top: auto;
   padding-top: 4px;
 }
@@ -314,24 +334,81 @@ html body .searchBox > :not(button) {
 }
 
 .nowrap1 {
-  flex-wrap: nowrap;
-  flex: 1;
+  flex-wrap: wrap;
+  flex: 1 1 180px;
   min-width: 0;
+  gap: 4px 6px;
 }
 
 .seatTtl {
   min-width: 0;
-  overflow-wrap: anywhere;
+  word-break: keep-all;
+  overflow-wrap: break-word;
   font-weight: 500;
+}
+
+.statusRow {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 4px;
+}
+
+.statusKeep,
+.sealKeep {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.routineTrigTag {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.routineTrigTag > *,
+.routineTrigTag [data-tone] {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: left;
+  height: auto;
+  padding-block: 2px;
+}
+
+.routineTrigInner {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.routineTrigInner > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.routineTrigInner > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
 }
 
 .wrapG4 {
   flex-wrap: wrap;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .aiStart {
   align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px 8px;
 }
 
 html body .quickBar input:focus-visible,

@@ -272,8 +272,27 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
     }
   }
   const id = typeof body.id === 'string' ? body.id.trim() : ''
-  if (id === '' || (action !== 'toggle' && action !== 'run' && action !== 'delete')) {
-    return routeErr('id and action ("toggle" | "run" | "create" | "delete") are required.', 400, 'missing_required')
+  if (id === '' || (action !== 'toggle' && action !== 'run' && action !== 'delete' && action !== 'update')) {
+    return routeErr('id and action ("toggle" | "run" | "create" | "update" | "delete") are required.', 400, 'missing_required')
+  }
+  if (action === 'update') {
+    const routineWrapper = optPlainObject(body, 'routine')
+    if (!routineWrapper.ok) return routineWrapper.response
+    const candidate = routineWrapper.value
+    if (candidate === undefined) return routeErr('routine object is required for update.', 400, 'missing_required')
+    const innerErr = checkOptionalFields(candidate, {
+      strings: ['title', 'description', 'seatId', 'trigger', 'triggerLabel', 'prompt'],
+      booleans: ['enabled'],
+      objects: ['schedule'],
+    })
+    if (innerErr !== undefined) return innerErr
+    try {
+      const routine = await roster.updateRoutine(id, candidate)
+      return typedJsonRes<RoutineRouteSuccessByAction['update']>({ ok: true, routine, routines: roster.getRoutines() })
+    } catch (err) {
+      const resp = routeErrorResponse(err, 400)
+      return routeErr(errorMessage(err), resp.status, undefined, { routines: roster.getRoutines() })
+    }
   }
   if (action === 'delete') {
     try {

@@ -1978,6 +1978,48 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     writeFileSync(join(cleanCssDir, 'contract', 'clean.module.css'), '/* zero !important and zero [class*=] */\n.ok { color: inherit; }\n', 'utf8')
     expect(clientScriptSafetyProblems({ clientDir: cleanCssDir, bundlePath })).toEqual([])
 
+    // Wave 4 ratchet: undefined CSS Module keys fail Gate 7b statically (prevents F-02/F-04/F-24)
+    const badKeyDir = join(root, 'src-bad-css-key', 'client')
+    mkdirSync(join(badKeyDir, 'contract'), { recursive: true })
+    writeFileSync(
+      join(badKeyDir, 'contract', 'a.module.css'),
+      [
+        '.present { color: inherit; content: "}"; }',
+        '@media (max-width: 600px) { .mobileOnly { display: block; } }',
+        '@container (max-width: 400px) { .narrowOnly { display: block; } }',
+        '@supports (display: grid) { .gridOnly { display: grid; } }',
+        'a[href="https://example.com"] { color: inherit; }',
+      ].join('\n'),
+      'utf8',
+    )
+    writeFileSync(
+      join(badKeyDir, 'index.ts'),
+      "import styles from './contract/a.module.css'\nexport const inject = [] as const\nexport function apply() { return styles.missingKey }\n",
+      'utf8',
+    )
+    const keyProblems = clientScriptSafetyProblems({ clientDir: badKeyDir, bundlePath })
+    expect(keyProblems.some(p => p.includes('styles.missingKey') && p.includes('not defined'))).toBe(true)
+    writeFileSync(
+      join(badKeyDir, 'index.ts'),
+      "import * as styles from './contract/a.module.css'\nexport const inject = [] as const\nexport function apply() { return styles['com'] }\n",
+      'utf8',
+    )
+    expect(clientScriptSafetyProblems({ clientDir: badKeyDir, bundlePath }).some(p => p.includes('styles["com"]'))).toBe(true)
+    writeFileSync(
+      join(badKeyDir, 'index.ts'),
+      [
+        "import styles from './contract/a.module.css'",
+        'export const inject = [] as const',
+        'export function apply(arg: { styles: { foo: string } }) {',
+        '  const local = arg.styles.foo',
+        '  return [styles.present, styles.mobileOnly, styles.narrowOnly, styles.gridOnly, local]',
+        '}',
+        'export function shadowed(styles: { customKey: string }) { return styles.customKey }',
+      ].join('\n'),
+      'utf8',
+    )
+    expect(clientScriptSafetyProblems({ clientDir: badKeyDir, bundlePath })).toEqual([])
+
     // 3d. Gate 2 single-owner guard rejects multiple client files mutating data-dsha-surface (BUG-387)
     const dualSurfaceProblems = clientAntiPatternProblems({
       clientSources: [

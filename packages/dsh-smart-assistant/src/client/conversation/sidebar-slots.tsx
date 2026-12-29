@@ -388,7 +388,12 @@ export function createHeroSeatChip(
       const dom = props?.useInput != null || typeof document === 'undefined' ? ''
         : (document.querySelector('[contenteditable="true"]')?.textContent ?? (document.querySelector('textarea'))?.value ?? '')
       const cur = (props?.useInput != null ? liveDraft : dom).trim()
-      if (cur !== '' && !PRESET_PROMPTS.has(cur) && !seatStarterPrompts.has(cur) && !cur.startsWith('帮我拆解桌台 inbox') && !cur.startsWith('Analyze new desk inbox')) { focusComposerEnd(); return }
+      if (cur !== ''
+        && !PRESET_PROMPTS.has(cur)
+        && !seatStarterPrompts.has(cur)
+        && !cur.startsWith('帮我拆解桌台 inbox')
+        && !cur.startsWith('帮我拆解收件箱新文件：')
+        && !cur.startsWith('Analyze new desk inbox')) { focusComposerEnd(); return }
       if (deepMode && activeSid != null) void applyTurnIntentWithSync(store, activeSid, { depthMode: 'deep' }, lang)
       props?.inputActions?.setDraft?.(prompt)
       if (autoSend && typeof props?.inputActions?.submit === 'function') { queueMicrotask(() => { props.inputActions?.submit?.() }); return }
@@ -583,8 +588,8 @@ export function createHeroSeatChip(
           <strong>{t(`${seat.displayName} 还没接到过任务`, `${seat.displayName} has no work yet`)}</strong>
           <div>
             {t(
-              `这里是 ${seat.displayName} 的单独对话：${withoutTrailingStop(seat.roleSummary || t('专职处理分配到的活', 'Handles assigned work'))}。`
-              + `现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在主理人对话里也能把活派过来。`,
+              `这里是「${seat.displayName}」的独立对话：${withoutTrailingStop(seat.roleSummary || t('专职处理分派事项', 'Handles assigned work'))}。`
+              + `当前尚未分配任务；此处内容仅本席可见，${primary?.displayName ?? t('主理人', 'the assistant')}也可在主场将任务委派至此。`,
               `This is ${seat.displayName}'s dedicated 1-on-1 chat: ${withoutTrailingStop(seat.roleSummary || 'handles assigned work')}. `
               + 'It is empty because nothing has been assigned yet — anything you say here stays in this thread, '
               + `and ${primary?.displayName ?? 'the assistant'} can also assign work from the home chat.`,
@@ -1003,6 +1008,7 @@ export function registerSidebarSlots(ctx: ClientContext, store: CabinetClientSto
     const u2 = ctx.sidebarRight?.mounted?.subscribe?.(sync)
     return () => { u1(); u2?.(); if (typeof document !== 'undefined') delete document.documentElement.dataset.dshaSurface }
   }, 'cabinet-client: surface dataset owner')
+  // First four registrations remain mounted as the native workspace-list compatibility layer.
   const defs: ReadonlyArray<readonly [name: string, id: string, order: number, comp: SlotComponent]> = [
     ['sidebar.session.row.leading', 'dsh-smart-assistant.seat-leading', 10, createSeatLeading(store)],
     ['sidebar.session.row.hover', 'dsh-smart-assistant.seat-hover', 10, createSeatHover(store)],

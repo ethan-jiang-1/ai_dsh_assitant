@@ -972,17 +972,23 @@ describe('Phase 3 native desktop UI slots', () => {
     const readerMod = compileClientModuleCss('reader/reader.module.css')
     const panelsMod = compileClientModuleCss('panels/panels.module.css')
     const convMod = compileClientModuleCss('conversation/conversation.module.css')
-    expect(readerMod.css).toContain(`.${readerMod.exports.reader} .${readerMod.exports.readerTable} td:last-child{white-space:nowrap;padding-right:10px}`)
-    expect(panelsMod.css).toMatch(new RegExp(`\\.${panelsMod.exports.auditTbl} td:last-child\\{white-space:normal;overflow-wrap:anywhere;word-break:break-word\\}`))
-    // BUG-438/433: the audit table keeps a readable width and scrolls; reader file tabs scroll too.
-    expect(panelsMod.css).toMatch(new RegExp(`\\.${panelsMod.exports.auditTbl}\\{table-layout:fixed;width:100%;min-width:1000px\\}`))
-    expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerTabs}\\{[^}]*flex-wrap:nowrap`))
-    expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerTabs}\\{[^}]*overflow:auto hidden`))
-    expect(styleText).toContain('[data-conversation-content] div:has(>[data-slot="conversation.hero.options"] [data-dsha-hero-wrap]),[data-conversation-content] div:has(>[data-dsha-hero-wrap]){flex:1 0 100%;min-width:0;max-width:100%;margin-left:0;overflow:visible}')
-    expect(styleText).toContain('[data-conversation-content] div:has(>button):has([data-dsha-hero-wrap]){flex-wrap:wrap;row-gap:6px}')
-    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.heroRole}\\{[^}]*text-overflow:ellipsis;white-space:nowrap`))
-    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.heroStarter}\\{[^}]*white-space:nowrap;text-overflow:ellipsis;[^}]*max-width:240px`))
-    disposeTheme?.()
+    try {
+      expect(readerMod.css).toContain(`.${readerMod.exports.reader} .${readerMod.exports.readerTable} th:last-child,.${readerMod.exports.reader} .${readerMod.exports.readerTable} td:last-child`)
+      expect(readerMod.css).toContain('text-align:right')
+      expect(readerMod.css).toContain('font-variant-numeric:tabular-nums')
+      expect(panelsMod.css).toMatch(new RegExp(`\\.${panelsMod.exports.auditTbl} td:last-child\\{white-space:normal;overflow-wrap:anywhere;word-break:break-word;`))
+      // Audit table adapts to container width without forced 1000px horizontal scroll; reader tabs scroll.
+      expect(panelsMod.css).toMatch(new RegExp(`\\.${panelsMod.exports.auditTbl}\\{table-layout:auto;width:100%\\}`))
+      expect(panelsMod.css).not.toContain('min-width:1000px')
+      expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerTabs}\\{[^}]*flex-wrap:nowrap`))
+      expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerTabs}\\{[^}]*overflow:auto hidden`))
+      expect(styleText).toContain('[data-conversation-content] div:has(>[data-slot="conversation.hero.options"] [data-dsha-hero-wrap]),[data-conversation-content] div:has(>[data-dsha-hero-wrap]){flex:1 0 100%;min-width:0;max-width:100%;margin-left:0;overflow:visible}')
+      expect(styleText).toContain('[data-conversation-content] div:has(>button):has([data-dsha-hero-wrap]){flex-wrap:wrap;row-gap:6px}')
+      expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.heroRole}\\{[^}]*text-overflow:ellipsis;white-space:nowrap`))
+      expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.heroStarter}\\{[^}]*white-space:nowrap;text-overflow:ellipsis;[^}]*max-width:240px`))
+    } finally {
+      disposeTheme?.()
+    }
 
     // 2. Verify RotateSeatMenuItem catches errors cleanly (no unhandled rejection) and shows leading progress indicator (BUG-084)
     let rejectRotate!: (err: Error) => void
@@ -1502,11 +1508,14 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
     const seatIdIn = m.el.querySelector('[data-testid="dsha-seat-id"]') as HTMLInputElement
     const seatNameIn = m.el.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement
+    const seatRoleIn = m.el.querySelector('[data-testid="dsha-seat-role-summary"]') as HTMLInputElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(seatIdIn, 'legal')
       seatIdIn.dispatchEvent(new Event('input', { bubbles: true }))
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(seatNameIn, '法务')
       seatNameIn.dispatchEvent(new Event('input', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(seatRoleIn, '合同与合规把关')
+      seatRoleIn.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain(sharedStyles.ok)

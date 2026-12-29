@@ -244,6 +244,158 @@ function inspectBuiltClientBundle(bundlePath: string, bundleText: string): strin
   return problems
 }
 
+function stripCssCommentsAndStrings(cssText: string): string {
+  let out = ''
+  for (let i = 0; i < cssText.length; i += 1) {
+    const ch = cssText[i]
+    const next = cssText[i + 1]
+    if (ch === '/' && next === '*') {
+      const end = cssText.indexOf('*/', i + 2)
+      i = end === -1 ? cssText.length : end + 1
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      out += ' '
+      i += 1
+      while (i < cssText.length) {
+        if (cssText[i] === '\\') { i += 2; continue }
+        if (cssText[i] === ch) break
+        i += 1
+      }
+      continue
+    }
+    if (ch !== undefined) out += ch
+  }
+  return out
+}
+
+function collectClassesFromSelector(selector: string, classes: Set<string>): void {
+  // Drop `[...]` attribute selectors so quoted/unquoted values like `[href=a.b]` never register `.b`.
+  const noAttr = selector.replace(/\[[^\]]*\]/g, ' ')
+  for (const match of noAttr.matchAll(/\.([A-Za-z_][A-Za-z0-9_-]*)/g)) {
+    const name = match[1]
+    if (name !== undefined) classes.add(name)
+  }
+}
+
+function collectCssModuleClasses(cssText: string): Set<string> {
+  const clean = stripCssCommentsAndStrings(cssText)
+  const classes = new Set<string>()
+  const NESTED_AT_RULE_RE = /^@(?:media|container|supports|layer|scope|starting-style)\b/i
+  // Track each open block: `rule` skips declarations; `group` recurses into nested selectors.
+  const stack: Array<'group' | 'skip'> = ['group']
+  let buf = ''
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i]
+    const mode = stack.at(-1) ?? 'group'
+    if (ch === '{') {
+      const preamble = buf.trim()
+      buf = ''
+      if (mode === 'group') {
+        if (preamble.startsWith('@')) {
+          stack.push(NESTED_AT_RULE_RE.test(preamble) ? 'group' : 'skip')
+        } else {
+          collectClassesFromSelector(preamble, classes)
+          stack.push('skip')
+        }
+      } else {
+        stack.push('skip')
+      }
+    } else if (ch === '}') {
+      if (stack.length > 1) stack.pop()
+      buf = ''
+    } else if (ch === ';') {
+      buf = ''
+    } else if (mode === 'group' && ch !== undefined) {
+      buf += ch
+    }
+  }
+  return classes
+}
+
+function collectLocalBindings(node: ts.Node, out: Set<string>): void {
+  if (ts.isIdentifier(node)) { out.add(node.text); return }
+  if (ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node)) {
+    for (const el of node.elements) {
+      if (ts.isBindingElement(el)) collectLocalBindings(el.name, out)
+    }
+  }
+}
+
+function checkCssModuleKeyReferences(
+  file: string,
+  sourceText: string,
+  cssClassesByFile: ReadonlyMap<string, ReadonlySet<string>>,
+): string[] {
+  const sf = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true)
+  const localImports = new Map<string, { readonly target: string; readonly classes: ReadonlySet<string> }>()
+  for (const stmt of sf.statements) {
+    if (
+      ts.isImportDeclaration(stmt)
+      && ts.isStringLiteral(stmt.moduleSpecifier)
+      && stmt.moduleSpecifier.text.startsWith('.')
+      && stmt.moduleSpecifier.text.endsWith('.module.css')
+    ) {
+      const target = resolve(dirname(file), stmt.moduleSpecifier.text)
+      const classes = cssClassesByFile.get(target)
+      if (classes === undefined) continue
+      if (stmt.importClause?.name !== undefined) {
+        localImports.set(stmt.importClause.name.text, { target, classes })
+      } else if (stmt.importClause?.namedBindings !== undefined && ts.isNamespaceImport(stmt.importClause.namedBindings)) {
+        localImports.set(stmt.importClause.namedBindings.name.text, { target, classes })
+      }
+    }
+  }
+  if (localImports.size === 0) return []
+  const problems: string[] = []
+  const visit = (node: ts.Node, shadowed: ReadonlySet<string>): void => {
+    let nextShadowed = shadowed
+    if (ts.isFunctionLike(node) || ts.isBlock(node) || ts.isCatchClause(node)) {
+      const added = new Set<string>()
+      if (ts.isFunctionLike(node)) {
+        for (const p of node.parameters) collectLocalBindings(p.name, added)
+      } else if (ts.isBlock(node)) {
+        for (const st of node.statements) {
+          if (ts.isVariableStatement(st)) {
+            for (const decl of st.declarationList.declarations) collectLocalBindings(decl.name, added)
+          }
+        }
+      } else if (ts.isCatchClause(node) && node.variableDeclaration !== undefined) {
+        collectLocalBindings(node.variableDeclaration.name, added)
+      }
+      if (added.size > 0) {
+        nextShadowed = new Set([...shadowed, ...added])
+      }
+    }
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && !nextShadowed.has(node.expression.text)) {
+      const entry = localImports.get(node.expression.text)
+      if (entry !== undefined && !entry.classes.has(node.name.text)) {
+        const line = sf.getLineAndCharacterOfPosition(node.name.getStart(sf)).line + 1
+        problems.push(
+          `${file}:${line}: CSS Module key "${node.expression.text}.${node.name.text}" is not defined in ${entry.target}`,
+        )
+      }
+    } else if (
+      ts.isElementAccessExpression(node)
+      && ts.isIdentifier(node.expression)
+      && !nextShadowed.has(node.expression.text)
+      && node.argumentExpression !== undefined
+      && ts.isStringLiteral(node.argumentExpression)
+    ) {
+      const entry = localImports.get(node.expression.text)
+      if (entry !== undefined && !entry.classes.has(node.argumentExpression.text)) {
+        const line = sf.getLineAndCharacterOfPosition(node.argumentExpression.getStart(sf)).line + 1
+        problems.push(
+          `${file}:${line}: CSS Module key "${node.expression.text}[${JSON.stringify(node.argumentExpression.text)}]" is not defined in ${entry.target}`,
+        )
+      }
+    }
+    ts.forEachChild(node, (child) => { visit(child, nextShadowed) })
+  }
+  visit(sf, new Set())
+  return problems
+}
+
 /**
  * Gate 7b: Client source tree & built classic script structural purity guard.
  */
@@ -264,6 +416,12 @@ export function clientScriptSafetyProblems(input: {
   const problems: string[] = []
   const tsSources = walk(clientDir, ['.ts', '.tsx'])
   const cssSources = walk(clientDir, ['.css'])
+  const cssClassesByFile = new Map<string, ReadonlySet<string>>()
+  for (const cssFile of cssSources) {
+    if (cssFile.endsWith('.module.css')) {
+      cssClassesByFile.set(resolve(cssFile), collectCssModuleClasses(readFileSync(cssFile, 'utf8')))
+    }
+  }
   // Single-package merge: core is the sibling directory `src/core`, not a workspace package. The old
   // `cabinet-core/types` specifier whitelist becomes a directory-level rule — ANY import reaching core
   // (relative `../../core/...` or the `cabinet-core` alias) must be type-only, so the browser bundle
@@ -278,6 +436,7 @@ export function clientScriptSafetyProblems(input: {
       problems.push(`${file}: legacy TS stylesheet module is forbidden — move rules into *.module.css or theme-surface.css`)
     }
     const raw = readFileSync(file, 'utf8')
+    problems.push(...checkCssModuleKeyReferences(file, raw, cssClassesByFile))
     for (const imp of collectClientImports(file, raw)) {
       if (imp.specifier.startsWith('node:')) {
         problems.push(`${file}:${imp.line}: Node builtin import "${imp.specifier}" is forbidden in browser client`)

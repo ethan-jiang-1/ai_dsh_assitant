@@ -371,7 +371,7 @@ export function DreamRecoveryTab(props: DreamRecoveryTabProps): ReactElement {
             <span key="msg">
               {t(
                 `共有 ${pendingConflicts.length} 条矛盾记忆需要在首页「需要你决定」统一裁决（此处仅提示，不重复裁决）。`,
-                `${pendingConflicts.length} memory conflict(s) await decision in Remembered -> Needs Decision.`,
+                `${pendingConflicts.length} memory conflict(s) await decision in Remembered → Needs Decision.`,
               )}
             </span>,
             smBtn('outline', t('前往「需要你决定」', 'Go to Needs Decision'), onJumpToConflicts, dId('jump-conflicts', { key: 'jc' })),

@@ -4,6 +4,7 @@ V2 纪元已定性且无活跃消费者的研究专题归档索引（L0 热窗�
 
 | 名头 | 结论摘要 | 归档日期 |
 |---|---|---|
+| [261230-ui-ux-full-audit](261230-ui-ux-full-audit/README.md) | 两轮隔离 `runtime/e2e/runs/` 交互扫描（116 屏）清点 40 项 UI/UX 缺陷与体验差距（13×P1 + 21×P2 + 6×UX）及防复发门禁棘轮方案（附 18 张脱敏实拍）；全部修复并过 4-shot 对抗审查与 `check:ui` 全绿后随消费卡 [261230-ui-ux-polish-audit.md](../settled_issues/261230-ui-ux-polish-audit.md) 双归档 | 2026-12-30 |
 | [261229-what-and-eval-round4-root-causes](261229-what-and-eval-round4-root-causes/README.md) | 剥洋葱第四轮五份一手取证（1,121 缺陷卡与棘轮后 M8/M9/M1/M12 迁徙、18/19 无类型路由与 53 `useEffect` 并发缺口、52s 假快道与假桩漂移、48 文件 `prompt_sha` 逆向激励与 48/50 单轮偏置、Wave A–E 蓝图）；Wave A–E 全量落地并通过双轴审查与 4-Shot 复核后随总纲卡 [261229-what-and-eval-round4-root-remediation.md](../settled_issues/261229-what-and-eval-round4-root-remediation.md) 同变更归档 | 2026-12-29 |
 | [261228-what-and-eval-round3-behavior-contract](261228-what-and-eval-round3-behavior-contract/README.md) | 剥洋葱第三轮四路取证：第二轮 15 例 live 红灯逐例 triage（6 eval-defect / 4 contract-gap / 4 model / 1 product-defect），确立第五合同 `docs/contracts/agent-behavior.md`、eval 条款可追与尺子去盲蓝图；Wave A–E 落地并按 Option 1 校准验收门槛全绿刷 pin 至 `461599b` 后随总纲卡 [261228-what-and-eval-round3-behavior-contract.md](../settled_issues/261228-what-and-eval-round3-behavior-contract.md) 同变更归档 | 2026-12-29 |
 | [261228-what-and-eval-round2-onion-peel](261228-what-and-eval-round2-onion-peel/README.md) | 剥洋葱第二轮四路取证：5 个深层结构真相、4 处现态缺陷与 Wave A–E `/goal` 蓝图；全部落地后随总纲卡归档（含 live acceptance 红与 Track C QUOTA 记录） | 2026-12-28 |

@@ -273,7 +273,7 @@ export function createComposerControls(
                     className={sharedStyles.seatDot}
                     style={{ background: activeSeat.color || 'var(--dsha-accent)', color: seatInk(activeSeat.color), width: '14px', height: '14px', fontSize: '9px' }}
                   >
-                    {Array.from(activeSeat.badge || activeSeat.displayName)[0] ?? '专'}
+                    {Array.from(activeSeat.badge || activeSeat.displayName)[0] ?? tr('专', 'S', lang)}
                   </span>
                 ) : null}
                 <span>{activeSeat ? t(`请 ${activeSeat.displayName}`, `Ask ${activeSeat.displayName}`) : t('幕僚：自动', 'Team: Auto')}</span>

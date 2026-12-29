@@ -128,6 +128,18 @@
   color: var(--dsha-warn-text, var(--dsha-warn));
 }
 
+.railWaitBadge {
+  min-width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--dsha-warn-tint);
+  border: 0.5px solid var(--dsha-warn-line);
+  color: var(--dsha-warn-text, var(--dsha-warn));
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ── Primary Home Anchor (Bento Top Card) ───────────────────────────────────── */
 
 .homeAnchor {
@@ -320,6 +332,11 @@ body[data-ds-dark-theme] .bentoSearchBtn {
 
 .bentoSearchInput::placeholder {
   color: var(--dsw-alias-label-tertiary);
+}
+
+.bentoSearchInput::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .bentoSearchClear {
@@ -653,6 +670,14 @@ body[data-ds-dark-theme] .bentoPod {
   pointer-events: auto;
 }
 
+@media (hover: none), (pointer: coarse) {
+  .rowActBtn {
+    visibility: visible;
+    opacity: 0.85;
+    pointer-events: auto;
+  }
+}
+
 .rowActBtn:hover {
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
@@ -767,7 +792,7 @@ body[data-ds-dark-theme] .bentoPod {
   align-items: center;
   justify-content: center;
   background: color-mix(in srgb, var(--dsha-seat-c, var(--dsha-accent)) 62%, #334155 38%);
-  color: #ffffff;
+  color: var(--dsha-seat-ink, #ffffff);
   font-size: 8px;
   font-weight: 700;
   line-height: 1;
@@ -922,7 +947,7 @@ body[data-ds-dark-theme] .roleMiniBadge {
   align-items: center;
   justify-content: center;
   background: color-mix(in srgb, var(--dsha-seat-c, var(--dsha-accent)) 62%, #334155 38%);
-  color: #ffffff;
+  color: var(--dsha-seat-ink, #ffffff);
   font-size: 11px;
   font-weight: 700;
   line-height: 1;

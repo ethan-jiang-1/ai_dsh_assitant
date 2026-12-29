@@ -246,15 +246,14 @@ describe('memory provenance and CSS coverage (BUG-127)', () => {
     expect(text).toContain('来源会话 私人主理人')
     expect(text).not.toContain('来源会话 session-')
 
-    // The four actions live in the always-on container; only the inline pencil stays hover-gated.
+    // The actions live in the always-on container without a duplicate hover-only pencil button (F-31).
     const sharedMod = compileClientModuleCss('contract/shared.module.css')
     const convMod = compileClientModuleCss('conversation/conversation.module.css')
     const panelsMod = compileClientModuleCss('panels/panels.module.css')
     expect(m.el.querySelector('[data-dsha-mem-act]')).not.toBeNull()
-    expect(m.el.querySelector('[data-dsha-mem-pencil]')).not.toBeNull()
+    expect(m.el.querySelector('[data-dsha-mem-pencil]')).toBeNull()
     expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.memAct}\\{[^}]*display:inline-flex`))
     expect(sharedMod.css).not.toMatch(new RegExp(`\\.${sharedMod.exports.memAct}\\{[^}]*opacity:0`))
-    expect(sharedMod.css).toContain(`.${sharedMod.exports.memItem}:hover .${sharedMod.exports.memPencil}`)
 
     // CSS Modules compile every local key expected by BUG-127, and styleText installs surface vars.
     expect(styleText).toContain('--dsha-')
@@ -272,7 +271,7 @@ describe('memory provenance and CSS coverage (BUG-127)', () => {
     // Narrow panes collapse the deliverable grid by container width, not viewport width.
     expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.viewWrap}\\{[^}]*container-type:inline-size`))
     expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.pageContent}\\{[^}]*container-type:inline-size`))
-    expect(sharedMod.css).toContain(`@container (width<=900px){.${sharedMod.exports.fileGrid}{grid-template-columns:minmax(0,1fr)}`)
+    expect(sharedMod.css).toContain(`@container (width<=560px){.${sharedMod.exports.fileGrid}{grid-template-columns:minmax(0,1fr)}`)
     m.unmount()
     disposeTheme?.()
   })
@@ -295,7 +294,7 @@ describe('blank specialist first screen (BUG-130)', () => {
     expect(m.el.querySelectorAll('[data-dsha-hero-starter]').length).toBe(4) // 3 starters +「← 返回」
 
     const text = m.el.textContent ?? ''
-    expect(text).toContain('公网情报与证据包。现在空白')
+    expect(text).toContain('公网情报与证据包。当前尚未分配任务')
     expect(text).not.toContain('。。')
 
     const convMod = compileClientModuleCss('conversation/conversation.module.css')
@@ -1338,10 +1337,12 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const form = cp2.el.querySelector('[data-testid="dsha-seat-form"]') as HTMLElement
     const idIn = form.querySelector('[data-testid="dsha-seat-id"]') as HTMLInputElement
     const nameIn = form.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement
+    const roleIn = form.querySelector('[data-testid="dsha-seat-role-summary"]') as HTMLInputElement
     const colorIn = form.querySelector('[data-testid="dsha-seat-color"]') as HTMLInputElement
     await act(async () => {
       setNativeControlValue(idIn, 'legal'); idIn.dispatchEvent(new Event('input', { bubbles: true }))
       setNativeControlValue(nameIn, '法务'); nameIn.dispatchEvent(new Event('input', { bubbles: true }))
+      setNativeControlValue(roleIn, '合同与合规把关'); roleIn.dispatchEvent(new Event('input', { bubbles: true }))
       setNativeControlValue(colorIn, 'red'); colorIn.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (form.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve() })
@@ -2037,8 +2038,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const compiledMods = Object.fromEntries(modPaths.map(p => [p, compileClientModuleCss(p)]))
     const allCompiledCss = [THEME_SURFACE_CSS, ...Object.values(compiledMods).map(m => m.css)].join('\n')
     expect(THEME_SURFACE_CSS).toContain('[data-conversation-content] div:has(> button):has([data-dsha-hero-wrap]) > button')
-    // BUG-467: only suppress native effort label when Cabinet's own depth toggle is present in the composer
-    expect(THEME_SURFACE_CSS).toContain('[data-composer-card]:has([data-testid="dsha-input-depth-toggle"]) button[aria-haspopup="menu"][aria-busy] > span + span')
+    // F-13: hide native English effort label across composers while preserving trailing StateDot/chevron
+    expect(THEME_SURFACE_CSS).toContain('[data-composer-card] button[aria-haspopup="menu"][aria-busy] > span + span:not(:last-child)')
     // BUG-471: focus rings in action board scrollport and reader tabs are never clipped
     expect(compiledMods['board/board.module.css']!.css).toContain('padding:2px 2px 24px')
     expect(compiledMods['board/board.module.css']!.css).toContain('outline-offset:-2px')

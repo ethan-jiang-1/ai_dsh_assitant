@@ -216,14 +216,6 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
               {renderInlineBold(shownText)}
             </span>
           ),
-          !isInline && inlineEditable ? (
-            <span key="pen" className={sharedStyles.memPencil} data-dsha-mem-pencil="1">
-              {smBtn('ghost', NIcon('Edit', 13), () => { onBeginInlineEdit(key, item.lineIndex, item.rawText, rawTarget) }, {
-                'aria-label': t(`行内编辑：${item.text.slice(0, 24)}`, `Edit item: ${item.text.slice(0, 24)}`),
-                title: t('点击原地修改', 'Edit inline'),
-              })}
-            </span>
-          ) : null,
         ], { style: { gap: '8px', alignItems: 'flex-start' } })}
         <div className={styles.memProv} data-dsha-mem-prov="1" data-testid={`${testId}-prov-${item.lineIndex}`}>
           {nTag(badge.tone, badge.label)}
@@ -308,7 +300,10 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
     const isEditing = editingKey === key
     const cardReady = fileReady[key] === true
     const cardFailed = fileReady[key] === false
-    const shortcutMod = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'
+    const uaPlatform = typeof navigator !== 'undefined'
+      ? ((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.userAgent)
+      : ''
+    const shortcutMod = /Mac|iPhone|iPad/iu.test(uaPlatform) ? '⌘' : 'Ctrl'
 
     return sec(
       testId,

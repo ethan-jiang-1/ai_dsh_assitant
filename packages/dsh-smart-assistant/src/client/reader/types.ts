@@ -33,6 +33,8 @@ export interface V4SourceLinkedReader {
   onOpenCitation?: ((citation: string) => void) | undefined
   onClose?: (() => void) | undefined
   error?: string | undefined
+  loading?: boolean | undefined
   onRetry?: (() => void) | undefined
   headerExtra?: ReactNode | undefined
+  onBackToChat?: (() => void) | undefined
 }

@@ -131,7 +131,11 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
 
   const summaryNodes = showSummary ? (
     <>
-      {(!wideView || !hasVerHead) && !isHostVerified ? (
+      {reader.loading === true ? (
+        <div key="loading" className={sharedStyles.viewMuted} role="status" data-testid="dsha-reader-loading">
+          {t('正在加载核验内容…', 'Loading deliverable…')}
+        </div>
+      ) : (!wideView || !hasVerHead) && !isHostVerified ? (
         <div
           key="trust-warn"
           data-testid="dsha-reader-trust-warn"
@@ -226,7 +230,7 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
                 <thead>
                   <tr>
                     <th scope="col">{t('检查项', 'Check')}</th>
-                    <th scope="col">{t('结果', 'Result')}</th>
+                    <th scope="col" className={styles.taR}>{t('结果', 'Result')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -285,7 +289,19 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
       onKeyDown={onKeyDown}
     >
       <div className={styles.readerHead}>
-        <div className={sharedStyles.cabBetween}>
+        {reader.onBackToChat != null ? (
+          <div className={styles.narrowBackRow}>
+            <button
+              type="button"
+              className={styles.narrowBackBtn}
+              data-testid="dsha-reader-back-chat"
+              onClick={reader.onBackToChat}
+            >
+              {t('← 返回对话', '← Back to chat')}
+            </button>
+          </div>
+        ) : null}
+        <div className={cls(sharedStyles.cabRow, sharedStyles.between, styles.readerHeadTop)}>
           <div className={sharedStyles.cabRow}>
             <strong className={sharedStyles.f14}>{reader.title}</strong>
             {reader.attributionBadge == null ? null : <span className={styles.readerPill}>{reader.attributionBadge}</span>}
@@ -321,7 +337,7 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
         className={styles.readerBody}
         id={`${uid}-dsha-reader-body`}
         role="tabpanel"
-        {...(!wideView && hasEvidence ? { 'aria-labelledby': pane === 'evidence' ? 'dsha-reader-tab-evidence' : 'dsha-reader-tab-summary' } : {})}
+        {...(!wideView && hasEvidence ? { 'aria-labelledby': `${uid}-${pane === 'evidence' ? 'dsha-reader-tab-evidence' : 'dsha-reader-tab-summary'}` } : {})}
         data-dsha-reader-body="1"
         ref={bodyRef}
       >

@@ -22,6 +22,8 @@ body {
   --dsha-matter-desk: #f8f5ef;
   --dsha-matter-accent: #9a5b13;
   --dsha-matter-line: rgba(154, 91, 19, 0.24);
+  --dsha-view-bg: var(--dsw-alias-bg-base);
+  --dsw-alias-toast-action: #93c5fd;
 }
 
 body[data-ds-dark-theme] {
@@ -35,6 +37,10 @@ body[data-ds-dark-theme] {
   --dsha-matter-desk: #1b1814;
   --dsha-matter-accent: #e5a956;
   --dsha-matter-line: rgba(229, 169, 86, 0.3);
+}
+
+html[data-dsha-surface="matter"] body {
+  --dsha-view-bg: var(--dsha-matter-desk);
 }
 
 html[data-dsha-surface="matter"] body [data-conversation-content],
@@ -97,12 +103,18 @@ div:has(> span [data-testid="dsha-hero-brand-mark"]) > span:first-child {
   display: none;
 }
 
-[data-composer-card]:has([data-testid="dsha-input-depth-toggle"]) button[aria-haspopup="menu"][aria-busy] > span + span {
+[data-composer-card] button[aria-haspopup="menu"][aria-busy] > span + span:not(:last-child) {
   display: none;
 }
 
+[data-composer-dock] [data-composer-stat],
 [data-composer-dock] > span {
   display: none;
+}
+
+[data-composer-seat]:has([role="listbox"]) [data-dsha-dock] {
+  opacity: 0.12;
+  pointer-events: none;
 }
 
 nav:has(+ div > [data-slot="sidebar.workspaces"]),

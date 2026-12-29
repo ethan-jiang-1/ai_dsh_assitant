@@ -13,11 +13,14 @@
  * @module probes/cdp/explore-kit
  */
 import {
+  DANGLING_ARIA_COLLECTOR_JS,
   FOCUS_RING_SWEEP_SELECTORS,
   PAGE_GEOMETRY_COLLECTOR_JS,
+  evaluateDanglingAriaRefs,
   evaluateFocusRingSweep,
   evaluateLocaleTextPurity,
   evaluateViewportGeometry,
+  type DanglingAriaRef,
   type FocusRingClipSnapshot,
   type PageGeometrySnapshot,
   type ViewportGeometryReport,
@@ -244,6 +247,14 @@ export async function auditCurrentPage(
     focusSweep = await sweepFocusRingClips(browser, focusSelectors)
     if (!focusSweep.ok) {
       violations.push(`focus-ring-sweep-clipped: ${JSON.stringify(focusSweep.clipped)}`)
+    }
+  }
+
+  const rawDangling = await browser.evaluate(DANGLING_ARIA_COLLECTOR_JS)
+  if (Array.isArray(rawDangling)) {
+    const ariaCheck = evaluateDanglingAriaRefs(rawDangling as readonly DanglingAriaRef[])
+    if (!ariaCheck.ok) {
+      violations.push(`dangling-aria-refs: ${JSON.stringify(ariaCheck.dangling)}`)
     }
   }
 

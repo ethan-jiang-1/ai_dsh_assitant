@@ -6,6 +6,7 @@ import {
   PAGE_GEOMETRY_COLLECTOR_JS,
   evaluateBadgeGeometry,
   evaluateCrossPanelConsistency,
+  evaluateDanglingAriaRefs,
   evaluateFocusRingClipping,
   evaluateFocusRingSweep,
   evaluateHeaderTitleGeometry,
@@ -178,6 +179,12 @@ describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', 
 
     // BUG-471: active multi-target focus ring sweep catches clipped board items & reader tabs
     expect(FOCUS_RING_SWEEP_SELECTORS).toContain('[data-dsha-board-item]')
+
+    // Wave 4 ratchet: dangling aria-controls / aria-labelledby references fail page audit (F-05/F-22/F-23)
+    expect(evaluateDanglingAriaRefs([]).ok).toBe(true)
+    const badAria = evaluateDanglingAriaRefs([{ attr: 'aria-controls', refId: 'missing-id', target: 'dsha-board-toggle-matters' }])
+    expect(badAria.ok).toBe(false)
+    expect(badAria.dangling).toHaveLength(1)
     expect(FOCUS_RING_SWEEP_SELECTORS).toContain('[data-dsha-reader-tab]')
     expect(evaluateFocusRingSweep([
       { selector: '.dsha-board-item', label: 'dsha-board-item-1', clippedBy: [] },

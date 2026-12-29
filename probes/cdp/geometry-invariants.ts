@@ -928,3 +928,46 @@ const ZH_LEAK_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
 export function findZhLeakTokens(text: string): readonly string[] {
   return ZH_LEAK_PATTERNS.filter(([, re]) => re.test(text)).map(([label]) => label)
 }
+
+export interface DanglingAriaRef {
+  readonly attr: 'aria-controls' | 'aria-labelledby'
+  readonly refId: string
+  readonly target: string
+}
+
+/** Browser script collecting dangling `aria-controls` / `aria-labelledby` / `aria-describedby` references inside Cabinet-owned surfaces. */
+export const DANGLING_ARIA_COLLECTOR_JS = `(() => {
+  const roots = [...document.querySelectorAll('[data-dsha-board], [data-dsha-page], [data-dsha-view], [data-dsha-dock], [data-dsha-reader], [data-testid^="dsha-"]')];
+  const seen = new Set();
+  const out = [];
+  const vis = el => {
+    const s = getComputedStyle(el);
+    if (s.display === 'none' || s.visibility === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  for (const root of roots) {
+    const candidates = [root, ...root.querySelectorAll('[aria-controls], [aria-labelledby], [aria-describedby]')];
+    for (const el of candidates) {
+      if (seen.has(el) || !vis(el)) continue;
+      seen.add(el);
+      for (const attr of ['aria-controls', 'aria-labelledby', 'aria-describedby']) {
+        const raw = (el.getAttribute(attr) || '').trim();
+        if (!raw) continue;
+        for (const refId of raw.split(/\\s+/)) {
+          if (refId && document.getElementById(refId) === null) {
+            out.push({ attr, refId, target: el.getAttribute('data-testid') || el.tagName.toLowerCase() });
+          }
+        }
+      }
+    }
+  }
+  return out;
+})()`
+
+/** Evaluate dangling `aria-controls` / `aria-labelledby` references on visible Cabinet elements (F-05/F-22/F-23). */
+export function evaluateDanglingAriaRefs(
+  refs: readonly DanglingAriaRef[],
+): { readonly ok: boolean; readonly dangling: readonly DanglingAriaRef[] } {
+  return { ok: refs.length === 0, dangling: refs }
+}

@@ -134,6 +134,9 @@ describe('probes/cdp/cdp-driver exploration helpers & explore-kit', () => {
             mobileInputs: [{ label: 'dsha-memhub-quick-input', width: 292 }],
           }
         }
+        if (expr.includes('aria-controls') || expr.includes('aria-labelledby')) {
+          return []
+        }
         return [
           { selector: '.dsha-board-item', label: 'dsha-board-item-1', clippedBy: [] },
           { selector: '.dsha-reader-tab', label: 'dsha-reader-tab-summary', clippedBy: [] },
@@ -161,6 +164,9 @@ describe('probes/cdp/cdp-driver exploration helpers & explore-kit', () => {
       ...browser,
       evaluate: async (expr: string) => {
         if (expr.includes('document.body?.innerText')) return '2026-12-07T09:00:00.000Z'
+        if (expr.includes('aria-describedby')) {
+          return [{ attr: 'aria-describedby', refId: 'dsha-missing-err', target: 'dsha-seat-dir-path' }]
+        }
         if (expr.includes('mobileInputs')) {
           return {
             viewport: { width: 390, height: 844, label: '390x844' },
@@ -175,6 +181,7 @@ describe('probes/cdp/cdp-driver exploration helpers & explore-kit', () => {
     expect(badAudit.violations.some((v: string) => v.startsWith('mobile-input-crushed'))).toBe(true)
     expect(badAudit.violations.some((v: string) => v.startsWith('locale-text-purity'))).toBe(true)
     expect(badAudit.violations.some((v: string) => v.startsWith('focus-ring-sweep-clipped'))).toBe(true)
+    expect(badAudit.violations.some((v: string) => v.startsWith('dangling-aria-refs'))).toBe(true)
 
     const sweep = await sweepFocusRingClips(badBrowser, ['.dsha-board-item'])
     expect(sweep.ok).toBe(false)

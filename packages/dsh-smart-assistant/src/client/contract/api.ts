@@ -388,6 +388,9 @@ export class CabinetClientStore {
   createRoutine(routine: RoutineCreateInputWire): Promise<RoutineSpec> {
     return this.routineOp({ action: 'create', routine }).then(r => r.routine)
   }
+  updateRoutine(id: string, routine: Partial<Omit<RoutineCreateInputWire, 'id'>>): Promise<RoutineSpec> {
+    return this.routineOp({ action: 'update', id, routine }).then(r => r.routine)
+  }
   deleteRoutine(id: string): Promise<void> {
     return this.routineOp({ action: 'delete', id }).then(() => undefined)
   }

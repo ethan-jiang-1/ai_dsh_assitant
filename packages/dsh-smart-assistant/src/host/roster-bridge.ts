@@ -593,6 +593,16 @@ export class CabinetRosterService extends Service {
   }
 
   /**
+   * Validate, update, and re-sync an existing declarative Cabinet Routine.
+   * @param id - Routine identifier.
+   * @param raw - Partial untrusted routine update payload.
+   * @returns Updated `RoutineSpec`.
+   */
+  updateRoutine(id: string, raw: unknown): Promise<RoutineSpec> {
+    return this.routines.updateRoutine(id, raw)
+  }
+
+  /**
    * Delete a declarative Cabinet Routine and remove its native DSH schedules.
    * @param id - Routine identifier.
    * @returns `true` if a routine was removed.

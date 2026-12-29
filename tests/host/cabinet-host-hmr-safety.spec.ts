@@ -241,7 +241,7 @@ describe('cabinet-roster registry contributions are revocable (HMR safety)', () 
     })
 
     // BUG-484: /routine is scoped to primary-surface root sessions with pure English host description
-    // and never leaks into isolated 1v1 specialists or ephemeral sessions.
+    // when no settings locale service is active, and dynamically switches to zh when locale.preference is zh (F-11).
     const chiefRoutine = harness.ctx.commands.find(chief, 'routine')
     expect(chiefRoutine).toBeDefined()
     expect(chiefRoutine?.description).toBe('List or run standing routines')
@@ -253,6 +253,16 @@ describe('cabinet-roster registry contributions are revocable (HMR safety)', () 
     expect(toolNames(harness, chief)).not.toContain('cabinet_ask')
     expect(toolNames(harness, topic)).toEqual(expect.arrayContaining(CABINET_ROSTER_TOOLS))
     expect(harness.ctx.get('cabinetRoster')).toBeDefined()
+
+    let localePref = 'zh'
+    ;(harness.ctx.provide as (name: string, value: unknown) => void)('settings', {
+      describe: () => [{ ns: 'locale', value: { preference: localePref } }],
+    })
+    await Promise.resolve()
+    expect(harness.ctx.commands.find(chief, 'routine')?.description).toBe('查看或立即试跑常驻例行事务')
+    localePref = 'en'
+    ;(harness.ctx.emit as (event: string, ...args: unknown[]) => void)('settings/document-updated', 'locale')
+    expect(harness.ctx.commands.find(chief, 'routine')?.description).toBe('List or run standing routines')
 
     await harness.rosterFiber!.dispose()
 

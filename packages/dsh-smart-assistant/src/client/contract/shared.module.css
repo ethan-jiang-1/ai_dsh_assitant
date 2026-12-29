@@ -112,7 +112,7 @@
   }
 }
 
-@container (max-width: 900px) {
+@container (max-width: 560px) {
   .fileGrid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -138,6 +138,38 @@
 .fileCard:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   border-color: var(--dsw-alias-border-l2);
+}
+
+.fileCardGroup {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg, 16px);
+  background: var(--dsw-alias-bg-layer-1);
+  overflow: hidden;
+  transition: border-color 0.12s;
+}
+
+.fileCardGroup:hover {
+  border-color: var(--dsw-alias-border-l2);
+}
+
+.fileCardInGroup {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.fileCardFoot {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 2px 8px 6px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  background: transparent;
 }
 
 .fileHit {
@@ -454,6 +486,17 @@ body[data-ds-dark-theme] .navBadge.info {
   border-color: rgba(239, 68, 68, 0.3);
 }
 
+.cabNotice.info {
+  background: var(--dsha-info-tint);
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsha-accent-line);
+}
+
+.dangerBtn {
+  background: var(--dsha-neg);
+  color: #fff;
+}
+
 .cabDiff {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
@@ -631,11 +674,27 @@ body[data-ds-dark-theme] .navBadge.info {
 }
 
 .advDetails > .advSummary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   cursor: pointer;
   list-style: none;
   padding: 11px 0;
   font-size: 12.5px;
   color: var(--dsw-alias-label-secondary);
+}
+
+.advDetails > .advSummary::before {
+  content: '▸';
+  display: inline-block;
+  font-size: 11px;
+  line-height: 1;
+  transition: transform 0.14s ease;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.advDetails[open] > .advSummary::before {
+  transform: rotate(90deg);
 }
 
 .advDetails > .advSummary::-webkit-details-marker {

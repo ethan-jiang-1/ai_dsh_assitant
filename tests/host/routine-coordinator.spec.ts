@@ -440,4 +440,74 @@ describe('Round-4 R8: routine coordinator', () => {
     expect(errorsPersistent.get('rtn-994')).toContain(`Failed to delete replaced schedule ${thirdId}`)
     h.ctx.schedule.edit = origEdit
   }, 30_000)
+
+  it('updateRoutine preserves runtime state, syncs schedule changes, and rolls back on sync failure (U-05)', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const primary = h.host.getManifest().seats.find(s => s.primary === true)!
+    saveRoutines(h.dataDir, [{
+      id: 'rtn-edit-u05',
+      title: '可编辑例行',
+      prompt: '原指令',
+      trigger: 'manual',
+      triggerLabel: '手动触发',
+      seatId: primary.id,
+      enabled: true,
+      lastRunAt: '2026-12-01T09:00:00.000Z',
+      lastStatus: 'ok',
+      lastSummary: '历史成功',
+    }])
+
+    const updated = await h.roster!.updateRoutine('rtn-edit-u05', {
+      title: '已编辑定时例行',
+      prompt: '新指令',
+      trigger: 'schedule',
+      schedule: { kind: 'daily', time: '09:30' },
+      enabled: true,
+    })
+    expect(updated.title).toBe('已编辑定时例行')
+    expect(updated.triggerLabel).toBe('每天 09:30')
+    expect(updated.lastStatus).toBe('ok')
+    expect(updated.lastSummary).toBe('历史成功')
+    expect(updated.scheduleId).toBeTruthy()
+
+    // Clear seatId back to primary via explicit empty string, and reject malformed schedule even on manual trigger.
+    const reassigned = await h.roster!.updateRoutine('rtn-edit-u05', { seatId: 'finance' })
+    expect(reassigned.seatId).toBe('finance')
+    const backToPrimary = await h.roster!.updateRoutine('rtn-edit-u05', { seatId: '' })
+    expect(backToPrimary.seatId).toBeUndefined()
+    const origScheduleId = backToPrimary.scheduleId
+    await expect(h.roster!.updateRoutine('rtn-edit-u05', {
+      trigger: 'manual',
+      schedule: { kind: 'cron', expression: 'not-a-cron' },
+    })).rejects.toThrow(/cron|Invalid/iu)
+
+    // Rollback on create failure leaves routines.json AND native ScheduleService with zero dual-active/orphan rows.
+    const origCreate = h.ctx.schedule.create.bind(h.ctx.schedule)
+    h.ctx.schedule.create = async () => { throw new Error('boom create') }
+    await expect(h.roster!.updateRoutine('rtn-edit-u05', {
+      title: '应回滚',
+      prompt: '坏指令',
+      trigger: 'schedule',
+      schedule: { kind: 'daily', time: '10:30' },
+      enabled: true,
+    })).rejects.toThrow(/boom create/u)
+    h.ctx.schedule.create = origCreate
+    const afterRollback = h.roster!.getRoutines().find(r => r.id === 'rtn-edit-u05')!
+    expect(afterRollback.title).toBe('已编辑定时例行')
+    expect(afterRollback.prompt).toBe('新指令')
+    expect(afterRollback.triggerLabel).toBe('每天 09:30')
+    const rowsAfterRollback = (await h.ctx.schedule.list({ limit: 500 })).items.filter(r => r.title.includes('已编辑定时例行') || r.title.includes('应回滚'))
+    expect(rowsAfterRollback).toHaveLength(1)
+    expect(String(rowsAfterRollback[0]?.id)).toBe(origScheduleId)
+
+    // Concurrent updateRoutine vs toggleRoutine must serialize without lost-update.
+    await Promise.all([
+      h.roster!.toggleRoutine('rtn-edit-u05', false),
+      h.roster!.updateRoutine('rtn-edit-u05', { title: '并发改名' }),
+    ])
+    const afterRace = h.roster!.getRoutines().find(r => r.id === 'rtn-edit-u05')!
+    expect(afterRace.title).toBe('并发改名')
+    expect(afterRace.enabled).toBe(false)
+  }, 30_000)
 })

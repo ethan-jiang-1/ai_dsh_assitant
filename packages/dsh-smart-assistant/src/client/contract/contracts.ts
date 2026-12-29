@@ -134,6 +134,7 @@ export interface ClientContext {
       subscribe?(listener: () => void): () => void
     }
     isExpanded?: () => boolean
+    toggleExpanded?: () => void
     openTab: (kind: string, options?: { params?: unknown; revealIfOpened?: boolean; preferNewPane?: boolean }) => void
     openResource?: (
       address: string,

@@ -21,6 +21,7 @@ import sharedStyles from '../contract/shared.module.css'
 import {
   HUB_KEYS,
   MemoryHubRiskModal,
+  formatMemoryTargetLabel,
   memoryDrafts,
   readApiErrorDetails,
   sec,
@@ -420,7 +421,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           ...(expectedSha256 != null ? { expectedSha256 } : {}),
         }),
         target,
-        target === 'USER.md' ? t('已记住到「关于你」', 'Saved to About You') : t('已记住到「一起记得的事」', 'Saved to Shared Context'),
+        target === 'USER.md' ? t('已存入「关于你」', 'Saved to About You') : t('已存入「一起记得的事」', 'Saved to Shared Context'),
         () => {
           setSameHeadingConflict(undefined)
           setQuickText('')
@@ -598,6 +599,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       if (next === lens) return
       if (skillDirty) { setSkillDiscard({ kind: 'lens', lens: next }); return }
       setSkillDiscard(undefined)
+      setSameHeadingConflict(undefined)
       setLens(next)
       requestAnimationFrame(() => {
         const panel = document.querySelector('[data-testid="dsha-memory-hub-panel"]')
@@ -726,7 +728,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       row([
         <h1 key="h1">{t('记忆', 'Memory')}</h1>,
         pendingConflicts.length > 0
-          ? <span key="c">{nTag('warning', t(`${pendingConflicts.length} 条冲突待裁决`, `${pendingConflicts.length} conflicts`))}</span>
+          ? <span key="c">{nTag('warning', t(`${pendingConflicts.length} 条冲突待裁决`, pluralEn(pendingConflicts.length, 'conflict', 'conflicts')))}</span>
           : null,
       ]),
       row([
@@ -762,8 +764,8 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           >
             <span>
               {t(
-                '部分记忆内容读取失败，写入已锁定以防误清空：',
-                'Some memory files could not be read; writes are locked to protect existing data:',
+                `部分记忆内容读取失败，写入已锁定以防误清空：${failedKeys.map(k => formatMemoryTargetLabel(k, lang)).join('、')}`,
+                `Some memory files could not be read; writes are locked to protect existing data: ${failedKeys.map(k => formatMemoryTargetLabel(k, lang)).join(', ')}`,
               )}
             </span>
             {smBtn('ghost', t('重试加载', 'Retry'), () => void loadAll())}
@@ -788,21 +790,22 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               'dsha-memhub-raw-sec',
               secHead(
                 'Edit',
-                t('原始文件（高级）', 'Raw Files (Advanced)'),
+                t('原始文件', 'Raw Files'),
                 row([
+                  <span key="adv">{nTag('quiet', t('高级', 'Advanced'))}</span>,
                   smBtn(rawKey === 'USER.md' ? 'primary' : 'ghost', 'USER.md', () => { openRawEditor('USER.md') }, { key: 'u' }),
                   smBtn(rawKey === 'shared/MEMORY.md' ? 'primary' : 'ghost', 'shared/MEMORY.md', () => { openRawEditor('shared/MEMORY.md') }, { key: 's' }),
                   smBtn('ghost', t('返回', 'Back'), () => {
                     if (sourceDirty) setDiscardTarget('__close__')
                     else { setSubView('main'); applySwitchEdit(undefined) }
                   }, mId('raw-back', { key: 'b' })),
-                ]),
+                ], { className: styles.wrapG4 }),
               ),
               card([
                 <textarea
                   key="rta"
                   data-testid="dsha-memhub-raw-ta"
-                  className={sharedStyles.cabTa}
+                  className={cls(sharedStyles.cabTa, styles.editorTa)}
                   aria-label={rawKey}
                   value={editingKey === rawKey ? draftText : (files[rawKey] ?? '')}
                   onChange={onVal((v) => {
@@ -810,6 +813,17 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                     setDiscardTarget(undefined)
                     setDraftText(v)
                   })}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                      e.preventDefault()
+                      const isDirty = editingKey === rawKey && draftText !== (files[rawKey] ?? '')
+                      if (!busy && isReady(rawKey) && isDirty) {
+                        saveWithUndo(rawKey, draftText, t('已保存原始文件', 'Raw file saved'), (fresh) => {
+                          applySwitchEdit(rawKey, fresh)
+                        })
+                      }
+                    }
+                  }}
                 />,
                 <div key="rsb">
                   {saveBarUi(t, busy, {
@@ -907,6 +921,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                   data-dsha-filter-tab="1"
                   id={`dsha-memhub-tab-${id}`}
                   aria-selected={lens === id}
+                  aria-controls="dsha-memhub-tabpanel"
                   className={cls(styles.filterTab, lens === id && styles.on)}
                   onClick={() => { switchLens(id) }}
                   onKeyDown={(e) => { onLensKeyDown(e, id) }}
@@ -948,135 +963,137 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             </div>
           ) : null,
 
-          lens === 'remembered' ? (
-            <MemoryRememberedView
-              key="remembered-lens"
-              ctx={ctx}
-              state={state}
-              lang={lang}
-              t={t}
-              busy={busy}
-              q={q}
-              matchText={matchText}
-              files={files}
-              fileReady={fileReady}
-              editingKey={editingKey}
-              draftText={draftText}
-              sourceDirty={sourceDirty}
-              discardPending={discardTarget != null}
-              inlineEdit={inlineEdit}
-              inlineDirty={inlineDirty}
-              inlineDiscardPending={inlineDiscardTarget != null}
-              expandedProv={expandedProv}
-              armedConflictId={armedConflictId}
-              filteredConflicts={filteredConflicts}
-              filteredProposals={filteredProposals}
-              filteredGrowth={filteredGrowth}
-              filteredGrowthReceipts={filteredGrowthReceipts}
-              growthDrafts={growthDrafts}
-              pruneArm={pruneArm}
-              revertArm={revertArm}
-              memSeatId={memSeatId}
-              seatMem={seatMem}
-              onLoadAll={() => { void loadAll() }}
-              onOpenDream={() => { setSubView('dream') }}
-              onStartEdit={startEdit}
-              onChangeDraft={(v) => { setDiscardTarget(undefined); setDraftText(v) }}
-              onKeepDraft={() => { setDiscardTarget(undefined) }}
-              onCancelEdit={cancelSourceEdit}
-              onDiscardEdit={() => { applySwitchEdit(discardTarget === '__close__' ? undefined : discardTarget) }}
-              onSaveEdit={saveEdit}
-              onBeginInlineEdit={beginInlineEdit}
-              onChangeInlineEdit={(v) => { if (inlineEdit != null) setInlineEdit({ ...inlineEdit, value: v }) }}
-              onKeepInlineEdit={() => { setInlineDiscardTarget(undefined) }}
-              onCancelInlineEdit={() => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) }}
-              onDiscardInlineEdit={discardInlineEdit}
-              onSaveInlineEdit={saveInlineLine}
-              onAcceptInlineProposal={acceptProposal}
-              onForgetEntry={forgetEntry}
-              onToggleWhy={(pk) => {
-                setExpandedProv(prev => (prev.includes(pk) ? prev.filter(x => x !== pk) : [...prev, pk]))
-              }}
-              onUndoApply={undoApply}
-              onAcceptConflict={onAcceptConflict}
-              onKeepConflict={(c) => {
-                setArmedConflictId(undefined)
-                run(() => store.resolveConflict(c.id, 'keep_existing'), t('已保留原约定', 'Kept current rule'))
-              }}
-              onConfirmProposal={(id) => {
-                const prop = pendingProposals.find(p => p.id === id)
-                if (prop != null) acceptProposal(prop)
-              }}
-              onDismissProposal={(id) => { run(() => store.resolveMemoryProposal(id, 'dismiss'), t('已忽略', 'Ignored')) }}
-              onChangeGrowthDraft={(id, body) => { setGrowthDrafts(prev => ({ ...prev, [id]: body })) }}
-              onApproveGrowth={onApproveGrowth}
-              onDismissGrowth={(gp) => { resolveGrowthProposal(gp, 'dismiss') }}
-              onRevertGrowth={(gp) => {
-                if (revertArm !== gp.id) {
-                  setRevertArm(gp.id)
-                  toastWarn(
-                    t('撤回会撤销刚刚生效的改动；再次点击确认。', 'Undoing reverses the change just applied; click again to confirm.'),
-                    { holdMs: 4200 },
-                  )
-                  return
-                }
-                setRevertArm(undefined)
-                resolveGrowthProposal(gp, 'revert')
-              }}
-              onSelectSeat={setMemSeatId}
-              onRetrySeatMem={() => { setSeatMemTick(n => n + 1) }}
-            />
-          ) : (
-            <MemoryPlaybooksView
-              key="playbooks-lens"
-              lang={lang}
-              t={t}
-              busy={busy}
-              queryEmpty={q === ''}
-              matchText={matchText}
-              seats={state.manifest.seats}
-              skills={skills}
-              skillsState={skillsState}
-              editSkill={editSkill}
-              skillDirty={skillDirty}
-              skillDiscardPending={skillDiscard != null}
-              exportMd={exportMd}
-              kbCollections={kbCollections}
-              kbQuery={kbQuery}
-              kbHits={kbHits}
-              kbMeta={kbMeta}
-              kbLoading={kbLoading}
-              onReloadSkills={loadSkills}
-              onExportSkills={() => {
-                void exportReq.run(
-                  ({ signal }) => store.growthOp({ action: 'export-skills' }, { signal }),
-                  {
-                    onSuccess: (r) => {
-                      if (r.markdown.trim() === '') {
-                        toastWarn(t('没有可导出的打法内容。', 'No playbook content to export.'))
-                        return
-                      }
-                      setExportMd(r.markdown)
-                      toastWarn(t(
-                        '已生成导出包；仅脱敏凭据/邮箱/路径，分享前请复核业务内容。',
-                        'Export ready; only credentials/emails/paths were redacted. Review business content before sharing.',
-                      ))
+          <div key="lens-panel" id="dsha-memhub-tabpanel" role="tabpanel" aria-labelledby={`dsha-memhub-tab-${lens}`}>
+            {lens === 'remembered' ? (
+              <MemoryRememberedView
+                key="remembered-lens"
+                ctx={ctx}
+                state={state}
+                lang={lang}
+                t={t}
+                busy={busy}
+                q={q}
+                matchText={matchText}
+                files={files}
+                fileReady={fileReady}
+                editingKey={editingKey}
+                draftText={draftText}
+                sourceDirty={sourceDirty}
+                discardPending={discardTarget != null}
+                inlineEdit={inlineEdit}
+                inlineDirty={inlineDirty}
+                inlineDiscardPending={inlineDiscardTarget != null}
+                expandedProv={expandedProv}
+                armedConflictId={armedConflictId}
+                filteredConflicts={filteredConflicts}
+                filteredProposals={filteredProposals}
+                filteredGrowth={filteredGrowth}
+                filteredGrowthReceipts={filteredGrowthReceipts}
+                growthDrafts={growthDrafts}
+                pruneArm={pruneArm}
+                revertArm={revertArm}
+                memSeatId={memSeatId}
+                seatMem={seatMem}
+                onLoadAll={() => { void loadAll() }}
+                onOpenDream={() => { setSubView('dream') }}
+                onStartEdit={startEdit}
+                onChangeDraft={(v) => { setDiscardTarget(undefined); setDraftText(v) }}
+                onKeepDraft={() => { setDiscardTarget(undefined) }}
+                onCancelEdit={cancelSourceEdit}
+                onDiscardEdit={() => { applySwitchEdit(discardTarget === '__close__' ? undefined : discardTarget) }}
+                onSaveEdit={saveEdit}
+                onBeginInlineEdit={beginInlineEdit}
+                onChangeInlineEdit={(v) => { if (inlineEdit != null) setInlineEdit({ ...inlineEdit, value: v }) }}
+                onKeepInlineEdit={() => { setInlineDiscardTarget(undefined) }}
+                onCancelInlineEdit={() => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) }}
+                onDiscardInlineEdit={discardInlineEdit}
+                onSaveInlineEdit={saveInlineLine}
+                onAcceptInlineProposal={acceptProposal}
+                onForgetEntry={forgetEntry}
+                onToggleWhy={(pk) => {
+                  setExpandedProv(prev => (prev.includes(pk) ? prev.filter(x => x !== pk) : [...prev, pk]))
+                }}
+                onUndoApply={undoApply}
+                onAcceptConflict={onAcceptConflict}
+                onKeepConflict={(c) => {
+                  setArmedConflictId(undefined)
+                  run(() => store.resolveConflict(c.id, 'keep_existing'), t('已保留原约定', 'Kept current rule'))
+                }}
+                onConfirmProposal={(id) => {
+                  const prop = pendingProposals.find(p => p.id === id)
+                  if (prop != null) acceptProposal(prop)
+                }}
+                onDismissProposal={(id) => { run(() => store.resolveMemoryProposal(id, 'dismiss'), t('已忽略', 'Ignored')) }}
+                onChangeGrowthDraft={(id, body) => { setGrowthDrafts(prev => ({ ...prev, [id]: body })) }}
+                onApproveGrowth={onApproveGrowth}
+                onDismissGrowth={(gp) => { resolveGrowthProposal(gp, 'dismiss') }}
+                onRevertGrowth={(gp) => {
+                  if (revertArm !== gp.id) {
+                    setRevertArm(gp.id)
+                    toastWarn(
+                      t('撤回会撤销刚刚生效的改动；再次点击确认。', 'Undoing reverses the change just applied; click again to confirm.'),
+                      { holdMs: 4200 },
+                    )
+                    return
+                  }
+                  setRevertArm(undefined)
+                  resolveGrowthProposal(gp, 'revert')
+                }}
+                onSelectSeat={setMemSeatId}
+                onRetrySeatMem={() => { setSeatMemTick(n => n + 1) }}
+              />
+            ) : (
+              <MemoryPlaybooksView
+                key="playbooks-lens"
+                lang={lang}
+                t={t}
+                busy={busy}
+                queryEmpty={q === ''}
+                matchText={matchText}
+                seats={state.manifest.seats}
+                skills={skills}
+                skillsState={skillsState}
+                editSkill={editSkill}
+                skillDirty={skillDirty}
+                skillDiscardPending={skillDiscard != null}
+                exportMd={exportMd}
+                kbCollections={kbCollections}
+                kbQuery={kbQuery}
+                kbHits={kbHits}
+                kbMeta={kbMeta}
+                kbLoading={kbLoading}
+                onReloadSkills={loadSkills}
+                onExportSkills={() => {
+                  void exportReq.run(
+                    ({ signal }) => store.growthOp({ action: 'export-skills' }, { signal }),
+                    {
+                      onSuccess: (r) => {
+                        if (r.markdown.trim() === '') {
+                          toastWarn(t('没有可导出的打法内容。', 'No playbook content to export.'))
+                          return
+                        }
+                        setExportMd(r.markdown)
+                        toastWarn(t(
+                          '导出已生成（仅部分脱敏，分享前请复核）',
+                          'Export ready (partial redaction; review first)',
+                        ))
+                      },
+                      onError: (e: unknown) => { onErr(e) },
                     },
-                    onError: (e: unknown) => { onErr(e) },
-                  },
-                )
-              }}
-              onCloseExport={() => { setExportMd(undefined) }}
-              onOpenSkill={openSkillEditor}
-              onChangeSkill={(next) => { setSkillDiscard(undefined); setEditSkill(next) }}
-              onCancelSkill={() => { if (skillDirty) setSkillDiscard({ kind: 'close' }); else { setSkillDiscard(undefined); setEditSkill(undefined) } }}
-              onKeepSkill={() => { setSkillDiscard(undefined) }}
-              onDiscardSkill={() => { if (skillDiscard != null) applySkillTarget(skillDiscard) }}
-              onSaveSkill={saveSkillEdit}
-              onKbQueryChange={(v) => { kbReq.invalidate(); setKbQuery(v); setKbHits([]); setKbMeta(undefined) }}
-              onRunKbSearch={runKbSearch}
-            />
-          ),
+                  )
+                }}
+                onCloseExport={() => { setExportMd(undefined) }}
+                onOpenSkill={openSkillEditor}
+                onChangeSkill={(next) => { setSkillDiscard(undefined); setEditSkill(next) }}
+                onCancelSkill={() => { if (skillDirty) setSkillDiscard({ kind: 'close' }); else { setSkillDiscard(undefined); setEditSkill(undefined) } }}
+                onKeepSkill={() => { setSkillDiscard(undefined) }}
+                onDiscardSkill={() => { if (skillDiscard != null) applySkillTarget(skillDiscard) }}
+                onSaveSkill={saveSkillEdit}
+                onKbQueryChange={(v) => { kbReq.invalidate(); setKbQuery(v); setKbHits([]); setKbMeta(undefined) }}
+                onRunKbSearch={runKbSearch}
+              />
+            )}
+          </div>,
 
           <footer key="hub-footer" className={styles.hubFooter} data-testid="dsha-memhub-footer">
             <span>{t('平时不用管，幕僚在对话里会自然记住与回忆。', 'Managed naturally in chat; inspect or tidy up here anytime.')}</span>

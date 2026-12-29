@@ -121,7 +121,15 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
     proposal.untrustedContext ? <span key="u">{nTag('warning', t('含外源上下文 · 须人工确认', 'Untrusted context · confirm required'))}</span> : null,
     proposal.confidentialContext === true ? <span key="c">{nTag('warning', t('涉密上下文 · 须人工确认', 'Confidential context · confirm required'))}</span> : null,
     pending && proposal.kind === 'skill' && proposal.skillBody
-      ? <textarea key="ta" className={sharedStyles.cabTa} value={bodyDraft} onChange={onVal(setBodyDraft)} />
+      ? (
+        <textarea
+          key="ta"
+          className={sharedStyles.cabTa}
+          aria-label={t(`能力建议正文：${proposal.title}`, `Growth proposal body: ${proposal.title}`)}
+          value={bodyDraft}
+          onChange={onVal(setBodyDraft)}
+        />
+      )
       : null,
     row([
       pending
@@ -221,7 +229,8 @@ function GrowthTurnTailWithChat({
             <button
               key={key}
               type="button"
-              className={styles.attrPill}
+              aria-pressed={openKey === key}
+              className={cls(styles.attrPill, openKey === key && styles.on)}
               onClick={() => { setOpenKey(openKey === key ? undefined : key) }}
             >
               {label}

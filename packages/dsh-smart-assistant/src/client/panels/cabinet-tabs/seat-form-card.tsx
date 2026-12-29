@@ -12,7 +12,7 @@ import type {
 import { useState, type CSSProperties, type ReactElement } from 'react'
 import { CabinetApiError, type CabinetClientStore, type CabinetStateSnapshot, type SeatRouteRequest } from '../../contract/api'
 import { autoSlug, clearanceLabel, tierLabel } from '../../contract/cards'
-import { fmtErr, tr } from '../../contract/i18n'
+import { fmtErr, pluralEn, tr } from '../../contract/i18n'
 import { NIcon, NTag, cabRow as row, cls, smBtn as btn, tid } from '../../contract/primitives'
 import sharedStyles from '../../contract/shared.module.css'
 import styles from '../panels.module.css'
@@ -152,7 +152,7 @@ export function SeatFormCard({
   const setD = <K extends keyof SeatDraft>(k: K) => (v: SeatDraft[K]): void => {
     if (panelDrafts.seatDraft != null) setDraft({ ...panelDrafts.seatDraft, [k]: v })
   }
-  const fIn = (label: string, key: 'canConsultText' | 'whenToConsult', placeholder: string, minWidth = '200px'): ReactElement =>
+  const fIn = (label: string, key: 'whenToConsult', placeholder: string, minWidth = '200px'): ReactElement =>
     field(label, inp(draft[key], setD(key), { className: cls(sharedStyles.cabIn, styles.inFull), placeholder }), { flex: '1', minWidth })
 
   const editingPrimary = draft.mode === 'edit' && primarySeatId === draft.id
@@ -161,7 +161,7 @@ export function SeatFormCard({
     const p = newDirPath.trim()
     if (!p) return
     if (!/^(?:\/|~\/)/u.test(p)) {
-      setNotice({ text: t('授权目录须为绝对路径或 ~/ 开头。', 'Authorized directory must start with / or ~/.'), tone: 'err' })
+      setNotice({ text: t('授权目录须为绝对路径或 ~/ 开头。', 'Authorized directory must start with / or ~/.'), tone: 'err', field: 'dir' })
       return
     }
     if (draft.authorizedDirs.some(d => d.path === p && d.mode === newDirMode)) {
@@ -190,7 +190,7 @@ export function SeatFormCard({
       : rawSid
     const role = draft.roleSummary.trim()
     const color = draft.color.trim()
-    const badge = draft.badge.trim() || Array.from(dname)[0] || '幕'
+    const badge = draft.badge.trim() || Array.from(dname)[0] || tr('幕', 'A', lang)
     const pendingDir = draft.mode !== 'clone' ? newDirPath.trim() : ''
     const badAuthDir = draft.mode !== 'clone' && draft.authorizedDirs.some(d => !/^(?:\/|~\/)/u.test(d.path.trim()))
     const advErr = (draft.mode !== 'edit' && (!/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid) || state.manifest.seats.some(s => s.id === sid)))
@@ -201,7 +201,7 @@ export function SeatFormCard({
         ? t('席位编号须为小写字母、数字或短横线。', 'Seat ID must use lowercase letters, digits, or hyphens.')
         : draft.mode !== 'edit' && state.manifest.seats.some(s => s.id === sid)
           ? t(`席位编号「${sid}」已存在，请更换。`, `Seat ID "${sid}" already exists.`)
-          : draft.mode === 'edit' && role === ''
+          : role === ''
             ? t('请填写席位职责简介。', 'Role summary is required.')
             : !/^#[0-9a-fA-F]{3,8}$/u.test(color)
               ? t('色值须为十六进制颜色（如 #0f766e）。', 'Color must be a hex color (e.g. #0f766e).')
@@ -210,7 +210,7 @@ export function SeatFormCard({
                 : undefined
     const errField = dname === '' ? 'display' as const
       : draft.mode !== 'edit' && (!/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid) || state.manifest.seats.some(s => s.id === sid)) ? 'id' as const
-        : draft.mode === 'edit' && role === '' ? 'role' as const
+        : role === '' ? 'role' as const
           : !/^#[0-9a-fA-F]{3,8}$/u.test(color) ? 'color' as const
             : 'dir' as const
     if (errMsg != null) {
@@ -297,7 +297,7 @@ export function SeatFormCard({
       return store.mutateSeat(payload).then((res) => {
         onOpenDraft(undefined)
         setOk('rotated' in res && res.rotated === true
-          ? t('席位已保存，已自动开启新篇章并迁移日程以切换能力档位。', 'Seat saved; rotated to a fresh session for the new tier.')
+          ? t('席位已保存，已切换新会话。', 'Seat saved; started fresh session.')
           : t('席位已保存。', 'Seat saved.'))
       }, async (e: unknown) => {
         setNotice({ text: fmtSeatErr(e, lang), tone: 'err' })
@@ -314,9 +314,10 @@ export function SeatFormCard({
       <strong>
         {(() => {
           const srcName = state.manifest.seats.find(s => s.id === draft.sourceSeatId)?.displayName ?? draft.sourceSeatId ?? ''
+          const editName = draft.displayName.trim() || state.manifest.seats.find(s => s.id === draft.id)?.displayName || draft.id
           return draft.mode === 'clone'
             ? t(`安全克隆席位（源席位：${srcName}）`, `Safe Clone Seat (${srcName})`)
-            : draft.mode === 'edit' ? t(`编辑席位：${draft.id}`, `Edit Seat: ${draft.id}`) : t('新增幕僚席位', 'New Advisor Seat')
+            : draft.mode === 'edit' ? t(`编辑席位：${editName}`, `Edit Seat: ${editName}`) : t('新增幕僚席位', 'New Advisor Seat')
         })()}
       </strong>
       {draft.mode === 'clone' ? (
@@ -337,7 +338,7 @@ export function SeatFormCard({
             inp(draft.displayName, setD('displayName'), tid('dsha-seat-display-name', {
               className: cls(sharedStyles.cabIn, styles.w165),
               placeholder: t('法务顾问', 'Legal Counsel'),
-              ...(banner?.tone === 'err' ? { 'aria-invalid': true, 'aria-describedby': 'dsha-cab-notice' } : {}),
+              ...(banner?.tone === 'err' && banner.field === 'display' ? { 'aria-invalid': true, 'aria-describedby': 'dsha-cab-notice' } : {}),
             })))}
         </span>,
         <span key="rs" style={{ flex: '1', minWidth: '200px', display: 'flex' }}>
@@ -406,19 +407,58 @@ export function SeatFormCard({
                     [['internal', clearanceLabel('internal', lang)], ['confidential', clearanceLabel('confidential', lang)]],
                     { disabled: draft.preset === 'cabinet-external' }))}
                 </span>,
-                <label key="cd" className={sharedStyles.cabRow} style={{ fontSize: '12px', paddingTop: '14px' }}>
+                <label key="cd" className={sharedStyles.cabRow} style={{ fontSize: '12px', alignSelf: 'flex-end', paddingBottom: '6px', gap: '6px' }}>
                   <input
                     type="checkbox"
+                    data-testid="dsha-seat-can-dispatch"
                     disabled={editingPrimary || draft.preset !== 'cabinet-general'}
                     checked={draft.canDispatch}
                     onChange={(e) => { setD('canDispatch')(e.target.checked) }}
                   />
                   {t('允许跨席调度', 'Can dispatch')}
                 </label>,
-                <span key="cc" style={{ flex: '1', minWidth: '180px', display: 'flex' }}>
-                  {fIn(t('可咨询席位（逗号分隔）', 'Consultable seats'), 'canConsultText', t('填写其他席位编号，用逗号分隔', 'Comma-separated seat IDs'), '180px')}
-                </span>,
               ])}
+              {(() => {
+                const selectedIds = new Set(draft.canConsultText.split(',').map(s => s.trim()).filter(Boolean))
+                const seatById = new Map(state.manifest.seats.map(s => [s.id, s]))
+                const candidates: Array<{ id: string; label: string }> = state.manifest.seats
+                  .filter(s => !s.disabled && s.id !== draft.id)
+                  .map(s => ({ id: s.id, label: s.displayName }))
+                for (const id of selectedIds) {
+                  if (candidates.some(c => c.id === id)) continue
+                  const existing = seatById.get(id)
+                  const suffix = id === draft.id
+                    ? t('（自身，建议取消）', ' (self, uncheck)')
+                    : existing?.disabled === true
+                      ? t('（已停用）', ' (disabled)')
+                      : t('（无效编号，建议取消）', ' (unknown, uncheck)')
+                  candidates.push({ id, label: `${existing?.displayName ?? id}${suffix}` })
+                }
+                if (candidates.length === 0) return null
+                return (
+                  <div className={styles.cabLbl} data-testid="dsha-seat-consult-group">
+                    <span>{t('可咨询席位', 'Consultable seats')}</span>
+                    <div className={cls(sharedStyles.cabRow, styles.wrapG4)}>
+                      {candidates.map(c => (
+                        <label key={c.id} className={sharedStyles.cabRow} style={{ fontSize: '12px', gap: '4px' }}>
+                          <input
+                            type="checkbox"
+                            data-testid={`dsha-seat-consult-${c.id}`}
+                            checked={selectedIds.has(c.id)}
+                            onChange={(e) => {
+                              const next = new Set(selectedIds)
+                              if (e.target.checked) next.add(c.id)
+                              else next.delete(c.id)
+                              setD('canConsultText')([...next].join(', '))
+                            }}
+                          />
+                          {c.label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })()}
               {row([
                 <span key="wtc" style={{ flex: '1', minWidth: '200px', display: 'flex' }}>
                   {fIn(t('何时请托（路由提示）', 'When to consult'), 'whenToConsult', t('如：合同审查、风险条款核对', 'e.g. Contract review & risk clauses'))}
@@ -436,7 +476,7 @@ export function SeatFormCard({
                 <span key="klbl" className={sharedStyles.readerLabel}>{t('已挂载知识库：', 'Knowledge:')}</span>,
                 ...(state.knowledgeBySeat?.[draft.id] ?? []).map(k => (
                   <NTag key={k.id} tone={k.classification === 'confidential' ? 'warning' : 'outline'}>
-                    {`${k.title} (${dirClassLabel(k.classification, lang)}/${k.docCount})`}
+                    {`${k.title} · ${dirClassLabel(k.classification, lang)} · ${t(`${k.docCount} 份`, pluralEn(k.docCount, 'doc', 'docs'))}`}
                   </NTag>
                 )),
               ], { className: styles.wrapG4 }) : null}
@@ -456,6 +496,7 @@ export function SeatFormCard({
                   className: cls(sharedStyles.cabIn, styles.flex1),
                   placeholder: t('输入目录路径（支持 ~/）或点选', '/path/to/folder'),
                   'aria-label': t('目录路径', 'Directory path'),
+                  ...(banner?.tone === 'err' && banner.field === 'dir' ? { 'aria-invalid': true, 'aria-describedby': 'dsha-seat-dir-err' } : {}),
                 })),
                 <span key="mode">
                   {sel(
@@ -480,6 +521,16 @@ export function SeatFormCard({
                 ),
                 btn('outline', t('添加', 'Add'), addAuthDir, { key: 'add' }),
               ])}
+              {banner?.tone === 'err' && banner.field === 'dir' ? (
+                <div
+                  id="dsha-seat-dir-err"
+                  data-testid="dsha-seat-dir-error"
+                  role="alert"
+                  className={cls(sharedStyles.cabNotice, sharedStyles.err)}
+                >
+                  <span>{banner.text}</span>
+                </div>
+              ) : null}
               {renderDirBrowser(setNewDirPath)}
             </div>
           ) : null}

@@ -238,6 +238,25 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     expect(slashFileBody.verification).toBeUndefined()
     expect(slashFileBody.attribution?.verifierSeatId).toBeUndefined()
     expect(slashFileBody.attribution?.receiptStale).toBeUndefined()
+    // F-06: host /api/cabinet.deliverable keeps raw primaryFile parity when ?file= is omitted (R6-909 / BUG-409),
+    // while /api/cabinet.state bundle listing represents the bundle via receipt-covered README.md.
+    const defaultBody = await (await getDeliverable(
+      new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(selfDir)}`),
+    )).json() as {
+      bundle?: { primaryFile?: string }
+      verification?: { trust?: string }
+    }
+    expect(defaultBody.bundle?.primaryFile).toBe('appendix.md')
+    expect(defaultBody.verification).toBeUndefined()
+    const getState = routes.get('/api/cabinet.state')!.fetch
+    const listedBundles = await (await getState(new Request('http://local/api/cabinet.state'))).json() as {
+      deliverables?: ReadonlyArray<{ dir: string; title: string; defaultFile?: string; verified: boolean; verificationTrust?: string }>
+    }
+    const selfListed = listedBundles.deliverables?.find(d => d.dir === selfDir)
+    expect(selfListed?.title).toBe('Self Verify')
+    expect(selfListed?.defaultFile).toBe('README.md')
+    expect(selfListed?.verified).toBe(true)
+    expect(selfListed?.verificationTrust).toBe('host-recomputed')
     expect(readHostDeliverableProvenance(h.dataDir, './deliverables//self-verify-demo/')?.creatorSeatId).toBe('chief')
     expect(readHostVerificationReceiptMeta(h.dataDir, './deliverables//self-verify-demo/')?.seatId).toBe('chief')
 
